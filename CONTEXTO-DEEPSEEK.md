@@ -153,3 +153,10 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Armadilha do Codex**: com `--sandbox workspace-write`, o agente **não consegue commitar** — o `.git/worktrees/<id>` fica fora do worktree e dá `Permission denied` no `index.lock`. Fluxo certo: o Codex entrega a mudança e **quem commita é o agente dono** (`git -C worktree commit`).
 - **Testes**: 129/129 nos dois; merges limpos em `43556a8`.
 - Documentado no LEIAME (6b) e AGENTS (npm.cmd/codex.cmd no Windows).
+
+## 16. 12/12/2026 — arquitetura final: ponte/IA no celular, estação no notebook
+- **S20 (Android/Termux)**: `ponte.js`, `vigia.js`, painel 3998 e a **IA dentro do Ubuntu (proot-distro)**: Node 22.24, Claude Code 2.1.346 (login Claude Pro) e codex-cli 0.177.3 (login ChatGPT por `--device-auth`). `s20/iniciar.sh` sobe a IA com `proot-distro login ubuntu -- node ia.js`; proot compartilha a rede, então a ponte fala `127.0.0.1:3993` como antes.
+- **Notebook**: só a **estação** (`zap.js` + Chrome + `.sessao-whatsapp`), escutando na rede (`iniciar_estacao.bat`, `ZAP_HOST=0.0.0.0`). O início automático do Windows foi trocado para `iniciar_estacao_oculto.vbs` (só a estação).
+- **Por que proot**: os CLIs não têm binário nativo para Android/bionic (`claude` = "native binary not installed"; `codex` = falta `@openai/codex-linux-arm64`, que nem existe no npm).
+- **Teste de ponta a ponta**: `ia-cliente.perguntar()` a partir do S20 respondeu "funcionando" (Claude haiku). 13/13 contatos com WhatsApp; painel em `192.168.1.9:3998` e, via Tailscale, `100.118.43.97:3998` (painel aceita faixa CGNAT 100.64/10 e `*.ts.net`).
+- **Pendências**: abrir o Termux:Boot uma vez; mover o WhatsApp Web para o celular (Chromium do Termux 158 em headless já carrega web.whatsapp.com — falta `--no-sandbox`, copiar a sessão de ~430 MB e testar sem QR); a IA do notebook foi parada.

@@ -181,12 +181,14 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     });
   }
   // Rede local: aceita o Host se for IP privado (192.168.x, 10.x, 172.16-31.x) ou o nome do PC; recusa origens fora da rede local.
-  const ipPrivado = (ip) => /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(ip) || ip === '::1';
+  // Tailscale usa a faixa CGNAT 100.64.0.0/10 (e nomes *.ts.net no MagicDNS): vale como rede privada.
+  const cgnat = (ip) => { const m = String(ip).match(/^100\.(\d+)\./); return !!m && Number(m[1]) >= 64 && Number(m[1]) <= 127; };
+  const ipPrivado = (ip) => cgnat(ip) || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(ip) || ip === '::1';
   const limpaIp = (ip) => String(ip || '').replace(/^::ffff:/, '');
   const hostOk = (req) => {
     const h = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
     if (['127.0.0.1', 'localhost', '[::1]'].includes(h) || hostsPermitidos.includes(h)) return true;
-    return redeLocal && (ipPrivado(h) || h === require('os').hostname().toLowerCase());
+    return redeLocal && (ipPrivado(h) || /\.ts\.net$/i.test(h) || h === require('os').hostname().toLowerCase());
   };
 
   async function tratar(req, res) {
