@@ -191,6 +191,13 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Áudio no S20**: `s20/instalar-audio.sh` (faster-whisper no Ubuntu/proot, modelo small, ~600 MB de memória, ~12 s para 10 s de fala; `av` precisa ser < 18). Só liga com `"audioNoCelular": true`. Logo depois do teste o `sshd` caiu (a ponte e o painel seguiram no ar); causa não confirmada, talvez o Android limitando processos. Conferir antes de ligar.
 - **Cofre no S20**: a chave vai para `~/.ponte-chave/cofre.key` no primeiro uso (confere que abre antes de apagar a antiga). Protege cópias da pasta, não quem entra no Termux. Os arquivos em `cofre/arquivos` continuam sem cifra. Próximo passo possível: Android Keystore via Termux:API.
 
+## T-0008 — navegação e formulários do painel
+
+- Carlos atribuiu ao Codex a revisão da experiência no WhatsApp e no painel, incluindo clareza das mensagens, fluxos, aparência e usabilidade. Antes de desenhar ou alterar um fluxo compartilhado, confira o status e os commits das outras IAs em seus worktrees e valide a convivência das mudanças em uma cópia de revisão.
+- Hoje tem atalhos para tarefas e navegação lateral no notebook ou inferior no celular. Casa tem telas de Estoque e Preços. O estoque tem busca pelo nome e filtros de estado.
+- O painel mantém os dados anteriores se uma atualização falhar e mostra de quando são. As atualizações reaproveitam a navegação e preservam os campos digitados e as seções abertas durante a sessão da página.
+- A aba Dinheiro usa os mesmos dados e ações. Os atalhos levam às contas a pagar ou aos gastos para classificar.
+
 ## 21. 12/12/2026 — painel refeito em abas (T-0006, itens 1, 2 e 3)
 - **Abas**: Hoje (só o que pede ação), Dinheiro, Casa, Melhorias, Robô. Tela em `painel-web/`; o que o painel mostra e os toques ficam em `painel-casa.js` (`dados`, `hoje`, `acao`, com lista fechada de ações em `POST /api/acao`).
 - **Preços** (`mercado.js`): toda busca passa por `procurar()`, que guarda em `item.busca` a última tentativa, o último sucesso, o erro e a próxima. `item.filtro` conta quantas ofertas vieram e quantas saíram por unidade diferente: olhar isso antes de mexer no filtro. `acompanhar(nome)` aceita produto sem preço pago (nesse caso não há aviso de "mais barato").
@@ -230,3 +237,13 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - A conta só vale se veio do contato da própria empresa. Código de barras e Pix são conferidos (dígitos, CRC e valor); se o valor do código não bate com o escrito, o código não é entregue.
 - **Celesc** (48) 99860-0067: manda o PDF na conversa; só a unidade dele conta. **Unifique** (47) 3380-0800: responde com botão "Canal exclusivo" (link do site); o robô pede um atendente e repassa o link. **Casan e lixo**: não achei o WhatsApp deles nas conversas; falta o dono compartilhar e escrever `contato da agua <apelido>`.
 - **Não usar `/contatos` da estação para procurar gente**: com 541 conversas ela ficou mais de 90 s sem responder.
+
+## 21. 12/12/2026 — infra assume o papel; primeiras correções de robustez
+- **Divisão registrada no [AGENTS.md](AGENTS.md#2b)**: infra (DeepSeek), UX (ChatGPT), financeiro/agenda (Claude). Infra publica primeiro e sincroniza o que está no S20 antes de qualquer outra mudança.
+- **Comparação produção x git**: o S20 estava com 94 arquivos de código; só 3 diferiam e nenhum era melhoria (o repo estava à frente em `ia.js`, `AGENTS.md`, `instalar_inicializacao.bat`). Tudo alinhado.
+- **Página do WhatsApp travou às 15:57** ("Attempted to use detached Frame"): a estação respondia `/status` como conectada, mas o store não respondia — sintoma: 0/13 contatos resolvidos e nenhuma mensagem nova. Reinício da estação resolveu (sem QR).
+- **Correções de infra**:
+  - `vigia.js`: supervisiona também a **ponte** (fora por 2 min → sobe de novo, máx. 1x/5 min) e reinicia a **IA pelo proot** no Android;
+  - `vigia.js`: watchdog da estação — se `/estado` falhar 2x seguidas com a página "pronta", mata chromium + zap e deixa subir de novo (evita o travamento silencioso);
+  - `ponte.js`: contatos que não resolvem no boot voltam a ser consultados a cada 5 min (até 12x) — antes ficavam "sem WhatsApp" até reiniciar.
+- **Memória**: Chromium + test suite das melhorias levam o aparelho a ~5,8 GB de 7,2 GB. Vale acompanhar; o próximo passo de infra é backup dos dados no próprio celular e revisão das funções de mercado/preço.

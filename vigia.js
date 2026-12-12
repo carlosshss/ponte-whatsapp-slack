@@ -1,19 +1,19 @@
 'use strict';
 /**
- * Vigia da ponte — o lado de FORA do alarme.
+ * Vigia da ponte Ã¢â‚¬â€ o lado de FORA do alarme.
  *
- * Ele confere a ponte de tempos em tempos e dá um "oi" para o Healthchecks SÓ quando
- * está tudo bem. Se a ponte morrer, travar ou o WhatsApp ficar desconectado, o oi para
- * de chegar e o Healthchecks manda e-mail. É o contrário da lógica normal: silêncio = problema.
+ * Ele confere a ponte de tempos em tempos e dÃƒÂ¡ um "oi" para o Healthchecks SÃƒâ€œ quando
+ * estÃƒÂ¡ tudo bem. Se a ponte morrer, travar ou o WhatsApp ficar desconectado, o oi para
+ * de chegar e o Healthchecks manda e-mail. Ãƒâ€° o contrÃƒÂ¡rio da lÃƒÂ³gica normal: silÃƒÂªncio = problema.
  *
  * Uso:
- *   node vigia.js            fica vigiando (1 minuto entre conferências)
+ *   node vigia.js            fica vigiando (1 minuto entre conferÃƒÂªncias)
  *   node vigia.js uma-vez    confere uma vez e mostra o resultado (bom para testar)
  *
- * Configuração (.env, opcional):
- *   HEALTHCHECKS_URL=https://hc-ping.com/xxxxxxxx   (sem isso ele só registra no log)
- *   VIGIA_URL=http://127.0.0.1:3999                 (endereço da ponte)
- *   VIGIA_INTERVALO=60                              (segundos entre conferências)
+ * ConfiguraÃƒÂ§ÃƒÂ£o (.env, opcional):
+ *   HEALTHCHECKS_URL=https://hc-ping.com/xxxxxxxx   (sem isso ele sÃƒÂ³ registra no log)
+ *   VIGIA_URL=http://127.0.0.1:3999                 (endereÃƒÂ§o da ponte)
+ *   VIGIA_INTERVALO=60                              (segundos entre conferÃƒÂªncias)
  *   VIGIA_FORA=15                                   (minutos de WhatsApp fora antes de calar o ping)
  */
 const fs = require('fs');
@@ -47,7 +47,7 @@ async function pegar(url, timeoutMs = 5000) {
 
 /**
  * Cria o vigia. Devolve { conferir, bater, umaVez, iniciar, estado, parar }.
- * avisar(texto): opcional, chamado quando muda de estado (útil para postar no Slack).
+ * avisar(texto): opcional, chamado quando muda de estado (ÃƒÂºtil para postar no Slack).
  */
 function criarVigia({ base = __dirname, url = null, healthchecksUrl = null, intervaloMs = null, foraMs = null, timeoutMs = 5000, log = () => {}, avisar = null, estacaoUrl = null, cuidarEstacao = null } = {}) {
   const env = lerEnv(base);
@@ -56,16 +56,21 @@ function criarVigia({ base = __dirname, url = null, healthchecksUrl = null, inte
   const intervalo = intervaloMs || Number(env.VIGIA_INTERVALO || INTERVALO_PADRAO_S) * 1000;
   const foraMax = foraMs || Number(env.VIGIA_FORA || FORA_PADRAO_MIN) * 60000;
 
-  // Estação do WhatsApp (zap.js): se existir token, ela é cuidada também.
+  // EstaÃƒÂ§ÃƒÂ£o do WhatsApp (zap.js): se existir token, ela ÃƒÂ© cuidada tambÃƒÂ©m.
   const tokenEstacao = (() => { try { return fs.readFileSync(path.join(base, 'zap', 'token.txt'), 'utf8').trim(); } catch { return ''; } })();
   const zapUrl = String(estacaoUrl || env.ZAP_URL || 'http://127.0.0.1:3994').replace(/\/$/, '');
   const cuidarZap = cuidarEstacao === null ? !!tokenEstacao : !!cuidarEstacao;
-  // A estação só pode ser levantada por quem tem o Chrome dela. No S20 a estação fica no
-  // notebook: ZAP_URL aponta para a rede e aqui não se sobe `zap.js`. VIGIA_SEM_ESTACAO=1 força o mesmo.
+  // A estaÃƒÂ§ÃƒÂ£o sÃƒÂ³ pode ser levantada por quem tem o Chrome dela. No S20 a estaÃƒÂ§ÃƒÂ£o fica no
+  // notebook: ZAP_URL aponta para a rede e aqui nÃƒÂ£o se sobe `zap.js`. VIGIA_SEM_ESTACAO=1 forÃƒÂ§a o mesmo.
   const estacaoLocal = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/i.test(zapUrl);
   const podeSubirZap = cuidarZap && estacaoLocal && process.env.VIGIA_SEM_ESTACAO !== '1';
   let ultimaTentativaZap = 0;
   let zapVivo = null;
+  let estacaoTravada = 0;
+
+  // A ponte (ponte.js) tambÃƒÂ©m ÃƒÂ© cuidada: se ficar fora por 2 min, tenta subir de novo
+  // (no mÃƒÂ¡ximo uma vez a cada 5 min). Sem isso, um crash da ponte sÃƒÂ³ voltava com alguÃƒÂ©m abrindo o app.
+  let ponteForaDesde = 0, ultimaTentativaPonte = 0;
 
   const estado = {
     em: 0, ok: false, whatsapp: null, slack: null, motivo: '', foraDesde: 0,
@@ -73,31 +78,62 @@ function criarVigia({ base = __dirname, url = null, healthchecksUrl = null, inte
     estacao: null,
   };
 
-  /** A estação responde? Se não, tenta subir (no máximo a cada 2 min) e considera a ponte doente. */
+  /** Sobe um processo do projeto. No Android a IA roda dentro do Ubuntu (proot), onde os CLIs existem. */
+  function subirProcesso(script) {
+    const { spawn } = require('child_process');
+    if (script === 'ia.js' && process.platform === 'android') {
+      const p = spawn('proot-distro', ['login', 'ubuntu', '--', 'bash', '-lc', 'cd /data/data/com.termux/files/home/ponte && exec node ia.js'], { cwd: base, detached: true, stdio: 'ignore' });
+      p.unref();
+      return p;
+    }
+    const p = spawn(process.execPath, [script], { cwd: base, detached: true, stdio: 'ignore', windowsHide: true });
+    p.unref();
+    return p;
+  }
+
+  /** A estaÃƒÂ§ÃƒÂ£o responde? Se nÃƒÂ£o, tenta subir (no mÃƒÂ¡ximo a cada 2 min) e considera a ponte doente. */
   async function conferirEstacao() {
     if (!cuidarZap) return { ok: true, pulou: true };
     try {
       const r = await pegar(zapUrl + '/status?token=' + encodeURIComponent(tokenEstacao), 4000);
-      if (!r.ok) throw new Error('estação respondeu ' + r.status);
-      let j = {}; try { j = JSON.parse(r.texto); } catch { throw new Error('estação respondeu algo que não é JSON'); }
+      if (!r.ok) throw new Error('estaÃƒÂ§ÃƒÂ£o respondeu ' + r.status);
+      let j = {}; try { j = JSON.parse(r.texto); } catch { throw new Error('estaÃƒÂ§ÃƒÂ£o respondeu algo que nÃƒÂ£o ÃƒÂ© JSON'); }
       zapVivo = !!j.pronto;
       estado.estacao = { ok: true, pronto: zapVivo, numero: j.numero || '' };
+      // A página do WhatsApp pode ficar "presa" (frame detached): o /status continua dizendo
+      // conectado, mas o store não responde. Duas falhas seguidas do /estado => reinicia a estação.
+      if (zapVivo && process.platform === 'android') {
+        const e = await pegar(zapUrl + '/estado?token=' + encodeURIComponent(tokenEstacao), 10000).catch(() => null);
+        if (e && e.ok && /"estado"\s*:/.test(e.texto)) estacaoTravada = 0;
+        else {
+          estacaoTravada += 1;
+          log(`! vigia: estação não respondeu ao getState (${estacaoTravada}/2)`);
+          if (estacaoTravada >= 2) {
+            estacaoTravada = 0;
+            ultimaTentativaZap = Date.now();
+            log('! vigia: reiniciando a estação travada (chrome + zap)');
+            try { require('child_process').execFileSync('pkill', ['-f', 'chromium']); } catch { /* sem processo */ }
+            try { require('child_process').execFileSync('pkill', ['-f', 'node .*zap\\.js']); } catch { /* já caiu */ }
+            return { ok: false, motivo: 'estação travada (reiniciando)' };
+          }
+        }
+      }
       return { ok: true, pronto: zapVivo };
     } catch (e) {
       estado.estacao = { ok: false, motivo: e.message };
       if (podeSubirZap && Date.now() - ultimaTentativaZap > 120000) {
         ultimaTentativaZap = Date.now();
-        log('! vigia: estação fora (' + e.message + '); tentando subir de novo');
+        log('! vigia: estaÃƒÂ§ÃƒÂ£o fora (' + e.message + '); tentando subir de novo');
         try {
-          const p = require('child_process').spawn(process.execPath, ['zap.js'], { cwd: base, detached: true, stdio: 'ignore', windowsHide: true });
+          subirProcesso('zap.js');
           p.unref();
-        } catch (err) { log('! vigia: não consegui subir a estação: ' + err.message); }
+        } catch (err) { log('! vigia: nÃƒÂ£o consegui subir a estaÃƒÂ§ÃƒÂ£o: ' + err.message); }
       }
-      return { ok: false, motivo: 'estação do WhatsApp fora' };
+      return { ok: false, motivo: 'estaÃƒÂ§ÃƒÂ£o do WhatsApp fora' };
     }
   }
-  // Estação de IA (ia.js): se houver token, vigia e levanta também. Não derruba o alerta
-  // externo, porque a ponte segue de pé — é degradação parcial, não queda.
+  // EstaÃƒÂ§ÃƒÂ£o de IA (ia.js): se houver token, vigia e levanta tambÃƒÂ©m. NÃƒÂ£o derruba o alerta
+  // externo, porque a ponte segue de pÃƒÂ© Ã¢â‚¬â€ ÃƒÂ© degradaÃƒÂ§ÃƒÂ£o parcial, nÃƒÂ£o queda.
   const tokenIA = (() => { try { return fs.readFileSync(path.join(base, 'ia', 'token.txt'), 'utf8').trim(); } catch { return ''; } })();
   const iaUrl = String(env.IA_URL || 'http://127.0.0.1:3993').replace(/\/$/, '');
   let ultimaTentativaIA = 0;
@@ -112,11 +148,11 @@ function criarVigia({ base = __dirname, url = null, healthchecksUrl = null, inte
       iaViva = false;
       if (Date.now() - ultimaTentativaIA > 120000) {
         ultimaTentativaIA = Date.now();
-        log('! vigia: estação de IA fora (' + e.message + '); tentando subir de novo');
+        log('! vigia: estaÃƒÂ§ÃƒÂ£o de IA fora (' + e.message + '); tentando subir de novo');
         try {
-          const p = require('child_process').spawn(process.execPath, ['ia.js'], { cwd: base, detached: true, stdio: 'ignore', windowsHide: true });
+          subirProcesso('ia.js');
           p.unref();
-        } catch (err) { log('! vigia: não consegui subir a IA: ' + err.message); }
+        } catch (err) { log('! vigia: nÃƒÂ£o consegui subir a IA: ' + err.message); }
       }
     }
   }
@@ -124,11 +160,11 @@ function criarVigia({ base = __dirname, url = null, healthchecksUrl = null, inte
   let timer = null;
   let ultimoOk = null;
 
-  /** Confere a ponte. Não lança: devolve sempre { ok, motivo }. */
+  /** Confere a ponte. NÃƒÂ£o lanÃƒÂ§a: devolve sempre { ok, motivo }. */
   async function conferir() {
     const antes = { ...estado };
     estado.em = Date.now();
-    // Primeiro a estação: sem ela o WhatsApp não existe, mesmo com a ponte de pé.
+    // Primeiro a estaÃƒÂ§ÃƒÂ£o: sem ela o WhatsApp nÃƒÂ£o existe, mesmo com a ponte de pÃƒÂ©.
     const est = await conferirEstacao();
     await conferirIA();
     estado.ia = { viva: iaViva };
@@ -136,49 +172,60 @@ function criarVigia({ base = __dirname, url = null, healthchecksUrl = null, inte
       estado.ok = false;
       estado.whatsapp = null;
       estado.motivo = est.motivo;
-      if (ultimoOk !== false) { ultimoOk = false; avisar && avisar('⚠️ Vigia: ' + est.motivo + '.').catch(() => {}); }
+      if (ultimoOk !== false) { ultimoOk = false; avisar && avisar('Ã¢Å¡Â Ã¯Â¸Â Vigia: ' + est.motivo + '.').catch(() => {}); }
       return { ok: false, motivo: estado.motivo, antes };
     }
     try {
       const r = await pegar(alvo + '/status', timeoutMs);
       if (!r.ok) throw new Error('a ponte respondeu ' + r.status);
       let j = {};
-      try { j = JSON.parse(r.texto); } catch { throw new Error('a ponte respondeu algo que não é JSON'); }
+      try { j = JSON.parse(r.texto); } catch { throw new Error('a ponte respondeu algo que nÃƒÂ£o ÃƒÂ© JSON'); }
       estado.whatsapp = j.whatsapp || null;
       estado.slack = j.slack || null;
+      ponteForaDesde = 0;
       const zapOk = estado.whatsapp === 'conectado';
       if (zapOk) { estado.ok = true; estado.foraDesde = 0; estado.motivo = ''; }
       else {
         estado.ok = false;
         if (!estado.foraDesde) estado.foraDesde = Date.now();
         const fora = Date.now() - estado.foraDesde;
-        estado.motivo = 'WhatsApp ' + (estado.whatsapp || 'desconhecido') + ' há ' + Math.round(fora / 60000) + ' min';
-        // Reconectando: só vira "problema" depois do tempo limite.
-        if (fora < foraMax) { estado.ok = true; estado.motivo += ' (dentro do tempo de reconexão)'; }
+        estado.motivo = 'WhatsApp ' + (estado.whatsapp || 'desconhecido') + ' hÃƒÂ¡ ' + Math.round(fora / 60000) + ' min';
+        // Reconectando: sÃƒÂ³ vira "problema" depois do tempo limite.
+        if (fora < foraMax) { estado.ok = true; estado.motivo += ' (dentro do tempo de reconexÃƒÂ£o)'; }
       }
       if (ultimoOk !== estado.ok) {
         ultimoOk = estado.ok;
-        avisar && avisar(estado.ok ? '✅ Vigia: a ponte voltou a responder.' : '⚠️ Vigia: ' + estado.motivo + '.').catch(() => {});
+        avisar && avisar(estado.ok ? 'Ã¢Å“â€¦ Vigia: a ponte voltou a responder.' : 'Ã¢Å¡Â Ã¯Â¸Â Vigia: ' + estado.motivo + '.').catch(() => {});
       }
       return { ok: estado.ok, motivo: estado.motivo, antes };
     } catch (e) {
       estado.ok = false;
       estado.whatsapp = null;
       estado.slack = null;
-      estado.ultimoErro = e.name === 'AbortError' ? 'a ponte não respondeu em ' + Math.round(timeoutMs / 1000) + ' s' : e.message;
+      estado.ultimoErro = e.name === 'AbortError' ? 'a ponte nÃƒÂ£o respondeu em ' + Math.round(timeoutMs / 1000) + ' s' : e.message;
       estado.motivo = estado.ultimoErro;
+      // Ponte fora hÃƒÂ¡ tempo suficiente: tenta subir de novo (uma vez a cada 5 min).
+      if (!ponteForaDesde) ponteForaDesde = Date.now();
+      if (Date.now() - ponteForaDesde > 120000 && Date.now() - ultimaTentativaPonte > 300000) {
+        ultimaTentativaPonte = Date.now();
+        log(`! vigia: ponte fora hÃƒÂ¡ ${Math.round((Date.now() - ponteForaDesde) / 1000)} s; tentando subir de novo`);
+        try {
+          subirProcesso('ponte.js');
+          p.unref();
+        } catch (err) { log('! vigia: nÃƒÂ£o consegui subir a ponte: ' + err.message); }
+      }
       if (ultimoOk !== false) {
         ultimoOk = false;
-        avisar && avisar('⚠️ Vigia: ' + estado.ultimoErro).catch(() => {});
+        avisar && avisar('Ã¢Å¡Â Ã¯Â¸Â Vigia: ' + estado.ultimoErro).catch(() => {});
       }
       return { ok: false, motivo: estado.motivo, antes };
     }
   }
 
-  /** Dá o "oi" para o Healthchecks, só quando saudável. Sem URL configurada, não faz nada. */
+  /** DÃƒÂ¡ o "oi" para o Healthchecks, sÃƒÂ³ quando saudÃƒÂ¡vel. Sem URL configurada, nÃƒÂ£o faz nada. */
   async function bater(saudavel) {
-    if (!hc) return { ping: false, motivo: 'HEALTHCHECKS_URL não configurado' };
-    if (!saudavel) return { ping: false, motivo: 'não dei o oi (ponte com problema: é assim que o e-mail sai)' };
+    if (!hc) return { ping: false, motivo: 'HEALTHCHECKS_URL nÃƒÂ£o configurado' };
+    if (!saudavel) return { ping: false, motivo: 'nÃƒÂ£o dei o oi (ponte com problema: ÃƒÂ© assim que o e-mail sai)' };
     try {
       const r = await pegar(hc, timeoutMs);
       if (!r.ok) throw new Error('Healthchecks respondeu ' + r.status);
@@ -206,9 +253,9 @@ function criarVigia({ base = __dirname, url = null, healthchecksUrl = null, inte
   }
 
   function iniciar() {
-    log('vigia: conferindo ' + alvo + ' a cada ' + Math.round(intervalo / 1000) + ' s' + (hc ? '; oi para o Healthchecks quando estiver bem' : '; sem HEALTHCHECKS_URL, só registro no log'));
+    log('vigia: conferindo ' + alvo + ' a cada ' + Math.round(intervalo / 1000) + ' s' + (hc ? '; oi para o Healthchecks quando estiver bem' : '; sem HEALTHCHECKS_URL, sÃƒÂ³ registro no log'));
     passo().catch(() => {});
-    // SEM unref: quem roda como serviço precisa deste timer vivo (com unref o Node encerra sozinho)
+    // SEM unref: quem roda como serviÃƒÂ§o precisa deste timer vivo (com unref o Node encerra sozinho)
     timer = setInterval(() => { passo().catch(() => {}); }, intervalo);
     return { parar };
   }
@@ -225,13 +272,13 @@ if (require.main === module) {
   const logar = require('./agentes').registrar({ base: __dirname, nome: 'vigia', arquivo: 'vigia.log' });
   const v = criarVigia({ log: logar });
   if (uma) {
-    // sem process.exit: deixa o Node fechar sozinho (sair na força com soquete aberto trava no Windows)
+    // sem process.exit: deixa o Node fechar sozinho (sair na forÃƒÂ§a com soquete aberto trava no Windows)
     v.umaVez().then((r) => { console.log(JSON.stringify(r, null, 1)); process.exitCode = r.ok ? 0 : 1; });
   } else {
-    // Instância única: se já houver um vigia rodando, sai calado (o iniciar.bat chama este comando a cada boot).
+    // InstÃƒÂ¢ncia ÃƒÂºnica: se jÃƒÂ¡ houver um vigia rodando, sai calado (o iniciar.bat chama este comando a cada boot).
     const trava = require('net').createServer();
     trava.once('error', (e) => {
-      if (e.code === 'EADDRINUSE') { console.log('vigia: já tem um rodando, não subi outro.'); process.exit(0); }
+      if (e.code === 'EADDRINUSE') { console.log('vigia: jÃƒÂ¡ tem um rodando, nÃƒÂ£o subi outro.'); process.exit(0); }
       console.error('vigia: ' + e.message); process.exit(1);
     });
     trava.listen(3995, '127.0.0.1', () => {
