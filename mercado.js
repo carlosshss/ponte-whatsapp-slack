@@ -150,7 +150,10 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
       }).catch(() => {});
       return of;
     } catch (e) {
-      b.erro = motivo(e); b.proxima = Date.now() + 4 * 3600000;
+      // O Claude manda a hora real em que o limite vira (voltaEm); antes a gente chutava +4 h e
+      // o painel dizia 21h59 quando a conta voltava 18h01.
+      b.erro = motivo(e);
+      b.proxima = e && e.limiteUso && Number(e.voltaEm) > Date.now() ? Number(e.voltaEm) : Date.now() + 4 * 3600000;
       // Sem pesquisa nova (Claude no limite/erro), ainda dá para conferir o link que já está na lista:
       // atualiza o preço se a página trouxer outro e derruba a oferta se ela diz que acabou. Em segundo
       // plano, para a resposta sair na hora.
@@ -174,7 +177,7 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     const certo = b.sucesso || (!i.busca && o ? i.ultimoCheck : 0); // itens de antes deste registro
     if (buscando.has(i.id)) return { tipo: 'buscando', texto: 'Procurando agora…' };
     const ultima = certo ? `Procurei ${quando(certo)}` : '';
-    if (b.erro) return { tipo: 'falhou', texto: `Não consegui procurar: ${b.erro}. Tento de novo ${quando(b.proxima)}.${ultima ? ` Última que deu certo: ${quando(certo)}.` : ''}` };
+    if (b.erro) return { tipo: 'falhou', texto: `Não consegui procurar: ${b.erro}. Retomando automaticamente ${quando(b.proxima)}.${ultima ? ` Última que deu certo: ${quando(certo)}.` : ''}` };
     if (!certo) return { tipo: 'nunca', texto: 'Ainda não procurei.' };
     if (!o) return { tipo: 'nada', texto: `${ultima} e não achei oferta confiável.` };
     const achei = `${brl(o.preco_unit)} por ${o.unidade} em ${o.loja}`;
