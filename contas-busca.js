@@ -127,7 +127,7 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
     const f = r.texto && lerFatura(r.texto, hoje);
     if (f && !daCasa(k, r.texto)) return `A ${E.empresa} mandou a fatura de outro endereço. Não usei.`;
     if (f) return registrar(k, f, E.empresa) || `A ${E.empresa} ainda só tem a conta que venceu em ${dm(f.venc)}.`;
-    if (r.falta) return `A ${E.empresa} pediu ${r.falta} e eu não tenho. Me mande assim: *${r.falta === 'a matrícula' ? 'matricula da agua 12345-6' : 'dados do julio: ' + r.falta.replace(/^[oa] /, '') + ' ...'}*`;
+    if (r.falta) return `A ${E.empresa} pediu ${r.falta} e eu não tenho. Me mande assim: *${r.falta === 'a matrícula' ? 'matricula da agua 12345-6' : r.falta + ' ' + (dadosDe(k).titular ? 'da ' + dadosDe(k).titular.split(' ')[0] : 'do titular') + ' é ...'}*`;
     return r.parou ? `Não consegui pegar a conta de ${E.conta} no chat da ${E.empresa}. A última mensagem de lá foi: "${r.parou.slice(0, 300)}"` : `A conta de ${E.conta} não veio no chat da ${E.empresa}.`;
   }
 
