@@ -98,30 +98,39 @@ function porMes(trs, meses, nomes = {}) {
 /**
  * A renda do mês, pela regra do dono: salário e bonificação = Pix dele mesmo vindo da Ailos/Viacredi; VR = Pix dele mesmo vindo do
  * RecargaPay com a mensagem "VR" ou, se o banco não passar a mensagem, no dia 1. Saque de cartão também vem do RecargaPay e NÃO é VR.
- * Todo o resto que entra ou sai da conta é movimentação. Fora daqui: entre contas, aplicação, fatura (já está nos cartões) e as
- * contas de casa já conciliadas (ids em contadas).
  */
 const ISPB = { ailos: ['82639451', '05463212'], recargapay: ['11275560'] };
-function renda(trs, mes, { meus = [], nossos = [], contadas = [] } = {}) {
-  const ja = new Set(contadas), nomes = meus.map(norm).filter((n) => n.length >= 5), dia = (t) => Number(diaLocal(t.date).slice(8));
+function renda(trs, mes, { meus = [], nossos = [] } = {}) {
+  const nomes = meus.map(norm).filter((n) => n.length >= 5), r = { mes, salario: [], vr: [] };
   const saques = trs.filter((t) => t.contaTipo === 'CREDIT' && /recarga ?pay/.test(norm(t.description))).map((t) => ({ v: Math.abs(Number(t.amount)), em: new Date(t.date).getTime() }));
-  const r = { mes, salario: [], vr: [], entrou: 0, saiu: 0, itensEntrou: new Map(), itensSaiu: new Map() };
   for (const x of classificar(trs, { meus, nossos })) {
-    const t = x.t; if (mesLocal(t.date) !== mes) continue;
+    const t = x.t; if (!x.entra || mesLocal(t.date) !== mes || ['aplicacao', 'fatura', 'estorno'].includes(x.classe)) continue;
     const pd = t.paymentData || {}, p = pd.payer || {}, banco = String(p.routingNumberISPB || ''), msg = norm(pd.reason), texto = norm(t.description + ' ' + (p.name || ''));
-    if (x.entra && x.classe !== 'aplicacao' && x.classe !== 'fatura' && x.classe !== 'estorno' && nomes.some((n) => texto.includes(n))) {
-      const item = { id: t.id, data: diaLocal(t.date), valor: x.v };
-      if (ISPB.ailos.includes(banco) || /\b(ailos|viacredi)\b/.test(texto)) { r.salario.push(item); continue; }
-      const saque = saques.some((s) => Math.abs(s.em - x.em) <= 2 * 86400000 && s.v >= x.v - 0.01 && s.v <= x.v * 1.08);
-      if ((ISPB.recargapay.includes(banco) || /recarga ?pay/.test(texto)) && (/\bvr\b/.test(msg + ' ' + norm(t.description)) || (!msg && dia(t) === 1 && !saque))) { r.vr.push(item); continue; }
-    }
-    if (['entre', 'aplicacao', 'fatura'].includes(x.classe) || ja.has(t.id)) continue;
-    const nome = /^vendas$/i.test(quem(t)) ? 'Vendas na maquininha' : bonito(quem(t)).toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase()), mapa = x.entra ? r.itensEntrou : r.itensSaiu;
-    if (x.entra) r.entrou += x.v; else r.saiu += x.v;
-    mapa.set(nome, (mapa.get(nome) || 0) + x.v);
+    if (!nomes.some((n) => texto.includes(n))) continue;
+    const item = { id: t.id, data: diaLocal(t.date), valor: x.v };
+    if (ISPB.ailos.includes(banco) || /\b(ailos|viacredi)\b/.test(texto)) { r.salario.push(item); continue; }
+    const saque = saques.some((s) => Math.abs(s.em - x.em) <= 2 * 86400000 && s.v >= x.v - 0.01 && s.v <= x.v * 1.08);
+    if ((ISPB.recargapay.includes(banco) || /recarga ?pay/.test(texto)) && (/\bvr\b/.test(msg + ' ' + norm(t.description)) || (!msg && item.data.endsWith('-01') && !saque))) r.vr.push(item);
   }
-  const itens = (m) => [...m].map(([nome, valor]) => ({ nome, valor: cent(valor) })).sort((a, b) => b.valor - a.valor);
-  return { ...r, entrou: cent(r.entrou), saiu: cent(r.saiu), itensEntrou: itens(r.itensEntrou), itensSaiu: itens(r.itensSaiu) };
+  return r;
+}
+
+/**
+ * Saldo no fim de cada mês, por banco: parte do saldo de hoje e desfaz o que veio depois. saldos = financas.saldos().
+ * O guardado (RDB, CDB, rendimento) é refeito pelas aplicações e resgates, sem separar o rendimento: por isso é aproximado.
+ */
+function saldosPorMes(trs, meses, saldos, nomes = {}) {
+  const l = classificar(trs, nomes), cs = (saldos && saldos.contas) || []; if (!cs.length || cs.some((c) => !c.id)) return null;
+  return meses.map((mes, i) => {
+    const atual = i === meses.length - 1;
+    const bancos = cs.map((c) => {
+      const dep = l.filter((x) => x.conta === c.id && mesLocal(x.t.date) > mes), soma = (a) => a.reduce((s, x) => s + (x.entra ? x.v : -x.v), 0);
+      const g0 = (saldos.guardado || []).filter((g) => g.id === c.id).reduce((s, g) => s + g.valor, 0), g = g0 + soma(dep.filter((x) => x.classe === 'aplicacao'));
+      const conta = cent(c.valor - soma(dep));
+      return { nome: c.nome, conta: Math.abs(conta) < 1 && !atual ? 0 : conta, guardado: atual ? cent(g) : g < 20 ? 0 : cent(g) }; // menos de R$ 20 é resto de rendimento
+    });
+    return { mes, bancos: bancos.map((b) => ({ ...b, total: cent(b.conta + b.guardado) })), conta: cent(bancos.reduce((s, b) => s + b.conta, 0)), guardado: cent(bancos.reduce((s, b) => s + b.guardado, 0)), total: cent(bancos.reduce((s, b) => s + b.conta + b.guardado, 0)), aproximado: !atual };
+  });
 }
 
 /** Quem manda e recebe bastante e ainda não se sabe se é dinheiro da casa: vira UMA pergunta para o dono. */
@@ -151,4 +160,4 @@ function assinaturas(trs) {
     .map((l) => { const u = l.sort((a, b) => b.d.localeCompare(a.d))[0]; return { nome: bonito(u.nome), valor: cent(u.v), ultima: u.d }; }).sort((a, b) => b.valor - a.valor);
 }
 
-module.exports = { classificar, porMes, renda, identificada, duvidas, assinaturas, tipoPorTexto, mesLocal, quem };
+module.exports = { classificar, porMes, renda, saldosPorMes, identificada, duvidas, assinaturas, tipoPorTexto, mesLocal, quem };

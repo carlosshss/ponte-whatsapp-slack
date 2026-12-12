@@ -44,10 +44,11 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     if (c.erro) return { conectado: true, erro: c.erro };
     // as contas são refeitas a cada pedido: responder "é da casa?" muda os números na hora, sem reler o banco
     const nomes = financas.nomes ? financas.nomes() : {};
-    return { conectado: true, meses: fluxo.porMes(c.trs, mesesAtras(4), nomes), assinaturas: fluxo.assinaturas(c.trs).slice(0, 12) };
+    const ms = mesesAtras(4), fim = fluxo.saldosPorMes(c.trs, ms, c.saldos, nomes);
+    return { conectado: true, em: cacheBanco.em, meses: fluxo.porMes(c.trs, ms, nomes).map((m, i) => ({ ...m, saldo: fim ? fim[i] : null })), assinaturas: fluxo.assinaturas(c.trs).slice(0, 12) };
   }
   async function lerBanco() {
-    try { return { trs: await financas.transacoes(financas.diasDeMeses ? financas.diasDeMeses(4) : 125) }; }
+    try { return { trs: await financas.transacoes(financas.diasDeMeses ? financas.diasDeMeses(4) : 125), saldos: financas.saldos ? await financas.saldos().catch(() => null) : null }; }
     catch (e) { return cacheBanco.dados && cacheBanco.dados.trs ? cacheBanco.dados : { erro: String(e.message).slice(0, 120) }; }
   }
   // ---------- servidor (máquina onde a ponte roda: hoje o PC, depois o S20) ----------

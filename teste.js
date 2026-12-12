@@ -626,8 +626,7 @@ test('contas de casa: importa sem duplicar, fixas se repetem, paguei/recebi, ven
   assert.deepEqual(c.importar(lista).ignorados, 2);
   assert.equal(c.importar(lista).novos, 0); // mesma lista de novo: nada duplica
   assert.equal(estado.contas.lanc.filter((l) => l.serieId === 's1').length >= 3, true); // salário fixo gerado até o mês que vem (dez e jan)
-  assert.match(c.resumo(hoje), /Este mês ainda não tem despesas/);
-  assert.match(c.comando('contas copiar mes'), /Copiei 2 lançamento/);
+  assert.match(c.resumo(hoje), /Despesas: R\$ 450,00/); // conta de consumo entra sozinha com o valor do mês anterior
   assert.match(c.aPagar(hoje), /Net — R\$ 130,00 \(dia 11\) ← hoje/);
   assert.match(c.vencimentos(hoje), /Net R\$ 130,00 \(hoje\)/);
   assert.match(c.aPagar(hoje), /ficaram sem marcar/); // a Net de novembro não conta
@@ -2957,7 +2956,7 @@ test('painel: Hoje só mostra o que pede ação e os botões fazem o que dizem',
   try {
     const z = (n) => String(n).padStart(2, '0'), h = new Date(), hoje = `${h.getFullYear()}-${z(h.getMonth() + 1)}-${z(h.getDate())}`, salvar = () => {};
     const ant = new Date(h.getFullYear(), h.getMonth() - 1, 5), mesAnt = `${ant.getFullYear()}-${z(ant.getMonth() + 1)}-05`;
-    const estado = { contas: { lanc: [{ id: 'a', n: 1, tipo: 'despesa', nome: 'Luz', valor: 150, data: hoje, pago: false }, { id: 'b', n: 2, tipo: 'entrada', nome: 'Salario', valor: 1000, data: hoje, pago: false }, { id: 'c', n: 3, tipo: 'despesa', nome: 'Agua', valor: 60, data: mesAnt, pago: true }], seq: 3 },
+    const estado = { contas: { lanc: [{ id: 'a', n: 1, tipo: 'despesa', nome: 'Luz', valor: 150, data: hoje, pago: false }, { id: 'b', n: 2, tipo: 'entrada', nome: 'Salario', valor: 1000, data: hoje, pago: false }, { id: 'c', n: 3, tipo: 'despesa', nome: 'Reforma', valor: 60, data: mesAnt, pago: true }], seq: 3 },
       extras: { gastos: [{ id: 6, dia: hoje, valor: 5, cat: 'outros', desc: 'LOJA Z', estab: 'LOJA Z', banco: true }, { id: 7, dia: hoje, valor: 30, cat: 'outros', desc: 'LOJA Z', estab: 'LOJA Z', banco: true }], estoque: { cafe: { estado: 'acabou', qtd: null, min: 1 }, arroz: { estado: 'tem', qtd: null, min: 1 } } },
       banco: { pend: [{ n: 4, valor: 12, desc: 'Pix Fulano', data: hoje }] } };
     const extras = require('./extras').criarExtras({ base, cfg: {}, estado, salvarEstado: salvar, enviar() {}, claude: async () => '' });
@@ -3254,7 +3253,7 @@ test('contas: guardado no banco do cartão conta no livre, menos a fatura de lá
   estado.banco.saldos.guardado[0].valor = estado.banco.saldos.totalGuardado = 500; v = c.livre(); assert.equal(v.guardados[0].livre, -290); assert.equal(v.livre, 7560, 'fatura maior que o guardado: o resto sai da conta');
 });
 
-test('renda: salário da Viacredi e VR do RecargaPay; o resto é movimentação, e saque de cartão não vira VR', () => {
+test('renda: salário da Viacredi e VR do RecargaPay; o resto não entra, e saque de cartão não vira VR', () => {
   const { renda } = require('./fluxo'); const { criarContas } = require('./contas');
   const eu = 'Fulano de Tal da Silva', meus = [eu];
   const t = (id, d, v, desc, ispb, x = {}) => ({ id, date: d + 'T15:00:00Z', amount: v, type: v > 0 ? 'CREDIT' : 'DEBIT', operationType: 'PIX', description: desc, conta: 'Nubank', accountId: 'nu', contaTipo: 'BANK', paymentData: ispb ? { payer: { name: eu, routingNumberISPB: ispb }, reason: null } : null, ...x });
@@ -3262,8 +3261,8 @@ test('renda: salário da Viacredi e VR do RecargaPay; o resto é movimentação,
   const base = [t('s', '2027-01-06', 8283, deMim, '82639451'), t('vr', '2027-01-01', 800, deMim, '11275560'), t('saque', '2027-01-15', 862, deMim, '11275560'), t('outra', '2027-01-10', 500, deMim, '00000000'),
     t('mafra', '2027-01-07', 1708, 'Transferência Recebida|MAFRA'), t('pix', '2027-01-08', -300, 'Transferência enviada|JOAO'), t('luz', '2027-01-09', -333, 'Pagamento|CELESC'),
     t('rdb', '2027-01-08', 900, 'Resgate RDB', '', { operationType: 'RESGATE_APLIC_FINANCEIRA' }), t('dez', '2026-12-04', 7000, deMim, '82639451')];
-  let r = renda(base, '2027-01', { meus, contadas: ['luz'] });
-  assert.deepEqual([r.salario.map((x) => x.valor), r.vr.map((x) => x.valor), r.entrou, r.saiu], [[8283], [800], 3070, 300]);
+  let r = renda(base, '2027-01', { meus });
+  assert.deepEqual([r.salario.map((x) => x.valor), r.vr.map((x) => x.valor)], [[8283], [800]]);
   // dia 1: com a mensagem é VR; com outra mensagem, ou sendo saque do cartão, não é
   const so = (x, extra = []) => renda([x, ...extra], '2027-01', { meus }).vr.length, pd = (reason) => ({ paymentData: { payer: { name: eu, routingNumberISPB: '11275560' }, reason } });
   assert.equal(so(t('a', '2027-01-03', 800, deMim, '', pd('VR'))), 1); assert.equal(so(t('a', '2027-01-01', 800, deMim, '', pd('aluguel'))), 0); assert.equal(so(t('a', '2027-01-02', 800, deMim, '11275560')), 0);
@@ -3277,7 +3276,7 @@ test('renda: salário da Viacredi e VR do RecargaPay; o resto é movimentação,
   r = c.rendaDoMes(new Date(2027, 0, 3)); assert.equal(r.total, 9000); assert.deepEqual(r.partes.map((x) => x.nome + ' ' + x.nota), ['Bonificação caiu 02/01', 'Salário previsto', 'VR previsto']);
   assert.equal(c.rendaDoMes(new Date(2027, 0, 12)).total, 8200, 'VR não caiu');
   c.atualizarRenda(base, { meus }, new Date(2027, 0, 12)); c.atualizarRenda(base, { meus }, new Date(2027, 0, 12)); r = c.rendaDoMes(new Date(2027, 0, 12));
-  assert.equal(r.total, 9083); assert.equal(r.mov.saldo, 3070 - 633); const s = estado.contas.lanc[0]; assert.deepEqual([s.pago, s.valor, s.previsto, s.conciliado], [true, 8283, 7200, 's']);
+  assert.equal(r.total, 9083); const s = estado.contas.lanc[0]; assert.deepEqual([s.pago, s.valor, s.previsto, s.conciliado], [true, 8283, 7200, 's']);
 });
 
 test('banco: só pergunta de saída que não dá para reconhecer, e nunca de entrada', () => {
@@ -3286,4 +3285,32 @@ test('banco: só pergunta de saída que não dá para reconhecer, e nunca de ent
   const t = (id, v, desc, op = 'PIX') => ({ id, date: new Date().toISOString(), amount: v, type: v > 0 ? 'CREDIT' : 'DEBIT', operationType: op, description: desc, contaTipo: 'BANK' });
   b.processar([t('1', -218.13, 'Transferência enviada|MINISTERIO DA FAZENDA'), t('2', -437.78, 'Pagamento|COOPERATIVA DE CREDITO ALTO VALE'), t('3', -150, 'Transferência enviada|JOAO'), t('4', 500, 'Transferência Recebida|MARIA')]);
   assert.deepEqual(b.pendentes().map((x) => x.valor), [150]);
+});
+
+test('contas: repetem com o valor do mês anterior até a conta nova chegar, e apagada não volta', () => {
+  const { criarContas } = require('./contas'); const h = new Date(2026, 11, 12);
+  const l = (n, nome, valor, data, x = {}) => ({ id: 'i' + n, n, tipo: 'despesa', nome, valor, data, pago: true, ...x });
+  const estado = { contas: { seq: 20, lanc: [l(1, 'Claudio', 1710, '2026-11-11'), l(2, 'Energia', 320, '2026-11-11'), l(3, 'Presente', 99, '2026-11-20'), l(4, 'Academia', 115, '2026-11-11'),
+    l(5, 'Claudio', 1710, '2026-12-11'), l(6, 'Energia', 333.28, '2026-12-11', { conciliado: 't1', previsto: 320, daFatura: true }), l(7, 'Conserto', 500, '2026-12-02'), l(8, 'Academia', 115, '2026-12-11'), l(9, 'Agua', 92, '2026-12-31', { pago: false })] } };
+  const c = criarContas({ estado, salvarEstado() {} }), jan = () => c.doPainel(h).proximo.contas.map((x) => [x.nome, x.valor, x.data, x.origem]);
+  const antes = [['Claudio', 1710, '2027-01-11', 'fixa'], ['Energia', 333.28, '2027-01-11', 'anterior'], ['Agua', 92, '2027-01-31', 'anterior']];
+  assert.deepEqual(jan(), antes); assert.deepEqual(jan(), antes, 'não duplica');
+  assert.equal(estado.contas.lanc.some((x) => x.nome === 'Presente' && x.data.startsWith('2026-12')), false, 'conta de uma vez só não volta');
+  const energia = estado.contas.lanc.find((x) => x.nome === 'Energia' && x.data.startsWith('2027-01')); assert.equal(energia.conciliado, undefined); assert.equal(energia.daFatura, undefined); assert.equal(energia.pago, false);
+  estado.contas.lanc.find((x) => x.n === 9).valor = 77.14; assert.equal(jan().find((x) => x[0] === 'Agua')[1], 77.14, 'a de dezembro chegou: a estimativa acompanha');
+  energia.valor = 340; energia.daFatura = true; assert.deepEqual(jan().find((x) => x[0] === 'Energia'), ['Energia', 340, '2027-01-11', 'chegou']);
+  c.comando('apagar conta ' + estado.contas.lanc.find((x) => x.nome === 'Claudio' && x.data.startsWith('2027')).n); assert.equal(jan().some((x) => x[0] === 'Claudio'), false);
+  const fev = c.doPainel(new Date(2027, 0, 5)).proximo.contas; assert.equal(fev.find((x) => x.nome === 'Agua').data, '2027-02-28');
+  c.doPainel(new Date(2027, 1, 5)); assert.equal(estado.contas.lanc.find((x) => x.nome === 'Agua' && x.data.startsWith('2027-03')).data, '2027-03-31', 'guarda o dia certo');
+});
+
+test('fluxo: saldo no fim do mês por banco, somando o guardado', () => {
+  const { saldosPorMes } = require('./fluxo');
+  const t = (d, v, desc, c, op = 'PIX') => ({ id: d + v, date: d + 'T15:00:00Z', amount: v, type: v > 0 ? 'CREDIT' : 'DEBIT', operationType: op, description: desc, accountId: c, conta: c, contaTipo: 'BANK' });
+  const trs = [t('2026-11-20', -1000, 'Aplicação RDB', 'a', 'APLIC'), t('2026-12-03', 600, 'Resgate RDB', 'a', 'RESGATE_APLIC_FINANCEIRA'), t('2026-12-04', -200, 'Transferência enviada|X', 'a'), t('2026-12-05', 50, 'Transferência Recebida|Y', 'b')];
+  const r = saldosPorMes(trs, ['2026-10', '2026-11', '2026-12'], { contas: [{ id: 'a', nome: 'A', valor: 900 }, { id: 'b', nome: 'B', valor: 50 }], guardado: [{ id: 'a', nome: 'A', valor: 405 }] });
+  assert.deepEqual(r[2].bancos.map((b) => [b.conta, b.guardado]), [[900, 405], [50, 0]]); assert.equal(r[2].total, 1355); assert.equal(r[2].aproximado, false);
+  assert.deepEqual(r[1].bancos.map((b) => [b.conta, b.guardado]), [[500, 1005], [0, 0]]);
+  assert.deepEqual([r[0].conta, r[0].guardado], [1500, 0], 'sobra de rendimento não vira guardado');
+  assert.equal(saldosPorMes(trs, ['2026-12'], { contas: [{ nome: 'A', valor: 1 }] }), null);
 });

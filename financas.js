@@ -165,10 +165,10 @@ function criarFinancas({ base, estado, salvarEstado, claude, log = () => {}, meu
     for (const item of (seg().pluggy || {}).itemIds || []) {
       const inv = await pluggy(`/investments?itemId=${item}`).catch(() => ({ results: [] })), b = cs.find((c) => c.itemId === item);
       const v = (inv.results || []).filter((x) => x.status !== 'TOTAL_WITHDRAWAL').reduce((s, x) => s + (Number(x.balance) || 0), 0);
-      if (v > 0.005) guardado.push({ nome: b ? nomeCurto(b.name) : 'Investimentos', valor: Math.round(v * 100) / 100 });
+      if (v > 0.005) guardado.push({ id: b && b.id, nome: b ? nomeCurto(b.name) : 'Investimentos', valor: Math.round(v * 100) / 100 });
     }
     const soma = (l, k) => Math.round(l.reduce((s, x) => s + (Number(x[k]) || 0), 0) * 100) / 100;
-    const lista = cs.map((c) => ({ nome: nomeCurto(c.name), valor: Number(c.balance) || 0 }));
+    const lista = cs.map((c) => ({ id: c.id, nome: nomeCurto(c.name), valor: Number(c.balance) || 0 }));
     return { em: Date.now(), contas: lista, total: soma(lista, 'valor'), guardado, totalGuardado: soma(guardado, 'valor') };
   }
   /** Dias desde o dia 1 de n-1 meses atrás, para não cortar o primeiro mês no meio. */
