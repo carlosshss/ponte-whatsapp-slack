@@ -467,6 +467,7 @@ Outros comandos: `avisos status`, `avisos desligar`. Se o número de avisos cair
 - **Painel**: `node senha-painel.js` (pede a senha escondida, mínimo 10 caracteres, guarda só o hash em `painel-senha.json`), depois reinicie a ponte e abra http://127.0.0.1:3998/ . Só senha, sem usuário (um usuário único não aumenta a segurança; o que protege é a senha longa, o limite de 5 tentativas/15 min, a sessão que expira e o acesso só local).
 - Na VPS: coloque um proxy HTTPS (ex.: Caddy) na frente, defina `PAINEL_HTTPS=1` no ambiente e `"painel": {"hosts": ["seu.dominio"]}` no config.json. Nunca exponha a porta 3998 direto.
 - O painel NÃO mostra nada do cofre, CPF ou conversas.
+- **Uso diário**. Hoje reúne pendências, agenda e atalhos para contas, estoque, preços e novos pedidos de melhoria. Em Casa, abra Estoque para buscar pelo nome ou filtrar por Acabando e Acabou. Abra Preços para acompanhar um produto ou pedir uma nova busca. O topo mostra a conexão do WhatsApp e tem um botão para atualizar. Se a leitura falhar, o painel indica o horário dos dados que ainda estão na tela. Os formulários preservam o que foi digitado enquanto as abas e os dados mudam, durante a sessão da página.
 
 ## 5t. Apple Pay (retirado em 12/12/2026)
 

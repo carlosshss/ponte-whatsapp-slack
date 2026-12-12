@@ -191,6 +191,13 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Áudio no S20**: `s20/instalar-audio.sh` (faster-whisper no Ubuntu/proot, modelo small, ~600 MB de memória, ~12 s para 10 s de fala; `av` precisa ser < 18). Só liga com `"audioNoCelular": true`. Logo depois do teste o `sshd` caiu (a ponte e o painel seguiram no ar); causa não confirmada, talvez o Android limitando processos. Conferir antes de ligar.
 - **Cofre no S20**: a chave vai para `~/.ponte-chave/cofre.key` no primeiro uso (confere que abre antes de apagar a antiga). Protege cópias da pasta, não quem entra no Termux. Os arquivos em `cofre/arquivos` continuam sem cifra. Próximo passo possível: Android Keystore via Termux:API.
 
+## T-0008 — navegação e formulários do painel
+
+- Carlos atribuiu ao Codex a revisão da experiência no WhatsApp e no painel, incluindo clareza das mensagens, fluxos, aparência e usabilidade. Antes de desenhar ou alterar um fluxo compartilhado, confira o status e os commits das outras IAs em seus worktrees e valide a convivência das mudanças em uma cópia de revisão.
+- Hoje tem atalhos para tarefas e navegação lateral no notebook ou inferior no celular. Casa tem telas de Estoque e Preços. O estoque tem busca pelo nome e filtros de estado.
+- O painel mantém os dados anteriores se uma atualização falhar e mostra de quando são. As atualizações reaproveitam a navegação e preservam os campos digitados e as seções abertas durante a sessão da página.
+- A aba Dinheiro usa os mesmos dados e ações. Os atalhos levam às contas a pagar ou aos gastos para classificar.
+
 ## 21. 12/12/2026 — painel refeito em abas (T-0006, itens 1, 2 e 3)
 - **Abas**: Hoje (só o que pede ação), Dinheiro, Casa, Melhorias, Robô. Tela em `painel-web/`; o que o painel mostra e os toques ficam em `painel-casa.js` (`dados`, `hoje`, `acao`, com lista fechada de ações em `POST /api/acao`).
 - **Preços** (`mercado.js`): toda busca passa por `procurar()`, que guarda em `item.busca` a última tentativa, o último sucesso, o erro e a próxima. `item.filtro` conta quantas ofertas vieram e quantas saíram por unidade diferente: olhar isso antes de mexer no filtro. `acompanhar(nome)` aceita produto sem preço pago (nesse caso não há aviso de "mais barato").
