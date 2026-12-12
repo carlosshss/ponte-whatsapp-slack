@@ -2927,7 +2927,7 @@ test('busca de preços: falha não muda a data do último sucesso e vira frase s
   item.pagoUnit = item.pago = 100; assert.equal(m.listaPainel()[0].tipo, 'conferir', 'uma folha não concorre com o pacote'); item.pagoUnit = item.pago = 10;
   falhar = true; assert.equal(m.procurarAgora([item.id]), 1); await ate();
   assert.equal(item.busca.sucesso, certo, 'o último sucesso fica'); assert.ok(item.busca.proxima > Date.now() + 3.9 * 3600000);
-  const l = m.listaPainel()[0]; assert.equal(l.tipo, 'falhou'); assert.match(l.texto, /limite de uso.*Tento de novo.*Última que deu certo/);
+  const l = m.listaPainel()[0]; assert.equal(l.tipo, 'falhou'); assert.match(l.texto, /limite de uso.*Retomando automaticamente.*Última que deu certo/);
   m.acompanhar('cafe melitta'); await ate(); assert.equal(estado.mercadoProd.itens.length, 1, 'o mesmo nome não duplica');
   m.acompanhar('Ração Cat 15kg'); await ate(); assert.equal(estado.mercadoProd.itens[1].base, 'kg'); assert.equal(estado.mercadoProd.itens[1].qtd, 15);
   assert.equal(m.parar(item.id), true); assert.equal(m.parar(999), false); assert.ok(pedidos >= 4);
@@ -3194,6 +3194,7 @@ test('mercado: similar só entra se for mais barato e de tamanho próximo', asyn
   const m = require('./mercado').criarMercado({ estado, salvarEstado() {}, enviar() {}, claude: async () => JSON.stringify({ ofertas: [
     of('mesmo 15kg', 15, 9.5, false),
     of('similar 10kg', 10, 9, true),
+    of('similar 10kg repetida', 10, 9, true),
     of('similar 10kg caro', 10, 11, true),
     of('similar 3kg', 3, 5, true),
   ] }) });

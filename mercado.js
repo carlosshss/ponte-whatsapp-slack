@@ -94,7 +94,10 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
       return true;
     })
       .map((o) => ({ loja: String(o.loja || '').slice(0, 40), titulo: String(o.titulo || '').slice(0, 100), preco_total: Number(o.preco_total) || 0, preco_unit: Number(o.preco_unit), quantidade_total: Number(o.quantidade_total) || 0, unidade: o.unidade || item.base, link: String(o.link), similar: !!o.similar, obs: String(o.obs || '').slice(0, 120) }))
-      .sort((a, b) => a.preco_unit - b.preco_unit).slice(0, 5);
+      .sort((a, b) => a.preco_unit - b.preco_unit)
+      // A mesma loja repetindo o mesmo preço (dois links do mesmo produto) não ajuda: fica só um.
+      .filter((o, i, arr) => arr.findIndex((x) => x.loja === o.loja && Math.abs(x.preco_unit - o.preco_unit) < 0.005 && !!x.similar === !!o.similar) === i)
+      .slice(0, 5);
     item.ultimoCheck = Date.now(); item.ofertas = of;
     // quantas vieram e por que saíram: sem isso não dá para saber se o filtro está rigoroso demais
     item.filtro = { vieram: vieram.length, outraUnidade: vieram.filter((o) => String(o.unidade || '').toLowerCase() !== base).length, ficaram: of.length };
@@ -106,16 +109,19 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
   // "Esgotado", "oferta encerrada", "currently unavailable": a promoção que o dono viu no painel
   // pode ter acabado. A página é a fonte: se ela diz isso, a oferta não vale mais.
   const ENCERRADA = /(esgotad|indispon[íi]vel|oferta\s+(expirad|encerrad)|promo[çc][ãa]o\s+(expirad|encerrad)|currently unavailable|out of stock|no longer available|p[áa]gina n[ãa]o encontrada)/i;
-  /** Confere até `limite` links; marca `expirada` só quando a página diz claramente que acabou. */
-  async function confirmarOfertas(item, of, limite = 3) {
+  /** Confere até `limite` links: derruba a oferta se a página diz que acabou e atualiza o preço se mudou. */
+  async function conferirLinks(item, of, limite = 2) {
     for (const o of of.slice(0, limite)) {
-      if (!/^https:\/\//.test(o.link)) continue;
+      if (!/^https?:\/\//.test(o.link)) continue;
       try {
         const html = await buscarPagina(o.link, 1, 6000);
         if (ENCERRADA.test(String(html || '').slice(0, 400000))) {
           o.expirada = true;
           log(`mercado ${item.id}: oferta encerrada em ${o.loja}`);
+          continue;
         }
+        const p = extrairPreco(html);
+        if (p > 0 && Number(o.quantidade_total) > 0) { o.preco_total = p; o.preco_unit = p / Number(o.quantidade_total); o.conferido = Date.now(); }
       } catch { /* site fora do ar ou bloqueio: mantém a oferta */ }
     }
     return of.filter((o) => !o.expirada);
@@ -137,13 +143,32 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
       // resposta: a busca já é lenta e a lista sai agora; quando a conferência termina, o estado é
       // corrigido e a próxima leitura do painel já mostra as ofertas vivas.
       Promise.race([
-        confirmarOfertas(item, of, 2),
+        conferirLinks(item, of, 2),
         new Promise((ok) => { const t = setTimeout(() => ok(null), 6000); if (t.unref) t.unref(); }),
       ]).then((vivas) => {
         if (Array.isArray(vivas) && vivas.length !== of.length) { item.ofertas = vivas; salvarEstado(); }
       }).catch(() => {});
       return of;
-    } catch (e) { b.erro = motivo(e); b.proxima = Date.now() + 4 * 3600000; throw e; } finally { buscando.delete(item.id); salvarEstado(); }
+    } catch (e) {
+      // O Claude manda a hora real em que o limite vira (voltaEm); antes a gente chutava +4 h e
+      // o painel dizia 21h59 quando a conta voltava 18h01.
+      b.erro = motivo(e);
+      b.proxima = e && e.limiteUso && Number(e.voltaEm) > Date.now() ? Number(e.voltaEm) : Date.now() + 4 * 3600000;
+      // Sem pesquisa nova (Claude no limite/erro), ainda dá para conferir o link que já está na lista:
+      // atualiza o preço se a página trouxer outro e derruba a oferta se ela diz que acabou. Em segundo
+      // plano, para a resposta sair na hora.
+      const of = Array.isArray(item.ofertas) ? item.ofertas : [];
+      if (e && e.limiteUso && of.length) {
+        b.erro += ' (conferindo o link da oferta)';
+        Promise.race([
+          conferirLinks(item, of, 2),
+          new Promise((ok) => { const t = setTimeout(() => ok(null), 6000); if (t.unref) t.unref(); }),
+        ]).then((vivas) => {
+          if (Array.isArray(vivas) && vivas.length !== of.length) { item.ofertas = vivas; salvarEstado(); }
+        }).catch(() => {});
+      }
+      throw e;
+    } finally { buscando.delete(item.id); salvarEstado(); }
   }
   const proximaDe = (i) => (i.busca && i.busca.proxima) || (i.ultimoCheck || 0) + 24 * 3600000;
   const quando = (ms) => { const d = new Date(ms), h = new Date(), dif = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(h).setHours(0, 0, 0, 0)) / 86400000); const hora = `${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}`; return `${dif === 0 ? 'hoje' : dif === -1 ? 'ontem' : dif === 1 ? 'amanhã' : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} às ${hora}`; };
@@ -152,7 +177,7 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     const certo = b.sucesso || (!i.busca && o ? i.ultimoCheck : 0); // itens de antes deste registro
     if (buscando.has(i.id)) return { tipo: 'buscando', texto: 'Procurando agora…' };
     const ultima = certo ? `Procurei ${quando(certo)}` : '';
-    if (b.erro) return { tipo: 'falhou', texto: `Não consegui procurar: ${b.erro}. Tento de novo ${quando(b.proxima)}.${ultima ? ` Última que deu certo: ${quando(certo)}.` : ''}` };
+    if (b.erro) return { tipo: 'falhou', texto: `Não consegui procurar: ${b.erro}. Retomando automaticamente ${quando(b.proxima)}.${ultima ? ` Última que deu certo: ${quando(certo)}.` : ''}` };
     if (!certo) return { tipo: 'nunca', texto: 'Ainda não procurei.' };
     if (!o) return { tipo: 'nada', texto: `${ultima} e não achei oferta confiável.` };
     const achei = `${brl(o.preco_unit)} por ${o.unidade} em ${o.loja}`;

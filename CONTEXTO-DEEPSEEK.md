@@ -305,3 +305,11 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Teste novo**: `mercado: similar só entra se for mais barato e de tamanho próximo` (mesmo 15 kg, similar 10 kg mais barato entram; similar 10 kg mais caro e 3 kg saem).
 - **`extras.js`**: `buscarPagina(url, tentativas, timeoutMs)` — a conferência usa 6 s.
 - Deploy feito e ponte reiniciada (commit `985bc41`).
+
+## 26. 12/12/2026 — Claude no limite: pesquisa de preços pelo ChatGPT (Codex --search)
+- **Problema**: o Claude Pro estourou o limite (até 21h59) e a busca de preços ficou parada ("Não consegui procurar: o Claude chegou no limite").
+- **Solução em `ia.js`**: quando `/perguntar` falha com `limiteUso` **e** o pedido usa WebSearch/WebFetch, a estação chama `externa.codexTexto(..., { busca: true })` — o Codex CLI (ChatGPT, pelo plano) com `--search`. Devolve `{ texto, motor: 'codex' }`; a ponte nem percebe a troca.
+- **Prova real**: "procurar agora" do ketchup passou pelo Codex (`ia.log: IA reserva: respondeu o ChatGPT (Codex)`) e voltou com ofertas (Pão de Açúcar R$ 16,99 similar e R$ 18,49 Heinz).
+- **`mercado.js`**: (a) se a busca falhar por limite, confere em segundo plano o link da oferta atual (atualiza preço/derruba se "esgotado"); (b) deduplica oferta da mesma loja com o mesmo preço; (c) ofertas com página "esgotado/indisponível/encerrada" saem da lista.
+- **Ketchup**: a promoção da Promobit (R$ 12,11) estava encerrada e saiu; o link do Mercado Livre (R$ 11,90) não expõe preço no HTML (só JS), então não dá para confirmar automaticamente.
+- **Nota**: o DeepSeek (eu) tem busca na web, mas só nesta conversa — não é chamável pelo painel. O caminho automático é Claude → ChatGPT/Codex.
