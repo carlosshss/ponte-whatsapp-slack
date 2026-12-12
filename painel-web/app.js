@@ -4,7 +4,7 @@ const raiz = document.getElementById('raiz'), recado = document.getElementById('
 let csrf = '', D = null, emAcao = false;
 const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['melhorias', '✧', 'Melhorias'], ['robo', '⚙︎', 'Robô']];
 const DESTINOS = {
-  hoje: ['atalhos'], dinheiro: ['contas', 'gastos'], casa: ['estoque', 'precos', 'compras'],
+  hoje: ['atalhos'], dinheiro: ['resumo', 'contas', 'cartoes', 'gastos', 'banco'], casa: ['estoque', 'precos', 'compras'],
   melhorias: ['em-andamento', 'historico', 'novo-pedido'], robo: ['conexao', 'preferencias', 'diagnostico'],
 };
 function destinoAtual() {
@@ -708,17 +708,60 @@ let buscaAtual = null, logo = null, ultimaLeitura = null, falhaLeitura = false, 
 let telaAtual = '';
 const telas = { hoje: abaHoje, dinheiro: dinheiroComAtalhos, casa: abaCasa, melhorias: abaMelhorias, robo: abaRobo };
 
-function dinheiroComAtalhos(d) {
-  const [titulo, mes, ...corpo] = abaDinheiro(d);
-  const destinos = new Map([['Contas a pagar', 'contas'], ['O que foi este gasto?', 'gastos']]);
-  for (const h of corpo.filter((e) => e.tagName === 'H2')) {
-    const id = destinos.get(h.textContent);
-    if (id) {
-      h.id = id + '-titulo';
-      h.tabIndex = -1;
-    }
+const SECOES_DINHEIRO = [
+  ['resumo', 'Visão geral'], ['contas', 'Contas'], ['cartoes', 'Cartões'], ['gastos', 'Gastos'], ['banco', 'Banco'],
+];
+const TITULOS_DINHEIRO = new Map([
+  ['Contas a pagar', 'contas'], ['A receber', 'contas'],
+  ['Cartões', 'cartoes'], ['Compras parceladas', 'cartoes'],
+  ['O que foi este gasto?', 'gastos'], ['Compras por tipo', 'gastos'], ['Para onde foi o dinheiro', 'gastos'], ['Outros', 'gastos'],
+  ['No banco, mês a mês', 'banco'],
+]);
+
+function visaoDinheiro(d, conteudo) {
+  const agora = conteudo.find((no) => no.matches('.cartao:not(.resumo-mes)') && no.querySelector(':scope > .g.livre'));
+  if (agora) {
+    const valor = agora.querySelector(':scope > .g.livre');
+    const detalhes = [...agora.children].slice([...agora.children].indexOf(valor) + 1);
+    agora.classList.add('dinheiro-agora');
+    if (detalhes.length) agora.append(dobra('dinheiro-composicao', 'Ver composição', el('div', { class: 'dinheiro-composicao' }, detalhes)));
   }
-  return [cabecalho(titulo.textContent, mes.textContent + ' de ' + d.resumo.mes.slice(0, 4)), ...corpo];
+  const previsao = conteudo.find((no) => no.matches('.cartao.numeros, .cartao.resumo-mes'));
+  if (previsao) previsao.prepend(el('h3', { class: 'dinheiro-previsao' }, 'Previsão do mês'));
+  const contas = d.dia?.contas?.aPagar?.length || 0, gastos = d.dia?.aExplicar?.length || 0;
+  const pendencias = [
+    ['contas', contas, quantidade(contas, 'conta a pagar', 'contas a pagar')],
+    ['gastos', gastos, quantidade(gastos, 'gasto para classificar', 'gastos para classificar')],
+  ].filter(([, n]) => n > 0);
+  const acoes = pendencias.length ? el('div', { class: 'dinheiro-pendencias' }, el('h3', {}, 'Para resolver'),
+    el('div', { class: 'lista atalhos' }, pendencias.map(([parte, , rotulo]) =>
+      atalho('dinheiro/' + parte, [icone(parte === 'contas' ? 'R$' : '?'), el('span', {}, rotulo),
+        el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho')))) : null;
+  if (agora) return el('div', { class: 'dinheiro-resumo' }, el('div', { class: 'dinheiro-prioridades' }, agora, acoes),
+    conteudo.filter((no) => no !== agora));
+  return [
+    conteudo.length ? el('div', { class: 'dinheiro-resumo' }, conteudo) : vazio('Ainda não há um resumo para este mês.'),
+    acoes,
+  ];
+}
+
+function dinheiroComAtalhos(d, parte) {
+  // Reusa os valores, listas e ações que a aba já gera. Aqui só muda a apresentação.
+  const [titulo, mes, ...corpo] = abaDinheiro(d);
+  const secoes = new Map(SECOES_DINHEIRO.map(([id]) => [id, []]));
+  let grupo = 'resumo';
+  for (const no of corpo) {
+    if (no.tagName === 'H2') {
+      grupo = TITULOS_DINHEIRO.get(no.textContent) || grupo;
+      secoes.get(grupo).push(el('h3', { class: 'dinheiro-subtitulo' }, [...no.childNodes]));
+    } else secoes.get(grupo).push(no);
+  }
+  const atual = parte || 'resumo', secoesAtivas = secoes.get(atual);
+  const tituloSecao = SECOES_DINHEIRO.find(([id]) => id === atual)[1];
+  const conteudo = atual === 'resumo' ? visaoDinheiro(d, secoesAtivas)
+    : secoesAtivas.length ? secoesAtivas : el('p', { class: 'estado-vazio' }, 'Nenhum dado disponível nesta seção.');
+  return [cabecalho(titulo.textContent, mes.textContent + ' de ' + d.resumo.mes.slice(0, 4)),
+    el('div', { class: 'dinheiro-painel' }, subsecoes('dinheiro', atual, SECOES_DINHEIRO), secao(atual, tituloSecao, conteudo))];
 }
 
 function marcaPainel() {
@@ -829,7 +872,7 @@ function desenhar({ navegar = false } = {}) {
     }
     const alvo = parte && document.getElementById(parte + '-titulo');
     (alvo || principal.querySelector('h1'))?.focus({ preventScroll: true });
-    if (alvo && (aba === 'dinheiro' || aba === 'hoje')) alvo.scrollIntoView({ block: 'start' });
+    if (alvo && aba === 'hoje') alvo.scrollIntoView({ block: 'start' });
     else scrollTo(0, 0);
   }
 }

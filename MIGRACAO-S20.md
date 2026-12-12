@@ -6,6 +6,8 @@ Na revisão T-0010, abra **Casa → Preços** e filtre por situação. Em **Melh
 
 Na revisão T-0011, use **Melhorias → Histórico** para procurar um pedido pelo número. No celular, abra o pedido e volte à lista para conferir se a busca e o filtro foram mantidos. O endereço do pedido deve abrir os mesmos detalhes ao ser recarregado.
 
+Na revisão T-0012, abra **Dinheiro**, confira o valor disponível e a previsão do mês, e abra **Ver composição**. Depois abra **Contas**, **Cartões**, **Gastos** e **Banco**. Os atalhos de Hoje devem abrir a seção correspondente.
+
 > **Documento histórico.** A migração terminou em 12/12/2026 e foi além deste plano: a estação do WhatsApp e o cofre também estão no S20, e o notebook não roda mais nada. Onde este texto disser "fica no notebook", vale o `CONTEXTO-DEEPSEEK.md`, seções 16 a 20.
 
 Estado: **fase 0 concluída** em 12/12/2026.

@@ -244,6 +244,27 @@ select:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
   .historico-link:hover { background: var(--fundo); }
 }
 .grupo-preferencias { margin-top: 26px; }
+.dinheiro-painel .paginas + .secao > h2 { margin-bottom: 14px; }
+.dinheiro-resumo { display: grid; align-items: start; gap: 15px; }
+.dinheiro-resumo > .cartao, .dinheiro-prioridades > .cartao { margin: 0; }
+.dinheiro-agora { background: var(--realce); }
+.dinheiro-agora > .suave { color: var(--tinta); font-weight: 650; }
+.dinheiro-agora > .g.livre { font-size: clamp(1.9rem, 4.6vw, 2.8rem); overflow-wrap: anywhere; line-height: 1.14; margin: 7px 0 4px; }
+.dinheiro-agora > details { margin: 4px 0 0; }
+.dinheiro-agora > details > summary { width: fit-content; }
+.dinheiro-composicao { display: grid; gap: 5px; padding: 8px 0 0; border-top: 1px solid var(--linha); }
+.dinheiro-composicao .linha { align-items: baseline; }
+.dinheiro-composicao .linha > :last-child { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.dinheiro-previsao { grid-column: 1 / -1; margin-bottom: 7px; }
+.dinheiro-resumo .numeros .g { font-size: clamp(1.05rem, 2.25vw, 1.55rem); }
+.dinheiro-resumo .numeros .todo .g { font-size: clamp(1.25rem, 2.65vw, 1.85rem); }
+.dinheiro-pendencias { margin-top: 22px; }
+.dinheiro-painel .dinheiro-subtitulo { margin: 19px 0 7px; }
+.dinheiro-painel .dinheiro-subtitulo:first-of-type { margin-top: 12px; }
+.dinheiro-painel .item .botoes { align-items: center; }
+@media (min-width: 1020px) {
+  .dinheiro-resumo:has(.dinheiro-agora) { grid-template-columns: minmax(0, .84fr) minmax(0, 1.16fr); }
+}
 .preferencia { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .preferencia h3 + p, .processo h3 + p { margin-top: 3px; }
 .preferencia > div { min-width: 0; }
