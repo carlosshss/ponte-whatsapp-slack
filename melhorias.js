@@ -72,7 +72,10 @@ function pastasDeTrabalho({ base, cfg = {} }) {
 
 function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, perguntar = async () => false, ia = null, log = () => {} }) {
   const arqConfig = path.join(base, 'config.json');
-  const cfg = fs.existsSync(arqConfig) ? JSON.parse(fs.readFileSync(arqConfig, 'utf8')) : {};
+  // Configuração é opcional: sem arquivo (ou com JSON quebrado) usa os padrões, sem derrubar a ponte no boot.
+  let cfg = {};
+  try { cfg = JSON.parse(fs.readFileSync(arqConfig, 'utf8')) || {}; }
+  catch (e) { if (e.code !== 'ENOENT') log(`! melhorias: config.json inválido (${e.message}); usando as pastas padrão`); }
   const pastas = pastasDeTrabalho({ base, cfg });
   const M = (estado.melhorias = estado.melhorias || { seq: 0, itens: [] });
   M.itens = M.itens || [];

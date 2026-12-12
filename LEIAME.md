@@ -293,6 +293,17 @@ Para só procurar, sem mandar nada: `agenda Zé`, ou `procura contato Zé`. Só 
 
 `iniciar.bat` (com janela) continua funcionando. Os dois modos reiniciam a ponte sozinhos se ela cair (queda de internet, por exemplo). Nunca deixe duas pontes rodando ao mesmo tempo.
 
+## 6b. Pastas de trabalho (fora do repositório)
+
+As cópias de teste não ficam mais dentro da pasta do projeto — o histórico fica no git. Padrões:
+
+| Ferramenta | Pasta | Como trocar |
+|---|---|---|
+| Melhoria (`melhorias.js`) | `~/ponte-work/melhorias/<id>` e `~/ponte-work/backup-melhorias/<id>` | `"melhoriasPasta"` / `"melhoriasBackupPasta"` no `config.json` |
+| Coordenador (`coordenador.js`) | `~/ponte-work/multi/<id>` (worktree + branch `t/<id>`) | `"multiPasta"` no `config.json` ou `PONTE_MULTI` no ambiente |
+
+No Windows, `~` é `C:\Users\<seu usuário>`; no S20 (Termux) é `~/ponte-work`. Caminho relativo no config é resolvido a partir da pasta do projeto. `coordenador.js aplicar <id>` agora faz `git merge --no-ff` (e aborta sozinho em conflito); `descartar <id>` remove o worktree e a branch.
+
 ## 7. Códigos para scripts (opcional)
 
 Enquanto a ponte roda, scripts do PC podem pegar o último código de um contato autorizado:

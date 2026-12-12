@@ -146,3 +146,10 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Duas etapas para melhoria**: a nota do console manda explicar em 1–2 frases e perguntar "posso preparar?" antes de usar a ação `melhoria`; só depois a ponte prepara e volta a perguntar se aplica.
 - **Balcão serializado**: `pedidoLivre` entra numa fila (`filaPedidoLivre`) — duas mensagens seguidas no número de avisos não misturam respostas no mesmo canal.
 - **Sem WSL/Docker nesta máquina**: a validação POSIX (T-0006) fica para o próprio S20; os caminhos Linux só rodam quando o celular entrar.
+
+## 15. 12/12/2026 — Codex executou T-0002 e T-0003 (mergeados)
+- **T-0002 (`melhorias.js`)**: `pastasDeTrabalho({ base, cfg })` (exportada) com `melhoriasPasta`/`melhoriasBackupPasta`; padrão `~/ponte-work/melhorias` e `~/ponte-work/backup-melhorias`. Nada mais é criado dentro do repositório. Extra: leitura do `config.json` com try/catch (config quebrado não derruba o boot) — ajuste feito na revisão.
+- **T-0003 (`coordenador.js`)**: worktree + branch `t/<id>` em `~/ponte-work/multi/<id>` (ou `multiPasta`/`PONTE_MULTI`), `node_modules` por junction; `aplicar` = `git merge --no-ff` com travas (merge em andamento, worktree sujo, arquivo protegido) e `merge --abort`; `descartar` remove worktree e branch; `codex/deepseek/testar/diff` rodam no worktree. Corrigiu um bug real do Windows: caminho de worktree com grafia diferente (`CARLOS~1`) — resolvido com `fs.realpathSync.native`.
+- **Armadilha do Codex**: com `--sandbox workspace-write`, o agente **não consegue commitar** — o `.git/worktrees/<id>` fica fora do worktree e dá `Permission denied` no `index.lock`. Fluxo certo: o Codex entrega a mudança e **quem commita é o agente dono** (`git -C worktree commit`).
+- **Testes**: 129/129 nos dois; merges limpos em `43556a8`.
+- Documentado no LEIAME (6b) e AGENTS (npm.cmd/codex.cmd no Windows).
