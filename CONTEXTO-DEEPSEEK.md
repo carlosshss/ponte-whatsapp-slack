@@ -319,3 +319,11 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **`mercado.js`**: (a) se a busca falhar por limite, confere em segundo plano o link da oferta atual (atualiza preço/derruba se "esgotado"); (b) deduplica oferta da mesma loja com o mesmo preço; (c) ofertas com página "esgotado/indisponível/encerrada" saem da lista.
 - **Ketchup**: a promoção da Promobit (R$ 12,11) estava encerrada e saiu; o link do Mercado Livre (R$ 11,90) não expõe preço no HTML (só JS), então não dá para confirmar automaticamente.
 - **Nota**: o DeepSeek (eu) tem busca na web, mas só nesta conversa — não é chamável pelo painel. O caminho automático é Claude → ChatGPT/Codex.
+
+## 27. 12/12/2026 — monitor de ofertas de mercado pelos grupos do WhatsApp
+- **Novo módulo `ofertas.js`**: lê o que os grupos de mercado mandam (Fort Atacadista, Brasil Atacadista, Catarinão — configuráveis em `"mercados"` no `config.json`), extrai produto + preço das mensagens de texto (`R$ 4,99`, `DE R$ 30,00 POR R$ 24,90`), guarda **histórico** (`estado.ofertasMercado.hist`, até 4000) e cruza com o **estoque que está acabando** (`extras.listaEstoque()` com estado `acabou`/`pouco`).
+- **Alerta**: quando um produto do estoque baixo aparece nos grupos, avisa no número de avisos (1x por produto+loja por dia) com loja, produto e preço.
+- **Comandos**: `mercados` (grupos monitorados vistos), `ofertas` (ofertas recentes / as que casam com o estoque), `historico <produto>` (mínimo, média e última por loja).
+- **Número de avisos**: grupos eram descartados em `avisos-baileys.js` (`@g.us` → continue). Agora existe `onGrupo`: o número de avisos repassa grupos com nome de mercado e a ponte grava no mesmo `grupos/AAAA-MM-DD.jsonl` que o `grupos.js` usa. Só grupos de mercado entram (filtro por nome).
+- **Limites conhecidos**: só **texto** (fotos/encartes ainda não são lidos — próximo passo é visão pelo Codex); o **Fort não tem grupo** (é link de encarte) — a página é JS e ainda não é lida; grupos do número principal já eram gravados e também são lidos.
+- Deploy feito; avisos reconectou como 5547933838183 e o primeiro `tique()` rodou sem erro (0 ofertas ainda — falta o número entrar nos grupos).

@@ -3330,3 +3330,24 @@ test('fluxo: saldo no fim do mês por banco, somando o guardado', () => {
   assert.deepEqual([r[0].conta, r[0].guardado], [1500, 0], 'sobra de rendimento não vira guardado');
   assert.equal(saldosPorMes(trs, ['2026-12'], { contas: [{ nome: 'A', valor: 1 }] }), null);
 });
+
+test('ofertas: lê o grupo do mercado, casa com o que está acabando e guarda histórico', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-of-'));
+  fs.mkdirSync(path.join(base, 'grupos'));
+  const hoje = require('./saude').dia(new Date());
+  const linhas = [
+    { g: 'x', n: 'Fort Atacadista Rio do Sul', de: 'fort', t: Date.now(), x: 'Leite Integral 1L R$ 4,99\nArroz 5kg DE R$ 30,00 POR R$ 24,90' },
+    { g: 'y', n: 'Grupo da família', de: 'tia', t: Date.now(), x: 'Almoço domingo R$ 20,00' },
+  ];
+  fs.writeFileSync(path.join(base, 'grupos', hoje + '.jsonl'), linhas.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  const estado = {}, avisos = [];
+  const extras = { listaEstoque: () => [{ nome: 'leite', estado: 'acabou' }, { nome: 'arroz', estado: 'pouco' }, { nome: 'cafe', estado: 'tem' }] };
+  const o = require('./ofertas').criarOfertas({ base, cfg: {}, estado, salvarEstado() {}, extras, avisar: async (t) => avisos.push(t) });
+  const r = await o.tique();
+  assert.equal(r.novos, 2, 'só o grupo do mercado entra');
+  assert.equal(estado.ofertasMercado.hist.length, 2);
+  assert.match(avisos[0], /leite.*4,99/i);
+  assert.match(o.historico('leite'), /Fort Atacadista/);
+  assert.equal((await o.tique()).novos, 0, 'não conta a mesma mensagem duas vezes');
+});

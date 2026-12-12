@@ -1,0 +1,147 @@
+// Ofertas de mercado monitoradas pelos grupos do WhatsApp.
+// O grupos.js já grava todas as mensagens de grupo em grupos/AAAA-MM-DD.jsonl; aqui a gente
+// relê o que veio dos grupos de mercado (Fort, Brasil Atacadista, Catarinão...), extrai
+// produto + preço, guarda o histórico e avisa quando algo que está acabando aparece em oferta.
+//
+// Config (config.json, opcional):
+//   "mercados": [{"loja":"Fort Atacadista","nomes":["fort atacadista","fort"]}, ...]
+// Sem config, usa os três mercados padrão.
+const fs = require('fs');
+const path = require('path');
+const { dia } = require('./saude');
+
+const MERCADOS_PADRAO = [
+  { loja: 'Fort Atacadista', nomes: ['fort atacadista', 'fort'] },
+  { loja: 'Brasil Atacadista', nomes: ['brasil atacadista', 'brasil'] },
+  { loja: 'Catarinão', nomes: ['catarinão', 'catarinao'] },
+];
+
+const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const tokens = (s) => norm(s).split(/[^a-z0-9]+/).filter((p) => p.length > 2 && !/^\d/.test(p)).map((p) => p.replace(/s$/, ''));
+
+/** Linhas com preço viram ofertas: "Leite 1L R$ 4,99", "DE R$ 8,99 POR R$ 5,49", "Arroz 5kg 24,90". */
+function extrairOfertas(texto) {
+  const out = [];
+  for (const linha of String(texto || '').split(/\n|;|\|/).map((t) => t.trim()).filter(Boolean)) {
+    const precos = [...linha.matchAll(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2})/gi)];
+    if (!precos.length) continue;
+    const ultimo = precos[precos.length - 1];
+    const preco = Number(ultimo[1].replace(/\./g, '').replace(',', '.'));
+    if (!(preco > 0 && preco < 10000)) continue;
+    let produto = linha.slice(0, precos[0].index).replace(/r\$\s*$/i, '').replace(/[•*\-–—:]+$/g, '').trim();
+    produto = produto.replace(/^(de|por|oferta|promo[çc][ãa]o|imperd[íi]vel)\s+/i, '').trim();
+    if (produto.length < 3) continue;
+    out.push({ produto: produto.slice(0, 70), preco });
+  }
+  return out;
+}
+
+function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () => {}, extras = null, avisar = async () => {}, log = () => {} }) {
+  const O = (estado.ofertasMercado = estado.ofertasMercado || {});
+  O.hist = O.hist || []; O.visto = O.visto || []; O.grupos = O.grupos || {};
+  O.avisado = O.avisado || {};
+  const mercados = Array.isArray(cfg.mercados) && cfg.mercados.length ? cfg.mercados : MERCADOS_PADRAO;
+  const vistos = new Set(O.visto.slice(-3000));
+  const pasta = path.join(base, 'grupos');
+
+  const lojaDoGrupo = (nome) => {
+    const n = norm(nome);
+    const m = mercados.find((x) => (x.nomes || [x.loja]).some((k) => n.includes(norm(k))));
+    return m ? m.loja : null;
+  };
+  const casa = (produto, item) => {
+    const alvo = tokens(item);
+    if (!alvo.length) return false;
+    const p = tokens(produto);
+    return alvo.every((t) => p.includes(t));
+  };
+  const baixos = () => {
+    if (!extras) return [];
+    try {
+      return extras.listaEstoque().filter((e) => e.estado === 'acabou' || e.estado === 'pouco').map((e) => e.nome);
+    } catch { return []; }
+  };
+
+  /** Lê os arquivos de grupo de hoje/ontem e processa o que ainda não foi visto. */
+  async function tique() {
+    const dias = [dia(new Date()), dia(new Date(Date.now() - 86400000))];
+    const novos = [];
+    for (const d of dias) {
+      let linhas = [];
+      try { linhas = fs.readFileSync(path.join(pasta, d + '.jsonl'), 'utf8').split('\n').filter(Boolean); } catch { continue; }
+      for (const l of linhas) {
+        let j; try { j = JSON.parse(l); } catch { continue; }
+        const loja = lojaDoGrupo(j.n);
+        if (!loja) continue;
+        const chave = `${loja}|${j.t}|${String(j.x).slice(0, 60)}`;
+        if (vistos.has(chave)) continue;
+        if (!O.grupos[j.n]) O.grupos[j.n] = { loja, n: 0, ultimo: 0 };
+        O.grupos[j.n].n += 1; O.grupos[j.n].ultimo = j.t;
+        for (const o of extrairOfertas(j.x)) {
+          O.hist.push({ loja, produto: o.produto, preco: o.preco, grupo: j.n, quando: j.t, de: j.de || '' });
+          novos.push({ loja, ...o, quando: j.t });
+        }
+        vistos.add(chave);
+      }
+    }
+    if (!novos.length) { if (O.hist.length > 4000) O.hist = O.hist.slice(-4000); return { novos: 0 }; }
+    if (O.hist.length > 4000) O.hist = O.hist.slice(-4000);
+    O.visto = [...vistos].slice(-3000);
+    const alertas = [];
+    for (const o of novos) {
+      for (const item of baixos()) {
+        if (!casa(o.produto, item)) continue;
+        const chave = `${item}|${o.loja}`;
+        if (O.avisado[chave] && Date.now() - O.avisado[chave] < 86400000) continue;
+        O.avisado[chave] = Date.now();
+        alertas.push(`🛒 *${item}* está acabando e o *${o.loja}* está com *${o.produto}* por R$ ${o.preco.toFixed(2).replace('.', ',')} (${dia(new Date(o.quando))}).`);
+      }
+    }
+    salvarEstado();
+    if (alertas.length) {
+      log(`ofertas: ${novos.length} oferta(s), ${alertas.length} alerta(s)`);
+      await avisar('🛒 Ofertas de mercado\n' + alertas.slice(0, 6).join('\n')).catch(() => {});
+    }
+    return { novos: novos.length, alertas: alertas.length };
+  }
+
+  /** Histórico de um produto: mínimo, média e última por loja (para ver se vale a pena). */
+  function historico(termo) {
+    const t = String(termo || '').trim();
+    if (!t) return '';
+    const itens = O.hist.filter((h) => casa(h.produto, t));
+    if (!itens.length) return `Ainda não tenho oferta de *${t}* nos grupos de mercado.`;
+    const por = {};
+    for (const h of itens) {
+      const p = (por[h.loja] = por[h.loja] || { min: Infinity, soma: 0, n: 0, ultimo: 0 });
+      p.min = Math.min(p.min, h.preco); p.soma += h.preco; p.n += 1;
+      if (h.quando >= p.ultimo) { p.ultimo = h.quando; p.ultimoPreco = h.preco; }
+    }
+    const linhas = Object.entries(por).map(([loja, p]) => `• ${loja}: mín R$ ${p.min.toFixed(2).replace('.', ',')}, média R$ ${(p.soma / p.n).toFixed(2).replace('.', ',')}, última R$ ${p.ultimoPreco.toFixed(2).replace('.', ',')} (${p.n} oferta(s))`);
+    return `📈 *${t}* — histórico:\n${linhas.join('\n')}`;
+  }
+
+  function lista() {
+    const recentes = O.hist.slice(-80).reverse();
+    const matches = [];
+    for (const h of recentes) if (baixos().some((i) => casa(h.produto, i))) matches.push(h);
+    const linhas = (matches.length ? matches : recentes).slice(0, 8).map((h) => `• ${h.loja}: ${h.produto} — R$ ${h.preco.toFixed(2).replace('.', ',')}`);
+    const grupos = Object.entries(O.grupos).map(([n, g]) => `${n} (${g.loja})`).join(', ');
+    return `🛒 *Ofertas de mercado*${grupos ? `\nGrupos: ${grupos}` : ''}\n${linhas.length ? linhas.join('\n') : 'Ainda não vi ofertas. Os grupos monitorados são: ' + mercados.map((m) => m.loja).join(', ') + '.'}`;
+  }
+
+  async function comando(t) {
+    const s = String(t || '').trim();
+    if (!/^(ofertas?|mercados?|hist[óo]rico)(\s|$)/i.test(s)) return null;
+    if (/^mercados?$/i.test(s)) return lista();
+    const m = s.match(/^hist[óo]rico\s+(.{2,})$/i);
+    if (m) return historico(m[1]);
+    const m2 = s.match(/^ofertas?\s+(.{2,})$/i);
+    if (m2) return historico(m2[1]);
+    return lista();
+  }
+
+  return { tique, comando, historico, lista, extrairOfertas, ehMercado: (nome) => !!lojaDoGrupo(nome) };
+}
+
+module.exports = { criarOfertas, extrairOfertas, MERCADOS_PADRAO };
