@@ -210,6 +210,12 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - A Visão geral destaca o disponível agora ao lado da previsão do mês no notebook. As listas e detalhes estão em Contas, Cartões, Gastos e Banco.
 - A apresentação usa os mesmos valores e controles de `abaDinheiro`. A composição do disponível abre sob demanda e os atalhos de Hoje continuam levando à seção correspondente.
 
+## T-0013 — Experiência de Melhorias, Robô, Hoje e Casa
+
+- Melhorias agrupa as decisões em aberto, separa a proposta das ações secundárias e volta para a lista ao enviar um novo pedido.
+- Robô mostra os atalhos de manutenção e preferências. O registro abre no próprio processo e pode ser fechado ou atualizado.
+- Hoje agrupa pendências por assunto e mostra a agenda por data. Casa prioriza o estoque em falta e permite buscar e ordenar as compras registradas.
+
 ## T-0011 — Navegação no histórico de melhorias
 
 - Histórico tem lista e leitura lado a lado no notebook. No celular, o pedido abre numa tela própria e a volta preserva busca e filtro.

@@ -40,15 +40,15 @@ h2[tabindex] { scroll-margin-top: 12px; }
 .titulo-pagina { margin-bottom: 23px; }
 .titulo-pagina p { margin-top: 6px; }
 .grade-hoje { display: grid; align-items: start; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: clamp(18px, 3vw, 30px); }
-.grade-hoje > div:nth-child(2) > :first-child h2 { margin-top: 0; }
 .resumo-hoje {
   display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 150px;
   padding: clamp(18px, 3vw, 28px); border-radius: var(--raio); overflow: hidden; color: #e0f4ea;
   background: radial-gradient(ellipse at 100% 0%, #286653, transparent 70%), #164639;
 }
-.resumo-hoje .legenda { font-size: .82rem; font-weight: 650; }
 .resumo-hoje .chamada { font-size: clamp(1.85rem, 4.5vw, 2.75rem); font-weight: 720; letter-spacing: -.052em; color: #fff; line-height: 1.1; margin: 5px 0 8px; }
-.resumo-hoje p:last-child { font-size: .9rem; }
+.resumo-hoje-acoes { display: flex; flex-wrap: wrap; gap: 5px 10px; }
+.atalho-resumo-hoje { display: inline-flex; align-items: center; min-height: 44px; color: #f2fff7; padding: 5px 10px; border: 1px solid #c6f1dc66; border-radius: 8px; font-size: .86rem; font-weight: 650; text-decoration: none; }
+.atalho-resumo-hoje:focus-visible, .atalho-resumo-hoje:hover { outline-color: #fff; background: #b3e7cb1a; }
 .resumo-icone { display: grid; flex: 0 0 auto; place-items: center; width: clamp(42px, 6vw, 72px); aspect-ratio: 1; border-radius: 50%; border: 1px solid #a7dbc47d; background: #b3e7cb1a; font-size: clamp(1.55rem, 4vw, 2.65rem); line-height: 1; }
 .cartao, .lista, .estoque-item { background: var(--cartao); border: 1px solid var(--linha); border-radius: var(--raio); box-shadow: var(--sombra); margin: 10px 0; }
 .cartao { padding: clamp(14px, 2.4vw, 20px); min-width: 0; }
@@ -67,15 +67,22 @@ h2[tabindex] { scroll-margin-top: 12px; }
 .pend .corpo { flex: 1; min-width: 0; padding-top: 2px; }
 .pend .suave { margin-top: 3px; }
 .atalhos { overflow: hidden; }
-.salto-atalhos { display: none; }
 .atalho { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 53px; padding: 8px 13px; color: var(--tinta); text-decoration: none; font-size: .91rem; font-weight: 650; border-top: 1px solid var(--linha); }
 .atalho:first-child { border-top: 0; }
 .atalho:focus-visible { outline-offset: -3px; }
 .atalho .simbolo { color: var(--ok); font-size: 1rem; }
 .atalho .seta { color: var(--suave); font-size: 1.35rem; }
-.compromisso { display: flex; gap: 12px; align-items: center; }
-.calendario { flex: 0 0 43px; min-height: 48px; display: grid; align-content: center; text-align: center; background: var(--fundo); border: 1px solid var(--linha); border-radius: 9px; color: var(--suave); font-size: .73rem; line-height: 1.12; }
-.calendario strong { color: var(--tinta); font-size: 1.12rem; }
+.hoje-atalhos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.hoje-atalhos .atalho { border-top: 0; }
+.hoje-atalhos .atalho + .atalho { border-left: 1px solid var(--linha); }
+.grupo-hoje + .grupo-hoje { margin-top: 16px; }
+.grupo-hoje h3 { display: flex; gap: 9px; align-items: center; }
+.grupo-hoje h4 { margin: 0; line-height: 1.35; }
+.hoje-agenda h3 { display: flex; justify-content: space-between; gap: 8px; }
+.hoje-agenda ul { margin: 9px 0 0; padding: 0; list-style: none; }
+.hoje-agenda li + li { padding-top: 8px; margin-top: 8px; border-top: 1px solid var(--linha); }
+.agenda-conta { display: grid; min-height: 44px; align-content: center; color: var(--tinta); text-decoration: none; }
+.agenda-conta:hover .nome { text-decoration: underline; }
 .suave { color: var(--suave); font-size: .88rem; }
 .erro { color: var(--ruim); }
 .ok { color: var(--ok); }
@@ -243,7 +250,6 @@ select:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
   .historico-link[data-selecionado] { background: transparent; border-color: transparent; }
   .historico-link:hover { background: var(--fundo); }
 }
-.grupo-preferencias { margin-top: 26px; }
 .dinheiro-painel .paginas + .secao > h2 { margin-bottom: 14px; }
 .dinheiro-resumo { display: grid; align-items: start; gap: 15px; }
 .dinheiro-resumo > .cartao, .dinheiro-prioridades > .cartao { margin: 0; }
@@ -265,6 +271,35 @@ select:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
 @media (min-width: 1020px) {
   .dinheiro-resumo:has(.dinheiro-agora) { grid-template-columns: minmax(0, .84fr) minmax(0, 1.16fr); }
 }
+.grade-melhorias, .novo-pedido-grade, .robo-preferencias-grade { display: grid; gap: 14px; align-items: start; }
+.grade-melhorias, .robo-preferencias-grade { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+.novo-pedido-grade { grid-template-columns: minmax(0, 1.4fr) minmax(235px, .8fr); }
+.novo-pedido-grade > .cartao, .cartao-melhoria { margin: 0; }
+.etapas-pedido { padding-left: 20px; margin-bottom: 0; color: var(--suave); }
+.etapas-pedido li + li { margin-top: 8px; }
+.fila-melhorias { margin-top: 18px; }
+.fila-melhorias h3 { margin-bottom: 8px; display: flex; gap: 8px; align-items: center; }
+.melhoria-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.cartao-melhoria h4 { margin: 10px 0; line-height: 1.4; font-size: 1.04rem; }
+.melhoria-resposta { padding: 11px 13px; border-radius: 9px; background: var(--fundo); }
+.melhoria-resposta strong { color: var(--suave); font-size: .84rem; }
+.melhoria-resposta p { margin-top: 4px; }
+.melhoria-secundarias { margin-top: 7px; }
+.melhoria-secundarias details { margin: 0; }
+.escrever-melhoria > p { margin-top: 5px; }
+.escrever-melhoria textarea[aria-invalid="true"] { border-color: var(--ruim); }
+.robo-preferencias-grupo > .linha { margin-bottom: 4px; }
+.robo-preferencias-grupo > .linha > :last-child { white-space: nowrap; }
+.robo-atalhos .atalho > span:nth-child(2) { display: grid; }
+.robo-atalho { color: var(--ok); font-weight: 620; display: inline-flex; align-items: center; min-height: 44px; }
+.indicador meter { display: block; width: 100%; height: 10px; }
+.registro-agente { margin-top: 12px; padding: 8px 12px; border-radius: 9px; background: var(--fundo); }
+.registro-agente pre { margin-bottom: 4px; }
+.resumo-filtro { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.resumo-filtro .leve { min-height: 35px; padding-inline: 6px; color: var(--ok); }
+.estoque-filtros button { gap: 6px; }
+.estoque-item details { margin: 2px 0 0; }
+.estoque-item summary { width: fit-content; }
 .preferencia { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .preferencia h3 + p, .processo h3 + p { margin-top: 3px; }
 .preferencia > div { min-width: 0; }
@@ -304,6 +339,9 @@ select:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
   .painel { grid-template-columns: 180px minmax(0, 1fr); }
   .lateral { padding-inline: 11px; }
   .pagina { padding-inline: 24px; }
+  .hoje-atalhos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hoje-atalhos .atalho:nth-child(odd) { border-left: 0; }
+  .hoje-atalhos .atalho:nth-child(n+3) { border-top: 1px solid var(--linha); }
 }
 @media (max-width: 780px) {
   .painel { display: block; }
@@ -329,8 +367,7 @@ select:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
   .marca-painel { font-size: .92rem; gap: 6px; }
   .marca-icone { width: 30px; height: 30px; }
   .resumo-hoje { min-height: 122px; }
-  .salto-atalhos { display: inline-flex; align-items: center; min-height: 44px; color: var(--ok); font-size: .88rem; font-weight: 650; }
-  .salto-atalhos + .secao h2 { margin-top: .25rem; }
+  .novo-pedido-grade { grid-template-columns: 1fr; }
 }
 
 .g.livre { font-size: 1.7rem; font-weight: 720; letter-spacing: -.03em; line-height: 1.2; margin-bottom: 8px; font-variant-numeric: tabular-nums; }

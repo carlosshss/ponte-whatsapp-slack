@@ -8,6 +8,8 @@ Na revisão T-0011, use **Melhorias → Histórico** para procurar um pedido pel
 
 Na revisão T-0012, abra **Dinheiro**, confira o valor disponível e a previsão do mês, e abra **Ver composição**. Depois abra **Contas**, **Cartões**, **Gastos** e **Banco**. Os atalhos de Hoje devem abrir a seção correspondente.
 
+Na revisão T-0013, confira os pedidos em **Melhorias → Em andamento** e o formulário de **Novo pedido**. Em **Robô → Diagnóstico**, abra e feche um registro. Em **Hoje**, confira a agenda por data. Em **Casa**, filtre o estoque e busque nas compras registradas.
+
 > **Documento histórico.** A migração terminou em 12/12/2026 e foi além deste plano: a estação do WhatsApp e o cofre também estão no S20, e o notebook não roda mais nada. Onde este texto disser "fica no notebook", vale o `CONTEXTO-DEEPSEEK.md`, seções 16 a 20.
 
 Estado: **fase 0 concluída** em 12/12/2026.

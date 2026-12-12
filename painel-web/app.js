@@ -4,7 +4,7 @@ const raiz = document.getElementById('raiz'), recado = document.getElementById('
 let csrf = '', D = null, emAcao = false;
 const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['melhorias', '✧', 'Melhorias'], ['robo', '⚙︎', 'Robô']];
 const DESTINOS = {
-  hoje: ['atalhos'], dinheiro: ['resumo', 'contas', 'cartoes', 'gastos', 'banco'], casa: ['estoque', 'precos', 'compras'],
+  hoje: ['atalhos', 'pendencias', 'agenda'], dinheiro: ['resumo', 'contas', 'cartoes', 'gastos', 'banco'], casa: ['estoque', 'precos', 'compras'],
   melhorias: ['em-andamento', 'historico', 'novo-pedido'], robo: ['conexao', 'preferencias', 'diagnostico'],
 };
 function destinoAtual() {
@@ -145,15 +145,19 @@ function telaLogin(semSenha, msg) {
 }
 
 // ---------- Hoje ----------
+function grupoPendencia(p) {
+  const tipos = p.acoes.map((a) => a.corpo?.acao || a.aba);
+  if (p.icone === '🔴' || tipos.includes('robo')) return 'Prioridade';
+  if (p.icone === '🧾' || p.icone === '💳' || tipos.some((t) => ['pagar', 'copiarMes', 'dinheiro', 'contaNossa'].includes(t))) return 'Dinheiro';
+  if (tipos.includes('melhorias')) return 'Melhorias';
+  if (p.icone === '🏷️' || tipos.some((t) => ['estoque', 'casa', 'procurarNome', 'procurarTudo'].includes(t))) return 'Casa';
+  return 'Outros avisos';
+}
+
 function abaHoje(d) {
   const n = d.hoje.length;
   const agora = new Date();
   const data = maiuscula(agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
-  const atencao = el('div', { class: 'resumo-hoje' }, el('div', {},
-    el('p', { class: 'legenda' }, 'Visão geral'),
-    el('p', { class: 'chamada' }, n ? (n === 1 ? '1 pendência' : n + ' pendências') : 'Tudo em dia'),
-    el('p', {}, n ? 'Veja abaixo o que precisa de você.' : 'Nenhuma pendência para resolver agora.')),
-  el('span', { class: 'resumo-icone', 'aria-hidden': 'true' }, n ? '☼' : '✓'));
   const destino = (a) => {
     if (a.aba === 'dinheiro') return a.rotulo === 'Responder' ? 'dinheiro/gastos' : 'dinheiro/contas';
     if (a.aba === 'robo') return 'robo/conexao';
@@ -167,14 +171,17 @@ function abaHoje(d) {
     if (a.aba) return atalho(destino(a), a.rotulo, classe);
     return botao(a.rotulo, a.corpo, { classe: i ? '' : 'on', depois: a.depois === 'casa' ? 'casa/precos' : a.depois });
   };
-  const pendencias = n ? secao('pendencias', 'Para resolver', lista(d.hoje.map((p) =>
-    el('article', { class: 'item pend' }, el('span', { class: 'ic', 'aria-hidden': 'true' }, p.icone),
-      el('div', { class: 'corpo' }, el('h3', { class: 'nome' }, p.titulo), p.texto ? el('p', { class: 'suave' }, p.texto) : null,
-        p.acoes.length ? el('div', { class: 'botoes' }, p.acoes.map(acaoDe)) : null))))) : null;
+  const grupos = new Map(['Prioridade', 'Dinheiro', 'Casa', 'Melhorias', 'Outros avisos'].map((titulo) => [titulo, []]));
+  for (const p of d.hoje) grupos.get(grupoPendencia(p)).push(p);
+  const pendencias = secao('pendencias', 'Para resolver', n ? [...grupos].filter(([, itens]) => itens.length).map(([titulo, itens]) =>
+    el('div', { class: 'grupo-hoje' }, el('h3', {}, titulo, el('span', { class: 'suave' }, itens.length)),
+      lista(itens.map((p) => el('article', { class: 'item pend' }, el('span', { class: 'ic', 'aria-hidden': 'true' }, p.icone),
+        el('div', { class: 'corpo' }, el('h4', { class: 'nome' }, p.titulo), p.texto ? el('p', { class: 'suave' }, p.texto) : null,
+          p.acoes.length ? el('div', { class: 'botoes' }, p.acoes.map(acaoDe)) : null)))))) : el('p', { class: 'estado-vazio' }, 'Nenhuma pendência agora.'));
   const atalhos = [
     ['dinheiro/contas', 'R$', 'Contas do mês'],
     ['casa/estoque', '⌂', 'Estoque da casa'],
-    ['casa/precos', '↘', 'Preços acompanhados'],
+    ['casa/precos', '↘', 'Ver preços'],
     ['melhorias/novo-pedido', '✧', 'Pedir uma melhoria'],
   ];
   const inicioDia = new Date(agora), limite = new Date(agora);
@@ -182,19 +189,30 @@ function abaHoje(d) {
   limite.setHours(0, 0, 0, 0);
   limite.setDate(limite.getDate() + 8);
   const prox = [...d.compromissos.map((c) => ({ q: new Date(c.quando), t: c.texto, l: c.local, h: true })),
-    ...((d.dia && d.dia.contas && d.dia.contas.aPagar) || []).map((c) => ({ q: new Date(c.data + 'T12:00:00'), t: c.nome + ' · ' + reais(c.valor) }))]
+    ...((d.dia && d.dia.contas && d.dia.contas.aPagar) || []).map((c) => ({ q: new Date(c.data + 'T12:00:00'), t: c.nome, valor: c.valor }))]
     .filter((x) => x.q >= (x.h ? agora.getTime() - 3600000 : inicioDia.getTime()) && x.q < limite).sort((a, b) => a.q - b.q);
-  const agenda = prox.length ? lista(prox.map((x) => el('div', { class: 'item compromisso' },
-    el('time', { class: 'calendario', datetime: x.q.toISOString(), 'aria-label': x.q.toLocaleDateString('pt-BR') },
-      el('strong', {}, String(x.q.getDate()).padStart(2, '0')), x.q.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '')),
-    el('div', {}, el('div', { class: 'nome' }, x.t), x.h ? el('div', { class: 'suave' },
-      [x.q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), x.l].filter(Boolean).join(' · ')) : null))))
-    : el('div', { class: 'cartao' }, vazio('Nenhum compromisso ou conta a vencer no período.'));
-  return [cabecalho('Hoje', data), el('div', { class: 'grade-hoje' },
-    el('div', {}, atencao, atalho('hoje/atalhos', 'Ir para os atalhos ↓', 'salto-atalhos'), pendencias),
-    el('div', {}, secao('atalhos', 'Acesso rápido', el('div', { class: 'lista atalhos' }, atalhos.map(([href, marca, titulo]) =>
+  const dias = new Map();
+  for (const x of prox) {
+    const dia = x.q.toDateString();
+    if (!dias.has(dia)) dias.set(dia, []);
+    dias.get(dia).push(x);
+  }
+  const agenda = prox.length ? el('div', { class: 'lista hoje-agenda' }, [...dias.values()].map((itens) => {
+    const q = itens[0].q;
+    const dia = q.toDateString() === agora.toDateString() ? 'Hoje' : maiuscula(q.toLocaleDateString('pt-BR', { weekday: 'long' }));
+    return el('div', { class: 'item' }, el('h3', {}, dia, el('time', { class: 'suave', datetime: q.toISOString() },
+      q.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }))),
+    el('ul', {}, itens.map((x) => el('li', {}, x.h ? el('div', {}, el('div', { class: 'nome' }, x.t), el('div', { class: 'suave' },
+      [x.q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), x.l].filter(Boolean).join(' · ')))
+      : atalho('dinheiro/contas', [el('span', { class: 'nome' }, x.t), el('span', { class: 'suave' }, 'Vencimento · ' + reais(x.valor))], 'agenda-conta')))));
+  })) : el('p', { class: 'estado-vazio' }, 'Nenhum compromisso ou conta a vencer no período.');
+  const resumo = el('div', { class: 'resumo-hoje' }, el('div', {}, el('p', { class: 'chamada' }, n ? quantidade(n, 'pendência', 'pendências') : 'Tudo em dia'),
+    el('div', { class: 'resumo-hoje-acoes' }, n ? atalho('hoje/pendencias', 'Para resolver ↓', 'atalho-resumo-hoje') : null,
+      atalho('hoje/agenda', 'Ver agenda ↓', 'atalho-resumo-hoje'))), el('span', { class: 'resumo-icone', 'aria-hidden': 'true' }, n ? '☼' : '✓'));
+  return [cabecalho('Hoje', data), resumo,
+    secao('atalhos', 'Acesso rápido', el('div', { class: 'lista atalhos hoje-atalhos' }, atalhos.map(([href, marca, titulo]) =>
       atalho(href, [icone(marca), el('span', {}, titulo), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho')))),
-    secao('agenda', 'Hoje e próximos 7 dias', agenda)))];
+    el('div', { class: 'grade-hoje' }, pendencias, secao('agenda', 'Agenda dos próximos dias', agenda))];
 }
 
 // ---------- Dinheiro ----------
@@ -366,6 +384,11 @@ function filtravel(id, dica, opcoes, linhas, classe, vazioOriginal, vazioFiltro)
   const resultado = el('span', { class: 'suave', role: 'status' });
   const grupo = el('div', { class: classe }, linhas.map((l) => l.no));
   const semItens = el('p', { class: 'estado-vazio' }, linhas.length ? vazioFiltro : vazioOriginal);
+  const limpar = el('button', { type: 'button', class: 'leve', 'data-foco': id + '-limpar', onclick: () => {
+    limparCampos(busca, estado);
+    filtrar();
+    busca.focus();
+  } }, 'Limpar filtros');
   const filtrar = () => {
     const termo = normalizarBusca(busca.value).replace(/^#/, '');
     let n = 0;
@@ -376,11 +399,13 @@ function filtravel(id, dica, opcoes, linhas, classe, vazioOriginal, vazioFiltro)
     resultado.textContent = quantidade(n, 'resultado', 'resultados');
     semItens.hidden = !!n;
     grupo.hidden = !n;
+    limpar.hidden = !busca.value && !estado.value;
   };
   busca.addEventListener('input', filtrar);
   estado.addEventListener('input', filtrar);
   filtrar();
-  return [linhas.length ? el('div', { class: 'ferramentas' }, busca, estado, resultado) : null, grupo, semItens];
+  return [linhas.length ? el('div', { class: 'ferramentas' }, busca, estado,
+    el('div', { class: 'resumo-filtro' }, resultado, limpar)) : null, grupo, semItens];
 }
 function estoqueDaCasa(estoque) {
   const novo = campoNovo('novo-item', 'Adicionar ao estoque', 'Ex.: arroz', 'Adicionar', (nome) => ({ acao: 'estoqueNovo', nome }));
@@ -389,13 +414,14 @@ function estoqueDaCasa(estoque) {
   const total = el('p', { class: 'suave', role: 'status' });
   const semItens = vazio('Nenhum item com esse filtro.');
   busca.addEventListener('input', atualizarFiltro);
-  const opcoes = [['', 'Todos'], ...ESTADOS_ESTOQUE.slice(1)];
+  const opcoes = [['', 'Todos'], ['acabou', 'Acabou'], ['acabando', 'Acabando'], ['tem', 'Tem']];
+  const ordem = new Map([['acabou', 0], ['acabando', 1], ['tem', 3]]);
   const filtros = opcoes.map(([k, r]) =>
     el('button', { type: 'button', class: 'filtro', 'data-foco': 'filtro-' + k, onclick: () => {
       filtroEstoque = k;
       atualizarFiltro();
-    } }, r));
-  const linhas = estoque.map((e) => {
+    } }, r, el('span', { class: 'suave' }, k ? estoque.filter((e) => e.estado === k).length : estoque.length)));
+  const linhas = [...estoque].sort((a, b) => (ordem.get(a.estado) ?? 2) - (ordem.get(b.estado) ?? 2) || a.nome.localeCompare(b.nome, 'pt-BR')).map((e) => {
     const nome = maiuscula(e.nome);
     const titulo = el('h3', { class: 'nome' }, nome);
     const status = ESTADOS_ESTOQUE.find(([k]) => k === e.estado);
@@ -406,8 +432,9 @@ function estoqueDaCasa(estoque) {
       classe: c, extra: { 'aria-pressed': String(e.estado === k) },
     }));
     const linha = el('article', { class: 'item estoque-item' }, el('div', { class: 'linha' },
-      el('div', {}, titulo, el('span', { class: 'selo ' + (status?.[2] || '') }, status?.[1] || 'Sem estado')), remover),
-    el('div', { class: 'tres', role: 'group', 'aria-label': 'Estoque de ' + nome }, controles));
+      titulo, el('span', { class: 'selo ' + (status?.[2] || '') }, status?.[1] || 'Sem estado')),
+    el('div', { class: 'tres', role: 'group', 'aria-label': 'Estoque de ' + nome }, controles),
+    dobra('gerir-estoque-' + e.nome, 'Opções do item', remover));
     return { e, linha };
   });
   function atualizarFiltro() {
@@ -423,8 +450,8 @@ function estoqueDaCasa(estoque) {
     semItens.hidden = !!visiveis;
   }
   atualizarFiltro();
-  return secao('estoque', 'Estoque', novo, el('label', {}, 'Buscar no estoque', busca),
-    el('div', { class: 'botoes', role: 'group', 'aria-label': 'Filtrar estoque' }, filtros),
+  return secao('estoque', 'Estoque', el('div', { class: 'acao-secao' }, dobra('adicionar-estoque', 'Adicionar item ao estoque', novo)),
+    el('label', {}, 'Buscar no estoque', busca), el('div', { class: 'botoes estoque-filtros', role: 'group', 'aria-label': 'Filtrar estoque' }, filtros),
     total, semItens, el('div', { class: 'grade-estoque' }, linhas.map(({ linha }) => linha)));
 }
 
@@ -480,16 +507,36 @@ function cartaoPreco(p) {
       resumo ? el('p', { class: 'suave' }, resumo) : null,
       p.pago ? el('p', { class: 'preco-referencia' }, p.pago) : null),
     el('div', { class: 'rodape-preco' }, el('div', { class: 'botoes' }, link,
-      produto ? botao(p.tipo === 'buscando' ? 'Buscando…' : 'Procurar agora', { acao: 'procurar', id: p.id }, { extra: { disabled: p.tipo === 'buscando' } }) : null),
-    dobra(chave, 'Detalhes', resumo !== p.texto ? el('p', { class: 'suave' }, p.texto) : null, el('div', { class: 'botoes' }, conferir, gerir))));
+      produto ? botao(p.tipo === 'buscando' ? 'Buscando…' : 'Procurar agora', { acao: 'procurar', id: p.id }, { extra: { disabled: p.tipo === 'buscando' }, rotuloLongo: 'Procurar preço de ' + p.nome }) : null),
+    dobra(chave, 'Detalhes da busca', resumo !== p.texto ? el('p', { class: 'suave' }, p.texto) : null, el('div', { class: 'botoes' }, conferir, gerir))));
 }
 
 function comprasRegistradas(compras) {
-  return secao('compras', 'Maiores gastos por produto', el('p', { class: 'suave' }, 'Compras registradas nos últimos 90 dias'),
-    compras.length ? el('div', { class: 'lista' }, el('table', { class: 'tabela-compras' },
-      el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Produto'), el('th', { scope: 'col' }, 'Registros'), el('th', { scope: 'col' }, 'Total gasto'))),
-      el('tbody', {}, compras.map((m) => el('tr', {}, el('th', { scope: 'row' }, maiuscula(m.nome)), el('td', {}, m.vezes), el('td', { class: 'valor' }, reais(m.total)))))))
-      : el('p', { class: 'estado-vazio' }, 'Nenhuma compra registrada nesse período.'));
+  const titulo = 'Compras registradas';
+  if (!compras.length) return secao('compras', titulo, el('p', { class: 'estado-vazio' }, 'Nenhuma compra registrada nos últimos 90 dias.'));
+  const busca = campo('compras-busca', 'input', { type: 'search', 'aria-label': 'Buscar produto comprado', placeholder: 'Buscar produto comprado' });
+  const criterio = campo('compras-ordem', 'select', { 'aria-label': 'Ordenar compras por' });
+  criterio.append(el('option', { value: 'valor' }, 'Maior gasto'), el('option', { value: 'frequencia' }, 'Mais registros'));
+  criterio.value = rascunhos.get('compras-ordem') || 'valor';
+  const linhas = el('tbody');
+  const tabela = el('div', { class: 'lista' }, el('table', { class: 'tabela-compras' }, el('thead', {},
+    el('tr', {}, el('th', { scope: 'col' }, 'Produto'), el('th', { scope: 'col' }, 'Registros'), el('th', { scope: 'col' }, 'Total gasto'))), linhas));
+  const contagem = el('span', { class: 'suave', role: 'status' });
+  const semItens = el('p', { class: 'estado-vazio' }, 'Nenhum produto encontrado.');
+  function atualizar() {
+    const termo = normalizarBusca(busca.value);
+    const itens = compras.filter((m) => normalizarBusca(m.nome).includes(termo));
+    if (criterio.value === 'frequencia') itens.sort((a, b) => b.vezes - a.vezes);
+    linhas.replaceChildren(...itens.map((m) => el('tr', {}, el('th', { scope: 'row' }, maiuscula(m.nome)), el('td', {}, m.vezes), el('td', { class: 'valor' }, reais(m.total)))));
+    tabela.hidden = !itens.length;
+    semItens.hidden = !!itens.length;
+    contagem.textContent = quantidade(itens.length, 'produto', 'produtos');
+  }
+  busca.addEventListener('input', atualizar);
+  criterio.addEventListener('input', atualizar);
+  atualizar();
+  return secao('compras', titulo, el('p', { class: 'suave' }, 'Produtos com maior gasto nos últimos 90 dias.'),
+    el('div', { class: 'ferramentas' }, busca, criterio, contagem), tabela, semItens);
 }
 
 // ---------- Melhorias ----------
@@ -529,7 +576,9 @@ function leituraHistorico(registro) {
 }
 
 function historicoMelhorias(encerradas, id) {
-  if (!encerradas.length && !id) return secao('historico', 'Histórico de melhorias', el('p', { class: 'estado-vazio' }, 'Nenhuma melhoria encerrada.'));
+  if (!encerradas.length && !id) return secao('historico', 'Histórico de melhorias',
+    el('div', { class: 'cartao' }, vazio('As melhorias aplicadas e descartadas aparecem aqui.'),
+      el('div', { class: 'botoes' }, atalho('melhorias/em-andamento', 'Ver pedidos em andamento'))));
   const busca = campo('historico-busca', 'input', { type: 'search', 'aria-label': 'Buscar no histórico', placeholder: 'Assunto, #número ou trecho', autocomplete: 'off' });
   const quantidadePedidos = el('p', { class: 'suave', role: 'status' });
   const vazia = el('p', { class: 'historico-vazio', hidden: true }, 'Nenhum pedido corresponde à busca e ao filtro.');
@@ -608,46 +657,83 @@ function historicoMelhorias(encerradas, id) {
     resultados, el('div', { class: 'historico-detalhe' }, voltar, detalhe)));
 }
 
+const acaoMelhoria = (rotulo, corpo, op = {}) => botao(rotulo, corpo, { rota: '/api/melhorias', ...op });
+
+function escreverMelhoria(pedido) {
+  const novo = !pedido, chave = novo ? 'nova-melhoria' : 'ajuste-' + pedido.id, minimo = novo ? 8 : 2;
+  const dica = novo ? 'Diga onde acontece, o que incomoda e como gostaria que funcionasse.' : 'Diga qual parte da proposta precisa mudar.';
+  const t = campo(chave, 'textarea', { rows: novo ? '6' : '3', maxlength: '4000', 'aria-describedby': chave + '-dica ' + chave + '-erro' });
+  const erro = el('p', { id: chave + '-erro', role: 'alert', class: 'erro', hidden: true });
+  let enviado = '';
+  t.addEventListener('input', () => { erro.hidden = true; t.removeAttribute('aria-invalid'); });
+  return el('div', { class: 'escrever-melhoria' }, el('label', {}, novo ? 'O que você gostaria de melhorar?' : 'O que precisa mudar?', t),
+    el('p', { class: 'suave', id: chave + '-dica' }, dica), erro,
+    el('div', { class: 'botoes' }, acaoMelhoria(novo ? 'Enviar pedido' : 'Enviar ajuste', () => {
+      if (t.value.trim().replace(/\s+/g, ' ').length < minimo) {
+        erro.textContent = novo ? 'Descreva a melhoria com um pouco mais de detalhe.' : 'Escreva o ajuste antes de enviar.';
+        erro.hidden = false;
+        t.setAttribute('aria-invalid', 'true');
+        t.focus();
+        return null;
+      }
+      enviado = t.value;
+      return novo ? { acao: 'nova', texto: enviado } : { acao: 'mudar', id: pedido.id, texto: enviado };
+    }, { classe: 'on', chave: chave + '-enviar', depois: novo ? 'melhorias/em-andamento' : '',
+      aoDar: () => { if (rascunhos.get(chave) === enviado) limparCampos(t); } })));
+}
+
+function cartaoMelhoria(x) {
+  const status = { debate: x.esperaVoce ? 'Proposta para revisar' : 'Aguardando proposta', pronta: 'Pronta para aplicar',
+    fazendo: 'Em execução', falhou: 'Precisa de nova tentativa' };
+  const texto = x.estado === 'debate' ? x.resposta : ['pronta', 'falhou'].includes(x.estado) ? x.resumo : '';
+  const acoes = {
+    debate: x.esperaVoce ? ['Autorizar execução', 'fazer'] : ['Pedir resposta novamente', 'pensar'],
+    pronta: x.reinicio ? ['Aplicar e reiniciar', 'aplicar e reiniciar'] : ['Aplicar melhoria', 'aplicar'],
+    falhou: ['Tentar de novo', 'fazer'],
+  }[x.estado];
+  const somenteLeitura = x.estado === 'fazendo';
+  return el('article', { class: 'cartao cartao-melhoria' },
+    el('div', { class: 'melhoria-meta' }, el('span', { class: 'suave' }, '#' + x.id), etiqueta(status[x.estado] || x.rotulo, x.esperaVoce ? 'atencao' : 'info')),
+    el('h4', { class: 'nome' }, x.titulo || x.texto || 'Melhoria ' + x.id),
+    texto ? el('div', { class: 'melhoria-resposta' }, el('strong', {}, x.estado === 'debate' ? 'Proposta' : 'Resultado'), el('p', { class: 'quebra' }, texto)) : null,
+    x.estado === 'pronta' && x.testes ? el('p', { class: 'suave' }, x.testes) : null,
+    acoes ? el('div', { class: 'botoes' }, acaoMelhoria(acoes[0], { acao: acoes[1], id: x.id }, {
+      classe: 'on', pergunta: acoes[1] === 'aplicar e reiniciar' ? 'Aplicar agora e reiniciar a ponte?' : '',
+    })) : null,
+    el('div', { class: 'melhoria-secundarias' },
+      x.titulo && x.texto && x.titulo !== x.texto ? dobra('original-' + x.id, 'Ver pedido original', el('p', { class: 'quebra' }, x.texto)) : null,
+      conversaMelhoria(x),
+      somenteLeitura ? null : dobra('mudar' + x.id, 'Responder ou pedir ajuste', escreverMelhoria(x)),
+      somenteLeitura ? null : acaoMelhoria('Descartar', { acao: 'descartar', id: x.id }, {
+        classe: 'leve', rotuloLongo: 'Descartar melhoria ' + x.id, pergunta: 'Descartar a melhoria #' + x.id + '?',
+      })));
+}
+
 function abaMelhorias(d, parte, id) {
-  const l = d.melhorias || [], andamento = [];
-  const abertas = l.filter((x) => !['aplicada', 'descartada'].includes(x.estado)).sort((a, b) => Number(b.esperaVoce) - Number(a.esperaVoce) || b.id - a.id);
+  const l = d.melhorias || [];
+  const abertas = l.filter((x) => !['aplicada', 'descartada'].includes(x.estado)).sort((a, b) => b.id - a.id);
   const encerradas = l.filter((x) => ['aplicada', 'descartada'].includes(x.estado)).sort((a, b) => b.id - a.id);
   const o = [cabecalho('Melhorias'), subsecoes('melhorias', parte || 'em-andamento', [
     ['em-andamento', 'Em andamento', abertas.length], ['historico', 'Histórico', encerradas.length], ['novo-pedido', 'Novo pedido'],
   ])];
   if (parte === 'historico') return [...o, historicoMelhorias(encerradas, id)];
-  const mb = (rotulo, corpo, op = {}) => botao(rotulo, corpo, { rota: '/api/melhorias', ...op });
-  const escrever = (chave, rotuloCampo, dica, rotulo, montar) => {
-    const t = campo(chave, 'textarea', { rows: '3', placeholder: dica });
-    return el('div', {}, el('label', {}, rotuloCampo, t), el('div', { class: 'botoes' }, mb(rotulo, () => {
-      if (!t.value.trim()) { t.focus(); return null; }
-      return montar(t.value);
-    }, { classe: 'on', chave: chave + '-enviar', aoDar: () => limparCampos(t) })));
-  };
-  const novoPedido = secao('novo-pedido', 'Pedir uma melhoria', el('div', { class: 'cartao' },
-    escrever('nova-melhoria', 'O que você gostaria de melhorar?', '', 'Enviar pedido', (t) => ({ acao: 'nova', texto: t }))));
-  if (parte === 'novo-pedido') return [...o, novoPedido];
-  const paradas = l.filter((x) => x.faltaReiniciar);
-  if (paradas.length) andamento.push(el('div', { class: 'cartao destaque' }, el('h3', { class: 'nome' }, 'Aguardando reinício'),
-    el('p', {}, quantidade(paradas.length, 'melhoria aplicada aguarda o reinício', 'melhorias aplicadas aguardam o reinício')),
-    el('div', { class: 'botoes' }, atalho('melhorias/historico', 'Ver histórico'), botaoReiniciar())));
-  if (!abertas.length && !paradas.length) andamento.push(el('div', { class: 'cartao' }, vazio('Nenhuma melhoria em andamento.')));
-  for (const x of abertas) {
-    const texto = x.estado === 'debate' ? x.resposta : x.estado === 'pronta' ? x.resumo : '', bs = [];
-    if (x.estado === 'debate') bs.push(x.esperaVoce ? mb('Pode fazer', { acao: 'fazer', id: x.id }, { classe: 'on' }) : mb('Responder de novo', { acao: 'pensar', id: x.id }));
-    if (x.estado === 'pronta') bs.push(x.reinicio ? mb('Começar a usar', { acao: 'aplicar e reiniciar', id: x.id }, { classe: 'on', pergunta: 'O robô vai reiniciar e fica uns 2 minutos fora do ar. Pode ser agora?' }) : mb('Começar a usar', { acao: 'aplicar', id: x.id }, { classe: 'on' }));
-    if (x.estado === 'falhou') bs.push(mb('Tentar de novo', { acao: 'fazer', id: x.id }, { classe: 'on' }));
-    if (x.estado !== 'fazendo') bs.push(mb('Descartar', { acao: 'descartar', id: x.id }, { pergunta: 'Descartar esta melhoria?' }));
-    const titulo = x.titulo || x.texto || 'Melhoria ' + x.id;
-    const longo = texto && texto.length > 320;
-    andamento.push(el('article', { class: 'cartao' }, el('div', { class: 'linha' }, el('h3', { class: 'nome' }, titulo), el('span', { class: 'suave' }, '#' + x.id)),
-      el('span', { class: 'selo' + (x.esperaVoce ? ' b' : '') }, x.rotulo),
-      texto && !longo ? el('p', { class: 'quebra' }, texto) : null, longo ? dobra('ler' + x.id, 'Ler detalhes', el('p', { class: 'quebra' }, texto)) : null,
-      bs.length ? el('div', { class: 'botoes' }, bs) : null,
-      conversaMelhoria(x),
-      x.estado !== 'fazendo' ? dobra('mudar' + x.id, 'Pedir um ajuste', escrever('ajuste-' + x.id, 'O que você quer mudar?', '', 'Enviar', (t) => ({ acao: 'mudar', id: x.id, texto: t }))) : null));
-  }
-  return [...o, secao('em-andamento', 'Melhorias em andamento', andamento)];
+  if (parte === 'novo-pedido') return [...o, secao('novo-pedido', 'Pedir uma melhoria', el('div', { class: 'novo-pedido-grade' },
+    el('div', { class: 'cartao' }, escreverMelhoria()), el('aside', { class: 'cartao' }, el('h3', {}, 'Como o pedido segue'),
+      el('ol', { class: 'etapas-pedido' }, el('li', {}, 'Você descreve a mudança.'), el('li', {}, 'A proposta aparece em Em andamento para você revisar.'),
+        el('li', {}, 'Quando estiver pronta, você decide se quer aplicar.')))))];
+  const paradas = encerradas.filter((x) => x.faltaReiniciar);
+  const ordemDecisao = { pronta: 0, debate: 1, falhou: 2 };
+  const decidir = abertas.filter((x) => x.esperaVoce).sort((a, b) => (ordemDecisao[a.estado] ?? 3) - (ordemDecisao[b.estado] ?? 3));
+  const acompanhando = abertas.filter((x) => !x.esperaVoce);
+  const fila = (titulo, pedidos) => pedidos.length ? el('div', { class: 'fila-melhorias' }, el('h3', {}, titulo, el('span', { class: 'suave' }, pedidos.length)),
+    el('div', { class: 'grade-melhorias' }, pedidos.map(cartaoMelhoria))) : null;
+  return [...o, secao('em-andamento', 'Melhorias em andamento',
+    paradas.length ? el('div', { class: 'cartao destaque' }, el('h3', { class: 'nome' }, 'Aguardando reinício'),
+      el('p', {}, quantidade(paradas.length, 'melhoria aplicada aguarda o reinício', 'melhorias aplicadas aguardam o reinício')),
+      el('div', { class: 'botoes' }, atalho('melhorias/historico/' + paradas[0].id, paradas.length === 1 ? 'Ver melhoria' : 'Ver última melhoria'), botaoReiniciar())) : null,
+    fila('Para decidir', decidir), fila('Em acompanhamento', acompanhando),
+    !abertas.length ? el('div', { class: 'cartao' }, vazio('Nenhum pedido em andamento.'),
+      el('div', { class: 'botoes' }, atalho('melhorias/novo-pedido', 'Pedir melhoria', 'bt on'), encerradas.length ? atalho('melhorias/historico', 'Ver histórico') : null)) : null)];
 }
 const botaoReiniciar = (classe = '') => botao('Reiniciar o robô', {}, { rota: '/api/reiniciar', classe, pergunta: 'O robô faz os testes, reinicia e fica uns 2 minutos fora do ar. Pode ser agora?' });
 
@@ -670,50 +756,66 @@ function preferencia(a, rota, [titulo, descricao] = [maiuscula(a.nome)]) {
     { rota, classe: 'interruptor', rotuloLongo: titulo, extra: { role: 'switch', 'aria-checked': String(a.ligado) } }));
 }
 function preferenciasRobo(d) {
-  return secao('preferencias', 'Preferências',
-    d.opcoes.length ? el('div', {}, el('h3', {}, 'O que aparece no chat'),
-      lista(d.opcoes.map((a) => preferencia(a, '/api/opcoes', NOMES_CHAT[a.chave])))) : null,
-    d.avisos.length ? el('div', { class: 'grupo-preferencias' }, el('h3', {}, 'Avisos que você recebe'),
-      el('p', { class: 'suave' }, 'Os lembretes que você pede sempre chegam.'),
-      lista(d.avisos.map((a) => preferencia(a, '/api/avisos'))),
-      dobra('avisos-em-lote', 'Configurar todos os avisos', el('div', { class: 'botoes' },
+  const grupo = (titulo, opcoes, texto, rota, nomes, rodape) => opcoes.length ? el('div', { class: 'robo-preferencias-grupo' },
+    el('div', { class: 'linha' }, el('h3', {}, titulo), el('span', { class: 'suave' }, opcoes.filter((a) => a.ligado).length + ' de ' + opcoes.length + ' ativados')),
+    el('p', { class: 'suave' }, texto), lista(opcoes.map((a) => preferencia(a, rota, nomes?.[a.chave]))), rodape) : null;
+  return secao('preferencias', 'Preferências', el('div', { class: 'robo-preferencias-grade' },
+    grupo('Mensagens no chat', d.opcoes, 'Escolha quais detalhes aparecem nas respostas e nos avisos de andamento.', '/api/opcoes', NOMES_CHAT),
+    grupo('Avisos que você recebe', d.avisos, 'Os lembretes que você pede sempre chegam.', '/api/avisos', null,
+      dobra('avisos-em-lote', 'Alterar todos os tipos de aviso', el('div', { class: 'botoes' },
         botao('Ligar todos', { chave: 'todos', ligado: true }, { rota: '/api/avisos' }),
-        botao('Desligar todos', { chave: 'todos', ligado: false }, { rota: '/api/avisos', pergunta: 'Desligar todos os avisos?' })))) : null);
+        botao('Desligar todos', { chave: 'todos', ligado: false }, { rota: '/api/avisos', pergunta: 'Desligar todos os avisos?' }))))),
+    !d.opcoes.length && !d.avisos.length ? vazio('Nenhuma preferência disponível.') : null);
+}
+
+async function carregarRegistro(nome) {
+  const requisicao = { nome, carregando: true };
+  registro = requisicao;
+  desenhar();
+  try {
+    const r = await api('/api/agentes/log?nome=' + encodeURIComponent(nome) + '&linhas=120');
+    if (registro !== requisicao) return;
+    registro = { nome, texto: r.texto || 'Nenhuma linha registrada.' };
+    desenhar();
+    const pre = document.querySelector('#registro-agente pre');
+    if (pre) { pre.scrollTop = pre.scrollHeight; pre.focus(); }
+  } catch (e) {
+    if (registro !== requisicao) return;
+    if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
+    else {
+      registro = { nome, erro: e.status ? e.message : 'Não consegui carregar o registro.' };
+      desenhar();
+    }
+  }
 }
 
 function diagnosticoRobo(d) {
   const s = d.servidor || {}, ia = d.ias;
-  const log = el('div', { class: 'cartao', id: 'registro-agente', hidden: !registro },
-    registro && el('h3', {}, 'Registro de ' + (NOMES_PROCESSOS[registro.nome]?.[0] || registro.nome)),
-    registro && el('pre', { class: 'log', tabindex: '0', 'aria-label': 'Conteúdo do registro' }, registro.texto));
-  const verLog = (n) => el('button', { type: 'button', 'data-foco': 'registro-' + n, onclick: async () => {
-    try {
-      const r = await api('/api/agentes/log?nome=' + encodeURIComponent(n) + '&linhas=120');
-      if (!csrf) return;
-      registro = { nome: n, texto: r.texto || '(vazio)' };
-      desenhar();
-      const pre = document.querySelector('#registro-agente pre');
-      if (pre) { pre.scrollTop = pre.scrollHeight; pre.focus(); }
-    } catch (x) {
-      if (x.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
-      else avisar(x.message, true);
-    }
-  } }, 'Ver registro');
   const tec = (d.agentes || []).map((a) => {
     const [nome, detalhe] = NOMES_PROCESSOS[a.nome] || [a.descricao];
-    return el('article', { class: 'item linha processo' },
+    const aberto = registro?.nome === a.nome;
+    const ver = el('button', { type: 'button', 'data-foco': 'registro-' + a.nome, 'aria-expanded': String(aberto), onclick: () => {
+      if (aberto) { registro = null; desenhar(); } else carregarRegistro(a.nome);
+    } }, aberto ? 'Fechar registro' : 'Ver registro');
+    return el('article', { class: 'item processo-registro' }, el('div', { class: 'linha processo' },
       el('div', {}, el('h3', { class: 'nome' }, nome), detalhe ? el('p', { class: 'suave' }, detalhe) : null),
       etiqueta(a.vivo ? 'No ar' : 'Parado', a.vivo ? 'bom' : 'atencao'),
-      el('div', { class: 'botoes' }, verLog(a.nome),
+      el('div', { class: 'botoes' }, ver,
         a.reiniciavel ? botao('Reiniciar', { nome: a.nome }, {
           rota: '/api/agentes/reiniciar', rotuloLongo: 'Reiniciar ' + nome, classe: 'leve',
           pergunta: 'Reiniciar ' + nome + '?' + (a.aviso ? '\n\n' + a.aviso : ''),
-        }) : null));
+        }) : null)),
+    aberto ? el('div', { id: 'registro-agente', class: 'registro-agente' },
+      registro.carregando ? el('p', { class: 'suave', role: 'status' }, 'Carregando registro…')
+        : el('div', {}, el('div', { class: 'linha' }, el('span', { class: 'suave' }, 'Últimas 120 linhas'),
+          el('button', { type: 'button', class: 'leve', onclick: () => carregarRegistro(a.nome) }, registro.erro ? 'Tentar novamente' : 'Atualizar registro')),
+        registro.erro ? el('p', { class: 'erro', role: 'alert' }, registro.erro)
+          : el('pre', { class: 'log', tabindex: '0', 'aria-label': 'Registro de ' + nome }, registro.texto))) : null);
   });
   const uso = ia && ia.uso ? ia.uso.chamadas + ' chamadas de IA hoje' + (ia.uso.usd ? ' (US$ ' + Number(ia.uso.usd).toFixed(2) + ')' : '') : '';
   const sistema = [s.nome, s.plataforma, s.node && 'Node ' + s.node, s.processoMb && 'Robô usa ' + s.processoMb + ' MB', uso].filter(Boolean);
   return secao('diagnostico', 'Diagnóstico', tec.length ? lista(tec) : el('p', { class: 'estado-vazio' }, 'Nenhum processo para exibir.'),
-    log, sistema.length ? dobra('sistema', 'Informações do sistema', el('ul', { class: 'suave' }, sistema.map((t) => el('li', {}, t)))) : null);
+    sistema.length ? dobra('sistema', 'Informações do sistema', el('ul', { class: 'suave' }, sistema.map((t) => el('li', {}, t)))) : null);
 }
 
 function abaRobo(d, parte) {
@@ -721,16 +823,25 @@ function abaRobo(d, parte) {
   if (parte === 'preferencias') return [...o, preferenciasRobo(d)];
   if (parte === 'diagnostico') return [...o, diagnosticoRobo(d)];
   const s = d.servidor || {}, e = s.estacao || {}, ia = d.ias;
-  const st = (n, t, classe = '') => el('div', { class: 'cartao indicador' }, el('dt', {}, n), el('dd', { class: classe }, t));
-  const linhas = [st('WhatsApp', e.ok ? (e.pronto ? 'Conectado' : 'Desconectado') : 'Fora do ar', e.pronto && e.ok ? 'ok' : 'aviso')];
+  const st = (n, t, classe = '', nota) => el('div', { class: 'cartao indicador' }, el('dt', {}, n), el('dd', { class: classe }, t),
+    nota ? el('dd', { class: 'suave' }, nota) : null);
+  const conectado = e.pronto && e.ok;
+  const linhas = [st('WhatsApp', e.ok ? (e.pronto ? 'Conectado' : 'Desconectado') : 'Fora do ar', conectado ? 'ok' : 'aviso',
+    conectado ? null : atalho('robo/diagnostico', 'Ver diagnóstico', 'robo-atalho'))];
   if (ia) {
     const disponivel = ia.claude?.estado === 'disponivel';
     linhas.push(st('Assistente', ia.modo === 'deepseek' ? 'DeepSeek ativo' : disponivel ? 'Claude disponível' : ia.claude?.voltaAs ? 'Claude volta às ' + ia.claude.voltaAs : 'Claude indisponível',
       disponivel || ia.modo === 'deepseek' ? 'ok' : 'aviso'));
   }
-  if (s.memoria?.total > 0) linhas.push(st('Memória em uso', Math.round((1 - s.memoria.livre / s.memoria.total) * 100) + '%'));
+  if (s.memoria?.total > 0) {
+    const uso = Math.round(Math.max(0, Math.min(1, 1 - s.memoria.livre / s.memoria.total)) * 100);
+    linhas.push(st('Memória em uso', uso + '%', '', el('meter', { min: 0, max: 100, high: 90, optimum: 0, value: uso, 'aria-label': 'Memória em uso' })));
+  }
   if (s.disco) linhas.push(st('Armazenamento livre', (s.disco.livre / 1073741824).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' GB'));
   o.push(secao('conexao', 'Conexão e servidor', el('dl', { class: 'indicadores' }, linhas),
+    el('div', { class: 'lista robo-atalhos' },
+      atalho('robo/preferencias', [icone('⚙︎'), el('span', {}, el('strong', {}, 'Preferências'), el('span', { class: 'suave' }, 'Mensagens no chat e tipos de aviso')), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho'),
+      atalho('robo/diagnostico', [icone('↻'), el('span', {}, el('strong', {}, 'Diagnóstico'), el('span', { class: 'suave' }, 'Estado dos processos e registros')), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho')),
     dobra('manutencao', 'Manutenção', el('div', { class: 'botoes' }, botaoReiniciar(), ia ? botao(ia.modo === 'deepseek' ? 'Voltar para o Claude' : 'Usar só o DeepSeek', { modo: ia.modo === 'deepseek' ? 'auto' : 'deepseek' }, { rota: '/api/ia' }) : null))));
   o.push(el('button', { type: 'button', class: 'leve', 'data-foco': 'sair', onclick: async () => {
     try { await api('/api/sair', {}); abrirLogin(); }
