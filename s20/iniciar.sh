@@ -23,7 +23,20 @@ subir() {
   sleep 1
 }
 
-subir ia
+# A IA roda dentro do Ubuntu (proot-distro), porque os CLIs do Claude e do Codex
+# não têm binário nativo para Android/Termux. Proot compartilha a rede: 127.0.0.1:3993.
+subir_ia() {
+  if pgrep -f "node .*ia\.js" >/dev/null 2>&1; then
+    echo "ia já está rodando (pid $(pgrep -f "node .*ia\.js" | head -n1))"
+    return 0
+  fi
+  nohup proot-distro login ubuntu -- bash -lc \
+    'cd /data/data/com.termux/files/home/ponte && exec node ia.js' >> "s20/logs/ia-proot.log" 2>&1 &
+  echo "ia (proot) subiu (pid $!)"
+  sleep 2
+}
+
+subir_ia
 subir vigia
 subir ponte
 
