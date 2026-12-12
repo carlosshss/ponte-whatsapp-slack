@@ -1,12 +1,13 @@
 // Leitura de documentos e imagens que os contatos mandam (PDF, foto, print,
 // texto). O arquivo vai para uma pasta temporária só dele e o Claude Code local
 // o lê com a ferramenta Read (que entende PDF e imagem), presa a essa pasta.
+// Fotos vão primeiro ao ChatGPT (Codex), que as descreve; sem ele (ou se falhar), o Claude lê como os demais.
 // O resultado fica guardado em documentos.json para não ler duas vezes.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { perguntarAoClaude } = require('./rascunho');
+const { perguntarAoClaude, descreverFoto } = require('./rascunho');
 
 const INSTRUCOES_LEITURA = `Você lê documentos recebidos no WhatsApp (PDF, imagem, print, texto) e passa o conteúdo para outro assistente, que está conversando com quem mandou.
 Leia o arquivo indicado com a ferramenta Read e responda só neste formato:
@@ -77,6 +78,17 @@ function criarLeitorDeDocumentos({ exeClaude, cfg, log, arquivoCache }) {
       if (!media || !media.data) throw new Error('não consegui baixar o arquivo');
       const ext = extensaoDe(media.mimetype, media.filename);
       if (!ext) throw new Error(`formato não suportado (${media.mimetype})`);
+      const pronto = (saida, como) => {
+        const item = { ...separar(saida), arquivo: media.filename || '', tipo: media.mimetype, lidoEm: new Date().toISOString() };
+        guardar(id, item);
+        log(`documentos: ${como}: ${item.resumo.slice(0, 100)}`);
+        return item;
+      };
+      // Foto: primeiro o modelo que lê imagens; se não houver ou falhar, o Claude lê o arquivo, como os demais.
+      if (['jpg', 'png', 'webp', 'gif'].includes(ext)) {
+        const descricao = await descreverFoto({ buffer: Buffer.from(media.data, 'base64'), mimetype: `image/${ext}`, legenda: msg.body || '' });
+        if (descricao) return pronto(descricao, 'foto descrita');
+      }
       const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-doc-'));
       const arq = path.join(pasta, `documento.${ext}`);
       fs.writeFileSync(arq, Buffer.from(media.data, 'base64'));
@@ -84,10 +96,7 @@ function criarLeitorDeDocumentos({ exeClaude, cfg, log, arquivoCache }) {
       try {
         const saida = await perguntarAoClaude(exeClaude, cfg.documentoModelo || 'sonnet',
           `Leia o arquivo ${arq} e responda no formato pedido.`, INSTRUCOES_LEITURA, { ferramentas: 'Read', pasta });
-        const item = { ...separar(saida), arquivo: media.filename || '', tipo: media.mimetype, lidoEm: new Date().toISOString() };
-        guardar(id, item);
-        log(`documentos: lido em ${Math.round((Date.now() - inicio) / 1000)}s: ${item.resumo.slice(0, 100)}`);
-        return item;
+        return pronto(saida, `lido em ${Math.round((Date.now() - inicio) / 1000)}s`);
       } finally {
         fs.rmSync(pasta, { recursive: true, force: true });
       }

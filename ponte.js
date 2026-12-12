@@ -1883,6 +1883,22 @@ async function iniciarSlack() {
   iaExterna = ia;
   require('./rascunho').definirReserva((entrada, sistema) => ia.reserva(entrada, sistema, (t) => avisar(t, null, { imediato: true })));
   require('./rascunho').definirPreferencia(() => ia.assumiu());
+  // Foto recebida: um modelo que lê imagens (o mesmo da ponte) descreve o conteúdo, e o assistente responde com base na descrição.
+  require('./rascunho').definirDescreverImagem(({ buffer, mimetype, legenda }) => {
+    if (cfg.reservaComArquivos === false || !ia.temCodex()) return null; // sem o ChatGPT (Codex): o Claude lê, como antes
+    const os = require('os');
+    const ext = ((mimetype || '').split('/')[1] || 'jpg').split(';')[0].replace(/[^a-z0-9]/gi, '') || 'jpg';
+    const arq = path.join(os.tmpdir(), `ponte-foto-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`);
+    fs.writeFileSync(arq, buffer);
+    const pedido = [
+      'Descreva esta imagem em português do Brasil, de forma objetiva e completa, para que outra pessoa consiga responder sobre ela sem vê-la.',
+      'Diga o que aparece, o tipo de imagem (foto, print de tela, documento, comprovante, produto, etc.) e transcreva todo texto legível (valores, datas, nomes, códigos).',
+      legenda ? `Legenda enviada junto: ${legenda}` : '',
+      'Responda neste formato:\nRESUMO: <uma ou duas frases sobre o que é a imagem>\nCONTEÚDO:\n<a descrição completa e o texto legível>',
+    ].filter(Boolean).join('\n');
+    return ia.codexArquivos(pedido, 'Você descreve imagens para um assistente. Responda só no formato pedido, sem comentários.',{ imagens: [arq], timeoutMs: 2 * 60000 })
+      .finally(() => { try { fs.unlinkSync(arq); } catch { /* já foi */ } });
+  });
   if (ia.temCodex() || ia.temDeepseek()) log(`IA de reserva: ${[ia.temCodex() ? 'ChatGPT (Codex)' : '', ia.temDeepseek() ? 'DeepSeek' : ''].filter(Boolean).join(' → ')}.`);
   melhorias = require('./melhorias').criarMelhorias({
     base: BASE, estado, salvarEstado, log, ia,

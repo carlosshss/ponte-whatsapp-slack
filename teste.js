@@ -375,6 +375,29 @@ test('documentos: separa resumo e conteúdo, e o agente vê o conteúdo', () => 
   assert.deepEqual(a, { acao: 'ler_documento', apelido: 'caixa', pergunta: 'qual o prazo?' });
 });
 
+test('documentos: foto é descrita pelo modelo que lê imagens', async () => {
+  const fs = require('fs'), path = require('path');
+  const rasc = require('./rascunho');
+  const { criarLeitorDeDocumentos } = require('./documentos');
+  const pasta = fs.mkdtempSync(path.join(require('os').tmpdir(), 'ponte-teste-'));
+  try {
+    let recebido;
+    rasc.definirDescreverImagem(async (foto) => { recebido = foto; return 'RESUMO: Um boleto.\nCONTEÚDO:\nValor: R$ 10'; });
+    const L = criarLeitorDeDocumentos({ exeClaude: 'nao-existe', cfg: {}, log() {}, arquivoCache: path.join(pasta, 'docs.json') });
+    const msg = { id: { _serialized: 'foto1' }, type: 'image', body: 'quanto é?', downloadMedia: async () => ({ data: Buffer.from('x').toString('base64'), mimetype: 'image/jpeg' }) };
+    const r = await L.ler(msg);
+    assert.equal(r.resumo, 'Um boleto.');
+    assert.equal(r.conteudo, 'Valor: R$ 10');
+    assert.equal(recebido.legenda, 'quanto é?');
+    assert.equal(L.lido(msg).resumo, 'Um boleto.');
+    rasc.definirDescreverImagem(async () => { throw new Error('fora do ar'); });
+    assert.equal(await rasc.descreverFoto({}), null);
+  } finally {
+    rasc.definirDescreverImagem(null);
+    fs.rmSync(pasta, { recursive: true, force: true });
+  }
+});
+
 test('formatos: formulário (Flow), lista native flow, template, enquete e tipo novo', () => {
   const f = require('./formatos');
   const flow = { type: 'interactive', interactiveMessage: { body: { text: 'Sobre o que quer falar?' }, nativeFlowMessage: { buttons: [{ name: 'galaxy_message', buttonParamsJson: JSON.stringify({ flow_message_version: '3', flow_id: '1', flow_cta: 'Escolher assunto' }) }] } } };

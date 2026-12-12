@@ -100,6 +100,15 @@ async function perguntarComReserva(exe, modelo, entrada, sistema, opcoes = {}) {
     catch (r) { throw (r && r.semReserva) ? e : r; }
   }
 }
+// Fotos: a ponte registra aqui quem descreve a imagem (um modelo que lê imagens).
+let descreverImagem = null;
+function definirDescreverImagem(fn) { descreverImagem = fn; }
+/** Descrição da foto, ou null se não há quem descreva ou se falhou (quem chamou segue pelo Claude). */
+async function descreverFoto(foto) {
+  if (!descreverImagem) return null;
+  try { return String((await descreverImagem(foto)) || '').trim() || null; }
+  catch { return null; } // o erro já foi para o log de quem descreve
+}
 // Falha que costuma passar sozinha: internet oscilando, DNS, tempo esgotado. Serve para guardar o pedido e tentar de novo.
 const REDE = /fetch failed|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|socket hang up|network|sem conex|aborted|timeout|demorou mais de/i;
 function erroClaude(msg) {
@@ -365,4 +374,6 @@ function criarRascunhador(d) {
   };
 }
 
-module.exports = { criarRascunhador, acharClaude, perguntarAoClaude: perguntarComReserva, definirReserva, definirPreferencia, definirRemoto, temRemoto, definirAoLimiteDeUso, liberarLimite, INSTRUCOES };
+module.exports = {
+  descreverFoto,
+  definirDescreverImagem, criarRascunhador, acharClaude, perguntarAoClaude: perguntarComReserva, definirReserva, definirPreferencia, definirRemoto, temRemoto, definirAoLimiteDeUso, liberarLimite, INSTRUCOES };

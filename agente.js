@@ -718,12 +718,21 @@ function criarAgente(d) {
     const pendentes = new Set(novas.filter((m) => !tratadas.has(idDe(m))).map(idDe));
     if (!pendentes.size) return;
 
+    // Foto com pergunta na legenda: descreve antes, para o assistente responder sabendo o que há nela.
+    for (const m of novas) {
+      if (m.type !== 'image' || !pendentes.has(idDe(m))) continue;
+      const L = docs();
+      if (!L || !L.legivel(m)) continue;
+      try { await L.ler(m); } catch (e) { log(`! documentos: ${e.message}`); }
+    }
+
     // 2) Pedido para o agente: texto, contato compartilhado ou áudio sem "transcreva".
     const janela = msgs.slice(-20);
     const linhas = janela.map((m, i) => {
       const quem = !m.fromMe ? 'OUTRA PESSOA' : (ehDoAgente(m) || minhas.has(idDe(m))) ? 'Ponte' : 'Dono';
       const nova = pendentes.has(idDe(m)) ? ' (NOVA)' : '';
-      return `#${i} [${hora(m.timestamp)}] ${quem}${nova}: ${u.mensagemWaEmTexto({ ...dadosDe(m), transcricao: transcricoes.get(idDe(m)) })}`;
+      const documento = m.type === 'image' && leitorDocs ? leitorDocs.lido(m) : null; // foto já descrita (vale para perguntas seguintes)
+      return `#${i} [${hora(m.timestamp)}] ${quem}${nova}: ${u.mensagemWaEmTexto({ ...dadosDe(m), documento, transcricao: transcricoes.get(idDe(m)) })}`;
     });
     let entrada = `Agora: ${agora()}\n\nContatos que você já conhece (apelido — número — situação):\n${descreverContatos()}\n\n` +
       `Perfis (em nome de quem a ponte fala com os contatos). REGRA DE PRIVACIDADE: use e mostre SÓ os dados do perfil ativo; dados de outro perfil nunca devem ser citados, listados nem oferecidos para copiar, a menos que o dono peça isso explicitamente. Se faltar um dado no perfil ativo, diga apenas que esse perfil não tem o dado salvo:\n${descreverPerfis(perfisCitados(novas.map((m) => m.body || '')))}\n\n` +
