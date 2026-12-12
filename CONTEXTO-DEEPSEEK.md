@@ -190,3 +190,14 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Aplicada não é valendo**: a lista e o painel mostram "falta reiniciar". As 20, 21 e 24 tinham sido aplicadas sem reinício. A 21 (`soPainel` sem uso) e a 24 (`avisosAndamento` sem ligação) não faziam efeito e ficaram de fora; o cartão novo de melhorias as substitui.
 - **Áudio no S20**: `s20/instalar-audio.sh` (faster-whisper no Ubuntu/proot, modelo small, ~600 MB de memória, ~12 s para 10 s de fala; `av` precisa ser < 18). Só liga com `"audioNoCelular": true`. Logo depois do teste o `sshd` caiu (a ponte e o painel seguiram no ar); causa não confirmada, talvez o Android limitando processos. Conferir antes de ligar.
 - **Cofre no S20**: a chave vai para `~/.ponte-chave/cofre.key` no primeiro uso (confere que abre antes de apagar a antiga). Protege cópias da pasta, não quem entra no Termux. Os arquivos em `cofre/arquivos` continuam sem cifra. Próximo passo possível: Android Keystore via Termux:API.
+
+## 20. 12/12/2026 — Android 15 matava o Termux: correção pelo ADB
+- **Sintoma**: após ~2 h, o Termux inteiro morria (sshd, node e Chromium de uma vez). Android 15 (SDK 35) com o *phantom process killer*: ele mata processos filhos de apps, mesmo com wakelock; o Termux:Boot só cobre reinício.
+- **Correção (feita via USB + depuração, uma vez)**:
+  `adb shell settings put global settings_enable_monitor_phantom_procs false`
+  `adb shell device_config put activity_manager max_phantom_processes 2147483647`
+  `adb shell dumpsys deviceidle whitelist +com.termux`
+  Verificado: `settings get` → `false`, `device_config get` → `2147483647`, `user,com.termux` na whitelist.
+- **Ferramenta**: `ponte-work/platform-tools/adb.exe` (baixado sem admin). O mDNS do adb no Windows não descobre sem Bonjour — pareamento/porta têm que vir da tela do celular, ou usar USB.
+- **Observação**: o aparelho é um **SM-G996B (Galaxy S21+)**, Android 15, não um S20.
+- Ajustes que o dono deve manter: bateria do Termux em "Sem restrições", não colocar em "apps em repouso profundo", e não deslizar o app para fora dos recentes.
