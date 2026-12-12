@@ -36,6 +36,30 @@ subir_ia() {
   sleep 2
 }
 
+# Backup diário no próprio celular: um único processo `sh` em laço (o PID fica em
+# s20/logs/backup.loop.pid). A primeira execução é imediata; depois, a cada 24 h.
+# Se já existe um laço vivo, não sobe outro.
+backup_rodando() {
+  [ -f s20/logs/backup.loop.pid ] || return 1
+  pid_loop="$(cat s20/logs/backup.loop.pid 2>/dev/null || true)"
+  [ -n "$pid_loop" ] || return 1
+  kill -0 "$pid_loop" 2>/dev/null || return 1
+  # confere que o PID ainda é o laço (PID reaproveitado por outro processo não conta)
+  if [ -r "/proc/$pid_loop/cmdline" ]; then
+    tr '\0' ' ' < "/proc/$pid_loop/cmdline" | grep -q "s20/backup\.sh" || return 1
+  fi
+  echo "backup já está rodando (laço pid $pid_loop)"
+  return 0
+}
+
+subir_backup() {
+  if backup_rodando; then return 0; fi
+  rm -f s20/logs/backup.loop.pid
+  nohup sh -c 'echo $$ > s20/logs/backup.loop.pid; while :; do sh s20/backup.sh; sleep 86400; done' \
+    > /dev/null 2>> s20/logs/backup.log &
+  echo "backup diário subiu (laço pid $!)"
+}
+
 # Estação local (depois que o WhatsApp Web passar a rodar no celular): se a sessão
 # estiver aqui, sobe o zap.js antes de tudo. Enquanto a estação estiver no notebook,
 # o .env aponta ZAP_URL para lá e nada sobe aqui.
@@ -51,6 +75,7 @@ subir_estacao
 subir_ia
 subir vigia
 subir ponte
+subir_backup
 
 sleep 3
 echo

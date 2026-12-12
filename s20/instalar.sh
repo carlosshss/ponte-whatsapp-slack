@@ -5,7 +5,7 @@ set -e
 
 echo "== pacotes =="
 pkg update -y
-pkg install -y nodejs-lts git openssh termux-api poppler procps
+pkg install -y nodejs-lts git openssh termux-api poppler procps tar
 
 echo "== manter acordado =="
 termux-wake-lock 2>/dev/null || true
