@@ -784,6 +784,16 @@ test('detalhes: mercado resume nota e ofertas sem cortar os dados salvos ou a li
   assert.match(await mercado.comando('busca produto 1'), /oferta-5/);
 });
 
+test('melhorias: a lista leva o histórico da conversa para o painel', () => {
+  const estado = { melhorias: { seq: 7, itens: [{ id: 7, texto: 'colar print', estado: 'debate', hist: [{ de: 'dono', txt: 'pedido original' }, { de: 'claude', txt: 'TITULO: Colar print\nMUDA: algo' }, { de: 'dono', txt: 'mude para outro jeito' }] }], dia: '', n: 0 } };
+  const m = require('./melhorias').criarMelhorias({ base: __dirname, estado, salvarEstado() {}, claude: async () => 'ok', avisar: async () => {} });
+  const l = m.lista();
+  assert.equal(l.length, 1);
+  assert.equal(l[0].historico.length, 3);
+  assert.deepEqual(l[0].historico.map((h) => h.de), ['dono', 'claude', 'dono']);
+  assert.match(l[0].historico[1].txt, /Colar print/);
+});
+
 test('melhorias: confirma a última melhoria em conversa com "aplica essa melhoria"', () => {
   const estado = { melhorias: { seq: 1, itens: [{ id: 1, texto: 'x', estado: 'debate', hist: [] }], dia: '', n: 0 } };
   const m = require('./melhorias').criarMelhorias({ base: __dirname, estado, salvarEstado() {}, claude: async () => 'ok', avisarGrupo: async () => {} });
