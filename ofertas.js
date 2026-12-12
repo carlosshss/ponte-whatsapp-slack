@@ -36,7 +36,7 @@ function extrairOfertas(texto) {
   return out;
 }
 
-function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () => {}, extras = null, avisar = async () => {}, log = () => {} }) {
+function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () => {}, extras = null, avisar = async () => {}, log = () => {}, gruposAvisos = null }) {
   const O = (estado.ofertasMercado = estado.ofertasMercado || {});
   O.hist = O.hist || []; O.visto = O.visto || []; O.grupos = O.grupos || {};
   O.avisado = O.avisado || {};
@@ -127,7 +127,15 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
     for (const h of recentes) if (baixos().some((i) => casa(h.produto, i))) matches.push(h);
     const linhas = (matches.length ? matches : recentes).slice(0, 8).map((h) => `• ${h.loja}: ${h.produto} — R$ ${h.preco.toFixed(2).replace('.', ',')}`);
     const grupos = Object.entries(O.grupos).map(([n, g]) => `${n} (${g.loja})`).join(', ');
-    return `🛒 *Ofertas de mercado*${grupos ? `\nGrupos: ${grupos}` : ''}\n${linhas.length ? linhas.join('\n') : 'Ainda não vi ofertas. Os grupos monitorados são: ' + mercados.map((m) => m.loja).join(', ') + '.'}`;
+    // Grupos em que o número de avisos está (é ele que monitora) — mostra inclusive os que ainda
+    // não mandaram mensagem, para o dono conferir se entrou no grupo certo.
+    let doAvisos = [];
+    try { doAvisos = gruposAvisos ? gruposAvisos() : []; } catch { doAvisos = []; }
+    const deMercado = doAvisos.filter((n) => lojaDoGrupo(n));
+    const avisosTxt = doAvisos.length
+      ? `\nNúmero de avisos: ${doAvisos.length} grupo(s)${deMercado.length ? `; de mercado: ${deMercado.join(', ')}` : '; nenhum com nome de mercado ainda'}`
+      : '\nNúmero de avisos: ainda não listou os grupos (reconectando?)';
+    return `🛒 *Ofertas de mercado*${grupos ? `\nCom ofertas: ${grupos}` : ''}${avisosTxt}\n${linhas.length ? linhas.join('\n') : 'Ainda não vi ofertas. Os grupos monitorados são: ' + mercados.map((m) => m.loja).join(', ') + '.'}`;
   }
 
   async function comando(t) {

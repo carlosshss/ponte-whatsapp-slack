@@ -11,7 +11,7 @@ const TIPOS = {
 };
 const ALIAS = { remedio: 'remedio', remedios: 'remedio', agua: 'agua', mercado: 'mercado', estoque: 'mercado', resumo: 'resumos', resumos: 'resumos', prazo: 'prazos', prazos: 'prazos', aniversario: 'prazos', aniversarios: 'prazos', grupo: 'grupos', grupos: 'grupos', empresa: 'empresas', empresas: 'empresas', email: 'emails', emails: 'emails', banco: 'banco', bancos: 'banco' };
 
-function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, paginaQr, acharNavegador, argsNavegador = [], fallback, aoReceber = null, aoVotar = null, aoGrupo = null, motor = 'baileys' }) {
+function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, paginaQr, acharNavegador, argsNavegador = [], fallback, aoReceber = null, aoVotar = null, aoGrupo = null, aoDireto = null, motor = 'baileys' }) {
   const path = require('path');
   const fs = require('fs');
   const A = (estado.avisos = estado.avisos || { ativo: false });
@@ -48,7 +48,13 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
       onPronto: (n) => { pronto = true; numero = n; cli = { baileys: true }; },
       onCaiu: (motivo, grave) => { pronto = false; cli = null; mb = null; log(`! avisos: ${grave ? 'sessão encerrada ou restrita' : 'sem conexão'} (${motivo}). Os avisos voltam a sair no grupo.`); fallback(`⚠️ O número de avisos caiu (${motivo}). Os avisos saem aqui até você religar com *avisos ligar*.${grave ? ' Não vou reconectar sozinho: se o WhatsApp restringiu o número, é melhor esperar.' : ''}`).catch(() => {}); },
       onMensagem: async (msg, m, ctx) => {
-        if (!A.ativo || !aoReceber || !ehDono(m)) return;
+        // Mensagem direta de quem não é o dono: pode ser um mercado (Brasil Atacadista) mandando
+        // oferta no contato. Não é comando; vai para o monitor de ofertas.
+        if (!ehDono(m)) {
+          if (A.ativo && aoDireto) { try { await aoDireto(msg, m, ctx); } catch (e) { log(`! avisos: direto: ${e.message}`); } }
+          return;
+        }
+        if (!A.ativo || !aoReceber) return;
         try { const resp = await aoReceber(msg); if (resp) await ctx.responder(m.key.remoteJid, resp); }
         catch (e) { log(`! avisos: ${e.message}`); try { await ctx.responder(m.key.remoteJid, `⚠️ ${e.message}`); } catch { /* ignora */ } }
       },
@@ -217,6 +223,6 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
   }
 
   if (A.ativo) iniciar();
-  return { enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false };
+  return { enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
 }
 module.exports = { criarAvisos, TIPOS };

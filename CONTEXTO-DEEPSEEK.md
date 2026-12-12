@@ -327,3 +327,9 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Número de avisos**: grupos eram descartados em `avisos-baileys.js` (`@g.us` → continue). Agora existe `onGrupo`: o número de avisos repassa grupos com nome de mercado e a ponte grava no mesmo `grupos/AAAA-MM-DD.jsonl` que o `grupos.js` usa. Só grupos de mercado entram (filtro por nome).
 - **Limites conhecidos**: só **texto** (fotos/encartes ainda não são lidos — próximo passo é visão pelo Codex); o **Fort não tem grupo** (é link de encarte) — a página é JS e ainda não é lida; grupos do número principal já eram gravados e também são lidos.
 - Deploy feito; avisos reconectou como 5547933838183 e o primeiro `tique()` rodou sem erro (0 ofertas ainda — falta o número entrar nos grupos).
+
+## 28. 12/12/2026 — monitor de ofertas: número de avisos e Fort por link
+- **Decisão do dono**: o monitor usa o **número de avisos**.
+- **Catarinão**: confirmado pelo Baileys — 2 grupos "Catarinão SUPER 🛒" (o motor agora lista `groupFetchAllParticipating` no connect e loga `avisos: N grupo(s) participando`).
+- **Brasil Atacadista**: é **contato** (DM), não grupo. `avisos.js` ganhou `aoDireto`: mensagem direta de quem não é o dono é gravada no `grupos/AAAA-MM-DD.jsonl` (nome do remetente) e o `ofertas.js` lê.
+- **Fort**: página do link é storefront (osuper); **não há preço no HTML** — o encarte é imagem (`fortcompactada400.png`). Precisa de **visão** (Codex) e endpoint na estação de IA; ficou documentado como pendência técnica no T-0014.
