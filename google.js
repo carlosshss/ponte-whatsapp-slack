@@ -52,11 +52,11 @@ function criarGoogle({ base, log = () => {} }) {
     for (const m of lista.messages || []) {
       const d = await api(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${m.id}?format=full`);
       const h = (n) => ((d.payload.headers || []).find((x) => x.name.toLowerCase() === n) || {}).value || '';
-      const corpo = [], html = [];
-      const ir = (p) => { if (!p) return; if (p.mimeType === 'text/plain' && p.body && p.body.data) corpo.push(Buffer.from(p.body.data, 'base64url').toString('utf8')); else if (p.mimeType === 'text/html' && p.body && p.body.data) html.push(Buffer.from(p.body.data, 'base64url').toString('utf8')); (p.parts || []).forEach(ir); };
+      const corpo = [], html = [], pdfs = [];
+      const ir = (p) => { if (!p) return; if (/\.pdf$/i.test(p.filename || '') && p.body && p.body.attachmentId && p.body.size < 10e6) pdfs.push({ nome: p.filename, ler: async () => Buffer.from((await api(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${m.id}/attachments/${p.body.attachmentId}`)).data, 'base64url') }); else if (p.mimeType === 'text/plain' && p.body && p.body.data) corpo.push(Buffer.from(p.body.data, 'base64url').toString('utf8')); else if (p.mimeType === 'text/html' && p.body && p.body.data) html.push(Buffer.from(p.body.data, 'base64url').toString('utf8')); (p.parts || []).forEach(ir); };
       ir(d.payload);
       if (!corpo.length && html.length) corpo.push(html.join('\n').replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/[ \t\r\n]+/g, ' ')); // e-mail só em HTML (ex.: faturas)
-      saida.push({ id: m.id, de: h('from'), assunto: h('subject'), data: h('date'), texto: (corpo.join('\n') || d.snippet || '').slice(0, 6000) });
+      saida.push({ id: m.id, pdfs, de: h('from'), assunto: h('subject'), data: h('date'), texto: (corpo.join('\n') || d.snippet || '').slice(0, 6000) });
     }
     return saida;
   }

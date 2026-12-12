@@ -1483,7 +1483,9 @@ ${descreverPerfis()}`);
 
     /** Lê o último documento do contato (para a rota local /ler-documento). */
     /** Texto de um PDF ou foto que chegou (lido uma vez só). */
-    async textoDoDocumento(msg) { if (!docs().legivel(msg)) return ''; const r = await docs().ler(msg); return r ? `${r.resumo}\n${r.conteudo}` : ''; },
+    dadosDoPerfil: (nome) => dadosPerfil(nome),
+    async textoDoDocumento(msg) { if (!docs().legivel(msg)) return '';
+      if (/pdf/i.test((msg._data || {}).mimetype || '')) { try { const t = require('./pdf-texto').textoPdf(Buffer.from((await msg.downloadMedia()).data, 'base64')); if (t.length > 200) return t; } catch { /* a IA lê */ } } const r = await docs().ler(msg); return r ? `${r.resumo}\n${r.conteudo}` : ''; },
     async lerUltimoDocumento(apelido) {
       const c = d.contatoPorApelido(u.normalizarApelido(apelido));
       if (!c) throw new Error(`contato "${apelido}" não existe`);

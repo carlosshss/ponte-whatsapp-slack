@@ -1959,12 +1959,14 @@ async function iniciarSlack() {
   contas = require('./contas').criarContas({ estado, salvarEstado, log, emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.resolve([])), financiamentos: () => (financas.pluggyOk() ? financas.financiamentos() : Promise.resolve([])), enviar: (texto) => avisar(texto, 'banco') });
   banco = require('./banco').criarBanco({ estado, salvarEstado, financas, extras, contas, nomesProprios: cfg.bancoNomesProprios || [], perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), log, enviar: (texto) => avisar(texto, 'banco') });
   busca = require('./contas-busca').criarBusca({
+    pedirNoChat: (k, dados) => require('./casan-chat').pedirFatura({ log, dados: { ...(agente && dados.perfil ? agente.dadosDoPerfil(dados.perfil) : {}), email: dados.email || cfg.emailContas || '', ...dados } }),
     estado, salvarEstado, contas, log, contatos: () => cfg.contatos.map((c) => c.apelido),
-    pedir: async (apelido, instrucao, numero) => { if (!waPronto || !agente) throw new Error('o WhatsApp está fora do ar'); await agente.executarAcao({ acao: 'conversar', apelido, instrucao, ...(numero ? { numero } : {}) }); },
+    pedir: async (apelido, instrucao, numero, perfil) => { if (!waPronto || !agente) throw new Error('o WhatsApp está fora do ar'); if (perfil && (estado.perfis || {})[perfil] && !(estado.perfilContato || {})[apelido]) { estado.perfilContato = { ...(estado.perfilContato || {}), [apelido]: perfil }; salvarEstado(); } await agente.executarAcao({ acao: 'conversar', apelido, instrucao, ...(numero ? { numero } : {}) }); },
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),
     emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.resolve([])), enviar: (texto) => avisar(texto, 'banco'),
   });
   setInterval(() => { if (waPronto) busca.tique().catch((e) => log(`! busca de contas: ${e.message}`)); }, 3600000);
+  setTimeout(() => { if (waPronto) busca.tique().catch((e) => log(`! busca de contas: ${e.message}`)); }, 180000);
   setInterval(() => { if (waPronto) banco.tique().catch((e) => log(`! banco: ${e.message}`)); }, 30 * 60000);
   setTimeout(() => { if (waPronto) banco.tique().catch((e) => log(`! banco: ${e.message}`)); }, 90000); // sincroniza logo ao subir
   setInterval(() => { if (waPronto) contas.tique().catch((e) => log(`! contas: ${e.message}`)); }, 3600000);

@@ -3170,6 +3170,41 @@ test('busca de contas: botão com link vai para o dono só se for do site da emp
   await b.aoReceber({ apelido: 'celesc', documento: async () => txt('1.111.111.111-11') }); assert.equal(estado.contas.lanc[0].valor, 320);
   await b.aoReceber({ apelido: 'celesc', documento: async () => txt('4.227.202.011-77') }); assert.equal(estado.contas.lanc[0].valor, 333.28);
 });
+
+test('rotina das faturas: no dia da leitura, uma vez por dia, avisa e tenta amanhã; e-mail de outra casa não conta', async () => {
+  const { criarBusca } = require('./contas-busca');
+  const p = (n) => String(n).padStart(2, '0'), br = (d) => p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear(), iso = (d) => d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  const mais = (n, h = 10) => { const d = new Date(); d.setDate(d.getDate() + n); d.setHours(h, 0, 0, 0); return d; };
+  const fat = (un, n, prox) => 'Unidade Consumidora: ' + un + '\n' + br(mais(n)) + ' R$ 326,30\n' + br(mais(-30)) + ' ' + br(mais(-1)) + ' 30 Lida ' + br(mais(prox)) + '\nErnesto Michelson';
+  const cx = [{ id: '1', texto: fat('1.230.027.011-40', 20, 9) }, { id: '2', texto: fat('4.227.202.011-77', 25, 9) }];
+  const estado = { contas: { rotinaFaturas: true, dadosCasa: { agua: { confere: 'michelson' }, internet: { perfil: 'carlos', cliente: '979076' } }, lanc: [], busca: { internet: { proxima: iso(mais(2)) } } } }, avisos = [], pedidos = [], chat = [];
+  let resposta = { parou: 'sem conta em aberto' };
+  const b = criarBusca({ estado, salvarEstado() {}, contatos: () => ['unifique'], pedir: async (...a) => { pedidos.push(a); }, pedirNoChat: async (k, d) => { chat.push(d); return resposta; }, enviar: async (t) => { avisos.push(t); }, emails: async (q) => (/celesc/.test(q) ? cx : []) });
+  await b.tique(mais(0));
+  const B = estado.contas.busca; assert.equal(B.energia.chegou.valor, 326.3); assert.equal(B.energia.proxima, iso(mais(9)), 'a próxima busca é no dia da próxima leitura'); assert.equal(avisos.filter((x) => /energia/.test(x)).length, 1);
+  assert.equal(chat.length, 1); assert.match(avisos[1], /água[\s\S]*sem conta em aberto[\s\S]*amanhã/); assert.equal(pedidos.length, 0, 'internet só no dia dela');
+  await b.tique(mais(0, 12)); assert.equal(chat.length, 1, 'uma tentativa por dia'); assert.equal(avisos.length, 2);
+  resposta = { texto: 'Vencimento: ' + br(mais(20)) + ' Valor R$ 99,00 Agrolândia' }; await b.tique(mais(1)); assert.match(avisos[2], /outro endereço/); assert.ok(!B.agua.chegou);
+  resposta = { texto: fat('x', 20, 30) }; await b.tique(mais(2)); assert.equal(B.agua.chegou.valor, 326.3); assert.equal(B.agua.proxima, iso(mais(30)));
+  assert.equal(pedidos.length, 1); assert.deepEqual([pedidos[0][0], pedidos[0][3]], ['unifique', 'carlos']); assert.match(pedidos[0][1], /979076/);
+  const n = avisos.length; await b.tique(mais(2, 13)); assert.equal(avisos.length, n + 1); assert.match(avisos[n], /internet ainda não está disponível/); await b.tique(mais(2, 14)); assert.equal(avisos.length, n + 1);
+  await b.tique(mais(3)); assert.equal(pedidos.length, 2, 'tenta no dia seguinte');
+  resposta = { falta: 'a matrícula' }; B.agua.proxima = iso(mais(3)); await b.rotina(mais(3), true); assert.match(avisos[avisos.length - 1], /matricula da agua/); assert.match(await b.comando('matrícula da água 12345-6'), /Guardei/); assert.equal(B.agua.matricula, '12345-6');
+});
+
+test('chat da Casan: responde só o que conhece, não aceita termo nem acordo, lê a fatura e encerra', async () => {
+  const { pedirFatura, decidir } = require('./casan-chat'); const d = { email: 'a@b.c', cpf: '111.222.333-44', confere: 'michelson' };
+  const m = (t, x = {}) => [{ message_text: t, ...x }];
+  assert.equal(decidir(m('<b>Informe seu e-mail:</b>'), d).valor, 'a@b.c'); assert.equal(decidir(m('Digite o CPF do titular:'), d).valor, '11122233344'); assert.equal(decidir(m('Informe a matrícula:'), d).falta, 'a matrícula');
+  assert.equal(decidir(m('Olá, bem-vindo à Casan.'), d).esperar, true); assert.equal(decidir(m('Você aceita os termos de uso?\n1 - Sim\n2 - Não'), d).parar, true);
+  assert.equal(decidir(m('Escolha:\n1 - Falta de água\n2 - 2ª via de fatura\n3 - Parcelamento de fatura'), d).valor, '2');
+  const op = decidir(m('Qual endereço?', { content_type: 'interactive_list', custom_attributes: { sections: [{ options: [{ id: 'a', text: 'R 1 de Maio, Agrolândia' }, { id: 'b', text: 'Beco Ernesto Michelson 360' }] }] } }), d); assert.equal(op.opcao.id, 'b');
+  assert.equal(decidir(m('Como ajudo?', { content_type: 'interactive_buttons', custom_attributes: { buttons: [{ id: 'x', text: 'Falar com atendente' }, { id: 'y', text: 'Parcelar débitos' }] } }), d).parar, true);
+  const foi = [], logs = [], ws = { close() {}, send(x) { const j = JSON.parse(x); foi.push(j); const diz = (t) => setTimeout(() => ws.onmessage({ data: JSON.stringify({ event: 'new_message', message_id: foi.length, message_text: t }) }), 1);
+    if (j.event === 'start_conversation') { ws.onmessage({ data: '{"event":"new_identifier","identifier":"i"}' }); ws.onmessage({ data: '{"event":"start_conversation","status":true}' }); } else if (/in[ií]cio/.test(j.value)) diz('Informe seu e-mail:'); else if (j.value === 'a@b.c') diz('Informe seu CPF:'); else if (j.value === '11122233344') diz('Vencimento: 07/01/2027 Valor: R$ 77,14'); } };
+  setTimeout(() => ws.onopen(), 1); const r = await pedirFatura({ dados: d, abrir: () => ws, calma: 5, log: (t) => logs.push(t) });
+  assert.match(r.texto, /77,14/); assert.equal(foi[foi.length - 1].event, 'close_conversation'); assert.doesNotMatch(logs.join(), /11122233344|a@b\.c/, 'dado pessoal não vai para o registro');
+});
 // ---------- revisão de mercado/preços/investigação (infra) ----------
 test('mercado/extras: preço em formato brasileiro não vira 100 vezes nem perde o milhar', async () => {
   const { criarMercado } = require('./mercado');

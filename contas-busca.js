@@ -2,7 +2,10 @@
 /**
  * Busca das contas de casa (energia, água, internet, lixo): e-mail primeiro e, se não chegou, pede no WhatsApp da empresa.
  *
- * Só pede depois do toque do dono ("Pedir ...") ou se ele escolheu "Sempre pedir ..." para aquela conta. Nunca paga nada.
+ * Energia, água e internet: o dono mandou buscar sempre (12/12), no dia da leitura ou emissão; se ainda não saiu, avisa e tenta no dia seguinte.
+ * As outras só depois do toque dele ("Pedir ..." / "Sempre pedir ..."). Nunca paga nada.
+ * Água: só a da casa dele, pelo chat do site da Casan (casan-chat.js). A fatura da Casan que chega por e-mail é de outra casa: ignorar.
+ * Energia por e-mail: só a unidade dele.
  * A conta que chega por WhatsApp só vale se veio da conversa da própria empresa, e o código de barras tem de conferir
  * (dígitos verificadores e valor): boleto trocado é o golpe mais comum.
  * Estado em estado.contas.busca = { <chave>: { apelido, sempre, pedidoEm, depois, chegou: {valor, venc, codigo, pix, em} } }
@@ -15,8 +18,8 @@ const dm = (s) => `${s.slice(8)}/${s.slice(5, 7)}`;
 const DIA = 86400000;
 
 const EMPRESAS = {
-  energia: { empresa: 'Celesc', conta: 'energia', nome: /^(energia|luz|celesc)/, quem: /celesc/, emails: null, numero: '554898600067', apelido: 'celesc', site: /^https:\/\/([a-z0-9-]+\.)*celesc\.com\.br\//i }, // número conferido com a conversa que o dono já tinha (PDF de 06/2026); o e-mail da Celesc já é lido em contas.js (só a unidade dele)
-  agua: { empresa: 'Casan', conta: 'água', nome: /^(agua|casan)/, quem: /casan/, emails: 'from:casan.com.br newer_than:40d', site: /^https:\/\/([a-z0-9-]+\.)*casan\.com\.br\//i },
+  energia: { empresa: 'Celesc', conta: 'energia', nome: /^(energia|luz|celesc)/, quem: /celesc/, emails: 'from:celesc-fatura@celesc.com.br newer_than:45d', numero: '554898600067', apelido: 'celesc', site: /^https:\/\/([a-z0-9-]+\.)*celesc\.com\.br\//i }, // número conferido com a conversa que o dono já tinha (PDF de 06/2026); o e-mail também é lido em contas.js (só a unidade dele)
+  agua: { empresa: 'Casan', conta: 'água', nome: /^(agua|casan)/, quem: /casan/, emails: null, chat: true, site: /^https:\/\/([a-z0-9-]+\.)*casan\.com\.br\//i },
   internet: { empresa: 'Unifique', conta: 'internet', nome: /^(net|internet|unifique)/, quem: /unifique/, emails: 'from:unifique.com.br newer_than:40d', site: /^https:\/\/([a-z0-9-]+\.)*unifique\.com\.br\//i, dica: 'A resposta automática costuma ser só um botão "Canal exclusivo", que não serve. Nesse caso peça para falar com um atendente e peça o código de barras ou o Pix por escrito. ' },
   lixo: { empresa: 'coleta de lixo', conta: 'lixo', nome: /^(lixo|coleta)/, quem: /lixo|coleta|residuo/, emails: null },
 };
@@ -40,6 +43,8 @@ function lerCodigo(txt) {
   }
   return null;
 }
+/** Boleto de 47 números traz o vencimento: dias desde 22/02/2025 (a contagem recomeçou em 1000). */
+function vencDoBoleto(d) { const n = d && d.length === 47 ? Number(d.slice(33, 37)) : 0; return n >= 1000 ? diaISO(new Date(2025, 1, 22 + n - 1000, 12)) : null; }
 /** Pix copia e cola: confere o código de segurança do fim (CRC16). */
 function lerPix(txt) {
   const m = String(txt || '').match(/000201[\s\S]{20,600}?6304[0-9A-Fa-f]{4}/); if (!m) return null;
@@ -50,28 +55,40 @@ function lerPix(txt) {
 /** Tira vencimento, valor e códigos de um texto (mensagem, e-mail ou PDF já lido). null se faltar vencimento ou valor. */
 function lerFatura(texto, hoje = new Date()) {
   const t = String(texto || '').replace(/[*_]/g, ' ').replace(/[ \t ]+/g, ' ');
-  const v = t.match(/(?:vencimento|vence(?:r[aá])?|venc\.?)[^\d\n]{0,25}\n?\s*(\d{2})[/.](\d{2})(?:[/.](\d{4}|\d{2}))?/i); if (!v) return null;
+  let codigo = null;
+  for (const m of t.matchAll(/\d[\d .\-]{45,75}\d/g)) { const d = m[0].replace(/\D/g, ''); codigo = lerCodigo(d) || (d.length > 48 && d.length < 52 ? lerCodigo(d.slice(-47)) : null); if (codigo) break; } // o boleto traz o número do banco antes
+  const dataBR = '(\\d{2})/(\\d{2})/(\\d{4})', isoDe = (m, i) => (m ? `${m[i + 2]}-${m[i + 1]}-${m[i]}` : null);
+  const doBoleto = vencDoBoleto(codigo && codigo.codigo);
+  const junto = t.match(new RegExp(dataBR + '\\s*R\\$\\s*(\\d{1,3}(?:\\.\\d{3})*,\\d{2})')); // no PDF, vencimento e total ficam lado a lado
+  const v = (doBoleto && ['', doBoleto.slice(8), doBoleto.slice(5, 7), doBoleto.slice(0, 4)]) || junto || t.match(/(?:vencimento|vence(?:r[aá])?|venc\.?)[^\d\n]{0,25}\n?\s*(\d{2})[/.](\d{2})(?:[/.](\d{4}|\d{2}))?/i); if (!v) return null;
   let ano = v[3] ? Number(v[3].length === 2 ? '20' + v[3] : v[3]) : hoje.getFullYear();
   if (!v[3] && Number(v[2]) < hoje.getMonth() + 1 - 6) ano++;
   const venc = `${ano}-${v[2]}-${v[1]}`, data = new Date(venc + 'T12:00:00');
   if (isNaN(data) || diaISO(data) !== venc || Math.abs(data - hoje) > 100 * DIA) return null;
-  let codigo = null;
-  for (const m of t.matchAll(/\d[\d .\-]{45,70}\d/g)) { codigo = lerCodigo(m[0]); if (codigo) break; }
-  const va = t.match(/(?:valor|total)[^\d\n]{0,40}\n?\s*R?\$?\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})/i) || t.match(/R\$\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})/);
+  const va = (junto && isoDe(junto, 1) === venc && ['', junto[4]]) || t.match(/(?:valor|total)[^\d\n]{0,40}\n?\s*R?\$?\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})/i) || t.match(/R\$\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})/);
   const escrito = va ? Number(va[1].replace(/\./g, '').replace(',', '.')) : null, valor = escrito || (codigo && codigo.valor);
   if (!valor || valor > 20000) return null;
   // valor do código diferente do escrito: não entrego o código
   const confere = !codigo || codigo.valor == null || Math.abs(codigo.valor - valor) < 0.015;
-  return { valor, venc, codigo: codigo && confere ? codigo.codigo : null, pix: lerPix(t), suspeito: !confere };
+  // datas da leitura: "anterior  atual  (dias)  próxima" (Celesc) ou "anterior 000902 atual 000911 próxima" (Casan)
+  const le = t.match(new RegExp(`${dataBR}\\s+(?:\\d{4,7}\\s*)?${dataBR}\\s+(?:\\d{1,3}\\s+[A-Za-zÀ-ú]+\\s+|\\d{6}\\s*)${dataBR}`));
+  const em = t.match(new RegExp(`(?:emiss[aã]o|data do documento)\\s*:?\\s*${dataBR}`, 'i'));
+  return { valor, venc, codigo: codigo && confere ? codigo.codigo : null, pix: lerPix(t), suspeito: !confere, ...(le ? { proxima: isoDe(le, 7) } : {}), ...(em ? { emissao: isoDe(em, 1) } : le ? { emissao: isoDe(le, 4) } : {}) };
 }
 
 /**
  * contas = módulo contas.js; pedir(apelido, instrucao, numero) começa a conversa; perguntar(titulo, opcoes) faz a enquete;
  * emails(q, n) lê a caixa; enviar(texto) avisa o dono.
  */
-function criarBusca({ estado, salvarEstado, contas, pedir = null, perguntar = async () => false, emails = null, enviar = async () => {}, contatos = () => [], log = () => {} }) {
+function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = null, perguntar = async () => false, emails = null, enviar = async () => {}, contatos = () => [], log = () => {} }) {
   const C = (estado.contas = estado.contas || {}), B = (C.busca = C.busca || {});
   const reg = (k) => (B[k] = B[k] || {});
+  /** Dados da ligação, tirados das faturas que o dono mandou: { perfil (titular), unidade, cliente, matricula, confere } */
+  const dadosDe = (k) => (C.dadosCasa || {})[k] || {};
+  const ROTINA = ['energia', 'agua', 'internet'], naRotina = (k) => ROTINA.includes(k) && !!C.rotinaFaturas;
+  const maisUmMes = (s) => { const d = new Date(s + 'T12:00:00'), dia = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + 1); d.setDate(Math.min(dia, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return diaISO(d); };
+  /** Outra casa da família? Com documento na mão, o endereço tem de ser o da casa dele. */
+  const daCasa = (k, t) => { const c = dadosDe(k).confere; return !c || norm(t).includes(norm(c)); };
   const chaveDe = (nome) => Object.keys(EMPRESAS).find((k) => EMPRESAS[k].nome.test(norm(nome)) || EMPRESAS[k].quem.test(norm(nome))) || null;
   /** Contato já cadastrado da empresa: o que o dono ensinou ou um apelido com o nome dela. */
   const apelidoDe = (k) => reg(k).apelido || (contatos().find((a) => EMPRESAS[k].quem.test(norm(a))) || (EMPRESAS[k].numero ? EMPRESAS[k].apelido : null));
@@ -88,31 +105,46 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, perguntar = as
     }).map(({ k, l }) => ({ chave: k, conta: EMPRESAS[k].conta, empresa: EMPRESAS[k].empresa, vence: l.data, pedido: !!reg(k).pedidoEm && hoje - reg(k).pedidoEm < 3 * DIA, semContato: !apelidoDe(k) }));
   }
 
-  const instrucao = (k) => (EMPRESAS[k].dica || '') + (k === 'energia' ? `A unidade consumidora é ${unidades().join(' ou ')}; só interessa a conta dela. ` : '') + `Pedir a 2ª via da conta de ${EMPRESAS[k].conta} deste mês: quero o valor, o vencimento e o código de barras ou o Pix copia e cola (texto ou PDF). `
+  const instrucao = (k) => (EMPRESAS[k].dica || '') + (dadosDe(k).cliente ? `O código do cliente é ${dadosDe(k).cliente}. ` : '') + (k === 'energia' ? `A unidade consumidora é ${unidades().join(' ou ')}; só interessa a conta dela. ` : '') + `Pedir a 2ª via da conta de ${EMPRESAS[k].conta} deste mês: quero o valor, o vencimento e o código de barras ou o Pix copia e cola (texto ou PDF). `
     + 'Se for um robô com menu, escolha a opção de 2ª via, fatura ou boleto. Se pedirem o CPF do titular ou o número da unidade/matrícula, use só o que estiver nos dados do perfil; se faltar, pergunte ao dono. '
     + 'Não aceite acordo, parcelamento, troca de plano nem débito automático. Não confirme pagamento. Quando a conta chegar, ou se disserem que não há conta em aberto, conclua.';
 
   async function pedirConta(k, hoje = new Date()) {
     const E = EMPRESAS[k]; if (!E) return null;
+    if (E.chat && pedirNoChat) return pedirPeloChat(k, hoje);
     const ap = apelidoDe(k);
     if (!ap) return `Ainda não sei qual é o WhatsApp da conta de ${E.conta}. Compartilhe o contato no grupo *Meu* e escreva: *contato da ${norm(E.conta)} <nome>*.`;
     if (!pedir) return 'O WhatsApp não está pronto agora. Tente em alguns minutos.';
     const antes = reg(k).pedidoEm; reg(k).pedidoEm = hoje.getTime(); salvarEstado();
-    try { await pedir(ap, instrucao(k), contatos().includes(ap) ? '' : EMPRESAS[k].numero || ''); } catch (e) { reg(k).pedidoEm = antes; salvarEstado(); log(`! busca ${k}: ${e.message}`); return `Não consegui pedir a conta de ${E.conta}: ${e.message}`; }
+    try { await pedir(ap, instrucao(k), contatos().includes(ap) ? '' : EMPRESAS[k].numero || '', dadosDe(k).perfil || ''); } catch (e) { reg(k).pedidoEm = antes; salvarEstado(); log(`! busca ${k}: ${e.message}`); return `Não consegui pedir a conta de ${E.conta}: ${e.message}`; }
     return `📨 Pedi a conta de ${E.conta} para a ${E.empresa}. Aviso quando chegar.`;
+  }
+
+  /** Casan: conversa com o robô do site e, se a fatura vier, já registra. */
+  async function pedirPeloChat(k, hoje = new Date()) {
+    const E = EMPRESAS[k]; reg(k).pedidoEm = hoje.getTime(); salvarEstado();
+    let r; try { r = await pedirNoChat(k, { ...dadosDe(k), matricula: reg(k).matricula || dadosDe(k).matricula }); } catch (e) { log(`! busca ${k}: ${e.message}`); return `Não consegui falar com a ${E.empresa} agora (${e.message}).`; }
+    const f = r.texto && lerFatura(r.texto, hoje);
+    if (f && !daCasa(k, r.texto)) return `A ${E.empresa} mandou a fatura de outro endereço. Não usei.`;
+    if (f) return registrar(k, f, E.empresa) || `A ${E.empresa} ainda só tem a conta que venceu em ${dm(f.venc)}.`;
+    if (r.falta) return `A ${E.empresa} pediu ${r.falta} e eu não tenho. Me mande assim: *${r.falta === 'a matrícula' ? 'matricula da agua 12345-6' : 'dados do julio: ' + r.falta.replace(/^[oa] /, '') + ' ...'}*`;
+    return r.parou ? `Não consegui pegar a conta de ${E.conta} no chat da ${E.empresa}. A última mensagem de lá foi: "${r.parou.slice(0, 300)}"` : `A conta de ${E.conta} não veio no chat da ${E.empresa}.`;
   }
 
   /** Chegou uma conta: acerta valor e vencimento e entrega o código. Devolve o aviso, ou null se já era conhecida. */
   function registrar(k, f, origem) {
     const r = reg(k), c = r.chegou;
+    const prox = f.proxima || (f.emissao ? maisUmMes(f.emissao) : null);
+    if (prox && prox > (r.proxima || '')) { r.proxima = prox; r.tentativas = 0; salvarEstado(); }
     if (c && c.venc === f.venc && Math.abs(c.valor - f.valor) < 0.005 && (c.codigo || c.pix || !(f.codigo || f.pix))) return null;
     const l = contaDoMes(k, f.venc.slice(0, 7));
-    r.chegou = { valor: f.valor, venc: f.venc, codigo: f.codigo, pix: f.pix, em: Date.now() };
+    if (!prox && (!r.proxima || r.proxima <= diaISO())) r.proxima = maisUmMes(diaISO()); // sem data na fatura: daqui a um mês
+    r.tentativas = 0; r.chegou = { valor: f.valor, venc: f.venc, codigo: f.codigo, pix: f.pix, em: Date.now() };
     let extra = '';
     if (l && !l.pago) { if (Math.abs(l.valor - f.valor) >= 0.005) { l.previsto = l.valor; l.valor = f.valor; } l.data = f.venc; l.daFatura = true; } else if (l) extra = ' Esta já está marcada como paga.';
     salvarEstado();
     return `📬 Conta de ${EMPRESAS[k].conta}${origem ? ` (${origem})` : ''}: ${brl(f.valor)}, vence ${dm(f.venc)}.${extra}`
-      + (f.suspeito ? '\n⚠️ O código de barras tem um valor diferente do escrito. Não mando o código: confira com a empresa antes de pagar.' : f.pix ? `\nPix copia e cola:\n${f.pix}` : f.codigo ? `\nCódigo de barras:\n${f.codigo}` : '');
+      + (l && l.pago ? '' : f.suspeito ? '\n⚠️ O código de barras tem um valor diferente do escrito. Não mando o código: confira com a empresa antes de pagar.' : f.pix ? `\nPix copia e cola:\n${f.pix}` : f.codigo ? `\nCódigo de barras:\n${f.codigo}` : '');
   }
 
   /** Mensagem de um contato. texto() lê o PDF só quando a conversa é de uma dessas empresas. Devolve true se era conta. */
@@ -124,6 +156,7 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, perguntar = as
     if (!f && link && reg(k).pedidoEm > Date.now() - 3 * DIA && reg(k).linkEm !== reg(k).pedidoEm) { reg(k).linkEm = reg(k).pedidoEm; salvarEstado(); await enviar(`🔗 A ${EMPRESAS[k].empresa} respondeu com um link para a conta de ${EMPRESAS[k].conta}: ${link}`); return true; }
     if (documento && (!f || !(f.codigo || f.pix))) { const d = await documento().catch((e) => { log(`! busca: ${e.message}`); return ''; }); f = lerFatura(d) || f; tudo += '\n' + d; }
     if (f && k === 'energia') { const un = [...tudo.matchAll(/\b\d{1,2}\.\d{3}\.\d{3}\.\d{3}-\d{2}\b/g)].map((m) => m[0]); if (un.length && !un.some((x) => unidades().includes(x))) { log('busca: conta de energia de outra unidade, não mexi'); return true; } }
+    if (f && documento && tudo !== texto && !daCasa(k, tudo)) { log(`busca: conta de ${k} de outro endereço, não mexi`); return true; }
     if (!f || new Date(f.venc + 'T23:59:59') < Date.now() - 10 * DIA) return false;
     const aviso = registrar(k, f, EMPRESAS[k].empresa); if (aviso) await enviar(aviso);
     return true;
@@ -131,24 +164,50 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, perguntar = as
 
   async function lerEmails() {
     if (!emails) return;
-    C.buscaVistos = C.buscaVistos || [];
+    C.buscaLidos = C.buscaLidos || [];
     for (const k of Object.keys(EMPRESAS).filter((x) => EMPRESAS[x].emails)) {
-      for (const e of await emails(EMPRESAS[k].emails, 5)) {
-        if (C.buscaVistos.includes(e.id)) continue;
-        C.buscaVistos = [...C.buscaVistos, e.id].slice(-100); salvarEstado();
-        const f = lerFatura(e.texto); if (!f || new Date(f.venc + 'T23:59:59') < Date.now() - 10 * DIA) continue;
+      for (const e of (await emails(EMPRESAS[k].emails, 10)).reverse()) {
+        if (C.buscaLidos.includes(e.id)) continue;
+        let tudo = e.texto || '';
+        for (const p of e.pdfs || []) tudo += '\n' + require('./pdf-texto').textoPdf(await p.ler());
+        C.buscaLidos = [...C.buscaLidos, e.id].slice(-100); salvarEstado();
+        if (k === 'energia' && !unidades().some((u) => tudo.includes(u))) continue; // só a unidade dele
+        const f = lerFatura(tudo); if (!f || new Date(f.venc + 'T23:59:59') < Date.now() - 10 * DIA) continue;
         const aviso = registrar(k, f, 'e-mail'); if (aviso) await enviar(aviso);
       }
+    }
+  }
+
+  /**
+   * Energia, água e internet no dia da leitura/emissão. Uma tentativa por dia; o e-mail já foi lido antes.
+   * Não veio: avisa uma vez no dia e tenta no seguinte. Depois de 10 dias para e avisa.
+   */
+  async function rotina(hoje = new Date(), forcar = false) {
+    if (!C.rotinaFaturas) return;
+    const dia = diaISO(hoje);
+    for (const k of ROTINA) {
+      const r = reg(k), E = EMPRESAS[k];
+      if (r.proxima && dia < r.proxima) continue;
+      if (r.tentouDia === dia && !forcar) {
+        if (r.esperando && hoje - r.pedidoEm > 2 * 3600000) { r.esperando = false; salvarEstado(); await enviar(`📭 A conta de ${E.conta} ainda não está disponível. Tento de novo amanhã.`); }
+        continue;
+      }
+      if ((r.tentativas || 0) >= 10 && !forcar) { if (!r.desisti) { r.desisti = true; salvarEstado(); await enviar(`⚠️ Tentei 10 dias e a conta de ${E.conta} não saiu. Parei de pedir. Para voltar, escreva *buscar faturas*.`); } continue; }
+      r.tentouDia = dia; r.tentativas = (r.tentativas || 0) + 1; r.desisti = false; r.esperando = false; salvarEstado();
+      const antes = r.chegou && r.chegou.em, txt = await pedirConta(k, hoje), chegou = r.chegou && r.chegou.em !== antes;
+      if (!chegou && !E.chat && /^📨/.test(txt)) { r.esperando = true; salvarEstado(); log(`busca: pedi a conta de ${k}`); continue; } // a resposta vem pela conversa
+      await enviar(chegou ? txt : `📭 ${txt}${txt.includes('Me mande') ? '' : ' Tento de novo amanhã.'}`);
     }
   }
 
   /** De hora em hora, em horário comercial: lê os e-mails e, para o que falta, pergunta uma vez por mês (ou pede direto, se ele já autorizou). */
   async function tique(hoje = new Date()) {
     const h = hoje.getHours(), mes = diaISO(hoje).slice(0, 7);
-    if (h < 8 || h >= 20) return;
+    if (h < 8 || h >= (C.rotinaFaturas ? 22 : 20)) return;
     try { await lerEmails(); } catch (e) { log(`! busca por e-mail: ${e.message}`); }
+    await rotina(hoje); // os atendimentos são robôs: vale todo dia
     if (hoje.getDay() === 0 || h >= 18) return;
-    for (const x of faltando(hoje)) {
+    for (const x of faltando(hoje).filter((y) => !naRotina(y.chave))) {
       const r = reg(x.chave); if (x.pedido || x.semContato) continue;
       if (r.sempre) { if (r.pedidoMes === mes) continue; r.pedidoMes = mes; salvarEstado(); await enviar(await pedirConta(x.chave, hoje)); continue; }
       if (r.perguntei === mes) continue;
@@ -167,6 +226,8 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, perguntar = as
       delete r.naoPedir;
       return await pedirConta(k) + (r.sempre && m[1] === 'sempre pedir' ? ' Nos próximos meses peço sozinho se ela não chegar.' : '');
     }
+    if (/^buscar (as )?(faturas|contas)( agora)?$/.test(t)) { if (!C.rotinaFaturas) return null; for (const k of ROTINA) { reg(k).tentativas = 0; } await lerEmails().catch((e) => log(`! busca por e-mail: ${e.message}`)); await rotina(new Date(), true); return '🔎 Procurei as faturas.\n' + await comando('boletos'); }
+    if ((m = t.match(/^matricula d[ao] (?:agua|casan) ([\d-]{4,12})$/))) { reg('agua').matricula = m[1]; reg('agua').tentouDia = null; salvarEstado(); return '✅ Guardei a matrícula da água. Uso na próxima busca.'; }
     if ((m = t.match(/^contato d[ao] (.+?) ([a-z0-9-]+)$/))) {
       const k = chaveDe(m[1]); if (!k) return null;
       if (!contatos().includes(m[2])) return `Não conheço o contato *${m[2]}*. Primeiro compartilhe o contato no grupo.`;
@@ -177,13 +238,13 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, perguntar = as
         const c = reg(k).chegou, l = contaDoMes(k, mes), E = EMPRESAS[k];
         if (l && l.pago) return `✅ ${E.conta}: paga (${brl(l.valor)})`;
         if (c && c.venc.slice(0, 7) >= mes) return `📬 ${E.conta}: ${brl(c.valor)}, vence ${dm(c.venc)}${c.pix ? `\n${c.pix}` : c.codigo ? `\n${c.codigo}` : ''}`;
-        return `⏳ ${E.conta}: ainda não chegou${reg(k).sempre ? ' (peço sozinho)' : ''}${apelidoDe(k) ? '' : ', falta o WhatsApp da empresa'}`;
+        return `⏳ ${E.conta}: ainda não chegou${naRotina(k) && reg(k).proxima ? `, busco no dia ${dm(reg(k).proxima)}` : ''}${reg(k).sempre ? ' (peço sozinho)' : ''}${apelidoDe(k) ? '' : ', falta o WhatsApp da empresa'}`;
       });
       return '🧾 Contas de casa\n' + ls.join('\n');
     }
     return null;
   }
-  return { EMPRESAS, faltando, pedirConta, aoReceber, lerEmails, tique, comando, registrar };
+  return { EMPRESAS, rotina, faltando, pedirConta, aoReceber, lerEmails, tique, comando, registrar };
 }
 
 /** Endereços dos botões de uma mensagem interativa do WhatsApp. */
@@ -192,4 +253,4 @@ function linksDosBotoes(d) {
   return bs.map((b) => { try { return String(JSON.parse(b.buttonParamsJson).url || ''); } catch { return ''; } }).filter((x) => /^https:\/\//.test(x));
 }
 
-module.exports = { linksDosBotoes, criarBusca, lerFatura, lerCodigo, lerPix, EMPRESAS };
+module.exports = { vencDoBoleto, linksDosBotoes, criarBusca, lerFatura, lerCodigo, lerPix, EMPRESAS };

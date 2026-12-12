@@ -322,3 +322,9 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 
 ## 27. Corte com plano (12/12)
 - A 1ª marcação real falhou: o dono tem o Plano de Corte e Barba e o site recusa se `precoEsperadoCentavos` não for o de `GET /api/cliente/preco` (aqui, 0). `valorFinal()` consulta antes de perguntar e antes de marcar. O motivo da recusa vem em `erro`.
+
+## 28. Rotina das faturas (pedido do dono, 12/12)
+- `estado.contas.rotinaFaturas` liga; `estado.contas.dadosCasa` guarda titular (perfil), unidade, cliente, matrícula e `confere` (trecho do endereço). Não vai para o repositório.
+- `contas-busca.js` `rotina()`: a partir de `busca[k].proxima` (próxima leitura impressa na fatura, ou emissão + 1 mês) tenta uma vez por dia; não veio, avisa e tenta no dia seguinte; para em 10 dias. `buscar faturas` força.
+- Ordem: e-mail (PDF lido por `pdf-texto.js`, sem IA) e depois Celesc e Unifique por WhatsApp e Casan por `casan-chat.js` (WebSocket do chat do site). O chat da Casan só foi visto até "Informe seu e-mail": os passos seguintes não foram testados de verdade.
+- Regra do dono: a Casan por e-mail (Eliza, Agrolândia) é ignorada; Celesc por e-mail só a unidade de Rio do Sul.
