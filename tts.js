@@ -13,6 +13,8 @@ function exec(cmd, args, timeout = 90000) {
 }
 
 async function gerarAudio(texto, base) {
+  // A voz é a do Windows (SAPI); no S20/Linux não existe — o pedido falha com explicação.
+  if (process.platform !== 'win32') throw new Error('a voz do Windows não existe neste servidor (S20); peça o áudio pelo PC ou use texto');
   const py = path.join(base, 'transcritor', 'venv', 'Scripts', 'python.exe');
   const conv = path.join(base, 'transcritor', 'para_opus.py');
   if (!fs.existsSync(py) || !fs.existsSync(conv)) throw new Error('o conversor de áudio não está instalado');

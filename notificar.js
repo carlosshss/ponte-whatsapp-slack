@@ -13,6 +13,8 @@ const SCRIPT = [
 ].join('; ');
 
 function notificarWindows(titulo, texto, log = () => {}) {
+  // Fora do Windows (S20/Linux) não existe toast: o aviso já vai pelo Slack.
+  if (process.platform !== 'win32') return;
   try {
     const p = spawn('powershell', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', SCRIPT], {
       env: { ...process.env, PONTE_T1: String(titulo).slice(0, 120), PONTE_T2: String(texto).slice(0, 400) },

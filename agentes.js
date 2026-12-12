@@ -22,16 +22,24 @@ function vivo(pid) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-/** Lista os node.exe do Windows com a linha de comando (fonte de verdade dos agentes). */
+/** Lista os processos node com a linha de comando (fonte de verdade dos agentes). */
 function processosNode() {
   try {
-    const r = require('child_process').spawnSync('powershell', ['-NoProfile', '-Command',
-      "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | ForEach-Object { $_.ProcessId.ToString() + '|' + $_.CommandLine }"],
-    { encoding: 'utf8', windowsHide: true, timeout: 10000 });
-    return String(r.stdout || '').split(/\r?\n/).filter((l) => l.includes('|')).map((l) => {
-      const i = l.indexOf('|');
-      return { pid: Number(l.slice(0, i)), cmd: l.slice(i + 1) };
-    }).filter((x) => x.pid > 0);
+    if (process.platform === 'win32') {
+      const r = require('child_process').spawnSync('powershell', ['-NoProfile', '-Command',
+        "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | ForEach-Object { $_.ProcessId.ToString() + '|' + $_.CommandLine }"],
+      { encoding: 'utf8', windowsHide: true, timeout: 10000 });
+      return String(r.stdout || '').split(/\r?\n/).filter((l) => l.includes('|')).map((l) => {
+        const i = l.indexOf('|');
+        return { pid: Number(l.slice(0, i)), cmd: l.slice(i + 1) };
+      }).filter((x) => x.pid > 0);
+    }
+    // Linux/Android (S20): ps do sistema, só as linhas de node
+    const r = require('child_process').spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8', timeout: 10000 });
+    return String(r.stdout || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
+      const m = l.match(/^(\d+)\s+(.*)$/);
+      return m ? { pid: Number(m[1]), cmd: m[2] } : null;
+    }).filter((x) => x && x.pid > 0 && /node/.test(x.cmd));
   } catch { return []; }
 }
 
@@ -58,7 +66,13 @@ function criarAgentes({ base = __dirname, portaPonte = 3999, log = () => {}, usa
 
   function desde(pid) {
     try {
-      const r = require('child_process').spawnSync('powershell', ['-NoProfile', '-Command', '(Get-Process -Id ' + pid + ' -ErrorAction SilentlyContinue).StartTime.ToString("o")'], { encoding: 'utf8', windowsHide: true, timeout: 8000 });
+      if (process.platform === 'win32') {
+        const r = require('child_process').spawnSync('powershell', ['-NoProfile', '-Command', '(Get-Process -Id ' + pid + ' -ErrorAction SilentlyContinue).StartTime.ToString("o")'], { encoding: 'utf8', windowsHide: true, timeout: 8000 });
+        const t = String(r.stdout || '').trim();
+        return t ? Date.parse(t) : null;
+      }
+      // Linux/Android: "ps -o lstart=" devolve algo como "Fri Dec 12 09:00:00 2026"
+      const r = require('child_process').spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 8000 });
       const t = String(r.stdout || '').trim();
       return t ? Date.parse(t) : null;
     } catch { return null; }
@@ -118,7 +132,7 @@ function criarAgentes({ base = __dirname, portaPonte = 3999, log = () => {}, usa
       try { process.kill(pid); } catch (e) { log('! agentes: não consegui parar ' + nome + ': ' + e.message); }
       // espera o processo soltar a porta
       const fim = Date.now() + 8000;
-      while (vivo(pid) && Date.now() < fim) { try { require('child_process').execSync('timeout /t 1 >nul', { windowsHide: true }); } catch { /* segue */ } }
+      while (vivo(pid) && Date.now() < fim) { try { require('child_process').execSync(process.platform === 'win32' ? 'timeout /t 1 >nul' : 'sleep 1', { windowsHide: true }); } catch { /* segue */ } }
     }
     return subir(nome);
   }

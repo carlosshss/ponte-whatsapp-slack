@@ -40,7 +40,9 @@ function compararVersao(a, b) {
 function acharClaude(cfg) {
   if (cfg.claudeCaminho && fs.existsSync(cfg.claudeCaminho)) return cfg.claudeCaminho;
   try {
-    const r = execFileSync('where', ['claude'], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).split(/\r?\n/).find((l) => l.trim());
+    // Windows usa "where"; Linux/Android (S20) usa "which"
+    const busca = process.platform === 'win32' ? 'where' : 'which';
+    const r = execFileSync(busca, ['claude'], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).split(/\r?\n/).find((l) => l.trim());
     if (r) return r.trim();
   } catch { /* não está no PATH */ }
   const raiz = path.join(process.env.LOCALAPPDATA || '', 'Claude-Data');

@@ -625,13 +625,13 @@ function iniciarServidorLocal() {
       return;
     }
     if (url.pathname === '/reiniciar' && req.method === 'POST') {
-      // fecha o WhatsApp Web direito e sai; o iniciar.bat liga de novo
+      // fecha o WhatsApp Web direito e sai; o serviço religa (iniciar.bat no Windows, iniciar.sh no S20)
       log('Reinício pedido pelo endereço local.');
       if (url.searchParams.get('forcar') === '1') { responder(200, { ok: true }); return setTimeout(() => encerrar(1), 300); }
       return reiniciarSeguro('pedido pelo endereço local').then((ok) => responder(ok ? 200 : 409, { ok }));
     }
     if (url.pathname === '/parar' && req.method === 'POST') {
-      // fecha direito e sai com 0: o iniciar.bat termina sem religar (parar.bat)
+      // fecha direito e sai com 0 para o serviço não religar (parar.bat no Windows, parar.sh no S20)
       responder(200, { ok: true });
       log('Parada pedida pelo endereço local.');
       return setTimeout(() => encerrar(0), 300);
@@ -1647,7 +1647,7 @@ wa.on('ready', async () => {
     avisarControle(texto).catch(() => {});
   }
   iniciarChecagemDeSaude();
-  log(process.env.PONTE_OCULTA ? 'Ponte funcionando (sem janela). Para desligar: parar.bat.' : 'Ponte funcionando. Deixe esta janela aberta (pode minimizar).');
+  log(process.env.PONTE_OCULTA ? 'Ponte funcionando (sem janela). Para desligar: parar.bat (Windows) ou parar.sh (S20).' : 'Ponte funcionando. Deixe esta janela aberta (pode minimizar).');
 });
 
 let avisouVolta = false;
@@ -2006,7 +2006,8 @@ async function iniciarSlack() {
 
 /**
  * Reinício seguro: roda os testes antes (se falharem, não reinicia e avisa),
- * espera as filas de envio esvaziarem (até 90 s), salva o estado e sai; o iniciar.bat liga de novo.
+ * espera as filas de envio esvaziarem (até 90 s), salva o estado e sai; o serviço religa
+ * (iniciar.bat no Windows, iniciar.sh no S20).
  */
 async function reiniciarSeguro(motivo, avisar = (t) => avisarControle(t)) {
   const t = saude.rodarTestes(BASE);
@@ -2086,7 +2087,7 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
   }
   log('Abrindo o WhatsApp Web (pode levar até 1 minuto)...');
   // Às vezes o WhatsApp Web fica preso carregando, sem QR e sem conectar.
-  // Nesse caso encerra com erro e o iniciar.bat liga de novo.
+  // Nesse caso encerra com erro e o serviço religa (iniciar.bat ou iniciar.sh).
   // Com pouca memória livre (notebook de 8 GB) a carga pode passar de 3 min sem
   // estar travada: espera até "minutosCargaWhatsapp" (padrão 7) antes de reiniciar.
   const minCarga = Number(cfg.minutosCargaWhatsapp) || 7;
@@ -2097,7 +2098,10 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
       encerrar(1);
     }
   }, minCarga * 60000).unref();
-  try { saude.cuidarDaSessao({ pastaSessao: PASTA_SESSAO, pastaBackup: path.join(BASE, 'backup-sessao'), log }); } catch (e) { log(`! backup da sessão: ${e.message}`); }
+  // O backup da sessão usa robocopy (Windows). No S20/Linux a sessão nem fica aqui.
+  if (process.platform === 'win32') {
+    try { saude.cuidarDaSessao({ pastaSessao: PASTA_SESSAO, pastaBackup: path.join(BASE, 'backup-sessao'), log }); } catch (e) { log(`! backup da sessão: ${e.message}`); }
+  }
   // Estação (zap.js) ou Chrome local — o resto da ponte não sabe a diferença.
   const cliente = cfg.whatsappEstacao ? await require('./whatsapp-estacao').conectarEstacao({ base: BASE, log }) : criarClienteLocal();
   wa.anexar(cliente);

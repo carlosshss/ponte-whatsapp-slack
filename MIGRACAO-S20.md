@@ -36,7 +36,9 @@ prints, menu, print-dia, relatorio-pdf      Slack, estado, config, CLIs
 | [ia-externa.js](ia-externa.js#L69), [ia-arquivos.js](ia-arquivos.js#L58) | `where`/`which` | **já tratado** | — |
 | [ponte.js](ponte.js#L144), [zap.js](zap.js#L181) | win32 | **já guardado** | — |
 
-## 3. Correções pequenas antes de migrar
+## 3. Correções pequenas antes de migrar — **feitas em 12/12/2026**
+
+As seis correções abaixo estão aplicadas no código (suíte: 127 testes passando). No Windows o comportamento não muda; no S20/Linux cada peça passa a recusar com mensagem clara em vez de estourar.
 
 1. `rascunho.js`: usar `which` no POSIX.
 2. `ponte.js`: só chamar `cuidarDaSessao` no Windows.

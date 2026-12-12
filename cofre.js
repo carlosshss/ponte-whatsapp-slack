@@ -11,6 +11,8 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
 function dpapi(acao, base64) {
+  // A chave é protegida pelo Windows (DPAPI). No S20/Linux o cofre não abre: fica no PC.
+  if (process.platform !== 'win32') throw new Error('o cofre usa a proteção do Windows (DPAPI) e não abre neste servidor; use o cofre no PC');
   // acao: 'Protect' ou 'Unprotect' (conta do usuário atual)
   const script = 'Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); ' +
     `[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::${acao}($b,$null,'CurrentUser'))`;
