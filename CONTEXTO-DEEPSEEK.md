@@ -319,3 +319,6 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **`mercado.js`**: (a) se a busca falhar por limite, confere em segundo plano o link da oferta atual (atualiza preço/derruba se "esgotado"); (b) deduplica oferta da mesma loja com o mesmo preço; (c) ofertas com página "esgotado/indisponível/encerrada" saem da lista.
 - **Ketchup**: a promoção da Promobit (R$ 12,11) estava encerrada e saiu; o link do Mercado Livre (R$ 11,90) não expõe preço no HTML (só JS), então não dá para confirmar automaticamente.
 - **Nota**: o DeepSeek (eu) tem busca na web, mas só nesta conversa — não é chamável pelo painel. O caminho automático é Claude → ChatGPT/Codex.
+
+## 27. Corte com plano (12/12)
+- A 1ª marcação real falhou: o dono tem o Plano de Corte e Barba e o site recusa se `precoEsperadoCentavos` não for o de `GET /api/cliente/preco` (aqui, 0). `valorFinal()` consulta antes de perguntar e antes de marcar. O motivo da recusa vem em `erro`.

@@ -117,7 +117,7 @@ function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado =
     });
     const t = await r.text();
     let j = null; try { j = JSON.parse(t); } catch { j = null; }
-    if (!r.ok) { const e = new Error((j && (j.mensagem || j.message)) || ('site respondeu ' + r.status)); e.status = r.status; e.codigo = j && j.codigo; throw e; }
+    if (!r.ok) { const e = new Error((j && (j.erro || j.mensagem || j.message)) || ('site respondeu ' + r.status)); e.status = r.status; e.codigo = j && j.codigo; throw e; }
     return j;
   }
 
@@ -162,15 +162,26 @@ function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado =
     return Array.isArray(j) ? j : (j.itens || []);
   };
 
+  /**
+   * Valor final deste horário para o dono. A disponibilidade só traz o preço de tabela; com plano o valor é outro
+   * (ele tem o "Plano de Corte e Barba": R$ 0) e o site RECUSA a marcação se o valor enviado não for este.
+   * bloqueio = regra do plano que faz cobrar por fora; a ponte mostra antes de perguntar.
+   */
+  async function valorFinal(x, servicoId) {
+    const p = await api('/api/cliente/preco?' + new URLSearchParams({ servicoId, barbeiroId: x.barbeiroId, inicio: x.inicio }).toString());
+    if (!p || !Number.isFinite(p.precoCentavos)) throw new Error('o site não informou o valor');
+    return { ...x, precoCentavos: p.precoCentavos, nota: p.nota || '', bloqueio: p.bloqueio || '' };
+  }
+
   /** Cria o agendamento. inicio = o texto da disponibilidade, sem mexer. Devolve { id, totalCentavos }. */
-  async function marcar({ inicio, barbeiroId, servicoId, duracaoMin, precoCentavos }) {
+  async function marcar({ inicio, barbeiroId, servicoId, duracaoMin, precoCentavos, bloqueio }) {
     if (!inicio || !barbeiroId || !servicoId) throw new Error('faltou horário, barbeiro ou serviço');
     const j = await api('/api/cliente/agendamentos', {
       metodo: 'POST',
       corpo: {
         servicoId, servicosAdicionais: [], precoEsperadoCentavos: precoCentavos,
         duracaoEsperadaMin: duracaoMin, barbeiroId, inicio,
-        semPreferencia: false, forcarAvulso: false,
+        semPreferencia: false, forcarAvulso: !!bloqueio, // igual ao site
       },
     });
     log('black barber: agendado ' + inicio + ' (id ' + j.id + ')');
@@ -206,6 +217,7 @@ function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado =
   // ------------------------------------------------------------------ horários, sempre como o site mostra
   const corteDe = () => (estado.corte = estado.corte || {});
   const reais = (c) => 'R$ ' + (Number(c || 0) / 100).toFixed(2).replace('.', ',');
+  const valorEscrito = (x) => (x.precoCentavos ? reais(x.precoCentavos) : 'sem custo') + (x.nota ? ', ' + x.nota.charAt(0).toLowerCase() + x.nota.slice(1) : '');
   const diaCurto = (d) => d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '') + ' ' + ddmm(d);
   const primeiroNome = (n) => String(n || '').split(' ')[0];
   const plural = (n) => n + (n === 1 ? ' horário' : ' horários');
@@ -287,17 +299,18 @@ function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado =
       return await marcarConferindo(pedido);
     } catch (e) { return naoConsegui(e); }
   }
-  const naoConsegui = (e) => '✂️ Não consegui falar com o site da Black Barber agora (' + e.message + '). Nada foi marcado.';
+  const naoConsegui = (e) => (e.status >= 400 && e.status < 500 ? '✂️ O site da Black Barber recusou: ' + String(e.message).replace(/[.\s]+$/, '') + '. Nada foi marcado.' : '✂️ Não consegui falar com o site da Black Barber agora (' + e.message + '). Confira no site antes de tentar de novo.');
 
   /** Confere de novo no site se a hora continua livre e pelo mesmo preço; só então marca. */
   async function marcarConferindo(p) {
     const sv = await lerServicos(), servico = sv.servicos.find((s) => s.id === p.servicoId);
     if (!servico) return '✂️ O site não tem mais esse serviço. Nada foi marcado.';
-    const x = (await livresDe(p.data, servico, p.barbeiroId, nomesDe(sv))).find((y) => y.hora === p.hora);
-    if (!x) return '✂️ ' + p.hora + ' de ' + diaCurto(p.data) + ' acabou de ser ocupado. Nada foi marcado.\n' + await fluxo({ ...p, hora: null });
-    if (p.precoCentavos !== undefined && x.precoCentavos !== p.precoCentavos) return fluxo(p); // o preço mudou: pergunta de novo
+    const livre = (await livresDe(p.data, servico, p.barbeiroId, nomesDe(sv))).find((y) => y.hora === p.hora);
+    if (!livre) return '✂️ ' + p.hora + ' de ' + diaCurto(p.data) + ' acabou de ser ocupado. Nada foi marcado.\n' + await fluxo({ ...p, hora: null });
+    const x = await valorFinal(livre, servico.id);
+    if (p.precoCentavos === undefined ? x.bloqueio : x.precoCentavos !== p.precoCentavos) return fluxo(p); // o preço mudou (ou o plano não cobre): pergunta de novo
     const r = await marcar({ ...x, servicoId: servico.id });
-    return '✅ Marcado: ' + servico.nome + ', ' + diaCurto(p.data) + ' às ' + x.hora + ' com ' + x.barbeiro + ' (' + reais(x.precoCentavos) + ').\nVocê paga na barbearia ou, se quiser adiantar, aqui: ' + BASE + '/c/pagar-horario/' + r.id;
+    return '✅ Marcado: ' + servico.nome + ', ' + diaCurto(p.data) + ' às ' + x.hora + ' com ' + x.barbeiro + ' (' + valorEscrito(x) + ').' + (x.precoCentavos ? '\nVocê paga na barbearia ou, se quiser adiantar, aqui: ' + BASE + '/c/pagar-horario/' + r.id : '');
   }
 
   /** Vai do que já se sabe (dia, hora, barbeiro, serviço) até a confirmação, perguntando por toque só o que falta. */
@@ -333,12 +346,13 @@ function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado =
     const opcaoHora = (x) => ({ texto: ddmm(p.data) + ' às ' + x.hora + ' com ' + primeiroNome(x.barbeiro), pedido: { ...base, barbeiroId: x.barbeiroId, dia, hora: x.hora } });
 
     if (p.hora) {
-      const x = livres.find((y) => y.hora === p.hora);
-      if (x) {
+      const livre = livres.find((y) => y.hora === p.hora);
+      if (livre) {
+        const x = await valorFinal(livre, servico.id);
         const prox = await agendamentos().then(proximoDe).catch(() => null);
-        const frase = servico.nome + ', ' + quando1 + ' às ' + x.hora + ' com ' + x.barbeiro + ', ' + reais(x.precoCentavos);
+        const frase = servico.nome + ', ' + quando1 + ' às ' + x.hora + ' com ' + x.barbeiro + ', ' + valorEscrito(x);
         const ok = await enquete('Marcar ' + frase + '?', [{ texto: 'Sim, marcar ' + ddmm(p.data) + ' ' + x.hora + ' ' + primeiroNome(x.barbeiro) + ' (' + servico.nome + ')', pedido: { ...base, fazer: 'marcar', barbeiroId: x.barbeiroId, dia, hora: x.hora, precoCentavos: x.precoCentavos } }], 'Não marcar');
-        return '✂️ ' + frase + '.' + (prox ? '\n⚠️ Você já tem um horário em ' + quando(prox.inicio) + '. Este seria mais um.' : '') + (ok ? '\nToque na enquete para confirmar.' : '\nPara marcar, mande: *corte marcar ' + ddmm(p.data) + ' ' + x.hora + ' ' + primeiroNome(x.barbeiro) + (/barba/i.test(servico.nome) ? ' barba' : '') + '*');
+        return '✂️ ' + frase + '.' + (x.bloqueio ? '\n⚠️ Regra do plano: ' + x.bloqueio : '') + (prox ? '\n⚠️ Você já tem um horário em ' + quando(prox.inicio) + '. Este seria mais um.' : '') + (ok ? '\nToque na enquete para confirmar.' : '\nPara marcar, mande: *corte marcar ' + ddmm(p.data) + ' ' + x.hora + ' ' + primeiroNome(x.barbeiro) + (/barba/i.test(servico.nome) ? ' barba' : '') + '*');
       }
       const min = (h) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3));
       const perto = semRepetir(livres).sort((a, b) => Math.abs(min(a.hora) - min(p.hora)) - Math.abs(min(b.hora) - min(p.hora))).slice(0, 6).sort((a, b) => a.hora.localeCompare(b.hora));

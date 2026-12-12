@@ -1903,12 +1903,13 @@ test('barbeiro: pedido solto de corte vira enquete (nunca marca sozinho) e não 
     const faixa = (h, m, n) => Array.from({ length: n }, (_, i) => em(h, m + i * 10));
     const resposta = (obj) => ({ ok: true, status: 200, text: async () => JSON.stringify(obj) });
     const bs = [{ id: 'b1', nome: 'Tainan Vargas' }, { id: 'b2', nome: 'Fauli' }];
-    let fora = false, ocupado = false; const marcados = [];
+    let fora = false, ocupado = false, plano = null, recusa = null; const marcados = [];
     global.fetch = async (url, op = {}) => {
       const u = new URL(String(url));
       if (fora) throw new Error('site fora');
       if (u.pathname.endsWith('/servicos')) return resposta({ servicos: [{ id: 's1', nome: 'Corte de cabelo', precoCentavos: 6500, duracaoMin: 40, barbeiros: bs }, { id: 's2', nome: 'Barba', precoCentavos: 5000, duracaoMin: 20, barbeiros: bs }, { id: 's3', nome: 'Corte + Barba', precoCentavos: 11500, duracaoMin: 60, barbeiros: bs }] });
-      if (u.pathname.endsWith('/agendamentos')) { if (op.method === 'POST') { marcados.push(JSON.parse(op.body)); return resposta({ id: 'novo1' }); } return resposta({ proximos: [{ id: 'x', inicio: new Date(Date.now() + 9e8).toISOString(), status: 'MARCADO' }] }); }
+      if (u.pathname.endsWith('/preco')) return resposta(plano || { precoCentavos: 11500, nota: null, bloqueio: null });
+      if (u.pathname.endsWith('/agendamentos')) { if (op.method === 'POST') { if (recusa) return { ok: false, status: 409, text: async () => JSON.stringify({ erro: recusa }) }; marcados.push(JSON.parse(op.body)); return resposta({ id: 'novo1' }); } return resposta({ proximos: [{ id: 'x', inicio: new Date(Date.now() + 9e8).toISOString(), status: 'MARCADO' }] }); }
       const iguais = u.searchParams.get('data') === amanha.toLocaleDateString('sv-SE');
       const tudo = [{ barbeiroId: 'b1', nome: 'Tainan Vargas', duracaoMin: 70, precoCentavos: 11500, horarios: iguais ? [em(11, 30)] : [] },
         { barbeiroId: 'b2', nome: 'Fauli', duracaoMin: 60, precoCentavos: 11500, horarios: iguais ? [...faixa(8, 30, 14), em(12, 40), ...(ocupado ? [] : faixa(14, 20, 18)), ...faixa(18, 40, 15)] : [] }];
@@ -1940,6 +1941,16 @@ test('barbeiro: pedido solto de corte vira enquete (nunca marca sozinho) e não 
     assert.equal(await b.tocar('Bebi 500 ml'), null); assert.match(await b.tocar('Nenhum deles'), /não marquei nada/);
     // site fora do ar não pode virar "sem horário"
     fora = true; assert.match(await pede('cabelo amanhã com Fauli'), /Não consegui/); fora = false;
+    // com plano o preço de tabela é recusado pelo site: vale o valor final, e toque antigo com outro valor pergunta de novo
+    await pede('cabelo e barba amanhã às 14:30 com Fauli'); const antigo = enquetes[0].opcoes[0];
+    plano = { precoCentavos: 0, nota: 'Pelo Plano de Corte e Barba', bloqueio: null }; enquetes.length = 0;
+    assert.match(await b.tocar(antigo), /sem custo, pelo Plano[\s\S]*confirmar/); assert.equal(marcados.length, 1);
+    recusa = 'O valor mudou.'; assert.match(await b.tocar(enquetes[0].opcoes[0]), /recusou: O valor mudou\. Nada foi marcado/); recusa = null;
+    await pede('cabelo e barba amanhã às 14:30 com Fauli'); assert.doesNotMatch(await b.tocar(enquetes[0].opcoes[0]), /pagar-horario|115/);
+    assert.deepEqual([marcados[1].precoEsperadoCentavos, marcados[1].forcarAvulso], [0, false]);
+    plano = { precoCentavos: 11500, nota: null, bloqueio: 'Limite do mês' }; enquetes.length = 0;
+    assert.match(await pede('corte marcar ' + dd + ' 14:40 Fauli barba'), /Regra do plano: Limite do mês/); assert.equal(marcados.length, 2, 'cobrança por fora nunca sem perguntar');
+    await b.tocar(enquetes[0].opcoes[0]); assert.equal(marcados[2].forcarAvulso, true); marcados.length = 1; plano = null;
     // a rotina propõe e não marca
     const estR = { corte: { rotinaDias: 21, barbeiro: 'fauli' } };
     const semFuturo = global.fetch; global.fetch = async (url, op = {}) => (String(url).includes('/agendamentos') && op.method !== 'POST' ? resposta({ proximos: [] }) : semFuturo(url, op));

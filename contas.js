@@ -314,6 +314,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     if (k.length) await enviar(k.map(({ f, r }) => `📬 Chegou a fatura de energia${f.endereco ? ' (' + f.endereco.split(/\s+-\s+/)[0].toLowerCase().replace(/(^|\s)\S/g, (x) => x.toUpperCase()) + ')' : ''}: ${brl(f.valor)}, vence ${dm(f.venc)}. ${r.atualizou ? 'Atualizei a conta "' + r.nome + '"' + (r.antes && r.antes !== f.valor ? ' (era ' + brl(r.antes) + ')' : '') + '.' : 'Lancei em *contas*.'}`).join('\n'));
   }
   async function tique(forcar = false) {
+    { const antes = C.lanc.length; gerarFixos(); if (C.lanc.length !== antes) salvarEstado(); } // as contas do mês que vem entram sozinhas, sem abrir o painel
     tiqueFaturas(forcar).catch((e) => log(`! faturas por e-mail: ${e.message}`));
     if (!financiamentos) return;
     const h = new Date().getHours();
