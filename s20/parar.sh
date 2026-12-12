@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Desliga a ponte, a IA e o vigia no S20. O WhatsApp do notebook não é tocado.
+# Desliga a ponte, a IA, o vigia e o laço do backup no S20. O WhatsApp do notebook não é tocado.
 #   bash s20/parar.sh
 cd "$HOME/ponte" || exit 1
 
@@ -15,4 +15,23 @@ parar() {
 parar ponte
 parar vigia
 parar ia
+
+# O laço do backup diário (um backup em andamento termina sozinho e solta a trava).
+pidfile="s20/logs/backup.loop.pid"
+if [ -f "$pidfile" ]; then
+  pid_loop="$(cat "$pidfile" 2>/dev/null || true)"
+  if [ -n "$pid_loop" ] && kill -0 "$pid_loop" 2>/dev/null; then
+    if [ -r "/proc/$pid_loop/cmdline" ] && ! tr '\0' ' ' < "/proc/$pid_loop/cmdline" | grep -q "s20/backup\.sh"; then
+      echo "backup: pid $pid_loop não é o laço; não mexi"
+    else
+      kill "$pid_loop" 2>/dev/null && echo "backup parado (laço pid $pid_loop)"
+    fi
+  else
+    echo "backup não estava rodando"
+  fi
+  rm -f "$pidfile"
+else
+  echo "backup não estava rodando"
+fi
+
 termux-wake-unlock 2>/dev/null || true
