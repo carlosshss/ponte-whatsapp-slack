@@ -468,6 +468,8 @@ Outros comandos: `avisos status`, `avisos desligar`. Se o número de avisos cair
 - Na VPS: coloque um proxy HTTPS (ex.: Caddy) na frente, defina `PAINEL_HTTPS=1` no ambiente e `"painel": {"hosts": ["seu.dominio"]}` no config.json. Nunca exponha a porta 3998 direto.
 - O painel NÃO mostra nada do cofre, CPF ou conversas.
 - **Uso diário**. Hoje reúne pendências, agenda e atalhos para contas, estoque, preços e novos pedidos de melhoria. Em Casa, abra Estoque para buscar pelo nome ou filtrar por Acabando e Acabou. Abra Preços para acompanhar um produto ou pedir uma nova busca. O topo mostra a conexão do WhatsApp e tem um botão para atualizar. Se a leitura falhar, o painel indica o horário dos dados que ainda estão na tela. Os formulários preservam o que foi digitado enquanto as abas e os dados mudam, durante a sessão da página.
+- **Preços e compras**. Em Casa, filtre os preços por situação. **Conferir embalagem** indica que a quantidade do anúncio pode ser diferente. Abra **Detalhes** para conferir o anúncio, ver o resultado da última busca ou parar de acompanhar o produto. **Compras registradas** mostra os maiores gastos por produto nos últimos 90 dias.
+- **Histórico e preferências**. Em Melhorias, pesquise pelo número ou assunto e abra uma linha para ler o pedido original. Em Robô, **Preferências** reúne mensagens do chat e avisos. **Diagnóstico** mostra os processos e abre o registro de cada um.
 
 ## 5t. Apple Pay (retirado em 12/12/2026)
 

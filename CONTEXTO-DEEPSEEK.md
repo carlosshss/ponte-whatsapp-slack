@@ -198,6 +198,13 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - O painel mantém os dados anteriores se uma atualização falhar e mostra de quando são. As atualizações reaproveitam a navegação e preservam os campos digitados e as seções abertas durante a sessão da página.
 - A aba Dinheiro usa os mesmos dados e ações. Os atalhos levam às contas a pagar ou aos gastos para classificar.
 
+## T-0010 — Preços, histórico e controles do painel
+
+- Preços têm busca por nome e filtro por situação. O painel mostra preço por unidade e loja quando há um resultado aproveitável. Embalagens suspeitas ficam sinalizadas e o anúncio só é oferecido nos detalhes para conferência.
+- Compras registradas têm tela própria. O recorte de 90 dias e a ordenação por total gasto vêm dos dados existentes do painel.
+- O histórico de Melhorias pesquisa os pedidos guardados e mostra o texto original ao abrir uma linha. As últimas falas registradas ficam em Conversa. A lista do WhatsApp continua com o recorte atual.
+- Robô tem telas de Visão geral, Preferências e Diagnóstico. Os controles de preferência mostram o estado e os registros são abertos por processo.
+
 ## 21. 12/12/2026 — painel refeito em abas (T-0006, itens 1, 2 e 3)
 - **Abas**: Hoje (só o que pede ação), Dinheiro, Casa, Melhorias, Robô. Tela em `painel-web/`; o que o painel mostra e os toques ficam em `painel-casa.js` (`dados`, `hoje`, `acao`, com lista fechada de ações em `POST /api/acao`).
 - **Preços** (`mercado.js`): toda busca passa por `procurar()`, que guarda em `item.busca` a última tentativa, o último sucesso, o erro e a próxima. `item.filtro` conta quantas ofertas vieram e quantas saíram por unidade diferente: olhar isso antes de mexer no filtro. `acompanhar(nome)` aceita produto sem preço pago (nesse caso não há aviso de "mais barato").

@@ -117,7 +117,15 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     if (estranha(i, o)) return { tipo: 'conferir', texto: `${ultima}. Achei ${achei}, mas é barato demais: deve ser embalagem de outro tamanho.` };
     return eco >= 5 ? { tipo: 'barato', texto: `${achei}, ${eco}% mais barato do que você pagou. ${ultima}.` } : { tipo: 'nada', texto: `${ultima}. Nada melhor do que você pagou (o mais perto foi ${achei}).` };
   }
-  const listaPainel = () => M.itens.map((i) => { const o = (i.ofertas || [])[0]; return { origem: 'produto', id: i.id, nome: i.nome, pago: i.pago > 0 ? `Você pagou ${brl(i.pago)}${i.base !== 'un' || i.qtd > 1 ? ` (${brl(i.pagoUnit)} por ${i.base})` : ''}` : '', link: o && /^https:\/\//.test(o.link || '') ? o.link : '', ...situacao(i) }; });
+  const listaPainel = () => M.itens.map((i) => {
+    const o = (i.ofertas || [])[0], estadoBusca = situacao(i);
+    const resultado = o && ['achou', 'barato'].includes(estadoBusca.tipo)
+      ? { valor: o.preco_unit, unidade: o.unidade, loja: o.loja }
+      : null;
+    return { origem: 'produto', id: i.id, nome: i.nome,
+      pago: i.pago > 0 ? `Você pagou ${brl(i.pago)}${i.base !== 'un' || i.qtd > 1 ? ` (${brl(i.pagoUnit)} por ${i.base})` : ''}` : '',
+      link: o && /^https:\/\//.test(o.link || '') ? o.link : '', resultado, ...estadoBusca };
+  });
   let fila = Promise.resolve();
   /** Procura já, um por vez e sem mensagem no chat. Devolve quantos entraram na fila. */
   function procurarAgora(ids = null) {
