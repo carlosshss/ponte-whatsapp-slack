@@ -47,10 +47,12 @@ No notebook, a estação precisa aceitar conexão da rede local:
 
 | Comando | O que faz |
 |---|---|
-| `bash s20/iniciar.sh` | sobe ia + vigia + ponte, sem janela, e mostra o `/status` |
+| `bash s20/iniciar.sh` | sobe ia + vigia + ponte, sem janela, e mostra o `/status`; também liga o backup diário |
 | `bash s20/ver_log.sh` | últimas linhas dos logs |
 | `bash s20/ver_log.sh seguir` | acompanha ao vivo |
 | `bash s20/parar.sh` | desliga tudo (o WhatsApp do notebook segue no ar) |
+| `sh s20/backup.sh` | faz o backup de hoje agora (o mesmo que o laço faz todo dia) |
+| `sh s20/backup.sh --listar` | mostra o que o backup faria, sem gravar nada |
 
 ## Subir sozinho quando o celular reiniciar
 
@@ -64,6 +66,68 @@ bash $HOME/ponte/s20/iniciar.sh
 ```
 
 Depois abra o Termux:Boot uma vez (ele precisa de uma execução para registrar).
+
+## Backup dos dados (no próprio celular)
+
+O `s20/iniciar.sh` sobe um laço `sh` que faz o backup assim que o celular liga e
+repete a cada 24 h. É **um único processo** (o PID fica em `s20/logs/backup.loop.pid`)
+e não depende do notebook. Se o laço já estiver rodando, o `iniciar.sh` não sobe outro.
+
+O que é salvo:
+
+| O quê | Onde |
+|---|---|
+| `estado.json`, `config.json`, `agenda.json`, `documentos.json`, `aprendizado.json`, `segredos.json`, `painel-senha.json` e a pasta `cofre/` | `backup-dados/AAAA-MM-DD/` (pasta do dia) e `backup-dados/AAAA-MM-DD.tar.gz` (tudo junto) |
+| `.sessao-whatsapp`, sem os caches, **só aos domingos** | `backup-sessao/sessao-AAAA-MM-DD.tar.gz` |
+
+- **Retenção**: os **14** backups diários mais novos e as **2** últimas sessões; o mais antigo é apagado sozinho.
+- **Caches que ficam de fora da sessão**: `Cache`, `Code Cache`, `GPUCache`, `Crashpad`, `ShaderCache`, `GrShaderCache`, `DawnCache`, `component_crx_cache`.
+- **Log**: `s20/logs/backup.log`, uma linha com data por passo (deu certo, o que faltou, o que foi apagado).
+- **Uma execução por vez**: `s20/logs/backup.lock` guarda o PID de quem está rodando; se esse PID já morreu, o lock velho é refeito.
+- `sh s20/backup.sh --listar` mostra o que seria salvo e apagado, sem gravar nada.
+- `bash s20/parar.sh` também para o laço (um backup em andamento termina sozinho).
+
+### Como restaurar
+
+1. **Pare a ponte e o laço**: `bash s20/parar.sh`. Para restaurar a sessão do WhatsApp, confirme também que a estação (zap/Chromium) está parada — o `parar.sh` não mexe na estação.
+2. **Veja o que tem**: `ls backup-dados/` e `ls backup-sessao/`.
+3. **Dados** — escolha o dia e confira o conteúdo antes de copiar. A pasta do dia já fica pronta ao lado do `.tar.gz`; o compacto serve para levar para fora do celular ou para quando só ele existir:
+
+   ```bash
+   cd ~/ponte
+   tar -tzf backup-dados/2026-12-12.tar.gz | head
+   ```
+
+   Copie de volta só o que precisa (o backup não sobrescreve nada sozinho):
+
+   ```bash
+   cp -p backup-dados/2026-12-12/*.json ~/ponte/
+   rm -rf ~/ponte/cofre
+   cp -R backup-dados/2026-12-12/cofre ~/ponte/cofre
+   ```
+
+   Se só tiver o `.tar.gz` (por exemplo, veio do notebook), extraia com `tar -xzf backup-dados/2026-12-12.tar.gz`, que recria `backup-dados/2026-12-12/`.
+
+   Ao voltar um `config.json`/`estado.json` antigo, confira contatos e canais que mudaram depois da data do backup.
+4. **Sessão do WhatsApp** (para não pedir QR) — com o Termux parado (passo 1), guarde a sessão atual e extraia a do backup:
+
+   ```bash
+   cd ~/ponte
+   mv .sessao-whatsapp .sessao-whatsapp.antiga      # nunca apague: é a chave da conta
+   tar -xzf backup-sessao/sessao-2026-12-13.tar.gz  # devolve .sessao-whatsapp/
+   ```
+
+   Suba de novo com `bash s20/iniciar.sh`. Se pedir QR, o backup não serviu: pare, devolva a
+   antiga (`mv .sessao-whatsapp .sessao-whatsapp.ruim && mv .sessao-whatsapp.antiga .sessao-whatsapp`)
+   e suba outra vez.
+5. **Confira** o `/status` e os logs (`bash s20/ver_log.sh`); se o backup era de outro dia, o WhatsApp pode demorar a sincronizar as mensagens.
+
+**Importante**:
+
+- O backup é no **mesmo aparelho**: protege de apagar sem querer, de atualização ruim e de arquivo corrompido — não de perder ou quebrar o celular. De vez em quando copie um `.tar.gz` para o notebook (`scp`) e apague a cópia do celular.
+- O backup automático da sessão pode rodar com o WhatsApp (Chromium) aberto, e aí a cópia pega arquivos no meio da escrita. Para um backup de sessão limpo, rode `sh s20/backup.sh` num domingo com a estação parada (ou depois de `bash s20/parar.sh` + fechar o zap).
+- Dentro de `backup-dados/` vão `segredos.json`, `painel-senha.json` e o `cofre/`: trate como segredo. A pasta já está no `.gitignore`; não commite.
+- A sessão é grande (centenas de MB); o `.tar.gz` sem caches ocupa bem menos, mas ainda pesa. Se o celular estiver sem espaço, o log avisa que a compactação falhou e o backup de dados continua valendo.
 
 ## Login dos CLIs (uma vez)
 
