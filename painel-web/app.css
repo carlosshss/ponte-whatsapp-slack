@@ -139,7 +139,7 @@ summary::-webkit-details-marker { display: none; }
 #recado { position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: 24px; z-index: 5; max-width: min(380px, calc(100vw - 32px)); border-radius: 10px; padding: 12px 16px; font-size: .9rem; background: var(--tinta); color: var(--fundo); opacity: 0; pointer-events: none; }
 #recado.ver { opacity: 1; }
 #recado.erro { background: var(--ruim); color: var(--fundoruim); }
-.entrada { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
+main.entrada { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
 .entrar { width: min(420px, 100%); padding: clamp(22px, 5vw, 36px); }
 .entrar h1 { margin-top: 24px; margin-bottom: 12px; font-size: 1.9rem; }
 .entrar button { width: 100%; margin-top: 15px; }
