@@ -11,7 +11,18 @@ const https = require('https');
 const { dia } = require('./saude');
 
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
-const num = (s) => Number(String(s).replace(/\./g, '').replace(',', '.'));
+/**
+ * Número do jeito brasileiro: "1.234,56" = 1234,56; "12,90" = 12,90; "12.90" = 12,90 (ponto decimal);
+ * "1.299" = 1299 (ponto de milhar). Antes todo ponto era milhar, então "45.90" virava 4590.
+ */
+const num = (s) => {
+  const t = String(s == null ? '' : s).replace(/[^\d.,-]/g, '');
+  if (!t) return NaN;
+  if (t.includes(',')) return Number(t.replace(/\./g, '').replace(',', '.'));
+  const p = t.split('.');
+  const milhar = p.length > 2 || (p.length === 2 && p[1].length === 3);
+  return Number(milhar ? t.replace(/\./g, '') : t);
+};
 const ESTOQUE_PADRAO = [['tapioca', 1], ['ketchup', 1], ['cafe', 1], ['sacos de lixo', 1], ['racao special cat castrados 15kg', 1]];
 
 function buscarPagina(url, tentativas = 3) {
@@ -26,9 +37,11 @@ function buscarPagina(url, tentativas = 3) {
   });
 }
 function extrairPreco(html) {
-  const m = html.match(/"price"\s*:\s*"?(\d+(?:[.,]\d{1,2})?)"?/) || html.match(/product:price:amount"\s+content="([\d.,]+)"/) || html.match(/itemprop="price"[^>]*content="([\d.,]+)"/);
+  // Pega o número inteiro (com milhar e/ou decimal), não só os dois primeiros dígitos: "R$ 1.299,00"
+  // virava 1,23 e o vigia anunciava "boa oferta" de R$ 1,29 num produto de R$ 1.299.
+  const m = html.match(/"price"\s*:\s*"?(\d+(?:[.,]\d+)*)"?/) || html.match(/product:price:amount"\s+content="(\d+(?:[.,]\d+)*)"/) || html.match(/itemprop="price"[^>]*content="(\d+(?:[.,]\d+)*)"/);
   if (!m) return null;
-  const v = Number(m[1].replace(',', '.'));
+  const v = num(m[1]);
   return isFinite(v) && v > 0 ? v : null;
 }
 

@@ -30,7 +30,19 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
   M.itens = M.itens || []; M.seq = M.seq || 0; M.compras = M.compras || []; M.notas = M.notas || [];
   M.fotosPend = M.fotosPend || []; M.fotoSeq = M.fotoSeq || 0; M.fotosRespondidas = M.fotosRespondidas || [];
   const brl = (v) => `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
-  const num = (s) => Number(String(s).replace(/\./g, '').replace(',', '.'));
+  /**
+   * Número do jeito brasileiro: "1.234,56" = 1234,56; "12,90" = 12,90; "12.90" = 12,90 (ponto decimal,
+   * comum no teclado numérico e nas legendas); "1.299" = 1299 (ponto de milhar). Antes todo ponto sumia,
+   * então "12.90" virava 1290 (100 vezes) e "1.299" ficava 1299 só por sorte.
+   */
+  const num = (s) => {
+    const t = String(s == null ? '' : s).replace(/[^\d.,-]/g, '');
+    if (!t) return NaN;
+    if (t.includes(',')) return Number(t.replace(/\./g, '').replace(',', '.'));
+    const p = t.split('.');
+    const milhar = p.length > 2 || (p.length === 2 && p[1].length === 3);
+    return Number(milhar ? t.replace(/\./g, '') : t);
+  };
   const textoCurto = (linhas) => [...linhas.map((linha) => linha.replace(/\s*[\r\n]+\s*/g, ' ').trim()), 'Detalhes completos no painel.'].join('\n');
   const ofertaCurta = (o) => `${o.loja}: *${brl(o.preco_unit)}/${o.unidade}* — ${o.link}`;
 
@@ -151,7 +163,8 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     const info = await lerFoto(m, legenda);
     if (jaPerguntei()) return null;
     if (!info || info.ehProduto === false) return '🛒 Não reconheci um produto nessa foto. Tente de perto, mostrando a embalagem e a etiqueta de preço.';
-    const doTexto = (String(legenda).match(/(\d{1,4}(?:[.,]\d{2}))/) || [])[1];
+    // "R$ 12,90", "R$ 12.90" e "R$ 1.234,56": o milhar não pode ser cortado ("1.23" virava 1,23).
+    const doTexto = (String(legenda).match(/(\d{1,3}(?:\.\d{3})+(?:,\d{2})|\d{1,4}(?:[.,]\d{2}))/) || [])[1];
     const preco = doTexto ? num(doTexto) : Number(info.preco);
     if (!String(info.produto || '').trim()) {
       const id = ++M.fotoSeq;
@@ -239,8 +252,14 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     for (const n of nums.slice(0, 3)) {
       const x = (M.notaPend || [])[n - 1];
       if (!x) { out.push(`Não achei o item ${n}.`); continue; }
-      const pq = Number(x.pacote_qtd) > 0 ? { q: Number(x.pacote_qtd), un: x.pacote_un } : { q: Number(x.qtd) || 1, un: x.un || 'un' };
-      const item = criar({ produto: x.nome, quantidade: pq.q, unidade: pq.un }, Number(x.preco_total) / (Number(x.qtd) || 1));
+      const comprado = Number(x.qtd) || 1;
+      // A nota traz duas quantidades diferentes: "qtd" = quanto comprou e "pacote_qtd" = tamanho da embalagem.
+      // Sem embalagem, "qtd" é o quanto comprou: o preço pago é o total do item (dividir de novo aqui fazia o
+      // preço por unidade sair pela metade: 2 kg por 10,00 aparecia como 2,50/kg em vez de 5,00/kg).
+      const temPacote = Number(x.pacote_qtd) > 0;
+      const pq = temPacote ? { q: Number(x.pacote_qtd), un: x.pacote_un } : { q: comprado, un: x.un || 'un' };
+      const pago = temPacote ? Number(x.preco_total) / comprado : Number(x.preco_total);
+      const item = criar({ produto: x.nome, quantidade: pq.q, unidade: pq.un }, pago);
       out.push(await seguir(item, !detalhes));
     }
     return detalhes ? out.join('\n\n') : textoCurto(out);
