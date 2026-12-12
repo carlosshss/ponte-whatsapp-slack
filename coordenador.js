@@ -1,95 +1,181 @@
-// Coordenação multi-agente: cada tarefa roda numa CÓPIA do código (multi/<id>/), nunca no código ativo.
-// Uso:  node coordenador.js criar <id>      -> copia o código (multi/<id>/) e guarda a base (multi/<id>.base/)
-//       node coordenador.js codex <id>      -> ChatGPT (Codex CLI, plano) desenvolve a partir de multi/<id>.txt
-//       node coordenador.js testar <id>     -> node --check + node teste.js na cópia
-//       node coordenador.js diff <id>       -> arquivos mudados e diff
-//       node coordenador.js aplicar <id>    -> copia/patch para o código ativo, com backup em backup-multi/<id>/ (NÃO reinicia)
-// Regras: nunca mexe em segredos.json/estado.json/config.json; PROIBIDOS não são aplicados.
-const fs = require('fs'), path = require('path'), cp = require('child_process');
-const BASE = __dirname, M = path.join(BASE, 'multi');
-const CODIGO = /\.(js|md|bat|vbs|html|css)$|^(package\.json|package-lock\.json|config\.exemplo\.json|segredos\.exemplo\.json)$/;
-const PROIBIDOS = new Set(['melhorias.js', 'senha-painel.js', 'painel-senha.json', 'ia-externa.js', 'coordenador.js', 'segredos.json', 'estado.json', 'config.json']);
-const PULA = new Set(['node_modules', 'multi', 'melhorias', 'backup-melhorias', 'backup-multi', 'backup-sessao', 'cofre', 'registros', 'historico', 'grupos', 'ia', 'zap', 'webhook', 'prints', 'transcritor', 'barramento']);
-function arquivos(dir, rel = '') {
-  const r = [];
-  for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
-    if (PULA.has(e.name) || e.name.startsWith('.')) continue;
-    const p = rel ? `${rel}/${e.name}` : e.name;
-    if (e.isDirectory()) { if (e.name === 'painel-web') r.push(...arquivos(dir, p)); }
-    else if (CODIGO.test(e.name)) r.push(p);
+// Coordenação multi-agente: cada tarefa tem uma branch e um worktree fora do repositório.
+// criar <id> [descrição] grava tarefa.txt. Sem descrição, usa <id>.txt em multiPasta, se existir.
+// deepseek lê <id>.arq em multiPasta. Os logs do Codex e do DeepSeek ficam em <id>.log.
+// aplicar mescla os commits da tarefa com --no-ff. descartar remove o worktree e a branch.
+const fs = require('fs'), path = require('path'), os = require('os'), cp = require('child_process');
+const BASE = __dirname;
+const PROIBIDOS = new Set(['melhorias.js', 'senha-painel.js', 'painel-senha.json', 'ia-externa.js', 'coordenador.js', 'segredos.json', 'estado.json', 'config.json', 'tarefa.txt']);
+const ACOES = new Set(['criar', 'codex', 'deepseek', 'testar', 'diff', 'aplicar', 'descartar']);
+const WINDOWS = process.platform === 'win32';
+const [acao, id, ...descricao] = process.argv.slice(2);
+
+function lerConfig() {
+  try { return JSON.parse(fs.readFileSync(path.join(BASE, 'config.json'), 'utf8')) || {}; }
+  catch (e) { if (e.code === 'ENOENT') return {}; throw e; }
+}
+
+function git(cwd, args, codigos = [0]) {
+  const r = cp.spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
+  if (r.error) throw r.error;
+  if (!codigos.includes(r.status)) throw new Error((r.stderr || r.stdout || 'git falhou').trim());
+  return r.stdout;
+}
+
+function caminhoReal(alvo) {
+  try { return fs.realpathSync.native(alvo); }
+  catch (e) {
+    const pai = path.dirname(alvo);
+    if (e.code !== 'ENOENT' || pai === alvo) throw e;
+    return path.join(caminhoReal(pai), path.basename(alvo));
   }
-  return r;
 }
-function copiar(origem, destino) {
-  fs.rmSync(destino, { recursive: true, force: true });
-  for (const f of arquivos(origem)) { fs.mkdirSync(path.dirname(path.join(destino, f)), { recursive: true }); fs.copyFileSync(path.join(origem, f), path.join(destino, f)); }
+
+function dentro(raiz, alvo) {
+  const rel = path.relative(raiz, alvo);
+  return rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
 }
-function mudados(id) {
-  const cop = path.join(M, id), base = path.join(M, id + '.base');
-  const a = new Set([...arquivos(cop), ...arquivos(base)]), r = [];
-  for (const f of a) {
-    const c = path.join(cop, f), b = path.join(base, f);
-    const ec = fs.existsSync(c), eb = fs.existsSync(b);
-    if (ec && eb && fs.readFileSync(c).equals(fs.readFileSync(b))) continue;
-    r.push(f);
+
+function removerWorktree(cop) {
+  const modulos = path.join(cop, 'node_modules');
+  if (fs.lstatSync(modulos, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(modulos);
+  git(BASE, ['worktree', 'remove', '--force', cop]);
+}
+
+function testar(cop, arquivos) {
+  for (const f of arquivos.filter((nome) => nome.endsWith('.js') && fs.existsSync(path.join(cop, nome)))) {
+    const r = cp.spawnSync(process.execPath, ['--check', '--', f], { cwd: cop, stdio: 'inherit' });
+    if (r.error) throw r.error;
+    if (r.status !== 0) throw new Error('Sintaxe com erro em ' + f);
   }
-  return r;
+  const r = cp.spawnSync(process.execPath, ['--test', 'teste.js'], { cwd: cop, stdio: 'inherit' });
+  if (r.error) throw r.error;
+  process.exitCode = r.status ?? 1;
 }
-const acao = process.argv[2], id = process.argv[3];
-if (!acao || !id) { console.log('uso: node coordenador.js criar|codex|testar|diff|aplicar <id>'); process.exit(1); }
-const cop = path.join(M, id), base = path.join(M, id + '.base');
-fs.mkdirSync(M, { recursive: true });
-if (acao === 'criar') {
-  copiar(BASE, cop); copiar(BASE, base);
-  try { fs.symlinkSync(path.join(BASE, 'node_modules'), path.join(cop, 'node_modules'), 'junction'); } catch {}
-  console.log(`cópia criada em multi/${id} (${arquivos(cop).length} arquivos)`);
-} else if (acao === 'codex') {
-  const prompt = fs.readFileSync(path.join(M, id + '.txt'), 'utf8');
-  const r = cp.spawnSync('codex.cmd', ['exec', '--sandbox', 'workspace-write', '--skip-git-repo-check', '-'], { cwd: cop, input: prompt, encoding: 'utf8', shell: true, timeout: 40 * 60000, maxBuffer: 20 * 1024 * 1024 });
-  fs.writeFileSync(path.join(M, id + '.log'), `${r.stdout || ''}\n--- stderr ---\n${r.stderr || ''}`);
-  console.log(`codex terminou (código ${r.status}); veja multi/${id}.log. Mudados: ${mudados(id).join(', ') || 'nenhum'}`);
-} else if (acao === 'deepseek') {
-  // DeepSeek (API): recebe a tarefa (multi/<id>.txt) e os arquivos listados em multi/<id>.arq; devolve blocos BUSCAR/TROCAR.
-  (async () => {
-    const ia = require('./ia-externa').criarIAExterna({ base: BASE, cfg: (() => { try { return JSON.parse(fs.readFileSync(path.join(BASE, 'config.json'), 'utf8')); } catch { return {}; } })(), log: console.log });
-    if (!ia.temDeepseek()) { console.log('DeepSeek sem chave em segredos.json'); process.exit(1); }
-    const tarefa = fs.readFileSync(path.join(M, id + '.txt'), 'utf8');
-    const lista = fs.readFileSync(path.join(M, id + '.arq'), 'utf8').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-    const ctx = lista.map((f) => `===== ${f} =====\n${fs.readFileSync(path.join(cop, f), 'utf8').replace(/\r\n/g, '\n')}`).join('\n\n');
-    const sistema = 'Você é um desenvolvedor Node.js sênior alterando a "ponte" WhatsApp⇄Slack. Responda SOMENTE neste formato, sem markdown em volta:\n### ARQUIVO: nome.js\n<<<<<<< BUSCAR\ntrecho EXATO que existe hoje (aparece uma única vez; inclua linhas vizinhas)\n=======\ntrecho novo\n>>>>>>> TROCAR\n(repita blocos; arquivo novo: <<<<<<< NOVO ... >>>>>>> FIM). No final: "RESUMO:" com até 3 linhas em português. Regras: estilo e português do projeto; sem segredos, eval, execução de comandos por mensagem; não altere melhorias.js, senha-painel.js, ia-externa.js, coordenador.js; novos testes em teste.js usando test() e assert como os existentes.';
-    const msgs = [{ role: 'system', content: sistema }, { role: 'user', content: `${tarefa}\n\nArquivos atuais:\n${ctx}` }];
-    let resp = await ia.deepseek(msgs, { maxTokens: 8000 });
-    let r = ia.aplicarBlocos(resp, cop);
-    for (let tent = 0; tent < 2 && r.erros.length; tent++) {
-      copiar(base, cop); try { fs.symlinkSync(path.join(BASE, 'node_modules'), path.join(cop, 'node_modules'), 'junction'); } catch {}
-      msgs.push({ role: 'assistant', content: resp }, { role: 'user', content: `Os blocos falharam:\n${r.erros.join('\n')}\nRefaça TODOS os blocos copiando o trecho BUSCAR literalmente dos arquivos acima.` });
-      resp = await ia.deepseek(msgs, { maxTokens: 8000 }); r = ia.aplicarBlocos(resp, cop);
+
+async function deepseek(cop, multi, tarefa, cfg) {
+  const ia = require('./ia-externa').criarIAExterna({ base: BASE, cfg, log: console.log });
+  if (!ia.temDeepseek()) throw new Error('DeepSeek sem chave em segredos.json');
+  const pedido = fs.readFileSync(tarefa, 'utf8');
+  const lista = fs.readFileSync(path.join(multi, id + '.arq'), 'utf8').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  function arquivo(f) {
+    const alvo = path.resolve(cop, f);
+    if (!dentro(cop, alvo) || path.relative(alvo, caminhoReal(alvo)) || PROIBIDOS.has(path.basename(alvo).toLowerCase())) {
+      throw new Error('Arquivo não permitido: ' + f);
     }
-    fs.writeFileSync(path.join(M, id + '.log'), resp);
-    console.log(`deepseek: mudou ${r.mudou.join(', ') || 'nada'}; erros: ${r.erros.join(' | ') || 'nenhum'}`);
-  })().catch((e) => { console.log('ERRO deepseek:', e.message); process.exit(1); });
-} else if (acao === 'testar') {
-  let ok = true;
-  for (const f of mudados(id).filter((x) => x.endsWith('.js') && fs.existsSync(path.join(cop, x)))) { const r = cp.spawnSync('node', ['--check', f], { cwd: cop, encoding: 'utf8' }); if (r.status) { ok = false; console.log(`SINTAXE ${f}: ${r.stderr.split('\n')[0]}`); } }
-  const t = cp.spawnSync('node', ['teste.js'], { cwd: cop, encoding: 'utf8', timeout: 180000 });
-  const m = (t.stdout || '').match(/ℹ (pass|fail) \d+/g) || [];
-  console.log(`${ok ? 'sintaxe ok' : 'SINTAXE COM ERRO'}; testes: ${m.join(' ')}`);
-} else if (acao === 'diff') {
-  for (const f of mudados(id)) {
-    const r = cp.spawnSync('diff', ['-u', path.join(base, f), path.join(cop, f)], { encoding: 'utf8' });
-    console.log(`\n##### ${f}${PROIBIDOS.has(f) ? '  (PROIBIDO)' : ''}\n${r.stdout || '(novo ou apagado)'}`);
+    return alvo;
   }
-} else if (acao === 'aplicar') {
-  const bk = path.join(BASE, 'backup-multi', id); const feitos = [], falhas = [];
-  for (const f of mudados(id)) {
-    if (PROIBIDOS.has(f)) { falhas.push(`${f}: protegido`); continue; }
-    const vivo = path.join(BASE, f), c = path.join(cop, f), b = path.join(base, f);
-    if (!fs.existsSync(c)) { falhas.push(`${f}: apagado na cópia (não aplico)`); continue; }
-    if (fs.existsSync(vivo)) { fs.mkdirSync(path.dirname(path.join(bk, f)), { recursive: true }); fs.copyFileSync(vivo, path.join(bk, f)); }
-    if (!fs.existsSync(vivo) || (fs.existsSync(b) && fs.readFileSync(vivo).equals(fs.readFileSync(b)))) { fs.mkdirSync(path.dirname(vivo), { recursive: true }); fs.copyFileSync(c, vivo); feitos.push(f); continue; }
-    // o arquivo ativo mudou desde a base (outra tarefa): mescla com diff3
-    const r = cp.spawnSync('diff3', ['-m', vivo, b, c], { encoding: 'utf8' });
-    if (r.status === 0) { fs.writeFileSync(vivo, r.stdout); feitos.push(`${f} (mesclado)`); } else falhas.push(`${f}: conflito na mescla (ativo foi mudado por outra tarefa); refaça com base nova`);
+  const contexto = () => lista.map((f) => '===== ' + f + ' =====\n' + fs.readFileSync(arquivo(f), 'utf8').replace(/\r\n/g, '\n')).join('\n\n');
+  const sistema = 'Você é um desenvolvedor Node.js sênior alterando a ponte WhatsApp⇄Slack. Responda SOMENTE neste formato, sem markdown em volta:\n### ARQUIVO: nome.js\n<<<<<<< BUSCAR\ntrecho EXATO que existe hoje (aparece uma única vez; inclua linhas vizinhas)\n=======\ntrecho novo\n>>>>>>> TROCAR\n(repita blocos; arquivo novo: <<<<<<< NOVO ... >>>>>>> FIM). No final: "RESUMO:" com até 3 linhas em português. Regras: estilo e português do projeto; sem segredos, eval, execução de comandos por mensagem; não altere melhorias.js, senha-painel.js, ia-externa.js, coordenador.js; novos testes em teste.js usando test() e assert como os existentes.';
+  const msgs = [{ role: 'system', content: sistema }, { role: 'user', content: pedido + '\n\nArquivos atuais:\n' + contexto() }];
+  const mudou = new Set(), respostas = [];
+  let erros = [];
+  for (let tentativa = 0; tentativa < 3; tentativa++) {
+    const resp = await ia.deepseek(msgs, { maxTokens: 8000 });
+    respostas.push(resp);
+    fs.writeFileSync(path.join(multi, id + '.log'), respostas.join('\n\n'));
+    for (const [, f] of resp.matchAll(/^### ARQUIVO:\s*([^\r\n]+)/gm)) arquivo(f.trim().replace(/['"\x60]/g, ''));
+    const resultado = ia.aplicarBlocos(resp, cop);
+    resultado.mudou.forEach((f) => mudou.add(f));
+    erros = resultado.erros;
+    if (!erros.length) break;
+    msgs.push({ role: 'assistant', content: resp }, { role: 'user', content: 'Corrija somente os blocos que falharam:\n' + erros.join('\n') + '\n\nArquivos atuais:\n' + contexto() });
   }
-  console.log(`aplicados: ${feitos.join(', ') || 'nenhum'}\nnão aplicados: ${falhas.join(' | ') || 'nenhum'}\nbackup em backup-multi/${id}/. Reinicie só com o ok do dono.`);
+  console.log('deepseek: mudou ' + ([...mudou].join(', ') || 'nada') + '; erros: ' + (erros.join(' | ') || 'nenhum'));
+  if (erros.length) process.exitCode = 1;
 }
+
+async function executar() {
+  if (!ACOES.has(acao) || !id) {
+    throw new Error('uso: node coordenador.js criar|codex|deepseek|testar|diff|aplicar|descartar <id> [descrição]');
+  }
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(id)) throw new Error('ID inválido: ' + id);
+
+  const cfg = process.env.PONTE_MULTI && acao !== 'deepseek' ? {} : lerConfig();
+  const multi = caminhoReal(path.resolve(BASE, process.env.PONTE_MULTI || cfg.multiPasta || path.join(os.homedir(), 'ponte-work', 'multi')));
+  const cop = path.join(multi, id), ramo = 't/' + id, tarefa = path.join(cop, 'tarefa.txt');
+  const worktrees = git(BASE, ['worktree', 'list', '--porcelain', '-z']).split('\0\0').filter(Boolean)
+    .map((registro) => {
+      const [local, ...dados] = registro.split('\0');
+      return { local: caminhoReal(local.slice('worktree '.length)), dados };
+    });
+  const principal = worktrees[0].local;
+  if (worktrees.some(({ local }) => dentro(local, multi))) {
+    throw new Error('multiPasta deve ficar fora dos worktrees do repositório: ' + multi);
+  }
+
+  if (acao === 'criar') {
+    if (fs.lstatSync(cop, { throwIfNoEntry: false })) throw new Error('Pasta da tarefa já existe: ' + cop);
+    const roteiro = path.join(multi, id + '.txt');
+    let pedido = '';
+    if (descricao.length) pedido = descricao.join(' ') + '\n';
+    else if (fs.existsSync(roteiro)) pedido = fs.readFileSync(roteiro, 'utf8');
+    fs.mkdirSync(multi, { recursive: true });
+    git(BASE, ['worktree', 'add', '-b', ramo, cop, 'HEAD']);
+    try {
+      fs.symlinkSync(path.join(principal, 'node_modules'), path.join(cop, 'node_modules'), WINDOWS ? 'junction' : 'dir');
+      fs.writeFileSync(tarefa, pedido, { flag: 'wx' });
+    } catch (e) {
+      removerWorktree(cop);
+      git(BASE, ['branch', '-D', ramo]);
+      throw e;
+    }
+    console.log('Worktree criado em ' + cop + ' (branch ' + ramo + ').');
+    return;
+  }
+
+  const registro = worktrees.find(({ local }) => !path.relative(local, cop));
+  if (!registro?.dados.includes('branch refs/heads/' + ramo) || !fs.lstatSync(cop, { throwIfNoEntry: false })?.isDirectory()) throw new Error('Worktree da tarefa não encontrado: ' + cop);
+
+  if (acao === 'descartar') {
+    removerWorktree(cop);
+    git(BASE, ['branch', '-D', ramo]);
+    console.log('Worktree removido de ' + cop + ' (branch ' + ramo + ' removida).');
+    return;
+  }
+
+  if (acao === 'aplicar') {
+    const mergeHead = git(BASE, ['rev-parse', '--git-path', 'MERGE_HEAD']).trim();
+    if (fs.existsSync(path.resolve(BASE, mergeHead))) throw new Error('Já existe um merge em andamento no branch atual.');
+    if (git(cop, ['status', '--porcelain', '--', '.', ':(exclude)tarefa.txt'])) {
+      throw new Error('Faça o commit das mudanças da tarefa antes de aplicar.');
+    }
+    const protegidos = git(BASE, ['diff', '--name-only', '--no-renames', '-z', 'HEAD...' + ramo, '--', ...[...PROIBIDOS].map((f) => ':(icase)' + f)]);
+    if (protegidos) throw new Error('Arquivos protegidos na tarefa: ' + protegidos.split('\0').filter(Boolean).join(', '));
+    try {
+      process.stdout.write(git(BASE, ['merge', '--no-ff', '--no-edit', ramo]));
+    } catch (e) {
+      if (!fs.existsSync(path.resolve(BASE, mergeHead))) throw e;
+      try { git(BASE, ['merge', '--abort']); }
+      catch (aborto) { throw new Error(e.message + '\nFalha ao abortar o merge: ' + aborto.message); }
+      throw new Error('Merge abortado. ' + e.message);
+    }
+    return;
+  }
+
+  if (acao === 'deepseek') return deepseek(cop, multi, tarefa, cfg);
+
+  const base = git(cop, ['merge-base', git(BASE, ['rev-parse', 'HEAD']).trim(), 'HEAD']).trim();
+  const novos = () => git(cop, ['ls-files', '--others', '--exclude-standard', '-z', '--', '.', ':(exclude)tarefa.txt']).split('\0').filter(Boolean);
+  const mudados = () => [...new Set([...git(cop, ['diff', '--name-only', '-z', base, '--']).split('\0').filter(Boolean), ...novos()])];
+  if (acao === 'codex') {
+    const r = cp.spawnSync(WINDOWS ? 'codex.cmd' : 'codex', ['exec', '--sandbox', 'workspace-write', '-'], {
+      cwd: cop, input: fs.readFileSync(tarefa, 'utf8'), encoding: 'utf8', shell: WINDOWS, timeout: 40 * 60000, maxBuffer: 20 * 1024 * 1024,
+    });
+    const log = path.join(multi, id + '.log');
+    fs.writeFileSync(log, (r.stdout || '') + '\n--- stderr ---\n' + (r.stderr || ''));
+    if (r.error) throw r.error;
+    console.log('codex terminou (código ' + r.status + '); veja ' + log + '. Mudados: ' + (mudados().join(', ') || 'nenhum'));
+    process.exitCode = r.status ?? 1;
+  } else if (acao === 'testar') {
+    testar(cop, mudados());
+  } else if (acao === 'diff') {
+    const diffs = [git(cop, ['diff', '--no-ext-diff', base, '--'])];
+    for (const f of novos()) diffs.push(git(cop, ['diff', '--no-index', '--no-ext-diff', '--', '/dev/null', f], [0, 1]));
+    process.stdout.write(diffs.join('') || 'Nenhuma alteração.\n');
+  }
+}
+
+executar().catch((e) => {
+  console.error('ERRO ' + (acao || 'coordenador') + ': ' + e.message);
+  process.exitCode = 1;
+});
