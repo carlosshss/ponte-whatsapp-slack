@@ -8,9 +8,10 @@ const DESTINOS = {
   melhorias: ['em-andamento', 'historico', 'novo-pedido'], robo: ['conexao', 'preferencias', 'diagnostico'],
 };
 function destinoAtual() {
-  const [aba, parte] = location.hash.slice(1).split('/');
+  const [aba, parte, id] = location.hash.slice(1).split('/');
   if (!ABAS.some(([k]) => k === aba)) return ['hoje', ''];
-  return [aba, DESTINOS[aba]?.includes(parte) ? parte : ''];
+  const pedido = aba === 'melhorias' && parte === 'historico' && /^[1-9]\d*$/.test(id || '') ? id : '';
+  return [aba, DESTINOS[aba]?.includes(parte) ? parte : '', pedido];
 }
 const reais = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format;
 const MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
@@ -453,47 +454,129 @@ function comprasRegistradas(compras) {
 }
 
 // ---------- Melhorias ----------
-function conversaMelhoria(m) {
+function mensagensMelhoria(m) {
   const mensagens = m.historico || [];
-  if (!mensagens.length) return null;
-  return dobra('conversa-' + m.id, 'Conversa (' + mensagens.length + ')',
-    el('ol', { class: 'conversa-melhoria' }, mensagens.map((h) => el('li', {},
-      el('strong', {}, h.de === 'dono' ? 'Você' : 'Robô'), el('p', { class: 'quebra' }, h.txt)))));
+  return mensagens.length ? el('ol', { class: 'conversa-melhoria' }, mensagens.map((h) =>
+    el('li', { class: h.de === 'dono' ? 'fala-dono' : 'fala-robo' },
+      el('strong', {}, h.de === 'dono' ? 'Você' : 'Robô'), el('p', { class: 'quebra' }, h.txt)))) : null;
 }
 
-function historicoMelhorias(encerradas) {
-  const filtros = [['', 'Todas'], ['aplicada', 'Aplicadas'], ['descartada', 'Descartadas']];
-  const opData = { day: 'numeric', month: 'short', year: 'numeric' };
-  const linhas = encerradas.map((m) => {
-    const pedido = (m.texto || '').trim();
-    const textoLinha = pedido.replace(/\s+/g, ' ');
-    const fim = textoLinha.lastIndexOf(' ', 120);
-    const titulo = m.titulo || (textoLinha.length > 120 ? textoLinha.slice(0, fim > 0 ? fim : 120) + '…' : textoLinha) || 'Melhoria ' + m.id;
-    const data = new Date(m.criado);
-    const aplicado = m.estado === 'aplicada';
-    const info = el('span', { class: 'suave' }, '#' + m.id,
-      m.criado && !Number.isNaN(data.getTime()) ? ' · ' + data.toLocaleDateString('pt-BR', opData) : null);
-    const situacao = m.faltaReiniciar ? 'Aguardando reinício' : aplicado ? 'Aplicada' : 'Descartada';
-    const resumo = el('span', { class: 'resumo-historico' }, el('span', { class: 'nome' }, titulo),
-      el('span', { class: 'meta-historico' }, info, etiqueta(situacao, m.faltaReiniciar ? 'atencao' : aplicado ? 'bom' : 'neutro')));
-    const no = dobra('historico-' + m.id, resumo,
-      el('div', { class: 'pedido-historico' }, el('h3', {}, 'Pedido original'), el('p', { class: 'quebra' }, pedido || 'Pedido sem descrição.'),
-        m.resumo && m.resumo !== pedido ? [el('h3', {}, 'Resumo'), el('p', { class: 'quebra suave' }, m.resumo)] : null, conversaMelhoria(m)));
-    no.classList.add('linha-historico');
-    return { termo: [m.id, m.titulo, pedido].join(' '), tipo: m.estado, no };
+function conversaMelhoria(m) {
+  const conversa = mensagensMelhoria(m);
+  return conversa ? dobra('conversa-' + m.id, 'Conversa (' + m.historico.length + ')', conversa) : null;
+}
+
+const ROTA_HISTORICO = '#melhorias/historico';
+const ESTADOS_HISTORICO = {
+  aplicada: ['Aplicada', 'bom', 'Aplicadas'],
+  reiniciar: ['Aguardando reinício', 'atencao', 'Aguardando reinício'],
+  descartada: ['Descartada', 'neutro', 'Descartadas'],
+};
+const dataHistorico = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' });
+
+function leituraHistorico(registro) {
+  const { m, titulo, pedido, criadoEm, tipo } = registro;
+  const [estado, tom] = ESTADOS_HISTORICO[tipo];
+  const conversa = mensagensMelhoria(m);
+  return el('article', { class: 'historico-leitura', 'aria-labelledby': 'historico-pedido-titulo' },
+    el('header', {}, el('div', { class: 'historico-ficha' },
+      titulo ? el('span', {}, 'Melhoria #' + m.id) : null, etiqueta(estado, tom)),
+      el('h3', { id: 'historico-pedido-titulo', tabindex: '-1', 'data-foco': 'historico-leitura-titulo' }, titulo || 'Melhoria #' + m.id),
+      criadoEm ? el('p', { class: 'suave' }, 'Pedido em ' + criadoEm) : null),
+    el('div', { class: 'historico-corpo' },
+      el('div', {}, el('h4', {}, 'Pedido original'), el('p', { class: 'quebra' }, pedido || 'Pedido sem descrição.')),
+      m.resumo && m.resumo.trim() !== pedido ? el('div', {}, el('h4', {}, 'Resumo'), el('p', { class: 'quebra' }, m.resumo)) : null,
+      conversa ? el('div', { class: 'historico-conversa' }, el('h4', {}, 'Conversa', el('span', {}, quantidade(m.historico.length, 'mensagem', 'mensagens'))), conversa) : null));
+}
+
+function historicoMelhorias(encerradas, id) {
+  if (!encerradas.length && !id) return secao('historico', 'Histórico de melhorias', el('p', { class: 'estado-vazio' }, 'Nenhuma melhoria encerrada.'));
+  const busca = campo('historico-busca', 'input', { type: 'search', 'aria-label': 'Buscar no histórico', placeholder: 'Assunto, #número ou trecho', autocomplete: 'off' });
+  const quantidadePedidos = el('p', { class: 'suave', role: 'status' });
+  const vazia = el('p', { class: 'historico-vazio', hidden: true }, 'Nenhum pedido corresponde à busca e ao filtro.');
+  const detalhe = el('div', { id: 'historico-detalhe' });
+  const registros = encerradas.map((m) => {
+    const pedido = (m.texto || '').trim(), titulo = (m.titulo || '').trim();
+    const criado = m.criado ? new Date(m.criado) : null;
+    const criadoEm = criado && !Number.isNaN(criado.getTime()) ? dataHistorico.format(criado) : '';
+    const tipo = m.faltaReiniciar ? 'reiniciar' : m.estado;
+    const [estado, tom] = ESTADOS_HISTORICO[tipo];
+    const trecho = pedido.replace(/\s+/g, ' ');
+    const link = el('a', { class: 'historico-link', href: ROTA_HISTORICO + '/' + m.id, 'data-foco': 'pedido-' + m.id },
+      el('span', { class: 'historico-ficha' }, el('span', {}, '#' + m.id, criadoEm ? ' · ' + criadoEm : null), etiqueta(estado, tom)),
+      el('span', { class: 'historico-assunto' }, titulo || trecho || 'Pedido sem descrição'));
+    const textoPesquisa = normalizarBusca([titulo, pedido, m.resumo, ...(m.historico || []).map((h) => h.txt)].join(' '));
+    return { m, titulo, pedido, criadoEm, tipo, textoPesquisa, link, no: el('li', {}, link) };
   });
-  return secao('historico', 'Histórico de melhorias',
-    filtravel('historico', 'Buscar pelo assunto ou número', filtros, linhas, 'lista lista-historico', 'Nenhuma melhoria encerrada.', 'Nenhuma melhoria corresponde a esses filtros.'));
+  const lista = el('ul', { id: 'historico-pedidos', 'aria-label': 'Pedidos encontrados' }, registros.map((r) => r.no));
+  const opcoes = [['', 'Todas', registros.length], ...Object.entries(ESTADOS_HISTORICO).map(([k, valores]) =>
+    [k, valores[2], registros.filter((r) => r.tipo === k).length]).filter(([, , n]) => n > 0)];
+  const salvo = rascunhos.get('historico-filtro');
+  let filtro = opcoes.some(([k]) => k === salvo) ? salvo : '';
+  let mostrado;
+  const botoes = opcoes.map(([k, nome, n]) => el('button', {
+    type: 'button', class: 'filtro', 'data-foco': 'historico-filtro-' + k, onclick: () => {
+      filtro = k;
+      rascunhos.set('historico-filtro', k);
+      lista.scrollTop = 0;
+      filtrar();
+    },
+  }, nome, el('span', {}, n)));
+  const limpar = el('button', { type: 'button', class: 'leve', 'data-foco': 'historico-limpar', onclick: () => {
+    limparCampos(busca);
+    filtro = '';
+    rascunhos.delete('historico-filtro');
+    lista.scrollTop = 0;
+    filtrar();
+    busca.focus();
+  } }, 'Limpar filtros');
+  const selecionado = registros.find((r) => String(r.m.id) === id);
+  function filtrar() {
+    const termo = normalizarBusca(busca.value);
+    const numero = termo.match(/^#?(\d+)$/)?.[1];
+    let primeiro, n = 0;
+    for (const r of registros) {
+      const corresponde = numero ? String(r.m.id) === numero : r.textoPesquisa.includes(termo);
+      r.no.hidden = !!filtro && r.tipo !== filtro || !corresponde;
+      if (!r.no.hidden) { primeiro ||= r; n++; }
+    }
+    const atual = selecionado || (!id && primeiro);
+    for (const r of registros) {
+      r.link.toggleAttribute('data-selecionado', r === atual);
+      if (r === selecionado) r.link.setAttribute('aria-current', 'page');
+      else r.link.removeAttribute('aria-current');
+    }
+    if (mostrado !== (atual || null)) {
+      mostrado = atual || null;
+      detalhe.replaceChildren(atual ? leituraHistorico(atual)
+        : el('p', { class: 'estado-vazio', id: 'historico-pedido-titulo', tabindex: '-1' },
+          id ? 'Esse pedido não está no histórico disponível.' : 'Nenhum pedido para exibir.'));
+    }
+    botoes.forEach((b, i) => b.setAttribute('aria-pressed', String(opcoes[i][0] === filtro)));
+    quantidadePedidos.textContent = quantidade(n, 'pedido', 'pedidos');
+    lista.hidden = !n;
+    vazia.hidden = !!n || !registros.length;
+    limpar.hidden = !busca.value && !filtro;
+  }
+  busca.addEventListener('input', () => { lista.scrollTop = 0; filtrar(); });
+  filtrar();
+  const resultados = el('div', { class: 'historico-resultados' },
+    el('div', { class: 'historico-controles' }, busca,
+      el('div', { class: 'historico-filtros', role: 'group', 'aria-label': 'Situação da melhoria' }, botoes),
+      el('div', { class: 'historico-contagem' }, quantidadePedidos, limpar)), lista, vazia);
+  const voltar = id ? el('a', { class: 'historico-voltar', href: ROTA_HISTORICO, 'data-foco': 'historico-voltar' }, '← Voltar aos pedidos') : null;
+  return secao('historico', 'Histórico de melhorias', el('div', { class: 'historico-painel', 'data-pedido': id || null },
+    resultados, el('div', { class: 'historico-detalhe' }, voltar, detalhe)));
 }
 
-function abaMelhorias(d, parte) {
+function abaMelhorias(d, parte, id) {
   const l = d.melhorias || [], andamento = [];
   const abertas = l.filter((x) => !['aplicada', 'descartada'].includes(x.estado)).sort((a, b) => Number(b.esperaVoce) - Number(a.esperaVoce) || b.id - a.id);
   const encerradas = l.filter((x) => ['aplicada', 'descartada'].includes(x.estado)).sort((a, b) => b.id - a.id);
   const o = [cabecalho('Melhorias'), subsecoes('melhorias', parte || 'em-andamento', [
     ['em-andamento', 'Em andamento', abertas.length], ['historico', 'Histórico', encerradas.length], ['novo-pedido', 'Novo pedido'],
   ])];
-  if (parte === 'historico') return [...o, historicoMelhorias(encerradas)];
+  if (parte === 'historico') return [...o, historicoMelhorias(encerradas, id)];
   const mb = (rotulo, corpo, op = {}) => botao(rotulo, corpo, { rota: '/api/melhorias', ...op });
   const escrever = (chave, rotuloCampo, dica, rotulo, montar) => {
     const t = campo(chave, 'textarea', { rows: '3', placeholder: dica });
@@ -694,11 +777,13 @@ function dadosVisiveis(aba, parte) {
 }
 
 function desenhar({ navegar = false } = {}) {
-  const [aba, parte] = destinoAtual();
+  const [aba, parte, id] = destinoAtual();
   if (!document.getElementById('conteudo')) montarPainel();
   atualizarCabecalho();
   const principal = document.getElementById('conteudo');
-  const versao = JSON.stringify([aba, parte, dadosVisiveis(aba, parte)]);
+  const historico = aba === 'melhorias' && parte === 'historico';
+  const pedidoAnterior = historico ? principal.querySelector('.historico-painel')?.dataset.pedido : null;
+  const versao = JSON.stringify([aba, parte, id, dadosVisiveis(aba, parte)]);
   if (versao !== telaAtual) {
     for (const d of principal.querySelectorAll('[data-dobra]')) {
       if (d.open) abertos.add(d.dataset.dobra);
@@ -709,7 +794,10 @@ function desenhar({ navegar = false } = {}) {
     const sec = ativo?.closest('section')?.id;
     const posicao = [ativo?.selectionStart, ativo?.selectionEnd];
     const y = scrollY;
-    principal.replaceChildren(...telas[aba](D, parte));
+    const yLista = historico ? principal.querySelector('#historico-pedidos')?.scrollTop : null;
+    principal.replaceChildren(...telas[aba](D, parte, id));
+    const listaPedidos = principal.querySelector('#historico-pedidos');
+    if (listaPedidos && yLista) listaPedidos.scrollTop = yLista;
     telaAtual = versao;
     if (!navegar) {
       if (chave) {
@@ -726,6 +814,19 @@ function desenhar({ navegar = false } = {}) {
     else link.removeAttribute('aria-current');
   }
   if (navegar) {
+    if (historico && id) {
+      document.getElementById('historico-pedido-titulo')?.focus({ preventScroll: true });
+      scrollTo(0, 0);
+      return;
+    }
+    if (historico && pedidoAnterior) {
+      const linha = principal.querySelector('[data-foco="pedido-' + pedidoAnterior + '"]');
+      if (linha && !linha.closest('[hidden]')) {
+        linha.focus({ preventScroll: true });
+        linha.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+    }
     const alvo = parte && document.getElementById(parte + '-titulo');
     (alvo || principal.querySelector('h1'))?.focus({ preventScroll: true });
     if (alvo && (aba === 'dinheiro' || aba === 'hoje')) alvo.scrollIntoView({ block: 'start' });

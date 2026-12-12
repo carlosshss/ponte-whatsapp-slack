@@ -4,6 +4,8 @@ Para conferir a interface do painel no celular, abra Hoje, toque em Estoque da c
 
 Na revisão T-0010, abra **Casa → Preços** e filtre por situação. Em **Melhorias → Histórico**, abra um pedido longo. Em **Robô**, confira Preferências e abra um registro em Diagnóstico. A entrega inclui `mercado.js` e `melhorias.js`, que enviam os detalhes ao painel.
 
+Na revisão T-0011, use **Melhorias → Histórico** para procurar um pedido pelo número. No celular, abra o pedido e volte à lista para conferir se a busca e o filtro foram mantidos. O endereço do pedido deve abrir os mesmos detalhes ao ser recarregado.
+
 > **Documento histórico.** A migração terminou em 12/12/2026 e foi além deste plano: a estação do WhatsApp e o cofre também estão no S20, e o notebook não roda mais nada. Onde este texto disser "fica no notebook", vale o `CONTEXTO-DEEPSEEK.md`, seções 16 a 20.
 
 Estado: **fase 0 concluída** em 12/12/2026.

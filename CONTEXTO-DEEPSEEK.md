@@ -205,6 +205,11 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - O histórico de Melhorias pesquisa os pedidos guardados e mostra o texto original ao abrir uma linha. As últimas falas registradas ficam em Conversa. A lista do WhatsApp continua com o recorte atual.
 - Robô tem telas de Visão geral, Preferências e Diagnóstico. Os controles de preferência mostram o estado e os registros são abertos por processo.
 
+## T-0011 — Navegação no histórico de melhorias
+
+- Histórico tem lista e leitura lado a lado no notebook. No celular, o pedido abre numa tela própria e a volta preserva busca e filtro.
+- A pesquisa inclui o pedido, o resumo e as falas disponíveis. Os filtros mostram as situações e as contagens. Cada pedido tem endereço próprio em `#melhorias/historico/<id>`.
+
 ## 21. 12/12/2026 — painel refeito em abas (T-0006, itens 1, 2 e 3)
 - **Abas**: Hoje (só o que pede ação), Dinheiro, Casa, Melhorias, Robô. Tela em `painel-web/`; o que o painel mostra e os toques ficam em `painel-casa.js` (`dados`, `hoje`, `acao`, com lista fechada de ações em `POST /api/acao`).
 - **Preços** (`mercado.js`): toda busca passa por `procurar()`, que guarda em `item.busca` a última tentativa, o último sucesso, o erro e a próxima. `item.filtro` conta quantas ofertas vieram e quantas saíram por unidade diferente: olhar isso antes de mexer no filtro. `acompanhar(nome)` aceita produto sem preço pago (nesse caso não há aviso de "mais barato").
