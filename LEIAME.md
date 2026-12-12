@@ -135,7 +135,7 @@ Os tokens não mudam. Sem essa atualização, a aprovação por `ok` na thread f
 
 ## 5b2. Lista de comandos e status
 
-No grupo "Meu" e no número de avisos, escreva **ajuda** (ou "comandos", "menu", "?"): vem um índice curto, um tema por linha, mais os perfis atuais e as conversas em andamento. Para ver um tema: "ajuda melhorias", "ajuda dinheiro", "ajuda agenda", "ajuda saúde", "ajuda compras", "ajuda corte", "ajuda avisos", "ajuda ia", "ajuda pesquisa", "ajuda conversas", "ajuda cofre", "ajuda perfis", "ajuda áudio" ou "ajuda outros"; "ajuda tudo" manda tudo de uma vez. Os comandos de cada tema foram tirados do que o código reconhece de verdade.
+No grupo "Meu" e no número de avisos, escreva **ajuda**, **comandos**, **menu** ou **?** para ver os atalhos principais. Esses atalhos funcionam também no modo console. Para ver exemplos, escreva **ajuda** seguido do tema, como **ajuda agenda**, **ajuda dinheiro** ou **ajuda compras**. **Ajuda tudo** mostra todos os temas. Consulte **status** para ver as conversas em andamento e **ajuda perfis** para ver os perfis configurados.
 
 **status** (ou "situação", "pendências") mostra, nesta ordem: o que **espera você** (conversas esperando resposta, melhorias prontas ou paradas, saídas do banco sem explicação), o que está **rodando agora** (melhorias e pesquisas), a **IA** em uso (Claude ou DeepSeek, e até que horas o Claude está pausado), as **conexões** (WhatsApp, Slack, número de avisos), os **próximos dias** (compromissos de hoje e amanhã, contas que vencem) e as conversas com contatos. Parte sem nada some; se nada espera você, diz "Nada esperando você".
 

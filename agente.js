@@ -13,6 +13,17 @@ const { criarLeitorDeDocumentos } = require('./documentos');
 
 const P = u.PREFIXO_AGENTE;
 
+const AJUDA_INICIAL = `📋 *O QUE EU FAÇO*
+
+• *status* — veja o que precisa de você
+• *ajuda agenda* — compromissos e lembretes
+• *ajuda dinheiro* — contas e gastos
+• *ajuda compras* — estoque, preços e encomendas
+• *ajuda conversas* — mensagens e contatos
+
+Digite *ajuda* seguido do tema para ver exemplos. Também tem saúde, corte, avisos, melhorias, pesquisa, cofre, perfis, áudio e IA.
+*ajuda tudo* mostra os comandos de todos os temas.`;
+
 const INSTRUCOES_PEDIDO = `Você é o assistente do dono de um WhatsApp. Ele te dá pedidos num grupo do WhatsApp dele, por texto ou por áudio.
 Você recebe as últimas mensagens desse grupo (cada uma com um número #), os contatos que você já conhece e a lista do que está salvo no cofre do PC dele. Mensagens marcadas (NOVA) ainda não foram tratadas.
 
@@ -506,7 +517,9 @@ function criarAgente(d) {
   async function comandoMeta(t, bruto) {
     if (/^(status|situacao|pendencias?)$/.test(t)) return textoStatus();
     const tema = u.pedidoDeAjuda(bruto == null ? t : bruto);
-    if (tema !== null) return u.textoAjuda(tema, { perfis: descreverPerfis(), conversas: Object.keys(estado.missoes) });
+    if (tema === '') return AJUDA_INICIAL;
+    if (tema === 'perfis') return u.textoAjuda(tema, { perfis: descreverPerfis() });
+    if (tema !== null) return u.textoAjuda(tema);
     // "cobra closet" / "reabre closet": é o que o aviso de empresas manda dizer. Só vale para contato que existe; o resto segue o caminho normal.
     const pedidoEmpresa = String(bruto == null ? t : bruto).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[*_~`]+/g, '').replace(/[?!.]+\s*$/, '').trim()
       .match(/^(cobra|cobrar|reabre|reabrir)\s+(?:(?:a|o|de|do|da|com)\s+)?(\S+(?:\s+\S+)?)$/);
@@ -611,7 +624,8 @@ function criarAgente(d) {
         continue;
       }
       if (m.type !== 'chat') continue;
-      const rapido = m.isForwarded || (m._data && m._data.isForwarded) ? null : respostaRapida(m.body);
+      const pediuAjuda = u.pedidoDeAjuda(m.body) !== null;
+      const rapido = pediuAjuda || m.isForwarded || (m._data && m._data.isForwarded) ? null : respostaRapida(m.body);
       if (rapido) {
         tratadas.add(idDe(m)); delete estado.perguntaRapida;
         if (rapido === 'reinicia') { await reiniciarPeloDono(); continue; }
@@ -632,7 +646,7 @@ function criarAgente(d) {
       // Modo console (grupo "Meu" = painel): só o que é admin passa pela cadeia de comandos;
       // o resto vai para a IA, sem resposta enlatada de robô.
       const ntDoPedido = u.normalizarOpcao(m.body).replace(/[?!.]+$/, '').trim();
-      const ehAdmin = !d.console || canais.ehComandoAdmin(ntDoPedido);
+      const ehAdmin = !d.console || pediuAjuda || canais.ehComandoAdmin(ntDoPedido);
       if (d.comandoGrupo && ehAdmin) {
         const r = await d.comandoGrupo(ntDoPedido, m.body);
         if (r) { tratadas.add(idDe(m)); if (r !== true) await noGrupo(r); continue; }

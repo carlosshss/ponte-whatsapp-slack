@@ -141,6 +141,11 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - `descreverContatos` agora tolera `cfg.contatos` ausente (teste e robustez).
 - Ligar: `"avisosOperacoes": true` no config + reiniciar.
 
+## T-0009 — ajuda no WhatsApp
+
+- O grupo Meu e o número de avisos abrem uma mensagem curta com os atalhos mais usados. `ajuda <tema>` e `ajuda tudo` continuam trazendo exemplos e o catálogo.
+- No modo console, os atalhos reconhecidos por `pedidoDeAjuda`, como `menu`, `comandos` e `?`, seguem para a resposta da ponte.
+
 ## 14. 12/12/2026 — refinamentos dos canais (console e balcão)
 - **Console com contexto**: no modo console, a entrada da IA inclui até 1.500 caracteres do `textoStatus()` (esperando você, rodando, IA, conexões, próximos dias). Sem isso ela só sabia de contatos/cofre e "não sabia" do resto.
 - **Duas etapas para melhoria**: a nota do console manda explicar em 1–2 frases e perguntar "posso preparar?" antes de usar a ação `melhoria`; só depois a ponte prepara e volta a perguntar se aplica.
