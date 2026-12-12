@@ -1728,6 +1728,8 @@ async function iniciarSlack() {
   const opcaoChat = (k) => (opcoes ? opcoes.ligado(k) : false);
   agente = require('./agente').criarAgente({
     cfg, estado, salvarEstado, log, wa,
+    // "Meu" vira painel: só admin passa pela cadeia de comandos; o resto vai para a IA.
+    console: cfg.meuConsole === true,
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),
     opcaoChat,
     transcritor: transcritor.disponivel() ? transcritor : null,

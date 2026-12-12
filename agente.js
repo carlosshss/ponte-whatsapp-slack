@@ -7,6 +7,7 @@
 
 const fs = require('fs');
 const u = require('./util');
+const canais = require('./canais');
 const { acharClaude, perguntarAoClaude } = require('./rascunho');
 const { criarLeitorDeDocumentos } = require('./documentos');
 
@@ -282,6 +283,7 @@ function criarAgente(d) {
     }
     grupoId = achados[0].id._serialized;
     log(`agente: ouvindo pedidos no grupo "${achados[0].name}".`);
+    if (d.console) log('agente: modo console — só comandos de admin passam pela cadeia; o resto vai para a IA.');
     try { const inv = pesquisas(); if (inv) inv.retomarTudo(); } catch (e) { log(`! pesquisas: ${e.message}`); }
     // pedido feito enquanto a ponte estava desligada (até 30 min atrás)
     d.enfileirar('agente-grupo', () => processarGrupo({ atrasado: true }));
@@ -568,8 +570,12 @@ function criarAgente(d) {
         // texto encaminhado não altera melhorias nem completa o cadastro de um produto
         if (/^(?:(?:melhorias?|aplicar|descartar|cobra|cobrar|reabre|reabrir)\b|produto\s+\d+\s+)/.test(u.normalizarOpcao(m.body || ''))) { tratadas.add(idDe(m)); continue; }
       }
-      if (d.comandoGrupo) {
-        const r = await d.comandoGrupo(u.normalizarOpcao(m.body).replace(/[?!.]+$/, '').trim(), m.body);
+      // Modo console (grupo "Meu" = painel): só o que é admin passa pela cadeia de comandos;
+      // o resto vai para a IA, sem resposta enlatada de robô.
+      const ntDoPedido = u.normalizarOpcao(m.body).replace(/[?!.]+$/, '').trim();
+      const ehAdmin = !d.console || canais.ehComandoAdmin(ntDoPedido);
+      if (d.comandoGrupo && ehAdmin) {
+        const r = await d.comandoGrupo(ntDoPedido, m.body);
         if (r) { tratadas.add(idDe(m)); if (r !== true) await noGrupo(r); continue; }
       }
       {
@@ -582,9 +588,12 @@ function criarAgente(d) {
           continue;
         }
       }
-      // status, ajuda, pesquisas e contatos: a cadeia de comandos (acima) já responde; isto é a rede de segurança
-      const meta = await comandoMeta(u.normalizarOpcao(m.body).replace(/[?!.]+$/, '').trim(), m.body);
-      if (meta) { tratadas.add(idDe(m)); if (meta !== true) await noGrupo(meta); continue; }
+      // status, ajuda, pesquisas e contatos: a cadeia de comandos (acima) já responde; isto é a rede de segurança.
+      // No modo console, só admin: o resto é conversa/pedido para a IA.
+      if (ehAdmin) {
+        const meta = await comandoMeta(ntDoPedido, m.body);
+        if (meta) { tratadas.add(idDe(m)); if (meta !== true) await noGrupo(meta); continue; }
+      }
     }
     // 0b) Arquivo de contatos (.vcf / .csv): guarda na agenda, sem criar canal.
     for (const m of novas) {
@@ -708,10 +717,15 @@ function criarAgente(d) {
       const nova = pendentes.has(idDe(m)) ? ' (NOVA)' : '';
       return `#${i} [${hora(m.timestamp)}] ${quem}${nova}: ${u.mensagemWaEmTexto({ ...dadosDe(m), transcricao: transcricoes.get(idDe(m)) })}`;
     });
-    const entrada = `Agora: ${agora()}\n\nContatos que você já conhece (apelido — número — situação):\n${descreverContatos()}\n\n` +
+    let entrada = `Agora: ${agora()}\n\nContatos que você já conhece (apelido — número — situação):\n${descreverContatos()}\n\n` +
       `Perfis (em nome de quem a ponte fala com os contatos). REGRA DE PRIVACIDADE: use e mostre SÓ os dados do perfil ativo; dados de outro perfil nunca devem ser citados, listados nem oferecidos para copiar, a menos que o dono peça isso explicitamente. Se faltar um dado no perfil ativo, diga apenas que esse perfil não tem o dado salvo:\n${descreverPerfis(perfisCitados(novas.map((m) => m.body || '')))}\n\n` +
       `Itens salvos no cofre do PC (id — tipo — título):\n${descreverCofre()}\n\n` +
       `Últimas mensagens do grupo (mais antiga primeiro):\n${linhas.join('\n')}\n\nResponda com o JSON.`;
+    // Modo console: o grupo "Meu" é o painel. A IA conversa livremente e trata pedido de
+    // mudança como melhoria (propondo antes de aplicar), nunca com resposta enlatada.
+    if (d.console) {
+      entrada += '\n\nMODO CONSOLE: este grupo é o painel de administração da ponte. Converse livremente com o dono e responda o que você sabe; se faltar um dado, diga exatamente o que faltou (nunca responda apenas "não sei"). Se o pedido for uma mudança no sistema (melhorar, corrigir, acrescentar recurso), use a ação "melhoria" — a ponte abre a melhoria e pergunta ao dono se ele quer aplicar; não execute mudança sem o ok dele.';
+    }
 
     log('agente: lendo pedido no grupo...');
     if (d.opcaoChat('status')) await noGrupo('🔎 Analisando seu pedido...');

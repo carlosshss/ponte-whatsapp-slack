@@ -68,6 +68,22 @@ Depois de `novo`, a conversa só começa quando alguém escreve a primeira mensa
 
 Número com DDI e DDD, só dígitos. Para descobrir o número de uma empresa que já falou com você, rode `npm run descobrir`: ele lista as conversas recentes (nome e número) e mostra o remetente das mensagens que chegarem, sem o texto.
 
+## 4b. Modo console: o grupo "Meu" como painel (opcional, começa desligado)
+
+Por padrão, o que você escreve no grupo "Meu" passa primeiro pela cadeia de comandos (agenda, finanças, mercado, empresas...). Ligando o modo console, o grupo vira **painel de administração**:
+
+- continuam sendo código determinístico: `status`, `ajuda`, `melhorias`, `aplicar N`, `descartar N`, `rascunho ...`, `opções`, `pausa`/`retoma`, `reinicia`, `lista`, `modo`, `desliga`;
+- **todo o resto vai direto para a IA**, que conversa livremente e, se for pedido de mudança, abre uma **melhoria** e pergunta antes de aplicar — não existe resposta enlatada de "não entendi";
+- pedidos de operação (agendar, falar com empresa, pesquisar preços) ficam para o **número de avisos**, onde a cadeia de comandos continua inteira.
+
+Para ligar, no `config.json`:
+
+```json
+"meuConsole": true
+```
+
+Vale no próximo reinício. Sem a chave (ou `false`), nada muda. A decisão fica em [canais.js](canais.js) e é testada em [teste.js](teste.js).
+
 ## 5. Conectar o Claude Duet
 
 1. No Claude (claude.ai → Configurações → Conectores), conecte o **Slack** e escolha este Slack. O Duet usa os apps conectados na sua conta.

@@ -56,6 +56,25 @@ test('interpretarComando: outros comandos e texto comum', () => {
   assert.equal(u.interpretarComando('Bom dia, quero um plano de 500 mega'), null);
 });
 
+test('canais: painel (Meu) manda admin pelo código e o resto pela IA', () => {
+  const { ehComandoAdmin, decidirMeu } = require('./canais');
+  // admin de verdade
+  for (const t of ['status', 'ajuda', 'ajuda cofre', 'melhorias', 'aplicar 3', 'descartar 2', 'rascunho ligar unifique',
+    'opções', 'pausa caixa', 'reinicia', 'lista', 'modo deepseek', 'desliga']) {
+    assert.equal(ehComandoAdmin(t), true, 'deveria ser admin: ' + t);
+  }
+  // operações/pedidos comuns: vão para a IA no painel
+  for (const t of ['agenda amanhã', 'quanto gastei', 'manda mensagem pro Zé', 'pesquisa preço do pneu',
+    'melhora o resumo das conversas', 'bom dia', 'como está o trânsito?']) {
+    assert.equal(ehComandoAdmin(t), false, 'não deveria ser admin: ' + t);
+  }
+  // sem a flag, nada muda: tudo pela cadeia
+  assert.equal(decidirMeu({ texto: 'agenda amanhã' }), 'cadeia');
+  assert.equal(decidirMeu({ texto: 'agenda amanhã', modoConsole: true }), 'ia');
+  assert.equal(decidirMeu({ texto: 'status', modoConsole: true }), 'admin');
+  assert.equal(decidirMeu({ texto: 'melhora o resumo', modoConsole: true }), 'ia');
+});
+
 test('interpretarComando: código de pareamento', () => {
   // sem número: usa o último que entrou na ponte
   assert.deepEqual(u.interpretarComando('codigo'), { acao: 'codigo', numero: '' });

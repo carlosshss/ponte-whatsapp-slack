@@ -50,6 +50,7 @@ Referência do que já foi tratado: [MIGRACAO-S20.md](MIGRACAO-S20.md#3).
 | [ponte.js](ponte.js) | cérebro: Slack, comandos, estado, canais |
 | [zap.js](zap.js) | estação dona da sessão do WhatsApp |
 | [agente.js](agente.js) | pedidos pelo grupo "Meu" (Sonnet) |
+| [canais.js](canais.js) | roteador dos canais (admin x IA), decisão pura |
 | [avisos.js](avisos.js) / [avisos-baileys.js](avisos-baileys.js) | número de avisos |
 | [ia.js](ia.js) / [ia-externa.js](ia-externa.js) / [rascunho.js](rascunho.js) | estação de IA e CLIs (Claude/Codex) |
 | [melhorias.js](melhorias.js) | pedidos de mudança com cópia de teste |
