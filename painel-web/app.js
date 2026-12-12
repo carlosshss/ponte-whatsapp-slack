@@ -208,9 +208,16 @@ function blocoCartoes(k) {
   const dm = diaMes, mesAno = (m) => m.slice(5) + '/' + m.slice(0, 4);
   const linha = (nome, valor, ...sub) => el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', { class: 'nome' }, nome), el('span', { class: 'valor' }, reais(valor))), ...sub);
   const suave = (t, cl) => el('div', { class: cl || 'suave' }, t), q = new Date(k.em);
+  const compras = (c) => {
+    if (!c.compras || !(c.compras.length || c.ajuste)) return null;
+    const ln = (nome, valor, sub) => el('div', { class: 'linha gasto' }, el('span', {}, nome, sub ? el('span', { class: 'suave' }, ' · ' + sub) : null), el('span', { class: 'valor' }, (valor < 0 ? '− ' : '') + reais(Math.abs(valor))));
+    return dobra('cartao-' + c.nome, c.compras.length ? 'Ver ' + (c.compras.length === 1 ? 'a compra' : 'as ' + c.compras.length + ' compras') : 'Ver de onde vem',
+      ...c.compras.map((x) => ln(x.nome, x.valor, dm(x.data) + (x.cat ? ' · ' + x.cat : '') + (x.valor < 0 ? ' · crédito' : ''))),
+      c.ajuste ? ln(c.ajuste < 0 ? 'Abatido pelo banco, sem detalhe (pode ser pagamento adiantado)' : 'Compras que o banco ainda não detalhou', c.ajuste) : null, ln('Total', c.aVista));
+  };
   const o = [el('h2', {}, 'Cartões'), el('p', { class: 'suave' }, 'O que já está na próxima fatura, sem as parceladas. Vem do banco: lido ' + (q.toDateString() === new Date().toDateString() ? 'hoje' : 'em ' + q.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })) + ' às ' + q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + '.'),
     lista(k.lista.map((c) => linha(c.nome, c.aVista, c.vence ? suave('Vence dia ' + dm(c.vence)) : null,
-      c.fechada ? (c.fechada.falta ? suave('Fatura fechada de ' + reais(c.fechada.falta) + ', vence ' + dm(c.fechada.vence), 'aviso') : suave('Fatura de ' + dm(c.fechada.vence) + ' já paga (' + reais(c.fechada.total) + ')')) : null)))];
+      c.fechada ? (c.fechada.falta ? suave('Fatura fechada de ' + reais(c.fechada.falta) + ', vence ' + dm(c.fechada.vence), 'aviso') : suave('Fatura de ' + dm(c.fechada.vence) + ' já paga (' + reais(c.fechada.total) + ')')) : null, compras(c))))];
   const itens = k.parcelas.map((p) => linha(p.nome, p.valor, suave('Parcela ' + p.numero + ' de ' + p.total + ' · ' + p.cartao), suave('Faltam ' + reais(p.resta) + (p.fim ? ', termina em ' + mesAno(p.fim) : ''))));
   if (k.casa) itens.unshift(linha('Casa (financiamento)', k.casa.valor, suave(k.casa.pagas + ' de ' + k.casa.total + ' parcelas pagas' + (k.casa.paga ? ' · a deste mês já foi paga' : ' · a deste mês está em aberto')), k.casa.n ? el('div', { class: 'botoes' }, botao('Paguei', { acao: 'pagar', id: k.casa.n }, { classe: 'on', rotuloLongo: 'Paguei: Casa' })) : null));
   o.push(el('h2', {}, 'Compras parceladas'), el('p', { class: 'suave' }, itens.length ? 'Parcelas deste ciclo: ' + reais(k.parceladas) + '. Compra parcelada nova entra aqui sozinha.' : 'Nenhuma agora. Compra parcelada nova entra aqui sozinha.'));
@@ -229,8 +236,8 @@ function abaDinheiro(d) {
   if (v) {
     const ln = (r, x) => el('div', { class: 'linha suave' }, el('span', {}, r), el('span', {}, x));
     o.push(el('div', { class: 'cartao' }, el('div', { class: 'suave' }, v.livre < 0 ? 'Falta para cobrir tudo' : 'Livre para gastar agora'), el('div', { class: 'g livre' }, reais(Math.abs(v.livre))),
-      ...v.contas.map((x) => ln('Em conta: ' + x.nome, reais(x.valor))), ln('Contas em aberto', '− ' + reais(v.abertas)), ln('Próximas faturas e parceladas', '− ' + reais(v.cartoes)),
-      ...v.ondeGuardado.map((x) => ln('Guardado em ' + x.nome + ' (não contei)', reais(x.valor)))));
+      ...v.contas.map((x) => ln('Em conta: ' + x.nome, reais(x.valor))), ln('Contas em aberto', '− ' + reais(v.abertas)), ln(v.guardados.some((x) => x.fatura) ? 'Faturas dos outros cartões e parceladas' : 'Próximas faturas e parceladas', '− ' + reais(v.cartoes)),
+      ...v.guardados.map((x) => ln('Guardado em ' + x.nome + (x.fatura ? ', menos a fatura de lá (' + reais(x.valor) + ' − ' + reais(x.fatura) + ')' : ''), (x.livre < 0 ? '− ' : '') + reais(Math.abs(x.livre))))));
   }
   if (c) {
     const conta = (l, rot) => el('div', { class: 'item linha' }, el('div', {}, el('div', { class: 'nome' }, l.nome), el('div', { class: 'suave' }, reais(l.valor) + ' · dia ' + diaMes(l.data))), botao(rot, { acao: 'pagar', id: l.n }, { classe: 'on', rotuloLongo: rot + ': ' + l.nome }));

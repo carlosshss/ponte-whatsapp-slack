@@ -104,7 +104,8 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   function cartoes() {
     const k = lidos(); if (!k) return null;
     const parcelas = k.lista.flatMap((c) => c.parcelas).sort((a, b) => b.valor - a.valor);
-    const lista = k.lista.map((c) => ({ nome: c.nome, aVista: c.aVista, vence: c.vence, fechada: c.fechada }));
+    const tipo = new Map(((estado.extras && estado.extras.gastos) || []).filter((g) => g.pluggyId && g.cat !== 'outros').map((g) => [g.pluggyId, g.cat])); // o tipo que ele já deu à compra
+    const lista = k.lista.map((c) => ({ nome: c.nome, aVista: c.aVista, vence: c.vence, fechada: c.fechada, compras: c.compras ? c.compras.map(({ id, ...x }) => ({ ...x, cat: tipo.get(String(id).slice(0, 40)) || '' })) : null, ajuste: c.ajuste || 0 }));
     return { em: k.em, lista, parcelas, totalAVista: cent(lista.reduce((s, c) => s + c.aVista, 0)), totalParcelas: cent(parcelas.reduce((s, p) => s + p.valor, 0)), totalFechadas: cent(lista.reduce((s, c) => s + (c.fechada ? c.fechada.falta : 0), 0)) };
   }
   function textoCartoes() {
@@ -180,11 +181,18 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const s = estado.banco && estado.banco.saldos; if (!s) return null;
     const abertas = cent(p.aPagar.filter((x) => x.data.slice(0, 7) === p.mes).reduce((a, x) => a + x.valor, 0)), k = p.cartoes;
     const casa = k && k.casa && !k.casa.paga ? k.casa.valor : 0, doCartao = k ? cent(k.total + k.totalParcelas) : 0;
-    return { em: s.em, conta: s.total, contas: s.contas.filter((c) => Math.abs(c.valor) >= 0.005), guardado: s.totalGuardado, ondeGuardado: s.guardado, abertas: cent(abertas + casa), cartoes: doCartao, livre: cent(s.total - abertas - casa - doCartao) };
+    // guardado no banco de um cartão vira limite dele: livre ali é o guardado menos a fatura. Os outros cartões saem da conta.
+    const guardados = s.guardado.map((g) => {
+      const meus = (k ? k.lista : []).filter((c) => norm(c.nome).startsWith(norm(g.nome)));
+      const fatura = cent(meus.reduce((a, c) => a + c.aVista + (c.fechada ? c.fechada.falta : 0), 0) + (k ? k.parcelas : []).filter((x) => meus.some((c) => c.nome === x.cartao)).reduce((a, x) => a + x.valor, 0));
+      return { nome: g.nome, valor: g.valor, fatura, livre: cent(g.valor - fatura) };
+    });
+    const cobertas = cent(guardados.reduce((a, g) => a + g.fatura, 0));
+    return { em: s.em, conta: s.total, contas: s.contas.filter((c) => Math.abs(c.valor) >= 0.005), guardado: s.totalGuardado, guardados, abertas: cent(abertas + casa), cartoes: cent(doCartao - cobertas), livre: cent(s.total + s.totalGuardado - abertas - casa - doCartao) };
   }
   function textoLivre() {
     const v = livre(); if (!v) return '🏦 Ainda não li o saldo do banco. Tente em alguns minutos.';
-    return `💵 *Livre agora: ${brl(v.livre)}*\nEm conta: ${brl(v.conta)}\nContas em aberto: -${brl(v.abertas)}\nPróximas faturas dos cartões: -${brl(v.cartoes)}${v.guardado ? `\nGuardado (fora dessa conta): ${brl(v.guardado)}` : ''}`;
+    return `💵 *Livre agora: ${brl(v.livre)}*\nEm conta: ${brl(v.conta)}\nContas em aberto: -${brl(v.abertas)}\nPróximas faturas${v.guardados.some((g) => g.fatura) ? ' dos outros cartões' : ' dos cartões'} e parceladas: -${brl(v.cartoes)}${v.guardados.map((g) => `\nGuardado em ${g.nome}${g.fatura ? `, menos a fatura (${brl(g.valor)} - ${brl(g.fatura)})` : ''}: ${brl(g.livre)}`).join('')}`;
   }
 
   /** O vigia do banco achou uma saída: se bate com uma conta em aberto (valor igual, até 7 dias de diferença), marca como paga. */

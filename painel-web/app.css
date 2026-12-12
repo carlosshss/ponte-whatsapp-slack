@@ -174,3 +174,6 @@ summary::-webkit-details-marker { display: none; }
 }
 
 .g.livre { font-size: 1.7rem; font-weight: 720; letter-spacing: -.03em; line-height: 1.2; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+.gasto { padding: 7px 0; border-top: 1px solid var(--linha); font-size: .92rem; }
+.gasto:last-child { font-weight: 680; }
+.livre ~ .linha > span:last-child, .gasto .valor { white-space: nowrap; }

@@ -3077,7 +3077,7 @@ test('contas: livre = em conta menos contas em aberto e próximas faturas', () =
   assert.equal(c.livre(), null); assert.match(c.comando('livre'), /Ainda não li/);
   estado.banco = { saldos: { em: 1, contas: [{ nome: 'Nubank', valor: 2000 }, { nome: 'Outro', valor: 0 }], total: 2000, guardado: [{ nome: 'PagBank', valor: 500 }], totalGuardado: 500 },
     cartoes: { em: Date.now(), lista: [{ nome: 'Visa', aVista: 400, vence: null, fechada: { total: 250, falta: 250, vence: mes + '-28' }, parcelas: [{ nome: 'Loja', valor: 100, numero: 1, total: 2, resta: 200 }] }] } };
-  assert.equal(c.livre().livre, 950, '2000 - 300 - 400 - 250 - 100'); assert.match(c.comando('quanto posso gastar'), /Livre agora: R\$ 950,00[\s\S]*Guardado/);
+  assert.equal(c.livre().livre, 1450, '2000 - 300 - 400 - 250 - 100 + 500 guardado'); assert.match(c.comando('quanto posso gastar'), /Livre agora: R\$ 1.450,00[\s\S]*Guardado/);
 });
 
 test('busca de contas: lê valor, vencimento e só entrega código que confere', () => {
@@ -3131,4 +3131,29 @@ test('busca de contas: botão com link vai para o dono só se for do site da emp
   const txt = (un) => `Unidade Consumidora: ${un}\nVencimento: ${p(v.getDate())}/${p(v.getMonth() + 1)}/${v.getFullYear()}\nValor da fatura: R$ 333,28`;
   await b.aoReceber({ apelido: 'celesc', documento: async () => txt('1.111.111.111-11') }); assert.equal(estado.contas.lanc[0].valor, 320);
   await b.aoReceber({ apelido: 'celesc', documento: async () => txt('4.227.202.011-77') }); assert.equal(estado.contas.lanc[0].valor, 333.28);
+});
+
+test('cartões: as compras listadas somam o valor do cartão, com a diferença do banco em linha própria', () => {
+  const { montarCartao } = require('./cartoes');
+  const t = (d, v, desc, x = {}) => ({ id: desc + d, date: d + 'T12:00:00Z', amount: v, type: v > 0 ? 'DEBIT' : 'CREDIT', description: desc, ...x });
+  const fatura = { dueDate: '2026-12-10T00:00:00Z', billClosingDate: '2026-12-01T00:00:00Z', totalAmount: 0 };
+  const monta = (balance, trs) => montarCartao({ nome: 'Visa', faturas: [fatura], hoje: '2026-12-12', conta: { balance }, trs });
+  const base = [t('2026-11-30', 99, 'ANTIGA'), t('2026-12-03', 60, 'GUICHE WEB   Votuporanga  BR - A vista'), t('2026-12-05', 40, 'POSTO X'), t('2026-12-06', 5, 'ORACLE'), t('2026-12-07', -5, 'ORACLE'), t('2026-12-08', -30, 'Pagamento recebido')];
+  let c = monta(100, base);
+  assert.deepEqual(c.compras.map((x) => [x.nome, x.valor]), [['Posto X', 40], ['Guiche Web', 60]]); assert.equal(c.ajuste, 0, 'fatura antiga, cancelada e pagamento ficam fora');
+  assert.equal(monta(112.88, base).ajuste, 12.88, 'o banco ainda não detalhou'); assert.equal(monta(71, base).ajuste, -29, 'pagou adiantado');
+  const orfa = [...base, t('2026-12-09', -8, 'MICROSOFT')]; // crédito de compra que o banco não listou
+  assert.equal(monta(100, orfa).ajuste, 0); assert.equal(monta(100, orfa).compras.length, 2); c = monta(92, orfa); assert.equal(c.ajuste, 0); assert.equal(c.compras.length, 3);
+});
+
+test('contas: guardado no banco do cartão conta no livre, menos a fatura de lá', () => {
+  const { criarContas } = require('./contas');
+  const card = (nome, aVista, extra = {}) => ({ nome, aVista, vence: null, fechada: null, parcelas: [], ...extra });
+  const estado = { contas: { lanc: [] }, extras: { gastos: [{ pluggyId: 'p1', cat: 'mercado' }] }, banco: { saldos: { em: 1, contas: [{ nome: 'Nubank', valor: 8000 }], total: 8000, guardado: [{ nome: 'Pagseguro', valor: 2000 }], totalGuardado: 2000 },
+    cartoes: { em: Date.now(), lista: [card('Pagseguro Visa Gold', 790, { compras: [{ id: 'p1', nome: 'X', data: '2026-12-03', valor: 790 }], ajuste: 0 }), card('Caixa', 100, { parcelas: [{ nome: 'L', valor: 50, numero: 1, total: 2, resta: 100, cartao: 'Caixa' }] })] } } };
+  const c = criarContas({ estado, salvarEstado() {} }); let v = c.livre();
+  assert.deepEqual(v.guardados, [{ nome: 'Pagseguro', valor: 2000, fatura: 790, livre: 1210 }]); assert.equal(v.cartoes, 150); assert.equal(v.livre, 9060, '8000 - 150 + (2000 - 790)');
+  assert.match(c.comando('livre'), /Guardado em Pagseguro, menos a fatura[\s\S]*1\.210,00/);
+  assert.equal(c.doPainel().cartoes.lista[0].compras[0].cat, 'mercado');
+  estado.banco.saldos.guardado[0].valor = estado.banco.saldos.totalGuardado = 500; v = c.livre(); assert.equal(v.guardados[0].livre, -290); assert.equal(v.livre, 7560, 'fatura maior que o guardado: o resto sai da conta');
 });

@@ -85,7 +85,24 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje }) {
     aVista = cent(Math.max(0, trs.filter((t) => soDia(t.date) > fechou && !(Number((t.creditCardMetadata || {}).totalInstallments) > 1) && !ehPagamento(t.description) && !/fatura anterior/.test(semAcento(t.description)))
       .reduce((s, t) => s + (t.type === 'CREDIT' ? -1 : 1) * Math.abs(Number(t.amount) || 0), 0)));
   }
-  return { nome, aVista, vence: vence || null, fecha, fechada, parcelas };
+  return { nome, aVista, vence: vence || null, fecha, fechada, parcelas, ...extratoAberto(trs, fechou, aVista) };
+}
+
+/** As compras que formam o valor à vista. ajuste = o que falta (ou sobra) para a soma das compras dar o valor do banco. */
+function extratoAberto(trs, fechou, aVista) {
+  const l = trs.filter((t) => soDia(t.date) > fechou && Number(t.amount) && !(Number((t.creditCardMetadata || {}).totalInstallments) > 1) && !ehPagamento(t.description) && !/fatura anterior/.test(semAcento(t.description)))
+    .map((t) => { const credito = t.type === 'CREDIT' || Number(t.amount) < 0; return { id: t.id, nome: nomeLoja(String(t.description).replace(/\s+BR(\s+-.*)?$/, '')), data: soDia(t.date), valor: cent((credito ? -1 : 1) * Math.abs(Number(t.amount))) }; });
+  const fora = new Set(), chave = (s) => semAcento(s).replace(/[^a-z0-9]/g, '').slice(0, 10);
+  for (const c of l.filter((x) => x.valor < 0)) { // compra cancelada: some a compra e o crédito
+    const d = l.find((x) => !fora.has(x) && Math.abs(x.valor + c.valor) < 0.005 && chave(x.nome) === chave(c.nome));
+    if (d) { fora.add(d); fora.add(c); }
+  }
+  let compras = l.filter((x) => !fora.has(x));
+  // crédito sem a compra na lista: uns bancos já descontaram do saldo, outros não. Fica o jeito que chega mais perto do valor do banco
+  const soma = (a) => cent(a.reduce((s, x) => s + x.valor, 0)), so = compras.filter((x) => x.valor > 0);
+  if (Math.abs(aVista - soma(so)) < Math.abs(aVista - soma(compras))) compras = so;
+  compras.sort((a, b) => b.data.localeCompare(a.data) || b.valor - a.valor);
+  return { compras, ajuste: cent(aVista - soma(compras)) };
 }
 
 module.exports = { montarCartao, nomeLoja, somaMeses };

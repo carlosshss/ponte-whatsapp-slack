@@ -247,3 +247,7 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
   - `vigia.js`: watchdog da estação — se `/estado` falhar 2x seguidas com a página "pronta", mata chromium + zap e deixa subir de novo (evita o travamento silencioso);
   - `ponte.js`: contatos que não resolvem no boot voltam a ser consultados a cada 5 min (até 12x) — antes ficavam "sem WhatsApp" até reiniciar.
 - **Memória**: Chromium + test suite das melhorias levam o aparelho a ~5,8 GB de 7,2 GB. Vale acompanhar; o próximo passo de infra é backup dos dados no próprio celular e revisão das funções de mercado/preço.
+
+## 25. Livre com o guardado e extrato dos cartões (financeiro, 12/12)
+- Decisão do dono: guardado no banco de um cartão vira limite dele. Em `contas.livre()`, o livre soma o guardado e tira TODAS as faturas; `guardados[]` mostra guardado - fatura do cartão cujo nome começa igual ao do banco (Pagseguro). `cartoes` = faturas dos OUTROS cartões + parceladas.
+- `cartoes.js` devolve `compras[]` e `ajuste` (valor do banco - soma das compras). A linha de ajuste nunca some: o banco às vezes atrasa a lista ou abate algo sem explicar. Compra e crédito iguais da mesma loja saem juntos.
