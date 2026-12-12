@@ -188,13 +188,17 @@ function criarInvestigador({ cfg = {}, estado, salvarEstado = () => {}, log = ()
       } catch (e) {
         if (e.cancelado || sinal.aborted) throw cancelado();
         if (e.limiteUso) throw e;
-        if (tentativa >= 3) throw e;
-        if (e.transitorio) { log(`pesquisa ${job.n}: falha de rede (${e.message}); tentando de novo (${tentativa}/2)`); await dormir(tentativa * 45000); continue; }
-        if (/demorou mais de/i.test(e.message) && tentativa < 2) {
+        // Tempo estourado é caso à parte: uma nova tentativa, já com a ordem de ser objetivo. Esta checagem
+        // precisa vir ANTES de `transitorio` porque "demorou mais de..." também casa com a lista de erros de
+        // rede; antes a dica "enxuta" nunca era usada e o mesmo pedido longo era repetido até desistir.
+        if (/demorou mais de/i.test(e.message)) {
+          if (dica) throw e;
           log(`pesquisa ${job.n}: passou do tempo; tentando de novo, mais enxuto`);
           dica = '\n\nATENÇÃO: a tentativa anterior estourou o tempo. Seja objetivo: no máximo 6 buscas ou leituras de página e entregue o que já achou, marcando o resto como "não consegui confirmar".';
           continue;
         }
+        if (tentativa >= 3) throw e;
+        if (e.transitorio) { log(`pesquisa ${job.n}: falha de rede (${e.message}); tentando de novo (${tentativa}/2)`); await dormir(tentativa * 45000); continue; }
         throw e;
       } finally { if (aoAbortar) sinal.removeEventListener('abort', aoAbortar); }
     }
