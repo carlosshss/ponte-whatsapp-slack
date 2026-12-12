@@ -76,6 +76,8 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
 
   // ---------- situação da busca (o painel mostra) ----------
   const buscando = new Set();
+  /** Menos de 40% do preço pago quase sempre é unidade trocada (uma folha contra o pacote inteiro): não vale como "mais barato". */
+  const estranha = (i, o) => i.pagoUnit > 0 && o.preco_unit < i.pagoUnit * 0.4;
   const motivo = (e) => { const t = String((e && e.message) || e); return (e && e.limiteUso) || /limit/i.test(t) ? 'o Claude chegou no limite de uso' : /authenticat|oauth|login/i.test(t) ? 'o Claude precisa de novo login' : /tempo|timeout|demor/i.test(t) ? 'a pesquisa demorou demais' : /JSON/i.test(t) ? 'a resposta veio incompleta' : 'deu um erro na pesquisa'; };
   /** Toda busca passa por aqui: a data do último sucesso só muda quando dá certo. */
   async function procurar(item) {
@@ -100,6 +102,7 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     const achei = `${brl(o.preco_unit)} por ${o.unidade} em ${o.loja}`;
     if (!(i.pagoUnit > 0)) return { tipo: 'achou', texto: `${ultima}. Melhor preço: ${achei}.` };
     const eco = Math.round((1 - o.preco_unit / i.pagoUnit) * 100);
+    if (estranha(i, o)) return { tipo: 'conferir', texto: `${ultima}. Achei ${achei}, mas é barato demais: deve ser embalagem de outro tamanho.` };
     return eco >= 5 ? { tipo: 'barato', texto: `${achei}, ${eco}% mais barato do que você pagou. ${ultima}.` } : { tipo: 'nada', texto: `${ultima}. Nada melhor do que você pagou (o mais perto foi ${achei}).` };
   }
   const listaPainel = () => M.itens.map((i) => { const o = (i.ofertas || [])[0]; return { origem: 'produto', id: i.id, nome: i.nome, pago: i.pago > 0 ? `Você pagou ${brl(i.pago)}${i.base !== 'un' || i.qtd > 1 ? ` (${brl(i.pagoUnit)} por ${i.base})` : ''}` : '', link: o && /^https:\/\//.test(o.link || '') ? o.link : '', ...situacao(i) }; });
@@ -185,7 +188,7 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
       try {
         const of = await procurar(item);
         const melhor = of[0];
-        if (melhor && melhor.preco_unit <= item.pagoUnit * 0.95 && item.avisado !== melhor.link + melhor.preco_unit) {
+        if (melhor && !estranha(item, melhor) && melhor.preco_unit <= item.pagoUnit * 0.95 && item.avisado !== melhor.link + melhor.preco_unit) {
           item.avisado = melhor.link + melhor.preco_unit; salvarEstado();
           await enviar(textoOfertas(item, of.slice(0, 3), `🛒 *Achei mais barato:* ${item.nome}\n`));
         }

@@ -2864,6 +2864,7 @@ test('busca de preços: falha não muda a data do último sucesso e vira frase s
   assert.equal(m.listaPainel()[0].tipo, 'achou'); assert.match(m.listaPainel()[0].texto, /Procurei hoje às .*R\$ 10,00 por un em Loja A/);
   item.pagoUnit = item.pago = 20; assert.equal(m.listaPainel()[0].tipo, 'barato'); assert.match(m.listaPainel()[0].texto, /50% mais barato/);
   item.pagoUnit = item.pago = 10; assert.equal(m.listaPainel()[0].tipo, 'nada');
+  item.pagoUnit = item.pago = 100; assert.equal(m.listaPainel()[0].tipo, 'conferir', 'uma folha não concorre com o pacote'); item.pagoUnit = item.pago = 10;
   falhar = true; assert.equal(m.procurarAgora([item.id]), 1); await ate();
   assert.equal(item.busca.sucesso, certo, 'o último sucesso fica'); assert.ok(item.busca.proxima > Date.now() + 3.9 * 3600000);
   const l = m.listaPainel()[0]; assert.equal(l.tipo, 'falhou'); assert.match(l.texto, /limite de uso.*Tento de novo.*Última que deu certo/);
