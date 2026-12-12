@@ -18,6 +18,22 @@ lendo isto: estas regras vêm antes da sua tarefa.
 - Nunca rode dois agentes no mesmo arquivo ao mesmo tempo.
 - Nunca "conserte" mudando dado de produção (config/estado) para fazer teste passar.
 
+## 2b. Divisão de responsabilidades (12/12/2026)
+
+| Dono | Área | Onde mexe |
+|---|---|---|
+| **DeepSeek (infra)** | infraestrutura do projeto: processos, estações, S20/Termux/proot, deploy, sincronização git, testes, monitoramento, backups, e as funções que ninguém pegou — **mercado, busca de preços, investigação, extras** | `s20/`, `zap.js`, `ia.js`, `vigia.js`, `ia-cliente.js`, `painel.js` (parte de infra), `mercado.js`, `extras.js`, `investigar.js`, `formatos.js`, `util.js`, `teste.js` |
+| **ChatGPT (UX)** | experiência do usuário: texto/funções do WhatsApp e do painel, aparência, usabilidade | `agente.js` (prompts/mensagens), `painel-web/`, textos de `LEIAME.md`, mensagens ao dono |
+| **Claude (financeiro)** | finanças, agendamentos, contas da casa (energia etc.) | `financas.js`, `banco.js`, `contas.js`, `faturas.js`, `caixa.js`, `agenda.js`, `compromissos.js`, `lembretes.js`, `barbeiro.js` |
+
+Regras de convivência:
+
+- **Antes de editar, olhe o que o outro já mudou**: `git log --oneline -10` e, quando houver dúvida, compare com o que está rodando no S20 (fonte de produção).
+- **Não edite arquivo de outra área sem avisar no commit** (`coord: <área> — motivo`).
+- **Infra publica primeiro**: quando o S20 e o repositório divergirem, a infra sincroniza (branch `s20-producao`) antes de qualquer outra mudança entrar.
+- **UX e financeiro pedem à infra o que precisar de processo/deploy**; a infra não muda regra de negócio deles.
+- Toda mudança que afeta o usuário final passa pelos testes (`node --test teste.js`) e é descrita no commit.
+
 ## 3. Duas plataformas
 
 **No Windows deste PC:** `npm` e `codex` são `.ps1` e a política de execução os bloqueia — use
