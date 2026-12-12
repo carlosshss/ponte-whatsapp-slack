@@ -3150,3 +3150,71 @@ test('busca de contas: botão com link vai para o dono só se for do site da emp
   await b.aoReceber({ apelido: 'celesc', documento: async () => txt('1.111.111.111-11') }); assert.equal(estado.contas.lanc[0].valor, 320);
   await b.aoReceber({ apelido: 'celesc', documento: async () => txt('4.227.202.011-77') }); assert.equal(estado.contas.lanc[0].valor, 333.28);
 });
+// ---------- revisão de mercado/preços/investigação (infra) ----------
+test('mercado/extras: preço em formato brasileiro não vira 100 vezes nem perde o milhar', async () => {
+  const { criarMercado } = require('./mercado');
+  const { criarExtras, extrairPreco } = require('./extras');
+  const foto = { downloadMedia: async () => ({ data: 'AA==', mimetype: 'image/jpeg' }) };
+  // "12.90" (ponto decimal, do teclado numérico) é 12,90; antes o ponto sumia e virava R$ 1.290,00.
+  const estado = {};
+  const m = criarMercado({ estado, salvarEstado() {}, claude: async () => '{"ofertas":[]}' });
+  assert.match(await m.comando('produto pilha 4 un 12.90'), /4 un por R\$ 12,90/);
+  assert.equal(estado.mercadoProd.itens[0].pago, 12.9);
+  // quantidade também aceita ponto: "1.5 kg" é 1,5 kg, não 15 kg.
+  assert.match(await m.comando('produto racao 1.5 kg 20,00'), /1\.5 kg por R\$ 20,00/);
+  assert.equal(estado.mercadoProd.itens[1].qtd, 1.5);
+  assert.equal(estado.mercadoProd.itens[1].base, 'kg');
+  // legenda da foto com milhar: "R$ 1.234,56" virava R$ 1,23 porque o regex cortava em 4 dígitos.
+  const outra = {};
+  const olho = criarMercado({ estado: outra, salvarEstado() {}, claude: async (_modelo, _entrada, _sistema, op) => (op && op.ferramentas === 'Read' ? '{"produto":"Notebook","quantidade":1,"unidade":"un"}' : '{"ofertas":[]}') });
+  assert.match(await olho.registrarFoto(foto, 'mercado R$ 1.234,56'), /por R\$ 1234,56/);
+  assert.equal(outra.mercadoProd.itens[0].pago, 1234.56);
+  // gastos: "45.90" é 45,90 (antes virava R$ 4.590,00) e "1.200" continua 1.200 (milhar).
+  const x = criarExtras({ base: require('os').tmpdir(), cfg: {}, estado: {}, salvarEstado() {}, enviar: async () => {}, claude: async () => '' });
+  assert.match(await x.comando('gastei 45.90 mercado'), /R\$ 45,90/);
+  assert.match(await x.comando('gastei 1.200 mercado'), /R\$ 1200,00/);
+  // página do vigia: "1.299,00" era lido como 1,23 e virava "boa oferta" falsa de R$ 1,29.
+  assert.equal(extrairPreco('<script>{"price":"1.299,00"}</script>'), 1299);
+  assert.equal(extrairPreco('<script>{"price": "89.90"}</script>'), 89.9);
+  assert.equal(extrairPreco('<span itemprop="price" content="12,90"></span>'), 12.9);
+});
+
+test('mercado: vigiar item da nota divide o preço pela quantidade comprada uma vez só', async () => {
+  const { criarMercado } = require('./mercado');
+  const estado = {};
+  const itens = [
+    { nome: 'Leite 2 un', qtd: 2, un: 'un', preco_total: 12 },
+    { nome: 'Banana', qtd: 2, un: 'kg', preco_total: 10 },
+    { nome: 'Ração 15 kg', qtd: 2, un: 'un', preco_total: 300, pacote_qtd: 15, pacote_un: 'kg' },
+  ];
+  const m = criarMercado({ estado, salvarEstado() {}, claude: async (_modelo, _entrada, _sistema, op) => (op && op.ferramentas === 'WebSearch,WebFetch' ? '{"ofertas":[]}' : JSON.stringify({ loja: 'Mercado X', data: '11/12/2026', total: 322, itens })) });
+  const foto = { downloadMedia: async () => ({ data: 'AA==', mimetype: 'image/jpeg' }) };
+  await m.registrarNota(foto);
+  await m.comando('vigiar 1 2 3');
+  const [racao, leite, banana] = estado.mercadoProd.itens; // a nota é ordenada do maior valor para o menor
+  assert.equal(racao.pago, 150); assert.equal(racao.pagoUnit, 10, '2 pacotes de 15 kg por 300 -> 10,00/kg');
+  assert.equal(leite.pago, 12); assert.equal(leite.pagoUnit, 6, '2 un por 12 -> 6,00/un (antes dava 3,00)');
+  assert.equal(banana.pago, 10); assert.equal(banana.pagoUnit, 5, '2 kg por 10 -> 5,00/kg (antes dava 2,50)');
+});
+
+test('investigar: tópico que estourou o tempo tenta de novo mais enxuto (uma vez, não igual)', async () => {
+  let tentativasDoA = 0;
+  const t = investigadorDeTeste({ aoTopico: async (titulo) => {
+    if (titulo !== 'Tópico A') return null;
+    tentativasDoA++;
+    // é como o rascunho.js marca o estouro do tempo: também entra na lista de erro de rede
+    throw Object.assign(new Error('o Claude demorou mais de 15 minutos'), { transitorio: true });
+  } });
+  try {
+    const { item } = await t.inv.iniciar({ tema: 'Pix pelo WhatsApp', arquivos: [PDF_FALSO] });
+    await t.inv.aguardar(item.n);
+    assert.equal(t.estado.pesquisas.itens[item.n].situacao, 'pronta');
+    assert.equal(tentativasDoA, 2, 'estouro de tempo: uma segunda tentativa, não três pedidos iguais');
+    const doA = t.ia.chamadas.filter((x) => x.entrada.includes('TÓPICO 1 de 3'));
+    assert.equal(doA.length, 2);
+    assert.doesNotMatch(doA[0].entrada, /Seja objetivo/);
+    assert.match(doA[1].entrada, /Seja objetivo/, 'a segunda tentativa leva a ordem de ser objetiva');
+    assert.equal(t.estado.pesquisas.itens[item.n].topicos[0].estado, 'falhou');
+    assert.match(t.grupo[0], /1 tópico\(s\) não deu para pesquisar/);
+  } finally { t.limpar(); }
+});
