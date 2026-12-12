@@ -1805,8 +1805,9 @@ async function iniciarSlack() {
       if (ce === 'deixar assim') return '👍 Ok, deixei como está.';
       if (ce) return comandoGrupoTeste(ce);
       // enquetes do corte de cabelo (pedido em linguagem natural): o toque vira o mesmo comando digitado
+      if (barbeiro) { const rb = await barbeiro.tocar(opcao); if (rb) return rb; }
       const mc = String(opcao).match(/^\s*marcar corte (\d{1,2}\/\d{1,2}) (\d{1,2}:\d{2})\s*$/i);
-      if (mc) return comandoGrupoTeste(`corte marcar ${mc[1]} ${mc[2]}`);
+      if (mc) return comandoGrupoTeste(`marcar corte de cabelo ${mc[1]} às ${mc[2]}`); // enquete antiga: passa pela confirmação
       if (op === 'cancelar corte') return comandoGrupoTeste('corte cancelar');
       if (op === 'manter corte') return '👍 Ok, mantive o corte.';
       if (op === 'nao marcar corte' || op === 'nenhum desses horarios') return '👍 Ok, não marquei nada.';

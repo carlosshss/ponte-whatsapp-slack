@@ -48,6 +48,9 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         const quando = l.data < h ? 'Atrasada, venceu dia ' + l.data.slice(8) : l.data === h ? 'Vence hoje' : 'Vence dia ' + l.data.slice(8);
         o.push({ icone: l.data < h ? '🔴' : '💸', titulo: `${l.nome}: ${brl(l.valor)}`, texto: quando, acoes: [{ rotulo: 'Já paguei', corpo: { acao: 'pagar', id: l.n } }] });
       }
+      for (const k of (c.cartoes ? c.cartoes.lista : []).filter((x) => x.fechada && x.fechada.falta && x.fechada.vence <= diaISO(new Date(Date.now() + 5 * 86400000)))) {
+        o.push({ icone: k.fechada.vence < h ? '🔴' : '💳', titulo: `Fatura ${k.nome}: ${brl(k.fechada.falta)}`, texto: `${k.fechada.vence < h ? 'Venceu' : 'Vence'} dia ${k.fechada.vence.slice(8)}. Quando o banco mostrar o pagamento, sai daqui sozinha.`, acoes: [] });
+      }
       for (const l of c.aReceber.filter((x) => x.data <= h)) o.push({ icone: '💰', titulo: `${l.nome}: ${brl(l.valor)}`, texto: `Previsto para o dia ${l.data.slice(8)}. Já caiu?`, acoes: [{ rotulo: 'Sim, recebi', corpo: { acao: 'pagar', id: l.n } }] });
       if (c.podeCopiar) o.push({ icone: '📒', titulo: 'Este mês está sem contas', texto: `No mês passado foram ${c.podeCopiar}. Quer repetir todas?`, acoes: [{ rotulo: 'Repetir as contas', corpo: { acao: 'copiarMes' } }] });
     }
@@ -74,6 +77,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       case 'naoPagar': return r(contas && contas.marcar(id, false));
       case 'novaConta': return contas ? contas.nova({ tipo: c.tipo, nome, valor: c.valor, dia: c.dia, repete: c.repete === true }) : r('');
       case 'apagarConta': return r(contas && contas.comando('apagar conta ' + id));
+      case 'noCartao': return r(contas && contas.irNoCartao(nome, c.vai !== false));
       case 'copiarMes': { const k = contas ? contas.copiarMes() : 0; return { ok: true, texto: k ? `Repeti ${k} lançamento(s) do mês passado.` : 'Este mês já tem tudo do mês passado.' }; }
       case 'categoria': {
         const g = cat && gastosSemCategoria().find((x) => x.id === id); if (!g) return r('');

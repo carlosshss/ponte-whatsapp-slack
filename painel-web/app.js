@@ -87,14 +87,31 @@ function formConta() {
     el('label', { class: 'marca' }, rep, 'Repete todo mês'),
     el('div', { class: 'botoes' }, botao('É uma conta', pegar('despesa'), { classe: 'on', aoDar: limpar }), botao('É dinheiro que entra', pegar('entrada'), { aoDar: limpar })));
 }
+/** Cada cartão com o que já tem na próxima fatura; as parceladas (e a casa) ficam à parte. */
+function blocoCartoes(k) {
+  const dm = diaMes, mesAno = (m) => m.slice(5) + '/' + m.slice(0, 4);
+  const linha = (nome, valor, ...sub) => el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', { class: 'nome' }, nome), el('span', { class: 'valor' }, reais(valor))), ...sub);
+  const suave = (t, cl) => el('div', { class: cl || 'suave' }, t), q = new Date(k.em);
+  const o = [el('h2', {}, 'Cartões'), el('p', { class: 'suave' }, 'O que já está na próxima fatura, sem as parceladas. Vem do banco: lido ' + (q.toDateString() === new Date().toDateString() ? 'hoje' : 'em ' + q.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })) + ' às ' + q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + '.'),
+    lista(k.lista.map((c) => linha(c.nome, c.aVista, c.vence ? suave('Vence dia ' + dm(c.vence)) : null,
+      c.fechada ? (c.fechada.falta ? suave('Fatura fechada de ' + reais(c.fechada.falta) + ', vence ' + dm(c.fechada.vence), 'aviso') : suave('Fatura de ' + dm(c.fechada.vence) + ' já paga (' + reais(c.fechada.total) + ')')) : null)))];
+  const itens = k.parcelas.map((p) => linha(p.nome, p.valor, suave('Parcela ' + p.numero + ' de ' + p.total + ' · ' + p.cartao), suave('Faltam ' + reais(p.resta) + (p.fim ? ', termina em ' + mesAno(p.fim) : ''))));
+  if (k.casa) itens.unshift(linha('Casa (financiamento)', k.casa.valor, suave(k.casa.pagas + ' de ' + k.casa.total + ' parcelas pagas' + (k.casa.paga ? ' · a deste mês já foi paga' : ' · a deste mês está em aberto')), k.casa.n ? el('div', { class: 'botoes' }, botao('Paguei', { acao: 'pagar', id: k.casa.n }, { classe: 'on', rotuloLongo: 'Paguei: Casa' })) : null));
+  o.push(el('h2', {}, 'Compras parceladas'), el('p', { class: 'suave' }, itens.length ? 'Parcelas deste ciclo: ' + reais(k.parceladas) + '. Compra parcelada nova entra aqui sozinha.' : 'Nenhuma agora. Compra parcelada nova entra aqui sozinha.'));
+  if (itens.length) o.push(lista(itens));
+  if (k.foraDaLista.length) o.push(dobra('nocartao', 'Contas que já vêm no cartão (' + k.foraDaLista.length + ')', lista(k.foraDaLista.map((n) => el('div', { class: 'item linha' }, el('span', {}, n), botao('Voltar para as contas', { acao: 'noCartao', nome: n, vai: false }, { classe: 'leve', rotuloLongo: 'Voltar ' + n + ' para as contas' }))))));
+  return o;
+}
 function abaDinheiro(d) {
   const c = d.dia && d.dia.contas, o = [el('h1', {}, 'Dinheiro'), el('p', { class: 'suave' }, maiuscula(nomeMes(d.resumo.mes)))];
   if (c) {
     const caixa = (r, v, cl) => el('div', { class: cl || '' }, el('div', { class: 'suave' }, r), el('div', { class: 'g' }, reais(v)));
-    o.push(el('div', { class: 'cartao numeros' }, caixa('Entra no mês', c.entradas), caixa('Contas do mês', c.despesas), c.podeCopiar ? null : caixa(c.saldo < 0 ? 'Vai faltar' : 'Sobra depois das contas', Math.abs(c.saldo), 'todo')));
+    const k = c.cartoes;
+    o.push(el('div', { class: 'cartao numeros' }, caixa('Entra no mês', c.entradas), caixa('Contas do mês', c.despesas), k ? caixa('Cartões até agora', k.total) : null, k ? caixa('Parceladas e casa', k.parceladas) : null, c.podeCopiar ? null : caixa(c.saldo < 0 ? 'Vai faltar' : k ? 'Sobra depois de tudo' : 'Sobra depois das contas', Math.abs(c.saldo), 'todo')));
   }
   if (c) {
     const conta = (l, rot) => el('div', { class: 'item linha' }, el('div', {}, el('div', { class: 'nome' }, l.nome), el('div', { class: 'suave' }, reais(l.valor) + ' · dia ' + diaMes(l.data))), botao(rot, { acao: 'pagar', id: l.n }, { classe: 'on', rotuloLongo: rot + ': ' + l.nome }));
+    if (c.cartoes) o.push(...blocoCartoes(c.cartoes));
     o.push(el('h2', {}, 'Contas a pagar'));
     if (c.aPagar.length) o.push(lista(c.aPagar.map((l) => conta(l, 'Paguei'))));
     else o.push(vazio(c.podeCopiar ? 'Este mês ainda está sem contas.' : 'Nenhuma conta em aberto.'));
@@ -103,6 +120,7 @@ function abaDinheiro(d) {
     o.push(dobra('nova', 'Adicionar conta ou entrada', formConta()));
     const abertas = [...c.aPagar, ...c.aReceber];
     if (abertas.length) o.push(dobra('apagar', 'Apagar uma conta errada', lista(abertas.map((l) => el('div', { class: 'item linha' }, el('div', {}, l.nome, el('div', { class: 'suave' }, reais(l.valor) + ' · dia ' + diaMes(l.data))), botao('Apagar', { acao: 'apagarConta', id: l.n }, { rotuloLongo: 'Apagar: ' + l.nome, pergunta: 'Apagar ' + l.nome + ' de ' + reais(l.valor) + '? Só a deste mês.' }))))));
+    if (c.cartoes && c.aPagar.length) o.push(dobra('vaicartao', 'Alguma conta vem no cartão?', lista([...new Set(c.aPagar.map((l) => l.nome))].map((n) => el('div', { class: 'item linha' }, el('span', {}, n), botao('Vem no cartão', { acao: 'noCartao', nome: n, vai: true }, { rotuloLongo: n + ' vem no cartão' }))))));
     if (c.feitas.length) {
       o.push(dobra('feitas', 'Já pagas e recebidas (' + c.feitas.length + ')', lista(c.feitas.map((l) => el('div', { class: 'item linha' },
         el('div', {}, l.nome, el('div', { class: 'suave' }, reais(l.valor) + ' · dia ' + diaMes(l.data))), botao('Desfazer', { acao: 'naoPagar', id: l.n }, { classe: 'leve', rotuloLongo: 'Desfazer: ' + l.nome }))))));
@@ -131,7 +149,7 @@ function abaDinheiro(d) {
   }
   const outros = [], cb = d.combustivel[i];
   if (cb && (cb.bruto || cb.devolvido)) outros.push(el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, 'Combustível do seu bolso'), el('span', { class: 'valor' }, reais(cb.liquido))), cb.devolvido ? el('div', { class: 'suave' }, 'Gastou ' + reais(cb.bruto) + ' e devolveram ' + reais(cb.devolvido)) : null));
-  if (c && c.casa) outros.push(el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, 'Financiamento da casa'), el('span', { class: 'valor' }, c.casa.saldoDevedor == null ? '' : reais(c.casa.saldoDevedor))), el('div', { class: 'suave' }, c.casa.pagas + ' de ' + c.casa.total + ' parcelas pagas')));
+  if (c && c.casa && !c.cartoes) outros.push(el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, 'Financiamento da casa'), el('span', { class: 'valor' }, c.casa.saldoDevedor == null ? '' : reais(c.casa.saldoDevedor))), el('div', { class: 'suave' }, c.casa.pagas + ' de ' + c.casa.total + ' parcelas pagas')));
   if (outros.length) o.push(el('h2', {}, 'Outros'), lista(outros));
   return o;
 }

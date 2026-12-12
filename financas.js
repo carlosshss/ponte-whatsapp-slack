@@ -89,18 +89,21 @@ function criarFinancas({ base, estado, salvarEstado, claude, log = () => {} }) {
   async function transacoes(dias = 35) {
     const de = new Date(Date.now() - dias * 86400000).toISOString().slice(0, 10), ate = dia();
     const out = [];
-    for (const c of await contas()) {
-      // API v2, paginação por cursor: a /transactions antiga foi desligada pela Pluggy (410).
-      let caminho = `/v2/transactions?accountId=${c.id}&dateFrom=${de}&dateTo=${ate}`;
-      for (let pagina = 0; pagina < 20; pagina += 1) {
-        const j = await pluggy(caminho);
-        out.push(...(j.results || []).map((t) => ({ ...t, conta: c.name, contaTipo: c.type })));
-        if (!j.next) break;
-        const prox = String(j.next);
-        caminho = '/v2/transactions' + (prox.startsWith('?') ? prox : '?' + prox);
-      }
-    }
+    for (const c of await contas()) out.push(...await transacoesDe(c, de, ate));
     return out.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  }
+  async function transacoesDe(c, de, ate) {
+    const out = [];
+    // API v2, paginação por cursor: a /transactions antiga foi desligada pela Pluggy (410).
+    let caminho = `/v2/transactions?accountId=${c.id}&dateFrom=${de}&dateTo=${ate}`;
+    for (let pagina = 0; pagina < 20; pagina += 1) {
+      const j = await pluggy(caminho);
+      out.push(...(j.results || []).map((t) => ({ ...t, conta: c.name, contaTipo: c.type })));
+      if (!j.next) break;
+      const prox = String(j.next);
+      caminho = '/v2/transactions' + (prox.startsWith('?') ? prox : '?' + prox);
+    }
+    return out;
   }
   /** Financiamentos (ex.: casa) das conexões Pluggy: parcelas, saldo devedor e pagamentos feitos. Nada de número de contrato. */
   async function financiamentos() {
@@ -112,6 +115,22 @@ function criarFinancas({ base, estado, salvarEstado, claude, log = () => {} }) {
         const ins = x.installments || {}, pg = x.payments || {};
         const pagos = (pg.releases || []).map((r) => ({ data: String(r.paidDate || '').slice(0, 10), valor: Number(r.paidAmount) || 0, extra: !!r.isOverParcelPayment })).filter((r) => r.data && r.valor).sort((a, b) => b.data.localeCompare(a.data));
         out.push({ id: x.id, nome: x.productName || 'Financiamento', valorContrato: x.contractAmount || 0, contratoEm: String(x.contractDate || '').slice(0, 10), fimEm: String(x.dueDate || '').slice(0, 10), total: ins.totalNumberOfInstallments || 0, pagas: ins.paidInstallments || 0, aVencer: ins.dueInstallments || 0, atrasadas: ins.pastDueInstallments || 0, saldoDevedor: pg.contractOutstandingBalance == null ? null : Number(pg.contractOutstandingBalance), pagamentos: pagos.slice(0, 12) });
+      }
+    }
+    return out;
+  }
+  /** Cada cartão com a próxima fatura e as compras parceladas (ver cartoes.js). Só leitura. */
+  async function cartoes() {
+    const { montarCartao } = require('./cartoes');
+    const out = [], hoje = dia(), de = new Date(Date.now() - 130 * 86400000).toISOString().slice(0, 10), ate = new Date(Date.now() + 400 * 86400000).toISOString().slice(0, 10);
+    for (const item of (seg().pluggy || {}).itemIds || []) {
+      const cs = (await pluggy(`/accounts?itemId=${item}`)).results || [], banco = cs.find((c) => c.type === 'BANK');
+      for (const c of cs.filter((x) => x.type === 'CREDIT')) {
+        const faturas = (await pluggy(`/bills?accountId=${c.id}`)).results || [];
+        const trs = await transacoesDe(c, de, ate);
+        let nome = nomeCurto(c.name); // "Visa Gold" sozinho não diz de que banco é
+        if (banco && /^(visa|master|elo|gold|platinum|black|cart[aã]o)/i.test(nome)) nome = nomeCurto(banco.name) + ' ' + nome;
+        out.push(montarCartao({ nome, conta: c, faturas, trs, hoje }));
       }
     }
     return out;
@@ -297,6 +316,6 @@ function criarFinancas({ base, estado, salvarEstado, claude, log = () => {} }) {
     return null;
   }
 
-  return { comando, saldo, balanco, financiamentos, extrato, assinaturas, transacoes, vincular, registrarComprovante, energia, textoEnergia, duracaoComTransito, rotas, pluggyOk, tuyaOk, mapasOk };
+  return { comando, saldo, balanco, cartoes, financiamentos, extrato, assinaturas, transacoes, vincular, registrarComprovante, energia, textoEnergia, duracaoComTransito, rotas, pluggyOk, tuyaOk, mapasOk };
 }
 module.exports = { criarFinancas, textoBalanco, nomeCurto, linhasDeContas, limparDescricao };

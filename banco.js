@@ -23,7 +23,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
   const limpar = (d) => String(d || '').split('|').pop().split(/\s{2,}/)[0].replace(/\s+-\s+(compra|a vista|parcelado).*$/i, '').trim().slice(0, 50);
   const semAcento = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   /** Pagar a fatura do cartão não é gasto novo: as compras já entraram uma a uma. */
-  const ehPagamentoFatura = (t) => /(pagamento|pgto\.?|pagto\.?) (de |da )?fatura|fatura de cartao.*pagamento|pagamento.*fatura de cartao/.test(semAcento(t.description));
+  const ehPagamentoFatura = (t) => /(pagamento|pgto\.?|pagto\.?) (de |da )?fatura|fatura de cartao.*pagamento|pagamento.*fatura de cartao|total da fatura anterior/.test(semAcento(t.description));
   const ehMeu = (t) => nomesProprios.some((n) => semAcento(t.description).includes(semAcento(n))); // Pix entre as minhas contas
   const ehCompra = (t) => t.contaTipo === 'CREDIT' || /compra/i.test(String(t.description || ''));
 
@@ -94,6 +94,12 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     return partes.join('\n\n');
   }
 
+  /** Cartões e parceladas para o painel e as contas. Se o banco falhar, fica o que já tinha, com a hora da última leitura. */
+  async function lerCartoes() {
+    if (!financas.cartoes) return;
+    try { const lista = await financas.cartoes(); if (lista.length || !B.cartoes) B.cartoes = { em: Date.now(), lista }; salvarEstado(); } catch (e) { log(`! cartões: ${e.message}`); }
+  }
+
   async function tique() {
     if (!financas || !financas.pluggyOk()) return;
     const hora = new Date().getHours(); if (hora < 8 || hora >= 22) return;
@@ -101,6 +107,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     const dias = Math.min(35, Math.max(3, Math.ceil((Date.now() - (B.ultimo || 0)) / 86400000) + 1));
     const primeira = !B.ultimo;
     corrigirAntigas();
+    await lerCartoes();
     const trs = await financas.transacoes(dias);
     B.ultimo = Date.now();
     const seqAntes = B.seq; semCategoriaUltimas = [];
@@ -125,6 +132,6 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     if (/^(sem explicacao|saidas sem explicacao|explicacoes)$/.test(t)) return B.pend.length ? '💬 Saídas sem explicação:\n' + B.pend.map((s) => `${s.n}. ${brl(s.valor)} — ${s.desc} (${s.data})`).join('\n') : '💬 Nenhuma saída sem explicação.';
     return null;
   }
-  return { processar, tique, comando, pendentes: () => B.pend, entradas: () => B.entradas };
+  return { processar, tique, lerCartoes, comando, pendentes: () => B.pend, entradas: () => B.entradas };
 }
 module.exports = { criarBanco };

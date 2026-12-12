@@ -530,9 +530,10 @@ Tudo acontece no grupo Meu e no painel (nunca no número de avisos).
 • No número de avisos: foto de nota com "nota" ou de produto com "produto" → "produtos" / "produto 3 <nome>" / "tira produto 3" / "busca produto 3"
 • "compara <produto>" / "carrinho" / "histórico <busca>"`,
   corte: `💈 *CORTE DE CABELO*
-• "marca meu corte amanhã 15h" / "tem horário pro corte?" / "cancela meu corte" → eu pergunto por enquete antes de marcar ou cancelar
+• "cabelo e barba sexta com Fauli" / "agenda meu cabelo" → mostro os horários e você escolhe tocando; só marco depois do Sim
+• "cancela meu corte" → pergunto antes de cancelar
 • "corte" (como está) / "corte horários" / "corte barbeiro <nome>" / "corte serviço <nome>"
-• O site cobra depois de marcar: eu mando o link de pagamento e você paga`,
+• Dá para pagar na barbearia; mando o link só para quem quiser adiantar`,
   avisos: `🔔 *AVISOS E O QUE EU ESCREVO*
 • "avisos lista" → os tipos de aviso / "desligar aviso agua" / "ligar aviso agua" / "avisos todos desligar" / "avisos todos ligar" (seus "lembra ..." sempre saem)
 • Número de avisos: "avisos status" / "avisos teste" / "avisos ligar" / "avisos desligar" / "avisos foto" + imagem (troca a foto)

@@ -1866,27 +1866,60 @@ test('barbeiro: pedido solto de corte vira enquete (nunca marca sozinho) e não 
 
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-barb3-'));
   const enquetes = [];
+  fs.writeFileSync(path.join(base, 'barbeiro-sessao.json'), JSON.stringify({ cookie: 'x', em: Date.now() }));
   const b = criarBarbeiro({ base, cfg: {}, estado: {}, salvarEstado() {}, log() {}, perguntar: async (titulo, opcoes) => { enquetes.push({ titulo, opcoes }); return true; } });
   const fetchReal = global.fetch;
   try {
-    // data e hora certas: só pergunta (sem rede) — marcar de verdade só no toque
     const amanha = new Date(); amanha.setDate(amanha.getDate() + 1);
     const dd = String(amanha.getDate()).padStart(2, '0') + '/' + String(amanha.getMonth() + 1).padStart(2, '0');
-    const r1 = await b.comando('quero marcar corte amanha as 15h', 'Quero marcar corte amanhã às 15h');
-    assert.match(r1, /Toque na enquete para confirmar/);
-    assert.deepEqual(enquetes[0].opcoes, [`Marcar corte ${dd} 15:00`, 'Não marcar corte']);
-    assert.match(enquetes[0].titulo, /^✂️ Marcar .*15:00\?$/);
-    // sem enquete disponível: devolve o comando para digitar
-    const b2 = criarBarbeiro({ base, cfg: {}, estado: {}, salvarEstado() {}, log() {} });
-    assert.match(await b2.comando('quero marcar corte amanha as 15h', 'Quero marcar corte amanhã às 15h'), new RegExp(`mande: \\*corte marcar ${dd} 15:00\\*`));
-    // só o dia: os horários livres do site viram opções da enquete
+    const em = (h, m) => new Date(amanha.getFullYear(), amanha.getMonth(), amanha.getDate(), h, m).toISOString(); // como o site manda: UTC
+    const faixa = (h, m, n) => Array.from({ length: n }, (_, i) => em(h, m + i * 10));
     const resposta = (obj) => ({ ok: true, status: 200, text: async () => JSON.stringify(obj) });
-    global.fetch = async (url) => (String(url).includes('/servicos')
-      ? resposta({ servicos: [{ id: 's1', nome: 'Corte de cabelo', precoCentavos: 5000, duracaoMin: 40, barbeiros: [{ id: 'b1', nome: 'Tainan' }] }] })
-      : resposta([{ barbeiroId: 'b1', barbeiroNome: 'Tainan', horarios: [`${amanha.toISOString().slice(0, 10)}T10:40:00`, `${amanha.toISOString().slice(0, 10)}T11:20:00`] }]));
-    enquetes.length = 0;
-    assert.match(await b.comando('tem horario pro corte amanha', 'tem horário pro corte amanhã?'), /numa enquete/);
-    assert.deepEqual(enquetes[0].opcoes, [`Marcar corte ${dd} 10:40`, `Marcar corte ${dd} 11:20`, 'Nenhum desses horários']);
+    const bs = [{ id: 'b1', nome: 'Tainan Vargas' }, { id: 'b2', nome: 'Fauli' }];
+    let fora = false, ocupado = false; const marcados = [];
+    global.fetch = async (url, op = {}) => {
+      const u = new URL(String(url));
+      if (fora) throw new Error('site fora');
+      if (u.pathname.endsWith('/servicos')) return resposta({ servicos: [{ id: 's1', nome: 'Corte de cabelo', precoCentavos: 6500, duracaoMin: 40, barbeiros: bs }, { id: 's2', nome: 'Barba', precoCentavos: 5000, duracaoMin: 20, barbeiros: bs }, { id: 's3', nome: 'Corte + Barba', precoCentavos: 11500, duracaoMin: 60, barbeiros: bs }] });
+      if (u.pathname.endsWith('/agendamentos')) { if (op.method === 'POST') { marcados.push(JSON.parse(op.body)); return resposta({ id: 'novo1' }); } return resposta({ proximos: [{ id: 'x', inicio: new Date(Date.now() + 9e8).toISOString(), status: 'MARCADO' }] }); }
+      const iguais = u.searchParams.get('data') === amanha.toLocaleDateString('sv-SE');
+      const tudo = [{ barbeiroId: 'b1', nome: 'Tainan Vargas', duracaoMin: 70, precoCentavos: 11500, horarios: iguais ? [em(11, 30)] : [] },
+        { barbeiroId: 'b2', nome: 'Fauli', duracaoMin: 60, precoCentavos: 11500, horarios: iguais ? [...faixa(8, 30, 14), em(12, 40), ...(ocupado ? [] : faixa(14, 20, 18)), ...faixa(18, 40, 15)] : [] }];
+      const q = u.searchParams.get('barbeiroId'); return resposta(q ? tudo.filter((x) => x.barbeiroId === q) : tudo);
+    };
+    const pede = (x) => { enquetes.length = 0; return b.comando(require('./util').normalizarOpcao(x), x); };
+    // o pedido real que falhou: barbeiro e barba eram ignorados e só vinha o começo do dia
+    const r1 = await pede('Cabelo e barba amanhã com Fauli quais horários');
+    assert.match(r1, /Corte \+ Barba com Fauli/); assert.match(r1, /08:30 a 10:40/); assert.match(r1, /12:40/); assert.match(r1, /18:40 a 21:00/); assert.doesNotMatch(r1, /Tainan/);
+    assert.ok(enquetes[0].opcoes.length <= 12); assert.equal(marcados.length, 0);
+    // faixa → hora → confirmação com preço → só então marca
+    const faixas = enquetes[0].opcoes.slice(0, -1); let total = 0;
+    for (const f of faixas) { enquetes.length = 0; await b.tocar(f); assert.ok(enquetes[0].opcoes.length <= 12); total += enquetes[0].opcoes.length - 1; }
+    assert.equal(total, 48, 'todo horário do site dá para tocar');
+    enquetes.length = 0; assert.match(await b.tocar(dd + ' às 14:20 com Fauli'), /R\$ 115,00[\s\S]*já tem um horário/); assert.equal(marcados.length, 0);
+    const sim = enquetes[0].opcoes[0]; assert.match(sim, /^Sim, marcar/);
+    assert.match(await b.tocar(sim), /Marcado: Corte \+ Barba.*14:20 com Fauli[\s\S]*na barbearia/);
+    assert.equal(marcados[0].inicio, em(14, 20), 'a hora vai como o site mandou (com fuso)');
+    assert.deepEqual([marcados[0].servicoId, marcados[0].barbeiroId, marcados[0].duracaoEsperadaMin, marcados[0].precoEsperadoCentavos], ['s3', 'b2', 60, 11500]);
+    assert.equal(await b.tocar(sim), null, 'segundo toque não marca de novo'); assert.equal(marcados.length, 1);
+    // ocupou entre perguntar e tocar: não marca
+    await pede('cabelo e barba amanhã às 14:30 com Fauli'); ocupado = true;
+    assert.match(await b.tocar(enquetes[0].opcoes[0]), /acabou de ser ocupado/); assert.equal(marcados.length, 1); ocupado = false;
+    // sem a palavra cabelo, com erro de letra, sem dia, sem barbeiro, hora ocupada
+    assert.match(await pede('Horário amanhã com fauly'), /com Fauli/);
+    assert.match(await pede('Agenda meu cabelo'), /horários/); assert.match(enquetes[0].titulo, /Que dia/);
+    await pede('horário de cabelo amanhã'); assert.match(enquetes[0].titulo, /Com quem/);
+    assert.match(await pede('cabelo amanhã às 13h com Fauli'), /não está livre/);
+    assert.equal(await b.tocar('Bebi 500 ml'), null); assert.match(await b.tocar('Nenhum deles'), /não marquei nada/);
+    // site fora do ar não pode virar "sem horário"
+    fora = true; assert.match(await pede('cabelo amanhã com Fauli'), /Não consegui/); fora = false;
+    // a rotina propõe e não marca
+    const estR = { corte: { rotinaDias: 21, barbeiro: 'fauli' } };
+    const semFuturo = global.fetch; global.fetch = async (url, op = {}) => (String(url).includes('/agendamentos') && op.method !== 'POST' ? resposta({ proximos: [] }) : semFuturo(url, op));
+    const bR = criarBarbeiro({ base, cfg: {}, estado: estR, salvarEstado() {}, log() {}, perguntar: async () => true });
+    fs.writeFileSync(path.join(base, 'barbeiro-sessao.json'), JSON.stringify({ cookie: 'x', em: Date.now() }));
+    const bR2 = criarBarbeiro({ base, cfg: {}, estado: estR, salvarEstado() {}, log() {}, perguntar: async () => true });
+    assert.match(await bR2.rotinaDiaria(), /Fauli/); assert.equal(await bR2.rotinaDiaria(), null); assert.equal(marcados.length, 1); void bR;
     // conversa com contato e frases comuns passam batido
     assert.equal(await b.comando('manda mensagem pro barbeiro perguntando se tem horario amanha', 'manda mensagem pro barbeiro perguntando se tem horário amanhã'), null);
     assert.equal(await b.comando('bom dia', 'bom dia'), null);
@@ -2435,7 +2468,7 @@ test('barbeiro: a data da consulta é a LOCAL (às 23h30 "hoje" não pode virar 
   try {
     await b.comando('corte horarios', 'corte horários');
   } finally { global.Date = DateReal; global.fetch = fetchReal; }
-  assert.deepEqual(consultadas, ['2026-12-12', '2026-12-13', '2026-12-14'], 'as três consultas são hoje, amanhã e depois, pela data local');
+  assert.deepEqual(consultadas.slice(0, 3), ['2026-12-12', '2026-12-13', '2026-12-14'], 'começa em hoje, pela data local'); assert.equal(consultadas.length, 9);
 });
 
 test('avisos (Baileys): a enquete fica guardada em disco, então tocar nela depois de reiniciar a ponte ainda vale', async (t) => {
@@ -2924,4 +2957,59 @@ test('painel: Hoje só mostra o que pede ação e os botões fazem o que dizem',
     assert.equal(ver().length, 1); assert.match(ver()[0], /^[45] contas para pagar/);
     assert.match(p.acao({ acao: 'apagarConta', id: estado.contas.lanc[estado.contas.lanc.length - 1].n }).texto, /Apaguei/);
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('cartões: próxima fatura separada das parceladas, e compra parcelada nova entra sozinha', async () => {
+  const { montarCartao, somaMeses } = require('./cartoes');
+  assert.equal(somaMeses('2026-11-30', 3), '2027-02-28');
+  const p = (data, valor, loja, n, total, compra, status = 'POSTED') => ({ date: data + 'T03:00:00.000Z', amount: valor, type: 'DEBIT', description: loja, status, creditCardMetadata: { installmentNumber: n, totalInstallments: total, purchaseDate: compra + 'T03:00:00.000Z' } });
+  const av = (data, valor, loja) => ({ date: data, amount: valor, type: 'DEBIT', description: loja, status: 'PENDING' });
+  const cr = (data, valor, desc) => ({ date: data, amount: -valor, type: 'CREDIT', description: desc, status: 'PENDING' });
+  const fatura = { dueDate: '2026-12-10T00:00:00.000Z', billClosingDate: '2026-11-30T00:00:00.000Z', totalAmount: 900, payments: [{ amount: 900 }] };
+  const trs = [p('2026-11-30', 100, 'MERCADOLIVRE*LOJA', 4, 10, '2026-08-02'), p('2026-10-30', 100, 'MERCADOLIVRE*LOJA', 3, 10, '2026-08-02'), av('2026-12-03', 50, 'POSTO')];
+  const monta = (x) => montarCartao({ nome: 'Caixa', faturas: [fatura], trs, hoje: '2026-12-12', conta: { balance: 650 }, ...x });
+  // saldo 650 = 6 parcelas de 100 que faltam + 50 à vista
+  let c = monta();
+  assert.equal(c.aVista, 50); assert.equal(c.vence, '2027-01-10'); assert.equal(c.fechada.falta, 0);
+  assert.deepEqual(c.parcelas.map((x) => [x.nome, x.valor, x.numero, x.total, x.resta, x.fim]), [['Mercado Livre · Loja', 100, 5, 10, 600, '2027-06']]);
+  // comprou mais: o valor aumenta; parcelou algo novo: aparece como parcela 1
+  assert.equal(monta({ conta: { balance: 730 } }).aVista, 130);
+  c = monta({ conta: { balance: 950 }, trs: [...trs, p('2026-12-11', 100, 'LOJA NOVA', 1, 3, '2026-12-11', 'PENDING')] });
+  assert.equal(c.aVista, 50); assert.deepEqual(c.parcelas.map((x) => [x.numero, x.faltam]), [[5, 6], [1, 3]]);
+  // fatura fechada e ainda não paga aparece à parte, e não some dentro da próxima
+  c = monta({ hoje: '2026-12-03', conta: { balance: 1550 }, faturas: [{ ...fatura, payments: [] }] });
+  assert.equal(c.fechada.falta, 900); assert.equal(c.aVista, 50);
+  assert.equal(monta({ faturas: [{ ...fatura, payments: [] }], trs: [...trs, cr('2026-12-07', 900, 'PGTO.BOLETO REGISTRADO')] }).fechada.falta, 0, 'pagamento que o banco ainda não ligou à fatura');
+  // terminou, foi antecipada ou cancelada: sai da lista
+  assert.equal(monta({ trs: [p('2026-11-30', 100, 'X', 10, 10, '2026-02-02')] }).parcelas.length, 0);
+  assert.equal(monta({ trs: [p('2026-11-20', 47, 'NUVEM', 1, 3, '2026-11-01'), cr('2026-11-25', 94, 'Pagamento recebido')] }).parcelas.length, 0);
+  assert.equal(monta({ trs: [p('2026-12-05', 100, 'LOJA NOVA', 1, 3, '2026-12-05'), cr('2026-12-06', 300, 'LOJA NOVA')] }).parcelas.length, 0);
+});
+
+test('contas: o que vem no cartão sai da lista, a casa vai com as parceladas e nada conta duas vezes', async () => {
+  const { criarContas } = require('./contas'); const { criarPainelCasa } = require('./painel-casa'); const { criarBanco } = require('./banco');
+  const h = new Date(), mes = h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0');
+  const l = (n, nome, valor, tipo = 'despesa') => ({ id: 'i' + n, n, tipo, nome, valor, data: mes + '-11', pago: false });
+  const estado = { contas: { lanc: [l(1, 'Salario', 5000, 'entrada'), l(2, 'Casa', 2000), l(3, 'Luz', 300), l(4, 'Academia', 115), l(5, 'Cabelo', 168), l(6, 'Loovi', 137), l(7, 'Parcelas Cartão', 802), l(8, 'Cartão Mensal', 1500), l(9, 'Net', 130)],
+    fin: { f: { id: 'f', nome: 'IMOVEL', pagas: 9, total: 412, saldoDevedor: 1000, pagamentos: [{ data: mes + '-07', valor: 2116.48 }] } } } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  assert.equal(c.doPainel().aPagar.length, 8, 'sem cartões lidos do banco, tudo como antes'); assert.equal(c.doPainel().cartoes, null);
+  const cartao = { nome: 'Caixa', aVista: 50, vence: '2027-01-10', fechada: null, parcelas: [{ nome: 'Loja', valor: 100, numero: 5, total: 10, resta: 600 }] };
+  // o vigia do banco guarda os cartões; falha depois não apaga o que já tinha
+  let falha = false;
+  const b = criarBanco({ estado, salvarEstado() {}, contas: c, extras: null, enviar: async () => {}, financas: { pluggyOk: () => true, transacoes: async () => [], cartoes: async () => { if (falha) throw new Error('fora'); return [cartao]; }, comprovantes: () => [] } });
+  await b.lerCartoes(); falha = true; await b.lerCartoes(); assert.equal(estado.banco.cartoes.lista.length, 1);
+  const d = c.doPainel();
+  assert.deepEqual(d.aPagar.map((x) => x.nome).sort(), ['Luz', 'Net']); assert.equal(d.despesas, 430);
+  assert.equal(d.cartoes.total, 50); assert.equal(d.cartoes.parceladas, 2216.48); assert.equal(d.cartoes.casa.paga, true);
+  assert.equal(d.saldo, 2303.52, '5000 - 430 - 50 - 100 - 2116,48');
+  assert.deepEqual([...d.cartoes.foraDaLista].sort(), ['Academia', 'Cabelo', 'Cartão Mensal', 'Loovi', 'Parcelas Cartão']);
+  assert.equal(c.casar(115, mes + '-11'), null, 'compra de 115 no cartão não dá baixa na academia'); assert.match(c.comando('a pagar'), /Caixa: R\$ 50,00[\s\S]*Loja: R\$ 100,00 \(5 de 10\)/);
+  const p = criarPainelCasa({ estado, salvarEstado() {}, contas: c });
+  assert.match(p.acao({ acao: 'noCartao', nome: 'Net' }).texto, /saiu das contas/); assert.equal(c.doPainel().aPagar.length, 1);
+  assert.match(p.acao({ acao: 'noCartao', nome: 'Net', vai: false }).texto, /voltou/); assert.equal(p.acao({ acao: 'noCartao', nome: 'Nada' }).ok, false);
+  cartao.fechada = { total: 900, falta: 900, vence: mes + '-01' };
+  assert.ok(p.hoje(p.dados()).some((x) => /Fatura Caixa: R\$ 900,00/.test(x.titulo)));
+  // "total da fatura anterior" não é compra
+  assert.equal(b.processar([{ id: 'z', amount: 2738, type: 'DEBIT', date: mes + '-10', description: 'TOTAL DA FATURA ANTERIOR', contaTipo: 'CREDIT' }]), '');
 });
