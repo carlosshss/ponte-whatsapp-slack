@@ -7,13 +7,17 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
-const { acharClaude, perguntarAoClaude } = require('./rascunho');
+const { acharClaude, perguntarAoClaude, temRemoto } = require('./rascunho');
 const u = require('./util');
 
 const PASTA = path.join(__dirname, 'transcritor');
 const PYTHON = path.join(PASTA, 'venv', 'Scripts', 'python.exe');
+// No celular o Whisper roda dentro do Ubuntu (proot), instalado por s20/instalar-audio.sh: o Android não tem esses pacotes prontos.
+const ANDROID = process.platform === 'android';
+const PYTHON_UBUNTU = '/opt/transcritor/bin/python';
+const PREFIXO = process.env.PREFIX || '/data/data/com.termux/files/usr';
 const SCRIPT = path.join(PASTA, 'transcrever.py');
-const OCIOSO_MS = 10 * 60000;
+const OCIOSO_MS = (ANDROID ? 3 : 10) * 60000; // ocupa uns 600 MB enquanto aberto: no celular fecha antes
 
 // dica de vocabulário para o Whisper (melhora nomes e palavras comuns)
 const DICA_WHISPER = 'Áudio de WhatsApp em português do Brasil, conversa informal. Palavras comuns: ChatGPT, WhatsApp, Instagram, Pix, Caixa, boleto, CPF, ingresso, senha.';
@@ -33,7 +37,11 @@ function criarTranscritor({ cfg, log, spawnWhisper = spawn }) {
   let exeClaude = null;
 
   function disponivel() {
-    return fs.existsSync(PYTHON) && fs.existsSync(SCRIPT);
+    if (!fs.existsSync(SCRIPT)) return false;
+    if (!ANDROID) return fs.existsSync(PYTHON);
+    if (cfg.audioNoCelular !== true) return false; // ocupa uns 600 MB e abre mais processos: só liga por escolha ("audioNoCelular": true no config.json)
+    // o proot-distro guarda o Ubuntu em lugares diferentes conforme a versão
+    return ['installed-rootfs/ubuntu', 'containers/ubuntu/rootfs'].some((d) => fs.existsSync(path.join(PREFIXO, 'var/lib/proot-distro', d, 'opt/transcritor/bin')));
   }
 
   function cancelarParada() {
@@ -55,7 +63,10 @@ function criarTranscritor({ cfg, log, spawnWhisper = spawn }) {
 
   function iniciar() {
     if (proc) return proc;
-    const atual = spawnWhisper(PYTHON, [SCRIPT, '--modelo', cfg.transcricaoModelo || 'small', '--idioma', 'pt', '--prompt', DICA_WHISPER],
+    const [exe, antes] = ANDROID
+      ? ['proot-distro', ['login', 'ubuntu', '--', 'env', 'PYTHONIOENCODING=utf-8', PYTHON_UBUNTU]]
+      : [PYTHON, []];
+    const atual = spawnWhisper(exe, [...antes, SCRIPT, ...(ANDROID ? ['--threads', '4'] : []), '--modelo', cfg.transcricaoModelo || 'small', '--idioma', 'pt', '--prompt', DICA_WHISPER],
       { cwd: PASTA, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
     proc = atual;
     let buffer = '';
@@ -120,7 +131,7 @@ function criarTranscritor({ cfg, log, spawnWhisper = spawn }) {
     const modelo = cfg.transcricaoRevisao;
     if (!modelo || modelo === 'nao' || texto.split(/\s+/).length < 4) return texto;
     exeClaude = exeClaude || acharClaude(cfg);
-    if (!exeClaude) return texto;
+    if (!exeClaude && !temRemoto()) return texto;
     try {
       const r = (await perguntarAoClaude(exeClaude, modelo, `Transcrição:\n${texto}`, INSTRUCOES_REVISAO)).trim();
       // proteção: revisão que muda demais o tamanho provavelmente inventou ou cortou algo
@@ -133,7 +144,7 @@ function criarTranscritor({ cfg, log, spawnWhisper = spawn }) {
   }
 
   async function transcreverArquivo(msg) {
-    if (!disponivel()) throw new Error('o transcritor não está instalado (pasta transcritor\\venv)');
+    if (!disponivel()) throw new Error('o transcritor não está instalado neste aparelho');
     const media = await msg.downloadMedia();
     if (!media || !media.data) throw new Error('não consegui baixar o áudio');
     const ext = ((media.mimetype || '').split('/')[1] || 'ogg').split(';')[0];

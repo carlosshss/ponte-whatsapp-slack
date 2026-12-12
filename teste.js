@@ -2715,3 +2715,90 @@ test('saude: a conferência antes de reiniciar olha todos os .js da pasta, inclu
   fs.writeFileSync(path.join(base, 'intencoes-nova.js'), 'module.exports = 2;\n');
   assert.equal(require('./saude').rodarTestes(base).ok, true);
 });
+
+// ---------- melhorias só no "Meu" e no painel (T-0007) ----------
+test('melhorias no grupo: toque vale uma vez, só do dono; "sim" responde a última pergunta', async () => {
+  const { criarAgente } = require('./agente');
+  const G = '1@g.us', enviadas = [], enquetes = [], comandos = [], toques = []; let msgs = [], n = 0;
+  const chat = { id: { _serialized: G }, name: 'Meu', isGroup: true, fetchMessages: async () => msgs };
+  const wa = { getChats: async () => [chat], getChatById: async () => chat,
+    sendMessage: async (_, t) => { enviadas.push(t); return { id: { _serialized: 'true_' + G + '_T' + (++n) } }; },
+    enviarEnquete: async (_, titulo, opcoes) => { enquetes.push({ titulo, opcoes }); return { id: 'true_' + G + '_E1', idCurto: 'E1' }; } };
+  const estado = { missoes: {}, grupoVistoAte: 1 }; let espera = Promise.resolve();
+  const a = criarAgente({ cfg: { claudeCaminho: process.execPath, grupoComando: 'meu', contatos: [] }, wa, estado, salvarEstado() {}, log() {}, console: true,
+    enfileirar: (_, f) => { espera = espera.then(f); return espera; }, avisarSlack: async () => {},
+    comandoGrupo: async (t, bruto) => { comandos.push(bruto); return 'feito'; }, aoVotarNoGrupo: async (o) => { toques.push(o); return 'recebi'; } });
+  await a.iniciar(); await espera;
+  await a.avisarNoGrupo('Posso fazer?', { rapida: { sim: 'fazer 3', nao: 'descartar 3' }, soGrupo: true });
+  assert.equal(await a.enqueteNoGrupo('Melhoria 3', ['Fazer 3', 'Descartar 3']), true);
+  assert.equal(await a.votoNoGrupo({ enquete: 'E1', opcoes: ['Fazer 3'], deMim: false }), false, 'voto de outra pessoa não vale');
+  assert.equal(await a.votoNoGrupo({ enquete: 'XX', opcoes: ['Fazer 3'], deMim: true }), false, 'enquete desconhecida não vale');
+  assert.equal(await a.votoNoGrupo({ enquete: 'E1', opcoes: ['Fazer 3'], deMim: true }), true);
+  assert.equal(await a.votoNoGrupo({ enquete: 'E1', opcoes: ['Fazer 3'], deMim: true }), false, 'voto repetido não faz de novo');
+  assert.deepEqual(toques, ['Fazer 3']);
+  const dizer = async (body, extra = {}) => { msgs = [{ id: { _serialized: 'd' + (++n), remote: G }, fromMe: true, type: 'chat', body, timestamp: Math.floor(Date.now() / 1000) + n, _data: {}, ...extra }]; await a.iniciar(); await espera; };
+  await a.avisarNoGrupo('Posso fazer?', { rapida: { sim: 'fazer 4', nao: 'descartar 4' } });
+  await dizer('Sim');
+  assert.deepEqual(comandos, ['fazer 4']);
+  assert.ok(!estado.perguntaRapida, 'a pergunta foi respondida');
+  await a.avisarNoGrupo('O que quer diferente?', { rapida: { livre: 'melhoria 4' } });
+  await dizer('Quero nos dois lugares');
+  assert.equal(comandos[1], 'melhoria 4 Quero nos dois lugares');
+  await a.avisarNoGrupo('Posso aplicar?', { rapida: { sim: 'aplicar 4' } });
+  await a.avisarNoGrupo('outra mensagem');
+  assert.ok(!estado.perguntaRapida, 'depois de outra mensagem da ponte, "sim" não aplica nada');
+});
+
+test('melhorias: correção continua a mesma, aplicar pergunta do reinício e o painel usa os mesmos comandos', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-mel2-'));
+  fs.writeFileSync(path.join(base, 'a.js'), '1;\n');
+  const work = path.join(base, 'w'); fs.writeFileSync(path.join(base, 'config.json'), JSON.stringify({ melhoriasPasta: work, melhoriasBackupPasta: path.join(base, 'b') }));
+  try {
+    const sha = require('crypto').createHash('sha256').update('1;\n').digest('hex');
+    const estado = { melhorias: { seq: 2, itens: [
+      { id: 1, texto: 'aviso novo', estado: 'pronta', hist: [], arquivos: ['a.js'], antes: { 'a.js': sha }, reinicio: true },
+      { id: 2, texto: 'outra', estado: 'pronta', hist: [{ de: 'dono', txt: 'outra' }], arquivos: [] }] } };
+    fs.mkdirSync(path.join(work, '1'), { recursive: true }); fs.writeFileSync(path.join(work, '1', 'a.js'), '2;\n');
+    const grupo = [], enq = [];
+    const m = require('./melhorias').criarMelhorias({ base, estado, salvarEstado() {}, claude: async () => 'Vou mostrar nos dois lugares.\nPode fazer? Responda *fazer 2*.', avisarGrupo: async (t, op) => { grupo.push({ t, ...op }); }, perguntar: async (t, o) => { enq.push(o); return true; } });
+    assert.equal(m.tocar('Aplicar 1'), true);
+    await new Promise((ok) => setTimeout(ok, 20));
+    assert.equal(fs.readFileSync(path.join(base, 'a.js'), 'utf8'), '2;\n');
+    assert.match(grupo[0].t, /só começa a valer depois que eu reiniciar/); assert.equal(grupo[0].rapida.sim, 'reinicia');
+    assert.deepEqual(enq[0], ['Reiniciar agora', 'Reiniciar depois']);
+    assert.equal(m.lista()[0].faltaReiniciar, true);
+    assert.match(m.comando('melhorias'), /falta reiniciar: 1/);
+    assert.match(m.tocar('Reiniciar depois'), /próximo reinício/);
+    // corrigir uma pronta volta a conversar na MESMA, sem abrir outra
+    grupo.length = 0;
+    assert.equal(m.peloPainel('mudar', 2, 'quero nos dois').ok, true);
+    for (let i = 0; i < 100 && !grupo.length; i++) await new Promise((ok) => setTimeout(ok, 20));
+    assert.equal(estado.melhorias.itens.length, 2); assert.equal(estado.melhorias.itens[1].estado, 'debate');
+    assert.ok(!/fazer 2/.test(grupo[0].t) && /Vou mostrar nos dois lugares/.test(grupo[0].t), 'sem comando para decorar');
+    assert.equal(grupo[0].rapida.sim, 'fazer 2');
+    assert.equal(m.peloPainel('apagar', 2, '').ok, false); assert.equal(m.tocar('Tomei'), null);
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('cofre: a chave sai da pasta sem perder itens, e nunca cria outra por cima', () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
+  if (process.platform === 'win32') return; // no Windows a chave usa o DPAPI e não muda de lugar
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-cof-')), pasta = path.join(base, 'cofre'), arquivoChave = path.join(base, 'fora', 'k');
+  try {
+    const { criarCofre } = require('./cofre');
+    fs.mkdirSync(pasta); fs.writeFileSync(path.join(pasta, 'chave.dpapi'), crypto.randomBytes(32).toString('base64'));
+    criarCofre({ pasta, log() {}, arquivoChave: path.join(pasta, 'chave.dpapi') }).salvar({ tipo: 'anotacao', titulo: 'teste', conteudo: 'abc' });
+    assert.equal(criarCofre({ pasta, log() {}, arquivoChave }).pegar('1').conteudo, 'abc');
+    assert.ok(!fs.existsSync(path.join(pasta, 'chave.dpapi')) && fs.existsSync(arquivoChave));
+    fs.rmSync(arquivoChave);
+    assert.throws(() => criarCofre({ pasta, log() {}, arquivoChave }).resumo(), /não criei outra/);
+    assert.ok(!fs.existsSync(arquivoChave));
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('melhorias não usam o número de avisos', () => {
+  const s = require('fs').readFileSync(require('path').join(__dirname, 'ponte.js'), 'utf8');
+  const i = s.indexOf("require('./melhorias').criarMelhorias({"); const trecho = s.slice(i, s.indexOf('});', i));
+  assert.ok(i > 0 && /enqueteNoGrupo/.test(trecho) && /soGrupo: true/.test(trecho) && !/avisos\.enquete/.test(trecho));
+});

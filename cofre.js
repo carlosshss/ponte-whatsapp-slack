@@ -3,17 +3,21 @@
 // - Textos (senhas, números, anotações) ficam em cofre\itens.enc, criptografados
 //   (AES-256-GCM) com uma chave protegida pelo Windows (DPAPI): só a sua conta
 //   de usuário neste PC consegue abrir.
+// - No celular não existe DPAPI: a chave fica FORA da pasta do projeto
+//   (~/.ponte-chave/cofre.key, só o dono lê). Assim, copiar ou fazer backup da
+//   pasta da ponte não leva a chave junto. Quem entrar no Termux ainda consegue abrir.
 // - Arquivos (PDF, imagem, ingresso) ficam em cofre\arquivos, para abrir no PC.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
 function dpapi(acao, base64) {
   // No Windows a chave é protegida pelo DPAPI (só a conta do usuário abre).
-  // No S20/Linux não existe DPAPI: a chave fica no próprio arquivo do cofre, com
-  // permissão 0600 (pasta privada do app/Termux). O conteúdo continua cifrado em AES-GCM.
+  // No S20/Linux não existe DPAPI: a proteção é a permissão 0600, na área privada do
+  // Termux, longe dos dados. O conteúdo continua cifrado em AES-GCM.
   if (process.platform !== 'win32') return base64;
   // acao: 'Protect' ou 'Unprotect' (conta do usuário atual)
   const script = 'Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); ' +
@@ -26,16 +30,39 @@ function nomeSeguro(nome) {
   return String(nome || 'arquivo').replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 100) || 'arquivo';
 }
 
-function criarCofre({ pasta, log }) {
-  const ARQ_CHAVE = path.join(pasta, 'chave.dpapi');
+function criarCofre({ pasta, log, arquivoChave = null }) {
+  const CHAVE_ANTIGA = path.join(pasta, 'chave.dpapi');
+  const ARQ_CHAVE = arquivoChave || (process.platform === 'win32' ? CHAVE_ANTIGA : path.join(os.homedir(), '.ponte-chave', 'cofre.key'));
   const ARQ_ITENS = path.join(pasta, 'itens.enc');
   const PASTA_ARQ = path.join(pasta, 'arquivos');
   let chave = null;
   let itens = null;
 
+  function decifrar(k) {
+    const b = fs.readFileSync(ARQ_ITENS);
+    const dec = crypto.createDecipheriv('aes-256-gcm', k, b.subarray(0, 12));
+    dec.setAuthTag(b.subarray(12, 28));
+    return JSON.parse(Buffer.concat([dec.update(b.subarray(28)), dec.final()]).toString('utf8'));
+  }
+
+  /** Tira a chave de dentro da pasta do cofre. Só apaga a antiga depois de provar que a nova abre os itens. */
+  function mudarChaveDeLugar() {
+    if (ARQ_CHAVE === CHAVE_ANTIGA || fs.existsSync(ARQ_CHAVE) || !fs.existsSync(CHAVE_ANTIGA)) return;
+    fs.mkdirSync(path.dirname(ARQ_CHAVE), { recursive: true, mode: 0o700 });
+    const tmp = ARQ_CHAVE + '.tmp';
+    fs.writeFileSync(tmp, fs.readFileSync(CHAVE_ANTIGA), { mode: 0o600 });
+    if (fs.existsSync(ARQ_ITENS)) decifrar(Buffer.from(dpapi('Unprotect', fs.readFileSync(tmp, 'utf8')), 'base64')); // lança erro se não abrir
+    fs.renameSync(tmp, ARQ_CHAVE);
+    fs.rmSync(CHAVE_ANTIGA);
+    log('cofre: a chave saiu da pasta do cofre (' + ARQ_CHAVE + ')');
+  }
+
   function abrirChave() {
     if (chave) return chave;
     fs.mkdirSync(PASTA_ARQ, { recursive: true });
+    mudarChaveDeLugar();
+    if (!fs.existsSync(ARQ_CHAVE) && fs.existsSync(ARQ_ITENS)) throw new Error('a chave do cofre não está neste aparelho; não criei outra para não perder os itens');
+    fs.mkdirSync(path.dirname(ARQ_CHAVE), { recursive: true, mode: 0o700 });
     if (fs.existsSync(ARQ_CHAVE)) {
       chave = Buffer.from(dpapi('Unprotect', fs.readFileSync(ARQ_CHAVE, 'utf8')), 'base64');
     } else {
@@ -50,11 +77,7 @@ function criarCofre({ pasta, log }) {
     if (itens) return itens;
     abrirChave();
     if (!fs.existsSync(ARQ_ITENS)) return (itens = []);
-    const b = fs.readFileSync(ARQ_ITENS);
-    const dec = crypto.createDecipheriv('aes-256-gcm', chave, b.subarray(0, 12));
-    dec.setAuthTag(b.subarray(12, 28));
-    itens = JSON.parse(Buffer.concat([dec.update(b.subarray(28)), dec.final()]).toString('utf8'));
-    return itens;
+    return (itens = decifrar(chave));
   }
 
   function gravar() {

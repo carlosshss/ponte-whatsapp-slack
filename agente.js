@@ -37,7 +37,8 @@ Cada ação é uma destas:
 - Depois de dados_perfil, salvar ou criar_perfil não acrescente "responder" de confirmação: a ponte já confirma sozinha.
 - {"acao":"usar_perfil","perfil":"<nome>","apelido":"<contato, opcional>"} para escolher em nome de quem falar: sem apelido muda o perfil padrão; com apelido vale só para aquele contato (ex.: "na Caixa fala como Júlio").
 - {"acao":"apagar_perfil","perfil":"<nome>"} para apagar um perfil.
-- {"acao":"melhoria","texto":"<a ideia>"} quando o dono pedir para MUDAR, MELHORAR ou ACRESCENTAR algo na própria ponte/assistente (um recurso novo, um ajuste, trocar modelos de IA, mudar um aviso). A ponte abre uma conversa de melhoria com o desenvolvedor. NÃO use para pedidos comuns (lembretes, mensagens a contatos, pesquisas).
+- {"acao":"melhoria","texto":"<a ideia>","id":<opcional: número de uma melhoria da lista "Melhorias abertas">} quando o dono pedir para MUDAR, MELHORAR ou ACRESCENTAR algo na própria ponte/assistente (um recurso novo, um ajuste, trocar modelos de IA, mudar um aviso). A ponte abre uma conversa de melhoria com o desenvolvedor. NÃO use para pedidos comuns (lembretes, mensagens a contatos, pesquisas).
+  Se o dono está respondendo, corrigindo ou completando uma melhoria da lista "Melhorias abertas" (ex.: "não é isso", "tira essa parte", "quero nos dois lugares"), mande o "id" dela: a mesma conversa continua. NUNCA abra outra melhoria sobre o mesmo assunto.
 - {"acao":"investigar","tema":"<assunto em poucas palavras>","texto":"<o pedido do dono com todos os detalhes: o que quer saber, restrições, o que quer receber>","ler":[<números # das mensagens do grupo com o briefing (PDF, foto ou texto) que o dono mandou, quando houver>]} quando o dono pedir uma INVESTIGAÇÃO ou pesquisa APROFUNDADA com relatório (viabilidade, comparação de alternativas, vários tópicos, fontes e datas), principalmente com um briefing em PDF ("investiga esse briefing", "faz o relatório disso", "pesquisa a fundo e me manda um PDF"). A ponte lê o arquivo inteiro, divide em tópicos, pesquisa cada um na internet e devolve o resumo e um relatório em PDF (leva de 30 a 60 minutos e roda sozinha). Só vale para arquivo que o próprio dono mandou. Pedido rápido (preço, loja, "procura X") NÃO é investigar: use "pesquisar".
 - {"acao":"pesquisar","consulta":"<o que pesquisar na internet>"} quando o dono pedir para procurar, pesquisar, pesquisar preço ou achar algo na internet ("procurar closet modular na internet", "pesquisa o preço do X", ou "sim" a uma oferta sua de pesquisar). A ponte pesquisa na web e responde com um resumo e links. É a pesquisa RÁPIDA (poucas linhas); para investigação aprofundada com relatório use "investigar". NÃO é conversa com contato.
 - {"acao":"refeicao","descricao":"<o que o dono comeu, com quantidades se disser>"} quando o dono contar o que comeu ou bebeu para contar calorias ("comi arroz, feijão e bife", "no almoço foi lasanha", áudio descrevendo a refeição). A ponte estima calorias e soma no dia. NÃO use para pergunta de receita ou de pedido de comida num restaurante.
@@ -263,11 +264,13 @@ function criarAgente(d) {
   // Quando o pedido chega pelo número de avisos (balcão), a resposta sai por lá — não no grupo.
   let destinoForcado = null;
 
-  async function noGrupo(texto, { slack = false, citar = null } = {}) {
-    if (destinoForcado) {
+  /** rapida: { sim, nao, livre } = o comando que um "sim"/"não" (ou o próximo texto) do dono significa. Vale só enquanto esta for a ÚLTIMA mensagem da ponte no grupo. soGrupo: nunca desvia para o número de avisos. */
+  async function noGrupo(texto, { slack = false, citar = null, rapida = null, soGrupo = false } = {}) {
+    if (destinoForcado && !soGrupo) {
       try { await destinoForcado(texto); } catch (e) { log(`! resposta no canal: ${e.message}`); }
       return;
     }
+    if (rapida) estado.perguntaRapida = { ...rapida, em: Date.now() }; else delete estado.perguntaRapida;
     if (grupoId) {
       try {
         const m = await wa.sendMessage(grupoId, `${P} ${texto}`, citar ? { quotedMessageId: citar } : {});
@@ -275,6 +278,47 @@ function criarAgente(d) {
       } catch (e) { log(`! grupo: ${e.message}`); }
     }
     if (slack || !grupoId) await d.avisarSlack(texto).catch(() => {});
+  }
+
+  /** Enquete no grupo (para tocar em vez de escrever). Devolve false se não deu: quem chama já deixou o texto com a saída por escrito. */
+  async function enqueteNoGrupo(titulo, opcoes) {
+    if (!grupoId || typeof wa.enviarEnquete !== 'function') return false;
+    try {
+      const m = await wa.enviarEnquete(grupoId, `${P} ${titulo}`.slice(0, 250), opcoes);
+      if (m.id) minhas.add(m.id);
+      const E = (estado.enquetesGrupo = estado.enquetesGrupo || {});
+      for (const [k, e] of Object.entries(E)) if (Date.now() - e.em > 7 * 86400000) delete E[k];
+      if (m.idCurto) E[m.idCurto] = { opcoes, em: Date.now() };
+      d.salvarEstado();
+      return true;
+    } catch (e) { log(`! enquete no grupo: ${e.message}`); return false; }
+  }
+  /** Toque do dono numa enquete do grupo. Cada enquete vale uma vez: o WhatsApp pode repetir votos antigos ao reconectar. */
+  async function votoNoGrupo({ enquete, opcoes = [], deMim } = {}) {
+    const E = estado.enquetesGrupo || {};
+    const opcao = opcoes[0];
+    if (!deMim || !opcao || !E[enquete] || !E[enquete].opcoes.includes(opcao)) return false;
+    delete E[enquete]; d.salvarEstado();
+    log(`agente: toque no grupo: "${opcao}"`);
+    const r = d.aoVotarNoGrupo ? await d.aoVotarNoGrupo(opcao) : null;
+    if (r && r !== true) await noGrupo(r);
+    return true;
+  }
+  async function reiniciarPeloDono() {
+    const pend = d.correcaoPendente ? d.correcaoPendente() : null;
+    await noGrupo(`🔄 Reiniciando a ponte${pend ? ` para aplicar: ${pend.motivo}` : ''}. Volto em alguns minutos.`);
+    if (d.reiniciar) d.reiniciar(pend ? pend.motivo : 'pedido do dono');
+  }
+  /** "sim" / "não" / texto livre logo depois de uma pergunta da ponte vira o comando que ela esperava. */
+  function respostaRapida(texto) {
+    const p = estado.perguntaRapida;
+    if (!p || Date.now() - p.em > 12 * 3600000) return null;
+    const t = u.normalizarOpcao(texto).replace(/[?!.]+$/, '').trim();
+    if (!t) return null;
+    if (p.livre) return /^(nada|deixa|deixa assim|cancela|esquece)$/.test(t) || canais.ehComandoAdmin(t) ? null : `${p.livre} ${String(texto).trim()}`;
+    if (/^(sim|s|ok|beleza|blz|isso|pode|pode sim|sim pode|pode fazer|pode aplicar|pode ser|faz|faca|aplica|vai|manda ver)$/.test(t)) return p.sim || null;
+    if (/^(nao|n|nao quero|nao precisa|deixa|deixa pra la|esquece|cancela|depois|agora nao)$/.test(t)) return p.nao || null;
+    return null;
   }
 
   // ------------------------------------------------------------- grupo
@@ -301,7 +345,7 @@ function criarAgente(d) {
   /** Toda mensagem nova do WhatsApp passa aqui. Devolve true se era do grupo. */
   function aoMensagem(msg) {
     if (!grupoId || remoto(msg) !== grupoId) return false;
-    if (!msg.fromMe || TIPOS_IGNORADOS.has(msg.type)) return true; // só você faz pedidos
+    if (!msg.fromMe || TIPOS_IGNORADOS.has(msg.type) || /^poll/.test(msg.type || '')) return true; // só você faz pedidos (enquete não é pedido)
     if (minhas.has(idDe(msg)) || ehDoAgente(msg)) return true;
     // espera uns segundos: o pedido pode vir em várias mensagens (texto + contato, áudio + "transcreva")
     clearTimeout(timerGrupo);
@@ -500,6 +544,7 @@ function criarAgente(d) {
     return (await chat.fetchMessages({ limit: 30 })).filter((m) => !TIPOS_IGNORADOS.has(m.type));
   }
   function ehNovaDoDono(m, visto) {
+    if (/^poll/.test(m.type || '')) return false; // enquete da ponte e voto não são pedidos
     return m.fromMe && !ehDoAgente(m) && !minhas.has(idDe(m)) && m.timestamp > visto;
   }
 
@@ -566,12 +611,18 @@ function criarAgente(d) {
         continue;
       }
       if (m.type !== 'chat') continue;
+      const rapido = m.isForwarded || (m._data && m._data.isForwarded) ? null : respostaRapida(m.body);
+      if (rapido) {
+        tratadas.add(idDe(m)); delete estado.perguntaRapida;
+        if (rapido === 'reinicia') { await reiniciarPeloDono(); continue; }
+        const r = await d.comandoGrupo(u.normalizarOpcao(rapido), rapido);
+        if (r && r !== true) await noGrupo(r);
+        continue;
+      }
       // "reinicia": aplica a correção que a autocorreção deixou pronta (só com o ok do dono)
       if (/^(reinicia|reiniciar|reinicie|pode reiniciar|reinicia a ponte|reiniciar a ponte)$/.test(u.normalizarOpcao(m.body).replace(/[?!.]+$/, '').trim())) {
         tratadas.add(idDe(m));
-        const pend = d.correcaoPendente ? d.correcaoPendente() : null;
-        await noGrupo(`🔄 Reiniciando a ponte${pend ? ` para aplicar: ${pend.motivo}` : ''}. Volto em alguns minutos.`);
-        if (d.reiniciar) d.reiniciar(pend ? pend.motivo : 'pedido do dono');
+        await reiniciarPeloDono();
         continue;
       }
       if (m.isForwarded || (m._data && m._data.isForwarded)) {
@@ -743,7 +794,8 @@ function criarAgente(d) {
     if (d.console) {
       let contexto = '';
       try { contexto = String(await textoStatus()).slice(0, 1500); } catch { /* segue sem status */ }
-      entrada += '\n\nMODO CONSOLE: este grupo é o painel de administração da ponte. Converse livremente com o dono e responda o que você sabe; se faltar um dado, diga exatamente o que faltou (nunca responda apenas "não sei"). Se o pedido for uma mudança no sistema (melhorar, corrigir, acrescentar recurso): primeiro explique em uma ou duas frases o que você faria e pergunte se ele quer que você prepare; só use a ação "melhoria" depois que ele confirmar. A ponte então prepara a mudança e volta a perguntar se aplica — não execute nada sem o ok dele.' +
+      entrada += '\n\nMODO CONSOLE: este grupo é o painel de administração da ponte. Converse livremente com o dono e responda o que você sabe; se faltar um dado, diga exatamente o que faltou (nunca responda apenas "não sei"). Se o pedido for uma mudança no sistema (melhorar, corrigir, acrescentar recurso): use a ação "melhoria" direto, sem perguntar antes e sem "responder" junto: ela só abre a proposta, e a própria ponte mostra o plano e pede o ok dele antes de mudar qualquer coisa.' +
+        (d.melhoriasAbertas && d.melhoriasAbertas().length ? `\n\nMelhorias abertas (número — situação — pedido):\n${d.melhoriasAbertas().map((i) => `${i.id} — ${i.estado} — ${i.texto}`).join('\n')}` : '') +
         (contexto ? `\n\nContexto atual da ponte (use para responder; não invente além disso):\n${contexto}` : '');
     }
 
@@ -960,7 +1012,8 @@ function criarAgente(d) {
           catch (e) { log(`! melhoria: não consegui ler o anexo (${e.message})`); texto += '\n\n(O dono anexou um arquivo, mas não consegui lê-lo.)'; }
         }
       }
-      const r = d.comandoGrupo ? await d.comandoGrupo(u.normalizarOpcao('melhoria ' + texto), 'melhoria ' + texto) : null;
+      const cab = a.id ? `melhoria ${a.id} ` : 'melhoria ';
+      const r = d.comandoGrupo ? await d.comandoGrupo(u.normalizarOpcao(cab + texto), cab + texto) : null;
       return noGrupo(r && r !== true ? r : '🛠️ Não consegui abrir a melhoria agora.');
     }
     if (a.acao === 'investigar') {
@@ -1367,7 +1420,8 @@ ${descreverPerfis()}`);
     pesquisas,
     ativo,
     iniciar,
-    avisarNoGrupo: (texto) => noGrupo(texto),
+    avisarNoGrupo: (texto, op) => noGrupo(texto, op),
+    enqueteNoGrupo, votoNoGrupo, reiniciarPeloDono,
     /** O limite de uso do Claude voltou: relê pedidos guardados e retoma conversas paradas. */
     retomarDepoisDoLimite() {
       try { if (investigador) investigador.retomarTudo({ avisarRetomada: false }); } catch (e) { log(`! pesquisas: ${e.message}`); }

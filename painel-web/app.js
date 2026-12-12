@@ -78,8 +78,8 @@ function cartaoAgentes(lista) {
       verLog, reiniciar));
   }
   const bPonte = el('button', { class: 'sec', onclick: async () => {
-    if (!confirm('Reiniciar a ponte? Ela roda os testes antes e volta em ~30 s.')) return;
-    try { await fetch('/reiniciar', { method: 'POST' }); alert('Reiniciando. Espere ~30 s e recarregue.'); } catch (e) { alert(e.message); }
+    if (!confirm('Reiniciar a ponte? Ela roda os testes antes e volta em uns 2 minutos.')) return;
+    try { await api('/api/reiniciar', {}); alert('Reiniciando. Espere uns 2 minutos e entre de novo.'); } catch (e) { alert(e.message); }
   } }, 'Reiniciar a ponte');
   c.append(el('div', { class: 'chave' }, el('span', {}, 'Ponte (roda testes antes)'), bPonte));
   c.append(pre);
@@ -130,8 +130,50 @@ function cartaoServidor(s) {
   return c;
 }
 
+/** Melhorias: o que espera você vem primeiro, com botões. As encerradas ficam recolhidas. */
+function cartaoMelhorias(lista) {
+  const c = el('div', { class: 'cartao largo' }, el('h2', {}, 'Melhorias'));
+  const aviso = el('p', { class: 'suave' });
+  const mandar = async (botao, corpo) => {
+    botao.disabled = true;
+    try { const r = await api('/api/melhorias', corpo); if (r.texto) aviso.textContent = r.texto; setTimeout(carregar, 1500); } catch (e) { aviso.textContent = e.message; botao.disabled = false; }
+  };
+  const botao = (rotulo, classe, corpo, pergunta) => { const b = el('button', { class: classe, onclick: () => { if (!pergunta || confirm(pergunta)) mandar(b, corpo); } }, rotulo); return b; };
+  const escrever = (rotulo, dica, montar) => {
+    const t = el('textarea', { rows: '2', placeholder: dica, 'aria-label': dica });
+    const b = el('button', { class: 'sec', onclick: () => { if (t.value.trim()) mandar(b, montar(t.value)); else t.focus(); } }, rotulo);
+    return el('div', { class: 'escrever' }, t, b);
+  };
+  const abertas = lista.filter((x) => !['aplicada', 'descartada'].includes(x.estado)), resto = lista.filter((x) => !abertas.includes(x));
+  const paradas = resto.filter((x) => x.faltaReiniciar);
+  if (paradas.length) {
+    const b = el('button', { class: 'on', onclick: async () => { if (!confirm('Reiniciar a ponte agora? Ela fica uns 2 minutos fora do ar.')) return; b.disabled = true; try { await api('/api/reiniciar', {}); aviso.textContent = 'Reiniciando. Volte em uns 2 minutos.'; } catch (e) { aviso.textContent = e.message; } } }, 'Reiniciar agora');
+    c.append(el('div', { class: 'chave' }, el('span', {}, 'Aplicada, mas só vale depois de reiniciar: ' + paradas.map((x) => '#' + x.id).join(', ')), b));
+  }
+  if (!abertas.length) c.append(el('p', { class: 'suave' }, 'Nenhuma melhoria aberta.'));
+  for (const x of [...abertas].sort((a, b) => Number(b.esperaVoce) - Number(a.esperaVoce) || b.id - a.id)) {
+    const item = el('div', { class: 'melhoria' },
+      el('div', {}, el('strong', {}, '#' + x.id + ' '), el('span', { class: x.esperaVoce ? 'vale' : 'nao' }, x.rotulo)),
+      el('div', {}, x.texto));
+    const detalhe = x.estado === 'debate' ? x.resposta : x.estado === 'pronta' ? x.resumo : '';
+    if (detalhe) item.append(el('div', { class: 'suave quebra' }, detalhe));
+    const bs = el('div', { class: 'botoes' });
+    if (x.estado === 'debate') bs.append(x.esperaVoce ? botao('Pode fazer', 'on', { acao: 'fazer', id: x.id }) : botao('Responder de novo', 'sec', { acao: 'pensar', id: x.id }));
+    if (x.estado === 'pronta') bs.append(botao('Aplicar', 'on', { acao: 'aplicar', id: x.id }, 'Aplicar a melhoria ' + x.id + '?'));
+    if (x.estado === 'falhou') bs.append(botao('Tentar de novo', 'on', { acao: 'fazer', id: x.id }));
+    if (x.estado !== 'fazendo') bs.append(botao('Descartar', 'sec', { acao: 'descartar', id: x.id }, 'Descartar a melhoria ' + x.id + '?'));
+    item.append(bs);
+    if (x.estado !== 'fazendo') item.append(escrever('Mudar', 'O que você quer diferente?', (t) => ({ acao: 'mudar', id: x.id, texto: t })));
+    c.append(item);
+  }
+  c.append(aviso, el('h3', {}, 'Pedir uma melhoria'), escrever('Pedir', 'Descreva o que você quer, do seu jeito', (t) => ({ acao: 'nova', texto: t })));
+  if (resto.length) c.append(el('details', {}, el('summary', {}, 'Encerradas (' + resto.length + ')'), el('table', {}, [...resto].reverse().map((x) => el('tr', {}, el('td', {}, '#' + x.id), el('td', {}, x.rotulo), el('td', {}, x.texto))))));
+  return c;
+}
+
 function desenhar(d) {
   const grade = el('div', { class: 'grade' });
+  grade.append(cartaoMelhorias(d.melhorias || []));
   if (d.servidor) grade.append(cartaoServidor(d.servidor));
   if (d.ias) grade.append(cartaoIA(d.ias));
   if (d.agentes && d.agentes.length) grade.append(cartaoAgentes(d.agentes));
@@ -156,7 +198,6 @@ function desenhar(d) {
       el('td', { class: 'd' }, s.economia == null ? '—' : s.economia + '%'), el('td', { class: s.veredito === 'vale a pena' ? 'vale' : 'nao' }, s.veredito)))) : el('p', { class: 'suave' }, 'Nenhum produto vigiado. Mande a foto do produto com a legenda "mercado".'));
   sg.append(el('p', { class: 'suave' }, 'Preços da internet: confira frete e prazo. A ponte nunca compra nada.'));
   grade.append(sg);
-  if (d.melhorias.length) grade.append(el('div', { class: 'cartao largo' }, el('h2', {}, 'Melhorias pedidas pelo grupo'), el('table', {}, d.melhorias.map((x) => el('tr', {}, el('td', {}, '#' + x.id), el('td', {}, x.estado), el('td', {}, x.texto), el('td', { class: 'suave' }, x.arquivos.join(', ')))))));
   if (d.contas && d.contas.length) {
     grade.append(el('div', { class: 'cartao largo' }, el('h2', {}, 'Contas a pagar'),
       el('table', {}, d.contas.map((c) => el('tr', {},
@@ -208,4 +249,6 @@ async function iniciar() {
   csrf = s.csrf; carregar();
 }
 iniciar();
-setInterval(() => { if (csrf && document.visibilityState === 'visible') carregar(); }, 5 * 60000);
+// não atualiza enquanto você escreve: apagaria o texto
+const escrevendo = () => [...document.querySelectorAll('textarea')].some((t) => t.value.trim() || t === document.activeElement);
+setInterval(() => { if (csrf && document.visibilityState === 'visible' && !escrevendo()) carregar(); }, 60000);

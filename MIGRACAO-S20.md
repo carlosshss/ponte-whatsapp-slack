@@ -1,5 +1,7 @@
 # Migração para o S20 (Termux) — plano, inventário e o que muda
 
+> **Documento histórico.** A migração terminou em 12/12/2026 e foi além deste plano: a estação do WhatsApp e o cofre também estão no S20, e o notebook não roda mais nada. Onde este texto disser "fica no notebook", vale o `CONTEXTO-DEEPSEEK.md`, seções 16 a 20.
+
 Estado: **fase 0 concluída** em 12/12/2026.
 Linha de base no git: commit `e2751c5` (80 arquivos de código/documentação; segredos, sessões, dados pessoais, cópias antigas e modelos ficaram fora).
 

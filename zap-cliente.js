@@ -78,6 +78,7 @@ async function conectarZap({ base = process.cwd(), url = null, token = null, esp
     status: () => pedir(alvo, q('/status'), { timeoutMs: 8000 }),
     info: () => pedir(alvo, q('/info'), { timeoutMs: 8000 }),
     enviar: (chat, texto, citar) => pedir(alvo, q('/enviar'), { metodo: 'POST', corpo: { chat, texto: texto === undefined ? undefined : texto, citar } }),
+    enviarEnquete: (chat, titulo, opcoes) => pedir(alvo, q('/enviar'), { metodo: 'POST', corpo: { chat, enquete: { titulo, opcoes } } }),
     getChats: () => pedir(alvo, q('/chats')).then((j) => j.chats || []),
     getChatById: (id) => pedir(alvo, q('/chat?id=' + encodeURIComponent(id))),
     getMensagens: (chat, n = 10) => pedir(alvo, q('/mensagens?chat=' + encodeURIComponent(chat) + '&n=' + n)).then((j) => j.mensagens || []),

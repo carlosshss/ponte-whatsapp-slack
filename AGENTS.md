@@ -25,11 +25,13 @@ lendo isto: estas regras vêm antes da sua tarefa.
 
 | Onde | O que roda | Regras |
 |---|---|---|
-| Notebook (Windows) | `zap.js` + Chrome + `.sessao-whatsapp` + `zap-print`/`relatorio-pdf`/`tts`/`cofre` | nada que quebre o WhatsApp; a sessão é a chave da conta |
-| S20 (Android/Termux) | `ponte.js` + `ia.js` + `vigia.js` + CLIs | sem Chrome, sem PowerShell, sem DPAPI, sem SAPI |
+| S20 (Android/Termux), **produção desde 12/12/2026** | tudo: `zap.js` + Chromium + `.sessao-whatsapp`, `ponte.js`, `vigia.js`, painel, avisos, cofre; `ia.js` + CLIs (e o transcritor) dentro do Ubuntu (proot) | sem PowerShell, sem DPAPI, sem SAPI; memória apertada; o Android pode fechar processos |
+| Notebook (Windows) | só o repositório (código, git, testes) e cópias antigas dos dados | **não subir ponte nem estação aqui**: é a mesma conta do WhatsApp e as duas brigam |
+
+O código do S20 não tem git e pode estar à frente do repositório: melhorias aplicadas pelo grupo mudam só o S20. **Antes de publicar, compare com o S20 e traga o que mudou lá.** `estado.json`, `config.json` e logs do notebook estão parados em 12/12/2026 às 12:43: não servem para saber a situação atual.
 
 Todo código novo precisa funcionar nas duas: use `process.platform`, não assuma caminho nem shell.
-Referência do que já foi tratado: [MIGRACAO-S20.md](MIGRACAO-S20.md#3).
+Referência do que já foi tratado: [MIGRACAO-S20.md](MIGRACAO-S20.md#3). Estrutura atual: [CONTEXTO-DEEPSEEK.md](CONTEXTO-DEEPSEEK.md), seções 16 a 20.
 
 ## 4. Fluxo de trabalho
 

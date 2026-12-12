@@ -1615,6 +1615,8 @@ wa.on('message_create', (msg) => {
   aoCriarMensagemWa(msg).catch((e) => log(`! ${e.message}`));
 });
 
+wa.on('voto_enquete', (d) => { if (agente) agente.votoNoGrupo(d).catch((e) => log(`! voto no grupo: ${e.message}`)); });
+
 wa.on('ready', async () => {
   waPronto = true;
   avisoLoginFeito = false;
@@ -1733,7 +1735,7 @@ async function iniciarSlack() {
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),
     opcaoChat,
     transcritor: transcritor.disponivel() ? transcritor : null,
-    // Cofre: no Windows a chave usa DPAPI; no celular fica um arquivo 0600 (cofre.js trata).
+    // Cofre: no Windows a chave usa DPAPI; no celular fica em ~/.ponte-chave, fora desta pasta (cofre.js trata).
     cofre: require('./cofre').criarCofre({ pasta: path.join(BASE, 'cofre'), log }),
     arquivoLicoes: path.join(BASE, 'aprendizado.json'),
     arquivoDocumentos: path.join(BASE, 'documentos.json'),
@@ -1752,6 +1754,11 @@ async function iniciarSlack() {
     reiniciar: (motivo) => { log(`Reinício pedido no grupo: ${motivo}`); reiniciarSeguro(motivo, (t) => agente.avisarNoGrupo(t)); },
     statusExtra,
     comandoGrupo: comandoGrupoReal,
+    melhoriasAbertas: () => (melhorias ? melhorias.abertas() : []),
+    aoVotarNoGrupo: (opcao) => {
+      if (u.normalizarOpcao(opcao) === 'reiniciar agora') return agente.reiniciarPeloDono().then(() => true);
+      return melhorias ? melhorias.tocar(opcao) : null;
+    },
     correcaoPendente: () => (autocorrecao ? autocorrecao.pendente() : null),
     contatoPorApelido,
     contatoPorNumero,
@@ -1804,8 +1811,9 @@ async function iniciarSlack() {
       if (op === 'manter corte') return '👍 Ok, mantive o corte.';
       if (op === 'nao marcar corte' || op === 'nenhum desses horarios') return '👍 Ok, não marquei nada.';
       if (agente && agente.votar) { const rv = await agente.votar(opcao); if (rv) return rv; }
-      const mm = u.normalizarOpcao(opcao).replace(/^tentar de novo/, 'fazer').replace(/^pensar de novo/, 'pensar').match(/^(fazer|aplicar|descartar|mudar|pensar) (\d+)$/); // enquetes das melhorias
-      if (mm) return mm[1] === 'mudar' ? `✏️ Para mudar a melhoria ${mm[2]}, escreva: *melhoria ${mm[2]} o que você quer diferente*.` : comandoGrupoTeste(`${mm[1]} ${mm[2]}`);
+      // melhorias saíram deste número: enquete antiga ainda funciona, mas a conversa continua no grupo "Meu"
+      const rm = melhorias ? melhorias.tocar(opcao) : null;
+      if (rm) { if (rm !== true) await agente.avisarNoGrupo(rm, { soGrupo: true }); return '👍 Recebi. As melhorias agora ficam no grupo *Meu* e no painel.'; }
       const mapa = { 'tomei': 'tomei', 'nao tomei': 'nao tomei', 'bebi 250 ml': 'bebi 250', 'bebi 500 ml': 'bebi 500' };
       const cmd = mapa[u.normalizarOpcao(opcao)];
       return cmd ? comandoGrupoTeste(cmd) : null;
@@ -1827,6 +1835,7 @@ async function iniciarSlack() {
         if (!texto) return '📝 Não ouvi fala nesse áudio.';
       }
       if (!texto) return null;
+      if (/^(melhorias?|fazer|aplicar|descartar|pensar)(\s|$)/.test(u.normalizarOpcao(texto))) return '🛠️ As melhorias agora ficam no grupo *Meu* e no painel. Escreva por lá.';
       const cmd = await comandoGrupoTeste(texto);
       if (cmd === true) return null; // o comando já respondeu por conta própria
       if (cmd) return cmd;
@@ -1902,8 +1911,9 @@ async function iniciarSlack() {
   if (ia.temCodex() || ia.temDeepseek()) log(`IA de reserva: ${[ia.temCodex() ? 'ChatGPT (Codex)' : '', ia.temDeepseek() ? 'DeepSeek' : ''].filter(Boolean).join(' → ')}.`);
   melhorias = require('./melhorias').criarMelhorias({
     base: BASE, estado, salvarEstado, log, ia,
-    avisarGrupo: (texto) => (agente ? agente.avisarNoGrupo(texto) : Promise.resolve()),
-    perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),
+    // só no grupo "Meu" (e no painel): nunca no número de avisos
+    avisarGrupo: (texto, op) => (agente ? agente.avisarNoGrupo(texto, { ...op, soGrupo: true }) : Promise.resolve()),
+    perguntar: (titulo, opcoes) => (agente ? agente.enqueteNoGrupo(titulo, opcoes) : Promise.resolve(false)),
     claude: claudeFundo,
   });
   statusIA = require('./status-ia').criarStatusIA({
@@ -1921,7 +1931,10 @@ async function iniciarSlack() {
   try {
     require('./painel').criarPainel({
       agentes,
-      base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, bancoPend: () => (banco ? banco.pendentes() : []), melhoriasLista: () => (melhorias ? melhorias.lista() : []), tiposAvisos: require('./avisos').TIPOS,
+      base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, bancoPend: () => (banco ? banco.pendentes() : []), melhoriasLista: () => (melhorias ? melhorias.lista() : []),
+      aoMelhoria: (acao, id, texto) => (melhorias ? melhorias.peloPainel(acao, id, texto) : null),
+      aoReiniciar: () => { log('Reinício pedido no painel'); return reiniciarSeguro('pedido no painel', (t) => agente.avisarNoGrupo(t)); },
+      tiposAvisos: require('./avisos').TIPOS,
       iaStatus: () => (statusIA ? statusIA.dados() : null), aoMudarIA: (modo) => (statusIA ? statusIA.mudar(modo) : null),
       host: (cfg.painel && cfg.painel.host) || '0.0.0.0', porta: (cfg.painel && cfg.painel.porta) || 3998,
       https: !!process.env.PAINEL_HTTPS, hostsPermitidos: ((cfg.painel && cfg.painel.hosts) || []).map(String),

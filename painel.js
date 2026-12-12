@@ -21,7 +21,7 @@ function conferirSenha(senha, reg) {
   } catch { return false; }
 }
 
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, bancoPend = () => [], melhoriasLista = () => [], tiposAvisos, iaStatus = null, aoMudarIA = null, agentes = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [] }) {
+function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, bancoPend = () => [], melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, tiposAvisos, iaStatus = null, aoMudarIA = null, agentes = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [] }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const PASTA = path.join(base, 'painel-web');
   const redeLocal = host !== '127.0.0.1' && host !== 'localhost' && host !== '::1';
@@ -234,6 +234,21 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       let c; try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
       try { const pid = agentes.reiniciar(String(c.nome || '')); return json(res, 200, { ok: true, pid }); }
       catch (e) { return json(res, 400, { erro: e.message }); }
+    }
+    if (req.method === 'POST' && (url.pathname === '/api/melhorias' || url.pathname === '/api/reiniciar')) {
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      if (url.pathname === '/api/reiniciar') {
+        if (!aoReiniciar) return json(res, 503, { erro: 'reinício indisponível' });
+        json(res, 200, { ok: true });
+        setTimeout(() => Promise.resolve(aoReiniciar()).catch((e) => log(`! painel: reinício: ${e.message}`)), 300); // responde antes: os testes travam a ponte uns segundos
+        return undefined;
+      }
+      if (!aoMelhoria) return json(res, 503, { erro: 'melhorias indisponíveis' });
+      let c; try { c = await lerCorpo(req, 20000); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      const r = aoMelhoria(String(c.acao || ''), c.id, c.texto);
+      if (!r || !r.ok) return json(res, 400, { erro: (r && r.texto) || 'pedido inválido' });
+      log(`painel: melhoria ${String(c.acao)} ${Number(c.id) || ''}`);
+      return json(res, 200, r);
     }
     if (url.pathname === '/api/ia' && req.method === 'POST') {
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });

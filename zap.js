@@ -230,6 +230,23 @@ function criarZap({ base = __dirname, cfg = {}, cliente = null, porta = PORTA_PA
     ...(process.platform === 'android' ? ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] : []),
   ];
 
+  /** Voto numa enquete, já resumido: { enquete: <id curto>, opcoes: [nomes], deMim }. Só o próprio número conta como "deMim". */
+  async function dadosDoVoto(v) {
+    const serial = (x) => String((x && (x._serialized || x.$1)) || x || '');
+    const usuario = (x) => serial(x).split('@')[0].split(':')[0];
+    const meus = await wa.pupPage.evaluate(() => {
+      const me = window.require('WAWebUserPrefsMeUser');
+      return [me.getMaybeMePnUser && me.getMaybeMePnUser(), me.getMaybeMeLidUser && me.getMaybeMeLidUser()].map((x) => (x && (x.user || x._serialized)) || '').filter(Boolean);
+    }).catch(() => []);
+    if (wa.info && wa.info.wid) meus.push(wa.info.wid.user);
+    const pk = v.parentMsgKey || {};
+    return {
+      enquete: pk.id || serial(pk).split('_')[2] || '',
+      opcoes: (v.selectedOptions || []).map((o) => o && o.name).filter(Boolean),
+      deMim: meus.map(usuario).includes(usuario(v.voter)),
+    };
+  }
+
   /** Liga o cliente de verdade (whatsapp-web.js) e assina os eventos. */
   async function ligarCliente() {
     const { Client, LocalAuth } = require('whatsapp-web.js');
@@ -251,6 +268,7 @@ function criarZap({ base = __dirname, cfg = {}, cliente = null, porta = PORTA_PA
     wa.on('auth_failure', (m) => { pronto = false; estado = 'falha_auth'; emitir('falha_auth', { motivo: String(m).slice(0, 120) }); });
     wa.on('disconnected', (motivo) => { pronto = false; estado = 'desconectado'; emitir('desconectado', { motivo: String(motivo || '') }); reconectar(); });
     wa.on('message_create', (m) => { emitir('mensagem', { mensagem: resumoMensagem(m) }); });
+    wa.on('vote_update', (v) => { dadosDoVoto(v).then((d) => emitir('voto', d)).catch((e) => log('! zap: voto: ' + e.message)); });
     wa.on('message_ack', (m, ack) => { emitir('ack', { id: resumoMensagem(m).id, ack }); });
     await wa.initialize();
   }
@@ -387,6 +405,11 @@ function criarZap({ base = __dirname, cfg = {}, cliente = null, porta = PORTA_PA
           if (c.voz) opcoes.sendAudioAsVoice = true;
           if (c.documento) opcoes.sendMediaAsDocument = true;
           const m = await wa.sendMessage(String(c.chat), media, opcoes);
+          return responderJson(res, 200, { ok: true, id: resumoMensagem(m).id });
+        }
+        if (c.enquete && Array.isArray(c.enquete.opcoes) && c.enquete.opcoes.length >= 2) {
+          const { Poll } = require('whatsapp-web.js');
+          const m = await wa.sendMessage(String(c.chat), new Poll(String(c.enquete.titulo || '').slice(0, 250), c.enquete.opcoes.map(String), { allowMultipleAnswers: false }));
           return responderJson(res, 200, { ok: true, id: resumoMensagem(m).id });
         }
         if (!c.texto) return responderJson(res, 400, { erro: 'faltou texto ou mídia' });

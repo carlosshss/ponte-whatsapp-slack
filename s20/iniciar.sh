@@ -1,7 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # Sobe a ponte, a IA e o vigia no S20, sem janela.
 #   bash s20/iniciar.sh
-# A estação do WhatsApp NÃO sobe aqui: ela continua no notebook (ZAP_URL no .env).
+# A estação do WhatsApp sobe aqui se a pasta .sessao-whatsapp existir.
 cd "$HOME/ponte" || exit 1
 
 # .env vira variáveis de ambiente (não depende do --env-file do Node)

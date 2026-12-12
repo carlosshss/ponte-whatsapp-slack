@@ -38,6 +38,7 @@ async function conectarEstacao({ base = __dirname, log = () => {} } = {}) {
       const conhecido = st.numero || st.numeroConhecido || '';
       infoAtual = { wid: { _serialized: conhecido + '@c.us', user: conhecido }, pushname: '' };
       z.aoEvento('mensagem', (d) => fac.disparar('message_create', adaptarMensagem(d.mensagem, z)));
+      z.aoEvento('voto', (d) => fac.disparar('voto_enquete', d));
       z.aoEvento('desconectado', (d) => fac.disparar('disconnected', d.motivo || ''));
       z.aoEvento('qr', (d) => {
         if (d.numero && d.numero !== infoAtual.wid.user) infoAtual = { wid: { _serialized: d.numero + '@c.us', user: d.numero }, pushname: '' };
@@ -74,6 +75,8 @@ async function conectarEstacao({ base = __dirname, log = () => {} } = {}) {
       });
       return enviadaSimples(r, chat);
     },
+    /** Enquete (tocar em vez de escrever). Devolve o id curto, o mesmo que chega no evento 'voto_enquete'. */
+    async enviarEnquete(chat, titulo, opcoes) { const r = await z.enviarEnquete(chat, titulo, opcoes); return { id: r.id || '', idCurto: String(r.id || '').split('_')[2] || '' }; },
     async getNumberId(n) { const id = await z.getNumberId(n); return id ? { _serialized: id, user: String(id).split('@')[0] } : null; },
     getContactLidAndPhone: (jids) => z.getContactLidAndPhone(jids),
     getContactById: (jid) => z.getContactById(jid),

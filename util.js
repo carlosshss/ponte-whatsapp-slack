@@ -497,9 +497,10 @@ function pareceAceite(mensagemContato, resposta) {
 // Cada tema lista os comandos que a ponte entende de verdade. "ajuda" mostra só o índice; "ajuda <tema>" os detalhes; "ajuda tudo" tudo.
 const AJUDA = {
   melhorias: `🛠️ *MELHORIAS DA PONTE* (você pede, eu converso; só mudo algo quando você mandar)
-• "melhoria <o que você quer>" → abro uma conversa e respondo com o plano
-• Toque na enquete (Fazer / Mudar / Descartar) ou escreva "fazer 3", "melhoria 3 <o que mudar>", "descartar 3"
-• Quando fica pronta (numa cópia): toque em Aplicar ou escreva "aplicar 3"; depois "reinicia" para valer
+Tudo acontece no grupo Meu e no painel (nunca no número de avisos).
+• Diga o que você quer mudar ("melhoria <o que você quer>") → respondo com o plano
+• Toque na opção ou responda *sim*, *não* ou o que quer diferente. Vale também "fazer 3", "melhoria 3 <o que mudar>", "descartar 3"
+• Quando fica pronta (numa cópia), pergunto se aplico ("aplicar 3") e depois se reinicio para valer ("reinicia")
 • "melhorias" → só as abertas / "melhorias todas" → inclui as aplicadas e as descartadas
 • "pensar 3" → eu tento responder de novo / "feita 3" → marca como aplicada`,
   dinheiro: `💰 *DINHEIRO*
@@ -818,7 +819,7 @@ function acaoDoPedido(j) {
     if (!s.titulo || (!s.conteudo.trim() && !s.anexos.length)) return null;
     return s;
   }
-  if (j.acao === 'melhoria') { const q = String(j.texto || '').trim().slice(0, 1500); return q ? { acao: 'melhoria', texto: q } : null; }
+  if (j.acao === 'melhoria') { const q = String(j.texto || '').trim().slice(0, 6000); const id = Number(j.id); return q ? { acao: 'melhoria', texto: q, ...(Number.isInteger(id) && id > 0 ? { id } : {}) } : null; }
   if (j.acao === 'pesquisar') { const q = String(j.consulta || j.texto || '').trim().slice(0, 300); return q ? { acao: 'pesquisar', consulta: q } : null; }
   if (j.acao === 'investigar') {
     const texto = String(j.texto || j.consulta || '').trim().slice(0, 3000);
