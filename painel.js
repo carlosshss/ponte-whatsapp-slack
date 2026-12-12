@@ -8,7 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const SESSAO_MAX_MS = 2 * 3600000, SESSAO_OCIOSA_MS = 30 * 60000;
-const MAX_FALHAS = 5, BLOQUEIO_MS = 15 * 60000;
+const MAX_FALHAS = 5; // só para o log: a partir daqui avisa de senhas erradas (não bloqueia)
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 
 function hashSenha(senha, salt = crypto.randomBytes(16).toString('hex')) {
@@ -204,10 +204,9 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     if (url.pathname === '/api/login' && req.method === 'POST') {
       if (!reg) return json(res, 503, { erro: 'Defina a senha primeiro: node senha-painel.js' });
       const f = falhas.get(ip) || { n: 0, ate: 0 };
-      if (f.ate > Date.now()) return json(res, 429, { erro: `Muitas tentativas. Tente de novo em ${Math.ceil((f.ate - Date.now()) / 60000)} min.` });
       let corpo; try { corpo = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
       if (typeof corpo.senha !== 'string' || corpo.senha.length > 200 || !conferirSenha(corpo.senha, reg)) {
-        f.n++; if (f.n >= MAX_FALHAS) { f.ate = Date.now() + BLOQUEIO_MS; f.n = 0; log(`painel: ${MAX_FALHAS} senhas erradas de ${ip}; bloqueado por 15 min.`); }
+        f.n++; if (f.n === MAX_FALHAS) log(`painel: ${MAX_FALHAS} senhas erradas seguidas de ${ip}`);
         falhas.set(ip, f);
         await new Promise((r) => setTimeout(r, 800));
         return json(res, 401, { erro: 'Senha incorreta.' });
