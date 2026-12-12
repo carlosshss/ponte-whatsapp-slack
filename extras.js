@@ -25,11 +25,11 @@ const num = (s) => {
 };
 const ESTOQUE_PADRAO = [['tapioca', 1], ['ketchup', 1], ['cafe', 1], ['sacos de lixo', 1], ['racao special cat castrados 15kg', 1]];
 
-function buscarPagina(url, tentativas = 3) {
+function buscarPagina(url, tentativas = 3, timeoutMs = 20000) {
   return new Promise((ok, falha) => {
-    const req = https.get(url, { headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'accept-language': 'pt-BR' }, timeout: 20000 }, (r) => {
+    const req = https.get(url, { headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'accept-language': 'pt-BR' }, timeout: timeoutMs }, (r) => {
       if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && tentativas > 0) {
-        r.resume(); return buscarPagina(new URL(r.headers.location, url).href, tentativas - 1).then(ok, falha);
+        r.resume(); return buscarPagina(new URL(r.headers.location, url).href, tentativas - 1, timeoutMs).then(ok, falha);
       }
       let d = ''; r.setEncoding('utf8'); r.on('data', (c) => { if (d.length < 2e6) d += c; }); r.on('end', () => ok(d));
     });
@@ -320,4 +320,4 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
 
   return { listaEstoque, marcarEstoque, tirarEstoque, comprou, vigiasPainel, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
 }
-module.exports = { criarExtras, extrairPreco };
+module.exports = { criarExtras, extrairPreco, buscarPagina };
