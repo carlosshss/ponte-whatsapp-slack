@@ -223,3 +223,13 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Armadilhas do site**: o nome do barbeiro vem em `nome` (não `barbeiroNome`); `inicio` tem de ir igual ao que a disponibilidade devolveu (UTC); Corte + Barba é outro serviço, com horários de 10 em 10 min; pagar pelo site é opcional.
 - **Cartões** (`cartoes.js`, lido por `banco.lerCartoes()` a cada 30 min, guardado em `estado.banco.cartoes`): o saldo da Pluggy inclui todas as parcelas futuras, então à vista = saldo - parcelas que faltam - fatura fechada em aberto. Conferido com a Caixa: 456,52 de parcelas no mês.
 - **Contas**: `C.noCartao` são as contas que já vêm na fatura (Academia, Cabelo, Loovi, Parcelas Cartão, Cartão Mensal); saem da lista e das somas só quando há cartões lidos. A casa vai com as parceladas, com o valor pago no banco. Sobra = entradas - contas - cartões - parceladas - casa.
+
+## 21. 12/12/2026 — infra assume o papel; primeiras correções de robustez
+- **Divisão registrada no [AGENTS.md](AGENTS.md#2b)**: infra (DeepSeek), UX (ChatGPT), financeiro/agenda (Claude). Infra publica primeiro e sincroniza o que está no S20 antes de qualquer outra mudança.
+- **Comparação produção x git**: o S20 estava com 94 arquivos de código; só 3 diferiam e nenhum era melhoria (o repo estava à frente em `ia.js`, `AGENTS.md`, `instalar_inicializacao.bat`). Tudo alinhado.
+- **Página do WhatsApp travou às 15:57** ("Attempted to use detached Frame"): a estação respondia `/status` como conectada, mas o store não respondia — sintoma: 0/13 contatos resolvidos e nenhuma mensagem nova. Reinício da estação resolveu (sem QR).
+- **Correções de infra**:
+  - `vigia.js`: supervisiona também a **ponte** (fora por 2 min → sobe de novo, máx. 1x/5 min) e reinicia a **IA pelo proot** no Android;
+  - `vigia.js`: watchdog da estação — se `/estado` falhar 2x seguidas com a página "pronta", mata chromium + zap e deixa subir de novo (evita o travamento silencioso);
+  - `ponte.js`: contatos que não resolvem no boot voltam a ser consultados a cada 5 min (até 12x) — antes ficavam "sem WhatsApp" até reiniciar.
+- **Memória**: Chromium + test suite das melhorias levam o aparelho a ~5,8 GB de 7,2 GB. Vale acompanhar; o próximo passo de infra é backup dos dados no próprio celular e revisão das funções de mercado/preço.

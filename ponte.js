@@ -274,6 +274,26 @@ function contatoPorCanal(canal) {
   return cfg.contatos.find((c) => estado.canais[c.apelido] === canal);
 }
 
+/**
+ * Contatos que não resolveram no boot (estação lenta, página travada, rede) voltam a ser
+ * consultados a cada 5 min, até 12 vezes. Antes, quem falhava ficava "sem WhatsApp" até reiniciar.
+ */
+let timerResolucao = null;
+function agendarResolucaoPendentes() {
+  if (timerResolucao) return;
+  let tentativas = 0;
+  timerResolucao = setInterval(async () => {
+    if (!waPronto) return;
+    const pendentes = cfg.contatos.filter((c) => !c.chatId);
+    if (!pendentes.length || ++tentativas > 12) { clearInterval(timerResolucao); timerResolucao = null; return; }
+    for (const c of pendentes) await resolverContato(c).catch(() => {});
+    const ainda = cfg.contatos.filter((c) => !c.chatId).length;
+    log(`contatos: ${cfg.contatos.length - ainda}/${cfg.contatos.length} resolvidos (tentativa ${tentativas})`);
+    if (!ainda) { clearInterval(timerResolucao); timerResolucao = null; }
+  }, 5 * 60000);
+  if (timerResolucao.unref) timerResolucao.unref();
+}
+
 async function resolverContato(c) {
   c.ids = new Set(u.variantesNumero(c.numero).map((n) => n + '@c.us'));
   c.chatId = null;
@@ -1629,6 +1649,7 @@ wa.on('ready', async () => {
   if (MODO_DESCOBRIR) return listarConversasRecentes().catch((e) => log(`! ${e.message}`));
 
   for (const c of cfg.contatos) await resolverContato(c);
+  agendarResolucaoPendentes();
   for (const c of cfg.contatos) {
     if (!c.chatId) continue;
     try {

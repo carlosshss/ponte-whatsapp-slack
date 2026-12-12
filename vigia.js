@@ -66,6 +66,7 @@ function criarVigia({ base = __dirname, url = null, healthchecksUrl = null, inte
   const podeSubirZap = cuidarZap && estacaoLocal && process.env.VIGIA_SEM_ESTACAO !== '1';
   let ultimaTentativaZap = 0;
   let zapVivo = null;
+  let estacaoTravada = 0;
 
   // A ponte (ponte.js) tambÃƒÂ©m ÃƒÂ© cuidada: se ficar fora por 2 min, tenta subir de novo
   // (no mÃƒÂ¡ximo uma vez a cada 5 min). Sem isso, um crash da ponte sÃƒÂ³ voltava com alguÃƒÂ©m abrindo o app.
@@ -99,6 +100,24 @@ function criarVigia({ base = __dirname, url = null, healthchecksUrl = null, inte
       let j = {}; try { j = JSON.parse(r.texto); } catch { throw new Error('estaÃƒÂ§ÃƒÂ£o respondeu algo que nÃƒÂ£o ÃƒÂ© JSON'); }
       zapVivo = !!j.pronto;
       estado.estacao = { ok: true, pronto: zapVivo, numero: j.numero || '' };
+      // A página do WhatsApp pode ficar "presa" (frame detached): o /status continua dizendo
+      // conectado, mas o store não responde. Duas falhas seguidas do /estado => reinicia a estação.
+      if (zapVivo && process.platform === 'android') {
+        const e = await pegar(zapUrl + '/estado?token=' + encodeURIComponent(tokenEstacao), 10000).catch(() => null);
+        if (e && e.ok && /"estado"\s*:/.test(e.texto)) estacaoTravada = 0;
+        else {
+          estacaoTravada += 1;
+          log(`! vigia: estação não respondeu ao getState (${estacaoTravada}/2)`);
+          if (estacaoTravada >= 2) {
+            estacaoTravada = 0;
+            ultimaTentativaZap = Date.now();
+            log('! vigia: reiniciando a estação travada (chrome + zap)');
+            try { require('child_process').execFileSync('pkill', ['-f', 'chromium']); } catch { /* sem processo */ }
+            try { require('child_process').execFileSync('pkill', ['-f', 'node .*zap\\.js']); } catch { /* já caiu */ }
+            return { ok: false, motivo: 'estação travada (reiniciando)' };
+          }
+        }
+      }
       return { ok: true, pronto: zapVivo };
     } catch (e) {
       estado.estacao = { ok: false, motivo: e.message };
