@@ -1,0 +1,85 @@
+# Migração para o S20 (Termux) — plano, inventário e o que muda
+
+Estado: **fase 0 concluída** em 12/12/2026.
+Linha de base no git: commit `e2751c5` (80 arquivos de código/documentação; segredos, sessões, dados pessoais, cópias antigas e modelos ficaram fora).
+
+---
+
+## 1. Arquitetura alvo
+
+```
+NOTEBOOK (Windows, em casa)                 S20 (Android/Termux)
+zap.js + Chrome + .sessao-whatsapp          ponte.js + ia.js + vigia.js
+prints, menu, print-dia, relatorio-pdf      Slack, estado, config, CLIs
+        ↑ HTTP 3994 (LAN)  ────────────────→  ZAP_URL / ZAP_TOKEN
+```
+
+- O notebook **continua ligado** (é o Chrome da conta pessoal). O S20 tira de lá a ponte, a IA e os agentes.
+- Comunicação: mesma rede (IP local) ou Tailscale. A estação continua escutando em `127.0.0.1:3994`; para o S20 acessar, precisa escutar na interface da LAN (`host` configurável) e o token continua obrigatório.
+
+## 2. Inventário do que depende de Windows
+
+| Arquivo:linha | Dependência | O que acontece no S20 | Correção |
+|---|---|---|---|
+| [notificar.js](notificar.js#L17) | PowerShell + toast do Windows | falha silenciosa (erro é capturado) | no-op fora do Windows; opcional `termux-notification` |
+| [tts.js](tts.js#L23) | `System.Speech` (SAPI, voz Maria) | comando `áudio:` quebra | recusar com mensagem clara (ou `espeak` no Termux) |
+| [cofre.js](cofre.js#L17) | DPAPI via PowerShell (`Protect`/`Unprotect`) | cofre não abre | manter cofre no notebook **ou** migrar para `age`/`gpg` (fase futura) |
+| [agentes.js](agentes.js#L28) | `Get-CimInstance`/`Get-Process` | listar/matar processos de agente quebra | `ps -eo pid,args` e `kill` no POSIX |
+| [agentes.js](agentes.js#L121) | `timeout /t 1` | espera quebra | `sleep 1` |
+| [rascunho.js](rascunho.js#L43) | `where claude` fixo | não acha o CLI no Linux | `which` quando `process.platform !== 'win32'` |
+| [saude.js](saude.js#L81) | `robocopy` (backup da sessão) | falha | guardar com `win32` — a sessão fica no notebook |
+| [relatorio-pdf.js](relatorio-pdf.js#L157) | Chrome headless | falha | relatório/print ficam na estação; no S20 recusar com clareza |
+| [transcricao.js](transcricao.js#L59) | Python + venv/modelos (~900 MB) | não cabe | desligar transcrição no S20 (ou API) |
+| [ponte.js](ponte.js#L2100) | chama `saude.cuidarDaSessao` | tentaria copiar sessão que não existe lá | guardar por plataforma |
+| [ponte.js](ponte.js#L628), [634](ponte.js#L634), [1650](ponte.js#L1650), [2009](ponte.js#L2009) | textos/fluxo do `iniciar.bat` | mensagens erradas | trocar por "serviço"/`iniciar.sh` |
+| `iniciar.bat`, `iniciar_oculto.vbs`, `parar.bat`, `ver_log.bat`, `instalar_inicializacao.bat` | Windows | não existem | criar `iniciar.sh`, `parar.sh`, `ver_log.sh` + `termux-services`/`Termux:Boot` |
+| [ia-externa.js](ia-externa.js#L69), [ia-arquivos.js](ia-arquivos.js#L58) | `where`/`which` | **já tratado** | — |
+| [ponte.js](ponte.js#L144), [zap.js](zap.js#L181) | win32 | **já guardado** | — |
+
+## 3. Correções pequenas antes de migrar
+
+1. `rascunho.js`: usar `which` no POSIX.
+2. `ponte.js`: só chamar `cuidarDaSessao` no Windows.
+3. `notificar.js`: virar no-op fora do Windows.
+4. `tts.js` e `cofre.js`: mensagem explícita de "não disponível neste servidor".
+5. `agentes.js`: `ps`/`kill`/`sleep` no POSIX.
+6. Mensagens que citam `iniciar.bat`/`parar.bat`: texto neutro ("o serviço religa").
+
+Todas são pequenas e testáveis com `npm test` antes de qualquer mudança de comportamento.
+
+## 4. O que vai para o S20 (arquivos de dados)
+
+| Item | Por quê |
+|---|---|
+| código (git) | `git bundle` do commit de linha de base, sem segredos |
+| `.env` | tokens do Slack |
+| `config.json` | contatos autorizados e opções |
+| `estado.json` | canais, histórico de processamento (evita reprocessar tudo) |
+| `segredos.json` | chaves de API (DeepSeek, Google, Pluggy…) |
+| `zap/token.txt` | token da estação (ou `ZAP_TOKEN` no ambiente) |
+| `barbeiro-sessao.json` | cookie do Black Barber, se for usar lá |
+
+Nada de `.sessao-whatsapp`, `backup-sessao`, `transcritor/modelos`, `node_modules` (instalar no destino).
+
+## 5. Passos da fase 1 (quando o SSH do S20 estiver de pé)
+
+1. `pkg install -y openssh nodejs-lts git` (já feito pelo dono), `termux-wake-lock`.
+2. Copiar o código (`scp`/`git bundle`) para `~/ponte`.
+3. `npm install --omit=dev` (sem baixar Chrome: `PUPPETEER_SKIP_DOWNLOAD=1`).
+4. Copiar os arquivos de dados do item 4 e ajustar `.env`:
+   `ZAP_URL=http://<ip-do-notebook>:3994`, `PONTE_NAO_ABRIR=1`.
+5. Criar `iniciar.sh` (ponte + ia + vigia), serviço no `termux-services` e script no `Termux:Boot`.
+6. Testes de aceite:
+   - `curl 127.0.0.1:3999/status` → `whatsapp: conectado`, `slack: conectado`;
+   - mensagem de contato chega ao Slack e a resposta volta ao WhatsApp;
+   - `status`, `agenda`, `gastos` respondem no grupo "Meu";
+   - rascunho automático responde com o Claude CLI;
+   - reboot do celular → serviços voltam sozinhos.
+
+## 6. Riscos conhecidos
+
+- **Android matando o Termux** mesmo com wakelock: mitigar com Termux:Boot, otimização de bateria desligada e serviço `sv`; se morrer, reabrir o Termux.
+- **Codex CLI em ARM**: se não houver binário, o Claude continua e a reserva cai no DeepSeek por API.
+- **Login dos CLIs**: OAuth exige uma vez o navegador (celular ou PC).
+- **Bateria/calor**: celular na tomada com limite de 85%.
+- **IP da LAN muda**: usar Tailscale (app no Android) para achar o S20 e o notebook.
