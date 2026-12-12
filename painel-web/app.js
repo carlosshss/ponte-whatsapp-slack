@@ -198,6 +198,8 @@ function abaHoje(d) {
 }
 
 // ---------- Dinheiro ----------
+/** Regra do dono: entrada e positivo em verde com +, saída e negativo em vermelho com −. Sempre com o sinal, nunca só a cor. */
+const mov = (v, cl = 'valor') => el('span', { class: cl + (v > 0.004 ? ' entra' : v < -0.004 ? ' sai' : '') }, (v > 0.004 ? '+ ' : v < -0.004 ? '− ' : '') + reais(Math.abs(v)));
 function formConta() {
   const n = campo('conta-nome', 'input', { name: 'nome', placeholder: 'Ex.: Luz' }), v = campo('conta-valor', 'input', { name: 'valor', inputmode: 'decimal', placeholder: '150,00' });
   const dia = campo('conta-dia', 'input', { name: 'dia', inputmode: 'numeric', placeholder: '10' }), rep = campo('conta-repete', 'input', { type: 'checkbox', name: 'rep', checked: true });
@@ -210,11 +212,11 @@ function formConta() {
 /** Cada cartão com o que já tem na próxima fatura; as parceladas (e a casa) ficam à parte. */
 function blocoCartoes(k) {
   const dm = diaMes, mesAno = (m) => m.slice(5) + '/' + m.slice(0, 4);
-  const linha = (nome, valor, ...sub) => el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', { class: 'nome' }, nome), el('span', { class: 'valor' }, reais(valor))), ...sub);
+  const linha = (nome, valor, ...sub) => el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', { class: 'nome' }, nome), mov(-valor)), ...sub);
   const suave = (t, cl) => el('div', { class: cl || 'suave' }, t), q = new Date(k.em);
   const compras = (c) => {
     if (!c.compras || !(c.compras.length || c.ajuste)) return null;
-    const ln = (nome, valor, sub) => el('div', { class: 'linha gasto' }, el('span', {}, nome, sub ? el('span', { class: 'suave' }, ' · ' + sub) : null), el('span', { class: 'valor' }, (valor < 0 ? '− ' : '') + reais(Math.abs(valor))));
+    const ln = (nome, valor, sub) => el('div', { class: 'linha gasto' }, el('span', {}, nome, sub ? el('span', { class: 'suave' }, ' · ' + sub) : null), mov(-valor));
     return dobra('cartao-' + c.nome, c.compras.length ? 'Ver ' + (c.compras.length === 1 ? 'a compra' : 'as ' + c.compras.length + ' compras') : 'Ver de onde vem',
       ...c.compras.map((x) => ln(x.nome, x.valor, dm(x.data) + (x.cat ? ' · ' + x.cat : '') + (x.valor < 0 ? ' · crédito' : ''))),
       c.ajuste ? ln(c.ajuste < 0 ? 'Abatido pelo banco, sem detalhe (pode ser pagamento adiantado)' : 'Compras que o banco ainda não detalhou', c.ajuste) : null, ln('Total', c.aVista));
@@ -254,52 +256,52 @@ function blocoBanco(b) {
   if (b.erro) return [...o, el('p', { class: 'erro' }, 'Não consegui ler o banco agora.')];
   const ms = b.meses; if (!ms.some((m) => m.mes === mesBanco)) mesBanco = ms[ms.length - 1].mes;
   const x = ms.find((m) => m.mes === mesBanco), atual = x === ms[ms.length - 1], s = x.saldo;
-  const ln = (r, v, cl) => el('div', { class: 'linha ' + (cl || '') }, el('span', {}, r), el('span', { class: 'valor' }, reais(v)));
+  const ln = (r, v, cl) => el('div', { class: 'linha ' + (cl || '') }, el('span', {}, r), mov(v));
   const graf = [];
   if (ms.every((m) => m.saldo)) graf.push(colunas({ titulo: 'Saldo no fim do mês', nota: 'Em conta mais o guardado, por banco', meses: ms, empilha: true, topo: (m) => curto(m.saldo.total), series: (m) => m.saldo.bancos.map((k) => ({ nome: k.nome, cor: corBanco(k.nome), valor: k.total })) }));
   graf.push(colunas({ titulo: 'Entrou e saiu', nota: 'Sem contar o que só passou entre as suas contas', meses: ms, series: (m) => [{ nome: 'Entrou', cor: 'entrou', valor: m.entradas }, { nome: 'Saiu', cor: 'saiu', valor: m.saidas }] }));
   o.push(el('div', { class: 'cartao graficos' }, graf, el('p', { class: 'suave dica-mes' }, 'Toque em um mês para ver os números dele.')));
   const nomeM = maiuscula(nomeMes(x.mes)), det = [el('h3', {}, nomeM + (atual ? ' (até agora)' : ''))];
-  if (s) det.push(el('div', { class: 'suave' }, atual ? 'Saldo hoje' : 'Saldo final do mês' + (s.guardado >= 1 ? ' (aproximado)' : '')), el('div', { class: 'g livre' }, reais(s.total)),
-    ...s.bancos.filter((k) => k.total >= 0.01 || k.total < 0).map((k) => el('div', { class: 'linha-banco' }, el('div', { class: 'linha' }, el('span', {}, el('i', { class: 'ponto-banco ' + corBanco(k.nome) }), k.nome), el('span', { class: 'valor' }, reais(k.total))),
+  if (s) det.push(el('div', { class: 'suave' }, atual ? 'Saldo hoje' : 'Saldo final do mês' + (s.guardado >= 1 ? ' (aproximado)' : '')), mov(s.total, 'g livre'),
+    ...s.bancos.filter((k) => k.total >= 0.01 || k.total < 0).map((k) => el('div', { class: 'linha-banco' }, el('div', { class: 'linha' }, el('span', {}, el('i', { class: 'ponto-banco ' + corBanco(k.nome) }), k.nome), mov(k.total)),
       k.guardado >= 0.01 ? el('div', { class: 'suave' }, reais(k.conta) + ' em conta e ' + reais(k.guardado) + ' guardado') : null)),
     el('p', { class: 'suave' }, 'Bancos que entram nesta conta: ' + s.bancos.map((k) => k.nome).join(', ') + '.'));
-  det.push(ln('Entrou', x.entradas, 'gasto'), ln('Saiu', x.saidas, 'gasto'));
-  if (Math.abs(x.guardou) >= 1) det.push(ln(x.guardou > 0 ? 'Guardou' : 'Tirou do guardado', Math.abs(x.guardou), 'gasto'));
-  const barras = (t, l, chave) => {
+  det.push(ln('Entrou', x.entradas, 'gasto'), ln('Saiu', -x.saidas, 'gasto'));
+  if (Math.abs(x.guardou) >= 1) det.push(el('div', { class: 'linha gasto' }, el('span', {}, x.guardou > 0 ? 'Guardou (continua seu)' : 'Tirou do guardado'), el('span', { class: 'valor' }, reais(Math.abs(x.guardou)))));
+  const barras = (t, l, chave, sinal) => {
     if (!l.length) return null; const max = Math.max(1, ...l.map((g) => g.valor));
     return el('div', { class: 'barras-mes' }, el('h3', {}, t), l.map((g) => el('div', { class: 'faixa' }, g.itens.length > 1
-      ? el('details', { open: abertos.has(chave + g.nome), 'data-dobra': chave + g.nome }, el('summary', { 'data-foco': 'dobra-' + chave + g.nome }, el('span', { class: 'linha' }, el('span', {}, g.nome), el('span', { class: 'valor' }, reais(g.valor)))),
-        g.itens.map((y) => el('div', { class: 'linha suave' }, el('span', {}, y.nome), el('span', {}, reais(y.valor)))))
-      : ln(g.nome, g.valor), el('div', { class: 'barra', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(1, g.valor / max * 100).toFixed(1) + '%' })))));
+      ? el('details', { open: abertos.has(chave + g.nome), 'data-dobra': chave + g.nome }, el('summary', { 'data-foco': 'dobra-' + chave + g.nome }, el('span', { class: 'linha' }, el('span', {}, g.nome), mov(sinal * g.valor))),
+        g.itens.map((y) => el('div', { class: 'linha suave' }, el('span', {}, y.nome), mov(sinal * y.valor))))
+      : ln(g.nome, sinal * g.valor), el('div', { class: 'barra ' + (sinal < 0 ? 'saida' : 'entrada'), 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(1, g.valor / max * 100).toFixed(1) + '%' })))));
   };
-  det.push(barras('Para onde foi', x.paraOnde, 'saiu' + x.mes), barras('De onde veio', x.deOnde, 'veio' + x.mes));
+  det.push(barras('Para onde foi', x.paraOnde, 'saiu' + x.mes, -1), barras('De onde veio', x.deOnde, 'veio' + x.mes, 1));
   if (x.entreContas) det.push(el('p', { class: 'suave' }, 'Passou entre as suas contas e não contei: ' + reais(x.entreContas) + '.'));
   o.push(el('div', { class: 'cartao detalhe-mes', 'aria-live': 'polite' }, det));
-  if (b.assinaturas.length) o.push(dobra('assin', 'Assinaturas (' + b.assinaturas.length + ')', lista(b.assinaturas.map((a) => el('div', { class: 'item linha' }, el('span', {}, a.nome), el('span', { class: 'valor' }, reais(a.valor)))))));
+  if (b.assinaturas.length) o.push(dobra('assin', 'Assinaturas (' + b.assinaturas.length + ')', lista(b.assinaturas.map((a) => el('div', { class: 'item linha' }, el('span', {}, a.nome), mov(-a.valor))))));
   return o;
 }
 function abaDinheiro(d) {
   const c = d.dia && d.dia.contas, o = [el('h1', {}, 'Dinheiro'), el('p', { class: 'suave' }, maiuscula(nomeMes(d.resumo.mes)))];
   if (c) {
     const k = c.cartoes, entra = c.renda && c.renda.length ? c.renda.map((x) => x.nome + ' ' + (x.nota || '')).join(' · ') : '';
-    const faixa = (nome, valor, sub) => el('div', { class: 'faixa' }, el('div', { class: 'linha' }, el('span', {}, nome, sub ? el('span', { class: 'suave' }, ' · ' + sub) : null), el('span', { class: 'valor' }, reais(valor))),
-      el('div', { class: 'barra', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.min(100, Math.max(valor > 0 ? 1 : 0, valor / Math.max(1, c.entradas) * 100)).toFixed(1) + '%' })));
-    o.push(el('div', { class: 'cartao resumo-mes' }, el('div', { class: 'suave' }, 'Entra no mês'), el('div', { class: 'g livre' }, reais(c.entradas)), entra ? el('div', { class: 'suave' }, entra) : null,
+    const faixa = (nome, valor, sub) => el('div', { class: 'faixa' }, el('div', { class: 'linha' }, el('span', {}, nome, sub ? el('span', { class: 'suave' }, ' · ' + sub) : null), mov(-valor)),
+      el('div', { class: 'barra saida', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.min(100, Math.max(valor > 0 ? 1 : 0, valor / Math.max(1, c.entradas) * 100)).toFixed(1) + '%' })));
+    o.push(el('div', { class: 'cartao resumo-mes' }, el('div', { class: 'suave' }, 'Entra no mês'), mov(c.entradas, 'g livre'), entra ? el('div', { class: 'suave' }, entra) : null,
       faixa('Contas do mês', c.despesas), k ? faixa('Cartões até agora', k.total) : null, k ? faixa('Parceladas e casa', k.parceladas) : null,
-      c.podeCopiar ? null : el('div', { class: 'linha sobra' }, el('span', {}, c.saldo < 0 ? 'Vai faltar' : k ? 'Sobra depois de tudo' : 'Sobra depois das contas'), el('span', { class: 'g' }, reais(Math.abs(c.saldo))))));
+      c.podeCopiar ? null : el('div', { class: 'linha sobra' }, el('span', {}, c.saldo < 0 ? 'Vai faltar' : k ? 'Sobra depois de tudo' : 'Sobra depois das contas'), mov(c.saldo, 'g'))));
   }
   const v = d.dia && d.dia.livre;
   if (v) {
-    const ln = (r, x) => el('div', { class: 'linha suave' }, el('span', {}, r), el('span', {}, x));
-    o.push(el('div', { class: 'cartao' }, el('div', { class: 'suave' }, v.livre < 0 ? 'Falta para cobrir tudo' : 'Livre para gastar agora'), el('div', { class: 'g livre' }, reais(Math.abs(v.livre))),
-      ...v.contas.map((x) => ln('Em conta: ' + x.nome, reais(x.valor))), ln('Contas em aberto', '− ' + reais(v.abertas)), ln(v.guardados.some((x) => x.fatura) ? 'Faturas dos outros cartões e parceladas' : 'Próximas faturas e parceladas', '− ' + reais(v.cartoes)),
-      ...v.guardados.map((x) => ln('Guardado em ' + x.nome + (x.fatura ? ', menos a fatura de lá (' + reais(x.valor) + ' − ' + reais(x.fatura) + ')' : ''), (x.livre < 0 ? '− ' : '') + reais(Math.abs(x.livre))))));
+    const ln = (r, x) => el('div', { class: 'linha suave' }, el('span', {}, r), mov(x));
+    o.push(el('div', { class: 'cartao' }, el('div', { class: 'suave' }, v.livre < 0 ? 'Falta para cobrir tudo' : 'Livre para gastar agora'), mov(v.livre, 'g livre'),
+      ...v.contas.map((x) => ln('Em conta: ' + x.nome, x.valor)), ln('Contas em aberto', -v.abertas), ln(v.guardados.some((x) => x.fatura) ? 'Faturas dos outros cartões e parceladas' : 'Próximas faturas e parceladas', -v.cartoes),
+      ...v.guardados.map((x) => ln('Guardado em ' + x.nome + (x.fatura ? ', menos a fatura de lá (' + reais(x.valor) + ' − ' + reais(x.fatura) + ')' : ''), x.livre))));
   }
   if (d.banco.conectado) o.push(...blocoBanco(d.banco));
   if (c) {
     const ORIGEM = { anterior: 'valor do mês passado até a conta chegar', chegou: 'a conta já chegou', fixa: 'valor fixo', semBanco: 'marcada à mão, ainda não vi no banco', banco: 'visto no banco' };
-    const conta = (l, rot) => el('div', { class: 'item linha' }, el('div', {}, el('div', { class: 'nome' }, l.nome), el('div', { class: 'suave' }, reais(l.valor) + ' · dia ' + diaMes(l.data) + (ORIGEM[l.origem] ? ' · ' + ORIGEM[l.origem] : ''))), botao(rot, { acao: 'pagar', id: l.n }, { classe: 'on', rotuloLongo: rot + ': ' + l.nome }));
+    const conta = (l, rot) => el('div', { class: 'item linha' }, el('div', {}, el('div', { class: 'nome' }, l.nome), el('div', { class: 'suave' }, mov(rot === 'Recebi' ? l.valor : -l.valor), ' · dia ' + diaMes(l.data) + (ORIGEM[l.origem] ? ' · ' + ORIGEM[l.origem] : ''))), botao(rot, { acao: 'pagar', id: l.n }, { classe: 'on', rotuloLongo: rot + ': ' + l.nome }));
     if (c.cartoes) o.push(...blocoCartoes(c.cartoes));
     o.push(el('h2', {}, 'Contas a pagar'));
     if (c.aPagar.length) o.push(lista(c.aPagar.map((l) => conta(l, 'Paguei'))));
@@ -307,14 +309,14 @@ function abaDinheiro(d) {
     if (c.podeCopiar) o.push(botao('Repetir as contas do mês passado (' + c.podeCopiar + ')', { acao: 'copiarMes' }, { classe: 'on' }));
     if (c.aReceber.length) o.push(el('h2', {}, 'A receber'), lista(c.aReceber.map((l) => conta(l, 'Recebi'))));
     if (c.proximo && c.proximo.contas.length) o.push(dobra('proximo', maiuscula(nomeMes(c.proximo.mes)) + ': ' + c.proximo.contas.length + ' contas, ' + reais(c.proximo.total),
-      lista(c.proximo.contas.map((l) => el('div', { class: 'item linha' }, el('div', {}, l.nome, el('div', { class: 'suave' }, 'dia ' + diaMes(l.data) + (ORIGEM[l.origem] ? ' · ' + ORIGEM[l.origem] : ''))), el('span', { class: 'valor' }, reais(l.valor)))))));
+      lista(c.proximo.contas.map((l) => el('div', { class: 'item linha' }, el('div', {}, l.nome, el('div', { class: 'suave' }, 'dia ' + diaMes(l.data) + (ORIGEM[l.origem] ? ' · ' + ORIGEM[l.origem] : ''))), mov(-l.valor))))));
     o.push(dobra('nova', 'Adicionar conta ou entrada', formConta()));
     const abertas = [...c.aPagar, ...c.aReceber];
     if (abertas.length) o.push(dobra('apagar', 'Apagar uma conta errada', lista(abertas.map((l) => el('div', { class: 'item linha' }, el('div', {}, l.nome, el('div', { class: 'suave' }, reais(l.valor) + ' · dia ' + diaMes(l.data))), botao('Apagar', { acao: 'apagarConta', id: l.n }, { rotuloLongo: 'Apagar: ' + l.nome, pergunta: 'Apagar ' + l.nome + ' de ' + reais(l.valor) + '? Só a deste mês.' }))))));
     if (c.cartoes && c.aPagar.length) o.push(dobra('vaicartao', 'Alguma conta vem no cartão?', lista([...new Set(c.aPagar.map((l) => l.nome))].map((n) => el('div', { class: 'item linha' }, el('span', {}, n), botao('Vem no cartão', { acao: 'noCartao', nome: n, vai: true }, { rotuloLongo: n + ' vem no cartão' }))))));
     if (c.feitas.length) {
       o.push(dobra('feitas', 'Já pagas e recebidas (' + c.feitas.length + ')', lista(c.feitas.map((l) => el('div', { class: 'item linha' },
-        el('div', {}, l.nome, el('div', { class: 'suave' }, reais(l.valor) + ' · dia ' + diaMes(l.data) + (ORIGEM[l.origem] ? ' · ' + ORIGEM[l.origem] : '') + (l.previsto ? ' (previsto ' + reais(l.previsto) + ')' : ''))), botao('Desfazer', { acao: 'naoPagar', id: l.n }, { classe: 'leve', rotuloLongo: 'Desfazer: ' + l.nome }))))));
+        el('div', {}, l.nome, el('div', { class: 'suave' }, mov(l.tipo === 'entrada' ? l.valor : -l.valor), ' · dia ' + diaMes(l.data) + (ORIGEM[l.origem] ? ' · ' + ORIGEM[l.origem] : '') + (l.previsto ? ' (previsto ' + reais(l.previsto) + ')' : ''))), botao('Desfazer', { acao: 'naoPagar', id: l.n }, { classe: 'leve', rotuloLongo: 'Desfazer: ' + l.nome }))))));
     }
   }
   const ex = (d.dia && d.dia.aExplicar) || [];
@@ -326,8 +328,8 @@ function abaDinheiro(d) {
   }
   const i = d.meses.length - 1, cats = d.porCategoria.map((s) => ({ n: s.cat, v: s.valores[i] })).filter((x) => x.v > 0).sort((a, b) => b.v - a.v), max = Math.max(1, ...cats.map((x) => x.v));
   o.push(el('h2', {}, 'Compras por tipo'), el('p', { class: 'suave' }, 'Cartão, débito e o que você anotou em ' + nomeMes(d.resumo.mes) + ': ' + reais(d.resumo.totalMes)));
-  o.push(cats.length ? lista(cats.map((x) => el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, maiuscula(x.n)), el('span', { class: 'valor' }, reais(x.v))),
-    el('div', { class: 'barra' }, el('i', { style: 'width:' + Math.max(2, Math.round(x.v / max * 100)) + '%' }))))) : vazio('Nenhum gasto anotado neste mês.'));
+  o.push(cats.length ? lista(cats.map((x) => el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, maiuscula(x.n)), mov(-x.v)),
+    el('div', { class: 'barra saida' }, el('i', { style: 'width:' + Math.max(2, Math.round(x.v / max * 100)) + '%' }))))) : vazio('Nenhum gasto anotado neste mês.'));
   const outros = [], cb = d.combustivel[i];
   if (cb && (cb.bruto || cb.devolvido)) outros.push(el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, 'Combustível do seu bolso'), el('span', { class: 'valor' }, reais(cb.liquido))), cb.devolvido ? el('div', { class: 'suave' }, 'Gastou ' + reais(cb.bruto) + ' e devolveram ' + reais(cb.devolvido)) : null));
   if (c && c.casa && !c.cartoes) outros.push(el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, 'Financiamento da casa'), el('span', { class: 'valor' }, c.casa.saldoDevedor == null ? '' : reais(c.casa.saldoDevedor))), el('div', { class: 'suave' }, c.casa.pagas + ' de ' + c.casa.total + ' parcelas pagas')));

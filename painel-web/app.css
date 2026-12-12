@@ -338,9 +338,9 @@ select:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
 .gasto:last-child { font-weight: 680; }
 .livre ~ .linha > span:last-child, .gasto .valor { white-space: nowrap; }
 
-/* gráficos do banco: a cor é da entidade; o texto nunca usa a cor da série */
-:root { --b1: #257de0; --b2: #f47230; --b3: #00b894; --b4: #7d8894; --entrou: #6a4ce2; --saiu: #f2a600; }
-@media (prefers-color-scheme: dark) { :root { --b1: #338ced; --b2: #e76624; --b3: #00a888; --b4: #98a4b0; --entrou: #9887ef; --saiu: #d28e05; } }
+/* dinheiro: verde entra, vermelho sai (regra do dono); os bancos têm cores próprias */
+:root { --b1: #257de0; --b2: #f47230; --b3: #00b894; --b4: #7d8894; --entrou: #12a35a; --saiu: #b81f2c; --verde: #0c6e3d; --vermelho: #a8202c; }
+@media (prefers-color-scheme: dark) { :root { --b1: #338ced; --b2: #e76624; --b3: #00a888; --b4: #98a4b0; --entrou: #35b877; --saiu: #d8434a; --verde: #6fdca5; --vermelho: #ff9a9e; } }
 i.b1 { background: var(--b1); } i.b2 { background: var(--b2); } i.b3 { background: var(--b3); } i.b4 { background: var(--b4); } i.entrou { background: var(--entrou); } i.saiu { background: var(--saiu); }
 .faixa { padding: 10px 0 2px; }
 .resumo-mes .sobra { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--linha); align-items: baseline; }
@@ -368,3 +368,8 @@ i.b1 { background: var(--b1); } i.b2 { background: var(--b2); } i.b3 { backgroun
 .linha-banco { padding: 5px 0; }
 .barras-mes { margin-top: 20px; }
 .barras-mes summary .linha { display: inline-flex; width: calc(100% - 22px); }
+.entra { color: var(--verde); } .sai { color: var(--vermelho); }
+.valor.entra, .valor.sai { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.suave > .valor { font-weight: 650; }
+div > span.g.livre { display: block; }
+.barra.saida i { background: var(--saiu); } .barra.entrada i { background: var(--entrou); }

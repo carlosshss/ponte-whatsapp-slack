@@ -285,12 +285,12 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Deploy**: `mercado.js`, `extras.js`, `investigar.js` e `zap.js` copiados para o S20; passam a valer no próximo reinício da ponte (nada foi reiniciado).
 - **Backup** (`w/backup`): ainda rodando.
 
-## 26. Renda do mês e movimentação (regras do dono, 12/12)
-- "Entra no mês" = só duas origens, caindo no Nubank: salário/bonificação = Pix dele mesmo da Ailos/Viacredi (ISPB 82639451); VR = Pix dele mesmo do RecargaPay (ISPB 11275560) com mensagem "VR", a partir de 01/2027. Hoje a Pluggy devolve `reason: null`: sem mensagem, só vale no dia 1 e se não casar com saque de cartão (o RecargaPay também traz os saques).
-- Todo o resto é movimentação: entra na sobra com sinal (`contas.rendaDoMes().mov`). Fora dela: entre contas, aplicação, fatura e conta de casa já conciliada.
-- Entrada nunca é perguntada. Saída só é perguntada se `fluxo.identificada` não reconhece.
-
-- **Backup** (`w/backup`): ainda rodando.
+## 26. Renda do mês, contas que se repetem e saldo por banco (regras do dono, 12/12)
+- "Entra no mês" = só salário/bonificação (Pix dele mesmo da Ailos/Viacredi, ISPB 82639451) e VR (Pix dele mesmo do RecargaPay, ISPB 11275560, mensagem "VR"; sem mensagem, só no dia 1 e se não casar com saque de cartão). O resto NÃO entra no resumo: ele mandou tirar "Outras movimentações". Fica só na parte do banco.
+- Entrada nunca é perguntada. Saída só se `fluxo.identificada` não reconhece.
+- `contas.repetirContas`: conta que veio em dois meses seguidos (ou de consumo) entra sozinha no mês seguinte com o último valor (`estimado`), até a fatura (`daFatura`) ou o banco (`conciliado`) trazer o real. Apagada não volta (`C.repetidas`). Conta no cartão não se repete.
+- `fluxo.saldosPorMes`: parte do saldo de hoje e desfaz o que veio depois, por conta; o guardado é refeito por aplicações e resgates (aproximado, sem separar rendimento).
+- Cores: entrada/positivo verde com +, saída/negativo vermelho com − (`mov()` no painel-web). Bancos: azul, laranja e turquesa.
 
 ## 24. 12/12/2026 — backup diário no celular, ligado e rodando
 - **`s20/backup.sh`** (novo, 352 linhas): salva `estado.json config.json agenda.json documentos.json aprendizado.json segredos.json painel-senha.json` + `cofre/` em `backup-dados/AAAA-MM-DD/` e compacta em `AAAA-MM-DD.tar.gz` (umask 077). Retenção 14 dias. Aos domingos, `backup-sessao/sessao-AAAA-MM-DD.tar.gz` sem caches (Cache, Code Cache, GPUCache, Crashpad, ShaderCache, GrShaderCache, DawnCache, component_crx_cache), mantendo 2. `--listar` não grava. Lock em `s20/logs/backup.lock` (PID, refaz lock velho), log em `s20/logs/backup.log`.

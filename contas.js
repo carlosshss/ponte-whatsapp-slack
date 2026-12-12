@@ -431,7 +431,8 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     }
     if ((m = t.match(/^(paguei|recebi) (.{3,})$/))) { // por nome: só se houver UMA conta em aberto que combine
       const alvo = norm(m[2]);
-      const ach = C.lanc.filter((l) => l.tipo === (m[1] === 'paguei' ? 'despesa' : 'entrada') && !l.pago && norm(l.nome).includes(alvo));
+      let ach = C.lanc.filter((l) => l.tipo === (m[1] === 'paguei' ? 'despesa' : 'entrada') && !l.pago && norm(l.nome).includes(alvo));
+      const deste = ach.filter((l) => l.data.slice(0, 7) === diaISO().slice(0, 7)); if (ach.length > 1 && deste.length === 1) ach = deste; // a do mês que vem já está lançada: vale a deste mês
       if (ach.length !== 1) return ach.length > 1 ? `Achei ${ach.length} em aberto:\n${ach.slice(0, 6).map(linha).join('\n')}\nDiga o número: *${m[1]} N*.` : null;
       ach[0].pago = true; salvarEstado();
       return `✅ ${ach[0].nome} (${brl(ach[0].valor)}) marcada como ${m[1] === 'paguei' ? 'paga' : 'recebida'}.`;
