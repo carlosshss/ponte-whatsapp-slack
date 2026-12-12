@@ -1310,6 +1310,24 @@ test('memória do zap: soma os processos da sessão, conta leituras altas e rota
   }
 });
 
+test('navegador: limites de memória do Chromium são opcionais e só valem no Android', () => {
+  const { argumentosNavegador } = require('./zap');
+  const padrao = argumentosNavegador({ android: true });
+  assert.ok(padrao.includes('--no-sandbox') && padrao.includes('--disable-dev-shm-usage'));
+  assert.ok(padrao.includes('--js-flags=--max-old-space-size=384'));
+  assert.equal(padrao.some((a) => a.startsWith('--renderer-process-limit=')), false);
+
+  const limitado = argumentosNavegador({ android: true, limites: true });
+  assert.ok(limitado.includes('--renderer-process-limit=3'));
+  assert.ok(limitado.includes('--js-flags=--max-old-space-size=256'));
+  assert.equal(limitado.filter((a) => a.startsWith('--js-flags=')).length, 1, 'só um --js-flags (o último venceria)');
+  assert.equal(limitado.filter((a) => a.startsWith('--disable-features=')).length, 1);
+  assert.ok(limitado.includes('--no-sandbox') && limitado.includes('--disable-dev-shm-usage'));
+
+  // No Windows a estação não é produção: os limites não mudam nada.
+  assert.deepEqual(argumentosNavegador({ android: false, limites: true }), argumentosNavegador({ android: false }));
+});
+
 test('Whisper: espera os trabalhos pendentes, fecha ocioso e sobe sob demanda', async (t) => {
   const fs = require('fs');
   const { EventEmitter } = require('events');
