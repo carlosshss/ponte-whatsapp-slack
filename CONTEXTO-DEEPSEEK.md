@@ -253,3 +253,13 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Mudança (opt-in)**: `zap.js` ganhou `argumentosNavegador({ android, limites })` (puro, testado). Com `PONTE_CHROMIUM_LIMITES=1` **e** no Android: `--js-flags=--max-old-space-size=256` (era 384) e `--renderer-process-limit=3`. Sem a variável, os args são idênticos aos de antes (teste garante, inclusive no Windows). Ganho estimado 50–150 MB — modesto.
 - **Não ligado em produção**: risco de a página do WhatsApp Web estourar o teto de 256 MB e a estação reiniciar; fica para teste com o dono. `--renderer-process-limit` não reduz a página principal (é um único renderer).
 - Suíte: 143 testes no branch, 143 no master após o merge (commit `1dc592f`).
+
+## 23. 12/12/2026 — workers paralelos: memória e mercado (mergeados); backup em andamento
+- **Memória** (`w/memoria`, merge `1dc592f`): medição real e flag opt-in `PONTE_CHROMIUM_LIMITES=1` (ver seção 22).
+- **Mercado/preços** (`w/mercado`, merge `0ad683d`) — 3 correções com teste cada:
+  1. **Número pt-BR** em `mercado.js` e `extras.js`: `12.90` → 12,90 (antes 1.290); `45.90` → 45,90 (antes 4.590); `1.234,56` → 1234,56; `1.299` segue 1299. `extrairPreco` lê o número inteiro (antes `"1.299,00"` virava 1,23 e o vigia anunciava oferta falsa de R$ 1,29).
+  2. **Preço unitário da nota** (`vigiarDaNota`): sem `pacote_qtd`, divide uma vez só — 2 kg por 10,00 dá 5,00/kg (antes 2,50).
+  3. **Pesquisa com tempo estourado** (`investigar.js`): a checagem de timeout vem antes de `transitorio`; a 2ª tentativa leva a ordem "seja objetivo" e a 3ª não repete igual (antes repetia 3× até 45 min sem usar a dica).
+- **Conflito de merge** em `teste.js` (Claude tinha acabado de mesclar testes de fluxo/financeiro): resolvido mantendo os dois blocos; suíte agora **154 testes**.
+- **Deploy**: `mercado.js`, `extras.js`, `investigar.js` e `zap.js` copiados para o S20; passam a valer no próximo reinício da ponte (nada foi reiniciado).
+- **Backup** (`w/backup`): ainda rodando.
