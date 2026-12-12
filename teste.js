@@ -60,7 +60,7 @@ test('canais: painel (Meu) manda admin pelo código e o resto pela IA', () => {
   const { ehComandoAdmin, decidirMeu } = require('./canais');
   // admin de verdade
   for (const t of ['status', 'ajuda', 'ajuda cofre', 'melhorias', 'aplicar 3', 'descartar 2', 'rascunho ligar unifique',
-    'opções', 'pausa caixa', 'reinicia', 'lista', 'modo deepseek', 'desliga']) {
+    'opções', 'pausa caixa', 'reinicia', 'reinicia agora', 'lista', 'modo deepseek', 'desliga']) {
     assert.equal(ehComandoAdmin(t), true, 'deveria ser admin: ' + t);
   }
   // operações/pedidos comuns: vão para a IA no painel

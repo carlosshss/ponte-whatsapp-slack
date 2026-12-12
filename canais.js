@@ -21,7 +21,7 @@ const ADMIN = [
   /^rascunhos?(\s|$)/,                                               // rascunho automático
   /^opcoes?(\s|$)/,                                                   // liga/desliga funções
   /^(pausa|pausar|retoma|retomar|pausada|retomada)(\s|$)/,            // pausar contato
-  /^(reinicia|reiniciar|reinicie|pode reiniciar|reiniciar a ponte)$/, // reinício seguro
+  /^(reinicia|reiniciar|reinicie|pode reiniciar|reiniciar a ponte)(\s|$)/, // reinício seguro
   /^(lista|listar)(\s|$)/,                                            // números autorizados
   /^(modo|ia assumir|ia voltar)(\s|$)/,                               // qual IA responde
   /^(desliga|desligar|parar?)(\s|$)/,                                 // desligar
