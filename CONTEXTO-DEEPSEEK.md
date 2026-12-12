@@ -288,3 +288,10 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **`.gitignore`**: `backup-dados/` e `s20/logs/`.
 - **Riscos conhecidos (documentados no LEIAME)**: backup no mesmo aparelho (copiar um `.tar.gz` para o notebook de vez em quando); JSON copiado sem snapshot atômico (pode pegar arquivo no meio da escrita); sessão semanal com o Chromium aberto pode sair inconsistente (LEIAME ensina a gerar cópia limpa); o laço não é supervisionado pelo vigia (só volta no próximo `iniciar.sh`/boot); `backup-dados/` tem segredos em claro no armazenamento privado (fora do git).
 - **Próximos passos de infra**: vigiar o laço do backup; revisar `saude.cuidarDaSessao` (robocopy/Windows) para não falhar no S20; avaliar ligar `PONTE_CHROMIUM_LIMITES=1`.
+
+## 25. 12/12/2026 — mercado: oferta encerrada e produtos similares
+- **Oferta encerrada**: a busca de preços agora confere, em segundo plano (até 2 links, 6 s cada), se a página da oferta diz "esgotado / indisponível / oferta encerrada / promoção encerrada / currently unavailable / out of stock / página não encontrada". Se disser, a oferta é marcada como encerrada e sai da lista; o painel volta a "procurar". Se o site bloqueia ou cai, a oferta é mantida (não dá para confirmar). Não segura a resposta: a lista sai na hora e o estado é corrigido quando a conferência termina.
+- **Produto similar**: `SIS_BUSCA` passou a permitir similar — mesma categoria, outra marca ou embalagem de **50% a 200%** do tamanho de referência (ex.: 15 kg aceita 10 kg ou 12 kg; 3 kg não), **somente se o preço por unidade for menor** que o pago. Em item vendido por unidade (`un`), a regra de tamanho não se aplica (pacote com N unidades concorre pelo preço/unidade). O texto e o anúncio mostram "(similar)".
+- **Teste novo**: `mercado: similar só entra se for mais barato e de tamanho próximo` (mesmo 15 kg, similar 10 kg mais barato entram; similar 10 kg mais caro e 3 kg saem).
+- **`extras.js`**: `buscarPagina(url, tentativas, timeoutMs)` — a conferência usa 6 s.
+- Deploy feito e ponte reiniciada (commit `985bc41`).
