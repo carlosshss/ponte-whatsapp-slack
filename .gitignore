@@ -1,0 +1,57 @@
+# ------------------------------------------------------------------ dependências
+node_modules/
+.wwebjs_cache/
+
+# ------------------------------------------------------------------ segredos
+.env
+segredos.json
+painel-senha.json
+barbeiro-sessao.json
+applepay-token.txt
+*.pem
+*.key
+cofre/
+zap/token.txt
+zap/numero.txt
+zap/*.pid
+zap/memoria.jsonl
+ia/token.txt
+ia/*.pid
+webhook/token.txt
+
+# ------------------------------------------------------------------ sessões do WhatsApp (são a chave da conta)
+.sessao-whatsapp/
+.sessao-avisos-baileys/
+backup-sessao/
+
+# ------------------------------------------------------------------ dados pessoais e estado em runtime
+config.json
+estado.json
+agenda.json
+documentos.json
+aprendizado.json
+registros/
+historico/
+grupos/
+prints/
+relatorios/
+documentos-recebidos/
+casos-formato/
+webhook/eventos.jsonl
+
+# ------------------------------------------------------------------ cópias antigas do projeto (histórico fica no git)
+melhorias/
+multi/
+backup-melhorias/
+backup-multi/
+
+# ------------------------------------------------------------------ modelos e ambiente Python do transcritor
+transcritor/modelos/
+transcritor/venv/
+
+# ------------------------------------------------------------------ gerados, logs e temporários
+qr.html
+*.log
+*.log.1
+ponte.pid
+*.tmp

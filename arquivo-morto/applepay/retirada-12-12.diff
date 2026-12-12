@@ -1,0 +1,462 @@
+--- antes/ponte.js
++++ depois/ponte.js
+@@ -879,7 +879,6 @@
+ let autocorrecao = null; // formatos novos: Claude Code analisa e corrige formatos.js
+ let agente = null;      // pedidos no grupo do WhatsApp, respondidos pelo Sonnet
+ let slackPronto = false;
+-let applePaySlack = null;
+ const permitidos = new Set();
+ const processadas = new Set(estado.slackProcessadas || []);
+ 
+@@ -1315,7 +1314,6 @@
+ }
+ 
+ async function aoReceberSlack(m) {
+-  if (applePaySlack && applePaySlack.aoReceber(m)) return;
+   if (m.subtype && m.subtype !== 'file_share' && m.subtype !== 'thread_broadcast') return;
+   if (m.bot_id) return;
+   const chave = `${m.channel}:${m.ts}`;
+@@ -1617,10 +1615,8 @@
+     console.error('       Veja o passo 2 do LEIAME.md. Para só testar o WhatsApp, rode: npm run descobrir');
+     process.exit(2);
+   }
+-  const { App, LogLevel, ignoreSelf } = require('@slack/bolt');
+-  slack = new App({ token: botToken, appToken, socketMode: true, logLevel: LogLevel.ERROR, ignoreSelf: false });
+-  // O Incoming Webhook pode postar em nome deste mesmo app.
+-  slack.use((args) => (applePaySlack && applePaySlack.ehCanal(args.message?.channel) ? args.next() : ignoreSelf(args)));
++  const { App, LogLevel } = require('@slack/bolt');
++  slack = new App({ token: botToken, appToken, socketMode: true, logLevel: LogLevel.ERROR });
+   slack.message(async ({ message }) => {
+     try { await aoReceberSlack(message); } catch (e) { log(`! Slack: ${e.message}`); }
+   });
+@@ -1677,10 +1673,7 @@
+     },
+     reiniciar: (motivo) => { log(`Reinício pedido no grupo: ${motivo}`); reiniciarSeguro(motivo, (t) => agente.avisarNoGrupo(t)); },
+     statusExtra,
+-    // "applepay token" só existe aqui (mensagem digitada no grupo Meu): o token nunca sai pelo número de avisos nem pelo /teste-comando
+-    comandoGrupo: (t, bruto) => (/^applepay token$/.test(u.normalizarOpcao(bruto || t).trim())
+-      ? `💳 Token do Apple Pay (não repasse a ninguém):\n${require('./painel').garantirTokenApplePay(BASE)}\nNo webhook do Slack, use AP|token|valor|estabelecimento (cartão opcional no fim). Na rede de casa: http://IP-DO-PC:${(cfg.painel && cfg.painel.porta) || 3998}/api/applepay. Veja o LEIAME, seção 5t.`
+-      : comandoGrupoReal(t, bruto)),
++    comandoGrupo: comandoGrupoReal,
+     correcaoPendente: () => (autocorrecao ? autocorrecao.pendente() : null),
+     contatoPorApelido,
+     contatoPorNumero,
+@@ -1816,29 +1809,9 @@
+   setTimeout(() => { if (waPronto) banco.tique().catch((e) => log(`! banco: ${e.message}`)); }, 90000); // sincroniza logo ao subir
+   setInterval(() => { if (waPronto) contas.tique().catch((e) => log(`! contas: ${e.message}`)); }, 3600000);
+   setTimeout(() => { if (waPronto) contas.tique().catch((e) => log(`! contas: ${e.message}`)); }, 120000);
+-  const perguntasApplePay = [];
+-  const avisarCategoriaApplePay = (texto) => avisar(texto, 'banco').catch((e) => log(`! applepay: ${e.message}`));
+-  wa.on('ready', () => {
+-    for (const texto of perguntasApplePay.splice(0)) avisarCategoriaApplePay(texto);
+-  });
+-  function aoApplePay(d) {
+-    const r = extras.lancarApplePay(d);
+-    if (r.pergunta) {
+-      if (d.em != null && !waPronto) perguntasApplePay.push(r.pergunta);
+-      else avisarCategoriaApplePay(r.pergunta);
+-    }
+-    return r;
+-  }
+-  applePaySlack = require('./applepay-slack').criarApplePaySlack({
+-    base: BASE, nome: u.normalizarApelido(cfg.applePay?.canal) || 'applepay', estado, salvarEstado, log,
+-    conversations: slack.client.conversations, acharCanalPorNome, aoApplePay,
+-    // token errado = a compra do iPhone foi ignorada: avisa (no máximo a cada 12 h) em vez de só marcar erro no log
+-    aoTokenInvalido: () => avisar('💳 Chegou um aviso de Apple Pay com o código (token) errado, então ignorei a compra. Confira o atalho do iPhone: escreva *applepay token* no grupo Meu para ver o certo.', 'banco').catch(() => {}),
+-  });
+   try {
+     require('./painel').criarPainel({
+       base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, bancoPend: () => (banco ? banco.pendentes() : []), melhoriasLista: () => (melhorias ? melhorias.lista() : []), tiposAvisos: require('./avisos').TIPOS,
+-      aoApplePay,
+       iaStatus: () => (statusIA ? statusIA.dados() : null), aoMudarIA: (modo) => (statusIA ? statusIA.mudar(modo) : null),
+       host: (cfg.painel && cfg.painel.host) || '0.0.0.0', porta: (cfg.painel && cfg.painel.porta) || 3998,
+       https: !!process.env.PAINEL_HTTPS, hostsPermitidos: ((cfg.painel && cfg.painel.hosts) || []).map(String),
+@@ -1934,15 +1907,12 @@
+     if (r) avisarControle(registro.texto(r)).catch(() => {});
+   }, 5 * 60000);
+ 
+-  const logApplePaySlack = (e) => log(`! applepay Slack: ${e.message}`);
+   await slack.start();
+   slackPronto = true;
+-  applePaySlack.recuperar().catch(logApplePaySlack);
+   await garantirControle();
+   setInterval(() => {
+     estado.slackVistoAte = Math.floor(Date.now() / 1000);
+     salvarEstado();
+-    applePaySlack.recuperar().catch(logApplePaySlack);
+   }, 60000);
+   log(`Slack conectado. Canal de controle: #${cfg.canalControle}.`);
+ }
+--- antes/extras.js
++++ depois/extras.js
+@@ -83,31 +83,6 @@
+     X.gastos.push(g); X.gastos = X.gastos.slice(-3000); salvarEstado();
+     return g;
+   }
+-  /**
+-   * Compra do Apple Pay (vinda do atalho do iPhone): lança o gasto, aprende a categoria pelo estabelecimento
+-   * (pergunta UMA vez se não souber) e ignora a mesma compra (valor + estabelecimento) repetida em 10 minutos.
+-   * Devolve { duplicado } ou { gasto, pergunta } (pergunta só quando falta categoria).
+-   */
+-  function lancarApplePay({ valor, estabelecimento, cartao = '', em = Date.now() }) {
+-    X.estabCats = X.estabCats || {}; X.estabPerguntados = X.estabPerguntados || {}; X.appleRecentes = X.appleRecentes || [];
+-    const estab = String(estabelecimento || '').replace(/[\u0000-\u001f*_~`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+-    const chave = `${Math.round(valor * 100)}|${norm1(estab)}`;
+-    const janela = 10 * 60000;
+-    X.appleRecentes = X.appleRecentes.filter((r) => em - r.em < janela);
+-    if (X.appleRecentes.some((r) => r.chave === chave && Math.abs(em - r.em) < janela)) return { duplicado: true };
+-    X.appleRecentes.push({ chave, em });
+-    const k = norm1(estab);
+-    const conhecida = X.estabCats[k] || (ALIAS_CAT.find(([rx]) => k.split(/[^a-z0-9]+/).some((p) => rx.test(p))) || [])[1] || null;
+-    const g = adicionarGasto(valor, conhecida || 'outros', estab, { dia: dia(em), applepay: true, estab, ...(cartao ? { cartao: String(cartao).slice(0, 30) } : {}) });
+-    let pergunta = null;
+-    if (!conhecida && k && !X.estabPerguntados[k]) {
+-      X.estabPerguntados[k] = true;
+-      const ks = Object.keys(X.estabPerguntados); if (ks.length > 500) for (const o of ks.slice(0, ks.length - 500)) delete X.estabPerguntados[o];
+-      pergunta = `💳 Apple Pay: ${brl(valor)} em ${estab}. Em que categoria? Responda *categoria ${g.id} mercado* (ou combustível, carro, gatos, construção...). Aprendo para as próximas.`;
+-    }
+-    salvarEstado();
+-    return { gasto: g, pergunta };
+-  }
+   /** Compra vinda do banco (Pluggy): lança o gasto com categoria aprendida/por apelido, ou 'outros'. Não pergunta nada. */
+   /** Pistas no nome do estabelecimento (trechos, sem exigir palavra inteira). */
+   const PISTAS_BANCO = [[/posto|combust|petrobr|ipiranga/, 'combustível'], [/mercad|atacad|supermerc|padaria|acougue|hortifruti|feira/, 'mercado'], [/farmac|drogar|drogaria|clinica|laborat/, 'saúde'], [/ifood|restaur|lanch|pizza|burger|sorvet|cafe|churras/, 'lazer e comida fora'], [/unifique|telecom|energia|celesc|samae|internet|vivo|claro|tim\b/, 'casa e contas'], [/petshop|pet shop|veterin|racao/, 'gatos'], [/auto ?pecas|oficina|mecanica|pneu|lava ?jato/, 'carro'], [/material|ferrag|construc/, 'construção']];
+@@ -303,6 +278,6 @@
+     return null;
+   }
+ 
+-  return { comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarApplePay, lancarCompraBanco, resumoGastosMes, textoCombustivel };
++  return { comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
+ }
+ module.exports = { criarExtras, extrairPreco };
+--- antes/painel.js
++++ depois/painel.js
+@@ -21,34 +21,12 @@
+   } catch { return false; }
+ }
+ 
+-// Token do receptor do Apple Pay: arquivo applepay-token.txt, criado no primeiro uso (comando "applepay token" no grupo Meu).
+-function lerTokenApplePay(base) {
+-  try { const t = fs.readFileSync(path.join(base, 'applepay-token.txt'), 'utf8').trim(); return t.length >= 32 ? t : null; } catch { return null; }
+-}
+-function garantirTokenApplePay(base) {
+-  let t = lerTokenApplePay(base);
+-  if (!t) { t = crypto.randomBytes(32).toString('hex'); fs.writeFileSync(path.join(base, 'applepay-token.txt'), t + '\n', { mode: 0o600 }); }
+-  return t;
+-}
+-// Aceita 45.9, "45,90", "R$ 1.234,56" ou "1234.56". Devolve null se não for um valor positivo razoável.
+-function lerValorApplePay(v) {
+-  let n = v;
+-  if (typeof v === 'string') {
+-    let s = v.replace(/[^\d.,]/g, '');
+-    if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+-    n = /^\d+(\.\d{1,2})?$/.test(s) ? Number(s) : NaN;
+-  }
+-  return typeof n === 'number' && isFinite(n) && n > 0 && n <= 100000 ? Math.round(n * 100) / 100 : null;
+-}
+-
+-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, bancoPend = () => [], melhoriasLista = () => [], tiposAvisos, iaStatus = null, aoMudarIA = null, aoApplePay = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [] }) {
++function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, bancoPend = () => [], melhoriasLista = () => [], tiposAvisos, iaStatus = null, aoMudarIA = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [] }) {
+   const ARQ_SENHA = path.join(base, 'painel-senha.json');
+   const PASTA = path.join(base, 'painel-web');
+   const redeLocal = host !== '127.0.0.1' && host !== 'localhost' && host !== '::1';
+   const sessoes = new Map(); // id -> { csrf, criada, ultima }
+   const falhas = new Map();  // ip -> { n, ate }
+-  const appleFalhas = [];    // instantes das tentativas com token errado (limite 30/hora)
+-  const appleHoras = [];     // instantes dos pedidos recentes do Apple Pay (limite 30/hora)
+   let servidor = null;
+   const lerSenha = () => { try { return JSON.parse(fs.readFileSync(ARQ_SENHA, 'utf8')); } catch { return null; } };
+   const mesDe = (d) => String(d).slice(0, 7);
+@@ -80,7 +58,6 @@
+   async function dados() {
+     const ms = mesesAtras(6);
+     const gastos = (estado.extras && estado.extras.gastos) || [];
+-    const applePay = gastos.filter((g) => g.applepay).slice(-8).reverse().map((g) => ({ id: g.id, dia: g.dia, estab: String(g.estab || g.desc || '').slice(0, 60), cat: g.cat, valor: brl(g.valor) }));
+     const cats = {};
+     for (const g of gastos) { const m = mesDe(g.dia); if (!ms.includes(m)) continue; const c = (cats[g.cat] = cats[g.cat] || {}); c[m] = (c[m] || 0) + g.valor; }
+     const porCategoria = Object.entries(cats).map(([cat, v]) => ({ cat, valores: ms.map((m) => brl(v[m] || 0)) })).sort((a, b) => b.valores.reduce((x, y) => x + y, 0) - a.valores.reduce((x, y) => x + y, 0));
+@@ -120,7 +97,7 @@
+     };
+     return {
+       resumo: { totalMes, projecaoMes: brl(totalMes / Math.max(1, hoje.getDate()) * dm), mes: mAtual },
+-      meses: ms, porCategoria, applePay, combustivel: comb, maisCompra, sugestoes,
++      meses: ms, porCategoria, combustivel: comb, maisCompra, sugestoes,
+       vigias, bemEstar,
+       avisos: Object.entries(tiposAvisos).map(([k, nome]) => ({ chave: k, nome, ligado: !(A.tipos && A.tipos[k] === false) })),
+       numeroAvisos: !!A.ativo,
+@@ -177,34 +154,6 @@
+     if (!hostOk(req)) { res.writeHead(421, cabecalhos()); return res.end('host não permitido'); }
+     const url = new URL(req.url, 'http://x');
+     const ip = limpaIp(req.socket.remoteAddress) || '?';
+-    if (url.pathname === '/api/applepay') {
+-      // Receptor do atalho do iPhone: sem sessão; vale token (x-token), IP privado e no máximo 30 pedidos/hora.
+-      if (req.method !== 'POST') return json(res, 405, { erro: 'use POST' });
+-      if (!ipPrivado(ip)) return json(res, 403, { erro: 'só rede local' });
+-      const agora = Date.now();
+-      while (appleHoras.length && agora - appleHoras[0] > 3600000) appleHoras.shift();
+-      while (appleFalhas.length && agora - appleFalhas[0] > 3600000) appleFalhas.shift();
+-      // Tentativas com token errado têm limite próprio (proteção contra adivinhação) e não gastam a cota de compras reais.
+-      if (appleFalhas.length >= 30) return json(res, 429, { erro: 'muitas tentativas com token errado' });
+-      if (appleHoras.length >= 30) return json(res, 429, { erro: 'limite de 30 pedidos por hora' });
+-      const esperado = lerTokenApplePay(base);
+-      if (!esperado || !aoApplePay) return json(res, 503, { erro: 'receptor desligado: peça "applepay token" no grupo Meu' });
+-      const h = (x) => crypto.createHash('sha256').update(String(x)).digest();
+-      const recebido = req.headers['x-token'];
+-      if (typeof recebido !== 'string' || recebido.length > 200 || !crypto.timingSafeEqual(h(recebido), h(esperado))) {
+-        appleFalhas.push(agora);
+-        log(`painel: applepay com token errado de ${ip}`);
+-        return json(res, 401, { erro: 'token inválido' });
+-      }
+-      appleHoras.push(agora);
+-      let c; try { c = await lerCorpo(req, 2048); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+-      const valor = lerValorApplePay(c && c.valor);
+-      const estab = c && typeof c.estabelecimento === 'string' ? c.estabelecimento.trim() : '';
+-      if (valor == null || !estab || estab.length > 100) return json(res, 400, { erro: 'precisa de valor positivo e estabelecimento' });
+-      const cartao = c.cartao == null ? '' : String(c.cartao).slice(0, 30);
+-      try { const r = await aoApplePay({ valor, estabelecimento: estab, cartao }); return json(res, 200, { ok: true, duplicado: !!(r && r.duplicado) }); }
+-      catch (e) { log(`! painel: applepay ${e.message}`); return json(res, 500, { erro: 'erro interno' }); }
+-    }
+     const reg = lerSenha();
+     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
+       const nome = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\//, '');
+@@ -269,4 +218,4 @@
+   }
+   return { iniciar, dados };
+ }
+-module.exports = { criarPainel, hashSenha, conferirSenha, lerTokenApplePay, garantirTokenApplePay, lerValorApplePay };
++module.exports = { criarPainel, hashSenha, conferirSenha };
+--- antes/painel-web/app.js
++++ depois/painel-web/app.js
+@@ -86,7 +86,6 @@
+   const cat = el('div', { class: 'cartao largo' }, el('h2', {}, 'Gastos por categoria, mês a mês'));
+   if (d.porCategoria.length) { cat.append(barrasEmpilhadas(d.meses, d.porCategoria), legenda(d.porCategoria.map((s, j) => [s.cat, COR[j % COR.length]]))); } else cat.append(el('p', { class: 'suave' }, 'Nada registrado ainda.'));
+   grade.append(cat);
+-  if (d.applePay && d.applePay.length) grade.append(el('div', { class: 'cartao largo' }, el('h2', {}, 'Compras no cartão (Apple Pay)'), el('table', {}, d.applePay.map((x) => el('tr', {}, el('td', {}, x.dia), el('td', {}, x.estab), el('td', { class: 'suave' }, x.cat === 'outros' ? 'sem categoria (categoria ' + x.id + ' mercado)' : x.cat), el('td', { class: 'd' }, reais(x.valor)))))));
+   grade.append(el('div', { class: 'cartao' }, el('h2', {}, 'Combustível: bruto × líquido'), barrasAgrupadas(d.combustivel.map((x) => x.mes), [{ nome: 'bruto', cor: COR[1], valores: d.combustivel.map((x) => x.bruto) }, { nome: 'líquido', cor: COR[0], valores: d.combustivel.map((x) => x.liquido) }]), legenda([['bruto', COR[1]], ['líquido', COR[0]]])));
+   const mc = el('div', { class: 'cartao' }, el('h2', {}, 'O que mais compra (90 dias, das notas)'));
+   mc.append(d.maisCompra.length ? el('table', {}, d.maisCompra.map((i) => el('tr', {}, el('td', {}, i.nome), el('td', { class: 'd' }, i.vezes + 'x'), el('td', { class: 'd' }, reais(i.total))))) : el('p', { class: 'suave' }, 'Mande fotos de notas com a legenda "nota".'));
+--- antes/teste.js
++++ depois/teste.js
+@@ -452,132 +452,17 @@
+   assert.equal(relatorio.split('\n').find((l) => l.includes('Mais comprados')), '🛒 Mais comprados (30 dias): Café (3x); Leite (2x); Arroz (1x)');
+ });
+ 
+-test('apple pay: valor, categoria aprendida, duplicado em 10 min e token', async () => {
++test('extras: compra do banco sem categoria vira "outros"; "categoria N mercado" ensina e as próximas do mesmo lugar já entram certas', async () => {
+   const { criarExtras } = require('./extras');
+-  const { lerValorApplePay, garantirTokenApplePay, lerTokenApplePay } = require('./painel');
+-  assert.equal(lerValorApplePay('R$ 1.234,56'), 1234.56);
+-  assert.equal(lerValorApplePay('45.9'), 45.9);
+-  assert.equal(lerValorApplePay(-5), null);
+-  assert.equal(lerValorApplePay('abc'), null);
+-  const base = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'ap-'));
+-  assert.equal(lerTokenApplePay(base), null);
+-  const t = garantirTokenApplePay(base);
+-  assert.equal(t.length, 64); assert.equal(garantirTokenApplePay(base), t);
++  const base = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'ex-'));
+   const x = criarExtras({ base, cfg: {}, estado: {}, salvarEstado() {}, enviar: async () => {}, claude: async () => 'ok' });
+-  const a = x.lancarApplePay({ valor: 30, estabelecimento: 'Loja Zeta' });
+-  assert.ok(a.gasto.valor > 0 && a.pergunta);
+-  assert.equal(x.lancarApplePay({ valor: 30, estabelecimento: 'loja zeta' }).duplicado, true);
+-  await x.comando(`categoria ${a.gasto.id} mercado`);
+-  const b = x.lancarApplePay({ valor: 12, estabelecimento: 'Loja Zeta' });
+-  assert.equal(b.gasto.cat, 'mercado'); assert.equal(b.pergunta, null);
+-});
+-
+-function mockApplePaySlack(t, opcoes = {}) {
+-  const fs = require('fs'); const path = require('path');
+-  const base = fs.mkdtempSync(path.join(require('os').tmpdir(), 'ap-slack-'));
+-  const token = require('./painel').garantirTokenApplePay(base);
+-  t.after(() => { fs.unlinkSync(path.join(base, 'applepay-token.txt')); fs.rmdirSync(base); });
+-  const { criarApplePaySlack } = require('./applepay-slack');
+-  const estado = opcoes.estado || {};
+-  const log = t.mock.fn();
+-  const salvarEstado = t.mock.fn();
+-  const aoApplePay = t.mock.fn(opcoes.aoApplePay);
+-  const acharCanalPorNome = t.mock.fn(opcoes.acharCanalPorNome || (async () => ({ id: 'CAP' })));
+-  const conversations = {
+-    create: t.mock.fn(async () => ({ channel: { id: 'CAP' } })),
+-    join: t.mock.fn(async () => ({ ok: true })),
+-    history: t.mock.fn(opcoes.history || (async () => ({ messages: [] }))),
+-  };
+-  const novo = () => criarApplePaySlack({ base, nome: 'compras', estado, salvarEstado, log, aoApplePay, acharCanalPorNome, conversations, aoTokenInvalido: opcoes.aoTokenInvalido });
+-  const msg = (ts, dados = '10|Loja', campos = {}) => ({ channel: 'CAP', subtype: 'bot_message', ts, text: `AP|${token}|${dados}`, ...campos });
+-  return { canal: novo(), novo, msg, estado, log, salvarEstado, aoApplePay, acharCanalPorNome, conversations };
+-}
+-
+-test('apple pay Slack: acha o canal, valida o webhook e aceita comerciante com |', async (t) => {
+-  const { canal, msg, log, aoApplePay, acharCanalPorNome, conversations } = mockApplePaySlack(t);
+-  await canal.recuperar();
+-  assert.deepEqual(acharCanalPorNome.mock.calls[0].arguments, ['compras']);
+-  assert.equal(conversations.create.mock.callCount(), 0);
+-  assert.deepEqual(conversations.join.mock.calls[0].arguments, [{ channel: 'CAP' }]);
+-  assert.equal(canal.aoReceber(msg('1.000001', '10|Loja', { channel: 'COUTRO' })), false);
+-  assert.equal(canal.aoReceber(msg('1.000002', '10|Loja', { subtype: undefined })), true);
+-  canal.aoReceber(msg('1.000003', '10|Loja', { text: 'AP|token-falso|10|Loja' }));
+-  canal.aoReceber(msg('1.000004', '-10|Loja'));
+-  canal.aoReceber(msg('1.000005', 'texto|Loja'));
+-  canal.aoReceber(msg('1.000006', '10| '));
+-  canal.aoReceber(msg('2.000000', 'R$ 1.234,56|Loja|Filial|Visa', { subtype: undefined, bot_id: 'BDA_PONTE' }));
+-  canal.aoReceber(msg('3.000000', '12,50|Padaria'));
+-  canal.aoReceber(msg('4.000000', '10|Loja|Filial|'));
+-  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [['! applepay Slack: token inválido']]);
+-  assert.deepEqual(aoApplePay.mock.calls.map((c) => c.arguments[0]), [
+-    { valor: 1234.56, estabelecimento: 'Loja|Filial', cartao: 'Visa', em: 2000 },
+-    { valor: 12.5, estabelecimento: 'Padaria', cartao: '', em: 3000 },
+-    { valor: 10, estabelecimento: 'Loja|Filial', cartao: '', em: 4000 },
+-  ]);
+-});
+-
+-test('apple pay Slack: cria o canal ausente e recupera histórico junto com eventos sem repetir ts', async (t) => {
+-  const historico = Promise.withResolvers();
+-  const consultou = Promise.withResolvers();
+-  const estado = { applePaySlackTs: '9.000000' };
+-  const { canal, msg, novo, salvarEstado, aoApplePay, conversations } = mockApplePaySlack(t, {
+-    estado, acharCanalPorNome: async () => null, history: () => { consultou.resolve(); return historico.promise; },
+-  });
+-  const recuperacao = canal.recuperar();
+-  await consultou.promise;
+-  assert.deepEqual(conversations.create.mock.calls[0].arguments, [{ name: 'compras' }]);
+-  assert.deepEqual(conversations.join.mock.calls[0].arguments, [{ channel: 'CAP' }]);
+-  canal.aoReceber(msg('13.000000'));
+-  canal.aoReceber(msg('11.000000'));
+-  assert.equal(aoApplePay.mock.callCount(), 0);
+-  historico.resolve({ messages: [msg('11.000000'), msg('10.000000'), msg('9.000000')].map(({ channel, ...m }) => m) });
+-  await recuperacao;
+-  canal.aoReceber(msg('12.000000'));
+-  canal.aoReceber(msg('11.000000'));
+-  canal.aoReceber(msg('12.000000'));
+-  assert.deepEqual(aoApplePay.mock.calls.map((c) => c.arguments[0].em), [10000, 11000, 13000, 12000]);
+-  assert.equal(salvarEstado.mock.callCount(), 4);
+-  assert.equal(estado.applePaySlackTs, '13.000000');
+-  const reiniciada = novo();
+-  await reiniciada.recuperar();
+-  reiniciada.aoReceber(msg('13.000000'));
+-  assert.equal(aoApplePay.mock.callCount(), 4);
+-  assert.deepEqual(conversations.history.mock.calls.map((c) => c.arguments[0]), [
+-    { channel: 'CAP', oldest: '9.000000', limit: 100 },
+-    { channel: 'CAP', oldest: '13.000000', limit: 100 },
+-  ]);
+-});
+-
+-test('apple pay Slack: mantém eventos pendentes durante uma falha no histórico', async (t) => {
+-  let tentativas = 0;
+-  const { canal, msg, estado, aoApplePay } = mockApplePaySlack(t, { history: async () => {
+-    if (++tentativas === 1) throw new Error('rede indisponível');
+-    return { messages: [msg('1.000000')] };
+-  } });
+-  await assert.rejects(canal.recuperar(), /rede indisponível/);
+-  canal.aoReceber(msg('2.000000'));
+-  assert.equal(estado.applePaySlackTs, undefined);
+-  await canal.recuperar();
+-  assert.deepEqual(aoApplePay.mock.calls.map((c) => c.arguments[0].em), [1000, 2000]);
+-});
+-
+-test('apple pay Slack: histórico usa a data do Slack e preserva compras iguais fora dos 10 min', async (t) => {
+-  const estado = {};
+-  const perguntas = [];
+-  const { criarExtras } = require('./extras');
+-  const extras = criarExtras({ base: require('os').tmpdir(), cfg: {}, estado, salvarEstado() {} });
+-  const { canal, msg } = mockApplePaySlack(t, { estado, history: async () => ({ messages: [
+-    msg('1760100000.000001', '10|Loja Zeta'),
+-    msg('1760000060.000001', '10|Loja Zeta'),
+-    msg('1760000000.000001', '10|Loja Zeta'),
+-  ] }), aoApplePay: (d) => {
+-    const r = extras.lancarApplePay(d);
+-    if (r.pergunta) perguntas.push(r.pergunta);
+-  } });
+-  await canal.recuperar();
+-  const { dia } = require('./saude');
+-  assert.deepEqual(estado.extras.gastos.map((g) => g.dia), [dia(1760000000000), dia(1760100000000)]);
+-  assert.equal(perguntas.length, 1);
++  const a = x.lancarCompraBanco({ valor: 30, estabelecimento: 'Loja Zeta', dia: '2026-12-10' });
++  assert.equal(a.semCategoria, true);
++  assert.equal(a.gasto.cat, 'outros');
++  assert.match(await x.comando(`categoria ${a.gasto.id} mercado`), /mercado/);
++  const b = x.lancarCompraBanco({ valor: 12, estabelecimento: 'loja zeta', dia: '2026-12-11' });
++  assert.equal(b.gasto.cat, 'mercado');
++  assert.equal(b.semCategoria, false);
+ });
+ 
+ test('grupos: guarda, resume e avisa só quando citam', async () => {
+@@ -2398,17 +2283,6 @@
+   assert.equal(pedidos.length, 1, 'só o grupo com texto foi para a IA');
+ });
+ 
+-test('apple pay Slack: token errado avisa uma vez (não a cada compra) e mensagem sem "|" não derruba', async (t) => {
+-  const avisos = [];
+-  const { canal, msg, estado } = mockApplePaySlack(t, { aoTokenInvalido: () => avisos.push(1) });
+-  await canal.recuperar();
+-  canal.aoReceber(msg('9.000001', '10|Loja', { text: 'AP|token-falso|10|Loja' }));
+-  canal.aoReceber(msg('9.000002', '10|Loja', { text: 'AP|outro-falso|12|Padaria' }));
+-  assert.doesNotThrow(() => canal.aoReceber(msg('9.000003', '10|Loja', { text: 'AP|' })));
+-  assert.equal(avisos.length, 1, 'avisa só uma vez em 12 horas');
+-  assert.ok(estado.applePayTokenAvisoEm > 0);
+-});
+-
+ test('barbeiro: a data da consulta é a LOCAL (às 23h30 "hoje" não pode virar amanhã)', async () => {
+   const fs = require('fs'), os = require('os'), path = require('path');
+   const { criarBarbeiro } = require('./barbeiro');
+--- antes/LEIAME.md
++++ depois/LEIAME.md
+@@ -420,7 +420,6 @@
+ Outros comandos: `avisos status`, `avisos desligar`. Se o número de avisos cair, tudo volta a sair no grupo sozinho. Dica: salve o número de avisos nos contatos para as mensagens não irem para "solicitações".
+ - **Dá para responder por aqui**: o número de avisos entende os mesmos comandos, escritos ou falados (status, ajuda, gastos, a pagar, agenda, tomei, bebi 250, refeições...). Texto que não é comando recebe uma resposta curta dizendo o que dá para pedir; pedidos livres (mandar mensagem a alguém, pesquisar na internet) são só no grupo "Meu".
+ - **Enquetes (tocar em vez de digitar)** continuam valendo depois de reiniciar a ponte: ficam guardadas em `.sessao-avisos-baileys\enquetes.json` (as últimas 40, na pasta secreta da sessão). Enquete mais antiga que isso, ou de antes desta versão, não responde; o log diz "tocou numa enquete que não tenho mais".
+-- **Apple Pay com o código errado**: se o atalho do iPhone mandar uma compra com o token errado, a compra é ignorada, mas agora chega um aviso (no máximo um a cada 12 h). Para ver o token certo, escreva `applepay token` no grupo "Meu".
+ 
+ ## 5r. Painel web e respostas opcionais no chat
+ 
+@@ -429,20 +428,11 @@
+ - Na VPS: coloque um proxy HTTPS (ex.: Caddy) na frente, defina `PAINEL_HTTPS=1` no ambiente e `"painel": {"hosts": ["seu.dominio"]}` no config.json. Nunca exponha a porta 3998 direto.
+ - O painel NÃO mostra nada do cofre, CPF ou conversas.
+ 
+-## 5t. Apple Pay: o iPhone avisa cada compra (atalho "Transação")
++## 5t. Apple Pay (retirado em 12/12/2026)
+ 
+-**Slack (funciona fora de casa, sem VPN).** Mesmo com o PC desligado, o Slack recebe a compra. Quando a ponte volta, ela consulta até 100 mensagens do canal desde o último registro e lança as compras pendentes.
++A integração do Apple Pay (atalho do iPhone → canal #applepay do Slack → gasto) foi **retirada a pedido do dono**: todos os cartões da carteira passaram a vir pelo banco (Pluggy, item 5p), e manter as duas fontes só duplicaria os lançamentos. O código antigo e o que foi cortado de cada arquivo estão em `arquivo-morto\applepay\` (para voltar, é só pedir).
+ 
+-1. No grupo Meu, escreva `applepay token` e guarde o token. A ponte cria o `applepay-token.txt` no primeiro uso. Na inicialização, ela procura ou cria o canal público **#applepay** e entra nele. Para usar outro nome, defina `applePay.canal` no `config.json` e escolha esse canal no passo seguinte.
+-2. Abra o app da ponte em [api.slack.com/apps](https://api.slack.com/apps). Entre em **Incoming Webhooks**, ligue **Activate Incoming Webhooks**, clique em **Add New Webhook to Workspace**, escolha **#applepay**, autorize e copie a URL HTTPS do webhook. Guarde a URL e o token em particular.
+-3. No iPhone, abra **Atalhos** → **Automação** → **+** → **Transação**, escolha o cartão e marque **Executar imediatamente**.
+-4. Adicione **Obter conteúdo de URL**, cole a URL do webhook, escolha o método **POST** e defina o corpo como **JSON**. Crie a chave `text` do tipo Texto e monte `AP|TOKEN|Valor|Comerciante|Cartão`. Substitua `TOKEN` pelo token do grupo Meu e insira as variáveis **Valor**, **Comerciante** e **Cartão** da transação nos campos correspondentes. Se quiser omitir o cartão, deixe o último campo vazio depois do `|`.
+-
+-Cada compra vira um gasto no painel e nos relatórios. Se a ponte ainda precisar aprender a categoria daquele estabelecimento, ela pergunta uma vez (*categoria 12 mercado*). A mesma compra (valor + estabelecimento) em 10 minutos não é lançada duas vezes.
+-
+-**Rede de casa (HTTP).** Com o iPhone no mesmo Wi‑Fi do PC e o painel ligado (`node senha-painel.js` já feito), descubra o IPv4 do PC com `ipconfig` e use `http://IP-DO-PC:3998/api/applepay` em **Obter conteúdo de URL**. Se o Windows perguntar sobre o firewall, libere só para rede privada. Use **POST**, cabeçalho `x-token` com o token e corpo **JSON** de até 2 KB, com `valor` = Valor da transação, `estabelecimento` = Comerciante e `cartao` = Cartão (opcional). Esse receptor aceita só IP privado e até 30 pedidos por hora.
+-
+-Para trocar o token, apague `applepay-token.txt`, use `applepay token` no grupo Meu e atualize o atalho.
++Para encerrar de vez do lado de fora: no iPhone, app **Atalhos** → **Automação** → desligue ou apague a automação "Transação"; no Slack, o canal **#applepay** e o Incoming Webhook podem ser arquivados/apagados quando quiser. O arquivo `applepay-token.txt` desta pasta não é mais usado e pode ser apagado.
+ 
+ ## 5s. IA de reserva: ChatGPT (plano) e DeepSeek (API)
+ 
+--- antes/IDEIAS-PENDENTES.md
++++ depois/IDEIAS-PENDENTES.md
+@@ -2,8 +2,8 @@
+ 
+ Leia primeiro o CONTEXTO-DEEPSEEK.md (regras do dono e como operar). Itens marcados [DONO] dependem de algo que só o Carlos pode fazer (conta, chave, QR, decisão).
+ 
+-## Apple Pay (o dono monta o atalho no iPhone; nós fazemos o lado da ponte)
+-O dono usa cartões que NÃO estão no Open Finance e quer capturar essas compras. Ideia (a validar): automação "Transação" do app Atalhos do iPhone (dispara quando uma compra é feita no Wallet/Apple Pay) enviando valor e estabelecimento para a ponte por um endereço protegido por token, só na rede local (ou VPN privada). A ponte lança o gasto, pergunta a categoria se não souber, e entra no painel e nos relatórios. Precisa: endpoint com token em `ponte.js` (nunca sem autenticação), regra para não duplicar com o que a Pluggy já trouxe (mesmo valor e data), e o dono montar o atalho.
++## Apple Pay: RETIRADO em 12/12/2026
++O dono desistiu: os cartões da carteira agora vêm todos pelo banco (Pluggy) e o Apple Pay só duplicaria os lançamentos. O código antigo está em `arquivo-morto\applepay\`. Não refazer sem ele pedir.
+ 
+ ## A. Depende só de código (pode começar já)
+ 1. Juntar vários avisos num só e deixar a mensagem mais curta, com o detalhe no painel (o dono quer o chat e o número de avisos o menos poluídos possível).
+@@ -48,13 +48,13 @@
+ - **Coordenação**: o Claude coordena e revisa o que o DeepSeek faz (fluxo de melhorias: DeepSeek gera, Claude revisa, dono manda reiniciar).
+ 
+ ## ATUALIZAÇÃO 11/12/2026 (coordenação Claude + ChatGPT + DeepSeek, aplicado no código mas a ponte AINDA NÃO foi reiniciada)
+-FEITO (revisado pelo Claude, 63 testes passando): Apple Pay (receptor /api/applepay + `applepay token`); cartões do painel (vigias e água/calorias, DeepSeek); opção `detalhes` ativa (respostas curtas); avisos juntos no mesmo minuto e comando `avisos foto` (ChatGPT); vigia de memória do Chrome (só mede, grava zap/memoria.jsonl; reciclagem desligada: `zap.reciclar:false`), Whisper fecha após 10 min parado, `fetchMessages` começa com 20 (ChatGPT); foto de produto sem nome vira pergunta `produto N <nome>` e linha "Mais comprados (30 dias)" (ChatGPT); previsão do tempo no resumo da manhã; correção CRLF no aplicador de blocos do DeepSeek.
++FEITO (revisado pelo Claude, 63 testes passando): Apple Pay (receptor /api/applepay + `applepay token`; retirado em 12/12); cartões do painel (vigias e água/calorias, DeepSeek); opção `detalhes` ativa (respostas curtas); avisos juntos no mesmo minuto e comando `avisos foto` (ChatGPT); vigia de memória do Chrome (só mede, grava zap/memoria.jsonl; reciclagem desligada: `zap.reciclar:false`), Whisper fecha após 10 min parado, `fetchMessages` começa com 20 (ChatGPT); foto de produto sem nome vira pergunta `produto N <nome>` e linha "Mais comprados (30 dias)" (ChatGPT); previsão do tempo no resumo da manhã; correção CRLF no aplicador de blocos do DeepSeek.
+ AINDA ABERTO, COM DECISÃO:
+ - `avisos foto` precisa do pacote `jimp` (o Baileys usa para redimensionar): rodar `npm install jimp` na pasta da ponte SÓ com o ok do dono (não instalado).
+ - Reciclagem automática do Chrome: depois de ~48 h de medidas em `zap/memoria.jsonl`, decidir se liga (`zap.reciclar:true` ainda não faz nada, falta implementar o reload seguro).
+ - Calorias com TACO e "Ler mais": não feitos de propósito (TACO só tem APIs de terceiros; "Ler mais" mexe no núcleo do WhatsApp).
+ - Painel com segundo fator (TOTP) e HTTPS: só quando for expor à internet.
+-- Testes ao vivo que dependem do dono: resumo de grupos 21h, menções, comandos por voz, "salvar contato", Apple Pay no iPhone, `avisos foto`, avisos juntos.
++- Testes ao vivo que dependem do dono: resumo de grupos 21h, menções, comandos por voz, "salvar contato", `avisos foto`, avisos juntos.
+ - Medir custo real Claude × ChatGPT × DeepSeek depois de alguns dias (painel e `ia status` já mostram o uso).
+ COMO CONTINUAR COM AGENTES: `node coordenador.js criar <id>`, escrever `multi/<id>.txt` (tarefa), `node coordenador.js codex <id>` (ChatGPT) ou listar arquivos em `multi/<id>.arq` e `node coordenador.js deepseek <id>`; depois `testar`, `diff`, revisar e `aplicar`. Nunca reiniciar sem o ok do dono.
+ 

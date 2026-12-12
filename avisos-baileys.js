@@ -1,0 +1,232 @@
+// Motor Baileys (sem navegador, ~100 MB a menos) para o número de AVISOS. O número principal continua no whatsapp-web.js.
+// Medidas anti-bloqueio: identifica-se como navegador, não baixa histórico, não fica "online" à toa, lê antes de responder,
+// "digita" por um tempo proporcional ao texto, espaça envios, reconexão com espera crescente e NUNCA em laço
+// (cai de volta ao grupo depois de 5 falhas), e não tenta parear de novo se o WhatsApp restringir o número.
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const dorme = (ms) => new Promise((r) => setTimeout(r, ms));
+const entre = (a, b) => a + Math.random() * (b - a);
+
+// Os bytes (segredo da enquete) vão para o arquivo em base64, no mesmo formato que o próprio Baileys usa.
+const codificar = (_, v) => (Buffer.isBuffer(v) || v instanceof Uint8Array || (v && v.type === 'Buffer' && Array.isArray(v.data))
+  ? { type: 'Buffer', data: Buffer.from(v.data || v).toString('base64') } : v);
+const decodificar = (_, v) => (v && typeof v === 'object' && v.type === 'Buffer' && typeof v.data === 'string' ? Buffer.from(v.data, 'base64') : v);
+
+// O Baileys escreve num "logger". Ele fica mudo (senão enche o log), exceto por UM aviso: "não consegui decifrar um toque em enquete".
+// Antes tudo ia para um logger mudo e, quando o voto não decifrava, o toque morria sem deixar rastro.
+function criarLoggerBaileys(log) {
+  const vistos = new Set();
+  const nada = () => {};
+  const falha = (obj, msg) => {
+    if (msg !== 'could not decrypt message addon' || !obj) return;
+    const chave = `${obj.reason}:${obj.key && obj.key.id}`;
+    if (vistos.has(chave) || vistos.size >= 200) return;
+    vistos.add(chave);
+    const oque = obj.kind === 'pollVote' ? 'um toque em enquete' : `um complemento de mensagem (${obj.kind})`;
+    log(`! avisos: não consegui decifrar ${oque} (motivo: ${obj.reason}${obj.err && obj.err.message ? ': ' + obj.err.message : ''}).`);
+  };
+  const l = { level: 'warn', trace: nada, debug: falha, info: nada, warn: falha, error: nada, fatal: nada, child: () => l };
+  return l;
+}
+
+// No voto, cada opção escolhida vem como o hash sha256 do texto da opção, em bytes. O Baileys 7.x entrega esses bytes como
+// Uint8Array puro, e o agregador dele (getAggregateVotesInPollMessage) compara por toString(), que só casa com Buffer:
+// todo toque virava "Unknown" e não fazia nada. Aqui a comparação é por hexadecimal, que vale para os dois tipos.
+const paraHex = (x) => { try { return Buffer.from(x && x.type === 'Buffer' && x.data ? x.data : x).toString('hex'); } catch { return ''; } };
+function nomesVotados(mensagemDaEnquete, voto) {
+  const conteudo = mensagemDaEnquete || {};
+  const chave = Object.keys(conteudo).find((k) => /^pollCreationMessage/.test(k));
+  const opcoes = (chave && conteudo[chave] && conteudo[chave].options) || [];
+  const porHash = new Map(opcoes.map((o) => [crypto.createHash('sha256').update(Buffer.from(o.optionName || '')).digest('hex'), o.optionName || '']));
+  return ((voto && voto.selectedOptions) || []).map((h) => porHash.get(paraHex(h))).filter(Boolean);
+}
+
+function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onVoto, onCaiu, pasta = '.sessao-avisos-baileys', carregarBaileys = () => import('@whiskeysockets/baileys') }) {
+  let sock = null, parado = false, tentativas = 0, enviosHora = [];
+  let fila = Promise.resolve();
+  let ultimoEnvio = -Infinity;
+  const enquetes = new Map(); // id -> mensagem (para decifrar os votos)
+  const votosVistos = new Set();
+  const semEnquete = new Set();
+  let numero = '', enquetesLidas = false;
+  const dirAuth = path.join(base, pasta);
+  const arqEnquetes = path.join(dirAuth, 'enquetes.json');
+  const ligado = () => !!(sock && numero);
+
+  // O voto só se decifra com a mensagem original da enquete. Só na memória, todo reinício "esquecia" as enquetes
+  // anteriores e tocar numa delas não fazia nada; guardadas aqui (na pasta da sessão, que já é privada), continuam valendo.
+  function lerEnquetes() {
+    if (enquetesLidas) return;
+    enquetesLidas = true;
+    try {
+      for (const [id, v] of JSON.parse(fs.readFileSync(arqEnquetes, 'utf8'), decodificar)) if (id && v && v.message && !enquetes.has(id)) enquetes.set(id, v);
+    } catch (e) { if (e.code !== 'ENOENT') log(`! avisos: não consegui ler as enquetes guardadas (${e.message}); só valem as novas.`); }
+  }
+  function guardarEnquetes() {
+    try {
+      fs.mkdirSync(dirAuth, { recursive: true });
+      fs.writeFileSync(arqEnquetes + '.tmp', JSON.stringify([...enquetes], codificar));
+      fs.renameSync(arqEnquetes + '.tmp', arqEnquetes);
+    } catch (e) { log(`! avisos: não consegui guardar a enquete (${e.message}); tocar nela depois de um reinício pode não valer.`); }
+  }
+
+  async function iniciar() {
+    if (sock) return;
+    parado = false;
+    lerEnquetes();
+    const B = await carregarBaileys();
+    const makeWASocket = B.default || B.makeWASocket;
+    const { state, saveCreds } = await B.useMultiFileAuthState(dirAuth);
+    let version; try { version = (await B.fetchLatestBaileysVersion()).version; } catch { /* usa a versão embutida */ }
+    if (parado) return;
+    const logger = criarLoggerBaileys(log);
+    const s = (sock = makeWASocket({
+      auth: state, logger, ...(version ? { version } : {}),
+      browser: B.Browsers.macOS('Chrome'),
+      printQRInTerminal: false, syncFullHistory: false, markOnlineOnConnect: false, generateHighQualityLinkPreview: false,
+      getMessage: async (key) => (enquetes.get(key.id) || {}).message,
+    }));
+    s.ev.on('creds.update', saveCreds);
+    s.ev.on('connection.update', async (u) => {
+      if (sock !== s) return;
+      const { connection, lastDisconnect, qr } = u;
+      if (qr) { try { await onQr(qr); } catch (e) { log(`! avisos: QR: ${e.message}`); } }
+      if (connection === 'open') {
+        tentativas = 0; numero = String((s.user && s.user.id) || '').split(':')[0].split('@')[0];
+        log(`avisos (Baileys): conectado como ${numero}.`); onPronto(numero);
+      }
+      if (connection === 'close') {
+        const cod = lastDisconnect && lastDisconnect.error && lastDisconnect.error.output && lastDisconnect.error.output.statusCode;
+        sock = null; numero = '';
+        if (parado) return;
+        // 401 = desconectado pelo celular; 403/463/475 = restrição/bloqueio. Nesses casos NÃO tenta de novo (re-parear piora).
+        if ([401, 403, 463, 475].includes(cod) || cod === B.DisconnectReason.loggedOut) { log(`! avisos (Baileys): sessão encerrada/restrita (código ${cod}). Não vou reconectar sozinho.`); onCaiu(`código ${cod}`, true); return; }
+        if (++tentativas > 5) { log('! avisos (Baileys): 5 falhas seguidas; paro de tentar.'); onCaiu('falhas seguidas', false); return; }
+        const espera = Math.min(10 * 60000, 30000 * 2 ** (tentativas - 1)) * entre(0.9, 1.3);
+        log(`avisos (Baileys): caiu (${cod || '?'}); tentativa ${tentativas}/5 em ${Math.round(espera / 1000)} s.`);
+        setTimeout(() => { if (!parado) iniciar().catch((e) => log(`! avisos: ${e.message}`)); }, espera);
+      }
+    });
+    s.ev.on('messages.upsert', async ({ messages, type }) => {
+      if (type !== 'notify') return;
+      for (const m of messages) {
+        try {
+          if (!m.message || m.key.fromMe || /@g\.us$|status@broadcast|@newsletter$/.test(m.key.remoteJid || '')) continue;
+          const msg = paraMsg(m, B, s, logger);
+          if (!msg) continue;
+          await onMensagem(msg, m, { responder: (jid, texto) => enviarTexto(jid, texto, m.key) });
+        } catch (e) { log(`! avisos: ${e.message}`); }
+      }
+    });
+    s.ev.on('messages.update', async (ups) => {
+      for (const up of ups) {
+        try {
+          if (!up.update || !up.update.pollUpdates) continue;
+          const original = enquetes.get(up.key.id);
+          if (!original) {
+            if (!semEnquete.has(up.key.id) && semEnquete.size < 200) { semEnquete.add(up.key.id); log('avisos: alguém tocou numa enquete que não tenho mais (é de antes de eu guardar as enquetes); ignorei.'); }
+            continue;
+          }
+          for (const pu of up.update.pollUpdates) {
+            const escolhidas = nomesVotados(original.message, pu && pu.vote);
+            if (!escolhidas.length) {
+              // voto retirado (nenhuma opção) é normal; opção que não bate com nenhuma da enquete é defeito e fica no log
+              const quantas = pu && pu.vote && pu.vote.selectedOptions ? pu.vote.selectedOptions.length : 0;
+              if (quantas) log(`! avisos: um toque numa enquete não bate com nenhuma das opções (${quantas} escolhida(s)); ignorei.`);
+              continue;
+            }
+            // cada toque tem o próprio código; o mesmo toque entregue duas vezes só vale uma, mas tocar de novo na mesma opção vale
+            const idVoto = (pu.pollUpdateMessageKey && pu.pollUpdateMessageKey.id) || `${up.key.id}:${escolhidas[0]}`;
+            if (votosVistos.has(idVoto)) continue;
+            votosVistos.add(idVoto); if (votosVistos.size > 500) votosVistos.delete(votosVistos.values().next().value);
+            log(`avisos: toque na enquete: "${escolhidas[0]}".`);
+            await onVoto(escolhidas[0], original.jid, { responder: (jid, texto) => enviarTexto(jid, texto) });
+          }
+        } catch (e) { log(`! avisos: voto: ${e.message}`); }
+      }
+    });
+  }
+
+  function paraMsg(m, B, s, logger) {
+    const x = m.message;
+    const img = x.imageMessage, aud = x.audioMessage, doc = x.documentMessage;
+    const texto = x.conversation || (x.extendedTextMessage && x.extendedTextMessage.text) || (img && img.caption) || (doc && doc.caption) || '';
+    const type = img ? 'image' : aud ? (aud.ptt ? 'ptt' : 'audio') : doc ? 'document' : (texto ? 'chat' : null);
+    if (!type) return null;
+    return {
+      from: m.key.remoteJid, body: texto, type, fromMe: false, hasMedia: !!(img || aud || doc),
+      async downloadMedia() {
+        const buf = await B.downloadMediaMessage(m, 'buffer', {}, { logger, reuploadRequest: s.updateMediaMessage });
+        const mt = (img || aud || doc).mimetype || 'application/octet-stream';
+        return { mimetype: mt, data: Buffer.from(buf).toString('base64'), filename: (doc && doc.fileName) || null };
+      },
+    };
+  }
+
+  async function digitar(s, jid, tamanho, chaveLida) {
+    try {
+      if (chaveLida) { await dorme(entre(1000, 3000)); await s.readMessages([chaveLida]); }
+      await s.presenceSubscribe(jid);
+      await s.sendPresenceUpdate('composing', jid);
+      await dorme(Math.min(8000, entre(1500, 2500) + tamanho * 35));
+      await s.sendPresenceUpdate('paused', jid);
+    } catch { /* presença é só aparência */ }
+  }
+
+  /** Serializa as operações do número de avisos e aplica o espaçamento e o limite de 40/h. */
+  function enfileirar(acao, { jid, tamanho, chaveLida, limite = Infinity } = {}) {
+    if (!ligado()) return Promise.reject(new Error('avisos desconectado'));
+    const s = sock;
+    const erroPrazo = 'acabou o tempo de espera do aviso';
+    let timer, expirou = false;
+    const conferir = () => {
+      if (sock !== s || !ligado()) throw new Error('avisos desconectado');
+      if (expirou || Date.now() > limite) throw new Error(erroPrazo);
+    };
+    const envio = fila.then(async () => {
+      conferir();
+      const agora = Date.now();
+      enviosHora = enviosHora.filter((t) => agora - t < 3600000);
+      if (enviosHora.length >= 40) throw new Error('limite de 40 envios por hora no número de avisos');
+      const sobra = 4000 - (agora - ultimoEnvio);
+      if (sobra > 0) {
+        if (agora + sobra >= limite) throw new Error(erroPrazo);
+        await dorme(sobra + (agora + sobra + 1500 < limite ? entre(0, 1500) : 0));
+      }
+      conferir();
+      if (jid && limite - Date.now() > 8000) await digitar(s, jid, tamanho, chaveLida);
+      conferir();
+      clearTimeout(timer); // a entrega já começou; não deve sair também no grupo por causa do prazo da fila
+      enviosHora.push(Date.now());
+      try { return await acao(s); }
+      finally { ultimoEnvio = Date.now(); }
+    });
+    fila = envio.catch(() => {});
+    if (limite === Infinity) return envio;
+
+    const prazo = new Promise((_, falha) => {
+      timer = setTimeout(() => { expirou = true; falha(new Error(erroPrazo)); }, Math.max(0, limite - Date.now()));
+    });
+    return Promise.race([envio, prazo]).finally(() => clearTimeout(timer));
+  }
+  function enviarTexto(jid, texto, chaveLida = null, limite) {
+    const text = String(texto);
+    return enfileirar((s) => s.sendMessage(jid, { text }), { jid, tamanho: text.length, chaveLida, limite });
+  }
+  async function enviarEnquete(jid, titulo, opcoes) {
+    const r = await enfileirar((s) => s.sendMessage(jid, { poll: { name: titulo, values: opcoes, selectableCount: 1 } }), { jid, tamanho: 20 });
+    if (r && r.key) { enquetes.set(r.key.id, { message: r.message, jid }); if (enquetes.size > 40) enquetes.delete(enquetes.keys().next().value); guardarEnquetes(); }
+    return r;
+  }
+  function trocarFoto(imagem) {
+    return enfileirar((s) => s.updateProfilePicture(s.user.id, imagem));
+  }
+  async function destruir() {
+    parado = true; const s = sock; sock = null; numero = '';
+    try { if (s) s.end(undefined); } catch { /* já fechado */ }
+  }
+  return { iniciar, enviarTexto, enviarEnquete, trocarFoto, destruir, numero: () => numero, ligado };
+}
+module.exports = { criarMotorBaileys, nomesVotados, criarLoggerBaileys };

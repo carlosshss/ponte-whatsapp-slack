@@ -1,0 +1,9 @@
+Apple Pay retirado em 12/12/2026, a pedido do dono: todos os cartoes da carteira passaram a vir pelo banco (Pluggy),
+entao o atalho do iPhone so duplicaria os lancamentos.
+
+Aqui ficou:
+- applepay-slack.js  -> o modulo que lia o canal #applepay do Slack (compra do atalho -> gasto)
+- retirada-12-12.diff -> tudo o que foi cortado de ponte.js, extras.js, painel.js, painel-web/app.js, teste.js, LEIAME.md e IDEIAS-PENDENTES.md
+                         (linhas com "-" sao as que existiam; para voltar, desfazer o diff e recolocar o modulo na pasta principal)
+
+Nada foi apagado do Slack nem do iPhone. O arquivo applepay-token.txt na pasta principal nao e mais usado.

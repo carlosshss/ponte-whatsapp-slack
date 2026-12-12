@@ -1,0 +1,2129 @@
+// Ponte WhatsApp ⇄ Slack
+// ---------------------------------------------------------------------------
+// Espelha as conversas dos números autorizados em config.json, cada um num
+// canal #wa-<apelido> do Slack. O que for escrito nesses canais (por você ou
+// pelo Claude) é enviado no WhatsApp, só para contatos com permissão
+// "responder". O canal #wa-controle aceita comandos para incluir números.
+//
+//   npm start             liga a ponte
+//   npm run descobrir     só conecta no WhatsApp e lista conversas/remetentes
+//                         (para descobrir o número certo de cada empresa)
+// ---------------------------------------------------------------------------
+
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const http = require('http');
+const { spawn } = require('child_process');
+const u = require('./util');
+
+const BASE = __dirname;
+const ARQ_CONFIG = path.join(BASE, 'config.json');
+const ARQ_EXEMPLO = path.join(BASE, 'config.exemplo.json');
+const ARQ_ESTADO = path.join(BASE, 'estado.json');
+const ARQ_QR = path.join(BASE, 'qr.html');
+const PASTA_SESSAO = path.join(BASE, '.sessao-whatsapp');
+const MODO_DESCOBRIR = process.argv.includes('--descobrir');
+
+const ARQ_LOG = path.join(BASE, 'ponte.log');
+const saude = require('./saude');
+const registro = saude.criarRegistro({ base: __dirname });
+function log(...a) {
+  const linha = `[${new Date().toLocaleTimeString('pt-BR')}] ${a.join(' ')}`;
+  const t0 = String(a[0] || '');
+  if (t0.startsWith('!') || t0.startsWith('[ERRO]')) { try { registro.contar('erros', { detalhe: a.join(' ').replace(/^!\s*/, '') }); } catch { /* ignora */ } }
+  console.log(linha);
+  try {
+    if (fs.existsSync(ARQ_LOG) && fs.statSync(ARQ_LOG).size > 1024 * 1024) fs.renameSync(ARQ_LOG, ARQ_LOG + '.1');
+    const hoje = new Date();
+    fs.appendFileSync(ARQ_LOG, `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}-${String(hoje.getDate()).padStart(2, '0')} ${linha}\n`);
+  } catch { /* log é opcional */ }
+}
+const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ----------------------------------------------------------------- config
+if (!fs.existsSync(ARQ_CONFIG)) {
+  fs.copyFileSync(ARQ_EXEMPLO, ARQ_CONFIG);
+  console.log('Criei o config.json, ainda sem números autorizados. Inclua números nele');
+  console.log('ou pelo canal #wa-controle do Slack (comando "novo").');
+}
+
+let cfgBruto;
+let cfg;
+try {
+  cfgBruto = JSON.parse(fs.readFileSync(ARQ_CONFIG, 'utf8'));
+  cfg = u.validarConfig(cfgBruto);
+} catch (e) {
+  console.error(`[ERRO] config.json: ${e.message}`);
+  process.exit(2);
+}
+
+function salvarConfig() {
+  cfgBruto.contatos = cfg.contatos.map(({ numero, apelido, permissao, adicionadoEm, adicionadoPor, obs }) => {
+    const c = { numero, apelido, permissao };
+    if (obs) c.obs = obs;
+    if (adicionadoPor) c.adicionadoPor = adicionadoPor;
+    if (adicionadoEm) c.adicionadoEm = adicionadoEm;
+    return c;
+  });
+  const tmp = ARQ_CONFIG + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(cfgBruto, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmp, ARQ_CONFIG);
+}
+
+// ----------------------------------------------------------------- estado
+// Guarda o que já foi espelhado, para não repetir nem perder mensagens
+// quando a ponte reinicia.
+let estado = {
+  slackDono: null,
+  controle: null,
+  canais: {},          // apelido -> id do canal no Slack
+  ultimoWaTs: {},      // apelido -> timestamp (s) da última mensagem espelhada
+  vistos: {},          // apelido -> ids de mensagens do WhatsApp já espelhadas
+  slackVistoAte: null, // até quando a ponte estava ouvindo o Slack (s)
+  slackProcessadas: [],// "canal:ts" das mensagens do Slack já tratadas
+  novos: { dia: null, qtd: 0 },
+};
+try {
+  if (fs.existsSync(ARQ_ESTADO)) estado = { ...estado, ...JSON.parse(fs.readFileSync(ARQ_ESTADO, 'utf8')) };
+} catch (e) {
+  log(`! estado.json ilegível, começando do zero (${e.message})`);
+}
+let timerEstado = null;
+function salvarEstado(jaa = false) {
+  const gravar = () => {
+    timerEstado = null;
+    const tmp = ARQ_ESTADO + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(estado), 'utf8');
+    fs.renameSync(tmp, ARQ_ESTADO);
+  };
+  if (jaa) {
+    if (timerEstado) clearTimeout(timerEstado);
+    return gravar();
+  }
+  if (!timerEstado) timerEstado = setTimeout(gravar, 500);
+}
+
+function jaVisto(c, id) {
+  return (estado.vistos[c.apelido] || []).includes(id);
+}
+function marcarVisto(c, id, ts) {
+  const lista = estado.vistos[c.apelido] || (estado.vistos[c.apelido] = []);
+  if (!lista.includes(id)) lista.push(id);
+  if (lista.length > 300) lista.splice(0, lista.length - 300);
+  if (ts && ts > (estado.ultimoWaTs[c.apelido] || 0)) estado.ultimoWaTs[c.apelido] = ts;
+  salvarEstado();
+}
+
+// Fila por contato: mantém a ordem das mensagens e evita corridas entre o
+// envio pela ponte e o eco que o WhatsApp devolve.
+const filas = new Map();
+function enfileirar(chave, fn) {
+  const anterior = filas.get(chave) || Promise.resolve();
+  const proxima = anterior.then(fn).catch((e) => log(`! ${chave}: ${e.message}`));
+  filas.set(chave, proxima);
+  return proxima;
+}
+
+// ----------------------------------------------------------------- navegador
+function acharNavegador() {
+  if (process.env.NAVEGADOR) return process.env.NAVEGADOR;
+  const pf = process.env.ProgramFiles || 'C:\\Program Files';
+  const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const local = process.env.LOCALAPPDATA || '';
+  const candidatos = [
+    path.join(pf, 'Google\\Chrome\\Application\\chrome.exe'),
+    path.join(pf86, 'Google\\Chrome\\Application\\chrome.exe'),
+    path.join(local, 'Google\\Chrome\\Application\\chrome.exe'),
+    path.join(pf86, 'Microsoft\\Edge\\Application\\msedge.exe'),
+    path.join(pf, 'Microsoft\\Edge\\Application\\msedge.exe'),
+  ];
+  return candidatos.find((p) => fs.existsSync(p));
+}
+
+function abrirNoWindows(arquivo) {
+  if (process.platform !== 'win32' || process.env.PONTE_NAO_ABRIR) return;
+  spawn('cmd', ['/c', 'start', '', arquivo], { detached: true, stdio: 'ignore' }).unref();
+}
+
+function paginaQr(corpo, recarregar) {
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">
+${recarregar ? '<meta http-equiv="refresh" content="5">' : ''}
+<title>Ponte WhatsApp</title>
+<style>body{font-family:Segoe UI,Arial,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:90vh;color:#1f2933}
+p{max-width:420px;text-align:center;line-height:1.5}</style></head><body>${corpo}</body></html>`;
+}
+
+// ----------------------------------------------------------------- WhatsApp
+const { Client, LocalAuth } = require('whatsapp-web.js');
+const ARGS_NAVEGADOR = [
+  '--disable-gpu', '--disable-software-rasterizer', '--disable-extensions', '--disable-sync', '--disable-default-apps',
+  '--disable-translate', '--disable-notifications', '--mute-audio', '--no-first-run', '--no-default-browser-check',
+  '--disable-background-networking', '--disable-component-update', '--disable-features=TranslateUI,MediaRouter,OptimizationHints',
+  '--js-flags=--max-old-space-size=384',
+];
+
+/** Cliente local (Chrome). Só é criado se a estação (zap.js) não for usada. */
+function criarClienteLocal() {
+  return new Client({
+    authStrategy: new LocalAuth({ dataPath: PASTA_SESSAO }),
+    // navegador enxuto (menos memória): sem GPU, sem extensões, teto de memória do JS
+    puppeteer: { headless: true, executablePath: acharNavegador(), args: ARGS_NAVEGADOR },
+    // o agente padrão da biblioteca (Chrome 101) faz o WhatsApp Web travar
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+    authTimeoutMs: 90000,
+  });
+}
+// Intermediário: os eventos são registrados antes de sabermos se o WhatsApp é local ou a
+// estação (zap.js). Ficam guardados e são repassados quando o cliente é anexado no boot.
+let clienteReal = null;
+const eventosPendentes = [];
+const wa = new Proxy({}, {
+  get(_alvo, chave) {
+    if (chave === 'anexar') return (c) => { clienteReal = c; for (const [e, f] of eventosPendentes) clienteReal.on(e, f); eventosPendentes.length = 0; return c; };
+    if (chave === 'on') return (evento, fn) => { if (clienteReal) clienteReal.on(evento, fn); else eventosPendentes.push([evento, fn]); return wa; };
+    if (!clienteReal) return undefined;
+    const v = clienteReal[chave];
+    return typeof v === 'function' ? v.bind(clienteReal) : v;
+  },
+  set(_alvo, chave, valor) { if (clienteReal) clienteReal[chave] = valor; return true; },
+});
+let waPronto = false;
+let qrAberto = false;
+
+/** Número da sessão (mesmo caída, a estação lembra o último que entrou). */
+function meuNumero() {
+  return estado.numeroWhatsapp || (wa.info && wa.info.wid && wa.info.wid.user) || '';
+}
+
+/** Guarda o número da sessão: é ele que diz QUAL WhatsApp precisa entrar de novo. */
+function lembrarMeuNumero() {
+  const n = (wa.info && wa.info.wid && wa.info.wid.user) || '';
+  if (!n || n === estado.numeroWhatsapp) return;
+  estado.numeroWhatsapp = n;
+  salvarEstado();
+}
+
+// Um aviso por queda: o QR muda a cada ~20 s e não pode virar enxurrada no Slack.
+let avisoLoginFeito = false;
+
+/** Avisa no #wa-controle (e no Windows) que o WhatsApp caiu, com o número e como entrar. */
+async function avisarLoginPendente() {
+  if (avisoLoginFeito || !slackPronto || !estado.controle) return;
+  avisoLoginFeito = true;
+  const numero = meuNumero();
+  const quem = numero ? formatarNumero(numero) : 'o número principal';
+  await avisarControle([
+    `:key: *O WhatsApp ${numero ? 'de ' + quem : quem} caiu e precisa entrar de novo.*`,
+    `• Sem tela no PC: escreva \`codigo\` aqui que eu gero um código de pareamento para ${quem} (ou \`codigo 47 99999-9999\` para outro número).`,
+    '• Com tela: abra o `qr.html` desta pasta e escaneie o QR code.',
+    'Enquanto isso a ponte continua no Slack, mas não lê nem envia WhatsApp.',
+  ].join('\n'));
+  require('./notificar').notificarWindows('Ponte: WhatsApp precisa entrar de novo',
+    `${quem}: escreva "codigo" no #wa-controle ou escaneie o QR no PC.`, log);
+  log(`! login necessário no WhatsApp ${quem}`);
+}
+
+wa.on('qr', async (qr) => {
+  waPronto = false;
+  const numero = meuNumero();
+  log(`Escaneie o QR code${numero ? ' (WhatsApp de ' + formatarNumero(numero) + ')' : ''}: WhatsApp no celular → Configurações → Aparelhos conectados → Conectar aparelho.`);
+  try {
+    require('qrcode-terminal').generate(qr, { small: true });
+    const img = await require('qrcode').toDataURL(qr, { margin: 2, scale: 8 });
+    fs.writeFileSync(ARQ_QR, paginaQr(
+      `<h2>Conecte ${numero ? 'o WhatsApp de ' + formatarNumero(numero) : 'o WhatsApp'}</h2>` +
+      `<img src="${img}" alt="QR code">` +
+      '<p>No celular: WhatsApp → Configurações → <b>Aparelhos conectados</b> → <b>Conectar aparelho</b>, e aponte para este código. Ele muda a cada poucos segundos; esta página se atualiza sozinha.</p>' +
+      '<p><b>Sem tela no PC?</b> No Slack, em #wa-controle, escreva <code>codigo</code>: a ponte gera um código de pareamento para digitar em <b>Conectar com número de telefone</b>.</p>',
+      true,
+    ));
+    if (!qrAberto) {
+      qrAberto = true;
+      abrirNoWindows(ARQ_QR);
+    }
+  } catch (e) {
+    log(`! não consegui gerar a página do QR: ${e.message}`);
+  }
+  avisarLoginPendente().catch(() => {});
+});
+
+wa.on('authenticated', () => log('WhatsApp autenticado.'));
+wa.on('change_state', (s) => log(`estado do WhatsApp: ${s}`));
+wa.on('auth_failure', (m) => log(`! falha na autenticação do WhatsApp: ${m}`));
+
+wa.on('disconnected', async (motivo) => {
+  waPronto = false;
+  log(`! WhatsApp desconectado (${motivo}). Encerrando para reiniciar.`);
+  await avisarControle(`:red_circle: WhatsApp desconectado (${motivo}). A ponte vai reiniciar; para entrar de novo escreva \`codigo\` no #wa-controle ou escaneie o QR no PC.`);
+  encerrar(1);
+});
+
+// ----------------------------------------------------------------- contatos
+const porId = new Map();      // id do WhatsApp (@c.us ou @lid) -> contato
+const naoAutorizados = new Set();
+
+function contatoPorApelido(apelido) {
+  return cfg.contatos.find((c) => c.apelido === apelido);
+}
+function contatoPorNumero(numero) {
+  const vs = u.variantesNumero(numero);
+  return cfg.contatos.find((c) => u.variantesNumero(c.numero).some((v) => vs.includes(v)));
+}
+function contatoPorCanal(canal) {
+  return cfg.contatos.find((c) => estado.canais[c.apelido] === canal);
+}
+
+async function resolverContato(c) {
+  c.ids = new Set(u.variantesNumero(c.numero).map((n) => n + '@c.us'));
+  c.chatId = null;
+  try {
+    const wid = await wa.getNumberId(c.numero);
+    if (wid) c.chatId = wid._serialized;
+  } catch (e) {
+    log(`! ${c.apelido}: erro ao consultar o número (${e.message})`);
+  }
+  if (!c.chatId) {
+    log(`! ${c.apelido}: o número ${c.numero} não está no WhatsApp`);
+  } else {
+    c.ids.add(c.chatId);
+    try {
+      const [r] = await wa.getContactLidAndPhone([c.chatId]);
+      if (r && r.lid) c.ids.add(r.lid);
+      if (r && r.pn) c.ids.add(r.pn);
+    } catch { /* versão sem LID: tudo bem */ }
+  }
+  for (const id of c.ids) porId.set(id, c);
+  naoAutorizados.clear();
+}
+
+function esquecerContato(c) {
+  for (const [id, x] of porId) if (x === c) porId.delete(id);
+}
+
+async function contatoDaMensagem(msg) {
+  const outro = msg.fromMe ? msg.to : msg.from;
+  if (!outro || !/@(c\.us|lid)$/.test(outro)) return null; // grupos, status, canais
+  if (porId.has(outro)) return porId.get(outro);
+  if (naoAutorizados.has(outro)) return null;
+  if (outro.endsWith('@lid')) {
+    try {
+      const [r] = await wa.getContactLidAndPhone([outro]);
+      if (r && r.pn && porId.has(r.pn)) {
+        const c = porId.get(r.pn);
+        porId.set(outro, c);
+        c.ids.add(outro);
+        return c;
+      }
+    } catch { /* ignora */ }
+  }
+  naoAutorizados.add(outro);
+  return null;
+}
+
+// ----------------------------------------------------------------- códigos
+const codigos = [];
+const esperando = new Set();
+
+function registrarCodigo(c, codigo, msg) {
+  const item = {
+    codigo,
+    de: c.apelido,
+    numero: c.numero,
+    texto: msg.body,
+    recebidoEm: new Date(msg.timestamp * 1000).toISOString(),
+    _ms: msg.timestamp * 1000,
+    usado: false,
+  };
+  codigos.push(item);
+  if (codigos.length > 50) codigos.shift();
+  for (const w of esperando) w.verificar();
+}
+
+function pegarCodigo(de, desdeMs) {
+  for (let i = codigos.length - 1; i >= 0; i--) {
+    const k = codigos[i];
+    if (k.usado || k._ms < desdeMs) continue;
+    if (de && k.de !== de) continue;
+    k.usado = true;
+    const { _ms, usado, ...resposta } = k;
+    return resposta;
+  }
+  return null;
+}
+
+async function comandoGrupoReal(t, bruto) {
+  // t vem de normalizarOpcao, que troca / , - : por espaço; datas ("15/03"), preços ("89,90") e links precisam da pontuação.
+  // "suave" tira só acentos e maiúsculas (mesmo tamanho do original, para recortar o texto) e o ponto final.
+  const orig = String(bruto || t);
+  // frase do dia a dia ("quanto gastei esse mês?", "como estão as melhorias?") vira o comando de verdade (intencoes.js)
+  const via = require('./intencoes').traduzir(orig);
+  if (via && via !== t) return comandoGrupoReal(via, via);
+  const suave = orig.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[?!.]+\s*$/, '').trim();
+  const semEmoji = suave.replace(/\p{Extended_Pictographic}|\u200d|\ufe0f/gu, '').replace(/\s+/g, ' ').trim();
+  if (/^(balanco|balanco (financeiro|geral)|resumo financeiro|situacao financeira|minha situacao|como (estao|esta) (as |minhas |a minha )?financas|minhas financas|financas)$/.test(t)) return balancoFinanceiro();
+  // status, ajuda, pesquisas e contatos: agora valem no grupo "Meu" e no número de avisos (antes só no grupo)
+  return (agente ? await agente.comandoMeta(t, bruto) : null)
+    || (barbeiro ? await barbeiro.comando(t, bruto) : null)
+    || (statusIA ? await statusIA.comando(t) : null)
+    || (melhorias ? melhorias.comando(t, bruto) : null)
+    || (opcoes ? opcoes.comando(t) : null)
+    || (banco ? banco.comando(t) : null)
+    || (avisos ? await avisos.comando(semEmoji) : null)
+    || (lembretes ? lembretes.comando(t) || lembretes.comando(semEmoji) : null)
+    || (compromissos ? await compromissos.comando(suave, bruto) : null)
+    || (empresas ? empresas.comando(t) : null)
+    || (contas ? contas.comando(suave) : null)
+    || (extras ? await extras.comando(suave, bruto) : null)
+    || (bemestar ? await bemestar.comando(suave, bruto) : null)
+    || (mercado ? await mercado.comando(suave, bruto) : null)
+    || (grupos ? await grupos.comando(t) : null)
+    || (financas ? await financas.comando(t) : null)
+    || (caixa ? await caixa.comando(t) : null);
+}
+/** "balanço": junta saldo e cartões do banco, gastos do mês, contas lançadas e vencimentos numa mensagem só (só lê; sem IA). */
+async function balancoFinanceiro() {
+  const tenta = async (f) => { try { return await f(); } catch (e) { log('! balanço: ' + e.message); return null; } };
+  const dados = financas && financas.pluggyOk() ? await tenta(() => financas.balanco()) : null;
+  const gastos = extras ? await tenta(() => extras.comando('gastos', 'gastos')) : null;
+  const mes = contas ? await tenta(() => contas.comando('contas')) : null;
+  const pagar = contas ? await tenta(() => contas.comando('a pagar')) : null;
+  return require('./financas').textoBalanco({ dados, gastos, mes, pagar });
+}
+/** Partes do "status" que vêm dos módulos da ponte. Cada uma falha sozinha: um módulo com defeito não derruba o resto. */
+async function statusExtra() {
+  const sai = { esperando: [], rodando: [], proximos: [], ia: '', conexoes: '' };
+  const tenta = (nome, f) => { try { f(); } catch (e) { log(`! status (${nome}): ${e.message}`); } };
+  const hm = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  tenta('melhorias', () => {
+    for (const i of (melhorias ? melhorias.abertas() : [])) {
+      const nome = `Melhoria ${i.id} (${i.texto.slice(0, 50)})`;
+      if (i.estado === 'pronta') sai.esperando.push(`${nome}: pronta, falta aplicar (*aplicar ${i.id}* ou *descartar ${i.id}*)`);
+      else if (i.estado === 'falhou') sai.esperando.push(`${nome}: não deu certo (*fazer ${i.id}* tenta de novo)`);
+      else if (i.esperaVoce) sai.esperando.push(`${nome}: espera sua decisão (*fazer ${i.id}* ou *descartar ${i.id}*)`);
+      else sai.rodando.push(`${nome}: ${i.estado === 'fazendo' ? 'sendo feita' : 'estou pensando'}`);
+    }
+  });
+  tenta('banco', () => { const n = banco ? banco.pendentes().length : 0; if (n) sai.esperando.push(`${n} saída(s) do banco sem explicação (*sem explicação*)`); });
+  tenta('pesquisas', () => {
+    for (const i of Object.values((estado.pesquisas && estado.pesquisas.itens) || {})) {
+      if (i.situacao === 'andamento') sai.rodando.push(`Pesquisa ${i.n}: ${String(i.tema).slice(0, 60)}`);
+      else if (i.situacao === 'pausada') sai.rodando.push(`Pesquisa ${i.n} pausada${i.voltaEm ? ` (volta às ${hm(i.voltaEm)})` : ''}: ${String(i.tema).slice(0, 50)}`);
+    }
+  });
+  tenta('ia', () => {
+    const lim = estado.limiteUso && Number(estado.limiteUso.voltaEm) > Date.now() ? estado.limiteUso : null;
+    sai.ia = `${estado.iaModo === 'deepseek' ? 'DeepSeek no comando' : 'Claude responde primeiro'}${lim ? `; Claude pausado até ${hm(lim.voltaEm)}` : ''}`;
+  });
+  tenta('conexoes', () => {
+    const fora = [];
+    if (!waPronto) fora.push('WhatsApp');
+    if (!slackPronto) fora.push('Slack');
+    if (estado.avisos && estado.avisos.ativo && avisos && !avisos.pronto()) fora.push('número de avisos');
+    sai.conexoes = fora.length ? `⚠️ sem conexão: ${fora.join(', ')}` : 'tudo conectado';
+  });
+  tenta('agenda', () => {
+    const agora = new Date();
+    const dias = (q) => Math.round((new Date(q.getFullYear(), q.getMonth(), q.getDate()) - new Date(agora.getFullYear(), agora.getMonth(), agora.getDate())) / 86400000);
+    const itens = ((estado.compromissos && estado.compromissos.itens) || []).map((it) => ({ it, q: new Date(it.quando) })).map((x) => ({ ...x, n: dias(x.q) }));
+    for (const x of itens.filter((y) => y.n >= 0 && y.n <= 1).sort((a, b) => a.q - b.q).slice(0, 5)) {
+      const comHora = x.it.temHora !== false && !['prazo', 'aniversario', 'manutencao'].includes(x.it.tipo);
+      sai.proximos.push(`${x.n === 0 ? 'Hoje' : 'Amanhã'}${comHora ? ` ${hm(x.q)}` : ''} — ${x.it.texto}`);
+    }
+    const v = contas ? contas.vencimentos() : '';
+    if (v) sai.proximos.push(v.replace(/^💸\s*/, ''));
+  });
+  return sai;
+}
+function comandoGrupoTeste(bruto) {
+  return comandoGrupoReal(u.normalizarOpcao(bruto).replace(/[?!.]+$/, '').trim(), bruto);
+}
+
+/** Claude para tarefas de segundo plano: 'fundo' vira o modelo barato (cfg.modeloFundo, padrão haiku) para o limite de uso durar. */
+function claudeFundo(modelo, entrada, sistema, op) {
+  const r = require('./rascunho');
+  return r.perguntarAoClaude(r.acharClaude(cfg), modelo === 'fundo' ? (cfg.modeloFundo || 'haiku') : modelo, entrada, sistema, op);
+}
+
+function iniciarServidorLocal() {
+  const servidor = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const responder = (status, corpo) => {
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(corpo));
+    };
+    if (url.pathname === '/status') {
+      return responder(200, {
+        whatsapp: waPronto ? 'conectado' : 'desconectado',
+        numero: meuNumero(),
+        precisaLogin: !waPronto,
+        slack: slackPronto ? 'conectado' : 'desconectado',
+        contatos: cfg.contatos.map((c) => ({ apelido: c.apelido, permissao: c.permissao, temWhatsapp: !!c.chatId })),
+        agente: agente ? agente.status() : null,
+      });
+    }
+    // manda um aviso pelo número de avisos (usado por mim para mandar status ao dono)
+    if (url.pathname === '/avisar' && req.method === 'POST') {
+      const texto = String(url.searchParams.get('texto') || '').slice(0, 1500);
+      const tipo = String(url.searchParams.get('tipo') || 'resumos');
+      if (!texto) return responder(400, { erro: 'faltou texto' });
+      if (!waPronto) return responder(503, { erro: 'WhatsApp desconectado' });
+      return avisos.enviar(texto, tipo, { imediato: true })
+        .then(() => responder(200, { ok: true }))
+        .catch((e) => responder(500, { erro: e.message }));
+    }
+    if (url.pathname === '/depurar') {
+      // campos brutos das últimas mensagens de um contato (para entender formatos novos)
+      const c = contatoPorApelido(u.normalizarApelido(url.searchParams.get('de') || ''));
+      if (!c || !c.chatId || !waPronto) return responder(404, { erro: 'contato ou WhatsApp indisponível' });
+      const n = Math.min(Number(url.searchParams.get('n') || 5), 20);
+      wa.getChatById(c.chatId)
+        .then((chat) => chat.fetchMessages({ limit: n }))
+        .then((msgs) => responder(200, msgs.map((m) => {
+          const d = { ...m._data };
+          for (const k of ['body', 'caption']) if (typeof d[k] === 'string' && d[k].length > 300) d[k] = d[k].slice(0, 300) + '…';
+          delete d.mediaData; delete d.deprecatedMms3Url; delete d.directPath; delete d.mediaKey; delete d.encFilehash; delete d.filehash;
+          return { type: m.type, body: m.body, dados: d };
+        })))
+        .catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
+    if (url.pathname === '/depurar-tela') {
+      // abre a conversa no WhatsApp Web, tira um print e descreve a mensagem pedida
+      const c = contatoPorApelido(u.normalizarApelido(url.searchParams.get('de') || ''));
+      const msgId = url.searchParams.get('msg') || '';
+      if (wa.estacao) {
+        // No modo estação o Chrome vive lá: pede o print e devolve o caminho do arquivo.
+        if (!c || !c.chatId) return responder(404, { erro: 'contato desconhecido' });
+        return wa.tela(c.chatId)
+          .then((r) => responder(200, { estacao: true, arquivo: r.arquivo }))
+          .catch((e) => responder(500, { erro: e.message }));
+      }
+      if (!c || !c.chatId || !waPronto) return responder(404, { erro: 'contato ou WhatsApp indisponível' });
+      (async () => {
+        const pg = wa.pupPage;
+        await wa.interface.openChatWindow(c.chatId);
+        await dormir(2500);
+        const info = await pg.evaluate((id) => {
+          const el = id ? document.querySelector(`[data-id="${id}"]`) : null;
+          const alvo = el || [...document.querySelectorAll('[data-id]')].pop();
+          if (!alvo) return { achou: false };
+          alvo.scrollIntoView();
+          const clicaveis = [...alvo.querySelectorAll('button, [role="button"]')].map((b) => ({
+            tag: b.tagName, role: b.getAttribute('role'), aria: b.getAttribute('aria-label'), texto: (b.innerText || '').slice(0, 80),
+          }));
+          return { achou: !!el, dataId: alvo.getAttribute('data-id'), texto: (alvo.innerText || '').slice(0, 400), clicaveis, html: alvo.outerHTML.length };
+        }, msgId);
+        if (url.searchParams.get('abrir') && info.achou) {
+          // abre o menu (sem escolher nada), descreve a janela e fecha
+          await pg.evaluate((id) => {
+            const b = document.querySelector(`[data-id="${id}"]`).querySelector('button, [role="button"]');
+            if (b) b.click();
+          }, msgId);
+          await dormir(1500);
+          info.janela = await pg.evaluate(() => {
+            const d = document.querySelector('[role="dialog"]') || document.querySelector('[data-animate-modal-popup="true"]');
+            if (!d) return null;
+            const itens = [...d.querySelectorAll('[role="radio"], [role="button"], button, [role="checkbox"], input, [role="listitem"]')]
+              .map((e) => ({ tag: e.tagName, role: e.getAttribute('role'), aria: e.getAttribute('aria-label'), tipo: e.getAttribute('type'), texto: (e.innerText || '').slice(0, 80) }));
+            return { texto: (d.innerText || '').slice(0, 600), itens };
+          });
+          await pg.screenshot({ path: path.join(os.tmpdir(), 'ponte-tela.png') });
+          await pg.keyboard.press('Escape');
+          await dormir(500);
+          return responder(200, { ...info, print: path.join(os.tmpdir(), 'ponte-tela.png') });
+        }
+        await pg.screenshot({ path: path.join(os.tmpdir(), 'ponte-tela.png') });
+        responder(200, { ...info, print: path.join(os.tmpdir(), 'ponte-tela.png') });
+      })().catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
+    if (url.pathname === '/teste-comando') {
+      // roda um comando do grupo e devolve a resposta, sem mandar nada no WhatsApp (só para testes locais)
+      const bruto = url.searchParams.get('t') || '';
+      Promise.resolve(comandoGrupoTeste(bruto)).then((r) => responder(200, { resposta: r })).catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
+    if (url.pathname === '/teste-voz') {
+      // TEMPORÁRIO: manda um áudio de teste no grupo "Meu" (nunca para contatos)
+      const g = agente && agente.grupo();
+      if (!g || !waPronto) return responder(503, { erro: 'grupo indisponível' });
+      const { MessageMedia } = require('whatsapp-web.js');
+      require('./tts').gerarAudio(url.searchParams.get('t') || 'Teste de voz da ponte. Se você está ouvindo isso, o áudio funciona.', BASE)
+        .then((ogg) => wa.sendMessage(g, new MessageMedia('audio/ogg; codecs=opus', ogg.toString('base64'), 'voz.ogg'), { sendAudioAsVoice: true }))
+        .then(() => responder(200, { ok: true })).catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
+    if (url.pathname === '/teste-foto') {
+      // processa uma foto que o dono já mandou no grupo "Meu" (n = posição entre as imagens, 0 = a mais recente) e responde no grupo
+      const g = agente && agente.grupo();
+      if (!g || !waPronto) return responder(503, { erro: 'grupo indisponível' });
+      const tipo = url.searchParams.get('tipo') || 'produto';
+      const n = parseInt(url.searchParams.get('n') || '0', 10);
+      wa.getChatById(g).then((ch) => ch.fetchMessages({ limit: 200 })).then(async (ms) => {
+        if (url.searchParams.get('listar')) return responder(200, [...ms].filter((x) => x.type === 'image').reverse().map((x, i) => ({ n: i, hora: new Date(x.timestamp * 1000).toLocaleString('pt-BR'), legenda: String(x.body || '').slice(0, 60), eu: x.fromMe })));
+        const imgs = [...ms].filter((x) => x.type === 'image').reverse();
+        const m = imgs[n];
+        if (!m) return responder(404, { erro: 'imagem não encontrada' });
+        const leg = url.searchParams.get('leg') || '';
+        const f = tipo === 'nota' ? mercado.registrarNota : tipo === 'prato' ? bemestar.registrarFoto : mercado.registrarFoto;
+        const texto = await f(m, leg);
+        await agente.avisarNoGrupo(texto);
+        responder(200, { ok: true, resposta: texto });
+      }).catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
+    if (url.pathname === '/teste-acao') {
+      // executa uma ação do agente (ex.: pesquisar) e posta o resultado no grupo "Meu" (só para testes locais)
+      let acao; try { acao = JSON.parse(url.searchParams.get('a') || '{}'); } catch { return responder(400, { erro: 'JSON inválido' }); }
+      const a = u.interpretarPedidoAgente(JSON.stringify({ acoes: [acao] }))[0];
+      if (!a || !agente) return responder(400, { erro: 'ação inválida' });
+      Promise.resolve(agente.executarAcao(a)).then(() => responder(200, { ok: true })).catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
+    if (url.pathname === '/depurar-grupo') {
+      const g = agente && agente.grupo();
+      if (!g || !waPronto) return responder(404, { erro: 'grupo não encontrado ou WhatsApp desconectado' });
+      wa.getChatById(g).then((ch) => ch.fetchMessages({ limit: Math.min(parseInt(url.searchParams.get('n') || '15', 10), 50) }))
+        .then((ms) => responder(200, ms.map((m) => ({ hora: new Date(m.timestamp * 1000).toLocaleTimeString('pt-BR'), voce: m.fromMe, tipo: m.type, texto: String(m.body || '').slice(0, Math.min(4000, Number(url.searchParams.get('len')) || 300)) }))))
+        .catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
+    if (url.pathname === '/audio-grupo') {
+      // salva o último áudio do grupo num arquivo temporário (para comparar modelos de transcrição)
+      const g = agente && agente.grupo();
+      if (!g || !waPronto) return responder(404, { erro: 'grupo indisponível' });
+      const ehAudio = (m) => m.type === 'ptt' || m.type === 'audio';
+      // Começa com 20: só precisa achar o áudio mais recente.
+      wa.getChatById(g).then((ch) => u.buscarMensagensRecentes(ch, wa.estacao ? 50 : 150, (ms) => !ms.some(ehAudio))).then(async (ms) => {
+        const a = ms.findLast(ehAudio);
+        if (!a) return responder(404, { erro: 'nenhum áudio recente' });
+        const media = await a.downloadMedia();
+        const arq = path.join(os.tmpdir(), 'ponte-ultimo-audio.' + ((media.mimetype || '').split('/')[1] || 'ogg').split(';')[0]);
+        fs.writeFileSync(arq, Buffer.from(media.data, 'base64'));
+        responder(200, { arquivo: arq, duracao: a._data && a._data.duration });
+      }).catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
+    if (url.pathname === '/simular-menu') {
+      // faz o caminho de tocar numa opção de menu sem tocar de verdade
+      const c = contatoPorApelido(u.normalizarApelido(url.searchParams.get('de') || ''));
+      if (!c || !c.chatId || !waPronto) return responder(404, { erro: 'contato ou WhatsApp indisponível' });
+      (async () => {
+        let menu = await ultimoMenu(c);
+        const escolhida = url.searchParams.get('msg');
+        if (escolhida) {
+          const ms = await (await wa.getChatById(c.chatId)).fetchMessages({ limit: 30 });
+          const x = ms.find((y) => y.id.id === escolhida);
+          menu = x ? { id: x.id._serialized, idCurto: x.id.id, dados: x._data, ehUltima: true } : null;
+        }
+        if (!menu) return responder(200, { erro: 'nenhum menu entre as últimas mensagens da empresa' });
+        const op = u.acharOpcao(url.searchParams.get('opcao') || '', menu.dados, { permitirNumero: menu.ehUltima });
+        if (!op) return responder(200, { erro: 'o texto não é uma opção', opcoes: u.opcoesDoMenu(menu.dados) });
+        responder(200, { op, resultado: await tocarOpcao(c, menu, op, { simular: true }) });
+      })().catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
+    if (url.pathname === '/reiniciar' && req.method === 'POST') {
+      // fecha o WhatsApp Web direito e sai; o iniciar.bat liga de novo
+      log('Reinício pedido pelo endereço local.');
+      if (url.searchParams.get('forcar') === '1') { responder(200, { ok: true }); return setTimeout(() => encerrar(1), 300); }
+      return reiniciarSeguro('pedido pelo endereço local').then((ok) => responder(ok ? 200 : 409, { ok }));
+    }
+    if (url.pathname === '/parar' && req.method === 'POST') {
+      // fecha direito e sai com 0: o iniciar.bat termina sem religar (parar.bat)
+      responder(200, { ok: true });
+      log('Parada pedida pelo endereço local.');
+      return setTimeout(() => encerrar(0), 300);
+    }
+    if (url.pathname === '/bruto') {
+      // diagnóstico: dados crus das últimas mensagens de um contato (?de=<apelido>&n=3)
+      const c = contatoPorApelido(url.searchParams.get('de') || '');
+      if (!c || !waPronto) return responder(404, { erro: 'contato não encontrado ou WhatsApp indisponível' });
+      const limpar = (k, v) => (/thumbnail|mediaKey|directPath|encFilehash|filehash/i.test(k) ? undefined : v);
+      wa.getChatById(c.chatId)
+        .then((chat) => chat.fetchMessages({ limit: Math.min(Number(url.searchParams.get('n')) || 3, 10) }))
+        .then((msgs) => responder(200, msgs.map((m) => JSON.parse(JSON.stringify({ tipo: m.type, de: m.fromMe ? 'eu' : c.apelido, corpo: m.body, dados: m._data }, limpar)))))
+        .catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
+    if (url.pathname === '/ler-documento') {
+      // lê o último PDF/imagem que o contato mandou (resumo + conteúdo)
+      if (!agente || !waPronto) return responder(503, { erro: 'agente ou WhatsApp indisponível' });
+      agente.lerUltimoDocumento(url.searchParams.get('de') || '')
+        .then((r) => responder(r ? 200 : 404, r || { erro: 'nenhum documento legível recente' }))
+        .catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
+    if (url.pathname === '/print') {
+      if (wa.estacao) {
+        // No modo estação o Chrome vive lá: a rotina de print é executada dentro do zap.js.
+        const nome0 = url.searchParams.get('nome') || '';
+        const dia0 = url.searchParams.get('dia') || '';
+        if (!waPronto || !nome0 || !dia0) return responder(400, { erro: 'informe ?nome=...&dia=dd/mm/aaaa' });
+        return wa.printDia(nome0, dia0, url.searchParams.get('ate'))
+          .then((r) => responder(200, r))
+          .catch((e) => responder(500, { erro: e.message }));
+      }
+      // prints das mensagens de um dia numa conversa: ?nome=<chat>&dia=dd/mm/aaaa[&ate=resposta]
+      // ate=resposta: só as primeiras mensagens do contato, até antes da primeira resposta sua
+      const nome = url.searchParams.get('nome') || '';
+      const [dd, mm, aa] = (url.searchParams.get('dia') || '').split('/').map(Number);
+      if (!waPronto || !nome || !aa) return responder(400, { erro: 'informe ?nome=...&dia=dd/mm/aaaa' });
+      const ini = new Date(aa, mm - 1, dd).getTime() / 1000;
+      (async () => {
+        const chats = (await wa.getChats()).filter((ch) => u.nomeCasa(ch.name || '', nome));
+        const chat = chats.find((ch) => u.nomeCasa(ch.name, nome) === 2) || chats[0];
+        if (!chat) return responder(404, { erro: `nenhuma conversa com "${nome}"` });
+        // Começa com 20 e amplia até cobrir o começo do dia do print.
+        const msgs = (await u.buscarMensagensRecentes(chat, 500, (ms) => ms[0].timestamp >= ini))
+          .filter((m) => m.timestamp >= ini && m.timestamp < ini + 86400 && !['e2e_notification', 'notification_template', 'gp2', 'protocol'].includes(m.type));
+        let alvo = msgs;
+        if (url.searchParams.get('ate') === 'resposta') {
+          const i = msgs.findIndex((m) => m.fromMe);
+          alvo = i < 0 ? msgs : msgs.slice(0, i);
+        }
+        if (!alvo.length) return responder(404, { erro: 'nenhuma mensagem nesse dia' });
+        const pasta = path.join(BASE, 'prints');
+        fs.mkdirSync(pasta, { recursive: true });
+        const pg = wa.pupPage;
+        const antes = pg.viewport();
+        await pg.setViewport({ width: 1100, height: 1500 });
+        const arquivos = [];
+        let lerMais = null;
+        try {
+          // na tela o id pode vir como @lid em vez de @c.us: compara pelo final (id da mensagem)
+          const ids = alvo.map((m) => m.id.id);
+          const sel = (id) => `[data-id="${id}"], [data-id$="_${id}"]`;
+          await wa.interface.openChatWindow(chat.id._serialized);
+          await dormir(2500);
+          // rola a conversa para cima até a primeira mensagem do dia aparecer na tela
+          let achou = false, diag = null;
+          for (let k = 0; k < 60 && !achou; k++) {
+            const r = await pg.evaluate((s) => {
+              if (document.querySelector(s)) return { ok: true };
+              const todas = [...document.querySelectorAll('#main [data-id]')];
+              let el = todas[0] && todas[0].parentElement;
+              while (el && !(el.scrollHeight > el.clientHeight + 20 && /auto|scroll/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
+              if (el) { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); }
+              return { ok: false, naTela: todas.length, primeira: todas[0] && todas[0].getAttribute('data-id'), rolavel: !!el, topo: el ? el.scrollTop : null };
+            }, sel(ids[0]));
+            achou = r.ok;
+            diag = r;
+            if (!achou) await dormir(1500);
+          }
+          if (!achou) throw new Error(`não consegui chegar até as mensagens desse dia rolando a conversa (${JSON.stringify(diag)})`);
+          // abre o "Ler mais" das mensagens longas com clique de mouse de verdade, para o
+          // print mostrar o texto inteiro (o espaço do botão pode ser &nbsp;)
+          const acharLerMais = () => pg.evaluate(() => {
+            const norm = (t) => (t || '').replace(/\s+/g, ' ').trim();
+            const eh = (t) => /^(ler mais|read more)$/i.test(norm(t));
+            const main = document.querySelector('#main');
+            const cands = [...main.querySelectorAll('*')].filter((b) => eh(b.textContent) && ![...b.children].some((f) => eh(f.textContent)));
+            const visiveis = cands.filter((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+            if (visiveis.length) {
+              const b = visiveis[0];
+              b.scrollIntoView({ block: 'center' });
+              const r = b.getBoundingClientRect();
+              return { x: r.left + r.width / 2, y: r.top + r.height / 2, html: b.outerHTML.slice(0, 160) };
+            }
+            // diagnóstico
+            const com = [...main.querySelectorAll('*')].filter((b) => /ler\s*mais|read\s*more/i.test(b.textContent || '') && b.children.length === 0);
+            return { nada: true, perto: `candidatos=${cands.length} folhas="${com.slice(0, 3).map((b) => b.outerHTML.slice(0, 120)).join(' | ')}"` };
+          });
+          lerMais = { cliques: [] };
+          for (let k = 0; k < 6; k++) {
+            const a = await acharLerMais();
+            if (a.nada) { if (!k) lerMais.perto = a.perto; break; }
+            lerMais.cliques.push(a.html);
+            await dormir(400);
+            await pg.mouse.click(a.x, a.y);
+            await dormir(1200);
+          }
+          const contarLerMais = async () => ((await acharLerMais()).nada ? 0 : 1);
+          lerMais.depois = await contarLerMais();
+          let proximo = 0;
+          for (let volta = 0; proximo < ids.length && volta < 12; volta++) {
+            // põe a mensagem no topo, vê até onde as do alvo aparecem inteiras e onde cortar
+            const vis = await pg.evaluate((lista, de) => {
+              const q = (id) => document.querySelector(`[data-id="${id}"], [data-id$="_${id}"]`);
+              const el = q(lista[de]);
+              if (!el) return null;
+              el.scrollIntoView({ block: 'start' });
+              const caixa = document.querySelector('#main').getBoundingClientRect();
+              const topo = el.getBoundingClientRect().top;
+              let ate = de;
+              let fundo = Math.min(el.getBoundingClientRect().bottom, caixa.bottom - 70);
+              for (let k = de; k < lista.length; k++) {
+                const e = q(lista[k]);
+                if (!e) break;
+                const r = e.getBoundingClientRect();
+                if (r.bottom > caixa.bottom - 70) break; // 70: barra de digitar
+                ate = k;
+                fundo = r.bottom;
+              }
+              return { ate, x: caixa.left, y: caixa.top /* inclui o cabeçalho com o nome da conversa */, topoMsg: topo, largura: caixa.width, fundo };
+            }, ids, proximo);
+            if (!vis) throw new Error('não consegui abrir a conversa nesse ponto');
+            await dormir(800);
+            const arq = path.join(pasta, `${u.normalizarApelido(chat.name)}-${String(dd).padStart(2, '0')}-${String(mm).padStart(2, '0')}-${volta + 1}.png`);
+            await pg.screenshot({ path: arq, clip: { x: vis.x, y: vis.y, width: vis.largura, height: Math.max(50, vis.fundo - vis.y + 8) } });
+            arquivos.push(arq);
+            proximo = vis.ate + 1;
+          }
+        } finally {
+          if (antes) await pg.setViewport(antes).catch(() => {});
+        }
+        responder(200, { conversa: chat.name, mensagens: alvo.length, prints: arquivos, lerMais, textos: alvo.map((m) => `${new Date(m.timestamp * 1000).toLocaleTimeString('pt-BR').slice(0, 5)} ${m.fromMe ? 'eu' : chat.name}: ${m.body || `[${m.type}]`}`) });
+      })().catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
+    if (url.pathname === '/conversas-do-dia') {
+      // conversas que tiveram mensagens num dia (?dia=dd/mm/aaaa), com a primeira mensagem de cada
+      const alvo = url.searchParams.get('dia') || '';
+      const [dd, mm, aa] = alvo.split('/').map(Number);
+      if (!waPronto || !aa) return responder(400, { erro: 'informe ?dia=dd/mm/aaaa' });
+      const ini = new Date(aa, mm - 1, dd).getTime() / 1000;
+      const fim = ini + 86400;
+      (async () => {
+        const saida = [];
+        for (const ch of await wa.getChats()) {
+          if (!ch.timestamp || ch.timestamp < ini) continue; // sem nada desde esse dia
+          let msgs = [];
+          // Começa com 20 por conversa e amplia se o dia ainda puder estar incompleto.
+          try { msgs = await u.buscarMensagensRecentes(ch, wa.estacao ? 50 : 300, (ms) => ms[0].timestamp >= ini); } catch { continue; }
+          const doDia = msgs.filter((m) => m.timestamp >= ini && m.timestamp < fim && m.type !== 'e2e_notification' && m.type !== 'notification_template');
+          if (!doDia.length) continue;
+          saida.push({ conversa: ch.name, grupo: ch.isGroup, mensagens: doDia.length, primeira: `${doDia[0].fromMe ? 'eu' : (doDia[0]._data && doDia[0]._data.notifyName) || ch.name}: ${String(doDia[0].body || `[${doDia[0].type}]`).slice(0, 120)}` });
+        }
+        responder(200, { dia: alvo, conversas: saida });
+      })().catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
+    if (url.pathname === '/conversa') {
+      // mensagens do último dia em que houve conversa com alguém (procura pelo nome do chat)
+      const nome = url.searchParams.get('nome') || '';
+      if (!waPronto || !nome) return responder(400, { erro: 'informe ?nome= (e o WhatsApp precisa estar conectado)' });
+      (async () => {
+        const chats = (await wa.getChats()).filter((ch) => !ch.isGroup && u.nomeCasa(ch.name || '', nome));
+        if (!chats.length) return responder(404, { erro: `nenhuma conversa com "${nome}"` });
+        if (chats.length > 1 && !chats.some((ch) => u.nomeCasa(ch.name, nome) === 2)) {
+          return responder(300, { erro: 'mais de uma conversa', opcoes: chats.slice(0, 10).map((ch) => ch.name) });
+        }
+        const chat = chats.find((ch) => u.nomeCasa(ch.name, nome) === 2) || chats[0];
+        const dia = (t) => new Date(t * 1000).toLocaleDateString('pt-BR');
+        // ?dia=dd/mm/aaaa escolhe o dia; ?todos=1 traz tudo o que foi lido; sem nada, o último dia
+        const todos = url.searchParams.get('todos') === '1';
+        const diaPedido = url.searchParams.get('dia');
+        const n = url.searchParams.get('n');
+        const visivel = (m) => !['e2e_notification', 'notification_template', 'gp2', 'protocol', 'ciphertext', 'revoked', 'call_log'].includes(m.type);
+        // Começa com 20 para cobrir um dia; ?n ou ?todos pedem a janela inteira.
+        const lidas = n || todos
+          ? await chat.fetchMessages({ limit: Math.min(Number(n || 150), 400) })
+          : await u.buscarMensagensRecentes(chat, wa.estacao ? 50 : 150, (ms) => {
+            const ultimo = ms.findLast(visivel);
+            const [dd, mm, aa] = (diaPedido || (ultimo ? dia(ultimo.timestamp) : '')).split('/').map(Number);
+            return !aa || ms[0].timestamp >= new Date(aa, mm - 1, dd).getTime() / 1000;
+          });
+        const msgs = lidas.filter(visivel);
+        if (!msgs.length) return responder(404, { erro: 'conversa vazia' });
+        const escolhido = diaPedido || dia(msgs[msgs.length - 1].timestamp);
+        responder(200, {
+          conversa: chat.name,
+          dia: todos ? 'todos' : escolhido,
+          mensagens: msgs.filter((m) => todos || dia(m.timestamp) === escolhido).map((m) => ({
+            data: dia(m.timestamp),
+            hora: new Date(m.timestamp * 1000).toLocaleTimeString('pt-BR').slice(0, 5),
+            de: m.fromMe ? 'eu' : chat.name,
+            texto: u.mensagemWaEmTexto({ fromMe: m.fromMe, type: m.type, body: m.body, dados: m._data, vcards: m.vCards }),
+          })),
+        });
+      })().catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
+    if (url.pathname === '/enviar-arquivo' && req.method === 'POST') {
+      // manda um arquivo do PC para um contato (ex.: arquivo que você postou no Slack)
+      const c = contatoPorApelido(u.normalizarApelido(url.searchParams.get('de') || ''));
+      const caminho = url.searchParams.get('caminho') || '';
+      if (!c) return responder(404, { erro: 'contato não existe' });
+      if (!caminho || !fs.existsSync(caminho)) return responder(404, { erro: 'arquivo não encontrado' });
+      const ext = path.extname(caminho).toLowerCase();
+      const tipos = { '.pdf': 'application/pdf', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.txt': 'text/plain', '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+      const legenda = url.searchParams.get('legenda') || '';
+      new Promise((ok, falha) => enfileirar(c.apelido, () => enviarArquivoWa(c, { caminho, nome: path.basename(caminho), mimetype: tipos[ext] || 'application/octet-stream' }, legenda).then(ok, falha)))
+        .then(() => responder(200, { ok: true }))
+        .catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
+    if (url.pathname === '/decidir' && req.method === 'POST') {
+      // resposta do dono a uma pergunta ❓ (mesmo efeito de responder no #wa-controle)
+      const texto = url.searchParams.get('texto') || '';
+      if (!agente) return responder(503, { erro: 'agente desligado' });
+      agente.decidirPeloSlack(texto)
+        .then((r) => responder(r ? 200 : 404, r ? { ok: true, resposta: r } : { erro: 'nenhuma conversa esperando decisão' }))
+        .catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
+    if (url.pathname !== '/codigo') return responder(404, { erro: 'use /codigo ou /status' });
+
+    const de = url.searchParams.get('de') ? u.normalizarApelido(url.searchParams.get('de')) : null;
+    if (de && !contatoPorApelido(de)) return responder(404, { erro: `contato "${de}" não está no config.json` });
+    const esperar = Math.min(Math.max(Number(url.searchParams.get('esperar') ?? 60), 0), 300);
+    const desde = url.searchParams.get('desde')
+      ? Number(url.searchParams.get('desde'))
+      : Date.now() - cfg.validadeCodigoMinutos * 60000;
+
+    const achado = pegarCodigo(de, desde);
+    if (achado) return responder(200, achado);
+    if (!esperar) return responder(408, { erro: 'nenhum código novo' });
+
+    const espera = {
+      verificar() {
+        const k = pegarCodigo(de, desde);
+        if (k) { fim(); responder(200, k); }
+      },
+    };
+    const timer = setTimeout(() => { fim(); responder(408, { erro: `nenhum código chegou em ${esperar}s` }); }, esperar * 1000);
+    const fim = () => { clearTimeout(timer); esperando.delete(espera); };
+    req.on('close', fim);
+    esperando.add(espera);
+  });
+  servidor.on('error', (e) => log(`! servidor local de códigos não iniciou (porta ${cfg.porta}): ${e.message}`));
+  servidor.listen(cfg.porta, '127.0.0.1', () => log(`Códigos para scripts: http://127.0.0.1:${cfg.porta}/codigo?de=<apelido>`));
+}
+
+// ----------------------------------------------------------------- Slack
+let slack = null;      // App do Bolt
+let botId = null;      // id do bot da ponte (para reconhecer as próprias mensagens)
+let rascunhador = null;
+let google = null, financas = null, caixa = null; // integrações com chave (ligam quando você preencher segredos.json)
+let grupos = null; // resumo de grupos e menções
+let extras = null; // histórico, gastos, estoque, vigias
+let contas = null; // contas de casa (entradas, despesas fixas, vencimentos)
+let empresas = null; // protocolos, cobrança, golpes
+let compromissos = null; // agenda, prazos, aniversários
+let transcritorGlobal = null;
+let mercado = null;     // foto de produto + preço
+let bemestar = null;    // calorias e água
+let avisos = null;      // segundo número só de avisos
+let banco = null;       // saídas sem explicação (Pluggy)
+let melhorias = null;   // pedidos de melhoria pelo grupo (Claude Code numa cópia)
+let statusIA = null;    // status dos agentes de IA e tomada de controle pelo DeepSeek
+let iaRemota = null;    // estação de IA (ia.js), quando a IA roda em processo próprio
+let iaExterna = null;   // ChatGPT (Codex) + DeepSeek da ponte: reserva, foto e internet quando o DeepSeek assume
+let barbeiro = null;    // Black Barber: horários, marcação e rotina do corte
+let faturas = null;     // faturas que chegam pelo WhatsApp (além das que chegam por e-mail)
+let agentes = null;     // status/reinício/log das estações, para o painel
+let opcoes = null;      // o que a ponte escreve no chat (OCR, andamento...)
+let lembretes = null;   // "remédio da manhã"
+const vivoAntes = Number(estado.slackVistoAte || 0) * 1000; // última vez que a ponte estava viva
+let autocorrecao = null; // formatos novos: Claude Code analisa e corrige formatos.js
+let agente = null;      // pedidos no grupo do WhatsApp, respondidos pelo Sonnet
+let slackPronto = false;
+const permitidos = new Set();
+const processadas = new Set(estado.slackProcessadas || []);
+
+function marcarProcessada(canal, ts) {
+  const chave = `${canal}:${ts}`;
+  processadas.add(chave);
+  estado.slackProcessadas = [...processadas].slice(-300);
+  salvarEstado();
+}
+
+async function postar(canal, texto, extra = {}) {
+  return slack.client.chat.postMessage({ channel: canal, text: texto, unfurl_links: false, unfurl_media: false, ...extra });
+}
+async function reagir(canal, ts, nome) {
+  try { await slack.client.reactions.add({ channel: canal, timestamp: ts, name: nome }); } catch { /* já reagido */ }
+}
+async function avisarControle(texto) {
+  if (!slackPronto || !estado.controle) return;
+  try { await postar(estado.controle, texto); } catch (e) { log(`! não consegui avisar no Slack: ${e.message}`); }
+}
+
+async function acharCanalPorNome(nome) {
+  let cursor;
+  do {
+    const r = await slack.client.conversations.list({ types: 'public_channel', exclude_archived: false, limit: 200, cursor });
+    const achado = r.channels.find((ch) => ch.name === nome);
+    if (achado) return achado;
+    cursor = r.response_metadata && r.response_metadata.next_cursor;
+  } while (cursor);
+  return null;
+}
+
+/** Cria (ou reaproveita) o canal, entra nele e convida o dono do Slack. */
+async function prepararCanal(nome, proposito) {
+  let canal;
+  try {
+    canal = (await slack.client.conversations.create({ name: nome })).channel;
+  } catch (e) {
+    if (e.data && e.data.error === 'name_taken') {
+      canal = await acharCanalPorNome(nome);
+      if (!canal) throw new Error(`o canal #${nome} existe mas não consigo vê-lo`);
+      if (canal.is_archived) await slack.client.conversations.unarchive({ channel: canal.id });
+    } else {
+      throw e;
+    }
+  }
+  try { await slack.client.conversations.join({ channel: canal.id }); } catch { /* já está */ }
+  if (estado.slackDono) {
+    try { await slack.client.conversations.invite({ channel: canal.id, users: estado.slackDono }); } catch { /* já está */ }
+  }
+  if (proposito) {
+    try { await slack.client.conversations.setPurpose({ channel: canal.id, purpose: proposito.slice(0, 250) }); } catch { /* opcional */ }
+  }
+  return canal.id;
+}
+
+function formatarNumero(n) {
+  const m = n.match(/^55(\d{2})(\d{4,5})(\d{4})$/);
+  return m ? `+55 ${m[1]} ${m[2]}-${m[3]}` : '+' + n;
+}
+
+async function garantirCanal(c) {
+  if (estado.canais[c.apelido]) return estado.canais[c.apelido];
+  const nome = u.nomeDeCanal(c.apelido);
+  const id = await prepararCanal(nome,
+    `WhatsApp ${formatarNumero(c.numero)}. Escreva aqui para responder no WhatsApp. Mensagens que começam com // não são enviadas.`);
+  estado.canais[c.apelido] = id;
+  salvarEstado(true);
+  await postar(id,
+    `:link: Este canal espelha a conversa de WhatsApp com *${c.apelido}* (${formatarNumero(c.numero)}).\n` +
+    `• Permissão: *${c.permissao === 'responder' ? 'ler e responder' : 'só leitura'}*.\n` +
+    '• O que for escrito aqui é enviado para esse número (se a permissão for "responder").\n' +
+    '• Comece a mensagem com `//` para escrever uma nota que *não* vai para o WhatsApp.');
+  log(`Canal #${nome} pronto para ${c.apelido}.`);
+  return id;
+}
+
+const AJUDA_CONTROLE = [
+  '*Comandos deste canal* (escreva só o comando, sem mais nada na mensagem):',
+  '• `novo <número> <apelido>` — autoriza um número e abre o canal #wa-<apelido>. Ex.: `novo 11 4004-0001 operadora-x`. Por padrão a permissão é *responder*; acrescente `ler` no fim para só leitura.',
+  '• `permissao <apelido> ler` ou `permissao <apelido> responder` — muda a permissão.',
+  '• `remover <apelido>` — tira o número da lista (o canal fica, mas para de espelhar).',
+  '• `lista` — mostra os números autorizados.',
+  '• `codigo` — o WhatsApp caiu e está pedindo QR? A ponte gera um código de pareamento para entrar pelo celular, sem câmera (WhatsApp → Aparelhos conectados → *Conectar com número de telefone*). Com outro número: `codigo 47 99999-9999`.',
+  '• `rascunho ligar <apelido>` (ou `todos`), opcional `3h` no fim — o Claude escreve rascunhos das respostas desse contato; você aprova com :white_check_mark: ou `ok` na thread. Desliga sozinho depois de 8h.',
+  '• `rascunho desligar <apelido>` (ou `todos`) — para de rascunhar. `rascunho` sozinho mostra o que está ligado.',
+  'Depois de `novo`, a conversa só começa quando alguém escrever a primeira mensagem no canal do contato.',
+].join('\n');
+
+async function garantirControle() {
+  if (estado.controle) return;
+  estado.controle = await prepararCanal(cfg.canalControle,
+    'Controle da ponte WhatsApp: autorizar números e ver o estado da conexão. Escreva "ajuda" para ver os comandos.');
+  salvarEstado(true);
+  const r = await postar(estado.controle, `:gear: Canal de controle da ponte WhatsApp.\n${AJUDA_CONTROLE}`);
+  try { await slack.client.pins.add({ channel: estado.controle, timestamp: r.ts }); } catch { /* opcional */ }
+}
+
+// ----------------------------------------------------------------- WhatsApp → Slack
+const TIPOS_IGNORADOS = new Set([
+  'e2e_notification', 'notification_template', 'notification', 'gp2', 'call_log', 'protocol',
+  'ciphertext', 'revoked', 'broadcast_notification', 'reaction', 'pin_message', 'debug',
+]);
+const enviadasPelaPonte = new Set();
+
+function quando(ts) {
+  return new Date(ts * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+function descreverTipo(msg) {
+  switch (msg.type) {
+    case 'image': return ':frame_with_picture: imagem';
+    case 'video': return ':film_frames: vídeo';
+    case 'audio':
+    case 'ptt': return ':microphone: áudio';
+    case 'document': return ':page_facing_up: documento';
+    case 'sticker': return 'figurinha';
+    default: return `[${msg.type}]`;
+  }
+}
+
+/** Boletos, faturas, comprovantes e garantias recebidos ficam organizados no PC (documentos-recebidos/<tipo>/). */
+function guardarDocumento(c, media, buf, ext, ts) {
+  try {
+    const nome = (media.filename || `doc-${ts}.${ext}`).replace(/[\\/:*?"<>|]/g, '_');
+    const n = nome.toLowerCase();
+    const tipo = /garantia/.test(n) ? 'garantias' : /pix|comprovante/.test(n) ? 'comprovantes' : /boleto|fatura|nota|nf-?e|danfe|cobranca|conta/.test(n) ? 'faturas' : 'outros';
+    const pasta = path.join(BASE, 'documentos-recebidos', tipo);
+    fs.mkdirSync(pasta, { recursive: true });
+    const destino = path.join(pasta, `${new Date(ts * 1000).toISOString().slice(0, 10)}_${c.apelido}_${nome}`);
+    fs.writeFileSync(destino, buf);
+    if (google && google.configurado()) google.enviarAoDrive(destino).catch((e) => log(`! Drive: ${e.message}`));
+    if (tipo === 'comprovantes' && financas) financas.registrarComprovante(destino).catch((e) => log(`! comprovante: ${e.message}`));
+    log(`documento guardado: ${tipo}/${nome}`);
+  } catch (e) { log(`! guardar documento: ${e.message}`); }
+}
+
+async function espelharWa(c, msg, { atrasada = false } = {}) {
+  const id = msg.id._serialized;
+  if (jaVisto(c, id)) return;
+  if (TIPOS_IGNORADOS.has(msg.type) || (msg.fromMe && enviadasPelaPonte.has(id))) {
+    marcarVisto(c, id, msg.timestamp);
+    return;
+  }
+  const canal = await garantirCanal(c);
+
+  let texto = u.paraSlack(msg.body || '');
+  if (msg.type === 'location' && msg.location) {
+    const l = msg.location;
+    texto = `:round_pushpin: localização: https://maps.google.com/?q=${l.latitude},${l.longitude}${l.description ? ' — ' + u.paraSlack(l.description) : ''}`;
+  } else if (msg.type === 'vcard') {
+    const nome = (msg.body.match(/^FN:(.*)$/m) || [])[1] || '';
+    const tels = [...msg.body.matchAll(/TEL[^:]*:(.*)$/gm)].map((m) => m[1].trim());
+    texto = `:bust_in_silhouette: contato compartilhado: ${u.paraSlack(nome)} ${tels.join(', ')}`;
+  } else if (msg.hasMedia || ['image', 'video', 'audio', 'ptt', 'document', 'sticker'].includes(msg.type)) {
+    texto = `${descreverTipo(msg)}${texto ? ': ' + texto : ''}`;
+  }
+  const menu = u.descreverInterativo(msg._data); // listas e botões de robôs de atendimento
+  if (menu) texto = `${texto ? texto + '\n' : ''}:clipboard: ${u.paraSlack(menu)}`;
+  if (!texto.trim()) texto = `[${msg.type}]`;
+  // formato que a ponte não sabe ler: guarda e manda o Claude Code aprender (autocorreção)
+  if (autocorrecao && require('./formatos').formatoDesconhecido(msg.type, msg._data, msg.body)) {
+    autocorrecao.registrar({ contato: c.apelido, tipo: msg.type, dados: msg._data });
+    registro.contar('desconhecidos', { detalhe: `${msg.type}${msg._data && msg._data.nativeFlowName ? '/' + msg._data.nativeFlowName : ''}` });
+  }
+
+  if (msg.hasQuotedMsg) {
+    try {
+      const q = await msg.getQuotedMessage();
+      if (q && q.body) texto = `> ${u.paraSlack(q.body.slice(0, 150)).replace(/\n/g, '\n> ')}\n${texto}`;
+    } catch { /* sem citação */ }
+  }
+  if (atrasada) texto += `  _(${quando(msg.timestamp)})_`;
+
+  if (!msg.fromMe) {
+    if (empresas && !atrasada) empresas.recebida(c, msg.body).catch((e) => log(`! empresas: ${e.message}`));
+    const codigo = u.extrairCodigo(msg.body);
+    if (codigo) {
+      registrarCodigo(c, codigo, msg);
+      texto += `\n:key: Código: \`${codigo}\``;
+    }
+  }
+
+  // CPF nunca vai inteiro para o Slack (só os 2 últimos dígitos)
+  texto = texto.replace(/\b\d{3}\.\d{3}\.\d{3}-(\d{2})\b/g, '***.***.***-$1').replace(/(cpf\W{0,4})\d{9}(\d{2})\b/gi, '$1*********$2');
+
+  const quem = msg.fromMe ? 'Você (WhatsApp)' : `${c.apelido} (WhatsApp)`;
+  const icone = msg.fromMe ? ':bust_in_silhouette:' : ':speech_balloon:';
+
+  let enviouArquivo = false;
+  if (msg.hasMedia && cfg.enviarMidia && msg.type !== 'sticker') {
+    try {
+      const media = await msg.downloadMedia();
+      if (media && media.data) {
+        const buf = Buffer.from(media.data, 'base64');
+        if (buf.length <= cfg.tamanhoMaximoMidiaMB * 1024 * 1024) {
+          const ext = (media.mimetype || '').split('/')[1]?.split(';')[0] || 'bin';
+          if (msg.type === 'document' && !msg.fromMe) guardarDocumento(c, media, buf, ext, msg.timestamp);
+          await slack.client.files.uploadV2({
+            channel_id: canal,
+            file: buf,
+            filename: media.filename || `${msg.type}-${msg.timestamp}.${ext}`,
+            initial_comment: `*${quem}:* ${texto}`,
+          });
+          enviouArquivo = true;
+        } else {
+          texto += `\n_(arquivo de ${(buf.length / 1048576).toFixed(1)} MB, acima do limite; abra no celular)_`;
+        }
+      }
+    } catch (e) {
+      texto += '\n_(não consegui baixar o arquivo; abra no celular)_';
+    }
+  }
+  if (!enviouArquivo) await postar(canal, texto, { username: quem, icon_emoji: icone });
+
+  marcarVisto(c, id, msg.timestamp);
+  if (extras && msg.body) extras.detectarRastreio(c.apelido, msg.body).catch(() => {});
+  if (extras && msg.type !== 'sticker') extras.registrarMensagem(c.apelido, msg.fromMe ? 'você' : c.apelido, msg.body || `[${msg.type}]`);
+  log(`${msg.fromMe ? '→' : '←'} ${c.apelido}: ${msg.type}${msg.fromMe ? ' (enviada pelo celular)' : ''}`);
+  if (!atrasada) registro.contar(msg.fromMe ? 'enviadas' : 'recebidas', { contato: c.apelido });
+  if (msg.fromMe) {
+    if (agente) agente.aoResponderVoce(c);
+    if (rascunhador) await rascunhador.aoResponderVoce(c);
+  } else if (!(agente && await agente.aoChegarDoContato(c, msg)) && rascunhador) {
+    rascunhador.aoChegarDaEmpresa(c); // com o agente cuidando, não faz rascunho
+  }
+}
+
+async function recuperarAtrasadas(c) {
+  if (!c.chatId) return;
+  const ultimo = estado.ultimoWaTs[c.apelido];
+  const limite = ultimo ? 100 : cfg.historicoInicial;
+  if (!limite) {
+    estado.ultimoWaTs[c.apelido] = Math.floor(Date.now() / 1000);
+    return salvarEstado();
+  }
+  let msgs = [];
+  try {
+    const chat = await wa.getChatById(c.chatId);
+    if (chat) msgs = await chat.fetchMessages({ limit: limite });
+  } catch {
+    msgs = []; // conversa ainda não existe
+  }
+  const novas = msgs.filter((m) => !ultimo || m.timestamp >= ultimo);
+  for (const m of novas) await espelharWa(c, m, { atrasada: true });
+  if (!estado.ultimoWaTs[c.apelido]) estado.ultimoWaTs[c.apelido] = Math.floor(Date.now() / 1000);
+  salvarEstado();
+  if (novas.length) log(`${c.apelido}: ${novas.length} mensagem(ns) recuperada(s).`);
+}
+
+async function aoCriarMensagemWa(msg) {
+  if (MODO_DESCOBRIR) return descobrir(msg);
+  const c = await contatoDaMensagem(msg);
+  if (!c) return;
+  // conta a pagar chegando por WhatsApp (texto ou legenda)
+  if (!msg.fromMe && faturas) faturas.aoReceber({ contato: c.apelido, texto: String(msg.body || '') }).catch((e) => log('! faturas: ' + e.message));
+  enfileirar(c.apelido, () => espelharWa(c, msg));
+}
+
+// ----------------------------------------------------------------- menus (botões e listas)
+// Robôs de atendimento costumam aceitar só o toque no botão. Quando o texto
+// escrito no Slack é uma das opções, a ponte toca nela no WhatsApp Web.
+const TIPOS_RESPOSTA_MENU = new Set(['buttons_response', 'list_response', 'template_button_reply', 'interactive_response']);
+const esperasMenu = new Set();
+
+function esperarRespostaMenu(c, ms) {
+  let espera;
+  const promessa = new Promise((resolve) => {
+    espera = { c, resolve };
+    espera.timer = setTimeout(() => { esperasMenu.delete(espera); resolve(null); }, ms);
+    esperasMenu.add(espera);
+  });
+  return { promessa, cancelar: () => { clearTimeout(espera.timer); esperasMenu.delete(espera); espera.resolve(null); } };
+}
+
+function conferirRespostaMenu(msg) {
+  if (!msg.fromMe || !TIPOS_RESPOSTA_MENU.has(msg.type)) return;
+  for (const e of esperasMenu) {
+    if (e.c.ids.has(msg.to) || porId.get(msg.to) === e.c || esperasMenu.size === 1) {
+      clearTimeout(e.timer);
+      esperasMenu.delete(e);
+      enviadasPelaPonte.add(msg.id._serialized);
+      e.resolve(msg);
+      return;
+    }
+  }
+}
+
+/** Último menu da empresa entre as mensagens recentes (ou null). */
+async function ultimoMenu(c) {
+  const chat = await wa.getChatById(c.chatId);
+  const msgs = await chat.fetchMessages({ limit: 15 });
+  const daEmpresa = msgs.filter((x) => !x.fromMe && !TIPOS_IGNORADOS.has(x.type));
+  const recentes = daEmpresa.slice(-3);
+  for (let i = recentes.length - 1; i >= 0; i--) {
+    const x = recentes[i];
+    if (u.opcoesDoMenu(x._data).length) {
+      return { id: x.id._serialized, idCurto: x.id.id, dados: x._data, ehUltima: i === recentes.length - 1 };
+    }
+  }
+  return null;
+}
+
+async function tocarOpcao(c, menu, op, { simular = false } = {}) {
+  if (wa.estacao) {
+    const r = await wa.tocarOpcao(c.chatId, menu.id, op.rotulo, simular);
+    return r.resultado || (r.ok ? 'ok' : 'não consegui tocar a opção');
+  }
+  const pg = wa.pupPage;
+  try { await wa.interface.openChatWindowAt(menu.id); } catch { await wa.interface.openChatWindow(c.chatId); }
+  await dormir(2000);
+  const espera = esperarRespostaMenu(c, 10000);
+  const resultado = await pg.evaluate(async (id, op, simular) => {
+    const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
+    const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/\p{Extended_Pictographic}|\u200d|\ufe0f|[\u{1F3FB}-\u{1F3FF}]/gu, '')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase();
+    const alvo = norm(op.rotulo);
+    const el = document.querySelector(`[data-id="${id}"]`);
+    if (!el) return 'a mensagem do menu não está na tela';
+    el.scrollIntoView({ block: 'center' });
+    await pausa(400);
+    const clicaveis = [...el.querySelectorAll('[role="button"], button')];
+    if (op.tipo === 'botao') {
+      const b = clicaveis.find((x) => norm(x.innerText) === alvo);
+      if (!b) return 'botão não encontrado';
+      if (simular) return 'simulado: achei o botão ' + b.innerText;
+      b.click();
+      return 'ok';
+    }
+    if (!clicaveis.length) return 'botão do menu não encontrado';
+    clicaveis[clicaveis.length - 1].click();
+    await pausa(1200);
+    const janela = document.querySelector('[role="dialog"]') || document.querySelector('[data-animate-modal-popup="true"]');
+    if (!janela) return 'a janela do menu não abriu';
+    const opcoes = [...janela.querySelectorAll('[role="radio"]')];
+    const r = opcoes.find((x) => norm(x.getAttribute('aria-label') || x.innerText) === alvo)
+      || opcoes.find((x) => norm(x.getAttribute('aria-label') || x.innerText).startsWith(alvo));
+    if (!r) return 'opção não encontrada na janela do menu';
+    if (simular) return 'simulado: achei a opção ' + (r.getAttribute('aria-label') || r.innerText);
+    r.click();
+    await pausa(900);
+    const enviar = [...janela.querySelectorAll('button, [role="button"]')].find((x) =>
+      /enviar|send/i.test(x.getAttribute('aria-label') || '') || x.querySelector('[data-icon*="send"]'));
+    if (!enviar) return 'botão de enviar não encontrado';
+    enviar.click();
+    return 'ok';
+  }, menu.idCurto, op, simular);
+  if (simular) {
+    espera.cancelar();
+    try { await pg.keyboard.press('Escape'); } catch { /* ignora */ }
+    return resultado;
+  }
+  if (resultado !== 'ok') {
+    espera.cancelar();
+    try { await pg.keyboard.press('Escape'); } catch { /* ignora */ }
+    throw new Error(resultado);
+  }
+  const resposta = await espera.promessa;
+  if (!resposta) throw new Error('o WhatsApp não confirmou a escolha');
+  return resposta;
+}
+
+// ----------------------------------------------------------------- Slack → WhatsApp
+async function enviarWa(c, texto, m) {
+  try {
+    let menu = null;
+    let op = null;
+    try {
+      menu = await ultimoMenu(c);
+      op = menu && u.acharOpcao(texto, menu.dados, { permitirNumero: menu.ehUltima });
+    } catch { /* sem menu */ }
+    if (op) {
+      try {
+        const resposta = await tocarOpcao(c, menu, op);
+        marcarVisto(c, resposta.id._serialized, resposta.timestamp);
+        await reagir(m.channel, m.ts, 'white_check_mark');
+        log(`→ ${c.apelido}: opção "${op.rotulo}" escolhida no menu`);
+        return true;
+      } catch (e) {
+        log(`! ${c.apelido}: não consegui tocar na opção "${op.rotulo}" (${e.message}); mando como texto`);
+        await postar(m.channel, `:information_source: Não consegui tocar na opção "${u.paraSlack(op.rotulo)}" do menu (${e.message}). Mandei como texto.`, { thread_ts: m.ts });
+        texto = op.rotulo;
+      }
+    }
+    try {
+      const chat = await wa.getChatById(c.chatId);
+      if (chat) {
+        await chat.sendStateTyping();
+        await dormir(Math.min(1200 + texto.length * 25, 5000)); // ritmo de gente digitando
+      }
+    } catch { /* conversa nova: segue sem "digitando" */ }
+    const enviada = await wa.sendMessage(c.chatId, texto);
+    try { const ms = estado.missoes && estado.missoes[c.apelido]; if (empresas && ms && !ms.pausada) empresas.enviada(c); } catch { /* ignora */ }
+    if (enviada && enviada.id) {
+      enviadasPelaPonte.add(enviada.id._serialized);
+      marcarVisto(c, enviada.id._serialized, enviada.timestamp);
+    }
+    await reagir(m.channel, m.ts, 'white_check_mark');
+    log(`→ ${c.apelido}: enviada pelo Slack`);
+    return true;
+  } catch (e) {
+    await reagir(m.channel, m.ts, 'x');
+    await postar(m.channel, `:x: Não consegui enviar no WhatsApp: ${e.message}`, { thread_ts: m.ts });
+    log(`! falha ao enviar para ${c.apelido}: ${e.message}`);
+    return false;
+  }
+}
+
+/**
+ * Manda um arquivo ao contato no WhatsApp (pedido pelo agente) e registra no canal do Slack.
+ * arquivo: { buffer | caminho, nome, mimetype }
+ */
+async function enviarArquivoWa(c, arquivo, legenda = '') {
+  const { MessageMedia } = require('whatsapp-web.js');
+  if (!waPronto || !c.chatId) throw new Error('o WhatsApp não está conectado agora');
+  const buf = arquivo.buffer || fs.readFileSync(arquivo.caminho);
+  if (buf.length > 60 * 1024 * 1024) throw new Error(`o arquivo ${arquivo.nome} passa de 60 MB`);
+  const media = new MessageMedia(arquivo.mimetype || 'application/octet-stream', buf.toString('base64'), arquivo.nome);
+  const comoImagem = /^image\/(jpeg|png|webp)/.test(media.mimetype);
+  const enviada = await wa.sendMessage(c.chatId, media, { caption: legenda || undefined, sendMediaAsDocument: !comoImagem });
+  if (enviada && enviada.id) {
+    enviadasPelaPonte.add(enviada.id._serialized);
+    marcarVisto(c, enviada.id._serialized, enviada.timestamp);
+  }
+  try {
+    const canal = await garantirCanal(c);
+    await slack.client.files.uploadV2({
+      channel_id: canal, file: buf, filename: arquivo.nome,
+      initial_comment: `*Você via Sonnet (WhatsApp):* :paperclip: ${u.paraSlack(legenda || arquivo.nome)}`,
+    });
+  } catch (e) { log(`! ${c.apelido}: arquivo enviado, mas não consegui registrar no Slack: ${e.message}`); }
+  log(`→ ${c.apelido}: arquivo ${arquivo.nome} (${Math.round(buf.length / 1024)} KB)`);
+}
+
+async function aoReceberSlack(m) {
+  if (m.subtype && m.subtype !== 'file_share' && m.subtype !== 'thread_broadcast') return;
+  if (m.bot_id) return;
+  const chave = `${m.channel}:${m.ts}`;
+  if (processadas.has(chave)) return; // reentrega do Slack
+  marcarProcessada(m.channel, m.ts);
+
+  if (m.channel === estado.controle) return tratarComando(m);
+
+  const c = contatoPorCanal(m.channel);
+  if (!c) return;
+
+  if (!permitidos.has(m.user)) {
+    await reagir(m.channel, m.ts, 'no_entry');
+    return postar(m.channel, ':no_entry: Só o dono deste Slack pode enviar mensagens pelo WhatsApp.', { thread_ts: m.ts });
+  }
+  const texto = u.slackParaWhatsapp(u.textoSemRodape(m));
+  if (m.thread_ts && m.thread_ts !== m.ts) {
+    // resposta em thread: aprova/ajusta rascunho; nunca vai direto para o WhatsApp
+    if (rascunhador && await rascunhador.aoResponderThread(m, texto)) return;
+    if (texto && !texto.startsWith('//')) {
+      await postar(m.channel, ':information_source: Respostas em thread não vão para o WhatsApp. Para enviar, escreva direto no canal.', { thread_ts: m.thread_ts });
+    }
+    return;
+  }
+  if (texto.startsWith('//')) return; // nota
+  if (m.subtype === 'file_share') {
+    await postar(m.channel, ':warning: Envio de arquivos pelo Slack ainda não é suportado. Só o texto foi considerado.', { thread_ts: m.ts });
+  }
+  if (!texto) return;
+  if (c.permissao !== 'responder') {
+    await reagir(m.channel, m.ts, 'no_entry');
+    return postar(m.channel, `:no_entry: *${c.apelido}* está como *só leitura*. Nada foi enviado. Para liberar, escreva \`permissao ${c.apelido} responder\` em <#${estado.controle}>.`, { thread_ts: m.ts });
+  }
+  if (!waPronto || !c.chatId) {
+    await reagir(m.channel, m.ts, 'warning');
+    return postar(m.channel, ':warning: O WhatsApp não está conectado agora. Nada foi enviado; escreva de novo quando a ponte voltar.', { thread_ts: m.ts });
+  }
+  // "áudio: texto" no canal do contato: a ponte fala o texto (voz do Windows) e manda como mensagem de voz
+  const pedidoVoz = texto.match(/^(?:[aá]udio|voz)\s*[:\-]\s*([\s\S]{2,1500})$/i);
+  if (pedidoVoz) return enfileirar(c.apelido, () => enviarVozWa(c, pedidoVoz[1].trim(), m));
+  if (rascunhador) await rascunhador.aoResponderVoce(c);
+  return enfileirar(c.apelido, () => enviarWa(c, texto, m));
+}
+
+async function enviarVozWa(c, texto, m) {
+  const { MessageMedia } = require('whatsapp-web.js');
+  try {
+    await reagir(m.channel, m.ts, 'hourglass_flowing_sand');
+    const ogg = await require('./tts').gerarAudio(texto, BASE);
+    const media = new MessageMedia('audio/ogg; codecs=opus', ogg.toString('base64'), 'voz.ogg');
+    const enviada = await wa.sendMessage(c.chatId, media, { sendAudioAsVoice: true });
+    if (enviada && enviada.id) { enviadasPelaPonte.add(enviada.id._serialized); marcarVisto(c, enviada.id._serialized, enviada.timestamp); }
+    if (rascunhador) await rascunhador.aoResponderVoce(c);
+    await reagir(m.channel, m.ts, 'white_check_mark');
+    registro.contar('enviadas', { contato: c.apelido, detalhe: 'voz' });
+    log(`→ ${c.apelido}: mensagem de voz (${texto.length} caracteres)`);
+  } catch (e) {
+    log(`! ${c.apelido}: voz: ${e.message}`);
+    await reagir(m.channel, m.ts, 'warning');
+    await postar(m.channel, `:warning: Não consegui mandar o áudio (${u.paraSlack(e.message)}). Nada foi enviado.`, { thread_ts: m.ts });
+  }
+}
+
+/** Mensagens escritas no Slack enquanto a ponte estava desligada: não envia, só avisa. */
+async function avisarPerdidasNoSlack() {
+  const desde = estado.slackVistoAte;
+  if (!desde) return;
+  for (const c of cfg.contatos) {
+    const canal = estado.canais[c.apelido];
+    if (!canal) continue;
+    let r;
+    try {
+      r = await slack.client.conversations.history({ channel: canal, oldest: String(desde - 120), limit: 50 });
+    } catch { continue; }
+    for (const m of (r.messages || []).reverse()) {
+      if (m.bot_id || (m.subtype && m.subtype !== 'file_share') || !permitidos.has(m.user)) continue;
+      if (processadas.has(`${canal}:${m.ts}`)) continue;
+      if (u.slackParaWhatsapp(u.textoSemRodape(m)).startsWith('//')) continue;
+      marcarProcessada(canal, m.ts);
+      await reagir(canal, m.ts, 'warning');
+      await postar(canal, ':warning: Esta mensagem foi escrita com a ponte desligada e *não* foi enviada. Se ainda quiser enviar, escreva de novo.', { thread_ts: m.ts });
+    }
+  }
+}
+
+// ----------------------------------------------------------------- comandos
+function hoje() {
+  return saude.dia(); // data local
+}
+
+/** Autoriza um número novo (comando novo no Slack ou pedido no grupo). Lança Error com o motivo. */
+async function adicionarContato(numero, apelido, { permissao = 'responder', por = 'slack' } = {}) {
+  numero = u.normalizarNumero(numero);
+  if (numero.length < 12 || numero.length > 15) throw new Error(`número inválido: ${numero}`);
+  const existente = contatoPorNumero(numero);
+  if (existente) return existente;
+  let base = u.normalizarApelido(apelido) || numero;
+  let ap = base;
+  for (let i = 2; contatoPorApelido(ap); i++) ap = `${base}-${i}`;
+  if (estado.novos.dia !== hoje()) estado.novos = { dia: hoje(), qtd: 0 };
+  if (estado.novos.qtd >= cfg.limiteNovosPorDia) {
+    throw new Error(`Limite de ${cfg.limiteNovosPorDia} números novos por dia atingido (proteção contra bloqueio do WhatsApp). Ajuste "limiteNovosPorDia" no config.json se precisar.`);
+  }
+  if (!waPronto) throw new Error('O WhatsApp não está conectado agora; tente de novo quando a ponte voltar.');
+  const wid = await wa.getNumberId(numero).catch(() => null);
+  if (!wid) throw new Error(`O número ${formatarNumero(numero)} não tem WhatsApp.`);
+  const c = { numero, apelido: ap, permissao, adicionadoPor: por, adicionadoEm: new Date().toISOString() };
+  cfg.contatos.push(c);
+  salvarConfig();
+  estado.novos.qtd += 1;
+  await resolverContato(c);
+  estado.ultimoWaTs[c.apelido] = estado.ultimoWaTs[c.apelido] || Math.floor(Date.now() / 1000) - 1;
+  await garantirCanal(c);
+  await recuperarAtrasadas(c);
+  log(`Número novo autorizado (${por}): ${c.apelido} (${c.numero}), ${c.permissao}.`);
+  return c;
+}
+
+/** Código de pareamento (8 caracteres) para entrar sem QR — pedido pelo #wa-controle. */
+async function tratarPedidoDeCodigo(cmd, canal) {
+  if (waPronto) {
+    return postar(canal, `:white_check_mark: O WhatsApp já está conectado${meuNumero() ? ' (' + formatarNumero(meuNumero()) + ')' : ''}. Não precisa de código.`);
+  }
+  const numero = cmd.numero || meuNumero();
+  if (!numero) {
+    return postar(canal, ':x: Ainda não sei qual número precisa entrar. Escreva `codigo 47 99999-9999` (DDD + número) ou escaneie o QR em `qr.html`.');
+  }
+  if (!wa || (typeof wa.parear !== 'function' && typeof wa.requestPairingCode !== 'function')) {
+    return postar(canal, ':x: O WhatsApp não está aberto agora (a estação não respondeu). Se ela estiver conectada, reinicie a ponte; senão escaneie o QR em `qr.html`.');
+  }
+  try {
+    // estação (zap.js) ou Chrome local: os dois sabem pedir o código
+    const r = typeof wa.parear === 'function'
+      ? await wa.parear(numero)
+      : { ok: true, codigo: await wa.requestPairingCode(numero, true), numero };
+    if (r && r.numero) { estado.numeroWhatsapp = r.numero; salvarEstado(); }
+    log(`código de pareamento pedido para ${formatarNumero(numero)}`);
+    return postar(canal, [
+      `:key: *Código de pareamento para ${formatarNumero(numero)}:* \`${r.codigo}\``,
+      'No celular desse número: WhatsApp → Configurações → *Aparelhos conectados* → *Conectar aparelho* → *Conectar com número de telefone* → digite o código acima.',
+      'O código vale poucos minutos. Se expirar, escreva `codigo` de novo.',
+    ].join('\n'));
+  } catch (e) {
+    log(`! código de pareamento: ${e.message}`);
+    return postar(canal, `:x: Não consegui gerar o código: ${u.paraSlack(e.message)}`);
+  }
+}
+
+async function tratarComando(m) {
+  const canal = m.channel;
+  const cmd = u.interpretarComando(u.textoSemRodape(m));
+  if (!cmd) {
+    // não é comando: pode ser a sua resposta a uma pergunta ❓ do agente
+    if (!agente || !permitidos.has(m.user)) return;
+    try {
+      const r = await agente.decidirPeloSlack(u.textoSemRodape(m));
+      if (r) return postar(canal, r);
+    } catch (e) {
+      log(`! decisão pelo Slack: ${e.message}`);
+      return postar(canal, `:x: ${e.message}`);
+    }
+    return;
+  }
+  if (!permitidos.has(m.user)) {
+    return postar(canal, ':no_entry: Só o dono deste Slack pode usar os comandos.');
+  }
+  if (cmd.acao === 'erro') return postar(canal, `:x: ${cmd.motivo}. Escreva \`ajuda\` para ver o formato.`);
+  if (cmd.acao === 'ajuda') return postar(canal, AJUDA_CONTROLE);
+  if (cmd.acao === 'codigo') return tratarPedidoDeCodigo(cmd, canal);
+  if (cmd.acao.startsWith('rascunho')) return postar(canal, rascunhador.comando(cmd));
+
+  if (cmd.acao === 'lista') {
+    if (!cfg.contatos.length) return postar(canal, 'Nenhum número autorizado ainda.');
+    const linhas = cfg.contatos.map((c) => {
+      const ch = estado.canais[c.apelido] ? `<#${estado.canais[c.apelido]}>` : '(sem canal)';
+      return `• *${c.apelido}* ${formatarNumero(c.numero)} — ${c.permissao === 'responder' ? 'ler e responder' : 'só leitura'} — ${ch}${c.chatId ? '' : ' — :warning: sem WhatsApp'}`;
+    });
+    return postar(canal, linhas.join('\n'));
+  }
+
+  if (cmd.acao === 'novo') {
+    if (contatoPorApelido(cmd.apelido)) return postar(canal, `:x: Já existe um contato com o apelido *${cmd.apelido}*.`);
+    const repetido = contatoPorNumero(cmd.numero);
+    if (repetido) return postar(canal, `:information_source: Esse número já está autorizado como *${repetido.apelido}*: <#${estado.canais[repetido.apelido]}>.`);
+    let c;
+    try {
+      c = await adicionarContato(cmd.numero, cmd.apelido, { permissao: cmd.permissao, por: 'slack' });
+    } catch (e) {
+      return postar(canal, `:x: ${e.message}`);
+    }
+    const id = estado.canais[c.apelido];
+    return postar(canal, `:white_check_mark: *${c.apelido}* (${formatarNumero(c.numero)}) autorizado para *${c.permissao === 'responder' ? 'ler e responder' : 'só leitura'}*. Canal: <#${id}>. Escreva lá a primeira mensagem para iniciar a conversa.`);
+  }
+
+  const c = contatoPorApelido(cmd.apelido);
+  if (!c) return postar(canal, `:x: Não achei o contato *${cmd.apelido}*. Escreva \`lista\` para ver os apelidos.`);
+
+  if (cmd.acao === 'permissao') {
+    c.permissao = cmd.permissao;
+    salvarConfig();
+    return postar(canal, `:white_check_mark: *${c.apelido}* agora está como *${c.permissao === 'responder' ? 'ler e responder' : 'só leitura'}*.`);
+  }
+  if (cmd.acao === 'remover') {
+    cfg.contatos = cfg.contatos.filter((x) => x !== c);
+    salvarConfig();
+    esquecerContato(c);
+    if (estado.canais[c.apelido]) {
+      await postar(estado.canais[c.apelido], ':no_entry_sign: Este número foi removido da lista. A ponte parou de espelhar esta conversa.').catch(() => {});
+    }
+    return postar(canal, `:white_check_mark: *${c.apelido}* removido da lista.`);
+  }
+}
+
+// ----------------------------------------------------------------- modo descobrir
+async function descobrir(msg) {
+  if (msg.fromMe) return;
+  const outro = msg.from;
+  if (!/@(c\.us|lid)$/.test(outro)) return;
+  let numero = outro.split('@')[0];
+  if (outro.endsWith('@lid')) {
+    try {
+      const [r] = await wa.getContactLidAndPhone([outro]);
+      if (r && r.pn) numero = r.pn.split('@')[0];
+    } catch { /* ignora */ }
+  }
+  let nome = '';
+  try {
+    const ct = await msg.getContact();
+    nome = ct.verifiedName || ct.name || ct.pushname || '';
+  } catch { /* ignora */ }
+  log(`mensagem de ${numero}${nome ? ` (${nome})` : ''}`);
+}
+
+async function listarConversasRecentes() {
+  const chats = await wa.getChats();
+  const individuais = chats.filter((ch) => !ch.isGroup && /@(c\.us|lid)$/.test(ch.id._serialized)).slice(0, 40);
+  console.log('\nConversas recentes (número — nome):');
+  for (const ch of individuais) {
+    let numero = ch.id.user;
+    if (ch.id._serialized.endsWith('@lid')) {
+      try {
+        const [r] = await wa.getContactLidAndPhone([ch.id._serialized]);
+        if (r && r.pn) numero = r.pn.split('@')[0];
+      } catch { /* ignora */ }
+    }
+    console.log(`  ${numero} — ${ch.name || ''}`);
+  }
+  console.log('\nCopie para o config.json o número de quem você quer autorizar.');
+  console.log('Mensagens novas que chegarem vão aparecer abaixo (só o remetente, sem o texto). Ctrl+C para sair.\n');
+}
+
+// ----------------------------------------------------------------- partida
+wa.on('message_create', (msg) => {
+  conferirRespostaMenu(msg);
+  if (agente && agente.aoMensagem(msg)) return; // grupo de pedidos
+  if (grupos && !msg.fromMe && String(msg.from).endsWith('@g.us')) { grupos.aoMensagem(msg, agente && agente.idDoGrupo ? agente.idDoGrupo() : null).catch((e) => log(`! grupos: ${e.message}`)); return; }
+  aoCriarMensagemWa(msg).catch((e) => log(`! ${e.message}`));
+});
+
+wa.on('ready', async () => {
+  waPronto = true;
+  avisoLoginFeito = false;
+  lembrarMeuNumero();
+  log(`WhatsApp conectado${meuNumero() ? ' (' + formatarNumero(meuNumero()) + ')' : ''}.`);
+  try {
+    fs.writeFileSync(ARQ_QR, paginaQr(`<h2>:) WhatsApp conectado${meuNumero() ? ' — ' + formatarNumero(meuNumero()) : ''}</h2><p>Pode fechar esta página.</p>`, false));
+  } catch { /* ignora */ }
+
+  if (MODO_DESCOBRIR) return listarConversasRecentes().catch((e) => log(`! ${e.message}`));
+
+  for (const c of cfg.contatos) await resolverContato(c);
+  for (const c of cfg.contatos) {
+    if (!c.chatId) continue;
+    try {
+      await garantirCanal(c);
+      await enfileirar(c.apelido, () => recuperarAtrasadas(c));
+    } catch (e) {
+      log(`! ${c.apelido}: ${e.message}`);
+    }
+  }
+  try { await avisarPerdidasNoSlack(); } catch (e) { log(`! ${e.message}`); }
+  if (agente) await agente.iniciar().catch((e) => log(`! agente: ${e.message}`));
+  await avisarControle(`:large_green_circle: Ponte ligada. ${cfg.contatos.length} número(s) autorizado(s). Escreva \`lista\` para ver.`);
+  if (vivoAntes && Date.now() - vivoAntes > 10 * 60000 && !avisouVolta) {
+    avisouVolta = true;
+    const min = Math.round((Date.now() - vivoAntes) / 60000);
+    const texto = `⚠️ A ponte ficou fora do ar por ${min >= 120 ? Math.round(min / 60) + ' h' : min + ' min'} (desde ${saude.hhmm(vivoAntes)}). Já voltou e recuperou as mensagens desse período.`;
+    if (agente) agente.avisarNoGrupo(texto).catch(() => {});
+    avisarControle(texto).catch(() => {});
+  }
+  iniciarChecagemDeSaude();
+  log(process.env.PONTE_OCULTA ? 'Ponte funcionando (sem janela). Para desligar: parar.bat.' : 'Ponte funcionando. Deixe esta janela aberta (pode minimizar).');
+});
+
+let avisouVolta = false;
+let checagem = null;
+/** A cada 2 min confere a conexão do WhatsApp; fora por mais de 10 min: avisa e reconecta. */
+function iniciarChecagemDeSaude() {
+  if (checagem) return;
+  let foraDesde = 0;
+  checagem = setInterval(async () => {
+    let st = null;
+    try { st = await Promise.race([wa.getState(), dormir(30000).then(() => 'SEM_RESPOSTA')]); } catch (e) { st = 'ERRO'; }
+    if (st === 'CONNECTED') {
+      if (foraDesde) {
+        log(`WhatsApp reconectado depois de ${Math.round((Date.now() - foraDesde) / 60000)} min.`);
+        // Não perde pedido que chegou durante a queda: volta a leitura do grupo e retoma o que parou.
+        if (agente) {
+          estado.relerGrupoAoVoltar = true;
+          try { agente.retomarDepoisDoLimite(); } catch (e) { log(`! retomar depois da queda: ${e.message}`); }
+        }
+      }
+      foraDesde = 0;
+      return;
+    }
+    if (!foraDesde) { foraDesde = Date.now(); log(`! WhatsApp fora do ar (estado: ${st}). Esperando reconectar...`); return; }
+    if (Date.now() - foraDesde > 10 * 60000) {
+      const texto = `:red_circle: O WhatsApp está fora há mais de 10 min (estado: ${st}). Reiniciando a ponte para reconectar.`;
+      log(texto);
+      await avisarControle(texto).catch(() => {});
+      require('./notificar').notificarWindows('Ponte: WhatsApp fora do ar', texto.replace(/:\w+:\s*/, ''), log);
+      encerrar(1);
+    }
+  }, 2 * 60000);
+}
+
+async function iniciarSlack() {
+  const botToken = process.env.SLACK_BOT_TOKEN;
+  const appToken = process.env.SLACK_APP_TOKEN;
+  if (!botToken || !appToken || !botToken.startsWith('xoxb-') || !appToken.startsWith('xapp-')) {
+    console.error('[ERRO] Faltam os tokens do Slack no arquivo .env (SLACK_BOT_TOKEN=xoxb-... e SLACK_APP_TOKEN=xapp-...).');
+    console.error('       Veja o passo 2 do LEIAME.md. Para só testar o WhatsApp, rode: npm run descobrir');
+    process.exit(2);
+  }
+  const { App, LogLevel } = require('@slack/bolt');
+  slack = new App({ token: botToken, appToken, socketMode: true, logLevel: LogLevel.ERROR });
+  slack.message(async ({ message }) => {
+    try { await aoReceberSlack(message); } catch (e) { log(`! Slack: ${e.message}`); }
+  });
+  slack.error(async (e) => log(`! Slack: ${e.message}`));
+
+  const eu = await slack.client.auth.test();
+  botId = eu.bot_id || null;
+  const usuarios = await slack.client.users.list({ limit: 200 });
+  const dono = usuarios.members.find((x) => x.is_primary_owner && !x.deleted && !x.is_bot);
+  if (dono) estado.slackDono = dono.id;
+  if (estado.slackDono) permitidos.add(estado.slackDono);
+  for (const id of cfg.slackUsuariosPermitidos || []) permitidos.add(id);
+
+  slack.event('reaction_added', async ({ event }) => {
+    try {
+      if (rascunhador && permitidos.has(event.user)) await rascunhador.aoReagir(event);
+    } catch (e) { log(`! reação: ${e.message}`); }
+  });
+
+  rascunhador = require('./rascunho').criarRascunhador({
+    cfg, estado, salvarEstado, log,
+    slack: () => slack.client,
+    botId: () => botId,
+    dono: () => estado.slackDono,
+    contatoPorApelido,
+    enviarWa: (c, texto, m) => enfileirar(c.apelido, () => enviarWa(c, texto, m)),
+    postar,
+    avisarControle,
+  });
+  setInterval(() => rascunhador.verificarPrazos(), 60000);
+
+  const transcritor = require('./transcricao').criarTranscritor({ cfg, log });
+  transcritorGlobal = transcritor.disponivel() ? transcritor : null;
+  const opcaoChat = (k) => (opcoes ? opcoes.ligado(k) : false);
+  agente = require('./agente').criarAgente({
+    cfg, estado, salvarEstado, log, wa,
+    perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),
+    opcaoChat,
+    transcritor: transcritor.disponivel() ? transcritor : null,
+    cofre: require('./cofre').criarCofre({ pasta: path.join(BASE, 'cofre'), log }),
+    arquivoLicoes: path.join(BASE, 'aprendizado.json'),
+    arquivoDocumentos: path.join(BASE, 'documentos.json'),
+    pastaRelatorios: path.join(BASE, 'relatorios'), // pesquisa longa: relatório em PDF a partir de um briefing
+    agenda: require('./agenda').criarAgenda({ arquivo: path.join(BASE, 'agenda.json'), log }),
+    produtoFoto: (m, leg) => mercado.registrarFoto(m, leg),
+    notaFoto: (m, leg) => mercado.registrarNota(m, leg),
+    refeicaoTexto: (t) => bemestar.registrarTexto(t),
+    refeicaoFoto: (m, leg) => bemestar.registrarFoto(m, leg),
+    fotoAvisos: (m) => avisos.trocarFoto(m),
+    notificarWindows: (titulo, texto) => {
+      require('./notificar').notificarWindows(titulo, texto, log);
+      // no celular: só pelo número de avisos (no grupo a mensagem já aparece, sem tocar)
+      if (avisos && avisos.pronto()) avisos.enviar(`*${titulo}*\n${texto}`).catch(() => {});
+    },
+    reiniciar: (motivo) => { log(`Reinício pedido no grupo: ${motivo}`); reiniciarSeguro(motivo, (t) => agente.avisarNoGrupo(t)); },
+    statusExtra,
+    comandoGrupo: comandoGrupoReal,
+    correcaoPendente: () => (autocorrecao ? autocorrecao.pendente() : null),
+    contatoPorApelido,
+    contatoPorNumero,
+    adicionarContato: (numero, apelido) => adicionarContato(numero, apelido, { por: 'grupo' }),
+    enfileirar,
+    avisarSlack: (texto) => avisarControle(`${estado.slackDono ? `<@${estado.slackDono}> ` : ''}:robot_face: ${u.paraSlack(texto)}`),
+    async enviar(c, texto) {
+      // aparece no canal do contato no Slack e vai para o WhatsApp
+      const canal = await garantirCanal(c);
+      const r = await postar(canal, u.paraSlack(texto), { username: 'Você via Sonnet (WhatsApp)', icon_emoji: ':robot_face:' });
+      if (rascunhador) await rascunhador.aoResponderVoce(c);
+      return enfileirar(c.apelido, () => enviarWa(c, texto, { channel: canal, ts: r.ts }));
+    },
+    /** Arquivo para o contato (na mesma fila das mensagens, para manter a ordem). */
+    enviarArquivo(c, arquivo, legenda) {
+      if (rascunhador) rascunhador.aoResponderVoce(c);
+      return new Promise((ok, falha) => enfileirar(c.apelido, () => enviarArquivoWa(c, arquivo, legenda).then(ok, falha)));
+    },
+  });
+  autocorrecao = require('./autocorrecao').criarAutocorrecao({
+    base: BASE, cfg, log,
+    avisar: async (texto, { titulo } = {}) => {
+      try { await agente.avisarNoGrupo(texto); } catch (e) { log(`! aviso no grupo: ${e.message}`); }
+      try { await avisarControle(texto); } catch { /* ignora */ }
+      if (titulo) require('./notificar').notificarWindows(titulo, texto.replace(/[*_]/g, ''), log);
+    },
+  });
+  setInterval(() => agente.verificarPrazos(), 60000);
+
+  opcoes = require('./opcoes').criarOpcoes({ estado, salvarEstado });
+  avisos = require('./avisos').criarAvisos({
+    base: BASE, estado, salvarEstado, log, acharNavegador, argsNavegador: ARGS_NAVEGADOR, abrirQr: abrirNoWindows, paginaQr,
+    destino: () => (wa.info && wa.info.wid ? wa.info.wid._serialized : null),
+    fallback: (texto) => agente.avisarNoGrupo(texto),
+    // voto numa enquete de aviso: vira o mesmo comando digitado
+    aoVotar: async (opcao) => {
+      const op = u.normalizarOpcao(opcao), sx = op.match(/^saida (\d+) (mercado|combustivel|carro|saude|outros|ignorar)$/), gx = op.match(/^gasto (\d+) (mercado|combustivel|carro|saude|gatos|construcao|outros)$/), vg = op.match(/^vigiar item (\d)$/);
+      if (sx) return comandoGrupoTeste(`explico ${sx[1]} ${sx[2]}`); // saída do banco sem explicação
+      if (gx) return comandoGrupoTeste(`categoria ${gx[1]} ${gx[2]}`); // compra sem categoria
+      if (vg) return comandoGrupoTeste(`vigiar ${vg[1]}`); // item da nota para vigiar preço
+      if (op === 'nao vigiar') return '👍 Ok, não vou vigiar.';
+      // enquetes das empresas (empresas.js): o toque vira o mesmo comando digitado ("cobra closet", "reabre closet")
+      const ce = require('./empresas').comandoDoToque(opcao);
+      if (ce === 'deixar assim') return '👍 Ok, deixei como está.';
+      if (ce) return comandoGrupoTeste(ce);
+      // enquetes do corte de cabelo (pedido em linguagem natural): o toque vira o mesmo comando digitado
+      const mc = String(opcao).match(/^\s*marcar corte (\d{1,2}\/\d{1,2}) (\d{1,2}:\d{2})\s*$/i);
+      if (mc) return comandoGrupoTeste(`corte marcar ${mc[1]} ${mc[2]}`);
+      if (op === 'cancelar corte') return comandoGrupoTeste('corte cancelar');
+      if (op === 'manter corte') return '👍 Ok, mantive o corte.';
+      if (op === 'nao marcar corte' || op === 'nenhum desses horarios') return '👍 Ok, não marquei nada.';
+      if (agente && agente.votar) { const rv = await agente.votar(opcao); if (rv) return rv; }
+      const mm = u.normalizarOpcao(opcao).replace(/^tentar de novo/, 'fazer').replace(/^pensar de novo/, 'pensar').match(/^(fazer|aplicar|descartar|mudar|pensar) (\d+)$/); // enquetes das melhorias
+      if (mm) return mm[1] === 'mudar' ? `✏️ Para mudar a melhoria ${mm[2]}, escreva: *melhoria ${mm[2]} o que você quer diferente*.` : comandoGrupoTeste(`${mm[1]} ${mm[2]}`);
+      const mapa = { 'tomei': 'tomei', 'nao tomei': 'nao tomei', 'bebi 250 ml': 'bebi 250', 'bebi 500 ml': 'bebi 500' };
+      const cmd = mapa[u.normalizarOpcao(opcao)];
+      return cmd ? comandoGrupoTeste(cmd) : null;
+    },
+    // mensagens do dono para o número de avisos: calorias (foto, áudio, texto), produto no mercado e comandos
+    aoReceber: async (msg) => {
+      const corpo = String(msg.body || '').trim();
+      if (msg.type === 'image') {
+        const leg = u.normalizarOpcao(corpo);
+        if (/^(nota|cupom|nf|nfce|recibo)\b/.test(leg)) return mercado.registrarNota(msg, corpo.replace(/^(nota|cupom|nf|nfce|recibo)\s*/i, '').trim());
+        if (/^(mercado|produto|mais barato|vigia|achei)\b/.test(leg)) return mercado.registrarFoto(msg, corpo.replace(/^(mercado|produto|mais barato|vigia|achei)\s*/i, '').trim());
+        return bemestar.registrarFoto(msg, corpo.replace(/^(comi|calorias?|kcal)\s*/i, '').trim());
+      }
+      let texto = corpo;
+      if (msg.type === 'ptt' || msg.type === 'audio') {
+        if (!transcritorGlobal) return 'O transcritor de áudio não está instalado neste PC.';
+        const r = await transcritorGlobal.transcrever(msg, { revisar: false });
+        texto = String(r.texto || '').trim();
+        if (!texto) return '📝 Não ouvi fala nesse áudio.';
+      }
+      if (!texto) return null;
+      const cmd = await comandoGrupoTeste(texto);
+      if (cmd === true) return null; // o comando já respondeu por conta própria
+      if (cmd) return cmd;
+      // só vira refeição o que parece refeição; texto solto (ex.: resposta a um aviso do banco) NÃO vai para o contador de calorias
+      if (!/^(comi|calorias?|kcal|almocei|jantei|lanchei|bebi|tomei (um |uma )?(cafe|suco|leite|vitamina)|(no |de )?(almoco|jantar|janta|cafe da manha|lanche)\b)/.test(u.normalizarOpcao(texto))) return '🤔 Não entendi isso como comando. Aqui eu respondo coisas como *status*, *gastos*, *a pagar*, *agenda*, *tomei*, *bebi 250* e refeições (*comi arroz e feijão*). Veja tudo com *ajuda*. Pedidos livres (mandar mensagem para alguém, pesquisar na internet) são no grupo Meu.';
+      return bemestar.registrarTexto(texto.replace(/^(comi|calorias?)\s+/i, ''));
+    },
+  });
+  const avisar = async (texto, tipo, opcoesEnvio) => { if (!waPronto) throw new Error('WhatsApp desconectado'); return avisos.enviar(texto, tipo, opcoesEnvio); };
+  lembretes = require('./lembretes').criarLembretes({
+    cfg, estado, salvarEstado, log,
+    enviar: async (texto) => {
+      if (cfg.lembretePara && waPronto) return wa.sendMessage(u.normalizarNumero(cfg.lembretePara) + '@c.us', texto);
+      if (/^💊/.test(texto) && avisos && avisos.pronto() && await avisos.enquete('Remédio da manhã: já tomou?', ['Tomei', 'Não tomei'], 'remedio')) return;
+      return avisar(texto, 'remedio');
+    },
+  });
+  google = require('./google').criarGoogle({ base: BASE, log });
+  const claudeSimples = (modelo, entrada, sistema, op) => require('./rascunho').perguntarAoClaude(require('./rascunho').acharClaude(cfg), modelo, entrada, sistema, op);
+  financas = require('./financas').criarFinancas({ base: BASE, estado, salvarEstado, claude: claudeSimples, log });
+  extras = require('./extras').criarExtras({
+    base: BASE, cfg, estado, salvarEstado, log,
+    perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),
+    enviar: (texto) => avisar(texto, 'mercado'),
+    claude: (modelo, entrada, sistema) => require('./rascunho').perguntarAoClaude(require('./rascunho').acharClaude(cfg), modelo, entrada, sistema),
+    resumoCompromissos: () => (compromissos ? compromissos.resumo() : ''),
+    relatorioMercado: () => (mercado ? mercado.relatorioMercado() : ''),
+  });
+  bemestar = require('./bemestar').criarBemEstar({
+    estado, salvarEstado, log, enviar: async (texto) => { if (/^💧 Hora/.test(texto) && avisos && avisos.pronto() && await avisos.enquete('Hora de beber água. Quanto bebeu?', ['Bebi 250 ml', 'Bebi 500 ml', 'Mais tarde'], 'agua')) return; return avisar(texto, 'agua'); },
+    silencio: () => (compromissos ? compromissos.naoPerturbe() : false),
+    claude: claudeFundo,
+  });
+  setInterval(() => { if (waPronto) bemestar.tique().catch((e) => log(`! bemestar: ${e.message}`)); }, 60000);
+  mercado = require('./mercado').criarMercado({
+    estado, salvarEstado, log, opcaoChat,
+    perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), enviar: (texto) => avisar(texto, 'mercado'),
+    adicionarGasto: (v, c, d, e) => extras.adicionarGasto(v, c, d, e),
+    claude: claudeFundo,
+  });
+  setInterval(() => { if (waPronto) mercado.tique().catch((e) => log(`! mercado: ${e.message}`)); }, 30 * 60000);
+  if (financas.pluggyOk()) log('Pluggy configurado.');
+  const ia = require('./ia-externa').criarIAExterna({ base: BASE, cfg, estado, log });
+  iaExterna = ia;
+  require('./rascunho').definirReserva((entrada, sistema) => ia.reserva(entrada, sistema, (t) => avisar(t, null, { imediato: true })));
+  require('./rascunho').definirPreferencia(() => ia.assumiu());
+  if (ia.temCodex() || ia.temDeepseek()) log(`IA de reserva: ${[ia.temCodex() ? 'ChatGPT (Codex)' : '', ia.temDeepseek() ? 'DeepSeek' : ''].filter(Boolean).join(' → ')}.`);
+  melhorias = require('./melhorias').criarMelhorias({
+    base: BASE, estado, salvarEstado, log, ia,
+    avisarGrupo: (texto) => (agente ? agente.avisarNoGrupo(texto) : Promise.resolve()),
+    perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),
+    claude: claudeFundo,
+  });
+  statusIA = require('./status-ia').criarStatusIA({
+    base: BASE, estado, salvarEstado, ia, melhorias, log, agente: () => agente,
+    remota: () => (iaRemota ? iaRemota.status() : null),
+    aoMudarModo: (modo) => (iaRemota ? iaRemota.modo(modo) : null),
+  });
+  contas = require('./contas').criarContas({ estado, salvarEstado, log, emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.resolve([])), financiamentos: () => (financas.pluggyOk() ? financas.financiamentos() : Promise.resolve([])), enviar: (texto) => avisar(texto, 'banco') });
+  banco = require('./banco').criarBanco({ estado, salvarEstado, financas, extras, contas, nomesProprios: cfg.bancoNomesProprios || [], perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), log, enviar: (texto) => avisar(texto, 'banco') });
+  setInterval(() => { if (waPronto) banco.tique().catch((e) => log(`! banco: ${e.message}`)); }, 30 * 60000);
+  setTimeout(() => { if (waPronto) banco.tique().catch((e) => log(`! banco: ${e.message}`)); }, 90000); // sincroniza logo ao subir
+  setInterval(() => { if (waPronto) contas.tique().catch((e) => log(`! contas: ${e.message}`)); }, 3600000);
+  setTimeout(() => { if (waPronto) contas.tique().catch((e) => log(`! contas: ${e.message}`)); }, 120000);
+  agentes = require('./agentes').criarAgentes({ base: BASE, log });
+  try {
+    require('./painel').criarPainel({
+      agentes,
+      base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, bancoPend: () => (banco ? banco.pendentes() : []), melhoriasLista: () => (melhorias ? melhorias.lista() : []), tiposAvisos: require('./avisos').TIPOS,
+      iaStatus: () => (statusIA ? statusIA.dados() : null), aoMudarIA: (modo) => (statusIA ? statusIA.mudar(modo) : null),
+      host: (cfg.painel && cfg.painel.host) || '0.0.0.0', porta: (cfg.painel && cfg.painel.porta) || 3998,
+      https: !!process.env.PAINEL_HTTPS, hostsPermitidos: ((cfg.painel && cfg.painel.hosts) || []).map(String),
+    }).iniciar();
+  } catch (e) { log(`! painel: ${e.message}`); }
+  setInterval(() => { if (waPronto) extras.tique().catch((e) => log(`! extras: ${e.message}`)); }, 300000);
+  grupos = require('./grupos').criarGrupos({
+    base: BASE, cfg, estado, salvarEstado, log,
+    meuNumero: () => (wa.info && wa.info.wid ? wa.info.wid.user : ''),
+    silencio: () => (compromissos ? compromissos.naoPerturbe() : false),
+    avisar: async (texto) => { if (waPronto) await avisos.enviar(texto, 'grupos'); },
+    claude: (modelo, entrada, sistema) => require('./rascunho').perguntarAoClaude(require('./rascunho').acharClaude(cfg), modelo, entrada, sistema),
+  });
+  setInterval(() => { if (waPronto) grupos.tique().catch((e) => log(`! grupos: ${e.message}`)); }, 300000);
+  empresas = require('./empresas').criarEmpresas({
+    estado, salvarEstado, log, horasCobranca: cfg.cobrarRespostaHoras || 24,
+    // pergunta com enquete (toque), em vez de pedir para digitar; false se não deu (aí sai o texto com o comando)
+    perguntar: async (titulo, opcoes) => {
+      if (!(avisos && avisos.pronto() && await avisos.enquete(titulo, opcoes, 'empresas'))) return false;
+      require('./notificar').notificarWindows('Ponte', titulo.replace(/[*_]/g, ''), log);
+      return true;
+    },
+    avisar: async (texto) => {
+      try { await avisos.enviar(texto, 'empresas'); } catch (e) { log(`! aviso: ${e.message}`); }
+      require('./notificar').notificarWindows('Ponte', texto.replace(/[*_]/g, ''), log);
+    },
+  });
+  setInterval(() => { if (waPronto) empresas.tique().catch((e) => log(`! empresas: ${e.message}`)); }, 300000);
+  compromissos = require('./compromissos').criarCompromissos({
+    cfg, estado, salvarEstado, log,
+    enviar: async (texto, tipo) => {
+      if (cfg.lembretePara && waPronto) return wa.sendMessage(u.normalizarNumero(cfg.lembretePara) + '@c.us', texto);
+      return avisar(texto, tipo);
+    },
+    // mensagem agendada: pedido do próprio dono, vai pelo mesmo caminho das mensagens do agente
+    enviarContato: async (apelido, texto) => {
+      const c = contatoPorApelido(apelido);
+      if (!c) throw new Error(`não achei o contato "${apelido}"`);
+      const canal = await garantirCanal(c);
+      const r = await postar(canal, u.paraSlack(texto), { username: 'Você (agendada)', icon_emoji: ':alarm_clock:' });
+      return enfileirar(c.apelido, () => enviarWa(c, texto, { channel: canal, ts: r.ts }));
+    },
+    criarEvento: (e) => google.criarEvento(e),
+    sugerirParabens: (nome) => extras.sugerirParabens(nome),
+    duracao: (o, d) => financas.duracaoComTransito(o, d),
+    rotas: (o, d) => financas.rotas(o, d),
+    previsao: () => require('./tempo').previsaoDoDia(cfg),
+    gastosMes: () => [extras ? extras.resumoGastosMes() : '', contas ? contas.vencimentos() : ''].filter(Boolean).join('\n\n'),
+    statusRemedio: () => { const r = lembretes && lembretes.comando('remedio'); return r ? r.replace(/^💊 /, '').split('\n').slice(1).join(' ') : ''; },
+  });
+  setInterval(() => { if (waPronto) { compromissos.tique().catch((e) => log(`! compromissos: ${e.message}`)); compromissos.tiqueResumo().catch((e) => log(`! resumo: ${e.message}`)); } }, 60000);
+  caixa = require('./caixa').criarCaixa({
+    google, claude: claudeSimples, estado, salvarEstado, log,
+    avisar: async (texto) => { if (waPronto) await avisos.enviar(texto, 'emails'); },
+    adicionarPrazo: (n, q, k) => compromissos.adicionarPrazo(n, q, k),
+    adicionarEncomenda: (c, n) => extras.adicionarEncomenda(c, n),
+  });
+  setInterval(() => { if (waPronto) caixa.tique().catch((e) => log(`! caixa: ${e.message}`)); }, 600000);
+  // Faturas que chegam pelo WhatsApp (e-mail continua no caixa)
+  faturas = require('./faturas').criarFaturas({
+    claude: claudeFundo,
+    adicionarPrazo: (n, q, k) => compromissos.adicionarPrazo(n, q, k),
+    avisar: async (texto) => { try { await avisos.enviar(texto, 'prazos'); } catch (e) { log('! aviso fatura: ' + e.message); } },
+    estado, salvarEstado, log,
+  });
+  setInterval(() => { if (waPronto) lembretes.tique().catch((e) => log(`! lembrete: ${e.message}`)); }, 60000);
+
+  // limite de uso do Claude: avisa quando acaba e quando volta
+  const rasc = require('./rascunho');
+  rasc.definirAoLimiteDeUso((e) => {
+    if (estado.limiteUso) return;
+    estado.limiteUso = { desde: Date.now(), voltaEm: e.voltaEm };
+    salvarEstado();
+    const quando = new Date(e.voltaEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const texto = `⏸️ Acabou o limite de uso do Claude. Pedidos e conversas ficam guardados; retomo sozinho por volta das ${quando}.`;
+    log(texto);
+    agente.avisarNoGrupo(texto).catch(() => {});
+    avisarControle(texto).catch(() => {});
+    require('./notificar').notificarWindows('Ponte: limite de uso do Claude', texto, log);
+  });
+  setInterval(() => {
+    if (!estado.limiteUso || Date.now() < estado.limiteUso.voltaEm) return;
+    delete estado.limiteUso;
+    salvarEstado();
+    rasc.liberarLimite();
+    const texto = '▶️ O limite de uso do Claude renovou. Retomando os pedidos e conversas guardados.';
+    log(texto);
+    agente.avisarNoGrupo(texto).catch(() => {});
+    agente.retomarDepoisDoLimite();
+  }, 60000);
+
+  // registro diário: resumo do dia anterior no #wa-controle
+  setInterval(() => {
+    const ontem = saude.dia(Date.now() - 86400000);
+    if (estado.registroAvisado === ontem || !slackPronto) return;
+    estado.registroAvisado = ontem;
+    salvarEstado();
+    const r = registro.doDia(ontem);
+    if (r) avisarControle(registro.texto(r)).catch(() => {});
+  }, 5 * 60000);
+
+  await slack.start();
+  slackPronto = true;
+  await garantirControle();
+  setInterval(() => {
+    estado.slackVistoAte = Math.floor(Date.now() / 1000);
+    salvarEstado();
+  }, 60000);
+  log(`Slack conectado. Canal de controle: #${cfg.canalControle}.`);
+}
+
+/**
+ * Reinício seguro: roda os testes antes (se falharem, não reinicia e avisa),
+ * espera as filas de envio esvaziarem (até 90 s), salva o estado e sai; o iniciar.bat liga de novo.
+ */
+async function reiniciarSeguro(motivo, avisar = (t) => avisarControle(t)) {
+  const t = saude.rodarTestes(BASE);
+  if (!t.ok) {
+    log(`! reinício cancelado: ${t.resumo}`);
+    await avisar(`⛔ Não reiniciei (${motivo}): ${t.resumo}. A ponte continua rodando com a versão atual.`, null, { imediato: true });
+    return false;
+  }
+  log(`Reiniciando (${motivo}); ${t.resumo}. Esperando as filas de envio...`);
+  await Promise.race([Promise.all([...filas.values()]), dormir(90000)]);
+  setTimeout(() => encerrar(1), 1000);
+  return true;
+}
+
+let encerrando = false;
+async function encerrar(codigo = 0) {
+  if (encerrando) return;
+  encerrando = true;
+  try { salvarEstado(true); } catch { /* ignora */ }
+  try { await wa.destroy(); } catch { /* ignora */ }
+  process.exit(codigo);
+}
+process.on('SIGINT', () => { log('Encerrando...'); encerrar(0); });
+process.on('SIGTERM', () => encerrar(0));
+process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}`));
+
+(async () => {
+  // Instância única: se já existe uma ponte viva, sai calado (evita duas pontes disputando a 3999).
+  // A porta 3999 é a verdade: se alguém já a atende, esta instância sai calada.
+  const portaOcupada = await new Promise((ok) => {
+    const s = require('net').connect(cfg.porta || 3999, '127.0.0.1');
+    const fim = (r) => { try { s.destroy(); } catch { /* já foi */ } ok(r); };
+    s.on('connect', () => fim(true));
+    s.on('error', () => fim(false));
+    s.setTimeout(1500, () => fim(false));
+  });
+  if (portaOcupada) { console.log('Já existe uma ponte atendendo na porta ' + (cfg.porta || 3999) + '. Não subi outra.'); process.exit(0); }
+  try { fs.writeFileSync(path.join(BASE, 'ponte.pid'), String(process.pid)); } catch { /* sem pid */ }
+
+  // IA em processo próprio (ia.js): a ponte passa a perguntar para ela.
+  if (cfg.iaEstacao) {
+    try {
+      const iaCli = await require('./ia-cliente').conectarIA({ base: BASE, log });
+      iaRemota = iaCli;
+      // PDF, foto e internet quando o DeepSeek assumiu (ou o Claude está no limite): ia-arquivos.js; o resto segue direto para a estação
+      const arquivosIA = require('./ia-arquivos').criarIAArquivos({ estado, cfg, log, externa: () => iaExterna });
+      require('./rascunho').definirRemoto((o) => arquivosIA.perguntar(o, (x) => iaCli.perguntar(x)));
+      log('IA pela estação (ia.js) — a ponte só faz a pergunta.');
+      // "DeepSeek assume" fica guardado aqui (estado.iaModo); a estação esquece quando reinicia, então a ponte reenvia.
+      const modoDesejado = () => (estado.iaModo === 'deepseek' ? 'deepseek' : 'auto');
+      const acertarModo = async (st) => {
+        if (st && st.modo && st.modo !== modoDesejado()) { await iaCli.modo(modoDesejado()); log('ia: modo "' + modoDesejado() + '" reenviado à estação de IA'); }
+      };
+      iaCli.status().then(acertarModo).catch((e) => log('! modo da IA na estação: ' + e.message));
+      setInterval(async () => {
+        try {
+          const st = await iaCli.status();
+          await acertarModo(st);
+          if (st.limite && !estado.limiteUso) { estado.limiteUso = { desde: st.limite.desde, voltaEm: st.limite.voltaEm }; salvarEstado(); }
+          else if (!st.limite && estado.limiteUso) { delete estado.limiteUso; salvarEstado(); }
+        } catch { /* estação fora: tenta no próximo minuto */ }
+      }, 60000).unref();
+    } catch (e) { log('! IA pela estação indisponível (' + e.message + '); seguindo com a local.'); }
+  }
+
+  log(MODO_DESCOBRIR ? 'Modo descobrir: só WhatsApp, sem Slack.' : 'Iniciando a ponte...');
+  if (!MODO_DESCOBRIR) {
+    try {
+      await iniciarSlack();
+    } catch (e) {
+      console.error(`[ERRO] Slack: ${e.data && e.data.error ? e.data.error : e.message}`);
+      console.error('       Confira os tokens no .env e as permissões do app (passo 2 do LEIAME.md).');
+      const erroDeToken = e.data && ['invalid_auth', 'not_authed', 'account_inactive', 'missing_scope'].includes(e.data.error);
+      process.exit(erroDeToken ? 2 : 1);
+    }
+    iniciarServidorLocal();
+  }
+  log('Abrindo o WhatsApp Web (pode levar até 1 minuto)...');
+  // Às vezes o WhatsApp Web fica preso carregando, sem QR e sem conectar.
+  // Nesse caso encerra com erro e o iniciar.bat liga de novo.
+  // Com pouca memória livre (notebook de 8 GB) a carga pode passar de 3 min sem
+  // estar travada: espera até "minutosCargaWhatsapp" (padrão 7) antes de reiniciar.
+  const minCarga = Number(cfg.minutosCargaWhatsapp) || 7;
+  setTimeout(() => {
+    if (!waPronto && !qrAberto) {
+      const livre = Math.round(os.freemem() / 1048576);
+      log(`! o WhatsApp Web não terminou de carregar em ${minCarga} minutos (memória livre: ${livre} MB). Reiniciando.`);
+      encerrar(1);
+    }
+  }, minCarga * 60000).unref();
+  try { saude.cuidarDaSessao({ pastaSessao: PASTA_SESSAO, pastaBackup: path.join(BASE, 'backup-sessao'), log }); } catch (e) { log(`! backup da sessão: ${e.message}`); }
+  // Estação (zap.js) ou Chrome local — o resto da ponte não sabe a diferença.
+  const cliente = cfg.whatsappEstacao ? await require('./whatsapp-estacao').conectarEstacao({ base: BASE, log }) : criarClienteLocal();
+  wa.anexar(cliente);
+  lembrarMeuNumero(); // mesmo caído, a estação lembra o último número (para o `codigo` e os avisos)
+  if (wa.estacao) log('WhatsApp pela estação (zap.js) — esta ponte pode reiniciar sem derrubá-lo.');
+  // Black Barber: o código do login chega no WhatsApp; a estação entrega a mensagem.
+  barbeiro = require('./barbeiro').criarBarbeiro({
+    base: BASE, cfg, estado, salvarEstado, log,
+    perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), // toque em vez de digitar
+    whatsapp: {
+      mensagens: async (chat, n) => {
+        const c = await wa.getChatById(chat);
+        const ms = await c.fetchMessages({ limit: n });
+        return ms.map((m) => ({ ts: m.timestamp, texto: m.body }));
+      },
+    },
+  });
+  // Rotina do corte: de hora em hora confere se venceu e tenta marcar.
+  setInterval(() => {
+    if (!waPronto || !barbeiro) return;
+    barbeiro.rotinaDiaria()
+      .then((t) => { if (t) return avisos.enviar(t, 'prazos'); return barbeiro.lembrete().then((l) => (l ? avisos.enviar(l, 'prazos') : null)); })
+      .catch((e) => log('! corte rotina: ' + e.message));
+  }, 60 * 60000);
+  await wa.initialize();
+})().catch((e) => {
+  log(`[ERRO] ${e && e.message ? e.message : e}`);
+  encerrar(1);
+});

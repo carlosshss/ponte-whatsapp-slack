@@ -1,0 +1,7 @@
+{
+  "google": { "clientId": "", "clientSecret": "" },
+  "pluggy": { "clientId": "", "clientSecret": "", "itemIds": [] },
+  "tuya": { "clientId": "", "clientSecret": "", "deviceId": "", "regiao": "us", "escalaKwh": 1000, "tarifaKwh": 0 },
+  "deepseek": { "chave": "" },
+  "mapas": { "chave": "", "casa": "Beco Ernesto Michelson 360, Bela Aliança, Rio do Sul, SC" }
+}

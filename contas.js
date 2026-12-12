@@ -1,0 +1,291 @@
+'use strict';
+/**
+ * Contas de casa (incorporado do app contas-de-casa.html): entradas e despesas do mês, contas fixas que se repetem
+ * todo mês, marcação de pago e vencimentos. Estado em estado.contas; nada sai do PC.
+ *
+ * Comandos (só o dono, no grupo "Meu"): contas | a pagar | paguei N | recebi N | nova conta <nome> <valor> dia N |
+ * nova entrada <nome> <valor> dia N | apagar conta N | contas importar (lê o backup mais novo de Downloads).
+ * O vigia do banco chama casar(valor, data): saída do banco igual a uma conta em aberto marca a conta como paga.
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const p2 = (n) => String(n).padStart(2, '0');
+const diaISO = (d = new Date()) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+const norm = (x) => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const dias = (a, b) => Math.round((new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / 86400000);
+const num = (s) => { const t = String(s); const v = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : /^\d+\.\d{1,2}$/.test(t) ? t : t.replace(/\./g, '')); return isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : null; };
+
+function dataNoMes(ano, mes0, dia) {
+  const ultimo = new Date(ano, mes0 + 1, 0).getDate();
+  return `${new Date(ano, mes0, 1).getFullYear()}-${p2(new Date(ano, mes0, 1).getMonth() + 1)}-${p2(Math.min(dia, ultimo))}`;
+}
+
+/** Lê o e-mail da fatura de energia da Celesc (texto já sem HTML). Devolve null se não achar unidade, vencimento e valor. */
+function lerFaturaCelesc(texto) {
+  const t = String(texto || '').replace(/\*/g, ' ').replace(/\s+/g, ' ');
+  const un = t.match(/Unidade Consumidora:?\s*([\d.\-]{8,20})/i), ve = t.match(/Data de vencimento:?\s*(\d{2})\/(\d{2})\/(\d{4})/i), va = t.match(/Valor da fatura:?\s*R\$\s*([\d.]+,\d{2})/i);
+  if (!un || !ve || !va) return null;
+  const end = (t.match(/Endere[cç]o:?\s*(.+?)\s*(?:Confira|Resumo da sua conta)/i) || [])[1] || '';
+  const ref = (t.match(/M[eê]s de refer[eê]ncia:?\s*(\d{2}\/\d{4})/i) || [])[1] || '';
+  return { unidade: un[1].replace(/[.\-]+$/, ''), endereco: end.trim(), ref, venc: `${ve[3]}-${ve[2]}-${ve[1]}`, valor: Number(va[1].replace(/\./g, '').replace(',', '.')) };
+}
+
+function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = null, emails = null, enviar = async () => {}, pastaBackups = path.join(os.homedir(), 'Downloads') }) {
+  const C = (estado.contas = estado.contas || {});
+  C.lanc = Array.isArray(C.lanc) ? C.lanc : []; C.seq = C.seq || C.lanc.reduce((m, l) => Math.max(m, l.n || 0), 0);
+
+  /** Aceita só campos conhecidos e valores sãos (o JSON vem de um arquivo, não é confiável por definição). */
+  function limpar(x) {
+    if (!x || typeof x !== 'object') return null;
+    const tipo = x.tipo === 'entrada' ? 'entrada' : x.tipo === 'despesa' ? 'despesa' : null;
+    const valor = Number(x.valor), data = String(x.data || '');
+    if (!tipo || !isFinite(valor) || valor <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(data)) return null;
+    const cat = typeof x.categoria === 'string' ? x.categoria.slice(0, 30) : '';
+    const dFixo = Number(x.diaFixo);
+    return {
+      id: String(x.id || '').slice(0, 40) || null, tipo, nome: String(x.nome || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 60) || '(sem nome)',
+      valor: Math.round(valor * 100) / 100, data, categoria: cat, pago: !!x.pago,
+      serieId: x.serieId ? String(x.serieId).slice(0, 40) : null, diaFixo: dFixo >= 1 && dFixo <= 31 ? dFixo : null, fixo: !!x.fixo,
+    };
+  }
+
+  function importar(lista) {
+    if (!Array.isArray(lista)) throw new Error('o arquivo não é uma lista de lançamentos');
+    let novos = 0, ignorados = 0;
+    const ids = new Set(C.lanc.map((l) => l.id).filter(Boolean));
+    for (const x of lista) {
+      const l = limpar(x);
+      if (!l) { ignorados += 1; continue; }
+      if (l.id && ids.has(l.id)) continue;
+      if (l.id) ids.add(l.id);
+      C.lanc.push({ ...l, id: l.id || 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq }); novos += 1;
+    }
+    C.lanc = C.lanc.slice(-4000); C.importadoEm = Date.now();
+    gerarFixos(); salvarEstado();
+    return { novos, ignorados };
+  }
+
+  function importarMaisNovo() {
+    const arqs = fs.readdirSync(pastaBackups).filter((f) => /^contas-de-casa-backup-.*\.json$/i.test(f))
+      .map((f) => ({ f, t: fs.statSync(path.join(pastaBackups, f)).mtimeMs })).sort((a, b) => b.t - a.t);
+    if (!arqs.length) throw new Error('não achei contas-de-casa-backup-*.json em ' + pastaBackups);
+    const r = importar(JSON.parse(fs.readFileSync(path.join(pastaBackups, arqs[0].f), 'utf8')));
+    return { arquivo: arqs[0].f, ...r };
+  }
+
+  /** Repete as contas fixas (mesma série) até o mês que vem, como o app fazia. */
+  function gerarFixos(hoje = new Date()) {
+    const alvo = dataNoMes(hoje.getFullYear(), hoje.getMonth() + 1, 1).slice(0, 7);
+    const ultimo = {};
+    for (const l of C.lanc) if (l.serieId && (!ultimo[l.serieId] || l.data > ultimo[l.serieId].data)) ultimo[l.serieId] = l;
+    let gerou = false;
+    for (let u of Object.values(ultimo)) {
+      for (let guarda = 0; u.fixo && u.data.slice(0, 7) < alvo && guarda < 36; guarda += 1) {
+        const [a, m] = u.data.split('-').map(Number); const ancora = u.diaFixo || Number(u.data.slice(8));
+        const nova = dataNoMes(a, m, ancora); // m já é o mês seguinte em base 0
+        const ja = C.lanc.find((l) => l.serieId === u.serieId && l.data.slice(0, 7) === nova.slice(0, 7));
+        if (ja) { u = ja; continue; }
+        const n = { ...u, id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, data: nova, diaFixo: ancora, pago: false };
+        C.lanc.push(n); gerou = true; u = n;
+      }
+    }
+    return gerou;
+  }
+
+  const doMes = (mes) => C.lanc.filter((l) => l.data.slice(0, 7) === mes);
+  const linha = (l) => `${l.n}. ${l.nome} — ${brl(l.valor)} (dia ${l.data.slice(8)})${l.pago ? ' ✅' : ''}`;
+
+  function resumo(hoje = new Date()) {
+    gerarFixos(hoje);
+    const mes = diaISO(hoje).slice(0, 7), l = doMes(mes);
+    if (!C.lanc.length) return '📒 Ainda não tenho contas. Mande *contas importar* (lê o backup mais novo do contas-de-casa em Downloads) ou *nova conta luz 150 dia 10*.';
+    const soma = (t, f = () => true) => l.filter((x) => x.tipo === t && f(x)).reduce((s, x) => s + x.valor, 0);
+    const ent = soma('entrada'), des = soma('despesa'), aPagar = soma('despesa', (x) => !x.pago), aReceber = soma('entrada', (x) => !x.pago);
+    const vazio = l.filter((x) => x.tipo === 'despesa').length === 0 ? `\n⚠️ Este mês ainda não tem despesas. Mande *contas copiar mes* para repetir as do mês passado.` : '';
+    return `📒 Contas de ${p2(hoje.getMonth() + 1)}/${hoje.getFullYear()}${vazio}\nEntradas: ${brl(ent)}${aReceber ? ` (a receber ${brl(aReceber)})` : ''}\nDespesas: ${brl(des)} (a pagar ${brl(aPagar)})\nSaldo previsto do mês: ${brl(ent - des)}\nVeja *a pagar* para os vencimentos.`;
+  }
+
+  function aPagar(hoje = new Date()) {
+    gerarFixos(hoje);
+    const h = diaISO(hoje);
+    const mes = h.slice(0, 7), antigas = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && x.data.slice(0, 7) < mes).length;
+    const l = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && x.data.slice(0, 7) >= mes && x.data <= diaISO(new Date(hoje.getTime() + 15 * 86400000))).sort((a, b) => a.data.localeCompare(b.data));
+    const nota = antigas ? `\n(${antigas} de meses anteriores ficaram sem marcar como pagas; não entram na conta.)` : '';
+    if (!l.length) return '✅ Nenhuma conta em aberto nos próximos 15 dias.' + nota;
+    const atrasadas = l.filter((x) => x.data < h);
+    return '💸 A pagar\n' + l.slice(0, 15).map((x) => `${linha(x)}${x.data < h ? ' ⚠️ atrasada' : x.data === h ? ' ← hoje' : ''}`).join('\n')
+      + `\nTotal: ${brl(l.reduce((s, x) => s + x.valor, 0))}${atrasadas.length ? ` (${atrasadas.length} atrasada${atrasadas.length > 1 ? 's' : ''})` : ''}\nQuando pagar: *paguei N*.${nota}`;
+  }
+
+  /** Linha para o resumo da manhã: contas que vencem hoje/amanhã e as atrasadas. Vazio se não há nada. */
+  function vencimentos(hoje = new Date()) {
+    const h = diaISO(hoje), am = diaISO(new Date(hoje.getTime() + 86400000));
+    const l = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && x.data.slice(0, 7) >= h.slice(0, 7) && x.data <= am).sort((a, b) => a.data.localeCompare(b.data));
+    if (!l.length) return '';
+    return '💸 Contas: ' + l.slice(0, 6).map((x) => `${x.nome} ${brl(x.valor)} (${x.data < h ? 'atrasada' : x.data === h ? 'hoje' : 'amanhã'})`).join('; ') + (l.length > 6 ? ` e mais ${l.length - 6}` : '');
+  }
+
+  /** O vigia do banco achou uma saída: se bate com uma conta em aberto (valor igual, até 7 dias de diferença), marca como paga. */
+  function casar(valor, data) {
+    const c = C.lanc.find((l) => l.tipo === 'despesa' && !l.pago && Math.abs(l.valor - valor) < 0.015 && Math.abs(dias(l.data, data)) <= 7);
+    if (!c) return null;
+    c.pago = true; salvarEstado();
+    return c;
+  }
+
+  /** Repete no mês atual os lançamentos do mês passado que ainda não existem (como o botão do app). */
+  function copiarMes(hoje = new Date()) {
+    const atual = diaISO(hoje).slice(0, 7), ant = dataNoMes(hoje.getFullYear(), hoje.getMonth() - 1, 1).slice(0, 7);
+    const nomes = new Set(doMes(atual).map((l) => l.tipo + '|' + norm(l.nome)));
+    let k = 0;
+    for (const l of doMes(ant)) {
+      if (nomes.has(l.tipo + '|' + norm(l.nome))) continue;
+      C.lanc.push({ ...l, id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, data: dataNoMes(hoje.getFullYear(), hoje.getMonth(), Number(l.data.slice(8))), pago: false });
+      k += 1;
+    }
+    if (k) salvarEstado();
+    return k;
+  }
+
+  // ---------- financiamento da casa (lido do banco pela Pluggy) ----------
+  const dm = (iso) => String(iso).slice(8, 10) + '/' + String(iso).slice(5, 7);
+  const ehPrestacaoCasa = (l) => l.tipo === 'despesa' && (norm(l.nome) === 'casa' || /(prestacao|financiamento) (da )?casa|imovel|habitacional/.test(norm(l.nome)));
+
+  /** Lê o contrato; acerta a conta "Casa" do mês do pagamento (marca paga, com o valor real) e estima as próximas pela última parcela. */
+  async function atualizarFin() {
+    if (!financiamentos) return null;
+    const lista = await financiamentos();
+    if (!lista.length) return null;
+    C.fin = C.fin || {};
+    const f = lista[0], ant = C.fin[f.id];
+    C.fin[f.id] = { ...f, atualizadoEm: Date.now() };
+    const ult = f.pagamentos.find((p) => !p.extra) || f.pagamentos[0];
+    let acertou = '';
+    if (ult) {
+      const mes = ult.data.slice(0, 7);
+      const doMesCasa = C.lanc.find((l) => ehPrestacaoCasa(l) && l.data.slice(0, 7) === mes && !l.pago);
+      if (doMesCasa) { doMesCasa.pago = true; doMesCasa.valor = ult.valor; acertou = ` A conta "${doMesCasa.nome}" de ${mes.slice(5)}/${mes.slice(0, 4)} ficou como paga.`; }
+      for (const l of C.lanc) if (ehPrestacaoCasa(l) && !l.pago && l.data.slice(0, 7) > mes) l.valor = ult.valor; // estimativa: a próxima é parecida com a última
+    }
+    salvarEstado();
+    return { f, novo: !ant, mudou: !!ant && (ant.pagas !== f.pagas || ant.saldoDevedor !== f.saldoDevedor), ult, acertou };
+  }
+
+  function textoFin() {
+    const f = Object.values(C.fin || {})[0];
+    if (!f) return '';
+    const ult = f.pagamentos && (f.pagamentos.find((p) => !p.extra) || f.pagamentos[0]);
+    return `🏠 ${f.nome}\nSaldo devedor: ${f.saldoDevedor == null ? 'não informado' : brl(f.saldoDevedor)}\nParcelas: ${f.pagas} pagas de ${f.total}; faltam ${f.aVencer}${f.atrasadas ? ` (⚠️ ${f.atrasadas} em atraso)` : ''}\n${ult ? `Última parcela: ${brl(ult.valor)} em ${dm(ult.data)}\n` : ''}Contrato de ${brl(f.valorContrato)}, termina em ${f.fimEm.slice(5, 7)}/${f.fimEm.slice(0, 4)}.\n(Atualizado ${new Date(f.atualizadoEm).toLocaleDateString('pt-BR')}; a ponte relê sozinha, no máximo uma vez por dia.)`;
+  }
+
+  /** Relê no máximo a cada 20 h, de dia. Só avisa quando algo mudou (uma parcela nova paga). */
+  /** Faturas de energia (Celesc) que chegam por e-mail: só a unidade 4.227.202.011-77 (Bela Aliança); as demais não são suas. Lança o valor real na conta do mês. */
+  function lancarFatura(f) {
+    C.faturasNomes = C.faturasNomes || {};
+    if (!C.faturasNomes[f.unidade]) {
+      const rua = (f.endereco.match(/^[^-]*/) || [''])[0].replace(/\d+.*$/, '').trim().split(/\s+/).slice(0, 2).join(' ');
+      C.faturasNomes[f.unidade] = Object.keys(C.faturasNomes).length ? `Energia (${rua || f.unidade})` : 'Energia';
+    }
+    const nome = C.faturasNomes[f.unidade], ym = f.venc.slice(0, 7);
+    const alvo = C.lanc.find((l) => l.tipo === 'despesa' && !l.pago && l.data.slice(0, 7) === ym && (l.nome === nome || (nome === 'Energia' && /^(energia|luz|celesc)/i.test(l.nome))));
+    if (alvo) { const antes = alvo.valor; alvo.valor = f.valor; alvo.data = f.venc; salvarEstado(); return { nome: alvo.nome, atualizou: true, antes }; }
+    const l = { id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, tipo: 'despesa', nome, valor: f.valor, data: f.venc, categoria: 'Contas fixas', pago: false, serieId: null, diaFixo: null, fixo: false };
+    C.lanc.push(l); salvarEstado(); return { nome, atualizou: false, n: l.n };
+  }
+  async function lerFaturas() {
+    if (!emails) return [];
+    C.faturasVistas = C.faturasVistas || [];
+    const lista = await emails('from:celesc-fatura@celesc.com.br newer_than:45d', 10);
+    const feitas = [];
+    for (const e of lista) {
+      if (C.faturasVistas.includes(e.id)) continue;
+      C.faturasVistas.push(e.id);
+      const f = lerFaturaCelesc(e.texto);
+      if (!f || !(C.faturasUnidades || ['4.227.202.011-77']).includes(f.unidade)) continue; // só a sua unidade (Bela Aliança); as outras ficam de fora
+      if (f.venc < new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 10)) continue; // vencida há muito tempo
+      feitas.push({ f, r: lancarFatura(f) });
+    }
+    C.faturasVistas = C.faturasVistas.slice(-100); salvarEstado();
+    return feitas;
+  }
+  async function tiqueFaturas(forcar = false) {
+    if (!emails) return;
+    const h = new Date().getHours();
+    if (!forcar && (h < 7 || h >= 22 || Date.now() - (C.faturasEm || 0) < 3 * 3600000)) return;
+    C.faturasEm = Date.now(); salvarEstado();
+    const k = await lerFaturas();
+    if (k.length) await enviar(k.map(({ f, r }) => `📬 Chegou a fatura de energia${f.endereco ? ' (' + f.endereco.split(/\s+-\s+/)[0].toLowerCase().replace(/(^|\s)\S/g, (x) => x.toUpperCase()) + ')' : ''}: ${brl(f.valor)}, vence ${dm(f.venc)}. ${r.atualizou ? 'Atualizei a conta "' + r.nome + '"' + (r.antes && r.antes !== f.valor ? ' (era ' + brl(r.antes) + ')' : '') + '.' : 'Lancei em *contas*.'}`).join('\n'));
+  }
+  async function tique(forcar = false) {
+    tiqueFaturas(forcar).catch((e) => log(`! faturas por e-mail: ${e.message}`));
+    if (!financiamentos) return;
+    const h = new Date().getHours();
+    if (!forcar && (h < 8 || h >= 22 || Date.now() - (C.finEm || 0) < 20 * 3600000)) return;
+    C.finEm = Date.now();
+    const r = await atualizarFin();
+    if (r && r.mudou) await enviar(`🏠 Financiamento atualizado: parcela de ${r.ult ? brl(r.ult.valor) + ' em ' + dm(r.ult.data) : 'nova'} paga. Saldo devedor ${r.f.saldoDevedor == null ? '?' : brl(r.f.saldoDevedor)}; faltam ${r.f.aVencer} de ${r.f.total}.${r.acertou}`);
+  }
+
+  const achar = (n) => C.lanc.find((l) => l.n === Number(n));
+
+  function comando(t) {
+    let m;
+    if (/^contas?( do mes)?$/.test(t)) return resumo();
+    if (/^(a pagar|contas a pagar|contas pendentes|vencimentos)$/.test(t)) return aPagar();
+    if (/^contas copiar (o )?mes( passado)?$/.test(t)) { const k = copiarMes(); return k ? `📒 Copiei ${k} lançamento(s) do mês passado para este mês, todos em aberto.\n${resumo()}` : '📒 Nada para copiar: este mês já tem tudo do mês passado.'; }
+    if (/^(financiamento|financiamento da casa|contrato da casa|casa financiamento)$/.test(t)) {
+      const x = textoFin();
+      if (x) return x;
+      if (!financiamentos) return '🏠 A Pluggy não está ligada; não consigo ler o contrato.';
+      tique(true).then(() => { const y = textoFin(); return enviar(y || '🏠 Não achei financiamento nas conexões do banco.'); }).catch((e) => log(`! financiamento: ${e.message}`));
+      return '🏠 Lendo o contrato no banco... mando o resumo em instantes.';
+    }
+    if (/^contas importar$/.test(t)) {
+      try { const r = importarMaisNovo(); return `📒 Importei ${r.novos} lançamento(s) de ${r.arquivo}${r.ignorados ? ` (${r.ignorados} ignorado(s) por estarem incompletos)` : ''}.\n${resumo()}`; }
+      catch (e) { return `📒 Não consegui importar: ${e.message}`; }
+    }
+    if ((m = t.match(/^(paguei|recebi) (\d+)$/))) {
+      const l = achar(m[2]); if (!l) return null;
+      if (l.tipo !== (m[1] === 'paguei' ? 'despesa' : 'entrada')) return `Essa é uma ${l.tipo}. Use *${l.tipo === 'despesa' ? 'paguei' : 'recebi'} ${l.n}*.`;
+      l.pago = true; salvarEstado();
+      return `✅ ${l.nome} (${brl(l.valor)}) marcada como ${m[1] === 'paguei' ? 'paga' : 'recebida'}.`;
+    }
+    if ((m = t.match(/^(paguei|recebi) (.{3,})$/))) { // por nome: só se houver UMA conta em aberto que combine
+      const alvo = norm(m[2]);
+      const ach = C.lanc.filter((l) => l.tipo === (m[1] === 'paguei' ? 'despesa' : 'entrada') && !l.pago && norm(l.nome).includes(alvo));
+      if (ach.length !== 1) return ach.length > 1 ? `Achei ${ach.length} em aberto:\n${ach.slice(0, 6).map(linha).join('\n')}\nDiga o número: *${m[1]} N*.` : null;
+      ach[0].pago = true; salvarEstado();
+      return `✅ ${ach[0].nome} (${brl(ach[0].valor)}) marcada como ${m[1] === 'paguei' ? 'paga' : 'recebida'}.`;
+    }
+    if ((m = t.match(/^nova (conta|entrada) (.+?) ([\d.,]+) dia (\d{1,2})$/))) {
+      const valor = num(m[3]), d = Number(m[4]);
+      if (!valor || d < 1 || d > 31) return 'Formato: *nova conta luz 150 dia 10* (vale todo mês).';
+      const hoje = new Date(), data = dataNoMes(hoje.getFullYear(), hoje.getMonth(), d);
+      const l = { id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, tipo: m[1] === 'conta' ? 'despesa' : 'entrada', nome: m[2].slice(0, 60), valor, data, categoria: '', pago: false, serieId: 's' + Date.now().toString(36) + C.seq, diaFixo: d, fixo: true };
+      C.lanc.push(l); gerarFixos(); salvarEstado();
+      return `✅ ${l.tipo === 'despesa' ? 'Conta' : 'Entrada'} nº ${l.n}: ${l.nome}, ${brl(valor)}, todo dia ${d}. Para desfazer: *apagar conta ${l.n}*.`;
+    }
+    if ((m = t.match(/^(?:uma|conta unica) (conta|entrada) (.+?) ([\d.,]+) em (\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/))) { // vale uma vez só (não repete todo mês)
+      const valor = num(m[3]), d = Number(m[4]), mes = Number(m[5]);
+      if (!valor || d < 1 || d > 31 || mes < 1 || mes > 12) return 'Formato: *uma conta cartão caixa 456,52 em 10/01* (vale só uma vez).';
+      const hoje = new Date(); let ano = Number(m[6]) || hoje.getFullYear();
+      if (!m[6] && dataNoMes(ano, mes - 1, d) < diaISO(hoje)) ano += 1; // sem ano e a data já passou: é do ano que vem
+      const l = { id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, tipo: m[1] === 'conta' ? 'despesa' : 'entrada', nome: m[2].slice(0, 60), valor, data: dataNoMes(ano, mes - 1, d), categoria: '', pago: false, serieId: null, diaFixo: null, fixo: false };
+      C.lanc.push(l); salvarEstado();
+      return `✅ ${l.tipo === 'despesa' ? 'Conta' : 'Entrada'} nº ${l.n} (só desta vez): ${l.nome}, ${brl(valor)}, em ${l.data.slice(8)}/${l.data.slice(5, 7)}/${l.data.slice(0, 4)}. Para desfazer: *apagar conta ${l.n}*.`;
+    }
+    if ((m = t.match(/^apagar conta (\d+)$/))) {
+      const l = achar(m[1]); if (!l) return null;
+      C.lanc = C.lanc.filter((x) => x !== l); salvarEstado();
+      return `🗑️ Apaguei a nº ${l.n} (${l.nome}, ${brl(l.valor)}). Só esta; as dos outros meses da série ficam.`;
+    }
+    return null;
+  }
+
+  return { lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
+}
+
+module.exports = { criarContas, lerFaturaCelesc };

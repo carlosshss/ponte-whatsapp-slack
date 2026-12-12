@@ -1,0 +1,283 @@
+'use strict';
+/**
+ * Extras da parte 2: histórico e busca, gastos com limite por categoria, estoque da casa,
+ * vigia de preços (só avisa; NUNCA compra), rastreio de encomendas, situação geral,
+ * tradução, rascunhos (reclamação, comparação de planos), relatório semanal e uso de tokens.
+ * Tudo local. Nada é enviado a terceiros; compras só você faz.
+ */
+const fs = require('fs');
+const path = require('path');
+const https = require('https');
+const { dia } = require('./saude');
+
+const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
+const num = (s) => Number(String(s).replace(/\./g, '').replace(',', '.'));
+const ESTOQUE_PADRAO = [['tapioca', 1], ['ketchup', 1], ['cafe', 1], ['sacos de lixo', 1], ['racao special cat castrados 15kg', 1]];
+
+function buscarPagina(url, tentativas = 3) {
+  return new Promise((ok, falha) => {
+    const req = https.get(url, { headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'accept-language': 'pt-BR' }, timeout: 20000 }, (r) => {
+      if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && tentativas > 0) {
+        r.resume(); return buscarPagina(new URL(r.headers.location, url).href, tentativas - 1).then(ok, falha);
+      }
+      let d = ''; r.setEncoding('utf8'); r.on('data', (c) => { if (d.length < 2e6) d += c; }); r.on('end', () => ok(d));
+    });
+    req.on('error', falha); req.on('timeout', () => { req.destroy(); falha(new Error('tempo esgotado')); });
+  });
+}
+function extrairPreco(html) {
+  const m = html.match(/"price"\s*:\s*"?(\d+(?:[.,]\d{1,2})?)"?/) || html.match(/product:price:amount"\s+content="([\d.,]+)"/) || html.match(/itemprop="price"[^>]*content="([\d.,]+)"/);
+  if (!m) return null;
+  const v = Number(m[1].replace(',', '.'));
+  return isFinite(v) && v > 0 ? v : null;
+}
+
+const ALIAS_CAT = [
+  [/^(mercado|supermercado|compras|feira|padaria|acougue)$/, 'mercado'],
+  [/^(combustivel|gasolina|etanol|diesel|abastecimento|posto)$/, 'combustível'],
+  [/^(carro|oficina|pneu|pneus|seguro|ipva|lavagem|mecanico|revisao|oleo|pecas)$/, 'carro'],
+  [/^(gato|gatos|racao|pet|petshop|veterinario|vet|areia)$/, 'gatos'],
+  [/^(construcao|material|obra|cimento|tijolo|ferragem|reforma|tinta)$/, 'construção'],
+  [/^(farmacia|remedio|remedios|saude)$/, 'saúde'],
+  [/^(casa|luz|agua|internet|aluguel|conta|contas)$/, 'casa e contas'],
+  [/^(lazer|restaurante|ifood|bar|cinema|churrasco)$/, 'lazer e comida fora'],
+];
+const norm1 = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+function categoriaDe(x) { const n = norm1(x); const a = ALIAS_CAT.find(([rx]) => rx.test(n)); return a ? a[1] : (n || 'outros'); }
+
+function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = async () => false, claude, resumoCompromissos = () => '', relatorioMercado = () => '', log = () => {} }) {
+  const X = (estado.extras = estado.extras || {});
+  X.gastos = X.gastos || []; X.limites = X.limites || {}; X.estoque = X.estoque || {}; X.vigias = X.vigias || [];
+  X.encomendas = X.encomendas || []; X.seq = X.seq || 0; X.gastoSeq = X.gastoSeq || 0;
+  const pastaHist = path.join(base, 'historico');
+
+  // ---------- histórico ----------
+  function registrarMensagem(apelido, deQuem, texto) {
+    if (!texto || !String(texto).trim()) return;
+    try {
+      fs.mkdirSync(pastaHist, { recursive: true });
+      fs.appendFileSync(path.join(pastaHist, new Date().toISOString().slice(0, 7) + '.jsonl'), JSON.stringify({ t: Date.now(), c: apelido, de: deQuem, x: String(texto).slice(0, 2000) }) + '\n');
+    } catch (e) { log(`! histórico: ${e.message}`); }
+  }
+  function buscar(termo) {
+    const norm = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const alvo = norm(termo); const achados = [];
+    let arqs = []; try { arqs = fs.readdirSync(pastaHist).filter((f) => f.endsWith('.jsonl')).sort().reverse().slice(0, 6); } catch { /* sem histórico */ }
+    for (const a of arqs) {
+      const linhas = fs.readFileSync(path.join(pastaHist, a), 'utf8').split('\n').filter(Boolean).reverse();
+      for (const l of linhas) { try { const j = JSON.parse(l); if (norm(j.x).includes(alvo)) achados.push(j); } catch { /* linha ruim */ } if (achados.length >= 8) break; }
+      if (achados.length >= 8) break;
+    }
+    if (!achados.length) return `🔎 Nada encontrado para "${termo}" (o histórico começa hoje).`;
+    return `🔎 "${termo}":\n` + achados.map((j) => `• ${new Date(j.t).toLocaleDateString('pt-BR')} ${j.c} (${j.de}): ${j.x.slice(0, 140).replace(/\n/g, ' ')}`).join('\n');
+  }
+
+  // ---------- gastos ----------
+  const mesAtual = () => dia().slice(0, 7);
+  function totaisDoMes() {
+    const t = {}; for (const g of X.gastos) if (g.dia.startsWith(mesAtual())) t[g.cat] = (t[g.cat] || 0) + g.valor; return t;
+  }
+  /** Registra um gasto (valor negativo = dinheiro devolvido). Devolve o gasto. */
+  function adicionarGasto(valor, cat, desc = '', extra = {}) {
+    const g = { id: ++X.gastoSeq, dia: extra.dia || dia(), valor, cat: categoriaDe(cat), desc, ...extra };
+    X.gastos.push(g); X.gastos = X.gastos.slice(-3000); salvarEstado();
+    return g;
+  }
+  /** Compra vinda do banco (Pluggy): lança o gasto com categoria aprendida/por apelido, ou 'outros'. Não pergunta nada. */
+  /** Pistas no nome do estabelecimento (trechos, sem exigir palavra inteira). */
+  const PISTAS_BANCO = [[/posto|combust|petrobr|ipiranga/, 'combustível'], [/mercad|atacad|supermerc|padaria|acougue|hortifruti|feira/, 'mercado'], [/farmac|drogar|drogaria|clinica|laborat/, 'saúde'], [/ifood|restaur|lanch|pizza|burger|sorvet|cafe|churras/, 'lazer e comida fora'], [/unifique|telecom|energia|celesc|samae|internet|vivo|claro|tim\b/, 'casa e contas'], [/petshop|pet shop|veterin|racao/, 'gatos'], [/auto ?pecas|oficina|mecanica|pneu|lava ?jato/, 'carro'], [/material|ferrag|construc/, 'construção']];
+  function lancarCompraBanco({ valor, estabelecimento, dia: d, id = '', cartao = '' }) {
+    X.estabCats = X.estabCats || {};
+    const estab = String(estabelecimento || '').replace(/[\u0000-\u001f*_~`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const k = norm1(estab);
+    const conhecida = X.estabCats[k] || (ALIAS_CAT.find(([rx]) => k.split(/[^a-z0-9]+/).some((p) => rx.test(p))) || [])[1] || (PISTAS_BANCO.find(([rx]) => rx.test(k)) || [])[1] || null;
+    const g = adicionarGasto(valor, conhecida || 'outros', estab, { dia: d, banco: true, estab, ...(id ? { pluggyId: String(id).slice(0, 40) } : {}), ...(cartao ? { cartao: String(cartao).slice(0, 30) } : {}) });
+    return { gasto: g, semCategoria: !conhecida };
+  }
+  const rotulo = { 'combustível': '⛽ combustível', mercado: '🛒 mercado', carro: '🚗 carro', gatos: '🐈 gatos/ração', 'construção': '🧱 construção' };
+  function combustivelDoMes() {
+    const gs = X.gastos.filter((g) => g.cat === 'combustível' && g.dia.startsWith(mesAtual()));
+    const bruto = gs.filter((g) => g.valor > 0).reduce((a, g) => a + g.valor, 0);
+    const devolvido = -gs.filter((g) => g.valor < 0).reduce((a, g) => a + g.valor, 0);
+    const litros = gs.reduce((a, g) => a + (g.litros || 0), 0);
+    const comLitros = gs.filter((g) => g.litros && g.valor > 0).reduce((a, g) => a + g.valor, 0);
+    return { n: gs.filter((g) => g.valor > 0).length, bruto, devolvido, liquido: bruto - devolvido, litros, rl: litros && comLitros ? comLitros / litros : 0 };
+  }
+  function textoCombustivel() {
+    const c = combustivelDoMes();
+    if (!c.n && !c.devolvido) return '⛽ Nenhum abastecimento neste mês. Use: *abasteci 63* ou *abasteci 63 40 l*; quando te devolverem: *me pagaram 20 do combustível*.';
+    return `⛽ Combustível no mês: ${c.n} abastecimento(s)
+• Bruto: ${brl(c.bruto)}
+• Devolvido: ${brl(c.devolvido)}
+• *Líquido (o que saiu do seu bolso): ${brl(c.liquido)}*${c.litros ? `
+• ${c.litros.toFixed(1).replace('.', ',')} L${c.rl ? ` (média ${brl(c.rl)}/L)` : ''}` : ''}`;
+  }
+  /** Gastos do mês por categoria, do maior para o menor (para os relatórios diário e semanal). */
+  function resumoGastosMes() {
+    const t = totaisDoMes(); const cats = Object.entries(t).filter(([, v]) => Math.abs(v) >= 0.01).sort((a, b) => b[1] - a[1]);
+    if (!cats.length) return '💸 Gastos do mês: nada registrado ainda (use *gastei 45 mercado*, *abasteci 63* ou mande a nota fiscal).';
+    const total = cats.reduce((a, [, v]) => a + v, 0);
+    const linhas = cats.map(([c, v]) => `• ${rotulo[c] || c}: ${brl(v)} (${total > 0 ? Math.round(v / total * 100) : 0}%)`);
+    const comb = combustivelDoMes();
+    const extra = comb.devolvido ? `
+  (combustível: bruto ${brl(comb.bruto)}, devolvido ${brl(comb.devolvido)})` : '';
+    return `💸 Gastos do mês até agora: *${brl(total)}*\n${linhas.join('\n')}${extra}\nMaior peso: ${rotulo[cats[0][0]] || cats[0][0]}.`.replace(/\\n/g, '\n');
+  }
+  function textoGastos() {
+    const t = totaisDoMes(); const cats = [...new Set([...Object.keys(t), ...Object.keys(X.limites)])];
+    if (!cats.length) return '💸 Nenhum gasto anotado este mês. Use: *gastei 45,90 mercado*';
+    return '💸 Gastos do mês:\n' + cats.map((c) => { const v = t[c] || 0, l = X.limites[c]; return `• ${c}: ${brl(v)}${l ? ` de ${brl(l)} (${Math.round(v / l * 100)}%)` : ''}`; }).join('\n') + `\nTotal: ${brl(Object.values(t).reduce((a, b) => a + b, 0))}`;
+  }
+
+  // ---------- estoque ----------
+  function textoEstoque() {
+    const it = Object.entries(X.estoque); if (!it.length) return '🧺 Estoque vazio. Use *estoque iniciar* para criar a lista básica.';
+    return '🧺 Estoque:\n' + it.map(([n, e]) => `• ${n}: ${e.qtd == null ? '?' : e.qtd} (avisar com ${e.min} ou menos)${e.qtd != null && e.qtd <= e.min ? ' ⚠️' : ''}`).join('\n');
+  }
+  const achaItem = (nome) => Object.keys(X.estoque).find((k) => k === nome || k.includes(nome) || nome.includes(k));
+
+  // ---------- tique (a cada 5 min) ----------
+  async function tique() {
+    const agora = new Date(); const h = agora.getHours();
+    if (h >= 9 && h < 21 && X.estoqueDia !== dia(agora)) {
+      X.estoqueDia = dia(agora); salvarEstado();
+      const baixos = Object.entries(X.estoque).filter(([, e]) => e.qtd != null && e.qtd <= e.min).map(([n, e]) => `${n} (${e.qtd})`);
+      if (baixos.length) await enviar(`🧺 Vai acabar: ${baixos.join(', ')}. Quer que eu procure preço? (diga *vigia <link> <preço>*)`);
+    }
+    for (const v of X.vigias) {
+      if (Date.now() - (v.checado || 0) < 6 * 3600000) continue;
+      v.checado = Date.now();
+      try {
+        const p = extrairPreco(await buscarPagina(v.url));
+        if (p == null) { v.falhas = (v.falhas || 0) + 1; if (v.falhas === 3) await enviar(`⚠️ Vigia nº ${v.id}: não consigo ler o preço desta página (${v.url}). Pode ser bloqueio do site.`); continue; }
+        v.falhas = 0; v.ultimo = p;
+        if (p <= v.alvo && v.avisado !== p) { v.avisado = p; await enviar(`🏷️ *Boa oferta* (vigia nº ${v.id}): ${brl(p)} (alvo ${brl(v.alvo)}).\n${v.url}\nVeja o prazo de entrega no link. Eu não compro: se quiser, finalize você.`); }
+      } catch (e) { log(`! vigia ${v.id}: ${e.message}`); }
+    }
+    salvarEstado();
+    // relatório semanal: segunda 09:00
+    if (agora.getDay() === 1 && h >= 9 && X.relatorioSemana !== dia(agora)) { X.relatorioSemana = dia(agora); salvarEstado(); await enviar(relatorio()); }
+  }
+
+  // ---------- relatórios ----------
+  function usoTokens(dias = 7) {
+    const arq = path.join(base, 'registros', 'uso.jsonl'); const por = {}; let n = 0;
+    try { for (const l of fs.readFileSync(arq, 'utf8').split('\n').filter(Boolean)) { const j = JSON.parse(l); if (Date.now() - j.t > dias * 86400000) continue; const m = (por[j.m] = por[j.m] || { n: 0, e: 0, s: 0, usd: 0 }); m.n++; m.e += j.e; m.s += j.s; m.usd += j.usd || 0; n++; } } catch { /* sem dados */ }
+    if (!n) return '🪙 Sem registro de uso ainda (começa a contar a partir de agora).';
+    return `🪙 Uso do Claude nos últimos ${dias} dias:\n` + Object.entries(por).map(([m, v]) => `• ${m}: ${v.n} chamadas, ${v.e + v.s} tokens${v.usd ? `, ~US$ ${v.usd.toFixed(2)}` : ''}`).join('\n');
+  }
+  function relatorio() {
+    let rec = 0, env = 0, err = 0;
+    for (let i = 0; i < 7; i++) { const d = new Date(); d.setDate(d.getDate() - i); try { const j = JSON.parse(fs.readFileSync(path.join(base, 'registros', dia(d) + '.json'), 'utf8')); rec += (j.recebidas || {}).total || 0; env += (j.enviadas || {}).total || 0; err += (j.erros || {}).total || 0; } catch { /* sem arquivo */ } }
+    return `📊 Semana\nMensagens: ${rec} recebidas, ${env} enviadas, ${err} erros.\n${relatorioMercado()}\n${resumoCompromissos()}\n${usoTokens(7)}`;
+  }
+
+  // ---------- estilo, rastreio automático, compras ----------
+  /** Últimas mensagens suas (para escrever no seu tom). */
+  function estilo(n = 15) {
+    const out = [];
+    try {
+      const arqs = fs.readdirSync(pastaHist).filter((f) => f.endsWith('.jsonl')).sort().reverse().slice(0, 2);
+      for (const a of arqs) for (const l of fs.readFileSync(path.join(pastaHist, a), 'utf8').split('\n').reverse()) {
+        try { const j = JSON.parse(l); if (j.de === 'você' && j.x.length > 8 && j.x.length < 300 && !/^\[/.test(j.x)) out.push(j.x); } catch { /* linha ruim */ }
+        if (out.length >= n) return out;
+      }
+    } catch { /* sem histórico */ }
+    return out;
+  }
+  async function sugerirParabens(nome) {
+    const amostras = estilo(15);
+    return (await claude('haiku', `Aniversariante: ${nome}`, `Escreva UMA mensagem curta de parabéns em português do Brasil para o aniversariante, no estilo das mensagens de Carlos abaixo (mesmo jeito de falar, gírias, emojis, tamanho).${amostras.length ? '\nMensagens de Carlos:\n- ' + amostras.join('\n- ') : ''}\nResponda só com a mensagem, sem aspas.`)).trim().replace(/^"|"$/g, '');
+  }
+  const RX_RASTREIO = /\b([A-Z]{2}\d{9}[A-Z]{2})\b/g;
+  function adicionarEncomenda(cod, nome = '') {
+    cod = cod.toUpperCase();
+    if (X.encomendas.some((e) => e.cod === cod)) return false;
+    X.encomendas.push({ id: ++X.seq, cod, nome, desde: dia() }); salvarEstado(); return true;
+  }
+  /** Código dos Correios dito em qualquer conversa entra na lista de encomendas sozinho. */
+  async function detectarRastreio(contato, texto) {
+    for (const [, cod] of String(texto || '').toUpperCase().matchAll(RX_RASTREIO)) if (adicionarEncomenda(cod, contato)) await enviar(`📦 Achei um código de rastreio em ${contato}: ${cod}. Guardei. https://rastreamento.correios.com.br/app/index.php?objetos=${cod}`);
+  }
+  const buscaLoja = (q) => [`Mercado Livre: https://lista.mercadolivre.com.br/${encodeURIComponent(q.replace(/\s+/g, '-'))}`, `Shopee: https://shopee.com.br/search?keyword=${encodeURIComponent(q)}`, `Petlove: https://www.petlove.com.br/busca?q=${encodeURIComponent(q)}`, `Amazon: https://www.amazon.com.br/s?k=${encodeURIComponent(q)}`];
+  function comparar(q) {
+    const alvo = norm0(q);
+    const vig = X.vigias.filter((v) => v.ultimo && norm0(v.url).includes(alvo.split(' ')[0]));
+    return `🛒 ${q}\n` + (vig.length ? 'Preços que já acompanho:\n' + vig.sort((a, b) => a.ultimo - b.ultimo).map((v) => `• ${brl(v.ultimo)} — ${v.url}`).join('\n') + '\n' : '') + 'Procurar em:\n' + buscaLoja(q).map((l) => '• ' + l).join('\n') + '\nPara eu vigiar: *vigia <link do anúncio> <preço alvo>*. Comprar é sempre com você.';
+  }
+  const norm0 = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function carrinho() {
+    const baixos = Object.entries(X.estoque).filter(([, e]) => e.qtd != null && e.qtd <= e.min).map(([n]) => n);
+    if (!baixos.length) return '🛒 Nada no mínimo agora. Seu estoque está ok.';
+    return '🛒 Carrinho sugerido (nada foi comprado):\n' + baixos.map((n) => `• ${n}\n   ${buscaLoja(n).slice(0, 2).join('\n   ')}`).join('\n');
+  }
+
+  // ---------- comandos ----------
+  async function comando(t, bruto = t) {
+    let m; const orig = String(bruto).trim();
+    if ((m = t.match(/^(?:historico|busca no historico|buscar no historico|procura no historico)\s+(.{2,})$/))) return buscar(m[1]);
+    if ((m = t.match(/^limite\s+(\S+)\s+([\d.,]+)$/))) { X.limites[m[1]] = num(m[2]); salvarEstado(); return `✅ Limite de ${m[1]}: ${brl(X.limites[m[1]])} por mês.`; }
+    if ((m = t.match(/^abasteci\s+(?:r\$\s*)?(\d{1,5}(?:[.,]\d{1,2})?)(?:\s+(?:com\s+)?(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:l|lt|litros?))?(?:\s+.*)?$/))) {
+      const litros = m[2] ? Number(m[2].replace(',', '.')) : 0;
+      const g = adicionarGasto(Number(m[1].replace(',', '.')), 'combustível', 'abastecimento', litros ? { litros } : {});
+      return `⛽ Anotado: ${brl(g.valor)}${litros ? ` (${litros.toFixed(1).replace('.', ',')} L, ${brl(g.valor / litros)}/L)` : ''}.\n${textoCombustivel()}`;
+    }
+    if ((m = t.match(/^(?:me\s+)?(?:pagaram|devolveram|reembolsaram|ressarciram)\s+(?:r\$\s*)?(\d{1,5}(?:[.,]\d{1,2})?)(?:\s+(?:do|de|da|no)\s+(combustivel|gasolina|abastecimento|posto))?(?:\s+.*)?$/)) && (m[2] || /combustivel|gasolina|abastec/.test(t))) {
+      const g = adicionarGasto(-Number(m[1].replace(',', '.')), 'combustível', 'devolvido pelos amigos');
+      return `⛽ Anotado: devolveram ${brl(-g.valor)}.\n${textoCombustivel()}`;
+    }
+    if (/^(combustivel|gasto (?:de |com )?combustivel|gasolina|abastecimentos)$/.test(t)) return textoCombustivel();
+    if ((m = t.match(/^(?:apaga|apagar|remove|desfaz)\s+gasto\s+(\d+)$/))) {
+      const g = X.gastos.find((x) => x.id === Number(m[1]));
+      if (!g) return null;
+      X.gastos = X.gastos.filter((x) => x !== g); salvarEstado(); return `🗑️ Removi o gasto nº ${g.id} (${brl(g.valor)} em ${g.cat}).`;
+    }
+    if ((m = t.match(/^categoria\s+(\d+)\s+(.+)$/))) {
+      const g = X.gastos.find((x) => x.id === Number(m[1]));
+      if (!g) return null;
+      g.cat = categoriaDe(m[2]);
+      if (g.estab) { X.estabCats = X.estabCats || {}; X.estabCats[norm1(g.estab)] = g.cat; }
+      salvarEstado(); return `🏷️ Gasto nº ${g.id} (${brl(g.valor)}) agora é de *${g.cat}*.`;
+    }
+    if ((m = t.match(/^gastei\s+(?:r\$\s*)?(\d[\d.,]*)$/))) {
+      const g = adicionarGasto(num(m[1]), 'outros', '');
+      perguntar(`${brl(g.valor)}: em que foi?`, ['Mercado', 'Combustível', 'Carro', 'Saúde', 'Gatos', 'Construção', 'Outros'].map((k) => `Gasto ${g.id}: ${k}`)).catch(() => false);
+      return `💸 Anotei ${brl(g.valor)}. Toque na enquete para dizer em que foi (ou responda *categoria ${g.id} mercado*).`;
+    }
+    if ((m = t.match(/^gastei\s+(?:r\$\s*)?(\d[\d.,]*)\s+(?:em\s+|no\s+|na\s+|de\s+|com\s+)?(\S+)(?:\s+(.*))?$/))) {
+      const v = num(m[1]); const g = adicionarGasto(v, m[2], m[3] || '');
+      const tot = totaisDoMes()[g.cat], lim = X.limites[g.cat] || X.limites[m[2]];
+      return `💸 Anotado: ${brl(v)} em ${g.cat}. Mês: ${brl(tot)}${lim ? ` de ${brl(lim)} (${Math.round(tot / lim * 100)}%)${tot >= lim ? ' 🚨 limite estourado' : tot >= lim * 0.8 ? ' ⚠️ passou de 80%' : ''}` : ''}.`;
+    }
+    if (/^(gastos|gastos do mes)$/.test(t)) return resumoGastosMes() + '\n' + textoGastos().split('\n').filter((l) => /de R\$/.test(l)).join('\n');
+    if (t === 'estoque iniciar') { for (const [n, mn] of ESTOQUE_PADRAO) X.estoque[n] = X.estoque[n] || { qtd: null, min: mn }; salvarEstado(); return '🧺 Criei a lista básica. Diga as quantidades: *estoque tapioca 2*, *estoque cafe 1*...\n' + textoEstoque(); }
+    if (/^(estoque|lista de compras)$/.test(t)) return textoEstoque();
+    if ((m = t.match(/^estoque\s+(.+?)\s+(\d+)$/))) { const k = achaItem(m[1]) || m[1]; X.estoque[k] = X.estoque[k] || { qtd: null, min: 1 }; X.estoque[k].qtd = Number(m[2]); salvarEstado(); return `🧺 ${k}: ${m[2]}.` + (X.estoque[k].qtd <= X.estoque[k].min ? ' ⚠️ no mínimo, vou lembrar de repor.' : ''); }
+    if ((m = t.match(/^(?:usei|acabou)\s+(.+?)(?:\s+(\d+))?$/))) { const k = achaItem(m[1]); if (!k) return null; const e = X.estoque[k]; e.qtd = Math.max(0, (e.qtd == null ? 1 : e.qtd) - (m[2] ? Number(m[2]) : (t.startsWith('acabou') ? (e.qtd || 1) : 1))); salvarEstado(); return `🧺 ${k}: ${e.qtd}.` + (e.qtd <= e.min ? ' ⚠️ hora de repor.' : ''); }
+    if ((m = t.match(/^minimo\s+(.+?)\s+(\d+)$/))) { const k = achaItem(m[1]); if (!k) return null; X.estoque[k].min = Number(m[2]); salvarEstado(); return `🧺 Aviso de ${k} com ${m[2]} ou menos.`; }
+    if ((m = t.match(/^vigia\s+(https:\/\/\S+)\s+([\d.,]+)$/))) { const v = { id: ++X.seq, url: orig.match(/https:\/\/\S+/)[0], alvo: num(m[2]) }; X.vigias.push(v); salvarEstado(); return `🏷️ Vigiando (nº ${v.id}) até ficar em ${brl(v.alvo)} ou menos. Confiro a cada 6 h e só aviso; compra é sua.`; }
+    if (/^vigias$/.test(t)) return X.vigias.length ? '🏷️ Vigias:\n' + X.vigias.map((v) => `${v.id}. alvo ${brl(v.alvo)}${v.ultimo ? `, último ${brl(v.ultimo)}` : ''} — ${v.url}`).join('\n') : '🏷️ Nenhum vigia. Use: *vigia https://... 89,90*';
+    if ((m = t.match(/^tira vigia\s+(\d+)$/))) { X.vigias = X.vigias.filter((v) => v.id !== Number(m[1])); salvarEstado(); return '🗑️ Vigia removido.'; }
+    if ((m = t.match(/^rastrei[ao]\s+([a-z]{2}\d{9}[a-z]{2})(?:\s+(.*))?$/))) { const cod = m[1].toUpperCase(); X.encomendas.push({ id: ++X.seq, cod, nome: m[2] || '', desde: dia() }); salvarEstado(); return `📦 Guardei ${cod}. Acompanhe: https://rastreamento.correios.com.br/app/index.php?objetos=${cod}`; }
+    if (/^encomendas$/.test(t)) return X.encomendas.length ? '📦 Encomendas:\n' + X.encomendas.map((e) => `${e.id}. ${e.cod} ${e.nome} — https://rastreamento.correios.com.br/app/index.php?objetos=${e.cod}`).join('\n') + '\nQuando chegar: *entregue <nº>*' : '📦 Nenhuma encomenda. Use: *rastreia AA123456789BR fone*';
+    if ((m = t.match(/^entregue\s+(\d+)$/))) { X.encomendas = X.encomendas.filter((e) => e.id !== Number(m[1])); salvarEstado(); return '📦 Ok, tirei da lista.'; }
+    if (/^(minha situacao|contas)$/.test(t)) return `📋 Situação\nSaldo: ainda não conectado ao banco (depende do Pluggy).\n${resumoCompromissos()}\n${textoGastos()}\n${X.encomendas.length ? '📦 ' + X.encomendas.length + ' encomenda(s) a caminho.' : ''}\n${textoEstoque()}`;
+    if ((m = t.match(/^compara(?:r)?\s+(.{3,})$/))) return comparar(orig.slice(t.length - m[1].length));
+    if (/^carrinho$/.test(t)) return carrinho();
+    if (/^(relatorio|relatorio semanal)$/.test(t)) return relatorio();
+    if (/^(uso|gasto de tokens|tokens)$/.test(t)) return usoTokens(7);
+    if ((m = t.match(/^traduz(?:ir)?\s+(?:para\s+(?:o\s+)?)?(ingles|espanhol|frances|italiano|alemao|portugues)\s*[:\-]?\s*(.+)$/s))) {
+      const texto = orig.slice(t.length - m[2].length);
+      return '🌐 ' + (await claude('haiku', texto, `Traduza o texto do usuário para ${m[1]}. Responda só com a tradução.`)).trim();
+    }
+    if ((m = t.match(/^redige\s+(.{8,})$/s))) {
+      const pedido = orig.slice(t.length - m[1].length);
+      const r = await claude('sonnet', pedido, 'Você redige mensagens em português do Brasil para Carlos, em tom direto e educado, sem inventar fatos nem dados pessoais (use [CPF], [protocolo] como marcadores). Para reclamações (Reclame Aqui, Procon): fatos, o que ele quer, prazo. Para comparar planos: liste critérios e uma proposta de contraproposta. Devolva só o rascunho.');
+      return `✍️ Rascunho (nada foi enviado):\n\n${r.trim()}`;
+    }
+    return null;
+  }
+
+  return { comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
+}
+module.exports = { criarExtras, extrairPreco };

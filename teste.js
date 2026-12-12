@@ -1,0 +1,2660 @@
+// Testes das funções puras: npm test
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const u = require('./util');
+
+test('extrairCodigo: formatos comuns de código', () => {
+  assert.equal(u.extrairCodigo('Seu código de verificação é 482913. Não compartilhe.'), '482913');
+  assert.equal(u.extrairCodigo('*123456* é o seu código de acesso ao Banco X'), '123456');
+  assert.equal(u.extrairCodigo('Código: 123-456'), '123456');
+  assert.equal(u.extrairCodigo('Use 7788 para confirmar seu login'), '7788');
+  assert.equal(u.extrairCodigo('G-583920 is your Google verification code.'), '583920');
+  assert.equal(u.extrairCodigo('Seu código de acesso expira em 10 minutos: 908172'), '908172');
+});
+
+test('extrairCodigo: não confunde datas, horas, valores e textos longos', () => {
+  assert.equal(u.extrairCodigo('Sua fatura de R$ 1.234,56 vence em 12/12/2026'), null);
+  assert.equal(u.extrairCodigo('Oi, tudo bem? Seu técnico chega às 14:30 amanhã'), null);
+  assert.equal(
+    u.extrairCodigo('Olá! Obrigado por entrar em contato com a nossa central de atendimento. Seu protocolo é 20261209123456 e em breve um atendente vai falar com você.'),
+    null,
+  );
+  assert.equal(u.extrairCodigo(''), null);
+  assert.equal(u.extrairCodigo(null), null);
+});
+
+test('slackParaWhatsapp: links, menções e escapes', () => {
+  assert.equal(u.slackParaWhatsapp('Oi <@U123ABC> tudo &amp; nada &lt;ok&gt;'), 'Oi tudo & nada <ok>');
+  assert.equal(u.slackParaWhatsapp('veja <https://exemplo.com.br|o site>'), 'veja o site (https://exemplo.com.br)');
+  assert.equal(u.slackParaWhatsapp('veja <https://exemplo.com.br>'), 'veja https://exemplo.com.br');
+  assert.equal(u.slackParaWhatsapp('ligue <tel:+5511999999999|+55 11 99999-9999>'), 'ligue +55 11 99999-9999');
+  assert.equal(u.extrairCodigo('Ligue 11 3003-4070 para confirmar'), null);
+  assert.equal(u.slackParaWhatsapp('*negrito* e _itálico_'), '*negrito* e _itálico_');
+});
+
+test('interpretarComando: novo contato', () => {
+  assert.equal(u.interpretarComando('novo +55 (11) 99999-8888 Claro Internet').acao, 'erro', 'apelido com espaço não é aceito');
+  assert.deepEqual(u.interpretarComando('novo +55 (11) 99999-8888 claro-internet'),
+    { acao: 'novo', numero: '5511999998888', apelido: 'claro-internet', permissao: 'responder' });
+  assert.deepEqual(u.interpretarComando('novo 11 3003-4070 vivo ler'),
+    { acao: 'novo', numero: '551130034070', apelido: 'vivo', permissao: 'ler' });
+  assert.deepEqual(u.interpretarComando('*novo* <tel:+5521988887777|+55 21 98888-7777> Operadora_Nova'),
+    { acao: 'novo', numero: '5521988887777', apelido: 'operadora_nova', permissao: 'responder' });
+  assert.equal(u.interpretarComando('novo 123 x').acao, 'erro');
+  assert.match(u.interpretarComando('novo 47 3380-0800').motivo, /faltou o apelido/);
+  assert.match(u.interpretarComando('novo 473380-0800').motivo, /faltou o apelido/);
+  assert.match(u.interpretarComando('novo empresa').motivo, /não entendi/);
+  assert.deepEqual(u.interpretarComando('`novo 47 3380-0800 empresa-x`'),
+    { acao: 'novo', numero: '554733800800', apelido: 'empresa-x', permissao: 'responder' });
+});
+
+test('interpretarComando: outros comandos e texto comum', () => {
+  assert.deepEqual(u.interpretarComando('remover #wa-vivo'), { acao: 'remover', apelido: 'vivo' });
+  assert.deepEqual(u.interpretarComando('permissão vivo responder'), { acao: 'permissao', apelido: 'vivo', permissao: 'responder' });
+  assert.deepEqual(u.interpretarComando('lista'), { acao: 'lista' });
+  assert.deepEqual(u.interpretarComando('ajuda'), { acao: 'ajuda' });
+  assert.equal(u.interpretarComando('Bom dia, quero um plano de 500 mega'), null);
+});
+
+test('interpretarComando: código de pareamento', () => {
+  // sem número: usa o último que entrou na ponte
+  assert.deepEqual(u.interpretarComando('codigo'), { acao: 'codigo', numero: '' });
+  assert.deepEqual(u.interpretarComando('código'), { acao: 'codigo', numero: '' });
+  assert.deepEqual(u.interpretarComando('login'), { acao: 'codigo', numero: '' });
+  assert.deepEqual(u.interpretarComando('parear'), { acao: 'codigo', numero: '' });
+  // com número: brasileiro sem DDI ganha o 55
+  assert.deepEqual(u.interpretarComando('codigo 47 93383-8183'), { acao: 'codigo', numero: '5547933838183' });
+  assert.deepEqual(u.interpretarComando('código +55 (47) 93383-8183'), { acao: 'codigo', numero: '5547933838183' });
+  assert.equal(u.interpretarComando('codigo 123').acao, 'erro');
+  // frase comum não vira comando
+  assert.equal(u.interpretarComando('codigo de barras do boleto'), null);
+});
+
+test('validarConfig: completa padrões e recusa erros', () => {
+  const c = u.validarConfig({ contatos: [{ numero: '(11) 99999-8888', apelido: 'Operadora Ç' }] });
+  assert.equal(c.contatos[0].numero, '5511999998888');
+  assert.equal(c.contatos[0].apelido, 'operadora-c');
+  assert.equal(c.contatos[0].permissao, 'ler');
+  assert.equal(c.porta, 3999);
+  assert.throws(() => u.validarConfig({ contatos: [{ numero: '123' }] }), /número inválido/);
+  assert.throws(() => u.validarConfig({ contatos: [{ numero: '5511999998888', permissao: 'tudo' }] }), /permissão/);
+  assert.throws(() => u.validarConfig({ contatos: [{ numero: '5511999998888', apelido: 'a' }, { numero: '5511999997777', apelido: 'a' }] }), /apelido repetido/);
+});
+
+test('variantesNumero: nono dígito', () => {
+  assert.deepEqual(u.variantesNumero('5511999998888').sort(), ['551199998888', '5511999998888'].sort());
+  assert.deepEqual(u.variantesNumero('551199998888').sort(), ['551199998888', '5511999998888'].sort());
+  assert.deepEqual(u.variantesNumero('551130034070'), ['551130034070']);
+});
+
+test('textoSemRodape: tira a assinatura do conector do Claude', () => {
+  const real = {
+    text: 'Oi *O envio foi feito usando* Claude',
+    blocks: [
+      { type: 'rich_text', elements: [{ type: 'rich_text_section', elements: [{ type: 'text', text: 'Oi' }] }] },
+      { type: 'context', block_id: 'mcp_attribution_footer', elements: [{ type: 'mrkdwn', text: '*O envio foi feito usando* Claude' }] },
+    ],
+  };
+  assert.equal(u.textoSemRodape(real), 'Oi');
+  assert.equal(u.textoSemRodape({ text: 'Bom dia, quero o plano de 500 mega *Sent using* <@U0ABC123>' }), 'Bom dia, quero o plano de 500 mega');
+  assert.equal(u.textoSemRodape({ text: 'novo 47 3380-0800 unifique *O envio foi feito usando* Claude' }), 'novo 47 3380-0800 unifique');
+  assert.equal(u.textoSemRodape({ text: 'Falei com o Claude ontem' }), 'Falei com o Claude ontem');
+  assert.equal(u.textoSemRodape({ text: 'linha 1\nlinha 2' }), 'linha 1\nlinha 2');
+});
+
+test('interpretarComando: rascunho', () => {
+  assert.deepEqual(u.interpretarComando('rascunho'), { acao: 'rascunho-status' });
+  assert.deepEqual(u.interpretarComando('rascunho ligar unifique'), { acao: 'rascunho-ligar', apelido: 'unifique', horas: null });
+  assert.deepEqual(u.interpretarComando('rascunho ligar #wa-unifique 3h'), { acao: 'rascunho-ligar', apelido: 'unifique', horas: 3 });
+  assert.deepEqual(u.interpretarComando('rascunho desligar todos'), { acao: 'rascunho-desligar', apelido: '*', horas: null });
+  assert.deepEqual(u.interpretarComando('monitorar ligar'), { acao: 'rascunho-ligar', apelido: '*', horas: null });
+  assert.deepEqual(u.interpretarComando('rascunho ligar unifique *O envio foi feito usando* Claude'.replace(/ \*O envio.*$/, '')),
+    { acao: 'rascunho-ligar', apelido: 'unifique', horas: null });
+  assert.equal(u.interpretarComando('rascunho unifique').acao, 'erro');
+});
+
+test('ehAprovacao', () => {
+  for (const s of ['ok', 'OK!', 'manda', 'pode mandar', 'sim', ':white_check_mark:', '👍', 'enviar.']) assert.equal(u.ehAprovacao(s), true, s);
+  for (const s of ['ok mas mais curto', 'não', 'pergunta o preço', '']) assert.equal(u.ehAprovacao(s), false, s);
+});
+
+test('montarConversa: lê o canal como conversa', () => {
+  const B = 'BPONTE';
+  const historico = [ // mais novo primeiro, como o Slack devolve
+    { bot_id: B, username: 'Rascunho (Claude)', text: ':pencil2: *Rascunho* ...\n>>> não entra' },
+    { bot_id: B, username: 'unifique (WhatsApp)', text: 'Temos 500 mega por R$ 99 &amp; instalação grátis' },
+    { bot_id: B, username: 'Rascunho (Claude)', text: ':white_check_mark: *Enviado para unifique:*\n>>> Quais planos vocês têm?' },
+    { user: 'U1', text: '// objetivo: plano de 500 mega até R$ 100' },
+    { user: 'U1', text: 'Oi *O envio foi feito usando* Claude', blocks: [{ type: 'context', block_id: 'mcp_attribution_footer', elements: [{ type: 'mrkdwn', text: '*O envio foi feito usando* Claude' }] }] },
+    { bot_id: B, text: '*unifique (WhatsApp):* :page_facing_up: documento: tabela' },
+    { bot_id: B, text: ':link: Este canal espelha a conversa...' },
+    { user: 'U1', subtype: 'channel_join', text: 'entrou' },
+  ];
+  const conv = u.montarConversa(historico, { botId: B, apelido: 'unifique' });
+  assert.deepEqual(conv, [
+    { quem: 'empresa', texto: '📄 documento: tabela' },
+    { quem: 'voce', texto: 'Oi' },
+    { quem: 'nota', texto: 'objetivo: plano de 500 mega até R$ 100' },
+    { quem: 'voce', texto: 'Quais planos vocês têm?' },
+    { quem: 'empresa', texto: 'Temos 500 mega por R$ 99 & instalação grátis' },
+  ]);
+  assert.equal(u.aguardandoResposta(conv), true);
+  assert.equal(u.aguardandoResposta([...conv, { quem: 'voce', texto: 'ok' }, { quem: 'nota', texto: 'x' }]), false);
+  assert.match(u.conversaEmTexto(conv, 'unifique'), /^\[unifique\] 📄/u);
+});
+
+test('interpretarSaidaRascunho', () => {
+  assert.deepEqual(u.interpretarSaidaRascunho('RESPOSTA: Quero o de 500 mega, pode ser?'), { tipo: 'resposta', texto: 'Quero o de 500 mega, pode ser?' });
+  assert.deepEqual(u.interpretarSaidaRascunho('PERGUNTA: Qual o seu CEP?'), { tipo: 'pergunta', texto: 'Qual o seu CEP?' });
+  assert.deepEqual(u.interpretarSaidaRascunho('nada: vão retornar amanhã'), { tipo: 'nada', texto: 'vão retornar amanhã' });
+  assert.deepEqual(u.interpretarSaidaRascunho('Bom dia!'), { tipo: 'resposta', texto: 'Bom dia!' });
+});
+
+test('descreverInterativo: listas e botões', () => {
+  const lista = {
+    list: {
+      description: 'Selecione seu plano:', buttonText: 'Selecione seu plano', listType: 1,
+      sections: [{ rows: [{ title: '500 MEGA POR R$119,90', rowId: '1' }, { title: 'Internet', description: 'Quero mudar a velocidade', rowId: '2' }] }],
+    },
+  };
+  assert.equal(u.descreverInterativo(lista),
+    'Selecione seu plano:\n1. 500 MEGA POR R$119,90\n2. Internet — Quero mudar a velocidade\n(menu "Selecione seu plano": responda com o texto da opção)');
+  const botoes = { dynamicReplyButtons: [{ buttonId: '1', buttonText: { displayText: 'Sim' } }, { buttonId: '2', buttonText: { displayText: 'Não' } }] };
+  assert.equal(u.descreverInterativo(botoes), 'Botões: [Sim] [Não]');
+  assert.equal(u.descreverInterativo({ body: 'oi' }), '');
+  assert.equal(u.descreverInterativo(null), '');
+});
+
+test('emojis do Slack viram emojis de verdade', () => {
+  assert.equal(u.slackParaWhatsapp('Quero ser :heart_eyes:'), 'Quero ser 😍');
+  assert.equal(u.slackParaWhatsapp('ok :+1::skin-tone-3: :wink:'), 'ok 👍🏼 😉');
+  assert.equal(u.slackParaWhatsapp('às 10:30:45 e :nao_existe:'), 'às 10:30:45 e :nao_existe:');
+});
+
+test('acharOpcao: resposta escrita que é uma opção do menu', () => {
+  const botoes = { dynamicReplyButtons: [{ buttonText: { displayText: 'Já sou cliente 😉' } }, { buttonText: { displayText: 'Quero ser 😍' } }] };
+  assert.deepEqual(u.acharOpcao('Quero ser', botoes), { tipo: 'botao', rotulo: 'Quero ser 😍' });
+  assert.deepEqual(u.acharOpcao('quero ser 😍', botoes), { tipo: 'botao', rotulo: 'Quero ser 😍' });
+  assert.deepEqual(u.acharOpcao('Ja sou cliente!', botoes), { tipo: 'botao', rotulo: 'Já sou cliente 😉' });
+  assert.equal(u.acharOpcao('Quero ser cliente de vocês', botoes), null);
+  assert.equal(u.acharOpcao('2', botoes), null, 'número só vale com permitirNumero');
+  assert.deepEqual(u.acharOpcao('2', botoes, { permitirNumero: true }), { tipo: 'botao', rotulo: 'Quero ser 😍' });
+  const lista = { list: { sections: [{ rows: [{ title: '1 - Muito insatisfeito 😤' }, { title: '500 MEGA POR R$119,90' }] }] } };
+  assert.deepEqual(u.acharOpcao('500 mega por R$ 119,90', lista), { tipo: 'lista', rotulo: '500 MEGA POR R$119,90' });
+  assert.equal(u.acharOpcao('9', lista, { permitirNumero: true }), null);
+  assert.equal(u.acharOpcao('oi', {}), null);
+});
+
+test('nomeDeCanal', () => {
+  assert.equal(u.nomeDeCanal('Claro Internet'), 'wa-claro-internet');
+});
+
+test('agente: vCard, mensagens e saídas do Sonnet', () => {
+  const vc = 'BEGIN:VCARD\nVERSION:3.0\nN:;Caixa;;;\nFN:Caixa Econômica\nitem1.TEL;waid=551140040104:+55 11 4004-0104\nitem1.X-ABLabel:Celular\nEND:VCARD';
+  assert.deepEqual(u.numerosDoVcard(vc), ['551140040104']);
+  assert.equal(u.nomeDoVcard(vc), 'Caixa Econômica');
+  assert.equal(u.mensagemWaEmTexto({ type: 'vcard', body: vc }), '[contato compartilhado: Caixa Econômica — 551140040104]');
+  assert.equal(u.mensagemWaEmTexto({ type: 'chat', body: 'oi', dados: { dynamicReplyButtons: [{ buttonText: { displayText: 'Sim' } }] } }), 'oi\nBotões: [Sim]');
+  assert.equal(u.mensagemWaEmTexto({ type: 'ptt', body: 'xxx' }), '[áudio]');
+
+  assert.deepEqual(u.interpretarSaidaAgente('RESPOSTA: Oi, tudo bem?'), { tipo: 'resposta', texto: 'Oi, tudo bem?' });
+  assert.deepEqual(u.interpretarSaidaAgente('RESPOSTA: Obrigado!\nCONCLUÍDO: plano de 500 mega por R$ 99'), { tipo: 'resposta', texto: 'Obrigado!', concluido: 'plano de 500 mega por R$ 99' });
+  assert.equal(u.interpretarSaidaAgente('CONCLUIDO: feito').tipo, 'concluido');
+  assert.equal(u.interpretarSaidaAgente('texto solto').tipo, 'pergunta', 'saída fora do formato nunca é enviada');
+
+  assert.deepEqual(u.interpretarPedidoAgente('{"acoes":[{"acao":"conversar","apelido":"Caixa Econômica","numero":"(11) 4004-0104","instrucao":"perguntar o saldo"}]}'),
+    [{ acao: 'conversar', apelido: 'caixa-economica', numero: '551140040104', instrucao: 'perguntar o saldo' }]);
+  assert.deepEqual(u.interpretarPedidoAgente('{"acoes":[{"acao":"conversar","instrucao":"x"}]}'), [{ acao: 'responder', texto: 'Para quem devo mandar? Mande o número ou compartilhe o contato aqui.' }]);
+  assert.deepEqual(u.interpretarPedidoAgente('{"acoes":[{"acao":"nada"}]}'), []);
+  assert.deepEqual(u.interpretarPedidoAgente('{"acoes":[{"acao":"refeicao","descricao":"2 ovos e pao"}]}'), [{ acao: 'refeicao', descricao: '2 ovos e pao' }]);
+  assert.deepEqual(u.interpretarPedidoAgente('{"acoes":[{"acao":"pesquisar","consulta":"closet modular"}]}'), [{ acao: 'pesquisar', consulta: 'closet modular' }]);
+  assert.deepEqual(u.interpretarPedidoAgente('não sei'), []);
+  assert.deepEqual(u.interpretarPedidoAgente('{"acao":"parar","apelido":"ggnet"}'), [{ acao: 'parar', apelido: 'ggnet' }]);
+});
+
+test('transcreva: só com a palavra transcreva', () => {
+  for (const s of ['transcreva', 'Transcreva!', 'transcreve esse áudio', 'por favor transcreva', 'Transcrição', 'transcrever', 'transcreve', 'ts', 'TS', 'tr', 'Tr.', ' ts ']) assert.ok(u.ehPedidoTranscricao(s), s);
+  for (const s of ['salva esse documento', 'manda pra caixa', 'ts caixa', 'trem', 'tr pra caixa', 'tsc','não precisa transcrever esse aqui, salva ele como lembrete do dentista amanhã cedo', '']) assert.ok(!u.ehPedidoTranscricao(s), s);
+  assert.equal(u.tirarMarcaTranscricao('Transcreva: oi, tudo bem?'), 'oi, tudo bem?');
+  assert.equal(u.tirarMarcaTranscricao('Por favor, transcreve. Amanhã tem reunião'), 'Amanhã tem reunião');
+  assert.equal(u.tirarMarcaTranscricao('Salva a senha do wifi'), null);
+});
+
+test('áudios e arquivos descritos para o Sonnet', () => {
+  assert.equal(u.mensagemWaEmTexto({ type: 'ptt', transcricao: 'salva a senha do wifi abc123' }), '[áudio do dono, transcrito automaticamente: "salva a senha do wifi abc123"]');
+  assert.match(u.mensagemWaEmTexto({ type: 'audio', encaminhado: true, transcricao: 'oi Henrique' }), /ENCAMINHADO, fala de outra pessoa/);
+  assert.equal(u.mensagemWaEmTexto({ type: 'document', body: 'ingresso.pdf', dados: { filename: 'ingresso.pdf' }, encaminhado: true }), '[documento "ingresso.pdf" encaminhado]');
+  assert.equal(u.mensagemWaEmTexto({ type: 'image', body: 'meu RG' }), '[imagem] meu RG');
+});
+
+test('ações do cofre', () => {
+  assert.deepEqual(u.interpretarPedidoAgente('{"acoes":[{"acao":"salvar","tipo":"Senha","titulo":"wifi de casa","conteudo":"abc123"}]}'),
+    [{ acao: 'salvar', tipo: 'senha', titulo: 'wifi de casa', conteudo: 'abc123', anexos: [] }]);
+  assert.deepEqual(u.interpretarPedidoAgente('{"acoes":[{"acao":"salvar","tipo":"ingresso","titulo":"show","conteudo":"","anexos":["#7"]}]}')[0].anexos, [7]);
+  assert.deepEqual(u.interpretarPedidoAgente('{"acoes":[{"acao":"salvar","tipo":"senha","titulo":"x","conteudo":""}]}'), [], 'nada para salvar');
+  assert.deepEqual(u.interpretarPedidoAgente('{"acoes":[{"acao":"entregar","itens":["3","#4"]}]}'), [{ acao: 'entregar', itens: ['3', '4'] }]);
+  assert.deepEqual(u.interpretarPedidoAgente('{"acoes":[{"acao":"apagar","itens":[]}]}'), []);
+});
+
+test('detectar falha com robôs', () => {
+  const menu = 'Você já é cliente GGNET?\nBotões: [Já sou cliente 😉] [Quero ser 😍]';
+  const f = u.detectarFalha([{ fromMe: false, texto: menu }, { fromMe: true, texto: 'Quero ser :heart_eyes:' }, { fromMe: false, texto: menu }]);
+  assert.equal(f.enviado, 'Quero ser :heart_eyes:');
+  assert.match(f.motivo, /repetiu/);
+  assert.match(u.detectarFalha([{ fromMe: false, texto: 'Digite 1 para boleto' }, { fromMe: true, texto: 'boleto' }, { fromMe: false, texto: 'Opção inválida! Digite apenas o número.' }]).motivo, /Opção inválida/);
+  assert.equal(u.detectarFalha([{ fromMe: false, texto: 'Digite seu CPF' }, { fromMe: true, texto: '02633554970' }, { fromMe: false, texto: 'Obrigado, Júlio! Como posso ajudar?' }]), null);
+  assert.equal(u.detectarFalha([{ fromMe: false, texto: 'oi' }, { fromMe: true, texto: 'tudo bem?' }]), null, 'sem resposta ainda');
+  assert.match(u.textoLicao({ pergunta: menu, enviado: 'Quero ser', motivo: 'x' }), /NÃO funcionou/);
+  assert.match(u.textoLicao({ pergunta: menu, funcionou: 'Quero ser 😍' }), /funcionou responder "Quero ser 😍"/);
+});
+
+test('proteção contra aceitar sem você', () => {
+  assert.ok(u.pareceAceite('Você aceita o seguro prestamista de R$ 89/mês?', 'Sim, aceito'));
+  assert.ok(u.pareceAceite('Confirma o agendamento para sexta às 14h?', 'Confirmo'));
+  assert.ok(u.pareceAceite('O plano tem fidelidade de 12 meses. Podemos seguir?', 'pode seguir'));
+  assert.ok(!u.pareceAceite('Você é o titular do contrato?', 'Não, o titular é meu pai'));
+  assert.ok(!u.pareceAceite('Qual o seu CPF?', '02633554970'));
+  assert.ok(!u.pareceAceite('Você aceita o seguro?', 'Não, obrigado. Qual o status do protocolo?'));
+});
+
+test('saídas novas: DIFICIL e escalar', () => {
+  assert.deepEqual(u.interpretarSaidaAgente('DIFÍCIL: não sei qual opção escolher'), { tipo: 'dificil', texto: 'não sei qual opção escolher' });
+  assert.deepEqual(u.interpretarPedidoAgente('{"acoes":[{"acao":"escalar","motivo":"ambíguo"}]}'), [{ acao: 'escalar', motivo: 'ambíguo' }]);
+});
+
+test('pergunta de identidade passa para o dono', () => {
+  for (const s of ['Bom Dia. Você é o titular do contrato?', 'Com quem eu falo?', 'Quem está falando?', 'você quem ligou para fazer a reclamação? Ou foi outra pessoa?', 'O senhor é o próprio?']) assert.ok(u.ehPerguntaIdentidade(s), s);
+  for (const s of ['Qual o número do protocolo?', 'Digite seu CPF', 'Posso ajudar em algo mais?']) assert.ok(!u.ehPerguntaIdentidade(s), s);
+  assert.equal(u.interpretarSaidaAgente('IDENTIDADE: perguntaram se é o titular').tipo, 'identidade');
+});
+
+test('perfis: criar, usar, dados (sem senha)', () => {
+  assert.deepEqual(u.interpretarPedidoAgente(JSON.stringify({ acao: 'usar_perfil', perfil: 'Júlio', apelido: 'Caixa' }))[0], { acao: 'usar_perfil', perfil: 'julio', apelido: 'caixa' });
+  const c = u.interpretarPedidoAgente(JSON.stringify({ acao: 'criar_perfil', perfil: 'carlos', falarComo: 'Carlos Henrique', dados: { CPF: '123', 'Endereço': 'Rua A, 10', senha: 'x' } }))[0];
+  assert.deepEqual(c.dados, { cpf: '123', endereco: 'Rua A, 10' });
+  assert.deepEqual(u.interpretarPedidoAgente(JSON.stringify({ acao: 'dados_perfil', perfil: 'julio', dados: { 'data nascimento': '01/01/1960' } }))[0].dados, { data_nascimento: '01/01/1960' });
+  assert.equal(u.interpretarPedidoAgente(JSON.stringify({ acao: 'dados_perfil', perfil: 'julio', dados: { senha: '1' } }))[0], undefined);
+});
+
+test('ajuda do grupo', () => {
+  for (const s of ['ajuda', 'Comandos', 'menu', '?', 'quais são os comandos?', 'o que você sabe fazer']) assert.equal(u.pedidoDeAjuda(s), '', s);
+  assert.equal(u.pedidoDeAjuda('ajuda cofre'), 'cofre');
+  assert.equal(u.pedidoDeAjuda('ajuda sobre perfis'), 'perfis');
+  assert.equal(u.pedidoDeAjuda('ajuda áudio'), 'audio');
+  for (const s of ['mande mensagem para a caixa', 'preciso de ajuda com a caixa', 'senha caixa']) assert.equal(u.pedidoDeAjuda(s), null, s);
+  const t = u.textoAjuda('', { perfis: '- julio [PADRÃO]', conversas: ['caixa'] });
+  assert.ok(t.includes('COFRE') && t.includes('PERFIS') && t.includes('Conversando com: caixa'));
+  assert.ok(u.textoAjuda('cofre').startsWith('🗂️'));
+});
+
+test('agenda: telefones viram número com DDI', () => {
+  assert.equal(u.telefoneDaAgenda('+55 (41) 99999-8888'), '5541999998888');
+  assert.equal(u.telefoneDaAgenda('(41) 99999-8888'), '5541999998888');
+  assert.equal(u.telefoneDaAgenda('041 3333-4444'), '554133334444');
+  assert.equal(u.telefoneDaAgenda('0 15 41 99999 8888'), '5541999998888');
+  assert.equal(u.telefoneDaAgenda('+1 415 555 0100'), '14155550100');
+  assert.equal(u.telefoneDaAgenda('99999-8888'), ''); // sem DDD
+  assert.equal(u.telefoneDaAgenda(''), '');
+});
+
+test('agenda: lê vCard (Android/iPhone, quoted-printable, vários números)', () => {
+  const vcf = [
+    'BEGIN:VCARD', 'VERSION:2.1', 'N;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Silva;Jo=C3=A3o;;;', 'FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Jo=C3=A3o Silva',
+    'TEL;CELL:+55 41 99999-8888', 'TEL;HOME:(41) 3333-4444', 'END:VCARD',
+    'BEGIN:VCARD', 'VERSION:3.0', 'N:Souza;Maria;;;', 'item1.TEL;type=CELL:41988887777', 'END:VCARD',
+    'BEGIN:VCARD', 'VERSION:3.0', 'FN:Sem Número', 'END:VCARD',
+    'BEGIN:VCARD', 'VERSION:3.0', 'FN:Oficina do Zé\\, Centro', 'TEL:44 3222-1111', 'END:VCARD',
+  ].join('\r\n');
+  const r = u.contatosDeArquivo(Buffer.from(vcf), 'contatos.vcf');
+  assert.equal(r.formato, 'vcf');
+  assert.equal(r.ignorados, 1);
+  assert.deepEqual(r.contatos, [
+    { nome: 'João Silva', numeros: ['5541999998888', '554133334444'] },
+    { nome: 'Maria Souza', numeros: ['5541988887777'] },
+    { nome: 'Oficina do Zé, Centro', numeros: ['554432221111'] },
+  ]);
+});
+
+test('agenda: lê CSV do Google e de planilha com ;', () => {
+  const google = 'First Name,Middle Name,Last Name,Nickname,Phone 1 - Label,Phone 1 - Value,Phone 2 - Label,Phone 2 - Value\n' +
+    'José,,Pereira,,Mobile,+55 44 99111-2222 ::: +55 44 3011-2233,,\n"Ana, a vizinha",,,,Mobile,(44) 98877-6655,,\n';
+  const r = u.contatosDeArquivo(Buffer.from(google), 'contacts.csv');
+  assert.deepEqual(r.contatos, [
+    { nome: 'José Pereira', numeros: ['5544991112222', '554430112233'] },
+    { nome: 'Ana, a vizinha', numeros: ['5544988776655'] },
+  ]);
+  const planilha = Buffer.from('Nome;Celular\r\nCarla Dias;41 98765-4321\r\n', 'latin1');
+  assert.deepEqual(u.contatosDeArquivo(planilha, 'lista.csv').contatos, [{ nome: 'Carla Dias', numeros: ['5541987654321'] }]);
+  assert.equal(u.contatosDeArquivo(Buffer.from('produto,preco\narroz,10\n'), 'compras.csv'), null);
+});
+
+test('agenda: busca por nome', () => {
+  assert.equal(u.nomeCasa('João Silva', 'joao silva'), 2);
+  assert.equal(u.nomeCasa('João da Silva Pereira', 'João Silva'), 1);
+  assert.equal(u.nomeCasa('Mariana Costa', 'ana'), 0);
+  assert.equal(u.nomeCasa('Zé Carlos', 'ze'), 1);
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const arq = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'agenda-')), 'agenda.json');
+  const ag = require('./agenda').criarAgenda({ arquivo: arq });
+  assert.deepEqual(ag.importar([{ nome: 'João Silva', numeros: ['5541999998888'] }, { nome: 'João Pedro', numeros: ['5541911112222'] }]), { novos: 2, atualizados: 0, total: 2 });
+  assert.deepEqual(ag.importar([{ nome: 'joão silva', numeros: ['5541933334444'] }]), { novos: 0, atualizados: 1, total: 2 });
+  assert.equal(ag.buscar('joão').length, 2);
+  assert.deepEqual(ag.buscar('João Silva').map((c) => c.numeros), [['5541999998888', '5541933334444']]);
+});
+
+test('documentos: separa resumo e conteúdo, e o agente vê o conteúdo', () => {
+  const { separar, extensaoDe } = require('./documentos');
+  assert.deepEqual(separar('RESUMO: Ofício da Caixa.\nCONTEÚDO:\nProtocolo: 123\nPrazo: 15/12'), { resumo: 'Ofício da Caixa.', conteudo: 'Protocolo: 123\nPrazo: 15/12' });
+  assert.equal(extensaoDe('application/pdf'), 'pdf');
+  assert.equal(extensaoDe('image/jpeg; codecs=x'), 'jpg');
+  assert.equal(extensaoDe('application/msword', 'a.doc'), null);
+  const t = u.mensagemWaEmTexto({ type: 'document', body: '', dados: { filename: 'oficio.pdf' }, documento: { resumo: 'Ofício', conteudo: 'Protocolo: 123' } });
+  assert.match(t, /\[documento "oficio.pdf"\]/);
+  assert.match(t, /RESUMO: Ofício\nProtocolo: 123/);
+  assert.equal(u.mensagemWaEmTexto({ type: 'document', body: '', dados: {} }), '[documento]');
+  const [a] = u.interpretarPedidoAgente(JSON.stringify({ acoes: [{ acao: 'ler_documento', apelido: 'Caixa', pergunta: 'qual o prazo?' }] }));
+  assert.deepEqual(a, { acao: 'ler_documento', apelido: 'caixa', pergunta: 'qual o prazo?' });
+});
+
+test('formatos: formulário (Flow), lista native flow, template, enquete e tipo novo', () => {
+  const f = require('./formatos');
+  const flow = { type: 'interactive', interactiveMessage: { body: { text: 'Sobre o que quer falar?' }, nativeFlowMessage: { buttons: [{ name: 'galaxy_message', buttonParamsJson: JSON.stringify({ flow_message_version: '3', flow_id: '1', flow_cta: 'Escolher assunto' }) }] } } };
+  assert.match(u.mensagemWaEmTexto({ type: 'interactive', body: '', dados: flow }), /FORMULÁRIO do WhatsApp \("Escolher assunto"\)/);
+  assert.deepEqual(u.opcoesDoMenu(flow), []);
+  const lista = { type: 'interactive', interactiveMessage: { body: { text: 'Escolha' }, nativeFlowMessage: { buttons: [{ name: 'single_select', buttonParamsJson: JSON.stringify({ title: 'Ver', sections: [{ rows: [{ title: 'Fatura' }, { title: 'Suporte' }] }] }) }] } } };
+  assert.deepEqual(u.opcoesDoMenu(lista).map((o) => o.rotulo), ['Fatura', 'Suporte']);
+  const hsm = { type: 'hsm', hydratedTemplate: { hydratedContentText: 'Boleto vence amanhã', hydratedButtons: [{ quickReplyButton: { displayText: 'Pagar' } }, { urlButton: { displayText: 'Ver', url: 'https://x.y' } }] } };
+  assert.match(u.mensagemWaEmTexto({ type: 'hsm', body: '', dados: hsm }), /Botões: \[Pagar\][\s\S]*\[Ver: https:\/\/x\.y\]/);
+  assert.match(u.mensagemWaEmTexto({ type: 'poll_creation', body: '', dados: { type: 'poll_creation', pollName: 'Hora?', pollOptions: [{ name: '9h' }] } }), /enquete: Hora\?\]\n1\. 9h/);
+  assert.equal(f.formatoDesconhecido('tipo_inventado', { type: 'tipo_inventado' }, ''), true);
+  assert.equal(f.formatoDesconhecido('chat', { type: 'chat' }, 'oi'), false);
+  assert.equal(f.formatoDesconhecido('interactive', flow, ''), false);
+});
+
+test('compromissos: lembrete, prazo, não perturbe e agendada', async () => {
+  const { criarCompromissos, lerQuando } = require('./compromissos');
+  const e = {}; const c = criarCompromissos({ cfg: {}, estado: e, salvarEstado() {}, enviar: async () => {}, enviarContato: async () => {} });
+  const q = lerQuando('amanha 9h ligar pro contador', new Date(2026, 11, 10, 12));
+  assert.equal(q.data.getDate(), 11); assert.equal(q.data.getHours(), 9); assert.equal(q.resto, 'ligar pro contador');
+  assert.match(await c.comando('lembra amanha 9h ligar pro contador', 'lembra amanhã 9h ligar pro contador'), /calendar\.google\.com/);
+  assert.match(await c.comando('prazo ipva 15/03 anual', 'prazo IPVA 15/03 anual'), /IPVA/);
+  assert.match(await c.comando('agendar bia amanha 8h boa noite', 'agendar bia amanhã 8h boa noite'), /Agendado/);
+  assert.match(await c.comando('nao perturbe 22-7'), /22h/);
+  assert.equal(e.compromissos.itens.length, 3);
+  assert.equal(await c.comando('qualquer coisa'), null);
+});
+
+test('empresas: protocolo, encerramento e golpe', async () => {
+  const { criarEmpresas } = require('./empresas');
+  const av = []; const e = {};
+  const m = criarEmpresas({ estado: e, salvarEstado() {}, avisar: async (t) => av.push(t) });
+  await m.recebida({ apelido: 'nio' }, 'Seu protocolo de atendimento é 2026120112345. Obrigado');
+  assert.equal(e.empresas.protocolos.nio[0].numero, '2026120112345');
+  await m.recebida({ apelido: 'nio' }, 'Atendimento encerrado por falta de resposta.');
+  await m.recebida({ apelido: 'x' }, 'Sua conta foi bloqueada, clique no link: bit.ly/abc');
+  assert.equal(av.length, 2);
+  assert.match(m.comando('protocolos'), /2026120112345/);
+});
+
+test('extras: gastos com limite, estoque, rastreio e preço', async () => {
+  const { criarExtras, extrairPreco } = require('./extras');
+  const e = {};
+  const x = criarExtras({ base: require('os').tmpdir(), cfg: {}, estado: e, salvarEstado() {}, enviar: async () => {}, claude: async () => 'ok' });
+  await x.comando('limite mercado 100');
+  assert.match(await x.comando('gastei 85,50 mercado'), /80%/);
+  assert.match(await x.comando('gastei 20 mercado'), /estourado/);
+  await x.comando('estoque iniciar');
+  assert.match(await x.comando('usei tapioca'), /repor/);
+  assert.match(await x.comando('rastreia aa123456789br fone'), /AA123456789BR/);
+  assert.equal(extrairPreco('<script>{"price": "89.90"}</script>'), 89.9);
+  assert.equal(await x.comando('bom dia'), null);
+});
+
+test('mercado: guarda fotos sem nome e inicia a vigia com a resposta', async () => {
+  const { criarMercado } = require('./mercado');
+  const foto = (id) => ({ id: { _serialized: id }, downloadMedia: async () => ({ data: 'AA==', mimetype: 'image/jpeg' }) });
+  const leituras = [
+    { produto: null, marca: 'Marca', quantidade: 100, unidade: 'un', preco: null },
+    { produto: null, quantidade: 500, unidade: 'ml', preco: null },
+  ];
+  const buscas = [];
+  let salvo;
+  const deps = {
+    claude: async (modelo, texto, sistema, op) => {
+      if (op.ferramentas === 'Read') return JSON.stringify(leituras.shift());
+      buscas.push(texto);
+      return '{"ofertas":[]}';
+    },
+  };
+  let estado = {};
+  const abrir = () => criarMercado({ ...deps, estado, salvarEstado: () => { salvo = JSON.stringify(estado); } });
+  let m = abrir();
+  assert.equal(await m.registrarFoto(foto('a'), 'R$ 12,90'), 'Qual é o produto da foto 1? Responda *produto 1 <nome>*');
+  assert.equal(await m.registrarFoto(foto('a')), null);
+  assert.equal(await m.registrarFoto(foto('b')), 'Qual é o produto da foto 2? Responda *produto 2 <nome>*');
+  assert.equal(buscas.length, 0);
+
+  estado = JSON.parse(salvo);
+  m = abrir();
+  assert.match(await m.comando('produto 2 sabonete'), /Responda \*preço 12,90\*/);
+  assert.match(await m.comando('produto 1 lenco umedecido', 'Produto 1 Lenço Umedecido'), /Lenço Umedecido.*100 un por R\$ 12,90/);
+  assert.match(await m.comando('preco 8,50'), /sabonete.*500 ml por R\$ 8,50/);
+  assert.match(buscas[0], /Lenço Umedecido Marca 100 un/);
+  assert.match(buscas[1], /sabonete 500 ml/);
+  assert.equal(await m.registrarFoto(foto('a')), null);
+  assert.equal(await m.comando('produto 1 outro nome'), 'Não achei a foto 1 pendente.');
+  assert.match(await m.comando('produto 3 coracoes 500g 18,90'), /3 coracoes.*500 g por R\$ 18,90/);
+});
+
+test('mercado: relatório semanal inclui até três itens por frequência nos últimos 30 dias', async () => {
+  const { criarMercado } = require('./mercado');
+  const { criarExtras } = require('./extras');
+  const estado = {};
+  const m = criarMercado({ estado, salvarEstado() {} });
+  const x = criarExtras({ base: require('os').tmpdir(), cfg: {}, estado, salvarEstado() {}, relatorioMercado: m.relatorioMercado });
+  const agora = new Date();
+  const compra = (nome, dias, total = 10, qtd = 1) => {
+    const data = new Date(agora); data.setUTCDate(data.getUTCDate() - dias);
+    return { nome, dia: data.toISOString().slice(0, 10), total, qtd };
+  };
+  const compras = estado.mercadoProd.compras;
+  compras.push(compra('Sabão', 31), compra('Amanhã', -1));
+  assert.doesNotMatch(await x.comando('relatorio semanal'), /Mais comprados/);
+  compras.push(compra('Café', 30), compra('CAFE', 5), compra('Café', 1), compra('Leite', 3), compra('Leite', 2), compra('Arroz', 4), compra('Chocolate', 2, 100, 20));
+  const relatorio = await x.comando('relatorio semanal');
+  assert.match(relatorio, /O que mais compra \(90 dias, das notas\): Chocolate/);
+  assert.equal(relatorio.split('\n').find((l) => l.includes('Mais comprados')), '🛒 Mais comprados (30 dias): Café (3x); Leite (2x); Arroz (1x)');
+});
+
+test('extras: compra do banco sem categoria vira "outros"; "categoria N mercado" ensina e as próximas do mesmo lugar já entram certas', async () => {
+  const { criarExtras } = require('./extras');
+  const base = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'ex-'));
+  const x = criarExtras({ base, cfg: {}, estado: {}, salvarEstado() {}, enviar: async () => {}, claude: async () => 'ok' });
+  const a = x.lancarCompraBanco({ valor: 30, estabelecimento: 'Loja Zeta', dia: '2026-12-10' });
+  assert.equal(a.semCategoria, true);
+  assert.equal(a.gasto.cat, 'outros');
+  assert.match(await x.comando(`categoria ${a.gasto.id} mercado`), /mercado/);
+  const b = x.lancarCompraBanco({ valor: 12, estabelecimento: 'loja zeta', dia: '2026-12-11' });
+  assert.equal(b.gasto.cat, 'mercado');
+  assert.equal(b.semCategoria, false);
+});
+
+test('grupos: guarda, resume e avisa só quando citam', async () => {
+  const { criarGrupos } = require('./grupos');
+  const base = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'gr-'));
+  const av = []; const e = {};
+  const g = criarGrupos({ base, cfg: {}, estado: e, salvarEstado() {}, avisar: async (t) => av.push(t), claude: async () => '• ok', meuNumero: () => '5547999990000' });
+  const m = (x, extra = {}) => ({ from: '1@g.us', fromMe: false, body: x, type: 'chat', author: '5511@c.us', _data: { notifyName: 'Ana' }, getChat: async () => ({ name: 'Família' }), ...extra });
+  await g.aoMensagem(m('bom dia')); await g.aoMensagem(m('almoço domingo?')); await g.aoMensagem(m('oi @você', { mentionedIds: ['5547999990000@c.us'] })); await g.aoMensagem(m('x'), '1@g.us');
+  assert.equal(av.length, 1); assert.match(av[0], /Família/);
+  assert.match(await g.resumo(), /Resumo dos grupos[\s\S]*Família/);
+});
+
+test('cripto: cifra, decifra e rejeita senha errada', () => {
+  const c = require('./cripto');
+  const b = c.cifrar(Buffer.from('segredo'), 'senha1');
+  assert.equal(c.decifrar(b, 'senha1').toString(), 'segredo');
+  assert.throws(() => c.decifrar(b, 'outra'));
+});
+
+test('caixa: e-mail vira prazo e rastreio, sem duplicar', async () => {
+  const { criarCaixa } = require('./caixa');
+  const prazos = [], enc = [], av = []; const e = {};
+  const google = { configurado: () => true, emails: async () => [{ id: 'a1', de: 'x', assunto: 'Fatura', data: 'hoje', texto: 'vence 30/12' }] };
+  const claude = async () => '[{"tipo":"conta","nome":"Energia","vencimento":"2099-12-30","valor":120.5},{"tipo":"rastreio","codigo":"AA123456789BR","loja":"Loja"}]';
+  const cx = criarCaixa({ google, claude, estado: e, salvarEstado() {}, avisar: async (t) => av.push(t), adicionarPrazo: (n, q, k) => { prazos.push(n); return true; }, adicionarEncomenda: (c) => { enc.push(c); return true; } });
+  await cx.tique(true); await cx.tique(true);
+  assert.equal(prazos.length, 1); assert.equal(enc.length, 1); assert.equal(av.length, 1);
+});
+
+test('financas: sem chaves não quebra; vincula comprovante por valor', async () => {
+  const { criarFinancas } = require('./financas');
+  const base = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'fin-'));
+  require('fs').writeFileSync(require('path').join(base, 'comprovantes.json'), JSON.stringify([{ arquivo: 'pix.pdf', valor: 50, data: '2026-12-09' }]));
+  const f = criarFinancas({ base, estado: {}, salvarEstado() {}, claude: async () => '' });
+  assert.match(await f.comando('saldo'), /Pluggy ainda não/);
+  assert.match(await f.comando('energia'), /Tuya ainda não/);
+  const v = f.vincular([{ amount: -50, date: '2026-12-10' }, { amount: -7, date: '2026-12-10' }]);
+  assert.equal(v[0].comprovante, 'pix.pdf'); assert.equal(v[1].comprovante, null);
+});
+
+// ---------- módulos novos ----------
+test('ia-externa: aplica blocos BUSCAR/TROCAR e recusa arquivos protegidos', () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-teste-'));
+  try {
+    fs.writeFileSync(path.join(pasta, 'a.js'), 'function f(){\n  return 1;\n}\n');
+    const ia = require('./ia-externa').criarIAExterna({ base: pasta, cfg: {}, log() {} });
+    const r = ia.aplicarBlocos('### ARQUIVO: a.js\n<<<<<<< BUSCAR\n  return 1;\n=======\n  return 2;\n>>>>>>> TROCAR\n### ARQUIVO: melhorias.js\n<<<<<<< NOVO\nx\n>>>>>>> FIM\n', pasta);
+    assert.deepEqual(r.mudou, ['a.js']);
+    assert.equal(r.erros.length, 1);
+    assert.match(fs.readFileSync(path.join(pasta, 'a.js'), 'utf8'), /return 2;/);
+  } finally { fs.rmSync(pasta, { recursive: true, force: true }); }
+});
+
+test('banco: saída sem explicação gera pedido, saída já registrada não, entrada só avisa', () => {
+  const estado = { extras: { gastos: [{ dia: '2026-12-10', valor: 50, cat: 'mercado' }] }, mercadoProd: { notas: [] } };
+  const b = require('./banco').criarBanco({ estado, salvarEstado() {}, financas: { pluggyOk: () => true, comprovantes: () => [] }, extras: { adicionarGasto: (v, c) => ({ cat: c }) }, enviar() {} });
+  const txt = b.processar([
+    { id: '1', amount: -50, type: 'DEBIT', date: '2026-12-10' },
+    { id: '2', amount: -99.9, type: 'DEBIT', date: '2026-12-11', description: 'POSTO' },
+    { id: '3', amount: 2000, type: 'CREDIT', date: '2026-12-11', description: 'SALARIO' },
+  ]);
+  assert.match(txt, /Saída sem explicação/); assert.match(txt, /99,90/); assert.match(txt, /Entrou/);
+  assert.equal(b.pendentes().length, 1);
+  assert.match(b.comando('explico 1 combustivel'), /lançada/);
+  assert.equal(b.pendentes().length, 0);
+});
+
+test('banco: compras viram gastos sem duplicar, 1ª vez só do mês, não-compra continua pedindo explicação', () => {
+  const hoje = new Date(); const p2 = (n) => String(n).padStart(2, '0');
+  const mes = hoje.getFullYear() + '-' + p2(hoje.getMonth() + 1); const d1 = mes + '-02', d2 = mes + '-03';
+  const estado = { extras: { gastos: [], gastoSeq: 0, estabCats: { postobelaalianca: 'combustível' } }, mercadoProd: { notas: [] } };
+  const ext = require('./extras').criarExtras({ base: __dirname, cfg: {}, estado, salvarEstado() {}, enviar() {}, claude: async () => '' });
+  const b = require('./banco').criarBanco({ estado, salvarEstado() {}, financas: { pluggyOk: () => true, comprovantes: () => [] }, extras: ext, enviar() {} });
+  const trs = [
+    { id: 'a', amount: -63.56, type: 'DEBIT', date: d1, description: 'Compra no débito|PostoBelaAlianca', contaTipo: 'BANK' },
+    { id: 'b', amount: -5.24, type: 'DEBIT', date: d2, description: 'ORACLE                   SAO PAULO    BR - A vista sem juros - Visa', contaTipo: 'CREDIT' },
+    { id: 'c', amount: -70, type: 'DEBIT', date: d2, description: 'Transferência enviada|Fulano', contaTipo: 'BANK' },
+    { id: 'd', amount: -9, type: 'DEBIT', date: '2025-01-05', description: 'Compra no débito|LOJA ANTIGA', contaTipo: 'BANK' },
+    { id: 'e', amount: 500, type: 'CREDIT', date: d2, description: 'Pix recebido', contaTipo: 'BANK' },
+  ];
+  const txt = b.processar(trs, { primeira: true });
+  assert.match(txt, /Banco ligado: lancei 2 compras do mês/);
+  assert.equal(estado.extras.gastos.length, 2);
+  assert.equal(estado.extras.gastos[0].cat, 'combustível'); assert.equal(estado.extras.gastos[0].desc, 'PostoBelaAlianca');
+  assert.equal(estado.extras.gastos[1].desc, 'ORACLE'); assert.equal(estado.extras.gastos[1].cat, 'outros');
+  assert.equal(b.pendentes().length, 0); // 1ª vez: transferência não vira pedido
+  assert.equal(b.processar(trs), ''); // mesmos ids: nada de novo, nada duplicado
+  assert.equal(estado.extras.gastos.length, 2);
+  const nova = b.processar([{ id: 'f', amount: -70, type: 'DEBIT', date: d2, description: 'Transferência enviada|Outro', contaTipo: 'BANK' }, { id: 'g', amount: -63.56, type: 'DEBIT', date: d2, description: 'Compra no débito|PostoBelaAlianca', contaTipo: 'BANK' }]);
+  assert.match(nova, /Saída sem explicação/); assert.equal(estado.extras.gastos.length, 2); // g já estava explicada (mesmo valor/dia)
+});
+
+test('contas de casa: importa sem duplicar, fixas se repetem, paguei/recebi, vencimentos e casamento com o banco', () => {
+  const hoje = new Date(2026, 11, 11); // 11/12/2026
+  const estado = {}; const c = require('./contas').criarContas({ estado, salvarEstado() {} });
+  const lista = [
+    { id: 'a', tipo: 'entrada', nome: 'Salario', valor: 7200, data: '2026-11-08', categoria: null, pago: true, serieId: 's1', diaFixo: 8, fixo: true },
+    { id: 'b', tipo: 'despesa', nome: 'Net', valor: 130, data: '2026-11-11', categoria: 'Contas fixas', pago: false },
+    { id: 'c', tipo: 'despesa', nome: 'Energia', valor: 320, data: '2026-11-11', categoria: 'Contas fixas', pago: true },
+    { id: 'x', tipo: 'despesa', nome: 'Lixo', valor: -5, data: '2026-11-11' }, // inválida
+    { id: 'y', tipo: 'despesa', nome: 'Sem data', valor: 5, data: 'ontem' }, // inválida
+  ];
+  assert.deepEqual(c.importar(lista).ignorados, 2);
+  assert.equal(c.importar(lista).novos, 0); // mesma lista de novo: nada duplica
+  assert.equal(estado.contas.lanc.filter((l) => l.serieId === 's1').length >= 3, true); // salário fixo gerado até o mês que vem (dez e jan)
+  assert.match(c.resumo(hoje), /Este mês ainda não tem despesas/);
+  assert.match(c.comando('contas copiar mes'), /Copiei 2 lançamento/);
+  assert.match(c.aPagar(hoje), /Net — R\$ 130,00 \(dia 11\) ← hoje/);
+  assert.match(c.vencimentos(hoje), /Net R\$ 130,00 \(hoje\)/);
+  assert.match(c.aPagar(hoje), /ficaram sem marcar/); // a Net de novembro não conta
+  assert.equal(c.casar(130, '2026-12-12').nome, 'Net'); // saída do banco com o mesmo valor marca como paga
+  assert.equal(c.casar(130, '2026-12-12'), null); // e só uma vez
+  assert.match(c.comando('paguei energia'), /Energia \(R\$ 320,00\) marcada como paga/); // por nome, quando só há uma em aberto
+  assert.equal(c.comando('paguei padaria'), null); // sem conta com esse nome: não intercepta a conversa
+  assert.match(c.comando('nova conta luz 1.234,50 dia 10'), /Conta nº \d+: luz, R\$ 1\.234,50, todo dia 10/);
+  assert.equal(c.comando('bom dia'), null);
+});
+
+test('financiamento da casa: lê o contrato, marca a conta Casa do mês como paga com o valor real e avisa só quando muda', async () => {
+  const mk = (pagas, saldo, pagamentos) => [{ id: 'f1', nome: 'IMOVEL NOVO', valorContrato: 280000, fimEm: '2060-07-10', total: 412, pagas, aVencer: 412 - pagas, atrasadas: 0, saldoDevedor: saldo, pagamentos }];
+  let dados = mk(9, 283960.17, [{ data: '2026-12-07', valor: 2116.48, extra: false }, { data: '2026-11-05', valor: 2114.03, extra: false }]);
+  const avisos = []; const estado = {};
+  const c = require('./contas').criarContas({ estado, salvarEstado() {}, financiamentos: async () => dados, enviar: async (t) => { avisos.push(t); } });
+  c.importar([{ id: 'k1', tipo: 'despesa', nome: 'Casa', valor: 2107, data: '2026-12-11', pago: false }, { id: 'k2', tipo: 'despesa', nome: 'Financiamento', valor: 200, data: '2026-12-11', pago: false }, { id: 'k3', tipo: 'despesa', nome: 'Casa', valor: 2107, data: '2027-01-11', pago: false }]);
+  await c.tique(true);
+  assert.equal(avisos.length, 0); // 1ª leitura: silenciosa
+  const casas = estado.contas.lanc.filter((l) => l.nome === 'Casa').sort((a, b) => a.data.localeCompare(b.data));
+  assert.equal(casas[0].pago, true); assert.equal(casas[0].valor, 2116.48); // dezembro: paga, valor real
+  assert.equal(casas[1].pago, false); assert.equal(casas[1].valor, 2116.48); // janeiro: estimada pela última
+  assert.equal(estado.contas.lanc.find((l) => l.nome === 'Financiamento').pago, false); // outra conta com "financ" no nome não é tocada
+  assert.match(c.textoFin(), /Saldo devedor: R\$ 283\.960,17/); assert.match(c.textoFin(), /9 pagas de 412; faltam 403/);
+  dados = mk(10, 281900.5, [{ data: '2027-01-08', valor: 2120, extra: false }, ...dados[0].pagamentos]);
+  await c.tique(true);
+  assert.equal(avisos.length, 1); assert.match(avisos[0], /Financiamento atualizado: parcela de R\$ 2\.120,00 em 08\/01/);
+  await c.tique(true); assert.equal(avisos.length, 1); // nada mudou: nada de aviso repetido
+  assert.match(c.comando('financiamento'), /Parcelas: 10 pagas de 412/);
+});
+
+test('banco: pagamento de fatura, Pix entre contas minhas e ajustes de centavos não geram pergunta nem aviso', () => {
+  const estado = { extras: { gastos: [] }, mercadoProd: { notas: [] } };
+  const b = require('./banco').criarBanco({ estado, salvarEstado() {}, financas: { pluggyOk: () => true, comprovantes: () => [] }, extras: { adicionarGasto: (v, c) => ({ cat: c }) }, nomesProprios: ['Carlos Henrique da Silva'], enviar() {} });
+  const txt = b.processar([
+    { id: '1', amount: -289, type: 'DEBIT', date: '2026-12-08', description: 'Fatura de cartão de crédito - Pagamento' },
+    { id: '2', amount: 289, type: 'CREDIT', date: '2026-12-08', description: 'Pix Carlos Henrique da Silva' },
+    { id: '3', amount: 0.07, type: 'CREDIT', date: '2026-12-10', description: 'AJUSTE CRED PARC S/ JUROS' },
+    { id: '4', amount: -99.9, type: 'DEBIT', date: '2026-12-11', description: 'Transferência enviada|Fulano' },
+  ]);
+  assert.doesNotMatch(txt, /Fatura|289|0,07|Entrou/); assert.match(txt, /99,90/);
+  assert.equal(b.pendentes().length, 1);
+});
+
+test('faturas de energia por e-mail: só a unidade da casa, atualiza a conta do mês e não repete', async () => {
+  const corpo = (un, end, ref, ve, va) => `Olá *JULIO*. *Unidade Consumidora: **${un}* *Endereço:* * ${end} *Confira atentamente Mês de referência: ${ref} Data de vencimento: ${ve} Valor da fatura: R$ ${va}`;
+  const lista = [
+    { id: 'a', texto: corpo('4.227.202.011-77', 'ERNESTO MICHELSON 360 - BELA ALIANCA - RS - RIO DO SUL SC - SC - 89161-464', '12/2026', '15/01/2099', '1.326,30') },
+    { id: 'b', texto: corpo('1.230.027.011-40', 'GETULIO VARGAS 610 - CENTRO - AL - AGROLANDIA SC - SC - 88420-000', '11/2026', '15/01/2099', '67,94') },
+    { id: 'c', texto: corpo('2.034.575.011-36', 'HERCILIO 65 - TABOAO - RS - RIO DO SUL SC - SC - 89160-588', '12/2026', '15/01/2099', '100,23') }, // Rio do Sul, mas não é a da casa
+  ];
+  const estado = { contas: { lanc: [{ id: 'x', n: 1, tipo: 'despesa', nome: 'Energia', valor: 300, data: '2099-01-15', categoria: '', pago: false, serieId: 's', diaFixo: 15, fixo: true }], seq: 1 } };
+  const c = require('./contas').criarContas({ estado, salvarEstado() {}, emails: async () => lista });
+  const k = await c.lerFaturas();
+  assert.equal(k.length, 1); // Agrolândia fica de fora
+  assert.equal(estado.contas.lanc.length, 1); assert.equal(estado.contas.lanc[0].valor, 1326.3); assert.equal(estado.contas.lanc[0].data, '2099-01-15');
+  assert.equal((await c.lerFaturas()).length, 0); // o mesmo e-mail não lança de novo
+});
+
+test('enquetes (toque): saída do banco sem explicação oferece opções e a decisão do agente vota por nome', async () => {
+  const enq = [];
+  const estado = { extras: { gastos: [] }, mercadoProd: { notas: [] }, banco: { ultimo: 1, seq: 0, vistos: {}, pend: [], entradas: [] } };
+  const hoje = new Date().toISOString().slice(0, 10);
+  const b = require('./banco').criarBanco({ estado, salvarEstado() {}, financas: { pluggyOk: () => true, transacoes: async () => [{ id: 't1', amount: -150, type: 'DEBIT', date: hoje, description: 'Pix enviado Fulano' }], comprovantes: () => [] }, extras: { adicionarGasto: (v, c) => ({ cat: c }) }, perguntar: async (t, o) => { enq.push({ t, o }); return true; }, enviar: async () => {} });
+  // o banco só pergunta das 8h às 22h; sem fixar a hora, este teste falhava de noite e travava o reinício seguro
+  const getHorasReal = Date.prototype.getHours;
+  Date.prototype.getHours = () => 12;
+  try { await b.tique(); } finally { Date.prototype.getHours = getHorasReal; }
+  assert.equal(enq.length, 1); assert.match(enq[0].t, /150,00/); assert.ok(enq[0].o.includes('Saída 1: Ignorar') && enq[0].o.includes('Saída 1: Mercado'));
+  assert.match(b.comando('explico 1 ignorar'), /Ignorei/);
+});
+
+test('opcoes: começam desligadas e ligam/desligam por comando', () => {
+  const o = require('./opcoes').criarOpcoes({ estado: {}, salvarEstado() {} });
+  assert.equal(o.ligado('ocr'), false);
+  assert.match(o.comando('ligar ocr'), /ligado/);
+  assert.equal(o.ligado('ocr'), true);
+  o.comando('desligar ocr');
+  assert.equal(o.ligado('ocr'), false);
+  assert.equal(o.comando('bom dia'), null);
+});
+
+test('detalhes: pesquisa na web fica em até cinco linhas por padrão', async () => {
+  const { criarAgente } = require('./agente');
+  const { criarOpcoes } = require('./opcoes');
+  const { definirRemoto } = require('./rascunho');
+  const estado = {}, salvarEstado = () => {}, mensagens = [];
+  const opcoes = criarOpcoes({ estado, salvarEstado });
+  const agente = criarAgente({ cfg: { claudeCaminho: process.execPath }, estado, salvarEstado, log() {},
+    opcaoChat: opcoes.ligado, avisarSlack: async (texto) => { mensagens.push(texto); } });
+  const resultados = Array.from({ length: 6 }, (_, i) => `• Resultado ${i + 1} https://example.com/item-${i + 1}`);
+  const resposta = resultados.join('\r\n\r\n');
+  const pedido = { acao: 'pesquisar', consulta: 'café' };
+  definirRemoto(async () => resposta);
+  try {
+    await agente.executarAcao(pedido);
+    assert.deepEqual(mensagens.splice(0), [['🌐 *café*', ...resultados.slice(0, 3), 'Lista completa: responda *ligar detalhes* e pesquise de novo.'].join('\n')]);
+    opcoes.comando('ligar detalhes');
+    await agente.executarAcao(pedido);
+    assert.deepEqual(mensagens, ['🔎 Pesquisando: café...', `🌐 *café*\n\n${resposta}`]);
+  } finally { definirRemoto(null); }
+});
+
+test('detalhes: mercado resume nota e ofertas sem cortar os dados salvos ou a lista de produtos', async () => {
+  const { criarMercado } = require('./mercado');
+  const { criarOpcoes } = require('./opcoes');
+  const estado = {}, salvarEstado = () => {};
+  const opcoes = criarOpcoes({ estado, salvarEstado });
+  const itens = Array.from({ length: 6 }, (_, i) => ({ nome: `Item ${i + 1}`, preco_total: 10 - i, qtd: 1, un: 'un' }));
+  const ofertas = Array.from({ length: 5 }, (_, i) => ({ loja: `Loja ${i + 1}`, link: `https://example.com/oferta-${i + 1}`, preco_unit: i + 1, unidade: 'un' }));
+  let data = '11/12/2026';
+  const mercado = criarMercado({ estado, salvarEstado, opcaoChat: opcoes.ligado,
+    claude: async (_modelo, entrada, _sistema, { ferramentas }) => JSON.stringify(ferramentas === 'WebSearch,WebFetch'
+      ? { ofertas } : entrada.startsWith('Leia a nota') ? { itens, data } : { produto: 'Café', preco: 10, unidade: 'un' }) });
+  const foto = { downloadMedia: async () => ({ data: 'AAA=', mimetype: 'image/jpeg' }) };
+  const verificarCurta = (texto) => {
+    assert.ok(texto.split('\n').length <= 5);
+    assert.ok(texto.endsWith('\nDetalhes completos no painel.'));
+  };
+  const nota = await mercado.registrarNota(foto);
+  verificarCurta(nota);
+  assert.match(nota, /6 itens/);
+  assert.equal(estado.mercadoProd.compras.length, 6);
+
+  const produto = await mercado.registrarFoto(foto);
+  verificarCurta(produto);
+  assert.match(produto, /oferta-1/);
+  assert.equal(estado.mercadoProd.itens[0].ofertas.length, 5);
+  verificarCurta(await mercado.comando('busca produto 1'));
+  const lote = await mercado.comando('vigiar 1 2 3');
+  verificarCurta(lote);
+  assert.equal(lote.split('\n').length, 4);
+  await mercado.comando('vigiar 4 5 6');
+  assert.match(await mercado.comando('produtos'), /7\. Item 6/);
+
+  opcoes.comando('ligar detalhes');
+  data = '12/12/2026';
+  assert.match(await mercado.registrarNota(foto), /6\. Item 6/);
+  assert.match(await mercado.comando('busca produto 1'), /oferta-5/);
+});
+
+test('melhorias: confirma a última melhoria em conversa com "aplica essa melhoria"', () => {
+  const estado = { melhorias: { seq: 1, itens: [{ id: 1, texto: 'x', estado: 'debate', hist: [] }], dia: '', n: 0 } };
+  const m = require('./melhorias').criarMelhorias({ base: __dirname, estado, salvarEstado() {}, claude: async () => 'ok', avisarGrupo: async () => {} });
+  assert.equal(m.comando('bom dia', 'bom dia'), null);
+  assert.equal(m.comando('melhorias', 'melhorias').includes('conversando'), true);
+});
+
+// ---------- barramento entre agentes ----------
+test('barramento: publica, assina, exige token e mostra quem está vivo', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { criarBarramento, conectar } = require('./barramento');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-bar-'));
+  const s = criarBarramento({ base, porta: 0 });
+  try {
+    const { porta } = await s.iniciar();
+    const url = 'http://127.0.0.1:' + porta;
+    const a = await conectar('teste-a', { base, url, esperaMs: 300, batidaMs: 0 });
+    try {
+      await a.publicar('pedido', { n: 1 });
+      const r = await a.assinar('pedido', 0, 300);
+      assert.equal(r.mensagens.length, 1);
+      assert.deepEqual(r.mensagens[0].dados, { n: 1 });
+      assert.equal(r.mensagens[0].de, 'teste-a');
+
+      const semToken = await fetch(url + '/status');
+      assert.equal(semToken.status, 401);
+
+      const st = await a.status();
+      assert.deepEqual(st.agentes.map((x) => x.nome), ['teste-a']);
+      assert.equal(st.guardadas, 1);
+    } finally { await a.fechar(); }
+  } finally { await s.fechar(); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('barramento: pedir e responder entre dois agentes', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { criarBarramento, conectar } = require('./barramento');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-bar-'));
+  const s = criarBarramento({ base, porta: 0 });
+  try {
+    const { porta } = await s.iniciar();
+    const url = 'http://127.0.0.1:' + porta;
+    const a = await conectar('quem-pede', { base, url, esperaMs: 200, batidaMs: 0 });
+    const b = await conectar('quem-responde', { base, url, esperaMs: 200, batidaMs: 0 });
+    try {
+      b.receber('soma', async (m) => { await b.responder(m.pedido, { total: m.dados.a + m.dados.b }); });
+      assert.deepEqual(await a.pedir('soma', { a: 2, b: 3 }, { timeoutMs: 5000 }), { total: 5 });
+      await assert.rejects(() => a.pedir('ninguem', {}, { timeoutMs: 700 }), /ninguém respondeu/);
+    } finally { await a.fechar(); await b.fechar(); }
+  } finally { await s.fechar(); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('barramento: fila em disco sobrevive ao reinício e não perde nem repete', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { criarBarramento, conectar } = require('./barramento');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-bar-'));
+  let s = criarBarramento({ base, porta: 0 });
+  try {
+    let { porta } = await s.iniciar();
+    const a = await conectar('produtor', { base, url: 'http://127.0.0.1:' + porta, esperaMs: 200, batidaMs: 0 });
+    await a.publicar('fila', { i: 1 });
+    await a.publicar('fila', { i: 2 });
+    await a.fechar();
+    await s.fechar();
+
+    s = criarBarramento({ base, porta: 0 });
+    ({ porta } = await s.iniciar());
+    const c = await conectar('consumidor', { base, url: 'http://127.0.0.1:' + porta, esperaMs: 200, batidaMs: 0 });
+    try {
+      const r = await c.assinar('fila', 0, 200);
+      assert.deepEqual(r.mensagens.map((m) => m.dados.i), [1, 2]);
+      const ultimo = r.mensagens[1].seq;
+      assert.deepEqual((await c.assinar('fila', ultimo, 200)).mensagens, []);
+    } finally { await c.fechar(); }
+  } finally { await s.fechar(); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('ia-externa: repete só falha de rede e avisa quando não há reserva configurada', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { criarIAExterna, ehTransitorio, tentar } = require('./ia-externa');
+  assert.equal(ehTransitorio(new Error('fetch failed')), true);
+  assert.equal(ehTransitorio(new Error('read ECONNRESET')), true);
+  assert.equal(ehTransitorio(Object.assign(new Error('x'), { transitorio: true })), true);
+  assert.equal(ehTransitorio(new Error('arquivo não permitido: x')), false);
+
+  let n = 0;
+  assert.equal(await tentar(async () => { n += 1; if (n < 3) throw new Error('fetch failed'); return 'ok'; }, { esperas: [5, 5] }), 'ok');
+  assert.equal(n, 3);
+  let m = 0;
+  await assert.rejects(() => tentar(async () => { m += 1; throw new Error('blocos inválidos'); }, { esperas: [5, 5] }), /blocos inválidos/);
+  assert.equal(m, 1, 'erro que não é de rede não é repetido');
+
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-ia-'));
+  try {
+    const ia = criarIAExterna({ base: pasta, cfg: {}, log() {} });
+    if (!ia.temCodex() && !ia.temDeepseek()) {
+      await assert.rejects(() => ia.reserva('oi', 'sistema'), (e) => e.semReserva === true);
+    }
+  } finally { fs.rmSync(pasta, { recursive: true, force: true }); }
+});
+
+test('vigia: só dá o "oi" externo quando a ponte está de pé com o WhatsApp conectado', async (t) => {
+  const http = require('http');
+  const { criarVigia } = require('./vigia');
+  let pings = 0;
+  const hc = http.createServer((req, res) => { pings += 1; res.writeHead(200); res.end('ok'); });
+  await new Promise((ok) => hc.listen(0, '127.0.0.1', ok));
+  let zap = 'conectado';
+  const ponte = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ whatsapp: zap, slack: 'conectado' }));
+  });
+  await new Promise((ok) => ponte.listen(0, '127.0.0.1', ok));
+  const hcUrl = 'http://127.0.0.1:' + hc.address().port + '/ping';
+  const url = 'http://127.0.0.1:' + ponte.address().port;
+  const op = { base: __dirname, url, healthchecksUrl: hcUrl, timeoutMs: 2000, cuidarEstacao: false };
+  try {
+    const v = criarVigia(op);
+    const r1 = await v.umaVez();
+    assert.equal(r1.ok, true);
+    assert.equal(r1.ping, true);
+    assert.equal(pings, 1);
+
+    // WhatsApp desconectado: no começo conta como "reconectando"; passando do tempo, vira problema e cala o oi
+    let agora = Date.now();
+    const relogio = t.mock.method(Date, 'now', () => agora);
+    const fora = criarVigia({ ...op, foraMs: 60000 });
+    zap = 'desconectado';
+    const r2a = await fora.umaVez();
+    assert.equal(r2a.ok, true, 'ainda dentro do tempo de reconexão');
+    agora += 60000;
+    const antes = pings;
+    const r2 = await fora.umaVez();
+    assert.equal(r2.ok, false);
+    assert.match(r2.motivo, /WhatsApp/);
+    assert.equal(r2.ping, false);
+    assert.equal(pings, antes, 'não deu o oi com a ponte com problema');
+    relogio.mock.restore();
+
+    // Ponte fora do ar: não responde
+    const foraDoAr = criarVigia({ ...op, url: 'http://127.0.0.1:1', timeoutMs: 500 });
+    const r3 = await foraDoAr.umaVez();
+    assert.equal(r3.ok, false);
+    assert.equal(r3.ping, false);
+    assert.equal(pings, antes);
+
+    // Sem URL do Healthchecks, fica quieto e não quebra
+    const semHc = criarVigia({ ...op, healthchecksUrl: '' });
+    zap = 'conectado';
+    const r4 = await semHc.umaVez();
+    assert.equal(r4.ok, true);
+    assert.equal(r4.ping, false);
+    assert.match(r4.semPing, /HEALTHCHECKS_URL/);
+  } finally {
+    await new Promise((ok) => hc.close(() => ok()));
+    await new Promise((ok) => ponte.close(() => ok()));
+  }
+});
+
+test('webhook: recebe evento só com token e confere a assinatura da Pluggy', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
+  const { criarReceptor } = require('./webhook');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-hook-'));
+  const segredo = 'segredo-de-teste';
+  const r = criarReceptor({ base, porta: 0, segredo, log() {} });
+  try {
+    const { porta, token } = await r.iniciar();
+    const alvo = 'http://127.0.0.1:' + porta + '/pluggy?token=' + token;
+    const corpo = JSON.stringify({ event: 'item/created', eventId: 'e1', itemId: 'i1' });
+    const t = String(Math.floor(Date.now() / 1000));
+    const v1 = crypto.createHmac('sha256', segredo).update(t + '.' + corpo).digest('hex');
+    const assinado = await fetch(alvo, { method: 'POST', headers: { 'content-type': 'application/json', 'x-pluggy-signature': 't=' + t + ',v1=' + v1 }, body: corpo });
+    assert.equal(assinado.status, 200);
+    const semAssinatura = await fetch(alvo, { method: 'POST', headers: { 'content-type': 'application/json', 'x-pluggy-signature': 't=' + t + ',v1=00' }, body: corpo });
+    assert.equal(semAssinatura.status, 401);
+    const tokenErrado = await fetch('http://127.0.0.1:' + porta + '/pluggy?token=errado', { method: 'POST', headers: { 'content-type': 'application/json' }, body: corpo });
+    assert.equal(tokenErrado.status, 401);
+    const linhas = fs.readFileSync(path.join(base, 'webhook', 'eventos.jsonl'), 'utf8').trim().split('\n');
+    assert.equal(linhas.length, 1);
+    assert.equal(JSON.parse(linhas[0]).evento, 'item/created');
+    assert.equal(r.recebidos(), 1);
+  } finally { await r.fechar(); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('status-ia: mostra motores, tarefas e troca quem responde', async () => {
+  const { criarStatusIA } = require('./status-ia');
+  const estado = {};
+  let salvos = 0;
+  const ia = { diagnostico: () => ({ modo: estado.iaModo === 'deepseek' ? 'deepseek' : 'auto', codex: { disponivel: true, ok: 2, falhas: 1, ultimoErro: 'demorou' }, deepseek: { disponivel: true, ok: 0, falhas: 0, ultimoErro: '' } }) };
+  const melhorias = { ocupado: () => true, lista: () => [{ id: 3, estado: 'debate', texto: 'previsão do tempo' }] };
+  const agente = { status: () => [{ apelido: 'unifique', esperandoVoce: 'resposta' }] };
+  const s = criarStatusIA({ base: __dirname, estado, salvarEstado: () => { salvos += 1; }, ia, melhorias, agente, log() {} });
+
+  const texto = await s.comando('ia status');
+  assert.match(texto, /Claude/);
+  assert.match(texto, /ChatGPT \(Codex\)/);
+  assert.match(texto, /DeepSeek/);
+  assert.match(texto, /melhoria 3/);
+  assert.match(texto, /unifique/);
+
+  assert.match(await s.comando('ia assumir'), /DeepSeek assumiu/);
+  assert.equal(estado.iaModo, 'deepseek');
+  assert.equal((await s.dados()).modo, 'deepseek');
+  assert.match(await s.comando('ia voltar'), /Voltou ao normal/);
+  assert.equal(estado.iaModo, undefined);
+
+  assert.equal(await s.comando('bom dia'), null);
+  assert.equal(await s.comando('melhorias'), null, 'não pode roubar o comando de melhorias');
+  assert.ok(salvos >= 2, 'cada troca de modo grava o estado');
+});
+
+test('ia-externa: o modo DeepSeek é lido do estado', () => {
+  const { criarIAExterna } = require('./ia-externa');
+  const estado = {};
+  const ia = criarIAExterna({ base: __dirname, cfg: {}, estado, log() {} });
+  assert.equal(ia.assumiu(), false);
+  estado.iaModo = 'deepseek';
+  assert.equal(ia.assumiu(), true);
+  const d = ia.diagnostico();
+  assert.equal(d.modo, 'deepseek');
+  assert.equal(typeof d.codex.disponivel, 'boolean');
+  assert.equal(typeof d.deepseek.disponivel, 'boolean');
+});
+
+test('barbeiro: liga e desliga a rotina do corte sem rede', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-barb-'));
+  const estado = {};
+  let salvos = 0;
+  const { criarBarbeiro } = require('./barbeiro');
+  const b = criarBarbeiro({ base, cfg: {}, estado, salvarEstado: () => { salvos += 1; }, log() {} });
+  assert.match(await b.comando('corte rotina 21', 'corte rotina 21'), /Rotina ligada/);
+  assert.equal(estado.corte.rotinaDias, 21);
+  assert.match(await b.comando('corte rotina 0', 'corte rotina 0'), /desligada/);
+  assert.equal(estado.corte.rotinaDias, 0);
+  assert.match(await b.comando('corte rotina 5', 'corte rotina 5'), /entre 7 e 90/);
+  assert.match(await b.comando('corte servico Corte + Barba', 'corte servico Corte + Barba'), /Serviço da rotina/);
+  assert.equal(estado.corte.servico, 'Corte + Barba');
+  assert.equal(await b.comando('bom dia', 'bom dia'), null);
+  assert.ok(salvos >= 3);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('saude: reconhece o erro real de limite do Claude em inglês', () => {
+  const s = require('./saude');
+  const r = s.limiteDeUso("You've hit your 5-hour limit · resets 9:10pm (America/Sao_Paulo)");
+  assert.notEqual(r, null, 'precisa reconhecer o erro em inglês');
+  assert.ok(typeof r === 'number' && r > Date.now(), 'devolve o horário de volta');
+  assert.notEqual(s.limiteDeUso('usage limit reached'), null);
+  assert.notEqual(s.limiteDeUso('limite de uso do Claude'), null);
+  assert.equal(s.limiteDeUso('erro de rede qualquer'), null);
+  assert.equal(s.limiteDeUso(''), null);
+});
+
+test('faturas: conta que chega pelo WhatsApp vira prazo, sem duplicar', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-fat-'));
+  const estado = {};
+  const prazos = [];
+  const avisos = [];
+  const { criarFaturas } = require('./faturas');
+  const f = criarFaturas({
+    claude: async () => '{"conta":true,"nome":"Celesc energia","vencimento":"2026-12-20","valor":184.5}',
+    adicionarPrazo: (n, d, k) => prazos.push({ n, d, k }),
+    avisar: async (t) => avisos.push(t),
+    estado, salvarEstado() {}, log() {},
+  });
+  const ok = await f.aoReceber({ contato: 'celesc', texto: 'Sua fatura de energia vence em 20/12 no valor de R$ 184,50' });
+  assert.equal(ok, true);
+  assert.equal(prazos.length, 1);
+  assert.match(prazos[0].n, /Celesc/);
+  assert.match(avisos[0], /Fatura pelo WhatsApp/);
+  // mesma conta de novo: não duplica
+  assert.equal(await f.aoReceber({ contato: 'celesc', texto: 'Sua fatura de energia vence em 20/12 no valor de R$ 184,50' }), false);
+  assert.equal(prazos.length, 1);
+  // mensagem que não é conta
+  assert.equal(await f.aoReceber({ contato: 'amigo', texto: 'oi, tudo bem?' }), false);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('agentes: mostra status pelos PID e lê o log de cada estação', () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-ag-'));
+  fs.mkdirSync(path.join(base, 'zap'), { recursive: true });
+  fs.writeFileSync(path.join(base, 'zap', 'zap.pid'), String(process.pid)); // vivo de verdade
+  fs.mkdirSync(path.join(base, 'ia'), { recursive: true });
+  fs.writeFileSync(path.join(base, 'ia', 'ia.pid'), '999999'); // morto
+  fs.writeFileSync(path.join(base, 'zap.log'), 'linha 1\nlinha 2\nlinha 3\n');
+  const { criarAgentes } = require('./agentes');
+  const a = criarAgentes({ base, log() {}, usarProcessos: false });
+  const lista = a.listar();
+  assert.equal(lista.length, 4);
+  const zap = lista.find((x) => x.nome === 'zap');
+  const ia = lista.find((x) => x.nome === 'ia');
+  assert.equal(zap.vivo, true, 'zap com pid vivo');
+  assert.equal(ia.vivo, false, 'ia com pid morto');
+  assert.equal(zap.log, 'zap.log');
+  assert.match(a.logDe('zap', 2), /linha 2\nlinha 3/);
+  assert.throws(() => a.logDe('naoexiste'), /desconhecido/);
+  assert.throws(() => a.reiniciar('ponte'), /botão da ponte/);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+
+
+
+test('barbeiro: lembrete de pagamento e de corte vencido (1x por dia)', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-barb2-'));
+  const estado = { corte: { rotinaDias: 21 } };
+  const { criarBarbeiro } = require('./barbeiro');
+  const b = criarBarbeiro({ base, cfg: {}, estado, salvarEstado() {}, log() {} });
+  const daqui2dias = new Date(Date.now() + 2 * 86400000).toISOString();
+  // pendente de pagamento
+  const t1 = await b.lembrete({ proximos: [{ id: 'abc', inicio: daqui2dias, status: 'PENDENTE' }] });
+  assert.match(t1, /PENDENTE de pagamento/);
+  assert.match(t1, /pagar-horario\/abc/);
+  // segundo aviso no mesmo dia não repete
+  assert.equal(await b.lembrete({ proximos: [{ id: 'abc', inicio: daqui2dias, status: 'PENDENTE' }] }), null);
+  // vencido, sem nada futuro
+  estado.corte = { rotinaDias: 21 };
+  const ha30 = new Date(Date.now() - 30 * 86400000).toISOString();
+  const t2 = await b.lembrete({ proximos: [], anteriores: [{ inicio: ha30, status: 'PAGO' }] });
+  assert.match(t2, /Faz 30 dias/);
+  // com corte futuro marcado, não enche o saco
+  estado.corte = { rotinaDias: 21 };
+  assert.equal(await b.lembrete({ proximos: [{ id: 'x', inicio: daqui2dias, status: 'MARCADO' }], anteriores: [{ inicio: ha30, status: 'PAGO' }] }), null);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+
+
+test('estação WhatsApp: envia, lê conversa e entrega eventos ao cliente', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { criarZap } = require('./zap');
+  const { conectarZap } = require('./zap-cliente');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-zap-'));
+  const enviadas = [];
+  const fake = {
+    info: { wid: { user: '5547933838183' }, pushname: 'Ponte' },
+    getState: async () => 'CONNECTED',
+    getChats: async () => [{ id: { _serialized: 'grupo@c.us' }, name: 'Meu', isGroup: true, timestamp: 1 }],
+    getChatById: async (id) => ({
+      id: { _serialized: id }, name: 'Meu', isGroup: true,
+      fetchMessages: async () => [{ id: { _serialized: 'm1' }, type: 'chat', body: 'oi', fromMe: true, timestamp: 1 }],
+    }),
+    sendMessage: async (chat, texto) => { enviadas.push({ chat, texto }); return { id: { _serialized: 's1' } }; },
+    getNumberId: async (n) => ({ _serialized: n + '@c.us' }),
+    getContactLidAndPhone: async (j) => ({ phone: j[0] }),
+  };
+  const z = criarZap({ base, porta: 0, cliente: fake, log() {} });
+  try {
+    const { porta, token } = await z.iniciar();
+    const c = await conectarZap({ base, url: 'http://127.0.0.1:' + porta, token, esperaMs: 300, log() {} });
+    try {
+      assert.deepEqual(await c.getChats(), [{ id: 'grupo@c.us', nome: 'Meu', grupo: true, timestamp: 1 }]);
+      const msgs = await c.getMensagens('grupo@c.us', 5);
+      assert.equal(msgs.length, 1);
+      assert.equal(msgs[0].texto, 'oi');
+      const env = await c.enviar('grupo@c.us', 'teste');
+      assert.equal(env.ok, true);
+      assert.deepEqual(enviadas, [{ chat: 'grupo@c.us', texto: 'teste' }]);
+      assert.equal(await c.getNumberId('5547933838183'), '5547933838183@c.us');
+
+      let recebido = null;
+      c.aoEvento('mensagem', (d) => { recebido = d; });
+      c.iniciarEventos();
+      z.emitir('mensagem', { mensagem: { id: 'x', texto: 'nova' } });
+      await new Promise((ok) => setTimeout(ok, 500));
+      assert.equal(recebido && recebido.mensagem.texto, 'nova');
+    } finally { await c.fechar(); }
+  } finally { await z.fechar(); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('estação WhatsApp: pede código de pareamento e lembra o número', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { criarZap } = require('./zap');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-zap-'));
+  const pedidos = [];
+  const fake = {
+    info: { wid: { user: '5547933838183' }, pushname: 'Ponte' },
+    pupPage: { evaluate: async () => true },
+    requestPairingCode: async (numero, mostrar) => { pedidos.push({ numero, mostrar }); return 'ABCD-1234'; },
+    cancelPairingCode: async () => { pedidos.push({ cancelou: true }); },
+  };
+  const z = criarZap({ base, porta: 0, cliente: fake, log() {} });
+  try {
+    const { porta, token } = await z.iniciar();
+    const post = (caminho, corpo) => fetch('http://127.0.0.1:' + porta + caminho + '?token=' + token, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(corpo),
+    }).then(async (r) => ({ status: r.status, corpo: await r.json() }));
+
+    // sem DDI: recusa (o WhatsApp precisa do número internacional)
+    let r = await post('/parear', { numero: '47 93383-8183' });
+    assert.equal(r.status, 400);
+    assert.equal(pedidos.length, 0);
+
+    r = await post('/parear', { numero: '55 47 93383-8183' });
+    assert.equal(r.status, 200);
+    assert.equal(r.corpo.codigo, 'ABCD-1234');
+    assert.deepEqual(pedidos, [{ numero: '5547933838183', mostrar: true }]);
+    // a estação guarda o número: é ele que aparece quando o WhatsApp cai
+    assert.equal(fs.readFileSync(path.join(base, 'zap', 'numero.txt'), 'utf8').trim(), '5547933838183');
+    const st = await fetch('http://127.0.0.1:' + porta + '/status?token=' + token).then((x) => x.json());
+    assert.equal(st.numeroConhecido, '5547933838183');
+
+    r = await post('/parear-cancelar', {});
+    assert.equal(r.status, 200);
+    assert.deepEqual(pedidos[1], { cancelou: true });
+  } finally { await z.fechar(); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('adaptador: JSON da estação vira o objeto que os tratadores esperam', async () => {
+  const { adaptarMensagem, adaptarChat } = require('./adaptador');
+  const chamadas = [];
+  const zap = {
+    baixarMidia: async (id) => { chamadas.push('midia:' + id); return { data: 'AAA', mimetype: 'audio/ogg', filename: 'a.ogg' }; },
+    citada: async (id) => { chamadas.push('citada:' + id); return { id: 'q1_c.us', chat: 'grupo@g.us', tipo: 'chat', texto: 'texto citado', deMim: true, ts: 5 }; },
+    getChatById: async (id) => ({ id: id, nome: 'Meu', grupo: true }),
+    getContactById: async (jid) => ({ name: 'Fulano' }),
+    getMensagens: async (chat, n) => [{ id: 'm2', chat, tipo: 'chat', texto: 'depois', deMim: false, ts: 2 }],
+  };
+  const p = {
+    id: 'FALSO_ABC123_c.us@g.us', idCurto: 'ABC123', chat: 'grupo@g.us', tipo: 'ptt', texto: '', deMim: false,
+    autor: '5547...@c.us', ts: 1700000000, temMidia: true, citada: true, encaminhada: false,
+    vcards: [], dados: { duration: 7, notifyName: 'Fulano' },
+  };
+  const m = adaptarMensagem(p, zap);
+  assert.equal(m.id._serialized, p.id);
+  assert.equal(m.id.id, 'ABC123');
+  assert.equal(m.id.remote, 'grupo@g.us');
+  assert.equal(m.from, 'grupo@g.us');
+  assert.equal(m.to, undefined);
+  assert.equal(m.fromMe, false);
+  assert.equal(m.type, 'ptt');
+  assert.equal(m.timestamp, 1700000000);
+  assert.equal(m._data.duration, 7);
+  assert.equal(m.hasMedia, true);
+  assert.equal(m.hasQuotedMsg, true);
+  assert.equal(m.author, '5547...@c.us');
+
+  const midia = await m.downloadMedia();
+  assert.equal(midia.mimetype, 'audio/ogg');
+  const citada = await m.getQuotedMessage();
+  assert.equal(citada.body, 'texto citado');
+  assert.equal(citada.fromMe, true);
+  assert.deepEqual(await m.getContact(), { name: 'Fulano' });
+
+  const chat = adaptarChat({ id: 'grupo@g.us', nome: 'Meu', grupo: true, timestamp: 2 }, zap);
+  const msgs = await chat.fetchMessages({ limit: 5 });
+  assert.equal(chat.name, 'Meu');
+  assert.equal(chat.isGroup, true);
+  assert.equal(chat.timestamp, 2);
+  assert.equal(msgs[0].body, 'depois');
+  assert.ok(chamadas.includes('midia:' + p.id) && chamadas.includes('citada:' + p.id));
+
+  const limites = [];
+  const historico = Array.from({ length: 60 }, (_, i) => ({ timestamp: i + 1 }));
+  const conversa = { fetchMessages: async ({ limit }) => { limites.push(limit); return historico.slice(-limit); } };
+  await u.buscarMensagensRecentes(conversa, 60, (ms) => ms[0].timestamp >= 45);
+  assert.deepEqual(limites.splice(0), [20]);
+  const antigas = await u.buscarMensagensRecentes(conversa, 60, (ms) => ms[0].timestamp >= 21);
+  assert.deepEqual(limites, [20, 40, 60]);
+  assert.equal(antigas.filter((m) => m.timestamp >= 21).length, 40);
+});
+
+test('memória do zap: soma os processos da sessão, conta leituras altas e rotaciona', async (t) => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { criarVigiaMemoria } = require('./zap');
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-memoria-'));
+  const pasta = path.join(base, 'zap');
+  const arq = path.join(pasta, 'memoria.jsonl');
+  const pid = process.pid + 10;
+  const mb = 1024 * 1024;
+  let privado = 800 * mb;
+  let consultados, sessoesFechadas = 0;
+  const navegador = {
+    process: () => ({ pid }),
+    target: () => ({
+      createCDPSession: async () => ({
+        send: async (op) => {
+          assert.equal(op, 'SystemInfo.getProcessInfo');
+          return { processInfo: [pid, pid + 1, pid + 2].map((id) => ({ id })) };
+        },
+        detach: async () => { sessoesFechadas++; },
+      }),
+    }),
+  };
+  const vigia = criarVigiaMemoria({
+    base, obterNavegador: () => navegador,
+    lerProcessos: async (pids) => {
+      consultados = pids;
+      return [[pid, privado], [pid + 1, 200 * mb], [pid + 2, 150 * mb], [pid + 3, 3000 * mb]];
+    },
+  });
+  try {
+    fs.mkdirSync(pasta);
+    fs.writeFileSync(arq, '{}\n'.repeat(1999));
+    vigia.iniciar();
+    for (let i = 0; i < 4; i++) {
+      t.mock.timers.tick(60000);
+      await new Promise(setImmediate);
+    }
+    privado = 750 * mb;
+    t.mock.timers.tick(60000);
+    await new Promise(setImmediate);
+    const anterior = fs.readFileSync(arq + '.1', 'utf8').trim().split('\n');
+    const amostras = fs.readFileSync(arq, 'utf8').trim().split('\n').map(JSON.parse);
+    assert.equal(anterior.length, 2000);
+    assert.equal(JSON.parse(anterior.at(-1)).acimaSeguidas, 1);
+    assert.deepEqual(amostras.map((a) => a.acimaSeguidas), [2, 3, 4, 0]);
+    assert.equal(amostras[0].processos, 3);
+    assert.equal(amostras[0].bytes, 1150 * mb);
+    assert.deepEqual(consultados, [pid, pid + 1, pid + 2]);
+    assert.equal(sessoesFechadas, 5);
+    vigia.parar();
+    t.mock.timers.tick(60000);
+    await new Promise(setImmediate);
+    assert.equal(fs.readFileSync(arq, 'utf8').trim().split('\n').length, 4);
+  } finally {
+    vigia.parar();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('Whisper: espera os trabalhos pendentes, fecha ocioso e sobe sob demanda', async (t) => {
+  const fs = require('fs');
+  const { EventEmitter } = require('events');
+  const { criarTranscritor } = require('./transcricao');
+  const existe = fs.existsSync;
+  t.mock.method(fs, 'existsSync', (p) => /(?:python\.exe|transcrever\.py)$/.test(p) || existe(p));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const processos = [];
+  const spawnWhisper = () => {
+    const p = new EventEmitter();
+    p.stdout = new EventEmitter();
+    p.stdout.setEncoding = () => {};
+    p.stderr = new EventEmitter();
+    p.stdin = new EventEmitter();
+    p.pedidos = [];
+    p.stdin.write = (s) => p.pedidos.push(JSON.parse(s));
+    p.stdin.end = () => { p.fechando = true; };
+    p.responder = (i) => p.stdout.emit('data', JSON.stringify({ id: p.pedidos[i].id, texto: 'ok' }) + '\n');
+    processos.push(p);
+    return p;
+  };
+  const tr = criarTranscritor({ cfg: {}, log() {}, spawnWhisper });
+  const audio = { downloadMedia: async () => ({ data: 'eA==', mimetype: 'audio/ogg' }) };
+  const a = tr.bruto(audio);
+  const b = tr.bruto(audio);
+  await new Promise(setImmediate);
+  const [p] = processos;
+  p.responder(0);
+  t.mock.timers.tick(10 * 60000);
+  assert.equal(p.fechando, undefined);
+  p.responder(1);
+  assert.deepEqual((await Promise.all([a, b])).map((r) => r.bruto), ['ok', 'ok']);
+  t.mock.timers.tick(10 * 60000 - 1);
+  assert.equal(p.fechando, undefined);
+  t.mock.timers.tick(1);
+  assert.equal(p.fechando, true);
+  const c = tr.bruto(audio);
+  await new Promise(setImmediate);
+  assert.equal(processos.length, 2);
+  p.emit('close', 0);
+  processos[1].responder(0);
+  assert.equal((await c).bruto, 'ok');
+});
+
+async function avisosComSoqueteFalso(t, agora) {
+  const { EventEmitter } = require('node:events');
+  const motores = require('./avisos-baileys');
+  const { criarMotorBaileys } = motores;
+  const { criarAvisos } = require('./avisos');
+  const envios = [], fotos = [], grupo = [];
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: agora });
+  t.mock.method(Math, 'random', () => 0);
+  const s = {
+    ev: new EventEmitter(), user: { id: '100:2@s.whatsapp.net' }, end() {},
+    presenceSubscribe: async () => {}, sendPresenceUpdate: async () => {},
+    sendMessage: async (jid, corpo) => { envios.push({ jid, corpo }); },
+    updateProfilePicture: async (jid, imagem) => { fotos.push({ jid, imagem, quando: Date.now() }); },
+  };
+  const B = {
+    default: () => s, useMultiFileAuthState: async () => ({ state: {}, saveCreds() {} }),
+    fetchLatestBaileysVersion: async () => ({}), Browsers: { macOS: () => [] }, DisconnectReason: { loggedOut: 401 },
+  };
+  t.mock.method(motores, 'criarMotorBaileys', (op) => criarMotorBaileys({ ...op, carregarBaileys: async () => B }));
+  const avisos = criarAvisos({
+    base: __dirname, estado: { avisos: { ativo: true, tipos: { emails: false } } }, salvarEstado() {}, log() {},
+    destino: () => '200@c.us', fallback: async (texto) => grupo.push(texto),
+  });
+  const drenar = () => new Promise(setImmediate);
+  await drenar();
+  return { avisos, s, envios, fotos, grupo, drenar };
+}
+
+test('avisos: agrupa textos do minuto em ordem, filtra tipos mudos e mantém a enquete separada', async (t) => {
+  const { avisos, s, envios, grupo, drenar } = await avisosComSoqueteFalso(t, 1000);
+  s.ev.emit('connection.update', { connection: 'open' });
+  const prazo = avisos.enviar('📌 Prazo hoje', 'prazos');
+  const enquete = avisos.enquete('Hora de beber água', ['Bebi', 'Mais tarde'], 'agua');
+  assert.equal(await avisos.enviar('📧 Silenciado', 'emails'), 'mudo');
+  await drenar();
+  t.mock.timers.tick(2200);
+  assert.equal(await enquete, true);
+  assert.deepEqual(envios, [{ jid: '200@s.whatsapp.net', corpo: { poll: { name: '🔔 Hora de beber água', values: ['Bebi', 'Mais tarde'], selectableCount: 1 } } }]);
+
+  t.mock.timers.tick(56799);
+  const mercado = avisos.enviar('🛒 Boa oferta', 'mercado');
+  assert.equal(envios.length, 1);
+  t.mock.timers.tick(1);
+  assert.deepEqual(await Promise.all([prazo, mercado]), ['avisos', 'avisos']);
+  assert.deepEqual(envios[1], { jid: '200@s.whatsapp.net', corpo: { text: '🔔 📌 Prazo hoje\n🛒 Boa oferta' } });
+
+  const resumo = avisos.enviar('☀️ Resumo do minuto seguinte', 'resumos');
+  t.mock.timers.tick(56000);
+  const outraEnquete = avisos.enquete('Outra enquete', ['Sim', 'Não'], 'agua');
+  await drenar();
+  t.mock.timers.tick(2200);
+  assert.equal(await outraEnquete, true);
+  t.mock.timers.tick(1800);
+  assert.equal(await resumo, 'grupo');
+  assert.deepEqual(grupo, ['☀️ Resumo do minuto seguinte']);
+  assert.equal(envios.length, 3);
+});
+
+test('avisos foto: o grupo aceita legenda e citação do dono com Baileys conectado', async (t) => {
+  const { avisos, s, fotos, drenar } = await avisosComSoqueteFalso(t, 600000);
+  const { criarAgente } = require('./agente');
+  const imagem = Buffer.from('imagem fictícia');
+  let baixadas = 0;
+  const foto = { type: 'image', downloadMedia: async () => { baixadas++; return { data: imagem.toString('base64') }; } };
+  const msg = (timestamp, campos) => ({ id: { _serialized: String(timestamp) }, timestamp, fromMe: true, body: 'avisos foto', ...campos });
+  const respostas = [], estado = {};
+  let mensagens = [msg(596, foto)];
+  let tarefa;
+  const agente = criarAgente({
+    cfg: { grupoComando: 'Meu' }, estado, salvarEstado() {}, log() {},
+    enfileirar: (_, fn) => { tarefa = fn(); }, fotoAvisos: avisos.trocarFoto,
+    wa: {
+      getChats: async () => [{ isGroup: true, name: 'Meu', id: { _serialized: 'grupo@g.us' } }],
+      getChatById: async () => ({ fetchMessages: async () => mensagens }),
+      sendMessage: async (_, texto) => { respostas.push(texto); },
+    },
+  });
+  await agente.iniciar();
+  await tarefa;
+  assert.match(respostas[0], /não está conectado/);
+  assert.equal(baixadas, 0);
+
+  s.ev.emit('connection.update', { connection: 'open' });
+  mensagens = [msg(597, { ...foto, fromMe: false }), msg(598, { ...foto, isForwarded: true }), msg(599, foto),
+    msg(600, { type: 'chat', hasQuotedMsg: true, getQuotedMessage: async () => foto })];
+  estado.relerGrupoAoVoltar = true;
+  agente.retomarDepoisDoLimite();
+  await drenar();
+  assert.equal(fotos.length, 1);
+  t.mock.timers.tick(3999);
+  await drenar();
+  assert.equal(fotos.length, 1);
+  t.mock.timers.tick(1);
+  await tarefa;
+  assert.deepEqual(fotos, [600000, 604000].map((quando) => ({ jid: s.user.id, imagem, quando })));
+  assert.equal(baixadas, 2);
+  assert.equal(respostas.length, 3);
+  assert.ok(respostas.slice(1).every((texto) => texto.includes('Foto do número de avisos atualizada')));
+
+  for (let i = 2; i < 40; i++) {
+    t.mock.timers.tick(4000);
+    assert.match(await avisos.trocarFoto(foto), /foto do número de avisos atualizada/i);
+  }
+  assert.match(await avisos.trocarFoto(foto), /não consegui atualizar/i);
+  assert.equal(fotos.length, 40);
+
+  s.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode: 500 } } } });
+  assert.match(await avisos.trocarFoto(foto), /não está conectado/);
+});
+
+
+
+
+
+test('ia-externa: aplicarBlocos funciona em arquivo CRLF e tolera espaços nas pontas das linhas', () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-crlf-'));
+  try {
+    fs.writeFileSync(path.join(pasta, 'a.js'), 'function f() {\r\n  return 1;\r\n}\r\nfunction g() {\r\n  return 3;\r\n}\r\n');
+    const ia = require('./ia-externa').criarIAExterna({ base: pasta, cfg: {}, log() {} });
+    const r = ia.aplicarBlocos('### ARQUIVO: a.js\n<<<<<<< BUSCAR\nfunction f() {\n  return 1;\n}\n=======\nfunction f() {\n  return 2;\n}\n>>>>>>> TROCAR\n<<<<<<< BUSCAR\nfunction g() {\nreturn 3;\n}\n=======\nfunction g() {\n  return 4;\n}\n>>>>>>> TROCAR\n', pasta);
+    assert.deepEqual(r.erros, []);
+    const t = fs.readFileSync(path.join(pasta, 'a.js'), 'utf8');
+    assert.match(t, /return 2;/); assert.match(t, /return 4;/); assert.ok(t.includes('\r\n') && !/[^\r]\n/.test(t));
+  } finally { fs.rmSync(pasta, { recursive: true, force: true }); }
+});
+
+// ---------- pesquisa longa por WhatsApp (investigar.js) ----------
+const RELATORIO_FALSO = `# Pix pelo WhatsApp
+
+## 1. Resposta curta
+
+Dá para fazer só pela rota assistida; a automação completa depende de uma decisão sua. ${'Detalhe do relatório. '.repeat(20)}
+
+## Fontes
+
+- https://exemplo.com/doc (lida em 11/12/2026)
+`;
+
+/** IA de mentira: responde pelo tipo de etapa (olhando o texto do sistema), sem rede nem Claude. */
+function iaFalsaDaPesquisa({ aoTopico = null } = {}) {
+  const chamadas = [];
+  const fn = async (modelo, entrada, sistema, op = {}) => {
+    chamadas.push({ modelo, entrada, sistema, op });
+    if (sistema.startsWith('Você transcreve arquivos')) return '# Briefing\n\nPergunta A\nPergunta B';
+    if (sistema.startsWith('Você planeja uma pesquisa')) {
+      return 'Segue o plano:\n' + JSON.stringify({ titulo: 'Pix pelo WhatsApp', objetivo: 'Saber se dá para pagar pelo WhatsApp', restricoes: ['Não pagar nada'], entregaveis: ['Matriz', 'Recomendação'],
+        topicos: ['Tópico A', 'Tópico B', 'Tópico C'].map((titulo) => ({ titulo, perguntas: [`${titulo}: o que existe?`], entregar: 'achados' })) });
+    }
+    if (sistema.startsWith('Você é um pesquisador')) {
+      const titulo = (entrada.match(/TÓPICO \d+ de \d+: (.+)/) || [])[1];
+      if (aoTopico) { const r = await aoTopico(titulo, op); if (r) return r; }
+      return `## ${titulo}\n**Em uma frase:** existe, mas é parcial.\n### Achados\n- fato de ${titulo} — fonte: https://exemplo.com/${encodeURIComponent(titulo)} (lida em 11/12/2026) — parcial\n`;
+    }
+    if (sistema.startsWith('Você escreve o relatório final')) return `RESUMO_WHATSAPP:\nDá para começar pela rota assistida, sem mexer em dinheiro.\nRELATORIO:\n${RELATORIO_FALSO}`;
+    throw new Error('etapa inesperada: ' + sistema.slice(0, 40));
+  };
+  return { fn, chamadas };
+}
+const esperarAte = async (cond, voltas = 400) => { for (let i = 0; i < voltas && !cond(); i++) await new Promise((ok) => setImmediate(ok)); assert.ok(cond(), 'a condição não ficou verdadeira a tempo'); };
+
+function investigadorDeTeste(extra = {}) {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const pasta = extra.pasta || fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-inv-'));
+  const estado = extra.estado || {}, grupo = [], arquivos = [], enquetes = [];
+  const ia = iaFalsaDaPesquisa({ aoTopico: extra.aoTopico });
+  const inv = require('./investigar').criarInvestigador({
+    cfg: { pesquisaParalelo: 2, ...(extra.cfg || {}) }, estado, log() {}, pasta, claude: extra.claude || ia.fn, dormir: async () => {},
+    avisar: async (t) => { grupo.push(t); },
+    enquete: async (titulo, opcoes) => { enquetes.push({ titulo, opcoes }); return true; },
+    entregarArquivo: async (caminho, nome, legenda) => { arquivos.push({ caminho, nome, legenda, existe: fs.existsSync(caminho) }); },
+    paraPdf: extra.paraPdf || (async (md) => { const pdf = md.replace(/\.md$/, '.pdf'); fs.writeFileSync(pdf, Buffer.alloc(800, 1)); return { pdf }; }),
+  });
+  return { inv, estado, pasta, grupo, arquivos, enquetes, ia, limpar: () => { if (!extra.pasta) fs.rmSync(pasta, { recursive: true, force: true }); } };
+}
+const PDF_FALSO = { nome: 'briefing.pdf', mimetype: 'application/pdf', buffer: Buffer.from('%PDF-1.4 falso') };
+
+test('investigar: lê o PDF, planeja, pesquisa os tópicos, escreve o relatório e entrega resumo + PDF', async () => {
+  const fs = require('fs'), path = require('path');
+  const t = investigadorDeTeste();
+  try {
+    const { item } = await t.inv.iniciar({ tema: 'Pix pelo WhatsApp', texto: 'ver se dá', arquivos: [PDF_FALSO] });
+    await t.inv.aguardar(item.n);
+    assert.equal(t.estado.pesquisas.itens[item.n].situacao, 'pronta');
+    const c = t.ia.chamadas;
+    assert.equal(c.filter((x) => x.op.ferramentas === 'Read').length, 1, 'o arquivo é lido uma vez, só com a ferramenta de leitura');
+    assert.equal(c.filter((x) => x.op.ferramentas === 'WebSearch,WebFetch').length, 3, 'um pesquisador por tópico, só com busca e leitura de páginas');
+    assert.equal(c.filter((x) => !x.op.ferramentas).length, 2, 'plano e relatório não usam ferramenta nenhuma');
+    assert.ok(c.every((x) => x.sistema.includes('Você só LÊ e PESQUISA') && x.sistema.includes('SÓ INFORMAÇÃO')), 'toda etapa leva a regra de só ler e pesquisar');
+    const relatorio = c[c.length - 1];
+    for (const titulo of ['Tópico A', 'Tópico B', 'Tópico C']) assert.ok(relatorio.entrada.includes(`fato de ${titulo}`), 'o relatório recebe as notas dos três tópicos');
+    assert.equal(t.grupo.length, 1);
+    assert.match(t.grupo[0], /^✅ \*Pesquisa 1 pronta\*: Pix pelo WhatsApp\n\nDá para começar pela rota assistida/);
+    assert.equal(t.arquivos.length, 1);
+    assert.equal(t.arquivos[0].nome, 'pix-pelo-whatsapp.pdf');
+    assert.ok(t.arquivos[0].existe && t.arquivos[0].caminho.endsWith('relatorio.pdf'));
+    const pasta = t.inv.pastaDe(item.n);
+    for (const f of ['entrada-1.pdf', 'leitura-1.md', 'briefing.md', 'plano.json', 'nota-1.md', 'nota-2.md', 'nota-3.md', 'relatorio.md', 'resumo.txt', 'relatorio.pdf']) assert.ok(fs.existsSync(path.join(pasta, f)), f);
+    assert.match(await t.inv.comando('pesquisas'), /\*1\* — Pix pelo WhatsApp — pronta/);
+  } finally { t.limpar(); }
+});
+
+test('investigar: tópico que não dá para pesquisar vira lacuna avisada; a pesquisa termina mesmo assim', async () => {
+  const t = investigadorDeTeste({ aoTopico: async (titulo) => { if (titulo === 'Tópico B') throw Object.assign(new Error('fetch failed'), { transitorio: true }); return null; } });
+  try {
+    const { item } = await t.inv.iniciar({ tema: 'Pix pelo WhatsApp', arquivos: [PDF_FALSO] });
+    await t.inv.aguardar(item.n);
+    assert.equal(t.estado.pesquisas.itens[item.n].situacao, 'pronta');
+    assert.equal(t.ia.chamadas.filter((x) => x.entrada.includes('TÓPICO 2 de 3')).length, 3, 'falha de rede: tenta de novo duas vezes antes de desistir do tópico');
+    const relatorio = t.ia.chamadas[t.ia.chamadas.length - 1];
+    assert.match(relatorio.entrada, /TÓPICOS QUE NÃO FORAM PESQUISADOS[\s\S]*Tópico B/);
+    assert.ok(!relatorio.entrada.includes('fato de Tópico B'));
+    assert.match(t.grupo[0], /1 tópico\(s\) não deu para pesquisar/);
+  } finally { t.limpar(); }
+});
+
+test('investigar: acabou o limite de uso → pausa sem perder nada e continua do tópico em que parou', async () => {
+  let acabou = true;
+  const t = investigadorDeTeste({ aoTopico: async (titulo) => { if (titulo === 'Tópico C' && acabou) throw Object.assign(new Error('limite'), { limiteUso: true, voltaEm: Date.now() + 3600000 }); return null; } });
+  try {
+    const { item } = await t.inv.iniciar({ tema: 'Pix pelo WhatsApp', arquivos: [PDF_FALSO] });
+    await t.inv.aguardar(item.n);
+    assert.equal(t.estado.pesquisas.itens[item.n].situacao, 'pausada');
+    assert.equal(t.grupo.length, 1);
+    assert.match(t.grupo[0], /^⏸️ \*Pesquisa 1\* parou: acabou o limite de uso/);
+    assert.ok(!t.ia.chamadas.some((x) => x.sistema.startsWith('Você escreve o relatório final')), 'sem relatório pela metade');
+    t.inv.retomarTudo({ avisarRetomada: false });
+    assert.equal(t.estado.pesquisas.itens[item.n].situacao, 'pausada', 'o limite ainda não voltou: continua parada');
+    acabou = false;
+    t.estado.pesquisas.itens[item.n].voltaEm = 0;
+    t.inv.retomarTudo({ avisarRetomada: false });
+    await t.inv.aguardar(item.n);
+    assert.equal(t.estado.pesquisas.itens[item.n].situacao, 'pronta');
+    const c = t.ia.chamadas;
+    assert.equal(c.filter((x) => x.op.ferramentas === 'Read').length, 1, 'não lê o arquivo de novo');
+    assert.equal(c.filter((x) => x.sistema.startsWith('Você planeja')).length, 1, 'não refaz o plano');
+    assert.equal(c.filter((x) => x.op.ferramentas === 'WebSearch,WebFetch').length, 4, 'só o tópico C é refeito');
+    assert.match(t.grupo[1], /^✅ \*Pesquisa 1 pronta\*/);
+  } finally { t.limpar(); }
+});
+
+test('investigar: a ponte reiniciou no meio → continua de onde parou, sem refazer leitura nem plano', async () => {
+  let travadas = 0;
+  const a = investigadorDeTeste({ aoTopico: () => { travadas++; return new Promise(() => {}); } }); // "ponte antiga": trava nos tópicos
+  try {
+    const { item } = await a.inv.iniciar({ tema: 'Pix pelo WhatsApp', arquivos: [PDF_FALSO] });
+    await esperarAte(() => travadas === 2);
+    const b = investigadorDeTeste({ estado: a.estado, pasta: a.pasta }); // "ponte nova": mesmo estado salvo e mesma pasta de relatórios
+    b.inv.retomarTudo();
+    await b.inv.aguardar(item.n);
+    assert.equal(a.estado.pesquisas.itens[item.n].situacao, 'pronta');
+    assert.match(b.grupo[0], /^▶️ Retomando a \*pesquisa 1\*/);
+    const c = b.ia.chamadas;
+    assert.equal(c.filter((x) => x.op.ferramentas === 'Read' || x.sistema.startsWith('Você planeja')).length, 0, 'leitura e plano já estavam prontos');
+    assert.equal(c.filter((x) => x.op.ferramentas === 'WebSearch,WebFetch').length, 3);
+  } finally { a.limpar(); }
+});
+
+test('investigar: cancelar para a pesquisa na hora, interrompe a IA e não manda relatório', async () => {
+  let emTopicos = 0, interrompidas = 0;
+  const t = investigadorDeTeste({ aoTopico: (_titulo, op) => new Promise((_, falha) => { emTopicos++; op.sinal.addEventListener('abort', () => { interrompidas++; falha(Object.assign(new Error('cancelado'), { cancelado: true })); }); }) });
+  try {
+    const { item } = await t.inv.iniciar({ tema: 'Pix pelo WhatsApp', arquivos: [PDF_FALSO] });
+    await esperarAte(() => emTopicos === 2);
+    assert.match(await t.inv.votar('Cancelar pesquisa 1'), /^🛑 Pesquisa 1 cancelada/);
+    await t.inv.aguardar(item.n);
+    assert.equal(t.estado.pesquisas.itens[item.n].situacao, 'cancelada');
+    assert.equal(interrompidas, 2, 'os dois pesquisadores em andamento foram interrompidos');
+    assert.ok(!t.ia.chamadas.some((x) => x.sistema.startsWith('Você escreve o relatório final')));
+    assert.equal(t.grupo.length, 0);
+    assert.equal(t.arquivos.length, 0);
+    assert.match(t.inv.cancelar(1), /já estava cancelada/);
+    assert.match(t.inv.retomar(1), /foi cancelada/);
+  } finally { t.limpar(); }
+});
+
+test('investigar: comandos e toques só valem para pesquisas, e pedido repetido não duplica', async () => {
+  const t = investigadorDeTeste();
+  try {
+    assert.match(await t.inv.comando('pesquisas'), /Nenhuma pesquisa ainda/);
+    for (const texto of ['pesquisa o preço do café', 'bom dia', 'pesquisa 3 opções de notebook', 'pesquisar 2']) assert.equal(await t.inv.comando(texto), null, texto);
+    assert.equal(await t.inv.votar('Deixar rodando'), null);
+    assert.match(await t.inv.comando('pesquisa 9 cancelar'), /Não achei a pesquisa 9/);
+    const r1 = await t.inv.registrar({ tema: 'Pix pelo WhatsApp', arquivos: [PDF_FALSO] });
+    const r2 = await t.inv.registrar({ tema: 'pix pelo whatsapp!' });
+    assert.equal(r2.repetida && r2.repetida.n, r1.item.n);
+    assert.match(await t.inv.comando('pesquisa 1'), /\*1\* — Pix pelo WhatsApp — na fila/);
+    assert.match(await t.inv.comando('cancelar pesquisa 1'), /^🛑/);
+    assert.ok((await t.inv.registrar({ tema: 'Pix pelo WhatsApp' })).item, 'cancelada não bloqueia um pedido novo igual');
+  } finally { t.limpar(); }
+});
+
+test('investigar: plano, relatório e resumo são lidos com tolerância ao jeito do modelo escrever', () => {
+  const { lerPlano, separarRelatorio, paraWhatsapp, resumoDoRelatorio, slug } = require('./investigar');
+  const plano = lerPlano('Claro!\n{"titulo":"T","topicos":[{"titulo":"A","perguntas":["a?"]},{"nome":"B"},{"titulo":""}],"restricoes":["x"]}\nFim', 8);
+  assert.deepEqual(plano.topicos.map((x) => x.titulo), ['A', 'B']);
+  assert.equal(lerPlano('{"topicos":[]}'), null);
+  assert.equal(lerPlano('sem json'), null);
+  assert.equal(lerPlano(JSON.stringify({ topicos: Array.from({ length: 20 }, (_, i) => ({ titulo: `t${i}` })) }), 5).topicos.length, 5, 'respeita o máximo de tópicos');
+  assert.deepEqual(separarRelatorio('RESUMO_WHATSAPP:\nOi\nRELATORIO:\n# T\ncorpo'), { resumo: 'Oi', relatorio: '# T\ncorpo' });
+  assert.deepEqual(separarRelatorio('Aqui está:\n**RESUMO_WHATSAPP:** Oi\n**RELATORIO:**\n# T\ncorpo'), { resumo: 'Oi', relatorio: '# T\ncorpo' });
+  assert.deepEqual(separarRelatorio('# T\ncorpo'), { resumo: '', relatorio: '# T\ncorpo' });
+  assert.equal(separarRelatorio('RESUMO_WHATSAPP:\nOi\nRELATORIO:\n```markdown\n# T\ncorpo\n```').relatorio, '# T\ncorpo');
+  assert.equal(paraWhatsapp('## Título\n**forte** e - item\n\n\n\nfim'), 'Título\n*forte* e - item\n\nfim');
+  assert.ok(paraWhatsapp('palavra '.repeat(400), 300).length <= 304);
+  assert.match(resumoDoRelatorio('# T\n\n## 1. Resposta curta\n\nFaz sim, com ressalvas.\n\n| a | b |\n|---|---|\n\n## 2. Como\n\noutra coisa'), /^Faz sim, com ressalvas\.$/);
+  assert.equal(slug('Pix e boletos: o que é possível?'), 'pix-e-boletos-o-que-e-possivel');
+});
+
+test('investigar (agente): só leio arquivo que VOCÊ mandou, avisa no grupo e oferece o toque de cancelar', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { criarAgente } = require('./agente');
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-agi-'));
+  try {
+    const grupo = [], enquetes = [], registros = [], comecou = [];
+    const falso = {
+      registrar: async (p) => { registros.push(p); return { item: { n: 7, tema: p.tema } }; },
+      comecar: (n) => comecou.push(n),
+      votar: async (o) => `votou ${o}`,
+      comando: async () => null,
+    };
+    const agente = criarAgente({ cfg: { claudeCaminho: process.execPath }, estado: {}, salvarEstado() {}, log() {}, investigador: falso, arquivoDocumentos: path.join(pasta, 'docs.json'),
+      avisarSlack: async (t) => { grupo.push(t); }, perguntar: async (titulo, opcoes) => { enquetes.push({ titulo, opcoes }); return true; } });
+    const arquivo = (campos) => ({ type: 'document', fromMe: true, id: { _serialized: 'm1' }, _data: { mimetype: 'application/pdf', filename: 'briefing_pagamentos.pdf', size: 1000 },
+      downloadMedia: async () => ({ data: Buffer.from('PDF DO BRIEFING').toString('base64'), mimetype: 'application/pdf', filename: 'briefing_pagamentos.pdf' }), ...campos });
+    await agente.executarAcao({ acao: 'investigar', tema: 'Pix e boletos pelo WhatsApp', texto: 'ler o briefing', ler: [1] }, [{ type: 'chat', fromMe: true, body: 'oi' }, arquivo()]);
+    assert.equal(registros.length, 1);
+    assert.equal(registros[0].arquivos.length, 1);
+    assert.equal(registros[0].arquivos[0].buffer.toString(), 'PDF DO BRIEFING');
+    assert.equal(registros[0].arquivos[0].nome, 'briefing_pagamentos.pdf');
+    assert.deepEqual(enquetes[0].opcoes, ['Cancelar pesquisa 7', 'Deixar rodando']);
+    assert.match(grupo[0], /^🔬 \*Pesquisa 7 começou\*: Pix e boletos pelo WhatsApp/);
+    assert.ok(!/pesquisa 7 cancelar/.test(grupo[0]), 'com o toque disponível, não pede para digitar');
+    assert.deepEqual(comecou, [7]);
+    // se outra pesquisa já está rodando, esta avisa que espera a vez
+    falso.ocupado = () => true;
+    grupo.length = 0; registros.length = 0; comecou.length = 0;
+    await agente.executarAcao({ acao: 'investigar', tema: 'Segunda pesquisa', texto: '', ler: [1] }, [{ type: 'chat', fromMe: true, body: 'oi' }, arquivo()]);
+    assert.match(grupo[0], /^🔬 \*Pesquisa 7 na fila\*: Segunda pesquisa\nSó começa quando a outra pesquisa terminar\./);
+    assert.deepEqual(comecou, [7]);
+    falso.ocupado = () => false;
+    // arquivo de OUTRA pessoa (ou índice que não é arquivo) não vale: não começa nada
+    grupo.length = 0; registros.length = 0; comecou.length = 0;
+    await agente.executarAcao({ acao: 'investigar', tema: 'Pix', texto: '', ler: [0, 1] }, [{ type: 'chat', fromMe: true, body: 'oi' }, arquivo({ fromMe: false })]);
+    assert.equal(registros.length, 0);
+    assert.deepEqual(comecou, []);
+    assert.match(grupo.join('\n'), /não é um arquivo seu[\s\S]*Não comecei a pesquisa/);
+    // toque numa enquete de pesquisa vai para o investigador; outros toques seguem o caminho de sempre
+    assert.equal(await agente.votar('Cancelar pesquisa 7'), 'votou Cancelar pesquisa 7');
+    assert.equal(await agente.votar('Deixar rodando'), null);
+  } finally { fs.rmSync(pasta, { recursive: true, force: true }); }
+});
+
+test('investigar: o pedido do roteador aceita arquivo (#) e tema, e o arquivo vem só do dono', () => {
+  assert.deepEqual(u.interpretarPedidoAgente('{"acoes":[{"acao":"investigar","tema":"Pix e boletos","texto":"fazer o relatório","ler":["#3",4,"x",-1]}]}'),
+    [{ acao: 'investigar', tema: 'Pix e boletos', texto: 'fazer o relatório', ler: [3, 4] }]);
+  assert.deepEqual(u.interpretarPedidoAgente('{"acao":"investigar","ler":[2]}'), [{ acao: 'investigar', tema: 'o arquivo enviado', texto: '', ler: [2] }]);
+  assert.deepEqual(u.interpretarPedidoAgente('{"acao":"investigar"}'), []);
+  assert.match(require('./agente').INSTRUCOES_PEDIDO, /"acao":"investigar"[\s\S]*NÃO é investigar: use "pesquisar"/);
+  assert.ok(u.textoAjuda('').includes('PESQUISA A FUNDO'));
+});
+
+test('relatorio-pdf: Markdown vira HTML com tabela, lista, código e página em paisagem', () => {
+  const { mdParaHtml } = require('./relatorio-pdf');
+  const html = mdParaHtml('# Título\n\nTexto com **negrito** e [link](https://exemplo.com).\n\n- um\n- dois\n\n<!-- paisagem -->\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<!-- retrato -->\n\n```\nfluxo -> fim\n```\n', { titulo: 'T' });
+  assert.match(html, /<h1[^>]*>Título<\/h1>/);
+  assert.match(html, /<strong>negrito<\/strong>/);
+  assert.match(html, /<a href="https:\/\/exemplo\.com">link<\/a>/);
+  assert.match(html, /<li>um<\/li>/);
+  assert.match(html, /<table[\s\S]*<td>1<\/td>/);
+  assert.match(html, /<pre[^>]*>[\s\S]*fluxo -&gt; fim/);
+  assert.match(html, /class="paisagem"/);
+});
+
+test('rascunho: pergunta ao Claude já cancelada nem começa', async () => {
+  const { perguntarAoClaude } = require('./rascunho');
+  await assert.rejects(perguntarAoClaude('nao-existe.exe', 'sonnet', 'oi', 'sistema', { sinal: AbortSignal.abort() }), (e) => e.cancelado === true);
+});
+
+test('ia-cliente: pergunta, repassa limite de uso e cancelar fecha a conexão (a estação para o Claude)', async () => {
+  const http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
+  const { conectarIA } = require('./ia-cliente');
+  let fechouSemResposta = 0;
+  const srv = http.createServer((req, res) => {
+    let corpo = '';
+    req.on('data', (d) => (corpo += d));
+    req.on('end', () => {
+      const json = (codigo, obj) => { res.writeHead(codigo, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      if (req.headers['x-token'] !== 'tk') return json(401, { erro: 'token inválido' });
+      if (req.url === '/status') return json(200, { modo: 'auto' });
+      const c = JSON.parse(corpo || '{}');
+      if (c.entrada === 'limite') return json(429, { erro: 'acabou', limiteUso: true, voltaEm: 12345 });
+      if (c.entrada === 'devagar') { res.on('close', () => { if (!res.writableEnded) fechouSemResposta++; }); return; } // nunca responde
+      return json(200, { texto: `eco: ${c.entrada} (${c.ferramentas || 'sem ferramentas'}, ${c.timeoutMs})` });
+    });
+  });
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-iacli-'));
+  try {
+    const url = `http://127.0.0.1:${srv.address().port}`;
+    const ia = await conectarIA({ base, url, token: 'tk' });
+    assert.equal(await ia.perguntar({ modelo: 'sonnet', entrada: 'oi', ferramentas: 'Read', timeoutMs: 900000 }), 'eco: oi (Read, 900000)');
+    await assert.rejects(ia.perguntar({ entrada: 'limite' }), (e) => e.limiteUso === true && e.voltaEm === 12345);
+    assert.equal((await ia.status()).modo, 'auto');
+    const ctl = new AbortController();
+    const p = ia.perguntar({ entrada: 'devagar', sinal: ctl.signal });
+    setTimeout(() => ctl.abort(), 50);
+    await assert.rejects(p, (e) => e.cancelado === true);
+    await esperarAte(() => fechouSemResposta === 1);
+    await assert.rejects(ia.perguntar({ entrada: 'oi', sinal: AbortSignal.abort() }), (e) => e.cancelado === true);
+    await assert.rejects(conectarIA({ base, url, token: 'errado' }), /não respondeu/);
+  } finally { srv.closeAllConnections && srv.closeAllConnections(); srv.close(); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('investigar: PDF grande demais para o WhatsApp (ou que não gerou) vira texto, avisa e guarda o PDF', async () => {
+  const fs = require('fs'), path = require('path');
+  const grande = investigadorDeTeste({
+    cfg: { pesquisaArquivoMaxKB: 100 },
+    paraPdf: async (md) => { const pdf = md.replace(/\.md$/, '.pdf'); fs.writeFileSync(pdf, Buffer.alloc(150 * 1024, 1)); return { pdf }; },
+  });
+  try {
+    const { item } = await grande.inv.iniciar({ tema: 'Tema grande', texto: 'x', arquivos: [PDF_FALSO] });
+    await grande.inv.aguardar(item.n);
+    const it = grande.estado.pesquisas.itens[item.n];
+    assert.equal(it.situacao, 'pronta');
+    assert.equal(it.pdf, null, 'o PDF grande não é mandado');
+    assert.match(grande.grupo[0], /⚠️ O PDF ficou com 150 KB, grande demais para o WhatsApp \(ele fica guardado no PC\); mando o texto do relatório\./);
+    assert.equal(grande.arquivos.length, 1);
+    assert.match(grande.arquivos[0].nome, /\.txt$/, 'vai como texto, que abre em qualquer celular');
+    assert.ok(grande.arquivos[0].existe);
+    assert.ok(fs.existsSync(path.join(grande.inv.pastaDe(item.n), 'relatorio.pdf')), 'o PDF completo continua guardado no PC');
+  } finally { grande.limpar(); }
+
+  const quebrado = investigadorDeTeste({ paraPdf: async () => { throw new Error('o navegador não abriu'); } });
+  try {
+    const { item } = await quebrado.inv.iniciar({ tema: 'Sem PDF', texto: 'x', arquivos: [PDF_FALSO] });
+    await quebrado.inv.aguardar(item.n);
+    assert.equal(quebrado.estado.pesquisas.itens[item.n].situacao, 'pronta', 'sem PDF a pesquisa não se perde');
+    assert.match(quebrado.grupo[0], /⚠️ Não consegui gerar o PDF; mando o texto do relatório\./);
+    assert.match(quebrado.arquivos[0].nome, /\.txt$/);
+  } finally { quebrado.limpar(); }
+});
+
+test('estação WhatsApp: aceita arquivo de vários MB para enviar', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { criarZap } = require('./zap');
+  const { conectarZap } = require('./zap-cliente');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-zap-'));
+  const enviadas = [];
+  const fake = {
+    info: { wid: { user: '5547933838183' }, pushname: 'Ponte' },
+    getState: async () => 'CONNECTED',
+    getChats: async () => [{ id: { _serialized: 'grupo@c.us' }, name: 'Meu', isGroup: true, timestamp: 1 }],
+    getChatById: async (id) => ({ id: { _serialized: id }, name: 'Meu', isGroup: true, fetchMessages: async () => [] }),
+    sendMessage: async (chat, conteudo, opcoes) => { enviadas.push({ chat, tamanho: conteudo && conteudo.data ? conteudo.data.length : 0, nome: conteudo && conteudo.filename, opcoes }); return { id: { _serialized: 's2' } }; },
+    getNumberId: async (n) => ({ _serialized: n + '@c.us' }),
+    getContactLidAndPhone: async (j) => ({ phone: j[0] }),
+  };
+  const z = criarZap({ base, porta: 0, cliente: fake, log() {} });
+  try {
+    const { porta, token } = await z.iniciar();
+    const c = await conectarZap({ base, url: 'http://127.0.0.1:' + porta, token, esperaMs: 300, log() {} });
+    try {
+      const grande = Buffer.alloc(3 * 1024 * 1024, 7).toString('base64'); // ~4 MB em base64: passa de 1 MiB
+      const r = await c.enviarMidia('grupo@c.us', { data: grande, mimetype: 'application/pdf', filename: 'relatorio.pdf' }, { legenda: '📄 teste', documento: true });
+      assert.equal(r.ok, true);
+      assert.equal(enviadas.length, 1);
+      assert.equal(enviadas[0].tamanho, grande.length, 'o arquivo chega inteiro ao WhatsApp');
+      assert.equal(enviadas[0].nome, 'relatorio.pdf');
+      assert.equal(enviadas[0].opcoes.sendMediaAsDocument, true);
+      assert.equal(enviadas[0].opcoes.caption, '📄 teste');
+    } finally { await c.fechar(); }
+  } finally { await z.fechar(); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('status-ia: entende o jeito que o dono escreve ("Deepseak assume", "qual IA tá no comando?") e não vira comando em conversa', async () => {
+  const { criarStatusIA, interpretarFrase } = require('./status-ia');
+  const n = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase();
+  for (const f of ['Deepseak assume', 'deep seek assume!', 'dipsik assume', 'o deepseek que assuma', 'Deepseek toma o controle', 'assumir deepseek', 'ia assume']) assert.equal(interpretarFrase(n(f)), 'assumir', f);
+  for (const f of ['claude volta', 'volta o claude', 'o claude assume', 'desligar deepseek', 'tira o deepseek', 'ia voltar']) assert.equal(interpretarFrase(n(f)), 'voltar', f);
+  for (const f of ['Qual IA tá no comando?', 'Qual IA tá comandando?', 'qual modelo está respondendo agora', 'quem está respondendo agora', 'ia status']) assert.equal(interpretarFrase(n(f)), 'status', f);
+  for (const f of ['Deepseak', 'bom dia', 'melhorias', 'qual perfil tá no comando', 'usa o deepseek pra pesquisar produtos no mercado', 'deepseek é uma ia boa', 'claude e deepseek assumem juntos',
+    'o claude respondeu errado ontem e eu quero que o deepseek assuma de agora em diante ok']) assert.equal(interpretarFrase(n(f)), null, f);
+  // pelo comando de chat: troca o modo e grava
+  const estado = {}; const trocas = [];
+  const s = criarStatusIA({ base: __dirname, estado, salvarEstado() {}, ia: { diagnostico: () => ({ modo: 'auto', codex: {}, deepseek: {} }) }, aoMudarModo: (m) => trocas.push(m), log() {} });
+  assert.match(await s.comando(n('Deepseak assume')), /DeepSeek assumiu/);
+  assert.equal(estado.iaModo, 'deepseek');
+  assert.match(await s.comando(n('claude volta')), /Voltou ao normal/);
+  assert.equal(estado.iaModo, undefined);
+  assert.deepEqual(trocas, ['deepseek', 'auto']);
+});
+
+test('barbeiro: pedido solto de corte vira enquete (nunca marca sozinho) e não rouba conversa com contato', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { criarBarbeiro, lerPedidoNatural } = require('./barbeiro');
+  const sexta = new Date(2026, 11, 11, 10, 0, 0); // sexta, 11/12/2026 10h
+  const ler = (t) => { const r = lerPedidoNatural(t, sexta); return r && [r.acao, r.data ? r.data.toLocaleDateString('pt-BR') : null, r.hora].join('|'); };
+  assert.equal(ler('Quero marcar corte de cabelo amanhã às 15h'), 'marcar|12/12/2026|15:00');
+  assert.equal(ler('marca meu corte pra sábado 10:30'), 'marcar|12/12/2026|10:30');
+  assert.equal(ler('agendar corte sexta as 9h'), 'marcar|18/12/2026|09:00', 'sexta dita numa sexta é a próxima');
+  assert.equal(ler('agenda o corte dia 15 às 14h30'), 'marcar|15/12/2026|14:30');
+  assert.equal(ler('quero cortar o cabelo hoje às 4 da tarde'), 'marcar|11/12/2026|16:00');
+  assert.equal(ler('quero cortar o cabelo às 8h'), 'marcar|12/12/2026|08:00', 'hora que já passou hoje vai para amanhã');
+  assert.equal(ler('tem horário pro corte amanhã?'), 'horarios|12/12/2026|');
+  assert.equal(ler('cancela meu corte'), 'cancelar||');
+  for (const t of ['corte', 'preciso comprar shampoo pro cabelo', 'manda mensagem pro barbeiro perguntando se tem horário amanhã', 'comi bolo depois do corte de cabelo',
+    'marcar reunião amanhã 10h', 'pergunta pra black barber se tem vaga sexta', 'bom dia']) assert.equal(ler(t), null, t);
+
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-barb3-'));
+  const enquetes = [];
+  const b = criarBarbeiro({ base, cfg: {}, estado: {}, salvarEstado() {}, log() {}, perguntar: async (titulo, opcoes) => { enquetes.push({ titulo, opcoes }); return true; } });
+  const fetchReal = global.fetch;
+  try {
+    // data e hora certas: só pergunta (sem rede) — marcar de verdade só no toque
+    const amanha = new Date(); amanha.setDate(amanha.getDate() + 1);
+    const dd = String(amanha.getDate()).padStart(2, '0') + '/' + String(amanha.getMonth() + 1).padStart(2, '0');
+    const r1 = await b.comando('quero marcar corte amanha as 15h', 'Quero marcar corte amanhã às 15h');
+    assert.match(r1, /Toque na enquete para confirmar/);
+    assert.deepEqual(enquetes[0].opcoes, [`Marcar corte ${dd} 15:00`, 'Não marcar corte']);
+    assert.match(enquetes[0].titulo, /^✂️ Marcar .*15:00\?$/);
+    // sem enquete disponível: devolve o comando para digitar
+    const b2 = criarBarbeiro({ base, cfg: {}, estado: {}, salvarEstado() {}, log() {} });
+    assert.match(await b2.comando('quero marcar corte amanha as 15h', 'Quero marcar corte amanhã às 15h'), new RegExp(`mande: \\*corte marcar ${dd} 15:00\\*`));
+    // só o dia: os horários livres do site viram opções da enquete
+    const resposta = (obj) => ({ ok: true, status: 200, text: async () => JSON.stringify(obj) });
+    global.fetch = async (url) => (String(url).includes('/servicos')
+      ? resposta({ servicos: [{ id: 's1', nome: 'Corte de cabelo', precoCentavos: 5000, duracaoMin: 40, barbeiros: [{ id: 'b1', nome: 'Tainan' }] }] })
+      : resposta([{ barbeiroId: 'b1', barbeiroNome: 'Tainan', horarios: [`${amanha.toISOString().slice(0, 10)}T10:40:00`, `${amanha.toISOString().slice(0, 10)}T11:20:00`] }]));
+    enquetes.length = 0;
+    assert.match(await b.comando('tem horario pro corte amanha', 'tem horário pro corte amanhã?'), /numa enquete/);
+    assert.deepEqual(enquetes[0].opcoes, [`Marcar corte ${dd} 10:40`, `Marcar corte ${dd} 11:20`, 'Nenhum desses horários']);
+    // conversa com contato e frases comuns passam batido
+    assert.equal(await b.comando('manda mensagem pro barbeiro perguntando se tem horario amanha', 'manda mensagem pro barbeiro perguntando se tem horário amanhã'), null);
+    assert.equal(await b.comando('bom dia', 'bom dia'), null);
+  } finally { global.fetch = fetchReal; fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('melhoria: só anexa o arquivo recente e uma vez (PDF antigo não gruda em toda melhoria)', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { criarAgente } = require('./agente');
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-agm-'));
+  try {
+    const docsArq = path.join(pasta, 'docs.json');
+    fs.writeFileSync(docsArq, JSON.stringify({ d1: { resumo: 'briefing', conteudo: 'TEXTO DO BRIEFING', arquivo: 'briefing_pagamentos.pdf' }, d2: { resumo: 'velho', conteudo: 'TEXTO VELHO', arquivo: 'velho.pdf' } }));
+    const abertas = []; const estado = {};
+    const agente = criarAgente({ cfg: { claudeCaminho: process.execPath }, estado, salvarEstado() {}, log() {}, arquivoDocumentos: docsArq, avisarSlack: async () => {},
+      comandoGrupo: async (t, bruto) => { abertas.push(bruto); return '💭 Anotei como melhoria 99.'; } });
+    const agora = Math.floor(Date.now() / 1000);
+    const arquivo = (id, ts) => ({ type: 'document', fromMe: true, id: { _serialized: id }, timestamp: ts, _data: { mimetype: 'application/pdf', filename: id + '.pdf', size: 1000 }, downloadMedia: async () => { throw new Error('não deveria baixar: já está lido'); } });
+    const texto = (id, ts, body) => ({ type: 'chat', fromMe: true, id: { _serialized: id }, timestamp: ts, body });
+    // 1) pedido logo depois do arquivo: anexa
+    await agente.executarAcao({ acao: 'melhoria', texto: 'quero X' }, [arquivo('d1', agora - 60), texto('m2', agora, 'quero X')]);
+    assert.match(abertas[0], /\[Conteúdo do arquivo "briefing_pagamentos.pdf" que o dono mandou junto\]\nTEXTO DO BRIEFING/);
+    // 2) o mesmo arquivo na janela de novo (outra melhoria, minutos depois): não anexa de novo
+    await agente.executarAcao({ acao: 'melhoria', texto: 'quero Y' }, [arquivo('d1', agora - 60), texto('m3', agora + 120, 'quero Y')]);
+    assert.ok(!/Conteúdo do arquivo/.test(abertas[1]), 'arquivo já usado não é anexado outra vez');
+    // 3) arquivo de uma hora atrás: não anexa
+    await agente.executarAcao({ acao: 'melhoria', texto: 'quero Z' }, [arquivo('d2', agora - 3600), texto('m4', agora, 'quero Z')]);
+    assert.ok(!/Conteúdo do arquivo/.test(abertas[2]), 'arquivo velho não é anexado');
+    assert.deepEqual(estado.anexosMelhoria, ['d1']);
+  } finally { fs.rmSync(pasta, { recursive: true, force: true }); }
+});
+
+test('balanço: junta saldo, cartões, gastos e contas numa mensagem só e omite o que faltar (sem inventar número)', () => {
+  const { textoBalanco, nomeCurto } = require('./financas');
+  assert.equal(nomeCurto('Nu Pagamentos S.A. - Instituição de Pagamento'), 'Nubank');
+  assert.equal(nomeCurto('PAGSEGURO INTERNET INSTITUIÇÃO DE PAGAMENTO S/A'), 'Pagseguro');
+  assert.equal(nomeCurto('Visa Gold Credit'), 'Visa Gold');
+  assert.equal(nomeCurto('CAIXA VISA PLATINUM CREDITO'), 'Caixa Visa Platinum');
+  assert.equal(nomeCurto('InfinitePay Crédito'), 'InfinitePay');
+  const dados = {
+    banco: [{ name: 'PAGSEGURO INTERNET INSTITUIÇÃO DE PAGAMENTO S/A', balance: 0 }, { name: 'Nu Pagamentos S.A. - Instituição de Pagamento', balance: 8165.46 }],
+    cartao: [{ name: 'Visa Gold Credit', balance: 788.22 }, { name: 'CAIXA VISA PLATINUM CREDITO', balance: 2866.97 }], totalBanco: 8165.46, totalCartao: 3655.19,
+  };
+  const gastos = '💸 Gastos do mês até agora: *R$ 2469,80*\n• outros: R$ 1707,36 (69%)\n• ⛽ combustível: R$ 448,59 (18%)\n• 🛒 mercado: R$ 263,83 (11%)\n• saúde: R$ 10,76 (0%)\nMaior peso: outros.\n';
+  const mes = '📒 Contas de 12/2026\n⚠️ Este mês ainda não tem despesas. Mande *contas copiar mes* para repetir.\nEntradas: R$ 8.000,00 (a receber R$ 8.000,00)\nDespesas: R$ 0,00 (a pagar R$ 0,00)\nSaldo previsto do mês: R$ 8.000,00\nVeja *a pagar* para os vencimentos.';
+  const t = textoBalanco({ dados, gastos, mes, pagar: '✅ Nenhuma conta em aberto nos próximos 15 dias.', hoje: new Date(2026, 11, 12) });
+  assert.match(t, /^💰 \*Balanço de 12\/12\*/);
+  assert.match(t, /🏦 \*Em conta\*: R\$ 8\.165,46\n• Nubank: R\$ 8\.165,46\n• 1 sem saldo/);
+  assert.match(t, /💳 \*Cartões\* \(o que o banco mostra\): R\$ 3\.655,19\n• Visa Gold: R\$ 788,22\n• Caixa Visa Platinum: R\$ 2\.866,97/);
+  assert.match(t, /Se pagar os cartões, sobra\*: R\$ 4\.510,27/);
+  assert.match(t, /💸 Gastos do mês até agora: \*R\$ 2469,80\*\n• outros: R\$ 1707,36 \(69%\)/);
+  assert.ok(!/Maior peso/.test(t), 'só o começo dos gastos entra');
+  assert.match(t, /📒 \*Contas lançadas neste mês\*\n⚠️ Este mês ainda não tem despesas[^\n]*\nEntradas: R\$ 8\.000,00[^\n]*\nDespesas: R\$ 0,00[^\n]*\nSaldo previsto do mês: R\$ 8\.000,00/);
+  assert.ok(!/Veja \*a pagar\*/.test(t) && !/Contas de 12\/2026/.test(t));
+  assert.match(t, /⏰ \*A pagar\*\n✅ Nenhuma conta em aberto/);
+  // sem a Pluggy (ou se ela não respondeu): avisa e segue com o resto
+  const sem = textoBalanco({ dados: null, gastos, hoje: new Date(2026, 11, 12) });
+  assert.match(sem, /Não consegui ler o saldo do banco agora/);
+  assert.match(sem, /Gastos do mês até agora/);
+  assert.ok(!/Em conta|Cartões/.test(sem));
+  // só o que existe: sem nada, só o título e o aviso
+  assert.equal(textoBalanco({ hoje: new Date(2026, 0, 5) }).split('\n')[0], '💰 *Balanço de 05/01*');
+});
+
+// ---------- ia-arquivos: o DeepSeek assumiu (ou o Claude está no limite) e o pedido tem PDF, foto ou internet ----------
+function prepararArquivosIA({ estado = { iaModo: 'deepseek' }, cfg = {}, texto = 'Texto do documento com conteúdo suficiente para não parecer escaneado.', codex = true, falhar = null, claude = null } = {}) {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-teste-arq-'));
+  for (const n of ['doc.pdf', 'outro.pdf', 'foto.png']) fs.writeFileSync(path.join(pasta, n), 'x');
+  const chamadas = { estacao: [], reserva: [], codex: [] };
+  const externa = {
+    temCodex: () => codex,
+    reserva: async (entrada, sistema, avisar, op) => { chamadas.reserva.push({ entrada, sistema, op }); if (falhar === 'reserva') throw new Error('sem reserva'); return 'RESPOSTA-RESERVA'; },
+    codexArquivos: async (entrada, sistema, op) => { chamadas.codex.push({ entrada, sistema, op }); if (falhar === 'codex') throw new Error('codex caiu'); return 'RESPOSTA-CODEX'; },
+  };
+  const logs = [];
+  const m = require('./ia-arquivos').criarIAArquivos({ estado, cfg, log: (x) => logs.push(x), externa: () => externa, extrairPdf: async () => texto });
+  const viaEstacao = async (o) => { chamadas.estacao.push(o); if (claude instanceof Error) throw claude; return 'RESPOSTA-CLAUDE'; };
+  return { m, pasta, chamadas, logs, viaEstacao, limpar: () => fs.rmSync(pasta, { recursive: true, force: true }) };
+}
+
+test('ia-arquivos: só ler arquivo e pesquisar na internet têm substituto; editar código fica com o Claude', () => {
+  const { classificar } = require('./ia-arquivos');
+  assert.equal(classificar('Read'), 'ler');
+  assert.equal(classificar('WebSearch,WebFetch'), 'web');
+  assert.equal(classificar('WebSearch'), 'web');
+  for (const f of ['Read,Glob,Grep', 'Read,Edit,Write,Glob,Grep', 'Read,Edit,Grep,Glob', 'Read,WebSearch', '', undefined, null]) assert.equal(classificar(f), null, String(f));
+});
+
+test('ia-arquivos: arquivosCitados só pega o que o pedido cita, com o nome inteiro', () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { arquivosCitados } = require('./ia-arquivos');
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-teste-arq-'));
+  try {
+    for (const n of ['a.pdf', 'data.pdf', 'Nota Fiscal.png', 'c.txt']) fs.writeFileSync(path.join(pasta, n), 'x');
+    const base = (l) => l.map((f) => path.basename(f));
+    assert.deepEqual(base(arquivosCitados(pasta, 'Leia ' + path.join(pasta, 'data.pdf') + ' e resuma')), ['data.pdf'], '"a.pdf" não vale dentro de "data.pdf"');
+    assert.deepEqual(base(arquivosCitados(pasta, 'veja a.pdf e C.TXT.')), ['a.pdf', 'c.txt']);
+    assert.deepEqual(base(arquivosCitados(pasta, 'Leia a nota ' + path.join(pasta, 'Nota Fiscal.png') + ' com a ferramenta Read.')), ['Nota Fiscal.png']);
+    assert.deepEqual(arquivosCitados(pasta, 'nada a ver'), []);
+    assert.deepEqual(arquivosCitados(null, 'a.pdf'), []);
+    assert.deepEqual(arquivosCitados(path.join(pasta, 'nao-existe'), 'a.pdf'), []);
+  } finally { fs.rmSync(pasta, { recursive: true, force: true }); }
+});
+
+test('ia-arquivos: com o Claude normal e sem limite, nada muda (o pedido segue direto, com as ferramentas dele)', async () => {
+  const path = require('path');
+  const t = prepararArquivosIA({ estado: {} });
+  try {
+    const o = { entrada: 'Leia o arquivo ' + path.join(t.pasta, 'doc.pdf') + ' e resuma', ferramentas: 'Read', pasta: t.pasta, sistema: 's' };
+    assert.equal(await t.m.perguntar(o, t.viaEstacao), 'RESPOSTA-CLAUDE');
+    assert.equal(t.chamadas.estacao.length, 1);
+    assert.equal(t.chamadas.estacao[0], o, 'o pedido segue como veio');
+    assert.equal(t.chamadas.reserva.length + t.chamadas.codex.length, 0);
+  } finally { t.limpar(); }
+});
+
+test('ia-arquivos: DeepSeek assumiu + PDF com texto: o texto é lido no PC e vai só como texto; o Claude não é chamado', async () => {
+  const path = require('path');
+  const t = prepararArquivosIA();
+  try {
+    const o = { entrada: 'Leia o arquivo ' + path.join(t.pasta, 'doc.pdf') + ' e resuma', ferramentas: 'Read', pasta: t.pasta, sistema: 'sis' };
+    assert.equal(await t.m.perguntar(o, t.viaEstacao), 'RESPOSTA-RESERVA');
+    assert.equal(t.chamadas.estacao.length, 0, 'o Claude não é chamado');
+    assert.equal(t.chamadas.codex.length, 0, 'PDF com texto não precisa do ChatGPT');
+    assert.equal(t.chamadas.reserva.length, 1);
+    const r = t.chamadas.reserva[0];
+    assert.match(r.entrada, /não tem ferramentas/);
+    assert.match(r.entrada, /Conteúdo de doc\.pdf/);
+    assert.match(r.entrada, /Texto do documento com conteúdo/);
+    assert.ok(!r.entrada.includes('outro.pdf'), 'só o arquivo citado vai');
+    assert.equal(r.sistema, 'sis');
+    assert.ok(r.op.maxTokens >= 8000, 'resposta longa não é cortada em 2000');
+  } finally { t.limpar(); }
+});
+
+test('ia-arquivos: DeepSeek assumiu + foto: vai o ChatGPT com a imagem anexada (o DeepSeek não vê imagem)', async () => {
+  const path = require('path');
+  const t = prepararArquivosIA();
+  try {
+    const o = { entrada: 'Leia a foto ' + path.join(t.pasta, 'foto.png') + ' com a ferramenta Read.', ferramentas: 'Read', pasta: t.pasta, sistema: 'sis', timeoutMs: 1234, sinal: { x: 1 } };
+    assert.equal(await t.m.perguntar(o, t.viaEstacao), 'RESPOSTA-CODEX');
+    assert.equal(t.chamadas.estacao.length + t.chamadas.reserva.length, 0);
+    const c = t.chamadas.codex[0];
+    assert.deepEqual(c.op.imagens, [path.join(t.pasta, 'foto.png')]);
+    assert.equal(c.op.timeoutMs, 1234);
+    assert.equal(c.op.sinal, o.sinal, 'o cancelamento chega no ChatGPT');
+    assert.ok(!c.op.busca);
+    assert.match(c.entrada, /imagem.*anexada/);
+    assert.match(c.entrada, /Leia a foto/);
+  } finally { t.limpar(); }
+});
+
+test('ia-arquivos: sem o ChatGPT instalado, a foto volta para o Claude', async () => {
+  const path = require('path');
+  const t = prepararArquivosIA({ codex: false });
+  try {
+    const o = { entrada: 'Leia a foto ' + path.join(t.pasta, 'foto.png'), ferramentas: 'Read', pasta: t.pasta, sistema: 's' };
+    assert.equal(await t.m.perguntar(o, t.viaEstacao), 'RESPOSTA-CLAUDE');
+    assert.equal(t.chamadas.estacao[0], o);
+    assert.ok(t.logs.some((l) => /voltando para o Claude/.test(l)));
+  } finally { t.limpar(); }
+});
+
+test('ia-arquivos: pesquisa na internet pelo ChatGPT fica desligada por padrão (a trava dele não segura comandos com a busca ligada)', async () => {
+  const o = { entrada: 'Pesquise o preço do produto', ferramentas: 'WebSearch,WebFetch', sistema: 'sis', timeoutMs: 999 };
+  const t = prepararArquivosIA();
+  try {
+    assert.equal(await t.m.perguntar(o, t.viaEstacao), 'RESPOSTA-CLAUDE', 'padrão: continua com o Claude');
+    assert.equal(t.chamadas.codex.length, 0);
+  } finally { t.limpar(); }
+  const t2 = prepararArquivosIA({ cfg: { reservaComInternet: true } });
+  try {
+    assert.equal(await t2.m.perguntar(o, t2.viaEstacao), 'RESPOSTA-CODEX', 'ligado no config: vai o ChatGPT');
+    assert.equal(t2.chamadas.codex[0].op.busca, true);
+    assert.equal(t2.chamadas.estacao.length, 0);
+  } finally { t2.limpar(); }
+});
+
+test('ia-arquivos: se a reserva falhar, o pedido original volta para o Claude (nada se perde)', async () => {
+  const path = require('path');
+  for (const falhar of ['reserva', 'codex']) {
+    const t = prepararArquivosIA({ falhar });
+    try {
+      const arquivo = falhar === 'reserva' ? 'doc.pdf' : 'foto.png';
+      const o = { entrada: 'Leia o arquivo ' + path.join(t.pasta, arquivo), ferramentas: 'Read', pasta: t.pasta, sistema: 's' };
+      assert.equal(await t.m.perguntar(o, t.viaEstacao), 'RESPOSTA-CLAUDE', falhar);
+      assert.equal(t.chamadas.estacao[0], o, 'o Claude recebe o pedido original, com as ferramentas');
+      assert.ok(t.logs.some((l) => /voltando para o Claude/.test(l)));
+    } finally { t.limpar(); }
+  }
+});
+
+test('ia-arquivos: cancelamento não vira "voltar para o Claude"', async () => {
+  const path = require('path');
+  const t = prepararArquivosIA();
+  try {
+    const m = require('./ia-arquivos').criarIAArquivos({ estado: { iaModo: 'deepseek' }, cfg: {}, log() {}, extrairPdf: async () => 'texto suficiente para ler este documento de teste',
+      externa: () => ({ temCodex: () => true, reserva: async () => { throw Object.assign(new Error('cancelado'), { cancelado: true }); }, codexArquivos: async () => 'x' }) });
+    const o = { entrada: 'Leia ' + path.join(t.pasta, 'doc.pdf'), ferramentas: 'Read', pasta: t.pasta, sistema: 's' };
+    await assert.rejects(() => m.perguntar(o, t.viaEstacao), /cancelado/);
+    assert.equal(t.chamadas.estacao.length, 0);
+  } finally { t.limpar(); }
+});
+
+test('ia-arquivos: Claude no limite usa a reserva primeiro; limite que estoura no meio do pedido também cai na reserva', async () => {
+  const path = require('path');
+  const pedido = (t) => ({ entrada: 'Leia o arquivo ' + path.join(t.pasta, 'doc.pdf'), ferramentas: 'Read', pasta: t.pasta, sistema: 's' });
+  // 1) limite já ativo: nem tenta o Claude
+  const a = prepararArquivosIA({ estado: { limiteUso: { desde: Date.now(), voltaEm: Date.now() + 3600000 } } });
+  try {
+    assert.equal(await a.m.perguntar(pedido(a), a.viaEstacao), 'RESPOSTA-RESERVA');
+    assert.equal(a.chamadas.estacao.length, 0);
+  } finally { a.limpar(); }
+  // 2) Claude normal, mas o limite estoura agora: tentou o Claude, caiu na reserva
+  const b = prepararArquivosIA({ estado: {}, claude: Object.assign(new Error('limite de uso'), { limiteUso: true }) });
+  try {
+    assert.equal(await b.m.perguntar(pedido(b), b.viaEstacao), 'RESPOSTA-RESERVA');
+    assert.equal(b.chamadas.estacao.length, 1);
+    assert.equal(b.chamadas.reserva.length, 1);
+  } finally { b.limpar(); }
+  // 3) outro erro do Claude (ex.: demorou): sobe como sempre, a reserva não é chamada
+  const c = prepararArquivosIA({ estado: {}, claude: new Error('Claude demorou mais de 5 min') });
+  try {
+    await assert.rejects(() => c.m.perguntar(pedido(c), c.viaEstacao), /demorou/);
+    assert.equal(c.chamadas.reserva.length + c.chamadas.codex.length, 0);
+  } finally { c.limpar(); }
+});
+
+test('ia-arquivos: o que só o Claude faz (editar código, procurar em arquivos) segue direto mesmo com o DeepSeek no comando', async () => {
+  const t = prepararArquivosIA();
+  try {
+    for (const f of ['Read,Glob,Grep', 'Read,Edit,Write,Glob,Grep', 'Read,Edit,Grep,Glob']) {
+      const o = { entrada: 'mexa no código', ferramentas: f, pasta: t.pasta, sistema: 's' };
+      assert.equal(await t.m.perguntar(o, t.viaEstacao), 'RESPOSTA-CLAUDE', f);
+      assert.equal(t.chamadas.estacao.at(-1), o);
+    }
+    assert.equal(t.chamadas.reserva.length + t.chamadas.codex.length, 0);
+  } finally { t.limpar(); }
+});
+
+test('ia-arquivos: PDF escaneado (sem texto) ou formato estranho volta para o Claude', async () => {
+  const path = require('path');
+  const t = prepararArquivosIA({ texto: '  \n \r\n  ' });
+  try {
+    const o = { entrada: 'Leia o arquivo ' + path.join(t.pasta, 'doc.pdf'), ferramentas: 'Read', pasta: t.pasta, sistema: 's' };
+    assert.equal(await t.m.perguntar(o, t.viaEstacao), 'RESPOSTA-CLAUDE');
+    assert.equal(t.chamadas.reserva.length, 0);
+    assert.ok(t.logs.some((l) => /escaneada/.test(l)));
+    // pedido que não cita nenhum arquivo da pasta: também volta
+    const o2 = { entrada: 'Leia o arquivo que mandei', ferramentas: 'Read', pasta: t.pasta, sistema: 's' };
+    assert.equal(await t.m.perguntar(o2, t.viaEstacao), 'RESPOSTA-CLAUDE');
+  } finally { t.limpar(); }
+});
+
+test('ia-arquivos: "Transcreva por inteiro" devolve o texto extraído do PDF, sem gastar modelo nenhum', async () => {
+  const path = require('path');
+  const t = prepararArquivosIA({ texto: 'Linha 1 do documento original, com texto suficiente.\r\n\r\n\r\n\r\n\r\nLinha 2.' });
+  try {
+    const o = { entrada: 'Transcreva por inteiro o arquivo ' + path.join(t.pasta, 'doc.pdf'), ferramentas: 'Read', pasta: t.pasta, sistema: 's' };
+    const r = await t.m.perguntar(o, t.viaEstacao);
+    assert.match(r, /^Linha 1 do documento original/);
+    assert.ok(!r.includes('\r'), 'fim de linha normalizado');
+    assert.ok(!/\n{4,}/.test(r), 'sem pilha de linhas em branco');
+    assert.equal(t.chamadas.estacao.length + t.chamadas.reserva.length + t.chamadas.codex.length, 0);
+  } finally { t.limpar(); }
+});
+
+test('ia-arquivos: pedido só de texto (sem ferramentas) e a chave "reservaComArquivos": false seguem direto', async () => {
+  const path = require('path');
+  const t = prepararArquivosIA();
+  try {
+    const o = { entrada: 'oi', sistema: 's' };
+    assert.equal(await t.m.perguntar(o, t.viaEstacao), 'RESPOSTA-CLAUDE');
+    assert.equal(t.chamadas.estacao[0], o);
+  } finally { t.limpar(); }
+  const d = prepararArquivosIA({ cfg: { reservaComArquivos: false } });
+  try {
+    const o = { entrada: 'Leia ' + path.join(d.pasta, 'doc.pdf'), ferramentas: 'Read', pasta: d.pasta, sistema: 's' };
+    assert.equal(await d.m.perguntar(o, d.viaEstacao), 'RESPOSTA-CLAUDE');
+    assert.equal(d.chamadas.reserva.length + d.chamadas.codex.length, 0);
+  } finally { d.limpar(); }
+});
+
+test('status-ia: ao assumir, o aviso diz o que o DeepSeek faz sozinho e o que vai pelo ChatGPT (e não promete o que não dá)', async () => {
+  const { criarStatusIA } = require('./status-ia');
+  const mk = (codex) => { const estado = {}; return criarStatusIA({ base: __dirname, estado, salvarEstado() {}, log() {},
+    ia: { diagnostico: () => ({ modo: estado.iaModo === 'deepseek' ? 'deepseek' : 'auto', codex: { disponivel: codex }, deepseek: { disponivel: true } }) } }); };
+  const com = await mk(true).comando('ia assumir');
+  assert.match(com, /PDF com texto também/);
+  assert.match(com, /foto vai pelo ChatGPT/);
+  assert.match(com, /Pesquisa na internet continua no Claude/);
+  const sem = await mk(false).comando('ia assumir');
+  assert.match(sem, /Fotos, PDFs e pesquisa na web continuam no Claude/);
+  assert.ok(!/ChatGPT/.test(sem));
+});
+
+test('status-ia: com a IA na estação, os contadores somam o que a estação respondeu e o que a ponte respondeu sozinha', async () => {
+  const { criarStatusIA } = require('./status-ia');
+  const remota = async () => ({ modo: 'deepseek', limite: null, motores: { modo: 'deepseek', codex: { disponivel: true, ok: 2, falhas: 0 }, deepseek: { disponivel: true, ok: 3, falhas: 0 } } });
+  const ia = { diagnostico: () => ({ modo: 'deepseek', codex: { disponivel: true, ok: 1, falhas: 0 }, deepseek: { disponivel: true, ok: 4, falhas: 1, ultimoErro: 'timeout' } }) };
+  const s = criarStatusIA({ base: __dirname, estado: { iaModo: 'deepseek' }, salvarEstado() {}, ia, remota, log() {} });
+  const t = await s.comando('ia status');
+  assert.match(t, /ChatGPT \(Codex\): respondeu 3x/);
+  assert.match(t, /DeepSeek: respondeu 7x, falhou 1x/);
+  // sem estação, continua mostrando só os da ponte
+  const s2 = criarStatusIA({ base: __dirname, estado: {}, salvarEstado() {}, ia, log() {} });
+  assert.match(await s2.comando('ia status'), /DeepSeek: respondeu 4x, falhou 1x/);
+});
+
+test('ia-externa: resposta do DeepSeek cortada por tamanho é continuada até terminar (relatório longo não sai pela metade)', async () => {
+  const antes = global.fetch;
+  const rodar = async (respostas) => {
+    const pedidos = [];
+    global.fetch = async (url, init) => { pedidos.push(JSON.parse(init.body)); const r = respostas[Math.min(pedidos.length, respostas.length) - 1]; return { ok: true, json: async () => ({ choices: [{ message: { content: r.t }, finish_reason: r.f }] }) }; };
+    const ia = require('./ia-externa').criarIAExterna({ base: __dirname, cfg: {}, log() {} });
+    const texto = await ia.deepseek([{ role: 'system', content: 's' }, { role: 'user', content: 'u' }], {});
+    return { texto, pedidos };
+  };
+  try {
+    // sem corte: uma chamada só, texto intacto
+    let r = await rodar([{ t: 'tudo de uma vez', f: 'stop' }]);
+    assert.equal(r.texto, 'tudo de uma vez'); assert.equal(r.pedidos.length, 1);
+    // cortado duas vezes: junta as três partes e manda o que já foi escrito para continuar
+    r = await rodar([{ t: 'PARTE UM, ', f: 'length' }, { t: 'PARTE DOIS, ', f: 'length' }, { t: 'FIM.', f: 'stop' }]);
+    assert.equal(r.texto, 'PARTE UM, PARTE DOIS, FIM.');
+    assert.equal(r.pedidos.length, 3);
+    assert.deepEqual(r.pedidos[1].messages.slice(0, 2), [{ role: 'system', content: 's' }, { role: 'user', content: 'u' }]);
+    assert.equal(r.pedidos[1].messages[2].role, 'assistant'); assert.equal(r.pedidos[1].messages[2].content, 'PARTE UM, ');
+    assert.equal(r.pedidos[2].messages[2].content, 'PARTE UM, PARTE DOIS, ');
+    assert.match(r.pedidos[2].messages[3].content, /Continue exatamente de onde parou/);
+    // sempre cortando: para depois de 3 continuações (4 chamadas) e entrega o que tem
+    r = await rodar([{ t: 'x', f: 'length' }]);
+    assert.equal(r.pedidos.length, 4); assert.equal(r.texto, 'xxxx');
+  } finally { global.fetch = antes; }
+});
+
+// ---------- revisão geral de 12/12: comandos, status, ajuda, melhorias, grupos, avisos ----------
+test('intencoes: frases do dia a dia viram o comando certo e o resto não é tocado', () => {
+  const { traduzir } = require('./intencoes');
+  const casos = {
+    'quanto gastei esse mês?': 'gastos', 'Quanto eu gastei hoje': 'gastos', 'me mostra os gastos': 'gastos', 'qual meu saldo': 'saldo', 'quanto tenho na conta': 'saldo',
+    'o que tenho pra pagar': 'a pagar', 'o que vence essa semana': 'a pagar', 'como estão as melhorias?': 'melhorias', 'quais melhorias eu pedi': 'melhorias',
+    'o que está pendente': 'status', 'o que eu preciso decidir': 'status', 'como estão as pesquisas': 'pesquisas', 'meus compromissos': 'agenda',
+    'o que tenho marcado hoje': 'agenda', 'quanta água eu bebi hoje': 'agua', 'quantas calorias eu comi hoje': 'calorias', 'por favor me mostra o extrato': 'extrato',
+    'oi, quanto gastei esse mês por favor': 'gastos', 'como está meu dinheiro': 'balanco', 'me manda o saldo': 'saldo', 'minhas assinaturas': 'assinaturas',
+  };
+  for (const [frase, cmd] of Object.entries(casos)) {
+    assert.equal(traduzir(frase), cmd, frase);
+    assert.equal(traduzir(cmd), null, `"${cmd}" já é o comando: não pode ser traduzido de novo (a ponte chama a si mesma com ele)`);
+  }
+  // pedidos, mensagens para contatos, comandos que já existem e frases de outro assunto ficam como estão
+  for (const frase of ['bom dia', 'manda mensagem pra caixa perguntando o saldo', 'quanto custa o plano da unifique', 'o que falta pra caixa responder', 'status', 'saldo', 'gastos',
+    'gastei 50 mercado', 'melhoria trocar o aviso de agua', 'lembra amanhã 9h pagar conta', 'agenda zé', 'paguei 3', 'a conta da unifique', 'o saldo da caixa', '']) assert.equal(traduzir(frase), null, frase);
+});
+
+test('ajuda: índice curto, um tema por assunto, "tudo", e os temas novos são reconhecidos', () => {
+  const u = require('./util');
+  const indice = u.textoAjuda('');
+  assert.ok(indice.length < 1600, 'o índice tem que caber numa tela do celular');
+  const temas = { melhorias: 'MELHORIAS', dinheiro: 'DINHEIRO', agenda: 'AGENDA', saude: 'SAÚDE', compras: 'COMPRAS', corte: 'CORTE', avisos: 'AVISOS', ia: 'IAS', pesquisa: 'PESQUISA A FUNDO',
+    conversas: 'CONVERSAS', cofre: 'COFRE', perfis: 'PERFIS', audio: 'ÁUDIOS', outros: 'OUTROS' };
+  for (const [tema, titulo] of Object.entries(temas)) {
+    assert.ok(indice.includes(titulo), `o índice cita ${titulo}`);
+    assert.ok(u.textoAjuda(tema).includes(titulo), `o tema ${tema} tem o seu título`);
+  }
+  const tudo = u.textoAjuda('tudo');
+  for (const titulo of Object.values(temas)) assert.ok(tudo.includes(titulo), titulo);
+  for (const [frase, tema] of [['ajuda dinheiro', 'dinheiro'], ['ajuda agenda', 'agenda'], ['ajuda melhorias', 'melhorias'], ['ajuda contatos', 'conversas'], ['ajuda tudo', 'tudo'],
+    ['ajuda ia', 'ia'], ['ajuda pesquisa', 'pesquisa'], ['ajuda saúde', 'saude'], ['ajuda compras', 'compras'], ['ajuda corte', 'corte'], ['ajuda avisos', 'avisos'], ['ajuda status', 'outros'], ['ajuda', '']]) {
+    assert.equal(u.pedidoDeAjuda(frase), tema, frase);
+  }
+  assert.ok(!u.textoAjuda('conversas').includes('"agenda" → quantos tem'), 'não promete que "agenda" mostra a lista de contatos (mostra os compromissos)');
+  assert.match(u.textoAjuda('conversas'), /"contatos" → quantos tem guardados \(só "agenda" mostra seus compromissos\)/);
+  // os comandos de dinheiro e agenda citados na ajuda existem de verdade
+  for (const cmd of ['balanço', 'a pagar', 'paguei 3', 'nova conta luz 150 dia 10', 'lembra amanhã 9h', 'agendar caixa amanhã 9h', 'não perturbe 22-7', 'água das 8 às 20', 'melhorias todas', 'pensar 3']) {
+    assert.ok(tudo.includes(`"${cmd}`), `a ajuda cita "${cmd}"`);
+  }
+});
+
+test('agente: status mostra primeiro o que espera você; status, ajuda, pesquisas e contatos respondem pelo comandoMeta', async () => {
+  const { criarAgente } = require('./agente');
+  const estado = { perfilPadrao: 'julio', perfis: { julio: { falarComo: 'Júlio' } }, perfilContato: {}, missoes: { 'nio-oficial': { aguardando: { texto: 'Aceito o plano de R$ 99?' }, ate: Date.now() + 3600000, instrucoes: [] }, caixa: { ate: Date.now() + 7200000, instrucoes: [] } } };
+  const agente = criarAgente({ cfg: { claudeCaminho: process.execPath }, estado, salvarEstado() {}, log() {},
+    investigador: { comando: async (t) => (t === 'pesquisas' ? '🔬 *Pesquisas*\n• *2* — Pix' : null) },
+    agenda: { total: () => 3, buscar: (n) => (/ze/.test(n) ? [{ nome: 'Zé Carlos', numeros: ['5547999990000'] }] : []) },
+    statusExtra: async () => ({ esperando: ['Melhoria 8 (trocar aviso): pronta, falta aplicar (*aplicar 8* ou *descartar 8*)'], rodando: ['Pesquisa 2: Pix'], ia: 'DeepSeek no comando; Claude pausado até 10:30', conexoes: '⚠️ sem conexão: número de avisos', proximos: ['Hoje 15:00 — dentista'] }) });
+  const s = await agente.comandoMeta('status', 'status');
+  const iEsp = s.indexOf('Esperando você'), iRod = s.indexOf('Rodando agora'), iIa = s.indexOf('IA: DeepSeek'), iCon = s.indexOf('Conexões'), iProx = s.indexOf('Próximos dias'), iConv = s.indexOf('Conversas com contatos');
+  assert.ok(iEsp > 0 && iEsp < iRod && iRod < iIa && iIa < iCon && iCon < iProx && iProx < iConv, 'seções na ordem: esperando, rodando, IA, conexões, próximos dias, conversas');
+  assert.match(s, /Conversa \*nio-oficial\* pergunta: Aceito o plano/);
+  assert.match(s, /Melhoria 8 \(trocar aviso\): pronta/);
+  assert.match(s, /\*caixa\* ▶️ ativa/);
+  assert.match(s, /Perfil padrão: julio/);
+  // sem nada esperando: diz isso e some a seção
+  const vazio = criarAgente({ cfg: { claudeCaminho: process.execPath }, estado: { missoes: {} }, salvarEstado() {}, log() {}, statusExtra: async () => ({ esperando: [], rodando: [], proximos: [], ia: '', conexoes: '' }) });
+  const sv = await vazio.comandoMeta('status', 'status');
+  assert.match(sv, /✅ Nada esperando você/);
+  assert.ok(!/Rodando agora|Próximos dias|Conexões/.test(sv));
+  // um módulo com defeito não derruba o status
+  const quebrado = criarAgente({ cfg: { claudeCaminho: process.execPath }, estado: { missoes: {} }, salvarEstado() {}, log() {}, statusExtra: async () => { throw new Error('boom'); } });
+  assert.match(await quebrado.comandoMeta('status', 'status'), /STATUS/);
+  // ajuda, pesquisas e contatos
+  assert.match(await agente.comandoMeta('ajuda', 'ajuda'), /O QUE EU FAÇO/);
+  assert.match(await agente.comandoMeta('ajuda dinheiro', 'ajuda dinheiro'), /DINHEIRO/);
+  assert.match(await agente.comandoMeta('pesquisas', 'pesquisas'), /Pesquisas/);
+  assert.match(await agente.comandoMeta('agenda ze', 'agenda ze'), /Zé Carlos/);
+  assert.match(await agente.comandoMeta('contatos', 'contatos'), /3 contato/);
+  assert.equal(await agente.comandoMeta('agenda', 'agenda'), null, '"agenda" sozinha são os compromissos (outro módulo)');
+  assert.equal(await agente.comandoMeta('agenda maria', 'agenda maria'), null, 'sem achar ninguém, "agenda" é verbo: segue para o assistente');
+  assert.equal(await agente.comandoMeta('bom dia', 'bom dia'), null);
+});
+
+test('agente: enquete "Sim/Não <apelido>" funciona com apelido que tem hífen', async () => {
+  const { criarAgente } = require('./agente');
+  const estado = { perfis: {}, perfilContato: {}, missoes: { 'nio-oficial': { aguardando: { texto: 'Aceito?', anexos: [] }, ate: Date.now() + 3600000, instrucoes: [] } } };
+  const agente = criarAgente({ cfg: { claudeCaminho: process.execPath }, estado, salvarEstado() {}, log() {} });
+  const chamadas = [];
+  agente.decidirPeloSlack = async (t) => { chamadas.push(t); return ':white_check_mark: Levei sua resposta.'; };
+  assert.match(await agente.votar('Sim nio-oficial'), /Levei sua resposta/);
+  assert.match(await agente.votar('Não nio-oficial'), /Levei sua resposta/);
+  assert.deepEqual(chamadas, ['nio-oficial: sim', 'nio-oficial: não']);
+  assert.equal(await agente.votar('Sim outra-pessoa'), null, 'apelido que não espera nada: ignora');
+});
+
+test('melhorias: lista só as abertas, "todas" mostra tudo, e o texto fala como gente', () => {
+  const estado = { melhorias: { seq: 5, itens: [
+    { id: 1, texto: 'avisos de remédio', estado: 'aplicada', hist: [] }, { id: 2, texto: 'cor do painel', estado: 'descartada', hist: [] },
+    { id: 3, texto: 'resumo semanal do banco', estado: 'pronta', hist: [{ de: 'dono', txt: 'x' }, { de: 'claude', txt: 'y' }] },
+    { id: 4, texto: 'gráfico de gastos', estado: 'debate', hist: [{ de: 'dono', txt: 'x' }, { de: 'claude', txt: 'y' }] },
+    { id: 5, texto: 'filtro por categoria', estado: 'debate', hist: [{ de: 'dono', txt: 'x' }] },
+  ] } };
+  const m = require('./melhorias').criarMelhorias({ base: __dirname, estado, salvarEstado() {}, claude: async () => 'ok', avisarGrupo: async () => {} });
+  const lista = m.comando('melhorias', 'melhorias');
+  assert.match(lista, /Melhorias abertas/);
+  assert.ok(lista.includes('3.') && lista.includes('4.') && lista.includes('5.'));
+  assert.ok(!lista.includes('avisos de remédio') && !lista.includes('cor do painel'), 'aplicada e descartada ficam fora da lista curta');
+  assert.match(lista, /2 já aplicada\(s\) ou descartada\(s\): \*melhorias todas\*/);
+  assert.match(lista, /\*aplicar 3\* ou \*descartar 3\*/);
+  assert.match(lista, /responda \*fazer 4\*/);
+  assert.match(lista, /ainda sem resposta minha: \*pensar 5\*/);
+  assert.ok(!/\[(debate|pronta|aplicada)\]/.test(lista), 'sem palavra técnica entre colchetes');
+  const todas = m.comando('melhorias todas', 'melhorias todas');
+  assert.ok(todas.includes('avisos de remédio') && todas.includes('cor do painel') && /aplicada/.test(todas) && /descartada/.test(todas));
+  assert.deepEqual(m.abertas().map((i) => [i.id, i.estado, i.esperaVoce]), [[3, 'pronta', true], [4, 'debate', true], [5, 'debate', false]]);
+});
+
+test('melhorias: pedido com a ponte ocupada entra na fila (nada se perde); falha na conversa oferece "pensar de novo" sem reescrever', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-mel-'));
+  fs.writeFileSync(path.join(base, 'a.js'), 'module.exports = 1;\n');
+  const estado = {}; const grupo = [], enquetes = [];
+  const respostas = []; let liberar; let falhar = false;
+  const claude = async (_, entrada) => {
+    respostas.push(entrada);
+    if (falhar) { falhar = false; throw new Error('claude saiu com código 1: rede fora'); }
+    if (respostas.length === 1) await new Promise((ok) => { liberar = ok; }); // a primeira conversa fica "pensando" até eu liberar
+    return `Plano ${respostas.length}. Pode fazer? Responda *fazer N*.`;
+  };
+  const m = require('./melhorias').criarMelhorias({ base, estado, salvarEstado() {}, claude, avisarGrupo: async (t) => { grupo.push(t); }, perguntar: async (titulo, opcoes) => { enquetes.push({ titulo, opcoes }); return true; } });
+  assert.match(m.comando('melhoria trocar o aviso da agua', 'melhoria trocar o aviso da agua'), /Já te respondo/);
+  assert.match(m.comando('melhoria mostrar gastos no painel', 'melhoria mostrar gastos no painel'), /Estou ocupado com outra tarefa/);
+  assert.equal(estado.melhorias.itens.length, 2, 'o segundo pedido ficou guardado, não foi perdido');
+  assert.equal(respostas.length, 1, 'o segundo ainda não começou');
+  await new Promise((ok) => setTimeout(ok, 20));
+  liberar();
+  for (let i = 0; i < 100 && grupo.length < 2; i++) await new Promise((ok) => setTimeout(ok, 20));
+  assert.equal(grupo.length, 2, 'as duas conversas foram respondidas, uma depois da outra');
+  assert.match(grupo[0], /Melhoria 1/); assert.match(grupo[1], /Melhoria 2/);
+  assert.deepEqual(enquetes.map((e) => e.opcoes[0]), ['Fazer 1', 'Fazer 2']);
+  // falha na conversa: o pedido continua guardado e a enquete oferece tentar de novo (nada de "escreva de novo")
+  grupo.length = 0; enquetes.length = 0; falhar = true;
+  m.comando('melhoria 2 e também o resumo do mês', 'melhoria 2 e também o resumo do mês');
+  for (let i = 0; i < 100 && !grupo.length; i++) await new Promise((ok) => setTimeout(ok, 20));
+  assert.match(grupo[0], /não consegui pensar agora \(a conexão falhou\)\. Seu pedido ficou guardado/);
+  assert.ok(!/Escreva de novo/.test(grupo[0]));
+  assert.deepEqual(enquetes[0].opcoes, ['Pensar de novo 2', 'Descartar 2']);
+  const item = estado.melhorias.itens.find((i) => i.id === 2);
+  assert.equal(item.hist.filter((h) => h.de === 'dono').length, 2, 'as duas mensagens dele estão no histórico');
+  // "Pensar de novo" repete sem acrescentar outra mensagem do dono
+  grupo.length = 0;
+  assert.match(m.comando('pensar 2', 'pensar 2'), /Pensando de novo na melhoria 2/);
+  for (let i = 0; i < 100 && !grupo.length; i++) await new Promise((ok) => setTimeout(ok, 20));
+  assert.match(grupo[0], /Melhoria 2/);
+  assert.equal(item.hist.filter((h) => h.de === 'dono').length, 2, 'repetir não duplica a mensagem dele');
+  assert.match(m.comando('pensar 2', 'pensar 2'), /já está respondida/);
+});
+
+test('melhorias: reinício no meio de "sendo feita" vira "não deu certo" e dá para tentar de novo; texto técnico não vaza para o WhatsApp', () => {
+  const { textoSimples, motivoSimples, criarMelhorias } = require('./melhorias');
+  const estado = { melhorias: { seq: 1, itens: [{ id: 1, texto: 'ler PDF', estado: 'fazendo', hist: [] }] } };
+  const m = criarMelhorias({ base: __dirname, estado, salvarEstado() {}, claude: async () => 'ok', avisarGrupo: async () => {} });
+  assert.equal(estado.melhorias.itens[0].estado, 'falhou');
+  assert.match(m.comando('melhorias', 'melhorias'), /não deu certo[\s\S]*\*fazer 1\* tenta de novo/);
+  assert.equal(textoSimples('Troquei o limite para 5.\nString(plano.resumo || \'\').slice(0, 400), observacoes: x,\nconst a = b.map((x) => x);\nRevisão: tudo certo.', 200), 'Troquei o limite para 5. Revisão: tudo certo.');
+  assert.equal(textoSimples('```js\nconst x = 1;\n```\nMudei o aviso da água.'), 'Mudei o aviso da água.');
+  assert.equal(motivoSimples(Object.assign(new Error('x'), { limiteUso: true })), 'o limite de uso da IA estourou');
+  assert.equal(motivoSimples(new Error('tempo esgotado (25 min)')), 'demorou demais');
+  assert.equal(motivoSimples(new Error('o Claude mexeu fora da cópia de novo (a.js)')), 'a alteração tentou mexer fora da cópia de teste (desfiz tudo)');
+  assert.equal(motivoSimples(new Error('TypeError: x is not a function')), 'deu um erro inesperado');
+});
+
+test('grupos: o nome do grupo vem da estação (getChat adaptado) e grupo só de foto não gasta IA', async () => {
+  const { adaptarMensagem } = require('./adaptador');
+  const zap = { getChatById: async (id) => ({ id, nome: 'Família Silva', grupo: true }) };
+  const msg = adaptarMensagem({ id: 'x_1', chat: '1@g.us', texto: 'oi', tipo: 'chat', ts: 1 }, zap);
+  const chat = await msg.getChat();
+  assert.equal(chat.name, 'Família Silva');
+  assert.equal(chat.isGroup, true);
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { criarGrupos } = require('./grupos');
+  const { dia } = require('./saude');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'gr2-'));
+  fs.mkdirSync(path.join(base, 'grupos'));
+  const linhas = [
+    { g: 'a@g.us', n: 'a@g.us', de: 'Ana', t: 1, x: 'bom dia' }, // mensagem antiga, gravada quando o nome ainda vinha vazio
+    { g: 'a@g.us', n: 'Família Silva', de: 'Ana', t: 2, x: 'almoço domingo?' },
+    { g: 'a@g.us', n: 'Família Silva', de: 'Bia', t: 3, x: 'eu levo a sobremesa' },
+    { g: 'b@g.us', n: 'b@g.us', de: 'Thor', t: 4, x: '[image]' }, { g: 'b@g.us', n: 'b@g.us', de: 'Thor', t: 5, x: '[image]' }, { g: 'b@g.us', n: 'b@g.us', de: 'Thor', t: 6, x: '[ptt]' },
+  ];
+  fs.writeFileSync(path.join(base, 'grupos', dia() + '.jsonl'), linhas.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  const pedidos = [];
+  const g = criarGrupos({ base, cfg: {}, estado: {}, salvarEstado() {}, avisar: async () => {}, claude: async (_, entrada) => { pedidos.push(entrada); return '• ok'; }, meuNumero: () => '5547999990000' });
+  const r = await g.resumo();
+  assert.match(r, /\*Família Silva\* \(3 msgs\)/);
+  assert.ok(!r.includes('a@g.us'), 'o id do grupo não aparece quando o nome é conhecido');
+  assert.match(r, /\*grupo sem nome\* \(3 msgs\): só fotos, áudios ou figurinhas/);
+  assert.equal(pedidos.length, 1, 'só o grupo com texto foi para a IA');
+});
+
+test('barbeiro: a data da consulta é a LOCAL (às 23h30 "hoje" não pode virar amanhã)', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { criarBarbeiro } = require('./barbeiro');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-barb4-'));
+  const b = criarBarbeiro({ base, cfg: {}, estado: {}, salvarEstado() {}, log() {} });
+  const fetchReal = global.fetch, DateReal = Date;
+  const fixo = new DateReal(2026, 11, 12, 23, 30, 0).getTime(); // sábado 12/12/2026, 23h30 locais (já é 13/12 em UTC no fuso do Brasil)
+  const consultadas = [];
+  const resposta = (obj) => ({ ok: true, status: 200, text: async () => JSON.stringify(obj) });
+  global.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/disponibilidade')) { consultadas.push(new URL(u).searchParams.get('data')); return resposta([]); }
+    return resposta({ servicos: [{ id: 's1', nome: 'Corte de cabelo', precoCentavos: 5000, duracaoMin: 40, barbeiros: [{ id: 'b1', nome: 'Tainan' }] }] });
+  };
+  global.Date = class extends DateReal { constructor(...a) { if (a.length) super(...a); else super(fixo); } static now() { return fixo; } };
+  try {
+    await b.comando('corte horarios', 'corte horários');
+  } finally { global.Date = DateReal; global.fetch = fetchReal; }
+  assert.deepEqual(consultadas, ['2026-12-12', '2026-12-13', '2026-12-14'], 'as três consultas são hoje, amanhã e depois, pela data local');
+});
+
+test('avisos (Baileys): a enquete fica guardada em disco, então tocar nela depois de reiniciar a ponte ainda vale', async (t) => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { EventEmitter } = require('node:events');
+  const { criarMotorBaileys } = require('./avisos-baileys');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-enq-'));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(Math, 'random', () => 0);
+  const drenar = () => new Promise(setImmediate);
+  const montar = (sendMessage) => {
+    const s = { ev: new EventEmitter(), user: { id: '100:2@s.whatsapp.net' }, end() {}, presenceSubscribe: async () => {}, sendPresenceUpdate: async () => {}, sendMessage };
+    const visto = {}, votos = [], logs = [];
+    const B = {
+      default: (opcoes) => { visto.opcoes = opcoes; return s; }, useMultiFileAuthState: async () => ({ state: {}, saveCreds() {} }), fetchLatestBaileysVersion: async () => ({}),
+      Browsers: { macOS: () => [] }, DisconnectReason: { loggedOut: 401 },
+    };
+    const motor = criarMotorBaileys({ base, log: (x) => logs.push(x), onQr() {}, onPronto() {}, onMensagem() {}, onVoto: async (nome, jid) => { votos.push([nome, jid]); }, onCaiu() {}, carregarBaileys: async () => B });
+    return { motor, s, visto, votos, logs };
+  };
+  // 1) a ponte manda a enquete
+  const um = montar(async () => ({ key: { id: 'ENQ1' }, message: { pollCreationMessage: { name: 'Hora de beber água', options: [{ optionName: 'Bebi' }, { optionName: 'Mais tarde' }] }, messageContextInfo: { messageSecret: Buffer.from('segredo-da-enquete') } } }));
+  await um.motor.iniciar();
+  um.s.ev.emit('connection.update', { connection: 'open' });
+  const envio = um.motor.enviarEnquete('200@s.whatsapp.net', 'Hora de beber água', ['Bebi', 'Mais tarde']);
+  for (let i = 0; i < 20; i++) { await drenar(); t.mock.timers.tick(1000); }
+  await envio;
+  const arquivo = path.join(base, '.sessao-avisos-baileys', 'enquetes.json');
+  assert.ok(fs.existsSync(arquivo), 'a enquete foi guardada em disco');
+  assert.ok(!fs.existsSync(arquivo + '.tmp'), 'sem sobra do arquivo temporário');
+  await um.motor.destruir();
+  // 2) reinício: outro motor, mesma pasta, memória vazia
+  const dois = montar(async () => ({}));
+  await dois.motor.iniciar();
+  dois.s.ev.emit('connection.update', { connection: 'open' });
+  const guardada = await dois.visto.opcoes.getMessage({ id: 'ENQ1' });
+  assert.equal(Buffer.isBuffer(guardada.messageContextInfo.messageSecret), true, 'o segredo volta como bytes, não como texto');
+  assert.equal(guardada.messageContextInfo.messageSecret.toString(), 'segredo-da-enquete');
+  const bytesDe = (nome) => new Uint8Array(require('crypto').createHash('sha256').update(Buffer.from(nome)).digest());
+  dois.s.ev.emit('messages.update', [{ key: { id: 'ENQ1' }, update: { pollUpdates: [{ pollUpdateMessageKey: { id: 'V1' }, vote: { selectedOptions: [bytesDe('Bebi')] } }] } }]);
+  await drenar(); await drenar();
+  assert.deepEqual(dois.votos, [['Bebi', '200@s.whatsapp.net']], 'o voto numa enquete de antes do reinício foi entregue');
+  // enquete que não existe mais: ignora e avisa uma vez no log
+  dois.s.ev.emit('messages.update', [{ key: { id: 'VELHA' }, update: { pollUpdates: [{}] } }, { key: { id: 'VELHA' }, update: { pollUpdates: [{}] } }]);
+  await drenar(); await drenar();
+  assert.equal(dois.votos.length, 1);
+  assert.equal(dois.logs.filter((l) => /não tenho mais/.test(l)).length, 1);
+  await dois.motor.destruir();
+  // arquivo estragado não derruba o motor
+  fs.writeFileSync(arquivo, '{ isto não é json');
+  const tres = montar(async () => ({}));
+  await tres.motor.iniciar();
+  assert.ok(tres.logs.some((l) => /não consegui ler as enquetes/.test(l)));
+  await tres.motor.destruir();
+});
+
+test('avisos (Baileys): o toque na enquete casa a opção pelos bytes (Uint8Array, Buffer ou JSON); o mesmo toque vale uma vez e tocar de novo vale', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
+  const { EventEmitter } = require('node:events');
+  const { criarMotorBaileys, nomesVotados } = require('./avisos-baileys');
+  const sha = (x) => crypto.createHash('sha256').update(Buffer.from(x)).digest();
+  const enquete = { pollCreationMessageV3: { name: 'Remédio da manhã: já tomou?', options: [{ optionName: 'Tomei' }, { optionName: 'Não tomei' }] } };
+  // a conta em si: o Baileys 7.2 entrega Uint8Array, e o agregador dele (toString) devolvia "Unknown"
+  assert.deepEqual(nomesVotados(enquete, { selectedOptions: [new Uint8Array(sha('Não tomei'))] }), ['Não tomei']);
+  assert.deepEqual(nomesVotados(enquete, { selectedOptions: [sha('Tomei')] }), ['Tomei']);
+  assert.deepEqual(nomesVotados(enquete, { selectedOptions: [JSON.parse(JSON.stringify(sha('Tomei')))] }), ['Tomei'], 'bytes que passaram por JSON ({type:"Buffer"})');
+  assert.deepEqual(nomesVotados({ pollCreationMessage: enquete.pollCreationMessageV3 }, { selectedOptions: [sha('Tomei')] }), ['Tomei'], 'enquete de outra versão');
+  assert.deepEqual(nomesVotados(enquete, { selectedOptions: [sha('Outra coisa')] }), [], 'opção que não é da enquete não vira nome');
+  assert.deepEqual(nomesVotados(enquete, { selectedOptions: [] }), [], 'voto retirado');
+  assert.deepEqual(nomesVotados(null, { selectedOptions: [sha('Tomei')] }), []);
+  assert.deepEqual(nomesVotados(enquete, undefined), []);
+
+  // dentro do motor: a enquete já está em disco (como depois de um envio), e os toques chegam como o Baileys os entrega
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-toque-'));
+  fs.mkdirSync(path.join(base, '.sessao-avisos-baileys'), { recursive: true });
+  fs.writeFileSync(path.join(base, '.sessao-avisos-baileys', 'enquetes.json'), JSON.stringify([['ENQ1', { message: enquete, jid: '200@s.whatsapp.net' }]]));
+  const s = { ev: new EventEmitter(), user: { id: '100:2@s.whatsapp.net' }, end() {}, presenceSubscribe: async () => {}, sendPresenceUpdate: async () => {}, sendMessage: async () => ({}) };
+  const B = { default: () => s, useMultiFileAuthState: async () => ({ state: {}, saveCreds() {} }), fetchLatestBaileysVersion: async () => ({}), Browsers: { macOS: () => [] }, DisconnectReason: { loggedOut: 401 } };
+  const votos = [], logs = [];
+  const motor = criarMotorBaileys({ base, log: (x) => logs.push(x), onQr() {}, onPronto() {}, onMensagem() {}, onVoto: async (nome, jid) => { votos.push([nome, jid]); }, onCaiu() {}, carregarBaileys: async () => B });
+  try {
+    await motor.iniciar();
+    s.ev.emit('connection.update', { connection: 'open' });
+    const toque = (nome, id, bytes) => ({ pollUpdateMessageKey: { id }, vote: { selectedOptions: nome ? [bytes ? bytes(sha(nome)) : new Uint8Array(sha(nome))] : [] } });
+    const emitir = async (...pollUpdates) => { s.ev.emit('messages.update', [{ key: { id: 'ENQ1' }, update: { pollUpdates } }]); await new Promise(setImmediate); await new Promise(setImmediate); };
+    await emitir(toque('Não tomei', 'V1'));
+    assert.deepEqual(votos, [['Não tomei', '200@s.whatsapp.net']]);
+    assert.ok(logs.some((l) => /toque na enquete: "Não tomei"/.test(l)), 'o toque fica no log');
+    await emitir(toque('Não tomei', 'V1'));
+    assert.equal(votos.length, 1, 'o mesmo toque entregue duas vezes vale uma');
+    await emitir(toque('Tomei', 'V2'));
+    await emitir(toque('Tomei', 'V3', (b) => b)); // tocar de novo na mesma opção (Buffer) vale
+    assert.deepEqual(votos.map((v) => v[0]), ['Não tomei', 'Tomei', 'Tomei']);
+    await emitir(toque(null, 'V4'));
+    assert.equal(votos.length, 3, 'voto retirado não faz nada');
+    assert.ok(!logs.some((l) => /não bate/.test(l)), 'voto retirado não é defeito');
+    await emitir({ pollUpdateMessageKey: { id: 'V5' }, vote: { selectedOptions: [new Uint8Array(sha('Opção que não existe'))] } });
+    assert.equal(votos.length, 3);
+    assert.ok(logs.some((l) => /não bate com nenhuma das opções/.test(l)), 'toque que não casa com opção nenhuma vai para o log');
+    await emitir(toque('Tomei', 'V6'), toque('Não tomei', 'V7')); // dois toques no mesmo aviso: na ordem
+    assert.deepEqual(votos.slice(3).map((v) => v[0]), ['Tomei', 'Não tomei']);
+  } finally { await motor.destruir(); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('avisos (Baileys 7.2 de verdade): enquete criada, toque cifrado, decifrado pela biblioteca e entregue como a opção escolhida (não "Unknown")', async (t) => {
+  const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
+  const { EventEmitter } = require('node:events');
+  const { pathToFileURL } = require('node:url');
+  const { criarMotorBaileys, criarLoggerBaileys } = require('./avisos-baileys');
+  let B, processar, cripto;
+  try { // usa as peças internas do Baileys; se uma versão nova mudar o desenho delas, o teste se explica e pula em vez de travar o reinício
+    B = await import('@whiskeysockets/baileys');
+    const raiz = path.dirname(require.resolve('@whiskeysockets/baileys/package.json'));
+    processar = (await import(pathToFileURL(path.join(raiz, 'lib/Utils/process-message.js')).href)).default;
+    cripto = (await import(pathToFileURL(path.join(raiz, 'lib/Utils/message-secret-crypto.js')).href)).messageSecretCrypto;
+    if (typeof processar !== 'function' || typeof cripto.encryptAddon !== 'function' || !B.proto || !B.generateWAMessageContent) throw new Error('peças não encontradas');
+  } catch (e) { return t.skip('não deu para usar o Baileys por dentro (' + e.message + ')'); }
+  const logs = [], logsMotor = [];
+  const logger = criarLoggerBaileys((x) => logs.push(x));
+  const conteudo = await B.generateWAMessageContent({ poll: { name: '🔔 Remédio da manhã: já tomou?', values: ['Tomei', 'Não tomei'], selectableCount: 1 } }, { logger, options: {}, getUrlInfo: undefined, upload: undefined });
+  const segredo = conteudo.messageContextInfo.messageSecret;
+  assert.equal(segredo.length, 32, 'a enquete de verdade leva um segredo de 32 bytes');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-toque-real-'));
+  const pasta = path.join(base, '.sessao-avisos-baileys'); fs.mkdirSync(pasta, { recursive: true });
+  const bytes = (_, v) => (v instanceof Uint8Array ? { type: 'Buffer', data: Buffer.from(v).toString('base64') } : (v && v.type === 'Buffer' && Array.isArray(v.data) ? { type: 'Buffer', data: Buffer.from(v.data).toString('base64') } : v));
+  fs.writeFileSync(path.join(pasta, 'enquetes.json'), JSON.stringify([['POLL1', { message: conteudo, jid: '5547999990000@s.whatsapp.net' }]], bytes));
+  const s = { ev: new EventEmitter(), user: { id: '554793383818:2@s.whatsapp.net' }, end() {}, presenceSubscribe: async () => {}, sendPresenceUpdate: async () => {} };
+  let opcoes; const votos = [];
+  const lib = { ...B, default: (o) => { opcoes = o; return s; }, useMultiFileAuthState: async () => ({ state: {}, saveCreds() {} }), fetchLatestBaileysVersion: async () => ({}) };
+  const motor = criarMotorBaileys({ base, log: (x) => logsMotor.push(x), onQr() {}, onPronto() {}, onMensagem() {}, onVoto: async (nome, jid) => { votos.push([nome, jid]); }, onCaiu() {}, carregarBaileys: async () => lib });
+  const sha = (x) => crypto.createHash('sha256').update(Buffer.from(x)).digest();
+  const votar = async (opcao, id, { segredoDoToque = segredo, alvo = 'POLL1' } = {}) => {
+    const iv = crypto.randomBytes(12);
+    const plano = B.proto.Message.PollVoteMessage.encode({ selectedOptions: opcao ? [sha(opcao)] : [] }).finish();
+    const enc = cripto.encryptAddon(plano, segredoDoToque, iv, alvo, { originalSender: '554793383818@s.whatsapp.net', addonSender: '11223344556677@lid' }, 'Poll Vote');
+    const msg = { key: { remoteJid: '11223344556677@lid', remoteJidAlt: '5547999990000@s.whatsapp.net', fromMe: false, id },
+      message: { pollUpdateMessage: { pollCreationMessageKey: { remoteJid: '554793383818@s.whatsapp.net', fromMe: true, id: alvo }, vote: { encPayload: enc, encIv: iv }, senderTimestampMs: Date.now() } },
+      messageTimestamp: Math.floor(Date.now() / 1000) };
+    await processar(msg, { shouldProcessHistoryMsg: false, ev: s.ev, creds: { me: { id: '554793383818:2@s.whatsapp.net', lid: '99887766554433:2@lid' } },
+      signalRepository: { lidMapping: { getPNForLID: async () => undefined, getLIDForPN: async () => undefined } }, logger, options: {}, getMessage: opcoes.getMessage, upsertType: 'notify' });
+    await new Promise(setImmediate); await new Promise(setImmediate);
+  };
+  try {
+    await motor.iniciar();
+    s.ev.emit('connection.update', { connection: 'open' });
+    await votar('Não tomei', 'VOTO1');
+    assert.deepEqual(votos, [['Não tomei', '5547999990000@s.whatsapp.net']], 'o toque decifrado pela biblioteca de verdade chega como "Não tomei"');
+    await votar('Não tomei', 'VOTO1');
+    assert.equal(votos.length, 1, 'o mesmo toque entregue duas vezes vale uma');
+    await votar('Tomei', 'VOTO2');
+    assert.deepEqual(votos.map((v) => v[0]), ['Não tomei', 'Tomei']);
+    await votar(null, 'VOTO3');
+    assert.equal(votos.length, 2, 'voto retirado não faz nada');
+    assert.deepEqual(logs, [], 'sem falha de decifragem até aqui');
+    await votar('Tomei', 'VOTO4', { segredoDoToque: crypto.randomBytes(32) }); // segredo que não é o da enquete: não decifra
+    assert.equal(votos.length, 2);
+    assert.ok(logs.some((l) => /não consegui decifrar um toque em enquete \(motivo: decrypt-failed/.test(l)), 'a falha de decifragem agora aparece no log: ' + JSON.stringify(logs));
+    await votar('Tomei', 'VOTO5', { alvo: 'ENQUETE-QUE-NAO-TENHO' });
+    assert.ok(logs.some((l) => /motivo: parent-missing/.test(l)), 'toque numa enquete que a ponte não tem também aparece no log');
+  } finally { await motor.destruir(); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('empresas: cobrança de resposta e atendimento encerrado viram enquete (toque), com o texto como reserva', async (t) => {
+  const { criarEmpresas, comandoDoToque } = require('./empresas');
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 12, 12, 0, 0).getTime() }); // a cobrança só roda entre 8h e 21h
+  const agora = Date.now();
+  const montar = (perguntar) => {
+    const av = [], enq = [];
+    const e = { empresas: { protocolos: {}, espera: { closet: { desde: agora - 25 * 3600000, avisos: 0 } } } };
+    const m = criarEmpresas({ estado: e, salvarEstado() {}, avisar: async (x) => av.push(x), ...(perguntar ? { perguntar: perguntar(enq) } : {}) });
+    return { m, av, enq, e };
+  };
+  const a = montar((enq) => async (titulo, opcoes) => { enq.push([titulo, opcoes]); return true; });
+  await a.m.tique();
+  assert.deepEqual(a.enq, [['⏳ closet não respondeu há 25 h. Quer que eu cobre uma resposta?', ['Cobrar closet', 'Deixar assim']]]);
+  assert.deepEqual(a.av, [], 'com a enquete, não manda o texto pedindo para digitar');
+  assert.equal(a.e.empresas.espera.closet.avisos, 1);
+  await a.m.recebida({ apelido: 'nio-oficial' }, 'O atendimento foi encerrado por falta de resposta.');
+  assert.deepEqual(a.enq[1], ['⚠️ nio-oficial: o atendimento foi encerrado por falta de resposta. Quer que eu reabra a conversa?', ['Reabrir nio-oficial', 'Deixar assim']]);
+  // sem enquete (não deu, deu erro ou nem existe): cai no texto com o comando
+  for (const [nome, perg] of [['enquete não saiu', () => async () => false], ['enquete deu erro', () => async () => { throw new Error('sem rede'); }], ['sem enquete', null]]) {
+    const b = montar(perg);
+    await b.m.tique();
+    assert.equal(b.av.length, 1, nome);
+    assert.match(b.av[0], /closet não respondeu há 25 h\. Quer que eu cobre uma resposta\? \(diga: \*cobra closet\*\)/, nome);
+  }
+  // o toque vira o mesmo comando digitado
+  assert.equal(comandoDoToque('Cobrar closet'), 'cobra closet');
+  assert.equal(comandoDoToque('Reabrir nio-oficial'), 'reabre nio oficial');
+  assert.equal(comandoDoToque('Deixar assim'), 'deixar assim');
+  for (const x of ['Tomei', 'Cobrar', 'Descartar 3', '', null]) assert.equal(comandoDoToque(x), null, String(x));
+});
+
+test('agente: "cobra closet" e "reabre closet" valem no grupo e nos avisos, só para contato que existe, e não saem duas vezes em 15 minutos', async () => {
+  const { criarAgente } = require('./agente');
+  const { definirRemoto } = require('./rascunho');
+  const estado = { perfis: {}, perfilContato: {}, missoes: {}, empresas: { protocolos: {}, espera: { closet: { desde: Date.now() - 25 * 3600000, avisos: 1 } } } };
+  const contatos = {
+    closet: { apelido: 'closet', numero: '5547999990001', permissao: 'responder', chatId: '5547999990001@c.us', tipo: 'empresa' },
+    'nio-oficial': { apelido: 'nio-oficial', numero: '5547999990002', permissao: 'responder', chatId: '5547999990002@c.us', tipo: 'empresa' },
+    leitura: { apelido: 'leitura', numero: '5547999990003', permissao: 'ler', chatId: '5547999990003@c.us' },
+  };
+  const enviados = [], entradas = [];
+  const agente = criarAgente({ cfg: { claudeCaminho: process.execPath }, estado, salvarEstado() {}, log() {}, contatoPorApelido: (a) => contatos[a],
+    enviar: async (c, texto) => { enviados.push([c.apelido, texto]); return true; }, avisarSlack: async () => {} });
+  definirRemoto(async ({ entrada }) => { entradas.push(String(entrada)); return 'RESPOSTA: Olá! Teria alguma novidade sobre o assunto em aberto?'; });
+  try {
+    const um = await agente.comandoMeta('cobra closet', 'Cobra closet');
+    assert.match(um, /cobrando uma resposta de \*closet\* agora/);
+    assert.match(um, /grupo Meu/);
+    assert.deepEqual(enviados, [['closet', 'Olá! Teria alguma novidade sobre o assunto em aberto?']], 'o agente mandou a cobrança à empresa');
+    assert.match(entradas[0], /cobrar uma resposta/);
+    assert.match(entradas[0], /25 h/, 'a instrução diz há quantas horas a empresa não responde');
+    assert.match(await agente.comandoMeta('cobra closet', 'cobra closet'), /já fiz há poucos minutos/, 'o mesmo pedido não sai duas vezes seguidas');
+    assert.equal(enviados.length, 1);
+    assert.match(await agente.comandoMeta('reabre closet', '*Reabre closet*'), /reabrindo a conversa com \*closet\*/, 'negrito do WhatsApp e maiúsculas não atrapalham');
+    assert.equal(enviados.length, 2);
+    assert.match(entradas[1], /reabrir a conversa/);
+    // apelido com hífen, dito de outros jeitos
+    assert.match(await agente.comandoMeta('cobra a nio oficial', 'Cobra a nio-oficial!'), /\*nio-oficial\*/);
+    // não é contato conhecido, ou é pedido livre: segue o caminho normal (no grupo, o roteador entende)
+    assert.equal(await agente.comandoMeta('cobra fulano', 'cobra fulano'), null);
+    assert.equal(await agente.comandoMeta('cobra closet sobre o orcamento de ontem', 'cobra closet sobre o orçamento de ontem'), null);
+    assert.equal(await agente.comandoMeta('cobrar', 'cobrar'), null);
+    // contato só de leitura: explica em vez de falar com ele
+    assert.match(await agente.comandoMeta('cobra leitura', 'cobra leitura'), /Não consegui cobrar \*leitura\*: .*só leitura/);
+    assert.equal(enviados.length, 3);
+  } finally { definirRemoto(null); }
+});
+
+test('financas: saldo e extrato falam o nome curto do banco e tiram o lixo da descrição', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { criarFinancas, linhasDeContas, limparDescricao } = require('./financas');
+  assert.equal(limparDescricao('Pagamento efetuado|UNIFIQUE          TELECOM'), 'UNIFIQUE TELECOM');
+  assert.equal(limparDescricao('PIX | Maria   Souza'), 'PIX · Maria Souza');
+  assert.equal(limparDescricao(null), '');
+  assert.deepEqual(linhasDeContas([{ name: 'Nu Pagamentos S.A. - Instituição de Pagamento', balance: 123.4 }, { name: 'Outra', balance: 0 }, { name: 'Mais uma', balance: 0 }]), ['• Nubank: R$ 123,40', '• 2 sem saldo']);
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fin2-'));
+  fs.writeFileSync(path.join(base, 'segredos.json'), JSON.stringify({ pluggy: { clientId: 'teste', clientSecret: 'teste', itemIds: ['I1'] } }));
+  const fetchReal = global.fetch;
+  const ok = (j) => ({ ok: true, status: 200, json: async () => j });
+  global.fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith('/auth')) return ok({ apiKey: 'k' });
+    if (u.includes('/accounts?')) {
+      return ok({ results: [
+        { id: 'a1', name: 'Nu Pagamentos S.A. - Instituição de Pagamento', type: 'BANK', subtype: 'CHECKING_ACCOUNT', balance: 250.5 },
+        { id: 'a2', name: 'Cartão Nubank', type: 'CREDIT', subtype: 'CREDIT_CARD', balance: 99.9 },
+        { id: 'a3', name: 'Conta velha', type: 'BANK', subtype: 'SAVINGS_ACCOUNT', balance: 0 },
+      ] });
+    }
+    if (u.includes('/v2/transactions')) return ok({ results: u.includes('accountId=a1') ? [{ id: 't1', type: 'DEBIT', amount: -42.5, date: '2026-12-10T00:00:00Z', description: 'Pagamento efetuado|UNIFIQUE          TELECOM' }] : [] });
+    throw new Error('chamada inesperada: ' + u);
+  };
+  try {
+    const f = criarFinancas({ base, estado: {}, salvarEstado() {}, claude: async () => '' });
+    const saldo = await f.comando('saldo');
+    assert.match(saldo, /Em conta: R\$ 250,50/);
+    assert.match(saldo, /• Nubank: R\$ 250,50/);
+    assert.match(saldo, /• 1 sem saldo/);
+    assert.match(saldo, /Cartões \(o que o banco mostra\): R\$ 99,90/);
+    assert.ok(!/Nu Pagamentos|CHECKING_ACCOUNT/.test(saldo), 'nada de nome técnico do banco');
+    const extrato = await f.comando('extrato');
+    assert.match(extrato, /• 10\/12 R\$ 42,50 UNIFIQUE TELECOM/);
+    assert.ok(!/Pagamento efetuado/.test(extrato));
+  } finally { global.fetch = fetchReal; }
+});
+
+test('saude: a conferência antes de reiniciar olha todos os .js da pasta, inclusive os novos', () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-sint-'));
+  fs.writeFileSync(path.join(base, 'bom.js'), 'module.exports = 1;\n');
+  fs.writeFileSync(path.join(base, 'intencoes-nova.js'), 'const = ;\n'); // arquivo que nunca esteve numa lista à mão
+  fs.writeFileSync(path.join(base, 'teste.js'), "console.log('1 passaram, 0 falharam');\n");
+  const r = require('./saude').rodarTestes(base);
+  assert.equal(r.ok, false);
+  assert.match(r.resumo, /erro de sintaxe em intencoes-nova\.js/);
+  fs.writeFileSync(path.join(base, 'intencoes-nova.js'), 'module.exports = 2;\n');
+  assert.equal(require('./saude').rodarTestes(base).ok, true);
+});

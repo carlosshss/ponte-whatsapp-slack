@@ -1,0 +1,117 @@
+// Cofre local: o que você pede no grupo para salvar (senha, número, documento,
+// ingresso...) fica só neste PC, na pasta "cofre".
+// - Textos (senhas, números, anotações) ficam em cofre\itens.enc, criptografados
+//   (AES-256-GCM) com uma chave protegida pelo Windows (DPAPI): só a sua conta
+//   de usuário neste PC consegue abrir.
+// - Arquivos (PDF, imagem, ingresso) ficam em cofre\arquivos, para abrir no PC.
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+
+function dpapi(acao, base64) {
+  // acao: 'Protect' ou 'Unprotect' (conta do usuário atual)
+  const script = 'Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); ' +
+    `[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::${acao}($b,$null,'CurrentUser'))`;
+  return execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script],
+    { input: base64, encoding: 'utf8', windowsHide: true }).trim();
+}
+
+function nomeSeguro(nome) {
+  return String(nome || 'arquivo').replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 100) || 'arquivo';
+}
+
+function criarCofre({ pasta, log }) {
+  const ARQ_CHAVE = path.join(pasta, 'chave.dpapi');
+  const ARQ_ITENS = path.join(pasta, 'itens.enc');
+  const PASTA_ARQ = path.join(pasta, 'arquivos');
+  let chave = null;
+  let itens = null;
+
+  function abrirChave() {
+    if (chave) return chave;
+    fs.mkdirSync(PASTA_ARQ, { recursive: true });
+    if (fs.existsSync(ARQ_CHAVE)) {
+      chave = Buffer.from(dpapi('Unprotect', fs.readFileSync(ARQ_CHAVE, 'utf8')), 'base64');
+    } else {
+      chave = crypto.randomBytes(32);
+      fs.writeFileSync(ARQ_CHAVE, dpapi('Protect', chave.toString('base64')), 'utf8');
+      log('cofre: criado em ' + pasta);
+    }
+    return chave;
+  }
+
+  function carregar() {
+    if (itens) return itens;
+    abrirChave();
+    if (!fs.existsSync(ARQ_ITENS)) return (itens = []);
+    const b = fs.readFileSync(ARQ_ITENS);
+    const dec = crypto.createDecipheriv('aes-256-gcm', chave, b.subarray(0, 12));
+    dec.setAuthTag(b.subarray(12, 28));
+    itens = JSON.parse(Buffer.concat([dec.update(b.subarray(28)), dec.final()]).toString('utf8'));
+    return itens;
+  }
+
+  function gravar() {
+    const iv = crypto.randomBytes(12);
+    const enc = crypto.createCipheriv('aes-256-gcm', abrirChave(), iv);
+    const dados = Buffer.concat([enc.update(JSON.stringify(itens), 'utf8'), enc.final()]);
+    const tmp = ARQ_ITENS + '.tmp';
+    fs.writeFileSync(tmp, Buffer.concat([iv, enc.getAuthTag(), dados]));
+    fs.renameSync(tmp, ARQ_ITENS);
+  }
+
+  function novoId() {
+    const usados = new Set(carregar().map((i) => i.id));
+    let n = carregar().length + 1;
+    while (usados.has(String(n))) n++;
+    return String(n);
+  }
+
+  return {
+    pasta,
+
+    /** Lista para o Sonnet escolher: só id, tipo, título e se tem arquivo (nunca o conteúdo). */
+    resumo() {
+      return carregar().map((i) => ({ id: i.id, tipo: i.tipo, titulo: i.titulo, arquivos: i.arquivos.length, criado: i.criado }));
+    },
+
+    /** arquivos: [{ nome, mimetype, buffer }] */
+    salvar({ tipo, titulo, conteudo }, arquivos = []) {
+      const lista = carregar();
+      const id = novoId();
+      const salvos = [];
+      for (const a of arquivos) {
+        const nome = `${id}-${nomeSeguro(a.nome)}`;
+        fs.writeFileSync(path.join(PASTA_ARQ, nome), a.buffer);
+        salvos.push({ nome: nomeSeguro(a.nome), arquivo: nome, mimetype: a.mimetype || 'application/octet-stream' });
+      }
+      const item = { id, tipo, titulo, conteudo: conteudo || '', arquivos: salvos, criado: new Date().toISOString() };
+      lista.push(item);
+      gravar();
+      log(`cofre: salvo #${id} (${tipo}${salvos.length ? `, ${salvos.length} arquivo(s)` : ''})`);
+      return item;
+    },
+
+    /** Item completo, com o caminho de cada arquivo. */
+    pegar(id) {
+      const i = carregar().find((x) => x.id === String(id));
+      if (!i) return null;
+      return { ...i, arquivos: i.arquivos.map((a) => ({ ...a, caminho: path.join(PASTA_ARQ, a.arquivo) })) };
+    },
+
+    apagar(id) {
+      const lista = carregar();
+      const k = lista.findIndex((x) => x.id === String(id));
+      if (k < 0) return null;
+      const [i] = lista.splice(k, 1);
+      for (const a of i.arquivos) fs.rm(path.join(PASTA_ARQ, a.arquivo), { force: true }, () => {});
+      gravar();
+      log(`cofre: apagado #${i.id}`);
+      return i;
+    },
+  };
+}
+
+module.exports = { criarCofre };

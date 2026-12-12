@@ -1,0 +1,40 @@
+{
+  "display_information": {
+    "name": "Ponte WhatsApp",
+    "description": "Espelha conversas autorizadas do WhatsApp em canais do Slack",
+    "background_color": "#128c7e"
+  },
+  "features": {
+    "bot_user": {
+      "display_name": "Ponte WhatsApp",
+      "always_online": true
+    }
+  },
+  "oauth_config": {
+    "scopes": {
+      "bot": [
+        "channels:history",
+        "channels:join",
+        "channels:manage",
+        "channels:read",
+        "chat:write",
+        "chat:write.customize",
+        "files:write",
+        "incoming-webhook",
+        "pins:write",
+        "reactions:read",
+        "reactions:write",
+        "users:read"
+      ]
+    }
+  },
+  "settings": {
+    "event_subscriptions": {
+      "bot_events": ["message.channels", "reaction_added"]
+    },
+    "interactivity": { "is_enabled": false },
+    "org_deploy_enabled": false,
+    "socket_mode_enabled": true,
+    "token_rotation_enabled": false
+  }
+}

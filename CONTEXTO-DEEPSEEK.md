@@ -1,0 +1,128 @@
+# Contexto para continuar o projeto (entregue ao DeepSeek)
+
+Leia este arquivo inteiro antes de mexer em qualquer coisa. Ele resume o projeto, as regras do dono e o estado do trabalho em 11/12/2026, quando o limite de uso do Claude estava acabando. Detalhes de configuração estão no `LEIAME.md` (seções 5q, 5r e 5s).
+
+## 1. O que é
+A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10, notebook Dell Latitude E5430, 8 GB de RAM) na pasta `Downloads\Nova pasta\ponte-whatsapp-slack`.
+- O dono é **Carlos Henrique** (Rio do Sul, SC, fala português). O número principal de WhatsApp é do pai dele, Júlio César da Silva; Carlos administra com autorização.
+- A ponte espelha conversas do WhatsApp no Slack, rascunha respostas com o Claude Code local e tem um **agente** que recebe pedidos do dono no grupo de WhatsApp **"Meu"** (e no canal Slack #wa-controle).
+- Bibliotecas: `whatsapp-web.js` 1.34.8 (número principal, usa Chrome), `@whiskeysockets/baileys` 7.2.0 (número de avisos), Slack Bolt.
+- IA: Claude Code local via `perguntarAoClaude(exe, modelo, entrada, sistema, opcoes)` em `rascunho.js`. Haiku classifica e faz tarefas de fundo, Sonnet rascunha/lê notas/implementa, Opus só em caso difícil. Fallback de texto: ChatGPT (plano, via Codex CLI) → DeepSeek.
+
+## 2. Regras do dono (valem sempre)
+- **Nunca enviar nada a contatos reais em testes.** Mensagens de teste só no grupo "Meu".
+- Só mensagens do próprio dono (fromMe) no grupo "Meu" valem como pedido. Nunca de contatos nem texto encaminhado.
+- Nunca passar códigos de verificação ou senhas a contatos. O cofre fica no PC; itens senha/perfil nunca vão a contatos.
+- Sem a assinatura "O envio foi feito usando Claude".
+- Qualquer coisa que dependa de decisão dele: parar, avisar no celular e no Windows, esperar.
+- Compras e dinheiro: só com "sim" explícito dele. A ponte nunca compra, nunca move dinheiro, Pluggy é só leitura.
+- Com pessoa: enviar só o que ele pedir e mostrar antes. Com empresa: seguir sozinho e chamá-lo só para decisões.
+- Documentos para a Caixa: mostrar resumo antes de enviar.
+- Perfis separados: nunca mostrar dados de um perfil que não seja o ativo, a menos que ele peça.
+- Chat o mais **enxuto** possível. Tudo que não é resposta direta a comando é opcional e começa desligado (OCR, mensagens de andamento). Detalhe vai para o painel.
+- **Reiniciar a ponte só com o ok dele** ("reinicia"). Antes de reiniciar: `Test-NetConnection web.whatsapp.com -Port 443` precisa dar True.
+- O dono cria contas na nuvem e entrega credenciais por conta própria. Nunca digite senha, CPF ou cartão dele.
+
+## 3. Como operar
+- **Testes**: `node teste.js` deve dar 48 passam, 0 falham (eram 39 em 11/12; subiu com o barramento e a retentativa de rede). Rode `node --check arquivo.js` depois de cada edição.
+- **Reiniciar**: `POST http://127.0.0.1:3999/reiniciar` roda os testes e reinicia via `iniciar.bat`. Depois espere a linha "Ponte funcionando" **depois da última** "Reiniciando (pedido" em `ponte.log`. A conexão do WhatsApp pode levar mais de 1 minuto; não reinicie de novo enquanto conecta.
+- **Estado**: `estado.json` é escrito de memória pelo processo em execução. Editar o arquivo com a ponte ligada é inútil (sobrescreve). Use comandos da ponte.
+- **Normalização de comandos**: `u.normalizarOpcao` troca tudo que não é letra/número por espaço (tira `/`, `,`, `-`, `:`). Comandos com data, preço ou link recebem o texto "suave" (sem acento e minúsculo, mesmo tamanho).
+- **Cadeia de comandos do grupo** (`comandoGrupoReal` em `ponte.js`): melhorias → opções → banco → avisos → lembretes → compromissos → empresas → extras → bem-estar → mercado → grupos → finanças → caixa. Todo handler assíncrono precisa de `await`.
+- **Endpoints locais (só 127.0.0.1:3999)**: `/teste-comando?t=` roda um comando do grupo sem enviar nada; `/teste-acao?a=<json>` executa uma ação do agente e posta no grupo; `/depurar-grupo?n=&len=` lista as últimas mensagens do grupo; `/teste-foto?tipo=nota|produto|prato&n=` processa uma foto já enviada ao grupo. Com `curl` no Git Bash os acentos quebram: use Python com `urllib.parse.quote`.
+- Estrutura dos módulos: ver os arquivos `*.js` (cada `criarXxx({...})` recebe `estado`, `salvarEstado`, `log`, etc.).
+
+## 4. O que está pronto (já funcionando e testado)
+- Pesquisa na web pelo grupo, avisos por tipo ligáveis/desligáveis, lembretes, remédio, agenda, prazos, gastos por categoria, combustível (bruto, devolvido, líquido), estoque, vigias de preço, rastreio, calorias e água, nota fiscal (foto com legenda "nota"), foto de produto no mercado (vigia preço na internet, uma vez por dia).
+- **Painel web** em `painel.js` + `painel-web/` na porta 3998, **acessível na rede local** (`http://192.168.1.4:3998/`), só senha (hash scrypt em `painel-senha.json`), 5 tentativas / 15 min, sessão 2 h, token CSRF, sem cofre. A senha já foi definida pelo dono com `node senha-painel.js`.
+- **Melhorias pelo grupo** (`melhorias.js`): `melhoria <ideia>` abre conversa, `melhoria N <resposta>` continua, `fazer N` implementa **numa cópia só de código**, `aplicar N` copia para a ponte real (com backup), `descartar N`. Nunca reinicia sozinho. Máximo 5 por dia. O agente também reconhece frases como "aplica essa melhoria". O DeepSeek gera as edições (blocos BUSCAR/TROCAR) e o Claude revisa; se falhar, o Claude Code faz.
+- **Número de avisos em Baileys** (`avisos-baileys.js`): código pronto, **não testado ao vivo** (falta o dono escanear o QR: `avisos ligar` no grupo). Medidas anti-bloqueio: identificação como navegador, sem histórico, lê antes de responder, "digitando" proporcional, mínimo 4 s entre envios, 40 envios/h, reconexão com espera crescente (máx. 5), sem reconexão após código 401/403/463/475.
+- **Retomada após ficar fora**: pedidos do grupo com mais de 30 min viram um aviso "refazer / ignorar"; a janela da Pluggy cobre o tempo fora.
+- Respostas opcionais (`opcoes.js`): `ocr`, `status`, `detalhes` começam desligados.
+- Resumo da manhã com rotas (carro/moto/Uber, hora de sair) e gastos por categoria: código pronto, depende da chave do Maps.
+- Saídas bancárias sem explicação (`banco.js`): pronto, depende da Pluggy.
+
+## 5. Trabalho em andamento / pendente
+1. **IA de reserva** (`ia-externa.js`, `rascunho.js`): implementada hoje, **sem teste real**. Cadeia para chamadas de texto sem ferramentas quando o Claude falha: ChatGPT pelo plano (Codex CLI, `codex exec --sandbox read-only --skip-git-repo-check -` com o prompt via stdin, flags não verificadas) → DeepSeek (API OpenAI-compatível em `https://api.deepseek.com/chat/completions`, modelo `deepseek-chat`), com aviso no grupo antes do DeepSeek (1 por 30 min). Falta o dono: instalar o Codex (`npm i -g @openai/codex`, `codex login` com a conta ChatGPT) e criar a chave DeepSeek em `segredos.json` (`"deepseek": {"chave": ""}`). Depois: reiniciar e conferir a linha "IA de reserva: ..." no log; testar a cadeia derrubando o Claude de propósito é difícil, então valide com uma chamada direta.
+2. **Número de avisos**: o dono precisa escanear o QR. Depois validar `avisos teste`, enquetes (votos de "Tomei"/"Bebi"), foto/áudio/texto recebidos e o reconhecimento do dono (WhatsApp novo usa LID; `estado.avisos.donoLid`).
+3. **Pluggy/Nubank**: o dono ainda vai criar a conta em dashboard.pluggy.ai e preencher `segredos.json` (`pluggy.clientId/clientSecret/itemIds`). A conta do salário é a cooperativa **Viacredi (Ailos)**; não achei conector dela na Pluggy (a lista oficial é `/connectors?isOpenFinance=true`). Depois: validar saldo, extrato e o pedido de explicação das saídas.
+4. **Google Maps** (rotas do resumo): falta a chave em `segredos.json` (`mapas.chave`, `mapas.casa`).
+5. **Migrar o número principal para Baileys**: o dono autorizou, mas só **depois** de testar bem o número de avisos. É grande (1 a 2 semanas): o whatsapp-web.js é usado para tocar em menus, "Ler mais", prints e `_data`, que no Baileys não existem. Fazer em etapas, mantendo o whatsapp-web.js de reserva.
+6. **Corte de cabelo automático (Black Barber)**: precisa do contato dele e sempre passar pelo dono antes de enviar.
+7. **Melhoria 2 aberta** (previsão do tempo no resumo das 08:30 via Open-Meteo): espera o dono dizer `fazer 2` ou `descartar 2`.
+8. **S20 como servidor dos WhatsApps (Termux + Baileys)**: só pesquisa feita; o dono quer testar. Riscos: Android mata processos longos; bateria inchando no carregador (limitar a 80%). O core ficaria aqui no PC por enquanto.
+9. **RAM**: notebook com 2 slots ocupados (4+4 GB DDR3 SODIMM 1600), máximo 16 GB. O dono pensa em trocar um pente por 8 GB (total 12 GB).
+10. Fora do escopo agora: Oracle VM (esperando o IP público dele), Google OAuth, criptografia de dados em disco, atalho do Siri, Tuya (energia).
+
+## 6. Armadilhas conhecidas
+- O classificador de permissões do Claude Code bloqueou criar um servidor RPC sem autenticação que executa código na página do navegador. Não recrie isso; qualquer divisão da ponte em processos deve usar operações fixas, só localhost e token.
+- `estado.json` sobrescrito ao reiniciar: nunca edite com a ponte ligada.
+- A leitura de preços na internet é irregular (Shopee/Amazon bloqueiam). Confira links antes de confiar.
+- Modelos de IA com nomes que mudam (`gpt-4o-mini`, `deepseek-chat`): confira a lista atual antes de trocar.
+- Nenhum segredo deve aparecer em log, chat ou neste arquivo. Chaves ficam em `segredos.json` (nunca copie para a pasta `melhorias`, que só leva código).
+
+## 7. Como o DeepSeek deve trabalhar aqui
+- Mudanças pequenas e focadas. Siga o estilo do código e o português do projeto.
+- Depois de cada mudança: `node --check`, `node teste.js`, e só então peça ao dono para reiniciar.
+- Responda ao dono curto, com a recomendação primeiro, dizendo o que foi testado e o que **não** foi.
+- Nunca declare algo como feito sem ter rodado.
+
+## 8. Decisões do dono (11/12/2026) — não reabrir sem ele pedir
+- **Tudo fica local, no notebook.** VPS (Oracle, Google, AWS) descartada e S20 como servidor descartado por enquanto. O assunto está encerrado.
+- **Número principal NUNCA em Baileys**: ele fica no `whatsapp-web.js` (`.sessao-whatsapp`). A recusa do Baileys vale para o número pessoal.
+- **Número de avisos**: na prática o padrão do código (`motor = 'baileys'`) prevaleceu — conectado em 11/12 como 5547933838183, sessão em `.sessao-avisos-baileys`, e funcionou (teste 🔔 enviado). Se o dono pedir, troca-se para `motor: 'web'` (segundo Chrome, ~500 MB) e é preciso escanear o QR de novo.
+- **WhatsApp pessoal no PC**, no IP de casa. Nunca em IP de datacenter (risco de ban).
+- Notebook: trocar um pente de 4 GB por 8 GB quando ele comprar (12 GB no total; máximo 16 GB).
+- **Conexão entre agentes**: `barramento.js` é o método aprovado — HTTP em 127.0.0.1, token em `barramento/token.txt`, fila em `barramento/journal.jsonl`. Agente novo usa `conectar(nome, { base })`.
+
+## 9. O que mudou em 11/12/2026 (sem reiniciar a ponte)
+- `barramento.js` novo: publicar/assinar/pedir/responder/batida/status, com fila em disco e token. 3 testes novos.
+- `ia-externa.js`: `ehTransitorio()` e `tentar()`; a reserva (Codex → DeepSeek) repete uma vez após 5 s e 15 s **só** em falha de rede. Sem reserva configurada, o erro agora é `semReserva` e o erro real do Claude é preservado.
+- `rascunho.js`: erro de rede do Claude vira `e.transitorio`.
+- `vigia.js` novo: confere `/status` da ponte e só dá o "oi" ao Healthchecks quando o WhatsApp está conectado (fora do tempo `VIGIA_FORA`, padrão 15 min, ele cala — é assim que o e-mail sai). Rode `node vigia.js uma-vez` para conferir. Sem `HEALTHCHECKS_URL` no `.env` ele só registra no log. Testado ao vivo: ponte ok, WhatsApp conectado. `HEALTHCHECKS_URL` configurada e ping confirmado (`ping: true`); `VIGIA_FORA=5`. Sobe junto com o `iniciar.bat`. Armadilha: timer `unref` matava o processo como serviço; e `process.exit` com soquete aberto estourava `uv_handle_closing` no Windows — os dois corrigidos.
+- `agente.js`: pedido do grupo com erro de rede volta a leitura (`grupoVistoAte`) e é retentado em 2 min, até 3 vezes; depois avisa e para.
+- **Pluggy (11/12)**: chaves reais em `segredos.json` (cliente `a71fc0fe-…`). Login/auth OK. Item demo criado pela API: `6b7b804a-7280-4b45-bdc6-8bf83a5e9e05` (Pluggy Bank, status UPDATED, saldo/extrato/assinaturas testados com dados fictícios). Webhook cadastrado no painel: `https://webhook.site/e92ab9db-4365-4c37-aa22-322d1ca5a13f` evento `all` — **comprovado**, a Pluggy entregou `item/created` e `item/login_succeeded`. A API **não** deixa criar webhook (403: só painel). O dono **solicitou** o acesso à produção em 11/12 (aprovação manual, demora dias).
+- **Status das IAs + DeepSeek assume tudo (11/12)**: `status-ia.js` responde `ia status`, `status dos agentes`, `o que esta rodando` (motores, melhorias, conversas, uso do dia) e controla `ia assumir` / `ia voltar`. `estado.iaModo = 'deepseek'` faz o texto ir direto ao DeepSeek (`rascunho.definirPreferencia`); fotos/PDF/web continuam no Claude. Painel ganhou o cartão "Agentes de IA" com o botão de troca (`POST /api/ia`). Testado: com modo deepseek e caminho do Claude inválido, respondeu "Assumido" em 1 s.
+- **Erro cometido e corrigido**: esqueci de exportar `definirPreferencia` em `rascunho.js`; a ponte ficou **35 s em loop de queda** ("Iniciando a ponte..." repetido). Sintoma: log repete "Iniciando a ponte" e a 3999 não responde. Diagnóstico: parar o `iniciar.bat`, rodar `node ponte.js` com saída em arquivo. Lição: ao criar função usada pelo `ponte.js`, conferir o `module.exports`.
+- `vigia.js`: instância única (trava na porta 3995) — o `iniciar.bat` chamava um vigia novo a cada boot.
+- `webhook.js` novo: receptor próprio na porta 3996 (`/pluggy?token=…`), grava em `webhook/eventos.jsonl`, token em `webhook/token.txt` e confere `X-Pluggy-Signature` (HMAC-SHA256 de `<t>.<corpo>`) quando houver secret. Serve para trocar o webhook.site por endereço próprio antes de conectar o Nubank de verdade — **falta expor por túnel** (Cloudflare) quando a produção chegar. Testes: 49 passam. Quando produção liberar: conectar Nubank, pegar itemId real, trocar o webhook por endereço próprio e pôr em `pluggy.itemIds`. **`itemIds` está vazio de propósito** para a ponte não alertar sobre gastos fictícios.
+- `financas.js`: `/transactions` foi **desligada** pela Pluggy (410) → migrado para `GET /v2/transactions?accountId=…&dateFrom=…&dateTo=…` com paginação por `next`. Parâmetros `uuid`/`pageSize`/`from`/`to` são rejeitados.
+- **Google configurado** (11/12): OAuth client Desktop do projeto `valued-base-312909` (número 439222529018), `refreshToken` gravado em `segredos.json`. Teste real: `google.emails('newer_than:3d')` leu 3 e-mails. Escopos: gmail.readonly, calendar.events, drive.file. O cliente OAuth completo está em `Downloads\client_secret_...json` (pode apagar depois de conferir).
+- **Estação WhatsApp LIGADA (11/12)**: `config.json` tem `"whatsappEstacao": true`. Processo `zap.js` (porta 3994, token em `zap/token.txt`) é o dono da sessão/Chrome; a ponte usa `whatsapp-estacao.js` (conector) + `adaptador.js`. **Testado: reiniciar a ponte não reinicia a estação** (PID permaneceu, WhatsApp seguiu conectado). `iniciar.bat` garante a estação a cada início (o `zap.js` sai calado se já houver uma). `/print` por dia **voltou**: a rotina vive em `zap-print.js` (chamada pela estação em `POST /print-dia` e pela ponte em `GET /print`). Testado ao vivo: closet 11/12 → 1 print gerado. Menus só no caminho `tocarOpcao`.
+- **Estação de IA LIGADA (11/12)**: `ia.js` (porta 3993, token em `ia/token.txt`) roda `rascunho` + `ia-externa`, com `POST /perguntar`, `/modo`, `/liberar-limite` e `/status`. `config.json` tem `"iaEstacao": true`; a ponte usa `ia-cliente.js` e `rascunho.definirRemoto()`, então **todo `perguntarAoClaude` sai por ela** (agente, melhorias, documentos, traduções). Testado: comando `traduz para ingles bom dia` respondeu pelo processo de IA (contador subiu). `ia status` e `ia assumir/voltar` conversam com a estação; o limite do Claude é espelhado para `estado.limiteUso` a cada 60 s. O log de uso continua em `registros/uso.jsonl` (a estação grava no mesmo arquivo).
+- **Black Barber automático (11/12)**: `barbeiro.js`. Login sem senha: pede o código em `POST /api/auth/codigo` e **lê a mensagem "Seu código de acesso é *123456*" no WhatsApp** (conversa `263380900274311@lid`), depois `POST /api/auth/entrar`; cookie fica em `barbeiro-sessao.json` (0o600). Comandos no grupo: `corte` (resumo+horários), `corte horarios [dd/mm]`, `corte marcar dd/mm HH:MM [barbeiro]`, `corte cancelar`, `corte rotina N` (7–90, 0 desliga), `corte barbeiro NOME`, `corte servico NOME`. Rotina horária: se **não há** corte futuro e o último passou de N dias, marca o primeiro horário livre (dia+1..+10) e avisa.
+  - **Lembretes (1 por dia no máximo, em `estado.corte.avisoPagamento/avisoVencido`)**: (a) se há corte futuro **PENDENTE de pagamento**, avisa com o link de pagar; (b) se **não há** corte futuro e o último passou de N dias (ou nunca teve), avisa para agendar. Com futuro MARCADO/PAGO, não incomoda.
+  - **Atenção**: o site cria o agendamento como PENDENTE e exige pagamento em `https://appblackbarber.com/c/pagar-horario/<id>` (`pagarAntes: true`). Sem pagar, o horário não vale.
+  - Serviço API: `/api/cliente/servicos`, `/api/cliente/disponibilidade?data=&servicoId=`, `POST /api/cliente/agendamentos` (payload descoberto no bundle: servicoId, servicosAdicionais, precoEsperadoCentavos, duracaoEsperadaMin, barbeiroId, inicio, semPreferencia, forcarAvulso).
+- **Reiniciar o WhatsApp só com o dono (regra de 12/12)**: o botão fica no painel (é decisão dele). **Eu só reinicio o `zap` com permissão explícita e motivo plausível** — fechar o Chrome à força já custou uma sessão (pediu QR às 09:14, recuperada por pareamento). Reiniciar a ponte é seguro; a estação segue de pé.
+- **Pareamento sem QR**: `POST /pareamento {numero}` na estação (3994) usa `requestPairingCode` e devolve um código de 8 caracteres — melhor caminho quando o QR expira antes de escanear.
+- **Bug corrigido**: ao reiniciar a estação, a sequência de eventos dela zera; o cliente detecta (`j.seq < desde`) e recomeça do 0, e a fachada sincroniza `pronto` a cada 30 s.
+- **Vigia também cuida da IA (11/12)**: se `ia/token.txt` existe, o `vigia.js` confere a porta 3993 e sobe `node ia.js` sozinho (máx. 1 tentativa/2 min). Degradação parcial: não derruba o alerta externo. Testado matando a IA: voltou em 45 s.
+- **Armadilha do filtro**: `CommandLine -like '*ia.js*'` casa com **`vigia.js`** (v-igia.js) — matei o vigia sem querer. Use `-match '(^|[\s"])ia\.js($|[\s])'` para separar.
+- **Instância única**: a ponte checa a porta 3999 antes de subir e sai calada se já houver outra (evita duas pontes brigando). Testado.
+- **Armadilha**: `/reiniciar` sai com código 1 e o `iniciar.bat` espera 30 s antes de religar — não confunda com "não voltou"; espere ~45 s.
+- **Vigia cuida da estação (11/12)**: se `zap/token.txt` existe, o `vigia.js` confere a porta 3994 e, se ela não responde, sobe `node zap.js` sozinho (no máximo a cada 2 min). **Testado matando a estação: voltou em 35 s** e a ponte reconectou (o laço de eventos do `zap-cliente` tenta a cada 10 s).
+- **Reconexão não perde pedido**: quando o `getState()` volta a CONNECTED depois de uma queda, a ponte marca `relerGrupoAoVoltar` e chama `agente.retomarDepoisDoLimite()`.
+- **Estação WhatsApp em andamento (11/12)**: `zap.js` (processo dono da sessão/Chrome; ops fixas em 127.0.0.1:3994: status/info/chats/chat/mensagens/enviar/numero/lid/eventos; reconexão própria) e `zap-cliente.js` (proxy). **Testados com cliente injetado (52 testes)**, mas **ainda NÃO ligados** na ponte. Falta: mover print/menu (`wa.pupPage` em 3 blocos, `tocarOpcao`, `ultimoMenu`, `/print`, `/depurar-tela`) para operações nomeadas na estação; adaptar os tratadores ao JSON simples; virar a chave numa janela de ~10 min (risco: `_data`/`id.participant`).
+- **Endpoint `/avisar?texto=…&tipo=resumos`** (POST, só localhost): manda mensagem pelo número de avisos — é como o agente manda status ao dono.
+- `financas.js`: **rotas sem chave** — sem `mapas.chave`, usa Nominatim (endereço) + OSRM (tempo/distância), com cache de 7 dias (endereço) e 30 min (rota). Teste ao vivo: casa → Centro de Rio do Sul, 9,3 km, 711 s, moto estimada, Uber ~R$ 26,39. OSM não tem trânsito em tempo real: `carro.semTransito = true`. Com chave do Google continua usando a Routes API.
+- **A ponte que está rodando ainda é a versão antiga**: só reinicie com o ok dele ("reinicia").
+- **Codex CLI instalado e logado** (11/12): `npm.cmd i -g @openai/codex` → codex-cli 0.177.1 em `%APPDATA%\npm`. O login antigo de 26/11 em `%USERPROFILE%\.codex\auth.json` continua válido. Flags `exec --sandbox read-only --skip-git-repo-check -` **verificadas** nesta versão. `ia.reserva()` respondeu em 9 s.
+- `segredos.json` criado a partir do exemplo. **Chave do DeepSeek configurada em 11/12** (valor nunca deve ser repetido em log/chat). Teste direto: respondeu "funcionou" em 1 s. Os outros blocos (Google, Pluggy, Tuya, Mapas) seguem vazios. O dono decidiu **não** trocar a chave que apareceu no chat ("pode deixar essa API mesmo") — não insistir.
+- **Cadeia de reserva completa e testada**: Codex respondeu em 9 s e DeepSeek em 1 s. Só entra em chamadas de TEXTO sem ferramentas; rascunho para contato continua só no Claude.
+- No Windows, PowerShell bloqueia `npm.ps1`/`codex.ps1` (política de execução): use `npm.cmd`/`codex.cmd` ou o Prompt de Comando.
+- Aviso `DEP0190` do Node sobre `shell: true` no Codex é só ruído: o comando funciona.
+
+## 10. Coordenação multi-agente (11/12/2026)
+- `coordenador.js`: cada tarefa roda numa CÓPIA do código (`multi/<id>/`). Comandos: criar, codex, deepseek, testar, diff, aplicar (backup em `backup-multi/<id>/`, mescla com diff3). O Claude coordena e revisa; ChatGPT (Codex) e DeepSeek desenvolvem. Tudo o que foi aplicado hoje está listado no fim do IDEIAS-PENDENTES.md. **A ponte rodando ainda é a versão anterior: reiniciar só com o ok do dono.**
+- Aplicador de blocos do DeepSeek: arquivos do projeto são CRLF; `ia-externa.js` agora compara em LF e tolera espaços nas pontas das linhas.
+- Lição: `coordenador.js testar` imprime pass/fail mas sai com código 0; leia a saída antes de aplicar.
+
+
+## 11. 12/12/2026 — login do WhatsApp: mostrar QUAL número e entrar por código
+- **Problema**: às 09:03 o WhatsApp principal (o do pai, Júlio César — `.sessao-whatsapp`) foi desvinculado (`LOGOUT`). A estação ficou em `aguardando_qr` e o log repetia "Escaneie o QR code", **sem dizer qual número**; pior, o número não estava gravado em lugar nenhum (o LOGOUT apaga a sessão e o localStorage), então ninguém — nem a ponte — sabia qual conta precisava entrar.
+- **Número lembrado**: `zap.js` grava o número em `zap/numero.txt` no evento `ready` e devolve `numeroConhecido` em `GET /status` (e em `/info`). `whatsapp-estacao.js` usa esse valor em `wa.info`, então a ponte sabe o número mesmo caída. `estado.numeroWhatsapp` guarda o mesmo na ponte (para o painel/status e os avisos).
+- **Aviso de login**: quando chega `qr`, a ponte abre `qr.html` (agora com o número no título e instrução do código) e manda **um** aviso no `#wa-controle` + notificação do Windows dizendo qual número caiu e como entrar (um por queda; o QR gira a cada ~20 s).
+- **Pareamento por código**: `POST /parear { numero }` na estação chama `client.requestPairingCode()` do whatsapp-web.js 1.34.8 (espera a página carregar: `window.require('WAWebAltDeviceLinkingApi')`). `POST /parear-cancelar` volta ao QR. No Slack, o comando `codigo` (ou `codigo 47 99999-9999`) responde com o código de 8 caracteres e o caminho no celular (*Conectar com número de telefone*). Comando em `util.js` (`interpretarComando`) e `tratarPedidoDeCodigo` em `ponte.js`.
+- **Testes**: `interpretarComando` (código sem/com número, frase comum não vira comando) e estação (`/parear` recusa número sem DDI, grava `zap/numero.txt`, `/status` mostra `numeroConhecido`, `/parear-cancelar`). Suíte: **127 testes passando**.
+- **Pendente**: reiniciar a ponte e a estação para valer (regra: só com o ok do dono). Depois do primeiro pareamento o número fica gravado e `codigo` sozinho já funciona.

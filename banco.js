@@ -1,0 +1,102 @@
+// Saídas da conta/cartão (Pluggy) sem nota, foto ou explicação viram UM pedido de explicação; entradas só avisam.
+// Nunca move dinheiro. Só lê. Enquanto a Pluggy não estiver ligada, não faz nada.
+const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
+const dia = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nomesProprios = [], enviar, perguntar = async () => false, log = () => {} }) {
+  const B = (estado.banco = estado.banco || {});
+  B.vistos = B.vistos || {}; B.pend = B.pend || []; B.seq = B.seq || 0; B.entradas = B.entradas || [];
+  const dias = (a, b) => Math.abs((new Date(a) - new Date(b)) / 86400000);
+
+  /** Já existe gasto registrado ou nota com esse valor perto dessa data? */
+  function explicada(valor, data) {
+    const gs = (estado.extras && estado.extras.gastos) || [];
+    if (gs.some((g) => g.valor > 0 && Math.abs(g.valor - valor) < 0.015 && dias(g.dia, data) <= 2)) return true;
+    const notas = (estado.mercadoProd && estado.mercadoProd.notas) || [];
+    if (notas.some((k) => { const [, d, t] = String(k).split('|'); return Math.abs(Number(t) - valor) < 0.015 && dias(d, data) <= 2; })) return true;
+    const comp = (() => { try { return financas.comprovantes(); } catch { return []; } })();
+    return comp.some((c) => c && Math.abs(Number(c.valor) - valor) < 0.015 && dias(c.data || c.dia || data, data) <= 2);
+  }
+
+  /** Recebe transações da Pluggy: [{id, amount, type, date, description}]. Devolve texto a enviar (ou ''). */
+  /** Nome do comerciante sem o ruído do banco ("Compra no débito|POSTO X", "LOJA   CIDADE  BR - A vista - Visa"). */
+  const limpar = (d) => String(d || '').split('|').pop().split(/\s{2,}/)[0].replace(/\s+-\s+(compra|a vista|parcelado).*$/i, '').trim().slice(0, 50);
+  const semAcento = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  /** Pagar a fatura do cartão não é gasto novo: as compras já entraram uma a uma. */
+  const ehPagamentoFatura = (t) => /(pagamento|pgto\.?|pagto\.?) (de |da )?fatura|fatura de cartao.*pagamento|pagamento.*fatura de cartao/.test(semAcento(t.description));
+  const ehMeu = (t) => nomesProprios.some((n) => semAcento(t.description).includes(semAcento(n))); // Pix entre as minhas contas
+  const ehCompra = (t) => t.contaTipo === 'CREDIT' || /compra/i.test(String(t.description || ''));
+
+  let semCategoriaUltimas = [];
+  function processar(trs, { primeira = false } = {}) {
+    const novasSaidas = [], entradas = [], compras = [], pagas = [];
+    for (const t of trs) {
+      if (!t.id || B.vistos[t.id]) continue;
+      B.vistos[t.id] = Date.now();
+      const v = Math.abs(Number(t.amount) || 0); if (!v) continue;
+      const saida = t.type === 'DEBIT' || (t.type !== 'CREDIT' && Number(t.amount) < 0);
+      const data = String(t.date || '').slice(0, 10) || dia();
+      if (!saida) { if (!primeira && v >= 1 && !ehMeu(t)) entradas.push({ valor: v, desc: String(t.description || '').slice(0, 40), data }); continue; }
+      if (ehPagamentoFatura(t) || ehMeu(t)) continue; // pagamento de fatura e Pix entre contas minhas: nada a explicar
+      { // saída igual a uma conta de casa em aberto: marca a conta como paga e não pergunta nada
+        const c = contas && (!primeira || data.startsWith(dia().slice(0, 7))) ? contas.casar(v, data) : null;
+        if (c) { pagas.push(c); continue; }
+      }
+      if (ehCompra(t) && extras && extras.lancarCompraBanco) {
+        if (primeira && !data.startsWith(dia().slice(0, 7))) continue; // na 1ª vez só lança o mês corrente
+        if (explicada(v, data)) continue;
+        compras.push(extras.lancarCompraBanco({ valor: v, estabelecimento: limpar(t.description), dia: data, id: t.id, cartao: t.conta }));
+        continue;
+      }
+      if (primeira) continue; // saídas que não são compra: na 1ª vez só marca como vistas, sem avisar
+      if (explicada(v, data)) continue;
+      novasSaidas.push({ n: ++B.seq, id: t.id, valor: v, desc: String(t.description || '').slice(0, 40), data });
+    }
+    const ids = Object.keys(B.vistos); if (ids.length > 3000) for (const k of ids.slice(0, ids.length - 3000)) delete B.vistos[k];
+    B.pend.push(...novasSaidas); B.pend = B.pend.slice(-60);
+    B.entradas.push(...entradas.map((e) => ({ ...e }))); B.entradas = B.entradas.slice(-100);
+    salvarEstado();
+    const partes = [];
+    if (pagas.length) partes.push('✅ Marquei como paga' + (pagas.length > 1 ? 's' : '') + ': ' + pagas.slice(0, 4).map((c) => `${c.nome} (${brl(c.valor)})`).join('; ') + (pagas.length > 4 ? ` e mais ${pagas.length - 4}` : '') + '.');
+    if (compras.length) {
+      const sem = compras.filter((c) => c.semCategoria); semCategoriaUltimas = sem;
+      partes.push((primeira ? '🏦 Banco ligado: ' : '💳 ') + `lancei ${compras.length} compra${compras.length === 1 ? '' : 's'} ${primeira ? 'do mês ' : ''}nos gastos.` + (sem.length ? `\nSem categoria (${sem.length}); para ensinar, responda *categoria N mercado*:\n` + sem.slice(0, 3).map((c) => `• ${c.gasto.id}. ${brl(c.gasto.valor)} — ${c.gasto.desc}`).join('\n') + (sem.length > 3 ? `\n…e mais ${sem.length - 3} (mande *gastos*).` : '') : ''));
+    }
+    if (novasSaidas.length) partes.push(`💬 ${novasSaidas.length === 1 ? 'Saída sem explicação' : `${novasSaidas.length} saídas sem explicação`}:\n` + novasSaidas.slice(0, 5).map((s) => `${s.n}. ${brl(s.valor)} — ${s.desc} (${s.data.split('-').reverse().slice(0, 2).join('/')})`).join('\n') + '\nResponda *explico N mercado* (ou carro, gatos, construção...), ou *explico N ignorar*.');
+    if (entradas.length) partes.push(`💰 Entrou: ${entradas.slice(0, 3).map((e) => `${brl(e.valor)} (${e.desc})`).join('; ')}${entradas.length > 3 ? ` e mais ${entradas.length - 3}` : ''}.`);
+    return partes.join('\n\n');
+  }
+
+  async function tique() {
+    if (!financas || !financas.pluggyOk()) return;
+    const hora = new Date().getHours(); if (hora < 8 || hora >= 22) return;
+    // janela cobre o tempo em que a ponte esteve fora (mínimo 3 dias, máximo 35)
+    const dias = Math.min(35, Math.max(3, Math.ceil((Date.now() - (B.ultimo || 0)) / 86400000) + 1));
+    const primeira = !B.ultimo;
+    const trs = await financas.transacoes(dias);
+    B.ultimo = Date.now();
+    const seqAntes = B.seq; semCategoriaUltimas = [];
+    const txt = processar(trs, { primeira });
+    if (txt) await enviar(txt);
+    if (!primeira) {
+      for (const p of B.pend.filter((x) => x.n > seqAntes).slice(0, 3)) await perguntar(`Saída de ${brl(p.valor)} (${p.desc}): o que foi?`, [...['Mercado', 'Combustível', 'Carro', 'Saúde', 'Outros'].map((c) => `Saída ${p.n}: ${c}`), `Saída ${p.n}: Ignorar`]).catch(() => false);
+      for (const c of semCategoriaUltimas.slice(0, 3)) await perguntar(`${brl(c.gasto.valor)} em ${c.gasto.estab || c.gasto.desc}: que categoria?`, ['Mercado', 'Combustível', 'Carro', 'Saúde', 'Gatos', 'Construção', 'Outros'].map((k) => `Gasto ${c.gasto.id}: ${k}`)).catch(() => false);
+    }
+  }
+
+  function comando(t) {
+    let m;
+    if ((m = t.match(/^explico\s+(\d+)\s+(\S+)(?:\s+(.*))?$/))) {
+      const p = B.pend.find((x) => x.n === Number(m[1]));
+      if (!p) return null;
+      B.pend = B.pend.filter((x) => x !== p);
+      if (m[2] === 'ignorar' || m[2] === 'ignora') { salvarEstado(); return `✅ Ignorei a saída nº ${p.n}.`; }
+      const g = extras.adicionarGasto(p.valor, m[2], m[3] || p.desc, { dia: p.data, banco: true });
+      return `✅ Saída nº ${p.n} (${brl(p.valor)}) lançada em *${g.cat}*.`;
+    }
+    if (/^(sem explicacao|saidas sem explicacao|explicacoes)$/.test(t)) return B.pend.length ? '💬 Saídas sem explicação:\n' + B.pend.map((s) => `${s.n}. ${brl(s.valor)} — ${s.desc} (${s.data})`).join('\n') : '💬 Nenhuma saída sem explicação.';
+    return null;
+  }
+  return { processar, tique, comando, pendentes: () => B.pend, entradas: () => B.entradas };
+}
+module.exports = { criarBanco };

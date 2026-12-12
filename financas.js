@@ -1,0 +1,302 @@
+'use strict';
+/**
+ * Integrações com chave: Pluggy (Nubank), Tuya (medidor de energia) e Google Maps (hora de sair).
+ * Tudo lê de segredos.json e só funciona depois que você preencher; sem isso devolve
+ * "não configurado" e nada quebra. A ponte NUNCA movimenta dinheiro: só lê saldo e extrato.
+ *
+ * segredos.json:
+ *  "pluggy": { "clientId": "...", "clientSecret": "...", "itemIds": ["id da conexão do Nubank"] }
+ *  "tuya":   { "clientId": "...", "clientSecret": "...", "deviceId": "...", "regiao": "us|eu|cn|in", "escalaKwh": 1000 }
+ *  "mapas":  { "chave": "...", "casa": "endereço de saída padrão" }
+ */
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { lerSegredos } = require('./cripto');
+const { dia } = require('./saude');
+
+const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
+const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const real = (n) => 'R$ ' + Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** Nome do banco ou cartão do jeito que se fala: "Nu Pagamentos S.A. - Instituição de Pagamento" → "Nubank". */
+function nomeCurto(nome) {
+  let s = String(nome || '').trim();
+  if (/^nu pagamentos/i.test(s)) return 'Nubank';
+  s = s.replace(/\s*-?\s*institui[cç][aã]o de pagamento/i, '').replace(/\bs\/a\b/gi, '').replace(/\bs\.a\.?(?=\s|$)/gi, '')
+    .replace(/\b(internet|ltda|credit|cr[eé]dito)\b/gi, '').replace(/\s+-\s*$/, '').replace(/\s+/g, ' ').trim();
+  if (s && s === s.toUpperCase()) s = s.toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase());
+  return s || String(nome || '');
+}
+
+/** "• Nubank: R$ 12,30" por conta; as zeradas viram uma linha só ("• 2 sem saldo"). */
+function linhasDeContas(lista) {
+  const vivas = lista.filter((c) => Math.abs(Number(c.balance) || 0) >= 0.005);
+  const zeradas = lista.length - vivas.length;
+  return [...vivas.map((c) => `• ${nomeCurto(c.name)}: ${real(c.balance)}`), ...(zeradas ? [`• ${zeradas} sem saldo`] : [])];
+}
+/** Descrição de transação do banco sem o lixo: "Pagamento efetuado|UNIFIQUE   TELECOM" → "UNIFIQUE TELECOM". */
+function limparDescricao(d) {
+  return String(d || '').replace(/^\s*(pagamento efetuado|compra no d[eé]bito|transfer[eê]ncia enviada)\s*\|\s*/i, '').replace(/\s*\|\s*/g, ' · ').replace(/\s+/g, ' ').trim().slice(0, 60);
+}
+
+/** Monta o balanço com o que já existe; cada parte que faltar é simplesmente omitida (nunca inventa número). */
+function textoBalanco({ dados = null, gastos = '', mes = '', pagar = '', hoje = new Date() } = {}) {
+  const dd = String(hoje.getDate()).padStart(2, '0') + '/' + String(hoje.getMonth() + 1).padStart(2, '0');
+  const linhas = (t) => String(t || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const L = [`💰 *Balanço de ${dd}*`];
+  if (dados) {
+    const mostrar = linhasDeContas;
+    L.push('', `🏦 *Em conta*: ${real(dados.totalBanco)}`, ...mostrar(dados.banco));
+    if ((dados.cartao || []).length) L.push('', `💳 *Cartões* (o que o banco mostra): ${real(dados.totalCartao)}`, ...mostrar(dados.cartao), '', `➖ *Se pagar os cartões, sobra*: ${real(dados.totalBanco - dados.totalCartao)}`);
+  } else L.push('', '🏦 Não consegui ler o saldo do banco agora (Pluggy). O resto do balanço vem abaixo.');
+  const g = linhas(gastos);
+  if (g.length) L.push('', ...g.slice(0, 4));
+  const m = linhas(mes).filter((l) => /^(⚠️|Entradas:|Despesas:|Saldo previsto)/.test(l));
+  if (m.length) L.push('', '📒 *Contas lançadas neste mês*', ...m);
+  const p = linhas(pagar);
+  if (p.length) L.push('', '⏰ *A pagar*', ...p.slice(0, 8));
+  return L.join('\n');
+}
+
+function criarFinancas({ base, estado, salvarEstado, claude, log = () => {} }) {
+  const seg = () => lerSegredos(base);
+  const F = (estado.financas = estado.financas || {});
+  F.energia = F.energia || {};
+
+  // ============ Pluggy ============
+  let chavePluggy = null, chaveExpira = 0;
+  const pluggyOk = () => { const p = seg().pluggy || {}; return !!(p.clientId && p.clientSecret && (p.itemIds || []).length); };
+  /** A Pluggy tem UMA url só: o sandbox são conectores de teste (`GET /connectors?sandbox=true`), não um host separado. */
+  const pluggyBase = () => 'https://api.pluggy.ai';
+  async function pluggy(caminho) {
+    const p = seg().pluggy || {};
+    if (!pluggyOk()) throw new Error('Pluggy não configurado');
+    if (!chavePluggy || Date.now() > chaveExpira) {
+      const r = await fetch(pluggyBase() + '/auth', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientId: p.clientId, clientSecret: p.clientSecret }) });
+      const j = await r.json(); if (!r.ok || !j.apiKey) throw new Error(`Pluggy recusou a chave (${r.status})`);
+      chavePluggy = j.apiKey; chaveExpira = Date.now() + 100 * 60000;
+    }
+    const r = await fetch(pluggyBase() + caminho, { headers: { 'X-API-KEY': chavePluggy } });
+    const j = await r.json(); if (!r.ok) throw new Error(`Pluggy ${r.status}: ${j.message || ''}`);
+    return j;
+  }
+  async function contas() {
+    const out = [];
+    for (const item of (seg().pluggy || {}).itemIds || []) out.push(...((await pluggy(`/accounts?itemId=${item}`)).results || []));
+    return out;
+  }
+  async function transacoes(dias = 35) {
+    const de = new Date(Date.now() - dias * 86400000).toISOString().slice(0, 10), ate = dia();
+    const out = [];
+    for (const c of await contas()) {
+      // API v2, paginação por cursor: a /transactions antiga foi desligada pela Pluggy (410).
+      let caminho = `/v2/transactions?accountId=${c.id}&dateFrom=${de}&dateTo=${ate}`;
+      for (let pagina = 0; pagina < 20; pagina += 1) {
+        const j = await pluggy(caminho);
+        out.push(...(j.results || []).map((t) => ({ ...t, conta: c.name, contaTipo: c.type })));
+        if (!j.next) break;
+        const prox = String(j.next);
+        caminho = '/v2/transactions' + (prox.startsWith('?') ? prox : '?' + prox);
+      }
+    }
+    return out.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  }
+  /** Financiamentos (ex.: casa) das conexões Pluggy: parcelas, saldo devedor e pagamentos feitos. Nada de número de contrato. */
+  async function financiamentos() {
+    const out = [];
+    for (const item of (seg().pluggy || {}).itemIds || []) {
+      const lista = ((await pluggy(`/loans?itemId=${item}`)).results || []).filter((l) => l.kind === 'FINANCING');
+      for (const l of lista) {
+        const x = await pluggy(`/loans/${l.id}`);
+        const ins = x.installments || {}, pg = x.payments || {};
+        const pagos = (pg.releases || []).map((r) => ({ data: String(r.paidDate || '').slice(0, 10), valor: Number(r.paidAmount) || 0, extra: !!r.isOverParcelPayment })).filter((r) => r.data && r.valor).sort((a, b) => b.data.localeCompare(a.data));
+        out.push({ id: x.id, nome: x.productName || 'Financiamento', valorContrato: x.contractAmount || 0, contratoEm: String(x.contractDate || '').slice(0, 10), fimEm: String(x.dueDate || '').slice(0, 10), total: ins.totalNumberOfInstallments || 0, pagas: ins.paidInstallments || 0, aVencer: ins.dueInstallments || 0, atrasadas: ins.pastDueInstallments || 0, saldoDevedor: pg.contractOutstandingBalance == null ? null : Number(pg.contractOutstandingBalance), pagamentos: pagos.slice(0, 12) });
+      }
+    }
+    return out;
+  }
+  /** Contas do banco separadas dos cartões, com os totais (só leitura). */
+  async function balanco() {
+    const cs = await contas();
+    const cartao = cs.filter((c) => c.type === 'CREDIT' || c.subtype === 'CREDIT_CARD');
+    const banco = cs.filter((c) => !cartao.includes(c));
+    const soma = (l) => l.reduce((a, c) => a + (Number(c.balance) || 0), 0);
+    return { banco, cartao, totalBanco: soma(banco), totalCartao: soma(cartao) };
+  }
+  async function saldo() {
+    const d = await balanco();
+    return ['🏦 *Saldo*', `Em conta: ${real(d.totalBanco)}`, ...linhasDeContas(d.banco),
+      ...(d.cartao.length ? ['', `💳 Cartões (o que o banco mostra): ${real(d.totalCartao)}`, ...linhasDeContas(d.cartao)] : [])].join('\n');
+  }
+  /** Assinaturas = mesma descrição, saída, em 2+ meses com valor parecido. */
+  async function assinaturas() {
+    const por = {};
+    for (const t of await transacoes(95)) {
+      if (t.type !== 'DEBIT' && !(t.amount < 0)) continue;
+      const k = norm(t.description).replace(/\d+/g, '').replace(/\s+/g, ' ').trim().slice(0, 30);
+      (por[k] = por[k] || []).push(t);
+    }
+    const achadas = Object.values(por).filter((l) => new Set(l.map((t) => String(t.date).slice(0, 7))).size >= 2 && Math.max(...l.map((t) => Math.abs(t.amount))) <= 1.15 * Math.min(...l.map((t) => Math.abs(t.amount))));
+    return achadas.map((l) => ({ nome: l[0].description, valor: Math.abs(l[0].amount), ultima: l[0].date }));
+  }
+  function comprovantes() { try { return JSON.parse(fs.readFileSync(path.join(base, 'comprovantes.json'), 'utf8')); } catch { return []; } }
+  /** Pix: liga o comprovante recebido à transação do Nubank (mesmo valor, até 2 dias de diferença). */
+  function vincular(trans) {
+    const comp = comprovantes();
+    return trans.map((t) => {
+      const v = Math.abs(t.amount);
+      const c = comp.find((x) => Math.abs(x.valor - v) < 0.005 && Math.abs((new Date(x.data) - new Date(t.date)) / 86400000) <= 2);
+      return { ...t, comprovante: c ? c.arquivo : null };
+    });
+  }
+  async function extrato(n = 10) {
+    const l = vincular((await transacoes(30)).filter((t) => t.type === 'DEBIT' || t.amount < 0)).slice(0, n);
+    return '🧾 Últimas saídas\n' + l.map((t) => `• ${String(t.date).slice(5, 10).split('-').reverse().join('/')} ${brl(Math.abs(t.amount))} ${limparDescricao(t.description)}${t.comprovante ? ' 📎' : ''}`).join('\n');
+  }
+  /** Lê um comprovante salvo (valor/data) e guarda em comprovantes.json para a vinculação. */
+  async function registrarComprovante(arquivo) {
+    const r = await claude('haiku', `Leia o arquivo ${arquivo} com a ferramenta Read. Responda só um JSON {"valor": número, "data": "AAAA-MM-DD", "para": "nome"}.`, 'Você extrai dados de comprovantes de pagamento. Responda apenas o JSON.', { ferramentas: 'Read', pasta: path.dirname(arquivo) });
+    const j = JSON.parse((r.match(/\{[\s\S]*\}/) || ['{}'])[0]);
+    if (!j.valor || !j.data) throw new Error('não achei valor e data no comprovante');
+    const l = comprovantes(); l.push({ arquivo: path.basename(arquivo), valor: Number(j.valor), data: j.data, para: j.para || '' });
+    fs.writeFileSync(path.join(base, 'comprovantes.json'), JSON.stringify(l.slice(-500), null, 1));
+    return j;
+  }
+
+  // ============ Tuya (energia) ============
+  const REGIOES = { us: 'https://openapi.tuyaus.com', eu: 'https://openapi.tuyaeu.com', cn: 'https://openapi.tuyacn.com', in: 'https://openapi.tuyain.com' };
+  let tokenTuya = null, tokenExpira = 0;
+  const tuyaOk = () => { const t = seg().tuya || {}; return !!(t.clientId && t.clientSecret && t.deviceId); };
+  async function tuya(caminho) {
+    const t = seg().tuya || {}; if (!tuyaOk()) throw new Error('Tuya não configurado');
+    const assinar = (comToken) => {
+      const agora = String(Date.now()), vazio = crypto.createHash('sha256').update('').digest('hex');
+      const str = ['GET', vazio, '', caminho].join('\n');
+      const sign = crypto.createHmac('sha256', t.clientSecret).update(t.clientId + (comToken ? tokenTuya : '') + agora + str).digest('hex').toUpperCase();
+      return { client_id: t.clientId, sign, t: agora, sign_method: 'HMAC-SHA256', ...(comToken ? { access_token: tokenTuya } : {}) };
+    };
+    const host = REGIOES[t.regiao || 'us'];
+    if (!tokenTuya || Date.now() > tokenExpira) {
+      const caminhoToken = '/v1.0/token?grant_type=1'; const saved = caminho; caminho = caminhoToken;
+      const r = await (await fetch(host + caminhoToken, { headers: assinar(false) })).json();
+      if (!r.success) throw new Error(`Tuya recusou: ${r.msg || r.code}`);
+      tokenTuya = r.result.access_token; tokenExpira = Date.now() + (r.result.expire_time - 60) * 1000; caminho = saved;
+    }
+    const r = await (await fetch(host + caminho, { headers: assinar(true) })).json();
+    if (!r.success) throw new Error(`Tuya: ${r.msg || r.code}`);
+    return r.result;
+  }
+  async function energia() {
+    const t = seg().tuya || {};
+    const status = await tuya(`/v1.0/devices/${t.deviceId}/status`);
+    const g = (c) => (status.find((x) => x.code === c) || {}).value;
+    const esc = t.escalaKwh || 1000;
+    const total = g('add_ele') != null ? g('add_ele') / esc : null; // kWh acumulado
+    const potencia = g('cur_power') != null ? g('cur_power') / 10 : null; // W
+    if (total != null) { const d = (F.energia[dia()] = F.energia[dia()] || { inicio: total }); d.fim = total; salvarEstado(); }
+    return { total, potencia, tensao: g('cur_voltage') != null ? g('cur_voltage') / 10 : null };
+  }
+  async function textoEnergia() {
+    const e = await energia(); const hoje = F.energia[dia()];
+    const tarifa = Number((seg().tuya || {}).tarifaKwh || 0);
+    const kwh = hoje && hoje.fim != null ? hoje.fim - hoje.inicio : null;
+    return `⚡ Energia agora: ${e.potencia != null ? e.potencia.toFixed(0) + ' W' : '?'}${e.tensao ? ` (${e.tensao.toFixed(0)} V)` : ''}\nHoje: ${kwh != null ? kwh.toFixed(2) + ' kWh' : '?'}${kwh != null && tarifa ? ` ≈ ${brl(kwh * tarifa)}` : ''}${e.total != null ? `\nMedidor: ${e.total.toFixed(1)} kWh` : ''}`;
+  }
+
+  // ============ Mapas (hora de sair) ============
+  const mapasOk = () => true; // funciona com ou sem chave: sem chave usa OpenStreetMap
+  /** Segundos de viagem de carro agora, com trânsito. */
+  /** Tempo e distância até o destino: carro (com trânsito) e moto (Routes API; sem moto, ~85% do carro). Uber é estimativa. */
+  async function rotasGoogle(m, origem, destino) {
+    const um = async (modo) => {
+      const r = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', { method: 'POST', headers: { 'content-type': 'application/json', 'X-Goog-Api-Key': m.chave, 'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters' },
+        body: JSON.stringify({ origin: { address: origem || m.casa || '' }, destination: { address: destino }, travelMode: modo, ...(modo === 'DRIVE' ? { routingPreference: 'TRAFFIC_AWARE' } : {}), languageCode: 'pt-BR' }) });
+      const j = await r.json(); const rt = j.routes && j.routes[0];
+      if (!r.ok || !rt) throw new Error(`Rotas ${modo}: ${(j.error && j.error.message) || r.status}`);
+      return { s: parseInt(rt.duration, 10), km: (rt.distanceMeters || 0) / 1000 };
+    };
+    const carro = await um('DRIVE');
+    let moto; try { moto = await um('TWO_WHEELER'); moto.estimado = false; } catch { moto = { s: Math.round(carro.s * 0.85), km: carro.km, estimado: true }; }
+    const u = m.uber || {}; const uber = { s: carro.s + 4 * 60, preco: Math.max(u.minimo || 8, (u.base || 4) + carro.km * (u.km || 1.9) + carro.s / 60 * (u.min || 0.4)) };
+    return { carro, moto, uber };
+  }
+
+  // ---------- rotas sem chave (OpenStreetMap): gratuito, sem cadastro ----------
+  const UA = 'ponte-whatsapp-slack/1.0 (uso pessoal no PC do dono)';
+  const cacheGeo = new Map(), cacheRota = new Map();
+  async function buscarJson(url, timeoutMs = 15000) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const r = await fetch(url, { signal: ctl.signal, headers: { 'user-agent': UA, accept: 'application/json' } });
+      if (!r.ok) throw new Error('respondeu ' + r.status);
+      return await r.json();
+    } finally { clearTimeout(t); }
+  }
+  async function geocodificar(endereco) {
+    const k = String(endereco || '').trim().toLowerCase();
+    if (!k) throw new Error('faltou o endereço');
+    const guardado = cacheGeo.get(k);
+    if (guardado && Date.now() - guardado.em < 7 * 86400000) return guardado.valor;
+    const j = await buscarJson('https://nominatim.openstreetmap.org/search?' + new URLSearchParams({ q: endereco, format: 'json', limit: '1', countrycodes: 'br' }));
+    const p = Array.isArray(j) && j[0];
+    if (!p) throw new Error('endereço não encontrado: ' + endereco);
+    const valor = { lat: Number(p.lat), lon: Number(p.lon) };
+    cacheGeo.set(k, { em: Date.now(), valor });
+    return valor;
+  }
+  async function rotaOSM(origem, destino) {
+    const k = origem + '→' + destino;
+    const guardado = cacheRota.get(k);
+    if (guardado && Date.now() - guardado.em < 30 * 60000) return guardado.valor;
+    const [a, b] = await Promise.all([geocodificar(origem), geocodificar(destino)]);
+    const j = await buscarJson('https://router.project-osrm.org/route/v1/driving/' + a.lon + ',' + a.lat + ';' + b.lon + ',' + b.lat + '?overview=false');
+    const rt = j.routes && j.routes[0];
+    if (!rt) throw new Error('rota não encontrada');
+    const valor = { s: Math.round(rt.duration), km: rt.distance / 1000 };
+    cacheRota.set(k, { em: Date.now(), valor });
+    return valor;
+  }
+
+  /** Tempo e distância: carro, moto (~85% do carro) e Uber (estimativa). Usa Google se houver chave; senão, OpenStreetMap. */
+  async function rotas(origem, destino) {
+    const m = seg().mapas || {};
+    const o = origem || m.casa || '';
+    let carro, moto;
+    if (m.chave) {
+      const g = await rotasGoogle(m, o, destino);
+      carro = g.carro; moto = g.moto;
+    } else {
+      carro = await rotaOSM(o, destino);
+      carro.semTransito = true; // OSM não tem trânsito em tempo real
+      moto = { s: Math.round(carro.s * 0.85), km: carro.km, estimado: true };
+    }
+    const u = m.uber || {};
+    const uber = { s: carro.s + 4 * 60, preco: Math.max(u.minimo || 8, (u.base || 4) + carro.km * (u.km || 1.9) + carro.s / 60 * (u.min || 0.4)) };
+    return { carro, moto, uber };
+  }
+
+  async function duracaoComTransito(origem, destino) {
+    const m = seg().mapas || {};
+    if (!m.chave) { const r = await rotaOSM(origem || m.casa || '', destino); return r.s; }
+    const u = 'https://maps.googleapis.com/maps/api/distancematrix/json?' + new URLSearchParams({ origins: origem || m.casa || '', destinations: destino, departure_time: 'now', mode: 'driving', language: 'pt-BR', key: m.chave });
+    const j = await (await fetch(u)).json();
+    const el = j.rows && j.rows[0] && j.rows[0].elements[0];
+    if (!el || el.status !== 'OK') throw new Error(`Mapas: ${(el && el.status) || j.status}${j.error_message ? ' ' + j.error_message : ''}`);
+    return (el.duration_in_traffic || el.duration).value;
+  }
+
+  async function comando(t) {
+    try {
+      if (/^saldo$/.test(t)) return pluggyOk() ? await saldo() : '🏦 O Pluggy ainda não está ligado (veja o LEIAME, seção 5p).';
+      if (/^extrato$/.test(t)) return pluggyOk() ? await extrato() : '🏦 O Pluggy ainda não está ligado (veja o LEIAME, seção 5p).';
+      if (/^assinaturas$/.test(t)) return pluggyOk() ? ((await assinaturas()).map((a) => `• ${limparDescricao(a.nome)}: ${brl(a.valor)}/mês`).join('\n') || '🔁 Não achei assinaturas nos últimos 3 meses.') : '🏦 O Pluggy ainda não está ligado (veja o LEIAME, seção 5p).';
+      if (/^(energia|luz|consumo de energia)$/.test(t)) return tuyaOk() ? await textoEnergia() : '⚡ O medidor Tuya ainda não está ligado (veja o LEIAME, seção 5p).';
+    } catch (e) { return `⚠️ ${e.message}`; }
+    return null;
+  }
+
+  return { comando, saldo, balanco, financiamentos, extrato, assinaturas, transacoes, vincular, registrarComprovante, energia, textoEnergia, duracaoComTransito, rotas, pluggyOk, tuyaOk, mapasOk };
+}
+module.exports = { criarFinancas, textoBalanco, nomeCurto, linhasDeContas, limparDescricao };

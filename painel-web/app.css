@@ -1,0 +1,15 @@
+:root{--fundo:#f6f5f1;--cartao:#fff;--tinta:#1d2330;--suave:#667085;--linha:#e4e2da;--ok:#0f7b5f;--ruim:#b42318;--aviso:#b54708}
+@media (prefers-color-scheme:dark){:root{--fundo:#14171c;--cartao:#1c2027;--tinta:#e8eaee;--suave:#98a2b3;--linha:#2c323c;--ok:#4cc9a0;--ruim:#f97066;--aviso:#fdb022}}
+*{box-sizing:border-box}body{margin:0;background:var(--fundo);color:var(--tinta);font:15px/1.45 system-ui,Segoe UI,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 60px}h1{font-size:20px;margin:0}h2{font-size:15px;margin:0 0 10px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.grade{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}.cartao{background:var(--cartao);border:1px solid var(--linha);border-radius:10px;padding:14px}
+.largo{grid-column:1/-1}.num{font-size:26px;font-weight:650}.suave{color:var(--suave);font-size:13px}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:5px 6px;border-bottom:1px solid var(--linha);font-size:14px}th{color:var(--suave);font-weight:500}td.d,th.d{text-align:right;font-variant-numeric:tabular-nums}
+.chave{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid var(--linha)}
+.chave button{min-width:92px}button{font:inherit;padding:6px 12px;border-radius:8px;border:1px solid var(--linha);background:var(--cartao);color:var(--tinta);cursor:pointer}
+button.on{background:var(--ok);border-color:var(--ok);color:#fff}button.sec{color:var(--suave)}
+.vale{color:var(--ok);font-weight:600}.nao{color:var(--suave)}.erro{color:var(--ruim)}
+.entrar{max-width:340px;margin:12vh auto}.entrar input{width:100%;padding:10px;border-radius:8px;border:1px solid var(--linha);background:var(--cartao);color:var(--tinta);font:inherit;margin:10px 0}
+.leg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12.5px;color:var(--suave)}.leg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
+svg text{fill:var(--suave);font-size:11px}svg .eixo{stroke:var(--linha)}a{color:inherit}

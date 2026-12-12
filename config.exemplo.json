@@ -1,0 +1,16 @@
+{
+  "contatos": [],
+  "historicoInicial": 20,
+  "limiteNovosPorDia": 5,
+  "enviarMidia": true,
+  "tamanhoMaximoMidiaMB": 20,
+  "porta": 3999,
+  "validadeCodigoMinutos": 5,
+  "canalControle": "wa-controle",
+  "grupoComando": "meu",
+  "agenteModelo": "sonnet",
+  "agenteHorasPadrao": 24,
+  "agenteMaxPorHora": 12,
+  "zap": { "reciclar": false },
+  "donoNome": ""
+}

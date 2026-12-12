@@ -1,0 +1,254 @@
+// Foto de produto no mercado: identifica o produto e o preço que você viu, procura na internet (inclusive
+// compra em quantidade: kits, atacado, fardos) e passa a vigiar. Avisa quando achar mais barato por unidade/kg/L.
+// A ponte NUNCA compra: só compara e manda o link.
+//
+// Comandos no grupo "Meu":
+//   foto do produto com legenda "mercado" (ou "produto", "mais barato", "vigia")  →  identifica e pesquisa
+//   produto N <nome>  informa o nome quando a foto não mostrava
+//   preço 12,90        informa o preço quando a foto não mostrava
+//   produtos           lista o que está sendo vigiado;  busca produto N  pesquisa de novo agora
+//   produto <nome> <qtd><kg|g|l|ml|un> <preço>   sem foto: ex. produto racao special cat 15kg 189,90
+//   tira produto N     para de vigiar
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const SIS_FOTO = `Você identifica produtos de supermercado em fotos (embalagem, prateleira, etiqueta de preço). Responda SÓ com JSON:
+{"produto":"nome genérico + tipo, ex.: Ração para gatos castrados","marca":"...","quantidade":15,"unidade":"kg|g|L|ml|un","preco":null,"observacao":""}
+"quantidade" e "unidade" são do conteúdo da embalagem (ex.: 15 kg; 12 un; 500 ml). "preco" é o preço em reais que aparece na etiqueta/foto (número, ou null se não aparecer). Frases promocionais como "Leve 100, pague 90" não são nome nem preço em reais. Se não der para identificar o nome, use "produto":null e preencha os demais campos legíveis. Se a foto claramente não mostrar um produto, responda {"ehProduto":false}. Não invente: use null no que não estiver legível.`;
+
+const SIS_BUSCA = `Você pesquisa preços na internet no Brasil para uma pessoa em Rio do Sul, SC. Use WebSearch e WebFetch. Procure o MESMO produto (mesma marca e tipo) e variações de compra em quantidade (kit, fardo, caixa, atacado, assinatura/recorrente), em lojas confiáveis (Mercado Livre, Amazon, Petlove, Shopee, Magalu, Atacadão/Assaí online, sites oficiais etc.).
+Responda SÓ com JSON: {"ofertas":[{"loja":"...","titulo":"...","preco_total":0,"quantidade_total":0,"unidade":"kg|L|un","preco_unit":0,"link":"https://...","obs":"ex.: kit 2 pacotes; frete grátis acima de R$ X"}]}
+Regras: no máximo 5 ofertas, só com link real que você abriu ou viu nos resultados e preço que apareceu de fato (nunca invente preço nem link); converta tudo para preço por kg, por L ou por unidade ("preco_unit" = preco_total / quantidade_total, na unidade indicada); ordene da mais barata por unidade para a mais cara; não inclua o frete se não souber. Se não achar nada confiável, {"ofertas":[]}.`;
+
+const SIS_NOTA = `Você lê notas fiscais e cupons de compras (supermercado, pet shop, farmácia, material de construção, posto) em foto ou PDF. Responda SÓ com JSON:
+{"loja":"nome","data":"dd/mm/aaaa ou null","total":0,"itens":[{"nome":"nome legível do produto","qtd":1,"un":"un|kg|g|L|ml","preco_total":0,"categoria":"mercado|gatos|carro|construção|saúde|combustível|casa e contas|outros","pacote_qtd":0,"pacote_un":"kg|g|L|ml|un"}]}
+"preco_total" é o valor pago pelo item (quantidade x preço). "categoria": mercado = alimentos, bebidas, limpeza e higiene; gatos = ração, areia e produtos de pet; carro = peças, óleo, pneus; construção = material de obra. "pacote_qtd"/"pacote_un" = o tamanho da embalagem se estiver no nome (ex.: ÓLEO SOYA 900ML → 900 e ml); senão 0. Não invente itens nem valores: o que não for legível, omita. "total" é o valor total da nota.`;
+
+function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async () => false, adicionarGasto = () => {}, log = () => {}, opcaoChat = () => false }) {
+  const M = (estado.mercadoProd = estado.mercadoProd || {});
+  M.itens = M.itens || []; M.seq = M.seq || 0; M.compras = M.compras || []; M.notas = M.notas || [];
+  M.fotosPend = M.fotosPend || []; M.fotoSeq = M.fotoSeq || 0; M.fotosRespondidas = M.fotosRespondidas || [];
+  const brl = (v) => `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
+  const num = (s) => Number(String(s).replace(/\./g, '').replace(',', '.'));
+  const textoCurto = (linhas) => [...linhas.map((linha) => linha.replace(/\s*[\r\n]+\s*/g, ' ').trim()), 'Detalhes completos no painel.'].join('\n');
+  const ofertaCurta = (o) => `${o.loja}: *${brl(o.preco_unit)}/${o.unidade}* — ${o.link}`;
+
+  const paraBase = (qtd, un) => {
+    const u = String(un || '').toLowerCase();
+    if (u === 'g') return { q: qtd / 1000, un: 'kg' };
+    if (u === 'ml') return { q: qtd / 1000, un: 'L' };
+    if (u === 'kg' || u === 'l') return { q: qtd, un: u === 'l' ? 'L' : 'kg' };
+    return { q: qtd, un: 'un' };
+  };
+  function lerJson(txt) {
+    const i = txt.indexOf('{'), f = txt.lastIndexOf('}');
+    if (i < 0 || f < i) throw new Error('resposta sem JSON');
+    return JSON.parse(txt.slice(i, f + 1));
+  }
+
+  async function lerFoto(m, legenda) {
+    const media = await m.downloadMedia();
+    if (!media || !media.data) throw new Error('não consegui baixar a foto');
+    const ext = (String(media.mimetype || '').split('/')[1] || 'jpg').split(';')[0].replace('jpeg', 'jpg');
+    const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-prod-'));
+    const arq = path.join(pasta, `produto.${ext}`);
+    try {
+      fs.writeFileSync(arq, Buffer.from(media.data, 'base64'));
+      return lerJson(await claude('fundo', `Leia a foto ${arq} com a ferramenta Read.${legenda ? ` Legenda do dono: ${legenda}` : ''}`, SIS_FOTO, { ferramentas: 'Read', pasta }));
+    } finally { fs.rmSync(pasta, { recursive: true, force: true }); }
+  }
+
+  async function buscar(item) {
+    const alvo = `${item.nome}${item.marca ? ` ${item.marca}` : ''} ${item.qtd} ${item.un}`;
+    const r = lerJson(await claude('fundo', `Produto: ${alvo}. Preço visto no mercado: ${brl(item.pago)} (${brl(item.pagoUnit)} por ${item.base}). Ache ofertas online, inclusive em quantidade. Informe "preco_unit" SEMPRE em R$ por ${item.base} e "unidade":"${item.base}" (converta embalagens: ex. 900 ml = 0,9 L). O "link" deve ser a página do ANÚNCIO/produto, nunca página de busca ou lista.`, SIS_BUSCA, { ferramentas: 'WebSearch,WebFetch', timeoutMs: 6 * 60000 }));
+    const of = (Array.isArray(r.ofertas) ? r.ofertas : []).filter((o) => o && o.link && /^https?:\/\//.test(o.link) && !/\/(busca|search|s\?|lista)|lista\.mercadolivre|[?&](q|k|keyword)=/i.test(o.link) && Number(o.preco_unit) > 0 && String(o.unidade || '').toLowerCase() === String(item.base).toLowerCase())
+      .map((o) => ({ loja: String(o.loja || '').slice(0, 40), titulo: String(o.titulo || '').slice(0, 100), preco_total: Number(o.preco_total) || 0, preco_unit: Number(o.preco_unit), unidade: o.unidade || item.base, link: String(o.link), obs: String(o.obs || '').slice(0, 120) }))
+      .sort((a, b) => a.preco_unit - b.preco_unit).slice(0, 5);
+    item.ultimoCheck = Date.now(); item.ofertas = of; salvarEstado();
+    return of;
+  }
+  function textoOfertas(item, of, cab = '') {
+    const semOferta = `🔎 Não achei oferta confiável na internet para *${item.nome}* agora. Vou continuar vigiando.`;
+    const resumo = `🔎 *${item.nome}* — você viu ${brl(item.pago)} (${brl(item.pagoUnit)}/${item.base}). Online:`;
+    if (!opcaoChat('detalhes')) {
+      const linhas = cab ? [cab] : [];
+      if (!of.length) return textoCurto([...linhas, semOferta]);
+      return textoCurto([...linhas, resumo, ...of.slice(0, cab ? 2 : 3).map((o) => `• ${ofertaCurta(o)}`)]);
+    }
+    if (!of.length) return cab + semOferta;
+    const linhas = of.map((o) => {
+      const dif = Math.round((1 - o.preco_unit / item.pagoUnit) * 100);
+      return `• ${o.loja}: *${brl(o.preco_unit)}/${o.unidade}* (${dif > 0 ? `${dif}% mais barato` : dif < 0 ? `${-dif}% mais caro` : 'igual'}) — ${o.titulo}${o.obs ? ` _(${o.obs})_` : ''}\n  ${o.link}`;
+    });
+    return `${cab}${resumo}\n${linhas.join('\n')}\n_Preços de páginas da internet, confira o frete e o prazo antes de decidir. Eu não compro nada._`;
+  }
+  function criar(info, preco) {
+    const b = paraBase(Number(info.quantidade) || 1, info.unidade);
+    const item = { id: ++M.seq, nome: String(info.produto).slice(0, 80), marca: String(info.marca || '').slice(0, 40), qtd: Number(info.quantidade) || 1, un: info.unidade || 'un', base: b.un, pago: preco, pagoUnit: preco / (b.q || 1), criado: Date.now(), ultimoCheck: 0, ofertas: [] };
+    M.itens.push(item); M.itens = M.itens.slice(-20); salvarEstado();
+    return item;
+  }
+
+  /** Foto de produto: pede os dados que faltam ou salva e pesquisa. */
+  async function registrarFoto(m, legenda = '') {
+    const msgId = m.id && m.id._serialized;
+    const jaPerguntei = () => msgId && (M.fotosRespondidas.includes(msgId) || M.fotosPend.some((p) => p.msgId === msgId));
+    if (jaPerguntei()) return null;
+    const info = await lerFoto(m, legenda);
+    if (jaPerguntei()) return null;
+    if (!info || info.ehProduto === false) return '🛒 Não reconheci um produto nessa foto. Tente de perto, mostrando a embalagem e a etiqueta de preço.';
+    const doTexto = (String(legenda).match(/(\d{1,4}(?:[.,]\d{2}))/) || [])[1];
+    const preco = doTexto ? num(doTexto) : Number(info.preco);
+    if (!String(info.produto || '').trim()) {
+      const id = ++M.fotoSeq;
+      M.fotosPend.push({ id, msgId, info, preco }); salvarEstado();
+      return `Qual é o produto da foto ${id}? Responda *produto ${id} <nome>*`;
+    }
+    return registrarProduto(info, preco);
+  }
+  function registrarProduto(info, preco) {
+    if (!(preco > 0)) {
+      M.pendente = { info, em: Date.now() }; salvarEstado();
+      return `🛒 Vi: *${info.produto}*${info.marca ? ` (${info.marca})` : ''}, ${info.quantidade || '?'} ${info.unidade || ''}. Não achei o preço na foto. Quanto custou? Responda *preço 12,90*.`;
+    }
+    return seguir(criar(info, preco));
+  }
+  async function seguir(item, emLote = false) {
+    const salvo = `🛒 Salvei: *${item.nome}*${item.marca ? ` (${item.marca})` : ''}, ${item.qtd} ${item.un} por ${brl(item.pago)} (${brl(item.pagoUnit)}/${item.base}).`;
+    const cab = opcaoChat('detalhes') ? `${salvo} Pesquisando na internet...\n` : `${salvo}\n`;
+    try {
+      const of = await buscar(item);
+      if (emLote) return `${salvo} ${of.length ? ofertaCurta(of[0]) : 'Sem oferta confiável.'}`;
+      return textoOfertas(item, of, cab);
+    } catch (e) {
+      const erro = `⚠️ A pesquisa falhou (${e.message}); tento de novo depois.`;
+      return emLote ? `${salvo} ${erro}` : cab + erro;
+    }
+  }
+
+  async function tique() {
+    const h = new Date().getHours();
+    if (h < 9 || h >= 21) return;
+    for (const item of M.itens) {
+      if (Date.now() - (item.ultimoCheck || 0) < 24 * 3600000) continue;
+      try {
+        const of = await buscar(item);
+        const melhor = of[0];
+        if (melhor && melhor.preco_unit <= item.pagoUnit * 0.95 && item.avisado !== melhor.link + melhor.preco_unit) {
+          item.avisado = melhor.link + melhor.preco_unit; salvarEstado();
+          await enviar(textoOfertas(item, of.slice(0, 3), `🛒 *Achei mais barato:* ${item.nome}\n`));
+        }
+      } catch (e) { log(`! mercado ${item.id}: ${e.message}`); item.ultimoCheck = Date.now() - 20 * 3600000; }
+      break; // um produto por rodada, para não pesar
+    }
+  }
+
+  const norm = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const parseData = (d) => { const m = String(d || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (!m) return null; const a = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]); return `${a}-${String(m[2]).padStart(2, '0')}-${String(m[1]).padStart(2, '0')}`; };
+
+  /** Foto (ou PDF) de nota fiscal/cupom: lança os gastos por categoria, guarda os itens e oferece vigiar preços. */
+  async function registrarNota(m, legenda = '') {
+    const media = await m.downloadMedia();
+    if (!media || !media.data) throw new Error('não consegui baixar a nota');
+    const ext = (String(media.mimetype || '').split('/')[1] || 'jpg').split(';')[0].replace('jpeg', 'jpg');
+    const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-nota-'));
+    const arq = path.join(pasta, `nota.${ext}`);
+    let j;
+    try {
+      fs.writeFileSync(arq, Buffer.from(media.data, 'base64'));
+      j = lerJson(await claude('sonnet', `Leia a nota ${arq} com a ferramenta Read.${legenda ? ` Legenda do dono: ${legenda}` : ''}`, SIS_NOTA, { ferramentas: 'Read', pasta, timeoutMs: 5 * 60000 }));
+    } finally { fs.rmSync(pasta, { recursive: true, force: true }); }
+    const itens = (Array.isArray(j.itens) ? j.itens : []).filter((x) => x && x.nome && Number(x.preco_total) > 0);
+    if (!itens.length) return '🧾 Não consegui ler itens nessa nota. Tente uma foto mais de perto e reta, com a nota toda no quadro.';
+    const dia = parseData(j.data) || new Date().toISOString().slice(0, 10);
+    const total = Number(j.total) || itens.reduce((a, x) => a + Number(x.preco_total), 0);
+    const chave = `${norm(j.loja)}|${dia}|${total.toFixed(2)}`;
+    if (M.notas.includes(chave)) return `🧾 Essa nota (${j.loja || 'sem nome'}, ${brl(total)}) já foi lançada antes. Não somei de novo.`;
+    M.notas.push(chave); M.notas = M.notas.slice(-300);
+    const porCat = {};
+    for (const x of itens) { const c = x.categoria || 'mercado'; porCat[c] = (porCat[c] || 0) + Number(x.preco_total); }
+    for (const [c, v] of Object.entries(porCat)) adicionarGasto(Math.round(v * 100) / 100, c, `nota ${j.loja || ''}`.trim(), { dia, nota: true });
+    for (const x of itens) M.compras.push({ dia, loja: j.loja || '', nome: String(x.nome).slice(0, 80), qtd: Number(x.qtd) || 1, un: x.un || 'un', total: Number(x.preco_total), cat: x.categoria || 'mercado', pacote_qtd: Number(x.pacote_qtd) || 0, pacote_un: x.pacote_un || '' });
+    M.compras = M.compras.slice(-2500);
+    M.notaPend = itens.slice().sort((a, b) => b.preco_total - a.preco_total).slice(0, 12);
+    salvarEstado();
+    const resumo = `🧾 *${j.loja || 'Nota'}* (${dia.split('-').reverse().join('/')}): ${brl(total)}, ${itens.length} itens.`;
+    const lista = M.notaPend.map((x, i) => `${i + 1}. ${x.nome} — ${brl(x.preco_total)}`);
+    if (M.notaPend.length) perguntar(`Vigiar preço na internet? ${M.notaPend.slice(0, 3).map((x, i) => `${i + 1} ${String(x.nome).slice(0, 25)}`).join(', ')}`, [...M.notaPend.slice(0, 3).map((_, i) => `Vigiar item ${i + 1}`), 'Não vigiar']).catch(() => false);
+    if (!opcaoChat('detalhes')) return textoCurto([`${resumo} Lancei nos gastos do mês.`, ...lista.slice(0, 2), 'Para vigiar o preço, responda *vigiar 1*.']);
+    return `${resumo}\n${Object.entries(porCat).map(([c, v]) => `• ${c}: ${brl(v)}`).join('\n')}\nLancei nos gastos do mês.\n\nMaiores itens (para vigiar preço na internet, responda *vigiar 1 3*):\n${lista.join('\n')}`;
+  }
+  async function vigiarDaNota(nums) {
+    const detalhes = opcaoChat('detalhes');
+    const out = [];
+    for (const n of nums.slice(0, 3)) {
+      const x = (M.notaPend || [])[n - 1];
+      if (!x) { out.push(`Não achei o item ${n}.`); continue; }
+      const pq = Number(x.pacote_qtd) > 0 ? { q: Number(x.pacote_qtd), un: x.pacote_un } : { q: Number(x.qtd) || 1, un: x.un || 'un' };
+      const item = criar({ produto: x.nome, quantidade: pq.q, unidade: pq.un }, Number(x.preco_total) / (Number(x.qtd) || 1));
+      out.push(await seguir(item, !detalhes));
+    }
+    return detalhes ? out.join('\n\n') : textoCurto(out);
+  }
+  /** O que mais compra: 90 dias por gasto e 30 dias por frequência. */
+  function relatorioMercado() {
+    const corte = new Date(); const hoje = corte.toISOString().slice(0, 10);
+    corte.setUTCDate(corte.getUTCDate() - 30); const c30 = corte.toISOString().slice(0, 10);
+    corte.setUTCDate(corte.getUTCDate() - 60); const c90 = corte.toISOString().slice(0, 10);
+    const por = new Map();
+    for (const c of M.compras) {
+      if (!c || !(c.dia >= c90)) continue;
+      const k = norm(c.nome); if (!k) continue;
+      const e = por.get(k) || { nome: c.nome, n: 0, total: 0, n30: 0 };
+      e.n++; e.total += c.total;
+      if (c.dia >= c30 && c.dia <= hoje) e.n30++;
+      por.set(k, e);
+    }
+    const itens = [...por.values()];
+    const top = itens.slice().sort((a, b) => b.total - a.total).slice(0, 5);
+    const frequentes = itens.filter((e) => e.n30).sort((a, b) => b.n30 - a.n30).slice(0, 3);
+    const linhas = [];
+    if (top.length) linhas.push(`🛒 O que mais compra (90 dias, das notas): ${top.map((e) => `${e.nome} (${e.n}x, ${brl(e.total)})`).join('; ')}`);
+    if (frequentes.length) linhas.push(`🛒 Mais comprados (30 dias): ${frequentes.map((e) => `${e.nome} (${e.n30}x)`).join('; ')}`);
+    return linhas.join('\n');
+  }
+
+  async function comando(t, bruto = t) {
+    let m;
+    if ((m = t.match(/^vigiar\s+((?:\d+\s*)+)$/)) && M.notaPend) return vigiarDaNota(m[1].trim().split(/\s+/).map(Number));
+    // sem foto: "produto ração special cat 15kg 189,90"
+    if ((m = t.match(/^produto\s+(.+?)\s+(\d+(?:[.,]\d+)?)\s*(kg|g|l|ml|un)\s+(?:r\$\s*)?(\d{1,5}[.,]\d{2})$/))) {
+      return seguir(criar({ produto: m[1], quantidade: num(m[2]), unidade: m[3] }, num(m[4])));
+    }
+    if ((m = t.match(/^produto\s+(\d+)\s+(.+)$/))) {
+      const p = M.fotosPend.find((x) => x.id === Number(m[1]));
+      if (!p) return `Não achei a foto ${m[1]} pendente.`;
+      const original = String(bruto).trim().match(/^produto\s+\d+\s+(.+)$/i);
+      M.fotosPend = M.fotosPend.filter((x) => x !== p);
+      if (p.msgId) M.fotosRespondidas = [...M.fotosRespondidas, p.msgId].slice(-100);
+      return registrarProduto({ ...p.info, produto: original ? original[1] : m[2] }, p.preco);
+    }
+    if ((m = t.match(/^preco\s+(?:r\$?\s*)?(\d{1,5}(?:[.,]\d{1,2})?)$/)) && M.pendente && Date.now() - M.pendente.em < 6 * 3600000) {
+      const { info } = M.pendente; delete M.pendente;
+      return seguir(criar(info, num(m[1])));
+    }
+    if (/^(produtos|meus produtos|mercado)$/.test(t)) {
+      if (!M.itens.length) return '🛒 Nenhum produto vigiado. Tire uma foto do produto no mercado e mande com a legenda "mercado".';
+      return `🛒 Produtos vigiados (pesquiso 1x por dia):\n${M.itens.map((i) => `${i.id}. ${i.nome} — viu ${brl(i.pago)} (${brl(i.pagoUnit)}/${i.base})${i.ofertas && i.ofertas[0] ? `; melhor achado ${brl(i.ofertas[0].preco_unit)}/${i.ofertas[0].unidade} em ${i.ofertas[0].loja}` : ''}`).join('\n')}\nPara parar: *tira produto N*`;
+    }
+    if ((m = t.match(/^(?:tira|remove|apaga)\s+produto\s+(\d+)$/))) {
+      const i = M.itens.find((x) => x.id === Number(m[1]));
+      if (!i) return null;
+      M.itens = M.itens.filter((x) => x !== i); salvarEstado(); return `🗑️ Parei de vigiar *${i.nome}*.`;
+    }
+    if ((m = t.match(/^(?:busca|pesquisa)\s+produto\s+(\d+)$/))) {
+      const i = M.itens.find((x) => x.id === Number(m[1]));
+      if (!i) return null;
+      return textoOfertas(i, await buscar(i));
+    }
+    return null;
+  }
+  return { comando, registrarFoto, registrarNota, relatorioMercado, tique };
+}
+module.exports = { criarMercado };
