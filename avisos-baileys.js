@@ -43,7 +43,7 @@ function nomesVotados(mensagemDaEnquete, voto) {
   return ((voto && voto.selectedOptions) || []).map((h) => porHash.get(paraHex(h))).filter(Boolean);
 }
 
-function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onVoto, onCaiu, pasta = '.sessao-avisos-baileys', carregarBaileys = () => import('@whiskeysockets/baileys') }) {
+function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = null, onVoto, onCaiu, pasta = '.sessao-avisos-baileys', carregarBaileys = () => import('@whiskeysockets/baileys') }) {
   let sock = null, parado = false, tentativas = 0, enviosHora = [];
   let fila = Promise.resolve();
   let ultimoEnvio = -Infinity;
@@ -109,11 +109,27 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onVoto, onCa
         setTimeout(() => { if (!parado) iniciar().catch((e) => log(`! avisos: ${e.message}`)); }, espera);
       }
     });
+    const nomesGrupos = new Map();
     s.ev.on('messages.upsert', async ({ messages, type }) => {
       if (type !== 'notify') return;
       for (const m of messages) {
         try {
-          if (!m.message || m.key.fromMe || /@g\.us$|status@broadcast|@newsletter$/.test(m.key.remoteJid || '')) continue;
+          if (!m.message || m.key.fromMe || /status@broadcast|@newsletter$/.test(m.key.remoteJid || '')) continue;
+          const jid = m.key.remoteJid || '';
+          if (/@g\.us$/.test(jid)) {
+            // Grupos: sem `onGrupo` são ignorados (comportamento antigo). Com ele, só repassa
+            // mensagens dos grupos de mercado (quem filtra é o chamador, pelo nome).
+            if (!onGrupo) continue;
+            const msg = paraMsg(m, B, s, logger);
+            if (!msg) continue;
+            let nome = nomesGrupos.get(jid);
+            if (!nome) {
+              try { nome = (await s.groupMetadata(jid)).subject || jid; } catch { nome = jid; }
+              nomesGrupos.set(jid, nome);
+            }
+            try { await onGrupo(msg, m, { nome }); } catch (e) { log(`! avisos grupo: ${e.message}`); }
+            continue;
+          }
           const msg = paraMsg(m, B, s, logger);
           if (!msg) continue;
           await onMensagem(msg, m, { responder: (jid, texto) => enviarTexto(jid, texto, m.key) });
