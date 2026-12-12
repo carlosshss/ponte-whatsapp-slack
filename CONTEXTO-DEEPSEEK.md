@@ -205,6 +205,11 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - O histórico de Melhorias pesquisa os pedidos guardados e mostra o texto original ao abrir uma linha. As últimas falas registradas ficam em Conversa. A lista do WhatsApp continua com o recorte atual.
 - Robô tem telas de Visão geral, Preferências e Diagnóstico. Os controles de preferência mostram o estado e os registros são abertos por processo.
 
+## T-0012 — Navegação na aba Dinheiro
+
+- A Visão geral destaca o disponível agora ao lado da previsão do mês no notebook. As listas e detalhes estão em Contas, Cartões, Gastos e Banco.
+- A apresentação usa os mesmos valores e controles de `abaDinheiro`. A composição do disponível abre sob demanda e os atalhos de Hoje continuam levando à seção correspondente.
+
 ## T-0011 — Navegação no histórico de melhorias
 
 - Histórico tem lista e leitura lado a lado no notebook. No celular, o pedido abre numa tela própria e a volta preserva busca e filtro.
