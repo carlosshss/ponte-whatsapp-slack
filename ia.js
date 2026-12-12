@@ -117,8 +117,10 @@ if (require.main === module) {
   let cfg = {};
   try { cfg = JSON.parse(fs.readFileSync(path.join(base, 'config.json'), 'utf8')); } catch { /* sem config */ }
   const logar = require('./agentes').registrar({ base, nome: 'ia', arquivo: 'ia.log' });
-  const s = criarIAEstacao({ base, cfg, log: logar });
-  s.iniciar().then(({ porta }) => console.log('Estação de IA em http://127.0.0.1:' + porta + ' (token em ia/token.txt)')).catch((e) => {
+  // IA_HOST permite a ponte (no S20) pedir a IA desta máquina pela rede local. Padrão: só este PC.
+  const host = process.env.IA_HOST || '127.0.0.1';
+  const s = criarIAEstacao({ base, cfg, host, log: logar });
+  s.iniciar().then(({ porta }) => console.log('Estação de IA em http://' + host + ':' + porta + ' (token em ia/token.txt)')).catch((e) => {
     if (/EADDRINUSE/.test(String(e && e.message))) { console.log('estação de IA: já tem uma rodando.'); process.exit(0); }
     console.error('Não subiu:', e.message); process.exitCode = 1;
   });
