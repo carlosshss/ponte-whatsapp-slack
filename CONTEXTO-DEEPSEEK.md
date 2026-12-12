@@ -263,3 +263,10 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Conflito de merge** em `teste.js` (Claude tinha acabado de mesclar testes de fluxo/financeiro): resolvido mantendo os dois blocos; suíte agora **154 testes**.
 - **Deploy**: `mercado.js`, `extras.js`, `investigar.js` e `zap.js` copiados para o S20; passam a valer no próximo reinício da ponte (nada foi reiniciado).
 - **Backup** (`w/backup`): ainda rodando.
+
+## 24. 12/12/2026 — backup diário no celular, ligado e rodando
+- **`s20/backup.sh`** (novo, 352 linhas): salva `estado.json config.json agenda.json documentos.json aprendizado.json segredos.json painel-senha.json` + `cofre/` em `backup-dados/AAAA-MM-DD/` e compacta em `AAAA-MM-DD.tar.gz` (umask 077). Retenção 14 dias. Aos domingos, `backup-sessao/sessao-AAAA-MM-DD.tar.gz` sem caches (Cache, Code Cache, GPUCache, Crashpad, ShaderCache, GrShaderCache, DawnCache, component_crx_cache), mantendo 2. `--listar` não grava. Lock em `s20/logs/backup.lock` (PID, refaz lock velho), log em `s20/logs/backup.log`.
+- **Laço diário**: `s20/iniciar.sh` sobe um único `sh` em laço (PID em `s20/logs/backup.loop.pid`, primeira execução imediata, depois a cada 24 h) e `s20/parar.sh` derruba. Ativado hoje: laço pid 31616; primeiro backup às 17:21 (608 KB, 7/7 arquivos + cofre).
+- **`.gitignore`**: `backup-dados/` e `s20/logs/`.
+- **Riscos conhecidos (documentados no LEIAME)**: backup no mesmo aparelho (copiar um `.tar.gz` para o notebook de vez em quando); JSON copiado sem snapshot atômico (pode pegar arquivo no meio da escrita); sessão semanal com o Chromium aberto pode sair inconsistente (LEIAME ensina a gerar cópia limpa); o laço não é supervisionado pelo vigia (só volta no próximo `iniciar.sh`/boot); `backup-dados/` tem segredos em claro no armazenamento privado (fora do git).
+- **Próximos passos de infra**: vigiar o laço do backup; revisar `saude.cuidarDaSessao` (robocopy/Windows) para não falhar no S20; avaliar ligar `PONTE_CHROMIUM_LIMITES=1`.
