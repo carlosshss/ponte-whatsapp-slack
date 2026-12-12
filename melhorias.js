@@ -3,6 +3,7 @@
 // Limites: só mensagens suas no grupo "Meu" (nunca encaminhadas), 1 por vez (o resto entra na FILA, nada se perde), sem limite por dia (o dono pediu), só leitura/edição de arquivos
 // (sem comandos, sem internet), nada de reiniciar sozinho, backup antes de aplicar, melhorias.js e senha-painel.js ficam fora do alcance.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
@@ -61,7 +62,18 @@ function motivoSimples(e) {
   return 'deu um erro inesperado';
 }
 
+function pastasDeTrabalho({ base, cfg = {} }) {
+  const raiz = path.join(os.homedir(), 'ponte-work');
+  return {
+    copia: path.resolve(base, cfg.melhoriasPasta || path.join(raiz, 'melhorias')),
+    backup: path.resolve(base, cfg.melhoriasBackupPasta || path.join(raiz, 'backup-melhorias')),
+  };
+}
+
 function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, perguntar = async () => false, ia = null, log = () => {} }) {
+  const arqConfig = path.join(base, 'config.json');
+  const cfg = fs.existsSync(arqConfig) ? JSON.parse(fs.readFileSync(arqConfig, 'utf8')) : {};
+  const pastas = pastasDeTrabalho({ base, cfg });
   const M = (estado.melhorias = estado.melhorias || { seq: 0, itens: [] });
   M.itens = M.itens || [];
   let rodando = false, pensando = false;
@@ -73,8 +85,8 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
   const orfas = M.itens.filter((i) => i.estado === 'fazendo');
   for (const i of orfas) { i.estado = 'falhou'; i.resumo = 'interrompida pelo reinício da ponte'; }
   if (orfas.length) salvarEstado();
-  const dirCopia = (id) => path.join(base, 'melhorias', String(id));
-  const dirBackup = (id) => path.join(base, 'backup-melhorias', String(id));
+  const dirCopia = (id) => path.join(pastas.copia, String(id));
+  const dirBackup = (id) => path.join(pastas.backup, String(id));
   const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 
   function arquivosCodigo(raiz) {
@@ -179,7 +191,7 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
   async function fazer(item) {
     if (item.estado === 'descartada') { setImmediate(proximo); return; }
     rodando = true;
-    const pre = path.join(base, 'backup-melhorias', `${item.id}-antes`);
+    const pre = dirBackup(`${item.id}-antes`);
     try {
       const vivos = arquivosCodigo(base); const antes = hashes(base);
       const cop = dirCopia(item.id);
@@ -265,7 +277,7 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
     for (const f of item.arquivos) if (fs.existsSync(path.join(base, f))) { fs.mkdirSync(path.dirname(path.join(bk, f)), { recursive: true }); fs.copyFileSync(path.join(base, f), path.join(bk, f)); }
     for (const f of item.arquivos) { fs.mkdirSync(path.dirname(path.join(base, f)), { recursive: true }); fs.copyFileSync(path.join(cop, f), path.join(base, f)); }
     item.estado = 'aplicada'; item.aplicadaEm = Date.now(); salvarEstado();
-    return `✅ Melhoria ${item.id} aplicada em: ${item.arquivos.join(', ')}. Backup em backup-melhorias/${item.id}. ${item.reinicio ? 'Precisa reiniciar: responda *reinicia*.' : 'Não precisa reiniciar.'}`;
+    return `✅ Melhoria ${item.id} aplicada em: ${item.arquivos.join(', ')}. Backup em ${bk}. ${item.reinicio ? 'Precisa reiniciar: responda *reinicia*.' : 'Não precisa reiniciar.'}`;
   }
 
   const ultimoDe = (i) => ((i.hist || []).slice(-1)[0] || {}).de;
@@ -349,4 +361,4 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
     abertas: () => M.itens.filter((i) => ABERTAS.includes(i.estado)).map((i) => ({ id: i.id, estado: i.estado, texto: String(i.texto || '').replace(/\s+/g, ' ').slice(0, 90), esperaVoce: esperaDono(i), passo: proximoPasso(i) })),
   };
 }
-module.exports = { criarMelhorias, textoSimples, motivoSimples };
+module.exports = { criarMelhorias, pastasDeTrabalho, textoSimples, motivoSimples };
