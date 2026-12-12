@@ -1836,6 +1836,16 @@ async function iniciarSlack() {
           JSON.stringify({ g: msg.from, n: ctx.nome, de: m.pushName || '', t: Date.now(), x: String(msg.body || '').slice(0, 1500) }) + '\n');
       } catch (e) { log(`! avisos grupo: ${e.message}`); }
     },
+    // Contato de mercado (ex.: Brasil Atacadista) manda oferta direto no número de avisos:
+    // grava no mesmo arquivo, com o nome de quem mandou, e o ofertas.js lê.
+    aoDireto: async (msg, m, ctx) => {
+      try {
+        const nome = String(m.pushName || '').trim() || 'contato';
+        if (!ofertas || !ofertas.ehMercado(nome)) return;
+        fs.appendFileSync(path.join(BASE, 'grupos', saude.dia(new Date()) + '.jsonl'),
+          JSON.stringify({ g: msg.from, n: nome, de: nome, t: Date.now(), x: String(msg.body || '').slice(0, 1500) }) + '\n');
+      } catch (e) { log(`! avisos direto: ${e.message}`); }
+    },
     // voto numa enquete de aviso: vira o mesmo comando digitado
     aoVotar: async (opcao) => {
       const op = u.normalizarOpcao(opcao), sx = op.match(/^saida (\d+) (mercado|combustivel|carro|saude|outros|ignorar)$/), gx = op.match(/^gasto (\d+) (mercado|combustivel|carro|saude|gatos|construcao|outros)$/), vg = op.match(/^vigiar item (\d)$/);
@@ -2011,6 +2021,7 @@ async function iniciarSlack() {
   ofertas = require('./ofertas').criarOfertas({
     base: BASE, cfg, estado, salvarEstado, log, extras,
     avisar: (texto) => avisar(texto, 'mercado'),
+    gruposAvisos: () => (avisos && avisos.grupos ? avisos.grupos() : []),
   });
   setInterval(() => { if (waPronto) ofertas.tique().catch((e) => log(`! ofertas: ${e.message}`)); }, 10 * 60000);
   setTimeout(() => { if (waPronto) ofertas.tique().catch(() => {}); }, 120000);

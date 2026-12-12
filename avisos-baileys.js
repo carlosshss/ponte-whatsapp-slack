@@ -96,6 +96,11 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
       if (connection === 'open') {
         tentativas = 0; numero = String((s.user && s.user.id) || '').split(':')[0].split('@')[0];
         log(`avisos (Baileys): conectado como ${numero}.`); onPronto(numero);
+        // Grupos em que o número de avisos está: é por aqui que as ofertas dos mercados entram.
+        listarGrupos(s).then((lista) => {
+          gruposAtuais = lista;
+          log(`avisos: ${lista.length} grupo(s) participando${lista.length ? ': ' + lista.slice(0, 15).join(' | ') : ''}`);
+        }).catch((e) => log(`! avisos: não consegui listar os grupos (${e.message})`));
       }
       if (connection === 'close') {
         const cod = lastDisconnect && lastDisconnect.error && lastDisconnect.error.output && lastDisconnect.error.output.statusCode;
@@ -243,6 +248,12 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     parado = true; const s = sock; sock = null; numero = '';
     try { if (s) s.end(undefined); } catch { /* já fechado */ }
   }
-  return { iniciar, enviarTexto, enviarEnquete, trocarFoto, destruir, numero: () => numero, ligado };
+  let gruposAtuais = [];
+  async function listarGrupos(s) {
+    const todos = await s.groupFetchAllParticipating();
+    return Object.values(todos || {}).map((g) => g && g.subject).filter(Boolean).sort();
+  }
+
+  return { iniciar, enviarTexto, enviarEnquete, trocarFoto, destruir, numero: () => numero, ligado, gruposParticipando: () => gruposAtuais.slice() };
 }
 module.exports = { criarMotorBaileys, nomesVotados, criarLoggerBaileys };
