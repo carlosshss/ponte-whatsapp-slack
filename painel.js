@@ -55,6 +55,44 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       return cacheBanco.dados;
     } catch (e) { return { conectado: true, erro: String(e.message).slice(0, 120) }; }
   }
+  // ---------- servidor (máquina onde a ponte roda: hoje o PC, depois o S20) ----------
+  async function dadosServidor() {
+    const os = require('os');
+    const s = {
+      nome: os.hostname(),
+      plataforma: `${os.platform()} ${os.release()} (${os.arch()})`,
+      node: process.version,
+      noAr: Math.round(os.uptime()),
+      nucleos: os.cpus().length,
+      modelo: String((os.cpus()[0] || {}).model || '').replace(/\s+/g, ' ').trim(),
+      carga: os.loadavg().map((x) => Math.round(x * 100) / 100),
+      memoria: { total: os.totalmem(), livre: os.freemem() },
+      processoMb: Math.round(process.memoryUsage().rss / 1048576),
+    };
+    try {
+      const st = fs.statfsSync(base);
+      s.disco = { total: st.blocks * st.bsize, livre: st.bavail * st.bsize };
+    } catch { /* sem statfs: mostra só memória */ }
+    // Bateria do celular (Android/Termux): os arquivos do kernel, quando legíveis.
+    for (const p of ['/sys/class/power_supply/battery/capacity', '/sys/class/power_supply/BAT0/capacity']) {
+      try { const v = Number(String(fs.readFileSync(p, 'utf8')).trim()); if (Number.isFinite(v)) { s.bateria = v; break; } } catch { /* sem bateria */ }
+    }
+    try { s.bateriaEstado = String(fs.readFileSync('/sys/class/power_supply/battery/status', 'utf8')).trim(); } catch { /* opcional */ }
+    // Estação do WhatsApp (pode estar nesta máquina ou em outra, via ZAP_URL).
+    const zapUrl = String(process.env.ZAP_URL || 'http://127.0.0.1:3994').replace(/\/$/, '');
+    let token = String(process.env.ZAP_TOKEN || '');
+    if (!token) { try { token = String(fs.readFileSync(path.join(base, 'zap', 'token.txt'), 'utf8')).trim(); } catch { /* sem token */ } }
+    s.estacao = { url: zapUrl, ok: false };
+    if (token) {
+      try {
+        const r = await fetch(`${zapUrl}/status?token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(2500) });
+        const j = await r.json();
+        s.estacao = { url: zapUrl, ok: true, pronto: !!j.pronto, numero: j.numero || '' };
+      } catch (e) { s.estacao.motivo = String(e.message).slice(0, 80); }
+    } else s.estacao.motivo = 'sem token da estação';
+    return s;
+  }
+
   async function dados() {
     const ms = mesesAtras(6);
     const gastos = (estado.extras && estado.extras.gastos) || [];
@@ -105,6 +143,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       banco: await banco(),
       compromissos: ((estado.compromissos && estado.compromissos.itens) || []).filter((it) => new Date(it.quando) >= new Date(Date.now() - 3600000) && new Date(it.quando) < new Date(Date.now() + 8 * 86400000)).sort((a, b) => new Date(a.quando) - new Date(b.quando)).slice(0, 15).map((it) => ({ quando: it.quando, texto: String(it.texto).slice(0, 80), local: String(it.local || '').slice(0, 80), tipo: it.tipo })),
       melhorias: melhoriasLista(),
+      servidor: await dadosServidor(),
       ias: iaStatus ? await iaStatus() : null,
       agentes: agentes ? agentes.listar() : [],
       estoque: Object.entries((estado.extras && estado.extras.estoque) || {})

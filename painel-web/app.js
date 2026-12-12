@@ -104,8 +104,35 @@ function cartaoIA(ias) {
   return c;
 }
 
+function cartaoServidor(s) {
+  const c = el('div', { class: 'cartao largo' }, el('h2', {}, 'Servidor' + (s.nome ? ' — ' + s.nome : '')));
+  const gb = (b) => (Number(b || 0) / 1073741824).toFixed(1) + ' GB';
+  const pct = (parte, total) => (total ? Math.round(100 * parte / total) + '%' : '—');
+  const dur = (seg) => {
+    const d = Math.floor(seg / 86400), h = Math.floor((seg % 86400) / 3600), m = Math.floor((seg % 3600) / 60);
+    return d ? d + ' d ' + h + ' h' : h ? h + ' h ' + m + ' min' : m + ' min';
+  };
+  const linha = (rotulo, valor, detalhe) => el('div', { class: 'chave' }, el('span', {}, rotulo), el('span', {}, valor + (detalhe ? ' ' : ''), detalhe ? el('span', { class: 'suave' }, detalhe) : null));
+  if (s.memoria) {
+    const usada = s.memoria.total - s.memoria.livre;
+    c.append(linha('Memória', gb(usada) + ' de ' + gb(s.memoria.total), '(' + pct(usada, s.memoria.total) + ' usada)'));
+  }
+  if (s.disco) c.append(linha('Disco', gb(s.disco.livre) + ' livres', 'de ' + gb(s.disco.total)));
+  if (s.carga) c.append(linha('Carga', s.carga.join(' / '), 'em ' + (s.nucleos || '?') + ' núcleo(s)'));
+  if (s.processoMb) c.append(linha('Processo da ponte', s.processoMb + ' MB'));
+  if (s.noAr) c.append(linha('No ar', dur(s.noAr)));
+  if (s.bateria != null) c.append(linha('Bateria', s.bateria + '%', s.bateriaEstado ? '(' + s.bateriaEstado + ')' : ''));
+  if (s.estacao) {
+    const e = s.estacao;
+    c.append(linha('WhatsApp (estação)', e.ok ? (e.pronto ? 'conectada' : 'sem sessão') : 'fora', e.ok ? (e.numero ? '· ' + e.numero : '') : '· ' + (e.motivo || '')));
+  }
+  c.append(el('p', { class: 'suave' }, [s.plataforma, s.node ? 'Node ' + s.node : null, s.modelo || null].filter(Boolean).join(' · ')));
+  return c;
+}
+
 function desenhar(d) {
   const grade = el('div', { class: 'grade' });
+  if (d.servidor) grade.append(cartaoServidor(d.servidor));
   if (d.ias) grade.append(cartaoIA(d.ias));
   if (d.agentes && d.agentes.length) grade.append(cartaoAgentes(d.agentes));
   grade.append(el('div', { class: 'cartao' }, el('h2', {}, 'Gasto do mês (' + nomeMes(d.resumo.mes) + ')'), el('div', { class: 'num' }, reais(d.resumo.totalMes)), el('div', { class: 'suave' }, 'Projeção até o fim do mês: ' + reais(d.resumo.projecaoMes) + ' (só o que você registrou)')));
