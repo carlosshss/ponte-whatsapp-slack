@@ -731,7 +731,10 @@ function criarAgente(d) {
     // Modo console: o grupo "Meu" é o painel. A IA conversa livremente e trata pedido de
     // mudança como melhoria (propondo antes de aplicar), nunca com resposta enlatada.
     if (d.console) {
-      entrada += '\n\nMODO CONSOLE: este grupo é o painel de administração da ponte. Converse livremente com o dono e responda o que você sabe; se faltar um dado, diga exatamente o que faltou (nunca responda apenas "não sei"). Se o pedido for uma mudança no sistema (melhorar, corrigir, acrescentar recurso), use a ação "melhoria" — a ponte abre a melhoria e pergunta ao dono se ele quer aplicar; não execute mudança sem o ok dele.';
+      let contexto = '';
+      try { contexto = String(await textoStatus()).slice(0, 1500); } catch { /* segue sem status */ }
+      entrada += '\n\nMODO CONSOLE: este grupo é o painel de administração da ponte. Converse livremente com o dono e responda o que você sabe; se faltar um dado, diga exatamente o que faltou (nunca responda apenas "não sei"). Se o pedido for uma mudança no sistema (melhorar, corrigir, acrescentar recurso), use a ação "melhoria" — a ponte abre a melhoria e pergunta ao dono se ele quer aplicar; não execute mudança sem o ok dele.' +
+        (contexto ? `\n\nContexto atual da ponte (use para responder; não invente além disso):\n${contexto}` : '');
     }
 
     log('agente: lendo pedido no grupo...');

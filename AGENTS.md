@@ -20,6 +20,9 @@ lendo isto: estas regras vêm antes da sua tarefa.
 
 ## 3. Duas plataformas
 
+**No Windows deste PC:** `npm` e `codex` são `.ps1` e a política de execução os bloqueia — use
+`npm.cmd` / `codex.cmd`, ou direto `node --test teste.js`. Vale para qualquer comando novo.
+
 | Onde | O que roda | Regras |
 |---|---|---|
 | Notebook (Windows) | `zap.js` + Chrome + `.sessao-whatsapp` + `zap-print`/`relatorio-pdf`/`tts`/`cofre` | nada que quebre o WhatsApp; a sessão é a chave da conta |
