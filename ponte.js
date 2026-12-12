@@ -1830,7 +1830,17 @@ async function iniciarSlack() {
       if (cmd === true) return null; // o comando já respondeu por conta própria
       if (cmd) return cmd;
       // só vira refeição o que parece refeição; texto solto (ex.: resposta a um aviso do banco) NÃO vai para o contador de calorias
-      if (!/^(comi|calorias?|kcal|almocei|jantei|lanchei|bebi|tomei (um |uma )?(cafe|suco|leite|vitamina)|(no |de )?(almoco|jantar|janta|cafe da manha|lanche)\b)/.test(u.normalizarOpcao(texto))) return '🤔 Não entendi isso como comando. Aqui eu respondo coisas como *status*, *gastos*, *a pagar*, *agenda*, *tomei*, *bebi 250* e refeições (*comi arroz e feijão*). Veja tudo com *ajuda*. Pedidos livres (mandar mensagem para alguém, pesquisar na internet) são no grupo Meu.';
+      if (!/^(comi|calorias?|kcal|almocei|jantei|lanchei|bebi|tomei (um |uma )?(cafe|suco|leite|vitamina)|(no |de )?(almoco|jantar|janta|cafe da manha|lanche)\b)/.test(u.normalizarOpcao(texto))) {
+        // Balcão (avisosOperacoes): pedido livre vai para a IA e a resposta sai por aqui mesmo.
+        if (cfg.avisosOperacoes === true && agente) {
+          agente.pedidoLivre(texto, (t) => avisar(t, 'resumos')).catch(async (e) => {
+            log(`! avisos: pedido livre: ${e.message}`);
+            await avisar(`⚠️ Não consegui tratar o pedido: ${e.message}`, 'resumos').catch(() => {});
+          });
+          return null;
+        }
+        return '🤔 Não entendi isso como comando. Aqui eu respondo coisas como *status*, *gastos*, *a pagar*, *agenda*, *tomei*, *bebi 250* e refeições (*comi arroz e feijão*). Veja tudo com *ajuda*. Pedidos livres (mandar mensagem para alguém, pesquisar na internet) são no grupo Meu.';
+      }
       return bemestar.registrarTexto(texto.replace(/^(comi|calorias?)\s+/i, ''));
     },
   });

@@ -259,7 +259,14 @@ function criarAgente(d) {
     return !!m && !m.pausada && !m.aguardando && m.ate > Date.now();
   }
 
+  // Quando o pedido chega pelo número de avisos (balcão), a resposta sai por lá — não no grupo.
+  let destinoForcado = null;
+
   async function noGrupo(texto, { slack = false, citar = null } = {}) {
+    if (destinoForcado) {
+      try { await destinoForcado(texto); } catch (e) { log(`! resposta no canal: ${e.message}`); }
+      return;
+    }
     if (grupoId) {
       try {
         const m = await wa.sendMessage(grupoId, `${P} ${texto}`, citar ? { quotedMessageId: citar } : {});
@@ -316,7 +323,7 @@ function criarAgente(d) {
   }
 
   function descreverContatos() {
-    if (!cfg.contatos.length) return '(nenhum)';
+    if (!cfg.contatos || !cfg.contatos.length) return '(nenhum)';
     return cfg.contatos.map((c) => {
       const m = estado.missoes[c.apelido];
       let sit = 'parado';
@@ -782,6 +789,31 @@ function criarAgente(d) {
         await noGrupo(`⚠️ ${e.message}`);
       }
     }
+  }
+
+  /**
+   * Pedido livre no número de avisos (balcão de operações): mesma decisão do grupo,
+   * mas a resposta sai pelo próprio número (responder), nunca no grupo "Meu".
+   */
+  async function pedidoLivre(texto, responder) {
+    const pedido = String(texto || '').trim();
+    if (!pedido || typeof responder !== 'function') return null;
+    const entrada = `Agora: ${agora()}\n\nCanal: mensagem DIRETA do dono no número de avisos (balcão de operações).\n` +
+      `Contatos que você já conhece (apelido — número — situação):\n${descreverContatos()}\n\n` +
+      `Itens salvos no cofre do PC (id — tipo — título):\n${descreverCofre()}\n\n` +
+      `Pedido do dono: ${pedido}\n\nResponda com o JSON.`;
+    const acoes = u.interpretarPedidoAgente(await claude(entrada, INSTRUCOES_PEDIDO, cfg.agenteModeloPedido || cfg.agenteModelo));
+    if (!acoes.length) {
+      await responder('Não entendi como pedido. Diga o que fazer (agendar, falar com um contato, pesquisar...) ou escreva *ajuda*.');
+      return;
+    }
+    const antes = destinoForcado;
+    destinoForcado = responder;
+    try {
+      for (const a of acoes) {
+        try { await executar(a, []); } catch (e) { log(`! avisos: ${a.acao}: ${e.message}`); await responder(`⚠️ ${e.message}`); }
+      }
+    } finally { destinoForcado = antes; }
   }
 
   // ------------------------------------------------------------- cofre
@@ -1310,6 +1342,7 @@ ${descreverPerfis()}`);
   return {
     idDoGrupo: () => grupoId,
     executarAcao: (a, refs = []) => executar(a, refs),
+    pedidoLivre,
     pesquisas,
     ativo,
     iniciar,

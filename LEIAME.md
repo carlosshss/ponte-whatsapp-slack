@@ -84,6 +84,13 @@ Para ligar, no `config.json`:
 
 Vale no próximo reinício. Sem a chave (ou `false`), nada muda. A decisão fica em [canais.js](canais.js) e é testada em [teste.js](teste.js).
 
+**Lado do balcão (número de avisos):** ligue `"avisosOperacoes": true` no `config.json` e o que não for comando conhecido passa a ir para a IA, que responde no próprio número de avisos — em vez do antigo *"não entendi isso como comando"*. Com a chave desligada, o avisos continua como é hoje.
+
+```json
+"meuConsole": true,
+"avisosOperacoes": true
+```
+
 ## 5. Conectar o Claude Duet
 
 1. No Claude (claude.ai → Configurações → Conectores), conecte o **Slack** e escolha este Slack. O Duet usa os apps conectados na sua conta.

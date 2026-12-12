@@ -687,6 +687,21 @@ test('opcoes: começam desligadas e ligam/desligam por comando', () => {
   assert.equal(o.comando('bom dia'), null);
 });
 
+test('avisos: pedido livre responde no próprio canal (nunca no grupo)', async () => {
+  const { criarAgente } = require('./agente');
+  const { definirRemoto } = require('./rascunho');
+  const estado = {}, ditas = [];
+  const agente = criarAgente({ cfg: { claudeCaminho: process.execPath, contatos: [] }, estado, salvarEstado() {}, log() {}, avisarSlack: async () => {} });
+  definirRemoto(async () => JSON.stringify({ acoes: [{ acao: 'responder', texto: 'Bom dia! Tudo certo por aqui.' }] }));
+  try {
+    await agente.pedidoLivre('bom dia', async (t) => ditas.push(t));
+  } finally { definirRemoto(null); }
+  assert.deepEqual(ditas, ['Bom dia! Tudo certo por aqui.']);
+  // sem pedido, não chama a IA nem responde
+  const vazio = await agente.pedidoLivre('   ', async () => { throw new Error('não deveria responder'); });
+  assert.equal(vazio, null);
+});
+
 test('detalhes: pesquisa na web fica em até cinco linhas por padrão', async () => {
   const { criarAgente } = require('./agente');
   const { criarOpcoes } = require('./opcoes');

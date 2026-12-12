@@ -133,3 +133,10 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Ligar**: `"meuConsole": true` no `config.json` e reiniciar. Desligado (padrão), o comportamento é idêntico ao anterior — nenhum usuário atual é afetado.
 - **Documentado**: [LEIAME.md](LEIAME.md) seção 4b e [AGENTS.md](AGENTS.md) mapa.
 - **Pendente (próxima fatia)**: número de avisos receber pedidos livres (hoje roda a cadeia e, no que não casa, responde "não entendi"). Para isso o agente precisa de uma porta de entrada para DM (`pedidoLivre`), reusando `INSTRUCOES_PEDIDO` + `executar`.
+
+## 13. 12/12/2026 — balcão: pedido livre no número de avisos (atrás de flag)
+- **`agente.pedidoLivre(texto, responder)`**: mesma decisão do grupo (`INSTRUCOES_PEDIDO` + `executar`), mas a resposta sai pelo canal que chamou (callback `responder`), nunca no grupo "Meu". Implementado com `destinoForcado` em `noGrupo`.
+- **`ponte.js`** (`aoReceber` do avisos): com `"avisosOperacoes": true`, o que não casa com a cadeia nem com refeição vai para `pedidoLivre` e é respondido no próprio número; o texto antigo de "não entendi" só aparece com a chave desligada.
+- **Teste**: `pedido livre responde no próprio canal (nunca no grupo)`.
+- `descreverContatos` agora tolera `cfg.contatos` ausente (teste e robustez).
+- Ligar: `"avisosOperacoes": true` no config + reiniciar.
