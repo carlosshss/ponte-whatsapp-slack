@@ -60,6 +60,10 @@ function criarVigia({ base = __dirname, url = null, healthchecksUrl = null, inte
   const tokenEstacao = (() => { try { return fs.readFileSync(path.join(base, 'zap', 'token.txt'), 'utf8').trim(); } catch { return ''; } })();
   const zapUrl = String(estacaoUrl || env.ZAP_URL || 'http://127.0.0.1:3994').replace(/\/$/, '');
   const cuidarZap = cuidarEstacao === null ? !!tokenEstacao : !!cuidarEstacao;
+  // A estação só pode ser levantada por quem tem o Chrome dela. No S20 a estação fica no
+  // notebook: ZAP_URL aponta para a rede e aqui não se sobe `zap.js`. VIGIA_SEM_ESTACAO=1 força o mesmo.
+  const estacaoLocal = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/i.test(zapUrl);
+  const podeSubirZap = cuidarZap && estacaoLocal && process.env.VIGIA_SEM_ESTACAO !== '1';
   let ultimaTentativaZap = 0;
   let zapVivo = null;
 
@@ -81,7 +85,7 @@ function criarVigia({ base = __dirname, url = null, healthchecksUrl = null, inte
       return { ok: true, pronto: zapVivo };
     } catch (e) {
       estado.estacao = { ok: false, motivo: e.message };
-      if (Date.now() - ultimaTentativaZap > 120000) {
+      if (podeSubirZap && Date.now() - ultimaTentativaZap > 120000) {
         ultimaTentativaZap = Date.now();
         log('! vigia: estação fora (' + e.message + '); tentando subir de novo');
         try {

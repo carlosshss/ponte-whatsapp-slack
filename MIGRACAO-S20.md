@@ -65,6 +65,8 @@ Nada de `.sessao-whatsapp`, `backup-sessao`, `transcritor/modelos`, `node_module
 
 ## 5. Passos da fase 1 (quando o SSH do S20 estiver de pé)
 
+O kit de scripts já está em [s20/](s20/LEIAME.md) (`instalar.sh`, `iniciar.sh`, `parar.sh`, `ver_log.sh`).
+
 1. `pkg install -y openssh nodejs-lts git` (já feito pelo dono), `termux-wake-lock`.
 2. Copiar o código (`scp`/`git bundle`) para `~/ponte`.
 3. `npm install --omit=dev` (sem baixar Chrome: `PUPPETEER_SKIP_DOWNLOAD=1`).

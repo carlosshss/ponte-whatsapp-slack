@@ -525,7 +525,8 @@ module.exports = { criarZap, criarVigiaMemoria, resumoMensagem, tokenDoBase, POR
 
 if (require.main === module) {
   const logar = require('./agentes').registrar({ base: __dirname, nome: 'zap', arquivo: 'zap.log' });
-  const z = criarZap({ base: __dirname, log: logar });
+  // ZAP_HOST permite a ponte (no S20) falar com a estação pela rede local. Padrão: só este PC.
+  const z = criarZap({ base: __dirname, host: process.env.ZAP_HOST || '127.0.0.1', log: logar });
   z.iniciar().then(({ porta }) => console.log('Estação WhatsApp em http://127.0.0.1:' + porta + ' (token em zap/token.txt)')).catch((e) => {
     // se já existe uma estação rodando, não sobe outra (nem abre um segundo Chrome)
     if (/EADDRINUSE/.test(String(e && e.message))) { console.log('estação: já tem uma rodando, não subi outra.'); process.exit(0); }
