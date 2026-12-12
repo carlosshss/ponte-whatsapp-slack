@@ -12,14 +12,16 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+// A mesma página que o vigia de links usa: serve para confirmar se a oferta anunciada ainda existe.
+const { buscarPagina, extrairPreco } = require('./extras');
 
 const SIS_FOTO = `Você identifica produtos de supermercado em fotos (embalagem, prateleira, etiqueta de preço). Responda SÓ com JSON:
 {"produto":"nome genérico + tipo, ex.: Ração para gatos castrados","marca":"...","quantidade":15,"unidade":"kg|g|L|ml|un","preco":null,"observacao":""}
 "quantidade" e "unidade" são do conteúdo da embalagem (ex.: 15 kg; 12 un; 500 ml). "preco" é o preço em reais que aparece na etiqueta/foto (número, ou null se não aparecer). Frases promocionais como "Leve 100, pague 90" não são nome nem preço em reais. Se não der para identificar o nome, use "produto":null e preencha os demais campos legíveis. Se a foto claramente não mostrar um produto, responda {"ehProduto":false}. Não invente: use null no que não estiver legível.`;
 
-const SIS_BUSCA = `Você pesquisa preços na internet no Brasil para uma pessoa em Rio do Sul, SC. Use WebSearch e WebFetch. Procure o MESMO produto (mesma marca e tipo) e variações de compra em quantidade (kit, fardo, caixa, atacado, assinatura/recorrente), em lojas confiáveis (Mercado Livre, Amazon, Petlove, Shopee, Magalu, Atacadão/Assaí online, sites oficiais etc.).
-Responda SÓ com JSON: {"ofertas":[{"loja":"...","titulo":"...","preco_total":0,"quantidade_total":0,"unidade":"kg|L|un","preco_unit":0,"link":"https://...","obs":"ex.: kit 2 pacotes; frete grátis acima de R$ X"}]}
-Regras: no máximo 5 ofertas, só com link real que você abriu ou viu nos resultados e preço que apareceu de fato (nunca invente preço nem link); converta tudo para preço por kg, por L ou por unidade ("preco_unit" = preco_total / quantidade_total, na unidade indicada); ordene da mais barata por unidade para a mais cara; não inclua o frete se não souber. Se não achar nada confiável, {"ofertas":[]}.`;
+const SIS_BUSCA = `Você pesquisa preços na internet no Brasil para uma pessoa em Rio do Sul, SC. Use WebSearch e WebFetch. Prefira o MESMO produto (mesma marca e tipo), mas pode trazer produto SIMILAR quando o preço por unidade for menor: mesma categoria (ex.: ração para gatos castrados), outra marca ou embalagem de tamanho próximo — entre metade e o dobro do tamanho de referência (ex.: referência 15 kg aceita 10 kg ou 12 kg). NÃO traga coisa muito diferente (outro tipo de produto, outro animal, tamanho fora dessa faixa).
+Responda SÓ com JSON: {"ofertas":[{"loja":"...","titulo":"...","preco_total":0,"quantidade_total":0,"unidade":"kg|L|un","preco_unit":0,"link":"https://...","similar":false,"obs":"ex.: kit 2 pacotes; frete grátis acima de R$ X"}]}
+Regras: no máximo 5 ofertas, só com link real que você abriu ou viu nos resultados e preço que apareceu de fato (nunca invente preço nem link); converta tudo para preço por kg, por L ou por unidade ("preco_unit" = preco_total / quantidade_total, na unidade indicada); "similar":true somente quando NÃO for o mesmo produto/marca ou o tamanho for diferente do de referência; ordene da mais barata por unidade para a mais cara; não inclua o frete se não souber. Se não achar nada confiável, {"ofertas":[]}.`;
 
 const SIS_NOTA = `Você lê notas fiscais e cupons de compras (supermercado, pet shop, farmácia, material de construção, posto) em foto ou PDF. Responda SÓ com JSON:
 {"loja":"nome","data":"dd/mm/aaaa ou null","total":0,"itens":[{"nome":"nome legível do produto","qtd":1,"un":"un|kg|g|L|ml","preco_total":0,"categoria":"mercado|gatos|carro|construção|saúde|combustível|casa e contas|outros","pacote_qtd":0,"pacote_un":"kg|g|L|ml|un"}]}
@@ -44,7 +46,7 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     return Number(milhar ? t.replace(/\./g, '') : t);
   };
   const textoCurto = (linhas) => [...linhas.map((linha) => linha.replace(/\s*[\r\n]+\s*/g, ' ').trim()), 'Detalhes completos no painel.'].join('\n');
-  const ofertaCurta = (o) => `${o.loja}: *${brl(o.preco_unit)}/${o.unidade}* — ${o.link}`;
+  const ofertaCurta = (o) => `${o.loja}${o.similar ? ' (similar)' : ''}: *${brl(o.preco_unit)}/${o.unidade}* — ${o.link}`;
 
   const paraBase = (qtd, un) => {
     const u = String(un || '').toLowerCase();
@@ -75,15 +77,48 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     const alvo = `${item.nome}${item.marca ? ` ${item.marca}` : ''} ${item.qtd} ${item.un}`;
     const r = lerJson(await claude('fundo', `Produto: ${alvo}. ${item.pago > 0 ? `Preço visto no mercado: ${brl(item.pago)} (${brl(item.pagoUnit)} por ${item.base}).` : 'Ele ainda não disse quanto paga.'} Ache ofertas online, inclusive em quantidade. Informe "preco_unit" SEMPRE em R$ por ${item.base} e "unidade":"${item.base}" (converta embalagens: ex. 900 ml = 0,9 L). O "link" deve ser a página do ANÚNCIO/produto, nunca página de busca ou lista.`, SIS_BUSCA, { ferramentas: 'WebSearch,WebFetch', timeoutMs: 6 * 60000 }));
     const vieram = (Array.isArray(r.ofertas) ? r.ofertas : []).filter(Boolean);
-    const of = vieram.filter((o) => o && o.link && /^https?:\/\//.test(o.link) && !/\/(busca|search|s\?|lista)|lista\.mercadolivre|[?&](q|k|keyword)=/i.test(o.link) && Number(o.preco_unit) > 0 && String(o.unidade || '').toLowerCase() === String(item.base).toLowerCase())
-      .map((o) => ({ loja: String(o.loja || '').slice(0, 40), titulo: String(o.titulo || '').slice(0, 100), preco_total: Number(o.preco_total) || 0, preco_unit: Number(o.preco_unit), unidade: o.unidade || item.base, link: String(o.link), obs: String(o.obs || '').slice(0, 120) }))
+    // Referência de tamanho (base): produto de 15 kg aceita similar de 10 a 12 kg, mas não de 1 kg nem 40 kg.
+    const ref = paraBase(Number(item.qtd) || 1, item.un);
+    const base = String(item.base || 'un').toLowerCase();
+    const of = vieram.filter((o) => {
+      if (!o || !o.link || !/^https?:\/\//.test(o.link)) return false;
+      if (/\/(busca|search|s\?|lista)|lista\.mercadolivre|[?&](q|k|keyword)=/i.test(o.link)) return false;
+      if (!(Number(o.preco_unit) > 0)) return false;
+      if (String(o.unidade || '').toLowerCase() !== base) return false;
+      // Similar só entra se for mais barato por unidade: é para economizar, não para trocar de produto.
+      if (o.similar && item.pagoUnit > 0 && Number(o.preco_unit) >= item.pagoUnit) return false;
+      if (base !== 'un' && Number(o.quantidade_total) > 0 && ref.q > 0) {
+        const razao = Number(o.quantidade_total) / ref.q;
+        if (razao < 0.5 || razao > 2) return false;
+      }
+      return true;
+    })
+      .map((o) => ({ loja: String(o.loja || '').slice(0, 40), titulo: String(o.titulo || '').slice(0, 100), preco_total: Number(o.preco_total) || 0, preco_unit: Number(o.preco_unit), quantidade_total: Number(o.quantidade_total) || 0, unidade: o.unidade || item.base, link: String(o.link), similar: !!o.similar, obs: String(o.obs || '').slice(0, 120) }))
       .sort((a, b) => a.preco_unit - b.preco_unit).slice(0, 5);
     item.ultimoCheck = Date.now(); item.ofertas = of;
     // quantas vieram e por que saíram: sem isso não dá para saber se o filtro está rigoroso demais
-    item.filtro = { vieram: vieram.length, outraUnidade: vieram.filter((o) => String(o.unidade || '').toLowerCase() !== String(item.base).toLowerCase()).length, ficaram: of.length };
+    item.filtro = { vieram: vieram.length, outraUnidade: vieram.filter((o) => String(o.unidade || '').toLowerCase() !== base).length, ficaram: of.length };
     log(`mercado ${item.id}: vieram ${vieram.length}, ficaram ${of.length}, outra unidade ${item.filtro.outraUnidade}`);
     salvarEstado();
     return of;
+  }
+
+  // "Esgotado", "oferta encerrada", "currently unavailable": a promoção que o dono viu no painel
+  // pode ter acabado. A página é a fonte: se ela diz isso, a oferta não vale mais.
+  const ENCERRADA = /(esgotad|indispon[íi]vel|oferta\s+(expirad|encerrad)|promo[çc][ãa]o\s+(expirad|encerrad)|currently unavailable|out of stock|no longer available|p[áa]gina n[ãa]o encontrada)/i;
+  /** Confere até `limite` links; marca `expirada` só quando a página diz claramente que acabou. */
+  async function confirmarOfertas(item, of, limite = 3) {
+    for (const o of of.slice(0, limite)) {
+      if (!/^https:\/\//.test(o.link)) continue;
+      try {
+        const html = await buscarPagina(o.link, 1, 6000);
+        if (ENCERRADA.test(String(html || '').slice(0, 400000))) {
+          o.expirada = true;
+          log(`mercado ${item.id}: oferta encerrada em ${o.loja}`);
+        }
+      } catch { /* site fora do ar ou bloqueio: mantém a oferta */ }
+    }
+    return of.filter((o) => !o.expirada);
   }
 
   // ---------- situação da busca (o painel mostra) ----------
@@ -98,6 +133,15 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     try {
       const of = await buscar(item);
       b.sucesso = Date.now(); b.erro = ''; b.proxima = Date.now() + 24 * 3600000;
+      // Confere as ofertas em segundo plano (página pode ter acabado depois da busca). Não segura a
+      // resposta: a busca já é lenta e a lista sai agora; quando a conferência termina, o estado é
+      // corrigido e a próxima leitura do painel já mostra as ofertas vivas.
+      Promise.race([
+        confirmarOfertas(item, of, 2),
+        new Promise((ok) => { const t = setTimeout(() => ok(null), 6000); if (t.unref) t.unref(); }),
+      ]).then((vivas) => {
+        if (Array.isArray(vivas) && vivas.length !== of.length) { item.ofertas = vivas; salvarEstado(); }
+      }).catch(() => {});
       return of;
     } catch (e) { b.erro = motivo(e); b.proxima = Date.now() + 4 * 3600000; throw e; } finally { buscando.delete(item.id); salvarEstado(); }
   }
@@ -152,7 +196,7 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     if (!of.length) return cab + semOferta;
     const linhas = of.map((o) => {
       const dif = item.pagoUnit > 0 ? Math.round((1 - o.preco_unit / item.pagoUnit) * 100) : 0;
-      return `• ${o.loja}: *${brl(o.preco_unit)}/${o.unidade}* (${dif > 0 ? `${dif}% mais barato` : dif < 0 ? `${-dif}% mais caro` : 'igual'}) — ${o.titulo}${o.obs ? ` _(${o.obs})_` : ''}\n  ${o.link}`;
+      return `• ${o.loja}${o.similar ? ' (similar)' : ''}: *${brl(o.preco_unit)}/${o.unidade}* (${dif > 0 ? `${dif}% mais barato` : dif < 0 ? `${-dif}% mais caro` : 'igual'}) — ${o.titulo}${o.obs ? ` _(${o.obs})_` : ''}\n  ${o.link}`;
     });
     return `${cab}${resumo}\n${linhas.join('\n')}\n_Preços de páginas da internet, confira o frete e o prazo antes de decidir. Eu não compro nada._`;
   }

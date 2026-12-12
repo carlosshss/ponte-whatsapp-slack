@@ -3189,6 +3189,21 @@ test('mercado/extras: preço em formato brasileiro não vira 100 vezes nem perde
   assert.equal(extrairPreco('<span itemprop="price" content="12,90"></span>'), 12.9);
 });
 
+test('mercado: similar só entra se for mais barato e de tamanho próximo', async () => {
+  const estado = {};
+  const of = (titulo, qtd, unit, similar) => ({ loja: 'Loja A', titulo, preco_total: qtd * unit, preco_unit: unit, quantidade_total: qtd, unidade: 'kg', link: 'https://127.0.0.1:1/p', similar });
+  const m = require('./mercado').criarMercado({ estado, salvarEstado() {}, enviar() {}, claude: async () => JSON.stringify({ ofertas: [
+    of('mesmo 15kg', 15, 9.5, false),
+    of('similar 10kg', 10, 9, true),
+    of('similar 10kg caro', 10, 11, true),
+    of('similar 3kg', 3, 5, true),
+  ] }) });
+  const item = m.acompanhar('Ração para gatos 15 kg');
+  item.pago = 150; item.pagoUnit = 10;
+  for (let i = 0; i < 100 && !(item.busca && item.busca.sucesso); i++) await new Promise((ok) => setTimeout(ok, 5));
+  assert.deepEqual(item.ofertas.map((o) => o.titulo).sort(), ['mesmo 15kg', 'similar 10kg'].sort());
+});
+
 test('mercado: vigiar item da nota divide o preço pela quantidade comprada uma vez só', async () => {
   const { criarMercado } = require('./mercado');
   const estado = {};
