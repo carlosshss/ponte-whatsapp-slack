@@ -140,3 +140,9 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Teste**: `pedido livre responde no próprio canal (nunca no grupo)`.
 - `descreverContatos` agora tolera `cfg.contatos` ausente (teste e robustez).
 - Ligar: `"avisosOperacoes": true` no config + reiniciar.
+
+## 14. 12/12/2026 — refinamentos dos canais (console e balcão)
+- **Console com contexto**: no modo console, a entrada da IA inclui até 1.500 caracteres do `textoStatus()` (esperando você, rodando, IA, conexões, próximos dias). Sem isso ela só sabia de contatos/cofre e "não sabia" do resto.
+- **Duas etapas para melhoria**: a nota do console manda explicar em 1–2 frases e perguntar "posso preparar?" antes de usar a ação `melhoria`; só depois a ponte prepara e volta a perguntar se aplica.
+- **Balcão serializado**: `pedidoLivre` entra numa fila (`filaPedidoLivre`) — duas mensagens seguidas no número de avisos não misturam respostas no mesmo canal.
+- **Sem WSL/Docker nesta máquina**: a validação POSIX (T-0006) fica para o próprio S20; os caminhos Linux só rodam quando o celular entrar.

@@ -733,7 +733,7 @@ function criarAgente(d) {
     if (d.console) {
       let contexto = '';
       try { contexto = String(await textoStatus()).slice(0, 1500); } catch { /* segue sem status */ }
-      entrada += '\n\nMODO CONSOLE: este grupo é o painel de administração da ponte. Converse livremente com o dono e responda o que você sabe; se faltar um dado, diga exatamente o que faltou (nunca responda apenas "não sei"). Se o pedido for uma mudança no sistema (melhorar, corrigir, acrescentar recurso), use a ação "melhoria" — a ponte abre a melhoria e pergunta ao dono se ele quer aplicar; não execute mudança sem o ok dele.' +
+      entrada += '\n\nMODO CONSOLE: este grupo é o painel de administração da ponte. Converse livremente com o dono e responda o que você sabe; se faltar um dado, diga exatamente o que faltou (nunca responda apenas "não sei"). Se o pedido for uma mudança no sistema (melhorar, corrigir, acrescentar recurso): primeiro explique em uma ou duas frases o que você faria e pergunte se ele quer que você prepare; só use a ação "melhoria" depois que ele confirmar. A ponte então prepara a mudança e volta a perguntar se aplica — não execute nada sem o ok dele.' +
         (contexto ? `\n\nContexto atual da ponte (use para responder; não invente além disso):\n${contexto}` : '');
     }
 
@@ -797,8 +797,16 @@ function criarAgente(d) {
   /**
    * Pedido livre no número de avisos (balcão de operações): mesma decisão do grupo,
    * mas a resposta sai pelo próprio número (responder), nunca no grupo "Meu".
+   * Serializado: duas mensagens seguidas não misturam respostas no mesmo canal.
    */
-  async function pedidoLivre(texto, responder) {
+  let filaPedidoLivre = Promise.resolve();
+  function pedidoLivre(texto, responder) {
+    const tarefa = filaPedidoLivre.then(() => pedidoLivreAgora(texto, responder));
+    filaPedidoLivre = tarefa.catch(() => {});
+    return tarefa;
+  }
+
+  async function pedidoLivreAgora(texto, responder) {
     const pedido = String(texto || '').trim();
     if (!pedido || typeof responder !== 'function') return null;
     const entrada = `Agora: ${agora()}\n\nCanal: mensagem DIRETA do dono no número de avisos (balcão de operações).\n` +
