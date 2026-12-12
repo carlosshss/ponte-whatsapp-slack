@@ -344,3 +344,10 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Catarinão**: confirmado pelo Baileys — 2 grupos "Catarinão SUPER 🛒" (o motor agora lista `groupFetchAllParticipating` no connect e loga `avisos: N grupo(s) participando`).
 - **Brasil Atacadista**: é **contato** (DM), não grupo. `avisos.js` ganhou `aoDireto`: mensagem direta de quem não é o dono é gravada no `grupos/AAAA-MM-DD.jsonl` (nome do remetente) e o `ofertas.js` lê.
 - **Fort**: página do link é storefront (osuper); **não há preço no HTML** — o encarte é imagem (`fortcompactada400.png`). Precisa de **visão** (Codex) e endpoint na estação de IA; ficou documentado como pendência técnica no T-0014.
+
+## 29. 12/12/2026 — OCR local no lugar do Codex para ler encartes
+- **Decisão do dono**: não usar Codex para imagem; usar OCR ou o próprio Claude.
+- **Tesseract 5.5 + português** instalado no Ubuntu do proot (`tesseract-ocr`, `tesseract-ocr-por`).
+- **`ofertas.lerOcr(caminho)`**: roda o Tesseract no proot (timeout 120 s) e devolve o texto. Validado com um print real do painel: leu "Preço encontrado / Ketchup / R$ 12,11 por unidade / Amazon (via Promobit)".
+- **Imagens dos mercados**: `ponte.gravarOfertaDeMercado` baixa a imagem (grupo do Catarinão ou contato do Brasil), salva em `encartes/aviso-<ts>.png`, passa pelo OCR e grava o texto no `grupos/AAAA-MM-DD.jsonl`; o `ofertas.js` extrai os preços normalmente. Nada de IA nesse caminho.
+- **Fort (link)**: a imagem do folheto no site é servida por URL assinada/`AccessDenied` e o conteúdo real vem por JS/GraphQL — a imagem "compactada" baixada é só logo. Para ler o link sem Codex, o caminho é abrir a página no Chromium do celular, tirar print e passar no mesmo OCR (próximo passo).

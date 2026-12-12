@@ -9,6 +9,25 @@
 const fs = require('fs');
 const path = require('path');
 const { dia } = require('./saude');
+const { spawn } = require('child_process');
+
+/** OCR local (Tesseract no Ubuntu do proot): lê a imagem e devolve o texto. Sem IA, sem custo. */
+function lerOcr(caminho, timeoutMs = 120000) {
+  return new Promise((ok, falha) => {
+    const p = spawn('proot-distro', ['login', 'ubuntu', '--', 'tesseract', caminho, 'stdout', '-l', 'por'], { windowsHide: true });
+    let out = '', err = '', fim = false;
+    const t = setTimeout(() => { if (!fim) { fim = true; try { p.kill(); } catch { /* já foi */ } falha(new Error('OCR demorou demais')); } }, timeoutMs);
+    p.stdout.on('data', (d) => (out += d));
+    p.stderr.on('data', (d) => (err += d));
+    p.on('error', (e) => { if (!fim) { fim = true; clearTimeout(t); falha(e); } });
+    p.on('close', (c) => {
+      if (fim) return; fim = true; clearTimeout(t);
+      // Tesseract sai 0 mesmo sem texto; erro de verdade vem no stderr.
+      if (c !== 0 && !out.trim()) return falha(new Error((err || 'OCR falhou').trim().slice(0, 160)));
+      ok(out.trim());
+    });
+  });
+}
 
 const MERCADOS_PADRAO = [
   { loja: 'Fort Atacadista', nomes: ['fort atacadista', 'fort'] },
@@ -149,7 +168,7 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
     return lista();
   }
 
-  return { tique, comando, historico, lista, extrairOfertas, ehMercado: (nome) => !!lojaDoGrupo(nome) };
+  return { tique, comando, historico, lista, extrairOfertas, ehMercado: (nome) => !!lojaDoGrupo(nome), lerOcr };
 }
 
-module.exports = { criarOfertas, extrairOfertas, MERCADOS_PADRAO };
+module.exports = { criarOfertas, extrairOfertas, lerOcr, MERCADOS_PADRAO };

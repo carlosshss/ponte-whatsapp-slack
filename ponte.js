@@ -1823,6 +1823,28 @@ async function iniciarSlack() {
   setInterval(() => agente.verificarPrazos(), 60000);
 
   opcoes = require('./opcoes').criarOpcoes({ estado, salvarEstado });
+  // Oferta vinda de grupo/contato de mercado: texto direto ou imagem de encarte lida por OCR
+  // local (Tesseract no Ubuntu). Sem IA: a foto do folheto vira texto e o ofertas.js extrai os preços.
+  async function gravarOfertaDeMercado(msg, nome) {
+    try {
+      let texto = String(msg.body || '');
+      if (msg.hasMedia && msg.type === 'image') {
+        const mid = await msg.downloadMedia();
+        if (!mid || !mid.data) return;
+        fs.mkdirSync(path.join(BASE, 'encartes'), { recursive: true });
+        const ext = /png/i.test(mid.mimetype || '') ? 'png' : 'jpg';
+        const arq = path.join(BASE, 'encartes', `aviso-${Date.now()}.${ext}`);
+        fs.writeFileSync(arq, Buffer.from(mid.data, 'base64'));
+        const ocr = await ofertas.lerOcr(arq).catch((e) => { log(`! ofertas OCR: ${e.message}`); return ''; });
+        texto = `${texto}\n${ocr}`.trim();
+        log(`ofertas: imagem de ${nome} -> OCR ${ocr ? ocr.length + ' caracteres' : 'sem texto'}`);
+      }
+      if (!texto.trim()) return;
+      fs.appendFileSync(path.join(BASE, 'grupos', saude.dia(new Date()) + '.jsonl'),
+        JSON.stringify({ g: msg.from, n: nome, de: nome, t: Date.now(), x: texto.slice(0, 4000) }) + '\n');
+    } catch (e) { log(`! ofertas: gravar ${nome}: ${e.message}`); }
+  }
+
   avisos = require('./avisos').criarAvisos({
     base: BASE, estado, salvarEstado, log, acharNavegador, argsNavegador: ARGS_NAVEGADOR, abrirQr: abrirNoWindows, paginaQr,
     destino: () => (wa.info && wa.info.wid ? wa.info.wid._serialized : null),
@@ -1832,18 +1854,15 @@ async function iniciarSlack() {
     aoGrupo: async (msg, m, ctx) => {
       try {
         if (!ofertas || !ctx || !ofertas.ehMercado(ctx.nome)) return;
-        fs.appendFileSync(path.join(BASE, 'grupos', saude.dia(new Date()) + '.jsonl'),
-          JSON.stringify({ g: msg.from, n: ctx.nome, de: m.pushName || '', t: Date.now(), x: String(msg.body || '').slice(0, 1500) }) + '\n');
+        await gravarOfertaDeMercado(msg, ctx.nome);
       } catch (e) { log(`! avisos grupo: ${e.message}`); }
     },
-    // Contato de mercado (ex.: Brasil Atacadista) manda oferta direto no número de avisos:
-    // grava no mesmo arquivo, com o nome de quem mandou, e o ofertas.js lê.
+    // Contato de mercado (ex.: Brasil Atacadista) manda oferta direto no número de avisos.
     aoDireto: async (msg, m, ctx) => {
       try {
         const nome = String(m.pushName || '').trim() || 'contato';
         if (!ofertas || !ofertas.ehMercado(nome)) return;
-        fs.appendFileSync(path.join(BASE, 'grupos', saude.dia(new Date()) + '.jsonl'),
-          JSON.stringify({ g: msg.from, n: nome, de: nome, t: Date.now(), x: String(msg.body || '').slice(0, 1500) }) + '\n');
+        await gravarOfertaDeMercado(msg, nome);
       } catch (e) { log(`! avisos direto: ${e.message}`); }
     },
     // voto numa enquete de aviso: vira o mesmo comando digitado
