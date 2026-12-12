@@ -168,6 +168,27 @@ function resumoMensagem(m) {
 }
 
 /**
+ * Args do Chromium. `limites` (SÓ no Android, ligado por PONTE_CHROMIUM_LIMITES=1) troca o teto
+ * do heap V8 de 384 MB para 256 MB e põe teto de 3 processos de renderização. Fica desligado por
+ * padrão: se o teto de heap for baixo para a conta do WhatsApp Web, a página morre — e a estação
+ * pode pedir QR ao voltar. Os testes chamam esta função direto; o processo lê a variável no boot.
+ */
+function argumentosNavegador({ android = false, limites = false } = {}) {
+  const apertado = android && limites;
+  return [
+    '--disable-gpu', '--disable-software-rasterizer', '--disable-extensions', '--disable-sync', '--disable-default-apps',
+    '--disable-translate', '--disable-notifications', '--mute-audio', '--no-first-run', '--no-default-browser-check',
+    '--disable-background-networking', '--disable-component-update', '--disable-features=TranslateUI,MediaRouter,OptimizationHints',
+    // Um só --js-flags: repetir o switch faria o Chromium usar apenas o último valor.
+    '--js-flags=--max-old-space-size=' + (apertado ? 256 : 384),
+    // Android/Termux (Chromium do repo x11): sem sandbox e sem /dev/shm grande
+    ...(android ? ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] : []),
+    // A página do WhatsApp Web continua sendo uma folha; os outros são workers/iframes.
+    ...(apertado ? ['--renderer-process-limit=3'] : []),
+  ];
+}
+
+/**
  * Cria a estação. `cliente` pode ser injetado (testes) — precisa ter getState, sendMessage,
  * getChats, getChatById, getNumberId, getContactLidAndPhone e info.
  */
@@ -221,14 +242,9 @@ function criarZap({ base = __dirname, cfg = {}, cliente = null, porta = PORTA_PA
     return candidatos.find((p) => fs.existsSync(p));
   }
 
-  const ARGS_NAVEGADOR = [
-    '--disable-gpu', '--disable-software-rasterizer', '--disable-extensions', '--disable-sync', '--disable-default-apps',
-    '--disable-translate', '--disable-notifications', '--mute-audio', '--no-first-run', '--no-default-browser-check',
-    '--disable-background-networking', '--disable-component-update', '--disable-features=TranslateUI,MediaRouter,OptimizationHints',
-    '--js-flags=--max-old-space-size=384',
-    // Android/Termux (Chromium do repo x11): sem sandbox e sem /dev/shm grande
-    ...(process.platform === 'android' ? ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] : []),
-  ];
+  // PONTE_CHROMIUM_LIMITES=1 é opt-in: a estação sobe com os args de sempre se ninguém ligar.
+  const LIMITES_CHROMIUM = process.env.PONTE_CHROMIUM_LIMITES === '1';
+  const ARGS_NAVEGADOR = argumentosNavegador({ android: process.platform === 'android', limites: LIMITES_CHROMIUM });
 
   /** Voto numa enquete, já resumido: { enquete: <id curto>, opcoes: [nomes], deMim }. Só o próprio número conta como "deMim". */
   async function dadosDoVoto(v) {
@@ -249,6 +265,7 @@ function criarZap({ base = __dirname, cfg = {}, cliente = null, porta = PORTA_PA
 
   /** Liga o cliente de verdade (whatsapp-web.js) e assina os eventos. */
   async function ligarCliente() {
+    if (LIMITES_CHROMIUM) log('zap: Chromium com limites de memória (PONTE_CHROMIUM_LIMITES=1)');
     const { Client, LocalAuth } = require('whatsapp-web.js');
     wa = new Client({
       authStrategy: new LocalAuth({ dataPath: path.join(base, '.sessao-whatsapp') }),
@@ -546,7 +563,7 @@ function criarZap({ base = __dirname, cfg = {}, cliente = null, porta = PORTA_PA
   return { iniciar, fechar, porta: () => portaReal, token: () => chave, eventos: () => eventos.slice(), emitir, definirCliente: (c) => { wa = c; } };
 }
 
-module.exports = { criarZap, criarVigiaMemoria, resumoMensagem, tokenDoBase, PORTA_PADRAO };
+module.exports = { criarZap, criarVigiaMemoria, argumentosNavegador, resumoMensagem, tokenDoBase, PORTA_PADRAO };
 
 if (require.main === module) {
   const logar = require('./agentes').registrar({ base: __dirname, nome: 'zap', arquivo: 'zap.log' });
