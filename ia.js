@@ -91,6 +91,18 @@ function criarIAEstacao({ base = __dirname, cfg = {}, porta = PORTA_PADRAO, host
           return responderJson(res, 200, { texto });
         } catch (e) {
           if (e.cancelado) return;
+          // Claude no limite e o pedido era pesquisa na internet: o ChatGPT (Codex CLI, pelo seu plano)
+          // pesquisa com --search em vez de deixar o dono sem preço até o limite virar.
+          if (e.limiteUso && externa.temCodex() && /WebSearch|WebFetch/i.test(String(c.ferramentas || ''))) {
+            try {
+              log('IA: Claude no limite; pesquisa pelo ChatGPT (Codex --search)');
+              const texto = await externa.codexTexto(String(c.entrada || ''), String(c.sistema || ''), c.timeoutMs || 6 * 60000, { busca: true, sinal: ctl.signal });
+              return responderJson(res, 200, { texto, motor: 'codex' });
+            } catch (e2) {
+              if (e2.cancelado) return;
+              ultimoErro = e2.message;
+            }
+          }
           ultimoErro = e.message;
           return responderJson(res, e.limiteUso ? 429 : 500, { erro: e.message, limiteUso: !!e.limiteUso, voltaEm: e.voltaEm || null, transitorio: !!e.transitorio });
         }

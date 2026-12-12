@@ -3195,6 +3195,7 @@ test('mercado: similar só entra se for mais barato e de tamanho próximo', asyn
   const m = require('./mercado').criarMercado({ estado, salvarEstado() {}, enviar() {}, claude: async () => JSON.stringify({ ofertas: [
     of('mesmo 15kg', 15, 9.5, false),
     of('similar 10kg', 10, 9, true),
+    of('similar 10kg repetida', 10, 9, true),
     of('similar 10kg caro', 10, 11, true),
     of('similar 3kg', 3, 5, true),
   ] }) });
