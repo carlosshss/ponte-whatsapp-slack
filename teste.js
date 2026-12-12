@@ -1315,8 +1315,9 @@ test('Whisper: espera os trabalhos pendentes, fecha ocioso e sobe sob demanda', 
   const { EventEmitter } = require('events');
   const { criarTranscritor } = require('./transcricao');
   const existe = fs.existsSync;
-  t.mock.method(fs, 'existsSync', (p) => /(?:python\.exe|transcrever\.py)$/.test(p) || existe(p));
+  t.mock.method(fs, 'existsSync', (p) => /(?:python\.exe|transcrever\.py|opt.transcritor.bin)$/.test(p) || existe(p));
   t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ocioso = (process.platform === 'android' ? 3 : 10) * 60000; // no celular fecha antes
   const processos = [];
   const spawnWhisper = () => {
     const p = new EventEmitter();
@@ -1331,18 +1332,18 @@ test('Whisper: espera os trabalhos pendentes, fecha ocioso e sobe sob demanda', 
     processos.push(p);
     return p;
   };
-  const tr = criarTranscritor({ cfg: {}, log() {}, spawnWhisper });
+  const tr = criarTranscritor({ cfg: { audioNoCelular: true }, log() {}, spawnWhisper });
   const audio = { downloadMedia: async () => ({ data: 'eA==', mimetype: 'audio/ogg' }) };
   const a = tr.bruto(audio);
   const b = tr.bruto(audio);
   await new Promise(setImmediate);
   const [p] = processos;
   p.responder(0);
-  t.mock.timers.tick(10 * 60000);
+  t.mock.timers.tick(ocioso);
   assert.equal(p.fechando, undefined);
   p.responder(1);
   assert.deepEqual((await Promise.all([a, b])).map((r) => r.bruto), ['ok', 'ok']);
-  t.mock.timers.tick(10 * 60000 - 1);
+  t.mock.timers.tick(ocioso - 1);
   assert.equal(p.fechando, undefined);
   t.mock.timers.tick(1);
   assert.equal(p.fechando, true);
