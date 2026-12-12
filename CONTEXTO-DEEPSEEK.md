@@ -198,4 +198,15 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Contas** (`contas.js`): `doPainel`, `marcar`, `nova`. "Paguei" só marca, nunca paga.
 - **Banco no painel**: é lido por trás; a tela abre na hora com "Lendo o banco…".
 - **Falta do T-0006**: item 4 (todo toque no WhatsApp com confirmação e enquete de estoque).
-- O S20 reiniciou sozinho às 15:37 de 12/12 (causa desconhecida); o Termux:Boot subiu tudo em uns 4 minutos, sem QR.
+- O S20 reiniciou às 15:37 de 12/12 (perto do ajuste do Android por adb); o Termux:Boot subiu tudo em uns 4 minutos, sem QR.
+
+## 20. 12/12/2026 — Android 15 matava o Termux: correção pelo ADB
+- **Sintoma**: após ~2 h, o Termux inteiro morria (sshd, node e Chromium de uma vez). Android 15 (SDK 35) com o *phantom process killer*: ele mata processos filhos de apps, mesmo com wakelock; o Termux:Boot só cobre reinício.
+- **Correção (feita via USB + depuração, uma vez)**:
+  `adb shell settings put global settings_enable_monitor_phantom_procs false`
+  `adb shell device_config put activity_manager max_phantom_processes 2147483647`
+  `adb shell dumpsys deviceidle whitelist +com.termux`
+  Verificado: `settings get` → `false`, `device_config get` → `2147483647`, `user,com.termux` na whitelist.
+- **Ferramenta**: `ponte-work/platform-tools/adb.exe` (baixado sem admin). O mDNS do adb no Windows não descobre sem Bonjour — pareamento/porta têm que vir da tela do celular, ou usar USB.
+- **Observação**: o aparelho é um **SM-G996B (Galaxy S21+)**, Android 15, não um S20.
+- Ajustes que o dono deve manter: bateria do Termux em "Sem restrições", não colocar em "apps em repouso profundo", e não deslizar o app para fora dos recentes.
