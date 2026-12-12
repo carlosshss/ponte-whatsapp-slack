@@ -44,7 +44,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     if (c.erro) return { conectado: true, erro: c.erro };
     // as contas são refeitas a cada pedido: responder "é da casa?" muda os números na hora, sem reler o banco
     const nomes = financas.nomes ? financas.nomes() : {};
-    return { conectado: true, meses: fluxo.porMes(c.trs, mesesAtras(4), nomes), assinaturas: fluxo.assinaturas(c.trs).slice(0, 12), duvidas: fluxo.duvidas(c.trs, nomes) };
+    return { conectado: true, meses: fluxo.porMes(c.trs, mesesAtras(4), nomes), assinaturas: fluxo.assinaturas(c.trs).slice(0, 12) };
   }
   async function lerBanco() {
     try { return { trs: await financas.transacoes(financas.diasDeMeses ? financas.diasDeMeses(4) : 125) }; }
@@ -119,7 +119,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     };
     const servidor = await dadosServidor(), melhorias = melhoriasLista(), dia = casa ? casa.dados() : null, doBanco = banco();
     return {
-      dia, hoje: casa ? casa.hoje({ ...dia, duvidas: doBanco.duvidas || [], melhorias, estacao: servidor.estacao }) : [],
+      dia, hoje: casa ? casa.hoje({ ...dia, melhorias, /* sem pergunta sobre quem manda dinheiro: entrada não se explica, conta só o saldo */ estacao: servidor.estacao }) : [],
       resumo: { totalMes, projecaoMes: brl(totalMes / Math.max(1, hoje.getDate()) * dm), mes: mAtual },
       meses: ms, porCategoria, combustivel: comb, maisCompra, bemEstar,
       avisos: Object.entries(tiposAvisos).map(([k, nome]) => ({ chave: k, nome, ligado: !(A.tipos && A.tipos[k] === false) })),

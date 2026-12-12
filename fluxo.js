@@ -16,6 +16,11 @@ function mesLocal(d) {
   if (s.length <= 10 || /T00:00:00/.test(s)) return s.slice(0, 7);
   const x = new Date(s); return isNaN(x) ? s.slice(0, 7) : `${x.getFullYear()}-${p2(x.getMonth() + 1)}`;
 }
+/** Dia local, pela mesma regra do mês. */
+function diaLocal(d) {
+  const s = String(d || ''); if (s.length <= 10 || /T00:00:00/.test(s)) return s.slice(0, 10);
+  const x = new Date(s); return isNaN(x) ? s.slice(0, 10) : `${mesLocal(s)}-${p2(x.getDate())}`;
+}
 /** Com quem foi: "Transferência enviada|FULANO" → "FULANO"; "Pix FULANO" → "FULANO". */
 const quem = (t) => String(t.description || '').split('|').pop().replace(/^\s*pix( (enviado|recebido)( -)?)? /i, '').replace(/\s+/g, ' ').trim();
 const bonito = (s) => { const t = String(s || '').replace(/\s+(ltda|s\.?a\.?|s\/a|s a|me|epp)\.?$/i, ''); return (t === t.toUpperCase() ? t.toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase()) : t).slice(0, 40); };
@@ -54,6 +59,8 @@ const GRUPOS = [
   ['Luz, água e internet', /celesc|casan|catarinense de aguas|unifique|electricity|\bwater\b|telecommunications/], ['Combustível', /\bposto|combustiv|gas stations/],
   ['Mercado', /groceries|atacad|supermercad|mercado zeferino|\btelmo\b/], ['Saúde', /farmac|drogaria|panvel|\botica|optometry|saude|health|pharmacy/], ['Impostos e taxas', /ministerio da fazenda|tribunal|receita federal|detran|prefeitura|\btaxes\b/],
 ];
+/** Saída que já se sabe o que é (luz, imposto, empréstimo, posto...): não precisa perguntar ao dono. */
+const identificada = (t) => { const d = norm(t.description + ' ' + (t.category || '')); return (GRUPOS.find(([, rx]) => rx.test(d)) || [''])[0]; };
 function grupoDe(t) {
   const d = norm(t.description + ' ' + (t.category || ''));
   const g = GRUPOS.find(([, rx]) => rx.test(d)); if (g) return g[0];
@@ -88,6 +95,35 @@ function porMes(trs, meses, nomes = {}) {
   });
 }
 
+/**
+ * A renda do mês, pela regra do dono: salário e bonificação = Pix dele mesmo vindo da Ailos/Viacredi; VR = Pix dele mesmo vindo do
+ * RecargaPay com a mensagem "VR" ou, se o banco não passar a mensagem, no dia 1. Saque de cartão também vem do RecargaPay e NÃO é VR.
+ * Todo o resto que entra ou sai da conta é movimentação. Fora daqui: entre contas, aplicação, fatura (já está nos cartões) e as
+ * contas de casa já conciliadas (ids em contadas).
+ */
+const ISPB = { ailos: ['82639451', '05463212'], recargapay: ['11275560'] };
+function renda(trs, mes, { meus = [], nossos = [], contadas = [] } = {}) {
+  const ja = new Set(contadas), nomes = meus.map(norm).filter((n) => n.length >= 5), dia = (t) => Number(diaLocal(t.date).slice(8));
+  const saques = trs.filter((t) => t.contaTipo === 'CREDIT' && /recarga ?pay/.test(norm(t.description))).map((t) => ({ v: Math.abs(Number(t.amount)), em: new Date(t.date).getTime() }));
+  const r = { mes, salario: [], vr: [], entrou: 0, saiu: 0, itensEntrou: new Map(), itensSaiu: new Map() };
+  for (const x of classificar(trs, { meus, nossos })) {
+    const t = x.t; if (mesLocal(t.date) !== mes) continue;
+    const pd = t.paymentData || {}, p = pd.payer || {}, banco = String(p.routingNumberISPB || ''), msg = norm(pd.reason), texto = norm(t.description + ' ' + (p.name || ''));
+    if (x.entra && x.classe !== 'aplicacao' && x.classe !== 'fatura' && x.classe !== 'estorno' && nomes.some((n) => texto.includes(n))) {
+      const item = { id: t.id, data: diaLocal(t.date), valor: x.v };
+      if (ISPB.ailos.includes(banco) || /\b(ailos|viacredi)\b/.test(texto)) { r.salario.push(item); continue; }
+      const saque = saques.some((s) => Math.abs(s.em - x.em) <= 2 * 86400000 && s.v >= x.v - 0.01 && s.v <= x.v * 1.08);
+      if ((ISPB.recargapay.includes(banco) || /recarga ?pay/.test(texto)) && (/\bvr\b/.test(msg + ' ' + norm(t.description)) || (!msg && dia(t) === 1 && !saque))) { r.vr.push(item); continue; }
+    }
+    if (['entre', 'aplicacao', 'fatura'].includes(x.classe) || ja.has(t.id)) continue;
+    const nome = /^vendas$/i.test(quem(t)) ? 'Vendas na maquininha' : bonito(quem(t)).toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase()), mapa = x.entra ? r.itensEntrou : r.itensSaiu;
+    if (x.entra) r.entrou += x.v; else r.saiu += x.v;
+    mapa.set(nome, (mapa.get(nome) || 0) + x.v);
+  }
+  const itens = (m) => [...m].map(([nome, valor]) => ({ nome, valor: cent(valor) })).sort((a, b) => b.valor - a.valor);
+  return { ...r, entrou: cent(r.entrou), saiu: cent(r.saiu), itensEntrou: itens(r.itensEntrou), itensSaiu: itens(r.itensSaiu) };
+}
+
 /** Quem manda e recebe bastante e ainda não se sabe se é dinheiro da casa: vira UMA pergunta para o dono. */
 function duvidas(trs, { meus = [], nossos = [], outros = [] } = {}) {
   const por = new Map();
@@ -115,4 +151,4 @@ function assinaturas(trs) {
     .map((l) => { const u = l.sort((a, b) => b.d.localeCompare(a.d))[0]; return { nome: bonito(u.nome), valor: cent(u.v), ultima: u.d }; }).sort((a, b) => b.valor - a.valor);
 }
 
-module.exports = { classificar, porMes, duvidas, assinaturas, tipoPorTexto, mesLocal, quem };
+module.exports = { classificar, porMes, renda, identificada, duvidas, assinaturas, tipoPorTexto, mesLocal, quem };

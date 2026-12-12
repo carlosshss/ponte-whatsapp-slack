@@ -228,9 +228,14 @@ function blocoCartoes(k) {
 function abaDinheiro(d) {
   const c = d.dia && d.dia.contas, o = [el('h1', {}, 'Dinheiro'), el('p', { class: 'suave' }, maiuscula(nomeMes(d.resumo.mes)))];
   if (c) {
-    const caixa = (r, v, cl) => el('div', { class: cl || '' }, el('div', { class: 'suave' }, r), el('div', { class: 'g' }, reais(v)));
-    const k = c.cartoes;
-    o.push(el('div', { class: 'cartao numeros' }, caixa('Entra no mês', c.entradas), caixa('Contas do mês', c.despesas), k ? caixa('Cartões até agora', k.total) : null, k ? caixa('Parceladas e casa', k.parceladas) : null, c.podeCopiar ? null : caixa(c.saldo < 0 ? 'Vai faltar' : k ? 'Sobra depois de tudo' : 'Sobra depois das contas', Math.abs(c.saldo), 'todo')));
+    const caixa = (r, v, cl, sinal) => el('div', { class: cl || '' }, el('div', { class: 'suave' }, r), el('div', { class: 'g' }, (sinal || '') + reais(v)));
+    const k = c.cartoes, m = c.mov, gasto = (nome, valor, sub, sinal) => el('div', { class: 'linha gasto' }, el('span', {}, nome, sub ? el('span', { class: 'suave' }, ' · ' + sub) : null), el('span', { class: 'valor' }, (sinal || '') + reais(valor)));
+    const detalhe = c.renda ? el('div', { class: 'todo' }, dobra('renda', 'Ver entradas e movimentações',
+      ...c.renda.map((x) => gasto(x.nome, x.valor, x.nota)), gasto('Entra no mês', c.entradas),
+      el('p', { class: 'suave' }, 'Outras movimentações: tudo o que entrou ou saiu da conta fora o salário, o VR, as contas de casa e as faturas.'),
+      ...m.itensEntrou.map((x) => gasto(x.nome, x.valor, '', '+ ')), ...m.itensSaiu.map((x) => gasto(x.nome, x.valor, '', '− ')),
+      gasto('Entrou ' + reais(m.entrou) + ', saiu ' + reais(m.saiu), Math.abs(m.saldo), '', m.saldo < 0 ? '− ' : '+ '))) : null;
+    o.push(el('div', { class: 'cartao numeros' }, caixa('Entra no mês', c.entradas), caixa('Contas do mês', c.despesas), k ? caixa('Cartões até agora', k.total) : null, k ? caixa('Parceladas e casa', k.parceladas) : null, m ? caixa('Outras movimentações', Math.abs(m.saldo), 'todo', m.saldo < 0 ? '− ' : '+ ') : null, c.podeCopiar ? null : caixa(c.saldo < 0 ? 'Vai faltar' : k ? 'Sobra depois de tudo' : 'Sobra depois das contas', Math.abs(c.saldo), 'todo'), detalhe));
   }
   const v = d.dia && d.dia.livre;
   if (v) {

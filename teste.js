@@ -579,7 +579,7 @@ test('banco: saída sem explicação gera pedido, saída já registrada não, en
   const b = require('./banco').criarBanco({ estado, salvarEstado() {}, financas: { pluggyOk: () => true, comprovantes: () => [] }, extras: { adicionarGasto: (v, c) => ({ cat: c }) }, enviar() {} });
   const txt = b.processar([
     { id: '1', amount: -50, type: 'DEBIT', date: '2026-12-10' },
-    { id: '2', amount: -99.9, type: 'DEBIT', date: '2026-12-11', description: 'POSTO' },
+    { id: '2', amount: -99.9, type: 'DEBIT', date: '2026-12-11', description: 'LOJA QUALQUER' },
     { id: '3', amount: 2000, type: 'CREDIT', date: '2026-12-11', description: 'SALARIO' },
   ]);
   assert.match(txt, /Saída sem explicação/); assert.match(txt, /99,90/); assert.match(txt, /Entrou/);
@@ -3242,4 +3242,38 @@ test('contas: guardado no banco do cartão conta no livre, menos a fatura de lá
   assert.match(c.comando('livre'), /Guardado em Pagseguro, menos a fatura[\s\S]*1\.210,00/);
   assert.equal(c.doPainel().cartoes.lista[0].compras[0].cat, 'mercado');
   estado.banco.saldos.guardado[0].valor = estado.banco.saldos.totalGuardado = 500; v = c.livre(); assert.equal(v.guardados[0].livre, -290); assert.equal(v.livre, 7560, 'fatura maior que o guardado: o resto sai da conta');
+});
+
+test('renda: salário da Viacredi e VR do RecargaPay; o resto é movimentação, e saque de cartão não vira VR', () => {
+  const { renda } = require('./fluxo'); const { criarContas } = require('./contas');
+  const eu = 'Fulano de Tal da Silva', meus = [eu];
+  const t = (id, d, v, desc, ispb, x = {}) => ({ id, date: d + 'T15:00:00Z', amount: v, type: v > 0 ? 'CREDIT' : 'DEBIT', operationType: 'PIX', description: desc, conta: 'Nubank', accountId: 'nu', contaTipo: 'BANK', paymentData: ispb ? { payer: { name: eu, routingNumberISPB: ispb }, reason: null } : null, ...x });
+  const deMim = 'Transferência Recebida|' + eu.toUpperCase();
+  const base = [t('s', '2027-01-06', 8283, deMim, '82639451'), t('vr', '2027-01-01', 800, deMim, '11275560'), t('saque', '2027-01-15', 862, deMim, '11275560'), t('outra', '2027-01-10', 500, deMim, '00000000'),
+    t('mafra', '2027-01-07', 1708, 'Transferência Recebida|MAFRA'), t('pix', '2027-01-08', -300, 'Transferência enviada|JOAO'), t('luz', '2027-01-09', -333, 'Pagamento|CELESC'),
+    t('rdb', '2027-01-08', 900, 'Resgate RDB', '', { operationType: 'RESGATE_APLIC_FINANCEIRA' }), t('dez', '2026-12-04', 7000, deMim, '82639451')];
+  let r = renda(base, '2027-01', { meus, contadas: ['luz'] });
+  assert.deepEqual([r.salario.map((x) => x.valor), r.vr.map((x) => x.valor), r.entrou, r.saiu], [[8283], [800], 3070, 300]);
+  // dia 1: com a mensagem é VR; com outra mensagem, ou sendo saque do cartão, não é
+  const so = (x, extra = []) => renda([x, ...extra], '2027-01', { meus }).vr.length, pd = (reason) => ({ paymentData: { payer: { name: eu, routingNumberISPB: '11275560' }, reason } });
+  assert.equal(so(t('a', '2027-01-03', 800, deMim, '', pd('VR'))), 1); assert.equal(so(t('a', '2027-01-01', 800, deMim, '', pd('aluguel'))), 0); assert.equal(so(t('a', '2027-01-02', 800, deMim, '11275560')), 0);
+  assert.equal(so(t('a', '2027-01-01', 862, deMim, '11275560'), [t('c', '2027-01-01', 888.55, 'RecargaPay*FULANO', '', { contaTipo: 'CREDIT', type: 'DEBIT' })]), 0);
+  assert.equal(renda([t('a', '2027-01-06', 900, 'Transferência Recebida|OUTRA PESSOA', '', { paymentData: { payer: { name: 'Outra Pessoa', routingNumberISPB: '82639451' } } })], '2027-01', { meus }).salario.length, 0, 'só vale Pix dele mesmo');
+  // no mês: previsto até cair, depois o real; VR que não caiu até o dia 5 sai da conta
+  const l = (n, nome, valor, dia) => ({ id: 'i' + n, n, tipo: 'entrada', nome, valor, data: '2027-01-' + dia, pago: false });
+  const estado = { contas: { lanc: [l(1, 'Salario', 7200, '08'), l(2, 'VR', 800, '01')], seq: 2 } }, c = criarContas({ estado, salvarEstado() {} });
+  assert.equal(c.rendaDoMes(new Date(2027, 0, 3)).total, 8000, 'sem banco vale o anotado');
+  c.atualizarRenda([t('b', '2027-01-02', 1000, deMim, '82639451')], { meus }, new Date(2027, 0, 3));
+  r = c.rendaDoMes(new Date(2027, 0, 3)); assert.equal(r.total, 9000); assert.deepEqual(r.partes.map((x) => x.nome + ' ' + x.nota), ['Bonificação caiu 02/01', 'Salário previsto', 'VR previsto']);
+  assert.equal(c.rendaDoMes(new Date(2027, 0, 12)).total, 8200, 'VR não caiu');
+  c.atualizarRenda(base, { meus }, new Date(2027, 0, 12)); c.atualizarRenda(base, { meus }, new Date(2027, 0, 12)); r = c.rendaDoMes(new Date(2027, 0, 12));
+  assert.equal(r.total, 9083); assert.equal(r.mov.saldo, 3070 - 633); const s = estado.contas.lanc[0]; assert.deepEqual([s.pago, s.valor, s.previsto, s.conciliado], [true, 8283, 7200, 's']);
+});
+
+test('banco: só pergunta de saída que não dá para reconhecer, e nunca de entrada', () => {
+  const { criarBanco } = require('./banco'); const estado = {};
+  const b = criarBanco({ estado, salvarEstado() {}, financas: null, extras: null, enviar() {} });
+  const t = (id, v, desc, op = 'PIX') => ({ id, date: new Date().toISOString(), amount: v, type: v > 0 ? 'CREDIT' : 'DEBIT', operationType: op, description: desc, contaTipo: 'BANK' });
+  b.processar([t('1', -218.13, 'Transferência enviada|MINISTERIO DA FAZENDA'), t('2', -437.78, 'Pagamento|COOPERATIVA DE CREDITO ALTO VALE'), t('3', -150, 'Transferência enviada|JOAO'), t('4', 500, 'Transferência Recebida|MARIA')]);
+  assert.deepEqual(b.pendentes().map((x) => x.valor), [150]);
 });

@@ -3,7 +3,7 @@
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const dia = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-const { classificar } = require('./fluxo');
+const { identificada, classificar } = require('./fluxo');
 
 function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nomesProprios = [], enviar, perguntar = async () => false, log = () => {} }) {
   const B = (estado.banco = estado.banco || {});
@@ -74,7 +74,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
         const c = contas && (!primeira || data.startsWith(dia().slice(0, 7))) ? contas.casar(v, data) : null;
         if (c) { pagas.push(c); continue; }
       }
-      if (ehCompra(t) && extras && extras.lancarCompraBanco) {
+      if ((ehCompra(t) || /^(Combustível|Mercado|Saúde)$/.test(identificada(t))) && extras && extras.lancarCompraBanco) {
         if (primeira && !data.startsWith(dia().slice(0, 7))) continue; // na 1ª vez só lança o mês corrente
         const j = B.estornos.findIndex((e) => Math.abs(e.valor - v) < 0.015 && mesmaLoja(e.loja, limpar(t.description)) && dias(e.data, data) <= 60);
         if (j >= 0) { B.estornos.splice(j, 1); continue; } // já veio cancelada
@@ -83,7 +83,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
         continue;
       }
       if (primeira) continue; // saídas que não são compra: na 1ª vez só marca como vistas, sem avisar
-      if (explicada(v, data)) continue;
+      if (explicada(v, data) || identificada(t)) continue; // ele só explica saída que não dá para reconhecer
       novasSaidas.push({ n: ++B.seq, id: t.id, valor: v, desc: String(t.description || '').slice(0, 40), data });
     }
     const ids = Object.keys(B.vistos); if (ids.length > 3000) for (const k of ids.slice(0, ids.length - 3000)) delete B.vistos[k];
@@ -116,9 +116,11 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     const primeira = !B.ultimo;
     corrigirAntigas();
     await lerCartoes();
-    const trs = await financas.transacoes(dias);
+    const todos = await financas.transacoes(Math.max(dias, new Date().getDate() + 2)), desde = Date.now() - dias * 86400000; // o mês inteiro, para a renda
+    const trs = todos.filter((t) => new Date(t.date).getTime() >= desde);
     // 4 vezes por dia olha o mês inteiro: conta marcada à mão com valor previsto passa a ter o valor que saiu do banco
-    if (contas && contas.conciliar && Date.now() - (B.conciliadoEm || 0) > 6 * 3600000) { try { const p = contas.conciliar(await financas.transacoes(new Date().getDate() + 1)); B.conciliadoEm = Date.now(); if (p.length) await enviar('✅ Vi no banco e marquei como paga: ' + p.map((c) => `${c.nome} (${brl(c.valor)})`).join('; ') + '.'); } catch (e) { log(`! conciliar: ${e.message}`); } }
+    if (contas && contas.conciliar && Date.now() - (B.conciliadoEm || 0) > 6 * 3600000) { try { const p = contas.conciliar(todos); B.conciliadoEm = Date.now(); if (p.length) await enviar('✅ Vi no banco e marquei como paga: ' + p.map((c) => `${c.nome} (${brl(c.valor)})`).join('; ') + '.'); } catch (e) { log(`! conciliar: ${e.message}`); } }
+    if (contas && contas.atualizarRenda) { try { const n = financas.nomes ? financas.nomes() : {}; contas.atualizarRenda(todos, { meus: nomesProprios, nossos: n.nossos || [] }); } catch (e) { log(`! renda: ${e.message}`); } }
     B.ultimo = Date.now();
     const seqAntes = B.seq; semCategoriaUltimas = [];
     const txt = processar(trs, { primeira });

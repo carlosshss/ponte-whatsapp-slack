@@ -267,3 +267,8 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Conflito de merge** em `teste.js` (Claude tinha acabado de mesclar testes de fluxo/financeiro): resolvido mantendo os dois blocos; suíte agora **154 testes**.
 - **Deploy**: `mercado.js`, `extras.js`, `investigar.js` e `zap.js` copiados para o S20; passam a valer no próximo reinício da ponte (nada foi reiniciado).
 - **Backup** (`w/backup`): ainda rodando.
+
+## 26. Renda do mês e movimentação (regras do dono, 12/12)
+- "Entra no mês" = só duas origens, caindo no Nubank: salário/bonificação = Pix dele mesmo da Ailos/Viacredi (ISPB 82639451); VR = Pix dele mesmo do RecargaPay (ISPB 11275560) com mensagem "VR", a partir de 01/2027. Hoje a Pluggy devolve `reason: null`: sem mensagem, só vale no dia 1 e se não casar com saque de cartão (o RecargaPay também traz os saques).
+- Todo o resto é movimentação: entra na sobra com sinal (`contas.rendaDoMes().mov`). Fora dela: entre contas, aplicação, fatura e conta de casa já conciliada.
+- Entrada nunca é perguntada. Saída só é perguntada se `fluxo.identificada` não reconhece.
