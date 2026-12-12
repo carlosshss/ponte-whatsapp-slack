@@ -395,10 +395,16 @@ function abaMelhorias(d) {
     if (x.estado !== 'fazendo') bs.push(mb('Descartar', { acao: 'descartar', id: x.id }, { pergunta: 'Descartar esta melhoria?' }));
     const titulo = x.titulo || (x.texto.length > 90 ? x.texto.slice(0, 90) + '…' : x.texto);
     const longo = texto && texto.length > 320;
+    // Histórico da conversa: o dono vê o pedido, a proposta e cada ajuste (antes só via a última resposta).
+    const hist = Array.isArray(x.historico) ? x.historico : [];
+    const conversa = hist.length > 2
+      ? dobra('conv' + x.id, 'Conversa (' + hist.length + ')', el('div', {}, hist.map((h) => el('p', { class: 'quebra' }, (h.de === 'dono' ? 'Você: ' : 'Eu: ') + h.txt))))
+      : null;
     andamento.push(el('article', { class: 'cartao' }, el('div', { class: 'linha' }, el('h3', { class: 'nome' }, titulo), el('span', { class: 'suave' }, '#' + x.id)),
       el('span', { class: 'selo' + (x.esperaVoce ? ' b' : '') }, x.rotulo),
       texto && !longo ? el('p', { class: 'quebra' }, texto) : null, longo ? dobra('ler' + x.id, 'Ler detalhes', el('p', { class: 'quebra' }, texto)) : null,
       bs.length ? el('div', { class: 'botoes' }, bs) : null,
+      conversa,
       x.estado !== 'fazendo' ? dobra('mudar' + x.id, 'Pedir um ajuste', escrever('ajuste-' + x.id, 'O que você quer mudar?', '', 'Enviar', (t) => ({ acao: 'mudar', id: x.id, texto: t }))) : null));
   }
   o.push(el('div', { class: 'subnav' }, atalho('melhorias/novo-pedido', 'Pedir uma melhoria', 'bt on')),
