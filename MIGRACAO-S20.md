@@ -80,6 +80,39 @@ O kit de scripts já está em [s20/](s20/LEIAME.md) (`instalar.sh`, `iniciar.sh`
    - rascunho automático responde com o Claude CLI;
    - reboot do celular → serviços voltam sozinhos.
 
+## 5b. Janela de troca (a "próxima parada")
+
+A troca em si leva ~5 minutos de ponte parada. **Tudo o que dá para fazer antes, faça antes.**
+
+### Antes da janela (sem parar nada)
+
+- [ ] S20 formatado, com F-Droid, **Termux**, **Termux:Boot** e **Termux:API**; `pkg install -y openssh procps`; `passwd`; `sshd`.
+- [ ] Código copiado para `~/ponte` (o notebook envia: `scp -P 8022 -r ...` ou `git bundle`), `bash s20/instalar.sh` e `chmod +x s20/*.sh`.
+- [ ] Dados copiados: `.env`, `config.json`, `estado.json`, `segredos.json`, `zap/token.txt` e, se usar, `barbeiro-sessao.json`.
+- [ ] `.env` do S20 ajustado (`ZAP_URL=http://<ip-do-notebook>:3994`, `ZAP_TOKEN`, `PONTE_NAO_ABRIR=1`, `VIGIA_SEM_ESTACAO=1`).
+- [ ] Login dos CLIs no S20: `claude` (abre URL) e `codex login`.
+- [ ] No notebook: anotar o IP (`ipconfig`) e liberar a porta **3994** no firewall para a rede local.
+- [ ] Teste de rede: do S20, `curl "http://<ip-do-notebook>:3994/status?token=<token>"` (antes da troca pode dar "connection refused" porque a estação ainda escuta só em 127.0.0.1 — é esperado).
+
+### Na janela (ponte parada)
+
+1. No notebook: parar a ponte (`parar.bat` ou `POST 127.0.0.1:3999/parar`). A estação também para.
+2. No notebook: abrir [iniciar_estacao.bat](iniciar_estacao.bat) — sobe **só a estação**, já com `ZAP_HOST=0.0.0.0`. O Chrome reabre e reconecta pela sessão salva (sem QR, em condições normais).
+3. Conferir: `curl "http://127.0.0.1:3994/status?token=<token>"` → `pronto: true` e o número.
+4. No S20: `bash s20/iniciar.sh` e conferir `curl 127.0.0.1:3999/status`.
+5. Testes de fumaça: `status` no `#wa-controle`; mensagem de um contato chegando no Slack; resposta pelo Slack chegando no WhatsApp.
+
+### Depois da troca (no notebook)
+
+- **Desligar o início automático da ponte** (`instalar_inicializacao.bat` aponta para o `iniciar.bat`, que subiria uma segunda ponte e brigaria pelo Slack). Troque o atalho para o `iniciar_estacao.bat`.
+- Não rode `iniciar.bat` no notebook enquanto o S20 estiver no ar: ele checa a porta 3999 **local**, que estará livre.
+
+### Voltar atrás (rollback, ~2 minutos)
+
+1. No S20: `bash s20/parar.sh`.
+2. No notebook: feche a estação e rode `iniciar.bat` (sem `ZAP_HOST`) — a estação volta a escutar em `127.0.0.1` e a ponte sobe como antes.
+3. Se a estação tiver pedido QR, escaneie ou use `codigo` no `#wa-controle` (o S20 não interfere nisso).
+
 ## 6. Riscos conhecidos
 
 - **Android matando o Termux** mesmo com wakelock: mitigar com Termux:Boot, otimização de bateria desligada e serviço `sv`; se morrer, reabrir o Termux.
