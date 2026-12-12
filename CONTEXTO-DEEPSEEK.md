@@ -247,3 +247,9 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
   - `vigia.js`: watchdog da estação — se `/estado` falhar 2x seguidas com a página "pronta", mata chromium + zap e deixa subir de novo (evita o travamento silencioso);
   - `ponte.js`: contatos que não resolvem no boot voltam a ser consultados a cada 5 min (até 12x) — antes ficavam "sem WhatsApp" até reiniciar.
 - **Memória**: Chromium + test suite das melhorias levam o aparelho a ~5,8 GB de 7,2 GB. Vale acompanhar; o próximo passo de infra é backup dos dados no próprio celular e revisão das funções de mercado/preço.
+
+## 22. 12/12/2026 — medição de memória do S20 e limites opcionais do Chromium
+- **Conta honesta**: Termux inteiro ≈ **1,3 GB PSS** (26 processos). Chromium ≈ **1,04 GB PSS**, sendo **um único renderer do WhatsApp Web 578–602 MB**. Node: ponte 109 MB, zap 75 MB, vigia 45 MB, ia+proot 25 MB. O `free` mostra 4,5 GB usados de 7,2 GB, mas boa parte é Android/sistema invisível ao Termux; nada foi morto por OOM desde 16:51 (PIDs estáveis).
+- **Mudança (opt-in)**: `zap.js` ganhou `argumentosNavegador({ android, limites })` (puro, testado). Com `PONTE_CHROMIUM_LIMITES=1` **e** no Android: `--js-flags=--max-old-space-size=256` (era 384) e `--renderer-process-limit=3`. Sem a variável, os args são idênticos aos de antes (teste garante, inclusive no Windows). Ganho estimado 50–150 MB — modesto.
+- **Não ligado em produção**: risco de a página do WhatsApp Web estourar o teto de 256 MB e a estação reiniciar; fica para teste com o dono. `--renderer-process-limit` não reduz a página principal (é um único renderer).
+- Suíte: 143 testes no branch, 143 no master após o merge (commit `1dc592f`).
