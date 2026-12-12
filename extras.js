@@ -132,8 +132,34 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   // ---------- estoque ----------
   function textoEstoque() {
     const it = Object.entries(X.estoque); if (!it.length) return '🧺 Estoque vazio. Use *estoque iniciar* para criar a lista básica.';
-    return '🧺 Estoque:\n' + it.map(([n, e]) => `• ${n}: ${e.qtd == null ? '?' : e.qtd} (avisar com ${e.min} ou menos)${e.qtd != null && e.qtd <= e.min ? ' ⚠️' : ''}`).join('\n');
+    return '🧺 Estoque:\n' + it.map(([n, e]) => `• ${n}: ${e.qtd != null ? e.qtd : estadoDe(e) || 'não marcado'}${['acabou', 'acabando'].includes(estadoDe(e)) ? ' ⚠️' : ''}`).join('\n');
   }
+  /** Três estados marcados com um toque. Quem ainda usa quantidade continua valendo. */
+  const estadoDe = (e) => e.estado || (e.qtd == null ? null : e.qtd <= 0 ? 'acabou' : e.qtd <= e.min ? 'acabando' : 'tem');
+  const faltando = () => Object.entries(X.estoque).filter(([, e]) => ['acabou', 'acabando'].includes(estadoDe(e)));
+  const listaEstoque = () => Object.entries(X.estoque).map(([nome, e]) => ({ nome, estado: estadoDe(e) })).sort((a, b) => a.nome.localeCompare(b.nome));
+  function marcarEstoque(nome, est, { criar = false } = {}) {
+    if (!['tem', 'acabando', 'acabou'].includes(est)) return false;
+    let k = Object.keys(X.estoque).find((x) => norm1(x) === norm1(nome));
+    if (!k) { if (!criar || Object.keys(X.estoque).length >= 80) return false; k = String(nome).toLowerCase(); X.estoque[k] = { qtd: null, min: 1 }; }
+    X.estoque[k].estado = est; X.estoque[k].qtd = null; salvarEstado(); return true;
+  }
+  function tirarEstoque(nome) { if (!Object.prototype.hasOwnProperty.call(X.estoque, nome)) return false; delete X.estoque[nome]; salvarEstado(); return true; }
+  /** Nota fiscal lida: o que foi comprado volta a "tem". Só casa quando todas as palavras do item (sem o tamanho) estão no nome da nota. */
+  function comprou(nomes) {
+    const pal = (s) => norm1(s).split(/[^a-z0-9]+/).filter((p) => p.length > 2 && !/^\d/.test(p)).map((p) => p.replace(/s$/, ''));
+    for (const [nome, e] of Object.entries(X.estoque)) {
+      const p = pal(nome);
+      if (p.length && nomes.some((n) => { const q = pal(n); return p.every((x) => q.includes(x)); })) { e.estado = 'tem'; e.qtd = null; }
+    }
+  }
+  function aprenderLoja(estab, cat) { X.estabCats = X.estabCats || {}; X.estabCats[norm1(estab)] = cat; }
+  const vigiasPainel = () => X.vigias.map((v) => {
+    let site = 'loja'; try { site = new URL(v.url).hostname.replace(/^www\./, ''); } catch { /* link ruim */ }
+    const barato = v.ultimo && v.ultimo <= v.alvo;
+    return { origem: 'link', id: v.id, nome: `Anúncio em ${site}`, pago: `Avisar em ${brl(v.alvo)} ou menos`, link: /^https:\/\//.test(v.url) ? v.url : '', tipo: v.falhas ? 'falhou' : barato ? 'barato' : v.ultimo ? 'nada' : 'nunca', texto: v.falhas ? 'Não consigo ler o preço desta página.' : v.ultimo ? `Está ${brl(v.ultimo)}.` : 'Ainda não conferi.' };
+  });
+  function tirarVigia(id) { const n = X.vigias.length; X.vigias = X.vigias.filter((v) => v.id !== Number(id)); if (n === X.vigias.length) return false; salvarEstado(); return true; }
   const achaItem = (nome) => Object.keys(X.estoque).find((k) => k === nome || k.includes(nome) || nome.includes(k));
 
   // ---------- tique (a cada 5 min) ----------
@@ -141,8 +167,9 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     const agora = new Date(); const h = agora.getHours();
     if (h >= 9 && h < 21 && X.estoqueDia !== dia(agora)) {
       X.estoqueDia = dia(agora); salvarEstado();
-      const baixos = Object.entries(X.estoque).filter(([, e]) => e.qtd != null && e.qtd <= e.min).map(([n, e]) => `${n} (${e.qtd})`);
-      if (baixos.length) await enviar(`🧺 Vai acabar: ${baixos.join(', ')}. Quer que eu procure preço? (diga *vigia <link> <preço>*)`);
+      const baixos = faltando().map(([n]) => n).sort(), chave = baixos.join('|');
+      const novo = chave !== (X.estoqueAvisado || ''); X.estoqueAvisado = chave; // a mesma lista não é repetida todo dia
+      if (baixos.length && novo) await enviar(`🧺 Para comprar: ${baixos.join(', ')}.\nNo painel, em *Casa*, dá para marcar que comprou ou procurar preço.`);
     }
     for (const v of X.vigias) {
       if (Date.now() - (v.checado || 0) < 6 * 3600000) continue;
@@ -207,7 +234,7 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   }
   const norm0 = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   function carrinho() {
-    const baixos = Object.entries(X.estoque).filter(([, e]) => e.qtd != null && e.qtd <= e.min).map(([n]) => n);
+    const baixos = faltando().map(([n]) => n);
     if (!baixos.length) return '🛒 Nada no mínimo agora. Seu estoque está ok.';
     return '🛒 Carrinho sugerido (nada foi comprado):\n' + baixos.map((n) => `• ${n}\n   ${buscaLoja(n).slice(0, 2).join('\n   ')}`).join('\n');
   }
@@ -252,8 +279,8 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     if (/^(gastos|gastos do mes)$/.test(t)) return resumoGastosMes() + '\n' + textoGastos().split('\n').filter((l) => /de R\$/.test(l)).join('\n');
     if (t === 'estoque iniciar') { for (const [n, mn] of ESTOQUE_PADRAO) X.estoque[n] = X.estoque[n] || { qtd: null, min: mn }; salvarEstado(); return '🧺 Criei a lista básica. Diga as quantidades: *estoque tapioca 2*, *estoque cafe 1*...\n' + textoEstoque(); }
     if (/^(estoque|lista de compras)$/.test(t)) return textoEstoque();
-    if ((m = t.match(/^estoque\s+(.+?)\s+(\d+)$/))) { const k = achaItem(m[1]) || m[1]; X.estoque[k] = X.estoque[k] || { qtd: null, min: 1 }; X.estoque[k].qtd = Number(m[2]); salvarEstado(); return `🧺 ${k}: ${m[2]}.` + (X.estoque[k].qtd <= X.estoque[k].min ? ' ⚠️ no mínimo, vou lembrar de repor.' : ''); }
-    if ((m = t.match(/^(?:usei|acabou)\s+(.+?)(?:\s+(\d+))?$/))) { const k = achaItem(m[1]); if (!k) return null; const e = X.estoque[k]; e.qtd = Math.max(0, (e.qtd == null ? 1 : e.qtd) - (m[2] ? Number(m[2]) : (t.startsWith('acabou') ? (e.qtd || 1) : 1))); salvarEstado(); return `🧺 ${k}: ${e.qtd}.` + (e.qtd <= e.min ? ' ⚠️ hora de repor.' : ''); }
+    if ((m = t.match(/^estoque\s+(.+?)\s+(\d+)$/))) { const k = achaItem(m[1]) || m[1]; X.estoque[k] = X.estoque[k] || { qtd: null, min: 1 }; X.estoque[k].qtd = Number(m[2]); delete X.estoque[k].estado; salvarEstado(); return `🧺 ${k}: ${m[2]}.` + (X.estoque[k].qtd <= X.estoque[k].min ? ' ⚠️ no mínimo, vou lembrar de repor.' : ''); }
+    if ((m = t.match(/^(?:usei|acabou)\s+(.+?)(?:\s+(\d+))?$/))) { const k = achaItem(m[1]); if (!k) return null; const e = X.estoque[k]; e.qtd = Math.max(0, (e.qtd == null ? 1 : e.qtd) - (m[2] ? Number(m[2]) : (t.startsWith('acabou') ? (e.qtd || 1) : 1))); delete e.estado; salvarEstado(); return `🧺 ${k}: ${e.qtd}.` + (e.qtd <= e.min ? ' ⚠️ hora de repor.' : ''); }
     if ((m = t.match(/^minimo\s+(.+?)\s+(\d+)$/))) { const k = achaItem(m[1]); if (!k) return null; X.estoque[k].min = Number(m[2]); salvarEstado(); return `🧺 Aviso de ${k} com ${m[2]} ou menos.`; }
     if ((m = t.match(/^vigia\s+(https:\/\/\S+)\s+([\d.,]+)$/))) { const v = { id: ++X.seq, url: orig.match(/https:\/\/\S+/)[0], alvo: num(m[2]) }; X.vigias.push(v); salvarEstado(); return `🏷️ Vigiando (nº ${v.id}) até ficar em ${brl(v.alvo)} ou menos. Confiro a cada 6 h e só aviso; compra é sua.`; }
     if (/^vigias$/.test(t)) return X.vigias.length ? '🏷️ Vigias:\n' + X.vigias.map((v) => `${v.id}. alvo ${brl(v.alvo)}${v.ultimo ? `, último ${brl(v.ultimo)}` : ''} — ${v.url}`).join('\n') : '🏷️ Nenhum vigia. Use: *vigia https://... 89,90*';
@@ -278,6 +305,6 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     return null;
   }
 
-  return { comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
+  return { listaEstoque, marcarEstoque, tirarEstoque, comprou, vigiasPainel, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
 }
 module.exports = { criarExtras, extrairPreco };

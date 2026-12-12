@@ -13,7 +13,7 @@ const { lerSegredos, gravarSegredos } = require('./cripto');
 const ESCOPOS = ['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/drive.file'];
 
 function criarGoogle({ base, log = () => {} }) {
-  let acesso = null, expira = 0;
+  let acesso = null, expira = 0, recusado = false;
   const cfgG = () => (lerSegredos(base).google || {});
   const configurado = () => { const g = cfgG(); return !!(g.clientId && g.clientSecret && g.refreshToken); };
 
@@ -23,6 +23,7 @@ function criarGoogle({ base, log = () => {} }) {
     if (!g.refreshToken) throw new Error('Google não configurado (falta autorizar)');
     const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: g.clientId, client_secret: g.clientSecret, refresh_token: g.refreshToken, grant_type: 'refresh_token' }) });
     const j = await r.json();
+    recusado = !r.ok;
     if (!r.ok) throw new Error(`Google recusou o acesso: ${j.error_description || j.error}`);
     acesso = j.access_token; expira = Date.now() + j.expires_in * 1000;
     return acesso;
@@ -76,7 +77,7 @@ function criarGoogle({ base, log = () => {} }) {
     return api('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink', { method: 'POST', headers: { 'content-type': `multipart/related; boundary=${limite}` }, body: corpo });
   }
 
-  return { configurado, criarEvento, emails, enviarAoDrive, token };
+  return { recusado: () => recusado, configurado, criarEvento, emails, enviarAoDrive, token };
 }
 
 /** `node google.js autorizar`: abre o navegador para você entrar na sua conta e guarda o refreshToken. */

@@ -190,3 +190,12 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Aplicada não é valendo**: a lista e o painel mostram "falta reiniciar". As 20, 21 e 24 tinham sido aplicadas sem reinício. A 21 (`soPainel` sem uso) e a 24 (`avisosAndamento` sem ligação) não faziam efeito e ficaram de fora; o cartão novo de melhorias as substitui.
 - **Áudio no S20**: `s20/instalar-audio.sh` (faster-whisper no Ubuntu/proot, modelo small, ~600 MB de memória, ~12 s para 10 s de fala; `av` precisa ser < 18). Só liga com `"audioNoCelular": true`. Logo depois do teste o `sshd` caiu (a ponte e o painel seguiram no ar); causa não confirmada, talvez o Android limitando processos. Conferir antes de ligar.
 - **Cofre no S20**: a chave vai para `~/.ponte-chave/cofre.key` no primeiro uso (confere que abre antes de apagar a antiga). Protege cópias da pasta, não quem entra no Termux. Os arquivos em `cofre/arquivos` continuam sem cifra. Próximo passo possível: Android Keystore via Termux:API.
+
+## 21. 12/12/2026 — painel refeito em abas (T-0006, itens 1, 2 e 3)
+- **Abas**: Hoje (só o que pede ação), Dinheiro, Casa, Melhorias, Robô. Tela em `painel-web/`; o que o painel mostra e os toques ficam em `painel-casa.js` (`dados`, `hoje`, `acao`, com lista fechada de ações em `POST /api/acao`).
+- **Preços** (`mercado.js`): toda busca passa por `procurar()`, que guarda em `item.busca` a última tentativa, o último sucesso, o erro e a próxima. `item.filtro` conta quantas ofertas vieram e quantas saíram por unidade diferente: olhar isso antes de mexer no filtro. `acompanhar(nome)` aceita produto sem preço pago (nesse caso não há aviso de "mais barato").
+- **Estoque** (`extras.js`): `estado` = tem / acabando / acabou. Quem ainda tem `qtd` continua valendo. Nota fiscal marca "tem" (`comprou`). O aviso só sai quando a lista do que falta muda.
+- **Contas** (`contas.js`): `doPainel`, `marcar`, `nova`. "Paguei" só marca, nunca paga.
+- **Banco no painel**: é lido por trás; a tela abre na hora com "Lendo o banco…".
+- **Falta do T-0006**: item 4 (todo toque no WhatsApp com confirmação e enquete de estoque).
+- O S20 reiniciou sozinho às 15:37 de 12/12 (causa desconhecida); o Termux:Boot subiu tudo em uns 4 minutos, sem QR.

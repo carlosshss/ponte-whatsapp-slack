@@ -25,7 +25,7 @@ const SIS_NOTA = `Você lê notas fiscais e cupons de compras (supermercado, pet
 {"loja":"nome","data":"dd/mm/aaaa ou null","total":0,"itens":[{"nome":"nome legível do produto","qtd":1,"un":"un|kg|g|L|ml","preco_total":0,"categoria":"mercado|gatos|carro|construção|saúde|combustível|casa e contas|outros","pacote_qtd":0,"pacote_un":"kg|g|L|ml|un"}]}
 "preco_total" é o valor pago pelo item (quantidade x preço). "categoria": mercado = alimentos, bebidas, limpeza e higiene; gatos = ração, areia e produtos de pet; carro = peças, óleo, pneus; construção = material de obra. "pacote_qtd"/"pacote_un" = o tamanho da embalagem se estiver no nome (ex.: ÓLEO SOYA 900ML → 900 e ml); senão 0. Não invente itens nem valores: o que não for legível, omita. "total" é o valor total da nota.`;
 
-function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async () => false, adicionarGasto = () => {}, log = () => {}, opcaoChat = () => false }) {
+function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async () => false, adicionarGasto = () => {}, aoComprar = () => {}, log = () => {}, opcaoChat = () => false }) {
   const M = (estado.mercadoProd = estado.mercadoProd || {});
   M.itens = M.itens || []; M.seq = M.seq || 0; M.compras = M.compras || []; M.notas = M.notas || [];
   M.fotosPend = M.fotosPend || []; M.fotoSeq = M.fotoSeq || 0; M.fotosRespondidas = M.fotosRespondidas || [];
@@ -61,16 +61,66 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
 
   async function buscar(item) {
     const alvo = `${item.nome}${item.marca ? ` ${item.marca}` : ''} ${item.qtd} ${item.un}`;
-    const r = lerJson(await claude('fundo', `Produto: ${alvo}. Preço visto no mercado: ${brl(item.pago)} (${brl(item.pagoUnit)} por ${item.base}). Ache ofertas online, inclusive em quantidade. Informe "preco_unit" SEMPRE em R$ por ${item.base} e "unidade":"${item.base}" (converta embalagens: ex. 900 ml = 0,9 L). O "link" deve ser a página do ANÚNCIO/produto, nunca página de busca ou lista.`, SIS_BUSCA, { ferramentas: 'WebSearch,WebFetch', timeoutMs: 6 * 60000 }));
-    const of = (Array.isArray(r.ofertas) ? r.ofertas : []).filter((o) => o && o.link && /^https?:\/\//.test(o.link) && !/\/(busca|search|s\?|lista)|lista\.mercadolivre|[?&](q|k|keyword)=/i.test(o.link) && Number(o.preco_unit) > 0 && String(o.unidade || '').toLowerCase() === String(item.base).toLowerCase())
+    const r = lerJson(await claude('fundo', `Produto: ${alvo}. ${item.pago > 0 ? `Preço visto no mercado: ${brl(item.pago)} (${brl(item.pagoUnit)} por ${item.base}).` : 'Ele ainda não disse quanto paga.'} Ache ofertas online, inclusive em quantidade. Informe "preco_unit" SEMPRE em R$ por ${item.base} e "unidade":"${item.base}" (converta embalagens: ex. 900 ml = 0,9 L). O "link" deve ser a página do ANÚNCIO/produto, nunca página de busca ou lista.`, SIS_BUSCA, { ferramentas: 'WebSearch,WebFetch', timeoutMs: 6 * 60000 }));
+    const vieram = (Array.isArray(r.ofertas) ? r.ofertas : []).filter(Boolean);
+    const of = vieram.filter((o) => o && o.link && /^https?:\/\//.test(o.link) && !/\/(busca|search|s\?|lista)|lista\.mercadolivre|[?&](q|k|keyword)=/i.test(o.link) && Number(o.preco_unit) > 0 && String(o.unidade || '').toLowerCase() === String(item.base).toLowerCase())
       .map((o) => ({ loja: String(o.loja || '').slice(0, 40), titulo: String(o.titulo || '').slice(0, 100), preco_total: Number(o.preco_total) || 0, preco_unit: Number(o.preco_unit), unidade: o.unidade || item.base, link: String(o.link), obs: String(o.obs || '').slice(0, 120) }))
       .sort((a, b) => a.preco_unit - b.preco_unit).slice(0, 5);
-    item.ultimoCheck = Date.now(); item.ofertas = of; salvarEstado();
+    item.ultimoCheck = Date.now(); item.ofertas = of;
+    // quantas vieram e por que saíram: sem isso não dá para saber se o filtro está rigoroso demais
+    item.filtro = { vieram: vieram.length, outraUnidade: vieram.filter((o) => String(o.unidade || '').toLowerCase() !== String(item.base).toLowerCase()).length, ficaram: of.length };
+    log(`mercado ${item.id}: vieram ${vieram.length}, ficaram ${of.length}, outra unidade ${item.filtro.outraUnidade}`);
+    salvarEstado();
     return of;
   }
+
+  // ---------- situação da busca (o painel mostra) ----------
+  const buscando = new Set();
+  const motivo = (e) => { const t = String((e && e.message) || e); return (e && e.limiteUso) || /limit/i.test(t) ? 'o Claude chegou no limite de uso' : /authenticat|oauth|login/i.test(t) ? 'o Claude precisa de novo login' : /tempo|timeout|demor/i.test(t) ? 'a pesquisa demorou demais' : /JSON/i.test(t) ? 'a resposta veio incompleta' : 'deu um erro na pesquisa'; };
+  /** Toda busca passa por aqui: a data do último sucesso só muda quando dá certo. */
+  async function procurar(item) {
+    const b = (item.busca = item.busca || {});
+    b.tentativa = Date.now(); buscando.add(item.id);
+    try {
+      const of = await buscar(item);
+      b.sucesso = Date.now(); b.erro = ''; b.proxima = Date.now() + 24 * 3600000;
+      return of;
+    } catch (e) { b.erro = motivo(e); b.proxima = Date.now() + 4 * 3600000; throw e; } finally { buscando.delete(item.id); salvarEstado(); }
+  }
+  const proximaDe = (i) => (i.busca && i.busca.proxima) || (i.ultimoCheck || 0) + 24 * 3600000;
+  const quando = (ms) => { const d = new Date(ms), h = new Date(), dif = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(h).setHours(0, 0, 0, 0)) / 86400000); const hora = `${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}`; return `${dif === 0 ? 'hoje' : dif === -1 ? 'ontem' : dif === 1 ? 'amanhã' : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} às ${hora}`; };
+  function situacao(i) {
+    const b = i.busca || {}, o = (i.ofertas || [])[0];
+    const certo = b.sucesso || (!i.busca && o ? i.ultimoCheck : 0); // itens de antes deste registro
+    if (buscando.has(i.id)) return { tipo: 'buscando', texto: 'Procurando agora…' };
+    const ultima = certo ? `Procurei ${quando(certo)}` : '';
+    if (b.erro) return { tipo: 'falhou', texto: `Não consegui procurar: ${b.erro}. Tento de novo ${quando(b.proxima)}.${ultima ? ` Última que deu certo: ${quando(certo)}.` : ''}` };
+    if (!certo) return { tipo: 'nunca', texto: 'Ainda não procurei.' };
+    if (!o) return { tipo: 'nada', texto: `${ultima} e não achei oferta confiável.` };
+    const achei = `${brl(o.preco_unit)} por ${o.unidade} em ${o.loja}`;
+    if (!(i.pagoUnit > 0)) return { tipo: 'achou', texto: `${ultima}. Melhor preço: ${achei}.` };
+    const eco = Math.round((1 - o.preco_unit / i.pagoUnit) * 100);
+    return eco >= 5 ? { tipo: 'barato', texto: `${achei}, ${eco}% mais barato do que você pagou. ${ultima}.` } : { tipo: 'nada', texto: `${ultima}. Nada melhor do que você pagou (o mais perto foi ${achei}).` };
+  }
+  const listaPainel = () => M.itens.map((i) => { const o = (i.ofertas || [])[0]; return { origem: 'produto', id: i.id, nome: i.nome, pago: i.pago > 0 ? `Você pagou ${brl(i.pago)}${i.base !== 'un' || i.qtd > 1 ? ` (${brl(i.pagoUnit)} por ${i.base})` : ''}` : '', link: o && /^https:\/\//.test(o.link || '') ? o.link : '', ...situacao(i) }; });
+  let fila = Promise.resolve();
+  /** Procura já, um por vez e sem mensagem no chat. Devolve quantos entraram na fila. */
+  function procurarAgora(ids = null) {
+    const l = M.itens.filter((i) => (!ids || ids.includes(i.id)) && !buscando.has(i.id));
+    for (const i of l) { buscando.add(i.id); fila = fila.then(() => (M.itens.includes(i) ? procurar(i) : buscando.delete(i.id))).catch((e) => log(`! mercado ${i.id}: ${e.message}`)); }
+    return l.length;
+  }
+  /** Passa a acompanhar só pelo nome (sem preço pago). "ração 15kg" já entende o tamanho. */
+  function acompanhar(nome) {
+    const ja = M.itens.find((i) => norm(i.nome) === norm(nome));
+    const t = String(nome).match(/(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l)\b/i);
+    const item = ja || criar({ produto: nome, quantidade: t ? Number(t[1].replace(',', '.')) : 1, unidade: t ? t[2].toLowerCase() : 'un' }, 0);
+    procurarAgora([item.id]); return item;
+  }
+  function parar(id) { const i = M.itens.find((x) => x.id === Number(id)); if (!i) return false; M.itens = M.itens.filter((x) => x !== i); salvarEstado(); return true; }
   function textoOfertas(item, of, cab = '') {
     const semOferta = `🔎 Não achei oferta confiável na internet para *${item.nome}* agora. Vou continuar vigiando.`;
-    const resumo = `🔎 *${item.nome}* — você viu ${brl(item.pago)} (${brl(item.pagoUnit)}/${item.base}). Online:`;
+    const resumo = `🔎 *${item.nome}*${item.pago > 0 ? ` — você viu ${brl(item.pago)} (${brl(item.pagoUnit)}/${item.base})` : ''}. Online:`;
     if (!opcaoChat('detalhes')) {
       const linhas = cab ? [cab] : [];
       if (!of.length) return textoCurto([...linhas, semOferta]);
@@ -78,7 +128,7 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     }
     if (!of.length) return cab + semOferta;
     const linhas = of.map((o) => {
-      const dif = Math.round((1 - o.preco_unit / item.pagoUnit) * 100);
+      const dif = item.pagoUnit > 0 ? Math.round((1 - o.preco_unit / item.pagoUnit) * 100) : 0;
       return `• ${o.loja}: *${brl(o.preco_unit)}/${o.unidade}* (${dif > 0 ? `${dif}% mais barato` : dif < 0 ? `${-dif}% mais caro` : 'igual'}) — ${o.titulo}${o.obs ? ` _(${o.obs})_` : ''}\n  ${o.link}`;
     });
     return `${cab}${resumo}\n${linhas.join('\n')}\n_Preços de páginas da internet, confira o frete e o prazo antes de decidir. Eu não compro nada._`;
@@ -118,7 +168,7 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     const salvo = `🛒 Salvei: *${item.nome}*${item.marca ? ` (${item.marca})` : ''}, ${item.qtd} ${item.un} por ${brl(item.pago)} (${brl(item.pagoUnit)}/${item.base}).`;
     const cab = opcaoChat('detalhes') ? `${salvo} Pesquisando na internet...\n` : `${salvo}\n`;
     try {
-      const of = await buscar(item);
+      const of = await procurar(item);
       if (emLote) return `${salvo} ${of.length ? ofertaCurta(of[0]) : 'Sem oferta confiável.'}`;
       return textoOfertas(item, of, cab);
     } catch (e) {
@@ -131,15 +181,15 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     const h = new Date().getHours();
     if (h < 9 || h >= 21) return;
     for (const item of M.itens) {
-      if (Date.now() - (item.ultimoCheck || 0) < 24 * 3600000) continue;
+      if (Date.now() < proximaDe(item) || buscando.has(item.id)) continue;
       try {
-        const of = await buscar(item);
+        const of = await procurar(item);
         const melhor = of[0];
         if (melhor && melhor.preco_unit <= item.pagoUnit * 0.95 && item.avisado !== melhor.link + melhor.preco_unit) {
           item.avisado = melhor.link + melhor.preco_unit; salvarEstado();
           await enviar(textoOfertas(item, of.slice(0, 3), `🛒 *Achei mais barato:* ${item.nome}\n`));
         }
-      } catch (e) { log(`! mercado ${item.id}: ${e.message}`); item.ultimoCheck = Date.now() - 20 * 3600000; }
+      } catch (e) { log(`! mercado ${item.id}: ${e.message}`); }
       break; // um produto por rodada, para não pesar
     }
   }
@@ -172,6 +222,7 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     for (const x of itens) M.compras.push({ dia, loja: j.loja || '', nome: String(x.nome).slice(0, 80), qtd: Number(x.qtd) || 1, un: x.un || 'un', total: Number(x.preco_total), cat: x.categoria || 'mercado', pacote_qtd: Number(x.pacote_qtd) || 0, pacote_un: x.pacote_un || '' });
     M.compras = M.compras.slice(-2500);
     M.notaPend = itens.slice().sort((a, b) => b.preco_total - a.preco_total).slice(0, 12);
+    aoComprar(itens.map((x) => String(x.nome)));
     salvarEstado();
     const resumo = `🧾 *${j.loja || 'Nota'}* (${dia.split('-').reverse().join('/')}): ${brl(total)}, ${itens.length} itens.`;
     const lista = M.notaPend.map((x, i) => `${i + 1}. ${x.nome} — ${brl(x.preco_total)}`);
@@ -235,7 +286,7 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     }
     if (/^(produtos|meus produtos|mercado)$/.test(t)) {
       if (!M.itens.length) return '🛒 Nenhum produto vigiado. Tire uma foto do produto no mercado e mande com a legenda "mercado".';
-      return `🛒 Produtos vigiados (pesquiso 1x por dia):\n${M.itens.map((i) => `${i.id}. ${i.nome} — viu ${brl(i.pago)} (${brl(i.pagoUnit)}/${i.base})${i.ofertas && i.ofertas[0] ? `; melhor achado ${brl(i.ofertas[0].preco_unit)}/${i.ofertas[0].unidade} em ${i.ofertas[0].loja}` : ''}`).join('\n')}\nPara parar: *tira produto N*`;
+      return `🛒 Produtos vigiados (pesquiso 1x por dia):\n${M.itens.map((i) => `${i.id}. ${i.nome} ${i.pago > 0 ? `— viu ${brl(i.pago)} (${brl(i.pagoUnit)}/${i.base})` : ''}${i.ofertas && i.ofertas[0] ? `; melhor achado ${brl(i.ofertas[0].preco_unit)}/${i.ofertas[0].unidade} em ${i.ofertas[0].loja}` : ''}`).join('\n')}\nPara parar: *tira produto N*`;
     }
     if ((m = t.match(/^(?:tira|remove|apaga)\s+produto\s+(\d+)$/))) {
       const i = M.itens.find((x) => x.id === Number(m[1]));
@@ -245,10 +296,10 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     if ((m = t.match(/^(?:busca|pesquisa)\s+produto\s+(\d+)$/))) {
       const i = M.itens.find((x) => x.id === Number(m[1]));
       if (!i) return null;
-      return textoOfertas(i, await buscar(i));
+      return textoOfertas(i, await procurar(i));
     }
     return null;
   }
-  return { comando, registrarFoto, registrarNota, relatorioMercado, tique };
+  return { comando, registrarFoto, registrarNota, relatorioMercado, tique, listaPainel, procurarAgora, acompanhar, parar };
 }
 module.exports = { criarMercado };

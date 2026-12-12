@@ -1883,7 +1883,7 @@ async function iniciarSlack() {
   mercado = require('./mercado').criarMercado({
     estado, salvarEstado, log, opcaoChat,
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), enviar: (texto) => avisar(texto, 'mercado'),
-    adicionarGasto: (v, c, d, e) => extras.adicionarGasto(v, c, d, e),
+    adicionarGasto: (v, c, d, e) => extras.adicionarGasto(v, c, d, e), aoComprar: (nomes) => extras.comprou(nomes),
     claude: claudeFundo,
   });
   setInterval(() => { if (waPronto) mercado.tique().catch((e) => log(`! mercado: ${e.message}`)); }, 30 * 60000);
@@ -1932,9 +1932,13 @@ async function iniciarSlack() {
   try {
     require('./painel').criarPainel({
       agentes,
-      base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, bancoPend: () => (banco ? banco.pendentes() : []), melhoriasLista: () => (melhorias ? melhorias.lista() : []),
+      base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista: () => (melhorias ? melhorias.lista() : []),
       aoMelhoria: (acao, id, texto) => (melhorias ? melhorias.peloPainel(acao, id, texto) : null),
       aoReiniciar: () => { log('Reinício pedido no painel'); return reiniciarSeguro('pedido no painel', (t) => agente.avisarNoGrupo(t)); },
+      casa: require('./painel-casa').criarPainelCasa({
+        estado, salvarEstado, extras, mercado, contas, banco,
+        problemas: () => (google && google.recusado() ? [{ titulo: 'O Google cancelou a autorização', texto: 'Sem ela não leio os e-mails da Caixa nem as faturas, e não uso a agenda.' }] : []),
+      }),
       tiposAvisos: require('./avisos').TIPOS,
       iaStatus: () => (statusIA ? statusIA.dados() : null), aoMudarIA: (modo) => (statusIA ? statusIA.mudar(modo) : null),
       host: (cfg.painel && cfg.painel.host) || '0.0.0.0', porta: (cfg.painel && cfg.painel.porta) || 3998,

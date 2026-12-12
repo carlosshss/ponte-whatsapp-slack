@@ -231,6 +231,37 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
 
   const achar = (n) => C.lanc.find((l) => l.n === Number(n));
 
+  // ---------- painel ----------
+  /** O mês em números e as listas. Contas em aberto de meses anteriores não entram (mesma regra do "a pagar"). */
+  function doPainel(hoje = new Date()) {
+    gerarFixos(hoje);
+    const mes = diaISO(hoje).slice(0, 7), ant = dataNoMes(hoje.getFullYear(), hoje.getMonth() - 1, 1).slice(0, 7), l = doMes(mes);
+    const curto = (x) => ({ n: x.n, nome: x.nome, valor: x.valor, data: x.data, fixo: !!x.fixo }), ord = (a, b) => a.data.localeCompare(b.data);
+    const soma = (t) => Math.round(l.filter((x) => x.tipo === t).reduce((s, x) => s + x.valor, 0) * 100) / 100;
+    const prox = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && x.data.slice(0, 7) > mes && x.data <= diaISO(new Date(hoje.getTime() + 15 * 86400000)));
+    const f = Object.values(C.fin || {})[0];
+    return {
+      mes, entradas: soma('entrada'), despesas: soma('despesa'), saldo: Math.round((soma('entrada') - soma('despesa')) * 100) / 100,
+      aPagar: [...l.filter((x) => x.tipo === 'despesa' && !x.pago), ...prox].sort(ord).map(curto),
+      aReceber: l.filter((x) => x.tipo === 'entrada' && !x.pago).sort(ord).map(curto),
+      feitas: l.filter((x) => x.pago).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo })),
+      podeCopiar: l.some((x) => x.tipo === 'despesa') ? 0 : doMes(ant).filter((x) => x.tipo === 'despesa').length,
+      casa: f ? { nome: f.nome, saldoDevedor: f.saldoDevedor, pagas: f.pagas, total: f.total } : null,
+    };
+  }
+  function marcar(n, pago) {
+    const l = achar(n); if (!l) return '';
+    l.pago = !!pago; salvarEstado();
+    return `${l.nome}: ${pago ? (l.tipo === 'despesa' ? 'paga' : 'recebida') : 'voltou para em aberto'}.`;
+  }
+  function nova({ tipo, nome, valor, dia, repete }, hoje = new Date()) {
+    const v = num(String(valor || '').replace(/[^\d.,]/g, '')), d = Number(dia);
+    if (!nome || !v || !Number.isInteger(d) || d < 1 || d > 31) return { ok: false, texto: 'Preencha o nome, o valor e o dia (1 a 31).' };
+    const l = { id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, tipo: tipo === 'entrada' ? 'entrada' : 'despesa', nome: String(nome).slice(0, 60), valor: v, data: dataNoMes(hoje.getFullYear(), hoje.getMonth(), d), categoria: '', pago: false, serieId: repete ? 's' + Date.now().toString(36) + C.seq : null, diaFixo: repete ? d : null, fixo: !!repete };
+    C.lanc.push(l); if (repete) gerarFixos(hoje); salvarEstado();
+    return { ok: true, texto: `${l.nome}: ${brl(v)}, dia ${d}${repete ? ', todo mês' : ''}.` };
+  }
+
   function comando(t) {
     let m;
     if (/^contas?( do mes)?$/.test(t)) return resumo();
@@ -285,7 +316,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     return null;
   }
 
-  return { lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
+  return { doPainel, marcar, nova, copiarMes, lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
 }
 
 module.exports = { criarContas, lerFaturaCelesc };

@@ -21,7 +21,7 @@ function conferirSenha(senha, reg) {
   } catch { return false; }
 }
 
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, bancoPend = () => [], melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, tiposAvisos, iaStatus = null, aoMudarIA = null, agentes = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [] }) {
+function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, tiposAvisos, iaStatus = null, aoMudarIA = null, agentes = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [] }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const PASTA = path.join(base, 'painel-web');
   const redeLocal = host !== '127.0.0.1' && host !== 'localhost' && host !== '::1';
@@ -34,10 +34,14 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
 
   // ---------- dados ----------
   function mesesAtras(n) { const o = []; const d = new Date(); d.setDate(1); for (let i = n - 1; i >= 0; i--) { const x = new Date(d.getFullYear(), d.getMonth() - i, 1); o.push(`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`); } return o; }
-  let cacheBanco = { em: 0, dados: null };
-  async function banco() {
+  let cacheBanco = { em: 0, dados: null }, lendoBanco = null;
+  /** O banco demora: devolve o que já tem e atualiza por trás, para a tela abrir na hora. */
+  function banco() {
     if (!financas || !financas.pluggyOk()) return { conectado: false };
-    if (Date.now() - cacheBanco.em < 10 * 60000 && cacheBanco.dados) return cacheBanco.dados;
+    if (Date.now() - cacheBanco.em >= 10 * 60000 && !lendoBanco) lendoBanco = lerBanco().then((d) => { cacheBanco = { em: Date.now(), dados: d }; }).finally(() => { lendoBanco = null; });
+    return cacheBanco.dados || { conectado: true, carregando: true };
+  }
+  async function lerBanco() {
     try {
       const trs = await financas.transacoes(95);
       const por = {};
@@ -53,8 +57,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       const atual = meses[meses.length - 1];
       const projecao = { saidas: brl(atual.saidas / passado * dm), entradas: atual.entradas };
       const assin = await financas.assinaturas().catch(() => []);
-      cacheBanco = { em: Date.now(), dados: { conectado: true, meses, projecao, assinaturas: assin.slice(0, 10) } };
-      return cacheBanco.dados;
+      return { conectado: true, meses, projecao, assinaturas: assin.slice(0, 10) };
     } catch (e) { return { conectado: true, erro: String(e.message).slice(0, 120) }; }
   }
   // ---------- servidor (máquina onde a ponte roda: hoje o PC, depois o S20) ----------
@@ -111,18 +114,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     const corte = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
     for (const c of compras.filter((x) => x.dia >= corte)) { const k = c.nome.toLowerCase(); const e = (porItem[k] = porItem[k] || { nome: c.nome, vezes: 0, total: 0 }); e.vezes++; e.total += c.total; }
     const maisCompra = Object.values(porItem).sort((a, b) => b.total - a.total).slice(0, 8).map((e) => ({ ...e, total: brl(e.total) }));
-    const sugestoes = (mp.itens || []).map((i) => {
-      const o = (i.ofertas || [])[0];
-      let veredito = 'sem oferta', economia = null;
-      if (o && i.pagoUnit > 0) { economia = Math.round((i.pagoUnit - o.preco_unit) / i.pagoUnit * 1000) / 10; veredito = economia >= 5 ? 'vale a pena' : 'não vale'; }
-      return { id: i.id, nome: i.nome, pago: brl(i.pago), pagoUnit: brl(i.pagoUnit), base: i.base, melhor: o ? { preco_unit: brl(o.preco_unit), loja: String(o.loja || '').slice(0, 40), link: /^https:\/\//.test(o.link || '') ? o.link : '' } : null, economia, veredito };
-    });
     const A = estado.avisos || {};
-    // Vigias de preço ativos (mercadoProd.itens) — só o essencial, sem links nem conversas.
-    const vigias = (mp.itens || []).slice(-10).map((i) => {
-      const o = (i.ofertas || [])[0];
-      return { id: i.id, nome: String(i.nome).slice(0, 60), pagoUnit: brl(i.pagoUnit), base: i.base, melhor: o ? brl(o.preco_unit) : null, loja: o ? String(o.loja || '').slice(0, 40) : '' };
-    });
     // Água e calorias de hoje (bemestar) — só números do dia, nada de refeições detalhadas.
     const B = estado.bemestar || {};
     const diaHoje = (() => { const d = new Date(), z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; })();
@@ -135,28 +127,19 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       aguaMl: aguaHoje,
       metaAguaMl: Number((B.agua && B.agua.metaMl) || 0),
     };
+    const servidor = await dadosServidor(), melhorias = melhoriasLista(), dia = casa ? casa.dados() : null;
     return {
+      dia, hoje: casa ? casa.hoje({ ...dia, melhorias, estacao: servidor.estacao }) : [],
       resumo: { totalMes, projecaoMes: brl(totalMes / Math.max(1, hoje.getDate()) * dm), mes: mAtual },
-      meses: ms, porCategoria, combustivel: comb, maisCompra, sugestoes,
-      vigias, bemEstar,
+      meses: ms, porCategoria, combustivel: comb, maisCompra, bemEstar,
       avisos: Object.entries(tiposAvisos).map(([k, nome]) => ({ chave: k, nome, ligado: !(A.tipos && A.tipos[k] === false) })),
       numeroAvisos: !!A.ativo,
       opcoes: opcoes ? opcoes.catalogo() : [],
-      banco: await banco(),
+      banco: banco(),
       compromissos: ((estado.compromissos && estado.compromissos.itens) || []).filter((it) => new Date(it.quando) >= new Date(Date.now() - 3600000) && new Date(it.quando) < new Date(Date.now() + 8 * 86400000)).sort((a, b) => new Date(a.quando) - new Date(b.quando)).slice(0, 15).map((it) => ({ quando: it.quando, texto: String(it.texto).slice(0, 80), local: String(it.local || '').slice(0, 80), tipo: it.tipo })),
-      melhorias: melhoriasLista(),
-      servidor: await dadosServidor(),
+      melhorias, servidor,
       ias: iaStatus ? await iaStatus() : null,
       agentes: agentes ? agentes.listar() : [],
-      estoque: Object.entries((estado.extras && estado.extras.estoque) || {})
-        .map(([nome, e]) => ({ nome, qtd: e.qtd == null ? null : Number(e.qtd), min: e.min == null ? null : Number(e.min) }))
-        .sort((a, b) => (a.qtd == null ? 1 : 0) - (b.qtd == null ? 1 : 0) || String(a.nome).localeCompare(String(b.nome))),
-      contas: ((estado.compromissos && estado.compromissos.itens) || [])
-        .filter((it) => it.tipo === 'prazo' && new Date(it.quando) >= new Date(Date.now() - 86400000))
-        .sort((a, b) => String(a.quando).localeCompare(String(b.quando)))
-        .slice(0, 10)
-        .map((it) => ({ texto: String(it.texto || '').slice(0, 90), quando: it.quando })),
-      semExplicacao: bancoPend().slice(-20).map((x) => ({ n: x.n, valor: brl(x.valor), desc: String(x.desc).slice(0, 40), data: x.data })),
     };
   }
 
@@ -250,6 +233,15 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       const r = aoMelhoria(String(c.acao || ''), c.id, c.texto);
       if (!r || !r.ok) return json(res, 400, { erro: (r && r.texto) || 'pedido inválido' });
       log(`painel: melhoria ${String(c.acao)} ${Number(c.id) || ''}`);
+      return json(res, 200, r);
+    }
+    if (url.pathname === '/api/acao' && req.method === 'POST') {
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      if (!casa) return json(res, 503, { erro: 'indisponível' });
+      let c; try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      const r = casa.acao(c && typeof c === 'object' ? c : {});
+      if (!r.ok) return json(res, 400, { erro: r.texto });
+      log(`painel: ${String(c.acao).slice(0, 20)}`);
       return json(res, 200, r);
     }
     if (url.pathname === '/api/ia' && req.method === 'POST') {

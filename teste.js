@@ -2852,3 +2852,75 @@ test('melhorias: pedido grande vai por partes, com nome, e a pronta pede uma dec
     assert.match(grupo[0].t, /Qual cor você prefere/); assert.equal(grupo[0].rapida.livre, 'melhoria 3');
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
+
+test('busca de preços: falha não muda a data do último sucesso e vira frase simples', async () => {
+  const estado = {}; let falhar = false, pedidos = 0;
+  const of = (u, p) => ({ loja: 'Loja A', titulo: 'x', preco_total: p, preco_unit: p, unidade: u, link: 'https://loja.com/p/1' });
+  const m = require('./mercado').criarMercado({ estado, salvarEstado() {}, enviar() {}, claude: async (mo, e) => { pedidos++; if (falhar) { const x = new Error('usage limit reached'); x.limiteUso = true; throw x; } assert.ok(!/R\$ 0,00/.test(e)); return JSON.stringify({ ofertas: [of('un', 10), of('kg', 1)] }); } });
+  const ate = async () => { for (let i = 0; i < 100 && m.listaPainel().some((x) => x.tipo === 'buscando'); i++) await new Promise((ok) => setTimeout(ok, 5)); };
+  m.acompanhar('Café Melitta'); assert.equal(m.listaPainel()[0].tipo, 'buscando'); await ate();
+  const item = estado.mercadoProd.itens[0], certo = item.busca.sucesso;
+  assert.ok(certo); assert.deepEqual(item.filtro, { vieram: 2, outraUnidade: 1, ficaram: 1 });
+  assert.equal(m.listaPainel()[0].tipo, 'achou'); assert.match(m.listaPainel()[0].texto, /Procurei hoje às .*R\$ 10,00 por un em Loja A/);
+  item.pagoUnit = item.pago = 20; assert.equal(m.listaPainel()[0].tipo, 'barato'); assert.match(m.listaPainel()[0].texto, /50% mais barato/);
+  item.pagoUnit = item.pago = 10; assert.equal(m.listaPainel()[0].tipo, 'nada');
+  falhar = true; assert.equal(m.procurarAgora([item.id]), 1); await ate();
+  assert.equal(item.busca.sucesso, certo, 'o último sucesso fica'); assert.ok(item.busca.proxima > Date.now() + 3.9 * 3600000);
+  const l = m.listaPainel()[0]; assert.equal(l.tipo, 'falhou'); assert.match(l.texto, /limite de uso.*Tento de novo.*Última que deu certo/);
+  m.acompanhar('cafe melitta'); await ate(); assert.equal(estado.mercadoProd.itens.length, 1, 'o mesmo nome não duplica');
+  m.acompanhar('Ração Cat 15kg'); await ate(); assert.equal(estado.mercadoProd.itens[1].base, 'kg'); assert.equal(estado.mercadoProd.itens[1].qtd, 15);
+  assert.equal(m.parar(item.id), true); assert.equal(m.parar(999), false); assert.ok(pedidos >= 4);
+});
+
+test('estoque por toque: três estados, nota fiscal repõe e o aviso não se repete', async () => {
+  const os = require('os'), fs = require('fs'), path = require('path'); const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-est-'));
+  const D = Date; try {
+    const estado = { extras: { estoque: { cafe: { qtd: null, min: 1 }, 'sacos de lixo': { qtd: 0, min: 1 }, 'racao special cat castrados 15kg': { qtd: null, min: 1 } } } }, env = [];
+    const x = require('./extras').criarExtras({ base, cfg: {}, estado, salvarEstado() {}, enviar: async (t) => { env.push(t); }, claude: async () => '' });
+    assert.deepEqual(x.listaEstoque().map((e) => e.estado), [null, null, 'acabou'], 'quem tinha quantidade continua valendo');
+    assert.equal(x.marcarEstoque('cafe', 'acabou'), true); assert.equal(x.marcarEstoque('nada', 'tem'), false); assert.equal(x.marcarEstoque('cafe', 'xx'), false);
+    global.Date = class extends D { getHours() { return 12; } getDay() { return 3; } };
+    await x.tique(); assert.equal(env.length, 1); assert.match(env[0], /Para comprar: cafe, sacos de lixo/); assert.ok(!/vigia|<link>/.test(env[0]));
+    estado.extras.estoqueDia = 'outro'; await x.tique(); assert.equal(env.length, 1, 'mesma lista não repete');
+    global.Date = D;
+    x.comprou(['CAFE MELITTA 500G', 'SACO LIXO 50L']); const e = Object.fromEntries(x.listaEstoque().map((i) => [i.nome, i.estado]));
+    assert.equal(e.cafe, 'tem'); assert.equal(e['racao special cat castrados 15kg'], null);
+    assert.equal(x.marcarEstoque('Arroz', 'tem', { criar: true }), true); assert.equal(x.tirarEstoque('arroz'), true); assert.equal(x.tirarEstoque('constructor'), false);
+    await x.comando('estoque cafe 0'); assert.equal(x.listaEstoque()[0].estado, 'acabou', 'o comando antigo ainda manda');
+  } finally { global.Date = D; fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('painel: Hoje só mostra o que pede ação e os botões fazem o que dizem', async () => {
+  const os = require('os'), fs = require('fs'), path = require('path'); const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-pc-'));
+  try {
+    const z = (n) => String(n).padStart(2, '0'), h = new Date(), hoje = `${h.getFullYear()}-${z(h.getMonth() + 1)}-${z(h.getDate())}`, salvar = () => {};
+    const ant = new Date(h.getFullYear(), h.getMonth() - 1, 5), mesAnt = `${ant.getFullYear()}-${z(ant.getMonth() + 1)}-05`;
+    const estado = { contas: { lanc: [{ id: 'a', n: 1, tipo: 'despesa', nome: 'Luz', valor: 150, data: hoje, pago: false }, { id: 'b', n: 2, tipo: 'entrada', nome: 'Salario', valor: 1000, data: hoje, pago: false }, { id: 'c', n: 3, tipo: 'despesa', nome: 'Agua', valor: 60, data: mesAnt, pago: true }], seq: 3 },
+      extras: { gastos: [{ id: 6, dia: hoje, valor: 5, cat: 'outros', desc: 'LOJA Z', estab: 'LOJA Z', banco: true }, { id: 7, dia: hoje, valor: 30, cat: 'outros', desc: 'LOJA Z', estab: 'LOJA Z', banco: true }], estoque: { cafe: { estado: 'acabou', qtd: null, min: 1 }, arroz: { estado: 'tem', qtd: null, min: 1 } } },
+      banco: { pend: [{ n: 4, valor: 12, desc: 'Pix Fulano', data: hoje }] } };
+    const extras = require('./extras').criarExtras({ base, cfg: {}, estado, salvarEstado: salvar, enviar() {}, claude: async () => '' });
+    const contas = require('./contas').criarContas({ estado, salvarEstado: salvar });
+    const banco = require('./banco').criarBanco({ estado, salvarEstado: salvar, financas: { pluggyOk: () => false }, extras, contas, enviar() {} });
+    const mercado = require('./mercado').criarMercado({ estado, salvarEstado: salvar, enviar() {}, claude: async () => '{"ofertas":[]}' });
+    const p = require('./painel-casa').criarPainelCasa({ estado, salvarEstado: salvar, extras, mercado, contas, banco });
+    const ver = (extra = {}) => p.hoje({ ...p.dados(), melhorias: [], estacao: { ok: true, pronto: true }, ...extra }).map((x) => x.titulo);
+    assert.deepEqual(ver(), ['Luz: R$ 150,00', 'Salario: R$ 1.000,00', 'Falta dizer o que foram 2 gastos', 'Cafe: acabou']);
+    assert.equal(p.dados().contas.saldo, 850);
+    assert.equal(p.acao({ acao: 'pagar', id: 1 }).ok, true); assert.equal(p.acao({ acao: 'pagar', id: 2 }).ok, true);
+    assert.equal(p.acao({ acao: 'categoria', id: 7, cat: 'mercado' }).ok, true); assert.deepEqual(estado.extras.gastos.map((g) => g.cat), ['mercado', 'mercado'], 'vale para a loja toda');
+    assert.equal(p.acao({ acao: 'explicar', id: 4, cat: 'casa' }).ok, true); assert.equal(estado.extras.gastos[2].cat, 'casa e contas');
+    assert.equal(p.acao({ acao: 'estoque', nome: 'cafe', estado: 'tem' }).ok, true);
+    assert.deepEqual(ver(), [], 'resolvido tudo, não sobra nada');
+    assert.deepEqual(ver({ estacao: { ok: false } }), ['WhatsApp fora do ar']);
+    assert.equal(p.acao({ acao: 'naoPagar', id: 1 }).ok, true); assert.equal(estado.contas.lanc[0].pago, false);
+    assert.equal(p.acao({ acao: 'novaConta', tipo: 'despesa', nome: 'Internet', valor: '99,90', dia: '10', repete: true }).ok, true);
+    assert.equal(estado.contas.lanc.filter((l) => l.nome === 'Internet').length, 2, 'repete no mês que vem');
+    assert.equal(p.acao({ acao: 'novaConta', nome: 'x', valor: '', dia: '40' }).ok, false);
+    for (const a of [{}, { acao: 'pagar', id: 999 }, { acao: 'comprar', id: 1 }, { acao: 'categoria', id: 7, cat: 'zzz' }, { acao: 'estoque', nome: '__proto__', estado: 'tem' }]) assert.equal(p.acao(a).ok, false);
+    estado.contas.lanc = estado.contas.lanc.filter((l) => l.data === mesAnt); assert.deepEqual(ver(), ['Este mês está sem contas']);
+    p.acao({ acao: 'copiarMes' }); assert.equal(contas.doPainel().despesas, 60);
+    for (let i = 0; i < 4; i++) p.acao({ acao: 'novaConta', tipo: 'despesa', nome: 'C' + i, valor: '10', dia: String(h.getDate()) });
+    assert.equal(ver().length, 1); assert.match(ver()[0], /^[45] contas para pagar/);
+    assert.match(p.acao({ acao: 'apagarConta', id: estado.contas.lanc[estado.contas.lanc.length - 1].n }).texto, /Apaguei/);
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
