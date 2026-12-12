@@ -210,3 +210,9 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Ferramenta**: `ponte-work/platform-tools/adb.exe` (baixado sem admin). O mDNS do adb no Windows não descobre sem Bonjour — pareamento/porta têm que vir da tela do celular, ou usar USB.
 - **Observação**: o aparelho é um **SM-G996B (Galaxy S21+)**, Android 15, não um S20.
 - Ajustes que o dono deve manter: bateria do Termux em "Sem restrições", não colocar em "apps em repouso profundo", e não deslizar o app para fora dos recentes.
+
+## 22. 12/12/2026 — corte de cabelo e cartões
+- **Corte** (`barbeiro.js`): `fluxo()` pergunta por toque só o que falta (dia, barbeiro, faixa, hora) e mostra todos os horários. Só a opção "Sim, marcar ..." marca; antes de marcar, confere de novo hora e preço. A rotina propõe, não marca. Cada opção de enquete guarda o pedido inteiro em `estado.corte.toques` (48 h).
+- **Armadilhas do site**: o nome do barbeiro vem em `nome` (não `barbeiroNome`); `inicio` tem de ir igual ao que a disponibilidade devolveu (UTC); Corte + Barba é outro serviço, com horários de 10 em 10 min; pagar pelo site é opcional.
+- **Cartões** (`cartoes.js`, lido por `banco.lerCartoes()` a cada 30 min, guardado em `estado.banco.cartoes`): o saldo da Pluggy inclui todas as parcelas futuras, então à vista = saldo - parcelas que faltam - fatura fechada em aberto. Conferido com a Caixa: 456,52 de parcelas no mês.
+- **Contas**: `C.noCartao` são as contas que já vêm na fatura (Academia, Cabelo, Loovi, Parcelas Cartão, Cartão Mensal); saem da lista e das somas só quando há cartões lidos. A casa vai com as parceladas, com o valor pago no banco. Sobra = entradas - contas - cartões - parceladas - casa.
