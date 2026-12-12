@@ -226,6 +226,8 @@ function criarZap({ base = __dirname, cfg = {}, cliente = null, porta = PORTA_PA
     '--disable-translate', '--disable-notifications', '--mute-audio', '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-component-update', '--disable-features=TranslateUI,MediaRouter,OptimizationHints',
     '--js-flags=--max-old-space-size=384',
+    // Android/Termux (Chromium do repo x11): sem sandbox e sem /dev/shm grande
+    ...(process.platform === 'android' ? ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] : []),
   ];
 
   /** Liga o cliente de verdade (whatsapp-web.js) e assina os eventos. */

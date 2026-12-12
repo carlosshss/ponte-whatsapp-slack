@@ -36,6 +36,18 @@ subir_ia() {
   sleep 2
 }
 
+# Estação local (depois que o WhatsApp Web passar a rodar no celular): se a sessão
+# estiver aqui, sobe o zap.js antes de tudo. Enquanto a estação estiver no notebook,
+# o .env aponta ZAP_URL para lá e nada sobe aqui.
+subir_estacao() {
+  if [ -d "$HOME/ponte/.sessao-whatsapp" ]; then
+    subir zap
+  else
+    echo "estação: sessão não está aqui (fica no notebook, via ZAP_URL)"
+  fi
+}
+
+subir_estacao
 subir_ia
 subir vigia
 subir ponte
