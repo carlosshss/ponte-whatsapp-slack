@@ -169,3 +169,9 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Notebook**: sem nenhum processo da ponte; pode ser desligado. A pasta `.sessao-whatsapp` antiga fica como **backup** — não iniciar as duas (mesma conta/mesmo aparelho brigam).
 - **Memória do S20** após tudo: 5,3 GB usados de 7,2 GB (swap 2 GB usado) — Chromium é o peso; monitorar.
 - **Rollback**: parar a estação do S20 e rodar `iniciar_estacao.bat` no notebook (com `ZAP_URL` de volta, se o `.env` for o mesmo do notebook).
+
+## 18. 12/12/2026 — dois bugs que faziam o grupo "Meu" ficar mudo no celular
+- **Cofre quebrava o agente**: `ponte.js` criava o cofre em qualquer plataforma; no S20 a primeira leitura estoura (DPAPI) e o `processarGrupo` morria **depois** de já ter marcado `grupoVistoAte` — a mensagem era consumida sem resposta. Correção: `cofre: process.platform === 'win32' ? criarCofre(...) : null` (o agente já trata cofre ausente).
+- **Agente exigia o CLI local mesmo com a IA remota**: `claude()` em `agente.js` lançava "não achei o Claude Code" antes de tentar a estação. Correção: `rascunho.temRemoto()` e o erro só acontece se não houver estação.
+- **Sessão do número de avisos**: o Baileys estava sem sessão no S20 (só copiamos a do WhatsApp principal). Copiada `.sessao-avisos-baileys` (196 KB) — reconectou como 5547933838183 sem QR.
+- **Mensagem engolida foi reprocessada**: rebobinei `grupoVistoAte` e o agente respondeu pelo grupo (log: "ação responder: ...").

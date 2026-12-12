@@ -81,6 +81,8 @@ let remoto = null;
 function definirReserva(fn) { reserva = fn; }
 /** Quando a IA roda em outro processo (estação), esta função recebe as perguntas. */
 function definirRemoto(fn) { remoto = fn; }
+/** Há uma estação de IA configurada? (então o CLI local não é obrigatório) */
+function temRemoto() { return !!remoto; }
 /** fn que diz "pule o Claude e vá direto para a reserva" (usado quando o DeepSeek assume). */
 function definirPreferencia(fn) { preferirReserva = fn; }
 async function perguntarComReserva(exe, modelo, entrada, sistema, opcoes = {}) {
@@ -363,4 +365,4 @@ function criarRascunhador(d) {
   };
 }
 
-module.exports = { criarRascunhador, acharClaude, perguntarAoClaude: perguntarComReserva, definirReserva, definirPreferencia, definirRemoto, definirAoLimiteDeUso, liberarLimite, INSTRUCOES };
+module.exports = { criarRascunhador, acharClaude, perguntarAoClaude: perguntarComReserva, definirReserva, definirPreferencia, definirRemoto, temRemoto, definirAoLimiteDeUso, liberarLimite, INSTRUCOES };

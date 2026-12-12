@@ -8,7 +8,7 @@
 const fs = require('fs');
 const u = require('./util');
 const canais = require('./canais');
-const { acharClaude, perguntarAoClaude } = require('./rascunho');
+const { acharClaude, perguntarAoClaude, temRemoto } = require('./rascunho');
 const { criarLeitorDeDocumentos } = require('./documentos');
 
 const P = u.PREFIXO_AGENTE;
@@ -142,7 +142,8 @@ function criarAgente(d) {
 
   function claude(entrada, sistema, modelo) {
     exe = exe || acharClaude(cfg);
-    if (!exe) throw new Error('não achei o Claude Code neste PC (coloque o caminho em "claudeCaminho" no config.json)');
+    // Com a estação de IA configurada (IA_URL), o CLI local não é necessário.
+    if (!exe && !temRemoto()) throw new Error('não achei o Claude Code neste PC (coloque o caminho em "claudeCaminho" no config.json)');
     return perguntarAoClaude(exe, modelo || cfg.agenteModelo, entrada, sistema);
   }
   const FORTE = () => cfg.agenteModeloForte || 'opus';
