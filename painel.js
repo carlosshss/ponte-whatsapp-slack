@@ -21,6 +21,7 @@ function conferirSenha(senha, reg) {
   } catch { return false; }
 }
 
+const fluxo = require('./fluxo');
 function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, tiposAvisos, iaStatus = null, aoMudarIA = null, agentes = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [] }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const PASTA = path.join(base, 'painel-web');
@@ -39,26 +40,15 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
   function banco() {
     if (!financas || !financas.pluggyOk()) return { conectado: false };
     if (Date.now() - cacheBanco.em >= 10 * 60000 && !lendoBanco) lendoBanco = lerBanco().then((d) => { cacheBanco = { em: Date.now(), dados: d }; }).finally(() => { lendoBanco = null; });
-    return cacheBanco.dados || { conectado: true, carregando: true };
+    const c = cacheBanco.dados; if (!c) return { conectado: true, carregando: true };
+    if (c.erro) return { conectado: true, erro: c.erro };
+    // as contas são refeitas a cada pedido: responder "é da casa?" muda os números na hora, sem reler o banco
+    const nomes = financas.nomes ? financas.nomes() : {};
+    return { conectado: true, meses: fluxo.porMes(c.trs, mesesAtras(4), nomes), assinaturas: fluxo.assinaturas(c.trs).slice(0, 12), duvidas: fluxo.duvidas(c.trs, nomes) };
   }
   async function lerBanco() {
-    try {
-      const trs = await financas.transacoes(95);
-      const por = {};
-      for (const t of trs) {
-        const m = mesDe(t.date); const e = (por[m] = por[m] || { entradas: 0, saidas: 0 });
-        const v = Number(t.amount) || 0;
-        const credito = t.type === 'CREDIT' || (v > 0 && t.type !== 'DEBIT');
-        if (credito && t.contaTipo === 'CREDIT') continue; // no cartão, crédito é compra cancelada ou pagamento da fatura: não é entrada
-        if (credito) e.entradas += Math.abs(v); else e.saidas += Math.abs(v);
-      }
-      const meses = mesesAtras(4).map((m) => ({ mes: m, entradas: brl((por[m] || {}).entradas || 0), saidas: brl((por[m] || {}).saidas || 0) }));
-      const hoje = new Date(), dm = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0).getDate(), passado = Math.max(1, hoje.getDate());
-      const atual = meses[meses.length - 1];
-      const projecao = { saidas: brl(atual.saidas / passado * dm), entradas: atual.entradas };
-      const assin = await financas.assinaturas().catch(() => []);
-      return { conectado: true, meses, projecao, assinaturas: assin.slice(0, 10) };
-    } catch (e) { return { conectado: true, erro: String(e.message).slice(0, 120) }; }
+    try { return { trs: await financas.transacoes(financas.diasDeMeses ? financas.diasDeMeses(4) : 125) }; }
+    catch (e) { return cacheBanco.dados && cacheBanco.dados.trs ? cacheBanco.dados : { erro: String(e.message).slice(0, 120) }; }
   }
   // ---------- servidor (máquina onde a ponte roda: hoje o PC, depois o S20) ----------
   async function dadosServidor() {
@@ -127,15 +117,15 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       aguaMl: aguaHoje,
       metaAguaMl: Number((B.agua && B.agua.metaMl) || 0),
     };
-    const servidor = await dadosServidor(), melhorias = melhoriasLista(), dia = casa ? casa.dados() : null;
+    const servidor = await dadosServidor(), melhorias = melhoriasLista(), dia = casa ? casa.dados() : null, doBanco = banco();
     return {
-      dia, hoje: casa ? casa.hoje({ ...dia, melhorias, estacao: servidor.estacao }) : [],
+      dia, hoje: casa ? casa.hoje({ ...dia, duvidas: doBanco.duvidas || [], melhorias, estacao: servidor.estacao }) : [],
       resumo: { totalMes, projecaoMes: brl(totalMes / Math.max(1, hoje.getDate()) * dm), mes: mAtual },
       meses: ms, porCategoria, combustivel: comb, maisCompra, bemEstar,
       avisos: Object.entries(tiposAvisos).map(([k, nome]) => ({ chave: k, nome, ligado: !(A.tipos && A.tipos[k] === false) })),
       numeroAvisos: !!A.ativo,
       opcoes: opcoes ? opcoes.catalogo() : [],
-      banco: banco(),
+      banco: doBanco,
       compromissos: ((estado.compromissos && estado.compromissos.itens) || []).filter((it) => new Date(it.quando) >= new Date(Date.now() - 3600000) && new Date(it.quando) < new Date(Date.now() + 8 * 86400000)).sort((a, b) => new Date(a.quando) - new Date(b.quando)).slice(0, 15).map((it) => ({ quando: it.quando, texto: String(it.texto).slice(0, 80), local: String(it.local || '').slice(0, 80), tipo: it.tipo })),
       melhorias, servidor,
       ias: iaStatus ? await iaStatus() : null,
@@ -239,7 +229,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       if (!casa) return json(res, 503, { erro: 'indisponível' });
       let c; try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
-      const r = casa.acao(c && typeof c === 'object' ? c : {});
+      const r = await casa.acao(c && typeof c === 'object' ? c : {});
       if (!r.ok) return json(res, 400, { erro: r.texto });
       log(`painel: ${String(c.acao).slice(0, 20)}`);
       return json(res, 200, r);

@@ -7,7 +7,7 @@ const diaISO = (d = new Date()) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-$
 const CATEGORIAS = [['mercado', 'Mercado'], ['combustivel', 'Combustível'], ['carro', 'Carro'], ['saude', 'Saúde'], ['gatos', 'Gatos'], ['casa', 'Casa e contas'], ['construcao', 'Construção'], ['outros', 'Outros']];
 const maiuscula = (s) => { const t = String(s || ''); return t.charAt(0).toUpperCase() + t.slice(1); };
 
-function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, contas = null, banco = null, problemas = () => [] }) {
+function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, contas = null, banco = null, financas = null, busca = null, problemas = () => [] }) {
   const gastosSemCategoria = () => ((estado.extras && estado.extras.gastos) || []).filter((g) => g.banco && g.valor > 0 && g.cat === 'outros' && !g.confirmado && g.dia >= diaISO(new Date(Date.now() - 35 * 86400000)));
 
   const chaveLoja = (g) => String(g.estab || '#' + g.id).toLowerCase();
@@ -26,7 +26,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
   function dados() {
     return {
       categorias: CATEGORIAS, aExplicar: aExplicar(),
-      contas: contas ? contas.doPainel() : null,
+      contas: contas ? contas.doPainel() : null, livre: contas && contas.livre ? contas.livre() : null,
       estoque: extras ? extras.listaEstoque() : [],
       precos: [...(mercado ? mercado.listaPainel() : []), ...(extras ? extras.vigiasPainel() : [])],
     };
@@ -38,6 +38,12 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     if (d.estacao && d.estacao.ok === false) o.push({ icone: '🔴', titulo: 'WhatsApp fora do ar', texto: 'O robô não está conseguindo falar com o WhatsApp.', acoes: [{ rotulo: 'Ver situação', aba: 'robo' }] });
     else if (d.estacao && d.estacao.ok && !d.estacao.pronto) o.push({ icone: '🟠', titulo: 'WhatsApp desconectado', texto: 'Se não voltar em alguns minutos, pode precisar ler o QR code de novo.', acoes: [{ rotulo: 'Ver situação', aba: 'robo' }] });
     for (const p of problemas()) o.push({ icone: '🟠', titulo: p.titulo, texto: p.texto, acoes: [] });
+    if (d.livre && d.livre.livre < 0) o.push({ icone: '🔴', titulo: `Faltam ${brl(-d.livre.livre)} para cobrir tudo`, texto: 'O que está em conta hoje não paga todas as contas em aberto e as próximas faturas. Não contei o que ainda vai entrar.' + (d.livre.guardado ? ` Você tem ${brl(d.livre.guardado)} guardado.` : ''), acoes: [{ rotulo: 'Ver', aba: 'dinheiro' }] });
+    for (const q of d.duvidas || []) o.push({ icone: '❓', titulo: `O dinheiro com ${q.nome} é da casa?`, texto: `Nos últimos meses você recebeu ${brl(q.entrou)} e mandou ${brl(q.saiu)}. Se for da casa, conto só a diferença.`, acoes: [{ rotulo: 'Sim, é da casa', corpo: { acao: 'contaNossa', nome: q.nome, sim: true } }, { rotulo: 'Não', corpo: { acao: 'contaNossa', nome: q.nome, sim: false } }] });
+    for (const f of busca ? busca.faltando() : []) {
+      o.push({ icone: '🧾', titulo: `A conta de ${f.conta} não chegou`, texto: f.pedido ? `Já pedi para a ${f.empresa}. Aviso quando chegar.` : f.semContato ? `Vence perto do dia ${f.vence.slice(8)}. Para eu pedir sozinho, compartilhe o WhatsApp da empresa no grupo Meu.` : `Vence perto do dia ${f.vence.slice(8)}. Posso pedir no WhatsApp da ${f.empresa}.`,
+        acoes: f.pedido ? [] : [...(f.semContato ? [] : [{ rotulo: 'Pedir agora', corpo: { acao: 'pedirConta', nome: f.conta } }]), { rotulo: 'Este mês não', corpo: { acao: 'naoPedirConta', nome: f.conta } }] });
+    }
     const c = d.contas;
     if (c) {
       const limite = diaISO(new Date(Date.now() + 3 * 86400000));
@@ -77,6 +83,9 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       case 'naoPagar': return r(contas && contas.marcar(id, false));
       case 'novaConta': return contas ? contas.nova({ tipo: c.tipo, nome, valor: c.valor, dia: c.dia, repete: c.repete === true }) : r('');
       case 'apagarConta': return r(contas && contas.comando('apagar conta ' + id));
+      case 'pedirConta': return busca ? Promise.resolve(busca.comando('pedir conta: ' + nome)).then(r) : r('');
+      case 'naoPedirConta': return busca ? Promise.resolve(busca.comando('não pedir: ' + nome)).then(r) : r('');
+      case 'contaNossa': return r(financas && financas.contaNossa && financas.contaNossa(nome, c.sim === true));
       case 'noCartao': return r(contas && contas.irNoCartao(nome, c.vai !== false));
       case 'copiarMes': { const k = contas ? contas.copiarMes() : 0; return { ok: true, texto: k ? `Repeti ${k} lançamento(s) do mês passado.` : 'Este mês já tem tudo do mês passado.' }; }
       case 'categoria': {

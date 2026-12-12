@@ -14,6 +14,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { lerSegredos } = require('./cripto');
 const { dia } = require('./saude');
+const fluxo = require('./fluxo');
 
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -48,7 +49,7 @@ function textoBalanco({ dados = null, gastos = '', mes = '', pagar = '', hoje = 
   if (dados) {
     const mostrar = linhasDeContas;
     L.push('', `🏦 *Em conta*: ${real(dados.totalBanco)}`, ...mostrar(dados.banco));
-    if ((dados.cartao || []).length) L.push('', `💳 *Cartões* (o que o banco mostra): ${real(dados.totalCartao)}`, ...mostrar(dados.cartao), '', `➖ *Se pagar os cartões, sobra*: ${real(dados.totalBanco - dados.totalCartao)}`);
+    if ((dados.cartao || []).length) L.push('', `💳 *Cartões* (${dados.proxima ? 'próxima fatura' : 'o que o banco mostra'}): ${real(dados.totalCartao)}`, ...mostrar(dados.cartao), '', `➖ *Se pagar os cartões, sobra*: ${real(dados.totalBanco - dados.totalCartao)}`);
   } else L.push('', '🏦 Não consegui ler o saldo do banco agora (Pluggy). O resto do balanço vem abaixo.');
   const g = linhas(gastos);
   if (g.length) L.push('', ...g.slice(0, 4));
@@ -59,10 +60,18 @@ function textoBalanco({ dados = null, gastos = '', mes = '', pagar = '', hoje = 
   return L.join('\n');
 }
 
-function criarFinancas({ base, estado, salvarEstado, claude, log = () => {} }) {
+function criarFinancas({ base, estado, salvarEstado, claude, log = () => {}, meus = [] }) {
   const seg = () => lerSegredos(base);
   const F = (estado.financas = estado.financas || {});
   F.energia = F.energia || {};
+  F.nossos = F.nossos || []; F.outros = F.outros || []; // pessoas que o dono disse que são (ou não são) dinheiro da casa
+  const nomes = () => ({ meus, nossos: F.nossos, outros: F.outros });
+  /** Resposta à pergunta "o dinheiro de Fulano é da casa?". */
+  function contaNossa(nome, sim) {
+    const k = norm(nome).replace(/\s+/g, ' ').trim(); if (k.length < 5) return '';
+    F.nossos = F.nossos.filter((x) => x !== k).concat(sim ? [k] : []); F.outros = F.outros.filter((x) => x !== k).concat(sim ? [] : [k]); salvarEstado();
+    return sim ? `Certo: dinheiro com ${nome} é da casa: conto só a diferença entre o que veio e o que foi.` : `Certo: dinheiro com ${nome} conta como entrada e saída.`;
+  }
 
   // ============ Pluggy ============
   let chavePluggy = null, chaveExpira = 0;
@@ -148,16 +157,26 @@ function criarFinancas({ base, estado, salvarEstado, claude, log = () => {} }) {
     return ['🏦 *Saldo*', `Em conta: ${real(d.totalBanco)}`, ...linhasDeContas(d.banco),
       ...(d.cartao.length ? ['', `💳 Cartões (o que o banco mostra): ${real(d.totalCartao)}`, ...linhasDeContas(d.cartao)] : [])].join('\n');
   }
-  /** Assinaturas = mesma descrição, saída, em 2+ meses com valor parecido. */
-  async function assinaturas() {
-    const por = {};
-    for (const t of await transacoes(95)) {
-      if (t.type !== 'DEBIT' && !(t.amount < 0)) continue;
-      const k = norm(t.description).replace(/\d+/g, '').replace(/\s+/g, ' ').trim().slice(0, 30);
-      (por[k] = por[k] || []).push(t);
+  /** Assinaturas no cartão ou no débito (ver fluxo.js). trs opcional: aproveita um extrato já lido. */
+  const assinaturas = async (trs = null) => fluxo.assinaturas(trs || await transacoes(100));
+  /** Quanto tem em cada conta e quanto está guardado (só o que o banco informa; o rendimento da InfinitePay não aparece). */
+  async function saldos() {
+    const cs = (await contas()).filter((c) => c.type === 'BANK'), guardado = [];
+    for (const item of (seg().pluggy || {}).itemIds || []) {
+      const inv = await pluggy(`/investments?itemId=${item}`).catch(() => ({ results: [] })), b = cs.find((c) => c.itemId === item);
+      const v = (inv.results || []).filter((x) => x.status !== 'TOTAL_WITHDRAWAL').reduce((s, x) => s + (Number(x.balance) || 0), 0);
+      if (v > 0.005) guardado.push({ nome: b ? nomeCurto(b.name) : 'Investimentos', valor: Math.round(v * 100) / 100 });
     }
-    const achadas = Object.values(por).filter((l) => new Set(l.map((t) => String(t.date).slice(0, 7))).size >= 2 && Math.max(...l.map((t) => Math.abs(t.amount))) <= 1.15 * Math.min(...l.map((t) => Math.abs(t.amount))));
-    return achadas.map((l) => ({ nome: l[0].description, valor: Math.abs(l[0].amount), ultima: l[0].date }));
+    const soma = (l, k) => Math.round(l.reduce((s, x) => s + (Number(x[k]) || 0), 0) * 100) / 100;
+    const lista = cs.map((c) => ({ nome: nomeCurto(c.name), valor: Number(c.balance) || 0 }));
+    return { em: Date.now(), contas: lista, total: soma(lista, 'valor'), guardado, totalGuardado: soma(guardado, 'valor') };
+  }
+  /** Dias desde o dia 1 de n-1 meses atrás, para não cortar o primeiro mês no meio. */
+  const diasDeMeses = (n, h = new Date()) => Math.ceil((h - new Date(h.getFullYear(), h.getMonth() - n + 1, 1)) / 86400000) + 1;
+  async function textoMeses() {
+    const h = new Date(), ms = [1, 0].map((i) => { const d = new Date(h.getFullYear(), h.getMonth() - i, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; });
+    return '📊 Entrou e saiu de verdade (sem Pix entre as suas contas, aplicação nem compra no cartão contada duas vezes)\n' + fluxo.porMes(await transacoes(diasDeMeses(2)), ms, nomes()).map((m) =>
+      `\n*${m.mes.slice(5)}/${m.mes.slice(0, 4)}*\nEntrou: ${real(m.entradas)}\nSaiu: ${real(m.saidas)}\n${m.guardou < 0 ? 'Tirou do que estava guardado' : 'Guardou'}: ${real(Math.abs(m.guardou))}\n` + m.paraOnde.slice(0, 6).map((g) => `• ${g.nome}: ${real(g.valor)}`).join('\n')).join('\n');
   }
   function comprovantes() { try { return JSON.parse(fs.readFileSync(path.join(base, 'comprovantes.json'), 'utf8')); } catch { return []; } }
   /** Pix: liga o comprovante recebido à transação do Nubank (mesmo valor, até 2 dias de diferença). */
@@ -310,12 +329,13 @@ function criarFinancas({ base, estado, salvarEstado, claude, log = () => {} }) {
     try {
       if (/^saldo$/.test(t)) return pluggyOk() ? await saldo() : '🏦 O Pluggy ainda não está ligado (veja o LEIAME, seção 5p).';
       if (/^extrato$/.test(t)) return pluggyOk() ? await extrato() : '🏦 O Pluggy ainda não está ligado (veja o LEIAME, seção 5p).';
+      if (/^(mes a mes|entrou e saiu|entradas e saidas|quanto (entrou|saiu|gastei no banco).{0,20})$/.test(t)) return pluggyOk() ? await textoMeses() : '🏦 O banco ainda não está ligado.';
       if (/^assinaturas$/.test(t)) return pluggyOk() ? ((await assinaturas()).map((a) => `• ${limparDescricao(a.nome)}: ${brl(a.valor)}/mês`).join('\n') || '🔁 Não achei assinaturas nos últimos 3 meses.') : '🏦 O Pluggy ainda não está ligado (veja o LEIAME, seção 5p).';
       if (/^(energia|luz|consumo de energia)$/.test(t)) return tuyaOk() ? await textoEnergia() : '⚡ O medidor Tuya ainda não está ligado (veja o LEIAME, seção 5p).';
     } catch (e) { return `⚠️ ${e.message}`; }
     return null;
   }
 
-  return { comando, saldo, balanco, cartoes, financiamentos, extrato, assinaturas, transacoes, vincular, registrarComprovante, energia, textoEnergia, duracaoComTransito, rotas, pluggyOk, tuyaOk, mapasOk };
+  return { comando, saldo, balanco, cartoes, saldos, nomes, contaNossa, diasDeMeses, textoMeses, financiamentos, extrato, assinaturas, transacoes, vincular, registrarComprovante, energia, textoEnergia, duracaoComTransito, rotas, pluggyOk, tuyaOk, mapasOk };
 }
 module.exports = { criarFinancas, textoBalanco, nomeCurto, linhasDeContas, limparDescricao };

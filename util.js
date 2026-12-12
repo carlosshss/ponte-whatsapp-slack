@@ -506,7 +506,8 @@ Tudo acontece no grupo Meu e no painel (nunca no número de avisos).
 • "pensar 3" → eu tento responder de novo / "feita 3" → marca como aplicada`,
   dinheiro: `💰 *DINHEIRO*
 • "balanço" → saldo, cartões, gastos do mês, contas e vencimentos de uma vez
-• Banco: "saldo", "extrato", "assinaturas" / "energia" (medidor de luz)
+• Banco: "saldo", "extrato", "assinaturas", "mês a mês" (entrou e saiu de verdade) / "livre" (quanto dá para gastar) / "energia" (medidor de luz)
+• Contas de casa: "boletos" (valor e código do que já chegou) / "pedir conta de água" (peço no WhatsApp da empresa)
 • Gastos: "gastos" (mês) / "gastei 50 mercado" / "abasteci 200" / "combustível" / "apaga gasto 4" / "categoria 4 mercado" / "limite mercado 800"
 • Contas: "contas" (mês) / "a pagar" (próximos 15 dias) / "paguei 3" / "recebi 2" / "nova conta luz 150 dia 10" / "nova entrada salário 3000 dia 5" / "apagar conta 3" / "contas copiar mês" / "contas importar" / "financiamento"
 • Saída do banco sem explicação: toque na enquete, ou "sem explicação" (lista) e "explico 3 mercado"

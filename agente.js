@@ -1482,6 +1482,8 @@ ${descreverPerfis()}`);
     },
 
     /** Lê o último documento do contato (para a rota local /ler-documento). */
+    /** Texto de um PDF ou foto que chegou (lido uma vez só). */
+    async textoDoDocumento(msg) { if (!docs().legivel(msg)) return ''; const r = await docs().ler(msg); return r ? `${r.resumo}\n${r.conteudo}` : ''; },
     async lerUltimoDocumento(apelido) {
       const c = d.contatoPorApelido(u.normalizarApelido(apelido));
       if (!c) throw new Error(`contato "${apelido}" não existe`);

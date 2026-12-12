@@ -88,7 +88,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
         const nova = dataNoMes(a, m, ancora); // m já é o mês seguinte em base 0
         const ja = C.lanc.find((l) => l.serieId === u.serieId && l.data.slice(0, 7) === nova.slice(0, 7));
         if (ja) { u = ja; continue; }
-        const n = { ...u, id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, data: nova, diaFixo: ancora, pago: false };
+        const n = { ...u, id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, data: nova, diaFixo: ancora, pago: false, conciliado: undefined, pagoEm: undefined, previsto: undefined };
         C.lanc.push(n); gerou = true; u = n;
       }
     }
@@ -150,6 +150,43 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     return '💸 Contas: ' + l.slice(0, 6).map((x) => `${x.nome} ${brl(x.valor)} (${x.data < h ? 'atrasada' : x.data === h ? 'hoje' : 'amanhã'})`).join('; ') + (l.length > 6 ? ` e mais ${l.length - 6}` : '');
   }
 
+  // ---------- baixa automática ----------
+  const { mesLocal } = require('./fluxo');
+  /** Conta de casa ↔ quem recebe no banco. O que não está aqui é aprendido quando o valor bate (C.quemRecebe). */
+  const RECEBE = [[/^(energia|luz|celesc)/, /celesc/], [/^agua/, /casan|catarinense de aguas/], [/^(net|internet|unifique)/, /unifique/], [/^financiamento$/, /cooperativa de credito|sicoob/, 0.05], [/^casa$/, /gci caixa|habitacao/]];
+  /** Liga as contas do mês às saídas do banco, pelo destinatário ou pelo valor. Acerta o valor e marca paga. Devolve só as que estavam em aberto. */
+  function conciliar(trs, hoje = new Date()) {
+    C.quemRecebe = C.quemRecebe || {};
+    const mes = diaISO(hoje).slice(0, 7), usadas = new Set(C.lanc.map((l) => l.conciliado).filter(Boolean)), feitas = []; let mudou = false;
+    const saidas = trs.filter((t) => t.id && t.contaTipo !== 'CREDIT' && (t.type === 'DEBIT' || (t.type !== 'CREDIT' && Number(t.amount) < 0)) && mesLocal(t.date) === mes && !usadas.has(t.id))
+      .map((t) => ({ id: t.id, v: cent(Math.abs(Number(t.amount))), data: String(t.date).slice(0, 10), d: norm(t.description), quem: norm(String(t.description || '').split('|').pop()) }));
+    for (const l of doMes(mes).filter((x) => x.tipo === 'despesa' && !x.conciliado)) {
+      const k = norm(l.nome), r = RECEBE.find(([n]) => n.test(k)), sabido = C.quemRecebe[k];
+      const bate = (s) => Math.abs(s.v - l.valor) < 0.015 && Math.abs(dias(l.data, s.data)) <= 7;
+      const s = saidas.find((x) => !usadas.has(x.id) && ((r && r[1].test(x.d)) || (sabido && x.quem === sabido)) && Math.abs(x.v - l.valor) <= l.valor * ((r && r[2]) || 0.6)) || saidas.find((x) => !usadas.has(x.id) && bate(x));
+      if (!s) continue;
+      if (!r && bate(s) && s.quem.length >= 5) C.quemRecebe[k] = s.quem;
+      usadas.add(s.id); mudou = true;
+      if (Math.abs(s.v - l.valor) >= 0.005) { l.previsto = l.valor; l.valor = s.v; }
+      l.conciliado = s.id; l.pagoEm = s.data; if (!l.pago) { l.pago = true; feitas.push(l); }
+    }
+    if (mudou) salvarEstado();
+    return feitas;
+  }
+  const jaConciliada = (id) => C.lanc.some((l) => l.conciliado === id);
+
+  /** Quanto dá para gastar agora: o que está em conta menos tudo o que já está comprometido. */
+  function livre(p = doPainel()) {
+    const s = estado.banco && estado.banco.saldos; if (!s) return null;
+    const abertas = cent(p.aPagar.filter((x) => x.data.slice(0, 7) === p.mes).reduce((a, x) => a + x.valor, 0)), k = p.cartoes;
+    const casa = k && k.casa && !k.casa.paga ? k.casa.valor : 0, doCartao = k ? cent(k.total + k.totalParcelas) : 0;
+    return { em: s.em, conta: s.total, contas: s.contas.filter((c) => Math.abs(c.valor) >= 0.005), guardado: s.totalGuardado, ondeGuardado: s.guardado, abertas: cent(abertas + casa), cartoes: doCartao, livre: cent(s.total - abertas - casa - doCartao) };
+  }
+  function textoLivre() {
+    const v = livre(); if (!v) return '🏦 Ainda não li o saldo do banco. Tente em alguns minutos.';
+    return `💵 *Livre agora: ${brl(v.livre)}*\nEm conta: ${brl(v.conta)}\nContas em aberto: -${brl(v.abertas)}\nPróximas faturas dos cartões: -${brl(v.cartoes)}${v.guardado ? `\nGuardado (fora dessa conta): ${brl(v.guardado)}` : ''}`;
+  }
+
   /** O vigia do banco achou uma saída: se bate com uma conta em aberto (valor igual, até 7 dias de diferença), marca como paga. */
   function casar(valor, data) {
     const c = C.lanc.find((l) => l.tipo === 'despesa' && !l.pago && !noCartao(l) && Math.abs(l.valor - valor) < 0.015 && Math.abs(dias(l.data, data)) <= 7);
@@ -165,7 +202,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     let k = 0;
     for (const l of doMes(ant)) {
       if (nomes.has(l.tipo + '|' + norm(l.nome))) continue;
-      C.lanc.push({ ...l, id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, data: dataNoMes(hoje.getFullYear(), hoje.getMonth(), Number(l.data.slice(8))), pago: false });
+      C.lanc.push({ ...l, id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, data: dataNoMes(hoje.getFullYear(), hoje.getMonth(), Number(l.data.slice(8))), pago: false, conciliado: undefined, pagoEm: undefined, previsto: undefined });
       k += 1;
     }
     if (k) salvarEstado();
@@ -259,7 +296,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   function doPainel(hoje = new Date()) {
     gerarFixos(hoje);
     const mes = diaISO(hoje).slice(0, 7), ant = dataNoMes(hoje.getFullYear(), hoje.getMonth() - 1, 1).slice(0, 7), l = doMes(mes);
-    const curto = (x) => ({ n: x.n, nome: x.nome, valor: x.valor, data: x.data, fixo: !!x.fixo }), ord = (a, b) => a.data.localeCompare(b.data);
+    const curto = (x) => ({ n: x.n, nome: x.nome, valor: x.valor, data: x.data, fixo: !!x.fixo, doBanco: !!x.conciliado, previsto: x.previsto || null }), ord = (a, b) => a.data.localeCompare(b.data);
     const soma = (t) => Math.round(l.filter((x) => x.tipo === t).reduce((s, x) => s + x.valor, 0) * 100) / 100;
     const prox = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && x.data.slice(0, 7) > mes && x.data <= diaISO(new Date(hoje.getTime() + 15 * 86400000)));
     const f = Object.values(C.fin || {})[0], k = cartoes();
@@ -300,6 +337,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
 
   function comando(t) {
     let m;
+    if (/^(livre|quanto (eu )?(posso|da pra|da para) gastar.{0,15}|quanto (eu )?tenho (livre|sobrando|disponivel)|quanto sobra)$/.test(t)) return textoLivre();
     if (/^contas?( do mes)?$/.test(t)) return resumo();
     if (/^(a pagar|contas a pagar|contas pendentes|vencimentos)$/.test(t)) return aPagar();
     if (/^contas copiar (o )?mes( passado)?$/.test(t)) { const k = copiarMes(); return k ? `📒 Copiei ${k} lançamento(s) do mês passado para este mês, todos em aberto.\n${resumo()}` : '📒 Nada para copiar: este mês já tem tudo do mês passado.'; }
@@ -352,7 +390,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     return null;
   }
 
-  return { doPainel, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
+  return { doPainel, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
 }
 
 module.exports = { criarContas, lerFaturaCelesc };

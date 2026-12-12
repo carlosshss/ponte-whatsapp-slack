@@ -3013,3 +3013,122 @@ test('contas: o que vem no cartão sai da lista, a casa vai com as parceladas e 
   // "total da fatura anterior" não é compra
   assert.equal(b.processar([{ id: 'z', amount: 2738, type: 'DEBIT', date: mes + '-10', description: 'TOTAL DA FATURA ANTERIOR', contaTipo: 'CREDIT' }]), '');
 });
+
+test('fluxo: Pix entre as próprias contas, aplicação e fatura não inflam o mês, e a conta fecha com o extrato', () => {
+  const F = require('./fluxo'); let n = 0;
+  const t = (d, conta, v, description, extra = {}) => ({ id: 'f' + ++n, date: '2026-11-' + d + 'T15:00:00.000Z', amount: v, type: v > 0 ? 'CREDIT' : 'DEBIT', description, conta, accountId: conta, contaTipo: 'BANK', operationType: 'PIX', ...extra });
+  const trs = [
+    t('05', 'Nubank', 5000, 'Transferência Recebida|JOAO DA SILVA SAURO'), // salário, de uma conta minha que não está ligada
+    t('06', 'Nubank', -1000, 'Transferência enviada|Maria de Tal'), t('06', 'InfinitePay', 1000, 'Pix Joao da Silva Sauro'), // passou por outra conta
+    t('07', 'InfinitePay', -700, 'Fatura de cartão de crédito - Pagamento de fatura', { operationType: 'OUTROS' }),
+    t('07', 'InfinitePay', -300, 'Outros', { operationType: 'OUTROS' }),
+    t('08', 'Nubank', -2000, 'Aplicação RDB', { operationType: 'RESGATE_APLIC_FINANCEIRA' }),
+    t('09', 'Nubank', -80, 'Compra no débito|POSTO DELTA', { operationType: 'CARTAO' }), t('09', 'Nubank', -50, 'Compra no débito|LOJA X', { operationType: 'CARTAO' }), t('10', 'Nubank', 50, 'Estorno - Compra no débito', { operationType: 'OUTROS' }),
+    t('12', 'Nubank', -300, 'Transferência enviada|Pedro Alves'), t('12', 'InfinitePay', 300, 'Pix ANA COSTA'), // mesmo valor, mas nenhum dos dois sou eu
+    { ...t('15', 'Visa', 400, 'LOJA Y'), type: 'DEBIT', contaTipo: 'CREDIT' }, // compra no cartão: conta quando a fatura é paga
+  ];
+  const [m, vazio] = F.porMes(trs, ['2026-11', '2026-10'], { meus: ['joao da silva sauro'] });
+  assert.equal(m.entradas, 5300); assert.equal(m.saidas, 1080); assert.equal(m.guardou, 2300); assert.equal(m.entreContas, 1000);
+  const cru = trs.filter((x) => x.contaTipo === 'BANK').reduce((s, x) => s + x.amount, 0);
+  assert.equal(m.mudou, cru, 'entrou - saiu - guardou = variação do extrato'); assert.equal(vazio.entradas, 0);
+  assert.ok(m.paraOnde.some((g) => g.nome === 'Combustível' && g.valor === 80)); assert.ok(!m.paraOnde.some((g) => g.nome === 'Compras no débito'));
+  // mais saída do que entrada com as minhas contas = guardei, não gastei
+  const [s] = F.porMes([t('03', 'Nubank', -900, 'Transferência enviada|JOAO DA SILVA SAURO')], ['2026-11'], { meus: ['joao da silva sauro'] });
+  assert.equal(s.saidas, 0); assert.equal(s.guardou, 900);
+});
+
+test('fluxo: pergunta se o dinheiro com a pessoa é da casa, e a resposta muda a conta na hora', () => {
+  const F = require('./fluxo'); const { criarFinancas } = require('./financas'); const { criarPainelCasa } = require('./painel-casa');
+  const t = (i, v) => ({ id: 'q' + i, date: `2026-11-0${i}T15:00:00Z`, amount: v, type: v > 0 ? 'CREDIT' : 'DEBIT', description: 'Pix|Ana Souza Lima', conta: 'Nubank', accountId: 'a', contaTipo: 'BANK', operationType: 'PIX' });
+  const trs = [t(1, 900), t(3, 800), t(5, -700), t(7, -600)];
+  const estado = {}, fin = criarFinancas({ base: __dirname, estado, salvarEstado() {}, meus: ['joao da silva sauro'] });
+  const q = F.duvidas(trs, fin.nomes()); assert.equal(q.length, 1); assert.deepEqual([q[0].entrou, q[0].saiu], [1700, 1300]);
+  const p = criarPainelCasa({ estado, salvarEstado() {}, financas: fin });
+  const item = p.hoje({ ...p.dados(), duvidas: q }).find((x) => /é da casa\?/.test(x.titulo)); assert.equal(item.acoes.length, 2);
+  assert.equal(p.acao(item.acoes[0].corpo).ok, true); assert.deepEqual(F.duvidas(trs, fin.nomes()), []);
+  assert.equal(F.porMes(trs, ['2026-11'], fin.nomes())[0].saidas, 0);
+  p.acao(item.acoes[1].corpo); assert.deepEqual(F.duvidas(trs, fin.nomes()), [], 'quem respondeu não é perguntado de novo'); assert.equal(F.porMes(trs, ['2026-11'], fin.nomes())[0].saidas, 1300);
+});
+
+test('fluxo: assinatura é cobrança mensal parecida; parcela, posto e fatura não são', () => {
+  const F = require('./fluxo'), d = (n) => new Date(Date.now() - n * 86400000).toISOString();
+  const c = (description, n, amount, m) => ({ date: d(n), amount, type: 'DEBIT', description, contaTipo: 'CREDIT', creditCardMetadata: m });
+  const trs = [c('NETFLIX.COM', 5, 44.9), c('NETFLIX.COM', 35, 44.9), c('NETFLIX.COM', 66, 39.9), c('LOJA Z', 5, 100, { totalInstallments: 5 }), c('LOJA Z', 35, 100, { totalInstallments: 5 }), c('POSTO A', 4, 90), c('POSTO A', 36, 150), c('PAGAMENTO DE FATURA', 5, 10), c('PAGAMENTO DE FATURA', 35, 10)];
+  assert.deepEqual(F.assinaturas(trs).map((x) => [x.nome, x.valor]), [['Netflix.com', 44.9]]);
+});
+
+test('contas: o banco dá baixa pelo destinatário, acerta o valor e não usa o mesmo pagamento duas vezes', () => {
+  const { criarContas } = require('./contas'); const h = new Date(2026, 10, 20);
+  const l = (n, nome, valor, dia, pago = false) => ({ id: 'i' + n, n, tipo: 'despesa', nome, valor, data: '2026-11-' + dia, pago });
+  const estado = { contas: { lanc: [l(1, 'Energia', 350, '10'), l(2, 'Aluguel', 1710, '05'), l(3, 'Financiamento', 200, '10'), l(4, 'Net', 130, '10', true), l(5, 'Curso', 97, '28')] } };
+  const c = criarContas({ estado, salvarEstado() {} }), t = (id, v, description, dia = '06') => ({ id, date: `2026-11-${dia}T15:00:00Z`, amount: -v, type: 'DEBIT', description, contaTipo: 'BANK' });
+  const trs = [t('a', 333.28, 'Pagamento efetuado|CELESC DISTRIBUICAO'), t('b', 1710, 'Transferência enviada|SIRLEIA TESTE'), t('c', 872.17, 'Pagamento efetuado|COOPERATIVA DE CREDITO X'), t('d', 129.8, 'Pagamento efetuado|UNIFIQUE'), t('e', 97, 'Pix|CURSOS X', '01')];
+  assert.deepEqual(c.conciliar(trs, h).map((x) => x.nome), ['Energia', 'Aluguel'], 'empréstimo de outro valor e curso de data longe ficam em aberto');
+  const x = (n) => estado.contas.lanc.find((y) => y.n === n);
+  assert.equal(x(1).valor, 333.28); assert.equal(x(1).previsto, 350); assert.equal(x(4).valor, 129.8, 'marcada à mão também ganha o valor do banco'); assert.equal(x(3).pago, false);
+  assert.ok(c.jaConciliada('a')); assert.deepEqual(c.conciliar(trs, h), []);
+  assert.equal(estado.contas.quemRecebe.aluguel, 'sirleia teste');
+});
+
+test('contas: livre = em conta menos contas em aberto e próximas faturas', () => {
+  const { criarContas } = require('./contas'); const h = new Date(), mes = h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0');
+  const estado = { contas: { lanc: [{ id: 'a', n: 1, tipo: 'despesa', nome: 'Luz', valor: 300, data: mes + '-28', pago: false }] } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  assert.equal(c.livre(), null); assert.match(c.comando('livre'), /Ainda não li/);
+  estado.banco = { saldos: { em: 1, contas: [{ nome: 'Nubank', valor: 2000 }, { nome: 'Outro', valor: 0 }], total: 2000, guardado: [{ nome: 'PagBank', valor: 500 }], totalGuardado: 500 },
+    cartoes: { em: Date.now(), lista: [{ nome: 'Visa', aVista: 400, vence: null, fechada: { total: 250, falta: 250, vence: mes + '-28' }, parcelas: [{ nome: 'Loja', valor: 100, numero: 1, total: 2, resta: 200 }] }] } };
+  assert.equal(c.livre().livre, 950, '2000 - 300 - 400 - 250 - 100'); assert.match(c.comando('quanto posso gastar'), /Livre agora: R\$ 950,00[\s\S]*Guardado/);
+});
+
+test('busca de contas: lê valor, vencimento e só entrega código que confere', () => {
+  const { lerFatura, lerCodigo, lerPix } = require('./contas-busca');
+  const m10 = (s) => { let t = 0, p = 2; for (let i = s.length - 1; i >= 0; i--) { const x = s[i] * p; t += x > 9 ? x - 9 : x; p = 3 - p; } return (10 - t % 10) % 10; };
+  const consumo = (cent) => { const b = '8261' .slice(0, 3) + '1' + String(cent).padStart(11, '0') + '00812026011000000000000000000'; return [0, 11, 22, 33].map((i) => { const x = b.slice(i, i + 11); return x + m10(x); }).join(''); };
+  const cod = consumo(7714); assert.equal(cod.length, 48); assert.equal(lerCodigo(cod).valor, 77.14);
+  assert.equal(lerCodigo(cod.slice(0, 20) + ((+cod[20] + 1) % 10) + cod.slice(21)), null, 'um número trocado não passa');
+  const h = new Date(2027, 0, 5);
+  const f = lerFatura(`CASAN\nVencimento: 10/01/2027\nValor total: R$ 77,14\n${cod.replace(/(.{12})/g, '$1 ')}`, h);
+  assert.deepEqual([f.valor, f.venc, f.codigo, f.suspeito], [77.14, '2027-01-10', cod, false]);
+  const troca = lerFatura(`Vencimento: 10/01/2027 Valor R$ 77,14\n${consumo(90000)}`, h); assert.equal(troca.codigo, null); assert.equal(troca.suspeito, true);
+  const pix = '00020126360014br.gov.bcb.pix0114+5547999999999520400005303986540577.145802BR5905CASAN6008BLUMENAU62070503***6304'; let c = 0xffff; for (const ch of Buffer.from(pix)) { c ^= ch << 8; for (let i = 0; i < 8; i++) c = c & 0x8000 ? ((c << 1) ^ 0x1021) & 0xffff : (c << 1) & 0xffff; }
+  const bom = pix + c.toString(16).padStart(4, '0').toUpperCase(); assert.equal(lerPix('pague aqui ' + bom), bom); assert.equal(lerPix(bom.replace('77.14', '97.14')), null);
+  assert.equal(lerFatura('Sua fatura vence em breve', h), null); assert.equal(lerFatura('Vencimento 31/02/2027 R$ 10,00', h), null);
+});
+
+test('busca de contas: pergunta uma vez, só pede com toque, e só aceita conta vinda da empresa', async () => {
+  const { criarBusca } = require('./contas-busca'); const { criarPainelCasa } = require('./painel-casa');
+  const h = new Date(), mes = h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0'), dia = String(h.getDate()).padStart(2, '0');
+  const meio = new Date(h.getFullYear(), h.getMonth(), h.getDate(), 10); if (meio.getDay() === 0) meio.setDate(meio.getDate() + (meio.getDate() > 1 ? -1 : 1));
+  const l = (n, nome, valor, pago = false) => ({ id: 'b' + n, n, tipo: 'despesa', nome, valor, data: `${mes}-${dia}`, pago });
+  const estado = { contas: { lanc: [l(1, 'Agua', 92), l(2, 'Net', 130), l(3, 'Energia', 320, true), l(4, 'Cabelo', 168)] } };
+  const pedidos = [], perguntas = [], avisos = [];
+  const b = criarBusca({ estado, salvarEstado() {}, contas: null, contatos: () => ['unifique', 'caixa'], pedir: async (a, i) => { pedidos.push([a, i]); }, perguntar: async (t, o) => { perguntas.push([t, o]); return true; }, enviar: async (t) => { avisos.push(t); } });
+  assert.deepEqual(b.faltando().map((x) => x.conta), ['água', 'internet']);
+  await b.tique(meio); await b.tique(meio); assert.equal(perguntas.length, 1, 'água não tem contato: não dá para pedir'); assert.equal(pedidos.length, 0);
+  assert.match(await b.comando('pedir conta: água'), /Ainda não sei/); assert.match(await b.comando('contato da agua caixa'), /peço para \*caixa\*/);
+  assert.match(await b.comando(perguntas[0][1][0]), /Pedi a conta de internet/); assert.equal(pedidos[0][0], 'unifique'); assert.match(pedidos[0][1], /2ª via[\s\S]*Não confirme pagamento/);
+  assert.ok(b.faltando().find((x) => x.conta === 'internet').pedido);
+  const txt = `Vencimento: ${dia}/${mes.slice(5)}/${mes.slice(0, 4)} Valor: R$ 129,80`;
+  assert.equal(await b.aoReceber({ apelido: 'outro', texto: txt }), false, 'conta mandada por outro contato não mexe em nada');
+  assert.equal(await b.aoReceber({ apelido: 'unifique', documento: async () => txt }), true, 'PDF também vale');
+  assert.equal(estado.contas.lanc[1].valor, 129.8); assert.equal(estado.contas.lanc[1].previsto, 130); assert.equal(avisos.length, 1);
+  await b.aoReceber({ apelido: 'unifique', texto: txt }); assert.equal(avisos.length, 1, 'a mesma conta não avisa de novo');
+  const p = criarPainelCasa({ estado, salvarEstado() {}, busca: b }); const it = p.hoje({ ...p.dados(), contas: null }).find((x) => /conta de água/.test(x.titulo));
+  assert.equal((await p.acao(it.acoes[0].corpo)).ok, true); assert.equal(pedidos.length, 2); await p.acao(it.acoes[1].corpo); assert.deepEqual(b.faltando(), []);
+  assert.equal(await b.comando('pedir pizza'), null); assert.match(await b.comando('boletos'), /internet: R\$ 129,80/);
+});
+
+test('busca de contas: botão com link vai para o dono só se for do site da empresa; energia só da unidade dele', async () => {
+  const { criarBusca, linksDosBotoes } = require('./contas-busca');
+  const h = new Date(), v = new Date(h.getTime() + 3 * 86400000), p = (n) => String(n).padStart(2, '0'), mes = v.getFullYear() + '-' + p(v.getMonth() + 1);
+  const estado = { contas: { lanc: [{ id: 'e', n: 1, tipo: 'despesa', nome: 'Energia', valor: 320, data: mes + '-11', pago: false }] } }, avisos = [], pedidos = [];
+  const b = criarBusca({ estado, salvarEstado() {}, contatos: () => ['unifique'], pedir: async (...a) => { pedidos.push(a); }, enviar: async (t) => { avisos.push(t); } });
+  const botao = (url) => linksDosBotoes({ interactivePayload: { buttons: [{ buttonParamsJson: JSON.stringify({ url }) }, { buttonParamsJson: 'x' }] } });
+  await b.aoReceber({ apelido: 'unifique', links: botao('https://unifique.com.br/chat?x=1') }); assert.equal(avisos.length, 0, 'sem pedido meu, não incomoda');
+  await b.pedirConta('internet'); await b.aoReceber({ apelido: 'unifique', links: botao('https://unifique.com.br.golpe.net/x') }); assert.equal(avisos.length, 0);
+  await b.aoReceber({ apelido: 'unifique', links: botao('https://unifique.com.br/chat?x=1') }); await b.aoReceber({ apelido: 'unifique', links: botao('https://unifique.com.br/chat?x=1') }); assert.equal(avisos.length, 1);
+  await b.pedirConta('energia'); assert.deepEqual([pedidos[1][0], pedidos[1][2]], ['celesc', '554898600067']); assert.match(pedidos[1][1], /4\.227\.202\.011-77/);
+  const txt = (un) => `Unidade Consumidora: ${un}\nVencimento: ${p(v.getDate())}/${p(v.getMonth() + 1)}/${v.getFullYear()}\nValor da fatura: R$ 333,28`;
+  await b.aoReceber({ apelido: 'celesc', documento: async () => txt('1.111.111.111-11') }); assert.equal(estado.contas.lanc[0].valor, 320);
+  await b.aoReceber({ apelido: 'celesc', documento: async () => txt('4.227.202.011-77') }); assert.equal(estado.contas.lanc[0].valor, 333.28);
+});

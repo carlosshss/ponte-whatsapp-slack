@@ -216,3 +216,17 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Armadilhas do site**: o nome do barbeiro vem em `nome` (não `barbeiroNome`); `inicio` tem de ir igual ao que a disponibilidade devolveu (UTC); Corte + Barba é outro serviço, com horários de 10 em 10 min; pagar pelo site é opcional.
 - **Cartões** (`cartoes.js`, lido por `banco.lerCartoes()` a cada 30 min, guardado em `estado.banco.cartoes`): o saldo da Pluggy inclui todas as parcelas futuras, então à vista = saldo - parcelas que faltam - fatura fechada em aberto. Conferido com a Caixa: 456,52 de parcelas no mês.
 - **Contas**: `C.noCartao` são as contas que já vêm na fatura (Academia, Cabelo, Loovi, Parcelas Cartão, Cartão Mensal); saem da lista e das somas só quando há cartões lidos. A casa vai com as parceladas, com o valor pago no banco. Sobra = entradas - contas - cartões - parceladas - casa.
+
+## 23. 12/12/2026 — finanças conciliadas
+- **Problema**: "No banco, mês a mês" somava o extrato cru: Pix entre as próprias contas, aplicação/resgate e compra no cartão + pagamento da fatura. Novembro dava 74 mil.
+- **`fluxo.js`** (puro, testado): classifica cada lançamento das contas em entre / aplicacao / fatura / estorno / minha / real. Invariante: entrou - saiu - guardou = variação do extrato. Conferido com 4 meses reais, centavo por centavo. O cartão conta quando a fatura é paga.
+- **Armadilhas**: a InfinitePay chama de "Outros" o rendimento que vai e volta; a categoria "Same person transfer" da Pluggy marca gente que não é o dono (não usar); o salário chega como Pix do próprio dono (conta não ligada), então a diferença líquida entra como "Das suas outras contas e da casa"; par de Pix só vale se o dono ou alguém da casa aparece num dos lados.
+- **Pessoas da casa**: o painel pergunta por toque quando alguém manda e recebe muito; resposta em `estado.fin.nossos/outros` (`financas.contaNossa`). Da casa = só a diferença conta.
+- **Baixa automática** (`contas.conciliar`): casa conta do mês com a saída pelo destinatário (Celesc, Casan, Unifique, Caixa habitação) ou pelo valor; acerta o valor e guarda o previsto; aprende quem recebe em `C.quemRecebe`.
+- **Livre agora** (`contas.livre`, comandos *livre* / *quanto posso gastar*): em conta - contas em aberto - próximas faturas e parceladas. O guardado (`/investments`) aparece, mas não entra. *mes a mes* manda o resumo por texto.
+
+## 24. 12/12/2026 — busca das contas de casa (`contas-busca.js`)
+- Conta de energia, água, internet ou lixo que não chegou até 8 dias antes do vencimento: lê o e-mail e pergunta por enquete (uma vez por mês) se pode pedir no WhatsApp da empresa. Só pede com toque, ou sozinho se ele escolheu "Sempre pedir". Usa `conversar` do agente; nunca paga.
+- A conta só vale se veio do contato da própria empresa. Código de barras e Pix são conferidos (dígitos, CRC e valor); se o valor do código não bate com o escrito, o código não é entregue.
+- **Celesc** (48) 99860-0067: manda o PDF na conversa; só a unidade dele conta. **Unifique** (47) 3380-0800: responde com botão "Canal exclusivo" (link do site); o robô pede um atendente e repassa o link. **Casan e lixo**: não achei o WhatsApp deles nas conversas; falta o dono compartilhar e escrever `contato da agua <apelido>`.
+- **Não usar `/contatos` da estação para procurar gente**: com 541 conversas ela ficou mais de 90 s sem responder.

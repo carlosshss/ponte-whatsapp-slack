@@ -373,6 +373,7 @@ async function comandoGrupoReal(t, bruto) {
     || (lembretes ? lembretes.comando(t) || lembretes.comando(semEmoji) : null)
     || (compromissos ? await compromissos.comando(suave, bruto) : null)
     || (empresas ? empresas.comando(t) : null)
+    || (busca ? await busca.comando(suave) : null)
     || (contas ? contas.comando(suave) : null)
     || (extras ? await extras.comando(suave, bruto) : null)
     || (bemestar ? await bemestar.comando(suave, bruto) : null)
@@ -385,6 +386,11 @@ async function comandoGrupoReal(t, bruto) {
 async function balancoFinanceiro() {
   const tenta = async (f) => { try { return await f(); } catch (e) { log('! balanço: ' + e.message); return null; } };
   const dados = financas && financas.pluggyOk() ? await tenta(() => financas.balanco()) : null;
+  const ks = contas && contas.doPainel().cartoes; // com as faturas lidas, mostra a próxima fatura, e não todas as parcelas que ainda faltam
+  if (dados && ks) {
+    dados.cartao = ks.lista.map((c) => ({ name: c.nome, balance: c.aVista + (c.fechada ? c.fechada.falta : 0) })).concat(ks.totalParcelas ? [{ name: 'Parceladas', balance: ks.totalParcelas }] : []);
+    dados.totalCartao = ks.total + ks.totalParcelas; dados.proxima = true;
+  }
   const gastos = extras ? await tenta(() => extras.comando('gastos', 'gastos')) : null;
   const mes = contas ? await tenta(() => contas.comando('contas')) : null;
   const pagar = contas ? await tenta(() => contas.comando('a pagar')) : null;
@@ -900,6 +906,7 @@ let google = null, financas = null, caixa = null; // integrações com chave (li
 let grupos = null; // resumo de grupos e menções
 let extras = null; // histórico, gastos, estoque, vigias
 let contas = null; // contas de casa (entradas, despesas fixas, vencimentos)
+let busca = null; // busca das contas de casa por e-mail e WhatsApp (contas-busca.js)
 let empresas = null; // protocolos, cobrança, golpes
 let compromissos = null; // agenda, prazos, aniversários
 let transcritorGlobal = null;
@@ -1175,7 +1182,11 @@ async function aoCriarMensagemWa(msg) {
   const c = await contatoDaMensagem(msg);
   if (!c) return;
   // conta a pagar chegando por WhatsApp (texto ou legenda)
-  if (!msg.fromMe && faturas) faturas.aoReceber({ contato: c.apelido, texto: String(msg.body || '') }).catch((e) => log('! faturas: ' + e.message));
+  if (!msg.fromMe) {
+    const texto = String(msg.body || ''), documento = msg.type === 'document' && agente ? () => agente.textoDoDocumento(msg) : null;
+    // conta da Celesc, Casan, Unifique ou lixo: acerta a conta do mês; o resto segue como prazo na agenda
+    Promise.resolve(busca ? busca.aoReceber({ apelido: c.apelido, texto, documento, links: require('./contas-busca').linksDosBotoes(msg._data) }) : false).then((feito) => (!feito && faturas ? faturas.aoReceber({ contato: c.apelido, texto }) : null)).catch((e) => log('! faturas: ' + e.message));
+  }
   enfileirar(c.apelido, () => espelharWa(c, msg));
 }
 
@@ -1804,6 +1815,7 @@ async function iniciarSlack() {
       const ce = require('./empresas').comandoDoToque(opcao);
       if (ce === 'deixar assim') return '👍 Ok, deixei como está.';
       if (ce) return comandoGrupoTeste(ce);
+      if (busca && /^(pedir|sempre pedir|nao pedir) conta|^(sempre|nao) pedir /.test(op)) { const rc = await busca.comando(opcao); if (rc) return rc; } // contas de casa que não chegaram
       // enquetes do corte de cabelo (pedido em linguagem natural): o toque vira o mesmo comando digitado
       if (barbeiro) { const rb = await barbeiro.tocar(opcao); if (rb) return rb; }
       const mc = String(opcao).match(/^\s*marcar corte (\d{1,2}\/\d{1,2}) (\d{1,2}:\d{2})\s*$/i);
@@ -1866,7 +1878,7 @@ async function iniciarSlack() {
   });
   google = require('./google').criarGoogle({ base: BASE, log });
   const claudeSimples = (modelo, entrada, sistema, op) => require('./rascunho').perguntarAoClaude(require('./rascunho').acharClaude(cfg), modelo, entrada, sistema, op);
-  financas = require('./financas').criarFinancas({ base: BASE, estado, salvarEstado, claude: claudeSimples, log });
+  financas = require('./financas').criarFinancas({ base: BASE, estado, salvarEstado, claude: claudeSimples, log, meus: cfg.bancoNomesProprios || [] });
   extras = require('./extras').criarExtras({
     base: BASE, cfg, estado, salvarEstado, log,
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),
@@ -1925,6 +1937,13 @@ async function iniciarSlack() {
   });
   contas = require('./contas').criarContas({ estado, salvarEstado, log, emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.resolve([])), financiamentos: () => (financas.pluggyOk() ? financas.financiamentos() : Promise.resolve([])), enviar: (texto) => avisar(texto, 'banco') });
   banco = require('./banco').criarBanco({ estado, salvarEstado, financas, extras, contas, nomesProprios: cfg.bancoNomesProprios || [], perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), log, enviar: (texto) => avisar(texto, 'banco') });
+  busca = require('./contas-busca').criarBusca({
+    estado, salvarEstado, contas, log, contatos: () => cfg.contatos.map((c) => c.apelido),
+    pedir: async (apelido, instrucao, numero) => { if (!waPronto || !agente) throw new Error('o WhatsApp está fora do ar'); await agente.executarAcao({ acao: 'conversar', apelido, instrucao, ...(numero ? { numero } : {}) }); },
+    perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),
+    emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.resolve([])), enviar: (texto) => avisar(texto, 'banco'),
+  });
+  setInterval(() => { if (waPronto) busca.tique().catch((e) => log(`! busca de contas: ${e.message}`)); }, 3600000);
   setInterval(() => { if (waPronto) banco.tique().catch((e) => log(`! banco: ${e.message}`)); }, 30 * 60000);
   setTimeout(() => { if (waPronto) banco.tique().catch((e) => log(`! banco: ${e.message}`)); }, 90000); // sincroniza logo ao subir
   setInterval(() => { if (waPronto) contas.tique().catch((e) => log(`! contas: ${e.message}`)); }, 3600000);
@@ -1937,7 +1956,7 @@ async function iniciarSlack() {
       aoMelhoria: (acao, id, texto) => (melhorias ? melhorias.peloPainel(acao, id, texto) : null),
       aoReiniciar: () => { log('Reinício pedido no painel'); return reiniciarSeguro('pedido no painel', (t) => agente.avisarNoGrupo(t)); },
       casa: require('./painel-casa').criarPainelCasa({
-        estado, salvarEstado, extras, mercado, contas, banco,
+        estado, salvarEstado, extras, mercado, contas, banco, financas, busca,
         problemas: () => (google && google.recusado() ? [{ titulo: 'O Google cancelou a autorização', texto: 'Sem ela não leio os e-mails da Caixa nem as faturas, e não uso a agenda.' }] : []),
       }),
       tiposAvisos: require('./avisos').TIPOS,

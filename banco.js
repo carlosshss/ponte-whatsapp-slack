@@ -3,6 +3,8 @@
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const dia = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
+const { classificar } = require('./fluxo');
+
 function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nomesProprios = [], enviar, perguntar = async () => false, log = () => {} }) {
   const B = (estado.banco = estado.banco || {});
   B.vistos = B.vistos || {}; B.pend = B.pend || []; B.seq = B.seq || 0; B.entradas = B.entradas || []; B.estornos = B.estornos || [];
@@ -42,16 +44,21 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
   /** Cancelamentos anunciados como "Entrou" antes desta correção: só os que batem com uma compra lançada (mesma loja e valor). */
   function corrigirAntigas() {
     const certas = B.entradas.filter((e) => !tirarCancelada({ valor: e.valor, loja: limpar(e.desc), data: e.data }));
+    const pend = B.pend.filter((p) => !ehPagamentoFatura({ description: p.desc })); if (pend.length !== B.pend.length) { B.pend = pend; salvarEstado(); }
     if (certas.length !== B.entradas.length) { log(`banco: ${B.entradas.length - certas.length} compra(s) cancelada(s) tirada(s) dos gastos`); B.entradas = certas; salvarEstado(); }
   }
 
   let semCategoriaUltimas = [];
   function processar(trs, { primeira = false } = {}) {
-    const novasSaidas = [], entradas = [], compras = [], pagas = [];
+    const novasSaidas = [], entradas = [], compras = [], pagas = contas && contas.conciliar && !primeira ? contas.conciliar(trs) : [];
+    const nomes = financas && financas.nomes ? financas.nomes() : {};
+    const classe = new Map(classificar(trs, { meus: nomesProprios, nossos: nomes.nossos || [] }).map((x) => [x.t.id, x.classe]));
     for (const t of trs) {
       if (!t.id || B.vistos[t.id]) continue;
       B.vistos[t.id] = Date.now();
       const v = Math.abs(Number(t.amount) || 0); if (!v) continue;
+      if (['entre', 'aplicacao', 'minha', 'fatura'].includes(classe.get(t.id))) continue; // só mudou de lugar: não é gasto nem ganho
+      if (contas && contas.jaConciliada && contas.jaConciliada(t.id)) continue;
       const saida = t.type === 'DEBIT' || (t.type !== 'CREDIT' && Number(t.amount) < 0);
       const data = String(t.date || '').slice(0, 10) || dia();
       if (!saida && ehEstorno(t)) { // não avisa: só tira a compra dos gastos, ou guarda para quando ela aparecer
@@ -98,6 +105,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
   async function lerCartoes() {
     if (!financas.cartoes) return;
     try { const lista = await financas.cartoes(); if (lista.length || !B.cartoes) B.cartoes = { em: Date.now(), lista }; salvarEstado(); } catch (e) { log(`! cartões: ${e.message}`); }
+    try { if (financas.saldos) { B.saldos = await financas.saldos(); salvarEstado(); } } catch (e) { log(`! saldos: ${e.message}`); }
   }
 
   async function tique() {
@@ -109,6 +117,8 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     corrigirAntigas();
     await lerCartoes();
     const trs = await financas.transacoes(dias);
+    // 4 vezes por dia olha o mês inteiro: conta marcada à mão com valor previsto passa a ter o valor que saiu do banco
+    if (contas && contas.conciliar && Date.now() - (B.conciliadoEm || 0) > 6 * 3600000) { try { const p = contas.conciliar(await financas.transacoes(new Date().getDate() + 1)); B.conciliadoEm = Date.now(); if (p.length) await enviar('✅ Vi no banco e marquei como paga: ' + p.map((c) => `${c.nome} (${brl(c.valor)})`).join('; ') + '.'); } catch (e) { log(`! conciliar: ${e.message}`); } }
     B.ultimo = Date.now();
     const seqAntes = B.seq; semCategoriaUltimas = [];
     const txt = processar(trs, { primeira });

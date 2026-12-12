@@ -109,6 +109,13 @@ function abaDinheiro(d) {
     const k = c.cartoes;
     o.push(el('div', { class: 'cartao numeros' }, caixa('Entra no mês', c.entradas), caixa('Contas do mês', c.despesas), k ? caixa('Cartões até agora', k.total) : null, k ? caixa('Parceladas e casa', k.parceladas) : null, c.podeCopiar ? null : caixa(c.saldo < 0 ? 'Vai faltar' : k ? 'Sobra depois de tudo' : 'Sobra depois das contas', Math.abs(c.saldo), 'todo')));
   }
+  const v = d.dia && d.dia.livre;
+  if (v) {
+    const ln = (r, x) => el('div', { class: 'linha suave' }, el('span', {}, r), el('span', {}, x));
+    o.push(el('div', { class: 'cartao' }, el('div', { class: 'suave' }, v.livre < 0 ? 'Falta para cobrir tudo' : 'Livre para gastar agora'), el('div', { class: 'g livre' }, reais(Math.abs(v.livre))),
+      ...v.contas.map((x) => ln('Em conta: ' + x.nome, reais(x.valor))), ln('Contas em aberto', '− ' + reais(v.abertas)), ln('Próximas faturas e parceladas', '− ' + reais(v.cartoes)),
+      ...v.ondeGuardado.map((x) => ln('Guardado em ' + x.nome + ' (não contei)', reais(x.valor)))));
+  }
   if (c) {
     const conta = (l, rot) => el('div', { class: 'item linha' }, el('div', {}, el('div', { class: 'nome' }, l.nome), el('div', { class: 'suave' }, reais(l.valor) + ' · dia ' + diaMes(l.data))), botao(rot, { acao: 'pagar', id: l.n }, { classe: 'on', rotuloLongo: rot + ': ' + l.nome }));
     if (c.cartoes) o.push(...blocoCartoes(c.cartoes));
@@ -123,7 +130,7 @@ function abaDinheiro(d) {
     if (c.cartoes && c.aPagar.length) o.push(dobra('vaicartao', 'Alguma conta vem no cartão?', lista([...new Set(c.aPagar.map((l) => l.nome))].map((n) => el('div', { class: 'item linha' }, el('span', {}, n), botao('Vem no cartão', { acao: 'noCartao', nome: n, vai: true }, { rotuloLongo: n + ' vem no cartão' }))))));
     if (c.feitas.length) {
       o.push(dobra('feitas', 'Já pagas e recebidas (' + c.feitas.length + ')', lista(c.feitas.map((l) => el('div', { class: 'item linha' },
-        el('div', {}, l.nome, el('div', { class: 'suave' }, reais(l.valor) + ' · dia ' + diaMes(l.data))), botao('Desfazer', { acao: 'naoPagar', id: l.n }, { classe: 'leve', rotuloLongo: 'Desfazer: ' + l.nome }))))));
+        el('div', {}, l.nome, el('div', { class: 'suave' }, reais(l.valor) + ' · dia ' + diaMes(l.data) + (l.doBanco ? ' · visto no banco' : '') + (l.previsto ? ' (previsto ' + reais(l.previsto) + ')' : ''))), botao('Desfazer', { acao: 'naoPagar', id: l.n }, { classe: 'leve', rotuloLongo: 'Desfazer: ' + l.nome }))))));
     }
   }
   const ex = (d.dia && d.dia.aExplicar) || [];
@@ -134,7 +141,7 @@ function abaDinheiro(d) {
     if (ex.length > 1) o.push(vazio('Depois deste, ' + (ex.length === 2 ? 'falta 1.' : 'faltam ' + (ex.length - 1) + '.')));
   }
   const i = d.meses.length - 1, cats = d.porCategoria.map((s) => ({ n: s.cat, v: s.valores[i] })).filter((x) => x.v > 0).sort((a, b) => b.v - a.v), max = Math.max(1, ...cats.map((x) => x.v));
-  o.push(el('h2', {}, 'Para onde foi o dinheiro'), el('p', { class: 'suave' }, 'Gastos anotados em ' + nomeMes(d.resumo.mes) + ': ' + reais(d.resumo.totalMes)));
+  o.push(el('h2', {}, 'Compras por tipo'), el('p', { class: 'suave' }, 'Cartão, débito e o que você anotou em ' + nomeMes(d.resumo.mes) + ': ' + reais(d.resumo.totalMes)));
   o.push(cats.length ? lista(cats.map((x) => el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, maiuscula(x.n)), el('span', { class: 'valor' }, reais(x.v))),
     el('div', { class: 'barra' }, el('i', { style: 'width:' + Math.max(2, Math.round(x.v / max * 100)) + '%' }))))) : vazio('Nenhum gasto anotado neste mês.'));
   const b = d.banco;
@@ -143,7 +150,12 @@ function abaDinheiro(d) {
     if (b.carregando) o.push(vazio('Lendo o banco…'));
     else if (b.erro) o.push(el('p', { class: 'erro' }, 'Não consegui ler o banco agora.'));
     else {
-      o.push(lista([...b.meses].reverse().map((x) => el('div', { class: 'item' }, el('div', { class: 'nome' }, maiuscula(nomeMes(x.mes))), el('div', { class: 'linha suave' }, el('span', {}, 'Entrou ' + reais(x.entradas)), el('span', {}, 'Saiu ' + reais(x.saidas)))))));
+      const ln = (r, x) => el('div', { class: 'linha' }, el('span', {}, r), el('span', { class: 'valor' }, reais(x)));
+      const grupos = (t, l) => (l.length ? [el('div', { class: 'nome' }, t), ...l.map((g) => el('div', {}, ln(g.nome, g.valor), g.itens.length > 1 ? el('div', { class: 'suave' }, g.itens.map((y) => y.nome + ' ' + reais(y.valor)).join(' · ')) : null))] : []);
+      o.push(el('p', { class: 'suave' }, 'Só o que entrou e saiu de verdade. Pix entre as suas contas e dinheiro guardado não contam, e o cartão conta quando a fatura é paga.'));
+      o.push(lista([...b.meses].reverse().map((x, j) => el('div', { class: 'item' }, el('div', { class: 'nome' }, maiuscula(nomeMes(x.mes)) + (j ? '' : ' (até agora)')), ln('Entrou', x.entradas), ln('Saiu', x.saidas),
+        Math.abs(x.guardou) >= 1 ? ln(x.guardou > 0 ? 'Guardou' : 'Tirou do guardado', Math.abs(x.guardou)) : null, ln(x.mudou < 0 ? 'Saldo em conta caiu' : 'Saldo em conta subiu', Math.abs(x.mudou)),
+        dobra('mes' + x.mes, 'Ver detalhes', ...grupos('De onde veio', x.deOnde), ...grupos('Para onde foi', x.paraOnde), x.entreContas ? el('p', { class: 'suave' }, 'Passou entre as suas contas e não contei: ' + reais(x.entreContas)) : null)))));
       if (b.assinaturas.length) o.push(dobra('assin', 'Assinaturas (' + b.assinaturas.length + ')', lista(b.assinaturas.map((a) => el('div', { class: 'item linha' }, el('span', {}, a.nome), el('span', { class: 'valor' }, reais(a.valor)))))));
     }
   }
