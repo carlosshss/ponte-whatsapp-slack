@@ -396,6 +396,7 @@ async function comandoGrupoReal(t, bruto) {
     || (busca ? await busca.comando(suave) : null)
     || (contas ? contas.comando(suave) : null)
     || (extras ? await extras.comando(suave, bruto) : null)
+    || (ofertas ? await ofertas.comando(t) : null)
     || (bemestar ? await bemestar.comando(suave, bruto) : null)
     || (mercado ? await mercado.comando(suave, bruto) : null)
     || (grupos ? await grupos.comando(t) : null)
@@ -924,6 +925,7 @@ let botId = null;      // id do bot da ponte (para reconhecer as próprias mensa
 let rascunhador = null;
 let google = null, financas = null, caixa = null; // integrações com chave (ligam quando você preencher segredos.json)
 let grupos = null; // resumo de grupos e menções
+let ofertas = null; // ofertas de mercado nos grupos (Fort, Brasil, Catarinão...)
 let extras = null; // histórico, gastos, estoque, vigias
 let contas = null; // contas de casa (entradas, despesas fixas, vencimentos)
 let busca = null; // busca das contas de casa por e-mail e WhatsApp (contas-busca.js)
@@ -1825,6 +1827,15 @@ async function iniciarSlack() {
     base: BASE, estado, salvarEstado, log, acharNavegador, argsNavegador: ARGS_NAVEGADOR, abrirQr: abrirNoWindows, paginaQr,
     destino: () => (wa.info && wa.info.wid ? wa.info.wid._serialized : null),
     fallback: (texto) => agente.avisarNoGrupo(texto),
+    // Grupos de mercado no número de avisos (Fort, Brasil, Catarinão): grava o texto no mesmo
+    // arquivo que o grupos.js usa, e o ofertas.js lê dali. Sem isso, grupo era ignorado.
+    aoGrupo: async (msg, m, ctx) => {
+      try {
+        if (!ofertas || !ctx || !ofertas.ehMercado(ctx.nome)) return;
+        fs.appendFileSync(path.join(BASE, 'grupos', saude.dia(new Date()) + '.jsonl'),
+          JSON.stringify({ g: msg.from, n: ctx.nome, de: m.pushName || '', t: Date.now(), x: String(msg.body || '').slice(0, 1500) }) + '\n');
+      } catch (e) { log(`! avisos grupo: ${e.message}`); }
+    },
     // voto numa enquete de aviso: vira o mesmo comando digitado
     aoVotar: async (opcao) => {
       const op = u.normalizarOpcao(opcao), sx = op.match(/^saida (\d+) (mercado|combustivel|carro|saude|outros|ignorar)$/), gx = op.match(/^gasto (\d+) (mercado|combustivel|carro|saude|gatos|construcao|outros)$/), vg = op.match(/^vigiar item (\d)$/);
@@ -1997,6 +2008,12 @@ async function iniciarSlack() {
     claude: (modelo, entrada, sistema) => require('./rascunho').perguntarAoClaude(require('./rascunho').acharClaude(cfg), modelo, entrada, sistema),
   });
   setInterval(() => { if (waPronto) grupos.tique().catch((e) => log(`! grupos: ${e.message}`)); }, 300000);
+  ofertas = require('./ofertas').criarOfertas({
+    base: BASE, cfg, estado, salvarEstado, log, extras,
+    avisar: (texto) => avisar(texto, 'mercado'),
+  });
+  setInterval(() => { if (waPronto) ofertas.tique().catch((e) => log(`! ofertas: ${e.message}`)); }, 10 * 60000);
+  setTimeout(() => { if (waPronto) ofertas.tique().catch(() => {}); }, 120000);
   empresas = require('./empresas').criarEmpresas({
     estado, salvarEstado, log, horasCobranca: cfg.cobrarRespostaHoras || 24,
     // pergunta com enquete (toque), em vez de pedir para digitar; false se não deu (aí sai o texto com o comando)

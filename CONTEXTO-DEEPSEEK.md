@@ -328,3 +328,13 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - `contas-busca.js` `rotina()`: a partir de `busca[k].proxima` (próxima leitura impressa na fatura, ou emissão + 1 mês) tenta uma vez por dia; não veio, avisa e tenta no dia seguinte; para em 10 dias. `buscar faturas` força.
 - Ordem: e-mail (PDF lido por `pdf-texto.js`, sem IA) e depois Celesc e Unifique por WhatsApp e Casan por `casan-chat.js` (WebSocket do chat do site). O chat da Casan só foi visto até "Informe seu e-mail": os passos seguintes não foram testados de verdade.
 - Regra do dono: a Casan por e-mail (Eliza, Agrolândia) é ignorada; Celesc por e-mail só a unidade de Rio do Sul.
+
+- **Nota**: o DeepSeek (eu) tem busca na web, mas só nesta conversa — não é chamável pelo painel. O caminho automático é Claude → ChatGPT/Codex.
+
+## 27. 12/12/2026 — monitor de ofertas de mercado pelos grupos do WhatsApp
+- **Novo módulo `ofertas.js`**: lê o que os grupos de mercado mandam (Fort Atacadista, Brasil Atacadista, Catarinão — configuráveis em `"mercados"` no `config.json`), extrai produto + preço das mensagens de texto (`R$ 4,99`, `DE R$ 30,00 POR R$ 24,90`), guarda **histórico** (`estado.ofertasMercado.hist`, até 4000) e cruza com o **estoque que está acabando** (`extras.listaEstoque()` com estado `acabou`/`pouco`).
+- **Alerta**: quando um produto do estoque baixo aparece nos grupos, avisa no número de avisos (1x por produto+loja por dia) com loja, produto e preço.
+- **Comandos**: `mercados` (grupos monitorados vistos), `ofertas` (ofertas recentes / as que casam com o estoque), `historico <produto>` (mínimo, média e última por loja).
+- **Número de avisos**: grupos eram descartados em `avisos-baileys.js` (`@g.us` → continue). Agora existe `onGrupo`: o número de avisos repassa grupos com nome de mercado e a ponte grava no mesmo `grupos/AAAA-MM-DD.jsonl` que o `grupos.js` usa. Só grupos de mercado entram (filtro por nome).
+- **Limites conhecidos**: só **texto** (fotos/encartes ainda não são lidos — próximo passo é visão pelo Codex); o **Fort não tem grupo** (é link de encarte) — a página é JS e ainda não é lida; grupos do número principal já eram gravados e também são lidos.
+- Deploy feito; avisos reconectou como 5547933838183 e o primeiro `tique()` rodou sem erro (0 ofertas ainda — falta o número entrar nos grupos).

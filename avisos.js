@@ -11,7 +11,7 @@ const TIPOS = {
 };
 const ALIAS = { remedio: 'remedio', remedios: 'remedio', agua: 'agua', mercado: 'mercado', estoque: 'mercado', resumo: 'resumos', resumos: 'resumos', prazo: 'prazos', prazos: 'prazos', aniversario: 'prazos', aniversarios: 'prazos', grupo: 'grupos', grupos: 'grupos', empresa: 'empresas', empresas: 'empresas', email: 'emails', emails: 'emails', banco: 'banco', bancos: 'banco' };
 
-function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, paginaQr, acharNavegador, argsNavegador = [], fallback, aoReceber = null, aoVotar = null, motor = 'baileys' }) {
+function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, paginaQr, acharNavegador, argsNavegador = [], fallback, aoReceber = null, aoVotar = null, aoGrupo = null, motor = 'baileys' }) {
   const path = require('path');
   const fs = require('fs');
   const A = (estado.avisos = estado.avisos || { ativo: false });
@@ -53,6 +53,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
         catch (e) { log(`! avisos: ${e.message}`); try { await ctx.responder(m.key.remoteJid, `⚠️ ${e.message}`); } catch { /* ignora */ } }
       },
       onVoto: async (opcao, jid, ctx) => { if (!A.ativo || !aoVotar) return; const resp = await aoVotar(opcao); if (resp) await ctx.responder(jid, resp); },
+      onGrupo: aoGrupo,
     });
     cli = { baileys: true, aguardando: true };
     mb.iniciar().catch((e) => { log(`! avisos: ${e.message}`); mb = null; cli = null; pronto = false; });
