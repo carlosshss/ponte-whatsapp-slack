@@ -154,12 +154,14 @@ function cartaoMelhorias(lista) {
   for (const x of [...abertas].sort((a, b) => Number(b.esperaVoce) - Number(a.esperaVoce) || b.id - a.id)) {
     const item = el('div', { class: 'melhoria' },
       el('div', {}, el('strong', {}, '#' + x.id + ' '), el('span', { class: x.esperaVoce ? 'vale' : 'nao' }, x.rotulo)),
-      el('div', {}, x.texto));
+      el('div', {}, x.titulo || x.texto));
     const detalhe = x.estado === 'debate' ? x.resposta : x.estado === 'pronta' ? x.resumo : '';
     if (detalhe) item.append(el('div', { class: 'suave quebra' }, detalhe));
     const bs = el('div', { class: 'botoes' });
     if (x.estado === 'debate') bs.append(x.esperaVoce ? botao('Pode fazer', 'on', { acao: 'fazer', id: x.id }) : botao('Responder de novo', 'sec', { acao: 'pensar', id: x.id }));
-    if (x.estado === 'pronta') bs.append(botao('Aplicar', 'on', { acao: 'aplicar', id: x.id }, 'Aplicar a melhoria ' + x.id + '?'));
+    if (x.estado === 'pronta') bs.append(x.reinicio
+      ? botao('Aplicar e reiniciar', 'on', { acao: 'aplicar e reiniciar', id: x.id }, 'Aplicar a melhoria ' + x.id + ' e reiniciar? Fica uns 2 minutos fora do ar.')
+      : botao('Aplicar', 'on', { acao: 'aplicar', id: x.id }, 'Aplicar a melhoria ' + x.id + '?'));
     if (x.estado === 'falhou') bs.append(botao('Tentar de novo', 'on', { acao: 'fazer', id: x.id }));
     if (x.estado !== 'fazendo') bs.append(botao('Descartar', 'sec', { acao: 'descartar', id: x.id }, 'Descartar a melhoria ' + x.id + '?'));
     item.append(bs);
@@ -167,7 +169,7 @@ function cartaoMelhorias(lista) {
     c.append(item);
   }
   c.append(aviso, el('h3', {}, 'Pedir uma melhoria'), escrever('Pedir', 'Descreva o que você quer, do seu jeito', (t) => ({ acao: 'nova', texto: t })));
-  if (resto.length) c.append(el('details', {}, el('summary', {}, 'Encerradas (' + resto.length + ')'), el('table', {}, [...resto].reverse().map((x) => el('tr', {}, el('td', {}, '#' + x.id), el('td', {}, x.rotulo), el('td', {}, x.texto))))));
+  if (resto.length) c.append(el('details', {}, el('summary', {}, 'Encerradas (' + resto.length + ')'), el('table', {}, [...resto].reverse().map((x) => el('tr', {}, el('td', {}, '#' + x.id), el('td', {}, x.rotulo), el('td', {}, x.titulo || x.texto))))));
   return c;
 }
 

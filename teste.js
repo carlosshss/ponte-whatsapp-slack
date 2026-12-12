@@ -2802,3 +2802,52 @@ test('melhorias não usam o número de avisos', () => {
   const i = s.indexOf("require('./melhorias').criarMelhorias({"); const trecho = s.slice(i, s.indexOf('});', i));
   assert.ok(i > 0 && /enqueteNoGrupo/.test(trecho) && /soGrupo: true/.test(trecho) && !/avisos\.enquete/.test(trecho));
 });
+
+test('banco: compra cancelada não vira "Entrou" e sai dos gastos, em qualquer ordem', () => {
+  const estado = { extras: { gastos: [] } }; let n = 0;
+  const extras = { lancarCompraBanco: ({ valor, estabelecimento, dia }) => { const g = { id: ++n, valor, estab: estabelecimento, desc: estabelecimento, dia, banco: true }; estado.extras.gastos.push(g); return { gasto: g, semCategoria: true }; } };
+  const b = require('./banco').criarBanco({ estado, salvarEstado() {}, financas: { pluggyOk: () => true, comprovantes: () => [] }, extras, enviar() {} });
+  const t = (id, type, amount, description, contaTipo = 'CREDIT') => ({ id, type, amount, description, contaTipo, date: '2026-12-12' });
+  assert.match(b.processar([t('a', 'DEBIT', 6, 'Microsoft*Store          Sao Paulo    BR')]), /lancei 1 compra/);
+  assert.equal(b.processar([t('b', 'CREDIT', -6, 'Microsoft*Store          Sao Paulo    BR')]), '');
+  assert.equal(estado.extras.gastos.length, 0);
+  assert.equal(b.processar([t('c', 'CREDIT', -5.24, 'ORACLE                   SAO PAULO    BR'), t('d', 'DEBIT', 5.24, 'ORACLE                   SAO PAULO    BR')]), '', 'cancelamento antes da compra');
+  assert.equal(b.processar([t('e', 'DEBIT', 9, 'LOJA X   BR'), t('f', 'CREDIT', -9, 'LOJA X   BR')]), '', 'os dois juntos');
+  assert.equal(b.processar([t('g', 'CREDIT', -500, 'Pagamento recebido')]), '');
+  assert.equal(estado.extras.gastos.length, 0);
+  assert.match(b.processar([t('h', 'CREDIT', 100, 'Pix recebido Fulano', 'BANK')]), /Entrou: R\$ 100,00/, 'dinheiro de verdade continua avisando');
+});
+
+test('banco: cancelamentos já anunciados como entrada são acertados uma vez', async () => {
+  const estado = { banco: { ultimo: Date.now(), entradas: [{ valor: 6, desc: 'Microsoft*Store          Sao Paulo    BR', data: '2026-12-12' }, { valor: 50, desc: 'Pix Fulano', data: '2026-12-12' }] },
+    extras: { gastos: [{ id: 1, valor: 6, estab: 'Microsoft Store', dia: '2026-12-11', banco: true }, { id: 2, valor: 6, estab: 'Padaria', dia: '2026-12-11', banco: true }] } };
+  const b = require('./banco').criarBanco({ estado, salvarEstado() {}, financas: { pluggyOk: () => true, comprovantes: () => [], transacoes: async () => [] }, extras: {}, enviar() {} });
+  const D = Date; global.Date = class extends D { getHours() { return 12; } }; try { await b.tique(); } finally { global.Date = D; }
+  assert.deepEqual(estado.extras.gastos.map((g) => g.id), [2]); assert.equal(b.entradas().length, 1);
+});
+
+test('melhorias: pedido grande vai por partes, com nome, e a pronta pede uma decisão só', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { criarMelhorias, lerProposta } = require('./melhorias');
+  assert.equal(lerProposta('Vou mudar o aviso.').muda, 'Vou mudar o aviso.');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-mel3-')); fs.writeFileSync(path.join(base, 'a.js'), '1;\n');
+  fs.writeFileSync(path.join(base, 'config.json'), JSON.stringify({ melhoriasPasta: path.join(base, 'w'), melhoriasBackupPasta: path.join(base, 'b') }));
+  try {
+    const estado = {}, grupo = [], enq = []; let reinicios = 0, resp = 'TITULO: Busca de preços\nMUDA: Cada produto mostra quando procurei e o que achei.\nDEPOIS: estoque só tocando; painel em abas';
+    const m = criarMelhorias({ base, estado, salvarEstado() {}, claude: async () => resp, avisarGrupo: async (t, op) => { grupo.push({ t, ...op }); }, perguntar: async (t, o) => { enq.push({ t, o }); return true; }, reiniciar: () => { reinicios++; } });
+    const esperar = async () => { for (let i = 0; i < 200 && (m.ocupado() || !grupo.length); i++) await new Promise((ok) => setTimeout(ok, 10)); };
+    m.comando('melhoria arrumar precos, estoque e painel'); await esperar();
+    assert.match(grupo[0].t, /Melhoria 1 — Busca de preços/); assert.match(grupo[0].t, /vou por partes/); assert.ok(!/TITULO|DEPOIS|estoque só/.test(grupo[0].t));
+    assert.equal(enq[0].t, 'Busca de preços: posso fazer?');
+    const item = estado.melhorias.itens[0];
+    fs.mkdirSync(path.join(base, 'w', '1'), { recursive: true }); fs.writeFileSync(path.join(base, 'w', '1', 'a.js'), '2;\n');
+    Object.assign(item, { estado: 'pronta', arquivos: ['a.js'], reinicio: true, antes: { 'a.js': require('crypto').createHash('sha256').update('1;\n').digest('hex') } });
+    assert.equal(m.tocar('Aplicar e reiniciar 1'), true);
+    assert.equal(reinicios, 1); assert.equal(item.estado, 'aplicada');
+    assert.equal(estado.melhorias.itens[1].texto, 'estoque só tocando; painel em abas', 'o resto não se perde');
+    assert.equal(estado.melhorias.itens[1].continuar, true);
+    grupo.length = 0; resp = 'TITULO: Cor\nPERGUNTA: Qual cor você prefere?';
+    m.comando('melhoria mudar a cor do painel'); await esperar();
+    assert.match(grupo[0].t, /Qual cor você prefere/); assert.equal(grupo[0].rapida.livre, 'melhoria 3');
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});

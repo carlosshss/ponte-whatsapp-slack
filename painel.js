@@ -44,7 +44,9 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       for (const t of trs) {
         const m = mesDe(t.date); const e = (por[m] = por[m] || { entradas: 0, saidas: 0 });
         const v = Number(t.amount) || 0;
-        if (t.type === 'CREDIT' || v > 0 && t.type !== 'DEBIT') e.entradas += Math.abs(v); else e.saidas += Math.abs(v);
+        const credito = t.type === 'CREDIT' || (v > 0 && t.type !== 'DEBIT');
+        if (credito && t.contaTipo === 'CREDIT') continue; // no cartão, crédito é compra cancelada ou pagamento da fatura: não é entrada
+        if (credito) e.entradas += Math.abs(v); else e.saidas += Math.abs(v);
       }
       const meses = mesesAtras(4).map((m) => ({ mes: m, entradas: brl((por[m] || {}).entradas || 0), saidas: brl((por[m] || {}).saidas || 0) }));
       const hoje = new Date(), dm = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0).getDate(), passado = Math.max(1, hoje.getDate());

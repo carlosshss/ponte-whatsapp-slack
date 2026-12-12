@@ -1911,6 +1911,7 @@ async function iniciarSlack() {
   if (ia.temCodex() || ia.temDeepseek()) log(`IA de reserva: ${[ia.temCodex() ? 'ChatGPT (Codex)' : '', ia.temDeepseek() ? 'DeepSeek' : ''].filter(Boolean).join(' → ')}.`);
   melhorias = require('./melhorias').criarMelhorias({
     base: BASE, estado, salvarEstado, log, ia,
+    reiniciar: () => agente.reiniciarPeloDono(),
     // só no grupo "Meu" (e no painel): nunca no número de avisos
     avisarGrupo: (texto, op) => (agente ? agente.avisarNoGrupo(texto, { ...op, soGrupo: true }) : Promise.resolve()),
     perguntar: (titulo, opcoes) => (agente ? agente.enqueteNoGrupo(titulo, opcoes) : Promise.resolve(false)),

@@ -500,7 +500,8 @@ const AJUDA = {
 Tudo acontece no grupo Meu e no painel (nunca no número de avisos).
 • Diga o que você quer mudar ("melhoria <o que você quer>") → respondo com o plano
 • Toque na opção ou responda *sim*, *não* ou o que quer diferente. Vale também "fazer 3", "melhoria 3 <o que mudar>", "descartar 3"
-• Quando fica pronta (numa cópia), pergunto se aplico ("aplicar 3") e depois se reinicio para valer ("reinicia")
+• Quando fica pronta, pergunto uma vez se começo a usar ("aplicar e reiniciar 3")
+• Pedido grande eu faço por partes, uma de cada vez
 • "melhorias" → só as abertas / "melhorias todas" → inclui as aplicadas e as descartadas
 • "pensar 3" → eu tento responder de novo / "feita 3" → marca como aplicada`,
   dinheiro: `💰 *DINHEIRO*

@@ -5,7 +5,7 @@ const dia = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).p
 
 function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nomesProprios = [], enviar, perguntar = async () => false, log = () => {} }) {
   const B = (estado.banco = estado.banco || {});
-  B.vistos = B.vistos || {}; B.pend = B.pend || []; B.seq = B.seq || 0; B.entradas = B.entradas || [];
+  B.vistos = B.vistos || {}; B.pend = B.pend || []; B.seq = B.seq || 0; B.entradas = B.entradas || []; B.estornos = B.estornos || [];
   const dias = (a, b) => Math.abs((new Date(a) - new Date(b)) / 86400000);
 
   /** Já existe gasto registrado ou nota com esse valor perto dessa data? */
@@ -27,6 +27,24 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
   const ehMeu = (t) => nomesProprios.some((n) => semAcento(t.description).includes(semAcento(n))); // Pix entre as minhas contas
   const ehCompra = (t) => t.contaTipo === 'CREDIT' || /compra/i.test(String(t.description || ''));
 
+  /** Crédito no cartão nunca é dinheiro que entrou: é compra cancelada/devolvida ou o pagamento da fatura. Na conta, só se o banco disser que é estorno. */
+  const ehEstorno = (t) => t.contaTipo === 'CREDIT' || /estorn|cancelad|cancelament|devoluc|chargeback|refund/.test(semAcento(t.description));
+  const mesmaLoja = (a, b) => { const x = semAcento(a).replace(/[^a-z0-9]/g, ''), y = semAcento(b).replace(/[^a-z0-9]/g, ''); return x.length >= 3 && y.length >= 3 && (x.startsWith(y) || y.startsWith(x)); };
+  /** Tira dos gastos a compra que foi cancelada. Devolve o gasto tirado ou null. */
+  function tirarCancelada({ valor, loja, data }) {
+    const gs = (estado.extras && estado.extras.gastos) || [];
+    for (let i = gs.length - 1; i >= 0; i--) {
+      const g = gs[i];
+      if (g.banco && Math.abs(g.valor - valor) < 0.015 && mesmaLoja(g.estab || g.desc, loja) && dias(g.dia, data) <= 60) return gs.splice(i, 1)[0];
+    }
+    return null;
+  }
+  /** Cancelamentos anunciados como "Entrou" antes desta correção: só os que batem com uma compra lançada (mesma loja e valor). */
+  function corrigirAntigas() {
+    const certas = B.entradas.filter((e) => !tirarCancelada({ valor: e.valor, loja: limpar(e.desc), data: e.data }));
+    if (certas.length !== B.entradas.length) { log(`banco: ${B.entradas.length - certas.length} compra(s) cancelada(s) tirada(s) dos gastos`); B.entradas = certas; salvarEstado(); }
+  }
+
   let semCategoriaUltimas = [];
   function processar(trs, { primeira = false } = {}) {
     const novasSaidas = [], entradas = [], compras = [], pagas = [];
@@ -36,6 +54,13 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
       const v = Math.abs(Number(t.amount) || 0); if (!v) continue;
       const saida = t.type === 'DEBIT' || (t.type !== 'CREDIT' && Number(t.amount) < 0);
       const data = String(t.date || '').slice(0, 10) || dia();
+      if (!saida && ehEstorno(t)) { // não avisa: só tira a compra dos gastos, ou guarda para quando ela aparecer
+        if (ehPagamentoFatura(t) || /^(pagamento|pgto|pagto)/.test(semAcento(t.description))) continue;
+        const e = { valor: v, loja: limpar(t.description), data };
+        const k = compras.findIndex((c) => Math.abs(c.gasto.valor - v) < 0.015 && mesmaLoja(c.gasto.estab || c.gasto.desc, e.loja));
+        if (tirarCancelada(e)) { if (k >= 0) compras.splice(k, 1); } else B.estornos = [...B.estornos, e].slice(-50);
+        continue;
+      }
       if (!saida) { if (!primeira && v >= 1 && !ehMeu(t)) entradas.push({ valor: v, desc: String(t.description || '').slice(0, 40), data }); continue; }
       if (ehPagamentoFatura(t) || ehMeu(t)) continue; // pagamento de fatura e Pix entre contas minhas: nada a explicar
       { // saída igual a uma conta de casa em aberto: marca a conta como paga e não pergunta nada
@@ -44,6 +69,8 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
       }
       if (ehCompra(t) && extras && extras.lancarCompraBanco) {
         if (primeira && !data.startsWith(dia().slice(0, 7))) continue; // na 1ª vez só lança o mês corrente
+        const j = B.estornos.findIndex((e) => Math.abs(e.valor - v) < 0.015 && mesmaLoja(e.loja, limpar(t.description)) && dias(e.data, data) <= 60);
+        if (j >= 0) { B.estornos.splice(j, 1); continue; } // já veio cancelada
         if (explicada(v, data)) continue;
         compras.push(extras.lancarCompraBanco({ valor: v, estabelecimento: limpar(t.description), dia: data, id: t.id, cartao: t.conta }));
         continue;
@@ -73,6 +100,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     // janela cobre o tempo em que a ponte esteve fora (mínimo 3 dias, máximo 35)
     const dias = Math.min(35, Math.max(3, Math.ceil((Date.now() - (B.ultimo || 0)) / 86400000) + 1));
     const primeira = !B.ultimo;
+    corrigirAntigas();
     const trs = await financas.transacoes(dias);
     B.ultimo = Date.now();
     const seqAntes = B.seq; semCategoriaUltimas = [];
