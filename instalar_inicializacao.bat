@@ -25,13 +25,14 @@ set "LNK=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\PonteWhatsApp.l
 powershell -NoProfile -Command ^
   "$s = (New-Object -COM WScript.Shell).CreateShortcut('%LNK%');" ^
   "$s.TargetPath = $env:WINDIR + '\System32\wscript.exe';" ^
-  "$s.Arguments = '""%PASTA%\iniciar_oculto.vbs"" auto';" ^
+  "$s.Arguments = '""%PASTA%\iniciar_estacao_oculto.vbs"" auto';" ^
   "$s.WorkingDirectory = '%PASTA%';" ^
   "$s.WindowStyle = 7;" ^
   "$ErrorActionPreference = 'Stop'; $s.Save()"
 
 if exist "%LNK%" (
-    echo [OK] A ponte vai ligar escondida (sem janela) no proximo login do Windows.
+    echo [OK] A ESTACAO do WhatsApp vai ligar escondida no proximo login do Windows.
+    echo      A ponte, a IA e o vigia rodam no celular; aqui fica so a estacao.
     echo.
     echo Para DESATIVAR, apague este atalho:
     echo    %LNK%
