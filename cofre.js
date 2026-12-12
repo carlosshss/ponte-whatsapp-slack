@@ -11,8 +11,10 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
 function dpapi(acao, base64) {
-  // A chave é protegida pelo Windows (DPAPI). No S20/Linux o cofre não abre: fica no PC.
-  if (process.platform !== 'win32') throw new Error('o cofre usa a proteção do Windows (DPAPI) e não abre neste servidor; use o cofre no PC');
+  // No Windows a chave é protegida pelo DPAPI (só a conta do usuário abre).
+  // No S20/Linux não existe DPAPI: a chave fica no próprio arquivo do cofre, com
+  // permissão 0600 (pasta privada do app/Termux). O conteúdo continua cifrado em AES-GCM.
+  if (process.platform !== 'win32') return base64;
   // acao: 'Protect' ou 'Unprotect' (conta do usuário atual)
   const script = 'Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); ' +
     `[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::${acao}($b,$null,'CurrentUser'))`;
@@ -38,7 +40,7 @@ function criarCofre({ pasta, log }) {
       chave = Buffer.from(dpapi('Unprotect', fs.readFileSync(ARQ_CHAVE, 'utf8')), 'base64');
     } else {
       chave = crypto.randomBytes(32);
-      fs.writeFileSync(ARQ_CHAVE, dpapi('Protect', chave.toString('base64')), 'utf8');
+      fs.writeFileSync(ARQ_CHAVE, dpapi('Protect', chave.toString('base64')), { mode: 0o600 });
       log('cofre: criado em ' + pasta);
     }
     return chave;

@@ -175,3 +175,9 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Agente exigia o CLI local mesmo com a IA remota**: `claude()` em `agente.js` lançava "não achei o Claude Code" antes de tentar a estação. Correção: `rascunho.temRemoto()` e o erro só acontece se não houver estação.
 - **Sessão do número de avisos**: o Baileys estava sem sessão no S20 (só copiamos a do WhatsApp principal). Copiada `.sessao-avisos-baileys` (196 KB) — reconectou como 5547933838183 sem QR.
 - **Mensagem engolida foi reprocessada**: rebobinei `grupoVistoAte` e o agente respondeu pelo grupo (log: "ação responder: ...").
+
+## 19. 12/12/2026 — conversa livre no "Meu" e cofre migrado para o celular
+- **Conversa livre**: `"meuConsole": true` no `config.json` do S20. A cadeia de comandos só atende admin; o resto vai para o Sonnet, que responde com o `textoStatus` no prompt. Log confirma `agente: modo console`.
+- **Cofre migrado sem perder nada**: o cofre do Windows é cifrado com DPAPI. Exportei os 7 itens (5 senhas, 1 perfil, 1 anotação) + 3 arquivos para JSON (base64), importei no S20 e apaguei o export. `cofre.js` agora, fora do Windows, guarda a chave no próprio `chave.dpapi` com permissão **0600** (app privado do Termux) — o conteúdo continua em AES-256-GCM. Trade-off: sem DPAPI, a proteção é o dono do arquivo; quem tiver root/acesso ao app data lê.
+- **Outros dados copiados**: `agenda.json`, `documentos.json`, `aprendizado.json`, `barbeiro-sessao.json`, `historico/`, `grupos/`, `relatorios/`, `registros/`. (Os 900 MB do transcritor ficaram no notebook; o S20 desligou a transcrição local.)
+- **Verificação**: `cofre.resumo()` = 7 itens; `pegar(3)` = "senha caixa" com 41 caracteres + 1 arquivo; `pegar(2)` = "perfil julio" com 60 caracteres.

@@ -1733,8 +1733,8 @@ async function iniciarSlack() {
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),
     opcaoChat,
     transcritor: transcritor.disponivel() ? transcritor : null,
-    // Cofre usa DPAPI (Windows). No celular fica indisponível e o agente segue sem ele.
-    cofre: process.platform === 'win32' ? require('./cofre').criarCofre({ pasta: path.join(BASE, 'cofre'), log }) : null,
+    // Cofre: no Windows a chave usa DPAPI; no celular fica um arquivo 0600 (cofre.js trata).
+    cofre: require('./cofre').criarCofre({ pasta: path.join(BASE, 'cofre'), log }),
     arquivoLicoes: path.join(BASE, 'aprendizado.json'),
     arquivoDocumentos: path.join(BASE, 'documentos.json'),
     pastaRelatorios: path.join(BASE, 'relatorios'), // pesquisa longa: relatório em PDF a partir de um briefing
