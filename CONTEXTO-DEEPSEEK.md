@@ -160,3 +160,12 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Por que proot**: os CLIs não têm binário nativo para Android/bionic (`claude` = "native binary not installed"; `codex` = falta `@openai/codex-linux-arm64`, que nem existe no npm).
 - **Teste de ponta a ponta**: `ia-cliente.perguntar()` a partir do S20 respondeu "funcionando" (Claude haiku). 13/13 contatos com WhatsApp; painel em `192.168.1.9:3998` e, via Tailscale, `100.118.43.97:3998` (painel aceita faixa CGNAT 100.64/10 e `*.ts.net`).
 - **Pendências**: abrir o Termux:Boot uma vez; mover o WhatsApp Web para o celular (Chromium do Termux 158 em headless já carrega web.whatsapp.com — falta `--no-sandbox`, copiar a sessão de ~430 MB e testar sem QR); a IA do notebook foi parada.
+
+## 17. 12/12/2026 — WhatsApp Web também foi para o celular (notebook pode desligar)
+- **Estação no S20**: `zap.js` + **Chromium do Termux** (`$PREFIX/bin/chromium-browser`, pacote do x11-repo) rodando headless com `--no-sandbox --disable-setuid-sandbox --disable-dev-shm-usage` (adicionados no `zap.js` quando `process.platform === 'android'`). `NAVEGADOR` no `.env` aponta para ele.
+- **Sessão migrada**: `.sessao-whatsapp` copiada do notebook (tar sem caches, 361 MB; 467 MB extraídos). O Chrome fechou com `Browser.close` (CDP) antes, para a sessão ficar consistente. **Conectou sem QR** (`autenticado` 13:19:20, `conectado` 13:19:24), mesmo número.
+- **.env do S20**: `ZAP_URL`, `ZAP_TOKEN`, `VIGIA_SEM_ESTACAO`, `IA_URL`, `IA_TOKEN` comentados; `NAVEGADOR` ativo. Com isso a estação é local, a IA é local (proot) e o vigia pode subir a estação.
+- **`s20/iniciar.sh`**: se existir `.sessao-whatsapp`, sobe `zap.js` antes da IA/vigia/ponte.
+- **Notebook**: sem nenhum processo da ponte; pode ser desligado. A pasta `.sessao-whatsapp` antiga fica como **backup** — não iniciar as duas (mesma conta/mesmo aparelho brigam).
+- **Memória do S20** após tudo: 5,3 GB usados de 7,2 GB (swap 2 GB usado) — Chromium é o peso; monitorar.
+- **Rollback**: parar a estação do S20 e rodar `iniciar_estacao.bat` no notebook (com `ZAP_URL` de volta, se o `.env` for o mesmo do notebook).
