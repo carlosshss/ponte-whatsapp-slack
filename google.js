@@ -44,6 +44,14 @@ function criarGoogle({ base, log = () => {} }) {
     });
     return { id: j.id, link: j.htmlLink };
   }
+  /** Muda um evento de data, com uma hora de duração. */
+  async function moverEvento(id, inicio) {
+    const i = new Date(inicio);
+    await api(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(id)}`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ start: { dateTime: i.toISOString() }, end: { dateTime: new Date(i.getTime() + 3600000).toISOString() } }),
+    });
+  }
 
   // ---------- Gmail (leitura) ----------
   async function emails(consulta, max = 10) {
@@ -77,7 +85,7 @@ function criarGoogle({ base, log = () => {} }) {
     return api('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink', { method: 'POST', headers: { 'content-type': `multipart/related; boundary=${limite}` }, body: corpo });
   }
 
-  return { recusado: () => recusado, configurado, criarEvento, emails, enviarAoDrive, token };
+  return { recusado: () => recusado, configurado, criarEvento, moverEvento, emails, enviarAoDrive, token };
 }
 
 /** `node google.js autorizar`: abre o navegador para você entrar na sua conta e guarda o refreshToken. */

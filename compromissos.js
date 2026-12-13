@@ -5,7 +5,10 @@
  * e resumo diário. Tudo em estado.compromissos; comandos pelo grupo "Meu".
  *
  * Comandos (texto do grupo; o 1º argumento já vem sem acento/minúsculo, o 2º é o original):
- *   lembra <quando> <texto>            ex.: "lembra amanhã 9h ligar pro contador"
+ *   lembra <quando> <texto>            ex.: "lembra amanhã ligar pro contador" (só o dia: aviso de hora em hora
+ *                                      até ele tocar em Já fiz, Mudar o dia ou Cancelar) ou "lembra amanhã 15h ..."
+ *                                      (com horário: de hora em hora só até aquele horário)
+ *   feito lembrete <nº> | muda lembrete <nº> <quando>
  *   agenda | compromissos              lista o que está marcado
  *   apaga <nº>                         remove um item da lista
  *   agendar <apelido> <quando> <texto> mensagem agendada para um contato (vai na hora marcada)
@@ -19,13 +22,17 @@
  */
 const { dia } = require('./saude');
 
+// Lembretes: de hora em hora, a partir das 9h (21h é o último aviso do dia quando não há horário).
+const HORA = 3600000, PRIMEIRA_HORA = 9, ULTIMA_HORA = 21;
+const FEITO = '✅ Já fiz', MUDAR = '📅 Mudar o dia', CANCELAR = '✖️ Cancelar lembrete';
+
 const pad = (n) => String(n).padStart(2, '0');
 const br = (d) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}${d.getFullYear() !== new Date().getFullYear() ? '/' + d.getFullYear() : ''}`;
 const hm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 /** Lê "quando" no começo do texto. Devolve { data, temHora, resto } ou null. */
 function lerQuando(t, agora = new Date()) {
-  let s = t.trim(), data = new Date(agora), achou = false, temHora = false;
+  let s = t.trim(), data = new Date(agora), achou = false, temHora = false, relativo = false;
   let m;
   if ((m = s.match(/^(hoje|amanha|depois de amanha)\b\s*/))) {
     if (m[1] === 'amanha') data.setDate(data.getDate() + 1);
@@ -41,7 +48,7 @@ function lerQuando(t, agora = new Date()) {
     if (m[2].startsWith('min')) data = new Date(agora.getTime() + n * 60000);
     else if (m[2].startsWith('h')) data = new Date(agora.getTime() + n * 3600000);
     else data.setDate(data.getDate() + n);
-    temHora = !m[2].startsWith('dia');
+    temHora = relativo = !m[2].startsWith('dia');
     s = s.slice(m[0].length); achou = true;
   }
   if (!temHora && (m = s.match(/^(?:as\s+|às\s+)?(\d{1,2})(?::|h)(\d{2})?\s*(?:h\b|horas?\b)?\s*/))) {
@@ -49,7 +56,7 @@ function lerQuando(t, agora = new Date()) {
   }
   if (!achou) return null;
   if (!temHora) data.setHours(9, 0, 0, 0);
-  return { data, temHora, resto: s.trim() };
+  return { data, temHora, relativo, resto: s.trim() };
 }
 
 function linkAgenda(titulo, data) {
@@ -58,20 +65,20 @@ function linkAgenda(titulo, data) {
   return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(titulo)}&dates=${f(data)}/${f(fim)}`;
 }
 
-function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, statusRemedio, gastosMes = null, criarEvento = null, sugerirParabens = null, duracao = null, rotas = null, previsao = null, log = () => {} }) {
+function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, statusRemedio, gastosMes = null, criarEvento = null, sugerirParabens = null, duracao = null, rotas = null, previsao = null, log = () => {}, perguntar = null, moverEvento = null, agora: relogio = () => Date.now() }) {
   const C = (estado.compromissos = estado.compromissos || { itens: [], seq: 0 });
   C.itens = C.itens || [];
 
   const naoPerturbe = () => {
     const q = C.silencio; // "22-7"
     if (!q) return false;
-    const h = new Date().getHours();
+    const h = new Date(relogio()).getHours();
     return q.de > q.ate ? (h >= q.de || h < q.ate) : (h >= q.de && h < q.ate);
   };
 
   function novo(item) {
     C.seq = (C.seq || 0) + 1;
-    const it = { id: C.seq, criado: Date.now(), avisados: [], ...item };
+    const it = { id: C.seq, criado: relogio(), avisados: [], ...item };
     C.itens.push(it); salvarEstado();
     return it;
   }
@@ -81,6 +88,90 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     const ic = { lembrete: '⏰', agendada: '📤', aniversario: '🎂', prazo: '📌', manutencao: '🛠️' }[it.tipo] || '•';
     return `${ic} ${br(d)}${q} — ${it.texto}${it.repete ? ` (repete ${it.repete})` : ''}`;
   };
+  /** Lembrete só com o dia, que já começou e ainda espera a resposta dele. */
+  const aberto = (it, agora = new Date(relogio())) => it.tipo === 'lembrete' && it.temHora === false && new Date(it.quando) <= agora;
+
+  // ------------------------------------------------ lembretes: de hora em hora, com botões
+  /** Está na hora de avisar? 'ultimo' = chegou o horário marcado; 'hora' = aviso de hora em hora; null = ainda não. */
+  function vezDoLembrete(it, agora) {
+    const d = new Date(it.quando), comHora = it.temHora !== false;
+    if (comHora && d <= agora) return 'ultimo';
+    if (it.soNaHora || it.repete) return !comHora && d <= agora ? 'ultimo' : null; // "em 30 min" e os que repetem: um aviso só
+    if (diasAte(d, agora) > 0) return null;
+    const h = agora.getHours();
+    if (h < PRIMEIRA_HORA || (!comHora && h > ULTIMA_HORA)) return null;
+    if (comHora && d - agora < 20 * 60000) return null; // o aviso do horário já está chegando
+    // 30 s de folga: o relógio da ponte passa a cada minuto, sem cair sempre no segundo exato
+    return agora.getTime() - (it.ultimoAviso || 0) >= HORA - 30000 ? 'hora' : null;
+  }
+  async function avisarLembrete(it, vez) {
+    const d = new Date(it.quando), titulo = `⏰ ${it.texto.length > 170 ? it.texto.slice(0, 169) + '…' : it.texto}`;
+    const nota = it.temHora === false || it.repete || it.soNaHora ? '' : vez === 'ultimo' ? `\nÉ agora, ${hm(d)}. Este é o último aviso.` : `\nMarcado para ${hm(d)}. Aviso de hora em hora até lá.`;
+    if (perguntar) {
+      let id = null;
+      try { id = await perguntar(titulo + nota, [FEITO, MUDAR, CANCELAR]); } catch (e) { log(`! lembrete: ${e.message}`); }
+      if (id) {
+        C.toques = C.toques || {}; C.toques[id] = it.id;
+        const ids = Object.keys(C.toques); for (const velho of ids.slice(0, Math.max(0, ids.length - 300))) delete C.toques[velho];
+        return true;
+      }
+    }
+    return dizer(`⏰ Lembrete: ${it.texto}${nota}${vez === 'ultimo' ? '' : `\nJá fez? Escreva *feito lembrete ${it.id}*`}`);
+  }
+  /** Sai da lista, mas fica guardado um tempo: ele ainda pode tocar em "Mudar o dia" num aviso antigo. */
+  function encerrar(it) {
+    C.itens = C.itens.filter((x) => x !== it);
+    C.encerrados = [...(C.encerrados || []).filter((x) => x.id !== it.id), it].slice(-30);
+    salvarEstado();
+  }
+  const lembretePorId = (id) => C.itens.find((x) => x.id === Number(id) && x.tipo === 'lembrete') || null;
+  const encerradoPorId = (id) => (C.encerrados || []).find((x) => x.id === Number(id)) || null;
+
+  function feito(id) {
+    const it = lembretePorId(id);
+    if (!it) return '👍 Esse lembrete já estava encerrado.';
+    const p = proxima(it);
+    if (p) { it.quando = p.toISOString(); delete it.ultimoAviso; salvarEstado(); } else encerrar(it);
+    return `✅ Feito: ${it.texto}. Não aviso mais${p ? ` até ${br(p)}` : ''}.`;
+  }
+  function cancelarLembrete(id) {
+    const it = lembretePorId(id);
+    if (!it) return '👍 Esse lembrete já estava encerrado.';
+    encerrar(it);
+    return `✖️ Cancelei o lembrete: ${it.texto}.${it.eventoId ? ' Ele continua na sua agenda do Google.' : ''}`;
+  }
+  /** Novo dia (e novo horário, se vier um). Sem horário novo, fica como estava. */
+  async function mudarLembrete(id, texto) {
+    const it = lembretePorId(id) || encerradoPorId(id);
+    if (!it) return '🤔 Não achei mais esse lembrete. Crie um novo.';
+    const agora = new Date(relogio()), q = lerQuando(String(texto), agora);
+    if (!q || q.resto) return '🤔 Não entendi o dia novo.';
+    const antigo = new Date(it.quando), d = q.data;
+    const comHora = q.temHora || it.temHora !== false;
+    if (!q.temHora && comHora) d.setHours(antigo.getHours(), antigo.getMinutes(), 0, 0);
+    if (comHora && d <= agora) return `🤔 ${br(d)} às ${hm(d)} já passou. Escolha outro dia.`;
+    if (!comHora && diasAte(d, agora) < 0) return '🤔 Esse dia já passou. Escolha outro.';
+    it.quando = d.toISOString(); it.temHora = comHora; it.soNaHora = q.relativo;
+    it.ultimoAviso = agora.getTime(); it.sairAvisado = false; it.avisados = [];
+    C.encerrados = (C.encerrados || []).filter((x) => x !== it);
+    if (!C.itens.includes(it)) C.itens.push(it);
+    salvarEstado();
+    let ag = '';
+    if (it.eventoId && moverEvento) { try { await moverEvento(it.eventoId, d); ag = ' Mudei também no Google Agenda.'; } catch (e) { log(`! mover evento: ${e.message}`); ag = ' No Google Agenda não consegui mudar: ajuste por lá.'; } }
+    return `📅 Mudado: ${it.texto}, ${br(d)}${comHora ? ` às ${hm(d)}` : ''}. ${comoAvisa(it)}${ag}`;
+  }
+  const comoAvisa = (it) => (it.soNaHora ? 'Aviso na hora.' : it.temHora === false
+    ? 'Aviso de hora em hora nesse dia, a partir das 9h, até você dizer que fez, mudar o dia ou cancelar.'
+    : 'Aviso de hora em hora nesse dia, só até esse horário.');
+  /** Toque num aviso de lembrete. null = a enquete não é daqui. { mudar } = quem chamou pergunta o dia novo. */
+  function tocar(opcao, idEnquete) {
+    const id = idEnquete && C.toques && C.toques[idEnquete];
+    if (!id) return null;
+    if (opcao === FEITO) return feito(id);
+    if (opcao === CANCELAR) return cancelarLembrete(id);
+    if (opcao === MUDAR) { const it = lembretePorId(id) || encerradoPorId(id); return it ? { mudar: { id: it.id, texto: it.texto } } : '🤔 Não achei mais esse lembrete. Crie um novo.'; }
+    return null;
+  }
 
   function proxima(it) {
     const d = new Date(it.quando);
@@ -95,8 +186,14 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
 
   async function dizer(texto, tipo) { try { await enviar(texto, tipo); } catch (e) { log(`! compromissos: ${e.message}`); return false; } return true; }
 
+  let emTique = false; // um envio lento não pode deixar o minuto seguinte mandar o mesmo aviso de novo
   async function tique() {
-    const agora = new Date();
+    if (emTique) return;
+    emTique = true;
+    try { await passar(); } finally { emTique = false; }
+  }
+  async function passar() {
+    const agora = new Date(relogio());
     if (naoPerturbe()) return;
     for (const it of [...C.itens]) {
       const d = new Date(it.quando);
@@ -111,11 +208,21 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
           }
         } catch (e) { log(`! hora de sair: ${e.message}`); }
       }
-      if (it.tipo === 'lembrete' || it.tipo === 'agendada') {
+      if (it.tipo === 'lembrete') {
+        const vez = C.itens.includes(it) && vezDoLembrete(it, agora); // pode ter sido encerrado enquanto outro saía
+        if (!vez || !(await avisarLembrete(it, vez))) continue;
+        it.ultimoAviso = agora.getTime();
+        if (vez === 'ultimo' && C.itens.includes(it) && it.quando === d.toISOString()) {
+          const p = proxima(it);
+          if (p) { it.quando = p.toISOString(); it.avisados = []; } else encerrar(it);
+        }
+        salvarEstado();
+        continue;
+      }
+      if (it.tipo === 'agendada') {
         if (d > agora) continue;
         let ok;
-        if (it.tipo === 'lembrete') ok = await dizer(`⏰ Lembrete: ${it.texto}`);
-        else {
+        {
           try { await enviarContato(it.para, it.texto); ok = true; await dizer(`📤 Mensagem agendada enviada para ${it.para}.`); }
           catch (e) { log(`! agendada: ${e.message}`); ok = false; await dizer(`⚠️ Não consegui enviar a mensagem agendada para ${it.para}: ${e.message}`); ok = true; }
         }
@@ -146,14 +253,14 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
 
   function lista() {
     const itens = [...C.itens].sort((a, b) => new Date(a.quando) - new Date(b.quando));
-    if (!itens.length) return '📅 Nada marcado. Use: *lembra amanhã 9h ligar pro contador*';
-    const agora = new Date();
-    return '📅 Marcado:\n' + itens.map((it) => `${it.id}. ${descricao(it)}${diasAte(new Date(it.quando), agora) < 0 ? ' ⚠️ já passou' : ''}`).join('\n') + '\n\nPara tirar: *apaga <nº>*';
+    if (!itens.length) return '📅 Nada marcado. Use: *lembra amanhã ligar pro contador*';
+    const agora = new Date(relogio());
+    return '📅 Marcado:\n' + itens.map((it) => `${it.id}. ${descricao(it)}${aberto(it, agora) ? ' 🔁 esperando você' : diasAte(new Date(it.quando), agora) < 0 ? ' ⚠️ já passou' : ''}`).join('\n') + '\n\nPara tirar: *apaga <nº>*';
   }
 
   function resumo() {
-    const agora = new Date();
-    const itens = C.itens.map((it) => ({ it, n: diasAte(new Date(it.quando), agora) })).filter((x) => x.n >= 0 && x.n <= 7).sort((a, b) => a.n - b.n);
+    const agora = new Date(relogio());
+    const itens = C.itens.map((it) => ({ it, n: aberto(it, agora) ? 0 : diasAte(new Date(it.quando), agora) })).filter((x) => x.n >= 0 && x.n <= 7).sort((a, b) => a.n - b.n);
     const linhas = [];
     const hojeL = itens.filter((x) => x.n === 0), prox = itens.filter((x) => x.n > 0);
     if (hojeL.length) linhas.push('*Hoje*', ...hojeL.map((x) => descricao(x.it)));
@@ -208,7 +315,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     if ((m = t.match(/^(?:apaga|apagar|remove|cancela)\s+(?:compromisso\s+)?(\d+)$/))) {
       const it = C.itens.find((x) => x.id === Number(m[1]));
       if (!it) return null;
-      C.itens = C.itens.filter((x) => x !== it); salvarEstado();
+      if (it.tipo === 'lembrete') encerrar(it); else { C.itens = C.itens.filter((x) => x !== it); salvarEstado(); }
       return `🗑️ Removido: ${descricao(it)}`;
     }
     if ((m = t.match(/^nao perturbe\s+(?:das\s+)?(\d{1,2})(?:h|:00)?\s*(?:-|as|ate as|a)\s*(\d{1,2})(?:h|:00)?$/))) {
@@ -218,17 +325,20 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     if (/^nao perturbe\s*(off|desligar|desliga|nao)$/.test(t)) { delete C.silencio; salvarEstado(); return '🔔 Não perturbe desligado.'; }
     if (/^nao perturbe$/.test(t)) return C.silencio ? `🔕 Ativo das ${C.silencio.de}h às ${C.silencio.ate}h.` : '🔔 Desligado. Para ligar: *nao perturbe 22-7*';
 
+    if ((m = t.match(/^(?:feito|feita|ja fiz)\s+(?:o\s+)?lembrete\s+(\d+)$/))) return feito(m[1]);
+    if ((m = t.match(/^(?:muda|mudar|adia|adiar)\s+(?:o\s+)?lembrete\s+(\d+)\s+(?:para\s+|pra\s+|pro\s+)?(.+)$/))) return mudarLembrete(m[1], m[2]);
     if ((m = t.match(/^(?:lembra|lembrar|me lembra|lembrete)\s+(?:de\s+)?(.+)$/))) {
-      const q = lerQuando(m[1]);
+      const q = lerQuando(m[1], new Date(relogio()));
       if (!q || !q.resto) return null;
       const texto = original.slice(t.length - q.resto.length);
-      const it = novo({ tipo: 'lembrete', quando: q.data.toISOString(), temHora: q.temHora, texto });
+      const it = novo({ tipo: 'lembrete', quando: q.data.toISOString(), temHora: q.temHora, soNaHora: q.relativo, ultimoAviso: relogio(), texto });
+      if (!q.temHora) return `✅ Combinado (nº ${it.id}): ${descricao(it)}\n${comoAvisa(it)}`;
       let ag = `Para pôr no Google Agenda: ${linkAgenda(texto, q.data)}`;
       if (criarEvento && q.temHora) {
         try { const ev = await criarEvento({ titulo: texto, inicio: q.data }); it.eventoId = ev.id; salvarEstado(); ag = `📆 Já está no seu Google Agenda: ${ev.link}`; }
         catch (e) { if (!/não configurado/.test(e.message)) ag = `(Google Agenda falhou: ${e.message}) ${ag}`; }
       }
-      return `✅ Combinado (nº ${it.id}): ${descricao(it)}\n${ag}`;
+      return `✅ Combinado (nº ${it.id}): ${descricao(it)}\n${comoAvisa(it)}\n${ag}`;
     }
     if ((m = t.match(/^agendar\s+(?:para\s+)?(\S+)\s+(.+)$/))) {
       const q = lerQuando(m[2]);
@@ -279,7 +389,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     if (C.itens.some((x) => x.chave === chave)) return null;
     return novo({ tipo: 'prazo', quando: quandoISO, texto: nome, chave });
   }
-  return { tique, tiqueResumo, comando, resumo, naoPerturbe, adicionarPrazo };
+  return { tique, tiqueResumo, comando, resumo, naoPerturbe, adicionarPrazo, tocar, aberto };
 }
 
 module.exports = { criarCompromissos, lerQuando, linkAgenda };

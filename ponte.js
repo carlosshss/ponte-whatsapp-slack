@@ -454,7 +454,7 @@ async function statusExtra() {
   tenta('agenda', () => {
     const agora = new Date();
     const dias = (q) => Math.round((new Date(q.getFullYear(), q.getMonth(), q.getDate()) - new Date(agora.getFullYear(), agora.getMonth(), agora.getDate())) / 86400000);
-    const itens = ((estado.compromissos && estado.compromissos.itens) || []).map((it) => ({ it, q: new Date(it.quando) })).map((x) => ({ ...x, n: dias(x.q) }));
+    const itens = ((estado.compromissos && estado.compromissos.itens) || []).map((it) => ({ it, q: new Date(it.quando) })).map((x) => ({ ...x, n: compromissos && compromissos.aberto(x.it) ? 0 : dias(x.q) }));
     for (const x of itens.filter((y) => y.n >= 0 && y.n <= 1).sort((a, b) => a.q - b.q).slice(0, 5)) {
       const comHora = x.it.temHora !== false && !['prazo', 'aniversario', 'manutencao'].includes(x.it.tipo);
       sai.proximos.push(`${x.n === 0 ? 'Hoje' : 'Amanhã'}${comHora ? ` ${hm(x.q)}` : ''} — ${x.it.texto}`);
@@ -1886,6 +1886,8 @@ async function iniciarSlack() {
     // voto numa enquete de aviso: vira o mesmo comando digitado
     aoVotar: async (opcao, idEnquete) => {
       if (menu) { const rt = await menu.tocar(opcao, idEnquete); if (rt) { acompanhamento?.registrar(rt); return rt; } } // telas do menu (menu.js)
+      const lb = compromissos ? compromissos.tocar(opcao, idEnquete) : null; // aviso de lembrete: Já fiz, Mudar o dia ou Cancelar
+      if (lb) return lb.mudar ? (menu ? menu.mudarLembrete(lb.mudar) : 'O robô ainda está ligando. Toque de novo em um minuto.') : lb;
       const op = u.normalizarOpcao(opcao), sx = op.match(/^saida (\d+) (mercado|combustivel|comida fora|lazer|estudo trabalho|carro|saude|casa|gatos|construcao|roupas|lojas|outros|ignorar)$/), gx = op.match(/^gasto (\d+) (mercado|combustivel|comida fora|lazer|estudo trabalho|carro|saude|casa|gatos|construcao|roupas|lojas|outros)$/), vg = op.match(/^vigiar item (\d)$/);
       if (sx) return comandoGrupoTeste(`explico ${sx[1]} ${sx[2].replace('comida fora', 'comida').replace('estudo trabalho', 'estudo')}`); // saída do banco sem explicação
       if (gx) return comandoGrupoTeste(`categoria ${gx[1]} ${gx[2]}`); // compra sem categoria
@@ -2130,7 +2132,9 @@ async function iniciarSlack() {
       const r = await postar(canal, u.paraSlack(texto), { username: 'Você (agendada)', icon_emoji: ':alarm_clock:' });
       return enfileirar(c.apelido, () => enviarWa(c, texto, { channel: canal, ts: r.ts }));
     },
+    perguntar: (titulo, opcoes) => (!cfg.lembretePara && avisos && avisos.pronto() ? avisos.telaMenu(titulo, opcoes) : null), // lembrete com botões
     criarEvento: (e) => google.criarEvento(e),
+    moverEvento: (id, d) => google.moverEvento(id, d),
     sugerirParabens: (nome) => extras.sugerirParabens(nome),
     duracao: (o, d) => financas.duracaoComTransito(o, d),
     rotas: (o, d) => financas.rotas(o, d),

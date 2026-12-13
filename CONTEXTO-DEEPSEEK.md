@@ -473,3 +473,9 @@ Documento de origem: `Documents\Codex\2026-12-12\...\outputs\Financeiro-e-WhatsA
   - **Casa › Faturas da casa** (`#casa/faturas`): estados `nao_chegou/pedido_enviado/falhou_envio/recebida/conciliada/sem_fatura`, ações `pedirConta`/`naoPedirConta`, "não foi paga" para recebida e conciliada sem pendência.
 - Worker validou com Chromium local (69 checagens em 320/390/1280 px, claro/escuro, sem erro de console); backend intocado. Suíte **239 testes, 0 falhas**.
 - **Publicado até agora**: `9b73409596` (2h + follow-up W5). **As telas ainda não estão no celular** — precisam de ok novo do Carlos para publicar.
+
+## 45. 13/12/2026 — lembrete só com o dia (melhoria 29) e melhorias que consertam os próprios erros
+- **Lembretes (`compromissos.js`)**: só com o dia = aviso de hora em hora, 9h–21h, desse dia em diante, até o dono tocar em **Já fiz / Mudar o dia / Cancelar lembrete**. Com horário = de hora em hora a partir das 9h do dia, só até o horário (último aviso na hora). "em 2 horas" = um aviso só (`soNaHora`). Respeita o não perturbe. `ultimoAviso` no item evita repetir depois de reiniciar; `C.toques` liga enquete → lembrete; `C.encerrados` (30 últimos) deixa "Mudar o dia" valer num aviso antigo. Sem enquete, sai texto com *feito lembrete N*. Também: *muda lembrete N <quando>*.
+- **Menu**: "Novo lembrete" = dia → sem horário / horário digitado (`horaLivre`, `lerHora`) → texto. Nova tela "Mudar o dia de um lembrete". Mudar o dia move o evento do Google (`google.moverEvento`); cancelar não apaga o evento.
+- **`lembretes.js` é só o remédio**; os lembretes do dono ficam em `compromissos.js` (a melhoria 29 falhou por editar o arquivo errado e ensinar à IA uma ação que o filtro não conhecia).
+- **`melhorias.js`**: teste quebrado não encerra mais a melhoria: a saída das falhas volta para a IA, até 2 consertos, com sintaxe, arquivos protegidos e suíte reconferidos a cada volta.

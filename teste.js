@@ -2491,7 +2491,7 @@ test('ajuda: índice curto, um tema por assunto, "tudo", e os temas novos são r
   assert.ok(!u.textoAjuda('conversas').includes('"agenda" → quantos tem'), 'não promete que "agenda" mostra a lista de contatos (mostra os compromissos)');
   assert.match(u.textoAjuda('conversas'), /"contatos" → quantos tem guardados \(só "agenda" mostra seus compromissos\)/);
   // os comandos de dinheiro e agenda citados na ajuda existem de verdade
-  for (const cmd of ['balanço', 'a pagar', 'paguei 3', 'nova conta luz 150 dia 10', 'lembra amanhã 9h', 'agendar caixa amanhã 9h', 'não perturbe 22-7', 'água das 8 às 20', 'melhorias todas', 'pensar 3']) {
+  for (const cmd of ['balanço', 'a pagar', 'paguei 3', 'nova conta luz 150 dia 10', 'lembra amanhã 15h', 'lembra amanhã ligar', 'agendar caixa amanhã 9h', 'não perturbe 22-7', 'água das 8 às 20', 'melhorias todas', 'pensar 3']) {
     assert.ok(tudo.includes(`"${cmd}`), `a ajuda cita "${cmd}"`);
   }
 });
@@ -4090,8 +4090,8 @@ test('menu: pedido em passos grava certo, só uma vez, e toque antigo não vira 
   await toca('Sim'); const g = estado.extras.gastos[1]; assert.equal(g.valor, 1234.56); assert.equal(g.cat, 'lazer');
   await menu.tocar('✅ Sim', conf.id); assert.equal(estado.extras.gastos.length, 2, 'tocar de novo não grava de novo'); assert.match(ultima().titulo, /já terminou/);
   // lembrete com palavras que sozinhas seriam outro pedido
-  await menu.abrir('agenda'); await toca('Novo lembrete'); await toca('Amanhã'); await toca('Outra hora'); await toca('Tarde'); await toca('15h'); await toca('15:30');
-  await menu.texto('Cortar o cabelo e pagar a conta de luz'); assert.match(ultima().titulo, /15:30: Cortar o cabelo e pagar a conta de luz\?/); await toca('Sim');
+  await menu.abrir('agenda'); await toca('Novo lembrete'); await toca('Amanhã'); await toca('Pôr um horário'); await menu.texto('15:30');
+  await menu.texto('Cortar o cabelo e pagar a conta de luz'); assert.match(ultima().titulo, /Cortar o cabelo e pagar a conta de luz\?[\s\S]*até as 15:30/); await toca('Sim');
   const l = estado.compromissos.itens.find((i) => /Cortar/.test(i.texto)); assert.ok(l); assert.equal(l.texto, 'Cortar o cabelo e pagar a conta de luz'); assert.equal(new Date(l.quando).getHours(), 15);
   await menu.abrir('agenda'); await toca('Prazo'); await menu.texto('IPVA'); await toca('Outros meses'); const mes = ultima().opcoes[0]; await toca(mes); await toca('Do 9 ao 16'); await toca('10/'); await toca('Todo ano'); await toca('Sim');
   const pz = estado.compromissos.itens.find((i) => i.texto === 'IPVA'); assert.equal(new Date(pz.quando).getDate(), 10); assert.equal(pz.repete, 'anual');
@@ -4144,7 +4144,7 @@ async function tocarNaTela(x, trecho, tela = x.ultima()) {
 /** Preenche o pedido de lembrete (amanhã, 15:30, nome) e devolve a tela do resumo. */
 async function lembreteNaTela(x, nome = 'dentista') {
   await x.menu.abrir('agenda'); await tocarNaTela(x, 'Novo lembrete'); await tocarNaTela(x, 'Amanhã');
-  await tocarNaTela(x, 'Outra hora'); await tocarNaTela(x, 'Tarde'); await tocarNaTela(x, '15h'); await tocarNaTela(x, '15:30');
+  await tocarNaTela(x, 'Pôr um horário'); await x.menu.texto('15:30');
   await x.menu.texto(nome);
   return x.ultima();
 }
@@ -4354,9 +4354,9 @@ test('menu: saudação no meio, áudio e mensagem repetida depois de reconectar 
   assert.equal(JSON.stringify(a.estado.menuAvisos.form.dados), antes);
   assert.match(a.ultima().titulo, /Pedido aberto \(número de avisos\)/);
   for (const o of ['⬅️ Voltar', '▶️ Continuar', '✖️ Cancelar']) assert.ok(a.ultima().opcoes.some((x) => x.startsWith(o)), o);
-  await tocarNaTela(a, 'Continuar'); assert.match(a.ultima().titulo, /Que horas/);
+  await tocarNaTela(a, 'Continuar'); assert.match(a.ultima().titulo, /Quer pôr um horário/);
   // áudio durante o formulário: a transcrição é a resposta do passo de texto
-  await tocarNaTela(a, 'Outra hora'); await tocarNaTela(a, 'Tarde'); await tocarNaTela(a, '15h'); await tocarNaTela(a, '15:30');
+  await tocarNaTela(a, 'Pôr um horário'); await a.menu.texto('15:30');
   await a.menu.texto('audio transcrito: dentista amanhã');
   assert.match(a.ultima().titulo, /dentista amanhã/);
   // fala fora do passo, no resumo, também não descarta o pedido
@@ -4365,7 +4365,7 @@ test('menu: saudação no meio, áudio e mensagem repetida depois de reconectar 
   // mensagem repetida (reconexão do WhatsApp) não responde o passo seguinte
   const b = menuSimples({ menuAvisos: {} }, { extra: async () => '✅ anotado' });
   await b.menu.abrir('agenda'); await tocarNaTela(b, 'Novo lembrete'); await tocarNaTela(b, 'Amanhã');
-  await tocarNaTela(b, 'Outra hora'); await tocarNaTela(b, 'Tarde'); await tocarNaTela(b, '15h'); await tocarNaTela(b, '15:30');
+  await tocarNaTela(b, 'Pôr um horário'); await b.menu.texto('15:30');
   await b.menu.texto('dentista');
   const passo = b.estado.menuAvisos.form.passo;
   await b.menu.texto('dentista'); assert.match(b.ultima().titulo, /já foi considerada/);
@@ -5203,3 +5203,77 @@ test('privacidade: nenhum CPF escrito no código-fonte', () => {
 });
 
 require('./teste-t0016');
+
+/** Ponte de lembretes com relógio de mentira e enquetes guardadas. */
+function lembretesDeTeste(inicio, extra = {}) {
+  let t = inicio.getTime(), n = 0; const enq = [], textos = [], estado = {};
+  const c = require('./compromissos').criarCompromissos({ cfg: {}, estado, salvarEstado() {}, enviar: async (x) => { textos.push(x); }, enviarContato: async () => {},
+    perguntar: async (titulo, opcoes) => { const id = 'e' + (++n); enq.push({ id, titulo, opcoes, h: new Date(t).getHours(), m: new Date(t).getMinutes(), d: new Date(t).getDate() }); return id; }, agora: () => t, ...extra });
+  return { c, estado, enq, textos, itens: () => estado.compromissos.itens, ir: (d) => { t = d.getTime(); },
+    ate: async (fim) => { for (; t < fim.getTime(); t += 60000) await c.tique(); } };
+}
+
+test('lembrete só com o dia: de hora em hora das 9h às 21h, todo dia, até tocar em Já fiz', async () => {
+  const x = lembretesDeTeste(new Date(2027, 2, 9, 16, 0)), dia10 = (h, m = 0) => new Date(2027, 2, 10, h, m);
+  const r = await x.c.comando('lembra amanha pagar o ipva', 'lembra amanhã pagar o IPVA');
+  assert.match(r, /hora em hora/); assert.doesNotMatch(r, /calendar\.google/, 'sem horário não vai para o Google Agenda');
+  await x.ate(dia10(9)); assert.equal(x.enq.length, 0, 'nada antes das 9h do dia');
+  await x.ate(new Date(2027, 2, 11, 10, 30));
+  assert.deepEqual(x.enq.filter((e) => e.d === 10).map((e) => e.h), [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+  assert.deepEqual(x.enq.filter((e) => e.d === 11).map((e) => e.h), [9, 10], 'continua no dia seguinte');
+  assert.match(x.enq[0].titulo, /pagar o IPVA/); assert.deepEqual(x.enq[0].opcoes, ['✅ Já fiz', '📅 Mudar o dia', '✖️ Cancelar lembrete']);
+  assert.match(await x.c.comando('agenda'), /esperando você/); assert.match(x.c.resumo(), /Hoje[\s\S]*pagar o IPVA/);
+  assert.equal(x.c.tocar('✅ Já fiz', 'outra enquete'), null);
+  assert.match(x.c.tocar('✅ Já fiz', x.enq[0].id), /Feito/, 'qualquer aviso serve, até o primeiro');
+  assert.match(x.c.tocar('✅ Já fiz', x.enq[1].id), /já estava encerrado/);
+  const n = x.enq.length; await x.ate(new Date(2027, 2, 12, 12)); assert.equal(x.enq.length, n, 'parou de avisar');
+});
+
+test('lembrete com horário: de hora em hora só até o horário; "em 2 horas" avisa uma vez; não perturbe segura', async () => {
+  const x = lembretesDeTeste(new Date(2027, 2, 9, 16, 0));
+  await x.c.comando('lembra amanha 12:30 ligar', 'lembra amanhã 12:30 ligar');
+  await x.ate(new Date(2027, 2, 11, 12));
+  assert.deepEqual(x.enq.map((e) => `${e.h}:${e.m}`), ['9:0', '10:0', '11:0', '12:0', '12:30']);
+  assert.match(x.enq[0].titulo, /até lá/); assert.match(x.enq[4].titulo, /último aviso/); assert.equal(x.itens().length, 0);
+  // avisado e encerrado, mas ele ainda pode adiar pelo último aviso, mantendo o horário
+  assert.equal(x.c.tocar('📅 Mudar o dia', x.enq[4].id).mudar.texto, 'ligar');
+  assert.match(await x.c.comando('muda lembrete 1 11/03', 'muda lembrete 1 11/03'), /Mudado: ligar, 11\/03.* às 12:30/); assert.equal(x.itens().length, 1);
+  assert.match(x.c.tocar('✖️ Cancelar lembrete', x.enq[0].id), /Cancelei/); assert.equal(x.itens().length, 0);
+  const y = lembretesDeTeste(new Date(2027, 2, 9, 14, 0));
+  await y.c.comando('lembra em 3 horas tirar a roupa'); await y.ate(new Date(2027, 2, 9, 20)); assert.deepEqual(y.enq.map((e) => e.h), [17]);
+  const z = lembretesDeTeste(new Date(2027, 2, 9, 14, 0));
+  await z.c.comando('nao perturbe 13-18'); await z.c.comando('lembra hoje varrer'); await z.ate(new Date(2027, 2, 9, 19, 30)); assert.deepEqual(z.enq.map((e) => e.h), [18, 19]);
+});
+
+test('lembrete: mudar o dia leva o evento do Google junto, recusa horário que já passou e sem botões vai por texto', async () => {
+  const movidos = [], x = lembretesDeTeste(new Date(2027, 2, 9, 16, 0), { criarEvento: async () => ({ id: 'g1', link: 'L' }), moverEvento: async (id, d) => { movidos.push([id, d.getDate(), d.getHours()]); } });
+  await x.c.comando('lembra amanha 15h dentista');
+  assert.match(await x.c.comando('muda lembrete 1 09/03'), /^🤔 .*já passou/); assert.deepEqual(movidos, []);
+  assert.match(await x.c.comando('muda lembrete 1 para 12/03'), /Mudei também/); assert.deepEqual(movidos, [['g1', 12, 15]]);
+  assert.match(await x.c.comando('muda lembrete 99 12/03'), /Não achei/);
+  // a enquete não saiu: manda texto e marca como avisado (sem repetir a cada minuto)
+  const y = lembretesDeTeste(new Date(2027, 2, 9, 8, 0), { perguntar: async () => null });
+  y.ir(new Date(2027, 2, 8, 8)); await y.c.comando('lembra amanha regar'); await y.ate(new Date(2027, 2, 9, 10, 30));
+  assert.equal(y.textos.length, 2); assert.match(y.textos[0], /Lembrete: regar[\s\S]*feito lembrete 1/); assert.match(await y.c.comando('feito lembrete 1'), /Feito/);
+  // envio falhou de verdade: tenta de novo no minuto seguinte
+  let cai = true; const z = lembretesDeTeste(new Date(2027, 2, 8, 8, 0), { perguntar: async () => null, enviar: async () => { if (cai) throw new Error('sem rede'); z.textos.push('foi'); } });
+  await z.c.comando('lembra amanha regar'); await z.ate(new Date(2027, 2, 9, 9, 5)); cai = false; await z.ate(new Date(2027, 2, 9, 9, 10)); assert.equal(z.textos.length, 1);
+});
+
+test('menu: novo lembrete só com o dia, horário digitado por ele, e "Mudar o dia" a partir do aviso', async () => {
+  const { lerHora } = require('./menu');
+  for (const [t, h] of [['15:30', '15:30'], ['15h30', '15:30'], ['15h', '15:00'], ['8', '08:00'], ['às 9:05', '09:05'], ['3 da tarde', '15:00'], ['3 e meia da tarde', '15:30'], ['16 horas', '16:00'], ['1530', '15:30'], ['25:00', null], ['amanhã', null], ['10:75', null]]) assert.equal(lerHora(t), h, t);
+  const feitos = [], a = menuSimples({ menuAvisos: {} }, { extra: async (_q, t) => { feitos.push(t); return '✅ ok'; } });
+  await a.menu.abrir('agenda'); await tocarNaTela(a, 'Novo lembrete'); await tocarNaTela(a, 'Amanhã');
+  assert.ok(!a.ultima().opcoes.some((o) => /^\d+h$/.test(o)), 'sem horários prontos');
+  await tocarNaTela(a, 'Sem horário'); await a.menu.texto('pagar o IPVA');
+  assert.match(a.ultima().titulo, /pagar o IPVA\?[\s\S]*hora em hora até você/); await tocarNaTela(a, 'Sim');
+  assert.match(feitos[0], /^lembra \d\d\/\d\d(?:\/\d{4})? pagar o IPVA$/);
+  await a.menu.abrir('agenda'); await tocarNaTela(a, 'Novo lembrete'); await tocarNaTela(a, 'Amanhã'); await tocarNaTela(a, 'Pôr um horário');
+  assert.match(await a.menu.texto('mais tarde'), /Não entendi o horário/); await a.menu.texto('15h30'); await a.menu.texto('dentista');
+  assert.match(a.ultima().titulo, /só até as 15:30/); await tocarNaTela(a, 'Sim'); assert.match(feitos[1], / 15:30 dentista$/);
+  await a.menu.mudarLembrete({ id: 7, texto: 'dentista' }); assert.match(a.ultima().titulo, /"dentista": Para que dia/);
+  await tocarNaTela(a, 'Amanhã'); assert.match(feitos[2], /^muda lembrete 7 \d\d\/\d\d/); assert.equal(a.estado.menuAvisos.form, null);
+  const fonte = require('fs').readFileSync(require('path').join(__dirname, 'ponte.js'), 'utf8');
+  assert.match(fonte, /compromissos\.tocar\(opcao, idEnquete\)/); assert.match(fonte, /menu\.mudarLembrete\(lb\.mudar\)/);
+});

@@ -145,3 +145,23 @@ test('promoções: identifica o grupo de avisos pelo nome da comunidade', async 
   assert.deepEqual(r, { nome: 'Avisos', comunidade: 'Catarinão' });
   assert.equal(chamada.length, 1);
 });
+
+test('melhoria: teste quebrado volta para a IA consertar com a saída do erro; desiste depois de duas tentativas', async (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-conserto-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(base, 'a.js'), 'module.exports = 1;\n');
+  fs.writeFileSync(path.join(base, 'teste.js'), "require('node:test')('a vale mais que zero', () => require('node:assert/strict').ok(require('./a') > 0, 'a precisa ser positivo'));\n");
+  fs.writeFileSync(path.join(base, 'config.json'), JSON.stringify({ melhoriasPasta: path.join(base, 'w'), melhoriasBackupPasta: path.join(base, 'b') }));
+  const estado = { melhorias: { seq: 2, itens: [{ id: 1, estado: 'falhou', texto: 'Mudar o a' }, { id: 2, estado: 'falhou', texto: 'Mudar o a de novo' }] } };
+  const pedidos = [], grupo = []; let respostas = ['module.exports = -1;\n', 'module.exports = 2;\n'];
+  const m = require('./melhorias').criarMelhorias({ base, estado, salvarEstado() {}, avisarGrupo: async (x) => { grupo.push(x); }, log() {},
+    claude: async (_m, e, _s, op) => { pedidos.push(e); fs.writeFileSync(path.join(op.pasta, 'a.js'), respostas.shift()); return 'Mudei.\nREINICIO: nao'; } });
+  const esperar = async () => { for (let i = 0; i < 600 && m.ocupado(); i++) await new Promise((ok) => setTimeout(ok, 15)); assert.equal(m.ocupado(), false); };
+  m.comando('fazer 1'); await esperar();
+  assert.equal(estado.melhorias.itens[0].estado, 'pronta', JSON.stringify(estado.melhorias.itens[0]));
+  assert.equal(pedidos.length, 2); assert.match(pedidos[1], /Mudar o a[\s\S]*a vale mais que zero[\s\S]*a precisa ser positivo/);
+  assert.equal(estado.melhorias.itens[0].resumo, 'Mudei.'); assert.equal(fs.readFileSync(path.join(base, 'a.js'), 'utf8'), 'module.exports = 1;\n', 'o original não muda sem o ok do dono');
+  respostas = ['module.exports = -1;\n', 'module.exports = -2;\n', 'module.exports = -3;\n', 'nunca chega aqui'];
+  m.comando('fazer 2'); await esperar();
+  assert.equal(estado.melhorias.itens[1].estado, 'falhou'); assert.equal(pedidos.length, 5, 'uma vez fazendo e duas consertando');
+});

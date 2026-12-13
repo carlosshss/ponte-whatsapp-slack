@@ -514,7 +514,8 @@ Tudo acontece no grupo Meu e no painel (nunca no número de avisos).
 • "uso" → gasto com IA / "relatório" → resumo da semana`,
   agenda: `📅 *AGENDA E LEMBRETES*
 • "agenda" (ou "compromissos") → o que está marcado / "resumo do dia" → o dia de hoje
-• "lembra amanhã 9h ligar pro contador" (também "em 2 horas", "dia 15/03 10h", "depois de amanhã")
+• "lembra amanhã ligar pro contador" → aviso de hora em hora nesse dia até você tocar em Já fiz, Mudar o dia ou Cancelar
+• "lembra amanhã 15h ligar pro contador" → de hora em hora só até as 15h (também "em 2 horas", "dia 15/03 10h")
 • "agendar caixa amanhã 9h <mensagem>" → eu mando a mensagem ao contato na hora marcada
 • "apaga 3" tira da lista / "local 3 <endereço>" → calculo a hora de sair
 • "não perturbe 22-7" (silêncio dos avisos) / "não perturbe desligar"

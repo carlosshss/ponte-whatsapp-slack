@@ -99,6 +99,17 @@ function resumoReconhecido(info, preco) {
  * perguntar(titulo, opcoes) -> código da enquete (ou null); cmd(texto) -> resposta de um comando da ponte;
  * f = funções que o menu chama direto.
  */
+/** Horário escrito ou falado: "15:30", "15h30", "15h", "15", "3 da tarde", "3 e meia da tarde". null = não entendi. */
+function lerHora(t) {
+  const n = normalizarOpcao(t).replace(/[.]+$/, '').replace(/^(?:ate )?(?:as|a) /, '').trim();
+  if (/^meio dia$/.test(n)) return '12:00';
+  const m = n.match(/^(\d{1,2})(?:\s*(?:h|horas?|e)?\s*(\d{2}|meia))?(?:\s*(?:h|horas?|min|minutos))?(?:\s*e meia)?(?:\s*(?:da|de)\s*(manha|tarde|noite))?$/);
+  if (!m) return null;
+  let h = Number(m[1]); const mi = m[2] === 'meia' || /e meia/.test(n) ? 30 : Number(m[2] || 0);
+  if (/tarde|noite/.test(m[3] || '') && h < 12) h += 12;
+  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;
+}
+
 function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {}, aoNaoEntender = () => {}, porta = 'número de avisos' }) {
   const M = (estado.menuAvisos = estado.menuAvisos || {});
   M.telas = M.telas || {};
@@ -187,8 +198,9 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
 
     agenda: { titulo: '📅 Agenda e lembretes', itens: () => [
       c('📋 Ver a agenda', 'agenda'), fm('⏰ Novo lembrete', 'lembrete'), fm('🎂 Aniversário', 'aniversario'), fm('📌 Prazo', 'prazo'), fm('🛠️ Manutenção', 'manutencao'),
-      v('📤 Agendar mensagem', 'agendar'), v('📍 Pôr endereço', 'endereco'), v('🗑️ Apagar da agenda', 'apagarAgenda'), v('🔕 Não perturbe', 'silencio')] },
+      v('📤 Agendar mensagem', 'agendar'), v('📅 Mudar o dia de um lembrete', 'mudarDia'), v('📍 Pôr endereço', 'endereco'), v('🗑️ Apagar da agenda', 'apagarAgenda'), v('🔕 Não perturbe', 'silencio')] },
     agendar: { titulo: 'Mensagem para quem?', pai: 'agenda', vazio: 'Nenhum contato ligado ao robô.', itens: () => lista('contatos').map((a) => fm(a, 'mensagem', { para: a })) },
+    mudarDia: { titulo: 'Mudar o dia de qual lembrete?', pai: 'agenda', vazio: 'Nenhum lembrete na agenda.', itens: () => compromissos().filter((i) => i.tipo === 'lembrete').map((i) => fm(`${curto(i.texto)} (${i.id})`, 'mudarLembrete', { id: i.id })) },
     endereco: { titulo: 'Endereço de qual compromisso?', pai: 'agenda', vazio: 'Nenhum lembrete na agenda.', itens: () => compromissos().filter((i) => i.tipo === 'lembrete').map((i) => fm(`${curto(i.texto)} (${i.id})`, 'local', { id: i.id })) },
     apagarAgenda: { titulo: 'O que apagar da agenda?', pai: 'agenda', vazio: 'A agenda está vazia.', itens: () => compromissos().map((i) => sim(`${curto(i.texto)} (${i.id})`, `Apagar "${curto(i.texto, 100)}"?`, c('🗑️ Sim, apagar', 'apaga ' + i.id))) },
     silencio: { titulo: '🔕 Não perturbe', pai: 'agenda', itens: () => [c('Como está', 'nao perturbe'), c('Das 21h às 8h', 'nao perturbe 21-8'), c('Das 22h às 7h', 'nao perturbe 22-7'), c('Das 23h às 7h', 'nao perturbe 23-7'), c('Das 0h às 8h', 'nao perturbe 0-8'), c('Desligar', 'nao perturbe desligar')] },
@@ -292,7 +304,8 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     devolveram: { pai: 'combustivel', passos: [['valor', 'valor', 'Quanto devolveram?', [20, 50, 100, 150, 200]]], resumo: (d) => `Anotar que devolveram ${brl(d.valor)} do combustível?`, fim: (d) => cmd(`me pagaram ${valor(d.valor)} do combustivel`) },
     limite: { pai: 'acertar', passos: [['cat', 'lista', 'Limite para quê?', GASTOS], ['valor', 'valor', 'Até quanto por mês?', [200, 300, 500, 800, 1000, 1500]]], resumo: (d) => `Avisar quando ${d.cat} passar de ${brl(d.valor)} no mês?`, fim: (d) => cmd(`limite ${d.cat} ${valor(d.valor)}`) },
     conta: { pai: 'contas', passos: [['nome', 'texto', 'Qual é o nome? Ex.: Seguro'], ['valor', 'valor', 'Qual é o valor?', [50, 100, 150, 200, 300, 500, 1000]], ['diaMes', 'diaMes', 'Que dia do mês?'], ['repete', 'lista', 'Repete?', [['🔁 Todo mês', 'sim'], ['Só uma vez', 'nao']]]], resumo: (d) => `${d.tipo === 'entrada' ? 'Nova entrada' : 'Nova conta'}: ${d.nome}, ${brl(d.valor)}, dia ${d.diaMes}, ${d.repete === 'sim' ? 'todo mês' : 'só uma vez'}. Está certo?`, fim: (d) => f.novaConta({ tipo: d.tipo, nome: d.nome, valor: d.valor, dia: d.diaMes, repete: d.repete === 'sim' }) },
-    lembrete: { pai: 'agenda', passos: [['dia', 'dia', 'Que dia?'], ['hora', 'hora', 'Que horas?'], ['nome', 'texto', 'Lembrar de quê?']], resumo: (d) => `Lembrar em ${quando(d)}: ${d.nome}?`, fim: (d) => f.extra('compromissos', `lembra ${quando(d)} ${d.nome}`) },
+    lembrete: { pai: 'agenda', passos: [['dia', 'dia', 'Que dia?'], ['hora', 'horaLivre', 'Quer pôr um horário?'], ['nome', 'texto', 'Lembrar de quê?']], resumo: (d) => `Lembrar em ${br(d.dia)}: ${curto(d.nome, 110)}?\n${d.hora ? `Aviso de hora em hora, só até as ${d.hora}.` : 'Aviso de hora em hora até você dizer que fez, mudar o dia ou cancelar.'}`, fim: (d) => f.extra('compromissos', `lembra ${quando(d)} ${d.nome}`) },
+    mudarLembrete: { pai: 'agenda', passos: [['dia', 'dia', 'Para que dia?']], fim: (d) => f.extra('compromissos', `muda lembrete ${d.id} ${br(d.dia)}`) },
     mensagem: { pai: 'agenda', passos: [['dia', 'dia', 'Que dia eu mando?'], ['hora', 'hora', 'Que horas?'], ['nome', 'texto', 'Qual é a mensagem?']], resumo: (d) => `Mandar para ${d.para} em ${quando(d)}: "${d.nome}"?`, fim: (d) => f.extra('compromissos', `agendar ${d.para} ${quando(d)} ${d.nome}`) },
     local: { pai: 'agenda', passos: [['nome', 'texto', 'Qual é o endereço?']], resumo: (d) => `Usar o endereço ${d.nome}?`, fim: (d) => f.extra('compromissos', `local ${d.id} ${d.nome}`) },
     aniversario: { pai: 'agenda', passos: [['nome', 'texto', 'De quem é o aniversário?'], ['dia', 'data', 'Em que mês?']], resumo: (d) => `Aniversário de ${d.nome} em ${diaMes(d.dia)}, todo ano?`, fim: (d) => f.extra('compromissos', `aniversario ${d.nome} ${diaMes(d.dia)}`) },
@@ -362,6 +375,10 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     F.digita = null; F.em = Date.now(); delete F.desfecho; delete F.desdeDesfecho;
     if (tipo === 'resumo') { titulo = D.resumo(F.dados) + (F.origem && F.origem !== porta ? `\n_${curto(F.origem, 80)}_` : ''); itens = [{ texto: '✅ Sim', conclui: true, de: F.id, versao: assinatura({ formulario: F.nome, dados: F.dados, tentativa: F.tentativa || 0 }) }]; }
     else if (tipo === 'texto') { F.digita = 'texto'; titulo = '✍️ ' + titulo; }
+    else if (tipo === 'horaLivre') {
+      if (sub === 'escreverHora') { F.digita = 'hora'; titulo = '✍️ Mande o horário. Ex.: 15:30'; }
+      else itens = [r('Sem horário (aviso de hora em hora)', ''), s('✍️ Pôr um horário', 'escreverHora')];
+    }
     else if (sub === 'digitar') { F.digita = 'valor'; titulo = '✍️ Mande só o valor. Ex.: 35,90'; }
     else if (tipo === 'lista') itens = (typeof P[3] === 'function' ? P[3]() : P[3]).map(([t, val]) => r(t, val));
     else if (tipo === 'valor') itens = [...(P[3] || VALORES).map((n) => r(brl(n), n)), s('✍️ Outro valor', 'digitar')];
@@ -658,6 +675,11 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
         const m = bruto.match(/\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?/);
         const val = m ? Number(/\.\d{3}/.test(m[0]) ? m[0].replace(/\./g, '').replace(',', '.') : m[0].replace(',', '.')) : 0;
         r = val > 0 ? await responder(val) : '🤔 Não achei o valor. Mande só o número. Ex.: 35,90';
+      } else if (F.digita === 'hora') {
+        const h = lerHora(bruto), ag = new Date();
+        r = !h ? '🤔 Não entendi o horário. Mande só ele. Ex.: 15:30'
+          : F.dados.dia === iso(ag) && h <= `${p2(ag.getHours())}:${p2(ag.getMinutes())}` ? `🤔 Hoje ${h} já passou. Mande outro horário.`
+            : await responder(h);
       } else {
         r = await responder(bruto.slice(0, passoDe(F)[3] || 300));
       }
@@ -719,6 +741,13 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     return (await tela('O que é esta foto?', o.map(([t, k]) => ({ texto: t, foto: id, usar: k })))) ? true : FORA;
   }
 
-  return { perguntouCorte: () => { seqCorte++; }, abrir, tocar, texto, foto, naoEntendi, telas: TELAS, formularios: FORMS };
+  /** Tocou em "Mudar o dia" num aviso de lembrete. */
+  function mudarLembrete({ id, texto: t }) {
+    esquecerFormInvalido();
+    if (M.form) return abrirPedido('👆 Termine ou cancele este pedido antes de mudar o lembrete. ');
+    return iniciarForm('mudarLembrete', { id }, `"${curto(t, 100)}": `);
+  }
+
+  return { perguntouCorte: () => { seqCorte++; }, mudarLembrete, abrir, tocar, texto, foto, naoEntendi, telas: TELAS, formularios: FORMS };
 }
-module.exports = { criarMenu, semDicas, PRAZO_CONFIRMA, PRAZO_TELA };
+module.exports = { criarMenu, lerHora, semDicas, PRAZO_CONFIRMA, PRAZO_TELA };
