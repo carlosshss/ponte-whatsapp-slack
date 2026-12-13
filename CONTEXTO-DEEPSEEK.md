@@ -465,3 +465,11 @@ Documento de origem: `Documents\Codex\2026-12-12\...\outputs\Financeiro-e-WhatsA
 - **Confirmação de 2h** já no master (`5a9c88d`), aguardando publicação.
 - **Telas do painel** (gastos/cartões/faturas): worker `w/panel` implementando sobre os contratos expostos; `painel-web/` não era tocado até aqui.
 - Publicação conjunta (2h + follow-up + telas) pendente do ok do Carlos.
+
+## 44. 13/12/2026 — telas do painel (gastos/cartões/faturas) no master
+- **`6294018`** (merge `51f8349`): `painel-web/app.js` e `app.css` ganharam:
+  - **Dinheiro › Gastos** (`#dinheiro/gastos`): resumo/filtros (mês, categoria, tipo, busca), paginação 25/50/100, total por categoria, lista com origem (banco/nota/anotado/vínculo), pendências com `explico N`/`vinculo N gastoM` e vínculos com `desfaz vinculo N`.
+  - **Dinheiro › Cartões**: idade da leitura, motivo de falha, ciclos (aberta/fechada/parcelas), fechamento/vencimento, `fechada{total,pago,falta}`, diferença do provedor quando não bate, crédito como valor negativo e `foraDaListaDetalhe` com origem.
+  - **Casa › Faturas da casa** (`#casa/faturas`): estados `nao_chegou/pedido_enviado/falhou_envio/recebida/conciliada/sem_fatura`, ações `pedirConta`/`naoPedirConta`, "não foi paga" para recebida e conciliada sem pendência.
+- Worker validou com Chromium local (69 checagens em 320/390/1280 px, claro/escuro, sem erro de console); backend intocado. Suíte **239 testes, 0 falhas**.
+- **Publicado até agora**: `9b73409596` (2h + follow-up W5). **As telas ainda não estão no celular** — precisam de ok novo do Carlos para publicar.
