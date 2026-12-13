@@ -1,7 +1,9 @@
 // Painel web (só você): gráficos de gastos, controle de avisos e das respostas no chat.
 // Segurança: senha única com hash scrypt (painel-senha.json), limite de tentativas, sessão que expira,
 // cookie HttpOnly + SameSite=Strict (+ Secure em HTTPS), token CSRF nas ações, cabeçalhos CSP, só 127.0.0.1 por padrão.
-// NÃO mostra nada do cofre (senhas, CPF, documentos) nem conteúdo de conversas.
+// NÃO mostra nada do cofre (senhas, CPF, documentos) nem o conteúdo das conversas do WhatsApp.
+// Aba Chat: conversa com Claude/ChatGPT/DeepSeek; o histórico fica em chats/<ia>.jsonl e o provedor
+// (chave incluída) vem de `perguntarIA`, montado por ponte.js. O navegador recebe só o texto.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -22,9 +24,10 @@ function conferirSenha(senha, reg) {
 }
 
 const fluxo = require('./fluxo');
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, tiposAvisos, iaStatus = null, aoMudarIA = null, agentes = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
+function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, agentes = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const PASTA = path.join(base, 'painel-web');
+  const chats = require('./chats').criarChats({ base, perguntar: perguntarIA, log });
   const redeLocal = host !== '127.0.0.1' && host !== 'localhost' && host !== '::1';
   const sessoes = new Map(); // id -> { csrf, criada, ultima }
   const falhas = new Map();  // ip -> { n, ate }
@@ -361,6 +364,27 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
         .then(async () => json(res, 200, { ok: true, ia: iaStatus ? await iaStatus() : null }))
         .catch((e) => json(res, 500, { erro: e.message }));
     }
+    // Chat: o histórico é por IA; a pergunta só sai daqui pelo `perguntarIA` da ponte.
+    if (url.pathname === '/api/chat' && req.method === 'GET') {
+      const ia = String(url.searchParams.get('ia') || '');
+      try { return json(res, 200, { ia, mensagens: chats.listar(ia) }); }
+      catch (e) { return json(res, e.status || 400, { erro: e.message }); }
+    }
+    if (url.pathname === '/api/chat' && req.method === 'POST') {
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      let c; try { c = await lerCorpo(req, 16384); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      try { return json(res, 200, await chats.enviar(String((c && c.ia) || ''), c && c.texto)); }
+      catch (e) { return json(res, e.status || 500, { erro: e.message }); }
+    }
+    if (url.pathname === '/api/chat/limpar' && req.method === 'POST') {
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      let c; try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      const ia = String((c && c.ia) || '');
+      try { await chats.limpar(ia); }
+      catch (e) { return json(res, e.status || 400, { erro: e.message }); }
+      log(`painel: histórico do chat com ${ia} apagado`);
+      return json(res, 200, { ok: true });
+    }
     if (req.method === 'POST' && (url.pathname === '/api/avisos' || url.pathname === '/api/opcoes')) {
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       let c; try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
@@ -378,13 +402,15 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     return json(res, 404, { erro: 'não encontrado' });
   }
 
+  /** Sobe o servidor. Devolve o http.Server (ou null sem senha) para quem quiser a porta escolhida. */
   function iniciar() {
-    if (servidor) return;
-    if (!lerSenha()) { log('painel: sem senha definida (rode: node senha-painel.js). Painel desligado.'); return; }
+    if (servidor) return servidor;
+    if (!lerSenha()) { log('painel: sem senha definida (rode: node senha-painel.js). Painel desligado.'); return null; }
     servidor = http.createServer((req, res) => { tratar(req, res).catch((e) => { log(`! painel: ${e.message}`); try { json(res, 500, { erro: 'erro interno' }); } catch { /* ignora */ } }); });
     servidor.on('error', (e) => log(`! painel: ${e.message}`));
     servidor.listen(porta, host, () => log(`painel: http://${host}:${porta}/ (senha em painel-senha.json)`));
     setInterval(() => { const a = Date.now(); for (const [k, v] of sessoes) if (a - v.criada > SESSAO_MAX_MS || a - v.ultima > SESSAO_OCIOSA_MS) sessoes.delete(k); for (const [k, v] of falhas) if (v.ate && v.ate < a) falhas.delete(k); }, 60000).unref();
+    return servidor;
   }
   return { iniciar, dados };
 }

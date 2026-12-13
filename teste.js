@@ -5444,3 +5444,149 @@ test('grupo Meu: "me lembra segunda" vira lembrete de verdade; melhorias vêm co
   assert.match(await x.c.pedido(um({ acao: 'lembrete', tipo: 'criar', texto: 'forno', hora: '12:00', umaVez: true })), /Aviso na hora/);
   await ag.executarAcao(um({ acao: 'melhorias' })); assert.match(saiu[1], /Melhoria 27: anexar imagem/);
 });
+
+// ---------- Chat do painel ----------
+test('chat: envia, guarda pergunta e resposta por IA e leva a conversa anterior junto', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-chat-'));
+  try {
+    const entradas = [], respostas = { claude: 'Sou o Claude.', codex: 'Sou o ChatGPT.', deepseek: 'Sou o DeepSeek.' };
+    const chats = require('./chats').criarChats({ base, log() {}, perguntar: async (ia, entrada) => { entradas.push({ ia, entrada }); return respostas[ia]; } });
+    const r = await chats.enviar('claude', '  oi  ');
+    assert.equal(r.ia, 'claude');
+    assert.deepEqual(r.mensagens.map((m) => [m.de, m.texto]), [['voce', 'oi'], ['ia', 'Sou o Claude.']]);
+    assert.ok(r.mensagens.every((m) => Number.isFinite(m.em) && m.em > 0), 'cada fala tem hora');
+    const r2 = await chats.enviar('claude', 'e agora?');
+    assert.equal(r2.mensagens.length, 4);
+    assert.equal(entradas[1].ia, 'claude');
+    assert.match(entradas[1].entrada, /Conversa até agora[\s\S]*Você: oi[\s\S]*IA: Sou o Claude\./);
+    assert.match(entradas[1].entrada, /Nova mensagem do dono:\ne agora\?$/);
+    const codex = await chats.enviar('codex', 'oi');
+    assert.deepEqual(codex.mensagens.map((m) => [m.de, m.texto]), [['voce', 'oi'], ['ia', 'Sou o ChatGPT.']]);
+    assert.deepEqual(chats.listar('claude').map((m) => m.texto), ['oi', 'Sou o Claude.', 'e agora?', 'Sou o Claude.']);
+    assert.equal(chats.listar('deepseek').length, 0, 'cada IA tem o seu histórico');
+    const linhas = fs.readFileSync(path.join(base, 'chats', 'claude.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(linhas.length, 4);
+    assert.deepEqual(Object.keys(linhas[0]).sort(), ['de', 'em', 'texto'], 'o arquivo só tem a conversa');
+    // outra instância lê o mesmo arquivo: o histórico não vive só na memória
+    const outro = require('./chats').criarChats({ base, log() {} });
+    assert.equal(outro.listar('claude').length, 4);
+    assert.equal(outro.listar('codex').length, 2);
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('chat: erro do provedor mantém o histórico e volta com mensagem amigável', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-chat-erro-'));
+  try {
+    let falhar = null;
+    const chats = require('./chats').criarChats({ base, log() {}, perguntar: async (ia) => {
+      if (falhar) throw falhar;
+      return 'resposta de ' + ia;
+    } });
+    await chats.enviar('claude', 'primeira');
+    const antes = chats.listar('claude');
+    falhar = Object.assign(new Error('ECONNRESET token=segredo'), { transitorio: true });
+    await assert.rejects(() => chats.enviar('claude', 'segunda'), (e) => {
+      assert.equal(e.status, 502);
+      assert.match(e.message, /Não consegui falar com o Claude agora/);
+      assert.match(e.message, /histórico foi mantido/);
+      assert.doesNotMatch(e.message, /ECONNRESET|token=segredo/);
+      return true;
+    });
+    assert.deepEqual(chats.listar('claude'), antes, 'a conversa anterior continua igual');
+    assert.equal(fs.readFileSync(path.join(base, 'chats', 'claude.jsonl'), 'utf8').trim().split('\n').length, 2, 'a pergunta que falhou não entrou');
+    falhar = null;
+    const r = await chats.enviar('claude', 'terceira');
+    assert.deepEqual(r.mensagens.map((m) => m.texto), ['primeira', 'resposta de claude', 'terceira', 'resposta de claude']);
+    await assert.rejects(() => chats.enviar('claude', '   '), (e) => e.status === 400);
+    await assert.rejects(async () => chats.enviar('outra', 'oi'), (e) => e.status === 400);
+    await assert.rejects(async () => chats.listar('outra'), (e) => e.status === 400);
+    const semProvedor = require('./chats').criarChats({ base, log() {} });
+    await assert.rejects(() => semProvedor.enviar('claude', 'oi'), (e) => e.status === 503);
+    // limite de uso tem uma frase própria, com a hora de volta
+    const limite = require('./chats').criarChats({ base, log() {}, perguntar: async () => {
+      throw Object.assign(new Error('limite de uso do Claude'), { limiteUso: true, voltaEm: Date.now() + 3600000 });
+    } });
+    await assert.rejects(() => limite.enviar('claude', 'oi'), (e) => {
+      assert.equal(e.status, 502);
+      assert.match(e.message, /O Claude está no limite de uso.*volta às \d\d:\d\d/);
+      assert.match(e.message, /histórico foi mantido/);
+      return true;
+    });
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('chat: o histórico guarda no máximo 200 mensagens e a tela recebe as 50 últimas', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-chat-limite-'));
+  try {
+    let n = 0;
+    const chats = require('./chats').criarChats({ base, log() {}, perguntar: async () => { n += 1; return 'resposta ' + n; } });
+    for (let i = 1; i <= 120; i += 1) await chats.enviar('claude', 'pergunta ' + i);
+    const linhas = fs.readFileSync(path.join(base, 'chats', 'claude.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(linhas.length, 200, 'o arquivo fica com as últimas 200');
+    assert.equal(linhas[0].texto, 'pergunta 21');
+    assert.equal(linhas[199].texto, 'resposta 120');
+    const tela = chats.listar('claude');
+    assert.equal(tela.length, 50);
+    assert.equal(tela[0].texto, 'pergunta 96');
+    assert.equal(tela[49].texto, 'resposta 120');
+    assert.equal(chats.listar('claude', 2).length, 2);
+    assert.deepEqual(chats.listar('deepseek'), [], 'o corte de uma IA não mexe na outra');
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('painel: /api/chat exige sessão e csrf, envia, separa por IA, limpa e não vaza erro interno', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { once } = require('node:events');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-painel-chat-'));
+  const { criarPainel, hashSenha } = require('./painel');
+  fs.writeFileSync(path.join(base, 'painel-senha.json'), JSON.stringify(hashSenha('senha-de-teste-123')));
+  const pedidos = [];
+  const painel = criarPainel({
+    base, estado: {}, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas: null,
+    tiposAvisos: {}, host: '127.0.0.1', porta: 0,
+    perguntarIA: async (ia, entrada) => { pedidos.push([ia, entrada]); if (ia === 'codex') throw new Error('Codex CLI não instalado'); return 'Resposta de ' + ia; },
+  });
+  const srv = painel.iniciar();
+  assert.ok(srv, 'o painel subiu');
+  if (!srv.listening) await once(srv, 'listening');
+  const url = 'http://127.0.0.1:' + srv.address().port;
+  const pedir = (caminho, opcoes = {}) => fetch(url + caminho, opcoes);
+  try {
+    assert.equal((await pedir('/api/chat?ia=claude')).status, 401, 'sem sessão não mostra conversa');
+    const login = await pedir('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ senha: 'senha-de-teste-123' }) });
+    assert.equal(login.status, 200);
+    const cookie = String(login.headers.get('set-cookie')).split(';')[0];
+    const sessao = await pedir('/api/sessao', { headers: { cookie } }).then((r) => r.json());
+    assert.ok(sessao.csrf);
+    const vazio = await pedir('/api/chat?ia=claude', { headers: { cookie } }).then((r) => r.json());
+    assert.deepEqual(vazio, { ia: 'claude', mensagens: [] });
+    assert.deepEqual(Object.keys(vazio).sort(), ['ia', 'mensagens']);
+    assert.equal((await pedir('/api/chat?ia=outra', { headers: { cookie } })).status, 400);
+    const post = (corpo, comCsrf = true) => pedir('/api/chat', { method: 'POST', headers: { cookie, 'content-type': 'application/json', ...(comCsrf ? { 'x-csrf': sessao.csrf } : {}) }, body: JSON.stringify(corpo) });
+    assert.equal((await post({ ia: 'claude', texto: 'oi' }, false)).status, 403, 'sem csrf não envia');
+    const envio = await post({ ia: 'claude', texto: 'olá' });
+    assert.equal(envio.status, 200);
+    const r = await envio.json();
+    assert.deepEqual(r.mensagens.map((m) => [m.de, m.texto]), [['voce', 'olá'], ['ia', 'Resposta de claude']]);
+    assert.deepEqual(pedidos[0], ['claude', 'olá']);
+    // erro do provedor: 502 com frase amigável e o histórico de antes intacto
+    const erro = await post({ ia: 'codex', texto: 'e aí?' });
+    assert.equal(erro.status, 502);
+    const ej = await erro.json();
+    assert.match(ej.erro, /ChatGPT/);
+    assert.doesNotMatch(ej.erro, /Codex CLI|não instalado/);
+    const claude = await pedir('/api/chat?ia=claude', { headers: { cookie } }).then((x) => x.json());
+    assert.deepEqual(claude.mensagens.map((m) => m.texto), ['olá', 'Resposta de claude']);
+    assert.deepEqual(await pedir('/api/chat?ia=codex', { headers: { cookie } }).then((x) => x.json()), { ia: 'codex', mensagens: [] });
+    // limpar só a IA pedida
+    const limpar = await pedir('/api/chat/limpar', { method: 'POST', headers: { cookie, 'content-type': 'application/json', 'x-csrf': sessao.csrf }, body: JSON.stringify({ ia: 'claude' }) });
+    assert.equal(limpar.status, 200);
+    assert.deepEqual(await pedir('/api/chat?ia=claude', { headers: { cookie } }).then((x) => x.json()), { ia: 'claude', mensagens: [] });
+  } finally {
+    srv.closeAllConnections?.();
+    await new Promise((ok) => srv.close(ok));
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
