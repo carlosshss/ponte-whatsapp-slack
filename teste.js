@@ -3548,6 +3548,117 @@ test('contas: guardado no banco do cartão conta no livre, menos a fatura de lá
   estado.banco.saldos.guardado[0].valor = estado.banco.saldos.totalGuardado = 500; v = c.livre(); assert.equal(v.guardados[0].livre, -290); assert.equal(v.livre, 7560, 'fatura maior que o guardado: o resto sai da conta');
 });
 
+test('banco: saldo e faturas guardam leitura válida, tentativa e motivo — falha não rejuvenesce o dado', async () => {
+  const { criarBanco } = require('./banco');
+  const estado = {};
+  let falhaCartao = false, falhaSaldo = false;
+  const cartao = { nome: 'Visa', aVista: 100, vence: null, fechada: null, parcelas: [] };
+  const b = criarBanco({ estado, salvarEstado() {}, extras: null, enviar: async () => {}, financas: {
+    pluggyOk: () => true,
+    cartoes: async () => { if (falhaCartao) throw new Error('cartões fora'); return [cartao]; },
+    saldos: async () => { if (falhaSaldo) throw new Error('saldo fora'); return { em: Date.now(), contas: [{ nome: 'Nubank', valor: 10 }], total: 10, guardado: [], totalGuardado: 0 }; },
+  } });
+  await b.lerCartoes();
+  const L = estado.banco.leituras, validos = { faturas: L.faturas.validaEm, saldo: L.saldo.validaEm };
+  assert.ok(validos.faturas > 0 && validos.saldo > 0);
+  assert.equal(L.faturas.motivo, null); assert.equal(L.saldo.motivo, null);
+  assert.ok(L.faturas.tentativaEm >= validos.faturas);
+  falhaCartao = true; falhaSaldo = true;
+  await b.lerCartoes();
+  assert.equal(estado.banco.cartoes.lista.length, 1, 'a lista antiga fica');
+  assert.equal(estado.banco.leituras.faturas.validaEm, validos.faturas, 'a hora da fatura não anda quando a leitura falha');
+  assert.equal(estado.banco.leituras.saldo.validaEm, validos.saldo, 'a hora do saldo não anda quando a leitura falha');
+  assert.ok(estado.banco.leituras.faturas.tentativaEm >= validos.faturas);
+  assert.match(estado.banco.leituras.faturas.motivo, /cartões fora/);
+  assert.match(estado.banco.leituras.saldo.motivo, /saldo fora/);
+  falhaCartao = false; falhaSaldo = false;
+  await new Promise((r) => setTimeout(r, 5));
+  await b.lerCartoes();
+  assert.ok(estado.banco.leituras.faturas.validaEm > validos.faturas, 'leitura boa volta a valer');
+  assert.ok(estado.banco.leituras.saldo.validaEm > validos.saldo);
+  assert.equal(estado.banco.leituras.faturas.motivo, null); assert.equal(estado.banco.leituras.saldo.motivo, null);
+});
+
+test('contas: saldo, compromisso e previsão com idade separada, e a mesma composição no painel e no WhatsApp', () => {
+  const { criarContas } = require('./contas'); const { criarPainelCasa } = require('./painel-casa');
+  const z = (n) => String(n).padStart(2, '0'), h = new Date(), agora = Date.now();
+  const mes = `${h.getFullYear()}-${z(h.getMonth() + 1)}`, mA = new Date(h.getFullYear(), h.getMonth() - 1, 1), mP = new Date(h.getFullYear(), h.getMonth() + 1, 1);
+  const mesAnt = `${mA.getFullYear()}-${z(mA.getMonth() + 1)}`, mesProx = `${mP.getFullYear()}-${z(mP.getMonth() + 1)}`;
+  const saldoEm = agora - 2.5 * 3600000, fatEm = agora - 4.5 * 3600000;
+  const l = (n, tipo, nome, valor, data) => ({ id: 'l' + n, n, tipo, nome, valor, data, pago: false });
+  const estado = { contas: { lanc: [
+    l(1, 'despesa', 'Condominio', 300, mes + '-05'), // compromisso deste mês
+    l(2, 'despesa', 'Aluguel', 120, mesAnt + '-10'), // conta atrasada de mês anterior: fora do disponível
+    l(3, 'entrada', 'Salario', 5000, mes + '-28'), // entrada futura (previsão): não entra no livre
+    l(4, 'entrada', 'Bonus', 1000, mesProx + '-10'), // previsão do mês que vem
+    l(5, 'despesa', 'Curso', 200, mesProx + '-20'), // compromisso do mês que vem
+  ] }, banco: {
+    saldos: { em: saldoEm, contas: [{ nome: 'Nubank', valor: 2000 }], total: 2000, guardado: [{ nome: 'PagBank', valor: 500 }], totalGuardado: 500 },
+    cartoes: { em: fatEm, lista: [{ nome: 'Visa', aVista: 400, vence: null, fecha: null, fechada: { total: 250, falta: 250, vence: mes + '-28' }, parcelas: [{ nome: 'Loja', valor: 100, numero: 1, total: 2, faltam: 2, resta: 200, cartao: 'Visa' }], ajuste: 0 }] },
+    leituras: { saldo: { validaEm: saldoEm, tentativaEm: agora - 600000, motivo: 'Pluggy 500: sem resposta' }, faturas: { validaEm: fatEm, tentativaEm: agora - 1200000, motivo: 'cartões fora' } },
+  } };
+  const c = criarContas({ estado, salvarEstado() {} }), v = c.livre(), p = c.projecao(), txt = c.comando('livre'), proj = c.textoProjecao();
+  // WhatsApp: saldo, compromisso e previsão separados, cada idade com a sua fonte
+  assert.deepEqual([v.conta, v.guardado, v.abertas, v.cartoes, v.livre], [2000, 500, 300, 750, 1450]);
+  assert.deepEqual(v.composicao.saldo, { emConta: 2000, guardado: 500, guardadoLivre: 500, total: 2500 });
+  assert.deepEqual(v.composicao.compromisso, { contasEmAberto: 300, faturas: 750, total: 1050 });
+  assert.deepEqual(v.composicao.previsao, { aReceber: 5000, entraNoDisponivel: false });
+  assert.deepEqual(v.antigas, { qtd: 1, total: 120, entramNoDisponivel: false });
+  assert.ok(v.leituras.saldo.idadeMs >= 2.4 * 3600000 && v.leituras.saldo.idadeMs <= 2.6 * 3600000, 'saldo com ~2,5 h');
+  assert.ok(v.leituras.faturas.idadeMs >= 4.4 * 3600000 && v.leituras.faturas.idadeMs <= 4.6 * 3600000, 'faturas com ~4,5 h: idade separada');
+  assert.equal(v.leituras.saldo.motivo, 'Pluggy 500: sem resposta'); assert.equal(v.leituras.faturas.motivo, 'cartões fora');
+  assert.match(txt, /Livre agora: R\$ 1\.450,00/);
+  assert.match(txt, /Em conta: R\$ 2\.000,00 \(saldo lido em \d\d\/\d\d \d\d:\d\d, há 2 h/);
+  assert.match(txt, /Contas em aberto neste mês \(compromisso\): -R\$ 300,00/);
+  assert.match(txt, /Próximas faturas dos cartões e parceladas: -R\$ 750,00 \(faturas lidas em \d\d\/\d\d \d\d:\d\d, há 4 h/);
+  assert.match(txt, /Guardado em PagBank: R\$ 500,00/);
+  assert.match(txt, /A receber \(previsão, não entra no livre\): R\$ 5\.000,00/);
+  assert.match(txt, /Contas de meses anteriores em aberto: R\$ 120,00 \(1\) — não entram no disponível\./);
+  assert.match(txt, /Última leitura do saldo falhou em \d\d\/\d\d \d\d:\d\d: Pluggy 500: sem resposta\./);
+  assert.match(txt, /Última leitura das faturas falhou em \d\d\/\d\d \d\d:\d\d: cartões fora\./);
+  // próximo mês: o que entra/sai é previsão; fatura fechada e o que falta pagar são compromisso
+  assert.deepEqual(p.faltaMes.map((x) => [x.nome, x.valor, x.origem]), [['Condominio', 300, 'compromisso'], ['Fatura Visa', 250, 'compromisso']]);
+  assert.deepEqual(p.faturas.map((x) => [x.nome, x.valor, x.origem]), [['Visa', 500, 'compromisso']]);
+  assert.deepEqual(p.entraMes.map((x) => [x.nome, x.origem]), [['Salario', 'previsao']]); assert.deepEqual(p.entra.map((x) => [x.nome, x.valor]), [['Bonus', 1000]]);
+  assert.deepEqual([p.totais.faltaMes, p.totais.cartoes, p.doMes, p.saldo], [550, 500, 300, 7250]);
+  assert.deepEqual([p.composicao.saldo.total, p.composicao.compromisso.total, p.composicao.previsao.saldo], [2500, 1050, 7250]);
+  assert.equal(p.semDados, false); assert.deepEqual(p.antigas, v.antigas);
+  assert.match(proj, /Cartões até agora \(compromisso, faturas lidas em \d\d\/\d\d \d\d:\d\d, há 4 h/);
+  assert.match(proj, /Disponível hoje \(saldo lido em \d\d\/\d\d \d\d:\d\d, há 2 h/);
+  assert.match(proj, /Ainda falta pagar este mês \(compromisso\): 🔴 -R\$ 550,00/);
+  assert.match(proj, /Ainda entra este mês \(previsão\): 🟢 \+R\$ 5\.000,00/);
+  assert.match(proj, /Saldo no fim do mês que vem \(previsão\): 🟢 \+R\$ 7\.250,00/);
+  assert.match(proj, /Contas de meses anteriores em aberto: R\$ 120,00 \(1\) — não entram no disponível\./);
+  // painel: a mesma composição e as mesmas idades que o WhatsApp mostrou
+  const d = criarPainelCasa({ estado, salvarEstado() {}, contas: c }).dados();
+  assert.equal(d.livre.livre, v.livre); assert.deepEqual(d.livre.composicao, v.composicao); assert.deepEqual(d.livre.antigas, v.antigas);
+  assert.equal(d.livre.leituras.saldo.validaEm, saldoEm); assert.equal(d.livre.leituras.faturas.validaEm, fatEm);
+  assert.equal(d.projecao.saldo, p.saldo); assert.equal(d.projecao.composicao.previsao.saldo, p.saldo); assert.equal(d.projecao.leituras.faturas.motivo, 'cartões fora');
+  assert.equal(d.projecao.totais.faltaMes, 550); assert.equal(d.projecao.semDados, false);
+  // a regra das contas antigas continua: não entram no disponível, mas o total fica consultável no "a pagar"
+  assert.match(c.comando('a pagar'), /1 de meses anteriores ficaram sem marcar como pagas; não entram na conta/);
+  assert.ok(!c.doPainel().aPagar.some((x) => x.nome === 'Aluguel'));
+});
+
+test('contas: mês sem dados não inventa valor, e a falta de leitura mostra a última tentativa', () => {
+  const { criarContas } = require('./contas'); const { criarPainelCasa } = require('./painel-casa');
+  const z = (n) => String(n).padStart(2, '0'), h = new Date(), agora = Date.now(), mes = `${h.getFullYear()}-${z(h.getMonth() + 1)}`;
+  const estado = { contas: { lanc: [{ id: 'x', n: 1, tipo: 'despesa', nome: 'Curso', valor: 200, data: mes + '-10', pago: false }] }, banco: { saldos: { em: agora - 3600000, contas: [{ nome: 'Nubank', valor: 1000 }], total: 1000, guardado: [], totalGuardado: 0 } } };
+  const c = criarContas({ estado, salvarEstado() {} }), p = c.projecao(), d = criarPainelCasa({ estado, salvarEstado() {}, contas: c }).dados(), txt = c.textoProjecao();
+  assert.equal(p.semDados, true); assert.deepEqual([p.totais.entra, p.totais.contas], [0, 0]); assert.deepEqual(p.faturas, []);
+  assert.equal(p.saldo, 800, '1000 guardado/em conta menos 200 que falta pagar neste mês');
+  assert.equal(p.leituras.saldo.validaEm, estado.banco.saldos.em); assert.equal(p.leituras.saldo.motivo, null);
+  assert.equal(d.projecao.semDados, true); assert.equal(d.projecao.saldo, p.saldo); assert.deepEqual(d.projecao.faturas, []);
+  assert.match(txt, /Nenhuma conta ou entrada lançada para /); assert.match(txt, /Saldo no fim do mês que vem/);
+  // sem nenhuma leitura do banco: diz que não leu; se a última tentativa falhou, mostra quando e por quê
+  const sem = criarContas({ estado: {}, salvarEstado() {} });
+  assert.equal(sem.livre(), null); assert.equal(sem.projecao(), null);
+  assert.match(sem.comando('livre'), /Ainda não li o saldo do banco/); assert.match(sem.textoProjecao(), /Ainda não li o saldo do banco/);
+  const falho = criarContas({ estado: { banco: { leituras: { saldo: { tentativaEm: agora - 300000, motivo: 'Pluggy 500: sem resposta' } } } }, salvarEstado() {} });
+  assert.match(falho.comando('livre'), /Ainda não li o saldo do banco[\s\S]*Última leitura do saldo falhou.*Pluggy 500: sem resposta/);
+  assert.match(falho.textoProjecao(), /Pluggy 500: sem resposta/);
+});
+
 test('renda: salário da Viacredi e VR do RecargaPay; o resto não entra, e saque de cartão não vira VR', () => {
   const { renda } = require('./fluxo'); const { criarContas } = require('./contas');
   const eu = 'Fulano de Tal da Silva', meus = [eu];
@@ -4160,6 +4271,47 @@ test('painel: aba Gastos com lista, paginação, filtros e as mesmas pendências
   assert.equal(tudo.gastos.pendencias[0].n, A.banco.pendentes()[0].n);
   assert.match(tudo.gastos.pendencias[0].texto, /^1\. R\$ 150,00 — Pix enviado Fulano \(2026-12-12\)$/);
   assert.match(tudo.gastos.pendencias[0].texto, new RegExp(A.banco.comando('saidas sem explicacao').split('\n')[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+});
+
+test('painel: falha do banco mantém o lote antigo e expõe última tentativa e motivo sem esconder a idade', async () => {
+  const os = require('os'), espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  let falhaTrs = false, falhaSaldo = false, leituras = 0;
+  const trs = [{ id: 't1', date: '2026-12-10T12:00:00Z', amount: -50, type: 'DEBIT', description: 'Compra no débito|PADARIA', contaTipo: 'BANK' }];
+  const financas = {
+    pluggyOk: () => true, diasDeMeses: () => 125,
+    transacoes: async () => { leituras += 1; if (falhaTrs) throw new Error('Pluggy 500: sem resposta'); return trs; },
+    saldos: async () => { if (falhaSaldo) throw new Error('saldos fora'); return { em: Date.now(), contas: [{ id: 'a', nome: 'Nubank', valor: 1000 }], total: 1000, guardado: [], totalGuardado: 0 }; },
+    nomes: () => ({}),
+  };
+  const painel = require('./painel').criarPainel({ base: os.tmpdir(), estado: {}, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas, tiposAvisos: {}, host: '127.0.0.1', porta: 0, intervaloBanco: 5 });
+  const ate = async (ok, ms = 1500) => { const fim = Date.now() + ms; for (;;) { const d = await painel.dados(); if (ok(d) || Date.now() > fim) return d; await espera(20); } };
+  const primeiro = await painel.dados();
+  assert.equal(primeiro.banco.carregando, true); assert.equal(primeiro.banco.em, null);
+  const bom = await ate((d) => d.banco.em);
+  assert.ok(bom.banco.em > 0); assert.equal(bom.banco.motivo, null); assert.equal(bom.banco.meses.length, 4);
+  assert.equal(bom.banco.leituras.extrato.validaEm, bom.banco.em); assert.ok(bom.banco.leituras.saldo.validaEm > 0);
+  await espera(60); // deixa qualquer leitura em voo terminar antes de derrubar o banco
+  falhaTrs = true; falhaSaldo = true;
+  const ruim = await ate((d) => d.banco.motivo);
+  const emNaFalha = ruim.banco.em, saldoEmBom = ruim.banco.leituras.saldo.validaEm;
+  assert.ok(emNaFalha > 0); assert.ok(emNaFalha < ruim.banco.tentativaEm, 'a tentativa falha é mais nova que o lote válido');
+  assert.match(ruim.banco.motivo, /Pluggy 500/); assert.equal(ruim.banco.leituras.extrato.motivo, ruim.banco.motivo);
+  assert.equal(ruim.banco.meses.length, 4, 'o lote anterior continua disponível');
+  assert.equal(ruim.banco.leituras.saldo.validaEm, saldoEmBom, 'o saldo antigo mantém a idade');
+  // outra tentativa que falha: a hora do lote válido NÃO anda (era esse o defeito)
+  await espera(30);
+  const ruim2 = await ate((d) => d.banco.motivo && d.banco.tentativaEm > ruim.banco.tentativaEm);
+  assert.equal(ruim2.banco.em, emNaFalha, 'leitura falhando não rejuvenesce o extrato');
+  // só o saldo falhou: o extrato é novo, mas o saldo não rejuvenesce e o motivo fica junto dele
+  falhaTrs = false;
+  const parcial = await ate((d) => !d.banco.motivo && d.banco.leituras.saldo && d.banco.leituras.saldo.motivo);
+  assert.ok(parcial.banco.em > emNaFalha, 'o extrato foi lido');
+  assert.equal(parcial.banco.leituras.saldo.validaEm, saldoEmBom);
+  assert.match(parcial.banco.leituras.saldo.motivo, /saldos fora/);
+  falhaSaldo = false;
+  const bom2 = await ate((d) => !d.banco.motivo && d.banco.leituras.saldo && !d.banco.leituras.saldo.motivo && d.banco.leituras.saldo.validaEm > saldoEmBom);
+  assert.equal(bom2.banco.motivo, null); assert.equal(bom2.banco.leituras.saldo.motivo, null);
+  assert.ok(leituras >= 4);
 });
 
 require('./teste-casa');

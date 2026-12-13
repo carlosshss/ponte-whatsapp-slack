@@ -15,6 +15,19 @@ const path = require('path');
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const p2 = (n) => String(n).padStart(2, '0');
 const diaISO = (d = new Date()) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+/** Idade de uma leitura do banco em palavras curtas: "agora", "há 5 min", "há 2 h 10", "há 3 dias". */
+function idadeDe(em, agora = Date.now()) {
+  const ms = Number(em); if (!Number.isFinite(ms) || ms <= 0) return 'sem leitura';
+  const min = Math.floor(Math.max(0, agora - ms) / 60000);
+  if (min < 1) return 'agora';
+  if (min < 60) return `há ${min} min`;
+  const h = Math.floor(min / 60), resto = min % 60;
+  if (h < 24) return `há ${h} h${resto ? ' ' + p2(resto) : ''}`;
+  const d = Math.floor(h / 24);
+  return `há ${d} dia${d === 1 ? '' : 's'}`;
+}
+/** Quando a leitura foi feita, no fuso de quem lê: "13/12 07:10". */
+const quandoDe = (em) => { const d = new Date(Number(em)); return Number.isFinite(d.getTime()) ? `${p2(d.getDate())}/${p2(d.getMonth() + 1)} ${p2(d.getHours())}:${p2(d.getMinutes())}` : '?'; };
 const norm = (x) => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const dias = (a, b) => Math.round((new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / 86400000);
 const num = (s) => { const t = String(s); const v = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : /^\d+\.\d{1,2}$/.test(t) ? t : t.replace(/\./g, '')); return isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : null; };
@@ -268,6 +281,26 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   }
   const jaConciliada = (id) => C.lanc.some((l) => l.conciliado === id);
 
+  /** Última leitura válida, última tentativa e motivo de uma fonte do banco — saldo e faturas envelhecem separados. */
+  function leituraBanco(qual, em) {
+    const L = (estado.banco && estado.banco.leituras) || {}, x = L[qual] || {}, validaEm = Number(em) || Number(x.validaEm) || null;
+    return {
+      validaEm,
+      tentativaEm: Number(x.tentativaEm) || validaEm,
+      motivo: x.motivo ? String(x.motivo).replace(/\s+/g, ' ').slice(0, 120) : null,
+      idadeMs: validaEm ? Math.max(0, Date.now() - validaEm) : null,
+    };
+  }
+  const leiturasDoBanco = () => ({
+    saldo: leituraBanco('saldo', estado.banco && estado.banco.saldos && estado.banco.saldos.em),
+    faturas: leituraBanco('faturas', estado.banco && estado.banco.cartoes && estado.banco.cartoes.em),
+  });
+  /** Contas de meses anteriores que ficaram em aberto: fora do disponível (mesma regra do "a pagar"), mas consultáveis. */
+  function antigasEmAberto(mes = diaISO().slice(0, 7)) {
+    const l = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && !ehPrestacaoCasa(x) && x.data.slice(0, 7) < mes);
+    return { qtd: l.length, total: cent(l.reduce((a, x) => a + x.valor, 0)), entramNoDisponivel: false };
+  }
+
   /** Quanto dá para gastar agora: o que está em conta menos tudo o que já está comprometido. */
   function livre(p = doPainel()) {
     const s = estado.banco && estado.banco.saldos; if (!s) return null;
@@ -279,8 +312,19 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       const fatura = cent(meus.reduce((a, c) => a + c.aVista + (c.fechada ? c.fechada.falta : 0), 0) + (k ? k.parcelas : []).filter((x) => meus.some((c) => c.nome === x.cartao)).reduce((a, x) => a + x.valor, 0));
       return { nome: g.nome, valor: g.valor, fatura, livre: cent(g.valor - fatura) };
     });
-    const cobertas = cent(guardados.reduce((a, g) => a + g.fatura, 0));
-    return { em: s.em, conta: s.total, contas: s.contas.filter((c) => Math.abs(c.valor) >= 0.005), guardado: s.totalGuardado, guardados, abertas: cent(abertas + casa), cartoes: cent(doCartao - cobertas), livre: cent(s.total + s.totalGuardado - abertas - casa - doCartao) };
+    const cobertas = cent(guardados.reduce((a, g) => a + g.fatura, 0)), guardadoLivre = cent(guardados.reduce((a, g) => a + g.livre, 0));
+    const disponivel = cent(s.total + guardadoLivre), compromisso = cent(abertas + casa + doCartao - cobertas), aReceber = cent(p.aReceber.reduce((a, x) => a + x.valor, 0));
+    return {
+      em: s.em, conta: s.total, contas: s.contas.filter((c) => Math.abs(c.valor) >= 0.005), guardado: s.totalGuardado, guardados,
+      abertas: cent(abertas + casa), cartoes: cent(doCartao - cobertas), livre: cent(disponivel - compromisso),
+      // de onde veio cada número: saldo lido do banco, compromisso já lançado e previsão (o que ainda vai entrar fica de fora)
+      composicao: {
+        saldo: { emConta: s.total, guardado: s.totalGuardado, guardadoLivre, total: disponivel },
+        compromisso: { contasEmAberto: cent(abertas + casa), faturas: cent(doCartao - cobertas), total: compromisso },
+        previsao: { aReceber, entraNoDisponivel: false },
+      },
+      antigas: antigasEmAberto(p.mes), leituras: leiturasDoBanco(),
+    };
   }
   /**
    * O mês que vem: parte do que ele tem hoje, tira o que falta pagar neste mês, soma o que deve entrar e tira as contas e as faturas.
@@ -290,32 +334,52 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const p = doPainel(hoje), v = livre(p), k = p.cartoes, h = diaISO(hoje), mes = p.mes, pm = p.proximo.mes; if (!v) return null;
     const { somaMeses } = require('./cartoes'), soma = (l) => cent(l.reduce((s, x) => s + x.valor, 0)), curto = (x) => ({ n: x.n, nome: x.nome, valor: x.valor, data: x.data, origem: origemDe(x) }), ord = (a, b) => a.data.localeCompare(b.data);
     const doProx = doMes(pm).filter((x) => !x.pago).sort(ord), entra = doProx.filter((x) => x.tipo === 'entrada').map(curto), contas = doProx.filter((x) => x.tipo === 'despesa').map(curto);
-    const faltaMes = p.aPagar.filter((x) => x.data.slice(0, 7) === mes).map((x) => ({ nome: x.nome, valor: x.valor })); // deste mês, ainda por pagar
-    if (k && k.casa && !k.casa.paga) faltaMes.push({ nome: 'Casa', valor: k.casa.valor });
+    const faltaMes = p.aPagar.filter((x) => x.data.slice(0, 7) === mes).map((x) => ({ nome: x.nome, valor: x.valor, origem: 'compromisso' })); // deste mês, ainda por pagar
+    if (k && k.casa && !k.casa.paga) faltaMes.push({ nome: 'Casa', valor: k.casa.valor, origem: 'compromisso' });
     const faturas = []; let aMais = 0;
     for (const c of k ? k.lista : []) {
       const daqui = c.vence && c.vence.slice(0, 7) === mes, parc = k.parcelas.filter((x) => x.cartao === c.nome);
-      if (c.fechada && c.fechada.falta) (c.fechada.vence.slice(0, 7) <= mes ? faltaMes : faturas).push({ nome: 'Fatura ' + c.nome, valor: c.fechada.falta, vence: c.fechada.vence });
+      if (c.fechada && c.fechada.falta) (c.fechada.vence.slice(0, 7) <= mes ? faltaMes : faturas).push({ nome: 'Fatura ' + c.nome, valor: c.fechada.falta, vence: c.fechada.vence, origem: 'compromisso' });
       if (daqui) { // esta fatura ainda vence neste mês; no próximo só se sabe das parcelas que continuam
-        if (c.aVista + soma(parc)) faltaMes.push({ nome: 'Fatura ' + c.nome, valor: cent(c.aVista + soma(parc)) });
-        const seguem = soma(parc.filter((x) => x.faltam > 1)); faturas.push({ nome: c.nome, valor: seguem, compras: 0, parcelas: seguem, vence: somaMeses(c.vence, 1) });
-      } else faturas.push({ nome: c.nome, valor: cent(c.aVista + soma(parc)), compras: c.aVista, parcelas: soma(parc), vence: c.vence, fecha: c.fecha || null });
+        if (c.aVista + soma(parc)) faltaMes.push({ nome: 'Fatura ' + c.nome, valor: cent(c.aVista + soma(parc)), origem: 'compromisso' });
+        const seguem = soma(parc.filter((x) => x.faltam > 1)); faturas.push({ nome: c.nome, valor: seguem, compras: 0, parcelas: seguem, vence: somaMeses(c.vence, 1), origem: 'compromisso' });
+      } else faturas.push({ nome: c.nome, valor: cent(c.aVista + soma(parc)), compras: c.aVista, parcelas: soma(parc), vence: c.vence, fecha: c.fecha || null, origem: 'compromisso' });
       const fecha = c.fecha; if (fecha && fecha > h && c.aVista > 0) aMais += c.aVista / Math.max(5, dias(h, somaMeses(fecha, -1))) * dias(fecha, h);
     }
-    const entraMes = p.aReceber.map((x) => ({ nome: x.nome, valor: x.valor })), disponivel = cent(v.conta + v.guardado), t = { entra: soma(entra), contas: soma(contas), cartoes: soma(faturas), faltaMes: soma(faltaMes), entraMes: soma(entraMes) };
+    const entraMes = p.aReceber.map((x) => ({ nome: x.nome, valor: x.valor, origem: 'previsao' })), disponivel = cent(v.conta + v.guardado), t = { entra: soma(entra), contas: soma(contas), cartoes: soma(faturas), faltaMes: soma(faltaMes), entraMes: soma(entraMes) };
     const doMesSo = cent(t.entra - t.contas - t.cartoes), saldo = cent(disponivel + t.entraMes - t.faltaMes + doMesSo);
     aMais = Math.round(aMais);
-    return { mes: pm, mesAtual: mes, em: v.em, cartoesEm: k ? k.em : null, disponivel, faltaMes, entraMes, entra, contas, faturas, totais: t, doMes: doMesSo, saldo, noRitmo: aMais >= 1 ? { aMais, cartoes: cent(t.cartoes + aMais), saldo: cent(saldo - aMais) } : null };
+    return {
+      mes: pm, mesAtual: mes, em: v.em, cartoesEm: k ? k.em : null,
+      disponivel, faltaMes, entraMes, entra, contas, faturas, totais: t, doMes: doMesSo, saldo,
+      // a mesma separação do "livre": saldo do banco, compromisso já conhecido e previsão dos lançamentos
+      composicao: {
+        saldo: { disponivel, total: disponivel, emConta: v.conta, guardado: v.guardado },
+        compromisso: { faltaMes: t.faltaMes, faturas: t.cartoes, total: cent(t.faltaMes + t.cartoes) },
+        previsao: { entraMes: t.entraMes, entra: t.entra, contas: t.contas, doMes: doMesSo, saldo },
+      },
+      antigas: v.antigas, semDados: doProx.length === 0, leituras: v.leituras,
+      noRitmo: aMais >= 1 ? { aMais, cartoes: cent(t.cartoes + aMais), saldo: cent(saldo - aMais) } : null,
+    };
   }
+  /** Sem saldo lido: se houve tentativa e ela falhou, diz quando e por quê. */
+  function avisoSemSaldo() {
+    const x = leiturasDoBanco().saldo;
+    return x.motivo ? `\n⚠️ Última leitura do saldo falhou${x.tentativaEm ? ` em ${quandoDe(x.tentativaEm)}` : ''}: ${x.motivo}.` : '';
+  }
+  const lidoEm = (x, plural = false) => (x.validaEm ? `${plural ? 'lidas' : 'lido'} em ${quandoDe(x.validaEm)}, ${idadeDe(x.validaEm)}` : 'sem leitura registrada');
+  const leituraFalhou = (rotulo, x) => (x.motivo ? `\n⚠️ Última leitura ${rotulo} falhou${x.tentativaEm ? ` em ${quandoDe(x.tentativaEm)}` : ''}: ${x.motivo}.` : '');
   /** A aba "Próximo mês" do painel em poucas linhas (menu do número de avisos). */
   function textoProjecao(hoje = new Date()) {
-    const p = projecao(hoje); if (!p) return '🏦 Ainda não li o saldo do banco. Tente em alguns minutos.';
+    const p = projecao(hoje); if (!p) return '🏦 Ainda não li o saldo do banco. Tente em alguns minutos.' + avisoSemSaldo();
     const t = p.totais, sinal = (x) => (x < 0 ? '🔴 -' : '🟢 +') + brl(Math.abs(x)), nomes = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
-    return `🔮 *${nomes[Number(p.mes.slice(5)) - 1][0].toUpperCase() + nomes[Number(p.mes.slice(5)) - 1].slice(1)}*\nEntra: 🟢 +${brl(t.entra)}\nContas: 🔴 -${brl(t.contas)}\nCartões até agora: 🔴 -${brl(t.cartoes)}\nSó o mês: ${sinal(p.doMes)}\n\nDisponível hoje: ${sinal(p.disponivel)}${t.faltaMes ? `\nAinda falta pagar este mês: 🔴 -${brl(t.faltaMes)}` : ''}${t.entraMes ? `\nAinda entra este mês: 🟢 +${brl(t.entraMes)}` : ''}\n*Saldo no fim do mês que vem: ${sinal(p.saldo)}*${p.noRitmo ? `\nSe os cartões seguirem neste ritmo: ${sinal(p.noRitmo.saldo)}` : ''}`;
+    const nome = nomes[Number(p.mes.slice(5)) - 1];
+    return `🔮 *${nome[0].toUpperCase() + nome.slice(1)}*${p.semDados ? `\nNenhuma conta ou entrada lançada para ${nome}.` : ''}\nEntra (previsão): 🟢 +${brl(t.entra)}\nContas (previsão): 🔴 -${brl(t.contas)}\nCartões até agora (compromisso, faturas ${lidoEm(p.leituras.faturas, true)}): 🔴 -${brl(t.cartoes)}\nSó o mês (previsão): ${sinal(p.doMes)}\n\nDisponível hoje (saldo ${lidoEm(p.leituras.saldo)}): ${sinal(p.disponivel)}${t.faltaMes ? `\nAinda falta pagar este mês (compromisso): 🔴 -${brl(t.faltaMes)}` : ''}${t.entraMes ? `\nAinda entra este mês (previsão): 🟢 +${brl(t.entraMes)}` : ''}\n*Saldo no fim do mês que vem (previsão): ${sinal(p.saldo)}*${p.noRitmo ? `\nSe os cartões seguirem neste ritmo (previsão): ${sinal(p.noRitmo.saldo)}` : ''}${p.antigas.qtd ? `\nContas de meses anteriores em aberto: ${brl(p.antigas.total)} (${p.antigas.qtd}) — não entram no disponível.` : ''}${leituraFalhou('do saldo', p.leituras.saldo)}${leituraFalhou('das faturas', p.leituras.faturas)}`;
   }
   function textoLivre() {
-    const v = livre(); if (!v) return '🏦 Ainda não li o saldo do banco. Tente em alguns minutos.';
-    return `💵 *Livre agora: ${brl(v.livre)}*\nEm conta: ${brl(v.conta)}\nContas em aberto: -${brl(v.abertas)}\nPróximas faturas${v.guardados.some((g) => g.fatura) ? ' dos outros cartões' : ' dos cartões'} e parceladas: -${brl(v.cartoes)}${v.guardados.map((g) => `\nGuardado em ${g.nome}${g.fatura ? `, menos a fatura (${brl(g.valor)} - ${brl(g.fatura)})` : ''}: ${brl(g.livre)}`).join('')}`;
+    const v = livre(); if (!v) return '🏦 Ainda não li o saldo do banco. Tente em alguns minutos.' + avisoSemSaldo();
+    const l = v.leituras, quais = v.guardados.some((g) => g.fatura) ? ' dos outros cartões' : ' dos cartões';
+    return `💵 *Livre agora: ${brl(v.livre)}*\nEm conta: ${brl(v.conta)} (saldo ${lidoEm(l.saldo)})\nContas em aberto neste mês (compromisso): -${brl(v.abertas)}\nPróximas faturas${quais} e parceladas: -${brl(v.cartoes)} (faturas ${lidoEm(l.faturas, true)})${v.guardados.map((g) => `\nGuardado em ${g.nome}${g.fatura ? `, menos a fatura (${brl(g.valor)} - ${brl(g.fatura)})` : ''}: ${brl(g.livre)}`).join('')}${v.composicao.previsao.aReceber ? `\nA receber (previsão, não entra no livre): ${brl(v.composicao.previsao.aReceber)}` : ''}${v.antigas.qtd ? `\nContas de meses anteriores em aberto: ${brl(v.antigas.total)} (${v.antigas.qtd}) — não entram no disponível.` : ''}${leituraFalhou('do saldo', l.saldo)}${leituraFalhou('das faturas', l.faturas)}`;
   }
 
   /**
