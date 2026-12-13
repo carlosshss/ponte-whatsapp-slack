@@ -268,20 +268,36 @@ function criarAgente(d) {
   // Quando o pedido chega pelo número de avisos (balcão), a resposta sai por lá — não no grupo.
   let destinoForcado = null;
 
-  /** rapida: { sim, nao, livre } = o comando que um "sim"/"não" (ou o próximo texto) do dono significa. Vale só enquanto esta for a ÚLTIMA mensagem da ponte no grupo. soGrupo: nunca desvia para o número de avisos. */
+  /** rapida: { sim, nao, livre } = o comando que um "sim"/"não" (ou o próximo texto) do dono significa. Vale só enquanto esta for a ÚLTIMA mensagem da ponte no grupo. soGrupo: nunca desvia para o número de avisos.
+   *  Devolve o desfecho real: { canal: 'grupo'|'slack'|'canal', entregue, motivo? }. Quem chama (inclusive o fallback do número de avisos) não recebe mais "nada" como se tivesse saído. */
   async function noGrupo(texto, { slack = false, citar = null, rapida = null, soGrupo = false } = {}) {
     if (destinoForcado && !soGrupo) {
-      try { await destinoForcado(texto); } catch (e) { log(`! resposta no canal: ${e.message}`); }
-      return;
+      try {
+        const r = await destinoForcado(texto);
+        const entregue = !(r === false || r === 'mudo' || r === 'em espera' || (r && typeof r === 'object' && r.entregue === false));
+        return { canal: 'canal', entregue, ...(entregue ? {} : { motivo: 'o canal do dono não confirmou a entrega' }) };
+      } catch (e) { log(`! resposta no canal: ${e.message}`); return { canal: 'canal', entregue: false, motivo: e.message }; }
     }
     if (rapida) estado.perguntaRapida = { ...rapida, em: Date.now() }; else delete estado.perguntaRapida;
+    let entregue = false, canal = null, motivo = null;
     if (grupoId) {
       try {
         const m = await wa.sendMessage(grupoId, `${P} ${texto}`, citar ? { quotedMessageId: citar } : {});
         if (m && m.id) minhas.add(m.id._serialized);
-      } catch (e) { log(`! grupo: ${e.message}`); }
+        entregue = true; canal = 'grupo';
+      } catch (e) { log(`! grupo: ${e.message}`); motivo = e.message; }
     }
-    if (slack || !grupoId) await d.avisarSlack(texto).catch(() => {});
+    if (slack || !grupoId) {
+      if (!d.avisarSlack) { if (!entregue) motivo = motivo || 'o Slack não está disponível'; }
+      else {
+        try {
+          const r = await d.avisarSlack(texto);
+          if (r === false) { if (!entregue) motivo = motivo || 'o Slack não confirmou a entrega'; }
+          else { entregue = true; canal = canal || 'slack'; }
+        } catch (e) { log(`! aviso no Slack: ${e.message}`); if (!entregue) motivo = motivo || e.message; }
+      }
+    }
+    return { canal, entregue, ...(entregue ? {} : { motivo: motivo || 'nenhum canal confirmou a entrega' }) };
   }
 
   /** Enquete no grupo (para tocar em vez de escrever). Devolve false se não deu: quem chama já deixou o texto com a saída por escrito. */

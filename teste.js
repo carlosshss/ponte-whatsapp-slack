@@ -1403,7 +1403,7 @@ async function avisosComSoqueteFalso(t, agora) {
   t.mock.method(motores, 'criarMotorBaileys', (op) => criarMotorBaileys({ ...op, carregarBaileys: async () => B }));
   const avisos = criarAvisos({
     base: __dirname, estado: { avisos: { ativo: true, tipos: { emails: false } } }, salvarEstado() {}, log() {},
-    destino: () => '200@c.us', fallback: async (texto) => grupo.push(texto),
+    destino: () => '200@c.us', fallback: async (texto) => { grupo.push(texto); return 'grupo'; },
   });
   const drenar = () => new Promise(setImmediate);
   await drenar();
@@ -1424,20 +1424,130 @@ test('avisos: agrupa textos do minuto em ordem, filtra tipos mudos e mantém a e
   t.mock.timers.tick(56799);
   const mercado = avisos.enviar('🛒 Boa oferta', 'mercado');
   assert.equal(envios.length, 1);
-  t.mock.timers.tick(1);
+  t.mock.timers.tick(1); // despacha o lote do minuto
+  await drenar();
+  t.mock.timers.tick(4000); // "digitando" e envio pelo número de avisos
   assert.deepEqual(await Promise.all([prazo, mercado]), ['avisos', 'avisos']);
   assert.deepEqual(envios[1], { jid: '200@s.whatsapp.net', corpo: { text: '🔔 📌 Prazo hoje\n🛒 Boa oferta' } });
 
   const resumo = avisos.enviar('☀️ Resumo do minuto seguinte', 'resumos');
-  t.mock.timers.tick(56000);
+  t.mock.timers.tick(56000); // despacha o lote seguinte
   const outraEnquete = avisos.enquete('Outra enquete', ['Sim', 'Não'], 'agua');
   await drenar();
-  t.mock.timers.tick(2200);
+  t.mock.timers.tick(8000);
+  await drenar();
+  t.mock.timers.tick(4000); // intervalo entre envios do número de avisos
+  await drenar();
+  t.mock.timers.tick(4000); // "digitando" da enquete
   assert.equal(await outraEnquete, true);
-  t.mock.timers.tick(1800);
-  assert.equal(await resumo, 'grupo');
-  assert.deepEqual(grupo, ['☀️ Resumo do minuto seguinte']);
-  assert.equal(envios.length, 3);
+  assert.equal(await resumo, 'avisos');
+  assert.deepEqual(grupo, []);
+  assert.equal(envios.length, 4);
+  assert.deepEqual(envios[2], { jid: '200@s.whatsapp.net', corpo: { text: '🔔 ☀️ Resumo do minuto seguinte' } });
+});
+
+test('avisos: "grupo" só quando o fallback confirma a entrega (falha escondida não vira sucesso)', async () => {
+  const os = require('os'), path = require('path'), base = os.tmpdir();
+  const criar = (fallback) => require('./avisos').criarAvisos({
+    base, estado: { avisos: { ativo: false } }, salvarEstado() {}, log() {}, destino: () => null, fallback,
+  });
+  // O fallback devolve "nada" (como o agente antigo): antes isso virava "grupo", mesmo sem envio nenhum.
+  const semRetorno = criar(async () => {});
+  assert.equal(await semRetorno.enviar('Aviso fictício sem confirmação', 'mercado', { imediato: true }), false);
+  const recusa = criar(async () => ({ canal: 'grupo', entregue: false, motivo: 'grupo fictício fora do ar' }));
+  assert.equal(await recusa.enviar('Outro aviso fictício recusado', 'mercado', { imediato: true }), false);
+  const excecao = criar(async () => { throw new Error('WhatsApp fictício fora do ar'); });
+  assert.equal(await excecao.enviar('Mais um aviso fictício com erro', 'mercado', { imediato: true }), false);
+  const confirmado = criar(async () => ({ canal: 'grupo', entregue: true }));
+  assert.equal(await confirmado.enviar('Aviso fictício entregue no grupo', 'mercado', { imediato: true }), 'grupo');
+  const stringConfirmada = criar(async () => 'grupo');
+  assert.equal(await stringConfirmada.enviar('Outro aviso fictício entregue', 'mercado', { imediato: true }), 'grupo');
+});
+
+test('avisos: falha transitória de aviso privado não desvia para o grupo e o reenvio é idempotente', async (t) => {
+  const { avisos, s, envios, grupo, drenar } = await avisosComSoqueteFalso(t, 1000);
+  s.ev.emit('connection.update', { connection: 'open' });
+  const original = s.sendMessage;
+  s.sendMessage = async () => { throw new Error('rede fictícia caiu'); };
+  // o envio imediato "digita" antes; com o relógio falso é preciso avançar o tempo e deixar as promessas rodarem
+  const entregarComDigitacao = async (promessa) => { await drenar(); t.mock.timers.tick(9000); return promessa; };
+  const texto = '🏦 Aviso fictício: saída de R$ 10,00 na conta de teste';
+  assert.equal(await entregarComDigitacao(avisos.enviar(texto, 'banco', { imediato: true })), 'em espera');
+  assert.equal(await avisos.enviar(texto, 'banco', { imediato: true }), 'em espera', 'o mesmo aviso não entra duas vezes na espera');
+  assert.equal(avisos.pendentes(), 1, 'reenvio idempotente: uma cópia por aviso');
+  assert.deepEqual(grupo, [], 'aviso privado não muda de destino sozinho');
+  assert.match(await avisos.comando('avisos status'), /1 aviso\(s\) privado\(s\) em espera/);
+  s.sendMessage = original;
+  t.mock.timers.tick(60000); // 1º reenvio, no mesmo destino
+  await drenar();
+  t.mock.timers.tick(9000); // "digitando" e envio
+  await drenar();
+  assert.equal(avisos.pendentes(), 0);
+  assert.equal(envios.length, 1, 'entregue uma vez só, mesmo com duas tentativas na espera');
+  assert.equal(envios[0].jid, '200@s.whatsapp.net');
+  assert.match(envios[0].corpo.text, /Aviso fictício/);
+  assert.deepEqual(grupo, []);
+});
+
+test('avisos: aviso comum com falha transitória cai no grupo e devolve o desfecho confirmado', async (t) => {
+  const { avisos, s, envios, grupo, drenar } = await avisosComSoqueteFalso(t, 1000);
+  s.ev.emit('connection.update', { connection: 'open' });
+  const original = s.sendMessage;
+  s.sendMessage = async () => { throw new Error('rede fictícia caiu'); };
+  const entrega = avisos.enviar('🛒 Oferta fictícia de mercado', 'mercado', { imediato: true });
+  await drenar();
+  t.mock.timers.tick(9000); // "digitando" e falha transitória
+  assert.equal(await entrega, 'grupo');
+  assert.deepEqual(grupo, ['🛒 Oferta fictícia de mercado']);
+  assert.equal(envios.length, 0);
+  s.sendMessage = original;
+});
+
+test('agente: noGrupo devolve o desfecho real (grupo, Slack ou falha) em vez de engolir o erro', async () => {
+  const { criarAgente } = require('./agente');
+  const G = 'grupo-ficticio@g.us';
+  const chat = { id: { _serialized: G }, name: 'Meu', isGroup: true };
+  let grupoFalha = false, ultimoSlack = null, slackResposta = true;
+  const wa = {
+    getChats: async () => [chat],
+    sendMessage: async () => { if (grupoFalha) throw new Error('grupo fictício fora do ar'); return { id: { _serialized: 'mensagem-ficticia-1' } }; },
+  };
+  const agente = criarAgente({ cfg: { grupoComando: 'Meu' }, estado: { missoes: {} }, salvarEstado() {}, log() {}, wa,
+    enfileirar: () => Promise.resolve(),
+    avisarSlack: async (t) => { ultimoSlack = t; return slackResposta; } });
+  await agente.iniciar();
+  assert.deepEqual(await agente.avisarNoGrupo('Aviso fictício no grupo'), { canal: 'grupo', entregue: true });
+  grupoFalha = true;
+  const falhou = await agente.avisarNoGrupo('Aviso fictício que não saiu');
+  assert.equal(falhou.entregue, false);
+  assert.equal(falhou.canal, null);
+  assert.match(falhou.motivo, /grupo fictício fora do ar/);
+  assert.deepEqual(await agente.avisarNoGrupo('Aviso fictício pelo Slack', { slack: true }), { canal: 'slack', entregue: true });
+  assert.equal(ultimoSlack, 'Aviso fictício pelo Slack');
+  slackResposta = false;
+  assert.equal((await agente.avisarNoGrupo('Aviso fictício sem Slack', { slack: true })).entregue, false);
+  // sem grupo conectado, o Slack é o único canal: o desfecho dele é o que vale
+  const semGrupo = criarAgente({ cfg: {}, estado: { missoes: {} }, salvarEstado() {}, log() {},
+    wa: { sendMessage: async () => { throw new Error('não deveria usar o grupo'); } }, avisarSlack: async () => true });
+  assert.deepEqual(await semGrupo.avisarNoGrupo('Aviso fictício só no Slack'), { canal: 'slack', entregue: true });
+  const semCanal = criarAgente({ cfg: {}, estado: { missoes: {} }, salvarEstado() {}, log() {}, wa: {} });
+  const nada = await semCanal.avisarNoGrupo('Aviso fictício sem canal nenhum');
+  assert.equal(nada.entregue, false);
+});
+
+test('avisos + agente: quando o grupo falha de verdade, a entrega não volta como "grupo"', async () => {
+  const { criarAgente } = require('./agente');
+  const os = require('os'), path = require('path');
+  const agente = criarAgente({ cfg: { grupoComando: 'Meu' }, estado: { missoes: {} }, salvarEstado() {}, log() {},
+    enfileirar: () => Promise.resolve(),
+    wa: { getChats: async () => [{ id: { _serialized: 'grupo-ficticio@g.us' }, name: 'Meu', isGroup: true }], sendMessage: async () => { throw new Error('grupo fictício fora do ar'); } },
+    avisarSlack: async () => false });
+  await agente.iniciar();
+  const avisos = require('./avisos').criarAvisos({
+    base: os.tmpdir(), estado: { avisos: { ativo: false } }, salvarEstado() {}, log() {}, destino: () => null,
+    fallback: (texto) => agente.avisarNoGrupo(texto, { soGrupo: true }),
+  });
+  assert.equal(await avisos.enviar('Aviso fictício que não saiu em lugar nenhum', 'mercado', { imediato: true }), false);
 });
 
 test('avisos foto: o grupo aceita legenda e citação do dono com Baileys conectado', async (t) => {
