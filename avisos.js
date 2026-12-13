@@ -3,6 +3,7 @@
 // Pedidos e conversas continuam no grupo "Meu". Se a sessão de avisos não estiver pronta, o aviso cai no grupo.
 // Comandos no grupo: avisos ligar | avisos desligar | avisos status | avisos teste | avisos foto
 
+const { semDicas } = require('./menu');
 const MINUTO = 60000;
 
 const TIPOS = {
@@ -34,6 +35,13 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
     if (cand.includes(meu)) { const lid = String(m.key.remoteJid || '').endsWith('@lid') ? String(m.key.remoteJid).split('@')[0] : ''; if (lid && A.donoLid !== lid) { A.donoLid = lid; salvarEstado(); } return true; }
     return !!(A.donoLid && cand.includes(A.donoLid));
   };
+  /** Resposta do dono: texto, { texto, depois } (manda o texto e depois a enquete de volta) ou true (já respondeu por conta própria). */
+  async function entregarResposta(resp, mandar) {
+    if (!resp || resp === true) return;
+    const texto = typeof resp === 'object' ? resp.texto : resp;
+    if (texto) await mandar(texto);
+    if (resp.depois) await resp.depois();
+  }
   function iniciarBaileys() {
     if (mb) return;
     mb = require('./avisos-baileys').criarMotorBaileys({
@@ -55,10 +63,10 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
           return;
         }
         if (!A.ativo || !aoReceber) return;
-        try { const resp = await aoReceber(msg); if (resp) await ctx.responder(m.key.remoteJid, resp); }
+        try { await entregarResposta(await aoReceber(msg), (x) => ctx.responder(m.key.remoteJid, x)); }
         catch (e) { log(`! avisos: ${e.message}`); try { await ctx.responder(m.key.remoteJid, `⚠️ ${e.message}`); } catch { /* ignora */ } }
       },
-      onVoto: async (opcao, jid, ctx) => { if (!A.ativo || !aoVotar) return; const resp = await aoVotar(opcao); if (resp) await ctx.responder(jid, resp); },
+      onVoto: async (opcao, jid, ctx) => { if (!A.ativo || !aoVotar) return; try { await entregarResposta(await aoVotar(opcao, ctx.enquete), (x) => ctx.responder(jid, x)); } catch (e) { log(`! avisos: toque: ${e.message}`); await ctx.responder(jid, '⚠️ Não deu certo agora. Tente de novo daqui a pouco.').catch(() => {}); } },
       onGrupo: aoGrupo,
     });
     cli = { baileys: true, aguardando: true };
@@ -94,8 +102,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
         const ct = await msg.getContact().catch(() => null);
         const numero = ct && (ct.number || (ct.id && ct.id.user)) || String(msg.from).split('@')[0];
         if (!meu || numero !== meu) return; // só responde ao dono
-        const resp = await aoReceber(msg);
-        if (resp) await cli.sendMessage(msg.from, resp);
+        await entregarResposta(await aoReceber(msg), (x) => cli.sendMessage(msg.from, x));
       } catch (e) {
         log(`! avisos: ${e.message}`);
         try { await cli.sendMessage(msg.from, `⚠️ ${e.message}`); } catch { /* ignora */ }
@@ -111,8 +118,8 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
           const ct = await cli.getContactById(voto.voter).catch(() => null);
           if (!ct || ct.number !== (alvo || '').split('@')[0]) return;
         }
-        const resp = await aoVotar(voto.selectedOptions[0].name);
-        if (resp) await cli.sendMessage(voto.voter, resp);
+        const id = voto.parentMessage && voto.parentMessage.id && voto.parentMessage.id._serialized;
+        await entregarResposta(await aoVotar(voto.selectedOptions[0].name, id), (x) => cli.sendMessage(voto.voter, x));
       } catch (e) { log(`! avisos: voto: ${e.message}`); }
     });
     cli.on('disconnected', (m) => { pronto = false; log(`! avisos: desconectado (${m}). Os avisos voltam a sair no grupo.`); try { cli.destroy(); } catch { /* já fechado */ } cli = null; });
@@ -124,7 +131,9 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
     const alvo = destino();
     if (A.ativo && estaPronto() && alvo && cli) {
       if (mesmoNumero(alvo)) throw new Error('o número de avisos é o mesmo do principal');
-      try { if (mb) await mb.enviarTexto(jidDono(), `🔔 ${texto}`, null, limite); else await cli.sendMessage(alvo, `🔔 ${texto}`); return 'avisos'; }
+      // aqui se responde por toque: a dica "mande *comando*" sai do texto e vira o caminho do menu
+      const limpo = semDicas(texto), visto = limpo === texto ? texto : `${limpo}\n_Para responder, mande *oi* e toque no menu._`;
+      try { if (mb) await mb.enviarTexto(jidDono(), `🔔 ${visto}`, null, limite); else await cli.sendMessage(alvo, `🔔 ${visto}`); return 'avisos'; }
       catch (e) { log(`! avisos: envio falhou (${e.message}); usando o grupo`); }
     }
     await fallback(texto);
@@ -166,6 +175,15 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
       await cli.sendMessage(alvo, new Poll(`🔔 ${titulo}`, opcoes, { allowMultipleAnswers: false }));
       return true;
     } catch (e) { log(`! avisos: enquete falhou (${e.message})`); return false; }
+  }
+  /** Tela do menu: devolve o código da enquete (para saber depois qual foi tocada) ou null se não deu. */
+  async function telaMenu(titulo, opcoes) {
+    const alvo = destino();
+    if (!(A.ativo && estaPronto() && alvo && cli)) return null;
+    if (mb) { const r = await mb.enviarEnquete(jidDono(), titulo, opcoes, { resposta: true }); return (r && r.key && r.key.id) || null; }
+    const { Poll } = require('whatsapp-web.js');
+    const r = await cli.sendMessage(alvo, new Poll(titulo, opcoes, { allowMultipleAnswers: false }));
+    return (r && r.id && r.id._serialized) || null;
   }
   async function trocarFoto(msg) {
     const atual = mb;
@@ -223,6 +241,6 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
   }
 
   if (A.ativo) iniciar();
-  return { enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
+  return { telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
 }
 module.exports = { criarAvisos, TIPOS };

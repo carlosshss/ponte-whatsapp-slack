@@ -44,7 +44,7 @@ function nomesVotados(mensagemDaEnquete, voto) {
 }
 
 function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = null, onVoto, onCaiu, pasta = '.sessao-avisos-baileys', carregarBaileys = () => import('@whiskeysockets/baileys') }) {
-  let sock = null, parado = false, tentativas = 0, enviosHora = [];
+  let sock = null, parado = false, tentativas = 0, enviosHora = [], respostasHora = [];
   let fila = Promise.resolve();
   let ultimoEnvio = -Infinity;
   const enquetes = new Map(); // id -> mensagem (para decifrar os votos)
@@ -137,7 +137,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
           }
           const msg = paraMsg(m, B, s, logger);
           if (!msg) continue;
-          await onMensagem(msg, m, { responder: (jid, texto) => enviarTexto(jid, texto, m.key) });
+          await onMensagem(msg, m, { responder: (jid, texto) => enviarTexto(jid, texto, m.key, undefined, true) });
         } catch (e) { log(`! avisos: ${e.message}`); }
       }
     });
@@ -163,7 +163,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
             if (votosVistos.has(idVoto)) continue;
             votosVistos.add(idVoto); if (votosVistos.size > 500) votosVistos.delete(votosVistos.values().next().value);
             log(`avisos: toque na enquete: "${escolhidas[0]}".`);
-            await onVoto(escolhidas[0], original.jid, { responder: (jid, texto) => enviarTexto(jid, texto) });
+            await onVoto(escolhidas[0], original.jid, { enquete: up.key.id, responder: (jid, texto) => enviarTexto(jid, texto, null, undefined, true) });
           }
         } catch (e) { log(`! avisos: voto: ${e.message}`); }
       }
@@ -186,18 +186,21 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     };
   }
 
-  async function digitar(s, jid, tamanho, chaveLida) {
+  async function digitar(s, jid, tamanho, chaveLida, rapido = false) {
     try {
-      if (chaveLida) { await dorme(entre(1000, 3000)); await s.readMessages([chaveLida]); }
+      if (chaveLida) { await dorme(rapido ? entre(300, 800) : entre(1000, 3000)); await s.readMessages([chaveLida]); }
       await s.presenceSubscribe(jid);
       await s.sendPresenceUpdate('composing', jid);
-      await dorme(Math.min(8000, entre(1500, 2500) + tamanho * 35));
+      await dorme(rapido ? Math.min(2000, entre(400, 800) + tamanho * 4) : Math.min(8000, entre(1500, 2500) + tamanho * 35));
       await s.sendPresenceUpdate('paused', jid);
     } catch { /* presença é só aparência */ }
   }
 
-  /** Serializa as operações do número de avisos e aplica o espaçamento e o limite de 40/h. */
-  function enfileirar(acao, { jid, tamanho, chaveLida, limite = Infinity } = {}) {
+  /**
+   * Serializa as operações do número de avisos e aplica o espaçamento e o limite de 40/h. Resposta a um toque ou pedido do dono
+   * (resposta = true) é conversa, não aviso: espaço menor e conta à parte (150/h), para o menu não travar nem tirar a vez dos avisos.
+   */
+  function enfileirar(acao, { jid, tamanho, chaveLida, limite = Infinity, resposta = false } = {}) {
     if (!ligado()) return Promise.reject(new Error('avisos desconectado'));
     const s = sock;
     const erroPrazo = 'acabou o tempo de espera do aviso';
@@ -210,17 +213,19 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
       conferir();
       const agora = Date.now();
       enviosHora = enviosHora.filter((t) => agora - t < 3600000);
-      if (enviosHora.length >= 40) throw new Error('limite de 40 envios por hora no número de avisos');
-      const sobra = 4000 - (agora - ultimoEnvio);
+      respostasHora = respostasHora.filter((t) => agora - t < 3600000);
+      if (resposta && respostasHora.length >= 150) throw new Error('limite de 150 respostas por hora no número de avisos');
+      if (!resposta && enviosHora.length >= 40) throw new Error('limite de 40 envios por hora no número de avisos');
+      const sobra = (resposta ? 900 : 4000) - (agora - ultimoEnvio);
       if (sobra > 0) {
         if (agora + sobra >= limite) throw new Error(erroPrazo);
-        await dorme(sobra + (agora + sobra + 1500 < limite ? entre(0, 1500) : 0));
+        await dorme(sobra + (agora + sobra + 1500 < limite ? entre(0, resposta ? 300 : 1500) : 0));
       }
       conferir();
-      if (jid && limite - Date.now() > 8000) await digitar(s, jid, tamanho, chaveLida);
+      if (jid && limite - Date.now() > 8000) await digitar(s, jid, tamanho, chaveLida, resposta);
       conferir();
       clearTimeout(timer); // a entrega já começou; não deve sair também no grupo por causa do prazo da fila
-      enviosHora.push(Date.now());
+      (resposta ? respostasHora : enviosHora).push(Date.now());
       try { return await acao(s); }
       finally { ultimoEnvio = Date.now(); }
     });
@@ -232,13 +237,13 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     });
     return Promise.race([envio, prazo]).finally(() => clearTimeout(timer));
   }
-  function enviarTexto(jid, texto, chaveLida = null, limite) {
+  function enviarTexto(jid, texto, chaveLida = null, limite, resposta = false) {
     const text = String(texto);
-    return enfileirar((s) => s.sendMessage(jid, { text }), { jid, tamanho: text.length, chaveLida, limite });
+    return enfileirar((s) => s.sendMessage(jid, { text }), { jid, tamanho: text.length, chaveLida, limite, resposta });
   }
-  async function enviarEnquete(jid, titulo, opcoes) {
-    const r = await enfileirar((s) => s.sendMessage(jid, { poll: { name: titulo, values: opcoes, selectableCount: 1 } }), { jid, tamanho: 20 });
-    if (r && r.key) { enquetes.set(r.key.id, { message: r.message, jid }); if (enquetes.size > 40) enquetes.delete(enquetes.keys().next().value); guardarEnquetes(); }
+  async function enviarEnquete(jid, titulo, opcoes, { resposta = false } = {}) {
+    const r = await enfileirar((s) => s.sendMessage(jid, { poll: { name: titulo, values: opcoes, selectableCount: 1 } }), { jid, tamanho: 20, resposta });
+    if (r && r.key) { enquetes.set(r.key.id, { message: r.message, jid }); if (enquetes.size > 160) enquetes.delete(enquetes.keys().next().value); guardarEnquetes(); }
     return r;
   }
   function trocarFoto(imagem) {

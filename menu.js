@@ -1,0 +1,354 @@
+'use strict';
+/**
+ * Menus por toque do número de avisos (pedido do dono, 12/12): nada de comando digitado. Qualquer "oi" abre o menu; cada tela é
+ * uma enquete e cada resposta termina com o caminho de volta. Só se escreve (ou fala) o que não dá para tocar: um nome, um
+ * endereço, um valor fora da lista. O grupo "Meu" não usa isto: lá continua a conversa com a IA.
+ *
+ * Cada enquete guarda o próprio mapa opção -> ação, pelo código dela. Assim um toque antigo nunca vira outra coisa.
+ */
+const { normalizarOpcao } = require('./util');
+
+const p2 = (n) => String(n).padStart(2, '0');
+const brl = (v) => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const curto = (s, n = 45) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+const diaMes = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
+const iso = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+const br = (s) => diaMes(s) + '/' + s.slice(0, 4);
+const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const MAX = 12; // o WhatsApp aceita 12 opções por enquete
+const TITULO_MAX = 240; // e 255 letras na pergunta
+const VOLTA = '☰ Menu principal', CANCELA = '✖️ Cancelar';
+const FORA = '⚠️ Não consegui abrir o menu agora. Mande *oi* daqui a um minuto.';
+const GASTOS = [['🛒 Mercado', 'mercado'], ['⛽ Combustível', 'combustível'], ['🍔 Comida fora', 'comida'], ['🎉 Lazer', 'lazer'], ['💊 Saúde', 'saúde'], ['🏠 Casa e contas', 'casa'], ['🚗 Carro', 'carro'], ['🐱 Gatos', 'gatos'], ['🧱 Construção', 'construção'], ['👕 Roupas', 'roupas'], ['📦 Outros', 'outros']];
+const VALORES = [10, 20, 30, 50, 100, 150, 200];
+
+/** Tira das respostas as frases que mandam digitar comando ("Para desfazer: *apagar conta 3*."): aqui tudo é toque. */
+function semDicas(texto) {
+  // comando = texto em negrito que começa com letra minúscula; valor e nome em negrito ficam
+  const dica = /^[_(]*(use|para|quando|veja|escreva|mande|diga|responda|detalhes|se já tiver|avisos por tipo)\b[^*]*\*[a-zà-ú][^*]*\*/i, solto = /\*[a-zà-ú][^*]*\*/;
+  const noMeio = /\s*[;,(]\s*(?:para [a-zà-ú ]+, )?(?:use|ou|responda|mande|diga) \*[a-zà-ú][^*]*\*\)?/g;
+  const linhas = String(texto).split('\n').map((l0) => {
+    const l = l0.replace(noMeio, '');
+    const frases = l.split(/(?<=[.!?)_*])\s+(?=[_(]*[A-ZÀ-Ú])/);
+    const ficam = frases.filter((x) => !(dica.test(x) && solto.test(x)));
+    return ficam.length === frases.length ? l : (ficam.length ? ficam.join(' ') : null);
+  }).filter((l) => l !== null);
+  return linhas.join('\n').replace(/\n{3,}/g, '\n\n').trim() || String(texto);
+}
+
+/**
+ * perguntar(titulo, opcoes) -> código da enquete (ou null); cmd(texto) -> resposta de um comando da ponte;
+ * f = funções que o menu chama direto.
+ */
+function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {} }) {
+  const M = (estado.menuAvisos = estado.menuAvisos || {});
+  M.telas = M.telas || {};
+  const fotos = new Map(); // foto à espera de "o que é isto?" (só na memória; depois de reiniciar, peço de novo)
+  let seq = 0, seqCorte = 0;
+
+  // ---------------------------------------------------------------- telas
+  const c = (texto, comando, volta) => ({ texto, cmd: comando, volta });
+  const v = (texto, tela) => ({ texto, tela });
+  const fm = (texto, form, dados) => ({ texto, form, dados });
+  const fn = (texto, nome, args = [], volta) => ({ texto, fn: nome, args, volta });
+  const sim = (texto, pergunta, acao) => ({ texto, confirma: pergunta, acao });
+  const lista = (nome) => (f[nome] ? f[nome]() || [] : []);
+  const contas = () => (f.contas ? f.contas() : { aPagar: [], aReceber: [] });
+  const x = () => estado.extras || {};
+  const produtos = () => (estado.mercadoProd || {}).itens || [];
+  const compromissos = () => ((estado.compromissos || {}).itens || []).slice().sort((a, b) => String(a.quando).localeCompare(String(b.quando)));
+  const nomeConta = (l) => `${curto(l.nome, 35)}: ${brl(l.valor)}, dia ${diaMes(l.data)}`;
+
+  const TELAS = {
+    principal: { titulo: 'O que você quer ver?', itens: () => [
+      v('💰 Dinheiro', 'dinheiro'), v('🧾 Contas de casa', 'contas'), v('📅 Agenda e lembretes', 'agenda'), v('💊 Saúde', 'saude'),
+      v('🛒 Mercado e compras', 'mercado'), v('✂️ Corte de cabelo', 'corte'), v('💬 Empresas', 'empresas'), v('📰 Resumos', 'resumos'),
+      v('🔔 Avisos', 'avisos'), v('⚙️ Robô', 'robo')] },
+
+    dinheiro: { titulo: '💰 Dinheiro', itens: () => [
+      c('💵 Quanto posso gastar', 'livre'), fn('🔮 Próximo mês', 'projecao'), c('🏦 Saldo', 'saldo'), c('📄 Extrato', 'extrato'),
+      c('📊 Balanço completo', 'balanco'), c('🧺 Gastos do mês', 'gastos'), c('↕️ Entrou e saiu por mês', 'mes a mes'),
+      c('🔁 Assinaturas', 'assinaturas'), fm('✍️ Anotar um gasto', 'gasto'), v('⛽ Combustível', 'combustivel'), v('🗂️ Acertar gastos', 'acertar')] },
+    combustivel: { titulo: '⛽ Combustível', pai: 'dinheiro', itens: () => [c('Ver o mês', 'combustivel'), fm('Abasteci', 'abasteci'), fm('Me devolveram', 'devolveram')] },
+    acertar: { titulo: '🗂️ Acertar gastos', pai: 'dinheiro', itens: () => [v('💬 Explicar uma saída do banco', 'explicar'), v('🏷️ Trocar o tipo de um gasto', 'trocar'), v('🗑️ Apagar um gasto', 'apagarGasto'), fm('🚧 Limite por mês', 'limite')] },
+    explicar: { titulo: 'Qual saída você quer explicar?', pai: 'acertar', vazio: '✅ Nenhuma saída sem explicação.', itens: () => lista('pendentes').map((s) => v(`${curto(s.desc, 35)}: ${brl(s.valor)} (${s.n})`, 'explicar1:' + s.n)) },
+    explicar1: { titulo: (n) => { const s = lista('pendentes').find((y) => y.n === Number(n)); return s ? `O que foi ${curto(s.empresa || s.desc, 60)}, ${brl(s.valor)}?${s.ramo ? ` Ramo: ${curto(s.ramo, 80)}.` : ''}` : 'O que foi?'; }, pai: 'explicar', itens: (n) => [...GASTOS.map(([t, k]) => c(t, `explico ${n} ${k}`, 'explicar')), c('Ignorar', `explico ${n} ignorar`, 'explicar')] },
+    trocar: { titulo: 'Qual gasto está com o tipo errado?', pai: 'acertar', vazio: 'Nenhum gasto anotado.', itens: () => (x().gastos || []).slice(-30).reverse().map((g) => v(`${curto(g.desc || g.cat, 30)}: ${brl(g.valor)}, ${g.cat} (${g.id})`, 'trocar1:' + g.id)) },
+    trocar1: { titulo: (n) => { const g = (x().gastos || []).find((y) => y.id === Number(n)); return g ? `${curto(g.desc || g.cat, 50)}, ${brl(g.valor)}, está em ${g.cat}.${g.empresa ? ` Empresa: ${curto(g.empresa, 50)}.` : ''}${g.ramo ? ` Ramo: ${curto(g.ramo, 50)}.` : ''} Qual é o certo?` : 'Qual é o certo?'; }, pai: 'trocar', itens: (n) => GASTOS.map(([t, k]) => c(t, `categoria ${n} ${k}`, 'trocar')) },
+    apagarGasto: { titulo: 'Qual gasto apagar?', pai: 'acertar', vazio: 'Nenhum gasto anotado.', itens: () => (x().gastos || []).slice(-30).reverse().map((g) => sim(`${curto(g.desc || g.cat, 35)}: ${brl(g.valor)} (${g.id})`, `Apagar o gasto ${curto(g.desc || g.cat, 60)}, ${brl(g.valor)}?`, c('🗑️ Sim, apagar', 'apaga gasto ' + g.id))) },
+
+    contas: { titulo: '🧾 Contas de casa', itens: () => [
+      c('💸 O que falta pagar', 'a pagar'), v('✅ Marcar como paga', 'pagar'), v('💰 Marcar como recebida', 'receber'), c('📒 Contas do mês', 'contas'),
+      c('🧾 Boletos e códigos', 'boletos'), v('🔎 Buscar uma fatura', 'fatura'), fm('➕ Nova conta', 'conta', { tipo: 'despesa' }), fm('➕ Nova entrada', 'conta', { tipo: 'entrada' }),
+      v('🗑️ Apagar uma conta', 'apagarConta'), c('🏠 Financiamento da casa', 'financiamento'), c('⚡ Consumo de energia', 'energia')] },
+    pagar: { titulo: 'Qual conta você já pagou?', pai: 'contas', vazio: '✅ Nenhuma conta em aberto.', itens: () => contas().aPagar.map((l) => c(nomeConta(l), 'paguei ' + l.n)) },
+    receber: { titulo: 'O que você recebeu?', pai: 'contas', vazio: '✅ Nada a receber.', itens: () => contas().aReceber.map((l) => c(nomeConta(l), 'recebi ' + l.n)) },
+    apagarConta: { titulo: 'Qual conta apagar?', pai: 'contas', vazio: 'Nenhuma conta em aberto.', itens: () => [...contas().aPagar, ...contas().aReceber].map((l) => sim(nomeConta(l), `Apagar ${nomeConta(l)}?`, c('🗑️ Sim, apagar', 'apagar conta ' + l.n))) },
+    fatura: { titulo: 'Qual fatura eu busco agora?', pai: 'contas', itens: () => [fn('⚡ Energia (Celesc)', 'buscarFatura', ['energia']), fn('💧 Água (Casan)', 'buscarFatura', ['agua']), fn('🌐 Internet (Unifique)', 'buscarFatura', ['internet'])] },
+
+    agenda: { titulo: '📅 Agenda e lembretes', itens: () => [
+      c('📋 Ver a agenda', 'agenda'), fm('⏰ Novo lembrete', 'lembrete'), fm('🎂 Aniversário', 'aniversario'), fm('📌 Prazo', 'prazo'), fm('🛠️ Manutenção', 'manutencao'),
+      v('📤 Agendar mensagem', 'agendar'), v('📍 Pôr endereço', 'endereco'), v('🗑️ Apagar da agenda', 'apagarAgenda'), v('🔕 Não perturbe', 'silencio')] },
+    agendar: { titulo: 'Mensagem para quem?', pai: 'agenda', vazio: 'Nenhum contato ligado ao robô.', itens: () => lista('contatos').map((a) => fm(a, 'mensagem', { para: a })) },
+    endereco: { titulo: 'Endereço de qual compromisso?', pai: 'agenda', vazio: 'Nenhum lembrete na agenda.', itens: () => compromissos().filter((i) => i.tipo === 'lembrete').map((i) => fm(`${curto(i.texto)} (${i.id})`, 'local', { id: i.id })) },
+    apagarAgenda: { titulo: 'O que apagar da agenda?', pai: 'agenda', vazio: 'A agenda está vazia.', itens: () => compromissos().map((i) => sim(`${curto(i.texto)} (${i.id})`, `Apagar "${curto(i.texto, 100)}"?`, c('🗑️ Sim, apagar', 'apaga ' + i.id))) },
+    silencio: { titulo: '🔕 Não perturbe', pai: 'agenda', itens: () => [c('Como está', 'nao perturbe'), c('Das 21h às 8h', 'nao perturbe 21-8'), c('Das 22h às 7h', 'nao perturbe 22-7'), c('Das 23h às 7h', 'nao perturbe 23-7'), c('Das 0h às 8h', 'nao perturbe 0-8'), c('Desligar', 'nao perturbe desligar')] },
+
+    saude: { titulo: '💊 Saúde', itens: () => [v('💊 Remédio', 'remedio'), v('💧 Água', 'agua'), v('🍽️ Comida', 'comida')] },
+    remedio: { titulo: '💊 Remédio', pai: 'saude', itens: () => [c('Tomei', 'tomei'), c('Não tomei', 'nao tomei'), c('Como está', 'remedio'), c('Teve hoje', 'teve hoje'), c('Teve ontem', 'teve ontem')] },
+    agua: { titulo: '💧 Água', pai: 'saude', itens: () => [c('Bebi 250 ml', 'bebi 250'), c('Bebi 300 ml', 'bebi 300'), c('Bebi 500 ml', 'bebi 500'), c('Bebi 1 litro', 'bebi 1000'), c('Quanto já bebi', 'agua'), c('Desfazer o último copo', 'desfaz copo'), v('Ajustar os avisos', 'aguaAvisos')] },
+    aguaAvisos: { titulo: '💧 Avisos de água', pai: 'agua', itens: () => [c('Ligar os avisos', 'agua ligar'), c('Pausar os avisos', 'agua pausar'), c('A cada 1 hora', 'agua a cada 60 min'), c('A cada 1 hora e meia', 'agua a cada 90 min'), c('A cada 2 horas', 'agua a cada 120 min'), c('Das 8h às 20h', 'agua das 8 as 20'), c('Das 9h às 21h', 'agua das 9 as 21'), c('Meta de 2 litros', 'meta agua 2000'), c('Meta de 2,5 litros', 'meta agua 2500'), c('Meta de 3 litros', 'meta agua 3000')] },
+    comida: { titulo: '🍽️ Comida', pai: 'saude', itens: () => [fm('Anotar o que comi', 'refeicao'), c('Calorias de hoje', 'calorias'), c('Calorias de ontem', 'calorias ontem'), c('Refeições de hoje', 'refeicoes'), sim('Desfazer a última refeição', 'Apagar a última refeição anotada?', c('🗑️ Sim, apagar', 'desfaz refeicao')), v('Meta por dia', 'meta')] },
+    meta: { titulo: 'Meta de calorias por dia', pai: 'comida', itens: () => [1500, 1800, 2000, 2200, 2500, 3000].map((n) => c(n + ' kcal', 'meta calorias ' + n)) },
+
+    mercado: { titulo: '🛒 Mercado e compras', itens: () => [
+      c('📋 Lista de compras', 'estoque'), v('🧺 Acabou ou comprei', 'estoque'), fm('➕ Pôr item na lista', 'item'), fm('🔎 Procurar oferta', 'oferta'), v('🏷️ Produtos que acompanho', 'produtos'),
+      c('📖 Ler encarte do Fort', 'encarte fort'), c('🛒 Carrinho mais barato', 'carrinho'), fm('⚖️ Comparar um produto', 'comparar'), v('📦 Encomendas', 'encomendas'), v('🔗 Preço de um link', 'links')] },
+    estoque: { titulo: 'Qual item?', pai: 'mercado', vazio: 'A lista está vazia.', itens: () => lista('estoque').map((e) => v(`${curto(e.nome, 40)}: ${e.estado}`, 'item:' + e.nome)) },
+    item: { titulo: (n) => curto(n, 60), pai: 'estoque', itens: (n) => [fn('✅ Comprei, tem', 'marcarEstoque', [n, 'tem'], 'estoque'), fn('🟡 Está acabando', 'marcarEstoque', [n, 'acabando'], 'estoque'), fn('🔴 Acabou', 'marcarEstoque', [n, 'acabou'], 'estoque'), sim('🗑️ Tirar da lista', `Tirar ${curto(n, 60)} da lista?`, fn('🗑️ Sim, tirar', 'tirarEstoque', [n], 'estoque'))] },
+    produtos: { titulo: '🏷️ Produtos que acompanho', pai: 'mercado', itens: () => [c('📋 Ver todos', 'produtos'), fm('➕ Acompanhar um produto', 'produto'), ...produtos().map((i) => v(`${curto(i.nome)} (${i.id})`, 'produto:' + i.id))] },
+    produto: { titulo: (id) => { const i = produtos().find((y) => y.id === Number(id)); return i ? curto(i.nome, 60) : 'Produto'; }, pai: 'produtos', itens: (id) => [c('🔎 Procurar preço agora', 'busca produto ' + id, 'produtos'), sim('🗑️ Parar de acompanhar', 'Parar de acompanhar este produto?', c('🗑️ Sim, parar', 'tira produto ' + id, 'produtos'))] },
+    encomendas: { titulo: '📦 Encomendas', pai: 'mercado', itens: () => [c('📋 Ver todas', 'encomendas'), fm('➕ Nova encomenda', 'rastreio'), ...(x().encomendas || []).map((e) => c(`Chegou: ${curto(e.nome || e.cod, 40)} (${e.id})`, 'entregue ' + e.id))] },
+    links: { titulo: '🔗 Preço de um link', pai: 'mercado', itens: () => [c('📋 Ver todos', 'vigias'), fm('➕ Vigiar um link', 'vigia'), ...(x().vigias || []).map((i) => sim(`Parar o nº ${i.id}, alvo ${brl(i.alvo)}`, `Parar de vigiar o link nº ${i.id}?`, c('🗑️ Sim, parar', 'tira vigia ' + i.id)))] },
+
+    corte: { titulo: '✂️ Corte de cabelo', itens: () => [fn('📌 O que está marcado', 'corte', [{ tipo: 'proximo' }]), fn('✂️ Marcar só corte', 'corte', [{ tipo: 'marcar', servico: 'corte' }]), fn('✂️ Marcar corte e barba', 'corte', [{ tipo: 'marcar', servico: 'corte+barba' }]), fn('🧔 Marcar só barba', 'corte', [{ tipo: 'marcar', servico: 'barba' }]), fn('🗑️ Cancelar um horário', 'corte', [{ tipo: 'cancelar' }]), v('🔁 Lembrar de cortar', 'rotina')] },
+    rotina: { titulo: 'Lembrar de cortar a cada quantos dias?', pai: 'corte', itens: () => [...[14, 21, 28, 35].map((n) => c(n + ' dias', `corte rotina ${n}`)), c('Não lembrar', 'corte rotina 0')] },
+
+    empresas: { titulo: '💬 Empresas', itens: () => [c('🔖 Protocolos', 'protocolos'), v('📣 Cobrar uma resposta', 'cobrar'), v('↩️ Reabrir atendimento', 'reabrir')] },
+    cobrar: { titulo: 'Cobrar quem?', pai: 'empresas', vazio: 'Nenhum contato ligado ao robô.', itens: () => lista('contatos').map((a) => sim(a, `Mandar mensagem para ${a} cobrando resposta?`, c('📣 Sim, cobrar ' + a, 'cobra ' + a, 'empresas'))) },
+    reabrir: { titulo: 'Reabrir com quem?', pai: 'empresas', vazio: 'Nenhum contato ligado ao robô.', itens: () => lista('contatos').map((a) => sim(a, `Mandar mensagem para ${a} reabrindo o atendimento?`, c('↩️ Sim, reabrir ' + a, 'reabre ' + a, 'empresas'))) },
+
+    resumos: { titulo: '📰 Resumos', itens: () => [c('☀️ Resumo do dia', 'resumo do dia'), c('⏳ O que espera por mim', 'status'), c('👥 Grupos de hoje', 'grupos'), c('📧 Ler os e-mails', 'emails'), c('📈 Relatório da semana', 'relatorio'), c('🔬 Pesquisas', 'pesquisas')] },
+
+    avisos: { titulo: '🔔 Avisos', itens: () => [v('🎚️ Ligar ou desligar', 'tipos'), c('🔔 Ligar todos', 'avisos todos ligar'), sim('🔕 Desligar todos', 'Desligar todos os avisos? Só os seus lembretes continuam.', c('🔕 Sim, desligar todos', 'avisos todos desligar')), v('🌙 Não perturbe', 'silencio')] },
+    tipos: { titulo: 'Toque no aviso para ligar ou desligar', pai: 'avisos', itens: () => lista('tiposAviso').map((t) => c(`${t.ligado ? '🔔 Ligado' : '🔕 Desligado'}: ${curto(t.nome, 70)}`, `${t.ligado ? 'desligar' : 'ligar'} aviso ${t.chave}`)) },
+
+    robo: { titulo: '⚙️ Robô', itens: () => [c('📊 Situação', 'status'), c('🤖 Quem está respondendo', 'ia status'), sim('DeepSeek responde tudo', 'Passar todas as respostas para o DeepSeek?', c('Sim, DeepSeek assume', 'ia assumir')), c('Claude volta a responder', 'ia voltar'), c('🪙 Uso das IAs', 'uso'), v('💬 O que eu escrevo', 'opcoes')] },
+    opcoes: { titulo: 'Toque para ligar ou desligar', pai: 'robo', itens: () => lista('opcoes').map((o) => c(`${o.ligado ? '✅ Ligado' : '⬜ Desligado'}: ${curto(o.nome, 70)}`, `${o.ligado ? 'desligar' : 'ligar'} ${o.chave}`)) },
+  };
+  const partes = (id) => { const [k, ...r] = String(id).split(':'); return TELAS[k] ? { k, T: TELAS[k], a: r.join(':') } : { k: 'principal', T: TELAS.principal, a: '' }; };
+  const tituloDe = (id) => { const { T, a } = partes(id); return typeof T.titulo === 'function' ? T.titulo(a) : T.titulo; };
+
+  /** Manda uma enquete e guarda o que cada opção faz. */
+  async function tela(titulo, itens, origem = 'principal') {
+    const mapa = {}, textos = [];
+    for (const i of itens) {
+      let t = String(i.texto).slice(0, 95);
+      for (let n = 2; mapa[t]; n++) t = `${String(i.texto).slice(0, 90)} #${n}`;
+      mapa[t] = i; textos.push(t);
+    }
+    if (textos.length > MAX) log(`! menu: "${titulo}" tem ${textos.length} opções`);
+    let id = null;
+    try { id = await perguntar(curto(titulo, TITULO_MAX) === titulo ? titulo : String(titulo).slice(0, TITULO_MAX), textos); } catch (e) { log(`! menu: ${e.message}`); }
+    if (!id) return false;
+    const agora = Date.now();
+    const ficam = Object.entries(M.telas).filter(([, t]) => agora - t.em < 14 * 86400000).sort((a, b) => b[1].em - a[1].em).slice(0, 39);
+    M.telas = Object.fromEntries(ficam);
+    M.telas[id] = { em: agora, origem, mapa };
+    salvarEstado();
+    return true;
+  }
+
+  async function abrir(id = 'principal', pagina = 0, aviso = '') {
+    const { k, T, a } = partes(id);
+    const todos = T.itens(a);
+    if (!todos.length) return comVolta(T.vazio || 'Nada aqui agora.', T.pai || 'principal');
+    const fixos = k === 'principal' ? [] : [...(T.pai ? [v('⬅️ Voltar', T.pai)] : []), v(VOLTA, 'principal')];
+    const divide = todos.length > MAX - fixos.length;
+    const por = MAX - fixos.length - (divide ? 1 : 0);
+    const parte = todos.slice(pagina * por, (pagina + 1) * por);
+    if (!parte.length) return abrir(id); // a lista encolheu desde o último toque
+    if (divide) parte.push((pagina + 1) * por < todos.length ? { texto: '➡️ Ver mais', tela: id, pagina: pagina + 1 } : { texto: '⏮️ Voltar ao começo', tela: id, pagina: 0 });
+    return (await tela(aviso + tituloDe(id) + (pagina ? ` (${pagina + 1})` : ''), [...parte, ...fixos], id)) ? true : FORA;
+  }
+
+  /** Resposta + caminho de volta. Se a resposta é curta, as duas coisas saem numa mensagem só. */
+  async function comVolta(texto, id) {
+    const { k } = partes(id);
+    const opcoes = k === 'principal' ? [v(VOLTA, 'principal'), v('💰 Dinheiro', 'dinheiro')] : [v('⬅️ ' + curto(tituloDe(id).replace(/^[^\p{L}]+/u, ''), 60), id), v(VOLTA, 'principal')];
+    const limpo = String(texto).replace(/[*_]/g, '');
+    if (limpo.length <= TITULO_MAX && limpo.split('\n').length <= 4 && !/https?:\/\//.test(limpo)) return (await tela(limpo, opcoes, id)) ? true : texto;
+    return { texto, depois: () => tela('E agora?', opcoes, id) };
+  }
+
+  // ---------------------------------------------------------------- pedidos em passos
+  const quando = (d) => br(d.dia) + (d.hora ? ' ' + d.hora : '');
+  const valor = (n) => Number(n).toFixed(2).replace('.', ',');
+  // passo: [campo, tipo, pergunta, opções]. Tudo que grava ou envia passa por um resumo com Sim, menos o que só consulta.
+  const FORMS = {
+    gasto: { pai: 'dinheiro', passos: [['cat', 'lista', 'Gasto com quê?', GASTOS], ['valor', 'valor', 'Quanto foi?']], resumo: (d) => `Anotar ${brl(d.valor)} em ${d.cat}?`, fim: (d) => cmd(`gastei ${valor(d.valor)} ${d.cat}`) },
+    abasteci: { pai: 'combustivel', passos: [['valor', 'valor', 'Quanto abasteceu?', [50, 100, 150, 200, 250, 300]]], resumo: (d) => `Anotar ${brl(d.valor)} de combustível?`, fim: (d) => cmd(`abasteci ${valor(d.valor)}`) },
+    devolveram: { pai: 'combustivel', passos: [['valor', 'valor', 'Quanto devolveram?', [20, 50, 100, 150, 200]]], resumo: (d) => `Anotar que devolveram ${brl(d.valor)} do combustível?`, fim: (d) => cmd(`me pagaram ${valor(d.valor)} do combustivel`) },
+    limite: { pai: 'acertar', passos: [['cat', 'lista', 'Limite para quê?', GASTOS], ['valor', 'valor', 'Até quanto por mês?', [200, 300, 500, 800, 1000, 1500]]], resumo: (d) => `Avisar quando ${d.cat} passar de ${brl(d.valor)} no mês?`, fim: (d) => cmd(`limite ${d.cat} ${valor(d.valor)}`) },
+    conta: { pai: 'contas', passos: [['nome', 'texto', 'Qual é o nome? Ex.: Seguro'], ['valor', 'valor', 'Qual é o valor?', [50, 100, 150, 200, 300, 500, 1000]], ['diaMes', 'diaMes', 'Que dia do mês?'], ['repete', 'lista', 'Repete?', [['🔁 Todo mês', 'sim'], ['Só uma vez', 'nao']]]], resumo: (d) => `${d.tipo === 'entrada' ? 'Nova entrada' : 'Nova conta'}: ${d.nome}, ${brl(d.valor)}, dia ${d.diaMes}, ${d.repete === 'sim' ? 'todo mês' : 'só uma vez'}. Está certo?`, fim: (d) => f.novaConta({ tipo: d.tipo, nome: d.nome, valor: d.valor, dia: d.diaMes, repete: d.repete === 'sim' }) },
+    lembrete: { pai: 'agenda', passos: [['dia', 'dia', 'Que dia?'], ['hora', 'hora', 'Que horas?'], ['nome', 'texto', 'Lembrar de quê?']], resumo: (d) => `Lembrar em ${quando(d)}: ${d.nome}?`, fim: (d) => f.extra('compromissos', `lembra ${quando(d)} ${d.nome}`) },
+    mensagem: { pai: 'agenda', passos: [['dia', 'dia', 'Que dia eu mando?'], ['hora', 'hora', 'Que horas?'], ['nome', 'texto', 'Qual é a mensagem?']], resumo: (d) => `Mandar para ${d.para} em ${quando(d)}: "${d.nome}"?`, fim: (d) => f.extra('compromissos', `agendar ${d.para} ${quando(d)} ${d.nome}`) },
+    local: { pai: 'agenda', passos: [['nome', 'texto', 'Qual é o endereço?']], resumo: (d) => `Usar o endereço ${d.nome}?`, fim: (d) => f.extra('compromissos', `local ${d.id} ${d.nome}`) },
+    aniversario: { pai: 'agenda', passos: [['nome', 'texto', 'De quem é o aniversário?'], ['dia', 'data', 'Em que mês?']], resumo: (d) => `Aniversário de ${d.nome} em ${diaMes(d.dia)}, todo ano?`, fim: (d) => f.extra('compromissos', `aniversario ${d.nome} ${diaMes(d.dia)}`) },
+    prazo: { pai: 'agenda', passos: [['nome', 'texto', 'Prazo de quê? Ex.: IPVA'], ['dia', 'data', 'Em que mês vence?'], ['repete', 'lista', 'Repete?', [['Só desta vez', ''], ['Todo mês', 'mensal'], ['Todo ano', 'anual']]]], resumo: (d) => `${d.nome} vence em ${br(d.dia)}${d.repete ? ', ' + (d.repete === 'anual' ? 'todo ano' : 'todo mês') : ''}. Está certo?`, fim: (d) => f.extra('compromissos', `prazo ${d.nome} ${br(d.dia)}${d.repete ? ' ' + d.repete : ''}`) },
+    manutencao: { pai: 'agenda', passos: [['nome', 'texto', 'Manutenção de quê? Ex.: óleo do carro'], ['meses', 'lista', 'De quanto em quanto tempo?', [1, 2, 3, 6, 12, 24].map((n) => [n === 1 ? '1 mês' : n + ' meses', String(n)])]], resumo: (d) => `${d.nome} a cada ${d.meses} ${d.meses === '1' ? 'mês' : 'meses'}, contando de hoje?`, fim: (d) => f.extra('compromissos', `manutencao ${d.nome} a cada ${d.meses} ${d.meses === '1' ? 'mes' : 'meses'}`) },
+    refeicao: { pai: 'comida', passos: [['nome', 'texto', 'O que você comeu? Escreva, fale ou mande a foto do prato.']], fim: (d) => f.refeicao(d.nome) },
+    item: { pai: 'mercado', passos: [['nome', 'texto', 'Qual item está faltando?']], fim: (d) => f.novoItem(d.nome) },
+    oferta: { pai: 'mercado', passos: [['nome', 'texto', 'Oferta de qual produto?']], fim: (d) => f.extra('ofertas', 'ofertas ' + d.nome) },
+    produto: { pai: 'produtos', passos: [['nome', 'texto', 'Qual produto? Diga a marca e o tamanho, se souber.']], fim: (d) => f.acompanhar(d.nome) },
+    precoFoto: { pai: 'produtos', passos: [['valor', 'valor', 'Quanto custou?']], fim: (d) => f.extra('mercado', `preco ${valor(d.valor)}`) },
+    nomeFoto: { pai: 'produtos', passos: [['nome', 'texto', 'Qual é o produto da foto?']], fim: async (d) => depoisDoProduto(await f.extra('mercado', `produto ${d.id} ${d.nome}`)) },
+    comparar: { pai: 'mercado', passos: [['nome', 'texto', 'Comparar qual produto?']], fim: (d) => f.extra('extras', 'compara ' + d.nome) },
+    rastreio: { pai: 'encomendas', passos: [['nome', 'texto', 'Mande o código de rastreio.']], confere: (d) => (/^[a-z]{2}\d{9}[a-z]{2}$/i.test(d.nome.replace(/\s/g, '')) ? null : 'Esse código não parece dos Correios (2 letras, 9 números, 2 letras). Mande de novo.'), fim: (d) => f.extra('extras', 'rastreia ' + d.nome.replace(/\s/g, '').toUpperCase()) },
+    vigia: { pai: 'links', passos: [['nome', 'texto', 'Mande o link do anúncio.'], ['valor', 'valor', 'Avisar quando chegar a quanto?', [50, 100, 200, 300, 500, 1000]]], confere: (d) => (/^https:\/\/\S+$/i.test(d.nome) ? null : 'Preciso do link completo, começando com https. Mande de novo.'), resumo: (d) => `Avisar quando esse anúncio chegar a ${brl(d.valor)}?`, fim: (d) => f.extra('extras', `vigia ${d.nome} ${valor(d.valor)}`) },
+  };
+  const passoDe = (F) => FORMS[F.nome].passos[F.passo];
+  const largar = () => { if (M.form) { M.form = null; salvarEstado(); } };
+  async function iniciarForm(nome, dados = {}, aviso = '') {
+    M.form = { nome, dados: { ...dados }, passo: 0, id: Date.now().toString(36) + (++seq), em: Date.now() };
+    return perguntarPasso('', aviso);
+  }
+
+  async function perguntarPasso(sub = '', aviso = '') {
+    const F = M.form, P = passoDe(F), D = FORMS[F.nome];
+    const r = (texto, val) => ({ texto, resp: val, de: F.id, passo: F.passo });
+    const s = (texto, proximo) => ({ texto, sub: proximo, de: F.id, passo: F.passo });
+    const tipo = P ? P[1] : 'resumo';
+    const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+    let titulo = P ? P[2] : '', itens = [];
+    F.digita = null; F.em = Date.now();
+    if (tipo === 'resumo') { titulo = D.resumo(F.dados); itens = [{ texto: '✅ Sim', conclui: true, de: F.id }]; }
+    else if (tipo === 'texto') { F.digita = 'texto'; titulo = '✍️ ' + titulo; }
+    else if (sub === 'digitar') { F.digita = 'valor'; titulo = '✍️ Mande só o valor. Ex.: 35,90'; }
+    else if (tipo === 'lista') itens = P[3].map(([t, val]) => r(t, val));
+    else if (tipo === 'valor') itens = [...(P[3] || VALORES).map((n) => r(brl(n), n)), s('✍️ Outro valor', 'digitar')];
+    else if (tipo === 'diaMes') {
+      if (!sub) itens = [...[1, 5, 10, 15, 20, 25].map((n) => r('Dia ' + n, n)), s('Outro dia', 'faixas')];
+      else if (sub === 'faixas') itens = [[1, 8], [9, 16], [17, 24], [25, 31]].map(([a, b]) => s(`Do ${a} ao ${b}`, `dias:${a}:${b}`));
+      else { const [a, b] = sub.split(':').slice(1).map(Number); for (let i = a; i <= b; i++) itens.push(r('Dia ' + i, i)); }
+    } else if (tipo === 'dia' || tipo === 'data') {
+      const vale = (d) => F.nome === 'aniversario' || d >= hoje;
+      if (!sub && tipo === 'dia') {
+        for (let i = 0; i < 7; i++) { const d = new Date(hoje); d.setDate(d.getDate() + i); itens.push(r(`${i === 0 ? 'Hoje' : i === 1 ? 'Amanhã' : SEMANA[d.getDay()]} ${p2(d.getDate())}/${p2(d.getMonth() + 1)}`, iso(d))); }
+        itens.push(s('Outro dia', 'meses:0'));
+      } else if (!sub || sub.startsWith('meses:')) {
+        const ini = Number((sub || 'meses:0').split(':')[1]);
+        titulo = 'Em que mês?';
+        for (let i = 0; i < 6; i++) { const d = new Date(hoje.getFullYear(), hoje.getMonth() + ini + i, 1); itens.push(s(F.nome === 'aniversario' ? MESES[d.getMonth()] : `${MESES[d.getMonth()]} de ${d.getFullYear()}`, `mes:${d.getFullYear()}:${d.getMonth()}`)); }
+        itens.push(ini ? s('⏮️ Primeiros meses', 'meses:0') : s('➡️ Outros meses', 'meses:6'));
+      } else if (sub.startsWith('mes:')) {
+        const [a, m] = sub.split(':').slice(1).map(Number), n = new Date(a, m + 1, 0).getDate();
+        titulo = `Que dia de ${MESES[m]}?`;
+        itens = [[1, 8], [9, 16], [17, 24], [25, n]].filter(([, b]) => vale(new Date(a, m, b))).map(([i, b]) => s(`Do ${i} ao ${b}`, `dias:${a}:${m}:${i}:${b}`));
+      } else {
+        const [a, m, i0, b] = sub.split(':').slice(1).map(Number);
+        titulo = `Que dia de ${MESES[m]}?`;
+        for (let i = i0; i <= b; i++) { const d = new Date(a, m, i); if (vale(d)) itens.push(r(`${F.nome === 'aniversario' ? 'Dia' : SEMANA[d.getDay()]} ${p2(i)}/${p2(m + 1)}`, iso(d))); }
+      }
+    } else if (tipo === 'hora') {
+      const agora = new Date(), min = agora.getHours() * 60 + agora.getMinutes();
+      const ok = (h, mi) => F.dados.dia !== iso(agora) || h * 60 + mi > min; // hoje, só o que ainda não passou
+      if (sub.startsWith('min:')) {
+        const h = Number(sub.split(':')[1]);
+        titulo = `${h}h e quantos minutos?`;
+        itens = [0, 5, 10, 15, 20, 30, 40, 45, 50, 55].filter((mi) => ok(h, mi)).map((mi) => r(`${p2(h)}:${p2(mi)}`, `${p2(h)}:${p2(mi)}`));
+      } else if (sub.startsWith('horas:')) {
+        const h0 = Number(sub.split(':')[1]);
+        for (let h = h0; h < h0 + 6; h++) if (ok(h, 55)) itens.push(s(h + 'h', 'min:' + h));
+      } else if (sub === 'periodo') itens = [['Madrugada (0h às 5h)', 0], ['Manhã (6h às 11h)', 6], ['Tarde (12h às 17h)', 12], ['Noite (18h às 23h)', 18]].filter(([, h]) => ok(h + 5, 55)).map(([t, h]) => s(t, 'horas:' + h));
+      else itens = [...[8, 9, 12, 14, 18, 20].filter((h) => ok(h, 0)).map((h) => r(h + 'h', p2(h) + ':00')), s('Outra hora', 'periodo')];
+      if (!itens.length) { // "hoje" já não tem hora livre: volta para o dia
+        F.passo = D.passos.findIndex((y) => y[0] === 'dia');
+        return perguntarPasso('', 'Hoje não dá mais tempo. ');
+      }
+    }
+    salvarEstado();
+    return (await tela(aviso + titulo, [...itens, { texto: CANCELA, cancela: true, de: F.id }, ...(itens.length ? [] : [v(VOLTA, 'principal')])], D.pai)) ? true : FORA;
+  }
+
+  async function responder(val) {
+    const F = M.form, D = FORMS[F.nome], P = passoDe(F);
+    F.dados[P[0]] = val;
+    const erro = P[1] === 'texto' && D.confere ? D.confere(F.dados) : null;
+    if (erro) { delete F.dados[P[0]]; return '🤔 ' + erro; }
+    F.passo += 1; F.em = Date.now(); salvarEstado();
+    return passoDe(F) || D.resumo ? perguntarPasso() : concluir();
+  }
+  async function concluir() {
+    const F = M.form, D = FORMS[F.nome];
+    M.form = null; salvarEstado(); // um toque, um registro
+    return entregar(await D.fim(F.dados), D.pai);
+  }
+  /** A foto não mostrou o nome ou o preço: pergunta por aqui, em vez de mandar digitar "preço 12,90". */
+  async function depoisDoProduto(r) {
+    const P = estado.mercadoProd || {}, agora = Date.now(), t = String(r || '');
+    const id = (t.match(/produto da foto (\d+)/) || [])[1];
+    if (id) return iniciarForm('nomeFoto', { id: Number(id) });
+    if (P.pendente && agora - P.pendente.em < 60000) return iniciarForm('precoFoto', {}, semDicas(t).replace(/\s*Quanto custou\?.*$/s, '') + ' ');
+    return r;
+  }
+  async function cancelar() { const pai = FORMS[M.form.nome].pai; largar(); return comVolta('👍 Cancelado. Nada foi mudado.', pai); }
+  function entregar(r, volta) {
+    if (r === true) return true; // quem atendeu já respondeu
+    const t = r && typeof r === 'object' ? r.texto : r;
+    return comVolta(t ? semDicas(t) : '🤔 Não deu certo. Nada foi mudado.', volta || 'principal');
+  }
+
+  // ---------------------------------------------------------------- entradas
+  /** Toque numa tela do menu. null = a enquete não é daqui. Devolve texto, { texto, depois } ou true (já mandou outra tela). */
+  async function tocar(opcao, idEnquete) {
+    const T = idEnquete && M.telas[idEnquete];
+    if (!T || !Object.prototype.hasOwnProperty.call(T.mapa, opcao)) return null;
+    const a = T.mapa[opcao];
+    if (a.de) {
+      const F = M.form;
+      if (!F || F.id !== a.de) return comVolta('⌛ Esse pedido já terminou. Comece de novo pelo menu.', T.origem);
+      if (a.cancela) return cancelar();
+      if (a.conclui) return passoDe(F) ? perguntarPasso() : concluir();
+      if (a.passo > F.passo) return perguntarPasso();
+      F.passo = a.passo; // tocou numa pergunta anterior: corrige a partir dali
+      return a.sub ? perguntarPasso(a.sub) : responder(a.resp);
+    }
+    largar();
+    if (a.unico) { if (T.usado) return comVolta('👍 Isso já foi respondido.', a.volta || T.origem); T.usado = true; salvarEstado(); }
+    if (a.usar) {
+      const m = fotos.get(a.foto); fotos.delete(a.foto);
+      if (a.usar === 'nada') return '👍 Ok.';
+      return m ? entregar(a.usar === 'fotoProduto' ? await depoisDoProduto(await f.fotoProduto(m)) : await f[a.usar](m), 'principal') : '📷 Não tenho mais essa foto. Mande de novo.';
+    }
+    if (a.tela) return abrir(a.tela, a.pagina || 0);
+    if (a.form) return iniciarForm(a.form, a.dados);
+    if (a.confirma) return (await tela(a.confirma, [{ ...a.acao, unico: true, volta: a.acao.volta || T.origem }, { texto: '❌ Não', nao: true, unico: true }, v(VOLTA, 'principal')], T.origem)) ? true : FORA;
+    if (a.nao) return comVolta('👍 Ok, deixei como está.', T.origem);
+    if (a.fn === 'corte') { // o corte segue com as próprias enquetes; se ele perguntou, não mando outra por cima
+      const antes = seqCorte; const r = await f.corte(...a.args);
+      return antes === seqCorte ? entregar(r, 'corte') : true;
+    }
+    if (a.fn) return entregar(await f[a.fn](...(a.args || [])), a.volta || T.origem);
+    return entregar(await cmd(a.cmd), a.volta || T.origem);
+  }
+
+  /** Texto escrito ou falado: "oi" abre o menu; se um passo espera texto, é a resposta dele. null = não é do menu. */
+  async function texto(t) {
+    const n = normalizarOpcao(t).replace(/[?!.,]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (/^(menu|ajuda|comandos?|inicio|comecar|voltar|(oi+|ola|opa|e ai)( (bom dia|boa tarde|boa noite|tudo bem))?|bom dia|boa tarde|boa noite)$/.test(n)) { largar(); return abrir(); }
+    const F = M.form;
+    if (!F || !F.digita || Date.now() - F.em > 30 * 60000) return null;
+    if (/^(cancelar?|deixa|esquece)$/.test(n)) return cancelar();
+    if (F.digita === 'valor') {
+      const m = String(t).match(/\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?/);
+      const val = m ? Number(/\.\d{3}/.test(m[0]) ? m[0].replace(/\./g, '').replace(',', '.') : m[0].replace(',', '.')) : 0;
+      return val > 0 ? responder(val) : '🤔 Não achei o valor. Mande só o número. Ex.: 35,90';
+    }
+    return responder(String(t).replace(/\s+/g, ' ').trim().slice(0, 300));
+  }
+  const naoEntendi = () => { largar(); return abrir('principal', 0, '🤔 Não entendi. '); };
+
+  /** Foto sem legenda: pergunta o que é, em vez de adivinhar. */
+  async function foto(msg) {
+    if (M.form && M.form.nome === 'refeicao' && M.form.digita) { largar(); return entregar(await f.fotoRefeicao(msg), 'comida'); }
+    const id = Date.now().toString(36) + (++seq);
+    fotos.set(id, msg); if (fotos.size > 10) fotos.delete(fotos.keys().next().value);
+    const o = [['🍽️ O que eu comi', 'fotoRefeicao'], ['🛒 Produto do mercado', 'fotoProduto'], ['🧾 Nota fiscal', 'fotoNota'], ['Nada, deixa', 'nada']];
+    return (await tela('O que é esta foto?', o.map(([t, k]) => ({ texto: t, foto: id, usar: k })))) ? true : FORA;
+  }
+
+  return { perguntouCorte: () => { seqCorte++; }, abrir, tocar, texto, foto, naoEntendi, telas: TELAS, formularios: FORMS };
+}
+module.exports = { criarMenu, semDicas };

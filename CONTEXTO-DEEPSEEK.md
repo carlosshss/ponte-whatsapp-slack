@@ -364,3 +364,12 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Agenda**: tenta 1×/dia (e 5 min após subir); comando manual **`encarte fort`** no WhatsApp. Se der 0 ofertas, avisa no máximo 1×/semana para o dono mandar print/PDF (o OCR lê).
 - **Teste real (hoje)**: a página do Fort é uma loja osuper; o print sai só com a navegação (2.813 caracteres de OCR, **0 preço**). Investigado e descartado: imagem direta do S3 (`AccessDenied`), imagem da borda (só logo), DOM (nenhuma imagem de folheto >200 px), página cheia após rolagem (sem preços). O folheto real vem por JS/GraphQL da loja.
 - **Conclusão honesta**: o leitor está implementado e roda, mas **o site não entrega o folheto para leitura headless** hoje. Alternativas: print/PDF enviado pelo dono (funciona), espelho Broshu, ou consultar o GraphQL da osuper (próximo passo, se valer).
+
+## 30. Menus por toque no número de avisos e gastos identificados pela empresa (pedido do dono, 12/12)
+- **menu.js**: no número de avisos tudo é por toque. "oi"/"menu"/"ajuda" ou texto não entendido abre o menu; cada tela é uma enquete (até 12 opções, pagina sozinha) e cada resposta traz o caminho de volta. Função nova do robô = pôr a opção em TELAS (um teste percorre todas). O grupo "Meu" NÃO usa isto.
+- Cada enquete guarda o mapa opção→ação pelo código dela (estado.menuAvisos.telas, 14 dias). Enquetes de aviso antigas seguem pelo aoVotar de sempre.
+- FORMS são pedidos em passos (dia, hora, valor por toque; só nome/valor fora da lista é escrito ou falado), com "Sim" antes de gravar. Texto livre vai direto ao módulo (f.extra), sem o tradutor de frases.
+- Aviso que manda digitar comando perde essa parte no número de avisos (semDicas). No grupo sai inteiro.
+- avisos-baileys: resposta a toque tem espaço menor e limite próprio (150/h); aviso espontâneo continua em 40/h.
+- **identifica.js**: gasto do banco ganha categoria por: o que ele ensinou, CNPJ (ramo na base pública; só CNPJ de empresa sai daqui, nunca CPF), nome, MCC do cartão, categoria do banco, mesma loja em outra compra, e IA só com nome de loja. Roda no tique do banco e revisa os que estão em "outros"; o que ele escolheu (confirmado) não muda.
+- Categorias novas: lazer e comida fora (separadas), roupas, lojas, beleza, transporte, digital.

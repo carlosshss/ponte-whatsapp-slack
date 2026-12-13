@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const { dia } = require('./saude');
+const { pistaDoNome } = require('./identifica');
 
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 /**
@@ -53,7 +54,8 @@ const ALIAS_CAT = [
   [/^(construcao|material|obra|cimento|tijolo|ferragem|reforma|tinta)$/, 'construção'],
   [/^(farmacia|remedio|remedios|saude)$/, 'saúde'],
   [/^(casa|luz|agua|internet|aluguel|conta|contas)$/, 'casa e contas'],
-  [/^(lazer|restaurante|ifood|bar|cinema|churrasco)$/, 'lazer e comida fora'],
+  [/^(comida|comida fora|restaurante|lanche|lanches|pizza|ifood|bar|churrasco)$/, 'comida fora'],
+  [/^(lazer|cinema|show|festa|passeio|viagem|viagens|evento|jogo|jogos)$/, 'lazer'],
 ];
 const norm1 = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 function categoriaDe(x) { const n = norm1(x); const a = ALIAS_CAT.find(([rx]) => rx.test(n)); return a ? a[1] : (n || 'outros'); }
@@ -62,6 +64,9 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   const X = (estado.extras = estado.extras || {});
   X.gastos = X.gastos || []; X.limites = X.limites || {}; X.estoque = X.estoque || {}; X.vigias = X.vigias || [];
   X.encomendas = X.encomendas || []; X.seq = X.seq || 0; X.gastoSeq = X.gastoSeq || 0;
+  // lazer e comida fora eram uma categoria só; o que havia nela era restaurante
+  for (const g of X.gastos) if (g.cat === 'lazer e comida fora') g.cat = 'comida fora';
+  for (const k of Object.keys(X.estabCats || {})) if (X.estabCats[k] === 'lazer e comida fora') X.estabCats[k] = 'comida fora';
   const pastaHist = path.join(base, 'historico');
 
   // ---------- histórico ----------
@@ -97,14 +102,12 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     return g;
   }
   /** Compra vinda do banco (Pluggy): lança o gasto com categoria aprendida/por apelido, ou 'outros'. Não pergunta nada. */
-  /** Pistas no nome do estabelecimento (trechos, sem exigir palavra inteira). */
-  const PISTAS_BANCO = [[/posto|combust|petrobr|ipiranga/, 'combustível'], [/mercad|atacad|supermerc|padaria|acougue|hortifruti|feira/, 'mercado'], [/farmac|drogar|drogaria|clinica|laborat/, 'saúde'], [/ifood|restaur|lanch|pizza|burger|sorvet|cafe|churras/, 'lazer e comida fora'], [/unifique|telecom|energia|celesc|samae|internet|vivo|claro|tim\b/, 'casa e contas'], [/petshop|pet shop|veterin|racao/, 'gatos'], [/auto ?pecas|oficina|mecanica|pneu|lava ?jato/, 'carro'], [/material|ferrag|construc/, 'construção']];
-  function lancarCompraBanco({ valor, estabelecimento, dia: d, id = '', cartao = '' }) {
+  function lancarCompraBanco({ valor, estabelecimento, dia: d, id = '', cartao = '', info = null }) {
     X.estabCats = X.estabCats || {};
     const estab = String(estabelecimento || '').replace(/[\u0000-\u001f*_~`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
     const k = norm1(estab);
-    const conhecida = X.estabCats[k] || (ALIAS_CAT.find(([rx]) => k.split(/[^a-z0-9]+/).some((p) => rx.test(p))) || [])[1] || (PISTAS_BANCO.find(([rx]) => rx.test(k)) || [])[1] || null;
-    const g = adicionarGasto(valor, conhecida || 'outros', estab, { dia: d, banco: true, estab, ...(id ? { pluggyId: String(id).slice(0, 40) } : {}), ...(cartao ? { cartao: String(cartao).slice(0, 30) } : {}) });
+    const aprendida = X.estabCats[k], conhecida = aprendida || (info && info.como === 'cnpj' && info.cat) || (ALIAS_CAT.find(([rx]) => k.split(/[^a-z0-9]+/).some((p) => rx.test(p))) || [])[1] || pistaDoNome(k) || (info && info.cat) || null;
+    const g = adicionarGasto(valor, conhecida || 'outros', estab, { dia: d, banco: true, estab, ...(id ? { pluggyId: String(id).slice(0, 40) } : {}), ...(cartao ? { cartao: String(cartao).slice(0, 30) } : {}), ...(info && info.razao ? { empresa: info.razao } : {}), ...(info && info.ramo ? { ramo: info.ramo } : {}), ...(conhecida && !aprendida && info && info.cat === conhecida ? { como: info.como } : {}) });
     return { gasto: g, semCategoria: !conhecida };
   }
   const rotulo = { 'combustível': '⛽ combustível', mercado: '🛒 mercado', carro: '🚗 carro', gatos: '🐈 gatos/ração', 'construção': '🧱 construção' };
@@ -256,7 +259,7 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   async function comando(t, bruto = t) {
     let m; const orig = String(bruto).trim();
     if ((m = t.match(/^(?:historico|busca no historico|buscar no historico|procura no historico)\s+(.{2,})$/))) return buscar(m[1]);
-    if ((m = t.match(/^limite\s+(\S+)\s+([\d.,]+)$/))) { X.limites[m[1]] = num(m[2]); salvarEstado(); return `✅ Limite de ${m[1]}: ${brl(X.limites[m[1]])} por mês.`; }
+    if ((m = t.match(/^limite\s+(\S+)\s+([\d.,]+)$/))) { const c = categoriaDe(m[1]); if (c !== m[1]) delete X.limites[m[1]]; X.limites[c] = num(m[2]); salvarEstado(); return `✅ Limite de ${c}: ${brl(X.limites[c])} por mês.`; }
     if ((m = t.match(/^abasteci\s+(?:r\$\s*)?(\d{1,5}(?:[.,]\d{1,2})?)(?:\s+(?:com\s+)?(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:l|lt|litros?))?(?:\s+.*)?$/))) {
       const litros = m[2] ? Number(m[2].replace(',', '.')) : 0;
       const g = adicionarGasto(Number(m[1].replace(',', '.')), 'combustível', 'abastecimento', litros ? { litros } : {});
@@ -275,9 +278,13 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     if ((m = t.match(/^categoria\s+(\d+)\s+(.+)$/))) {
       const g = X.gastos.find((x) => x.id === Number(m[1]));
       if (!g) return null;
-      g.cat = categoriaDe(m[2]);
-      if (g.estab) { X.estabCats = X.estabCats || {}; X.estabCats[norm1(g.estab)] = g.cat; }
-      salvarEstado(); return `🏷️ Gasto nº ${g.id} (${brl(g.valor)}) agora é de *${g.cat}*.`;
+      g.cat = categoriaDe(m[2]); g.confirmado = true; delete g.como;
+      let mais = 0;
+      if (g.estab) {
+        aprenderLoja(g.estab, g.cat);
+        for (const y of X.gastos) if (y !== g && y.banco && y.cat === 'outros' && !y.confirmado && norm1(y.estab) === norm1(g.estab)) { y.cat = g.cat; mais++; } // as outras compras da mesma loja
+      }
+      salvarEstado(); return `🏷️ Gasto nº ${g.id} (${brl(g.valor)}) agora é de *${g.cat}*.${mais ? ` Mudei também ${mais === 1 ? 'outra compra' : `outras ${mais} compras`} nessa loja.` : ''}`;
     }
     if ((m = t.match(/^gastei\s+(?:r\$\s*)?(\d[\d.,]*)$/))) {
       const g = adicionarGasto(num(m[1]), 'outros', '');
@@ -318,6 +325,7 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     return null;
   }
 
-  return { listaEstoque, marcarEstoque, tirarEstoque, comprou, vigiasPainel, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
+  const lojaConhecida = (estab) => (X.estabCats || {})[norm1(estab)] || null;
+  return { lojaConhecida, listaEstoque, marcarEstoque, tirarEstoque, comprou, vigiasPainel, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
 }
 module.exports = { criarExtras, extrairPreco, buscarPagina };

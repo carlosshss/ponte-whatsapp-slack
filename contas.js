@@ -242,6 +242,12 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     aMais = Math.round(aMais);
     return { mes: pm, mesAtual: mes, em: v.em, cartoesEm: k ? k.em : null, disponivel, faltaMes, entraMes, entra, contas, faturas, totais: t, doMes: doMesSo, saldo, noRitmo: aMais >= 1 ? { aMais, cartoes: cent(t.cartoes + aMais), saldo: cent(saldo - aMais) } : null };
   }
+  /** A aba "Próximo mês" do painel em poucas linhas (menu do número de avisos). */
+  function textoProjecao(hoje = new Date()) {
+    const p = projecao(hoje); if (!p) return '🏦 Ainda não li o saldo do banco. Tente em alguns minutos.';
+    const t = p.totais, sinal = (x) => (x < 0 ? '🔴 -' : '🟢 +') + brl(Math.abs(x)), nomes = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+    return `🔮 *${nomes[Number(p.mes.slice(5)) - 1][0].toUpperCase() + nomes[Number(p.mes.slice(5)) - 1].slice(1)}*\nEntra: 🟢 +${brl(t.entra)}\nContas: 🔴 -${brl(t.contas)}\nCartões até agora: 🔴 -${brl(t.cartoes)}\nSó o mês: ${sinal(p.doMes)}\n\nDisponível hoje: ${sinal(p.disponivel)}${t.faltaMes ? `\nAinda falta pagar este mês: 🔴 -${brl(t.faltaMes)}` : ''}${t.entraMes ? `\nAinda entra este mês: 🟢 +${brl(t.entraMes)}` : ''}\n*Saldo no fim do mês que vem: ${sinal(p.saldo)}*${p.noRitmo ? `\nSe os cartões seguirem neste ritmo: ${sinal(p.noRitmo.saldo)}` : ''}`;
+  }
   function textoLivre() {
     const v = livre(); if (!v) return '🏦 Ainda não li o saldo do banco. Tente em alguns minutos.';
     return `💵 *Livre agora: ${brl(v.livre)}*\nEm conta: ${brl(v.conta)}\nContas em aberto: -${brl(v.abertas)}\nPróximas faturas${v.guardados.some((g) => g.fatura) ? ' dos outros cartões' : ' dos cartões'} e parceladas: -${brl(v.cartoes)}${v.guardados.map((g) => `\nGuardado em ${g.nome}${g.fatura ? `, menos a fatura (${brl(g.valor)} - ${brl(g.fatura)})` : ''}: ${brl(g.livre)}`).join('')}`;
@@ -489,7 +495,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     return null;
   }
 
-  return { doPainel, projecao, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
+  return { doPainel, projecao, textoProjecao, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
 }
 
 module.exports = { criarContas, lerFaturaCelesc };

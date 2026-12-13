@@ -3435,3 +3435,125 @@ test('ofertas: lê o grupo do mercado, casa com o que está acabando e guarda hi
   assert.match(o.historico('leite'), /Fort Atacadista/);
   assert.equal((await o.tique()).novos, 0, 'não conta a mesma mensagem duas vezes');
 });
+/** Monta o menu com os módulos de verdade (sem rede e sem enviar nada). O que precisa de rede só confere se o comando existe. */
+function menuDeTeste(t0 = {}) {
+  const fs = require('fs'), os = require('os'), path = require('path'), u = require('./util');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-menu-'));
+  const hoje = require('./saude').dia(new Date());
+  const estado = { extras: { gastos: [{ id: 1, dia: hoje, valor: 12.5, cat: 'outros', desc: 'LOJA X', estab: 'LOJA X', banco: true }], gastoSeq: 1, estoque: { leite: { qtd: null, min: 1 } }, vigias: [{ id: 4, url: 'https://a.b/c', alvo: 10 }], encomendas: [{ id: 5, cod: 'AA123456789BR', nome: 'fone' }], seq: 5 },
+    banco: { pend: [{ n: 3, id: 'z', valor: 40, desc: 'FULANO', data: hoje }], seq: 3 }, compromissos: { seq: 2, itens: [{ id: 1, tipo: 'lembrete', quando: new Date(Date.now() + 864e5).toISOString(), temHora: true, texto: 'dentista' }] },
+    mercadoProd: { itens: [{ id: 2, nome: 'Café', marca: '', qtd: 1, un: 'un', base: 'un', pago: 10, pagoUnit: 10 }] }, ...t0 };
+  const salvarEstado = () => {}, log = () => {}, enviar = async () => {}, claude = async () => '{}', nada = async () => false;
+  const comp = require('./compromissos').criarCompromissos({ cfg: {}, estado, salvarEstado, log, enviar, enviarContato: async () => {}, sugerirParabens: async () => '' });
+  const extras = require('./extras').criarExtras({ base, cfg: {}, estado, salvarEstado, enviar, claude, log });
+  const contas = require('./contas').criarContas({ estado, salvarEstado, log, emails: async () => [], financiamentos: async () => [], enviar });
+  contas.nova({ tipo: 'despesa', nome: 'Luz', valor: '100', dia: 28, repete: false }); contas.nova({ tipo: 'entrada', nome: 'Extra', valor: '50', dia: 28, repete: false });
+  const avisos = require('./avisos').criarAvisos({ base, estado, salvarEstado, log, destino: () => null, fallback: async () => {} });
+  const mods = [require('./opcoes').criarOpcoes({ estado, salvarEstado }), require('./banco').criarBanco({ estado, salvarEstado, financas: {}, extras, enviar }), avisos, require('./lembretes').criarLembretes({ cfg: {}, estado, salvarEstado, log, enviar }),
+    comp, require('./empresas').criarEmpresas({ estado, salvarEstado, log, avisar: enviar, perguntar: nada }), contas, extras, require('./ofertas').criarOfertas({ base, cfg: {}, estado, salvarEstado, extras, avisar: enviar }), require('./bemestar').criarBemEstar({ estado, salvarEstado, log, enviar, claude })];
+  const deRede = /^(saldo|extrato|mes a mes|assinaturas|energia|balanco|status|ia (status|assumir|voltar)|grupos|emails|encarte fort|pesquisas|carrinho|relatorio|busca produto \d+|produtos|tira produto \d+|corte rotina \d+|(cobra|reabre) caixa|financiamento|boletos)$/;
+  const feitos = [], perdidos = [], telas = [];
+  const suave = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const cmd = async (texto) => {
+    feitos.push(texto);
+    const via = require('./intencoes').traduzir(texto); assert.ok(!via || via === texto, 'o tradutor de frases mudou "' + texto + '" para "' + via + '"');
+    if (deRede.test(texto)) return 'ok';
+    for (const m of mods) { const r = await m.comando(m === comp || m === contas || m === extras || m === avisos || m === mods[9] ? suave(texto) : u.normalizarOpcao(texto), texto); if (r) return r; }
+    perdidos.push(texto); return null;
+  };
+  let n = 0;
+  const chamadas = [], anota = (k) => async (...a) => { chamadas.push([k, ...a]); return 'ok ' + k; };
+  const menu = require('./menu').criarMenu({ estado, salvarEstado, log: (x) => { throw new Error(x); }, cmd,
+    perguntar: async (titulo, opcoes) => {
+      assert.ok(opcoes.length >= 2 && opcoes.length <= 12, titulo + ': ' + opcoes.length + ' opções'); assert.equal(new Set(opcoes).size, opcoes.length, 'opção repetida em ' + titulo);
+      assert.ok(titulo && titulo.length <= 250 && opcoes.every((o) => o && o.length <= 100)); telas.push({ id: 'e' + (++n), titulo, opcoes }); return 'e' + n;
+    },
+    f: { contas: () => contas.doPainel(), novaConta: (d) => contas.nova({ ...d, valor: String(d.valor).replace('.', ',') }).texto, pendentes: () => estado.banco.pend, estoque: () => extras.listaEstoque(), contatos: () => ['caixa'], tiposAviso: () => avisos.tipos(), opcoes: () => mods[0].catalogo(),
+      extra: async (q, x) => { feitos.push(x); return ({ compromissos: comp, extras, mercado: { comando: anota('mercado') }, ofertas: { comando: anota('ofertas') } })[q].comando(suave(x), x); },
+      ...Object.fromEntries(['projecao', 'buscarFatura', 'marcarEstoque', 'tirarEstoque', 'novoItem', 'acompanhar', 'corte', 'refeicao', 'fotoRefeicao', 'fotoProduto', 'fotoNota'].map((k) => [k, anota(k)])) } });
+  const ultima = () => telas[telas.length - 1];
+  const toca = async (trecho) => { const t = ultima(), o = t.opcoes.find((x) => x.includes(trecho)); assert.ok(o, 'não achei "' + trecho + '" em ' + t.titulo + ': ' + t.opcoes.join(' | ')); const r = await menu.tocar(o, t.id); if (r && r.depois) await r.depois(); return r && r.texto ? r.texto : r; };
+  return { menu, estado, telas, ultima, toca, feitos, perdidos, chamadas, contas };
+}
+
+test('menu: toda opção de toda tela leva a algum lugar e todo comando existe de verdade', async () => {
+  const x = menuDeTeste(), vistas = new Set(), fila = ['principal'], usadas = new Set(), forms = new Set();
+  while (fila.length) {
+    const id = fila.shift(); if (vistas.has(id)) continue; vistas.add(id);
+    const [k, ...r] = id.split(':'), T = x.menu.telas[k]; assert.ok(T, 'tela que não existe: ' + id); usadas.add(k);
+    assert.equal(await x.menu.abrir(id) && true, true);
+    for (const i of T.itens(r.join(':'))) {
+      const a = i.confirma ? i.acao : i;
+      if (a.tela) fila.push(a.tela); else if (a.form) { assert.ok(x.menu.formularios[a.form], a.form); forms.add(a.form); }
+      else assert.ok(a.cmd || a.fn, id + ': ' + i.texto);
+    }
+  }
+  assert.deepEqual(Object.keys(x.menu.telas).filter((k) => !usadas.has(k)), [], 'tela sem caminho até ela');
+  assert.deepEqual(Object.keys(x.menu.formularios).filter((k) => !forms.has(k)).sort(), ['nomeFoto', 'precoFoto'], 'só os da foto não saem do menu');
+  for (const id of vistas) { // cada opção é tocada num robô novo, para uma não atrapalhar a outra
+    const [k, ...r] = id.split(':'), quantas = x.menu.telas[k].itens(r.join(':')).length;
+    for (let i = 0; i < quantas; i++) {
+      const y = menuDeTeste(), it = y.menu.telas[k].itens(r.join(':'))[i]; if (!it || it.tela || it.form || (!it.cmd && !it.confirma)) continue;
+      await y.menu.abrir(id); if (!y.ultima().opcoes.includes(it.texto)) continue;
+      await y.toca(it.texto); if (it.confirma) { assert.equal(y.feitos.length, 0, 'fez sem confirmar: ' + it.texto); await y.toca(it.acao.texto); }
+      assert.deepEqual(y.perdidos, [], id + ' > ' + it.texto); assert.ok(y.feitos.length + y.chamadas.length, it.texto);
+    }
+  }
+});
+
+test('menu: pedido em passos grava certo, só uma vez, e toque antigo não vira outra coisa', async () => {
+  const x = menuDeTeste(), { toca, ultima, menu, estado } = x;
+  assert.equal(await menu.texto('Oi!'), true); assert.match(ultima().titulo, /O que você quer ver/);
+  await toca('Dinheiro'); await toca('Anotar um gasto'); await toca('Lazer'); await toca('Outro valor');
+  assert.equal(await menu.texto('não sei'), '🤔 Não achei o valor. Mande só o número. Ex.: 35,90');
+  await menu.texto('foi 1.234,56'); const conf = ultima(); assert.match(conf.titulo, /1\.234,56 em lazer/);
+  assert.equal(estado.extras.gastos.length, 1, 'nada gravado antes do Sim');
+  await toca('Sim'); const g = estado.extras.gastos[1]; assert.equal(g.valor, 1234.56); assert.equal(g.cat, 'lazer');
+  await menu.tocar('✅ Sim', conf.id); assert.equal(estado.extras.gastos.length, 2, 'tocar de novo não grava de novo'); assert.match(ultima().titulo, /já terminou/);
+  // lembrete com palavras que sozinhas seriam outro pedido
+  await menu.abrir('agenda'); await toca('Novo lembrete'); await toca('Amanhã'); await toca('Outra hora'); await toca('Tarde'); await toca('15h'); await toca('15:30');
+  await menu.texto('Cortar o cabelo e pagar a conta de luz'); assert.match(ultima().titulo, /15:30: Cortar o cabelo e pagar a conta de luz\?/); await toca('Sim');
+  const l = estado.compromissos.itens.find((i) => /Cortar/.test(i.texto)); assert.ok(l); assert.equal(l.texto, 'Cortar o cabelo e pagar a conta de luz'); assert.equal(new Date(l.quando).getHours(), 15);
+  await menu.abrir('agenda'); await toca('Prazo'); await menu.texto('IPVA'); await toca('Outros meses'); const mes = ultima().opcoes[0]; await toca(mes); await toca('Do 9 ao 16'); await toca('10/'); await toca('Todo ano'); await toca('Sim');
+  const pz = estado.compromissos.itens.find((i) => i.texto === 'IPVA'); assert.equal(new Date(pz.quando).getDate(), 10); assert.equal(pz.repete, 'anual');
+  await menu.abrir('agenda'); await toca('Aniversário'); await menu.texto('Ana'); await toca('Outros meses'); await toca(ultima().opcoes[1]); await toca('Do 1 ao 8'); await toca('Dia 03'); await toca('Sim'); assert.ok(estado.compromissos.itens.some((i) => i.tipo === 'aniversario' && i.texto === 'Ana'));
+  await menu.abrir('agenda'); await toca('Manutenção'); await menu.texto('óleo do carro'); await toca('1 mês'); await toca('Sim'); assert.ok(estado.compromissos.itens.some((i) => i.tipo === 'manutencao'));
+  await menu.abrir('contas'); await toca('Nova conta'); await menu.texto('Seguro'); await toca('150,00'); await toca('Outro dia'); await toca('Do 9 ao 16'); await toca('Dia 12'); await toca('Só uma vez'); await toca('Sim');
+  assert.ok(estado.contas.lanc.some((c) => c.nome === 'Seguro' && c.valor === 150 && c.data.endsWith('-12')));
+  // valor digitado quebrado chega inteiro
+  await menu.abrir('contas'); await toca('Nova entrada'); await menu.texto('Venda'); await toca('Outro valor'); await menu.texto('1.250,90'); await toca('Dia 10'); await toca('Só uma vez'); await toca('Sim'); assert.ok(estado.contas.lanc.some((c) => c.nome === 'Venda' && c.valor === 1250.9 && c.tipo === 'entrada'));
+  await menu.abrir('agenda'); await toca('Prazo'); await toca('Cancelar'); assert.equal(estado.menuAvisos.form, null); assert.equal(await menu.texto('qualquer coisa'), null);
+  assert.equal(await menu.tocar('Tomei', 'enquete-de-aviso'), null, 'enquete de aviso não é do menu');
+  await menu.naoEntendi(); assert.match(ultima().titulo, /^🤔 Não entendi\. O que você quer ver/);
+  // foto sem legenda
+  const m = {}; await menu.foto(m); await toca('O que eu comi'); assert.deepEqual(x.chamadas.pop(), ['fotoRefeicao', m]);
+  // lista grande pagina sem perder ninguém
+  estado.extras.gastos = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, valor: 1, cat: 'outros', desc: 'g' + i })); await menu.abrir('apagarGasto'); const ids = new Set();
+  for (let i = 0; i < 4; i++) { ultima().opcoes.filter((o) => /^g\d/.test(o)).forEach((o) => ids.add(o)); if (ultima().opcoes.some((o) => /Ver mais/.test(o))) await toca('Ver mais'); } assert.equal(ids.size, 30);
+});
+
+test('menu: as respostas perdem só a parte que manda digitar', () => {
+  const { semDicas } = require('./menu');
+  assert.equal(semDicas('✅ Conta nº 3: Luz, R$ 10,00, todo dia 5. Para desfazer: *apagar conta 3*.'), '✅ Conta nº 3: Luz, R$ 10,00, todo dia 5.');
+  assert.equal(semDicas('💵 *Livre agora: R$ 10,00*\nEm conta: R$ 1.234,56'), '💵 *Livre agora: R$ 10,00*\nEm conta: R$ 1.234,56');
+  assert.equal(semDicas('Quando a fatura fechar: *R$ 50,00*.'), 'Quando a fatura fechar: *R$ 50,00*.');
+  assert.equal(semDicas('Sem categoria (1); para ensinar, responda *categoria N mercado*:\n• 1. X'), 'Sem categoria (1):\n• 1. X');
+});
+
+test('gastos: identifica pela empresa (CNPJ, ramo, nome) e nunca consulta CPF', async () => {
+  const I = require('./identifica'), consultados = [], perguntas = [];
+  const estado = { extras: { gastos: [], gastoSeq: 0 } }, extras = require('./extras').criarExtras({ base: '.', cfg: {}, estado, salvarEstado() {}, enviar: async () => {}, claude: async () => '' });
+  const i = I.criarIdentifica({ estado, salvarEstado() {}, espera: 0, consultar: async (c) => { consultados.push(c); return { razao: 'PADARIA DO ZE 123.456.789-09', cnae: 4721102, ramo: 'Padaria e confeitaria' }; }, claude: async (m, e) => { perguntas.push(e); return '{"MILIUM LOJA 24":"lojas","HEITORCEZAR":null}'; } });
+  const cnpj = I.completarCnpj('11275560'), t = (id, description, extra = {}) => ({ id, type: 'DEBIT', amount: -10, date: '2026-12-10', description, contaTipo: 'BANK', ...extra });
+  const trs = [t('a', 'Pix enviado|ZE ALIMENTOS', { paymentData: { receiver: { documentNumber: { type: 'CNPJ', value: cnpj } } } }), t('b', 'Pix enviado|MARIA SILVA', { paymentData: { receiver: { documentNumber: { type: 'CPF', value: '12345678909' } } } }),
+    t('c', 'PONTO BLU   RIO DO SUL', { contaTipo: 'CREDIT', creditCardMetadata: { payeeMCC: 5331 } }), t('d', 'Compra no débito|PONTO BLU'), t('e', 'Compra no débito|MILIUM LOJA 24'), t('f', 'Compra no débito|HEITORCEZAR'),
+    t('g', 'BLACK BARBER', { contaTipo: 'CREDIT', creditCardMetadata: { payeeMCC: 5499 }, category: 'Healthcare' }), t('h', 'GUICHE WEB', { contaTipo: 'CREDIT', creditCardMetadata: { payeeMCC: 7922 } })];
+  for (const x of trs) extras.lancarCompraBanco({ valor: 10, estabelecimento: x.description.split('|').pop().split('  ')[0], dia: x.date, id: x.id });
+  await i.preparar(trs); assert.deepEqual(consultados, [cnpj]); assert.equal(perguntas.length, 1); assert.ok(!/MARIA|ZE ALI/.test(perguntas[0]), 'nome de quem recebeu Pix não vai para a IA');
+  assert.ok(!JSON.stringify(estado.identifica).includes('456.789'), 'CPF do MEI não fica guardado');
+  i.revisar(trs, extras); const cat = (id) => estado.extras.gastos.find((g) => g.pluggyId === id).cat;
+  assert.deepEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map(cat), ['mercado', 'outros', 'lojas', 'lojas', 'lojas', 'outros', 'beleza', 'lazer']);
+  await i.preparar(trs); assert.equal(consultados.length, 1, 'não pergunta de novo'); assert.equal(perguntas.length, 1);
+  const f = estado.extras.gastos.find((g) => g.pluggyId === 'f'); await extras.comando('categoria ' + f.id + ' lazer'); i.revisar(trs, extras); assert.equal(f.cat, 'lazer'); assert.equal(extras.lojaConhecida('HEITORCEZAR'), 'lazer');
+  assert.equal(I.pistaDoNome('IMPOSTO FEDERAL'), null); assert.equal(I.pistaDoCnae(6619399), null); assert.equal(I.pistaDoCnae(4731800), 'combustível');
+});

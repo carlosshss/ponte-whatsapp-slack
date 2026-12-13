@@ -4,7 +4,7 @@
 const brl = (n) => 'R$ ' + Number(n || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const p2 = (n) => String(n).padStart(2, '0');
 const diaISO = (d = new Date()) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
-const CATEGORIAS = [['mercado', 'Mercado'], ['combustivel', 'Combustível'], ['carro', 'Carro'], ['saude', 'Saúde'], ['gatos', 'Gatos'], ['casa', 'Casa e contas'], ['construcao', 'Construção'], ['outros', 'Outros']];
+const CATEGORIAS = [['mercado', 'Mercado'], ['combustivel', 'Combustível'], ['comida', 'Comida fora'], ['lazer', 'Lazer'], ['carro', 'Carro'], ['saude', 'Saúde'], ['gatos', 'Gatos'], ['casa', 'Casa e contas'], ['construcao', 'Construção'], ['roupas', 'Roupas'], ['lojas', 'Lojas'], ['outros', 'Outros']];
 const maiuscula = (s) => { const t = String(s || ''); return t.charAt(0).toUpperCase() + t.slice(1); };
 
 function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, contas = null, banco = null, financas = null, busca = null, problemas = () => [] }) {
@@ -15,7 +15,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
   function aExplicar() {
     const lojas = new Map(); // a mesma loja é uma pergunta só
     for (const g of gastosSemCategoria()) {
-      const nome = String(g.estab || g.desc || 'Compra').slice(0, 50), k = chaveLoja(g), j = lojas.get(k);
+      const nome = String(g.estab || g.desc || 'Compra').slice(0, 50) + (g.empresa && String(g.empresa).toLowerCase() !== String(g.estab || '').toLowerCase() ? ` (${String(g.empresa).slice(0, 40)})` : ''), k = chaveLoja(g), j = lojas.get(k);
       if (j) { j.valor += g.valor; j.vezes++; if (g.dia > j.dia) j.dia = g.dia; } else lojas.set(k, { acao: 'categoria', id: g.id, nome, valor: g.valor, dia: g.dia, vezes: 1 });
     }
     const a = [...lojas.values()];

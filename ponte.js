@@ -930,6 +930,8 @@ let ofertas = null; // ofertas de mercado nos grupos (Fort, Brasil, Catarinão..
 let lerFort = null; // leitor do link do encarte do Fort (Chromium + OCR)
 let extras = null; // histórico, gastos, estoque, vigias
 let contas = null; // contas de casa (entradas, despesas fixas, vencimentos)
+let menu = null; // menus por toque do número de avisos (menu.js)
+let identifica = null; // de quem foi a compra: razão social, CNPJ e ramo (identifica.js)
 let busca = null; // busca das contas de casa por e-mail e WhatsApp (contas-busca.js)
 let empresas = null; // protocolos, cobrança, golpes
 let compromissos = null; // agenda, prazos, aniversários
@@ -1869,9 +1871,10 @@ async function iniciarSlack() {
       } catch (e) { log(`! avisos direto: ${e.message}`); }
     },
     // voto numa enquete de aviso: vira o mesmo comando digitado
-    aoVotar: async (opcao) => {
-      const op = u.normalizarOpcao(opcao), sx = op.match(/^saida (\d+) (mercado|combustivel|carro|saude|outros|ignorar)$/), gx = op.match(/^gasto (\d+) (mercado|combustivel|carro|saude|gatos|construcao|outros)$/), vg = op.match(/^vigiar item (\d)$/);
-      if (sx) return comandoGrupoTeste(`explico ${sx[1]} ${sx[2]}`); // saída do banco sem explicação
+    aoVotar: async (opcao, idEnquete) => {
+      if (menu) { const rt = await menu.tocar(opcao, idEnquete); if (rt) return rt; } // telas do menu (menu.js)
+      const op = u.normalizarOpcao(opcao), sx = op.match(/^saida (\d+) (mercado|combustivel|comida fora|lazer|carro|saude|casa|gatos|construcao|roupas|lojas|outros|ignorar)$/), gx = op.match(/^gasto (\d+) (mercado|combustivel|comida fora|lazer|carro|saude|casa|gatos|construcao|roupas|lojas|outros)$/), vg = op.match(/^vigiar item (\d)$/);
+      if (sx) return comandoGrupoTeste(`explico ${sx[1]} ${sx[2].replace('comida fora', 'comida')}`); // saída do banco sem explicação
       if (gx) return comandoGrupoTeste(`categoria ${gx[1]} ${gx[2]}`); // compra sem categoria
       if (vg) return comandoGrupoTeste(`vigiar ${vg[1]}`); // item da nota para vigiar preço
       if (op === 'nao vigiar') return '👍 Ok, não vou vigiar.';
@@ -1900,6 +1903,7 @@ async function iniciarSlack() {
       const corpo = String(msg.body || '').trim();
       if (msg.type === 'image') {
         const leg = u.normalizarOpcao(corpo);
+        if (!leg && menu) return menu.foto(msg);
         if (/^(nota|cupom|nf|nfce|recibo)\b/.test(leg)) return mercado.registrarNota(msg, corpo.replace(/^(nota|cupom|nf|nfce|recibo)\s*/i, '').trim());
         if (/^(mercado|produto|mais barato|vigia|achei)\b/.test(leg)) return mercado.registrarFoto(msg, corpo.replace(/^(mercado|produto|mais barato|vigia|achei)\s*/i, '').trim());
         return bemestar.registrarFoto(msg, corpo.replace(/^(comi|calorias?|kcal)\s*/i, '').trim());
@@ -1912,6 +1916,7 @@ async function iniciarSlack() {
         if (!texto) return '📝 Não ouvi fala nesse áudio.';
       }
       if (!texto) return null;
+      if (menu) { const rt = await menu.texto(texto); if (rt) return rt; } // "oi" abre o menu; ou é a resposta que um passo do menu espera
       if (/^(melhorias?|fazer|aplicar|descartar|pensar)(\s|$)/.test(u.normalizarOpcao(texto))) return '🛠️ As melhorias agora ficam no grupo *Meu* e no painel. Escreva por lá.';
       const cmd = await comandoGrupoTeste(texto);
       if (cmd === true) return null; // o comando já respondeu por conta própria
@@ -1926,7 +1931,7 @@ async function iniciarSlack() {
           });
           return null;
         }
-        return '🤔 Não entendi isso como comando. Aqui eu respondo coisas como *status*, *gastos*, *a pagar*, *agenda*, *tomei*, *bebi 250* e refeições (*comi arroz e feijão*). Veja tudo com *ajuda*. Pedidos livres (mandar mensagem para alguém, pesquisar na internet) são no grupo Meu.';
+        return menu ? menu.naoEntendi() : '🤔 Não entendi. Tente de novo em um minuto, o robô ainda está ligando.';
       }
       return bemestar.registrarTexto(texto.replace(/^(comi|calorias?)\s+/i, ''));
     },
@@ -2000,7 +2005,8 @@ async function iniciarSlack() {
     aoMudarModo: (modo) => (iaRemota ? iaRemota.modo(modo) : null),
   });
   contas = require('./contas').criarContas({ estado, salvarEstado, log, emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.resolve([])), financiamentos: () => (financas.pluggyOk() ? financas.financiamentos() : Promise.resolve([])), enviar: (texto) => avisar(texto, 'banco') });
-  banco = require('./banco').criarBanco({ estado, salvarEstado, financas, extras, contas, nomesProprios: cfg.bancoNomesProprios || [], perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), log, enviar: (texto) => avisar(texto, 'banco') });
+  identifica = require('./identifica').criarIdentifica({ estado, salvarEstado, log, claude: claudeFundo });
+  banco = require('./banco').criarBanco({ estado, salvarEstado, financas, extras, contas, identifica, nomesProprios: cfg.bancoNomesProprios || [], perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), log, enviar: (texto) => avisar(texto, 'banco') });
   busca = require('./contas-busca').criarBusca({
     pedirNoChat: (k, dados) => require('./casan-chat').pedirFatura({ log, dados: { ...(agente && dados.perfil ? agente.dadosDoPerfil(dados.perfil) : {}), email: dados.email || cfg.emailContas || '', ...dados } }),
     estado, salvarEstado, contas, log, contatos: () => cfg.contatos.map((c) => c.apelido),
@@ -2263,6 +2269,34 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
   lembrarMeuNumero(); // mesmo caído, a estação lembra o último número (para o `codigo` e os avisos)
   if (wa.estacao) log('WhatsApp pela estação (zap.js) — esta ponte pode reiniciar sem derrubá-lo.');
   // Black Barber: o código do login chega no WhatsApp; a estação entrega a mensagem.
+  // número de avisos: tudo por toque. Cada opção do menu vira o comando que já existia; o grupo "Meu" continua na conversa com a IA.
+  menu = require('./menu').criarMenu({
+    estado, salvarEstado, log,
+    perguntar: (titulo, opcoes) => avisos.telaMenu(titulo, opcoes),
+    cmd: (texto) => comandoGrupoTeste(texto),
+    f: {
+      contas: () => { const p = contas.doPainel(); return { aPagar: p.aPagar, aReceber: p.aReceber }; },
+      novaConta: (d) => { const r = contas.nova({ ...d, valor: Number(d.valor).toFixed(2).replace('.', ',') }); return (r.ok ? '✅ ' : '⚠️ ') + r.texto; },
+      projecao: () => contas.textoProjecao(),
+      buscarFatura: (qual) => busca.buscarUma(qual),
+      pendentes: () => banco.pendentes().slice().reverse(),
+      estoque: () => extras.listaEstoque().map((e) => ({ nome: e.nome, estado: e.estado || 'sem marcar' })),
+      marcarEstoque: (nome, est) => (extras.marcarEstoque(nome, est) ? `✅ ${nome}: ${est}.` : '🤔 Esse item não está mais na lista.'),
+      tirarEstoque: (nome) => (extras.tirarEstoque(nome) ? `🗑️ Tirei ${nome} da lista.` : '🤔 Esse item não está mais na lista.'),
+      novoItem: (nome) => (extras.marcarEstoque(nome, 'acabou', { criar: true }) ? `🛒 Pus ${nome} na lista de compras.` : '⚠️ A lista já está cheia (80 itens).'),
+      acompanhar: (nome) => (mercado.acompanhar(nome) ? `🔎 Procurando preço de ${nome}. Leva uns minutos e eu te aviso.` : null),
+      corte: (a) => (barbeiro ? barbeiro.pedirDoGrupo(a, (titulo, opcoes) => { menu.perguntouCorte(); return avisos.enquete(titulo, opcoes, null); }) : 'O corte de cabelo ainda está ligando. Tente em um minuto.'),
+      contatos: () => cfg.contatos.map((c) => c.apelido).sort(),
+      tiposAviso: () => avisos.tipos(),
+      opcoes: () => opcoes.catalogo(),
+      refeicao: (texto) => bemestar.registrarTexto(texto.replace(/^comi\s+/i, '')),
+      fotoRefeicao: (msg) => bemestar.registrarFoto(msg, ''),
+      fotoProduto: (msg) => mercado.registrarFoto(msg, ''),
+      fotoNota: (msg) => mercado.registrarNota(msg, ''),
+      // texto livre vai direto a quem cuida dele, sem passar pelo tradutor de frases ("lembra amanhã cortar o cabelo" não é pedido de corte)
+      extra: (quem, texto) => ({ compromissos, extras, ofertas, mercado })[quem].comando(texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim(), texto.trim()),
+    },
+  });
   barbeiro = require('./barbeiro').criarBarbeiro({
     base: BASE, cfg, estado, salvarEstado, log,
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), // toque em vez de digitar
