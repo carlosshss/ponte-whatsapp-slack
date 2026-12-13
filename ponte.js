@@ -1770,6 +1770,8 @@ async function iniciarSlack() {
     cfg, estado, salvarEstado, log, wa, corte: (a, perguntarNoGrupo) => (barbeiro ? barbeiro.pedirDoGrupo(a, perguntarNoGrupo) : 'O corte de cabelo ainda está ligando. Tente em um minuto.'), buscarFatura: (qual) => (busca ? busca.buscarUma(qual) : 'A busca de faturas não está ligada.'),
     // "Meu" vira painel: só admin passa pela cadeia de comandos; o resto vai para a IA.
     console: cfg.meuConsole === true,
+    contarNosAvisos: (texto) => (avisos && avisos.pronto() ? avisos.enviar(texto) : null),
+    telaConversa: async (apelido) => !!(menu && avisos && avisos.pronto() && (await menu.abrir('conversa:' + apelido)) === true),
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),
     opcaoChat,
     transcritor: transcritor.disponivel() ? transcritor : null,
@@ -1933,7 +1935,7 @@ async function iniciarSlack() {
           });
           return null;
         }
-        return menu ? menu.naoEntendi() : '🤔 Não entendi. Tente de novo em um minuto, o robô ainda está ligando.';
+        return menu ? menu.naoEntendi(texto) : '🤔 Não entendi. Tente de novo em um minuto, o robô ainda está ligando.';
       }
       return bemestar.registrarTexto(texto.replace(/^(comi|calorias?)\s+/i, ''));
     },
@@ -2292,6 +2294,9 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
       acompanhar: (nome) => (mercado.acompanhar(nome) ? `🔎 Procurando preço de ${nome}. Leva uns minutos e eu te aviso.` : null),
       corte: (a) => (barbeiro ? barbeiro.pedirDoGrupo(a, (titulo, opcoes) => { menu.perguntouCorte(); return avisos.enquete(titulo, opcoes, null); }) : 'O corte de cabelo ainda está ligando. Tente em um minuto.'),
       contatos: () => cfg.contatos.map((c) => c.apelido).sort(),
+      perfis: () => agente.peloMenu.perfis(), contatosResolver: () => agente.peloMenu.contatos(), conversas: () => agente.peloMenu.conversas(),
+      procurarContato: (q) => agente.peloMenu.procurar(q), comecarConversa: (p) => agente.peloMenu.comecar(p),
+      ...Object.fromEntries(['decidir', 'orientar', 'pausar', 'continuar', 'encerrar', 'ultimas'].map((k) => [k, (...a) => agente.peloMenu[k](...a)])),
       tiposAviso: () => avisos.tipos(),
       opcoes: () => opcoes.catalogo(),
       refeicao: (texto) => bemestar.registrarTexto(texto.replace(/^comi\s+/i, '')),

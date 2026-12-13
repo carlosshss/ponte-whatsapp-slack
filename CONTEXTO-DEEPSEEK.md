@@ -402,3 +402,10 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **`ofertas.lerImagemComClaude`**: não manda modelo por padrão — a estação decide o mais barato.
 - **Custo**: haiku é o modelo mais barato da linha Claude para visão; o OCR continua como reserva (sem custo).
 - Resposta ao dono: eu (aqui no chat) leio as imagens que você manda; no robô quem lê é o Claude haiku, por ser o mais eficiente.
+
+## 35. 12/12/2026 — resolver com um contato, pelo número de avisos
+
+- Menu principal > *Resolver com um contato* (menu.js: telas resolver, conversas, conversa; formulários resolver, acharContato, orientar). As ações ficam em `agente.peloMenu` (agente.js).
+- Nada é enviado antes do Sim. Com pessoa, a conversa aberta pelo menu mostra até a primeira mensagem (`m.peloMenu`).
+- `pedirDecisao` abre a tela `conversa:<apelido>` (Sim, Não, Dizer outra coisa). Cada pergunta é reconhecida por `aguardando.desde`: toque em pergunta antiga não decide a nova.
+- `m.perfil` vale só naquela conversa; não muda o perfil do contato.

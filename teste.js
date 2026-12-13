@@ -3468,9 +3468,9 @@ function menuDeTeste(t0 = {}) {
       assert.ok(opcoes.length >= 2 && opcoes.length <= 12, titulo + ': ' + opcoes.length + ' opções'); assert.equal(new Set(opcoes).size, opcoes.length, 'opção repetida em ' + titulo);
       assert.ok(titulo && titulo.length <= 250 && opcoes.every((o) => o && o.length <= 100)); telas.push({ id: 'e' + (++n), titulo, opcoes }); return 'e' + n;
     },
-    f: { contas: () => contas.doPainel(), novaConta: (d) => contas.nova({ ...d, valor: String(d.valor).replace('.', ',') }).texto, pendentes: () => estado.banco.pend, estoque: () => extras.listaEstoque(), contatos: () => ['caixa'], tiposAviso: () => avisos.tipos(), opcoes: () => mods[0].catalogo(),
+    f: { contas: () => contas.doPainel(), novaConta: (d) => contas.nova({ ...d, valor: String(d.valor).replace('.', ',') }).texto, pendentes: () => estado.banco.pend, estoque: () => extras.listaEstoque(), contatos: () => ['caixa'], contatosResolver: () => ['caixa'], perfis: () => [['Carlos', 'carlos'], ['Júlio', 'julio']], conversas: () => [{ apelido: 'caixa', pergunta: 'Aceito?', desde: 1 }, { apelido: 'nio', pausada: true }, { apelido: 'ana' }], procurarContato: async () => [], tiposAviso: () => avisos.tipos(), opcoes: () => mods[0].catalogo(),
       extra: async (q, x) => { feitos.push(x); return ({ compromissos: comp, extras, mercado: { comando: anota('mercado') }, ofertas: { comando: anota('ofertas') } })[q].comando(suave(x), x); },
-      ...Object.fromEntries(['projecao', 'buscarFatura', 'marcarEstoque', 'tirarEstoque', 'novoItem', 'acompanhar', 'corte', 'refeicao', 'fotoRefeicao', 'fotoProduto', 'fotoNota'].map((k) => [k, anota(k)])) } });
+      ...Object.fromEntries(['projecao', 'buscarFatura', 'marcarEstoque', 'tirarEstoque', 'novoItem', 'acompanhar', 'corte', 'refeicao', 'fotoRefeicao', 'fotoProduto', 'fotoNota', 'decidir', 'orientar', 'pausar', 'continuar', 'encerrar', 'ultimas', 'comecarConversa'].map((k) => [k, anota(k)])) } });
   const ultima = () => telas[telas.length - 1];
   const toca = async (trecho) => { const t = ultima(), o = t.opcoes.find((x) => x.includes(trecho)); assert.ok(o, 'não achei "' + trecho + '" em ' + t.titulo + ': ' + t.opcoes.join(' | ')); const r = await menu.tocar(o, t.id); if (r && r.depois) await r.depois(); return r && r.texto ? r.texto : r; };
   return { menu, estado, telas, ultima, toca, feitos, perdidos, chamadas, contas };
@@ -3590,4 +3590,50 @@ test('publicar: nunca perde código do celular e só conta o processo de verdade
   const { vai } = require('./publicar');
   for (const f of ['ponte.js', 'painel-web/app.js', 's20/iniciar.sh', 'package.json', 'AGENTS.md', 'config.exemplo.json', 'publicar.js']) assert.ok(vai(f), f);
   for (const f of ['config.json', 'segredos.json', 'tarefas/T-0001.md', 'fort-probe.js', 'iniciar.bat']) assert.ok(!vai(f), f);
+});
+
+test('resolver com um contato: só fala depois do Sim, mostra antes quando é pessoa e o toque velho não decide nada', async () => {
+  const { definirRemoto } = require('./rascunho');
+  const contatos = [{ apelido: 'unifique', numero: '554730000001', chatId: 'u', permissao: 'responder', tipo: 'empresa' }, { apelido: 'blackbarber', numero: '554730000003', chatId: 'b', permissao: 'responder' }];
+  const estado = { perfis: { carlos: { falarComo: 'Carlos Henrique' }, julio: { falarComo: 'Júlio César' } }, perfilPadrao: 'julio' }, enviados = [], avisos = [], telas = [], entradas = [], chat = {};
+  let saida = 'RESPOSTA: Boa noite, minha internet está caindo.', menu = null, n = 0;
+  definirRemoto(async ({ entrada }) => { entradas.push(String(entrada)); return saida; });
+  const contato = (nome, numero) => ({ isUser: true, name: nome, number: numero, id: { server: 'c.us', user: numero } });
+  const agente = require('./agente').criarAgente({ cfg: { claudeCaminho: process.execPath, contatos }, estado, salvarEstado() {}, log() {}, avisarSlack: async () => {},
+    contatoPorApelido: (a) => contatos.find((c) => c.apelido === a), contatoPorNumero: (x) => contatos.find((c) => c.numero === x),
+    adicionarContato: async (numero, apelido) => { const c = { apelido, numero, chatId: apelido, permissao: 'responder' }; contatos.push(c); return c; },
+    enviar: async (c, texto) => { enviados.push([c.apelido, texto]); return true; }, contarNosAvisos: (x) => avisos.push(x), telaConversa: async (a) => (await menu.abrir('conversa:' + a)) === true,
+    wa: { getContacts: async () => [contato('Ana Souza', '5547999990001'), contato('Ana Lima', '5547999990002'), contato('Black Barber SC', '554730000009')], getNumberId: async (x) => ({ user: x }), getContactById: async () => ({ isBusiness: false }),
+      getChatById: async (id) => ({ fetchMessages: async () => chat[id] || [] }) } });
+  const P = agente.peloMenu;
+  menu = require('./menu').criarMenu({ estado, salvarEstado() {}, log: (x) => { throw new Error(x); }, cmd: async () => 'ok', perguntar: async (titulo, opcoes) => { assert.ok(titulo.length <= 250 && opcoes.length >= 2 && opcoes.length <= 12); telas.push({ id: 't' + (++n), titulo, opcoes }); return 't' + n; },
+    f: { perfis: P.perfis, contatosResolver: P.contatos, conversas: P.conversas, procurarContato: P.procurar, comecarConversa: P.comecar, decidir: P.decidir, orientar: P.orientar, pausar: P.pausar, continuar: P.continuar, encerrar: P.encerrar, ultimas: P.ultimas } });
+  const ult = () => telas[telas.length - 1], toca = async (x, tela = ult()) => { const o = tela.opcoes.find((y) => y.includes(x)); assert.ok(o, x + ' não está em ' + tela.titulo + ': ' + tela.opcoes.join(' | ')); const r = await menu.tocar(o, tela.id); if (r && r.depois) await r.depois(); return r; };
+  const espera = async (f2) => { for (let i = 0; i < 200 && !f2(); i++) await new Promise((ok) => setTimeout(ok, 5)); assert.ok(f2(), 'não aconteceu'); await new Promise((ok) => setTimeout(ok, 10)); };
+  try {
+    // empresa: caminho inteiro por toque
+    await menu.abrir(); await toca('Resolver com um contato'); assert.ok(!ult().opcoes.some((o) => /barber/i.test(o)), 'com a barbearia é só pelo site');
+    await toca('unifique'); await toca('Resolver um problema'); await toca('Carlos Henrique'); await menu.texto('a internet cai toda noite ' + 'x'.repeat(600));
+    assert.match(ult().titulo, /Falar com unifique em nome de Carlos Henrique sobre: a internet cai/); assert.equal(enviados.length, 0); assert.equal(entradas.length, 0, 'nada antes do Sim');
+    const confirma = ult(); await toca('Sim'); await toca('Sim', confirma); await espera(() => enviados.length);
+    assert.equal(enviados.length, 1, 'dois toques, uma mensagem'); assert.match(entradas[0], /escreve como Carlos Henrique/); assert.match(entradas[0], /x{600}/, 'o pedido longo vai inteiro'); assert.match(avisos.join(), /Mandei para \*unifique/);
+    // a empresa pede uma decisão: vira tela com Sim, Não e outra coisa
+    chat.u = [{ fromMe: false, body: 'Posso agendar?', timestamp: Math.floor(Date.now() / 1000), type: 'chat', id: { _serialized: 'm1' } }];
+    saida = 'PERGUNTA: Posso agendar a visita para terça?'; await P.orientar('unifique', 'veja a resposta'); await espera(() => /terça/.test(ult().titulo));
+    const velha = ult(); assert.ok(velha.opcoes.includes('✅ Sim') && velha.opcoes.some((o) => /Dizer outra coisa/.test(o)));
+    saida = 'RESPOSTA: Só pela manhã, por favor.'; await toca('Dizer outra coisa'); await menu.texto('só se for de manhã'); await espera(() => enviados.length === 2); assert.match(entradas[entradas.length - 1], /só se for de manhã/);
+    saida = 'PERGUNTA: Aceita a taxa de R$ 90?'; await P.orientar('unifique', 'veja'); await espera(() => /taxa/.test(ult().titulo)); const antes = entradas.length;
+    await toca('✅ Sim', velha); assert.match(ult().titulo, /já foi respondida/); assert.equal(entradas.length, antes, 'o Sim da pergunta antiga não aceita a taxa');
+    // pessoa: escolhe qual, e nem a primeira mensagem sai sem ele ver
+    saida = 'RESPOSTA: Oi, tudo bem?'; await menu.abrir('resolver'); await toca('Outro contato'); await menu.texto('Ana'); assert.match(ult().titulo, /Qual destes/); await toca('Ana Lima'); await toca('Outro assunto'); await toca('Júlio'); await menu.texto('perguntar se ela vem');
+    await toca('Sim'); await espera(() => /eu responderia/.test(ult().titulo)); assert.equal(enviados.length, 2, 'não mandou para a pessoa sem mostrar');
+    const mostra = ult(); await toca('Não enviar'); await new Promise((ok) => setTimeout(ok, 20)); assert.equal(enviados.length, 2); await toca('Sim, pode enviar', mostra); assert.equal(enviados.length, 2);
+    const ana = contatos[contatos.length - 1].apelido; await menu.abrir('conversa:' + ana); assert.match(ult().titulo, /pausada/); await toca('Continuar'); await espera(() => /eu responderia/.test(ult().titulo)); await toca('Sim, pode enviar'); await espera(() => enviados.length === 3); assert.deepEqual(enviados[2], [ana, 'Oi, tudo bem?']);
+    await menu.abrir('conversa:' + ana); await toca('Encerrar'); await toca('Sim, encerrar'); assert.ok(!estado.missoes[ana]);
+    // pedido escrito solto: já vem preenchido, e conversa fiada continua abrindo o menu
+    await menu.naoEntendi('Fala com a Unifique e resolve a internet que está caindo'); assert.match(ult().titulo, /Em nome de quem/); await toca('Carlos'); assert.match(ult().titulo, /sobre: Fala com a Unifique/); await toca('Cancelar');
+    await menu.naoEntendi('pergunta para o Beto se ele vem amanhã'); assert.match(ult().titulo, /nome ou o número/); await toca('Cancelar');
+    await menu.naoEntendi('nada a ver com isso aqui não'); assert.match(ult().titulo, /Não entendi/);
+    assert.equal((await P.procurar('black barber')).length, 0); assert.equal((await P.procurar('(47) 99999-0001'))[0].numero, '5547999990001');
+  } finally { definirRemoto(null); for (const a of Object.keys(estado.missoes)) P.pausar(a); }
 });

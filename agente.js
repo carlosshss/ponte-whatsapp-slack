@@ -231,17 +231,19 @@ function criarAgente(d) {
   }
 
   // ------------------------------------------------------------- decisões do dono
-  async function pedirDecisao(c, texto) {
+  async function pedirDecisao(c, texto, extra = {}) {
     const m = estado.missoes[c.apelido];
     if (m) {
-      m.aguardando = { texto, desde: Date.now(), ultimoAviso: Date.now(), avisos: 1 };
+      m.aguardando = { texto, desde: Date.now(), ultimoAviso: Date.now(), avisos: 1, ...extra };
       clearTimeout(timers.get(c.apelido));
       d.salvarEstado();
     }
     log(`agente: ${c.apelido}: esperando decisão do dono`);
-    if (d.perguntar) d.perguntar(`${c.apelido}: ${String(texto).replace(/\s+/g, ' ').slice(0, 110)}`, [`Sim ${c.apelido}`, `Não ${c.apelido}`]).catch(() => false); // toque em vez de digitar
+    const toque = () => { if (d.perguntar) d.perguntar(`${c.apelido}: ${String(texto).replace(/\s+/g, ' ').slice(0, 110)}`, [`Sim ${c.apelido}`, `Não ${c.apelido}`]).catch(() => false); }; // toque em vez de digitar
     await noGrupo(`❓ *${c.apelido}* (parei e estou esperando você): ${texto}\n_Responda aqui no grupo (ou no #wa-controle do Slack). Não continuo nem aceito nada até você decidir._`, { slack: true });
     if (d.notificarWindows) d.notificarWindows(`WhatsApp: ${c.apelido} precisa de você`, texto);
+    // tela do menu: Sim, Não ou "dizer outra coisa"; sem ela, a enquete simples
+    if (!(m && d.telaConversa && (await d.telaConversa(c.apelido).catch(() => false)))) toque();
   }
 
   /** O dono aprovou a resposta que mostrei (conversa com pessoa): envia exatamente ela. */
@@ -392,7 +394,7 @@ function criarAgente(d) {
   }
   estado.perfilContato = estado.perfilContato || {};
   function perfilPara(apelido) {
-    const nome = estado.perfilContato[apelido] || estado.perfilPadrao;
+    const nome = (estado.missoes[apelido] || {}).perfil || estado.perfilContato[apelido] || estado.perfilPadrao;
     return nome && estado.perfis[nome] ? { nome, ...estado.perfis[nome] } : null;
   }
   // dados pessoais de cada perfil ficam criptografados no cofre (item "perfil <nome>")
@@ -1180,6 +1182,7 @@ ${descreverPerfis()}`);
     m.instrucoes.push(a.instrucao);
     if (m.instrucoes.length > 12) m.instrucoes.shift();
     m.ate = Date.now() + (cfg.agenteHorasPadrao || 24) * 3600000;
+    if (a.peloMenu) { m.peloMenu = true; if (a.perfil && estado.perfis[a.perfil]) m.perfil = a.perfil; }
     m.pausada = false;
     delete m.aguardando; // o dono respondeu: pode seguir
     estado.missoes[c.apelido] = m;
@@ -1360,18 +1363,16 @@ ${descreverPerfis()}`);
         if (pendentes.length) {
           const nomes = pendentes.map((id) => { const i = d.cofre && d.cofre.pegar(id); return i ? `*${i.titulo}* (id ${id})` : `o item ${id}`; });
           const junto = saida.tipo === 'resposta' && saida.texto ? ` Junto eu escreveria: "${saida.texto}".` : '';
-          await pedirDecisao(c, `${c.apelido} precisa de um documento. Posso mandar ${nomes.join(' e ')} do cofre?${junto} (responda sim ou não)`);
-          if (m.aguardando) { m.aguardando.anexos = pendentes; d.salvarEstado(); }
+          await pedirDecisao(c, `${c.apelido} precisa de um documento. Posso mandar ${nomes.join(' e ')} do cofre?${junto} (responda sim ou não)`, { anexos: pendentes });
           return;
         }
         const enviados = await mandarArquivos(c, await juntarArquivos({ itens: liberados }, []));
         if (!enviados.length) saida = { tipo: 'pergunta', texto: `Não consegui mandar o arquivo que ${c.apelido} pediu (veja os avisos acima). O que faço?` };
       }
 
-      // com pessoa: nunca responde sem mostrar ao dono (o 1º envio pedido por ele vai direto)
-      if (saida.tipo === 'resposta' && saida.texto && !pedido && !ehEmpresa && cfg.aprovarRespostaPessoa !== false) {
-        await pedirDecisao(c, `Para *${c.apelido}* eu responderia:\n"${saida.texto}"\nPosso enviar? (responda *sim*, *não* ou o que devo dizer)`);
-        if (m.aguardando) { m.aguardando.rascunho = saida.texto; d.salvarEstado(); }
+      // com pessoa: nunca responde sem mostrar ao dono (o 1º envio pedido no grupo vai direto; pelo menu, ele vê até o 1º)
+      if (saida.tipo === 'resposta' && saida.texto && (!pedido || m.peloMenu) && !ehEmpresa && cfg.aprovarRespostaPessoa !== false) {
+        await pedirDecisao(c, `Para *${c.apelido}* eu responderia:\n"${saida.texto}"\nPosso enviar? (responda *sim*, *não* ou o que devo dizer)`, { rascunho: saida.texto });
         return;
       }
 
@@ -1379,8 +1380,10 @@ ${descreverPerfis()}`);
         const ok = await d.enviar(c, saida.texto);
         if (ok) {
           m.enviadas.push(Date.now());
+          if (m.peloMenu && pedido) contarNosAvisos(`📤 Mandei para *${c.apelido}*: ${saida.texto}`);
           await noGrupo(`→ *${c.apelido}*${p ? ` (como ${p.falarComo})` : ''}${modelo === FORTE() ? ' (Opus)' : ''}: ${saida.texto}`);
         } else {
+          if (m.peloMenu) contarNosAvisos(`⚠️ Não consegui enviar a mensagem para *${c.apelido}*.`);
           await noGrupo(`⚠️ Não consegui enviar para *${c.apelido}* (veja o Slack).`);
         }
         if (saida.concluido) await concluir(c, saida.concluido);
@@ -1389,6 +1392,7 @@ ${descreverPerfis()}`);
       } else if (saida.tipo === 'concluido') {
         await concluir(c, saida.texto);
       } else if (pedido) {
+        if (m.peloMenu) contarNosAvisos(`*${c.apelido}*: nada a enviar agora${saida.texto ? ` (${saida.texto})` : ''}. Continuo de olho.`);
         await noGrupo(`*${c.apelido}*: nada a enviar agora${saida.texto ? ` (${saida.texto})` : ''}. Continuo de olho.`);
       } else {
         log(`agente: ${c.apelido}: nada a responder (${saida.texto})`);
@@ -1397,7 +1401,7 @@ ${descreverPerfis()}`);
     } catch (e) {
       log(`! agente ${c.apelido}: ${e.message}`);
       if (e.limiteUso) { m && (m.esperaLimite = true); d.salvarEstado(); }
-      else await noGrupo(`⚠️ *${c.apelido}*: ${e.message}`);
+      else { if (m.peloMenu) contarNosAvisos(`⚠️ *${c.apelido}*: ${e.message}`); await noGrupo(`⚠️ *${c.apelido}*: ${e.message}`); }
     } finally {
       rodando.delete(c.apelido);
       if (repetir.has(c.apelido)) {
@@ -1408,6 +1412,83 @@ ${descreverPerfis()}`);
     }
   }
 
+  // ------------------------------------------------------------- conversas pelo menu do número de avisos
+  function contarNosAvisos(texto) { if (d.contarNosAvisos) Promise.resolve(d.contarNosAvisos(texto)).catch((e) => log(`! avisos: ${e.message}`)); }
+  const SO_SITE = /black\W*barber/i; // com a Black Barber só pelo site
+  const decidindo = new Set();
+  /** Faz em segundo plano (a IA leva até minutos); o menu responde na hora e o resultado chega depois. */
+  function emFundo(apelido, fazer) {
+    decidindo.add(apelido);
+    Promise.resolve().then(fazer).catch((e) => { log(`! menu: ${apelido}: ${e.message}`); contarNosAvisos(`⚠️ *${apelido}*: ${e.message}`); }).finally(() => decidindo.delete(apelido));
+  }
+  const peloMenu = {
+    perfis: () => Object.entries(estado.perfis).map(([k, p]) => [p.falarComo, k]),
+    contatos: () => (cfg.contatos || []).filter((c) => c.permissao === 'responder' && !SO_SITE.test(c.apelido)).map((c) => c.apelido).sort(),
+    /** Nome ou número -> [{ nome, numero }]. Não manda nada. */
+    async procurar(quem) {
+      const n = String(quem).replace(/\D/g, '');
+      if (n.length >= 10 && !/\p{L}/u.test(quem)) {
+        const id = await wa.getNumberId(u.normalizarNumero(n)).catch(() => null);
+        const numero = id ? String(id.user || id._serialized || '').split('@')[0] : '';
+        return numero ? [{ nome: (d.contatoPorNumero(numero) || {}).apelido || '+' + numero, numero }] : [];
+      }
+      const c = d.contatoPorApelido(u.normalizarApelido(quem));
+      const achou = (await procurarPorNome(quem)).sort((a, b) => (b.nota || 0) - (a.nota || 0)).flatMap((p) => p.numeros.map((numero) => ({ nome: p.nome, numero })));
+      return [...(c ? [{ nome: c.apelido, numero: c.numero }] : []), ...achou.filter((p) => !c || p.numero !== c.numero)].filter((p) => !SO_SITE.test(p.nome)).slice(0, 8);
+    },
+    comecar({ para, numero, tipo, texto, perfil }) {
+      const como = { problema: 'Resolver este problema, insistindo até ter solução', info: 'Pedir esta informação', via: 'Pedir a segunda via (o PDF ou o código para pagar)', outro: 'Pedido' };
+      const chave = numero || para;
+      if (decidindo.has(chave)) return '⏳ Já estou começando essa conversa.';
+      emFundo(chave, () => executar({ acao: 'conversar', ...(numero ? { numero, apelido: u.normalizarApelido(para) || numero } : { apelido: para }), perfil, peloMenu: true, instrucao: `${como[tipo] || como.outro}: ${texto}` }));
+      return `👍 Começando com *${para}*. Leva um ou dois minutos. Se precisar de você, eu pergunto aqui.`;
+    },
+    conversas: () => Object.entries(estado.missoes).filter(([, m]) => m.ate > Date.now()).map(([apelido, m]) => ({ apelido, pergunta: m.aguardando ? m.aguardando.texto : null, desde: m.aguardando ? m.aguardando.desde : 0, rascunho: !!(m.aguardando && m.aguardando.rascunho), pausada: !!m.pausada })),
+    /** Resposta a UMA pergunta: se já veio outra depois, o toque antigo não vale. */
+    decidir(apelido, desde, resposta) {
+      const m = estado.missoes[apelido];
+      if (!m || !m.aguardando || m.aguardando.desde !== desde || decidindo.has(apelido)) return '⌛ Essa pergunta já foi respondida.';
+      m.peloMenu = true;
+      if (resposta === 'não' && m.aguardando.rascunho) { // não enviar é não enviar: espera você dizer o que fazer
+        delete m.aguardando; m.pausada = true; d.salvarEstado();
+        return `👍 Não enviei. A conversa com *${apelido}* ficou pausada.`;
+      }
+      emFundo(apelido, async () => {
+        if (resposta === 'sim' || resposta === 'não') return agente.decidirPeloSlack(`${apelido}: ${resposta}`);
+        return executar({ acao: 'conversar', apelido, peloMenu: true, instrucao: `O dono respondeu à sua pergunta (${m.aguardando.texto}): "${resposta}". Siga exatamente a decisão dele.` });
+      });
+      return `👍 Certo. Seguindo com *${apelido}*.`;
+    },
+    orientar(apelido, texto) {
+      const m = estado.missoes[apelido];
+      if (!m) return `A conversa com *${apelido}* já terminou.`;
+      if (m.aguardando) return peloMenu.decidir(apelido, m.aguardando.desde, texto);
+      if (decidindo.has(apelido)) return '⏳ Ainda estou tratando o seu último toque. Tente em um minuto.';
+      emFundo(apelido, () => executar({ acao: 'conversar', apelido, peloMenu: true, instrucao: texto }));
+      return `👍 Certo. Seguindo com *${apelido}*.`;
+    },
+    pausar(apelido) {
+      const m = estado.missoes[apelido]; if (!m) return `A conversa com *${apelido}* já terminou.`;
+      m.pausada = true; clearTimeout(timers.get(apelido)); d.salvarEstado();
+      return `⏸️ Pausei a conversa com *${apelido}*. Não respondo até você continuar.`;
+    },
+    continuar(apelido) {
+      const m = estado.missoes[apelido], c = d.contatoPorApelido(apelido); if (!m || !c) return `A conversa com *${apelido}* já terminou.`;
+      m.pausada = false; m.peloMenu = true; m.enviadas = []; m.falhas = 0; d.salvarEstado(); agendar(c, 1000, true);
+      return `▶️ Continuando com *${apelido}*.`;
+    },
+    async encerrar(apelido) {
+      if (!estado.missoes[apelido]) return `A conversa com *${apelido}* já terminou.`;
+      await executar({ acao: 'parar', apelido });
+      return `⏹️ Encerrei. Não respondo mais *${apelido}*.`;
+    },
+    async ultimas(apelido) {
+      const c = d.contatoPorApelido(apelido); if (!c) return 'Não achei esse contato.';
+      const ms = (await (await wa.getChatById(c.chatId)).fetchMessages({ limit: 15 })).filter((x) => !TIPOS_IGNORADOS.has(x.type)).slice(-8);
+      return ms.length ? `💬 *${apelido}*, últimas mensagens:\n\n` + ms.map((x) => `${x.fromMe ? '→ Nós' : '← ' + apelido} (${hora(x.timestamp)}): ${u.mensagemWaEmTexto(dadosDe(x)).replace(/\s+/g, ' ').slice(0, 300)}`).join('\n') : 'Ainda não há mensagens.';
+    },
+  };
+
   async function concluir(c, resumo) {
     delete estado.missoes[c.apelido];
     clearTimeout(timers.get(c.apelido));
@@ -1417,7 +1498,8 @@ ${descreverPerfis()}`);
     if (d.notificarWindows) d.notificarWindows(`WhatsApp: ${c.apelido} concluído`, resumo);
   }
 
-  return {
+  const agente = {
+    peloMenu,
     idDoGrupo: () => grupoId,
     executarAcao: (a, refs = []) => executar(a, refs),
     pedidoLivre,
@@ -1480,6 +1562,7 @@ ${descreverPerfis()}`);
         if (m.ate <= agora) {
           delete estado.missoes[apelido];
           d.salvarEstado();
+          if (m.peloMenu) contarNosAvisos(`⌛ Parei de responder *${apelido}*: passou o prazo. Se ainda precisar, comece de novo pelo menu.`);
           noGrupo(`⌛ Parei de responder *${apelido}* (passou o prazo de ${cfg.agenteHorasPadrao || 24}h). Peça de novo aqui se precisar.`);
         }
       }
@@ -1567,6 +1650,7 @@ ${descreverPerfis()}`);
       return Object.entries(estado.missoes).map(([a, m]) => ({ apelido: a, pausada: !!m.pausada, esperandoVoce: m.aguardando ? m.aguardando.texto : null, ate: new Date(m.ate).toISOString(), pedidos: m.instrucoes }));
     },
   };
+  return agente;
 }
 
 module.exports = { criarAgente, INSTRUCOES_PEDIDO, INSTRUCOES_CONVERSA };

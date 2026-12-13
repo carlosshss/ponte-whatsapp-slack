@@ -54,6 +54,8 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
   const fn = (texto, nome, args = [], volta) => ({ texto, fn: nome, args, volta });
   const sim = (texto, pergunta, acao) => ({ texto, confirma: pergunta, acao });
   const lista = (nome) => (f[nome] ? f[nome]() || [] : []);
+  const conversas = () => lista('conversas');
+  const semPerfil = () => { const p = lista('perfis'); return p.length > 1 ? {} : { perfil: p.length ? p[0][1] : '' }; }; // só pergunta em nome de quem se há escolha
   const contas = () => (f.contas ? f.contas() : { aPagar: [], aReceber: [] });
   const x = () => estado.extras || {};
   const produtos = () => (estado.mercadoProd || {}).itens || [];
@@ -63,7 +65,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
   const TELAS = {
     principal: { titulo: 'O que você quer ver?', itens: () => [
       v('💰 Dinheiro', 'dinheiro'), v('🧾 Contas de casa', 'contas'), v('📅 Agenda e lembretes', 'agenda'), v('💊 Saúde', 'saude'),
-      v('🛒 Mercado e compras', 'mercado'), v('✂️ Corte de cabelo', 'corte'), v('💬 Empresas', 'empresas'), v('📰 Resumos', 'resumos'),
+      v('🛒 Mercado e compras', 'mercado'), v('✂️ Corte de cabelo', 'corte'), v('🗣️ Resolver com um contato', 'resolver'), v('💬 Empresas', 'empresas'), v('📰 Resumos', 'resumos'),
       v('🔔 Avisos', 'avisos'), v('⚙️ Robô', 'robo')] },
 
     dinheiro: { titulo: '💰 Dinheiro', itens: () => [
@@ -115,7 +117,17 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     corte: { titulo: '✂️ Corte de cabelo', itens: () => [fn('📌 O que está marcado', 'corte', [{ tipo: 'proximo' }]), fn('✂️ Marcar só corte', 'corte', [{ tipo: 'marcar', servico: 'corte' }]), fn('✂️ Marcar corte e barba', 'corte', [{ tipo: 'marcar', servico: 'corte+barba' }]), fn('🧔 Marcar só barba', 'corte', [{ tipo: 'marcar', servico: 'barba' }]), fn('🗑️ Cancelar um horário', 'corte', [{ tipo: 'cancelar' }]), v('🔁 Lembrar de cortar', 'rotina')] },
     rotina: { titulo: 'Lembrar de cortar a cada quantos dias?', pai: 'corte', itens: () => [...[14, 21, 28, 35].map((n) => c(n + ' dias', `corte rotina ${n}`)), c('Não lembrar', 'corte rotina 0')] },
 
-    empresas: { titulo: '💬 Empresas', itens: () => [c('🔖 Protocolos', 'protocolos'), v('📣 Cobrar uma resposta', 'cobrar'), v('↩️ Reabrir atendimento', 'reabrir')] },
+    resolver: { titulo: '🗣️ Com quem eu falo?', itens: () => [...(conversas().length ? [v(`💬 Conversas em andamento (${conversas().length})`, 'conversas')] : []), fm('✍️ Outro contato', 'acharContato'), ...lista('contatosResolver').map((a) => fm(a, 'resolver', { para: a, ...semPerfil() }))] },
+    conversas: { titulo: '💬 Conversas em andamento', pai: 'resolver', vazio: 'Nenhuma conversa em andamento.', itens: () => conversas().map((y) => v(`${y.pergunta ? '❓ ' : y.pausada ? '⏸️ ' : '▶️ '}${y.apelido}: ${y.pergunta ? 'espera você' : y.pausada ? 'pausada' : 'andando'}`, 'conversa:' + y.apelido)) },
+    conversa: { titulo: (a) => { const y = conversas().find((z) => z.apelido === a); return !y ? `${a}: conversa terminada.` : y.pergunta ? `❓ ${a}: ${curto(y.pergunta.replace(/[*_]/g, '').replace(/\s*\((?:responda|veja)[^)]*\)\s*$/i, ''), 200)}` : `💬 ${a}: ${y.pausada ? 'conversa pausada.' : 'conversa andando, eu respondo sozinho.'}`; }, pai: 'conversas', itens: (a) => {
+      const y = conversas().find((z) => z.apelido === a);
+      if (!y) return [];
+      return [...(y.pergunta ? [fn(y.rascunho ? '✅ Sim, pode enviar' : '✅ Sim', 'decidir', [a, y.desde, 'sim'], 'resolver'), fn(y.rascunho ? '❌ Não enviar' : '❌ Não', 'decidir', [a, y.desde, 'não'], 'conversa:' + a)] : []),
+        fm(y.pergunta ? '✍️ Dizer outra coisa' : '✍️ Dar uma orientação', 'orientar', { para: a, desde: y.desde }), fn('📜 Ver as últimas mensagens', 'ultimas', [a], 'conversa:' + a),
+        ...(y.pergunta ? [] : [y.pausada ? fn('▶️ Continuar', 'continuar', [a], 'conversas') : fn('⏸️ Pausar', 'pausar', [a], 'conversa:' + a)]), sim('⏹️ Encerrar', `Encerrar a conversa com ${a}?`, fn('⏹️ Sim, encerrar', 'encerrar', [a], 'resolver'))];
+    } },
+
+    empresas: { titulo: '💬 Empresas', itens: () => [v('🗣️ Resolver com um contato', 'resolver'), c('🔖 Protocolos', 'protocolos'), v('📣 Cobrar uma resposta', 'cobrar'), v('↩️ Reabrir atendimento', 'reabrir')] },
     cobrar: { titulo: 'Cobrar quem?', pai: 'empresas', vazio: 'Nenhum contato ligado ao robô.', itens: () => lista('contatos').map((a) => sim(a, `Mandar mensagem para ${a} cobrando resposta?`, c('📣 Sim, cobrar ' + a, 'cobra ' + a, 'empresas'))) },
     reabrir: { titulo: 'Reabrir com quem?', pai: 'empresas', vazio: 'Nenhum contato ligado ao robô.', itens: () => lista('contatos').map((a) => sim(a, `Mandar mensagem para ${a} reabrindo o atendimento?`, c('↩️ Sim, reabrir ' + a, 'reabre ' + a, 'empresas'))) },
 
@@ -188,6 +200,18 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     aniversario: { pai: 'agenda', passos: [['nome', 'texto', 'De quem é o aniversário?'], ['dia', 'data', 'Em que mês?']], resumo: (d) => `Aniversário de ${d.nome} em ${diaMes(d.dia)}, todo ano?`, fim: (d) => f.extra('compromissos', `aniversario ${d.nome} ${diaMes(d.dia)}`) },
     prazo: { pai: 'agenda', passos: [['nome', 'texto', 'Prazo de quê? Ex.: IPVA'], ['dia', 'data', 'Em que mês vence?'], ['repete', 'lista', 'Repete?', [['Só desta vez', ''], ['Todo mês', 'mensal'], ['Todo ano', 'anual']]]], resumo: (d) => `${d.nome} vence em ${br(d.dia)}${d.repete ? ', ' + (d.repete === 'anual' ? 'todo ano' : 'todo mês') : ''}. Está certo?`, fim: (d) => f.extra('compromissos', `prazo ${d.nome} ${br(d.dia)}${d.repete ? ' ' + d.repete : ''}`) },
     manutencao: { pai: 'agenda', passos: [['nome', 'texto', 'Manutenção de quê? Ex.: óleo do carro'], ['meses', 'lista', 'De quanto em quanto tempo?', [1, 2, 3, 6, 12, 24].map((n) => [n === 1 ? '1 mês' : n + ' meses', String(n)])]], resumo: (d) => `${d.nome} a cada ${d.meses} ${d.meses === '1' ? 'mês' : 'meses'}, contando de hoje?`, fim: (d) => f.extra('compromissos', `manutencao ${d.nome} a cada ${d.meses} ${d.meses === '1' ? 'mes' : 'meses'}`) },
+    acharContato: { pai: 'resolver', passos: [['nome', 'texto', 'Qual é o nome ou o número do contato?', 80]], fim: async (d) => {
+      const achou = await f.procurarContato(d.nome);
+      if (!achou.length) return `Não achei "${d.nome}" nos seus contatos. Tente o número com DDD.`;
+      return (await tela(achou.length > 1 ? 'Qual destes?' : 'É este?', [...achou.map((p) => fm(`${curto(p.nome, 50)} (+${p.numero})`, 'resolver', { para: p.nome.replace(/^\+/, ''), numero: p.numero, ...semPerfil(), ...(d.texto ? { tipo: 'outro', nome: d.texto } : {}) })), fm('🔎 Procurar outro', 'acharContato', d.texto ? { texto: d.texto } : {}), v(VOLTA, 'principal')], 'resolver')) ? true : FORA;
+    } },
+    resolver: { pai: 'resolver', passos: [
+      ['tipo', 'lista', (d) => `O que eu faço com ${curto(d.para, 60)}?`, [['🛠️ Resolver um problema', 'problema'], ['❓ Pedir uma informação', 'info'], ['🧾 Pedir a segunda via', 'via'], ['💬 Outro assunto', 'outro']]],
+      ['perfil', 'lista', 'Em nome de quem eu falo?', () => lista('perfis')],
+      ['nome', 'texto', (d) => ({ problema: 'Conte o problema e o que você quer que aconteça. Pode ser por áudio.', info: 'Qual informação você quer?', via: 'Segunda via de quê? Ex.: internet de dezembro' })[d.tipo] || 'O que eu digo ou peço? Pode ser por áudio.', 1500]],
+      resumo: (d) => `Falar com ${curto(d.para, 50)}${(lista('perfis').find((p) => p[1] === d.perfil) || [])[0] ? ' em nome de ' + curto(lista('perfis').find((p) => p[1] === d.perfil)[0], 30) : ''} sobre: ${curto(d.nome, 110)}?`,
+      fim: (d) => f.comecarConversa({ para: d.para, numero: d.numero, tipo: d.tipo, texto: d.nome, perfil: d.perfil }) },
+    orientar: { pai: 'conversas', passos: [['nome', 'texto', (d) => `O que eu faço com ${d.para}?`, 1500]], fim: (d) => (d.desde ? f.decidir(d.para, d.desde, d.nome) : f.orientar(d.para, d.nome)) },
     refeicao: { pai: 'comida', passos: [['nome', 'texto', 'O que você comeu? Escreva, fale ou mande a foto do prato.']], fim: (d) => f.refeicao(d.nome) },
     item: { pai: 'mercado', passos: [['nome', 'texto', 'Qual item está faltando?']], fim: (d) => f.novoItem(d.nome) },
     oferta: { pai: 'mercado', passos: [['nome', 'texto', 'Oferta de qual produto?']], fim: (d) => f.extra('ofertas', 'ofertas ' + d.nome) },
@@ -200,8 +224,11 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
   };
   const passoDe = (F) => FORMS[F.nome].passos[F.passo];
   const largar = () => { if (M.form) { M.form = null; salvarEstado(); } };
+  /** O que já veio respondido não é perguntado. */
+  const pular = () => { const F = M.form; while (passoDe(F) && (F.fixos || []).includes(passoDe(F)[0])) F.passo += 1; };
   async function iniciarForm(nome, dados = {}, aviso = '') {
-    M.form = { nome, dados: { ...dados }, passo: 0, id: Date.now().toString(36) + (++seq), em: Date.now() };
+    M.form = { nome, dados: { ...dados }, passo: 0, fixos: Object.keys(dados), id: Date.now().toString(36) + (++seq), em: Date.now() };
+    pular();
     return perguntarPasso('', aviso);
   }
 
@@ -211,12 +238,12 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     const s = (texto, proximo) => ({ texto, sub: proximo, de: F.id, passo: F.passo });
     const tipo = P ? P[1] : 'resumo';
     const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
-    let titulo = P ? P[2] : '', itens = [];
+    let titulo = P ? (typeof P[2] === 'function' ? P[2](F.dados) : P[2]) : '', itens = [];
     F.digita = null; F.em = Date.now();
     if (tipo === 'resumo') { titulo = D.resumo(F.dados); itens = [{ texto: '✅ Sim', conclui: true, de: F.id }]; }
     else if (tipo === 'texto') { F.digita = 'texto'; titulo = '✍️ ' + titulo; }
     else if (sub === 'digitar') { F.digita = 'valor'; titulo = '✍️ Mande só o valor. Ex.: 35,90'; }
-    else if (tipo === 'lista') itens = P[3].map(([t, val]) => r(t, val));
+    else if (tipo === 'lista') itens = (typeof P[3] === 'function' ? P[3]() : P[3]).map(([t, val]) => r(t, val));
     else if (tipo === 'valor') itens = [...(P[3] || VALORES).map((n) => r(brl(n), n)), s('✍️ Outro valor', 'digitar')];
     else if (tipo === 'diaMes') {
       if (!sub) itens = [...[1, 5, 10, 15, 20, 25].map((n) => r('Dia ' + n, n)), s('Outro dia', 'faixas')];
@@ -267,7 +294,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     F.dados[P[0]] = val;
     const erro = P[1] === 'texto' && D.confere ? D.confere(F.dados) : null;
     if (erro) { delete F.dados[P[0]]; return '🤔 ' + erro; }
-    F.passo += 1; F.em = Date.now(); salvarEstado();
+    F.passo += 1; pular(); F.em = Date.now(); salvarEstado();
     return passoDe(F) || D.resumo ? perguntarPasso() : concluir();
   }
   async function concluir() {
@@ -336,9 +363,17 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       const val = m ? Number(/\.\d{3}/.test(m[0]) ? m[0].replace(/\./g, '').replace(',', '.') : m[0].replace(',', '.')) : 0;
       return val > 0 ? responder(val) : '🤔 Não achei o valor. Mande só o número. Ex.: 35,90';
     }
-    return responder(String(t).replace(/\s+/g, ' ').trim().slice(0, 300));
+    return responder(String(t).replace(/\s+/g, ' ').trim().slice(0, passoDe(F)[3] || 300));
   }
-  const naoEntendi = () => { largar(); return abrir('principal', 0, '🤔 Não entendi. '); };
+  /** "fala com a Unifique e resolve a internet": vira o pedido em passos, já preenchido; só começa depois do Sim. */
+  const PEDIDO = /\b(fal(a|ar|e)|convers(a|ar|e)|resolv(e|er|a)|reclam(a|ar|e)|pergunt(a|ar|e)|ped(e|ir)|avis(a|ar|e)|entra em contato|mand(a|ar|e) (uma )?mensagem)\b.{0,60}\b(com|para|pra|pro|ao?|na|no)\b/;
+  function naoEntendi(t = '') {
+    largar();
+    const n = normalizarOpcao(t);
+    if (n.split(/\s+/).length < 4 || !PEDIDO.test(n) || !f.comecarConversa) return abrir('principal', 0, '🤔 Não entendi. ');
+    const texto = String(t).replace(/\s+/g, ' ').trim().slice(0, 1500), quem = lista('contatosResolver').filter((a) => ` ${n.replace(/[^a-z0-9]+/g, ' ')} `.includes(` ${normalizarOpcao(a).replace(/[^a-z0-9]+/g, ' ')} `)).sort((a, b) => b.length - a.length)[0];
+    return quem ? iniciarForm('resolver', { para: quem, tipo: 'outro', nome: texto, ...semPerfil() }) : iniciarForm('acharContato', { texto }, 'Entendi o pedido. ');
+  }
 
   /** Foto sem legenda: pergunta o que é, em vez de adivinhar. */
   async function foto(msg) {
