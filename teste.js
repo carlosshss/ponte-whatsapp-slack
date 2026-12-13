@@ -5664,6 +5664,55 @@ test('coordenador: mantém os dois commits quando o Opus cai e integra apenas a 
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+test('chat: aceita planos com mais de dez arquivos, consulta mais código e recupera seleções incompletas', async () => {
+  const fs = require('fs'), path = require('path'), os = require('os');
+  const { criarEdicoesChat } = require('./edicoes-chat');
+  const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-selecao-')));
+  const base = path.join(tmp, 'base'), pasta = path.join(tmp, 'edicoes');
+  fs.mkdirSync(path.join(base, 'painel-web'), { recursive: true });
+  const auxiliares = Array.from({ length: 9 }, (_, i) => 'auxiliar-' + i + '.js');
+  const novos = ['precos.js', 'custos.js', 'comparacao.js'];
+  const produtos = 'module.exports = "Produtos da Casa";\n';
+  const tela = 'function telaProdutos() { return "Casa"; }\n';
+  let consultar = 0;
+  try {
+    fs.writeFileSync(path.join(base, 'produtos.js'), produtos);
+    fs.writeFileSync(path.join(base, 'painel-web', 'app.js'), tela);
+    fs.writeFileSync(path.join(base, '.env'), 'segredo da rotina de teste');
+    for (const nome of auxiliares) fs.writeFileSync(path.join(base, nome), 'module.exports = true;\n');
+    const editor = criarEdicoesChat({ base, pasta, perguntar: async (_ia, entrada, sistema) => {
+      const alternativa = entrada.includes('Pedido sem indicação de arquivos');
+      if (sistema.startsWith('Escolha')) {
+        if (alternativa) return '{"arquivos":[{"caminho":"../invalido.js"}]}';
+        return JSON.stringify({ arquivos: ['produtos.js', ...auxiliares], novos, buscar: ['Produtos da Casa'] });
+      }
+      assert.doesNotMatch(entrada, /segredo da rotina de teste|\.env/);
+      assert.match(entrada, /===== produtos\.js =====/);
+      if (alternativa) {
+        return JSON.stringify({ resumo: 'Lista ajustada', alteracoes: [
+          { arquivo: 'produtos.js', buscar: produtos.trim(), trocar: 'module.exports = "Lista da Casa";' },
+        ] });
+      }
+      if (consultar++ === 0) {
+        assert.match(entrada, /===== auxiliar-8\.js =====/);
+        assert.match(entrada, /Novos arquivos previstos: precos\.js, custos\.js, comparacao\.js/);
+        return '{"ler":["./painel-web/app.js"],"buscar":["telaProdutos"]}';
+      }
+      assert.match(entrada, /===== painel-web\/app\.js =====\nfunction telaProdutos/);
+      return JSON.stringify({ resumo: 'Tela e módulos ajustados', alteracoes: [
+        { arquivo: 'painel-web/app.js', buscar: tela.trim(), trocar: 'function telaProdutos() { return "Produtos"; }' },
+        ...novos.map((arquivo) => ({ arquivo, novo: 'module.exports = {};\n' })),
+      ] });
+    } });
+    const ampla = await editor.editar('codex', 'Na Casa, ajuste a exibição dos produtos e acrescente os módulos.');
+    assert.deepEqual(ampla.edicao.arquivos, ['comparacao.js', 'custos.js', 'painel-web/app.js', 'precos.js']);
+    assert.equal(consultar, 2);
+    const recuperada = await editor.editar('deepseek', 'Pedido sem indicação de arquivos. Renomeie Produtos da Casa para Lista da Casa.');
+    assert.deepEqual(recuperada.edicao.arquivos, ['produtos.js']);
+    assert.equal(fs.readFileSync(path.join(base, 'produtos.js'), 'utf8'), produtos);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test('publicação do chat: autoriza uma vez, persiste a fila e protege decisões de conflito', () => {
   const fs = require('fs'), path = require('path'), os = require('os');
   const { criarPublicacoesChat } = require('./publicacoes-chat');

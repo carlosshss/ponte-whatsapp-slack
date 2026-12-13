@@ -469,6 +469,7 @@ Outros comandos: `avisos status`, `avisos desligar`. Se o número de avisos cair
 
 - Na aba **Chat**, escolha Claude Code, Codex ou DeepSeek. Você pode mandar uma mensagem para outra IA enquanto a primeira responde. Cada conversa tem seu histórico e seu rascunho. Use **Anexar a última resposta de** para levar uma resposta de uma IA a outra como contexto.
 - Use **Editar e publicar** para a IA desenvolver, gravar e publicar uma alteração. Confirme a autorização do reinício quando o painel pedir. Use **Editar projeto** para guardar uma edição e revisá-la antes de clicar em **Publicar edição**.
+- Nas três abas, descreva a tela ou a função que quer mudar. A IA consulta o catálogo de código da Ponte e pode ler outros arquivos durante a mesma edição.
 - O painel acompanha a integração no Git, os testes no S20 e o reinício dos processos afetados. Em caso de conflito real no Git, o Opus tenta resolvê-lo. O painel também permite aceitar os trechos da edição, manter os atuais ou rejeitar.
 - O publicador usa o repositório principal no computador e a conexão SSH existente com o S20. Enquanto o computador estiver desligado, as publicações ficam na fila e são retomadas quando ele volta.
 

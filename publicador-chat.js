@@ -49,7 +49,7 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
   const ssh = (acao, id = '', input) => {
     if (!['fila', 'patch', 'atualizar', 'versao', 'reparar'].includes(acao) || (id && !ID.test(id))) throw new Error('Operação do publicador inválida.');
     return executar('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', 's20',
-      `cd ~/ponte && node publicacoes-chat.js ${acao}${id ? ' ' + id : ''}`], { cwd: base, input, timeout: acao === 'reparar' ? 430000 : 30000 });
+      `cd ~/ponte && node publicacoes-chat.js ${acao}${id ? ' ' + id : ''}`], { cwd: base, input, timeout: acao === 'reparar' ? 700000 : 30000 });
   };
   const marcar = async (p, situacao, texto, campos = {}) => JSON.parse(await ssh('atualizar', p.id,
     JSON.stringify({ recebidoEm: p.em, situacao, texto, ...campos })));

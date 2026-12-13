@@ -1481,7 +1481,7 @@ async function enviarChat(ia, caixa, contexto, modo = 'conversa') {
   desenhar();
   try {
     const r = await api('/api/chat', { ia, texto, contextoDe, modo: editar ? 'edicao' : 'conversa', edicaoAnterior,
-      publicar, autoriza: publicar }, editar ? 430000 : 140000);
+      publicar, autoriza: publicar }, editar ? 700000 : 140000);
     if (conversas.get(ia) !== chat) return;
     chat.mensagens = Array.isArray(r.mensagens) ? r.mensagens : [];
     if (editar && chat.mensagens.at(-1)?.edicao) chat.edicaoAnterior = chat.mensagens.at(-1).edicao.id;
