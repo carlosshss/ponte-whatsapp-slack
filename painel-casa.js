@@ -130,12 +130,20 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         if (!extras || !nome) return { ok: false, texto: 'Escreva o nome do item.' };
         const chave = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
         if (extras.listaEstoque().some((e) => chave(e.nome) === chave(nome))) return { ok: false, texto: 'Esse item já está no estoque. Busque pelo nome para alterar a situação.' };
-        return extras.marcarEstoque(nome, c.estado || 'tem', { criar: true })
-          ? r(`${maiuscula(nome)} entrou no estoque.`) : { ok: false, texto: 'Não consegui cadastrar. Confira o nome, a situação e o limite de 80 itens.' };
+        if (!extras.marcarEstoque(nome, c.estado || 'tem', { criar: true })) return { ok: false, texto: 'Não consegui cadastrar. Confira o nome, a situação e o limite de 80 itens.' };
+        if (c.buscar !== true) return r(`${maiuscula(nome)} entrou no estoque.`);
+        // Na aba Preços o produto nasce no estoque e já entra na fila de busca uma única vez.
+        const buscando = mercado ? mercado.acompanhar(nome, { alvo: c.alvo }) : null;
+        return r(buscando ? `${maiuscula(nome)} entrou no estoque. Buscando preço de ${nome} online.`
+          : `${maiuscula(nome)} entrou no estoque, mas não consegui agendar a busca. Confira o preço-alvo ou libere uma vaga entre os 20 produtos acompanhados.`);
       }
       case 'estoqueQtd': return extras && extras.quantidadeEstoque(nome, c.qtd)
         ? r(`Quantidade de ${nome} atualizada.`) : { ok: false, texto: 'Informe uma quantidade inteira de 0 a 999 para um item do estoque.' };
-      case 'estoqueTirar': return r(extras && extras.tirarEstoque(nome) && `${maiuscula(nome)} saiu da lista.`);
+      case 'estoqueTirar': {
+        if (!extras || !extras.tirarEstoque(nome)) return r('');
+        const parou = mercado ? mercado.pararPorNome(nome) : 0;
+        return r(`${maiuscula(nome)} saiu da lista.${parou ? ' Também parei de vigiar o preço.' : ''}`);
+      }
       case 'procurar': {
         if (!mercado) return r('');
         if (mercado.procurarAgora([id])) return r('Busca agendada. O andamento aparece em Preços online.');

@@ -3155,6 +3155,53 @@ test('painel: Hoje só mostra o que pede ação e os botões fazem o que dizem',
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
 
+/** Painel da Casa com estoque e um preço já vigiado (sem rede): as três telas leem a mesma lista. */
+function casaDaListaUnica({ estoque = { cafe: { qtd: null, min: 1 }, arroz: { qtd: 2, min: 1 } },
+  itens = [{ id: 1, nome: 'Café', marca: '', qtd: 1, un: 'un', base: 'un', pago: 0, pagoUnit: 0, criado: Date.now(), ultimoCheck: 0, ofertas: [] }] } = {}) {
+  const estado = { extras: { estoque }, mercadoProd: { itens, seq: itens.length, compras: [], notas: [], fotosPend: [], fotosRespondidas: [] } };
+  const extras = require('./extras').criarExtras({ base: require('os').tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => {}, claude: async () => '' });
+  let buscas = 0;
+  const mercado = require('./mercado').criarMercado({ estado, salvarEstado() {}, enviar: async () => {}, claude: async () => { buscas++; return '{"ofertas":[]}'; } });
+  const painel = require('./painel-casa').criarPainelCasa({ estado, salvarEstado() {}, extras, mercado });
+  return { estado, extras, mercado, painel, buscas: () => buscas };
+}
+
+test('casa: remover o produto tira do estoque e para a vigia de preço do mesmo nome', () => {
+  const x = casaDaListaUnica();
+  assert.equal(x.mercado.listaPainel()[0].nome, 'Café');
+  const r = x.painel.acao({ acao: 'estoqueTirar', nome: 'cafe' });
+  assert.equal(r.ok, true);
+  assert.deepEqual(x.extras.listaEstoque().map((e) => e.nome), ['arroz']);
+  assert.deepEqual(x.mercado.listaPainel(), [], 'o café não é mais vigiado');
+  assert.match(r.texto, /saiu da lista/); assert.match(r.texto, /parei de vigiar o preço/i);
+  assert.equal(x.painel.acao({ acao: 'estoqueTirar', nome: 'cafe' }).ok, false, 'já não está na lista');
+});
+
+test('casa: criar pela aba Preços entra no estoque e dispara a busca de preço uma vez', async () => {
+  const x = casaDaListaUnica();
+  const r = x.painel.acao({ acao: 'estoqueNovo', nome: 'Leite integral', estado: 'tem', buscar: true, alvo: '' });
+  assert.equal(r.ok, true);
+  assert.ok(x.extras.listaEstoque().some((e) => e.nome === 'leite integral'), 'nasce no estoque');
+  const criado = () => x.estado.mercadoProd.itens.find((i) => i.nome === 'Leite integral');
+  for (let n = 0; n < 200 && !(criado() && criado().busca && criado().busca.sucesso); n++) await new Promise((ok) => setTimeout(ok, 5));
+  assert.ok(criado() && criado().busca && criado().busca.sucesso, 'a busca de preço rodou');
+  assert.equal(x.buscas(), 1, 'uma busca só');
+  assert.match(r.texto, /entrou no estoque/); assert.match(r.texto, /Buscando preço de Leite integral/);
+  assert.equal(x.painel.acao({ acao: 'estoqueNovo', nome: 'leite integral', estado: 'tem', buscar: true }).ok, false, 'não duplica');
+  assert.equal(x.buscas(), 1, 'e não agenda outra busca');
+});
+
+test('casa: situação e quantidade mudam a lista única que as três telas leem', () => {
+  const x = casaDaListaUnica();
+  assert.deepEqual(x.painel.dados().estoque, x.extras.listaEstoque(), 'o painel lê do estoque');
+  assert.equal(x.painel.acao({ acao: 'estoque', nome: 'arroz', estado: 'acabando' }).ok, true);
+  assert.deepEqual(x.extras.listaEstoque().find((e) => e.nome === 'arroz'), { nome: 'arroz', estado: 'acabando', qtd: null, minimo: 1 });
+  assert.deepEqual(x.painel.dados().estoque, x.extras.listaEstoque());
+  assert.equal(x.painel.acao({ acao: 'estoqueQtd', nome: 'arroz', qtd: '0' }).ok, true);
+  assert.deepEqual(x.extras.listaEstoque().find((e) => e.nome === 'arroz'), { nome: 'arroz', estado: 'acabou', qtd: 0, minimo: 1 });
+  assert.deepEqual(x.painel.dados().estoque, x.extras.listaEstoque());
+});
+
 test('cartões: próxima fatura separada das parceladas, e compra parcelada nova entra sozinha', async () => {
   const { montarCartao, somaMeses } = require('./cartoes');
   assert.equal(somaMeses('2026-11-30', 3), '2027-02-28');
