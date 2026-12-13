@@ -5806,6 +5806,22 @@ test('publicação do chat: autoriza uma vez, persiste a fila e protege decisõe
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+test('publicador do chat no S20 lê a fila no próprio celular, sem ssh', async () => {
+  const fs = require('fs'), path = require('path'), os = require('os');
+  const { criarPublicador } = require('./publicador-chat');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-local-'));
+  const chamadas = [];
+  const executar = async (exe, args) => { chamadas.push([exe, args]); return '[]'; };
+  try {
+    const publicador = criarPublicador({ base: tmp, pasta: path.join(tmp, 'publicador'), executar, local: true });
+    assert.deepEqual(await publicador.fila(), []);
+    assert.equal(chamadas.length, 1);
+    assert.equal(chamadas[0][0], process.execPath, 'roda o node desta máquina, não ssh');
+    assert.ok(chamadas[0][1][0].endsWith('publicacoes-chat.js'));
+    assert.equal(chamadas[0][1][1], 'fila');
+    assert.ok(!chamadas.some(([exe]) => exe === 'ssh'), 'no celular o publicador não usa ssh');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
 test('publicador do chat: integra uma correção, testa antes de mover o master e solicita só os reinícios afetados', async () => {
   const fs = require('fs'), path = require('path'), os = require('os');
   const { execFileSync } = require('child_process');
@@ -5867,7 +5883,7 @@ test('publicador do chat: integra uma correção, testa antes de mover o master 
       return execFileSync(exe, args, { cwd: o.cwd, env: o.env, encoding: 'utf8', stdio: 'pipe' });
     };
     fila.solicitar(id, true);
-    const publicador = criarPublicador({ base, pasta: path.join(tmp, 'work'), executar });
+    const publicador = criarPublicador({ base, pasta: path.join(tmp, 'work'), executar, local: false });
     const reparo = await publicador.processar((await publicador.fila())[0]);
     assert.equal(reparo.situacao, 'fila', reparo.texto);
     assert.equal(reparo.edicao, revisao);

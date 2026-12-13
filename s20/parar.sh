@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Desliga a ponte, a IA, o vigia e o laço do backup no S20. O WhatsApp do notebook não é tocado.
+# Desliga a ponte, a IA, o vigia, o publicador e o laço do backup no S20. O WhatsApp do notebook não é tocado.
 #   bash s20/parar.sh
 cd "$HOME/ponte" || exit 1
 
@@ -13,6 +13,7 @@ parar() {
 }
 
 parar ponte
+parar publicador-chat
 parar vigia
 parar ia
 

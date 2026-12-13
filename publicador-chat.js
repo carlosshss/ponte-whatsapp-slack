@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
@@ -11,6 +12,8 @@ const CONTROLE = new Set(['AGENTS.md', 'publicar.js', 'publicador-chat.js', 'pub
   's20/aplicar.js', 's20/iniciar.sh', 's20/parar.sh', 'senha-painel.js']);
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const PASTA_PADRAO = path.resolve(__dirname, '..', 'ponte-work', 'publicador-chat');
+// No S20 a fila, a versão no ar e a correção de testes são desta máquina: o laço roda aqui, sem ssh (T-0024).
+const LOCAL = process.platform === 'android';
 
 async function rodar(exe, args, { cwd, env = process.env, input, timeout = 30000 } = {}) {
   const tarefa = promisify(execFile)(exe, args, { cwd, env, timeout, encoding: 'utf8', maxBuffer: 15 * 1024 * 1024, windowsHide: true });
@@ -43,15 +46,25 @@ function servicosAfetados(alterados, arqs, ler) {
 }
 
 function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'ponte-work', 'publicador-chat'),
-  executar = rodar, agora = Date.now } = {}) {
+  executar = rodar, agora = Date.now, local = LOCAL } = {}) {
   const multi = path.join(pasta, 'tarefas');
   const git = (cwd, ...args) => executar('git', args, { cwd });
-  const ssh = (acao, id = '', input) => {
+  /** A versão que está no ar, gravada pelo aplicar.js no fim de cada publicação. */
+  const versaoNoAr = () => {
+    try { return String(JSON.parse(fs.readFileSync(path.join(os.homedir(), 'ponte', 'VERSAO.json'), 'utf8')).commit || ''); } catch { return ''; }
+  };
+  const noS20 = (acao, id = '', input) => {
     if (!['fila', 'patch', 'atualizar', 'versao', 'reparar'].includes(acao) || (id && !ID.test(id))) throw new Error('Operação do publicador inválida.');
+    if (local) {
+      // No celular: mesma máquina, mesmos arquivos. O `versao` é só ler o VERSAO.json da ponte no ar.
+      if (acao === 'versao') return Promise.resolve(JSON.stringify({ commit: versaoNoAr() }));
+      return executar(process.execPath, [path.join(base, 'publicacoes-chat.js'), acao, ...(id ? [id] : [])],
+        { cwd: base, input, timeout: acao === 'reparar' ? 980000 : 30000 });
+    }
     return executar('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', 's20',
       `cd ~/ponte && node publicacoes-chat.js ${acao}${id ? ' ' + id : ''}`], { cwd: base, input, timeout: acao === 'reparar' ? 980000 : 30000 });
   };
-  const marcar = async (p, situacao, texto, campos = {}) => JSON.parse(await ssh('atualizar', p.id,
+  const marcar = async (p, situacao, texto, campos = {}) => JSON.parse(await noS20('atualizar', p.id,
     JSON.stringify({ recebidoEm: p.em, situacao, texto, ...campos })));
   const publicar = (...args) => executar(process.execPath, [path.join(base, 'publicar.js'), ...args], { cwd: base, timeout: 850000 });
   const conferirMaster = async () => {
@@ -72,7 +85,7 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
     });
     const patch = path.join(pasta, task + '.patch');
     if (!fs.existsSync(path.join(multi, task, '.git'))) {
-      fs.writeFileSync(patch, await ssh('patch', p.edicao || p.id), { encoding: 'utf8', mode: 0o600 });
+      fs.writeFileSync(patch, await noS20('patch', p.edicao || p.id), { encoding: 'utf8', mode: 0o600 });
       await coord('importar', task, patch);
     }
     const mudou = (await git(integra, 'diff', '--name-only', '--no-renames', '-z', 't/' + task + '^', 't/' + task)).split('\0').filter(Boolean);
@@ -117,7 +130,7 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
     if (!ID.test(p.id) || p.autorizacao !== AUTORIZACAO || !['claude', 'codex', 'deepseek'].includes(p.ia) || !SHA.test(p.base)) {
       throw new Error('Pedido de publicação sem autorização válida.');
     }
-    const atual = JSON.parse(await ssh('versao')).commit;
+    const atual = JSON.parse(await noS20('versao')).commit;
     if (p.versao && atual && p.versao.startsWith(atual)) return marcar(p, 'publicada', 'Edição salva no Git e versão conferida no S20.');
     try {
       fs.mkdirSync(pasta, { recursive: true, mode: 0o700 });
@@ -141,7 +154,7 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
       p = await marcar(p, 'publicando', 'Edição testada. Publicando e reiniciando os processos afetados.', { versao: candidato });
       if (!retomarPublicacao) await git(base, 'merge', '--ff-only', candidato);
       await publicar('--quem', p.ia, '--esperado', candidato, '--ok-do-dono', p.autorizacao, '--reiniciar-servicos', reinicios.join(','));
-      if (!candidato.startsWith(JSON.parse(await ssh('versao')).commit || '!')) throw new Error('O S20 não confirmou a versão publicada.');
+      if (!candidato.startsWith(JSON.parse(await noS20('versao')).commit || '!')) throw new Error('O S20 não confirmou a versão publicada.');
       return marcar(p, 'publicada', 'Edição salva no Git, publicada e conferida no S20.' +
         (reinicios.length ? ' Serviços também reiniciados: ' + reinicios.join(', ') + '.' : ''));
     } catch (e) {
@@ -152,7 +165,7 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
       if (p.situacao === 'testando' && !p.reparou && /os testes falharam no celular/i.test(e.message)) {
         p = await marcar(p, 'testando', 'A IA está corrigindo uma falha encontrada nos testes do S20.');
         try {
-          const nova = JSON.parse(await ssh('reparar', p.id, e.message));
+          const nova = JSON.parse(await noS20('reparar', p.id, e.message));
           return marcar(p, 'fila', 'A IA salvou uma correção. Os testes e a publicação serão retomados.', { edicao: nova.id, reparou: true, tentarEm: 0 });
         } catch (falha) {
           return marcar(p, 'falhou', 'A IA não conseguiu corrigir a falha dos testes. ' + falha.message);
@@ -165,7 +178,7 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
     }
   }
 
-  async function fila() { return JSON.parse(await ssh('fila')); }
+  async function fila() { return JSON.parse(await noS20('fila')); }
   return { fila, processar };
 }
 
@@ -202,4 +215,4 @@ async function executarFila(umaVez) {
 }
 
 if (require.main === module) executarFila(process.argv.includes('--uma-vez')).catch(() => { process.exitCode = 1; });
-module.exports = { criarPublicador, servicosAfetados };
+module.exports = { criarPublicador, servicosAfetados, LOCAL };

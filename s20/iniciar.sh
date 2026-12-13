@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Sobe a ponte, a IA e o vigia no S20, sem janela.
+# Sobe a ponte, a IA, o vigia e o publicador no S20, sem janela.
 #   bash s20/iniciar.sh
 # A estação do WhatsApp sobe aqui se a pasta .sessao-whatsapp existir.
 cd "$HOME/ponte" || exit 1
@@ -63,6 +63,23 @@ subir_backup() {
   echo "backup diário subiu (laço pid $!)"
 }
 
+# O publicador lê a fila, integra, testa e publica no próprio celular (T-0024).
+# Ele roda na cópia de trabalho, que é a única com git; a produção (~/ponte) é do aplicar.js.
+# No notebook ele deixou de ser necessário: nada mais depende de lá.
+subir_publicador() {
+  if [ -n "$(pid_de publicador-chat)" ]; then
+    echo "publicador já está rodando (pid $(pid_de publicador-chat))"
+    return 0
+  fi
+  if [ ! -d "$HOME/src/ponte/.git" ]; then
+    echo "publicador: a cópia de trabalho $HOME/src/ponte não existe; não subiu"
+    return 0
+  fi
+  ( cd "$HOME/src/ponte" && nohup node publicador-chat.js >> "$HOME/ponte/s20/logs/publicador.log" 2>&1 & )
+  sleep 1
+  echo "publicador subiu (pid $(pid_de publicador-chat))"
+}
+
 # Estação local (depois que o WhatsApp Web passar a rodar no celular): se a sessão
 # estiver aqui, sobe o zap.js antes de tudo. Enquanto a estação estiver no notebook,
 # o .env aponta ZAP_URL para lá e nada sobe aqui.
@@ -78,6 +95,7 @@ subir_estacao
 subir_ia
 subir vigia
 subir ponte
+subir_publicador
 subir_backup
 
 sleep 3
