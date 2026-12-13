@@ -278,6 +278,16 @@ Confira o frete no anúncio.`);
     return true;
   }
   function parar(id) { const i = M.itens.find((x) => x.id === Number(id)); if (!i) return false; M.itens = M.itens.filter((x) => x !== i); salvarEstado(); return true; }
+  /** A lista da Casa é uma só: quando o produto sai do estoque, a vigia de preço do mesmo nome sai junto. */
+  function pararPorNome(nome) {
+    const alvo = norm(nome);
+    if (!alvo) return 0;
+    const antes = M.itens.length;
+    M.itens = M.itens.filter((i) => norm(i.nome) !== alvo);
+    const n = antes - M.itens.length;
+    if (n) salvarEstado();
+    return n;
+  }
   function textoOfertas(item, of, cab = '') {
     const validas = of.filter((o) => valida(item, o));
     const semOferta = validas.length === of.length
@@ -509,6 +519,6 @@ Confira o frete no anúncio.`);
     }
     return null;
   }
-  return { comando, registrarFoto, registrarNota, relatorioMercado, tique, listaPainel, procurarAgora, acompanhar, definirAlvo, editarProduto, parar };
+  return { comando, registrarFoto, registrarNota, relatorioMercado, tique, listaPainel, procurarAgora, acompanhar, definirAlvo, editarProduto, parar, pararPorNome };
 }
 module.exports = { criarMercado };
