@@ -3646,3 +3646,19 @@ test('resolver com um contato: só fala depois do Sim, mostra antes quando é pe
     await toca('Tirar alguém'); await toca('Pôr de volta'); await toca('unifique'); assert.ok(ult().opcoes.includes('unifique'));
   } finally { definirRemoto(null); for (const a of Object.keys(estado.missoes)) P.pausar(a); }
 });
+
+test('gastos: Estudo/Trabalho existe em todo lugar e reclassificar só mexe no que está sem tipo', async () => {
+  const { pistaDoNome, pistaDoCnae, pistaDoMcc, criarIdentifica } = require('./identifica');
+  assert.equal(pistaDoNome('LIVRARIA CURITIBA'), 'estudo e trabalho'); assert.equal(pistaDoCnae('8531700'), 'estudo e trabalho'); assert.equal(pistaDoMcc('8220'), 'estudo e trabalho');
+  const x = menuDeTeste(); await x.menu.abrir('dinheiro'); await x.toca('Anotar um gasto'); await x.toca('Ver mais'); await x.toca('Voltar ao começo'); await x.toca('Estudo/Trabalho'); await x.toca('50,00'); await x.toca('Sim'); assert.equal(x.estado.extras.gastos[1].cat, 'estudo e trabalho');
+  await x.menu.abrir('dinheiro'); await x.toca('Anotar um gasto'); await x.toca('Ver mais'); await x.toca('Outros'); await x.toca('10,00'); await x.toca('Sim'); assert.equal(x.estado.extras.gastos[2].cat, 'outros');
+  await x.menu.abrir('acertar'); await x.toca('Gastos sem tipo (1)'); await x.toca('LOJA X'); assert.match(x.ultima().titulo, /O que foi\?$/); await x.toca('Estudo/Trabalho'); assert.equal(x.estado.extras.gastos[0].cat, 'estudo e trabalho');
+  // reclassificar
+  const g = (id, estab, mais = {}) => ({ id, dia: require('./saude').dia(new Date()), valor: 10 + id, cat: 'outros', desc: estab, estab, banco: true, pluggyId: 't' + id, ...mais }), salvarEstado = () => {};
+  const estado = { extras: { gastos: [g(1, 'ZYX CENTRO'), g(2, 'QWE SUL'), g(3, 'CINEMA TAL', { confirmado: true }), g(4, 'MERCADO JA', { cat: 'lazer' })] }, identifica: { ia: { zyxcentro: { cat: null } } } };
+  let ia = 0; const identifica = criarIdentifica({ estado, salvarEstado, espera: 0, consultar: async () => null, claude: async (m, entrada) => { ia++; return JSON.stringify(Object.fromEntries(JSON.parse(entrada).map((n) => [n, n === 'ZYX CENTRO' ? 'estudo e trabalho' : null]))); } });
+  const extras = require('./extras').criarExtras({ base: require('os').tmpdir(), cfg: {}, estado, salvarEstado, enviar: async () => {}, claude: async () => '{}' });
+  const trs = estado.extras.gastos.map((y) => ({ id: y.pluggyId, type: 'DEBIT', amount: y.valor, date: new Date().toISOString(), description: 'Compra no débito|' + y.estab }));
+  const b = require('./banco').criarBanco({ estado, salvarEstado, extras, identifica, enviar: async () => {}, financas: { pluggyOk: () => true, transacoes: async () => trs } });
+  const r = await b.reclassificar(); assert.match(r, /Descobri 1 de 2/); assert.match(r, /Faltam 1/); assert.ok(ia); assert.deepEqual(estado.extras.gastos.map((y) => y.cat), ['estudo e trabalho', 'outros', 'outros', 'lazer']);
+});

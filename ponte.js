@@ -1877,8 +1877,8 @@ async function iniciarSlack() {
     // voto numa enquete de aviso: vira o mesmo comando digitado
     aoVotar: async (opcao, idEnquete) => {
       if (menu) { const rt = await menu.tocar(opcao, idEnquete); if (rt) return rt; } // telas do menu (menu.js)
-      const op = u.normalizarOpcao(opcao), sx = op.match(/^saida (\d+) (mercado|combustivel|comida fora|lazer|carro|saude|casa|gatos|construcao|roupas|lojas|outros|ignorar)$/), gx = op.match(/^gasto (\d+) (mercado|combustivel|comida fora|lazer|carro|saude|casa|gatos|construcao|roupas|lojas|outros)$/), vg = op.match(/^vigiar item (\d)$/);
-      if (sx) return comandoGrupoTeste(`explico ${sx[1]} ${sx[2].replace('comida fora', 'comida')}`); // saída do banco sem explicação
+      const op = u.normalizarOpcao(opcao), sx = op.match(/^saida (\d+) (mercado|combustivel|comida fora|lazer|estudo trabalho|carro|saude|casa|gatos|construcao|roupas|lojas|outros|ignorar)$/), gx = op.match(/^gasto (\d+) (mercado|combustivel|comida fora|lazer|estudo trabalho|carro|saude|casa|gatos|construcao|roupas|lojas|outros)$/), vg = op.match(/^vigiar item (\d)$/);
+      if (sx) return comandoGrupoTeste(`explico ${sx[1]} ${sx[2].replace('comida fora', 'comida').replace('estudo trabalho', 'estudo')}`); // saída do banco sem explicação
       if (gx) return comandoGrupoTeste(`categoria ${gx[1]} ${gx[2]}`); // compra sem categoria
       if (vg) return comandoGrupoTeste(`vigiar ${vg[1]}`); // item da nota para vigiar preço
       if (op === 'nao vigiar') return '👍 Ok, não vou vigiar.';
@@ -2287,6 +2287,7 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
       projecao: () => contas.textoProjecao(),
       buscarFatura: (qual) => busca.buscarUma(qual),
       pendentes: () => banco.pendentes().slice().reverse(),
+      reclassificar: () => banco.reclassificar(),
       estoque: () => extras.listaEstoque().map((e) => ({ nome: e.nome, estado: e.estado || 'sem marcar' })),
       marcarEstoque: (nome, est) => (extras.marcarEstoque(nome, est) ? `✅ ${nome}: ${est}.` : '🤔 Esse item não está mais na lista.'),
       tirarEstoque: (nome) => (extras.tirarEstoque(nome) ? `🗑️ Tirei ${nome} da lista.` : '🤔 Esse item não está mais na lista.'),

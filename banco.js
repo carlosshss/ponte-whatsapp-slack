@@ -49,7 +49,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
   }
 
   let semCategoriaUltimas = [];
-  const CATS_TOQUE = ['Mercado', 'Combustível', 'Comida fora', 'Lazer', 'Saúde', 'Casa', 'Carro', 'Gatos', 'Construção', 'Roupas', 'Lojas', 'Outros'];
+  const CATS_TOQUE = ['Mercado', 'Combustível', 'Comida fora', 'Lazer', 'Estudo/Trabalho', 'Saúde', 'Casa', 'Carro', 'Gatos', 'Construção', 'Roupas', 'Lojas']; // 12 é o máximo da enquete; "Outros" é não responder
   const quemFoi = (x) => [x.empresa && semAcento(x.empresa) !== semAcento(x.estab || x.desc) ? x.empresa : '', x.ramo].filter(Boolean).join(', ').slice(0, 110);
   function processar(trs, { primeira = false } = {}) {
     const novasSaidas = [], entradas = [], compras = [], pagas = contas && contas.conciliar && !primeira ? contas.conciliar(trs) : [];
@@ -136,6 +136,25 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     }
   }
 
+  /** Pedido do dono: tenta de novo, agora, os gastos do banco que ficaram em "outros". O que ele mesmo escolheu não muda. */
+  let reclassificando = false;
+  async function reclassificar() {
+    if (!identifica || !financas || !financas.pluggyOk()) return '⚠️ O banco não está ligado agora.';
+    if (reclassificando) return '⏳ Já estou fazendo isso. O resultado sai em um minuto.';
+    reclassificando = true;
+    try {
+      const abertos = () => ((estado.extras || {}).gastos || []).filter((g) => g.banco && g.cat === 'outros' && !g.confirmado && !g.manual && g.pluggyId);
+      const antes = abertos(); if (!antes.length) return '✅ Nenhum gasto do banco está sem tipo.';
+      const velho = Math.min(...antes.map((g) => new Date(g.dia + 'T12:00:00').getTime()));
+      const todos = await financas.transacoes(Math.min(90, Math.ceil((Date.now() - velho) / 86400000) + 3)), ids = new Set(antes.map((g) => g.pluggyId));
+      const alvo = todos.filter((t) => ids.has(String(t.id).slice(0, 40)) || t.contaTipo === 'CREDIT');
+      identifica.esquecerDuvidas();
+      for (let i = 0; i < 3; i++) await identifica.preparar(alvo); // cada volta consulta até 12 empresas
+      const feitos = identifica.revisar(todos, extras), ficam = abertos().length;
+      return (feitos.length ? `✅ Descobri ${feitos.length} de ${antes.length}:\n` + feitos.slice(0, 25).map((g) => `• ${String(g.estab || g.desc).slice(0, 35)}, ${brl(g.valor)}: ${g.cat}`).join('\n') : `🤔 Não descobri nada novo nos ${antes.length} gastos.`) + (ficam ? `\n\nFaltam ${ficam}. Veja em "Gastos sem tipo".` : '\n\nNão falta nenhum.');
+    } finally { reclassificando = false; }
+  }
+
   function comando(t) {
     let m;
     if ((m = t.match(/^explico\s+(\d+)\s+(\S+)(?:\s+(.*))?$/))) {
@@ -149,6 +168,6 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     if (/^(sem explicacao|saidas sem explicacao|explicacoes)$/.test(t)) return B.pend.length ? '💬 Saídas sem explicação:\n' + B.pend.map((s) => `${s.n}. ${brl(s.valor)} — ${s.desc} (${s.data})`).join('\n') : '💬 Nenhuma saída sem explicação.';
     return null;
   }
-  return { processar, tique, lerCartoes, comando, pendentes: () => B.pend, entradas: () => B.entradas };
+  return { processar, reclassificar, tique, lerCartoes, comando, pendentes: () => B.pend, entradas: () => B.entradas };
 }
 module.exports = { criarBanco };

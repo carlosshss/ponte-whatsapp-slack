@@ -20,7 +20,7 @@ const MAX = 12; // o WhatsApp aceita 12 opções por enquete
 const TITULO_MAX = 240; // e 255 letras na pergunta
 const VOLTA = '☰ Menu principal', CANCELA = '✖️ Cancelar';
 const FORA = '⚠️ Não consegui abrir o menu agora. Mande *oi* daqui a um minuto.';
-const GASTOS = [['🛒 Mercado', 'mercado'], ['⛽ Combustível', 'combustível'], ['🍔 Comida fora', 'comida'], ['🎉 Lazer', 'lazer'], ['💊 Saúde', 'saúde'], ['🏠 Casa e contas', 'casa'], ['🚗 Carro', 'carro'], ['🐱 Gatos', 'gatos'], ['🧱 Construção', 'construção'], ['👕 Roupas', 'roupas'], ['📦 Outros', 'outros']];
+const GASTOS = [['🛒 Mercado', 'mercado'], ['⛽ Combustível', 'combustível'], ['🍔 Comida fora', 'comida'], ['🎉 Lazer', 'lazer'], ['📚 Estudo/Trabalho', 'estudo'], ['💊 Saúde', 'saúde'], ['🏠 Casa e contas', 'casa'], ['🚗 Carro', 'carro'], ['🐱 Gatos', 'gatos'], ['🧱 Construção', 'construção'], ['👕 Roupas', 'roupas'], ['📦 Outros', 'outros']];
 const VALORES = [10, 20, 30, 50, 100, 150, 200];
 
 /** Tira das respostas as frases que mandam digitar comando ("Para desfazer: *apagar conta 3*."): aqui tudo é toque. */
@@ -55,6 +55,10 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
   const sim = (texto, pergunta, acao) => ({ texto, confirma: pergunta, acao });
   const ocultos = () => (M.ocultos = M.ocultos || []);
   const lista = (nome) => { const l = f[nome] ? f[nome]() || [] : []; return /^contatos/.test(nome) ? l.filter((a) => !ocultos().includes(a)) : l; }; // contato tirado da lista some de todas as telas
+  const semTipo = () => { // a mesma loja é uma pergunta só: a resposta vale para as outras
+    const vistas = new Set(), chave = (g) => String(g.estab || '#' + g.id).toLowerCase();
+    return (x().gastos || []).filter((g) => g.banco && g.valor > 0 && g.cat === 'outros' && !g.confirmado).sort((a, b) => String(b.dia).localeCompare(String(a.dia))).filter((g) => !vistas.has(chave(g)) && vistas.add(chave(g)));
+  };
   const conversas = () => lista('conversas');
   const semPerfil = () => { const p = lista('perfis'); return p.length > 1 ? {} : { perfil: p.length ? p[0][1] : '' }; }; // só pergunta em nome de quem se há escolha
   const contas = () => (f.contas ? f.contas() : { aPagar: [], aReceber: [] });
@@ -74,7 +78,9 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       c('📊 Balanço completo', 'balanco'), c('🧺 Gastos do mês', 'gastos'), c('↕️ Entrou e saiu por mês', 'mes a mes'),
       c('🔁 Assinaturas', 'assinaturas'), fm('✍️ Anotar um gasto', 'gasto'), v('⛽ Combustível', 'combustivel'), v('🗂️ Acertar gastos', 'acertar')] },
     combustivel: { titulo: '⛽ Combustível', pai: 'dinheiro', itens: () => [c('Ver o mês', 'combustivel'), fm('Abasteci', 'abasteci'), fm('Me devolveram', 'devolveram')] },
-    acertar: { titulo: '🗂️ Acertar gastos', pai: 'dinheiro', itens: () => [v('💬 Explicar uma saída do banco', 'explicar'), v('🏷️ Trocar o tipo de um gasto', 'trocar'), v('🗑️ Apagar um gasto', 'apagarGasto'), fm('🚧 Limite por mês', 'limite')] },
+    acertar: { titulo: '🗂️ Acertar gastos', pai: 'dinheiro', itens: () => [v(`❔ Gastos sem tipo (${semTipo().length})`, 'semTipo'), fn('🔄 Descobrir os tipos de novo', 'reclassificar', [], 'acertar'), v('💬 Explicar uma saída do banco', 'explicar'), v('🏷️ Trocar o tipo de um gasto', 'trocar'), v('🗑️ Apagar um gasto', 'apagarGasto'), fm('🚧 Limite por mês', 'limite')] },
+    semTipo: { titulo: 'Qual gasto você quer dizer o que foi?', pai: 'acertar', vazio: '✅ Nenhum gasto sem tipo.', itens: () => semTipo().map((g) => v(`${curto(g.estab || g.desc, 35)}: ${brl(g.valor)}, ${diaMes(g.dia)} (${g.id})`, 'semTipo1:' + g.id)) },
+    semTipo1: { titulo: (n) => TELAS.trocar1.titulo(n).replace(', está em outros.', '.').replace('Qual é o certo?', 'O que foi?'), pai: 'semTipo', itens: (n) => GASTOS.map(([t, k]) => c(t, `categoria ${n} ${k}`, 'semTipo')) },
     explicar: { titulo: 'Qual saída você quer explicar?', pai: 'acertar', vazio: '✅ Nenhuma saída sem explicação.', itens: () => lista('pendentes').map((s) => v(`${curto(s.desc, 35)}: ${brl(s.valor)} (${s.n})`, 'explicar1:' + s.n)) },
     explicar1: { titulo: (n) => { const s = lista('pendentes').find((y) => y.n === Number(n)); return s ? `O que foi ${curto(s.empresa || s.desc, 60)}, ${brl(s.valor)}?${s.ramo ? ` Ramo: ${curto(s.ramo, 80)}.` : ''}` : 'O que foi?'; }, pai: 'explicar', itens: (n) => [...GASTOS.map(([t, k]) => c(t, `explico ${n} ${k}`, 'explicar')), c('Ignorar', `explico ${n} ignorar`, 'explicar')] },
     trocar: { titulo: 'Qual gasto está com o tipo errado?', pai: 'acertar', vazio: 'Nenhum gasto anotado.', itens: () => (x().gastos || []).slice(-30).reverse().map((g) => v(`${curto(g.desc || g.cat, 30)}: ${brl(g.valor)}, ${g.cat} (${g.id})`, 'trocar1:' + g.id)) },
@@ -288,6 +294,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
         return perguntarPasso('', 'Hoje não dá mais tempo. ');
       }
     }
+    if (itens.length > MAX - 1) itens = sub === 'mais' ? [...itens.slice(MAX - 2), s('⏮️ Voltar ao começo', '')] : [...itens.slice(0, MAX - 2), s('➡️ Ver mais', 'mais')];
     salvarEstado();
     return (await tela(aviso + titulo, [...itens, { texto: CANCELA, cancela: true, de: F.id }, ...(itens.length ? [] : [v(VOLTA, 'principal')])], D.pai)) ? true : FORA;
   }
@@ -333,7 +340,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       if (a.conclui) return passoDe(F) ? perguntarPasso() : concluir();
       if (a.passo > F.passo) return perguntarPasso();
       F.passo = a.passo; // tocou numa pergunta anterior: corrige a partir dali
-      return a.sub ? perguntarPasso(a.sub) : responder(a.resp);
+      return a.sub !== undefined ? perguntarPasso(a.sub) : responder(a.resp);
     }
     largar();
     if (a.unico) { if (T.usado) return comVolta('👍 Isso já foi respondido.', a.volta || T.origem); T.usado = true; salvarEstado(); }

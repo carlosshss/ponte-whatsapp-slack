@@ -8,10 +8,11 @@
  */
 const norm = (x) => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const chave = (x) => norm(x).replace(/[^a-z0-9]/g, '');
-const CATS = ['mercado', 'combustível', 'comida fora', 'lazer', 'saúde', 'casa e contas', 'carro', 'gatos', 'construção', 'roupas', 'lojas', 'beleza', 'transporte', 'digital'];
+const CATS = ['mercado', 'combustível', 'comida fora', 'lazer', 'estudo e trabalho', 'saúde', 'casa e contas', 'carro', 'gatos', 'construção', 'roupas', 'lojas', 'beleza', 'transporte', 'digital'];
 
 /** Pistas no nome do estabelecimento (trechos, sem exigir palavra inteira). */
 const PISTAS = [
+  [/faculdade|universid|unidavi|uniasselvi|\bescola\b|\bcursos?\b|udemy|alura|hotmart|livraria|papelaria|coworking/, 'estudo e trabalho'],
   [/(^|[^m])posto|combust|petrobr|ipiranga/, 'combustível'], [/mercad|atacad|padaria|panific|acougue|hortifr|hortig|verdur|\bfeira/, 'mercado'],
   [/farmac|drogar|clinica|laborat|odonto|panvel/, 'saúde'], [/ifood|restaur|lanch|\blunch|pizza|burger|sorvet|\bcafe|churras|quiosque|espet|choper/, 'comida fora'], [/^uber|\buber \b|^99 ?(app|pop|taxi)/, 'transporte'], [/cinema|cineplex|\bingresso|guiche web|\beventos|\bhotel|pousada|parque aquat|boliche/, 'lazer'],
   [/unifique|telecom|energia|celesc|casan\b|samae|internet|\bvivo\b|\bclaro\b|\btim\b/, 'casa e contas'], [/pet ?shop|veterin|racao|agropec/, 'gatos'],
@@ -21,6 +22,7 @@ const pistaDoNome = (n) => (PISTAS.find(([rx]) => rx.test(norm(n))) || [])[1] ||
 
 /** Ramo da empresa na Receita (CNAE). Banco e empresa de pagamento ficam de fora: são só o caminho do dinheiro. */
 const CNAES = [
+  [/^(85|4761|8211|8219)/, 'estudo e trabalho'],
   [/^(4731)/, 'combustível'], [/^(471[12]|472|1091)/, 'mercado'], [/^(4771|4773|4774|86)/, 'saúde'], [/^(4789004|75|9609208)/, 'gatos'], [/^(474|41|43)/, 'construção'],
   [/^(4732|45)/, 'carro'], [/^56/, 'comida fora'], [/^(59|79|9[0-3]|55|8230)/, 'lazer'], [/^(478[12])/, 'roupas'], [/^9602/, 'beleza'], [/^(35|36|37|38|61)/, 'casa e contas'], [/^62/, 'digital'], [/^(4713|475|476|4789)/, 'lojas'],
 ];
@@ -28,9 +30,10 @@ const pistaDoCnae = (c) => { const n = String(c || '').replace(/\D/g, '').padSta
 
 /** Ramo informado pela maquininha (MCC). Os códigos genéricos (5499, 5999, 7299...) erram muito e não contam. */
 const MCCS = [
+  [/^(82\d\d|5942|5943|5111)$/, 'estudo e trabalho'],
   [/^(5411|5422|5441|5451|5462|5300)$/, 'mercado'], [/^(5541|5542)$/, 'combustível'], [/^(5912|5975|5976|80\d\d)$/, 'saúde'], [/^581[1-4]$/, 'comida fora'], [/^(7832|7922|7929|7941|799\d|7011|4722)$/, 'lazer'],
   [/^(56\d\d|7296)$/, 'roupas'], [/^7230$/, 'beleza'], [/^(5200|5211|5231|5251)$/, 'construção'], [/^(5511|553[123]|75[34]\d|7523)$/, 'carro'], [/^(0?742|5995)$/, 'gatos'],
-  [/^(4812|4814|4899|4900)$/, 'casa e contas'], [/^(4816|5734|581[5-8]|7372)$/, 'digital'], [/^(5310|5311|5331|5712|5719|5722|5732|5942|5943|5945|5947)$/, 'lojas'],
+  [/^(4812|4814|4899|4900)$/, 'casa e contas'], [/^(4816|5734|581[5-8]|7372)$/, 'digital'], [/^(5310|5311|5331|5712|5719|5722|5732|5945|5947)$/, 'lojas'],
 ];
 const pistaDoMcc = (m) => (MCCS.find(([rx]) => rx.test(String(m || ''))) || [])[1] || null;
 const DO_BANCO = { groceries: 'mercado', 'eating out': 'comida fora', 'food delivery': 'comida fora', tickets: 'lazer', pharmacy: 'saúde', optometry: 'saúde', 'gas stations': 'combustível', clothing: 'roupas', electricity: 'casa e contas', water: 'casa e contas', telecommunications: 'casa e contas' };
@@ -66,6 +69,8 @@ async function consultarCnpj(cnpj) {
 function criarIdentifica({ estado, salvarEstado, claude = null, consultar = consultarCnpj, espera = 1200, log = () => {} }) {
   const I = (estado.identifica = estado.identifica || {});
   I.cnpjs = I.cnpjs || {}; I.lojas = I.lojas || {}; I.ia = I.ia || {};
+  const esquecerDuvidas = () => { for (const k of Object.keys(I.ia)) if (!(I.ia[k] || {}).cat) delete I.ia[k]; }; // nome que a IA não soube: vale perguntar de novo
+  if (I.versao !== 2) { esquecerDuvidas(); I.versao = 2; } // 13/12: entrou "estudo e trabalho"
   const nomeDe = (t) => String((t && t.description) || '').split('|').pop().split(/\s{2,}/)[0].trim().slice(0, 60);
   const limpo = (s) => String(s || '').replace(/[\u0000-\u001f*_~`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70);
   // o MEI tem o CPF do dono no fim da razão social: nunca guardar
@@ -128,7 +133,7 @@ function criarIdentifica({ estado, salvarEstado, claude = null, consultar = cons
   function revisar(trs, extras) {
     const porId = new Map(trs.map((t) => [String(t.id).slice(0, 40), t])), feitos = [];
     for (const g of (estado.extras && estado.extras.gastos) || []) {
-      if (!g.banco || g.manual || g.cat !== 'outros' || !g.pluggyId) continue;
+      if (!g.banco || g.manual || g.confirmado || g.cat !== 'outros' || !g.pluggyId) continue;
       const t = porId.get(g.pluggyId); if (!t) continue;
       const i = deTransacao(t), aprendida = extras.lojaConhecida(g.estab || g.desc);
       if (i.razao) g.empresa = i.razao; if (i.ramo) g.ramo = i.ramo;
@@ -138,6 +143,6 @@ function criarIdentifica({ estado, salvarEstado, claude = null, consultar = cons
     if (feitos.length) { salvarEstado(); log(`identifica: ${feitos.length} gasto(s) saíram de "outros"`); }
     return feitos;
   }
-  return { deTransacao, preparar, revisar };
+  return { deTransacao, preparar, revisar, esquecerDuvidas };
 }
 module.exports = { criarIdentifica, cnpjDe, completarCnpj, cnpjValido, pistaDoNome, pistaDoCnae, pistaDoMcc, consultarCnpj };

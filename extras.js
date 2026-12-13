@@ -56,6 +56,7 @@ const ALIAS_CAT = [
   [/^(casa|luz|agua|internet|aluguel|conta|contas)$/, 'casa e contas'],
   [/^(comida|comida fora|restaurante|lanche|lanches|pizza|ifood|bar|churrasco)$/, 'comida fora'],
   [/^(lazer|cinema|show|festa|passeio|viagem|viagens|evento|jogo|jogos)$/, 'lazer'],
+  [/^(estudos?|trabalho|escritorio|cursos?|faculdade|escola|livros?|papelaria|estudo( e |\/| )trabalho)$/, 'estudo e trabalho'],
 ];
 const norm1 = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 function categoriaDe(x) { const n = norm1(x); const a = ALIAS_CAT.find(([rx]) => rx.test(n)); return a ? a[1] : (n || 'outros'); }
