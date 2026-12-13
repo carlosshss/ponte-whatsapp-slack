@@ -972,8 +972,8 @@ async function reagir(canal, ts, nome) {
   try { await slack.client.reactions.add({ channel: canal, timestamp: ts, name: nome }); } catch { /* já reagido */ }
 }
 async function avisarControle(texto) {
-  if (!slackPronto || !estado.controle) return;
-  try { await postar(estado.controle, texto); } catch (e) { log(`! não consegui avisar no Slack: ${e.message}`); }
+  if (!slackPronto || !estado.controle) return false;
+  try { await postar(estado.controle, texto); return true; } catch (e) { log(`! não consegui avisar no Slack: ${e.message}`); return false; }
 }
 
 async function acharCanalPorNome(nome) {
@@ -1863,7 +1863,9 @@ async function iniciarSlack() {
   avisos = require('./avisos').criarAvisos({
     base: BASE, estado, salvarEstado, log, acharNavegador, argsNavegador: ARGS_NAVEGADOR, abrirQr: abrirNoWindows, paginaQr,
     destino: () => (wa.info && wa.info.wid ? wa.info.wid._serialized : null),
-    fallback: (texto) => agente.avisarNoGrupo(texto),
+    // Fallback do número de avisos: SEMPRE o grupo (soGrupo), nunca de volta para o próprio número de avisos.
+    // O desfecho real volta para avisos.js, que só conta "grupo" quando a entrega foi confirmada.
+    fallback: (texto) => agente.avisarNoGrupo(texto, { soGrupo: true }),
     // Grupos de mercado no número de avisos (Fort, Brasil, Catarinão): grava o texto no mesmo
     // arquivo que o grupos.js usa, e o ofertas.js lê dali. Sem isso, grupo era ignorado.
     aoGrupo: async (msg, m, ctx) => {

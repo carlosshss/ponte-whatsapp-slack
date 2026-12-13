@@ -1,6 +1,7 @@
 // Segundo WhatsApp (número só de avisos). A ponte usa essa sessão para mandar ao número principal do dono
 // os avisos, lembretes e resumos; assim o celular toca (o WhatsApp não notifica mensagens que você manda para si mesmo).
-// Pedidos e conversas continuam no grupo "Meu". Se a sessão de avisos não estiver pronta, o aviso cai no grupo.
+// Pedidos e conversas continuam no grupo "Meu". Se a sessão de avisos não estiver pronta, o aviso comum cai no grupo;
+// o aviso financeiro/privado (banco, prazos, e-mails, empresas, resumo do dia) fica em espera e é reenviado no mesmo número.
 // Comandos no grupo: avisos ligar | avisos desligar | avisos status | avisos teste | avisos foto
 
 const { semDicas } = require('./menu');
@@ -53,8 +54,8 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
         fs.writeFileSync(ARQ_QR, paginaQr(`<h2>Conecte o número de AVISOS</h2><img src="${img}" alt="QR code"><p>No celular do <b>segundo número</b> (WhatsApp Business): Configurações → <b>Aparelhos conectados</b> → <b>Conectar aparelho</b>. NÃO use o WhatsApp do número principal. O código muda sozinho.</p>`, true));
         if (!qrAberto) { qrAberto = true; abrirQr(ARQ_QR); }
       },
-      onPronto: (n) => { pronto = true; numero = n; cli = { baileys: true }; },
-      onCaiu: (motivo, grave) => { pronto = false; cli = null; mb = null; log(`! avisos: ${grave ? 'sessão encerrada ou restrita' : 'sem conexão'} (${motivo}). Os avisos voltam a sair no grupo.`); fallback(`⚠️ O número de avisos caiu (${motivo}). Os avisos saem aqui até você religar com *avisos ligar*.${grave ? ' Não vou reconectar sozinho: se o WhatsApp restringiu o número, é melhor esperar.' : ''}`).catch(() => {}); },
+      onPronto: (n) => { pronto = true; numero = n; cli = { baileys: true }; retomarPendentes(); },
+      onCaiu: (motivo, grave) => { pronto = false; cli = null; mb = null; log(`! avisos: ${grave ? 'sessão encerrada ou restrita' : 'sem conexão'} (${motivo}). Os avisos comuns voltam a sair no grupo; os privados ficam em espera.`); fallback(`⚠️ O número de avisos caiu (${motivo}). Os avisos comuns saem aqui até você religar com *avisos ligar*; os financeiros/privados ficam em espera.${grave ? ' Não vou reconectar sozinho: se o WhatsApp restringiu o número, é melhor esperar.' : ''}`).catch(() => {}); },
       onMensagem: async (msg, m, ctx) => {
         // Mensagem direta de quem não é o dono: pode ser um mercado (Brasil Atacadista) mandando
         // oferta no contato. Não é comando; vai para o monitor de ofertas.
@@ -92,7 +93,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
         if (!qrAberto) { qrAberto = true; abrirQr(ARQ_QR); }
       } catch (e) { log(`! avisos: QR: ${e.message}`); }
     });
-    cli.on('ready', () => { pronto = true; numero = cli.info && cli.info.wid ? cli.info.wid.user : ''; log(`avisos: conectado como ${numero}.`); });
+    cli.on('ready', () => { pronto = true; numero = cli.info && cli.info.wid ? cli.info.wid.user : ''; log(`avisos: conectado como ${numero}.`); retomarPendentes(); });
     // o dono escreve para o número de avisos (foto/áudio/texto da refeição, comandos): responde por aqui
     cli.on('message', async (msg) => {
       try {
@@ -127,39 +128,131 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
     cli.initialize().catch((e) => { log(`! avisos: ${e.message}`); try { cli.destroy(); } catch { /* ignora */ } cli = null; pronto = false; });
   }
 
-  async function entregar(texto, limite) {
-    const alvo = destino();
-    if (A.ativo && estaPronto() && alvo && cli) {
-      if (mesmoNumero(alvo)) throw new Error('o número de avisos é o mesmo do principal');
-      // aqui se responde por toque: a dica "mande *comando*" sai do texto e vira o caminho do menu
-      const limpo = semDicas(texto), visto = limpo === texto ? texto : `${limpo}\n_Para responder, mande *oi* e toque no menu._`;
-      try { if (mb) await mb.enviarTexto(jidDono(), `🔔 ${visto}`, null, limite); else await cli.sendMessage(alvo, `🔔 ${visto}`); return 'avisos'; }
-      catch (e) { log(`! avisos: envio falhou (${e.message}); usando o grupo`); }
+  // ---------- entrega: desfecho real por canal ----------
+  // 'avisos'    → entregue no número de avisos
+  // 'grupo'     → entregue no grupo (fallback), só quando o fallback CONFIRMA a entrega
+  // 'mudo'      → aviso desligado pelo dono; nada foi enviado
+  // 'em espera' → falha transitória no canal do dono; reenvio idempotente agendado
+  // false       → não entregue e sem reenvio (erro definitivo); nunca é "grupo" por engano
+  const PRIVADOS = new Set(['banco', 'prazos', 'emails', 'empresas', 'resumos']);
+  // Aviso sem tipo definido conta como privado: na dúvida, não muda de destino sozinho.
+  const ehPrivado = (tipo) => !tipo || PRIVADOS.has(tipo);
+  const pendentes = new Map(); // id -> { id, texto, tentativas, timer, enviando }
+  const MAX_REENVIOS = 3;
+  const ESPERA_REENVIO = [MINUTO, 5 * MINUTO, 15 * MINUTO];
+  const identificador = (texto) => require('crypto').createHash('sha256').update(String(texto)).digest('hex');
+
+  /** Só conta como entregue no grupo quando o fallback devolve um desfecho que confirma. */
+  function desfechoDoFallback(r) {
+    if (r === 'grupo' || r === true) return { entregue: true, canal: 'grupo' };
+    if (r && typeof r === 'object' && r.entregue === true) return { entregue: true, canal: r.canal || 'grupo' };
+    if (r && typeof r === 'object' && r.entregue === false) return { entregue: false, canal: r.canal || 'grupo', motivo: r.motivo };
+    if (r === 'mudo') return { entregue: false, canal: 'grupo', motivo: 'o aviso está desligado' };
+    if (r === 'em espera') return { entregue: false, canal: 'grupo', motivo: 'ficou em espera de reenvio' };
+    return { entregue: false, canal: 'grupo', motivo: 'o fallback não confirmou a entrega' };
+  }
+  async function entregarNoGrupo(texto) {
+    try {
+      const d = desfechoDoFallback(await fallback(texto));
+      if (d.entregue) return 'grupo';
+      log(`! avisos: o grupo não confirmou a entrega${d.motivo ? ` (${d.motivo})` : ''}; não vou dizer que saiu.`);
+      return false;
+    } catch (e) {
+      log(`! avisos: o grupo não confirmou a entrega (${e.message}); não vou dizer que saiu.`);
+      return false;
     }
-    await fallback(texto);
-    return 'grupo';
+  }
+  function agendarReenvio(p, espera = null) {
+    if (!A.ativo) return; // desligado: fica guardado e só sai quando religar (decisão do dono)
+    const ms = espera || ESPERA_REENVIO[Math.min(p.tentativas, ESPERA_REENVIO.length - 1)];
+    p.timer = setTimeout(() => { tentarReenvio(p); }, ms);
+    if (p.timer && p.timer.unref) p.timer.unref();
+  }
+  /** Guarda o aviso do canal do dono para reenviar no MESMO destino. Nunca desvia para o grupo. */
+  function emEspera(texto, motivo) {
+    const id = identificador(texto);
+    if (pendentes.has(id)) return 'em espera'; // reenvio idempotente: uma cópia por aviso
+    const p = { id, texto, tentativas: 0, timer: null, enviando: false };
+    pendentes.set(id, p);
+    log(`! avisos: ${motivo}; aviso privado em espera de reenvio (não mudei de destino).`);
+    agendarReenvio(p);
+    return 'em espera';
+  }
+  async function enviarPeloNumero(texto, limite) {
+    if (mb) return mb.enviarTexto(jidDono(), `🔔 ${texto}`, null, limite);
+    return cli.sendMessage(destino(), `🔔 ${texto}`);
+  }
+  async function tentarReenvio(p) {
+    p.timer = null;
+    if (pendentes.get(p.id) !== p || p.enviando || !A.ativo) return;
+    // canal fora do ar: espera o `onPronto` ou confere de novo em 15 min (sem gastar as 3 tentativas de envio)
+    if (!(estaPronto() && destino() && cli)) return agendarReenvio(p, 15 * MINUTO);
+    p.enviando = true;
+    try {
+      // prazo novo a cada tentativa: o reenvio não herda o prazo (já vencido) do primeiro envio
+      await enviarPeloNumero(p.texto, Date.now() + MINUTO);
+      pendentes.delete(p.id);
+      log('avisos: aviso privado em espera entregue no reenvio.');
+    } catch (e) {
+      p.tentativas += 1;
+      log(`! avisos: reenvio falhou (${e.message}).`);
+      if (p.tentativas < MAX_REENVIOS) agendarReenvio(p);
+      else { pendentes.delete(p.id); log('! avisos: desisti de reenviar um aviso privado; não mudei de destino.'); }
+    } finally { p.enviando = false; }
+  }
+  /** Canal voltou: tenta agora os avisos que estavam em espera, cada um uma vez. */
+  function retomarPendentes() {
+    for (const p of [...pendentes.values()]) {
+      if (p.timer) { clearTimeout(p.timer); p.timer = null; }
+      tentarReenvio(p).catch((e) => log(`! avisos: reenvio: ${e.message}`));
+    }
   }
 
-  /** Junta os textos do minuto, na ordem. Cada chamada recebe o canal usado na entrega. */
-  async function enviar(texto, tipo, { imediato = false } = {}) {
+  async function entregar(texto, limite, { privado = false } = {}) {
+    const alvo = destino();
+    // aqui se responde por toque: a dica "mande *comando*" sai do texto e vira o caminho do menu
+    const limpo = semDicas(texto), visto = limpo === texto ? texto : `${limpo}\n_Para responder, mande *oi* e toque no menu._`;
+    if (!A.ativo) return entregarNoGrupo(texto); // o dono desligou o número de avisos: o combinado é o grupo
+    if (!(estaPronto() && alvo && cli)) {
+      // canal configurado mas fora do ar: privado espera, o resto cai no grupo
+      if (privado) return emEspera(visto, 'o número de avisos está fora do ar');
+      return entregarNoGrupo(texto);
+    }
+    if (mesmoNumero(alvo)) throw new Error('o número de avisos é o mesmo do principal');
+    if (pendentes.has(identificador(visto))) return 'em espera'; // já tem uma cópia esperando: não manda de novo
+    try { await enviarPeloNumero(visto, limite); return 'avisos'; }
+    catch (e) {
+      log(`! avisos: envio falhou (${e.message})${privado ? '; aviso privado fica em espera' : '; usando o grupo'}`);
+      if (privado) return emEspera(visto, `o envio pelo número de avisos falhou (${e.message})`);
+      return entregarNoGrupo(texto);
+    }
+  }
+
+  /** Junta os textos do minuto, na ordem. Cada chamada recebe o desfecho real da entrega. */
+  async function enviar(texto, tipo, { imediato = false, privado = null } = {}) {
     if (tipo && A.tipos[tipo] === false) return 'mudo';
-    if (imediato) return entregar(texto);
+    const ePrivado = privado == null ? ehPrivado(tipo) : !!privado;
+    if (imediato) return entregar(texto, undefined, { privado: ePrivado });
     const agora = Date.now();
     const fim = (Math.floor(agora / MINUTO) + 1) * MINUTO;
     if (lote && lote.fim !== fim) lote.entregar();
     if (!lote) {
-      const atual = { fim, textos: [] };
+      const atual = { fim, textos: [], privado: ePrivado };
       atual.resultado = new Promise((ok, falha) => {
         const timer = setTimeout(() => atual.entregar(), fim - agora);
         atual.entregar = () => {
           clearTimeout(timer);
           lote = null;
-          entregar(atual.textos.join('\n'), agora + MINUTO).then(ok, falha);
+          // prazo contado da HORA DO ENVIO, não da chegada do primeiro texto: um lote que começa no
+          // comecinho do minuto não pode vencer no mesmo instante em que é despachado (era o que empurrava
+          // aviso para o grupo e ainda dizia "grupo" como se tivesse dado certo).
+          entregar(atual.textos.join('\n'), Date.now() + MINUTO, { privado: atual.privado }).then(ok, falha);
         };
       });
       lote = atual;
     }
     lote.textos.push(texto);
+    if (ePrivado) lote.privado = true; // um aviso privado no lote já basta para não desviar
     return lote.resultado;
   }
 
@@ -222,25 +315,29 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
     }
     if (/^avisos? (ligar|liga|ativar|ativa)$/.test(t)) {
       A.ativo = true; salvarEstado(); iniciar();
-      return estaPronto() ? '🔔 Avisos ligados.' : '🔔 Ligando o número de avisos. Abri uma página com o QR code no PC: escaneie com o WhatsApp Business do SEGUNDO número (Aparelhos conectados → Conectar aparelho). Enquanto não conectar, os avisos continuam no grupo.';
+      return estaPronto() ? '🔔 Avisos ligados.' : '🔔 Ligando o número de avisos. Abri uma página com o QR code no PC: escaneie com o WhatsApp Business do SEGUNDO número (Aparelhos conectados → Conectar aparelho). Enquanto não conectar, os avisos comuns saem no grupo; os financeiros/privados ficam em espera.';
     }
     if (/^avisos? (desligar|desliga|desativar|desativa)$/.test(t)) {
       A.ativo = false; salvarEstado();
       if (mb) { mb.destruir(); mb = null; cli = null; pronto = false; }
-      return '🔕 Avisos pelo segundo número desligados. Voltam a sair aqui no grupo. (A sessão continua guardada; "avisos ligar" religa.)';
+      return `🔕 Avisos pelo segundo número desligados. Voltam a sair aqui no grupo.${pendentes.size ? ` (${pendentes.size} aviso(s) privado(s) em espera: diga *avisos ligar* para entregá-los no número de avisos.)` : ''} A sessão continua guardada.`;
     }
     if (/^avisos?( status)?$/.test(t)) {
       const conectada = estaPronto();
-      return `🔔 Avisos pelo segundo número: ${A.ativo ? 'ligado' : 'desligado'}; sessão ${conectada ? `conectada (${numero})` : 'não conectada'}. ${A.ativo && !conectada ? 'Os avisos saem no grupo até conectar.' : ''}`;
+      const espera = pendentes.size ? ` ${pendentes.size} aviso(s) privado(s) em espera de reenvio; não mudei de destino.` : '';
+      return `🔔 Avisos pelo segundo número: ${A.ativo ? 'ligado' : 'desligado'}; sessão ${conectada ? `conectada (${numero})` : 'não conectada'}. ${A.ativo && !conectada ? 'Os avisos comuns saem no grupo até conectar; os privados ficam em espera.' : ''}${espera}`;
     }
     if (/^avisos? teste$/.test(t)) {
-      const via = await enviar('Teste de aviso da ponte. Se o celular tocou, está tudo certo.', null, { imediato: true });
-      return via === 'avisos' ? '🔔 Teste enviado pelo número de avisos. Chegou no seu celular?' : '🔔 O número de avisos não está pronto; o teste saiu aqui no grupo.';
+      const via = await enviar('Teste de aviso da ponte. Se o celular tocou, está tudo certo.', null, { imediato: true, privado: false });
+      if (via === 'avisos') return '🔔 Teste enviado pelo número de avisos. Chegou no seu celular?';
+      if (via === 'grupo') return '🔔 O número de avisos não está pronto; o teste saiu aqui no grupo (a entrega foi confirmada).';
+      if (via === 'em espera') return '⏳ O número de avisos está fora do ar; o teste ficou em espera de reenvio.';
+      return '⚠️ Não consegui enviar o teste: nem o número de avisos nem o grupo confirmaram a entrega.';
     }
     return null;
   }
 
   if (A.ativo) iniciar();
-  return { telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
+  return { telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
 }
 module.exports = { criarAvisos, TIPOS };
