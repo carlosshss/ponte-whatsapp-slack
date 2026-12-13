@@ -197,7 +197,7 @@ function criarAgente(d) {
       cfg, estado, salvarEstado: d.salvarEstado, log, pasta: d.pastaRelatorios,
       claude: (modelo, entrada, sistema, op) => {
         exe = exe || acharClaude(cfg);
-        if (!exe) throw new Error('não achei o Claude Code neste PC');
+        if (!exe && !temRemoto()) throw new Error('não achei o Claude Code neste PC');
         return perguntarAoClaude(exe, modelo, entrada, sistema, op);
       },
       avisar: (t) => noGrupo(t),
@@ -1091,7 +1091,7 @@ function criarAgente(d) {
       const detalhes = d.opcaoChat('detalhes');
       if (detalhes || d.opcaoChat('status')) await noGrupo(`🔎 Pesquisando: ${a.consulta}...`);
       exe = exe || acharClaude(cfg);
-      if (!exe) throw new Error('não achei o Claude Code neste PC');
+      if (!exe && !temRemoto()) throw new Error('não achei o Claude Code neste PC');
       try {
         const formato = detalhes
           ? 'no máximo 6 itens, cada um com nome, preço aproximado (se achar) e o link completo. Use WebSearch e, se precisar, WebFetch. Sem enrolação, sem markdown pesado (só *negrito* e listas com •). Termine com uma linha de recomendação.'
