@@ -1951,6 +1951,20 @@ test('barbeiro: pedido solto de corte vira enquete (nunca marca sozinho) e não 
     plano = { precoCentavos: 11500, nota: null, bloqueio: 'Limite do mês' }; enquetes.length = 0;
     assert.match(await pede('corte marcar ' + dd + ' 14:40 Fauli barba'), /Regra do plano: Limite do mês/); assert.equal(marcados.length, 2, 'cobrança por fora nunca sem perguntar');
     await b.tocar(enquetes[0].opcoes[0]); assert.equal(marcados[2].forcarAvulso, true); marcados.length = 1; plano = null;
+    // pedido no grupo Meu, já entendido pela IA: enquetes saem no grupo, e só o toque marca
+    const noMeu = [], perguntaMeu = async (titulo, opcoes) => { noMeu.push({ titulo, opcoes }); return true; }, diaISO = amanha.toLocaleDateString('sv-SE'), feitos = marcados.length; enquetes.length = 0;
+    assert.match(await b.pedirDoGrupo({ tipo: 'marcar', data: diaISO, hora: '14:50', barbeiro: 'fauli', servico: 'corte+barba' }, perguntaMeu), /14:50 com Fauli[\s\S]*Toque/);
+    assert.equal(enquetes.length, 0, 'nada no número de avisos'); assert.equal(marcados.length, feitos);
+    assert.match(await b.tocar(noMeu[0].opcoes[0], perguntaMeu), /✅ Marcado/); assert.equal(marcados.length, feitos + 1);
+    assert.match(await b.pedirDoGrupo({ tipo: 'proximo' }, perguntaMeu), /Marcado na Black Barber/); assert.match(await b.pedirDoGrupo({ tipo: 'marcar', barbeiro: 'Zeca' }, perguntaMeu), /Não achei Zeca[\s\S]*Fauli/);
+    assert.match(await b.pedirDoGrupo({ tipo: 'marcar', data: '2020-01-01' }, perguntaMeu), /já passou/);
+    noMeu.length = 0; await b.pedirDoGrupo({ tipo: 'cancelar' }, perguntaMeu); assert.match(noMeu[0].opcoes[0], /^Cancelar corte de/); assert.match(await b.tocar('Manter corte', perguntaMeu), /mantive/);
+    // consulta que falha uma vez tenta de novo; resposta perdida ao marcar: confere no site antes de dizer que falhou
+    const normal = global.fetch; let quedas = 1; global.fetch = async (url, op = {}) => { if (quedas > 0 && String(url).includes('/servicos')) { quedas -= 1; throw new Error('rede'); } return normal(url, op); };
+    assert.match(await b.pedirDoGrupo({ tipo: 'horarios', data: diaISO, barbeiro: 'fauli' }, perguntaMeu), /com Fauli/);
+    const alvo = em(15, 0); let posts = 0; global.fetch = async (url, op = {}) => { if (String(url).endsWith('/agendamentos')) { if (op.method === 'POST') { posts += 1; throw new Error('caiu'); } return resposta({ proximos: posts ? [{ id: 'z', inicio: alvo }] : [] }); } return normal(url, op); };
+    noMeu.length = 0; await b.pedirDoGrupo({ tipo: 'marcar', data: diaISO, hora: '15:00', barbeiro: 'fauli', servico: 'corte+barba' }, perguntaMeu);
+    assert.match(await b.tocar(noMeu[0].opcoes[0], perguntaMeu), /✅ Marcado/); assert.equal(posts, 1, 'marcar nunca repete sozinho'); global.fetch = normal; marcados.length = 1;
     // a rotina propõe e não marca
     const estR = { corte: { rotinaDias: 21, barbeiro: 'fauli' } };
     const semFuturo = global.fetch; global.fetch = async (url, op = {}) => (String(url).includes('/agendamentos') && op.method !== 'POST' ? resposta({ proximos: [] }) : semFuturo(url, op));
@@ -3169,6 +3183,29 @@ test('busca de contas: botão com link vai para o dono só se for do site da emp
   const txt = (un) => `Unidade Consumidora: ${un}\nVencimento: ${p(v.getDate())}/${p(v.getMonth() + 1)}/${v.getFullYear()}\nValor da fatura: R$ 333,28`;
   await b.aoReceber({ apelido: 'celesc', documento: async () => txt('1.111.111.111-11') }); assert.equal(estado.contas.lanc[0].valor, 320);
   await b.aoReceber({ apelido: 'celesc', documento: async () => txt('4.227.202.011-77') }); assert.equal(estado.contas.lanc[0].valor, 333.28);
+});
+
+test('grupo Meu: toda ação que as instruções ensinam à IA passa pelo filtro e chega em quem executa', async () => {
+  const u = require('./util'), fonte = require('fs').readFileSync(require('path').join(__dirname, 'agente.js'), 'utf8'), ins = fonte.slice(fonte.indexOf('INSTRUCOES_PEDIDO = `'), fonte.indexOf('const INSTRUCOES_CONVERSA'));
+  const cheio = { texto: 'x', apelido: 'ana', instrucao: 'x', titulo: 'x', conteudo: 'x', itens: ['1'], perfil: 'ana', falarComo: 'Ana', dados: { cpf: '1' }, consulta: 'x', tema: 'x', descricao: 'x', motivo: 'x', conta: 'agua', tipo: 'marcar' };
+  const ensinadas = [...new Set([...ins.matchAll(/"acao":"([a-z_]+)"/g)].map((m) => m[1]))].filter((x) => x !== 'nada'); assert.ok(ensinadas.includes('corte') && ensinadas.includes('buscar_fatura'));
+  for (const acao of ensinadas) assert.equal((u.interpretarPedidoAgente(JSON.stringify({ acoes: [{ ...cheio, acao }] }))[0] || {}).acao, acao, 'o filtro descarta ' + acao);
+  const [c] = u.interpretarPedidoAgente('{"acoes":[{"acao":"corte","tipo":"marcar","data":"2026-12-18","hora":"12:40","barbeiro":"Fauli","servico":"corte + barba"}]}'); assert.deepEqual([c.tipo, c.data, c.hora, c.servico], ['marcar', '2026-12-18', '12:40', 'corte+barba']);
+  const chegou = [], ag = require('./agente').criarAgente({ cfg: { claudeCaminho: process.execPath }, estado: {}, salvarEstado() {}, log() {}, avisarSlack: async (x) => { chegou.push(x); }, corte: async (a, p) => { chegou.push([a.tipo, typeof p]); return 'horários'; }, buscarFatura: async (q) => 'conta ' + q });
+  await ag.executarAcao(c); assert.deepEqual(chegou, [['marcar', 'function'], 'horários']); await ag.executarAcao({ acao: 'buscar_fatura', conta: 'agua' }); assert.equal(chegou[2], 'conta agua');
+});
+
+test('projeção do próximo mês: saldo de hoje, contas, entradas e faturas abertas; conta de cartão sem leitura volta no mês marcado', () => {
+  const { criarContas } = require('./contas');
+  const l = (n, nome, valor, data, x = {}) => ({ id: 'x' + n, n, tipo: 'despesa', nome, valor, data, categoria: '', pago: false, serieId: null, fixo: false, diaFixo: null, ...x });
+  const card = (nome, aVista, vence, fecha, x = {}) => ({ nome, aVista, vence, fecha, fechada: null, parcelas: [], compras: [], ajuste: 0, ...x });
+  const estado = { banco: { saldos: { em: 1, contas: [], total: 5000, guardado: [], totalGuardado: 1000 }, cartoes: { em: 2, lista: [card('A', 100, '2027-01-10', '2027-01-02', { parcelas: [{ nome: 'P', valor: 50, numero: 1, total: 3, faltam: 3, resta: 150, cartao: 'A' }] }), card('B', 200, '2026-12-28', '2026-12-20', { parcelas: [{ nome: 'Q', valor: 30, faltam: 2, cartao: 'B' }, { nome: 'R', valor: 40, faltam: 1, cartao: 'B' }] })] } },
+    contas: { seq: 10, noCartao: ['loovi'], voltaEm: { loovi: '2027-01' }, lanc: [l(1, 'Loovi', 137, '2026-12-11'), l(2, 'Loovi', 150, '2027-01-11', { serieId: 's', fixo: true, diaFixo: 11 }), l(3, 'Aula', 80, '2026-12-20'), l(4, 'Salario', 3000, '2027-01-08', { tipo: 'entrada' })] } };
+  const c = criarContas({ estado, salvarEstado() {} }), p = c.projecao(new Date(2026, 11, 12, 10));
+  assert.equal(p.mes, '2027-01'); assert.deepEqual(p.contas.map((x) => [x.nome, x.valor]), [['Loovi', 150]]);
+  assert.equal(p.totais.faltaMes, 350, 'Aula 80 + fatura B deste mês 270; a Loovi de dezembro não volta'); assert.equal(p.totais.cartoes, 180, 'A 150 e só a parcela que segue do B');
+  assert.equal(p.doMes, 3000 - 150 - 180); assert.equal(p.saldo, 6000 - 350 + 2670); assert.ok(p.noRitmo.saldo < p.saldo);
+  estado.banco.cartoes.lista[0].aVista = 160; assert.equal(c.projecao(new Date(2026, 11, 12, 10)).saldo, p.saldo - 60, 'compra nova muda na hora');
 });
 
 test('rotina das faturas: no dia da leitura, uma vez por dia, avisa e tenta amanhã; e-mail de outra casa não conta', async () => {

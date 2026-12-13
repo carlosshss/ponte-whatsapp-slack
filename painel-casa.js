@@ -26,7 +26,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
   function dados() {
     return {
       categorias: CATEGORIAS, aExplicar: aExplicar(),
-      contas: contas ? contas.doPainel() : null, livre: contas && contas.livre ? contas.livre() : null,
+      contas: contas ? contas.doPainel() : null, livre: contas && contas.livre ? contas.livre() : null, projecao: contas && contas.projecao ? contas.projecao() : null,
       estoque: extras ? extras.listaEstoque() : [],
       precos: [...(mercado ? mercado.listaPainel() : []), ...(extras ? extras.vigiasPainel() : [])],
     };

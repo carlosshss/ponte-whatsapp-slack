@@ -831,6 +831,11 @@ function acaoDoPedido(j) {
     return tema || ler.length ? { acao: 'investigar', tema: tema || 'o arquivo enviado', texto, ler } : null;
   }
   if (j.acao === 'refeicao') { const q = String(j.descricao || '').trim().slice(0, 500); return q ? { acao: 'refeicao', descricao: q } : null; }
+  if (j.acao === 'buscar_fatura') return { acao: 'buscar_fatura', conta: String(j.conta || '').slice(0, 30) };
+  if (j.acao === 'corte') {
+    const c = (k, n = 40) => String(j[k] || '').trim().slice(0, n), tipo = normalizarOpcao(c('tipo')), servico = normalizarOpcao(c('servico')).replace(/ (e|mais) |\s+/g, '+');
+    return { acao: 'corte', tipo: ['proximo', 'horarios', 'marcar', 'cancelar'].includes(tipo) ? tipo : 'horarios', data: c('data', 10), hora: c('hora', 5), barbeiro: c('barbeiro'), servico, parte: normalizarOpcao(c('parte')) };
+  }
   if (j.acao === 'escalar') return { acao: 'escalar', motivo: String(j.motivo || '').slice(0, 300) };
   if (j.acao === 'ler_documento') return j.apelido ? { acao: 'ler_documento', apelido: normalizarApelido(j.apelido), pergunta: String(j.pergunta || '').slice(0, 500) } : null;
   if (j.acao === 'criar_perfil') {

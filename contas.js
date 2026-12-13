@@ -125,13 +125,14 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   /** Contas anotadas à mão que na verdade caem no cartão: com os cartões lidos do banco, contariam duas vezes. */
   C.noCartao = C.noCartao || ['academia', 'cabelo', 'loovi', 'parcelas cartao', 'cartao mensal', 'cartao caixa parcelados'];
   const lidos = () => (estado.banco && estado.banco.cartoes && estado.banco.cartoes.lista.length ? estado.banco.cartoes : null);
-  const noCartao = (l) => l.tipo === 'despesa' && !!lidos() && C.noCartao.includes(norm(l.nome));
+  // C.voltaEm: { nome: 'AAAA-MM' } = a partir desse mês a conta volta a valer sozinha (cai num cartão que o banco não mostra)
+  const noCartao = (l) => l.tipo === 'despesa' && !!lidos() && C.noCartao.includes(norm(l.nome)) && !((C.voltaEm || {})[norm(l.nome)] <= l.data.slice(0, 7));
   const cent = (n) => Math.round(n * 100) / 100;
   function cartoes() {
     const k = lidos(); if (!k) return null;
     const parcelas = k.lista.flatMap((c) => c.parcelas).sort((a, b) => b.valor - a.valor);
     const tipo = new Map(((estado.extras && estado.extras.gastos) || []).filter((g) => g.pluggyId && g.cat !== 'outros').map((g) => [g.pluggyId, g.cat])); // o tipo que ele já deu à compra
-    const lista = k.lista.map((c) => ({ nome: c.nome, aVista: c.aVista, vence: c.vence, fechada: c.fechada, compras: c.compras ? c.compras.map(({ id, ...x }) => ({ ...x, cat: tipo.get(String(id).slice(0, 40)) || '' })) : null, ajuste: c.ajuste || 0 }));
+    const lista = k.lista.map((c) => ({ nome: c.nome, aVista: c.aVista, vence: c.vence, fecha: c.fecha || null, fechada: c.fechada, compras: c.compras ? c.compras.map(({ id, ...x }) => ({ ...x, cat: tipo.get(String(id).slice(0, 40)) || '' })) : null, ajuste: c.ajuste || 0 }));
     return { em: k.em, lista, parcelas, totalAVista: cent(lista.reduce((s, c) => s + c.aVista, 0)), totalParcelas: cent(parcelas.reduce((s, p) => s + p.valor, 0)), totalFechadas: cent(lista.reduce((s, c) => s + (c.fechada ? c.fechada.falta : 0), 0)) };
   }
   function textoCartoes() {
@@ -215,6 +216,31 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     });
     const cobertas = cent(guardados.reduce((a, g) => a + g.fatura, 0));
     return { em: s.em, conta: s.total, contas: s.contas.filter((c) => Math.abs(c.valor) >= 0.005), guardado: s.totalGuardado, guardados, abertas: cent(abertas + casa), cartoes: cent(doCartao - cobertas), livre: cent(s.total + s.totalGuardado - abertas - casa - doCartao) };
+  }
+  /**
+   * O mês que vem: parte do que ele tem hoje, tira o que falta pagar neste mês, soma o que deve entrar e tira as contas e as faturas.
+   * As faturas são as abertas agora, então mudam a cada leitura do banco. noRitmo = se ele seguir gastando no cartão como neste ciclo.
+   */
+  function projecao(hoje = new Date()) {
+    const p = doPainel(hoje), v = livre(p), k = p.cartoes, h = diaISO(hoje), mes = p.mes, pm = p.proximo.mes; if (!v) return null;
+    const { somaMeses } = require('./cartoes'), soma = (l) => cent(l.reduce((s, x) => s + x.valor, 0)), curto = (x) => ({ n: x.n, nome: x.nome, valor: x.valor, data: x.data, origem: origemDe(x) }), ord = (a, b) => a.data.localeCompare(b.data);
+    const doProx = doMes(pm).filter((x) => !x.pago).sort(ord), entra = doProx.filter((x) => x.tipo === 'entrada').map(curto), contas = doProx.filter((x) => x.tipo === 'despesa').map(curto);
+    const faltaMes = p.aPagar.filter((x) => x.data.slice(0, 7) === mes).map((x) => ({ nome: x.nome, valor: x.valor })); // deste mês, ainda por pagar
+    if (k && k.casa && !k.casa.paga) faltaMes.push({ nome: 'Casa', valor: k.casa.valor });
+    const faturas = []; let aMais = 0;
+    for (const c of k ? k.lista : []) {
+      const daqui = c.vence && c.vence.slice(0, 7) === mes, parc = k.parcelas.filter((x) => x.cartao === c.nome);
+      if (c.fechada && c.fechada.falta) (c.fechada.vence.slice(0, 7) <= mes ? faltaMes : faturas).push({ nome: 'Fatura ' + c.nome, valor: c.fechada.falta, vence: c.fechada.vence });
+      if (daqui) { // esta fatura ainda vence neste mês; no próximo só se sabe das parcelas que continuam
+        if (c.aVista + soma(parc)) faltaMes.push({ nome: 'Fatura ' + c.nome, valor: cent(c.aVista + soma(parc)) });
+        const seguem = soma(parc.filter((x) => x.faltam > 1)); faturas.push({ nome: c.nome, valor: seguem, compras: 0, parcelas: seguem, vence: somaMeses(c.vence, 1) });
+      } else faturas.push({ nome: c.nome, valor: cent(c.aVista + soma(parc)), compras: c.aVista, parcelas: soma(parc), vence: c.vence, fecha: c.fecha || null });
+      const fecha = c.fecha; if (fecha && fecha > h && c.aVista > 0) aMais += c.aVista / Math.max(5, dias(h, somaMeses(fecha, -1))) * dias(fecha, h);
+    }
+    const entraMes = p.aReceber.map((x) => ({ nome: x.nome, valor: x.valor })), disponivel = cent(v.conta + v.guardado), t = { entra: soma(entra), contas: soma(contas), cartoes: soma(faturas), faltaMes: soma(faltaMes), entraMes: soma(entraMes) };
+    const doMesSo = cent(t.entra - t.contas - t.cartoes), saldo = cent(disponivel + t.entraMes - t.faltaMes + doMesSo);
+    aMais = Math.round(aMais);
+    return { mes: pm, mesAtual: mes, em: v.em, cartoesEm: k ? k.em : null, disponivel, faltaMes, entraMes, entra, contas, faturas, totais: t, doMes: doMesSo, saldo, noRitmo: aMais >= 1 ? { aMais, cartoes: cent(t.cartoes + aMais), saldo: cent(saldo - aMais) } : null };
   }
   function textoLivre() {
     const v = livre(); if (!v) return '🏦 Ainda não li o saldo do banco. Tente em alguns minutos.';
@@ -391,7 +417,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   /** Conta que cai no cartão sai da lista (o valor já vem na fatura); com vai=false ela volta. */
   function irNoCartao(nome, vai) {
     const k = norm(nome); if (!k || !C.lanc.some((l) => l.tipo === 'despesa' && norm(l.nome) === k)) return '';
-    C.noCartao = C.noCartao.filter((x) => x !== k).concat(vai ? [k] : []); salvarEstado();
+    C.noCartao = C.noCartao.filter((x) => x !== k).concat(vai ? [k] : []); if (C.voltaEm) delete C.voltaEm[k]; salvarEstado();
     return vai ? `${nome} saiu das contas: já vem na fatura do cartão.` : `${nome} voltou para as contas.`;
   }
   function marcar(n, pago) {
@@ -463,7 +489,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     return null;
   }
 
-  return { doPainel, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
+  return { doPainel, projecao, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
 }
 
 module.exports = { criarContas, lerFaturaCelesc };

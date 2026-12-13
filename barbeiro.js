@@ -11,6 +11,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { AsyncLocalStorage } = require('node:async_hooks');
 
 const BASE = 'https://appblackbarber.com';
 const CHAT_BLACK = '263380900274311@lid';
@@ -93,6 +94,8 @@ function lerPedidoNatural(texto, agora = new Date(), nomes = []) {
 }
 
 function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado = () => {}, whatsapp = null, log = () => {}, perguntar = null }) {
+  const canal = new AsyncLocalStorage(); // pedido feito no grupo Meu: as enquetes saem lá, e não no número de avisos
+  const perguntaAqui = () => canal.getStore() || perguntar;
   const ARQ = path.join(base, 'barbeiro-sessao.json');
   let cookie = carregarCookie();
 
@@ -110,12 +113,21 @@ function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado =
   const telefone = () => String((cfg.corte && cfg.corte.telefone) || cfg.corteTelefone || '47996941137');
 
   async function api(caminho, { metodo = 'GET', corpo, comCookie = true } = {}) {
-    const r = await fetch(BASE + caminho, {
-      method: metodo,
-      headers: { 'content-type': 'application/json', ...(comCookie && cookie ? { cookie } : {}) },
-      body: corpo === undefined ? undefined : JSON.stringify(corpo),
-    });
-    const t = await r.text();
+    // consulta que falha por rede ou pelo servidor tenta de novo; marcar e cancelar nunca repetem sozinhos
+    let r, t;
+    for (let i = 0; ; i += 1) {
+      const ultima = metodo !== 'GET' || i >= 2;
+      try {
+        r = await fetch(BASE + caminho, {
+          method: metodo, signal: AbortSignal.timeout(25000),
+          headers: { 'content-type': 'application/json', ...(comCookie && cookie ? { cookie } : {}) },
+          body: corpo === undefined ? undefined : JSON.stringify(corpo),
+        });
+        t = await r.text();
+        if (ultima || !(r.status >= 500)) break;
+      } catch (e) { if (ultima) throw e; }
+      await new Promise((ok) => setTimeout(ok, 1500 * (i + 1)));
+    }
     let j = null; try { j = JSON.parse(t); } catch { j = null; }
     if (!r.ok) { const e = new Error((j && (j.erro || j.mensagem || j.message)) || ('site respondeu ' + r.status)); e.status = r.status; e.codigo = j && j.codigo; throw e; }
     return j;
@@ -176,14 +188,20 @@ function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado =
   /** Cria o agendamento. inicio = o texto da disponibilidade, sem mexer. Devolve { id, totalCentavos }. */
   async function marcar({ inicio, barbeiroId, servicoId, duracaoMin, precoCentavos, bloqueio }) {
     if (!inicio || !barbeiroId || !servicoId) throw new Error('faltou horário, barbeiro ou serviço');
-    const j = await api('/api/cliente/agendamentos', {
+    const jaTem = async () => { const ag = await agendamentos(); return (ag.proximos || []).find((a) => new Date(a.inicio).getTime() === new Date(inicio).getTime()) || null; };
+    let j; try { j = await api('/api/cliente/agendamentos', {
       metodo: 'POST',
       corpo: {
         servicoId, servicosAdicionais: [], precoEsperadoCentavos: precoCentavos,
         duracaoEsperadaMin: duracaoMin, barbeiroId, inicio,
         semPreferencia: false, forcarAvulso: !!bloqueio, // igual ao site
       },
-    });
+    }); } catch (e) {
+      if (e.status >= 400 && e.status < 500) throw e;
+      j = await jaTem().catch(() => null); if (!j) throw e; // a resposta se perdeu, mas o horário ficou marcado
+    }
+    if (!j || !j.id) j = await jaTem().catch(() => null);
+    if (!j || !j.id) throw new Error('o site não confirmou a marcação');
     log('black barber: agendado ' + inicio + ' (id ' + j.id + ')');
     return { id: j.id, totalCentavos: precoCentavos };
   }
@@ -277,13 +295,13 @@ function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado =
    * então vale depois de reiniciar a ponte. Devolve false se não deu para mandar.
    */
   async function enquete(titulo, opcoes, nao) {
-    if (!perguntar) return false;
+    if (!perguntaAqui()) return false;
     const C = corteDe(), agora = Date.now();
     const T = Object.fromEntries(Object.entries(C.toques || {}).filter(([, v]) => agora - v.em < 48 * 3600000));
     for (const o of opcoes) T[semAcento(o.texto)] = { ...o.pedido, em: agora };
     T[semAcento(nao)] = { fazer: 'nada', em: agora };
     C.toques = T; salvarEstado();
-    return perguntar('✂️ ' + titulo, opcoes.map((o) => o.texto).concat([nao])).catch(() => false);
+    return perguntaAqui()('✂️ ' + titulo, opcoes.map((o) => o.texto).concat([nao])).catch(() => false);
   }
 
   /** Toque numa enquete do corte. Devolve null se a opção não é daqui. Só "Sim, marcar ..." marca de verdade. */
@@ -291,7 +309,11 @@ function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado =
     const T = corteDe().toques || {}, k = semAcento(opcao), p = T[k];
     if (!p) return null;
     if (Date.now() - p.em > 48 * 3600000) { delete T[k]; salvarEstado(); return '✂️ Essa pergunta já venceu. Peça os horários de novo.'; }
-    if (p.fazer === 'nada') return '👍 Ok, não marquei nada.';
+    if (p.fazer === 'nada') return /^manter/.test(k) ? '👍 Ok, mantive o corte.' : '👍 Ok, não marquei nada.';
+    if (p.fazer === 'cancelar') {
+      delete T[k]; salvarEstado();
+      try { await garantirSessao(); await cancelar(p.id); return '🗑️ Cancelei ' + quando(p.inicio) + '.'; } catch (e) { return naoConsegui(e).replace('Nada foi marcado', 'Nada foi cancelado'); }
+    }
     const pedido = { ...p, data: p.dia ? new Date(p.dia + 'T00:00:00') : null };
     try {
       if (p.fazer !== 'marcar') return await fluxo(pedido);
@@ -493,13 +515,15 @@ function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado =
 
   /** Pedido em linguagem natural: pergunta por enquete antes de marcar ou cancelar qualquer coisa. */
   async function pedidoNatural(p, agora = new Date()) {
-    const perg = async (titulo, opcoes) => (perguntar ? perguntar(titulo, opcoes).catch(() => false) : false);
     try {
       if (p.acao === 'cancelar') {
         const ag = await agendamentos();
-        const prox = (ag.proximos || []).filter((a) => new Date(a.inicio) > new Date())[0];
-        if (!prox) return 'Não há agendamento futuro para cancelar.';
-        const ok = await perg('✂️ Cancelar o corte de ' + quando(prox.inicio) + '?', ['Cancelar corte', 'Manter corte']);
+        const futuros = (ag.proximos || []).filter((a) => new Date(a.inicio) > new Date()).sort((a, b) => new Date(a.inicio) - new Date(b.inicio));
+        if (!futuros.length) return 'Não há agendamento futuro para cancelar.';
+        const doDia = p.data ? futuros.filter((a) => iso(new Date(a.inicio)) === iso(p.data)) : futuros;
+        if (!doDia.length) return '✂️ Não há corte marcado em ' + ddmm(p.data) + '. Marcado: ' + futuros.map((a) => quando(a.inicio)).join('; ') + '.';
+        const prox = doDia[0];
+        const ok = await enquete('Cancelar qual corte?', doDia.slice(0, 5).map((a) => ({ texto: 'Cancelar corte de ' + ddmm(new Date(a.inicio)) + ' ' + hhmm(a.inicio), pedido: { fazer: 'cancelar', id: a.id, inicio: a.inicio } })), 'Manter corte');
         return '✂️ Seu próximo corte é ' + quando(prox.inicio) + '. ' + (ok ? 'Toque na enquete para cancelar ou manter.' : 'Para cancelar mande *corte cancelar*.');
       }
       if (p.data && p.hora) {
@@ -512,6 +536,26 @@ function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado =
       return naoConsegui(e);
     }
   }
+
+  /** Pedido já entendido pela IA do grupo Meu: { tipo: 'proximo'|'horarios'|'marcar'|'cancelar', data: 'AAAA-MM-DD', hora, barbeiro, servico, parte }. Só consulta e pergunta; quem marca é o toque. */
+  async function pedirDoGrupo(a, perguntaNoGrupo = null) {
+    const d = String(a.data || '').match(/^(\d{4})-(\d{2})-(\d{2})/), h = String(a.hora || '').match(/^(\d{1,2})(?::|h)?(\d{2})?$/), hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+    const data = d ? new Date(Number(d[1]), Number(d[2]) - 1, Number(d[3])) : null;
+    if (data && data < hoje) return '⏰ ' + ddmm(data) + ' já passou. Diga outro dia.';
+    const ir = async () => {
+      try {
+        if (a.tipo === 'proximo') {
+          const f = ((await agendamentos()).proximos || []).filter((x) => new Date(x.inicio) > new Date()).sort((x, y) => new Date(x.inicio) - new Date(y.inicio));
+          return f.length ? '✂️ Marcado na Black Barber:\n' + f.map((x) => '• ' + quando(x.inicio) + (x.barbeiro && x.barbeiro.nome ? ' com ' + primeiroNome(x.barbeiro.nome) : '')).join('\n') : '✂️ Você não tem corte marcado.';
+        }
+        let barbeiro = null;
+        if (a.barbeiro) { const nomes = [...new Set(Object.values(nomesDe(await lerServicos())))]; barbeiro = acharBarbeiro(a.barbeiro, nomes); if (!barbeiro) return '✂️ Não achei ' + String(a.barbeiro).slice(0, 30) + ' na Black Barber. Os barbeiros são: ' + nomes.map(primeiroNome).join(', ') + '.'; }
+        return await pedidoNatural({ acao: a.tipo === 'cancelar' ? 'cancelar' : a.tipo === 'marcar' ? 'marcar' : 'horarios', data, hora: h ? h[1].padStart(2, '0') + ':' + (h[2] || '00') : null, barbeiro, servico: ['corte', 'barba', 'corte+barba'].includes(a.servico) ? a.servico : null, parte: ['manha', 'tarde', 'noite'].includes(a.parte) ? a.parte : null });
+      } catch (e) { return naoConsegui(e); }
+    };
+    return perguntaNoGrupo ? canal.run(perguntaNoGrupo, ir) : ir();
+  }
+  const tocarEm = (opcao, perguntaNoGrupo) => (perguntaNoGrupo ? canal.run(perguntaNoGrupo, () => tocar(opcao)) : tocar(opcao));
 
   async function comando(t, bruto = '') {
     if (!t) return null;
@@ -542,7 +586,7 @@ function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado =
     return null;
   }
 
-  return { entrar, servicos, agendamentos, disponibilidade, marcar, cancelar, telefone, CHAT_BLACK, comando, tocar, pedir: fluxo, resumo, rotinaDiaria, lembrete, rotina };
+  return { entrar, servicos, agendamentos, disponibilidade, marcar, cancelar, telefone, CHAT_BLACK, comando, tocar: tocarEm, pedirDoGrupo, pedir: fluxo, resumo, rotinaDiaria, lembrete, rotina };
 }
 
 

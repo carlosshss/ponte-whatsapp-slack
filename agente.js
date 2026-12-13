@@ -44,6 +44,7 @@ Cada ação é uma destas:
 - {"acao":"refeicao","descricao":"<o que o dono comeu, com quantidades se disser>"} quando o dono contar o que comeu ou bebeu para contar calorias ("comi arroz, feijão e bife", "no almoço foi lasanha", áudio descrevendo a refeição). A ponte estima calorias e soma no dia. NÃO use para pergunta de receita ou de pedido de comida num restaurante.
 - {"acao":"escalar","motivo":"..."} se o pedido for complexo ou ambíguo demais para você decidir com segurança: um modelo mais forte vai refazer a análise.
 - {"acao":"buscar_fatura","conta":"agua|energia|internet"} quando o dono pedir para pegar, buscar ou consultar a conta/fatura de água (Casan), energia (Celesc) ou internet (Unifique) da casa dele. Você TEM acesso: a ponte busca no e-mail, no WhatsApp da empresa ou no chat do site. Nunca diga que não consegue. A ponte responde sozinha o resultado: não acrescente "responder".
+- {"acao":"corte","tipo":"proximo|horarios|marcar|cancelar","data":"<AAAA-MM-DD ou vazio>","hora":"<HH:MM ou vazio>","barbeiro":"<nome ou vazio>","servico":"corte|barba|corte+barba ou vazio","parte":"manha|tarde|noite ou vazio"} para tudo do corte de cabelo e barba do dono na Black Barber: ver horários, marcar, cancelar ou saber o que está marcado ("marca meu corte sexta com Fauli", "tem horário dia 18 à tarde?", "o corte foi marcado?"). Você TEM acesso ao site deles. "marcar" não marca sozinho: a ponte mostra os horários e o dono confirma com um toque. Se ele reclamar que não marcou, use "marcar" com o que ele pediu nas mensagens do grupo, ou "proximo" para conferir. Calcule a data a partir de "Agora". A ponte responde sozinha: não acrescente "responder" e nunca use "conversar" com a Black Barber.
 - {"acao":"responder","texto":"..."} para falar com o dono no grupo: tirar dúvida, dizer o andamento, responder uma pergunta dele, listar o que está salvo (só os títulos).
 - {"acao":"nada"} quando as mensagens novas não são pedido para você (anotação solta, link guardado, etc.).
 
@@ -301,7 +302,7 @@ function criarAgente(d) {
     if (!deMim || !opcao || !E[enquete] || !E[enquete].opcoes.includes(opcao)) return false;
     delete E[enquete]; d.salvarEstado();
     log(`agente: toque no grupo: "${opcao}"`);
-    const r = d.aoVotarNoGrupo ? await d.aoVotarNoGrupo(opcao) : null;
+    const r = d.aoVotarNoGrupo ? await d.aoVotarNoGrupo(opcao, enqueteNoGrupo) : null;
     if (r && r !== true) await noGrupo(r);
     return true;
   }
@@ -1094,6 +1095,7 @@ ${descreverPerfis()}`);
 Perfis:
 ${descreverPerfis()}`);
     }
+    if (a.acao === 'corte') return noGrupo(d.corte ? await d.corte(a, destinoForcado ? null : enqueteNoGrupo) : 'O corte de cabelo não está ligado agora.');
     if (a.acao === 'buscar_fatura') return noGrupo(d.buscarFatura ? await d.buscarFatura(String(a.conta || '')) : 'A busca de faturas não está ligada.');
     if (a.acao === 'dados_perfil') {
       if (!estado.perfis[a.perfil]) return noGrupo(`Não existe o perfil *${a.perfil}*. Perfis:\n${descreverPerfis()}`);
@@ -1150,7 +1152,7 @@ ${descreverPerfis()}`);
     // conversar
     // Black Barber: o agendamento é pelo site; o WhatsApp deles só manda o código de acesso. Nunca puxar conversa com eles.
     if (/black\s*barber/.test(String(a.apelido || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase())) {
-      return noGrupo('🚫 Com a Black Barber não converso por WhatsApp: o agendamento é só pelo site, e o WhatsApp deles serve apenas para o código de acesso. Use *corte horarios* e *corte marcar 12/12 08:00*.');
+      return noGrupo('🚫 Com a Black Barber não converso por WhatsApp: o agendamento é só pelo site, e o WhatsApp deles serve apenas para o código de acesso. Escreva, por exemplo, *marca meu corte sexta* que eu mostro os horários.');
     }
     const c = await resolverAlvo(a);
     const m = estado.missoes[c.apelido] || { instrucoes: [], criado: Date.now(), enviadas: [] };

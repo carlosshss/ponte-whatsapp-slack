@@ -4,7 +4,7 @@ const raiz = document.getElementById('raiz'), recado = document.getElementById('
 let csrf = '', D = null, emAcao = false;
 const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['melhorias', '✧', 'Melhorias'], ['robo', '⚙︎', 'Robô']];
 const DESTINOS = {
-  hoje: ['atalhos', 'pendencias', 'agenda'], dinheiro: ['resumo', 'contas', 'cartoes', 'gastos', 'banco'], casa: ['estoque', 'precos', 'compras'],
+  hoje: ['atalhos', 'pendencias', 'agenda'], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco'], casa: ['estoque', 'precos', 'compras'],
   melhorias: ['em-andamento', 'historico', 'novo-pedido'], robo: ['conexao', 'preferencias', 'diagnostico'],
 };
 function destinoAtual() {
@@ -298,6 +298,31 @@ function blocoBanco(b) {
   o.push(el('div', { class: 'cartao detalhe-mes', 'aria-live': 'polite' }, det));
   if (b.assinaturas.length) o.push(dobra('assin', 'Assinaturas (' + b.assinaturas.length + ')', lista(b.assinaturas.map((a) => el('div', { class: 'item linha' }, el('span', {}, a.nome), mov(-a.valor))))));
   return o;
+}
+/** O mês que vem: quanto entra, quanto sai e com quanto ele deve ficar. As faturas mudam a cada leitura do banco. */
+function telaProjecao(p) {
+  if (!p) return vazio('Ainda não li o saldo do banco. Tente em alguns minutos.');
+  const m = nomeMes(p.mes), este = nomeMes(p.mesAtual), t = p.totais, q = p.cartoesEm ? new Date(p.cartoesEm) : null;
+  const ln = (r, v, sub) => el('div', { class: 'linha gasto' }, el('span', {}, r, sub ? el('span', { class: 'suave' }, ' · ' + sub) : null), mov(v));
+  const item = (nome, valor, sub) => el('div', { class: 'item linha' }, el('div', {}, el('div', { class: 'nome' }, nome), sub ? el('div', { class: 'suave' }, sub) : null), mov(valor));
+  const ORIGEM = { anterior: 'valor do mês passado até a conta chegar', chegou: 'a conta já chegou' };
+  const total = (r, v) => el('div', { class: 'item linha sobra' }, el('strong', {}, r), mov(v, 'g'));
+  return [
+    el('div', { class: 'cartao' }, el('div', { class: 'suave' }, 'Saldo possível no fim de ' + m), mov(p.saldo, 'g livre'),
+      ln('Você tem hoje', p.disponivel, 'em conta e guardado'), t.entraMes ? ln('Ainda entra em ' + este, t.entraMes) : null,
+      t.faltaMes ? ln('Ainda falta pagar em ' + este, -t.faltaMes, p.faltaMes.map((x) => x.nome).join(', ')) : null,
+      ln('Entra em ' + m, t.entra), ln('Contas de ' + m, -t.contas), ln('Faturas dos cartões', -t.cartoes, 'até agora'),
+      el('div', { class: 'linha sobra' }, el('span', {}, p.doMes < 0 ? 'Só em ' + m + ', falta' : 'Só em ' + m + ', sobra'), mov(p.doMes, 'g'))),
+    p.noRitmo ? el('div', { class: 'cartao' }, el('div', { class: 'suave' }, 'Se continuar usando o cartão no ritmo de agora'), mov(p.noRitmo.saldo, 'g livre'),
+      el('p', { class: 'suave' }, 'As faturas iriam de ' + reais(t.cartoes) + ' para perto de ' + reais(p.noRitmo.cartoes) + '. É uma estimativa.')) : null,
+    el('h3', { class: 'dinheiro-subtitulo' }, 'Entra em ' + m),
+    p.entra.length ? lista([...p.entra.map((x) => item(x.nome, x.valor, 'dia ' + diaMes(x.data))), total('Total', t.entra)]) : vazio('Nenhuma entrada prevista.'),
+    el('h3', { class: 'dinheiro-subtitulo' }, 'Contas a pagar'),
+    p.contas.length ? lista([...p.contas.map((x) => item(x.nome, -x.valor, 'dia ' + diaMes(x.data) + (ORIGEM[x.origem] ? ' · ' + ORIGEM[x.origem] : ''))), total('Total', -t.contas)]) : vazio('Nenhuma conta prevista.'),
+    el('h3', { class: 'dinheiro-subtitulo' }, 'Faturas dos cartões'),
+    q ? el('p', { class: 'suave' }, 'Mudam sozinhas quando o banco mostra uma compra. Última leitura ' + (q.toDateString() === new Date().toDateString() ? 'hoje' : 'em ' + q.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })) + ' às ' + q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + '.') : null,
+    p.faturas.length ? lista([...p.faturas.map((x) => item(x.nome, -x.valor, [x.vence ? 'vence ' + diaMes(x.vence) : '', x.fecha ? 'fecha ' + diaMes(x.fecha) : '', x.parcelas ? reais(x.parcelas) + ' de parceladas' : ''].filter(Boolean).join(' · '))), total('Total até agora', -t.cartoes)]) : vazio('Nenhum cartão lido do banco.'),
+  ].filter(Boolean);
 }
 function abaDinheiro(d) {
   const c = d.dia && d.dia.contas, o = [el('h1', {}, 'Dinheiro'), el('p', { class: 'suave' }, maiuscula(nomeMes(d.resumo.mes)))];
@@ -859,7 +884,7 @@ let telaAtual = '';
 const telas = { hoje: abaHoje, dinheiro: dinheiroComAtalhos, casa: abaCasa, melhorias: abaMelhorias, robo: abaRobo };
 
 const SECOES_DINHEIRO = [
-  ['resumo', 'Visão geral'], ['contas', 'Contas'], ['cartoes', 'Cartões'], ['gastos', 'Gastos'], ['banco', 'Banco'],
+  ['resumo', 'Visão geral'], ['projecao', 'Próximo mês'], ['contas', 'Contas'], ['cartoes', 'Cartões'], ['gastos', 'Gastos'], ['banco', 'Banco'],
 ];
 const TITULOS_DINHEIRO = new Map([
   ['Contas a pagar', 'contas'], ['A receber', 'contas'],
@@ -908,7 +933,7 @@ function dinheiroComAtalhos(d, parte) {
   }
   const atual = parte || 'resumo', secoesAtivas = secoes.get(atual);
   const tituloSecao = SECOES_DINHEIRO.find(([id]) => id === atual)[1];
-  const conteudo = atual === 'resumo' ? visaoDinheiro(d, secoesAtivas)
+  const conteudo = atual === 'projecao' ? telaProjecao(d.dia && d.dia.projecao) : atual === 'resumo' ? visaoDinheiro(d, secoesAtivas)
     : secoesAtivas.length ? secoesAtivas : el('p', { class: 'estado-vazio' }, 'Nenhum dado disponível nesta seção.');
   return [cabecalho(titulo.textContent, mes.textContent + ' de ' + d.resumo.mes.slice(0, 4)),
     el('div', { class: 'dinheiro-painel' }, subsecoes('dinheiro', atual, SECOES_DINHEIRO), secao(atual, tituloSecao, conteudo))];

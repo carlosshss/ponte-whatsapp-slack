@@ -351,3 +351,9 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **`ofertas.lerOcr(caminho)`**: roda o Tesseract no proot (timeout 120 s) e devolve o texto. Validado com um print real do painel: leu "Preço encontrado / Ketchup / R$ 12,11 por unidade / Amazon (via Promobit)".
 - **Imagens dos mercados**: `ponte.gravarOfertaDeMercado` baixa a imagem (grupo do Catarinão ou contato do Brasil), salva em `encartes/aviso-<ts>.png`, passa pelo OCR e grava o texto no `grupos/AAAA-MM-DD.jsonl`; o `ofertas.js` extrai os preços normalmente. Nada de IA nesse caminho.
 - **Fort (link)**: a imagem do folheto no site é servida por URL assinada/`AccessDenied` e o conteúdo real vem por JS/GraphQL — a imagem "compactada" baixada é só logo. Para ler o link sem Codex, o caminho é abrir a página no Chromium do celular, tirar print e passar no mesmo OCR (próximo passo).
+
+## 29. Projeção do próximo mês e corte pelo grupo Meu (pedido do dono, 12/12)
+- `contas.projecao()` → painel, Dinheiro › Próximo mês. Saldo possível = em conta + guardado + ainda entra neste mês − ainda falta pagar neste mês + entradas − contas − faturas abertas do mês que vem. `noRitmo` é só estimativa.
+- Cabelo (168) e Loovi (150) caem num cartão que o banco não mostra: séries fixas desde 01/2027. `estado.contas.voltaEm` diz a partir de que mês o nome deixa de ser "vem no cartão".
+- Corte no grupo Meu: ação `corte` → `barbeiro.pedirDoGrupo`; as enquetes saem no próprio grupo (AsyncLocalStorage) e só o toque marca ou cancela.
+- **Ação nova da IA do grupo precisa de três lugares**: INSTRUCOES_PEDIDO e `executar` em agente.js, e `acaoDoPedido` em util.js (o filtro descarta o que não conhece). Há teste que confere todas.

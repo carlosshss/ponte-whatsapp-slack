@@ -1763,7 +1763,7 @@ async function iniciarSlack() {
   transcritorGlobal = transcritor.disponivel() ? transcritor : null;
   const opcaoChat = (k) => (opcoes ? opcoes.ligado(k) : false);
   agente = require('./agente').criarAgente({
-    cfg, estado, salvarEstado, log, wa, buscarFatura: (qual) => (busca ? busca.buscarUma(qual) : 'A busca de faturas não está ligada.'),
+    cfg, estado, salvarEstado, log, wa, corte: (a, perguntarNoGrupo) => (barbeiro ? barbeiro.pedirDoGrupo(a, perguntarNoGrupo) : 'O corte de cabelo ainda está ligando. Tente em um minuto.'), buscarFatura: (qual) => (busca ? busca.buscarUma(qual) : 'A busca de faturas não está ligada.'),
     // "Meu" vira painel: só admin passa pela cadeia de comandos; o resto vai para a IA.
     console: cfg.meuConsole === true,
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),
@@ -1789,8 +1789,9 @@ async function iniciarSlack() {
     statusExtra,
     comandoGrupo: comandoGrupoReal,
     melhoriasAbertas: () => (melhorias ? melhorias.abertas() : []),
-    aoVotarNoGrupo: (opcao) => {
+    aoVotarNoGrupo: async (opcao, perguntarNoGrupo) => {
       if (u.normalizarOpcao(opcao) === 'reiniciar agora') return agente.reiniciarPeloDono().then(() => true);
+      if (barbeiro) { const rb = await barbeiro.tocar(opcao, perguntarNoGrupo); if (rb) return rb; } // enquete do corte feita no grupo
       return melhorias ? melhorias.tocar(opcao) : null;
     },
     correcaoPendente: () => (autocorrecao ? autocorrecao.pendente() : null),
