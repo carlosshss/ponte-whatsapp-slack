@@ -5277,3 +5277,22 @@ test('menu: novo lembrete só com o dia, horário digitado por ele, e "Mudar o d
   const fonte = require('fs').readFileSync(require('path').join(__dirname, 'ponte.js'), 'utf8');
   assert.match(fonte, /compromissos\.tocar\(opcao, idEnquete\)/); assert.match(fonte, /menu\.mudarLembrete\(lb\.mudar\)/);
 });
+
+test('grupo Meu: "me lembra segunda" vira lembrete de verdade; melhorias vêm com botões', async () => {
+  const u = require('./util'), um = (o) => u.interpretarPedidoAgente(JSON.stringify({ acoes: [o] }))[0];
+  const x = lembretesDeTeste(new Date(2027, 2, 13, 12, 11));
+  const saiu = [], ag = require('./agente').criarAgente({ cfg: { claudeCaminho: process.execPath }, estado: {}, salvarEstado() {}, log() {}, avisarSlack: async (t) => { saiu.push(t); }, lembrete: (a) => x.c.pedido(a),
+    melhoriasAbertas: () => [{ id: 27, estado: 'pronta', texto: 'anexar imagem' }] });
+  const a = um({ acao: 'lembrete', tipo: 'criar', texto: 'falar com o TJSC', data: '2027-03-15', hora: '' });
+  assert.deepEqual(a, { acao: 'lembrete', tipo: 'criar', texto: 'falar com o TJSC', data: '2027-03-15', hora: '', umaVez: false });
+  await ag.executarAcao(a); assert.match(saiu[0], /Combinado[\s\S]*falar com o TJSC[\s\S]*hora em hora/); assert.match(x.c.marcados(), /^1 — 15\/03.* — falar com o TJSC$/);
+  await x.ate(new Date(2027, 2, 15, 10, 30)); assert.deepEqual(x.enq.map((e) => [e.d, e.h]), [[15, 9], [15, 10]]);
+  assert.match(await x.c.pedido(um({ acao: 'lembrete', tipo: 'mudar', id: 1, data: '2027-03-17', hora: '15:00' })), /Mudado: falar com o TJSC.* às 15:00/);
+  assert.match(await x.c.pedido(um({ acao: 'lembrete', tipo: 'feito', id: 1 })), /Feito/);
+  assert.match(await x.c.pedido(um({ acao: 'lembrete', tipo: 'criar', texto: 'x', data: '2027-03-01' })), /já passou/);
+  assert.match(await x.c.pedido(um({ acao: 'lembrete', tipo: 'criar', texto: 'x', data: '2027-02-31' })), /não existe/);
+  assert.match(await x.c.pedido(um({ acao: 'lembrete', tipo: 'cancelar' })), /Não sei qual/);
+  assert.equal(x.itens().length, 0); assert.equal(um({ acao: 'lembrete', tipo: 'criar', texto: '' }), undefined);
+  assert.match(await x.c.pedido(um({ acao: 'lembrete', tipo: 'criar', texto: 'forno', hora: '12:00', umaVez: true })), /Aviso na hora/);
+  await ag.executarAcao(um({ acao: 'melhorias' })); assert.match(saiu[1], /Melhoria 27: anexar imagem/);
+});

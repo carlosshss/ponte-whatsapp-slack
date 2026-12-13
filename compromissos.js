@@ -300,6 +300,31 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     await dizer(await resumoDia(), 'resumos');
   }
 
+  async function criarLembrete(texto, q) {
+    const it = novo({ tipo: 'lembrete', quando: q.data.toISOString(), temHora: q.temHora, soNaHora: q.relativo, ultimoAviso: relogio(), texto });
+    if (!q.temHora) return `✅ Combinado (nº ${it.id}): ${descricao(it)}\n${comoAvisa(it)}`;
+    let ag = `Para pôr no Google Agenda: ${linkAgenda(texto, q.data)}`;
+    if (criarEvento && q.temHora) {
+      try { const ev = await criarEvento({ titulo: texto, inicio: q.data }); it.eventoId = ev.id; salvarEstado(); ag = `📆 Já está no seu Google Agenda: ${ev.link}`; }
+      catch (e) { if (!/não configurado/.test(e.message)) ag = `(Google Agenda falhou: ${e.message}) ${ag}`; }
+    }
+    return `✅ Combinado (nº ${it.id}): ${descricao(it)}\n${comoAvisa(it)}\n${ag}`;
+  }
+  /** Pedido entendido pela IA do grupo Meu: { tipo, id, texto, data 'AAAA-MM-DD', hora 'HH:MM', umaVez }. Sempre devolve a resposta. */
+  async function pedido(a) {
+    if (a.tipo === 'listar') return lista();
+    if (a.tipo !== 'criar' && !a.id) return `🤔 Não sei qual lembrete. ${lista()}`;
+    if (a.tipo === 'feito') return feito(a.id);
+    if (a.tipo === 'cancelar') return cancelarLembrete(a.id);
+    const agora = new Date(relogio()), [y, m, d] = a.data ? a.data.split('-').map(Number) : [agora.getFullYear(), agora.getMonth() + 1, agora.getDate()];
+    const data = new Date(y, m - 1, d, ...(a.hora ? a.hora.split(':').map(Number) : [9, 0]));
+    if (data.getMonth() !== m - 1 || data.getDate() !== d) return '🤔 Essa data não existe. Me diga o dia de novo.';
+    if (a.tipo === 'mudar') return a.data || a.hora ? mudarLembrete(a.id, `${a.data ? `${pad(d)}/${pad(m)}/${y}` : 'hoje'}${a.hora ? ' ' + a.hora : ''}`) : '🤔 Para que dia?';
+    if (a.hora ? data <= agora : diasAte(data, agora) < 0) return `🤔 ${br(data)}${a.hora ? ` às ${a.hora}` : ''} já passou. Para quando é?`;
+    return criarLembrete(a.texto, { data, temHora: !!a.hora, relativo: !!a.umaVez });
+  }
+  const marcados = () => C.itens.filter((i) => i.tipo === 'lembrete').map((i) => `${i.id} — ${br(new Date(i.quando))}${i.temHora !== false ? ' ' + hm(new Date(i.quando)) : ''} — ${i.texto}`).join('\n');
+
   /** Devolve a resposta (texto) ou null se não for comando de compromissos. */
   async function comando(t, bruto = t) {
     let m;
@@ -330,15 +355,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     if ((m = t.match(/^(?:lembra|lembrar|me lembra|lembrete)\s+(?:de\s+)?(.+)$/))) {
       const q = lerQuando(m[1], new Date(relogio()));
       if (!q || !q.resto) return null;
-      const texto = original.slice(t.length - q.resto.length);
-      const it = novo({ tipo: 'lembrete', quando: q.data.toISOString(), temHora: q.temHora, soNaHora: q.relativo, ultimoAviso: relogio(), texto });
-      if (!q.temHora) return `✅ Combinado (nº ${it.id}): ${descricao(it)}\n${comoAvisa(it)}`;
-      let ag = `Para pôr no Google Agenda: ${linkAgenda(texto, q.data)}`;
-      if (criarEvento && q.temHora) {
-        try { const ev = await criarEvento({ titulo: texto, inicio: q.data }); it.eventoId = ev.id; salvarEstado(); ag = `📆 Já está no seu Google Agenda: ${ev.link}`; }
-        catch (e) { if (!/não configurado/.test(e.message)) ag = `(Google Agenda falhou: ${e.message}) ${ag}`; }
-      }
-      return `✅ Combinado (nº ${it.id}): ${descricao(it)}\n${comoAvisa(it)}\n${ag}`;
+      return criarLembrete(original.slice(t.length - q.resto.length), q);
     }
     if ((m = t.match(/^agendar\s+(?:para\s+)?(\S+)\s+(.+)$/))) {
       const q = lerQuando(m[2]);
@@ -389,7 +406,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     if (C.itens.some((x) => x.chave === chave)) return null;
     return novo({ tipo: 'prazo', quando: quandoISO, texto: nome, chave });
   }
-  return { tique, tiqueResumo, comando, resumo, naoPerturbe, adicionarPrazo, tocar, aberto };
+  return { tique, tiqueResumo, comando, resumo, naoPerturbe, adicionarPrazo, tocar, aberto, pedido, marcados };
 }
 
 module.exports = { criarCompromissos, lerQuando, linkAgenda };

@@ -479,3 +479,9 @@ Documento de origem: `Documents\Codex\2026-12-12\...\outputs\Financeiro-e-WhatsA
 - **Menu**: "Novo lembrete" = dia → sem horário / horário digitado (`horaLivre`, `lerHora`) → texto. Nova tela "Mudar o dia de um lembrete". Mudar o dia move o evento do Google (`google.moverEvento`); cancelar não apaga o evento.
 - **`lembretes.js` é só o remédio**; os lembretes do dono ficam em `compromissos.js` (a melhoria 29 falhou por editar o arquivo errado e ensinar à IA uma ação que o filtro não conhecia).
 - **`melhorias.js`**: teste quebrado não encerra mais a melhoria: a saída das falhas volta para a IA, até 2 consertos, com sintaxe, arquivos protegidos e suíte reconferidos a cada volta.
+
+## 46. 13/12/2026 — a IA do grupo Meu cria lembretes e mostra melhorias com botões
+- **Causa**: às 12:11 "me lembra segunda de falar com o TJSC" só foi para o cofre; `INSTRUCOES_PEDIDO` não tinha ação de lembrete (no modo console, "lembra ..." vai para a IA, não para o comando).
+- **Ação `lembrete`** (criar, mudar, feito, cancelar, listar): filtro em `util.acaoDoPedido`, execução em `compromissos.pedido`. A entrada da IA leva "Lembretes marcados". Só o dia basta; "em 40 minutos" = `umaVez`.
+- **Ação `melhorias`**: uma enquete por melhoria que espera o dono, em vez de mandar escrever "aplicar 27".
+- Conferido com a IA real (estação do S20, sem enviar nada): 7 frases, todas com a ação certa.

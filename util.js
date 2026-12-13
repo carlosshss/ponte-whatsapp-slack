@@ -832,6 +832,14 @@ function acaoDoPedido(j) {
     return tema || ler.length ? { acao: 'investigar', tema: tema || 'o arquivo enviado', texto, ler } : null;
   }
   if (j.acao === 'refeicao') { const q = String(j.descricao || '').trim().slice(0, 500); return q ? { acao: 'refeicao', descricao: q } : null; }
+  if (j.acao === 'melhorias') return { acao: 'melhorias' };
+  if (j.acao === 'lembrete') {
+    const tipo = ['criar', 'mudar', 'feito', 'cancelar', 'listar'].includes(normalizarOpcao(j.tipo)) ? normalizarOpcao(j.tipo) : 'criar';
+    const data = /^\d{4}-\d{2}-\d{2}$/.test(String(j.data || '').trim()) ? String(j.data).trim() : '', hora = (String(j.hora || '').match(/^\s*([01]?\d|2[0-3]):([0-5]\d)/) || []).slice(1).map((x) => x.padStart(2, '0')).join(':');
+    const texto = String(j.texto || '').replace(/\s+/g, ' ').trim().slice(0, 300), id = Number(j.id);
+    if (tipo === 'criar' && !texto) return null;
+    return { acao: 'lembrete', tipo, texto, data, hora, umaVez: j.umaVez === true && !!hora, ...(Number.isInteger(id) && id > 0 ? { id } : {}) };
+  }
   if (j.acao === 'buscar_fatura') return { acao: 'buscar_fatura', conta: String(j.conta || '').slice(0, 30) };
   if (j.acao === 'corte') {
     const c = (k, n = 40) => String(j[k] || '').trim().slice(0, n), tipo = normalizarOpcao(c('tipo')), servico = normalizarOpcao(c('servico')).replace(/ (e|mais) |\s+/g, '+');

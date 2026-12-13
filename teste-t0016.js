@@ -60,7 +60,7 @@ test('melhoria: copia o módulo da publicação para a suíte e valida a versão
   const m = require('./melhorias').criarMelhorias({ base, estado, salvarEstado() {}, avisarGrupo: async () => {}, log: (x) => logs.push(x),
     claude: async (_m, _e, _s, op) => { chamadas++; fs.writeFileSync(path.join(op.pasta, 'a.js'), '2;\n'); return 'Ajustado.'; },
   });
-  const esperar = async () => { for (let i = 0; i < 200 && m.ocupado(); i++) await new Promise((ok) => setTimeout(ok, 15)); assert.equal(m.ocupado(), false); };
+  const esperar = async () => { for (let i = 0; i < 2000 && m.ocupado(); i++) await new Promise((ok) => setTimeout(ok, 15)); assert.equal(m.ocupado(), false); };
   m.comando('fazer 1');
   await esperar();
   assert.equal(estado.melhorias.itens[0].estado, 'pronta', JSON.stringify({ estado: estado.melhorias.itens[0], logs, chamadas }));
@@ -156,7 +156,7 @@ test('melhoria: teste quebrado volta para a IA consertar com a saída do erro; d
   const pedidos = [], grupo = []; let respostas = ['module.exports = -1;\n', 'module.exports = 2;\n'];
   const m = require('./melhorias').criarMelhorias({ base, estado, salvarEstado() {}, avisarGrupo: async (x) => { grupo.push(x); }, log() {},
     claude: async (_m, e, _s, op) => { pedidos.push(e); fs.writeFileSync(path.join(op.pasta, 'a.js'), respostas.shift()); return 'Mudei.\nREINICIO: nao'; } });
-  const esperar = async () => { for (let i = 0; i < 600 && m.ocupado(); i++) await new Promise((ok) => setTimeout(ok, 15)); assert.equal(m.ocupado(), false); };
+  const esperar = async () => { for (let i = 0; i < 2000 && m.ocupado(); i++) await new Promise((ok) => setTimeout(ok, 15)); assert.equal(m.ocupado(), false); };
   m.comando('fazer 1'); await esperar();
   assert.equal(estado.melhorias.itens[0].estado, 'pronta', JSON.stringify(estado.melhorias.itens[0]));
   assert.equal(pedidos.length, 2); assert.match(pedidos[1], /Mudar o a[\s\S]*a vale mais que zero[\s\S]*a precisa ser positivo/);

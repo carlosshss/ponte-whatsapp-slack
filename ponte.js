@@ -1770,6 +1770,7 @@ async function iniciarSlack() {
   const opcaoChat = (k) => (opcoes ? opcoes.ligado(k) : false);
   agente = require('./agente').criarAgente({
     cfg, estado, salvarEstado, log, wa, corte: (a, perguntarNoGrupo) => (barbeiro ? barbeiro.pedirDoGrupo(a, perguntarNoGrupo) : 'O corte de cabelo ainda está ligando. Tente em um minuto.'), buscarFatura: (qual) => (busca ? busca.buscarUma(qual) : 'A busca de faturas não está ligada.'),
+    lembrete: (a) => (compromissos ? compromissos.pedido(a) : 'Os lembretes ainda estão ligando. Tente de novo em um minuto.'), lembretesMarcados: () => (compromissos ? compromissos.marcados() : ''),
     // "Meu" vira painel: só admin passa pela cadeia de comandos; o resto vai para a IA.
     console: cfg.meuConsole === true,
     contarNosAvisos: (texto) => (avisos && avisos.pronto() ? avisos.enviar(texto) : null),

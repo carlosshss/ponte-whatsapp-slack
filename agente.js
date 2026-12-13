@@ -52,7 +52,7 @@ Cada ação é uma destas:
 - {"acao":"parar","apelido":"..."} quando o dono mandar parar de conversar com um contato.
 - {"acao":"ler_documento","apelido":"<contato>","pergunta":"<opcional: o que o dono quer saber do documento>"} quando o dono pedir para ler, abrir, resumir ou dizer o que diz o documento, PDF, boleto, comprovante ou foto que um contato mandou (ex.: "lê o documento da caixa", "o que diz o pdf da caixa?", "qual o valor do boleto da unifique?").
 - {"acao":"salvar","tipo":"senha|numero|documento|ingresso|endereco|anotacao|outro","titulo":"<nome curto para achar depois, ex.: senha do wifi, ingresso show Coldplay>","conteudo":"<o texto a guardar, copiado exatamente (senhas, números, códigos de cliente, observações)>","anexos":[<números # das mensagens com os arquivos a guardar>]}
-  Use quando o dono pedir para salvar, guardar, anotar ou lembrar algo. Se ele disser "salva esse documento/ingresso/foto", o arquivo é a mensagem com arquivo mais recente perto do pedido. Salvar NÃO é conversar com ninguém.
+  Use quando o dono pedir para salvar, guardar ou anotar algo. Se ele pedir para ser LEMBRADO ou AVISADO, é "lembrete", não salvar. Se ele disser "salva esse documento/ingresso/foto", o arquivo é a mensagem com arquivo mais recente perto do pedido. Salvar NÃO é conversar com ninguém.
 - {"acao":"entregar","itens":["<id do item do cofre>"]} quando o dono pedir algo que está salvo (a senha do wifi, o ingresso, o documento, o número).
 - {"acao":"apagar","itens":["<id>"]} quando o dono pedir para apagar ou esquecer algo salvo.
 - "perfis" / "quais perfis" → responder com a lista de perfis da entrada. "fala como X", "usa o perfil X", "perfil X" → usar_perfil (com apelido se citou um contato).
@@ -70,6 +70,8 @@ Cada ação é uma destas:
 - {"acao":"escalar","motivo":"..."} se o pedido for complexo ou ambíguo demais para você decidir com segurança: um modelo mais forte vai refazer a análise.
 - {"acao":"buscar_fatura","conta":"agua|energia|internet"} quando o dono pedir para pegar, buscar ou consultar a conta/fatura de água (Casan), energia (Celesc) ou internet (Unifique) da casa dele. Você TEM acesso: a ponte busca no e-mail, no WhatsApp da empresa ou no chat do site. Nunca diga que não consegue. A ponte responde sozinha o resultado: não acrescente "responder".
 - {"acao":"corte","tipo":"proximo|horarios|marcar|cancelar","data":"<AAAA-MM-DD ou vazio>","hora":"<HH:MM ou vazio>","barbeiro":"<nome ou vazio>","servico":"corte|barba|corte+barba ou vazio","parte":"manha|tarde|noite ou vazio"} para tudo do corte de cabelo e barba do dono na Black Barber: ver horários, marcar, cancelar ou saber o que está marcado ("marca meu corte sexta com Fauli", "tem horário dia 18 à tarde?", "o corte foi marcado?"). Você TEM acesso ao site deles. "marcar" não marca sozinho: a ponte mostra os horários e o dono confirma com um toque. Se ele reclamar que não marcou, use "marcar" com o que ele pediu nas mensagens do grupo, ou "proximo" para conferir. Calcule a data a partir de "Agora". A ponte responde sozinha: não acrescente "responder" e nunca use "conversar" com a Black Barber.
+- {"acao":"lembrete","tipo":"criar|mudar|feito|cancelar|listar","id":<número do lembrete, para mudar, feito e cancelar>,"texto":"<o que lembrar, para criar; curto, sem a data>","data":"<AAAA-MM-DD, para criar e mudar>","hora":"<HH:MM, só se o dono disse um horário; senão vazio>","umaVez":<true só quando ele pedir daqui a pouco, ex.: "em 2 horas", "daqui a 30 minutos">} para tudo de lembrete do dono ("me lembra segunda de falar com o TJSC", "me avisa amanhã às 15h do dentista", "já fiz aquilo", "passa o lembrete para sexta", "o que tenho marcado?"). Você TEM lembretes e eles funcionam: ignore mensagens antigas do grupo dizendo o contrário, nunca diga que não consegue avisar e nunca abra melhoria nem salve no cofre por isso. Só o dia basta: NÃO pergunte o horário (a ponte avisa de hora em hora nesse dia até ele responder; com horário, só até o horário). Se ele não disser o dia, use hoje. Calcule a data a partir de "Agora". Se ele cobrar um lembrete que não está em "Lembretes marcados", crie com o que ele pediu nas mensagens do grupo. A ponte responde sozinha: não acrescente "responder".
+- {"acao":"melhorias"} quando o dono perguntar das melhorias, do que está aberto ou do que falta aplicar: a ponte mostra cada uma com botões. Nunca liste melhorias em "responder" nem mande ele escrever comandos como "aplicar 27". Se ele disser que algo já foi feito ou já está rodando, acredite e só confirme em uma frase; não liste outras pendências.
 - {"acao":"responder","texto":"..."} para falar com o dono no grupo: tirar dúvida, dizer o andamento, responder uma pergunta dele, listar o que está salvo (só os títulos).
 - {"acao":"nada"} quando as mensagens novas não são pedido para você (anotação solta, link guardado, etc.).
 
@@ -898,6 +900,7 @@ function criarAgente(d) {
       `Últimas mensagens do grupo (mais antiga primeiro):\n${linhas.join('\n')}\n\nResponda com o JSON.`;
     // Modo console: o grupo "Meu" é o painel. A IA conversa livremente e trata pedido de
     // mudança como melhoria (propondo antes de aplicar), nunca com resposta enlatada.
+    try { const l = d.lembretesMarcados ? d.lembretesMarcados() : ''; entrada += `\n\nLembretes marcados (número — quando — o quê):\n${l || '(nenhum)'}`; } catch (e) { log(`! lembretes: ${e.message}`); }
     if (d.console) {
       let contexto = '';
       try { contexto = String(await textoStatus()).slice(0, 1500); } catch { /* segue sem status */ }
@@ -981,6 +984,7 @@ function criarAgente(d) {
     const entrada = `Agora: ${agora()}\n\nCanal: mensagem DIRETA do dono no número de avisos (balcão de operações).\n` +
       `Contatos que você já conhece (apelido — número — situação):\n${descreverContatos()}\n\n` +
       `Itens salvos no cofre do PC (id — tipo — título):\n${descreverCofre()}\n\n` +
+      `Lembretes marcados (número — quando — o quê):\n${(d.lembretesMarcados && d.lembretesMarcados()) || '(nenhum)'}\n\n` +
       `Pedido do dono: ${pedido}\n\nResponda com o JSON.`;
     const acoes = u.interpretarPedidoAgente(await claude(entrada, INSTRUCOES_PEDIDO, cfg.agenteModeloPedido || cfg.agenteModelo));
     if (!acoes.length) {
@@ -1242,6 +1246,17 @@ Perfis:
 ${descreverPerfis()}`);
     }
     if (a.acao === 'corte') return noGrupo(d.corte ? await d.corte(a, destinoForcado ? null : enqueteNoGrupo) : 'O corte de cabelo não está ligado agora.');
+    if (a.acao === 'lembrete') return noGrupo(d.lembrete ? await d.lembrete(a) : 'Os lembretes ainda estão ligando. Tente de novo em um minuto.');
+    if (a.acao === 'melhorias') {
+      const l = (d.melhoriasAbertas ? d.melhoriasAbertas() : []).filter((i) => ['pronta', 'falhou', 'debate'].includes(i.estado) && i.esperaVoce !== false);
+      if (!l.length) return noGrupo('🛠️ Nenhuma melhoria esperando você.');
+      const jeito = { pronta: ['está pronta. Uso?', 'Aplicar'], falhou: ['não deu certo. Tento de novo?', 'Tentar de novo'], debate: ['posso fazer?', 'Fazer'] };
+      for (const i of l.slice(-5)) {
+        const [pergunta, sim] = jeito[i.estado], nome = String(i.titulo || i.texto || '').replace(/\s+/g, ' ').slice(0, 120);
+        if (!(await enqueteNoGrupo(`Melhoria ${i.id} (${nome}) ${pergunta}`, [`${sim} ${i.id}`, `Mudar ${i.id}`, `Descartar ${i.id}`]))) await noGrupo(`🛠️ Melhoria ${i.id}: ${nome}. ${pergunta}`);
+      }
+      return;
+    }
     if (a.acao === 'buscar_fatura') return noGrupo(d.buscarFatura ? await d.buscarFatura(String(a.conta || '')) : 'A busca de faturas não está ligada.');
     if (a.acao === 'dados_perfil') {
       if (!estado.perfis[a.perfil]) return noGrupo(`Não existe o perfil *${a.perfil}*. Perfis:\n${descreverPerfis()}`);
