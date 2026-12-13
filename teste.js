@@ -3568,6 +3568,145 @@ test('cartões: as compras listadas somam o valor do cartão, com a diferença d
   assert.equal(monta(100, orfa).ajuste, 0); assert.equal(monta(100, orfa).compras.length, 2); c = monta(92, orfa); assert.equal(c.ajuste, 0); assert.equal(c.compras.length, 3);
 });
 
+test('cartões: compra à vista, parcela que termina, pagamento parcial e estorno ficam no ciclo certo', () => {
+  const { montarCartao } = require('./cartoes');
+  const p = (data, valor, loja, n, total, compra) => ({ date: data + 'T03:00:00.000Z', amount: valor, type: 'DEBIT', description: loja, status: 'POSTED', creditCardMetadata: { installmentNumber: n, totalInstallments: total, purchaseDate: compra + 'T03:00:00.000Z' } });
+  const av = (id, data, valor, loja) => ({ id, date: data, amount: valor, type: 'DEBIT', description: loja, status: 'POSTED' });
+  const cr = (id, data, valor, desc) => ({ id, date: data, amount: -valor, type: 'CREDIT', description: desc, status: 'POSTED' });
+  const fat = (due, fechou, total, payments = []) => ({ dueDate: due + 'T00:00:00.000Z', billClosingDate: fechou + 'T00:00:00.000Z', totalAmount: total, payments });
+  const paga = fat('2026-12-10', '2026-11-30', 900, [{ amount: 900 }]);
+  const monta = (conta, trs, faturas = [paga], hoje = '2026-12-12') => montarCartao({ nome: 'Caixa', conta, faturas, trs, hoje });
+  // a conta que o painel mostra sempre fecha: compras listadas + diferença = valor do provedor, e
+  // fatura aberta + parcelas futuras + fatura fechada = saldo do provedor (quando ele inclui as parcelas)
+  const cent = (n) => Math.round(n * 100) / 100;
+  const fecha = (c) => {
+    assert.equal(cent(c.conferencia.somaCompras + c.conferencia.diferenca), c.conferencia.faturaAberta);
+    if (c.conferencia.saldoIncluiParcelas) assert.equal(cent(c.conferencia.faturaAberta + c.conferencia.parcelasFuturas + c.conferencia.faturaFechadaEmAberto), c.conferencia.saldoProvedor);
+  };
+
+  // 1. compra à vista: entra na fatura aberta, com fechamento e vencimento; a fatura fechada já paga fica fora da soma
+  let c = monta({ balance: 50 }, [av('a1', '2026-12-03', 50, 'POSTO')]);
+  assert.deepEqual([c.aVista, c.fecha, c.vence], [50, '2026-12-30', '2027-01-10']);
+  assert.deepEqual(c.compras.map((x) => [x.nome, x.valor, x.data]), [['Posto', 50, '2026-12-03']]);
+  assert.deepEqual([c.fechada.total, c.fechada.pago, c.fechada.falta, c.fechada.fecha, c.fechada.vence], [900, 900, 0, '2026-11-30', '2026-12-10']);
+  assert.deepEqual(c.ciclos.aberta, { valor: 50, fecha: '2026-12-30', vence: '2027-01-10', itens: 1, ajuste: 0 });
+  assert.deepEqual([c.ajuste, c.conferencia.bate], [0, true]); fecha(c);
+
+  // 2. parcela que termina: a última parcela está no ciclo aberto e, quando a fatura fecha, sai das parceladas
+  const tres = [p('2026-10-15', 100, 'LOJA', 1, 3, '2026-09-01'), p('2026-11-15', 100, 'LOJA', 2, 3, '2026-09-01'), p('2026-12-15', 100, 'LOJA', 3, 3, '2026-09-01')];
+  c = monta({ balance: 100 }, tres);
+  assert.deepEqual(c.parcelas.map((x) => [x.numero, x.faltam, x.valor, x.resta, x.fim]), [[3, 1, 100, 100, '2027-01']]);
+  assert.deepEqual([c.aVista, c.compras.length, c.ajuste], [0, 0, 0]); fecha(c);
+  const fatJan = fat('2027-01-10', '2026-12-30', 100, []);
+  c = monta({ balance: 100 }, tres, [paga, fatJan], '2027-01-05');
+  assert.deepEqual(c.parcelas, [], 'a última parcela passou para a fatura fechada');
+  assert.deepEqual([c.fechada.total, c.fechada.pago, c.fechada.falta, c.fechada.fecha], [100, 0, 100, '2026-12-30']);
+  assert.deepEqual([c.aVista, c.vence, c.fecha], [0, '2027-02-10', '2027-01-30']); fecha(c);
+
+  // 3. pagamento parcial: falta = total - pago; o mesmo pagamento nos dois lugares não conta duas vezes
+  c = monta({ balance: 600 }, [], [fat('2026-12-10', '2026-11-30', 900, [{ amount: 300 }])]);
+  assert.deepEqual([c.fechada.total, c.fechada.pago, c.fechada.falta], [900, 300, 600]);
+  assert.deepEqual([c.aVista, c.ajuste, c.conferencia.bate], [0, 0, true]); fecha(c);
+  c = monta({ balance: 400 }, [cr('pg1', '2026-12-05', 200, 'PGTO.BOLETO REGISTRADO')], [fat('2026-12-10', '2026-11-30', 900, [{ amount: 300 }])]);
+  assert.deepEqual([c.fechada.pago, c.fechada.falta, c.aVista], [500, 400, 0], 'pagamento na fatura + crédito que o banco ainda não ligou'); fecha(c);
+  c = monta({ balance: 600 }, [cr('pg2', '2026-12-05', 300, 'PGTO.BOLETO REGISTRADO')], [fat('2026-12-10', '2026-11-30', 900, [{ amount: 300 }])]);
+  assert.deepEqual([c.fechada.pago, c.fechada.falta], [300, 600], 'o mesmo pagamento nos dois lugares não soma de novo'); fecha(c);
+
+  // 4. estorno: compra cancelada sai do ciclo aberto; crédito sem par fica como crédito, não some
+  c = monta({ balance: 0 }, [av('e1', '2026-12-03', 100, 'LOJA X'), cr('e2', '2026-12-06', 100, 'LOJA X')]);
+  assert.deepEqual([c.compras, c.aVista, c.ajuste, c.conferencia.bate], [[], 0, 0, true]); fecha(c);
+  c = monta({ balance: 60 }, [av('e3', '2026-12-03', 100, 'LOJA X'), cr('e4', '2026-12-06', 40, 'LOJA X')]);
+  assert.deepEqual(c.compras.map((x) => [x.nome, x.valor]), [['Loja X', -40], ['Loja X', 100]], 'estorno parcial fica visível como crédito no ciclo aberto');
+  assert.deepEqual([c.aVista, c.ajuste, c.conferencia.somaCompras], [60, 0, 60]); fecha(c);
+  c = monta({ balance: -100 }, [cr('e5', '2026-12-06', 100, 'LOJA X')]);
+  assert.deepEqual([c.aVista, c.compras.map((x) => x.valor), c.ajuste], [-100, [-100], 0], 'estorno de compra da fatura já paga vira crédito no ciclo aberto, não zero'); fecha(c);
+
+  // 5. a diferença do provedor fica identificável, para mais ou para menos
+  const duas = [av('d1', '2026-12-03', 60, 'GUICHE WEB'), av('d2', '2026-12-05', 40, 'POSTO X')];
+  c = monta({ balance: 112.88 }, duas);
+  assert.deepEqual([c.aVista, c.conferencia.somaCompras, c.ajuste, c.conferencia.bate], [112.88, 100, 12.88, false]);
+  assert.deepEqual(c.ciclos.aberta.ajuste, 12.88); fecha(c);
+  c = monta({ balance: 71 }, duas);
+  assert.deepEqual([c.aVista, c.ajuste, c.conferencia.bate], [71, -29, false]); fecha(c);
+});
+
+test('cartões: banco que não põe as parcelas futuras no saldo continua batendo com a fatura aberta', () => {
+  const { montarCartao } = require('./cartoes');
+  const p = (data, valor, n, total) => ({ date: data + 'T03:00:00.000Z', amount: valor, type: 'DEBIT', description: 'LOJA', status: 'POSTED', creditCardMetadata: { installmentNumber: n, totalInstallments: total, purchaseDate: '2026-09-01T03:00:00.000Z' } });
+  const fat = (due, fechou, total, payments = []) => ({ dueDate: due + 'T00:00:00.000Z', billClosingDate: fechou + 'T00:00:00.000Z', totalAmount: total, payments });
+  const paga = fat('2026-12-10', '2026-11-30', 900, [{ amount: 900 }]);
+  const trs = [p('2026-10-15', 100, 1, 10), p('2026-11-15', 100, 2, 10), p('2026-12-15', 100, 3, 10), { id: 'e1', date: '2026-12-04', amount: 50, type: 'DEBIT', description: 'POSTO', status: 'POSTED' }];
+  const c = montarCartao({ nome: 'Caixa', conta: { balance: 150 }, faturas: [paga], trs, hoje: '2026-12-12' });
+  // saldo 150 = 50 à vista + 100 da parcela deste ciclo; as 8 parcelas futuras (800) não estão no saldo
+  assert.equal(c.parcelas[0].faltam, 8); assert.equal(c.parcelas[0].resta, 800);
+  assert.deepEqual([c.aVista, c.ajuste, c.conferencia.bate], [50, 0, true]);
+  assert.deepEqual([c.conferencia.saldoProvedor, c.conferencia.parcelasFuturas, c.conferencia.faturaAberta], [150, 800, 50]);
+  assert.equal(c.conferencia.saldoIncluiParcelas, false);
+  assert.deepEqual(c.ciclos.aberta, { valor: 50, fecha: '2026-12-30', vence: '2027-01-10', itens: 1, ajuste: 0 });
+});
+
+test('contas: painel dos cartões lê cada ciclo, com fechamento, vencimento, atualização e a diferença do banco', async () => {
+  const { criarContas } = require('./contas');
+  const atual = Date.now() - 2.5 * 3600000;
+  const card = {
+    nome: 'Caixa', aVista: 62.88, vence: '2027-01-10', fecha: '2026-12-30',
+    fechada: { total: 900, pago: 300, falta: 600, fecha: '2026-11-30', vence: '2026-12-10' },
+    parcelas: [{ nome: 'Loja', valor: 100, numero: 3, total: 3, faltam: 1, resta: 100, fim: '2027-01', cartao: 'Caixa' }],
+    compras: [{ id: 'c1', nome: 'Posto', data: '2026-12-03', valor: 50 }], ajuste: 12.88,
+    conferencia: { saldoProvedor: 762.88, parcelasFuturas: 100, faturaFechadaEmAberto: 600, faturaAberta: 62.88, somaCompras: 50, diferenca: 12.88, bate: false, saldoIncluiParcelas: true },
+    ciclos: { aberta: { valor: 62.88, fecha: '2026-12-30', vence: '2027-01-10', itens: 1, ajuste: 12.88 }, fechada: { valor: 600, total: 900, pago: 300, fecha: '2026-11-30', vence: '2026-12-10' }, parcelas: { valor: 100, quantidade: 1, fim: '2027-01' } },
+  };
+  const estado = { contas: { lanc: [] }, banco: { cartoes: { em: atual, lista: [card] }, leituras: { faturas: { validaEm: atual, tentativaEm: atual + 1000, motivo: 'cartões fora' } } } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  const d = c.doPainel(), l = d.cartoes.lista[0];
+  assert.equal(d.cartoes.em, atual, 'a atualização do cartão vai junto');
+  assert.deepEqual([l.fecha, l.vence], ['2026-12-30', '2027-01-10']);
+  assert.deepEqual([l.fechada.fecha, l.fechada.pago, l.fechada.falta], ['2026-11-30', 300, 600]);
+  assert.deepEqual([l.conferencia.faturaAberta, l.conferencia.somaCompras, l.conferencia.diferenca, l.conferencia.bate], [62.88, 50, 12.88, false]);
+  assert.deepEqual(l.ciclos.fechada, { valor: 600, total: 900, pago: 300, fecha: '2026-11-30', vence: '2026-12-10' });
+  assert.equal(d.cartoes.leituras.faturas.validaEm, atual);
+  assert.match(d.cartoes.leituras.faturas.motivo, /cartões fora/);
+  assert.ok(d.cartoes.leituras.faturas.idadeMs >= 2.4 * 3600000 && d.cartoes.leituras.faturas.idadeMs <= 2.6 * 3600000, 'idade só das faturas');
+  assert.deepEqual([d.cartoes.total, d.cartoes.totalFechadas, d.cartoes.parceladas], [662.88, 600, 100]);
+  assert.deepEqual(d.cartoes.ciclos, { aberta: { valor: 62.88 }, fechada: { valor: 600 }, parcelas: { valor: 100 } });
+  // WhatsApp: mesma leitura por ciclo, com fechamento, vencimento, atualização e a diferença do provedor
+  const txt = c.textoCartoes();
+  assert.match(txt, /Caixa: R\$ 62,88 \(fecha 30\/12, vence 10\/01\)/);
+  assert.match(txt, /diferença de R\$ 12,88: o banco mostra R\$ 62,88 e as compras listadas somam R\$ 50,00/);
+  assert.match(txt, /fatura fechada: R\$ 600,00 de R\$ 900,00, pago R\$ 300,00, fechou 30\/11, vence 10\/12/);
+  assert.match(txt, /faturas lidas em \d\d\/\d\d \d\d:\d\d, há 2 h/);
+  assert.match(txt, /Última leitura das faturas falhou.*cartões fora/);
+  // painel.js: a atualização dos cartões também aparece no banco do painel, separada da do extrato
+  const casa = require('./painel-casa').criarPainelCasa({ estado, salvarEstado() {}, contas: c });
+  const painel = require('./painel').criarPainel({ base: require('os').tmpdir(), estado, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas: { pluggyOk: () => true, transacoes: async () => [], saldos: async () => null, nomes: () => ({}) }, tiposAvisos: {}, host: '127.0.0.1', porta: 0, intervaloBanco: 60000, casa });
+  const pd = await painel.dados();
+  assert.equal(pd.banco.leituras.faturas.validaEm, atual);
+  assert.match(pd.banco.leituras.faturas.motivo, /cartões fora/);
+  assert.deepEqual(pd.dia.contas.cartoes.ciclos, { aberta: { valor: 62.88 }, fechada: { valor: 600 }, parcelas: { valor: 100 } });
+  assert.deepEqual([pd.dia.contas.cartoes.lista[0].fechada.pago, pd.dia.contas.cartoes.lista[0].conferencia.diferenca], [300, 12.88]);
+  // crédito/estorno: o texto diz "crédito", não um valor negativo solto
+  card.aVista = -100; card.conferencia = { ...card.conferencia, faturaAberta: -100, somaCompras: -100, diferenca: 0, bate: true };
+  assert.match(c.textoCartoes(), /Caixa: crédito de R\$ 100,00/);
+});
+
+test('contas: mover despesa para o cartão mantém valor, data e origem no painel', () => {
+  const { criarContas } = require('./contas');
+  const h = new Date(), z = (n) => String(n).padStart(2, '0'), mes = `${h.getFullYear()}-${z(h.getMonth() + 1)}`;
+  const l = (n, nome, valor, extra = {}) => ({ id: 'l' + n, n, tipo: 'despesa', nome, valor, data: `${mes}-${z(n)}`, pago: false, ...extra });
+  const estado = { contas: { lanc: [l(1, 'Aluguel', 1200), l(2, 'Condominio', 300, { estimado: true }), l(3, 'Cabelo', 168)] } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  assert.deepEqual(c.doPainel().cartoes, null, 'sem cartões lidos, nada sai da lista');
+  estado.banco = { cartoes: { em: Date.now(), lista: [{ nome: 'Caixa', aVista: 50, vence: null, fecha: null, fechada: null, parcelas: [], compras: [], ajuste: 0 }] } };
+  c.irNoCartao('Aluguel', true); c.irNoCartao('Condominio', true);
+  const d = c.doPainel();
+  assert.deepEqual(d.aPagar, [], 'as duas saíram das contas a pagar');
+  assert.deepEqual([...d.cartoes.foraDaLista].sort(), ['Aluguel', 'Cabelo', 'Condominio']);
+  assert.ok(d.cartoes.foraDaLista.every((x) => typeof x === 'string'), 'a lista de nomes continua como era');
+  const aluguel = d.cartoes.foraDaListaDetalhe.find((x) => x.nome === 'Aluguel'), condominio = d.cartoes.foraDaListaDetalhe.find((x) => x.nome === 'Condominio');
+  assert.deepEqual(aluguel, { n: 1, nome: 'Aluguel', valor: 1200, data: `${mes}-01`, origem: 'anotada' });
+  assert.deepEqual(condominio, { n: 2, nome: 'Condominio', valor: 300, data: `${mes}-02`, origem: 'fixa' });
+});
+
 test('contas: guardado no banco do cartão conta no livre, menos a fatura de lá', () => {
   const { criarContas } = require('./contas');
   const card = (nome, aVista, extra = {}) => ({ nome, aVista, vence: null, fechada: null, parcelas: [], ...extra });
