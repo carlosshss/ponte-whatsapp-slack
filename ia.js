@@ -118,6 +118,11 @@ function criarIAEstacao({ base = __dirname, cfg = {}, porta = PORTA_PADRAO, host
         const timeoutMs = c.timeoutMs || 100000;
         try {
           if (qual === 'claude') {
+            // Limite do plano: avisa em vez de responder pelo DeepSeek sem o dono saber.
+            if (limite && Number(limite.voltaEm) > Date.now()) {
+              const h = new Date(Number(limite.voltaEm)).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+              return responderJson(res, 429, { erro: O Claude está no limite do plano e volta às . Use o ChatGPT ou o DeepSeek no seletor., limiteUso: true, voltaEm: Number(limite.voltaEm) });
+            }
             const claude = acharExe();
             if (!claude) return responderJson(res, 503, { erro: 'o Claude não está instalado nesta máquina' });
             const texto = await rasc.perguntarAoClaude(claude, c.modelo || cfg.modeloChat || 'sonnet', entrada, sistema, { timeoutMs });
