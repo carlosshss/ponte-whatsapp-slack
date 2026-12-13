@@ -351,3 +351,10 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **`ofertas.lerOcr(caminho)`**: roda o Tesseract no proot (timeout 120 s) e devolve o texto. Validado com um print real do painel: leu "Preço encontrado / Ketchup / R$ 12,11 por unidade / Amazon (via Promobit)".
 - **Imagens dos mercados**: `ponte.gravarOfertaDeMercado` baixa a imagem (grupo do Catarinão ou contato do Brasil), salva em `encartes/aviso-<ts>.png`, passa pelo OCR e grava o texto no `grupos/AAAA-MM-DD.jsonl`; o `ofertas.js` extrai os preços normalmente. Nada de IA nesse caminho.
 - **Fort (link)**: a imagem do folheto no site é servida por URL assinada/`AccessDenied` e o conteúdo real vem por JS/GraphQL — a imagem "compactada" baixada é só logo. Para ler o link sem Codex, o caminho é abrir a página no Chromium do celular, tirar print e passar no mesmo OCR (próximo passo).
+
+## 30. 12/12/2026 — leitor do encarte do Fort pelo link (Chromium + OCR)
+- **`fort.js`**: abre o link do Fort no Chromium do celular (puppeteer-core), rola, tira print em `encartes/fort-AAAA-MM-DD.png`, passa no **Tesseract** e extrai ofertas com `ofertas.extrairOfertas`. Sem Codex/IA.
+- **`ofertas.registrarLote(loja, ofertas, 'link')`**: lote lido do link entra no mesmo histórico e gera alerta de estoque baixo.
+- **Agenda**: tenta 1×/dia (e 5 min após subir); comando manual **`encarte fort`** no WhatsApp. Se der 0 ofertas, avisa no máximo 1×/semana para o dono mandar print/PDF (o OCR lê).
+- **Teste real (hoje)**: a página do Fort é uma loja osuper; o print sai só com a navegação (2.813 caracteres de OCR, **0 preço**). Investigado e descartado: imagem direta do S3 (`AccessDenied`), imagem da borda (só logo), DOM (nenhuma imagem de folheto >200 px), página cheia após rolagem (sem preços). O folheto real vem por JS/GraphQL da loja.
+- **Conclusão honesta**: o leitor está implementado e roda, mas **o site não entrega o folheto para leitura headless** hoje. Alternativas: print/PDF enviado pelo dono (funciona), espelho Broshu, ou consultar o GraphQL da osuper (próximo passo, se valer).

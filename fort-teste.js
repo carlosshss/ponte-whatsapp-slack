@@ -1,0 +1,22 @@
+﻿const puppeteer = require('puppeteer-core');
+const { lerOcr } = require('./ofertas');
+const URL = 'https://www.fortatacadista.com.br/encartes/sc/rio-do-sul/rio-do-sul-255';
+(async () => {
+  const exe = process.env.NAVEGADOR || (process.env.PREFIX ? process.env.PREFIX + '/bin/chromium-browser' : 'chromium-browser');
+  const b = await puppeteer.launch({ executablePath: exe, headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--hide-scrollbars', '--window-size=1200,1800'] });
+  const p = await b.newPage();
+  await p.setViewport({ width: 1200, height: 1800 });
+  await p.setUserAgent('Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158 Mobile Safari/537.36');
+  await p.goto(URL, { waitUntil: 'networkidle2', timeout: 90000 });
+  await new Promise((r) => setTimeout(r, 5000));
+  console.log('titulo:', await p.title());
+  const texto = await p.evaluate(() => document.body.innerText);
+  console.log('texto da pagina:', JSON.stringify(texto.slice(0, 500)));
+  const arq = process.cwd() + '/encartes/fort-print.png';
+  await p.screenshot({ path: arq, fullPage: false });
+  await b.close();
+  const ocr = await lerOcr(arq);
+  const linhas = ocr.split('\n').filter((l) => /R\$|\d+,\d{2}/.test(l));
+  console.log('OCR caracteres:', ocr.length, '| linhas com preco:', linhas.length);
+  console.log(linhas.slice(0, 15).join('\n'));
+})().catch((e) => { console.error('erro:', e.message); process.exit(1); });

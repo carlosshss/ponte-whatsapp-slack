@@ -397,6 +397,7 @@ async function comandoGrupoReal(t, bruto) {
     || (contas ? contas.comando(suave) : null)
     || (extras ? await extras.comando(suave, bruto) : null)
     || (ofertas ? await ofertas.comando(t) : null)
+    || (t === 'encarte fort' && lerFort ? (lerFort(), '🛒 Lendo o encarte do Fort pelo link (print + OCR). Aviso quando terminar.') : null)
     || (bemestar ? await bemestar.comando(suave, bruto) : null)
     || (mercado ? await mercado.comando(suave, bruto) : null)
     || (grupos ? await grupos.comando(t) : null)
@@ -926,6 +927,7 @@ let rascunhador = null;
 let google = null, financas = null, caixa = null; // integrações com chave (ligam quando você preencher segredos.json)
 let grupos = null; // resumo de grupos e menções
 let ofertas = null; // ofertas de mercado nos grupos (Fort, Brasil, Catarinão...)
+let lerFort = null; // leitor do link do encarte do Fort (Chromium + OCR)
 let extras = null; // histórico, gastos, estoque, vigias
 let contas = null; // contas de casa (entradas, despesas fixas, vencimentos)
 let busca = null; // busca das contas de casa por e-mail e WhatsApp (contas-busca.js)
@@ -2044,6 +2046,21 @@ async function iniciarSlack() {
   });
   setInterval(() => { if (waPronto) ofertas.tique().catch((e) => log(`! ofertas: ${e.message}`)); }, 10 * 60000);
   setTimeout(() => { if (waPronto) ofertas.tique().catch(() => {}); }, 120000);
+  // Fort: o encarte é link (não tem grupo). Abre no Chromium, tira print e o OCR lê os preços.
+  lerFort = async () => {
+    try {
+      const r = await require('./fort').lerEncarte({ base: BASE, log });
+      const n = ofertas.registrarLote('Fort Atacadista', r.ofertas, 'link');
+      log(`fort: ${n} oferta(s) gravada(s) do link`);
+      const O = estado.ofertasMercado || {};
+      if (!n && (!O.fortAviso || Date.now() - O.fortAviso > 7 * 86400000)) {
+        O.fortAviso = Date.now(); salvarEstado();
+        await avisar('🛒 Fort: abri o link do encarte, mas o folheto de hoje não abriu para leitura automática. Se quiser, manda o print ou o PDF do encarte aqui que eu leio por OCR.', 'mercado').catch(() => {});
+      }
+    } catch (e) { log(`! fort: ${e.message}`); }
+  };
+  setTimeout(() => { if (waPronto) lerFort(); }, 5 * 60000);
+  setInterval(() => { if (waPronto) lerFort(); }, 24 * 3600000);
   empresas = require('./empresas').criarEmpresas({
     estado, salvarEstado, log, horasCobranca: cfg.cobrarRespostaHoras || 24,
     // pergunta com enquete (toque), em vez de pedir para digitar; false se não deu (aí sai o texto com o comando)

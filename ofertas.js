@@ -168,7 +168,18 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
     return lista();
   }
 
-  return { tique, comando, historico, lista, extrairOfertas, ehMercado: (nome) => !!lojaDoGrupo(nome), lerOcr };
+  /** Ofertas lidas de um link/encarte (ex.: Fort): entram no mesmo histórico e geram alerta. */
+  function registrarLote(loja, lista, origem = 'link') {
+    const novos = (lista || []).filter((o) => o && o.produto && o.preco > 0)
+      .map((o) => ({ loja, produto: String(o.produto).slice(0, 70), preco: Number(o.preco), grupo: origem, quando: Date.now(), de: origem }));
+    if (!novos.length) return 0;
+    O.hist.push(...novos);
+    if (O.hist.length > 4000) O.hist = O.hist.slice(-4000);
+    salvarEstado();
+    return novos.length;
+  }
+
+  return { tique, comando, historico, lista, extrairOfertas, ehMercado: (nome) => !!lojaDoGrupo(nome), lerOcr, registrarLote };
 }
 
 module.exports = { criarOfertas, extrairOfertas, lerOcr, MERCADOS_PADRAO };
