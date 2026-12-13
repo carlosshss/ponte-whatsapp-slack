@@ -16,10 +16,10 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     const lojas = new Map(); // a mesma loja é uma pergunta só
     for (const g of gastosSemCategoria()) {
       const nome = String(g.estab || g.desc || 'Compra').slice(0, 50) + (g.empresa && String(g.empresa).toLowerCase() !== String(g.estab || '').toLowerCase() ? ` (${String(g.empresa).slice(0, 40)})` : ''), k = chaveLoja(g), j = lojas.get(k);
-      if (j) { j.valor += g.valor; j.vezes++; if (g.dia > j.dia) j.dia = g.dia; } else lojas.set(k, { acao: 'categoria', id: g.id, nome, valor: g.valor, dia: g.dia, vezes: 1 });
+      if (j) { j.valor += g.valor; j.vezes++; if (g.dia > j.dia) j.dia = g.dia; } else lojas.set(k, { acao: 'categoria', id: g.id, nome, valor: g.valor, dia: g.dia, detalhe: g.detalhe || '', vezes: 1 });
     }
     const a = [...lojas.values()];
-    const b = (banco ? banco.pendentes() : []).map((s) => ({ acao: 'explicar', id: s.n, nome: String(s.desc).slice(0, 50), valor: s.valor, dia: s.data }));
+    const b = (banco ? banco.pendentes() : []).map((s) => ({ acao: 'explicar', id: s.n, nome: String(s.desc).slice(0, 50), valor: s.valor, dia: s.data, detalhe: s.detalhe || '' }));
     return [...a, ...b].sort((x, y) => String(y.dia).localeCompare(String(x.dia))).slice(0, 40);
   }
 

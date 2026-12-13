@@ -48,9 +48,56 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     if (certas.length !== B.entradas.length) { log(`banco: ${B.entradas.length - certas.length} compra(s) cancelada(s) tirada(s) dos gastos`); B.entradas = certas; salvarEstado(); }
   }
 
+  // ---- o que o banco conta sobre uma compra: quando, onde, como foi paga e o que veio logo antes ou depois
+  const p2 = (n) => String(n).padStart(2, '0');
+  /** Hora certa da compra, ou null. Na conta vem em UTC. No cartão só a pendente presta, e já vem na hora daqui; depois de lançada, a hora é inventada. */
+  function quandoFoi(t) {
+    const s = String(t.date || ''); if (!/T\d\d:\d\d/.test(s) || /T0[03]:00:00/.test(s)) return null;
+    if (t.contaTipo !== 'CREDIT') return new Date(s);
+    return t.status === 'PENDING' ? new Date(s.slice(0, 19)) : null;
+  }
+  /** Dia daqui: 21h30 de sábado na conta chega como domingo 00h30. */
+  const diaDe = (t) => { const q = t.contaTipo === 'CREDIT' ? null : quandoFoi(t); return q ? `${q.getFullYear()}-${p2(q.getMonth() + 1)}-${p2(q.getDate())}` : String(t.date || '').slice(0, 10); };
+  const RAMO_VAGO = { 5499: 'comida ou conveniência', 5999: 'loja', 7299: 'serviços', 6051: 'carteira digital', 8999: 'serviços profissionais', 7399: 'serviços' };
+  function detalhe(t, todos) {
+    const q = quandoFoi(t), d = diaDe(t), semana = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'][new Date(d + 'T12:00:00').getDay()];
+    const partes = [`${semana} ${d.slice(8, 10)}/${d.slice(5, 7)}${q ? ` às ${p2(q.getHours())}:${p2(q.getMinutes())}` : ''}`];
+    const cidade = t.contaTipo === 'CREDIT' ? (String(t.description || '').match(/\s{2,}([A-Za-zÀ-ú .'-]{4,}?)\s+BR\b/) || [])[1] : '';
+    if (cidade) partes.push('em ' + cidade.trim().toLowerCase().replace(/(^|\s)\p{L}/gu, (x) => x.toUpperCase()).replace(/ (D[aeo]s?) /g, (x) => x.toLowerCase()));
+    partes.push(t.contaTipo === 'CREDIT' ? 'cartão de crédito' : /nu pag|nubank/i.test(t.conta || '') ? 'débito Nubank' : /compra/i.test(t.description || '') ? 'débito' : 'saiu da conta');
+    const ramo = RAMO_VAGO[(t.creditCardMetadata || {}).payeeMCC]; if (ramo) partes.push('a maquininha diz: ' + ramo);
+    if (q) { // a compra vizinha costuma lembrar onde você estava
+      const perto = todos.filter((y) => y !== t && y.id !== t.id && ehCompra(y) && !ehEstorno({ ...y, contaTipo: '' }) && (y.type === 'DEBIT' || Number(y.amount) < 0)).map((y) => ({ y, dif: quandoFoi(y) ? (quandoFoi(y) - q) / 60000 : Infinity })).filter((v) => Math.abs(v.dif) <= 180).sort((a, b) => Math.abs(a.dif) - Math.abs(b.dif)).slice(0, 2);
+      const tempo = (m) => (m < 60 ? Math.max(1, Math.round(m)) + ' min' : `${Math.floor(m / 60)}h${p2(Math.round(m % 60) % 60)}`);
+      for (const v of perto) partes.push(`${tempo(Math.abs(v.dif))} ${v.dif < 0 ? 'depois' : 'antes'} de ${limpar(v.y.description).slice(0, 24)}`);
+    }
+    return partes.join(', ');
+  }
+  /** Acerta o que já foi lançado: dia errado pelo fuso, compra estornada que ainda contava e os detalhes do que está sem tipo. */
+  function acertar(todos) {
+    const gs = (estado.extras && estado.extras.gastos) || [], porId = new Map(todos.map((t) => [String(t.id).slice(0, 40), t])); let mudou = false;
+    for (const g of gs) {
+      const t = g.banco && g.pluggyId && porId.get(g.pluggyId); if (!t) continue;
+      const d = diaDe(t); if (d !== g.dia && g.dia === String(t.date).slice(0, 10)) { g.dia = d; mudou = true; }
+      if (g.cat === 'outros') { const x = detalhe(t, todos); if (x !== g.detalhe) { g.detalhe = x; mudou = true; } }
+    }
+    for (const p of B.pend) { const t = todos.find((y) => y.id === p.id), x = t && detalhe(t, todos); if (x && x !== p.detalhe) { p.detalhe = x; mudou = true; } }
+    // "Estorno - Compra no débito" vem sem o nome da loja: vale a compra de mesmo valor logo antes dele
+    const usadas = new Set();
+    for (const e of todos.filter((t) => t.contaTipo !== 'CREDIT' && t.type === 'CREDIT' && ehEstorno(t) && /compra/i.test(t.description || ''))) {
+      const c = todos.filter((t) => t.type === 'DEBIT' && t.contaTipo !== 'CREDIT' && /compra/i.test(t.description || '') && !usadas.has(t.id) && Math.abs(Math.abs(t.amount) - Math.abs(e.amount)) < 0.015 && new Date(t.date) <= new Date(e.date) && dias(t.date, e.date) <= 15).sort((a, b) => new Date(b.date) - new Date(a.date))[0];
+      if (!c) continue;
+      usadas.add(c.id);
+      const i = gs.findIndex((g) => g.pluggyId === String(c.id).slice(0, 40)); if (i < 0) continue;
+      B.estornados = [...(B.estornados || []), gs.splice(i, 1)[0]].slice(-50); mudou = true; // fica guardada, caso precise voltar
+      log(`banco: compra estornada saiu dos gastos (${limpar(c.description)})`);
+    }
+    if (mudou) salvarEstado();
+  }
+
   let semCategoriaUltimas = [];
   const CATS_TOQUE = ['Mercado', 'Combustível', 'Comida fora', 'Lazer', 'Estudo/Trabalho', 'Saúde', 'Casa', 'Carro', 'Gatos', 'Construção', 'Roupas', 'Lojas']; // 12 é o máximo da enquete; "Outros" é não responder
-  const quemFoi = (x) => [x.empresa && semAcento(x.empresa) !== semAcento(x.estab || x.desc) ? x.empresa : '', x.ramo].filter(Boolean).join(', ').slice(0, 110);
+  const quemFoi = (x) => [x.empresa && semAcento(x.empresa) !== semAcento(x.estab || x.desc) ? x.empresa : '', x.ramo].filter(Boolean).join(', ').slice(0, 110) + (x.detalhe ? `. ${x.detalhe.charAt(0).toUpperCase() + x.detalhe.slice(1)}` : '');
   function processar(trs, { primeira = false } = {}) {
     const novasSaidas = [], entradas = [], compras = [], pagas = contas && contas.conciliar && !primeira ? contas.conciliar(trs) : [];
     const nomes = financas && financas.nomes ? financas.nomes() : {};
@@ -62,7 +109,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
       if (['entre', 'aplicacao', 'minha', 'fatura'].includes(classe.get(t.id))) continue; // só mudou de lugar: não é gasto nem ganho
       if (contas && contas.jaConciliada && contas.jaConciliada(t.id)) continue;
       const saida = t.type === 'DEBIT' || (t.type !== 'CREDIT' && Number(t.amount) < 0);
-      const data = String(t.date || '').slice(0, 10) || dia();
+      const data = diaDe(t) || dia();
       if (!saida && ehEstorno(t)) { // não avisa: só tira a compra dos gastos, ou guarda para quando ela aparecer
         if (ehPagamentoFatura(t) || /^(pagamento|pgto|pagto)/.test(semAcento(t.description))) continue;
         const e = { valor: v, loja: limpar(t.description), data };
@@ -129,10 +176,11 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     const seqAntes = B.seq; semCategoriaUltimas = [];
     if (identifica) { try { const novas = trs.filter((t) => !B.vistos[t.id]), outros = new Set(((estado.extras || {}).gastos || []).filter((g) => g.cat === 'outros' && !g.confirmado).map((g) => g.pluggyId)); await identifica.preparar([...novas, ...todos.filter((t) => outros.has(String(t.id).slice(0, 40)) || t.contaTipo === 'CREDIT')]); identifica.revisar(todos, extras); } catch (e) { log(`! identificar gastos: ${e.message}`); } }
     const txt = processar(trs, { primeira });
+    try { acertar(todos); } catch (e) { log(`! acertar gastos: ${e.message}`); }
     if (txt) await enviar(txt);
     if (!primeira) {
-      for (const p of B.pend.filter((x) => x.n > seqAntes).slice(0, 3)) await perguntar(`Saída de ${brl(p.valor)} (${p.desc}${quemFoi(p) ? '; ' + quemFoi(p) : ''}): o que foi?`, [...CATS_TOQUE.filter((c) => c !== 'Lojas').map((c) => `Saída ${p.n}: ${c}`), `Saída ${p.n}: Ignorar`]).catch(() => false);
-      for (const c of semCategoriaUltimas.slice(0, 3)) await perguntar(`${brl(c.gasto.valor)} em ${c.gasto.estab || c.gasto.desc}${quemFoi(c.gasto) ? ` (${quemFoi(c.gasto)})` : ''}: que categoria?`, CATS_TOQUE.map((k) => `Gasto ${c.gasto.id}: ${k}`)).catch(() => false);
+      for (const p of B.pend.filter((x) => x.n > seqAntes).slice(0, 3)) await perguntar(`Saída de ${brl(p.valor)} (${p.desc}${quemFoi(p) ? '; ' + quemFoi(p) : ''}): o que foi?`.slice(0, 240), [...CATS_TOQUE.filter((c) => c !== 'Lojas').map((c) => `Saída ${p.n}: ${c}`), `Saída ${p.n}: Ignorar`]).catch(() => false);
+      for (const c of semCategoriaUltimas.slice(0, 3)) await perguntar(`${brl(c.gasto.valor)} em ${c.gasto.estab || c.gasto.desc}${quemFoi(c.gasto) ? ` (${quemFoi(c.gasto)})` : ''}: que categoria?`.slice(0, 240), CATS_TOQUE.map((k) => `Gasto ${c.gasto.id}: ${k}`)).catch(() => false);
     }
   }
 
@@ -147,10 +195,11 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
       const antes = abertos(); if (!antes.length) return '✅ Nenhum gasto do banco está sem tipo.';
       const velho = Math.min(...antes.map((g) => new Date(g.dia + 'T12:00:00').getTime()));
       const todos = await financas.transacoes(Math.min(90, Math.ceil((Date.now() - velho) / 86400000) + 3)), ids = new Set(antes.map((g) => g.pluggyId));
+      acertar(todos);
       const alvo = todos.filter((t) => ids.has(String(t.id).slice(0, 40)) || t.contaTipo === 'CREDIT');
       identifica.esquecerDuvidas();
       for (let i = 0; i < 3; i++) await identifica.preparar(alvo); // cada volta consulta até 12 empresas
-      const feitos = identifica.revisar(todos, extras), ficam = abertos().length;
+      const feitos = identifica.revisar(todos, extras), ficam = abertos().length; acertar(todos);
       return (feitos.length ? `✅ Descobri ${feitos.length} de ${antes.length}:\n` + feitos.slice(0, 25).map((g) => `• ${String(g.estab || g.desc).slice(0, 35)}, ${brl(g.valor)}: ${g.cat}`).join('\n') : `🤔 Não descobri nada novo nos ${antes.length} gastos.`) + (ficam ? `\n\nFaltam ${ficam}. Veja em "Gastos sem tipo".` : '\n\nNão falta nenhum.');
     } finally { reclassificando = false; }
   }

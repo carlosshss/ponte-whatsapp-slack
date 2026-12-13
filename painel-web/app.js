@@ -365,7 +365,7 @@ function abaDinheiro(d) {
   const ex = (d.dia && d.dia.aExplicar) || [];
   if (ex.length) {
     o.push(el('h2', {}, 'O que foi este gasto?'), el('p', { class: 'suave' }, 'Toque na categoria. Na próxima compra na mesma loja eu já sei.'),
-      lista(ex.slice(0, 1).map((g) => el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', { class: 'nome' }, g.nome), el('span', { class: 'valor' }, reais(g.valor))), el('div', { class: 'suave' }, (g.vezes > 1 ? g.vezes + ' compras, a última no dia ' : 'Dia ') + diaMes(g.dia)),
+      lista(ex.slice(0, 1).map((g) => el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', { class: 'nome' }, g.nome), el('span', { class: 'valor' }, reais(g.valor))), el('div', { class: 'suave' }, g.detalhe ? (g.vezes > 1 ? g.vezes + ' compras. A última: ' : '') + g.detalhe : (g.vezes > 1 ? g.vezes + ' compras, a última no dia ' : 'Dia ') + diaMes(g.dia)),
         el('div', { class: 'botoes' }, d.dia.categorias.map(([k, n]) => botao(n, { acao: g.acao, id: g.id, cat: k })), g.acao === 'explicar' ? botao('Ignorar', { acao: g.acao, id: g.id, cat: 'ignorar' }, { classe: 'leve' }) : null)))));
     if (ex.length > 1) o.push(vazio('Depois deste, ' + (ex.length === 2 ? 'falta 1.' : 'faltam ' + (ex.length - 1) + '.')));
   }

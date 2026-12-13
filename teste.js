@@ -3662,3 +3662,21 @@ test('gastos: Estudo/Trabalho existe em todo lugar e reclassificar só mexe no q
   const b = require('./banco').criarBanco({ estado, salvarEstado, extras, identifica, enviar: async () => {}, financas: { pluggyOk: () => true, transacoes: async () => trs } });
   const r = await b.reclassificar(); assert.match(r, /Descobri 1 de 2/); assert.match(r, /Faltam 1/); assert.ok(ia); assert.deepEqual(estado.extras.gastos.map((y) => y.cat), ['estudo e trabalho', 'outros', 'outros', 'lazer']);
 });
+
+test('gastos sem tipo: mostra dia, hora, cidade e a compra vizinha; estorno sem nome da loja sai dos gastos', async () => {
+  const dia = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10), d = dia(6), v = dia(5);
+  const deb = (id, hora, valor, loja, mais = {}) => ({ id, date: hora, type: 'DEBIT', amount: -valor, contaTipo: 'BANK', conta: 'Nu Pagamentos S.A.', status: 'POSTED', description: 'Compra no débito|' + loja, ...mais });
+  const trs = [deb('a', d + 'T18:27:57.104Z', 25, 'MILTON C'), deb('b', d + 'T18:30:41.009Z', 75, 'QUIOSQUE GALERIA'), deb('n', v + 'T00:22:50.008Z', 10.76, 'ZZZ NOITE'),
+    deb('e1', d + 'T12:42:34.153Z', 203.4, 'FERRO TAL'), { ...deb('e2', d + 'T12:44:33.349Z', 203.4, ''), type: 'CREDIT', amount: 203.4, description: 'Estorno - Compra no débito' }, deb('e3', d + 'T12:45:05.438Z', 94, 'FERRO TAL'),
+    { id: 'c', date: d + 'T17:46:00.000Z', type: 'DEBIT', amount: 80, contaTipo: 'CREDIT', conta: 'Visa', status: 'PENDING', creditCardMetadata: { payeeMCC: 5499 }, description: 'JOCA              RIO DO SUL     BR - A vista sem juros - Visa' },
+    { id: 'l', date: d + 'T04:12:33.000Z', type: 'DEBIT', amount: 33, contaTipo: 'CREDIT', conta: 'Visa', status: 'POSTED', description: 'XPTO              BLUMENAU     BR - A vista' }];
+  const estado = { banco: { ultimo: Date.now() - 864e5 * 7 } }, salvarEstado = () => {}, extras = require('./extras').criarExtras({ base: require('os').tmpdir(), cfg: {}, estado, salvarEstado, enviar: async () => {}, claude: async () => '{}' });
+  for (const t of trs.filter((y) => y.type === 'DEBIT')) extras.lancarCompraBanco({ valor: Math.abs(t.amount), estabelecimento: t.description.split('|').pop().split(/\s{2,}/)[0], dia: t.date.slice(0, 10), id: t.id });
+  const b = require('./banco').criarBanco({ estado, salvarEstado, extras, identifica: require('./identifica').criarIdentifica({ estado, salvarEstado, espera: 0, consultar: async () => null }), enviar: async () => {}, financas: { pluggyOk: () => true, transacoes: async () => trs } });
+  await b.reclassificar(); const g = (id) => estado.extras.gastos.find((x) => x.pluggyId === id);
+  if (new Date().getTimezoneOffset() === 180) { assert.match(g('a').detalhe, /às 15:27, débito Nubank, 3 min antes de QUIOSQUE GALERIA/); assert.equal(g('n').dia, d, '21h22 daqui é o dia anterior ao do UTC'); }
+  assert.match(g('c').detalhe, /às 17:46, em Rio do Sul, cartão de crédito, a maquininha diz: comida ou conveniência/); assert.ok(!/às/.test(g('l').detalhe), 'hora de compra já lançada no cartão não é de verdade'); assert.match(g('l').detalhe, /em Blumenau/);
+  assert.ok(!g('e1'), 'a compra estornada não conta'); assert.ok(g('e3')); assert.equal(estado.banco.estornados.length, 1); await b.reclassificar(); assert.equal(estado.banco.estornados.length, 1);
+  const telas = [], menu = require('./menu').criarMenu({ estado, salvarEstado, cmd: async () => 'ok', perguntar: async (t) => telas.push(t) && 'x', f: {} });
+  Object.assign(g('a'), { empresa: 'E'.repeat(90), ramo: 'R'.repeat(90) }); await menu.abrir('semTipo1:' + g('a').id); assert.ok(telas[0].length <= 240 && /O que foi\?$/.test(telas[0]), telas[0]);
+});
