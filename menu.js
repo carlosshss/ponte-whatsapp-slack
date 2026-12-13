@@ -53,7 +53,8 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
   const fm = (texto, form, dados) => ({ texto, form, dados });
   const fn = (texto, nome, args = [], volta) => ({ texto, fn: nome, args, volta });
   const sim = (texto, pergunta, acao) => ({ texto, confirma: pergunta, acao });
-  const lista = (nome) => (f[nome] ? f[nome]() || [] : []);
+  const ocultos = () => (M.ocultos = M.ocultos || []);
+  const lista = (nome) => { const l = f[nome] ? f[nome]() || [] : []; return /^contatos/.test(nome) ? l.filter((a) => !ocultos().includes(a)) : l; }; // contato tirado da lista some de todas as telas
   const conversas = () => lista('conversas');
   const semPerfil = () => { const p = lista('perfis'); return p.length > 1 ? {} : { perfil: p.length ? p[0][1] : '' }; }; // só pergunta em nome de quem se há escolha
   const contas = () => (f.contas ? f.contas() : { aPagar: [], aReceber: [] });
@@ -117,7 +118,9 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     corte: { titulo: '✂️ Corte de cabelo', itens: () => [fn('📌 O que está marcado', 'corte', [{ tipo: 'proximo' }]), fn('✂️ Marcar só corte', 'corte', [{ tipo: 'marcar', servico: 'corte' }]), fn('✂️ Marcar corte e barba', 'corte', [{ tipo: 'marcar', servico: 'corte+barba' }]), fn('🧔 Marcar só barba', 'corte', [{ tipo: 'marcar', servico: 'barba' }]), fn('🗑️ Cancelar um horário', 'corte', [{ tipo: 'cancelar' }]), v('🔁 Lembrar de cortar', 'rotina')] },
     rotina: { titulo: 'Lembrar de cortar a cada quantos dias?', pai: 'corte', itens: () => [...[14, 21, 28, 35].map((n) => c(n + ' dias', `corte rotina ${n}`)), c('Não lembrar', 'corte rotina 0')] },
 
-    resolver: { titulo: '🗣️ Com quem eu falo?', itens: () => [...(conversas().length ? [v(`💬 Conversas em andamento (${conversas().length})`, 'conversas')] : []), fm('✍️ Outro contato', 'acharContato'), ...lista('contatosResolver').map((a) => fm(a, 'resolver', { para: a, ...semPerfil() }))] },
+    resolver: { titulo: '🗣️ Com quem eu falo?', itens: () => [...(conversas().length ? [v(`💬 Conversas em andamento (${conversas().length})`, 'conversas')] : []), fm('✍️ Outro contato', 'acharContato'), ...lista('contatosResolver').map((a) => fm(a, 'resolver', { para: a, ...semPerfil() })), ...(lista('contatosResolver').length || ocultos().length ? [v('🗑️ Tirar alguém da lista', 'tirarContato')] : [])] },
+    tirarContato: { titulo: 'Toque em quem você quer tirar da lista. A conversa no WhatsApp não é apagada.', pai: 'resolver', vazio: 'A lista está vazia.', itens: () => [...(ocultos().length ? [v(`↩️ Pôr de volta (${ocultos().length})`, 'porContato')] : []), ...lista('contatosResolver').map((a) => ({ texto: '🗑️ ' + a, oculta: a }))] },
+    porContato: { titulo: 'Quem volta para a lista?', pai: 'tirarContato', vazio: 'Ninguém foi tirado da lista.', itens: () => ocultos().map((a) => ({ texto: '↩️ ' + a, mostra: a })) },
     conversas: { titulo: '💬 Conversas em andamento', pai: 'resolver', vazio: 'Nenhuma conversa em andamento.', itens: () => conversas().map((y) => v(`${y.pergunta ? '❓ ' : y.pausada ? '⏸️ ' : '▶️ '}${y.apelido}: ${y.pergunta ? 'espera você' : y.pausada ? 'pausada' : 'andando'}`, 'conversa:' + y.apelido)) },
     conversa: { titulo: (a) => { const y = conversas().find((z) => z.apelido === a); return !y ? `${a}: conversa terminada.` : y.pergunta ? `❓ ${a}: ${curto(y.pergunta.replace(/[*_]/g, '').replace(/\s*\((?:responda|veja)[^)]*\)\s*$/i, ''), 200)}` : `💬 ${a}: ${y.pausada ? 'conversa pausada.' : 'conversa andando, eu respondo sozinho.'}`; }, pai: 'conversas', itens: (a) => {
       const y = conversas().find((z) => z.apelido === a);
@@ -202,7 +205,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     manutencao: { pai: 'agenda', passos: [['nome', 'texto', 'Manutenção de quê? Ex.: óleo do carro'], ['meses', 'lista', 'De quanto em quanto tempo?', [1, 2, 3, 6, 12, 24].map((n) => [n === 1 ? '1 mês' : n + ' meses', String(n)])]], resumo: (d) => `${d.nome} a cada ${d.meses} ${d.meses === '1' ? 'mês' : 'meses'}, contando de hoje?`, fim: (d) => f.extra('compromissos', `manutencao ${d.nome} a cada ${d.meses} ${d.meses === '1' ? 'mes' : 'meses'}`) },
     acharContato: { pai: 'resolver', passos: [['nome', 'texto', 'Qual é o nome ou o número do contato?', 80]], fim: async (d) => {
       const achou = await f.procurarContato(d.nome);
-      if (!achou.length) return `Não achei "${d.nome}" nos seus contatos. Tente o número com DDD.`;
+      if (!achou.length) return `Não achei "${d.nome}" nos seus contatos. Mande outro nome ou o número com DDD.`;
       return (await tela(achou.length > 1 ? 'Qual destes?' : 'É este?', [...achou.map((p) => fm(`${curto(p.nome, 50)} (+${p.numero})`, 'resolver', { para: p.nome.replace(/^\+/, ''), numero: p.numero, ...semPerfil(), ...(d.texto ? { tipo: 'outro', nome: d.texto } : {}) })), fm('🔎 Procurar outro', 'acharContato', d.texto ? { texto: d.texto } : {}), v(VOLTA, 'principal')], 'resolver')) ? true : FORA;
     } },
     resolver: { pai: 'resolver', passos: [
@@ -210,7 +213,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       ['perfil', 'lista', 'Em nome de quem eu falo?', () => lista('perfis')],
       ['nome', 'texto', (d) => ({ problema: 'Conte o problema e o que você quer que aconteça. Pode ser por áudio.', info: 'Qual informação você quer?', via: 'Segunda via de quê? Ex.: internet de dezembro' })[d.tipo] || 'O que eu digo ou peço? Pode ser por áudio.', 1500]],
       resumo: (d) => `Falar com ${curto(d.para, 50)}${(lista('perfis').find((p) => p[1] === d.perfil) || [])[0] ? ' em nome de ' + curto(lista('perfis').find((p) => p[1] === d.perfil)[0], 30) : ''} sobre: ${curto(d.nome, 110)}?`,
-      fim: (d) => f.comecarConversa({ para: d.para, numero: d.numero, tipo: d.tipo, texto: d.nome, perfil: d.perfil }) },
+      fim: (d) => { M.ocultos = ocultos().filter((y) => y !== d.para); return f.comecarConversa({ para: d.para, numero: d.numero, tipo: d.tipo, texto: d.nome, perfil: d.perfil }); } }, // voltou a falar com ele: volta para a lista
     orientar: { pai: 'conversas', passos: [['nome', 'texto', (d) => `O que eu faço com ${d.para}?`, 1500]], fim: (d) => (d.desde ? f.decidir(d.para, d.desde, d.nome) : f.orientar(d.para, d.nome)) },
     refeicao: { pai: 'comida', passos: [['nome', 'texto', 'O que você comeu? Escreva, fale ou mande a foto do prato.']], fim: (d) => f.refeicao(d.nome) },
     item: { pai: 'mercado', passos: [['nome', 'texto', 'Qual item está faltando?']], fim: (d) => f.novoItem(d.nome) },
@@ -339,6 +342,8 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       if (a.usar === 'nada') return '👍 Ok.';
       return m ? entregar(a.usar === 'fotoProduto' ? await depoisDoProduto(await f.fotoProduto(m)) : await f[a.usar](m), 'principal') : '📷 Não tenho mais essa foto. Mande de novo.';
     }
+    if (a.oculta) { if (!ocultos().includes(a.oculta)) ocultos().push(a.oculta); salvarEstado(); return abrir('tirarContato', 0, `✅ Tirei ${a.oculta}. `); }
+    if (a.mostra) { M.ocultos = ocultos().filter((y) => y !== a.mostra); salvarEstado(); return ocultos().length ? abrir('porContato', 0, `✅ ${a.mostra} voltou. `) : abrir('resolver', 0, `✅ ${a.mostra} voltou. `); }
     if (a.tela) return abrir(a.tela, a.pagina || 0);
     if (a.form) return iniciarForm(a.form, a.dados);
     if (a.confirma) return (await tela(a.confirma, [{ ...a.acao, unico: true, volta: a.acao.volta || T.origem }, { texto: '❌ Não', nao: true, unico: true }, v(VOLTA, 'principal')], T.origem)) ? true : FORA;
@@ -371,7 +376,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     largar();
     const n = normalizarOpcao(t);
     if (n.split(/\s+/).length < 4 || !PEDIDO.test(n) || !f.comecarConversa) return abrir('principal', 0, '🤔 Não entendi. ');
-    const texto = String(t).replace(/\s+/g, ' ').trim().slice(0, 1500), quem = lista('contatosResolver').filter((a) => ` ${n.replace(/[^a-z0-9]+/g, ' ')} `.includes(` ${normalizarOpcao(a).replace(/[^a-z0-9]+/g, ' ')} `)).sort((a, b) => b.length - a.length)[0];
+    const texto = String(t).replace(/\s+/g, ' ').trim().slice(0, 1500), quem = (f.contatosResolver() || []).filter((a) => ` ${n.replace(/[^a-z0-9]+/g, ' ')} `.includes(` ${normalizarOpcao(a).replace(/[^a-z0-9]+/g, ' ')} `)).sort((a, b) => b.length - a.length)[0];
     return quem ? iniciarForm('resolver', { para: quem, tipo: 'outro', nome: texto, ...semPerfil() }) : iniciarForm('acharContato', { texto }, 'Entendi o pedido. ');
   }
 

@@ -1424,17 +1424,35 @@ ${descreverPerfis()}`);
   const peloMenu = {
     perfis: () => Object.entries(estado.perfis).map(([k, p]) => [p.falarComo, k]),
     contatos: () => (cfg.contatos || []).filter((c) => c.permissao === 'responder' && !SO_SITE.test(c.apelido)).map((c) => c.apelido).sort(),
-    /** Nome ou número -> [{ nome, numero }]. Não manda nada. */
+    /**
+     * Nome, número ou os dois juntos ("+55 51 3218-9000 Panvel") -> [{ nome, numero }]. Não manda nada.
+     * Procura na agenda e nas conversas abertas: pedir todos os contatos à estação trava (500+ conversas).
+     */
     async procurar(quem) {
-      const n = String(quem).replace(/\D/g, '');
-      if (n.length >= 10 && !/\p{L}/u.test(quem)) {
-        const id = await wa.getNumberId(u.normalizarNumero(n)).catch(() => null);
-        const numero = id ? String(id.user || id._serialized || '').split('@')[0] : '';
-        return numero ? [{ nome: (d.contatoPorNumero(numero) || {}).apelido || '+' + numero, numero }] : [];
+      const t = String(quem), fone = (t.match(/\+?\d[\d\s().-]{8,}\d/) || [''])[0], n = fone.replace(/\D/g, '');
+      const nome = t.replace(fone, ' ').replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+      const numeroDoId = async (jid) => { // a estação devolve "…@lid", que NÃO é o telefone
+        if (!/@lid$/.test(jid)) return String(jid).split('@')[0];
+        const [r] = (await wa.getContactLidAndPhone([jid]).catch(() => [])) || [];
+        return r && r.pn ? String(r.pn).split('@')[0] : '';
+      };
+      const achou = [], junta = (nm, numero) => { if (numero && !SO_SITE.test(nm) && !achou.some((p) => u.variantesNumero(p.numero).includes(numero))) achou.push({ nome: nm, numero }); };
+      if (n.length >= 10) {
+        const numero = u.normalizarNumero(n), id = await wa.getNumberId(numero).catch(() => null);
+        if (id) { const certo = (await numeroDoId(id._serialized || '')) || numero, c = d.contatoPorNumero(certo); junta((c && c.apelido) || (/\p{L}/u.test(nome) ? nome : '+' + certo), certo); }
+        if (achou.length || !/\p{L}/u.test(nome)) return achou;
       }
-      const c = d.contatoPorApelido(u.normalizarApelido(quem));
-      const achou = (await procurarPorNome(quem)).sort((a, b) => (b.nota || 0) - (a.nota || 0)).flatMap((p) => p.numeros.map((numero) => ({ nome: p.nome, numero })));
-      return [...(c ? [{ nome: c.apelido, numero: c.numero }] : []), ...achou.filter((p) => !c || p.numero !== c.numero)].filter((p) => !SO_SITE.test(p.nome)).slice(0, 8);
+      if (!u.normalizarOpcao(nome)) return [];
+      const conhecido = d.contatoPorApelido(u.normalizarApelido(nome)); if (conhecido) junta(conhecido.apelido, conhecido.numero);
+      const chats = (await wa.getChats().catch((e) => { log(`! menu: conversas: ${e.message}`); return []; })).filter((c) => !c.isGroup && c.name);
+      const buscar = async (alvo) => {
+        if (d.agenda) for (const p of d.agenda.buscar(alvo)) for (const x of p.numeros) junta(p.nome, x);
+        for (const c of chats.map((x) => ({ x, nota: u.nomeCasa(x.name, alvo) })).filter((x) => x.nota).sort((a, b) => b.nota - a.nota).slice(0, 8)) junta(c.x.name, await numeroDoId(c.x.id._serialized));
+      };
+      await buscar(nome);
+      // nome escrito um pouco diferente: tenta cada palavra que diz alguma coisa
+      if (!achou.length) for (const p of u.normalizarOpcao(nome).split(' ').filter((x) => x.length > 3 && !/^(farmacia|mercado|loja|empresa|restaurante|para|contato|numero)s?$/.test(x))) await buscar(p);
+      return achou.slice(0, 8);
     },
     comecar({ para, numero, tipo, texto, perfil }) {
       const como = { problema: 'Resolver este problema, insistindo até ter solução', info: 'Pedir esta informação', via: 'Pedir a segunda via (o PDF ou o código para pagar)', outro: 'Pedido' };

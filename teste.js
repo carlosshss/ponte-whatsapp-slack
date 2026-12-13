@@ -3440,7 +3440,7 @@ function menuDeTeste(t0 = {}) {
   const fs = require('fs'), os = require('os'), path = require('path'), u = require('./util');
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-menu-'));
   const hoje = require('./saude').dia(new Date());
-  const estado = { extras: { gastos: [{ id: 1, dia: hoje, valor: 12.5, cat: 'outros', desc: 'LOJA X', estab: 'LOJA X', banco: true }], gastoSeq: 1, estoque: { leite: { qtd: null, min: 1 } }, vigias: [{ id: 4, url: 'https://a.b/c', alvo: 10 }], encomendas: [{ id: 5, cod: 'AA123456789BR', nome: 'fone' }], seq: 5 },
+  const estado = { menuAvisos: { ocultos: ['beto'] }, extras: { gastos: [{ id: 1, dia: hoje, valor: 12.5, cat: 'outros', desc: 'LOJA X', estab: 'LOJA X', banco: true }], gastoSeq: 1, estoque: { leite: { qtd: null, min: 1 } }, vigias: [{ id: 4, url: 'https://a.b/c', alvo: 10 }], encomendas: [{ id: 5, cod: 'AA123456789BR', nome: 'fone' }], seq: 5 },
     banco: { pend: [{ n: 3, id: 'z', valor: 40, desc: 'FULANO', data: hoje }], seq: 3 }, compromissos: { seq: 2, itens: [{ id: 1, tipo: 'lembrete', quando: new Date(Date.now() + 864e5).toISOString(), temHora: true, texto: 'dentista' }] },
     mercadoProd: { itens: [{ id: 2, nome: 'Café', marca: '', qtd: 1, un: 'un', base: 'un', pago: 10, pagoUnit: 10 }] }, ...t0 };
   const salvarEstado = () => {}, log = () => {}, enviar = async () => {}, claude = async () => '{}', nada = async () => false;
@@ -3485,7 +3485,7 @@ test('menu: toda opção de toda tela leva a algum lugar e todo comando existe d
     for (const i of T.itens(r.join(':'))) {
       const a = i.confirma ? i.acao : i;
       if (a.tela) fila.push(a.tela); else if (a.form) { assert.ok(x.menu.formularios[a.form], a.form); forms.add(a.form); }
-      else assert.ok(a.cmd || a.fn, id + ': ' + i.texto);
+      else assert.ok(a.cmd || a.fn || a.oculta || a.mostra, id + ': ' + i.texto);
     }
   }
   assert.deepEqual(Object.keys(x.menu.telas).filter((k) => !usadas.has(k)), [], 'tela sem caminho até ela');
@@ -3598,12 +3598,14 @@ test('resolver com um contato: só fala depois do Sim, mostra antes quando é pe
   const estado = { perfis: { carlos: { falarComo: 'Carlos Henrique' }, julio: { falarComo: 'Júlio César' } }, perfilPadrao: 'julio' }, enviados = [], avisos = [], telas = [], entradas = [], chat = {};
   let saida = 'RESPOSTA: Boa noite, minha internet está caindo.', menu = null, n = 0;
   definirRemoto(async ({ entrada }) => { entradas.push(String(entrada)); return saida; });
-  const contato = (nome, numero) => ({ isUser: true, name: nome, number: numero, id: { server: 'c.us', user: numero } });
   const agente = require('./agente').criarAgente({ cfg: { claudeCaminho: process.execPath, contatos }, estado, salvarEstado() {}, log() {}, avisarSlack: async () => {},
     contatoPorApelido: (a) => contatos.find((c) => c.apelido === a), contatoPorNumero: (x) => contatos.find((c) => c.numero === x),
     adicionarContato: async (numero, apelido) => { const c = { apelido, numero, chatId: apelido, permissao: 'responder' }; contatos.push(c); return c; },
     enviar: async (c, texto) => { enviados.push([c.apelido, texto]); return true; }, contarNosAvisos: (x) => avisos.push(x), telaConversa: async (a) => (await menu.abrir('conversa:' + a)) === true,
-    wa: { getContacts: async () => [contato('Ana Souza', '5547999990001'), contato('Ana Lima', '5547999990002'), contato('Black Barber SC', '554730000009')], getNumberId: async (x) => ({ user: x }), getContactById: async () => ({ isBusiness: false }),
+    agenda: { buscar: (x) => [{ nome: 'Ana Souza', numeros: ['5547999990001'] }, { nome: 'Farmácias Panvel Rio Do Sul', numeros: ['5547991796178'] }].filter((c) => require('./util').nomeCasa(c.nome, x)) },
+    // como a estação de verdade: o id vem em @lid, e pedir todos os contatos trava
+    wa: { getContacts: () => { throw new Error('não pode pedir todos os contatos'); }, getNumberId: async (x) => (x === '554700000000' ? null : { _serialized: x + '9@lid', user: x + '9' }), getContactLidAndPhone: async ([j]) => [{ lid: j, pn: j.replace(/9@lid$/, '@c.us') }],
+      getChats: async () => [['Panvel', '555132189000'], ['Ana Lima', '5547999990002'], ['Ana Souza', '5547999990001'], ['Black Barber SC', '554730000009']].map(([name, x]) => ({ name, isGroup: false, id: { _serialized: x + '9@lid' } })), getContactById: async () => ({ isBusiness: false }),
       getChatById: async (id) => ({ fetchMessages: async () => chat[id] || [] }) } });
   const P = agente.peloMenu;
   menu = require('./menu').criarMenu({ estado, salvarEstado() {}, log: (x) => { throw new Error(x); }, cmd: async () => 'ok', perguntar: async (titulo, opcoes) => { assert.ok(titulo.length <= 250 && opcoes.length >= 2 && opcoes.length <= 12); telas.push({ id: 't' + (++n), titulo, opcoes }); return 't' + n; },
@@ -3635,5 +3637,12 @@ test('resolver com um contato: só fala depois do Sim, mostra antes quando é pe
     await menu.naoEntendi('pergunta para o Beto se ele vem amanhã'); assert.match(ult().titulo, /nome ou o número/); await toca('Cancelar');
     await menu.naoEntendi('nada a ver com isso aqui não'); assert.match(ult().titulo, /Não entendi/);
     assert.equal((await P.procurar('black barber')).length, 0); assert.equal((await P.procurar('(47) 99999-0001'))[0].numero, '5547999990001');
+    // 13/12: a Panvel não era achada quando o número vinha junto com o nome
+    assert.deepEqual(await P.procurar('+55 51 3218-9000 Panvel'), [{ nome: 'Panvel', numero: '555132189000' }]);
+    assert.deepEqual((await P.procurar('Panvel')).map((p) => p.numero).sort(), ['5547991796178', '555132189000']); assert.equal((await P.procurar('farmacia panvel do centro')).length, 2);
+    assert.equal((await P.procurar('47 0000-0000 panvel')).length, 2, 'número sem WhatsApp: procura pelo nome'); assert.equal((await P.procurar('47 0000-0000')).length, 0); assert.equal((await P.procurar('Ana')).length, 2, 'a mesma pessoa não aparece duas vezes');
+    // tirar da lista não mexe no contato; dá para pôr de volta
+    await menu.abrir('resolver'); await toca('Tirar alguém'); await toca('🗑️ unifique'); assert.match(ult().titulo, /^✅ Tirei unifique/); await menu.abrir('resolver'); assert.ok(!ult().opcoes.includes('unifique')); assert.ok(contatos.some((c) => c.apelido === 'unifique'));
+    await toca('Tirar alguém'); await toca('Pôr de volta'); await toca('unifique'); assert.ok(ult().opcoes.includes('unifique'));
   } finally { definirRemoto(null); for (const a of Object.keys(estado.missoes)) P.pausar(a); }
 });
