@@ -2275,7 +2275,10 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
     perguntar: (titulo, opcoes) => avisos.telaMenu(titulo, opcoes),
     cmd: (texto) => comandoGrupoTeste(texto),
     f: {
-      contas: () => { const p = contas.doPainel(); return { aPagar: p.aPagar, aReceber: p.aReceber }; },
+      contas: () => { // as de agora e as do mês que vem, que dá para pagar adiantado
+        const p = contas.doPainel(), q = contas.projecao() || { contas: [], entra: [] }, junta = (x, y) => [...x, ...y.filter((i) => !x.some((j) => j.n === i.n))].filter((i) => i.n);
+        return { aPagar: junta(p.aPagar, q.contas), aReceber: junta(p.aReceber, q.entra) };
+      },
       novaConta: (d) => { const r = contas.nova({ ...d, valor: Number(d.valor).toFixed(2).replace('.', ',') }); return (r.ok ? '✅ ' : '⚠️ ') + r.texto; },
       projecao: () => contas.textoProjecao(),
       buscarFatura: (qual) => busca.buscarUma(qual),
