@@ -751,9 +751,9 @@ test('detalhes: mercado resume nota e ofertas sem cortar os dados salvos ou a li
   const estado = {}, salvarEstado = () => {};
   const opcoes = criarOpcoes({ estado, salvarEstado });
   const itens = Array.from({ length: 6 }, (_, i) => ({ nome: `Item ${i + 1}`, preco_total: 10 - i, qtd: 1, un: 'un' }));
-  const ofertas = Array.from({ length: 5 }, (_, i) => ({ loja: `Loja ${i + 1}`, link: `https://example.com/oferta-${i + 1}`, preco_unit: i + 1, unidade: 'un' }));
+  const ofertas = Array.from({ length: 5 }, (_, i) => ({ loja: `Loja ${i + 1}`, link: `https://example.com/oferta-${i + 1}`, preco_total: i + 5, quantidade_total: 1, preco_unit: i + 5, unidade: 'un' }));
   let data = '11/12/2026';
-  const mercado = criarMercado({ estado, salvarEstado, opcaoChat: opcoes.ligado,
+  const mercado = criarMercado({ estado, salvarEstado, opcaoChat: opcoes.ligado, consultarPagina: async () => '',
     claude: async (_modelo, entrada, _sistema, { ferramentas }) => JSON.stringify(ferramentas === 'WebSearch,WebFetch'
       ? { ofertas } : entrada.startsWith('Leia a nota') ? { itens, data } : { produto: 'Café', preco: 10, unidade: 'un' }) });
   const foto = { downloadMedia: async () => ({ data: 'AAA=', mimetype: 'image/jpeg' }) };
@@ -3662,3 +3662,5 @@ test('gastos: Estudo/Trabalho existe em todo lugar e reclassificar só mexe no q
   const b = require('./banco').criarBanco({ estado, salvarEstado, extras, identifica, enviar: async () => {}, financas: { pluggyOk: () => true, transacoes: async () => trs } });
   const r = await b.reclassificar(); assert.match(r, /Descobri 1 de 2/); assert.match(r, /Faltam 1/); assert.ok(ia); assert.deepEqual(estado.extras.gastos.map((y) => y.cat), ['estudo e trabalho', 'outros', 'outros', 'lazer']);
 });
+
+require('./teste-casa');

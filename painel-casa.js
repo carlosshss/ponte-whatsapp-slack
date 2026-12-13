@@ -1,6 +1,7 @@
 'use strict';
 // O que o painel mostra e faz no dia a dia: pendências de hoje, contas, gastos sem categoria, estoque e preços.
 // Só números e nomes de itens: nada de conversas nem do cofre. Nunca compra nem paga: "Paguei" só marca.
+const { ofertasParaCasa } = require('./ofertas');
 const brl = (n) => 'R$ ' + Number(n || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const p2 = (n) => String(n).padStart(2, '0');
 const diaISO = (d = new Date()) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
@@ -24,10 +25,11 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
   }
 
   function dados() {
+    const estoque = extras ? extras.listaEstoque() : [];
     return {
       categorias: CATEGORIAS, aExplicar: aExplicar(),
       contas: contas ? contas.doPainel() : null, livre: contas && contas.livre ? contas.livre() : null, projecao: contas && contas.projecao ? contas.projecao() : null,
-      estoque: extras ? extras.listaEstoque() : [],
+      estoque, ofertasLocais: ofertasParaCasa(estado, estoque),
       precos: [...(mercado ? mercado.listaPainel() : []), ...(extras ? extras.vigiasPainel() : [])],
     };
   }
@@ -62,11 +64,13 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     }
     if (d.aExplicar.length) o.push({ icone: '❓', titulo: d.aExplicar.length === 1 ? 'Falta dizer o que foi 1 gasto' : `Falta dizer o que foram ${d.aExplicar.length} gastos`, texto: 'É só tocar na categoria.', acoes: [{ rotulo: 'Responder', aba: 'dinheiro' }] });
     for (const e of d.estoque.filter((x) => x.estado === 'acabou' || x.estado === 'acabando')) {
-      o.push({ icone: '🧺', titulo: `${maiuscula(e.nome)}: ${e.estado}`, texto: '', acoes: [{ rotulo: 'Já comprei', corpo: { acao: 'estoque', nome: e.nome, estado: 'tem' } }, { rotulo: 'Procurar preço', corpo: { acao: 'procurarNome', nome: e.nome }, depois: 'casa' }] });
+      o.push({ icone: '🧺', titulo: `${maiuscula(e.nome)}: ${e.estado}`, texto: '', acoes: [{ rotulo: 'Já comprei', corpo: { acao: 'estoque', nome: e.nome, estado: 'tem' } }, { rotulo: 'Procurar preço', corpo: { acao: 'procurarNome', nome: e.nome }, depois: 'casa/precos' }] });
     }
-    for (const p of d.precos.filter((x) => x.tipo === 'barato')) o.push({ icone: '🏷️', titulo: `Mais barato: ${p.nome}`, texto: p.texto, acoes: [p.link ? { rotulo: 'Abrir oferta', link: p.link } : { rotulo: 'Ver', aba: 'casa' }] });
+    for (const p of d.precos.filter((x) => ['barato', 'alvo'].includes(x.tipo) && (x.origem === 'link' || Date.now() - x.resultado?.conferido < 86400000))) {
+      o.push({ icone: '🏷️', titulo: `${p.tipo === 'alvo' ? 'Atingiu o preço-alvo' : 'Mais barato'}: ${p.nome}`, texto: p.texto, acoes: [p.link ? { rotulo: 'Abrir oferta', link: p.link } : { rotulo: 'Ver preços', aba: 'casa/precos' }] });
+    }
     const falhas = d.precos.filter((x) => x.tipo === 'falhou');
-    if (falhas.length) o.push({ icone: '🟠', titulo: 'A busca de preços falhou', texto: falhas[0].texto, acoes: [{ rotulo: 'Procurar agora', corpo: { acao: 'procurarTudo' }, depois: 'casa' }] });
+    if (falhas.length) o.push({ icone: '🟠', titulo: 'A busca de preços falhou', texto: falhas[0].texto, acoes: [{ rotulo: 'Procurar agora', corpo: { acao: 'procurarTudo' }, depois: 'casa/precos' }] });
     const esperando = (d.melhorias || []).filter((x) => x.esperaVoce);
     if (esperando.length) o.push({ icone: '🛠️', titulo: esperando.length === 1 ? '1 melhoria esperando você' : `${esperando.length} melhorias esperando você`, texto: esperando.slice(0, 3).map((x) => x.titulo || String(x.texto).slice(0, 45)).join(' · '), acoes: [{ rotulo: 'Ver', aba: 'melhorias' }] });
     if ((d.melhorias || []).some((x) => x.faltaReiniciar)) o.push({ icone: '🔄', titulo: 'Tem melhoria pronta para valer', texto: 'Falta só reiniciar o robô.', acoes: [{ rotulo: 'Ver', aba: 'melhorias' }] });
@@ -96,13 +100,35 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         salvarEstado(); return r(`${g.estab || 'Gasto'}: ${cat[1]}.`);
       }
       case 'explicar': return r(banco && (cat || c.cat === 'ignorar') && banco.comando(`explico ${id} ${cat ? cat[0] : 'ignorar'}`) ? (cat ? `Anotado em ${cat[1]}.` : 'Tirei da lista.') : '');
+
       case 'estoque': return r(extras && extras.marcarEstoque(nome, c.estado) && `${maiuscula(nome)}: ${c.estado}.`);
-      case 'estoqueNovo': return r(extras && nome && extras.marcarEstoque(nome, 'tem', { criar: true }) ? `${maiuscula(nome)} entrou na lista.` : 'Escreva o nome do item.');
+      case 'estoqueNovo': {
+        if (!extras || !nome) return { ok: false, texto: 'Escreva o nome do item.' };
+        const chave = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+        if (extras.listaEstoque().some((e) => chave(e.nome) === chave(nome))) return { ok: false, texto: 'Esse item já está no estoque. Busque pelo nome para alterar a situação.' };
+        return extras.marcarEstoque(nome, c.estado || 'tem', { criar: true })
+          ? r(`${maiuscula(nome)} entrou no estoque.`) : { ok: false, texto: 'Não consegui cadastrar. Confira o nome, a situação e o limite de 80 itens.' };
+      }
+      case 'estoqueQtd': return extras && extras.quantidadeEstoque(nome, c.qtd)
+        ? r(`Quantidade de ${nome} atualizada.`) : { ok: false, texto: 'Informe uma quantidade inteira de 0 a 999 para um item do estoque.' };
       case 'estoqueTirar': return r(extras && extras.tirarEstoque(nome) && `${maiuscula(nome)} saiu da lista.`);
-      case 'procurar': return r(mercado && mercado.procurarAgora([id]) && 'Procurando. Leva uns minutos e aparece aqui.');
-      case 'procurarTudo': return r(mercado && mercado.procurarAgora() ? 'Procurando. Leva uns minutos e aparece aqui.' : 'Nenhum produto para procurar.');
-      case 'procurarNome': return r(mercado && nome && mercado.acompanhar(nome) ? `Procurando preço de ${nome}. Leva uns minutos.` : 'Escreva o nome do produto.');
+      case 'procurar': {
+        if (!mercado) return r('');
+        if (mercado.procurarAgora([id])) return r('Busca agendada. O andamento aparece em Preços online.');
+        return mercado.listaPainel().some((p) => p.id === id) ? r('Essa busca já está na fila.') : r('');
+      }
+      case 'procurarTudo': {
+        const n = mercado ? mercado.procurarAgora() : 0;
+        return r(n ? `${n} ${n === 1 ? 'busca agendada' : 'buscas agendadas'}. Veja o andamento em Preços online.` : 'Nenhuma nova busca entrou na fila.');
+      }
+      case 'procurarNome': {
+        if (!mercado || !nome) return { ok: false, texto: 'Escreva o nome do produto.' };
+        return mercado.acompanhar(nome, { alvo: c.alvo }) ? r(`Busca de ${nome} agendada.`) : { ok: false, texto: 'Confira o preço-alvo ou libere uma vaga entre os 20 produtos acompanhados.' };
+      }
+      case 'precoAlvo': return mercado && mercado.definirAlvo(id, c.alvo)
+        ? r(c.alvo === '' ? 'Preço-alvo removido.' : 'Preço-alvo salvo.') : { ok: false, texto: 'Informe um preço-alvo maior que zero.' };
       case 'pararProduto': return r(mercado && mercado.parar(id) && 'Parei de acompanhar.');
+      case 'conferirVigia': return r(extras && extras.conferirVigia(id) && 'Conferindo o preço do anúncio.');
       case 'pararVigia': return r(extras && extras.tirarVigia(id) && 'Parei de acompanhar.');
       default: return { ok: false, texto: 'ação desconhecida' };
     }

@@ -99,16 +99,25 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     const hoje = new Date(), mAtual = ms[ms.length - 1];
     const totalMes = brl(gastos.filter((g) => mesDe(g.dia) === mAtual).reduce((a, g) => a + g.valor, 0));
     const dm = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0).getDate();
-    const mp = estado.mercadoProd || {};
-    const compras = (mp.compras || []);
-    const porItem = {};
-    const corte = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
-    for (const c of compras.filter((x) => x.dia >= corte)) { const k = c.nome.toLowerCase(); const e = (porItem[k] = porItem[k] || { nome: c.nome, vezes: 0, total: 0 }); e.vezes++; e.total += c.total; }
-    const maisCompra = Object.values(porItem).sort((a, b) => b.total - a.total).slice(0, 8).map((e) => ({ ...e, total: brl(e.total) }));
+    const diaLocal = (d) => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+    const diaHoje = diaLocal(hoje);
+    const inicio = new Date(hoje); inicio.setDate(inicio.getDate() - 89);
+    const corte = diaLocal(inicio);
+    const porItem = new Map();
+    for (const c of estado.mercadoProd?.compras || []) {
+      const nome = String(c?.nome || '').trim(), total = Number(c?.total);
+      if (!nome || !Number.isFinite(total) || total <= 0 || !(c.dia >= corte && c.dia <= diaHoje)) continue;
+      const k = nome.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ');
+      const e = porItem.get(k) || { nome, vezes: 0, total: 0, ultima: '', loja: '' };
+      e.vezes++;
+      e.total += total;
+      if (c.dia >= e.ultima) { e.ultima = c.dia; e.loja = c.loja || ''; }
+      porItem.set(k, e);
+    }
+    const maisCompra = [...porItem.values()].sort((a, b) => b.total - a.total).map((e) => ({ ...e, total: brl(e.total) }));
     const A = estado.avisos || {};
     // Água e calorias de hoje (bemestar) — só números do dia, nada de refeições detalhadas.
     const B = estado.bemestar || {};
-    const diaHoje = (() => { const d = new Date(), z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; })();
     const refHoje = (B.refeicoes || []).filter((r) => r.dia === diaHoje);
     const aguaHoje = ((B.agua && B.agua.copos) || []).filter((c) => c.dia === diaHoje).reduce((s, c) => s + (Number(c.ml) || 0), 0);
     const bemEstar = {

@@ -185,7 +185,46 @@ select:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
 .rodape-preco > .botoes { margin: 0; }
 .rodape-preco > details { margin: 5px 0 0; }
 .rodape-preco > details > summary { width: fit-content; }
+.casa-nav { flex-wrap: wrap; }
+.casa-nav a { flex: 0 0 auto; }
+.casa-lista-acoes, .casa-avisos, .casa-precos-acoes { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0; }
+.casa-lista-acoes > .acao-secao { flex: 1 1 13rem; }
+.casa-lista-acoes .acao-secao > details { margin: 0; }
+.casa-lista-acoes .formulario-casa { margin-top: 10px; }
+.casa-lista-acoes strong { color: var(--tinta); }
+.reposicao { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.reposicao-item { background: var(--cartao); border: 1px solid var(--linha); border-radius: 12px; padding: 14px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.reposicao-item .botoes { margin: 0; justify-content: flex-end; }
+.reposicao-nome { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; overflow-wrap: anywhere; }
+.casa-vazio { display: grid; gap: 8px; }
+.casa-vazio .bt { justify-self: start; }
+.casa-estoque-item, .casa-oferta { margin: 0; min-width: 0; }
+.casa-estoque-item .linha { align-items: start; gap: 8px; }
+.casa-estoque-item .etiqueta { flex: 0 0 auto; }
+.casa-estoque-item .tres { margin: 12px 0 0; }
+.casa-estoque-item summary { width: fit-content; }
+.casa-oferta { display: grid; gap: 7px; }
+.casa-oferta .linha { align-items: baseline; }
+.casa-oferta strong { white-space: nowrap; color: var(--tinta); font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.casa-oferta .etiqueta { justify-self: start; }
+.casa-fontes { margin: 6px 0 12px; padding-left: 1.25em; color: var(--suave); }
+.formulario-casa { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; width: 100%; }
+.formulario-casa > label { flex: 1 1 10rem; }
+.formulario-casa > label > :is(input, select) { width: 100%; margin: 4px 0 0; }
+.casa-precos-acoes > .acao-secao { flex: 1 1 13rem; }
+.casa-precos-acoes .acao-secao > details { margin: 0; }
+.casa-precos-acoes details .formulario-casa { margin: 8px 0; }
+.rodape-preco .formulario-casa { margin: 8px 0; }
+.casa-mais-compras { margin-top: 12px; }
+@media (max-width: 640px) {
+  .reposicao-item { grid-template-columns: minmax(0, 1fr); }
+  .reposicao-item .botoes { justify-content: flex-start; }
+  .reposicao-item .botoes .bt, .reposicao-item .botoes button { flex-grow: 1; }
+  .casa-nav { gap: 6px; }
+  .casa-nav a { padding-inline: 9px; }
+}
 .tabela-compras { width: 100%; text-align: left; border-collapse: collapse; }
+.tabela-compras small { display: block; margin-top: 3px; font-weight: 420; }
 .tabela-compras th, .tabela-compras td { padding: 12px 14px; border-bottom: 1px solid var(--linha); }
 .tabela-compras thead th { color: var(--suave); font-size: .81rem; }
 .tabela-compras tbody th { font-weight: 610; overflow-wrap: anywhere; line-height: 1.35; }

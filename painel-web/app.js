@@ -4,7 +4,7 @@ const raiz = document.getElementById('raiz'), recado = document.getElementById('
 let csrf = '', D = null, emAcao = false;
 const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['melhorias', '✧', 'Melhorias'], ['robo', '⚙︎', 'Robô']];
 const DESTINOS = {
-  hoje: ['atalhos', 'pendencias', 'agenda'], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco'], casa: ['estoque', 'precos', 'compras'],
+  hoje: ['atalhos', 'pendencias', 'agenda'], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco'], casa: ['lista', 'estoque', 'precos', 'ofertas', 'compras'],
   melhorias: ['em-andamento', 'historico', 'novo-pedido'], robo: ['conexao', 'preferencias', 'diagnostico'],
 };
 function destinoAtual() {
@@ -381,28 +381,21 @@ function abaDinheiro(d) {
 }
 
 // ---------- Casa ----------
-function campoNovo(chave, rotuloCampo, dica, rotulo, montar) {
-  const i = campo(chave, 'input', { placeholder: dica, autocomplete: 'off' });
-  const b = botao(rotulo, () => {
-    if (!i.value.trim()) { i.focus(); return null; }
-    return montar(i.value.trim());
-  }, { classe: 'on', chave: chave + '-enviar', aoDar: () => limparCampos(i) });
-  i.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) b.click(); });
-  return el('div', { class: 'cartao formulario-curto' }, el('label', {}, rotuloCampo, i), b);
-}
-
-let filtroEstoque = '';
 const ESTADOS_ESTOQUE = [['tem', 'Tem', ''], ['acabando', 'Acabando', 'b'], ['acabou', 'Acabou', 'c']];
 const normalizarBusca = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase();
+const combinaBusca = (texto, busca) => {
+  const alvo = normalizarBusca(texto);
+  return normalizarBusca(busca).split(/\s+/).every((t) => alvo.includes(t));
+};
 const quantidade = (n, singular, plural) => n + ' ' + (n === 1 ? singular : plural);
 function subsecoes(aba, atual, opcoes) {
   return el('nav', { class: 'subnav paginas', 'aria-label': 'Seções de ' + ABAS.find(([k]) => k === aba)[2] },
     opcoes.map(([parte, nome, n]) => el('a', { href: '#' + aba + '/' + parte, 'aria-current': parte === atual ? 'page' : null },
       nome, n > 0 ? el('span', { class: 'contagem' }, n) : null)));
 }
-function filtravel(id, dica, opcoes, linhas, classe, vazioOriginal, vazioFiltro) {
+function filtravel(id, dica, opcoes, linhas, classe, vazioOriginal, vazioFiltro, rotuloFiltro = 'Filtrar por situação') {
   const busca = campo(id + '-busca', 'input', { type: 'search', placeholder: dica, autocomplete: 'off', 'aria-label': dica });
-  const estado = campo(id + '-filtro', 'select', { 'aria-label': 'Filtrar por situação' });
+  const estado = campo(id + '-filtro', 'select', { 'aria-label': rotuloFiltro });
   const selecionado = rascunhos.get(id + '-filtro');
   for (const [k, nome] of opcoes) estado.append(el('option', { value: k }, nome));
   estado.value = opcoes.some(([k]) => k === selecionado) ? selecionado : '';
@@ -418,7 +411,7 @@ function filtravel(id, dica, opcoes, linhas, classe, vazioOriginal, vazioFiltro)
     const termo = normalizarBusca(busca.value).replace(/^#/, '');
     let n = 0;
     for (const l of linhas) {
-      l.no.hidden = !!estado.value && estado.value !== l.tipo || !normalizarBusca(l.termo).includes(termo);
+      l.no.hidden = !!estado.value && estado.value !== l.tipo || !combinaBusca(l.termo, termo);
       if (!l.no.hidden) n++;
     }
     resultado.textContent = quantidade(n, 'resultado', 'resultados');
@@ -432,136 +425,210 @@ function filtravel(id, dica, opcoes, linhas, classe, vazioOriginal, vazioFiltro)
   return [linhas.length ? el('div', { class: 'ferramentas' }, busca, estado,
     el('div', { class: 'resumo-filtro' }, resultado, limpar)) : null, grupo, semItens];
 }
-function estoqueDaCasa(estoque) {
-  const novo = campoNovo('novo-item', 'Adicionar ao estoque', 'Ex.: arroz', 'Adicionar', (nome) => ({ acao: 'estoqueNovo', nome }));
-  if (!estoque.length) return secao('estoque', 'Estoque', novo, el('div', { class: 'cartao' }, vazio('Sua lista está vazia.')));
-  const busca = campo('busca-estoque', 'input', { type: 'search', placeholder: 'Buscar por nome', autocomplete: 'off' });
-  const total = el('p', { class: 'suave', role: 'status' });
-  const semItens = vazio('Nenhum item com esse filtro.');
-  busca.addEventListener('input', atualizarFiltro);
-  const opcoes = [['', 'Todos'], ['acabou', 'Acabou'], ['acabando', 'Acabando'], ['tem', 'Tem']];
-  const ordem = new Map([['acabou', 0], ['acabando', 1], ['tem', 3]]);
-  const filtros = opcoes.map(([k, r]) =>
-    el('button', { type: 'button', class: 'filtro', 'data-foco': 'filtro-' + k, onclick: () => {
-      filtroEstoque = k;
-      atualizarFiltro();
-    } }, r, el('span', { class: 'suave' }, k ? estoque.filter((e) => e.estado === k).length : estoque.length)));
-  const linhas = [...estoque].sort((a, b) => (ordem.get(a.estado) ?? 2) - (ordem.get(b.estado) ?? 2) || a.nome.localeCompare(b.nome, 'pt-BR')).map((e) => {
-    const nome = maiuscula(e.nome);
-    const titulo = el('h3', { class: 'nome' }, nome);
-    const status = ESTADOS_ESTOQUE.find(([k]) => k === e.estado);
-    const remover = botao('Remover', { acao: 'estoqueTirar', nome: e.nome }, {
-      classe: 'leve', rotuloLongo: 'Remover ' + nome, pergunta: 'Tirar ' + nome + ' da lista?',
-    });
-    const controles = ESTADOS_ESTOQUE.map(([k, r, c]) => botao(r, { acao: 'estoque', nome: e.nome, estado: k }, {
-      classe: c, extra: { 'aria-pressed': String(e.estado === k) },
-    }));
-    const linha = el('article', { class: 'item estoque-item' }, el('div', { class: 'linha' },
-      titulo, el('span', { class: 'selo ' + (status?.[2] || '') }, status?.[1] || 'Sem estado')),
-    el('div', { class: 'tres', role: 'group', 'aria-label': 'Estoque de ' + nome }, controles),
-    dobra('gerir-estoque-' + e.nome, 'Opções do item', remover));
-    return { e, linha };
-  });
-  function atualizarFiltro() {
-    const termo = normalizarBusca(busca.value);
-    let visiveis = 0;
-    for (const { e, linha } of linhas) {
-      const visivel = (!filtroEstoque || filtroEstoque === e.estado) && normalizarBusca(e.nome).includes(termo);
-      linha.hidden = !visivel;
-      if (visivel) visiveis++;
-    }
-    filtros.forEach((b, i) => b.setAttribute('aria-pressed', String(filtroEstoque === opcoes[i][0])));
-    total.textContent = visiveis === estoque.length ? estoque.length + (estoque.length === 1 ? ' item' : ' itens') : visiveis + ' de ' + estoque.length + ' itens';
-    semItens.hidden = !!visiveis;
-  }
-  atualizarFiltro();
-  return secao('estoque', 'Estoque', el('div', { class: 'acao-secao' }, dobra('adicionar-estoque', 'Adicionar item ao estoque', novo)),
-    el('label', {}, 'Buscar no estoque', busca), el('div', { class: 'botoes estoque-filtros', role: 'group', 'aria-label': 'Filtrar estoque' }, filtros),
-    total, semItens, el('div', { class: 'grade-estoque' }, linhas.map(({ linha }) => linha)));
+
+function formularioCasa(chave, rotulo, montar, ...campos) {
+  const b = botao(rotulo, montar, { classe: 'on', chave: chave + '-enviar', aoDar: () => limparCampos(...campos.map(([_, c]) => c)) });
+  b.type = 'submit';
+  return el('form', { class: 'formulario-casa', onsubmit: (e) => e.preventDefault() },
+    campos.map(([r, c]) => el('label', {}, r, c)), b);
+}
+const campoCasa = (chave, atributos) => campo(chave, 'input', { autocomplete: 'off', ...atributos });
+const estoqueEmFalta = (e) => e.estado === 'acabou' || e.estado === 'acabando' || e.estado === 'pouco';
+const etiqueta = (texto, tom) => el('span', { class: 'etiqueta ' + tom }, texto);
+function estadoDoEstoque(e) {
+  if (e.estado === 'acabou') return etiqueta('Acabou', 'atencao');
+  if (estoqueEmFalta(e)) return etiqueta('Acabando', 'atencao');
+  return etiqueta(e.estado === 'tem' ? 'Em estoque' : 'Sem situação', e.estado === 'tem' ? 'bom' : 'neutro');
 }
 
+function novaEntradaEstoque(chave = 'novo-item', inicial = 'tem') {
+  const nome = campoCasa(chave, { placeholder: 'Ex.: arroz', required: true, maxlength: 60 });
+  const estado = campo(chave + '-estado', 'select');
+  estado.append(...[['tem', 'Em estoque'], ['acabando', 'Acabando'], ['acabou', 'Acabou']].map(([k, r]) => el('option', { value: k }, r)));
+  estado.value = rascunhos.get(chave + '-estado') || inicial;
+  return formularioCasa(chave, 'Adicionar', () => nome.value.trim() && { acao: 'estoqueNovo', nome: nome.value.trim(), estado: estado.value },
+    ['Nome do item', nome], ['Situação inicial', estado]);
+}
+function botaoBuscarCasa(nome) {
+  return botao('Buscar preço online', { acao: 'procurarNome', nome }, { depois: '#casa/precos', rotuloLongo: 'Buscar preço de ' + nome,
+    aoDar: () => { rascunhos.set('precos-busca', nome); rascunhos.delete('precos-filtro'); } });
+}
+function abrirOfertasDoItem(nome, n) {
+  return el('a', { href: '#casa/ofertas', class: 'bt', onclick: (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    rascunhos.set('ofertas-busca', nome);
+    rascunhos.delete('ofertas-filtro');
+  } }, quantidade(n, 'oferta local', 'ofertas locais'));
+}
+
+function listaDaCasa(estoque, locais) {
+  const baixos = estoque.filter(estoqueEmFalta).sort((a, b) => Number(b.estado === 'acabou') - Number(a.estado === 'acabou') || a.nome.localeCompare(b.nome, 'pt-BR'));
+  return secao('lista', 'Lista de compras',
+    el('div', { class: 'casa-lista-acoes' }, el('div', { class: 'acao-secao' },
+      dobra('adicionar-reposicao', 'Adicionar à lista', novaEntradaEstoque('novo-item-lista', 'acabou'))),
+      baixos.length ? el('strong', {}, quantidade(baixos.length, 'item para repor', 'itens para repor')) : null),
+    baixos.length ? el('ul', { class: 'reposicao' }, baixos.map((e) => {
+      const nome = maiuscula(e.nome), n = locais.filter((o) => o.itens.includes(e.nome)).length;
+      return el('li', { class: 'reposicao-item' }, el('div', { class: 'reposicao-nome' }, el('h3', {}, nome), estadoDoEstoque(e)),
+        el('div', { class: 'botoes' }, botao('Já comprei', { acao: 'estoque', nome: e.nome, estado: 'tem' }, { classe: 'on', rotuloLongo: 'Já comprei ' + nome }),
+          n ? abrirOfertasDoItem(e.nome, n) : null, botaoBuscarCasa(e.nome)));
+    })) : el('div', { class: 'estado-vazio casa-vazio' }, el('strong', {}, estoque.length ? 'Nada para repor agora.' : 'Seu estoque ainda está vazio.'),
+      el('p', {}, 'Itens marcados como Acabou ou Acabando aparecem aqui.'), estoque.length ? atalho('casa/estoque', 'Abrir estoque', 'bt') : null));
+}
+
+function estoqueDaCasa(estoque) {
+  const novo = novaEntradaEstoque();
+  const opcoes = [['', 'Todas as situações'], ['acabou', 'Acabou'], ['acabando', 'Acabando'], ['tem', 'Em estoque'], ['sem', 'Sem situação']];
+  const linhas = estoque.map((e) => {
+    const nome = maiuscula(e.nome), chave = 'qtd-' + e.nome;
+    const qtd = campoCasa(chave, { placeholder: e.qtd ?? 'Ex.: 2', inputmode: 'numeric', maxlength: 3, pattern: '[0-9]{1,3}', required: true });
+    const controles = ESTADOS_ESTOQUE.map(([k, r, c]) => botao(k === 'tem' ? 'Tem' : r, { acao: 'estoque', nome: e.nome, estado: k }, {
+      classe: c, extra: { 'aria-pressed': String(e.estado === k) },
+    }));
+    const no = el('article', { class: 'cartao casa-estoque-item' }, el('div', { class: 'linha' }, el('h3', { class: 'nome' }, nome), estadoDoEstoque(e)),
+      e.qtd != null ? el('p', { class: 'suave' }, 'Quantidade ' + e.qtd + ' · mínimo ' + e.minimo) : null,
+      el('div', { class: 'tres', role: 'group', 'aria-label': 'Estoque de ' + nome }, controles),
+      dobra('gerir-estoque-' + e.nome, 'Quantidade e opções',
+        formularioCasa(chave, 'Salvar', () => qtd.reportValidity() ? { acao: 'estoqueQtd', nome: e.nome, qtd: qtd.value } : null, ['Quantidade disponível', qtd]),
+        botao('Remover item', { acao: 'estoqueTirar', nome: e.nome }, { classe: 'leve', pergunta: 'Remover ' + nome + ' do estoque?', rotuloLongo: 'Remover ' + nome })));
+    return { termo: e.nome, tipo: e.estado || 'sem', no };
+  });
+  return secao('estoque', 'Estoque',
+    estoque.length ? el('div', { class: 'acao-secao' }, dobra('adicionar-estoque', 'Adicionar item', novo)) : novo,
+    filtravel('estoque', 'Buscar no estoque', opcoes, linhas, 'grade-estoque', 'Os itens cadastrados aparecem aqui.', 'Nenhum item corresponde à busca.'));
+}
+
+function avisosDeCasa(d) {
+  const a = d.avisos?.find((o) => o.chave === 'mercado');
+  if (!a) return null;
+  return el('div', { class: 'casa-avisos' }, etiqueta(a.ligado ? 'Avisos de mercado ligados' : 'Avisos de mercado desligados', a.ligado ? 'bom' : 'neutro'),
+    atalho('robo/preferencias', 'Ajustar avisos', 'bt'));
+}
 function abaCasa(d, parte) {
-  const x = d.dia || { estoque: [], precos: [] };
-  const o = [cabecalho('Casa'), subsecoes('casa', parte || 'estoque', [['estoque', 'Estoque'], ['precos', 'Preços'], ['compras', 'Compras registradas']])];
-  if (parte === 'compras') return [...o, comprasRegistradas(d.maisCompra || [])];
-  if (parte !== 'precos') {
-    o.push(estoqueDaCasa(x.estoque));
-    const be = d.bemEstar;
-    if (be && (be.refeicoes || be.aguaMl)) {
-      o.push(secao('bem-estar', 'Bem-estar hoje', el('div', { class: 'cartao numeros' },
-        el('div', {}, el('div', { class: 'suave' }, 'Água'), el('div', { class: 'g' }, be.aguaMl + ' ml'), be.metaAguaMl ? el('div', { class: 'suave' }, 'Meta ' + be.metaAguaMl + ' ml') : null),
-        el('div', {}, el('div', { class: 'suave' }, 'Calorias (estimativa)'), el('div', { class: 'g' }, be.kcal), be.metaKcal ? el('div', { class: 'suave' }, 'Meta ' + be.metaKcal) : null))));
-    }
-    return o;
+  const x = d.dia || {}, estoque = x.estoque || [], precos = x.precos || [];
+  const local = x.ofertasLocais || { ofertas: [], fontes: [] };
+  const pagina = parte || 'lista';
+  const nav = subsecoes('casa', pagina, [['lista', 'Lista de compras', estoque.filter(estoqueEmFalta).length],
+    ['estoque', 'Estoque'], ['precos', 'Preços online'], ['ofertas', 'Ofertas locais'], ['compras', 'Histórico']]);
+  nav.classList.add('casa-nav');
+  const o = [cabecalho('Casa'), nav];
+  if (pagina === 'compras') return [...o, comprasRegistradas(d.maisCompra || [])];
+  if (pagina === 'ofertas') return [...o, ofertasDaCasa(local, avisosDeCasa(d))];
+  if (pagina === 'precos') return [...o, precosDaCasa(precos, avisosDeCasa(d))];
+  if (pagina === 'lista') return [...o, listaDaCasa(estoque, local.ofertas)];
+  o.push(estoqueDaCasa(estoque));
+  const be = d.bemEstar;
+  if (be && (be.refeicoes || be.aguaMl)) {
+    o.push(secao('bem-estar', 'Bem-estar hoje', el('div', { class: 'cartao numeros' },
+      el('div', {}, el('div', { class: 'suave' }, 'Água'), el('div', { class: 'g' }, be.aguaMl + ' ml'), be.metaAguaMl ? el('div', { class: 'suave' }, 'Meta ' + be.metaAguaMl + ' ml') : null),
+      el('div', {}, el('div', { class: 'suave' }, 'Calorias (estimativa)'), el('div', { class: 'g' }, be.kcal), be.metaKcal ? el('div', { class: 'suave' }, 'Meta ' + be.metaKcal) : null))));
   }
-  const novo = campoNovo('novo-produto', 'Produto para acompanhar', 'Ex.: café torrado 500 g', 'Adicionar', (nome) => ({ acao: 'procurarNome', nome }));
-  const filtros = [['', 'Todas'], ['oferta', 'Com oferta'], ['conferir', 'Conferir'], ['sem', 'Sem oferta melhor'], ['busca', 'Aguardando busca'], ['falhou', 'Falha na busca']];
-  const itens = [...x.precos].sort((a, b) => estadoPreco(a).ordem - estadoPreco(b).ordem).map((p) => ({
-    termo: p.nome, tipo: estadoPreco(p).filtro, no: cartaoPreco(p),
+  return o;
+}
+
+function ofertasDaCasa(local, avisos) {
+  const { ofertas, fontes, ultimaLeitura } = local;
+  const data = (ms) => new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(ms);
+  const linhas = ofertas.map((o) => ({
+    termo: [o.produto, o.loja, ...o.itens].join(' '), tipo: o.loja,
+    no: el('article', { class: 'cartao casa-oferta' }, el('p', { class: 'suave' }, o.loja + ' · ' + o.origem),
+      el('div', { class: 'linha' }, el('h3', { class: 'nome' }, maiuscula(o.produto)), el('strong', {}, reais(o.preco))),
+      el('p', { class: 'suave' }, 'Recebida em ' + data(o.quando)), o.itens.length ? etiqueta('Na lista de compras', 'bom') : null),
   }));
-  return [...o, secao('precos', 'Preços acompanhados',
-    x.precos.length ? el('div', { class: 'acao-secao' }, dobra('adicionar-preco', 'Acompanhar produto', novo)) : novo,
-    filtravel('precos', 'Buscar produto', filtros, itens, 'grade-precos', 'Adicione um produto para procurar preços.', 'Nenhum produto corresponde a esses filtros.'))];
+  const lojas = [...new Set(ofertas.map((o) => o.loja))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+
+  return secao('ofertas', 'Ofertas locais',
+    el('p', { class: 'suave' }, 'Recebidas nas últimas 48 h. Confira a validade na loja.'),
+    filtravel('ofertas', 'Buscar produto ou loja', [['', 'Todas as lojas'], ...lojas.map((loja) => [loja, loja])], linhas,
+      'grade-precos', 'Nenhuma oferta local recente. As ofertas aparecem aqui quando chegam pelos grupos ou encartes.', 'Nenhuma oferta corresponde à busca.', 'Filtrar por loja'),
+    dobra('casa-fontes-ofertas', 'Fontes e avisos',
+      ultimaLeitura ? el('p', { class: 'suave' }, 'Última verificação dos grupos em ' + data(ultimaLeitura)) : null,
+      fontes.length ? el('ul', { class: 'casa-fontes' }, fontes.map((f) => el('li', {}, f.loja, f.ultima ? ' · ' + data(f.ultima) : ''))) : null, avisos));
+}
+
+function precosDaCasa(precos, avisos) {
+  const nome = campoCasa('novo-produto', { placeholder: 'Ex.: café torrado 500 g', required: true, maxlength: 60 });
+  const alvo = campoCasa('novo-produto-alvo', { placeholder: 'Ex.: 24,90', inputmode: 'decimal', maxlength: 12 });
+  const novo = formularioCasa('novo-produto', 'Acompanhar e buscar', () => nome.value.trim() && { acao: 'procurarNome', nome: nome.value.trim(), alvo: alvo.value.trim() },
+    ['Produto, marca e tamanho', nome], ['Preço máximo do pacote (opcional)', alvo]);
+  const filtros = [['', 'Todas as situações'], ['oferta', 'Com preço'], ['conferir', 'Conferir'], ['sem', 'Sem oferta melhor'], ['busca', 'Na fila ou buscando'], ['falhou', 'Falha na busca']];
+  const itens = [...precos].sort((a, b) => estadoPreco(a).ordem - estadoPreco(b).ordem).map((p) => ({
+    termo: [p.nome, p.marca, p.resultado?.loja].filter(Boolean).join(' '), tipo: estadoPreco(p).filtro, no: cartaoPreco(p),
+  }));
+  const atualizaveis = precos.some((p) => p.origem !== 'link' && !['fila', 'buscando'].includes(p.tipo));
+  return secao('precos', 'Preços online', avisos,
+    el('div', { class: 'casa-precos-acoes' }, precos.length ? el('div', { class: 'acao-secao' }, dobra('adicionar-preco', 'Acompanhar produto', novo)) : novo,
+      atualizaveis ? botao('Atualizar todos os produtos', { acao: 'procurarTudo' }) : null),
+    filtravel('precos', 'Buscar produto, marca ou loja', filtros, itens, 'grade-precos', 'Adicione um produto para iniciar uma busca.', 'Nenhum produto corresponde a esses filtros.'));
 }
 
 function estadoPreco(p) {
-  if (p.tipo === 'barato') return { filtro: 'oferta', selo: p.origem === 'link' ? 'Chegou ao preço-alvo' : 'Abaixo do preço pago', tom: 'bom', ordem: 0 };
-  if (p.tipo === 'achou') return { filtro: 'oferta', selo: 'Preço encontrado', tom: 'bom', ordem: 1 };
-  if (p.tipo === 'conferir') return { filtro: 'conferir', selo: 'Conferir embalagem', tom: 'atencao', ordem: 2 };
-  if (p.tipo === 'falhou') return { filtro: 'falhou', selo: 'Falha na busca', tom: 'atencao', ordem: 3 };
-  if (p.tipo === 'buscando') return { filtro: 'busca', selo: 'Buscando', tom: 'info', ordem: 4 };
-  if (p.tipo === 'nunca') return { filtro: 'busca', selo: 'Ainda sem busca', tom: 'neutro', ordem: 5 };
-  return { filtro: 'sem', selo: p.origem === 'link' ? 'Acima do preço-alvo' : 'Sem oferta melhor', tom: 'neutro', ordem: 6 };
+  if (p.tipo === 'alvo') return { filtro: 'oferta', selo: p.resultado?.conferido ? 'Preço-alvo atingido' : 'No alvo, a conferir', tom: p.resultado?.conferido ? 'bom' : 'info', ordem: 0 };
+  if (p.tipo === 'barato') return { filtro: 'oferta', selo: p.origem === 'link' ? 'Preço-alvo atingido' : 'Abaixo do preço pago', tom: 'bom', ordem: 1 };
+  if (p.tipo === 'acima') return { filtro: 'sem', selo: 'Acima do preço-alvo', tom: 'neutro', ordem: 8 };
+  if (p.tipo === 'achou') return { filtro: 'oferta', selo: 'Preço encontrado', tom: 'info', ordem: 2 };
+  if (p.tipo === 'conferir') return { filtro: 'conferir', selo: 'Conferir preço e embalagem', tom: 'atencao', ordem: 3 };
+  if (p.tipo === 'falhou') return { filtro: 'falhou', selo: 'Falha na busca', tom: 'atencao', ordem: 4 };
+  if (p.tipo === 'buscando') return { filtro: 'busca', selo: 'Buscando', tom: 'info', ordem: 5 };
+  if (p.tipo === 'fila') return { filtro: 'busca', selo: 'Na fila', tom: 'neutro', ordem: 6 };
+  if (p.tipo === 'nunca') return { filtro: 'busca', selo: 'Ainda sem busca', tom: 'neutro', ordem: 7 };
+  return { filtro: 'sem', selo: p.alvo || p.origem === 'link' ? 'Aguardando o preço-alvo' : 'Sem oferta melhor', tom: 'neutro', ordem: 8 };
 }
-const etiqueta = (texto, tom) => el('span', { class: 'etiqueta ' + tom }, texto);
 function cartaoPreco(p) {
   const s = estadoPreco(p), produto = p.origem !== 'link', chave = 'preco-' + p.origem + '-' + p.id;
-  const preco = p.resultado && s.filtro === 'oferta' ? p.resultado : null;
-  const resumo = preco ? preco.loja : p.tipo === 'conferir' ? 'A quantidade do anúncio pode ser diferente da sua.' : p.texto;
-  const abrivel = !produto || s.filtro === 'oferta';
-  const link = p.link && abrivel ? linkExterno(p.link, produto ? 'Ver oferta' : 'Abrir anúncio', s.filtro === 'oferta' ? 'bt on' : 'bt') : null;
-  const conferir = produto && ['conferir', 'nada'].includes(p.tipo) && p.link
-    ? linkExterno(p.link, p.tipo === 'conferir' ? 'Conferir anúncio' : 'Ver anúncio encontrado', 'bt') : null;
-  const gerir = botao('Parar de acompanhar', { acao: produto ? 'pararProduto' : 'pararVigia', id: p.id },
-    { classe: 'leve', pergunta: 'Parar de acompanhar ' + p.nome + '?', rotuloLongo: 'Parar de acompanhar ' + p.nome });
+  const preco = p.resultado, ocupado = ['fila', 'buscando'].includes(p.tipo);
+  const escolha = p.link && (!produto || s.filtro === 'oferta') ? linkExterno(p.link, 'Abrir anúncio', s.filtro === 'oferta' ? 'bt on' : 'bt') : null;
+  const conferir = produto && !escolha && p.link ? linkExterno(p.link, 'Conferir anúncio', 'bt') : null;
+  const alvo = campoCasa(chave + '-alvo', { inputmode: 'decimal', placeholder: 'Sem preço-alvo', maxlength: 12 });
+  if (!rascunhos.has(chave + '-alvo') && p.alvo != null) alvo.value = String(p.alvo).replace('.', ',');
+  const alvoForm = produto ? formularioCasa(chave + '-alvo', 'Salvar preço-alvo', () => ({ acao: 'precoAlvo', id: p.id, alvo: alvo.value.trim() }),
+    ['Preço máximo do pacote', alvo]) : null;
   return el('article', { class: 'cartao cartao-preco' },
     el('div', { class: 'cabeca-preco' }, etiqueta(s.selo, s.tom), el('h3', { class: 'nome' }, maiuscula(p.nome))),
     el('div', { class: 'leitura-preco' },
-      preco ? el('p', { class: 'preco-medida' }, el('strong', {}, reais(preco.valor)), preco.unidade
-        ? el('span', { class: 'suave' }, 'por ' + (preco.unidade === 'un' ? 'unidade' : preco.unidade)) : null) : null,
-      resumo ? el('p', { class: 'suave' }, resumo) : null,
-      p.pago ? el('p', { class: 'preco-referencia' }, p.pago) : null),
-    el('div', { class: 'rodape-preco' }, el('div', { class: 'botoes' }, link,
-      produto ? botao(p.tipo === 'buscando' ? 'Buscando…' : 'Procurar agora', { acao: 'procurar', id: p.id }, { extra: { disabled: p.tipo === 'buscando' }, rotuloLongo: 'Procurar preço de ' + p.nome }) : null),
-    dobra(chave, 'Detalhes da busca', resumo !== p.texto ? el('p', { class: 'suave' }, p.texto) : null, el('div', { class: 'botoes' }, conferir, gerir))));
+      preco ? el('p', { class: 'preco-medida' }, el('strong', {}, reais(preco.valor)), preco.unidade ? el('span', { class: 'suave' }, 'por ' + (preco.unidade === 'un' ? 'unidade' : preco.unidade)) : null) : null,
+      preco ? el('p', { class: 'suave' }, preco.loja + (preco.similar ? ' · Similar' : '') + ' · ' + (p.tipo === 'falhou' || ocupado ? 'Resultado anterior' : preco.conferido ? 'Preço conferido' : p.verificando ? 'Conferindo anúncio' : 'Preço publicado')) : null,
+      preco?.total && preco.total !== preco.valor ? el('p', { class: 'suave' }, 'Total do anúncio ' + reais(preco.total)) : null,
+      p.pago ? el('p', { class: 'preco-referencia' }, p.pago) : null,
+      p.alvo ? el('p', { class: 'preco-referencia' }, 'Seu preço-alvo ' + reais(p.alvo)) : null,
+      !preco || ['buscando', 'fila', 'falhou', 'conferir'].includes(p.tipo) ? el('p', { class: 'suave' }, p.texto) : null),
+    el('div', { class: 'rodape-preco' }, el('div', { class: 'botoes' }, escolha,
+      botao(ocupado ? s.selo + '…' : produto ? 'Buscar de novo' : 'Conferir agora', { acao: produto ? 'procurar' : 'conferirVigia', id: p.id }, { extra: { disabled: ocupado }, rotuloLongo: 'Buscar preço de ' + p.nome })),
+    dobra(chave, 'Detalhes da busca', preco && !['buscando', 'fila', 'falhou', 'conferir'].includes(p.tipo) ? el('p', { class: 'suave' }, p.texto) : null,
+      p.alternativas?.length ? el('ul', { class: 'casa-fontes' }, p.alternativas.map((a) => el('li', {}, a.loja + ' · ' + reais(a.valor) + ' por ' + a.unidade + (a.similar ? ' · Similar' : ''), ' ', a.link ? linkExterno(a.link, 'Anúncio') : null))) : null,
+      alvoForm, el('div', { class: 'botoes' }, conferir, botao('Parar de acompanhar', { acao: produto ? 'pararProduto' : 'pararVigia', id: p.id },
+        { classe: 'leve', pergunta: 'Parar de acompanhar ' + p.nome + '?', rotuloLongo: 'Parar de acompanhar ' + p.nome })))));
 }
 
 function comprasRegistradas(compras) {
-  const titulo = 'Compras registradas';
-  if (!compras.length) return secao('compras', titulo, el('p', { class: 'estado-vazio' }, 'Nenhuma compra registrada nos últimos 90 dias.'));
-  const busca = campo('compras-busca', 'input', { type: 'search', 'aria-label': 'Buscar produto comprado', placeholder: 'Buscar produto comprado' });
+  if (!compras.length) return secao('compras', 'Histórico de compras', el('p', { class: 'estado-vazio' }, 'Nenhum item de nota fiscal registrado nos últimos 90 dias. Envie uma foto ou um PDF com a legenda “nota” no WhatsApp.'));
+  const busca = campoCasa('compras-busca', { type: 'search', 'aria-label': 'Buscar por produto ou loja', placeholder: 'Buscar por produto ou loja' });
   const criterio = campo('compras-ordem', 'select', { 'aria-label': 'Ordenar compras por' });
-  criterio.append(el('option', { value: 'valor' }, 'Maior gasto'), el('option', { value: 'frequencia' }, 'Mais registros'));
+  criterio.append(el('option', { value: 'valor' }, 'Maior gasto'), el('option', { value: 'frequencia' }, 'Mais registros'), el('option', { value: 'recente' }, 'Compra mais recente'));
   criterio.value = rascunhos.get('compras-ordem') || 'valor';
   const linhas = el('tbody');
   const tabela = el('div', { class: 'lista' }, el('table', { class: 'tabela-compras' }, el('thead', {},
     el('tr', {}, el('th', { scope: 'col' }, 'Produto'), el('th', { scope: 'col' }, 'Registros'), el('th', { scope: 'col' }, 'Total gasto'))), linhas));
   const contagem = el('span', { class: 'suave', role: 'status' });
   const semItens = el('p', { class: 'estado-vazio' }, 'Nenhum produto encontrado.');
+  let limite = 20;
+  const mais = el('button', { type: 'button', class: 'casa-mais-compras', onclick: () => { limite += 20; atualizar(); } }, 'Mostrar mais produtos');
   function atualizar() {
-    const termo = normalizarBusca(busca.value);
-    const itens = compras.filter((m) => normalizarBusca(m.nome).includes(termo));
+    const itens = compras.filter((m) => combinaBusca(m.nome + ' ' + (m.loja || ''), busca.value));
     if (criterio.value === 'frequencia') itens.sort((a, b) => b.vezes - a.vezes);
-    linhas.replaceChildren(...itens.map((m) => el('tr', {}, el('th', { scope: 'row' }, maiuscula(m.nome)), el('td', {}, m.vezes), el('td', { class: 'valor' }, reais(m.total)))));
+    if (criterio.value === 'recente') itens.sort((a, b) => (b.ultima || '').localeCompare(a.ultima || ''));
+    linhas.replaceChildren(...itens.slice(0, limite).map((m) => el('tr', {}, el('th', { scope: 'row' }, maiuscula(m.nome),
+      m.ultima ? el('small', { class: 'suave' }, diaMes(m.ultima) + (m.loja ? ' · ' + m.loja : '')) : null),
+      el('td', {}, m.vezes), el('td', { class: 'valor' }, reais(m.total)))));
     tabela.hidden = !itens.length;
     semItens.hidden = !!itens.length;
+    mais.hidden = itens.length <= limite;
     contagem.textContent = quantidade(itens.length, 'produto', 'produtos');
   }
-  busca.addEventListener('input', atualizar);
-  criterio.addEventListener('input', atualizar);
+  for (const c of [busca, criterio]) c.addEventListener('input', () => { limite = 20; atualizar(); });
   atualizar();
-  return secao('compras', titulo, el('p', { class: 'suave' }, 'Produtos com maior gasto nos últimos 90 dias.'),
-    el('div', { class: 'ferramentas' }, busca, criterio, contagem), tabela, semItens);
+  return secao('compras', 'Histórico de compras', el('p', { class: 'suave' }, 'Itens das notas fiscais dos últimos 90 dias.'),
+    el('div', { class: 'ferramentas' }, busca, criterio, contagem), tabela, mais, semItens);
 }
 
 // ---------- Melhorias ----------
@@ -987,7 +1054,8 @@ function dadosVisiveis(aba, parte) {
   const d = D;
   if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar];
   if (aba === 'dinheiro') return [d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco];
-  if (aba === 'casa') return parte === 'precos' ? d.dia?.precos : parte === 'compras' ? d.maisCompra : [d.dia?.estoque, d.bemEstar];
+  if (aba === 'casa') return [d.dia?.estoque, parte === 'compras' ? d.maisCompra : null, parte === 'precos' ? d.dia?.precos : null,
+    ['', 'lista', 'ofertas'].includes(parte) ? d.dia?.ofertasLocais : null, parte === 'estoque' ? d.bemEstar : null, d.avisos];
   if (aba === 'melhorias') return d.melhorias;
   const s = d.servidor || {};
   return [s.estacao, s.memoria?.total ? Math.round((1 - s.memoria.livre / s.memoria.total) * 100) : null, s.disco, s.nome,
@@ -1054,7 +1122,7 @@ function desenhar({ navegar = false } = {}) {
 
 function agendarLeitura() {
   clearTimeout(logo);
-  const andamento = D?.banco?.carregando || D?.dia?.precos.some((p) => p.tipo === 'buscando')
+  const andamento = D?.banco?.carregando || D?.dia?.precos?.some((p) => p.verificando || ['buscando', 'fila'].includes(p.tipo))
     || D?.melhorias?.some((m) => m.estado === 'fazendo');
   logo = setTimeout(() => {
     if (csrf && !emAcao && document.visibilityState === 'visible') carregar();
@@ -1071,7 +1139,6 @@ function abrirLogin(msg, semSenha) {
   D = null;
   telaAtual = '';
   registro = null;
-  filtroEstoque = '';
   ultimaLeitura = null;
   falhaLeitura = false;
   clearTimeout(logo);

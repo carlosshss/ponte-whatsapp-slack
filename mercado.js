@@ -27,7 +27,7 @@ const SIS_NOTA = `Você lê notas fiscais e cupons de compras (supermercado, pet
 {"loja":"nome","data":"dd/mm/aaaa ou null","total":0,"itens":[{"nome":"nome legível do produto","qtd":1,"un":"un|kg|g|L|ml","preco_total":0,"categoria":"mercado|gatos|carro|construção|saúde|combustível|casa e contas|outros","pacote_qtd":0,"pacote_un":"kg|g|L|ml|un"}]}
 "preco_total" é o valor pago pelo item (quantidade x preço). "categoria": mercado = alimentos, bebidas, limpeza e higiene; gatos = ração, areia e produtos de pet; carro = peças, óleo, pneus; construção = material de obra. "pacote_qtd"/"pacote_un" = o tamanho da embalagem se estiver no nome (ex.: ÓLEO SOYA 900ML → 900 e ml); senão 0. Não invente itens nem valores: o que não for legível, omita. "total" é o valor total da nota.`;
 
-function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async () => false, adicionarGasto = () => {}, aoComprar = () => {}, log = () => {}, opcaoChat = () => false }) {
+function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async () => false, adicionarGasto = () => {}, aoComprar = () => {}, log = () => {}, opcaoChat = () => false, consultarPagina = buscarPagina }) {
   const M = (estado.mercadoProd = estado.mercadoProd || {});
   M.itens = M.itens || []; M.seq = M.seq || 0; M.compras = M.compras || []; M.notas = M.notas || [];
   M.fotosPend = M.fotosPend || []; M.fotoSeq = M.fotoSeq || 0; M.fotosRespondidas = M.fotosRespondidas || [];
@@ -79,139 +79,193 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     const vieram = (Array.isArray(r.ofertas) ? r.ofertas : []).filter(Boolean);
     // Referência de tamanho (base): produto de 15 kg aceita similar de 10 a 12 kg, mas não de 1 kg nem 40 kg.
     const ref = paraBase(Number(item.qtd) || 1, item.un);
-    const base = String(item.base || 'un').toLowerCase();
-    const of = vieram.filter((o) => {
-      if (!o || !o.link || !/^https?:\/\//.test(o.link)) return false;
-      if (/\/(busca|search|s\?|lista)|lista\.mercadolivre|[?&](q|k|keyword)=/i.test(o.link)) return false;
-      if (!(Number(o.preco_unit) > 0)) return false;
-      if (String(o.unidade || '').toLowerCase() !== base) return false;
-      // Similar só entra se for mais barato por unidade: é para economizar, não para trocar de produto.
-      if (o.similar && item.pagoUnit > 0 && Number(o.preco_unit) >= item.pagoUnit) return false;
-      if (base !== 'un' && Number(o.quantidade_total) > 0 && ref.q > 0) {
-        const razao = Number(o.quantidade_total) / ref.q;
-        if (razao < 0.5 || razao > 2) return false;
-      }
-      return true;
-    })
-      .map((o) => ({ loja: String(o.loja || '').slice(0, 40), titulo: String(o.titulo || '').slice(0, 100), preco_total: Number(o.preco_total) || 0, preco_unit: Number(o.preco_unit), quantidade_total: Number(o.quantidade_total) || 0, unidade: o.unidade || item.base, link: String(o.link), similar: !!o.similar, obs: String(o.obs || '').slice(0, 120) }))
-      .sort((a, b) => a.preco_unit - b.preco_unit)
-      // A mesma loja repetindo o mesmo preço (dois links do mesmo produto) não ajuda: fica só um.
-      .filter((o, i, arr) => arr.findIndex((x) => x.loja === o.loja && Math.abs(x.preco_unit - o.preco_unit) < 0.005 && !!x.similar === !!o.similar) === i)
-      .slice(0, 5);
-    item.ultimoCheck = Date.now(); item.ofertas = of;
-    // quantas vieram e por que saíram: sem isso não dá para saber se o filtro está rigoroso demais
-    item.filtro = { vieram: vieram.length, outraUnidade: vieram.filter((o) => String(o.unidade || '').toLowerCase() !== base).length, ficaram: of.length };
-    log(`mercado ${item.id}: vieram ${vieram.length}, ficaram ${of.length}, outra unidade ${item.filtro.outraUnidade}`);
-    salvarEstado();
-    return of;
-  }
-
-  // "Esgotado", "oferta encerrada", "currently unavailable": a promoção que o dono viu no painel
-  // pode ter acabado. A página é a fonte: se ela diz isso, a oferta não vale mais.
-  const ENCERRADA = /(esgotad|indispon[íi]vel|oferta\s+(expirad|encerrad)|promo[çc][ãa]o\s+(expirad|encerrad)|currently unavailable|out of stock|no longer available|p[áa]gina n[ãa]o encontrada)/i;
-  /** Confere até `limite` links: derruba a oferta se a página diz que acabou e atualiza o preço se mudou. */
-  async function conferirLinks(item, of, limite = 2) {
-    for (const o of of.slice(0, limite)) {
-      if (!/^https?:\/\//.test(o.link)) continue;
-      try {
-        const html = await buscarPagina(o.link, 1, 6000);
-        if (ENCERRADA.test(String(html || '').slice(0, 400000))) {
-          o.expirada = true;
-          log(`mercado ${item.id}: oferta encerrada em ${o.loja}`);
-          continue;
-        }
-        const p = extrairPreco(html);
-        if (p > 0 && Number(o.quantidade_total) > 0) { o.preco_total = p; o.preco_unit = p / Number(o.quantidade_total); o.conferido = Date.now(); }
-      } catch { /* site fora do ar ou bloqueio: mantém a oferta */ }
+    const base = ref.un;
+    const of = [];
+    for (const o of vieram) {
+      const link = String(o.link || '');
+      if (!/^https:\/\//i.test(link) || /\/(busca|search|s\?|lista)|lista\.mercadolivre|[?&](q|k|keyword)=/i.test(link)) continue;
+      const un = String(o.unidade || '').toLowerCase();
+      if (!['kg', 'g', 'l', 'ml', 'un'].includes(un)) continue;
+      const total = Number(o.preco_total), unitario = Number(o.preco_unit);
+      const quantidade = Number(o.quantidade_total) || total / unitario;
+      const medida = paraBase(quantidade, un);
+      if (medida.un !== base || !Number.isFinite(medida.q) || medida.q <= 0 || !Number.isFinite(total) || total <= 0) continue;
+      const unit = total / medida.q;
+      const temMedida = base !== 'un' || item.qtd > 1;
+      if (temMedida && (medida.q < ref.q * 0.5 || medida.q > ref.q * 2)) continue;
+      const similar = !!o.similar || (temMedida && Math.abs(medida.q - ref.q) > 0.001);
+      if (similar && item.pagoUnit > 0 && unit >= item.pagoUnit) continue;
+      of.push({
+        loja: String(o.loja || 'Loja informada no anúncio').slice(0, 60), titulo: String(o.titulo || item.nome).slice(0, 110),
+        preco_total: total, preco_unit: unit, quantidade_total: medida.q, unidade: base, link, similar, obs: String(o.obs || '').slice(0, 140),
+      });
     }
-    return of.filter((o) => !o.expirada);
+    of.sort((a, b) => a.preco_unit - b.preco_unit);
+    const distintas = of.filter((o, i) => of.findIndex((x) => x.loja === o.loja && Math.abs(x.preco_unit - o.preco_unit) < 0.005 && x.similar === o.similar) === i).slice(0, 5);
+    item.ultimoCheck = Date.now(); item.ofertas = distintas;
+    // quantas vieram e por que saíram: sem isso não dá para saber se o filtro está rigoroso demais
+    item.filtro = { vieram: vieram.length, outraUnidade: vieram.filter((o) => paraBase(1, o.unidade).un !== base).length, ficaram: distintas.length };
+    log(`mercado ${item.id}: vieram ${vieram.length}, ficaram ${distintas.length}, outra unidade ${item.filtro.outraUnidade}`);
+    return distintas;
   }
 
-  // ---------- situação da busca (o painel mostra) ----------
-  const buscando = new Set();
-  /** Menos de 40% do preço pago quase sempre é unidade trocada (uma folha contra o pacote inteiro): não vale como "mais barato". */
+  const diaMs = 24 * 3600000;
+  const ENCERRADA = /schema\.org\/(?:OutOfStock|SoldOut|Discontinued)|(?:produto|item|anúncio)\s+(?:esgotado|indisponível)|(?:oferta|promoção)\s+(?:expirada|encerrada)|currently unavailable|out of stock|no longer available|página não encontrada/i;
+  const buscas = new Map(), buscando = new Set(), verificacoes = new Map(), avisando = new Set();
+  const alvoUnitario = (i) => i.alvo > 0 ? i.alvo / paraBase(i.qtd, i.un).q : 0;
+  const limiteDeAviso = (i) => alvoUnitario(i) || (i.pagoUnit > 0 ? i.pagoUnit * 0.95 : 0);
+  const noAlvo = (i, o) => i.alvo > 0 && o.preco_total <= i.alvo && o.preco_unit <= alvoUnitario(i);
+  const recente = (o) => o.conferido > 0 && Date.now() - o.conferido < diaMs;
   const estranha = (i, o) => i.pagoUnit > 0 && o.preco_unit < i.pagoUnit * 0.4;
+  const valida = (i, o) => Number.isFinite(o.preco_unit) && o.preco_unit > 0 && !o.expirada && !o.divergiu && !estranha(i, o);
+  const publicadas = (i) => (i.ofertas || []).filter((o) => !o.expirada).sort((a, b) => a.preco_unit - b.preco_unit);
+  const preferida = (i) => {
+    const of = publicadas(i), validas = of.filter((o) => valida(i, o));
+    return validas.find((o) => recente(o) && noAlvo(i, o)) || validas[0] || of[0];
+  };
   const motivo = (e) => { const t = String((e && e.message) || e); return (e && e.limiteUso) || /limit/i.test(t) ? 'o Claude chegou no limite de uso' : /authenticat|oauth|login/i.test(t) ? 'o Claude precisa de novo login' : /tempo|timeout|demor/i.test(t) ? 'a pesquisa demorou demais' : /JSON/i.test(t) ? 'a resposta veio incompleta' : 'deu um erro na pesquisa'; };
-  /** Toda busca passa por aqui: a data do último sucesso só muda quando dá certo. */
-  async function procurar(item) {
-    const b = (item.busca = item.busca || {});
-    b.tentativa = Date.now(); buscando.add(item.id);
-    try {
-      const of = await buscar(item);
-      b.sucesso = Date.now(); b.erro = ''; b.proxima = Date.now() + 24 * 3600000;
-      // Confere as ofertas em segundo plano (página pode ter acabado depois da busca). Não segura a
-      // resposta: a busca já é lenta e a lista sai agora; quando a conferência termina, o estado é
-      // corrigido e a próxima leitura do painel já mostra as ofertas vivas.
-      Promise.race([
-        conferirLinks(item, of, 2),
-        new Promise((ok) => { const t = setTimeout(() => ok(null), 6000); if (t.unref) t.unref(); }),
-      ]).then((vivas) => {
-        if (Array.isArray(vivas) && vivas.length !== of.length) { item.ofertas = vivas; salvarEstado(); }
-      }).catch(() => {});
-      return of;
-    } catch (e) {
-      // O Claude manda a hora real em que o limite vira (voltaEm); antes a gente chutava +4 h e
-      // o painel dizia 21h59 quando a conta voltava 18h01.
-      b.erro = motivo(e);
-      b.proxima = e && e.limiteUso && Number(e.voltaEm) > Date.now() ? Number(e.voltaEm) : Date.now() + 4 * 3600000;
-      // Sem pesquisa nova (Claude no limite/erro), ainda dá para conferir o link que já está na lista:
-      // atualiza o preço se a página trouxer outro e derruba a oferta se ela diz que acabou. Em segundo
-      // plano, para a resposta sair na hora.
-      const of = Array.isArray(item.ofertas) ? item.ofertas : [];
-      if (e && e.limiteUso && of.length) {
-        b.erro += ' (conferindo o link da oferta)';
-        Promise.race([
-          conferirLinks(item, of, 2),
-          new Promise((ok) => { const t = setTimeout(() => ok(null), 6000); if (t.unref) t.unref(); }),
-        ]).then((vivas) => {
-          if (Array.isArray(vivas) && vivas.length !== of.length) { item.ofertas = vivas; salvarEstado(); }
-        }).catch(() => {});
-      }
-      throw e;
-    } finally { buscando.delete(item.id); salvarEstado(); }
+
+  function conferirLinks(item) {
+    const of = item.ofertas;
+    const conferir = [...of].sort((a, b) => Number(valida(item, b)) - Number(valida(item, a))).slice(0, 3);
+    if (!conferir.length) return Promise.resolve();
+    const trabalho = Promise.all(conferir.map(async (o) => {
+      try {
+        const html = String(await consultarPagina(o.link, 1, 4500) || '');
+        if (ENCERRADA.test(html.slice(0, 400000))) return { ...o, expirada: true };
+        const preco = extrairPreco(html);
+        if (!(preco > 0) || !(o.quantidade_total > 0)) return o;
+        if (Math.abs(preco / o.preco_total - 1) > 0.2) return { ...o, divergiu: true, conferido: 0 };
+        return { ...o, preco_total: preco, preco_unit: preco / o.quantidade_total, conferido: Date.now(), divergiu: false };
+      } catch { return o; }
+    })).then((resultados) => {
+      if (!M.itens.includes(item) || item.ofertas !== of) return;
+      item.ofertas = of.map((o) => resultados[conferir.indexOf(o)] || o).filter((o) => !o.expirada);
+      salvarEstado();
+    }).finally(() => { if (verificacoes.get(item.id) === trabalho) verificacoes.delete(item.id); });
+    verificacoes.set(item.id, trabalho);
+    return trabalho;
   }
-  const proximaDe = (i) => (i.busca && i.busca.proxima) || (i.ultimoCheck || 0) + 24 * 3600000;
+
+  let fila = Promise.resolve();
+  /** Agenda uma busca por produto. Botão, comando e tarefa automática compartilham a mesma fila. */
+  function procurar(item) {
+    if (buscas.has(item.id)) return buscas.get(item.id);
+    const trabalho = fila.then(async () => {
+      if (!M.itens.includes(item)) return [];
+      const b = (item.busca = item.busca || {});
+      buscando.add(item.id);
+      b.tentativa = Date.now();
+      try {
+        const of = await buscar(item);
+        if (!M.itens.includes(item)) return [];
+        b.sucesso = Date.now(); b.erro = ''; b.proxima = Date.now() + diaMs;
+        conferirLinks(item).catch((e) => log(`! conferir mercado ${item.id}: ${e.message}`));
+        return of.sort((a, b) => Number(valida(item, b)) - Number(valida(item, a)) || a.preco_unit - b.preco_unit);
+      } catch (e) {
+        b.erro = motivo(e);
+        b.proxima = e && e.limiteUso && Number(e.voltaEm) > Date.now() ? Number(e.voltaEm) : Date.now() + 4 * 3600000;
+        if (e?.limiteUso && item.ofertas?.length) conferirLinks(item).catch(() => {});
+        throw e;
+      } finally {
+        buscando.delete(item.id);
+        salvarEstado();
+      }
+    }).finally(() => buscas.delete(item.id));
+    buscas.set(item.id, trabalho);
+    fila = trabalho.catch(() => {});
+    return trabalho;
+  }
+
+  async function avisarPreco(i) {
+    if (!enviar || !limiteDeAviso(i) || i.busca?.erro || avisando.has(i.id)) return;
+    avisando.add(i.id);
+    try {
+      await verificacoes.get(i.id);
+      if (!M.itens.includes(i)) return;
+      const o = publicadas(i).find((x) => valida(i, x) && recente(x) && (i.alvo > 0 ? noAlvo(i, x) : x.preco_unit <= limiteDeAviso(i)));
+      if (!o) return;
+      const chave = o.link + '|' + Math.round(o.preco_unit * 100);
+      if (i.avisado === chave || i.avisado === o.link + o.preco_unit) return;
+      const cab = i.alvo > 0 ? 'Atingiu o preço-alvo' : 'Achei mais barato';
+      const entrega = await enviar(`🛒 *${cab}* — ${i.nome}
+• ${ofertaCurta(o)}
+Confira o frete no anúncio.`);
+      if (entrega !== false && entrega !== 'mudo') { i.avisado = chave; salvarEstado(); }
+    } finally { avisando.delete(i.id); }
+  }
+  const proximaDe = (i) => i.busca?.proxima || (i.ultimoCheck ? i.ultimoCheck + diaMs : 0);
   const quando = (ms) => { const d = new Date(ms), h = new Date(), dif = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(h).setHours(0, 0, 0, 0)) / 86400000); const hora = `${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}`; return `${dif === 0 ? 'hoje' : dif === -1 ? 'ontem' : dif === 1 ? 'amanhã' : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} às ${hora}`; };
   function situacao(i) {
-    const b = i.busca || {}, o = (i.ofertas || [])[0];
+    const b = i.busca || {}, o = preferida(i);
     const certo = b.sucesso || (!i.busca && o ? i.ultimoCheck : 0); // itens de antes deste registro
-    if (buscando.has(i.id)) return { tipo: 'buscando', texto: 'Procurando agora…' };
+    if (buscando.has(i.id) || buscas.keys().next().value === i.id) return { tipo: 'buscando', texto: 'Procurando agora…' };
+    if (buscas.has(i.id)) return { tipo: 'fila', texto: 'Na fila de busca.' };
     const ultima = certo ? `Procurei ${quando(certo)}` : '';
     if (b.erro) return { tipo: 'falhou', texto: `Não consegui procurar: ${b.erro}. Retomando automaticamente ${quando(b.proxima)}.${ultima ? ` Última que deu certo: ${quando(certo)}.` : ''}` };
     if (!certo) return { tipo: 'nunca', texto: 'Ainda não procurei.' };
     if (!o) return { tipo: 'nada', texto: `${ultima} e não achei oferta confiável.` };
+
     const achei = `${brl(o.preco_unit)} por ${o.unidade} em ${o.loja}`;
+    if (o.divergiu || estranha(i, o)) return { tipo: 'conferir', texto: `${ultima}. Achei ${achei}. Confira o preço e a embalagem no anúncio.` };
+    if (noAlvo(i, o)) return { tipo: 'alvo', texto: `${ultima}. ${achei}. Atingiu o preço-alvo por ${i.base}.` };
+    if (i.alvo > 0) return { tipo: 'acima', texto: `${ultima}. Achei ${achei}. O total do anúncio está acima do seu alvo ou equivale a uma embalagem mais cara.` };
     if (!(i.pagoUnit > 0)) return { tipo: 'achou', texto: `${ultima}. Melhor preço: ${achei}.` };
     const eco = Math.round((1 - o.preco_unit / i.pagoUnit) * 100);
-    if (estranha(i, o)) return { tipo: 'conferir', texto: `${ultima}. Achei ${achei}, mas é barato demais: deve ser embalagem de outro tamanho.` };
     return eco >= 5 ? { tipo: 'barato', texto: `${achei}, ${eco}% mais barato do que você pagou. ${ultima}.` } : { tipo: 'nada', texto: `${ultima}. Nada melhor do que você pagou (o mais perto foi ${achei}).` };
   }
   const listaPainel = () => M.itens.map((i) => {
-    const o = (i.ofertas || [])[0], estadoBusca = situacao(i);
-    const resultado = o && ['achou', 'barato'].includes(estadoBusca.tipo)
-      ? { valor: o.preco_unit, unidade: o.unidade, loja: o.loja }
-      : null;
-    return { origem: 'produto', id: i.id, nome: i.nome,
+    const o = preferida(i), estadoBusca = situacao(i);
+    const resumir = (p) => ({ valor: p.preco_unit, unidade: p.unidade, loja: p.loja, total: p.preco_total, similar: p.similar, conferido: recente(p) ? p.conferido : 0,
+      link: typeof p.link === 'string' && /^https:\/\//i.test(p.link) ? p.link : '' });
+    const resultado = o ? resumir(o) : null;
+    return { origem: 'produto', id: i.id, nome: i.nome, marca: i.marca, alvo: i.alvo || null,
       pago: i.pago > 0 ? `Você pagou ${brl(i.pago)}${i.base !== 'un' || i.qtd > 1 ? ` (${brl(i.pagoUnit)} por ${i.base})` : ''}` : '',
-      link: o && /^https:\/\//.test(o.link || '') ? o.link : '', resultado, ...estadoBusca };
+      link: resultado?.link || '', resultado,
+      alternativas: publicadas(i).filter((p) => p !== o && valida(i, p)).slice(0, 3).map(resumir),
+      verificando: verificacoes.has(i.id), ultimaBusca: i.busca?.sucesso || i.ultimoCheck || 0, proximaBusca: i.busca?.proxima || 0, ...estadoBusca };
   });
-  let fila = Promise.resolve();
-  /** Procura já, um por vez e sem mensagem no chat. Devolve quantos entraram na fila. */
+  /** Agenda agora, sem mensagem no chat salvo quando foi definido um preço-alvo. */
   function procurarAgora(ids = null) {
-    const l = M.itens.filter((i) => (!ids || ids.includes(i.id)) && !buscando.has(i.id));
-    for (const i of l) { buscando.add(i.id); fila = fila.then(() => (M.itens.includes(i) ? procurar(i) : buscando.delete(i.id))).catch((e) => log(`! mercado ${i.id}: ${e.message}`)); }
+    const l = M.itens.filter((i) => (!ids || ids.includes(i.id)) && !buscas.has(i.id));
+    for (const i of l) procurar(i).then(() => i.alvo > 0 && avisarPreco(i)).catch((e) => log(`! mercado ${i.id}: ${e.message}`));
     return l.length;
   }
-  /** Passa a acompanhar só pelo nome (sem preço pago). "ração 15kg" já entende o tamanho. */
-  function acompanhar(nome) {
-    const ja = M.itens.find((i) => norm(i.nome) === norm(nome));
-    const t = String(nome).match(/(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l)\b/i);
-    const item = ja || criar({ produto: nome, quantidade: t ? Number(t[1].replace(',', '.')) : 1, unidade: t ? t[2].toLowerCase() : 'un' }, 0);
-    procurarAgora([item.id]); return item;
+  function lerAlvo(valor) {
+    const t = String(valor ?? '').trim();
+    if (!t) return null;
+    if (!/^\d+(?:[.,]\d{1,2})?$|^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(t)) return NaN;
+    return num(t);
+  }
+  function definirAlvo(id, valor) {
+    const item = M.itens.find((i) => i.id === Number(id));
+    const alvo = lerAlvo(valor);
+    if (!item || (alvo !== null && (!Number.isFinite(alvo) || alvo <= 0 || alvo > 100000))) return false;
+    if (item.alvo !== alvo) { item.alvo = alvo; salvarEstado(); }
+    if (alvo != null) avisarPreco(item).catch((e) => log(`! aviso mercado ${item.id}: ${e.message}`));
+    return true;
+  }
+  /** Passa a acompanhar pelo nome, aproveitando a medida (incluindo unidades) quando ela foi escrita. */
+  function acompanhar(nome, { alvo } = {}) {
+    const n = norm(nome);
+    if (!n) return null;
+    let item = M.itens.find((i) => norm(i.nome) === n);
+    if (!item && M.itens.length >= 20) return null;
+    const limite = lerAlvo(alvo);
+    if (limite !== null && !(limite > 0 && limite <= 100000)) return null;
+    const t = String(nome).match(/(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|un(?:idades?)?)\b/i);
+    item = item || criar({ produto: nome, quantidade: t ? Number(t[1].replace(',', '.')) : 1, unidade: t ? t[2].replace(/^un.*/i, 'un').toLowerCase() : 'un' }, 0);
+    if (alvo != null && alvo !== '') definirAlvo(item.id, alvo);
+    procurarAgora([item.id]);
+    return item;
   }
   function parar(id) { const i = M.itens.find((x) => x.id === Number(id)); if (!i) return false; M.itens = M.itens.filter((x) => x !== i); salvarEstado(); return true; }
   function textoOfertas(item, of, cab = '') {
-    const semOferta = `🔎 Não achei oferta confiável na internet para *${item.nome}* agora. Vou continuar vigiando.`;
+    const validas = of.filter((o) => valida(item, o));
+    const semOferta = validas.length === of.length
+      ? `🔎 Não achei oferta confiável na internet para *${item.nome}* agora. Vou continuar vigiando.`
+      : `🔎 Encontrei anúncios para *${item.nome}* que precisam de conferência no painel.`;
+    of = validas;
     const resumo = `🔎 *${item.nome}*${item.pago > 0 ? ` — você viu ${brl(item.pago)} (${brl(item.pagoUnit)}/${item.base})` : ''}. Online:`;
     if (!opcaoChat('detalhes')) {
       const linhas = cab ? [cab] : [];
@@ -262,7 +316,7 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     const cab = opcaoChat('detalhes') ? `${salvo} Pesquisando na internet...\n` : `${salvo}\n`;
     try {
       const of = await procurar(item);
-      if (emLote) return `${salvo} ${of.length ? ofertaCurta(of[0]) : 'Sem oferta confiável.'}`;
+      if (emLote) { const melhor = of.find((o) => valida(item, o)); return `${salvo} ${melhor ? ofertaCurta(melhor) : 'Sem oferta confiável.'}`; }
       return textoOfertas(item, of, cab);
     } catch (e) {
       const erro = `⚠️ A pesquisa falhou (${e.message}); tento de novo depois.`;
@@ -273,17 +327,16 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
   async function tique() {
     const h = new Date().getHours();
     if (h < 9 || h >= 21) return;
-    for (const item of M.itens) {
-      if (Date.now() < proximaDe(item) || buscando.has(item.id)) continue;
-      try {
-        const of = await procurar(item);
-        const melhor = of[0];
-        if (melhor && !estranha(item, melhor) && melhor.preco_unit <= item.pagoUnit * 0.95 && item.avisado !== melhor.link + melhor.preco_unit) {
-          item.avisado = melhor.link + melhor.preco_unit; salvarEstado();
-          await enviar(textoOfertas(item, of.slice(0, 3), `🛒 *Achei mais barato:* ${item.nome}\n`));
-        }
-      } catch (e) { log(`! mercado ${item.id}: ${e.message}`); }
-      break; // um produto por rodada, para não pesar
+
+    const item = M.itens.find((i) => Date.now() >= proximaDe(i) && !buscas.has(i.id));
+    if (item) {
+      try { await procurar(item); await avisarPreco(item); }
+      catch (e) { log(`! mercado ${item.id}: ${e.message}`); }
+    }
+    // Uma entrega que falhou pode ser repetida enquanto a conferência do anúncio estiver recente.
+    for (const i of M.itens) {
+      if (i === item || buscas.has(i.id)) continue;
+      try { await avisarPreco(i); } catch (e) { log(`! aviso mercado ${i.id}: ${e.message}`); }
     }
   }
 
@@ -399,6 +452,6 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     }
     return null;
   }
-  return { comando, registrarFoto, registrarNota, relatorioMercado, tique, listaPainel, procurarAgora, acompanhar, parar };
+  return { comando, registrarFoto, registrarNota, relatorioMercado, tique, listaPainel, procurarAgora, acompanhar, definirAlvo, parar };
 }
 module.exports = { criarMercado };

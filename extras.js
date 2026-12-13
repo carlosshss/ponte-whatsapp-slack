@@ -61,7 +61,7 @@ const ALIAS_CAT = [
 const norm1 = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 function categoriaDe(x) { const n = norm1(x); const a = ALIAS_CAT.find(([rx]) => rx.test(n)); return a ? a[1] : (n || 'outros'); }
 
-function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = async () => false, claude, resumoCompromissos = () => '', relatorioMercado = () => '', log = () => {} }) {
+function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = async () => false, claude, resumoCompromissos = () => '', relatorioMercado = () => '', log = () => {}, consultarPagina = buscarPagina }) {
   const X = (estado.extras = estado.extras || {});
   X.gastos = X.gastos || []; X.limites = X.limites || {}; X.estoque = X.estoque || {}; X.vigias = X.vigias || [];
   X.encomendas = X.encomendas || []; X.seq = X.seq || 0; X.gastoSeq = X.gastoSeq || 0;
@@ -154,12 +154,25 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   /** Três estados marcados com um toque. Quem ainda usa quantidade continua valendo. */
   const estadoDe = (e) => e.estado || (e.qtd == null ? null : e.qtd <= 0 ? 'acabou' : e.qtd <= e.min ? 'acabando' : 'tem');
   const faltando = () => Object.entries(X.estoque).filter(([, e]) => ['acabou', 'acabando'].includes(estadoDe(e)));
-  const listaEstoque = () => Object.entries(X.estoque).map(([nome, e]) => ({ nome, estado: estadoDe(e) })).sort((a, b) => a.nome.localeCompare(b.nome));
+  const listaEstoque = () => Object.entries(X.estoque).map(([nome, e]) => ({ nome, estado: estadoDe(e), qtd: e.qtd ?? null, minimo: e.min ?? 1 })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   function marcarEstoque(nome, est, { criar = false } = {}) {
     if (!['tem', 'acabando', 'acabou'].includes(est)) return false;
     let k = Object.keys(X.estoque).find((x) => norm1(x) === norm1(nome));
-    if (!k) { if (!criar || Object.keys(X.estoque).length >= 80) return false; k = String(nome).toLowerCase(); X.estoque[k] = { qtd: null, min: 1 }; }
+    if (!k) {
+      k = String(nome).trim().toLowerCase();
+      if (!criar || !k || ['__proto__', 'constructor', 'prototype'].includes(k) || Object.keys(X.estoque).length >= 80) return false;
+      X.estoque[k] = { qtd: null, min: 1 };
+    }
     X.estoque[k].estado = est; X.estoque[k].qtd = null; salvarEstado(); return true;
+  }
+  function quantidadeEstoque(nome, quantidade) {
+    const k = Object.keys(X.estoque).find((x) => norm1(x) === norm1(nome));
+    const qtd = String(quantidade ?? '').trim();
+    if (!k || !/^\d{1,3}$/.test(qtd)) return false;
+    X.estoque[k].qtd = Number(qtd);
+    delete X.estoque[k].estado;
+    salvarEstado();
+    return true;
   }
   function tirarEstoque(nome) { if (!Object.prototype.hasOwnProperty.call(X.estoque, nome)) return false; delete X.estoque[nome]; salvarEstado(); return true; }
   /** Nota fiscal lida: o que foi comprado volta a "tem". Só casa quando todas as palavras do item (sem o tamanho) estão no nome da nota. */
@@ -171,34 +184,69 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     }
   }
   function aprenderLoja(estab, cat) { X.estabCats = X.estabCats || {}; X.estabCats[norm1(estab)] = cat; }
+  const conferindoVigias = new Set();
   const vigiasPainel = () => X.vigias.map((v) => {
     let site = 'loja'; try { site = new URL(v.url).hostname.replace(/^www\./, ''); } catch { /* link ruim */ }
     const barato = v.ultimo && v.ultimo <= v.alvo;
-    return { origem: 'link', id: v.id, nome: `Anúncio em ${site}`, pago: `Avisar em ${brl(v.alvo)} ou menos`, link: /^https:\/\//.test(v.url) ? v.url : '', tipo: v.falhas ? 'falhou' : barato ? 'barato' : v.ultimo ? 'nada' : 'nunca', texto: v.falhas ? 'Não consigo ler o preço desta página.' : v.ultimo ? `Está ${brl(v.ultimo)}.` : 'Ainda não conferi.' };
+    const tipo = conferindoVigias.has(v.id) ? 'buscando' : v.falhas ? 'falhou' : barato ? 'barato' : v.ultimo ? 'nada' : 'nunca';
+    return { origem: 'link', id: v.id, nome: `Anúncio em ${site}`, pago: `Avisar em ${brl(v.alvo)} ou menos`, link: /^https:\/\//.test(v.url) ? v.url : '', tipo,
+      resultado: v.ultimo ? { valor: v.ultimo, loja: site, conferido: v.sucesso || 0 } : null,
+      texto: tipo === 'buscando' ? 'Conferindo o anúncio…' : v.falhas ? 'Não consegui ler o preço. Confira o anúncio diretamente.' : v.ultimo ? `Último preço: ${brl(v.ultimo)}.` : 'Ainda não conferi.' };
   });
   function tirarVigia(id) { const n = X.vigias.length; X.vigias = X.vigias.filter((v) => v.id !== Number(id)); if (n === X.vigias.length) return false; salvarEstado(); return true; }
   const achaItem = (nome) => Object.keys(X.estoque).find((k) => k === nome || k.includes(nome) || nome.includes(k));
 
+  async function lerVigia(v) {
+    if (conferindoVigias.has(v.id)) return;
+    conferindoVigias.add(v.id);
+    v.checado = Date.now();
+    try {
+      const p = extrairPreco(await consultarPagina(v.url, 1, 6000));
+      if (!X.vigias.includes(v)) return;
+      if (p == null) { v.falhas = (v.falhas || 0) + 1; return; }
+      v.falhas = 0;
+      v.ultimo = p;
+      v.sucesso = Date.now();
+      if (p > v.alvo) { delete v.avisado; return; }
+      if (v.avisado === p) return;
+      const entrega = await enviar('🏷️ *Preço-alvo atingido* — ' + brl(p) + ' (alvo ' + brl(v.alvo) + ').\n' + v.url);
+      if (entrega !== false && entrega !== 'mudo') v.avisado = p;
+    } catch (e) { if (v.sucesso < v.checado || !v.sucesso) v.falhas = (v.falhas || 0) + 1; log('! vigia ' + v.id + ': ' + e.message); }
+    finally { conferindoVigias.delete(v.id); salvarEstado(); }
+  }
+  function conferirVigia(id) {
+    const v = X.vigias.find((x) => x.id === Number(id));
+    if (!v) return false;
+    lerVigia(v).catch((e) => log('! vigia ' + v.id + ': ' + e.message));
+    return true;
+  }
+
+  let avisandoEstoque = false;
+  async function avisarEstoque(agora) {
+    if (avisandoEstoque || agora.getHours() < 9 || agora.getHours() >= 21) return;
+    const baixos = faltando().map(([nome]) => nome).sort();
+    const avisados = X.estoqueAlertados || String(X.estoqueAvisado || '').split('|').filter(Boolean);
+    const novos = baixos.filter((nome) => !avisados.includes(nome));
+    avisandoEstoque = true;
+    try {
+      if (novos.length) {
+        const texto = '🧺 Para comprar: ' + novos.slice(0, 8).join(', ') + (novos.length > 8 ? ' e mais ' + (novos.length - 8) : '') + '.\nVeja a lista completa em Casa → Lista de compras.';
+        const entrega = await enviar(texto);
+        if (entrega === false || entrega === 'mudo') return;
+      }
+      if (novos.length || baixos.length !== avisados.length) {
+        X.estoqueAlertados = baixos;
+        salvarEstado();
+      }
+    } catch (e) { log('! estoque: aviso não entregue: ' + e.message); }
+    finally { avisandoEstoque = false; }
+  }
+
   // ---------- tique (a cada 5 min) ----------
   async function tique() {
     const agora = new Date(); const h = agora.getHours();
-    if (h >= 9 && h < 21 && X.estoqueDia !== dia(agora)) {
-      X.estoqueDia = dia(agora); salvarEstado();
-      const baixos = faltando().map(([n]) => n).sort(), chave = baixos.join('|');
-      const novo = chave !== (X.estoqueAvisado || ''); X.estoqueAvisado = chave; // a mesma lista não é repetida todo dia
-      if (baixos.length && novo) await enviar(`🧺 Para comprar: ${baixos.join(', ')}.\nNo painel, em *Casa*, dá para marcar que comprou ou procurar preço.`);
-    }
-    for (const v of X.vigias) {
-      if (Date.now() - (v.checado || 0) < 6 * 3600000) continue;
-      v.checado = Date.now();
-      try {
-        const p = extrairPreco(await buscarPagina(v.url));
-        if (p == null) { v.falhas = (v.falhas || 0) + 1; if (v.falhas === 3) await enviar(`⚠️ Vigia nº ${v.id}: não consigo ler o preço desta página (${v.url}). Pode ser bloqueio do site.`); continue; }
-        v.falhas = 0; v.ultimo = p;
-        if (p <= v.alvo && v.avisado !== p) { v.avisado = p; await enviar(`🏷️ *Boa oferta* (vigia nº ${v.id}): ${brl(p)} (alvo ${brl(v.alvo)}).\n${v.url}\nVeja o prazo de entrega no link. Eu não compro: se quiser, finalize você.`); }
-      } catch (e) { log(`! vigia ${v.id}: ${e.message}`); }
-    }
-    salvarEstado();
+    await avisarEstoque(agora);
+    for (const v of X.vigias) if (Date.now() - (v.checado || 0) >= 6 * 3600000) await lerVigia(v);
     // relatório semanal: segunda 09:00
     if (agora.getDay() === 1 && h >= 9 && X.relatorioSemana !== dia(agora)) { X.relatorioSemana = dia(agora); salvarEstado(); await enviar(relatorio()); }
   }
@@ -327,6 +375,6 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   }
 
   const lojaConhecida = (estab) => (X.estabCats || {})[norm1(estab)] || null;
-  return { lojaConhecida, listaEstoque, marcarEstoque, tirarEstoque, comprou, vigiasPainel, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
+  return { lojaConhecida, listaEstoque, marcarEstoque, quantidadeEstoque, tirarEstoque, comprou, vigiasPainel, conferirVigia, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
 }
 module.exports = { criarExtras, extrairPreco, buscarPagina };
