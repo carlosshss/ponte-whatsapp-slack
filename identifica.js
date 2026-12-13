@@ -16,7 +16,7 @@ const PISTAS = [
   [/(^|[^m])posto|combust|petrobr|ipiranga/, 'combustível'], [/mercad|atacad|padaria|panific|acougue|hortifr|hortig|verdur|\bfeira/, 'mercado'],
   [/farmac|drogar|clinica|laborat|odonto|panvel/, 'saúde'], [/ifood|restaur|lanch|\blunch|pizza|burger|sorvet|\bcafe|churras|quiosque|espet|choper/, 'comida fora'], [/^uber|\buber \b|^99 ?(app|pop|taxi)/, 'transporte'], [/cinema|cineplex|\bingresso|guiche web|\beventos|\bhotel|pousada|parque aquat|boliche/, 'lazer'],
   [/unifique|telecom|energia|celesc|casan\b|samae|internet|\bvivo\b|\bclaro\b|\btim\b/, 'casa e contas'], [/pet ?shop|veterin|racao|agropec/, 'gatos'],
-  [/auto ?pecas|oficina|mecanica|pneu|lava ?jato/, 'carro'], [/material|materiais|ferrag|construc/, 'construção'], [/barber|barbear|cabelei|salao de beleza/, 'beleza'], [/\btrajes|\bmodas?\b|calcados|vestuario/, 'roupas'],
+  [/auto ?pecas|oficina|mecanica|pneu|lava ?jato/, 'carro'], [/material|materiais|ferrag|construc|coremma/, 'construção'], [/\bmilium|\bhavan/, 'lojas'], [/barber|barbear|cabelei|salao de beleza/, 'beleza'], [/\btrajes|\bmodas?\b|calcados|vestuario/, 'roupas'],
 ];
 const pistaDoNome = (n) => (PISTAS.find(([rx]) => rx.test(norm(n))) || [])[1] || null;
 
