@@ -409,7 +409,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
           modo: c?.modo, edicaoAnterior: String(c?.edicaoAnterior || ''),
         });
         const edicao = r.mensagens.at(-1)?.edicao;
-        if (c?.publicar === true && edicao) r.publicacao = publicacoesChat.solicitar(edicao.id, true);
+        if (c?.publicar === true && edicao && !edicao.incompleta) r.publicacao = publicacoesChat.solicitar(edicao.id, true);
         return json(res, 200, r);
       }
       catch (e) { return json(res, e.status || 500, { erro: e.message }); }

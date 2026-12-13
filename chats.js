@@ -57,7 +57,8 @@ function criarChats({ base, perguntar = null, editar = null, log = () => {} } = 
             item.referencia = { ia: m.referencia.ia, texto: m.referencia.texto.slice(0, MAX_RESPOSTA) };
           }
           if (m.de === 'ia' && typeof m.edicao?.id === 'string' && Array.isArray(m.edicao.arquivos)) {
-            item.edicao = { id: m.edicao.id, arquivos: m.edicao.arquivos.filter((f) => typeof f === 'string') };
+            item.edicao = { id: m.edicao.id, arquivos: m.edicao.arquivos.filter((f) => typeof f === 'string'),
+              ...(m.edicao.incompleta === true ? { incompleta: true } : {}) };
           }
           lista.push(item);
         } catch { /* linha corrompida: ignora, sem apagar o resto */ }

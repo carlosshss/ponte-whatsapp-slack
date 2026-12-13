@@ -62,6 +62,7 @@ function criarPublicacoesChat({ pasta = path.join(os.homedir(), 'ponte-work', 'p
       try { edicao = lerEdicao(id); }
       catch (e) { if (e.code === 'ENOENT') throw erro('Edição não encontrada.', 404); throw e; }
       if (edicao.id !== id || !MOTORES.includes(edicao.ia) || !SHA.test(edicao.base)) throw erro('A edição precisa de uma versão de origem identificada.');
+      if (edicao.incompleta === true) throw erro('Conclua a edição antes de publicar.', 409);
       return resumir(salvar({ id, ia: edicao.ia, base: edicao.base, autorizacao: AUTORIZACAO, situacao: 'fila', em: agora(),
         texto: 'Edição salva. Aguardando o publicador no computador.' }));
     });

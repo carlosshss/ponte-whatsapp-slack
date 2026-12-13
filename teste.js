@@ -5713,6 +5713,70 @@ test('chat: aceita planos com mais de dez arquivos, consulta mais código e recu
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+test('chat: uma leitura repetida leva à gravação e preserva alterações entre rodadas', async () => {
+  const fs = require('fs'), path = require('path'), os = require('os');
+  const { criarEdicoesChat } = require('./edicoes-chat');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-retomada-'));
+  const base = path.join(tmp, 'base'), pasta = path.join(tmp, 'edicoes');
+  fs.mkdirSync(base);
+  fs.writeFileSync(path.join(base, 'produtos.js'), 'module.exports = "produtos";\n');
+  fs.writeFileSync(path.join(base, 'lojas.js'), 'module.exports = "lojas";\n');
+  try {
+    let rodada = 0;
+    const editor = criarEdicoesChat({ base, pasta, perguntar: async (_ia, entrada, sistema) => {
+      if (sistema.startsWith('Escolha')) return '{"arquivos":["produtos.js"]}';
+      rodada += 1;
+      if (rodada === 1) return JSON.stringify({ resumo: 'Editou produtos', alteracoes: [
+        { arquivo: 'produtos.js', buscar: 'module.exports = "produtos";', trocar: 'module.exports = "lista";' },
+      ], ler: ['lojas.js'], buscar: ['module.exports'] });
+      assert.match(entrada, /module\.exports = "lista";/);
+      assert.match(entrada, /===== lojas\.js =====/);
+      if (rodada === 2) return '{"ler":["lojas.js"],"buscar":["module.exports"]}';
+      assert.match(entrada, /Etapa de gravação/);
+      return JSON.stringify({ resumo: 'Editou lojas', alteracoes: [
+        { arquivo: 'lojas.js', buscar: 'module.exports = "lojas";', trocar: 'module.exports = "comparar";' },
+      ] });
+    } });
+    const r = await editor.editar('codex', 'Ajuste a lista de produtos e as lojas.');
+    assert.equal(rodada, 3);
+    assert.deepEqual(r.edicao.arquivos, ['lojas.js', 'produtos.js']);
+    assert.equal(r.edicao.incompleta, undefined);
+    assert.match(editor.patch(r.edicao.id).toString(), /\+module\.exports = "lista";/);
+    assert.match(editor.patch(r.edicao.id).toString(), /\+module\.exports = "comparar";/);
+    assert.equal(fs.readFileSync(path.join(base, 'produtos.js'), 'utf8'), 'module.exports = "produtos";\n');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('chat: uma edição parcial é preservada sem liberar publicação e pode ser retomada', async () => {
+  const fs = require('fs'), path = require('path'), os = require('os');
+  const { criarEdicoesChat } = require('./edicoes-chat');
+  const { criarPublicacoesChat } = require('./publicacoes-chat');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-parcial-'));
+  const base = path.join(tmp, 'base'), pasta = path.join(tmp, 'edicoes');
+  fs.mkdirSync(base);
+  fs.writeFileSync(path.join(base, 'produtos.js'), 'module.exports = false;\n');
+  fs.writeFileSync(path.join(base, 'VERSAO.json'), '{"commit":"1234567890"}');
+  try {
+    const editor = criarEdicoesChat({ base, pasta, perguntar: async (_ia, entrada, sistema) => {
+      if (sistema.startsWith('Escolha')) return '{"arquivos":["produtos.js"]}';
+      if (entrada.includes('Retome a integração')) {
+        assert.match(entrada, /Pedido original da edição parcial:[\s\S]*Comparar produtos de três lojas/);
+        return '{"resumo":"Concluído","alteracoes":[{"arquivo":"lojas.js","novo":"module.exports = [];\\n"}]}';
+      }
+      return '{"resumo":"Criou a lista","alteracoes":[{"arquivo":"produtos.js","buscar":"module.exports = false;","trocar":"module.exports = true;"}],"pendencias":["Falta integrar as lojas."]}';
+    } });
+    const primeira = await editor.editar('codex', 'Comparar produtos de três lojas');
+    assert.equal(primeira.edicao.incompleta, true);
+    assert.match(primeira.texto, /Falta integrar as lojas/);
+    const publicacoes = criarPublicacoesChat({ edicoes: pasta, pasta: path.join(tmp, 'fila') });
+    assert.throws(() => publicacoes.solicitar(primeira.edicao.id, true), /Conclua a edição/);
+    const retomada = await editor.editar('codex', 'Retome a integração', primeira.edicao.id);
+    assert.deepEqual(retomada.edicao.arquivos, ['lojas.js', 'produtos.js']);
+    assert.equal(retomada.edicao.incompleta, undefined);
+    assert.equal(publicacoes.solicitar(retomada.edicao.id, true).situacao, 'fila');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test('publicação do chat: autoriza uma vez, persiste a fila e protege decisões de conflito', () => {
   const fs = require('fs'), path = require('path'), os = require('os');
   const { criarPublicacoesChat } = require('./publicacoes-chat');

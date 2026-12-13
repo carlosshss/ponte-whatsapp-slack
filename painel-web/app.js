@@ -1372,7 +1372,7 @@ function mensagemDaConversa(m, ia, chat) {
             desenhar();
             document.querySelector('[data-foco="chat-texto-' + ia + '"]')?.focus();
           } }, 'Continuar edição')),
-        andamentoPublicacao(m.edicao, chat)) : null),
+        m.edicao.incompleta ? el('p', { class: 'suave' }, 'Edição parcial. Continue a edição para concluir o pedido.') : andamentoPublicacao(m.edicao, chat)) : null),
     el('div', { class: 'chat-meta' }, el('span', {}, daIA ? nomeDaIA(ia) : 'Você'),
       el('time', { datetime: Number.isFinite(quando.getTime()) ? quando.toISOString() : null }, horaDaMensagem(m.em))));
 }
@@ -1481,7 +1481,7 @@ async function enviarChat(ia, caixa, contexto, modo = 'conversa') {
   desenhar();
   try {
     const r = await api('/api/chat', { ia, texto, contextoDe, modo: editar ? 'edicao' : 'conversa', edicaoAnterior,
-      publicar, autoriza: publicar }, editar ? 700000 : 140000);
+      publicar, autoriza: publicar }, editar ? 980000 : 140000);
     if (conversas.get(ia) !== chat) return;
     chat.mensagens = Array.isArray(r.mensagens) ? r.mensagens : [];
     if (editar && chat.mensagens.at(-1)?.edicao) chat.edicaoAnterior = chat.mensagens.at(-1).edicao.id;
