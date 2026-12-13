@@ -1384,7 +1384,7 @@ test('Whisper: espera os trabalhos pendentes, fecha ocioso e sobe sob demanda', 
   assert.equal((await c).bruto, 'ok');
 });
 
-async function avisosComSoqueteFalso(t, agora) {
+async function avisosComSoqueteFalso(t, agora, extra = {}) {
   const { EventEmitter } = require('node:events');
   const motores = require('./avisos-baileys');
   const { criarMotorBaileys } = motores;
@@ -1406,6 +1406,7 @@ async function avisosComSoqueteFalso(t, agora) {
   const avisos = criarAvisos({
     base: __dirname, estado: { avisos: { ativo: true, tipos: { emails: false } } }, salvarEstado() {}, log() {},
     destino: () => '200@c.us', fallback: async (texto) => { grupo.push(texto); return 'grupo'; },
+    ...extra,
   });
   const drenar = () => new Promise(setImmediate);
   await drenar();
@@ -1550,6 +1551,37 @@ test('avisos + agente: quando o grupo falha de verdade, a entrega não volta com
     fallback: (texto) => agente.avisarNoGrupo(texto, { soGrupo: true }),
   });
   assert.equal(await avisos.enviar('Aviso fictício que não saiu em lugar nenhum', 'mercado', { imediato: true }), false);
+});
+
+test('avisos: o mesmo evento entra uma vez no lote e o erro do pedido sai em palavras simples', async (t) => {
+  const { avisos, s, envios, drenar } = await avisosComSoqueteFalso(t, 1000);
+  s.ev.emit('connection.update', { connection: 'open' });
+  // duas notificações do MESMO evento no mesmo minuto: uma linha só, não duas
+  const a = avisos.enviar('🛒 Oferta fictícia repetida', 'mercado');
+  const b = avisos.enviar('🛒 Oferta fictícia repetida', 'mercado');
+  t.mock.timers.tick(59000); // despacha o lote do minuto
+  await drenar();
+  t.mock.timers.tick(4000); // "digitando" e envio pelo número de avisos
+  assert.deepEqual(await Promise.all([a, b]), ['avisos', 'avisos']);
+  assert.equal(envios.length, 1);
+  assert.equal((envios[0].corpo.text.match(/Oferta fictícia repetida/g) || []).length, 1, 'não empilha o mesmo aviso');
+});
+
+test('avisos: erro ao tratar mensagem do dono não mostra a mensagem técnica e diz o que fazer', async (t) => {
+  const { avisos, s, envios, drenar } = await avisosComSoqueteFalso(t, 1000, { aoReceber: async () => { throw new Error('ECONNRESET 127.0.0.1:443'); } });
+  s.ev.emit('connection.update', { connection: 'open' });
+  s.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: '200@s.whatsapp.net', fromMe: false, id: 'p1' }, message: { conversation: 'oi' } }] });
+  await drenar();
+  t.mock.timers.tick(3000); // resposta do número de avisos
+  await drenar();
+  const resposta = envios.map((e) => e.corpo.text).find((x) => /Não consegui/.test(x));
+  assert.ok(resposta, 'respondeu o dono: ' + JSON.stringify(envios));
+  assert.match(resposta, /a conexão falhou/);
+  assert.match(resposta, /Nada foi alterado/);
+  assert.match(resposta, /tente de novo/);
+  assert.match(resposta, /\*status\*/);
+  assert.doesNotMatch(resposta, /ECONNRESET/, 'sem a mensagem técnica crua');
+  assert.ok(avisos.pronto(), 'o número de avisos continua conectado');
 });
 
 test('avisos foto: o grupo aceita legenda e citação do dono com Baileys conectado', async (t) => {
@@ -4026,6 +4058,9 @@ test('menu: falha no meio do envio não limpa o pedido; desconhecido, falhou, co
   assert.equal(pedido().dados.nome, 'dentista'); assert.equal(pedido().dados.hora, '15:30'); assert.ok(pedido().dados.dia);
   assert.match(a.ultima().titulo, /Pedido aberto \(número de avisos\)/);
   assert.match(a.ultima().titulo, /Não sei se a última tentativa terminou/);
+  assert.match(a.ultima().titulo, /a conexão falhou/, 'o motivo vai em palavras simples');
+  assert.doesNotMatch(a.ultima().titulo, /rede fictícia caiu/, 'nada de mensagem técnica no WhatsApp');
+  assert.match(a.ultima().titulo, /dados do pedido continuam guardados/, 'diz que os dados ficaram guardados');
   for (const o of ['⬅️ Voltar', '🔁 Continuar', '✖️ Cancelar']) assert.ok(a.ultima().opcoes.some((x) => x.startsWith(o)), o);
   assert.equal(chamadas, 1);
   // o "Sim" do resumo antigo não repete a ação nem apaga os campos
@@ -4198,6 +4233,136 @@ test('duas portas do dono: grupo Meu, número de avisos e Slack mostram a origem
   } finally { definirRemoto(null); }
 });
 
+// ---------- W4: respostas, decisões e erros (revisão do Codex) ----------
+/** Agente com um contato e um grupo fictícios: a IA de mentira decide e nada sai para telefone nenhum. */
+function agenteFicticio({ cfg = {}, d = {}, wa = {} } = {}) {
+  const { criarAgente } = require('./agente');
+  const contato = { apelido: 'caixa', numero: '554700000001', chatId: 'c1', permissao: 'responder' };
+  const estado = { missoes: {}, perfis: {}, perfilContato: {} };
+  const grupo = [], fila = [];
+  let mensagens = [];
+  const montado = { estado, grupo, fila, mensagens: (m) => { mensagens = m; }, rodar: async () => { while (fila.length) await fila.shift()(); } };
+  montado.agente = criarAgente({
+    cfg: { grupoComando: 'Meu', contatos: [contato], claudeCaminho: process.execPath, ...cfg },
+    estado, salvarEstado() {}, log() {}, opcaoChat: () => false,
+    enfileirar: (_, fn) => fila.push(fn),
+    contatoPorApelido: (a) => (a === contato.apelido ? contato : null),
+    contatoPorNumero: (n) => (n === contato.numero ? contato : null),
+    avisarSlack: async () => true,
+    ...d,
+    wa: {
+      getChats: async () => [{ id: { _serialized: 'grupo@g.us' }, name: 'Meu', isGroup: true }],
+      getChatById: async () => ({ fetchMessages: async () => mensagens }),
+      getContactById: async () => ({ isBusiness: true }),
+      sendMessage: async (_, texto) => { grupo.push(texto); return { id: { _serialized: 'r' + grupo.length } }; },
+      ...wa,
+    },
+  });
+  return montado;
+}
+
+test('agente: decisão — botão é a ação principal, texto curto quando não há, e uma notificação por evento', async () => {
+  const { definirRemoto } = require('./rascunho');
+  definirRemoto(async ({ entrada }) => (/Conversa no WhatsApp até agora/.test(entrada) ? 'PERGUNTA: Posso pedir o status?' : 'NADA: nada'));
+  try {
+    // com toque: a pergunta vai curta, sem "responda aqui", e o toque é a única notificação
+    const enquetes = [], avisos = [];
+    const comToque = agenteFicticio({ d: {
+      perguntar: async (titulo, opcoes) => { enquetes.push({ titulo, opcoes }); return true; },
+      notificarWindows: (titulo, texto) => avisos.push({ titulo, texto }),
+    } });
+    await comToque.agente.iniciar();
+    await comToque.agente.executarAcao({ acao: 'conversar', apelido: 'caixa', instrucao: 'pedir o status' });
+    assert.equal(comToque.grupo.length, 1, 'uma resposta curta por evento');
+    assert.match(comToque.grupo[0], /Posso pedir o status\?/);
+    assert.match(comToque.grupo[0], /Pedido pelo grupo Meu/);
+    assert.match(comToque.grupo[0], /Toque para responder/);
+    assert.doesNotMatch(comToque.grupo[0], /Responda aqui no grupo|Não continuo nem aceito nada/, 'sem instrução comprida de comando junto do botão');
+    assert.equal(enquetes.length, 1);
+    assert.deepEqual(enquetes[0].opcoes, ['Sim caixa', 'Não caixa']);
+    assert.equal(avisos.length, 0, 'o toque já avisa: não empilha o mesmo pedido em texto no número de avisos');
+    // a tela do menu (Sim, Não, "dizer outra coisa") também é toque: mesma conta, sem segunda notificação
+    const avisosTela = []; let telas = 0;
+    const comTela = agenteFicticio({ d: {
+      telaConversa: async () => { telas += 1; return true; },
+      perguntar: async () => { throw new Error('não deveria abrir enquete simples'); },
+      notificarWindows: (titulo, texto) => avisosTela.push({ titulo, texto }),
+    } });
+    await comTela.agente.iniciar();
+    await comTela.agente.executarAcao({ acao: 'conversar', apelido: 'caixa', instrucao: 'pedir o status' });
+    assert.equal(telas, 1);
+    assert.match(comTela.grupo[0], /Toque para responder/);
+    assert.equal(avisosTela.length, 0, 'a tela do menu já é a notificação do evento');
+    // sem toque: o texto é a ação principal, curto, e a notificação do celular sai uma vez
+    const avisos2 = [];
+    const semToque = agenteFicticio({ d: { notificarWindows: (titulo, texto) => avisos2.push({ titulo, texto }) } });
+    await semToque.agente.iniciar();
+    await semToque.agente.executarAcao({ acao: 'conversar', apelido: 'caixa', instrucao: 'pedir o status' });
+    assert.equal(semToque.grupo.length, 1);
+    assert.match(semToque.grupo[0], /Responda \*sim\*\/\*não\* aqui/);
+    assert.equal(avisos2.length, 1, 'sem botão, o aviso do celular é a única notificação do evento');
+    assert.match(avisos2[0].texto, /Posso pedir o status\?/);
+  } finally { definirRemoto(null); }
+});
+
+test('agente: a mesma decisão vale pelo toque e pelo texto e não é enviada duas vezes', async () => {
+  const enviados = [];
+  const A = agenteFicticio({ d: { enviar: async (c, texto) => { enviados.push([c.apelido, texto]); return true; } } });
+  const missao = (desde) => { A.estado.missoes.caixa = { instrucoes: ['x'], criado: Date.now(), enviadas: [], ate: Date.now() + 3600000, origem: 'grupo Meu', aguardando: { texto: 'Posso?', desde, rascunho: 'Oi, tudo bem?' } }; };
+  missao(1);
+  assert.match(await A.agente.votar('Sim caixa', 'grupo'), /Enviei a resposta/);
+  assert.deepEqual(enviados, [['caixa', 'Oi, tudo bem?']], 'o toque enviou o rascunho');
+  assert.ok(!A.estado.missoes.caixa.aguardando);
+  missao(2);
+  assert.match(await A.agente.decidirPeloSlack('caixa: pode', 'slack'), /Enviei a resposta/);
+  assert.deepEqual(enviados, [['caixa', 'Oi, tudo bem?'], ['caixa', 'Oi, tudo bem?']], 'o texto levou à mesma ação');
+  assert.ok(!A.estado.missoes.caixa.aguardando);
+});
+
+test('agente: erro transitório avisa que vai tentar de novo; o definitivo não mostra a mensagem técnica', async () => {
+  const { definirRemoto } = require('./rascunho');
+  const t0 = Math.floor(Date.now() / 1000);
+  const msg = (n, body) => ({ id: { _serialized: 'm' + n }, timestamp: t0 + n, fromMe: true, body, type: 'chat', _data: {} });
+  try {
+    // rede caiu: pedido guardado, nova tentativa em 2 min, sem "fetch failed"
+    const T = agenteFicticio();
+    definirRemoto(async () => { throw Object.assign(new Error('fetch failed'), { transitorio: true }); });
+    T.mensagens([msg(1, 'manda mensagem pra caixa')]);
+    await T.agente.iniciar(); await T.rodar();
+    const aviso = T.grupo[T.grupo.length - 1];
+    assert.match(aviso, /a conexão falhou/);
+    assert.match(aviso, /tento de novo em 2 minutos \(1\/3\)/);
+    assert.match(aviso, /guardado/);
+    assert.doesNotMatch(aviso, /fetch failed/, 'sem a mensagem técnica');
+    assert.equal(T.estado.relerGrupoAoVoltar, true, 'o pedido será relido');
+    // erro definitivo: explica em palavras simples e diz que gravou, onde conferir e como repetir
+    const D = agenteFicticio();
+    definirRemoto(async () => { throw new Error('JSON inválido: <html> não é resposta'); });
+    D.mensagens([msg(1, 'manda mensagem pra caixa')]);
+    await D.agente.iniciar(); await D.rodar();
+    const erro = D.grupo[D.grupo.length - 1];
+    assert.match(erro, /Não consegui entender o pedido/);
+    assert.match(erro, /deu um erro inesperado/);
+    assert.match(erro, /Seu pedido continua no grupo/, 'diz o que ficou guardado');
+    assert.match(erro, /Veja o que está pendente em \*status\*/, 'diz onde conferir');
+    assert.match(erro, /Mande o pedido de novo/, 'diz como tentar de novo');
+    assert.doesNotMatch(erro, /JSON|<html>/, 'sem a mensagem técnica');
+    assert.equal(D.estado.relerGrupoAoVoltar, undefined, 'erro definitivo não fica tentando sozinho');
+  } finally { definirRemoto(null); }
+});
+
+test('agente: o mesmo áudio é anunciado uma vez só (dedupe do mesmo evento)', async () => {
+  const t0 = Math.floor(Date.now() / 1000);
+  const audio = { type: 'ptt', fromMe: true, id: { _serialized: 'a1' }, timestamp: t0, body: '', _data: { duration: 2 }, hasMedia: true };
+  const A = agenteFicticio({ d: {
+    transcritor: { bruto: async () => ({ bruto: 'transcreva isso por favor' }), transcrever: async () => ({ texto: 'texto do áudio', segundos: 1 }) },
+  } });
+  A.mensagens([audio]);
+  await A.agente.iniciar(); await A.rodar();
+  assert.equal(A.grupo.filter((t) => /transcrevendo/i.test(t)).length, 1, 'um único aviso de transcrição para o mesmo áudio');
+  assert.match(A.grupo.join('\n'), /📝 texto do áudio/);
+});
+
 test('menu: as respostas perdem só a parte que manda digitar', () => {
   const { semDicas } = require('./menu');
   assert.equal(semDicas('✅ Conta nº 3: Luz, R$ 10,00, todo dia 5. Para desfazer: *apagar conta 3*.'), '✅ Conta nº 3: Luz, R$ 10,00, todo dia 5.');
@@ -4345,6 +4510,39 @@ test('gastos sem tipo: mostra dia, hora, cidade e a compra vizinha; estorno sem 
   assert.ok(!g('e1'), 'a compra estornada não conta'); assert.ok(g('e3')); assert.equal(estado.banco.estornados.length, 1); await b.reclassificar(); assert.equal(estado.banco.estornados.length, 1);
   const telas = [], menu = require('./menu').criarMenu({ estado, salvarEstado, cmd: async () => 'ok', perguntar: async (t) => telas.push(t) && 'x', f: {} });
   Object.assign(g('a'), { empresa: 'E'.repeat(90), ramo: 'R'.repeat(90) }); await menu.abrir('semTipo1:' + g('a').id); assert.ok(telas[0].length <= 240 && /O que foi\?$/.test(telas[0]), telas[0]);
+});
+
+test('menu: pergunta financeira leva loja, data e forma de pagamento, sem repetir o que já se sabe', async () => {
+  const telas = [];
+  const gasto = { id: 7, dia: '2026-12-11', valor: 25, cat: 'outros', desc: 'LOJA X', estab: 'LOJA X', banco: true, cartao: 'Visa' };
+  const pendente = { n: 1, desc: 'PIX JOSE', valor: 50, data: '2026-12-10', detalhe: 'quarta 10/12 às 15:27, débito Nubank' };
+  const estado = { extras: { gastos: [gasto] } };
+  const menu = require('./menu').criarMenu({ estado, salvarEstado() {}, log() {},
+    cmd: async () => 'ok',
+    perguntar: async (titulo) => { telas.push(titulo); return 'q' + telas.length; },
+    f: { pendentes: () => [pendente] } });
+  // gasto do banco: loja + data + forma de pagamento, e a pergunta inteira no fim
+  await menu.abrir('semTipo1:7');
+  const t = telas.pop();
+  assert.match(t, /LOJA X/, 'a loja');
+  assert.match(t, /R\$ 25,00/);
+  assert.match(t, /dia 11\/12/, 'a data do lançamento');
+  assert.match(t, /pago com Visa/, 'a forma de pagamento');
+  assert.ok(/O que foi\?$/.test(t), 'a pergunta não é cortada');
+  assert.ok(t.length <= 240, 'cabe na enquete: ' + t);
+  // saída sem explicação: o detalhe já traz data e forma de pagamento: não repete
+  await menu.abrir('explicar1:1');
+  const p = telas.pop();
+  assert.match(p, /PIX JOSE/);
+  assert.match(p, /débito Nubank/);
+  assert.equal((p.match(/10\/12/g) || []).length, 1, 'a data não se repete');
+  assert.equal((p.match(/débito/gi) || []).length, 1, 'a forma de pagamento não se repete');
+  assert.ok(p.length <= 240 && /O que foi\?$/.test(p), p);
+  // empresa igual à loja não entra duas vezes
+  const repetida = { id: 8, dia: '2026-12-12', valor: 10, cat: 'outros', desc: 'LOJA Y', estab: 'LOJA Y', banco: true, empresa: 'LOJA Y' };
+  estado.extras.gastos.push(repetida); await menu.abrir('semTipo1:8');
+  const q = telas.pop();
+  assert.equal((q.match(/LOJA Y/g) || []).length, 1, 'loja e empresa iguais aparecem uma vez: ' + q);
 });
 
 // ---------- gastos, notas e extrato: vínculo por transação/documento ----------
