@@ -6,6 +6,8 @@
 // Tudo o que ele faz aparece no grupo (mensagens começando com 🤖).
 
 const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const u = require('./util');
 const canais = require('./canais');
 const { acharClaude, perguntarAoClaude, temRemoto } = require('./rascunho');
@@ -257,6 +259,7 @@ function criarAgente(d) {
   async function pedirDecisao(c, texto, extra = {}) {
     const m = estado.missoes[c.apelido];
     if (m) {
+      limparPendente(m); // a pergunta anterior (e os arquivos temporários dela) não vale mais
       m.aguardando = { texto, desde: Date.now(), ultimoAviso: Date.now(), avisos: 1, ...extra };
       clearTimeout(timers.get(c.apelido));
       d.salvarEstado();
@@ -663,18 +666,27 @@ function criarAgente(d) {
     }
 
     // Áudios: transcreve antes (leva um tempo) e relê o grupo, porque o
-    // "transcreva" pode chegar nesse meio-tempo.
+    // "transcreva" pode chegar nesse meio-tempo. O que não der para transcrever não vira "[áudio]"
+    // para a IA adivinhar: depois dos pedidos de transcrição, o dono recebe o que aconteceu e o
+    // que fazer (falar de novo ou escrever). Assim um áudio mudo/ilegível não vira pedido inventado.
     const transcricoes = new Map();
     const audiosAvisados = new Set();
-    if (d.transcritor && novas.some(ehAudio)) {
-      const seg = novas.filter(ehAudio).reduce((s, a) => s + ((a._data && a._data.duration) || 0), 0);
+    const audiosSemTexto = new Map(); // id -> 'sem transcritor' | 'não deu para transcrever' | 'sem fala'
+    const audiosNovos = novas.filter(ehAudio);
+    if (!d.transcritor && audiosNovos.length) {
+      for (const a of audiosNovos) audiosSemTexto.set(idDe(a), 'sem transcritor');
+    } else if (d.transcritor && audiosNovos.length) {
+      const seg = audiosNovos.reduce((s, a) => s + ((a._data && a._data.duration) || 0), 0);
       await noGrupo(`⏳ Recebi seu áudio. Transcrevendo${seg ? ` (uns ${Math.max(10, Math.round(seg * 1.3))} s)` : ''}...`);
-      for (const a of novas.filter(ehAudio)) {
+      for (const a of audiosNovos) {
         audiosAvisados.add(idDe(a));
         try {
-          transcricoes.set(idDe(a), (await d.transcritor.bruto(a)).bruto);
+          const bruto = String((await d.transcritor.bruto(a)).bruto || '').trim();
+          if (bruto) transcricoes.set(idDe(a), bruto);
+          else audiosSemTexto.set(idDe(a), 'sem fala');
         } catch (e) {
           log(`! transcritor: ${e.message}`);
+          audiosSemTexto.set(idDe(a), 'não deu para transcrever');
         }
       }
       msgs = await lerGrupo(chat);
@@ -848,6 +860,18 @@ function criarAgente(d) {
         tratadas.add(idDe(a));
         await transcreverNoGrupo(a, { tirarMarca: true, jaAvisado: audiosAvisados.has(idDe(a)) });
       }
+    }
+    // Áudio que não deu para ouvir não vai para a IA como "[áudio]" (ela adivinharia o pedido). O dono
+    // recebe o motivo e o caminho: falar de novo mais perto do microfone, mandar o áudio de novo ou escrever.
+    for (const [id, motivo] of audiosSemTexto) {
+      if (tratadas.has(id)) continue; // o dono pediu "transcreva": o próprio transcritor já explicou o erro
+      tratadas.add(id);
+      const texto = motivo === 'sem transcritor'
+        ? '🎤 Recebi seu áudio, mas o transcritor não está instalado agora — não consigo ouvir. Escreva o pedido que você falou ou mande o áudio de novo quando eu avisar que ele voltou.'
+        : motivo === 'sem fala'
+          ? '🎤 Não ouvi fala nesse áudio (o áudio continua no grupo). Mande de novo falando mais perto do microfone ou escreva o pedido.'
+          : '🎤 Não consegui transcrever seu áudio (o áudio continua no grupo). Fale de novo mais perto do microfone ou escreva o pedido.';
+      await noGrupo(texto);
     }
     const pendentes = new Set(novas.filter((m) => !tratadas.has(idDe(m))).map(idDe));
     if (!pendentes.size) return;
@@ -1027,43 +1051,84 @@ function criarAgente(d) {
   }
 
   // ------------------------------------------------------------- anexos para contatos
-  /** Junta os arquivos pedidos: mensagens # do grupo e itens do cofre (nunca senha/perfil). */
-  async function juntarArquivos(a, refs) {
-    const arquivos = [];
+  const nomeSeguro = (nome, alt = 'arquivo') => {
+    const b = path.basename(String(nome || '').replace(/[\\/:*?"<>|]/g, '_')).trim();
+    return b ? b.slice(0, 120) : alt;
+  };
+  /** Apaga a pasta temporária de um envio que esperava (ou já foi feito). Nunca derruba o fluxo. */
+  function limparTemporarios(x) {
+    if (!x || !x.dir) return;
+    try { fs.rmSync(x.dir, { recursive: true, force: true }); } catch (e) { log(`! anexo: limpar temporários: ${e.message}`); }
+  }
+  /** Um envio pendente morreu com a conversa: não deixa arquivo temporário para trás. */
+  function limparPendente(m) { if (m && m.aguardando && m.aguardando.envio) limparTemporarios(m.aguardando.envio); }
+
+  /**
+   * Junta os arquivos pedidos: mensagens # do grupo e itens do cofre (nunca senha/perfil), como caminhos locais.
+   * Mensagem do grupo é baixada agora e gravada numa pasta temporária, para o envio sobreviver até o "sim" do dono.
+   * Devolve o que falta para conseguir mandar: com qualquer problema, NADA é enviado (melhor reenviar do que mandar pela metade).
+   */
+  async function prepararEnvio(a, refs) {
+    if (Array.isArray(a.arquivos) && a.arquivos.length) return { arquivos: a.arquivos.map((f) => ({ ...f })), problemas: [], precisaReenviar: false, dir: null }; // já preparado por quem pediu a autorização
+    const arquivos = [], problemas = [];
+    let precisaReenviar = false, dir = null;
+    const pasta = () => (dir = dir || fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-envio-')));
     for (const n of a.anexos || []) {
-      const msg = refs[n];
-      if (!msg || !msg.hasMedia) { await noGrupo(`⚠️ A mensagem #${n} do grupo não tem arquivo.`); continue; }
-      const media = await msg.downloadMedia().catch(() => null);
-      if (!media || !media.data) { await noGrupo(`⚠️ Não consegui baixar o arquivo da mensagem #${n}.`); continue; }
-      const ext = ((media.mimetype || '').split('/')[1] || 'bin').split(';')[0];
-      arquivos.push({ buffer: Buffer.from(media.data, 'base64'), nome: media.filename || (msg._data && msg._data.filename) || `arquivo.${ext}`, mimetype: media.mimetype });
+      const msg = refs && refs[n];
+      if (!msg || !msg.hasMedia) { problemas.push(`a mensagem #${n} do grupo não tem arquivo`); precisaReenviar = true; continue; }
+      let media = null;
+      try { media = await msg.downloadMedia(); } catch (e) { log(`! anexo #${n}: ${e.message}`); }
+      if (!media || !media.data) { problemas.push(`não consegui baixar o arquivo da mensagem #${n} (a mídia pode ter expirado)`); precisaReenviar = true; continue; }
+      const ext = ((media.mimetype || '').split('/')[1] || 'bin').split(';')[0].replace(/^jpeg$/, 'jpg');
+      const nome = nomeSeguro(media.filename || (msg._data && msg._data.filename), `mensagem-${n}.${ext}`);
+      const caminho = path.join(pasta(), `${arquivos.length + 1}-${nome}`);
+      try { fs.writeFileSync(caminho, Buffer.from(media.data, 'base64')); }
+      catch (e) { problemas.push(`não consegui guardar o arquivo da mensagem #${n} (${motivoSimples(e) || 'a gravação falhou'})`); precisaReenviar = true; continue; }
+      arquivos.push({ caminho, nome, mimetype: media.mimetype, origem: `mensagem #${n} do grupo` });
     }
     for (const id of a.itens || []) {
       const item = d.cofre && d.cofre.pegar(id);
-      if (!item) { await noGrupo(`⚠️ Não achei o item ${id} no cofre.`); continue; }
-      if (item.tipo === 'senha' || item.tipo === 'perfil') { await noGrupo(`⛔ *${item.titulo}* não vai para contatos: senhas e dados de perfil ficam só com você.`); continue; }
-      if (!item.arquivos.length) { await noGrupo(`⚠️ *${item.titulo}* não tem arquivo salvo, só texto.`); continue; }
+      if (!item) { problemas.push(`não achei o item ${id} no cofre`); continue; }
+      if (item.tipo === 'senha' || item.tipo === 'perfil') { problemas.push(`*${item.titulo}* é ${item.tipo}: senhas e perfis ficam só com você`); continue; }
+      if (!item.arquivos.length) { problemas.push(`*${item.titulo}* (id ${id}) não tem arquivo salvo, só texto`); continue; }
       for (const f of item.arquivos) {
-        if (!fs.existsSync(f.caminho)) { await noGrupo(`⚠️ O arquivo de *${item.titulo}* sumiu do PC (${f.caminho}).`); continue; }
-        arquivos.push({ caminho: f.caminho, nome: f.nome, mimetype: f.mimetype });
+        if (!fs.existsSync(f.caminho)) { problemas.push(`o arquivo de *${item.titulo}* sumiu do PC`); precisaReenviar = true; continue; }
+        arquivos.push({ caminho: f.caminho, nome: nomeSeguro(f.nome) || path.basename(f.caminho), mimetype: f.mimetype, origem: `cofre *${item.titulo}* (id ${id})` });
       }
     }
-    return arquivos;
+    return { arquivos, problemas, precisaReenviar, dir };
   }
 
-  /** Manda os arquivos ao contato (a legenda vai no primeiro). Devolve os nomes enviados. */
+  /** O resumo que o dono aprova antes de qualquer documento sair para um contato. */
+  function resumoEnvio(c, preparo, legenda) {
+    const lista = preparo.arquivos.slice(0, 10).map((f) => `• ${f.nome}${f.origem ? ` — ${f.origem}` : ''}`).join('\n');
+    const quantos = preparo.arquivos.length === 1 ? 'É 1 arquivo' : `São ${preparo.arquivos.length} arquivos`;
+    return `📎 *Antes de enviar para ${c.apelido}*:\n${lista}\n${legenda ? `Legenda: "${legenda}"\n` : ''}${quantos}. Posso mandar?`;
+  }
+
+  /** Documento para contato só sai com o "sim" do dono: mostra o resumo e guarda o envio exato até a resposta. */
+  async function pedirAutorizacaoEnvio(c, a, preparo) {
+    // a legenda é a mesma que vai sair: o que o dono aprova no resumo é o que o contato recebe
+    const envio = { arquivos: preparo.arquivos, itens: (a.itens || []).map(String), legenda: String(a.legenda || '').slice(0, 200), instrucao: a.instrucao || '', dir: preparo.dir || null };
+    await pedirDecisao(c, resumoEnvio(c, preparo, envio.legenda), { envio });
+    return { entregue: false, aguardando: 'autorização do dono' };
+  }
+
+  /** Manda os arquivos ao contato (a legenda vai no primeiro). Diz antes o que vai e depois o que foi. */
   async function mandarArquivos(c, arquivos, legenda = '') {
-    const enviados = [];
+    const enviados = [], falhas = [];
+    if (arquivos.length) await noGrupo(`📎 Mandando para *${c.apelido}*: ${arquivos.map((f) => f.nome).join(', ')}${legenda ? ` (legenda: "${String(legenda).slice(0, 120)}")` : ''}`);
     for (const [i, f] of arquivos.entries()) {
       try {
         await d.enviarArquivo(c, f, i === 0 ? legenda : '');
         enviados.push(f.nome);
       } catch (e) {
+        falhas.push(f.nome);
         await noGrupo(erroParaDono(e, { oQue: `mandar ${f.nome} para *${c.apelido}*`, gravou: 'Nada foi enviado ao contato.', onde: 'O arquivo continua guardado aqui.', tentar: 'Peça de novo para eu mandar.' }));
       }
     }
-    if (enviados.length) await noGrupo(`📎 Mandei para *${c.apelido}*: ${enviados.join(', ')}`);
-    return enviados;
+    if (enviados.length) await noGrupo(`📎 Mandei para *${c.apelido}*: ${enviados.join(', ')}${falhas.length ? `\n⚠️ Faltou: ${falhas.join(', ')}` : ''}`);
+    return { enviados, falhas };
   }
 
   /** Itens do cofre com arquivo que podem ir para contatos (para o agente saber o que existe). */
@@ -1072,7 +1137,7 @@ function criarAgente(d) {
     return d.cofre.resumo().filter((i) => i.arquivos && i.tipo !== 'senha' && i.tipo !== 'perfil');
   }
 
-  async function executar(a, refs = []) {
+  async function executar(a, refs = [], op = {}) {
     const detalhe = a.acao === 'salvar' ? ` (${a.tipo}: ${a.titulo})` : a.itens ? ` ${a.itens.join(',')}` : '';
     log(`agente: ação ${a.acao}${a.apelido ? ' ' + a.apelido : ''}${detalhe}${a.acao === 'responder' ? ': ' + a.texto.slice(0, 80) : ''}`);
     if (a.acao === 'responder') return noGrupo(a.texto);
@@ -1224,6 +1289,7 @@ ${descreverPerfis()}`);
       if (c && !estado.missoes[c.apelido] && Date.now() - ((estado.pararEm || {})[c.apelido] || 0) < 15 * 60000) return;
       if (!c || !estado.missoes[c.apelido]) return noGrupo(`Não estou conversando com *${a.apelido}*.`);
       (estado.pararEm = estado.pararEm || {})[c.apelido] = Date.now();
+      limparPendente(estado.missoes[c.apelido]);
       delete estado.missoes[c.apelido];
       clearTimeout(timers.get(c.apelido));
       d.salvarEstado();
@@ -1240,14 +1306,6 @@ ${descreverPerfis()}`);
     // de onde veio a ação (grupo Meu, número de avisos ou Slack): aparece na decisão e no status
     if (a.origem) m.origem = canais.portaDe(a.origem);
     else if (!m.origem) m.origem = canais.portaDe('grupo');
-    // itens do cofre que o dono mandou enviar ficam liberados nesta conversa
-    if (a.itens && a.itens.length) m.autorizados = [...new Set([...(m.autorizados || []), ...a.itens.map(String)])];
-    if ((a.anexos && a.anexos.length) || (a.itens && a.itens.length)) {
-      const enviados = await mandarArquivos(c, await juntarArquivos(a, refs), a.legenda || '');
-      a.instrucao += enviados.length
-        ? ` (A ponte JÁ mandou ao contato o(s) arquivo(s): ${enviados.join(', ')}. Não mande de novo; se fizer sentido, avise que enviou.)`
-        : ' (O arquivo pedido NÃO pôde ser enviado: avise o dono com PERGUNTA em vez de dizer ao contato que mandou.)';
-    }
     if (a.ler && a.ler.length) {
       const lidos = [];
       for (const n of a.ler) {
@@ -1260,6 +1318,39 @@ ${descreverPerfis()}`);
       }
       if (lidos.length) a.instrucao += '\n\n' + lidos.join('\n\n');
       else a.instrucao += ' (O documento que o dono mandou no grupo NÃO pôde ser lido: pergunte ao dono os dados com PERGUNTA.)';
+    }
+    // Documentos para contato: o dono é o único autorizador. Sem o "sim" dele nada sai — nem o que a IA
+    // escolheu no cofre, nem arquivo do grupo. Com qualquer arquivo faltando, nada é enviado (melhor reenviar
+    // do que mandar pela metade) e a resposta diz o que reenviar.
+    if ((a.arquivos && a.arquivos.length) || (a.anexos && a.anexos.length) || (a.itens && a.itens.length)) {
+      const preparo = await prepararEnvio(a, refs);
+      if (preparo.problemas.length) {
+        await noGrupo(`⚠️ Não mandei nada para *${c.apelido}* ainda:\n${preparo.problemas.map((x) => '• ' + x).join('\n')}\n_${preparo.precisaReenviar ? 'Mande o arquivo de novo (no grupo, ou de novo no cofre) e repita o pedido.' : 'Nada foi enviado.'}_`);
+        limparTemporarios(preparo);
+        return { entregue: false, motivo: 'arquivo indisponível' };
+      }
+      if (!preparo.arquivos.length) return { entregue: false, motivo: 'nenhum arquivo para enviar' };
+      const jaAutorizado = !!op.autorizado || ((a.anexos || []).length === 0 && (a.itens || []).length > 0 && a.itens.every((id) => (m.autorizados || []).includes(String(id))));
+      if (!jaAutorizado) {
+        m.ate = Date.now() + (cfg.agenteHorasPadrao || 24) * 3600000;
+        m.pausada = false;
+        if (a.peloMenu) { m.peloMenu = true; if (a.perfil && estado.perfis[a.perfil]) m.perfil = a.perfil; }
+        estado.missoes[c.apelido] = m;
+        d.salvarEstado();
+        return pedirAutorizacaoEnvio(c, a, preparo);
+      }
+      const { enviados, falhas } = await mandarArquivos(c, preparo.arquivos, a.legenda || '');
+      limparTemporarios(preparo);
+      limparTemporarios(op.temporarios);
+      if (!enviados.length) { // nada saiu: a conversa fica pausada em vez de a IA dizer que mandou
+        m.pausada = true; delete m.aguardando;
+        estado.missoes[c.apelido] = m; d.salvarEstado();
+        await noGrupo(`⚠️ Não consegui enviar o arquivo para *${c.apelido}*; nada saiu. Mande o arquivo de novo e repita o pedido.`);
+        return { entregue: false, motivo: 'o envio não confirmou' };
+      }
+      if (a.itens && a.itens.length) m.autorizados = [...new Set([...(m.autorizados || []), ...a.itens.map(String)])]; // liberado pelo dono nesta conversa
+      a.instrucao += ` (A ponte JÁ mandou ao contato o(s) arquivo(s): ${enviados.join(', ')}. Não mande de novo; se fizer sentido, avise que enviou.)` +
+        (falhas.length ? ` (NÃO conseguiu mandar ${falhas.join(', ')}: avise o dono com PERGUNTA, não diga ao contato que mandou esses.)` : '');
     }
     m.instrucoes.push(a.instrucao);
     if (m.instrucoes.length > 12) m.instrucoes.shift();
@@ -1438,18 +1529,30 @@ ${descreverPerfis()}`);
         saida = { tipo: 'pergunta', texto: `${c.apelido} pediu uma confirmação: "${u.mensagemWaEmTexto(dadosDe(doContato)).slice(0, 300)}". Eu ia responder "${saida.texto}". Posso? (responda sim, não, ou o que devo dizer)` };
       }
 
-      // arquivos do cofre: só vão se o dono liberou nesta conversa; senão, pergunta
+      // arquivos do cofre: o dono é o único autorizador. Item novo vira um pedido de autorização com o resumo
+      // do que sairia; item já liberado nesta conversa pode ir, com o resumo do envio saindo antes.
       if (pedidosDeAnexo.length && saida.tipo !== 'pergunta') {
         const liberados = pedidosDeAnexo.filter((id) => (m.autorizados || []).includes(id));
         const pendentes = pedidosDeAnexo.filter((id) => !liberados.includes(id));
         if (pendentes.length) {
-          const nomes = pendentes.map((id) => { const i = d.cofre && d.cofre.pegar(id); return i ? `*${i.titulo}* (id ${id})` : `o item ${id}`; });
-          const junto = saida.tipo === 'resposta' && saida.texto ? ` Junto eu escreveria: "${saida.texto}".` : '';
-          await pedirDecisao(c, `${c.apelido} precisa de um documento. Posso mandar ${nomes.join(' e ')} do cofre?${junto} (responda sim ou não)`, { anexos: pendentes });
+          const preparo = await prepararEnvio({ itens: pendentes }, []);
+          if (preparo.problemas.length) {
+            await noGrupo(`⚠️ *${c.apelido}* pediu um documento, mas não consegui preparar:\n${preparo.problemas.map((x) => '• ' + x).join('\n')}\n_${preparo.precisaReenviar ? 'Nada foi enviado. Mande o arquivo no grupo e escreva *salva ...* para eu guardar no cofre; depois peça de novo.' : 'Nada foi enviado.'}_`);
+            limparTemporarios(preparo);
+            return;
+          }
+          await pedirDecisao(c, resumoEnvio(c, preparo, ''), { envio: { arquivos: preparo.arquivos, itens: pendentes, legenda: '', instrucao: `O dono autorizou mandar para ${c.apelido} o documento que ele pediu.`, dir: preparo.dir } });
           return;
         }
-        const enviados = await mandarArquivos(c, await juntarArquivos({ itens: liberados }, []));
-        if (!enviados.length) saida = { tipo: 'pergunta', texto: `Não consegui mandar o arquivo que ${c.apelido} pediu (veja os avisos acima). O que faço?` };
+        const preparo = await prepararEnvio({ itens: liberados }, []);
+        if (preparo.problemas.length) {
+          await noGrupo(`⚠️ Não consegui preparar o documento que *${c.apelido}* pediu:\n${preparo.problemas.map((x) => '• ' + x).join('\n')}\n_${preparo.precisaReenviar ? 'Nada foi enviado. Mande o arquivo no grupo e escreva *salva ...* para eu guardar no cofre; depois peça de novo.' : 'Nada foi enviado.'}_`);
+          limparTemporarios(preparo);
+          saida = { tipo: 'pergunta', texto: `Não consegui mandar o arquivo que ${c.apelido} pediu (veja os avisos acima). O que faço?` };
+        } else {
+          const { enviados } = await mandarArquivos(c, preparo.arquivos);
+          if (!enviados.length) saida = { tipo: 'pergunta', texto: `Não consegui mandar o arquivo que ${c.apelido} pediu (veja os avisos acima). O que faço?` };
+        }
       }
 
       // com pessoa: nunca responde sem mostrar ao dono (o 1º envio pedido no grupo vai direto; pelo menu, ele vê até o 1º)
@@ -1553,6 +1656,11 @@ ${descreverPerfis()}`);
       const m = estado.missoes[apelido];
       if (!m || !m.aguardando || m.aguardando.desde !== desde || decidindo.has(apelido)) return '⌛ Essa pergunta já foi respondida.';
       m.peloMenu = true;
+      if (resposta === 'não' && m.aguardando.envio) { // documento: não mandar é não mandar
+        limparTemporarios(m.aguardando.envio);
+        delete m.aguardando; m.pausada = true; d.salvarEstado();
+        return `👍 Não mandei nenhum documento para *${apelido}*. A conversa ficou pausada.`;
+      }
       if (resposta === 'não' && m.aguardando.rascunho) { // não enviar é não enviar: espera você dizer o que fazer
         delete m.aguardando; m.pausada = true; d.salvarEstado();
         return `👍 Não enviei. A conversa com *${apelido}* ficou pausada.`;
@@ -1594,6 +1702,7 @@ ${descreverPerfis()}`);
   };
 
   async function concluir(c, resumo) {
+    limparPendente(estado.missoes[c.apelido]);
     delete estado.missoes[c.apelido];
     clearTimeout(timers.get(c.apelido));
     d.salvarEstado();
@@ -1664,6 +1773,7 @@ ${descreverPerfis()}`);
           if (d.notificarWindows) d.notificarWindows(`WhatsApp: ${apelido} ainda espera você`, a.texto);
         }
         if (m.ate <= agora) {
+          limparPendente(m);
           delete estado.missoes[apelido];
           d.salvarEstado();
           if (m.peloMenu) contarNosAvisos(`⌛ Parei de responder *${apelido}*: passou o prazo. Se ainda precisar, comece de novo pelo menu.`);
@@ -1750,13 +1860,28 @@ ${descreverPerfis()}`);
         return `:white_check_mark: Enviei a resposta para *${alvo}*.`;
       }
       const pergunta = estado.missoes[alvo].aguardando.texto;
-      const anexosPendentes = estado.missoes[alvo].aguardando.anexos || [];
-      if (anexosPendentes.length && (u.ehAprovacao(resposta) || /^(sim|pode|manda|envia)\b/i.test(resposta)) && !/\bn[aã]o\b/i.test(resposta)) {
-        log(`agente: anexo liberado pelo ${de} para ${alvo}: ${anexosPendentes.join(',')}`);
-        await noGrupo(`📝 Você liberou pelo ${de} o envio para *${alvo}*. Mandando.`);
-        await executar({ acao: 'conversar', apelido: alvo, origem: de, itens: anexosPendentes, instrucao: `O dono autorizou mandar o documento pedido (${pergunta}).` });
+      const aguardando = estado.missoes[alvo].aguardando;
+      const aprovou = u.ehAprovacao(resposta) || /^(sim|pode|manda|envia)\b/i.test(resposta);
+      // Documento para contato: só sai com o "sim" do dono e é exatamente o que ele viu no resumo
+      // (arquivos, legenda e destinatário guardados na pergunta). Qualquer outra resposta não manda nada.
+      if (aguardando.envio) {
+        if (aprovou && !/\bn[aã]o\b/i.test(resposta)) {
+          const envio = aguardando.envio;
+          log(`agente: envio liberado pelo ${de} para ${alvo}: ${envio.arquivos.map((f) => f.nome).join(', ')}`);
+          await noGrupo(`📝 Você liberou pelo ${de} o envio para *${alvo}*. Mandando.`);
+          const r = await executar({ acao: 'conversar', apelido: alvo, origem: de, itens: envio.itens || [], arquivos: envio.arquivos, legenda: envio.legenda || '', instrucao: envio.instrucao || `O dono autorizou mandar o documento que ${alvo} pediu.` }, [], { autorizado: true, temporarios: envio });
+          marcarTratada(alvo, resposta);
+          if (r && r.entregue === false) return `:warning: Não consegui mandar o documento para *${alvo}*; nada saiu. Veja o grupo.`;
+          return `:white_check_mark: Mandei o documento para *${alvo}*.`;
+        }
+        // "não" (ou outra resposta): não manda nada; a conversa fica pausada esperando o dono
+        limparTemporarios(aguardando.envio);
+        delete estado.missoes[alvo].aguardando;
+        estado.missoes[alvo].pausada = true;
+        d.salvarEstado();
+        await noGrupo(`👍 Não mandei nada para *${alvo}*. A conversa ficou pausada; para continuar, use o menu ou diga o que devo fazer.`);
         marcarTratada(alvo, resposta);
-        return `:white_check_mark: Mandei o documento para *${alvo}*.`;
+        return `:white_check_mark: Não mandei o documento para *${alvo}*.`;
       }
       log(`agente: decisão pelo ${de} para ${alvo}: ${resposta.slice(0, 80)}`);
       await noGrupo(`📝 Sua resposta pelo ${de} para *${alvo}*: "${resposta}". Seguindo.`);

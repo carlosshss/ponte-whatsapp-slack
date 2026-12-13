@@ -60,6 +60,41 @@ function motivoSimples(e) {
   return 'deu um erro inesperado';
 }
 
+// ---------------------------------------------------------------- mídia que não dá mais para ler (T-0016 W5)
+// O arquivo chega na mensagem, mas o WhatsApp apaga a mídia depois de um tempo e o processo pode reiniciar
+// enquanto o dono escolhe o que é a foto. Em vez de sumir com a foto em silêncio, dizer o que reenviar.
+const DICA_DE_REENVIO = {
+  fotoRefeicao: 'Mande a foto do prato de novo — sozinha, com ou sem a legenda *comi ...* — e toque em *O que eu comi*.',
+  fotoProduto: 'Mande a foto do produto de novo, de perto, mostrando a embalagem e a etiqueta de preço — ou já com a legenda *mercado*.',
+  fotoNota: 'Mande a foto da nota de novo, reta e inteira — ou já com a legenda *nota*.',
+};
+function oQueReenviar(uso) {
+  return DICA_DE_REENVIO[uso] || 'Mande a foto de novo. Para eu já processar sem perguntar, use a legenda *nota* (nota fiscal), *mercado* (produto) ou *comi ...* (refeição).';
+}
+/** A notícia de que o arquivo não existe mais; sempre junto do que reenviar. */
+function textoMidiaPerdida(uso) {
+  return `📷 Não consigo mais abrir aquela foto: o robô reiniciou (ou o WhatsApp já apagou o arquivo). ${oQueReenviar(uso)}`;
+}
+/** A leitura falhou agora (mídia indisponível, IA fora do ar): diz o motivo em palavras simples e o que reenviar. */
+function textoMidiaFalhou(uso, e) {
+  const m = String((e && e.message) || e || '');
+  if (/baixar|download|m[íi]dia|arquivo|expirad|indispon|not found|404|ENOENT/i.test(m)) {
+    return `📷 Não consegui baixar a foto que você mandou (o WhatsApp apaga a mídia depois de um tempo). Nada foi anotado. ${oQueReenviar(uso)}`;
+  }
+  return `📷 Não consegui ler a foto agora (${motivoSimples(e)}). Nada foi anotado. ${oQueReenviar(uso)}`;
+}
+/** O que já foi reconhecido na foto (para pedir só o dado que faltou). */
+function resumoReconhecido(info, preco) {
+  if (!info) return '';
+  const partes = [];
+  if (info.produto) partes.push(`*${curto(info.produto, 40)}*${info.marca ? ` (${curto(info.marca, 30)})` : ''}`);
+  else if (info.marca) partes.push(`marca *${curto(info.marca, 30)}*`);
+  const qtd = [info.quantidade, info.unidade].filter(Boolean).join(' ');
+  if (qtd) partes.push(qtd);
+  if (Number(preco) > 0) partes.push(brl(preco));
+  return partes.join(', ');
+}
+
 /**
  * perguntar(titulo, opcoes) -> código da enquete (ou null); cmd(texto) -> resposta de um comando da ponte;
  * f = funções que o menu chama direto.
@@ -67,7 +102,15 @@ function motivoSimples(e) {
 function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {}, aoNaoEntender = () => {}, porta = 'número de avisos' }) {
   const M = (estado.menuAvisos = estado.menuAvisos || {});
   M.telas = M.telas || {};
-  const fotos = new Map(); // foto à espera de "o que é isto?" (só na memória; depois de reiniciar, peço de novo)
+  const fotos = new Map(); // id -> mensagem viva (só na memória: o objeto do WhatsApp não vai para o estado)
+  // O que foi mandado fica no estado (id, tipo e hora) para, depois de reiniciar, explicar o que reenviar em vez de
+  // dizer só "não tenho mais essa foto". Nunca guarda o arquivo nem o objeto da mensagem.
+  const fotosPend = () => (M.fotos = M.fotos || []);
+  const lembrarFoto = (id, tipo) => {
+    const agora = Date.now();
+    M.fotos = [...fotosPend().filter((x) => agora - (Number(x.em) || 0) < PRAZO_TELA), { id, tipo, em: agora }].slice(-10);
+  };
+  const esquecerFoto = (id) => { M.fotos = fotosPend().filter((x) => x.id !== id); };
   let seq = 0, seqCorte = 0;
 
   // ---------------------------------------------------------------- telas
@@ -464,11 +507,15 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     F.desfecho = d.estado; F.motivo = d.motivo || ''; F.tentativa = (F.tentativa || 0) + 1; F.desdeDesfecho = Date.now(); F.em = Date.now(); salvarEstado();
     return abrirPedido('⚠️ ');
   }
-  /** A foto não mostrou o nome ou o preço: pergunta por aqui, em vez de mandar digitar "preço 12,90". */
+  /** A foto não mostrou o nome ou o preço: mostra o que foi reconhecido e pergunta só o que falta. */
   async function depoisDoProduto(r) {
     const P = estado.mercadoProd || {}, agora = Date.now(), t = String(r || '');
     const id = (t.match(/produto da foto (\d+)/) || [])[1];
-    if (id) return iniciarForm('nomeFoto', { id: Number(id) });
+    if (id) {
+      const p = (P.fotosPend || []).find((x) => String(x.id) === String(id)) || {};
+      const visto = resumoReconhecido(p.info, p.preco);
+      return iniciarForm('nomeFoto', { id: Number(id) }, visto ? `Vi ${visto}. ` : '');
+    }
     if (P.pendente && agora - P.pendente.em < 60000) return iniciarForm('precoFoto', {}, semDicas(t).replace(/\s*Quanto custou\?.*$/s, '') + ' ');
     return r;
   }
@@ -556,8 +603,16 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     if (a.unico) { if (T.usado) return comVolta('👍 Isso já foi respondido.', a.volta || T.origem); T.usado = true; salvarEstado(); }
     if (a.usar) {
       const m = fotos.get(a.foto); fotos.delete(a.foto);
+      const sabia = fotosPend().some((x) => x.id === a.foto); esquecerFoto(a.foto); salvarEstado();
       if (a.usar === 'nada') return '👍 Ok.';
-      return m ? entregar(a.usar === 'fotoProduto' ? await depoisDoProduto(await f.fotoProduto(m)) : await f[a.usar](m), 'principal') : '📷 Não tenho mais essa foto. Mande de novo.';
+      if (!m) return comVolta(sabia ? textoMidiaPerdida(a.usar) : `📷 Não tenho mais aquela foto. ${oQueReenviar(a.usar)}`, 'principal');
+      try {
+        const r = a.usar === 'fotoProduto' ? await depoisDoProduto(await f.fotoProduto(m)) : await f[a.usar](m);
+        return entregar(r, 'principal');
+      } catch (e) {
+        log(`! menu: foto (${a.usar}): ${e.message}`);
+        return comVolta(textoMidiaFalhou(a.usar, e), 'principal');
+      }
     }
     if (a.oculta) { if (!ocultos().includes(a.oculta)) ocultos().push(a.oculta); salvarEstado(); return abrir('tirarContato', 0, `✅ Tirei ${a.oculta}. `); }
     if (a.mostra) { M.ocultos = ocultos().filter((y) => y !== a.mostra); salvarEstado(); return ocultos().length ? abrir('porContato', 0, `✅ ${a.mostra} voltou. `) : abrir('resolver', 0, `✅ ${a.mostra} voltou. `); }
@@ -634,13 +689,32 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     return quem ? iniciarForm('resolver', { para: quem, tipo: 'outro', nome: texto, ...semPerfil() }, '', 'pedido escrito no número de avisos') : iniciarForm('acharContato', { texto }, 'Entendi o pedido. ', 'pedido escrito no número de avisos');
   }
 
-  /** Foto sem legenda: pergunta o que é, em vez de adivinhar. Com pedido aberto, a foto não o descarta. */
+  /**
+   * Foto sem legenda: pergunta o que é, em vez de adivinhar. A foto fica viva na memória e o que ela era fica no
+   * estado: se o processo reiniciar (ou o WhatsApp apagar a mídia), o toque explica o que reenviar em vez de perder.
+   * Com pedido aberto, a foto não o descarta — avisa e pede para mandar de novo depois.
+   */
   async function foto(msg) {
     esquecerFormInvalido();
-    if (M.form && M.form.nome === 'refeicao' && M.form.digita) { largar(); return entregar(await f.fotoRefeicao(msg), 'comida'); }
-    if (M.form) return abrirPedido('📷 ');
+    if (M.form && M.form.nome === 'refeicao' && M.form.digita) { // a foto é a resposta do passo "o que você comeu?"
+      try {
+        const r = await f.fotoRefeicao(msg);
+        largar();
+        return entregar(r, 'comida');
+      } catch (e) { // o pedido continua aberto: nada foi anotado
+        log(`! menu: foto da refeição: ${e.message}`);
+        return comVolta(textoMidiaFalhou('fotoRefeicao', e), 'comida');
+      }
+    }
+    if (M.form) return abrirPedido('📷 Recebi a foto, mas ainda tem um pedido aberto. Termine ou cancele o pedido e mande a foto de novo. ');
+    const tipo = String((msg && msg.type) || 'image');
+    if (tipo !== 'image' && tipo !== 'sticker') {
+      const rotulo = /pdf|document/i.test(tipo) ? 'arquivo (PDF ou documento)' : /audio|ptt/i.test(tipo) ? 'áudio' : 'vídeo';
+      return comVolta(`📎 Recebi um ${rotulo}, não uma foto. Para *nota fiscal, produto ou prato* eu preciso da foto; documento (PDF, boleto, comprovante) vai no grupo *Meu*, com o que você quer que eu faça.`, 'principal');
+    }
     const id = Date.now().toString(36) + (++seq);
     fotos.set(id, msg); if (fotos.size > 10) fotos.delete(fotos.keys().next().value);
+    lembrarFoto(id, tipo); salvarEstado();
     const o = [['🍽️ O que eu comi', 'fotoRefeicao'], ['🛒 Produto do mercado', 'fotoProduto'], ['🧾 Nota fiscal', 'fotoNota'], ['Nada, deixa', 'nada']];
     return (await tela('O que é esta foto?', o.map(([t, k]) => ({ texto: t, foto: id, usar: k })))) ? true : FORA;
   }
