@@ -2085,7 +2085,12 @@ async function iniciarSlack() {
       iaStatus: () => (statusIA ? statusIA.dados() : null), aoMudarIA: (modo) => (statusIA ? statusIA.mudar(modo) : null),
       perguntarIA: chatIA,
       edicoesChat: require('./edicoes-chat').criarEdicoesChat({
-        base: BASE, perguntar: (nomeIA, entrada, sistema) => chatIA(nomeIA, entrada, undefined, sistema),
+        // No celular a edição parte da cópia de trabalho com git (a fonte da verdade); no notebook, do projeto.
+        base: (() => {
+          const fonte = path.join(require('os').homedir(), 'src', 'ponte');
+          return process.platform === 'android' && require('fs').existsSync(path.join(fonte, '.git')) ? fonte : BASE;
+        })(),
+        perguntar: (nomeIA, entrada, sistema) => chatIA(nomeIA, entrada, undefined, sistema),
       }),
       publicacoesChat: require('./publicacoes-chat').criarPublicacoesChat(),
       host: (cfg.painel && cfg.painel.host) || '0.0.0.0', porta: (cfg.painel && cfg.painel.porta) || 3998,

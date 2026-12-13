@@ -5586,6 +5586,21 @@ test('chat: Claude, Codex e DeepSeek gravam edições Git independentes e permit
   }
 });
 
+test('conflitos-git: sem Opus, a cadeia tenta o Codex e depois o DeepSeek', async () => {
+  const { consultarConflito } = require('./conflitos-git');
+  const ordem = [];
+  const opus = async () => { ordem.push('opus'); throw new Error('o Opus não está disponível'); };
+  const reserva = async (alvo) => {
+    ordem.push(alvo.ia);
+    if (alvo.ia === 'codex') throw new Error('Codex fora do ar');
+    return { texto: 'resolvido pelo DeepSeek' };
+  };
+  assert.equal(await consultarConflito('[]', {}, __dirname, { opus, reserva, podeReserva: true }), 'resolvido pelo DeepSeek');
+  assert.deepEqual(ordem, ['opus', 'codex', 'deepseek']);
+  const semIA = async () => { throw new Error('sem IA'); };
+  await assert.rejects(() => consultarConflito('[]', {}, __dirname, { opus: semIA, reserva: semIA, podeReserva: true }), /ninguém resolveu o conflito \(Opus: sem IA \| codex: sem IA \| deepseek: sem IA\)/);
+  await assert.rejects(() => consultarConflito('[]', {}, __dirname, { opus: semIA, reserva: semIA, podeReserva: false }), /sem IA/);
+});
 test('coordenador: mantém os dois commits quando o Opus cai e integra apenas a resolução revisada', () => {
   const fs = require('fs'), os = require('os'), path = require('path'), { spawnSync } = require('child_process');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-merge-')), base = path.join(tmp, 'repo');

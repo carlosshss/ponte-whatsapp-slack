@@ -136,8 +136,8 @@ async function integrar({ cop, multi, cfg, principal }) {
       if (acao === 'aplicar' || escolha) {
         if (!arquivos.length || git(revisao, ['diff', 'AUTO_MERGE', '--'])) throw conflitoPendente(pendente);
         try {
-          const { consultarOpus, resolverTrechos } = require('./conflitos-git');
-          await resolverTrechos({ pasta: revisao, arquivos, escolha, decidir: (entrada) => consultarOpus(entrada, cfg, BASE) });
+          const { consultarConflito, resolverTrechos } = require('./conflitos-git');
+          await resolverTrechos({ pasta: revisao, arquivos, escolha, decidir: (entrada) => consultarConflito(entrada, cfg, BASE) });
           git(revisao, ['--literal-pathspecs', 'add', '--', ...arquivos]);
         } catch (e) {
           const motivo = escolha ? 'A escolha exige resolução manual.' : 'A decisão do Opus ficou pendente.';
@@ -152,7 +152,7 @@ async function integrar({ cop, multi, cfg, principal }) {
       if (process.env.PONTE_TESTES_NO_S20 !== '1' && testar(revisao, alterados)) {
         throw conflitoPendente('A resolução falhou nos testes. ' + pendente);
       }
-      git(revisao, ['commit', '-m', 'Resolve conflito da tarefa ' + id + (acao === 'aplicar' ? ' pelo Claude Opus' : ' por decisão do dono')]);
+      git(revisao, ['commit', '-m', 'Resolve conflito da tarefa ' + id + (acao === 'aplicar' ? ' pela cadeia de IA' : ' por decisão do dono')]);
     }
     const candidato = lerHead(revisao);
     const pais = git(revisao, ['show', '-s', '--format=%P', candidato]).trim();
