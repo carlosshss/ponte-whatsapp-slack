@@ -9,6 +9,15 @@ const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g,
 const limpo = (s) => String(s || '').replace(/<[^>]+>/g, ' ').replace(/[*_~]/g, '').replace(/\s+/g, ' ').trim();
 const SITE = /^https:\/\/([a-z0-9-]+\.)*(casan\.com\.br|casandigital\.com\.br|pamsolucoes\.com\.br)\//i;
 
+/** O robô disse que não há conta em aberto? (as frases variam bastante) */
+function semContaEmAberto(texto) {
+  const t = norm(texto);
+  return /\bsem contas? (?:em|a) aberto/.test(t)
+    || /nao (?:ha|existem?|possui|tem)\b[^.]{0,40}\b(?:contas?|debitos?|pendencias?)\b/.test(t)
+    || /nao constam (?:contas?|debitos?|pendencias?)/.test(t)
+    || /nada (?:em|a) aberto/.test(t);
+}
+
 function opcoesDe(m) {
   const a = typeof m.custom_attributes === 'string' ? (() => { try { return JSON.parse(m.custom_attributes) || {}; } catch { return {}; } })() : m.custom_attributes || {};
   if (m.content_type === 'interactive_buttons') return (a.buttons || []).map((b) => ({ tipo: 'button_id', id: b.id, texto: b.text }));
@@ -29,7 +38,11 @@ function decidir(msgs, dados, usadas = new Set()) {
   }
   const q = fim || t;
   const campo = /matricula/.test(q) && dados.matricula ? ['matricula', 'a matrícula'] : /\bcpf\b|cnpj/.test(q) ? ['cpf', 'o cpf'] : /matricula/.test(q) ? ['matricula', 'a matrícula'] : /e-?mail/.test(q) ? ['email', 'o email'] : /telefone|celular/.test(q) ? ['telefone', 'o telefone'] : /\bnome\b/.test(q) ? ['nome_completo', 'o nome'] : null;
-  if (!campo) return /\?|informe|digite|escolha|selecione/.test(q) ? { parar: true } : { esperar: true };
+  if (!campo) {
+    // abertura com "Como posso ajudar?" é conversa, não pedido de dado: pede a fatura uma vez em vez de desistir
+    if (/\?/.test(q) && (/^(ola|bom dia|boa tarde|boa noite|seja bem|bem[- ]?vindo)/.test(q) || /(?:como|em que|no que) posso (?:te )?ajudar/.test(q)) && !usadas.has('abertura')) { usadas.add('abertura'); return { valor: 'Quero a 2ª via da fatura de água.' }; }
+    return /\?|informe|digite|escolha|selecione/.test(q) ? { parar: true } : { esperar: true };
+  }
   if (!/informe|digite|qual|preciso|por favor|insira|envie|\?|:$/.test(q)) return { esperar: true };
   const v = dados[campo[0]]; if (!v) return { falta: campo[1] };
   if (usadas.has(campo[0])) return { parar: true }; // perguntou de novo: a resposta não serviu
@@ -82,7 +95,7 @@ function pedirFatura({ dados = {}, log = () => {}, abrir = () => new WebSocket(E
       if (fechou) return encerrar('encerrado');
       if (!iniciou || !novas.length) return;
       const lote = novas.splice(0);
-      if (lote.some((m) => /\bsem contas? em aberto\b|nao (?:ha|existem?) contas? em aberto/.test(norm(m.message_text)))) return encerrar('sem_fatura');
+      if (lote.some((m) => semContaEmAberto(m.message_text))) return encerrar('sem_fatura');
       const d = decidir(lote, dados, usadas);
       if (d.esperar) return;
       if (d.falta) return acabar({ falta: d.falta });
@@ -145,4 +158,4 @@ function pedirFatura({ dados = {}, log = () => {}, abrir = () => new WebSocket(E
     };
   });
 }
-module.exports = { pedirFatura, decidir, opcoesDe };
+module.exports = { pedirFatura, decidir, opcoesDe, semContaEmAberto };

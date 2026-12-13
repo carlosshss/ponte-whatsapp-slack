@@ -7,6 +7,8 @@ const p2 = (n) => String(n).padStart(2, '0');
 const diaISO = (d = new Date()) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 const CATEGORIAS = [['mercado', 'Mercado'], ['combustivel', 'Combustível'], ['comida', 'Comida fora'], ['lazer', 'Lazer'], ['estudo', 'Estudo/Trabalho'], ['carro', 'Carro'], ['saude', 'Saúde'], ['gatos', 'Gatos'], ['casa', 'Casa e contas'], ['construcao', 'Construção'], ['roupas', 'Roupas'], ['lojas', 'Lojas'], ['outros', 'Outros']];
 const maiuscula = (s) => { const t = String(s || ''); return t.charAt(0).toUpperCase() + t.slice(1); };
+/** Quando o pedido saiu: "às 09:12" se foi hoje, senão "em 12/12/2026". */
+const quandoPedido = (ts) => { if (!ts) return ''; const d = new Date(ts); return diaISO(d) === diaISO() ? 'às ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'em ' + d.toLocaleDateString('pt-BR'); };
 
 function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, contas = null, banco = null, financas = null, busca = null, problemas = () => [] }) {
   const gastosSemCategoria = () => ((estado.extras && estado.extras.gastos) || []).filter((g) => g.banco && g.valor > 0 && g.cat === 'outros' && !g.confirmado && g.dia >= diaISO(new Date(Date.now() - 35 * 86400000)));
@@ -28,7 +30,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     const estoque = extras ? extras.listaEstoque() : [];
     return {
       categorias: CATEGORIAS, aExplicar: aExplicar(),
-      contas: contas ? contas.doPainel() : null, livre: contas && contas.livre ? contas.livre() : null, projecao: contas && contas.projecao ? contas.projecao() : null,
+      contas: contas ? contas.doPainel() : null, contasCasa: busca ? busca.painel() : null, livre: contas && contas.livre ? contas.livre() : null, projecao: contas && contas.projecao ? contas.projecao() : null,
       estoque, ofertasLocais: ofertasParaCasa(estado, estoque),
       precos: [...(mercado ? mercado.listaPainel() : []), ...(extras ? extras.vigiasPainel() : [])],
     };
@@ -42,9 +44,27 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     for (const p of problemas()) o.push({ icone: '🟠', titulo: p.titulo, texto: p.texto, acoes: [] });
     if (d.livre && d.livre.livre < 0) o.push({ icone: '🔴', titulo: `Faltam ${brl(-d.livre.livre)} para cobrir tudo`, texto: 'O que está em conta e guardado hoje não paga todas as contas em aberto e as próximas faturas. Não contei o que ainda vai entrar.', acoes: [{ rotulo: 'Ver', aba: 'dinheiro' }] });
     for (const q of d.duvidas || []) o.push({ icone: '❓', titulo: `O dinheiro com ${q.nome} é da casa?`, texto: `Nos últimos meses você recebeu ${brl(q.entrou)} e mandou ${brl(q.saiu)}. Se for da casa, conto só a diferença.`, acoes: [{ rotulo: 'Sim, é da casa', corpo: { acao: 'contaNossa', nome: q.nome, sim: true } }, { rotulo: 'Não', corpo: { acao: 'contaNossa', nome: q.nome, sim: false } }] });
-    for (const f of busca ? busca.faltando() : []) {
-      o.push({ icone: '🧾', titulo: `A conta de ${f.conta} não chegou`, texto: f.pedido ? f.canal === 'chat' ? `Buscando pelo chat da ${f.empresa}.` : `Já pedi para a ${f.empresa}. Aviso quando chegar.` : f.semContato ? `Vence perto do dia ${f.vence.slice(8)}. Para eu pedir sozinho, compartilhe o WhatsApp da empresa no grupo Meu.` : `Vence perto do dia ${f.vence.slice(8)}. Posso pedir ${f.canal === 'chat' ? 'no chat' : 'no WhatsApp'} da ${f.empresa}.`,
-        acoes: f.pedido ? [] : [...(f.semContato ? [] : [{ rotulo: 'Pedir agora', corpo: { acao: 'pedirConta', nome: f.conta } }]), { rotulo: 'Este mês não', corpo: { acao: 'naoPedirConta', nome: f.conta } }] });
+    const casa = d.contasCasa || (busca ? busca.painel() : { faltando: [], recebidas: [] });
+    for (const f of casa.faltando) {
+      const quando = `Vence perto do dia ${f.vence.slice(8)}.`;
+      if (f.situacao === 'falhou_envio') {
+        o.push({ icone: '🟠', titulo: `Não consegui pedir a conta de ${f.conta}`, texto: `${f.detalhe || 'O pedido não saiu.'} A conta continua em aberto.`, acoes: [{ rotulo: 'Tentar de novo', corpo: { acao: 'pedirConta', nome: f.conta } }, { rotulo: 'Este mês não', corpo: { acao: 'naoPedirConta', nome: f.conta } }] });
+        continue;
+      }
+      if (f.situacao === 'sem_fatura') {
+        o.push({ icone: '⏳', titulo: `A conta de ${f.conta} não chegou`, texto: `${f.detalhe || 'A empresa informou que não há conta em aberto.'} Confira em Contas se o valor ainda vale.`, acoes: [{ rotulo: 'Ver contas', aba: 'dinheiro' }, { rotulo: 'Este mês não', corpo: { acao: 'naoPedirConta', nome: f.conta } }] });
+        continue;
+      }
+      if (f.situacao === 'pedido_enviado') {
+        o.push({ icone: '📨', titulo: `Conta de ${f.conta}: pedido enviado`, texto: `Pedi ${f.canal === 'chat' ? 'no chat' : 'para o WhatsApp'} da ${f.empresa}${f.pedidoEm ? ' ' + quandoPedido(f.pedidoEm) : ''}. ${quando} Aviso quando chegar${f.rotina ? '; se não vier, tento de novo amanhã' : ''}.`, acoes: [{ rotulo: 'Ver contas', aba: 'dinheiro' }] });
+        continue;
+      }
+      o.push({ icone: '🧾', titulo: `A conta de ${f.conta} não chegou`, texto: f.semContato ? `${quando} Ainda não sei o WhatsApp da ${f.empresa}. Compartilhe o contato no grupo Meu e escreva *contato da ${f.conta} <nome>*.` : `${quando} Posso pedir ${f.canal === 'chat' ? 'no chat' : 'no WhatsApp'} da ${f.empresa}.`,
+        acoes: [...(f.semContato ? [{ rotulo: 'Como pedir', corpo: { acao: 'pedirConta', nome: f.conta } }] : [{ rotulo: 'Pedir agora', corpo: { acao: 'pedirConta', nome: f.conta } }]), { rotulo: 'Este mês não', corpo: { acao: 'naoPedirConta', nome: f.conta } }] });
+    }
+    for (const f of casa.recebidas) {
+      const comp = f.competencia !== diaISO().slice(0, 7) ? ` (competência ${f.competencia.slice(5, 7)}/${f.competencia.slice(0, 4)})` : '';
+      o.push({ icone: '🧾', titulo: `Chegou a conta de ${f.conta}`, texto: `${brl(f.valor)}, vence ${f.venc.slice(8)}/${f.venc.slice(5, 7)}${comp}. A fatura chegou, mas ainda não está em Contas e não foi paga.`, acoes: [{ rotulo: 'Ver contas', aba: 'dinheiro' }] });
     }
     const c = d.contas;
     if (c) {
@@ -87,7 +107,11 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       case 'naoPagar': return r(contas && contas.marcar(id, false));
       case 'novaConta': return contas ? contas.nova({ tipo: c.tipo, nome, valor: c.valor, dia: c.dia, repete: c.repete === true }) : r('');
       case 'apagarConta': return r(contas && contas.comando('apagar conta ' + id));
-      case 'pedirConta': return busca ? Promise.resolve(busca.comando('pedir conta: ' + nome)).then(r) : r('');
+      case 'pedirConta': {
+        if (!busca) return r('');
+        const pedir = busca.pedirPeloPainel ? busca.pedirPeloPainel(nome) : busca.comando('pedir conta: ' + nome);
+        return Promise.resolve(pedir).then(r).catch(() => r('Não consegui pedir agora. Tente de novo em alguns minutos.'));
+      }
       case 'naoPedirConta': return busca ? Promise.resolve(busca.comando('não pedir: ' + nome)).then(r) : r('');
       case 'contaNossa': return r(financas && financas.contaNossa && financas.contaNossa(nome, c.sim === true));
       case 'noCartao': return r(contas && contas.irNoCartao(nome, c.vai !== false));
