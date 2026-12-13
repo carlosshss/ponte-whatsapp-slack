@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------ dependências
-node_modules/
+node_modules
 .wwebjs_cache/
 
 # ------------------------------------------------------------------ segredos
@@ -44,6 +44,7 @@ webhook/eventos.jsonl
 # ------------------------------------------------------------------ cópias antigas do projeto (histórico fica no git)
 melhorias/
 multi/
+/tarefa.txt
 backup-melhorias/
 backup-multi/
 

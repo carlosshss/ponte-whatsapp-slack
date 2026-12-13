@@ -5540,7 +5540,7 @@ test('coordenador: mantém os dois commits quando o Opus cai e integra apenas a 
     git(base, 'config', 'core.autocrlf', 'false');
     for (const f of ['coordenador.js', 'conflitos-git.js']) fs.copyFileSync(path.join(__dirname, f), path.join(base, f));
     escrever(base, 'teste.js', "require('node:test')('merge de teste', () => {});");
-    escrever(base, '.gitignore', 'node_modules/');
+    escrever(base, '.gitignore', 'node_modules\n/tarefa.txt');
     escrever(base, 'rascunho.js', "exports.acharClaude = () => process.execPath; exports.perguntarClaudeDireto = async (_, modelo, entrada) => { if (modelo !== 'opus' || process.env.OPUS_TESTE === 'fora') throw new Error('Opus indisponível'); const [bloco] = JSON.parse(entrada); return JSON.stringify([bloco.atual + bloco.tarefa]); };");
     escrever(base, 'arquivo.txt', 'cabeçalho\noriginal\nrodapé');
     git(base, 'add', '.');
