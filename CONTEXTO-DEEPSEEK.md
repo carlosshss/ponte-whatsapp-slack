@@ -377,3 +377,11 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - `fort.js` passou a tentar TSV primeiro e cair no texto cru se não vier nada.
 - **Teste real (encarte 5034, 2 páginas)**: 9 ofertas com TSV (contra 12 do texto cru) — nomes continuam fragmentados porque o folheto usa tipografia/cores fortes; o pareamento melhorou para preços com o nome na linha de cima, mas não resolve tudo.
 - Conclusão prática: para preço confiável, o melhor caminho continua sendo o **print/PDF limpo** enviado pelo dono; o link serve para varredura diária de candidatos.
+
+## 33. 12/12/2026 — Claude (visão) primeiro; OCR só se ele falhar
+- **Decisão do dono**: usar sempre o Claude primeiro; OCR é reserva.
+- **`ia.js`**: novo `POST /ler-imagem` — recebe o caminho da imagem, roda o Claude com a ferramenta `Read` e pede JSON `{"itens":[{"produto","preco"}]}`.
+- **`ofertas.lerOfertasDaImagem(base, imagem)`**: chama o Claude; se der erro/limite ou não vier item, faz o OCR local (pré-processamento + TSV/texto) e devolve `{ itens, fonte }`.
+- **Fort**: cada página do PDF passa por `lerOfertasDaImagem`; **teste real na página 1 do encarte 5034: 24 itens com nome e preço certos** (ex.: “Maionese Hellmann’s Regular 657g — 11,98 / Clube Mais 9,98”; “Café Melitta Tradicional 500g — 23,98”).
+- **Imagens do WhatsApp** (grupos/contato): mesmo caminho — Claude primeiro, OCR se falhar.
+- Custo: 1 chamada de visão por página de encarte (2 encartes/dia ≈ 4–6 chamadas) e por imagem de promoção recebida.

@@ -9,7 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
-const { lerOcr, lerOcrTsv, extrairOfertas, extrairOfertasDeEncarte, extrairOfertasTsv } = require('./ofertas');
+const { lerOfertasDaImagem } = require('./ofertas');
 
 const URL_LOJA = 'https://www.fortatacadista.com.br/encartes/sc/rio-do-sul/rio-do-sul-255';
 const MAX_PAGINAS = 8;
@@ -77,16 +77,10 @@ async function lerEncarte({ base = __dirname, url = URL_LOJA, log = () => {}, li
       const paginas = await paginasDoPdf(pdf, path.join(pasta, `fort-${id}`), maxPaginas);
       const doEncarte = [];
       for (const pg of paginas) {
-        // TSV primeiro: casa o preço com o nome que está logo acima. Sem ele, cai no texto cru.
-        const tsv = await lerOcrTsv(pg).catch(() => '');
-        let lidas = tsv ? extrairOfertasTsv(tsv) : [];
-        if (!lidas.length) {
-          const texto = await lerOcr(pg).catch(() => '');
-          if (!texto) continue;
-          textos.push(texto);
-          lidas = extrairOfertasDeEncarte(texto);
-        }
-        for (const o of lidas) { ofertas.push(o); doEncarte.push(o); }
+        // Claude (visão) primeiro — entende o layout do encarte. Se falhar, o OCR local assume.
+        const { itens, fonte } = await lerOfertasDaImagem(base, path.resolve(pg), { log });
+        log(`fort: página ${path.basename(pg)} (${fonte}) -> ${itens.length} item(ns)`);
+        for (const o of itens) { ofertas.push(o); doEncarte.push(o); }
       }
       log(`fort: encarte ${id} (${Math.round(tam / 1024)} KB, ${paginas.length} página(s), ${doEncarte.length} oferta(s))`);
       encartes.push({ id, paginas: paginas.length, ofertas: doEncarte.length });

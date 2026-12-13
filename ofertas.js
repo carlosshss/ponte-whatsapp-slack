@@ -9,12 +9,25 @@
 const fs = require('fs');
 const path = require('path');
 const { dia } = require('./saude');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
+
+/** Prepara a imagem para o OCR: cinza, 2× e binarização. Folheto colorido confunde o Tesseract. */
+function prepararParaOcr(caminho, timeoutMs = 120000) {
+  const saida = String(caminho).replace(/\.(png|jpe?g|webp)$/i, '') + '.ocr.png';
+  return new Promise((ok) => {
+    if (!/\.(png|jpe?g|webp)$/i.test(String(caminho))) return ok(caminho);
+    execFile('proot-distro', ['login', 'ubuntu', '--', 'magick', caminho, '-colorspace', 'Gray', '-resize', '200%', '-sharpen', '0x1', '-threshold', '65%', saida], { timeout: timeoutMs, windowsHide: true }, (e) => {
+      ok(!e && fs.existsSync(saida) ? saida : caminho);
+    });
+  });
+}
 
 /** OCR local (Tesseract no Ubuntu do proot): lê a imagem e devolve o texto. Sem IA, sem custo. */
-function lerOcr(caminho, timeoutMs = 120000) {
+function lerOcr(caminho, timeoutMs = 120000, psm = null) {
   return new Promise((ok, falha) => {
-    const p = spawn('proot-distro', ['login', 'ubuntu', '--', 'tesseract', caminho, 'stdout', '-l', 'por'], { windowsHide: true });
+    const args = ['login', 'ubuntu', '--', 'tesseract', caminho, 'stdout', '-l', 'por'];
+    if (psm) args.push('--psm', String(psm));
+    const p = spawn('proot-distro', args, { windowsHide: true });
     let out = '', err = '', fim = false;
     const t = setTimeout(() => { if (!fim) { fim = true; try { p.kill(); } catch { /* já foi */ } falha(new Error('OCR demorou demais')); } }, timeoutMs);
     p.stdout.on('data', (d) => (out += d));
@@ -211,9 +224,11 @@ function extrairOfertasDeEncarte(texto) {
 }
 
 /** OCR devolvendo as palavras com posição (TSV): permite casar preço com o nome acima dele. */
-function lerOcrTsv(caminho, timeoutMs = 180000) {
+function lerOcrTsv(caminho, timeoutMs = 180000, psm = null) {
   return new Promise((ok, falha) => {
-    const p = spawn('proot-distro', ['login', 'ubuntu', '--', 'tesseract', caminho, 'stdout', '-l', 'por', 'tsv'], { windowsHide: true });
+    const args = ['login', 'ubuntu', '--', 'tesseract', caminho, 'stdout', '-l', 'por', 'tsv'];
+    if (psm) args.push('--psm', String(psm));
+    const p = spawn('proot-distro', args, { windowsHide: true });
     let out = '', err = '', fim = false;
     const t = setTimeout(() => { if (!fim) { fim = true; try { p.kill(); } catch { /* já foi */ } falha(new Error('OCR (TSV) demorou demais')); } }, timeoutMs);
     p.stdout.on('data', (d) => (out += d));
@@ -280,4 +295,56 @@ function extrairOfertasTsv(tsv) {
   return out;
 }
 
-module.exports = { criarOfertas, extrairOfertas, extrairOfertasDeEncarte, extrairOfertasTsv, lerOcr, lerOcrTsv, MERCADOS_PADRAO };
+/** Chama o Claude (pela estação de IA) para ler uma imagem quando o OCR não achou preço. */
+async function lerImagemComClaude(base, imagemRelativa, { timeoutMs = 180000, modelo = 'sonnet' } = {}) {
+  const token = fs.readFileSync(path.join(base, 'ia', 'token.txt'), 'utf8').trim();
+  const r = await fetch('http://127.0.0.1:3993/ler-imagem?token=' + encodeURIComponent(token), {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ imagem: imagemRelativa, pasta: base, timeoutMs, modelo }),
+  });
+  const txt = await r.text();
+  let j = {};
+  try { j = JSON.parse(txt); } catch { /* veio texto cru */ }
+  if (!r.ok) throw new Error(j.erro || 'a IA respondeu ' + r.status);
+  return String(j.texto || txt);
+}
+
+/** Extrai {produto, preco} da resposta do Claude (JSON) ou de linhas "produto R$ 12,90". */
+function itensDaResposta(texto) {
+  const t = String(texto || '');
+  const m = t.match(/\{[\s\S]*"itens"[\s\S]*\}/);
+  if (m) {
+    try {
+      const j = JSON.parse(m[0]);
+      return (j.itens || []).map((i) => ({ produto: String(i.produto || '').slice(0, 70), preco: Number(i.preco) })).filter((i) => i.produto && i.preco > 0);
+    } catch { /* cai no texto */ }
+  }
+  return extrairOfertas(t);
+}
+
+/**
+ * Lê uma imagem de encarte/promoção: **Claude primeiro** (visão, que entende layout) e, se ele
+ * falhar ou não achar item, cai no OCR local (Tesseract com pré-processamento).
+ */
+async function lerOfertasDaImagem(base, caminhoAbsoluto, { log = () => {}, modelo = 'sonnet', timeoutMs = 180000 } = {}) {
+  const rel = path.relative(base, caminhoAbsoluto);
+  try {
+    const itens = itensDaResposta(await lerImagemComClaude(base, rel, { modelo, timeoutMs }));
+    if (itens.length) return { itens, fonte: 'claude' };
+    log('ofertas: o Claude não achou item na imagem; tentando OCR');
+  } catch (e) {
+    log(`ofertas: o Claude não leu a imagem (${e.message}); tentando OCR`);
+  }
+  const limpa = await prepararParaOcr(caminhoAbsoluto).catch(() => caminhoAbsoluto);
+  const tsv = await lerOcrTsv(limpa).catch(() => '');
+  let itens = tsv ? extrairOfertasTsv(tsv) : [];
+  if (!itens.length) {
+    const txt = await lerOcr(limpa).catch(() => '');
+    itens = extrairOfertasDeEncarte(txt);
+    if (!itens.length) itens = extrairOfertas(txt);
+  }
+  if (limpa !== caminhoAbsoluto) fs.rmSync(limpa, { force: true });
+  return { itens, fonte: 'ocr' };
+}
+
+module.exports = { criarOfertas, extrairOfertas, extrairOfertasDeEncarte, extrairOfertasTsv, lerOcr, lerOcrTsv, prepararParaOcr, lerImagemComClaude, itensDaResposta, lerOfertasDaImagem, MERCADOS_PADRAO };

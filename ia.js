@@ -107,6 +107,22 @@ function criarIAEstacao({ base = __dirname, cfg = {}, porta = PORTA_PADRAO, host
           return responderJson(res, e.limiteUso ? 429 : 500, { erro: e.message, limiteUso: !!e.limiteUso, voltaEm: e.voltaEm || null, transitorio: !!e.transitorio });
         }
       }
+      // Lê uma imagem (foto de encarte/promoção) com o Claude, que enxerga a imagem via Read.
+      // Usado só quando o OCR local não conseguiu extrair preço.
+      if (req.method === 'POST' && url.pathname === '/ler-imagem') {
+        const c = await lerCorpo(req);
+        const img = String(c.imagem || '').trim();
+        if (!img) return responderJson(res, 400, { erro: 'faltou imagem' });
+        const claude = acharExe();
+        if (!claude) return responderJson(res, 503, { erro: 'Claude não instalado nesta máquina' });
+        const prompt = `Abra a imagem "${img}" (use a ferramenta Read) e responda SÓ com JSON, sem texto em volta: {"itens":[{"produto":"nome curto do produto","preco":0}]}. Liste os produtos e preços que aparecem de verdade; se não der para ler, {"itens":[]}. Preço em reais, ex.: 12.90.`;
+        try {
+          const texto = await rasc.perguntarAoClaude(claude, c.modelo || 'sonnet', prompt, 'Você lê encartes de supermercado em fotos e devolve os produtos com preço.', { ferramentas: 'Read', pasta: c.pasta || base, timeoutMs: c.timeoutMs || 180000 });
+          return responderJson(res, 200, { texto });
+        } catch (e) {
+          return responderJson(res, e.limiteUso ? 429 : 500, { erro: e.message, limiteUso: !!e.limiteUso, voltaEm: e.voltaEm || null });
+        }
+      }
       return responderJson(res, 404, { erro: 'rota desconhecida' });
     } catch (e) { return responderJson(res, 400, { erro: e.message }); }
   }

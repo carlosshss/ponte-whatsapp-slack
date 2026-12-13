@@ -1838,9 +1838,11 @@ async function iniciarSlack() {
         const ext = /png/i.test(mid.mimetype || '') ? 'png' : 'jpg';
         const arq = path.join(BASE, 'encartes', `aviso-${Date.now()}.${ext}`);
         fs.writeFileSync(arq, Buffer.from(mid.data, 'base64'));
-        const ocr = await ofertas.lerOcr(arq).catch((e) => { log(`! ofertas OCR: ${e.message}`); return ''; });
-        texto = `${texto}\n${ocr}`.trim();
-        log(`ofertas: imagem de ${nome} -> OCR ${ocr ? ocr.length + ' caracteres' : 'sem texto'}`);
+        const limpa = arq;
+        // Claude (visão) primeiro — entende o layout da promoção. Se falhar, o OCR local assume.
+        const { itens, fonte } = await require('./ofertas').lerOfertasDaImagem(BASE, limpa, { log });
+        log(`ofertas: imagem de ${nome} (${fonte}) -> ${itens.length} item(ns)`);
+        if (itens.length) texto = `${texto}\n${itens.map((i) => `${i.produto} R$ ${i.preco.toFixed(2).replace('.', ',')}`).join('\n')}`.trim();
       }
       if (!texto.trim()) return;
       fs.appendFileSync(path.join(BASE, 'grupos', saude.dia(new Date()) + '.jsonl'),
