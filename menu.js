@@ -53,7 +53,7 @@ function semDicas(texto) {
  * perguntar(titulo, opcoes) -> código da enquete (ou null); cmd(texto) -> resposta de um comando da ponte;
  * f = funções que o menu chama direto.
  */
-function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {} }) {
+function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {}, aoNaoEntender = () => {} }) {
   const M = (estado.menuAvisos = estado.menuAvisos || {});
   M.telas = M.telas || {};
   const fotos = new Map(); // foto à espera de "o que é isto?" (só na memória; depois de reiniciar, peço de novo)
@@ -429,7 +429,10 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
   function naoEntendi(t = '') {
     largar();
     const n = normalizarOpcao(t);
-    if (n.split(/\s+/).length < 4 || !PEDIDO.test(n) || !f.comecarConversa) return abrir('principal', 0, '🤔 Não entendi. ');
+    if (n.split(/\s+/).length < 4 || !PEDIDO.test(n) || !f.comecarConversa) {
+      aoNaoEntender();
+      return abrir('principal', 0, '🤔 Não entendi. ');
+    }
     const texto = String(t).replace(/\s+/g, ' ').trim().slice(0, 1500), quem = (f.contatosResolver() || []).filter((a) => ` ${n.replace(/[^a-z0-9]+/g, ' ')} `.includes(` ${normalizarOpcao(a).replace(/[^a-z0-9]+/g, ' ')} `)).sort((a, b) => b.length - a.length)[0];
     return quem ? iniciarForm('resolver', { para: quem, tipo: 'outro', nome: texto, ...semPerfil() }) : iniciarForm('acharContato', { texto }, 'Entendi o pedido. ');
   }

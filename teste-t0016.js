@@ -77,8 +77,11 @@ test('melhoria 28: agrega dificuldade por hora e espera o dono antes de preparar
   let agora = 100000000;
   const a = require('./acompanhamento').criarAcompanhamento({ estado, salvarEstado() {}, agora: () => agora,
     perguntar: async (t, o) => { perguntas.push([t, o]); return true; }, avisar: async () => {}, melhorar: async (s) => { pedidos.push(s); return 'Proposta em preparação'; } });
-  a.registrar({ texto: 'Não entendi o pedido com esta frase particular.' });
-  assert.doesNotMatch(JSON.stringify(estado), /frase particular/);
+
+  const menu = require('./menu').criarMenu({ estado, salvarEstado() {}, perguntar: async () => 'menu',
+    aoNaoEntender: () => a.registrar('Não entendi.'), cmd: async () => '' });
+  await menu.naoEntendi('pedido com esta frase particular');
+  assert.doesNotMatch(JSON.stringify(estado.acompanhamento), /frase particular/);
   await a.tique();
   assert.equal(perguntas.length, 1);
   assert.equal(pedidos.length, 0);

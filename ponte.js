@@ -2292,6 +2292,7 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
   // Black Barber: o código do login chega no WhatsApp; a estação entrega a mensagem.
   // número de avisos: tudo por toque. Cada opção do menu vira o comando que já existia; o grupo "Meu" continua na conversa com a IA.
   menu = require('./menu').criarMenu({
+    aoNaoEntender: () => acompanhamento?.registrar('Não entendi.'),
     estado, salvarEstado, log,
     perguntar: (titulo, opcoes) => avisos.telaMenu(titulo, opcoes),
     cmd: (texto) => comandoGrupoTeste(texto),

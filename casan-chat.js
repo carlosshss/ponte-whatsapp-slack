@@ -81,7 +81,9 @@ function pedirFatura({ dados = {}, log = () => {}, abrir = () => new WebSocket(E
       if (baixando) return;
       if (fechou) return encerrar('encerrado');
       if (!iniciou || !novas.length) return;
-      const d = decidir(novas.splice(0), dados, usadas);
+      const lote = novas.splice(0);
+      if (lote.some((m) => /\bsem contas? em aberto\b|nao (?:ha|existem?) contas? em aberto/.test(norm(m.message_text)))) return encerrar('sem_fatura');
+      const d = decidir(lote, dados, usadas);
       if (d.esperar) return;
       if (d.falta) return acabar({ falta: d.falta });
       if (d.parar) return encerrar('precisa_acao');
