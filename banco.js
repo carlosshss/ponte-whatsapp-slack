@@ -8,22 +8,72 @@ const { identificada, classificar } = require('./fluxo');
 function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nomesProprios = [], identifica = null, enviar, perguntar = async () => false, log = () => {} }) {
   const B = (estado.banco = estado.banco || {});
   B.vistos = B.vistos || {}; B.pend = B.pend || []; B.seq = B.seq || 0; B.entradas = B.entradas || []; B.estornos = B.estornos || [];
+  B.vinculos = B.vinculos || []; B.vseq = B.vseq || 0; B.canceladas = B.canceladas || [];
   const dias = (a, b) => Math.abs((new Date(a) - new Date(b)) / 86400000);
+  const gastos = () => (estado.extras && estado.extras.gastos) || [];
+  const idDe = (t) => String((t && t.id) || '').slice(0, 40);
+  const semAcento = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const chaveLoja = (x) => semAcento(x).replace(/[^a-z0-9]/g, '');
+  const mesmaLoja = (a, b) => { const x = chaveLoja(a), y = chaveLoja(b); return x.length >= 3 && y.length >= 3 && (x.startsWith(y) || y.startsWith(x)); };
+  /** Nome do comerciante sem o ruído do banco ("Compra no débito|POSTO X", "LOJA   CIDADE  BR - A vista - Visa"). */
+  const limpar = (d) => String(d || '').split('|').pop().split(/\s{2,}/)[0].replace(/\s+-\s+(compra|a vista|parcelado).*$/i, '').trim().slice(0, 50);
 
-  /** Já existe gasto registrado ou nota com esse valor perto dessa data? */
-  function explicada(valor, data) {
-    const gs = (estado.extras && estado.extras.gastos) || [];
-    if (gs.some((g) => g.valor > 0 && Math.abs(g.valor - valor) < 0.015 && dias(g.dia, data) <= 2)) return true;
-    const notas = (estado.mercadoProd && estado.mercadoProd.notas) || [];
-    if (notas.some((k) => { const [, d, t] = String(k).split('|'); return Math.abs(Number(t) - valor) < 0.015 && dias(d, data) <= 2; })) return true;
+  /**
+   * Junta os gastos que representam UMA compra: pela nota (documento) ou pela transação do banco.
+   * É o que permite ligar as duas pontas sem depender só de valor e data.
+   */
+  function grupos({ notas = false } = {}) {
+    const m = new Map();
+    for (const g of gastos()) {
+      const loja = String(g.loja || g.estab || (g.nota ? String(g.desc || '').replace(/^nota\s+/i, '') : g.desc || '')).trim();
+      const doc = g.documento ? 'doc:' + g.documento : g.nota ? 'nota:' + chaveLoja(loja) + '|' + (g.dia || '') : null;
+      if (notas && !doc) continue;
+      const k = doc || (g.pluggyId ? 'tr:' + g.pluggyId : g.banco ? 'g:' + g.id : null);
+      if (!k) continue;
+      const x = m.get(k) || { chave: doc, loja, dia: String(g.dia || ''), total: 0, gastos: [], ligado: false };
+      x.total = Math.round((x.total + (Number(g.valor) || 0)) * 100) / 100;
+      x.gastos.push(g); if (g.pluggyId) x.ligado = true;
+      if (!x.loja) x.loja = loja;
+      m.set(k, x);
+    }
+    return [...m.values()];
+  }
+
+  /** Nota já lançada que ainda não tem transação do banco: loja parecida, dia próximo e total igual. */
+  function documentoDaTransacao(t, valor, data) {
+    const loja = limpar(t.description); if (chaveLoja(loja).length < 3) return null;
+    return grupos({ notas: true })
+      .filter((d) => !d.ligado && Math.abs(d.total - valor) < 0.015 && dias(d.dia, data) <= 1 && mesmaLoja(d.loja, loja))
+      .sort((a, b) => dias(a.dia, data) - dias(b.dia, data))[0] || null;
+  }
+
+  /** Liga a transação à nota: os gastos da nota passam a ter a identidade do banco (e somem juntos num estorno). */
+  function vincularDocumento(d, t) {
+    const id = idDe(t);
+    for (const g of d.gastos) { g.pluggyId = id; g.banco = true; g.confirmado = true; if (!g.documento && d.chave) g.documento = d.chave; }
+    d.ligado = true;
+    salvarEstado();
+    log(`banco: nota ${d.chave || d.loja} ligada à transação ${id}`);
+  }
+
+  /** Comprovante só explica quando o destinatário aparece na transação: valor e data sozinhos não bastam. */
+  function comprovanteCoerente(c, t) {
+    const para = chaveLoja(c && c.para); if (para.length < 3) return false;
+    const pd = t.paymentData || {};
+    const quem = chaveLoja([t.description, (pd.receiver || {}).name, (pd.payer || {}).name].join(' '));
+    return quem.includes(para) || para.includes(quem);
+  }
+
+  /** Já existe este lançamento (mesma transação), uma nota desta compra ou um comprovante do mesmo destinatário? */
+  function explicada(t, valor, data) {
+    if (gastos().some((g) => g.pluggyId && g.pluggyId === idDe(t))) return true; // esta transação já virou gasto
+    const d = documentoDaTransacao(t, valor, data);
+    if (d) { vincularDocumento(d, t); return true; }
     const comp = (() => { try { return financas.comprovantes(); } catch { return []; } })();
-    return comp.some((c) => c && Math.abs(Number(c.valor) - valor) < 0.015 && dias(c.data || c.dia || data, data) <= 2);
+    return comp.some((c) => c && Math.abs(Number(c.valor) - valor) < 0.015 && dias(c.data || c.dia || data, data) <= 2 && comprovanteCoerente(c, t));
   }
 
   /** Recebe transações da Pluggy: [{id, amount, type, date, description}]. Devolve texto a enviar (ou ''). */
-  /** Nome do comerciante sem o ruído do banco ("Compra no débito|POSTO X", "LOJA   CIDADE  BR - A vista - Visa"). */
-  const limpar = (d) => String(d || '').split('|').pop().split(/\s{2,}/)[0].replace(/\s+-\s+(compra|a vista|parcelado).*$/i, '').trim().slice(0, 50);
-  const semAcento = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   /** Pagar a fatura do cartão não é gasto novo: as compras já entraram uma a uma. */
   const ehPagamentoFatura = (t) => /(pagamento|pgto\.?|pagto\.?) (de |da )?fatura|fatura de cartao.*pagamento|pagamento.*fatura de cartao|total da fatura anterior/.test(semAcento(t.description));
   const ehMeu = (t) => nomesProprios.some((n) => semAcento(t.description).includes(semAcento(n))); // Pix entre as minhas contas
@@ -31,15 +81,22 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
 
   /** Crédito no cartão nunca é dinheiro que entrou: é compra cancelada/devolvida ou o pagamento da fatura. Na conta, só se o banco disser que é estorno. */
   const ehEstorno = (t) => t.contaTipo === 'CREDIT' || /estorn|cancelad|cancelament|devoluc|chargeback|refund/.test(semAcento(t.description));
-  const mesmaLoja = (a, b) => { const x = semAcento(a).replace(/[^a-z0-9]/g, ''), y = semAcento(b).replace(/[^a-z0-9]/g, ''); return x.length >= 3 && y.length >= 3 && (x.startsWith(y) || y.startsWith(x)); };
-  /** Tira dos gastos a compra que foi cancelada. Devolve o gasto tirado ou null. */
+  /** Tira dos gastos tudo o que forma essa compra (as categorias da nota também) e guarda o que saiu. */
+  function removerGrupo(x) {
+    const gs = gastos();
+    for (const g of x.gastos) { const i = gs.indexOf(g); if (i >= 0) gs.splice(i, 1); }
+    if (!x.gastos.length) return null;
+    B.estornados = [...(B.estornados || []), ...x.gastos].slice(-50);
+    B.canceladas = [...(B.canceladas || []), { valor: x.total, loja: x.loja, dia: x.dia, em: Date.now() }].slice(-100);
+    salvarEstado();
+    return x.gastos;
+  }
+  /** Tira dos gastos a compra que o banco mostra cancelada (mesma loja, valor e perto da data). Devolve o que saiu ou null. */
   function tirarCancelada({ valor, loja, data }) {
-    const gs = (estado.extras && estado.extras.gastos) || [];
-    for (let i = gs.length - 1; i >= 0; i--) {
-      const g = gs[i];
-      if (g.banco && Math.abs(g.valor - valor) < 0.015 && mesmaLoja(g.estab || g.desc, loja) && dias(g.dia, data) <= 60) return gs.splice(i, 1)[0];
-    }
-    return null;
+    const x = grupos()
+      .filter((d) => Math.abs(d.total - valor) < 0.015 && mesmaLoja(d.loja, loja) && dias(d.dia, data) <= 60)
+      .sort((a, b) => dias(a.dia, data) - dias(b.dia, data))[0];
+    return x ? removerGrupo(x) : null;
   }
   /** Cancelamentos anunciados como "Entrou" antes desta correção: só os que batem com uma compra lançada (mesma loja e valor). */
   function corrigirAntigas() {
@@ -88,9 +145,16 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
       const c = todos.filter((t) => t.type === 'DEBIT' && t.contaTipo !== 'CREDIT' && /compra/i.test(t.description || '') && !usadas.has(t.id) && Math.abs(Math.abs(t.amount) - Math.abs(e.amount)) < 0.015 && new Date(t.date) <= new Date(e.date) && dias(t.date, e.date) <= 15).sort((a, b) => new Date(b.date) - new Date(a.date))[0];
       if (!c) continue;
       usadas.add(c.id);
-      const i = gs.findIndex((g) => g.pluggyId === String(c.id).slice(0, 40)); if (i < 0) continue;
-      B.estornados = [...(B.estornados || []), gs.splice(i, 1)[0]].slice(-50); mudou = true; // fica guardada, caso precise voltar
-      log(`banco: compra estornada saiu dos gastos (${limpar(c.description)})`);
+      const id = String(c.id).slice(0, 40), removidos = gs.filter((g) => g.pluggyId === id);
+      if (!removidos.length) continue;
+      removerGrupo({
+        total: Math.round(removidos.reduce((s, g) => s + (Number(g.valor) || 0), 0) * 100) / 100,
+        loja: removidos.map((g) => g.estab || g.desc).find(Boolean) || '',
+        dia: removidos.map((g) => g.dia).sort()[0] || '',
+        gastos: removidos,
+      });
+      mudou = true;
+      log(`banco: compra estornada saiu dos gastos (${limpar(c.description)}${removidos.length > 1 ? `, ${removidos.length} lançamentos` : ''})`);
     }
     if (mudou) salvarEstado();
   }
@@ -128,13 +192,17 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
       if ((ehCompra(t) || /^(Combustível|Mercado|Saúde)$/.test(identificada(t)) || (!identificada(t) && info && info.empresa && info.cat && info.cat !== 'casa e contas')) && extras && extras.lancarCompraBanco) {
         if (primeira && !data.startsWith(dia().slice(0, 7))) continue; // na 1ª vez só lança o mês corrente
         const j = B.estornos.findIndex((e) => Math.abs(e.valor - v) < 0.015 && mesmaLoja(e.loja, limpar(t.description)) && dias(e.data, data) <= 60);
-        if (j >= 0) { B.estornos.splice(j, 1); continue; } // já veio cancelada
-        if (explicada(v, data)) continue;
+        if (j >= 0) { // já veio cancelada: a compra que a nota lançou também sai
+          B.estornos.splice(j, 1);
+          tirarCancelada({ valor: v, loja: limpar(t.description), data });
+          continue;
+        }
+        if (explicada(t, v, data)) continue;
         compras.push(extras.lancarCompraBanco({ valor: v, estabelecimento: limpar(t.description), dia: data, id: t.id, cartao: t.conta, info }));
         continue;
       }
       if (primeira) continue; // saídas que não são compra: na 1ª vez só marca como vistas, sem avisar
-      if (explicada(v, data) || identificada(t)) continue; // ele só explica saída que não dá para reconhecer
+      if (explicada(t, v, data) || identificada(t)) continue; // ele só explica saída que não dá para reconhecer
       novasSaidas.push({ n: ++B.seq, id: t.id, valor: v, desc: String(t.description || '').slice(0, 40), data, ...(info && info.razao ? { empresa: info.razao } : {}), ...(info && info.ramo ? { ramo: info.ramo } : {}) });
     }
     const ids = Object.keys(B.vistos); if (ids.length > 3000) for (const k of ids.slice(0, ids.length - 3000)) delete B.vistos[k];
@@ -204,6 +272,17 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     } finally { reclassificando = false; }
   }
 
+  /** Guarda um vínculo manual com o que havia antes, para poder desfazer. */
+  function guardarVinculo(v) {
+    const item = { id: ++B.vseq, em: Date.now(), manual: true, ...v };
+    B.vinculos = [...B.vinculos, item].slice(-200);
+    return item;
+  }
+  function voltarCampos(g, antes) {
+    for (const [k, val] of Object.entries(antes || {})) { if (val === undefined) delete g[k]; else g[k] = val; }
+    if (!antes || !('vinculo' in antes)) delete g.vinculo;
+  }
+
   function comando(t) {
     let m;
     if ((m = t.match(/^explico\s+(\d+)\s+(\S+)(?:\s+(.*))?$/))) {
@@ -211,12 +290,48 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
       if (!p) return null;
       B.pend = B.pend.filter((x) => x !== p);
       if (m[2] === 'ignorar' || m[2] === 'ignora') { salvarEstado(); return `✅ Ignorei a saída nº ${p.n}.`; }
-      const g = extras.adicionarGasto(p.valor, m[2], m[3] || p.desc, { dia: p.data, banco: true });
-      return `✅ Saída nº ${p.n} (${brl(p.valor)}) lançada em *${g.cat}*.`;
+      const id = p.id ? idDe({ id: p.id }) : '';
+      const g = extras.adicionarGasto(p.valor, m[2], m[3] || p.desc, { dia: p.data, banco: true, ...(id ? { pluggyId: id } : {}), vinculo: { tipo: 'manual', em: Date.now() } });
+      const v = guardarVinculo({ tipo: 'explicacao', n: p.n, pluggyId: id || null, gastos: g && g.id ? [{ id: g.id, antes: null }] : [], pendencia: { ...p } });
+      salvarEstado();
+      return `✅ Saída nº ${p.n} (${brl(p.valor)}) lançada em *${g.cat}*. Para desfazer: *desfaz vinculo ${v.id}*`;
+    }
+    if ((m = t.match(/^vinculo\s+(\d+)\s+(\d+)$/))) {
+      const p = B.pend.find((x) => x.n === Number(m[1]));
+      if (!p) return `Não achei a saída sem explicação nº ${m[1]}.`;
+      const g = gastos().find((x) => x.id === Number(m[2]));
+      if (!g) return `Não achei o gasto nº ${m[2]}.`;
+      const id = p.id ? idDe({ id: p.id }) : '';
+      if (g.pluggyId && g.pluggyId !== id) return `O gasto ${g.id} já está ligado a outra transação.`;
+      const antes = { pluggyId: g.pluggyId, banco: g.banco, documento: g.documento, nota: g.nota, confirmado: g.confirmado, vinculo: g.vinculo };
+      Object.assign(g, { banco: true, confirmado: true, ...(id ? { pluggyId: id } : {}), vinculo: { tipo: 'manual', n: p.n, em: Date.now() } });
+      B.pend = B.pend.filter((x) => x !== p);
+      const v = guardarVinculo({ tipo: 'manual', n: p.n, pluggyId: id || null, gastos: [{ id: g.id, antes }], pendencia: { ...p } });
+      salvarEstado();
+      return `🔗 Saída nº ${p.n} ligada ao gasto nº ${g.id}. Para desfazer: *desfaz vinculo ${v.id}*`;
+    }
+    if ((m = t.match(/^desfaz(?:er)?\s+vinculo\s+(\d+)$/))) {
+      const v = B.vinculos.find((x) => x.id === Number(m[1]));
+      if (!v) return `Não achei o vínculo ${m[1]}.`;
+      if (!v.manual) return `O vínculo ${v.id} foi feito pelo banco e pela nota; só os vínculos manuais podem ser desfeitos.`;
+      const gs = gastos();
+      for (const s of v.gastos || []) {
+        const g = gs.find((x) => x.id === s.id); if (!g) continue;
+        if (s.antes) voltarCampos(g, s.antes);
+        else { const i = gs.indexOf(g); if (i >= 0) gs.splice(i, 1); }
+      }
+      if (v.pendencia && !B.pend.some((x) => x.n === v.pendencia.n)) B.pend = [...B.pend, v.pendencia].sort((a, b) => a.n - b.n);
+      B.vinculos = B.vinculos.filter((x) => x !== v);
+      salvarEstado();
+      return `↩️ Desfiz o vínculo ${v.id}${v.pendencia ? `; a saída nº ${v.pendencia.n} voltou para a lista` : ''}.`;
+    }
+    if (/^(vinculos|meus vinculos)$/.test(t)) {
+      const manuais = B.vinculos.filter((v) => v.manual);
+      return manuais.length ? '🔗 Vínculos manuais:\n' + manuais.slice(-10).map((v) => `${v.id}. ${v.tipo}${v.n ? ` (saída ${v.n})` : ''} — gasto ${(v.gastos || []).map((g) => g.id).join(', ') || 'removido'}`).join('\n') + '\nPara desfazer: *desfaz vinculo N*' : '🔗 Nenhum vínculo manual.';
     }
     if (/^(sem explicacao|saidas sem explicacao|explicacoes)$/.test(t)) return B.pend.length ? '💬 Saídas sem explicação:\n' + B.pend.map((s) => `${s.n}. ${brl(s.valor)} — ${s.desc} (${s.data})`).join('\n') : '💬 Nenhuma saída sem explicação.';
     return null;
   }
-  return { processar, reclassificar, tique, lerCartoes, comando, pendentes: () => B.pend, entradas: () => B.entradas };
+  return { processar, reclassificar, tique, lerCartoes, comando, pendentes: () => B.pend, entradas: () => B.entradas, vinculos: () => B.vinculos, canceladas: () => B.canceladas };
 }
 module.exports = { criarBanco };

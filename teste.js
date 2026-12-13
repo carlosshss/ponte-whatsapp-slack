@@ -574,7 +574,7 @@ test('ia-externa: aplica blocos BUSCAR/TROCAR e recusa arquivos protegidos', () 
   } finally { fs.rmSync(pasta, { recursive: true, force: true }); }
 });
 
-test('banco: saída sem explicação gera pedido, saída já registrada não, entrada só avisa', () => {
+test('banco: saída sem explicação gera pedido; gasto solto de mesmo valor/dia não a esconde; entrada só avisa', () => {
   const estado = { extras: { gastos: [{ dia: '2026-12-10', valor: 50, cat: 'mercado' }] }, mercadoProd: { notas: [] } };
   const b = require('./banco').criarBanco({ estado, salvarEstado() {}, financas: { pluggyOk: () => true, comprovantes: () => [] }, extras: { adicionarGasto: (v, c) => ({ cat: c }) }, enviar() {} });
   const txt = b.processar([
@@ -582,10 +582,11 @@ test('banco: saída sem explicação gera pedido, saída já registrada não, en
     { id: '2', amount: -99.9, type: 'DEBIT', date: '2026-12-11', description: 'LOJA QUALQUER' },
     { id: '3', amount: 2000, type: 'CREDIT', date: '2026-12-11', description: 'SALARIO' },
   ]);
-  assert.match(txt, /Saída sem explicação/); assert.match(txt, /99,90/); assert.match(txt, /Entrou/);
-  assert.equal(b.pendentes().length, 1);
+  assert.match(txt, /saídas sem explicação/); assert.match(txt, /99,90/); assert.match(txt, /Entrou/);
+  // valor e dia iguais não são vínculo: o gasto manual é outro lançamento, então as duas saídas continuam pendentes
+  assert.equal(b.pendentes().length, 2);
   assert.match(b.comando('explico 1 combustivel'), /lançada/);
-  assert.equal(b.pendentes().length, 0);
+  assert.equal(b.pendentes().length, 1);
 });
 
 test('banco: compras viram gastos sem duplicar, 1ª vez só do mês, não-compra continua pedindo explicação', () => {
@@ -610,7 +611,8 @@ test('banco: compras viram gastos sem duplicar, 1ª vez só do mês, não-compra
   assert.equal(b.processar(trs), ''); // mesmos ids: nada de novo, nada duplicado
   assert.equal(estado.extras.gastos.length, 2);
   const nova = b.processar([{ id: 'f', amount: -70, type: 'DEBIT', date: d2, description: 'Transferência enviada|Outro', contaTipo: 'BANK' }, { id: 'g', amount: -63.56, type: 'DEBIT', date: d2, description: 'Compra no débito|PostoBelaAlianca', contaTipo: 'BANK' }]);
-  assert.match(nova, /Saída sem explicação/); assert.equal(estado.extras.gastos.length, 2); // g já estava explicada (mesmo valor/dia)
+  assert.match(nova, /Saída sem explicação/); assert.match(nova, /lancei 1 compra/);
+  assert.equal(estado.extras.gastos.length, 3); // vínculo é por transação: a compra repetida de mesmo valor/dia é outro gasto
 });
 
 test('contas de casa: importa sem duplicar, fixas se repetem, paguei/recebi, vencimentos e casamento com o banco', () => {
@@ -3912,6 +3914,142 @@ test('gastos sem tipo: mostra dia, hora, cidade e a compra vizinha; estorno sem 
   assert.ok(!g('e1'), 'a compra estornada não conta'); assert.ok(g('e3')); assert.equal(estado.banco.estornados.length, 1); await b.reclassificar(); assert.equal(estado.banco.estornados.length, 1);
   const telas = [], menu = require('./menu').criarMenu({ estado, salvarEstado, cmd: async () => 'ok', perguntar: async (t) => telas.push(t) && 'x', f: {} });
   Object.assign(g('a'), { empresa: 'E'.repeat(90), ramo: 'R'.repeat(90) }); await menu.abrir('semTipo1:' + g('a').id); assert.ok(telas[0].length <= 240 && /O que foi\?$/.test(telas[0]), telas[0]);
+});
+
+// ---------- gastos, notas e extrato: vínculo por transação/documento ----------
+/** Banquinho de teste: extras + banco + mercado sobre o mesmo estado, como no ponte.js. */
+function ambienteFinanceiro() {
+  const estado = {}, salvarEstado = () => {};
+  const extras = require('./extras').criarExtras({ base: require('os').tmpdir(), cfg: {}, estado, salvarEstado, enviar: async () => {}, claude: async () => '{}' });
+  const banco = require('./banco').criarBanco({ estado, salvarEstado, financas: { pluggyOk: () => true, comprovantes: () => [] }, extras, enviar: async () => {} });
+  const mercado = (nota) => require('./mercado').criarMercado({ estado, salvarEstado, enviar: async () => {}, adicionarGasto: extras.adicionarGasto, claude: async () => JSON.stringify(nota) });
+  const foto = { downloadMedia: async () => ({ data: 'AA==', mimetype: 'image/jpeg' }) };
+  return { estado, salvarEstado, extras, banco, mercado, foto };
+}
+const TR = (id, valor, desc, dia, { tipo = 'DEBIT', contaTipo = 'BANK' } = {}) => ({ id, amount: -valor, type: tipo, date: dia, description: desc, contaTipo });
+
+test('gastos: nota depois do banco liga pelo documento (loja, dia e total) e divide as categorias sem somar de novo', async () => {
+  const A = ambienteFinanceiro();
+  A.banco.processar([TR('t1', 322, 'Compra no débito|Mercado Zeferino', '2026-12-11')]);
+  assert.equal(A.estado.extras.gastos.length, 1);
+  const loja = { loja: 'Mercado Zeferino', data: '11/12/2026', total: 322, itens: [{ nome: 'Arroz', preco_total: 200, categoria: 'mercado' }, { nome: 'Ração 15kg', preco_total: 122, categoria: 'gatos' }] };
+  const r = await A.mercado(loja).registrarNota(A.foto);
+  assert.match(r, /já estava lançada pelo banco/);
+  const gs = A.estado.extras.gastos;
+  assert.equal(gs.length, 2, 'o gasto do banco foi dividido pelas categorias da nota, não somado de novo');
+  assert.equal(gs.reduce((s, g) => s + g.valor, 0), 322);
+  assert.deepEqual(gs.map((g) => [g.cat, g.valor]).sort(), [['gatos', 122], ['mercado', 200]]);
+  assert.ok(gs.every((g) => g.documento && g.documento === gs[0].documento && g.pluggyId === 't1' && g.nota && g.banco));
+  assert.match(await A.mercado(loja).registrarNota(A.foto), /já foi lançada/); // a mesma nota de novo não duplica
+  assert.equal(A.estado.extras.gastos.length, 2);
+  // dois pagamentos iguais: a nota (R$ 100) liga a UM; o outro continua sendo compra própria
+  const B = ambienteFinanceiro();
+  B.banco.processar([TR('p1', 100, 'Compra no débito|Padaria Pão', '2026-12-11'), TR('p2', 100, 'Compra no débito|Padaria Pão', '2026-12-11')]);
+  assert.equal(B.estado.extras.gastos.length, 2);
+  await B.mercado({ loja: 'Padaria Pão', data: '11/12/2026', total: 100, itens: [{ nome: 'Pão', preco_total: 100, categoria: 'mercado' }] }).registrarNota(B.foto);
+  assert.equal(B.estado.extras.gastos.length, 2, 'nota iguala com um pagamento só');
+  assert.equal(B.estado.extras.gastos.reduce((s, g) => s + g.valor, 0), 200);
+  assert.equal(B.estado.extras.gastos.filter((g) => g.documento).length, 1);
+});
+
+test('gastos: banco depois da nota usa o documento, mantém as categorias e não duplica; Pix de mesmo valor/dia não some', async () => {
+  const A = ambienteFinanceiro();
+  const loja = { loja: 'Mercado Zeferino', data: '11/12/2026', total: 322, itens: [{ nome: 'Arroz', preco_total: 200, categoria: 'mercado' }, { nome: 'Ração 15kg', preco_total: 122, categoria: 'gatos' }] };
+  await A.mercado(loja).registrarNota(A.foto);
+  assert.equal(A.estado.extras.gastos.length, 2);
+  assert.ok(A.estado.extras.gastos.every((g) => !g.pluggyId));
+  assert.equal(A.banco.processar([TR('t9', 322, 'Compra no débito|Mercado Zeferino', '2026-12-11')]), '');
+  const gs = A.estado.extras.gastos;
+  assert.equal(gs.length, 2, 'não lançou de novo');
+  assert.ok(gs.every((g) => g.pluggyId === 't9' && g.banco && g.documento));
+  assert.deepEqual(gs.map((g) => [g.cat, g.valor]).sort(), [['gatos', 122], ['mercado', 200]]);
+  // um Pix de R$ 322 no mesmo dia não tem loja nem documento: continua pedindo explicação
+  const txt = A.banco.processar([TR('t10', 322, 'Pix enviado Fulano', '2026-12-11')]);
+  assert.match(txt, /Saída sem explicação/);
+  assert.equal(A.banco.pendentes().length, 1);
+});
+
+test('gastos: estorno tira as categorias da nota dos gastos, nas duas ordens, e a nota não volta a somar', async () => {
+  const nota = { loja: 'Mercado Zeferino', data: '11/12/2026', total: 322, itens: [{ nome: 'Arroz', preco_total: 200, categoria: 'mercado' }, { nome: 'Ração 15kg', preco_total: 122, categoria: 'gatos' }] };
+  const compra = (id) => ({ id, amount: -322, type: 'DEBIT', date: '2026-12-11T15:00:00Z', contaTipo: 'CREDIT', description: 'MERCADO ZEFERINO          RIO DO SUL     BR - A vista' });
+  const estorno = (id) => ({ id, amount: -322, type: 'CREDIT', date: '2026-12-12T15:00:00Z', contaTipo: 'CREDIT', description: 'MERCADO ZEFERINO          RIO DO SUL     BR - A vista' });
+  // banco primeiro, nota depois, estorno por último
+  const A = ambienteFinanceiro();
+  A.banco.processar([compra('c1')]);
+  await A.mercado(nota).registrarNota(A.foto);
+  assert.equal(A.estado.extras.gastos.length, 2);
+  A.banco.processar([estorno('e1')]);
+  assert.equal(A.estado.extras.gastos.length, 0, 'o estorno tirou as duas categorias');
+  assert.equal(A.banco.canceladas().length, 1);
+  assert.match(await A.mercado(nota).registrarNota(A.foto), /já foi lançada/);
+  assert.equal(A.estado.extras.gastos.length, 0);
+  // nota primeiro, banco depois, estorno por último
+  const B = ambienteFinanceiro();
+  await B.mercado(nota).registrarNota(B.foto);
+  B.banco.processar([compra('c2')]);
+  assert.equal(B.estado.extras.gastos.length, 2);
+  B.banco.processar([estorno('e2')]);
+  assert.equal(B.estado.extras.gastos.length, 0);
+  // estorno antes da nota: ela não ressuscita a compra cancelada
+  const C = ambienteFinanceiro();
+  C.banco.processar([compra('c3'), estorno('e3')]);
+  assert.equal(C.estado.extras.gastos.length, 0);
+  assert.match(await C.mercado(nota).registrarNota(C.foto), /estornada/);
+  assert.equal(C.estado.extras.gastos.length, 0);
+});
+
+test('banco: vínculo manual pode ser desfeito e devolve a saída sem explicação', () => {
+  const A = ambienteFinanceiro();
+  A.estado.extras.gastos.push({ id: 7, dia: '2026-12-10', valor: 50, cat: 'mercado', desc: 'feira da esquina', estab: 'Feira', nota: true, documento: 'nota|x|50.00', loja: 'Feira' });
+  A.estado.extras.gastoSeq = 7;
+  A.banco.processar([TR('pix1', 50, 'Pix enviado Fulano', '2026-12-10')]);
+  assert.equal(A.banco.pendentes().length, 1);
+  assert.match(A.banco.comando('vinculo 1 7'), /ligada ao gasto nº 7/);
+  assert.equal(A.banco.pendentes().length, 0);
+  const g = A.estado.extras.gastos[0];
+  assert.equal(g.pluggyId, 'pix1'); assert.equal(g.banco, true);
+  const id = A.banco.vinculos()[0].id;
+  assert.match(A.banco.comando(`desfaz vinculo ${id}`), /Desfiz/);
+  assert.equal(g.pluggyId, undefined); assert.equal(g.banco, undefined); assert.equal(g.confirmado, undefined);
+  assert.equal(A.banco.pendentes().length, 1);
+  assert.equal(A.banco.processar([TR('pix1', 50, 'Pix enviado Fulano', '2026-12-10')]), '');
+  assert.equal(A.banco.pendentes().length, 1);
+  // explicar uma saída também cria vínculo por transação, e desfazer apaga o gasto e devolve a pendência
+  const B = ambienteFinanceiro();
+  B.banco.processar([TR('pix2', 150, 'Pix enviado Fulano', '2026-12-12')]);
+  assert.match(B.banco.comando('explico 1 mercado'), /lançada em/);
+  const criado = B.estado.extras.gastos[0];
+  assert.equal(criado.pluggyId, 'pix2');
+  const vid = B.banco.vinculos()[0].id;
+  assert.match(B.banco.comando(`desfaz vinculo ${vid}`), /voltou para a lista/);
+  assert.equal(B.estado.extras.gastos.length, 0);
+  assert.equal(B.banco.pendentes().length, 1);
+});
+
+test('painel: aba Gastos com lista, paginação, filtros e as mesmas pendências do WhatsApp', async () => {
+  const A = ambienteFinanceiro();
+  A.estado.extras.gastos.push(
+    { id: 1, dia: '2026-12-01', valor: 10, cat: 'mercado', desc: 'feira', banco: true, pluggyId: 'a' },
+    { id: 2, dia: '2026-12-02', valor: 20, cat: 'gatos', desc: 'ração', nota: true, documento: 'n|1|20.00' },
+    { id: 3, dia: '2026-12-03', valor: 30, cat: 'mercado', desc: 'mercado do mês', confirmado: true },
+    { id: 4, dia: '2026-11-20', valor: 40, cat: 'lazer', desc: 'cinema' });
+  A.banco.processar([TR('pix9', 150, 'Pix enviado Fulano', '2026-12-12')]);
+  const painel = require('./painel').criarPainel({ base: require('os').tmpdir(), estado: A.estado, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas: null, tiposAvisos: {}, host: '127.0.0.1', porta: 0 });
+  const tudo = await painel.dados();
+  assert.equal(tudo.gastos.total, 4); assert.equal(tudo.gastos.itens.length, 4); assert.equal(tudo.gastos.paginas, 1);
+  const mercado = await painel.dados({ gastosCat: 'mercado' });
+  assert.equal(mercado.gastos.total, 2); assert.deepEqual(mercado.gastos.itens.map((g) => g.id), [3, 1]);
+  const dez = await painel.dados({ gastosMes: '2026-12', gastosPorPagina: '2', gastosPagina: '2' });
+  assert.equal(dez.gastos.total, 3); assert.equal(dez.gastos.paginas, 2); assert.deepEqual(dez.gastos.itens.map((g) => g.id), [1]);
+  const notas = await painel.dados({ gastosTipo: 'nota' });
+  assert.deepEqual(notas.gastos.itens.map((g) => g.id), [2]);
+  assert.equal((await painel.dados({ gastosTexto: 'racao' })).gastos.total, 1);
+  assert.equal((await painel.dados({ gastosTodos: '1' })).gastos.itens.length, 4);
+  assert.deepEqual(tudo.gastos.categorias.map((c) => c.cat).sort(), ['gatos', 'lazer', 'mercado']);
+  assert.equal(tudo.gastos.pendenciasTotal, 1);
+  assert.equal(tudo.gastos.pendencias[0].n, A.banco.pendentes()[0].n);
+  assert.match(tudo.gastos.pendencias[0].texto, /^1\. R\$ 150,00 — Pix enviado Fulano \(2026-12-12\)$/);
+  assert.match(tudo.gastos.pendencias[0].texto, new RegExp(A.banco.comando('saidas sem explicacao').split('\n')[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 
 require('./teste-casa');
