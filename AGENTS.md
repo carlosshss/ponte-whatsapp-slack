@@ -8,7 +8,7 @@ lendo isto: estas regras vêm antes da sua tarefa.
 - O código ativo é **a raiz do repositório**. Não existe "a versão da pasta melhorias" nem "a cópia do multi".
 - Histórico e rollback vêm de `git log` / `git checkout`. **Não crie pastas de backup do projeto** — commits fazem isso.
 - Trabalhe em **branch** (`t/<id>-<agente>`) ou em `git worktree` fora da pasta, nunca editando a raiz em paralelo com outro agente.
-- Antes de propor qualquer mudança: `git status` limpo e `npm test` passando.
+- Antes de propor qualquer mudança: `git status` limpo e testes passando no S20.
 
 ## 2. Nunca
 
@@ -23,7 +23,7 @@ lendo isto: estas regras vêm antes da sua tarefa.
 - Claude Code, Codex e DeepSeek podem atuar em qualquer parte do projeto, cada um com um ID, um branch e um worktree próprios. Dois agentes podem propor mudanças para o mesmo arquivo em seus respectivos worktrees.
 - Integre por merge com `node coordenador.js aplicar <id>`. O coordenador chama o Claude Opus quando o Git encontra um conflito. A revisão fica em um worktree isolado e preserva o histórico dos dois lados.
 - Se a revisão precisar do Carlos, ele pode resolver e aceitar, rejeitar ou deixar o conflito pendente para tentar o Opus quando estiver disponível. Os comandos e os caminhos são mostrados pelo coordenador.
-- Antes de publicar, confira o que já está no Git e no S20. Rode `npm test` para validar mudanças que afetam o usuário.
+- Antes de publicar, confira o que já está no Git e no S20. Valide as mudanças no S20.
 
 ## 2c. Pôr código no celular: só pelo publicar.js (pedido do dono, 12/12/2026)
 
@@ -39,8 +39,7 @@ Em 12/12 uma IA copiou a pasta dela por cima do que a outra tinha acabado de ins
 
 ## 3. Duas plataformas
 
-**No Windows deste PC:** `npm` e `codex` são `.ps1` e a política de execução os bloqueia — use
-`npm.cmd` / `codex.cmd`, ou direto `node --test teste.js`. Vale para qualquer comando novo.
+**Testes só no S20.** Use uma cópia de trabalho no S20 para rodar a suíte e os testes pontuais. O comando `node publicar.js --quem <você>`, iniciado no notebook, confere e testa o pacote no S20. No Windows, use `codex.cmd` para invocar o Codex CLI.
 
 | Onde | O que roda | Regras |
 |---|---|---|
@@ -56,7 +55,7 @@ Referência do que já foi tratado: [MIGRACAO-S20.md](MIGRACAO-S20.md#3). Estrut
 
 1. **Tarefa com ID**: um arquivo `tarefas/T-0001.md` com objetivo, arquivos previstos e critério de aceite.
 2. **Implemente no branch**, mexendo no menor número de arquivos possível.
-3. **Rode** `npm test` (127+ testes) e, quando a mudança for visível ao dono, descreva o teste manual.
+3. **Rode** a suíte no S20 e, quando a mudança for visível ao dono, descreva o teste manual.
 4. **Entregue**: um diff (`git diff main...HEAD`) + a saída dos testes + o que mudou de comportamento.
 5. **Não aplique na raiz** sem revisão do dono. Aplicar é `git merge`/`cherry-pick` depois do ok.
 
