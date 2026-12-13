@@ -630,8 +630,8 @@ test('contas de casa: importa sem duplicar, fixas se repetem, paguei/recebi, ven
   assert.match(c.aPagar(hoje), /Net — R\$ 130,00 \(dia 11\) ← hoje/);
   assert.match(c.vencimentos(hoje), /Net R\$ 130,00 \(hoje\)/);
   assert.match(c.aPagar(hoje), /ficaram sem marcar/); // a Net de novembro não conta
-  assert.equal(c.casar(130, '2026-12-12').nome, 'Net'); // saída do banco com o mesmo valor marca como paga
-  assert.equal(c.casar(130, '2026-12-12'), null); // e só uma vez
+  assert.equal(c.casar(130, '2026-12-12', 'Pagamento efetuado|UNIFIQUE').nome, 'Net'); // saída do banco com o mesmo valor e o destinatário certo marca como paga
+  assert.equal(c.casar(130, '2026-12-12', 'Pagamento efetuado|UNIFIQUE'), null); // e só uma vez
   assert.match(c.comando('paguei energia'), /Energia \(R\$ 320,00\) marcada como paga/); // por nome, quando só há uma em aberto
   assert.equal(c.comando('paguei padaria'), null); // sem conta com esse nome: não intercepta a conversa
   assert.match(c.comando('nova conta luz 1.234,50 dia 10'), /Conta nº \d+: luz, R\$ 1\.234,50, todo dia 10/);
@@ -3114,12 +3114,95 @@ test('contas: o banco dá baixa pelo destinatário, acerta o valor e não usa o 
   const l = (n, nome, valor, dia, pago = false) => ({ id: 'i' + n, n, tipo: 'despesa', nome, valor, data: '2026-11-' + dia, pago });
   const estado = { contas: { lanc: [l(1, 'Energia', 350, '10'), l(2, 'Aluguel', 1710, '05'), l(3, 'Financiamento', 200, '10'), l(4, 'Net', 130, '10', true), l(5, 'Curso', 97, '28')] } };
   const c = criarContas({ estado, salvarEstado() {} }), t = (id, v, description, dia = '06') => ({ id, date: `2026-11-${dia}T15:00:00Z`, amount: -v, type: 'DEBIT', description, contaTipo: 'BANK' });
-  const trs = [t('a', 333.28, 'Pagamento efetuado|CELESC DISTRIBUICAO'), t('b', 1710, 'Transferência enviada|SIRLEIA TESTE'), t('c', 872.17, 'Pagamento efetuado|COOPERATIVA DE CREDITO X'), t('d', 129.8, 'Pagamento efetuado|UNIFIQUE'), t('e', 97, 'Pix|CURSOS X', '01')];
+  const trs = [t('a', 333.28, 'Pagamento efetuado|CELESC DISTRIBUICAO'), t('b', 1710, 'Transferência enviada|ALUGUEL SIRLEIA TESTE'), t('c', 872.17, 'Pagamento efetuado|COOPERATIVA DE CREDITO X'), t('d', 129.8, 'Pagamento efetuado|UNIFIQUE'), t('e', 97, 'Pix|CURSOS X', '01')];
   assert.deepEqual(c.conciliar(trs, h).map((x) => x.nome), ['Energia', 'Aluguel'], 'empréstimo de outro valor e curso de data longe ficam em aberto');
   const x = (n) => estado.contas.lanc.find((y) => y.n === n);
   assert.equal(x(1).valor, 333.28); assert.equal(x(1).previsto, 350); assert.equal(x(4).valor, 129.8, 'marcada à mão também ganha o valor do banco'); assert.equal(x(3).pago, false);
   assert.ok(c.jaConciliada('a')); assert.deepEqual(c.conciliar(trs, h), []);
   assert.equal(estado.contas.quemRecebe.aluguel, 'sirleia teste');
+});
+
+test('contas: Pix comum de mesmo valor não baixa a conta de luz; a referência da conta baixa', () => {
+  const { criarContas } = require('./contas'); const h = new Date(2026, 11, 10), avisos = [];
+  const estado = { contas: { lanc: [{ id: 'luz', n: 1, tipo: 'despesa', nome: 'Luz', valor: 150, data: '2026-12-10', pago: false }] } };
+  const c = criarContas({ estado, salvarEstado() {}, enviar: async (t) => { avisos.push(t); } });
+  const t = (id, description, v = 150, dia = '10') => ({ id, date: `2026-12-${dia}`, amount: -v, type: 'DEBIT', description, contaTipo: 'BANK' });
+  assert.deepEqual(c.conciliar([t('p1', 'Transferência enviada|JOSE DA SILVA')], h), [], 'Pix para outra pessoa, mesmo valor e data, não baixa');
+  const luz = estado.contas.lanc[0]; assert.equal(luz.pago, false); assert.equal(estado.contas.quemRecebe.luz, undefined);
+  assert.equal(avisos.length, 1); assert.match(avisos[0], /Não dei baixa em \*Luz\* \(R\$ 150,00\)[\s\S]*paguei 1/, 'pede decisão ao dono');
+  c.conciliar([t('p1', 'Transferência enviada|JOSE DA SILVA')], h); assert.equal(avisos.length, 1, 'leitura repetida não repete a pergunta');
+  const feitas = c.conciliar([t('c1', 'Pagamento efetuado|CELESC DISTRIBUICAO', 153.2)], h);
+  assert.deepEqual(feitas.map((x) => x.nome), ['Luz']); assert.deepEqual([luz.valor, luz.previsto, luz.pago, luz.conciliado], [153.2, 150, true, 'c1']);
+  assert.deepEqual(c.conciliar([t('c1', 'Pagamento efetuado|CELESC DISTRIBUICAO', 153.2)], h), [], 'a mesma saída não baixa duas vezes');
+});
+
+test('contas: duas saídas iguais deixam a conta em aberto e pedem decisão ao dono', () => {
+  const { criarContas } = require('./contas'); const h = new Date(2026, 11, 10), avisos = [];
+  const estado = { contas: { lanc: [{ id: 'e', n: 1, tipo: 'despesa', nome: 'Energia', valor: 150, data: '2026-12-10', pago: false }] } };
+  const c = criarContas({ estado, salvarEstado() {}, enviar: async (t) => { avisos.push(t); } });
+  const t = (id, dia) => ({ id, date: `2026-12-${dia}`, amount: -150, type: 'DEBIT', description: 'Pagamento efetuado|CELESC DISTRIBUICAO', contaTipo: 'BANK' });
+  assert.deepEqual(c.conciliar([t('a', '09'), t('b', '11')], h), []); assert.equal(estado.contas.lanc[0].pago, false);
+  assert.equal(avisos.length, 1); assert.match(avisos[0], /2 saídas do banco podem ser ela/);
+  assert.deepEqual(c.conciliar([t('a', '09'), t('b', '11')], h), []); assert.equal(avisos.length, 1, 'não repete a pergunta');
+  assert.deepEqual(c.conciliar([t('b', '11')], h).map((x) => x.nome), ['Energia'], 'com uma só saída possível, baixa');
+});
+
+test('contas: uma saída que serve para duas contas não baixa nenhuma das duas', () => {
+  const { criarContas } = require('./contas'); const h = new Date(2026, 11, 10), avisos = [];
+  const estado = { contas: { lanc: [
+    { id: 'a', n: 1, tipo: 'despesa', nome: 'Energia', valor: 150, data: '2026-12-10', pago: false },
+    { id: 'b', n: 2, tipo: 'despesa', nome: 'Luz', valor: 150, data: '2026-12-10', pago: false }] } };
+  const c = criarContas({ estado, salvarEstado() {}, enviar: async (t) => { avisos.push(t); } });
+  const p = { id: 'p', date: '2026-12-10', amount: -150, type: 'DEBIT', description: 'Pagamento efetuado|CELESC DISTRIBUICAO', contaTipo: 'BANK' };
+  assert.deepEqual(c.conciliar([p], h), []); assert.equal(estado.contas.lanc.every((l) => !l.pago), true, 'não escolhe uma das duas');
+  assert.equal(avisos.length, 2); assert.match(avisos[0], /também pode ser de outra conta[\s\S]*paguei 1/);
+});
+
+test('contas: saída no cartão não baixa conta nem com o destinatário certo', () => {
+  const { criarContas } = require('./contas'); const h = new Date(2026, 11, 10);
+  const estado = { contas: { lanc: [{ id: 'net', n: 1, tipo: 'despesa', nome: 'Net', valor: 130, data: '2026-12-10', pago: false }] } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  const card = { id: 'cc', date: '2026-12-10', amount: -130, type: 'DEBIT', description: 'Pagamento efetuado|UNIFIQUE', contaTipo: 'CREDIT' };
+  assert.deepEqual(c.conciliar([card], h), []); assert.equal(c.casar(130, '2026-12-10', card), null); assert.equal(estado.contas.lanc[0].pago, false);
+  assert.deepEqual(c.conciliar([{ ...card, id: 'bk', contaTipo: 'BANK' }], h).map((x) => x.nome), ['Net'], 'na conta, com a referência, baixa');
+});
+
+test('contas: casar só dá baixa com o destinatário ou a referência, e não escolhe entre duas contas', () => {
+  const { criarContas } = require('./contas');
+  const estado = { contas: { lanc: [
+    { id: 'a', n: 1, tipo: 'despesa', nome: 'Energia', valor: 150, data: '2026-12-10', pago: false },
+    { id: 'b', n: 2, tipo: 'despesa', nome: 'Luz', valor: 150, data: '2026-12-10', pago: false }] } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  assert.equal(c.casar(150, '2026-12-10'), null, 'valor e data sozinhos não bastam');
+  assert.equal(c.casar(150, '2026-12-10', 'Transferência enviada|JOSE DA SILVA'), null, 'destinatário diferente não baixa');
+  assert.equal(estado.contas.lanc.every((l) => !l.pago), true);
+  assert.equal(c.casar(150, '2026-12-10', 'Pagamento efetuado|CELESC DISTRIBUICAO'), null, 'duas contas com a mesma referência: não escolhe');
+  assert.equal(estado.contas.lanc.every((l) => !l.pago), true);
+  estado.contas.lanc[1].pago = true;
+  assert.equal(c.casar(150, '2026-12-10', 'Pagamento efetuado|CELESC DISTRIBUICAO').nome, 'Energia');
+});
+
+test('contas: conciliação na virada do mês, estimativa x fatura, baixa manual e leitura repetida', () => {
+  const { criarContas } = require('./contas'); const h = new Date(2027, 0, 2);
+  const estado = { contas: { lanc: [
+    { id: 'a', n: 1, tipo: 'despesa', nome: 'Energia', valor: 333.28, previsto: 320, data: '2027-01-05', pago: false, estimado: true, daFatura: true },
+    { id: 'b', n: 2, tipo: 'despesa', nome: 'Agua', valor: 90, data: '2027-01-10', pago: true },
+    { id: 'c', n: 3, tipo: 'despesa', nome: 'Net', valor: 130, data: '2026-12-31', pago: false }] } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  const t = (id, data, description, v) => ({ id, date: data, amount: -v, type: 'DEBIT', description, contaTipo: 'BANK' });
+  assert.deepEqual(c.conciliar([t('d1', '2026-12-31', 'Pagamento efetuado|CELESC DISTRIBUICAO', 333.28)], h), [], 'pagamento de dezembro não baixa a conta de janeiro');
+  const feitas = c.conciliar([t('j1', '2027-01-06', 'Pagamento efetuado|CELESC DISTRIBUICAO', 333.28)], h);
+  assert.deepEqual(feitas.map((x) => x.nome), ['Energia']);
+  const energia = estado.contas.lanc[0];
+  assert.deepEqual([energia.valor, energia.previsto, energia.pago, energia.conciliado], [333.28, 320, true, 'j1'], 'a fatura manda no valor; o previsto fica guardado');
+  const feitas2 = c.conciliar([t('j1', '2027-01-06', 'Pagamento efetuado|CELESC DISTRIBUICAO', 333.28), t('j2', '2027-01-10', 'Pagamento efetuado|CASAN', 92.4)], h);
+  assert.deepEqual(feitas2, [], 'conta marcada à mão não é baixada de novo');
+  const agua = estado.contas.lanc[1];
+  assert.deepEqual([agua.valor, agua.previsto, agua.conciliado, agua.pago], [92.4, 90, 'j2', true], 'estimativa de 90 vira 92,40 do banco');
+  const antes = JSON.stringify(estado.contas.lanc);
+  assert.deepEqual(c.conciliar([t('j1', '2027-01-06', 'Pagamento efetuado|CELESC DISTRIBUICAO', 333.28), t('j2', '2027-01-10', 'Pagamento efetuado|CASAN', 92.4)], h), []);
+  assert.equal(JSON.stringify(estado.contas.lanc), antes, 'leitura repetida não mexe em nada');
+  assert.equal(estado.contas.lanc[2].pago, false, 'conta do mês anterior continua em aberto');
 });
 
 test('contas: livre = em conta menos contas em aberto e próximas faturas', () => {

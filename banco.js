@@ -119,8 +119,8 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
       }
       if (!saida) { if (!primeira && v >= 1 && !ehMeu(t)) entradas.push({ valor: v, desc: String(t.description || '').slice(0, 40), data }); continue; }
       if (ehPagamentoFatura(t) || ehMeu(t)) continue; // pagamento de fatura e Pix entre contas minhas: nada a explicar
-      { // saída igual a uma conta de casa em aberto: marca a conta como paga e não pergunta nada
-        const c = contas && (!primeira || data.startsWith(dia().slice(0, 7))) ? contas.casar(v, data) : null;
+      { // saída reconhecida de uma conta de casa em aberto (destinatário ou referência): marca como paga
+        const c = contas && (!primeira || data.startsWith(dia().slice(0, 7))) ? contas.casar(v, data, t) : null;
         if (c) { pagas.push(c); continue; }
       }
       const info = identifica ? identifica.deTransacao(t) : null;
