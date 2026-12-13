@@ -385,3 +385,10 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Fort**: cada página do PDF passa por `lerOfertasDaImagem`; **teste real na página 1 do encarte 5034: 24 itens com nome e preço certos** (ex.: “Maionese Hellmann’s Regular 657g — 11,98 / Clube Mais 9,98”; “Café Melitta Tradicional 500g — 23,98”).
 - **Imagens do WhatsApp** (grupos/contato): mesmo caminho — Claude primeiro, OCR se falhar.
 - Custo: 1 chamada de visão por página de encarte (2 encartes/dia ≈ 4–6 chamadas) e por imagem de promoção recebida.
+
+## 34. 12/12/2026 — modelo de visão: haiku (o mais barato) por padrão
+- **Teste real**: `haiku` leu a página densa do encarte do Fort sem erro (Pernil 10,89; Coxão de fora 46,98; Lagarto 43,98...), igual ao sonnet.
+- **`ia.js` `/ler-imagem`**: usa `cfg.modeloVisao || 'haiku'`; se o haiku devolver `"itens":[]`, tenta `cfg.modeloVisaoForte || 'sonnet'` **uma vez**; se o Claude falhar, o chamador cai no OCR.
+- **`ofertas.lerImagemComClaude`**: não manda modelo por padrão — a estação decide o mais barato.
+- **Custo**: haiku é o modelo mais barato da linha Claude para visão; o OCR continua como reserva (sem custo).
+- Resposta ao dono: eu (aqui no chat) leio as imagens que você manda; no robô quem lê é o Claude haiku, por ser o mais eficiente.
