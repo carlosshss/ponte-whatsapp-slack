@@ -444,3 +444,8 @@ Documento de origem: `Documents\Codex\2026-12-12\...\outputs\Financeiro-e-WhatsA
 - **Integração**: `8e91356` no master; suíte **228 testes, 0 falhas** (inclui hotfix `53d351e` e W4 `6337127`).
 - **Publicação pendente**: versão no ar é `98657b8191`; o master tem hotfix+W4+F4 e pede ok novo do Carlos.
 - **Próximo lote**: F5 (faturas/pedidos da casa) e W5 (mídia/pessoas).
+
+## 40. 13/12/2026 — F5 (faturas/pedidos da casa) integrado; master 231 testes
+- **Financeiro #5 — `87cb526`**: `busca.painel()` expõe estados `nao_chegou`/`pedido_enviado`/`falhou_envio`/`recebida`/`conciliada` (+`sem_fatura`); Hoje mostra motivo da falha com "Tentar de novo", pedido enviado com data, fatura recebida "não foi paga" e conciliada fora das pendências. `registrar` confere unidade (energia) e matrícula (água) antes de atualizar, guarda uma fatura por competência (`chegadas` por AAAA-MM), deduplica reenvio (venc+valor+código) e preserva conta corrigida em `previsto`; **receber fatura não marca pago**. `faturas.js`: chave do lembrete passou a ser `whatsapp:<empresa>|<competência>` (antes todas as faturas do WhatsApp usavam a mesma chave e só a primeira virava lembrete — bug real), dedupe por empresa+competência+valor e descarte de data >100 dias. `casan-chat.js`: "não há conta em aberto" encerra como `sem_fatura`; saudação com "?" pede 2ª via uma vez. Sem contato: `falhaEnvio` com motivo e card "Compartilhe o contato"; registrar contato limpa.
+- **Integração**: merge no master; suíte **231 testes, 0 falhas**. `painel-web` não renderiza `contasCasa` (contrato exposto para o ChatGPT).
+- **Falta**: W5 (mídia/pessoas) — worker `w/zap5`; depois publicar hotfix+W4+F4+F5 (ok do Carlos) e fechar a T-0016.
