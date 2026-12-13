@@ -154,7 +154,13 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   /** Três estados marcados com um toque. Quem ainda usa quantidade continua valendo. */
   const estadoDe = (e) => e.estado || (e.qtd == null ? null : e.qtd <= 0 ? 'acabou' : e.qtd <= e.min ? 'acabando' : 'tem');
   const faltando = () => Object.entries(X.estoque).filter(([, e]) => ['acabou', 'acabando'].includes(estadoDe(e)));
-  const listaEstoque = () => Object.entries(X.estoque).map(([nome, e]) => ({ nome, estado: estadoDe(e), qtd: e.qtd ?? null, minimo: e.min ?? 1 })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  /** A lista da Casa é esta: situação, quantidade e, quando corrigidos, marca e tamanho do pacote. */
+  const listaEstoque = () => Object.entries(X.estoque).map(([nome, e]) => {
+    const item = { nome, estado: estadoDe(e), qtd: e.qtd ?? null, minimo: e.min ?? 1 };
+    if (e.marca) item.marca = e.marca;
+    if (e.qtdPacote != null) { item.qtdPacote = e.qtdPacote; item.unPacote = e.unPacote || 'un'; }
+    return item;
+  }).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   function marcarEstoque(nome, est, { criar = false } = {}) {
     if (!['tem', 'acabando', 'acabou'].includes(est)) return false;
     let k = Object.keys(X.estoque).find((x) => norm1(x) === norm1(nome));
@@ -175,6 +181,30 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     return true;
   }
   function tirarEstoque(nome) { if (!Object.prototype.hasOwnProperty.call(X.estoque, nome)) return false; delete X.estoque[nome]; salvarEstado(); return true; }
+  /**
+   * Corrige nome, marca e tamanho de um produto já cadastrado — a lista única da Casa.
+   * Renomear move a chave preservando situação, quantidade e mínimo; a vigia de preço do
+   * mesmo nome é renomeada junto pelo painel (mercado.js), nunca duplicada.
+   */
+  function editarEstoque(nomeAtual, { nome, marca = '', qtdPacote = null, unPacote = '' } = {}) {
+    const k = Object.keys(X.estoque).find((x) => norm1(x) === norm1(nomeAtual));
+    if (!k) return false;
+    const limpar = (x, max) => String(x ?? '').replace(/[\u0000-\u001f*_~\x60]/g, ' ').trim().replace(/\s+/g, ' ').slice(0, max);
+    const novo = limpar(nome, 60), novaMarca = limpar(marca, 40);
+    const numero = String(qtdPacote ?? '').trim();
+    const semTamanho = !numero;
+    const qtd = semTamanho ? null : Number(numero.replace(',', '.'));
+    const un = String(unPacote || '').toLowerCase();
+    if (!norm1(novo) || ['__proto__', 'constructor', 'prototype'].includes(novo.toLowerCase())) return false;
+    if (!semTamanho && !(/^\d+(?:[.,]\d{1,3})?$/.test(numero) && qtd > 0 && qtd <= 100000 && ['kg', 'g', 'l', 'ml', 'un'].includes(un) && !(un === 'un' && !Number.isInteger(qtd)))) return false;
+    if (Object.keys(X.estoque).some((x) => x !== k && norm1(x) === norm1(novo))) return false;
+    const e = X.estoque[k];
+    if (novo !== k) { delete X.estoque[k]; X.estoque[novo] = e; }
+    if (novaMarca) e.marca = novaMarca; else delete e.marca;
+    if (semTamanho) { delete e.qtdPacote; delete e.unPacote; } else { e.qtdPacote = qtd; e.unPacote = un; }
+    salvarEstado();
+    return { antes: k, nome: novo, marca: novaMarca, qtdPacote: qtd, unPacote: semTamanho ? '' : un };
+  }
   /** Nota fiscal lida: o que foi comprado volta a "tem". Só casa quando todas as palavras do item (sem o tamanho) estão no nome da nota. */
   function comprou(nomes) {
     const pal = (s) => norm1(s).split(/[^a-z0-9]+/).filter((p) => p.length > 2 && !/^\d/.test(p)).map((p) => p.replace(/s$/, ''));
@@ -375,6 +405,6 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   }
 
   const lojaConhecida = (estab) => (X.estabCats || {})[norm1(estab)] || null;
-  return { lojaConhecida, listaEstoque, marcarEstoque, quantidadeEstoque, tirarEstoque, comprou, vigiasPainel, conferirVigia, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
+  return { lojaConhecida, listaEstoque, marcarEstoque, quantidadeEstoque, tirarEstoque, editarEstoque, comprou, vigiasPainel, conferirVigia, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
 }
 module.exports = { criarExtras, extrairPreco, buscarPagina };

@@ -7,6 +7,9 @@ const p2 = (n) => String(n).padStart(2, '0');
 const diaISO = (d = new Date()) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 const CATEGORIAS = [['mercado', 'Mercado'], ['combustivel', 'Combustível'], ['comida', 'Comida fora'], ['lazer', 'Lazer'], ['estudo', 'Estudo/Trabalho'], ['carro', 'Carro'], ['saude', 'Saúde'], ['gatos', 'Gatos'], ['casa', 'Casa e contas'], ['construcao', 'Construção'], ['roupas', 'Roupas'], ['lojas', 'Lojas'], ['outros', 'Outros']];
 const maiuscula = (s) => { const t = String(s || ''); return t.charAt(0).toUpperCase() + t.slice(1); };
+/** Mesma chave de comparação do mercado: sem acento, sem pontuação e sem caixa. */
+const chaveProduto = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const limparProduto = (x, max) => String(x ?? '').replace(/[\u0000-\u001f*_~\x60]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 /** Quando o pedido saiu: "às 09:12" se foi hoje, senão "em 12/12/2026". */
 const quandoPedido = (ts) => { if (!ts) return ''; const d = new Date(ts); return diaISO(d) === diaISO() ? 'às ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'em ' + d.toLocaleDateString('pt-BR'); };
 
@@ -97,6 +100,44 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     return o;
   }
 
+  /**
+   * Corrige nome, marca e tamanho do produto. A lista do estoque é a fonte única; quando existe
+   * vigia de preço do mesmo produto, ela é renomeada no mesmo item (nunca duplicada) e a busca
+   * antiga é descartada junto com as ofertas que ela tinha.
+   */
+  function editarProdutoDoCasa(c) {
+    const nome = limparProduto(c.nome, 60), marca = limparProduto(c.marca, 40);
+    const numero = String(c.qtd ?? '').trim();
+    const qtd = /^\d+(?:[.,]\d{1,3})?$/.test(numero) ? Number(numero.replace(',', '.')) : NaN;
+    const un = String(c.un || '').toLowerCase();
+    if (!nome || ['__proto__', 'constructor', 'prototype'].includes(nome.toLowerCase()) || !(qtd > 0 && qtd <= 100000) || !['kg', 'g', 'l', 'ml', 'un'].includes(un) || (un === 'un' && !Number.isInteger(qtd)))
+      return { ok: false, texto: 'Confira o nome, a marca e o tamanho do pacote.' };
+    const vigias = mercado ? mercado.listaPainel().filter((p) => p.origem !== 'link') : [];
+    const atual = c.id != null && Number.isFinite(Number(c.id)) ? vigias.find((p) => p.id === Number(c.id)) : null;
+    if (c.id != null && !atual) return { ok: false, texto: 'Produto não encontrado. Atualize a página.' };
+    const nomeAtual = limparProduto(c.nomeAtual || (atual ? atual.nome : ''), 60);
+    if (!nomeAtual) return { ok: false, texto: 'Produto não encontrado. Atualize a página.' };
+    const estoque = extras ? extras.listaEstoque() : [];
+    const noEstoque = estoque.some((e) => chaveProduto(e.nome) === chaveProduto(nomeAtual));
+    const vigia = atual || vigias.find((p) => chaveProduto(p.nome) === chaveProduto(nomeAtual)) || null;
+    if (vigia && vigias.some((p) => p !== vigia && chaveProduto(p.nome) === chaveProduto(nome)))
+      return { ok: false, texto: 'Já existe outro produto acompanhado com esse nome. Use um nome diferente.' };
+    if (noEstoque && estoque.some((e) => chaveProduto(e.nome) !== chaveProduto(nomeAtual) && chaveProduto(e.nome) === chaveProduto(nome)))
+      return { ok: false, texto: 'Já existe um produto com esse nome na lista. Use um nome diferente.' };
+    let salvo = nome;
+    if (vigia) {
+      if (!mercado.editarProduto(vigia.id, { nome, marca, qtd: numero, un }))
+        return { ok: false, texto: 'Confira o nome, a marca e o tamanho do pacote.' };
+      const depois = mercado.listaPainel().find((p) => p.id === vigia.id);
+      if (depois) salvo = depois.nome;
+    }
+    if (noEstoque) {
+      const r = extras.editarEstoque(nomeAtual, { nome: salvo, marca, qtdPacote: numero, unPacote: un });
+      if (!r) return { ok: false, texto: 'Não consegui salvar a lista. Confira o nome e o tamanho do pacote.' };
+    }
+    return { ok: true, texto: vigia ? 'Produto salvo. A busca antiga foi descartada e o preço será procurado de novo.' : 'Produto salvo.' };
+  }
+
   /** Um toque no painel. Devolve { ok, texto }. Só aceita as ações desta lista. */
   function acao(c) {
     const id = Number(c.id), nome = String(c.nome || '').replace(/[\u0000-\u001f*_~`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -155,10 +196,10 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       }
       case 'procurarNome': {
         if (!mercado || !nome) return { ok: false, texto: 'Escreva o nome do produto.' };
-        return mercado.acompanhar(nome, { alvo: c.alvo }) ? r(`Busca de ${nome} agendada.`) : { ok: false, texto: 'Confira o preço-alvo ou libere uma vaga entre os 20 produtos acompanhados.' };
+        const e = extras ? extras.listaEstoque().find((x) => chaveProduto(x.nome) === chaveProduto(nome)) : null;
+        return mercado.acompanhar(nome, { alvo: c.alvo, marca: e && e.marca, qtd: e && e.qtdPacote, un: e && e.unPacote }) ? r(`Busca de ${nome} agendada.`) : { ok: false, texto: 'Confira o preço-alvo ou libere uma vaga entre os 20 produtos acompanhados.' };
       }
-      case 'editarProduto': return mercado && mercado.editarProduto(id, c)
-        ? r('Produto salvo.') : { ok: false, texto: 'Confira o nome, a quantidade, a unidade e se o produto já está cadastrado.' };
+      case 'editarProduto': return editarProdutoDoCasa(c);
       case 'precoAlvo': return mercado && mercado.definirAlvo(id, c.alvo)
         ? r(c.alvo === '' ? 'Preço-alvo removido.' : 'Preço-alvo salvo.') : { ok: false, texto: 'Informe um preço-alvo maior que zero.' };
       case 'pararProduto': return r(mercado && mercado.parar(id) && 'Parei de acompanhar.');
