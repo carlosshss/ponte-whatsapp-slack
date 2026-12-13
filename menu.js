@@ -21,7 +21,7 @@ const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julh
 const MAX = 12; // o WhatsApp aceita 12 opções por enquete
 const TITULO_MAX = 240; // e 255 letras na pergunta
 const PRAZO_TELA = 14 * 86400000; // o mesmo prazo que a limpeza das telas já usava
-const PRAZO_CONFIRMA = 30 * 60000; // confirmação parada perde a validade: a operação pode ter mudado nesse meio-tempo
+const PRAZO_CONFIRMA = 2 * 60 * 60000; // confirmação parada perde a validade: a operação pode ter mudado nesse meio-tempo
 const PRAZO_REPETIDA = 30 * 1000; // mensagem repetida (reconexão do WhatsApp) não anda o pedido duas vezes
 const PRAZO_EXECUCAO = 2 * 60000; // passou disso, o processo caiu no meio: o desfecho é desconhecido
 const VOLTA = '☰ Menu principal', CANCELA = '✖️ Cancelar';
