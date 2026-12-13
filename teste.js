@@ -3412,6 +3412,105 @@ test('busca de contas: botão com link vai para o dono só se for do site da emp
   await b.aoReceber({ apelido: 'celesc', documento: async () => txt('4.227.202.011-77') }); assert.equal(estado.contas.lanc[0].valor, 333.28);
 });
 
+test('busca de contas: Hoje conta o que aconteceu depois do toque, da falta de contato à conta conciliada', async () => {
+  const { criarBusca } = require('./contas-busca'); const { criarPainelCasa } = require('./painel-casa');
+  const h = new Date(), p = (n) => String(n).padStart(2, '0'), mes = h.getFullYear() + '-' + p(h.getMonth() + 1), br = p(h.getDate()) + '/' + p(h.getMonth() + 1) + '/' + h.getFullYear();
+  const l = (n, nome, valor) => ({ id: 'b' + n, n, tipo: 'despesa', nome, valor, data: mes + '-' + p(h.getDate()), pago: false });
+  const estado = { contas: { lanc: [l(1, 'Lixo', 40), l(2, 'Agua', 92)] } }, avisos = [], pedidos = [], contatos = ['caixa'];
+  let resposta = { motivo: 'sem_conexao' };
+  const b = criarBusca({ estado, salvarEstado() {}, contatos: () => contatos, pedir: async (a) => { pedidos.push(a); }, pedirNoChat: async () => resposta, enviar: async (t) => { avisos.push(t); } });
+  const painel = criarPainelCasa({ estado, salvarEstado() {}, busca: b });
+  const tela = () => painel.hoje({ ...painel.dados(), contas: null }), situacao = (k) => b.painel().faturas.find((x) => x.chave === k), fatura = (nome, valor) => `Conta de ${nome}\nVencimento: ${br}\nValor: R$ ${valor},00`;
+  // ainda não chegou: oferece pedir e explica a falta do contato
+  let it = tela().find((x) => /A conta de lixo não chegou/.test(x.titulo));
+  assert.match(it.texto, /Ainda não sei o WhatsApp/); assert.equal(situacao('lixo').situacao, 'nao_chegou');
+  // o toque sem contato não finge que pediu: fica "não consegui enviar"
+  const r1 = await painel.acao(it.acoes[0].corpo);
+  assert.match(r1.texto, /Ainda não sei/); assert.equal(pedidos.length, 0); assert.equal(situacao('lixo').situacao, 'falhou_envio'); assert.equal(situacao('lixo').motivo, 'sem-contato');
+  it = tela().find((x) => /Não consegui pedir a conta de lixo/.test(x.titulo)); assert.match(it.texto, /Compartilhe o contato/);
+  // contato resolvido: a falha de antes não vale mais e o novo toque manda o pedido
+  contatos.push('coleta'); assert.match(await b.comando('contato do lixo coleta'), /peço para/); assert.equal(situacao('lixo').situacao, 'nao_chegou'); assert.equal(estado.contas.busca.lixo.falhaEnvio, undefined);
+  it = tela().find((x) => /A conta de lixo não chegou/.test(x.titulo));
+  assert.match((await painel.acao(it.acoes[0].corpo)).texto, /Pedi a conta de lixo/); assert.equal(pedidos.length, 1); assert.equal(situacao('lixo').situacao, 'pedido_enviado');
+  assert.match(tela().find((x) => /pedido enviado/.test(x.titulo)).texto, /Pedi para o WhatsApp/);
+  // a fatura chega: conciliada com a conta do mês e não vira pagamento
+  assert.equal(await b.aoReceber({ apelido: 'coleta', texto: fatura('lixo', '40') }), true);
+  assert.equal(estado.contas.lanc[0].valor, 40); assert.equal(estado.contas.lanc[0].pago, false, 'receber a fatura não marca como paga');
+  assert.equal(situacao('lixo').situacao, 'conciliada'); assert.equal(situacao('lixo').chegou.pago, false);
+  assert.ok(!tela().some((x) => /conta de lixo/.test(x.titulo)), 'conciliada não fica pedindo no Hoje');
+  // o chat da água falha: o Hoje diz o motivo em vez de sumir
+  it = tela().find((x) => /A conta de água não chegou/.test(x.titulo));
+  const r2 = await painel.acao(it.acoes[0].corpo);
+  assert.match(r2.texto, /Não consegui pegar a conta de água/); assert.match(r2.texto, /chat não abriu/);
+  assert.equal(situacao('agua').situacao, 'falhou_envio'); assert.equal(situacao('agua').motivo, 'sem_conexao');
+  assert.match(tela().find((x) => /Não consegui pedir a conta de água/.test(x.titulo)).texto, /chat não abriu/);
+  // fatura que chega sem conta lançada fica "recebida" e o Hoje mostra o que fazer
+  estado.contas.lanc = estado.contas.lanc.filter((x) => x.n !== 2); resposta = { texto: fatura('água', '92') };
+  assert.match(await b.comando('pedir conta: água'), /92,00.*Ainda não está na lista de contas/s);
+  assert.equal(situacao('agua').situacao, 'recebida'); assert.equal(estado.contas.busca.agua.falhaChat, undefined);
+  assert.match(tela().find((x) => /Chegou a conta de água/.test(x.titulo)).texto, /não foi paga/);
+});
+
+test('busca de contas: confere unidade e competência antes de atualizar; reenvio e conta corrigida', async () => {
+  const { criarBusca } = require('./contas-busca');
+  const h = new Date(), p = (n) => String(n).padStart(2, '0'), iso = (d) => d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()), br = (d) => p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear();
+  const mes = iso(h).slice(0, 7), atual = new Date(h.getFullYear(), h.getMonth(), Math.min(h.getDate() + 2, new Date(h.getFullYear(), h.getMonth() + 1, 0).getDate()));
+  const proximo = new Date(h.getFullYear(), h.getMonth() + 1, Math.min(20, new Date(h.getFullYear(), h.getMonth() + 2, 0).getDate())), proxMes = iso(proximo).slice(0, 7);
+  const l = (n, valor, data) => ({ id: 'c' + n, n, tipo: 'despesa', nome: 'Energia', valor, data, pago: false });
+  const estado = { contas: { faturasUnidades: ['4.227.202.011-77'], lanc: [l(1, 300, mes + '-15'), l(2, 300, proxMes + '-15')] } }, avisos = [];
+  const b = criarBusca({ estado, salvarEstado() {}, contatos: () => ['celesc'], pedir: async () => {}, enviar: async (t) => { avisos.push(t); } });
+  const doc = (un, venc, valor) => `Unidade Consumidora: ${un}\nVencimento: ${br(venc)}\nValor da fatura: R$ ${valor}`;
+  // PDF de outra unidade: não atualiza nada
+  await b.aoReceber({ apelido: 'celesc', documento: async () => doc('1.111.111.111-11', atual, '333,00') });
+  assert.equal(estado.contas.lanc[0].valor, 300); assert.equal(b.painel().faturas.find((x) => x.chave === 'energia').situacao, 'nao_chegou');
+  // a conta foi corrigida à mão; a fatura da competência certa respeita o previsto e não marca pagamento
+  estado.contas.lanc[0].valor = 310;
+  await b.aoReceber({ apelido: 'celesc', documento: async () => doc('4.227.202.011-77', atual, '333,00') });
+  assert.equal(estado.contas.lanc[0].valor, 333); assert.equal(estado.contas.lanc[0].previsto, 310); assert.equal(estado.contas.lanc[0].pago, false);
+  assert.equal(b.painel().faturas.find((x) => x.chave === 'energia').situacao, 'conciliada');
+  // reenviar o mesmo PDF não mexe em nada nem avisa de novo
+  const antes = { avisos: avisos.length, em: estado.contas.busca.energia.chegou.em };
+  await b.aoReceber({ apelido: 'celesc', documento: async () => doc('4.227.202.011-77', atual, '333,00') });
+  assert.equal(estado.contas.lanc[0].valor, 333); assert.equal(avisos.length, antes.avisos); assert.equal(estado.contas.busca.energia.chegou.em, antes.em);
+  // fatura da próxima competência vai para a conta do mês seguinte
+  estado.contas.lanc[1].valor = 320;
+  await b.aoReceber({ apelido: 'celesc', documento: async () => doc('4.227.202.011-77', proximo, '351,00') });
+  assert.equal(estado.contas.lanc[0].valor, 333); assert.equal(estado.contas.lanc[1].valor, 351);
+  assert.equal(b.painel().faturas.find((x) => x.chave === 'energia').situacao, 'conciliada', 'a competência desta não muda com a do mês seguinte');
+  // fatura antiga não baixa a mais nova nem a conta deste mês
+  assert.equal(estado.contas.busca.energia.chegou.valor, 351);
+  b.registrar('energia', { valor: 290, venc: iso(new Date(h.getFullYear(), h.getMonth() - 1, 10)) }, 'teste', 'Unidade Consumidora: 4.227.202.011-77');
+  assert.equal(estado.contas.busca.energia.chegou.valor, 351, 'a mais nova continua sendo a de referência'); assert.equal(estado.contas.lanc[0].valor, 333); assert.equal(estado.contas.lanc[1].valor, 351);
+  assert.equal(estado.contas.busca.energia.chegadas[mes].valor, 333, 'a de cada competência fica guardada');
+});
+
+test('faturas: cada fatura tem seu lembrete; reenvio, outra unidade e data velha não entram', async () => {
+  const { criarFaturas } = require('./faturas');
+  const p = (n) => String(n).padStart(2, '0'), em = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); };
+  const estado = { contas: { faturasUnidades: ['4.227.202.011-77'] } }, prazos = [], avisos = [];
+  let resposta = '';
+  const f = criarFaturas({ claude: async () => resposta, adicionarPrazo: (n, d, k) => { prazos.push({ n, d, k }); return {}; }, avisar: async (t) => { avisos.push(t); }, estado, salvarEstado() {}, log() {} });
+  const msg = (un) => `Sua fatura de energia vence em ${em(7)} no valor de R$ 184,50 — unidade ${un}`;
+  resposta = JSON.stringify({ conta: true, nome: 'Celesc energia', vencimento: em(7), valor: 184.5 });
+  assert.equal(await f.aoReceber({ contato: 'celesc', texto: msg('4.227.202.011-77') }), true);
+  assert.equal(prazos.length, 1); assert.match(prazos[0].k, /^whatsapp:energia\|/); assert.match(avisos[0], /Fatura pelo WhatsApp/); assert.match(avisos[0], /não marquei pagamento/);
+  // o mesmo PDF reenviado, com outro nome dado pela IA, não duplica
+  resposta = JSON.stringify({ conta: true, nome: 'Conta de luz Celesc', vencimento: em(7), valor: 184.5 });
+  assert.equal(await f.aoReceber({ contato: 'celesc', texto: msg('4.227.202.011-77') }), false);
+  assert.equal(prazos.length, 1); assert.equal(avisos.length, 1);
+  // fatura de outra unidade não é desta casa: não vira lembrete
+  resposta = JSON.stringify({ conta: true, nome: 'Celesc energia', vencimento: em(8), valor: 200 });
+  assert.equal(await f.aoReceber({ contato: 'celesc', texto: msg('1.111.111.111-11') }), false);
+  assert.equal(prazos.length, 1); assert.equal(avisos.length, 1);
+  // outra competência tem o próprio lembrete; data velha não entra
+  resposta = JSON.stringify({ conta: true, nome: 'Celesc energia', vencimento: em(37), valor: 210 });
+  assert.equal(await f.aoReceber({ contato: 'celesc', texto: msg('4.227.202.011-77') }), true);
+  assert.equal(prazos.length, 2); assert.notEqual(prazos[0].k, prazos[1].k);
+  resposta = JSON.stringify({ conta: true, nome: 'Celesc energia', vencimento: em(-5), valor: 190 });
+  assert.equal(await f.aoReceber({ contato: 'celesc', texto: msg('4.227.202.011-77') }), false);
+  assert.equal(prazos.length, 2);
+});
+
 test('grupo Meu: toda ação que as instruções ensinam à IA passa pelo filtro e chega em quem executa', async () => {
   const u = require('./util'), fonte = require('fs').readFileSync(require('path').join(__dirname, 'agente.js'), 'utf8'), ins = fonte.slice(fonte.indexOf('INSTRUCOES_PEDIDO = `'), fonte.indexOf('const INSTRUCOES_CONVERSA'));
   const cheio = { texto: 'x', apelido: 'ana', instrucao: 'x', titulo: 'x', conteudo: 'x', itens: ['1'], perfil: 'ana', falarComo: 'Ana', dados: { cpf: '1' }, consulta: 'x', tema: 'x', descricao: 'x', motivo: 'x', conta: 'agua', tipo: 'marcar' };
@@ -3458,8 +3557,11 @@ test('rotina das faturas: no dia da leitura, uma vez por dia, avisa e tenta aman
 });
 
 test('chat da Casan: responde só o que conhece, não aceita termo nem acordo, lê a fatura e encerra', async () => {
-  const { pedirFatura, decidir } = require('./casan-chat'); const d = { email: 'a@b.c', cpf: '111.222.333-44', confere: 'michelson' };
+  const { pedirFatura, decidir, semContaEmAberto } = require('./casan-chat'); const d = { email: 'a@b.c', cpf: '111.222.333-44', confere: 'michelson' };
   const m = (t, x = {}) => [{ message_text: t, ...x }];
+  // abertura com pergunta não é beco sem saída: pede a 2ª via uma vez; se repetir, para
+  const usadas = new Set(); assert.equal(decidir(m('Olá! Como posso ajudar?'), d, usadas).valor, 'Quero a 2ª via da fatura de água.'); assert.equal(decidir(m('Olá! Como posso ajudar?'), d, usadas).parar, true);
+  assert.equal(semContaEmAberto('Você não possui contas em aberto.'), true); assert.equal(semContaEmAberto('Não há nenhuma conta em aberto.'), true); assert.equal(semContaEmAberto('Sua conta em aberto vence dia 10.'), false);
   assert.equal(decidir(m('<b>Informe seu e-mail:</b>'), d).valor, 'a@b.c'); assert.equal(decidir(m('Digite o CPF do titular:'), d).valor, '11122233344'); assert.equal(decidir(m('Informe a matrícula:'), d).falta, 'a matrícula');
   assert.equal(decidir(m('Olá, bem-vindo à Casan.'), d).esperar, true); assert.equal(decidir(m('Você aceita os termos de uso?\n1 - Sim\n2 - Não'), d).parar, true);
   assert.equal(decidir(m('Escolha:\n1 - Falta de água\n2 - 2ª via de fatura\n3 - Parcelamento de fatura'), d).valor, '2');

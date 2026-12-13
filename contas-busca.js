@@ -8,14 +8,24 @@
  * Energia por e-mail: só a unidade dele.
  * A conta que chega por WhatsApp só vale se veio da conversa da própria empresa, e o código de barras tem de conferir
  * (dígitos verificadores e valor): boleto trocado é o golpe mais comum.
- * Estado em estado.contas.busca = { <chave>: { apelido, sempre, pedidoEm, depois, chegou: {valor, venc, codigo, pix, em} } }
+ * Antes de atualizar uma conta, conferem-se a unidade (consumidora/matrícula) e a competência da fatura: uma fatura
+ * de outro endereço ou de outro mês não sobrescreve a mais nova nem a conta deste mês.
+ * Estado em estado.contas.busca = { <chave>: { apelido, sempre, pedidoEm, enviadaEm, falhaEnvio, falhaChat,
+ *   chegadas: { 'AAAA-MM': { valor, venc, codigo, pix, em, conciliada, conta, pago } }, chegou: <a mais nova> } }
  */
 const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const brl = (n) => 'R$ ' + (Number(n) || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const p2 = (n) => String(n).padStart(2, '0');
 const diaISO = (d = new Date()) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 const dm = (s) => `${s.slice(8)}/${s.slice(5, 7)}`;
+const mesAno = (s) => `${s.slice(5, 7)}/${s.slice(0, 4)}`;
 const DIA = 86400000;
+const UNIDADES_PADRAO = ['4.227.202.011-77'];
+const unidadesDe = (C) => ((C && Array.isArray(C.faturasUnidades) && C.faturasUnidades.length) ? C.faturasUnidades : UNIDADES_PADRAO).slice();
+/** Unidades consumidoras que o texto declara (energia): [] quando não fala de nenhuma. */
+const unidadesNoTexto = (t) => [...String(t || '').matchAll(/\b\d{1,2}\.\d{3}\.\d{3}\.\d{3}-\d{2}\b/g)].map((m) => m[0]);
+/** Matrículas que o texto declara (água), só os dígitos. */
+const matriculasNoTexto = (t) => [...String(t || '').matchAll(/matr[íi]cula[^0-9]{0,20}([\d][\d./-]{3,})/gi)].map((m) => String(m[1]).replace(/\D/g, ''));
 
 const EMPRESAS = {
   energia: { empresa: 'Celesc', conta: 'energia', nome: /^(energia|luz|celesc)/, quem: /celesc/, emails: 'from:celesc-fatura@celesc.com.br newer_than:45d', numero: '554898600067', apelido: 'celesc', site: /^https:\/\/([a-z0-9-]+\.)*celesc\.com\.br\//i }, // número conferido com a conversa que o dono já tinha (PDF de 06/2026); o e-mail também é lido em contas.js (só a unidade dele)
@@ -23,6 +33,9 @@ const EMPRESAS = {
   internet: { empresa: 'Unifique', conta: 'internet', nome: /^(net|internet|unifique)/, quem: /unifique/, emails: 'from:unifique.com.br newer_than:40d', site: /^https:\/\/([a-z0-9-]+\.)*unifique\.com\.br\//i, dica: 'A resposta automática costuma ser só um botão "Canal exclusivo", que não serve. Nesse caso peça para falar com um atendente e peça o código de barras ou o Pix por escrito. ' },
   lixo: { empresa: 'coleta de lixo', conta: 'lixo', nome: /^(lixo|coleta)/, quem: /lixo|coleta|residuo/, emails: null },
 };
+
+/** Estados do pedido de fatura. "Recebida" é ter a fatura; "conciliada" é ela já estar na conta do mês — nunca é pagamento. */
+const SITUACAO = { naoChegou: 'nao_chegou', enviada: 'pedido_enviado', falhou: 'falhou_envio', recebida: 'recebida', conciliada: 'conciliada', semFatura: 'sem_fatura' };
 
 // ---------- leitura da fatura ----------
 const mod10 = (s) => { let t = 0, p = 2; for (let i = s.length - 1; i >= 0; i--) { const x = Number(s[i]) * p; t += x > 9 ? x - 9 : x; p = p === 2 ? 1 : 2; } return (10 - (t % 10)) % 10; };
@@ -93,39 +106,8 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
   const chaveDe = (nome) => Object.keys(EMPRESAS).find((k) => EMPRESAS[k].nome.test(norm(nome)) || EMPRESAS[k].quem.test(norm(nome))) || null;
   /** Contato já cadastrado da empresa: o que o dono ensinou ou um apelido com o nome dela. */
   const apelidoDe = (k) => reg(k).apelido || (contatos().find((a) => EMPRESAS[k].quem.test(norm(a))) || (EMPRESAS[k].numero ? EMPRESAS[k].apelido : null));
-  const unidades = () => C.faturasUnidades || ['4.227.202.011-77'];
+  const unidades = () => unidadesDe(C);
   const contaDoMes = (k, mes) => (C.lanc || []).find((l) => l.tipo === 'despesa' && l.data.slice(0, 7) === mes && EMPRESAS[k].nome.test(norm(l.nome)));
-
-  /** Contas do mês em aberto, que vencem em até 8 dias e ainda não chegaram. */
-  function faltando(hoje = new Date()) {
-    const mes = diaISO(hoje).slice(0, 7);
-    return Object.keys(EMPRESAS).map((k) => ({ k, l: contaDoMes(k, mes) })).filter(({ k, l }) => {
-      if (!l || l.pago || reg(k).naoPedir === mes) return false;
-      const c = reg(k).chegou;
-      return !(c && c.venc.slice(0, 7) === mes) && !l.daFatura && new Date(l.data + 'T12:00:00') - hoje <= 8 * DIA;
-    }).map(({ k, l }) => {
-      const E = EMPRESAS[k], usaChat = !!(E.chat && pedirNoChat);
-      return { chave: k, conta: E.conta, empresa: E.empresa, vence: l.data, canal: usaChat ? 'chat' : 'whatsapp',
-        pedido: usaChat ? chats.has(k) : !!reg(k).pedidoEm && hoje - reg(k).pedidoEm < 3 * DIA, semContato: !usaChat && !apelidoDe(k) };
-    });
-  }
-
-  const instrucao = (k) => (EMPRESAS[k].dica || '') + (dadosDe(k).cliente ? `O código do cliente é ${dadosDe(k).cliente}. ` : '') + (k === 'energia' ? `A unidade consumidora é ${unidades().join(' ou ')}; só interessa a conta dela. ` : '') + `Pedir a 2ª via da conta de ${EMPRESAS[k].conta} deste mês: quero o valor, o vencimento e o código de barras ou o Pix copia e cola (texto ou PDF). `
-    + 'Se for um robô com menu, escolha a opção de 2ª via, fatura ou boleto. Se pedirem o CPF do titular ou o número da unidade/matrícula, use só o que estiver nos dados do perfil; se faltar, pergunte ao dono. '
-    + 'Não aceite acordo, parcelamento, troca de plano nem débito automático. Não confirme pagamento. Quando a conta chegar, ou se disserem que não há conta em aberto, conclua.';
-
-  async function pedirConta(k, hoje = new Date()) {
-    const E = EMPRESAS[k]; if (!E) return null;
-    if (E.chat && pedirNoChat) return pedirPeloChat(k, hoje);
-    const ap = apelidoDe(k);
-    if (!ap) return `Ainda não sei qual é o WhatsApp da conta de ${E.conta}. Compartilhe o contato no grupo *Meu* e escreva: *contato da ${norm(E.conta)} <nome>*.`;
-    if (!pedir) return 'O WhatsApp não está pronto agora. Tente em alguns minutos.';
-    const antes = reg(k).pedidoEm; reg(k).pedidoEm = hoje.getTime(); salvarEstado();
-    try { await pedir(ap, instrucao(k), contatos().includes(ap) ? '' : EMPRESAS[k].numero || '', dadosDe(k).perfil || ''); } catch (e) { reg(k).pedidoEm = antes; salvarEstado(); log(`! busca ${k}: ${e.message}`); return `Não consegui pedir a conta de ${E.conta}: ${e.message}`; }
-    return `📨 Pedi a conta de ${E.conta} para a ${E.empresa}. Aviso quando chegar.`;
-  }
-
-
   const FALHAS_CHAT = {
     sem_conexao: 'o chat não abriu', sem_sessao: 'o chat não confirmou o início do atendimento',
     sessao_recusada: 'o chat recusou iniciar o atendimento', sem_saudacao: 'o chat abriu, mas não enviou a primeira mensagem',
@@ -133,6 +115,133 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
     conexao_caiu: 'a conexão caiu durante a busca', prazo_total: 'o atendimento demorou demais',
     precisa_acao: 'o chat apresentou um passo que precisa da sua atenção',
   };
+
+  /** A fatura declarou outra unidade/matrícula? Sem declaração, não há o que conferir. */
+  function unidadeConfere(k, texto) {
+    if (!texto) return true;
+    if (k === 'energia') { const us = unidadesNoTexto(texto); if (us.length && !us.some((u) => unidades().includes(u))) return false; }
+    if (k === 'agua') {
+      const esperada = String(reg('agua').matricula || dadosDe('agua').matricula || '').replace(/\D/g, '');
+      const ms = matriculasNoTexto(texto);
+      if (esperada && ms.length) { const semZero = (x) => x.replace(/^0+/, ''); if (!ms.some((m) => semZero(m) === semZero(esperada))) return false; }
+    }
+    return true;
+  }
+  /** Fatura da competência (mês do vencimento), inclusive para o estado gravado antes de existir chegadas. */
+  const chegadaDe = (k, mes) => { const r = reg(k), c = r.chegadas && r.chegadas[mes]; return c || (r.chegou && r.chegou.venc.slice(0, 7) === mes ? r.chegou : null); };
+  /** A fatura está na conta daquele mês? O vínculo vale enquanto a conta existir; sem vínculo, procura pela competência. */
+  const linhaDe = (c) => (c && c.conta != null ? (C.lanc || []).find((x) => x.n === c.conta) || null : null);
+  const conciliadaDe = (k, c) => { if (!c) return false; if (linhaDe(c)) return true; return !!contaDoMes(k, c.venc.slice(0, 7)); };
+  /** Explicação curta de uma falha, sem termo técnico e sem dado pessoal. */
+  function motivoTexto(k, motivo) {
+    const E = EMPRESAS[k], t = String(motivo || '');
+    if (!t) return '';
+    if (t === 'sem-contato') return `Ainda não sei o WhatsApp da ${E.empresa}. Compartilhe o contato no grupo *Meu* e escreva: *contato da ${norm(E.conta)} <nome>*.`;
+    if (t === 'sem-whatsapp') return 'O WhatsApp não está pronto agora.';
+    if (t === 'falha') return 'O WhatsApp não aceitou o pedido.';
+    if (t === 'sem_fatura') return `A ${E.empresa} informou que não há conta em aberto.`;
+    if (t === 'outro_endereco') return `A ${E.empresa} apresentou uma conta de outro endereço.`;
+    if (t.startsWith('falta-')) return `A ${E.empresa} pediu ${t.slice(6)} para buscar a conta. Complete esse dado no perfil do titular.`;
+    return 'Na tentativa, ' + (FALHAS_CHAT[t] || 'a busca terminou antes de receber a conta') + '.';
+  }
+  /** Situação do pedido deste mês: ainda não chegou, pedido enviado, não consegui enviar, recebida ou conciliada. */
+  function situacaoDe(k, hoje = new Date()) {
+    const mes = diaISO(hoje).slice(0, 7), r = reg(k), c = chegadaDe(k, mes);
+    if (c) return { situacao: conciliadaDe(k, c) ? SITUACAO.conciliada : SITUACAO.recebida, motivo: null, em: c.em || null };
+    if (r.falhaChat === 'sem_fatura') return { situacao: SITUACAO.semFatura, motivo: 'sem_fatura', detalhe: motivoTexto(k, 'sem_fatura'), em: r.falhaChatEm || r.pedidoEm || null };
+    if (r.falhaChat) return { situacao: SITUACAO.falhou, motivo: r.falhaChat, detalhe: motivoTexto(k, r.falhaChat), em: r.falhaChatEm || r.pedidoEm || null };
+    if (r.falhaEnvio && !(r.falhaEnvio.motivo === 'sem-contato' && apelidoDe(k))) return { situacao: SITUACAO.falhou, motivo: r.falhaEnvio.motivo, detalhe: motivoTexto(k, r.falhaEnvio.motivo), em: r.falhaEnvio.em || null };
+    if (chats.has(k)) return { situacao: SITUACAO.enviada, motivo: null, em: r.pedidoEm || null };
+    if (r.enviadaEm && hoje.getTime() - r.enviadaEm < 3 * DIA) return { situacao: SITUACAO.enviada, motivo: null, em: r.enviadaEm };
+    return { situacao: SITUACAO.naoChegou, motivo: null, em: null };
+  }
+  /** O que o painel mostra: o estado de cada conta e as faturas recebidas que ainda não estão em contas. */
+  function painel(hoje = new Date()) {
+    const mes = diaISO(hoje).slice(0, 7), pend = faltando(hoje), porChave = new Map(pend.map((x) => [x.chave, x]));
+    const faturas = Object.keys(EMPRESAS).map((k) => {
+      const E = EMPRESAS[k], r = reg(k), s = situacaoDe(k, hoje), c = r.chegou || chegadaDe(k, mes), l = contaDoMes(k, mes), p = porChave.get(k), li = linhaDe(c);
+      return {
+        chave: k, conta: E.conta, empresa: E.empresa, canal: E.chat && pedirNoChat ? 'chat' : 'whatsapp',
+        situacao: s.situacao, motivo: s.motivo || null, detalhe: s.detalhe || null,
+        pedidoEm: r.pedidoEm || null, enviadaEm: r.enviadaEm || null, falhaEm: s.situacao === SITUACAO.falhou || s.situacao === SITUACAO.semFatura ? s.em || null : null,
+        semContato: !(E.chat && pedirNoChat) && !apelidoDe(k), rotina: naRotina(k),
+        vence: p ? p.vence : l && !l.pago ? l.data : null, valorConta: l ? l.valor : null, previstoConta: l && l.previsto != null ? l.previsto : null, pago: l ? !!l.pago : null,
+        chegou: c ? { valor: c.valor, venc: c.venc, competencia: c.venc.slice(0, 7), em: c.em || null, conciliada: conciliadaDe(k, c), conta: c.conta == null ? null : c.conta, pago: li ? !!li.pago : false, codigo: c.codigo || null, pix: c.pix || null } : null,
+      };
+    });
+    return { faturas, faltando: pend, recebidas: recebidas(hoje) };
+  }
+  /** Faturas recebidas que não estão ligadas a nenhuma conta do mês: a tela Hoje tem o que dizer. */
+  function recebidas(hoje = new Date()) {
+    const t = hoje.getTime(), lista = [];
+    for (const k of Object.keys(EMPRESAS)) {
+      const r = reg(k), todas = Object.entries(r.chegadas || {}).map(([comp, c]) => ({ ...c, competencia: comp }));
+      if (!todas.length && r.chegou) todas.push({ ...r.chegou, competencia: r.chegou.venc.slice(0, 7) });
+      for (const c of todas) {
+        if (new Date(c.venc + 'T23:59:59').getTime() < t - 10 * DIA) continue;
+        if (conciliadaDe(k, c)) continue;
+        const l = contaDoMes(k, c.venc.slice(0, 7));
+        if (l && l.pago) continue;
+        lista.push({ chave: k, conta: EMPRESAS[k].conta, empresa: EMPRESAS[k].empresa, valor: c.valor, venc: c.venc, competencia: c.competencia, em: c.em || null });
+      }
+    }
+    return lista.sort((a, b) => a.venc.localeCompare(b.venc));
+  }
+
+  /** Lista de contas de casa no WhatsApp: cada uma no estado em que está, sem confundir fatura com pagamento. */
+  function textoContas(hoje = new Date()) {
+    const mes = diaISO(hoje).slice(0, 7);
+    return '🧾 Contas de casa\n' + painel(hoje).faturas.map((f) => {
+      const r = reg(f.chave), c = f.chegou && f.chegou.venc.slice(0, 7) >= mes ? f.chegou : null;
+      if (f.pago) return `✅ ${f.conta}: paga (${brl(f.valorConta)})`;
+      if (c) return `📬 ${f.conta}: ${brl(c.valor)}, vence ${dm(c.venc)} — ${c.conciliada ? 'conciliada com a conta do mês; não é pagamento' : 'recebida, ainda não está em contas'}${c.pix ? `\n${c.pix}` : c.codigo ? `\n${c.codigo}` : ''}`;
+      if (f.situacao === SITUACAO.falhou) return `🟠 ${f.conta}: não consegui pedir — ${f.detalhe}`;
+      if (f.situacao === SITUACAO.semFatura) return `⏳ ${f.conta}: a empresa informou que não há conta em aberto; a fatura não chegou`;
+      if (f.situacao === SITUACAO.enviada) return `📨 ${f.conta}: pedido enviado${f.pedidoEm ? ' em ' + dm(diaISO(new Date(f.pedidoEm))) : ''}; ainda não chegou`;
+      return `⏳ ${f.conta}: ainda não chegou${naRotina(f.chave) && r.proxima ? `, busco no dia ${dm(r.proxima)}` : ''}${r.sempre ? ' (peço sozinho)' : ''}${f.semContato ? ', falta o WhatsApp da empresa' : ''}`;
+    }).join('\n');
+  }
+
+  /** Contas do mês em aberto, que vencem em até 8 dias e ainda não chegaram. */
+  function faltando(hoje = new Date()) {
+    const mes = diaISO(hoje).slice(0, 7);
+    return Object.keys(EMPRESAS).map((k) => ({ k, l: contaDoMes(k, mes) })).filter(({ k, l }) => {
+      if (!l || l.pago || reg(k).naoPedir === mes) return false;
+      return !chegadaDe(k, mes) && !l.daFatura && new Date(l.data + 'T12:00:00') - hoje <= 8 * DIA;
+    }).map(({ k, l }) => {
+      const E = EMPRESAS[k], usaChat = !!(E.chat && pedirNoChat), s = situacaoDe(k, hoje);
+      return { chave: k, conta: E.conta, empresa: E.empresa, vence: l.data, canal: usaChat ? 'chat' : 'whatsapp',
+        pedido: s.situacao === SITUACAO.enviada, semContato: !usaChat && !apelidoDe(k), rotina: naRotina(k),
+        situacao: s.situacao, motivo: s.motivo || null, detalhe: s.detalhe || null, pedidoEm: reg(k).pedidoEm || null,
+        falhaEm: s.situacao === SITUACAO.falhou || s.situacao === SITUACAO.semFatura ? s.em || null : null };
+    });
+  }
+
+  const instrucao = (k) => (EMPRESAS[k].dica || '') + (dadosDe(k).cliente ? `O código do cliente é ${dadosDe(k).cliente}. ` : '') + (k === 'energia' ? `A unidade consumidora é ${unidades().join(' ou ')}; só interessa a conta dela. ` : '') + `Pedir a 2ª via da conta de ${EMPRESAS[k].conta} deste mês: quero o valor, o vencimento e o código de barras ou o Pix copia e cola (texto ou PDF). `
+    + 'Se for um robô com menu, escolha a opção de 2ª via, fatura ou boleto. Se pedirem o CPF do titular ou o número da unidade/matrícula, use só o que estiver nos dados do perfil; se faltar, pergunte ao dono. '
+    + 'Não aceite acordo, parcelamento, troca de plano nem débito automático. Não confirme pagamento. Quando a conta chegar, ou se disserem que não há conta em aberto, conclua.';
+
+  async function pedirConta(k, hoje = new Date(), op = {}) {
+    const E = EMPRESAS[k], r = reg(k); if (!E) return null;
+    const manual = op.manual === true;
+    /** Falha do pedido: guarda o motivo para a tela Hoje dizer o que aconteceu depois do toque. */
+    const falhou = (motivo, texto) => { if (manual) { r.falhaEnvio = { motivo, em: Date.now() }; delete r.enviadaEm; salvarEstado(); } return texto; };
+    if (E.chat && pedirNoChat) return pedirPeloChat(k, hoje, op);
+    const ap = apelidoDe(k);
+    if (!ap) return falhou('sem-contato', `Ainda não sei qual é o WhatsApp da conta de ${E.conta}. Compartilhe o contato no grupo *Meu* e escreva: *contato da ${norm(E.conta)} <nome>*.`);
+    if (!pedir) return falhou('sem-whatsapp', 'O WhatsApp não está pronto agora. Tente em alguns minutos.');
+    const antes = r.pedidoEm; r.pedidoEm = hoje.getTime(); salvarEstado();
+    try { await pedir(ap, instrucao(k), contatos().includes(ap) ? '' : EMPRESAS[k].numero || '', dadosDe(k).perfil || ''); }
+    catch (e) { r.pedidoEm = antes; salvarEstado(); log(`! busca ${k}: ${e.message}`); return falhou('falha', `Não consegui pedir a conta de ${E.conta}. O WhatsApp não aceitou o pedido agora; tente de novo em alguns minutos.`); }
+    r.enviadaEm = Date.now(); delete r.falhaEnvio; salvarEstado();
+    return `📨 Pedi a conta de ${E.conta} para a ${E.empresa}. Aviso quando chegar.`;
+  }
+
+  /** Pedido feito pela tela (Hoje): a falha fica gravada para a própria tela explicar o que aconteceu. */
+  async function pedirPeloPainel(qual) {
+    const k = chaveDe(qual || ''); if (!k) return 'Qual conta? Busco a de energia, água ou internet.';
+    return pedirConta(k, new Date(), { manual: true });
+  }
 
   /** Casan: reaproveita a tentativa em andamento e tenta mais uma vez se o atendimento não chegou a começar. */
   function pedirPeloChat(k, hoje = new Date()) {
@@ -148,12 +257,12 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
       let r = await pedir();
       if (['sem_conexao', 'sem_sessao', 'sem_saudacao'].includes(r.motivo)) r = await pedir();
       const f = r.texto && lerFatura(r.texto, hoje);
-      const falha = (chave, texto) => { e.falhaChat = chave; salvarEstado(); return texto; };
+      const falha = (chave, texto) => { e.falhaChat = chave; e.falhaChatEm = Date.now(); delete e.enviadaEm; salvarEstado(); return texto; };
+      const deuCerto = () => { delete e.falhaChat; delete e.falhaChatAvisada; e.enviadaEm = Date.now(); salvarEstado(); };
       if (f && !daCasa(k, r.texto)) return falha('outro_endereco', 'A Casan apresentou uma fatura de outro endereço. Mantive a conta da sua casa como estava.');
       if (f) {
-        delete e.falhaChat; delete e.falhaChatAvisada;
-        salvarEstado();
-        return registrar(k, f, E.empresa) || `A ${E.empresa} ainda só tem a conta que venceu em ${dm(f.venc)}.`;
+        deuCerto();
+        return registrar(k, f, E.empresa, r.texto) || `A ${E.empresa} ainda só tem a conta que venceu em ${dm(f.venc)}.`;
       }
       if (r.falta) {
         if (r.falta === 'a matrícula') return falha('falta-matricula', 'A Casan pediu a matrícula da água. Para guardar a matrícula, use *matricula da agua 12345-6*.');
@@ -171,19 +280,30 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
     return busca;
   }
 
-  /** Chegou uma conta: acerta valor e vencimento e entrega o código. Devolve o aviso, ou null se já era conhecida. */
-  function registrar(k, f, origem) {
-    const r = reg(k), c = r.chegou;
+  /**
+   * Chegou uma conta: confere unidade e competência, acerta a conta daquele mês e entrega o código.
+   * Devolve o aviso, ou null se já era conhecida (ou se a unidade não é desta casa).
+   */
+  function registrar(k, f, origem, texto = '') {
+    const r = reg(k), comp = f.venc.slice(0, 7), c = chegadaDe(k, comp), l = contaDoMes(k, comp);
+    if (!unidadeConfere(k, texto)) { log(`busca: conta de ${k} de outra unidade, não mexi`); return null; }
     const prox = f.proxima || (f.emissao ? maisUmMes(f.emissao) : null);
     if (prox && prox > (r.proxima || '')) { r.proxima = prox; r.tentativas = 0; salvarEstado(); }
     if (c && c.venc === f.venc && Math.abs(c.valor - f.valor) < 0.005 && (c.codigo || c.pix || !(f.codigo || f.pix))) return null;
-    const l = contaDoMes(k, f.venc.slice(0, 7));
     if (!prox && (!r.proxima || r.proxima <= diaISO())) r.proxima = maisUmMes(diaISO()); // sem data na fatura: daqui a um mês
-    r.tentativas = 0; r.chegou = { valor: f.valor, venc: f.venc, codigo: f.codigo, pix: f.pix, em: Date.now() };
+    r.tentativas = 0;
+    // uma fatura por competência: a de outro mês não sobrescreve esta, e a mais nova é a de referência
+    r.chegadas = r.chegadas || {};
+    r.chegadas[comp] = { valor: f.valor, venc: f.venc, codigo: f.codigo, pix: f.pix, em: Date.now(), conciliada: !!l, conta: l ? l.n : null, pago: !!(l && l.pago) };
+    for (const x of Object.keys(r.chegadas).sort().slice(0, -6)) delete r.chegadas[x];
+    if (!r.chegou || comp >= r.chegou.venc.slice(0, 7)) r.chegou = r.chegadas[comp];
+    delete r.falhaChat; delete r.falhaChatAvisada; delete r.falhaEnvio;
     let extra = '';
     if (l && !l.pago) { if (Math.abs(l.valor - f.valor) >= 0.005) { l.previsto = l.valor; l.valor = f.valor; } l.data = f.venc; l.daFatura = true; } else if (l) extra = ' Esta já está marcada como paga.';
     salvarEstado();
-    return `📬 Conta de ${EMPRESAS[k].conta}${origem ? ` (${origem})` : ''}: ${brl(f.valor)}, vence ${dm(f.venc)}.${extra}`
+    const doMes = comp === diaISO().slice(0, 7) ? '' : ` (competência ${mesAno(comp + '-01')})`;
+    return `📬 Conta de ${EMPRESAS[k].conta}${origem ? ` (${origem})` : ''}${doMes}: ${brl(f.valor)}, vence ${dm(f.venc)}.${extra}`
+      + (l ? (l.pago ? '' : '\nA fatura chegou; isso não marca a conta como paga.') : '\nAinda não está na lista de contas: lance em *contas*.')
       + (l && l.pago ? '' : f.suspeito ? '\n⚠️ O código de barras tem um valor diferente do escrito. Não mando o código: confira com a empresa antes de pagar.' : f.pix ? `\nPix copia e cola:\n${f.pix}` : f.codigo ? `\nCódigo de barras:\n${f.codigo}` : '');
   }
 
@@ -195,10 +315,9 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
     const link = links.find((x) => EMPRESAS[k].site && EMPRESAS[k].site.test(x));
     if (!f && link && reg(k).pedidoEm > Date.now() - 3 * DIA && reg(k).linkEm !== reg(k).pedidoEm) { reg(k).linkEm = reg(k).pedidoEm; salvarEstado(); await enviar(`🔗 A ${EMPRESAS[k].empresa} respondeu com um link para a conta de ${EMPRESAS[k].conta}: ${link}`); return true; }
     if (documento && (!f || !(f.codigo || f.pix))) { const d = await documento().catch((e) => { log(`! busca: ${e.message}`); return ''; }); f = lerFatura(d) || f; tudo += '\n' + d; }
-    if (f && k === 'energia') { const un = [...tudo.matchAll(/\b\d{1,2}\.\d{3}\.\d{3}\.\d{3}-\d{2}\b/g)].map((m) => m[0]); if (un.length && !un.some((x) => unidades().includes(x))) { log('busca: conta de energia de outra unidade, não mexi'); return true; } }
     if (f && documento && tudo !== texto && !daCasa(k, tudo)) { log(`busca: conta de ${k} de outro endereço, não mexi`); return true; }
     if (!f || new Date(f.venc + 'T23:59:59') < Date.now() - 10 * DIA) return false;
-    const aviso = registrar(k, f, EMPRESAS[k].empresa); if (aviso) await enviar(aviso);
+    const aviso = registrar(k, f, EMPRESAS[k].empresa, tudo); if (aviso) await enviar(aviso);
     return true;
   }
 
@@ -213,7 +332,7 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
         C.buscaLidos = [...C.buscaLidos, e.id].slice(-100); salvarEstado();
         if (k === 'energia' && !unidades().some((u) => tudo.includes(u))) continue; // só a unidade dele
         const f = lerFatura(tudo); if (!f || new Date(f.venc + 'T23:59:59') < Date.now() - 10 * DIA) continue;
-        const aviso = registrar(k, f, 'e-mail'); if (aviso) await enviar(aviso);
+        const aviso = registrar(k, f, 'e-mail', tudo); if (aviso) await enviar(aviso);
       }
     }
   }
@@ -234,7 +353,7 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
       }
       if ((r.tentativas || 0) >= 10 && !forcar) { if (!r.desisti) { r.desisti = true; salvarEstado(); await enviar(`⚠️ Tentei 10 dias e a conta de ${E.conta} não saiu. Parei de pedir. Para voltar, escreva *buscar faturas*.`); } continue; }
       r.tentouDia = dia; r.tentativas = (r.tentativas || 0) + 1; r.desisti = false; r.esperando = false; salvarEstado();
-      const antes = r.chegou && r.chegou.em, txt = await pedirConta(k, hoje), chegou = r.chegou && r.chegou.em !== antes;
+      const antes = JSON.stringify(r.chegadas || null), txt = await pedirConta(k, hoje), chegou = JSON.stringify(r.chegadas || null) !== antes;
       if (!chegou && !E.chat && /^📨/.test(txt)) { r.esperando = true; salvarEstado(); log(`busca: pedi a conta de ${k}`); continue; } // a resposta vem pela conversa
       if (E.chat && r.falhaChat) {
         if (!forcar && r.falhaChatAvisada === r.falhaChat) continue;
@@ -266,7 +385,7 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
   async function buscarUma(qual) {
     const k = chaveDe(qual || ''); if (!k) return 'Qual conta? Busco a de energia, água ou internet.';
     if (EMPRESAS[k].emails && naRotina(k)) await lerEmails().catch((e) => log(`! busca por e-mail: ${e.message}`));
-    const c = reg(k).chegou, l = c && contaDoMes(k, c.venc.slice(0, 7));
+    const c = chegadaDe(k, diaISO().slice(0, 7)) || reg(k).chegou, l = c && contaDoMes(k, c.venc.slice(0, 7));
     if (c && c.venc >= diaISO() && !(l && l.pago)) return `📬 Conta de ${EMPRESAS[k].conta}: ${brl(c.valor)}, vence ${dm(c.venc)}.${c.codigo ? `\nCódigo de barras:\n${c.codigo}` : ''}`;
     return pedirConta(k);
   }
@@ -283,24 +402,17 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
     // do jeito que ele fala: "pega a conta de água", "consegue buscar a fatura da celesc pra mim"
     if ((m = t.match(/^(?:oi |por favor |pode |consegue |voce |tenta |tente |quero que )*(?:pega|pegue|pegar|busca|busque|buscar|baixa|baixe|baixar|puxa|puxe|puxar|traz|traga|trazer|consulta|consulte|consultar)(?: pra mim| ai| a| minha| ultima| nova| segunda via| 2a? via| d[ea])* (?:conta|fatura|boleto)(?: d[aeo])? ([a-z ]{3,20}?)(?: de casa| do mes| agora| hoje| pra mim| para mim| por favor)*$/))) { const k = chaveDe(m[1]); if (k) return buscarUma(k); }
     if (/^buscar (as )?(faturas|contas)( agora)?$/.test(t)) { if (!C.rotinaFaturas) return null; for (const k of ROTINA) { reg(k).tentativas = 0; } await lerEmails().catch((e) => log(`! busca por e-mail: ${e.message}`)); await rotina(new Date(), true); return '🔎 Procurei as faturas.\n' + await comando('boletos'); }
-    if ((m = t.match(/^matricula d[ao] (?:agua|casan) ([\d-]{4,12})$/))) { reg('agua').matricula = m[1]; reg('agua').tentouDia = null; salvarEstado(); return '✅ Guardei a matrícula da água. Uso na próxima busca.'; }
+    if ((m = t.match(/^matricula d[ao] (?:agua|casan) ([\d-]{4,12})$/))) { const r = reg('agua'); r.matricula = m[1]; r.tentouDia = null; if (String(r.falhaChat || '').startsWith('falta-')) delete r.falhaChat; salvarEstado(); return '✅ Guardei a matrícula da água. Uso na próxima busca.'; }
     if ((m = t.match(/^contato d[ao] (.+?) ([a-z0-9-]+)$/))) {
       const k = chaveDe(m[1]); if (!k) return null;
       if (!contatos().includes(m[2])) return `Não conheço o contato *${m[2]}*. Primeiro compartilhe o contato no grupo.`;
-      reg(k).apelido = m[2]; salvarEstado(); return `✅ A conta de ${EMPRESAS[k].conta} eu peço para *${m[2]}*.`;
+      const r = reg(k); r.apelido = m[2]; if (r.falhaEnvio && r.falhaEnvio.motivo === 'sem-contato') delete r.falhaEnvio; salvarEstado();
+      return `✅ A conta de ${EMPRESAS[k].conta} eu peço para *${m[2]}*.`;
     }
-    if (/^(buscar contas|contas (para|pra) buscar|boletos|codigos?( das contas)?)$/.test(t)) {
-      const mes = diaISO().slice(0, 7), ls = Object.keys(EMPRESAS).map((k) => {
-        const c = reg(k).chegou, l = contaDoMes(k, mes), E = EMPRESAS[k];
-        if (l && l.pago) return `✅ ${E.conta}: paga (${brl(l.valor)})`;
-        if (c && c.venc.slice(0, 7) >= mes) return `📬 ${E.conta}: ${brl(c.valor)}, vence ${dm(c.venc)}${c.pix ? `\n${c.pix}` : c.codigo ? `\n${c.codigo}` : ''}`;
-        return `⏳ ${E.conta}: ainda não chegou${naRotina(k) && reg(k).proxima ? `, busco no dia ${dm(reg(k).proxima)}` : ''}${reg(k).sempre ? ' (peço sozinho)' : ''}${apelidoDe(k) || (E.chat && pedirNoChat) ? '' : ', falta o WhatsApp da empresa'}`;
-      });
-      return '🧾 Contas de casa\n' + ls.join('\n');
-    }
+    if (/^(buscar contas|contas (para|pra) buscar|boletos|codigos?( das contas)?)$/.test(t)) return textoContas();
     return null;
   }
-  return { EMPRESAS, rotina, buscarUma, faltando, pedirConta, aoReceber, lerEmails, tique, comando, registrar };
+  return { EMPRESAS, SITUACAO, rotina, buscarUma, faltando, painel, recebidas, pedirConta, pedirPeloPainel, aoReceber, lerEmails, tique, comando, registrar };
 }
 
 /** Endereços dos botões de uma mensagem interativa do WhatsApp. */
@@ -309,4 +421,4 @@ function linksDosBotoes(d) {
   return bs.map((b) => { try { return String(JSON.parse(b.buttonParamsJson).url || ''); } catch { return ''; } }).filter((x) => /^https:\/\//.test(x));
 }
 
-module.exports = { vencDoBoleto, linksDosBotoes, criarBusca, lerFatura, lerCodigo, lerPix, EMPRESAS };
+module.exports = { vencDoBoleto, linksDosBotoes, criarBusca, lerFatura, lerCodigo, lerPix, EMPRESAS, SITUACAO, unidadesDe, unidadesNoTexto, matriculasNoTexto };
