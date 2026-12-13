@@ -1916,10 +1916,19 @@ async function iniciarSlack() {
       const corpo = String(msg.body || '').trim();
       if (msg.type === 'image') {
         const leg = u.normalizarOpcao(corpo);
-        if (!leg && menu) return menu.foto(msg);
         if (/^(nota|cupom|nf|nfce|recibo)\b/.test(leg)) return mercado.registrarNota(msg, corpo.replace(/^(nota|cupom|nf|nfce|recibo)\s*/i, '').trim());
         if (/^(mercado|produto|mais barato|vigia|achei)\b/.test(leg)) return mercado.registrarFoto(msg, corpo.replace(/^(mercado|produto|mais barato|vigia|achei)\s*/i, '').trim());
-        return bemestar.registrarFoto(msg, corpo.replace(/^(comi|calorias?|kcal)\s*/i, '').trim());
+        if (/^(comi|calorias?|kcal)\b/.test(leg)) return bemestar.registrarFoto(msg, corpo.replace(/^(comi|calorias?|kcal)\s*/i, '').trim());
+        // sem legenda ou legenda que não reconheci: pergunta o que é, em vez de tratar como refeição
+        if (menu) return menu.foto(msg);
+        return bemestar.registrarFoto(msg, corpo.trim());
+      }
+      if (msg.type === 'document') {
+        // PDF sem legenda (ou marcado como nota) vai para a leitura de nota; outro tipo o menu explica o que fazer
+        const leg = u.normalizarOpcao(corpo);
+        if (!leg || /^(nota|cupom|nf|nfce|recibo)\b/.test(leg)) return mercado.registrarNota(msg, corpo.replace(/^(nota|cupom|nf|nfce|recibo)\s*/i, '').trim());
+        if (menu) return menu.foto(msg);
+        return mercado.registrarNota(msg, '');
       }
       let texto = corpo;
       if (msg.type === 'ptt' || msg.type === 'audio') {
