@@ -4,7 +4,7 @@ const raiz = document.getElementById('raiz'), recado = document.getElementById('
 let csrf = '', D = null, emAcao = false;
 const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['melhorias', '✧', 'Melhorias'], ['robo', '⚙︎', 'Robô']];
 const DESTINOS = {
-  hoje: ['atalhos', 'pendencias', 'agenda'], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco'], casa: ['lista', 'estoque', 'precos', 'ofertas', 'compras'],
+  hoje: ['atalhos', 'pendencias', 'agenda'], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco'], casa: ['lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras'],
   melhorias: ['em-andamento', 'historico', 'novo-pedido'], robo: ['conexao', 'preferencias', 'diagnostico'],
 };
 function destinoAtual() {
@@ -18,6 +18,31 @@ const MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho'
 const nomeMes = (m) => MES[Number(m.split('-')[1]) - 1];
 const diaMes = (d) => d.slice(8, 10) + '/' + d.slice(5, 7);
 const maiuscula = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const doisDigitos = (n) => String(n).padStart(2, '0');
+/** Quando a leitura do banco foi feita: "hoje às 07:10" ou "12/12 às 07:10". */
+function quandoLeitura(em) {
+  const n = Number(em), d = new Date(Number.isFinite(n) && n > 0 ? n : em);
+  if (!Number.isFinite(d.getTime())) return '';
+  const hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? 'hoje às ' + hora : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' às ' + hora;
+}
+/** Idade de uma leitura em palavras curtas (mesma conta do WhatsApp): "agora", "há 5 min", "há 2 h 10", "há 3 dias". */
+function idadeDeMs(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return 'sem leitura';
+  const min = Math.floor(ms / 60000);
+  if (min < 1) return 'agora';
+  if (min < 60) return 'há ' + min + ' min';
+  const h = Math.floor(min / 60), resto = min % 60;
+  if (h < 24) return 'há ' + h + ' h' + (resto ? ' ' + doisDigitos(resto) : '');
+  const d = Math.floor(h / 24);
+  return 'há ' + d + ' dia' + (d === 1 ? '' : 's');
+}
+function idadeDaLeitura(em) {
+  const n = Number(em);
+  if (Number.isFinite(n) && n > 0) return idadeDeMs(Date.now() - n);
+  const t = new Date(em).getTime();
+  return Number.isFinite(t) ? idadeDeMs(Date.now() - t) : 'sem leitura';
+}
 function el(tag, attrs = {}, ...filhos) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) { if (v == null || v === false) continue; if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? '' : v); }
@@ -230,23 +255,66 @@ function formConta() {
 /** Cada cartão com o que já tem na próxima fatura; as parceladas (e a casa) ficam à parte. */
 function blocoCartoes(k) {
   const dm = diaMes, mesAno = (m) => m.slice(5) + '/' + m.slice(0, 4);
-  const linha = (nome, valor, ...sub) => el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', { class: 'nome' }, nome), mov(-valor)), ...sub);
-  const suave = (t, cl) => el('div', { class: cl || 'suave' }, t), q = new Date(k.em);
+  const suave = (t, cl) => el('div', { class: cl || 'suave' }, t);
+  const dinheiro = (valor) => (Number(valor) < 0 ? el('span', { class: 'valor entra' }, 'crédito de ' + reais(-Number(valor))) : mov(-(Number(valor) || 0)));
+  const linha = (nome, valor, ...sub) => el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', { class: 'nome' }, nome), dinheiro(valor)), ...sub);
   const compras = (c) => {
     if (!c.compras || !(c.compras.length || c.ajuste)) return null;
-    const ln = (nome, valor, sub) => el('div', { class: 'linha gasto' }, el('span', {}, nome, sub ? el('span', { class: 'suave' }, ' · ' + sub) : null), mov(-valor));
+    const ln = (nome, valor, sub) => el('div', { class: 'linha gasto' }, el('span', {}, nome, sub ? el('span', { class: 'suave' }, ' · ' + sub) : null),
+      Number(valor) < 0 ? el('span', { class: 'valor entra' }, '+ ' + reais(-Number(valor))) : mov(-(Number(valor) || 0)));
     return dobra('cartao-' + c.nome, c.compras.length ? 'Ver ' + (c.compras.length === 1 ? 'a compra' : 'as ' + c.compras.length + ' compras') : 'Ver de onde vem',
       ...c.compras.map((x) => ln(x.nome, x.valor, dm(x.data) + (x.cat ? ' · ' + x.cat : '') + (x.valor < 0 ? ' · crédito' : ''))),
-      c.ajuste ? ln(c.ajuste < 0 ? 'Abatido pelo banco, sem detalhe (pode ser pagamento adiantado)' : 'Compras que o banco ainda não detalhou', c.ajuste) : null, ln('Total', c.aVista));
+      c.ajuste ? ln(c.ajuste < 0 ? 'Abatido pelo banco, sem detalhe (pode ser pagamento adiantado)' : 'Compras que o banco ainda não detalhou', c.ajuste) : null,
+      ln('Total', c.aVista));
   };
-  const o = [el('h2', {}, 'Cartões'), el('p', { class: 'suave' }, 'O que já está na próxima fatura, sem as parceladas. Vem do banco: lido ' + (q.toDateString() === new Date().toDateString() ? 'hoje' : 'em ' + q.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })) + ' às ' + q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + '.'),
-    lista(k.lista.map((c) => linha(c.nome, c.aVista, c.vence ? suave('Vence dia ' + dm(c.vence)) : null,
-      c.fechada ? (c.fechada.falta ? suave('Fatura fechada de ' + reais(c.fechada.falta) + ', vence ' + dm(c.fechada.vence), 'aviso') : suave('Fatura de ' + dm(c.fechada.vence) + ' já paga (' + reais(c.fechada.total) + ')')) : null, compras(c))))];
-  const itens = k.parcelas.map((p) => linha(p.nome, p.valor, suave('Parcela ' + p.numero + ' de ' + p.total + ' · ' + p.cartao), suave('Faltam ' + reais(p.resta) + (p.fim ? ', termina em ' + mesAno(p.fim) : ''))));
+  // A leitura das faturas envelhece separada do extrato: mostra a hora válida, a tentativa e o motivo quando falhou.
+  const leitura = (k.leituras && k.leituras.faturas) || null, em = (leitura && leitura.validaEm) || k.em || null;
+  const idade = leitura && leitura.idadeMs != null ? idadeDeMs(Number(leitura.idadeMs)) : idadeDaLeitura(em);
+  const quando = em ? 'Faturas lidas ' + quandoLeitura(em) + ' (' + idade + ').' : 'Ainda sem leitura das faturas do banco.';
+  const o = [el('h2', {}, 'Cartões'), el('p', { class: 'suave' }, 'O que já está na próxima fatura, sem as parceladas. ' + quando)];
+  if (leitura && leitura.motivo) o.push(el('p', { class: 'aviso' }, 'A última leitura das faturas falhou' + (leitura.tentativaEm ? ' ' + quandoLeitura(leitura.tentativaEm) : '') + ': ' + leitura.motivo + '. Os números abaixo são da última leitura que deu certo.'));
+  const total = Number.isFinite(Number(k.total)) ? Number(k.total) : (Number(k.totalAVista) || 0) + (Number(k.totalFechadas) || 0);
+  const ciclos = k.ciclos || {};
+  const aberta = Number(ciclos.aberta && ciclos.aberta.valor) || Number(k.totalAVista) || 0;
+  const fechada = Number(ciclos.fechada && ciclos.fechada.valor) || Number(k.totalFechadas) || 0;
+  const parcelasMes = Number(ciclos.parcelas && ciclos.parcelas.valor) || Number(k.totalParcelas) || 0;
+  o.push(el('div', { class: 'cartao cartoes-totais' }, el('div', { class: 'suave' }, 'Cartões até agora (fatura aberta mais a fechada em aberto)'), mov(-total, 'g livre'),
+    el('div', { class: 'linha suave cartoes-ciclos' }, el('span', {}, 'Fatura aberta ' + reais(aberta)), el('span', {}, 'Fechada em aberto ' + reais(fechada)),
+      el('span', {}, 'Parcelas por mês ' + reais(parcelasMes)))));
+  const cartoes = (k.lista || []).map((c) => {
+    const valor = Number(c.aVista) || 0, datas = [c.fecha ? 'fecha ' + dm(c.fecha) : '', c.vence ? 'vence ' + dm(c.vence) : ''].filter(Boolean).join(' · ');
+    const f = c.fechada;
+    const fech = f ? suave(f.falta
+      ? 'Fatura fechada: falta ' + reais(f.falta) + (Math.abs(Number(f.total) - Number(f.falta)) >= 0.005 ? ' de ' + reais(f.total) : '') + (f.pago ? ', pago ' + reais(f.pago) : '') + (f.fecha ? ', fechou ' + dm(f.fecha) : '') + (f.vence ? ', vence ' + dm(f.vence) : '')
+      : 'Fatura de ' + (f.vence ? dm(f.vence) : '?') + ' já paga (' + reais(f.total) + ')', f.falta ? 'aviso' : 'suave') : null;
+    const conf = c.conferencia;
+    const dif = conf && conf.bate === false ? el('p', { class: 'aviso' }, 'O banco mostra ' + reais(conf.faturaAberta) + ' e as compras listadas somam ' + reais(conf.somaCompras) + ': diferença de ' + reais(Math.abs(Number(conf.diferenca) || 0)) + '.' + (Number(conf.diferenca) > 0 ? ' Parte o banco ainda não detalhou.' : ' O banco já abateu um crédito.')) : null;
+    const qtdParcelas = Number(c.ciclos && c.ciclos.parcelas && c.ciclos.parcelas.quantidade) || 0;
+    return linha(c.nome, valor, datas ? suave(datas) : null, fech, dif, qtdParcelas ? suave(quantidade(qtdParcelas, 'compra parcelada', 'compras parceladas')) : null, compras(c));
+  });
+  o.push(cartoes.length ? lista(cartoes) : vazio('Nenhum cartão lido do banco agora.'));
+  const itens = (k.parcelas || []).map((p) => linha(p.nome, p.valor, suave('Parcela ' + (p.numero || '?') + ' de ' + (p.total || '?') + ' · ' + (p.cartao || 'Cartão')), suave('Faltam ' + reais(p.resta || 0) + (p.fim ? ', termina em ' + mesAno(p.fim) : ''))));
   if (k.casa) itens.unshift(linha('Casa (financiamento)', k.casa.valor, suave(k.casa.pagas + ' de ' + k.casa.total + ' parcelas pagas' + (k.casa.paga ? ' · a deste mês já foi paga' : ' · a deste mês está em aberto')), k.casa.n ? el('div', { class: 'botoes' }, botao('Paguei', { acao: 'pagar', id: k.casa.n }, { classe: 'on', rotuloLongo: 'Paguei: Casa' })) : null));
-  o.push(el('h2', {}, 'Compras parceladas'), el('p', { class: 'suave' }, itens.length ? 'Parcelas deste ciclo: ' + reais(k.parceladas) + '. Compra parcelada nova entra aqui sozinha.' : 'Nenhuma agora. Compra parcelada nova entra aqui sozinha.'));
+  o.push(el('h2', {}, 'Compras parceladas'), el('p', { class: 'suave' }, itens.length ? 'Parcelas deste ciclo: ' + reais(k.parceladas || 0) + '. Compra parcelada nova entra aqui sozinha.' : 'Nenhuma agora. Compra parcelada nova entra aqui sozinha.'));
   if (itens.length) o.push(lista(itens));
-  if (k.foraDaLista.length) o.push(dobra('nocartao', 'Contas que já vêm no cartão (' + k.foraDaLista.length + ')', lista(k.foraDaLista.map((n) => el('div', { class: 'item linha' }, el('span', {}, n), botao('Voltar para as contas', { acao: 'noCartao', nome: n, vai: false }, { classe: 'leve', rotuloLongo: 'Voltar ' + n + ' para as contas' }))))));
+  // Contas anotadas que caem no cartão: a lista de nomes continua, mas o detalhe mostra valor, dia e origem.
+  const detalhes = Array.isArray(k.foraDaListaDetalhe) && k.foraDaListaDetalhe.length ? k.foraDaListaDetalhe : (k.foraDaLista || []).map((nome) => ({ nome }));
+  if (detalhes.length) {
+    const porNome = new Map();
+    for (const x of detalhes) {
+      if (!x || !x.nome) continue;
+      const e = porNome.get(x.nome) || { nome: x.nome, total: 0, datas: [], origem: '' };
+      e.total += Number(x.valor) || 0;
+      if (x.data) e.datas.push(dm(x.data));
+      if (x.origem) e.origem = x.origem;
+      porNome.set(x.nome, e);
+    }
+    if (porNome.size) o.push(dobra('nocartao', 'Contas que já vêm no cartão (' + porNome.size + ')',
+      el('p', { class: 'suave' }, 'Estas contas continuam anotadas, mas o valor já está na fatura do cartão: não entram duas vezes.'),
+      lista([...porNome.values()].map((x) => el('div', { class: 'item linha' },
+        el('div', {}, el('div', { class: 'nome' }, x.nome), el('div', { class: 'suave' }, [x.total ? reais(x.total) : '', x.datas.length ? 'dia ' + x.datas.join(', ') : '', ORIGEM_CONTA[x.origem] || ''].filter(Boolean).join(' · '))),
+        botao('Voltar para as contas', { acao: 'noCartao', nome: x.nome, vai: false }, { classe: 'leve', rotuloLongo: 'Voltar ' + x.nome + ' para as contas' }))))));
+  }
   return o;
 }
 // ---------- banco em gráficos ----------
@@ -324,6 +392,122 @@ function telaProjecao(p) {
     p.faturas.length ? lista([...p.faturas.map((x) => item(x.nome, -x.valor, [x.vence ? 'vence ' + diaMes(x.vence) : '', x.fecha ? 'fecha ' + diaMes(x.fecha) : '', x.parcelas ? reais(x.parcelas) + ' de parceladas' : ''].filter(Boolean).join(' · '))), total('Total até agora', -t.cartoes)]) : vazio('Nenhum cartão lido do banco.'),
   ].filter(Boolean);
 }
+
+// ---------- Gastos: lista completa, filtros, totais e as pendências do WhatsApp ----------
+const GASTOS_POR_PAGINA = 25;
+const PAGINAS_GASTOS = [25, 50, 100];
+const ORIGEM_CONTA = { anterior: 'valor do mês passado até a conta chegar', chegou: 'a conta já chegou', fixa: 'valor fixo', semBanco: 'marcada à mão, ainda não vi no banco', banco: 'visto no banco', anotada: 'anotada à mão', previsto: 'previsto' };
+const rotuloGasto = (c) => (c ? maiuscula(String(c)) : 'Sem categoria');
+const porPaginaGastos = () => { const n = Number(rascunhos.get('gastos-por-pagina')); return PAGINAS_GASTOS.includes(n) ? n : GASTOS_POR_PAGINA; };
+/** Filtros da lista de gastos: os mesmos parâmetros que o /api/dados entende. */
+function consultaGastos() {
+  const p = new URLSearchParams(), v = (k) => String(rascunhos.get('gastos-' + k) ?? '').trim();
+  for (const [chave, param] of [['mes', 'gastosMes'], ['cat', 'gastosCat'], ['tipo', 'gastosTipo'], ['texto', 'gastosTexto']]) if (v(chave)) p.set(param, v(chave));
+  const pagina = Math.trunc(Number(v('pagina')));
+  if (Number.isFinite(pagina) && pagina > 1) p.set('gastosPagina', String(pagina));
+  p.set('gastosPorPagina', String(porPaginaGastos()));
+  return p.toString();
+}
+/** Campo select que guarda o valor em rascunhos e volta com a opção certa depois de redesenhar. */
+function campoGastos(chave, atributos, opcoes) {
+  const c = campo(chave, 'select', atributos), salvo = rascunhos.get(chave);
+  for (const [v, nome] of opcoes) c.append(el('option', { value: v }, nome));
+  c.value = salvo != null && opcoes.some(([v]) => v === salvo) ? salvo : opcoes[0][0];
+  if (salvo != null && c.value !== salvo) rascunhos.delete(chave);
+  return c;
+}
+let esperaGastos = null;
+function recarregarGastos(demora = 0) {
+  clearTimeout(esperaGastos);
+  esperaGastos = setTimeout(() => { esperaGastos = null; carregar(); }, demora);
+}
+function itemGasto(g) {
+  const valor = Number(g.valor) || 0, marcas = [];
+  if (g.banco) marcas.push(['Do banco', 'info']);
+  if (g.nota) marcas.push(['De nota', 'bom']);
+  if (g.manual) marcas.push(['Anotado à mão', 'neutro']);
+  if (g.vinculo) marcas.push(['Ligado a uma saída do banco', 'info']);
+  const titulo = g.desc || g.estab || 'Gasto ' + (g.id ?? '');
+  const sub = [g.dia ? diaMes(g.dia) : '', rotuloGasto(g.cat), g.cartao ? 'Cartão ' + g.cartao : '', g.empresa, g.ramo].filter(Boolean).join(' · ');
+  return el('div', { class: 'item gasto-item' },
+    el('div', { class: 'linha' }, el('span', { class: 'nome' }, titulo, g.estab && g.estab !== g.desc ? el('span', { class: 'suave' }, ' · ' + g.estab) : null), mov(-valor)),
+    el('div', { class: 'suave' }, sub),
+    g.detalhe ? el('div', { class: 'suave gasto-detalhe' }, g.detalhe) : null,
+    marcas.length ? el('div', { class: 'marcas' }, marcas.map(([texto, tom]) => etiqueta(texto, tom))) : null);
+}
+function blocoGastos(d) {
+  const g = d && d.gastos;
+  if (!g || !Array.isArray(g.itens)) return [vazio('A lista completa de gastos ainda não chegou do robô. Atualize a página em instantes.')];
+  const fd = g.filtrosDisponiveis || {}, total = Number(g.total) || 0, itens = g.itens;
+  const paginas = Math.max(1, Number(g.paginas) || 1), pagina = Math.min(paginas, Math.max(1, Number(g.pagina) || 1));
+  const porPagina = Math.max(1, Number(g.porPagina) || GASTOS_POR_PAGINA);
+  const busca = campo('gastos-texto', 'input', { type: 'search', placeholder: 'Buscar por descrição, loja ou categoria', 'aria-label': 'Buscar gastos', autocomplete: 'off' });
+  const mes = campoGastos('gastos-mes', { 'aria-label': 'Filtrar gastos por mês' }, [['', 'Qualquer mês'], ...(fd.meses || []).map((m) => [m, maiuscula(nomeMes(m)) + ' de ' + m.slice(0, 4)])]);
+  const cat = campoGastos('gastos-cat', { 'aria-label': 'Filtrar gastos por categoria' }, [['', 'Qualquer'], ...(fd.categorias || []).map((c) => [c, rotuloGasto(c)])]);
+  const tipo = campoGastos('gastos-tipo', { 'aria-label': 'Filtrar gastos por tipo' }, [['', 'Qualquer tipo'], ...((fd.tipos || []).map((t) => [t.chave, t.nome]))]);
+  const tamanho = campoGastos('gastos-por-pagina', { 'aria-label': 'Gastos por página' }, PAGINAS_GASTOS.map((n) => [String(n), n + ' por página']));
+  for (const c of [mes, cat, tipo, tamanho]) c.addEventListener('input', () => { rascunhos.delete('gastos-pagina'); recarregarGastos(); });
+  busca.addEventListener('input', () => { rascunhos.delete('gastos-pagina'); recarregarGastos(350); });
+  const emFiltro = !!(busca.value || mes.value || cat.value || tipo.value);
+  const limpar = el('button', { type: 'button', class: 'leve', 'data-foco': 'gastos-limpar', onclick: () => {
+    limparCampos(busca, mes, cat, tipo);
+    rascunhos.delete('gastos-pagina');
+    recarregarGastos();
+    busca.focus();
+  } }, 'Limpar filtros');
+  const contagem = el('span', { class: 'suave', role: 'status' }, total ? quantidade(total, 'gasto', 'gastos') + ' · ' + reais(g.totalValor || 0) : 'Nenhum gasto');
+  const resumo = el('div', { class: 'cartao gastos-resumo' },
+    el('div', { class: 'linha' },
+      el('div', {}, el('div', { class: 'suave' }, total ? 'Total no filtro' : 'Sem gastos no filtro'), el('div', { class: 'g livre' }, reais(g.totalValor || 0))),
+      el('div', { class: 'gastos-contagem' }, el('strong', {}, quantidade(total, 'gasto', 'gastos')), total ? el('span', { class: 'suave' }, 'Página ' + pagina + ' de ' + paginas) : null)),
+    itens.length ? el('p', { class: 'suave' }, 'Mostrando ' + ((pagina - 1) * porPagina + 1) + '–' + ((pagina - 1) * porPagina + itens.length) + ' de ' + total + '.') : null);
+  const filtros = el('div', { class: 'gastos-filtros' },
+    el('label', { class: 'gastos-busca' }, 'Buscar', busca),
+    el('label', {}, 'Mês', mes), el('label', {}, 'Categoria', cat), el('label', {}, 'Tipo', tipo),
+    el('div', { class: 'gastos-filtros-rodape' }, contagem, emFiltro ? limpar : null));
+  const categorias = (g.categorias || []).filter((c) => Math.abs(Number(c.valor)) >= 0.01);
+  const maxCat = Math.max(1, ...categorias.map((c) => Math.abs(Number(c.valor))));
+  const totaisCategoria = categorias.length ? dobra('gastos-categorias', 'Totais por categoria (' + categorias.length + ')',
+    lista(categorias.map((c) => el('div', { class: 'item' },
+      el('div', { class: 'linha' }, el('span', {}, rotuloGasto(c.cat)), mov(-(Number(c.valor) || 0))),
+      el('div', { class: 'barra saida', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(2, Math.round(Math.abs(Number(c.valor)) / maxCat * 100)) + '%' })),
+      el('div', { class: 'suave' }, quantidade(Number(c.itens) || 0, 'gasto', 'gastos')))))) : null;
+  const o = [resumo, filtros, totaisCategoria].filter(Boolean);
+  const pend = Array.isArray(g.pendencias) ? g.pendencias : [];
+  const pendTotal = Math.max(pend.length, Number(g.pendenciasTotal) || 0);
+  if (pend.length) {
+    o.push(el('h3', { class: 'gastos-titulo' }, 'Saídas do banco para explicar', el('span', { class: 'suave' }, pendTotal)));
+    o.push(el('p', { class: 'suave' }, 'São as mesmas pendências do WhatsApp. Responda com ', el('code', {}, 'explico N mercado'), ' (ou outra categoria) ou ', el('code', {}, 'explico N ignorar'), '. Se a saída já está lançada como gasto, use ', el('code', {}, 'vinculo N gastoM'), '.'));
+    o.push(lista(pend.slice(0, 50).map((p) => {
+      const n = p.n ?? 'N';
+      return el('div', { class: 'item' },
+        el('div', { class: 'linha' }, el('span', { class: 'nome' }, p.desc || 'Saída do banco'), mov(-(Number(p.valor) || 0))),
+        el('div', { class: 'suave' }, [p.dia ? diaMes(p.dia) : '', p.empresa, p.ramo].filter(Boolean).join(' · ')),
+        p.detalhe ? el('div', { class: 'suave' }, p.detalhe) : null,
+        el('p', { class: 'instrucao' }, 'No WhatsApp: ', el('code', {}, 'explico ' + n + ' mercado'), ' ou ', el('code', {}, 'explico ' + n + ' ignorar'), '.'));
+    })));
+    if (pend.length > 50) o.push(el('p', { class: 'suave' }, '+ ' + (pendTotal - 50) + ' pendências. Resolva algumas para ver o resto.'));
+  }
+  const vinculos = Array.isArray(g.vinculos) ? g.vinculos : [];
+  if (vinculos.length) {
+    o.push(el('h3', { class: 'gastos-titulo' }, 'Vínculos manuais', el('span', { class: 'suave' }, vinculos.length)));
+    o.push(el('p', { class: 'suave' }, 'Ligações feitas à mão entre uma saída do banco e um gasto. Para desfazer no WhatsApp: ', el('code', {}, 'desfaz vinculo N'), '.'));
+    o.push(lista(vinculos.map((v) => el('div', { class: 'item' },
+      el('div', { class: 'linha' }, el('span', { class: 'nome' }, 'Vínculo ' + (v.id ?? 'N') + (v.tipo ? ' · ' + v.tipo : '')), el('span', { class: 'suave' }, v.em ? new Date(v.em).toLocaleDateString('pt-BR') : '')),
+      el('div', { class: 'suave' }, [v.n ? 'saída ' + v.n : '', (v.gastos || []).length ? 'gasto ' + v.gastos.join(', ') : 'gasto removido'].filter(Boolean).join(' · ')),
+      el('p', { class: 'instrucao' }, 'No WhatsApp: ', el('code', {}, 'desfaz vinculo ' + (v.id ?? 'N')), '.')))));
+  }
+  o.push(itens.length ? lista(itens.map(itemGasto)) : el('p', { class: 'estado-vazio' }, emFiltro ? 'Nenhum gasto com esses filtros.' : 'Nenhum gasto registrado ainda.'));
+  if (total) {
+    const irPara = (n) => { rascunhos.set('gastos-pagina', String(n)); recarregarGastos(); };
+    o.push(el('div', { class: 'gastos-paginacao' },
+      el('div', { class: 'botoes' },
+        el('button', { type: 'button', 'data-foco': 'gastos-anterior', disabled: pagina <= 1, onclick: () => irPara(pagina - 1) }, 'Anterior'),
+        el('button', { type: 'button', 'data-foco': 'gastos-proxima', disabled: pagina >= paginas, onclick: () => irPara(pagina + 1) }, 'Próxima')),
+      el('label', { class: 'gastos-tamanho' }, 'Por página', tamanho)));
+  }
+  return o;
+}
 function abaDinheiro(d) {
   const c = d.dia && d.dia.contas, o = [el('h1', {}, 'Dinheiro'), el('p', { class: 'suave' }, maiuscula(nomeMes(d.resumo.mes)))];
   if (c) {
@@ -343,7 +527,7 @@ function abaDinheiro(d) {
   }
   if (d.banco.conectado) o.push(...blocoBanco(d.banco));
   if (c) {
-    const ORIGEM = { anterior: 'valor do mês passado até a conta chegar', chegou: 'a conta já chegou', fixa: 'valor fixo', semBanco: 'marcada à mão, ainda não vi no banco', banco: 'visto no banco' };
+    const ORIGEM = ORIGEM_CONTA;
     const conta = (l, rot) => el('div', { class: 'item linha' }, el('div', {}, el('div', { class: 'nome' }, l.nome), el('div', { class: 'suave' }, mov(rot === 'Recebi' ? l.valor : -l.valor), ' · dia ' + diaMes(l.data) + (ORIGEM[l.origem] ? ' · ' + ORIGEM[l.origem] : ''))), botao(rot, { acao: 'pagar', id: l.n }, { classe: 'on', rotuloLongo: rot + ': ' + l.nome }));
     if (c.cartoes) o.push(...blocoCartoes(c.cartoes));
     o.push(el('h2', {}, 'Contas a pagar'));
@@ -362,6 +546,7 @@ function abaDinheiro(d) {
         el('div', {}, l.nome, el('div', { class: 'suave' }, mov(l.tipo === 'entrada' ? l.valor : -l.valor), ' · dia ' + diaMes(l.data) + (ORIGEM[l.origem] ? ' · ' + ORIGEM[l.origem] : '') + (l.previsto ? ' (previsto ' + reais(l.previsto) + ')' : ''))), botao('Desfazer', { acao: 'naoPagar', id: l.n }, { classe: 'leve', rotuloLongo: 'Desfazer: ' + l.nome }))))));
     }
   }
+  o.push(el('h2', {}, 'Gastos'), ...blocoGastos(d));
   const ex = (d.dia && d.dia.aExplicar) || [];
   if (ex.length) {
     o.push(el('h2', {}, 'O que foi este gasto?'), el('p', { class: 'suave' }, 'Toque na categoria. Na próxima compra na mesma loja eu já sei.'),
@@ -504,17 +689,100 @@ function avisosDeCasa(d) {
   return el('div', { class: 'casa-avisos' }, etiqueta(a.ligado ? 'Avisos de mercado ligados' : 'Avisos de mercado desligados', a.ligado ? 'bom' : 'neutro'),
     atalho('robo/preferencias', 'Ajustar avisos', 'bt'));
 }
+
+// ---------- Casa: faturas e pedidos das contas de casa ----------
+const SITUACAO_FATURA = {
+  nao_chegou: ['Ainda não chegou', 'neutro'],
+  pedido_enviado: ['Pedido enviado', 'info'],
+  falhou_envio: ['O pedido falhou', 'atencao'],
+  recebida: ['Chegou, não foi paga', 'atencao'],
+  conciliada: ['Na conta do mês', 'bom'],
+  sem_fatura: ['Sem fatura em aberto', 'neutro'],
+};
+/** Quando o pedido saiu: "hoje às 09:12" ou "em 12/12/2026 às 09:12". */
+const quandoFatura = (em) => {
+  const d = new Date(Number(em));
+  if (!Number.isFinite(d.getTime())) return '';
+  const hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? 'hoje às ' + hora : 'em ' + d.toLocaleDateString('pt-BR') + ' às ' + hora;
+};
+function estadoDaFatura(f) {
+  if (f.pago) return ['Paga', 'bom'];
+  if (f.situacao === 'conciliada') return ['Na conta do mês', 'bom'];
+  return SITUACAO_FATURA[f.situacao] || ['Em andamento', 'neutro'];
+}
+function textoDaFatura(f) {
+  if (f.pago) return 'A conta do mês está marcada como paga.';
+  if (f.situacao === 'conciliada') return 'A fatura já está ligada a uma conta do mês. Isso não é pagamento: marque a conta como paga quando pagar.';
+  if (f.situacao === 'recebida') {
+    const c = f.chegou;
+    return 'A fatura chegou' + (c ? ' (' + reais(c.valor || 0) + ', vence ' + (c.venc ? diaMes(c.venc) : 'sem data') + ')' : '') + ', mas ainda não está em Contas e não foi paga.';
+  }
+  if (f.situacao === 'falhou_envio') return (f.detalhe || 'O pedido não saiu.') + ' A conta continua em aberto.';
+  if (f.situacao === 'sem_fatura') return (f.detalhe || 'A empresa informou que não há conta em aberto.') + ' Confira em Dinheiro › Contas se o valor ainda vale.';
+  if (f.situacao === 'pedido_enviado') return 'Pedi ' + (f.canal === 'chat' ? 'no chat' : 'no WhatsApp') + ' da ' + f.empresa + (f.pedidoEm ? ' ' + quandoFatura(f.pedidoEm) : '') + '.' + (f.vence ? ' Vence perto do dia ' + diaMes(f.vence) + '.' : '') + ' Aviso quando chegar' + (f.rotina ? '; se não vier, tento de novo amanhã' : '') + '.';
+  return (f.semContato ? 'Ainda não sei o WhatsApp da ' + f.empresa + '.' : 'A conta deste mês ainda não chegou.') + (f.vence ? ' Vence perto do dia ' + diaMes(f.vence) + '. Posso pedir agora.' : '');
+}
+/** Pedido que ainda dá para fazer: o mesmo texto e as mesmas ações da tela Hoje do WhatsApp. */
+function cartaoPedido(f) {
+  const [selo, tom] = estadoDaFatura(f), acoes = [];
+  if (f.situacao === 'falhou_envio') acoes.push(botao('Tentar de novo', { acao: 'pedirConta', nome: f.conta }, { classe: 'on', rotuloLongo: 'Tentar de novo: conta de ' + f.conta }));
+  else if (f.situacao === 'nao_chegou') acoes.push(botao('Pedir agora', { acao: 'pedirConta', nome: f.conta }, { classe: 'on', rotuloLongo: 'Pedir agora: conta de ' + f.conta }));
+  else if (f.situacao === 'sem_fatura') acoes.push(atalho('dinheiro/contas', 'Ver contas', 'bt'));
+  acoes.push(botao('Não pedir', { acao: 'naoPedirConta', nome: f.conta }, { rotuloLongo: 'Não pedir a conta de ' + f.conta + ' este mês' }));
+  return el('div', { class: 'item' },
+    el('div', { class: 'linha' }, el('div', {}, el('span', { class: 'nome' }, 'Conta de ' + f.conta), el('div', { class: 'suave' }, f.empresa)), etiqueta(selo, tom)),
+    el('div', { class: 'suave' }, textoDaFatura(f)),
+    f.falhaEm ? el('div', { class: 'suave' }, 'Última tentativa ' + quandoFatura(f.falhaEm) + '.') : null,
+    el('div', { class: 'botoes' }, acoes));
+}
+function linhaFatura(f) {
+  const [selo, tom] = estadoDaFatura(f);
+  const valores = [f.vence ? 'Vence ' + diaMes(f.vence) : '', f.valorConta != null ? 'Valor ' + reais(f.valorConta || 0) : '',
+    f.previstoConta != null && f.previstoConta !== f.valorConta ? 'antes ' + reais(f.previstoConta || 0) : '',
+    f.chegou ? 'fatura de ' + reais(f.chegou.valor || 0) : ''].filter(Boolean).join(' · ');
+  return el('div', { class: 'item' },
+    el('div', { class: 'linha' }, el('div', {}, el('span', { class: 'nome' }, 'Conta de ' + f.conta), el('div', { class: 'suave' }, f.empresa)), etiqueta(selo, tom)),
+    el('div', { class: 'suave' }, textoDaFatura(f)),
+    valores ? el('div', { class: 'suave' }, valores) : null);
+}
+function faturasDaCasa(casa) {
+  if (!casa) return secao('faturas', 'Faturas da casa', vazio('A lista das contas de casa ainda não chegou do robô. Atualize a página em instantes.'));
+  const faturas = casa.faturas || [], faltando = casa.faltando || [], recebidas = casa.recebidas || [];
+  if (!faturas.length && !faltando.length && !recebidas.length) return secao('faturas', 'Faturas da casa', vazio('Nenhuma conta de casa configurada ainda.'));
+  const o = [el('p', { class: 'suave' }, 'Cada conta de casa tem um pedido. Conta recebida ainda não é pagamento: ela só entra em Dinheiro › Contas quando você confirmar. Conta conciliada não vira pendência.')];
+  o.push(el('h3', { class: 'casa-titulo' }, 'Pedidos em andamento', el('span', { class: 'suave' }, faltando.length)));
+  o.push(faltando.length ? lista(faltando.map(cartaoPedido)) : el('p', { class: 'suave' }, 'Nenhuma conta esperando pedido agora.'));
+  if (recebidas.length) {
+    o.push(el('h3', { class: 'casa-titulo' }, 'Chegaram e ainda não foram pagas', el('span', { class: 'suave' }, recebidas.length)));
+    o.push(lista(recebidas.map((f) => el('div', { class: 'item' },
+      el('div', { class: 'linha' }, el('div', {}, el('span', { class: 'nome' }, 'Conta de ' + f.conta), el('div', { class: 'suave' }, f.empresa)), el('span', { class: 'valor' }, reais(f.valor || 0))),
+      el('div', { class: 'suave' }, 'Vence ' + (f.venc ? diaMes(f.venc) : 'sem data') + (f.competencia ? ' · competência ' + f.competencia.slice(5, 7) + '/' + f.competencia.slice(0, 4) : '') + '.'),
+      el('div', { class: 'suave' }, 'A fatura chegou, mas ainda não está em Contas e não foi paga.'),
+      el('div', { class: 'botoes' }, atalho('dinheiro/contas', 'Ver contas', 'bt'))))));
+  }
+  if (faturas.length) {
+    o.push(dobra('todas-faturas', 'Todas as contas da casa (' + faturas.length + ')',
+      el('p', { class: 'suave' }, 'O estado de cada conta neste mês. As ações ficam na lista de pedidos acima.'),
+      lista(faturas.map(linhaFatura))));
+  }
+  return secao('faturas', 'Faturas da casa', ...o);
+}
+
 function abaCasa(d, parte) {
   const x = d.dia || {}, estoque = x.estoque || [], precos = x.precos || [];
   const local = x.ofertasLocais || { ofertas: [], fontes: [] };
+  const casa = x.contasCasa || null;
   const pagina = parte || 'lista';
+  const pedidos = casa ? (casa.faltando || []).length + (casa.recebidas || []).length : 0;
   const nav = subsecoes('casa', pagina, [['lista', 'Lista de compras', estoque.filter(estoqueEmFalta).length],
-    ['estoque', 'Estoque'], ['precos', 'Preços online'], ['ofertas', 'Ofertas locais'], ['compras', 'Histórico']]);
+    ['faturas', 'Faturas da casa', pedidos], ['estoque', 'Estoque'], ['precos', 'Preços online'], ['ofertas', 'Ofertas locais'], ['compras', 'Histórico']]);
   nav.classList.add('casa-nav');
   const o = [cabecalho('Casa'), nav];
   if (pagina === 'compras') return [...o, comprasRegistradas(d.maisCompra || [])];
   if (pagina === 'ofertas') return [...o, ofertasDaCasa(local, avisosDeCasa(d))];
   if (pagina === 'precos') return [...o, precosDaCasa(precos, avisosDeCasa(d))];
+  if (pagina === 'faturas') return [...o, faturasDaCasa(casa)];
   if (pagina === 'lista') return [...o, listaDaCasa(estoque, local.ofertas)];
   o.push(estoqueDaCasa(estoque));
   const be = d.bemEstar;
@@ -966,6 +1234,7 @@ function abaRobo(d, parte) {
 
 // ---------- tela ----------
 let buscaAtual = null, logo = null, ultimaLeitura = null, falhaLeitura = false, registro = null;
+let consultaEmVoo = '', repetirLeitura = false;
 let telaAtual = '';
 const telas = { hoje: abaHoje, dinheiro: dinheiroComAtalhos, casa: abaCasa, melhorias: abaMelhorias, robo: abaRobo };
 
@@ -975,7 +1244,7 @@ const SECOES_DINHEIRO = [
 const TITULOS_DINHEIRO = new Map([
   ['Contas a pagar', 'contas'], ['A receber', 'contas'],
   ['Cartões', 'cartoes'], ['Compras parceladas', 'cartoes'],
-  ['O que foi este gasto?', 'gastos'], ['Compras por tipo', 'gastos'], ['Para onde foi o dinheiro', 'gastos'], ['Outros', 'gastos'],
+  ['Gastos', 'gastos'], ['O que foi este gasto?', 'gastos'], ['Compras por tipo', 'gastos'], ['Para onde foi o dinheiro', 'gastos'], ['Outros', 'gastos'],
   ['No banco, mês a mês', 'banco'],
 ]);
 
@@ -1009,16 +1278,17 @@ function visaoDinheiro(d, conteudo) {
 function dinheiroComAtalhos(d, parte) {
   // Reusa os valores, listas e ações que a aba já gera. Aqui só muda a apresentação.
   const [titulo, mes, ...corpo] = abaDinheiro(d);
+  const atual = parte || 'resumo', tituloSecao = SECOES_DINHEIRO.find(([id]) => id === atual)[1];
   const secoes = new Map(SECOES_DINHEIRO.map(([id]) => [id, []]));
   let grupo = 'resumo';
   for (const no of corpo) {
     if (no.tagName === 'H2') {
       grupo = TITULOS_DINHEIRO.get(no.textContent) || grupo;
-      secoes.get(grupo).push(el('h3', { class: 'dinheiro-subtitulo' }, [...no.childNodes]));
+      // A seção já tem o mesmo título no h2 de cima: não repete em h3.
+      if (no.textContent !== tituloSecao) secoes.get(grupo).push(el('h3', { class: 'dinheiro-subtitulo' }, [...no.childNodes]));
     } else secoes.get(grupo).push(no);
   }
-  const atual = parte || 'resumo', secoesAtivas = secoes.get(atual);
-  const tituloSecao = SECOES_DINHEIRO.find(([id]) => id === atual)[1];
+  const secoesAtivas = secoes.get(atual);
   const conteudo = atual === 'projecao' ? telaProjecao(d.dia && d.dia.projecao) : atual === 'resumo' ? visaoDinheiro(d, secoesAtivas)
     : secoesAtivas.length ? secoesAtivas : el('p', { class: 'estado-vazio' }, 'Nenhum dado disponível nesta seção.');
   return [cabecalho(titulo.textContent, mes.textContent + ' de ' + d.resumo.mes.slice(0, 4)),
@@ -1072,8 +1342,8 @@ function atualizarCabecalho() {
 function dadosVisiveis(aba, parte) {
   const d = D;
   if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar];
-  if (aba === 'dinheiro') return [d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco];
-  if (aba === 'casa') return [d.dia?.estoque, parte === 'compras' ? d.maisCompra : null, parte === 'precos' ? d.dia?.precos : null,
+  if (aba === 'dinheiro') return [d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
+  if (aba === 'casa') return [d.dia?.estoque, d.dia?.contasCasa, parte === 'compras' ? d.maisCompra : null, parte === 'precos' ? d.dia?.precos : null,
     ['', 'lista', 'ofertas'].includes(parte) ? d.dia?.ofertasLocais : null, parte === 'estoque' ? d.bemEstar : null, d.avisos];
   if (aba === 'melhorias') return d.melhorias;
   const s = d.servidor || {};
@@ -1161,17 +1431,26 @@ function abrirLogin(msg, semSenha) {
   ultimaLeitura = null;
   falhaLeitura = false;
   clearTimeout(logo);
+  clearTimeout(esperaGastos);
   clearTimeout(sumir);
   recado.className = '';
   recado.textContent = '';
   rascunhos.clear();
   abertos.clear();
+  consultaEmVoo = '';
+  repetirLeitura = false;
   telaLogin(semSenha, msg);
 }
 function carregar() {
-  if (buscaAtual) return buscaAtual;
+  // Filtros e página da lista de gastos vão na URL: o servidor devolve só o recorte pedido.
+  const consulta = consultaGastos();
+  if (buscaAtual) {
+    if (consulta !== consultaEmVoo) repetirLeitura = true;
+    return buscaAtual;
+  }
   const token = csrf;
-  buscaAtual = api('/api/dados').then((dados) => {
+  consultaEmVoo = consulta;
+  buscaAtual = api('/api/dados' + (consulta ? '?' + consulta : '')).then((dados) => {
     if (csrf !== token) return;
     const primeira = !D;
     D = dados;
@@ -1187,7 +1466,8 @@ function carregar() {
     buscaAtual = null;
     if (!csrf) return;
     if (D) atualizarCabecalho();
-    agendarLeitura();
+    if (repetirLeitura) { repetirLeitura = false; carregar(); }
+    else agendarLeitura();
   });
   if (D) atualizarCabecalho();
   return buscaAtual;
