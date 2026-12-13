@@ -5,7 +5,8 @@
  *
  * Comandos (só o dono, no grupo "Meu"): contas | a pagar | paguei N | recebi N | nova conta <nome> <valor> dia N |
  * nova entrada <nome> <valor> dia N | apagar conta N | contas importar (lê o backup mais novo de Downloads).
- * O vigia do banco chama casar(valor, data): saída do banco igual a uma conta em aberto marca a conta como paga.
+ * O vigia do banco chama casar(valor, data, transação): a saída só baixa a conta quando o destinatário
+ * ou a referência da cobrança sustenta o vínculo — valor e data iguais, sozinhos, não bastam.
  */
 const fs = require('fs');
 const os = require('os');
@@ -180,23 +181,87 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
 
   // ---------- baixa automática ----------
   const { mesLocal } = require('./fluxo');
-  /** Conta de casa ↔ quem recebe no banco. O que não está aqui é aprendido quando o valor bate (C.quemRecebe). */
+  /** Conta de casa ↔ quem recebe no banco. O que não está aqui é aprendido quando a descrição traz a referência da conta junto (C.quemRecebe). */
   const RECEBE = [[/^(energia|luz|celesc)/, /celesc/], [/^agua/, /casan|catarinense de aguas/], [/^(net|internet|unifique)/, /unifique/], [/^financiamento$/, /cooperativa de credito|sicoob/, 0.05], [/^casa$/, /gci caixa|habitacao/]];
-  /** Liga as contas do mês às saídas do banco, pelo destinatário ou pelo valor. Acerta o valor e marca paga. Devolve só as que estavam em aberto. */
+  /** Palavras que aparecem em qualquer conta e por isso não identificam nenhuma. */
+  const GENERICAS = new Set(['conta', 'contas', 'casa', 'mes', 'mensal', 'cartao', 'cartoes', 'fatura', 'pagamento', 'pagamentos', 'parcela', 'parcelas', 'banco', 'boleto', 'pix', 'ted', 'doc', 'transf']);
+  /** O que identifica a conta no extrato: a regra de quem recebe (Celesc, Casan...) ou as palavras da própria conta ("aluguel", "claudio"). */
+  function identidade(l) {
+    const k = norm(l.nome), r = RECEBE.find(([n]) => n.test(k));
+    const palavras = r ? [] : k.split(/\s+/).filter((w) => /^[a-z]{4,}$/.test(w) && !GENERICAS.has(w));
+    return { k, r, refs: palavras.map((w) => new RegExp('\\b' + w + '\\b')) };
+  }
+  /** O destinatário ou a referência sustenta o vínculo? C.quemRecebe só vale depois de aprendido com uma referência junto. */
+  const sustenta = (id, s) => !!((id.r && id.r[1].test(s.d)) || (C.quemRecebe[id.k] && s.quem === C.quemRecebe[id.k]) || id.refs.some((re) => re.test(s.d)));
+  const dm = (iso) => String(iso).slice(8, 10) + '/' + String(iso).slice(5, 7);
+  /** Saída do banco pronta para comparar: valor, data, texto do vínculo e quem recebeu. */
+  const saidaDe = (t) => ({ id: t.id, v: cent(Math.abs(Number(t.amount))), data: String(t.date).slice(0, 10), d: norm(t.description + ' ' + (((t.paymentData || {}).receiver || {}).name || '')), quem: norm(String(t.description || '').split('|').pop()), desc: String(t.description || '').slice(0, 40) });
+  /** Aprende quem recebe a conta quando a descrição da saída traz a referência dela ("aluguel sirleia"). */
+  function aprender(id, s) {
+    if (id.r || !id.refs.length) return;
+    const refs = new Set(id.k.split(/\s+/).filter((w) => /^[a-z]{4,}$/.test(w)));
+    const nome = s.quem.split(/\s+/).filter((w) => w.length >= 3 && !refs.has(w) && !GENERICAS.has(w)).join(' ');
+    if (nome.length >= 5 && nome !== C.quemRecebe[id.k]) C.quemRecebe[id.k] = nome;
+  }
+  /** Avisa o dono uma vez por combinação; se só sumiu candidato da lista, não repete a pergunta. */
+  function avisarUmaVez(chave, tipo, ids, texto) {
+    const d = (C.conciliacao = C.conciliacao || {}), antes = d[chave], ord = [...new Set(ids.map(String))].sort();
+    if (antes && antes.t === tipo && ord.every((id) => (antes.ids || []).includes(id))) return false;
+    d[chave] = { t: tipo, ids: ord, em: Date.now() };
+    for (const k of Object.keys(d)) if (!(d[k] && d[k].em > Date.now() - 7 * 86400000)) delete d[k];
+    salvarEstado();
+    const esquece = () => { if (d[chave] && d[chave].ids === ord) { delete d[chave]; salvarEstado(); } };
+    try {
+      const p = enviar(texto);
+      if (p && typeof p.catch === 'function') p.catch(esquece); // não foi entregue: tenta de novo na próxima leitura
+    } catch { esquece(); return false; }
+    return true;
+  }
+  /** Texto da dúvida: a conta fica em aberto e o dono decide com "paguei N". */
+  function duvida(l, ss, tipo = 'valor') {
+    const ops = ss.slice(0, 3).map((s) => `${dm(s.data)} ${brl(s.v)}${s.desc ? ` (${s.desc})` : ''}`).join('; ') + (ss.length > 3 ? ` e mais ${ss.length - 3}` : ''), fim = `. Se for ela, responda *paguei ${l.n}*.`;
+    if (tipo === 'varias') return `⚠️ Não dei baixa em *${l.nome}* (${brl(l.valor)}): ${ss.length} saídas do banco podem ser ela — ${ops}${fim}`;
+    if (tipo === 'compartilhada') return `⚠️ Não dei baixa em *${l.nome}* (${brl(l.valor)}): o pagamento de ${ops} também pode ser de outra conta${fim}`;
+    return `⚠️ Não dei baixa em *${l.nome}* (${brl(l.valor)}): a saída de ${ops} tem o mesmo valor e data, mas não confirma que é esta conta${fim}`;
+  }
+  /**
+   * Liga as contas do mês às saídas do banco. Só dá baixa quando o destinatário ou a referência da
+   * conta sustenta o vínculo; valor e data iguais, sozinhos, não bastam. Com mais de uma saída
+   * possível (ou mais de uma conta para a mesma saída), fica em aberto e avisa o dono.
+   * Devolve só as que estavam em aberto.
+   */
   function conciliar(trs, hoje = new Date()) {
     C.quemRecebe = C.quemRecebe || {};
     const mes = diaISO(hoje).slice(0, 7), usadas = new Set(C.lanc.map((l) => l.conciliado).filter(Boolean)), feitas = []; let mudou = false;
-    const saidas = trs.filter((t) => t.id && t.contaTipo !== 'CREDIT' && (t.type === 'DEBIT' || (t.type !== 'CREDIT' && Number(t.amount) < 0)) && mesLocal(t.date) === mes && !usadas.has(t.id))
-      .map((t) => ({ id: t.id, v: cent(Math.abs(Number(t.amount))), data: String(t.date).slice(0, 10), d: norm(t.description), quem: norm(String(t.description || '').split('|').pop()) }));
-    for (const l of doMes(mes).filter((x) => x.tipo === 'despesa' && !x.conciliado)) {
-      const k = norm(l.nome), r = RECEBE.find(([n]) => n.test(k)), sabido = C.quemRecebe[k];
-      const bate = (s) => Math.abs(s.v - l.valor) < 0.015 && Math.abs(dias(l.data, s.data)) <= 7;
-      const s = saidas.find((x) => !usadas.has(x.id) && ((r && r[1].test(x.d)) || (sabido && x.quem === sabido)) && Math.abs(x.v - l.valor) <= l.valor * ((r && r[2]) || 0.6)) || saidas.find((x) => !usadas.has(x.id) && bate(x));
-      if (!s) continue;
-      if (!r && bate(s) && s.quem.length >= 5) C.quemRecebe[k] = s.quem;
+    const saidas = trs.filter((t) => t.id && t.contaTipo !== 'CREDIT' && (t.type === 'DEBIT' || (t.type !== 'CREDIT' && Number(t.amount) < 0)) && mesLocal(t.date) === mes && !usadas.has(t.id)).map(saidaDe);
+    const abertas = doMes(mes).filter((x) => x.tipo === 'despesa' && !x.conciliado);
+    const idents = new Map(abertas.map((l) => [l, identidade(l)])), candidatos = new Map(abertas.map((l) => [l, []])), porSaida = new Map();
+    for (const l of abertas) {
+      const id = idents.get(l), tol = (id.r && id.r[2]) || 0.6;
+      for (const s of saidas) {
+        if (usadas.has(s.id) || Math.abs(dias(l.data, s.data)) > 7 || Math.abs(s.v - l.valor) > l.valor * tol || !sustenta(id, s)) continue;
+        candidatos.get(l).push(s); porSaida.set(s.id, (porSaida.get(s.id) || 0) + 1);
+      }
+    }
+    for (const l of abertas) {
+      const c = candidatos.get(l), chave = 'c' + (l.id || l.n);
+      if (!c.length) { // valor e data iguais, mas nada confirma o vínculo: fica em aberto e pergunta uma vez
+        const parecidas = saidas.filter((s) => !usadas.has(s.id) && Math.abs(dias(l.data, s.data)) <= 7 && Math.abs(s.v - l.valor) < 0.015);
+        if (parecidas.length && !l.pago && avisarUmaVez(chave, 'v', parecidas.map((s) => s.id), duvida(l, parecidas, parecidas.length > 1 ? 'varias' : 'valor'))) mudou = true;
+        continue;
+      }
+      if (c.length > 1 || c.some((s) => porSaida.get(s.id) > 1)) { // dois candidatos: não baixa sozinho
+        for (const s of c) usadas.add(s.id);
+        const tipo = c.length > 1 ? 'varias' : 'compartilhada';
+        if (!l.pago && avisarUmaVez(chave, tipo === 'varias' ? 'a' : 'd', c.map((s) => s.id), duvida(l, c, tipo))) mudou = true;
+        continue;
+      }
+      const s = c[0];
       usadas.add(s.id); mudou = true;
       if (Math.abs(s.v - l.valor) >= 0.005) { l.previsto = l.valor; l.valor = s.v; }
       l.conciliado = s.id; l.pagoEm = s.data; if (!l.pago) { l.pago = true; feitas.push(l); }
+      delete (C.conciliacao || {})[chave];
+      aprender(idents.get(l), s);
     }
     if (mudou) salvarEstado();
     return feitas;
@@ -253,10 +318,20 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     return `💵 *Livre agora: ${brl(v.livre)}*\nEm conta: ${brl(v.conta)}\nContas em aberto: -${brl(v.abertas)}\nPróximas faturas${v.guardados.some((g) => g.fatura) ? ' dos outros cartões' : ' dos cartões'} e parceladas: -${brl(v.cartoes)}${v.guardados.map((g) => `\nGuardado em ${g.nome}${g.fatura ? `, menos a fatura (${brl(g.valor)} - ${brl(g.fatura)})` : ''}: ${brl(g.livre)}`).join('')}`;
   }
 
-  /** O vigia do banco achou uma saída: se bate com uma conta em aberto (valor igual, até 7 dias de diferença), marca como paga. */
-  function casar(valor, data) {
-    const c = C.lanc.find((l) => l.tipo === 'despesa' && !l.pago && !noCartao(l) && Math.abs(l.valor - valor) < 0.015 && Math.abs(dias(l.data, data)) <= 7);
-    if (!c) return null;
+  /**
+   * O vigia do banco achou uma saída: só marca a conta como paga quando o destinatário ou a
+   * referência sustenta o vínculo. Saída do cartão nunca dá baixa; com mais de uma conta
+   * possível, nenhuma é baixada (a conciliação do mês avisa o dono).
+   * t = transação do banco ({ description, contaTipo, paymentData }); também aceita só a descrição.
+   */
+  function casar(valor, data, t = {}) {
+    C.quemRecebe = C.quemRecebe || {};
+    const info = typeof t === 'string' ? { description: t } : (t || {});
+    if (info.contaTipo === 'CREDIT') return null; // compra ou pagamento no cartão não pagou a conta
+    const s = { v: cent(Math.abs(Number(valor))), data: String(data).slice(0, 10), d: norm(info.description + ' ' + (((info.paymentData || {}).receiver || {}).name || '')), quem: norm(String(info.description || '').split('|').pop()) };
+    const cands = C.lanc.filter((l) => l.tipo === 'despesa' && !l.pago && Math.abs(l.valor - valor) < 0.015 && Math.abs(dias(l.data, data)) <= 7 && !noCartao(l) && sustenta(identidade(l), s));
+    if (cands.length !== 1) return null;
+    const c = cands[0];
     c.pago = true; salvarEstado();
     return c;
   }
@@ -276,7 +351,6 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   }
 
   // ---------- financiamento da casa (lido do banco pela Pluggy) ----------
-  const dm = (iso) => String(iso).slice(8, 10) + '/' + String(iso).slice(5, 7);
   const ehPrestacaoCasa = (l) => l.tipo === 'despesa' && (norm(l.nome) === 'casa' || /(prestacao|financiamento) (da )?casa|imovel|habitacional/.test(norm(l.nome)));
 
   /** Lê o contrato; acerta a conta "Casa" do mês do pagamento (marca paga, com o valor real) e estima as próximas pela última parcela. */
