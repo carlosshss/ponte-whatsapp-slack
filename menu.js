@@ -22,6 +22,8 @@ const MAX = 12; // o WhatsApp aceita 12 opções por enquete
 const TITULO_MAX = 240; // e 255 letras na pergunta
 const PRAZO_TELA = 14 * 86400000; // o mesmo prazo que a limpeza das telas já usava
 const PRAZO_CONFIRMA = 30 * 60000; // confirmação parada perde a validade: a operação pode ter mudado nesse meio-tempo
+const PRAZO_REPETIDA = 30 * 1000; // mensagem repetida (reconexão do WhatsApp) não anda o pedido duas vezes
+const PRAZO_EXECUCAO = 2 * 60000; // passou disso, o processo caiu no meio: o desfecho é desconhecido
 const VOLTA = '☰ Menu principal', CANCELA = '✖️ Cancelar';
 const FORA = '⚠️ Não consegui abrir o menu agora. Mande *oi* daqui a um minuto.';
 const GASTOS = [['🛒 Mercado', 'mercado'], ['⛽ Combustível', 'combustível'], ['🍔 Comida fora', 'comida'], ['🎉 Lazer', 'lazer'], ['📚 Estudo/Trabalho', 'estudo'], ['💊 Saúde', 'saúde'], ['🏠 Casa e contas', 'casa'], ['🚗 Carro', 'carro'], ['🐱 Gatos', 'gatos'], ['🧱 Construção', 'construção'], ['👕 Roupas', 'roupas'], ['📦 Outros', 'outros']];
@@ -53,7 +55,7 @@ function semDicas(texto) {
  * perguntar(titulo, opcoes) -> código da enquete (ou null); cmd(texto) -> resposta de um comando da ponte;
  * f = funções que o menu chama direto.
  */
-function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {}, aoNaoEntender = () => {} }) {
+function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {}, aoNaoEntender = () => {}, porta = 'número de avisos' }) {
   const M = (estado.menuAvisos = estado.menuAvisos || {});
   M.telas = M.telas || {};
   const fotos = new Map(); // foto à espera de "o que é isto?" (só na memória; depois de reiniciar, peço de novo)
@@ -245,12 +247,34 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     rastreio: { pai: 'encomendas', passos: [['nome', 'texto', 'Mande o código de rastreio.']], confere: (d) => (/^[a-z]{2}\d{9}[a-z]{2}$/i.test(d.nome.replace(/\s/g, '')) ? null : 'Esse código não parece dos Correios (2 letras, 9 números, 2 letras). Mande de novo.'), fim: (d) => f.extra('extras', 'rastreia ' + d.nome.replace(/\s/g, '').toUpperCase()) },
     vigia: { pai: 'links', passos: [['nome', 'texto', 'Mande o link do anúncio.'], ['valor', 'valor', 'Avisar quando chegar a quanto?', [50, 100, 200, 300, 500, 1000]]], confere: (d) => (/^https:\/\/\S+$/i.test(d.nome) ? null : 'Preciso do link completo, começando com https. Mande de novo.'), resumo: (d) => `Avisar quando esse anúncio chegar a ${brl(d.valor)}?`, fim: (d) => f.extra('extras', `vigia ${d.nome} ${valor(d.valor)}`) },
   };
-  const passoDe = (F) => FORMS[F.nome].passos[F.passo];
+  const passoDe = (F) => FORMS[F.nome] && FORMS[F.nome].passos[F.passo];
   const largar = () => { if (M.form) { M.form = null; salvarEstado(); } };
+  /** Formulário que já não existe neste código (estado antigo, do celular): descarta sem perder o menu. */
+  function esquecerFormInvalido() {
+    if (M.form && !FORMS[M.form.nome]) { M.form = null; salvarEstado(); return true; }
+    return false;
+  }
   /** O que já veio respondido não é perguntado. */
   const pular = () => { const F = M.form; while (passoDe(F) && (F.fixos || []).includes(passoDe(F)[0])) F.passo += 1; };
-  async function iniciarForm(nome, dados = {}, aviso = '') {
-    M.form = { nome, dados: { ...dados }, passo: 0, fixos: Object.keys(dados), id: Date.now().toString(36) + (++seq), em: Date.now() };
+  /** De quem é a pergunta que o formulário está mostrando agora. */
+  function tituloDoPedido(F) {
+    const P = passoDe(F), D = FORMS[F.nome];
+    if (!P) return D.resumo(F.dados);
+    return typeof P[2] === 'function' ? P[2](F.dados) : P[2];
+  }
+  /**
+   * Em que pé está o formulário: null (andando), 'executando' (a ação está acontecendo agora),
+   * 'falhou' (nada foi feito) ou 'desconhecido' (falhou no meio: não dá para afirmar se terminou).
+   * Se o processo caiu no meio, 'executando' velho vira 'desconhecido' — nunca some com os dados.
+   */
+  function situacaoDoPedido(F) {
+    if (F.desfecho !== 'executando') return F.desfecho || null;
+    if (Date.now() - (F.desdeDesfecho || 0) < PRAZO_EXECUCAO) return 'executando';
+    F.desfecho = 'desconhecido'; F.motivo = 'o processo reiniciou no meio'; F.tentativa = (F.tentativa || 0) + 1; F.desdeDesfecho = Date.now(); salvarEstado();
+    return 'desconhecido';
+  }
+  async function iniciarForm(nome, dados = {}, aviso = '', origem = porta) {
+    M.form = { nome, dados: { ...dados }, passo: 0, fixos: Object.keys(dados), id: Date.now().toString(36) + (++seq), em: Date.now(), origem, tentativa: 0, desfecho: null };
     pular();
     return perguntarPasso('', aviso);
   }
@@ -262,8 +286,8 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     const tipo = P ? P[1] : 'resumo';
     const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
     let titulo = P ? (typeof P[2] === 'function' ? P[2](F.dados) : P[2]) : '', itens = [];
-    F.digita = null; F.em = Date.now();
-    if (tipo === 'resumo') { titulo = D.resumo(F.dados); itens = [{ texto: '✅ Sim', conclui: true, de: F.id, versao: assinatura({ formulario: F.nome, dados: F.dados }) }]; }
+    F.digita = null; F.em = Date.now(); delete F.desfecho; delete F.desdeDesfecho;
+    if (tipo === 'resumo') { titulo = D.resumo(F.dados) + (F.origem && F.origem !== porta ? `\n_${curto(F.origem, 80)}_` : ''); itens = [{ texto: '✅ Sim', conclui: true, de: F.id, versao: assinatura({ formulario: F.nome, dados: F.dados, tentativa: F.tentativa || 0 }) }]; }
     else if (tipo === 'texto') { F.digita = 'texto'; titulo = '✍️ ' + titulo; }
     else if (sub === 'digitar') { F.digita = 'valor'; titulo = '✍️ Mande só o valor. Ex.: 35,90'; }
     else if (tipo === 'lista') itens = (typeof P[3] === 'function' ? P[3]() : P[3]).map(([t, val]) => r(t, val));
@@ -315,16 +339,100 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
 
   async function responder(val) {
     const F = M.form, D = FORMS[F.nome], P = passoDe(F);
+    if (!P) return concluir();
     F.dados[P[0]] = val;
     const erro = P[1] === 'texto' && D.confere ? D.confere(F.dados) : null;
     if (erro) { delete F.dados[P[0]]; return '🤔 ' + erro; }
     F.passo += 1; pular(); F.em = Date.now(); salvarEstado();
     return passoDe(F) || D.resumo ? perguntarPasso() : concluir();
   }
+  /**
+   * Confirmação, conclusão e resultado desconhecido são coisas diferentes:
+   * - confirmado: a ação disse que foi entregue (objeto com `entregue: true`);
+   * - concluído: a ação terminou (texto normal, `true`, objeto com `ok: true`);
+   * - falhou: a ação disse que não deu (false, null, `ok: false`, `entregue: false`, texto de erro);
+   * - desconhecido: a ação lançou erro no meio — pode ter feito ou não.
+   */
+  function desfechoDe(r) {
+    if (r === true) return { estado: 'concluido' };
+    if (r === false || r == null) return { estado: 'falhou' };
+    if (typeof r === 'object') {
+      if (Object.prototype.hasOwnProperty.call(r, 'entregue')) {
+        return r.entregue === true
+          ? { estado: 'confirmado', canal: r.canal || null }
+          : { estado: 'falhou', motivo: r.motivo || r.erro || 'a entrega não foi confirmada' };
+      }
+      if (r.ok === false) return { estado: 'falhou', motivo: r.motivo || r.texto };
+      if (r.estado === 'desconhecido') return { estado: 'desconhecido', motivo: r.motivo };
+      if (r.estado === 'falhou') return { estado: 'falhou', motivo: r.motivo };
+      if (r.estado === 'concluido' || r.estado === 'confirmado') return { estado: r.estado, canal: r.canal };
+    }
+    const t = String(typeof r === 'object' ? r.texto || '' : r);
+    if (!t.trim()) return { estado: 'falhou' };
+    if (/^\s*(?:⚠️|⛔|⌛|❌|🤔)/u.test(t)) return { estado: 'falhou', motivo: t.replace(/^[^\p{L}\p{N}]+/u, '').slice(0, 120) };
+    return { estado: 'concluido' };
+  }
+  /** Passo anterior de verdade (pula os campos que já vieram preenchidos). */
+  function passoAnterior(F) {
+    const passos = FORMS[F.nome].passos;
+    let i = Math.min(Number(F.passo) || 0, passos.length) - 1;
+    while (i > 0 && (F.fixos || []).includes(passos[i][0])) i--;
+    return Math.max(0, i);
+  }
+  /**
+   * Tela do pedido aberto: de onde ele veio, em que passo está e o que fazer.
+   * Voltar mexe nos dados guardados; Continuar mostra a pergunta (ou o resumo) de novo;
+   * Cancelar é o único caminho que joga o formulário fora.
+   */
+  async function abrirPedido(aviso = '') {
+    const F = M.form;
+    if (!F) return abrir();
+    const D = FORMS[F.nome];
+    if (!D) { largar(); return abrir('principal', 0, '🤔 Aquele pedido antigo não existe mais. '); }
+    const sit = situacaoDoPedido(F);
+    if (sit === 'executando') return comVolta('⏳ Ainda estou terminando este pedido. Espere a resposta antes de tentar de novo.', D.pai || 'principal');
+    const de = F.origem || porta;
+    const agora = curto(String(tituloDoPedido(F)).replace(/\s+/g, ' '), 110);
+    const problema = sit === 'desconhecido'
+      ? `⚠️ Não sei se a última tentativa terminou${F.motivo ? ` (${curto(F.motivo, 50)})` : ''}. Confira antes de repetir. `
+      : sit === 'falhou' ? `⚠️ A última tentativa não deu certo${F.motivo ? ` (${curto(F.motivo, 50)})` : ''}; nada foi mudado. ` : '';
+    const titulo = String(`${aviso}📝 Pedido aberto (${de}). ${problema}Agora: ${agora}`).slice(0, TITULO_MAX);
+    const itens = [
+      ...(F.passo > 0 ? [{ texto: '⬅️ Voltar', pedido: 'voltar' }] : []),
+      { texto: sit ? '🔁 Continuar (tentar de novo)' : '▶️ Continuar', pedido: 'continuar' },
+      { texto: '✖️ Cancelar', pedido: 'cancelar' },
+    ];
+    return (await tela(titulo, itens, D.pai || 'principal', { prazo: PRAZO_TELA })) ? true : FORA;
+  }
   async function concluir() {
-    const F = M.form, D = FORMS[F.nome];
-    M.form = null; salvarEstado(); // um toque, um registro
-    return entregar(await D.fim(F.dados), D.pai);
+    const F = M.form;
+    if (!F) return comVolta('⌛ Esse pedido já terminou. Comece de novo pelo menu.', 'principal');
+    const D = FORMS[F.nome];
+    if (!D) { largar(); return comVolta('⌛ Esse pedido antigo não existe mais. Nada foi feito. Abra o menu de novo.', 'principal'); }
+    if (situacaoDoPedido(F) === 'executando') return comVolta('⏳ Ainda estou terminando este pedido. Espere a resposta antes de tentar de novo.', D.pai || 'principal');
+    F.desfecho = 'executando'; F.desdeDesfecho = Date.now(); F.em = Date.now(); salvarEstado();
+    let r = null, erro = null;
+    try {
+      r = await D.fim(F.dados);
+    } catch (e) {
+      erro = e;
+      log(`! menu: ${F.nome}: ${e.message}`);
+    }
+    const d = erro ? { estado: 'desconhecido', motivo: erro.message } : desfechoDe(r);
+    if (d.estado === 'confirmado' || d.estado === 'concluido') {
+      const aindaEste = M.form === F; // a ação pode ter aberto um pedido novo (foto que pede o nome/preço)
+      if (aindaEste) M.form = null;
+      // a última fala que respondeu o pedido não pode voltar a valer como comando depois de concluído
+      if (F.ultima) M.ultimaConcluida = { chave: F.ultima.chave, em: Date.now() };
+      salvarEstado(); // só limpa depois de saber que terminou
+      return entregar(r, D.pai, d);
+    }
+    if (M.form !== F) return comVolta(d.estado === 'desconhecido'
+      ? '⚠️ Não sei se o pedido anterior terminou (ele foi trocado no meio). Confira antes de repetir.'
+      : '⚠️ O pedido anterior não deu certo e foi trocado no meio. Nada foi feito.', D.pai || 'principal');
+    // não limpa antes do desfecho: os campos ficam guardados para conferir, corrigir ou tentar de novo
+    F.desfecho = d.estado; F.motivo = d.motivo || ''; F.tentativa = (F.tentativa || 0) + 1; F.desdeDesfecho = Date.now(); F.em = Date.now(); salvarEstado();
+    return abrirPedido('⚠️ ');
   }
   /** A foto não mostrou o nome ou o preço: pergunta por aqui, em vez de mandar digitar "preço 12,90". */
   async function depoisDoProduto(r) {
@@ -334,10 +442,22 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     if (P.pendente && agora - P.pendente.em < 60000) return iniciarForm('precoFoto', {}, semDicas(t).replace(/\s*Quanto custou\?.*$/s, '') + ' ');
     return r;
   }
-  async function cancelar() { const pai = FORMS[M.form.nome].pai; largar(); return comVolta('👍 Cancelado. Nada foi mudado.', pai); }
-  function entregar(r, volta) {
+  async function cancelar() {
+    const F = M.form;
+    if (!F) return abrir();
+    if (!FORMS[F.nome]) { largar(); return comVolta('👍 Cancelei um pedido antigo que não existe mais. Nada foi mudado.', 'principal'); }
+    const pai = FORMS[F.nome].pai;
+    if (situacaoDoPedido(F) === 'executando') return comVolta('⏳ Ainda estou terminando este pedido; não dá para cancelar no meio.', pai);
+    largar(); // o único caminho que descarta os dados
+    return comVolta('👍 Cancelado. Nada foi mudado.', pai);
+  }
+  function entregar(r, volta, d) {
     if (r === true) return true; // quem atendeu já respondeu
     const t = r && typeof r === 'object' ? r.texto : r;
+    if (d && d.estado === 'confirmado') {
+      const canal = d.canal && d.canal !== 'canal' ? ` (${d.canal})` : '';
+      return comVolta(`✅ Confirmado${canal}: ${semDicas(String(t || 'ação concluída.'))}`, volta || 'principal');
+    }
     return comVolta(t ? semDicas(t) : '🤔 Não deu certo. Nada foi mudado.', volta || 'principal');
   }
 
@@ -361,31 +481,47 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
    * `quem` é quem votou, quando a camada do WhatsApp sabe: voto de outra pessoa não vale.
    */
   async function tocar(opcao, idEnquete, quem) {
+    esquecerFormInvalido();
     const T = idEnquete && M.telas[idEnquete];
     if (!T || !Object.prototype.hasOwnProperty.call(T.mapa, opcao)) return null;
     if (Date.now() > prazoDe(T)) return comVolta('⌛ Esse pedido venceu (foi mostrado há tempo demais). Nada foi feito. Abra o menu de novo.', T.origem);
     const a = T.mapa[opcao];
+    // confirmação de antes de um pedido em passos: não executa nem joga o pedido fora
+    if (M.form && T.conf) return abrirPedido('👆 ');
     if (T.conf) {
       if (T.conf.quem && quem && T.conf.quem !== quem) return comVolta('⛔ Esse pedido não é desta conversa. Nada foi feito.', T.origem);
-      largar(); // um pedido em passos por vez: responder a confirmação (mesmo com Não) encerra o que estava aberto
       if (T.usado) return comVolta('👍 Isso já foi respondido.', T.origem);
       if (a.nao) { T.usado = true; salvarEstado(); return comVolta('👍 Ok, deixei como está.', T.origem); }
       // só a opção que faz alguma coisa é conferida; "Não" e "Menu principal" seguem valendo
       if (a.unico && !aindaVale(T.conf)) { T.usado = true; salvarEstado(); return comVolta('⏳ Isso mudou desde que eu perguntei. Nada foi feito. Abra o menu de novo.', T.origem); }
     }
+    // tela do pedido aberto: Voltar, Continuar ou Cancelar
+    if (a.pedido) {
+      const F = M.form;
+      if (!F) return comVolta('⌛ Esse pedido já terminou. Comece de novo pelo menu.', T.origem);
+      const sit = situacaoDoPedido(F);
+      if (sit === 'executando') return comVolta('⏳ Ainda estou terminando este pedido. Espere a resposta antes de tentar de novo.', FORMS[F.nome].pai || 'principal');
+      if (a.pedido === 'cancelar') return cancelar();
+      if (a.pedido === 'voltar') F.passo = passoAnterior(F);
+      F.desfecho = null; delete F.desdeDesfecho; delete F.motivo; F.em = Date.now(); salvarEstado();
+      return perguntarPasso();
+    }
     if (a.de) {
       const F = M.form;
       if (!F || F.id !== a.de) return comVolta('⌛ Esse pedido já terminou. Comece de novo pelo menu.', T.origem);
       if (a.cancela) return cancelar();
+      if (situacaoDoPedido(F)) return abrirPedido('👆 ');
       if (a.conclui) {
         // o resumo só vale para os dados que ele mostrou: se o formulário mudou depois, nada é gravado/enviado
-        if (a.versao && a.versao !== assinatura({ formulario: F.nome, dados: F.dados })) return comVolta('⏳ O pedido mudou depois que mostrei o resumo. Nada foi feito. Comece de novo pelo menu.', FORMS[F.nome].pai);
+        if (a.versao && a.versao !== assinatura({ formulario: F.nome, dados: F.dados, tentativa: F.tentativa || 0 })) return comVolta('⏳ O pedido mudou depois que mostrei o resumo. Nada foi feito. Comece de novo pelo menu.', FORMS[F.nome].pai);
         return passoDe(F) ? perguntarPasso() : concluir();
       }
       if (a.passo > F.passo) return perguntarPasso();
       F.passo = a.passo; // tocou numa pergunta anterior: corrige a partir dali
       return a.sub !== undefined ? perguntarPasso(a.sub) : responder(a.resp);
     }
+    // qualquer outro toque com um pedido aberto não pode apagar os campos: mostra o pedido e as saídas
+    if (M.form) return abrirPedido('👆 ');
     largar();
     if (a.unico) { if (T.usado) return comVolta('👍 Isso já foi respondido.', a.volta || T.origem); T.usado = true; salvarEstado(); }
     if (a.usar) {
@@ -410,23 +546,54 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     return entregar(await cmd(a.cmd), a.volta || T.origem);
   }
 
-  /** Texto escrito ou falado: "oi" abre o menu; se um passo espera texto, é a resposta dele. null = não é do menu. */
+  /**
+   * Texto escrito ou falado: "oi" abre o menu; se um passo espera texto, é a resposta dele. null = não é do menu.
+   * Com um pedido aberto nada é descartado: a saudação ou um texto fora de hora mostra o pedido com
+   * Voltar / Continuar / Cancelar. Mensagem repetida depois de reconectar não anda o pedido de novo.
+   */
+  const SAUDACAO = /^(menu|ajuda|comandos?|inicio|comecar|voltar|(oi+|ola|opa|e ai)( (bom dia|boa tarde|boa noite|tudo bem))?|bom dia|boa tarde|boa noite)$/;
   async function texto(t) {
+    esquecerFormInvalido();
     const n = normalizarOpcao(t).replace(/[?!.,]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (/^(menu|ajuda|comandos?|inicio|comecar|voltar|(oi+|ola|opa|e ai)( (bom dia|boa tarde|boa noite|tudo bem))?|bom dia|boa tarde|boa noite)$/.test(n)) { largar(); return abrir(); }
     const F = M.form;
-    if (!F || !F.digita || Date.now() - F.em > 30 * 60000) return null;
-    if (/^(cancelar?|deixa|esquece)$/.test(n)) return cancelar();
-    if (F.digita === 'valor') {
-      const m = String(t).match(/\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?/);
-      const val = m ? Number(/\.\d{3}/.test(m[0]) ? m[0].replace(/\./g, '').replace(',', '.') : m[0].replace(',', '.')) : 0;
-      return val > 0 ? responder(val) : '🤔 Não achei o valor. Mande só o número. Ex.: 35,90';
+    const bruto = String(t).replace(/\s+/g, ' ').trim();
+    const chave = assinatura(bruto);
+    if (!F && M.ultimaConcluida && M.ultimaConcluida.chave === chave && Date.now() - M.ultimaConcluida.em < PRAZO_REPETIDA) return '🔁 Essa mensagem já foi considerada.';
+    const sit = F ? situacaoDoPedido(F) : null;
+    if (sit === 'executando') return comVolta('⏳ Ainda estou terminando este pedido. Espere a resposta antes de mandar outra coisa.', FORMS[F.nome].pai || 'principal');
+    // a mesma fala chegando de novo (reconexão do WhatsApp) não responde o passo seguinte
+    if (F && F.ultima && F.ultima.chave === chave && Date.now() - F.ultima.em < PRAZO_REPETIDA && F.passo === F.ultima.proximo) return perguntarPasso('', '🔁 Essa mensagem já foi considerada. ');
+    // formulário esperando texto: a fala transcrita é a resposta (até um "bom dia" pode ser a mensagem)
+    if (F && F.digita && Date.now() - F.em <= 30 * 60000) {
+      if (/^(cancelar?|deixa|esquece)$/.test(n)) return cancelar();
+      if (/^(menu|ajuda|comandos?|voltar)$/.test(n)) return abrirPedido('👋 ');
+      const antes = F.passo;
+      let r;
+      if (F.digita === 'valor') {
+        const m = bruto.match(/\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?/);
+        const val = m ? Number(/\.\d{3}/.test(m[0]) ? m[0].replace(/\./g, '').replace(',', '.') : m[0].replace(',', '.')) : 0;
+        r = val > 0 ? await responder(val) : '🤔 Não achei o valor. Mande só o número. Ex.: 35,90';
+      } else {
+        r = await responder(bruto.slice(0, passoDe(F)[3] || 300));
+      }
+      if (M.form === F && F.passo !== antes) F.ultima = { chave, em: Date.now(), passo: antes, proximo: F.passo };
+      else if (!M.form) M.ultimaConcluida = { chave, em: Date.now() };
+      salvarEstado();
+      return r;
     }
-    return responder(String(t).replace(/\s+/g, ' ').trim().slice(0, passoDe(F)[3] || 300));
+    if (SAUDACAO.test(n)) return F ? abrirPedido('👋 ') : abrir();
+    if (!F) return null;
+    return abrirPedido('🤔 '); // texto/áudio fora do passo não joga o pedido fora
   }
   /** "fala com a Unifique e resolve a internet": vira o pedido em passos, já preenchido; só começa depois do Sim. */
   const PEDIDO = /\b(fal(a|ar|e)|convers(a|ar|e)|resolv(e|er|a)|reclam(a|ar|e)|pergunt(a|ar|e)|ped(e|ir)|avis(a|ar|e)|entra em contato|mand(a|ar|e) (uma )?mensagem)\b.{0,60}\b(com|para|pra|pro|ao?|na|no)\b/;
   function naoEntendi(t = '') {
+    esquecerFormInvalido();
+    const F = M.form;
+    if (F) { // não entendeu a fala/texto, mas o pedido continua aberto
+      if (situacaoDoPedido(F) === 'executando') return comVolta('⏳ Ainda estou terminando este pedido. Espere a resposta.', FORMS[F.nome].pai || 'principal');
+      return abrirPedido('🤔 ');
+    }
     largar();
     const n = normalizarOpcao(t);
     if (n.split(/\s+/).length < 4 || !PEDIDO.test(n) || !f.comecarConversa) {
@@ -434,12 +601,14 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       return abrir('principal', 0, '🤔 Não entendi. ');
     }
     const texto = String(t).replace(/\s+/g, ' ').trim().slice(0, 1500), quem = (f.contatosResolver() || []).filter((a) => ` ${n.replace(/[^a-z0-9]+/g, ' ')} `.includes(` ${normalizarOpcao(a).replace(/[^a-z0-9]+/g, ' ')} `)).sort((a, b) => b.length - a.length)[0];
-    return quem ? iniciarForm('resolver', { para: quem, tipo: 'outro', nome: texto, ...semPerfil() }) : iniciarForm('acharContato', { texto }, 'Entendi o pedido. ');
+    return quem ? iniciarForm('resolver', { para: quem, tipo: 'outro', nome: texto, ...semPerfil() }, '', 'pedido escrito no número de avisos') : iniciarForm('acharContato', { texto }, 'Entendi o pedido. ', 'pedido escrito no número de avisos');
   }
 
-  /** Foto sem legenda: pergunta o que é, em vez de adivinhar. */
+  /** Foto sem legenda: pergunta o que é, em vez de adivinhar. Com pedido aberto, a foto não o descarta. */
   async function foto(msg) {
+    esquecerFormInvalido();
     if (M.form && M.form.nome === 'refeicao' && M.form.digita) { largar(); return entregar(await f.fotoRefeicao(msg), 'comida'); }
+    if (M.form) return abrirPedido('📷 ');
     const id = Date.now().toString(36) + (++seq);
     fotos.set(id, msg); if (fotos.size > 10) fotos.delete(fotos.keys().next().value);
     const o = [['🍽️ O que eu comi', 'fotoRefeicao'], ['🛒 Produto do mercado', 'fotoProduto'], ['🧾 Nota fiscal', 'fotoNota'], ['Nada, deixa', 'nada']];

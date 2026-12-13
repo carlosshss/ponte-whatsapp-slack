@@ -3859,6 +3859,23 @@ function menuSimples(estado = { menuAvisos: {} }, f = {}) {
   return { menu, estado, telas, feitos, ultima, votar, reiniciar: () => menuSimples(JSON.parse(JSON.stringify(estado)), f) };
 }
 
+/** Toca na opção que contém o trecho (na tela atual ou na tela dada) e espera o `depois`. */
+async function tocarNaTela(x, trecho, tela = x.ultima()) {
+  const o = tela.opcoes.find((y) => y.includes(trecho));
+  assert.ok(o, 'não achei "' + trecho + '" em ' + tela.titulo + ': ' + tela.opcoes.join(' | '));
+  const r = await x.menu.tocar(o, tela.id);
+  if (r && r.depois) await r.depois();
+  return r;
+}
+
+/** Preenche o pedido de lembrete (amanhã, 15:30, nome) e devolve a tela do resumo. */
+async function lembreteNaTela(x, nome = 'dentista') {
+  await x.menu.abrir('agenda'); await tocarNaTela(x, 'Novo lembrete'); await tocarNaTela(x, 'Amanhã');
+  await tocarNaTela(x, 'Outra hora'); await tocarNaTela(x, 'Tarde'); await tocarNaTela(x, '15h'); await tocarNaTela(x, '15:30');
+  await x.menu.texto(nome);
+  return x.ultima();
+}
+
 test('menu: confirmação vence no toque — clique de 15 dias não executa e avisa; o mesmo toque vale uma vez', async () => {
   const a = menuSimples();
   await a.menu.abrir('avisos'); await a.votar('Desligar todos');
@@ -3986,6 +4003,199 @@ test('menu: "Sim" de formulário alterado depois do resumo não grava nem envia 
   await x.menu.tocar('✅ Sim', novo.id);
   const chamada = x.chamadas.filter((c) => c[0] === 'comecarConversa').pop();
   assert.equal(enviados(), 1); assert.equal(chamada[1].texto, 'segundo texto', 'só o texto que foi mostrado depois da edição');
+});
+
+test('menu: falha no meio do envio não limpa o pedido; desconhecido, falhou, confirmado e concluído são diferentes', async () => {
+  let modo = 'desconhecido', chamadas = 0;
+  const f = { extra: async () => {
+    chamadas += 1;
+    if (modo === 'desconhecido') throw new Error('rede fictícia caiu');
+    if (modo === 'falhou') return '⚠️ o sistema não aceitou';
+    if (modo === 'confirmado') return { canal: 'grupo', entregue: true };
+    return '✅ lembrete criado';
+  } };
+  const a = menuSimples({ menuAvisos: {} }, f);
+  const pedido = () => a.estado.menuAvisos.form;
+  let resumo = await lembreteNaTela(a);
+  assert.match(resumo.titulo, /dentista\?/);
+  assert.ok(pedido());
+  // resultado desconhecido: não limpa, guarda os campos e mostra as três saídas
+  await tocarNaTela(a, 'Sim', resumo);
+  assert.ok(pedido(), 'o formulário não pode sumir antes de saber o desfecho');
+  assert.equal(pedido().desfecho, 'desconhecido');
+  assert.equal(pedido().dados.nome, 'dentista'); assert.equal(pedido().dados.hora, '15:30'); assert.ok(pedido().dados.dia);
+  assert.match(a.ultima().titulo, /Pedido aberto \(número de avisos\)/);
+  assert.match(a.ultima().titulo, /Não sei se a última tentativa terminou/);
+  for (const o of ['⬅️ Voltar', '🔁 Continuar', '✖️ Cancelar']) assert.ok(a.ultima().opcoes.some((x) => x.startsWith(o)), o);
+  assert.equal(chamadas, 1);
+  // o "Sim" do resumo antigo não repete a ação nem apaga os campos
+  await tocarNaTela(a, 'Sim', resumo);
+  assert.equal(chamadas, 1, 'o resumo antigo não executa de novo');
+  assert.ok(pedido()); assert.match(a.ultima().titulo, /Não sei se a última tentativa terminou/);
+  // Continuar gera uma confirmação NOVA com os mesmos dados
+  await tocarNaTela(a, 'Continuar');
+  const novoResumo = a.ultima();
+  assert.notEqual(novoResumo.id, resumo.id);
+  assert.match(novoResumo.titulo, /dentista\?/);
+  assert.equal(pedido().tentativa, 1);
+  // falha conhecida: nada foi feito, campos continuam guardados
+  modo = 'falhou';
+  await tocarNaTela(a, 'Sim', novoResumo);
+  assert.ok(pedido()); assert.equal(pedido().desfecho, 'falhou');
+  assert.match(a.ultima().titulo, /não deu certo/);
+  assert.equal(pedido().dados.nome, 'dentista');
+  // Voltar preserva o texto editado e deixa corrigir antes de uma nova confirmação
+  await tocarNaTela(a, 'Voltar'); assert.match(a.ultima().titulo, /Lembrar de quê/);
+  await a.menu.texto('pagar a conta de luz');
+  assert.equal(pedido().dados.nome, 'pagar a conta de luz');
+  assert.match(a.ultima().titulo, /pagar a conta de luz\?/);
+  // confirmado: só limpa depois e a resposta diz que foi confirmado
+  modo = 'confirmado';
+  await tocarNaTela(a, 'Sim');
+  assert.equal(pedido(), null); assert.match(a.ultima().titulo, /✅ Confirmado \(grupo\): ação concluída/);
+  assert.equal(chamadas, 3);
+  // concluído (sem confirmação de entrega) é separado do confirmado
+  const b = menuSimples({ menuAvisos: {} }, { extra: async () => '✅ lembrete criado' });
+  await lembreteNaTela(b); await tocarNaTela(b, 'Sim');
+  assert.equal(b.estado.menuAvisos.form, null);
+  assert.match(b.ultima().titulo, /✅ lembrete criado/);
+  assert.ok(!/Confirmado/.test(b.ultima().titulo), 'concluído não é o mesmo que entrega confirmada');
+  // Cancelar é o único caminho que descarta os dados
+  const c = menuSimples({ menuAvisos: {} }, f);
+  modo = 'desconhecido';
+  await lembreteNaTela(c); await tocarNaTela(c, 'Sim');
+  await tocarNaTela(c, 'Cancelar');
+  assert.equal(c.estado.menuAvisos.form, null); assert.match(c.ultima().titulo, /Cancelado/);
+});
+
+test('menu: saudação no meio, áudio e mensagem repetida depois de reconectar não perdem o pedido', async () => {
+  const a = menuSimples({ menuAvisos: {} }, { extra: async () => '✅ anotado' });
+  await a.menu.abrir('agenda'); await tocarNaTela(a, 'Novo lembrete'); await tocarNaTela(a, 'Amanhã');
+  const antes = JSON.stringify(a.estado.menuAvisos.form.dados);
+  // saudação: o pedido aberto continua, com Voltar / Continuar / Cancelar
+  assert.equal(await a.menu.texto('bom dia'), true);
+  assert.ok(a.estado.menuAvisos.form, 'saudação não pode limpar o pedido ativo');
+  assert.equal(JSON.stringify(a.estado.menuAvisos.form.dados), antes);
+  assert.match(a.ultima().titulo, /Pedido aberto \(número de avisos\)/);
+  for (const o of ['⬅️ Voltar', '▶️ Continuar', '✖️ Cancelar']) assert.ok(a.ultima().opcoes.some((x) => x.startsWith(o)), o);
+  await tocarNaTela(a, 'Continuar'); assert.match(a.ultima().titulo, /Que horas/);
+  // áudio durante o formulário: a transcrição é a resposta do passo de texto
+  await tocarNaTela(a, 'Outra hora'); await tocarNaTela(a, 'Tarde'); await tocarNaTela(a, '15h'); await tocarNaTela(a, '15:30');
+  await a.menu.texto('audio transcrito: dentista amanhã');
+  assert.match(a.ultima().titulo, /dentista amanhã/);
+  // fala fora do passo, no resumo, também não descarta o pedido
+  await a.menu.texto('uma fala qualquer');
+  assert.ok(a.estado.menuAvisos.form); assert.match(a.ultima().titulo, /Pedido aberto/);
+  // mensagem repetida (reconexão do WhatsApp) não responde o passo seguinte
+  const b = menuSimples({ menuAvisos: {} }, { extra: async () => '✅ anotado' });
+  await b.menu.abrir('agenda'); await tocarNaTela(b, 'Novo lembrete'); await tocarNaTela(b, 'Amanhã');
+  await tocarNaTela(b, 'Outra hora'); await tocarNaTela(b, 'Tarde'); await tocarNaTela(b, '15h'); await tocarNaTela(b, '15:30');
+  await b.menu.texto('dentista');
+  const passo = b.estado.menuAvisos.form.passo;
+  await b.menu.texto('dentista'); assert.match(b.ultima().titulo, /já foi considerada/);
+  assert.equal(b.estado.menuAvisos.form.passo, passo);
+  assert.equal(b.estado.menuAvisos.form.dados.nome, 'dentista');
+  // depois de reiniciar (a conexão caiu e voltou), a repetição continua sem andar o pedido
+  const c = b.reiniciar();
+  await c.menu.texto('dentista'); assert.match(c.ultima().titulo, /já foi considerada/);
+  assert.equal(c.estado.menuAvisos.form.passo, passo);
+  // concluir limpa; a mesma fala reentregue não vira comando novo
+  await tocarNaTela(b, 'Sim');
+  assert.equal(b.estado.menuAvisos.form, null);
+  assert.match(await b.menu.texto('dentista'), /já foi considerada/);
+});
+
+test('canais: as duas portas do dono têm nome e o Slack não se confunde com o grupo', () => {
+  const { portaDe, PORTAS } = require('./canais');
+  assert.deepEqual(PORTAS, { grupo: 'grupo Meu', avisos: 'número de avisos', slack: 'Slack' });
+  assert.equal(portaDe('grupo'), 'grupo Meu');
+  assert.equal(portaDe('avisos'), 'número de avisos');
+  assert.equal(portaDe('slack'), 'Slack');
+  assert.equal(portaDe(), 'grupo Meu');
+  assert.equal(portaDe('número de avisos'), 'número de avisos', 'o próprio rótulo continua valendo');
+  assert.equal(portaDe('qualquer outra coisa'), 'grupo Meu');
+});
+
+test('duas portas do dono: grupo Meu, número de avisos e Slack mostram a origem e não perdem a decisão', async () => {
+  const { definirRemoto } = require('./rascunho');
+  const { criarAgente } = require('./agente');
+  const canais = require('./canais');
+  const contatos = [
+    { apelido: 'caixa', numero: '554700000001', chatId: 'c1', permissao: 'responder' },
+    { apelido: 'nio', numero: '554700000002', chatId: 'c2', permissao: 'responder' },
+  ];
+  const estado = { missoes: {} };
+  const grupo = [], avisos = [], fila = [];
+  let mensagens = [], enviados = [], enviarFalha = false;
+  const t0 = Math.floor(Date.now() / 1000);
+  const msg = (n, body) => ({ id: { _serialized: 'm' + n }, timestamp: t0 + n, fromMe: true, body, type: 'chat', _data: {} });
+  const agente = criarAgente({ cfg: { grupoComando: 'Meu' }, estado, salvarEstado() {}, log() {}, enfileirar: (_, fn) => { fila.push(fn); },
+    opcaoChat: () => false,
+    contatoPorApelido: (a) => contatos.find((c) => c.apelido === a),
+    contatoPorNumero: (n) => contatos.find((c) => c.numero === n),
+    adicionarContato: async (numero, apelido) => { const c = { apelido, numero, chatId: apelido, permissao: 'responder' }; contatos.push(c); return c; },
+    enviar: async (c, texto) => { if (enviarFalha) throw new Error('rede fictícia caiu'); enviados.push([c.apelido, texto]); return true; },
+    wa: {
+      getChats: async () => [{ id: { _serialized: 'grupo@g.us' }, name: 'Meu', isGroup: true }],
+      getChatById: async () => ({ fetchMessages: async () => mensagens }),
+      getContactById: async () => ({ isBusiness: true }),
+      sendMessage: async (_, texto) => { grupo.push(texto); return { id: { _serialized: 'r' + grupo.length } }; },
+    } });
+  const rodar = async () => { while (fila.length) await fila.shift()(); };
+  definirRemoto(async ({ entrada }) => {
+    if (/Canal: mensagem DIRETA/.test(entrada)) return JSON.stringify({ acoes: [{ acao: 'conversar', apelido: 'nio', instrucao: 'pedir o status' }] });
+    if (/Últimas mensagens do grupo/.test(entrada)) {
+      if (/bom dia/.test(entrada)) return JSON.stringify({ acoes: [{ acao: 'responder', texto: 'Bom dia! Tudo certo.' }] });
+      return JSON.stringify({ acoes: [{ acao: 'conversar', apelido: 'caixa', instrucao: 'pedir o status' }] });
+    }
+    if (/Conversa no WhatsApp até agora/.test(entrada)) return /Contato: nio/.test(entrada) ? 'NADA: aguardando' : 'PERGUNTA: Posso pedir o status?';
+    return 'NADA: nada';
+  });
+  try {
+    // porta do grupo "Meu": a conversa nasce lá e a pergunta mostra de onde veio
+    mensagens = [msg(1, 'manda mensagem pra caixa pedindo o status')];
+    await agente.iniciar(); await rodar();
+    assert.equal(estado.missoes.caixa.origem, canais.portaDe('grupo'));
+    assert.ok(estado.missoes.caixa.aguardando);
+    assert.ok(grupo.some((m) => /Pedido pelo grupo Meu/.test(m)), 'a decisão mostra de onde veio a ação');
+    const desde = estado.missoes.caixa.aguardando.desde;
+    // saudação no meio não apaga a decisão que espera o dono
+    mensagens = [msg(1, 'manda mensagem pra caixa pedindo o status'), msg(2, 'bom dia')];
+    estado.relerGrupoAoVoltar = true; agente.retomarDepoisDoLimite(); await rodar();
+    assert.ok(estado.missoes.caixa.aguardando, 'saudação não pode limpar a decisão ativa');
+    assert.equal(estado.missoes.caixa.aguardando.desde, desde);
+    assert.ok(grupo.some((m) => /Bom dia! Tudo certo\./.test(m)));
+    // porta do número de avisos: a resposta sai por lá, nunca no grupo, e a origem fica guardada
+    await agente.pedidoLivre('manda mensagem pro nio pedindo o status', async (t) => avisos.push(t));
+    assert.equal(estado.missoes.nio.origem, canais.portaDe('avisos'));
+    assert.ok(avisos.some((t) => /\*nio\*/.test(t)), 'a resposta do balcão sai pelo próprio número');
+    assert.ok(!grupo.some((m) => /\*nio\*/.test(m)), 'a resposta do balcão não vaza para o grupo');
+    // Slack: falha no meio do envio mantém a decisão; repetir depois não manda duas vezes
+    estado.missoes.nio.aguardando = { texto: 'Posso?', desde: 7, rascunho: 'Oi' };
+    enviarFalha = true;
+    const r1 = await agente.decidirPeloSlack('nio: sim');
+    assert.match(r1, /Não sei se a mensagem para \*nio\* saiu/);
+    assert.ok(estado.missoes.nio.aguardando, 'resultado desconhecido não apaga a decisão');
+    assert.equal(estado.missoes.nio.origem, canais.portaDe('slack'));
+    enviarFalha = false;
+    const r2 = await agente.decidirPeloSlack('nio: sim');
+    assert.match(r2, /Enviei a resposta/);
+    assert.ok(!estado.missoes.nio.aguardando);
+    assert.deepEqual(enviados, [['nio', 'Oi']]);
+    assert.match(await agente.decidirPeloSlack('nio: sim'), /já foi tratada/, 'mensagem repetida depois de reconectar não reenvia');
+    assert.deepEqual(enviados, [['nio', 'Oi']]);
+    // a mesma decisão chega pelo toque do grupo ("Sim caixa") e não pelo Slack
+    estado.missoes.caixa.aguardando = { texto: 'Posso?', desde: 9, rascunho: 'Tudo bem?' };
+    const rv = await agente.votar('Sim caixa', 'grupo');
+    assert.match(rv, /Enviei a resposta/);
+    assert.ok(!estado.missoes.caixa.aguardando);
+    assert.equal(estado.missoes.caixa.origem, canais.portaDe('grupo'));
+    assert.ok(enviados.some(([a, t]) => a === 'caixa' && t === 'Tudo bem?'));
+    // o status mostra a porta de cada pedido
+    const st = await agente.comandoMeta('status', 'status');
+    assert.match(st, /pedido pelo grupo Meu/);
+    assert.match(st, /pedido pelo Slack/);
+  } finally { definirRemoto(null); }
 });
 
 test('menu: as respostas perdem só a parte que manda digitar', () => {
