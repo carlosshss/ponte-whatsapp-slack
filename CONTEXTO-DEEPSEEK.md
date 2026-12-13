@@ -371,3 +371,9 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Parser de encarte** (`ofertas.extrairOfertasDeEncarte`): preço de folheto tem centavo sobrescrito; OCR lê `2190`, `298`, `19.98`. Regra: 3–4 dígitos sem separador = reais+centavos; com separador respeita. Produto = texto antes do preço ou a linha anterior.
 - **Teste real (encarte 5034, 2 páginas)**: PDF 975 KB → 2 páginas → **12 ofertas** extraídas (Maionese 9,56; Moscatel 7,50; Passatempo 9,09...). Qualidade de nome/preço é limitada pela fonte do folheto; o pareamento pode melhorar com o TSV do Tesseract (próximo passo).
 - **Rotina**: 1×/dia + comando `encarte fort`; grava no histórico via `ofertas.registrarLote`.
+
+## 32. 12/12/2026 — pareamento preço↔nome no encarte pelo TSV do Tesseract
+- `ofertas.lerOcrTsv` + `ofertas.extrairOfertasTsv`: usam as coordenadas das palavras (TSV) para casar o preço com o nome **acima** (ou à esquerda), em vez de juntar tudo numa linha só. Deduplica produto+preço e aceita preço de 1 a 4 dígitos (ex.: `9,56`).
+- `fort.js` passou a tentar TSV primeiro e cair no texto cru se não vier nada.
+- **Teste real (encarte 5034, 2 páginas)**: 9 ofertas com TSV (contra 12 do texto cru) — nomes continuam fragmentados porque o folheto usa tipografia/cores fortes; o pareamento melhorou para preços com o nome na linha de cima, mas não resolve tudo.
+- Conclusão prática: para preço confiável, o melhor caminho continua sendo o **print/PDF limpo** enviado pelo dono; o link serve para varredura diária de candidatos.

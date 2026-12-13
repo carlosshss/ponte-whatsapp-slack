@@ -3443,3 +3443,17 @@ test('ofertas: preço de encarte com centavo sobrescrito vira reais', () => {
   assert.match(o[0].produto, /Maionese/i);
   assert.match(o[2].produto, /Óleo/i);
 });
+test('ofertas: TSV casa o preço com o nome do produto da linha de cima', () => {
+  const { extrairOfertasTsv } = require('./ofertas');
+  const w = (bl, pa, li, wo, left, top, txt) => ['5', '1', bl, pa, li, wo, left, top, '10', '10', '95', txt].join('\t');
+  const tsv = [
+    'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext',
+    w(1, 1, 1, 1, 0, 100, 'Maionese'), w(1, 1, 1, 2, 60, 100, 'Hellmanns'),
+    w(1, 1, 2, 1, 0, 160, '"19.98'),
+    w(1, 2, 1, 1, 0, 300, 'Café'), w(1, 2, 1, 2, 40, 300, 'Melitta'), w(1, 2, 1, 3, 90, 300, '9,56'),
+  ].join('\n');
+  const o = extrairOfertasTsv(tsv);
+  assert.deepEqual(o.map((x) => x.preco), [19.98, 9.56]);
+  assert.match(o[0].produto, /Maionese Hellmanns/);
+  assert.match(o[1].produto, /Café Melitta/);
+});
