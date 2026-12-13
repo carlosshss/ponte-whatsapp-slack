@@ -108,7 +108,8 @@ function criarIAEstacao({ base = __dirname, cfg = {}, porta = PORTA_PADRAO, host
         }
       }
       // Lê uma imagem (foto de encarte/promoção) com o Claude, que enxerga a imagem via Read.
-      // Usado só quando o OCR local não conseguiu extrair preço.
+      // Modelo: o mais barato (haiku) por padrão; se ele não achar nenhum item, tenta o sonnet
+      // uma vez (encarte denso às vezes precisa), e o chamador ainda tem o OCR como reserva.
       if (req.method === 'POST' && url.pathname === '/ler-imagem') {
         const c = await lerCorpo(req);
         const img = String(c.imagem || '').trim();
@@ -116,8 +117,15 @@ function criarIAEstacao({ base = __dirname, cfg = {}, porta = PORTA_PADRAO, host
         const claude = acharExe();
         if (!claude) return responderJson(res, 503, { erro: 'Claude não instalado nesta máquina' });
         const prompt = `Abra a imagem "${img}" (use a ferramenta Read) e responda SÓ com JSON, sem texto em volta: {"itens":[{"produto":"nome curto do produto","preco":0}]}. Liste os produtos e preços que aparecem de verdade; se não der para ler, {"itens":[]}. Preço em reais, ex.: 12.90.`;
+        const barato = c.modelo || cfg.modeloVisao || 'haiku';
+        const forte = cfg.modeloVisaoForte || 'sonnet';
+        const perguntar = (modelo) => rasc.perguntarAoClaude(claude, modelo, prompt, 'Você lê encartes de supermercado em fotos e devolve os produtos com preço.', { ferramentas: 'Read', pasta: c.pasta || base, timeoutMs: c.timeoutMs || 180000 });
         try {
-          const texto = await rasc.perguntarAoClaude(claude, c.modelo || 'sonnet', prompt, 'Você lê encartes de supermercado em fotos e devolve os produtos com preço.', { ferramentas: 'Read', pasta: c.pasta || base, timeoutMs: c.timeoutMs || 180000 });
+          let texto = await perguntar(barato);
+          if (!c.modelo && barato !== forte && /"itens"\s*:\s*\[\s*\]/.test(String(texto))) {
+            log(`IA: ${barato} não achou item na imagem; tentando ${forte}`);
+            texto = await perguntar(forte);
+          }
           return responderJson(res, 200, { texto });
         } catch (e) {
           return responderJson(res, e.limiteUso ? 429 : 500, { erro: e.message, limiteUso: !!e.limiteUso, voltaEm: e.voltaEm || null });

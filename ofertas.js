@@ -296,11 +296,13 @@ function extrairOfertasTsv(tsv) {
 }
 
 /** Chama o Claude (pela estação de IA) para ler uma imagem quando o OCR não achou preço. */
-async function lerImagemComClaude(base, imagemRelativa, { timeoutMs = 180000, modelo = 'sonnet' } = {}) {
+async function lerImagemComClaude(base, imagemRelativa, { timeoutMs = 180000, modelo = null } = {}) {
   const token = fs.readFileSync(path.join(base, 'ia', 'token.txt'), 'utf8').trim();
+  const corpo = { imagem: imagemRelativa, pasta: base, timeoutMs };
+  if (modelo) corpo.modelo = modelo; // sem modelo, a estação usa o mais barato (haiku) e escala se precisar
   const r = await fetch('http://127.0.0.1:3993/ler-imagem?token=' + encodeURIComponent(token), {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ imagem: imagemRelativa, pasta: base, timeoutMs, modelo }),
+    body: JSON.stringify(corpo),
   });
   const txt = await r.text();
   let j = {};
