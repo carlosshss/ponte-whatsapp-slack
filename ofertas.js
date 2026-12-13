@@ -182,4 +182,102 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
   return { tique, comando, historico, lista, extrairOfertas, ehMercado: (nome) => !!lojaDoGrupo(nome), lerOcr, registrarLote };
 }
 
-module.exports = { criarOfertas, extrairOfertas, lerOcr, MERCADOS_PADRAO };
+/**
+ * Encarte de mercado tem preço "grande" com centavo sobrescrito: o OCR lê "2190" (21,90),
+ * "298" (2,98), "19.98" ou "1490". Aqui o número vira reais: 3–4 dígitos sem separador são
+ * reais+centavos; com separador, respeita. O produto é o texto antes do preço ou a linha anterior.
+ */
+function extrairOfertasDeEncarte(texto) {
+  const out = [];
+  let pendente = '';
+  for (const linha of String(texto || '').split('\n').map((t) => t.trim()).filter(Boolean)) {
+    const m = linha.match(/(?:R\$\s*)?["“”']?\s*(\d{1,4})(?:[.,](\d{2}))?(?!\d)/);
+    const temLetra = /[A-Za-zÀ-ÿ]{3}/.test(linha);
+    if (!m) { if (temLetra && linha.length < 90) pendente = linha.replace(/["“”']/g, '').trim(); continue; }
+    let preco;
+    if (m[2] != null) preco = Number(m[1] + '.' + m[2]);
+    else {
+      const s = m[1];
+      preco = s.length >= 3 ? Number(s.slice(0, -2) + '.' + s.slice(-2)) : null;
+    }
+    if (!(preco > 0.5 && preco < 3000)) continue;
+    let produto = linha.slice(0, m.index).replace(/R\$\s*$/i, '').replace(/["“”'*•\-–—]+/g, ' ').trim();
+    if (produto.length < 3) produto = pendente;
+    if (produto.length < 3) continue;
+    out.push({ produto: produto.slice(0, 70), preco });
+    pendente = '';
+  }
+  return out;
+}
+
+/** OCR devolvendo as palavras com posição (TSV): permite casar preço com o nome acima dele. */
+function lerOcrTsv(caminho, timeoutMs = 180000) {
+  return new Promise((ok, falha) => {
+    const p = spawn('proot-distro', ['login', 'ubuntu', '--', 'tesseract', caminho, 'stdout', '-l', 'por', 'tsv'], { windowsHide: true });
+    let out = '', err = '', fim = false;
+    const t = setTimeout(() => { if (!fim) { fim = true; try { p.kill(); } catch { /* já foi */ } falha(new Error('OCR (TSV) demorou demais')); } }, timeoutMs);
+    p.stdout.on('data', (d) => (out += d));
+    p.stderr.on('data', (d) => (err += d));
+    p.on('error', (e) => { if (!fim) { fim = true; clearTimeout(t); falha(e); } });
+    p.on('close', (c) => {
+      if (fim) return; fim = true; clearTimeout(t);
+      if (c !== 0 && !out.trim()) return falha(new Error((err || 'OCR falhou').trim().slice(0, 160)));
+      ok(out);
+    });
+  });
+}
+
+/**
+ * Lê o TSV do Tesseract e casa cada preço com o nome do produto logo acima (ou à esquerda),
+ * que é como os encartes são diagramados. É o que conserta o "nome colado no preço" do OCR cru.
+ */
+function extrairOfertasTsv(tsv) {
+  const palavras = [];
+  for (const linha of String(tsv || '').split('\n')) {
+    const c = linha.split('\t');
+    if (c.length < 12 || Number(c[0]) !== 5) continue;
+    const conf = Number(c[10]);
+    const txt = String(c[11] || '').trim();
+    if (!txt || !(conf >= 40)) continue;
+    palavras.push({ k: c[2] + '-' + c[3] + '-' + c[4], topo: Number(c[7]), esq: Number(c[6]), txt });
+  }
+  const porLinha = new Map();
+  for (const p of palavras) {
+    if (!porLinha.has(p.k)) porLinha.set(p.k, { topo: p.topo, itens: [] });
+    porLinha.get(p.k).itens.push(p);
+  }
+  const linhas = [...porLinha.values()].map((g) => {
+    g.itens.sort((a, b) => a.esq - b.esq);
+    return { topo: g.topo, texto: g.itens.map((x) => x.txt).join(' ') };
+  }).sort((a, b) => a.topo - b.topo);
+
+  const precoRe = /^["“”']?(?:r\$)?(\d{1,4})(?:[.,](\d{2}))?["“”']?$/i;
+  const out = [];
+  const vistos = new Set();
+  for (let i = 0; i < linhas.length; i++) {
+    const t = linhas[i].texto;
+    const toks = t.split(/\s+/);
+    const pos = toks.findIndex((x) => precoRe.test(x));
+    if (pos < 0) continue;
+    const m = toks[pos].match(precoRe);
+    const preco = m[2] != null ? Number(m[1] + '.' + m[2]) : (m[1].length >= 3 ? Number(m[1].slice(0, -2) + '.' + m[1].slice(-2)) : null);
+    if (!(preco > 0.5 && preco < 3000)) continue;
+    let produto = toks.slice(0, pos).join(' ').replace(/["“”'*•\-–—]+/g, ' ').replace(/\s+/g, ' ').trim();
+    // nome costuma estar na linha de cima (produto em cima, preço embaixo)
+    if (!/[A-Za-zÀ-ÿ]{3}/.test(produto)) {
+      for (let k = i - 1; k >= 0 && i - k <= 2; k--) {
+        const acima = linhas[k].texto;
+        if (/[A-Za-zÀ-ÿ]{3}/.test(acima) && !precoRe.test(acima)) { produto = acima.replace(/["“”'*•\-–—]+/g, ' ').trim(); break; }
+      }
+    }
+    if (!/[A-Za-zÀ-ÿ]{3}/.test(produto) || produto.length < 4) continue;
+    if (produto.length > 70) produto = produto.slice(0, 70);
+    const chave = produto.toLowerCase() + '|' + preco;
+    if (vistos.has(chave)) continue;
+    vistos.add(chave);
+    out.push({ produto, preco });
+  }
+  return out;
+}
+
+module.exports = { criarOfertas, extrairOfertas, extrairOfertasDeEncarte, extrairOfertasTsv, lerOcr, lerOcrTsv, MERCADOS_PADRAO };

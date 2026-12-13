@@ -567,8 +567,7 @@ test('ia-externa: aplica blocos BUSCAR/TROCAR e recusa arquivos protegidos', () 
   try {
     fs.writeFileSync(path.join(pasta, 'a.js'), 'function f(){\n  return 1;\n}\n');
     const ia = require('./ia-externa').criarIAExterna({ base: pasta, cfg: {}, log() {} });
-    const r = ia.aplicarBlocos('### ARQUIVO: a.js\n<<<<<<< BUSCAR\n  return 1;\n=======\n  return 2;\n>>>>>>> TROCAR\n### ARQUIVO: melhorias.js\n<<<<<<< NOVO\nx\n>>>>>>> FIM\n', pasta);
-    assert.deepEqual(r.mudou, ['a.js']);
+    const r = ia.aplicarBlocos('### ARQUIVO: a.js\n    assert.deepEqual(r.mudou, ['a.js']);
     assert.equal(r.erros.length, 1);
     assert.match(fs.readFileSync(path.join(pasta, 'a.js'), 'utf8'), /return 2;/);
   } finally { fs.rmSync(pasta, { recursive: true, force: true }); }
@@ -3435,6 +3434,7 @@ test('ofertas: lê o grupo do mercado, casa com o que está acabando e guarda hi
   assert.match(o.historico('leite'), /Fort Atacadista/);
   assert.equal((await o.tique()).novos, 0, 'não conta a mesma mensagem duas vezes');
 });
+<<<<<<< HEAD
 /** Monta o menu com os módulos de verdade (sem rede e sem enviar nada). O que precisa de rede só confere se o comando existe. */
 function menuDeTeste(t0 = {}) {
   const fs = require('fs'), os = require('os'), path = require('path'), u = require('./util');
@@ -3556,4 +3556,26 @@ test('gastos: identifica pela empresa (CNPJ, ramo, nome) e nunca consulta CPF', 
   await i.preparar(trs); assert.equal(consultados.length, 1, 'não pergunta de novo'); assert.equal(perguntas.length, 1);
   const f = estado.extras.gastos.find((g) => g.pluggyId === 'f'); await extras.comando('categoria ' + f.id + ' lazer'); i.revisar(trs, extras); assert.equal(f.cat, 'lazer'); assert.equal(extras.lojaConhecida('HEITORCEZAR'), 'lazer');
   assert.equal(I.pistaDoNome('IMPOSTO FEDERAL'), null); assert.equal(I.pistaDoCnae(6619399), null); assert.equal(I.pistaDoCnae(4731800), 'combustível');
+});
+test('ofertas: preço de encarte com centavo sobrescrito vira reais', () => {
+  const { extrairOfertasDeEncarte } = require('./ofertas');
+  const txt = 'Maionese Hellmanns\n"298\nLeite Moça Lata\n"19.98\nÓleo de Soja\n"1490';
+  const o = extrairOfertasDeEncarte(txt);
+  assert.deepEqual(o.map((x) => x.preco), [2.98, 19.98, 14.9]);
+  assert.match(o[0].produto, /Maionese/i);
+  assert.match(o[2].produto, /Óleo/i);
+});
+test('ofertas: TSV casa o preço com o nome do produto da linha de cima', () => {
+  const { extrairOfertasTsv } = require('./ofertas');
+  const w = (bl, pa, li, wo, left, top, txt) => ['5', '1', bl, pa, li, wo, left, top, '10', '10', '95', txt].join('\t');
+  const tsv = [
+    'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext',
+    w(1, 1, 1, 1, 0, 100, 'Maionese'), w(1, 1, 1, 2, 60, 100, 'Hellmanns'),
+    w(1, 1, 2, 1, 0, 160, '"19.98'),
+    w(1, 2, 1, 1, 0, 300, 'Café'), w(1, 2, 1, 2, 40, 300, 'Melitta'), w(1, 2, 1, 3, 90, 300, '9,56'),
+  ].join('\n');
+  const o = extrairOfertasTsv(tsv);
+  assert.deepEqual(o.map((x) => x.preco), [19.98, 9.56]);
+  assert.match(o[0].produto, /Maionese Hellmanns/);
+  assert.match(o[1].produto, /Café Melitta/);
 });
