@@ -449,3 +449,50 @@ i.b1 { background: var(--b1); } i.b2 { background: var(--b2); } i.b3 { backgroun
 .suave > .valor { font-weight: 650; }
 div > span.g.livre { display: block; }
 .barra.saida i { background: var(--saiu); } .barra.entrada i { background: var(--entrou); }
+
+/* gastos: lista completa, filtros, totais e paginação */
+.gastos-resumo .linha { align-items: flex-start; flex-wrap: wrap; gap: 6px 18px; }
+.gastos-resumo .g { font-size: clamp(1.55rem, 4vw, 2.15rem); }
+.gastos-contagem { display: grid; gap: 2px; justify-items: end; text-align: right; }
+.gastos-contagem strong { font-size: .95rem; }
+.gastos-filtros { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 9px 10px; margin: 14px 0 6px; }
+.gastos-filtros label { margin: 0; min-width: 0; }
+.gastos-filtros input, .gastos-filtros select { min-width: 0; width: 100%; margin: 3px 0 0; }
+.gastos-filtros .gastos-busca { grid-column: 1 / -1; }
+.gastos-filtros-rodape { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; min-height: 36px; }
+.gastos-filtros-rodape .leve { min-height: 36px; padding-inline: 6px; color: var(--ok); }
+.gastos-titulo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; margin: 22px 0 5px; }
+.gastos-titulo .suave { font-size: .82rem; font-weight: 560; }
+.gasto-item .linha { align-items: baseline; }
+.gasto-item .nome { font-size: .95rem; }
+.gasto-item .gasto-detalhe { margin-top: 3px; }
+.gasto-item .marcas { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.gasto-item .marcas .etiqueta { margin: 0; }
+.instrucao { margin-top: 8px; color: var(--suave); font-size: .83rem; line-height: 1.45; }
+.instrucao code, .suave code { padding: 1px 5px; border: 1px solid var(--linha); border-radius: 5px; background: var(--fundo); color: var(--tinta); font-size: .82rem; }
+.gastos-paginacao { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 13px; }
+.gastos-paginacao .botoes { margin: 0; }
+.gastos-tamanho { display: flex; align-items: center; gap: 6px; margin: 0; }
+.gastos-tamanho select { min-height: 38px; margin: 0; }
+
+/* cartões: ciclos e totais da leitura */
+.cartoes-totais .linha { align-items: baseline; }
+.cartoes-totais .g { font-size: clamp(1.5rem, 3.6vw, 2rem); }
+.cartoes-ciclos { flex-wrap: wrap; gap: 3px 16px; margin-top: 2px; }
+.cartoes-ciclos span { white-space: nowrap; }
+
+/* casa: faturas e pedidos */
+.casa-titulo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; margin: 22px 0 5px; }
+.casa-titulo .suave { font-size: .82rem; font-weight: 560; }
+
+@media (max-width: 600px) {
+  .gastos-filtros { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gastos-filtros label:nth-of-type(4) { grid-column: 1 / -1; }
+  .gastos-paginacao .botoes { width: 100%; }
+  .gastos-paginacao .botoes button { flex: 1 1 0; }
+  .cartoes-ciclos span { white-space: normal; }
+}
+@media (max-width: 380px) {
+  .gastos-filtros { grid-template-columns: minmax(0, 1fr); }
+  .gastos-filtros label:nth-of-type(4) { grid-column: auto; }
+}
