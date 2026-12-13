@@ -38,6 +38,12 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
   let cacheBanco = { em: 0, dados: null, tentativaEm: 0, motivo: null }, lendoBanco = null;
   /** Resumo de uma falha de leitura do banco: uma linha curta, sem detalhe comprido. */
   const resumoBanco = (e) => String((e && e.message) || e || 'falha na leitura').replace(/\s+/g, ' ').trim().slice(0, 120);
+  /** Idade da leitura dos cartões/faturas: quem grava é o vigia do banco (banco.lerCartoes), separada da do extrato. */
+  function leituraFaturas() {
+    const x = (estado.banco && estado.banco.leituras && estado.banco.leituras.faturas) || {};
+    const validaEm = Number(x.validaEm) || Number(estado.banco && estado.banco.cartoes && estado.banco.cartoes.em) || null;
+    return { validaEm, tentativaEm: Number(x.tentativaEm) || validaEm, motivo: x.motivo ? resumoBanco(x.motivo) : null, idadeMs: validaEm ? Date.now() - validaEm : null };
+  }
   /** O que a tela pode dizer: última leitura válida, última tentativa e o motivo, sem esconder dado velho. */
   function leituraBanco() {
     const validaEm = cacheBanco.em || null, tentativaEm = cacheBanco.tentativaEm || null, motivo = cacheBanco.motivo || null;
@@ -49,6 +55,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
         saldo: cacheBanco.dados && (s || cacheBanco.dados.motivoSaldo)
           ? { validaEm: (s && s.em) || null, tentativaEm: cacheBanco.dados.tentativaEm || tentativaEm, motivo: cacheBanco.dados.motivoSaldo || null, idadeMs: s && s.em ? Date.now() - s.em : null }
           : null,
+        faturas: leituraFaturas(),
       },
     };
   }

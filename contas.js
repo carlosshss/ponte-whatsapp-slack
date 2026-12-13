@@ -146,13 +146,35 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const k = lidos(); if (!k) return null;
     const parcelas = k.lista.flatMap((c) => c.parcelas).sort((a, b) => b.valor - a.valor);
     const tipo = new Map(((estado.extras && estado.extras.gastos) || []).filter((g) => g.pluggyId && g.cat !== 'outros').map((g) => [g.pluggyId, g.cat])); // o tipo que ele já deu à compra
-    const lista = k.lista.map((c) => ({ nome: c.nome, aVista: c.aVista, vence: c.vence, fecha: c.fecha || null, fechada: c.fechada, compras: c.compras ? c.compras.map(({ id, ...x }) => ({ ...x, cat: tipo.get(String(id).slice(0, 40)) || '' })) : null, ajuste: c.ajuste || 0 }));
-    return { em: k.em, lista, parcelas, totalAVista: cent(lista.reduce((s, c) => s + c.aVista, 0)), totalParcelas: cent(parcelas.reduce((s, p) => s + p.valor, 0)), totalFechadas: cent(lista.reduce((s, c) => s + (c.fechada ? c.fechada.falta : 0), 0)) };
+    const lista = k.lista.map((c) => ({
+      nome: c.nome, aVista: c.aVista, vence: c.vence, fecha: c.fecha || null, fechada: c.fechada,
+      compras: c.compras ? c.compras.map(({ id, ...x }) => ({ ...x, cat: tipo.get(String(id).slice(0, 40)) || '' })) : null,
+      ajuste: c.ajuste || 0, conferencia: c.conferencia || null, ciclos: c.ciclos || null,
+    }));
+    return {
+      em: k.em, lista, parcelas,
+      totalAVista: cent(lista.reduce((s, c) => s + c.aVista, 0)), totalParcelas: cent(parcelas.reduce((s, p) => s + p.valor, 0)), totalFechadas: cent(lista.reduce((s, c) => s + (c.fechada ? c.fechada.falta : 0), 0)),
+      leituras: leiturasDoBanco(),
+    };
   }
   function textoCartoes() {
     const k = cartoes(); if (!k) return '';
     const dmy = (iso) => iso.slice(8) + '/' + iso.slice(5, 7);
-    return '\n\n💳 Cartões, sem as parceladas (próxima fatura)\n' + k.lista.map((c) => `• ${c.nome}: ${brl(c.aVista)}${c.vence ? ` (vence ${dmy(c.vence)})` : ''}${c.fechada && c.fechada.falta ? `\n   ⚠️ fatura fechada: ${brl(c.fechada.falta)}, vence ${dmy(c.fechada.vence)}` : ''}`).join('\n')
+    const lf = k.leituras && k.leituras.faturas, em = (lf && lf.validaEm) || k.em;
+    const quando = em ? `faturas lidas em ${quandoDe(em)}, ${idadeDe(em)}` : 'sem leitura das faturas';
+    const falhou = lf && lf.motivo ? `\n⚠️ Última leitura das faturas falhou${lf.tentativaEm ? ` em ${quandoDe(lf.tentativaEm)}` : ''}: ${lf.motivo}.` : '';
+    const linha = (c) => {
+      const valor = c.aVista < 0 ? `crédito de ${brl(-c.aVista)}` : brl(c.aVista);
+      const datas = [c.fecha ? `fecha ${dmy(c.fecha)}` : '', c.vence ? `vence ${dmy(c.vence)}` : ''].filter(Boolean).join(', ');
+      const dif = c.conferencia && c.conferencia.bate === false
+        ? `\n   ⚠️ diferença de ${brl(Math.abs(c.conferencia.diferenca))}: o banco mostra ${brl(c.conferencia.faturaAberta)} e as compras listadas somam ${brl(c.conferencia.somaCompras)}`
+        : '';
+      const fech = c.fechada && c.fechada.falta
+        ? `\n   ⚠️ fatura fechada: ${brl(c.fechada.falta)}${c.fechada.total && Math.abs(c.fechada.total - c.fechada.falta) >= 0.005 ? ` de ${brl(c.fechada.total)}` : ''}${c.fechada.pago ? `, pago ${brl(c.fechada.pago)}` : ''}${c.fechada.fecha ? `, fechou ${dmy(c.fechada.fecha)}` : ''}${c.fechada.vence ? `, vence ${dmy(c.fechada.vence)}` : ''}`
+        : '';
+      return `• ${c.nome}: ${valor}${datas ? ` (${datas})` : ''}${dif}${fech}`;
+    };
+    return `\n\n💳 Cartões, sem as parceladas (próxima fatura; ${quando})${falhou}\n` + k.lista.map(linha).join('\n')
       + (k.parcelas.length ? `\n\n🧾 Compras parceladas: ${brl(k.totalParcelas)} por mês\n` + k.parcelas.map((p) => `• ${p.nome}: ${brl(p.valor)} (${p.numero} de ${p.total})`).join('\n') : '');
   }
 
@@ -547,9 +569,17 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const ehCasa = (x) => !!casaMes && ehPrestacaoCasa(x), despesas = cent(l.filter((x) => x.tipo === 'despesa' && !ehCasa(x)).reduce((s, x) => s + x.valor, 0));
     const doCartao = k ? k.totalAVista + k.totalFechadas : 0, parceladas = cent((k ? k.totalParcelas : 0) + (casaMes ? casaMes.valor : 0));
     const renda = rendaDoMes(hoje);
+    // a conta que saiu da lista continua no painel com valor, data e de onde veio o valor
+    const foraDoCartao = C.lanc.filter((x) => noCartao(x) && x.data.slice(0, 7) >= ant).sort((a, b) => b.data.localeCompare(a.data));
     return {
       mes, entradas: renda.total, renda: renda.partes, despesas, saldo: cent(renda.total - despesas - doCartao - parceladas),
-      cartoes: k ? { ...k, total: cent(doCartao), parceladas, casa: casaMes, foraDaLista: [...new Set(C.lanc.filter((x) => noCartao(x) && x.data.slice(0, 7) >= ant).map((x) => x.nome))] } : null,
+      cartoes: k ? {
+        ...k, total: cent(doCartao), parceladas, casa: casaMes,
+        // os mesmos totais separados por ciclo, para a Visão geral não misturar fatura aberta e fechada
+        ciclos: { aberta: { valor: k.totalAVista }, fechada: { valor: k.totalFechadas }, parcelas: { valor: k.totalParcelas } },
+        foraDaLista: [...new Set(foraDoCartao.map((x) => x.nome))],
+        foraDaListaDetalhe: foraDoCartao.filter((x) => x.data.slice(0, 7) === mes).map((x) => ({ n: x.n, nome: x.nome, valor: x.valor, data: x.data, origem: origemDe(x) })),
+      } : null,
       aPagar: [...l.filter((x) => x.tipo === 'despesa' && !x.pago && !ehCasa(x)), ...prox.filter((x) => !ehCasa(x))].sort(ord).map(curto),
       aReceber: l.filter((x) => x.tipo === 'entrada' && !x.pago).sort(ord).map(curto),
       feitas: l.filter((x) => x.pago).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo })),
