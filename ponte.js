@@ -945,6 +945,8 @@ let melhorias = null;   // pedidos de melhoria pelo grupo (Claude Code numa cóp
 let statusIA = null;    // status dos agentes de IA e tomada de controle pelo DeepSeek
 let iaRemota = null;    // estação de IA (ia.js), quando a IA roda em processo próprio
 let iaExterna = null;   // ChatGPT (Codex) + DeepSeek da ponte: reserva, foto e internet quando o DeepSeek assume
+// Chat do painel: uma instrução só para as três IAs; cada uma tem o histórico em chats/<ia>.jsonl.
+const SISTEMA_CHAT = 'Você conversa com o dono pelo painel da ponte, como um assistente pessoal. Responda em português do Brasil, de forma curta e direta, sem assinatura e sem dizer que é uma IA. Se não souber, diga o que falta para responder.';
 let barbeiro = null;    // Black Barber: horários, marcação e rotina do corte
 let faturas = null;     // faturas que chegam pelo WhatsApp (além das que chegam por e-mail)
 let agentes = null;     // status/reinício/log das estações, para o painel
@@ -2068,6 +2070,18 @@ async function iniciarSlack() {
       }),
       tiposAvisos: require('./avisos').TIPOS,
       iaStatus: () => (statusIA ? statusIA.dados() : null), aoMudarIA: (modo) => (statusIA ? statusIA.mudar(modo) : null),
+      // Chat do painel: escolhe a IA pedida e usa o caminho que a ponte já tem para cada uma.
+      perguntarIA: (nomeIA, entrada) => {
+        if (nomeIA === 'claude') {
+          if (iaRemota) return iaRemota.perguntar({ modelo: cfg.rascunhoModelo, entrada, sistema: SISTEMA_CHAT, timeoutMs: 100000 });
+          const exe = require('./rascunho').acharClaude(cfg);
+          if (!exe) throw new Error('o Claude não está instalado nesta máquina');
+          return require('./rascunho').perguntarAoClaude(exe, cfg.rascunhoModelo, entrada, SISTEMA_CHAT, { timeoutMs: 100000 });
+        }
+        if (nomeIA === 'codex' && ia) return ia.codexTexto(entrada, SISTEMA_CHAT, 100000);
+        if (nomeIA === 'deepseek' && ia) return ia.deepseek([{ role: 'system', content: SISTEMA_CHAT }, { role: 'user', content: entrada }], { maxTokens: 2000, continuacoes: 0, timeoutMs: 100000 });
+        throw new Error('IA indisponível nesta máquina');
+      },
       host: (cfg.painel && cfg.painel.host) || '0.0.0.0', porta: (cfg.painel && cfg.painel.porta) || 3998,
       https: !!process.env.PAINEL_HTTPS, hostsPermitidos: ((cfg.painel && cfg.painel.hosts) || []).map(String),
     }).iniciar();
