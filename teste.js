@@ -272,7 +272,7 @@ test('proteção contra aceitar sem você', () => {
   assert.ok(u.pareceAceite('Confirma o agendamento para sexta às 14h?', 'Confirmo'));
   assert.ok(u.pareceAceite('O plano tem fidelidade de 12 meses. Podemos seguir?', 'pode seguir'));
   assert.ok(!u.pareceAceite('Você é o titular do contrato?', 'Não, o titular é meu pai'));
-  assert.ok(!u.pareceAceite('Qual o seu CPF?', '02633554970'));
+  assert.ok(!u.pareceAceite('Qual o seu CPF?', '12345678909'));
   assert.ok(!u.pareceAceite('Você aceita o seguro?', 'Não, obrigado. Qual o status do protocolo?'));
 });
 
@@ -630,8 +630,8 @@ test('contas de casa: importa sem duplicar, fixas se repetem, paguei/recebi, ven
   assert.match(c.aPagar(hoje), /Net — R\$ 130,00 \(dia 11\) ← hoje/);
   assert.match(c.vencimentos(hoje), /Net R\$ 130,00 \(hoje\)/);
   assert.match(c.aPagar(hoje), /ficaram sem marcar/); // a Net de novembro não conta
-  assert.equal(c.casar(130, '2026-12-12').nome, 'Net'); // saída do banco com o mesmo valor marca como paga
-  assert.equal(c.casar(130, '2026-12-12'), null); // e só uma vez
+  assert.equal(c.casar(130, '2026-12-12', 'Pagamento efetuado|UNIFIQUE').nome, 'Net'); // saída do banco com o mesmo valor e o destinatário certo marca como paga
+  assert.equal(c.casar(130, '2026-12-12', 'Pagamento efetuado|UNIFIQUE'), null); // e só uma vez
   assert.match(c.comando('paguei energia'), /Energia \(R\$ 320,00\) marcada como paga/); // por nome, quando só há uma em aberto
   assert.equal(c.comando('paguei padaria'), null); // sem conta com esse nome: não intercepta a conversa
   assert.match(c.comando('nova conta luz 1.234,50 dia 10'), /Conta nº \d+: luz, R\$ 1\.234,50, todo dia 10/);
@@ -3114,12 +3114,95 @@ test('contas: o banco dá baixa pelo destinatário, acerta o valor e não usa o 
   const l = (n, nome, valor, dia, pago = false) => ({ id: 'i' + n, n, tipo: 'despesa', nome, valor, data: '2026-11-' + dia, pago });
   const estado = { contas: { lanc: [l(1, 'Energia', 350, '10'), l(2, 'Aluguel', 1710, '05'), l(3, 'Financiamento', 200, '10'), l(4, 'Net', 130, '10', true), l(5, 'Curso', 97, '28')] } };
   const c = criarContas({ estado, salvarEstado() {} }), t = (id, v, description, dia = '06') => ({ id, date: `2026-11-${dia}T15:00:00Z`, amount: -v, type: 'DEBIT', description, contaTipo: 'BANK' });
-  const trs = [t('a', 333.28, 'Pagamento efetuado|CELESC DISTRIBUICAO'), t('b', 1710, 'Transferência enviada|SIRLEIA TESTE'), t('c', 872.17, 'Pagamento efetuado|COOPERATIVA DE CREDITO X'), t('d', 129.8, 'Pagamento efetuado|UNIFIQUE'), t('e', 97, 'Pix|CURSOS X', '01')];
+  const trs = [t('a', 333.28, 'Pagamento efetuado|CELESC DISTRIBUICAO'), t('b', 1710, 'Transferência enviada|ALUGUEL SIRLEIA TESTE'), t('c', 872.17, 'Pagamento efetuado|COOPERATIVA DE CREDITO X'), t('d', 129.8, 'Pagamento efetuado|UNIFIQUE'), t('e', 97, 'Pix|CURSOS X', '01')];
   assert.deepEqual(c.conciliar(trs, h).map((x) => x.nome), ['Energia', 'Aluguel'], 'empréstimo de outro valor e curso de data longe ficam em aberto');
   const x = (n) => estado.contas.lanc.find((y) => y.n === n);
   assert.equal(x(1).valor, 333.28); assert.equal(x(1).previsto, 350); assert.equal(x(4).valor, 129.8, 'marcada à mão também ganha o valor do banco'); assert.equal(x(3).pago, false);
   assert.ok(c.jaConciliada('a')); assert.deepEqual(c.conciliar(trs, h), []);
   assert.equal(estado.contas.quemRecebe.aluguel, 'sirleia teste');
+});
+
+test('contas: Pix comum de mesmo valor não baixa a conta de luz; a referência da conta baixa', () => {
+  const { criarContas } = require('./contas'); const h = new Date(2026, 11, 10), avisos = [];
+  const estado = { contas: { lanc: [{ id: 'luz', n: 1, tipo: 'despesa', nome: 'Luz', valor: 150, data: '2026-12-10', pago: false }] } };
+  const c = criarContas({ estado, salvarEstado() {}, enviar: async (t) => { avisos.push(t); } });
+  const t = (id, description, v = 150, dia = '10') => ({ id, date: `2026-12-${dia}`, amount: -v, type: 'DEBIT', description, contaTipo: 'BANK' });
+  assert.deepEqual(c.conciliar([t('p1', 'Transferência enviada|JOSE DA SILVA')], h), [], 'Pix para outra pessoa, mesmo valor e data, não baixa');
+  const luz = estado.contas.lanc[0]; assert.equal(luz.pago, false); assert.equal(estado.contas.quemRecebe.luz, undefined);
+  assert.equal(avisos.length, 1); assert.match(avisos[0], /Não dei baixa em \*Luz\* \(R\$ 150,00\)[\s\S]*paguei 1/, 'pede decisão ao dono');
+  c.conciliar([t('p1', 'Transferência enviada|JOSE DA SILVA')], h); assert.equal(avisos.length, 1, 'leitura repetida não repete a pergunta');
+  const feitas = c.conciliar([t('c1', 'Pagamento efetuado|CELESC DISTRIBUICAO', 153.2)], h);
+  assert.deepEqual(feitas.map((x) => x.nome), ['Luz']); assert.deepEqual([luz.valor, luz.previsto, luz.pago, luz.conciliado], [153.2, 150, true, 'c1']);
+  assert.deepEqual(c.conciliar([t('c1', 'Pagamento efetuado|CELESC DISTRIBUICAO', 153.2)], h), [], 'a mesma saída não baixa duas vezes');
+});
+
+test('contas: duas saídas iguais deixam a conta em aberto e pedem decisão ao dono', () => {
+  const { criarContas } = require('./contas'); const h = new Date(2026, 11, 10), avisos = [];
+  const estado = { contas: { lanc: [{ id: 'e', n: 1, tipo: 'despesa', nome: 'Energia', valor: 150, data: '2026-12-10', pago: false }] } };
+  const c = criarContas({ estado, salvarEstado() {}, enviar: async (t) => { avisos.push(t); } });
+  const t = (id, dia) => ({ id, date: `2026-12-${dia}`, amount: -150, type: 'DEBIT', description: 'Pagamento efetuado|CELESC DISTRIBUICAO', contaTipo: 'BANK' });
+  assert.deepEqual(c.conciliar([t('a', '09'), t('b', '11')], h), []); assert.equal(estado.contas.lanc[0].pago, false);
+  assert.equal(avisos.length, 1); assert.match(avisos[0], /2 saídas do banco podem ser ela/);
+  assert.deepEqual(c.conciliar([t('a', '09'), t('b', '11')], h), []); assert.equal(avisos.length, 1, 'não repete a pergunta');
+  assert.deepEqual(c.conciliar([t('b', '11')], h).map((x) => x.nome), ['Energia'], 'com uma só saída possível, baixa');
+});
+
+test('contas: uma saída que serve para duas contas não baixa nenhuma das duas', () => {
+  const { criarContas } = require('./contas'); const h = new Date(2026, 11, 10), avisos = [];
+  const estado = { contas: { lanc: [
+    { id: 'a', n: 1, tipo: 'despesa', nome: 'Energia', valor: 150, data: '2026-12-10', pago: false },
+    { id: 'b', n: 2, tipo: 'despesa', nome: 'Luz', valor: 150, data: '2026-12-10', pago: false }] } };
+  const c = criarContas({ estado, salvarEstado() {}, enviar: async (t) => { avisos.push(t); } });
+  const p = { id: 'p', date: '2026-12-10', amount: -150, type: 'DEBIT', description: 'Pagamento efetuado|CELESC DISTRIBUICAO', contaTipo: 'BANK' };
+  assert.deepEqual(c.conciliar([p], h), []); assert.equal(estado.contas.lanc.every((l) => !l.pago), true, 'não escolhe uma das duas');
+  assert.equal(avisos.length, 2); assert.match(avisos[0], /também pode ser de outra conta[\s\S]*paguei 1/);
+});
+
+test('contas: saída no cartão não baixa conta nem com o destinatário certo', () => {
+  const { criarContas } = require('./contas'); const h = new Date(2026, 11, 10);
+  const estado = { contas: { lanc: [{ id: 'net', n: 1, tipo: 'despesa', nome: 'Net', valor: 130, data: '2026-12-10', pago: false }] } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  const card = { id: 'cc', date: '2026-12-10', amount: -130, type: 'DEBIT', description: 'Pagamento efetuado|UNIFIQUE', contaTipo: 'CREDIT' };
+  assert.deepEqual(c.conciliar([card], h), []); assert.equal(c.casar(130, '2026-12-10', card), null); assert.equal(estado.contas.lanc[0].pago, false);
+  assert.deepEqual(c.conciliar([{ ...card, id: 'bk', contaTipo: 'BANK' }], h).map((x) => x.nome), ['Net'], 'na conta, com a referência, baixa');
+});
+
+test('contas: casar só dá baixa com o destinatário ou a referência, e não escolhe entre duas contas', () => {
+  const { criarContas } = require('./contas');
+  const estado = { contas: { lanc: [
+    { id: 'a', n: 1, tipo: 'despesa', nome: 'Energia', valor: 150, data: '2026-12-10', pago: false },
+    { id: 'b', n: 2, tipo: 'despesa', nome: 'Luz', valor: 150, data: '2026-12-10', pago: false }] } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  assert.equal(c.casar(150, '2026-12-10'), null, 'valor e data sozinhos não bastam');
+  assert.equal(c.casar(150, '2026-12-10', 'Transferência enviada|JOSE DA SILVA'), null, 'destinatário diferente não baixa');
+  assert.equal(estado.contas.lanc.every((l) => !l.pago), true);
+  assert.equal(c.casar(150, '2026-12-10', 'Pagamento efetuado|CELESC DISTRIBUICAO'), null, 'duas contas com a mesma referência: não escolhe');
+  assert.equal(estado.contas.lanc.every((l) => !l.pago), true);
+  estado.contas.lanc[1].pago = true;
+  assert.equal(c.casar(150, '2026-12-10', 'Pagamento efetuado|CELESC DISTRIBUICAO').nome, 'Energia');
+});
+
+test('contas: conciliação na virada do mês, estimativa x fatura, baixa manual e leitura repetida', () => {
+  const { criarContas } = require('./contas'); const h = new Date(2027, 0, 2);
+  const estado = { contas: { lanc: [
+    { id: 'a', n: 1, tipo: 'despesa', nome: 'Energia', valor: 333.28, previsto: 320, data: '2027-01-05', pago: false, estimado: true, daFatura: true },
+    { id: 'b', n: 2, tipo: 'despesa', nome: 'Agua', valor: 90, data: '2027-01-10', pago: true },
+    { id: 'c', n: 3, tipo: 'despesa', nome: 'Net', valor: 130, data: '2026-12-31', pago: false }] } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  const t = (id, data, description, v) => ({ id, date: data, amount: -v, type: 'DEBIT', description, contaTipo: 'BANK' });
+  assert.deepEqual(c.conciliar([t('d1', '2026-12-31', 'Pagamento efetuado|CELESC DISTRIBUICAO', 333.28)], h), [], 'pagamento de dezembro não baixa a conta de janeiro');
+  const feitas = c.conciliar([t('j1', '2027-01-06', 'Pagamento efetuado|CELESC DISTRIBUICAO', 333.28)], h);
+  assert.deepEqual(feitas.map((x) => x.nome), ['Energia']);
+  const energia = estado.contas.lanc[0];
+  assert.deepEqual([energia.valor, energia.previsto, energia.pago, energia.conciliado], [333.28, 320, true, 'j1'], 'a fatura manda no valor; o previsto fica guardado');
+  const feitas2 = c.conciliar([t('j1', '2027-01-06', 'Pagamento efetuado|CELESC DISTRIBUICAO', 333.28), t('j2', '2027-01-10', 'Pagamento efetuado|CASAN', 92.4)], h);
+  assert.deepEqual(feitas2, [], 'conta marcada à mão não é baixada de novo');
+  const agua = estado.contas.lanc[1];
+  assert.deepEqual([agua.valor, agua.previsto, agua.conciliado, agua.pago], [92.4, 90, 'j2', true], 'estimativa de 90 vira 92,40 do banco');
+  const antes = JSON.stringify(estado.contas.lanc);
+  assert.deepEqual(c.conciliar([t('j1', '2027-01-06', 'Pagamento efetuado|CELESC DISTRIBUICAO', 333.28), t('j2', '2027-01-10', 'Pagamento efetuado|CASAN', 92.4)], h), []);
+  assert.equal(JSON.stringify(estado.contas.lanc), antes, 'leitura repetida não mexe em nada');
+  assert.equal(estado.contas.lanc[2].pago, false, 'conta do mês anterior continua em aberto');
 });
 
 test('contas: livre = em conta menos contas em aberto e próximas faturas', () => {
@@ -3532,6 +3615,156 @@ test('menu: pedido em passos grava certo, só uma vez, e toque antigo não vira 
   for (let i = 0; i < 4; i++) { ultima().opcoes.filter((o) => /^g\d/.test(o)).forEach((o) => ids.add(o)); if (ultima().opcoes.some((o) => /Ver mais/.test(o))) await toca('Ver mais'); } assert.equal(ids.size, 30);
 });
 
+/** Menu pequeno, sem módulos: prazo, confirmação e reinício. `reiniciar()` leva o estado para JSON e volta. */
+let enqueteSeq = 0;
+function menuSimples(estado = { menuAvisos: {} }, f = {}) {
+  const telas = [], feitos = [];
+  const menu = require('./menu').criarMenu({
+    estado, salvarEstado() {}, log: () => {},
+    cmd: async (texto) => { feitos.push(texto); return 'ok'; },
+    perguntar: async (titulo, opcoes) => { const id = 'q' + (++enqueteSeq); telas.push({ id, titulo, opcoes }); return id; },
+    f,
+  });
+  const ultima = () => telas[telas.length - 1];
+  const votar = async (trecho, tela = ultima(), quem) => {
+    const o = tela.opcoes.find((x) => x.includes(trecho));
+    assert.ok(o, 'não achei "' + trecho + '" em ' + tela.titulo + ': ' + tela.opcoes.join(' | '));
+    const r = await menu.tocar(o, tela.id, quem);
+    if (r && r.depois) await r.depois();
+    return r;
+  };
+  return { menu, estado, telas, feitos, ultima, votar, reiniciar: () => menuSimples(JSON.parse(JSON.stringify(estado)), f) };
+}
+
+test('menu: confirmação vence no toque — clique de 15 dias não executa e avisa; o mesmo toque vale uma vez', async () => {
+  const a = menuSimples();
+  await a.menu.abrir('avisos'); await a.votar('Desligar todos');
+  const conf = a.ultima(); assert.match(conf.titulo, /Desligar todos os avisos/);
+  for (const k of ['em', 'expiraEm']) a.estado.menuAvisos.telas[conf.id][k] -= 15 * 864e5;
+  await a.votar('Sim, desligar todos', conf);
+  assert.match(a.ultima().titulo, /venceu[\s\S]*Nada foi feito/);
+  assert.deepEqual(a.feitos, [], 'enquete de 15 dias não chama comando nenhum');
+  // tela comum também é conferida no toque, não só na próxima tela aberta
+  await a.menu.abrir('avisos'); const velha = a.ultima();
+  for (const k of ['em', 'expiraEm']) a.estado.menuAvisos.telas[velha.id][k] -= 15 * 864e5;
+  await a.votar('Ligar todos', velha);
+  assert.match(a.ultima().titulo, /venceu/); assert.deepEqual(a.feitos, []);
+
+  // dentro do prazo: executa uma vez; tocar de novo não executa
+  const b = menuSimples();
+  await b.menu.abrir('avisos'); await b.votar('Desligar todos');
+  const c = b.ultima();
+  await b.votar('Sim, desligar todos', c);
+  assert.deepEqual(b.feitos, ['avisos todos desligar']);
+  await b.votar('Sim, desligar todos', c);
+  assert.match(b.ultima().titulo, /já foi respondido/);
+  assert.deepEqual(b.feitos, ['avisos todos desligar'], 'voto repetido não executa duas vezes');
+
+  // reinício: o estado volta do JSON. O já respondido continua respondido; o que esperava decisão continua valendo
+  const b2 = b.reiniciar();
+  await b2.votar('Sim, desligar todos', c);
+  assert.match(b2.ultima().titulo, /já foi respondido/, 'depois de reiniciar o toque antigo não volta a valer');
+  assert.deepEqual(b2.feitos, []);
+  const d = menuSimples();
+  await d.menu.abrir('avisos'); await d.votar('Desligar todos');
+  const pendente = d.ultima(), d2 = d.reiniciar();
+  await d2.votar('Sim, desligar todos', pendente);
+  assert.deepEqual(d2.feitos, ['avisos todos desligar'], 'decisão pendente sobrevive ao reinício');
+  // o vencido continua vencido depois de reiniciar (o estado foi para JSON e voltou)
+  const f = menuSimples();
+  await f.menu.abrir('avisos'); await f.votar('Desligar todos');
+  const vencida = f.ultima();
+  for (const k of ['em', 'expiraEm']) f.estado.menuAvisos.telas[vencida.id][k] -= 15 * 864e5;
+  const f2 = f.reiniciar();
+  await f2.votar('Sim, desligar todos', vencida);
+  assert.match(f2.ultima().titulo, /venceu/); assert.deepEqual(f2.feitos, [], 'reinício não ressuscita pedido vencido');
+  // o "Não" encerra a confirmação: depois dele, o Sim da mesma enquete não executa
+  const e = menuSimples();
+  await e.menu.abrir('avisos'); await e.votar('Desligar todos');
+  const recusa = e.ultima();
+  await e.votar('Não', recusa); await e.votar('Sim, desligar todos', recusa);
+  assert.match(e.ultima().titulo, /já foi respondido/); assert.deepEqual(e.feitos, []);
+});
+
+test('menu: confirmação só vale para a operação, o destinatário e o texto que foram mostrados', async () => {
+  let contatos = ['caixa', 'nio'];
+  const a = menuSimples({ menuAvisos: {} }, { contatos: () => contatos });
+  await a.menu.abrir('empresas'); await a.votar('Cobrar uma resposta'); await a.votar('caixa');
+  const c1 = a.ultima(); assert.match(c1.titulo, /Mandar mensagem para caixa/);
+  await a.menu.abrir('empresas'); await a.votar('Cobrar uma resposta'); await a.votar('nio');
+  const c2 = a.ultima(); assert.match(c2.titulo, /Mandar mensagem para nio/);
+  assert.equal(await a.menu.tocar('📣 Sim, cobrar nio', c1.id), null, 'opção de outro destinatário não existe nesta confirmação');
+  await a.votar('Sim, cobrar caixa', c1);
+  assert.deepEqual(a.feitos, ['cobra caixa'], 'o Sim de um não executa o outro');
+  await a.votar('Sim, cobrar nio', c2);
+  assert.deepEqual(a.feitos, ['cobra caixa', 'cobra nio']);
+  // o destinatário saiu da lista depois de gerar o Sim: a confirmação não executa mais nada
+  await a.menu.abrir('empresas'); await a.votar('Cobrar uma resposta'); await a.votar('caixa');
+  const c3 = a.ultima(); contatos = ['nio'];
+  await a.votar('Sim, cobrar caixa', c3);
+  assert.match(a.ultima().titulo, /mudou desde que eu perguntei/);
+  assert.deepEqual(a.feitos, ['cobra caixa', 'cobra nio'], 'operação cujo destinatário mudou não vale');
+});
+
+test('menu: voto de outro remetente não vale para a confirmação', async () => {
+  const a = menuSimples();
+  await a.menu.abrir('avisos');
+  await a.votar('Desligar todos', a.ultima(), 'dono');
+  const conf = a.ultima();
+  await a.votar('Sim, desligar todos', conf, 'outra pessoa');
+  assert.match(a.ultima().titulo, /não é desta conversa/);
+  assert.deepEqual(a.feitos, [], 'voto de outro remetente não executa');
+  await a.votar('Sim, desligar todos', conf, 'dono');
+  assert.deepEqual(a.feitos, ['avisos todos desligar']);
+});
+
+test('menu: aviso chegando enquanto uma decisão aguarda não a invalida nem a executa', async () => {
+  const a = menuSimples();
+  await a.menu.abrir('avisos'); await a.votar('Desligar todos');
+  const conf = a.ultima();
+  // um aviso do número de avisos (enquete que não é do menu) chega no meio
+  a.telas.push({ id: 'aviso-de-agua', titulo: 'Hora de beber água. Quanto bebeu?', opcoes: ['Bebi 250 ml', 'Bebi 500 ml'] });
+  assert.equal(await a.menu.tocar('Bebi 500 ml', 'aviso-de-agua'), null, 'enquete de aviso não é do menu');
+  await a.menu.abrir('principal'); // e o dono abriu outra tela enquanto decidia
+  await a.votar('Sim, desligar todos', conf);
+  assert.deepEqual(a.feitos, ['avisos todos desligar'], 'a decisão pendente não se perdeu');
+  await a.votar('Sim, desligar todos', conf);
+  assert.deepEqual(a.feitos, ['avisos todos desligar'], 'e continua valendo uma vez só');
+});
+
+test('menu: "Sim" de formulário alterado depois do resumo não grava nem envia o texto novo', async () => {
+  const x = menuDeTeste();
+  // gasto: o resumo antigo não pode gravar o valor novo
+  await x.menu.abrir('dinheiro'); await x.toca('Anotar um gasto'); await x.toca('Lazer');
+  const valor = x.ultima();
+  await x.toca('Outro valor'); await x.menu.texto('50');
+  const resumoVelho = x.ultima(); assert.match(resumoVelho.titulo, /50,00 em lazer/);
+  await x.menu.tocar('R$ 100,00', valor.id); // volta e muda o valor: nasce outro resumo
+  const resumoNovo = x.ultima(); assert.match(resumoNovo.titulo, /100,00 em lazer/);
+  await x.menu.tocar('✅ Sim', resumoVelho.id);
+  assert.match(x.ultima().titulo, /mudou depois que mostrei o resumo/);
+  assert.equal(x.estado.extras.gastos.length, 1, 'o resumo antigo não gravou nada');
+  await x.menu.tocar('✅ Sim', resumoNovo.id);
+  assert.equal(x.estado.extras.gastos.length, 2); assert.equal(x.estado.extras.gastos[1].valor, 100);
+
+  // contato pessoal: o texto editado depois do resumo não pode ser enviado pelo Sim antigo
+  await x.menu.abrir('resolver'); await x.toca('caixa');
+  const tipo = x.ultima();
+  await x.toca('Outro assunto'); await x.toca('Carlos'); await x.menu.texto('primeiro texto');
+  const velho = x.ultima(); assert.match(velho.titulo, /sobre: primeiro texto/);
+  const outroAssunto = tipo.opcoes.find((o) => o.includes('Outro assunto'));
+  await x.menu.tocar(outroAssunto, tipo.id); await x.toca('Carlos'); await x.menu.texto('segundo texto');
+  const novo = x.ultima(); assert.match(novo.titulo, /sobre: segundo texto/);
+  const enviados = () => x.chamadas.filter((c) => c[0] === 'comecarConversa').length;
+  assert.equal(enviados(), 0);
+  await x.menu.tocar('✅ Sim', velho.id);
+  assert.match(x.ultima().titulo, /mudou depois que mostrei o resumo/);
+  assert.equal(enviados(), 0, 'nada foi falado com o contato antes do Sim do texto certo');
+  await x.menu.tocar('✅ Sim', novo.id);
+  const chamada = x.chamadas.filter((c) => c[0] === 'comecarConversa').pop();
+  assert.equal(enviados(), 1); assert.equal(chamada[1].texto, 'segundo texto', 'só o texto que foi mostrado depois da edição');
+});
+
 test('menu: as respostas perdem só a parte que manda digitar', () => {
   const { semDicas } = require('./menu');
   assert.equal(semDicas('✅ Conta nº 3: Luz, R$ 10,00, todo dia 5. Para desfazer: *apagar conta 3*.'), '✅ Conta nº 3: Luz, R$ 10,00, todo dia 5.');
@@ -3682,4 +3915,22 @@ test('gastos sem tipo: mostra dia, hora, cidade e a compra vizinha; estorno sem 
 });
 
 require('./teste-casa');
+
+test('privacidade: nenhum CPF escrito no código-fonte', () => {
+  const fs = require('fs'), path = require('path');
+  const valido = (d) => {
+    if (!/^\d{11}$/.test(d) || /^(\d)\1{10}$/.test(d)) return false;
+    const calc = (ate) => { let s = 0; for (let i = 0; i < ate; i++) s += Number(d[i]) * (ate + 1 - i); const r = (s * 10) % 11; return r === 10 ? 0 : r; };
+    return calc(9) === Number(d[9]) && calc(10) === Number(d[10]);
+  };
+  for (const f of ['agente.js', 'ponte.js', 'melhorias.js', 'menu.js', 'contas.js', 'banco.js']) {
+    const src = fs.readFileSync(path.join(__dirname, f), 'utf8');
+    const cands = new Set([
+      ...(src.match(/(?<!\d)\d{11}(?!\d)/g) || []),
+      ...((src.match(/(?<!\d)\d{3}\.\d{3}\.\d{3}-\d{2}(?!\d)/g) || []).map((x) => x.replace(/\D/g, ''))),
+    ]);
+    assert.ok(![...cands].some(valido), `${f} tem um CPF no fonte; use o fluxo dados_perfil`);
+  }
+});
+
 require('./teste-t0016');

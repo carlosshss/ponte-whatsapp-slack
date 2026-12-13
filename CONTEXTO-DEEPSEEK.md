@@ -252,7 +252,7 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **`fluxo.js`** (puro, testado): classifica cada lançamento das contas em entre / aplicacao / fatura / estorno / minha / real. Invariante: entrou - saiu - guardou = variação do extrato. Conferido com 4 meses reais, centavo por centavo. O cartão conta quando a fatura é paga.
 - **Armadilhas**: a InfinitePay chama de "Outros" o rendimento que vai e volta; a categoria "Same person transfer" da Pluggy marca gente que não é o dono (não usar); o salário chega como Pix do próprio dono (conta não ligada), então a diferença líquida entra como "Das suas outras contas e da casa"; par de Pix só vale se o dono ou alguém da casa aparece num dos lados.
 - **Pessoas da casa**: o painel pergunta por toque quando alguém manda e recebe muito; resposta em `estado.fin.nossos/outros` (`financas.contaNossa`). Da casa = só a diferença conta.
-- **Baixa automática** (`contas.conciliar`): casa conta do mês com a saída pelo destinatário (Celesc, Casan, Unifique, Caixa habitação) ou pelo valor; acerta o valor e guarda o previsto; aprende quem recebe em `C.quemRecebe`.
+- **Baixa automática** (`contas.conciliar`): casa conta do mês com a saída pelo destinatário (Celesc, Casan, Unifique, Caixa habitação), pelo destinatário aprendido ou pela referência no texto (ex.: "aluguel"); valor e data iguais sozinhos **não** baixam mais. Acerta o valor e guarda o previsto; aprende quem recebe em `C.quemRecebe` só quando a descrição traz a referência da conta junto. Com duas saídas ou duas contas possíveis, deixa em aberto e avisa o dono (`C.conciliacao`; ele confirma com *paguei N*). `casar(valor, data, transação)` usa a mesma regra e recusa saída do cartão.
 - **Livre agora** (`contas.livre`, comandos *livre* / *quanto posso gastar*): em conta - contas em aberto - próximas faturas e parceladas. O guardado (`/investments`) aparece, mas não entra. *mes a mes* manda o resumo por texto.
 
 ## 24. 12/12/2026 — busca das contas de casa (`contas-busca.js`)
@@ -409,3 +409,13 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - Nada é enviado antes do Sim. Com pessoa, a conversa aberta pelo menu mostra até a primeira mensagem (`m.peloMenu`).
 - `pedirDecisao` abre a tela `conversa:<apelido>` (Sim, Não, Dizer outra coisa). Cada pergunta é reconhecida por `aguardando.desde`: toque em pergunta antiga não decide a nova.
 - `m.perfil` vale só naquela conversa; não muda o perfil do contato.
+
+## 35. 13/12/2026 — revisão do Codex (Financeiro e WhatsApp): 3 itens fechados
+Documento de origem: `Documents\Codex\2026-12-12\...\outputs\Financeiro-e-WhatsApp-para-Claude.md` (5 fluxos financeiros + 5 de WhatsApp). Feitos e mesclados no master:
+
+- **Financeiro #1 (conciliação) — `7d6e474`**: `contas.conciliar` e `contas.casar` só dão baixa quando o **destinatário** (Celesc/Casan/Unifique/concessionária), o destinatário aprendido ou a **referência** no texto (ex.: "aluguel") sustenta o vínculo. Valor+data iguais sozinhos não bastam. Com 2+ saídas possíveis ou 1 saída que serve para 2 contas: fica em aberto e avisa o dono uma vez (`C.conciliacao`; confirma com `paguei N`). `banco.js` passa a transação para `casar`, que também recusa `contaTipo: 'CREDIT'`.
+- **WhatsApp #1 (confirmação) — `2e239d2`**: `menu.tocar` valida prazo **no toque** (tela 14 dias; confirmação 30 min), amarra a confirmação a operação + destinatário + texto + versão exibida, impede reexecução (`T.usado` persistido), voto de outro remetente não vale e formulário alterado depois do "Sim" não grava. Confirmação vencida avisa "Nada foi feito" (fail closed).
+- **WhatsApp #2 (privacidade) — `101aad3`**: CPF real retirado de `agente.js` (perfil inicial grava só o nome; CPF entra pelo fluxo `dados_perfil`) e do `teste.js` (virou fictício). Novo teste varre agente/ponte/melhorias/menu/contas/banco e falha se houver CPF válido no fonte (validação de dígito).
+- **Testes**: **192 passando, 0 falhando** no master após os três merges (`7bfa896`, `b2b43e5`, `3eda9ab`).
+- **Ainda faltam do documento**: financeiro #2 (gastos/notas/extrato × banco), #3 (idade do saldo/faturas no painel), #4 (cartões e parcelas), #5 (faturas/pedidos da casa); WhatsApp #2 (propagar resultado real de `avisos.entregar`/`agente.noGrupo`), #3 (navegação/pedidos/retomada), #4 (respostas e erros), #5 (mídia/pessoas).
+- **Publicação no S20**: pela regra 2c, só com `node publicar.js --quem deepseek` + ok explícito do dono; ainda **não publicado**.
