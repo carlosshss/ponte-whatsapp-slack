@@ -342,6 +342,36 @@ Confira o frete no anúncio.`);
 
   const norm = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
   const parseData = (d) => { const m = String(d || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (!m) return null; const a = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]); return `${a}-${String(m[2]).padStart(2, '0')}-${String(m[1]).padStart(2, '0')}`; };
+  const chaveLoja = (x) => norm(x).replace(/[^a-z0-9]/g, '');
+  const mesmaLoja = (a, b) => { const x = chaveLoja(a), y = chaveLoja(b); return x.length >= 3 && y.length >= 3 && (x.startsWith(y) || y.startsWith(x)); };
+  const gastos = () => (estado.extras && estado.extras.gastos) || [];
+  /** Compra do banco que já é esta nota: mesmo total, loja parecida e data perto (a nota pode ser do dia anterior). */
+  function compraDoBanco(loja, dia, total) {
+    return gastos().filter((g) => g && g.banco && g.pluggyId && !g.documento && !g.nota
+      && Math.abs((Number(g.valor) || 0) - total) < 0.015 && Math.abs((new Date(g.dia) - new Date(dia)) / 86400000) <= 1 && mesmaLoja(g.estab || g.desc, loja))
+      .sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0))[0] || null;
+  }
+  /** O banco já mostrou essa compra estornada: a nota não volta a somar. */
+  function compraCancelada(loja, dia, total) {
+    const B = estado.banco || {};
+    return [...(B.canceladas || []), ...(B.estornos || [])].some((c) => c && Math.abs(Number(c.valor) - total) < 0.015 && Math.abs((new Date(c.dia || c.data) - new Date(dia)) / 86400000) <= 60 && mesmaLoja(c.loja, loja));
+  }
+  /** A nota é o documento da compra que o banco já lançou: liga as duas pontas e divide o gasto pelas categorias da nota. */
+  function vincularNotaACompra(g, porCat, chave, loja, total) {
+    const vinculo = { tipo: 'nota', chave, auto: true, em: Date.now() };
+    g.nota = true; g.documento = chave; g.documentoTotal = Math.round(total * 100) / 100; g.loja = String(loja || '').slice(0, 60); g.vinculo = vinculo;
+    if (g.confirmado) return; // categoria escolhida à mão continua valendo
+    const cats = Object.entries(porCat).filter(([, v]) => v > 0);
+    if (!cats.length) return;
+    const [primeira, ...resto] = cats;
+    g.valor = Math.round(primeira[1] * 100) / 100; g.cat = primeira[0]; g.estab = g.estab || g.loja; g.desc = g.desc || g.estab; g.confirmado = true;
+    for (const [cat, valor] of resto) {
+      adicionarGasto(Math.round(valor * 100) / 100, cat, `nota ${g.loja}`.trim(), {
+        dia: g.dia, nota: true, documento: chave, documentoTotal: g.documentoTotal, loja: g.loja,
+        banco: true, pluggyId: g.pluggyId, confirmado: true, vinculo: { ...vinculo },
+      });
+    }
+  }
 
   /** Foto (ou PDF) de nota fiscal/cupom: lança os gastos por categoria, guarda os itens e oferece vigiar preços. */
   async function registrarNota(m, legenda = '') {
@@ -361,20 +391,29 @@ Confira o frete no anúncio.`);
     const total = Number(j.total) || itens.reduce((a, x) => a + Number(x.preco_total), 0);
     const chave = `${norm(j.loja)}|${dia}|${total.toFixed(2)}`;
     if (M.notas.includes(chave)) return `🧾 Essa nota (${j.loja || 'sem nome'}, ${brl(total)}) já foi lançada antes. Não somei de novo.`;
+    // A compra pode já ter chegado pelo banco: a nota é o documento dela, não um gasto novo.
+    const compra = compraDoBanco(j.loja, dia, total);
+    if (!compra && compraCancelada(j.loja, dia, total)) {
+      M.notas.push(chave); M.notas = M.notas.slice(-300); salvarEstado();
+      return `🧾 *${j.loja || 'Nota'}* (${dia.split('-').reverse().join('/')}): ${brl(total)}. O banco já mostrou essa compra estornada; não somei de novo.`;
+    }
     M.notas.push(chave); M.notas = M.notas.slice(-300);
     const porCat = {};
-    for (const x of itens) { const c = x.categoria || 'mercado'; porCat[c] = (porCat[c] || 0) + Number(x.preco_total); }
-    for (const [c, v] of Object.entries(porCat)) adicionarGasto(Math.round(v * 100) / 100, c, `nota ${j.loja || ''}`.trim(), { dia, nota: true });
+    for (const x of itens) { const c = String(x.categoria || 'mercado').trim().toLowerCase(); porCat[c] = (porCat[c] || 0) + Number(x.preco_total); }
+    if (compra) vincularNotaACompra(compra, porCat, chave, j.loja, total);
+    const amarrada = !!compra;
+    if (!compra) for (const [c, v] of Object.entries(porCat)) adicionarGasto(Math.round(v * 100) / 100, c, `nota ${j.loja || ''}`.trim(), { dia, nota: true, documento: chave, documentoTotal: Math.round(total * 100) / 100, loja: String(j.loja || '').slice(0, 60) });
     for (const x of itens) M.compras.push({ dia, loja: j.loja || '', nome: String(x.nome).slice(0, 80), qtd: Number(x.qtd) || 1, un: x.un || 'un', total: Number(x.preco_total), cat: x.categoria || 'mercado', pacote_qtd: Number(x.pacote_qtd) || 0, pacote_un: x.pacote_un || '' });
     M.compras = M.compras.slice(-2500);
     M.notaPend = itens.slice().sort((a, b) => b.preco_total - a.preco_total).slice(0, 12);
     aoComprar(itens.map((x) => String(x.nome)));
     salvarEstado();
     const resumo = `🧾 *${j.loja || 'Nota'}* (${dia.split('-').reverse().join('/')}): ${brl(total)}, ${itens.length} itens.`;
+    const feito = amarrada ? 'Essa compra já estava lançada pelo banco; liguei a nota a ela e não somei de novo.' : 'Lancei nos gastos do mês.';
     const lista = M.notaPend.map((x, i) => `${i + 1}. ${x.nome} — ${brl(x.preco_total)}`);
     if (M.notaPend.length) perguntar(`Vigiar preço na internet? ${M.notaPend.slice(0, 3).map((x, i) => `${i + 1} ${String(x.nome).slice(0, 25)}`).join(', ')}`, [...M.notaPend.slice(0, 3).map((_, i) => `Vigiar item ${i + 1}`), 'Não vigiar']).catch(() => false);
-    if (!opcaoChat('detalhes')) return textoCurto([`${resumo} Lancei nos gastos do mês.`, ...lista.slice(0, 2), 'Para vigiar o preço, responda *vigiar 1*.']);
-    return `${resumo}\n${Object.entries(porCat).map(([c, v]) => `• ${c}: ${brl(v)}`).join('\n')}\nLancei nos gastos do mês.\n\nMaiores itens (para vigiar preço na internet, responda *vigiar 1 3*):\n${lista.join('\n')}`;
+    if (!opcaoChat('detalhes')) return textoCurto([`${resumo} ${feito}`, ...lista.slice(0, 2), 'Para vigiar o preço, responda *vigiar 1*.']);
+    return `${resumo}\n${Object.entries(porCat).map(([c, v]) => `• ${c}: ${brl(v)}`).join('\n')}\n${feito}\n\nMaiores itens (para vigiar preço na internet, responda *vigiar 1 3*):\n${lista.join('\n')}`;
   }
   async function vigiarDaNota(nums) {
     const detalhes = opcaoChat('detalhes');

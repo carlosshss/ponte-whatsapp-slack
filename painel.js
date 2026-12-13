@@ -89,7 +89,75 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     return s;
   }
 
-  async function dados() {
+  // ---------- aba Gastos: lista completa/paginação, filtros e as MESMAS pendências que o WhatsApp mostra ----------
+  const GASTOS_POR_PAGINA = 50, GASTOS_MAX = 3000;
+  const semAcento = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const real = (n) => 'R$ ' + Number(n || 0).toFixed(2).replace('.', ',');
+  const TIPOS_GASTO = [
+    { chave: 'banco', nome: 'Do banco' }, { chave: 'nota', nome: 'De nota' }, { chave: 'manual', nome: 'Anotado à mão' },
+    { chave: 'vinculado', nome: 'Com vínculo' }, { chave: 'sem-vinculo', nome: 'Sem vínculo' }, { chave: 'sem-categoria', nome: 'Sem categoria' },
+  ];
+  /** Lista da aba Gastos. Os filtros vêm da URL (/api/dados?gastosMes=...&gastosCat=...). */
+  function gastosDoPainel(p = {}) {
+    const todos = ((estado.extras && estado.extras.gastos) || []).filter((g) => g && Number.isFinite(Number(g.valor)));
+    const dataOk = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
+    const de = dataOk(p.gastosDe) ? String(p.gastosDe) : '';
+    const ate = dataOk(p.gastosAte) ? String(p.gastosAte) : '';
+    const mes = /^\d{4}-\d{2}$/.test(String(p.gastosMes || '')) ? String(p.gastosMes) : '';
+    const cat = String(p.gastosCat || '').slice(0, 40);
+    const tipo = TIPOS_GASTO.some((x) => x.chave === p.gastosTipo) ? String(p.gastosTipo) : '';
+    const texto = semAcento(p.gastosTexto).trim().slice(0, 60);
+    const temVinculo = (g) => !!(g.pluggyId || g.documento || g.vinculo);
+    const filtrados = todos.filter((g) => {
+      const dia = String(g.dia || '');
+      if (de && dia < de) return false;
+      if (ate && dia > ate) return false;
+      if (mes && !dia.startsWith(mes)) return false;
+      if (cat && g.cat !== cat) return false;
+      if (tipo === 'banco' && !g.banco) return false;
+      if (tipo === 'nota' && !g.nota) return false;
+      if (tipo === 'manual' && (g.banco || g.nota)) return false;
+      if (tipo === 'vinculado' && !temVinculo(g)) return false;
+      if (tipo === 'sem-vinculo' && temVinculo(g)) return false;
+      if (tipo === 'sem-categoria' && !(g.cat === 'outros' && !g.confirmado)) return false;
+      if (texto) return semAcento([g.desc, g.estab, g.loja, g.empresa, g.ramo, g.cat, g.detalhe].filter(Boolean).join(' ')).includes(texto);
+      return true;
+    }).sort((a, b) => String(b.dia || '').localeCompare(String(a.dia || '')) || (Number(b.id) || 0) - (Number(a.id) || 0));
+    const item = (g) => ({
+      id: g.id, dia: g.dia, valor: brl(g.valor), cat: g.cat, desc: String(g.desc || '').slice(0, 80),
+      estab: String(g.estab || g.loja || '').slice(0, 80), cartao: String(g.cartao || '').slice(0, 30), empresa: String(g.empresa || '').slice(0, 60), ramo: String(g.ramo || '').slice(0, 60), detalhe: String(g.detalhe || '').slice(0, 160),
+      banco: !!g.banco, nota: !!g.nota, manual: !g.banco && !g.nota, confirmado: !!g.confirmado,
+      pluggyId: g.pluggyId || null, documento: g.documento || null, vinculo: g.vinculo || null,
+    });
+    const porCat = new Map();
+    for (const g of filtrados) { const c = porCat.get(g.cat) || { cat: g.cat, valor: 0, itens: 0 }; c.valor = brl(c.valor + Number(g.valor)); c.itens++; porCat.set(g.cat, c); }
+    const porPagina = Math.min(200, Math.max(1, Math.trunc(Number(p.gastosPorPagina)) || GASTOS_POR_PAGINA));
+    const paginas = Math.max(1, Math.ceil(filtrados.length / porPagina));
+    const pagina = Math.min(paginas, Math.max(1, Math.trunc(Number(p.gastosPagina)) || 1));
+    const todosItens = p.gastosTodos === '1' || p.gastosTodos === 'true' || p.gastosTodos === true;
+    const fatia = todosItens ? filtrados.slice(0, GASTOS_MAX) : filtrados.slice((pagina - 1) * porPagina, pagina * porPagina);
+    // mesma fonte e mesma ordem do WhatsApp ("explico N"): estado.banco.pend
+    const pend = ((estado.banco && estado.banco.pend) || []).map((x) => ({
+      n: x.n, id: x.id || null, valor: brl(x.valor), desc: String(x.desc || '').slice(0, 60), dia: x.data,
+      empresa: String(x.empresa || '').slice(0, 60), ramo: String(x.ramo || '').slice(0, 60), detalhe: String(x.detalhe || '').slice(0, 160),
+      texto: `${x.n}. ${real(x.valor)} — ${String(x.desc || '').slice(0, 60)} (${x.data})`,
+    }));
+    return {
+      itens: fatia.map(item), total: filtrados.length, totalValor: brl(filtrados.reduce((s, g) => s + Number(g.valor), 0)),
+      pagina, porPagina, paginas, todos: todosItens,
+      filtros: { de, ate, mes, cat, tipo, texto },
+      filtrosDisponiveis: {
+        categorias: [...new Set(todos.map((g) => g.cat).filter(Boolean))].sort(),
+        meses: [...new Set(todos.map((g) => String(g.dia || '').slice(0, 7)).filter(Boolean))].sort().reverse(),
+        tipos: TIPOS_GASTO,
+      },
+      categorias: [...porCat.values()].sort((a, b) => b.valor - a.valor),
+      pendencias: pend, pendenciasTotal: pend.length,
+      vinculos: ((estado.banco && estado.banco.vinculos) || []).filter((v) => v && v.manual).map((v) => ({ id: v.id, tipo: v.tipo, n: v.n || null, pluggyId: v.pluggyId || null, gastos: (v.gastos || []).map((g) => g.id), em: v.em })),
+    };
+  }
+
+  async function dados(p = {}) {
     const ms = mesesAtras(6);
     const gastos = (estado.extras && estado.extras.gastos) || [];
     const cats = {};
@@ -131,7 +199,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     return {
       dia, hoje: casa ? casa.hoje({ ...dia, melhorias, /* sem pergunta sobre quem manda dinheiro: entrada não se explica, conta só o saldo */ estacao: servidor.estacao }) : [],
       resumo: { totalMes, projecaoMes: brl(totalMes / Math.max(1, hoje.getDate()) * dm), mes: mAtual },
-      meses: ms, porCategoria, combustivel: comb, maisCompra, bemEstar,
+      meses: ms, porCategoria, combustivel: comb, maisCompra, bemEstar, gastos: gastosDoPainel(p),
       avisos: Object.entries(tiposAvisos).map(([k, nome]) => ({ chave: k, nome, ligado: !(A.tipos && A.tipos[k] === false) })),
       numeroAvisos: !!A.ativo,
       opcoes: opcoes ? opcoes.catalogo() : [],
@@ -207,7 +275,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     if (url.pathname === '/api/sessao') return json(res, 200, { logado: !!s, csrf: s ? s.csrf : null, semSenha: !reg });
     if (!s) return json(res, 401, { erro: 'entre com a senha' });
     if (url.pathname === '/api/sair' && req.method === 'POST') { sessoes.delete(s.id); return json(res, 200, { ok: true }, { 'Set-Cookie': 'painel=; HttpOnly; Path=/; Max-Age=0' }); }
-    if (url.pathname === '/api/dados' && req.method === 'GET') return json(res, 200, await dados());
+    if (url.pathname === '/api/dados' && req.method === 'GET') return json(res, 200, await dados(Object.fromEntries(url.searchParams)));
     if (url.pathname === '/api/agentes/log' && req.method === 'GET') {
       if (!agentes) return json(res, 503, { erro: 'agentes indisponíveis' });
       try { return json(res, 200, { texto: agentes.logDe(String(url.searchParams.get('nome') || ''), Number(url.searchParams.get('linhas') || 120)) }); }
