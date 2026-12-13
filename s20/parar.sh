@@ -4,7 +4,7 @@
 cd "$HOME/ponte" || exit 1
 
 parar() {
-  pids="$(pgrep -f "node .*$1\.js" || true)"
+  pids="$(pgrep -f "^([^ ]*/)?node (-[^ ]* )*([^ ]*/)?$1\.js( |\$)" || true)" # só o programa, nunca um ssh que cite o nome
   if [ -n "$pids" ]; then
     kill $pids && echo "$1 parado ($pids)"
   else

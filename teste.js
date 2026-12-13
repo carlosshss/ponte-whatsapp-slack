@@ -3579,3 +3579,15 @@ test('ofertas: TSV casa o preço com o nome do produto da linha de cima', () => 
   assert.match(o[0].produto, /Maionese Hellmanns/);
   assert.match(o[1].produto, /Café Melitta/);
 });
+test('publicar: nunca perde código do celular e só conta o processo de verdade', () => {
+  const { comparar, digital, ehProcesso } = require('./s20/aplicar');
+  const n = { 'a.js': '2', 'b.js': '5', 'c.js': '7' }, k = { 'a.js': ['1', '2'], 'b.js': ['4', '5'], 'c.js': ['7'] };
+  assert.deepEqual(comparar({ 'a.js': '1', 'b.js': '5' }, n, k), { mudam: ['a.js', 'c.js'], perdidos: [] }, 'versão antiga conhecida pode ser trocada');
+  assert.deepEqual(comparar({ 'a.js': '9', 'b.js': '5', 'c.js': '7' }, n, k).perdidos, ['a.js'], 'mudança feita só no celular não some');
+  assert.equal(digital('x\r\ny'), digital('x\ny'));
+  assert.ok(ehProcesso(['node', 'ponte.js'], 'ponte')); assert.ok(ehProcesso(['/usr/bin/node', '--max-old-space-size=200', '/home/ponte/ponte.js'], 'ponte'));
+  assert.ok(!ehProcesso(['bash', '-c', 'pgrep -f "node ponte.js"'], 'ponte')); assert.ok(!ehProcesso(['node', 'painel-ponte.js'], 'ponte')); assert.ok(!ehProcesso(['node', 'vigia.js'], 'ia'));
+  const { vai } = require('./publicar');
+  for (const f of ['ponte.js', 'painel-web/app.js', 's20/iniciar.sh', 'package.json', 'AGENTS.md', 'config.exemplo.json', 'publicar.js']) assert.ok(vai(f), f);
+  for (const f of ['config.json', 'segredos.json', 'tarefas/T-0001.md', 'fort-probe.js', 'iniciar.bat']) assert.ok(!vai(f), f);
+});

@@ -34,6 +34,18 @@ Regras de convivência:
 - **UX e financeiro pedem à infra o que precisar de processo/deploy**; a infra não muda regra de negócio deles.
 - Toda mudança que afeta o usuário final passa pelos testes (`node --test teste.js`) e é descrita no commit.
 
+## 2c. Pôr código no celular: só pelo publicar.js (pedido do dono, 12/12/2026)
+
+Em 12/12 uma IA copiou a pasta dela por cima do que a outra tinha acabado de instalar, e a ponte ficou fora do ar. Por isso:
+
+- **O único jeito de mudar código no S20 é `node publicar.js`.** Nada de `scp`, `tar`, `cat >` ou editar por ssh em `~/ponte`. Os arquivos de lá são somente leitura: "Permission denied" é de propósito. **Não use chmod para contornar.**
+- **Ordem**: trabalhe no seu branch → testes → traga o master para o seu branch → leve ao master (`git merge --ff-only`) → `node publicar.js --quem <você>` (só confere) → peça o ok do dono → `node publicar.js --quem <você> --ok-do-dono "<palavras dele>"`.
+- **Cada reinício precisa de um ok novo.** Nunca invente nem reaproveite o texto do ok.
+- Ele publica o master inteiro. Recusa se alguém tem mudança não salva na pasta principal, se outra publicação está em andamento, se o celular tem código que não está no git, ou se algum teste falha. Se a versão nova não subir, volta sozinho para a anterior.
+- **Recusou? Não force.** "Código que não está no git" quase sempre é uma melhoria aplicada pelo grupo Meu: traga esse arquivo para o master e publique de novo.
+- Não edite a pasta principal direto. Se editou, salve no git antes de parar: mudança solta trava a publicação de todos.
+- `ia.js`, `zap.js` e `vigia.js` são trocados mas não reiniciados; cada um precisa do próprio ok.
+
 ## 3. Duas plataformas
 
 **No Windows deste PC:** `npm` e `codex` são `.ps1` e a política de execução os bloqueia — use
@@ -44,7 +56,7 @@ Regras de convivência:
 | S20 (Android/Termux), **produção desde 12/12/2026** | tudo: `zap.js` + Chromium + `.sessao-whatsapp`, `ponte.js`, `vigia.js`, painel, avisos, cofre; `ia.js` + CLIs (e o transcritor) dentro do Ubuntu (proot) | sem PowerShell, sem DPAPI, sem SAPI; memória apertada; o Android pode fechar processos |
 | Notebook (Windows) | só o repositório (código, git, testes) e cópias antigas dos dados | **não subir ponte nem estação aqui**: é a mesma conta do WhatsApp e as duas brigam |
 
-O código do S20 não tem git e pode estar à frente do repositório: melhorias aplicadas pelo grupo mudam só o S20. **Antes de publicar, compare com o S20 e traga o que mudou lá.** `estado.json`, `config.json` e logs do notebook estão parados em 12/12/2026 às 12:43: não servem para saber a situação atual.
+O código do S20 não tem git e pode estar à frente do repositório: melhorias aplicadas pelo grupo mudam só o S20. **Antes de publicar, compare com o S20 e traga o que mudou lá** (o `publicar.js` confere e recusa se faltar). `estado.json`, `config.json` e logs do notebook estão parados em 12/12/2026 às 12:43: não servem para saber a situação atual.
 
 Todo código novo precisa funcionar nas duas: use `process.platform`, não assuma caminho nem shell.
 Referência do que já foi tratado: [MIGRACAO-S20.md](MIGRACAO-S20.md#3). Estrutura atual: [CONTEXTO-DEEPSEEK.md](CONTEXTO-DEEPSEEK.md), seções 16 a 20.

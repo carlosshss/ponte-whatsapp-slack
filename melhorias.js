@@ -141,8 +141,13 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, reini
     return out;
   }
   const hashes = (raiz) => Object.fromEntries(arquivosCodigo(raiz).map((f) => [f, sha(path.join(raiz, f))]));
+  /** No celular o código fica somente leitura (s20/aplicar.js). A cópia de trabalho precisa aceitar edição; o arquivo vivo volta a ficar trancado. */
+  function gravar(de, para) {
+    let modo = 0o600; try { modo = fs.statSync(para).mode & 0o777; } catch { /* arquivo novo */ }
+    fs.mkdirSync(path.dirname(para), { recursive: true }); fs.rmSync(para, { force: true }); fs.copyFileSync(de, para); fs.chmodSync(para, modo);
+  }
   function copiar(origem, destino, arquivos) {
-    for (const f of arquivos) { fs.mkdirSync(path.dirname(path.join(destino, f)), { recursive: true }); fs.copyFileSync(path.join(origem, f), path.join(destino, f)); }
+    for (const f of arquivos) gravar(path.join(origem, f), path.join(destino, f));
   }
   function rodar(cmd, args, cwd, ms) {
     return new Promise((ok) => {
@@ -338,8 +343,8 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, reini
     if (!fs.existsSync(cop)) return `🛠️ A cópia da melhoria ${item.id} não existe mais. Peça de novo.`;
     for (const f of item.arquivos) { const vivo = path.join(base, f); const h = fs.existsSync(vivo) ? sha(vivo) : null; if (h !== item.antes[f]) return `🛠️ O arquivo ${f} mudou desde que preparei a melhoria ${item.id}. Para não sobrescrever, peça de novo.`; }
     const bk = dirBackup(item.id); fs.mkdirSync(bk, { recursive: true });
-    for (const f of item.arquivos) if (fs.existsSync(path.join(base, f))) { fs.mkdirSync(path.dirname(path.join(bk, f)), { recursive: true }); fs.copyFileSync(path.join(base, f), path.join(bk, f)); }
-    for (const f of item.arquivos) { fs.mkdirSync(path.dirname(path.join(base, f)), { recursive: true }); fs.copyFileSync(path.join(cop, f), path.join(base, f)); }
+    for (const f of item.arquivos) if (fs.existsSync(path.join(base, f))) gravar(path.join(base, f), path.join(bk, f));
+    for (const f of item.arquivos) gravar(path.join(cop, f), path.join(base, f));
     item.estado = 'aplicada'; item.aplicadaEm = Date.now(); salvarEstado();
     log(`melhoria ${item.id} aplicada em: ${item.arquivos.join(', ')}; cópia anterior em ${bk}`);
     guardarResto(item);

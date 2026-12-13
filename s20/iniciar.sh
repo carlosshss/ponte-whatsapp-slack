@@ -12,10 +12,13 @@ export VIGIA_SEM_ESTACAO=1
 termux-wake-lock 2>/dev/null || true
 mkdir -p s20/logs
 
+# Só o programa de verdade conta: um comando ssh que cite "node ponte.js" não é a ponte (12/12: ela ficou fora do ar por isso).
+pid_de() { pgrep -f "^([^ ]*/)?node (-[^ ]* )*([^ ]*/)?$1\.js( |\$)" | head -n1; }
+
 subir() {
   nome="$1"
-  if pgrep -f "node .*$nome\.js" >/dev/null 2>&1; then
-    echo "$nome já está rodando (pid $(pgrep -f "node .*$nome\.js" | head -n1))"
+  if [ -n "$(pid_de "$nome")" ]; then
+    echo "$nome já está rodando (pid $(pid_de "$nome"))"
     return 0
   fi
   nohup node "$nome.js" >> "s20/logs/boot.log" 2>&1 &
@@ -26,8 +29,8 @@ subir() {
 # A IA roda dentro do Ubuntu (proot-distro), porque os CLIs do Claude e do Codex
 # não têm binário nativo para Android/Termux. Proot compartilha a rede: 127.0.0.1:3993.
 subir_ia() {
-  if pgrep -f "node .*ia\.js" >/dev/null 2>&1; then
-    echo "ia já está rodando (pid $(pgrep -f "node .*ia\.js" | head -n1))"
+  if [ -n "$(pid_de ia)" ]; then
+    echo "ia já está rodando (pid $(pid_de ia))"
     return 0
   fi
   nohup proot-distro login ubuntu -- bash -lc \
