@@ -455,3 +455,7 @@ Documento de origem: `Documents\Codex\2026-12-12\...\outputs\Financeiro-e-WhatsA
 - **Integração**: `ae95b9e` no master; suíte **239 testes, 0 falhas**. Com isso, os **10 itens** do documento de revisão (F1–F5, W1–W5) estão implementados.
 - **Follow-up conhecido (W5, 1 linha em `ponte.js`)**: no número de avisos, foto com legenda **não reconhecida** (ex.: "comprovante") ainda cai no contador de refeição, e PDF/áudio **sem legenda** continuam sem resposta — o menu só é chamado para foto sem legenda. Rotear legenda desconhecida para o menu.
 - **Publicação**: no ar `98657b8191`; master tem hotfix da pesquisa + W4 + F4 + F5 + W5. Publicar exige ok novo do Carlos.
+
+## 42. 13/12/2026 — confirmação do menu passa a valer 2 horas
+- Pedido do dono: `PRAZO_CONFIRMA` (confirmação de pedido no número de avisos) passou de 30 min para **2 h** (`2 * 60 * 60000`). Telas comuns continuam com 14 dias. Suíte 239 testes passando.
+- Publicação desta mudança pendente de ok do Carlos.
