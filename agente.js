@@ -389,7 +389,8 @@ function criarAgente(d) {
       estado.perfis.julio = { falarComo: cfg.donoNome, detalhes: 'É o dono do número e do perfil deste WhatsApp e o titular dos contratos dele (ex.: Caixa).' };
       estado.perfis.carlos = { falarComo: 'Carlos Henrique', detalhes: 'Filho do Júlio, cuida dos assuntos dele com autorização.' };
       estado.perfilPadrao = 'julio';
-      try { if (!Object.keys(dadosPerfil('julio')).length) gravarDadosPerfil('julio', { nome_completo: cfg.donoNome, cpf: '02633554970' }); } catch (e) { log(`! perfil: ${e.message}`); }
+      // Sem dado pessoal escrito no fonte: o CPF é pedido/gravado pelo fluxo normal (dados_perfil).
+      try { if (!Object.keys(dadosPerfil('julio')).length) gravarDadosPerfil('julio', { nome_completo: cfg.donoNome }); } catch (e) { log(`! perfil: ${e.message}`); }
     }
   }
   estado.perfilContato = estado.perfilContato || {};

@@ -272,7 +272,7 @@ test('proteção contra aceitar sem você', () => {
   assert.ok(u.pareceAceite('Confirma o agendamento para sexta às 14h?', 'Confirmo'));
   assert.ok(u.pareceAceite('O plano tem fidelidade de 12 meses. Podemos seguir?', 'pode seguir'));
   assert.ok(!u.pareceAceite('Você é o titular do contrato?', 'Não, o titular é meu pai'));
-  assert.ok(!u.pareceAceite('Qual o seu CPF?', '02633554970'));
+  assert.ok(!u.pareceAceite('Qual o seu CPF?', '12345678909'));
   assert.ok(!u.pareceAceite('Você aceita o seguro?', 'Não, obrigado. Qual o status do protocolo?'));
 });
 
@@ -3682,3 +3682,20 @@ test('gastos sem tipo: mostra dia, hora, cidade e a compra vizinha; estorno sem 
 });
 
 require('./teste-casa');
+
+test('privacidade: nenhum CPF escrito no código-fonte', () => {
+  const fs = require('fs'), path = require('path');
+  const valido = (d) => {
+    if (!/^\d{11}$/.test(d) || /^(\d)\1{10}$/.test(d)) return false;
+    const calc = (ate) => { let s = 0; for (let i = 0; i < ate; i++) s += Number(d[i]) * (ate + 1 - i); const r = (s * 10) % 11; return r === 10 ? 0 : r; };
+    return calc(9) === Number(d[9]) && calc(10) === Number(d[10]);
+  };
+  for (const f of ['agente.js', 'ponte.js', 'melhorias.js', 'menu.js', 'contas.js', 'banco.js']) {
+    const src = fs.readFileSync(path.join(__dirname, f), 'utf8');
+    const cands = new Set([
+      ...(src.match(/(?<!\d)\d{11}(?!\d)/g) || []),
+      ...((src.match(/(?<!\d)\d{3}\.\d{3}\.\d{3}-\d{2}(?!\d)/g) || []).map((x) => x.replace(/\D/g, ''))),
+    ]);
+    assert.ok(![...cands].some(valido), `${f} tem um CPF no fonte; use o fluxo dados_perfil`);
+  }
+});
