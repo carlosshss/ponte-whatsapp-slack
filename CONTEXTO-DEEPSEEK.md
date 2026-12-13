@@ -438,3 +438,9 @@ Documento de origem: `Documents\Codex\2026-12-12\...\outputs\Financeiro-e-WhatsA
 - **W4 (respostas/decisões/erros) — `6337127`**: uma ação principal por resposta (toque quando existe; texto curto senão), erro sem mensagem técnica com "nada foi alterado/guardado, veja status, tente de novo", erro transitório com retentativa, pergunta financeira com loja/data/forma de pagamento sem repetir o que já se sabe, e dedupe de notificação do mesmo evento.
 - Master após hotfix+W4: **224 testes, 0 falhas**. Ainda **não publicado** (pede ok novo do Carlos).
 - **F4 (cartões/parcelas)**: worker ainda rodando.
+
+## 39. 13/12/2026 — F4 (cartões/parcelas) integrado; master 228 testes
+- **Financeiro #4 — `c9eeae4`**: `montarCartao` devolve `ciclos` (aberta/fechada/parcelas) e `conferencia` (saldo do provedor, parcelas futuras, fatura fechada em aberto, diferença, `bate`, `saldoIncluiParcelas`); fatura aberta deixou de ser zerada com `Math.max(0)`: crédito/estorno viram `aVista` negativo e o resíduo vai para `ajuste`. Pagamento parcial soma os dois lados sem contar duas vezes. `fechada` tem `pago`/`fecha`; `leituras.faturas` com idade. `foraDaListaDetalhe` mantém valor/data/origem ao mover despesa para o cartão. Texto do WhatsApp mostra fecha/vence, idade e diferença.
+- **Integração**: `8e91356` no master; suíte **228 testes, 0 falhas** (inclui hotfix `53d351e` e W4 `6337127`).
+- **Publicação pendente**: versão no ar é `98657b8191`; o master tem hotfix+W4+F4 e pede ok novo do Carlos.
+- **Próximo lote**: F5 (faturas/pedidos da casa) e W5 (mídia/pessoas).
