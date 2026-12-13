@@ -3202,6 +3202,107 @@ test('casa: situação e quantidade mudam a lista única que as três telas leem
   assert.deepEqual(x.painel.dados().estoque, x.extras.listaEstoque());
 });
 
+test('casa: editar produto corrige nome, marca e tamanho na lista única e a vigia acompanha sem duplicar', async () => {
+  const ofertaAntiga = { loja: 'Loja antiga', titulo: 'Ketchup velho', preco_total: 9.9, preco_unit: 9.9, quantidade_total: 1, unidade: 'un', link: 'https://loja.example/antigo', similar: false };
+  const estado = {
+    extras: { estoque: { ketchup: { estado: 'tem', qtd: null, min: 1 } } },
+    mercadoProd: { itens: [{ id: 1, nome: 'ketchup', marca: '', qtd: 1, un: 'un', base: 'un', pago: 0, pagoUnit: 0, criado: Date.now(), ultimoCheck: 100, ofertas: [ofertaAntiga], busca: { sucesso: 100 }, avisado: 'antigo' }],
+      seq: 1, compras: [], notas: [], fotosPend: [], fotosRespondidas: [] },
+  };
+  const buscas = [];
+  let soltar;
+  const antiga = new Promise((ok) => { soltar = ok; });
+  const mercado = require('./mercado').criarMercado({ estado, salvarEstado() {}, enviar: async () => {}, consultarPagina: async () => '',
+    claude: async (_m, texto) => {
+      buscas.push(texto);
+      if (buscas.length === 1) { await antiga; return JSON.stringify({ ofertas: [ofertaAntiga] }); }
+      return '{"ofertas":[]}';
+    } });
+  const extras = require('./extras').criarExtras({ base: require('os').tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => {}, claude: async () => '' });
+  const painel = require('./painel-casa').criarPainelCasa({ estado, salvarEstado() {}, extras, mercado });
+  mercado.procurarAgora([1]); // busca antiga em andamento quando o dono salva a correção
+  await new Promise((ok) => setImmediate(ok));
+  assert.equal(buscas.length, 1, 'a busca antiga começou');
+  const r = painel.acao({ acao: 'editarProduto', nomeAtual: 'ketchup', nome: 'Ketchup Heinz', marca: 'Heinz', qtd: '397', un: 'g' });
+  assert.equal(r.ok, true, r.texto);
+  // a linha do estoque é a fonte única: a chave antiga sai e a nova guarda marca e tamanho
+  assert.deepEqual(Object.keys(estado.extras.estoque), ['Ketchup Heinz']);
+  const e = estado.extras.estoque['Ketchup Heinz'];
+  assert.equal(e.estado, 'tem'); assert.equal(e.qtd, null); assert.equal(e.marca, 'Heinz'); assert.equal(e.qtdPacote, 397); assert.equal(e.unPacote, 'g');
+  assert.deepEqual(extras.listaEstoque(), [{ nome: 'Ketchup Heinz', estado: 'tem', qtd: null, minimo: 1, marca: 'Heinz', qtdPacote: 397, unPacote: 'g' }]);
+  // a vigia é a mesma (mesmo id), não duplica, e já não mostra o resultado antigo
+  const p = mercado.listaPainel();
+  assert.equal(p.length, 1); assert.equal(p[0].id, 1); assert.equal(p[0].nome, 'Ketchup Heinz'); assert.equal(p[0].marca, 'Heinz');
+  assert.equal(p[0].resultado, null);
+  soltar(); // a resposta da busca antiga chega DEPOIS de salvar
+  for (let n = 0; n < 400 && mercado.listaPainel()[0].tipo !== 'nada'; n++) await new Promise((ok) => setTimeout(ok, 5));
+  assert.equal(buscas.length, 2, 'a busca nova rodou');
+  assert.match(buscas[1], /Ketchup Heinz Heinz 397 g/);
+  assert.equal(mercado.listaPainel()[0].tipo, 'nada');
+  assert.equal(mercado.listaPainel()[0].resultado, null, 'oferta da busca antiga não volta');
+  assert.equal(mercado.listaPainel().length, 1, 'continua um produto só');
+});
+
+test('casa: editar pela aba Preços corrige a mesma linha do estoque e não cria vigia duplicada', () => {
+  const estado = {
+    extras: { estoque: { ketchup: { estado: 'tem', qtd: null, min: 1 }, arroz: { estado: 'acabou', qtd: null, min: 1 } } },
+    mercadoProd: { itens: [{ id: 1, nome: 'ketchup', marca: '', qtd: 1, un: 'un', base: 'un', pago: 0, pagoUnit: 0, criado: Date.now(), ultimoCheck: 0, ofertas: [] }],
+      seq: 1, compras: [], notas: [], fotosPend: [], fotosRespondidas: [] },
+  };
+  const extras = require('./extras').criarExtras({ base: require('os').tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => {}, claude: async () => '' });
+  const mercado = require('./mercado').criarMercado({ estado, salvarEstado() {}, enviar: async () => {}, claude: async () => '{"ofertas":[]}' });
+  const painel = require('./painel-casa').criarPainelCasa({ estado, salvarEstado() {}, extras, mercado });
+  // veio do cartão de Preços (id da vigia): a linha do estoque de mesmo nome acompanha
+  const r = painel.acao({ acao: 'editarProduto', id: 1, nomeAtual: 'ketchup', nome: 'Ketchup Heinz', marca: 'Heinz', qtd: '397', un: 'g' });
+  assert.equal(r.ok, true, r.texto);
+  assert.deepEqual(Object.keys(estado.extras.estoque).sort(), ['Ketchup Heinz', 'arroz']);
+  assert.equal(estado.extras.estoque['Ketchup Heinz'].marca, 'Heinz');
+  assert.equal(estado.extras.estoque['Ketchup Heinz'].qtdPacote, 397);
+  const p = mercado.listaPainel();
+  assert.equal(p.length, 1); assert.equal(p[0].id, 1); assert.equal(p[0].nome, 'Ketchup Heinz');
+  const dados = painel.dados();
+  assert.equal(dados.estoque.find((e) => e.nome === 'Ketchup Heinz').marca, 'Heinz', 'a lista da Casa lê o estoque');
+  assert.equal(dados.precos.find((x) => x.id === 1).nome, 'Ketchup Heinz', 'a tela de Preços lê a mesma vigia');
+  // corrigir produto que ainda não tinha vigia guarda marca e tamanho na lista única e não agenda busca
+  const q = painel.acao({ acao: 'editarProduto', nomeAtual: 'arroz', nome: 'Arroz integral', marca: 'Camil', qtd: '1', un: 'kg' });
+  assert.equal(q.ok, true, q.texto);
+  assert.equal(mercado.listaPainel().length, 1, 'não criou vigia para o arroz');
+  const arroz = estado.extras.estoque['Arroz integral'];
+  assert.equal(arroz.estado, 'acabou'); assert.equal(arroz.marca, 'Camil'); assert.equal(arroz.qtdPacote, 1); assert.equal(arroz.unPacote, 'kg');
+  // nome repetido não duplica produto no estoque
+  const x = painel.acao({ acao: 'editarProduto', nomeAtual: 'Arroz integral', nome: 'Ketchup Heinz', marca: 'Camil', qtd: '1', un: 'kg' });
+  assert.equal(x.ok, false); assert.match(x.texto, /já existe/i);
+  assert.deepEqual(Object.keys(estado.extras.estoque).sort(), ['Arroz integral', 'Ketchup Heinz']);
+});
+
+test('ofertas: validade publicada vale até o fim do último dia e sem data continua 48 h identificada', () => {
+  const { ofertasParaCasa, periodoOfertas } = require('./ofertas');
+  const t = (h = 12, m = 0) => new Date(2026, 11, 15, h, m).getTime(); // 15/12/2026
+  assert.deepEqual(periodoOfertas('Ofertas válidas até 15/12/2026', t()), { validade: '2026-12-15' });
+  const comValidade = { ofertasMercado: { hist: [{ loja: 'Fort Atacadista', produto: 'Arroz 5 kg', preco: 24.9, quando: t() - 4 * 86400000, inicio: '2026-12-11', validade: '2026-12-15' }] } };
+  const vistos = ofertasParaCasa(comValidade, [], t(23, 59)).ofertas;
+  assert.equal(vistos.length, 1, 'o último dia vale até as 23:59');
+  assert.equal(vistos[0].validade, '2026-12-15'); assert.equal(vistos[0].semValidade, false);
+  assert.equal(ofertasParaCasa(comValidade, [], new Date(2026, 11, 16, 0, 0).getTime()).ofertas.length, 0, 'sai no dia seguinte');
+  const semData = { ofertasMercado: { hist: [{ loja: 'Catarinão', produto: 'Feijão 1 kg', preco: 8.5, quando: t() }] } };
+  const janela = ofertasParaCasa(semData, [], t() + 47 * 3600000).ofertas;
+  assert.equal(janela.length, 1, 'sem data, continua aparecendo por 48 h');
+  assert.equal(janela[0].validade, undefined); assert.equal(janela[0].semValidade, true, 'a tela marca que não veio data');
+  assert.equal(ofertasParaCasa(semData, [], t() + 48 * 3600000 + 1).ofertas.length, 0, 'depois de 48 h sai');
+});
+
+test('ofertas: grupo filho de comunidade é reconhecido pelo nome da comunidade', async () => {
+  const { criarOfertas } = require('./ofertas');
+  const { fonteDoGrupo } = require('./avisos-baileys');
+  const ofertas = criarOfertas({ base: __dirname, estado: {}, salvarEstado() {} });
+  const fonte = await fonteDoGrupo({ subject: 'Avisos', linkedParent: 'grupo-pai-ficticio@g.us' }, async () => ({ subject: 'Catarinão' }));
+  assert.deepEqual(fonte, { nome: 'Avisos', comunidade: 'Catarinão' });
+  assert.equal(ofertas.ehMercado('Avisos'), false, 'o nome do grupo filho sozinho não identifica a loja');
+  assert.equal(ofertas.ehMercado(fonte.nome, fonte.comunidade), true, 'a comunidade identifica o Catarinão');
+  assert.equal(ofertas.ehMercado([fonte.comunidade, fonte.nome].find((n) => ofertas.ehMercado(n))), true);
+  assert.equal(ofertas.ehMercado('Catarinão Ofertas'), true);
+});
+
 test('cartões: próxima fatura separada das parceladas, e compra parcelada nova entra sozinha', async () => {
   const { montarCartao, somaMeses } = require('./cartoes');
   assert.equal(somaMeses('2026-11-30', 3), '2027-02-28');

@@ -65,8 +65,11 @@ const encaixaOferta = (produto, item) => {
   return alvo.length > 0 && alvo.every((t) => p.includes(t)) && (!tamanho || tamanho === medida(produto));
 };
 const diaMs = 86400000;
+/** Sem data publicada, a oferta fica 48 h (a validade informada sempre manda). */
+const JANELA_SEM_DATA_MS = 2 * diaMs;
 const estoqueBaixo = (itens) => itens.filter((e) => ['acabou', 'acabando', 'pouco'].includes(e.estado));
 const chaveOferta = (o) => [norm(o.loja), norm(o.produto), o.preco, o.validade ? (o.inicio || '') + '–' + o.validade : dia(new Date(o.quando))].join('|');
+// Datas em AAAA-MM-DD: a oferta vale o último dia inteiro (inclusive as 23:59) e sai no dia seguinte.
 const dentroDaValidade = (o, hoje) => (!o.inicio || o.inicio <= hoje) && o.validade >= hoje;
 
 function dataDeOferta(diaDoMes, mes, ano, referencia) {
@@ -103,14 +106,14 @@ function ofertasParaCasa(estado, estoque = [], agora = Date.now()) {
   const baixos = estoqueBaixo(estoque);
   const hoje = dia(new Date(agora));
   const recentes = (O.hist || []).filter((o) => o && Number.isFinite(o.preco) && o.preco > 0 && o.quando <= agora
-    && (o.validade ? dentroDaValidade(o, hoje) : o.quando >= agora - 2 * diaMs))
+    && (o.validade ? dentroDaValidade(o, hoje) : o.quando >= agora - JANELA_SEM_DATA_MS))
     .sort((a, b) => Number(!!b.validade) - Number(!!a.validade) || b.quando - a.quando);
   const vistas = new Set(), ofertas = [];
   for (const o of recentes) {
     const chave = chaveOferta(o);
     if (vistas.has(chave)) continue;
     vistas.add(chave);
-    ofertas.push({ loja: o.loja, produto: o.produto, preco: o.preco, quando: o.quando, inicio: o.inicio, validade: o.validade, origem: o.origem === 'encarte' || o.grupo === 'link' ? 'Encarte' : 'WhatsApp',
+    ofertas.push({ loja: o.loja, produto: o.produto, preco: o.preco, quando: o.quando, inicio: o.inicio, validade: o.validade, semValidade: !o.validade, origem: o.origem === 'encarte' || o.grupo === 'link' ? 'Encarte' : 'WhatsApp',
       itens: baixos.filter((e) => encaixaOferta(o.produto, e.nome)).map((e) => e.nome) });
   }
   ofertas.sort((a, b) => Number(!!b.itens.length) - Number(!!a.itens.length) || b.quando - a.quando);
@@ -278,7 +281,10 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
     return novos.length;
   }
 
-  return { tique, comando, historico, lista, extrairOfertas, ehMercado: (nome) => !!lojaDoGrupo(nome), lerOcr, registrarLote };
+  /** Grupo de mercado pelo nome do grupo ou pelo nome da comunidade a que ele pertence. */
+  const ehMercado = (nome, comunidade = '') => !!lojaDoGrupo(nome) || (!!comunidade && !!lojaDoGrupo(comunidade));
+
+  return { tique, comando, historico, lista, extrairOfertas, ehMercado, lerOcr, registrarLote };
 }
 
 /**

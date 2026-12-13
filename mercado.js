@@ -246,7 +246,7 @@ Confira o frete no anúncio.`);
     return true;
   }
   /** Passa a acompanhar pelo nome, aproveitando a medida (incluindo unidades) quando ela foi escrita. */
-  function acompanhar(nome, { alvo } = {}) {
+  function acompanhar(nome, { alvo, marca = '', qtd = null, un = null } = {}) {
     const n = norm(nome);
     if (!n) return null;
     let item = M.itens.find((i) => norm(i.nome) === n);
@@ -254,7 +254,10 @@ Confira o frete no anúncio.`);
     const limite = lerAlvo(alvo);
     if (limite !== null && !(limite > 0 && limite <= 100000)) return null;
     const t = String(nome).match(/(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|un(?:idades?)?)\b/i);
-    item = item || criar({ produto: nome, quantidade: t ? Number(t[1].replace(',', '.')) : 1, unidade: t ? t[2].replace(/^un.*/i, 'un').toLowerCase() : 'un' }, 0);
+    const unidades = ['kg', 'g', 'l', 'ml', 'un'];
+    const unidade = unidades.includes(String(un || '').toLowerCase()) ? String(un).toLowerCase() : t ? t[2].replace(/^un.*/i, 'un').toLowerCase() : 'un';
+    const quantidade = Number(qtd) > 0 ? Number(qtd) : t ? Number(t[1].replace(',', '.')) : 1;
+    item = item || criar({ produto: nome, quantidade, unidade, marca }, 0);
     if (alvo != null && alvo !== '') definirAlvo(item.id, alvo);
     procurarAgora([item.id]);
     return item;
@@ -268,11 +271,14 @@ Confira o frete no anúncio.`);
     const un = String(entrada.un || '').toLowerCase();
     if (!atual || !norm(nome) || !(qtd > 0 && qtd <= 100000) || !['kg', 'g', 'l', 'ml', 'un'].includes(un) || un === 'un' && !Number.isInteger(qtd)) return false;
     if (atual.nome === nome && (atual.marca || '') === marca && atual.qtd === qtd && String(atual.un).toLowerCase() === un) return true;
-    if (M.itens.some((x) => x !== atual && norm(x.nome) === norm(nome) && norm(x.marca) === norm(marca) && x.qtd === qtd && String(x.un).toLowerCase() === un)) return false;
+    // Renomear é no mesmo item (mesmo id), nunca cria outro; nome repetido confundiria a lista da Casa.
+    if (M.itens.some((x) => x !== atual && norm(x.nome) === norm(nome))) return false;
     const medida = paraBase(qtd, un);
+    // O objeto é trocado de propósito: qualquer busca em andamento terminou no item antigo e não
+    // pode ressuscitar ofertas antigas na vigia renomeada. A busca nova começa do zero.
     const novo = { ...atual, nome, marca, qtd, un, base: medida.un, pagoUnit: (atual.pago || 0) / medida.q, ultimoCheck: 0, ofertas: [] };
     delete novo.busca; delete novo.avisado; delete novo.filtro;
-    M.itens[i] = novo; // tarefas antigas podem terminar, mas pertencem ao objeto anterior
+    M.itens[i] = novo;
     salvarEstado();
     procurarAgora([novo.id]);
     return true;
