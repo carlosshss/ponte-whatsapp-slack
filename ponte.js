@@ -1799,6 +1799,8 @@ async function iniciarSlack() {
     melhoriasAbertas: () => (melhorias ? melhorias.abertas() : []),
     aoVotarNoGrupo: async (opcao, perguntarNoGrupo) => {
       if (u.normalizarOpcao(opcao) === 'reiniciar agora') return agente.reiniciarPeloDono().then(() => true);
+      // decisão de conversa pelo grupo ("Sim caixa", "Refazer pedidos"): a mesma porta do número de avisos
+      if (agente && agente.votar) { const rv = await agente.votar(opcao, 'grupo'); if (rv) return rv; }
       if (barbeiro) { const rb = await barbeiro.tocar(opcao, perguntarNoGrupo); if (rb) return rb; } // enquete do corte feita no grupo
       if (acompanhamento) { const r = await acompanhamento.comando(opcao); if (r) return r; }
       return melhorias ? melhorias.tocar(opcao) : null;
@@ -1901,7 +1903,7 @@ async function iniciarSlack() {
       if (op === 'cancelar corte') return comandoGrupoTeste('corte cancelar');
       if (op === 'manter corte') return '👍 Ok, mantive o corte.';
       if (op === 'nao marcar corte' || op === 'nenhum desses horarios') return '👍 Ok, não marquei nada.';
-      if (agente && agente.votar) { const rv = await agente.votar(opcao); if (rv) return rv; }
+      if (agente && agente.votar) { const rv = await agente.votar(opcao, 'avisos'); if (rv) return rv; }
       // melhorias saíram deste número: enquete antiga ainda funciona, mas a conversa continua no grupo "Meu"
       const rm = melhorias ? melhorias.tocar(opcao) : null;
       if (rm) { if (rm !== true) await agente.avisarNoGrupo(rm, { soGrupo: true }); return '👍 Recebi. As melhorias agora ficam no grupo *Meu* e no painel.'; }

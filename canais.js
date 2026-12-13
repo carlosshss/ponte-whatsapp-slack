@@ -27,6 +27,25 @@ const ADMIN = [
   /^(desliga|desligar|parar?)(\s|$)/,                                 // desligar
 ];
 
+/**
+ * As duas portas do dono (e o Slack). O rótulo é o que aparece para ele quando
+ * um pedido é retomado, quando uma conversa espera decisão e no status.
+ */
+const PORTAS = Object.freeze({
+  grupo: 'grupo Meu',
+  avisos: 'número de avisos',
+  slack: 'Slack',
+});
+
+/** Nome legível da porta: aceita a chave ('grupo', 'avisos', 'slack') ou o próprio rótulo. */
+function portaDe(nome = 'grupo') {
+  const k = String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  if (PORTAS[k]) return PORTAS[k];
+  if (/avis|balc/.test(k)) return PORTAS.avisos;
+  if (/slack/.test(k)) return PORTAS.slack;
+  return PORTAS.grupo;
+}
+
 /** O texto é um comando de administração (do painel)? */
 function ehComandoAdmin(texto) {
   const t = normalizarOpcao(texto).trim();
@@ -43,4 +62,4 @@ function decidirMeu({ texto, modoConsole = false } = {}) {
   return ehComandoAdmin(texto) ? 'admin' : 'ia';
 }
 
-module.exports = { ehComandoAdmin, decidirMeu };
+module.exports = { ehComandoAdmin, decidirMeu, portaDe, PORTAS };

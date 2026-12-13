@@ -239,30 +239,56 @@ function criarAgente(d) {
       d.salvarEstado();
     }
     log(`agente: ${c.apelido}: esperando decisão do dono`);
+    const de = origemDe(m);
     const toque = () => { if (d.perguntar) d.perguntar(`${c.apelido}: ${String(texto).replace(/\s+/g, ' ').slice(0, 110)}`, [`Sim ${c.apelido}`, `Não ${c.apelido}`]).catch(() => false); }; // toque em vez de digitar
-    await noGrupo(`❓ *${c.apelido}* (parei e estou esperando você): ${texto}\n_Responda aqui no grupo (ou no #wa-controle do Slack). Não continuo nem aceito nada até você decidir._`, { slack: true });
+    await noGrupo(`❓ *${c.apelido}* (parei e estou esperando você): ${texto}\n_Pedido pelo ${de}._\n_Responda aqui no grupo (ou no #wa-controle do Slack). Não continuo nem aceito nada até você decidir._`, { slack: true });
     if (d.notificarWindows) d.notificarWindows(`WhatsApp: ${c.apelido} precisa de você`, texto);
     // tela do menu: Sim, Não ou "dizer outra coisa"; sem ela, a enquete simples
     if (!(m && d.telaConversa && (await d.telaConversa(c.apelido).catch(() => false)))) toque();
   }
 
-  /** O dono aprovou a resposta que mostrei (conversa com pessoa): envia exatamente ela. */
+  /**
+   * O dono aprovou a resposta que mostrei (conversa com pessoa): envia exatamente ela.
+   * A decisão só é apagada depois de o envio ter desfecho. Falha conhecida ou resultado
+   * desconhecido (erro no meio) mantêm a pergunta aberta para conferir/tentar de novo.
+   */
   async function enviarRascunho(apelido) {
     const m = estado.missoes[apelido];
     const c = d.contatoPorApelido(apelido);
-    if (!m || !m.aguardando || !m.aguardando.rascunho || !c) return;
+    if (!m || !m.aguardando || !m.aguardando.rascunho || !c) return { estado: 'falhou', motivo: 'a pergunta já não está aberta' };
     const texto = m.aguardando.rascunho;
+    m.enviando = Date.now();
+    d.salvarEstado();
+    let ok = false, erro = null;
+    try { ok = await d.enviar(c, texto); } catch (e) { erro = e; }
+    delete m.enviando;
+    if (erro) { // pode ter saído: a decisão continua esperando o dono conferir
+      d.salvarEstado();
+      await noGrupo(`⚠️ Não sei se a mensagem para *${apelido}* saiu (${erro.message}). A decisão continua esperando você; confira no WhatsApp antes de repetir.`, { slack: true });
+      return { estado: 'desconhecido', motivo: erro.message };
+    }
+    if (!ok) { // não saiu: a pergunta continua aberta
+      d.salvarEstado();
+      await noGrupo(`⚠️ Não consegui enviar para *${apelido}*. A decisão continua esperando você.`, { slack: true });
+      return { estado: 'falhou', motivo: 'o envio não confirmou' };
+    }
     delete m.aguardando;
     m.enviadas = m.enviadas || [];
+    m.enviadas.push(Date.now());
     d.salvarEstado();
-    const ok = await d.enviar(c, texto);
-    if (ok) { m.enviadas.push(Date.now()); d.salvarEstado(); }
-    await noGrupo(ok ? `→ *${apelido}*: ${texto}` : `⚠️ Não consegui enviar para *${apelido}* (veja o Slack).`);
+    await noGrupo(`→ *${apelido}*: ${texto}`);
+    return { estado: 'concluido' };
   }
 
   function ativo(apelido) {
     const m = estado.missoes[apelido];
     return !!m && !m.pausada && !m.aguardando && m.ate > Date.now();
+  }
+
+  /** De onde veio o pedido. Missões antigas (sem `origem`) usam a pista do menu. */
+  function origemDe(m) {
+    if (m && m.origem) return m.origem;
+    return canais.portaDe(m && m.peloMenu ? 'avisos' : 'grupo');
   }
 
   // Quando o pedido chega pelo número de avisos (balcão), a resposta sai por lá — não no grupo.
@@ -472,7 +498,7 @@ function criarAgente(d) {
     for (const [ap, m] of Object.entries(estado.missoes)) {
       const p = perfilPara(ap);
       if (m.aguardando) esperando.push(`Conversa *${ap}* pergunta: ${String(m.aguardando.texto || '').replace(/\s+/g, ' ').slice(0, 150)}`);
-      conversas.push(`• *${ap}* ${m.aguardando ? '⏸️ esperando você' : m.pausada ? '⏸️ pausada' : '▶️ ativa'}${p ? ` (como ${p.falarComo})` : ''}, até ${hora(Math.floor(m.ate / 1000))}`);
+      conversas.push(`• *${ap}* ${m.aguardando ? '⏸️ esperando você' : m.pausada ? '⏸️ pausada' : '▶️ ativa'}${p ? ` (como ${p.falarComo})` : ''}, até ${hora(Math.floor(m.ate / 1000))} — pedido pelo ${origemDe(m)}`);
     }
     if (estado.offline) esperando.push(`${estado.offline.n} pedido(s) de quando eu estava fora: responda *refazer* ou *ignorar*`);
     esperando.push(...(x.esperando || []));
@@ -653,7 +679,7 @@ function criarAgente(d) {
       // Modo console (grupo "Meu" = painel): só o que é admin passa pela cadeia de comandos;
       // o resto vai para a IA, sem resposta enlatada de robô.
       const ntDoPedido = u.normalizarOpcao(m.body).replace(/[?!.]+$/, '').trim();
-      const ehAdmin = !d.console || canais.ehComandoAdmin(ntDoPedido);
+      const ehAdmin = canais.decidirMeu({ texto: ntDoPedido, modoConsole: !!d.console }) !== 'ia';
       if (d.comandoGrupo && ehAdmin) {
         const r = await d.comandoGrupo(ntDoPedido, m.body);
         if (r) { tratadas.add(idDe(m)); if (r !== true) await noGrupo(r); continue; }
@@ -869,7 +895,7 @@ function criarAgente(d) {
     }
     for (const a of acoes) {
       try {
-        await executar(a, janela);
+        await executar({ ...a, origem: canais.portaDe('grupo') }, janela);
       } catch (e) {
         log(`! agente: ${e.message}`);
         await noGrupo(`⚠️ ${e.message}`);
@@ -905,7 +931,7 @@ function criarAgente(d) {
     destinoForcado = responder;
     try {
       for (const a of acoes) {
-        try { await executar(a, []); } catch (e) { log(`! avisos: ${a.acao}: ${e.message}`); await responder(`⚠️ ${e.message}`); }
+        try { await executar({ ...a, origem: canais.portaDe('avisos') }, []); } catch (e) { log(`! avisos: ${a.acao}: ${e.message}`); await responder(`⚠️ ${e.message}`); }
       }
     } finally { destinoForcado = antes; }
   }
@@ -1175,6 +1201,9 @@ ${descreverPerfis()}`);
     }
     const c = await resolverAlvo(a);
     const m = estado.missoes[c.apelido] || { instrucoes: [], criado: Date.now(), enviadas: [] };
+    // de onde veio a ação (grupo Meu, número de avisos ou Slack): aparece na decisão e no status
+    if (a.origem) m.origem = canais.portaDe(a.origem);
+    else if (!m.origem) m.origem = canais.portaDe('grupo');
     // itens do cofre que o dono mandou enviar ficam liberados nesta conversa
     if (a.itens && a.itens.length) m.autorizados = [...new Set([...(m.autorizados || []), ...a.itens.map(String)])];
     if ((a.anexos && a.anexos.length) || (a.itens && a.itens.length)) {
@@ -1475,7 +1504,7 @@ ${descreverPerfis()}`);
       const como = { problema: 'Resolver este problema, insistindo até ter solução', info: 'Pedir esta informação', via: 'Pedir a segunda via (o PDF ou o código para pagar)', outro: 'Pedido' };
       const chave = numero || para;
       if (decidindo.has(chave)) return '⏳ Já estou começando essa conversa.';
-      emFundo(chave, () => executar({ acao: 'conversar', ...(numero ? { numero, apelido: u.normalizarApelido(para) || numero } : { apelido: para }), perfil, peloMenu: true, instrucao: `${como[tipo] || como.outro}: ${texto}` }));
+      emFundo(chave, () => executar({ acao: 'conversar', ...(numero ? { numero, apelido: u.normalizarApelido(para) || numero } : { apelido: para }), perfil, peloMenu: true, origem: canais.portaDe('avisos'), instrucao: `${como[tipo] || como.outro}: ${texto}` }));
       return `👍 Começando com *${para}*. Leva um ou dois minutos. Se precisar de você, eu pergunto aqui.`;
     },
     conversas: () => Object.entries(estado.missoes).filter(([, m]) => m.ate > Date.now()).map(([apelido, m]) => ({ apelido, pergunta: m.aguardando ? m.aguardando.texto : null, desde: m.aguardando ? m.aguardando.desde : 0, rascunho: !!(m.aguardando && m.aguardando.rascunho), pausada: !!m.pausada })),
@@ -1489,8 +1518,8 @@ ${descreverPerfis()}`);
         return `👍 Não enviei. A conversa com *${apelido}* ficou pausada.`;
       }
       emFundo(apelido, async () => {
-        if (resposta === 'sim' || resposta === 'não') return agente.decidirPeloSlack(`${apelido}: ${resposta}`);
-        return executar({ acao: 'conversar', apelido, peloMenu: true, instrucao: `O dono respondeu à sua pergunta (${m.aguardando.texto}): "${resposta}". Siga exatamente a decisão dele.` });
+        if (resposta === 'sim' || resposta === 'não') return agente.decidirPeloSlack(`${apelido}: ${resposta}`, 'avisos');
+        return executar({ acao: 'conversar', apelido, peloMenu: true, origem: canais.portaDe('avisos'), instrucao: `O dono respondeu à sua pergunta (${m.aguardando.texto}): "${resposta}". Siga exatamente a decisão dele.` });
       });
       return `👍 Certo. Seguindo com *${apelido}*.`;
     },
@@ -1499,7 +1528,7 @@ ${descreverPerfis()}`);
       if (!m) return `A conversa com *${apelido}* já terminou.`;
       if (m.aguardando) return peloMenu.decidir(apelido, m.aguardando.desde, texto);
       if (decidindo.has(apelido)) return '⏳ Ainda estou tratando o seu último toque. Tente em um minuto.';
-      emFundo(apelido, () => executar({ acao: 'conversar', apelido, peloMenu: true, instrucao: texto }));
+      emFundo(apelido, () => executar({ acao: 'conversar', apelido, peloMenu: true, origem: canais.portaDe('avisos'), instrucao: texto }));
       return `👍 Certo. Seguindo com *${apelido}*.`;
     },
     pausar(apelido) {
@@ -1509,7 +1538,7 @@ ${descreverPerfis()}`);
     },
     continuar(apelido) {
       const m = estado.missoes[apelido], c = d.contatoPorApelido(apelido); if (!m || !c) return `A conversa com *${apelido}* já terminou.`;
-      m.pausada = false; m.peloMenu = true; m.enviadas = []; m.falhas = 0; d.salvarEstado(); agendar(c, 1000, true);
+      m.pausada = false; m.peloMenu = true; m.origem = canais.portaDe('avisos'); m.enviadas = []; m.falhas = 0; d.salvarEstado(); agendar(c, 1000, true);
       return `▶️ Continuando com *${apelido}*.`;
     },
     async encerrar(apelido) {
@@ -1621,13 +1650,14 @@ ${descreverPerfis()}`);
      * Devolve o texto para o Slack, ou null se nenhuma conversa espera decisão.
      */
     /** Voto numa enquete: "Sim maria" / "Não maria" (decisão) ou "Refazer pedidos" / "Ignorar pedidos". Devolve texto ou null. */
-    async votar(opcao) {
+    async votar(opcao, porta = 'grupo') {
       const t = u.normalizarOpcao(opcao); let m;
       if (/^(cancelar|retomar|descartar) pesquisa \d+$/.test(t)) { const inv = pesquisas(); return inv ? inv.votar(opcao) : null; }
       const apDaOpcao = (m = t.match(/^(sim|nao) (.+)$/)) ? Object.keys(estado.missoes).find((k) => estado.missoes[k].aguardando && (k === m[2] || u.normalizarOpcao(k) === m[2])) : null;
       if (apDaOpcao) {
-        const r = await this.decidirPeloSlack(`${apDaOpcao}: ${m[1] === 'sim' ? 'sim' : 'não'}`);
-        return r ? String(r).replace(/:[a-z_]+:/g, '✅').replace(/`/g, '') : null;
+        const r = await this.decidirPeloSlack(`${apDaOpcao}: ${m[1] === 'sim' ? 'sim' : 'não'}`, porta);
+        // o voto volta para o WhatsApp: emoji do Slack vira o equivalente daqui (aviso não vira "✅")
+        return r ? String(r).replace(/:warning:/g, '⚠️').replace(/:information_source:/g, 'ℹ️').replace(/:question:/g, '❓').replace(/:white_check_mark:/g, '✅').replace(/:[a-z_]+:/g, '').replace(/`/g, '') : null;
       }
       if (/^(refazer|ignorar) pedidos$/.test(t) && estado.offline) {
         const refaz = t.startsWith('refazer'), desde = estado.offline.desde; delete estado.offline;
@@ -1640,17 +1670,28 @@ ${descreverPerfis()}`);
       return null;
     },
 
-    async decidirPeloSlack(texto) {
+    async decidirPeloSlack(texto, porta = 'slack') {
+      const de = canais.portaDe(porta);
       const esperando = Object.keys(estado.missoes).filter((ap) => estado.missoes[ap].aguardando);
       let alvo = null, resposta = String(texto || '').trim();
       const comNome = resposta.match(/^\s*([\p{L}\p{N}_-]+)\s*:\s*([\s\S]+)$/u);
+      const jaTratada = (ap, txt) => {
+        const v = (estado.slackTratado || {})[ap];
+        return !!v && v.chave === `${ap}|${u.normalizarOpcao(txt)}` && Date.now() - v.em < 30 * 1000;
+      };
+      const marcarTratada = (ap, txt) => {
+        (estado.slackTratado = estado.slackTratado || {})[ap] = { chave: `${ap}|${u.normalizarOpcao(txt)}`, em: Date.now() };
+        d.salvarEstado();
+      };
       // "caixa: cobra o prazo" vale também sem pergunta pendente, se há conversa com esse contato
       if (comNome && !esperando.includes(u.normalizarApelido(comNome[1])) && estado.missoes[u.normalizarApelido(comNome[1])]) {
         const ap = u.normalizarApelido(comNome[1]);
         const nova = comNome[2].trim();
-        log(`agente: instrução pelo Slack para ${ap}: ${nova.slice(0, 80)}`);
-        await noGrupo(`📝 Instrução pelo Slack para *${ap}*: "${nova}". Seguindo.`);
-        await executar({ acao: 'conversar', apelido: ap, instrucao: nova });
+        if (jaTratada(ap, nova)) return ':information_source: Essa mensagem já foi tratada há pouco; não repeti.';
+        log(`agente: instrução pelo ${de} para ${ap}: ${nova.slice(0, 80)}`);
+        await noGrupo(`📝 Instrução pelo ${de} para *${ap}*: "${nova}". Seguindo.`);
+        await executar({ acao: 'conversar', apelido: ap, origem: de, instrucao: nova });
+        marcarTratada(ap, nova);
         return `:white_check_mark: Levei sua instrução para *${ap}*.`;
       }
       if (!esperando.length) return null;
@@ -1660,21 +1701,27 @@ ${descreverPerfis()}`);
       } else if (esperando.length === 1) alvo = esperando[0];
       else return `:question: Tem mais de uma conversa esperando você (${esperando.join(', ')}). Comece com o nome, ex.: \`${esperando[0]}: sim\`.`;
       if (!resposta) return null;
+      estado.missoes[alvo].origem = de; d.salvarEstado();
       if (estado.missoes[alvo].aguardando.rascunho && (u.ehAprovacao(resposta) || /^(sim|pode|manda|envia)\b/i.test(resposta)) && !/\bn[aã]o\b/i.test(resposta)) {
-        await enviarRascunho(alvo);
+        const env = await enviarRascunho(alvo);
+        if (env.estado === 'desconhecido') return `:warning: Não sei se a mensagem para *${alvo}* saiu (${env.motivo}). A decisão continua pendente; confira no WhatsApp antes de repetir.`;
+        if (env.estado !== 'concluido') return `:warning: Não consegui enviar para *${alvo}*. A decisão continua pendente.`;
+        marcarTratada(alvo, resposta);
         return `:white_check_mark: Enviei a resposta para *${alvo}*.`;
       }
       const pergunta = estado.missoes[alvo].aguardando.texto;
       const anexosPendentes = estado.missoes[alvo].aguardando.anexos || [];
       if (anexosPendentes.length && (u.ehAprovacao(resposta) || /^(sim|pode|manda|envia)\b/i.test(resposta)) && !/\bn[aã]o\b/i.test(resposta)) {
-        log(`agente: anexo liberado pelo Slack para ${alvo}: ${anexosPendentes.join(',')}`);
-        await noGrupo(`📝 Você liberou pelo Slack o envio para *${alvo}*. Mandando.`);
-        await executar({ acao: 'conversar', apelido: alvo, itens: anexosPendentes, instrucao: `O dono autorizou mandar o documento pedido (${pergunta}).` });
+        log(`agente: anexo liberado pelo ${de} para ${alvo}: ${anexosPendentes.join(',')}`);
+        await noGrupo(`📝 Você liberou pelo ${de} o envio para *${alvo}*. Mandando.`);
+        await executar({ acao: 'conversar', apelido: alvo, origem: de, itens: anexosPendentes, instrucao: `O dono autorizou mandar o documento pedido (${pergunta}).` });
+        marcarTratada(alvo, resposta);
         return `:white_check_mark: Mandei o documento para *${alvo}*.`;
       }
-      log(`agente: decisão pelo Slack para ${alvo}: ${resposta.slice(0, 80)}`);
-      await noGrupo(`📝 Sua resposta pelo Slack para *${alvo}*: "${resposta}". Seguindo.`);
-      await executar({ acao: 'conversar', apelido: alvo, instrucao: `O dono respondeu à sua pergunta (${pergunta}): "${resposta}". Siga exatamente a decisão dele.` });
+      log(`agente: decisão pelo ${de} para ${alvo}: ${resposta.slice(0, 80)}`);
+      await noGrupo(`📝 Sua resposta pelo ${de} para *${alvo}*: "${resposta}". Seguindo.`);
+      await executar({ acao: 'conversar', apelido: alvo, origem: de, instrucao: `O dono respondeu à sua pergunta (${pergunta}): "${resposta}". Siga exatamente a decisão dele.` });
+      marcarTratada(alvo, resposta);
       return `:white_check_mark: Levei sua resposta para *${alvo}* e a conversa continua.`;
     },
 
@@ -1682,7 +1729,7 @@ ${descreverPerfis()}`);
     textoStatus,
 
     status() {
-      return Object.entries(estado.missoes).map(([a, m]) => ({ apelido: a, pausada: !!m.pausada, esperandoVoce: m.aguardando ? m.aguardando.texto : null, ate: new Date(m.ate).toISOString(), pedidos: m.instrucoes }));
+      return Object.entries(estado.missoes).map(([a, m]) => ({ apelido: a, pausada: !!m.pausada, esperandoVoce: m.aguardando ? m.aguardando.texto : null, ate: new Date(m.ate).toISOString(), pedidos: m.instrucoes, origem: origemDe(m) }));
     },
   };
   return agente;
