@@ -431,3 +431,10 @@ Documento de origem: `Documents\Codex\2026-12-12\...\outputs\Financeiro-e-WhatsA
 - **WhatsApp #3 (navegação/retomada) — `0f7db5d`**: `concluir` não limpa antes do desfecho; estados confirmado/concluído/falhou/desconhecido; falhou/desconhecido mantêm o pedido aberto com **Voltar/Continuar/Cancelar**; saudação e áudio não descartam o pedido; menu guarda a `origem` (grupo Meu, avisos, Slack) e voto do grupo resolve as mesmas decisões; Slack só apaga a decisão após desfecho.
 - **Integração**: `acf3765` (fin3) e `2612ee8` (zap3); suíte **217 testes, 0 falhas**. Publicação pendente do ok do Carlos.
 - **Próximo lote**: F4 (cartões/parcelas) e W4 (respostas/decisões/erros).
+
+## 38. 13/12/2026 — lote 2/3 publicado e dois consertos no master
+- **Publicado** às 09:51: versão **`98657b8191`** (ok do Carlos "1 - ok"), 217 testes no celular; ponte pid 18727, WhatsApp/Slack conectados e estação pronta.
+- **Defeito visto em produção**: a ação **"pesquisar"** do grupo Meu falhou às 09:41 com "não achei o Claude Code neste PC" — duas checagens em `agente.js` (pesquisa e investigação) ainda exigiam o CLI local mesmo com a estação de IA remota. Hotfix **`53d351e`**: as duas passaram a respeitar `temRemoto()`.
+- **W4 (respostas/decisões/erros) — `6337127`**: uma ação principal por resposta (toque quando existe; texto curto senão), erro sem mensagem técnica com "nada foi alterado/guardado, veja status, tente de novo", erro transitório com retentativa, pergunta financeira com loja/data/forma de pagamento sem repetir o que já se sabe, e dedupe de notificação do mesmo evento.
+- Master após hotfix+W4: **224 testes, 0 falhas**. Ainda **não publicado** (pede ok novo do Carlos).
+- **F4 (cartões/parcelas)**: worker ainda rodando.
