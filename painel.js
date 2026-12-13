@@ -22,7 +22,7 @@ function conferirSenha(senha, reg) {
 }
 
 const fluxo = require('./fluxo');
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, tiposAvisos, iaStatus = null, aoMudarIA = null, agentes = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [] }) {
+function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, tiposAvisos, iaStatus = null, aoMudarIA = null, agentes = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const PASTA = path.join(base, 'painel-web');
   const redeLocal = host !== '127.0.0.1' && host !== 'localhost' && host !== '::1';
@@ -35,21 +35,53 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
 
   // ---------- dados ----------
   function mesesAtras(n) { const o = []; const d = new Date(); d.setDate(1); for (let i = n - 1; i >= 0; i--) { const x = new Date(d.getFullYear(), d.getMonth() - i, 1); o.push(`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`); } return o; }
-  let cacheBanco = { em: 0, dados: null }, lendoBanco = null;
+  let cacheBanco = { em: 0, dados: null, tentativaEm: 0, motivo: null }, lendoBanco = null;
+  /** Resumo de uma falha de leitura do banco: uma linha curta, sem detalhe comprido. */
+  const resumoBanco = (e) => String((e && e.message) || e || 'falha na leitura').replace(/\s+/g, ' ').trim().slice(0, 120);
+  /** O que a tela pode dizer: última leitura válida, última tentativa e o motivo, sem esconder dado velho. */
+  function leituraBanco() {
+    const validaEm = cacheBanco.em || null, tentativaEm = cacheBanco.tentativaEm || null, motivo = cacheBanco.motivo || null;
+    const extrato = { validaEm, tentativaEm, motivo, idadeMs: validaEm ? Date.now() - validaEm : null }, s = cacheBanco.dados && cacheBanco.dados.saldos;
+    return {
+      em: validaEm, tentativaEm, motivo, idadeMs: extrato.idadeMs,
+      leituras: {
+        extrato,
+        saldo: cacheBanco.dados && (s || cacheBanco.dados.motivoSaldo)
+          ? { validaEm: (s && s.em) || null, tentativaEm: cacheBanco.dados.tentativaEm || tentativaEm, motivo: cacheBanco.dados.motivoSaldo || null, idadeMs: s && s.em ? Date.now() - s.em : null }
+          : null,
+      },
+    };
+  }
   /** O banco demora: devolve o que já tem e atualiza por trás, para a tela abrir na hora. */
   function banco() {
     if (!financas || !financas.pluggyOk()) return { conectado: false };
-    if (Date.now() - cacheBanco.em >= 10 * 60000 && !lendoBanco) lendoBanco = lerBanco().then((d) => { cacheBanco = { em: Date.now(), dados: d }; }).finally(() => { lendoBanco = null; });
-    const c = cacheBanco.dados; if (!c) return { conectado: true, carregando: true };
-    if (c.erro) return { conectado: true, erro: c.erro };
+    const ultima = Math.max(cacheBanco.em || 0, cacheBanco.tentativaEm || 0);
+    if (Date.now() - ultima >= intervaloBanco && !lendoBanco) {
+      lendoBanco = lerBanco().then((r) => {
+        // falhou: mantém o lote anterior e a idade dele; só a tentativa e o motivo andam
+        cacheBanco = r.ok
+          ? { em: Date.now(), dados: r.dados, tentativaEm: r.tentativaEm, motivo: null }
+          : { ...cacheBanco, tentativaEm: r.tentativaEm, motivo: r.motivo };
+      }).finally(() => { lendoBanco = null; });
+    }
+    const c = cacheBanco.dados, leitura = leituraBanco();
+    if (!c) return { conectado: true, carregando: !cacheBanco.motivo, ...(cacheBanco.motivo ? { erro: cacheBanco.motivo } : {}), ...leitura };
     // as contas são refeitas a cada pedido: responder "é da casa?" muda os números na hora, sem reler o banco
     const nomes = financas.nomes ? financas.nomes() : {};
     const ms = mesesAtras(4), fim = fluxo.saldosPorMes(c.trs, ms, c.saldos, nomes);
-    return { conectado: true, em: cacheBanco.em, meses: fluxo.porMes(c.trs, ms, nomes).map((m, i) => ({ ...m, saldo: fim ? fim[i] : null })), assinaturas: fluxo.assinaturas(c.trs).slice(0, 12) };
+    return { conectado: true, ...leitura, meses: fluxo.porMes(c.trs, ms, nomes).map((m, i) => ({ ...m, saldo: fim ? fim[i] : null })), assinaturas: fluxo.assinaturas(c.trs).slice(0, 12) };
   }
   async function lerBanco() {
-    try { return { trs: await financas.transacoes(financas.diasDeMeses ? financas.diasDeMeses(4) : 125), saldos: financas.saldos ? await financas.saldos().catch(() => null) : null }; }
-    catch (e) { return cacheBanco.dados && cacheBanco.dados.trs ? cacheBanco.dados : { erro: String(e.message).slice(0, 120) }; }
+    const tentativaEm = Date.now();
+    try {
+      const trs = await financas.transacoes(financas.diasDeMeses ? financas.diasDeMeses(4) : 125);
+      let saldos = null, motivoSaldo = null;
+      if (financas.saldos) {
+        try { saldos = await financas.saldos(); }
+        catch (e) { motivoSaldo = resumoBanco(e); saldos = (cacheBanco.dados && cacheBanco.dados.saldos) || null; } // saldo velho, mas com a idade dele
+      }
+      return { ok: true, tentativaEm, dados: { trs, saldos, motivoSaldo, tentativaEm } };
+    } catch (e) { return { ok: false, tentativaEm, motivo: resumoBanco(e) }; }
   }
   // ---------- servidor (máquina onde a ponte roda: hoje o PC, depois o S20) ----------
   async function dadosServidor() {

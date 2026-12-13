@@ -220,11 +220,33 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     return partes.join('\n\n');
   }
 
+  /** Resumo de uma falha de leitura: uma linha curta, sem detalhe técnico comprido. */
+  const resumoErro = (e) => String((e && e.message) || e || 'falha na leitura').replace(/\s+/g, ' ').trim().slice(0, 120);
+  /**
+   * Anota a tentativa de leitura de uma fonte do banco. Se falhou, guarda o motivo; o dado anterior
+   * continua com a hora da última leitura válida (não rejuvenesce).
+   */
+  function anotarLeitura(qual, erro, validaEm) {
+    const L = (B.leituras = B.leituras || {}), x = (L[qual] = L[qual] || {});
+    x.tentativaEm = Date.now();
+    if (erro) x.motivo = resumoErro(erro);
+    else { x.motivo = null; if (validaEm) x.validaEm = validaEm; }
+  }
   /** Cartões e parceladas para o painel e as contas. Se o banco falhar, fica o que já tinha, com a hora da última leitura. */
   async function lerCartoes() {
-    if (!financas.cartoes) return;
-    try { const lista = await financas.cartoes(); if (lista.length || !B.cartoes) B.cartoes = { em: Date.now(), lista }; salvarEstado(); } catch (e) { log(`! cartões: ${e.message}`); }
-    try { if (financas.saldos) { B.saldos = await financas.saldos(); salvarEstado(); } } catch (e) { log(`! saldos: ${e.message}`); }
+    if (financas.cartoes) {
+      try {
+        const lista = await financas.cartoes();
+        if (lista.length || !B.cartoes) B.cartoes = { em: Date.now(), lista };
+        anotarLeitura('faturas', null, B.cartoes && B.cartoes.em);
+      } catch (e) { log(`! cartões: ${e.message}`); anotarLeitura('faturas', e); }
+      salvarEstado();
+    }
+    if (financas.saldos) {
+      try { B.saldos = await financas.saldos(); anotarLeitura('saldo', null, B.saldos && B.saldos.em); }
+      catch (e) { log(`! saldos: ${e.message}`); anotarLeitura('saldo', e); }
+      salvarEstado();
+    }
   }
 
   async function tique() {
