@@ -24,10 +24,10 @@ function conferirSenha(senha, reg) {
 }
 
 const fluxo = require('./fluxo');
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, agentes = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
+function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, agentes = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const PASTA = path.join(base, 'painel-web');
-  const chats = require('./chats').criarChats({ base, perguntar: perguntarIA, log });
+  const chats = require('./chats').criarChats({ base, perguntar: perguntarIA, editar: edicoesChat?.editar, log });
   const redeLocal = host !== '127.0.0.1' && host !== 'localhost' && host !== '::1';
   const sessoes = new Map(); // id -> { csrf, criada, ultima }
   const falhas = new Map();  // ip -> { n, ate }
@@ -370,10 +370,26 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       try { return json(res, 200, { ia, mensagens: chats.listar(ia) }); }
       catch (e) { return json(res, e.status || 400, { erro: e.message }); }
     }
+    if (url.pathname === '/api/chat/edicao.patch' && req.method === 'GET') {
+      if (!edicoesChat) return json(res, 503, { erro: 'Edições indisponíveis.' });
+      const id = String(url.searchParams.get('id') || '');
+      try {
+        const patch = edicoesChat.patch(id);
+        res.writeHead(200, cabecalhos({
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Content-Disposition': (url.searchParams.get('ver') === '1' ? 'inline' : 'attachment') + '; filename="ponte-' + id + '.patch"',
+        }));
+        return res.end(patch);
+      } catch (e) { return json(res, e.status || 500, { erro: e.status ? e.message : 'Não consegui ler o patch.' }); }
+    }
     if (url.pathname === '/api/chat' && req.method === 'POST') {
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       let c; try { c = await lerCorpo(req, 16384); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
-      try { return json(res, 200, await chats.enviar(String(c?.ia || ''), c?.texto, String(c?.contextoDe || ''))); }
+      try {
+        return json(res, 200, await chats.enviar(String(c?.ia || ''), c?.texto, String(c?.contextoDe || ''), {
+          modo: c?.modo, edicaoAnterior: String(c?.edicaoAnterior || ''),
+        }));
+      }
       catch (e) { return json(res, e.status || 500, { erro: e.message }); }
     }
     if (url.pathname === '/api/chat/limpar' && req.method === 'POST') {

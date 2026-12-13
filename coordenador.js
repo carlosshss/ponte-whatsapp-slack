@@ -5,7 +5,7 @@
 const fs = require('fs'), path = require('path'), os = require('os'), cp = require('child_process');
 const BASE = __dirname;
 const PROIBIDOS = new Set(['melhorias.js', 'senha-painel.js', 'painel-senha.json', 'ia-externa.js', 'coordenador.js', 'segredos.json', 'estado.json', 'config.json', 'tarefa.txt']);
-const ACOES = new Set(['criar', 'codex', 'deepseek', 'testar', 'diff', 'aplicar', 'aceitar', 'rejeitar', 'descartar']);
+const ACOES = new Set(['criar', 'importar', 'codex', 'deepseek', 'testar', 'diff', 'aplicar', 'aceitar', 'rejeitar', 'descartar']);
 const WINDOWS = process.platform === 'win32';
 const [acao, id, ...descricao] = process.argv.slice(2);
 
@@ -195,7 +195,7 @@ async function deepseek(cop, multi, tarefa, cfg) {
 
 async function executar() {
   if (!ACOES.has(acao) || !id) {
-    throw new Error('uso: node coordenador.js criar|codex|deepseek|testar|diff|aplicar|aceitar|rejeitar|descartar <id> [descrição]');
+    throw new Error('uso: node coordenador.js criar|importar|codex|deepseek|testar|diff|aplicar|aceitar|rejeitar|descartar <id> [descrição ou patch]');
   }
   if (!/^[a-z0-9][a-z0-9_-]*$/i.test(id)) throw new Error('ID inválido: ' + id);
   if (acao === 'aceitar' && descricao.length && (descricao.length !== 1 || !['atual', 'tarefa'].includes(descricao[0]))) {
@@ -215,17 +215,36 @@ async function executar() {
     throw new Error('multiPasta deve ficar fora dos worktrees do repositório: ' + multi);
   }
 
-  if (acao === 'criar') {
+  if (acao === 'criar' || acao === 'importar') {
     if (fs.lstatSync(cop, { throwIfNoEntry: false })) throw new Error('Pasta da tarefa já existe: ' + cop);
     const roteiro = path.join(multi, id + '.txt');
     let pedido = '';
-    if (descricao.length) pedido = descricao.join(' ') + '\n';
+    let de = 'HEAD', patch;
+    if (acao === 'importar') {
+      if (descricao.length !== 1) throw new Error('uso: node coordenador.js importar <id> <arquivo.patch>');
+      patch = path.resolve(descricao[0]);
+      const stat = fs.statSync(patch);
+      if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw new Error('Tamanho ou tipo de patch inválido.');
+      const ref = fs.readFileSync(patch, 'utf8').match(/^Ponte-base: ([a-f0-9]{10,64})\r?\n/);
+      if (!ref) throw new Error('O patch não identifica a versão da Ponte em que foi criado.');
+      de = git(BASE, ['rev-parse', '--verify', ref[1] + '^{commit}']).trim();
+      if (rodarGit(BASE, ['merge-base', '--is-ancestor', de, 'HEAD'], [0, 1]).status !== 0) {
+        throw new Error('A versão de origem do patch não é antepassada do branch atual.');
+      }
+      pedido = 'Edição importada do painel da Ponte.\n';
+    } else if (descricao.length) pedido = descricao.join(' ') + '\n';
     else if (fs.existsSync(roteiro)) pedido = fs.readFileSync(roteiro, 'utf8');
     fs.mkdirSync(multi, { recursive: true });
-    git(BASE, ['worktree', 'add', '-b', ramo, cop, 'HEAD']);
+    git(BASE, ['worktree', 'add', '-b', ramo, cop, de]);
     try {
       fs.symlinkSync(path.join(principal, 'node_modules'), path.join(cop, 'node_modules'), WINDOWS ? 'junction' : 'dir');
       fs.writeFileSync(tarefa, pedido, { flag: 'wx' });
+      if (patch) {
+        git(cop, ['apply', '--index', '--', patch]);
+        const arquivos = git(cop, ['diff', '--cached', '--name-only', '-z']).split('\0');
+        if (arquivos.some((nome) => PROIBIDOS.has(path.basename(nome).toLowerCase()))) throw new Error('O patch contém arquivos protegidos.');
+        git(cop, ['commit', '-m', 'Importa edição do chat da Ponte']);
+      }
     } catch (e) {
       removerWorktree(cop);
       git(BASE, ['branch', '-D', ramo]);

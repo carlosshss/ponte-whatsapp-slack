@@ -5506,6 +5506,86 @@ test('chat: modelos respondem em paralelo e a referência é anexada como contex
   } finally { responderDeepSeek('fim'); fs.rmSync(base, { recursive: true, force: true }); }
 });
 
+test('chat: Claude, Codex e DeepSeek gravam edições Git independentes e permitem continuar sem sobrescrever a anterior', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { spawnSync } = require('child_process');
+  const { criarEdicoesChat } = require('./edicoes-chat');
+  const { criarChats } = require('./chats');
+  const temporario = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-edicoes-')));
+  const base = path.join(temporario, 'projeto'), pasta = path.join(temporario, 'edicoes');
+  const multi = path.join(temporario, 'multi');
+  const fonte = "module.exports = 'original';\n";
+  const motores = ['claude', 'codex', 'deepseek'];
+  const pedidos = [];
+  let liberar;
+  const todos = new Promise((ok) => { liberar = ok; });
+  try {
+    fs.mkdirSync(path.join(base, 'node_modules'), { recursive: true });
+    fs.writeFileSync(path.join(base, 'codigo.js'), fonte);
+    fs.writeFileSync(path.join(base, '.env'), 'SEGREDO_DE_TESTE');
+    fs.writeFileSync(path.join(base, 'qr.html'), 'QR_DE_TESTE');
+    fs.writeFileSync(path.join(base, '.gitignore'), 'node_modules\n/tarefa.txt\n/.env\n/qr.html\n/chats/\n');
+    fs.copyFileSync(path.join(__dirname, 'coordenador.js'), path.join(base, 'coordenador.js'));
+    const git = (cwd, ...args) => {
+      const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
+      assert.equal(r.status, 0, r.error?.message || r.stderr);
+      return r.stdout.trim();
+    };
+    git(base, 'init', '-b', 'master');
+    git(base, 'config', 'user.name', 'Teste');
+    git(base, 'config', 'user.email', 'teste@example.test');
+    git(base, 'config', 'commit.gpgsign', 'false');
+    git(base, 'config', 'core.autocrlf', 'false');
+    git(base, 'add', '.');
+    git(base, 'commit', '-m', 'Base');
+
+    const edicoes = criarEdicoesChat({ base, pasta, perguntar: async (ia, entrada, sistema) => {
+      const revisao = entrada.includes('Segunda edição');
+      const invalida = entrada.includes('Sintaxe inválida');
+      if (sistema.startsWith('Escolha')) {
+        assert.doesNotMatch(entrada, /\.env|qr\.html|SEGREDO_DE_TESTE|QR_DE_TESTE/);
+        if (!revisao && !invalida) { pedidos.push(ia); if (pedidos.length === 3) liberar(); await todos; }
+        return JSON.stringify({ arquivos: ['codigo.js'], novos: [], buscar: [] });
+      }
+      const valor = revisao ? ia + '-revisto' : ia;
+      return JSON.stringify({ resumo: 'Editado por ' + ia, alteracoes: [
+        { arquivo: 'codigo.js', buscar: revisao ? "module.exports = '" + ia + "';" : fonte.trim(),
+          trocar: invalida ? 'module.exports = (' : "module.exports = '" + valor + "';" },
+      ] });
+    } });
+    const chat = criarChats({ base, editar: edicoes.editar });
+    const respostas = await Promise.all(motores.map((ia) => chat.enviar(ia, 'Edite o módulo.', '', { modo: 'edicao' })));
+    assert.deepEqual(pedidos.slice().sort(), motores.slice().sort());
+    for (const { ia, mensagens } of respostas) {
+      const { id, arquivos } = mensagens.at(-1).edicao;
+      assert.deepEqual(arquivos, ['codigo.js']);
+      assert.equal(fs.readFileSync(path.join(pasta, id, 'codigo', 'codigo.js'), 'utf8'), "module.exports = '" + ia + "';\n");
+      assert.match(edicoes.patch(id).toString('utf8'), new RegExp("^Ponte-base: [a-f0-9]+[\\s\\S]*\\+module.exports = '" + ia + "';"));
+    }
+    const anterior = respostas[1].mensagens.at(-1).edicao.id;
+    const corrigida = await chat.enviar('codex', 'Segunda edição', '', { modo: 'edicao', edicaoAnterior: anterior });
+    const nova = corrigida.mensagens.at(-1).edicao.id;
+    assert.match(edicoes.patch(nova).toString('utf8'), /codex-revisto/);
+    assert.doesNotMatch(edicoes.patch(anterior).toString('utf8'), /codex-revisto/);
+    assert.deepEqual(criarChats({ base }).listar('codex').at(-1).edicao, corrigida.mensagens.at(-1).edicao);
+    await assert.rejects(() => chat.enviar('deepseek', 'Sintaxe inválida', '', { modo: 'edicao' }), /verificação de sintaxe/);
+    assert.throws(() => edicoes.patch('../privado'), /inválida/);
+
+    const arquivoPatch = path.join(temporario, 'edicao.patch');
+    fs.writeFileSync(arquivoPatch, edicoes.patch(nova));
+    const r = spawnSync(process.execPath, ['coordenador.js', 'importar', 'chat', arquivoPatch], {
+      cwd: base, encoding: 'utf8', env: { ...process.env, PONTE_MULTI: multi },
+    });
+    assert.equal(r.status, 0, r.error?.message || r.stderr);
+    assert.match(git(path.join(multi, 'chat'), 'show', 'HEAD:codigo.js'), /codex-revisto/);
+    assert.equal(git(base, 'status', '--porcelain'), '');
+    assert.equal(fs.readFileSync(path.join(base, 'codigo.js'), 'utf8'), fonte);
+  } finally {
+    liberar();
+    fs.rmSync(temporario, { recursive: true, force: true });
+  }
+});
+
 test('coordenador: mantém os dois commits quando o Opus cai e integra apenas a resolução revisada', () => {
   const fs = require('fs'), os = require('os'), path = require('path'), { spawnSync } = require('child_process');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-merge-')), base = path.join(tmp, 'repo');
@@ -5652,10 +5732,15 @@ test('painel: /api/chat exige sessão e csrf, envia, separa por IA, limpa e não
   const { criarPainel, hashSenha } = require('./painel');
   fs.writeFileSync(path.join(base, 'painel-senha.json'), JSON.stringify(hashSenha('senha-de-teste-123')));
   const pedidos = [];
+  const idEdicao = '12121212-1212-1212-1212-121212121212';
   const painel = criarPainel({
     base, estado: {}, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas: null,
     tiposAvisos: {}, host: '127.0.0.1', porta: 0,
     perguntarIA: async (ia, entrada) => { pedidos.push([ia, entrada]); if (ia === 'codex') throw new Error('Codex CLI não instalado'); return 'Resposta de ' + ia; },
+    edicoesChat: {
+      editar: async (ia, entrada) => ({ texto: ia + ' editou ' + entrada, edicao: { id: idEdicao, arquivos: ['codigo.js'] } }),
+      patch: (id) => { assert.equal(id, idEdicao); return Buffer.from('diff --git a/codigo.js b/codigo.js'); },
+    },
   });
   const srv = painel.iniciar();
   assert.ok(srv, 'o painel subiu');
@@ -5689,6 +5774,14 @@ test('painel: /api/chat exige sessão e csrf, envia, separa por IA, limpa e não
     const claude = await pedir('/api/chat?ia=claude', { headers: { cookie } }).then((x) => x.json());
     assert.deepEqual(claude.mensagens.map((m) => m.texto), ['olá', 'Resposta de claude']);
     assert.deepEqual(await pedir('/api/chat?ia=codex', { headers: { cookie } }).then((x) => x.json()), { ia: 'codex', mensagens: [] });
+    const edicao = await post({ ia: 'deepseek', texto: 'edite', modo: 'edicao' });
+    assert.equal(edicao.status, 200);
+    assert.deepEqual((await edicao.json()).mensagens.at(-1).edicao, { id: idEdicao, arquivos: ['codigo.js'] });
+    const urlPatch = '/api/chat/edicao.patch?id=' + idEdicao;
+    assert.equal((await pedir(urlPatch)).status, 401);
+    const patch = await pedir(urlPatch, { headers: { cookie } });
+    assert.match(patch.headers.get('content-disposition'), /^attachment/);
+    assert.match(await patch.text(), /^diff --git/);
     // limpar só a IA pedida
     const limpar = await pedir('/api/chat/limpar', { method: 'POST', headers: { cookie, 'content-type': 'application/json', 'x-csrf': sessao.csrf }, body: JSON.stringify({ ia: 'claude' }) });
     assert.equal(limpar.status, 200);

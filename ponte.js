@@ -2057,6 +2057,21 @@ async function iniciarSlack() {
   setTimeout(() => { if (waPronto) contas.tique().catch((e) => log(`! contas: ${e.message}`)); }, 120000);
   agentes = require('./agentes').criarAgentes({ base: BASE, log });
   try {
+    const chatIA = async (nomeIA, entrada, mensagens, sistema = require('./chats').sistemaDoChat(nomeIA)) => {
+      const timeoutMs = 120000;
+      if (iaRemota) return (await iaRemota.chat({ ia: nomeIA, entrada, mensagens, sistema, timeoutMs })).texto;
+      if (nomeIA === 'claude') {
+        const { acharClaude, perguntarClaudeDireto } = require('./rascunho');
+        const exe = acharClaude(cfg);
+        if (!exe) throw new Error('o Claude não está instalado nesta máquina');
+        return perguntarClaudeDireto(exe, cfg.modeloChat || 'sonnet', entrada, sistema, { timeoutMs });
+      }
+      if (nomeIA === 'codex') return ia.codexTexto(entrada, sistema, timeoutMs);
+      if (nomeIA === 'deepseek') {
+        return ia.deepseek([{ role: 'system', content: sistema }, ...(mensagens || [{ role: 'user', content: entrada }])], { continuacoes: 0, timeoutMs });
+      }
+      throw new Error('IA indisponível nesta máquina');
+    };
     require('./painel').criarPainel({
       agentes,
       base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista: () => (melhorias ? melhorias.lista() : []),
@@ -2068,21 +2083,10 @@ async function iniciarSlack() {
       }),
       tiposAvisos: require('./avisos').TIPOS,
       iaStatus: () => (statusIA ? statusIA.dados() : null), aoMudarIA: (modo) => (statusIA ? statusIA.mudar(modo) : null),
-      // Chat do painel: escolhe a IA pedida e usa o caminho que a ponte já tem para cada uma.
-      perguntarIA: async (nomeIA, entrada, mensagens) => {
-        const sistema = require('./chats').sistemaDoChat(nomeIA);
-        const timeoutMs = 120000;
-        if (iaRemota) return (await iaRemota.chat({ ia: nomeIA, entrada, mensagens, sistema, timeoutMs })).texto;
-        if (nomeIA === 'claude') {
-          const { acharClaude, perguntarClaudeDireto } = require('./rascunho');
-          const exe = acharClaude(cfg);
-          if (!exe) throw new Error('o Claude não está instalado nesta máquina');
-          return perguntarClaudeDireto(exe, cfg.modeloChat || 'sonnet', entrada, sistema, { timeoutMs });
-        }
-        if (nomeIA === 'codex') return ia.codexTexto(entrada, sistema, timeoutMs);
-        if (nomeIA === 'deepseek') return ia.deepseek([{ role: 'system', content: sistema }, ...mensagens], { continuacoes: 0, timeoutMs });
-        throw new Error('IA indisponível nesta máquina');
-      },
+      perguntarIA: chatIA,
+      edicoesChat: require('./edicoes-chat').criarEdicoesChat({
+        base: BASE, perguntar: (nomeIA, entrada, sistema) => chatIA(nomeIA, entrada, undefined, sistema),
+      }),
       host: (cfg.painel && cfg.painel.host) || '0.0.0.0', porta: (cfg.painel && cfg.painel.porta) || 3998,
       https: !!process.env.PAINEL_HTTPS, hostsPermitidos: ((cfg.painel && cfg.painel.hosts) || []).map(String),
     }).iniciar();

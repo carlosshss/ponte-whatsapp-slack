@@ -1297,12 +1297,24 @@ function horaDaMensagem(em) {
   return d.toDateString() === new Date().toDateString() ? hora : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' ' + hora;
 }
 
-function mensagemDaConversa(m, ia) {
+function mensagemDaConversa(m, ia, chat) {
   const daIA = m.de === 'ia', n = Number(m.em), quando = new Date(Number.isFinite(n) && n > 0 ? n : m.em);
+  const patch = m.edicao && '/api/chat/edicao.patch?id=' + encodeURIComponent(m.edicao.id);
   return el('div', { class: 'chat-msg ' + (daIA ? 'ia' : 'voce') },
     el('div', { class: 'chat-balao quebra' }, String(m.texto == null ? '' : m.texto),
       m.referencia ? el('details', {}, el('summary', {}, 'Resposta anexada de ' + nomeDaIA(m.referencia.ia)),
-        el('div', { class: 'quebra' }, m.referencia.texto)) : null),
+        el('div', { class: 'quebra' }, m.referencia.texto)) : null,
+      patch ? el('div', {},
+        el('p', { class: 'suave' }, 'Arquivos na cópia Git'),
+        el('ul', {}, m.edicao.arquivos.map((nome) => el('li', {}, el('code', {}, nome)))),
+        el('div', { class: 'botoes' },
+          el('a', { class: 'bt', href: patch + '&ver=1', target: '_blank', rel: 'noopener' }, 'Ver diff'),
+          el('a', { class: 'bt', href: patch }, 'Baixar patch'),
+          el('button', { type: 'button', class: 'leve', disabled: chat.enviando, onclick: () => {
+            chat.edicaoAnterior = m.edicao.id;
+            desenhar();
+            document.querySelector('[data-foco="chat-texto-' + ia + '"]')?.focus();
+          } }, 'Continuar edição'))) : null),
     el('div', { class: 'chat-meta' }, el('span', {}, daIA ? nomeDaIA(ia) : 'Você'),
       el('time', { datetime: Number.isFinite(quando.getTime()) ? quando.toISOString() : null }, horaDaMensagem(m.em))));
 }
@@ -1317,7 +1329,7 @@ function abaChat(d, parte) {
     'aria-label': 'Conversa com o ' + nome, tabindex: '0' });
   if (chat.carregando && !chat.mensagens.length) conversa.append(el('p', { class: 'suave', role: 'status' }, 'Carregando a conversa…'));
   else if (!chat.mensagens.length) conversa.append(el('p', { class: 'suave' }, 'Nenhuma mensagem ainda. Escreva abaixo para começar.'));
-  else conversa.append(...chat.mensagens.map((m) => mensagemDaConversa(m, ia)));
+  else conversa.append(...chat.mensagens.map((m) => mensagemDaConversa(m, ia, chat)));
   const caixa = campo('chat-texto-' + ia, 'textarea', {
     rows: '3', maxlength: '4000', autocomplete: 'off', placeholder: 'Escreva para o ' + nome + '…',
     'aria-label': 'Mensagem para o ' + nome, 'aria-describedby': 'chat-dica',
@@ -1331,24 +1343,32 @@ function abaChat(d, parte) {
   caixa.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
     ev.preventDefault();
-    enviarChat(ia, caixa, contexto);
+    enviarChat(ia, caixa, contexto, chat.edicaoAnterior ? 'edicao' : 'conversa');
   });
   const enviar = el('button', { type: 'submit', class: 'on', 'data-foco': 'chat-enviar', disabled: ocupado,
-    'aria-disabled': String(ocupado) }, chat.enviando ? 'Enviando…' : 'Enviar');
+    'aria-disabled': String(ocupado), value: 'conversa' }, chat.enviando === 'conversa' ? 'Enviando…' : 'Enviar');
+  const editar = el('button', { type: 'submit', 'data-foco': 'chat-editar', disabled: ocupado, value: 'edicao' },
+    chat.enviando === 'edicao' ? 'Editando…' : chat.edicaoAnterior ? 'Continuar edição' : 'Editar projeto');
   const limpar = botao('Limpar histórico', { ia }, {
     rota: '/api/chat/limpar', classe: 'leve', rotuloLongo: 'Limpar histórico com o ' + nome,
     pergunta: 'Apagar o histórico com o ' + nome + '? A conversa não pode ser recuperada.', extra: { disabled: ocupado },
-    aoDar: () => { chat.mensagens = []; chat.erro = ''; },
+    aoDar: () => { chat.mensagens = []; chat.erro = ''; chat.edicaoAnterior = ''; },
   });
   return [...o, el('section', { class: 'secao', id: 'conversa', 'aria-labelledby': ia + '-titulo' },
     el('h2', { id: ia + '-titulo', tabindex: '-1' }, 'Conversa com o ' + nome),
     el('div', { class: 'cartao chat' }, conversa,
       chat.erro ? el('p', { class: 'erro', role: 'alert' }, chat.erro) : null,
-      el('form', { class: 'chat-form', onsubmit: (ev) => { ev.preventDefault(); enviarChat(ia, caixa, contexto); } },
+      el('form', { class: 'chat-form', onsubmit: (ev) => {
+        ev.preventDefault();
+        enviarChat(ia, caixa, contexto, ev.submitter?.value || (chat.edicaoAnterior ? 'edicao' : 'conversa'));
+      } },
         el('label', {}, 'Sua mensagem', caixa),
         el('label', {}, 'Anexar a última resposta de', contexto),
+        chat.edicaoAnterior ? el('div', { class: 'botoes' },
+          el('span', { class: 'suave' }, 'Continuando a edição ' + chat.edicaoAnterior.slice(0, 8)),
+          el('button', { class: 'leve', type: 'button', disabled: ocupado, onclick: () => { chat.edicaoAnterior = ''; desenhar(); } }, 'Nova edição')) : null,
         el('p', { class: 'suave', id: 'chat-dica' }, 'Enter envia. Shift+Enter quebra a linha.'),
-        el('div', { class: 'botoes' }, enviar, limpar))))];
+        el('div', { class: 'botoes' }, enviar, editar, limpar))))];
 }
 
 /** Troca de IA (ou volta para a aba) recarrega o histórico dela; nunca mistura as conversas. */
@@ -1380,7 +1400,7 @@ async function carregarChat(ia, chat) {
   }
 }
 
-async function enviarChat(ia, caixa, contexto) {
+async function enviarChat(ia, caixa, contexto, modo = 'conversa') {
   const chat = conversas.get(ia);
   if (emAcao || !chat || chat.carregando || chat.enviando) return;
   const texto = String(caixa.value || '').replace(/\r\n/g, '\n').trim();
@@ -1391,13 +1411,15 @@ async function enviarChat(ia, caixa, contexto) {
     document.querySelector('[data-foco="chat-texto-' + ia + '"]')?.focus();
     return;
   }
-  chat.enviando = true;
+  const edicaoAnterior = modo === 'edicao' ? chat.edicaoAnterior || '' : '';
+  chat.enviando = modo;
   chat.erro = '';
   desenhar();
   try {
-    const r = await api('/api/chat', { ia, texto, contextoDe }, 140000);
+    const r = await api('/api/chat', { ia, texto, contextoDe, modo, edicaoAnterior }, modo === 'edicao' ? 430000 : 140000);
     if (conversas.get(ia) !== chat) return;
     chat.mensagens = Array.isArray(r.mensagens) ? r.mensagens : [];
+    if (modo === 'edicao' && chat.mensagens.at(-1)?.edicao) chat.edicaoAnterior = chat.mensagens.at(-1).edicao.id;
     if (rascunhos.get(caixa.dataset.foco) === caixa.value) rascunhos.delete(caixa.dataset.foco);
     if (rascunhos.get(contexto.dataset.foco) === contextoDe) rascunhos.delete(contexto.dataset.foco);
   } catch (e) {

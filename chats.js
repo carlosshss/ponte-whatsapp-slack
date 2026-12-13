@@ -15,7 +15,7 @@ const MAX_CONTEXTO_CHARS = 6000;
 const MOTORES = { claude: 'Claude, via Claude Code', codex: 'Codex, via Codex CLI', deepseek: 'DeepSeek, via API' };
 
 function sistemaDoChat(ia) {
-  return `Neste chat, o usuário está conversando com ${MOTORES[ia]}. Responda à mensagem atual com naturalidade, no idioma e no formato pedidos. Uma resposta anexada de outra IA é contexto para a mensagem do usuário. Se mencionar ações, diferencie o que você realmente fez do que está propondo.`;
+  return `Neste chat, o usuário está conversando com ${MOTORES[ia]}. Responda à mensagem atual com naturalidade, no idioma e no formato pedidos. Uma resposta anexada de outra IA é contexto para a mensagem do usuário. Se a pessoa pedir uma alteração de código no modo de conversa, informe que a ação Editar projeto desta aba grava as alterações numa cópia Git. Se mencionar ações, diferencie o que você realmente fez do que está propondo.`;
 }
 
 const falha = (texto, status) => Object.assign(new Error(texto), { status });
@@ -28,7 +28,7 @@ function normalizarTexto(texto) {
  * Histórico e envio do chat. `perguntar(ia, entrada)` devolve o texto da IA; quem monta esse
  * caminho é a ponte (estação de IA, ia-externa), então aqui não se fala com provedor nenhum.
  */
-function criarChats({ base, perguntar = null, log = () => {} } = {}) {
+function criarChats({ base, perguntar = null, editar = null, log = () => {} } = {}) {
   const pasta = path.join(base, 'chats');
   const cache = new Map(); // ia -> mensagens (as últimas MAX_HISTORICO)
   const filas = new Map(); // ia -> promessa: uma pergunta por vez, para não embaralhar a conversa
@@ -55,6 +55,9 @@ function criarChats({ base, perguntar = null, log = () => {} } = {}) {
           const item = { de: m.de, texto: texto.slice(0, MAX_RESPOSTA), em: Number.isFinite(em) && em > 0 ? em : 0 };
           if (m.de === 'voce' && IAS.includes(m.referencia?.ia) && typeof m.referencia.texto === 'string') {
             item.referencia = { ia: m.referencia.ia, texto: m.referencia.texto.slice(0, MAX_RESPOSTA) };
+          }
+          if (m.de === 'ia' && typeof m.edicao?.id === 'string' && Array.isArray(m.edicao.arquivos)) {
+            item.edicao = { id: m.edicao.id, arquivos: m.edicao.arquivos.filter((f) => typeof f === 'string') };
           }
           lista.push(item);
         } catch { /* linha corrompida: ignora, sem apagar o resto */ }
@@ -83,7 +86,11 @@ function criarChats({ base, perguntar = null, log = () => {} } = {}) {
   function listar(ia, limite = MAX_LISTA) {
     const mensagens = ler(conferirIA(ia));
     const n = Math.max(1, Math.min(MAX_HISTORICO, Math.trunc(Number(limite)) || MAX_LISTA));
-    return mensagens.slice(-n).map((m) => m.referencia ? { ...m, referencia: { ...m.referencia } } : { ...m });
+    return mensagens.slice(-n).map((m) => ({
+      ...m,
+      ...(m.referencia ? { referencia: { ...m.referencia } } : {}),
+      ...(m.edicao ? { edicao: { ...m.edicao, arquivos: [...m.edicao.arquivos] } } : {}),
+    }));
   }
 
   /** A pergunta leva as últimas falas junto: a IA continua a conversa em vez de recomeçar. */
@@ -130,9 +137,11 @@ function criarChats({ base, perguntar = null, log = () => {} } = {}) {
     return atual;
   }
 
-  function enviar(ia, texto, contextoDe = '') {
+  function enviar(ia, texto, contextoDe = '', { modo = 'conversa', edicaoAnterior = '' } = {}) {
     conferirIA(ia);
-    if (!perguntar) return Promise.reject(falha('O chat com as IAs não está disponível neste painel.', 503));
+    if (!['conversa', 'edicao'].includes(modo)) throw falha('Modo de chat inválido.', 400);
+    if (modo === 'edicao' && !editar) throw falha('A edição de projeto está indisponível neste painel.', 503);
+    if (modo === 'conversa' && !perguntar) return Promise.reject(falha('O chat com as IAs não está disponível neste painel.', 503));
     const limpo = normalizarTexto(texto);
     if (!limpo) return Promise.reject(falha('Escreva uma mensagem antes de enviar.', 400));
     if (contextoDe && conferirIA(contextoDe) === ia) throw falha('Escolha outra IA para anexar uma resposta.', 400);
@@ -151,12 +160,19 @@ function criarChats({ base, perguntar = null, log = () => {} } = {}) {
       }));
       while (mensagens.reduce((total, m) => total + m.content.length, 0) > MAX_CONTEXTO_CHARS) mensagens.splice(0, 2);
       mensagens.push({ role: 'user', content: contexto });
-      let resposta;
+      let resposta, edicao;
       try {
-        const bruta = await perguntar(ia, entrada, mensagens);
-        resposta = bruta == null ? '' : String(bruta).trim();
+        if (modo === 'edicao') {
+          const r = await editar(ia, entrada, edicaoAnterior);
+          resposta = String(r?.texto || '').trim();
+          edicao = r?.edicao;
+        } else {
+          const bruta = await perguntar(ia, entrada, mensagens);
+          resposta = bruta == null ? '' : String(bruta).trim();
+        }
       } catch (e) {
         log(`! chat ${ia}: ${String((e && e.message) || e).slice(0, 200)}`);
+        if (modo === 'edicao' && [400, 404, 409, 422].includes(e?.status)) throw e;
         throw erroAmigavel(ia, e);
       }
       if (!resposta) {
@@ -166,7 +182,7 @@ function criarChats({ base, perguntar = null, log = () => {} } = {}) {
       const agora = Date.now();
       gravar(ia, [...anteriores,
         { ...pergunta, em: agora },
-        { de: 'ia', texto: resposta.slice(0, MAX_RESPOSTA), em: agora },
+        { de: 'ia', texto: resposta.slice(0, MAX_RESPOSTA), em: agora, ...(edicao ? { edicao } : {}) },
       ]);
       return { ia, mensagens: listar(ia) };
     });

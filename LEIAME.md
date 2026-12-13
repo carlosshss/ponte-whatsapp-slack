@@ -468,6 +468,8 @@ Outros comandos: `avisos status`, `avisos desligar`. Se o número de avisos cair
 ## 5r. Painel web e respostas opcionais no chat
 
 - Na aba **Chat**, escolha Claude Code, Codex ou DeepSeek. Você pode mandar uma mensagem para outra IA enquanto a primeira responde. Cada conversa tem seu histórico e seu rascunho. Use **Anexar a última resposta de** para levar uma resposta de uma IA a outra como contexto.
+- Use **Editar projeto** para pedir uma alteração de código. A IA selecionada edita uma cópia Git. A resposta mostra os arquivos, o diff e o patch para baixar. **Continuar edição** abre uma revisão baseada nessa cópia e preserva a versão anterior.
+- Para integrar um patch baixado, rode na raiz `node coordenador.js importar <id> <arquivo.patch>`, valide com `node coordenador.js testar <id>` e use `node coordenador.js aplicar <id>` quando estiver pronto. O patch parte da versão publicada que a IA viu. Um conflito com trabalho posterior segue para o Claude Opus pelo coordenador.
 
 - **Respostas no chat** (começam DESLIGADAS, para o chat ficar limpo): `opções` lista; `ligar ocr` / `desligar ocr` (mostrar a leitura de fotos e PDFs), `ligar status` (mensagens "Lendo..."/"Analisando..."). Foto sem legenda continua sendo lida e guardada (pesquisável), só não aparece no chat. Foto com "lê isso" sempre mostra a leitura.
 - **Painel**: `node senha-painel.js` (pede a senha escondida, mínimo 10 caracteres, guarda só o hash em `painel-senha.json`), depois reinicie a ponte e abra http://127.0.0.1:3998/ . Só senha, sem usuário (um usuário único não aumenta a segurança; o que protege é a senha longa, o limite de 5 tentativas/15 min, a sessão que expira e o acesso só local).
