@@ -5696,7 +5696,7 @@ test('chat: aceita planos com mais de dez arquivos, consulta mais código e recu
       if (consultar++ === 0) {
         assert.match(entrada, /===== auxiliar-8\.js =====/);
         assert.match(entrada, /Novos arquivos previstos: precos\.js, custos\.js, comparacao\.js/);
-        return '{"ler":["./painel-web/app.js"],"buscar":["telaProdutos"]}';
+        return '{"alteracoes":[],"ler":["./painel-web/app.js"],"buscar":["telaProdutos"]}';
       }
       assert.match(entrada, /===== painel-web\/app\.js =====\nfunction telaProdutos/);
       return JSON.stringify({ resumo: 'Tela e módulos ajustados', alteracoes: [

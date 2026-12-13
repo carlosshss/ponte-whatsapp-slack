@@ -220,7 +220,7 @@ function criarEdicoesChat({ base, perguntar, pasta = path.join(os.homedir(), 'po
         const texto = await perguntar(ia, entrada + detalhe, SISTEMA_EDICAO);
         try {
           resposta = lerJson(texto);
-          if (!Array.isArray(resposta?.alteracoes) && resposta?.ler) {
+          if (resposta?.ler && (!Array.isArray(resposta.alteracoes) || !resposta.alteracoes.length)) {
             const solicitados = existentes(resposta.ler);
             if (!solicitados.length) throw falha('A IA solicitou código que não está no catálogo do projeto.');
             foco.clear();
