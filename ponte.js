@@ -946,7 +946,7 @@ let statusIA = null;    // status dos agentes de IA e tomada de controle pelo De
 let iaRemota = null;    // estação de IA (ia.js), quando a IA roda em processo próprio
 let iaExterna = null;   // ChatGPT (Codex) + DeepSeek da ponte: reserva, foto e internet quando o DeepSeek assume
 // Chat do painel: uma instrução só para as três IAs; cada uma tem o histórico em chats/<ia>.jsonl.
-const SISTEMA_CHAT = 'Você conversa com o dono pelo painel da ponte, como um assistente pessoal. Responda em português do Brasil, de forma curta e direta, sem assinatura e sem dizer que é uma IA. Se não souber, diga o que falta para responder.';
+const SISTEMA_CHAT = 'Você conversa com o dono pelo painel da ponte, como um assistente pessoal. Responda em português do Brasil, curto e direto, sem assinatura e sem dizer que é uma IA. NÃO faça perguntas de esclarecimento: assuma o padrão mais razoável e entregue a resposta; só pergunte se for impossível responder sem aquele dado. Pedido de mudança/código: diga o plano em no máximo 2 linhas e siga.';
 let barbeiro = null;    // Black Barber: horários, marcação e rotina do corte
 let faturas = null;     // faturas que chegam pelo WhatsApp (além das que chegam por e-mail)
 let agentes = null;     // status/reinício/log das estações, para o painel
