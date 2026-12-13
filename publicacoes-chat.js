@@ -26,13 +26,12 @@ function criarPublicacoesChat({ pasta = path.join(os.homedir(), 'ponte-work', 'p
   };
   const resumir = (p) => ({ id: p.id, ia: p.ia, situacao: p.situacao, texto: p.texto, em: p.em, versao: p.versao || null });
 
-  function salvar(p, novo = false) {
+  function salvar(p) {
     fs.mkdirSync(pasta, { recursive: true, mode: 0o700 });
     const arquivo = arq(p.id), tmp = arquivo + '.' + randomUUID() + '.tmp';
     try {
       fs.writeFileSync(tmp, JSON.stringify(p), { flag: 'wx', mode: 0o600 });
-      if (novo) fs.linkSync(tmp, arquivo);
-      else fs.renameSync(tmp, arquivo);
+      fs.renameSync(tmp, arquivo);
     } finally { fs.rmSync(tmp, { force: true }); }
     return p;
   }
@@ -55,16 +54,17 @@ function criarPublicacoesChat({ pasta = path.join(os.homedir(), 'ponte-work', 'p
   function solicitar(id, autorizou) {
     conferirId(id);
     if (autorizou !== true) throw erro('Autorize a publicação e o reinício para continuar.');
-    const anterior = ler(id);
-    if (anterior) return resumir(anterior);
-    let edicao;
-    try { edicao = lerEdicao(id); }
-    catch (e) { if (e.code === 'ENOENT') throw erro('Edição não encontrada.', 404); throw e; }
-    if (edicao.id !== id || !MOTORES.includes(edicao.ia) || !SHA.test(edicao.base)) throw erro('A edição precisa de uma versão de origem identificada.');
-    const p = { id, ia: edicao.ia, base: edicao.base, autorizacao: AUTORIZACAO, situacao: 'fila', em: agora(),
-      texto: 'Edição salva. Aguardando o publicador no computador.' };
-    try { return resumir(salvar(p, true)); }
-    catch (e) { if (e.code === 'EEXIST') return resumir(ler(id)); throw e; }
+    fs.mkdirSync(pasta, { recursive: true, mode: 0o700 });
+    return alterar(id, () => {
+      const anterior = ler(id);
+      if (anterior) return resumir(anterior);
+      let edicao;
+      try { edicao = lerEdicao(id); }
+      catch (e) { if (e.code === 'ENOENT') throw erro('Edição não encontrada.', 404); throw e; }
+      if (edicao.id !== id || !MOTORES.includes(edicao.ia) || !SHA.test(edicao.base)) throw erro('A edição precisa de uma versão de origem identificada.');
+      return resumir(salvar({ id, ia: edicao.ia, base: edicao.base, autorizacao: AUTORIZACAO, situacao: 'fila', em: agora(),
+        texto: 'Edição salva. Aguardando o publicador no computador.' }));
+    });
   }
 
   function atualizar(id, dados) {
