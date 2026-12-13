@@ -2071,13 +2071,26 @@ async function iniciarSlack() {
       tiposAvisos: require('./avisos').TIPOS,
       iaStatus: () => (statusIA ? statusIA.dados() : null), aoMudarIA: (modo) => (statusIA ? statusIA.mudar(modo) : null),
       // Chat do painel: escolhe a IA pedida e usa o caminho que a ponte já tem para cada uma.
-      perguntarIA: (nomeIA, entrada) => {
+      perguntarIA: async (nomeIA, entrada) => {
+        // ChatGPT e DeepSeek vivem dentro do Ubuntu (proot), não no Termux: a estação é quem
+        // tem os CLIs/chave. Claude já usa a estação; os outros dois vão pelo mesmo caminho.
+        const iaPeloServidor = async (qual) => {
+          const tok = fs.readFileSync(path.join(BASE, 'ia', 'token.txt'), 'utf8').trim();
+          const r = await fetch('http://127.0.0.1:3993/chat?token=' + encodeURIComponent(tok), {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ ia: qual, entrada, sistema: SISTEMA_CHAT, timeoutMs: 100000 }),
+          });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.erro || ('a estação de IA respondeu ' + r.status));
+          return String(j.texto || '').trim();
+        };
         if (nomeIA === 'claude') {
           if (iaRemota) return iaRemota.perguntar({ modelo: cfg.rascunhoModelo, entrada, sistema: SISTEMA_CHAT, timeoutMs: 100000 });
           const exe = require('./rascunho').acharClaude(cfg);
           if (!exe) throw new Error('o Claude não está instalado nesta máquina');
           return require('./rascunho').perguntarAoClaude(exe, cfg.rascunhoModelo, entrada, SISTEMA_CHAT, { timeoutMs: 100000 });
         }
+        if ((nomeIA === 'codex' || nomeIA === 'deepseek') && iaRemota) return iaPeloServidor(nomeIA);
         if (nomeIA === 'codex' && ia) return ia.codexTexto(entrada, SISTEMA_CHAT, 100000);
         if (nomeIA === 'deepseek' && ia) return ia.deepseek([{ role: 'system', content: SISTEMA_CHAT }, { role: 'user', content: entrada }], { maxTokens: 2000, continuacoes: 0, timeoutMs: 100000 });
         throw new Error('IA indisponível nesta máquina');
