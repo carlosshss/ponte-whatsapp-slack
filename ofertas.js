@@ -182,4 +182,32 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
   return { tique, comando, historico, lista, extrairOfertas, ehMercado: (nome) => !!lojaDoGrupo(nome), lerOcr, registrarLote };
 }
 
-module.exports = { criarOfertas, extrairOfertas, lerOcr, MERCADOS_PADRAO };
+/**
+ * Encarte de mercado tem preço "grande" com centavo sobrescrito: o OCR lê "2190" (21,90),
+ * "298" (2,98), "19.98" ou "1490". Aqui o número vira reais: 3–4 dígitos sem separador são
+ * reais+centavos; com separador, respeita. O produto é o texto antes do preço ou a linha anterior.
+ */
+function extrairOfertasDeEncarte(texto) {
+  const out = [];
+  let pendente = '';
+  for (const linha of String(texto || '').split('\n').map((t) => t.trim()).filter(Boolean)) {
+    const m = linha.match(/(?:R\$\s*)?["“”']?\s*(\d{2,4})(?:[.,](\d{2}))?(?!\d)/);
+    const temLetra = /[A-Za-zÀ-ÿ]{3}/.test(linha);
+    if (!m) { if (temLetra && linha.length < 90) pendente = linha.replace(/["“”']/g, '').trim(); continue; }
+    let preco;
+    if (m[2] != null) preco = Number(m[1] + '.' + m[2]);
+    else {
+      const s = m[1];
+      preco = s.length >= 3 ? Number(s.slice(0, -2) + '.' + s.slice(-2)) : null;
+    }
+    if (!(preco > 0.5 && preco < 3000)) continue;
+    let produto = linha.slice(0, m.index).replace(/R\$\s*$/i, '').replace(/["“”'*•\-–—]+/g, ' ').trim();
+    if (produto.length < 3) produto = pendente;
+    if (produto.length < 3) continue;
+    out.push({ produto: produto.slice(0, 70), preco });
+    pendente = '';
+  }
+  return out;
+}
+
+module.exports = { criarOfertas, extrairOfertas, extrairOfertasDeEncarte, lerOcr, MERCADOS_PADRAO };

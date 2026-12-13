@@ -364,3 +364,10 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - **Agenda**: tenta 1×/dia (e 5 min após subir); comando manual **`encarte fort`** no WhatsApp. Se der 0 ofertas, avisa no máximo 1×/semana para o dono mandar print/PDF (o OCR lê).
 - **Teste real (hoje)**: a página do Fort é uma loja osuper; o print sai só com a navegação (2.813 caracteres de OCR, **0 preço**). Investigado e descartado: imagem direta do S3 (`AccessDenied`), imagem da borda (só logo), DOM (nenhuma imagem de folheto >200 px), página cheia após rolagem (sem preços). O folheto real vem por JS/GraphQL da loja.
 - **Conclusão honesta**: o leitor está implementado e roda, mas **o site não entrega o folheto para leitura headless** hoje. Alternativas: print/PDF enviado pelo dono (funciona), espelho Broshu, ou consultar o GraphQL da osuper (próximo passo, se valer).
+
+## 31. 12/12/2026 — Fort pelo link: PDF + OCR por página (funciona)
+- **Descoberta**: a página da loja embute os ids dos encartes (`StorefrontFlyer:5034` etc. — 9 na Rio do Sul 255) e a página de cada encarte (`/encartes/<id>`) traz a **URL assinada do PDF** (`SC_Fort_..._Regional.pdf`). O que não vinha era o folheto na vitrine headless.
+- **`fort.js` agora**: pega os ids na página da loja → baixa o PDF do encarte → `pdftoppm` (poppler no proot, 150 dpi) → Tesseract por página → extrai preços. `poppler-utils` instalado no Ubuntu do proot.
+- **Parser de encarte** (`ofertas.extrairOfertasDeEncarte`): preço de folheto tem centavo sobrescrito; OCR lê `2190`, `298`, `19.98`. Regra: 3–4 dígitos sem separador = reais+centavos; com separador respeita. Produto = texto antes do preço ou a linha anterior.
+- **Teste real (encarte 5034, 2 páginas)**: PDF 975 KB → 2 páginas → **12 ofertas** extraídas (Maionese 9,56; Moscatel 7,50; Passatempo 9,09...). Qualidade de nome/preço é limitada pela fonte do folheto; o pareamento pode melhorar com o TSV do Tesseract (próximo passo).
+- **Rotina**: 1×/dia + comando `encarte fort`; grava no histórico via `ofertas.registrarLote`.

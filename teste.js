@@ -3435,3 +3435,11 @@ test('ofertas: lê o grupo do mercado, casa com o que está acabando e guarda hi
   assert.match(o.historico('leite'), /Fort Atacadista/);
   assert.equal((await o.tique()).novos, 0, 'não conta a mesma mensagem duas vezes');
 });
+test('ofertas: preço de encarte com centavo sobrescrito vira reais', () => {
+  const { extrairOfertasDeEncarte } = require('./ofertas');
+  const txt = 'Maionese Hellmanns\n"298\nLeite Moça Lata\n"19.98\nÓleo de Soja\n"1490';
+  const o = extrairOfertasDeEncarte(txt);
+  assert.deepEqual(o.map((x) => x.preco), [2.98, 19.98, 14.9]);
+  assert.match(o[0].produto, /Maionese/i);
+  assert.match(o[2].produto, /Óleo/i);
+});
