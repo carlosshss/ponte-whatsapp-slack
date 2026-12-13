@@ -62,11 +62,11 @@ async function consultarOpus(entrada, cfg, base) {
 }
 
 /**
- * Resolve o conflito tentando a cadeia inteira: Opus, Codex e DeepSeek.
- * A reserva vale onde a estação de IA é desta máquina (o celular), para o publicador nunca parar por
- * falta do Claude. No notebook, sem Opus, a decisão continua indo para o dono.
+ * Resolve o conflito tentando a cadeia inteira: Opus, Codex e DeepSeek, em qualquer máquina (T-0027).
+ * O publicador não para por falta do Claude: só depois de os três falharem a decisão vai para o dono.
+ * `podeReserva: false` existe para o ensaio e para quem quiser desligar a reserva de propósito.
  */
-async function consultarConflito(entrada, cfg, base, { opus = consultarOpus, reserva = respostaDaEstacao, podeReserva = rotaDaEstacao(base) === 'estacao' } = {}) {
+async function consultarConflito(entrada, cfg, base, { opus = consultarOpus, reserva = respostaDaEstacao, podeReserva = true } = {}) {
   const erros = [];
   try { return await opus(entrada, cfg, base); }
   catch (e) { erros.push('Opus: ' + e.message); }
