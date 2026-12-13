@@ -1763,7 +1763,7 @@ async function iniciarSlack() {
   transcritorGlobal = transcritor.disponivel() ? transcritor : null;
   const opcaoChat = (k) => (opcoes ? opcoes.ligado(k) : false);
   agente = require('./agente').criarAgente({
-    cfg, estado, salvarEstado, log, wa,
+    cfg, estado, salvarEstado, log, wa, buscarFatura: (qual) => (busca ? busca.buscarUma(qual) : 'A busca de faturas não está ligada.'),
     // "Meu" vira painel: só admin passa pela cadeia de comandos; o resto vai para a IA.
     console: cfg.meuConsole === true,
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),

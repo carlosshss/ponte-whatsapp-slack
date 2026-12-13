@@ -216,6 +216,14 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
   }
 
   /** Toque na enquete ou comando digitado. null = não é comigo. */
+  /** O dono pediu uma conta: se já tenho a deste mês em aberto, mostro; senão vou buscar agora. */
+  async function buscarUma(qual) {
+    const k = chaveDe(qual || ''); if (!k) return 'Qual conta? Busco a de energia, água ou internet.';
+    if (EMPRESAS[k].emails && naRotina(k)) await lerEmails().catch((e) => log(`! busca por e-mail: ${e.message}`));
+    const c = reg(k).chegou, l = c && contaDoMes(k, c.venc.slice(0, 7));
+    if (c && c.venc >= diaISO() && !(l && l.pago)) return `📬 Conta de ${EMPRESAS[k].conta}: ${brl(c.valor)}, vence ${dm(c.venc)}.${c.codigo ? `\nCódigo de barras:\n${c.codigo}` : ''}`;
+    return pedirConta(k);
+  }
   async function comando(txt) {
     const t = norm(txt).replace(/[^a-z0-9: \-]+/g, ' ').replace(/\s+/g, ' ').trim(); let m;
     if ((m = t.match(/^(pedir|sempre pedir|nao pedir)(?: a)?(?: conta)?(?: d[ea])?:? (.+)$/))) {
@@ -226,6 +234,8 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
       delete r.naoPedir;
       return await pedirConta(k) + (r.sempre && m[1] === 'sempre pedir' ? ' Nos próximos meses peço sozinho se ela não chegar.' : '');
     }
+    // do jeito que ele fala: "pega a conta de água", "consegue buscar a fatura da celesc pra mim"
+    if ((m = t.match(/^(?:oi |por favor |pode |consegue |voce |tenta |tente |quero que )*(?:pega|pegue|pegar|busca|busque|buscar|baixa|baixe|baixar|puxa|puxe|puxar|traz|traga|trazer|consulta|consulte|consultar)(?: pra mim| ai| a| minha| ultima| nova| segunda via| 2a? via| d[ea])* (?:conta|fatura|boleto)(?: d[aeo])? ([a-z ]{3,20}?)(?: de casa| do mes| agora| hoje| pra mim| para mim| por favor)*$/))) { const k = chaveDe(m[1]); if (k) return buscarUma(k); }
     if (/^buscar (as )?(faturas|contas)( agora)?$/.test(t)) { if (!C.rotinaFaturas) return null; for (const k of ROTINA) { reg(k).tentativas = 0; } await lerEmails().catch((e) => log(`! busca por e-mail: ${e.message}`)); await rotina(new Date(), true); return '🔎 Procurei as faturas.\n' + await comando('boletos'); }
     if ((m = t.match(/^matricula d[ao] (?:agua|casan) ([\d-]{4,12})$/))) { reg('agua').matricula = m[1]; reg('agua').tentouDia = null; salvarEstado(); return '✅ Guardei a matrícula da água. Uso na próxima busca.'; }
     if ((m = t.match(/^contato d[ao] (.+?) ([a-z0-9-]+)$/))) {
@@ -244,7 +254,7 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
     }
     return null;
   }
-  return { EMPRESAS, rotina, faltando, pedirConta, aoReceber, lerEmails, tique, comando, registrar };
+  return { EMPRESAS, rotina, buscarUma, faltando, pedirConta, aoReceber, lerEmails, tique, comando, registrar };
 }
 
 /** Endereços dos botões de uma mensagem interativa do WhatsApp. */

@@ -43,6 +43,7 @@ Cada ação é uma destas:
 - {"acao":"pesquisar","consulta":"<o que pesquisar na internet>"} quando o dono pedir para procurar, pesquisar, pesquisar preço ou achar algo na internet ("procurar closet modular na internet", "pesquisa o preço do X", ou "sim" a uma oferta sua de pesquisar). A ponte pesquisa na web e responde com um resumo e links. É a pesquisa RÁPIDA (poucas linhas); para investigação aprofundada com relatório use "investigar". NÃO é conversa com contato.
 - {"acao":"refeicao","descricao":"<o que o dono comeu, com quantidades se disser>"} quando o dono contar o que comeu ou bebeu para contar calorias ("comi arroz, feijão e bife", "no almoço foi lasanha", áudio descrevendo a refeição). A ponte estima calorias e soma no dia. NÃO use para pergunta de receita ou de pedido de comida num restaurante.
 - {"acao":"escalar","motivo":"..."} se o pedido for complexo ou ambíguo demais para você decidir com segurança: um modelo mais forte vai refazer a análise.
+- {"acao":"buscar_fatura","conta":"agua|energia|internet"} quando o dono pedir para pegar, buscar ou consultar a conta/fatura de água (Casan), energia (Celesc) ou internet (Unifique) da casa dele. Você TEM acesso: a ponte busca no e-mail, no WhatsApp da empresa ou no chat do site. Nunca diga que não consegue. A ponte responde sozinha o resultado: não acrescente "responder".
 - {"acao":"responder","texto":"..."} para falar com o dono no grupo: tirar dúvida, dizer o andamento, responder uma pergunta dele, listar o que está salvo (só os títulos).
 - {"acao":"nada"} quando as mensagens novas não são pedido para você (anotação solta, link guardado, etc.).
 
@@ -1093,6 +1094,7 @@ ${descreverPerfis()}`);
 Perfis:
 ${descreverPerfis()}`);
     }
+    if (a.acao === 'buscar_fatura') return noGrupo(d.buscarFatura ? await d.buscarFatura(String(a.conta || '')) : 'A busca de faturas não está ligada.');
     if (a.acao === 'dados_perfil') {
       if (!estado.perfis[a.perfil]) return noGrupo(`Não existe o perfil *${a.perfil}*. Perfis:\n${descreverPerfis()}`);
       const dados = gravarDadosPerfil(a.perfil, a.dados);

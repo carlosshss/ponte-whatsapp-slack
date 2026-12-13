@@ -3189,6 +3189,7 @@ test('rotina das faturas: no dia da leitura, uma vez por dia, avisa e tenta aman
   assert.equal(pedidos.length, 1); assert.deepEqual([pedidos[0][0], pedidos[0][3]], ['unifique', 'carlos']); assert.match(pedidos[0][1], /979076/);
   const n = avisos.length; await b.tique(mais(2, 13)); assert.equal(avisos.length, n + 1); assert.match(avisos[n], /internet ainda não está disponível/); await b.tique(mais(2, 14)); assert.equal(avisos.length, n + 1);
   await b.tique(mais(3)); assert.equal(pedidos.length, 2, 'tenta no dia seguinte');
+  const nc = chat.length; resposta = { parou: 'fim' }; B.agua.chegou.venc = '2026-01-01'; for (const f of ['Pega a conta de água', 'consegue buscar a fatura da casan pra mim?', 'pegue a conta da água agora']) assert.match(await b.comando(f), /água/, f); assert.equal(chat.length, nc + 3); assert.equal(await b.comando('pega a conta do joão'), null); assert.equal(await b.comando('paga a conta de água'), null); assert.match(await b.comando('pegar a fatura da celesc'), /326,30/);
   resposta = { falta: 'o cpf' }; estado.contas.dadosCasa.agua.titular = 'Maria Silva'; await b.rotina(mais(40), true); assert.ok(avisos.some((x) => /o cpf da Maria é/.test(x)), 'pede o dado do titular da conta, não de outra pessoa'); resposta = { falta: 'a matrícula' }; B.agua.proxima = iso(mais(3)); await b.rotina(mais(3), true); assert.match(avisos[avisos.length - 1], /matricula da agua/); assert.match(await b.comando('matrícula da água 12345-6'), /Guardei/); assert.equal(B.agua.matricula, '12345-6');
 });
 
