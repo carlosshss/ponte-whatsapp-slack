@@ -107,6 +107,35 @@ function criarIAEstacao({ base = __dirname, cfg = {}, porta = PORTA_PADRAO, host
           return responderJson(res, e.limiteUso ? 429 : 500, { erro: e.message, limiteUso: !!e.limiteUso, voltaEm: e.voltaEm || null, transitorio: !!e.transitorio });
         }
       }
+      // Chat do painel: o dono escolhe o motor (Claude, ChatGPT/Codex, DeepSeek) em vez da
+      // cadeia de reserva. Os CLIs e a chave vivem nesta máquina (Ubuntu/proot), não no Termux.
+      if (req.method === 'POST' && url.pathname === '/chat') {
+        const c = await lerCorpo(req);
+        const qual = String(c.ia || '').toLowerCase();
+        const entrada = String(c.entrada || '').trim();
+        if (!entrada) return responderJson(res, 400, { erro: 'faltou entrada' });
+        const sistema = String(c.sistema || 'Você é um assistente útil. Responda em português do Brasil, direto e sem enrolação.');
+        const timeoutMs = c.timeoutMs || 100000;
+        try {
+          if (qual === 'claude') {
+            const claude = acharExe();
+            if (!claude) return responderJson(res, 503, { erro: 'o Claude não está instalado nesta máquina' });
+            const texto = await rasc.perguntarAoClaude(claude, c.modelo || cfg.modeloChat || 'sonnet', entrada, sistema, { timeoutMs });
+            return responderJson(res, 200, { texto, motor: 'claude' });
+          }
+          if (qual === 'codex') {
+            if (!externa.temCodex()) return responderJson(res, 503, { erro: 'o ChatGPT (Codex) não está instalado nesta máquina' });
+            return responderJson(res, 200, { texto: await externa.codexTexto(entrada, sistema, timeoutMs), motor: 'codex' });
+          }
+          if (qual === 'deepseek') {
+            if (!externa.temDeepseek()) return responderJson(res, 503, { erro: 'o DeepSeek não está configurado (chave em segredos.json)' });
+            return responderJson(res, 200, { texto: await externa.deepseek([{ role: 'system', content: sistema }, { role: 'user', content: entrada }], { timeoutMs }), motor: 'deepseek' });
+          }
+          return responderJson(res, 400, { erro: 'IA inválida' });
+        } catch (e) {
+          return responderJson(res, e.limiteUso ? 429 : 500, { erro: e.message, limiteUso: !!e.limiteUso, transitorio: !!e.transitorio });
+        }
+      }
       // Lê uma imagem (foto de encarte/promoção) com o Claude, que enxerga a imagem via Read.
       // Modelo: o mais barato (haiku) por padrão; se ele não achar nenhum item, tenta o sonnet
       // uma vez (encarte denso às vezes precisa), e o chamador ainda tem o OCR como reserva.
