@@ -1311,6 +1311,14 @@ async function acaoPublicar(chat, id, decisao) {
   }
 }
 
+/** Log do laço do publicador (T-0024): some quando não há nada e nunca apaga o que já está na tela. */
+function blocoLogPublicador(chat) {
+  const log = String(chat.logPublicador || '').trim();
+  return el('div', { class: 'chat-log', 'aria-label': 'Log do publicador' },
+    el('h3', {}, 'Log do publicador'),
+    log ? el('pre', { tabindex: '0' }, log) : el('p', { class: 'suave' }, 'O publicador ainda não registrou nada.'));
+}
+
 function andamentoPublicacao(edicao, chat) {
   const p = chat.publicacoes?.[edicao.id];
   const botaoPublicacao = (texto, decisao) => el('button', { type: 'button', disabled: !!chat.acaoPublicacao,
@@ -1328,12 +1336,12 @@ async function atualizarPublicacoes() {
   const ia = chatEmTela, chat = conversas.get(ia);
   if (!csrf || !chat || chat.consultandoPublicacoes || chat.acaoPublicacao) return;
   const ids = chat.mensagens.flatMap((m) => m.edicao?.id ? [m.edicao.id] : []);
-  if (!ids.length) return;
   chat.consultandoPublicacoes = true;
   try {
     const r = await api('/api/chat/publicacoes?ids=' + encodeURIComponent(ids.join(',')));
     if (conversas.get(ia) !== chat) return;
     chat.publicadorAtivo = r.publicadorAtivo;
+    if (typeof r.log === 'string') chat.logPublicador = r.log;
     for (const p of r.publicacoes || []) {
       chat.publicacoes ||= {};
       if ((chat.publicacoes[p.id]?.em || 0) <= p.em) chat.publicacoes[p.id] = p;
@@ -1416,7 +1424,7 @@ function abaChat(d, parte) {
   });
   return [...o, el('section', { class: 'secao', id: 'conversa', 'aria-labelledby': ia + '-titulo' },
     el('h2', { id: ia + '-titulo', tabindex: '-1' }, 'Conversa com o ' + nome),
-    el('div', { class: 'cartao chat' }, conversa,
+    el('div', { class: 'cartao chat' }, conversa, blocoLogPublicador(chat),
       chat.erro ? el('p', { class: 'erro', role: 'alert' }, chat.erro) : null,
       el('form', { class: 'chat-form', onsubmit: (ev) => {
         ev.preventDefault();

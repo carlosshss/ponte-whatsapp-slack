@@ -520,3 +520,9 @@ div > span.g.livre { display: block; }
   .chat-form .botoes button { flex: 1 1 auto; }
   .chat-form .botoes .leve { margin-left: 0; }
 }
+
+/* Log do publicador (T-0026): rolagem própria para não esticar a conversa. */
+.chat-log { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--linha); }
+.chat-log h3 { margin-bottom: 6px; }
+.chat-log pre { margin: 0; padding: 10px 12px; max-height: 260px; overflow: auto; border: 1px solid var(--linha); border-radius: 10px;
+  background: var(--fundo); font: .82rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }

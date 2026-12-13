@@ -14,7 +14,8 @@ const AUTORIZACAO = 'Publicar e reiniciar a Ponte e os serviços afetados';
 const erro = (texto, status = 400) => Object.assign(new Error(texto), { status });
 
 function criarPublicacoesChat({ pasta = path.join(os.homedir(), 'ponte-work', 'publicacoes-chat'),
-  edicoes = path.join(os.homedir(), 'ponte-work', 'edicoes-chat'), agora = Date.now } = {}) {
+  edicoes = path.join(os.homedir(), 'ponte-work', 'edicoes-chat'), agora = Date.now,
+  logPublicador = path.join(os.homedir(), 'ponte', 's20', 'logs', 'publicador.log') } = {}) {
   const conferirId = (id) => { if (!ID.test(id)) throw erro('Publicação inválida.'); return id; };
   const arq = (id) => path.join(pasta, conferirId(id) + '.json');
   const pastaEdicao = (id) => path.join(edicoes, conferirId(id));
@@ -117,6 +118,15 @@ function criarPublicacoesChat({ pasta = path.join(os.homedir(), 'ponte-work', 'p
     const stat = fs.statSync(pulso, { throwIfNoEntry: false });
     return !!stat && agora() - stat.mtimeMs < 120000;
   }
+
+  /** Últimas linhas do log do laço do publicador, que roda no próprio S20 desde a T-0024. */
+  function logDoPublicador({ linhas = 60 } = {}) {
+    try {
+      const texto = fs.readFileSync(logPublicador, 'utf8').split('\n').filter((l) => l.trim());
+      return texto.slice(-Math.min(Math.max(Math.floor(Number(linhas)) || 60, 1), 400)).join('\n');
+    } catch { return ''; }
+  }
+
   async function reparar(id, diagnostico) {
     const p = ler(id);
     if (!p || p.situacao !== 'testando' || p.reparou) throw erro('Esta edição não aguarda correção de testes.', 409);
@@ -133,7 +143,7 @@ function criarPublicacoesChat({ pasta = path.join(os.homedir(), 'ponte-work', 'p
     if (!r.edicao) throw erro('A IA não encontrou uma correção aplicável.', 422);
     return r.edicao;
   }
-  return { solicitar, decidir, atualizar, fila, estado, patch, reparar, registrarPulso, publicadorAtivo };
+  return { solicitar, decidir, atualizar, fila, estado, patch, reparar, registrarPulso, publicadorAtivo, logDoPublicador };
 }
 
 if (require.main === module) {
