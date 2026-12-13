@@ -5821,6 +5821,20 @@ test('publicação do chat: autoriza uma vez, persiste a fila e protege decisõe
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+test('publicacoes-chat: o log do publicador vem do laço que roda no S20, e sem arquivo é vazio', () => {
+  const fs = require('fs'), path = require('path'), os = require('os');
+  const { criarPublicacoesChat } = require('./publicacoes-chat');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-log-'));
+  const log = path.join(tmp, 'publicador.log');
+  try {
+    const fila = criarPublicacoesChat({ pasta: path.join(tmp, 'fila'), edicoes: path.join(tmp, 'edicoes'), logPublicador: log });
+    assert.equal(fila.logDoPublicador(), '', 'sem arquivo, texto vazio');
+    fs.writeFileSync(log, ['1 integrando', '2 testando', '', '3 publicada'].join('\n'));
+    assert.equal(fila.logDoPublicador({ linhas: 2 }), '2 testando\n3 publicada');
+    assert.match(fila.logDoPublicador(), /integrando[\s\S]*publicada/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test('publicador do chat no S20 lê a fila no próprio celular, sem ssh', async () => {
   const fs = require('fs'), path = require('path'), os = require('os');
   const { criarPublicador } = require('./publicador-chat');
@@ -5992,6 +6006,7 @@ test('painel: /api/chat exige sessão e csrf, envia, separa por IA, limpa e não
       solicitar: (id, autorizou) => { assert.equal(id, idEdicao); assert.equal(autorizou, true); publicacoes.push(id); return { id, situacao: 'fila' }; },
       estado: (id) => publicacoes.includes(id) ? { id, situacao: 'fila' } : null,
       publicadorAtivo: () => true,
+      logDoPublicador: () => 'log do publicador no S20',
     },
   });
   const srv = painel.iniciar();
@@ -6040,7 +6055,7 @@ test('painel: /api/chat exige sessão e csrf, envia, separa por IA, limpa e não
     assert.equal(autorizado.status, 200);
     assert.equal((await autorizado.json()).publicacao.situacao, 'fila');
     const rFila = await pedir('/api/chat/publicacoes?ids=' + idEdicao, { headers: { cookie } });
-    assert.deepEqual(await rFila.json(), { publicacoes: [{ id: idEdicao, situacao: 'fila' }], publicadorAtivo: true });
+    assert.deepEqual(await rFila.json(), { publicacoes: [{ id: idEdicao, situacao: 'fila' }], publicadorAtivo: true, log: 'log do publicador no S20' });
     // limpar só a IA pedida
     const limpar = await pedir('/api/chat/limpar', { method: 'POST', headers: { cookie, 'content-type': 'application/json', 'x-csrf': sessao.csrf }, body: JSON.stringify({ ia: 'claude' }) });
     assert.equal(limpar.status, 200);

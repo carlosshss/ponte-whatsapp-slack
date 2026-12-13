@@ -387,7 +387,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       try {
         if (req.method === 'GET') {
           const ids = (url.searchParams.get('ids') || '').split(',').filter(Boolean).slice(0, 50);
-          return json(res, 200, { publicacoes: ids.map((id) => publicacoesChat.estado(id)).filter(Boolean), publicadorAtivo: publicacoesChat.publicadorAtivo() });
+          return json(res, 200, { publicacoes: ids.map((id) => publicacoesChat.estado(id)).filter(Boolean), publicadorAtivo: publicacoesChat.publicadorAtivo(), log: publicacoesChat.logDoPublicador() });
         }
         if (req.method === 'POST') {
           if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
