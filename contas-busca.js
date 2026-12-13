@@ -155,7 +155,12 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
         salvarEstado();
         return registrar(k, f, E.empresa) || `A ${E.empresa} ainda só tem a conta que venceu em ${dm(f.venc)}.`;
       }
-      if (r.falta) return falha('falta-' + r.falta, `A Casan pediu ${r.falta} para buscar a conta de água. Complete esse dado no cadastro da conta ou no perfil do titular.`);
+      if (r.falta) {
+        if (r.falta === 'a matrícula') return falha('falta-matricula', 'A Casan pediu a matrícula da água. Para guardar a matrícula, use *matricula da agua 12345-6*.');
+        const primeiroNome = String(dados.titular || '').trim().split(/\s+/)[0];
+        const titular = primeiroNome ? ' de ' + primeiroNome : ' do titular';
+        return falha('falta-' + r.falta, `A Casan pediu ${r.falta}${titular} para buscar a conta de água. Complete esse dado no perfil do titular.`);
+      }
       if (r.motivo === 'sem_fatura' || /sem contas? em aberto/.test(norm(r.parou)) || /nao (?:ha|existem?) contas? em aberto/.test(norm(r.parou))) {
         return falha('sem_fatura', 'Conta de água. A Casan informou que está sem conta em aberto.');
       }
