@@ -13,6 +13,29 @@ const { criarLeitorDeDocumentos } = require('./documentos');
 
 const P = u.PREFIXO_AGENTE;
 
+// ---------- respostas, decisões e erros (T-0016 W4) ----------
+// O detalhe técnico fica no log e no painel; o dono recebe o que aconteceu, se algo foi guardado,
+// onde conferir e como tentar de novo.
+const ERRO_DE_REDE = /ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|EPIPE|fetch failed|network|socket|rede\b|conex[ãa]o/i;
+const ERRO_TECNICO = /Cannot read|undefined|null is not|SyntaxError|TypeError|ReferenceError|JSON|stack\b|at [\w./\\-]+:\d+|status ?code|HTTP \d|\bE[A-Z]{3,}\b/i;
+/** Por que deu errado, em palavras simples. null = a mensagem já foi escrita para o dono (não é técnica). */
+function motivoSimples(e) {
+  const m = String((e && e.message) || e || '').trim();
+  if (!m) return 'deu um erro inesperado';
+  if (e && e.limiteUso) return 'o limite de uso da IA estourou';
+  if (/tempo esgotado|timeout|timed? out|demorou/i.test(m)) return 'demorou demais';
+  if (ERRO_DE_REDE.test(m)) return 'a conexão falhou';
+  if (ERRO_TECNICO.test(m)) return 'deu um erro inesperado';
+  return null;
+}
+/** Erro para o dono: sem stack nem mensagem técnica, dizendo se gravou, onde consultar e como tentar de novo. */
+function erroParaDono(e, { oQue = 'fazer isso', gravou = 'Nada foi alterado.', onde = 'Veja o que está pendente em *status*.', tentar = 'Mande o pedido de novo.' } = {}) {
+  const simples = motivoSimples(e);
+  // a mensagem já foi escrita para o dono (ex.: "só leitura", "não achei X"): não troca por "erro inesperado"
+  if (simples === null) return `⚠️ Não consegui ${oQue}: ${String((e && e.message) || e || '').trim()}`;
+  return `⚠️ Não consegui ${oQue} (${simples}). ${gravou}${onde ? `\n_${onde}_` : ''}${tentar ? ` ${tentar}` : ''}`;
+}
+
 const INSTRUCOES_PEDIDO = `Você é o assistente do dono de um WhatsApp. Ele te dá pedidos num grupo do WhatsApp dele, por texto ou por áudio.
 Você recebe as últimas mensagens desse grupo (cada uma com um número #), os contatos que você já conhece e a lista do que está salvo no cofre do PC dele. Mensagens marcadas (NOVA) ainda não foram tratadas.
 
@@ -240,11 +263,21 @@ function criarAgente(d) {
     }
     log(`agente: ${c.apelido}: esperando decisão do dono`);
     const de = origemDe(m);
-    const toque = () => { if (d.perguntar) d.perguntar(`${c.apelido}: ${String(texto).replace(/\s+/g, ' ').slice(0, 110)}`, [`Sim ${c.apelido}`, `Não ${c.apelido}`]).catch(() => false); }; // toque em vez de digitar
-    await noGrupo(`❓ *${c.apelido}* (parei e estou esperando você): ${texto}\n_Pedido pelo ${de}._\n_Responda aqui no grupo (ou no #wa-controle do Slack). Não continuo nem aceito nada até você decidir._`, { slack: true });
-    if (d.notificarWindows) d.notificarWindows(`WhatsApp: ${c.apelido} precisa de você`, texto);
-    // tela do menu: Sim, Não ou "dizer outra coisa"; sem ela, a enquete simples
-    if (!(m && d.telaConversa && (await d.telaConversa(c.apelido).catch(() => false)))) toque();
+    // Uma ação principal: o toque (tela do menu ou enquete). Só a pergunta vai no texto, com uma
+    // alternativa curta digitada; nada de repetir "responda aqui" quando já há botão.
+    const toque = async () => {
+      if (destinoForcado) return false; // balcão: já é a mesma conversa, sem enquete
+      if (m && d.telaConversa && (await d.telaConversa(c.apelido).catch(() => false))) return true;
+      if (!d.perguntar) return false;
+      return (await d.perguntar(`${c.apelido}: ${String(texto).replace(/\s+/g, ' ').slice(0, 110)}`, [`Sim ${c.apelido}`, `Não ${c.apelido}`]).catch(() => false)) === true;
+    };
+    const temToque = await toque();
+    const pergunta = String(texto).replace(/\s*\((?:responda|veja|mande|diga|toque)[^)]*\)\s*$/i, '').replace(/\s+/g, ' ').trim();
+    const dica = temToque ? 'Toque para responder (ou mande *sim*/*não*).' : 'Responda *sim*/*não* aqui.';
+    await noGrupo(`❓ *${c.apelido}*: ${pergunta}\n_Pedido pelo ${de}._ ${dica} _Não sigo sem a sua decisão._`, { slack: true });
+    // Sem botão, o texto é a única ação: aí a notificação do celular é o que faz tocar. Com botão, ela
+    // empilharia duas notificações do mesmo evento no número de avisos.
+    if (!temToque && !destinoForcado && d.notificarWindows) d.notificarWindows(`WhatsApp: ${c.apelido} precisa de você`, texto);
   }
 
   /**
@@ -264,12 +297,12 @@ function criarAgente(d) {
     delete m.enviando;
     if (erro) { // pode ter saído: a decisão continua esperando o dono conferir
       d.salvarEstado();
-      await noGrupo(`⚠️ Não sei se a mensagem para *${apelido}* saiu (${erro.message}). A decisão continua esperando você; confira no WhatsApp antes de repetir.`, { slack: true });
-      return { estado: 'desconhecido', motivo: erro.message };
+      await noGrupo(`⚠️ Não sei se a mensagem para *${apelido}* saiu (${motivoSimples(erro) || 'a conexão falhou'}). A decisão continua esperando você; confira no WhatsApp antes de repetir.`, { slack: true });
+      return { estado: 'desconhecido', motivo: motivoSimples(erro) || 'a conexão falhou' };
     }
     if (!ok) { // não saiu: a pergunta continua aberta
       d.salvarEstado();
-      await noGrupo(`⚠️ Não consegui enviar para *${apelido}*. A decisão continua esperando você.`, { slack: true });
+      await noGrupo(`⚠️ Não consegui enviar para *${apelido}*. Nada foi enviado e a decisão continua esperando você; tente de novo em alguns minutos.`, { slack: true });
       return { estado: 'falhou', motivo: 'o envio não confirmou' };
     }
     delete m.aguardando;
@@ -399,17 +432,18 @@ function criarAgente(d) {
     return true;
   }
 
-  async function transcreverNoGrupo(msg, { tirarMarca = false } = {}) {
+  async function transcreverNoGrupo(msg, { tirarMarca = false, jaAvisado = false } = {}) {
     const seg = (msg._data && msg._data.duration) || msg.duration || 0;
     log(`transcritor: transcrevendo áudio de ${seg}s`);
-    await noGrupo(`✍️ Transcrevendo e revisando o texto${seg ? ` (uns ${Math.max(15, Math.round(seg * 1.3) + 15)} s)` : ''}...`, { citar: idDe(msg) });
+    // o áudio já foi anunciado quando chegou: não empilha dois "transcrevendo" para o mesmo evento
+    if (!jaAvisado) await noGrupo(`✍️ Transcrevendo e revisando o texto${seg ? ` (uns ${Math.max(15, Math.round(seg * 1.3) + 15)} s)` : ''}...`, { citar: idDe(msg) });
     try {
       const r = await d.transcritor.transcrever(msg, { revisar: true, tirarMarca });
       log(`transcritor: pronto em ${r.segundos}s`);
       await noGrupo(r.texto ? `📝 ${r.texto}` : '📝 (não ouvi fala nesse áudio)', { citar: idDe(msg) });
     } catch (e) {
       log(`! transcritor: ${e.message}`);
-      await noGrupo(`⚠️ Não consegui transcrever: ${e.message}`, { citar: idDe(msg) });
+      await noGrupo(erroParaDono(e, { oQue: 'transcrever o áudio', gravou: 'O áudio continua no grupo.', onde: '', tentar: 'Responda o áudio com *transcreva* para tentar de novo.' }), { citar: idDe(msg) });
     }
   }
 
@@ -541,7 +575,7 @@ function criarAgente(d) {
       ? 'O atendimento foi encerrado por falta de resposta. O dono pediu para reabrir a conversa: mande uma mensagem curta e educada retomando o assunto que estava em aberto e pedindo para continuar o atendimento. Não invente dados.'
       : `O contato não responde há ${horas ? horas + ' h' : 'bastante tempo'}. O dono pediu para cobrar uma resposta: mande uma mensagem curta e educada perguntando se há novidade sobre o assunto que estava em aberto. Não invente dados.`;
     try { await executar({ acao: 'conversar', apelido: c.apelido, instrucao }); }
-    catch (e) { return `⚠️ Não consegui ${reabrir ? 'reabrir a conversa com' : 'cobrar'} *${c.apelido}*: ${e.message}`; }
+    catch (e) { return erroParaDono(e, { oQue: `${reabrir ? 'reabrir a conversa com' : 'cobrar'} *${c.apelido}*`, gravou: 'Nada foi enviado ao contato.', onde: 'A conversa continua no WhatsApp e em *status*.', tentar: 'Peça de novo em alguns minutos.' }); }
     recentes[chave] = Date.now(); d.salvarEstado();
     return `📨 Certo: ${reabrir ? 'reabrindo a conversa com' : 'cobrando uma resposta de'} *${c.apelido}* agora. Se eu precisar da sua decisão, aviso no grupo Meu.`;
   }
@@ -631,10 +665,12 @@ function criarAgente(d) {
     // Áudios: transcreve antes (leva um tempo) e relê o grupo, porque o
     // "transcreva" pode chegar nesse meio-tempo.
     const transcricoes = new Map();
+    const audiosAvisados = new Set();
     if (d.transcritor && novas.some(ehAudio)) {
       const seg = novas.filter(ehAudio).reduce((s, a) => s + ((a._data && a._data.duration) || 0), 0);
       await noGrupo(`⏳ Recebi seu áudio. Transcrevendo${seg ? ` (uns ${Math.max(10, Math.round(seg * 1.3))} s)` : ''}...`);
       for (const a of novas.filter(ehAudio)) {
+        audiosAvisados.add(idDe(a));
         try {
           transcricoes.set(idDe(a), (await d.transcritor.bruto(a)).bruto);
         } catch (e) {
@@ -729,7 +765,7 @@ function criarAgente(d) {
       try { await noGrupo(await d.refeicaoFoto(m, String(m.body || '').replace(/^(comi|calorias?|kcal)\s*/i, '').trim()), { citar: idDe(m) }); }
       catch (e) {
         if (e.limiteUso) { estado.grupoVistoAte = vistoAntes; estado.relerGrupoAoVoltar = true; d.salvarEstado(); return noGrupo('⏸️ Acabou o limite de uso do Claude. Estimo o prato quando voltar.'); }
-        await noGrupo(`⚠️ Não consegui estimar: ${e.message}`, { citar: idDe(m) });
+        await noGrupo(erroParaDono(e, { oQue: 'estimar as calorias do prato', gravou: 'Nada foi anotado.', onde: 'A foto continua no grupo.', tentar: 'Mande a foto de novo com a legenda *comi ...* para tentar outra vez.' }), { citar: idDe(m) });
       }
     }
     // 0b4) Foto da nota fiscal / cupom, legenda "nota ...": lança nos gastos e guarda os itens
@@ -742,7 +778,7 @@ function criarAgente(d) {
       try { await noGrupo(await d.notaFoto(m, String(m.body || '').replace(/^(nota|cupom|nf|nfce|recibo)\s*/i, '').trim()), { citar: idDe(m) }); }
       catch (e) {
         if (e.limiteUso) { estado.grupoVistoAte = vistoAntes; estado.relerGrupoAoVoltar = true; d.salvarEstado(); return noGrupo('⏸️ Acabou o limite de uso do Claude. Leio a nota quando voltar.'); }
-        await noGrupo(`⚠️ Não consegui ler a nota: ${e.message}`, { citar: idDe(m) });
+        await noGrupo(erroParaDono(e, { oQue: 'ler a nota', gravou: 'Nada foi lançado nos gastos.', onde: 'A nota continua no grupo.', tentar: 'Mande a nota de novo com a legenda *nota* para tentar outra vez.' }), { citar: idDe(m) });
       }
     }
     // 0b3) Foto de produto no mercado, legenda "mercado ..." / "produto" / "mais barato": identifica, guarda o preço e pesquisa
@@ -759,7 +795,7 @@ function criarAgente(d) {
       }
       catch (e) {
         if (e.limiteUso) { estado.grupoVistoAte = vistoAntes; estado.relerGrupoAoVoltar = true; d.salvarEstado(); return noGrupo('⏸️ Acabou o limite de uso do Claude. Olho o produto quando voltar.'); }
-        await noGrupo(`⚠️ Não consegui ler o produto: ${e.message}`, { citar: idDe(m) });
+        await noGrupo(erroParaDono(e, { oQue: 'ler o produto', gravou: 'Nada foi guardado.', onde: 'A foto continua no grupo.', tentar: 'Mande a foto de novo com a legenda *mercado* para tentar outra vez.' }), { citar: idDe(m) });
       }
     }
     // 0c) Foto ou PDF seu, sem legenda (ou "lê isso", "o que diz"): lê (OCR) e mostra o resumo e o conteúdo aqui.
@@ -779,7 +815,7 @@ function criarAgente(d) {
         await noGrupo(`📄 *${r.resumo}*\n\n${r.conteudo.slice(0, 2500)}${/nota fiscal|cupom fiscal|nfc-?e|danfe/i.test(r.resumo) ? '\n\n🧾 Parece uma nota fiscal. Para lançar nos gastos e vigiar preços, mande de novo com a legenda *nota*.' : ''}`, { citar: idDe(m) });
       } catch (e) {
         if (e.limiteUso) { estado.grupoVistoAte = vistoAntes; estado.relerGrupoAoVoltar = true; d.salvarEstado(); return noGrupo('⏸️ Acabou o limite de uso do Claude. Leio a imagem quando voltar.'); }
-        await noGrupo(`⚠️ Não consegui ler: ${e.message}`, { citar: idDe(m) });
+        await noGrupo(erroParaDono(e, { oQue: 'ler o arquivo', gravou: 'Nada foi guardado.', onde: 'O arquivo continua no grupo.', tentar: 'Mande o arquivo de novo para tentar outra vez.' }), { citar: idDe(m) });
       }
     }
     for (const m of novas) {
@@ -810,7 +846,7 @@ function criarAgente(d) {
       const tx = transcricoes.get(idDe(a));
       if (tx && u.tirarMarcaTranscricao(tx) !== null) {
         tratadas.add(idDe(a));
-        await transcreverNoGrupo(a, { tirarMarca: true });
+        await transcreverNoGrupo(a, { tirarMarca: true, jaAvisado: audiosAvisados.has(idDe(a)) });
       }
     }
     const pendentes = new Set(novas.filter((m) => !tratadas.has(idDe(m))).map(idDe));
@@ -880,12 +916,12 @@ function criarAgente(d) {
           d.salvarEstado();
           const t = setTimeout(() => { try { d.enfileirar('agente-grupo', () => processarGrupo()); } catch { /* o próximo ciclo tenta */ } }, 2 * 60000);
           if (t.unref) t.unref();
-          return noGrupo(`📡 A IA não respondeu agora (${e.message}). Guardei seu pedido e tento de novo em 2 minutos (${r.n}/3).`);
+          return noGrupo(`📡 A IA não respondeu agora (${motivoSimples(e) || 'a conexão falhou'}). Seu pedido ficou guardado; tento de novo em 2 minutos (${r.n}/3).`);
         }
         d.salvarEstado();
-        return noGrupo(`📡 A IA continua sem responder (${e.message}). Parei de insistir; mande o pedido de novo quando a conexão voltar.`);
+        return noGrupo(`📡 A IA continua sem responder (${motivoSimples(e) || 'a conexão falhou'}). Parei de insistir e seu pedido continua guardado; para tentar de novo, mande o pedido outra vez.`);
       }
-      return noGrupo(`⚠️ Não consegui entender o pedido: ${e.message}`);
+      return noGrupo(erroParaDono(e, { oQue: 'entender o pedido', gravou: 'Seu pedido continua no grupo.', tentar: 'Mande o pedido de novo em uma frase.' }));
     }
     delete estado.retentativaRede;
     delete estado.relerGrupoAoVoltar; // deu certo: não precisa reler o grupo depois
@@ -898,7 +934,7 @@ function criarAgente(d) {
         await executar({ ...a, origem: canais.portaDe('grupo') }, janela);
       } catch (e) {
         log(`! agente: ${e.message}`);
-        await noGrupo(`⚠️ ${e.message}`);
+        await noGrupo(erroParaDono(e, { oQue: 'concluir o pedido', gravou: 'O que já estava salvo continua salvo.', onde: 'Veja o que espera você em *status*.', tentar: 'Mande o pedido de novo.' }));
       }
     }
   }
@@ -931,7 +967,7 @@ function criarAgente(d) {
     destinoForcado = responder;
     try {
       for (const a of acoes) {
-        try { await executar({ ...a, origem: canais.portaDe('avisos') }, []); } catch (e) { log(`! avisos: ${a.acao}: ${e.message}`); await responder(`⚠️ ${e.message}`); }
+        try { await executar({ ...a, origem: canais.portaDe('avisos') }, []); } catch (e) { log(`! avisos: ${a.acao}: ${e.message}`); await responder(erroParaDono(e, { oQue: 'concluir o pedido', gravou: 'O que já estava salvo continua salvo.', onde: 'Veja o que espera você em *status*.', tentar: 'Mande o pedido de novo.' })); }
       }
     } finally { destinoForcado = antes; }
   }
@@ -983,7 +1019,7 @@ function criarAgente(d) {
           const m = await wa.sendMessage(grupoId, media, { caption: `${P} ${cab}`, sendMediaAsDocument: !/^image\//.test(media.mimetype || '') });
           if (m && m.id) minhas.add(idDe(m));
         } catch (e) {
-          await noGrupo(`⚠️ Não consegui mandar o arquivo ${f.nome}: ${e.message}. Ele está no PC em ${f.caminho}`);
+          await noGrupo(erroParaDono(e, { oQue: `mandar o arquivo ${f.nome}`, gravou: 'Ele continua guardado no cofre.', onde: `O arquivo está no seu PC: ${f.caminho}`, tentar: 'Peça de novo para eu mandar.' }));
         }
       }
       log(`cofre: entregue #${item.id}`);
@@ -1023,7 +1059,7 @@ function criarAgente(d) {
         await d.enviarArquivo(c, f, i === 0 ? legenda : '');
         enviados.push(f.nome);
       } catch (e) {
-        await noGrupo(`⚠️ Não consegui mandar ${f.nome} para *${c.apelido}*: ${e.message}`);
+        await noGrupo(erroParaDono(e, { oQue: `mandar ${f.nome} para *${c.apelido}*`, gravou: 'Nada foi enviado ao contato.', onde: 'O arquivo continua guardado aqui.', tentar: 'Peça de novo para eu mandar.' }));
       }
     }
     if (enviados.length) await noGrupo(`📎 Mandei para *${c.apelido}*: ${enviados.join(', ')}`);
@@ -1075,7 +1111,7 @@ function criarAgente(d) {
           const media = await x.downloadMedia();
           if (!media || !media.data) throw new Error('o WhatsApp não entregou o arquivo');
           arquivos.push({ nome: media.filename || (x._data && x._data.filename) || `arquivo-${n}`, mimetype: media.mimetype || (x._data && x._data.mimetype), buffer: Buffer.from(media.data, 'base64') });
-        } catch (e) { await noGrupo(`⚠️ Não consegui baixar o arquivo da mensagem #${n}: ${e.message}`); }
+        } catch (e) { await noGrupo(erroParaDono(e, { oQue: `baixar o arquivo da mensagem #${n}`, gravou: 'A pesquisa não começou.', onde: 'O arquivo continua no grupo.', tentar: 'Mande o arquivo de novo e peça outra vez.' })); }
       }
       if ((a.ler || []).length && !arquivos.length) return noGrupo('⛔ Não comecei a pesquisa porque não consegui ler o arquivo. Mande o arquivo de novo e peça outra vez.');
       const r = await inv.registrar({ tema: a.tema, texto: a.texto, arquivos });
@@ -1447,7 +1483,11 @@ ${descreverPerfis()}`);
     } catch (e) {
       log(`! agente ${c.apelido}: ${e.message}`);
       if (e.limiteUso) { m && (m.esperaLimite = true); d.salvarEstado(); }
-      else { if (m.peloMenu) contarNosAvisos(`⚠️ *${c.apelido}*: ${e.message}`); await noGrupo(`⚠️ *${c.apelido}*: ${e.message}`); }
+      else {
+        const texto = erroParaDono(e, { oQue: `continuar a conversa com *${c.apelido}*`, gravou: 'A conversa e a sua decisão continuam guardadas.', onde: 'Confira as conversas em *status*.', tentar: 'Tente de novo pelo menu do número de avisos ou pelo grupo.' });
+        if (m.peloMenu) contarNosAvisos(texto);
+        await noGrupo(texto);
+      }
     } finally {
       rodando.delete(c.apelido);
       if (repetir.has(c.apelido)) {
@@ -1465,7 +1505,7 @@ ${descreverPerfis()}`);
   /** Faz em segundo plano (a IA leva até minutos); o menu responde na hora e o resultado chega depois. */
   function emFundo(apelido, fazer) {
     decidindo.add(apelido);
-    Promise.resolve().then(fazer).catch((e) => { log(`! menu: ${apelido}: ${e.message}`); contarNosAvisos(`⚠️ *${apelido}*: ${e.message}`); }).finally(() => decidindo.delete(apelido));
+    Promise.resolve().then(fazer).catch((e) => { log(`! menu: ${apelido}: ${e.message}`); contarNosAvisos(erroParaDono(e, { oQue: `continuar com *${apelido}*`, gravou: 'A conversa e os pedidos continuam guardados.', onde: 'Confira as conversas em *status*.', tentar: 'Tente de novo pelo menu.' })); }).finally(() => decidindo.delete(apelido));
   }
   const peloMenu = {
     perfis: () => Object.entries(estado.perfis).map(([k, p]) => [p.falarComo, k]),
@@ -1600,7 +1640,7 @@ ${descreverPerfis()}`);
         // lê já (o agente usa a mesma leitura) e conta no grupo o que o documento diz
         L.ler(msg)
           .then((doc) => d.opcaoChat('ocr') && noGrupo(`📄 *${c.apelido}* mandou: ${doc.resumo}\n_Para ver tudo: "lê o documento da ${c.apelido}"_`))
-          .catch((e) => noGrupo(`⚠️ Não consegui ler o documento de *${c.apelido}*: ${e.message}`));
+          .catch((e) => noGrupo(erroParaDono(e, { oQue: `ler o documento de *${c.apelido}*`, gravou: 'O documento continua no WhatsApp.', onde: `A mensagem de *${c.apelido}* está na conversa.`, tentar: 'Peça de novo para eu ler.' })));
       }
       if (!esperando) agendar(c, (cfg.agenteEsperaSegundos || 15) * 1000);
       return true;

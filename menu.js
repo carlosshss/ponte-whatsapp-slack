@@ -51,6 +51,15 @@ function semDicas(texto) {
   return linhas.join('\n').replace(/\n{3,}/g, '\n\n').trim() || String(texto);
 }
 
+/** Por que deu errado, em palavras simples: o detalhe técnico fica no log (T-0016 W4). */
+function motivoSimples(e) {
+  const m = String((e && e.message) || e || '');
+  if ((e && e.limiteUso) || /limit|limite de uso/i.test(m)) return 'o limite de uso da IA estourou';
+  if (/tempo esgotado|timeout|timed? out|demor/i.test(m)) return 'demorou demais';
+  if (/ECONN|ENOTFOUND|ETIMEDOUT|fetch failed|network|socket|\brede\b|conex[ãa]o/i.test(m)) return 'a conexão falhou';
+  return 'deu um erro inesperado';
+}
+
 /**
  * perguntar(titulo, opcoes) -> código da enquete (ou null); cmd(texto) -> resposta de um comando da ponte;
  * f = funções que o menu chama direto.
@@ -73,8 +82,29 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     const vistas = new Set(), chave = (g) => String(g.estab || '#' + g.id).toLowerCase();
     return (x().gastos || []).filter((g) => g.banco && g.valor > 0 && g.cat === 'outros' && !g.confirmado).sort((a, b) => String(b.dia).localeCompare(String(a.dia))).filter((g) => !vistas.has(chave(g)) && vistas.add(chave(g)));
   };
-  /** Pergunta sobre um gasto com tudo o que o banco contou dele, sem cortar a pergunta no fim. */
-  const perguntaGasto = (s, fim) => { const d = s.detalhe ? ` ${s.detalhe.charAt(0).toUpperCase()}${s.detalhe.slice(1)}.` : '', ini = `${curto(s.estab || s.desc, 40)}, ${brl(s.valor)}.${s.empresa ? ` Empresa: ${curto(s.empresa, 40)}.` : ''}${s.ramo ? ` Ramo: ${curto(s.ramo, 40)}.` : ''}`; return ini + curto(d, TITULO_MAX - 20 - ini.length - fim.length).replace(/^(?=\S)/, ' ') + ' ' + fim; };
+  const semAcento = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  /**
+   * Pergunta sobre um gasto com o contexto que já se sabe (loja, data, forma de pagamento e o que o
+   * banco contou), sem repetir o que já está no detalhe e sem cortar a pergunta no fim.
+   */
+  const perguntaGasto = (s, fim) => {
+    const detalhe = String(s.detalhe || '').replace(/\s+/g, ' ').trim();
+    const tem = (t) => !!t && semAcento(detalhe).includes(semAcento(t));
+    const loja = curto(s.estab || s.desc || '', 40);
+    const partes = [];
+    if (loja) partes.push(loja);
+    partes.push(brl(s.valor));
+    if (s.empresa && !tem(curto(s.empresa, 40)) && semAcento(s.empresa) !== semAcento(loja)) partes.push(`Empresa: ${curto(s.empresa, 40)}`);
+    if (s.ramo && !tem(curto(s.ramo, 40))) partes.push(`Ramo: ${curto(s.ramo, 40)}`);
+    const dia = String(s.dia || s.data || '').slice(0, 10), ddmm = /^\d{4}-\d{2}-\d{2}$/.test(dia) ? diaMes(dia) : '';
+    if (ddmm && !tem(ddmm)) partes.push(`dia ${ddmm}`);
+    const pagamento = s.cartao || s.formaPagamento;
+    if (pagamento && !tem(curto(pagamento, 30)) && !/cart[ãa]o|d[ée]bito|cr[ée]dito|pix|dinheiro/i.test(detalhe)) partes.push(`pago com ${curto(pagamento, 30)}`);
+    const ini = partes.join(', ') + '.';
+    const sobra = TITULO_MAX - 20 - ini.length - fim.length;
+    const d = detalhe ? ` ${detalhe.charAt(0).toUpperCase()}${detalhe.slice(1)}.` : '';
+    return ini + (d && sobra > 12 ? curto(d, sobra) : '').replace(/^(?=\S)/, ' ') + ' ' + fim;
+  };
   const conversas = () => lista('conversas');
   const semPerfil = () => { const p = lista('perfis'); return p.length > 1 ? {} : { perfil: p.length ? p[0][1] : '' }; }; // só pergunta em nome de quem se há escolha
   const contas = () => (f.contas ? f.contas() : { aPagar: [], aReceber: [] });
@@ -100,7 +130,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     explicar: { titulo: 'Qual saída você quer explicar?', pai: 'acertar', vazio: '✅ Nenhuma saída sem explicação.', itens: () => lista('pendentes').map((s) => v(`${curto(s.desc, 35)}: ${brl(s.valor)} (${s.n})`, 'explicar1:' + s.n)) },
     explicar1: { titulo: (n) => { const s = lista('pendentes').find((y) => y.n === Number(n)); return s ? perguntaGasto(s, 'O que foi?') : 'O que foi?'; }, pai: 'explicar', itens: (n) => [...GASTOS.map(([t, k]) => c(t, `explico ${n} ${k}`, 'explicar')), c('Ignorar', `explico ${n} ignorar`, 'explicar')] },
     trocar: { titulo: 'Qual gasto está com o tipo errado?', pai: 'acertar', vazio: 'Nenhum gasto anotado.', itens: () => (x().gastos || []).slice(-30).reverse().map((g) => v(`${curto(g.desc || g.cat, 30)}: ${brl(g.valor)}, ${g.cat} (${g.id})`, 'trocar1:' + g.id)) },
-    trocar1: { titulo: (n) => { const g = (x().gastos || []).find((y) => y.id === Number(n)); return g ? `${curto(g.desc || g.cat, 50)}, ${brl(g.valor)}, está em ${g.cat}.${g.empresa ? ` Empresa: ${curto(g.empresa, 50)}.` : ''}${g.ramo ? ` Ramo: ${curto(g.ramo, 50)}.` : ''} Qual é o certo?` : 'Qual é o certo?'; }, pai: 'trocar', itens: (n) => GASTOS.map(([t, k]) => c(t, `categoria ${n} ${k}`, 'trocar')) },
+    trocar1: { titulo: (n) => { const g = (x().gastos || []).find((y) => y.id === Number(n)); return g ? perguntaGasto(g, `Está em ${g.cat}. Qual é o certo?`) : 'Qual é o certo?'; }, pai: 'trocar', itens: (n) => GASTOS.map(([t, k]) => c(t, `categoria ${n} ${k}`, 'trocar')) },
     apagarGasto: { titulo: 'Qual gasto apagar?', pai: 'acertar', vazio: 'Nenhum gasto anotado.', itens: () => (x().gastos || []).slice(-30).reverse().map((g) => sim(`${curto(g.desc || g.cat, 35)}: ${brl(g.valor)} (${g.id})`, `Apagar o gasto ${curto(g.desc || g.cat, 60)}, ${brl(g.valor)}?`, c('🗑️ Sim, apagar', 'apaga gasto ' + g.id))) },
 
     contas: { titulo: '🧾 Contas de casa', itens: () => [
@@ -394,8 +424,8 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     const de = F.origem || porta;
     const agora = curto(String(tituloDoPedido(F)).replace(/\s+/g, ' '), 110);
     const problema = sit === 'desconhecido'
-      ? `⚠️ Não sei se a última tentativa terminou${F.motivo ? ` (${curto(F.motivo, 50)})` : ''}. Confira antes de repetir. `
-      : sit === 'falhou' ? `⚠️ A última tentativa não deu certo${F.motivo ? ` (${curto(F.motivo, 50)})` : ''}; nada foi mudado. ` : '';
+      ? `⚠️ Não sei se a última tentativa terminou${F.motivo ? ` (${curto(F.motivo, 50)})` : ''}. Confira antes de repetir; os dados do pedido continuam guardados. `
+      : sit === 'falhou' ? `⚠️ A última tentativa não deu certo${F.motivo ? ` (${curto(F.motivo, 50)})` : ''}; nada foi alterado e os dados do pedido continuam guardados. ` : '';
     const titulo = String(`${aviso}📝 Pedido aberto (${de}). ${problema}Agora: ${agora}`).slice(0, TITULO_MAX);
     const itens = [
       ...(F.passo > 0 ? [{ texto: '⬅️ Voltar', pedido: 'voltar' }] : []),
@@ -418,7 +448,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       erro = e;
       log(`! menu: ${F.nome}: ${e.message}`);
     }
-    const d = erro ? { estado: 'desconhecido', motivo: erro.message } : desfechoDe(r);
+    const d = erro ? { estado: 'desconhecido', motivo: motivoSimples(erro) } : desfechoDe(r);
     if (d.estado === 'confirmado' || d.estado === 'concluido') {
       const aindaEste = M.form === F; // a ação pode ter aberto um pedido novo (foto que pede o nome/preço)
       if (aindaEste) M.form = null;

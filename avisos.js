@@ -7,6 +7,15 @@
 const { semDicas } = require('./menu');
 const MINUTO = 60000;
 
+/** Por que deu errado, em palavras simples: o detalhe técnico fica no log (T-0016 W4). */
+const motivoAviso = (e) => {
+  const m = String((e && e.message) || e || '');
+  if ((e && e.limiteUso) || /limit|limite de uso/i.test(m)) return 'o limite de uso da IA estourou';
+  if (/tempo esgotado|timeout|timed? out|demor/i.test(m)) return 'demorou demais';
+  if (/ECONN|ENOTFOUND|ETIMEDOUT|fetch failed|network|socket|\brede\b|conex[ãa]o|desconectado/i.test(m)) return 'a conexão falhou';
+  return 'deu um erro inesperado';
+};
+
 const TIPOS = {
   remedio: 'remédio da manhã', agua: 'água', mercado: 'mercado (estoque, preços, relatório semanal)', resumos: 'resumo do dia',
   prazos: 'prazos, manutenções e aniversários', grupos: 'resumo e menções em grupos', empresas: 'empresas (protocolo, golpe, cobrar resposta)', emails: 'e-mails (contas, rastreio)', banco: 'banco (saídas sem explicação e entradas)',
@@ -65,9 +74,9 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
         }
         if (!A.ativo || !aoReceber) return;
         try { await entregarResposta(await aoReceber(msg), (x) => ctx.responder(m.key.remoteJid, x)); }
-        catch (e) { log(`! avisos: ${e.message}`); try { await ctx.responder(m.key.remoteJid, `⚠️ ${e.message}`); } catch { /* ignora */ } }
+        catch (e) { log(`! avisos: ${e.message}`); try { await ctx.responder(m.key.remoteJid, `⚠️ Não consegui tratar sua mensagem (${motivoAviso(e)}). Nada foi alterado; tente de novo daqui a pouco. Para ver o que espera você, mande *status*.`); } catch { /* ignora */ } }
       },
-      onVoto: async (opcao, jid, ctx) => { if (!A.ativo || !aoVotar) return; try { await entregarResposta(await aoVotar(opcao, ctx.enquete), (x) => ctx.responder(jid, x)); } catch (e) { log(`! avisos: toque: ${e.message}`); await ctx.responder(jid, '⚠️ Não deu certo agora. Tente de novo daqui a pouco.').catch(() => {}); } },
+      onVoto: async (opcao, jid, ctx) => { if (!A.ativo || !aoVotar) return; try { await entregarResposta(await aoVotar(opcao, ctx.enquete), (x) => ctx.responder(jid, x)); } catch (e) { log(`! avisos: toque: ${e.message}`); await ctx.responder(jid, `⚠️ Não consegui anotar sua resposta (${motivoAviso(e)}). Nada foi alterado; toque de novo ou mande *status* para ver o que espera você.`).catch(() => {}); } },
       onGrupo: aoGrupo,
     });
     cli = { baileys: true, aguardando: true };
@@ -106,7 +115,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
         await entregarResposta(await aoReceber(msg), (x) => cli.sendMessage(msg.from, x));
       } catch (e) {
         log(`! avisos: ${e.message}`);
-        try { await cli.sendMessage(msg.from, `⚠️ ${e.message}`); } catch { /* ignora */ }
+        try { await cli.sendMessage(msg.from, `⚠️ Não consegui tratar sua mensagem (${motivoAviso(e)}). Nada foi alterado; tente de novo daqui a pouco. Para ver o que espera você, mande *status*.`); } catch { /* ignora */ }
       }
     });
     // voto em enquete (botões de verdade não funcionam mais no WhatsApp Web; enquete funciona)
@@ -251,7 +260,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
       });
       lote = atual;
     }
-    lote.textos.push(texto);
+    if (!lote.textos.includes(texto)) lote.textos.push(texto); // o mesmo evento anunciado duas vezes entra uma só
     if (ePrivado) lote.privado = true; // um aviso privado no lote já basta para não desviar
     return lote.resultado;
   }
