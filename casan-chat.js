@@ -36,41 +36,110 @@ function decidir(msgs, dados, usadas = new Set()) {
   usadas.add(campo[0]); return { valor: campo[0] === 'cpf' ? String(v).replace(/\D/g, '') : String(v), campo: campo[0] };
 }
 
-/** Conversa até a fatura vir. Devolve { texto } (com o PDF já lido), { falta } ou { parou }. */
-function pedirFatura({ dados = {}, log = () => {}, abrir = () => new WebSocket(ENDERECO), baixar = async (u) => { const r = await fetch(u); if (!r.ok || Number(r.headers.get('content-length') || 0) > 10e6) throw new Error('não baixei o arquivo'); return Buffer.from(await r.arrayBuffer()); }, prazoMs = 240000, calma = 5000 }) {
-  return new Promise((ok, falhou) => {
+/**
+ * Conversa até a fatura vir. Falhas devolvem etapa e motivo sem repetir mensagens do fornecedor,
+ * que podem conter dados do titular.
+ */
+function pedirFatura({ dados = {}, log = () => {}, abrir = () => new WebSocket(ENDERECO), baixar = async (u) => {
+  const r = await fetch(u, { signal: AbortSignal.timeout(25000) });
+  if (!r.ok || Number(r.headers.get('content-length') || 0) > 10e6) throw new Error('não baixei o arquivo');
+  return Buffer.from(await r.arrayBuffer());
+}, prazoMs = 240000, esperaMs = 30000, calma = 5000 } = {}) {
+  return new Promise((ok) => {
     const { lerFatura } = require('./contas-busca');
-    const ws = abrir(), usadas = new Set(), novas = []; let id = null, aberta = false, fim = false, espera = null, tudo = '', ultima = '', baixando = 0, vazias = 0;
-    const mandar = (o) => { try { ws.send(JSON.stringify(o)); } catch { /* caiu */ } };
-    const acabar = (r) => { if (fim) return; fim = true; clearTimeout(prazo); clearTimeout(espera); if (aberta) mandar({ event: 'close_conversation', secretkey: CHAVE, identifier: id }); setTimeout(() => { try { ws.close(); } catch { /* já fechou */ } }, 500); if (r instanceof Error) falhou(r); else ok(r); };
-    const prazo = setTimeout(() => acabar(tudo && lerFatura(tudo) ? { texto: tudo } : { parou: ultima || 'sem resposta' }), prazoMs);
-    const dizer = (valor, opcao) => { const o = { event: 'new_message', value: valor, secretkey: CHAVE, identifier: id, tmp_id: Date.now() + '-' + Math.random().toString(36).slice(2, 7) }; if (opcao && opcao.tipo) o[opcao.tipo] = opcao.id; mandar(o); };
-    const pensar = () => {
-      if (fim) return; if (baixando) { agendar(); return; }
-      if (lerFatura(tudo)) return acabar({ texto: tudo });
-      const lote = novas.splice(0); if (!lote.length) return;
-      const d = decidir(lote, dados, usadas);
-      if (d.esperar) { if (++vazias > 12) acabar({ parou: ultima }); return; }
-      if (d.falta) return acabar({ falta: d.falta });
-      if (d.parar) return acabar({ parou: ultima });
-      log(`casan: respondi ${d.campo ? 'o campo ' + d.campo : 'a opção "' + limpo(d.opcao.texto).slice(0, 40) + '"'}`); dizer(d.valor, d.opcao);
-    };
-    const agendar = () => { clearTimeout(espera); espera = setTimeout(pensar, calma); };
-    ws.onopen = () => mandar({ event: 'start_conversation', secretKey: CHAVE, identifier: null, name: '', email: null, phone_number: null, features: ['interactive'], fwd_token: null, flowbot: false });
-    ws.onerror = () => acabar(new Error('o chat não abriu')); ws.onclose = () => acabar(aberta ? { parou: ultima || 'a conversa caiu' } : new Error('o chat fechou'));
-    ws.onmessage = (ev) => {
-      let m; try { m = JSON.parse(ev.data); } catch { return; }
-      if (m.event === 'ping') mandar({ event: 'pong' });
-      else if (m.event === 'new_identifier') id = m.identifier;
-      else if (m.event === 'start_conversation') { if (!m.status) return acabar(new Error('a conversa não abriu')); aberta = true; dizer('[início automatico]'); }
-      else if (m.event === 'close_conversation') { aberta = false; acabar({ parou: ultima || 'encerraram a conversa' }); }
-      else if (m.event === 'new_message' && m.message_type !== 'incoming') {
-        if (m.message_id) mandar({ event: 'message_received', status: true, message_id: m.message_id });
-        const t = String(m.message_text ?? ''); novas.push({ ...m, message_text: t }); tudo += '\n' + t.replace(/<[^>]+>/g, ' '); if (limpo(t)) ultima = limpo(t);
-        const links = [(m.fileData || {}).url, ...[...t.matchAll(/https:\/\/[^\s)"'<>]+/g)].map((x) => x[0]).filter((x) => /\.pdf(\?|$)/i.test(x))].filter((x) => x && SITE.test(x));
-        for (const u of links) { baixando++; baixar(u).then((b) => { tudo += '\n' + require('./pdf-texto').textoPdf(b); }).catch((e) => log(`! casan: ${e.message}`)).finally(() => { baixando--; }); }
-        agendar();
+    const usadas = new Set(), vistos = new Set(), linksVistos = new Set(), novas = [];
+    let ws, id = null, aceitou = false, iniciou = false, fechou = false, fim = false;
+    let prazo, espero, loteTimer, etapa = 'conexao', tudo = '', recebeuTexto = false, baixando = 0;
+    const mudarEtapa = (nome) => { if (etapa !== nome) { etapa = nome; log('casan: ' + etapa); } };
+    const mandar = (o) => { try { ws.send(JSON.stringify(o)); return true; } catch { return false; } };
+    const acabar = (r) => {
+      if (fim) return;
+      fim = true;
+      clearTimeout(prazo); clearTimeout(espero); clearTimeout(loteTimer);
+      if (aceitou && id && !fechou) mandar({ event: 'close_conversation', secretkey: CHAVE, identifier: id });
+      if (ws) {
+        const fechar = setTimeout(() => { try { ws.close(); } catch { /* já fechou */ } }, 200);
+        fechar.unref?.();
       }
+      if (r.motivo) log('casan: terminou na etapa ' + etapa + ' (' + r.motivo + ')');
+      ok(r);
+    };
+    const encerrar = (motivo) => acabar(lerFatura(tudo) ? { texto: tudo } : { motivo, etapa });
+    const esperar = () => {
+      clearTimeout(espero);
+      espero = setTimeout(() => encerrar(etapa === 'conexao' ? 'sem_conexao' : !iniciou ? 'sem_sessao' : recebeuTexto ? 'sem_retorno' : 'sem_saudacao'), esperaMs);
+    };
+    const dizer = (valor, opcao) => {
+      const o = { event: 'new_message', value: valor, secretkey: CHAVE, identifier: id, tmp_id: Date.now() + '-' + Math.random().toString(36).slice(2, 7) };
+      if (opcao?.tipo) o[opcao.tipo] = opcao.id;
+      esperar();
+      if (!mandar(o)) encerrar('conexao_caiu');
+    };
+    const pensar = () => {
+      if (fim) return;
+      if (lerFatura(tudo)) return acabar({ texto: tudo });
+      if (baixando) return;
+      if (fechou) return encerrar('encerrado');
+      if (!iniciou || !novas.length) return;
+      const d = decidir(novas.splice(0), dados, usadas);
+      if (d.esperar) return;
+      if (d.falta) return acabar({ falta: d.falta });
+      if (d.parar) return encerrar('precisa_acao');
+      mudarEtapa('busca_da_fatura');
+      log('casan: respondeu ' + (d.campo || 'uma opção do menu'));
+      dizer(d.valor, d.opcao);
+    };
+    const agendar = () => { clearTimeout(loteTimer); loteTimer = setTimeout(pensar, calma); };
+    const iniciarSePronto = () => {
+      if (fim || iniciou || !aceitou || !id) return;
+      iniciou = true;
+      mudarEtapa('saudacao');
+      if (recebeuTexto) { esperar(); agendar(); }
+      else dizer('[início automatico]');
+    };
+    try { ws = abrir(); } catch { return encerrar('sem_conexao'); }
+    prazo = setTimeout(() => encerrar('prazo_total'), prazoMs);
+    esperar();
+    ws.onopen = () => {
+      if (fim) return;
+      mudarEtapa('abertura_da_sessao');
+      esperar();
+      if (!mandar({ event: 'start_conversation', secretKey: CHAVE, identifier: null, name: '', email: null, phone_number: null, features: ['interactive'], fwd_token: null, flowbot: false })) encerrar('sem_conexao');
+    };
+    ws.onerror = () => encerrar(iniciou ? 'conexao_caiu' : 'sem_conexao');
+    ws.onclose = () => { fechou = true; if (!baixando) encerrar(iniciou ? 'encerrado' : 'sem_sessao'); };
+    ws.onmessage = (ev) => {
+      if (fim) return;
+      let m; try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.event === 'ping') { mandar({ event: 'pong' }); return; }
+      if (m.event === 'new_identifier') { id = m.identifier || id; iniciarSePronto(); return; }
+      if (m.event === 'start_conversation') {
+        if (!m.status) return encerrar('sessao_recusada');
+        aceitou = true;
+        id = m.identifier || id;
+        iniciarSePronto();
+        return;
+      }
+      if (m.event === 'close_conversation') { fechou = true; if (!baixando) encerrar('encerrado'); return; }
+      if (m.event !== 'new_message' || m.message_type === 'incoming') return;
+      if (m.message_id != null) {
+        mandar({ event: 'message_received', status: true, message_id: m.message_id });
+        if (vistos.has(m.message_id)) return;
+        vistos.add(m.message_id);
+      }
+      const t = [m.message_text, m.data?.message_text, m.data?.text, m.data].find((x) => typeof x === 'string' && x.trim()) || '';
+      novas.push({ ...m, message_text: t });
+      tudo += '\n' + t.replace(/<[^>]+>/g, ' ');
+      if (t || m.fileData?.url || opcoesDe(m).length) recebeuTexto = true;
+      esperar();
+      const links = [m.fileData?.url, ...[...t.matchAll(/https:\/\/[^\s)"'<>]+/g)].map((x) => x[0]).filter((x) => /\.pdf(\?|$)/i.test(x))];
+      for (const u of links) {
+        if (!u || !SITE.test(u) || linksVistos.has(u)) continue;
+        linksVistos.add(u); baixando++;
+        Promise.resolve().then(() => baixar(u)).then((b) => { tudo += '\n' + require('./pdf-texto').textoPdf(b); })
+          .catch(() => log('! casan: falha ao ler o PDF recebido')).finally(() => { baixando--; if (!fim) agendar(); });
+      }
+      agendar();
     };
   });
 }

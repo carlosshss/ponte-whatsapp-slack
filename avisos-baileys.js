@@ -115,6 +115,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
       }
     });
     const nomesGrupos = new Map();
+    const metadados = (jid) => s.groupMetadata(jid);
     s.ev.on('messages.upsert', async ({ messages, type }) => {
       if (type !== 'notify') return;
       for (const m of messages) {
@@ -127,12 +128,16 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
             if (!onGrupo) continue;
             const msg = paraMsg(m, B, s, logger);
             if (!msg) continue;
-            let nome = nomesGrupos.get(jid);
-            if (!nome) {
-              try { nome = (await s.groupMetadata(jid)).subject || jid; } catch { nome = jid; }
-              nomesGrupos.set(jid, nome);
+
+            let fonte = nomesGrupos.get(jid);
+            if (!fonte) {
+              try {
+                const info = await metadados(jid);
+                fonte = await fonteDoGrupo(info, metadados);
+                if (!info.linkedParent || fonte.comunidade) nomesGrupos.set(jid, fonte);
+              } catch { fonte = { nome: jid }; }
             }
-            try { await onGrupo(msg, m, { nome }); } catch (e) { log(`! avisos grupo: ${e.message}`); }
+            try { await onGrupo(msg, m, fonte); } catch (e) { log(`! avisos grupo: ${e.message}`); }
             continue;
           }
           const msg = paraMsg(m, B, s, logger);
@@ -256,9 +261,26 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
   let gruposAtuais = [];
   async function listarGrupos(s) {
     const todos = await s.groupFetchAllParticipating();
-    return Object.values(todos || {}).map((g) => g && g.subject).filter(Boolean).sort();
+
+    const grupos = Object.values(todos || {}).filter(Boolean);
+    const pais = new Map();
+    const metadados = (id) => {
+      if (!pais.has(id)) pais.set(id, todos?.[id] || s.groupMetadata(id));
+      return pais.get(id);
+    };
+    const fontes = await Promise.all(grupos.map((g) => fonteDoGrupo(g, metadados)));
+    return [...new Set(fontes.flatMap((f) => [f.nome, f.comunidade]).filter(Boolean))].sort();
   }
 
   return { iniciar, enviarTexto, enviarEnquete, trocarFoto, destruir, numero: () => numero, ligado, gruposParticipando: () => gruposAtuais.slice() };
 }
-module.exports = { criarMotorBaileys, nomesVotados, criarLoggerBaileys };
+async function fonteDoGrupo(grupo, metadados) {
+  const nome = grupo.subject || grupo.id;
+  let comunidade = '';
+  if (grupo.linkedParent) {
+    try { comunidade = (await metadados(grupo.linkedParent))?.subject || ''; } catch { /* o grupo ainda pode ter a loja no próprio nome */ }
+  }
+  return { nome, comunidade };
+}
+
+module.exports = { criarMotorBaileys, nomesVotados, criarLoggerBaileys, fonteDoGrupo };

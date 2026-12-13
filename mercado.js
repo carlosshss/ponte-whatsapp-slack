@@ -142,19 +142,19 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
       if (!M.itens.includes(item) || item.ofertas !== of) return;
       item.ofertas = of.map((o) => resultados[conferir.indexOf(o)] || o).filter((o) => !o.expirada);
       salvarEstado();
-    }).finally(() => { if (verificacoes.get(item.id) === trabalho) verificacoes.delete(item.id); });
-    verificacoes.set(item.id, trabalho);
+    }).finally(() => { if (verificacoes.get(item) === trabalho) verificacoes.delete(item); });
+    verificacoes.set(item, trabalho);
     return trabalho;
   }
 
   let fila = Promise.resolve();
   /** Agenda uma busca por produto. Botão, comando e tarefa automática compartilham a mesma fila. */
   function procurar(item) {
-    if (buscas.has(item.id)) return buscas.get(item.id);
+    if (buscas.has(item)) return buscas.get(item);
     const trabalho = fila.then(async () => {
       if (!M.itens.includes(item)) return [];
       const b = (item.busca = item.busca || {});
-      buscando.add(item.id);
+      buscando.add(item);
       b.tentativa = Date.now();
       try {
         const of = await buscar(item);
@@ -168,20 +168,20 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
         if (e?.limiteUso && item.ofertas?.length) conferirLinks(item).catch(() => {});
         throw e;
       } finally {
-        buscando.delete(item.id);
+        buscando.delete(item);
         salvarEstado();
       }
-    }).finally(() => buscas.delete(item.id));
-    buscas.set(item.id, trabalho);
+    }).finally(() => buscas.delete(item));
+    buscas.set(item, trabalho);
     fila = trabalho.catch(() => {});
     return trabalho;
   }
 
   async function avisarPreco(i) {
-    if (!enviar || !limiteDeAviso(i) || i.busca?.erro || avisando.has(i.id)) return;
-    avisando.add(i.id);
+    if (!enviar || !limiteDeAviso(i) || i.busca?.erro || avisando.has(i)) return;
+    avisando.add(i);
     try {
-      await verificacoes.get(i.id);
+      await verificacoes.get(i);
       if (!M.itens.includes(i)) return;
       const o = publicadas(i).find((x) => valida(i, x) && recente(x) && (i.alvo > 0 ? noAlvo(i, x) : x.preco_unit <= limiteDeAviso(i)));
       if (!o) return;
@@ -192,15 +192,15 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
 • ${ofertaCurta(o)}
 Confira o frete no anúncio.`);
       if (entrega !== false && entrega !== 'mudo') { i.avisado = chave; salvarEstado(); }
-    } finally { avisando.delete(i.id); }
+    } finally { avisando.delete(i); }
   }
   const proximaDe = (i) => i.busca?.proxima || (i.ultimoCheck ? i.ultimoCheck + diaMs : 0);
   const quando = (ms) => { const d = new Date(ms), h = new Date(), dif = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(h).setHours(0, 0, 0, 0)) / 86400000); const hora = `${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}`; return `${dif === 0 ? 'hoje' : dif === -1 ? 'ontem' : dif === 1 ? 'amanhã' : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} às ${hora}`; };
   function situacao(i) {
     const b = i.busca || {}, o = preferida(i);
     const certo = b.sucesso || (!i.busca && o ? i.ultimoCheck : 0); // itens de antes deste registro
-    if (buscando.has(i.id) || buscas.keys().next().value === i.id) return { tipo: 'buscando', texto: 'Procurando agora…' };
-    if (buscas.has(i.id)) return { tipo: 'fila', texto: 'Na fila de busca.' };
+    if (buscando.has(i) || buscas.keys().next().value === i) return { tipo: 'buscando', texto: 'Procurando agora…' };
+    if (buscas.has(i)) return { tipo: 'fila', texto: 'Na fila de busca.' };
     const ultima = certo ? `Procurei ${quando(certo)}` : '';
     if (b.erro) return { tipo: 'falhou', texto: `Não consegui procurar: ${b.erro}. Retomando automaticamente ${quando(b.proxima)}.${ultima ? ` Última que deu certo: ${quando(certo)}.` : ''}` };
     if (!certo) return { tipo: 'nunca', texto: 'Ainda não procurei.' };
@@ -219,15 +219,15 @@ Confira o frete no anúncio.`);
     const resumir = (p) => ({ valor: p.preco_unit, unidade: p.unidade, loja: p.loja, total: p.preco_total, similar: p.similar, conferido: recente(p) ? p.conferido : 0,
       link: typeof p.link === 'string' && /^https:\/\//i.test(p.link) ? p.link : '' });
     const resultado = o ? resumir(o) : null;
-    return { origem: 'produto', id: i.id, nome: i.nome, marca: i.marca, alvo: i.alvo || null,
+    return { origem: 'produto', id: i.id, nome: i.nome, marca: i.marca, qtd: i.qtd, un: i.un, alvo: i.alvo || null,
       pago: i.pago > 0 ? `Você pagou ${brl(i.pago)}${i.base !== 'un' || i.qtd > 1 ? ` (${brl(i.pagoUnit)} por ${i.base})` : ''}` : '',
       link: resultado?.link || '', resultado,
       alternativas: publicadas(i).filter((p) => p !== o && valida(i, p)).slice(0, 3).map(resumir),
-      verificando: verificacoes.has(i.id), ultimaBusca: i.busca?.sucesso || i.ultimoCheck || 0, proximaBusca: i.busca?.proxima || 0, ...estadoBusca };
+      verificando: verificacoes.has(i), ultimaBusca: i.busca?.sucesso || i.ultimoCheck || 0, proximaBusca: i.busca?.proxima || 0, ...estadoBusca };
   });
   /** Agenda agora, sem mensagem no chat salvo quando foi definido um preço-alvo. */
   function procurarAgora(ids = null) {
-    const l = M.itens.filter((i) => (!ids || ids.includes(i.id)) && !buscas.has(i.id));
+    const l = M.itens.filter((i) => (!ids || ids.includes(i.id)) && !buscas.has(i));
     for (const i of l) procurar(i).then(() => i.alvo > 0 && avisarPreco(i)).catch((e) => log(`! mercado ${i.id}: ${e.message}`));
     return l.length;
   }
@@ -258,6 +258,24 @@ Confira o frete no anúncio.`);
     if (alvo != null && alvo !== '') definirAlvo(item.id, alvo);
     procurarAgora([item.id]);
     return item;
+  }
+  function editarProduto(id, entrada) {
+    const i = M.itens.findIndex((x) => x.id === Number(id)), atual = M.itens[i];
+    const campo = (x, max) => String(x ?? '').replace(/[\u0000-\u001f*_~\x60]/g, ' ').trim().replace(/\s+/g, ' ').slice(0, max);
+    const nome = campo(entrada.nome, 80), marca = campo(entrada.marca, 40);
+    const numero = String(entrada.qtd ?? '').trim();
+    const qtd = /^\d+(?:[.,]\d{1,3})?$/.test(numero) ? Number(numero.replace(',', '.')) : NaN;
+    const un = String(entrada.un || '').toLowerCase();
+    if (!atual || !norm(nome) || !(qtd > 0 && qtd <= 100000) || !['kg', 'g', 'l', 'ml', 'un'].includes(un) || un === 'un' && !Number.isInteger(qtd)) return false;
+    if (atual.nome === nome && (atual.marca || '') === marca && atual.qtd === qtd && String(atual.un).toLowerCase() === un) return true;
+    if (M.itens.some((x) => x !== atual && norm(x.nome) === norm(nome) && norm(x.marca) === norm(marca) && x.qtd === qtd && String(x.un).toLowerCase() === un)) return false;
+    const medida = paraBase(qtd, un);
+    const novo = { ...atual, nome, marca, qtd, un, base: medida.un, pagoUnit: (atual.pago || 0) / medida.q, ultimoCheck: 0, ofertas: [] };
+    delete novo.busca; delete novo.avisado; delete novo.filtro;
+    M.itens[i] = novo; // tarefas antigas podem terminar, mas pertencem ao objeto anterior
+    salvarEstado();
+    procurarAgora([novo.id]);
+    return true;
   }
   function parar(id) { const i = M.itens.find((x) => x.id === Number(id)); if (!i) return false; M.itens = M.itens.filter((x) => x !== i); salvarEstado(); return true; }
   function textoOfertas(item, of, cab = '') {
@@ -328,14 +346,14 @@ Confira o frete no anúncio.`);
     const h = new Date().getHours();
     if (h < 9 || h >= 21) return;
 
-    const item = M.itens.find((i) => Date.now() >= proximaDe(i) && !buscas.has(i.id));
+    const item = M.itens.find((i) => Date.now() >= proximaDe(i) && !buscas.has(i));
     if (item) {
       try { await procurar(item); await avisarPreco(item); }
       catch (e) { log(`! mercado ${item.id}: ${e.message}`); }
     }
     // Uma entrega que falhou pode ser repetida enquanto a conferência do anúncio estiver recente.
     for (const i of M.itens) {
-      if (i === item || buscas.has(i.id)) continue;
+      if (i === item || buscas.has(i)) continue;
       try { await avisarPreco(i); } catch (e) { log(`! aviso mercado ${i.id}: ${e.message}`); }
     }
   }
@@ -452,6 +470,6 @@ Confira o frete no anúncio.`);
     }
     return null;
   }
-  return { comando, registrarFoto, registrarNota, relatorioMercado, tique, listaPainel, procurarAgora, acompanhar, definirAlvo, parar };
+  return { comando, registrarFoto, registrarNota, relatorioMercado, tique, listaPainel, procurarAgora, acompanhar, definirAlvo, editarProduto, parar };
 }
 module.exports = { criarMercado };

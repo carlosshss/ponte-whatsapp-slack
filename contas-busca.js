@@ -85,6 +85,7 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
   const reg = (k) => (B[k] = B[k] || {});
   /** Dados da ligação, tirados das faturas que o dono mandou: { perfil (titular), unidade, cliente, matricula, confere } */
   const dadosDe = (k) => (C.dadosCasa || {})[k] || {};
+  const chats = new Map();
   const ROTINA = ['energia', 'agua', 'internet'], naRotina = (k) => ROTINA.includes(k) && !!C.rotinaFaturas;
   const maisUmMes = (s) => { const d = new Date(s + 'T12:00:00'), dia = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + 1); d.setDate(Math.min(dia, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return diaISO(d); };
   /** Outra casa da família? Com documento na mão, o endereço tem de ser o da casa dele. */
@@ -102,7 +103,11 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
       if (!l || l.pago || reg(k).naoPedir === mes) return false;
       const c = reg(k).chegou;
       return !(c && c.venc.slice(0, 7) === mes) && !l.daFatura && new Date(l.data + 'T12:00:00') - hoje <= 8 * DIA;
-    }).map(({ k, l }) => ({ chave: k, conta: EMPRESAS[k].conta, empresa: EMPRESAS[k].empresa, vence: l.data, pedido: !!reg(k).pedidoEm && hoje - reg(k).pedidoEm < 3 * DIA, semContato: !apelidoDe(k) }));
+    }).map(({ k, l }) => {
+      const E = EMPRESAS[k], usaChat = !!(E.chat && pedirNoChat);
+      return { chave: k, conta: E.conta, empresa: E.empresa, vence: l.data, canal: usaChat ? 'chat' : 'whatsapp',
+        pedido: usaChat ? chats.has(k) : !!reg(k).pedidoEm && hoje - reg(k).pedidoEm < 3 * DIA, semContato: !usaChat && !apelidoDe(k) };
+    });
   }
 
   const instrucao = (k) => (EMPRESAS[k].dica || '') + (dadosDe(k).cliente ? `O código do cliente é ${dadosDe(k).cliente}. ` : '') + (k === 'energia' ? `A unidade consumidora é ${unidades().join(' ou ')}; só interessa a conta dela. ` : '') + `Pedir a 2ª via da conta de ${EMPRESAS[k].conta} deste mês: quero o valor, o vencimento e o código de barras ou o Pix copia e cola (texto ou PDF). `
@@ -120,15 +125,42 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
     return `📨 Pedi a conta de ${E.conta} para a ${E.empresa}. Aviso quando chegar.`;
   }
 
-  /** Casan: conversa com o robô do site e, se a fatura vier, já registra. */
-  async function pedirPeloChat(k, hoje = new Date()) {
-    const E = EMPRESAS[k]; reg(k).pedidoEm = hoje.getTime(); salvarEstado();
-    let r; try { r = await pedirNoChat(k, { ...dadosDe(k), matricula: reg(k).matricula || dadosDe(k).matricula }); } catch (e) { log(`! busca ${k}: ${e.message}`); return `Não consegui falar com a ${E.empresa} agora (${e.message}).`; }
-    const f = r.texto && lerFatura(r.texto, hoje);
-    if (f && !daCasa(k, r.texto)) return `A ${E.empresa} mandou a fatura de outro endereço. Não usei.`;
-    if (f) return registrar(k, f, E.empresa) || `A ${E.empresa} ainda só tem a conta que venceu em ${dm(f.venc)}.`;
-    if (r.falta) return `A ${E.empresa} pediu ${r.falta} e eu não tenho. Me mande assim: *${r.falta === 'a matrícula' ? 'matricula da agua 12345-6' : r.falta + ' ' + (dadosDe(k).titular ? 'da ' + dadosDe(k).titular.split(' ')[0] : 'do titular') + ' é ...'}*`;
-    return r.parou ? `Não consegui pegar a conta de ${E.conta} no chat da ${E.empresa}. A última mensagem de lá foi: "${r.parou.slice(0, 300)}"` : `A conta de ${E.conta} não veio no chat da ${E.empresa}.`;
+
+  const FALHAS_CHAT = {
+    sem_conexao: 'o chat não abriu', sem_sessao: 'o chat não confirmou o início do atendimento',
+    sessao_recusada: 'o chat recusou iniciar o atendimento', sem_saudacao: 'o chat abriu, mas não enviou a primeira mensagem',
+    sem_retorno: 'o chat parou de responder durante a busca', encerrado: 'o atendimento encerrou antes de enviar a fatura',
+    conexao_caiu: 'a conexão caiu durante a busca', prazo_total: 'o atendimento demorou demais',
+    precisa_acao: 'o chat apresentou um passo que precisa da sua atenção',
+  };
+
+  /** Casan: reaproveita a tentativa em andamento e tenta mais uma vez se o atendimento não chegou a começar. */
+  function pedirPeloChat(k, hoje = new Date()) {
+    if (chats.has(k)) return chats.get(k);
+    const busca = (async () => {
+      const E = EMPRESAS[k], e = reg(k), dados = { ...dadosDe(k), matricula: e.matricula || dadosDe(k).matricula };
+      e.pedidoEm = hoje.getTime();
+      salvarEstado();
+      const pedir = async () => {
+        try { return await pedirNoChat(k, dados) || { motivo: 'sem_retorno' }; }
+        catch { log('! busca água: falha ao abrir o chat'); return { motivo: 'sem_conexao' }; }
+      };
+      let r = await pedir();
+      if (['sem_conexao', 'sem_sessao', 'sem_saudacao'].includes(r.motivo)) r = await pedir();
+      const f = r.texto && lerFatura(r.texto, hoje);
+      const falha = (chave, texto) => { e.falhaChat = chave; salvarEstado(); return texto; };
+      if (f && !daCasa(k, r.texto)) return falha('outro_endereco', 'A Casan apresentou uma fatura de outro endereço. Mantive a conta da sua casa como estava.');
+      if (f) {
+        delete e.falhaChat; delete e.falhaChatAvisada;
+        salvarEstado();
+        return registrar(k, f, E.empresa) || `A ${E.empresa} ainda só tem a conta que venceu em ${dm(f.venc)}.`;
+      }
+      if (r.falta) return falha('falta-' + r.falta, `A Casan pediu ${r.falta} para buscar a conta de água. Complete esse dado no cadastro da conta ou no perfil do titular.`);
+      const motivo = r.motivo || 'sem_retorno';
+      return falha(motivo, `Não consegui pegar a conta de água. Na tentativa, ${FALHAS_CHAT[motivo] || 'a busca terminou antes de receber a fatura'}.`);
+    })().finally(() => chats.delete(k));
+    chats.set(k, busca);
+    return busca;
   }
 
   /** Chegou uma conta: acerta valor e vencimento e entrega o código. Devolve o aviso, ou null se já era conhecida. */
@@ -196,6 +228,12 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
       r.tentouDia = dia; r.tentativas = (r.tentativas || 0) + 1; r.desisti = false; r.esperando = false; salvarEstado();
       const antes = r.chegou && r.chegou.em, txt = await pedirConta(k, hoje), chegou = r.chegou && r.chegou.em !== antes;
       if (!chegou && !E.chat && /^📨/.test(txt)) { r.esperando = true; salvarEstado(); log(`busca: pedi a conta de ${k}`); continue; } // a resposta vem pela conversa
+      if (E.chat && r.falhaChat) {
+        if (!forcar && r.falhaChatAvisada === r.falhaChat) continue;
+        await enviar(`📭 ${txt}${r.falhaChat.startsWith('falta-') || r.falhaChat === 'precisa_acao' ? '' : ' Tento de novo amanhã.'}`);
+        r.falhaChatAvisada = r.falhaChat; salvarEstado();
+        continue;
+      }
       await enviar(chegou ? txt : `📭 ${txt}${txt.includes('Me mande') ? '' : ' Tento de novo amanhã.'}`);
     }
   }
@@ -248,7 +286,7 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
         const c = reg(k).chegou, l = contaDoMes(k, mes), E = EMPRESAS[k];
         if (l && l.pago) return `✅ ${E.conta}: paga (${brl(l.valor)})`;
         if (c && c.venc.slice(0, 7) >= mes) return `📬 ${E.conta}: ${brl(c.valor)}, vence ${dm(c.venc)}${c.pix ? `\n${c.pix}` : c.codigo ? `\n${c.codigo}` : ''}`;
-        return `⏳ ${E.conta}: ainda não chegou${naRotina(k) && reg(k).proxima ? `, busco no dia ${dm(reg(k).proxima)}` : ''}${reg(k).sempre ? ' (peço sozinho)' : ''}${apelidoDe(k) ? '' : ', falta o WhatsApp da empresa'}`;
+        return `⏳ ${E.conta}: ainda não chegou${naRotina(k) && reg(k).proxima ? `, busco no dia ${dm(reg(k).proxima)}` : ''}${reg(k).sempre ? ' (peço sozinho)' : ''}${apelidoDe(k) || (E.chat && pedirNoChat) ? '' : ', falta o WhatsApp da empresa'}`;
       });
       return '🧾 Contas de casa\n' + ls.join('\n');
     }

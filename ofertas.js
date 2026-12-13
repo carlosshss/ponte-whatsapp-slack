@@ -66,19 +66,51 @@ const encaixaOferta = (produto, item) => {
 };
 const diaMs = 86400000;
 const estoqueBaixo = (itens) => itens.filter((e) => ['acabou', 'acabando', 'pouco'].includes(e.estado));
-const chaveOferta = (o) => [norm(o.loja), norm(o.produto), o.preco, dia(new Date(o.quando))].join('|');
+const chaveOferta = (o) => [norm(o.loja), norm(o.produto), o.preco, o.validade ? (o.inicio || '') + '–' + o.validade : dia(new Date(o.quando))].join('|');
+const dentroDaValidade = (o, hoje) => (!o.inicio || o.inicio <= hoje) && o.validade >= hoje;
+
+function dataDeOferta(diaDoMes, mes, ano, referencia) {
+  const atual = new Date(referencia), a = ano ? (Number(ano) < 100 ? 2000 + Number(ano) : Number(ano)) : atual.getFullYear();
+  const m = Number(mes), d = Number(diaDoMes);
+  const quando = new Date(Date.UTC(a, m - 1, d));
+  if (quando.getUTCMonth() !== m - 1 || quando.getUTCDate() !== d) return '';
+  if (!ano && Math.abs(quando - atual) > 180 * diaMs) quando.setUTCFullYear(a + (quando < atual ? 1 : -1));
+  return quando.toISOString().slice(0, 10);
+}
+
+/** Procura datas junto de uma indicação explícita de validade, nunca a data de impressão solta. */
+function periodoOfertas(texto, referencia = Date.now()) {
+  const t = norm(texto).replace(/\s+/g, ' ');
+  const m = t.match(/\b(?:valid[ao]s?|validade|vigencia)\b\s*(?:somente\s*)?(?:[:–-]\s*)?(.{1,75})/);
+  if (!m) return {};
+  const faixa = m[1].match(/(?:de\s*)?(\d{1,2})(?:\/(\d{1,2})(?:\/(\d{2,4}))?)?\s*(?:a|ate|\u2013|-)\s*(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
+  if (faixa) {
+    const validade = dataDeOferta(faixa[4], faixa[5], faixa[6], referencia);
+    if (!validade) return {};
+    const mesIni = Number(faixa[2] || faixa[5]);
+    const anoIni = faixa[3] || Number(validade.slice(0, 4)) - Number(mesIni > Number(faixa[5]));
+    const inicio = dataDeOferta(faixa[1], mesIni, anoIni, referencia);
+    return inicio && inicio <= validade ? { inicio, validade } : {};
+  }
+  const datas = [...m[1].matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/g)];
+  const data = datas[0];
+  const validade = data && dataDeOferta(data[1], data[2], data[3], referencia);
+  return validade ? { validade } : {};
+}
 
 function ofertasParaCasa(estado, estoque = [], agora = Date.now()) {
   const O = estado.ofertasMercado || {};
   const baixos = estoqueBaixo(estoque);
-  const recentes = (O.hist || []).filter((o) => o && Number.isFinite(o.preco) && o.preco > 0 && o.quando <= agora && o.quando >= agora - 2 * diaMs)
-    .sort((a, b) => b.quando - a.quando);
+  const hoje = dia(new Date(agora));
+  const recentes = (O.hist || []).filter((o) => o && Number.isFinite(o.preco) && o.preco > 0 && o.quando <= agora
+    && (o.validade ? dentroDaValidade(o, hoje) : o.quando >= agora - 2 * diaMs))
+    .sort((a, b) => Number(!!b.validade) - Number(!!a.validade) || b.quando - a.quando);
   const vistas = new Set(), ofertas = [];
   for (const o of recentes) {
     const chave = chaveOferta(o);
     if (vistas.has(chave)) continue;
     vistas.add(chave);
-    ofertas.push({ loja: o.loja, produto: o.produto, preco: o.preco, quando: o.quando, origem: o.origem === 'encarte' || o.grupo === 'link' ? 'Encarte' : 'WhatsApp',
+    ofertas.push({ loja: o.loja, produto: o.produto, preco: o.preco, quando: o.quando, inicio: o.inicio, validade: o.validade, origem: o.origem === 'encarte' || o.grupo === 'link' ? 'Encarte' : 'WhatsApp',
       itens: baixos.filter((e) => encaixaOferta(o.produto, e.nome)).map((e) => e.nome) });
   }
   ofertas.sort((a, b) => Number(!!b.itens.length) - Number(!!a.itens.length) || b.quando - a.quando);
@@ -117,7 +149,8 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
     const n = norm(nome).replace(/[^a-z0-9]+/g, ' ').trim();
     const m = mercados.find((x) => (x.nomes || [x.loja]).some((k) => {
       const alias = norm(k).trim();
-      return alias && (n === alias || n.startsWith(alias + ' ') || (alias.includes(' ') && (' ' + n + ' ').includes(' ' + alias + ' ')));
+      const emQualquerPosicao = alias.includes(' ') || alias === 'catarinao';
+      return alias && (n === alias || n.startsWith(alias + ' ') || (emQualquerPosicao && (' ' + n + ' ').includes(' ' + alias + ' ')));
     }));
     return m ? m.loja : null;
   };
@@ -144,7 +177,8 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
           const g = (O.grupos[j.n] = O.grupos[j.n] || { loja, n: 0, ultimo: 0 });
           g.n++; g.ultimo = Math.max(g.ultimo, j.t);
           for (const o of extrairOfertas(j.x)) {
-            const oferta = { loja, ...o, grupo: j.n, quando: j.t };
+            const periodo = j.periodo?.validade ? j.periodo : periodoOfertas(j.x, j.t);
+            const oferta = { loja, ...o, ...periodo, grupo: j.n, quando: j.t };
             const id = chaveOferta(oferta);
             if (conhecidos.has(id)) continue;
             O.hist.push(oferta);
@@ -160,7 +194,7 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
       salvarEstado();
       const candidatos = new Map();
       for (const o of ofertasParaCasa(estado, listaEstoque(), agora).ofertas) {
-        if (agora - o.quando >= diaMs) continue;
+        if (!o.validade && agora - o.quando >= diaMs) continue;
         for (const item of o.itens) {
           const chave = [item, o.loja].join('|');
           const anterior = O.avisado[chave];
@@ -171,7 +205,7 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
       }
       const alertas = [...candidatos.values()].slice(0, 5);
       if (!alertas.length) return { novos, alertas: 0 };
-      const linhas = alertas.map(({ item, o }) => '• *' + item + '* — ' + o.loja + ': ' + o.produto + ' por R$ ' + o.preco.toFixed(2).replace('.', ','));
+      const linhas = alertas.map(({ item, o }) => '• *' + item + '* — ' + o.loja + ': ' + o.produto + ' por R$ ' + o.preco.toFixed(2).replace('.', ',') + (o.validade ? ' (até ' + o.validade.slice(8) + '/' + o.validade.slice(5, 7) + ')' : ''));
       try {
         const entrega = await avisar('🛒 *Ofertas para sua lista de compras*\n' + linhas.join('\n') + '\nVeja quando as ofertas foram recebidas em Casa → Ofertas locais.');
         if (entrega === false || entrega === 'mudo') return { novos, alertas: 0 };
@@ -232,7 +266,7 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
     for (const o of lista || []) {
       const preco = Number(o?.preco), produto = String(o?.produto || '').trim();
       if (!produto || !Number.isFinite(preco) || preco <= 0) continue;
-      const oferta = { loja, produto: produto.slice(0, 70), preco, grupo: origem, quando, origem: 'encarte' };
+      const oferta = { loja, produto: produto.slice(0, 70), preco, grupo: origem, quando, origem: 'encarte', ...(o.validade ? { inicio: o.inicio, validade: o.validade } : {}), ...(o.encarteId ? { encarteId: o.encarteId } : {}) };
       const chave = chaveOferta(oferta);
       if (conhecidos.has(chave)) continue;
       conhecidos.add(chave);
@@ -380,11 +414,14 @@ function itensDaResposta(texto) {
  * Lê uma imagem de encarte/promoção: **Claude primeiro** (visão, que entende layout) e, se ele
  * falhar ou não achar item, cai no OCR local (Tesseract com pré-processamento).
  */
-async function lerOfertasDaImagem(base, caminhoAbsoluto, { log = () => {}, modelo = 'sonnet', timeoutMs = 180000 } = {}) {
+async function lerOfertasDaImagem(base, caminhoAbsoluto, { log = () => {}, modelo = 'sonnet', timeoutMs = 180000, lerValidade = false, periodo = {} } = {}) {
   const rel = path.relative(base, caminhoAbsoluto);
   try {
     const itens = itensDaResposta(await lerImagemComClaude(base, rel, { modelo, timeoutMs }));
-    if (itens.length) return { itens, fonte: 'claude' };
+    if (itens.length) {
+      const vigencia = lerValidade && !periodo.validade ? periodoOfertas(await lerOcr(caminhoAbsoluto, 35000, 11).catch(() => '')) : periodo;
+      return { itens, fonte: 'claude', periodo: vigencia };
+    }
     log('ofertas: o Claude não achou item na imagem; tentando OCR');
   } catch (e) {
     log(`ofertas: o Claude não leu a imagem (${e.message}); tentando OCR`);
@@ -392,13 +429,14 @@ async function lerOfertasDaImagem(base, caminhoAbsoluto, { log = () => {}, model
   const limpa = await prepararParaOcr(caminhoAbsoluto).catch(() => caminhoAbsoluto);
   const tsv = await lerOcrTsv(limpa).catch(() => '');
   let itens = tsv ? extrairOfertasTsv(tsv) : [];
-  if (!itens.length) {
+  if (!itens.length || (lerValidade && !periodo.validade)) {
     const txt = await lerOcr(limpa).catch(() => '');
-    itens = extrairOfertasDeEncarte(txt);
+    if (lerValidade && !periodo.validade) periodo = periodoOfertas(txt);
+    if (!itens.length) itens = extrairOfertasDeEncarte(txt);
     if (!itens.length) itens = extrairOfertas(txt);
   }
   if (limpa !== caminhoAbsoluto) fs.rmSync(limpa, { force: true });
-  return { itens, fonte: 'ocr' };
+  return { itens, fonte: 'ocr', periodo };
 }
 
-module.exports = { criarOfertas, ofertasParaCasa, extrairOfertas, extrairOfertasDeEncarte, extrairOfertasTsv, lerOcr, lerOcrTsv, prepararParaOcr, lerImagemComClaude, itensDaResposta, lerOfertasDaImagem, MERCADOS_PADRAO };
+module.exports = { criarOfertas, ofertasParaCasa, periodoOfertas, extrairOfertas, extrairOfertasDeEncarte, extrairOfertasTsv, lerOcr, lerOcrTsv, prepararParaOcr, lerImagemComClaude, itensDaResposta, lerOfertasDaImagem, MERCADOS_PADRAO };

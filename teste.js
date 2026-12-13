@@ -3682,3 +3682,4 @@ test('gastos sem tipo: mostra dia, hora, cidade e a compra vizinha; estorno sem 
 });
 
 require('./teste-casa');
+require('./teste-t0016');

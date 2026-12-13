@@ -533,14 +533,14 @@ function ofertasDaCasa(local, avisos) {
     termo: [o.produto, o.loja, ...o.itens].join(' '), tipo: o.loja,
     no: el('article', { class: 'cartao casa-oferta' }, el('p', { class: 'suave' }, o.loja + ' · ' + o.origem),
       el('div', { class: 'linha' }, el('h3', { class: 'nome' }, maiuscula(o.produto)), el('strong', {}, reais(o.preco))),
-      el('p', { class: 'suave' }, 'Recebida em ' + data(o.quando)), o.itens.length ? etiqueta('Na lista de compras', 'bom') : null),
+      el('p', { class: 'suave' }, o.validade ? 'Válida até ' + diaMes(o.validade) + '/' + o.validade.slice(0, 4) : 'Validade não informada · recebida em ' + data(o.quando)), o.itens.length ? etiqueta('Na lista de compras', 'bom') : null),
   }));
   const lojas = [...new Set(ofertas.map((o) => o.loja))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
 
   return secao('ofertas', 'Ofertas locais',
-    el('p', { class: 'suave' }, 'Recebidas nas últimas 48 h. Confira a validade na loja.'),
+    el('p', { class: 'suave' }, 'Encartes vigentes e ofertas recentes sem data de validade.'),
     filtravel('ofertas', 'Buscar produto ou loja', [['', 'Todas as lojas'], ...lojas.map((loja) => [loja, loja])], linhas,
-      'grade-precos', 'Nenhuma oferta local recente. As ofertas aparecem aqui quando chegam pelos grupos ou encartes.', 'Nenhuma oferta corresponde à busca.', 'Filtrar por loja'),
+      'grade-precos', 'Nenhuma oferta local disponível. Os encartes aparecem aqui pelo período de validade.', 'Nenhuma oferta corresponde à busca.', 'Filtrar por loja'),
     dobra('casa-fontes-ofertas', 'Fontes e avisos',
       ultimaLeitura ? el('p', { class: 'suave' }, 'Última verificação dos grupos em ' + data(ultimaLeitura)) : null,
       fontes.length ? el('ul', { class: 'casa-fontes' }, fontes.map((f) => el('li', {}, f.loja, f.ultima ? ' · ' + data(f.ultima) : ''))) : null, avisos));
@@ -574,6 +574,24 @@ function estadoPreco(p) {
   if (p.tipo === 'nunca') return { filtro: 'busca', selo: 'Ainda sem busca', tom: 'neutro', ordem: 7 };
   return { filtro: 'sem', selo: p.alvo || p.origem === 'link' ? 'Aguardando o preço-alvo' : 'Sem oferta melhor', tom: 'neutro', ordem: 8 };
 }
+
+function editarProdutoForm(p, chave) {
+  const inicial = (id, controle, valor) => {
+    if (!rascunhos.has(id)) controle.value = valor;
+    return controle;
+  };
+  const iNome = chave + '-nome', iMarca = chave + '-marca', iQtd = chave + '-qtd', iUn = chave + '-un';
+  const nome = inicial(iNome, campoCasa(iNome, { required: true, maxlength: 80 }), p.nome);
+  const marca = inicial(iMarca, campoCasa(iMarca, { maxlength: 40 }), p.marca || '');
+  const qtd = inicial(iQtd, campoCasa(iQtd, { required: true, inputmode: 'decimal', maxlength: 12 }), String(p.qtd || 1).replace('.', ','));
+  const unidade = campo(iUn, 'select');
+  unidade.append(...[['un', 'Unidade'], ['g', 'Grama'], ['kg', 'Quilo'], ['ml', 'Mililitro'], ['l', 'Litro']].map(([k, r]) => el('option', { value: k }, r)));
+  inicial(iUn, unidade, String(p.un || 'un').toLowerCase());
+  return formularioCasa(chave, 'Salvar produto', () => nome.reportValidity() && qtd.reportValidity() ?
+    { acao: 'editarProduto', id: p.id, nome: nome.value.trim(), marca: marca.value.trim(), qtd: qtd.value.trim(), un: unidade.value } : null,
+    ['Nome do produto', nome], ['Marca (opcional)', marca], ['Quantidade do pacote', qtd], ['Unidade', unidade]);
+}
+
 function cartaoPreco(p) {
   const s = estadoPreco(p), produto = p.origem !== 'link', chave = 'preco-' + p.origem + '-' + p.id;
   const preco = p.resultado, ocupado = ['fila', 'buscando'].includes(p.tipo);
@@ -594,6 +612,7 @@ function cartaoPreco(p) {
       !preco || ['buscando', 'fila', 'falhou', 'conferir'].includes(p.tipo) ? el('p', { class: 'suave' }, p.texto) : null),
     el('div', { class: 'rodape-preco' }, el('div', { class: 'botoes' }, escolha,
       botao(ocupado ? s.selo + '…' : produto ? 'Buscar de novo' : 'Conferir agora', { acao: produto ? 'procurar' : 'conferirVigia', id: p.id }, { extra: { disabled: ocupado }, rotuloLongo: 'Buscar preço de ' + p.nome })),
+    produto ? dobra(chave + '-editar', 'Editar produto', editarProdutoForm(p, chave + '-editar')) : null,
     dobra(chave, 'Detalhes da busca', preco && !['buscando', 'fila', 'falhou', 'conferir'].includes(p.tipo) ? el('p', { class: 'suave' }, p.texto) : null,
       p.alternativas?.length ? el('ul', { class: 'casa-fontes' }, p.alternativas.map((a) => el('li', {}, a.loja + ' · ' + reais(a.valor) + ' por ' + a.unidade + (a.similar ? ' · Similar' : ''), ' ', a.link ? linkExterno(a.link, 'Anúncio') : null))) : null,
       alvoForm, el('div', { class: 'botoes' }, conferir, botao('Parar de acompanhar', { acao: produto ? 'pararProduto' : 'pararVigia', id: p.id },

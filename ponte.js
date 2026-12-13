@@ -387,6 +387,7 @@ async function comandoGrupoReal(t, bruto) {
     || (barbeiro ? await barbeiro.comando(t, bruto) : null)
     || (statusIA ? await statusIA.comando(t) : null)
     || (melhorias ? melhorias.comando(t, bruto) : null)
+    || (acompanhamento ? await acompanhamento.comando(t) : null)
     || (opcoes ? opcoes.comando(t) : null)
     || (banco ? banco.comando(t) : null)
     || (avisos ? await avisos.comando(semEmoji) : null)
@@ -950,6 +951,7 @@ let agentes = null;     // status/reinício/log das estações, para o painel
 let opcoes = null;      // o que a ponte escreve no chat (OCR, andamento...)
 let lembretes = null;   // "remédio da manhã"
 const vivoAntes = Number(estado.slackVistoAte || 0) * 1000; // última vez que a ponte estava viva
+let acompanhamento = null;
 let autocorrecao = null; // formatos novos: Claude Code analisa e corrige formatos.js
 let agente = null;      // pedidos no grupo do WhatsApp, respondidos pelo Sonnet
 let slackPronto = false;
@@ -1798,6 +1800,7 @@ async function iniciarSlack() {
     aoVotarNoGrupo: async (opcao, perguntarNoGrupo) => {
       if (u.normalizarOpcao(opcao) === 'reiniciar agora') return agente.reiniciarPeloDono().then(() => true);
       if (barbeiro) { const rb = await barbeiro.tocar(opcao, perguntarNoGrupo); if (rb) return rb; } // enquete do corte feita no grupo
+      if (acompanhamento) { const r = await acompanhamento.comando(opcao); if (r) return r; }
       return melhorias ? melhorias.tocar(opcao) : null;
     },
     correcaoPendente: () => (autocorrecao ? autocorrecao.pendente() : null),
@@ -1830,11 +1833,11 @@ async function iniciarSlack() {
   setInterval(() => agente.verificarPrazos(), 60000);
 
   opcoes = require('./opcoes').criarOpcoes({ estado, salvarEstado });
-  // Oferta vinda de grupo/contato de mercado: texto direto ou imagem de encarte lida por OCR
-  // local (Tesseract no Ubuntu). Sem IA: a foto do folheto vira texto e o ofertas.js extrai os preços.
+  // Registra ofertas de mensagens e imagens com a data de validade quando a fonte informa.
   async function gravarOfertaDeMercado(msg, nome) {
     try {
       let texto = String(msg.body || '');
+      let periodo = require('./ofertas').periodoOfertas(texto);
       if (msg.hasMedia && msg.type === 'image') {
         const mid = await msg.downloadMedia();
         if (!mid || !mid.data) return;
@@ -1844,13 +1847,16 @@ async function iniciarSlack() {
         fs.writeFileSync(arq, Buffer.from(mid.data, 'base64'));
         const limpa = arq;
         // Claude (visão) primeiro — entende o layout da promoção. Se falhar, o OCR local assume.
-        const { itens, fonte } = await require('./ofertas').lerOfertasDaImagem(BASE, limpa, { log });
+        const leitura = await require('./ofertas').lerOfertasDaImagem(BASE, limpa, { log, periodo, lerValidade: true });
+        const { itens, fonte } = leitura;
+        if (leitura.periodo?.validade) periodo = leitura.periodo;
         log(`ofertas: imagem de ${nome} (${fonte}) -> ${itens.length} item(ns)`);
         if (itens.length) texto = `${texto}\n${itens.map((i) => `${i.produto} R$ ${i.preco.toFixed(2).replace('.', ',')}`).join('\n')}`.trim();
       }
       if (!texto.trim()) return;
+      fs.mkdirSync(path.join(BASE, 'grupos'), { recursive: true });
       fs.appendFileSync(path.join(BASE, 'grupos', saude.dia(new Date()) + '.jsonl'),
-        JSON.stringify({ g: msg.from, n: nome, de: nome, t: Date.now(), x: texto.slice(0, 4000) }) + '\n');
+        JSON.stringify({ g: msg.from, n: nome, de: nome, t: Date.now(), x: texto.slice(0, 4000), periodo }) + '\n');
     } catch (e) { log(`! ofertas: gravar ${nome}: ${e.message}`); }
   }
 
@@ -1862,21 +1868,20 @@ async function iniciarSlack() {
     // arquivo que o grupos.js usa, e o ofertas.js lê dali. Sem isso, grupo era ignorado.
     aoGrupo: async (msg, m, ctx) => {
       try {
-        if (!ofertas || !ctx || !ofertas.ehMercado(ctx.nome)) return;
-        await gravarOfertaDeMercado(msg, ctx.nome);
+        const origem = ofertas && [ctx?.comunidade, ctx?.nome].find((nome) => nome && ofertas.ehMercado(nome));
+        if (origem) await gravarOfertaDeMercado(msg, origem);
       } catch (e) { log(`! avisos grupo: ${e.message}`); }
     },
     // Contato de mercado (ex.: Brasil Atacadista) manda oferta direto no número de avisos.
     aoDireto: async (msg, m, ctx) => {
       try {
-        const nome = String(m.pushName || '').trim() || 'contato';
-        if (!ofertas || !ofertas.ehMercado(nome)) return;
-        await gravarOfertaDeMercado(msg, nome);
+        const nome = ofertas && [m.verifiedBizName, m.pushName].map((s) => String(s || '').trim()).find((s) => s && ofertas.ehMercado(s));
+        if (nome) await gravarOfertaDeMercado(msg, nome);
       } catch (e) { log(`! avisos direto: ${e.message}`); }
     },
     // voto numa enquete de aviso: vira o mesmo comando digitado
     aoVotar: async (opcao, idEnquete) => {
-      if (menu) { const rt = await menu.tocar(opcao, idEnquete); if (rt) return rt; } // telas do menu (menu.js)
+      if (menu) { const rt = await menu.tocar(opcao, idEnquete); if (rt) { acompanhamento?.registrar(rt); return rt; } } // telas do menu (menu.js)
       const op = u.normalizarOpcao(opcao), sx = op.match(/^saida (\d+) (mercado|combustivel|comida fora|lazer|estudo trabalho|carro|saude|casa|gatos|construcao|roupas|lojas|outros|ignorar)$/), gx = op.match(/^gasto (\d+) (mercado|combustivel|comida fora|lazer|estudo trabalho|carro|saude|casa|gatos|construcao|roupas|lojas|outros)$/), vg = op.match(/^vigiar item (\d)$/);
       if (sx) return comandoGrupoTeste(`explico ${sx[1]} ${sx[2].replace('comida fora', 'comida').replace('estudo trabalho', 'estudo')}`); // saída do banco sem explicação
       if (gx) return comandoGrupoTeste(`categoria ${gx[1]} ${gx[2]}`); // compra sem categoria
@@ -1920,22 +1925,23 @@ async function iniciarSlack() {
         if (!texto) return '📝 Não ouvi fala nesse áudio.';
       }
       if (!texto) return null;
-      if (menu) { const rt = await menu.texto(texto); if (rt) return rt; } // "oi" abre o menu; ou é a resposta que um passo do menu espera
+      const anotar = (r) => { acompanhamento?.registrar(r); return r; };
+      if (menu) { const rt = await menu.texto(texto); if (rt) return anotar(rt); } // "oi" abre o menu; ou é a resposta que um passo do menu espera
       if (/^(melhorias?|fazer|aplicar|descartar|pensar)(\s|$)/.test(u.normalizarOpcao(texto))) return '🛠️ As melhorias agora ficam no grupo *Meu* e no painel. Escreva por lá.';
       const cmd = await comandoGrupoTeste(texto);
       if (cmd === true) return null; // o comando já respondeu por conta própria
-      if (cmd) return cmd;
+      if (cmd) return anotar(cmd);
       // só vira refeição o que parece refeição; texto solto (ex.: resposta a um aviso do banco) NÃO vai para o contador de calorias
       if (!/^(comi|calorias?|kcal|almocei|jantei|lanchei|bebi|tomei (um |uma )?(cafe|suco|leite|vitamina)|(no |de )?(almoco|jantar|janta|cafe da manha|lanche)\b)/.test(u.normalizarOpcao(texto))) {
         // Balcão (avisosOperacoes): pedido livre vai para a IA e a resposta sai por aqui mesmo.
         if (cfg.avisosOperacoes === true && agente) {
-          agente.pedidoLivre(texto, (t) => avisar(t, 'resumos')).catch(async (e) => {
+          agente.pedidoLivre(texto, (t) => avisar(anotar(t), 'resumos')).catch(async (e) => {
             log(`! avisos: pedido livre: ${e.message}`);
             await avisar(`⚠️ Não consegui tratar o pedido: ${e.message}`, 'resumos').catch(() => {});
           });
           return null;
         }
-        return menu ? menu.naoEntendi(texto) : '🤔 Não entendi. Tente de novo em um minuto, o robô ainda está ligando.';
+        return anotar(menu ? await menu.naoEntendi(texto) : '🤔 Não entendi. Tente de novo em um minuto, o robô ainda está ligando.');
       }
       return bemestar.registrarTexto(texto.replace(/^(comi|calorias?)\s+/i, ''));
     },
@@ -2003,6 +2009,15 @@ async function iniciarSlack() {
     perguntar: (titulo, opcoes) => (agente ? agente.enqueteNoGrupo(titulo, opcoes) : Promise.resolve(false)),
     claude: claudeFundo,
   });
+  acompanhamento = require('./acompanhamento').criarAcompanhamento({
+    estado, salvarEstado,
+    avisar: (texto) => agente.avisarNoGrupo(texto, { soGrupo: true }),
+    perguntar: (titulo, opcoes) => agente.enqueteNoGrupo(titulo, opcoes),
+    melhorar: (bruto) => melhorias.comando(u.normalizarOpcao(bruto), bruto),
+  });
+  const revisarAvisos = () => { if (waPronto) acompanhamento.tique().catch((e) => log('! acompanhamento: ' + e.message)); };
+  setInterval(revisarAvisos, 60000);
+  setTimeout(revisarAvisos, 120000);
   statusIA = require('./status-ia').criarStatusIA({
     base: BASE, estado, salvarEstado, ia, melhorias, log, agente: () => agente,
     remota: () => (iaRemota ? iaRemota.status() : null),
@@ -2060,11 +2075,13 @@ async function iniciarSlack() {
   // Fort: o encarte é link (não tem grupo). Abre no Chromium, tira print e o OCR lê os preços.
   lerFort = async () => {
     try {
-      const r = await require('./fort').lerEncarte({ base: BASE, log });
+      const hoje = saude.dia(new Date());
+      const lidos = [...new Set((estado.ofertasMercado?.hist || []).filter((o) => o.loja === 'Fort Atacadista' && o.encarteId && o.validade && o.validade >= hoje).map((o) => o.encarteId))];
+      const r = await require('./fort').lerEncarte({ base: BASE, log, lidos });
       const n = ofertas.registrarLote('Fort Atacadista', r.ofertas, 'link');
       log(`fort: ${n} oferta(s) gravada(s) do link`);
       const O = estado.ofertasMercado || {};
-      if (!n && (!O.fortAviso || Date.now() - O.fortAviso > 7 * 86400000)) {
+      if (r.ids.length && !r.ofertas.length && (!O.fortAviso || Date.now() - O.fortAviso > 7 * 86400000)) {
         O.fortAviso = Date.now(); salvarEstado();
         await avisar('🛒 Fort: abri o link do encarte, mas o folheto de hoje não abriu para leitura automática. Se quiser, manda o print ou o PDF do encarte aqui que eu leio por OCR.', 'mercado').catch(() => {});
       }

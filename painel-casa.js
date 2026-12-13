@@ -43,7 +43,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     if (d.livre && d.livre.livre < 0) o.push({ icone: '🔴', titulo: `Faltam ${brl(-d.livre.livre)} para cobrir tudo`, texto: 'O que está em conta e guardado hoje não paga todas as contas em aberto e as próximas faturas. Não contei o que ainda vai entrar.', acoes: [{ rotulo: 'Ver', aba: 'dinheiro' }] });
     for (const q of d.duvidas || []) o.push({ icone: '❓', titulo: `O dinheiro com ${q.nome} é da casa?`, texto: `Nos últimos meses você recebeu ${brl(q.entrou)} e mandou ${brl(q.saiu)}. Se for da casa, conto só a diferença.`, acoes: [{ rotulo: 'Sim, é da casa', corpo: { acao: 'contaNossa', nome: q.nome, sim: true } }, { rotulo: 'Não', corpo: { acao: 'contaNossa', nome: q.nome, sim: false } }] });
     for (const f of busca ? busca.faltando() : []) {
-      o.push({ icone: '🧾', titulo: `A conta de ${f.conta} não chegou`, texto: f.pedido ? `Já pedi para a ${f.empresa}. Aviso quando chegar.` : f.semContato ? `Vence perto do dia ${f.vence.slice(8)}. Para eu pedir sozinho, compartilhe o WhatsApp da empresa no grupo Meu.` : `Vence perto do dia ${f.vence.slice(8)}. Posso pedir no WhatsApp da ${f.empresa}.`,
+      o.push({ icone: '🧾', titulo: `A conta de ${f.conta} não chegou`, texto: f.pedido ? f.canal === 'chat' ? `Buscando pelo chat da ${f.empresa}.` : `Já pedi para a ${f.empresa}. Aviso quando chegar.` : f.semContato ? `Vence perto do dia ${f.vence.slice(8)}. Para eu pedir sozinho, compartilhe o WhatsApp da empresa no grupo Meu.` : `Vence perto do dia ${f.vence.slice(8)}. Posso pedir ${f.canal === 'chat' ? 'no chat' : 'no WhatsApp'} da ${f.empresa}.`,
         acoes: f.pedido ? [] : [...(f.semContato ? [] : [{ rotulo: 'Pedir agora', corpo: { acao: 'pedirConta', nome: f.conta } }]), { rotulo: 'Este mês não', corpo: { acao: 'naoPedirConta', nome: f.conta } }] });
     }
     const c = d.contas;
@@ -125,6 +125,8 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         if (!mercado || !nome) return { ok: false, texto: 'Escreva o nome do produto.' };
         return mercado.acompanhar(nome, { alvo: c.alvo }) ? r(`Busca de ${nome} agendada.`) : { ok: false, texto: 'Confira o preço-alvo ou libere uma vaga entre os 20 produtos acompanhados.' };
       }
+      case 'editarProduto': return mercado && mercado.editarProduto(id, c)
+        ? r('Produto salvo.') : { ok: false, texto: 'Confira o nome, a quantidade, a unidade e se o produto já está cadastrado.' };
       case 'precoAlvo': return mercado && mercado.definirAlvo(id, c.alvo)
         ? r(c.alvo === '' ? 'Preço-alvo removido.' : 'Preço-alvo salvo.') : { ok: false, texto: 'Informe um preço-alvo maior que zero.' };
       case 'pararProduto': return r(mercado && mercado.parar(id) && 'Parei de acompanhar.');
