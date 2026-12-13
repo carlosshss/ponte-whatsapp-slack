@@ -1840,9 +1840,25 @@ async function iniciarSlack() {
         const ext = /png/i.test(mid.mimetype || '') ? 'png' : 'jpg';
         const arq = path.join(BASE, 'encartes', `aviso-${Date.now()}.${ext}`);
         fs.writeFileSync(arq, Buffer.from(mid.data, 'base64'));
-        const ocr = await ofertas.lerOcr(arq).catch((e) => { log(`! ofertas OCR: ${e.message}`); return ''; });
+        const limpa = await ofertas.prepararParaOcr(arq).catch(() => arq);
+        const ocr = await ofertas.lerOcr(limpa).catch((e) => { log(`! ofertas OCR: ${e.message}`); return ''; });
         texto = `${texto}\n${ocr}`.trim();
         log(`ofertas: imagem de ${nome} -> OCR ${ocr ? ocr.length + ' caracteres' : 'sem texto'}`);
+        // OCR não achou preço na imagem: o Claude (visão) lê. Limite diário para não gastar à toa.
+        const O = estado.ofertasMercado || {};
+        const temPreco = require('./ofertas').extrairOfertas(texto).length || require('./ofertas').extrairOfertasDeEncarte(texto).length;
+        if (!temPreco && O.claudeDia !== new Date().toISOString().slice(0, 10)) { O.claudeDia = new Date().toISOString().slice(0, 10); O.claudeN = 0; }
+        if (!temPreco && (O.claudeN || 0) < 10) {
+          try {
+            const rel = path.relative(BASE, limpa);
+            const itens = require('./ofertas').itensDaResposta(await ofertas.lerImagemComClaude(BASE, rel));
+            if (itens.length) {
+              texto += '\n' + itens.map((i) => `${i.produto} R$ ${i.preco.toFixed(2).replace('.', ',')}`).join('\n');
+              O.claudeN = (O.claudeN || 0) + 1;
+              log(`ofertas: imagem de ${nome} lida pelo Claude (${itens.length} item(ns))`);
+            }
+          } catch (e) { log(`! ofertas Claude imagem: ${e.message}`); }
+        }
       }
       if (!texto.trim()) return;
       fs.appendFileSync(path.join(BASE, 'grupos', saude.dia(new Date()) + '.jsonl'),
