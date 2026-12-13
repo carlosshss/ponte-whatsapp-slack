@@ -4861,6 +4861,226 @@ test('painel: falha do banco mantém o lote antigo e expõe última tentativa e 
   assert.ok(leituras >= 4);
 });
 
+// ---------- W5: fotos, PDFs, áudios e pessoas (revisão do Codex) ----------
+test('menu: foto sem legenda pergunta o que é e a nota fiscal só é lançada no toque', async () => {
+  const lidas = [];
+  const x = menuSimples({ menuAvisos: {} }, { fotoNota: async (m) => { lidas.push(m); return '🧾 Nota lançada: R$ 10,00'; } });
+  const foto = { type: 'image', downloadMedia: async () => ({ data: 'AA==', mimetype: 'image/jpeg' }) };
+  assert.equal(await x.menu.foto(foto), true);
+  assert.match(x.ultima().titulo, /O que é esta foto\?/);
+  assert.deepEqual(lidas, [], 'não adivinha o tipo antes de o dono dizer');
+  assert.deepEqual(x.estado.menuAvisos.fotos.map((f) => f.tipo), ['image'], 'o que era a foto fica no estado (não o arquivo)');
+  await x.votar('Nota fiscal');
+  assert.equal(lidas.length, 1);
+  assert.match(x.ultima().titulo, /Nota lançada: R\$ 10,00/);
+  // "Nada, deixa" não lê nada e some com a pendência
+  await x.menu.foto(foto);
+  assert.equal(await x.votar('Nada, deixa'), '👍 Ok.');
+  assert.equal(lidas.length, 1, 'nada foi lido');
+});
+
+test('menu: leitura parcial do produto mostra o que viu e pede só o nome (ou só o preço)', async () => {
+  const foto = { type: 'image', downloadMedia: async () => ({ data: 'AA==', mimetype: 'image/jpeg' }) };
+  const pedidos = [];
+  // nome faltando: a tela já mostra marca, tamanho e preço que foram lidos
+  const estado = { menuAvisos: {}, mercadoProd: { fotosPend: [{ id: 3, info: { produto: null, marca: 'Yoki', quantidade: 500, unidade: 'ml' }, preco: 12.9 }] } };
+  const a = menuSimples(estado, { fotoProduto: async () => 'Qual é o produto da foto 3? Responda *produto 3 <nome>*', extra: async (q, t) => { pedidos.push([q, t]); return 'ok'; } });
+  await a.menu.foto(foto); await a.votar('Produto do mercado');
+  assert.match(a.ultima().titulo, /Vi marca \*Yoki\*, 500 ml, R\$ 12,90/);
+  assert.match(a.ultima().titulo, /Qual é o produto da foto\?/);
+  assert.doesNotMatch(a.ultima().titulo, /preço|Quanto custou/, 'não pergunta o que já foi lido');
+  await a.menu.texto('Arroz Yoki');
+  assert.deepEqual(pedidos, [['mercado', 'produto 3 Arroz Yoki']]);
+  // preço faltando: o reconhecido continua na pergunta
+  const estado2 = { menuAvisos: {}, mercadoProd: { pendente: { info: { produto: 'Arroz', marca: 'Yoki', quantidade: 5, unidade: 'kg' }, em: Date.now() } } };
+  const b = menuSimples(estado2, { fotoProduto: async () => '🛒 Vi: *Arroz* (Yoki), 5 kg. Não achei o preço na foto. Quanto custou? Responda *preço 12,90*.', extra: async (q, t) => { pedidos.push([q, t]); return 'ok'; } });
+  await b.menu.foto(foto); await b.votar('Produto do mercado');
+  assert.match(b.ultima().titulo, /Arroz/);
+  assert.match(b.ultima().titulo, /Quanto custou\?/);
+  await b.votar('Outro valor'); await b.menu.texto('12,90');
+  assert.deepEqual(pedidos[1], ['mercado', 'preco 12,90']);
+});
+
+test('menu: foto que não dá mais para abrir explica o que reenviar (reinício, mídia expirada, arquivo no lugar da foto)', async () => {
+  const foto = { type: 'image', downloadMedia: async () => ({ data: 'AA==', mimetype: 'image/jpeg' }) };
+  // reiniciou enquanto o dono escolhia: a mensagem viva sumiu, o registro da foto ficou no estado
+  const a = menuSimples({ menuAvisos: {} }, { fotoNota: async () => 'não deveria ler' });
+  await a.menu.foto(foto);
+  const tela = a.ultima();
+  const b = a.reiniciar();
+  await b.menu.tocar('🧾 Nota fiscal', tela.id);
+  assert.match(b.ultima().titulo, /Não consigo mais abrir aquela foto/);
+  assert.match(b.ultima().titulo, /Mande a foto da nota de novo/);
+  assert.match(b.ultima().titulo, /legenda nota/);
+  // sem nem o registro (tela antiga de outra versão): ainda diz o que reenviar
+  const c = menuSimples({ menuAvisos: {} }, { fotoNota: async () => 'não deveria ler' });
+  await c.menu.foto(foto); const telaC = c.ultima();
+  delete c.estado.menuAvisos.fotos;
+  const d = c.reiniciar();
+  await d.menu.tocar('🧾 Nota fiscal', telaC.id);
+  assert.match(d.ultima().titulo, /Não tenho mais aquela foto/);
+  assert.match(d.ultima().titulo, /legenda nota/);
+  // mídia expirada: o download falha na hora do toque
+  const e = menuSimples({ menuAvisos: {} }, { fotoProduto: async () => { throw new Error('não consegui baixar a foto'); } });
+  await e.menu.foto(foto); await e.votar('Produto do mercado');
+  assert.match(e.ultima().titulo, /Não consegui baixar a foto/);
+  assert.match(e.ultima().titulo, /Mande a foto do produto de novo/);
+  assert.match(e.ultima().titulo, /legenda mercado/);
+  // arquivo no lugar da foto (PDF/documento): diz onde ele é tratado
+  const f = menuSimples();
+  await f.menu.foto({ type: 'document' });
+  assert.match(f.ultima().titulo, /Recebi um arquivo/);
+  assert.match(f.ultima().titulo, /grupo Meu/);
+});
+
+test('menu: foto durante um pedido aberto avisa e pede para mandar de novo; falha na refeição mantém o pedido', async () => {
+  const foto = { type: 'image', downloadMedia: async () => ({ data: 'AA==', mimetype: 'image/jpeg' }) };
+  const a = menuSimples();
+  await a.menu.abrir('agenda'); await tocarNaTela(a, 'Novo lembrete');
+  await a.menu.foto(foto);
+  assert.match(a.ultima().titulo, /Recebi a foto, mas ainda tem um pedido aberto/);
+  assert.match(a.ultima().titulo, /mande a foto de novo/);
+  assert.ok(a.estado.menuAvisos.form, 'o pedido continua aberto');
+  // no passo "o que você comeu?", a foto é a resposta; se ela falhar, o pedido fica para o dono escrever
+  const b = menuSimples({ menuAvisos: {} }, { fotoRefeicao: async () => { throw new Error('não consegui baixar a foto'); } });
+  await b.menu.abrir('comida'); await tocarNaTela(b, 'Anotar o que comi');
+  await b.menu.foto(foto);
+  assert.match(b.ultima().titulo, /Mande a foto do prato de novo/);
+  assert.ok(b.estado.menuAvisos.form, 'nada foi anotado e o pedido continua');
+});
+
+test('agente: comprovante para contato só sai com o resumo na tela e o sim do dono', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { definirRemoto } = require('./rascunho');
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-doc-'));
+  const comprovante = path.join(pasta, 'comprovante.pdf');
+  fs.writeFileSync(comprovante, 'PDF FALSO');
+  const item = (id) => (String(id) === '7'
+    ? { id: '7', tipo: 'documento', titulo: 'comprovante de residência', conteudo: '', arquivos: [{ nome: 'comprovante.pdf', mimetype: 'application/pdf', caminho: comprovante }] }
+    : String(id) === '9' ? { id: '9', tipo: 'senha', titulo: 'senha do wifi', conteudo: 'abc', arquivos: [] } : null);
+  const cofre = { resumo: () => [{ id: '7', tipo: 'documento', titulo: 'comprovante de residência', arquivos: 1 }], pegar: item };
+  const enviados = [];
+  const A = agenteFicticio({ d: { cofre, enviarArquivo: async (c, f, legenda) => { enviados.push({ para: c.apelido, arquivo: f.nome, legenda }); } } });
+  definirRemoto(async () => 'NADA: nada');
+  try {
+    await A.agente.iniciar();
+    const r = await A.agente.executarAcao({ acao: 'conversar', apelido: 'caixa', instrucao: 'mandar o comprovante de residência', itens: ['7'], legenda: 'Segue o comprovante.' });
+    assert.equal(r.entregue, false);
+    assert.deepEqual(enviados, [], 'nada sai sem o sim do dono');
+    const aguardando = A.estado.missoes.caixa.aguardando;
+    assert.ok(aguardando && aguardando.envio, 'a pergunta guarda o envio exato');
+    assert.match(aguardando.texto, /Antes de enviar para caixa/);
+    assert.match(aguardando.texto, /comprovante\.pdf/);
+    assert.match(aguardando.texto, /comprovante de residência/);
+    assert.match(aguardando.texto, /Segue o comprovante/);
+    assert.match(aguardando.texto, /Posso mandar\?/);
+    assert.ok(!A.estado.missoes.caixa.autorizados, 'a IA não autoriza o cofre sozinha');
+    // o dono confirma: manda exatamente o que viu, uma vez
+    assert.match(await A.agente.decidirPeloSlack('caixa: sim'), /Mandei o documento para \*caixa\*/);
+    assert.deepEqual(enviados, [{ para: 'caixa', arquivo: 'comprovante.pdf', legenda: 'Segue o comprovante.' }]);
+    assert.deepEqual(A.estado.missoes.caixa.autorizados, ['7']);
+    assert.ok(!A.estado.missoes.caixa.aguardando);
+    assert.match(A.grupo.join('\n'), /Mandando para \*caixa\*: comprovante\.pdf/, 'diz o que vai antes de enviar');
+    // já liberado nesta conversa: pode mandar de novo, sem nova pergunta
+    await A.agente.executarAcao({ acao: 'conversar', apelido: 'caixa', instrucao: 'mandar de novo', itens: ['7'] });
+    assert.equal(enviados.length, 2);
+    assert.ok(!A.estado.missoes.caixa.aguardando);
+    // senha/perfil nunca vão para contato
+    const antes = enviados.length;
+    await A.agente.executarAcao({ acao: 'conversar', apelido: 'caixa', instrucao: 'manda a senha', itens: ['9'] });
+    assert.equal(enviados.length, antes);
+    assert.match(A.grupo.join('\n'), /senhas e perfis ficam só com você/);
+    // "não" no resumo: nada sai e a conversa fica pausada
+    A.estado.missoes.caixa = { instrucoes: [], criado: Date.now(), enviadas: [] };
+    await A.agente.executarAcao({ acao: 'conversar', apelido: 'caixa', instrucao: 'mandar o comprovante', itens: ['7'] });
+    assert.match(await A.agente.decidirPeloSlack('caixa: não'), /Não mandei o documento para \*caixa\*/);
+    assert.equal(enviados.length, antes, 'o não não manda nada');
+    assert.ok(A.estado.missoes.caixa.pausada);
+    assert.ok(!A.estado.missoes.caixa.aguardando);
+    // pelo menu do número de avisos, o "não" também não manda e já responde certo
+    A.estado.missoes.caixa = { instrucoes: [], criado: Date.now(), enviadas: [] };
+    await A.agente.executarAcao({ acao: 'conversar', apelido: 'caixa', instrucao: 'mandar o comprovante', itens: ['7'] });
+    const desde = A.estado.missoes.caixa.aguardando.desde;
+    assert.match(A.agente.peloMenu.decidir('caixa', desde, 'não'), /Não mandei nenhum documento para \*caixa\*/);
+    assert.equal(enviados.length, antes);
+    assert.ok(A.estado.missoes.caixa.pausada);
+    assert.ok(!A.estado.missoes.caixa.aguardando);
+  } finally { definirRemoto(null); }
+});
+
+test('agente: arquivo do grupo espera o sim, vira temporário e é apagado depois', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { definirRemoto } = require('./rascunho');
+  const enviados = [];
+  const A = agenteFicticio({ d: { enviarArquivo: async (c, f, legenda) => { enviados.push({ para: c.apelido, arquivo: f.nome, legenda }); } } });
+  definirRemoto(async () => 'NADA: nada');
+  try {
+    await A.agente.iniciar();
+    const msg = { type: 'document', hasMedia: true, _data: { filename: 'conta.pdf', mimetype: 'application/pdf' }, downloadMedia: async () => ({ data: Buffer.from('PDF FALSO').toString('base64'), mimetype: 'application/pdf', filename: 'conta.pdf' }) };
+    const r = await A.agente.executarAcao({ acao: 'conversar', apelido: 'caixa', instrucao: 'mandar esse pdf', anexos: [1] }, [{ type: 'chat', body: 'oi' }, msg]);
+    assert.equal(r.entregue, false);
+    assert.deepEqual(enviados, []);
+    const aguardando = A.estado.missoes.caixa.aguardando;
+    assert.match(aguardando.texto, /conta\.pdf/);
+    assert.match(aguardando.texto, /mensagem #1 do grupo/);
+    const arquivo = aguardando.envio.arquivos[0];
+    assert.ok(fs.existsSync(arquivo.caminho), 'o arquivo espera o sim fora do estado');
+    assert.ok(!JSON.stringify(A.estado).includes('PDF FALSO'), 'o conteúdo não vai para o estado');
+    assert.match(await A.agente.decidirPeloSlack('caixa: sim'), /Mandei o documento/);
+    assert.deepEqual(enviados, [{ para: 'caixa', arquivo: 'conta.pdf', legenda: '' }]);
+    assert.ok(!fs.existsSync(arquivo.caminho), 'o temporário é apagado depois do envio');
+    assert.ok(!fs.existsSync(path.dirname(arquivo.caminho)), 'a pasta temporária também');
+  } finally { definirRemoto(null); }
+});
+
+test('agente: arquivo do grupo que não dá mais para baixar explica o que reenviar e não inicia a conversa', async () => {
+  const { definirRemoto } = require('./rascunho');
+  const A = agenteFicticio();
+  definirRemoto(async () => { throw new Error('a IA não deveria ser chamada'); });
+  try {
+    await A.agente.iniciar();
+    const msg = { type: 'document', hasMedia: true, downloadMedia: async () => { throw new Error('media expired'); } };
+    const r = await A.agente.executarAcao({ acao: 'conversar', apelido: 'caixa', instrucao: 'mandar esse pdf', anexos: [1] }, [{ type: 'chat', body: 'oi' }, msg]);
+    assert.equal(r.entregue, false);
+    assert.ok(!A.estado.missoes.caixa, 'nenhuma conversa começou');
+    const grupo = A.grupo.join('\n');
+    assert.match(grupo, /não consegui baixar o arquivo da mensagem #1/);
+    assert.match(grupo, /mídia pode ter expirado/);
+    assert.match(grupo, /Mande o arquivo de novo/);
+  } finally { definirRemoto(null); }
+});
+
+test('agente: áudio que não dá para ouvir explica o que fazer e não vira pedido inventado', async () => {
+  const { definirRemoto } = require('./rascunho');
+  const t0 = Math.floor(Date.now() / 1000);
+  const audio = (id) => ({ type: 'ptt', fromMe: true, id: { _serialized: id }, timestamp: t0 + 1, body: '', _data: { duration: 2 }, hasMedia: true });
+  let chamadas = 0;
+  definirRemoto(async () => { chamadas += 1; return 'NADA: nada'; });
+  try {
+    // sem transcritor: não manda "[áudio]" para a IA adivinhar
+    const sem = agenteFicticio();
+    sem.mensagens([audio('a1')]); await sem.agente.iniciar(); await sem.rodar();
+    const t1 = sem.grupo.join('\n');
+    assert.match(t1, /transcritor não está instalado agora/);
+    assert.match(t1, /Escreva o pedido/);
+    assert.match(t1, /mande o áudio de novo/);
+    assert.equal(chamadas, 0, 'sem texto não vai para a IA');
+    // transcritor falhou
+    const falha = agenteFicticio({ d: { transcritor: { bruto: async () => { throw new Error('ffmpeg falhou'); } } } });
+    falha.mensagens([audio('a2')]); await falha.agente.iniciar(); await falha.rodar();
+    const t2 = falha.grupo.join('\n');
+    assert.match(t2, /Não consegui transcrever seu áudio/);
+    assert.match(t2, /o áudio continua no grupo/);
+    assert.match(t2, /Fale de novo/);
+    assert.equal(chamadas, 0);
+    // áudio mudo (transcrição vazia)
+    const mudo = agenteFicticio({ d: { transcritor: { bruto: async () => ({ bruto: '   ' }) } } });
+    mudo.mensagens([audio('a3')]); await mudo.agente.iniciar(); await mudo.rodar();
+    assert.match(mudo.grupo.join('\n'), /Não ouvi fala nesse áudio/);
+    assert.equal(chamadas, 0);
+  } finally { definirRemoto(null); }
+});
+
 require('./teste-casa');
 
 test('privacidade: nenhum CPF escrito no código-fonte', () => {
