@@ -357,3 +357,10 @@ A **ponte WhatsApp ⇄ Slack** ("Claude Duet"): um programa Node 24 (Windows 10,
 - Cabelo (168) e Loovi (150) caem num cartão que o banco não mostra: séries fixas desde 01/2027. `estado.contas.voltaEm` diz a partir de que mês o nome deixa de ser "vem no cartão".
 - Corte no grupo Meu: ação `corte` → `barbeiro.pedirDoGrupo`; as enquetes saem no próprio grupo (AsyncLocalStorage) e só o toque marca ou cancela.
 - **Ação nova da IA do grupo precisa de três lugares**: INSTRUCOES_PEDIDO e `executar` em agente.js, e `acaoDoPedido` em util.js (o filtro descarta o que não conhece). Há teste que confere todas.
+
+## 30. 12/12/2026 — leitor do encarte do Fort pelo link (Chromium + OCR)
+- **`fort.js`**: abre o link do Fort no Chromium do celular (puppeteer-core), rola, tira print em `encartes/fort-AAAA-MM-DD.png`, passa no **Tesseract** e extrai ofertas com `ofertas.extrairOfertas`. Sem Codex/IA.
+- **`ofertas.registrarLote(loja, ofertas, 'link')`**: lote lido do link entra no mesmo histórico e gera alerta de estoque baixo.
+- **Agenda**: tenta 1×/dia (e 5 min após subir); comando manual **`encarte fort`** no WhatsApp. Se der 0 ofertas, avisa no máximo 1×/semana para o dono mandar print/PDF (o OCR lê).
+- **Teste real (hoje)**: a página do Fort é uma loja osuper; o print sai só com a navegação (2.813 caracteres de OCR, **0 preço**). Investigado e descartado: imagem direta do S3 (`AccessDenied`), imagem da borda (só logo), DOM (nenhuma imagem de folheto >200 px), página cheia após rolagem (sem preços). O folheto real vem por JS/GraphQL da loja.
+- **Conclusão honesta**: o leitor está implementado e roda, mas **o site não entrega o folheto para leitura headless** hoje. Alternativas: print/PDF enviado pelo dono (funciona), espelho Broshu, ou consultar o GraphQL da osuper (próximo passo, se valer).
