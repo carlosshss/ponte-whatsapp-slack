@@ -5,6 +5,8 @@
  * endereço, um valor fora da lista. O grupo "Meu" não usa isto: lá continua a conversa com a IA.
  *
  * Cada enquete guarda o próprio mapa opção -> ação, pelo código dela. Assim um toque antigo nunca vira outra coisa.
+ * Enquete fora do prazo não vale mais, e uma confirmação só vale para a mesma operação, o mesmo destinatário e o
+ * mesmo texto que foram mostrados — uma vez só. O prazo é conferido no toque, não só quando outra tela é aberta.
  */
 const { normalizarOpcao } = require('./util');
 
@@ -18,10 +20,20 @@ const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const MAX = 12; // o WhatsApp aceita 12 opções por enquete
 const TITULO_MAX = 240; // e 255 letras na pergunta
+const PRAZO_TELA = 14 * 86400000; // o mesmo prazo que a limpeza das telas já usava
+const PRAZO_CONFIRMA = 30 * 60000; // confirmação parada perde a validade: a operação pode ter mudado nesse meio-tempo
 const VOLTA = '☰ Menu principal', CANCELA = '✖️ Cancelar';
 const FORA = '⚠️ Não consegui abrir o menu agora. Mande *oi* daqui a um minuto.';
 const GASTOS = [['🛒 Mercado', 'mercado'], ['⛽ Combustível', 'combustível'], ['🍔 Comida fora', 'comida'], ['🎉 Lazer', 'lazer'], ['📚 Estudo/Trabalho', 'estudo'], ['💊 Saúde', 'saúde'], ['🏠 Casa e contas', 'casa'], ['🚗 Carro', 'carro'], ['🐱 Gatos', 'gatos'], ['🧱 Construção', 'construção'], ['👕 Roupas', 'roupas'], ['📦 Outros', 'outros']];
 const VALORES = [10, 20, 30, 50, 100, 150, 200];
+
+/** Assinatura curta e estável de uma operação (não é segurança: é para saber se ainda é a mesma coisa mostrada). */
+function assinatura(v) {
+  const s = typeof v === 'string' ? v : JSON.stringify(v) || '';
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  return h.toString(36) + ':' + s.length;
+}
 
 /** Tira das respostas as frases que mandam digitar comando ("Para desfazer: *apagar conta 3*."): aqui tudo é toque. */
 function semDicas(texto) {
@@ -153,8 +165,8 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
   const partes = (id) => { const [k, ...r] = String(id).split(':'); return TELAS[k] ? { k, T: TELAS[k], a: r.join(':') } : { k: 'principal', T: TELAS.principal, a: '' }; };
   const tituloDe = (id) => { const { T, a } = partes(id); return typeof T.titulo === 'function' ? T.titulo(a) : T.titulo; };
 
-  /** Manda uma enquete e guarda o que cada opção faz. */
-  async function tela(titulo, itens, origem = 'principal') {
+  /** Manda uma enquete e guarda o que cada opção faz. `extra` diz o prazo e, na confirmação, a que operação ela pertence. */
+  async function tela(titulo, itens, origem = 'principal', extra = {}) {
     const mapa = {}, textos = [];
     for (const i of itens) {
       let t = String(i.texto).slice(0, 95);
@@ -166,9 +178,9 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     try { id = await perguntar(curto(titulo, TITULO_MAX) === titulo ? titulo : String(titulo).slice(0, TITULO_MAX), textos); } catch (e) { log(`! menu: ${e.message}`); }
     if (!id) return false;
     const agora = Date.now();
-    const ficam = Object.entries(M.telas).filter(([, t]) => agora - t.em < 14 * 86400000).sort((a, b) => b[1].em - a[1].em).slice(0, 39);
+    const ficam = Object.entries(M.telas).filter(([, t]) => agora - t.em < PRAZO_TELA).sort((a, b) => b[1].em - a[1].em).slice(0, 39);
     M.telas = Object.fromEntries(ficam);
-    M.telas[id] = { em: agora, origem, mapa };
+    M.telas[id] = { em: agora, origem, mapa, expiraEm: agora + (extra.prazo || PRAZO_TELA), ...(extra.conf ? { conf: extra.conf } : {}) };
     salvarEstado();
     return true;
   }
@@ -251,7 +263,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
     let titulo = P ? (typeof P[2] === 'function' ? P[2](F.dados) : P[2]) : '', itens = [];
     F.digita = null; F.em = Date.now();
-    if (tipo === 'resumo') { titulo = D.resumo(F.dados); itens = [{ texto: '✅ Sim', conclui: true, de: F.id }]; }
+    if (tipo === 'resumo') { titulo = D.resumo(F.dados); itens = [{ texto: '✅ Sim', conclui: true, de: F.id, versao: assinatura({ formulario: F.nome, dados: F.dados }) }]; }
     else if (tipo === 'texto') { F.digita = 'texto'; titulo = '✍️ ' + titulo; }
     else if (sub === 'digitar') { F.digita = 'valor'; titulo = '✍️ Mande só o valor. Ex.: 35,90'; }
     else if (tipo === 'lista') itens = (typeof P[3] === 'function' ? P[3]() : P[3]).map(([t, val]) => r(t, val));
@@ -298,7 +310,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     }
     if (itens.length > MAX - 1) itens = sub === 'mais' ? [...itens.slice(MAX - 2), s('⏮️ Voltar ao começo', '')] : [...itens.slice(0, MAX - 2), s('➡️ Ver mais', 'mais')];
     salvarEstado();
-    return (await tela(aviso + titulo, [...itens, { texto: CANCELA, cancela: true, de: F.id }, ...(itens.length ? [] : [v(VOLTA, 'principal')])], D.pai)) ? true : FORA;
+    return (await tela(aviso + titulo, [...itens, { texto: CANCELA, cancela: true, de: F.id }, ...(itens.length ? [] : [v(VOLTA, 'principal')])], D.pai, tipo === 'resumo' ? { prazo: PRAZO_CONFIRMA } : {})) ? true : FORA;
   }
 
   async function responder(val) {
@@ -330,16 +342,46 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
   }
 
   // ---------------------------------------------------------------- entradas
-  /** Toque numa tela do menu. null = a enquete não é daqui. Devolve texto, { texto, depois } ou true (já mandou outra tela). */
-  async function tocar(opcao, idEnquete) {
+  /** A ação de uma opção, para comparar a operação sem olhar o texto do botão. */
+  const acaoDe = (i) => ({ fn: i && i.acao && i.acao.fn, args: i && i.acao && i.acao.args, cmd: i && i.acao && i.acao.cmd });
+  /** A confirmação ainda aponta para a mesma tela, o mesmo texto e a mesma ação que foram mostrados? */
+  function aindaVale(c) {
+    try {
+      const { T, a } = partes(c.origem);
+      const itens = T.itens ? T.itens(a) : [];
+      return itens.some((i) => String(i.texto) === c.texto && String(i.confirma || '') === c.pergunta && assinatura(acaoDe(i)) === c.chave);
+    } catch (e) { log(`! menu: conferir confirmação: ${e.message}`); return false; } // na dúvida, não faz
+  }
+  /** Até quando esta enquete vale. Confirmação vence antes: a operação e o destinatário podem ter mudado. */
+  const prazoDe = (T) => T.expiraEm || (Number(T.em) || Date.now()) + (T.conf || Object.values(T.mapa).some((i) => i.unico || i.conclui) ? PRAZO_CONFIRMA : PRAZO_TELA);
+
+  /**
+   * Toque numa tela do menu. null = a enquete não é daqui. Devolve texto, { texto, depois } ou true (já mandou outra tela).
+   * Enquete vencida não executa nada, e confirmação só executa a mesma operação/destinatário/texto que foi mostrado, uma vez.
+   * `quem` é quem votou, quando a camada do WhatsApp sabe: voto de outra pessoa não vale.
+   */
+  async function tocar(opcao, idEnquete, quem) {
     const T = idEnquete && M.telas[idEnquete];
     if (!T || !Object.prototype.hasOwnProperty.call(T.mapa, opcao)) return null;
+    if (Date.now() > prazoDe(T)) return comVolta('⌛ Esse pedido venceu (foi mostrado há tempo demais). Nada foi feito. Abra o menu de novo.', T.origem);
     const a = T.mapa[opcao];
+    if (T.conf) {
+      if (T.conf.quem && quem && T.conf.quem !== quem) return comVolta('⛔ Esse pedido não é desta conversa. Nada foi feito.', T.origem);
+      largar(); // um pedido em passos por vez: responder a confirmação (mesmo com Não) encerra o que estava aberto
+      if (T.usado) return comVolta('👍 Isso já foi respondido.', T.origem);
+      if (a.nao) { T.usado = true; salvarEstado(); return comVolta('👍 Ok, deixei como está.', T.origem); }
+      // só a opção que faz alguma coisa é conferida; "Não" e "Menu principal" seguem valendo
+      if (a.unico && !aindaVale(T.conf)) { T.usado = true; salvarEstado(); return comVolta('⏳ Isso mudou desde que eu perguntei. Nada foi feito. Abra o menu de novo.', T.origem); }
+    }
     if (a.de) {
       const F = M.form;
       if (!F || F.id !== a.de) return comVolta('⌛ Esse pedido já terminou. Comece de novo pelo menu.', T.origem);
       if (a.cancela) return cancelar();
-      if (a.conclui) return passoDe(F) ? perguntarPasso() : concluir();
+      if (a.conclui) {
+        // o resumo só vale para os dados que ele mostrou: se o formulário mudou depois, nada é gravado/enviado
+        if (a.versao && a.versao !== assinatura({ formulario: F.nome, dados: F.dados })) return comVolta('⏳ O pedido mudou depois que mostrei o resumo. Nada foi feito. Comece de novo pelo menu.', FORMS[F.nome].pai);
+        return passoDe(F) ? perguntarPasso() : concluir();
+      }
       if (a.passo > F.passo) return perguntarPasso();
       F.passo = a.passo; // tocou numa pergunta anterior: corrige a partir dali
       return a.sub !== undefined ? perguntarPasso(a.sub) : responder(a.resp);
@@ -355,7 +397,10 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     if (a.mostra) { M.ocultos = ocultos().filter((y) => y !== a.mostra); salvarEstado(); return ocultos().length ? abrir('porContato', 0, `✅ ${a.mostra} voltou. `) : abrir('resolver', 0, `✅ ${a.mostra} voltou. `); }
     if (a.tela) return abrir(a.tela, a.pagina || 0);
     if (a.form) return iniciarForm(a.form, a.dados);
-    if (a.confirma) return (await tela(a.confirma, [{ ...a.acao, unico: true, volta: a.acao.volta || T.origem }, { texto: '❌ Não', nao: true, unico: true }, v(VOLTA, 'principal')], T.origem)) ? true : FORA;
+    if (a.confirma) {
+      const conf = { origem: T.origem, texto: a.texto, pergunta: String(a.confirma), chave: assinatura(acaoDe(a)), quem: quem || null };
+      return (await tela(a.confirma, [{ ...a.acao, unico: true, volta: a.acao.volta || T.origem }, { texto: '❌ Não', nao: true, unico: true }, v(VOLTA, 'principal')], T.origem, { prazo: PRAZO_CONFIRMA, conf })) ? true : FORA;
+    }
     if (a.nao) return comVolta('👍 Ok, deixei como está.', T.origem);
     if (a.fn === 'corte') { // o corte segue com as próprias enquetes; se ele perguntou, não mando outra por cima
       const antes = seqCorte; const r = await f.corte(...a.args);
@@ -400,4 +445,4 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
 
   return { perguntouCorte: () => { seqCorte++; }, abrir, tocar, texto, foto, naoEntendi, telas: TELAS, formularios: FORMS };
 }
-module.exports = { criarMenu, semDicas };
+module.exports = { criarMenu, semDicas, PRAZO_CONFIRMA, PRAZO_TELA };
