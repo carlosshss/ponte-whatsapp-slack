@@ -567,7 +567,8 @@ test('ia-externa: aplica blocos BUSCAR/TROCAR e recusa arquivos protegidos', () 
   try {
     fs.writeFileSync(path.join(pasta, 'a.js'), 'function f(){\n  return 1;\n}\n');
     const ia = require('./ia-externa').criarIAExterna({ base: pasta, cfg: {}, log() {} });
-    const r = ia.aplicarBlocos('### ARQUIVO: a.js\n    assert.deepEqual(r.mudou, ['a.js']);
+    const r = ia.aplicarBlocos('### ARQUIVO: a.js\n<<<<<<< BUSCAR\n  return 1;\n=======\n  return 2;\n>>>>>>> TROCAR\n### ARQUIVO: melhorias.js\n<<<<<<< NOVO\nx\n>>>>>>> FIM\n', pasta);
+    assert.deepEqual(r.mudou, ['a.js']);
     assert.equal(r.erros.length, 1);
     assert.match(fs.readFileSync(path.join(pasta, 'a.js'), 'utf8'), /return 2;/);
   } finally { fs.rmSync(pasta, { recursive: true, force: true }); }
@@ -3434,7 +3435,6 @@ test('ofertas: lê o grupo do mercado, casa com o que está acabando e guarda hi
   assert.match(o.historico('leite'), /Fort Atacadista/);
   assert.equal((await o.tique()).novos, 0, 'não conta a mesma mensagem duas vezes');
 });
-<<<<<<< HEAD
 /** Monta o menu com os módulos de verdade (sem rede e sem enviar nada). O que precisa de rede só confere se o comando existe. */
 function menuDeTeste(t0 = {}) {
   const fs = require('fs'), os = require('os'), path = require('path'), u = require('./util');
