@@ -1,11 +1,11 @@
 // Coordenação multi-agente: cada tarefa tem uma branch e um worktree fora do repositório.
 // criar <id> [descrição] grava tarefa.txt. Sem descrição, usa <id>.txt em multiPasta, se existir.
 // deepseek lê <id>.arq em multiPasta. Os logs do Codex e do DeepSeek ficam em <id>.log.
-// aplicar mescla os commits da tarefa com --no-ff. descartar remove o worktree e a branch.
+// aplicar mescla a tarefa. Em conflito, Opus ou o dono resolve em outro worktree.
 const fs = require('fs'), path = require('path'), os = require('os'), cp = require('child_process');
 const BASE = __dirname;
 const PROIBIDOS = new Set(['melhorias.js', 'senha-painel.js', 'painel-senha.json', 'ia-externa.js', 'coordenador.js', 'segredos.json', 'estado.json', 'config.json', 'tarefa.txt']);
-const ACOES = new Set(['criar', 'codex', 'deepseek', 'testar', 'diff', 'aplicar', 'descartar']);
+const ACOES = new Set(['criar', 'codex', 'deepseek', 'testar', 'diff', 'aplicar', 'aceitar', 'rejeitar', 'descartar']);
 const WINDOWS = process.platform === 'win32';
 const [acao, id, ...descricao] = process.argv.slice(2);
 
@@ -14,11 +14,15 @@ function lerConfig() {
   catch (e) { if (e.code === 'ENOENT') return {}; throw e; }
 }
 
-function git(cwd, args, codigos = [0]) {
+function rodarGit(cwd, args, codigos = [0]) {
   const r = cp.spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
   if (r.error) throw r.error;
   if (!codigos.includes(r.status)) throw new Error((r.stderr || r.stdout || 'git falhou').trim());
-  return r.stdout;
+  return r;
+}
+
+function git(cwd, args, codigos) {
+  return rodarGit(cwd, args, codigos).stdout;
 }
 
 function caminhoReal(alvo) {
@@ -49,7 +53,112 @@ function testar(cop, arquivos) {
   }
   const r = cp.spawnSync(process.execPath, ['--test', 'teste.js'], { cwd: cop, stdio: 'inherit' });
   if (r.error) throw r.error;
-  process.exitCode = r.status ?? 1;
+  return r.status ?? 1;
+}
+
+async function comTrava(arquivo, tarefa) {
+  let fd;
+  try { fd = fs.openSync(arquivo, 'wx'); }
+  catch (e) { if (e.code === 'EEXIST') throw new Error('Já existe uma operação nesta tarefa: ' + arquivo); throw e; }
+  try {
+    fs.writeFileSync(fd, String(process.pid));
+    return await tarefa();
+  } finally {
+    fs.closeSync(fd);
+    fs.unlinkSync(arquivo);
+  }
+}
+
+async function integrar({ cop, multi, cfg, principal }) {
+  const lerHead = (cwd, ref = 'HEAD') => git(cwd, ['rev-parse', '--verify', ref]).trim();
+  const alvo = lerHead(BASE);
+  const origem = lerHead(cop);
+  const ramoAlvo = git(BASE, ['symbolic-ref', 'HEAD']).trim();
+  const caminhoGit = (cwd, ref) => path.resolve(cwd, git(cwd, ['rev-parse', '--git-path', ref]).trim());
+  function conferirDestino() {
+    if (lerHead(BASE) !== alvo || git(BASE, ['symbolic-ref', 'HEAD']).trim() !== ramoAlvo || lerHead(cop) !== origem) {
+      throw new Error('O branch de destino ou da tarefa avançou. Rode aplicar novamente para revisar os commits atuais.');
+    }
+    if (fs.existsSync(caminhoGit(BASE, 'MERGE_HEAD')) || git(BASE, ['status', '--porcelain'])) {
+      throw new Error('O destino tem um merge em andamento ou mudanças locais. Preserve esse trabalho antes de aplicar.');
+    }
+  }
+  conferirDestino();
+  if (git(cop, ['status', '--porcelain', '--', '.', ':(exclude)tarefa.txt'])) {
+    throw new Error('Faça o commit das mudanças da tarefa antes de aplicar.');
+  }
+  const protegidos = git(BASE, ['diff', '--name-only', '--no-renames', '-z', alvo + '...' + origem, '--', ...[...PROIBIDOS].map((f) => ':(icase)' + f)]);
+  if (protegidos) throw new Error('Arquivos protegidos na tarefa: ' + protegidos.split('\0').filter(Boolean).join(', '));
+
+  const travaDestino = caminhoGit(BASE, 'ponte-integracao.lock');
+  if (acao === 'aplicar' && rodarGit(BASE, ['merge-tree', '--write-tree', '--quiet', alvo, origem], [0, 1]).status === 0) {
+    return comTrava(travaDestino, () => {
+      conferirDestino();
+      try { process.stdout.write(git(BASE, ['-c', 'merge.autostash=false', 'merge', '--no-ff', '--no-edit', origem])); }
+      catch (e) {
+        const mergeHead = caminhoGit(BASE, 'MERGE_HEAD');
+        if (fs.existsSync(mergeHead) && lerHead(BASE, 'MERGE_HEAD') === origem) git(BASE, ['merge', '--abort']);
+        throw e;
+      }
+    });
+  }
+
+  const nome = id + '-' + alvo.slice(0, 12) + '-' + origem.slice(0, 12);
+  const pasta = path.join(multi, 'revisoes');
+  const revisao = path.join(pasta, nome);
+  const rejeitada = revisao + '.rejeitada';
+  const pendente = 'Revisão em ' + revisao + '. Para aceitar os trechos da tarefa, rode aceitar ' + id +
+    ' tarefa. Para manter os trechos atuais, rode aceitar ' + id + ' atual. Você também pode resolver no worktree e rodar aceitar ' + id +
+    ', rejeitar ' + id + ' ou tentar o Opus outra vez com aplicar ' + id + '.';
+  fs.mkdirSync(pasta, { recursive: true });
+  return comTrava(revisao + '.lock', async () => {
+    if (fs.existsSync(rejeitada)) throw new Error('Esta combinação de commits foi rejeitada. O branch da tarefa está preservado.');
+    if (!fs.existsSync(revisao)) {
+      if (acao !== 'aplicar') throw new Error('Não há revisão para esses commits. Rode aplicar ' + id + ' primeiro.');
+      git(BASE, ['worktree', 'add', '-b', 'revisao/' + nome, revisao, alvo]);
+      fs.symlinkSync(path.join(principal, 'node_modules'), path.join(revisao, 'node_modules'), WINDOWS ? 'junction' : 'dir');
+    }
+    if (acao === 'rejeitar') {
+      fs.writeFileSync(rejeitada, origem + '\n', { flag: 'wx' });
+      console.log('Revisão rejeitada. O branch e os arquivos de revisão foram preservados.');
+      return;
+    }
+    const mergeHead = caminhoGit(revisao, 'MERGE_HEAD');
+    const headRevisao = lerHead(revisao);
+    if (headRevisao === alvo && !fs.existsSync(mergeHead) && acao === 'aplicar') {
+      git(revisao, ['-c', 'merge.conflictStyle=diff3', '-c', 'merge.autostash=false', 'merge', '--no-commit', '--no-ff', origem], [0, 1]);
+    }
+    if (fs.existsSync(mergeHead)) {
+      if (headRevisao !== alvo || lerHead(revisao, 'MERGE_HEAD') !== origem) throw new Error('A revisão pertence a outro merge.');
+      const arquivos = git(revisao, ['diff', '--name-only', '--diff-filter=U', '-z']).split('\0').filter(Boolean);
+      const escolha = acao === 'aceitar' ? descricao[0] : null;
+      if (acao === 'aplicar' || escolha) {
+        if (!arquivos.length || git(revisao, ['diff', 'AUTO_MERGE', '--'])) throw new Error(pendente);
+        try {
+          const { consultarOpus, resolverTrechos } = require('./conflitos-git');
+          await resolverTrechos({ pasta: revisao, arquivos, escolha, decidir: (entrada) => consultarOpus(entrada, cfg, BASE) });
+          git(revisao, ['--literal-pathspecs', 'add', '--', ...arquivos]);
+        } catch (e) {
+          const motivo = escolha ? 'A escolha exige resolução manual.' : 'A decisão do Opus ficou pendente.';
+          throw new Error(motivo + ' ' + e.message + '\n' + pendente);
+        }
+      } else if (arquivos.length) {
+        throw new Error('Ainda há arquivos em conflito. ' + pendente);
+      }
+      if (rodarGit(revisao, ['diff', '--quiet'], [0, 1]).status !== 0) throw new Error('Adicione os arquivos resolvidos. ' + pendente);
+      git(revisao, ['-c', 'core.whitespace=cr-at-eol', 'diff', '--cached', '--check']);
+      const alterados = git(revisao, ['diff', '--cached', '--name-only', '-z']).split('\0').filter(Boolean);
+      if (testar(revisao, alterados)) throw new Error('A resolução falhou nos testes. ' + pendente);
+      git(revisao, ['commit', '-m', 'Resolve conflito da tarefa ' + id + (acao === 'aplicar' ? ' pelo Claude Opus' : ' por decisão do dono')]);
+    }
+    const candidato = lerHead(revisao);
+    const pais = git(revisao, ['show', '-s', '--format=%P', candidato]).trim();
+    if (pais !== alvo + ' ' + origem) throw new Error('A revisão ainda não tem um commit de merge válido. ' + pendente);
+    return comTrava(travaDestino, () => {
+      conferirDestino();
+      process.stdout.write(git(BASE, ['merge', '--ff-only', candidato]));
+    });
+  });
 }
 
 async function deepseek(cop, multi, tarefa, cfg) {
@@ -86,9 +195,12 @@ async function deepseek(cop, multi, tarefa, cfg) {
 
 async function executar() {
   if (!ACOES.has(acao) || !id) {
-    throw new Error('uso: node coordenador.js criar|codex|deepseek|testar|diff|aplicar|descartar <id> [descrição]');
+    throw new Error('uso: node coordenador.js criar|codex|deepseek|testar|diff|aplicar|aceitar|rejeitar|descartar <id> [descrição]');
   }
   if (!/^[a-z0-9][a-z0-9_-]*$/i.test(id)) throw new Error('ID inválido: ' + id);
+  if (acao === 'aceitar' && descricao.length && (descricao.length !== 1 || !['atual', 'tarefa'].includes(descricao[0]))) {
+    throw new Error('uso: node coordenador.js aceitar <id> [atual|tarefa]');
+  }
 
   const cfg = process.env.PONTE_MULTI && acao !== 'deepseek' ? {} : lerConfig();
   const multi = caminhoReal(path.resolve(BASE, process.env.PONTE_MULTI || cfg.multiPasta || path.join(os.homedir(), 'ponte-work', 'multi')));
@@ -125,49 +237,38 @@ async function executar() {
 
   const registro = worktrees.find(({ local }) => !path.relative(local, cop));
   if (!registro?.dados.includes('branch refs/heads/' + ramo) || !fs.lstatSync(cop, { throwIfNoEntry: false })?.isDirectory()) throw new Error('Worktree da tarefa não encontrado: ' + cop);
+  const travaTarefa = path.join(multi, id + '.lock');
 
   if (acao === 'descartar') {
-    removerWorktree(cop);
-    git(BASE, ['branch', '-D', ramo]);
-    console.log('Worktree removido de ' + cop + ' (branch ' + ramo + ' removida).');
-    return;
+    return comTrava(travaTarefa, () => {
+      removerWorktree(cop);
+      git(BASE, ['branch', '-D', ramo]);
+      console.log('Worktree removido de ' + cop + ' (branch ' + ramo + ' removida).');
+    });
   }
 
-  if (acao === 'aplicar') {
-    const mergeHead = git(BASE, ['rev-parse', '--git-path', 'MERGE_HEAD']).trim();
-    if (fs.existsSync(path.resolve(BASE, mergeHead))) throw new Error('Já existe um merge em andamento no branch atual.');
-    if (git(cop, ['status', '--porcelain', '--', '.', ':(exclude)tarefa.txt'])) {
-      throw new Error('Faça o commit das mudanças da tarefa antes de aplicar.');
-    }
-    const protegidos = git(BASE, ['diff', '--name-only', '--no-renames', '-z', 'HEAD...' + ramo, '--', ...[...PROIBIDOS].map((f) => ':(icase)' + f)]);
-    if (protegidos) throw new Error('Arquivos protegidos na tarefa: ' + protegidos.split('\0').filter(Boolean).join(', '));
-    try {
-      process.stdout.write(git(BASE, ['merge', '--no-ff', '--no-edit', ramo]));
-    } catch (e) {
-      if (!fs.existsSync(path.resolve(BASE, mergeHead))) throw e;
-      try { git(BASE, ['merge', '--abort']); }
-      catch (aborto) { throw new Error(e.message + '\nFalha ao abortar o merge: ' + aborto.message); }
-      throw new Error('Merge abortado. ' + e.message);
-    }
-    return;
+  if (acao === 'aplicar' || acao === 'aceitar' || acao === 'rejeitar') {
+    return comTrava(travaTarefa, () => integrar({ cop, multi, cfg, principal }));
   }
 
-  if (acao === 'deepseek') return deepseek(cop, multi, tarefa, cfg);
+  if (acao === 'deepseek') return comTrava(travaTarefa, () => deepseek(cop, multi, tarefa, cfg));
 
   const base = git(cop, ['merge-base', git(BASE, ['rev-parse', 'HEAD']).trim(), 'HEAD']).trim();
   const novos = () => git(cop, ['ls-files', '--others', '--exclude-standard', '-z', '--', '.', ':(exclude)tarefa.txt']).split('\0').filter(Boolean);
   const mudados = () => [...new Set([...git(cop, ['diff', '--name-only', '-z', base, '--']).split('\0').filter(Boolean), ...novos()])];
   if (acao === 'codex') {
-    const r = cp.spawnSync(WINDOWS ? 'codex.cmd' : 'codex', ['exec', '--sandbox', 'workspace-write', '-'], {
-      cwd: cop, input: fs.readFileSync(tarefa, 'utf8'), encoding: 'utf8', shell: WINDOWS, timeout: 40 * 60000, maxBuffer: 20 * 1024 * 1024,
+    return comTrava(travaTarefa, () => {
+      const r = cp.spawnSync(WINDOWS ? 'codex.cmd' : 'codex', ['exec', '--sandbox', 'workspace-write', '-'], {
+        cwd: cop, input: fs.readFileSync(tarefa, 'utf8'), encoding: 'utf8', shell: WINDOWS, timeout: 40 * 60000, maxBuffer: 20 * 1024 * 1024,
+      });
+      const log = path.join(multi, id + '.log');
+      fs.writeFileSync(log, (r.stdout || '') + '\n--- stderr ---\n' + (r.stderr || ''));
+      if (r.error) throw r.error;
+      console.log('codex terminou (código ' + r.status + '); veja ' + log + '. Mudados: ' + (mudados().join(', ') || 'nenhum'));
+      process.exitCode = r.status ?? 1;
     });
-    const log = path.join(multi, id + '.log');
-    fs.writeFileSync(log, (r.stdout || '') + '\n--- stderr ---\n' + (r.stderr || ''));
-    if (r.error) throw r.error;
-    console.log('codex terminou (código ' + r.status + '); veja ' + log + '. Mudados: ' + (mudados().join(', ') || 'nenhum'));
-    process.exitCode = r.status ?? 1;
   } else if (acao === 'testar') {
-    testar(cop, mudados());
+    process.exitCode = testar(cop, mudados());
   } else if (acao === 'diff') {
     const diffs = [git(cop, ['diff', '--no-ext-diff', base, '--'])];
     for (const f of novos()) diffs.push(git(cop, ['diff', '--no-index', '--no-ext-diff', '--', '/dev/null', f], [0, 1]));

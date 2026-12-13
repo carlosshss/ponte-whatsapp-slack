@@ -373,7 +373,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     if (url.pathname === '/api/chat' && req.method === 'POST') {
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       let c; try { c = await lerCorpo(req, 16384); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
-      try { return json(res, 200, await chats.enviar(String((c && c.ia) || ''), c && c.texto)); }
+      try { return json(res, 200, await chats.enviar(String(c?.ia || ''), c?.texto, String(c?.contextoDe || ''))); }
       catch (e) { return json(res, e.status || 500, { erro: e.message }); }
     }
     if (url.pathname === '/api/chat/limpar' && req.method === 'POST') {

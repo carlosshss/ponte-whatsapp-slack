@@ -295,6 +295,10 @@ Para só procurar, sem mandar nada: `agenda Zé`, ou `procura contato Zé`. Só 
 
 ## 6b. Pastas de trabalho (fora do repositório)
 
+Para desenvolver em paralelo, use um ID por agente. `node coordenador.js criar <id> <pedido>` cria o worktree. Abra o Claude Code nessa pasta ou use `node coordenador.js codex <id>` ou `node coordenador.js deepseek <id>` na raiz. O DeepSeek lê a lista de arquivos em `<id>.arq` na pasta de trabalho compartilhada. Faça commit da tarefa antes de rodar `node coordenador.js aplicar <id>`.
+
+Em caso de conflito, o coordenador prepara a revisão em outro worktree e consulta o Claude Opus. A resolução passa pelos testes antes de entrar no branch de destino. Se ficar pendente, rode `node coordenador.js aceitar <id> tarefa` para escolher os trechos da tarefa no conflito, ou use `atual` para escolher os trechos atuais. As mudanças compatíveis dos dois lados entram junto. Você também pode resolver no worktree de revisão, adicionar os arquivos com `git add` e rodar `node coordenador.js aceitar <id>`. Para rejeitar, use `node coordenador.js rejeitar <id>`. Para deixar a decisão para o Opus, mantenha os conflitos intactos e rode `aplicar <id>` quando ele voltar.
+
 As cópias de teste não ficam mais dentro da pasta do projeto — o histórico fica no git. Padrões:
 
 | Ferramenta | Pasta | Como trocar |
@@ -462,6 +466,8 @@ Outros comandos: `avisos status`, `avisos desligar`. Se o número de avisos cair
 - **Defeito do toque corrigido (12/12/2026):** no Baileys 7.2 o toque chega como bytes puros (`Uint8Array`) e o conferidor da própria biblioteca só reconhecia `Buffer`, então todo toque virava "Unknown" e não fazia nada (nem resposta nem erro). Agora o motor compara a opção pelo hash (`avisos-baileys.js`, `nomesVotados`). O log mostra cada toque (`avisos: toque na enquete: "Não tomei".`) e, se um toque não decifra, o motivo (`não consegui decifrar um toque em enquete (motivo: …)`). O mesmo toque entregue duas vezes vale uma; tocar de novo na mesma opção vale. Há um teste que cria a enquete, cifra o toque e decifra com a biblioteca de verdade (se uma versão nova do Baileys mudar as peças internas, ele pula e avisa em vez de travar o reinício).
 
 ## 5r. Painel web e respostas opcionais no chat
+
+- Na aba **Chat**, escolha Claude Code, Codex ou DeepSeek. Você pode mandar uma mensagem para outra IA enquanto a primeira responde. Cada conversa tem seu histórico e seu rascunho. Use **Anexar a última resposta de** para levar uma resposta de uma IA a outra como contexto.
 
 - **Respostas no chat** (começam DESLIGADAS, para o chat ficar limpo): `opções` lista; `ligar ocr` / `desligar ocr` (mostrar a leitura de fotos e PDFs), `ligar status` (mensagens "Lendo..."/"Analisando..."). Foto sem legenda continua sendo lida e guardada (pesquisável), só não aparece no chat. Foto com "lê isso" sempre mostra a leitura.
 - **Painel**: `node senha-painel.js` (pede a senha escondida, mínimo 10 caracteres, guarda só o hash em `painel-senha.json`), depois reinicie a ponte e abra http://127.0.0.1:3998/ . Só senha, sem usuário (um usuário único não aumenta a segurança; o que protege é a senha longa, o limite de 5 tentativas/15 min, a sessão que expira e o acesso só local).

@@ -12,6 +12,11 @@ const MAX_TEXTO = 4000;    // o mesmo limite do campo no painel
 const MAX_RESPOSTA = 20000;
 const MAX_CONTEXTO = 20;   // falas anteriores que acompanham a pergunta
 const MAX_CONTEXTO_CHARS = 6000;
+const MOTORES = { claude: 'Claude, via Claude Code', codex: 'Codex, via Codex CLI', deepseek: 'DeepSeek, via API' };
+
+function sistemaDoChat(ia) {
+  return `Neste chat, o usuário está conversando com ${MOTORES[ia]}. Responda à mensagem atual com naturalidade, no idioma e no formato pedidos. Uma resposta anexada de outra IA é contexto para a mensagem do usuário. Se mencionar ações, diferencie o que você realmente fez do que está propondo.`;
+}
 
 const falha = (texto, status) => Object.assign(new Error(texto), { status });
 
@@ -47,7 +52,11 @@ function criarChats({ base, perguntar = null, log = () => {} } = {}) {
           const texto = String(m.texto == null ? '' : m.texto);
           if (!texto.trim()) continue;
           const em = Number(m.em);
-          lista.push({ de: m.de, texto: texto.slice(0, MAX_RESPOSTA), em: Number.isFinite(em) && em > 0 ? em : 0 });
+          const item = { de: m.de, texto: texto.slice(0, MAX_RESPOSTA), em: Number.isFinite(em) && em > 0 ? em : 0 };
+          if (m.de === 'voce' && IAS.includes(m.referencia?.ia) && typeof m.referencia.texto === 'string') {
+            item.referencia = { ia: m.referencia.ia, texto: m.referencia.texto.slice(0, MAX_RESPOSTA) };
+          }
+          lista.push(item);
         } catch { /* linha corrompida: ignora, sem apagar o resto */ }
       }
     } catch { /* ainda não existe */ }
@@ -74,7 +83,7 @@ function criarChats({ base, perguntar = null, log = () => {} } = {}) {
   function listar(ia, limite = MAX_LISTA) {
     const mensagens = ler(conferirIA(ia));
     const n = Math.max(1, Math.min(MAX_HISTORICO, Math.trunc(Number(limite)) || MAX_LISTA));
-    return mensagens.slice(-n).map((m) => ({ ...m }));
+    return mensagens.slice(-n).map((m) => m.referencia ? { ...m, referencia: { ...m.referencia } } : { ...m });
   }
 
   /** A pergunta leva as últimas falas junto: a IA continua a conversa em vez de recomeçar. */
@@ -109,6 +118,11 @@ function criarChats({ base, perguntar = null, log = () => {} } = {}) {
     return Object.assign(falha(texto, 502), { amigavel: true, causa });
   }
 
+  function textoComReferencia({ texto, referencia }) {
+    if (!referencia) return texto;
+    return `Resposta de ${NOMES[referencia.ia]} anexada pelo usuário como contexto:\n${JSON.stringify(referencia.texto)}\n\nMensagem do usuário:\n${texto}`;
+  }
+
   function naFila(ia, tarefa) {
     const anterior = filas.get(ia) || Promise.resolve();
     const atual = anterior.then(tarefa);
@@ -116,17 +130,30 @@ function criarChats({ base, perguntar = null, log = () => {} } = {}) {
     return atual;
   }
 
-  function enviar(ia, texto) {
+  function enviar(ia, texto, contextoDe = '') {
     conferirIA(ia);
     if (!perguntar) return Promise.reject(falha('O chat com as IAs não está disponível neste painel.', 503));
     const limpo = normalizarTexto(texto);
     if (!limpo) return Promise.reject(falha('Escreva uma mensagem antes de enviar.', 400));
+    if (contextoDe && conferirIA(contextoDe) === ia) throw falha('Escolha outra IA para anexar uma resposta.', 400);
     return naFila(ia, async () => {
       const anteriores = ler(ia);
-      const entrada = montarEntrada(anteriores, limpo);
+      const pergunta = { de: 'voce', texto: limpo };
+      if (contextoDe) {
+        const ultima = ler(contextoDe).at(-1);
+        if (ultima?.de !== 'ia') throw falha('Essa IA ainda não tem uma resposta para anexar.', 400);
+        pergunta.referencia = { ia: contextoDe, texto: ultima.texto };
+      }
+      const contexto = textoComReferencia(pergunta);
+      const entrada = montarEntrada(anteriores, contexto);
+      const mensagens = anteriores.slice(-MAX_CONTEXTO).map((m) => ({
+        role: m.de === 'ia' ? 'assistant' : 'user', content: textoComReferencia(m).slice(0, 800),
+      }));
+      while (mensagens.reduce((total, m) => total + m.content.length, 0) > MAX_CONTEXTO_CHARS) mensagens.splice(0, 2);
+      mensagens.push({ role: 'user', content: contexto });
       let resposta;
       try {
-        const bruta = await perguntar(ia, entrada);
+        const bruta = await perguntar(ia, entrada, mensagens);
         resposta = bruta == null ? '' : String(bruta).trim();
       } catch (e) {
         log(`! chat ${ia}: ${String((e && e.message) || e).slice(0, 200)}`);
@@ -138,7 +165,7 @@ function criarChats({ base, perguntar = null, log = () => {} } = {}) {
       }
       const agora = Date.now();
       gravar(ia, [...anteriores,
-        { de: 'voce', texto: limpo, em: agora },
+        { ...pergunta, em: agora },
         { de: 'ia', texto: resposta.slice(0, MAX_RESPOSTA), em: agora },
       ]);
       return { ia, mensagens: listar(ia) };
@@ -162,4 +189,4 @@ function criarChats({ base, perguntar = null, log = () => {} } = {}) {
   return { listar, enviar, limpar };
 }
 
-module.exports = { criarChats, IAS, NOMES, MAX_HISTORICO, MAX_LISTA };
+module.exports = { criarChats, sistemaDoChat, IAS, NOMES, MAX_HISTORICO, MAX_LISTA };

@@ -376,4 +376,4 @@ function criarRascunhador(d) {
 
 module.exports = {
   descreverFoto,
-  definirDescreverImagem, criarRascunhador, acharClaude, perguntarAoClaude: perguntarComReserva, definirReserva, definirPreferencia, definirRemoto, temRemoto, definirAoLimiteDeUso, liberarLimite, INSTRUCOES };
+  definirDescreverImagem, criarRascunhador, acharClaude, perguntarAoClaude: perguntarComReserva, perguntarClaudeDireto: perguntarAoClaude, definirReserva, definirPreferencia, definirRemoto, temRemoto, definirAoLimiteDeUso, liberarLimite, INSTRUCOES };

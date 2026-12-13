@@ -5475,6 +5475,115 @@ test('chat: envia, guarda pergunta e resposta por IA e leva a conversa anterior 
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
 
+test('chat: modelos respondem em paralelo e a referência é anexada como contexto sob pedido', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-chat-paralelo-'));
+  const { criarChats, sistemaDoChat } = require('./chats');
+  const chamadas = [];
+  let responderDeepSeek;
+  const respostaDeepSeek = new Promise((ok) => { responderDeepSeek = ok; });
+  try {
+    const chat = criarChats({ base, perguntar: async (ia, entrada, mensagens) => {
+      chamadas.push({ ia, entrada, mensagens });
+      return ia === 'deepseek' ? respostaDeepSeek : 'Resposta do Codex.';
+    } });
+    const emAndamento = chat.enviar('deepseek', 'Compare as ideias.');
+    await chat.enviar('codex', 'Analise enquanto o DeepSeek responde.');
+    assert.deepEqual(chamadas.map((c) => c.ia), ['deepseek', 'codex']);
+    assert.equal(chat.listar('deepseek').length, 0);
+    await assert.rejects(() => chat.enviar('codex', 'Revise o que ele disse.', 'deepseek'), /ainda não tem uma resposta/);
+    responderDeepSeek('Sugestão em duas linhas.\nMantenha as duas mudanças.');
+    await emAndamento;
+    await chat.enviar('codex', 'Revise o que ele disse.', 'deepseek');
+    assert.deepEqual(chamadas[2].mensagens.map((m) => m.role), ['user', 'assistant', 'user']);
+    assert.match(chamadas[2].mensagens.at(-1).content, /Resposta de DeepSeek anexada[\s\S]*Revise o que ele disse/);
+    const recarregado = criarChats({ base }).listar('codex');
+    assert.deepEqual(recarregado.at(-2).referencia, { ia: 'deepseek', texto: 'Sugestão em duas linhas.\nMantenha as duas mudanças.' });
+    assert.match(sistemaDoChat('claude'), /Claude Code/);
+    assert.match(sistemaDoChat('codex'), /Codex CLI/);
+    assert.match(sistemaDoChat('deepseek'), /DeepSeek, via API/);
+    assert.doesNotMatch(sistemaDoChat('deepseek'), /Claude|NÃO faça perguntas/);
+  } finally { responderDeepSeek('fim'); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('coordenador: mantém os dois commits quando o Opus cai e integra apenas a resolução revisada', () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { spawnSync } = require('child_process');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-merge-')), base = path.join(tmp, 'repo');
+  const multi = path.join(tmp, 'multi');
+  fs.mkdirSync(path.join(base, 'node_modules'), { recursive: true });
+  const escrever = (pasta, nome, texto) => fs.writeFileSync(path.join(pasta, nome), texto + '\n');
+  const git = (pasta, ...args) => {
+    const r = spawnSync('git', args, { cwd: pasta, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.error?.message || r.stderr);
+    return r.stdout.trim();
+  };
+  const coord = (acao, id, opus, ...args) => spawnSync(process.execPath, ['coordenador.js', acao, id, ...args], {
+    cwd: base, encoding: 'utf8', env: { ...process.env, PONTE_MULTI: multi, OPUS_TESTE: opus },
+  });
+  function preparar(id, atual, tarefa) {
+    const criou = coord('criar', id, 'fora');
+    assert.equal(criou.status, 0, criou.stderr);
+    const copia = path.join(multi, id);
+    escrever(copia, 'arquivo.txt', tarefa);
+    git(copia, 'add', 'arquivo.txt');
+    git(copia, 'commit', '-m', 'Tarefa');
+    escrever(base, 'arquivo.txt', atual);
+    git(base, 'add', 'arquivo.txt');
+    git(base, 'commit', '-m', 'Destino');
+    return [git(base, 'rev-parse', 'HEAD'), git(copia, 'rev-parse', 'HEAD')];
+  }
+  try {
+    git(base, 'init', '-b', 'master');
+    git(base, 'config', 'user.name', 'Teste');
+    git(base, 'config', 'user.email', 'teste@example.test');
+    git(base, 'config', 'commit.gpgsign', 'false');
+    git(base, 'config', 'core.autocrlf', 'false');
+    for (const f of ['coordenador.js', 'conflitos-git.js']) fs.copyFileSync(path.join(__dirname, f), path.join(base, f));
+    escrever(base, 'teste.js', "require('node:test')('merge de teste', () => {});");
+    escrever(base, '.gitignore', 'node_modules/');
+    escrever(base, 'rascunho.js', "exports.acharClaude = () => process.execPath; exports.perguntarClaudeDireto = async (_, modelo, entrada) => { if (modelo !== 'opus' || process.env.OPUS_TESTE === 'fora') throw new Error('Opus indisponível'); const [bloco] = JSON.parse(entrada); return JSON.stringify([bloco.atual + bloco.tarefa]); };");
+    escrever(base, 'arquivo.txt', 'cabeçalho\noriginal\nrodapé');
+    git(base, 'add', '.');
+    git(base, 'commit', '-m', 'Base');
+
+    const pais = preparar('opus', 'cabeçalho\ndestino\nrodapé', 'cabeçalho\ntarefa\nrodapé');
+    const pendente = coord('aplicar', 'opus', 'fora');
+    assert.notEqual(pendente.status, 0);
+    assert.match(pendente.stderr, /Opus indisponível/);
+    assert.equal(git(base, 'rev-parse', 'HEAD'), pais[0]);
+    assert.equal(git(base, 'rev-parse', 't/opus'), pais[1]);
+    assert.equal(git(base, 'status', '--porcelain'), '');
+    const integrado = coord('aplicar', 'opus', 'voltei');
+    assert.equal(integrado.status, 0, integrado.stderr);
+    assert.equal(git(base, 'show', '-s', '--format=%P', 'HEAD'), pais.join(' '));
+    assert.equal(fs.readFileSync(path.join(base, 'arquivo.txt'), 'utf8'), 'cabeçalho\ndestino\ntarefa\nrodapé\n');
+
+    const paisManual = preparar('dono', 'texto do destino', 'texto da tarefa');
+    assert.match(coord('aplicar', 'dono', 'fora').stderr, /Opus indisponível/);
+    const revisoes = path.join(multi, 'revisoes');
+    const manual = path.join(revisoes, fs.readdirSync(revisoes).find((x) => x.startsWith('dono-')));
+    escrever(manual, 'arquivo.txt', 'decisão manual');
+    git(manual, 'add', 'arquivo.txt');
+    const aceito = coord('aceitar', 'dono', 'fora');
+    assert.equal(aceito.status, 0, aceito.stderr);
+    assert.equal(git(base, 'show', '-s', '--format=%P', 'HEAD'), paisManual.join(' '));
+
+    const paisEscolha = preparar('escolha', 'mudança atual', 'mudança recebida');
+    assert.match(coord('aplicar', 'escolha', 'fora').stderr, /Opus indisponível/);
+    const escolhida = coord('aceitar', 'escolha', 'fora', 'tarefa');
+    assert.equal(escolhida.status, 0, escolhida.stderr);
+    assert.equal(fs.readFileSync(path.join(base, 'arquivo.txt'), 'utf8'), 'mudança recebida\n');
+    assert.equal(git(base, 'show', '-s', '--format=%P', 'HEAD'), paisEscolha.join(' '));
+
+    const paisRecusa = preparar('recusa', 'mudança no destino', 'mudança na tarefa');
+    assert.match(coord('aplicar', 'recusa', 'fora').stderr, /Opus indisponível/);
+    assert.equal(coord('rejeitar', 'recusa', 'fora').status, 0);
+    assert.match(coord('aplicar', 'recusa', 'voltei').stderr, /foi rejeitada/);
+    assert.equal(git(base, 'rev-parse', 'HEAD'), paisRecusa[0]);
+    assert.equal(git(base, 'rev-parse', 't/recusa'), paisRecusa[1]);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test('chat: erro do provedor mantém o histórico e volta com mensagem amigável', async () => {
   const fs = require('fs'), os = require('os'), path = require('path');
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-chat-erro-'));

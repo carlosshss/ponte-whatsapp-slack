@@ -15,24 +15,15 @@ lendo isto: estas regras vêm antes da sua tarefa.
 - Nunca commite segredos: `.env`, `segredos.json`, tokens, `cofre/`, `.sessao-*`, `barbeiro-sessao.json`. O [.gitignore](.gitignore) é lei — se precisar de um arquivo novo sensível, ignore-o primeiro.
 - Nunca reinicie a ponte, a estação ou o celular sem um "ok" explícito do dono. Reiniciar a estação pode pedir QR.
 - Nunca apague ou mova `.sessao-whatsapp`, `backup-sessao`, `config.json`, `estado.json` ou qualquer pasta de dados.
-- Nunca rode dois agentes no mesmo arquivo ao mesmo tempo.
+- Nunca compartilhe um worktree com outro agente em atividade.
 - Nunca "conserte" mudando dado de produção (config/estado) para fazer teste passar.
 
-## 2b. Divisão de responsabilidades (12/12/2026)
+## 2b. Trabalho em paralelo
 
-| Dono | Área | Onde mexe |
-|---|---|---|
-| **DeepSeek (infra)** | infraestrutura do projeto: processos, estações, S20/Termux/proot, deploy, sincronização git, testes, monitoramento, backups, e as funções que ninguém pegou — **mercado, busca de preços, investigação, extras** | `s20/`, `zap.js`, `ia.js`, `vigia.js`, `ia-cliente.js`, `painel.js` (parte de infra), `mercado.js`, `extras.js`, `investigar.js`, `formatos.js`, `util.js`, `teste.js` |
-| **ChatGPT (UX)** | experiência do usuário: texto/funções do WhatsApp e do painel, aparência, usabilidade | `agente.js` (prompts/mensagens), `painel-web/`, textos de `LEIAME.md`, mensagens ao dono |
-| **Claude (financeiro)** | finanças, agendamentos, contas da casa (energia etc.) | `financas.js`, `banco.js`, `contas.js`, `faturas.js`, `caixa.js`, `agenda.js`, `compromissos.js`, `lembretes.js`, `barbeiro.js` |
-
-Regras de convivência:
-
-- **Antes de editar, olhe o que o outro já mudou**: `git log --oneline -10` e, quando houver dúvida, compare com o que está rodando no S20 (fonte de produção).
-- **Não edite arquivo de outra área sem avisar no commit** (`coord: <área> — motivo`).
-- **Infra publica primeiro**: quando o S20 e o repositório divergirem, a infra sincroniza (branch `s20-producao`) antes de qualquer outra mudança entrar.
-- **UX e financeiro pedem à infra o que precisar de processo/deploy**; a infra não muda regra de negócio deles.
-- Toda mudança que afeta o usuário final passa pelos testes (`node --test teste.js`) e é descrita no commit.
+- Claude Code, Codex e DeepSeek podem atuar em qualquer parte do projeto, cada um com um ID, um branch e um worktree próprios. Dois agentes podem propor mudanças para o mesmo arquivo em seus respectivos worktrees.
+- Integre por merge com `node coordenador.js aplicar <id>`. O coordenador chama o Claude Opus quando o Git encontra um conflito. A revisão fica em um worktree isolado e preserva o histórico dos dois lados.
+- Se a revisão precisar do Carlos, ele pode resolver e aceitar, rejeitar ou deixar o conflito pendente para tentar o Opus quando estiver disponível. Os comandos e os caminhos são mostrados pelo coordenador.
+- Antes de publicar, confira o que já está no Git e no S20. Rode `npm test` para validar mudanças que afetam o usuário.
 
 ## 2c. Pôr código no celular: só pelo publicar.js (pedido do dono, 12/12/2026)
 

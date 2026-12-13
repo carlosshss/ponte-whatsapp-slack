@@ -65,6 +65,9 @@ async function conectarIA({ base = process.cwd(), url = null, token = null, log 
       corpo: { modelo: o.modelo, entrada: o.entrada, sistema: o.sistema, ferramentas: o.ferramentas, pasta: o.pasta, timeoutMs: o.timeoutMs },
       sinal: o.sinal,
     }).then((j) => j.texto),
+    chat: (o) => pedir(alvo, chave, '/chat', {
+      metodo: 'POST', timeoutMs: (o.timeoutMs || 100000) + 10000, corpo: o,
+    }),
     status: () => pedir(alvo, chave, '/status', { timeoutMs: 8000 }),
     modo: (m) => pedir(alvo, chave, '/modo', { metodo: 'POST', corpo: { modo: m } }),
     liberarLimite: () => pedir(alvo, chave, '/liberar-limite', { metodo: 'POST', corpo: {} }),

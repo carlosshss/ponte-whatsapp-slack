@@ -945,8 +945,6 @@ let melhorias = null;   // pedidos de melhoria pelo grupo (Claude Code numa cóp
 let statusIA = null;    // status dos agentes de IA e tomada de controle pelo DeepSeek
 let iaRemota = null;    // estação de IA (ia.js), quando a IA roda em processo próprio
 let iaExterna = null;   // ChatGPT (Codex) + DeepSeek da ponte: reserva, foto e internet quando o DeepSeek assume
-// Chat do painel: uma instrução só para as três IAs; cada uma tem o histórico em chats/<ia>.jsonl.
-const SISTEMA_CHAT = 'Você conversa com o dono pelo painel da ponte. Responda em português do Brasil, curto e direto. NÃO faça perguntas de esclarecimento: assuma o padrão mais razoável e responda; só pergunte se for impossível sem o dado. Se perguntarem qual IA é, diga que é o Claude (motor escolhido no seletor); para falar com ChatGPT ou DeepSeek, o dono troca no seletor da aba Chat.';
 let barbeiro = null;    // Black Barber: horários, marcação e rotina do corte
 let faturas = null;     // faturas que chegam pelo WhatsApp (além das que chegam por e-mail)
 let agentes = null;     // status/reinício/log das estações, para o painel
@@ -2071,29 +2069,18 @@ async function iniciarSlack() {
       tiposAvisos: require('./avisos').TIPOS,
       iaStatus: () => (statusIA ? statusIA.dados() : null), aoMudarIA: (modo) => (statusIA ? statusIA.mudar(modo) : null),
       // Chat do painel: escolhe a IA pedida e usa o caminho que a ponte já tem para cada uma.
-      perguntarIA: async (nomeIA, entrada) => {
-        // ChatGPT e DeepSeek vivem dentro do Ubuntu (proot), não no Termux: a estação é quem
-        // tem os CLIs/chave. Claude já usa a estação; os outros dois vão pelo mesmo caminho.
-        const iaPeloServidor = async (qual) => {
-          const tok = fs.readFileSync(path.join(BASE, 'ia', 'token.txt'), 'utf8').trim();
-          const r = await fetch('http://127.0.0.1:3993/chat?token=' + encodeURIComponent(tok), {
-            method: 'POST', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ ia: qual, entrada, sistema: SISTEMA_CHAT, timeoutMs: 100000 }),
-          });
-          const j = await r.json().catch(() => ({}));
-          if (!r.ok) throw new Error(j.erro || ('a estação de IA respondeu ' + r.status));
-          return String(j.texto || '').trim();
-        };
+      perguntarIA: async (nomeIA, entrada, mensagens) => {
+        const sistema = require('./chats').sistemaDoChat(nomeIA);
+        const timeoutMs = 120000;
+        if (iaRemota) return (await iaRemota.chat({ ia: nomeIA, entrada, mensagens, sistema, timeoutMs })).texto;
         if (nomeIA === 'claude') {
-          // Pela estação: lá o modelo do chat é o do config (sonnet), não o haiku dos rascunhos.
-          if (iaRemota) return iaPeloServidor('claude');
-          const exe = require('./rascunho').acharClaude(cfg);
+          const { acharClaude, perguntarClaudeDireto } = require('./rascunho');
+          const exe = acharClaude(cfg);
           if (!exe) throw new Error('o Claude não está instalado nesta máquina');
-          return require('./rascunho').perguntarAoClaude(exe, cfg.rascunhoModelo, entrada, SISTEMA_CHAT, { timeoutMs: 100000 });
+          return perguntarClaudeDireto(exe, cfg.modeloChat || 'sonnet', entrada, sistema, { timeoutMs });
         }
-        if ((nomeIA === 'codex' || nomeIA === 'deepseek') && iaRemota) return iaPeloServidor(nomeIA);
-        if (nomeIA === 'codex' && ia) return ia.codexTexto(entrada, SISTEMA_CHAT, 100000);
-        if (nomeIA === 'deepseek' && ia) return ia.deepseek([{ role: 'system', content: SISTEMA_CHAT }, { role: 'user', content: entrada }], { maxTokens: 2000, continuacoes: 0, timeoutMs: 100000 });
+        if (nomeIA === 'codex') return ia.codexTexto(entrada, sistema, timeoutMs);
+        if (nomeIA === 'deepseek') return ia.deepseek([{ role: 'system', content: sistema }, ...mensagens], { continuacoes: 0, timeoutMs });
         throw new Error('IA indisponível nesta máquina');
       },
       host: (cfg.painel && cfg.painel.host) || '0.0.0.0', porta: (cfg.painel && cfg.painel.porta) || 3998,

@@ -1283,10 +1283,11 @@ function abaRobo(d, parte) {
 
 // ---------- Chat ----------
 // A conversa fica no robô (chats/<ia>.jsonl); o navegador só recebe o texto das mensagens.
-const IAS_CHAT = [['claude', 'Claude'], ['codex', 'ChatGPT'], ['deepseek', 'DeepSeek']];
+const IAS_CHAT = [['claude', 'Claude Code'], ['codex', 'Codex'], ['deepseek', 'DeepSeek']];
 const nomeDaIA = (ia) => (IAS_CHAT.find(([k]) => k === ia) || IAS_CHAT[0])[1];
 const ehIA = (ia) => IAS_CHAT.some(([k]) => k === ia);
-let chat = { ia: '', mensagens: [], carregando: false, enviando: false, erro: '', visivel: false };
+const conversas = new Map();
+let chatEmTela = '';
 
 /** "14:32" no mesmo dia; "12/12 14:32" em outro. */
 function horaDaMensagem(em) {
@@ -1299,14 +1300,17 @@ function horaDaMensagem(em) {
 function mensagemDaConversa(m, ia) {
   const daIA = m.de === 'ia', n = Number(m.em), quando = new Date(Number.isFinite(n) && n > 0 ? n : m.em);
   return el('div', { class: 'chat-msg ' + (daIA ? 'ia' : 'voce') },
-    el('div', { class: 'chat-balao quebra' }, String(m.texto == null ? '' : m.texto)),
+    el('div', { class: 'chat-balao quebra' }, String(m.texto == null ? '' : m.texto),
+      m.referencia ? el('details', {}, el('summary', {}, 'Resposta anexada de ' + nomeDaIA(m.referencia.ia)),
+        el('div', { class: 'quebra' }, m.referencia.texto)) : null),
     el('div', { class: 'chat-meta' }, el('span', {}, daIA ? nomeDaIA(ia) : 'Você'),
       el('time', { datetime: Number.isFinite(quando.getTime()) ? quando.toISOString() : null }, horaDaMensagem(m.em))));
 }
 
 function abaChat(d, parte) {
   const ia = ehIA(parte) ? parte : 'claude', nome = nomeDaIA(ia);
-  const o = [cabecalho('Chat', 'Converse com as IAs por aqui, sem terminal. Cada uma tem o seu histórico.'),
+  const chat = conversas.get(ia);
+  const o = [cabecalho('Chat'),
     subsecoes('chat', ia, IAS_CHAT)];
   const ocupado = chat.carregando || chat.enviando;
   const conversa = el('div', { class: 'chat-mensagens', role: 'log', 'aria-live': 'polite', 'aria-busy': String(ocupado),
@@ -1314,82 +1318,96 @@ function abaChat(d, parte) {
   if (chat.carregando && !chat.mensagens.length) conversa.append(el('p', { class: 'suave', role: 'status' }, 'Carregando a conversa…'));
   else if (!chat.mensagens.length) conversa.append(el('p', { class: 'suave' }, 'Nenhuma mensagem ainda. Escreva abaixo para começar.'));
   else conversa.append(...chat.mensagens.map((m) => mensagemDaConversa(m, ia)));
-  const caixa = campo('chat-texto', 'textarea', {
+  const caixa = campo('chat-texto-' + ia, 'textarea', {
     rows: '3', maxlength: '4000', autocomplete: 'off', placeholder: 'Escreva para o ' + nome + '…',
     'aria-label': 'Mensagem para o ' + nome, 'aria-describedby': 'chat-dica',
   });
+  const chaveContexto = 'chat-contexto-' + ia;
+  const contexto = el('select', { 'data-foco': chaveContexto },
+    el('option', { value: '' }, 'Sem anexo'), IAS_CHAT.filter(([id]) => id !== ia)
+      .map(([id, rotulo]) => el('option', { value: id }, rotulo)));
+  contexto.value = rascunhos.get(chaveContexto) || '';
+  contexto.addEventListener('change', () => rascunhos.set(chaveContexto, contexto.value));
   caixa.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
     ev.preventDefault();
-    enviarChat(ia, caixa);
+    enviarChat(ia, caixa, contexto);
   });
   const enviar = el('button', { type: 'submit', class: 'on', 'data-foco': 'chat-enviar', disabled: ocupado,
     'aria-disabled': String(ocupado) }, chat.enviando ? 'Enviando…' : 'Enviar');
   const limpar = botao('Limpar histórico', { ia }, {
     rota: '/api/chat/limpar', classe: 'leve', rotuloLongo: 'Limpar histórico com o ' + nome,
     pergunta: 'Apagar o histórico com o ' + nome + '? A conversa não pode ser recuperada.', extra: { disabled: ocupado },
-    aoDar: () => { chat = { ia, mensagens: [], carregando: false, enviando: false, erro: '', visivel: true }; },
+    aoDar: () => { chat.mensagens = []; chat.erro = ''; },
   });
   return [...o, el('section', { class: 'secao', id: 'conversa', 'aria-labelledby': ia + '-titulo' },
     el('h2', { id: ia + '-titulo', tabindex: '-1' }, 'Conversa com o ' + nome),
     el('div', { class: 'cartao chat' }, conversa,
       chat.erro ? el('p', { class: 'erro', role: 'alert' }, chat.erro) : null,
-      el('form', { class: 'chat-form', onsubmit: (ev) => { ev.preventDefault(); enviarChat(ia, caixa); } },
+      el('form', { class: 'chat-form', onsubmit: (ev) => { ev.preventDefault(); enviarChat(ia, caixa, contexto); } },
         el('label', {}, 'Sua mensagem', caixa),
-        el('p', { class: 'suave', id: 'chat-dica' }, 'Enter envia; Shift+Enter quebra a linha. A conversa fica guardada no robô: nenhuma chave ou segredo vem para o navegador.'),
+        el('label', {}, 'Anexar a última resposta de', contexto),
+        el('p', { class: 'suave', id: 'chat-dica' }, 'Enter envia. Shift+Enter quebra a linha.'),
         el('div', { class: 'botoes' }, enviar, limpar))))];
 }
 
 /** Troca de IA (ou volta para a aba) recarrega o histórico dela; nunca mistura as conversas. */
 function garantirChat(aba, parte) {
-  if (aba !== 'chat') {
-    if (chat.visivel) chat = { ...chat, visivel: false };
-    return;
-  }
-  const ia = ehIA(parte) ? parte : 'claude';
-  if (chat.ia === ia && chat.visivel) return;
-  chat = { ia, mensagens: chat.ia === ia ? chat.mensagens : [], carregando: true, enviando: false, erro: '', visivel: true };
-  setTimeout(() => carregarChat(ia), 0);
+  const ia = aba === 'chat' ? (ehIA(parte) ? parte : 'claude') : '';
+  if (chatEmTela === ia) return;
+  chatEmTela = ia;
+  if (!ia) return;
+  if (!conversas.has(ia)) conversas.set(ia, { mensagens: [], carregando: false, enviando: false, erro: '' });
+  const chat = conversas.get(ia);
+  if (chat.carregando || chat.enviando) return;
+  chat.carregando = true;
+  setTimeout(() => carregarChat(ia, chat), 0);
 }
 
-async function carregarChat(ia) {
-  if (!csrf || chat.ia !== ia) return;
+async function carregarChat(ia, chat) {
+  if (!csrf || conversas.get(ia) !== chat) return;
   try {
     const r = await api('/api/chat?ia=' + encodeURIComponent(ia));
-    if (chat.ia !== ia || !csrf) return;
-    chat = { ia, mensagens: Array.isArray(r.mensagens) ? r.mensagens : [], carregando: false, enviando: false, erro: '', visivel: true };
+    if (conversas.get(ia) !== chat) return;
+    chat.mensagens = Array.isArray(r.mensagens) ? r.mensagens : [];
   } catch (e) {
-    if (chat.ia !== ia || !csrf) return;
+    if (conversas.get(ia) !== chat) return;
     if (e.status === 401) return abrirLogin('Sua sessão expirou. Entre para continuar.');
-    chat = { ...chat, carregando: false, enviando: false, erro: e.status ? e.message : 'Não consegui carregar a conversa. Verifique a conexão e tente de novo.' };
+    chat.erro = e.status ? e.message : 'Não consegui carregar a conversa. Verifique a conexão e tente de novo.';
+  } finally {
+    chat.carregando = false;
+    if (chatEmTela === ia && conversas.get(ia) === chat) desenhar();
   }
-  desenhar();
 }
 
-function enviarChat(ia, caixa) {
-  if (emAcao || chat.carregando || chat.enviando) return;
+async function enviarChat(ia, caixa, contexto) {
+  const chat = conversas.get(ia);
+  if (emAcao || !chat || chat.carregando || chat.enviando) return;
   const texto = String(caixa.value || '').replace(/\r\n/g, '\n').trim();
+  const contextoDe = contexto.value;
   if (!texto) {
-    chat = { ...chat, erro: 'Escreva uma mensagem antes de enviar.' };
+    chat.erro = 'Escreva uma mensagem antes de enviar.';
     desenhar();
-    document.querySelector('[data-foco="chat-texto"]')?.focus();
+    document.querySelector('[data-foco="chat-texto-' + ia + '"]')?.focus();
     return;
   }
-  chat = { ...chat, enviando: true, erro: '' };
+  chat.enviando = true;
+  chat.erro = '';
   desenhar();
-  api('/api/chat', { ia, texto }, 140000).then((r) => {
-    if (chat.ia !== ia) return;
-    chat = { ia, mensagens: Array.isArray(r.mensagens) ? r.mensagens : [], carregando: false, enviando: false, erro: '', visivel: true };
-    rascunhos.delete('chat-texto');
-    desenhar();
-    document.querySelector('[data-foco="chat-texto"]')?.focus();
-  }).catch((e) => {
-    if (chat.ia !== ia) return;
+  try {
+    const r = await api('/api/chat', { ia, texto, contextoDe }, 140000);
+    if (conversas.get(ia) !== chat) return;
+    chat.mensagens = Array.isArray(r.mensagens) ? r.mensagens : [];
+    if (rascunhos.get(caixa.dataset.foco) === caixa.value) rascunhos.delete(caixa.dataset.foco);
+    if (rascunhos.get(contexto.dataset.foco) === contextoDe) rascunhos.delete(contexto.dataset.foco);
+  } catch (e) {
+    if (conversas.get(ia) !== chat) return;
     if (e.status === 401) return abrirLogin('Sua sessão expirou. Entre para continuar.');
-    chat = { ...chat, enviando: false, erro: e.status ? e.message : 'A conexão caiu. Sua mensagem continua aqui; tente de novo.' };
-    desenhar();
-    document.querySelector('[data-foco="chat-texto"]')?.focus();
-  });
+    chat.erro = e.status ? e.message : 'A conexão caiu. Sua mensagem continua aqui. Tente de novo.';
+  } finally {
+    chat.enviando = false;
+    if (chatEmTela === ia && conversas.get(ia) === chat) desenhar();
+  }
 }
 
 // ---------- tela ----------
@@ -1506,7 +1524,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'casa') return [d.dia?.estoque, d.dia?.contasCasa, parte === 'compras' ? d.maisCompra : null, parte === 'precos' ? d.dia?.precos : null,
     ['', 'lista', 'ofertas'].includes(parte) ? d.dia?.ofertasLocais : null, parte === 'estoque' ? d.bemEstar : null, d.avisos];
   if (aba === 'melhorias') return d.melhorias;
-  if (aba === 'chat') return [chat];
+  if (aba === 'chat') return [conversas.get(chatEmTela)];
   const s = d.servidor || {};
   return [s.estacao, s.memoria?.total ? Math.round((1 - s.memoria.livre / s.memoria.total) * 100) : null, s.disco, s.nome,
     s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro];
@@ -1601,7 +1619,8 @@ function abrirLogin(msg, semSenha) {
   recado.textContent = '';
   rascunhos.clear();
   abertos.clear();
-  chat = { ia: '', mensagens: [], carregando: false, enviando: false, erro: '', visivel: false };
+  conversas.clear();
+  chatEmTela = '';
   consultaEmVoo = '';
   repetirLeitura = false;
   telaLogin(semSenha, msg);

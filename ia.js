@@ -114,7 +114,8 @@ function criarIAEstacao({ base = __dirname, cfg = {}, porta = PORTA_PADRAO, host
         const qual = String(c.ia || '').toLowerCase();
         const entrada = String(c.entrada || '').trim();
         if (!entrada) return responderJson(res, 400, { erro: 'faltou entrada' });
-        const sistema = String(c.sistema || 'Você é um assistente útil. Responda em português do Brasil, direto e sem enrolação.');
+        if (!require('./chats').IAS.includes(qual)) return responderJson(res, 400, { erro: 'IA inválida' });
+        const sistema = String(c.sistema || require('./chats').sistemaDoChat(qual));
         const timeoutMs = c.timeoutMs || 100000;
         try {
           if (qual === 'claude') {
@@ -125,8 +126,9 @@ function criarIAEstacao({ base = __dirname, cfg = {}, porta = PORTA_PADRAO, host
             }
             const claude = acharExe();
             if (!claude) return responderJson(res, 503, { erro: 'o Claude não está instalado nesta máquina' });
-            const texto = await rasc.perguntarAoClaude(claude, c.modelo || cfg.modeloChat || 'sonnet', entrada, sistema, { timeoutMs });
-            return responderJson(res, 200, { texto, motor: 'claude' });
+            const modelo = c.modelo || cfg.modeloChat || 'sonnet';
+            const texto = await rasc.perguntarClaudeDireto(claude, modelo, entrada, sistema, { timeoutMs });
+            return responderJson(res, 200, { texto, motor: 'claude', modelo });
           }
           if (qual === 'codex') {
             if (!externa.temCodex()) return responderJson(res, 503, { erro: 'o ChatGPT (Codex) não está instalado nesta máquina' });
@@ -134,11 +136,14 @@ function criarIAEstacao({ base = __dirname, cfg = {}, porta = PORTA_PADRAO, host
           }
           if (qual === 'deepseek') {
             if (!externa.temDeepseek()) return responderJson(res, 503, { erro: 'o DeepSeek não está configurado (chave em segredos.json)' });
-            return responderJson(res, 200, { texto: await externa.deepseek([{ role: 'system', content: sistema }, { role: 'user', content: entrada }], { timeoutMs }), motor: 'deepseek' });
+            const historico = Array.isArray(c.mensagens) && c.mensagens.at(-1)?.role === 'user'
+              ? c.mensagens.filter((m) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.content === 'string')
+              : [{ role: 'user', content: entrada }];
+            return responderJson(res, 200, { texto: await externa.deepseek([{ role: 'system', content: sistema }, ...historico], { timeoutMs, continuacoes: 0 }), motor: 'deepseek' });
           }
           return responderJson(res, 400, { erro: 'IA inválida' });
         } catch (e) {
-          return responderJson(res, e.limiteUso ? 429 : 500, { erro: e.message, limiteUso: !!e.limiteUso, transitorio: !!e.transitorio });
+          return responderJson(res, e.limiteUso ? 429 : 500, { erro: e.message, limiteUso: !!e.limiteUso, voltaEm: e.voltaEm || null, transitorio: !!e.transitorio });
         }
       }
       // Lê uma imagem (foto de encarte/promoção) com o Claude, que enxerga a imagem via Read.
