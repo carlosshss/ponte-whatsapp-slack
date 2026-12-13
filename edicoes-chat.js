@@ -194,7 +194,7 @@ function criarEdicoesChat({ base, perguntar, pasta = path.join(os.homedir(), 'po
       const arquivos = git(copia, 'diff', '--name-only', '-z', origemGit, 'HEAD').split('\0').filter(Boolean);
       const diff = git(copia, 'diff', '--full-index', '--no-ext-diff', '--binary', origemGit, 'HEAD');
       if (!arquivos.length) return { texto: 'A revisão voltou ao código original. Não há alterações para integrar.' };
-      const edicao = { id, ia, base: commit, origemGit, arquivos };
+      const edicao = { id, ia, base: commit, origemGit, arquivos, pedido: pedido.slice(0, 28000) };
       fs.writeFileSync(path.join(diretorio, 'alteracoes.patch'), (commit ? 'Ponte-base: ' + commit + '\n\n' : '') + diff, { mode: 0o600 });
       fs.writeFileSync(path.join(diretorio, 'edicao.json'), JSON.stringify(edicao), { mode: 0o600 });
       pronto = true;

@@ -1288,6 +1288,64 @@ const nomeDaIA = (ia) => (IAS_CHAT.find(([k]) => k === ia) || IAS_CHAT[0])[1];
 const ehIA = (ia) => IAS_CHAT.some(([k]) => k === ia);
 const conversas = new Map();
 let chatEmTela = '';
+const CONFIRMA_PUBLICAR = 'Autoriza publicar a edição e reiniciar a Ponte e os serviços afetados no S20?';
+const ESTADOS_PUBLICACAO = { fila: 'Na fila', integrando: 'Integrando no Git', testando: 'Testando no S20',
+  publicando: 'Publicando', publicada: 'Publicada', conflito: 'Conflito de código', falhou: 'Publicação interrompida', rejeitada: 'Rejeitada' };
+
+async function acaoPublicar(chat, id, decisao) {
+  if (!decisao && !confirm(CONFIRMA_PUBLICAR)) return;
+  if (decisao === 'rejeitar' && !confirm('Rejeitar a publicação desta edição?')) return;
+  if (chat.acaoPublicacao) return;
+  chat.acaoPublicacao = id;
+  chat.erro = '';
+  desenhar();
+  try {
+    const { publicacao } = await api('/api/chat/publicacoes', { id, decisao, autoriza: !decisao });
+    (chat.publicacoes ||= {})[id] = publicacao;
+  } catch (e) {
+    if (e.status === 401) return abrirLogin('Sua sessão expirou. Entre para continuar.');
+    chat.erro = e.status ? e.message : 'Não consegui registrar a decisão. Verifique a conexão.';
+  } finally {
+    chat.acaoPublicacao = '';
+    if (conversas.get(chatEmTela) === chat) desenhar();
+  }
+}
+
+function andamentoPublicacao(edicao, chat) {
+  const p = chat.publicacoes?.[edicao.id];
+  const botaoPublicacao = (texto, decisao) => el('button', { type: 'button', disabled: !!chat.acaoPublicacao,
+    onclick: () => acaoPublicar(chat, edicao.id, decisao) }, texto);
+  if (!p) return botaoPublicacao('Publicar edição');
+  return el('div', { class: 'chat-publicacao' },
+    el('p', { role: 'status' }, el('strong', {}, ESTADOS_PUBLICACAO[p.situacao] || 'Publicação'), ' · ', p.texto),
+    p.situacao === 'fila' && chat.publicadorAtivo === false ? el('p', { class: 'suave' }, 'A publicação será retomada quando o computador estiver online.') : null,
+    p.situacao === 'conflito' ? el('div', { class: 'botoes' },
+      botaoPublicacao('Aceitar trechos da edição', 'tarefa'), botaoPublicacao('Manter trechos atuais', 'atual'),
+      botaoPublicacao('Tentar com Opus', 'tentar'), botaoPublicacao('Rejeitar', 'rejeitar')) : null);
+}
+
+async function atualizarPublicacoes() {
+  const ia = chatEmTela, chat = conversas.get(ia);
+  if (!csrf || !chat || chat.consultandoPublicacoes || chat.acaoPublicacao) return;
+  const ids = chat.mensagens.flatMap((m) => m.edicao?.id ? [m.edicao.id] : []);
+  if (!ids.length) return;
+  chat.consultandoPublicacoes = true;
+  try {
+    const r = await api('/api/chat/publicacoes?ids=' + encodeURIComponent(ids.join(',')));
+    if (conversas.get(ia) !== chat) return;
+    chat.publicadorAtivo = r.publicadorAtivo;
+    for (const p of r.publicacoes || []) {
+      chat.publicacoes ||= {};
+      if ((chat.publicacoes[p.id]?.em || 0) <= p.em) chat.publicacoes[p.id] = p;
+    }
+  } catch (e) {
+    if (e.status === 401 && conversas.get(ia) === chat) return abrirLogin('Sua sessão expirou. Entre para continuar.');
+  } finally {
+    chat.consultandoPublicacoes = false;
+    if (conversas.get(chatEmTela) === chat) desenhar();
+  }
+}
+setInterval(atualizarPublicacoes, 5000);
 
 /** "14:32" no mesmo dia; "12/12 14:32" em outro. */
 function horaDaMensagem(em) {
@@ -1309,12 +1367,12 @@ function mensagemDaConversa(m, ia, chat) {
         el('ul', {}, m.edicao.arquivos.map((nome) => el('li', {}, el('code', {}, nome)))),
         el('div', { class: 'botoes' },
           el('a', { class: 'bt', href: patch + '&ver=1', target: '_blank', rel: 'noopener' }, 'Ver diff'),
-          el('a', { class: 'bt', href: patch }, 'Baixar patch'),
           el('button', { type: 'button', class: 'leve', disabled: chat.enviando, onclick: () => {
             chat.edicaoAnterior = m.edicao.id;
             desenhar();
             document.querySelector('[data-foco="chat-texto-' + ia + '"]')?.focus();
-          } }, 'Continuar edição'))) : null),
+          } }, 'Continuar edição')),
+        andamentoPublicacao(m.edicao, chat)) : null),
     el('div', { class: 'chat-meta' }, el('span', {}, daIA ? nomeDaIA(ia) : 'Você'),
       el('time', { datetime: Number.isFinite(quando.getTime()) ? quando.toISOString() : null }, horaDaMensagem(m.em))));
 }
@@ -1349,6 +1407,8 @@ function abaChat(d, parte) {
     'aria-disabled': String(ocupado), value: 'conversa' }, chat.enviando === 'conversa' ? 'Enviando…' : 'Enviar');
   const editar = el('button', { type: 'submit', 'data-foco': 'chat-editar', disabled: ocupado, value: 'edicao' },
     chat.enviando === 'edicao' ? 'Editando…' : chat.edicaoAnterior ? 'Continuar edição' : 'Editar projeto');
+  const publicar = el('button', { type: 'submit', 'data-foco': 'chat-publicar', disabled: ocupado, value: 'publicacao' },
+    chat.enviando === 'publicacao' ? 'Preparando publicação…' : 'Editar e publicar');
   const limpar = botao('Limpar histórico', { ia }, {
     rota: '/api/chat/limpar', classe: 'leve', rotuloLongo: 'Limpar histórico com o ' + nome,
     pergunta: 'Apagar o histórico com o ' + nome + '? A conversa não pode ser recuperada.', extra: { disabled: ocupado },
@@ -1368,7 +1428,7 @@ function abaChat(d, parte) {
           el('span', { class: 'suave' }, 'Continuando a edição ' + chat.edicaoAnterior.slice(0, 8)),
           el('button', { class: 'leve', type: 'button', disabled: ocupado, onclick: () => { chat.edicaoAnterior = ''; desenhar(); } }, 'Nova edição')) : null,
         el('p', { class: 'suave', id: 'chat-dica' }, 'Enter envia. Shift+Enter quebra a linha.'),
-        el('div', { class: 'botoes' }, enviar, editar, limpar))))];
+        el('div', { class: 'botoes' }, enviar, editar, publicar, limpar))))];
 }
 
 /** Troca de IA (ou volta para a aba) recarrega o histórico dela; nunca mistura as conversas. */
@@ -1390,6 +1450,7 @@ async function carregarChat(ia, chat) {
     const r = await api('/api/chat?ia=' + encodeURIComponent(ia));
     if (conversas.get(ia) !== chat) return;
     chat.mensagens = Array.isArray(r.mensagens) ? r.mensagens : [];
+    if (chatEmTela === ia) atualizarPublicacoes();
   } catch (e) {
     if (conversas.get(ia) !== chat) return;
     if (e.status === 401) return abrirLogin('Sua sessão expirou. Entre para continuar.');
@@ -1411,15 +1472,20 @@ async function enviarChat(ia, caixa, contexto, modo = 'conversa') {
     document.querySelector('[data-foco="chat-texto-' + ia + '"]')?.focus();
     return;
   }
-  const edicaoAnterior = modo === 'edicao' ? chat.edicaoAnterior || '' : '';
+  const publicar = modo === 'publicacao';
+  if (publicar && !confirm(CONFIRMA_PUBLICAR)) return;
+  const editar = publicar || modo === 'edicao';
+  const edicaoAnterior = editar ? chat.edicaoAnterior || '' : '';
   chat.enviando = modo;
   chat.erro = '';
   desenhar();
   try {
-    const r = await api('/api/chat', { ia, texto, contextoDe, modo, edicaoAnterior }, modo === 'edicao' ? 430000 : 140000);
+    const r = await api('/api/chat', { ia, texto, contextoDe, modo: editar ? 'edicao' : 'conversa', edicaoAnterior,
+      publicar, autoriza: publicar }, editar ? 430000 : 140000);
     if (conversas.get(ia) !== chat) return;
     chat.mensagens = Array.isArray(r.mensagens) ? r.mensagens : [];
-    if (modo === 'edicao' && chat.mensagens.at(-1)?.edicao) chat.edicaoAnterior = chat.mensagens.at(-1).edicao.id;
+    if (editar && chat.mensagens.at(-1)?.edicao) chat.edicaoAnterior = chat.mensagens.at(-1).edicao.id;
+    if (r.publicacao) (chat.publicacoes ||= {})[r.publicacao.id] = r.publicacao;
     if (rascunhos.get(caixa.dataset.foco) === caixa.value) rascunhos.delete(caixa.dataset.foco);
     if (rascunhos.get(contexto.dataset.foco) === contextoDe) rascunhos.delete(contexto.dataset.foco);
   } catch (e) {

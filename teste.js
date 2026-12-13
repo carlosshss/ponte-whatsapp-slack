@@ -5664,6 +5664,108 @@ test('coordenador: mantém os dois commits quando o Opus cai e integra apenas a 
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+test('publicação do chat: autoriza uma vez, persiste a fila e protege decisões de conflito', () => {
+  const fs = require('fs'), path = require('path'), os = require('os');
+  const { criarPublicacoesChat } = require('./publicacoes-chat');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-fila-'));
+  const id = '12001200-1212-1212-1212-121212121212';
+  let agora = Date.now();
+  const edicoes = path.join(tmp, 'edicoes');
+  const opcoes = { edicoes, pasta: path.join(tmp, 'fila'), agora: () => agora };
+  try {
+    fs.mkdirSync(path.join(edicoes, id), { recursive: true });
+    fs.writeFileSync(path.join(edicoes, id, 'edicao.json'), JSON.stringify({ id, ia: 'deepseek', base: '1234567890' }));
+    const fila = criarPublicacoesChat(opcoes);
+    assert.throws(() => fila.solicitar(id, false), /Autorize/);
+    assert.equal(fila.solicitar(id, true).situacao, 'fila');
+    assert.equal(fila.solicitar(id, true).id, id);
+    const [p] = criarPublicacoesChat(opcoes).fila();
+    const conflito = fila.atualizar(id, { recebidoEm: p.em, situacao: 'conflito', texto: 'Opus indisponível', tentarEm: agora + 60000 });
+    assert.equal(fila.fila().length, 0);
+    agora += 61000;
+    assert.equal(fila.fila()[0].id, id);
+    assert.equal(fila.decidir(id, 'tarefa').situacao, 'fila');
+    assert.equal(fila.fila()[0].decisao, 'tarefa');
+    assert.throws(() => fila.atualizar(id, { recebidoEm: conflito.em, situacao: 'integrando' }), /mudou/);
+    assert.equal(fila.publicadorAtivo(), false);
+    fila.registrarPulso();
+    assert.equal(fila.publicadorAtivo(), true);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('publicador do chat: integra uma correção, testa antes de mover o master e solicita só os reinícios afetados', async () => {
+  const fs = require('fs'), path = require('path'), os = require('os');
+  const { execFileSync } = require('child_process');
+  const { criarPublicacoesChat } = require('./publicacoes-chat');
+  const { criarPublicador } = require('./publicador-chat');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-publicador-'));
+  const base = path.join(tmp, 'repo'), edicoes = path.join(tmp, 'edicoes');
+  const id = '12001200-1212-1212-1212-121212121212', revisao = '22001200-1212-1212-1212-121212121212';
+  const fila = criarPublicacoesChat({ edicoes, pasta: path.join(tmp, 'fila') });
+  const git = (...arg) => execFileSync('git', arg, { cwd: base, encoding: 'utf8' }).trim();
+  try {
+    fs.mkdirSync(path.join(base, 'node_modules'), { recursive: true });
+    fs.writeFileSync(path.join(base, '.gitignore'), 'node_modules\n/tarefa.txt\n');
+    fs.writeFileSync(path.join(base, 'ia.js'), "require('./responder');\n");
+    fs.writeFileSync(path.join(base, 'zap.js'), "require('./outro');\n");
+    fs.writeFileSync(path.join(base, 'responder.js'), 'module.exports = 0;\n');
+    fs.copyFileSync(path.join(__dirname, 'coordenador.js'), path.join(base, 'coordenador.js'));
+    git('init', '-b', 'master');
+    git('config', 'user.name', 'Teste');
+    git('config', 'user.email', 'teste@example.test');
+    git('config', 'commit.gpgsign', 'false');
+    git('config', 'core.autocrlf', 'false');
+    git('add', '.');
+    git('commit', '-m', 'Inicial');
+    const inicial = git('rev-parse', 'HEAD');
+    for (const [edicao, valor] of [[id, 1], [revisao, 2]]) {
+      const dir = path.join(edicoes, edicao);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'edicao.json'), JSON.stringify({ id: edicao, base: inicial, ia: 'codex' }));
+      fs.writeFileSync(path.join(base, 'responder.js'), 'module.exports = ' + valor + ';\n');
+      fs.writeFileSync(path.join(dir, 'alteracoes.patch'), 'Ponte-base: ' + inicial + '\n\n' + git('diff', '--full-index') + '\n');
+    }
+    fs.writeFileSync(path.join(base, 'responder.js'), 'module.exports = 0;\n');
+    const passos = [];
+    let versao = inicial.slice(0, 10);
+    const executar = async (exe, args, o) => {
+      if (exe === 'ssh') {
+        const [, acao, n] = args.at(-1).match(/publicacoes-chat\.js (\w+)(?: (\S+))?/);
+        if (acao === 'versao') return JSON.stringify({ commit: versao });
+        if (acao === 'fila') return JSON.stringify(fila.fila());
+        if (acao === 'patch') return fila.patch(n).toString();
+        if (acao === 'atualizar') return JSON.stringify(fila.atualizar(n, JSON.parse(o.input)));
+        if (acao === 'reparar') { passos.push('corrigiu'); return JSON.stringify({ id: revisao }); }
+      }
+      if (exe === process.execPath && args[0].endsWith('publicar.js')) {
+        if (args.includes('--candidato')) {
+          assert.equal(git('rev-parse', 'HEAD'), inicial);
+          passos.push('testou no S20');
+          if (!passos.includes('corrigiu')) throw Error('os testes falharam no celular');
+        } else {
+          const candidato = args[args.indexOf('--esperado') + 1];
+          assert.equal(git('rev-parse', 'HEAD'), candidato);
+          assert.deepEqual(args.slice(-2), ['--reiniciar-servicos', 'ia']);
+          versao = candidato.slice(0, 10);
+          passos.push('publicou');
+        }
+        return '';
+      }
+      return execFileSync(exe, args, { cwd: o.cwd, env: o.env, encoding: 'utf8', stdio: 'pipe' });
+    };
+    fila.solicitar(id, true);
+    const publicador = criarPublicador({ base, pasta: path.join(tmp, 'work'), executar });
+    const reparo = await publicador.processar((await publicador.fila())[0]);
+    assert.equal(reparo.situacao, 'fila', reparo.texto);
+    assert.equal(reparo.edicao, revisao);
+    assert.equal(git('rev-parse', 'HEAD'), inicial);
+    const r = await publicador.processar((await publicador.fila())[0]);
+    assert.equal(r.situacao, 'publicada', r.texto);
+    assert.deepEqual(passos, ['testou no S20', 'corrigiu', 'testou no S20', 'publicou']);
+    assert.equal(git('show', 'HEAD:responder.js'), 'module.exports = 2;');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test('chat: erro do provedor mantém o histórico e volta com mensagem amigável', async () => {
   const fs = require('fs'), os = require('os'), path = require('path');
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-chat-erro-'));
@@ -5733,6 +5835,7 @@ test('painel: /api/chat exige sessão e csrf, envia, separa por IA, limpa e não
   fs.writeFileSync(path.join(base, 'painel-senha.json'), JSON.stringify(hashSenha('senha-de-teste-123')));
   const pedidos = [];
   const idEdicao = '12121212-1212-1212-1212-121212121212';
+  const publicacoes = [];
   const painel = criarPainel({
     base, estado: {}, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas: null,
     tiposAvisos: {}, host: '127.0.0.1', porta: 0,
@@ -5740,6 +5843,11 @@ test('painel: /api/chat exige sessão e csrf, envia, separa por IA, limpa e não
     edicoesChat: {
       editar: async (ia, entrada) => ({ texto: ia + ' editou ' + entrada, edicao: { id: idEdicao, arquivos: ['codigo.js'] } }),
       patch: (id) => { assert.equal(id, idEdicao); return Buffer.from('diff --git a/codigo.js b/codigo.js'); },
+    },
+    publicacoesChat: {
+      solicitar: (id, autorizou) => { assert.equal(id, idEdicao); assert.equal(autorizou, true); publicacoes.push(id); return { id, situacao: 'fila' }; },
+      estado: (id) => publicacoes.includes(id) ? { id, situacao: 'fila' } : null,
+      publicadorAtivo: () => true,
     },
   });
   const srv = painel.iniciar();
@@ -5782,6 +5890,13 @@ test('painel: /api/chat exige sessão e csrf, envia, separa por IA, limpa e não
     const patch = await pedir(urlPatch, { headers: { cookie } });
     assert.match(patch.headers.get('content-disposition'), /^attachment/);
     assert.match(await patch.text(), /^diff --git/);
+    assert.equal((await post({ ia: 'deepseek', texto: 'edite', modo: 'edicao', publicar: true })).status, 400);
+    assert.equal(publicacoes.length, 0);
+    const autorizado = await post({ ia: 'deepseek', texto: 'edite', modo: 'edicao', publicar: true, autoriza: true });
+    assert.equal(autorizado.status, 200);
+    assert.equal((await autorizado.json()).publicacao.situacao, 'fila');
+    const rFila = await pedir('/api/chat/publicacoes?ids=' + idEdicao, { headers: { cookie } });
+    assert.deepEqual(await rFila.json(), { publicacoes: [{ id: idEdicao, situacao: 'fila' }], publicadorAtivo: true });
     // limpar só a IA pedida
     const limpar = await pedir('/api/chat/limpar', { method: 'POST', headers: { cookie, 'content-type': 'application/json', 'x-csrf': sessao.csrf }, body: JSON.stringify({ ia: 'claude' }) });
     assert.equal(limpar.status, 200);

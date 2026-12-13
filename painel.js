@@ -24,7 +24,7 @@ function conferirSenha(senha, reg) {
 }
 
 const fluxo = require('./fluxo');
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, agentes = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
+function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const PASTA = path.join(base, 'painel-web');
   const chats = require('./chats').criarChats({ base, perguntar: perguntarIA, editar: edicoesChat?.editar, log });
@@ -382,13 +382,35 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
         return res.end(patch);
       } catch (e) { return json(res, e.status || 500, { erro: e.status ? e.message : 'Não consegui ler o patch.' }); }
     }
+    if (url.pathname === '/api/chat/publicacoes') {
+      if (!publicacoesChat) return json(res, 503, { erro: 'Publicação pelo chat indisponível.' });
+      try {
+        if (req.method === 'GET') {
+          const ids = (url.searchParams.get('ids') || '').split(',').filter(Boolean).slice(0, 50);
+          return json(res, 200, { publicacoes: ids.map((id) => publicacoesChat.estado(id)).filter(Boolean), publicadorAtivo: publicacoesChat.publicadorAtivo() });
+        }
+        if (req.method === 'POST') {
+          if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+          const c = await lerCorpo(req, 4096);
+          const id = String(c?.id || '');
+          const p = c?.decisao ? publicacoesChat.decidir(id, c.decisao) : publicacoesChat.solicitar(id, c?.autoriza === true);
+          return json(res, 200, { publicacao: p });
+        }
+      } catch (e) { return json(res, e.status || 400, { erro: e.status ? e.message : 'Não consegui atualizar a publicação.' }); }
+    }
     if (url.pathname === '/api/chat' && req.method === 'POST') {
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       let c; try { c = await lerCorpo(req, 16384); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
       try {
-        return json(res, 200, await chats.enviar(String(c?.ia || ''), c?.texto, String(c?.contextoDe || ''), {
+        if (c?.publicar === true && (!publicacoesChat || c.modo !== 'edicao' || c.autoriza !== true)) {
+          return json(res, 400, { erro: 'Autorize a publicação e o reinício dos serviços afetados.' });
+        }
+        const r = await chats.enviar(String(c?.ia || ''), c?.texto, String(c?.contextoDe || ''), {
           modo: c?.modo, edicaoAnterior: String(c?.edicaoAnterior || ''),
-        }));
+        });
+        const edicao = r.mensagens.at(-1)?.edicao;
+        if (c?.publicar === true && edicao) r.publicacao = publicacoesChat.solicitar(edicao.id, true);
+        return json(res, 200, r);
       }
       catch (e) { return json(res, e.status || 500, { erro: e.message }); }
     }

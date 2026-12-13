@@ -35,7 +35,7 @@ Em 12/12 uma IA copiou a pasta dela por cima do que a outra tinha acabado de ins
 - Ele publica o master inteiro. Recusa se alguém tem mudança não salva na pasta principal, se outra publicação está em andamento, se o celular tem código que não está no git, ou se algum teste falha. Se a versão nova não subir, volta sozinho para a anterior.
 - **Recusou? Não force.** "Código que não está no git" quase sempre é uma melhoria aplicada pelo grupo Meu: traga esse arquivo para o master e publique de novo.
 - Não edite a pasta principal direto. Se editou, salve no git antes de parar: mudança solta trava a publicação de todos.
-- `ia.js`, `zap.js` e `vigia.js` são trocados mas não reiniciados; cada um precisa do próprio ok.
+- A estação de IA, o WhatsApp e o vigia só reiniciam se os serviços estiverem incluídos na autorização. No Chat, **Editar e publicar** e **Publicar edição** pedem essa autorização para a edição em andamento, e o publicador a transmite ao `publicar.js`.
 
 ## 3. Duas plataformas
 

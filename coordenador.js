@@ -8,6 +8,7 @@ const PROIBIDOS = new Set(['melhorias.js', 'senha-painel.js', 'painel-senha.json
 const ACOES = new Set(['criar', 'importar', 'codex', 'deepseek', 'testar', 'diff', 'aplicar', 'aceitar', 'rejeitar', 'descartar']);
 const WINDOWS = process.platform === 'win32';
 const [acao, id, ...descricao] = process.argv.slice(2);
+const conflitoPendente = (texto) => Object.assign(new Error(texto), { conflitoPendente: true });
 
 function lerConfig() {
   try { return JSON.parse(fs.readFileSync(path.join(BASE, 'config.json'), 'utf8')) || {}; }
@@ -133,22 +134,24 @@ async function integrar({ cop, multi, cfg, principal }) {
       const arquivos = git(revisao, ['diff', '--name-only', '--diff-filter=U', '-z']).split('\0').filter(Boolean);
       const escolha = acao === 'aceitar' ? descricao[0] : null;
       if (acao === 'aplicar' || escolha) {
-        if (!arquivos.length || git(revisao, ['diff', 'AUTO_MERGE', '--'])) throw new Error(pendente);
+        if (!arquivos.length || git(revisao, ['diff', 'AUTO_MERGE', '--'])) throw conflitoPendente(pendente);
         try {
           const { consultarOpus, resolverTrechos } = require('./conflitos-git');
           await resolverTrechos({ pasta: revisao, arquivos, escolha, decidir: (entrada) => consultarOpus(entrada, cfg, BASE) });
           git(revisao, ['--literal-pathspecs', 'add', '--', ...arquivos]);
         } catch (e) {
           const motivo = escolha ? 'A escolha exige resolução manual.' : 'A decisão do Opus ficou pendente.';
-          throw new Error(motivo + ' ' + e.message + '\n' + pendente);
+          throw conflitoPendente(motivo + ' ' + e.message + '\n' + pendente);
         }
       } else if (arquivos.length) {
-        throw new Error('Ainda há arquivos em conflito. ' + pendente);
+        throw conflitoPendente('Ainda há arquivos em conflito. ' + pendente);
       }
       if (rodarGit(revisao, ['diff', '--quiet'], [0, 1]).status !== 0) throw new Error('Adicione os arquivos resolvidos. ' + pendente);
       git(revisao, ['-c', 'core.whitespace=cr-at-eol', 'diff', '--cached', '--check']);
       const alterados = git(revisao, ['diff', '--cached', '--name-only', '-z']).split('\0').filter(Boolean);
-      if (testar(revisao, alterados)) throw new Error('A resolução falhou nos testes. ' + pendente);
+      if (process.env.PONTE_TESTES_NO_S20 !== '1' && testar(revisao, alterados)) {
+        throw conflitoPendente('A resolução falhou nos testes. ' + pendente);
+      }
       git(revisao, ['commit', '-m', 'Resolve conflito da tarefa ' + id + (acao === 'aplicar' ? ' pelo Claude Opus' : ' por decisão do dono')]);
     }
     const candidato = lerHead(revisao);
@@ -297,5 +300,5 @@ async function executar() {
 
 executar().catch((e) => {
   console.error('ERRO ' + (acao || 'coordenador') + ': ' + e.message);
-  process.exitCode = 1;
+  process.exitCode = e.conflitoPendente ? 3 : 1;
 });

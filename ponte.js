@@ -2087,6 +2087,7 @@ async function iniciarSlack() {
       edicoesChat: require('./edicoes-chat').criarEdicoesChat({
         base: BASE, perguntar: (nomeIA, entrada, sistema) => chatIA(nomeIA, entrada, undefined, sistema),
       }),
+      publicacoesChat: require('./publicacoes-chat').criarPublicacoesChat(),
       host: (cfg.painel && cfg.painel.host) || '0.0.0.0', porta: (cfg.painel && cfg.painel.porta) || 3998,
       https: !!process.env.PAINEL_HTTPS, hostsPermitidos: ((cfg.painel && cfg.painel.hosts) || []).map(String),
     }).iniciar();
