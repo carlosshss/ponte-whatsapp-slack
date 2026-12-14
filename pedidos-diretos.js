@@ -264,15 +264,31 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
       return '*Desempenho de pedidos desta conversa*\n'+(linhas.join('\n')||'Ainda não há amostras.')+
         '\nMeta de feedback inicial: até 3 s para pedidos demorados. Aceite do transporte não significa recibo de leitura. Consultas imediatas fora da fila não estão nesta medição.';
     }
-    const linha = (i) => '• *' + i.id + '* · ' + (ROTULO_TIPO[i.tipo] || 'Pedido') + ' · ' +
-      (i.cancelamentoPendente ? 'cancelamento solicitado; aguardando interrupção' : ROTULO[i.situacao] || 'desconhecido');
+    const historico=Array.isArray(estado.historicoAutorizacoes)?estado.historicoAutorizacoes:[];
+    const autorizacoesDoPedido=i=>historico.filter(a=>a.pedido===i.id);
+    const autorizacaoAtiva=a=>a.situacao==='consumida'||(a.situacao==='pendente'&&a.ate>agora());
+    function rotuloPedido(i) {
+      if (i.cancelamentoPendente) return 'cancelamento solicitado; aguardando interrupção';
+      if (i.situacao!=='aguardando_autorizacao') return ROTULO[i.situacao] || 'desconhecido';
+      const vinculadas=autorizacoesDoPedido(i);
+      if (!vinculadas.length) return 'aguarda autorização; situação da aprovação não disponível neste histórico';
+      const pendentes=vinculadas.filter(a=>a.situacao==='pendente'&&a.ate>agora()).length;
+      const consumidas=vinculadas.filter(a=>a.situacao==='consumida').length;
+      const encerradas=vinculadas.length-pendentes-consumidas;
+      const partes=[];
+      if (pendentes) partes.push(pendentes+' autorização(ões) pendente(s)');
+      if (consumidas) partes.push(consumidas+' em execução ou confirmação de resultado');
+      if (encerradas) partes.push(encerradas+' encerrada(s)');
+      if (vinculadas.some(a=>a.situacao==='indeterminada')) partes.push('resultado indeterminado; confira antes de repetir');
+      return partes.join('; ')+(pendentes?'; consulte autorizações pendentes':'')+'; aprovação não comprova conclusão da tarefa';
+    }
+    const linha = (i) => '• *' + i.id + '* · ' + (ROTULO_TIPO[i.tipo] || 'Pedido') + ' · ' + rotuloPedido(i);
     if (/^(?:pedidos ativos|tarefas ativas|o que esta rodando|o que estou aguardando)$/.test(t)) {
-      const historico=Array.isArray(estado.historicoAutorizacoes)?estado.historicoAutorizacoes:[];
       const ativos=meus.filter(i=>{
         if (['fila','rodando','retomavel'].includes(i.situacao)) return true;
         if (i.situacao!=='aguardando_autorizacao') return false;
-        const vinculadas=historico.filter(a=>a.pedido===i.id);
-        return !vinculadas.length || vinculadas.some(a=>a.situacao==='consumida'||(a.situacao==='pendente'&&a.ate>agora()));
+        const vinculadas=autorizacoesDoPedido(i);
+        return !vinculadas.length || vinculadas.some(autorizacaoAtiva);
       });
       return ativos.length?'*Pedidos ativos desta conversa*\n'+ativos.slice(-12).reverse().map(linha).join('\n')+'\nConsulte o ID para ver o próximo passo.':'Nenhum pedido ativo nesta conversa.';
     }
