@@ -214,6 +214,8 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     };
   }
 
+  function otimizarCarrinho(origem) { return inteligencia.otimizar(dados().itens,ofertasDaOrigem(origem),agora()); }
+
   async function buscarAoVivo(q, origem) {
     const local = buscar(q);
     if (!local) return null;
@@ -231,7 +233,8 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const leituraSaldo = saldo?.leituras?.saldo?.validaEm || null;
     return { ...local, ofertasAoVivo: vivo.ofertas.map(o=>({...o,historico:inteligencia.historico(historico,o)})),
       comparacao: inteligencia.avaliar(local.termo, vivo.ofertas, { livre, leituraSaldo }),
-      historicoGravado, lojasConsultadas: vivo.lojas, motivo: vivo.motivo || null };
+      historicoGravado, lojasConsultadas: vivo.lojas, motivo: vivo.motivo || null,
+      otimizacaoCarrinho: otimizarCarrinho(origem) };
   }
 
   const conferencias = new Set();
@@ -521,7 +524,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, buscarAoVivo, verificarRevisao, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos };
+  return { carrinho, buscar, buscarAoVivo, verificarRevisao, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos };
 }
 
 module.exports = { criarCompras };
