@@ -102,7 +102,7 @@ subir_espelho() {
   echo "espelho do GitHub subiu (laço pid $!)"
 }
 
-# Traz do GitHub os commits feitos direto lá e sobrescreve o local (T-0035), em laço de 5 min.
+# Traz do GitHub os commits feitos direto lá e põe na fila de publicação (T-0044), em laço de 15 s.
 sincronia_rodando() {
   [ -f s20/logs/sync.loop.pid ] || return 1
   pid_loop="$(cat s20/logs/sync.loop.pid 2>/dev/null || true)"

@@ -410,9 +410,8 @@ function criarAgente(d) {
     return true;
   }
   async function reiniciarPeloDono() {
-    const pend = d.correcaoPendente ? d.correcaoPendente() : null;
-    await noGrupo(`🔄 Reiniciando a ponte${pend ? ` para aplicar: ${pend.motivo}` : ''}. Volto em alguns minutos.`);
-    if (d.reiniciar) d.reiniciar(pend ? pend.motivo : 'pedido do dono');
+    await noGrupo('🔄 Reiniciando a ponte. Volto em alguns minutos.');
+    if (d.reiniciar) d.reiniciar('pedido do dono');
   }
   /** "sim" / "não" / texto livre logo depois de uma pergunta da ponte vira o comando que ela esperava. */
   function respostaRapida(texto) {
@@ -765,7 +764,7 @@ function criarAgente(d) {
         if (r && r !== true) await noGrupo(r);
         continue;
       }
-      // "reinicia": aplica a correção que a autocorreção deixou pronta (só com o ok do dono)
+      // "reinicia": só com o ok do dono
       if (!m.isForwarded && !m._data?.isForwarded && !m.hasQuotedMsg && /^(reinicia|reiniciar|reinicie|pode reiniciar|reinicia a ponte|reiniciar a ponte)$/.test(u.normalizarOpcao(m.body).replace(/[?!.]+$/, '').trim())) {
         tratadas.add(idDe(m));
         await reiniciarPeloDono();

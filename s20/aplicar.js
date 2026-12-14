@@ -6,7 +6,7 @@
  */
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), net = require('net');
 const { spawnSync } = require('child_process');
-const SOLTOS = new Set(['formatos.js', 'teste.js']); // a autocorreção escreve nestes
+const { criarFila, travaAbandonada } = require('../fila-publicacao');
 // trocáveis só para o ensaio com uma ponte de mentira
 const PONTE = process.env.PUB_NOME || 'ponte', PORTA = process.env.PUB_PORTA || 3999;
 const dorme = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -40,29 +40,33 @@ const vivo = (pid) => { try { process.kill(pid, 0); return true; } catch { retur
 function trocar(de, para) {
   fs.mkdirSync(path.dirname(para), { recursive: true });
   const tmp = para + '.novo'; fs.rmSync(tmp, { force: true }); fs.copyFileSync(de, tmp);
-  fs.chmodSync(tmp, SOLTOS.has(path.basename(para)) ? 0o600 : /\.sh$/.test(para) ? 0o500 : 0o400);
+  fs.chmodSync(tmp, /\.sh$/.test(para) ? 0o500 : 0o400);
   fs.renameSync(tmp, para);
 }
 
-/** A trava é de um publicador que morreu, ou passou de 20 minutos sem ninguém terminar: pode sair. */
-function travaAbandonada(dono, idadeMs, vivoPid) {
-  if (idadeMs > 20 * 60000) return true;
-  const pid = Number(dono && dono.pid);
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-  return !vivoPid(pid);
+/** Roda a suíte numa cópia do pacote e guarda o resultado pelo hash. Na instalação, commit que já passou não roda de novo. */
+function testarPacote({ fila, info, pacote, teste, modulos, limpaTeste = () => {}, instalar = false, rodar = spawnSync }) {
+  const hash = info.hash || '', antes = hash && fila.passou(hash) ? fila.teste(hash) : null;
+  if (instalar && antes) return { ...antes, pulou: true };
+  limpaTeste(); fs.mkdirSync(teste, { recursive: true });
+  for (const f of Object.keys(info.arquivos)) { const d = path.join(teste, f); fs.mkdirSync(path.dirname(d), { recursive: true }); fs.copyFileSync(path.join(pacote, f), d); }
+  try { fs.symlinkSync(modulos, path.join(teste, 'node_modules')); } catch { /* sem dependências a suíte acusa */ }
+  const env = { ...process.env }; delete env.PONTE_TRAVA; delete env.NODE_TEST_CONTEXT; // a suíte não pode mexer na trava de verdade
+  const t = rodar('node', ['teste.js'], { cwd: teste, env, encoding: 'utf8', timeout: 300000, maxBuffer: 5e7 });
+  limpaTeste();
+  const saida = String(t.stdout || ''), n = (k) => Number((saida.match(new RegExp('^. ' + k + ' (\\d+)$', 'm')) || [])[1] || 0);
+  const falhas = [...new Set(saida.split('\n').filter((l) => /^✖ .*\(/.test(l)).map((l) => l.replace(/ \([\d.]+ms\)$/, '')))].slice(0, 8);
+  const r = { ok: t.status === 0 && n('pass') > 0, passaram: n('pass'), falharam: n('fail'), desligados: n('skipped'), falhas: t.status === 0 || falhas.length ? falhas : ['a suíte não terminou'] };
+  return hash ? fila.gravarTeste(hash, r) : r;
 }
 
 async function principal({ pacote, quem, instalar }) {
-  const casa = process.env.HOME, P = path.join(casa, 'ponte'), trava = path.join(casa, 'ponte-work', 'publicando.trava');
+  const casa = process.env.HOME, P = path.join(casa, 'ponte'), fila = criarFila({ raiz: path.join(casa, 'ponte-work') });
   const info = JSON.parse(fs.readFileSync(path.join(pacote, 'PACOTE.json'), 'utf8')), diz = (x) => console.log(`${new Date().toTimeString().slice(0, 8)} ${x}`);
   const parou = (x) => { throw Object.assign(new Error(x), { recusa: true }); };
-  // Trava de quem morreu no meio (celular matou, ssh caiu) não pode bloquear a próxima publicação por 20 min (T-0028).
-  try {
-    const idade = Date.now() - fs.statSync(trava).mtimeMs;
-    let dono = null; try { dono = JSON.parse(fs.readFileSync(trava, 'utf8')); } catch { /* formato antigo */ }
-    if (travaAbandonada(dono, idade, vivo)) fs.rmSync(trava, { force: true });
-  } catch { /* livre */ }
-  try { fs.writeFileSync(trava, JSON.stringify({ quem, commit: info.commit, pid: process.pid }), { flag: 'wx' }); } catch { diz(`RECUSADO: já tem uma publicação em andamento: ${fs.readFileSync(trava, 'utf8')}`); return 1; }
+  // A mesma trava cobre integrar, testar e instalar: quem me chamou já está com ela e me passa a chave (T-0044).
+  const trava = fila.pegarTrava(quem, { commit: info.commit, chave: process.env.PONTE_TRAVA || '' });
+  if (!trava) { diz(`RECUSADO: já tem uma publicação em andamento: ${JSON.stringify(fila.donoDaTrava())}`); return 1; }
   const teste = path.join(casa, 'ponte-work', 'teste-' + info.commit);
   const limpaTeste = () => { try { fs.unlinkSync(path.join(teste, 'node_modules')); } catch { /* sem atalho */ } fs.rmSync(teste, { recursive: true, force: true }); };
   let podeLigar = true;
@@ -83,13 +87,9 @@ async function principal({ pacote, quem, instalar }) {
     const est = JSON.parse(fs.readFileSync(path.join(P, 'estado.json'), 'utf8'));
     if (((est.melhorias || {}).itens || []).some((i) => i.estado === 'fazendo')) parou('tem uma melhoria sendo feita agora.');
 
-    limpaTeste(); fs.mkdirSync(teste, { recursive: true });
-    for (const f of Object.keys(info.arquivos)) { const d = path.join(teste, f); fs.mkdirSync(path.dirname(d), { recursive: true }); fs.copyFileSync(path.join(pacote, f), d); }
-    fs.symlinkSync(path.join(P, 'node_modules'), path.join(teste, 'node_modules'));
-    const t = spawnSync('node', ['teste.js'], { cwd: teste, encoding: 'utf8', timeout: 300000, maxBuffer: 5e7 });
-    const passou = (t.stdout.match(/^. pass (\d+)$/m) || [])[1]; limpaTeste();
-    if (t.status !== 0) parou('os testes falharam no celular:\n' + t.stdout.split('\n').filter((l) => /^✖/.test(l)).slice(0, 8).join('\n'));
-    diz(`testes no celular: ${passou} passaram`);
+    const r = testarPacote({ fila, info, pacote, teste, modulos: path.join(P, 'node_modules'), limpaTeste, instalar });
+    if (!r.ok) parou('os testes falharam no celular:\n' + r.falhas.join('\n'));
+    diz(r.pulou ? `testes: o commit ${info.commit} já tinha passado (${r.passaram} testes, ${r.em}); não rodei de novo` : `testes no celular: ${r.passaram} passaram`);
     for (const e of ['ia', 'zap', 'vigia']) {
       if (mudam.includes(e + '.js') && !reinicios.includes(e)) diz(`ATENÇÃO: ${e}.js muda e precisa de reinício autorizado.`);
     }
@@ -177,7 +177,7 @@ async function principal({ pacote, quem, instalar }) {
     fs.writeFileSync(path.join(P, 'VERSAO.json'), JSON.stringify({ commit: info.commit, quem, ok: info.ok, reinicios, em: new Date().toISOString(), guardado: bk }, null, 1));
     diz(ficou.length ? `ATENÇÃO: alguém trocou depois de mim: ${ficou.join(', ')}` : `NO AR: versão ${info.commit}, pid ${pid}, conferida.`);
     return ficou.length ? 1 : 0;
-  } catch (e) { if (podeLigar && pidDe(PONTE) === 0 && instalar) { spawnSync('bash', ['s20/iniciar.sh'], { cwd: P, stdio: 'ignore', timeout: 60000 }); } diz((e.recusa ? 'RECUSADO: ' : 'ERRO: ') + e.message); return 1; } finally { limpaTeste(); fs.rmSync(trava, { force: true }); }
+  } catch (e) { if (podeLigar && pidDe(PONTE) === 0 && instalar) { spawnSync('bash', ['s20/iniciar.sh'], { cwd: P, stdio: 'ignore', timeout: 60000 }); } diz((e.recusa ? 'RECUSADO: ' : 'ERRO: ') + e.message); return 1; } finally { limpaTeste(); trava.soltar(); }
 }
-module.exports = { comparar, digital, ehProcesso, travaAbandonada };
+module.exports = { comparar, digital, ehProcesso, travaAbandonada, testarPacote };
 if (require.main === module) principal({ pacote: path.resolve(__dirname, '..'), quem: process.argv[2] || '?', instalar: process.argv[3] === 'instalar' }).then((c) => process.exit(c));

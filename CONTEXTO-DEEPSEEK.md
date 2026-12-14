@@ -485,3 +485,11 @@ Documento de origem: `Documents\Codex\2026-12-12\...\outputs\Financeiro-e-WhatsA
 - **Ação `lembrete`** (criar, mudar, feito, cancelar, listar): filtro em `util.acaoDoPedido`, execução em `compromissos.pedido`. A entrada da IA leva "Lembretes marcados". Só o dia basta; "em 40 minutos" = `umaVez`.
 - **Ação `melhorias`**: uma enquete por melhoria que espera o dono, em vez de mandar escrever "aplicar 27".
 - Conferido com a IA real (estação do S20, sem enviar nada): 7 frases, todas com a ação certa.
+
+## 47. 14/12/2026 — fila única de publicação (T-0044)
+- **Causa**: melhorias e autocorreção gravavam direto em `~/ponte` e o instalador recusava tudo; GitHub, Chat e agentes publicavam cada um por si (o GitHub com ok automático), e o publicador descartava o trabalho quando o master andava.
+- **`fila-publicacao.js`**: itens = commits (`~/ponte-work/fila-publicacao/itens`), trava `publicando.trava` com chave herdada (publicador → publicar.js → aplicar.js), `testes/<hash>.json`, lote testado que espera o ok (`lote.json`) e recados que a ponte entrega no grupo Meu.
+- **`publicador-chat.js`**: lotes; se a suíte do conjunto falha, junta um a um para achar o culpado; master que anda entra no trabalho feito. Quando o próprio código muda no master, ele sobe de novo sozinho.
+- **`resgatarDrift` (T-0043) saiu**: comparava o hash errado e "resgatava" quase todos os arquivos em dois commits no master a cada conferência. Agora só o que falta mesmo vai para `resgate-<data>`.
+- **Espelho**: `push --mirror` apagava no GitHub a branch que só existia lá. Agora só acrescenta.
+- **`melhorias`**: estado novo `publicando`; a sobra do pedido (`guardarResto`) só segue quando a parte entra no ar.

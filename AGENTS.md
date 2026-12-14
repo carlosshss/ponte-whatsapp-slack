@@ -21,19 +21,25 @@ lendo isto: estas regras vêm antes da sua tarefa.
 ## 2b. Trabalho em paralelo
 
 - Claude Code, Codex e DeepSeek podem atuar em qualquer parte do projeto, cada um com um ID, um branch e um worktree próprios. Dois agentes podem propor mudanças para o mesmo arquivo em seus respectivos worktrees.
-- Integre por merge com `node coordenador.js aplicar <id>`. O coordenador chama o Claude Opus quando o Git encontra um conflito. A revisão fica em um worktree isolado e preserva o histórico dos dois lados.
+- Quem integra ao master é a fila (2c). Para juntar dois trabalhos antes disso, use `node coordenador.js aplicar <id>` dentro do seu worktree. O coordenador chama o Claude Opus quando o Git encontra um conflito. A revisão fica em um worktree isolado e preserva o histórico dos dois lados.
 - Se a revisão precisar do Carlos, ele pode resolver e aceitar, rejeitar ou deixar o conflito pendente para tentar o Opus quando estiver disponível. Os comandos e os caminhos são mostrados pelo coordenador.
 - Antes de publicar, confira o que já está no Git e no S20. Valide as mudanças no S20.
 
-## 2c. Pôr código no celular: só pelo publicar.js (pedido do dono, 12/12/2026)
+## 2c. Pôr código no celular: só pela fila de publicação (pedido do dono, 12/12 e 14/12/2026)
 
 Em 12/12 uma IA copiou a pasta dela por cima do que a outra tinha acabado de instalar, e a ponte ficou fora do ar. Por isso:
 
-- **O único jeito de mudar código no S20 é `node publicar.js`.** Nada de `scp`, `tar`, `cat >` ou editar por ssh em `~/ponte`. Os arquivos de lá são somente leitura: "Permission denied" é de propósito. **Não use chmod para contornar.** Desde a T-0023/T-0024 ele roda **no próprio celular**, na cópia de trabalho `~/src/ponte`; rodar do notebook é o caminho antigo, que não é mais usado.
-- **Ordem** (tudo no S20, em `~/src/ponte`): trabalhe no seu branch → testes → traga o master para o seu branch → leve ao master (`git merge --ff-only`) → `node publicar.js --quem <você>` (só confere) → peça o ok do dono → `node publicar.js --quem <você> --ok-do-dono "<palavras dele>"`.
+- **O único jeito de mudar código no S20 é um commit na fila.** O `publicador-chat.js` é o único que consome a fila: junta os commits de todos os agentes sobre o master, testa o conjunto uma vez e instala pelo `publicar.js`. Nada de `scp`, `tar`, `cat >` ou editar por ssh em `~/ponte`. Os arquivos de lá são somente leitura: "Permission denied" é de propósito. **Não use chmod para contornar.** Desde a T-0023/T-0024 ele roda **no próprio celular**, na cópia de trabalho `~/src/ponte`; rodar do notebook é o caminho antigo, que não é mais usado.
+- **Ordem** (tudo no S20): trabalhe no seu branch, em worktree → testes → commit → `node fila-publicacao.js enfileirar --quem <você> --commit <branch> --titulo "o que muda, em português simples"`. Sem mais nada: o publicador junta, testa e pergunta ao dono no grupo Meu ("Publico agora?"). **Não leve ao master você mesmo.**
+- Se o dono já deu o ok na conversa com você, acrescente `--ok-do-dono "<palavras dele>"` (e `--reiniciar-servicos ia,zap,vigia` só se ele citou esses serviços). `node fila-publicacao.js listar` mostra a fila; `autorizar <lote> --ok-do-dono "<palavras dele>"` transmite um ok dado depois.
+- Para conferir antes: `node publicar.js --quem <você> --candidato <commit completo>` (o commit precisa incluir o master). Não troca nada no celular.
+- **Trava única** (`~/ponte-work/publicando.trava`): vale da junção à instalação. Quem chega depois espera.
+- **Testes por commit**: o resultado fica em `~/ponte-work/testes/<hash>.json`. Commit que já passou não roda a suíte de novo na instalação.
+- **Conflito**: merge normal; o que o Git não juntar vai ao Opus num worktree separado, e a solução só vale com a suíte passando. Sem solução, o master fica como estava, o trabalho vai para a branch `conflito-<data>` e o dono é avisado no WhatsApp.
+- **GitHub**: commit feito direto lá entra na fila como qualquer outro, **sem ok automático**. O espelho só acrescenta: nunca apaga nem força branch no GitHub.
 - **Cada reinício precisa de um ok novo.** Nunca invente nem reaproveite o texto do ok.
-- Ele publica o master inteiro. Recusa se alguém tem mudança não salva na pasta principal, se outra publicação está em andamento, se o celular tem código que não está no git, ou se algum teste falha. Se a versão nova não subir, volta sozinho para a anterior.
-- **Recusou? Não force.** "Código que não está no git" quase sempre é uma melhoria aplicada pelo grupo Meu: traga esse arquivo para o master e publique de novo.
+- A publicação é recusada se alguém tem mudança não salva na pasta principal, se a versão no ar tem commits que a nova não tem, ou se algum teste falha. Se a versão nova não subir, volta sozinho para a anterior.
+- **Nada é gravado direto em `~/ponte`**: as melhorias do grupo Meu e a autocorreção também viram commit e entram na fila (T-0044). Se mesmo assim aparecer código fora do Git, o `publicar.js` guarda numa branch `resgate-<data>` e avisa o dono. Recusou? Não force.
 - Não edite a pasta principal direto. Se editou, salve no git antes de parar: mudança solta trava a publicação de todos.
 - A estação de IA, o WhatsApp e o vigia só reiniciam se os serviços estiverem incluídos na autorização. No Chat, **Editar e publicar** e **Publicar edição** pedem essa autorização para a edição em andamento, e o publicador a transmite ao `publicar.js`.
 

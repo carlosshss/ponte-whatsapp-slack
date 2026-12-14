@@ -971,6 +971,9 @@ let opcoes = null;      // o que a ponte escreve no chat (OCR, andamento...)
 let lembretes = null;   // "remédio da manhã"
 const vivoAntes = Number(estado.slackVistoAte || 0) * 1000; // última vez que a ponte estava viva
 let acompanhamento = null;
+const publicacao = require('./fila-publicacao').criarFila(); // tudo o que muda o código entra por aqui
+const perguntaPublicacao = require('./fila-publicacao').criarPergunta({ fila: publicacao, log,
+  avisar: (texto) => agente.avisarNoGrupo(texto, { soGrupo: true }), perguntar: (titulo, opcoes) => agente.enqueteNoGrupo(titulo, opcoes) });
 let autocorrecao = null; // formatos novos: Claude Code analisa e corrige formatos.js
 let agente = null;      // pedidos no grupo do WhatsApp, respondidos pelo Sonnet
 let slackPronto = false;
@@ -1834,9 +1837,9 @@ async function iniciarSlack() {
       if (agente && agente.votar) { const rv = await agente.votar(opcao, 'grupo'); if (rv) return rv; }
       if (barbeiro) { const rb = await barbeiro.tocar(opcao, perguntarNoGrupo); if (rb) return rb; } // enquete do corte feita no grupo
       if (acompanhamento) { const r = await acompanhamento.comando(opcao); if (r) return r; }
+      const rp = perguntaPublicacao.tocar(opcao); if (rp) return rp;
       return melhorias ? melhorias.tocar(opcao) : null;
     },
-    correcaoPendente: () => (autocorrecao ? autocorrecao.pendente() : null),
     contatoPorApelido,
     contatoPorNumero,
     adicionarContato: (numero, apelido) => adicionarContato(numero, apelido, { por: 'grupo' }),
@@ -1856,7 +1859,7 @@ async function iniciarSlack() {
     },
   });
   autocorrecao = require('./autocorrecao').criarAutocorrecao({
-    base: BASE, cfg, log,
+    base: BASE, cfg, log, publicacao,
     avisar: async (texto, { titulo } = {}) => {
       try { await agente.avisarNoGrupo(texto); } catch (e) { log(`! aviso no grupo: ${e.message}`); }
       try { await avisarControle(texto); } catch { /* ignora */ }
@@ -2132,13 +2135,14 @@ async function iniciarSlack() {
   });
   if (ia.temCodex() || ia.temDeepseek()) log(`IA de reserva: ${[ia.temCodex() ? 'ChatGPT (Codex)' : '', ia.temDeepseek() ? 'DeepSeek' : ''].filter(Boolean).join(' → ')}.`);
   melhorias = require('./melhorias').criarMelhorias({
-    base: BASE, estado, salvarEstado, log, ia,
-    reiniciar: () => agente.reiniciarPeloDono(),
+    base: BASE, estado, salvarEstado, log, ia, publicacao,
     // só no grupo "Meu" (e no painel): nunca no número de avisos
     avisarGrupo: (texto, op) => (agente ? agente.avisarNoGrupo(texto, { ...op, soGrupo: true }) : Promise.resolve()),
     perguntar: (titulo, opcoes) => (agente ? agente.enqueteNoGrupo(titulo, opcoes) : Promise.resolve(false)),
     claude: claudeFundo,
   });
+  // Fila única de publicação: entrega os recados dela no grupo Meu, pergunta se pode publicar e fecha as melhorias que entraram no ar.
+  setInterval(() => { if (waPronto) perguntaPublicacao.tique().then(() => melhorias.conferirFila()).catch((e) => log('! fila de publicação: ' + e.message)); }, 20000).unref();
   acompanhamento = require('./acompanhamento').criarAcompanhamento({
     estado, salvarEstado,
     avisar: (texto) => agente.avisarNoGrupo(texto, { soGrupo: true }),

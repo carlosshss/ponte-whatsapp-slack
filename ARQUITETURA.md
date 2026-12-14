@@ -12,7 +12,7 @@ S20 (Termux + Ubuntu/proot)                                    Slack
     │  └── 3993 ──→ ia.js (proot) ──→ Claude Code, Codex CLI, DeepSeek (API)
     ├── painel.js 3998  (chat das 3 IAs, publicações, cofre, agenda, documentos)
     ├── vigia.js 3995   webhook.js 3996
-    └── publicador-chat.js  (fila → Git → testes → publicar.js)
+    └── publicador-chat.js  (fila única → Git → testes → publicar.js)
 
   Git: ~/git/ponte.git (bare, fonte da verdade)  +  ~/src/ponte (cópia de trabalho, master)
   Produção: ~/ponte (somente leitura; só o s20/aplicar.js troca)
@@ -28,7 +28,7 @@ S20 (Termux + Ubuntu/proot)                                    Slack
 | `painel.js` | 3998 | painel web (senha em `painel-senha.json`) |
 | `vigia.js` | 3995 | saúde, Healthchecks, sobe o que caiu |
 | `webhook.js` | 3996 | recebe eventos (Pluggy) com token |
-| `publicador-chat.js` | — | laço da fila de publicações: integra, testa e publica no próprio celular |
+| `publicador-chat.js` | — | publicador único: consome a fila em lotes, junta, testa e publica no próprio celular |
 | `s20/backup.sh` | — | backup diário dos dados e da sessão |
 
 O notebook não roda nada: guarda só um clone de leitura do Git.
@@ -59,8 +59,8 @@ O notebook não roda nada: guarda só um clone de leitura do Git.
 1. **Contato → Slack**: `zap.js` emite `mensagem` → `ponte` formata → `#wa-<apelido>` (+ mídia até 20 MB).
 2. **Slack → contato**: mensagem no canal → `ponte` envia pela estação (`POST /enviar`); `//` é nota e não sai.
 3. **Pedido no "Meu"**: mensagem → admin? cadeia : IA (`agente.js`) → ações (`conversar`, `pesquisar`, `melhorar`...) → resultado volta no grupo.
-4. **Edição pelo chat do painel**: IA escolhida (Claude/ChatGPT/DeepSeek) → cópia com Git próprio → testes → patch → fila → `publicador-chat.js` integra no `master`, roda a suíte e chama `publicar.js`.
-5. **Conflito**: `coordenador.js` tenta o **Opus**; sem ele, **Codex** e depois **DeepSeek**; se ninguém resolver, a decisão vai para o dono no painel.
+4. **Edição pelo chat do painel**: IA escolhida (Claude/ChatGPT/DeepSeek) → cópia com Git próprio → testes → patch → fila → `publicador-chat.js` integra no `master`, roda a suíte e chama `publicar.js`. Agentes, GitHub, melhorias e autocorreção entram pela mesma porta: um commit em `fila-publicacao.js`.
+5. **Conflito**: o publicador (e o `coordenador.js`) tenta o **Opus**; sem ele, **Codex** e depois **DeepSeek**; se ninguém resolver, o master fica intacto, o trabalho vai para `conflito-<data>` e o dono é avisado (edição do Chat: ele decide no painel).
 6. **Avisos**: mensagem do dono → cadeia → (se `avisosOperacoes`) IA no próprio número.
 
 ## Módulos que importam
@@ -72,7 +72,8 @@ O notebook não roda nada: guarda só um clone de leitura do Git.
 | [canais.js](canais.js) | roteador admin x IA |
 | [melhorias.js](melhorias.js) | ciclo de mudança com cópia de teste |
 | [publicar.js](publicar.js) / [s20/aplicar.js](s20/aplicar.js) | publicar e instalar com trava, backup, teste antes e volta atrás |
-| [publicador-chat.js](publicador-chat.js) / [publicacoes-chat.js](publicacoes-chat.js) | fila de publicações do chat e o laço que a executa |
+| [fila-publicacao.js](fila-publicacao.js) | fila única, trava, resultado dos testes por commit, lote que espera o ok |
+| [publicador-chat.js](publicador-chat.js) / [publicacoes-chat.js](publicacoes-chat.js) | o laço que executa a fila / pedidos vindos do chat do painel |
 | [edicoes-chat.js](edicoes-chat.js) | edição de código pelas três IAs, em cópia com Git |
 | [chats.js](chats.js) / [conflitos-git.js](conflitos-git.js) | conversas das IAs e resolução de conflito (Opus → Codex → DeepSeek) |
 | [avisos.js](avisos.js) / [avisos-baileys.js](avisos-baileys.js) | número de avisos (Baileys é o motor padrão) |

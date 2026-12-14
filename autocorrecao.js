@@ -1,15 +1,16 @@
 // Autocorreção: quando chega uma mensagem num formato que a ponte não sabe ler,
 // o caso é guardado e mandado ao Claude Code para analisar e corrigir formatos.js.
-// Se a correção passar na checagem e nos testes, a ponte avisa no grupo "Meu"
-// que precisa reiniciar e explica o motivo. O reinício só acontece com o ok do dono.
+// Ele trabalha num worktree do Git (T-0044): se a correção passar na checagem e nos testes, vira
+// commit e entra na fila de publicação. Só entra no ar com o ok do dono.
 
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { acharClaude, perguntarAoClaude } = require('./rascunho');
+const { abrirArvore, versaoNoAr, marca, REPO } = require('./fila-publicacao');
 
 const INSTRUCOES = `Você corrige a "ponte" WhatsApp⇄Slack (Node.js, whatsapp-web.js) quando chega uma mensagem num formato que ela não sabe ler.
 Você recebe o caminho de um arquivo JSON com os dados crus (_data) dessa mensagem.
@@ -23,11 +24,16 @@ CORRIGIDO: <em português simples, o que o formato era e o que a ponte passa a e
 ou
 NAO_CORRIGI: <motivo, em português simples>`;
 
-function criarAutocorrecao({ base, cfg, log, avisar }) {
+/** Código de saída da suíte, sem parar a ponte enquanto ela roda. */
+const rodarSuite = (pasta, env) => new Promise((ok) => {
+  const p = spawn(process.execPath, ['teste.js'], { cwd: pasta, env, stdio: 'ignore', timeout: 5 * 60000, windowsHide: true });
+  p.on('close', (c) => ok(c === 0 ? 0 : 1)); p.on('error', () => ok(1));
+});
+
+function criarAutocorrecao({ base, cfg, log, avisar, publicacao = null, repo = REPO, perguntar = perguntarAoClaude, acharExe = acharClaude, suite = rodarSuite }) {
   const pasta = path.join(base, 'casos-formato');
   const arqVistos = path.join(pasta, 'vistos.json');
   let fila = Promise.resolve();
-  let pendente = null; // { motivo } quando há correção esperando reinício
 
   const lerVistos = () => { try { return JSON.parse(fs.readFileSync(arqVistos, 'utf8')); } catch { return {}; } };
   const hash = (f) => { try { return crypto.createHash('sha1').update(fs.readFileSync(f)).digest('hex'); } catch { return ''; } };
@@ -63,51 +69,52 @@ function criarAutocorrecao({ base, cfg, log, avisar }) {
     } catch (e) { log(`! autocorreção: não consegui registrar o caso: ${e.message}`); }
   }
 
+  /** Trabalha num worktree do Git, nunca na pasta da ponte. O que der certo vira commit e entra na fila de publicação. */
   async function corrigir(arq, tipo, contato) {
     if (cfg.autocorrecao === false) return;
-    const exe = acharClaude(cfg);
+    const exe = acharExe(cfg);
     if (!exe) return;
-    const alvos = ['formatos.js', 'teste.js'].map((f) => path.join(base, f));
-    const copias = alvos.map((f) => (fs.existsSync(f) ? fs.readFileSync(f) : null));
-    const antes = hash(alvos[0]);
-    const restaurar = () => alvos.forEach((f, i) => { if (copias[i]) fs.writeFileSync(f, copias[i]); });
-    log(`autocorreção: Claude Code analisando o formato "${tipo}"...`);
-    let saida = '';
+    const de = versaoNoAr(base);
+    if (!publicacao || !de) { log('autocorreção: sem o Git da ponte neste aparelho; o caso fica guardado'); return; }
+    const arvore = abrirArvore({ repo, de, ramo: `t/autocorrecao-${path.basename(arq, '.json').slice(-12).replace(/[^\w]/g, '')}-${marca()}` });
+    const dentro = (f) => path.join(arvore.pasta, f);
     try {
-      saida = await perguntarAoClaude(exe, cfg.autocorrecaoModelo || 'sonnet',
-        `Caso: ${arq}\nTipo da mensagem: ${tipo}\nContato: ${contato}`, INSTRUCOES,
-        { ferramentas: 'Read,Edit,Grep,Glob', pasta: base, timeoutMs: 10 * 60000 });
-    } catch (e) {
-      restaurar();
-      log(`! autocorreção: o Claude Code falhou (${e.message})`);
-      return;
-    }
-    const linha = (saida.match(/(CORRIGIDO|NAO_CORRIGI)\s*:\s*(.+)/i) || []);
-    const mudou = hash(alvos[0]) !== antes;
-    if (!mudou || /NAO_CORRIGI/i.test(linha[1] || '')) {
-      restaurar();
-      log(`autocorreção: "${tipo}" não corrigido: ${linha[2] || 'sem mudança'}`);
-      await avisar(`🔎 Chegou de *${contato}* uma mensagem num formato que eu não sei ler (${tipo}). Tentei aprender sozinho, mas não deu: ${(linha[2] || 'não achei como ler').replace(/\.$/, '')}.\n_Fica guardado em casos-formato para eu ver depois._`);
-      return;
-    }
-    // checa: sintaxe e testes; se quebrar, volta como estava
-    const node = process.execPath;
-    const check = spawnSync(node, ['--check', alvos[0]], { cwd: base, encoding: 'utf8' });
-    const testes = check.status === 0 ? spawnSync(node, ['teste.js'], { cwd: base, encoding: 'utf8', timeout: 120000 }) : null;
-    if (check.status !== 0 || !testes || testes.status !== 0) {
-      restaurar();
-      log(`! autocorreção: a correção de "${tipo}" quebrou ${check.status !== 0 ? 'a sintaxe' : 'os testes'}; desfeita`);
-      await avisar(`🔎 Tentei aprender a ler o formato *${tipo}* (de ${contato}), mas a correção quebrou os testes, então desfiz.`);
-      return;
-    }
-    pendente = { motivo: linha[2] || `ler o formato ${tipo}`, tipo, quando: Date.now() };
-    log(`autocorreção: "${tipo}" corrigido: ${pendente.motivo}`);
-    await avisar(`🔧 *Aprendi um formato novo do WhatsApp* (de ${contato}).\n${pendente.motivo}\n\nPara valer, preciso *reiniciar a ponte* (leva uns minutos; o WhatsApp fica fora nesse tempo). Responda *reinicia* aqui quando puder.`, { titulo: 'Ponte: precisa reiniciar' });
+      // a pasta casos-formato é ignorada pelo Git: o caso (dado pessoal) não entra no commit
+      const caso = dentro(path.join('casos-formato', path.basename(arq)));
+      fs.mkdirSync(path.dirname(caso), { recursive: true }); fs.copyFileSync(arq, caso);
+      const antes = hash(dentro('formatos.js'));
+      log(`autocorreção: Claude Code analisando o formato "${tipo}"...`);
+      let saida = '';
+      try {
+        saida = await perguntar(exe, cfg.autocorrecaoModelo || 'sonnet',
+          `Caso: ${caso}\nTipo da mensagem: ${tipo}\nContato: ${contato}`, INSTRUCOES,
+          { ferramentas: 'Read,Edit,Grep,Glob', pasta: arvore.pasta, timeoutMs: 10 * 60000 });
+      } catch (e) { log(`! autocorreção: o Claude Code falhou (${e.message})`); return; }
+      const linha = (saida.match(/(CORRIGIDO|NAO_CORRIGI)\s*:\s*(.+)/i) || []);
+      if (hash(dentro('formatos.js')) === antes || /NAO_CORRIGI/i.test(linha[1] || '')) {
+        log(`autocorreção: "${tipo}" não corrigido: ${linha[2] || 'sem mudança'}`);
+        await avisar(`🔎 Chegou de *${contato}* uma mensagem num formato que eu não sei ler (${tipo}). Tentei aprender sozinho, mas não deu: ${(linha[2] || 'não achei como ler').replace(/\.$/, '')}.\n_Fica guardado em casos-formato para eu ver depois._`);
+        return;
+      }
+      const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
+      const check = spawnSync(process.execPath, ['--check', 'formatos.js'], { cwd: arvore.pasta, encoding: 'utf8' });
+      const testes = check.status === 0 ? await suite(arvore.pasta, env) : 1;
+      if (testes !== 0) {
+        log(`! autocorreção: a correção de "${tipo}" quebrou ${check.status !== 0 ? 'a sintaxe' : 'os testes'}; descartada`);
+        await avisar(`🔎 Tentei aprender a ler o formato *${tipo}* (de ${contato}), mas a correção quebrou os testes, então descartei.`);
+        return;
+      }
+      const motivo = linha[2] || `ler o formato ${tipo}`;
+      const commit = arvore.commit(['formatos.js', 'teste.js'], `autocorreção: ${motivo}`.slice(0, 200));
+      publicacao.enfileirar({ commit, quem: 'autocorrecao', origem: 'autocorrecao', titulo: `Formato novo: ${motivo}` });
+      log(`autocorreção: "${tipo}" corrigido e na fila (${commit.slice(0, 10)}): ${motivo}`);
+      await avisar(`🔧 *Aprendi um formato novo do WhatsApp* (de ${contato}).\n${motivo}\n\nJá está guardado e na fila. Quando passar nos testes eu pergunto se posso publicar.`);
+    } finally { arvore.fechar(); }
   }
 
   return {
     registrar,
-    pendente: () => pendente,
+    corrigir,
   };
 }
 

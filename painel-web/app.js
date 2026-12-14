@@ -1639,14 +1639,14 @@ function escreverMelhoria(pedido) {
 
 function cartaoMelhoria(x) {
   const status = { debate: x.esperaVoce ? 'Proposta para revisar' : 'Aguardando proposta', pronta: 'Pronta para aplicar',
-    fazendo: 'Em execução', falhou: 'Precisa de nova tentativa' };
+    fazendo: 'Em execução', publicando: 'Entrando no ar', falhou: 'Precisa de nova tentativa' };
   const texto = x.estado === 'debate' ? x.resposta : ['pronta', 'falhou'].includes(x.estado) ? x.resumo : '';
   const acoes = {
     debate: x.esperaVoce ? ['Autorizar execução', 'fazer'] : ['Pedir resposta novamente', 'pensar'],
     pronta: x.reinicio ? ['Aplicar e reiniciar', 'aplicar e reiniciar'] : ['Aplicar melhoria', 'aplicar'],
     falhou: ['Tentar de novo', 'fazer'],
   }[x.estado];
-  const somenteLeitura = x.estado === 'fazendo';
+  const somenteLeitura = x.estado === 'fazendo' || x.estado === 'publicando';
   return el('article', { class: 'cartao cartao-melhoria' },
     el('div', { class: 'melhoria-meta' }, el('span', { class: 'suave' }, '#' + x.id), etiqueta(status[x.estado] || x.rotulo, x.esperaVoce ? 'atencao' : 'info')),
     el('h4', { class: 'nome' }, x.titulo || x.texto || 'Melhoria ' + x.id),
@@ -1720,7 +1720,7 @@ const FASES_ARVORE = [
   ['no-ar', 'No ar', 'publicado'],
 ];
 const ESTADO_MELHORIA_FASE = {
-  debate: 'desenvolvimento', fazendo: 'desenvolvimento', pronta: 'testes', falhou: 'desenvolvimento',
+  debate: 'desenvolvimento', fazendo: 'desenvolvimento', pronta: 'testes', publicando: 'publicacao', falhou: 'desenvolvimento',
   aplicada: 'publicacao', descartada: 'pedido',
 };
 const SITUACAO_PUBLICACAO_FASE = {
@@ -1732,7 +1732,7 @@ function faseDoPedido(m, pub) {
   if (pub && SITUACAO_PUBLICACAO_FASE[pub.situacao]) return SITUACAO_PUBLICACAO_FASE[pub.situacao];
   return ESTADO_MELHORIA_FASE[m.estado] || 'pedido';
 }
-const ESTADO_MELHORIA_REAL={debate:'Em análise',fazendo:'Em desenvolvimento',pronta:'Pronta para decisão',falhou:'Falhou',aplicada:'Aplicada no registro',descartada:'Descartada'};
+const ESTADO_MELHORIA_REAL={debate:'Em análise',fazendo:'Em desenvolvimento',pronta:'Pronta para decisão',publicando:'Entrando no ar',falhou:'Falhou',aplicada:'Aplicada no registro',descartada:'Descartada'};
 function galhoArvore(m) {
   const situacao=m.faltaReiniciar?'Aguardando reinício':ESTADO_MELHORIA_REAL[m.estado]||m.estado||'Sem estado';
   return el('article',{class:'arvore-galho'},el('div',{class:'arvore-cabeca'},el('span',{class:'arvore-id'},'#'+m.id),

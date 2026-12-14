@@ -3,7 +3,7 @@ const normalizar = (v) => String(v ?? '').normalize('NFD').replace(/\p{M}/gu, ''
 const curto = (v, n = 120) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const moeda = (v) => typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '';
 const { ROTULO_TIPO } = require('./pedidos-diretos');
-const ativo = (s) => ['fila', 'rodando', 'andamento', 'pausada', 'fazendo', 'debate', 'pronta', 'retomavel'].includes(s);
+const ativo = (s) => ['fila', 'rodando', 'andamento', 'pausada', 'fazendo', 'debate', 'pronta', 'publicando', 'retomavel'].includes(s);
 function tarefasDoEstado(estado, melhorias = [], { dia, conversas = [], encomendas = [] } = {}) {
   const tarefas = [];
   for (const i of estado.pedidosDiretos?.itens || []) tarefas.push({ id: String(i.id), origem: 'WhatsApp', titulo: (ROTULO_TIPO[i.tipo] || 'Pedido') + ' ' + i.id,

@@ -1,5 +1,5 @@
 // Pedir melhorias da ponte pelo grupo "Meu": `melhoria <ideia>` abre uma CONVERSA (perguntas, opções, ajustes: `melhoria N <resposta>`); só com `fazer N` o Claude Code implementa, numa CÓPIA do código
-// (sem segredos, sem dados), roda os testes e SÓ muda a ponte de verdade quando você responde `aplicar N`.
+// (sem segredos, sem dados), roda os testes e a mudança vira um commit que entra na fila de publicação quando você responde `aplicar N` (T-0044: nada é gravado direto na ponte).
 // Limites: só mensagens suas no grupo "Meu" (nunca encaminhadas), 1 por vez (o resto entra na FILA, nada se perde), sem limite por dia (o dono pediu), só leitura/edição de arquivos
 // (sem comandos, sem internet), nada de reiniciar sozinho, backup antes de aplicar, melhorias.js e senha-painel.js ficam fora do alcance.
 const fs = require('fs');
@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const { guardarNaBranch, versaoNoAr, marca, REPO } = require('./fila-publicacao');
 
 const PROIBIDOS = new Set(['melhorias.js', 'senha-painel.js', 'painel-senha.json', 'publicar.js', 'aplicar.js']);
 const CODIGO = /\.(js|md|bat|vbs|html|css)$|^(package\.json|package-lock\.json|config\.exemplo\.json|segredos\.exemplo\.json|slack-manifest\.json)$/;
@@ -45,9 +46,9 @@ Regras: confira que a mudança fica ligada de ponta a ponta (código novo que ni
 const SISTEMA_REVISAO = `Você revisa uma alteração de código Node.js feita por outro modelo na "ponte" WhatsApp ⇄ Slack. Receberá o pedido e os blocos de alteração aplicados. Responda em português, no máximo 4 linhas: "OK" se está correto e seguro, ou os problemas reais (não produz o efeito pedido, código novo que ninguém chama, erro de lógica, quebra de algo existente, segredo exposto, execução de comando por mensagem). Sem elogios.`;
 
 // Como cada situação aparece para o dono (ele não é programador: nada de "debate" ou "falhou" nas mensagens).
-const ROTULO = { debate: '💭 conversando', fazendo: '⚙️ sendo feita', pronta: '✅ pronta', falhou: '⚠️ não deu certo', aplicada: '✔️ aplicada', descartada: '🗑️ descartada' };
-const NOME = { debate: 'em conversa', fazendo: 'sendo feita', pronta: 'pronta', falhou: 'com problema', aplicada: 'aplicada', descartada: 'descartada' };
-const ABERTAS = ['debate', 'fazendo', 'pronta', 'falhou'];
+const ROTULO = { debate: '💭 conversando', fazendo: '⚙️ sendo feita', pronta: '✅ pronta', falhou: '⚠️ não deu certo', publicando: '🚀 na fila para entrar no ar', aplicada: '✔️ aplicada', descartada: '🗑️ descartada' };
+const NOME = { debate: 'em conversa', fazendo: 'sendo feita', pronta: 'pronta', falhou: 'com problema', publicando: 'na fila para entrar no ar', aplicada: 'aplicada', descartada: 'descartada' };
+const ABERTAS = ['debate', 'fazendo', 'pronta', 'publicando', 'falhou'];
 
 /** Texto para o dono: sem blocos de código, sem linhas que parecem programa, sem marcação, no máximo n caracteres. */
 function textoSimples(txt, n = 300) {
@@ -83,7 +84,7 @@ function lerProposta(txt) {
   return { titulo: parte('TITULO').replace(/["*_\n.]/g, '').slice(0, 45).trim(), muda: parte('MUDA') || (/^[*_\s]*(TITULO|PERGUNTA)/im.test(t) ? '' : t), depois: vazio(parte('DEPOIS')).slice(0, 4000), pergunta: vazio(parte('PERGUNTA')).slice(0, 300) };
 }
 
-function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, reiniciar = null, perguntar = async () => false, ia = null, log = () => {} }) {
+function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, perguntar = async () => false, ia = null, log = () => {}, publicacao = null, repo = REPO }) {
   const arqConfig = path.join(base, 'config.json');
   // Configuração é opcional: sem arquivo (ou com JSON quebrado) usa os padrões, sem derrubar a ponte no boot.
   let cfg = {};
@@ -93,7 +94,7 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, reini
   const M = (estado.melhorias = estado.melhorias || { seq: 0, itens: [] });
   M.itens = M.itens || [];
   const INICIO = Date.now(); // o que foi aplicado depois disto só vale quando a ponte reiniciar
-  const faltaReiniciar = (i) => i.estado === 'aplicada' && i.reinicio !== false && Number(i.aplicadaEm) >= INICIO;
+  const faltaReiniciar = (i) => i.estado === 'aplicada' && !i.fila && i.reinicio !== false && Number(i.aplicadaEm) >= INICIO; // pela fila, aplicada já é no ar
   /** Uma mensagem só, no grupo: o texto já diz como responder por escrito, e a enquete (se der) permite só tocar. */
   async function avisar(titulo, texto, { opcoes = [], sim = null, nao = null, livre = null } = {}) {
     await avisarGrupo(texto, livre ? { rapida: { livre } } : sim || nao ? { rapida: { sim, nao } } : {});
@@ -278,6 +279,7 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, reini
     rodando = true;
     const pre = dirBackup(`${item.id}-antes`);
     try {
+      item.versao = versaoNoAr(base); // a mudança nasce desta versão; se a ponte andar, o Git junta as duas
       const vivos = arquivosCodigo(base); const antes = hashes(base);
       const cop = dirCopia(item.id);
       fs.rmSync(cop, { recursive: true, force: true }); fs.mkdirSync(cop, { recursive: true });
@@ -363,8 +365,8 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, reini
       const oQue = textoSimples(String(item.resumo).split(/\n?Revis[aã]o do Claude:/)[0], 320) || 'Alteração feita.';
       // arquivos, testes e quem fez ficam no painel e no log; aqui só o que ajuda a decidir
       log(`melhoria ${item.id} pronta [${item.via}]: ${mudou.join(', ')}; ${checks}; testes: ${testes}`);
-      const usar = item.reinicio && reiniciar ? 'Aplicar e reiniciar' : 'Aplicar';
-      await avisar(`${nomeDe(item)}: começo a usar?`, `✅ ${cabeca(item)}\nFicou pronta${/^\d+ passam/.test(testes) ? ' e testada' : ', mas ⚠️ não consegui testar'}. ${item.proposta || oQue}${aviso ? '\n' + aviso : ''}\n\nComeço a usar?${usar === 'Aplicar' ? '' : ' Eu reinicio e fico uns 2 minutos fora do ar.'} ${COMO}`,
+      const usar = 'Aplicar e reiniciar'; // publicar sempre reinicia a ponte
+      await avisar(`${nomeDe(item)}: começo a usar?`, `✅ ${cabeca(item)}\nFicou pronta${/^\d+ passam/.test(testes) ? ' e testada' : ', mas ⚠️ não consegui testar'}. ${item.proposta || oQue}${aviso ? '\n' + aviso : ''}\n\nComeço a usar? Depois do seu ok eu reinicio e fico uns 2 minutos fora do ar. ${COMO}`,
         { opcoes: [`${usar} ${item.id}`, `Mudar ${item.id}`, `Descartar ${item.id}`], sim: `${usar.toLowerCase()} ${item.id}`, nao: `descartar ${item.id}` });
     } catch (e) {
       item.estado = 'falhou'; item.resumo = String(e.message).slice(0, 200); salvarEstado();
@@ -378,21 +380,38 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, reini
       { opcoes: [`Tentar de novo ${item.id}`, `Mudar ${item.id}`, `Descartar ${item.id}`], sim: `fazer ${item.id}`, nao: `descartar ${item.id}` });
   }
 
+  /** Nada é gravado na ponte: a cópia vira um commit numa branch e entra na fila única. Com "aplicar e reiniciar" o toque já é o ok;
+   *  só com "aplicar", a fila testa e pergunta antes de publicar. */
   function aplicar(item, { eReiniciar = false } = {}) {
     const cop = dirCopia(item.id);
     if (!fs.existsSync(cop)) return `🛠️ A cópia da melhoria ${item.id} não existe mais. Peça de novo.`;
-    for (const f of item.arquivos) { const vivo = path.join(base, f); const h = fs.existsSync(vivo) ? sha(vivo) : null; if (h !== item.antes[f]) return `🛠️ O arquivo ${f} mudou desde que preparei a melhoria ${item.id}. Para não sobrescrever, peça de novo.`; }
-    const bk = dirBackup(item.id); fs.mkdirSync(bk, { recursive: true });
-    for (const f of item.arquivos) if (fs.existsSync(path.join(base, f))) gravar(path.join(base, f), path.join(bk, f));
-    for (const f of item.arquivos) gravar(path.join(cop, f), path.join(base, f));
-    item.estado = 'aplicada'; item.aplicadaEm = Date.now(); salvarEstado();
-    log(`melhoria ${item.id} aplicada em: ${item.arquivos.join(', ')}; cópia anterior em ${bk}`);
-    guardarResto(item);
-    if (!item.reinicio) { setImmediate(seguirPartes); return `✅ ${cabeca(item)}: já está valendo.`; }
-    if (eReiniciar && reiniciar) { Promise.resolve(reiniciar()).catch((e) => log(`! reinício da melhoria ${item.id}: ${e.message}`)); return true; }
-    avisar('Reinicio agora?', `✅ ${cabeca(item)}: aplicada, mas só começa a valer depois que eu reiniciar (uns 2 minutos fora do ar).\n\nReinicio agora? Toque numa opção ou responda *sim* ou *não*.`,
-      { opcoes: ['Reiniciar agora', 'Reiniciar depois'], sim: 'reinicia', nao: 'reiniciar depois' }).catch((e) => log(`! aviso da melhoria ${item.id}: ${e.message}`));
-    return true; // a resposta já foi para o grupo
+    const de = item.versao || versaoNoAr(base);
+    // preparada antes desta regra (sem a versão anotada): só vale se os arquivos ainda são os mesmos
+    if (!item.versao) for (const f of item.arquivos) { const viva = path.join(base, f); const h = fs.existsSync(viva) ? sha(viva) : null; if (h !== item.antes[f]) return `🛠️ A ponte mudou desde que preparei a melhoria ${item.id}. Para não sobrescrever, peça de novo.`; }
+    if (!publicacao || !de) return `🛠️ Não achei o Git da ponte neste aparelho, então não apliquei a melhoria ${item.id}. Nada foi alterado.`;
+    let commit, naFila;
+    try {
+      commit = guardarNaBranch({ repo, de, ramo: `t/melhoria-${item.id}-${marca()}`, mensagem: `melhoria ${item.id}: ${nomeDe(item)}`,
+        conteudos: Object.fromEntries(item.arquivos.map((f) => [f, fs.readFileSync(path.join(cop, f))])) });
+      if (!commit) return `🛠️ A melhoria ${item.id} já está na ponte: não há nada para mudar.`;
+      naFila = publicacao.enfileirar({ commit, quem: 'melhorias', origem: 'melhoria', titulo: `Melhoria ${item.id} — ${nomeDe(item)}`, ok: eReiniciar ? `Aplicar e reiniciar ${item.id} (resposta do dono)` : '', extra: { melhoria: item.id } });
+    } catch (e) { log(`! melhoria ${item.id}: ${e.message}`); return `🛠️ Não consegui guardar a melhoria ${item.id} no Git. Nada foi alterado; tente de novo daqui a pouco.`; }
+    item.estado = 'publicando'; item.fila = naFila.id; item.commit = commit; salvarEstado();
+    log(`melhoria ${item.id}: commit ${commit.slice(0, 10)} na fila de publicação (${item.arquivos.join(', ')})`);
+    return eReiniciar ? `🚀 ${cabeca(item)}: entrou na fila. Testo junto com o que mais estiver esperando, publico e reinicio. Aviso quando estiver no ar.`
+      : `🚀 ${cabeca(item)}: entrou na fila. Quando passar nos testes eu pergunto se posso publicar.`;
+  }
+  /** Acompanha na fila as melhorias que saíram daqui. Também roda logo depois do reinício que as publicou. */
+  function conferirFila() {
+    if (!publicacao) return;
+    for (const i of M.itens.filter((x) => x.estado === 'publicando')) {
+      const f = publicacao.pegar(i.fila);
+      if (f && f.situacao === 'publicada') {
+        i.estado = 'aplicada'; i.aplicadaEm = f.em; salvarEstado(); guardarResto(i); setImmediate(seguirPartes);
+      } else if (!f || f.situacao === 'falhou' || f.situacao === 'conflito') { // a própria fila já avisou o dono
+        i.estado = 'falhou'; i.resumo = f && f.situacao === 'conflito' ? 'bateu de frente com outra mudança' : 'não passou na publicação'; salvarEstado();
+      }
+    }
   }
 
   const ultimoDe = (i) => ((i.hist || []).slice(-1)[0] || {}).de;
@@ -425,6 +444,7 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, reini
       const i = M.itens.find((x) => x.id === Number(m[1]));
       if (i) {
         if (i.estado === 'fazendo') return `🛠️ A melhoria ${i.id} está sendo feita. Quando terminar, me diga o que mudar.`;
+        if (i.estado === 'publicando') return `🚀 A melhoria ${i.id} está entrando no ar. Quando terminar, me diga o que mudar.`;
         if (i.estado === 'aplicada' || i.estado === 'descartada') { // já fechou: a correção vira outra, com a ligação guardada
           const extra = String(bruto).replace(/^\s*melhorias?\s*\d+\s*[:\-]?\s*/i, '').trim();
           const novo = `Continuação da melhoria ${i.id} (${NOME[i.estado]}), que pedia: "${String(i.texto).slice(0, 400)}". Agora: ${extra}`;
@@ -478,7 +498,7 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, reini
       i.estado = 'aplicada'; salvarEstado();
       return `✅ Melhoria ${i.id} marcada como aplicada.`;
     }
-    if ((m = t.match(/^descartar\s+(\d+)$/))) { const i = M.itens.find((x) => x.id === Number(m[1])); if (!i) return null; i.estado = 'descartada'; salvarEstado(); fs.rmSync(dirCopia(i.id), { recursive: true, force: true }); return `🗑️ Melhoria ${i.id} descartada.`; }
+    if ((m = t.match(/^descartar\s+(\d+)$/))) { const i = M.itens.find((x) => x.id === Number(m[1])); if (!i) return null; if (i.estado === 'publicando') return `🚀 A melhoria ${i.id} já está entrando no ar; não dá mais para descartar.`; i.estado = 'descartada'; salvarEstado(); fs.rmSync(dirCopia(i.id), { recursive: true, force: true }); return `🗑️ Melhoria ${i.id} descartada.`; }
     return null;
   }
   /** Toque numa enquete das melhorias. Devolve o texto da resposta, true (já respondi no grupo) ou null (não é minha). */
@@ -503,8 +523,8 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, reini
     return r ? { ok: true, texto: r === true ? '' : String(r).replace(/\*/g, '') } : { ok: false, texto: 'Escreva um pouco mais sobre o que você quer.' };
   }
   return {
-    comando, tocar, peloPainel, ocupado: () => rodando || pensando || fila.length > 0,
-    lista: () => M.itens.map((i) => ({ id: i.id, estado: i.estado, criado: i.criado, texto: String(i.texto || ''), titulo: i.titulo || '', reinicio: i.reinicio !== false, resumo: i.estado === 'pronta' && i.proposta ? i.proposta : String(i.resumo || '').slice(0, 200), arquivos: i.arquivos || [],
+    comando, tocar, peloPainel, conferirFila, ocupado: () => rodando || pensando || fila.length > 0,
+    lista: () => M.itens.map((i) => ({ id: i.id, estado: i.estado, criado: i.criado, texto: String(i.texto || ''), titulo: i.titulo || '', reinicio: true, resumo: i.estado === 'pronta' && i.proposta ? i.proposta : String(i.resumo || '').slice(0, 200), arquivos: i.arquivos || [],
       rotulo: faltaReiniciar(i) ? '⏳ aplicada, falta reiniciar' : ROTULO[i.estado] || i.estado, esperaVoce: esperaDono(i), faltaReiniciar: faltaReiniciar(i), testes: i.testes || '',
       resposta: i.estado === 'debate' && i.proposta ? i.proposta : i.estado === 'debate' ? semRodape(((i.hist || []).slice(-1)[0] || {}).de === 'claude' ? i.hist[i.hist.length - 1].txt : '').replace(/\*/g, '') : '',
       // A conversa aparece no painel: o dono vê o que pediu, o que foi proposto e os ajustes anteriores.

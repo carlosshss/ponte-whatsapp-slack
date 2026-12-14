@@ -970,7 +970,7 @@ test('webhook: recebe evento só com token e confere a assinatura da Pluggy', as
     const assinado = await fetch(alvo, { method: 'POST', headers: { 'content-type': 'application/json', 'x-pluggy-signature': 't=' + t + ',v1=' + v1 }, body: corpo });
     assert.equal(assinado.status, 200);
     const expirado = String(Number(t) - 301);
-    const futuro = String(Number(t) + 301);
+    const futuro = String(Number(t) + 360); // folga: com o celular carregado passa mais de 1 s até a conferência
     for (const hora of [expirado, futuro]) {
       const assinatura = crypto.createHmac('sha256', segredo).update(hora + '.' + corpo).digest('hex');
       const recusado = await fetch(alvo, { method: 'POST', headers: { 'x-pluggy-signature': 't=' + hora + ',v1=' + assinatura }, body: corpo });
@@ -2993,10 +2993,11 @@ test('melhorias no grupo: toque vale uma vez, só do dono; "sim" responde a últ
   assert.ok(!estado.perguntaRapida, 'depois de outra mensagem da ponte, "sim" não aplica nada');
 });
 
-test('melhorias: correção continua a mesma, aplicar pergunta do reinício e o painel usa os mesmos comandos', async () => {
+test('melhorias: aplicar vira commit na fila sem gravar na ponte, e o painel usa os mesmos comandos', async () => {
+  const r = repoDeEnsaio({ 'a.js': '1;\n' });
   const fs = require('fs'), os = require('os'), path = require('path');
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-mel2-'));
-  fs.writeFileSync(path.join(base, 'a.js'), '1;\n');
+  fs.writeFileSync(path.join(base, 'a.js'), '1;\n'); fs.writeFileSync(path.join(base, 'VERSAO.json'), JSON.stringify({ commit: r.inicial.slice(0, 10) }));
   const work = path.join(base, 'w'); fs.writeFileSync(path.join(base, 'config.json'), JSON.stringify({ melhoriasPasta: work, melhoriasBackupPasta: path.join(base, 'b') }));
   try {
     const sha = require('crypto').createHash('sha256').update('1;\n').digest('hex');
@@ -3005,15 +3006,15 @@ test('melhorias: correção continua a mesma, aplicar pergunta do reinício e o 
       { id: 2, texto: 'outra', estado: 'pronta', hist: [{ de: 'dono', txt: 'outra' }], arquivos: [] }] } };
     fs.mkdirSync(path.join(work, '1'), { recursive: true }); fs.writeFileSync(path.join(work, '1', 'a.js'), '2;\n');
     const grupo = [], enq = [];
-    const m = require('./melhorias').criarMelhorias({ base, estado, salvarEstado() {}, claude: async () => 'Vou mostrar nos dois lugares.\nPode fazer? Responda *fazer 2*.', avisarGrupo: async (t, op) => { grupo.push({ t, ...op }); }, perguntar: async (t, o) => { enq.push(o); return true; } });
-    assert.equal(m.tocar('Aplicar 1'), true);
-    await new Promise((ok) => setTimeout(ok, 20));
-    assert.equal(fs.readFileSync(path.join(base, 'a.js'), 'utf8'), '2;\n');
-    assert.match(grupo[0].t, /só começa a valer depois que eu reiniciar/); assert.equal(grupo[0].rapida.sim, 'reinicia');
-    assert.deepEqual(enq[0], ['Reiniciar agora', 'Reiniciar depois']);
-    assert.equal(m.lista()[0].faltaReiniciar, true);
-    assert.match(m.comando('melhorias'), /falta reiniciar: 1/);
-    assert.match(m.tocar('Reiniciar depois'), /próximo reinício/);
+    const m = require('./melhorias').criarMelhorias({ base, estado, salvarEstado() {}, publicacao: r.fila, repo: r.repo, claude: async () => 'Vou mostrar nos dois lugares.\nPode fazer? Responda *fazer 2*.', avisarGrupo: async (t, op) => { grupo.push({ t, ...op }); }, perguntar: async (t, o) => { enq.push(o); return true; } });
+    assert.match(m.tocar('Aplicar 1'), /entrou na fila.*pergunto se posso publicar/);
+    assert.equal(fs.readFileSync(path.join(base, 'a.js'), 'utf8'), '1;\n', 'a ponte não é tocada');
+    const [naFila] = r.fila.todos();
+    assert.equal(r.git('show', naFila.commit + ':a.js'), '2;'); assert.equal(naFila.ok, '', 'só "aplicar" não autoriza reiniciar');
+    assert.equal(r.git('rev-parse', 'master'), r.inicial); assert.equal(m.lista()[0].estado, 'publicando'); assert.match(m.comando('descartar 1'), /já está entrando no ar/);
+    m.conferirFila(); assert.equal(m.lista()[0].estado, 'publicando');
+    r.fila.atualizar(naFila.id, { situacao: 'publicada' }); m.conferirFila();
+    assert.equal(m.lista()[0].estado, 'aplicada'); assert.equal(m.lista()[0].faltaReiniciar, false);
     // corrigir uma pronta volta a conversar na MESMA, sem abrir outra
     grupo.length = 0;
     assert.equal(m.peloPainel('mudar', 2, 'quero nos dois').ok, true);
@@ -3022,7 +3023,7 @@ test('melhorias: correção continua a mesma, aplicar pergunta do reinício e o 
     assert.ok(!/fazer 2/.test(grupo[0].t) && /Vou mostrar nos dois lugares/.test(grupo[0].t), 'sem comando para decorar');
     assert.equal(grupo[0].rapida.sim, 'fazer 2');
     assert.equal(m.peloPainel('apagar', 2, '').ok, false); assert.equal(m.tocar('Tomei'), null);
-  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+  } finally { r.fim(); fs.rmSync(base, { recursive: true, force: true }); }
 });
 
 test('cofre: a chave sai da pasta sem perder itens, e nunca cria outra por cima', () => {
@@ -3074,11 +3075,12 @@ test('melhorias: pedido grande vai por partes, com nome, e a pronta pede uma dec
   const fs = require('fs'), os = require('os'), path = require('path');
   const { criarMelhorias, lerProposta } = require('./melhorias');
   assert.equal(lerProposta('Vou mudar o aviso.').muda, 'Vou mudar o aviso.');
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-mel3-')); fs.writeFileSync(path.join(base, 'a.js'), '1;\n');
+  const r = repoDeEnsaio({ 'a.js': '1;\n' });
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-mel3-')); fs.writeFileSync(path.join(base, 'VERSAO.json'), JSON.stringify({ commit: r.inicial.slice(0, 10) })); fs.writeFileSync(path.join(base, 'a.js'), '1;\n');
   fs.writeFileSync(path.join(base, 'config.json'), JSON.stringify({ melhoriasPasta: path.join(base, 'w'), melhoriasBackupPasta: path.join(base, 'b') }));
   try {
-    const estado = {}, grupo = [], enq = []; let reinicios = 0, resp = 'TITULO: Busca de preços\nMUDA: Cada produto mostra quando procurei e o que achei.\nDEPOIS: estoque só tocando; painel em abas';
-    const m = criarMelhorias({ base, estado, salvarEstado() {}, claude: async () => resp, avisarGrupo: async (t, op) => { grupo.push({ t, ...op }); }, perguntar: async (t, o) => { enq.push({ t, o }); return true; }, reiniciar: () => { reinicios++; } });
+    const estado = {}, grupo = [], enq = []; let resp = 'TITULO: Busca de preços\nMUDA: Cada produto mostra quando procurei e o que achei.\nDEPOIS: estoque só tocando; painel em abas';
+    const m = criarMelhorias({ base, estado, salvarEstado() {}, publicacao: r.fila, repo: r.repo, claude: async () => resp, avisarGrupo: async (t, op) => { grupo.push({ t, ...op }); }, perguntar: async (t, o) => { enq.push({ t, o }); return true; } });
     const esperar = async () => { for (let i = 0; i < 200 && (m.ocupado() || !grupo.length); i++) await new Promise((ok) => setTimeout(ok, 10)); };
     m.comando('melhoria arrumar precos, estoque e painel'); await esperar();
     assert.match(grupo[0].t, /Melhoria 1 — Busca de preços/); assert.match(grupo[0].t, /vou por partes/); assert.ok(!/TITULO|DEPOIS|estoque só/.test(grupo[0].t));
@@ -3086,14 +3088,16 @@ test('melhorias: pedido grande vai por partes, com nome, e a pronta pede uma dec
     const item = estado.melhorias.itens[0];
     fs.mkdirSync(path.join(base, 'w', '1'), { recursive: true }); fs.writeFileSync(path.join(base, 'w', '1', 'a.js'), '2;\n');
     Object.assign(item, { estado: 'pronta', arquivos: ['a.js'], reinicio: true, antes: { 'a.js': require('crypto').createHash('sha256').update('1;\n').digest('hex') } });
-    assert.equal(m.tocar('Aplicar e reiniciar 1'), true);
-    assert.equal(reinicios, 1); assert.equal(item.estado, 'aplicada');
+    assert.match(m.tocar('Aplicar e reiniciar 1'), /entrou na fila/);
+    const [naFila] = r.fila.todos(); assert.match(naFila.ok, /Aplicar e reiniciar 1/, 'o toque já é a autorização'); assert.equal(item.estado, 'publicando');
+    assert.equal(fs.readFileSync(path.join(base, 'a.js'), 'utf8'), '1;\n');
+    r.fila.atualizar(naFila.id, { situacao: 'publicada' }); m.conferirFila(); assert.equal(item.estado, 'aplicada');
     assert.equal(estado.melhorias.itens[1].texto, 'estoque só tocando; painel em abas', 'o resto não se perde');
     assert.equal(estado.melhorias.itens[1].continuar, true);
     grupo.length = 0; resp = 'TITULO: Cor\nPERGUNTA: Qual cor você prefere?';
     m.comando('melhoria mudar a cor do painel'); await esperar();
     assert.match(grupo[0].t, /Qual cor você prefere/); assert.equal(grupo[0].rapida.livre, 'melhoria 3');
-  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+  } finally { r.fim(); fs.rmSync(base, { recursive: true, force: true }); }
 });
 
 test('busca de preços: falha não muda a data do último sucesso e vira frase simples', async () => {
@@ -6577,4 +6581,225 @@ test('P0 W02: citação só utiliza texto da conversa corrente',async()=>{
  assert.equal(deBaileys(x,'a').texto,'texto de referência');assert.equal(deBaileys(x,'b'),null);
  assert.equal(await daMensagem({from:'a',hasQuotedMsg:true,getQuotedMessage:async()=>({from:'b',body:'privado'})}),null);
  assert.equal((await daMensagem({from:'a',hasQuotedMsg:true,getQuotedMessage:async()=>({fromMe:true,to:'a',body:'resposta'})})).texto,'resposta');
+});
+
+// ---------------------------------------------------------------- T-0044: fila única de publicação
+/** Repositório de mentira com master, para ensaiar a fila e o publicador sem encostar no de verdade. */
+function repoDeEnsaio(arquivos = { 'a.js': '1;\n', 'b.js': '1;\n' }) {
+  const fs = require('fs'), path = require('path'), os = require('os'), { execFileSync } = require('child_process');
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-fila-'))), repo = path.join(tmp, 'repo');
+  fs.mkdirSync(repo);
+  const git = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8', stdio: 'pipe' }).trim();
+  const escrever = (onde, dados) => { for (const [f, c] of Object.entries(dados)) { fs.mkdirSync(path.dirname(path.join(onde, f)), { recursive: true }); fs.writeFileSync(path.join(onde, f), c); } };
+  git('init', '-q', '-b', 'master');
+  for (const [k, v] of [['user.name', 'Teste'], ['user.email', 'teste@example.test'], ['commit.gpgsign', 'false'], ['core.autocrlf', 'false']]) git('config', k, v);
+  escrever(repo, { '.gitignore': 'node_modules\ncasos-formato/\n', ...arquivos });
+  git('add', '.'); git('commit', '-qm', 'Inicial');
+  const { criarFila, guardarNaBranch } = require('./fila-publicacao');
+  const fila = criarFila({ raiz: path.join(tmp, 'work') });
+  return { fs, path, tmp, repo, git, escrever, fila, inicial: git('rev-parse', 'HEAD'), recados: () => fila.recadosPendentes().map((r) => r.texto),
+    /** Commit numa branch, como um agente faz. */
+    ramo: (nome, conteudos, de = 'master') => guardarNaBranch({ repo, de, ramo: nome, conteudos, mensagem: nome, pasta: path.join(tmp, 'arvores') }),
+    fim: () => fs.rmSync(tmp, { recursive: true, force: true }) };
+}
+/** Publicador de verdade sobre o repositório de ensaio; só o publicar.js é de mentira. `aoTestar` pode recusar ou mexer no master. */
+function publicadorDeEnsaio(r, { aoTestar = () => {}, decidir = async () => { throw new Error('sem IA'); } } = {}) {
+  const { execFileSync } = require('child_process');
+  const passos = []; let noAr = r.inicial.slice(0, 10);
+  const executar = async (exe, args, o) => {
+    if (exe === 'ssh') return args.at(-1).includes(' versao') ? JSON.stringify({ commit: noAr }) : '[]';
+    if (exe === process.execPath && args[0].endsWith('publicar.js')) {
+      assert.equal(o.env.PONTE_TRAVA, r.fila.donoDaTrava().chave, 'a trava cobre testar e instalar');
+      const c = args[args.indexOf('--candidato') + 1];
+      if (args.includes('--candidato')) { passos.push('testa'); await aoTestar(c, (f) => r.git('show', c + ':' + f)); r.fila.gravarTeste(c, { ok: true }); }
+      else { const esperado = args[args.indexOf('--esperado') + 1]; assert.equal(r.git('rev-parse', 'master'), esperado); assert.ok(r.fila.passou(esperado), 'só instala o que passou'); noAr = esperado.slice(0, 10); passos.push('publica: ' + args[args.indexOf('--ok-do-dono') + 1]); }
+      return '';
+    }
+    return execFileSync(exe, args, { cwd: o.cwd, env: o.env, encoding: 'utf8', stdio: 'pipe' });
+  };
+  const p = require('./publicador-chat').criarPublicador({ base: r.repo, pasta: r.path.join(r.tmp, 'publicador'), executar, local: false, fila: r.fila, decidir });
+  return { p, passos, noAr: () => noAr };
+}
+
+test('fila: um lote junta vários agentes, testa uma vez e publica uma vez; sem ok espera o toque', async () => {
+  const r = repoDeEnsaio({ 'a.js': '1;\n', 'b.js': '1;\n', 'c.js': '1;\n' });
+  try {
+    const a = r.ramo('t/1', { 'a.js': '2;\n' }), b = r.ramo('t/2', { 'b.js': '2;\n' }), c = r.ramo('t/3', { 'c.js': '2;\n' });
+    const i1 = r.fila.enfileirar({ commit: a, quem: 'claude', titulo: 'Um', ok: 'pode instalar' });
+    const i2 = r.fila.enfileirar({ commit: b, quem: 'codex', titulo: 'Dois', ok: 'pode instalar' });
+    const i3 = r.fila.enfileirar({ commit: c, quem: 'github', titulo: 'Três' });
+    assert.equal(r.fila.enfileirar({ commit: c, quem: 'github' }).id, i3.id, 'o mesmo commit não entra duas vezes');
+    const e = publicadorDeEnsaio(r);
+    await e.p.ciclo();
+    assert.deepEqual(e.passos, ['testa', 'publica: pode instalar'], 'um teste e uma instalação para os dois');
+    assert.equal(r.git('show', 'master:a.js') + r.git('show', 'master:b.js') + r.git('show', 'master:c.js'), '2;2;1;');
+    assert.deepEqual([i1, i2, i3].map((i) => r.fila.pegar(i.id).situacao), ['publicada', 'publicada', 'fila']);
+    const master = r.git('rev-parse', 'master');
+    await e.p.ciclo();
+    assert.equal(r.fila.pegar(i3.id).situacao, 'aguardando');
+    assert.equal(r.git('rev-parse', 'master'), master, 'sem ok o master não anda');
+    assert.equal(e.passos.length, 3); assert.equal(await e.p.ciclo(), 0, 'e não fica testando de novo');
+    const n = r.fila.lote().n;
+    assert.equal(r.fila.autorizar(n + 1, 'Publicar'), null, 'ok de outro lote não vale');
+    const pergunta = require('./fila-publicacao').criarPergunta({ fila: r.fila, avisar: async () => {}, perguntar: async () => true });
+    assert.equal(pergunta.tocar('Sim caixa'), null);
+    assert.match(pergunta.tocar('Publicar lote ' + n), /Vou publicar/);
+    await e.p.ciclo();
+    assert.deepEqual(e.passos.slice(3), ['publica: Publicar lote ' + n + ' (toque do dono)'], 'o lote já testado não repete a suíte');
+    assert.equal(r.git('show', 'master:c.js'), '2;'); assert.equal(r.fila.pegar(i3.id).situacao, 'publicada');
+    assert.equal(r.git('worktree', 'list').split('\n').length, 1, 'não sobra worktree');
+    assert.equal(r.fila.donoDaTrava(), null);
+  } finally { r.fim(); }
+});
+
+test('fila: master que anda no meio dos testes entra no trabalho feito, sem descartar o lote', async () => {
+  const r = repoDeEnsaio();
+  try {
+    const a = r.ramo('t/1', { 'a.js': '2;\n' }); const i = r.fila.enfileirar({ commit: a, quem: 'claude', ok: 'sim, instala' });
+    let andou = false;
+    const e = publicadorDeEnsaio(r, { aoTestar: () => { if (andou) return; andou = true; r.escrever(r.repo, { 'b.js': '3;\n' }); r.git('commit', '-qam', 'outro agente'); } });
+    await e.p.ciclo();
+    assert.equal(r.fila.pegar(i.id).situacao, 'publicada', r.fila.pegar(i.id).texto);
+    assert.deepEqual(e.passos, ['testa', 'testa', 'publica: sim, instala']);
+    assert.equal(r.git('show', 'master:a.js') + r.git('show', 'master:b.js'), '2;3;', 'os dois trabalhos ficaram');
+  } finally { r.fim(); }
+});
+
+test('fila: a mudança que quebra os testes sai do lote e as outras seguem', async () => {
+  const r = repoDeEnsaio();
+  try {
+    const ruim = r.fila.enfileirar({ commit: r.ramo('t/1', { 'a.js': 'ruim\n' }), quem: 'deepseek', titulo: 'Ruim', ok: 'sim' });
+    const boa = r.fila.enfileirar({ commit: r.ramo('t/2', { 'b.js': '2;\n' }), quem: 'claude', titulo: 'Boa', ok: 'sim' });
+    const e = publicadorDeEnsaio(r, { aoTestar: (c, ler) => { if (ler('a.js') === 'ruim') throw new Error('RECUSADO: os testes falharam no celular:\n✖ a'); } });
+    await e.p.ciclo();
+    assert.equal(r.fila.pegar(ruim.id).situacao, 'falhou'); assert.equal(r.fila.pegar(boa.id).situacao, 'publicada');
+    assert.equal(r.git('show', 'master:a.js') + r.git('show', 'master:b.js'), '1;2;');
+    assert.ok(r.recados().some((t) => /Ruim.*quebrou testes/.test(t)));
+  } finally { r.fim(); }
+});
+
+test('conflito: o Opus resolve num worktree separado e a solução só vale com os testes passando', async () => {
+  const r = repoDeEnsaio();
+  try {
+    const x = r.ramo('t/1', { 'a.js': '2;\n' }), y = r.ramo('t/2', { 'a.js': '3;\n' });
+    r.fila.enfileirar({ commit: x, quem: 'claude', ok: 'sim' }); const i = r.fila.enfileirar({ commit: y, quem: 'codex', ok: 'sim' });
+    let visto = null;
+    const e = publicadorDeEnsaio(r, { decidir: async (t) => { visto = JSON.parse(t); return JSON.stringify(['2;\n3;\n']); } });
+    await e.p.ciclo();
+    assert.deepEqual([visto[0].atual, visto[0].base, visto[0].tarefa], ['2;\n', '1;\n', '3;\n'], 'a IA vê os dois lados e a origem');
+    assert.equal(r.fila.pegar(i.id).situacao, 'publicada', r.fila.pegar(i.id).texto);
+    assert.equal(r.git('show', 'master:a.js'), '2;\n3;');
+    assert.deepEqual(e.passos, ['testa', 'publica: sim'], 'a resolução testada é a mesma que publica');
+  } finally { r.fim(); }
+});
+
+test('conflito sem solução: master intacto, branch conflito-<data>, aviso e o resto da fila anda', async () => {
+  for (const caso of ['sem IA', 'solução quebra os testes']) {
+    const r = repoDeEnsaio();
+    try {
+      const y = r.ramo('t/2', { 'a.js': '3;\n' }), z = r.ramo('t/3', { 'b.js': '9;\n' });
+      r.escrever(r.repo, { 'a.js': '2;\n' }); r.git('commit', '-qam', 'master andou');
+      const i = r.fila.enfileirar({ commit: y, quem: 'github', titulo: 'Do GitHub', ok: 'sim' }), k = r.fila.enfileirar({ commit: z, quem: 'claude', ok: 'sim' });
+      const e = publicadorDeEnsaio(r, caso === 'sem IA' ? {} : { decidir: async () => JSON.stringify(['2;3;\n']), aoTestar: (c, ler) => { if (ler('a.js') === '2;3;') throw new Error('os testes falharam no celular:\n✖ a'); } });
+      await e.p.ciclo();
+      assert.equal(r.fila.pegar(i.id).situacao, 'conflito', caso); assert.equal(r.fila.pegar(k.id).situacao, 'publicada', caso);
+      assert.equal(r.git('show', 'master:a.js'), '2;', 'o conflito não entra no master');
+      const ramo = r.git('for-each-ref', '--format=%(refname:short)', 'refs/heads/conflito-*');
+      assert.match(ramo, /^conflito-\d{8}-\d{6}-/); assert.equal(r.git('rev-parse', ramo), y, 'o trabalho inteiro fica guardado');
+      assert.ok(r.recados().some((t) => t.includes(ramo) && /Nada mudou na ponte/.test(t)));
+      assert.equal(await e.p.ciclo(), 0, 'não insiste sozinho');
+    } finally { r.fim(); }
+  }
+});
+
+test('trava única: um por vez, quem tem a chave entra junto e trava de morto sai', () => {
+  const r = repoDeEnsaio(), fs = r.fs;
+  try {
+    const t = r.fila.pegarTrava('publicador'), arq = r.path.join(r.fila.raiz, 'publicando.trava');
+    assert.equal(r.fila.pegarTrava('codex'), null); assert.equal(r.fila.pegarTrava('codex', { chave: 'errada' }), null);
+    const filho = r.fila.pegarTrava('aplicar', { chave: t.chave }); assert.equal(r.fila.donoDaTrava().quem, 'aplicar');
+    filho.soltar(); assert.equal(r.fila.donoDaTrava().quem, 'publicador', 'o filho devolve a trava a quem chamou');
+    t.soltar(); assert.equal(fs.existsSync(arq), false);
+    const morto = require('child_process').spawnSync(process.execPath, ['-e', '']).pid;
+    fs.writeFileSync(arq, JSON.stringify({ quem: 'x', pid: morto, chave: 'y' }));
+    const novo = r.fila.pegarTrava('claude'); assert.ok(novo); novo.soltar();
+  } finally { r.fim(); }
+});
+
+test('testes por commit: passou uma vez, a instalação não repete; falha e conferência rodam de novo', () => {
+  const r = repoDeEnsaio();
+  try {
+    const { testarPacote } = require('./s20/aplicar'); let vezes = 0, status = 1;
+    const rodar = (exe, args, o) => { vezes++; assert.ok(r.fs.existsSync(r.path.join(o.cwd, 'a.js'))); assert.equal(o.env.PONTE_TRAVA, undefined); return { status, stdout: status ? '✖ quebrou (1ms)\nℹ pass 3\nℹ fail 1\n' : 'ℹ pass 4\nℹ fail 0\nℹ skipped 2\n' }; };
+    const op = { fila: r.fila, info: { hash: r.inicial, arquivos: { 'a.js': 'x' } }, pacote: r.repo, teste: r.path.join(r.tmp, 'ensaio'), modulos: r.tmp, rodar };
+    assert.deepEqual(testarPacote({ ...op, instalar: true }).falhas, ['✖ quebrou']); assert.equal(r.fila.passou(r.inicial), false);
+    status = 0;
+    const bom = testarPacote({ ...op, instalar: true }); assert.equal(vezes, 2, 'falha guardada não dispensa o teste'); assert.equal(bom.desligados, 2);
+    assert.ok(r.fs.existsSync(r.path.join(r.fila.raiz, 'testes', r.inicial + '.json')));
+    assert.equal(testarPacote({ ...op, instalar: true }).pulou, true); assert.equal(vezes, 2);
+    testarPacote({ ...op, instalar: false }); assert.equal(vezes, 3, 'conferir sempre testa');
+    testarPacote({ ...op, info: { ...op.info, hash: 'f'.repeat(40) }, instalar: true }); assert.equal(vezes, 4, 'outro commit, outro teste');
+  } finally { r.fim(); }
+});
+
+test('resgate: código que só está no celular vai para uma branch, com aviso e sem tocar no master', () => {
+  const r = repoDeEnsaio();
+  try {
+    const { resgatar } = require('./publicar'); const producao = r.path.join(r.tmp, 'ponte');
+    r.escrever(producao, { 'a.js': '77;\n', 'novo.js': '8;\n' });
+    const op = { perdidos: ['a.js', 'novo.js'], producao, repo: r.repo, de: r.inicial, fila: r.fila, pasta: r.path.join(r.tmp, 'arvores') };
+    const ramo = resgatar(op);
+    assert.match(ramo, /^resgate-\d{8}-\d{6}$/); assert.equal(r.git('show', ramo + ':a.js') + r.git('show', ramo + ':novo.js'), '77;8;');
+    assert.equal(r.git('rev-parse', 'master'), r.inicial); assert.equal(r.git('status', '--porcelain'), '');
+    assert.equal(r.fs.readFileSync(r.path.join(producao, 'a.js'), 'utf8'), '77;\n');
+    assert.match(r.recados()[0], new RegExp(ramo)); assert.equal(resgatar(op), '', 'o mesmo conteúdo não vira outra branch'); assert.equal(r.recados().length, 1);
+    assert.doesNotMatch(r.fs.readFileSync(require('path').join(__dirname, 's20', 'aplicar.js'), 'utf8'), /SOLTOS/, 'nenhum arquivo fica destrancado na ponte');
+  } finally { r.fim(); }
+});
+
+test('autocorreção: trabalha no worktree, vira commit na fila e não toca na pasta da ponte', async () => {
+  const r = repoDeEnsaio({ 'formatos.js': '1;\n', 'teste.js': '' });
+  try {
+    const base = r.path.join(r.tmp, 'ponte'); r.escrever(base, { 'formatos.js': '1;\n', 'VERSAO.json': JSON.stringify({ commit: r.inicial.slice(0, 10) }), 'casos-formato/caso.json': '{"nome":"dado pessoal"}' });
+    const avisos = []; let passa = 0;
+    const a = require('./autocorrecao').criarAutocorrecao({ base, cfg: {}, log() {}, avisar: async (t) => avisos.push(t), publicacao: r.fila, repo: r.repo, acharExe: () => 'claude', suite: async () => passa,
+      perguntar: async (_e, _m, entrada, _s, op) => { assert.ok(!op.pasta.startsWith(base)); assert.ok(r.fs.existsSync(entrada.match(/^Caso: (.+)$/m)[1])); r.fs.writeFileSync(r.path.join(op.pasta, 'formatos.js'), '2;\n'); return 'CORRIGIDO: lê botões novos'; } });
+    const caso = r.path.join(base, 'casos-formato', 'caso.json');
+    await a.corrigir(caso, 'novo', 'Fulano');
+    const [i] = r.fila.todos(); assert.equal(i.origem, 'autocorrecao'); assert.equal(i.ok, '', 'só publica com o ok do dono');
+    assert.equal(r.git('show', i.commit + ':formatos.js'), '2;'); assert.doesNotMatch(r.git('ls-tree', '-r', '--name-only', i.commit), /casos-formato/, 'o caso não vai para o Git');
+    assert.equal(r.fs.readFileSync(r.path.join(base, 'formatos.js'), 'utf8'), '1;\n'); assert.match(avisos[0], /na fila/);
+    passa = 1; await a.corrigir(caso, 'novo', 'Fulano'); assert.equal(r.fila.todos().length, 1, 'correção que quebra os testes não entra na fila'); assert.match(avisos[1], /descartei/);
+    assert.equal(r.git('worktree', 'list').split('\n').length, 1);
+  } finally { r.fim(); }
+});
+
+test('GitHub: a sincronia só traz e enfileira, e o espelho nunca apaga branch de outro agente', (t) => {
+  const fs = require('fs'), path = require('path'), { spawnSync } = require('child_process');
+  const sh = (n) => path.join(__dirname, 's20', n);
+  if (process.platform === 'win32' || !fs.existsSync(sh('sincronizar-github.sh'))) return t.skip('os scripts só existem no pacote do celular');
+  const r = repoDeEnsaio();
+  try {
+    const casa = path.join(r.tmp, 'casa'), trabalho = path.join(casa, 'src', 'ponte'), bare = path.join(casa, 'git', 'ponte.git'), github = path.join(r.tmp, 'github.git');
+    const g = (onde, ...a) => { const x = spawnSync('git', a, { cwd: onde, encoding: 'utf8' }); assert.equal(x.status, 0, a.join(' ') + x.stderr); return x.stdout.trim(); };
+    r.escrever(r.repo, { 'fila-publicacao.js': fs.readFileSync(path.join(__dirname, 'fila-publicacao.js'), 'utf8') }); r.git('add', '.'); r.git('commit', '-qm', 'fila');
+    for (const d of [path.dirname(trabalho), path.dirname(bare)]) fs.mkdirSync(d, { recursive: true });
+    g(r.tmp, 'clone', '-q', '--bare', r.repo, github); g(r.tmp, 'clone', '-q', '--bare', r.repo, bare); g(r.tmp, 'clone', '-q', bare, trabalho);
+    g(bare, 'remote', 'add', 'github', github);
+    // um agente publica direto no GitHub: um commit no master e uma branch só dele
+    r.escrever(r.repo, { 'a.js': '5;\n' }); r.git('commit', '-qam', 'Feito no GitHub'); const novo = r.git('rev-parse', 'HEAD');
+    r.git('push', '-q', github, 'master', 'master:refs/heads/agente/so-no-github');
+    fs.writeFileSync(path.join(trabalho, 'b.js'), 'mexendo agora\n');
+    const antes = g(trabalho, 'rev-parse', 'master'), env = { ...process.env, HOME: casa }; delete env.NODE_TEST_CONTEXT;
+    const rodar = (n) => assert.equal(spawnSync('sh', [sh(n)], { env, encoding: 'utf8' }).status, 0);
+    rodar('sincronizar-github.sh'); rodar('sincronizar-github.sh');
+    const itens = require('./fila-publicacao').criarFila({ raiz: path.join(casa, 'ponte-work') }).todos();
+    assert.deepEqual(itens.map((i) => [i.commit, i.quem, i.ok, i.titulo]), [[novo, 'github', '', 'Feito no GitHub']], 'na fila uma vez só, sem ok inventado');
+    assert.equal(g(trabalho, 'rev-parse', 'master'), antes); assert.equal(fs.readFileSync(path.join(trabalho, 'b.js'), 'utf8'), 'mexendo agora\n', 'o trabalho não salvo continua lá');
+    g(trabalho, 'branch', 't/daqui');
+    rodar('espelhar-github.sh');
+    const la = g(github, 'for-each-ref', '--format=%(refname:short)', 'refs/heads').split('\n');
+    assert.deepEqual(la.sort(), ['agente/so-no-github', 'master', 't/daqui']); assert.equal(g(github, 'rev-parse', 'master'), novo, 'nem volta o master de lá');
+    for (const n of ['sincronizar-github.sh', 'espelhar-github.sh']) assert.doesNotMatch(fs.readFileSync(sh(n), 'utf8').replace(/^\s*#.*$/gm, ''), /publicar\.js|reset --hard|add -A|--mirror|--force|-X theirs/);
+  } finally { r.fim(); }
 });
