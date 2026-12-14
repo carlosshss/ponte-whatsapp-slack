@@ -242,6 +242,23 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     const dono = chave(canal);
     const meus = E.itens.filter((i) => i.dono === dono && (!tiposPermitidos || tiposPermitidos.includes(i.tipo)));
     for (const i of meus) conferirRecuperacao(i);
+    if (/^(?:desempenho whatsapp|metricas whatsapp)$/.test(t)) {
+      const linhas=[];
+      for(const tipo of Object.keys(ROTULO_TIPO)){
+        const itens=meus.filter(i=>i.tipo===tipo);
+        if(!itens.length)continue;
+        const ms=itens.filter(i=>Number.isFinite(i.criadoEm)&&Number.isFinite(i.primeiraRespostaEm)&&i.primeiraRespostaEm>=i.criadoEm)
+          .map(i=>i.primeiraRespostaEm-i.criadoEm).sort((a,b)=>a-b);
+        const p95=ms.length?ms[Math.ceil(ms.length*.95)-1]:null;
+        const sem=itens.filter(i=>!Number.isFinite(i.primeiraRespostaEm)).length;
+        const tentativas=itens.reduce((n,i)=>n+(Number(i.tentativasResposta)||0),0);
+        const aceitas=itens.reduce((n,i)=>n+(Number(i.respostasAceitas)||0),0);
+        linhas.push('• '+ROTULO_TIPO[tipo]+': '+itens.length+' pedido(s); '+(p95===null?'P95 sem amostra':'P95 '+p95+' ms ('+ms.length+' amostras)')+
+          '; '+sem+' sem feedback registrado; '+aceitas+'/'+tentativas+' respostas aceitas (instrumentação nova).');
+      }
+      return '*Desempenho de pedidos desta conversa*\n'+(linhas.join('\n')||'Ainda não há amostras.')+
+        '\nMeta de feedback inicial: até 3 s para pedidos demorados. Aceite do transporte não significa recibo de leitura. Consultas imediatas fora da fila não estão nesta medição.';
+    }
     const linha = (i) => '• *' + i.id + '* · ' + (ROTULO_TIPO[i.tipo] || 'Pedido') + ' · ' +
       (i.cancelamentoPendente ? 'cancelamento solicitado; aguardando interrupção' : ROTULO[i.situacao] || 'desconhecido');
     if (/^(?:pedidos ativos|tarefas ativas|o que esta rodando|o que estou aguardando)$/.test(t)) {

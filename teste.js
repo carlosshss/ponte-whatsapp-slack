@@ -7611,3 +7611,25 @@ test('P0 W05: toque preserva a origem e não executa após falha de persistênci
   assert.match(await menu.tocar(saldo,'tela1','avisos:dono'),/Não executei/);
   assert.equal(chamadas.length,1);
 });
+
+test('P0 W08: avisos imediatos simultâneos idênticos compartilham envio, sem bloquear evento posterior',async()=>{
+  const {criarAvisos}=require('./avisos');
+  let liberar,envios=0;
+  const espera=new Promise(r=>liberar=r);
+  const a=criarAvisos({base:require('os').tmpdir(),estado:{avisos:{ativo:false}},salvarEstado(){},log(){},
+    destino:()=>null,destinoGrupo:()=> 'grupo-de-teste',fallback:async()=>{envios++;await espera;return true;}});
+  const p=a.enviar('Evento fictício','mercado',{imediato:true}),q=a.enviar('Evento fictício','mercado',{imediato:true});
+  liberar();assert.deepEqual(await Promise.all([p,q]),['grupo','grupo']);assert.equal(envios,1);
+  await a.enviar('Evento fictício','mercado',{imediato:true});assert.equal(envios,2);
+});
+test('P0 W09: métricas pelo WhatsApp são da própria origem e discriminam jornada',async()=>{
+  const {criarPedidosDiretos}=require('./pedidos-diretos');
+  let em=1000;
+  const p=criarPedidosDiretos({estado:{},agora:()=>em});
+  await p.adicionar('meu:a',async r=>{em+=250;await r('teste');},async()=>true,{tipo:'audio'});
+  await p.adicionar('avisos:b',async r=>{em+=500;await r('teste');},async()=>true,{tipo:'documento'});
+  const resposta=p.comando('desempenho whatsapp','meu:a');
+  assert.match(resposta,/Áudio: 1 pedido\(s\); P95 250 ms/);
+  assert.doesNotMatch(resposta,/Documento:/);
+  assert.match(p.comando('desempenho whatsapp','avisos:b'),/Documento: 1 pedido\(s\); P95 500 ms/);
+});
