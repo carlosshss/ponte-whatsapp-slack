@@ -499,6 +499,37 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       reautenticacao.remover(s.id);
       return json(res, 200, { ok: true }, { 'Set-Cookie': 'painel=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' + (https ? '; Secure' : '') });
     }
+    // troca da senha do painel: pede a senha atual (e o código, se houver segundo fator), com o mesmo limite de tentativas do login
+    if (url.pathname === '/api/senha' && req.method === 'POST') {
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      const vaga = login.iniciar(ip);
+      if (vaga.espera) return json(res, 429, { erro: `Aguarde ${vaga.espera} s antes de tentar novamente.` });
+      const prazo = setTimeout(() => req.destroy(), 8000);
+      prazo.unref();
+      try {
+        let c;
+        try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+        const nova = c?.nova;
+        if (typeof nova !== 'string' || nova.length < 10 || nova.length > 200) return json(res, 400, { erro: 'A nova senha precisa ter de 10 a 200 caracteres.' });
+        if (!await login.validar(ip, c.atual, reg, c.codigo)) {
+          return json(res, 403, { erro: login.segundoFator ? 'Senha atual ou código incorreto.' : 'Senha atual incorreta.' });
+        }
+        if (!sessaoDe(req, lerSenha())) return json(res, 401, { erro: 'Sua sessão expirou.' });
+        const novo = hashSenha(nova);
+        try {
+          fs.writeFileSync(ARQ_SENHA + '.novo', JSON.stringify(novo), { mode: 0o600 });
+          fs.renameSync(ARQ_SENHA + '.novo', ARQ_SENHA);
+        } catch (e) { log(`! painel: gravar senha: ${e.code || 'falhou'}`); return json(res, 500, { erro: 'Não consegui salvar a nova senha. A anterior continua valendo.' }); }
+        // as outras sessões caem; esta continua, já na senha nova
+        for (const k of [...sessoes.keys()]) { reautenticacao.remover(k); if (k !== s.id) sessoes.delete(k); }
+        sessoes.get(s.id).versao = versaoSenha(novo);
+        log('painel: senha do painel trocada');
+        return json(res, 200, { ok: true, texto: 'Senha alterada.' });
+      } finally {
+        clearTimeout(prazo);
+        vaga.terminar();
+      }
+    }
     if (url.pathname === '/api/documentos/relatorio' && req.method === 'GET') {
       const arquivo=catalogoDocumentos.abrirRelatorio(url.searchParams.get('n'),url.searchParams.get('formato'));
       if(!arquivo)return json(res,404,{erro:'Relatório indisponível neste canal.'});

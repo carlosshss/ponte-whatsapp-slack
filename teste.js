@@ -8061,3 +8061,32 @@ test('fila: itens que chegam no mesmo milissegundo ficam na ordem de chegada', (
     assert.deepEqual(fila.todos().map((i) => i.id), ids);
   } finally { fs.rmSync(raiz, { recursive: true, force: true }); }
 });
+
+test('painel: trocar a senha exige a atual, derruba as outras sessões e mantém a que trocou', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { once } = require('node:events');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-senha-'));
+  const { criarPainel, hashSenha } = require('./painel');
+  fs.writeFileSync(path.join(base, 'painel-senha.json'), JSON.stringify(hashSenha('senha-de-teste-123')), { mode: 0o400 });
+  const srv = criarPainel({ base, estado: {}, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas: null, tiposAvisos: {}, host: '127.0.0.1', porta: 0 }).iniciar();
+  if (!srv.listening) await once(srv, 'listening');
+  const url = 'http://127.0.0.1:' + srv.address().port;
+  const entrar = async (senha) => {
+    const r = await fetch(url + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ senha }) });
+    if (r.status !== 200) return { status: r.status };
+    const cookie = String(r.headers.get('set-cookie')).split(';')[0];
+    return { status: 200, cookie, csrf: (await (await fetch(url + '/api/sessao', { headers: { cookie } })).json()).csrf };
+  };
+  const trocar = (s, corpo, csrf = s.csrf) => fetch(url + '/api/senha', { method: 'POST', headers: { cookie: s.cookie, 'content-type': 'application/json', 'x-csrf': csrf }, body: JSON.stringify(corpo) });
+  const logado = async (s) => (await (await fetch(url + '/api/sessao', { headers: { cookie: s.cookie } })).json()).logado;
+  try {
+    const um = await entrar('senha-de-teste-123'), outro = await entrar('senha-de-teste-123');
+    assert.equal((await trocar(um, { atual: 'senha-de-teste-123', nova: 'outra-senha-456' }, 'x')).status, 403, 'sem o token da sessão não troca');
+    assert.equal((await trocar(um, { atual: 'errada-errada', nova: 'outra-senha-456' })).status, 403);
+    assert.equal((await trocar(um, { atual: 'senha-de-teste-123', nova: 'curta' })).status, 400);
+    assert.equal(await logado(outro), true, 'tentativa recusada não muda nada');
+    assert.equal((await trocar(um, { atual: 'senha-de-teste-123', nova: 'outra-senha-456' })).status, 200);
+    assert.deepEqual([await logado(um), await logado(outro)], [true, false]);
+    assert.equal((await entrar('senha-de-teste-123')).status, 401);
+    assert.equal((await entrar('outra-senha-456')).status, 200);
+  } finally { srv.closeAllConnections?.(); srv.close(); fs.rmSync(base, { recursive: true, force: true }); }
+});

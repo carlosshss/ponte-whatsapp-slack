@@ -2414,6 +2414,7 @@ function abaRobo(d, parte) {
     el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, r.nome), etiqueta(r.situacao || 'Programada', 'neutro')),
       r.ultima ? el('p', { class: 'suave' }, 'Última execução ' + new Date(r.ultima).toLocaleString('pt-BR')) : null,
       r.proxima && r.situacao !== 'executando' ? el('p', { class: 'suave' }, 'Próxima ' + new Date(r.proxima).toLocaleString('pt-BR')) : null)))));
+  o.push(cartaoSenha());
   o.push(el('button', { type: 'button', class: 'leve', 'data-foco': 'sair', onclick: async () => {
     try { await api('/api/sair', {}); abrirLogin(); }
     catch (e) {
@@ -2422,6 +2423,41 @@ function abaRobo(d, parte) {
     }
   } }, 'Sair do painel'));
   return o;
+}
+
+// ---------- Senha do painel ----------
+function cartaoSenha() {
+  const atual = campo('senha-atual', 'input', { type: 'password', autocomplete: 'current-password', required: true });
+  const nova = campo('senha-nova', 'input', { type: 'password', autocomplete: 'new-password', minlength: '10', required: true });
+  const confirma = campo('senha-confirma', 'input', { type: 'password', autocomplete: 'new-password', minlength: '10', required: true });
+  const erro = el('p', { class: 'erro', role: 'alert', hidden: true });
+  const codigo = exigeSegundoFator ? campo('senha-codigo', 'input', { type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', maxlength: '6', required: true }) : null;
+  const enviar = el('button', { class: 'on', type: 'submit' }, 'Redefinir senha');
+  const form = el('form', { onsubmit: async (ev) => {
+    ev.preventDefault();
+    erro.hidden = true;
+    if (nova.value.length < 10) { erro.textContent = 'A nova senha precisa ter pelo menos 10 caracteres.'; erro.hidden = false; return; }
+    if (nova.value !== confirma.value) { erro.textContent = 'As senhas novas não conferem.'; erro.hidden = false; return; }
+    if (emAcao) return;
+    aoProcessar(true);
+    enviar.disabled = true;
+    enviar.textContent = 'Salvando…';
+    try {
+      const r = await api('/api/senha', { atual: atual.value, nova: nova.value, ...(codigo ? { codigo: codigo.value } : {}) });
+      limparCampos(atual, nova, confirma, ...(codigo ? [codigo] : []));
+      avisar(r.texto || 'Senha alterada.');
+    } catch (e) {
+      if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
+      else { erro.textContent = e.status ? e.message : 'Sem conexão com o robô. Tente novamente.'; erro.hidden = false; }
+    } finally {
+      enviar.disabled = false;
+      enviar.textContent = 'Redefinir senha';
+      aoProcessar(false);
+    }
+  } }, el('label', {}, 'Senha atual', atual), el('label', {}, 'Nova senha (mínimo 10 caracteres)', nova), el('label', {}, 'Repita a nova senha', confirma),
+    codigo ? el('label', {}, 'Código do autenticador', codigo) : null, enviar, erro);
+  return secao('senha', 'Senha do painel', el('div', { class: 'cartao' },
+    el('p', { class: 'suave' }, 'Troque a senha de acesso ao painel. As outras sessões abertas serão encerradas.'), form));
 }
 
 // ---------- Chat ----------
