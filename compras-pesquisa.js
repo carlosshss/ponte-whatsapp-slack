@@ -20,7 +20,7 @@ function ofertaDaLoja(loja, o, termo, em, lote) {
   const url = u.origin + u.pathname;
   const nome = limpar(o.titulo);
   if (!nome) return null;
-  return { id: hash([lote, loja, url, o.preco, o.vendedor ?? null]), loja, url, nome, referencia: termo,
+  return { id: hash([lote, loja, url, o.preco, o.vendedor ?? null,o.variante??null]), loja, url, nome, referencia: termo,
     preco: o.preco, leitura: em, fonte: 'navegador', similar: true, correspondencia: 'a verificar',
     unidade: o.base || null, unitario: Number.isSafeInteger(o.precoUnitario) ? o.precoUnitario : null,
     quantidade: Number.isFinite(o.quantidade) && o.quantidade > 0 ? o.quantidade : null,

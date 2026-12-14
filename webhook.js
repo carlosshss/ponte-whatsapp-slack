@@ -171,7 +171,7 @@ function criarReceptor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0
     if (segredo && !assinaturaOk) return responder(res, 401, { erro: 'assinatura inválida' });
     let corpo;
     try { corpo = JSON.parse(bruto.toString('utf8')); } catch { return responder(res, 400, { erro: 'JSON inválido' }); }
-    if (!corpo || Array.isArray(corpo) || typeof corpo !== 'object' || typeof corpo.event !== 'string' || !corpo.event) {
+    if (!corpo || Array.isArray(corpo) || typeof corpo !== 'object' || typeof corpo.event !== 'string' || !corpo.event || corpo.event.length>128 || (corpo.eventId!=null && (typeof corpo.eventId!=='string'||corpo.eventId.length>256))) {
       return responder(res, 400, { erro: 'evento inválido' });
     }
     const registro = { recebido: Date.now(), evento: corpo.event, id: typeof corpo.eventId === 'string' ? corpo.eventId : null, itemId: corpo.itemId || null, assinaturaOk, corpo };
@@ -203,6 +203,8 @@ function criarReceptor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0
       servidor = http.createServer((req, res) => {
         tratar(req, res).catch(() => { if (!res.headersSent && !res.destroyed) responder(res, 500, { erro: 'erro interno' }); });
       });
+      servidor.requestTimeout = 15000;
+      servidor.headersTimeout = 10000;
       servidor.on('error', erro);
       servidor.listen(porta, host, () => {
         portaReal = servidor.address().port;

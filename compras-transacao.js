@@ -52,7 +52,7 @@ function criar({ itens, total, enderecoHash = null, pagamento = null }, agora = 
 
 function transitar(t, para, { agora = Date.now(), evidencia = null, motivo = null } = {}) {
   if (!ESTADOS.includes(para)) throw erro('ESTADO_INVALIDO', 'Estado inexistente.');
-  if (!TRANSICOES[t.estado].includes(para)) throw erro('TRANSICAO_INVALIDA', `Não é possível ir de ${t.estado} para ${para}.`);
+  if (!Object.hasOwn(TRANSICOES,t.estado) || !TRANSICOES[t.estado].includes(para)) throw erro('TRANSICAO_INVALIDA', `Não é possível ir de ${t.estado} para ${para}.`);
   if (para === 'confirmado' && !(evidencia && typeof evidencia.pedido === 'string' && evidencia.pedido && evidencia.fonte)) {
     throw erro('SEM_EVIDENCIA', 'Confirmação exige o número do pedido informado pela loja.');
   }
@@ -91,6 +91,7 @@ const mudouPreco = (antes, depois) => Math.abs(depois - antes) > Math.max(100, M
  * Qualquer diferença relevante volta a compra para aguardando_autorizacao.
  */
 function revalidar(t, atual) {
+  if (!atual || typeof atual!=='object') return {ok:false,mudancas:[{campo:'consulta',motivo:'consulta indisponível'}]};
   const mudancas = [];
   const recebidos=Array.isArray(atual?.itens)?atual.itens:[];
   if (recebidos.length!==t.itens.length || new Set(recebidos.map(i=>i?.id)).size!==recebidos.length) mudancas.push({campo:'itens',motivo:'quantidade ou identidade de itens divergente'});

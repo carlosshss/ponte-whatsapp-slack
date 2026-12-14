@@ -30,9 +30,10 @@ function sugestaoDe(m) {
 function criarSugestoesPedidos({ google, jaRegistrado, agora = Date.now }) {
   let cache = { em: 0, itens: [] }, lendo = null;
   async function listar() {
+    if (!google.configurado()) { cache={em:0,itens:[]}; throw new Error('Gmail ainda não foi autorizado.'); }
     if (cache.em + 60000 > agora()) return cache.itens.filter((i) => !jaRegistrado(i.loja, i.numero));
-    if (!google.configurado()) throw new Error('Gmail ainda não foi autorizado.');
     if (!lendo) lendo = google.metadadosPedidos(FONTES.map((f) => f.dominio)).then((mensagens) => {
+      if (!google.configurado()) { cache={em:0,itens:[]}; throw new Error('A autorização do Gmail foi removida.'); }
       const unicos = new Map();
       for (const m of mensagens) {
         const i = sugestaoDe(m);
@@ -44,7 +45,7 @@ function criarSugestoesPedidos({ google, jaRegistrado, agora = Date.now }) {
     return cache.itens.filter((i) => !jaRegistrado(i.loja, i.numero));
   }
   function selecionar(id) {
-    if (cache.em + 15 * 60000 < agora()) return null;
+    if (!google.configurado() || cache.em + 15 * 60000 <= agora()) return null;
     return cache.itens.find((i) => i.id === id && !jaRegistrado(i.loja, i.numero)) || null;
   }
   return { listar, selecionar };

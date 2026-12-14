@@ -55,13 +55,13 @@ const LOJAS = {
 
 /** A navegação pode ir para esta URL? HTTPS, sem porta nem credenciais, host da própria loja. */
 function urlPermitida(loja, link, { hostsExtras = [] } = {}) {
-  const cfg = LOJAS[loja];
+  const cfg = Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
   if (!cfg) return false;
   try {
     const u = new URL(link);
     if (u.protocol === 'about:' || u.protocol === 'data:' || u.protocol === 'blob:') return true; // recursos internos da página
     const extra = hostsExtras.includes(u.host);
-    if (!extra && (u.protocol !== 'https:' || u.port || u.username || u.password)) return false;
+    if (u.username || u.password || (!extra && (u.protocol !== 'https:' || u.port))) return false;
     return extra || cfg.hosts.some((h) => h.test(u.hostname));
   } catch { return false; }
 }

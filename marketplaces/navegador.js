@@ -85,7 +85,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
 
   /** Página com as travas da Ponte: host permitido, bloqueio detectado e nenhuma ação final. */
   function envolver(loja, p, sinal) {
-    const permitidoNavegar = u => /^https:\/\//i.test(u) && urlPermitida(loja,u,{hostsExtras});
+    const permitidoNavegar = u => { try { const x=new URL(u); return (x.protocol==='https:' || (x.protocol==='http:'&&hostsExtras.includes(x.host))) && urlPermitida(loja,u,{hostsExtras}); } catch{return false;} };
     const conferir = async () => {
       sinal.throwIfAborted();
       const u = await p.url();
@@ -206,6 +206,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     return comPagina(loja,{exigeSessao:true},async p=>{
       const bloqueio=await p.ir(item.url);
       if(bloqueio)return {ok:false,bloqueio};
+      const atual=idExterno(await p.url());if(atual?.loja!==loja||atual.id!==item.id)return {ok:false};
       const a=extrairOfertas(await p.html(),item.url).find(o=>idExterno(o.link)?.id===item.id);
       // O SKU/variante tem de estar explícito, não inferido a partir do título.
       if(!a||a.sku!==item.variante||a.vendedor!==item.vendedor||a.preco!==item.preco||a.disponivel!==true||!autorizado())return {ok:false};

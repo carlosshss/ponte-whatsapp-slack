@@ -71,7 +71,7 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel 
       r.falhas = (r.falhas || 0) + 1;
       r.situacao = controlador.signal.reason==='cancelado' ? 'cancelada' : controlador.signal.aborted ? 'tempo excedido' : 'falhou';
       r.proxima = controlador.signal.reason==='cancelado' ? agora()+intervalo : agora() + Math.min(intervalo, MINUTO * 2 ** Math.min(5, r.falhas - 1));
-      log('! rotina ' + nome + ': ' + e.message);
+      log('! rotina ' + nome + ': ' + require('./redigir').redigir(String(e?.message||'falha de execução')));
     } finally {
       clearTimeout(limite);
       delete r.aguardaEncerramento;
@@ -114,7 +114,7 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel 
 
   function iniciar() {
     if (timer) return;
-    timer = setInterval(tique, 5 * SEGUNDO);
+    timer = setInterval(()=>{try{tique();}catch{log('! agendador: verificação indisponível');}}, 5 * SEGUNDO);
     timer.unref();
   }
 

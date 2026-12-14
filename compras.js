@@ -277,7 +277,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const t=p?.conferenciaViva?.transacao;
     if (!['amazon','mercadoLivre','shopee'].includes(loja) || typeof origem!=='string' || !origem.startsWith('painel:') ||
         !p || p.dono!==createHash('sha256').update(origem).digest('hex') || p.situacao!=='checkout_assistido' ||
-        p.revisao!==dados().revisao || !Number.isFinite(p.conferenciaViva?.expira) || p.conferenciaViva.expira<=agora() || p.conferenciaViva.escopo!==revisaoViva.escopo(p) || t?.estado!=='autorizado') return null;
+        p.revisao!==dados().revisao || !Number.isFinite(p.conferenciaViva?.expira) || p.conferenciaViva.expira<=agora() || p.conferenciaViva.escopo!==revisaoViva.escopo(p) || !t || !require('./compras-transacao').podeExecutar(t,agora()).ok) return null;
     return p;
   }
   async function planejarSincronizacao(id,loja,origem) {
@@ -532,7 +532,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const anterior = origem && comparacoes.get(origem);
     if (!anterior || !codigo.startsWith(anterior.lote) || anterior.expira <= agora()) return null;
     const id = anterior.ofertas[Number(codigo.slice(-1)) - 1];
-    return id ? acharOferta(id) : null;
+    return id ? acharOferta(id,origem) : null;
   }
 
   function comando(t, bruto = t, origem = null) {
