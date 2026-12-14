@@ -22,7 +22,7 @@ function botaoTema() {
     el('span', { class: 'simbolo', 'aria-hidden': 'true' }, simbolo), el('span', {}, nome));
 }
 const DESTINOS = {
-  hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco', 'financiamentos'], casa: ['lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras'],
+  hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'bem-estar'],
   melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico', 'desempenho'],
 };
 function destinoAtual() {
@@ -778,7 +778,7 @@ function listaDaCasa(estoque, locais, precos = []) {
 function estoqueDaCasa(estoque, precos = []) {
   const novo = novaEntradaEstoque();
   const opcoes = [['', 'Todas as situações'], ['acabou', 'Acabou'], ['acabando', 'Acabando'], ['tem', 'Em estoque'], ['sem', 'Sem situação']];
-  const linhas = estoque.map((e) => ({ termo: e.nome, tipo: e.estado || 'sem', no: itemDoEstoque(e, 'estoque-' + e.nome, { precos }) }));
+  const linhas = estoque.map((e) => ({ termo: [e.nome,e.marca].filter(Boolean).join(' '), tipo: e.estado || 'sem', no: itemDoEstoque(e, 'estoque-' + e.nome, { precos }) }));
   return secao('estoque', 'Estoque',
     estoque.length ? el('div', { class: 'acao-secao' }, dobra('adicionar-estoque', 'Adicionar item', novo)) : novo,
     filtravel('estoque', 'Buscar no estoque', opcoes, linhas, 'grade-estoque', 'Os itens cadastrados aparecem aqui.', 'Nenhum item corresponde à busca.'));
@@ -870,42 +870,70 @@ function faturasDaCasa(casa) {
   return secao('faturas', 'Faturas da casa', ...o);
 }
 
+function painelBemEstar(d) {
+  const b=d.bemEstar, mostra=v=>numeroDisponivel(v)?v.toLocaleString('pt-BR'):'Não disponível';
+  return secao('bem-estar','Bem-estar hoje',
+    !b?vazio('O módulo de bem-estar não retornou dados.'):el('div',{class:'resumo-areas'},
+      el('div',{class:'cartao'},el('p',{class:'suave'},'Água registrada'),el('strong',{class:'g'},mostra(b.aguaMl)+(numeroDisponivel(b.aguaMl)?' ml':'')),b.metaAguaMl>0?el('p',{class:'suave'},'Meta '+mostra(b.metaAguaMl)+' ml'):null,
+        b.metaAguaMl>0&&numeroDisponivel(b.aguaMl)?el('meter',{min:0,max:b.metaAguaMl,value:Math.min(b.aguaMl,b.metaAguaMl),'aria-label':'Água registrada em relação à meta'}):null),
+      el('div',{class:'cartao'},el('p',{class:'suave'},'Calorias registradas (estimativa)'),el('strong',{class:'g'},mostra(b.kcal)+(numeroDisponivel(b.kcal)?' kcal':'')),b.metaKcal>0?el('p',{class:'suave'},'Meta '+mostra(b.metaKcal)+' kcal'):null,
+        el('p',{class:'suave'},mostra(b.refeicoes)+' refeições registradas'))),
+    el('p',{class:'suave'},'Mostra somente os registros feitos pelo assistente; não é uma medição completa da ingestão do dia. Registre refeições e água no WhatsApp.'));
+}
+function resumoCasa(d) {
+  const x=d.dia, l=x?.estoque, p=x?.precos, f=x?.contasCasa, o=x?.ofertasLocais;
+  const qtd=(a,sg,pl)=>Array.isArray(a)?quantidade(a.length,sg,pl):'Não disponível';
+  const repor=Array.isArray(l)?l.filter(estoqueEmFalta):null;
+  const criticos=Array.isArray(repor)?repor.filter(i=>i.estado==='acabou'):null;
+  const comPreco=Array.isArray(p)?p.filter(i=>estadoPreco(i).filtro==='oferta'):null;
+  return [el('div',{class:'resumo-areas'},
+    resumoArea('casa/lista','Para repor',qtd(repor,'produto','produtos'),Array.isArray(criticos)?quantidade(criticos.length,'produto em falta','produtos em falta'):'Sem leitura do estoque'),
+    resumoArea('casa/estoque','Estoque completo',qtd(l,'produto','produtos'),'Cadastro e situação dos itens'),
+    resumoArea('casa/precos','Preços encontrados',qtd(comPreco,'registro','registros'),qtd(p,'monitoramento','monitoramentos')+' no total'),
+    resumoArea('casa/ofertas','Ofertas locais',qtd(o?.ofertas,'oferta','ofertas'),'Validade conforme encarte e origem'),
+    resumoArea('casa/faturas','Pedidos de faturas',qtd(f?.faltando,'pedido','pedidos'),'Contas a solicitar ou acompanhar'),
+    resumoArea('casa/faturas','Faturas recebidas',qtd(f?.recebidas,'fatura','faturas'),'Recebimento não significa pagamento')),
+    secao('prioridades-casa','Próximas reposições',
+      repor?.length?lista([...repor].sort(ordemDaCasa).slice(0,6).map(i=>el('div',{class:'item linha'},el('div',{},el('strong',{},i.nome),el('p',{class:'suave'},i.marca||'')),etiqueta(i.estado==='acabou'?'Em falta':'Acabando','aviso')))):
+        vazio(Array.isArray(l)?'Nenhum produto marcado para reposição.':'Estoque indisponível.'),
+      el('div',{class:'botoes'},atalho('casa/lista','Abrir lista de compras','bt on'),atalho('casa/estoque','Gerenciar estoque','bt'))),
+    secao('registros-casa','Outros registros',el('div',{class:'resumo-areas'},
+      resumoArea('casa/compras','Histórico de compras',qtd(d.maisCompra,'produto','produtos'),'Itens de notas fiscais · últimos 90 dias'),
+      resumoArea('casa/bem-estar','Bem-estar',numeroDisponivel(d.bemEstar?.aguaMl)?d.bemEstar.aguaMl.toLocaleString('pt-BR')+' ml':'Não disponível','Água e refeições registradas hoje')))];
+}
 function abaCasa(d, parte) {
   const x = d.dia || {}, estoque = x.estoque || [], precos = x.precos || [];
   const local = x.ofertasLocais || { ofertas: [], fontes: [] };
   const casa = x.contasCasa || null;
-  const pagina = parte || 'lista';
+  const pagina = parte || 'resumo';
   const pedidos = casa ? (casa.faltando || []).length + (casa.recebidas || []).length : 0;
-  const nav = subsecoes('casa', pagina, [['lista', 'Lista de compras', estoque.filter(estoqueEmFalta).length],
-    ['faturas', 'Faturas da casa', pedidos], ['estoque', 'Estoque'], ['precos', 'Preços online'], ['ofertas', 'Ofertas locais'], ['compras', 'Histórico']]);
+  const nav = subsecoes('casa', pagina, [['resumo','Visão geral'], ['lista', 'Lista de compras', estoque.filter(estoqueEmFalta).length],
+    ['faturas', 'Faturas da casa', pedidos], ['estoque', 'Estoque'], ['precos', 'Preços online'], ['ofertas', 'Ofertas locais'], ['compras', 'Histórico'], ['bem-estar','Bem-estar']]);
   nav.classList.add('casa-nav');
-  const o = [cabecalho('Casa'), nav];
+  const o = [cabecalho('Casa','Estoque, reposição, contas domésticas e compras.'), nav];
+  if (pagina === 'resumo') return [...o,...resumoCasa(d)];
+  if (pagina === 'bem-estar') return [...o,painelBemEstar(d)];
+  if (!d.dia && pagina !== 'compras') return [...o,vazio('Os dados domésticos não estão disponíveis nesta leitura. Não interprete isso como estoque vazio ou ausência de contas.')];
   if (pagina === 'compras') return [...o, comprasRegistradas(d.maisCompra || [])];
   if (pagina === 'ofertas') return [...o, ofertasDaCasa(local, avisosDeCasa(d))];
   if (pagina === 'precos') return [...o, precosDaCasa(estoque, precos, avisosDeCasa(d))];
   if (pagina === 'faturas') return [...o, faturasDaCasa(casa)];
   if (pagina === 'lista') return [...o, listaDaCasa(estoque, local.ofertas, precos)];
   o.push(estoqueDaCasa(estoque, precos));
-  const be = d.bemEstar;
-  if (be && (be.refeicoes || be.aguaMl)) {
-    o.push(secao('bem-estar', 'Bem-estar hoje', el('div', { class: 'cartao numeros' },
-      el('div', {}, el('div', { class: 'suave' }, 'Água'), el('div', { class: 'g' }, be.aguaMl + ' ml'), be.metaAguaMl ? el('div', { class: 'suave' }, 'Meta ' + be.metaAguaMl + ' ml') : null),
-      el('div', {}, el('div', { class: 'suave' }, 'Calorias (estimativa)'), el('div', { class: 'g' }, be.kcal), be.metaKcal ? el('div', { class: 'suave' }, 'Meta ' + be.metaKcal) : null))));
-  }
   return o;
 }
 
 function ofertasDaCasa(local, avisos) {
-  const { ofertas, fontes, ultimaLeitura } = local;
+  const { ofertas = [], fontes = [], ultimaLeitura } = local;
   const data = (ms) => new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(ms);
   const linhas = ofertas.map((o) => ({
-    termo: [o.produto, o.loja, ...o.itens].join(' '), tipo: o.loja,
+    termo: [o.produto, o.loja, ...(o.itens||[])].join(' '), tipo: o.loja,
     no: el('article', { class: 'cartao casa-oferta' }, el('p', { class: 'suave' }, o.loja + ' · ' + o.origem),
       el('div', { class: 'linha' }, el('h3', { class: 'nome' }, maiuscula(o.produto)), el('strong', {}, reais(o.preco))),
       el('p', { class: 'suave' }, o.validade
         ? 'Vale até ' + diaMes(o.validade) + '/' + o.validade.slice(0, 4) + ', inclusive'
         : 'Sem data na origem: aparece por 48 h · recebida em ' + data(o.quando)),
-      o.itens.length ? etiqueta('Na lista de compras', 'bom') : null),
+      o.itens?.length ? etiqueta('Na lista de compras', 'bom') : null),
   }));
   const lojas = [...new Set(ofertas.map((o) => o.loja))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
 
@@ -1924,8 +1952,8 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'hoje' && parte === 'documentos') return d.documentos;
   if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia];
   if (aba === 'dinheiro') return [d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
-  if (aba === 'casa') return [d.dia?.estoque, d.dia?.contasCasa, parte === 'compras' ? d.maisCompra : null, ['', 'lista', 'estoque', 'precos'].includes(parte) ? d.dia?.precos : null,
-    ['', 'lista', 'ofertas'].includes(parte) ? d.dia?.ofertasLocais : null, parte === 'estoque' ? d.bemEstar : null, d.avisos];
+  if (aba === 'casa') return [!!d.dia,d.dia?.estoque, d.dia?.contasCasa, ['', 'resumo','compras'].includes(parte) ? d.maisCompra : null, ['', 'resumo','lista', 'estoque', 'precos'].includes(parte) ? d.dia?.precos : null,
+    ['', 'resumo','lista', 'ofertas'].includes(parte) ? d.dia?.ofertasLocais : null, ['', 'resumo','bem-estar'].includes(parte) ? d.bemEstar : null, d.avisos];
   if (aba === 'melhorias') return d.melhorias;
   if (aba === 'arvore') return [d.melhorias, d.publicacoes, d.publicadorAtivo, d.publicacoesErro];
   if (aba === 'chat') return [conversas.get(chatEmTela)];
