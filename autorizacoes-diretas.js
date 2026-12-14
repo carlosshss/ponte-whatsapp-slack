@@ -4,8 +4,7 @@ const { randomBytes } = require('node:crypto');
 const { normalizarOpcao } = require('./util');
 const { cifrar, decifrar } = require('./cripto');
 
-function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 20, estado = null, salvarEstado = () => {} } = {}) {
-  const campo = 'autorizacoesDiretasCifradas';
+function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 20, estado = null, salvarEstado = () => {}, campo = 'autorizacoesDiretasCifradas' } = {}) {
   const senha = () => estado && process.env.PONTE_SENHA;
   let fila = new Map();
   let bloqueada = false;
@@ -69,7 +68,7 @@ function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 
     limpar();
     const l = [...fila.values()].filter((p) => p.origem === origem);
     return l.length ? '*Autorizações pendentes*\n' + l.map((p) => '• ' + p.descricao + ' — confirmar operação ' + p.codigo).join('\n') :
-      'Nenhuma autorização de exclusão pendente nesta conversa.';
+      'Nenhuma autorização pendente nesta conversa.';
   }
 
   function interpretar(texto) {

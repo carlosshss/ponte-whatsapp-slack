@@ -1,12 +1,12 @@
 'use strict';
 const { createHash } = require('node:crypto');
 const ROTULO_TIPO = Object.freeze({ pedido: 'Pedido', audio: 'Áudio', nota: 'Nota fiscal', produto: 'Foto de produto', refeicao: 'Foto de refeição', documento: 'Documento' });
-const ROTULO = { fila: 'na fila', rodando: 'processando', encerrado: 'processamento encerrado; confira a resposta', falhou: 'erro; confira antes de repetir', cancelado: 'cancelado antes de executar', interrompido: 'interrompido; confira antes de repetir', parcial: 'parcial; confira o resultado de cada etapa', nao_executado: 'nenhuma ação executada', aguardando_autorizacao: 'aguarda autorização; consulte autorizações pendentes' };
+const ROTULO = { fila: 'na fila', rodando: 'processando', encerrado: 'processamento encerrado; confira a resposta', falhou: 'erro; confira antes de repetir', cancelado: 'cancelado antes de executar', interrompido: 'interrompido; confira antes de repetir', parcial: 'parcial; confira o resultado de cada etapa', nao_executado: 'nenhuma ação executada', aguardando_autorizacao: 'aguarda autorização; consulte autorizações pendentes', retomavel: 'leitura disponível para retomar' };
 function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, agora = Date.now, esperaAviso = 3000, limiteFila = 12 } = {}) {
   const E = estado.pedidosDiretos ||= { seq: 0, itens: [] };
   E.itens ||= [];
   const fila = [];
-  let rodando = false;
+  let rodando = false, atual = null;
   const chave = (canal) => createHash('sha256').update(String(canal || '')).digest('hex');
   const salvar = (imediato = false) => {
     try { salvarEstado(imediato); return true; }
@@ -14,7 +14,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
   };
   function marcar(i, situacao) { i.situacao = situacao; i.em = agora(); if(situacao==='rodando')i.iniciouEm=i.em; else if(!['fila','rodando'].includes(situacao))i.terminouEm=i.em; salvar(); }
   // Nunca repete operações potencialmente já executadas antes de uma queda.
-  for (const i of E.itens) if (i.situacao === 'fila' || i.situacao === 'rodando') marcar(i, 'interrompido');
+  for (const i of E.itens) if (i.situacao === 'fila' || i.situacao === 'rodando') marcar(i, i.arquivoPendente ? 'retomavel' : 'interrompido');
   async function bombear() {
     if (rodando) return;
     rodando = true;
@@ -22,6 +22,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
       while (fila.length) {
         const j = fila.shift();
         if (j.item.situacao !== 'fila') { clearTimeout(j.timer); j.ok(null); continue; }
+        atual = j;
         marcar(j.item, 'rodando');
         try {
           // O identificador chega ao disco antes de a rotina produzir efeitos.
@@ -31,17 +32,29 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
             j.ok(null);
             continue;
           }
-          const r = await j.executar(j.responder);
-          const situacao = ['interrompido', 'parcial', 'falhou', 'nao_executado', 'aguardando_autorizacao'].includes(r?.situacao) ? r.situacao : 'encerrado';
+          const r = await j.executar(j.responder, {
+            id: j.item.id, sinal: j.controle.signal,
+            podeCancelar: () => { j.cancelavel = true; },
+            iniciarEntrega: () => { j.controle.signal.throwIfAborted(); j.cancelavel = false; },
+            arquivado: (sim) => {
+              j.item.arquivoPendente = sim;
+              if (!salvar(true)) throw new Error('Metadados do pedido indisponíveis.');
+            },
+          });
+          const situacao = j.controle.signal.aborted ? 'cancelado' : ['retomavel','interrompido', 'parcial', 'falhou', 'nao_executado', 'aguardando_autorizacao'].includes(r?.situacao) ? r.situacao : 'encerrado';
           marcar(j.item, situacao);
           j.ok(r);
         }
-        catch (e) { marcar(j.item, 'falhou'); j.falha(e); }
-        finally { clearTimeout(j.timer); }
+        catch (e) {
+          marcar(j.item, j.controle.signal.aborted ? 'cancelado' : j.item.arquivoPendente ? 'retomavel' : 'falhou');
+          if (j.controle.signal.aborted) j.ok(null);
+          else j.falha(e);
+        }
+        finally { clearTimeout(j.timer); atual = null; }
       }
     } finally { rodando = false; }
   }
-  function adicionar(canal, executar, responder, { tipo = 'pedido', mensagemId = null } = {}) {
+  function adicionar(canal, executar, responder, { tipo = 'pedido', mensagemId = null, cancelavel = false } = {}) {
     if (!Object.hasOwn(ROTULO_TIPO, tipo)) tipo = 'pedido';
     const dono = chave(canal);
     const mensagem = mensagemId ? chave(JSON.stringify([dono, tipo, mensagemId])) : null;
@@ -51,12 +64,16 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     E.itens.push(item);
     while (E.itens.length > 40) { const pos = E.itens.findIndex((i) => !['fila', 'rodando'].includes(i.situacao)); if (pos < 0) break; E.itens.splice(pos, 1); }
     salvar();
+    return enfileirar(item, executar, responder, cancelavel);
+  }
+
+  function enfileirar(item, executar, responder, cancelavel) {
     return new Promise((ok, falha) => {
       const responderMedido=async texto=>{const r=await responder(texto);if(item.primeiraRespostaEm==null&&r!==false&&r!=='mudo'&&r!=='em espera'&&r?.entregue!==false){item.primeiraRespostaEm=agora();salvar();}return r;};
-      const j = { item, executar, ok, falha, responder: responderMedido };
+      const j = { item, executar, ok, falha, responder: responderMedido, controle: new AbortController(), cancelavel };
       j.timer = setTimeout(() => {
         if (['fila', 'rodando'].includes(item.situacao)) Promise.resolve().then(() => responderMedido(
-          '⏳ ' + ROTULO_TIPO[tipo] + ' *' + item.id + '* ' + ROTULO[item.situacao] + '. Consulte *pedido ' + item.id + '*.',
+          '⏳ ' + ROTULO_TIPO[item.tipo] + ' *' + item.id + '* ' + ROTULO[item.situacao] + '. Consulte *pedido ' + item.id + '*.',
         )).catch(() => {});
       }, esperaAviso);
       j.timer.unref?.();
@@ -65,7 +82,12 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     });
   }
   function cancelarItem(item) {
-    if (!item || item.situacao !== 'fila') return false;
+    if (!item) return false;
+    if (atual?.item === item && atual.cancelavel && !atual.controle.signal.aborted) {
+      atual.controle.abort();
+      return true;
+    }
+    if (item.situacao !== 'fila') return false;
     const pos = fila.findIndex((j) => j.item === item);
     if (pos < 0) return false;
     const [j] = fila.splice(pos, 1);
@@ -85,11 +107,16 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     if (!m) return null;
     const item = meus.find((i) => i.id.toLowerCase() === m[2]);
     if (!item) return 'Não encontrei esse pedido nesta conversa.';
-    if (m[1] === 'pedido' || m[1].startsWith('status')) return linha(item);
-    if (item.situacao !== 'fila') return linha(item) + '\nSó é possível cancelar antes de iniciar. Confira o resultado antes de repetir.';
-    if (!cancelarItem(item)) return 'Não foi possível confirmar o cancelamento.';
-    return '✅ Pedido *' + item.id + '* cancelado antes de executar.';
+    if (m[1] === 'pedido' || m[1].startsWith('status')) return linha(item) + (item.situacao === 'retomavel' ? '\nEscreva *retomar pedido ' + item.id + '*.' : '');
+    if (!cancelarItem(item)) return linha(item) + '\nEsta etapa já começou e não aceita cancelamento.';
+    return '✅ Pedido *' + item.id + '* recebeu o cancelamento.';
   }
-  return { adicionar, comando, cancelarPeloPainel: (id) => cancelarItem(E.itens.find((i) => i.id === id)) };
+  function retomar(id, canal, executar, responder) {
+    const i = E.itens.find((item) => item.id === id && item.dono === chave(canal));
+    if (!i || i.situacao !== 'retomavel' || fila.length >= limiteFila) return null;
+    marcar(i, 'fila');
+    return enfileirar(i, executar, responder, true);
+  }
+  return { adicionar, comando, retomar, cancelarPeloPainel: (id) => cancelarItem(E.itens.find((i) => i.id === id)) };
 }
 module.exports = { criarPedidosDiretos, ROTULO_TIPO };

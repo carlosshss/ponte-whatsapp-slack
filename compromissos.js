@@ -73,9 +73,43 @@ function linkAgenda(titulo, data) {
   return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(titulo)}&dates=${f(data)}/${f(fim)}`;
 }
 
-function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, statusRemedio, gastosMes = null, criarEvento = null, sugerirParabens = null, duracao = null, rotas = null, previsao = null, log = () => {}, perguntar = null, moverEvento = null, agora: relogio = () => Date.now() }) {
+function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, statusRemedio, gastosMes = null, criarEvento = null, sugerirParabens = null, duracao = null, rotas = null, previsao = null, log = () => {}, perguntar = null, moverEvento = null, resolverAgendamento = null, agora: relogio = () => Date.now() }) {
   const C = (estado.compromissos = estado.compromissos || { itens: [], seq: 0 });
   C.itens = C.itens || [];
+
+  const agendaAutorizada = resolverAgendamento ? require('./autorizacoes-diretas').criarAutorizacoesDiretas({
+    estado, salvarEstado, campo: 'autorizacoesAgendaCifradas', agora: relogio,
+  }) : null;
+
+  function agendamento(texto, origem) {
+    if (!agendaAutorizada) return null;
+    const bruto = String(texto || '').normalize('NFC').trim();
+    const confirmar = /^(confirmar|cancelar) agendamento ([a-f0-9]{8})[.!?]?$/i.exec(bruto);
+    if (confirmar) {
+      if (!origem) return 'Confirme o agendamento no mesmo WhatsApp em que ele foi preparado.';
+      if (confirmar[1].toLowerCase() === 'cancelar') return agendaAutorizada.cancelar(origem, confirmar[2].toLowerCase()) ? 'Revisão cancelada.' : 'Revisão indisponível.';
+      const p = agendaAutorizada.consumir(origem, confirmar[2].toLowerCase());
+      if (!p || resolverAgendamento(p.acao.para) !== p.revisao || Date.parse(p.acao.quando) <= relogio()) {
+        return 'Revisão vencida, utilizada ou com destinatário alterado. Prepare outro agendamento.';
+      }
+      const it = novo({ ...p.acao, destinatario: p.revisao }, true);
+      return '📤 Mensagem agendada para ' + it.para + ' em ' + br(new Date(it.quando)) + ' às ' + hm(new Date(it.quando)) + '. Nº ' + it.id + '.';
+    }
+    const m = /^agendar\s+(?:para\s+)?(\S+)\s+(.+)$/i.exec(bruto);
+    if (!m) return null;
+    if (!origem) return 'Prepare o agendamento diretamente no grupo Meu ou no número de avisos.';
+    const para = m[1].toLowerCase(), revisao = resolverAgendamento(para);
+    if (!revisao) return 'Escolha um contato com permissão de resposta.';
+    const quando = lerQuando(m[2].normalize('NFD').replace(/\p{M}/gu, '').toLowerCase(), new Date(relogio()));
+    if (!quando?.temHora || !quando.resto || quando.data.getTime() <= relogio() || quando.resto.length > 1500) {
+      return 'Informe data, horário futuro e texto. Exemplo: *agendar loja amanhã 15:00 Olá!*';
+    }
+    const mensagem = bruto.slice(-quando.resto.length);
+    const acao = { tipo: 'agendada', quando: quando.data.toISOString(), temHora: true, para, texto: mensagem };
+    const p = agendaAutorizada.solicitar(origem, acao, { descricao: 'Agendar mensagem para ' + para, revisao });
+    return 'Agendamento para *' + para + '* em ' + br(quando.data) + ' às ' + hm(quando.data) + '.\n' + mensagem +
+      '\nConfirme com *confirmar agendamento ' + p.codigo + '* em até 5 minutos.';
+  }
 
   const naoPerturbe = () => {
     const q = C.silencio; // "22-7"
@@ -84,10 +118,11 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     return q.de > q.ate ? (h >= q.de || h < q.ate) : (h >= q.de && h < q.ate);
   };
 
-  function novo(item) {
+  function novo(item, imediato = false) {
     C.seq = (C.seq || 0) + 1;
     const it = { id: C.seq, criado: relogio(), avisados: [], ...item };
-    C.itens.push(it); salvarEstado();
+    C.itens.push(it);
+    try { salvarEstado(imediato); } catch (e) { C.itens.pop(); C.seq--; throw e; }
     return it;
   }
   const descricao = (it) => {
@@ -239,12 +274,27 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
       }
       if (it.tipo === 'agendada') {
         if (d > agora) continue;
-        let ok;
-        {
-          try { await enviarContato(it.para, it.texto); ok = true; await dizer(`📤 Mensagem agendada enviada para ${it.para}.`); }
-          catch (e) { log(`! agendada: ${e.message}`); ok = false; await dizer(`⚠️ Não consegui enviar a mensagem agendada para ${it.para}: ${e.message}`); ok = true; }
+        if (it.envioIndeterminado) continue;
+        if (it.destinatario && resolverAgendamento?.(it.para) !== it.destinatario) {
+          it.envioIndeterminado = 'destinatário alterado';
+          salvarEstado(true);
+          await dizer('⚠️ O destinatário de uma mensagem agendada mudou. Revise a agenda.');
+          continue;
         }
-        if (ok) { const p = proxima(it); if (p) { it.quando = p.toISOString(); it.avisados = []; } else C.itens = C.itens.filter((x) => x !== it); salvarEstado(); }
+        it.envioIndeterminado = 'envio iniciado';
+        salvarEstado(true);
+        try {
+          const aceito = await enviarContato(it.para, it.texto, it.destinatario);
+          if (aceito === false) throw new Error('transporte indisponível');
+          const p = proxima(it);
+          if (p) { it.quando = p.toISOString(); it.avisados = []; delete it.envioIndeterminado; }
+          else C.itens = C.itens.filter((x) => x !== it);
+          salvarEstado(true);
+          await dizer('📤 Mensagem agendada aceita pelo WhatsApp para ' + it.para + '.');
+        } catch (e) {
+          log('! mensagem agendada: envio sem confirmação');
+          await dizer('⚠️ Resultado da mensagem agendada para ' + it.para + ' desconhecido. Confira a conversa antes de tentar de novo.');
+        }
         continue;
       }
       // avisos por dia (prazo/manutenção/aniversário), a partir das 09:00
@@ -370,7 +420,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
         const q = new Date(it.quando);
         return {
           id: it.id, tipo: it.tipo, quando: it.quando, dia: dia(q), hora: it.temHora === false ? '' : hm(q),
-          texto: it.texto, local: it.local || '', repete: it.repete || '',
+          texto: it.texto, situacao: it.envioIndeterminado || null, local: it.local || '', repete: it.repete || '',
           temHora: it.temHora !== false, google: !!it.eventoId, revisao: revisao(it),
         };
       }).sort((a, b) => a.quando.localeCompare(b.quando));
@@ -415,6 +465,8 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
   async function comando(t, bruto = t) {
     let m;
     const original = String(bruto || t).trim();
+    const novoAgendamento = agendamento(original, null);
+    if (novoAgendamento) return novoAgendamento;
     if (/^(agenda|compromissos|meus compromissos|o que tenho marcado)$/.test(t)) return lista();
     if (/^(resumo|resumo do dia|bom dia ponte)$/.test(t)) return resumoDia();
     if ((m = t.match(/^local\s+(\d+)\s+(.{5,})$/))) {
@@ -492,7 +544,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     if (C.itens.some((x) => x.chave === chave)) return null;
     return novo({ tipo: 'prazo', quando: quandoISO, texto: nome, chave });
   }
-  return { tique, tiqueResumo, comando, resumo, naoPerturbe, adicionarPrazo, tocar, aberto, pedido, marcados, lembreteNatural, agendaPainel, acaoPainel,
+  return { tique, tiqueResumo, comando, resumo, naoPerturbe, adicionarPrazo, tocar, aberto, pedido, marcados, lembreteNatural, agendaPainel, acaoPainel, agendamento,
     vigente: (id, versao) => { const it = lembretePorId(id); return !!it && revisao(it) === versao; } };
 }
 

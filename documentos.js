@@ -80,12 +80,14 @@ function criarLeitorDeDocumentos({ exeClaude, cfg, log, arquivoCache }) {
   }
 
   /** Lê o documento (uma vez só, mesmo se pedirem duas vezes ao mesmo tempo). */
-  function ler(msg) {
+  function ler(msg, { sinal } = {}) {
     const id = msg.id._serialized;
     if (cache[id]) return Promise.resolve(cache[id]);
     if (lendo.has(id)) return lendo.get(id);
     const p = (async () => {
+      sinal?.throwIfAborted();
       const media = await msg.downloadMedia();
+      sinal?.throwIfAborted();
       if (!media || !media.data) throw new Error('não consegui baixar o arquivo');
       if (Buffer.byteLength(media.data, 'base64') > LIMITE_BYTES) throw new Error('arquivo acima do limite de 20 MB');
       const ext = extensaoDe(media.mimetype, media.filename);
@@ -100,7 +102,8 @@ function criarLeitorDeDocumentos({ exeClaude, cfg, log, arquivoCache }) {
       };
       // Foto: primeiro o modelo que lê imagens; se não houver ou falhar, o Claude lê o arquivo, como os demais.
       if (['jpg', 'png', 'webp', 'gif'].includes(ext)) {
-        const descricao = await descreverFoto({ buffer, mimetype: `image/${ext}`, legenda: msg.body || '' });
+        const descricao = await descreverFoto({ buffer, mimetype: `image/${ext}`, legenda: msg.body || '', sinal });
+        sinal?.throwIfAborted();
         if (descricao) return pronto(descricao);
       }
       const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-doc-'));
@@ -108,7 +111,7 @@ function criarLeitorDeDocumentos({ exeClaude, cfg, log, arquivoCache }) {
       try {
         fs.writeFileSync(arq, buffer, { mode: 0o600 });
         const saida = await perguntarAoClaude(exeClaude, cfg.documentoModelo || 'sonnet',
-          `Leia o arquivo ${arq} e responda no formato pedido.`, INSTRUCOES_LEITURA, { ferramentas: 'Read', pasta });
+          `Leia o arquivo ${arq} e responda no formato pedido.`, INSTRUCOES_LEITURA, { ferramentas: 'Read', pasta, sinal });
         return pronto(saida);
       } finally {
         fs.rmSync(pasta, { recursive: true, force: true });

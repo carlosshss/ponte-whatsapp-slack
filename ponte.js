@@ -1800,6 +1800,7 @@ async function iniciarSlack() {
     cofre: require('./cofre').criarCofre({ pasta: path.join(BASE, 'cofre'), log }),
     arquivoLicoes: path.join(BASE, 'aprendizado.json'),
     arquivoDocumentos: path.join(BASE, 'documentos.json'),
+    arquivosDePedidos: require('./pedidos-arquivos').criarArquivosDePedidos(path.join(BASE, 'documentos-recebidos', '.fila')),
     armazenamentoContexto: require('./contexto-direto-disco').criarArmazenamento(),
     pastaRelatorios: path.join(BASE, 'relatorios'), // pesquisa longa: relatório em PDF a partir de um briefing
     entregarPesquisaDireta: (origem, texto, arquivo) => avisos?.entregarPesquisaDireta(origem, texto, arquivo) ?? false,
@@ -1818,6 +1819,8 @@ async function iniciarSlack() {
     statusExtra,
     comandoGrupo: comandoGrupoReal,
     consultaLocal: consultaWhatsApp,
+    aprovacaoNoGrupo: true,
+    agendamento: (texto, origem) => compromissos?.agendamento(texto, origem),
     lembreteNatural: (texto) => compromissos?.lembreteNatural(texto),
     comandoCompras: (texto, origem) => compras?.comando(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), texto, origem),
     melhoriasAbertas: () => (melhorias ? melhorias.abertas() : []),
@@ -2015,13 +2018,17 @@ async function iniciarSlack() {
       }
       // Consultar/cancelar fila não depende de terminar a chamada atual da IA.
       if (cfg.avisosOperacoes === true && agente) {
-        const confirmacao = agente.confirmacaoDireta(texto,responderDireto,responderDireto.origemPesquisa,responderDireto.autorizado);
+        const retomado = agente.retomarAnexoDireto(texto, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado);
+        if (retomado) return retomado;
+        const confirmacao = agente.confirmacaoDireta(texto, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado, { enviarArquivo: responderDireto.arquivo });
         if(confirmacao) return confirmacao;
         const pedido = agente.comandoPedidoDireto(texto, responderDireto.origemPesquisa);
         if (pedido) return pedido;
         const pesquisa = await agente.comandoPesquisaDireta(require('./intencoes').traduzir(texto) || texto, responderDireto.origemPesquisa);
         if (pesquisa) return pesquisa;
       }
+      const agendaMensagem = compromissos?.agendamento(texto, responderDireto.origemPesquisa);
+      if (agendaMensagem) return agendaMensagem;
       const consultaPeriodo = consultaWhatsApp(texto, responderDireto.origemPesquisa);
       if (consultaPeriodo) return consultaPeriodo;
       const lembrete = await compromissos?.lembreteNatural(texto);
@@ -2098,7 +2105,7 @@ async function iniciarSlack() {
   require('./rascunho').definirReserva((entrada, sistema, opcoes) => ia.reserva(entrada, sistema, (t) => avisar(t, null, { imediato: true }), opcoes));
   require('./rascunho').definirPreferencia(() => ia.assumiu());
   // Foto recebida: um modelo que lê imagens (o mesmo da ponte) descreve o conteúdo, e o assistente responde com base na descrição.
-  require('./rascunho').definirDescreverImagem(({ buffer, mimetype, legenda }) => {
+  require('./rascunho').definirDescreverImagem(({ buffer, mimetype, legenda, sinal }) => {
     if (cfg.reservaComArquivos === false || !ia.temCodex()) return null; // sem o ChatGPT (Codex): o Claude lê, como antes
     const os = require('os');
     const ext = ((mimetype || '').split('/')[1] || 'jpg').split(';')[0].replace(/[^a-z0-9]/gi, '') || 'jpg';
@@ -2110,7 +2117,7 @@ async function iniciarSlack() {
       legenda ? `Legenda enviada junto: ${legenda}` : '',
       'Responda neste formato:\nRESUMO: <uma ou duas frases sobre o que é a imagem>\nCONTEÚDO:\n<a descrição completa e o texto legível>',
     ].filter(Boolean).join('\n');
-    return ia.codexArquivos(pedido, 'Você descreve imagens para um assistente. Responda só no formato pedido, sem comentários.',{ imagens: [arq], timeoutMs: 2 * 60000 })
+    return ia.codexArquivos(pedido, 'Você descreve imagens para um assistente. Responda só no formato pedido, sem comentários.',{ imagens: [arq], timeoutMs: 2 * 60000, sinal })
       .finally(() => { try { fs.unlinkSync(arq); } catch { /* já foi */ } });
   });
   if (ia.temCodex() || ia.temDeepseek()) log(`IA de reserva: ${[ia.temCodex() ? 'ChatGPT (Codex)' : '', ia.temDeepseek() ? 'DeepSeek' : ''].filter(Boolean).join(' → ')}.`);
@@ -2292,14 +2299,24 @@ async function iniciarSlack() {
       if (cfg.lembretePara && waPronto) return wa.sendMessage(u.normalizarNumero(cfg.lembretePara) + '@c.us', texto);
       return avisar(texto, tipo);
     },
-    // mensagem agendada: pedido do próprio dono, vai pelo mesmo caminho das mensagens do agente
-    enviarContato: async (apelido, texto) => {
+    resolverAgendamento: (apelido) => {
       const c = contatoPorApelido(apelido);
-      if (!c) throw new Error(`não achei o contato "${apelido}"`);
-      const canal = await garantirCanal(c);
-      const r = await postar(canal, u.paraSlack(texto), { username: 'Você (agendada)', icon_emoji: ':alarm_clock:' });
-      return enfileirar(c.apelido, () => enviarWa(c, texto, { channel: canal, ts: r.ts }));
+      return c?.permissao === 'responder' ? require('node:crypto').createHash('sha256').update(c.numero).digest('hex') : null;
     },
+    enviarContato: (apelido, texto, identidade) => enfileirar(apelido, async () => {
+      const c = contatoPorApelido(apelido);
+      if (!waPronto || !c?.chatId || c.permissao !== 'responder') return false;
+      if (identidade && identidade !== require('node:crypto').createHash('sha256').update(c.numero).digest('hex')) return false;
+      const enviada = await wa.sendMessage(c.chatId, texto);
+      if (!enviada?.id) return false;
+      enviadasPelaPonte.add(enviada.id._serialized);
+      marcarVisto(c, enviada.id._serialized, enviada.timestamp);
+      try {
+        const canal = await garantirCanal(c);
+        await postar(canal, u.paraSlack(texto), { username: 'Você (agendada)', icon_emoji: ':alarm_clock:' });
+      } catch { log('! Slack: não consegui espelhar a mensagem agendada'); }
+      return true;
+    }).then((r) => r === true),
     perguntar: (titulo, opcoes) => (!cfg.lembretePara && avisos && avisos.pronto() ? avisos.telaMenu(titulo, opcoes) : null), // lembrete com botões
     criarEvento: (e) => google.criarEvento(e),
     moverEvento: (id, d) => google.moverEvento(id, d),
