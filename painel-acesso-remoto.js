@@ -21,7 +21,7 @@ function configRemota(env = process.env) {
   if (!dominio.test(host) || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(team) ||
       !/^[a-f0-9]{64}$/.test(aud) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254)
     throw Error('Modo remoto incompleto ou inválido: confira as quatro variáveis PONTE_PAINEL.');
-  return {host,team,aud,email:email.toLowerCase()};
+  return {host,team,aud,email:email.toLowerCase(), ...(env.PONTE_PAINEL_REMOTO_SEM_ACCESS === '1' ? {semAccess:true} : {})};
 }
 const loopback = ip => ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
 function criarChaveRemota(base) {
@@ -92,6 +92,7 @@ function criarAcessoRemoto({config, buscar=globalThis.fetch, agora=Date.now}) {
     if(req.headers['x-forwarded-proto'] !== 'https') return {ok:false,status:403};
     if(!['GET','HEAD','POST'].includes(req.method)) return {ok:false,status:405};
     if(req.method==='POST'&&req.headers.origin!==origem) return {ok:false,status:403};
+    if(config.semAccess === true) return {ok:true};
     const identidade=await verificar(req.headers['cf-access-jwt-assertion']);
     return identidade ? {ok:true,...identidade} : {ok:false,status:403};
   }

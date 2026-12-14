@@ -87,3 +87,15 @@ test('painel: o .env de agora vale mais que a variável herdada, só para as do 
     assert.deepEqual(env, { PONTE_PAINEL_REMOTO_ATIVO: '1', PONTE_PAINEL_USUARIO: 'carlos', OUTRA: 'antiga' });
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
+
+test('acesso remoto sem o login da Cloudflare: só quando pedido, mantendo endereço, HTTPS e origem', async () => {
+  const { configRemota, criarAcessoRemoto } = require('./painel-acesso-remoto');
+  const env = { PONTE_PAINEL_REMOTO_ATIVO: '1', PONTE_PAINEL_REMOTO_HOST: 'painel.exemplo.com', PONTE_PAINEL_CF_TEAM: 'equipe', PONTE_PAINEL_CF_AUD: 'a'.repeat(64), PONTE_PAINEL_CF_EMAIL: 'dono@exemplo.com' };
+  const pedido = (extra = {}, metodo = 'GET') => ({ method: metodo, socket: { remoteAddress: '127.0.0.1' }, headers: { host: 'painel.exemplo.com', 'x-forwarded-proto': 'https', ...extra } });
+  assert.equal((await criarAcessoRemoto({ config: configRemota(env) }).autorizar(pedido())).ok, false, 'por padrão exige o Access');
+  const livre = criarAcessoRemoto({ config: configRemota({ ...env, PONTE_PAINEL_REMOTO_SEM_ACCESS: '1' }) });
+  assert.equal((await livre.autorizar(pedido())).ok, true);
+  assert.equal((await livre.autorizar(pedido({ host: 'outro.exemplo.com' }))).status, 421);
+  assert.equal((await livre.autorizar(pedido({ 'x-forwarded-proto': 'http' }))).status, 403);
+  assert.equal((await livre.autorizar(pedido({ origin: 'https://mau.exemplo.com' }, 'POST'))).status, 403);
+});
