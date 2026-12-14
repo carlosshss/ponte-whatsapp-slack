@@ -881,3 +881,51 @@ test('M22 webhook: grava antes do 200, deduplica, devolve 503 se o disco falha e
   assert.equal((await enviar({ event: 'x', eventId: 'ev-3' }, porta, token)).status, 503, 'continua recusando até o armazenamento voltar');
   await r.fechar();
 });
+
+
+// ------------------------------------------------------------------ P2 rodada 1: pesquisa integrada
+test('P2 R1: pesquisa integra as três lojas, mantém dados parciais e isola ofertas por sessão', async () => {
+  const chamadas = [];
+  const navegador = { pesquisar: async (loja, q) => {
+    chamadas.push([loja, q]);
+    if (loja === 'shopee') return { bloqueio: { tipo: 'captcha' }, ofertas: [] };
+    if (loja === 'mercadoLivre') throw new Error('falha fictícia');
+    return { ofertas: [
+      { loja, link: 'https://www.amazon.com.br/dp/B08N5WRWNW', titulo: 'Café 500g', preco: 1500 },
+      { loja, link: 'https://www.amazon.com.br/dp/B08N5WRWNW?ref=x', titulo: 'Café 500g', preco: 1500 },
+      { loja, link: 'http://www.amazon.com.br/dp/B08N5WRWNW', titulo: 'inseguro', preco: 100 },
+      { loja, link: 'https://example.org/dp/B08N5WRWNW', titulo: 'externo', preco: 100 },
+    ] };
+  } };
+  let em = 1700000000000;
+  const estado = {};
+  const compras = require('./compras').criarCompras({ estado, salvarEstado: () => true, navegador, agora: () => em });
+  const origem = 'painel:a';
+  assert.deepEqual(compras.buscar('cafe').ofertas, []);
+  assert.equal(chamadas.length, 0, 'pesquisa existente não abre navegador');
+  const r = await compras.buscarAoVivo('cafe', origem);
+  assert.deepEqual(chamadas.map(x => x[0]), ['mercadoLivre','amazon','shopee']);
+  assert.equal(r.ofertasAoVivo.length, 1);
+  const [o] = r.ofertasAoVivo;
+  assert.equal(o.frete, null);
+  assert.equal(o.similar, true);
+  assert.deepEqual(r.lojasConsultadas.map(x => x.situacao), ['indisponivel','consultada','bloqueio']);
+  assert.equal(compras.acao({ acao:'adicionar', oferta:o.id, qtd:1, revisao:0 }, 'painel:b').ok,false);
+  assert.equal(compras.acao({ acao:'adicionar', oferta:o.id, qtd:1, revisao:0 }, origem).ok,true);
+  assert.equal(estado.compras.itens[0].oferta.preco,1500);
+  em += 10*60000;
+  assert.equal(compras.acao({ acao:'adicionar', oferta:o.id, qtd:1, revisao:1 }, origem).ok,false);
+});
+
+test('P2 R1: pesquisa concorrente da mesma origem não abre outra loja nem reutiliza resultado antigo', async () => {
+  const { criarPesquisaLojas } = require('./compras-pesquisa');
+  let soltar, chamadas = 0;
+  const p = criarPesquisaLojas({ navegador: { pesquisar: () => { chamadas++; return new Promise(ok => { soltar = ok; }); } } });
+  const primeira = p.pesquisar('cafe','painel:a',['amazon']);
+  const segunda = await p.pesquisar('arroz','painel:a',['amazon']);
+  assert.equal(chamadas,1);
+  assert.match(segunda.motivo,/em andamento/);
+  assert.deepEqual(p.vigentes('painel:a'),[]);
+  soltar({ ofertas: [] });
+  await primeira;
+});
