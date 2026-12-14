@@ -2257,7 +2257,7 @@ async function iniciarSlack() {
         problemas: () => (google && google.recusado() ? [{ titulo: 'O Google cancelou a autorização', texto: 'Sem ela não leio os e-mails da Caixa nem as faturas, e não uso a agenda.' }] : []),
       }),
       compras,
-      agenda: { listar: () => compromissos?.agendaPainel() || [], acao: (c) => compromissos?.acaoPainel(c) },
+      agenda: { listar: () => compromissos?.agendaPainel() || [], silencio: () => compromissos?.silencioPainel(), acao: (c) => compromissos?.acaoPainel(c) },
       tiposAvisos: require('./avisos').TIPOS,
       entregaAvisos: () => avisos?.resumoEntrega() || null,
       moverNotificacao: (id, acao) => avisos?.moverNotificacao(id, acao) || false,

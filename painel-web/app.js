@@ -2553,7 +2553,7 @@ function carregarAgenda() {
   if (requisicaoAgenda) return requisicaoAgenda;
   const token = csrf;
   const requisicao = api('/api/agenda').then((r) => {
-    if (csrf === token) agendaPainel = { itens: r.itens, erro: false };
+    if (csrf === token) agendaPainel = { itens: r.itens, silencio: r.silencio, erro: false };
   }).catch((e) => {
     if (csrf !== token) return;
     if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
@@ -2664,6 +2664,28 @@ function camposLembrete(item) {
   ];
 }
 
+function configurarSilencio(horario, erro) {
+  if (!horario) return null;
+  const inicio = campo('agenda-silencio-inicio', 'input', { type: 'time', required: true });
+  const fim = campo('agenda-silencio-fim', 'input', { type: 'time', required: true });
+  if (!rascunhos.has(inicio.dataset.foco)) inicio.value = horario.de || '22:00';
+  if (!rascunhos.has(fim.dataset.foco)) fim.value = horario.ate || '07:00';
+  const base = { acao: 'agendaSilencio', revisao: horario.revisao };
+  return dobra('agenda-silencio', 'Horário de silêncio',
+    el('p', { class: 'suave' }, horario.ligado ?
+      'Programado das ' + horario.de + ' às ' + horario.ate + '.' + (horario.ativo ? ' O silêncio está ativo agora.' : '') :
+      'Desligado. Programe os horários na hora local da Ponte.'),
+    el('div', { class: 'campos' }, el('label', {}, 'Início', inicio), el('label', {}, 'Fim', fim)),
+    el('div', { class: 'botoes' },
+      botao('Salvar horário', () => inicio.reportValidity() && fim.reportValidity() ?
+        { ...base, ligado: true, de: inicio.value, ate: fim.value } : null, {
+        classe: 'on', rota: '/api/agenda', chave: 'agenda-silencio-salvar', extra: { disabled: erro },
+        aoDar: () => limparCampos(inicio, fim),
+      }),
+      horario.ligado ? botao('Desligar horário de silêncio', { ...base, ligado: false }, { rota: '/api/agenda', extra: { disabled: erro },
+        aoDar: () => limparCampos(inicio, fim) }) : null));
+}
+
 function abaAgenda(id) {
   const { itens, erro } = agendaPainel;
   const rotulos = { lembrete: 'Lembrete', agendada: 'Mensagem agendada', aniversario: 'Aniversário', prazo: 'Prazo', manutencao: 'Manutenção' };
@@ -2701,7 +2723,7 @@ function abaAgenda(id) {
       type: 'button', 'aria-pressed': String(calendarioAgenda.modo === modo),
       onclick: () => { calendarioAgenda.modo = modo; desenhar(); },
     }, rotulo)));
-  return [...cab, aviso, dobra('agenda-novo', 'Novo lembrete', el('div', { class: 'cartao' }, camposLembrete(null))),
+  return [...cab, aviso, configurarSilencio(agendaPainel.silencio, erro), dobra('agenda-novo', 'Novo lembrete', el('div', { class: 'cartao' }, camposLembrete(null))),
     secao('agenda', 'Compromissos', modos, calendarioAgenda.modo !== 'lista' ? visaoCalendario(itens, exibir) : filtravel('agenda', 'Buscar por assunto, data ou local', [['', 'Todos os tipos'], ...Object.entries(rotulos)], linhas, 'lista', 'Nenhum compromisso registrado.', 'Nenhum compromisso corresponde aos filtros.', 'Filtrar por tipo'))];
 }
 

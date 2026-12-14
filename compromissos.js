@@ -113,12 +113,53 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
       '\nConfirme com *confirmar agendamento ' + p.codigo + '* em até 5 minutos.';
   }
 
-  const naoPerturbe = () => {
-    const q = C.silencio; // "22-7"
+  function minutosDoHorario(v) {
+    if (Number.isInteger(v) && v >= 0 && v < 24) return v * 60;
+    const m = /^(\d{1,2})(?:(?::|h)(\d{2}))?h?$/i.exec(String(v ?? ''));
+    if (!m || Number(m[1]) >= 24 || Number(m[2] || 0) >= 60) return null;
+    return Number(m[1]) * 60 + Number(m[2] || 0);
+  }
+
+  function lerSilencio() {
+    const de = minutosDoHorario(C.silencio?.de), ate = minutosDoHorario(C.silencio?.ate);
+    return de === null || ate === null || de === ate ? null : { de, ate };
+  }
+
+  function naoPerturbe() {
+    const q = lerSilencio();
     if (!q) return false;
-    const h = new Date(relogio()).getHours();
-    return q.de > q.ate ? (h >= q.de || h < q.ate) : (h >= q.de && h < q.ate);
-  };
+    const agora = new Date(relogio());
+    const h = agora.getHours() * 60 + agora.getMinutes();
+    return q.de > q.ate ? h >= q.de || h < q.ate : h >= q.de && h < q.ate;
+  }
+
+  const horarioDoDia = (m) => pad(Math.floor(m / 60)) + ':' + pad(m % 60);
+
+  function silencioPainel() {
+    const q = lerSilencio();
+    return {
+      ligado: !!q, ativo: naoPerturbe(), de: q ? horarioDoDia(q.de) : '', ate: q ? horarioDoDia(q.ate) : '',
+      revisao: q ? q.de + ':' + q.ate : 'desligado',
+    };
+  }
+
+  function mudarSilencio(ligado, inicio, fim) {
+    const anterior = C.silencio;
+    if (ligado) {
+      const de = minutosDoHorario(inicio), ate = minutosDoHorario(fim);
+      if (de === null || ate === null || de === ate) {
+        return { ok: false, texto: 'Informe dois horários diferentes entre 00:00 e 23:59.' };
+      }
+      C.silencio = { de: horarioDoDia(de), ate: horarioDoDia(ate) };
+    } else delete C.silencio;
+    try { salvarEstado(true); }
+    catch {
+      if (anterior === undefined) delete C.silencio; else C.silencio = anterior;
+      return { ok: false, texto: 'Não consegui gravar o horário de silêncio. Tente novamente.' };
+    }
+    const leitura = silencioPainel();
+    return { ok: true, texto: leitura.ligado ? `🔕 Não perturbe das ${leitura.de} às ${leitura.ate}.` : '🔔 Não perturbe desligado.' };
+  }
 
   function novo(item, imediato = false) {
     C.seq = (C.seq || 0) + 1;
@@ -449,6 +490,11 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
   async function acaoPainel(c) {
     const erro = (texto) => ({ ok: false, texto });
     const ok = (texto) => ({ ok: true, texto });
+    if (c.acao === 'agendaSilencio') {
+      if (c.revisao !== silencioPainel().revisao) return erro('O horário mudou. Atualize a agenda e confira novamente.');
+      if (typeof c.ligado !== 'boolean') return erro('Escolha se o horário ficará ativo.');
+      return mudarSilencio(c.ligado, c.de, c.ate);
+    }
     const repete = c.repete === undefined ? undefined : String(c.repete);
     if (repete !== undefined && !['', 'diario', 'semanal', 'mensal', 'anual'].includes(repete)) return erro('Escolha uma frequência válida.');
     if (c.acao === 'agendaFeito' || c.acao === 'agendaCancelar' || c.acao === 'agendaMudar') {
@@ -503,12 +549,15 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
       if (it.tipo === 'lembrete') encerrar(it); else { C.itens = C.itens.filter((x) => x !== it); salvarEstado(); }
       return `🗑️ Removido: ${descricao(it)}`;
     }
-    if ((m = t.match(/^nao perturbe\s+(?:das\s+)?(\d{1,2})(?:h|:00)?\s*(?:-|as|ate as|a)\s*(\d{1,2})(?:h|:00)?$/))) {
-      C.silencio = { de: Number(m[1]), ate: Number(m[2]) }; salvarEstado();
-      return `🔕 Não perturbe das ${m[1]}h às ${m[2]}h. Só o remédio e o que for urgente passam; o resto espera.`;
+    if ((m = t.match(/^nao perturbe\s+(?:das\s+)?(\d{1,2}(?:(?::|h)\d{2}|h)?)\s*(?:-|as|ate as|a)\s*(\d{1,2}(?:(?::|h)\d{2}|h)?)$/))) {
+      return mudarSilencio(true, m[1], m[2]).texto;
     }
-    if (/^nao perturbe\s*(off|desligar|desliga|nao)$/.test(t)) { delete C.silencio; salvarEstado(); return '🔔 Não perturbe desligado.'; }
-    if (/^nao perturbe$/.test(t)) return C.silencio ? `🔕 Ativo das ${C.silencio.de}h às ${C.silencio.ate}h.` : '🔔 Desligado. Para ligar: *nao perturbe 22-7*';
+    if (/^nao perturbe\s*(off|desligar|desliga|nao)$/.test(t)) return mudarSilencio(false).texto;
+    if (/^nao perturbe$/.test(t)) {
+      const h = silencioPainel();
+      return h.ligado ? `🔕 Programado das ${h.de} às ${h.ate}.${h.ativo ? ' O silêncio está ativo agora.' : ''}` :
+        '🔔 Desligado. Para ligar, escreva *nao perturbe 22:30-07:00*.';
+    }
 
     if ((m = t.match(/^(?:feito|feita|ja fiz)\s+(?:o\s+)?lembrete\s+(\d+)$/))) return feito(m[1]);
     if ((m = t.match(/^(?:muda|mudar|adia|adiar)\s+(?:o\s+)?lembrete\s+(\d+)\s+(?:para\s+|pra\s+|pro\s+)?(.+)$/))) return mudarLembrete(m[1], m[2]);
@@ -566,7 +615,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     if (C.itens.some((x) => x.chave === chave)) return null;
     return novo({ tipo: 'prazo', quando: quandoISO, texto: nome, chave });
   }
-  return { tique, tiqueResumo, comando, resumo, naoPerturbe, adicionarPrazo, tocar, aberto, pedido, marcados, lembreteNatural, agendaPainel, acaoPainel, agendamento,
+  return { tique, tiqueResumo, comando, resumo, naoPerturbe, adicionarPrazo, tocar, aberto, pedido, marcados, lembreteNatural, agendaPainel, silencioPainel, acaoPainel, agendamento,
     vigente: (id, versao) => { const it = lembretePorId(id); return !!it && revisao(it) === versao; } };
 }
 

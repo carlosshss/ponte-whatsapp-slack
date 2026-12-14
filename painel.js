@@ -517,7 +517,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     }
     if (url.pathname === '/api/agenda' && req.method === 'GET') {
       if (!agenda) return json(res, 503, { erro: 'Agenda indisponível.' });
-      return json(res, 200, { itens: agenda.listar() });
+      return json(res, 200, { itens: agenda.listar(), silencio: agenda.silencio?.() || null });
     }
     if (url.pathname === '/api/agenda' && req.method === 'POST') {
       if (!agenda) return json(res, 503, { erro: 'Agenda indisponível.' });
