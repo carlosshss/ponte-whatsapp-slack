@@ -183,9 +183,15 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
 function lancarPuppeteer({ executavel = process.env.NAVEGADOR || (process.env.PREFIX ? process.env.PREFIX + '/bin/chromium-browser' : 'chromium-browser'), argumentos = [] } = {}) {
   return async ({ loja, cookies, permitir, sinal }) => {
     const puppeteer = require('puppeteer-core');
-    const navegador = await puppeteer.launch({ executablePath: executavel, headless: 'new',
+    sinal?.throwIfAborted();
+    const navegador = await puppeteer.launch({ executablePath: executavel, headless: 'new', timeout: 20000,
       args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--hide-scrollbars', ...argumentos] });
-    sinal?.addEventListener('abort', () => navegador.close().catch(() => {}), { once: true });
+    let fechando;
+    const fechar = () => (fechando ||= navegador.close().catch(() => {}));
+    const aoAbortar = () => { void fechar(); };
+    sinal?.addEventListener('abort', aoAbortar, { once: true });
+    try {
+    sinal?.throwIfAborted();
     const pagina = await navegador.newPage();
     await pagina.setViewport({ width: 1280, height: 900 });
     await pagina.setRequestInterception(true);
@@ -195,7 +201,7 @@ function lancarPuppeteer({ executavel = process.env.NAVEGADOR || (process.env.PR
     });
     if (cookies.length) await pagina.setCookie(...cookies.map((c) => ({ ...c, expires: c.expires > 0 ? c.expires : undefined })));
     return {
-      fechar: () => navegador.close(),
+      fechar: () => { sinal?.removeEventListener('abort', aoAbortar); return fechar(); },
       pagina: {
         ir: (url) => pagina.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 }),
         url: async () => pagina.url(),
@@ -206,6 +212,7 @@ function lancarPuppeteer({ executavel = process.env.NAVEGADOR || (process.env.PR
         contar: async (sel) => (await pagina.$$(sel).catch(() => [])).length,
       },
     };
+    } catch (e) { sinal?.removeEventListener('abort', aoAbortar); await fechar(); throw e; }
   };
 }
 
