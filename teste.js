@@ -3078,7 +3078,7 @@ test('melhorias: pedido grande vai por partes, com nome, e a pronta pede uma dec
     const m = criarMelhorias({ base, estado, salvarEstado() {}, publicacao: r.fila, repo: r.repo, claude: async () => resp, avisarGrupo: async (t, op) => { grupo.push({ t, ...op }); }, perguntar: async (t, o) => { enq.push({ t, o }); return true; } });
     const esperar = async () => { for (let i = 0; i < 200 && (m.ocupado() || !grupo.length); i++) await new Promise((ok) => setTimeout(ok, 10)); };
     m.comando('melhoria arrumar precos, estoque e painel'); await esperar();
-    assert.match(grupo[0].t, /Melhoria 1 — Busca de preços/); assert.match(grupo[0].t, /vou por partes/); assert.ok(!/TITULO|DEPOIS|estoque só/.test(grupo[0].t));
+    assert.match(grupo[0].t, /Melhoria 1 — Busca de preços/); assert.match(grupo[0].t, /vou por partes/); assert.ok(!/TITULO|DEPOIS/.test(grupo[0].t)); assert.match(grupo[0].t,/Etapas preservadas: estoque só tocando; painel em abas/);
     assert.equal(enq[0].t, 'Busca de preços: posso fazer?');
     const item = estado.melhorias.itens[0];
     fs.mkdirSync(path.join(base, 'w', '1'), { recursive: true }); fs.writeFileSync(path.join(base, 'w', '1', 'a.js'), '2;\n');
@@ -8518,3 +8518,29 @@ test('contas: gerir recorrência manual e parcelamento sem apagar histórico nem
 });
 
 test('painel: contas da projeção têm atalho para editar recorrência e valores sem quebra',()=>{const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');const s=fs.readFileSync(path.join(__dirname,'painel-web','app.js'),'utf8');assert.doesNotThrow(()=>new vm.Script(s));assert.match(s,/p\.contas\.map\(\(x\) => linkConta/);assert.match(s,/dinheiro\/contas\/'\+l\.n/);assert.match(s,/Encerrar recorrência/);assert.match(fs.readFileSync(path.join(__dirname,'painel-web','app.css'),'utf8'),/\.conta-link-valor[^}]*white-space:nowrap/);});
+
+test('melhorias: alteração acrescentada não perde etapas e é salva antes da IA',async()=>{
+  const fs=require('fs'),os=require('os'),path=require('path');
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),'mel-escopo-'));
+  fs.writeFileSync(path.join(base,'config.json'),JSON.stringify({melhoriasPasta:path.join(base,'w'),melhoriasBackupPasta:path.join(base,'b')}));
+  const estado={melhorias:{seq:36,itens:[{id:36,texto:'Enviar e responder e-mails; acompanhar respostas da Unifamma e Nubank',estado:'debate',proposta:'Acompanhar Unifamma',depois:'Enviar e-mails; responder e-mails; acompanhar Nubank',hist:[{de:'dono',txt:'Enviar e responder e-mails; acompanhar respostas da Unifamma e Nubank'}]}]}};
+  let gravado='', entrada='', avisos=[];
+  const m=require('./melhorias').criarMelhorias({base,estado,salvarEstado(){gravado=JSON.stringify(estado)},claude:async(_,e)=>{entrada=e;assert.match(gravado,/enviar do zero/);return 'TITULO: Emails\nMUDA: Acompanhar Unifamma e avisar quando responder.';},avisarGrupo:async t=>avisos.push(t)});
+  try{
+    assert.match(m.tocar('Também enviar do zero e responder ao email',{revisaoId:36}),/Pensando/);
+    for(let i=0;i<200&&m.ocupado();i++)await new Promise(r=>setTimeout(r,5));
+    assert.match(entrada,/acompanhar Nubank/);assert.match(entrada,/enviar do zero/);
+    const item=estado.melhorias.itens[0];assert.equal(item.depois,'Enviar e-mails; responder e-mails; acompanhar Nubank');
+    assert.equal(item.revisaoPendente,false);assert.match(avisos.at(-1),/Etapas preservadas/);assert.equal(estado.melhorias.itens.length,1);
+  }finally{fs.rmSync(base,{recursive:true,force:true});}
+});
+test('melhorias: opção adicionada em enquete do dono vira revisão vinculada, não comando',async()=>{
+  const {criarAgente}=require('./agente');const chamados=[];
+  const estado={enquetesGrupo:{E:{opcoes:['Fazer 36','Mudar 36','Descartar 36'],em:Date.now()},X:{opcoes:['Sim','Não'],em:Date.now()}}};
+  const a=criarAgente({cfg:{},estado,salvarEstado(){},log(){},aoVotarNoGrupo:async(o,_p,meta)=>{chamados.push([o,meta]);return true;}});
+  assert.equal(await a.votoNoGrupo({enquete:'E',opcoes:['Enviar e responder e-mails'],deMim:false}),false);
+  assert.equal(await a.votoNoGrupo({enquete:'X',opcoes:['Enviar e responder e-mails'],deMim:true}),false);
+  assert.equal(await a.votoNoGrupo({enquete:'E',opcoes:['Enviar e responder e-mails'],deMim:true}),true);
+  assert.deepEqual(chamados,[['Enviar e responder e-mails',{revisaoId:36}]]);
+  assert.equal(await a.votoNoGrupo({enquete:'E',opcoes:['Fazer 36'],deMim:true}),false);
+});

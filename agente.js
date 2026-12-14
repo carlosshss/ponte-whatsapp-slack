@@ -380,7 +380,7 @@ function criarAgente(d) {
 
   /** rapida: { sim, nao, livre } = o comando que um "sim"/"não" (ou o próximo texto) do dono significa. Vale só enquanto esta for a ÚLTIMA mensagem da ponte no grupo. soGrupo: nunca desvia para o número de avisos.
    *  Devolve o desfecho real: { canal: 'grupo'|'slack'|'canal', entregue, motivo? }. Quem chama (inclusive o fallback do número de avisos) não recebe mais "nada" como se tivesse saído. */
-  async function noGrupo(texto, { slack = false, citar = null, rapida = null, soGrupo = false, grupoEsperado } = {}) {
+  async function noGrupo(texto, { slack = false, citar = null, rapida = null, soGrupo = false, grupoEsperado, preservarRapida = false } = {}) {
     const ctx = contextoResposta.getStore();
     if (!soGrupo && ctx && !ctx.ativo) return { canal: 'canal', entregue: false, motivo: 'pedido direto encerrado' };
     const destino = !soGrupo && destinoDoPedido();
@@ -394,7 +394,8 @@ function criarAgente(d) {
     if (grupoEsperado !== undefined && (!grupoEsperado || grupoId !== grupoEsperado)) {
       return { canal: 'grupo', entregue: false, motivo: 'grupo original indisponível' };
     }
-    if (rapida) estado.perguntaRapida = { ...rapida, em: Date.now() }; else delete estado.perguntaRapida;
+    if (rapida) estado.perguntaRapida = { ...rapida, em: Date.now() }; else if (!preservarRapida) delete estado.perguntaRapida;
+    d.salvarEstado();
     let entregue = false, canal = null, motivo = null;
     if (grupoId) {
       try {
@@ -424,6 +425,8 @@ function criarAgente(d) {
       if (m.id) minhas.add(m.id);
       const E = (estado.enquetesGrupo = estado.enquetesGrupo || {});
       for (const [k, e] of Object.entries(E)) if (Date.now() - e.em > 7 * 86400000) delete E[k];
+      const idMelhoria = /^Mudar (\d+)$/.exec(opcoes.find(o=>/^Mudar \d+$/.test(o)) || '')?.[1];
+      if(idMelhoria) for(const [k,e] of Object.entries(E)) if(e.opcoes?.includes('Mudar '+idMelhoria)) delete E[k];
       if (m.idCurto) E[m.idCurto] = { opcoes, em: Date.now() };
       d.salvarEstado();
       return true;
@@ -438,10 +441,19 @@ function criarAgente(d) {
     if (!Number.isFinite(item.em) || Date.now() - item.em > 7 * 86400000) {
       delete E[enquete]; d.salvarEstado(); return false;
     }
-    if (!Array.isArray(item.opcoes) || !item.opcoes.includes(opcao)) return false;
+    if (!Array.isArray(item.opcoes)) return false;
+    let revisaoId = null;
+    if (!item.opcoes.includes(opcao)) {
+      // Opção livre adicionada pelo dono: só vira revisão de melhoria desta
+      // enquete conhecida. Jamais comando genérico, aprovação ou publicação.
+      const m = /^Mudar (\d+)$/.exec(item.opcoes.find(o=>/^Mudar \d+$/.test(o)) || '');
+      if (!m || !item.opcoes.includes('Descartar '+m[1]) || !item.opcoes.some(o=>o==='Fazer '+m[1] || o==='Aplicar '+m[1] || o==='Aplicar e reiniciar '+m[1])) return false;
+      if (typeof opcao !== 'string' || opcao.trim().length < 2 || opcao.length > 7000 || opcoes.length !== 1) return false;
+      revisaoId=Number(m[1]);
+    }
     delete E[enquete]; d.salvarEstado();
-    log(`agente: toque no grupo: "${opcao}"`);
-    const r = d.aoVotarNoGrupo ? await d.aoVotarNoGrupo(opcao, enqueteNoGrupo) : null;
+    log(revisaoId ? 'agente: ajuste de melhoria '+revisaoId+' por enquete' : `agente: toque no grupo: "${opcao}"`);
+    const r = d.aoVotarNoGrupo ? await d.aoVotarNoGrupo(opcao, enqueteNoGrupo, {revisaoId}) : null;
     if (r && r !== true) await noGrupo(r);
     return true;
   }
@@ -757,11 +769,12 @@ function criarAgente(d) {
     const audiosAvisados = new Set();
     const audiosSemTexto = new Map(); // id -> 'sem transcritor' | 'não deu para transcrever' | 'sem fala'
     const audiosNovos = novas.filter(ehAudio);
+    const revisaoVoz = /^melhoria \d+$/.test(estado.perguntaRapida?.livre || '') && Date.now()-estado.perguntaRapida.em<=12*3600000 ? estado.perguntaRapida : null;
     if (!d.transcritor && audiosNovos.length) {
       for (const a of audiosNovos) audiosSemTexto.set(idDe(a), 'sem transcritor');
     } else if (d.transcritor && audiosNovos.length) {
       const seg = audiosNovos.reduce((s, a) => s + ((a._data && a._data.duration) || 0), 0);
-      await noGrupo(`⏳ Recebi seu áudio. Transcrevendo${seg ? ` (uns ${Math.max(10, Math.round(seg * 1.3))} s)` : ''}...`);
+      await noGrupo(`⏳ Recebi seu áudio. Transcrevendo${seg ? ` (uns ${Math.max(10, Math.round(seg * 1.3))} s)` : ''}...`, { preservarRapida: !!revisaoVoz });
       for (const a of audiosNovos) {
         audiosAvisados.add(idDe(a));
         try {
@@ -1003,6 +1016,13 @@ function criarAgente(d) {
       const grupoAtual = grupoId, origem = 'meu:' + grupoAtual;
       const responderPedido = (resposta) => noGrupo(resposta, { citar: idDe(m), soGrupo: true, grupoEsperado: grupoAtual });
       const autorizadoPedido = () => grupoId === grupoAtual;
+      if (revisaoVoz && estado.perguntaRapida === revisaoVoz && d.comandoGrupo) {
+        const cmd = revisaoVoz.livre+' '+texto.trim();
+        delete estado.perguntaRapida; d.salvarEstado(); tratadas.add(idDe(m));
+        const resposta=await d.comandoGrupo(u.normalizarOpcao(cmd),cmd);
+        if(resposta && resposta!==true) await responderPedido(resposta);
+        continue;
+      }
       const r = d.agendamento?.(texto, origem) || d.consultaLocal?.(texto, origem) || d.comandoCompras?.(texto, origem) || await d.lembreteNatural?.(texto);
       if (r) { tratadas.add(idDe(m)); await responderPedido(r); continue; }
       // Consultas bancárias por voz usam a mesma fila e origem do texto.

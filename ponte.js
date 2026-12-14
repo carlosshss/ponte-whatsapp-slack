@@ -1849,7 +1849,8 @@ async function iniciarSlack() {
     lembreteNatural: (texto) => compromissos?.lembreteNatural(texto),
     comandoCompras: (texto, origem) => compras?.comando(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), texto, origem),
     melhoriasAbertas: () => (melhorias ? melhorias.abertas() : []),
-    aoVotarNoGrupo: async (opcao, perguntarNoGrupo) => {
+    aoVotarNoGrupo: async (opcao, perguntarNoGrupo, {revisaoId = null} = {}) => {
+      if (revisaoId) return melhorias ? melhorias.tocar(opcao, {revisaoId}) : null;
       if (u.normalizarOpcao(opcao) === 'reiniciar agora') return agente.reiniciarPeloDono().then(() => true);
       // decisão de conversa pelo grupo ("Sim caixa", "Refazer pedidos"): a mesma porta do número de avisos
       if (agente && agente.votar) { const rv = await agente.votar(opcao, 'grupo'); if (rv) return rv; }
