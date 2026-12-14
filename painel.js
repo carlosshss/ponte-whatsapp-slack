@@ -24,7 +24,7 @@ function conferirSenha(senha, reg) {
 }
 
 const fluxo = require('./fluxo');
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, integracoes = () => [], host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
+function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, integracoes = () => [], memoria = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const catalogoDocumentos = require('./painel-documentos').criarCatalogo({base,estado});
   const PASTA = path.join(base, 'painel-web');
@@ -388,6 +388,16 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     if (gastoId && req.method === 'GET') {
       const g = (estado.extras?.gastos || []).find((i) => i && String(i.id) === gastoId && Number.isFinite(Number(i.valor)));
       return g ? json(res, 200, { gasto: exposicaoGasto(g) }) : json(res, 404, { erro: 'Gasto indisponível.' });
+    }
+    if (url.pathname === '/api/memoria') {
+      if (!memoria) return json(res, 503, { erro: 'Memória indisponível.' });
+      if (req.method === 'GET') return json(res, 200, memoria.listar());
+      if (req.method !== 'POST') return json(res, 405, { erro: 'Método indisponível.' });
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      let c;
+      try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      const r = c && typeof c.acao === 'string' ? memoria.atualizar(c) : { ok: false, texto: 'Ação de memória inválida.' };
+      return json(res, r.ok ? 200 : 400, r.ok ? r : { erro: r.texto });
     }
     if (url.pathname === '/api/compras' && req.method === 'GET') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });

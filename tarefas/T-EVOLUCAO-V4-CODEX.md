@@ -71,3 +71,8 @@ As quatro pesquisas usam as páginas oficiais e o estoque de ofertas observado p
 - M12: Diagnóstico exibe CPU, temperatura da bateria quando disponível, interfaces e memória por processo. A amostragem é feita sem mudar a sessão ou reiniciar a estação.
 - M14: Integrações reúne capacidades e estado das conexões. O Google usa uma autorização OAuth vinculada à tentativa e tem revogação por comando local.
 - M16: o painel gera ID por ação e registra rota, horário, código HTTP e duração. O histórico fica acessível ao usuário autenticado, sem corpo de mensagens ou credenciais.
+
+## Autorizações e memória
+
+- M09: autorizações de exclusão no número de avisos persistem cifradas com PONTE_SENHA. A confirmação é consumida no disco antes da execução. O canal e a revisão do registro continuam vinculados.
+- M08: preferências explícitas do chat do painel ficam cifradas, com inclusão, edição e remoção. Os três motores de chat recebem até três preferências relacionadas a palavras do pedido atual.

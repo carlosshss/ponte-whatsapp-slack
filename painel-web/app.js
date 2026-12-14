@@ -23,7 +23,7 @@ function botaoTema() {
 }
 const DESTINOS = {
   hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'bem-estar'],
-  melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria'],
+  melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria'],
 };
 function destinoAtual() {
   const [aba, parte, id] = location.hash.slice(1).split('/');
@@ -123,6 +123,7 @@ function botao(rotulo, corpo, { classe = '', rota = '/api/acao', pergunta = '', 
       if (aoDar) aoDar();
       if (rota === '/api/agenda') { await requisicaoAgenda; await carregarAgenda(); }
       if (rota === '/api/compras') { await requisicaoCompras; await carregarCompras(); }
+      if (rota === '/api/memoria') { await requisicaoMemoria; await carregarMemoria(); }
       avisar(r.texto || (rota === '/api/reiniciar' ? 'Reiniciando. Volte em uns 2 minutos.' : 'Feito.'));
       if (depois && location.hash === origem) location.hash = depois;
       await carregar();
@@ -1674,14 +1675,61 @@ function abaAuditoria(d) {
   return secao('auditoria', 'Auditoria do painel', filtravel('auditoria', 'Buscar rota, ID ou código HTTP', [['', 'Todos'], ['sucesso', 'Sucesso'], ['falhas', 'Falhas']],
     linhas, 'lista', 'Nenhuma operação recente registrada.', 'Nenhuma operação corresponde aos filtros.'));
 }
+let painelMemoria = null, requisicaoMemoria = null;
+function carregarMemoria() {
+  if (requisicaoMemoria) return requisicaoMemoria;
+  const token = csrf;
+  const r = api('/api/memoria').then((dados) => {
+    if (csrf === token) painelMemoria = dados;
+  }).catch((e) => {
+    if (csrf !== token) return;
+    if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
+    else painelMemoria = { ...painelMemoria, erro: true };
+  }).finally(() => {
+    if (requisicaoMemoria === r) requisicaoMemoria = null;
+    if (D && csrf === token && destinoAtual().slice(0, 2).join('/') === 'robo/memoria') desenhar();
+  });
+  requisicaoMemoria = r;
+  return r;
+}
+function abaMemoria() {
+  const m = painelMemoria;
+  if (!m) return secao('memoria', 'Memória do chat', el('p', { role: 'status' }, 'Carregando preferências…'));
+  if (m.erro && !m.itens) return secao('memoria', 'Memória do chat', vazio('Não consegui ler as preferências.'),
+    el('button', { type: 'button', onclick: () => carregarMemoria() }, 'Tentar novamente'));
+  if (!m.disponivel) return secao('memoria', 'Memória do chat', vazio('Memória cifrada indisponível. Confira PONTE_SENHA no S20.'));
+  const formulario = (i) => {
+    const chave = 'memoria-' + (i?.id || 'nova');
+    const texto = campo(chave + '-texto', 'textarea', { maxlength: 420, rows: 3, required: true });
+    const tags = campo(chave + '-tags', 'input', { maxlength: 180, placeholder: 'relatórios trabalho', required: true });
+    if (!rascunhos.has(texto.dataset.foco)) texto.value = i?.texto || '';
+    if (!rascunhos.has(tags.dataset.foco)) tags.value = i?.tags?.join(' ') || '';
+    return el('div', { class: 'cartao' },
+      el('label', {}, 'Preferência', texto),
+      el('label', {}, 'Palavras que aparecem no pedido', tags),
+      el('div', { class: 'botoes' },
+        botao('Salvar preferência', () => texto.reportValidity() && tags.reportValidity() ? {
+          acao: 'salvar', id: i?.id, revisao: i?.revisao, texto: texto.value, tags: tags.value,
+        } : null, { rota: '/api/memoria', classe: 'on', chave: chave + '-salvar', aoDar: () => limparCampos(texto, tags) }),
+        i ? botao('Remover', { acao: 'apagar', id: i.id, revisao: i.revisao }, { rota: '/api/memoria', pergunta: 'Remover esta preferência?', aoDar: () => limparCampos(texto, tags) }) : null));
+  };
+  return secao('memoria', 'Memória do chat',
+    el('p', { class: 'suave' }, 'Claude, Codex e DeepSeek recebem preferências relacionadas às palavras do pedido no chat deste painel.'),
+    m.erro ? el('p', { class: 'aviso' }, 'Exibindo a última leitura.') : null,
+    dobra('memoria-nova', 'Nova preferência', formulario(null)),
+    m.itens.length ? lista(m.itens.map((i) => el('article', { class: 'item' },
+      el('p', {}, i.texto), el('p', { class: 'suave' }, i.tags.join(' · ')),
+      dobra('memoria-editar-' + i.id, 'Editar ou remover', formulario(i))))) : vazio('Nenhuma preferência registrada.'));
+}
 function abaRobo(d, parte) {
-  const o = [cabecalho('Robô'), subsecoes('robo', parte || 'conexao', [['conexao', 'Visão geral'], ['preferencias', 'Preferências'], ['diagnostico', 'Diagnóstico'], ['desempenho','Desempenho'], ['notificacoes','Notificações'], ['integracoes','Integrações'], ['auditoria','Auditoria']])];
+  const o = [cabecalho('Robô'), subsecoes('robo', parte || 'conexao', [['conexao', 'Visão geral'], ['preferencias', 'Preferências'], ['diagnostico', 'Diagnóstico'], ['desempenho','Desempenho'], ['notificacoes','Notificações'], ['integracoes','Integrações'], ['auditoria','Auditoria'], ['memoria','Memória']])];
   if (parte === 'preferencias') return [...o, preferenciasRobo(d)];
   if (parte === 'diagnostico') return [...o, diagnosticoRobo(d)];
   if (parte === 'desempenho') return [...o, desempenhoRobo(d)];
   if (parte === 'notificacoes') return [...o, centralNotificacoes(d)];
   if (parte === 'integracoes') return [...o, abaIntegracoes(d)];
   if (parte === 'auditoria') return [...o, abaAuditoria(d)];
+  if (parte === 'memoria') return [...o, abaMemoria()];
   const s = d.servidor || {}, e = s.estacao || {}, ia = d.ias;
   const st = (n, t, classe = '', nota) => el('div', { class: 'cartao indicador' }, el('dt', {}, n), el('dd', { class: classe }, t),
     nota ? el('dd', { class: 'suave' }, nota) : null);
@@ -2419,6 +2467,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'melhorias') return d.melhorias;
   if (aba === 'arvore') return [d.melhorias, d.publicacoes, d.publicadorAtivo, d.publicacoesErro];
   if (aba === 'chat') return [conversas.get(chatEmTela)];
+  if (aba === 'robo' && parte === 'memoria') return painelMemoria;
   const s = d.servidor || {};
   return [s.estacao, s.memoria?.total ? Math.round((1 - s.memoria.livre / s.memoria.total) * 100) : null, s.disco, s.nome,
     s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro, d.metricasWhatsApp, d.entregaAvisos, d.rotinas, d.integracoes, d.auditoria, d.diagnostico];
@@ -2521,6 +2570,8 @@ function abrirLogin(msg, semSenha) {
   requisicaoAgenda = null;
   buscaPainel = buscaVazia();
   gastoAberto = null;
+  painelMemoria = null;
+  requisicaoMemoria = null;
   painelCompras = { dados: null, erro: false };
   cotacaoCompras = null;
   requisicaoCompras = null;
@@ -2561,6 +2612,7 @@ function carregar({ emFundo = false } = {}) {
     if (destinoAtual().slice(0, 2).join('/') === 'hoje/agenda') carregarAgenda();
     const [aba, parte, id] = destinoAtual();
     if (aba === 'casa' && parte === 'carrinho') carregarCompras();
+    if (aba === 'robo' && parte === 'memoria') carregarMemoria();
     if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);
   }).catch((e) => {
     if (csrf !== token) return;
@@ -2592,6 +2644,7 @@ addEventListener('hashchange', () => {
   const [aba, parte, id] = destinoAtual();
   if (aba === 'hoje' && parte === 'agenda') carregarAgenda();
   if (aba === 'casa' && parte === 'carrinho') carregarCompras();
+  if (aba === 'robo' && parte === 'memoria') carregarMemoria();
   if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);
   else gastoAberto = null;
 });

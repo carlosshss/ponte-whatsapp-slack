@@ -4,7 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 
 const ACOES = new Set(['/api/login', '/api/sair', '/api/acao', '/api/agenda', '/api/conversas', '/api/compras',
-  '/api/notificacoes', '/api/avisos', '/api/opcoes', '/api/ia', '/api/melhorias', '/api/reiniciar', '/api/agentes/reiniciar', '/api/chat/publicacoes']);
+  '/api/notificacoes', '/api/memoria', '/api/avisos', '/api/opcoes', '/api/ia', '/api/melhorias', '/api/reiniciar', '/api/agentes/reiniciar', '/api/chat/publicacoes']);
 
 function criarAuditoria({ estado, salvarEstado, log = () => {} }) {
   function observar(req, res) {

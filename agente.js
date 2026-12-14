@@ -1016,7 +1016,7 @@ function criarAgente(d) {
   const pedidosDiretos = require('./pedidos-diretos').criarPedidosDiretos({ estado, salvarEstado: d.salvarEstado, log });
   // Memória curta em RAM, separada por identidade do remetente.
   const memoriaDireta = require('./contexto-direto').criarContextoDireto({ armazenamento: d.armazenamentoContexto || null });
-  const autorizacoesDiretas = require('./autorizacoes-diretas').criarAutorizacoesDiretas();
+  const autorizacoesDiretas = require('./autorizacoes-diretas').criarAutorizacoesDiretas({ estado, salvarEstado: d.salvarEstado });
   function alvoDestrutivo(a) {
     if(a.acao==='apagar'){
       const ids=[...new Set(a.itens||[])].map(String);

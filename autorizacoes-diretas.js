@@ -1,31 +1,86 @@
 'use strict';
-const {randomBytes}=require('node:crypto');
-const {normalizarOpcao}=require('./util');
-function criarAutorizacoesDiretas({agora=Date.now,ttl=5*60000,limite=20}={}){
-  const fila=new Map();
-  const limpar=()=>{for(const [k,p] of fila)if(p.ate<=agora())fila.delete(k);};
-  function solicitar(origem,acao,{descricao,revisao}){
-    limpar();while(fila.size>=limite)fila.delete(fila.keys().next().value);
-    let codigo;do{codigo=randomBytes(4).toString('hex');}while(fila.has(codigo));
-    const p={codigo,origem,acao:JSON.parse(JSON.stringify(acao)),descricao:String(descricao).slice(0,1000),revisao,ate:agora()+ttl};
-    fila.set(codigo,p);return {codigo,ate:p.ate};
+
+const { randomBytes } = require('node:crypto');
+const { normalizarOpcao } = require('./util');
+const { cifrar, decifrar } = require('./cripto');
+
+function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 20, estado = null, salvarEstado = () => {} } = {}) {
+  const campo = 'autorizacoesDiretasCifradas';
+  const senha = () => estado && process.env.PONTE_SENHA;
+  let fila = new Map();
+  let bloqueada = false;
+
+  function lerFila() {
+    if (!estado?.[campo]) return;
+    if (!senha()) { bloqueada = true; return; }
+    try {
+      const registros = JSON.parse(decifrar(Buffer.from(estado[campo], 'base64'), senha()).toString('utf8'));
+      if (!Array.isArray(registros)) throw new Error('registro de autorizações inválido');
+      fila = new Map(registros.filter((p) => /^[a-f0-9]{8}$/.test(p?.codigo) && p.ate > agora() && p.acao && typeof p.origem === 'string')
+        .slice(-limite).map((p) => [p.codigo, p]));
+    } catch { bloqueada = true; }
   }
-  function consumir(origem,codigo){
-    limpar();const p=fila.get(codigo);
-    if(!p||p.origem!==origem)return null;
-    fila.delete(codigo);return p;
+
+  function trocar(proxima) {
+    if (bloqueada) throw new Error('Não consegui abrir o registro de autorizações.');
+    if (senha()) {
+      const anterior = estado[campo];
+      estado[campo] = cifrar(Buffer.from(JSON.stringify([...proxima.values()])), senha()).toString('base64');
+      try { salvarEstado(true); }
+      catch (e) {
+        if (anterior === undefined) delete estado[campo];
+        else estado[campo] = anterior;
+        throw e;
+      }
+    }
+    fila = proxima;
   }
-  function cancelar(origem,codigo){return !!consumir(origem,codigo);}
-  function lista(origem){
-    limpar();const l=[...fila.values()].filter(p=>p.origem===origem);
-    return l.length?'*Autorizações pendentes*\n'+l.map(p=>'• '+p.descricao+' — confirmar operação '+p.codigo).join('\n'):'Nenhuma autorização de exclusão pendente nesta conversa.';
+
+  function limpar() {
+    for (const [k, p] of fila) if (p.ate <= agora()) fila.delete(k);
   }
-  function interpretar(texto){
-    const t=normalizarOpcao(texto).replace(/[?!.]+$/,'');
-    if(/^(autorizacoes|autorizacoes pendentes|confirmacoes pendentes)$/.test(t))return {tipo:'listar'};
-    const m=t.match(/^(confirmar|cancelar) operacao ([a-f0-9]{8})$/);
-    return m?{tipo:m[1]==='confirmar'?'confirmar':'cancelar',codigo:m[2]}:null;
+
+  function solicitar(origem, acao, { descricao, revisao }) {
+    limpar();
+    const proxima = new Map(fila);
+    while (proxima.size >= limite) proxima.delete(proxima.keys().next().value);
+    let codigo;
+    do { codigo = randomBytes(4).toString('hex'); } while (proxima.has(codigo));
+    const p = { codigo, origem, acao: JSON.parse(JSON.stringify(acao)), descricao: String(descricao).slice(0, 1000), revisao, ate: agora() + ttl };
+    proxima.set(codigo, p);
+    trocar(proxima);
+    return { codigo, ate: p.ate };
   }
-  return {solicitar,consumir,cancelar,lista,interpretar};
+
+  function consumir(origem, codigo) {
+    limpar();
+    const p = fila.get(codigo);
+    if (!p || p.origem !== origem) return null;
+    const proxima = new Map(fila);
+    proxima.delete(codigo);
+    trocar(proxima);
+    return p;
+  }
+
+  function cancelar(origem, codigo) { return !!consumir(origem, codigo); }
+
+  function lista(origem) {
+    if (bloqueada) return 'O registro de autorizações está indisponível.';
+    limpar();
+    const l = [...fila.values()].filter((p) => p.origem === origem);
+    return l.length ? '*Autorizações pendentes*\n' + l.map((p) => '• ' + p.descricao + ' — confirmar operação ' + p.codigo).join('\n') :
+      'Nenhuma autorização de exclusão pendente nesta conversa.';
+  }
+
+  function interpretar(texto) {
+    const t = normalizarOpcao(texto).replace(/[?!.]+$/, '');
+    if (/^(autorizacoes|autorizacoes pendentes|confirmacoes pendentes)$/.test(t)) return { tipo: 'listar' };
+    const m = t.match(/^(confirmar|cancelar) operacao ([a-f0-9]{8})$/);
+    return m ? { tipo: m[1] === 'confirmar' ? 'confirmar' : 'cancelar', codigo: m[2] } : null;
+  }
+
+  lerFila();
+  return { solicitar, consumir, cancelar, lista, interpretar };
 }
-module.exports={criarAutorizacoesDiretas};
+
+module.exports = { criarAutorizacoesDiretas };
