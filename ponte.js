@@ -386,20 +386,34 @@ function consultaWhatsApp(texto, origem = null) {
   });
   return consultasWhatsApp.consultar(texto, origem);
 }
-async function comandoGrupoReal(t, bruto) {
+function tipoDaConsultaBancaria(texto) {
+  const t = u.normalizarOpcao(texto).replace(/[?!.]+$/, '').trim();
+  if (['saldo', 'extrato', 'assinaturas'].includes(t)) return t;
+  if (/^(mes a mes|entrou e saiu|entradas e saidas|quanto (entrou|saiu|gastei no banco).{0,20})$/.test(t)) return 'fluxo';
+  if (/^(balanco|balanco (financeiro|geral)|resumo financeiro|situacao financeira|minhas financas|financas)$/.test(t)) return 'balanco';
+  return null;
+}
+
+async function leituraBancaria(tipo, sinal) {
+  const limite = AbortSignal.any([sinal, AbortSignal.timeout(90000)]);
+  if (tipo === 'balanco') return balancoFinanceiro(limite);
+  return financas?.lerBanco(tipo, limite);
+}
+
+async function comandoGrupoReal(t, bruto, origemPesquisa = null) {
   // t vem de normalizarOpcao, que troca / , - : por espaço; datas ("15/03"), preços ("89,90") e links precisam da pontuação.
   // "suave" tira só acentos e maiúsculas (mesmo tamanho do original, para recortar o texto) e o ponto final.
   const orig = String(bruto || t);
-  const consultaPeriodo = consultaWhatsApp(orig);
+  const consultaPeriodo = consultaWhatsApp(orig, origemPesquisa);
   if (consultaPeriodo) return consultaPeriodo;
   // frase do dia a dia ("quanto gastei esse mês?", "como estão as melhorias?") vira o comando de verdade (intencoes.js)
   const via = require('./intencoes').traduzir(orig);
-  if (via && via !== t) return comandoGrupoReal(via, via);
+  if (via && via !== t) return comandoGrupoReal(via, via, origemPesquisa);
   const suave = orig.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[?!.]+\s*$/, '').trim();
   const semEmoji = suave.replace(/\p{Extended_Pictographic}|\u200d|\ufe0f/gu, '').replace(/\s+/g, ' ').trim();
   if (/^(balanco|balanco (financeiro|geral)|resumo financeiro|situacao financeira|minha situacao|como (estao|esta) (as |minhas |a minha )?financas|minhas financas|financas)$/.test(t)) return balancoFinanceiro();
   // status, ajuda, pesquisas e contatos: agora valem no grupo "Meu" e no número de avisos (antes só no grupo)
-  return (agente ? await agente.comandoMeta(t, bruto) : null)
+  return (agente ? await agente.comandoMeta(t, bruto, origemPesquisa) : null)
     || (barbeiro ? await barbeiro.comando(t, bruto) : null)
     || (statusIA ? await statusIA.comando(t) : null)
     || (melhorias ? melhorias.comando(t, bruto) : null)
@@ -423,9 +437,9 @@ async function comandoGrupoReal(t, bruto) {
     || (caixa ? await caixa.comando(t) : null);
 }
 /** "balanço": junta saldo e cartões do banco, gastos do mês, contas lançadas e vencimentos numa mensagem só (só lê; sem IA). */
-async function balancoFinanceiro() {
-  const tenta = async (f) => { try { return await f(); } catch (e) { log('! balanço: ' + e.message); return null; } };
-  const dados = financas && financas.pluggyOk() ? await tenta(() => financas.balanco()) : null;
+async function balancoFinanceiro(sinal) {
+  const tenta = async (f) => { try { return await f(); } catch (e) { if (sinal) throw e; log('! balanço: leitura indisponível'); return null; } };
+  const dados = financas && financas.pluggyOk() ? await tenta(() => financas.balanco(sinal)) : null;
   const ks = contas && contas.doPainel().cartoes; // com as faturas lidas, mostra a próxima fatura, e não todas as parcelas que ainda faltam
   if (dados && ks) {
     dados.cartao = ks.lista.map((c) => ({ name: c.nome, balance: c.aVista + (c.fechada ? c.fechada.falta : 0) })).concat(ks.totalParcelas ? [{ name: 'Parceladas', balance: ks.totalParcelas }] : []);
@@ -482,8 +496,8 @@ async function statusExtra() {
   });
   return sai;
 }
-function comandoGrupoTeste(bruto) {
-  return comandoGrupoReal(u.normalizarOpcao(bruto).replace(/[?!.]+$/, '').trim(), bruto);
+function comandoGrupoTeste(bruto, origemPesquisa = null) {
+  return comandoGrupoReal(u.normalizarOpcao(bruto).replace(/[?!.]+$/, '').trim(), bruto, origemPesquisa);
 }
 
 /** Claude para tarefas de segundo plano: 'fundo' vira o modelo barato (cfg.modeloFundo, padrão haiku) para o limite de uso durar. */
@@ -1825,7 +1839,7 @@ async function iniciarSlack() {
     reiniciar: (motivo) => { log(`Reinício pedido no grupo: ${motivo}`); reiniciarSeguro(motivo, (t) => agente.avisarNoGrupo(t)); },
     statusExtra,
     comandoGrupo: comandoGrupoReal,
-    consultaLocal: consultaWhatsApp,
+    consultaLocal: consultaWhatsApp, tipoDaConsultaBancaria, leituraBancaria,
     aprovacaoNoGrupo: true,
     agendamento: (texto, origem) => compromissos?.agendamento(texto, origem),
     lembreteNatural: (texto) => compromissos?.lembreteNatural(texto),
@@ -2044,6 +2058,11 @@ async function iniciarSlack() {
       if (agendaMensagem) return agendaMensagem;
       const consultaPeriodo = consultaWhatsApp(texto, responderDireto.origemPesquisa);
       if (consultaPeriodo) return consultaPeriodo;
+      const consultaBanco = tipoDaConsultaBancaria(texto);
+      if (consultaBanco && agente) {
+        agente.receberConsultaBancaria(consultaBanco, id, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado);
+        return null;
+      }
       const lembrete = await compromissos?.lembreteNatural(texto);
       if (lembrete) return lembrete;
       if (menu) { const rt = await menu.texto(texto, responderDireto.origemPesquisa); if (rt) return anotar(rt); } // "oi" abre o menu; ou é a resposta que um passo do menu espera
@@ -2053,7 +2072,7 @@ async function iniciarSlack() {
       }
       const compra = compras?.comando(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), texto, responderDireto.origemPesquisa);
       if (compra) return compra;
-      const cmd = await comandoGrupoTeste(texto);
+      const cmd = await comandoGrupoTeste(texto, responderDireto.origemPesquisa);
       if (cmd === true) return null; // o comando já respondeu por conta própria
       if (cmd) return anotar(cmd);
       // só vira refeição o que parece refeição; texto solto (ex.: resposta a um aviso do banco) NÃO vai para o contador de calorias
