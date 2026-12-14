@@ -75,7 +75,7 @@ As quatro pesquisas usam as páginas oficiais e o estoque de ofertas observado p
 ## Autorizações e memória
 
 - M09: autorizações de exclusão no número de avisos persistem cifradas com PONTE_SENHA. A confirmação é consumida no disco antes da execução. O canal e a revisão do registro continuam vinculados.
-- M08: preferências explícitas ficam cifradas e podem ser editadas por perfil e canal. Os três motores de chat recebem até três preferências relacionadas a palavras do pedido atual.
+- M08: preferências, contexto de projeto, decisões, histórico de tarefas e notas temporárias ficam cifrados por perfil e canal. Podem ser registrados como fato ou hipótese. Cada pedido recebe até três registros que correspondam às palavras de busca e ao projeto citado, dentro da validade.
 
 ## Ações de rotina e segurança
 

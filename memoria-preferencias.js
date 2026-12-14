@@ -5,9 +5,17 @@ const { cifrar, decifrar } = require('./cripto');
 
 const CAMPO = 'memoriaPainelCifrada';
 const CANAIS = ['painel', 'avisos', 'meu'];
+const TIPOS = { preferencia: 'Preferência', projeto: 'Contexto de projeto', decisao: 'Decisão', historico: 'Histórico de tarefa', temporaria: 'Nota temporária' };
+const CONFIANCA = ['confirmada', 'hipotese'];
 const SENSIVEL = /\b(?:senh[a-z]*|token|cvv|pin|cpf|cnpj|pix|credencia\w*|password|bearer|secret|api.?key)\b|\d{7,}|[\w.+-]+@[\w.-]+\.[a-z]{2,}/i;
 const normalizar = (s) => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const palavras = (s) => normalizar(s).split(/[^a-z0-9]+/).filter((p) => p.length >= 3);
+
+function diaValido(v) {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const d = new Date(v + 'T12:00:00');
+  return Number.isFinite(d.getTime()) && require('./saude').dia(d) === v ? v : null;
+}
 
 function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now }) {
   let cache = null;
@@ -26,6 +34,8 @@ function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now }) {
     } catch { return { disponivel: false, itens: [] }; }
   }
 
+  const vencida = (i) => !!i.expira && require('./saude').dia(agora()) > i.expira;
+
   function atualizar(c) {
     const { itens, disponivel } = ler();
     if (!disponivel) return { ok: false, texto: 'Memória cifrada indisponível.' };
@@ -38,17 +48,34 @@ function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now }) {
       const texto = String(c.texto || '').trim();
       const tags = [...new Set(palavras(String(c.tags || '').slice(0, 180)))].slice(0, 6);
       if (texto.length < 3 || texto.length > 420 || !tags.length || SENSIVEL.test(texto) || SENSIVEL.test(tags.join(' '))) {
-        return { ok: false, texto: 'Informe uma preferência com palavras de busca. Retire senhas, chaves e identificadores pessoais.' };
+        return { ok: false, texto: 'Informe uma nota com palavras de busca. Retire senhas, chaves e identificadores pessoais.' };
       }
-      if (!atual && itens.length >= 50) return { ok: false, texto: 'A memória já tem 50 preferências.' };
+      const mantidos = itens.filter((i) => i === atual || !vencida(i));
+      if (!atual && mantidos.length >= 50) return { ok: false, texto: 'A memória já tem 50 registros ativos.' };
+      const tipo = c.tipo === undefined ? atual?.tipo || 'preferencia' : c.tipo;
+      const confianca = c.confianca === undefined ? atual?.confianca || 'confirmada' : c.confianca;
+      const projeto = String(c.projeto === undefined ? atual?.projeto || '' : c.projeto).trim().replace(/\s+/g, ' ');
+      const validade = c.expira === undefined ? atual?.expira || '' : c.expira;
+      const expira = validade ? diaValido(validade) : null;
+      if (typeof tipo !== 'string' || !Object.hasOwn(TIPOS, tipo) || !CONFIANCA.includes(confianca) ||
+          projeto.length > 60 || (projeto && (!palavras(projeto).length || SENSIVEL.test(projeto)))) {
+        return { ok: false, texto: 'Revise o tipo, a confiança ou o nome do projeto.' };
+      }
+      if (['projeto', 'decisao', 'historico'].includes(tipo) && !projeto) {
+        return { ok: false, texto: 'Informe o projeto deste registro.' };
+      }
+      if (((validade || tipo === 'temporaria') && !expira) || (expira && vencida({ expira }))) {
+        return { ok: false, texto: 'Informe uma data de validade a partir de hoje.' };
+      }
       const canais = c.canais === undefined ? atual?.canais || ['painel'] : c.canais;
       const perfil = c.perfil === undefined ? atual?.perfil || '' : c.perfil;
       if (!Array.isArray(canais) || !canais.length || canais.length > CANAIS.length ||
           !canais.every((canal) => CANAIS.includes(canal)) || typeof perfil !== 'string' || (perfil && !perfis().includes(perfil))) {
         return { ok: false, texto: 'Escolha os canais e um perfil disponível.' };
       }
-      const nota = { id: atual?.id || randomUUID(), revisao: randomUUID(), texto, tags, canais: [...new Set(canais)], perfil, em: agora() };
-      proximo = atual ? itens.map((i) => i === atual ? nota : i) : [...itens, nota];
+      const nota = { id: atual?.id || randomUUID(), revisao: randomUUID(), texto, tags, canais: [...new Set(canais)], perfil, em: agora(),
+        tipo, projeto, confianca, expira, origem: 'painel' };
+      proximo = atual ? mantidos.map((i) => i === atual ? nota : i) : [...mantidos, nota];
     } else return { ok: false, texto: 'Ação de memória indisponível.' };
     const anterior = estado[CAMPO];
     estado[CAMPO] = cifrar(Buffer.from(JSON.stringify(proximo)), senha()).toString('base64');
@@ -57,7 +84,7 @@ function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now }) {
       if (anterior === undefined) delete estado[CAMPO]; else estado[CAMPO] = anterior;
       throw e;
     }
-    return { ok: true, texto: c.acao === 'apagar' ? 'Preferência removida.' : 'Preferência salva.' };
+    return { ok: true, texto: c.acao === 'apagar' ? 'Registro removido da memória.' : 'Registro salvo na memória.' };
   }
 
   const perfis = () => Object.keys(estado.perfis || {}).filter((k) => /^[a-z0-9_-]{1,40}$/i.test(k));
@@ -71,13 +98,20 @@ function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now }) {
 
   function selecionar(entrada, { canal = 'painel', perfil = perfilDaEntrada(entrada) } = {}) {
     const termos = new Set(palavras(entrada));
+    const frase = ' ' + normalizar(entrada).replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+    const citaProjeto = (i) => !i.projeto || frase.includes(' ' + normalizar(i.projeto).replace(/[^a-z0-9]+/g, ' ').trim() + ' ');
     return ler().itens
+      .filter((i) => !vencida(i) && citaProjeto(i))
       .filter((i) => (Array.isArray(i.canais) ? i.canais : ['painel']).includes(canal) && (!i.perfil || i.perfil === perfil))
       .map((i) => ({ i, peso: i.tags.filter((t) => termos.has(t)).length }))
-      .filter((x) => x.peso).sort((a, b) => b.peso - a.peso || b.i.em - a.i.em).slice(0, 3).map(({ i }) => i.texto);
+      .filter((x) => x.peso).sort((a, b) => b.peso - a.peso || b.i.em - a.i.em).slice(0, 3).map(({ i }) => {
+        if (!i.projeto && (!i.tipo || i.tipo === 'preferencia') && i.confianca !== 'hipotese') return i.texto;
+        return [i.projeto, TIPOS[i.tipo], i.confianca === 'hipotese' ? 'hipótese informada no painel' : 'registrado no painel', i.texto]
+          .filter(Boolean).join(' · ');
+      });
   }
 
-  return { listar: () => ({ ...ler(), perfis: perfis() }), atualizar, selecionar };
+  return { listar: () => { const r = ler(); return { ...r, itens: r.itens.map((i) => ({ ...i, vencida: vencida(i) })), perfis: perfis(), tipos: TIPOS }; }, atualizar, selecionar };
 }
 
 module.exports = { criarMemoriaPreferencias };

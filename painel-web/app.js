@@ -2077,11 +2077,12 @@ function carregarMemoria() {
 }
 function abaMemoria() {
   const m = painelMemoria;
-  if (!m) return secao('memoria', 'Memória de preferências', el('p', { role: 'status' }, 'Carregando preferências…'));
-  if (m.erro && !m.itens) return secao('memoria', 'Memória de preferências', vazio('Não consegui ler as preferências.'),
+  if (!m) return secao('memoria', 'Memória da Ponte', el('p', { role: 'status' }, 'Carregando preferências…'));
+  if (m.erro && !m.itens) return secao('memoria', 'Memória da Ponte', vazio('Não consegui ler as preferências.'),
     el('button', { type: 'button', onclick: () => carregarMemoria() }, 'Tentar novamente'));
-  if (!m.disponivel) return secao('memoria', 'Memória de preferências', vazio('Memória cifrada indisponível. Confira PONTE_SENHA no S20.'));
+  if (!m.disponivel) return secao('memoria', 'Memória da Ponte', vazio('Memória cifrada indisponível. Confira PONTE_SENHA no S20.'));
   const canais = { painel: 'Chat do painel', avisos: 'WhatsApp privado', meu: 'Grupo Meu' };
+  const tipos = m.tipos || { preferencia: 'Preferência' };
   const formulario = (i) => {
     const chave = 'memoria-' + (i?.id || 'nova');
     const texto = campo(chave + '-texto', 'textarea', { maxlength: 420, rows: 3, required: true });
@@ -2096,26 +2097,41 @@ function abaMemoria() {
       const caixa = campo(chave + '-canal-' + canal, 'input', { type: 'checkbox', checked: (i?.canais || ['painel']).includes(canal) });
       return { canal, caixa, no: el('label', {}, caixa, ' ' + nome) };
     });
-    const campos = [texto, tags, perfil, ...escolhas.map(({ caixa }) => caixa)];
+    const tipo = campo(chave + '-tipo', 'select');
+    tipo.append(...Object.entries(tipos).map(([value, label]) => el('option', { value }, label)));
+    tipo.value = rascunhos.get(tipo.dataset.foco) ?? i?.tipo ?? 'preferencia';
+    const projeto = campo(chave + '-projeto', 'input', { maxlength: 60, placeholder: 'Nome que aparece no pedido' });
+    const expira = campo(chave + '-expira', 'input', { type: 'date' });
+    const confianca = campo(chave + '-confianca', 'select');
+    confianca.append(el('option', { value: 'confirmada' }, 'Confirmado'), el('option', { value: 'hipotese' }, 'Hipótese'));
+    confianca.value = rascunhos.get(confianca.dataset.foco) ?? i?.confianca ?? 'confirmada';
+    if (!rascunhos.has(projeto.dataset.foco)) projeto.value = i?.projeto || '';
+    if (!rascunhos.has(expira.dataset.foco)) expira.value = i?.expira || '';
+    const campos = [texto, tags, perfil, tipo, projeto, expira, confianca, ...escolhas.map(({ caixa }) => caixa)];
     return el('div', { class: 'cartao' },
-      el('label', {}, 'Preferência', texto),
+      el('label', {}, 'Registro', texto),
+      el('div', { class: 'campos' }, el('label', {}, 'Tipo', tipo), el('label', {}, 'Projeto (quando se aplicar)', projeto),
+        el('label', {}, 'Confiança', confianca), el('label', {}, 'Válido até', expira)),
       el('label', {}, 'Palavras que aparecem no pedido', tags),
       el('label', {}, 'Perfil', perfil),
       el('fieldset', {}, el('legend', {}, 'Onde usar a preferência'), escolhas.map(({ no }) => no)),
       el('div', { class: 'botoes' },
-        botao('Salvar preferência', () => texto.reportValidity() && tags.reportValidity() ? {
-          acao: 'salvar', id: i?.id, revisao: i?.revisao, texto: texto.value, tags: tags.value, perfil: perfil.value,
+        botao('Salvar registro', () => texto.reportValidity() && tags.reportValidity() ? {
+          acao: 'salvar', tipo: tipo.value, projeto: projeto.value, confianca: confianca.value, expira: expira.value, id: i?.id, revisao: i?.revisao, texto: texto.value, tags: tags.value, perfil: perfil.value,
           canais: escolhas.filter(({ caixa }) => caixa.checked).map(({ canal }) => canal),
         } : null, { rota: '/api/memoria', classe: 'on', chave: chave + '-salvar', aoDar: () => limparCampos(...campos) }),
-        i ? botao('Remover', { acao: 'apagar', id: i.id, revisao: i.revisao }, { rota: '/api/memoria', pergunta: 'Remover esta preferência?', aoDar: () => limparCampos(...campos) }) : null));
+        i ? botao('Remover', { acao: 'apagar', id: i.id, revisao: i.revisao }, { rota: '/api/memoria', pergunta: 'Remover este registro?', aoDar: () => limparCampos(...campos) }) : null));
   };
-  return secao('memoria', 'Memória de preferências',
-    el('p', { class: 'suave' }, 'A Ponte usa as preferências quando as palavras de busca aparecem em um pedido nos canais selecionados.'),
+  return secao('memoria', 'Memória da Ponte',
+    el('p', { class: 'suave' }, 'A Ponte usa registros relacionados às palavras do pedido. Ao vincular um registro a um projeto, mencione o nome dele no pedido.'),
     m.erro ? el('p', { class: 'aviso' }, 'Exibindo a última leitura.') : null,
-    dobra('memoria-nova', 'Nova preferência', formulario(null)),
+    dobra('memoria-nova', 'Novo registro', formulario(null)),
     m.itens.length ? lista(m.itens.map((i) => el('article', { class: 'item' },
-      el('p', {}, i.texto), el('p', { class: 'suave' }, [...i.tags, i.perfil, ...(i.canais || ['painel']).map((c) => canais[c])].filter(Boolean).join(' · ')),
-      dobra('memoria-editar-' + i.id, 'Editar ou remover', formulario(i))))) : vazio('Nenhuma preferência registrada.'));
+      el('div', { class: 'linha' }, etiqueta(tipos[i.tipo] || 'Preferência', 'neutro'),
+        i.vencida ? etiqueta('Validade vencida', 'aviso') : i.confianca === 'hipotese' ? etiqueta('Hipótese', 'neutro') : null),
+      el('p', {}, i.texto), el('p', { class: 'suave' }, [i.projeto, i.expira ? 'Validade ' + i.expira.split('-').reverse().join('/') : '',
+        ...i.tags, i.perfil, ...(i.canais || ['painel']).map((c) => canais[c])].filter(Boolean).join(' · ')),
+      dobra('memoria-editar-' + i.id, 'Editar ou remover', formulario(i))))) : vazio('Nenhum registro na memória.'));
 }
 function abaAutorizacoes(d) {
   const rotulos = { apagar: 'Apagar item do cofre', apagar_perfil: 'Apagar perfil', entregar: 'Entregar item do cofre',
