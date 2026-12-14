@@ -24,7 +24,7 @@ function ofertaDaLoja(loja, o, termo, em, lote) {
     preco: o.preco, leitura: em, fonte: 'navegador', similar: true, correspondencia: 'a verificar',
     unidade: o.base || null, unitario: Number.isSafeInteger(o.precoUnitario) ? o.precoUnitario : null,
     quantidade: Number.isFinite(o.quantidade) && o.quantidade > 0 ? o.quantidade : null,
-    vendedor: limpar(o.vendedor) || null, marca: limpar(o.marca) || null, gtin: o.gtin || null,
+    variante: limpar(o.variante) || null, vendedor: limpar(o.vendedor) || null, marca: limpar(o.marca) || null, gtin: o.gtin || null,
     frete: Number.isSafeInteger(o.frete) && o.frete >= 0 ? o.frete : null, taxas: null, disponivel: o.disponivel ?? null,
     idExterno: id, podeConferir: false };
 }

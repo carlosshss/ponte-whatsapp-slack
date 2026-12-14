@@ -100,19 +100,21 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
         return conferir();
       },
       html: () => p.html(), url: () => p.url(), conferir,
-      async clicar(seletores) {
+      async clicar(seletores, { autorizado = ()=>true, rotuloExato = null } = {}) {
         for (const sel of [].concat(seletores)) {
           sinal.throwIfAborted();
           const rotulo = String(await p.textoDe(sel) ?? '');
           if (ACAO_FINAL.test(rotulo)) throw erro('ACAO_FINAL', 'A Ponte não confirma pagamento: essa etapa é sua.');
-          if (!rotulo.trim()) continue;
+          if (!rotulo.trim() || (rotuloExato && rotulo.trim()!==rotuloExato)) continue;
           sinal.throwIfAborted();
+          if (!autorizado()) return false;
           if (await p.clicar(sel)) return true;
         }
         return false;
       },
       definirQuantidade: (sel, qtd) => { sinal.throwIfAborted(); return p.definirQuantidade(sel, qtd); },
       contar: (sel) => p.contar(sel),
+      lerInventario: p.lerInventario ? (spec,loja) => p.lerInventario(spec,loja) : null,
     };
   }
 
@@ -168,11 +170,16 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     });
   }
 
-  function lerCarrinho(loja) {
-    return comPagina(loja, { exigeSessao: true }, async (p) => {
+  function lerCarrinho(loja, { sinal = null } = {}) {
+    return comPagina(loja, { exigeSessao: true, sinal }, async (p) => {
       const bloqueio = await p.ir(LOJAS[loja].carrinho);
       if (bloqueio) return { loja, bloqueio, itens: null };
-      return { loja, bloqueio: null, itens: await p.contar(LOJAS[loja].passos.itensCarrinho), homologado: LOJAS[loja].homologado };
+      const cfg=LOJAS[loja];
+      const itens=await p.contar(cfg.passos.itensCarrinho);
+      // Só um contrato de seletores explicitamente homologado pode confirmar linhas ou vazio.
+      const linhas=cfg.homologado && cfg.inventario && p.lerInventario ? await p.lerInventario(cfg.inventario,loja) : null;
+      // Contagem de seletores não é inventário: não concluir que o carrinho está vazio.
+      return { loja, bloqueio: null, itens, homologado: cfg.homologado, inventarioConfirmado:Array.isArray(linhas), linhas, link:cfg.carrinho };
     });
   }
 
@@ -188,7 +195,26 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     });
   }
 
-  return { pesquisar, lerAnuncio, adicionarAoCarrinho, lerCarrinho, prepararCheckout };
+  // Contrato adicional para o fluxo integrado. A configuração permanece desligada
+  // até a homologação dos seletores e da identidade da variante por loja.
+  async function adicionarVerificado(loja,item,{autorizado=()=>false}={}) {
+    const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
+    if(!cfg?.homologado||!cfg.inventario||!cfg.varianteAnuncio||typeof cfg.adicionarExato?.seletor!=='string'||!['Adicionar ao carrinho','Adicionar ao Carrinho','Add to Cart'].includes(cfg.adicionarExato.rotulo)||!autorizado())
+      return {ok:false,situacao:'nao_executado'};
+    const id=idExterno(item?.url);
+    if(id?.loja!==loja||id.id!==item.id||!Number.isInteger(item.qtd)||item.qtd<1||item.qtd>99)return {ok:false};
+    return comPagina(loja,{exigeSessao:true},async p=>{
+      const bloqueio=await p.ir(item.url);
+      if(bloqueio)return {ok:false,bloqueio};
+      const a=extrairOfertas(await p.html(),item.url).find(o=>idExterno(o.link)?.id===item.id);
+      // O SKU/variante tem de estar explícito, não inferido a partir do título.
+      if(!a||a.sku!==item.variante||a.vendedor!==item.vendedor||a.preco!==item.preco||a.disponivel!==true||!autorizado())return {ok:false};
+      if(await p.definirQuantidade(cfg.passos.qtd,item.qtd)!==true||!autorizado())return {ok:false};
+      const clicou=await p.clicar(cfg.adicionarExato.seletor,{autorizado,rotuloExato:cfg.adicionarExato.rotulo});
+      return {ok:clicou===true&&!(await p.conferir()),situacao:'verificacao_posterior_obrigatoria'};
+    });
+  }
+  return { pesquisar, lerAnuncio, adicionarAoCarrinho, lerCarrinho, prepararCheckout, adicionarVerificado };
 }
 
 /** Driver real: Chromium pelo puppeteer-core, um contexto novo por operação, só recursos da própria loja, sem imagens. */
@@ -221,7 +247,24 @@ function lancarPuppeteer({ executavel = process.env.NAVEGADOR || (process.env.PR
         textoDe: (sel) => pagina.$eval(sel, (e) => (e.innerText || e.value || '').trim()).catch(() => null),
         clicar: async (sel) => { const e = await pagina.$(sel).catch(() => null); if (!e) return false; await e.click(); await new Promise((ok) => setTimeout(ok, 1500)); return true; },
         definirQuantidade: async (sel, qtd) => pagina.$eval(sel, (e, v) => { e.value = String(v); e.dispatchEvent(new Event('change', { bubbles: true })); return e.value===String(v); }, qtd).catch(() => false),
-        contar: async (sel) => (await pagina.$$(sel).catch(() => [])).length,
+        contar: async (sel) => (await pagina.$(sel).catch(() => [])).length,
+        lerInventario: async (spec,loja) => {
+          if(!['linha','vazio','link','vendedor','variante','quantidade','preco'].every(k=>typeof spec[k]==='string'&&spec[k]))return null;
+          const bruto=await pagina.evaluate(s=>{
+            const linhas=[...document.querySelectorAll(s.linha)];
+            if(!linhas.length)return document.querySelector(s.vazio)?[]:null;
+            if(linhas.length>50)return null;
+            const campo=(e,sel)=>{const n=e.querySelector(sel);return n?String(n.value??n.textContent??'').trim():null;};
+            return linhas.map(e=>({link:e.querySelector(s.link)?.href,vendedor:campo(e,s.vendedor),variante:campo(e,s.variante),quantidade:campo(e,s.quantidade),preco:campo(e,s.preco)}));
+          },spec).catch(()=>null);
+          if(!Array.isArray(bruto))return null;
+          const linhas=bruto.map(i=>{
+            const id=idExterno(i.link);const qtd=/^\\d{1,2}$/.test(i.quantidade||'')?Number(i.quantidade):null;
+            const preco=/^R\\$\\s*\\d{1,3}(?:\\.\\d{3})*,\\d{2}$|^R\\$\\s*\\d+,\\d{2}$/.test(i.preco||'')?Math.round(Number(i.preco.replace(/[^\\d,]/g,'').replace(',','.'))*100):null;
+            return id?.loja===loja&&i.vendedor&&i.variante&&qtd>0&&preco>0?{id:id.id,vendedor:i.vendedor,variante:i.variante,qtd,preco}:null;
+          });
+          return linhas.every(Boolean)?linhas:null;
+        },
       },
     };
     } catch (e) { sinal?.removeEventListener('abort', aoAbortar); await fechar(); throw e; }

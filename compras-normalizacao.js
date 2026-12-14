@@ -98,7 +98,7 @@ function normalizarOferta(bruta, agora = Date.now()) {
   return {
     loja: id?.loja || bruta.loja || null,
     idExterno: id ? { tipo: id.tipo, id: id.id } : null,
-    gtin, titulo: String(bruta.titulo ?? '').slice(0, 200), marca: bruta.marca ? String(bruta.marca).slice(0, 60) : null,
+    gtin, variante: typeof bruta.sku==='string' && bruta.sku.trim() ? bruta.sku.trim().slice(0,60) : null, titulo: String(bruta.titulo ?? '').slice(0, 200), marca: bruta.marca ? String(bruta.marca).slice(0, 60) : null,
     vendedor: bruta.vendedor ? String(bruta.vendedor).slice(0, 80) : null,
     reputacao: Number.isFinite(bruta.reputacao) ? bruta.reputacao : null,
     link: bruta.link || bruta.url || null, preco, frete,

@@ -8,6 +8,7 @@ const ACESSOS = new Set(['/api/reiniciar', '/api/agentes/reiniciar', '/api/chat/
 function sensivel(rota, corpo) {
   return ACESSOS.has(rota) || (rota === '/api/chat' && corpo?.publicar === true) ||
     (rota === '/api/compras' && corpo?.acao === 'autorizar') ||
+    (rota === '/api/compras/sincronizar' && corpo?.acao === 'executar') ||
     (rota === '/api/conversas' && corpo?.acao === 'continuar');
 }
 
