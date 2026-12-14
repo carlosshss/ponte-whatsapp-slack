@@ -97,7 +97,7 @@ espelho_rodando() {
 subir_espelho() {
   if espelho_rodando; then return 0; fi
   rm -f s20/logs/espelho.loop.pid
-  nohup sh -c 'echo $ > s20/logs/espelho.loop.pid; while :; do sh s20/espelhar-github.sh; sleep 300; done' \
+  nohup sh -c 'echo $$ > s20/logs/espelho.loop.pid; while :; do sh s20/espelhar-github.sh; sleep 300; done' \
     > /dev/null 2>> s20/logs/github.log &
   echo "espelho do GitHub subiu (laço pid $!)"
 }
