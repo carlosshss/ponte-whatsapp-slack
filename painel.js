@@ -462,7 +462,10 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       try {
         let corpo;
         try { corpo = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
-        if (!await login.validar(ip, corpo?.senha, reg, corpo?.codigo)) return json(res, 401, { erro: login.segundoFator ? 'Senha ou código incorreto. Use um código atual do autenticador.' : 'Senha incorreta.' });
+        const usuario = String(process.env.PONTE_PAINEL_USUARIO || '').trim().toLowerCase();
+        const quem = !usuario || String(corpo?.usuario || '').trim().toLowerCase() === usuario;
+        // usuário errado conta como tentativa errada (mesmo bloqueio da senha)
+        if (!await login.validar(ip, quem ? corpo?.senha : null, reg, corpo?.codigo)) return json(res, 401, { erro: usuario && !login.segundoFator ? 'Usuário ou senha incorretos.' : login.segundoFator ? 'Senha ou código incorreto. Use um código atual do autenticador.' : 'Senha incorreta.' });
         if (acessoRemoto && chaveRemota.ler()!==ativacao) return json(res,403,{erro:'Acesso externo desligado ou alterado.',codigo:'acesso_remoto'});
         const anterior = cookieDe(req);
         const id = crypto.randomBytes(32).toString('hex'), csrf = crypto.randomBytes(24).toString('hex');
@@ -475,7 +478,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       }
     }
     const s = sessaoDe(req, reg);
-    if (url.pathname === '/api/sessao') return json(res, 200, { logado: !!s, csrf: s ? s.csrf : null, semSenha: !reg, segundoFator: login.segundoFator, acessoRemoto: !!acessoRemoto });
+    if (url.pathname === '/api/sessao') return json(res, 200, { logado: !!s, csrf: s ? s.csrf : null, semSenha: !reg, segundoFator: login.segundoFator, acessoRemoto: !!acessoRemoto, pedeUsuario: !!String(process.env.PONTE_PAINEL_USUARIO || '').trim() });
     if (!s) return json(res, 401, { erro: 'entre com a senha' });
     if (url.pathname === '/api/acesso-remoto/desligar' && req.method === 'POST') {
       if (!acessoRemoto) return json(res,404,{erro:'Acesso externo já desligado.'});

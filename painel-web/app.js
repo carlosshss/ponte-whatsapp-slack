@@ -237,7 +237,9 @@ const secao = (id, titulo, ...itens) => el('section', { class: 'secao', id, 'ari
 const cabecalho = (titulo, detalhe) => el('div', { class: 'titulo-pagina' }, el('h1', { tabindex: '-1' }, titulo), detalhe ? el('p', { class: 'suave' }, detalhe) : null);
 
 let exigeSegundoFator = false;
+let pedeUsuario = false;
 function telaLogin(semSenha, msg) {
+  const usuario = pedeUsuario ? el('input', { type: 'text', name: 'usuario', autocomplete: 'username', autocapitalize: 'none', required: true, maxlength: 80 }) : null;
   const senha = el('input', { type: 'password', name: 'senha', autocomplete: 'current-password', required: true });
   const codigo = exigeSegundoFator ? el('input', { type: 'text', name: 'codigo', autocomplete: 'one-time-code', inputmode: 'numeric', pattern: '[0-9]{6}', maxlength: 6, required: true }) : null;
   const entrar = el('button', { class: 'on', type: 'submit', disabled: semSenha }, 'Entrar');
@@ -252,7 +254,7 @@ function telaLogin(semSenha, msg) {
       entrar.textContent = 'Entrando…';
       erro.hidden = true;
       try {
-        await api('/api/login', { senha: senha.value, codigo: codigo?.value });
+        await api('/api/login', { usuario: usuario?.value, senha: senha.value, codigo: codigo?.value });
         senha.value = '';
         await iniciar();
       } catch (e) {
@@ -264,7 +266,7 @@ function telaLogin(semSenha, msg) {
         entrar.disabled = false;
         entrar.textContent = 'Entrar';
       }
-    } }, el('label', {}, 'Senha do painel', senha), codigo ? el('label', {}, 'Código do autenticador', codigo) : null, entrar, erro))));
+    } }, usuario ? el('label', {}, 'Usuário', usuario) : null, el('label', {}, 'Senha do painel', senha), codigo ? el('label', {}, 'Código do autenticador', codigo) : null, entrar, erro))));
   if (msg) senha.focus();
 }
 
@@ -3845,6 +3847,7 @@ async function iniciar() {
   try {
     const s = await api('/api/sessao');
     exigeSegundoFator = !!s.segundoFator;
+    pedeUsuario = !!s.pedeUsuario;
     acessoRemotoAtivo = !!s.acessoRemoto;
     if (!s.logado) return abrirLogin('', s.semSenha);
     csrf = s.csrf;

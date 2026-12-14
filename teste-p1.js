@@ -573,3 +573,19 @@ test('painel no navegador: duplo clique não repete, rolagem e texto digitado so
     assert.equal(new Set(visitados.map((v) => v.nome + v.tag)).size >= 8, true, 'o foco anda de verdade, sem ficar preso');
   } finally { await navegador.close(); p.fechar(); }
 });
+
+test('painel: com usuário definido, só entra com usuário e senha certos', async () => {
+  const antes = process.env.PONTE_PAINEL_USUARIO;
+  process.env.PONTE_PAINEL_USUARIO = 'carlos';
+  const p = await painelDeTeste();
+  const tentar = (corpo) => fetch(p.url + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(corpo) }).then((r) => r.status);
+  try {
+    assert.equal((await fetch(p.url + '/api/sessao').then((r) => r.json())).pedeUsuario, true);
+    assert.equal(await tentar({ senha: 'senha-de-teste-123' }), 401, 'sem usuário');
+    assert.equal(await tentar({ usuario: 'outro', senha: 'senha-de-teste-123' }), 401, 'usuário errado');
+    assert.equal(await tentar({ usuario: ' Carlos ', senha: 'senha-de-teste-123' }), 200);
+  } finally {
+    p.fechar();
+    if (antes === undefined) delete process.env.PONTE_PAINEL_USUARIO; else process.env.PONTE_PAINEL_USUARIO = antes;
+  }
+});
