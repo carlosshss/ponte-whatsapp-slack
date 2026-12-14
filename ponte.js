@@ -2569,7 +2569,22 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
     aoNaoEntender: () => acompanhamento?.registrar('Não entendi.'),
     estado, salvarEstado, log,
     perguntar: (titulo, opcoes) => avisos.telaMenu(titulo, opcoes),
-    cmd: (texto, origem) => comandoGrupoTeste(texto, origem),
+    cmd: (texto, origem) => {
+      // Toque e opção numerada mantêm a mesma origem e fila do pedido digitado.
+      if (origem && origem !== avisos?.origemPesquisa()) return 'A conversa original mudou. Nada foi executado.';
+      if (origem && agente) {
+        const pedido = agente.comandoPedidoDireto(texto, origem, cfg.avisosOperacoes !== true);
+        if (pedido) return pedido;
+        const tipo = tipoDaConsultaBancaria(texto);
+        if (tipo) {
+          const autorizado = () => origem === avisos?.origemPesquisa() && !!avisos?.pronto();
+          if (!autorizado()) return 'Canal indisponível. Nenhuma consulta foi iniciada.';
+          agente.receberConsultaBancaria(tipo, null, t => avisos.entregarPesquisaDireta(origem,t), origem, autorizado);
+          return true;
+        }
+      }
+      return comandoGrupoTeste(texto, origem);
+    },
     f: {
       contas: () => { // as de agora e as do mês que vem, que dá para pagar adiantado
         const p = contas.doPainel(), q = contas.projecao() || { contas: [], entra: [] }, junta = (x, y) => [...x, ...y.filter((i) => !x.some((j) => j.n === i.n))].filter((i) => i.n);

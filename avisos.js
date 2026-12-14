@@ -37,6 +37,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
   let numero = '';
   let qrAberto = false;
   const lotes = new Map();
+  const imediatos = new Map(); // somente envios simultâneos, não suprime eventos legítimos posteriores
   const entregas = { avisos: 0, grupo: 0, espera: 0, falhas: 0, desconhecido: 0, mudo: 0 };
   // Histórico operacional, sem conteúdo, telefone, endereço, hash ou mensagem de erro bruta.
   const categoriaAviso = t => typeof t === 'string' && Object.hasOwn(TIPOS,t) ? t : 'outros';
@@ -481,7 +482,14 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
       }
       return enviarLote(t, l, [tipo], n, ePrivado, alvo, ePrivado ? undefined : grupoOriginal);
     };
-    if (imediato || (adiavel && silencio()) || (tipo && A.tipos[tipo] === false)) return entregarAgora(texto, undefined, 1);
+    if (imediato || (adiavel && silencio()) || (tipo && A.tipos[tipo] === false)) {
+      const chave = identificador(JSON.stringify([alvo,grupoOriginal,ePrivado,tipo,adiavel,urgente,texto]));
+      if (imediatos.has(chave)) return imediatos.get(chave);
+      const promessa = Promise.resolve().then(()=>entregarAgora(texto,undefined,1));
+      imediatos.set(chave,promessa);
+      try { return await promessa; }
+      finally { if(imediatos.get(chave)===promessa) imediatos.delete(chave); }
+    }
 
     const agora = Date.now(), fim = (Math.floor(agora / MINUTO) + 1) * MINUTO;
     const chave = JSON.stringify([alvo, grupoOriginal, ePrivado, tipo, adiavel]);
@@ -572,6 +580,15 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     }
     if (/^avisos?( status)?$/.test(t)) {
       const conectada = estaPronto();
+      const em = Date.now();
+      const vencidos = [...pendentes.values()].filter(p=>!p.enviando && p.expira<=em);
+      // Mesmo desligado, um aviso vencido não deve continuar aparecendo como aguardando entrega.
+      if(vencidos.length && !pendentesBloqueados) {
+        for(const p of vencidos) pendentes.delete(p.id);
+        if(!process.env.PONTE_SENHA || salvarPendentes()) {
+          for(const p of vencidos) {clearTimeout(p.timer);registrarEntrega('expirado',p.tipos||['outros'],true);}
+        } else for(const p of vencidos) pendentes.set(p.id,p);
+      }
       const espera = pendentesBloqueados ? ' Fila privada cifrada indisponível; dados preservados, sem sobrescrever. Confira o armazenamento.' : pendentes.size ? ` ${pendentes.size} aviso(s) privado(s) em espera de reenvio; não mudei de destino.` : '';
       return `🔔 Avisos pelo segundo número: ${A.ativo ? 'ligado' : 'desligado'}; sessão ${conectada ? `conectada (${numero})` : 'não conectada'}. ${A.ativo && !conectada ? 'Os avisos comuns saem no grupo até conectar; os privados ficam em espera.' : ''}${espera}`;
     }

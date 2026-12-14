@@ -246,7 +246,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     avisos: { titulo: '🔔 Avisos', itens: () => [v('🎚️ Ligar ou desligar', 'tipos'), c('🔔 Ligar todos', 'avisos todos ligar'), sim('🔕 Desligar todos', 'Desligar todos os avisos? Só os seus lembretes continuam.', c('🔕 Sim, desligar todos', 'avisos todos desligar')), v('🌙 Não perturbe', 'silencio')] },
     tipos: { titulo: 'Toque no aviso para ligar ou desligar', pai: 'avisos', itens: () => lista('tiposAviso').map((t) => c(`${t.ligado ? '🔔 Ligado' : '🔕 Desligado'}: ${curto(t.nome, 70)}`, `${t.ligado ? 'desligar' : 'ligar'} aviso ${t.chave}`)) },
 
-    robo: { titulo: '⚙️ Robô', itens: () => [c('📊 Situação', 'status'), c('🤖 Quem está respondendo', 'ia status'), sim('DeepSeek responde tudo', 'Passar todas as respostas para o DeepSeek?', c('Sim, DeepSeek assume', 'ia assumir')), c('Claude volta a responder', 'ia voltar'), c('🪙 Uso das IAs', 'uso'), v('💬 O que eu escrevo', 'opcoes')] },
+    robo: { titulo: '⚙️ Robô', itens: () => [c('📊 Situação', 'status'), c('🤖 Quem está respondendo', 'ia status'), sim('DeepSeek responde tudo', 'Passar todas as respostas para o DeepSeek?', c('Sim, DeepSeek assume', 'ia assumir')), c('Claude volta a responder', 'ia voltar'), c('🪙 Uso das IAs', 'uso'), c('📋 Pedidos recentes', 'pedidos whatsapp'), c('⏳ Pedidos ativos', 'pedidos ativos'), v('💬 O que eu escrevo', 'opcoes')] },
     opcoes: { titulo: 'Toque para ligar ou desligar', pai: 'robo', itens: () => lista('opcoes').map((o) => c(`${o.ligado ? '✅ Ligado' : '⬜ Desligado'}: ${curto(o.nome, 70)}`, `${o.ligado ? 'desligar' : 'ligar'} ${o.chave}`)) },
   };
   const partes = (id) => { const [k, ...r] = String(id).split(':'); return TELAS[k] ? { k, T: TELAS[k], a: r.join(':') } : { k: 'principal', T: TELAS.principal, a: '' }; };
@@ -641,7 +641,13 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     // qualquer outro toque com um pedido aberto não pode apagar os campos: mostra o pedido e as saídas
     if (M.form) return abrirPedido('👆 ');
     largar();
-    if (a.unico) { if (T.usado) return comVolta('👍 Isso já foi respondido.', a.volta || T.origem); T.usado = true; salvarEstado(); }
+    if (a.unico) {
+      if (T.usado) return comVolta('👍 Isso já foi respondido.', a.volta || T.origem);
+      T.usado = true;
+      try {
+        if (salvarEstado(true) === false) throw new Error('gravação indisponível');
+      } catch { return 'Armazenamento indisponível. Não executei a operação. Abra o menu novamente após resolver a falha.'; }
+    }
     if (a.usar) {
       const m = fotos.get(a.foto); fotos.delete(a.foto);
       const sabia = fotosPend().some((x) => x.id === a.foto); esquecerFoto(a.foto); salvarEstado();
@@ -671,8 +677,12 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     if (a.fn || a.cmd) {
       if (Date.now() - T.em > PRAZO_CONFIRMA) return 'Essa opção ficou antiga. Abra o menu novamente.';
       (T.opcoesUsadas ||= []).push(opcao);
-      salvarEstado();
-      const r = a.fn ? await f[a.fn](...(a.args || [])) : await cmd(a.cmd);
+      try {
+        if (salvarEstado(true) === false) throw new Error('gravação indisponível');
+      } catch { return 'Armazenamento indisponível. Não executei a operação. Abra o menu novamente após resolver a falha.'; }
+      const origem = T.quem || quem || null;
+      if (T.quem && f.identidadeMenu && f.identidadeMenu() !== T.quem) return 'A conversa original mudou. Nada foi executado.';
+      const r = a.fn ? await f[a.fn](...(a.args || [])) : await cmd(a.cmd, origem);
       return entregar(r, a.volta || T.origem);
     }
     return null;
