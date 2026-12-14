@@ -11,6 +11,9 @@ const terminou = (p, agora) => p.situacao === 'cancelado' ||
   (p.registros.length > 0 && p.registros.every((r) => ['recebido', 'reembolso_anotado'].includes(r.situacao)));
 const donoDe = (origem) => createHash('sha256').update(origem).digest('hex');
 const erro = (texto) => ({ ok: false, texto });
+const chaveRegistro=(loja,numero)=>createHash('sha256').update(JSON.stringify([loja,numero])).digest('hex');
+const registroExiste=(atual,loja,numero)=>(atual.registrosEncerrados||[]).includes(chaveRegistro(loja,numero)) || (atual.pedidos||[]).some(p=>p.registros.some(r=>r.loja===loja&&r.numero===numero));
+const registrarEncerrado=(atual,p)=>[...new Set([...(atual.registrosEncerrados||[]),...p.registros.map(r=>chaveRegistro(r.loja,r.numero))])].slice(-2000);
 const gravar = (proximo, texto, extra = {}) => ({ ok: true, texto, proximo, ...extra });
 
 function preparar(atual, origem, agora) {
@@ -32,12 +35,14 @@ function preparar(atual, origem, agora) {
     registros: [],
   };
   const pedidos = anteriores.slice();
+  let registrosEncerrados=atual.registrosEncerrados||[];
   if (pedidos.length >= 100) {
     const antigo = pedidos.findIndex((p) => terminou(p, agora));
     if (antigo < 0) return erro('Há 100 revisões em acompanhamento. Encerre uma revisão antiga para continuar.');
+    registrosEncerrados=registrarEncerrado(atual,pedidos[antigo]);
     pedidos.splice(antigo, 1);
   }
-  return gravar({ ...atual, pedidos: [...pedidos, pedido] }, 'Revisão ' + id + ' preparada. Confira os itens e as lojas antes de continuar.', { id });
+  return gravar({ ...atual, registrosEncerrados, pedidos: [...pedidos, pedido] }, 'Revisão ' + id + ' preparada. Confira os itens e as lojas antes de continuar.', { id });
 }
 
 function textoRevisao(p, nomeLoja, dinheiro) {
@@ -90,7 +95,7 @@ function acaoPedido(atual, c, origem, agora, ofertas, financeiro) {
       return erro('Informe a loja da revisão e o número exibido no comprovante.');
     }
     if (rastreio && !/^[A-Z]{2}\d{9}[A-Z]{2}$/.test(rastreio)) return erro('Informe um código dos Correios ou deixe o rastreio em branco.');
-    if (atual.pedidos.some((pedido) => pedido.registros.some((r) => r.loja === loja && r.numero === numero))) {
+    if (registroExiste(atual,loja,numero)) {
       return erro('Esse número de pedido já está registrado.');
     }
     if (p.registros.length >= 20) return erro('A revisão já tem 20 pedidos anotados.');
@@ -138,18 +143,21 @@ function acaoPedido(atual, c, origem, agora, ofertas, financeiro) {
     situacao = 'reembolso_anotado';
     texto = 'Reembolso anotado. Confira o crédito na fatura ou no extrato.';
   } else return erro('Ação indisponível para a situação deste pedido.');
-  const registros = p.registros.map((i) => i === registro ? { ...i, situacao, atualizadoEm: agora } : i);
+  const reposicao = c.acao==='pedidoRecebido' && Array.isArray(c.repor) ? c.repor.map(v=>({id:v.id,qtd:v.qtd})) : null;
+  const registros = p.registros.map((i) => i === registro ? { ...i, situacao, atualizadoEm: agora, ...(reposicao?{reposicao}: {}) } : i);
   return salvar({ registros }, texto);
 }
 
 function anotarSugestao(atual, i, agora) {
-  if (!i || !LOJAS.has(i.loja) || (atual.pedidos || []).some((p) => p.registros.some((r) => r.loja === i.loja && r.numero === i.numero))) {
+  if (!i || !LOJAS.has(i.loja) || registroExiste(atual,i.loja,i.numero)) {
     return erro('Essa sugestão venceu ou já foi importada.');
   }
   const pedidos = (atual.pedidos || []).slice();
+  let registrosEncerrados=atual.registrosEncerrados||[];
   if (pedidos.length >= 100) {
     const antigo = pedidos.findIndex((p) => terminou(p, agora));
     if (antigo < 0) return erro('Há 100 revisões em acompanhamento. Encerre uma revisão antiga para continuar.');
+    registrosEncerrados=registrarEncerrado(atual,pedidos[antigo]);
     pedidos.splice(antigo, 1);
   }
   pedidos.push({
@@ -158,7 +166,7 @@ function anotarSugestao(atual, i, agora) {
       id: randomBytes(5).toString('hex'), loja: i.loja, numero: i.numero, rastreio: null, situacao: 'anotado', em: i.em || agora,
     }],
   });
-  return gravar({ ...atual, pedidos }, 'Compra registrada a partir do e-mail selecionado.');
+  return gravar({ ...atual, registrosEncerrados, pedidos }, 'Compra registrada a partir do e-mail selecionado.');
 }
 
 function revisar(p, origem, agora) {
@@ -174,4 +182,4 @@ function revisar(p, origem, agora) {
   };
 }
 
-module.exports = { acaoPedido, revisar, textoRevisao, anotarSugestao };
+module.exports = { acaoPedido, revisar, textoRevisao, anotarSugestao, registroExiste };
