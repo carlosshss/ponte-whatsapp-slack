@@ -1140,59 +1140,6 @@ function cartaoMelhoria(x) {
 function abaArvoreRoteada(d, parte) {
   return abaArvore(d);
 }
-/** Etapas do desenvolvimento de uma melhoria, na ordem em que o dono acompanha. */
-const ETAPAS_ARVORE = [
-  ['pedido', 'Pedido enviado', ['debate', 'fazendo', 'pronta', 'falhou', 'aplicada', 'descartada']],
-  ['conversa', 'Conversa e plano', ['debate', 'fazendo', 'pronta', 'falhou', 'aplicada', 'descartada']],
-  ['implementacao', 'Implementação', ['fazendo', 'pronta', 'falhou', 'aplicada']],
-  ['testes', 'Testes', ['pronta', 'aplicada']],
-  ['publicacao', 'Publicação', ['aplicada']],
-  ['no-ar', 'No ar', ['aplicada']],
-];
-/** Em que etapa a melhoria está: índice da última etapa alcançada. */
-function etapaDaMelhoria(x) {
-  if (x.estado === 'aplicada') return ETAPAS_ARVORE.length - 1;
-  if (x.estado === 'pronta') return 3;
-  if (x.estado === 'fazendo') return 2;
-  if (x.estado === 'falhou') return 2;
-  return 1;
-}
-function ramoArvore(x, atual) {
-  const ate = etapaDaMelhoria(x);
-  const itens = ETAPAS_ARVORE.map(([chave, nome], i) => {
-    const feito = i <= ate, agora = i === ate && x.estado !== 'aplicada';
-    return el('li', { class: 'arvore-etapa' + (feito ? ' feito' : '') + (agora ? ' agora' : '') + (i === atual ? ' foco' : '') },
-      el('span', { class: 'arvore-marca', 'aria-hidden': 'true' }, feito ? (agora ? '◐' : '●') : '○'),
-      el('span', { class: 'arvore-nome' }, nome));
-  });
-  return el('li', { class: 'arvore-ramo' },
-    el('div', { class: 'arvore-ramo-topo' },
-      el('span', { class: 'suave' }, '#' + x.id),
-      etiqueta(x.rotulo || x.estado, x.esperaVoce ? 'atencao' : 'info')),
-    el('div', { class: 'arvore-ramo-titulo' }, x.titulo || x.texto || 'Melhoria ' + x.id),
-    el('ol', { class: 'arvore-etapas' }, itens));
-}
-function abaArvore(d) {
-  const l = (d.melhorias || []).slice().sort((a, b) => b.id - a.id);
-  const abertas = l.filter((x) => !['aplicada', 'descartada'].includes(x.estado));
-  const noAr = l.filter((x) => x.estado === 'aplicada').slice(0, 6);
-  const arvore = el('div', { class: 'arvore-painel' },
-    el('section', { class: 'arvore-coluna', 'aria-labelledby': 'arvore-titulo' },
-      el('h2', { id: 'arvore-titulo' }, 'Desenvolvimento'),
-      abertas.length
-        ? el('ol', { class: 'arvore-ramos' }, abertas.map((x) => ramoArvore(x)))
-        : el('p', { class: 'suave' }, 'Nenhuma melhoria em andamento. Peça uma em Melhorias › Novo pedido.'),
-      noAr.length ? el('div', { class: 'arvore-no-ar' },
-        el('h3', {}, 'No ar'),
-        el('ul', { class: 'arvore-lista-no-ar' }, noAr.map((x) => el('li', {},
-          el('span', { class: 'arvore-marca', 'aria-hidden': 'true' }, '●'),
-          el('span', {}, '#' + x.id + ' ' + (x.titulo || x.texto || 'Melhoria ' + x.id)))))) : null),
-    el('section', { class: 'arvore-chat', 'aria-labelledby': 'arvore-chat-titulo' },
-      el('h2', { id: 'arvore-chat-titulo' }, 'Chat'),
-      el('p', { class: 'suave' }, 'Converse com a IA sobre o que está sendo desenvolvido. O histórico fica em Chat.'),
-      el('div', { class: 'arvore-chat-atalho' }, atalho('chat/claude', 'Abrir o chat', 'bt'))));
-  return [cabecalho('Árvore', 'Acompanhe o desenvolvimento e a publicação ao lado do chat.'), arvore];
-}
 function abaMelhorias(d, parte, id) {
   const l = d.melhorias || [];
   const abertas = l.filter((x) => !['aplicada', 'descartada'].includes(x.estado)).sort((a, b) => b.id - a.id);
