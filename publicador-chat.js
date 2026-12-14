@@ -64,15 +64,17 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
     return executar('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', 's20',
       `cd ~/ponte && node publicacoes-chat.js ${acao}${id ? ' ' + id : ''}`], { cwd: base, input, timeout: acao === 'reparar' ? 980000 : 30000 });
   };
+  const conflitoFila = (e) => /A publicação mudou|A publicação está sendo atualizada/.test(String(e?.message || ''));
   const marcar = async (p, situacao, texto, campos = {}) => {
     const dados = { recebidoEm: p.em, situacao, texto, ...campos };
-    try { return JSON.parse(await noS20('atualizar', p.id, JSON.stringify(dados))); }
-    catch (e) {
-      // A fila pode ter sido tocada no meio (o dono clicou de novo): relê e tenta uma vez com a versão atual.
-      if (!/A publicação mudou/.test(e.message)) throw e;
-      const atual = (await fila()).find((x) => x.id === p.id);
-      if (!atual) throw e;
-      return JSON.parse(await noS20('atualizar', p.id, JSON.stringify({ ...dados, recebidoEm: atual.em })));
+    for (let tentativa = 0; ; tentativa++) {
+      try {
+        return JSON.parse(await noS20('atualizar', p.id, JSON.stringify(dados)));
+      } catch (e) {
+        // Trava curta pode ser repetida; revisão alheia nunca pode ser adotada.
+        if (!/A publicação está sendo atualizada/.test(e.message) || tentativa >= 3) throw e;
+        await sleep(100 * (tentativa + 1));
+      }
     }
   };
   const publicar = (...args) => executar(process.execPath, [path.join(base, 'publicar.js'), ...args], { cwd: base, timeout: 850000 });
@@ -177,6 +179,8 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
       return marcar(p, 'publicada', 'Edição salva no Git, publicada e conferida no S20.' +
         (reinicios.length ? ' Serviços também reiniciados: ' + reinicios.join(', ') + '.' : ''));
     } catch (e) {
+      // 409 da fila é recuperável: o laço relê a fila no próximo ciclo.
+      if (conflitoFila(e)) throw e;
       if (e.codigo === 3 && p.situacao === 'integrando') {
         return marcar(p, 'conflito', 'A edição conflita com outra mudança. O Opus tentará resolver quando estiver disponível. Você também pode decidir aqui.',
           { limparDecisao: true, tentarEm: agora() + 10 * 60000 });
@@ -187,6 +191,7 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
           const nova = JSON.parse(await noS20('reparar', p.id, e.message));
           return marcar(p, 'fila', 'A IA salvou uma correção. Os testes e a publicação serão retomados.', { edicao: nova.id, reparou: true, tentarEm: 0 });
         } catch (falha) {
+          if (conflitoFila(falha)) throw falha;
           return marcar(p, 'falhou', 'A IA não conseguiu corrigir a falha dos testes. ' + falha.message);
         }
       }
@@ -225,7 +230,7 @@ async function executarFila(umaVez) {
           console.log(new Date().toISOString(), r.id, r.situacao);
         }
       } catch (e) {
-        console.error(new Date().toISOString(), e.message);
+        console.error(new Date().toISOString(), /A publicação mudou|A publicação está sendo atualizada/.test(e.message) ? 'Fila alterada; releitura automática no próximo ciclo. ' + e.message : e.message);
         if (umaVez) throw e;
       }
       if (!umaVez) await sleep(8000);

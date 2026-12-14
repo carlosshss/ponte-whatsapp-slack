@@ -80,10 +80,9 @@ function criarPublicacoesChat({ pasta = path.join(os.homedir(), 'ponte-work', 'p
     return alterar(id, () => {
       const p = ler(id);
       if (!p) throw erro('Publicação não encontrada.', 404);
-      if (FINAIS.has(p.situacao)) return p;
       if (!ESTADOS.includes(dados.situacao)) throw erro('Estado de publicação inválido.');
-      // Estado final (publicada/falhou/rejeitada) é o desfecho: grava mesmo se a fila já avançou (T-0033).
-      if (!FINAIS.has(dados.situacao) && dados.recebidoEm !== p.em) throw erro('A publicação mudou. Recarregue a fila.', 409);
+      // A revisão monotônica protege também os desfechos e os reenvios.
+      if (dados.recebidoEm !== p.em || FINAIS.has(p.situacao)) throw erro('A publicação mudou. Recarregue a fila.', 409);
       const proxima = { ...p, situacao: dados.situacao, texto: String(dados.texto || '').slice(0, 1400), em: Math.max(agora(), p.em + 1) };
       for (const chave of ['alvo', 'versao']) {
         if (dados[chave] === null) delete proxima[chave];
