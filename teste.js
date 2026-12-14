@@ -7633,3 +7633,47 @@ test('P0 W09: métricas pelo WhatsApp são da própria origem e discriminam jorn
   assert.doesNotMatch(resposta,/Documento:/);
   assert.match(p.comando('desempenho whatsapp','avisos:b'),/Documento: 1 pedido\(s\); P95 500 ms/);
 });
+
+test('P0 rodada 4: períodos coloquiais preservam a data e falhas não viram consulta genérica',()=>{
+  const {criarConsultas,interpretar}=require('./consultas-whatsapp');
+  assert.deepEqual(interpretar('quanto gastei no mês passado?'),{tipo:'gastos',periodo:'mes passado'});
+  assert.deepEqual(interpretar('agenda na próxima semana'),{tipo:'agenda',periodo:'proxima semana'});
+  assert.equal(interpretar('pague a conta no mês passado'),null);
+  const c=criarConsultas({agora:()=>new Date(2026,11,14,12),gastos:()=>{throw Error('falha fictícia');}});
+  assert.match(c.consultar('gastos hoje','a'),/Nenhum valor foi presumido/);
+  assert.equal(c.consultar('pague a conta hoje','a'),null);
+});
+test('P0 rodada 5: menu mostra conta com data e valor ausentes sem presumir zero',async()=>{
+  const estado={}; let opcoes;
+  const m=require('./menu').criarMenu({estado,salvarEstado(){},perguntar:async(_,o)=>{opcoes=o;return 't1';},cmd:async()=>true,
+    f:{contas:()=>({aPagar:[{n:1,nome:'Conta fictícia',valor:null}],aReceber:[]})}});
+  await m.abrir('pagar');
+  assert.ok(opcoes.some(o=>o.includes('Valor indisponível')&&o.includes('data indisponível')));
+  assert.ok(!opcoes.some(o=>o.includes('R$ 0,00')));
+});
+test('P0 rodada 6: aviso privado expira com canal desligado, sem redirecionamento',async(t)=>{
+  const {criarAvisos}=require('./avisos');
+  const antiga=process.env.PONTE_SENHA;process.env.PONTE_SENHA='senha-ficticia-de-teste';
+  t.after(()=>{if(antiga===undefined)delete process.env.PONTE_SENHA;else process.env.PONTE_SENHA=antiga;});
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:1000});
+  let envios=0;
+  const a=criarAvisos({base:require('os').tmpdir(),estado:{avisos:{ativo:false}},salvarEstado(){},log(){},
+    destino:()=> '200@c.us',fallback:async()=>{envios++;return true;}});
+  assert.equal(await a.enviar('Aviso fictício','banco',{imediato:true}),'em espera');
+  assert.equal(a.pendentes(),1);
+  t.mock.timers.tick(24*60*60000);
+  assert.equal(a.pendentes(),0);
+  assert.equal(envios,0);
+});
+test('P0 rodada 6: métricas locais isolam origens e não prometem latência de transporte',()=>{
+  const {criarConsultas}=require('./consultas-whatsapp');
+  const c=criarConsultas({agora:()=>new Date(2026,11,14,12),gastos:()=>[]});
+  assert.match(c.consultar('desempenho consultas','b'),/Sem amostras/);
+  c.consultar('gastos hoje','a');
+  c.consultar('pedido não reconhecido','a');
+  assert.match(c.consultar('desempenho consultas','a'),/1 amostra\(s\).*P95/);
+  assert.match(c.consultar('desempenho consultas','a'),/não comprova a meta/);
+  assert.match(c.consultar('desempenho consultas','b'),/Sem amostras/);
+  c.consultar('limpar contexto','a');
+  assert.match(c.consultar('desempenho consultas','a'),/Sem amostras/);
+});
