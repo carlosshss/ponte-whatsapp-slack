@@ -1855,6 +1855,113 @@ async function carregarRegistro(nome) {
   }
 }
 
+// ---------- aparelho (S20) ao vivo: só este pedaço da tela é refeito, sem mexer no resto ----------
+const aparelho = { dados: null, serie: null, serieEm: 0, erro: '', lendo: false };
+const gigas = (b) => (b / 1073741824).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' GB';
+const noDiagnostico = () => destinoAtual().slice(0, 2).join('/') === 'robo/diagnostico';
+
+function medidor(rotulo, valor, detalhe) {
+  const tem = numeroDisponivel(valor), nivel = !tem ? '' : valor >= 90 ? 'alto' : valor >= 75 ? 'medio' : '';
+  return el('div', { class: 'medidor' }, el('span', { class: 'medidor-nome' }, rotulo),
+    el('div', { class: 'medidor-trilho', role: 'meter', 'aria-label': rotulo, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': tem ? String(valor) : null },
+      el('i', { class: nivel, style: 'width:' + (tem ? valor : 0) + '%' })),
+    el('strong', {}, tem ? valor + '%' : '—'), el('span', { class: 'suave medidor-detalhe' }, detalhe || ''));
+}
+function svg(tag, attrs = {}, ...filhos) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  e.append(...filhos); return e;
+}
+/** Uma medida por gráfico, sempre de 0 a 100%. Buraco na linha = ponte parada naquele horário. */
+function graficoDia(titulo, serie, campo, fim) {
+  const L = 600, A = 120, inicio = fim - 86400000, x = (em) => (em - inicio) / 86400000 * L, y = (v) => A - v / 100 * A;
+  const pontos = serie.filter((p) => numeroDisponivel(p[campo]) && p.em >= inicio);
+  if (!pontos.length) return null;
+  const trechos = [];
+  for (const p of pontos) { const u = trechos.at(-1); if (u && p.em - u.at(-1).em <= 11 * 60000) u.push(p); else trechos.push([p]); }
+  const hora = (em) => new Date(em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const valores = pontos.map((p) => p[campo]), ultimo = pontos.at(-1);
+  const resumo = 'Agora ' + ultimo[campo] + '% · menor ' + Math.min(...valores) + '% · maior ' + Math.max(...valores) + '%';
+  const leitura = el('span', { class: 'suave' }, resumo), guia = el('i', { class: 'grafico-guia', hidden: true });
+  const desenho = svg('svg', { viewBox: '0 0 ' + L + ' ' + A, preserveAspectRatio: 'none', 'aria-hidden': 'true' },
+    ...[0, 50, 100].map((v) => svg('line', { x1: 0, x2: L, y1: y(v), y2: y(v), class: 'grade' })),
+    ...trechos.flatMap((t) => {
+      const c = t.map((p) => x(p.em).toFixed(1) + ',' + y(p[campo]).toFixed(1));
+      if (c.length === 1) c.push((x(t[0].em) + 2).toFixed(1) + ',' + y(t[0][campo]).toFixed(1));
+      return [svg('polygon', { class: 'area', points: c[0].split(',')[0] + ',' + A + ' ' + c.join(' ') + ' ' + c.at(-1).split(',')[0] + ',' + A }), svg('polyline', { class: 'traco', points: c.join(' ') })];
+    }));
+  const mostrar = (ev) => {
+    const r = area.getBoundingClientRect(), em = inicio + (ev.clientX - r.left) / r.width * 86400000;
+    const p = pontos.reduce((a, b) => (Math.abs(b.em - em) < Math.abs(a.em - em) ? b : a));
+    guia.hidden = false; guia.style.left = x(p.em) / L * 100 + '%'; leitura.textContent = hora(p.em) + ' · ' + p[campo] + '%';
+  };
+  const area = el('div', { class: 'grafico-dia', role: 'img', 'aria-label': titulo + ' nas últimas 24 horas. ' + resumo, onpointermove: mostrar, onpointerdown: mostrar,
+    onpointerleave: () => { guia.hidden = true; leitura.textContent = resumo; } }, desenho, guia);
+  return el('figure', { class: 'grafico' }, el('figcaption', {}, el('strong', {}, titulo), leitura),
+    el('div', { class: 'grafico-corpo' }, el('div', { class: 'eixo-v suave', 'aria-hidden': 'true' }, el('span', {}, '100%'), el('span', {}, '50%'), el('span', {}, '0%')), area),
+    el('div', { class: 'eixo-h suave', 'aria-hidden': 'true' }, ...[0, 6, 12, 18, 24].map((h) => el('span', {}, h === 24 ? 'agora' : hora(inicio + h * 3600000)))));
+}
+function partesAparelho() {
+  const a = aparelho.dados;
+  if (!a) return [el('p', { class: aparelho.erro ? 'erro' : 'suave', role: 'status' }, aparelho.erro || 'Medindo o aparelho…')];
+  const b = a.bateria, m = a.memoria, ghz = (k) => (k / 1e6).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const dias = Math.floor(a.ligadoHa / 86400), horas = Math.floor(a.ligadoHa % 86400 / 3600), min = Math.floor(a.ligadoHa % 3600 / 60);
+  return [
+    el('p', { class: aparelho.erro ? 'erro' : 'suave' }, aparelho.erro || 'Ao vivo · ligado há ' + (dias ? quantidade(dias, 'dia', 'dias') + ' e ' : '') + horas + ' h' + (dias ? '' : ' ' + min + ' min')),
+    el('div', { class: 'aparelho-grade' },
+      el('div', { class: 'cartao' }, el('h3', {}, 'Processador'),
+        ...a.nucleos.map((n) => medidor('Núcleo ' + n.numero, n.uso, n.agora && n.maximo ? ghz(n.agora) + ' de ' + ghz(n.maximo) + ' GHz' : '')),
+        el('div', { class: 'medidor-total' }, medidor('Média', a.cpu))),
+      el('div', { class: 'aparelho-coluna' }, el('div', { class: 'cartao' }, el('h3', {}, 'Memória'),
+        m ? medidor('Memória', Math.round(m.usada / m.total * 100), gigas(m.usada) + ' de ' + gigas(m.total)) : vazio('Indisponível'),
+        m && m.extraTotal ? medidor('Memória extra', Math.round(m.extraUsada / m.extraTotal * 100), gigas(m.extraUsada) + ' de ' + gigas(m.extraTotal)) : null,
+        a.programas.length ? [el('p', { class: 'suave programas-titulo' }, 'Programas que mais usam (aproximado)'),
+          el('ul', { class: 'programas' }, a.programas.map((p) => el('li', {}, el('span', {}, p.nome), el('strong', {}, Math.round(p.bytes / 1048576).toLocaleString('pt-BR') + ' MB'))))] : null),
+      el('div', { class: 'cartao' }, el('h3', {}, 'Bateria'),
+        b ? [el('p', { class: 'g' }, b.nivel + '%'), el('p', { class: b.naTomada ? 'suave' : 'aviso' }, b.carregando ? 'Carregando' : b.naTomada ? 'Na tomada' : 'Fora da tomada'),
+          b.temperatura !== null ? el('p', { class: 'suave' }, 'Temperatura: ' + b.temperatura.toLocaleString('pt-BR') + ' °C') : null,
+          b.saude ? el('p', { class: 'suave' }, 'Saúde: ' + ({ GOOD: 'boa', OVERHEAT: 'superaquecida', DEAD: 'ruim', COLD: 'fria', OVER_VOLTAGE: 'tensão alta' }[b.saude] || 'desconhecida')) : null]
+          : el('p', { class: 'suave' }, 'O Android só libera a bateria com o aplicativo Termux:API instalado no S20.')))),
+  ];
+}
+function graficosAparelho() {
+  const s = aparelho.serie || [], fim = aparelho.serieEm || Date.now();
+  const g = [graficoDia('Processador', s, 'cpu', fim), graficoDia('Memória', s, 'mem', fim), graficoDia('Bateria', s, 'bat', fim)].filter(Boolean);
+  if (!g.length) return aparelho.dados ? [el('h3', {}, 'Últimas 24 horas'), vazio('O gráfico começa a aparecer em alguns minutos.')] : [];
+  const porHora = new Map();
+  for (const p of s) porHora.set(new Date(p.em).setMinutes(0, 0, 0), p);
+  const pc = (v) => (numeroDisponivel(v) ? v + '%' : '—');
+  return [el('h3', {}, 'Últimas 24 horas'), el('div', { class: 'cartao graficos' }, g),
+    dobra('aparelho-horas', 'Ver os números', lista([...porHora.values()].reverse().map((p) => el('div', { class: 'item linha' }, el('strong', {}, quandoLeitura(p.em)),
+      el('span', { class: 'suave' }, 'Processador ' + pc(p.cpu) + ' · Memória ' + pc(p.mem) + (numeroDisponivel(p.bat) ? ' · Bateria ' + pc(p.bat) : ''))))))];
+}
+function secaoAparelho() {
+  setTimeout(lerAparelho, 0);
+  return el('div', { class: 'aparelho' }, el('div', { id: 'aparelho-vivo' }, partesAparelho()), el('div', { id: 'aparelho-dia' }, graficosAparelho()));
+}
+async function lerAparelho() {
+  if (aparelho.lendo || !csrf || document.visibilityState !== 'visible' || !noDiagnostico()) return;
+  aparelho.lendo = true;
+  const comSerie = Date.now() - aparelho.serieEm > 5 * 60000;
+  try {
+    const r = await api('/api/aparelho' + (comSerie ? '?serie=1' : ''));
+    aparelho.dados = r; aparelho.erro = '';
+    if (r.serie) { aparelho.serie = r.serie; aparelho.serieEm = Date.now(); }
+  } catch (e) {
+    if (e.status === 401) { aparelho.lendo = false; return abrirLogin('Sua sessão expirou. Entre para continuar.'); }
+    aparelho.erro = e.status === 404 ? 'As medidas do aparelho não estão disponíveis.' : 'Não consegui medir agora. Tento de novo em instantes.';
+  }
+  aparelho.lendo = false;
+  document.getElementById('aparelho-vivo')?.replaceChildren(...partesAparelho());
+  if (comSerie) {
+    const dia = document.getElementById('aparelho-dia'), dobraHoras = dia?.querySelector('[data-dobra]');
+    if (dobraHoras) { if (dobraHoras.open) abertos.add('aparelho-horas'); else abertos.delete('aparelho-horas'); }
+    dia?.replaceChildren(...graficosAparelho());
+  }
+}
+setInterval(lerAparelho, 3000);
+
+
 function diagnosticoRobo(d) {
   const s = d.servidor || {}, ia = d.ias;
   const tec = (d.agentes || []).map((a) => {
@@ -1892,12 +1999,14 @@ function diagnosticoRobo(d) {
       el('p', {}, 'As ações do painel e as rotinas estão pausadas desde ' + quandoLeitura(armazenamento.desde) + '.'),
       el('p', {}, 'No S20, confira o armazenamento e use o comando de diagnóstico do estado.'),
       el('code', {}, 'node estado-disco.js verificar')) : null,
-    m ? el('div', { class: 'resumo-areas' }, ...[
+    secaoAparelho(),
+    m && !aparelho.dados && aparelho.erro ? el('div', { class: 'resumo-areas' }, ...[
       ['CPU', fonte(m.cpu, '%')], ['Temperatura da bateria', fonte(m.temperatura, ' °C')],
       ['Interfaces ativas', fonte(m.rede, '')],
     ].map(([n, v]) => el('div', { class: 'cartao' }, el('p', { class: 'suave' }, n), el('strong', { class: 'g' }, v)))) : null,
-    historico?.length ? dobra('recursos-historico', 'Últimas leituras', lista(historico.map((i) => el('div', { class: 'item linha' },
+    historico?.length && aparelho.erro ? dobra('recursos-historico', 'Últimas leituras', lista(historico.map((i) => el('div', { class: 'item linha' },
       el('strong', {}, quandoLeitura(i.em)), el('span', { class: 'suave' }, 'CPU ' + fonte(i.cpu, '%') + ' · Memória livre ' + fonte(Math.round(i.memoriaLivre / 1048576), ' MB')))))) : null,
+    el('h3', {}, 'Processos da ponte'),
     tec.length ? lista(tec) : el('p', { class: 'estado-vazio' }, 'Nenhum processo para exibir.'),
     sistema.length ? dobra('sistema', 'Informações do sistema', el('ul', { class: 'suave' }, sistema.map((t) => el('li', {}, t)))) : null);
 }

@@ -665,3 +665,36 @@ dialog[aria-labelledby="titulo-reautenticacao"] form { display: grid; gap: 12px;
 dialog[aria-labelledby="titulo-reautenticacao"] h2,
 dialog[aria-labelledby="titulo-reautenticacao"] p { margin: 0; }
 dialog[aria-labelledby="titulo-reautenticacao"] p:empty { display: none; }
+
+/* Aparelho (S20) ao vivo */
+.aparelho { margin-bottom: 24px; }
+.aparelho-grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; align-items: start; }
+.aparelho-grade .cartao { margin: 0; padding: 16px; min-width: 0; }
+.aparelho-grade h3 { margin: 0 0 10px; }
+.medidor { display: grid; grid-template-columns: 6.2em minmax(0, 1fr) 3em; gap: 0 10px; align-items: center; padding: 5px 0; font-size: .9rem; }
+.medidor strong { text-align: right; font-variant-numeric: tabular-nums; }
+.medidor-detalhe { grid-column: 2 / -1; font-size: .78rem; font-variant-numeric: tabular-nums; }
+.medidor-detalhe:empty { display: none; }
+.medidor-trilho { height: 8px; border-radius: 4px; background: var(--linha); overflow: hidden; }
+.medidor-trilho i { display: block; height: 100%; border-radius: 4px; background: var(--ok); transition: width .4s; }
+.medidor-trilho i.medio { background: var(--aviso); }
+.medidor-trilho i.alto { background: var(--ruim); }
+.medidor-total { border-top: 1px solid var(--linha); margin-top: 6px; padding-top: 4px; }
+.programas-titulo { margin: 14px 0 4px; }
+.programas { list-style: none; margin: 0; padding: 0; font-size: .9rem; }
+.programas li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+.programas span { overflow-wrap: anywhere; } .programas strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.grafico-corpo { display: grid; grid-template-columns: 2.9em minmax(0, 1fr); gap: 6px; height: 120px; margin-top: 12px; }
+.eixo-v { display: flex; flex-direction: column; justify-content: space-between; text-align: right; font-size: .74rem; line-height: 1; }
+.eixo-h { display: flex; justify-content: space-between; margin: 5px 0 0 calc(2.9em * .74 + 6px); font-size: .74rem; font-variant-numeric: tabular-nums; }
+.grafico-dia { position: relative; touch-action: pan-y; cursor: crosshair; }
+.grafico-dia svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.grafico-dia .grade { stroke: var(--linha); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.grafico-dia .area { fill: var(--ok); opacity: .12; }
+.grafico-dia .traco { fill: none; stroke: var(--ok); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.grafico-guia { position: absolute; inset: 0 auto 0 0; width: 1px; background: var(--suave); pointer-events: none; }
+.grafico-guia[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .medidor-trilho i { transition: none; } }
+.aparelho-coluna { display: grid; gap: 12px; min-width: 0; }
+.aparelho-grade { margin-top: 10px; }
+#aparelho-dia > h3 { margin: 24px 0 10px; }

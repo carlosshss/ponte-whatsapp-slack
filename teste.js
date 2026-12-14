@@ -6818,3 +6818,95 @@ test('GitHub: a sincronia só traz e enfileira, e o espelho nunca apaga branch d
     for (const n of ['sincronizar-github.sh', 'espelhar-github.sh']) assert.doesNotMatch(fs.readFileSync(sh(n), 'utf8').replace(/^\s*#.*$/gm, ''), /publicar\.js|reset --hard|add -A|--mirror|--force|-X theirs/);
   } finally { r.fim(); }
 });
+
+// ---------- medidas do aparelho (T-0045) ----------
+function aparelhoDeEnsaio(extra = {}) {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-aparelho-'));
+  const por = (f, v) => { const a = path.join(raiz, f); fs.mkdirSync(path.dirname(a), { recursive: true }); fs.writeFileSync(a, String(v)); };
+  const x = { raiz, t: 1_800_000_000_000, mensagens: [], falha: false, por, arquivo: path.join(raiz, 'registros', 'aparelho.json'), bateria: null };
+  x.parado = [0, 0];
+  x.gravar = () => x.parado.forEach((p, i) => { por(`sys/devices/system/cpu/cpu${i}/cpuidle/state0/time`, p); por(`sys/devices/system/cpu/cpu${i}/cpuidle/state1/time`, 1000); por(`sys/devices/system/cpu/cpu${i}/cpufreq/cpuinfo_max_freq`, 2210000); por(`sys/devices/system/cpu/cpu${i}/cpufreq/scaling_cur_freq`, 400000); });
+  x.memoria = (pct) => por('proc/meminfo', `MemTotal: 1000 kB\nMemAvailable: ${1000 - pct * 10} kB\nSwapTotal: 400 kB\nSwapFree: 100 kB\n`);
+  x.passar = (ms, ...uso) => { x.t += ms; x.parado = x.parado.map((p, i) => p + ms * 1000 * (1 - (uso[i] ?? 0) / 100)); x.gravar(); };
+  x.gravar(); x.memoria(50); por('proc/sys/kernel/random/boot_id', 'partida-1');
+  x.criar = () => require('./medidor-aparelho').criarMedidor({
+    arquivo: x.arquivo, raiz, agora: () => x.t, avisar: async (t) => { if (x.falha) throw new Error('fora'); x.mensagens.push(t); },
+    lerProcessos: async () => '2048 node /casa/ponte/ponte.js\n1024 /usr/bin/chrome --user-data-dir=/casa/segredo\n1024 /usr/bin/chrome --type=x\n512 sshd: fulano@1.2.3.4',
+    lerBateria: async () => { if (!x.bateria) throw new Error('sem Termux:API'); return x.bateria; }, ...extra,
+  });
+  x.minutos = async (m, n, ...uso) => { for (let i = 0; i < n; i++) { x.passar(60000, ...uso); await m.amostrar(); } };
+  x.fim = () => fs.rmSync(raiz, { recursive: true, force: true });
+  return x;
+}
+
+test('aparelho: uso por núcleo, memória e programas sem mostrar a linha de comando', async () => {
+  const x = aparelhoDeEnsaio();
+  try {
+    const m = x.criar(); x.passar(2000, 25, 100);
+    let r = await m.aoVivo();
+    assert.deepEqual(r.nucleos.map((n) => [n.numero, n.uso, n.maximo]), [[0, 25, 2210000], [1, 100, 2210000]]); assert.equal(r.cpu, 63);
+    assert.deepEqual(r.memoria, { total: 1024000, usada: 512000, extraTotal: 409600, extraUsada: 307200 });
+    assert.deepEqual(r.programas.slice(0, 2).map((p) => [p.nome, p.bytes]), [['ponte.js', 2048 * 1024], ['Navegador do WhatsApp', 2048 * 1024]]);
+    assert.doesNotMatch(JSON.stringify(r), /segredo|fulano|1\.2\.3\.4/); assert.equal(r.bateria, null); assert.equal(r.serie, undefined);
+    x.por('sys/devices/system/cpu/cpu1/online', '0'); x.passar(2000, 50); r = await m.aoVivo();
+    assert.deepEqual(r.nucleos.map((n) => n.uso), [50, 0], 'núcleo desligado pelo Android não conta como 100%');
+  } finally { x.fim(); }
+});
+
+test('aparelho: guarda 24 h em blocos de 5 minutos e o histórico sobrevive a um reinício', async () => {
+  const x = aparelhoDeEnsaio();
+  try {
+    const m = x.criar(); await x.minutos(m, 26 * 60, 40, 20);
+    const s = (await m.aoVivo({ serie: true })).serie;
+    assert.ok(s.length >= 285 && s.length <= 288, String(s.length)); assert.ok(s[0].em > x.t - 86400000);
+    assert.deepEqual([s.at(-1).cpu, s.at(-1).mem, s.at(-1).bat], [30, 50, null]);
+    assert.equal((await x.criar().aoVivo({ serie: true })).serie.length, s.length);
+    require('fs').writeFileSync(x.arquivo, '{quebrado'); assert.deepEqual((await x.criar().aoVivo({ serie: true })).serie, []);
+  } finally { x.fim(); }
+});
+
+test('aparelho: avisa uma vez, só quando dura, e tenta de novo se o WhatsApp estiver fora', async () => {
+  const x = aparelhoDeEnsaio();
+  try {
+    const m = x.criar(); await x.minutos(m, 3); assert.deepEqual(x.mensagens, [], 'primeira leitura não é reinício');
+    x.memoria(95); await x.minutos(m, 9); assert.equal(x.mensagens.length, 0);
+    x.falha = true; await x.minutos(m, 5); x.falha = false; await x.minutos(m, 60);
+    assert.equal(x.mensagens.length, 1); assert.match(x.mensagens[0], /memória.*95%/);
+    const depois = x.criar(); await x.minutos(depois, 30); assert.equal(x.mensagens.length, 1, 'reiniciar a ponte não repete o aviso');
+    x.memoria(50); await x.minutos(depois, 2); x.memoria(95); await x.minutos(depois, 30); assert.equal(x.mensagens.length, 1, 'voltou em menos de 6 h');
+    await x.minutos(depois, 6 * 60); assert.equal(x.mensagens.length, 2);
+  } finally { x.fim(); }
+});
+
+test('aparelho: bateria fora da tomada, baixa e quente; aviso desligado não sai', async () => {
+  const x = aparelhoDeEnsaio(); let ligado = true;
+  try {
+    x.bateria = { percentage: 80, plugged: 'PLUGGED_AC', status: 'FULL', temperature: 30.04, health: 'GOOD' };
+    const m = x.criar(); await x.minutos(m, 2);
+    assert.deepEqual((await m.aoVivo()).bateria, { nivel: 80, naTomada: true, carregando: false, temperatura: 30, saude: 'GOOD' });
+    x.bateria = { ...x.bateria, plugged: 'UNPLUGGED', status: 'DISCHARGING' }; await x.minutos(m, 3); assert.equal(x.mensagens.length, 0, 'tirou e pôs rápido não avisa');
+    await x.minutos(m, 10); assert.equal(x.mensagens.length, 1); assert.match(x.mensagens[0], /fora da tomada, com 80%/);
+    x.bateria = { ...x.bateria, percentage: 29, temperature: 46 }; await x.minutos(m, 10);
+    assert.equal(x.mensagens.length, 3); assert.match(x.mensagens[1], /29%/); assert.match(x.mensagens[2], /46 °C/);
+    x.bateria = null; await x.minutos(m, 10); assert.equal((await m.aoVivo()).bateria, null, 'leitura velha não aparece como atual');
+  } finally { x.fim(); }
+  const y = aparelhoDeEnsaio({ avisoLigado: () => ligado });
+  try { ligado = false; const m = y.criar(); y.memoria(99); await y.minutos(m, 40); assert.deepEqual(y.mensagens, []); ligado = true; await y.minutos(m, 1); assert.equal(y.mensagens.length, 1); } finally { y.fim(); }
+});
+
+test('painel: medidas do aparelho exigem a senha e só levam o histórico quando pedido', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { once } = require('node:events');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-painel-aparelho-')), { criarPainel, hashSenha } = require('./painel');
+  fs.writeFileSync(path.join(base, 'painel-senha.json'), JSON.stringify(hashSenha('senha-de-teste-123')));
+  const pedidos = [], srv = criarPainel({ base, estado: {}, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas: null, tiposAvisos: {}, host: '127.0.0.1', porta: 0, aparelho: async (o) => { pedidos.push(o); return { cpu: 9 }; } }).iniciar();
+  try {
+    if (!srv.listening) await once(srv, 'listening');
+    const url = 'http://127.0.0.1:' + srv.address().port;
+    assert.equal((await fetch(url + '/api/aparelho')).status, 401); assert.equal(pedidos.length, 0);
+    const l = await fetch(url + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ senha: 'senha-de-teste-123' }) });
+    const headers = { cookie: String(l.headers.get('set-cookie')).split(';')[0] };
+    assert.deepEqual(await fetch(url + '/api/aparelho', { headers }).then((r) => r.json()), { cpu: 9 });
+    await fetch(url + '/api/aparelho?serie=1', { headers }); assert.deepEqual(pedidos, [{ serie: false }, { serie: true }]);
+  } finally { srv.closeAllConnections?.(); srv.close(); fs.rmSync(base, { recursive: true, force: true }); }
+});

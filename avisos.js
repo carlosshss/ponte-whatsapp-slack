@@ -20,8 +20,9 @@ const motivoAviso = (e) => {
 const TIPOS = {
   remedio: 'remédio da manhã', agua: 'água', mercado: 'mercado (estoque, preços, relatório semanal)', resumos: 'resumo do dia',
   prazos: 'prazos, manutenções e aniversários', grupos: 'resumo e menções em grupos', empresas: 'empresas (protocolo, golpe, cobrar resposta)', emails: 'e-mails (contas, rastreio)', banco: 'banco (saídas sem explicação e entradas)',
+  aparelho: 'aparelho (S20 fora da tomada, bateria baixa, quente, memória cheia ou reiniciado)',
 };
-const ALIAS = { remedio: 'remedio', remedios: 'remedio', agua: 'agua', mercado: 'mercado', estoque: 'mercado', resumo: 'resumos', resumos: 'resumos', prazo: 'prazos', prazos: 'prazos', aniversario: 'prazos', aniversarios: 'prazos', grupo: 'grupos', grupos: 'grupos', empresa: 'empresas', empresas: 'empresas', email: 'emails', emails: 'emails', banco: 'banco', bancos: 'banco' };
+const ALIAS = { remedio: 'remedio', remedios: 'remedio', agua: 'agua', mercado: 'mercado', estoque: 'mercado', resumo: 'resumos', resumos: 'resumos', prazo: 'prazos', prazos: 'prazos', aniversario: 'prazos', aniversarios: 'prazos', grupo: 'grupos', grupos: 'grupos', empresa: 'empresas', empresas: 'empresas', email: 'emails', emails: 'emails', banco: 'banco', bancos: 'banco', aparelho: 'aparelho', celular: 'aparelho', servidor: 'aparelho', bateria: 'aparelho' };
 
 function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersistido = () => null, destinoGrupo = () => null, abrirQr, paginaQr, acharNavegador, argsNavegador = [], fallback, aoReceber = null, aoVotar = null, aoGrupo = null, aoDireto = null, motor = 'baileys', silencio = () => false }) {
   const path = require('path');

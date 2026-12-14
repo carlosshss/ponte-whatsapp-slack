@@ -25,7 +25,7 @@ function conferirSenha(senha, reg) {
 }
 
 const fluxo = require('./fluxo');
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, integracoes = () => [], statusEstado = () => ({ gravavel: true }), memoria = null, cancelarTarefa = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
+function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, aparelho = null, integracoes = () => [], statusEstado = () => ({ gravavel: true }), memoria = null, cancelarTarefa = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const { criarCatalogo, chaveNotaPainel } = require('./painel-documentos');
   const catalogoDocumentos = criarCatalogo({ base, estado });
@@ -581,6 +581,10 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       const p = Object.fromEntries(url.searchParams);
       const area = p.area && await dadosDaArea(p.area, p);
       return json(res, 200, area || await dados(p));
+    }
+    if (url.pathname === '/api/aparelho' && req.method === 'GET') {
+      if (!aparelho) return json(res, 404, { erro: 'Medidas do aparelho indisponíveis.' });
+      return json(res, 200, await aparelho({ serie: url.searchParams.get('serie') === '1' }));
     }
     if (url.pathname === '/api/agentes/log' && req.method === 'GET') {
       if (!agentes) return json(res, 503, { erro: 'agentes indisponíveis' });

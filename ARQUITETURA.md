@@ -78,6 +78,7 @@ O notebook não roda nada: guarda só um clone de leitura do Git.
 | [chats.js](chats.js) / [conflitos-git.js](conflitos-git.js) | conversas das IAs e resolução de conflito (Opus → Codex → DeepSeek) |
 | [avisos.js](avisos.js) / [avisos-baileys.js](avisos-baileys.js) | número de avisos (Baileys é o motor padrão) |
 | [zap.js](zap.js) / [zap-cliente.js](zap-cliente.js) / [whatsapp-estacao.js](whatsapp-estacao.js) | estação e seu cliente |
+| [medidor-aparelho.js](medidor-aparelho.js) | medidas do S20: núcleos, memória, bateria, 24 h e avisos (aba Robô → Diagnóstico) |
 | [ia.js](ia.js) / [ia-externa.js](ia-externa.js) / [rascunho.js](rascunho.js) | modelos: Claude (plano), Codex (plano), DeepSeek (API) |
 
 ## Documentos que mandam

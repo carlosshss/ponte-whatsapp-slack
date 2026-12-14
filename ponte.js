@@ -2216,6 +2216,12 @@ async function iniciarSlack() {
     nome: 'Expiração de leituras privadas', intervalo: 3600000, atraso: 15000, executar: () => arquivosDePedidos.limparVencidos(),
   });
   compras = require('./compras').criarCompras({ base: BASE, estado, salvarEstado, extras, mercado, contas, google });
+  const medidor = require('./medidor-aparelho').criarMedidor({
+    arquivo: path.join(BASE, 'registros', 'aparelho.json'), log,
+    avisar: (texto) => avisar(texto, 'aparelho'),
+    avisoLigado: () => estado.avisos?.tipos?.aparelho !== false,
+  });
+  rotinas.incluir('medidas-aparelho', { nome: 'Medidas do aparelho', intervalo: 60000, executar: () => medidor.amostrar() });
   rotinas.incluir('conciliacao-pedidos', { nome: 'Conciliação de pedidos', fila: 'finanças',
     intervalo: 15 * 60000, atraso: 4 * 60000, executar: () => compras.reconciliar() });
   rotinas.incluir('acompanhar-pedidos-loja', { nome: 'Acompanhamento nas lojas', intervalo: 30 * 60000,
@@ -2277,7 +2283,7 @@ async function iniciarSlack() {
       throw new Error('IA indisponível nesta máquina');
     };
     require('./painel').criarPainel({
-      agentes, rotinas: rotinas.listar, diagnostico: diagnostico.ler, integracoes, statusEstado,
+      agentes, rotinas: rotinas.listar, diagnostico: diagnostico.ler, aparelho: medidor.aoVivo, integracoes, statusEstado,
       base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista: () => (melhorias ? melhorias.lista() : []),
       aoMelhoria: (acao, id, texto) => (melhorias ? melhorias.peloPainel(acao, id, texto) : null),
       aoReiniciar: () => { log('Reinício pedido no painel'); return reiniciarSeguro('pedido no painel', (t) => agente.avisarNoGrupo(t)); },
