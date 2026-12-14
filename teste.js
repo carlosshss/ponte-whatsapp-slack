@@ -8255,3 +8255,25 @@ test('opções: o toque do menu chega em minúsculas e liga as de nome composto'
     assert.equal(o.ligado(chave), true);
   }
 });
+
+test('P0 áudio: instalação local automática, opção explícita e recuperação da disponibilidade no S20', () => {
+  const { diagnosticarDisponibilidade } = require('./transcricao');
+  const path = require('path');
+  const prefixo = '/termux-ficticio';
+  for (const raiz of ['installed-rootfs/ubuntu', 'containers/ubuntu/rootfs']) {
+    let instalado = true;
+    const bin = path.join(prefixo, 'var/lib/proot-distro', raiz, 'opt/transcritor/bin');
+    const existe = (p) => p.endsWith('transcrever.py') || (instalado && p === bin);
+    const ler = (cfg = {}) => diagnosticarDisponibilidade({ cfg, plataforma: 'android', existe, prefixo });
+    assert.deepEqual(ler(), { ok: true, motivo: 'pronto' });
+    assert.equal(ler({ audioNoCelular: true }).ok, true);
+    assert.deepEqual(ler({ audioNoCelular: false }), { ok: false, motivo: 'desativado_config' });
+    instalado = false;
+    assert.deepEqual(ler(), { ok: false, motivo: 'ubuntu_transcritor_ausente' });
+    instalado = true;
+    assert.equal(ler().ok, true);
+  }
+  assert.equal(diagnosticarDisponibilidade({ plataforma: 'android', existe: () => false }).motivo, 'script_ausente');
+  assert.equal(diagnosticarDisponibilidade({ plataforma: 'win32', existe: (p) => p.endsWith('transcrever.py') }).motivo, 'python_ausente');
+  assert.equal(diagnosticarDisponibilidade({ plataforma: 'win32', existe: () => true }).ok, true);
+});

@@ -971,7 +971,7 @@ let identifica = null; // de quem foi a compra: razão social, CNPJ e ramo (iden
 let busca = null; // busca das contas de casa por e-mail e WhatsApp (contas-busca.js)
 let empresas = null; // protocolos, cobrança, golpes
 let compromissos = null; // agenda, prazos, aniversários
-let transcritorGlobal = null;
+
 let mercado = null;     // foto de produto + preço
 let compras = null;
 let bemestar = null;    // calorias e água
@@ -1805,7 +1805,7 @@ async function iniciarSlack() {
   setInterval(() => rascunhador.verificarPrazos(), 60000);
 
   const transcritor = require('./transcricao').criarTranscritor({ cfg, log });
-  transcritorGlobal = transcritor.disponivel() ? transcritor : null;
+  log(`transcritor: disponibilidade inicial ${transcritor.diagnostico().motivo}`);
   const opcaoChat = (k) => (opcoes ? opcoes.ligado(k) : false);
   const memoria = require('./memoria-preferencias').criarMemoriaPreferencias({ estado, salvarEstado });
   const arquivosDePedidos = require('./pedidos-arquivos').criarArquivosDePedidos(path.join(BASE, 'documentos-recebidos', '.fila'));
@@ -1820,7 +1820,7 @@ async function iniciarSlack() {
     telaConversa: async (apelido) => !!(menu && avisos && avisos.pronto() && (await menu.abrir('conversa:' + apelido)) === true),
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),
     opcaoChat,
-    transcritor: transcritor.disponivel() ? transcritor : null,
+    get transcritor() { return transcritor.disponivel() ? transcritor : null; },
     // Cofre: no Windows a chave usa DPAPI; no celular fica em ~/.ponte-chave, fora desta pasta (cofre.js trata).
     cofre: require('./cofre').criarCofre({ pasta: path.join(BASE, 'cofre'), log }),
     arquivoLicoes: path.join(BASE, 'aprendizado.json'),
@@ -2023,7 +2023,7 @@ async function iniciarSlack() {
           : '📎 Arquivo recebido. Envie no grupo *Meu* para leitura ou reenvie aqui com a legenda *nota* para lançar uma nota fiscal.';
       }
       if (msg.type === 'ptt' || msg.type === 'audio') {
-        if (!transcritorGlobal) return 'O transcritor de áudio está indisponível. Escreva seu pedido.';
+        // A fila de áudio guarda o pedido recuperável quando o transcritor está indisponível.
         agente.receberAudioDireto(msg, responderDireto, async (texto, r) => {
           const retorno = await receberAviso({ type: 'chat', body: texto, id: msg.id, deAudio: true }, r);
           if (typeof retorno === 'string' && !await r(retorno)) return { situacao: 'parcial' };
