@@ -25,7 +25,7 @@ function conferirSenha(senha, reg) {
 }
 
 const fluxo = require('./fluxo');
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, aparelho = null, integracoes = () => [], statusEstado = () => ({ gravavel: true }), memoria = null, cancelarTarefa = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
+function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, aparelho = null, filaPublicacao = null, integracoes = () => [], statusEstado = () => ({ gravavel: true }), memoria = null, cancelarTarefa = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const { criarCatalogo, chaveNotaPainel } = require('./painel-documentos');
   const catalogoDocumentos = criarCatalogo({ base, estado });
@@ -298,12 +298,6 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     };
     const medicao = diagnostico();
     const servidor = await dadosServidor(), melhorias = melhoriasLista(), dia = casa ? casa.dados() : null, doBanco = banco();
-    // A fila do chat tem UUIDs próprios; não confundir com o número da melhoria.
-    let publicacoes=[], publicadorAtivo=null, publicacoesErro=false;
-    try {
-      publicacoes=publicacoesChat?.listar?.()||[];
-      publicadorAtivo=publicacoesChat?.publicadorAtivo?.()??null;
-    }catch{publicacoesErro=true;}
     return {
       estadoDisco: statusEstado(), rotinas: rotinas(), integracoes: integracoes(), auditoria: auditoria.listar(),
       diagnostico: medicao ? { ...medicao, processos: undefined } : null,
@@ -316,12 +310,25 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       banco: doBanco,
       compromissos: ((estado.compromissos && estado.compromissos.itens) || []).map((it) => (it.tipo === 'lembrete' && it.temHora === false && new Date(it.quando) < new Date() ? { ...it, quando: new Date().toISOString() } : it)) // sem horário e sem resposta: é de hoje
         .filter((it) => new Date(it.quando) >= new Date(Date.now() - 3600000) && new Date(it.quando) < new Date(Date.now() + 8 * 86400000)).sort((a, b) => new Date(a.quando) - new Date(b.quando)).slice(0, 15).map((it) => ({ id: it.id, temHora: it.temHora, quando: it.quando, texto: String(it.texto).slice(0, 80), local: String(it.local || '').slice(0, 80), tipo: it.tipo })),
-      melhorias, servidor, publicacoes, publicadorAtivo, publicacoesErro, autorizacoes: autorizacoesPainel(), tarefas: tarefasPainel(dia), documentos: catalogoDocumentos.listar(String(p.documento || '')), metricasWhatsApp: require('./painel-trabalho').metricasWhatsApp(estado), entregaAvisos: entregaAvisos(),
+      melhorias, servidor, acompanhamento: acompanhamento(), autorizacoes: autorizacoesPainel(), tarefas: tarefasPainel(dia), documentos: catalogoDocumentos.listar(String(p.documento || '')), metricasWhatsApp: require('./painel-trabalho').metricasWhatsApp(estado), entregaAvisos: entregaAvisos(),
       ias: iaStatus ? await Promise.resolve().then(iaStatus).catch(() => null) : null,
       conversas: conversasPainel(),
       encomendas: encomendasPainel(),
       agentes: medicao?.processos || (agentes ? agentes.listar() : []),
     };
+  }
+
+  /** Tudo o que está para publicar ou já foi: a fila única e as edições do Chat, na mesma forma. */
+  function acompanhamento() {
+    try {
+      const { etapas } = require('./fila-publicacao');
+      const a = filaPublicacao ? filaPublicacao.acompanhar() : { itens: [], lote: null };
+      const doChat = (publicacoesChat?.listar?.() || []).map((p) => ({ id: p.id, quem: p.ia, titulo: p.titulo, commit: String(p.versao || '').slice(0, 10), situacao: p.situacao, texto: p.texto || '', ramo: null, em: p.em, chat: true, ...etapas(p) }));
+      const ordem = (p) => (p.situacao === 'publicada' ? 2 : ['falhou', 'conflito', 'rejeitada'].includes(p.situacao) ? 1 : 0);
+      const pulso = publicacoesChat?.publicadorAtivo?.() ?? null;
+      let noAr = null; try { const v = JSON.parse(fs.readFileSync(path.join(base, 'VERSAO.json'), 'utf8')); noAr = { commit: String(v.commit || '').slice(0, 10), em: v.em || null }; } catch { /* fora do S20 */ }
+      return { itens: [...a.itens, ...doChat].sort((x, y) => ordem(x) - ordem(y) || y.em - x.em), lote: a.lote, noAr, publicador: filaPublicacao?.trabalhando() ? true : pulso };
+    } catch (e) { log('! painel: não li a fila de publicação: ' + e.message); return { itens: [], lote: null, noAr: null, publicador: null, erro: true }; }
   }
 
   // ---------- http ----------
@@ -582,6 +589,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       const area = p.area && await dadosDaArea(p.area, p);
       return json(res, 200, area || await dados(p));
     }
+    if (url.pathname === '/api/publicacoes' && req.method === 'GET') return json(res, 200, acompanhamento());
     if (url.pathname === '/api/aparelho' && req.method === 'GET') {
       if (!aparelho) return json(res, 404, { erro: 'Medidas do aparelho indisponíveis.' });
       return json(res, 200, await aparelho({ serie: url.searchParams.get('serie') === '1' }));

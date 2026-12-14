@@ -7034,3 +7034,47 @@ test('P1 M06: autorização vigente mantém tarefa ativa; vencida ou consumida n
   assert.equal(r.find(t=>t.id==='W4').ativo,true);
   assert.equal(tarefasDoEstado(estado,[],{agora:4000}).find(t=>t.id==='W1').ativo,false);
 });
+
+// ---------- acompanhamento das publicações (T-0046) ----------
+test('fila: guarda a hora de cada etapa e diz em que ponto está ou onde parou', () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { criarFila, etapas } = require('./fila-publicacao');
+  const raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-etapas-')); let t = 1000;
+  const fila = criarFila({ raiz, agora: () => (t += 10) }), h = (c) => c.repeat(40), ver = (id) => fila.acompanhar().itens.find((i) => i.id === id);
+  try {
+    const a = fila.enfileirar({ commit: h('a'), quem: 'claude', titulo: 'Mudança A' }); assert.equal(ver(a.id).fase, 0);
+    fila.atualizar(a.id, { situacao: 'integrando' }); fila.atualizar(a.id, { situacao: 'testando' }); fila.atualizar(a.id, { situacao: 'testando', texto: 'ainda' });
+    assert.equal(ver(a.id).fase, 1); assert.deepEqual(fila.pegar(a.id).passos.map((p) => p.s), ['fila', 'integrando', 'testando'], 'a mesma etapa não repete');
+    const l = fila.guardarLote({ itens: [a.id], candidato: h('b'), base: h('c'), reinicios: [] }, null);
+    assert.equal(ver(a.id).fase, 2); assert.deepEqual(fila.acompanhar().lote, { n: 1, itens: 1, reinicios: [], perguntado: false });
+    fila.autorizar(l.n, 'pode publicar'); assert.equal(ver(a.id).fase, 3, 'autorizada já conta como instalação'); assert.match(ver(a.id).texto, /Autorizada/);
+    fila.atualizar(a.id, { situacao: 'testando' }); assert.equal(ver(a.id).fase, 3, 'o teste final não volta para trás');
+    fila.atualizar(a.id, { situacao: 'publicando' }); fila.atualizar(a.id, { situacao: 'publicada' });
+    const fim = ver(a.id); assert.equal(fim.fase, 4); assert.ok(fim.horas.every((x, i) => x && (!i || x > fim.horas[i - 1])), JSON.stringify(fim.horas));
+    const b = fila.enfileirar({ commit: h('d'), quem: 'codex', titulo: 'Mudança B' }); fila.atualizar(b.id, { situacao: 'testando' }); fila.atualizar(b.id, { situacao: 'falhou', texto: '✖ quebrou' });
+    assert.deepEqual([ver(b.id).fase, ver(b.id).situacao, ver(b.id).texto], [1, 'falhou', '✖ quebrou']); assert.equal(ver(b.id).horas[2], null);
+    assert.equal(fila.acompanhar().itens[0].id, b.id, 'o mais recente primeiro');
+    assert.deepEqual(etapas({ situacao: 'publicada', criado: 5, em: 9, integrado: h('a') }), { fase: 4, horas: [5, null, null, null, 9] }, 'item antigo, sem as horas do meio');
+    assert.doesNotMatch(JSON.stringify(fila.acompanhar()), /pode publicar/, 'o texto do ok não vai para a tela');
+    assert.equal(fila.trabalhando(), false); const trava = fila.pegarTrava('publicador'); assert.equal(fila.trabalhando(), true); trava.soltar(); assert.equal(fila.trabalhando(), false);
+  } finally { fs.rmSync(raiz, { recursive: true, force: true }); }
+});
+
+test('painel: a Árvore recebe a fila única e as edições do Chat, e não diz que o publicador parou durante os testes', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { once } = require('node:events');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-painel-pub-')), { criarPainel, hashSenha } = require('./painel');
+  fs.writeFileSync(path.join(base, 'painel-senha.json'), JSON.stringify(hashSenha('senha-de-teste-123'))); fs.writeFileSync(path.join(base, 'VERSAO.json'), JSON.stringify({ commit: 'abcdef1234', em: '2026-12-14T11:42:58.190Z', ok: 'segredo do dono' }));
+  const fila = require('./fila-publicacao').criarFila({ raiz: base }), item = fila.enfileirar({ commit: 'e'.repeat(40), quem: 'github', titulo: 'Veio do GitHub' });
+  const srv = criarPainel({ base, estado: {}, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas: null, tiposAvisos: {}, host: '127.0.0.1', porta: 0, filaPublicacao: fila,
+    publicacoesChat: { listar: () => [{ id: 'x1', ia: 'codex', situacao: 'falhou', texto: 'deu erro', titulo: 'Do Chat', em: 5 }], publicadorAtivo: () => false } }).iniciar();
+  const trava = fila.pegarTrava('publicador');
+  try {
+    if (!srv.listening) await once(srv, 'listening');
+    const url = 'http://127.0.0.1:' + srv.address().port; assert.equal((await fetch(url + '/api/publicacoes')).status, 401);
+    const l = await fetch(url + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ senha: 'senha-de-teste-123' }) });
+    const ler = () => fetch(url + '/api/publicacoes', { headers: { cookie: String(l.headers.get('set-cookie')).split(';')[0] } }).then((r) => r.json());
+    const r = await ler();
+    assert.deepEqual(r.itens.map((i) => [i.id, i.quem, i.situacao, i.fase, !!i.chat]), [[item.id, 'github', 'fila', 0, false], ['x1', 'codex', 'falhou', 1, true]]);
+    assert.deepEqual(r.noAr, { commit: 'abcdef1234', em: '2026-12-14T11:42:58.190Z' }); assert.equal(r.publicador, true);
+    trava.soltar(); assert.equal((await ler()).publicador, false);
+  } finally { trava.soltar(); srv.closeAllConnections?.(); srv.close(); fs.rmSync(base, { recursive: true, force: true }); }
+});
