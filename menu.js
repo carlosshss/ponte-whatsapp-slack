@@ -686,7 +686,8 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
   const SAUDACAO = /^(menu|menu principal|ajuda|comandos?|inicio|comecar|voltar|(oi+|ola|opa|e ai)( (bom dia|boa tarde|boa noite|tudo bem))?|bom dia|boa tarde|boa noite)$/;
   async function texto(t, quem = null) {
     esquecerFormInvalido();
-    const n = normalizarOpcao(t).replace(/[?!.,]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const entrada = normalizarOpcao(t).replace(/[?!.,]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const n = entrada.replace(/^(voltar|pagina anterior|proxima pagina) do menu$/, '$1');
     const F = M.form;
     if (n === 'opcoes' || n === 'menu texto' || /^opcao [a-f0-9]{8} \d{1,2}$/.test(n)) {
       const id = M.ultimaTela, T = M.telas[id];

@@ -1,0 +1,3 @@
+# W05/W06 — Roteamento de paginação e consultas bancárias
+
+Paginação sem lista local aberta retorna ao fluxo seguinte; sufixos explícitos "da consulta" e "do menu" evitam colisões quando ambos existem. Consultas bancárias naturais reconhecidas pelo tradutor usam a mesma fila W de saldo, extrato, assinaturas e balanço, nos dois canais. Ações de escrita não são convertidas em consultas. Testes acrescentados; execução obrigatória no S20 pela fila, ainda não confirmada aqui.

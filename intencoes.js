@@ -72,4 +72,13 @@ function traduzir(texto) {
   return null;
 }
 
-module.exports = { traduzir, limpar };
+/** Somente consultas bancárias inequívocas entram na fila W; nenhuma operação de escrita. */
+function tipoConsultaBancaria(texto) {
+  const t = limpar(texto);
+  if (['saldo','extrato','assinaturas'].includes(t)) return t;
+  if (/^(mes a mes|entrou e saiu|entradas e saidas|quanto (?:entrou|saiu|gastei no banco)(?: hoje| ontem| esse mes| este mes| no mes)?)$/.test(t)) return 'fluxo';
+  if (/^(balanco|balanco (?:financeiro|geral)|resumo financeiro|situacao financeira|minhas financas|financas)$/.test(t)) return 'balanco';
+  const via = traduzir(texto);
+  return ['saldo','extrato','assinaturas','balanco'].includes(via) ? via : null;
+}
+module.exports = { traduzir, limpar, tipoConsultaBancaria };

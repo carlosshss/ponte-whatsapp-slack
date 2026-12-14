@@ -388,11 +388,7 @@ function consultaWhatsApp(texto, origem = null) {
   return consultasWhatsApp.consultar(texto, origem);
 }
 function tipoDaConsultaBancaria(texto) {
-  const t = u.normalizarOpcao(texto).replace(/[?!.]+$/, '').trim();
-  if (['saldo', 'extrato', 'assinaturas'].includes(t)) return t;
-  if (/^(mes a mes|entrou e saiu|entradas e saidas|quanto (entrou|saiu|gastei no banco).{0,20})$/.test(t)) return 'fluxo';
-  if (/^(balanco|balanco (financeiro|geral)|resumo financeiro|situacao financeira|minhas financas|financas)$/.test(t)) return 'balanco';
-  return null;
+  return require('./intencoes').tipoConsultaBancaria(texto);
 }
 
 async function leituraBancaria(tipo, sinal) {

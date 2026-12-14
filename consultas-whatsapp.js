@@ -72,7 +72,6 @@ const ORDINAIS = ['primeiro', 'segundo', 'terceiro', 'quarto', 'quinto', 'sexto'
 
 function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => new Date() } = {}) {
   const contextos = new Map();
-  const nomes = { gastos:'Gastos', agenda:'Agenda', contas:'Contas', reposicao:'Reposição', livre:'Disponibilidade' };
   const TTL = 10 * 60000, MAX_ITENS = 200;
   function obter(origem, em) {
     if (!origem) return null;
@@ -111,8 +110,8 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
     const de = c.pagina * POR_PAGINA;
     const fatia = todos.slice(de, de + POR_PAGINA);
     const acoes = ['*detalhe 1* mostra o primeiro item desta página'];
-    if (c.pagina > 0) acoes.push('*página anterior*');
-    if (c.pagina + 1 < fim) acoes.push('*mais detalhes*');
+    if (c.pagina > 0) acoes.push('*página anterior da consulta*');
+    if (c.pagina + 1 < fim) acoes.push('*próxima página da consulta*');
     return [`*Detalhes · ${c.titulo} · ${c.pagina + 1}/${fim}*`,
       ...fatia.map((item, i) => `${i + 1}. ${item.resumo}`),
       ...(c.totalItens > todos.length ? ['Mostrando até '+todos.length+' de '+c.totalItens+' registros. Refine a consulta pelo período.'] : []),
@@ -121,7 +120,9 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
   }
   function consultar(texto,origem=null) {
     const h = agora(), em = h.getTime();
-    const t = limpar(texto).replace(/[?!.]+$/, '').trim();
+    const entrada = limpar(texto).replace(/[?!.]+$/, '').trim();
+    const navConsulta = entrada.match(/^(detalhes|mais detalhes|ver detalhes|pagina anterior|proxima pagina|detalhe [1-6]) da consulta$/);
+    const t = navConsulta ? navConsulta[1] : entrada;
     const grupo = obter(origem, em);
     const anterior = grupo?.consultas.get(grupo.ativa) || null;
     if (origem && /^(nova conversa|limpar contexto|esquecer conversa)$/.test(t)) {
@@ -144,16 +145,19 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
       return '*Resultado anterior* · consultado às '+new Date(c.em).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+
         '. Não é uma nova leitura.\n'+pagina(c);
     }
-    if (!anterior && /^(?:detalhes? [1-6]|pagina anterior|proxima pagina)$/.test(t)) {
+    // Paginação genérica sem uma lista aberta pertence ao menu ou ao fluxo seguinte.
+    // O sufixo "da consulta" escolhe explicitamente este mecanismo.
+    if (!anterior && (navConsulta || /^(?:detalhes? [1-6])$/.test(t))) {
       return 'Não há uma lista recente nesta conversa. Faça a consulta novamente antes de escolher uma opção.';
     }
     if (anterior) {
       if (/^(mais detalhes|ver detalhes|detalhes|proxima pagina)$/.test(t)) {
+        if (t === 'proxima pagina' && !anterior.detalhesAbertos && !navConsulta) return null;
         const delta = anterior.detalhesAbertos && ['mais detalhes','proxima pagina'].includes(t) ? 1 : 0;
         anterior.detalhesAbertos = true;
         return pagina(anterior, delta);
       }
-      if (t === 'pagina anterior') return anterior.detalhesAbertos ? pagina(anterior, -1) : 'Abra a lista com *detalhes* primeiro.';
+      if (t === 'pagina anterior') return anterior.detalhesAbertos ? pagina(anterior, -1) : navConsulta ? 'Abra a lista com *detalhes* primeiro.' : null;
       if (anterior.detalhesAbertos) {
         const numero = t.match(/^detalhes? ([1-6])$/)?.[1];
         const ordinal = ORDINAIS.indexOf(t.replace(/^(?:e )?(?:o |a )?/, '').replace(/a$/, 'o'));

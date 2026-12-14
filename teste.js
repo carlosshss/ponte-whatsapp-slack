@@ -7354,3 +7354,25 @@ test('P0 W02: datas explícitas, últimos N dias e períodos inválidos', () => 
   assert.deepEqual(periodo('anteontem',h,'gastos'),{de:'2026-12-12',ate:'2026-12-12'});
   assert.equal(interpretar('paguei boleto dia 13/12/2026'),null);
 });
+
+test('P0 W05: navegação de consultas não captura paginação do menu sem lista aberta', () => {
+  const {criarConsultas}=require('./consultas-whatsapp');
+  const c=criarConsultas({agora:()=>new Date(2026,11,14,12),gastos:()=>Array.from({length:8},(_,i)=>({dia:'2026-12-14',desc:'Gasto '+i,valor:i+1}))});
+  assert.equal(c.consultar('próxima página','a'),null);
+  c.consultar('quanto gastei hoje','a');
+  assert.equal(c.consultar('próxima página','a'),null);
+  assert.match(c.consultar('detalhes da consulta','a'),/1\/2/);
+  assert.equal(c.consultar('próxima página do menu','a'),null);
+  assert.match(c.consultar('próxima página da consulta','a'),/2\/2/);
+  assert.match(c.consultar('página anterior da consulta','a'),/1\/2/);
+  assert.match(c.consultar('próxima página da consulta','b'),/Não há uma lista recente/);
+});
+test('P0 W06: linguagem natural bancária usa tipo de consulta sem interpretar escrita', () => {
+  const {tipoConsultaBancaria}=require('./intencoes');
+  for(const frase of ['quanto tenho na conta?', 'me mostra o saldo', 'qual é meu saldo?']) assert.equal(tipoConsultaBancaria(frase),'saldo');
+  assert.equal(tipoConsultaBancaria('me mostra o extrato'),'extrato');
+  assert.equal(tipoConsultaBancaria('como estão minhas finanças?'),'balanco');
+  assert.equal(tipoConsultaBancaria('me mostra as assinaturas'),'assinaturas');
+  assert.equal(tipoConsultaBancaria('pague a conta com o saldo'),null);
+  assert.equal(tipoConsultaBancaria('quanto gastei hoje'),null);
+});
