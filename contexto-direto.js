@@ -65,36 +65,45 @@ function criarContextoDireto({ agora = Date.now, ttl = 30 * 60000, limite = 6, a
     identidade = typeof canal === 'string' && canal ? hash(canal) : null;
     if (podar()) persistir();
   }
-  function limpar() {
-    if (identidade) conversas.delete(identidade);
+  function limpar(canalId = identidade) {
+    if (canalId) conversas.delete(canalId);
     persistir();
   }
-  function ler() {
+  function ler(canalId = identidade) {
     if (podar()) persistir();
-    return identidade ? (conversas.get(identidade) || []).map(({ pedido, resposta }) => ({ pedido, resposta })) : [];
+    return canalId ? (conversas.get(canalId) || []).map(({ pedido, resposta }) => ({ pedido, resposta })) : [];
   }
-  function lerPedido(id) {
-    ler();
-    if (!identidade || !pedidoValido(id)) return null;
-    const item=(conversas.get(identidade)||[]).find(i=>i.id===id);
+  function lerPedido(id, canalId = identidade) {
+    ler(canalId);
+    if (!canalId || !pedidoValido(id)) return null;
+    const item=(conversas.get(canalId)||[]).find(i=>i.id===id);
     return item ? {pedido:item.pedido,resposta:item.resposta} : null;
   }
-  function listarPedidos() {
-    ler();
-    return identidade ? (conversas.get(identidade)||[]).filter(i=>pedidoValido(i.id)).map(i=>({id:i.id,em:i.em,pedido:i.pedido.slice(0,100)})) : [];
+  function listarPedidos(canalId = identidade) {
+    ler(canalId);
+    return canalId ? (conversas.get(canalId)||[]).filter(i=>pedidoValido(i.id)).map(i=>({id:i.id,em:i.em,pedido:i.pedido.slice(0,100)})) : [];
   }
-  function guardar(pedido, acoes, respostas, id = null) {
-    ler();
-    if (!identidade || !Array.isArray(acoes) || !acoes.length || !acoes.every((a) => a.acao === 'responder' || a.acao === 'pesquisar')) return;
+  function guardar(pedido, acoes, respostas, id = null, canalId = identidade) {
+    ler(canalId);
+    if (!canalId || !Array.isArray(acoes) || !acoes.length || !acoes.every((a) => a.acao === 'responder' || a.acao === 'pesquisar')) return;
     if (!Array.isArray(respostas) || !respostas.length) return;
     const p = String(pedido || ''), r = respostas.map(String).join('\n');
     if (!p.trim() || !r.trim() || SENSIVEL.test(p) || SENSIVEL.test(r) || respostas.some((x) => ERRO.test(String(x).trim()))) return;
-    const itens = [...(conversas.get(identidade) || []), { em: agora(), pedido: p.slice(0, 800), resposta: r.slice(0, 1800), ...(pedidoValido(id)?{id}:{}) }].slice(-limite);
-    conversas.delete(identidade);
-    conversas.set(identidade, itens);
+    const itens = [...(conversas.get(canalId) || []), { em: agora(), pedido: p.slice(0, 800), resposta: r.slice(0, 1800), ...(pedidoValido(id)?{id}:{}) }].slice(-limite);
+    conversas.delete(canalId);
+    conversas.set(canalId, itens);
     podar();
     persistir();
   }
-  return { selecionar, ler, guardar, limpar, lerPedido, listarPedidos };
+  // Uma referência por pedido elimina dependência de seleção global em callbacks assíncronos.
+  function para(canal) {
+    const canalId = typeof canal === 'string' && canal ? hash(canal) : null;
+    return Object.freeze({
+      ler: () => ler(canalId), limpar: () => limpar(canalId),
+      lerPedido: id => lerPedido(id,canalId), listarPedidos: () => listarPedidos(canalId),
+      guardar: (pedido,acoes,respostas,id=null) => guardar(pedido,acoes,respostas,id,canalId),
+    });
+  }
+  return { selecionar, ler, guardar, limpar, lerPedido, listarPedidos, para };
 }
 module.exports = { criarContextoDireto };
