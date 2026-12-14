@@ -147,6 +147,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     const ate = dataOk(p.gastosAte) ? String(p.gastosAte) : '';
     const mes = /^\d{4}-\d{2}$/.test(String(p.gastosMes || '')) ? String(p.gastosMes) : '';
     const cat = String(p.gastosCat || '').slice(0, 40);
+    const cartao = String(p.gastosCartao || '').slice(0,80);
     const tipo = TIPOS_GASTO.some((x) => x.chave === p.gastosTipo) ? String(p.gastosTipo) : '';
     const texto = semAcento(p.gastosTexto).trim().slice(0, 60);
     const temVinculo = (g) => !!(g.pluggyId || g.documento || g.vinculo);
@@ -156,6 +157,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       if (ate && dia > ate) return false;
       if (mes && !dia.startsWith(mes)) return false;
       if (cat && g.cat !== cat) return false;
+      if (cartao && String(g.cartao || '') !== cartao) return false;
       if (tipo === 'banco' && !g.banco) return false;
       if (tipo === 'nota' && !g.nota) return false;
       if (tipo === 'manual' && (g.banco || g.nota)) return false;
@@ -187,11 +189,12 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     return {
       itens: fatia.map(item), total: filtrados.length, totalValor: brl(filtrados.reduce((s, g) => s + Number(g.valor), 0)),
       pagina, porPagina, paginas, todos: todosItens,
-      filtros: { de, ate, mes, cat, tipo, texto },
+      filtros: { de, ate, mes, cat, tipo, texto, cartao },
       filtrosDisponiveis: {
         categorias: [...new Set(todos.map((g) => g.cat).filter(Boolean))].sort(),
         meses: [...new Set(todos.map((g) => String(g.dia || '').slice(0, 7)).filter(Boolean))].sort().reverse(),
         tipos: TIPOS_GASTO,
+        cartoes: [...new Set(todos.map(g=>String(g.cartao || '')).filter(Boolean))].sort(),
       },
       categorias: [...porCat.values()].sort((a, b) => b.valor - a.valor),
       pendencias: pend, pendenciasTotal: pend.length,

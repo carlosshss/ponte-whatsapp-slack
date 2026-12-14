@@ -634,3 +634,6 @@ div > span.g.livre { display: block; }
 
 /* P1: busca e acompanhamento. */
 .busca-form { display:flex; gap:10px; align-items:center; margin-bottom:12px; } .busca-form input { flex:1; min-width:0; } .busca-painel { min-height:44px; display:inline-flex; align-items:center; gap:5px; } @media(max-width:590px) { .busca-painel>span:last-child { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); } .busca-form { flex-wrap:wrap; } }
+
+/* P1: visão financeira e procedência dos dados */
+.fontes-financeiras { margin-block: 14px; } .fontes-financeiras summary { cursor:pointer; font-weight:700; } .fontes-financeiras>p { margin:12px 0; } .fonte-financeira { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 0; border-bottom:1px solid var(--linha); } .fonte-financeira:last-child { border-bottom:0; } .financiamento-progresso { margin:14px 0; } .financiamento-progresso meter { width:100%; } .financeiro-indicadores { margin-top:16px; } .fonte-financeira .etiqueta { flex-shrink:0; max-width:45%; white-space:normal; } 
