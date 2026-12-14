@@ -461,6 +461,29 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       const r = c && typeof c.acao === 'string' ? memoria.atualizar(c) : { ok: false, texto: 'Ação de memória inválida.' };
       return json(res, r.ok ? 200 : 400, r.ok ? r : { erro: r.texto });
     }
+    if (url.pathname === '/api/compras/conexao') {
+      const conexao = compras?.mercadoLivre;
+      if (!conexao) return json(res, 503, { erro: 'Integração com o Mercado Livre indisponível.' });
+      const transportePrivado = !!https || (['127.0.0.1', '::1'].includes(ip) && /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(String(req.headers.host || '')));
+      if (req.method === 'GET') {
+        const dados = conexao.estado();
+        return json(res, 200, { ...dados, podeEditar: !!dados.podeEditar && transportePrivado, transportePrivado });
+      }
+      if (req.method !== 'POST') return json(res, 405, { erro: 'Método indisponível.' });
+      if (!transportePrivado) return json(res, 403, { erro: 'Abra o painel por HTTPS ou no endereço local do servidor.' });
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      let c;
+      try { c = await lerCorpo(req, 10000); } catch { return json(res, 400, { erro: 'Configuração inválida.' }); }
+      if (!c || !['salvar', 'pausar', 'reativar', 'testar'].includes(c.acao)) return json(res, 400, { erro: 'Configuração inválida.' });
+      if (!confirmado(c)) return;
+      if (c.acao === 'testar') {
+        if (c.revisao !== conexao.estado().revisao) return json(res, 409, { erro: 'A conexão mudou. Atualize a página.' });
+        try { return json(res, 200, await conexao.testar()); }
+        catch { return json(res, 503, { erro: 'O Mercado Livre não confirmou a credencial. Confira a autorização na conta da loja.' }); }
+      }
+      const r = conexao.atualizar(c);
+      return json(res, r.ok ? 200 : r.status, r.ok ? r : { erro: r.texto });
+    }
     if (url.pathname === '/api/compras/oferta' && req.method === 'GET') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
       const id = url.searchParams.get('id');

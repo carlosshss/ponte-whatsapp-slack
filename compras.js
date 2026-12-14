@@ -419,7 +419,9 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       ...r.links.map((l) => l.nome + '\n' + l.url)].join('\n');
   }
 
-  return { carrinho, buscar, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos };
+  const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
+    testar: catalogo.testarConexao } : null;
+  return { carrinho, buscar, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos };
 }
 
 module.exports = { criarCompras };

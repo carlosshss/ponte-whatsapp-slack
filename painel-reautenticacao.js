@@ -3,7 +3,7 @@
 const { createHash, randomBytes } = require('node:crypto');
 
 const PRAZO = 90000;
-const ACESSOS = new Set(['/api/reiniciar', '/api/agentes/reiniciar', '/api/chat/publicacoes']);
+const ACESSOS = new Set(['/api/reiniciar', '/api/agentes/reiniciar', '/api/chat/publicacoes', '/api/compras/conexao']);
 
 function sensivel(rota, corpo) {
   return ACESSOS.has(rota) || (rota === '/api/chat' && corpo?.publicar === true) ||
