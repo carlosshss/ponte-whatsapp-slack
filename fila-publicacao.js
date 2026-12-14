@@ -5,7 +5,7 @@
  *   node fila-publicacao.js enfileirar --quem codex --commit <branch ou sha> --titulo "o que muda" [--ok-do-dono "palavras"] [--reiniciar-servicos ia]
  *   node fila-publicacao.js listar
  *   node fila-publicacao.js autorizar <lote> --ok-do-dono "palavras do dono"
- * Sem ok, o item é integrado e testado, mas espera o toque do dono. Também moram aqui a trava (integrar,
+ * O que o dono pediu leva as palavras dele em --ok-do-dono e é publicado direto. Sem isso, o item é integrado e testado, mas espera o toque dele. Também moram aqui a trava (integrar,
  * testar e instalar usam a mesma) e o resultado dos testes de cada commit.
  */
 const fs = require('fs');
@@ -191,6 +191,12 @@ function criarFila({ raiz = RAIZ, agora = Date.now } = {}) {
 }
 
 const rodarGit = (cwd, args, op = {}) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 5e7, stdio: ['pipe', 'pipe', 'pipe'], ...op });
+/** Commits do GitHub: as palavras do dono, se TODOS os que ainda não estão no master trazem a linha "Pedido-do-dono:". Senão, ''. */
+function pedidoNosCommits(commit, repo = REPO) {
+  const linhas = rodarGit(repo, ['log', '--no-merges', '--format=%H%x1f%(trailers:key=Pedido-do-dono,valueonly,separator=%x20)%x1e', 'master..' + commit])
+    .split('\x1e').map((l) => l.trim()).filter(Boolean).map((l) => l.split('\x1f')[1].trim());
+  return linhas.length && linhas.every((p) => p.length >= 2) ? [...new Set(linhas)].join(' | ').slice(0, 400) : '';
+}
 /** A versão que está no ar (commit curto), gravada pelo aplicar.js. */
 const versaoNoAr = (base = NO_AR) => { const v = ler(path.join(base, 'VERSAO.json')); return v && /^[a-f0-9]{7,64}$/.test(v.commit || '') ? v.commit : ''; };
 
@@ -265,7 +271,7 @@ function cli() {
   const fila = criarFila();
   if (acao === 'enfileirar') {
     const commit = rodarGit(__dirname, ['rev-parse', '--verify', '--end-of-options', (arg('commit') || 'HEAD') + '^{commit}']).trim();
-    const i = fila.enfileirar({ commit, quem: arg('quem'), origem: arg('origem') || 'agente', ok: arg('ok-do-dono'), reinicios: arg('reiniciar-servicos').split(',').filter(Boolean),
+    const i = fila.enfileirar({ commit, quem: arg('quem'), origem: arg('origem') || 'agente', ok: arg('ok-do-dono') || (arg('origem') === 'github' ? pedidoNosCommits(commit, __dirname) : ''), reinicios: arg('reiniciar-servicos').split(',').filter(Boolean),
       titulo: arg('titulo') || rodarGit(__dirname, ['log', '-1', '--format=%s', commit]).trim() });
     console.log(`${i.id} ${i.situacao} ${i.commit.slice(0, 10)} ${i.titulo}`);
   } else if (acao === 'listar') {
@@ -277,5 +283,5 @@ function cli() {
     console.log(`lote ${l.n} autorizado`);
   } else throw new Error('use: enfileirar, listar ou autorizar');
 }
-module.exports = { criarFila, etapas, criarPergunta, travaAbandonada, abrirArvore, guardarNaBranch, versaoNoAr, marca, vivo, RAIZ, REPO, NO_AR, SERVICOS, SHA };
+module.exports = { criarFila, etapas, criarPergunta, travaAbandonada, abrirArvore, guardarNaBranch, pedidoNosCommits, versaoNoAr, marca, vivo, RAIZ, REPO, NO_AR, SERVICOS, SHA };
 if (require.main === module) { try { cli(); } catch (e) { console.error('ERRO: ' + e.message); process.exit(1); } }

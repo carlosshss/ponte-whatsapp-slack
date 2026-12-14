@@ -1,7 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # Traz do GitHub o que foi feito direto lá e põe na fila de publicação (T-0044).
 # Só isso: não mexe no master, na pasta de trabalho nem na ponte. Quem junta, testa e instala é o publicador-chat.js,
-# e sem o ok do dono o que veio do GitHub fica testado, esperando o toque dele.
+# O que traz a linha "Pedido-do-dono:" em todos os commits sai direto; o resto fica testado, esperando o toque dele.
 set -u
 LOG="${SYNC_LOG:-$HOME/ponte/s20/logs/github-sync.log}"
 mkdir -p "$(dirname "$LOG")" 2>/dev/null || true

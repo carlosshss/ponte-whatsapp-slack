@@ -365,6 +365,7 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
       const oQue = textoSimples(String(item.resumo).split(/\n?Revis[aã]o do Claude:/)[0], 320) || 'Alteração feita.';
       // arquivos, testes e quem fez ficam no painel e no log; aqui só o que ajuda a decidir
       log(`melhoria ${item.id} pronta [${item.via}]: ${mudou.join(', ')}; ${checks}; testes: ${testes}`);
+      if (await entregarDireto(item, { testes, aviso, oQue })) return;
       const usar = 'Aplicar e reiniciar'; // publicar sempre reinicia a ponte
       await avisar(`${nomeDe(item)}: começo a usar?`, `✅ ${cabeca(item)}\nFicou pronta${/^\d+ passam/.test(testes) ? ' e testada' : ', mas ⚠️ não consegui testar'}. ${item.proposta || oQue}${aviso ? '\n' + aviso : ''}\n\nComeço a usar? Depois do seu ok eu reinicio e fico uns 2 minutos fora do ar. ${COMO}`,
         { opcoes: [`${usar} ${item.id}`, `Mudar ${item.id}`, `Descartar ${item.id}`], sim: `${usar.toLowerCase()} ${item.id}`, nao: `descartar ${item.id}` });
@@ -380,9 +381,16 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
       { opcoes: [`Tentar de novo ${item.id}`, `Mudar ${item.id}`, `Descartar ${item.id}`], sim: `fazer ${item.id}`, nao: `descartar ${item.id}` });
   }
 
-  /** Nada é gravado na ponte: a cópia vira um commit numa branch e entra na fila única. Com "aplicar e reiniciar" o toque já é o ok;
-   *  só com "aplicar", a fila testa e pergunta antes de publicar. */
-  function aplicar(item, { eReiniciar = false } = {}) {
+  /** O dono pediu, os testes passaram e ninguém apontou risco: publica sem perguntar de novo (regra dele, 14/12). */
+  async function entregarDireto(item, { testes, aviso, oQue }) {
+    if (aviso || !/^\d+ passam/.test(testes)) return false;
+    aplicar(item, { ok: `Pedido do dono, melhoria ${item.id}: ${String(item.texto || '').replace(/\s+/g, ' ').slice(0, 200)}` });
+    if (item.estado !== 'publicando') return false;
+    await avisar('', `🚀 ${cabeca(item)}\nFicou pronta e testada. ${item.proposta || oQue}\n\nComo foi você que pediu, já vou publicar. Fico uns 2 minutos fora do ar e aviso quando estiver valendo.`);
+    return true;
+  }
+  /** Nada é gravado na ponte: a cópia vira um commit numa branch e entra na fila única. O pedido ou o toque do dono já é o ok. */
+  function aplicar(item, { ok = `Aplicar ${item.id} (resposta do dono)` } = {}) {
     const cop = dirCopia(item.id);
     if (!fs.existsSync(cop)) return `🛠️ A cópia da melhoria ${item.id} não existe mais. Peça de novo.`;
     const de = item.versao || versaoNoAr(base);
@@ -394,12 +402,11 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
       commit = guardarNaBranch({ repo, de, ramo: `t/melhoria-${item.id}-${marca()}-${crypto.randomBytes(2).toString('hex')}`, mensagem: `melhoria ${item.id}: ${nomeDe(item)}`,
         conteudos: Object.fromEntries(item.arquivos.map((f) => [f, fs.readFileSync(path.join(cop, f))])) });
       if (!commit) return `🛠️ A melhoria ${item.id} já está na ponte: não há nada para mudar.`;
-      naFila = publicacao.enfileirar({ commit, quem: 'melhorias', origem: 'melhoria', titulo: `Melhoria ${item.id} — ${nomeDe(item)}`, ok: eReiniciar ? `Aplicar e reiniciar ${item.id} (resposta do dono)` : '', extra: { melhoria: item.id } });
+      naFila = publicacao.enfileirar({ commit, quem: 'melhorias', origem: 'melhoria', titulo: `Melhoria ${item.id} — ${nomeDe(item)}`, ok, extra: { melhoria: item.id } });
     } catch (e) { log(`! melhoria ${item.id}: ${e.message}`); return `🛠️ Não consegui guardar a melhoria ${item.id} no Git. Nada foi alterado; tente de novo daqui a pouco.`; }
     item.estado = 'publicando'; item.fila = naFila.id; item.commit = commit; salvarEstado();
     log(`melhoria ${item.id}: commit ${commit.slice(0, 10)} na fila de publicação (${item.arquivos.join(', ')})`);
-    return eReiniciar ? `🚀 ${cabeca(item)}: entrou na fila. Testo junto com o que mais estiver esperando, publico e reinicio. Aviso quando estiver no ar.`
-      : `🚀 ${cabeca(item)}: entrou na fila. Quando passar nos testes eu pergunto se posso publicar.`;
+    return `🚀 ${cabeca(item)}: entrou na fila. Testo junto com o que mais estiver esperando, publico e reinicio. Aviso quando estiver no ar.`;
   }
   /** Acompanha na fila as melhorias que saíram daqui. Também roda logo depois do reinício que as publicou. */
   function conferirFila() {
@@ -491,7 +498,7 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
     if (t === 'reiniciar depois') return '👍 Ok. A mudança fica guardada e passa a valer no próximo reinício.';
     if (/^melhorias?( lista| status| abertas)?$/.test(t)) return textoLista(false);
     if (/^melhorias? (todas|historico)$/.test(t)) return textoLista(true);
-    if ((m = t.match(/^aplicar e reiniciar\s+(\d+)$/))) { const i = M.itens.find((x) => x.id === Number(m[1])); if (!i) return null; return i.estado === 'pronta' ? aplicar(i, { eReiniciar: true }) : `🛠️ A melhoria ${i.id} está ${NOME[i.estado] || i.estado}, não dá para aplicar.`; }
+    if ((m = t.match(/^aplicar e reiniciar\s+(\d+)$/))) { const i = M.itens.find((x) => x.id === Number(m[1])); if (!i) return null; return i.estado === 'pronta' ? aplicar(i, { ok: `Aplicar e reiniciar ${i.id} (resposta do dono)` }) : `🛠️ A melhoria ${i.id} está ${NOME[i.estado] || i.estado}, não dá para aplicar.`; }
     if ((m = t.match(/^aplicar\s+(\d+)$/))) { const i = M.itens.find((x) => x.id === Number(m[1])); if (!i) return null; return i.estado === 'pronta' ? aplicar(i) : `🛠️ A melhoria ${i.id} está ${NOME[i.estado] || i.estado}, não dá para aplicar.`; }
     if ((m = t.match(/^(?:feita|concluida|aplicada)\s+(\d+)$/))) {
       const i = M.itens.find((x) => x.id === Number(m[1])); if (!i) return null;
@@ -523,6 +530,7 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
     return r ? { ok: true, texto: r === true ? '' : String(r).replace(/\*/g, '') } : { ok: false, texto: 'Escreva um pouco mais sobre o que você quer.' };
   }
   return {
+    entregarDireto,
     comando, tocar, peloPainel, conferirFila, ocupado: () => rodando || pensando || fila.length > 0,
     lista: () => M.itens.map((i) => ({ id: i.id, estado: i.estado, criado: i.criado, texto: String(i.texto || ''), titulo: i.titulo || '', reinicio: true, resumo: i.estado === 'pronta' && i.proposta ? i.proposta : String(i.resumo || '').slice(0, 200), arquivos: i.arquivos || [],
       rotulo: faltaReiniciar(i) ? '⏳ aplicada, falta reiniciar' : ROTULO[i.estado] || i.estado, esperaVoce: esperaDono(i), faltaReiniciar: faltaReiniciar(i), testes: i.testes || '',

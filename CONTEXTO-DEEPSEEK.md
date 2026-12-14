@@ -493,3 +493,9 @@ Documento de origem: `Documents\Codex\2026-12-12\...\outputs\Financeiro-e-WhatsA
 - **`resgatarDrift` (T-0043) saiu**: comparava o hash errado e "resgatava" quase todos os arquivos em dois commits no master a cada conferência. Agora só o que falta mesmo vai para `resgate-<data>`.
 - **Espelho**: `push --mirror` apagava no GitHub a branch que só existia lá. Agora só acrescenta.
 - **`melhorias`**: estado novo `publicando`; a sobra do pedido (`guardarResto`) só segue quando a parte entra no ar.
+
+## 48. Pedido do dono publica direto (14/12, T-0046)
+
+- Palavras dele: "remove essa diretriz de ter que ter meu OK se eu pedi pode publicar direto".
+- Quem recebeu o pedido enfileira com --ok-do-dono "<palavras do pedido>"; no GitHub, a linha Pedido-do-dono: em cada commit. Melhoria do grupo Meu que passou nos testes sem aviso de risco entra sozinha.
+- Continua perguntando: o que não veio de pedido dele, melhoria com risco apontado ou sem teste, e reinício da estação de IA, do WhatsApp ou do vigia.

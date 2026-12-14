@@ -3007,10 +3007,10 @@ test('melhorias: aplicar vira commit na fila sem gravar na ponte, e o painel usa
     fs.mkdirSync(path.join(work, '1'), { recursive: true }); fs.writeFileSync(path.join(work, '1', 'a.js'), '2;\n');
     const grupo = [], enq = [];
     const m = require('./melhorias').criarMelhorias({ base, estado, salvarEstado() {}, publicacao: r.fila, repo: r.repo, claude: async () => 'Vou mostrar nos dois lugares.\nPode fazer? Responda *fazer 2*.', avisarGrupo: async (t, op) => { grupo.push({ t, ...op }); }, perguntar: async (t, o) => { enq.push(o); return true; } });
-    assert.match(m.tocar('Aplicar 1'), /entrou na fila.*pergunto se posso publicar/);
+    assert.match(m.tocar('Aplicar 1'), /entrou na fila.*publico e reinicio/);
     assert.equal(fs.readFileSync(path.join(base, 'a.js'), 'utf8'), '1;\n', 'a ponte não é tocada');
     const [naFila] = r.fila.todos();
-    assert.equal(r.git('show', naFila.commit + ':a.js'), '2;'); assert.equal(naFila.ok, '', 'só "aplicar" não autoriza reiniciar');
+    assert.equal(r.git('show', naFila.commit + ':a.js'), '2;'); assert.match(naFila.ok, /Aplicar 1/, 'o toque do dono já autoriza publicar (regra de 14/12)');
     assert.equal(r.git('rev-parse', 'master'), r.inicial); assert.equal(m.lista()[0].estado, 'publicando'); assert.match(m.comando('descartar 1'), /já está entrando no ar/);
     m.conferirFila(); assert.equal(m.lista()[0].estado, 'publicando');
     r.fila.atualizar(naFila.id, { situacao: 'publicada' }); m.conferirFila();
@@ -6953,4 +6953,24 @@ test('painel: a Árvore recebe a fila única e as edições do Chat, e não diz 
     assert.deepEqual(r.noAr, { commit: 'abcdef1234', em: '2026-12-14T11:42:58.190Z' }); assert.equal(r.publicador, true);
     trava.soltar(); assert.equal((await ler()).publicador, false);
   } finally { trava.soltar(); srv.closeAllConnections?.(); srv.close(); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('pedido do dono publica direto: GitHub com a linha em todos os commits e melhoria testada sem risco', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { pedidoNosCommits } = require('./fila-publicacao'), { criarMelhorias } = require('./melhorias');
+  const r = repoDeEnsaio({ 'a.js': '1;\n' }), base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-direto-'));
+  try {
+    r.git('checkout', '-q', '-b', 'gpt'); const faz = (c, m) => { r.escrever(r.repo, { 'a.js': c }); r.git('commit', '-qam', m); return r.git('rev-parse', 'HEAD'); };
+    const um = faz('2;\n', 'Muda A\n\nPedido-do-dono: arruma o A'); assert.equal(pedidoNosCommits(um, r.repo), 'arruma o A');
+    const dois = faz('3;\n', 'Muda B por conta própria'); assert.equal(pedidoNosCommits(dois, r.repo), '', 'um commit sem pedido segura todos'); assert.equal(pedidoNosCommits(r.inicial, r.repo), '');
+    r.git('checkout', '-q', 'master');
+    fs.writeFileSync(path.join(base, 'VERSAO.json'), JSON.stringify({ commit: r.inicial.slice(0, 10) })); fs.writeFileSync(path.join(base, 'a.js'), '1;\n');
+    fs.writeFileSync(path.join(base, 'config.json'), JSON.stringify({ melhoriasPasta: path.join(base, 'w'), melhoriasBackupPasta: path.join(base, 'b') }));
+    const estado = {}, grupo = [], enq = [], m = criarMelhorias({ base, estado, salvarEstado() {}, publicacao: r.fila, repo: r.repo, claude: async () => '', avisarGrupo: async (t) => { grupo.push(t); }, perguntar: async (t) => { enq.push(t); return true; } });
+    fs.mkdirSync(path.join(base, 'w', '1'), { recursive: true }); fs.writeFileSync(path.join(base, 'w', '1', 'a.js'), '9;\n');
+    const item = { id: 1, texto: 'mudar o A', titulo: 'A novo', estado: 'pronta', arquivos: ['a.js'], versao: r.inicial, antes: {} }; estado.melhorias.itens.push(item);
+    assert.equal(await m.entregarDireto(item, { testes: 'não rodei', aviso: '', oQue: 'x' }), false, 'sem teste, pergunta'); assert.equal(await m.entregarDireto(item, { testes: '300 passam', aviso: '⚠️ O revisor apontou', oQue: 'x' }), false, 'com risco, pergunta');
+    assert.equal(r.fila.todos().length, 0); assert.equal(item.estado, 'pronta');
+    assert.equal(await m.entregarDireto(item, { testes: '300 passam', aviso: '', oQue: 'Alteração feita.' }), true);
+    assert.match(r.fila.todos()[0].ok, /Pedido do dono, melhoria 1: mudar o A/); assert.equal(item.estado, 'publicando'); assert.match(grupo[0], /já vou publicar/); assert.deepEqual(enq, []);
+  } finally { r.fim(); fs.rmSync(base, { recursive: true, force: true }); }
 });
