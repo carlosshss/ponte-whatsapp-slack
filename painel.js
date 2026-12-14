@@ -39,7 +39,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
   let reautenticacao = criarReautenticacao();
   const sessoes = require('./painel-sessoes').criarSessoes({ base, log, maxMs: SESSAO_MAX_MS, ociosaMs: SESSAO_OCIOSA_MS });
   const login = criarLogin({ log, totp, base });
-  if (acessoRemoto && !login.segundoFatorValido) throw Error('Painel remoto exige autenticador TOTP válido. Acesso não iniciado.');
+  if (acessoRemoto && !login.segundoFatorValido && process.env.PONTE_PAINEL_REMOTO_SEM_TOTP !== '1') throw Error('Painel remoto exige autenticador TOTP válido. Acesso não iniciado.');
   const auditoria = require('./auditoria-painel').criarAuditoria({ estado, salvarEstado, log });
   let servidor = null;
   const lerSenha = () => { try { return JSON.parse(fs.readFileSync(ARQ_SENHA, 'utf8')); } catch { return null; } };

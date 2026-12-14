@@ -61,3 +61,19 @@ test('acesso remoto: nada no boot liga o túnel e a chave desligada é o padrão
   const { configRemota } = require('./painel-acesso-remoto');
   assert.equal(configRemota({ PONTE_PAINEL_REMOTO_ATIVO: '0', PONTE_PAINEL_REMOTO_HOST: 'x.exemplo.com' }), null);
 });
+
+test('acesso remoto: sem autenticador só sobe quando o dono pediu isso no .env', async (t) => {
+  const { criarPainel } = require('./painel');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-semtotp-'));
+  const op = { base, estado: {}, salvarEstado() {}, log() {}, tiposAvisos: {}, porta: 0, host: '127.0.0.1', totp: null, remoto: { host: 'painel.exemplo.com', team: 'equipe', aud: 'a'.repeat(64), email: 'dono@exemplo.com' } };
+  const antes = process.env.PONTE_PAINEL_REMOTO_SEM_TOTP;
+  try {
+    delete process.env.PONTE_PAINEL_REMOTO_SEM_TOTP;
+    assert.throws(() => criarPainel(op), /autenticador/);
+    process.env.PONTE_PAINEL_REMOTO_SEM_TOTP = '1';
+    assert.doesNotThrow(() => criarPainel(op));
+  } finally {
+    if (antes === undefined) delete process.env.PONTE_PAINEL_REMOTO_SEM_TOTP; else process.env.PONTE_PAINEL_REMOTO_SEM_TOTP = antes;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
