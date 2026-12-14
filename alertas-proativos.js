@@ -18,7 +18,7 @@ function porEstabelecimento(gastos) {
     if (!nome) continue;
     const k = chaveNome(nome);
     if (!m.has(k)) m.set(k, { nome, itens: [] });
-    m.get(k).itens.push({ id: g.id, dia: g.dia, c: centavos(g.valor) });
+    m.get(k).itens.push({ id: g.id, idFonte:g.pluggyId||g.id, dia: g.dia, c: centavos(g.valor) });
   }
   return m;
 }
@@ -100,7 +100,7 @@ function duplicidades(gastos, hoje) {
       if(!i.id||emDias(i.dia,hoje)<0||emDias(i.dia,hoje)>7)continue;
       const k=i.dia+':'+i.c;
       if(!grupos.has(k))grupos.set(k,new Map());
-      grupos.get(k).set(i.id,i);
+      grupos.get(k).set(i.idFonte,i);
     }
     for(const g of grupos.values()){
       if(g.size<2)continue;
