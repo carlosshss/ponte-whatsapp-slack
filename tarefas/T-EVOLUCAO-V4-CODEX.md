@@ -25,3 +25,8 @@ Para a validação posterior, usar os dois números com texto e áudio, alternar
 
 - M17: busca com filtros por área, ordenação e páginas. Gastos, contas, agenda e melhorias abrem o lançamento selecionado. Os demais resultados aplicam filtros à lista de origem quando há filtro disponível.
 - W07/M15: vínculo do LID com o número principal e o número de avisos. O painel separa a situação do transporte das ações locais de ler, adiar, resolver e arquivar. A busca e o histórico usam metadados operacionais, sem o corpo da mensagem.
+
+## Resposta e processamento de mídia
+
+- W06: consultas locais de texto do grupo Meu têm fila de resposta separada. No número de avisos, áudio, notas e fotos com legenda explícita geram pedidos consultáveis pelo ID. O histórico persiste tipo, situação e chave de deduplicação, sem o conteúdo do pedido.
+- W07/W08: respostas diretas e anexos revalidam o destinatário ao chegar à fila de envio. Rotinas de mídia verificam a identidade novamente antes de registrar dados.

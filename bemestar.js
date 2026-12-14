@@ -56,13 +56,14 @@ function criarBemEstar({ estado, salvarEstado, claude, enviar, silencio = () => 
     const linhas = r.itens.map((x) => `• ${x.nome}${x.porcao ? ` (${x.porcao})` : ''}: ${x.kcal} kcal`);
     return `🍽️ Refeição nº ${r.id} (${r.hora}): *${r.kcal} kcal* — P ${r.p} g · C ${r.c} g · G ${r.g} g\n${linhas.join('\n')}${r.obs ? `\n_${r.obs}_` : ''}\n_É uma estimativa, não um valor exato._\n${textoTotal()}`;
   }
-  async function registrarTexto(descricao) {
+  async function registrarTexto(descricao, autorizado = () => true) {
     const saida = await claude('haiku', `Refeição: ${descricao}`, SISTEMA);
+    if (!autorizado()) return null;
     const r = registrar(descricao, lerJson(saida));
     return r ? textoRefeicao(r) : '🍽️ Não consegui identificar comida nessa descrição. Descreva melhor (ex.: "comi 2 ovos mexidos e 1 pão com manteiga").';
   }
   /** m: mensagem de imagem (com downloadMedia). */
-  async function registrarFoto(m, legenda = '') {
+  async function registrarFoto(m, legenda = '', autorizado = () => true) {
     const media = await m.downloadMedia();
     if (!media || !media.data) throw new Error('não consegui baixar a foto');
     const ext = (String(media.mimetype || '').split('/')[1] || 'jpg').split(';')[0].replace('jpeg', 'jpg');
@@ -71,6 +72,7 @@ function criarBemEstar({ estado, salvarEstado, claude, enviar, silencio = () => 
     try {
       fs.writeFileSync(arq, Buffer.from(media.data, 'base64'));
       const saida = await claude('fundo', `Leia a foto ${arq} com a ferramenta Read e estime a refeição que aparece.${legenda ? ` Legenda do dono: ${legenda}` : ''}`, SISTEMA, { ferramentas: 'Read', pasta });
+      if (!autorizado()) return null;
       const r = registrar(legenda || 'foto do prato', lerJson(saida));
       return r ? textoRefeicao(r) : '🍽️ Não vi comida nessa foto. Tente uma foto mais de perto, ou descreva: *comi ...*.';
     } finally { fs.rmSync(pasta, { recursive: true, force: true }); }

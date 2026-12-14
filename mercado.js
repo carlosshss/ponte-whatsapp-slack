@@ -321,12 +321,12 @@ Confira o frete no anúncio.`);
   }
 
   /** Foto de produto: pede os dados que faltam ou salva e pesquisa. */
-  async function registrarFoto(m, legenda = '') {
+  async function registrarFoto(m, legenda = '', autorizado = () => true) {
     const msgId = m.id && m.id._serialized;
     const jaPerguntei = () => msgId && (M.fotosRespondidas.includes(msgId) || M.fotosPend.some((p) => p.msgId === msgId));
-    if (jaPerguntei()) return null;
+    if (!autorizado() || jaPerguntei()) return null;
     const info = await lerFoto(m, legenda);
-    if (jaPerguntei()) return null;
+    if (!autorizado() || jaPerguntei()) return null;
     if (!info || info.ehProduto === false) return '🛒 Não reconheci um produto nessa foto. Tente de perto, mostrando a embalagem e a etiqueta de preço.';
     // "R$ 12,90", "R$ 12.90" e "R$ 1.234,56": o milhar não pode ser cortado ("1.23" virava 1,23).
     const doTexto = (String(legenda).match(/(\d{1,3}(?:\.\d{3})+(?:,\d{2})|\d{1,4}(?:[.,]\d{2}))/) || [])[1];
@@ -408,7 +408,7 @@ Confira o frete no anúncio.`);
   }
 
   /** Foto (ou PDF) de nota fiscal/cupom: lança os gastos por categoria, guarda os itens e oferece vigiar preços. */
-  async function registrarNota(m, legenda = '') {
+  async function registrarNota(m, legenda = '', autorizado = () => true) {
     const media = await m.downloadMedia();
     if (!media || !media.data) throw new Error('não consegui baixar a nota');
     const ext = (String(media.mimetype || '').split('/')[1] || 'jpg').split(';')[0].replace('jpeg', 'jpg');
@@ -419,6 +419,7 @@ Confira o frete no anúncio.`);
       fs.writeFileSync(arq, Buffer.from(media.data, 'base64'));
       j = lerJson(await claude('sonnet', `Leia a nota ${arq} com a ferramenta Read.${legenda ? ` Legenda do dono: ${legenda}` : ''}`, SIS_NOTA, { ferramentas: 'Read', pasta, timeoutMs: 5 * 60000 }));
     } finally { fs.rmSync(pasta, { recursive: true, force: true }); }
+    if (!autorizado()) return null;
     const itens = (Array.isArray(j.itens) ? j.itens : []).filter((x) => x && x.nome && Number(x.preco_total) > 0);
     if (!itens.length) return '🧾 Não consegui ler itens nessa nota. Tente uma foto mais de perto e reta, com a nota toda no quadro.';
     const dia = parseData(j.data) || new Date().toISOString().slice(0, 10);

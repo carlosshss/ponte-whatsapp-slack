@@ -142,7 +142,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
           }
           const msg = paraMsg(m, B, s, logger);
           if (!msg) continue;
-          await onMensagem(msg, m, { responder: (jid, texto) => enviarTexto(jid, texto, m.key, undefined, true) });
+          await onMensagem(msg, m, { responder: (jid, texto, autorizado) => enviarTexto(jid, texto, m.key, undefined, true, autorizado) });
         } catch (e) { log(`! avisos: ${e.message}`); }
       }
     });
@@ -169,7 +169,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
             if (votosVistos.has(idVoto)) continue;
             votosVistos.add(idVoto); if (votosVistos.size > 500) votosVistos.delete(votosVistos.values().next().value);
             log(`avisos: toque na enquete: "${escolhidas[0]}".`);
-            await onVoto(escolhidas[0], original.jid, { enquete: up.key.id, votante: pu?.pollUpdateMessageKey?.participant || pu?.pollUpdateMessageKey?.remoteJid || null, responder: (jid, texto) => enviarTexto(jid, texto, null, undefined, true) });
+            await onVoto(escolhidas[0], original.jid, { enquete: up.key.id, votante: pu?.pollUpdateMessageKey?.participant || pu?.pollUpdateMessageKey?.remoteJid || null, responder: (jid, texto, autorizado) => enviarTexto(jid, texto, null, undefined, true, autorizado) });
           }
         } catch (e) { log(`! avisos: voto: ${e.message}`); }
       }
@@ -186,7 +186,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     const isForwarded = !!(contexto?.isForwarded || contexto?.forwardingScore > 0);
     const referenciaCitada = require('./referencia-direta').deBaileys(x,m.key.remoteJid);
     return {
-      from: m.key.remoteJid, body: texto, type, fromMe: false, hasMedia: !!(img || aud || doc), isForwarded, referenciaCitada,
+      id: { _serialized: m.key.id }, from: m.key.remoteJid, body: texto, type, fromMe: false, hasMedia: !!(img || aud || doc), isForwarded, referenciaCitada,
       async downloadMedia() {
         const buf = await B.downloadMediaMessage(m, 'buffer', {}, { logger, reuploadRequest: s.updateMediaMessage });
         const mt = (img || aud || doc).mimetype || 'application/octet-stream';
@@ -252,13 +252,13 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     return enfileirar((s) => s.sendMessage(jid, { text }), { jid, tamanho: text.length, chaveLida, limite, resposta, autorizado });
   }
   // Documentos de um pedido direto usam a mesma fila e limite de respostas.
-  function enviarDocumento(jid, arquivo, legenda, chaveLida = null) {
+  function enviarDocumento(jid, arquivo, legenda, chaveLida = null, autorizado = null) {
     return enfileirar((s) => s.sendMessage(jid, {
       document: { url: arquivo.caminho },
       fileName: arquivo.nome,
       mimetype: arquivo.mimetype || 'application/octet-stream',
       caption: legenda,
-    }), { jid, tamanho: String(legenda || '').length, chaveLida, resposta: true });
+    }), { jid, tamanho: String(legenda || '').length, chaveLida, resposta: true, autorizado });
   }
   async function enviarEnquete(jid, titulo, opcoes, { resposta = false } = {}) {
     const r = await enfileirar((s) => s.sendMessage(jid, { poll: { name: titulo, values: opcoes, selectableCount: 1 } }), { jid, tamanho: 20, resposta });

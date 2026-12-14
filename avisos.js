@@ -92,13 +92,13 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
     if (arquivo) {
       await conferirArquivo(arquivo);
       if (!pode()) return false;
-      if (mb) await motorAtual.enviarDocumento(jidDono(), arquivo, texto);
+      if (mb) await motorAtual.enviarDocumento(jidDono(), arquivo, texto, null, pode);
       else {
         const media = require('whatsapp-web.js').MessageMedia.fromFilePath(arquivo.caminho);
         media.filename = arquivo.nome; media.mimetype = arquivo.mimetype;
         await clienteAtual.sendMessage(alvo, media, { caption: texto, sendMediaAsDocument: true });
       }
-    } else if (mb) await motorAtual.enviarTexto(jidDono(), texto, null, undefined, true);
+    } else if (mb) await motorAtual.enviarTexto(jidDono(), texto, null, undefined, true, pode);
     else await clienteAtual.sendMessage(alvo, texto);
     return true;
   }
@@ -127,7 +127,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
         const podeResponder = () => A.ativo && destino() === dono && estaPronto() && mb === motorAtual;
         const responderDireto = async (texto) => {
           if (!podeResponder()) return false;
-          await ctx.responder(jid, texto);
+          await ctx.responder(jid, texto, podeResponder);
           return true;
         };
         responderDireto.autorizado = podeResponder;
@@ -136,7 +136,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
           if (!podeResponder()) return false;
           await conferirArquivo(arquivo);
           if (!podeResponder()) return false;
-          await motorAtual.enviarDocumento(jid, arquivo, legenda, m.key);
+          await motorAtual.enviarDocumento(jid, arquivo, legenda, m.key, podeResponder);
           return true;
         };
         try { await entregarResposta(await aoReceber(msg, responderDireto), responderDireto); }

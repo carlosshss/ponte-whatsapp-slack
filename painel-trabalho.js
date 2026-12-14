@@ -2,10 +2,11 @@
 const normalizar = (v) => String(v ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 const curto = (v, n = 120) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const moeda = (v) => typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '';
+const { ROTULO_TIPO } = require('./pedidos-diretos');
 const ativo = (s) => ['fila', 'rodando', 'andamento', 'pausada', 'fazendo', 'debate', 'pronta'].includes(s);
 function tarefasDoEstado(estado, melhorias = []) {
   const tarefas = [];
-  for (const i of estado.pedidosDiretos?.itens || []) tarefas.push({ id: String(i.id), origem: 'WhatsApp', titulo: 'Pedido ' + i.id,
+  for (const i of estado.pedidosDiretos?.itens || []) tarefas.push({ id: String(i.id), origem: 'WhatsApp', titulo: (ROTULO_TIPO[i.tipo] || 'Pedido') + ' ' + i.id,
     situacao: i.situacao, em: i.em, ativo: ativo(i.situacao), proximo: i.situacao === 'fila' ? 'Cancelar pelo WhatsApp: cancelar pedido ' + i.id : 'Consultar no WhatsApp: pedido ' + i.id });
   for (const i of Object.values(estado.pesquisas?.itens || {})) tarefas.push({ id: 'P' + i.n, origem: i.origem && i.origem !== 'grupo' ? 'Pesquisa privada' : 'Pesquisa',
     titulo: i.origem && i.origem !== 'grupo' ? 'Pesquisa ' + i.n : curto(i.tema), situacao: i.situacao, em: i.pronta || i.em || null,

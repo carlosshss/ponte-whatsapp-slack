@@ -1935,7 +1935,7 @@ async function iniciarSlack() {
       return cmd ? comandoGrupoTeste(cmd) : null;
     },
     // mensagens do dono para o número de avisos: calorias (foto, áudio, texto), produto no mercado e comandos
-    aoReceber: async (msg, responderDireto) => {
+    aoReceber: async function receberAviso(msg, responderDireto) {
       if (!responderDireto.autorizado()) return null;
       const corpo = String(msg.body || '').trim();
       if (msg.isForwarded || msg._data?.isForwarded) {
@@ -1950,34 +1950,63 @@ async function iniciarSlack() {
           return null;
         }
       }
+      const id = msg.id?._serialized || null;
+      const midia = (tipo, executar) => {
+        if (!agente) return 'Ainda estou iniciando. Reenvie o arquivo daqui a pouco.';
+        agente.tarefaDireta(responderDireto, tipo, id, async (responder) => {
+          const r = await executar(responder);
+          if (!responder.autorizado()) return { situacao: 'interrompido' };
+          const retorno = typeof r === 'object' ? r?.texto : r;
+          if (typeof retorno === 'string' && !await responder(retorno)) return { situacao: 'parcial' };
+          if (r?.depois) await r.depois();
+          return r;
+        }).catch(async () => {
+          await responderDireto('Não consegui confirmar o processamento. Consulte *pedidos whatsapp* antes de repetir.').catch(() => {});
+        });
+        return null;
+      };
+      const leg = u.normalizarOpcao(corpo);
+      if (['image', 'document'].includes(msg.type) && /^(nota|cupom|nf|nfce|recibo)\b/.test(leg)) {
+        const legenda = corpo.replace(/^(nota|cupom|nf|nfce|recibo)\s*/i, '').trim();
+        return midia('nota', (r) => mercado.registrarNota(msg, legenda, r.autorizado));
+      }
       if (msg.type === 'image') {
-        const leg = u.normalizarOpcao(corpo);
-        if (/^(nota|cupom|nf|nfce|recibo)\b/.test(leg)) return mercado.registrarNota(msg, corpo.replace(/^(nota|cupom|nf|nfce|recibo)\s*/i, '').trim());
-        if (/^(mercado|produto|mais barato|vigia|achei)\b/.test(leg)) return mercado.registrarFoto(msg, corpo.replace(/^(mercado|produto|mais barato|vigia|achei)\s*/i, '').trim());
-        if (/^(comi|calorias?|kcal)\b/.test(leg)) return bemestar.registrarFoto(msg, corpo.replace(/^(comi|calorias?|kcal)\s*/i, '').trim());
-        // sem legenda ou legenda que não reconheci: pergunta o que é, em vez de tratar como refeição
-        if (menu) return menu.foto(msg);
-        return bemestar.registrarFoto(msg, corpo.trim());
+        if (/^(mercado|produto|mais barato|vigia|achei)\b/.test(leg)) {
+          const legenda = corpo.replace(/^(mercado|produto|mais barato|vigia|achei)\s*/i, '').trim();
+          return midia('produto', (r) => mercado.registrarFoto(msg, legenda, r.autorizado));
+        }
+        if (/^(comi|calorias?|kcal)\b/.test(leg)) {
+          const legenda = corpo.replace(/^(comi|calorias?|kcal)\s*/i, '').trim();
+          return midia('refeicao', (r) => bemestar.registrarFoto(msg, legenda, r.autorizado));
+        }
+        return menu ? menu.foto(msg) : 'Envie a foto com a legenda *nota*, *produto* ou *comi*.';
       }
       if (msg.type === 'document') {
-        // Não confundir documento sem legenda com comprovante ou nota fiscal.
-        const leg = u.normalizarOpcao(corpo);
-        if (/^(nota|cupom|nf|nfce|recibo)\b/.test(leg)) return mercado.registrarNota(msg, corpo.replace(/^(nota|cupom|nf|nfce|recibo)\s*/i, '').trim());
-        return '📎 Arquivo recebido. Reenvie com a legenda *ler*, *resumir*, *investigar [assunto]*, *guardar [título]* ou *nota* para registrar uma nota fiscal. Nenhum lançamento foi criado.';
+        return cfg.avisosOperacoes === true
+          ? '📎 Arquivo recebido. Reenvie com a legenda *ler*, *resumir*, *investigar [assunto]*, *guardar [título]* ou *nota*.'
+          : '📎 Arquivo recebido. Envie no grupo *Meu* para leitura ou reenvie aqui com a legenda *nota* para lançar uma nota fiscal.';
       }
-      let texto = corpo;
       if (msg.type === 'ptt' || msg.type === 'audio') {
-        if (!transcritorGlobal) return 'O transcritor de áudio não está instalado neste PC.';
-        const r = await transcritorGlobal.transcrever(msg, { revisar: false });
-        texto = String(r.texto || '').trim();
-        if (!texto) return '📝 Não ouvi fala nesse áudio.';
+        if (!transcritorGlobal) return 'O transcritor de áudio está indisponível. Escreva seu pedido.';
+        return midia('audio', async (r) => {
+          const bruto = await transcritorGlobal.transcrever(msg, { revisar: false });
+          if (!r.autorizado()) return { situacao: 'interrompido' };
+          const texto = String(bruto.texto || '').trim();
+          if (!texto) {
+            await r('📝 Não ouvi fala nesse áudio. Tente novamente ou escreva seu pedido.');
+            return { situacao: 'nao_executado' };
+          }
+          const referenciaCitada = await require('./referencia-direta').daMensagem(msg);
+          return receberAviso({ type: 'chat', body: texto, id: msg.id, referenciaCitada }, r);
+        });
       }
+      const texto = corpo;
       if (!texto || !responderDireto.autorizado()) return null;
       const anotar = (r) => { acompanhamento?.registrar(r); return r; };
       const referencia = cfg.avisosOperacoes === true && agente ? await require('./referencia-direta').daMensagem(msg) : null;
       if (!responderDireto.autorizado()) return null;
       if (referencia) {
-        agente.pedidoLivre(texto,responderDireto,responderDireto.origemPesquisa,responderDireto.arquivo,responderDireto.origemPesquisa,responderDireto.autorizado,referencia).catch(async()=>{await responderDireto('Não consegui analisar a mensagem citada. Consulte *pedidos whatsapp*.').catch(()=>{});});
+        agente.pedidoLivre(texto,responderDireto,responderDireto.origemPesquisa,responderDireto.arquivo,responderDireto.origemPesquisa,responderDireto.autorizado,referencia,id).catch(async()=>{await responderDireto('Não consegui analisar a mensagem citada. Consulte *pedidos whatsapp*.').catch(()=>{});});
         return null;
       }
       // Consultar/cancelar fila não depende de terminar a chamada atual da IA.
@@ -1995,6 +2024,9 @@ async function iniciarSlack() {
       if (lembrete) return lembrete;
       if (menu) { const rt = await menu.texto(texto, responderDireto.origemPesquisa); if (rt) return anotar(rt); } // "oi" abre o menu; ou é a resposta que um passo do menu espera
       if (/^(melhorias?|fazer|aplicar|descartar|pensar)(\s|$)/.test(u.normalizarOpcao(texto))) return '🛠️ As melhorias agora ficam no grupo *Meu* e no painel. Escreva por lá.';
+      if (/^comi\s+.{3,}/i.test(texto)) {
+        return midia('refeicao', (r) => bemestar.registrarTexto(texto.replace(/^comi\s+/i, ''), r.autorizado));
+      }
       const cmd = await comandoGrupoTeste(texto);
       if (cmd === true) return null; // o comando já respondeu por conta própria
       if (cmd) return anotar(cmd);
@@ -2008,7 +2040,7 @@ async function iniciarSlack() {
             const entregue = await responderDireto(anotar(t));
             if (!entregue) log('! avisos: resposta direta não confirmada; não mudei de canal');
             return entregue;
-          }, responderDireto.origemPesquisa, responderDireto.arquivo, responderDireto.origemPesquisa, responderDireto.autorizado).catch(async () => {
+          }, responderDireto.origemPesquisa, responderDireto.arquivo, responderDireto.origemPesquisa, responderDireto.autorizado, null, id).catch(async () => {
             log('! avisos: falha no pedido livre');
             await responderDireto('⚠️ Não consegui concluir seu pedido. Confira o status antes de repetir, para evitar ações duplicadas.').catch(() => {});
           });
@@ -2016,7 +2048,7 @@ async function iniciarSlack() {
         }
         return anotar(menu ? await menu.naoEntendi(texto) : '🤔 Não entendi. Tente de novo em um minuto, o robô ainda está ligando.');
       }
-      return bemestar.registrarTexto(texto.replace(/^(comi|calorias?)\s+/i, ''));
+      return midia('refeicao', (r) => bemestar.registrarTexto(texto.replace(/^(comi|calorias?)\s+/i, ''), r.autorizado));
     },
   });
   const avisar = async (texto, tipo, opcoesEnvio) => { if (!waPronto) throw new Error('WhatsApp desconectado'); return avisos.enviar(texto, tipo, opcoesEnvio); };
