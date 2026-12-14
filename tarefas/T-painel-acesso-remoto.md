@@ -22,3 +22,11 @@ O modo remoto começa DESLIGADO. A variável PONTE_PAINEL_REMOTO_ATIVO=1 e um ar
 
 Bloqueio de autenticação: cinco falhas somadas entre origens em janela de inatividade de 30 minutos bloqueiam novas tentativas de senha/TOTP por 15 minutos, inclusive após restart. A falha seguinte depois do prazo pode reativar bloqueio enquanto o contador não expirar. Sessões existentes continuam válidas até expirar ou desligar o acesso externo. Estado privado persistido, falha de gravação suspende novas autenticações. Testes adicionados; publicação S20 e homologação externa ainda pendentes.
 Revisão adicional: conexões de IP público diretamente na interface local são recusadas mesmo com PAINEL_HTTPS. Cabeçalhos Cloudflare no modo local são recusados. Se a chave de ativação mudar durante a autenticação, o login não emite nova sessão. Não substitui o bloqueio de portas e a remoção da rota no Cloudflare. Configurar o túnel apenas para o hostname autorizado, nunca reescrever Host para localhost.
+
+## Preparação no S20 (14/12/2026)
+
+- Desativação completa: sh ~/ponte/s20/desligar-acesso-remoto.sh
+- Estado (só leitura): node ~/ponte/s20/homologar-acesso-remoto.js
+- Autenticador (só o dono, no Termux): cd ~/ponte && node s20/configurar-totp.js
+- Modelo do túnel: s20/cloudflared.exemplo.yml
+- Ativar o acesso externo exige autorização expressa do dono.

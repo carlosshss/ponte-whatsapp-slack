@@ -1,0 +1,14 @@
+# Modelo do túnel. Copie para ~/.cloudflared/config.yml (fora do Git) só na hora de ativar, com autorização do dono.
+tunnel: <ID-DO-TUNEL>
+credentials-file: /data/data/com.termux/files/home/.cloudflared/<ID-DO-TUNEL>.json
+ingress:
+  # única rota: o painel. Nunca acrescente SSH (8022), 3999, aspirador ou outro serviço.
+  - hostname: <endereco.seu-dominio>
+    service: http://127.0.0.1:3998
+    originRequest:
+      access:
+        required: true
+        teamName: <equipe>
+        audTag:
+          - <AUD-da-aplicacao-Access>
+  - service: http_status:404

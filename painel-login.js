@@ -119,4 +119,4 @@ function criarLogin({ log = () => {}, agora = Date.now, totp = null, base = null
   return { iniciar, validar, limpar, segundoFator: !!totp, segundoFatorValido: !!chave };
 }
 
-module.exports = { criarLogin };
+module.exports = { criarLogin, chaveTotp, conferirTotp };
