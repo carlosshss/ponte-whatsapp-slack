@@ -6925,3 +6925,17 @@ test('compras: combina modalidades conhecidas por loja sem presumir valores ause
   assert.deepEqual(cenariosDePagamento([a, { loja: 'amazon', pagamentos: { pix: 10000, aVista: 10000 } }]).map((c) => c.id), ['pix', 'aVista']);
   assert.equal(cenariosDePagamento([{ loja: 'amazon', pagamentos: { pix: 0 } }])[0].total, 0);
 });
+
+test('compras: matriz não confunde configuração de catálogo com autorização de compra', () => {
+  const { matrizDaLoja } = require('./compras-capacidades');
+  const ler = (id, api, pedidos) => Object.fromEntries(matrizDaLoja(id, api, pedidos).map((e) => [e.id, e.estado]));
+  const ml = ler('mercadoLivre', true, true);
+  assert.match(ml.frete, /uma unidade/);
+  assert.match(ml.conta, /validar/);
+  assert.match(ml.pagamento, /sem execução/);
+  assert.match(ler('mercadoLivre', true, false).conta, /Não integrada/);
+  assert.match(ler('amazon').catalogo, /API não integrada/);
+  assert.match(ler('shopee').devolucao, /site da loja/);
+  assert.match(ler('google').pedido, /Não se aplica/);
+  assert.deepEqual(matrizDaLoja('desconhecida'), []);
+});

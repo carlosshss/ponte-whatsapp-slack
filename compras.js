@@ -2,6 +2,7 @@
 
 const { createHash, randomBytes } = require('node:crypto');
 const financeiro = require('./compras-financeiro');
+const { matrizDaLoja } = require('./compras-capacidades');
 const { lerCondicoes, custoTotal, cenariosDePagamento } = require('./compras-custos');
 const { acaoPedido, revisar, textoRevisao, anotarSugestao } = require('./compras-pedidos');
 
@@ -145,7 +146,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const pedidos = api && catalogo.pedidosHabilitados();
     return { id, nome: l.nome, estado: api ? 'API configurada' : 'Pesquisa assistida',
       capacidade: id === 'google' ? 'Pesquisa' : pedidos ? 'Catálogo, frete e acompanhamento da conta compradora' :
-        api ? 'Catálogo e frete por API' : 'Compra no site da loja' };
+        api ? 'Catálogo e frete por API' : 'Compra no site da loja', matriz: matrizDaLoja(id, !!api, !!pedidos) };
   });
   function carrinho(origem = null, pedido = null) {
     const c = dados();
