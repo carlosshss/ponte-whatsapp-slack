@@ -29,28 +29,33 @@ function ofertaDaLoja(loja, o, termo, em, lote) {
     idExterno: id, podeConferir: false };
 }
 
-function criarPesquisaLojas({ navegador, agora = Date.now }) {
+function criarPesquisaLojas({ navegador, agora = Date.now, prazoMs = 120000 }) {
   const cache = new Map(), emCurso = new Map();
   let seq = 0;
   function vigentes(origem) {
     const r = cache.get(origem);
     if (!r || r.expira <= agora()) { cache.delete(origem); return []; }
-    return r.ofertas;
+    return r.ofertas.map(o => ({ ...o, idExterno: { ...o.idExterno } }));
   }
   async function pesquisar(termo, origem, lojas = LOJAS) {
     const q = limpar(termo);
     if (q.length < 2 || typeof origem !== 'string' || !origem.trim()) return { termo: q, ofertas: [], lojas: [], motivo: 'Consulta ou origem inválida.' };
-    const selecionadas = [...new Set(lojas)].filter(l => LOJAS.includes(l));
+    const selecionadas = [...new Set(Array.isArray(lojas) ? lojas : [])].filter(l => LOJAS.includes(l));
     if (!navegador) return { termo: q, ofertas: [], lojas: selecionadas.map(loja => ({ loja, situacao: 'indisponivel' })) };
     if (emCurso.has(origem) || emCurso.size >= 3) return { termo: q, ofertas: [], lojas: [], motivo: 'Há uma pesquisa em andamento. Tente novamente após a resposta.' };
     const lote = hash([origem, agora(), ++seq]);
     emCurso.set(origem, lote);
     cache.delete(origem);
+    const controle = new AbortController();
+    const timer = setTimeout(() => controle.abort(), prazoMs);
     try {
       const ofertas = [], situacoes = [];
       for (const loja of selecionadas) {
+        if (controle.signal.aborted) { situacoes.push({ loja, situacao: 'prazo_excedido' }); continue; }
+        let aoAbortar;
         try {
-          const r = await navegador.pesquisar(loja, q);
+          const prazo = new Promise((_, rejeitar) => { aoAbortar = () => rejeitar(new Error('prazo')); controle.signal.addEventListener('abort', aoAbortar, { once:true }); });
+          const r = await Promise.race([Promise.resolve().then(() => navegador.pesquisar(loja, q, { sinal: controle.signal })), prazo]);
           if (r?.bloqueio) {
             const tipo = ['login','mfa','captcha'].includes(r.bloqueio.tipo) ? r.bloqueio.tipo : 'outro';
             situacoes.push({ loja, situacao: 'bloqueio', motivo: tipo });
@@ -64,12 +69,13 @@ function criarPesquisaLojas({ navegador, agora = Date.now }) {
             if (vistas.size >= LIMITE_OFERTAS) break;
           }
           situacoes.push({ loja, situacao: vistas.size ? 'consultada' : 'sem_resultado', quantidade: vistas.size });
-        } catch { situacoes.push({ loja, situacao: 'indisponivel' }); }
+        } catch { situacoes.push({ loja, situacao: controle.signal.aborted ? 'prazo_excedido' : 'indisponivel' }); }
+        finally { controle.signal.removeEventListener('abort', aoAbortar); }
       }
       if (cache.size >= LIMITE_ORIGENS) cache.delete(cache.keys().next().value);
       cache.set(origem, { expira: agora() + VALIDADE, ofertas });
-      return { termo: q, ofertas: ofertas.slice(), lojas: situacoes };
-    } finally { emCurso.delete(origem); }
+      return { termo: q, ofertas: vigentes(origem), lojas: situacoes };
+    } finally { clearTimeout(timer); emCurso.delete(origem); }
   }
   return { pesquisar, vigentes };
 }
