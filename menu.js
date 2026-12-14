@@ -765,7 +765,17 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     const n = normalizarOpcao(t);
     if (n.split(/\s+/).length < 4 || !PEDIDO.test(n) || !f.comecarConversa) {
       aoNaoEntender();
-      return abrir('principal', 0, '🤔 Não entendi. ');
+      // não entendeu: indica o caminho no menu em vez de só dizer "não entendi"
+      const dica = /gast|dinheiro|pagu?ei|comprei|saldo|extrato|conta|boleto|assinatura|limite|or[çc]amento/.test(n) ? 'dinheiro'
+        : /agend|lembr|compromiss|anivers|prazo|manuten|hor[áa]rio|marcad/.test(n) ? 'agenda'
+        : /rem[ée]dio|[áa]gua|comi|comida|caloria|refei[çc][ãa]o|peso|sa[úu]de/.test(n) ? 'saude'
+        : /mercado|compr|estoque|produto|oferta|encarte|encomenda|carrinho|pre[çc]o/.test(n) ? 'mercado'
+        : /contato|conversa|empresa|protocolo|cobrar|reabrir|falar com/.test(n) ? 'resolver'
+        : /resumo|e-?mail|relat[óo]rio|pesquisa|grupo/.test(n) ? 'resumos'
+        : /aviso|notifica|perturbe|sil[êe]ncio/.test(n) ? 'avisos'
+        : /rob[ôo]|ia\b|deepseek|claude|situa[çc][ãa]o|status/.test(n) ? 'robo'
+        : null;
+      return abrir(dica || 'principal', 0, dica ? '🤔 Não entendi esse pedido. Toque no que você quer: ' : '🤔 Não entendi. ');
     }
     const texto = String(t).replace(/\s+/g, ' ').trim().slice(0, 1500), quem = (f.contatosResolver() || []).filter((a) => ` ${n.replace(/[^a-z0-9]+/g, ' ')} `.includes(` ${normalizarOpcao(a).replace(/[^a-z0-9]+/g, ' ')} `)).sort((a, b) => b.length - a.length)[0];
     return quem ? iniciarForm('resolver', { para: quem, tipo: 'outro', nome: texto, ...semPerfil() }, '', 'pedido escrito no número de avisos') : iniciarForm('acharContato', { texto }, 'Entendi o pedido. ', 'pedido escrito no número de avisos');
