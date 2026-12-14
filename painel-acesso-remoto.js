@@ -3,6 +3,15 @@ const crypto = require('node:crypto');
 const fs = require('node:fs'), path = require('node:path');
 
 const ENV = ['PONTE_PAINEL_REMOTO_HOST','PONTE_PAINEL_CF_TEAM','PONTE_PAINEL_CF_AUD','PONTE_PAINEL_CF_EMAIL'];
+function carregarEnvPainel(base, env = process.env) {
+  try {
+    for (const linha of fs.readFileSync(path.join(base, '.env'), 'utf8').split(/\r?\n/)) {
+      const m = linha.match(/^\s*(PONTE_PAINEL_[A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+      if (m) env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+    }
+  } catch { /* sem .env */ }
+  return env;
+}
 function configRemota(env = process.env) {
   // Credenciais preparadas não são autorização de ativação.
   if (env.PONTE_PAINEL_REMOTO_ATIVO !== '1') return null;
@@ -88,4 +97,4 @@ function criarAcessoRemoto({config, buscar=globalThis.fetch, agora=Date.now}) {
   }
   return {autorizar,verificar};
 }
-module.exports={configRemota,criarAcessoRemoto,criarChaveRemota,loopback};
+module.exports={carregarEnvPainel, configRemota,criarAcessoRemoto,criarChaveRemota,loopback};

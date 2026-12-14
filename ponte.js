@@ -2305,6 +2305,7 @@ async function iniciarSlack() {
       }
       throw new Error('IA indisponível nesta máquina');
     };
+    require('./painel-acesso-remoto').carregarEnvPainel(BASE);
     const remotoPainel = require('./painel-acesso-remoto').configRemota();
     if (remotoPainel && Number(cfg.painel?.porta || 3998) !== 3998) throw Error('Modo remoto autorizado apenas na porta 3998.');
     require('./painel').criarPainel({

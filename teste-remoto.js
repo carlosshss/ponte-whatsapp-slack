@@ -77,3 +77,13 @@ test('acesso remoto: sem autenticador só sobe quando o dono pediu isso no .env'
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('painel: o .env de agora vale mais que a variável herdada, só para as do painel', () => {
+  const { carregarEnvPainel } = require('./painel-acesso-remoto');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-env-'));
+  try {
+    fs.writeFileSync(path.join(base, '.env'), 'PONTE_PAINEL_REMOTO_ATIVO=1\nPONTE_PAINEL_USUARIO="carlos"\nOUTRA=nova\n');
+    const env = carregarEnvPainel(base, { PONTE_PAINEL_REMOTO_ATIVO: '0', OUTRA: 'antiga' });
+    assert.deepEqual(env, { PONTE_PAINEL_REMOTO_ATIVO: '1', PONTE_PAINEL_USUARIO: 'carlos', OUTRA: 'antiga' });
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
