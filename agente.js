@@ -975,9 +975,18 @@ function criarAgente(d) {
       if (!ehAudio(m) || tratadas.has(idDe(m)) || m.isForwarded || m._data?.isForwarded || m.hasQuotedMsg) continue;
       const texto = transcricoes.get(idDe(m));
       if (!texto) continue;
-      const origem = 'meu:' + grupoId;
+      const grupoAtual = grupoId, origem = 'meu:' + grupoAtual;
+      const responderPedido = (resposta) => noGrupo(resposta, { citar: idDe(m), soGrupo: true, grupoEsperado: grupoAtual });
+      const autorizadoPedido = () => grupoId === grupoAtual;
       const r = d.agendamento?.(texto, origem) || d.consultaLocal?.(texto, origem) || d.comandoCompras?.(texto, origem) || await d.lembreteNatural?.(texto);
-      if (r) { tratadas.add(idDe(m)); await noGrupo(r, { citar: idDe(m) }); }
+      if (r) { tratadas.add(idDe(m)); await responderPedido(r); continue; }
+      // Consultas bancárias por voz usam a mesma fila e origem do texto.
+      // Não encaminhar comandos de autorização/cancelamento a partir da fala.
+      const tipoDaConsulta = d.tipoDaConsultaBancaria?.(texto);
+      if (tipoDaConsulta && typeof d.leituraBancaria === 'function') {
+        tratadas.add(idDe(m));
+        receberConsultaBancaria(tipoDaConsulta, idDe(m), responderPedido, origem, autorizadoPedido);
+      }
     }
     const pendentes = new Set(novas.filter((m) => !tratadas.has(idDe(m))).map(idDe));
     if (!pendentes.size) return;
