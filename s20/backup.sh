@@ -21,7 +21,7 @@ PIDFILE="$LOGS/backup.loop.pid"
 HOJE="$(date '+%Y-%m-%d')"
 if [ "$(date '+%u')" = "7" ]; then DOMINGO=1; else DOMINGO=0; fi
 
-ARQUIVOS="estado.json estado.json.valido config.json agenda.json documentos.json aprendizado.json segredos.enc segredos.json painel-senha.json"
+ARQUIVOS="estado.json estado.json.valido config.json agenda.json documentos.json aprendizado.json segredos.enc oauth-mercado-livre.enc segredos.json painel-senha.json"
 PASTAS="cofre relatorios documentos-recebidos webhook"
 STAGE=""
 LOCKDIR=""

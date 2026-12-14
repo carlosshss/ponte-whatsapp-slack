@@ -494,6 +494,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
         const mensagens = {
           sem_acesso: 'A consulta exige uma credencial da conta compradora com acesso ao pedido.',
           ausente: 'O Mercado Livre não confirmou esse número de pedido. Confira na loja.',
+          reautorizar: 'A autorização do Mercado Livre precisa ser renovada na configuração da Ponte.',
           limite: 'A loja limitou temporariamente as consultas. Tente novamente mais tarde.',
         };
         return json(res, e?.codigo === 'limite' ? 429 : 503, { erro: mensagens[e?.codigo] || 'Não consegui consultar a loja agora.' });
