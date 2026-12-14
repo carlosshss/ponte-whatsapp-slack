@@ -795,8 +795,9 @@ function criarAgente(d) {
         if (guia) { tratadas.add(idDe(m)); await noGrupo(guia, { citar: idDe(m), soGrupo: true, grupoEsperado: grupoAtual }); continue; }
         const normalizado = u.normalizarOpcao(m.body).replace(/[?!.]+$/, '').trim();
         const consulta = require('./intencoes').traduzir(m.body) || normalizado;
-        const resposta = consulta === 'pesquisas' ? await comandoMeta(consulta, consulta, 'grupo')
-          : consulta === 'melhorias' ? await d.comandoGrupo?.(consulta, consulta, origem) : null;
+        const resposta = consulta === 'melhorias'
+          ? await d.comandoGrupo?.(consulta, consulta, origem)
+          : await pesquisas()?.comando(consulta, 'grupo');
         if (resposta) {
           tratadas.add(idDe(m));
           if (resposta !== true) await noGrupo(resposta, { citar: idDe(m), soGrupo: true, grupoEsperado: grupoAtual });
