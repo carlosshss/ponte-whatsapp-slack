@@ -44,7 +44,7 @@ const TABELA = [
   // gastos do mês
   [new RegExp(`^(?:quanto (?:eu )?(?:ja )?gastei${PERIODO}|(?:meus|os) gastos${PERIODO}|(?:o )?gasto (?:do|deste|desse) mes|(?:quais|como estao) (?:meus|os) gastos${PERIODO})$`), 'gastos'],
   // saldo e balanço
-  [/^(?:qual (?:e )?(?:o )?(?:meu )?saldo(?: (?:do banco|da conta|atual|disponivel))?|quanto (?:eu )?tenho (?:na conta|no banco|de saldo|disponivel|em conta)|meu saldo|saldo (?:do banco|da conta|atual|disponivel))$/, 'saldo'],
+  [/^(?:(?:(?:qual (?:e )?|(?:consultar|consulte|consulta (?:de|do)|ver|veja|mostrar|mostre|informar|informe|checar|cheque|quero|preciso de|verificar|verifique) )?(?:o )?(?:meu )?saldo(?: (?:bancario|dos bancos|do banco|da (?:minha )?conta(?: bancaria)?|das (?:minhas )?contas(?: bancarias)?|atual|disponivel|total|em conta|no banco)(?: (?:atual|disponivel|total))?)?)|quanto (?:eu )?tenho (?:na (?:minha )?conta(?: bancaria)?|nas (?:minhas )?contas(?: bancarias)?|no banco|nos bancos|de saldo(?: bancario)?|disponivel|em conta))$/, 'saldo'],
   [/^(?:como (?:esta|estao) (?:o )?(?:meu )?(?:dinheiro|financeiro|bolso|financas|as financas|minhas financas)|minha situacao financeira|resumo (?:do )?(?:meu )?(?:dinheiro|financeiro))$/, 'balanco'],
   // melhorias
   [/^(?:(?:quais|como (?:estao|esta|andam|anda)|ver|listar|lista|minhas|me mostra) (?:as |os |de |das )?(?:minhas )?melhorias?(?: (?:que )?(?:eu )?(?:pedi|pedidas|abertas|pendentes|em andamento))?|(?:as )?melhorias (?:que )?(?:eu )?pedi|(?:tem|ha) (?:alguma )?melhoria (?:pendente|aberta|esperando|em andamento)?|status (?:das|de) melhorias?)$/, 'melhorias'],
@@ -68,7 +68,7 @@ function traduzir(texto) {
   if (!s) return null;
   const sub = s.match(ARTIGOS);
   if (sub && SUBSTANTIVOS[sub[1]]) return SUBSTANTIVOS[sub[1]];
-  for (const [regra, comando] of TABELA) if (regra.test(s)) return comando;
+  for (const [regra, comando] of TABELA) if (regra.test(s) && s !== comando) return comando;
   return null;
 }
 

@@ -8317,3 +8317,35 @@ test('P0 H02: áudio direto recuperável e encaminhado nunca é executado como o
   assert.equal(respostas.at(-1), 'Saldo fictício');
   assert.equal(arquivos.size, 0);
 });
+
+test('P0 H02: saldo bancário em linguagem falada é uma consulta somente de leitura', () => {
+  const { tipoConsultaBancaria, traduzir } = require('./intencoes');
+  for (const frase of ['saldo bancário', 'o saldo bancário', 'meu saldo bancário', 'qual é o meu saldo bancário?', 'me fala meu saldo bancário', 'consulte o saldo bancário', 'consultar saldo bancário', 'quero saldo bancário', 'quero saber o saldo bancário', 'saldo da minha conta', 'quanto tenho na minha conta bancária?', 'saldo dos bancos', 'saldo bancário disponível', 'qual é meu saldo?']) {
+    assert.equal(tipoConsultaBancaria(frase), 'saldo', frase);
+  }
+  for (const frase of ['transfira meu saldo bancário', 'saldo bancário e faça um pix', 'mande o saldo bancário para João', 'não consulte meu saldo bancário', 'saldo bancário do João', 'qual é meu saldo bancário e pague a conta']) {
+    assert.equal(tipoConsultaBancaria(frase), null, frase);
+  }
+  assert.equal(traduzir('saldo'), null);
+});
+
+test('P0 H02: áudio de saldo bancário conclui na mesma tarefa e não entra no menu', async () => {
+  const { criarAgente } = require('./agente');
+  const { tipoConsultaBancaria } = require('./intencoes');
+  const estado = {}, leituras = [], envios = [];
+  const agente = criarAgente({ cfg: {}, estado, salvarEstado() {}, log() {},
+    transcritor: { transcrever: async () => ({ texto: 'Saldo bancário.' }) },
+    tipoDaConsultaBancaria: tipoConsultaBancaria,
+    leituraBancaria: async (tipo, sinal) => { sinal.throwIfAborted(); leituras.push(tipo); return 'Saldo fictício'; },
+  });
+  const responder = Object.assign(async (texto) => { envios.push(texto); return true; },
+    { origemPesquisa: 'avisos:ficticio', autorizado: () => true });
+  const msg = { id: { _serialized: 'audio-saldo' }, type: 'ptt', downloadMedia: async () => ({ data: 'eA==', mimetype: 'audio/ogg' }) };
+  const fallback = async () => { assert.fail('não deve cair no menu nem criar outra tarefa'); };
+  await agente.receberAudioDireto(msg, responder, fallback);
+  await agente.receberAudioDireto(msg, responder, fallback);
+  assert.deepEqual(leituras, ['saldo']);
+  assert.deepEqual(envios, ['Saldo fictício']);
+  assert.equal(estado.pedidosDiretos.itens.length, 1);
+  assert.equal(estado.pedidosDiretos.itens[0].situacao, 'encerrado');
+});

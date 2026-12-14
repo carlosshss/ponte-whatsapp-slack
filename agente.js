@@ -1406,6 +1406,14 @@ function criarAgente(d) {
       sinal.throwIfAborted();
       if (!autorizado()) return { situacao: arquivosDePedidos ? 'retomavel' : 'interrompido' };
       const texto = String(r.texto || '').trim();
+      // A leitura bancária tem de terminar no próprio pedido de voz, sem
+      // enfileirar outro trabalho nem liberar o pedido antes da resposta.
+      if (aoTexto && !dados.citado && !dados.encaminhado && typeof d.leituraBancaria === 'function') {
+        const consulta = (d.tipoDaConsultaBancaria || require('./intencoes').tipoConsultaBancaria)(texto);
+        if (consulta && consultasBancarias.has(consulta)) {
+          return executarConsultaBancaria({ origem: dados.origem, tipo: 'consulta_bancaria', consulta }, tarefa, responder, autorizado);
+        }
+      }
       tarefa.iniciarEntrega();
       if (arquivosDePedidos) { tarefa.arquivado(false); arquivosDePedidos.remover(id); }
       if (!texto) {
