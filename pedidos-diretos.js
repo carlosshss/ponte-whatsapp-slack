@@ -157,7 +157,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     // ocultar uma tarefa que aguarda autorização válida.
     for (const i of E.itens) conferirRecuperacao(i);
     const protegidos = new Set((estado.historicoAutorizacoes||[])
-      .filter(a=>a.situacao==='pendente' && a.ate>agora()).map(a=>a.pedido));
+      .filter(a=>(a.situacao==='pendente' && a.ate>agora()) || a.situacao==='consumida').map(a=>a.pedido));
     const capacidade = Math.max(1,Math.trunc(Number(limiteHistorico))||40);
     const removiveis=E.itens.filter(i=>!['fila','rodando','retomavel'].includes(i.situacao) && !protegidos.has(i.id));
     const remover = Math.max(0,E.itens.length-capacidade+1);
@@ -203,28 +203,31 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
       void bombear();
     });
   }
+  function registrarCancelamento(item) {
+    item.cancelamentoPendente = true;
+    if (salvar(true)) return true;
+    delete item.cancelamentoPendente;
+    return false;
+  }
   function cancelarItem(item) {
     if (!item) return false;
     conferirRecuperacao(item);
     if (atual?.item === item && atual.cancelavel && !atual.controle.signal.aborted) {
-      item.cancelamentoPendente = true;
-      if (!salvar(true)) {
-        delete item.cancelamentoPendente;
-        return false; // não confirmar cancelamento que não sobreviveria a uma queda
-      }
+      if (!registrarCancelamento(item)) return false;
       delete item.cancelavel;
       atual.controle.abort();
       registrar(item, 'cancelamento_solicitado');
       return true;
     }
     if (item.situacao === 'retomavel') {
+      if (!registrarCancelamento(item)) return false;
       apagarPendente(item);
       marcar(item, 'cancelado');
       return true;
     }
     if (item.situacao !== 'fila') return false;
     const pos = fila.findIndex((j) => j.item === item);
-    if (pos < 0) return false;
+    if (pos < 0 || !registrarCancelamento(item)) return false;
     const [j] = fila.splice(pos, 1);
     clearTimeout(j.timer);
     apagarPendente(item);
