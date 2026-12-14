@@ -304,3 +304,69 @@ test('painel: /api/financeiro com o banco desconectado não inventa zero', async
     assert.equal(j.resumo.receitas.quantidade, 0);
   } finally { p.fechar(); }
 });
+
+// ---------- M02: matriz Fonte → Campo → Endpoint → Tela ----------
+test('painel: matriz de dados cobre tudo o que /api/dados devolve e só cita endpoints e telas que existem', async () => {
+  const { MATRIZ, markdown } = require('./painel-matriz');
+  const { criarPainel } = require('./painel');
+  const painel = criarPainel({ base: os.tmpdir(), estado: {}, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas: null, tiposAvisos: {}, host: '127.0.0.1', porta: 0 });
+  const d = await painel.dados();
+  const citados = new Set(MATRIZ.filter((m) => m.endpoint === '/api/dados' || m.endpoint.startsWith('/api/dados?')).map((m) => m.campo.split('.')[0].split(' ')[0]));
+  const faltam = Object.keys(d).filter((k) => !citados.has(k));
+  assert.deepEqual(faltam, [], 'campos de /api/dados sem linha na matriz: ' + faltam.join(', '));
+  const fonte = fs.readFileSync(path.join(__dirname, 'painel.js'), 'utf8');
+  for (const e of new Set(MATRIZ.map((m) => m.endpoint).filter(Boolean))) {
+    const rota = e.split('?')[0];
+    assert.ok(fonte.includes("'" + rota + "'") || fonte.includes('\\/api\\/' + rota.replace('/api/', '').replace(/\/$/, '')), 'endpoint inexistente em painel.js: ' + e);
+  }
+  const telas = new Set(require('./painel-web-destinos'));
+  for (const m of MATRIZ.filter((x) => x.tela)) assert.ok(telas.has(m.tela), 'tela inexistente: ' + m.tela + ' (' + m.campo + ')');
+  assert.ok(MATRIZ.filter((m) => m.exposicao === 'nenhuma').every((m) => m.nota), 'o que fica de fora diz o motivo');
+  assert.equal(fs.readFileSync(path.join(__dirname, 'PAINEL-MATRIZ.md'), 'utf8'), markdown(), 'PAINEL-MATRIZ.md está desatualizado: rode node painel-matriz.js --md');
+});
+
+// ---------- M06: central de tarefas ----------
+test('tarefas: cada origem recebe categoria, prioridade, prazo, responsável, próxima ação e as ações que existem de verdade', () => {
+  const { enriquecer } = require('./tarefas-central');
+  const trabalho = require('./painel-trabalho');
+  const agora = Date.parse('2026-12-14T15:00:00Z');
+  const estado = {
+    pedidosDiretos: { itens: [
+      { id: 'W1', tipo: 'consulta', canal: 'Meu', situacao: 'fila', criadoEm: agora - 1000, em: agora - 1000, cancelavel: true },
+      { id: 'W2', tipo: 'consulta', canal: 'Meu', situacao: 'encerrado', criadoEm: agora - 90000, em: agora - 90000 },
+    ] },
+    historicoAutorizacoes: [{ situacao: 'pendente', ate: agora + 3 * 3600000, pedido: 'W1' }],
+    pesquisas: { itens: { 1: { n: 1, tema: 'Cafeteira', situacao: 'rodando', origem: 'grupo', em: agora - 5000 } } },
+    compromissos: { itens: [{ id: 7, tipo: 'lembrete', texto: 'Ligar para o dentista', quando: new Date(agora + 86400000).toISOString() }] },
+  };
+  const dia = { contas: { aPagar: [{ n: 3, nome: 'Internet', data: '2026-12-10' }, { n: 4, nome: 'Água', data: '2026-12-14' }] } };
+  const bruto = trabalho.tarefasDoEstado(estado, [], { dia, agora });
+  const lista = enriquecer([...bruto, bruto[0]], { agora });
+  assert.equal(new Set(lista.map((t) => t.chave)).size, lista.length, 'sem repetição por origem+id');
+  const por = (id) => lista.find((t) => t.id === id);
+  const w1 = por('W1');
+  assert.equal(w1.categoria, 'Pedidos do WhatsApp');
+  assert.equal(w1.prioridade, 'alta', 'autorização que vence em menos de 24 h');
+  assert.equal(w1.responsavel, 'dono');
+  assert.equal(w1.prazo, agora + 3 * 3600000);
+  assert.equal(w1.registro, 'hoje/tarefas/W1');
+  assert.deepEqual(w1.acoes.cancelar, { onde: 'aqui', rota: '/api/tarefas/cancelar' });
+  assert.equal(w1.acoes.concluir, null, 'não finge poder concluir um pedido do WhatsApp');
+  assert.equal(por('W2').prioridade, 'baixa');
+  assert.equal(por('W2').responsavel, 'ninguem');
+  assert.equal(por('W2').acoes.cancelar, null);
+  assert.equal(por('P1').categoria, 'Pesquisas');
+  assert.equal(por('P1').responsavel, 'robo');
+  const lembrete = por('A7');
+  assert.equal(lembrete.categoria, 'Agenda');
+  assert.deepEqual([lembrete.acoes.concluir.acao, lembrete.acoes.adiar.acao, lembrete.acoes.cancelar.acao], ['agendaFeito', 'agendaMudar', 'agendaCancelar']);
+  assert.equal(por('C3').prioridade, 'alta', 'conta vencida');
+  assert.ok(por('C3').prazo < agora);
+  assert.equal(por('C4').prioridade, 'normal');
+  assert.equal(por('C3').acoes.concluir.acao, 'pagar');
+  assert.ok(lista.every((t) => t.proximaAcao && t.categoria && ['alta', 'normal', 'baixa'].includes(t.prioridade)));
+  const ordem = lista.map((t) => t.prioridade);
+  assert.deepEqual(ordem, [...ordem].sort((a, b) => ({ alta: 0, normal: 1, baixa: 2 }[a] - { alta: 0, normal: 1, baixa: 2 }[b])), 'prioridade alta primeiro');
+  assert.deepEqual(enriquecer(null), []);
+  assert.deepEqual(enriquecer([null, 5, undefined]), []);
+});

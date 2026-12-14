@@ -271,7 +271,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
   }
 
   function tarefasPainel(dia = casa?.dados()) {
-    return require('./painel-trabalho').tarefasDoEstado(estado, melhoriasLista(), { dia, conversas: conversasPainel(), encomendas: encomendasPainel() });
+    return require('./tarefas-central').enriquecer(require('./painel-trabalho').tarefasDoEstado(estado, melhoriasLista(), { dia, conversas: conversasPainel(), encomendas: encomendasPainel() }));
   }
   function buscarPainel(p) {
     const q = String(p.q || '').trim().slice(0, 80);

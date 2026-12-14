@@ -3291,12 +3291,25 @@ function detalheDoPedido(d, id) {
           i.pedido && i.pedido !== id ? atalho('hoje/tarefas/' + i.pedido, 'Abrir pedido ' + i.pedido) : null)))) : null];
 }
 
+const RESPONSAVEIS = { dono: 'Você decide', robo: 'A Ponte cuida', ia: 'Uma IA está desenvolvendo', ninguem: '' };
+const ROTULO_ACAO = { concluir: 'Concluir', adiar: 'Adiar', cancelar: 'Cancelar' };
+/** Categoria, prioridade, prazo, responsável e as ações que a origem realmente oferece (P1/M06). */
+function marcasDaTarefa(t) {
+  if (!t.categoria) return null;
+  const marcas = [etiqueta(t.categoria, 'neutro')];
+  if (t.prioridade === 'alta' && t.ativo) marcas.push(etiqueta('Prioridade alta', 'atencao'));
+  if (RESPONSAVEIS[t.responsavel]) marcas.push(etiqueta(RESPONSAVEIS[t.responsavel], 'info'));
+  const acoes = Object.entries(t.acoes || {}).filter(([k, v]) => ROTULO_ACAO[k] && v && v.onde === 'registro').map(([k]) => ROTULO_ACAO[k]);
+  return el('div', { class: 'marcas' }, marcas, t.prazo ? el('span', { class: 'suave' }, 'Prazo ' + quandoLeitura(t.prazo)) : null,
+    acoes.length ? el('span', { class: 'suave' }, 'No registro: ' + acoes.join(', ').toLowerCase()) : null);
+}
 function abaTarefas(d, id) {
   if (id) return detalheDoPedido(d, id);
   const itens = d.tarefas || [];
   const linhas = itens.map(t => ({ termo: [t.id,t.titulo,t.origem,t.canal,t.cancelamentoPendente?'Cancelamento solicitado':'',ROTULO_TAREFA[t.situacao] || t.situacao].join(' '), tipo: t.ativo ? 'ativas' : 'historico',
     no: el('article',{class:'item'},el('div',{class:'linha'},el('strong',{},t.titulo || t.id),etiqueta(t.cancelamentoPendente ? 'Cancelamento solicitado' : ROTULO_TAREFA[t.situacao] || t.situacao,t.ativo?'aviso':'neutro')),
       el('p',{class:'suave'},[t.origem,t.canal,t.id,t.em ? quandoLeitura(t.em):''].filter(Boolean).join(' · ')),
+      marcasDaTarefa(t),
       t.autorizacoesPendentes ? el('p',{class:'suave'},quantidade(t.autorizacoesPendentes,'autorização pendente','autorizações pendentes')+' · vence '+quandoLeitura(t.prazoAutorizacao)) : null,
       t.recuperavelAte != null ? el('p',{class:'suave'},'Recuperação até '+quandoLeitura(t.recuperavelAte)) : null,
       t.proximo ? el('p',{class:'suave'},t.proximo):null,t.destino ? atalho(t.destino,'Abrir registro'):null,
