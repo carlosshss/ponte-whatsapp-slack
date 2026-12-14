@@ -477,7 +477,7 @@ function navegadorDeMentira({ paginas = {}, textos = {}, clicaveis = new Set() }
         html: async () => paginas[atual]?.html ?? paginas[registro.urls.at(-1)]?.html ?? '',
         textoDe: async (sel) => textos[sel] ?? 'Adicionar ao carrinho',
         clicar: async (sel) => { if (!clicaveis.has(sel)) return false; registro.cliques.push(sel); return true; },
-        definirQuantidade: async (sel, q) => { registro.cliques.push('qtd:' + q); },
+        definirQuantidade: async (sel, q) => { registro.cliques.push('qtd:' + q); return true; },
         contar: async () => 2,
       },
     };
@@ -548,8 +548,8 @@ test('C10 conector: adiciona ao carrinho com a sessão guardada e NUNCA clica em
   const nav2 = criarNavegador({ base, lancar: final.lancar, senha: 'senha-t' });
   await assert.rejects(nav2.prepararCheckout('amazon'), (e) => e.codigo === 'ACAO_FINAL');
   assert.deepEqual(final.registro.cliques, []);
-  // botão neutro ("Fechar pedido"): avança até a conferência e para
-  const neutro = navegadorDeMentira({ paginas: { [LOJAS.amazon.carrinho]: { html: '<html>c</html>' } }, clicaveis, textos: { [passos.continuarCompra]: 'Fechar pedido' } });
+  // botão ambíguo também não pode avançar: somente continuar até a conferência
+  const neutro = navegadorDeMentira({ paginas: { [LOJAS.amazon.carrinho]: { html: '<html>c</html>' } }, clicaveis, textos: { [passos.continuarCompra]: 'Continuar para checkout' } });
   const pronto = await criarNavegador({ base, lancar: neutro.lancar, senha: 'senha-t' }).prepararCheckout('amazon');
   assert.equal(pronto.pronto, true);
   assert.equal(pronto.homologado, false, 'seletores ainda não validados em conta real');
@@ -560,8 +560,8 @@ test('C01 conector: usa o limitador "navegador" (uma operação por vez) e respe
   const { criarNavegador, ACAO_FINAL } = require('./marketplaces/navegador');
   const { criarLimitador } = require('./limitador');
   const { LOJAS } = require('./marketplaces/lojas');
-  for (const rotulo of ['Finalizar compra', 'Pagar agora', 'Comprar agora', 'Confirmar pedido', 'Place your order']) assert.match(rotulo, ACAO_FINAL);
-  for (const rotulo of ['Adicionar ao carrinho', 'Fechar pedido', 'Continuar']) assert.doesNotMatch(rotulo, ACAO_FINAL);
+  for (const rotulo of ['Finalizar compra', 'Pagar agora', 'Comprar agora', 'Confirmar pedido', 'Fechar pedido', 'Place your order']) assert.match(rotulo, ACAO_FINAL);
+  for (const rotulo of ['Adicionar ao carrinho', 'Continuar para checkout', 'Continuar']) assert.doesNotMatch(rotulo, ACAO_FINAL);
   const limitador = criarLimitador({ limites: { navegador: 1 } });
   let ativos = 0, maximo = 0;
   const lancar = async () => {
@@ -928,4 +928,155 @@ test('P2 R1: pesquisa concorrente da mesma origem não abre outra loja nem reuti
   assert.deepEqual(p.vigentes('painel:a'),[]);
   soltar({ ofertas: [] });
   await primeira;
+});
+
+
+// P2 R1–R7: regressões adicionais; execução oficial no S20.
+test('P2 R1: prazo global preserva primeira loja e não inicia a terceira após cancelar a segunda', async()=>{
+  const {criarPesquisaLojas}=require('./compras-pesquisa');
+  const chamadas=[];
+  const p=criarPesquisaLojas({prazoMs:40,navegador:{pesquisar:async(loja,q,{sinal})=>{
+    chamadas.push(loja);
+    if(loja==='amazon')return new Promise(()=>{});
+    return {ofertas:[{loja,link:'https://produto.mercadolivre.com.br/MLB-123456789',titulo:'Café',preco:2000}]};
+  }}});
+  const r=await p.pesquisar('café','painel:a');
+  assert.deepEqual(chamadas,['mercadoLivre','amazon']);
+  assert.equal(r.ofertas.length,1);
+  assert.deepEqual(r.lojas.map(x=>x.situacao),['consultada','prazo_excedido','prazo_excedido']);
+});
+
+test('P2 R1/R6: cancelamento durante inicialização não libera vaga até fechar navegador tardio', async t=>{
+  const {criarNavegador}=require('./marketplaces/navegador');
+  const {criarLimitador}=require('./limitador');
+  const {LOJAS}=require('./marketplaces/lojas');
+  const lim=criarLimitador({limites:{navegador:1}});
+  let soltar, iniciou, abertos=0, fechados=0;
+  const inicio=new Promise(ok=>{iniciou=ok;});
+  const sessao=()=>({fechar:async()=>{fechados++;},pagina:{ir:async()=>{},url:async()=>LOJAS.amazon.busca('café'),html:async()=>'<html></html>'}});
+  const nav=criarNavegador({base:pastaTemporaria(t),limitador:lim,lancar:async()=>{
+    abertos++;
+    if(abertos===1){iniciou();return new Promise(ok=>{soltar=()=>ok(sessao());});}
+    return sessao();
+  }});
+  const controle=new AbortController();
+  const primeira=nav.pesquisar('amazon','café',{sinal:controle.signal});
+  await inicio;controle.abort();
+  await assert.rejects(primeira,e=>e.codigo==='PRAZO');
+  const segunda=nav.pesquisar('amazon','café');
+  await new Promise(setImmediate);
+  assert.equal(abertos,1);
+  soltar();await segunda;
+  assert.equal(abertos,2);assert.equal(fechados,2);
+});
+
+test('P2 R1/R4: sessão não aceita nomes arbitrários nem caminhos externos',t=>{
+  const s=require('./marketplaces/sessao'),base=pastaTemporaria(t);
+  for(const loja of ['../fora','constructor','__proto__']){
+    assert.throws(()=>s.carregar(base,loja,'senha-t'),/Loja desconhecida/);
+    assert.throws(()=>s.remover(base,loja),/Loja desconhecida/);
+  }
+});
+
+test('P2 R2: moeda estrangeira e disponibilidade desconhecida não são confirmação de compra',()=>{
+  const {extrairOfertas}=require('./marketplaces/extrair');
+  const ofertas=extrairOfertas(jsonLd([{ '@type':'Product',name:'A',offers:{price:10,priceCurrency:'USD',availability:'PreOrder'} },
+    {'@type':'Product',name:'B',offers:{price:20,priceCurrency:'BRL',availability:'https://schema.org/InStock'}}]));
+  assert.equal(ofertas[0].preco,null);assert.equal(ofertas[0].disponivel,null);
+  assert.equal(ofertas[1].preco,2000);assert.equal(ofertas[1].disponivel,true);
+  const {idExterno}=require('./compras-normalizacao');
+  assert.equal(idExterno('http://www.amazon.com.br/dp/B08N5WRWNW'),null);
+});
+
+test('P2 R2: histórico deduplica leitura diária e não anuncia melhor custo sem equivalência e frete',()=>{
+  const I=require('./compras-inteligencia');
+  const em=1700000000000;
+  const o={id:'a',loja:'amazon',nome:'Café 500g',url:'https://www.amazon.com.br/dp/B08N5WRWNW',preco:2000,frete:null,taxas:null,idExterno:{id:'B08N5WRWNW'},leitura:em,disponivel:true};
+  const h=I.registrarPrecos([], [o],em);
+  assert.equal(I.registrarPrecos(h,[o],em+1000).length,1);
+  assert.equal(I.registrarPrecos(h,[{...o,preco:1900}],em+1000).length,2);
+  const r=I.avaliar('café 500g',[o]);
+  assert.equal(r.recomendacao,null);assert.equal(r.resultados[0].custo.completo,false);
+  assert.equal(I.otimizar([{id:1,qtd:2,oferta:o}],[o],em).totalEstimado,null);
+  const completo={...o,frete:500,taxas:0};
+  assert.equal(I.otimizar([{id:1,qtd:2,oferta:completo}],[completo],em).totalEstimado,5000);
+});
+
+test('P2 R3: revisão ao vivo é persistida, exige mesma sessão, libera só links e não repete autorização',async()=>{
+  const {criarCompras}=require('./compras');
+  const em=1700000000000,origem='painel:a',estado={};
+  const o={loja:'amazon',link:'https://www.amazon.com.br/dp/B08N5WRWNW',titulo:'Café 500g',preco:2000,vendedor:'Loja X',disponivel:true,idExterno:{id:'B08N5WRWNW'}};
+  let consultas=0;
+  const compras=criarCompras({estado,salvarEstado:()=>true,agora:()=>em,navegador:{
+    pesquisar:async loja=>({ofertas:loja==='amazon'?[o]:[]}),
+    lerAnuncio:async()=>{consultas++;return {anuncio:o};}
+  }});
+  const r=await compras.buscarAoVivo('café',origem);
+  assert.equal(compras.acao({acao:'adicionar',oferta:r.ofertasAoVivo[0].id,qtd:1,revisao:0},origem).ok,true);
+  const p=compras.acao({acao:'preparar',revisao:1},origem);
+  assert.equal(p.ok,true);
+  const autorizar=()=>compras.acao({acao:'autorizar',pedido:p.id},origem);
+  assert.equal(autorizar().ok,false);
+  assert.equal((await compras.verificarRevisao(p.id,'painel:b')).ok,false);
+  assert.equal(consultas,0);
+  assert.equal((await compras.verificarRevisao(p.id,origem)).ok,true);
+  const a=autorizar();
+  assert.equal(a.ok,true);assert.deepEqual(a.links,[o.link]);
+  assert.equal(autorizar().ok,false);
+  const salvo=estado.compras.pedidos[0];
+  assert.equal(salvo.situacao,'checkout_assistido');
+  assert.equal(salvo.conferenciaViva.transacao.estado,'autorizado');
+  assert.equal(salvo.registros.length,0);
+  const visao=require('./compras-pedidos').revisar(salvo,origem,em);
+  assert.equal(visao.conferenciaViva.transacao,undefined);
+});
+
+test('P2 R4: alteração após aprovação e estoque desconhecido impedem execução',()=>{
+  const T=require('./compras-transacao');
+  let t=T.pedirAutorizacao(nova(),{origem:'dono',agora:1000});
+  t=T.autorizar(t,{codigo:t.autorizacao.codigo,origem:'dono',agora:1500});
+  assert.equal(T.podeExecutar({...t,total:99999},1600).ok,false);
+  assert.equal(T.podeExecutar(t,601000).ok,false);
+  const r=T.revalidar(t,{itens:[{id:'a',preco:5000,vendedor:'Loja X',qtd:3}],total:10000,enderecoHash:'h1',pagamento:'pix'});
+  assert.equal(r.ok,false);
+  assert.ok(r.mudancas.some(m=>m.campo==='estoque'));
+  assert.ok(r.mudancas.some(m=>m.campo==='quantidade'));
+});
+
+test('P2 R3/R4: pedido removido do histórico não reaparece como nova compra no Gmail',()=>{
+  const {anotarSugestao,registroExiste}=require('./compras-pedidos');
+  const atual={pedidos:Array.from({length:100},(_,i)=>({id:'p'+i,situacao:'pedido_anotado',registros:[{loja:'amazon',numero:'ORDER'+i,situacao:'recebido'}]}))};
+  const r=anotarSugestao(atual,{loja:'amazon',numero:'NOVO',em:1},10);
+  assert.equal(r.ok,true);assert.equal(r.proximo.pedidos.length,100);
+  assert.equal(registroExiste(r.proximo,'amazon','ORDER0'),true);
+  assert.equal(anotarSugestao(r.proximo,{loja:'amazon',numero:'ORDER0'},11).ok,false);
+});
+
+test('P2 R4: logs ocultam cabeçalho com vários cookies e senha com espaços',()=>{
+  const {redigir}=require('./redigir');
+  assert.equal(redigir('Cookie: session=segredo; outro=valor'), 'Cookie: [oculto]');
+  const texto=redigir('{"senha":"frase de teste com espaços"}');
+  assert.equal(texto,'{"senha":"[oculto]"}');
+});
+
+test('P2 R5: alerta de duplicidade exige lançamentos distintos e não altera os gastos',()=>{
+  const {duplicidades}=require('./alertas-proativos');
+  const g=[gastoDe(1,'Loja X','2026-12-14',30),gastoDe(2,'Loja X','2026-12-14',30)];
+  const antes=JSON.stringify(g);
+  assert.equal(duplicidades(g,'2026-12-14').length,1);
+  assert.equal(duplicidades([g[0],{...g[1],pluggyId:g[0].pluggyId}],'2026-12-14').length,0);
+  assert.equal(JSON.stringify(g),antes);
+});
+
+test('P2 R6: cancelar rotina não libera a fila até o executor encerrar',async()=>{
+  const {criarAgendador}=require('./agendador');
+  let soltar,sinal,segundo=0,em=1000;
+  const estado={},a=criarAgendador({estado,salvarEstado:()=>true,log:()=>{},agora:()=>em});
+  a.incluir('a',{nome:'A',intervalo:10000,atraso:0,fila:'mesma',executar:s=>{sinal=s;return new Promise(ok=>{soltar=ok;});}});
+  a.incluir('b',{nome:'B',intervalo:10000,atraso:0,fila:'mesma',executar:async()=>{segundo++;}});
+  a.tique();assert.equal(a.cancelar('a'),true);assert.equal(sinal.aborted,true);
+  a.tique();assert.equal(segundo,0);assert.equal(estado.rotinas.a.aguardaEncerramento,true);
+  soltar();await new Promise(setImmediate);
+  assert.equal(estado.rotinas.a.situacao,'cancelada');
+  a.tique();await new Promise(setImmediate);assert.equal(segundo,1);
 });
