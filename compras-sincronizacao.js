@@ -1,0 +1,81 @@
+'use strict';
+// P2: protocolo conservador de sincronização. Apenas adiciona itens faltantes,
+// nunca remove itens existentes, nunca inicia checkout ou pagamento.
+const {createHash}=require('node:crypto');
+const {idExterno}=require('./compras-normalizacao');
+const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const lojas=['amazon','mercadoLivre','shopee'];
+const erro=texto=>({ok:false,texto});
+const chave=i=>JSON.stringify([i.id,i.vendedor,i.variante]);
+function validarLinhas(loja,linhas){
+  if(!Array.isArray(linhas)||linhas.length>50)return null;
+  const mapa=new Map();
+  for(const i of linhas){
+    if(!i||typeof i.id!=='string'||!i.id||typeof i.vendedor!=='string'||!i.vendedor||
+       typeof i.variante!=='string'||!i.variante||!Number.isSafeInteger(i.qtd)||i.qtd<1||i.qtd>99||
+       !Number.isSafeInteger(i.preco)||i.preco<1)return null;
+    const k=chave(i);
+    if(mapa.has(k))return null;
+    mapa.set(k,{id:i.id,vendedor:i.vendedor,variante:i.variante,qtd:i.qtd,preco:i.preco});
+  }
+  return mapa;
+}
+function planejar(p,loja,leitura){
+  if(!lojas.includes(loja)||!p||!Array.isArray(p.itens))return erro('Revisão inválida.');
+  if(leitura?.loja!==loja||leitura.homologado!==true||leitura.inventarioConfirmado!==true||leitura.bloqueio)return erro('Inventário externo ainda não homologado.');
+  const antes=validarLinhas(loja,leitura.linhas);
+  if(!antes)return erro('Inventário externo incompleto.');
+  const desejados=p.itens.filter(i=>i.oferta?.loja===loja).map(i=>{
+    const o=i.oferta;return {id:idExterno(o.url)?.id,vendedor:o.vendedor,variante:o.variante,qtd:i.qtd,preco:o.preco,url:o.url};
+  });
+  if(!desejados.length)return erro('Nenhum item desta loja na revisão.');
+  const alvo=validarLinhas(loja,desejados);
+  if(!alvo)return erro('Identidade, variante, quantidade ou vendedor da revisão não confirmados.');
+  const faltantes=[];
+  for(const [k,i] of antes){
+    const d=alvo.get(k);
+    if(!d||i.qtd>d.qtd||i.preco!==d.preco)return erro('O carrinho externo tem produtos, quantidades ou valores diferentes. Confira na loja.');
+  }
+  for(const i of desejados){
+    const qtd=i.qtd-(antes.get(chave(i))?.qtd||0);
+    if(qtd>0)faltantes.push({...i,qtd});
+  }
+  const ordenar=m=>[...m.entries()].sort(([a],[b])=>a.localeCompare(b));
+  return {ok:true,faltantes,antes:ordenar(antes),alvo:ordenar(alvo),
+    escopo:hash([p.id,p.revisao,loja,ordenar(antes),ordenar(alvo),faltantes])};
+}
+function corresponde(loja,leitura,esperado){
+  if(leitura?.loja!==loja||!leitura.homologado||!leitura.inventarioConfirmado||leitura.bloqueio)return false;
+  const m=validarLinhas(loja,leitura.linhas);
+  return !!m&&JSON.stringify([...m.entries()].sort(([a],[b])=>a.localeCompare(b)))===JSON.stringify(esperado);
+}
+/** preparar e persistir são fornecidos pelo orquestrador. A barreira é obrigatória
+ * mesmo se o processo cair entre o clique e a leitura posterior. */
+async function executar({pedido,loja,escopo,nav,persistir,autorizado=()=>false}){
+  if(!autorizado())return erro('Autorização indisponível.');
+  if(typeof nav?.lerCarrinho!=='function'||typeof nav?.adicionarVerificado!=='function')return erro('Conector de sincronização ainda não homologado.');
+  let plano;
+  try{plano=planejar(pedido,loja,await nav.lerCarrinho(loja));}
+  catch{return erro('Não consegui conferir o carrinho externo.');}
+  if(!plano.ok||plano.escopo!==escopo||!autorizado())return erro('O carrinho, a revisão ou a autorização mudou. Refaça a conferência.');
+  if(!plano.faltantes.length)return {ok:true,situacao:'ja_corresponde',texto:'O carrinho já corresponde à revisão. Nenhum clique executado.'};
+  // Só depois de gravar a barreira se permite qualquer ação de escrita externa.
+  persistir({situacao:'executando',escopo,loja});
+  const esperado=new Map(plano.antes);
+  try{
+    for(const i of plano.faltantes){
+      if(!autorizado()||!corresponde(loja,await nav.lerCarrinho(loja),[...esperado.entries()].sort(([a],[b])=>a.localeCompare(b))))throw Error('mudou');
+      const resposta=await nav.adicionarVerificado(loja,i,{autorizado});
+      if(resposta?.ok!==true)throw Error('resultado desconhecido');
+      const k=chave(i),ant=esperado.get(k);
+      esperado.set(k,{id:i.id,vendedor:i.vendedor,variante:i.variante,qtd:(ant?.qtd||0)+i.qtd,preco:i.preco});
+      if(!corresponde(loja,await nav.lerCarrinho(loja),[...esperado.entries()].sort(([a],[b])=>a.localeCompare(b))))throw Error('resultado desconhecido');
+    }
+    persistir({situacao:'conferido',escopo,loja});
+    return {ok:true,situacao:'conferido',texto:'Itens conferidos no carrinho externo. Confira o total e conclua manualmente na loja.'};
+  }catch{
+    try{persistir({situacao:'indeterminado',escopo,loja});}catch{/* barreira anterior continua gravada */}
+    return {ok:false,situacao:'indeterminado',texto:'Resultado externo desconhecido. Não repita; confira diretamente na loja.'};
+  }
+}
+module.exports={planejar,executar,corresponde};
