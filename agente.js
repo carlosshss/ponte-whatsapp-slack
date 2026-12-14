@@ -626,7 +626,7 @@ function criarAgente(d) {
    * Consultas que valem no grupo "Meu" E no número de avisos: status, ajuda, pesquisas a fundo e contatos.
    * t = texto normalizado sem pontuação final; bruto = como foi escrito. Devolve texto, true (já respondeu) ou null.
    */
-  async function comandoMeta(t, bruto) {
+  async function comandoMeta(t, bruto, origemPesquisa = null) {
     if (/^(status|situacao|pendencias?)$/.test(t)) return textoStatus();
     const tema = u.pedidoDeAjuda(bruto == null ? t : bruto);
     if (tema !== null) return u.textoAjuda(tema, { perfis: descreverPerfis(), conversas: Object.keys(estado.missoes) });
@@ -636,7 +636,7 @@ function criarAgente(d) {
     if (pedidoEmpresa) { const r = await cobrarOuReabrir(pedidoEmpresa[1], pedidoEmpresa[2]); if (r) return r; }
     if (d.pastaRelatorios || d.investigador) { // "pesquisas", "pesquisa 3 cancelar"...
       const inv = pesquisas();
-      const r = inv ? await inv.comando(t) : null;
+      const r = inv ? await inv.comando(t, origemPesquisa || 'grupo') : null;
       if (r) return r;
     }
     if (d.agenda) {
@@ -756,6 +756,21 @@ function criarAgente(d) {
         }
         const r = d.agendamento?.(m.body, origem) || d.consultaLocal?.(m.body, origem) || d.comandoCompras?.(m.body, origem) || await d.lembreteNatural?.(m.body);
         if (r) { tratadas.add(idDe(m)); await noGrupo(r, { citar: idDe(m) }); continue; }
+        const responderPedido = (texto) => noGrupo(texto, { citar: idDe(m), soGrupo: true, grupoEsperado: grupoAtual });
+        const autorizadoPedido = () => grupoId === grupoAtual;
+        const retomada = retomarAnexoDireto(m.body, responderPedido, origem, autorizadoPedido);
+        const filaDireta = retomada || pedidosDiretos.comando(m.body, origem);
+        if (filaDireta) {
+          tratadas.add(idDe(m));
+          if (filaDireta !== true) await responderPedido(filaDireta);
+          continue;
+        }
+        const tipoDaConsulta = d.tipoDaConsultaBancaria?.(m.body);
+        if (tipoDaConsulta) {
+          tratadas.add(idDe(m));
+          receberConsultaBancaria(tipoDaConsulta, idDe(m), responderPedido, origem, autorizadoPedido);
+          continue;
+        }
       }
       const rapido = m.isForwarded || m._data?.isForwarded || m.hasQuotedMsg ? null : respostaRapida(m.body);
       if (rapido) {
@@ -1297,7 +1312,51 @@ function criarAgente(d) {
     }, responder, { tipo: 'audio', mensagemId: msg.id?._serialized, cancelavel: true });
   }
 
-  function retomarAnexoDireto(texto, responder, origem, autorizado, somenteAudio = false) {
+  const consultasBancarias = new Set(['saldo', 'extrato', 'fluxo', 'assinaturas', 'balanco']);
+  const tiposDoBalcaoBasico = ['audio', 'consulta_bancaria'];
+
+  async function executarConsultaBancaria(dados, tarefa, responder, autorizado) {
+    try {
+      tarefa.sinal.throwIfAborted();
+      if (!autorizado()) return { situacao: arquivosDePedidos ? 'retomavel' : 'interrompido' };
+      let texto;
+      try { texto = await d.leituraBancaria(dados.consulta, tarefa.sinal); }
+      catch {
+        if (!tarefa.sinal.aborted && autorizado()) await responder('O banco está indisponível agora.' + (arquivosDePedidos ? ' Para consultar mais tarde, escreva *retomar pedido ' + tarefa.id + '*.' : ' Tente novamente mais tarde.'));
+        return { situacao: arquivosDePedidos ? 'retomavel' : 'falhou' };
+      }
+      if (!autorizado()) return { situacao: arquivosDePedidos ? 'retomavel' : 'interrompido' };
+      tarefa.iniciarEntrega();
+      if (arquivosDePedidos) { tarefa.arquivado(false); arquivosDePedidos.remover(tarefa.id); }
+      if (typeof texto !== 'string' || !texto.trim()) {
+        await responder('A leitura do banco está indisponível. Confira a conexão Pluggy.');
+        return { situacao: 'nao_executado' };
+      }
+      const r = await responder(texto);
+      return r === false || r?.entregue === false ? { situacao: 'parcial' } : undefined;
+    } finally {
+      if (arquivosDePedidos && tarefa.sinal.aborted) {
+        tarefa.arquivado(false);
+        arquivosDePedidos.remover(tarefa.id);
+      }
+    }
+  }
+
+  function receberConsultaBancaria(consulta, mensagemId, responder, origem, autorizado) {
+    if (!consultasBancarias.has(consulta) || typeof d.leituraBancaria !== 'function' || !origem || !autorizado()) return;
+    pedidosDiretos.adicionar(origem, async (enviar, tarefa) => {
+      if (!autorizado()) return { situacao: 'interrompido' };
+      const dados = { origem, tipo: 'consulta_bancaria', consulta };
+      if (arquivosDePedidos) {
+        arquivosDePedidos.gravar(tarefa.id, dados);
+        tarefa.arquivado(true);
+      }
+      return executarConsultaBancaria(dados, tarefa, enviar, autorizado);
+    }, responder, { tipo: 'consulta_bancaria', mensagemId, cancelavel: true })
+      .catch(() => Promise.resolve(responder('Não consegui confirmar a consulta. Confira *pedidos whatsapp*.')).catch(() => {}));
+  }
+
+  function retomarAnexoDireto(texto, responder, origem, autorizado, balcaoBasico = false) {
     const m = String(texto).trim().match(/^retomar pedido (W[1-9]\d*)[.!?]?$/i);
     if (!m || !origem || !autorizado()) return null;
     const id = m[1].toUpperCase();
@@ -1306,12 +1365,15 @@ function criarAgente(d) {
       const dados = arquivosDePedidos?.ler(id);
       if (!dados || dados.origem !== origem) {
         tarefa.arquivado(false);
-        await enviar('O arquivo expirou ou está indisponível. Reenvie o áudio ou o documento.');
+        await enviar('O pedido expirou ou está indisponível. Envie o pedido original novamente.');
         return { situacao: 'nao_executado' };
+      }
+      if (dados.tipo === 'consulta_bancaria' && consultasBancarias.has(dados.consulta) && d.leituraBancaria) {
+        return executarConsultaBancaria(dados, tarefa, enviar, autorizado);
       }
       return dados.tipo === 'audio' ? transcreverAudioDireto(dados, tarefa, enviar, autorizado) :
         lerAnexoDireto(dados, tarefa, enviar, autorizado, true);
-    }, responder, somenteAudio);
+    }, responder, balcaoBasico ? tiposDoBalcaoBasico : null);
     if (!pedido) return 'Esse pedido ainda está em execução, saiu da fila ou não pode ser retomado nesta conversa.';
     pedido.catch(() => responder('Não consegui concluir a leitura. Consulte *pedido ' + id + '*.').catch(() => {}));
     return true;
@@ -2147,9 +2209,10 @@ ${descreverPerfis()}`);
     receberArquivoDireto,
     retomarAnexoDireto,
     receberAudioDireto,
+    receberConsultaBancaria,
     confirmacaoDireta,
     cancelarPedidoPeloPainel: pedidosDiretos.cancelarPeloPainel,
-    comandoPedidoDireto: (texto, canal, somenteAudio) => pedidosDiretos.comando(texto, canal, somenteAudio),
+    comandoPedidoDireto: (texto, canal, balcaoBasico) => pedidosDiretos.comando(texto, canal, balcaoBasico ? tiposDoBalcaoBasico : null),
     comandoPesquisaDireta: (texto, origem) => origem ? pesquisas()?.comando(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), origem) : null,
     pesquisas,
     ativo,
