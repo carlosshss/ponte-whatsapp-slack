@@ -5904,7 +5904,7 @@ test('publicação do chat: edição que falhou volta para a fila e pode ser pub
     assert.ok(deNovo.em > falhou.em);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
-test('publicação do chat: desfecho grava mesmo com a fila avançada; estado intermediário continua exigindo a versão', () => {
+test('publicação do chat: revisão protege também o desfecho e a nova tentativa', () => {
   const fs = require('fs'), path = require('path'), os = require('os');
   const { criarPublicacoesChat } = require('./publicacoes-chat');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-desfecho-'));
@@ -5918,8 +5918,17 @@ test('publicação do chat: desfecho grava mesmo com a fila avançada; estado in
     const fila = criarPublicacoesChat(opcoes);
     const p = fila.solicitar(id, true);
     assert.throws(() => fila.atualizar(id, { recebidoEm: p.em + 99, situacao: 'testando', texto: 'x' }), /mudou/);
-    const publicada = fila.atualizar(id, { recebidoEm: p.em + 99, situacao: 'publicada', texto: 'no ar' });
-    assert.equal(publicada.situacao, 'publicada', 'o desfecho registra mesmo com a fila avançada');
+    assert.throws(() => fila.atualizar(id, { recebidoEm: p.em + 99, situacao: 'publicada', texto: 'no ar' }), /mudou/);
+    const falha = fila.atualizar(id, { recebidoEm: p.em, situacao: 'falhou', texto: 'erro' });
+    const nova = fila.solicitar(id, true);
+    assert.ok(nova.em > falha.em);
+    for (const situacao of ['integrando', 'falhou', 'publicada', 'rejeitada']) {
+      assert.throws(() => fila.atualizar(id, { recebidoEm: p.em, situacao, texto: 'execução antiga' }), /mudou/);
+    }
+    assert.equal(fila.estado(id).situacao, 'fila');
+    const publicada = fila.atualizar(id, { recebidoEm: nova.em, situacao: 'publicada', texto: 'no ar' });
+    assert.equal(publicada.situacao, 'publicada');
+    assert.throws(() => fila.atualizar(id, { recebidoEm: publicada.em, situacao: 'integrando', texto: 'indevido' }), /mudou/);
     assert.equal(fila.fila().length, 0);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
@@ -5948,6 +5957,33 @@ test('publicação do chat: pedir de novo durante o trabalho não reinicia a fil
     agora += 1000;
     assert.equal(fila.solicitar(id, true).situacao, 'fila', 'depois de falhar, publicar de novo volta para a fila');
     assert.ok(falhou.em < fila.fila()[0].em || true);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+test('publicador do chat: 409 da fila não vira falha nem continua com revisão alheia', async () => {
+  const fs = require('fs'), path = require('path'), os = require('os');
+  const { criarPublicador } = require('./publicador-chat');
+  const { AUTORIZACAO } = require('./publicacoes-chat');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-fila-409-'));
+  const p = { id: '66001200-1212-1212-1212-121212121212', ia: 'deepseek',
+    base: '1234567890', autorizacao: AUTORIZACAO, situacao: 'fila', em: 10 };
+  const chamadas = [];
+  const executar = async (exe, args, o) => {
+    if (exe === 'ssh' && args.at(-1).includes(' versao')) return '{"commit":"1234567890"}';
+    if (exe === 'git' && args[0] === 'symbolic-ref') return 'master';
+    if (exe === 'git' && args[0] === 'status') return '';
+    if (exe === 'git' && args[0] === 'rev-parse') return '1234567890';
+    if (exe === 'ssh' && args.at(-1).includes(' atualizar ')) {
+      chamadas.push(JSON.parse(o.input));
+      throw Object.assign(new Error('A publicação mudou. Recarregue a fila.'), { codigo: 3 });
+    }
+    throw new Error('Operação inesperada: ' + args.join(' '));
+  };
+  try {
+    const publicador = criarPublicador({ base: tmp, pasta: path.join(tmp, 'work'), executar, local: false });
+    await assert.rejects(publicador.processar(p), /A publicação mudou/);
+    assert.equal(chamadas.length, 1, 'não repete com revisão alheia nem marca falhou');
+    assert.equal(chamadas[0].situacao, 'integrando');
+    assert.equal(chamadas[0].recebidoEm, 10);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 test('publicador do chat: integra uma correção, testa antes de mover o master e solicita só os reinícios afetados', async () => {

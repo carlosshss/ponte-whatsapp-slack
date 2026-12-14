@@ -1454,7 +1454,8 @@ function andamentoPublicacao(edicao, chat) {
   if (!p) return botaoPublicacao('Publicar edição');
   return el('div', { class: 'chat-publicacao' },
     el('p', { role: 'status' }, el('strong', {}, ESTADOS_PUBLICACAO[p.situacao] || 'Publicação'), ' · ', p.texto),
-    p.situacao === 'fila' && chat.publicadorAtivo === false ? el('p', { class: 'suave' }, 'A publicação será retomada quando o computador estiver online.') : null,
+    p.situacao === 'fila' && chat.publicadorAtivo === false ? el('p', { class: 'suave' }, 'A publicação será retomada quando o publicador do servidor voltar a responder.') : null,
+    p.situacao === 'falhou' ? el('div', { class: 'botoes' }, botaoPublicacao('Tentar novamente')) : null,
     p.situacao === 'conflito' ? el('div', { class: 'botoes' },
       botaoPublicacao('Aceitar trechos da edição', 'tarefa'), botaoPublicacao('Manter trechos atuais', 'atual'),
       botaoPublicacao('Tentar com Opus', 'tentar'), botaoPublicacao('Rejeitar', 'rejeitar')) : null);
