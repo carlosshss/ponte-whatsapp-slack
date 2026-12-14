@@ -11,9 +11,10 @@
 const { normalizarOpcao } = require('./util');
 
 const p2 = (n) => String(n).padStart(2, '0');
-const brl = (v) => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const brl = (v) => (typeof v === 'number' || (typeof v === 'string' && /^-?\d+(?:\.\d+)?$/.test(v.trim()))) && Number.isFinite(Number(v))
+  ? 'R$ ' + Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : 'Valor indisponível';
 const curto = (s, n = 45) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
-const diaMes = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
+const diaMes = (iso) => typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : 'data indisponível';
 const iso = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 const br = (s) => diaMes(s) + '/' + s.slice(0, 4);
 const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
@@ -682,6 +683,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       } catch { return 'Armazenamento indisponível. Não executei a operação. Abra o menu novamente após resolver a falha.'; }
       const origem = T.quem || quem || null;
       if (T.quem && f.identidadeMenu && f.identidadeMenu() !== T.quem) return 'A conversa original mudou. Nada foi executado.';
+      if (a.fn && typeof f[a.fn] !== 'function') return 'Esta ação está indisponível agora. Nada foi executado. Abra *menu* para escolher outra opção.';
       const r = a.fn ? await f[a.fn](...(a.args || [])) : await cmd(a.cmd, origem);
       return entregar(r, a.volta || T.origem);
     }
