@@ -102,6 +102,27 @@ subir_espelho() {
   echo "espelho do GitHub subiu (laço pid $!)"
 }
 
+# Traz do GitHub os commits feitos direto lá e sobrescreve o local (T-0035), em laço de 5 min.
+sincronia_rodando() {
+  [ -f s20/logs/sync.loop.pid ] || return 1
+  pid_loop="$(cat s20/logs/sync.loop.pid 2>/dev/null || true)"
+  [ -n "$pid_loop" ] || return 1
+  kill -0 "$pid_loop" 2>/dev/null || return 1
+  if [ -r "/proc/$pid_loop/cmdline" ]; then
+    tr '\0' ' ' < "/proc/$pid_loop/cmdline" | grep -q "sincronizar-github\.sh" || return 1
+  fi
+  echo "sincronia do GitHub já está rodando (laço pid $pid_loop)"
+  return 0
+}
+
+subir_sincronia() {
+  if sincronia_rodando; then return 0; fi
+  rm -f s20/logs/sync.loop.pid
+  nohup sh -c 'echo $ > s20/logs/sync.loop.pid; while :; do sh s20/sincronizar-github.sh; sleep 300; done' \
+    > /dev/null 2>> s20/logs/github-sync.log &
+  echo "sincronia do GitHub subiu (laço pid $!)"
+}
+
 # Estação local (depois que o WhatsApp Web passar a rodar no celular): se a sessão
 # estiver aqui, sobe o zap.js antes de tudo. Enquanto a estação estiver no notebook,
 # o .env aponta ZAP_URL para lá e nada sobe aqui.
@@ -120,6 +141,7 @@ subir ponte
 subir_publicador
 subir_backup
 subir_espelho
+subir_sincronia
 
 sleep 3
 echo

@@ -53,4 +53,22 @@ else
   echo "espelho do GitHub não estava rodando"
 fi
 
+# O laço da sincronia do GitHub (T-0035)
+pidfile="s20/logs/sync.loop.pid"
+if [ -f "$pidfile" ]; then
+  pid_loop="$(cat "$pidfile" 2>/dev/null || true)"
+  if [ -n "$pid_loop" ] && kill -0 "$pid_loop" 2>/dev/null; then
+    if [ -r "/proc/$pid_loop/cmdline" ] && ! tr '\0' ' ' < "/proc/$pid_loop/cmdline" | grep -q "sincronizar-github\.sh"; then
+      echo "sincronia: pid $pid_loop não é o laço; não mexi"
+    else
+      kill "$pid_loop" 2>/dev/null && echo "sincronia do GitHub parada (laço pid $pid_loop)"
+    fi
+  else
+    echo "sincronia do GitHub não estava rodando"
+  fi
+  rm -f "$pidfile"
+else
+  echo "sincronia do GitHub não estava rodando"
+fi
+
 termux-wake-unlock 2>/dev/null || true
