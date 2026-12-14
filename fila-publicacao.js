@@ -41,6 +41,26 @@ function gravar(arquivo, dados) {
 }
 const ler = (arquivo) => { try { return JSON.parse(fs.readFileSync(arquivo, 'utf8')); } catch { return null; } };
 
+/** Guarda a hora de cada mudança de etapa: é o que a Árvore do painel mostra. */
+function comPasso(antes, depois, nome = depois.situacao) {
+  const passos = (antes && antes.passos) || (antes ? [{ s: 'fila', em: antes.criado }, ...(antes.situacao !== 'fila' ? [{ s: antes.situacao, em: antes.em }] : [])] : []);
+  return { ...depois, passos: passos.length && passos.at(-1).s === nome ? passos : [...passos, { s: nome, em: depois.em }].slice(-40) };
+}
+/** Em que etapa está (0 fila, 1 testes, 2 ok do dono, 3 instalação, 4 no ar) e a hora em que chegou a cada uma. */
+function etapas(i) {
+  const passos = i.passos || [{ s: 'fila', em: i.criado || i.em }, ...(i.situacao !== 'fila' ? [{ s: i.situacao, em: i.em }] : [])];
+  let fase = 0, liberada = false; const horas = [null, null, null, null, null];
+  for (const p of passos) {
+    if (p.s === 'autorizada') liberada = true;
+    const nova = { fila: liberada ? 3 : 0, autorizada: 3, integrando: liberada ? 3 : 1, testando: liberada ? 3 : 1, aguardando: 2, publicando: 3, publicada: 4 }[p.s];
+    if (p.s === 'aguardando') liberada = false;
+    if (nova === undefined) { if (!i.passos && p.s !== 'fila') fase = Math.max(fase, 1); horas[fase] = p.em; continue; } // não subiu: para onde estava
+    if (nova !== fase || horas[nova] === null) horas[nova] = p.em;
+    fase = nova;
+  }
+  return { fase, horas };
+}
+
 function criarFila({ raiz = RAIZ, agora = Date.now } = {}) {
   const pasta = path.join(raiz, 'fila-publicacao');
   const arqTrava = path.join(raiz, 'publicando.trava');
@@ -107,13 +127,13 @@ function criarFila({ raiz = RAIZ, agora = Date.now } = {}) {
       const igual = todos().find((i) => i.commit === commit && i.situacao !== 'substituida');
       if (igual) {
         if (!ok || igual.ok || igual.situacao === 'publicada') return igual;
-        return gravar(arq(igual.id), { ...igual, ok, reinicios, situacao: 'fila', tentarEm: 0 });
+        return gravar(arq(igual.id), comPasso(igual, { ...igual, ok, reinicios, situacao: 'fila', tentarEm: 0, em: agora() }));
       }
       const id = marca(new Date(agora())) + '-' + randomBytes(3).toString('hex');
-      return gravar(arq(id), { id, commit, quem, origem, titulo: String(titulo).replace(/\s+/g, ' ').trim().slice(0, 160), ok: String(ok).trim(), reinicios, extra, situacao: 'fila', texto: '', criado: agora(), em: agora() });
+      return gravar(arq(id), comPasso(null, { id, commit, quem, origem, titulo: String(titulo).replace(/\s+/g, ' ').trim().slice(0, 160), ok: String(ok).trim(), reinicios, extra, situacao: 'fila', texto: '', criado: agora(), em: agora() }));
     });
   }
-  const atualizar = (id, dados) => comVez(() => { const i = pegar(id); if (!i) throw new Error('item não está na fila: ' + id); return gravar(arq(id), { ...i, ...dados, em: agora() }); });
+  const atualizar = (id, dados) => comVez(() => { const i = pegar(id); if (!i) throw new Error('item não está na fila: ' + id); return gravar(arq(id), comPasso(i, { ...i, ...dados, em: agora() })); });
   /** O que o publicador tem para fazer agora. O que espera o dono fica de fora. */
   const pendentes = () => todos().filter((i) => !FINAIS.has(i.situacao) && i.situacao !== 'aguardando' && !(i.tentarEm > agora()));
 
@@ -125,7 +145,7 @@ function criarFila({ raiz = RAIZ, agora = Date.now } = {}) {
       const antes = ler(arqLote);
       if ((anterior ? anterior.n : 0) !== (antes && antes.situacao === 'aguardando' ? antes.n : 0)) return null;
       const l = gravar(arqLote, { n: ((antes && antes.n) || 0) + 1, itens, candidato, base, reinicios, situacao: 'aguardando', perguntado: false, em: agora() });
-      for (const id of itens) gravar(arq(id), { ...pegar(id), situacao: 'aguardando', texto: 'Testada. Falta o ok do dono.', em: agora() });
+      for (const id of itens) { const i = pegar(id); gravar(arq(id), comPasso(i, { ...i, situacao: 'aguardando', texto: 'Testada. Falta o ok do dono.', em: agora() })); }
       return l;
     });
   }
@@ -136,7 +156,7 @@ function criarFila({ raiz = RAIZ, agora = Date.now } = {}) {
     return comVez(() => {
       const l = lote();
       if (!l || l.n !== Number(n)) return null;
-      for (const id of l.itens) gravar(arq(id), { ...pegar(id), ok, reinicios: l.reinicios, integrado: l.candidato, situacao: 'fila', tentarEm: 0, em: agora() });
+      for (const id of l.itens) { const i = pegar(id); gravar(arq(id), comPasso(i, { ...i, ok, reinicios: l.reinicios, integrado: l.candidato, situacao: 'fila', texto: 'Autorizada. A publicação já vai começar.', tentarEm: 0, em: agora() }, 'autorizada')); }
       return gravar(arqLote, { ...l, situacao: 'autorizado', ok });
     });
   }
@@ -151,7 +171,22 @@ function criarFila({ raiz = RAIZ, agora = Date.now } = {}) {
   const avisar = (texto) => { gravar(path.join(recados, marca() + '-' + randomBytes(3).toString('hex') + '.json'), { texto }); };
   function recadosPendentes() { let n = []; try { n = fs.readdirSync(recados).filter((f) => f.endsWith('.json')).sort(); } catch { /* nenhum */ } return n.map((f) => ({ arquivo: path.join(recados, f), texto: (ler(path.join(recados, f)) || {}).texto || '' })); }
 
-  return { raiz, enfileirar, atualizar, pegar, todos, pendentes, lote, guardarLote, autorizar, marcarPerguntado, adiar, semPergunta, avisar, recadosPendentes,
+  // ---------------------------------------------------------------- o que o painel mostra (só leitura)
+  /** O publicador está no meio de um trabalho: durante os testes ele não dá pulso, mas segura a trava. */
+  function trabalhando() {
+    const d = donoDaTrava(); if (!d) return false;
+    try { return !travaAbandonada(d, Date.now() - fs.statSync(arqTrava).mtimeMs, vivo); } catch { return false; }
+  }
+  function acompanhar(limite = 80) {
+    const itens = todos().filter((i) => i.situacao !== 'substituida'), l = lote();
+    const visiveis = [...itens.filter((i) => !FINAIS.has(i.situacao)), ...itens.filter((i) => FINAIS.has(i.situacao)).sort((a, b) => b.em - a.em).slice(0, limite)];
+    return {
+      itens: visiveis.map((i) => ({ id: i.id, quem: i.quem, titulo: i.titulo, commit: i.commit.slice(0, 10), situacao: i.situacao, texto: String(i.texto || '').slice(0, 1400), ramo: i.ramo || null, em: i.em, ...etapas(i) })),
+      lote: l ? { n: l.n, itens: l.itens.length, reinicios: l.reinicios, perguntado: !!l.perguntado } : null,
+    };
+  }
+
+  return { raiz, trabalhando, acompanhar, enfileirar, atualizar, pegar, todos, pendentes, lote, guardarLote, autorizar, marcarPerguntado, adiar, semPergunta, avisar, recadosPendentes,
     pegarTrava, donoDaTrava, teste, passou, gravarTeste };
 }
 
@@ -242,5 +277,5 @@ function cli() {
     console.log(`lote ${l.n} autorizado`);
   } else throw new Error('use: enfileirar, listar ou autorizar');
 }
-module.exports = { criarFila, criarPergunta, travaAbandonada, abrirArvore, guardarNaBranch, versaoNoAr, marca, vivo, RAIZ, REPO, NO_AR, SERVICOS, SHA };
+module.exports = { criarFila, etapas, criarPergunta, travaAbandonada, abrirArvore, guardarNaBranch, versaoNoAr, marca, vivo, RAIZ, REPO, NO_AR, SERVICOS, SHA };
 if (require.main === module) { try { cli(); } catch (e) { console.error('ERRO: ' + e.message); process.exit(1); } }

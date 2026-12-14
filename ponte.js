@@ -2283,7 +2283,7 @@ async function iniciarSlack() {
       throw new Error('IA indisponível nesta máquina');
     };
     require('./painel').criarPainel({
-      agentes, rotinas: rotinas.listar, diagnostico: diagnostico.ler, aparelho: medidor.aoVivo, integracoes, statusEstado,
+      agentes, rotinas: rotinas.listar, diagnostico: diagnostico.ler, aparelho: medidor.aoVivo, filaPublicacao: publicacao, integracoes, statusEstado,
       base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista: () => (melhorias ? melhorias.lista() : []),
       aoMelhoria: (acao, id, texto) => (melhorias ? melhorias.peloPainel(acao, id, texto) : null),
       aoReiniciar: () => { log('Reinício pedido no painel'); return reiniciarSeguro('pedido no painel', (t) => agente.avisarNoGrupo(t)); },
