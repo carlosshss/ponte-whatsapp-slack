@@ -325,7 +325,7 @@ function abaHoje(d, parte, id) {
   };
   const grupos = new Map(['Prioridade', 'Dinheiro', 'Casa', 'Melhorias', 'Outros avisos'].map((titulo) => [titulo, []]));
   for (const p of d.hoje) grupos.get(grupoPendencia(p)).push(p);
-  const pendencias = secao('pendencias', 'Para resolver', n ? [...grupos].filter(([, itens]) => itens.length).map(([titulo, itens]) =>
+  const pendencias = secao('pendencias', 'Precisa de você', n ? [...grupos].filter(([, itens]) => itens.length).map(([titulo, itens]) =>
     el('div', { class: 'grupo-hoje' }, el('h3', {}, titulo, el('span', { class: 'suave' }, itens.length)),
       lista(itens.map((p) => el('article', { class: 'item pend' }, el('span', { class: 'ic', 'aria-hidden': 'true' }, p.icone),
         el('div', { class: 'corpo' }, el('h4', { class: 'nome' }, p.titulo), p.texto ? el('p', { class: 'suave' }, p.texto) : null,
@@ -1856,6 +1856,7 @@ function escreverMelhoria(pedido) {
       aoDar: () => { if (rascunhos.get(chave) === enviado) limparCampos(t); } })));
 }
 
+const DECISAO_MELHORIA = { debate: () => ['Autorizar execução', 'fazer'], pronta: (x) => (x.reinicio ? ['Aplicar e reiniciar', 'aplicar e reiniciar'] : ['Aplicar melhoria', 'aplicar']), falhou: () => ['Tentar de novo', 'fazer'] };
 function cartaoMelhoria(x) {
   const status = { debate: x.esperaVoce ? 'Proposta para revisar' : 'Aguardando proposta', pronta: 'Pronta para aplicar',
     fazendo: 'Em execução', publicando: 'Entrando no ar', falhou: 'Precisa de nova tentativa' };
@@ -1914,6 +1915,7 @@ function abaMelhorias(d, parte, id) {
     no:el('article',{class:'item melhoria-lista'},el('div',{class:'linha'},
       el('span',{class:'suave'},'#'+x.id),etiqueta(x.esperaVoce?({debate:'Proposta para revisar',pronta:'Pronta para aplicar',falhou:'Precisa de nova tentativa'}[x.estado]||'Aguardando decisão'):ESTADO_MELHORIA_REAL[x.estado]||x.rotulo||x.estado,x.esperaVoce?'atencao':'neutro')),
       el('h3',{},x.titulo||x.texto||'Melhoria '+x.id),
+      x.esperaVoce && DECISAO_MELHORIA[x.estado] ? (([rotulo, acao]) => el('div',{class:'botoes'},acaoMelhoria(rotulo,{acao,id:x.id},{classe:'on',rotuloLongo:rotulo+': melhoria '+x.id,pergunta:acao==='aplicar e reiniciar'?'Aplicar agora e reiniciar a ponte?':''})))(DECISAO_MELHORIA[x.estado](x)):null,
       x.criado?el('p',{class:'suave'},'Criado '+quandoLeitura(x.criado)):null,
       x.resumo?el('p',{class:'melhoria-previa'},String(x.resumo).slice(0,240)):null,
       el('div',{class:'botoes'},atalho('melhorias/em-andamento/'+x.id,'Abrir pedido',x.esperaVoce?'bt on':'bt')))}));
@@ -3484,7 +3486,9 @@ function abaConversas(d, id) {
       no: el('article', { class: 'item' },
         el('div', { class: 'linha' }, el('strong', { class: 'nome' }, m.apelido), etiqueta(situacoes[m.situacao] || 'Em andamento', 'neutro')),
         el('p', { class: 'suave' }, [m.origem, m.ate ? 'Prazo ' + quandoLeitura(m.ate) : ''].filter(Boolean).join(' · ')),
-        m.situacao === 'decisao' ? el('p', { class: 'suave' }, 'Confira o pedido de aprovação no canal do atendimento.') : null,
+        m.situacao === 'decisao' ? el('div', {}, el('p', { class: 'quebra' }, m.pergunta || 'Confira o pedido de aprovação no canal do atendimento.'),
+          el('div', { class: 'botoes' }, botao('Aprovar', { ...registro, acao: 'aprovar' }, { rota: '/api/conversas', classe: 'on', rotuloLongo: 'Aprovar o pedido de ' + m.apelido, pergunta: 'Aprovar o pedido de ' + m.apelido + '? A ponte segue e pode enviar a mensagem.' }),
+            botao('Recusar', { ...registro, acao: 'recusar' }, { rota: '/api/conversas', rotuloLongo: 'Recusar o pedido de ' + m.apelido, pergunta: 'Recusar o pedido de ' + m.apelido + '?' }))) : null,
         el('div', { class: 'botoes' }, principal, botao('Encerrar', { ...registro, acao: 'encerrar' }, { rota: '/api/conversas',
           pergunta: 'Encerrar o atendimento com ' + m.apelido + '?' }))),
     };

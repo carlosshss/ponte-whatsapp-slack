@@ -55,6 +55,11 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     for (const p of problemas()) o.push({ icone: '🟠', titulo: p.titulo, texto: p.texto, acoes: [] });
     if (d.livre && d.livre.livre < 0) o.push({ icone: '🔴', titulo: `Faltam ${brl(-d.livre.livre)} para cobrir tudo`, texto: 'O que está em conta e guardado hoje não paga todas as contas em aberto e as próximas faturas. Não contei o que ainda vai entrar.', acoes: [{ rotulo: 'Ver', aba: 'dinheiro' }] });
     for (const q of d.duvidas || []) o.push({ icone: '❓', titulo: `O dinheiro com ${q.nome} é da casa?`, texto: `Nos últimos meses você recebeu ${brl(q.entrou)} e mandou ${brl(q.saiu)}. Se for da casa, conto só a diferença.`, acoes: [{ rotulo: 'Sim, é da casa', corpo: { acao: 'contaNossa', nome: q.nome, sim: true } }, { rotulo: 'Não', corpo: { acao: 'contaNossa', nome: q.nome, sim: false } }] });
+    const quandoPrazo = (ms) => new Date(ms).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    for (const m of [...(d.conversas || [])].filter((x) => x.situacao === 'decisao').sort((a, b) => a.ate - b.ate)) {
+      o.push({ icone: '🔴', titulo: `Atendimento com ${m.apelido} esperando sua decisão`, texto: `${m.ate ? 'Prazo ' + quandoPrazo(m.ate) + '. ' : ''}${String(m.pergunta || '').replace(/\s+/g, ' ').slice(0, 160)}`.trim(), acoes: [{ rotulo: 'Decidir', aba: 'hoje', destino: 'hoje/conversas/' + m.id }] });
+    }
+    if (d.bateria && !d.bateria.naTomada) o.push({ icone: '🔴', titulo: `O celular está fora da tomada (${d.bateria.nivel}%)`, texto: 'Coloque na tomada para a ponte não parar.', acoes: [] });
     const casa = d.contasCasa || (busca ? busca.painel() : { faltando: [], recebidas: [] });
     for (const f of casa.faltando) {
       const quando = `Vence perto do dia ${f.vence.slice(8)}.`;
@@ -95,7 +100,9 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       if (c.podeCopiar) o.push({ icone: '📒', titulo: 'Este mês está sem contas', texto: `No mês passado foram ${c.podeCopiar}. Quer repetir todas?`, acoes: [{ rotulo: 'Repetir as contas', corpo: { acao: 'copiarMes' } }] });
     }
     if (d.aExplicar.length) o.push({ icone: '❓', titulo: d.aExplicar.length === 1 ? 'Falta dizer o que foi 1 gasto' : `Falta dizer o que foram ${d.aExplicar.length} gastos`, texto: 'É só tocar na categoria.', acoes: [{ rotulo: 'Responder', aba: 'dinheiro' }] });
-    for (const e of d.estoque.filter((x) => x.estado === 'acabou' || x.estado === 'acabando')) {
+    const faltando = d.estoque.filter((x) => x.estado === 'acabou' || x.estado === 'acabando');
+    if (faltando.length > 2) o.push({ icone: '🧺', titulo: `${faltando.length} itens para repor`, texto: faltando.slice(0, 4).map((e) => maiuscula(e.nome)).join(', ') + (faltando.length > 4 ? ' e mais ' + (faltando.length - 4) : ''), acoes: [{ rotulo: 'Ver a lista', aba: 'casa', destino: 'casa/lista' }] });
+    else for (const e of faltando) {
       o.push({ icone: '🧺', titulo: `${maiuscula(e.nome)}: ${e.estado}`, texto: '', acoes: [{ rotulo: 'Já comprei', corpo: { acao: 'estoque', nome: e.nome, estado: 'tem' } }, { rotulo: 'Procurar preço', corpo: { acao: 'procurarNome', nome: e.nome }, depois: 'casa/precos' }] });
     }
     for (const p of d.precos.filter((x) => ['barato', 'alvo'].includes(x.tipo) && (x.origem === 'link' || Date.now() - x.resultado?.conferido < 86400000))) {
