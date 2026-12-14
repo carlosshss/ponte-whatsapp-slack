@@ -609,3 +609,275 @@ test('C01 matriz das lojas: com sessão do navegador ela declara o que faz e o q
   assert.match(celula(com, 'pagamento'), /Você confirma no site/);
   assert.equal(celula(matrizDaLoja('google', false, false, true), 'carrinho'), 'Não se aplica à fonte de pesquisa', 'fonte de pesquisa não ganha carrinho');
 });
+
+// ------------------------------------------------------------------ M18/C17: alertas proativos
+const gastoDe = (id, estab, dia, valor) => ({ id, banco: true, pluggyId: 'p' + id, estab, dia, valor });
+
+test('M18 assinaturas: cobrança mensal estável vira sugestão com motivo, dados e atalho; variação grande ou intervalo errado não', () => {
+  const { assinaturas } = require('./alertas-proativos');
+  const g = [gastoDe(1, 'Streaming X', '2026-09-10', 39.9), gastoDe(2, 'STREAMING X', '2026-10-10', 39.9), gastoDe(3, 'Streaming X', '2026-11-09', 40.5), gastoDe(4, 'Streaming X', '2026-12-10', 39.9)];
+  const [a] = assinaturas(g, '2026-12-14');
+  assert.match(a.titulo, /assinatura: Streaming X/);
+  assert.equal(a.dados.ocorrencias, 4);
+  assert.ok(a.motivo.length > 10);
+  assert.equal(a.acoes[0].destino, 'dinheiro/gastos/3');
+  assert.equal(assinaturas([gastoDe(1, 'Y', '2026-10-10', 10), gastoDe(2, 'Y', '2026-11-10', 80), gastoDe(3, 'Y', '2026-12-10', 10)], '2026-12-14').length, 0, 'valor muito diferente');
+  assert.equal(assinaturas([gastoDe(1, 'Z', '2026-12-01', 10), gastoDe(2, 'Z', '2026-12-08', 10), gastoDe(3, 'Z', '2026-12-13', 10)], '2026-12-14').length, 0, 'intervalo semanal não é mensal');
+  assert.equal(assinaturas(g.slice(0, 2), '2026-12-14').length, 0, 'duas ocorrências não bastam');
+  assert.equal(assinaturas(g, '2027-03-01').length, 0, 'assinatura que parou de cobrar não alerta');
+  assert.equal(assinaturas([{ id: 1, estab: 'Sem banco', dia: '2026-10-01', valor: 1 }], '2026-12-14').length, 0);
+});
+
+test('M18 anomalia e reembolso parado: só avisam com base suficiente e nunca agem sozinhos', () => {
+  const { anomalias, reembolsosParados, gerar } = require('./alertas-proativos');
+  const hist = ['2026-07-05', '2026-08-06', '2026-09-04', '2026-10-05', '2026-11-04'].map((d, i) => gastoDe(i + 1, 'Padaria Sol', d, 30));
+  const hoje = '2026-12-14';
+  const [a] = anomalias([...hist, gastoDe(9, 'Padaria Sol', hoje, 450)], hoje);
+  assert.match(a.titulo, /acima do normal: Padaria Sol/);
+  assert.equal(a.dados.mediana, 3000);
+  assert.equal(anomalias([...hist.slice(0, 2), gastoDe(9, 'Padaria Sol', hoje, 450)], hoje).length, 0, 'histórico curto');
+  assert.equal(anomalias([...hist, gastoDe(9, 'Padaria Sol', hoje, 60)], hoje).length, 0, 'abaixo de R$ 100 não alerta');
+  const agora = Date.parse('2026-12-14T12:00:00Z');
+  const pedidos = [{ registros: [
+    { loja: 'amazon', numero: 'A1', situacao: 'devolucao_pendente', atualizadoEm: agora - 12 * 86400000 },
+    { loja: 'shopee', numero: 'S1', situacao: 'devolucao_pendente', atualizadoEm: agora - 2 * 86400000 },
+    { loja: 'shopee', numero: 'S2', situacao: 'reembolso_anotado', atualizadoEm: agora - 30 * 86400000 },
+  ] }];
+  const r = reembolsosParados(pedidos, agora);
+  assert.equal(r.length, 1);
+  assert.match(r[0].titulo, /A1/);
+  assert.equal(r[0].dados.dias, 12);
+  assert.deepEqual(gerar({ gastos: [], pedidos: [], agora }), []);
+  assert.ok(gerar({ gastos: hist.concat(gastoDe(9, 'Padaria Sol', hoje, 450)), pedidos, hoje, agora }).length >= 2);
+});
+
+test('M18 a opção é opt-in e a tela Hoje não quebra se a sugestão falhar', () => {
+  const { OPCOES } = require('./opcoes');
+  assert.equal(OPCOES.alertasProativos.padrao, false);
+  const { criarPainelCasa } = require('./painel-casa');
+  const estado = { extras: { gastos: null }, compras: { pedidos: [{ registros: [{ situacao: 'devolucao_pendente', atualizadoEm: 'lixo' }] }] } };
+  const casa = criarPainelCasa({ estado, salvarEstado() {}, mostrarAlertasProativos: () => true });
+  assert.doesNotThrow(() => casa.hoje({ ...casa.dados(), melhorias: [], estacao: null }));
+});
+
+// ------------------------------------------------------------------ M04: acesso ao painel
+test('M04 login: 5 falhas bloqueiam a origem com recuo progressivo; expira sozinho; outra origem não é afetada', async () => {
+  const { criarLogin } = require('./painel-login');
+  const crypto = require('node:crypto');
+  const salt = crypto.randomBytes(64).toString('hex');
+  const reg = { salt, hash: crypto.scryptSync('senha-correta', salt, 64, { N: 16384, r: 8, p: 1 }).toString('hex') };
+  let t = 1000000;
+  const logs = [];
+  const l = criarLogin({ agora: () => t, log: (x) => logs.push(x) });
+  const tentar = async (ip, senha) => { const e = l.iniciar(ip); if (e.espera) return { espera: e.espera }; try { return { ok: await l.validar(ip, senha, reg) }; } finally { e.terminar(); } };
+  for (let i = 0; i < 5; i++) assert.equal((await tentar('1.1.1.1', 'errada')).ok, false);
+  const bloqueado = await tentar('1.1.1.1', 'senha-correta');
+  assert.ok(bloqueado.espera >= 29, 'mesmo com a senha certa, a origem fica bloqueada');
+  assert.equal((await tentar('2.2.2.2', 'senha-correta')).ok, true, 'outra origem entra');
+  assert.ok(logs.some((x) => /bloqueada/.test(x)));
+  t += 31000;
+  assert.equal((await tentar('1.1.1.1', 'senha-correta')).ok, true, 'depois da espera, entra e zera as falhas');
+  for (let i = 0; i < 5; i++) await tentar('3.3.3.3', 'errada');
+  assert.ok((await tentar('3.3.3.3', 'errada')).espera <= 30, 'primeiro bloqueio: 30 s, e tentar durante o bloqueio não conta falha');
+  t += 31000;
+  assert.equal((await tentar('3.3.3.3', 'errada')).ok, false);
+  assert.ok((await tentar('3.3.3.3', 'errada')).espera > 30, 'errar de novo depois da espera dobra o recuo');
+  t += 31 * 60000;
+  assert.equal((await tentar('3.3.3.3', 'senha-correta')).ok, true, 'o contador expira em 30 minutos');
+});
+
+test('M04 login: limite global por minuto e verificação de senha em paralelo limitada; entrada malformada é recusada', async () => {
+  const { criarLogin } = require('./painel-login');
+  let t = 5000000;
+  const l = criarLogin({ agora: () => t });
+  const a = l.iniciar('a'), b = l.iniciar('b');
+  assert.ok(a.terminar && b.terminar);
+  assert.ok(l.iniciar('c').espera, 'terceira origem em paralelo espera');
+  assert.ok(l.iniciar('a').espera, 'mesma origem em paralelo espera');
+  a.terminar(); b.terminar();
+  for (let i = 0; i < 48; i++) l.iniciar('x' + (i % 2)).terminar?.();
+  assert.ok(l.iniciar('novo').espera, 'passou de 50 tentativas no minuto');
+  t += 61000;
+  assert.ok(l.iniciar('novo').terminar, 'a janela reinicia');
+  assert.equal(await l.validar('q', { toString: () => 'x' }, { salt: 'a', hash: 'b' }), false);
+  assert.equal(await l.validar('q', 'x'.repeat(500), { salt: 'a'.repeat(128), hash: 'a'.repeat(128) }), false, 'senha enorme não chega ao scrypt');
+});
+
+test('M04 segundo fator: código TOTP vale uma vez, aceita só a janela vizinha e exige a senha também', async () => {
+  const { criarLogin } = require('./painel-login');
+  const crypto = require('node:crypto');
+  const segredo = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+  const bytes = Buffer.from('Hello!\xDE\xAD\xBE\xEF'.repeat(3), 'latin1'); // só para gerar o código esperado abaixo
+  const alfabeto = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let acc = 0, bits = 0; const chave = [];
+  for (const c of segredo) { acc = (acc << 5) | alfabeto.indexOf(c); bits += 5; if (bits >= 8) { bits -= 8; chave.push((acc >>> bits) & 255); } }
+  const codigoEm = (ms) => { const c = Buffer.alloc(8); c.writeBigUInt64BE(BigInt(Math.floor(ms / 30000))); const d = crypto.createHmac('sha1', Buffer.from(chave)).update(c).digest(); const o = d.at(-1) & 15; return String((d.readUInt32BE(o) & 0x7fffffff) % 1000000).padStart(6, '0'); };
+  const salt = crypto.randomBytes(64).toString('hex');
+  const reg = { salt, hash: crypto.scryptSync('senha-ok', salt, 64, { N: 16384, r: 8, p: 1 }).toString('hex') };
+  let t = 1700000000000;
+  const l = criarLogin({ agora: () => t, totp: segredo });
+  assert.equal(l.segundoFator, true);
+  const tenta = async (senha, codigo) => { const e = l.iniciar('ip' + Math.random()); try { return await l.validar('ip', senha, reg, codigo); } finally { e.terminar?.(); } };
+  assert.equal(await tenta('senha-ok', undefined), false, 'sem código não entra');
+  assert.equal(await tenta('senha-errada', codigoEm(t)), false, 'código certo com senha errada não entra');
+  assert.equal(await tenta('senha-ok', codigoEm(t)), true);
+  assert.equal(await tenta('senha-ok', codigoEm(t)), false, 'o mesmo código não vale duas vezes');
+  t += 30000;
+  assert.equal(await tenta('senha-ok', codigoEm(t)), true, 'o código da janela seguinte vale');
+  t += 5 * 30000;
+  assert.equal(await tenta('senha-ok', codigoEm(t - 4 * 30000)), false, 'código de 4 janelas atrás não vale');
+  assert.ok(bytes.length > 0);
+});
+
+test('M04 reautenticação: o token vale uma vez, para a operação exata, e vence em 90 segundos', () => {
+  const { criarReautenticacao, sensivel } = require('./painel-reautenticacao');
+  const r = criarReautenticacao();
+  const corpo = { acao: 'autorizar', pedido: 'abc' };
+  assert.equal(sensivel('/api/compras', corpo), true);
+  assert.equal(sensivel('/api/compras', { acao: 'listar' }), false);
+  assert.equal(sensivel('/api/reiniciar', {}), true);
+  assert.equal(sensivel('/api/chat', { publicar: true }), true);
+  const token = r.conceder('sessao1', '/api/compras', corpo);
+  assert.equal(r.consumir('sessao2', token, '/api/compras', corpo), false, 'outra sessão não usa');
+  assert.equal(r.consumir('sessao1', token, '/api/compras', { ...corpo, pedido: 'outro' }), false, 'outra operação não usa');
+  assert.equal(r.consumir('sessao1', 'token-errado', '/api/compras', corpo), false);
+  assert.equal(r.consumir('sessao1', token, '/api/compras', corpo), true, 'tentativa errada de outro não gasta o token do dono');
+  assert.equal(r.consumir('sessao1', token, '/api/compras', corpo), false, 'uso único');
+  const t2 = r.conceder('sessao1', '/api/compras', corpo);
+  assert.notEqual(t2, token, 'cada pedido gera um token novo');
+  const real = Date.now;
+  try {
+    const t3 = r.conceder('sessao1', '/api/compras', corpo);
+    Date.now = () => real() + 91000;
+    assert.equal(r.consumir('sessao1', t3, '/api/compras', corpo), false, 'venceu');
+  } finally { Date.now = real; }
+});
+
+test('M16 auditoria do painel: cada ação ganha um ID, guarda só rota, código e duração, e mantém as últimas 200', async () => {
+  const { criarAuditoria } = require('./auditoria-painel');
+  const { EventEmitter } = require('node:events');
+  const estado = {};
+  const a = criarAuditoria({ estado, salvarEstado() {} });
+  const res = (codigo) => Object.assign(new EventEmitter(), { statusCode: codigo, writableFinished: true, cabecalhos: {}, setHeader(k, v) { this.cabecalhos[k] = v; } });
+  const r1 = res(200);
+  a.observar({ method: 'POST', url: '/api/compras?x=segredo' }, r1);
+  assert.match(r1.cabecalhos['X-Request-Id'], /^[0-9a-f-]{36}$/);
+  r1.emit('finish'); r1.emit('close');
+  a.observar({ method: 'GET', url: '/api/compras' }, res(200));
+  a.observar({ method: 'POST', url: '/api/inexistente' }, res(200));
+  assert.equal(estado.auditoriaPainel.length, 1);
+  assert.deepEqual(Object.keys(estado.auditoriaPainel[0]).sort(), ['duracaoMs', 'em', 'id', 'resultado', 'rota']);
+  assert.equal(estado.auditoriaPainel[0].rota, '/api/compras', 'a consulta com parâmetros não é gravada');
+  for (let i = 0; i < 230; i++) { const r = res(204); a.observar({ method: 'POST', url: '/api/acao' }, r); r.emit('finish'); }
+  assert.equal(estado.auditoriaPainel.length, 200);
+  assert.equal(a.listar().length, 120);
+});
+
+// ------------------------------------------------------------------ M05: estado em disco
+test('M05 estado: JSON inválido, versão estranha e campos errados são recusados sem tocar no arquivo', (t) => {
+  const { abrirEstado, validarEstado } = require('./estado-disco');
+  const arq = path.join(pastaTemporaria(t), 'estado.json');
+  fs.writeFileSync(arq, '{"canais":');
+  assert.throws(() => abrirEstado(arq, {}), SyntaxError);
+  assert.equal(fs.readFileSync(arq, 'utf8'), '{"canais":', 'o original continua lá, para análise');
+  assert.throws(() => validarEstado('[]'), /incompatível/);
+  assert.throws(() => validarEstado('{"versaoEsquema":99}'), /incompatível/);
+  assert.throws(() => validarEstado('{"canais":[]}'), /canais/);
+  assert.throws(() => validarEstado('{"vistos":{"a":"x"}}'), /vistos/);
+  assert.throws(() => validarEstado('{"slackProcessadas":{}}'), /slackProcessadas/);
+  assert.deepEqual(validarEstado('{"canais":{}}').canais, {});
+});
+
+test('M05 estado: grava a cópia válida, recusa alteração externa e disco cheio deixa o arquivo intacto e volta quando liberar', (t) => {
+  const { abrirEstado } = require('./estado-disco');
+  const arq = path.join(pastaTemporaria(t), 'estado.json');
+  const { estado, gravar, status } = abrirEstado(arq, { canais: {} });
+  estado.canais.a = 1; gravar();
+  estado.canais.b = 2; gravar();
+  assert.equal(JSON.parse(fs.readFileSync(arq + '.valido', 'utf8')).canais.b, undefined, 'a cópia válida é a versão anterior');
+  assert.equal(status().gravavel, true);
+  // disco cheio no meio da gravação
+  const original = fs.readFileSync(arq, 'utf8');
+  const escrever = fs.writeFileSync;
+  fs.writeFileSync = (...a) => { if (typeof a[0] === 'number') throw Object.assign(new Error('sem espaço'), { code: 'ENOSPC' }); return escrever(...a); };
+  estado.canais.c = 3;
+  try { assert.throws(() => gravar(), /sem espaço/); } finally { fs.writeFileSync = escrever; }
+  assert.equal(fs.readFileSync(arq, 'utf8'), original, 'o arquivo principal não foi tocado');
+  assert.deepEqual([status().gravavel, status().codigo], [false, 'ENOSPC']);
+  assert.equal(fs.readdirSync(path.dirname(arq)).filter((f) => f.endsWith('.tmp')).length, 0, 'sem lixo temporário');
+  gravar();
+  assert.equal(status().gravavel, true, 'liberou espaço: volta a gravar');
+  assert.equal(JSON.parse(fs.readFileSync(arq, 'utf8')).canais.c, 3);
+  // alguém editou o arquivo por fora: a ponte não sobrescreve
+  fs.writeFileSync(arq, JSON.stringify({ canais: { editado: true }, versaoEsquema: 1 }));
+  estado.canais.d = 4;
+  assert.throws(() => gravar(), (e) => e.code === 'ESTADO_ALTERADO');
+  assert.equal(JSON.parse(fs.readFileSync(arq, 'utf8')).canais.editado, true);
+});
+
+test('M05 estado: encerramento no meio da gravação (sobra de arquivo temporário) não afeta a abertura seguinte', (t) => {
+  const { abrirEstado } = require('./estado-disco');
+  const pasta = pastaTemporaria(t), arq = path.join(pasta, 'estado.json');
+  const a = abrirEstado(arq, { canais: {} });
+  a.estado.canais.x = 1; a.gravar();
+  fs.writeFileSync(arq + '.0000-aaaa.tmp', '{"canais":{"parcial":tru');
+  const b = abrirEstado(arq, { canais: {} });
+  assert.deepEqual(b.estado.canais, { x: 1 });
+});
+
+test('M05 recuperar: com a ponte parada instala a última versão válida e preserva o arquivo ruim', (t) => {
+  const { execFileSync } = require('node:child_process');
+  const pasta = pastaTemporaria(t);
+  for (const f of ['estado-disco.js', 'gravacao-atomica.js']) fs.copyFileSync(path.join(__dirname, f), path.join(pasta, f));
+  const { abrirEstado } = require(path.join(pasta, 'estado-disco.js'));
+  const arq = path.join(pasta, 'estado.json');
+  const e = abrirEstado(arq, { canais: {} });
+  e.estado.canais.a = 1; e.gravar(); e.estado.canais.a = 2; e.gravar();
+  fs.writeFileSync(arq, 'quebrado');
+  const rodar = (...args) => { try { return { saida: execFileSync(process.execPath, [path.join(pasta, 'estado-disco.js'), ...args], { encoding: 'utf8', stdio: 'pipe' }) }; } catch (x) { return { falhou: true, saida: String(x.stdout) + String(x.stderr) }; } };
+  const v = rodar('verificar');
+  assert.equal(v.falhou, true);
+  assert.match(v.saida, /estado\.json indisponível/);
+  assert.match(v.saida, /estado\.json\.valido válido/);
+  assert.equal(rodar('recuperar').falhou, true, 'exige a confirmação de ponte parada');
+  assert.match(rodar('recuperar', '--ponte-parada').saida, /Original preservado em estado\.json\.anterior-/);
+  assert.equal(JSON.parse(fs.readFileSync(arq, 'utf8')).canais.a, 1);
+  assert.ok(fs.readdirSync(pasta).some((f) => f.startsWith('estado.json.anterior-')));
+});
+
+// ------------------------------------------------------------------ M22: webhook durável
+test('M22 webhook: grava antes do 200, deduplica, devolve 503 se o disco falha e reprocessa o pendente depois do reinício', async (t) => {
+  const { criarReceptor } = require('./webhook');
+  const base = pastaTemporaria(t);
+  const recebidos = [];
+  let falha = true;
+  const criar = () => criarReceptor({ base, porta: 0, log() {}, aoEvento: async (e) => { if (falha) throw new Error('consumidor fora'); recebidos.push(e.chaveIdempotencia); } });
+  let r = criar();
+  let { porta, token } = await r.iniciar();
+  const enviar = (corpo, p = porta, tk = token) => fetch('http://127.0.0.1:' + p + '/pluggy?token=' + tk, { method: 'POST', body: JSON.stringify(corpo) });
+  const ev = { event: 'transactions/created', eventId: 'ev-1' };
+  assert.equal((await enviar(ev)).status, 200);
+  assert.equal((await (await enviar(ev)).json()).duplicado, true, 'mesmo eventId não duplica');
+  assert.equal(fs.readFileSync(path.join(base, 'webhook', 'eventos.jsonl'), 'utf8').trim().split('\n').length, 1, 'gravado uma vez');
+  await esperar(50);
+  assert.equal(r.status().pendentes, 1, 'o consumidor falhou: o evento continua pendente, não perdido');
+  await r.fechar();
+  // reinício: o evento pendente é reprocessado, uma vez só
+  falha = false;
+  r = criar();
+  ({ porta, token } = await r.iniciar());
+  for (let i = 0; i < 40 && !recebidos.length; i++) await esperar(50);
+  assert.equal(recebidos.length, 1);
+  await esperar(30);
+  assert.equal(r.status().pendentes, 0);
+  assert.equal((await (await enviar(ev, porta, token)).json()).duplicado, true);
+  assert.equal((await enviar({ nao: 'evento' }, porta, token)).status, 400);
+  assert.equal((await enviar(ev, porta, 'tokenerrado')).status, 401);
+  // falha de disco: não confirma
+  fs.rmSync(path.join(base, 'webhook', 'eventos.jsonl'));
+  fs.mkdirSync(path.join(base, 'webhook', 'eventos.jsonl'));
+  assert.equal((await enviar({ event: 'x', eventId: 'ev-2' }, porta, token)).status, 503, 'sem gravar, não devolve 200');
+  assert.equal(r.status().ok, false);
+  assert.equal((await enviar({ event: 'x', eventId: 'ev-3' }, porta, token)).status, 503, 'continua recusando até o armazenamento voltar');
+  await r.fechar();
+});

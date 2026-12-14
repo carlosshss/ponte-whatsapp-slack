@@ -2292,6 +2292,7 @@ async function iniciarSlack() {
       casa: require('./painel-casa').criarPainelCasa({
         estado, salvarEstado, extras, mercado, contas, banco, financas, busca,
         mostrarGastosParecidos: () => opcaoChat('gastosParecidos'),
+        mostrarAlertasProativos: () => opcaoChat('alertasProativos'),
         problemas: () => (google && google.recusado() ? [{ titulo: 'O Google cancelou a autorização', texto: 'Sem ela não leio os e-mails da Caixa nem as faturas, e não uso a agenda.' }] : []),
       }),
       compras,
