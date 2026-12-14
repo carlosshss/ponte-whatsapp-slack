@@ -60,21 +60,22 @@ async function executar({pedido,loja,escopo,nav,persistir,autorizado=()=>false})
   if(!plano.ok||plano.escopo!==escopo||!autorizado())return erro('O carrinho, a revisão ou a autorização mudou. Refaça a conferência.');
   if(!plano.faltantes.length)return {ok:true,situacao:'ja_corresponde',texto:'O carrinho já corresponde à revisão. Nenhum clique executado.'};
   // Só depois de gravar a barreira se permite qualquer ação de escrita externa.
-  persistir({situacao:'executando',escopo,loja});
+  persistir({situacao:'executando',escopo,loja,alvo:plano.alvo});
   const esperado=new Map(plano.antes);
   try{
     for(const i of plano.faltantes){
       if(!autorizado()||!corresponde(loja,await nav.lerCarrinho(loja),[...esperado.entries()].sort(([a],[b])=>a.localeCompare(b))))throw Error('mudou');
+      if(!autorizado())throw Error('autorização expirada');
       const resposta=await nav.adicionarVerificado(loja,i,{autorizado});
       if(resposta?.ok!==true)throw Error('resultado desconhecido');
       const k=chave(i),ant=esperado.get(k);
       esperado.set(k,{id:i.id,vendedor:i.vendedor,variante:i.variante,qtd:(ant?.qtd||0)+i.qtd,preco:i.preco});
       if(!corresponde(loja,await nav.lerCarrinho(loja),[...esperado.entries()].sort(([a],[b])=>a.localeCompare(b))))throw Error('resultado desconhecido');
     }
-    persistir({situacao:'conferido',escopo,loja});
+    persistir({situacao:'conferido',escopo,loja,alvo:plano.alvo});
     return {ok:true,situacao:'conferido',texto:'Itens conferidos no carrinho externo. Confira o total e conclua manualmente na loja.'};
   }catch{
-    try{persistir({situacao:'indeterminado',escopo,loja});}catch{/* barreira anterior continua gravada */}
+    try{persistir({situacao:'indeterminado',escopo,loja,alvo:plano.alvo});}catch{/* barreira anterior continua gravada */}
     return {ok:false,situacao:'indeterminado',texto:'Resultado externo desconhecido. Não repita; confira diretamente na loja.'};
   }
 }

@@ -1161,6 +1161,7 @@ function cartaoPreco(p) {
 let painelCompras = { dados: null, erro: false };
 let cotacaoCompras = null, requisicaoCompras = null, sugestoesCompras = null;
 let leituraCarrinhoExterno = null;
+let planoSincronizacao = null;
 
 function recarregarTelaCompras() {
   if (D && csrf && destinoAtual().slice(0, 2).join('/') === 'casa/carrinho') desenhar();
@@ -1342,6 +1343,33 @@ function confirmarRecebimento(p, r, fazer) {
       aoDar: () => limparCampos(...itens.map(({ campoQtd }) => campoQtd)) }));
 }
 
+async function consultarPlanoCompra(pedido,loja,acao='planejar',escopo=null) {
+  if(planoSincronizacao?.carregando)return;
+  const token=csrf;
+  planoSincronizacao={pedido,loja,token,carregando:true};recarregarTelaCompras();
+  try{
+    const r=await api('/api/compras/sincronizar',{acao,pedido,loja,...(escopo?{escopo}:{})},180000);
+    if(csrf===token)planoSincronizacao={pedido,loja,token,...r,acao};
+    if(acao!=='planejar'&&csrf===token)await carregarCompras();
+  }catch(e){if(csrf===token){if(e.status===401)abrirLogin('Sua sessão expirou. Entre para continuar.');else planoSincronizacao={pedido,loja,token,erro:e.message};}}
+  if(csrf===token)recarregarTelaCompras();
+}
+function painelSincronizacao(p,c){
+  if(p.situacao!=='checkout_assistido')return null;
+  const lojas=[...new Set(p.itens.map(i=>i.oferta.loja))];
+  const r=planoSincronizacao?.pedido===p.id&&planoSincronizacao?.token===csrf?planoSincronizacao:null;
+  return dobra('sincronizar-'+p.id,'Sincronizar carrinho na loja',
+    vazio('Somente adições verificadas, sem finalizar compra ou pagamento.'),
+    el('div',{class:'botoes'},lojas.map(id=>{
+      const l=c.capacidade.find(x=>x.id===id);
+      if(l?.sincronizacaoPendente)return el('button',{type:'button',onclick:()=>consultarPlanoCompra(p.id,id,'reconciliar')},'Conferir resultado '+l.nome);
+      return l?.sincronizacaoHomologada?el('button',{type:'button',onclick:()=>consultarPlanoCompra(p.id,id)},'Planejar '+l.nome):vazio((l?.nome||id)+': sincronização ainda não homologada.');
+    })),
+    r?.carregando?vazio('Consultando a loja…'):null,r?.erro?vazio(r.erro):null,
+    r?.texto?vazio(r.texto):null,
+    r?.acao==='planejar'&&r.faltantes?.length?el('div',{},lista(r.faltantes.map(i=>el('p',{},i.qtd+' × '+i.nome+' · '+i.vendedor+' · variante '+i.variante+' · '+reais(i.preco/100)))),
+      el('button',{type:'button',onclick:()=>{if(confirm('Adicionar somente os itens acima? Nenhum pagamento será feito.'))consultarPlanoCompra(p.id,r.loja,'executar',r.escopo);}},'Autorizar adições')):null);
+}
 function revisoesDeCompra(c, loja, fazer, id) {
   const rotulos = { aguardando_autorizacao: 'Para revisar', checkout_assistido: 'Checkout assistido', expirado: 'Revisão vencida',
     pedido_anotado: 'Compra anotada', cancelado: 'Revisão cancelada', anotado: 'Pedido anotado', recebido: 'Recebido',
@@ -1380,6 +1408,7 @@ function revisoesDeCompra(c, loja, fazer, id) {
         Object.entries(p.condicoes || {}).map(([k, g]) => el('div', { class: 'item' },
           el('strong', {}, loja.get(k)), Number.isSafeInteger(g.total) ?
             vazio('Total informado na revisão: ' + reais(g.total / 100)) : null, totaisPorPagamento(g))),
+        painelSincronizacao(p,c),
         registros.length ? lista(registros) : null,
         p.itens.length && estadosComLinks.has(p.situacao) ? dobra('anotar-' + p.id, 'Anotar uma compra feita na loja',
           el('div', { class: 'campos' }, el('label', {}, 'Loja', seletor), el('label', {}, 'Número do pedido', numero),
@@ -3655,6 +3684,8 @@ function abrirLogin(msg, semSenha) {
   requisicaoMemoria = null;
   painelCompras = { dados: null, erro: false };
   cotacaoCompras = null;
+  planoSincronizacao = null;
+  leituraCarrinhoExterno = null;
   sugestoesCompras = null;
   requisicaoCompras = null;
   abertos.clear();

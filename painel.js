@@ -638,14 +638,14 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       let c;
       try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
-      if (!['planejar','executar'].includes(c?.acao) || !['amazon','mercadoLivre','shopee'].includes(c.loja) || !/^[a-f0-9]{10}$/.test(c.pedido || '') ||
+      if (!['planejar','executar','reconciliar'].includes(c?.acao) || !['amazon','mercadoLivre','shopee'].includes(c.loja) || (c.acao!=='reconciliar' && !/^[a-f0-9]{10}$/.test(c.pedido || '')) ||
           (c.acao==='executar' && !/^[a-f0-9]{64}$/.test(c.escopo||''))) return json(res, 400, { erro: 'Plano inválido.' });
       if (!confirmado(c)) return;
       const origem='painel:'+s.id;
       const origemValida=()=>sessaoDe(req,lerSenha())?.id===s.id && statusEstado().gravavel;
       try {
         const r = c.acao==='planejar' ? await compras.planejarSincronizacao(c.pedido,c.loja,origem) :
-          await compras.sincronizarCarrinho(c.pedido,c.loja,origem,c.escopo,origemValida);
+          c.acao==='reconciliar' ? await compras.reconciliarCarrinhoExterno(c.loja,origem,origemValida) : await compras.sincronizarCarrinho(c.pedido,c.loja,origem,c.escopo,origemValida);
         if (!origemValida()) return json(res,401,{erro:'Sessão ou gravação indisponível. Confira diretamente na loja.'});
         return json(res,r.ok?200:409,r.ok?r:{erro:r.texto,situacao:r.situacao||null});
       } catch { return json(res,503,{erro:'Operação indisponível. Confira o carrinho na loja antes de repetir.'}); }
