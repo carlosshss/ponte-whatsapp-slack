@@ -113,7 +113,8 @@ async function principal() {
       let nomes = []; try { nomes = fs.readdirSync(path.join(producao, sub), { withFileTypes: true }); } catch { /* sem a pasta */ }
       for (const e of nomes) {
         const f = sub + e.name;
-        if (!e.isFile() || !/\.(js|css|html|sh)$/.test(f) || /^qr\.html$/.test(f) || Object.hasOwn(digitais, f)) continue;
+        // .html na raiz é página gerada (QR do WhatsApp): não é código e não pode ir para o Git
+        if (!e.isFile() || !(/\.(js|css|sh)$/.test(f) || /^painel-web\/.+\.html$/.test(f)) || Object.hasOwn(digitais, f)) continue;
         const blob = git(['hash-object', '--no-filters', '--', path.join(producao, f)], { encoding: 'utf8' }).trim();
         if (spawnSync('git', ['cat-file', '-e', blob], { cwd: __dirname }).status !== 0) perdidos.push(f);
       }
