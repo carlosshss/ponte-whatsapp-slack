@@ -7810,3 +7810,26 @@ test('P0 W04: situação do pedido distingue aprovação pendente, encerrada e i
   assert.doesNotMatch(p.comando('pedido W1','meu:a'),/consulte autorizações pendentes/);
   assert.match(p.comando('pedido W1','avisos:b'),/Não encontrei/);
 });
+
+test('P0 rodada 1: períodos restantes e continuação temporal exigem assunto quando há ambiguidade',()=>{
+  const {criarConsultas,interpretar}=require('./consultas-whatsapp');
+  const c=criarConsultas({agora:()=>new Date(2026,11,14,12),gastos:()=>[],
+    agenda:()=>[{quando:new Date(2026,11,16,12),texto:'Compromisso fictício'}],
+    contas:()=>[{data:'2026-12-31',valor:10}],livre:()=> 'Estimativa disponível'});
+  assert.deepEqual(interpretar('quanto posso gastar até o fim do mês?'),{tipo:'livre'});
+  assert.match(c.consultar('contas a pagar até o fim do mês','b'),/14\/12\/2026 a 31\/12\/2026[\s\S]*10,00/);
+  c.consultar('gastos hoje','a');c.consultar('agenda hoje','a');
+  assert.match(c.consultar('e amanhã','a'),/Qual assunto/);
+  assert.match(c.consultar('e agenda depois de amanhã','a'),/Compromisso fictício/);
+  assert.equal(c.consultar('e amanhã','c'),null);
+  assert.equal(interpretar('pague as contas até o fim do mês'),null);
+});
+test('P0 rodada 1: mesmo pedido atualizado não cria referência histórica duplicada',()=>{
+  const {criarContextoDireto}=require('./contexto-direto');
+  const c=criarContextoDireto({agora:()=>1000}),a=c.para('meu:a'),b=c.para('avisos:b');
+  a.guardar('frutas',[{acao:'responder'}],['maçã'],'W1');
+  a.guardar('frutas',[{acao:'responder'}],['banana'],'W1');
+  assert.equal(a.listarPedidos().length,1);
+  assert.equal(a.lerPedido('W1').resposta,'banana');
+  assert.equal(b.lerPedido('W1'),null);
+});
