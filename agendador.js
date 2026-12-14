@@ -8,13 +8,16 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel 
   const historico = (estado.rotinas ||= {});
   const rotinas = [];
   const ocupados = new Set();
+  const controladores = new Map();
   let timer;
 
   function incluir(chave, { nome, intervalo, atraso = intervalo, fila = chave, prazo = 10 * MINUTO, prioridade = 0, disponivel = () => true, executar }) {
     const em = agora();
+    if (rotinas.some(j=>j.chave===chave)) throw new Error('Rotina duplicada: '+chave);
     const r = (historico[chave] ||= { proxima: em + atraso });
     if (r.situacao === 'executando' || r.situacao === 'tempo excedido') {
       r.situacao = 'interrompida';
+      delete r.aguardaEncerramento;
       r.proxima = r.solicitacao ? em : em + atraso;
     }
     rotinas.push({ chave, nome, intervalo, fila, prazo, prioridade, disponivel, executar, r });
@@ -44,6 +47,8 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel 
     ocupados.add(fila);
     const inicio = agora(), solicitacao = r.solicitacao;
     const controlador = new AbortController();
+    controladores.set(job.chave,controlador);
+    delete r.aguardaEncerramento;
     Object.assign(r, { situacao: 'executando', ultima: inicio, proxima: inicio + intervalo });
     let limite;
     try {
@@ -51,7 +56,8 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel 
       limite = setTimeout(() => {
         controlador.abort();
         r.situacao = 'tempo excedido';
-        salvarEstado();
+        r.aguardaEncerramento = true; // não liberar fila enquanto a operação ainda pode produzir efeitos
+        try { salvarEstado(true); } catch { log('! agendador: prazo excedido; registro indisponível'); }
       }, prazo);
       limite.unref();
       await executar(controlador.signal);
@@ -67,6 +73,8 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel 
       log('! rotina ' + nome + ': ' + e.message);
     } finally {
       clearTimeout(limite);
+      delete r.aguardaEncerramento;
+      controladores.delete(job.chave);
       r.duracaoMs = agora() - inicio;
       // M10: as últimas execuções ficam registradas para o painel mostrar o que aconteceu
       r.historico = [...(r.historico || []), { em: inicio, duracaoMs: r.duracaoMs, situacao: r.situacao }].slice(-HISTORICO);
@@ -81,8 +89,11 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel 
     for (const job of [...rotinas].sort((a, b) => b.prioridade - a.prioridade)) {
       if (ocupados.size >= 2) break;
       if (ocupados.has(job.fila) || agora() < job.r.proxima) continue;
-      if (!job.disponivel()) {
-        job.r.situacao = 'aguarda dependência';
+      try {
+        if (!job.disponivel()) { job.r.situacao = 'aguarda dependência'; continue; }
+      } catch {
+        job.r.situacao = 'dependência indisponível';
+        job.r.proxima = agora()+MINUTO;
         continue;
       }
       rodar(job).catch(() => log('! agendador: não foi possível registrar o fim de uma rotina'));
