@@ -91,9 +91,31 @@ function reembolsosParados(pedidos, agora = Date.now(), dias = 10) {
   return saida.slice(0, 3);
 }
 
+/** Cobranças distintas com mesmo estabelecimento, valor e dia: suspeita, não dedução contábil. */
+function duplicidades(gastos, hoje) {
+  const saida=[];
+  for(const {nome,itens} of porEstabelecimento(gastos).values()){
+    const grupos=new Map();
+    for(const i of itens){
+      if(!i.id||emDias(i.dia,hoje)<0||emDias(i.dia,hoje)>7)continue;
+      const k=i.dia+':'+i.c;
+      if(!grupos.has(k))grupos.set(k,new Map());
+      grupos.get(k).set(i.id,i);
+    }
+    for(const g of grupos.values()){
+      if(g.size<2)continue;
+      const a=[...g.values()], valor=a[0].c;
+      saida.push({icone:'⚠️',titulo:'Possível cobrança repetida: '+nome,
+        texto:a.length+' lançamentos de '+brl(valor)+' na mesma data. Podem ser compras legítimas distintas; confira o extrato.',
+        motivo:'mesmo estabelecimento, data e valor em identificadores distintos', dados:{valor,quantidade:a.length,dia:a[0].dia},
+        acoes:a.slice(0,3).map(i=>({rotulo:'Ver gasto '+i.id,aba:'dinheiro',destino:'dinheiro/gastos/'+i.id}))});
+    }
+  }
+  return saida.slice(0,3);
+}
 function gerar({ gastos = [], pedidos = [], hoje, agora = Date.now() } = {}) {
   const dia = hoje || new Date(agora).toISOString().slice(0, 10);
-  return [...anomalias(gastos, dia), ...reembolsosParados(pedidos, agora), ...assinaturas(gastos, dia)];
+  return [...anomalias(gastos, dia), ...duplicidades(gastos,dia), ...reembolsosParados(pedidos, agora), ...assinaturas(gastos, dia)];
 }
 
-module.exports = { assinaturas, anomalias, reembolsosParados, gerar };
+module.exports = { assinaturas, anomalias, duplicidades, reembolsosParados, gerar };
