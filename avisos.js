@@ -38,7 +38,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
   let numero = '';
   let qrAberto = false;
   const lotes = new Map();
-  const entregas = { avisos: 0, grupo: 0, espera: 0, falhas: 0, mudo: 0 };
+  const entregas = { avisos: 0, grupo: 0, espera: 0, falhas: 0, desconhecido: 0, mudo: 0 };
   // Histórico operacional, sem conteúdo, telefone, endereço, hash ou mensagem de erro bruta.
   const categoriaAviso = t => typeof t === 'string' && Object.hasOwn(TIPOS,t) ? t : 'outros';
   function registrarEntrega(situacao, tipos, privado, quantidade=1) {
@@ -332,7 +332,12 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     const autorizado = () => !!alvo && A.ativo && destino() === alvo;
     if (!autorizado()) throw new Error('autorização do envio revogada');
     if (mb) return mb.enviarTexto(`${alvo.split('@')[0]}@s.whatsapp.net`, `🔔 ${texto}`, null, limite, false, autorizado);
-    return cli.sendMessage(alvo, `🔔 ${texto}`);
+    try { return await cli.sendMessage(alvo, `🔔 ${texto}`); }
+    catch (causa) {
+      const erro = new Error('Resultado do envio pelo WhatsApp desconhecido', { cause: causa });
+      erro.envioIndeterminado = true;
+      throw erro;
+    }
   }
   async function tentarReenvio(p) {
     p.timer = null;
@@ -359,6 +364,14 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
       recibos.vincular(registrarEntrega('reenviado', p.tipos || ['outros'], true), msg?.key?.id || msg?.id?._serialized, p.alvo);
       log('avisos: aviso privado em espera entregue no reenvio.');
     } catch (e) {
+      if (e.envioIndeterminado) {
+        pendentes.delete(p.id);
+        salvarPendentes();
+        registrarEntrega('desconhecido', p.tipos || ['outros'], true);
+        entregas.desconhecido++;
+        log('! avisos: resultado do reenvio desconhecido; confira a conversa');
+        return;
+      }
       p.tentativas += 1;
       p.enviando = false;
       salvarPendentes();
@@ -399,6 +412,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
       return 'avisos';
     }
     catch (e) {
+      if (e.envioIndeterminado) return 'desconhecido';
       log(`! avisos: envio falhou (${e.message})${privado ? '; aviso privado fica em espera' : '; usando o grupo'}`);
       if (privado && destino() !== alvo) return false;
       if (privado) return emEspera(visto, 'o envio pelo número de avisos falhou', alvo, tipos);
@@ -447,10 +461,11 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
       let id;
       try {
         const r = await entregar(t, l, { privado: ePrivado, alvoOriginal: alvo, recebido: (chave) => { id = chave; }, tipos });
-        const situacao = r === 'avisos' ? 'avisos' : r === 'grupo' ? 'grupo' : r === 'em espera' ? 'espera' : 'falhas';
+        const situacao = r === 'em espera' ? 'espera' : r || 'falhas';
         entregas[situacao]++;
         recibos.vincular(registrarEntrega(situacao, tipos, ePrivado, n), id, alvo);
-        return r;
+        if (r === 'desconhecido') log('! avisos: resultado do envio desconhecido; confira a conversa');
+        return r === 'desconhecido' ? false : r;
       } catch (e) { entregas.falhas++; registrarEntrega('falhas', tipos, ePrivado, n); throw e; }
     }
     if (imediato) return enviarLote(texto,undefined,[tipo],1);

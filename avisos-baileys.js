@@ -238,7 +238,11 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
       clearTimeout(timer); // a entrega já começou; não deve sair também no grupo por causa do prazo da fila
       (resposta ? respostasHora : enviosHora).push(Date.now());
       try { return await acao(s); }
-      finally { ultimoEnvio = Date.now(); }
+      catch (causa) {
+        const erro = new Error('Resultado do envio pelo WhatsApp desconhecido', { cause: causa });
+        erro.envioIndeterminado = true;
+        throw erro;
+      } finally { ultimoEnvio = Date.now(); }
     });
     fila = envio.catch(() => {});
     if (limite === Infinity) return envio;
