@@ -12,7 +12,7 @@ function criarOpcoes({ estado, salvarEstado }) {
   const O = (estado.opcoes = estado.opcoes || {});
   const ligado = (k) => (O[k] === undefined ? !!(OPCOES[k] && OPCOES[k].padrao) : !!O[k]);
   const definir = (k, v) => { if (!OPCOES[k]) return false; O[k] = !!v; salvarEstado(); return true; };
-  const achar = (nome) => Object.keys(OPCOES).find((k) => k === nome || OPCOES[k].alias.includes(nome));
+  const achar = (nome) => Object.keys(OPCOES).find((k) => k.toLowerCase() === nome.toLowerCase() || OPCOES[k].alias.includes(nome));
   const lista = () => `⚙️ Respostas no chat:\n${Object.keys(OPCOES).map((k) => `• ${ligado(k) ? '✅ ligado' : '⬜ desligado'} — ${k}: ${OPCOES[k].nome}`).join('\n')}\nPara mudar: *ligar ocr*, *desligar status*, *opções*. Avisos por tipo: *avisos lista*.`;
   /** Comandos: "opções", "ligar ocr", "desligar status", "mostrar leitura", "ocultar leitura". Devolve texto ou null. */
   function comando(t) {

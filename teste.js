@@ -1447,6 +1447,7 @@ test('avisos: agrupa avisos do mesmo tipo em ordem, filtra tipos mudos e mantém
 
   const resumo = avisos.enviar('☀️ Resumo do minuto seguinte', 'resumos');
   t.mock.timers.tick(56000); // despacha o lote seguinte
+  await drenar(); // o lote do minuto entra na fila antes do que for criado depois
   const outraEnquete = avisos.enquete('Outra enquete', ['Sim', 'Não'], 'agua');
   await drenar();
   t.mock.timers.tick(8000);
@@ -4207,9 +4208,10 @@ function menuDeTeste(t0 = {}) {
   const suave = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
   const cmd = async (texto) => {
     feitos.push(texto);
+    // como em ponte.js: a consulta por período responde antes de qualquer tradução
+    if (/^(agenda hoje|o que vence hoje|desempenho consultas)$/.test(texto)) return consultas.consultar(texto, 'avisos:ficticio');
     const via = require('./intencoes').traduzir(texto); assert.ok(!via || via === texto, 'o tradutor de frases mudou "' + texto + '" para "' + via + '"');
     if (deRede.test(texto)) return 'ok';
-    if (/^(agenda hoje|o que vence hoje|desempenho consultas)$/.test(texto)) return consultas.consultar(texto, 'avisos:ficticio');
     if (/^(pedidos whatsapp|pedidos ativos|desempenho whatsapp)$/.test(texto)) return pedidos.comando(texto, 'avisos:ficticio');
     for (const m of mods) { const r = await m.comando(m === comp || m === contas || m === extras || m === avisos || m === mods[9] ? suave(texto) : u.normalizarOpcao(texto), texto); if (r) return r; }
     perdidos.push(texto); return null;
@@ -8244,4 +8246,12 @@ test('P0 W01/W09: o console Meu usa rotas determinísticas e não relê a consul
   assert.deepEqual(leituras, ['saldo'], 'o cursor e a reentrega não repetem o pedido');
   assert.deepEqual(rotas, [['pesquisas', 'grupo'], ['pesquisa 1', 'grupo'], ['melhorias', 'meu:' + grupo]]);
   assert.deepEqual(envios, [[grupo, 'b1'], [grupo, 'p1'], [grupo, 'p2'], [grupo, 'm1']]);
+});
+
+test('opções: o toque do menu chega em minúsculas e liga as de nome composto', () => {
+  const o = require('./opcoes').criarOpcoes({ estado: {}, salvarEstado() {} });
+  for (const chave of ['gastosParecidos', 'alertasProativos']) {
+    assert.match(o.comando('ligar ' + chave.toLowerCase()), /ligado/);
+    assert.equal(o.ligado(chave), true);
+  }
 });
