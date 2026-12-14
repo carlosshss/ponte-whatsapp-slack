@@ -153,6 +153,43 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       banco: !!g.banco, nota: !!g.nota, manual: !g.banco && !g.nota, confirmado: !!g.confirmado,
       pluggyId: g.pluggyId || null, documento: g.documento || null, vinculo: g.vinculo || null,
   });
+  // ---------- extrato consolidado (P1/M03): banco + cartão + gastos anotados, em centavos, sem contar duas vezes ----------
+  const livro = require('./financeiro-consolidado'), procedencia = require('./procedencia');
+  const IDADE_MAX_EXTRATO_MS = 6 * 3600000;
+  function financeiroDoPainel(p = {}) {
+    if (financas && financas.pluggyOk && financas.pluggyOk()) banco(); // só garante que a leitura em segundo plano esteja andando
+    const lei = leituraBanco(), c = cacheBanco.dados;
+    let nomes = {};
+    try { nomes = (financas && financas.nomes && financas.nomes()) || {}; } catch { /* sem nomes: o par entre contas usa só valor e prazo */ }
+    const { lancamentos, avisos } = livro.consolidar({ trs: c && Array.isArray(c.trs) ? c.trs : [], gastos: (estado.extras && estado.extras.gastos) || [], meus: nomes.meus || [], nossos: nomes.nossos || [] });
+    const doPeriodo = livro.filtrar(lancamentos, { de: p.de, ate: p.ate, q: p.q, conta: p.conta, cartao: p.cartao, estab: p.estab, categoria: p.categoria, fonte: p.fonte, classe: p.classe });
+    const resumo = livro.resumir(doPeriodo);
+    const so = livro.idsDoIndicador(resumo, p.indicador);
+    const filtrados = so ? doPeriodo.filter((x) => so.has(x.id)) : doPeriodo;
+    const lista = livro.paginar(filtrados, { ordem: p.ordem, pagina: p.pagina, por: p.por });
+    const limite = (t) => ({ centavos: t.centavos, quantidade: t.ids.length });
+    const extrato = procedencia.estadoDaFonte({ em: lei.leituras.extrato.validaEm, tentativaEm: lei.leituras.extrato.tentativaEm, motivo: lei.leituras.extrato.motivo, maxIdadeMs: IDADE_MAX_EXTRATO_MS });
+    const gastosAnotados = ((estado.extras && estado.extras.gastos) || []).length;
+    const compromissos = livro.conciliarContas((estado.contas && estado.contas.lanc) || [], lancamentos);
+    const porSituacao = {};
+    for (const x of compromissos) porSituacao[x.situacao] = (porSituacao[x.situacao] || 0) + 1;
+    const hoje = new Date().toISOString().slice(0, 10);
+    const futuras = livro.parcelasFuturas(lancamentos, { hoje }).slice(0, 60);
+    return {
+      geradoEm: Date.now(), moeda: 'BRL', unidade: 'centavos',
+      fontes: { extrato: { ...extrato, conectado: !!(financas && financas.pluggyOk && financas.pluggyOk()), lancamentos: lancamentos.filter((x) => x.fonte === 'banco' || x.fonte === 'cartao').length },
+        gastos: { estado: gastosAnotados ? 'real' : 'desconhecido', lancamentos: gastosAnotados } },
+      resumo: {
+        receitas: limite(resumo.receitas), despesas: limite(resumo.despesas), estornos: limite(resumo.estornos), saldo: { centavos: resumo.saldo.centavos },
+        fora: Object.fromEntries(Object.entries(resumo.fora).map(([k, v]) => [k, limite(v)])),
+        parcial: resumo.parcial, semValor: resumo.semValor.length, procedencia: resumo.procedencia,
+      },
+      avisos: avisos.slice(0, 20), conciliacao: porSituacao,
+      parcelasFuturas: { procedencia: 'estimado', total: futuras.length, centavos: futuras.reduce((a, x) => a + x.centavos, 0), itens: futuras.slice(0, 20) },
+      filtros: { indicador: so ? String(p.indicador) : '' },
+      ...lista,
+    };
+  }
   /** Lista da aba Gastos. Os filtros vêm da URL (/api/dados?gastosMes=...&gastosCat=...). */
   function gastosDoPainel(p = {}) {
     const todos = ((estado.extras && estado.extras.gastos) || []).filter((g) => g && typeof g === 'object');
@@ -386,7 +423,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     const reg = lerSenha();
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
       const nome = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\//, '');
-      if (!/^(index\.html|app\.js|app\.css)$/.test(nome)) { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
+      if (!/^(index\.html|app\.js|app\.css|tema\.js)$/.test(nome)) { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
       res.writeHead(200, cabecalhos({ 'Content-Type': MIME[path.extname(nome)] }));
       return res.end(fs.readFileSync(path.join(PASTA, nome)));
     }
@@ -458,6 +495,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       stream.on('error',()=>{if(!res.headersSent)json(res,404,{erro:'Relatório indisponível.'});else res.destroy();});
       res.on('close',()=>stream.destroy());return;
     }
+    if (url.pathname === '/api/financeiro' && req.method === 'GET') return json(res, 200, financeiroDoPainel(Object.fromEntries(url.searchParams)));
     if (url.pathname === '/api/busca' && req.method === 'GET') return json(res, 200, buscarPainel(Object.fromEntries(url.searchParams)));
     const gastoId = url.pathname.match(/^\/api\/gastos\/([1-9]\d*)$/)?.[1];
     if (gastoId && req.method === 'GET') {

@@ -22,13 +22,13 @@ function botaoTema() {
     el('span', { class: 'simbolo', 'aria-hidden': 'true' }, simbolo), el('span', {}, nome));
 }
 const DESTINOS = {
-  hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'encomendas', 'bem-estar'],
+  hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'encomendas', 'bem-estar'],
   melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria', 'autorizacoes'],
 };
 // Os nomes são os mesmos das seções; o caminho não depende de dados financeiros ou de conteúdo privado.
 const NOMES_SECOES = {
   atalhos:'Atalhos', pendencias:'Pendências', agenda:'Agenda', tarefas:'Central de tarefas', documentos:'Documentos', conversas:'Atendimentos',
-  resumo:'Visão geral', projecao:'Próximo mês', contas:'Contas', cartoes:'Cartões', gastos:'Gastos', banco:'Banco', financiamentos:'Financiamentos',
+  resumo:'Visão geral', projecao:'Próximo mês', contas:'Contas', cartoes:'Cartões', gastos:'Gastos', extrato:'Extrato consolidado', banco:'Banco', financiamentos:'Financiamentos',
   lista:'Lista de compras', faturas:'Faturas da casa', estoque:'Estoque', precos:'Preços online', ofertas:'Ofertas locais', compras:'Histórico de compras',
   carrinho:'Carrinho', encomendas:'Encomendas', 'bem-estar':'Bem-estar', 'em-andamento':'Em andamento', historico:'Histórico', 'novo-pedido':'Novo pedido',
   claude:'Claude', codex:'Codex', deepseek:'DeepSeek', geral:'Visão geral', conexao:'Visão geral', preferencias:'Preferências', diagnostico:'Diagnóstico',
@@ -356,7 +356,7 @@ function abaHoje(d, parte, id) {
   })) : el('p', { class: 'estado-vazio' }, 'Nenhum compromisso ou conta a vencer no período.');
   const resumo = el('div', { class: 'resumo-hoje' }, el('div', {}, el('p', { class: 'chamada' }, n ? quantidade(n, 'pendência', 'pendências') : d.dia ? 'Nenhuma pendência registrada' : 'Dados indisponíveis'),
     el('div', { class: 'resumo-hoje-acoes' }, n ? atalho('hoje/pendencias', 'Para resolver ↓', 'atalho-resumo-hoje') : null,
-      atalho('hoje/agenda', 'Ver agenda ↓', 'atalho-resumo-hoje'))), el('span', { class: 'resumo-icone', 'aria-hidden': 'true' }, n ? '☼' : '✓'));
+      atalho('hoje/agenda', 'Ver agenda ↓', 'atalho-resumo-hoje'))), el('span', { class: 'resumo-icone' + (d.dia ? '' : ' indisponivel'), 'aria-hidden': 'true' }, n ? '☼' : d.dia ? '✓' : '!'));
   return [cabecalho('Hoje', data), resumo, indicadoresHoje(d),
     secao('atalhos', 'Acesso rápido', el('div', { class: 'lista atalhos hoje-atalhos' }, atalhos.map(([href, marca, titulo]) =>
       atalho(href, [icone(marca), el('span', {}, titulo), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho')))),
@@ -2685,7 +2685,7 @@ let telaAtual = '';
 const telas = { busca: abaBusca, hoje: abaHoje, dinheiro: dinheiroComAtalhos, casa: abaCasa, melhorias: abaMelhorias, chat: abaChat, arvore: abaArvore, robo: abaRobo };
 
 const SECOES_DINHEIRO = [
-  ['resumo', 'Visão geral'], ['projecao', 'Próximo mês'], ['contas', 'Contas'], ['cartoes', 'Cartões'], ['gastos', 'Gastos'], ['banco', 'Banco'], ['financiamentos','Financiamentos'],
+  ['resumo', 'Visão geral'], ['projecao', 'Próximo mês'], ['contas', 'Contas'], ['cartoes', 'Cartões'], ['gastos', 'Gastos'], ['extrato', 'Extrato'], ['banco', 'Banco'], ['financiamentos','Financiamentos'],
 ];
 const TITULOS_DINHEIRO = new Map([
   ['Contas a pagar', 'contas'], ['A receber', 'contas'],
@@ -2769,6 +2769,7 @@ function visaoDinheiro(d, conteudo) {
 function dinheiroComAtalhos(d, parte, id) {
   if (parte === 'gastos' && id) return gastoSelecionado(id);
   if (parte === 'contas' && id) return contaSelecionada(d, id);
+  if (parte === 'extrato') return [cabecalho('Dinheiro', 'Extrato consolidado em centavos, sem contar a mesma saída duas vezes'), el('div', { class: 'dinheiro-painel' }, subsecoes('dinheiro', 'extrato', SECOES_DINHEIRO), secao('extrato', 'Extrato consolidado', abaExtrato()))];
   // Reusa os valores, listas e ações que a aba já gera. Aqui só muda a apresentação.
   const [titulo, mes, ...corpo] = abaDinheiro(d);
   const atual = parte || 'resumo', tituloSecao = SECOES_DINHEIRO.find(([id]) => id === atual)[1];
@@ -2786,6 +2787,125 @@ function dinheiroComAtalhos(d, parte, id) {
     : atual === 'financiamentos' ? telaFinanciamentos(d) : [...(secoesAtivas.length ? secoesAtivas : [el('p', { class: 'estado-vazio' }, 'Nenhum dado disponível nesta seção.')]), ...(['banco','cartoes'].includes(atual) ? [fontesFinanceiras(d)] : [])];
   return [cabecalho(titulo.textContent, mes.textContent + ' de ' + d.resumo.mes.slice(0, 4)),
     el('div', { class: 'dinheiro-painel' }, subsecoes('dinheiro', atual, SECOES_DINHEIRO), secao(atual, tituloSecao, conteudo))];
+}
+
+// ---------- Extrato consolidado (P1/M03) ----------
+// Os valores chegam em centavos inteiros de /api/financeiro; a tela só divide por 100 para exibir.
+let extratoPainel = { situacao: 'ocioso', dados: null, consulta: '' };
+let requisicaoExtrato = null;
+const FORA_DO_TOTAL = {
+  'entre-contas': ['Entre suas contas', 'Pix ou TED entre as suas próprias contas: o dinheiro só mudou de lugar.'],
+  aplicacao: ['Aplicações e resgates', 'Dinheiro guardado ou resgatado: não é gasto nem ganho.'],
+  fatura: ['Pagamento de fatura', 'O gasto já foi contado na compra do cartão.'],
+  duplicada: ['Registros repetidos', 'Gasto ou nota ligado a outro registro que já foi contado.'],
+};
+const FONTES_EXTRATO = [['', 'Todas as origens'], ['banco', 'Conta do banco'], ['cartao', 'Cartão'], ['gasto-banco', 'Gasto do banco'], ['nota', 'Nota fiscal'], ['manual', 'Anotado à mão']];
+const ORDENS_EXTRATO = [['data-desc', 'Mais recentes'], ['data-asc', 'Mais antigos'], ['valor-desc', 'Maior valor'], ['valor-asc', 'Menor valor']];
+const ESTADO_FONTE = { real: ['atualizado', 'bom'], desatualizado: ['desatualizado', 'atencao'], desconhecido: ['sem leitura', 'ruim'], estimado: ['estimado', 'info'] };
+const emReais = (c) => reais(c / 100);
+function consultaExtrato() {
+  const p = new URLSearchParams(), v = (k) => String(rascunhos.get('extrato-' + k) ?? '').trim();
+  for (const k of ['q', 'de', 'ate', 'fonte', 'indicador', 'ordem']) if (v(k)) p.set(k, v(k));
+  const pagina = Math.trunc(Number(v('pagina')));
+  if (pagina > 1) p.set('pagina', String(pagina));
+  p.set('por', '25');
+  return p.toString();
+}
+function recarregarTelaExtrato() {
+  if (D && csrf && destinoAtual().slice(0, 2).join('/') === 'dinheiro/extrato') desenhar();
+}
+function carregarExtrato(forcar = false) {
+  const consulta = consultaExtrato();
+  if (requisicaoExtrato && requisicaoExtrato.consulta === consulta) return requisicaoExtrato;
+  if (!forcar && extratoPainel.consulta === consulta && extratoPainel.situacao === 'pronto' && Date.now() - extratoPainel.em < 60000) return Promise.resolve();
+  const token = csrf;
+  const r = api('/api/financeiro?' + consulta).then((dados) => {
+    if (csrf === token && requisicaoExtrato === r) extratoPainel = { situacao: 'pronto', dados, consulta, em: Date.now() };
+  }).catch((e) => {
+    if (csrf !== token || requisicaoExtrato !== r) return;
+    if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
+    else extratoPainel = { situacao: 'erro', dados: extratoPainel.dados, consulta, em: Date.now() };
+  }).finally(() => {
+    if (requisicaoExtrato === r) requisicaoExtrato = null;
+    if (csrf === token) recarregarTelaExtrato();
+  });
+  r.consulta = consulta;
+  requisicaoExtrato = r;
+  return r;
+}
+function mudarExtrato(chaves, voltarPagina = true) {
+  for (const [k, v] of Object.entries(chaves)) { if (v) rascunhos.set('extrato-' + k, v); else rascunhos.delete('extrato-' + k); }
+  if (voltarPagina && !('pagina' in chaves)) rascunhos.delete('extrato-pagina');
+  carregarExtrato(true);
+  recarregarTelaExtrato();
+}
+function fonteDoExtrato(f) {
+  const [rotulo, tom] = ESTADO_FONTE[f.estado] || ESTADO_FONTE.desconhecido;
+  const detalhe = f.local ? (f.lancamentos ? quantidade(f.lancamentos, 'registro', 'registros') + ' guardados na Ponte' : 'nenhum registro guardado') : f.em ? 'lido ' + quandoLeitura(f.em) + ' (' + idadeDeMs(f.idadeMs) + ')' : 'ainda sem leitura';
+  return el('div', { class: 'fonte-financeira' }, el('div', {}, el('strong', {}, f.nome), el('span', { class: 'suave' }, ' ' + detalhe)),
+    etiqueta(rotulo, tom), f.motivo ? el('p', { class: 'suave' }, 'Última tentativa falhou: ' + f.motivo) : null,
+    f.conectado === false ? el('p', { class: 'suave' }, 'Banco não conectado: o extrato usa só os gastos anotados.') : null);
+}
+function totalExtrato(rotulo, t, indicador, ativo, sinal) {
+  const valor = t.centavos;
+  return el('button', { type: 'button', class: 'resumo-area total-extrato' + (ativo ? ' ativo' : ''), 'aria-pressed': ativo ? 'true' : 'false', 'data-foco': 'extrato-total-' + indicador,
+    onclick: () => mudarExtrato({ indicador: ativo ? '' : indicador }) },
+  el('span', { class: 'suave' }, rotulo), el('strong', { class: sinal ? (valor > 0 ? 'entra' : valor < 0 ? 'sai' : '') : '' }, emReais(valor)),
+  el('span', { class: 'suave' }, t.quantidade != null ? quantidade(t.quantidade, 'lançamento', 'lançamentos') + (ativo ? ' · mostrando só estes' : ' · ver lançamentos') : ''));
+}
+function linhaExtrato(x) {
+  const valor = x.centavos === null ? el('span', { class: 'suave' }, 'Valor indisponível') : mov(x.centavos / 100);
+  const marcas = [];
+  if (x.procedencia === 'estimado') marcas.push(['Estimado', 'info']);
+  if (x.procedencia === 'desconhecido') marcas.push(['Valor desconhecido', 'ruim']);
+  if (x.fora) marcas.push(['Fora do total: ' + (FORA_DO_TOTAL[x.fora]?.[0] || (x.fora === 'sem-valor' ? 'sem valor' : x.fora)), 'neutro']);
+  if (x.possivelDuplicata) marcas.push(['Possível repetição', 'atencao']);
+  if (x.parcela?.de > 1) marcas.push(['Parcela ' + (x.parcela.n || '?') + '/' + x.parcela.de, 'neutro']);
+  const sub = [x.data ? diaMes(x.data) : '', x.conta || x.cartao, x.categoria ? rotuloGasto(x.categoria) : ''].filter(Boolean).join(' · ');
+  const gastoId = /^g:([1-9]\d*)$/.exec(x.id)?.[1];
+  return el('div', { class: 'item gasto-item' + (x.fora ? ' fora-do-total' : '') },
+    el('div', { class: 'linha' }, el('span', { class: 'nome' }, x.descricao || x.estab || 'Lançamento'), valor),
+    el('div', { class: 'suave' }, sub), marcas.length ? el('div', { class: 'marcas' }, marcas.map(([t, tom]) => etiqueta(t, tom))) : null,
+    gastoId ? el('div', { class: 'botoes' }, atalho('dinheiro/gastos/' + gastoId, 'Ver lançamento')) : null);
+}
+function abaExtrato() {
+  const e = extratoPainel, j = e.dados;
+  if (!j) {
+    return e.situacao === 'erro'
+      ? el('div', { class: 'estado-vazio' }, el('p', {}, 'Não consegui carregar o extrato.'), el('button', { type: 'button', onclick: () => carregarExtrato(true) }, 'Tentar novamente'))
+      : el('p', { class: 'estado-vazio', role: 'status' }, 'Carregando o extrato…');
+  }
+  const r = j.resumo, ativo = j.filtros?.indicador || '';
+  const q = campo('extrato-q', 'input', { type: 'search', placeholder: 'Buscar por descrição, conta ou categoria', autocomplete: 'off', 'aria-label': 'Buscar no extrato' });
+  const de = campo('extrato-de', 'input', { type: 'date', 'aria-label': 'Desde' }), ate = campo('extrato-ate', 'input', { type: 'date', 'aria-label': 'Até' });
+  const fonte = campoGastos('extrato-fonte', { 'aria-label': 'Origem' }, FONTES_EXTRATO), ordem = campoGastos('extrato-ordem', { 'aria-label': 'Ordenar por' }, ORDENS_EXTRATO);
+  let espera = null;
+  const aplicar = () => { clearTimeout(espera); espera = setTimeout(() => mudarExtrato({ q: q.value.trim(), de: de.value, ate: ate.value, fonte: fonte.value, ordem: ordem.value === 'data-desc' ? '' : ordem.value }), 350); };
+  for (const c of [q, de, ate, fonte, ordem]) c.addEventListener('input', aplicar);
+  const limpar = el('button', { type: 'button', class: 'leve', onclick: () => { for (const k of ['q', 'de', 'ate', 'fonte', 'indicador', 'ordem', 'pagina']) rascunhos.delete('extrato-' + k); carregarExtrato(true); recarregarTelaExtrato(); } }, 'Limpar filtros');
+  const fora = Object.entries(r.fora || {}).filter(([, t]) => t.quantidade > 0);
+  const pagina = el('div', { class: 'paginacao-lista' },
+    el('button', { type: 'button', class: 'leve', disabled: j.pagina <= 1, 'aria-label': 'Página anterior', onclick: () => mudarExtrato({ pagina: String(j.pagina - 1) }, false) }, 'Anterior'),
+    el('span', { class: 'suave', role: 'status' }, 'Página ' + j.pagina + ' de ' + j.paginas),
+    el('button', { type: 'button', class: 'leve', disabled: j.pagina >= j.paginas, 'aria-label': 'Próxima página', onclick: () => mudarExtrato({ pagina: String(j.pagina + 1) }, false) }, 'Próxima'));
+  const futuras = j.parcelasFuturas;
+  return [
+    el('div', { class: 'extrato-fontes' }, fonteDoExtrato({ ...j.fontes.extrato, nome: 'Extrato do banco e cartões' }), fonteDoExtrato({ ...j.fontes.gastos, nome: 'Gastos anotados', local: true })),
+    e.situacao === 'erro' ? el('p', { class: 'aviso', role: 'alert' }, 'A última atualização falhou; estes dados podem estar velhos.', ' ', el('button', { type: 'button', class: 'leve', onclick: () => carregarExtrato(true) }, 'Tentar novamente')) : null,
+    r.parcial ? el('p', { class: 'aviso', role: 'status' }, 'Total parcial: ' + quantidade(r.semValor, 'lançamento sem valor informado ficou', 'lançamentos sem valor informado ficaram') + ' de fora da conta. Não presumi zero.') : null,
+    el('div', { class: 'resumo-areas', 'aria-label': 'Totais do período' },
+      totalExtrato('Receitas', r.receitas, 'receitas', ativo === 'receitas', true), totalExtrato('Despesas (já descontados estornos)', r.despesas, 'despesas', ativo === 'despesas', true),
+      el('div', { class: 'resumo-area total-extrato' }, el('span', { class: 'suave' }, 'Resultado'), el('strong', { class: r.saldo.centavos > 0 ? 'entra' : r.saldo.centavos < 0 ? 'sai' : '' }, emReais(r.saldo.centavos)), el('span', { class: 'suave' }, r.parcial ? 'parcial' : 'receitas menos despesas'))),
+    fora.length ? dobra('extrato-fora', 'Fora do total (' + quantidade(fora.reduce((a, [, t]) => a + t.quantidade, 0), 'lançamento', 'lançamentos') + ')', el('div', { class: 'lista' }, fora.map(([k, t]) =>
+      el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', { class: 'nome' }, FORA_DO_TOTAL[k]?.[0] || k), el('span', {}, emReais(t.centavos))),
+        el('div', { class: 'suave' }, FORA_DO_TOTAL[k]?.[1] || ''), el('div', { class: 'botoes' }, el('button', { type: 'button', class: 'leve', onclick: () => mudarExtrato({ indicador: ativo === 'fora:' + k ? '' : 'fora:' + k }) }, ativo === 'fora:' + k ? 'Voltar a todos' : 'Ver lançamentos')))))) : null,
+    j.avisos?.length ? el('p', { class: 'suave' }, quantidade(j.avisos.filter((a) => a.tipo === 'possivel-duplicata').length, 'par de lançamentos parecidos', 'pares de lançamentos parecidos') + ' em origens diferentes: conferi e mantive os dois nos totais.') : null,
+    el('div', { class: 'ferramentas' }, q, de, ate, fonte, ordem, el('div', { class: 'resumo-filtro' }, el('span', { class: 'suave', role: 'status' }, quantidade(j.total, 'lançamento', 'lançamentos')), limpar)),
+    j.itens.length ? el('div', { class: 'lista' }, j.itens.map(linhaExtrato)) : el('p', { class: 'estado-vazio' }, e.consulta ? 'Nenhum lançamento com estes filtros.' : 'Nenhum lançamento para mostrar.'),
+    j.paginas > 1 ? pagina : null,
+    futuras?.total ? dobra('extrato-parcelas', 'Parcelas futuras (estimativa)', el('p', { class: 'suave' }, 'Calculadas pelo número da parcela; o banco só confirma quando entra na fatura. Total estimado: ' + emReais(futuras.centavos) + '.'),
+      el('div', { class: 'lista' }, futuras.itens.map(linhaExtrato))) : null,
+  ];
 }
 
 let gastoAberto = null;
@@ -3276,6 +3396,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'hoje' && parte === 'tarefas') return [d.tarefas, d.autorizacoes];
   if (aba === 'hoje' && parte === 'documentos') return d.documentos;
   if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia];
+  if (aba === 'dinheiro' && parte === 'extrato') return extratoPainel;
   if (aba === 'dinheiro') return [parte === 'gastos' && destinoAtual()[2] ? gastoAberto : null, d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
   if (aba === 'casa' && parte === 'carrinho') return [painelCompras, cotacaoCompras, sugestoesCompras];
   if (aba === 'casa' && parte === 'encomendas') return d.encomendas;
@@ -3459,6 +3580,7 @@ function carregar({ emFundo = false } = {}) {
     if (aba === 'robo' && parte === 'memoria') carregarMemoria();
     if (aba === 'robo' && parte === 'integracoes' && !conexaoMercadoLivre) carregarConexaoMercadoLivre();
     if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);
+    if (aba === 'dinheiro' && parte === 'extrato') carregarExtrato();
   }).catch((e) => {
     if (csrf !== token) return;
     if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
