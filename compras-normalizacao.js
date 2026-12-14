@@ -9,6 +9,7 @@
 function idExterno(link) {
   let url;
   try { url = new URL(link); } catch { return null; }
+  if(url.protocol!=='https:'||url.username||url.password||url.port)return null;
   const host = url.hostname.replace(/^www\./, '');
   const caminho = url.pathname;
   if (/(^|\.)mercadolivre\.com\.br$/.test(host)) {
