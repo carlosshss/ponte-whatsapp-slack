@@ -31,7 +31,8 @@ function destinoAtual() {
   if (!ABAS.some(([k]) => k === aba)) return ['hoje', ''];
   const aceitaRegistro = (aba === 'melhorias' && ['historico', 'em-andamento'].includes(parte)) || (aba === 'hoje' && parte === 'agenda') || (aba === 'dinheiro' && ['gastos', 'contas'].includes(parte));
   const opaco = aba === 'hoje' && parte === 'conversas' ? /^[a-f0-9]{16}$/ :
-    aba === 'casa' && parte === 'carrinho' ? /^[a-f0-9]{10}$/ :
+    aba === 'hoje' && parte === 'tarefas' ? /^W[1-9]\d*$/ :
+      aba === 'casa' && parte === 'carrinho' ? /^[a-f0-9]{10}$/ :
       aba === 'hoje' && parte === 'documentos' ? /^(?:[a-f0-9]{24}|p[1-9]\d{0,9})$/ : null;
   const numerico = aceitaRegistro || (aba === 'casa' && parte === 'encomendas');
   const pedido = (opaco?.test(id || '') || (numerico && /^[1-9]\d*$/.test(id || ''))) ? id : '';
@@ -280,7 +281,7 @@ function indicadoresHoje(d) {
 function abaHoje(d, parte, id) {
   if (parte === 'agenda') return abaAgenda(id);
   if (parte === 'conversas') return abaConversas(d, id);
-  if (parte === 'tarefas') return abaTarefas(d);
+  if (parte === 'tarefas') return abaTarefas(d, id);
   if (parte === 'documentos') return abaDocumentos(d, id);
   const n = d.hoje.length;
   const agora = new Date();
@@ -1944,10 +1945,11 @@ function abaIntegracoes(d) {
 
 function abaAuditoria(d) {
   const linhas = (d.auditoria || []).map((i) => ({
-    termo: [i.rota, i.id, i.resultado].join(' '), tipo: i.resultado >= 400 ? 'falhas' : 'sucesso',
+    termo: [i.rota, i.id, i.resultado, i.pedido].join(' '), tipo: i.resultado >= 400 ? 'falhas' : 'sucesso',
     no: el('article', { class: 'item' },
       el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.rota), etiqueta('HTTP ' + i.resultado, i.resultado >= 400 ? 'aviso' : 'neutro')),
-      el('p', { class: 'suave' }, [quandoLeitura(i.em), i.duracaoMs + ' ms', i.id].join(' · '))),
+      el('p', { class: 'suave' }, [quandoLeitura(i.em), i.duracaoMs + ' ms', i.id].join(' · ')),
+      i.pedido ? atalho('hoje/tarefas/' + i.pedido, 'Abrir ' + i.pedido) : null),
   }));
   return secao('auditoria', 'Auditoria do painel', filtravel('auditoria', 'Buscar rota, ID ou código HTTP', [['', 'Todos'], ['sucesso', 'Sucesso'], ['falhas', 'Falhas']],
     linhas, 'lista', 'Nenhuma operação recente registrada.', 'Nenhuma operação corresponde aos filtros.'));
@@ -2802,7 +2804,37 @@ function abaConversas(d, id) {
     secao('conversas', 'Em acompanhamento', filtravel('conversas', 'Buscar contato ou canal', [['', 'Todas as situações'], ...Object.entries(situacoes)],
       linhas, 'lista', 'Nenhum atendimento em andamento.', 'Nenhum atendimento corresponde aos filtros.'))];
 }
-function abaTarefas(d) {
+const ETAPAS_PEDIDO = {
+  fila: 'Recebido na fila', rodando: 'Processamento iniciado', interpretacao: 'Interpretação pela IA',
+  acao: 'Ação identificada', entrega: 'Tentativa de entregar o resultado', leitura_banco: 'Consulta ao banco',
+  leitura_documento: 'Leitura do documento', transcricao: 'Transcrição de áudio', autorizacao: 'Confirmação consumida',
+  cancelamento_solicitado: 'Cancelamento solicitado',
+};
+
+function detalheDoPedido(d, id) {
+  const pedido = (d.tarefas || []).find((t) => t.id === id);
+  const autorizacoes = (d.autorizacoes || []).filter((a) => a.pedido === id || a.confirmacao === id);
+  const cancelar = pedido?.cancelavel ? botao('Cancelar pedido', { id }, { rota: '/api/tarefas/cancelar',
+    pergunta: 'Cancelar o pedido ' + id + '?' }) : null;
+  const eventos = pedido?.eventos || [];
+  return [cabecalho('Pedido ' + id), atalho('hoje/tarefas', 'Todas as tarefas'),
+    secao('andamento-pedido', 'Andamento', pedido ? el('div', {},
+      el('div', { class: 'linha item' }, el('strong', {}, pedido.titulo), etiqueta(ROTULO_TAREFA[pedido.situacao] || pedido.situacao, 'neutro')),
+      el('p', { class: 'suave' }, [pedido.canal, pedido.proximo].filter(Boolean).join(' · ')),
+      cancelar, eventos.length ? lista(eventos.map((e) => el('div', { class: 'item linha' },
+        el('strong', {}, ETAPAS_PEDIDO[e.etapa] || ROTULO_TAREFA[e.etapa] || e.etapa),
+        el('span', { class: 'suave' }, [e.modelo, e.acao?.replaceAll('_', ' '), quandoLeitura(e.em)].filter(Boolean).join(' · '))))) : null,
+      pedido.primeiraRespostaEm ? vazio('Primeira resposta aceita pelo canal ' + quandoLeitura(pedido.primeiraRespostaEm) + '.') : null) :
+      vazio('O pedido saiu da lista de tarefas recentes.')),
+    autorizacoes.length ? secao('autorizacoes-pedido', 'Autorizações vinculadas', lista(autorizacoes.map((i) =>
+      el('div', { class: 'item linha' }, el('strong', {}, i.tipo?.replaceAll('_', ' ') || 'Autorização'),
+        el('span', { class: 'suave' }, [i.situacao, quandoLeitura(i.atualizada)].filter(Boolean).join(' · ')),
+        i.confirmacao && i.confirmacao !== id ? atalho('hoje/tarefas/' + i.confirmacao, 'Abrir confirmação ' + i.confirmacao) :
+          i.pedido && i.pedido !== id ? atalho('hoje/tarefas/' + i.pedido, 'Abrir pedido ' + i.pedido) : null)))) : null];
+}
+
+function abaTarefas(d, id) {
+  if (id) return detalheDoPedido(d, id);
   const itens = d.tarefas || [];
   const linhas = itens.map(t => ({ termo: [t.id,t.titulo,t.origem,ROTULO_TAREFA[t.situacao] || t.situacao].join(' '), tipo: t.ativo ? 'ativas' : 'historico',
     no: el('article',{class:'item'},el('div',{class:'linha'},el('strong',{},t.titulo || t.id),etiqueta(ROTULO_TAREFA[t.situacao] || t.situacao,t.ativo?'aviso':'neutro')),
@@ -2878,7 +2910,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'busca') return buscaPainel;
   if (aba === 'hoje' && parte === 'agenda') return agendaPainel;
   if (aba === 'hoje' && parte === 'conversas') return d.conversas;
-  if (aba === 'hoje' && parte === 'tarefas') return d.tarefas;
+  if (aba === 'hoje' && parte === 'tarefas') return [d.tarefas, d.autorizacoes];
   if (aba === 'hoje' && parte === 'documentos') return d.documentos;
   if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia];
   if (aba === 'dinheiro') return [parte === 'gastos' && destinoAtual()[2] ? gastoAberto : null, d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];

@@ -4,9 +4,14 @@ const { randomUUID } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 
 const ACOES = new Set(['/api/login', '/api/sair', '/api/acao', '/api/agenda', '/api/conversas', '/api/compras',
-  '/api/notificacoes', '/api/tarefas/cancelar', '/api/memoria', '/api/avisos', '/api/opcoes', '/api/ia', '/api/melhorias', '/api/reiniciar', '/api/agentes/reiniciar', '/api/chat/publicacoes']);
+  '/api/notificacoes', '/api/tarefas/cancelar', '/api/memoria', '/api/avisos', '/api/opcoes', '/api/ia', '/api/melhorias', '/api/reiniciar', '/api/agentes/reiniciar', '/api/chat/publicacoes',
+  '/api/chat', '/api/chat/limpar', '/api/reautenticar', '/api/compras/frete', '/api/compras/pedido-loja']);
 
 function criarAuditoria({ estado, salvarEstado, log = () => {} }) {
+  const referencias = new WeakMap();
+  function correlacionar(req, pedido) {
+    if (typeof pedido === 'string' && /^W[1-9]\d*$/.test(pedido)) referencias.set(req, pedido);
+  }
   function observar(req, res) {
     if (req.method !== 'POST') return;
     const rota = String(req.url).split('?')[0];
@@ -14,14 +19,21 @@ function criarAuditoria({ estado, salvarEstado, log = () => {} }) {
     const id = randomUUID();
     const inicio = performance.now();
     res.setHeader('X-Request-Id', id);
-    res.once('finish', () => {
+    let gravado = false;
+    const gravar = (resultado) => {
+      if (gravado) return;
+      gravado = true;
+      const pedido = referencias.get(req);
       const eventos = (estado.auditoriaPainel ||= []);
-      eventos.push({ id, rota, em: Date.now(), resultado: res.statusCode, duracaoMs: Math.round(performance.now() - inicio) });
+      eventos.push({ id, rota, em: Date.now(), resultado, duracaoMs: Math.round(performance.now() - inicio),
+        ...(pedido ? { pedido } : {}) });
       estado.auditoriaPainel = eventos.slice(-200);
       try { salvarEstado(); } catch { log('! auditoria: não consegui salvar a operação ' + id); }
-    });
+    };
+    res.once('finish', () => gravar(res.statusCode));
+    res.once('close', () => gravar(res.writableFinished ? res.statusCode : 499));
   }
-  return { observar, listar: () => (estado.auditoriaPainel || []).slice(-120).reverse() };
+  return { observar, correlacionar, listar: () => (estado.auditoriaPainel || []).slice(-120).reverse() };
 }
 
 module.exports = { criarAuditoria };

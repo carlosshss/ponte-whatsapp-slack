@@ -2,14 +2,26 @@
 const normalizar = (v) => String(v ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 const curto = (v, n = 120) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const moeda = (v) => typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '';
-const { ROTULO_TIPO } = require('./pedidos-diretos');
+const { ROTULO_TIPO, ETAPAS } = require('./pedidos-diretos');
 const ativo = (s) => ['fila', 'rodando', 'andamento', 'pausada', 'fazendo', 'debate', 'pronta', 'publicando', 'retomavel'].includes(s);
 function tarefasDoEstado(estado, melhorias = [], { dia, conversas = [], encomendas = [] } = {}) {
   const tarefas = [];
-  for (const i of estado.pedidosDiretos?.itens || []) tarefas.push({ id: String(i.id), origem: 'WhatsApp', titulo: (ROTULO_TIPO[i.tipo] || 'Pedido') + ' ' + i.id,
-    situacao: i.situacao, em: i.em, ativo: ativo(i.situacao),
-    cancelavel: i.situacao === 'fila' || i.situacao === 'retomavel' || (i.situacao === 'rodando' && !!i.cancelavel),
-    proximo: i.situacao === 'retomavel' ? 'No WhatsApp de origem: retomar pedido ' + i.id : i.situacao === 'fila' ? 'Cancelar pelo WhatsApp: cancelar pedido ' + i.id : 'Consultar no WhatsApp: pedido ' + i.id });
+  for (const i of estado.pedidosDiretos?.itens || []) {
+    const eventos = (i.eventos || []).filter((e) => ETAPAS.has(e.etapa) && Number.isFinite(e.em)).map((e) => ({
+      etapa: e.etapa, em: e.em, modelo: curto(e.modelo, 48), acao: curto(e.acao, 40),
+    }));
+    if (!eventos.length) {
+      if (i.criadoEm) eventos.push({ etapa: 'fila', em: i.criadoEm });
+      if (i.iniciouEm) eventos.push({ etapa: 'rodando', em: i.iniciouEm });
+      if (i.terminouEm) eventos.push({ etapa: i.situacao, em: i.terminouEm });
+    }
+    tarefas.push({ id: String(i.id), origem: 'WhatsApp', canal: i.canal, titulo: (ROTULO_TIPO[i.tipo] || 'Pedido') + ' ' + i.id,
+      situacao: i.situacao, em: i.em, ativo: ativo(i.situacao), eventos, destino: 'hoje/tarefas/' + i.id,
+      primeiraRespostaEm: i.primeiraRespostaEm,
+      cancelavel: i.situacao === 'fila' || i.situacao === 'retomavel' || (i.situacao === 'rodando' && !!i.cancelavel),
+      proximo: i.situacao === 'retomavel' ? 'No WhatsApp de origem: retomar pedido ' + i.id :
+        'Consultar no WhatsApp: pedido ' + i.id });
+  }
   for (const i of Object.values(estado.pesquisas?.itens || {})) tarefas.push({ id: 'P' + i.n, origem: i.origem && i.origem !== 'grupo' ? 'Pesquisa privada' : 'Pesquisa',
     titulo: i.origem && i.origem !== 'grupo' ? 'Pesquisa ' + i.n : curto(i.tema), situacao: i.situacao, em: i.pronta || i.em || null,
     ativo: ativo(i.situacao) && i.situacao !== 'pronta', proximo: 'No canal de origem: pesquisa ' + i.n + (i.situacao === 'pronta' ? ' reenviar' : '') });

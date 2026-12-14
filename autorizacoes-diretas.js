@@ -20,6 +20,8 @@ function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 
     } catch { bloqueada = true; }
   }
 
+  const pedidoValido = (v) => typeof v === 'string' && /^W[1-9]\d*$/.test(v);
+
   function anotar(p, situacao) {
     if (!estado || !p) return;
     p.id ||= randomUUID();
@@ -27,7 +29,10 @@ function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 
     const anterior = eventos.find((i) => i.id === p.id);
     const registro = {
       id: p.id, canal: p.origem.startsWith('meu:') ? 'grupo Meu' : 'WhatsApp privado',
-      tipo: p.acao.acao || p.acao.tipo, em: anterior?.em || agora(), ate: p.ate, atualizada: agora(), situacao,
+      tipo: p.acao.acao || p.acao.tipo,
+      ...(pedidoValido(p.pedido) ? { pedido: p.pedido } : {}),
+      ...(pedidoValido(p.confirmacao) ? { confirmacao: p.confirmacao } : {}),
+      em: anterior?.em || agora(), ate: p.ate, atualizada: agora(), situacao,
     };
     estado.historicoAutorizacoes = [...eventos.filter((i) => i.id !== p.id), registro].slice(-120);
   }
@@ -57,26 +62,27 @@ function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 
     for (const [k, p] of fila) if (p.ate <= agora()) fila.delete(k);
   }
 
-  function solicitar(origem, acao, { descricao, revisao }) {
+  function solicitar(origem, acao, { descricao, revisao, pedido }) {
     limpar();
     const proxima = new Map(fila);
     while (proxima.size >= limite) proxima.delete(proxima.keys().next().value);
     let codigo;
     do { codigo = randomBytes(4).toString('hex'); } while (proxima.has(codigo));
-    const p = { id: randomUUID(), codigo, origem, acao: JSON.parse(JSON.stringify(acao)), descricao: String(descricao).slice(0, 1000), revisao, ate: agora() + ttl };
+    const p = { id: randomUUID(), codigo, origem, acao: JSON.parse(JSON.stringify(acao)), descricao: String(descricao).slice(0, 1000), revisao, ate: agora() + ttl, ...(pedidoValido(pedido) ? { pedido } : {}) };
     proxima.set(codigo, p);
     trocar(proxima, p, 'pendente');
     return { codigo, ate: p.ate };
   }
 
-  function consumir(origem, codigo, situacao = 'consumida') {
+  function consumir(origem, codigo, situacao = 'consumida', confirmacao = null) {
     limpar();
     const p = fila.get(codigo);
     if (!p || p.origem !== origem) return null;
     const proxima = new Map(fila);
     proxima.delete(codigo);
-    trocar(proxima, p, situacao);
-    return p;
+    const registro = pedidoValido(confirmacao) ? { ...p, confirmacao } : p;
+    trocar(proxima, registro, situacao);
+    return registro;
   }
 
   function cancelar(origem, codigo) { return !!consumir(origem, codigo, 'cancelada'); }
