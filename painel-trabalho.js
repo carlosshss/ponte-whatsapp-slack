@@ -44,7 +44,7 @@ function tarefasDoEstado(estado, melhorias = [], { dia, conversas = [], encomend
   const hoje = new Date(agora).toLocaleDateString('sv-SE');
   for (const i of estado.compromissos?.itens || []) if (i.tipo === 'lembrete' || i.envioIndeterminado) {
     tarefas.push({ id: 'A' + i.id, origem: 'Agenda', titulo: curto(i.texto), situacao: i.envioIndeterminado ? 'debate' : 'agendado',
-      em: i.quando, ativo: true, destino: 'hoje/agenda/' + i.id });
+      em: i.quando, semHora: i.temHora === false, ativo: true, destino: 'hoje/agenda/' + i.id });
   }
   for (const i of dia?.contas?.aPagar || []) if (i.data <= hoje) {
     tarefas.push({ id: 'C' + i.n, origem: 'Contas', titulo: curto(i.nome), situacao: 'pendente', em: i.data,
@@ -78,6 +78,8 @@ const DOMINIOS = [
   ['conversas', 'Atendimentos'], ['tarefas', 'Tarefas e melhorias'], ['documentos', 'Documentos'], ['avisos', 'Notificações'],
 ];
 
+const ESTADOS_LEGIVEIS = { debate: 'aguardando decisão', decisao: 'aguardando decisão', pronta: 'pronta para aplicar', fazendo: 'em execução', publicando: 'entrando no ar', falhou: 'precisa de nova tentativa', ativa: 'em andamento', agendado: 'agendado', atrasado: 'prazo vencido' };
+const estadoLegivel = (s) => ESTADOS_LEGIVEIS[s] || s;
 function buscar({ q, dia, gastos, transacoes = [], melhorias = [], compromissos = [], tarefas = [], documentos = [], avisos = [], conversas = [], encomendas = [], pedidos = [], dominio, pagina = 1, ordem }) {
   const termos = normalizar(q).split(/\s+/).filter(Boolean);
   if (normalizar(q).length < 2 || !termos.length) return { resultados: [], total: 0 };
@@ -117,14 +119,14 @@ function buscar({ q, dia, gastos, transacoes = [], melhorias = [], compromissos 
   }
   for (const i of dia?.estoque || []) incluir('casa', 'Produto', i.nome, [i.marca, i.estado].filter(Boolean).join(' · '), 'casa/estoque', i.nome);
   for (const i of dia?.precos || []) incluir('casa', 'Preço monitorado', i.nome, i.texto || i.tipo, 'casa/precos', i.nome, i.ultimaBusca || null);
-  for (const i of conversas) incluir('conversas', 'Atendimento', i.apelido, [i.origem, i.situacao].filter(Boolean).join(' · '),
+  for (const i of conversas) incluir('conversas', 'Atendimento', i.apelido, [i.origem, estadoLegivel(i.situacao)].filter(Boolean).join(' · '),
     'hoje/conversas/' + i.id, '', i.ate);
   for (const i of encomendas) incluir('casa', 'Encomenda', i.nome || i.cod, i.cod, 'casa/encomendas/' + i.id, '', i.desde);
   for (const p of pedidos) for (const r of p.registros || []) {
     incluir('casa', 'Pedido', r.numero, [r.loja, r.rastreio, r.situacao].filter(Boolean).join(' · '),
       'casa/carrinho/' + p.id, '', r.em);
   }
-  for (const i of melhorias) incluir('tarefas', 'Melhoria', i.titulo || i.texto, '#' + i.id + ' · ' + i.estado,
+  for (const i of melhorias) incluir('tarefas', 'Melhoria', i.titulo || i.texto, '#' + i.id + ' · ' + estadoLegivel(i.estado),
     'melhorias/' + (['aplicada', 'descartada'].includes(i.estado) ? 'historico/' : 'em-andamento/') + i.id, '', i.em, 'M' + i.id);
   for (const i of compromissos) {
     if (Number.isFinite(new Date(i.quando).getTime())) incluir('agenda', 'Agenda', i.texto,
@@ -132,7 +134,7 @@ function buscar({ q, dia, gastos, transacoes = [], melhorias = [], compromissos 
       'hoje/agenda' + (i.id ? '/' + i.id : ''), '', i.quando, i.id);
   }
   for (const i of tarefas) {
-    if (i.origem !== 'Melhoria') incluir('tarefas', i.origem, i.titulo, [i.id, i.canal, i.situacao].filter(Boolean).join(' · '), i.destino || 'hoje/tarefas', i.destino ? '' : i.id, i.em, i.id);
+    if (i.origem !== 'Melhoria' && i.origem !== 'Agenda') incluir('tarefas', i.origem, i.titulo, [i.id, i.canal, estadoLegivel(i.situacao)].filter(Boolean).join(' · '), i.destino || 'hoje/tarefas', i.destino ? '' : i.id, i.em, i.id);
   }
   for (const i of documentos) incluir('documentos', i.tipo === 'relatorio' ? 'Relatório' : i.tipo === 'nota' ? 'Nota fiscal' : 'Documento', i.titulo,
     [i.data, i.situacao, i.formato].filter(Boolean).join(' · '), 'hoje/documentos' + (i.id ? '/' + i.id : ''), i.id ? '' : i.titulo, i.data, i.id);

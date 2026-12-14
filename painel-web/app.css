@@ -784,3 +784,6 @@ button.total-extrato.ativo { border-color: var(--ok); box-shadow: inset 0 0 0 1p
 .conta-com-acoes { display:flex; align-items:center; gap:6px; }
 .conta-com-acoes > .conta-link { flex:1; }
 @media(max-width:480px){.conta-com-acoes { flex-wrap:wrap; } .conta-com-acoes > .conta-link{flex-basis:100%;} .conta-com-acoes > button{margin:0 12px 8px auto;} }
+
+/* título focado pela navegação não é campo: sem moldura */
+:is(h1, h2, h3)[tabindex="-1"]:focus, :is(h1, h2, h3)[tabindex="-1"]:focus-visible { outline: none; }

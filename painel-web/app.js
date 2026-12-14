@@ -290,14 +290,15 @@ function resumoArea(destino, titulo, valor, detalhe, acento = '') {
 }
 function indicadoresHoje(d) {
   const c = d.dia?.contas, estoque = d.dia?.estoque;
-  const aberto = totalConhecido(c?.aPagar), saldo = d.dia?.livre?.conta;
+  const emAberto = Array.isArray(c?.aPagar) ? [...(c.atrasadas || []), ...c.aPagar] : c?.aPagar;
+  const aberto = totalConhecido(emAberto), saldo = d.dia?.livre?.conta;
   const livre = numeroDisponivel(saldo) ? Math.max(0, saldo) : null;
   const repor = Array.isArray(estoque) ? estoque.filter(estoqueEmFalta).length : null;
   const ag = Array.isArray(d.compromissos) ? d.compromissos.length : null;
   return el('div', { class: 'resumo-areas', 'aria-label': 'Visão das áreas' },
     resumoArea('dinheiro/banco', 'Saldo livre em conta corrente', numeroDisponivel(livre) ? reais(livre) : 'Não disponível',
       'Última leitura do saldo em conta · sem reservas ou previsões'),
-    resumoArea('dinheiro/contas', 'Contas em aberto', aberto === null ? 'Não disponível' : reais(aberto), Array.isArray(c?.aPagar) ? quantidade(c.aPagar.length, 'conta', 'contas') : 'Sem leitura das contas'),
+    resumoArea('dinheiro/contas', 'Contas em aberto', aberto === null ? 'Não disponível' : reais(aberto), Array.isArray(c?.aPagar) ? quantidade(emAberto.length, 'conta', 'contas') + (c.atrasadas?.length ? ' · ' + c.atrasadas.length + ' de meses anteriores' : '') : 'Sem leitura das contas'),
     resumoArea('casa/lista', 'Lista de reposição', repor === null ? 'Não disponível' : quantidade(repor, 'item', 'itens'), 'Produtos acabando ou em falta'),
     resumoArea('hoje/agenda', 'Agenda', ag === null ? 'Não disponível' : quantidade(ag, 'registro', 'registros'), 'Próximos 8 dias · registros retornados'));
 }
@@ -743,6 +744,9 @@ function abaDinheiro(d) {
       linkConta(l,rot==='Recebi'?l.valor:-l.valor,'dia '+diaMes(l.data)+(ORIGEM[l.origem]?' · '+ORIGEM[l.origem]:'')),
       botao(rot,{acao:'pagar',id:l.n},{classe:'on',rotuloLongo:rot+': '+l.nome}));
     if (c.cartoes) o.push(...blocoCartoes(c.cartoes));
+    if (c.atrasadas?.length) o.push(el('h2', {}, 'Atrasadas de meses anteriores'),
+      el('p', { class: 'suave' }, quantidade(c.atrasadas.length, 'conta', 'contas') + (numeroDisponivel(totalConhecido(c.atrasadas)) ? ' · ' + reais(totalConhecido(c.atrasadas)) : '') + '. Toque em Paguei nas que já foram pagas.'),
+      lista(c.atrasadas.map((l) => conta(l, 'Paguei'))));
     o.push(el('h2', {}, 'Contas a pagar'));
     if (c.aPagar.length) {
       const hoje = new Date(), iso = hoje.getFullYear()+'-'+doisDigitos(hoje.getMonth()+1)+'-'+doisDigitos(hoje.getDate());
@@ -1908,7 +1912,7 @@ function abaMelhorias(d, parte, id) {
   const linhas=ordem.map(x=>({termo:[x.id,x.titulo,x.texto,x.resumo,x.estado].filter(Boolean).join(' '),
     tipo:x.esperaVoce?'decisao':x.estado==='falhou'?'falhou':x.estado==='fazendo'?'fazendo':'acompanhando',
     no:el('article',{class:'item melhoria-lista'},el('div',{class:'linha'},
-      el('span',{class:'suave'},'#'+x.id),etiqueta(x.esperaVoce?'Aguardando decisão':ESTADO_MELHORIA_REAL[x.estado]||x.rotulo||x.estado,x.esperaVoce?'atencao':'neutro')),
+      el('span',{class:'suave'},'#'+x.id),etiqueta(x.esperaVoce?({debate:'Proposta para revisar',pronta:'Pronta para aplicar',falhou:'Precisa de nova tentativa'}[x.estado]||'Aguardando decisão'):ESTADO_MELHORIA_REAL[x.estado]||x.rotulo||x.estado,x.esperaVoce?'atencao':'neutro')),
       el('h3',{},x.titulo||x.texto||'Melhoria '+x.id),
       x.criado?el('p',{class:'suave'},'Criado '+quandoLeitura(x.criado)):null,
       x.resumo?el('p',{class:'melhoria-previa'},String(x.resumo).slice(0,240)):null,
@@ -3438,6 +3442,8 @@ function abaAgenda(id) {
     secao('agenda', 'Compromissos', modos, calendarioAgenda.modo !== 'lista' ? visaoCalendario(itens, exibir) : filtravel('agenda', 'Buscar por assunto, data ou local', [['', 'Todos os tipos'], ...Object.entries(rotulos)], linhas, 'lista', 'Nenhum compromisso registrado.', 'Nenhum compromisso corresponde aos filtros.', 'Filtrar por tipo'))];
 }
 
+const dataLegivel = (v) => { const s = String(v || ''); if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return s; const dt = new Date(s.length === 10 ? s + 'T12:00:00' : s); return Number.isFinite(dt.getTime()) ? dt.toLocaleDateString('pt-BR') : s; };
+const formatoLegivel = (f) => ({ 'application/pdf': 'PDF', 'image/jpeg': 'Foto', 'image/png': 'Imagem', 'image/webp': 'Imagem', 'text/plain': 'Texto' }[f] || f);
 function abaDocumentos(d, id) {
   const tipos = { relatorio: 'Relatório', nota: 'Nota fiscal', leitura: 'Documento lido' };
   const categorias = { 'nota-fiscal': 'Nota fiscal', boleto: 'Boleto', fatura: 'Fatura', comprovante: 'Comprovante', contrato: 'Contrato', relatorio: 'Relatório de pesquisa', outros: 'Outros' };
@@ -3446,7 +3452,7 @@ function abaDocumentos(d, id) {
   const linhas = itens.map((i) => ({ termo: [i.titulo, i.tipo, i.categoria, categorias[i.categoria], origens[i.origem], i.formato, i.situacao, i.data].filter(Boolean).join(' '), tipo: i.tipo, categoria: i.categoria, origem: i.origem, data: String(i.data || '').slice(0, 10),
     no: el('article', { class: 'item documento-item' },
       el('div', { class: 'linha' }, el('strong', {}, i.titulo), etiqueta(categorias[i.categoria] || tipos[i.tipo], 'neutro')),
-      el('p', { class: 'suave' }, [origens[i.origem], i.data, i.formato, ROTULO_TAREFA[i.situacao] || i.situacao, numeroDisponivel(i.total) ? reais(i.total) : ''].filter(Boolean).join(' · ')),
+      el('p', { class: 'suave' }, [origens[i.origem], dataLegivel(i.data), formatoLegivel(i.formato), ROTULO_TAREFA[i.situacao] || i.situacao, numeroDisponivel(i.total) ? reais(i.total) : ''].filter(Boolean).join(' · ')),
       i.copias > 1 ? el('p', { class: 'suave' }, 'Este arquivo já chegou ' + quantidade(i.copias, 'vez', 'vezes') + '; mostro só o registro mais recente (identificador ' + i.identificador + ').') : null,
       i.nota ? el('p', { class: 'suave' }, i.nota) : null,
       el('div', { class: 'botoes' },
@@ -3522,13 +3528,14 @@ function detalheDoPedido(d, id) {
 const RESPONSAVEIS = { dono: 'Você decide', robo: 'A Ponte cuida', ia: 'Uma IA está desenvolvendo', ninguem: '' };
 const ROTULO_ACAO = { concluir: 'Concluir', adiar: 'Adiar', cancelar: 'Cancelar' };
 /** Categoria, prioridade, prazo, responsável e as ações que a origem realmente oferece (P1/M06). */
+const quandoTarefa = (t, v) => (t.semHora ? new Date(v).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) : quandoLeitura(v));
 function marcasDaTarefa(t) {
   if (!t.categoria) return null;
   const marcas = [etiqueta(t.categoria, 'neutro')];
   if (t.prioridade === 'alta' && t.ativo) marcas.push(etiqueta('Prioridade alta', 'atencao'));
   if (RESPONSAVEIS[t.responsavel]) marcas.push(etiqueta(RESPONSAVEIS[t.responsavel], 'info'));
   const acoes = Object.entries(t.acoes || {}).filter(([k, v]) => ROTULO_ACAO[k] && v && v.onde === 'registro').map(([k]) => ROTULO_ACAO[k]);
-  return el('div', { class: 'marcas' }, marcas, t.prazo ? el('span', { class: 'suave' }, 'Prazo ' + quandoLeitura(t.prazo)) : null,
+  return el('div', { class: 'marcas' }, marcas, t.prazo ? el('span', { class: 'suave' }, 'Prazo ' + quandoTarefa(t, t.prazo)) : null,
     acoes.length ? el('span', { class: 'suave' }, 'No registro: ' + acoes.join(', ').toLowerCase()) : null);
 }
 function abaTarefas(d, id) {
@@ -3536,7 +3543,7 @@ function abaTarefas(d, id) {
   const itens = d.tarefas || [];
   const linhas = itens.map(t => ({ termo: [t.id,t.titulo,t.origem,t.canal,t.cancelamentoPendente?'Cancelamento solicitado':'',ROTULO_TAREFA[t.situacao] || t.situacao].join(' '), tipo: t.ativo ? 'ativas' : 'historico',
     no: el('article',{class:'item'},el('div',{class:'linha'},el('strong',{},t.titulo || t.id),etiqueta(t.cancelamentoPendente ? 'Cancelamento solicitado' : ROTULO_TAREFA[t.situacao] || t.situacao,t.ativo?'aviso':'neutro')),
-      el('p',{class:'suave'},[t.origem,t.canal,t.id,t.em ? quandoLeitura(t.em):''].filter(Boolean).join(' · ')),
+      el('p',{class:'suave'},[t.origem,t.canal,t.id,t.em ? quandoTarefa(t, t.em):''].filter(Boolean).join(' · ')),
       marcasDaTarefa(t),
       t.autorizacoesPendentes ? el('p',{class:'suave'},quantidade(t.autorizacoesPendentes,'autorização pendente','autorizações pendentes')+' · vence '+quandoLeitura(t.prazoAutorizacao)) : null,
       t.recuperavelAte != null ? el('p',{class:'suave'},'Recuperação até '+quandoLeitura(t.recuperavelAte)) : null,
@@ -3864,6 +3871,7 @@ addEventListener('hashchange', () => {
   if (aba === 'robo' && parte === 'memoria') carregarMemoria();
   if (aba === 'robo' && parte === 'integracoes') carregarConexaoMercadoLivre();
   else formConexaoMercadoLivre = null;
+  if (aba === 'dinheiro' && parte === 'extrato') carregarExtrato();
   if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);
   else {
     gastoAberto = null;

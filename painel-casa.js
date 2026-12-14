@@ -80,6 +80,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     const c = d.contas;
     if (c) {
       const limite = diaISO(new Date(Date.now() + 3 * 86400000));
+      if (c.atrasadas?.length) o.push({ icone: '🔴', titulo: `${c.atrasadas.length} ${c.atrasadas.length === 1 ? 'conta atrasada' : 'contas atrasadas'} de meses anteriores: ${brl(c.atrasadas.reduce((s, x) => s + x.valor, 0))}`, texto: 'Marque em Contas as que você já pagou.', acoes: [{ rotulo: 'Ver contas', aba: 'dinheiro', destino: 'dinheiro/contas' }] });
       const vencendo = c.aPagar.filter((x) => x.data <= limite), atrasadas = vencendo.filter((x) => x.data < h).length;
       if (vencendo.length > 3) { // muitas: uma linha só, para o resto do dia não sumir
         o.push({ icone: atrasadas ? '🔴' : '💸', titulo: `${vencendo.length} contas para pagar: ${brl(vencendo.reduce((s, x) => s + x.valor, 0))}`, texto: atrasadas ? `${atrasadas} já ${atrasadas === 1 ? 'venceu' : 'venceram'}. Marque as que você já pagou.` : 'Vencem nos próximos 3 dias.', acoes: [{ rotulo: 'Ver contas', aba: 'dinheiro' }] });

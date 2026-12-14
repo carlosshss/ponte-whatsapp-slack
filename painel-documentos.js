@@ -25,7 +25,7 @@ function criarCatalogo({base,estado}){
       const vistos=new Map(),itens=[];
       for(const i of Object.values(dados).sort((a,b)=>String(b?.lidoEm||'').localeCompare(String(a?.lidoEm||'')))){
         if(!i||typeof i!=='object')continue;
-        const nome=curto(i.arquivo)||'Documento sem nome',data=curto(i.lidoEm,40),formato=curto(i.tipo,60);
+        const data=curto(i.lidoEm,40),formato=curto(i.tipo,60),quando=Date.parse(data),nome=curto(i.arquivo)||('Documento sem nome'+(Number.isFinite(quando)?', lido em '+new Date(quando).toLocaleDateString('pt-BR'):''));
         const porHash=/^[a-f0-9]{64}$/.test(i.hash);
         const k=porHash ? i.hash : JSON.stringify([nome,data,formato]);
         // repetido: o registro mais recente continua sendo o único da lista e passa a dizer quantas cópias já chegaram

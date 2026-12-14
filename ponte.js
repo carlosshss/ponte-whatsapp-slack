@@ -1810,7 +1810,7 @@ async function iniciarSlack() {
   const transcritor = require('./transcricao').criarTranscritor({ cfg, log });
   log(`transcritor: disponibilidade inicial ${transcritor.diagnostico().motivo}`);
   const opcaoChat = (k) => (opcoes ? opcoes.ligado(k) : false);
-  const memoria = require('./memoria-preferencias').criarMemoriaPreferencias({ estado, salvarEstado });
+  const memoria = require('./memoria-preferencias').criarMemoriaPreferencias({ estado, salvarEstado, base: BASE });
   const arquivosDePedidos = require('./pedidos-arquivos').criarArquivosDePedidos(path.join(BASE, 'documentos-recebidos', '.fila'));
   agente = require('./agente').criarAgente({
     memoriaPreferencias: memoria,

@@ -1163,3 +1163,18 @@ test('lojas: sem PONTE_SENHA a sessão é guardada cifrada com uma chave própri
     assert.doesNotMatch(fs.readFileSync(path.join(base, 'navegador-lojas', 'amazon.cookies.enc'), 'latin1'), /valor-secreto/);
   } finally { if (antes !== undefined) process.env.PONTE_SENHA = antes; }
 });
+
+test('homologação: memória funciona sem PONTE_SENHA, com chave própria, e não troca a chave de dados gravados', (t) => {
+  const { criarMemoriaPreferencias } = require('./memoria-preferencias'), antes = process.env.PONTE_SENHA;
+  delete process.env.PONTE_SENHA;
+  try {
+    const base = pastaTemporaria(t), arquivo = path.join(base, '.chave-memoria');
+    const nova = criarMemoriaPreferencias({ estado: {}, salvarEstado() {}, base });
+    assert.equal(nova.atualizar({ id: 'inexistente' }).texto.includes('indisponível'), false);
+    assert.equal(fs.readFileSync(arquivo, 'utf8').length, 64);
+    fs.unlinkSync(arquivo);
+    const antiga = criarMemoriaPreferencias({ estado: { memoriaPainelCifrada: 'dado-de-outra-chave' }, salvarEstado() {}, base });
+    antiga.atualizar({ id: 'inexistente' });
+    assert.equal(fs.existsSync(arquivo), false, 'com dado gravado, não cria chave nova');
+  } finally { if (antes !== undefined) process.env.PONTE_SENHA = antes; }
+});

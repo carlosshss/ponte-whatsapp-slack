@@ -57,13 +57,17 @@ function doBanco(trs, { meus = [], nossos = [] } = {}) {
     return {
       id: 'b:' + (t.id || t.pluggyId || i), fonte: cartao ? 'cartao' : 'banco', pluggyId: t.id || t.pluggyId || null,
       data: dia(t.date), centavos: base === null ? null : (entra ? base : -base),
-      descricao: String(t.description || '').slice(0, 120), conta: String(t.conta || t.accountName || '').slice(0, 40), contaId: t.accountId || null,
-      categoria: String(t.category || '').slice(0, 40), classe: classe || (entra ? 'entrada' : 'saida'),
+      descricao: encurtar(t.description).slice(0, 120), conta: encurtar(t.conta || t.accountName).slice(0, 40), contaId: t.accountId || null,
+      categoria: categoriaPt(t.category).slice(0, 40), classe: classe || (entra ? 'entrada' : 'saida'),
       parcela: Number(m.totalInstallments) > 1 ? { n: Number(m.installmentNumber) || null, de: Number(m.totalInstallments) } : null,
       fora, procedencia: base === null ? 'desconhecido' : 'real',
     };
   });
 }
+
+const CATEGORIAS_PT = { shopping: 'Compras', 'online shopping': 'Compras online', groceries: 'Mercado', 'food and drinks': 'Alimentação', 'eating out': 'Restaurantes', 'food delivery': 'Entrega de comida', transportation: 'Transporte', 'taxi and ride-hailing': 'Aplicativo de transporte', 'gas stations': 'Combustível', services: 'Serviços', 'digital services': 'Serviços digitais', 'video streaming': 'Streaming', 'music streaming': 'Streaming', healthcare: 'Saúde', pharmacy: 'Farmácia', utilities: 'Contas de casa', electricity: 'Energia', water: 'Água', telecommunications: 'Telefone e internet', internet: 'Internet', mobile: 'Celular', housing: 'Moradia', rent: 'Aluguel', education: 'Educação', travel: 'Viagem', leisure: 'Lazer', entertainment: 'Lazer', clothing: 'Vestuário', transfers: 'Transferências', 'transfer - pix': 'Pix', 'same person transfer': 'Entre contas', 'credit card payment': 'Pagamento de fatura', investments: 'Investimentos', income: 'Renda', salary: 'Salário', taxes: 'Impostos', 'bank fees': 'Tarifas bancárias', insurance: 'Seguro', 'loans and financing': 'Empréstimos e financiamentos', other: 'Outros' };
+const categoriaPt = (c) => CATEGORIAS_PT[String(c || '').trim().toLowerCase()] || String(c || '');
+const encurtar = (s) => String(s || '').replace(/Nu Pagamentos( S\.?\s?A\.?)?(\s*-\s*Institui[cç][^|]*?(?=$|\s-\s))?/gi, 'Nubank').replace(/\s*-\s*Institui[cç][^-|]*$/i, '');
 
 /** Gastos anotados (estado.extras.gastos): do banco, de nota ou à mão. Valor positivo = saída, como a tela de Gastos mostra. */
 function doGastos(gastos) {

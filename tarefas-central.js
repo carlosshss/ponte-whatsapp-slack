@@ -33,7 +33,8 @@ function acoesDaOrigem(t) {
 
 function prazoDe(t) {
   const candidatos = [t.prazoAutorizacao, t.prazoEntrega, t.recuperavelAte];
-  if (['Agenda', 'Contas'].includes(t.origem) && t.em != null) { const x = typeof t.em === 'number' ? t.em : Date.parse(String(t.em).length <= 10 ? t.em + 'T23:59:59' : t.em); if (Number.isFinite(x)) candidatos.push(x); }
+  if (t.semHora && t.em != null) { const d = new Date(t.em); if (Number.isFinite(d.getTime())) candidatos.push(d.setHours(23, 59, 59, 0)); }
+  else if (['Agenda', 'Contas'].includes(t.origem) && t.em != null) { const x = typeof t.em === 'number' ? t.em : Date.parse(String(t.em).length <= 10 ? t.em + 'T23:59:59' : t.em); if (Number.isFinite(x)) candidatos.push(x); }
   const validos = candidatos.filter((x) => Number.isFinite(x));
   return validos.length ? Math.min(...validos) : null;
 }

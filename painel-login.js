@@ -102,6 +102,7 @@ function criarLogin({ log = () => {}, agora = Date.now, totp = null, base = null
     }
     if (valido) {
       falhas.delete(ip);
+      if (global.n) { global = { n: 0, expira: 0, ate: 0 }; persistir(); }
       return true;
     }
     const em = agora();

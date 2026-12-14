@@ -445,7 +445,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     if (!hostOk(req)) { res.writeHead(421, cabecalhos()); return res.end('host não permitido'); }
     const url = new URL(req.url, 'http://x');
     auditoria.observar(req, res);
-    const ip = acessoRemoto ? 'acesso-remoto' : limpaIp(req.socket.remoteAddress) || '?';
+    const ip = acessoRemoto ? 'remoto:' + String(req.headers['cf-connecting-ip'] || '').slice(0, 45) : limpaIp(req.socket.remoteAddress) || '?';
     const reg = lerSenha();
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
       const nome = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\//, '');

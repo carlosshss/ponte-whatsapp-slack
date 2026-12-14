@@ -589,3 +589,16 @@ test('painel: com usuário definido, só entra com usuário e senha certos', asy
     if (antes === undefined) delete process.env.PONTE_PAINEL_USUARIO; else process.env.PONTE_PAINEL_USUARIO = antes;
   }
 });
+
+test('homologação: acertar a senha zera a contagem do bloqueio', async () => {
+  const { criarLogin } = require('./painel-login'), { hashSenha } = require('./painel');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-login-'));
+  try {
+    const login = criarLogin({ base }), reg = hashSenha('senha-de-teste-123');
+    const tentar = async (s, ip) => { const v = login.iniciar(ip); if (v.espera) return 'espera'; try { return await login.validar(ip, s, reg); } finally { v.terminar(); } };
+    for (const ip of ['1', '2', '3', '4']) assert.equal(await tentar('errada', ip), false);
+    assert.equal(await tentar('senha-de-teste-123', '5'), true);
+    assert.equal(await tentar('errada', '6'), false);
+    assert.equal(await tentar('senha-de-teste-123', '7'), true, 'um erro depois do acerto não bloqueia');
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});

@@ -19,9 +19,18 @@ function diaValido(v) {
   return Number.isFinite(d.getTime()) && require('./saude').dia(d) === v ? v : null;
 }
 
-function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now }) {
+function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now, base = null }) {
   let cache = null;
-  const senha = () => process.env.PONTE_SENHA;
+  // sem PONTE_SENHA: chave própria, criada só enquanto ainda não existe memória gravada (nunca troca a chave de dados antigos)
+  function chaveLocal() {
+    if (!base) return undefined;
+    const fs = require('node:fs'), arquivo = require('node:path').join(base, '.chave-memoria');
+    try {
+      if (!estado[CAMPO]) { try { fs.writeFileSync(arquivo, require('node:crypto').randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' }); } catch (e) { if (e.code !== 'EEXIST') throw e; } }
+      return fs.readFileSync(arquivo, 'utf8').trim() || undefined;
+    } catch { return undefined; }
+  }
+  const senha = () => process.env.PONTE_SENHA || chaveLocal();
   function ler() {
     if (!senha()) return { disponivel: false, itens: [] };
     const dado = estado[CAMPO];
