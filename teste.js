@@ -5881,6 +5881,29 @@ test('publicador do chat no S20 lê a fila no próprio celular, sem ssh', async 
     assert.ok(!chamadas.some(([exe]) => exe === 'ssh'), 'no celular o publicador não usa ssh');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+test('publicação do chat: edição que falhou volta para a fila e pode ser publicada de novo', () => {
+  const fs = require('fs'), path = require('path'), os = require('os');
+  const { criarPublicacoesChat } = require('./publicacoes-chat');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-retry-'));
+  const id = '33001200-1212-1212-1212-121212121212';
+  const edicoes = path.join(tmp, 'edicoes'), pasta = path.join(tmp, 'fila');
+  let agora = Date.now();
+  const opcoes = { edicoes, pasta, agora: () => agora };
+  try {
+    fs.mkdirSync(path.join(edicoes, id), { recursive: true });
+    fs.writeFileSync(path.join(edicoes, id, 'edicao.json'), JSON.stringify({ id, ia: 'deepseek', base: '1234567890' }));
+    fs.writeFileSync(path.join(edicoes, id, 'alteracoes.patch'), 'Ponte-base: 1234567890\n');
+    const fila = criarPublicacoesChat(opcoes);
+    const primeira = fila.solicitar(id, true);
+    assert.equal(primeira.situacao, 'fila');
+    const falhou = fila.atualizar(id, { recebidoEm: primeira.em, situacao: 'falhou', texto: 'O patch contém arquivos protegidos.' });
+    assert.equal(falhou.situacao, 'falhou');
+    agora += 1000;
+    const deNovo = fila.solicitar(id, true);
+    assert.equal(deNovo.situacao, 'fila', 'edição que falhou pode ser reenviada');
+    assert.ok(deNovo.em > falhou.em);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
 test('publicador do chat: integra uma correção, testa antes de mover o master e solicita só os reinícios afetados', async () => {
   const fs = require('fs'), path = require('path'), os = require('os');
   const { execFileSync } = require('child_process');

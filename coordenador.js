@@ -4,7 +4,8 @@
 // aplicar mescla a tarefa. Em conflito, Opus ou o dono resolve em outro worktree.
 const fs = require('fs'), path = require('path'), os = require('os'), cp = require('child_process');
 const BASE = __dirname;
-const PROIBIDOS = new Set(['melhorias.js', 'senha-painel.js', 'painel-senha.json', 'ia-externa.js', 'coordenador.js', 'segredos.json', 'estado.json', 'config.json', 'tarefa.txt']);
+// Só dado de produção e a maquinaria de instalação ficam fora do alcance das IAs; o código é todo delas (T-0031).
+const PROIBIDOS = new Set(['senha-painel.js', 'painel-senha.json', 'coordenador.js', 'segredos.json', 'estado.json', 'config.json', 'tarefa.txt']);
 const ACOES = new Set(['criar', 'importar', 'codex', 'deepseek', 'testar', 'diff', 'aplicar', 'aceitar', 'rejeitar', 'descartar']);
 const WINDOWS = process.platform === 'win32';
 const [acao, id, ...descricao] = process.argv.slice(2);

@@ -58,14 +58,19 @@ function criarPublicacoesChat({ pasta = path.join(os.homedir(), 'ponte-work', 'p
     fs.mkdirSync(pasta, { recursive: true, mode: 0o700 });
     return alterar(id, () => {
       const anterior = ler(id);
-      if (anterior) return resumir(anterior);
+      // Publicada continua publicada; falha, conflito rejeitado e afins podem ser reenviados (T-0031).
+      if (anterior && anterior.situacao === 'publicada') return resumir(anterior);
+      if (anterior) {
+        return resumir(salvar({ ...anterior, situacao: 'fila', texto: 'Edição reenviada para publicação.',
+          em: Math.max(agora(), anterior.em + 1), tentarEm: 0, reparou: false }));
+      }
       let edicao;
       try { edicao = lerEdicao(id); }
       catch (e) { if (e.code === 'ENOENT') throw erro('Edição não encontrada.', 404); throw e; }
       if (edicao.id !== id || !MOTORES.includes(edicao.ia) || !SHA.test(edicao.base)) throw erro('A edição precisa de uma versão de origem identificada.');
       if (edicao.incompleta === true) throw erro('Conclua a edição antes de publicar.', 409);
       return resumir(salvar({ id, ia: edicao.ia, base: edicao.base, autorizacao: AUTORIZACAO, situacao: 'fila', em: agora(),
-        texto: 'Edição salva. Aguardando o publicador no computador.' }));
+        texto: 'Edição salva. Aguardando o publicador no servidor.' }));
     });
   }
 
