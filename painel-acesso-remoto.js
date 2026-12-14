@@ -1,11 +1,12 @@
 'use strict';
 const crypto = require('node:crypto');
-const net = require('node:net');
+const fs = require('node:fs'), path = require('node:path');
 
 const ENV = ['PONTE_PAINEL_REMOTO_HOST','PONTE_PAINEL_CF_TEAM','PONTE_PAINEL_CF_AUD','PONTE_PAINEL_CF_EMAIL'];
 function configRemota(env = process.env) {
+  // Credenciais preparadas não são autorização de ativação.
+  if (env.PONTE_PAINEL_REMOTO_ATIVO !== '1') return null;
   const vals = ENV.map(k => String(env[k] || '').trim());
-  if (!vals.some(Boolean)) return null;
   const [host,team,aud,email] = vals;
   const dominio = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
   if (!dominio.test(host) || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(team) ||
@@ -14,6 +15,23 @@ function configRemota(env = process.env) {
   return {host,team,aud,email:email.toLowerCase()};
 }
 const loopback = ip => ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+function criarChaveRemota(base) {
+  const arquivo = path.join(base, '.painel-sessoes', 'remoto-ativo');
+  function ler() {
+    try {
+      const st=fs.lstatSync(arquivo);
+      if(!st.isFile() || st.size>65 || (process.platform!=='win32' && (st.mode&0o077)!==0)) return null;
+      const valor=fs.readFileSync(arquivo,'utf8').trim();
+      return /^[a-f0-9]{64}$/.test(valor) ? valor : null;
+    } catch { return null; }
+  }
+  function desligar() {
+    try { fs.unlinkSync(arquivo); } catch(e) { if(e.code!=='ENOENT') return false; }
+    try { require('./gravacao-atomica').sincronizarPasta(path.dirname(arquivo)); } catch(e) { if(e.code!=='ENOENT') return false; }
+    return ler()===null;
+  }
+  return {ler,desligar};
+}
 function criarAcessoRemoto({config, buscar=globalThis.fetch, agora=Date.now}) {
   const issuer = 'https://' + config.team + '.cloudflareaccess.com';
   const origem = 'https://' + config.host;
@@ -62,6 +80,7 @@ function criarAcessoRemoto({config, buscar=globalThis.fetch, agora=Date.now}) {
     if(!loopback(req.socket.remoteAddress)) return {ok:false,status:403};
     const host=String(req.headers.host||'').toLowerCase();
     if(host!==config.host&&host!==config.host+':443') return {ok:false,status:421};
+    if(req.headers['x-forwarded-proto'] !== 'https') return {ok:false,status:403};
     if(!['GET','HEAD','POST'].includes(req.method)) return {ok:false,status:405};
     if(req.method==='POST'&&req.headers.origin!==origem) return {ok:false,status:403};
     const identidade=await verificar(req.headers['cf-access-jwt-assertion']);
@@ -69,4 +88,4 @@ function criarAcessoRemoto({config, buscar=globalThis.fetch, agora=Date.now}) {
   }
   return {autorizar,verificar};
 }
-module.exports={configRemota,criarAcessoRemoto,loopback};
+module.exports={configRemota,criarAcessoRemoto,criarChaveRemota,loopback};

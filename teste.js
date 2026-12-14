@@ -8547,9 +8547,11 @@ test('melhorias: opção adicionada em enquete do dono vira revisão vinculada, 
 
 test('painel remoto: configuração parcial falha, origem privada e JWT real obrigatório',async()=>{
   const {configRemota,criarAcessoRemoto}=require('./painel-acesso-remoto'),crypto=require('node:crypto');
-  const env={PONTE_PAINEL_REMOTO_HOST:'agente.example.com',PONTE_PAINEL_CF_TEAM:'equipe',PONTE_PAINEL_CF_AUD:'a'.repeat(64),PONTE_PAINEL_CF_EMAIL:'dono@example.com'};
+  const env={PONTE_PAINEL_REMOTO_ATIVO:'1',PONTE_PAINEL_REMOTO_HOST:'agente.example.com',PONTE_PAINEL_CF_TEAM:'equipe',PONTE_PAINEL_CF_AUD:'a'.repeat(64),PONTE_PAINEL_CF_EMAIL:'dono@example.com'};
   assert.equal(configRemota({}),null);
-  assert.throws(()=>configRemota({PONTE_PAINEL_REMOTO_HOST:'agente.example.com'}));
+  assert.equal(configRemota({...env,PONTE_PAINEL_REMOTO_ATIVO:'0'}),null);
+  assert.equal(configRemota({PONTE_PAINEL_REMOTO_HOST:'agente.example.com'}),null);
+  assert.throws(()=>configRemota({PONTE_PAINEL_REMOTO_ATIVO:'1',PONTE_PAINEL_REMOTO_HOST:'agente.example.com'}));
   const cfg=configRemota(env),{publicKey,privateKey}=crypto.generateKeyPairSync('rsa',{modulusLength:2048});
   const jwk={...publicKey.export({format:'jwk'}),kid:'k',alg:'RS256',use:'sig'};
   let em=Date.now(),buscas=0;
@@ -8559,8 +8561,9 @@ test('painel remoto: configuração parcial falha, origem privada e JWT real obr
   }});
   const b=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
   const jwt=(extra={},cab={})=>{const s=b({alg:'RS256',kid:'k',...cab})+'.'+b({iss:'https://equipe.cloudflareaccess.com',type:'app',aud:[cfg.aud],email:cfg.email,sub:'dono',iat:Math.floor(em/1000)-1,exp:Math.floor(em/1000)+60,...extra});return s+'.'+crypto.sign('RSA-SHA256',Buffer.from(s),privateKey).toString('base64url');};
-  const req=(token,extra={})=>({method:'GET',socket:{remoteAddress:'127.0.0.1'},headers:{host:cfg.host,'cf-access-jwt-assertion':token},...extra});
+  const req=(token,extra={})=>({method:'GET',socket:{remoteAddress:'127.0.0.1'},headers:{host:cfg.host,'x-forwarded-proto':'https','cf-access-jwt-assertion':token},...extra});
   assert.equal((await ac.autorizar(req(undefined))).ok,false);
+  assert.equal((await ac.autorizar(req(jwt(),{headers:{host:cfg.host,'x-forwarded-proto':'http','cf-access-jwt-assertion':jwt()}}))).ok,false);
   assert.equal((await ac.autorizar(req(jwt()))).ok,true);
   assert.equal((await ac.autorizar(req(jwt({email:'outro@example.com'})))).ok,false);
   assert.equal((await ac.autorizar(req(jwt({aud:['outra']})))).ok,false);
@@ -8572,7 +8575,7 @@ test('painel remoto: configuração parcial falha, origem privada e JWT real obr
   assert.equal((await ac.autorizar(req(original,{socket:{remoteAddress:'192.168.1.10'}}))).ok,false);
   assert.equal((await ac.autorizar(req(original,{headers:{host:'localhost','cf-access-jwt-assertion':original}}))).status,421);
   assert.equal((await ac.autorizar(req(original,{method:'POST'}))).ok,false);
-  assert.equal((await ac.autorizar(req(original,{method:'POST',headers:{host:cfg.host,origin:'https://'+cfg.host,'cf-access-jwt-assertion':original}}))).ok,true);
+  assert.equal((await ac.autorizar(req(original,{method:'POST',headers:{host:cfg.host,origin:'https://'+cfg.host,'x-forwarded-proto':'https','cf-access-jwt-assertion':original}}))).ok,true);
   assert.equal(buscas,1);
   em+=61000;assert.equal((await ac.autorizar(req(original))).ok,false);
 });
@@ -8582,10 +8585,16 @@ test('painel remoto: não permite escutar na LAN nem expor assets sem Access',as
   const base=fs.mkdtempSync(path.join(os.tmpdir(),'painel-remoto-'));
   fs.writeFileSync(path.join(base,'painel-senha.json'),JSON.stringify(hashSenha('senha-ficticia')));
   const remoto={host:'agente.example.com',team:'equipe',aud:'a'.repeat(64),email:'dono@example.com'};
-  const op={base,estado:{},salvarEstado(){},log(){},tiposAvisos:{},porta:0,remoto};
+  const op={base,estado:{},salvarEstado(){},log(){},tiposAvisos:{},porta:0,remoto,totp:'JBSWY3DPEHPK3PXP'};
   let srv;
   try{
     assert.throws(()=>criarPainel({...op,host:'0.0.0.0'}));
+    assert.throws(()=>criarPainel({...op,totp:null}));
+    assert.throws(()=>criarPainel({...op,totp:'invalido'}));
+    assert.throws(()=>criarPainel({...op,porta:3999}));
+    assert.throws(()=>criarPainel({...op,porta:8022}));
+    fs.mkdirSync(path.join(base,'.painel-sessoes'),{recursive:true,mode:0o700});
+    fs.writeFileSync(path.join(base,'.painel-sessoes','remoto-ativo'),'b'.repeat(64),{mode:0o600});
     srv=criarPainel(op).iniciar();if(!srv.listening)await once(srv,'listening');
     const http=require('node:http');
     for(const rota of ['/','/api/sessao','/api/dados','/manifest.webmanifest']){
@@ -8593,4 +8602,24 @@ test('painel remoto: não permite escutar na LAN nem expor assets sem Access',as
       assert.equal(resultado,403);
     }
   }finally{if(srv?.listening){srv.closeAllConnections?.();await new Promise(ok=>srv.close(ok));}fs.rmSync(base,{recursive:true,force:true});}
+});
+
+test('painel: cinco falhas de origens diferentes bloqueiam todas por 15 minutos mesmo após reinício',async()=>{
+  const {criarLogin}=require('./painel-login'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),'painel-bloqueio-'));let em=1000000;
+  const criar=()=>criarLogin({base,agora:()=>em});
+  try {
+    let l=criar();
+    for(let i=0;i<5;i++){const vaga=l.iniciar('ip'+i);assert.ok(vaga.terminar);assert.equal(await l.validar('ip'+i,'errada',{}),false);vaga.terminar();}
+    assert.equal(l.iniciar('outra').espera,900); l=criar();assert.equal(l.iniciar('local').espera,900);
+    em+=900000;assert.ok(l.iniciar('local').terminar);
+  }finally{fs.rmSync(base,{recursive:true,force:true});}
+});
+test('painel remoto: chave local ausente, inválida e revogada negam ativação',()=>{
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{criarChaveRemota}=require('./painel-acesso-remoto');
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),'painel-chave-'));
+  try{const c=criarChaveRemota(base), pasta=path.join(base,'.painel-sessoes'),arq=path.join(pasta,'remoto-ativo');
+    assert.equal(c.ler(),null);fs.mkdirSync(pasta,{mode:0o700});fs.writeFileSync(arq,'x',{mode:0o600});assert.equal(c.ler(),null);
+    fs.writeFileSync(arq,'a'.repeat(64),{mode:0o600});assert.equal(c.ler(),'a'.repeat(64));assert.equal(c.desligar(),true);assert.equal(c.ler(),null);
+  }finally{fs.rmSync(base,{recursive:true,force:true});}
 });

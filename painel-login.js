@@ -40,10 +40,25 @@ function conferirTotp(chave, codigo, em, ultimo) {
   return null;
 }
 
-function criarLogin({ log = () => {}, agora = Date.now, totp = null } = {}) {
+function criarLogin({ log = () => {}, agora = Date.now, totp = null, base = null } = {}) {
   const chave = totp ? chaveTotp(totp) : null;
   if (totp && !chave) log('! painel: configuração do segundo fator inválida');
   let ultimoCodigo = -1;
+  const fs=require('node:fs'), path=require('node:path');
+  const arquivo=base && path.join(base,'.painel-sessoes','bloqueio-login.json');
+  let global={n:0,expira:0,ate:0}, falhaDisco=false;
+  if(arquivo) try {
+    const st=fs.lstatSync(arquivo); if(!st.isFile()||st.size>4096)throw Error('formato');
+    const j=JSON.parse(fs.readFileSync(arquivo,'utf8'));
+    if(j.v!==1||![j.n,j.expira,j.ate,j.ultimoCodigo].every(Number.isSafeInteger)||j.n<0||j.expira<0||j.ate<0||j.ultimoCodigo< -1)throw Error('formato');
+    global={n:j.n,expira:j.expira,ate:j.ate}; ultimoCodigo=j.ultimoCodigo;
+  } catch(e) { if(e.code!=='ENOENT'){falhaDisco=true;log('! painel: bloqueio de login ilegível; autenticação suspensa');} }
+  function persistir() {
+    if(!arquivo)return true;
+    try {fs.mkdirSync(path.dirname(arquivo),{recursive:true,mode:0o700});require('./gravacao-atomica').gravarAtomico(arquivo,JSON.stringify({v:1,...global,ultimoCodigo}));return true;}
+    catch(e){if(e.instalado)return true;falhaDisco=true;log('! painel: não foi possível persistir proteção de login; autenticação suspensa');return false;}
+  }
+  function bloqueioGlobal(em=agora()) {return falhaDisco ? 900 : global.ate>em ? Math.ceil((global.ate-em)/1000) : 0;}
   const falhas = new Map();
   const origensAtivas = new Set();
   let janela = 0;
@@ -58,6 +73,7 @@ function criarLogin({ log = () => {}, agora = Date.now, totp = null } = {}) {
   function iniciar(ip) {
     limpar();
     const em = agora();
+    const bloqueio=bloqueioGlobal(em); if(bloqueio)return {espera:bloqueio};
     if (em >= janela) {
       janela = em + MINUTO;
       tentativas = 0;
@@ -72,21 +88,27 @@ function criarLogin({ log = () => {}, agora = Date.now, totp = null } = {}) {
   }
 
   async function validar(ip, senha, reg, codigo) {
+    if(bloqueioGlobal())return false;
     let valido = false;
     if (typeof senha === 'string' && senha.length <= 200 && typeof reg.salt === 'string' && /^[a-f\d]{128}$/i.test(reg.hash)) {
       const recebido = await derivar(senha, reg.salt, 64, opcoes);
       valido = crypto.timingSafeEqual(recebido, Buffer.from(reg.hash, 'hex'));
     }
+    if(bloqueioGlobal())return false; // outra origem pode ter atingido o limite durante scrypt
     if (valido && totp) {
       const passo = conferirTotp(chave, codigo, agora(), ultimoCodigo);
       valido = passo !== null;
-      if (valido) ultimoCodigo = passo;
+      if (valido) {ultimoCodigo = passo; if(!persistir())return false;}
     }
     if (valido) {
       falhas.delete(ip);
       return true;
     }
     const em = agora();
+    if(em>=global.expira&&em>=global.ate)global={n:0,expira:0,ate:0};
+    global.n++; global.expira=em+30*MINUTO;
+    if(global.n>=5){global.ate=em+15*MINUTO;log('painel: autenticação bloqueada em todas as origens por 15 minutos');}
+    persistir();
     const n = (falhas.get(ip)?.n || 0) + 1;
     const espera = n >= LIMITE_ORIGEM ? Math.min(15 * MINUTO, 30 * 1000 * 2 ** Math.min(5, n - LIMITE_ORIGEM)) : 0;
     falhas.set(ip, { n, expira: em + 30 * MINUTO, ate: em + espera });
@@ -94,7 +116,7 @@ function criarLogin({ log = () => {}, agora = Date.now, totp = null } = {}) {
     return false;
   }
 
-  return { iniciar, validar, limpar, segundoFator: !!totp };
+  return { iniciar, validar, limpar, segundoFator: !!totp, segundoFatorValido: !!chave };
 }
 
 module.exports = { criarLogin };

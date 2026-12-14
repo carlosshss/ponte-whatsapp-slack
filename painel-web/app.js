@@ -1,7 +1,7 @@
 'use strict';
 // Todo texto vindo da ponte entra por textContent (nunca innerHTML): nomes de produtos vêm da internet/OCR.
 const raiz = document.getElementById('raiz'), recado = document.getElementById('recado');
-let csrf = '', D = null, emAcao = false;
+let csrf = '', D = null, emAcao = false, acessoRemotoAtivo = false;
 const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['melhorias', '✧', 'Melhorias'], ['chat', '💬', 'Chat'], ['arvore', '🌳', 'Árvore'], ['robo', '⚙︎', 'Robô']];
 // Tema do painel: 'auto' segue o sistema; 'claro' e 'escuro' fixam a escolha do dono.
 const TEMAS = [['auto', 'Automático', '◐'], ['claro', 'Claro', '☀'], ['escuro', 'Escuro', '☾']];
@@ -2550,6 +2550,13 @@ function abaRobo(d, parte) {
       r.ultima ? el('p', { class: 'suave' }, 'Última execução ' + new Date(r.ultima).toLocaleString('pt-BR')) : null,
       r.proxima && r.situacao !== 'executando' ? el('p', { class: 'suave' }, 'Próxima ' + new Date(r.proxima).toLocaleString('pt-BR')) : null)))));
   o.push(cartaoSenha());
+  o.push(el('div',{class:'cartao'},el('h3',{},'Acesso externo'),
+    el('p',{class:'suave'},acessoRemotoAtivo?'Ligado por HTTPS. Você pode interromper novas solicitações externas agora.':'Desligado no painel local. A ativação só pode ser feita no S20.'),
+    acessoRemotoAtivo ? el('button',{type:'button',class:'leve',onclick:async()=>{
+      if(!confirm('Desligar o acesso externo agora? Para reativar, será necessário acessar o S20.'))return;
+      try { await api('/api/acesso-remoto/desligar',{}); acessoRemotoAtivo=false; abrirLogin(); raiz.replaceChildren(el('main',{class:'entrada'},el('div',{class:'cartao'},el('h1',{},'Acesso externo desligado'),el('p',{},'O robô continua funcionando. Para reativar ou voltar ao painel local, use o S20.')))); }
+      catch(e){avisar('Não consegui confirmar o desligamento. Pare o túnel no S20.',true);}
+    }},'Desligar acesso externo') : null));
   o.push(el('button', { type: 'button', class: 'leve', 'data-foco': 'sair', onclick: async () => {
     try { await api('/api/sair', {}); abrirLogin(); }
     catch (e) {
@@ -3838,6 +3845,7 @@ async function iniciar() {
   try {
     const s = await api('/api/sessao');
     exigeSegundoFator = !!s.segundoFator;
+    acessoRemotoAtivo = !!s.acessoRemoto;
     if (!s.logado) return abrirLogin('', s.semSenha);
     csrf = s.csrf;
     await carregar();

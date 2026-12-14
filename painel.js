@@ -25,9 +25,10 @@ function conferirSenha(senha, reg) {
 }
 
 const fluxo = require('./fluxo');
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, aparelho = null, filaPublicacao = null, integracoes = () => [], statusEstado = () => ({ gravavel: true }), memoria = null, cancelarTarefa = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], remoto = null, intervaloBanco = 10 * 60000 }) {
-  if (remoto && host !== '127.0.0.1') throw Error('Painel remoto exige origem 127.0.0.1.');
+function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, aparelho = null, filaPublicacao = null, integracoes = () => [], statusEstado = () => ({ gravavel: true }), memoria = null, cancelarTarefa = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], remoto = null, totp = process.env.PONTE_PAINEL_TOTP, intervaloBanco = 10 * 60000 }) {
+  if (remoto && (host !== '127.0.0.1' || [8022,3999].includes(Number(porta)))) throw Error('Painel remoto exige origem 127.0.0.1.');
   const acessoRemoto = remoto ? require('./painel-acesso-remoto').criarAcessoRemoto({config:remoto}) : null;
+  const chaveRemota = acessoRemoto ? require('./painel-acesso-remoto').criarChaveRemota(base) : null;
   if (acessoRemoto) https = true; // HTTPS termina no Cloudflare; nunca inferir de headers externos.
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const { criarCatalogo, chaveNotaPainel } = require('./painel-documentos');
@@ -37,7 +38,8 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
   const redeLocal = host !== '127.0.0.1' && host !== 'localhost' && host !== '::1';
   let reautenticacao = criarReautenticacao();
   const sessoes = require('./painel-sessoes').criarSessoes({ base, log, maxMs: SESSAO_MAX_MS, ociosaMs: SESSAO_OCIOSA_MS });
-  const login = criarLogin({ log, totp: process.env.PONTE_PAINEL_TOTP });
+  const login = criarLogin({ log, totp, base });
+  if (acessoRemoto && !login.segundoFatorValido) throw Error('Painel remoto exige autenticador TOTP válido. Acesso não iniciado.');
   const auditoria = require('./auditoria-painel').criarAuditoria({ estado, salvarEstado, log });
   let servidor = null;
   const lerSenha = () => { try { return JSON.parse(fs.readFileSync(ARQ_SENHA, 'utf8')); } catch { return null; } };
@@ -397,8 +399,9 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
 
   // ---------- http ----------
   const cookieDe = (req) => { const m = String(req.headers.cookie || '').match(/(?:^|;\s*)painel=([a-f0-9]{64})/); return m ? m[1] : null; };
-  const versaoSenha = (reg) => reg ? crypto.createHash('sha256').update(JSON.stringify([reg.salt, reg.hash, process.env.PONTE_PAINEL_TOTP || ''])).digest('hex') : null;
+  const versaoSenha = (reg) => reg ? crypto.createHash('sha256').update(JSON.stringify([reg.salt, reg.hash, totp || '', ...(acessoRemoto ? ['remoto',remoto.host,remoto.email,chaveRemota.ler()] : [])])).digest('hex') : null;
   function sessaoDe(req, reg) {
+    if (acessoRemoto && !chaveRemota.ler()) return null;
     const id = cookieDe(req);
     const s = id && sessoes.validar(id, versaoSenha(reg));
     return s ? { id, ...s } : null;
@@ -430,9 +433,12 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
   };
 
   async function tratar(req, res) {
+    if (!acessoRemoto && (req.headers['cf-access-jwt-assertion'] || req.headers['cf-connecting-ip'])) return json(res,403,{erro:'Acesso externo desligado.',codigo:'acesso_remoto'});
     if (acessoRemoto) {
+      const ativacao = chaveRemota.ler();
+      if (!ativacao) return json(res,403,{erro:'Acesso externo desligado.',codigo:'acesso_remoto'});
       const acesso = await acessoRemoto.autorizar(req);
-      if (!acesso.ok) return json(res, acesso.status, {erro:'Acesso remoto não autorizado. Abra o endereço HTTPS e autentique-se no Cloudflare Access.', codigo:'acesso_remoto'});
+      if (!acesso.ok || chaveRemota.ler()!==ativacao) return json(res, acesso.status || 403, {erro:'Acesso remoto não autorizado. Abra o endereço HTTPS e autentique-se no Cloudflare Access.', codigo:'acesso_remoto'});
     }
     if (redeLocal && !ipPrivado(limpaIp(req.socket.remoteAddress)) && !https) { res.writeHead(403, cabecalhos()); return res.end('só rede local'); }
     if (!hostOk(req)) { res.writeHead(421, cabecalhos()); return res.end('host não permitido'); }
@@ -467,8 +473,16 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       }
     }
     const s = sessaoDe(req, reg);
-    if (url.pathname === '/api/sessao') return json(res, 200, { logado: !!s, csrf: s ? s.csrf : null, semSenha: !reg, segundoFator: login.segundoFator });
+    if (url.pathname === '/api/sessao') return json(res, 200, { logado: !!s, csrf: s ? s.csrf : null, semSenha: !reg, segundoFator: login.segundoFator, acessoRemoto: !!acessoRemoto });
     if (!s) return json(res, 401, { erro: 'entre com a senha' });
+    if (url.pathname === '/api/acesso-remoto/desligar' && req.method === 'POST') {
+      if (!acessoRemoto) return json(res,404,{erro:'Acesso externo já desligado.'});
+      if (req.headers['x-csrf'] !== s.csrf) return json(res,403,{erro:'token inválido'});
+      if (!chaveRemota.desligar()) return json(res,503,{erro:'Não consegui confirmar o desligamento. Pare o túnel no S20.'});
+      sessoes.revogar(s.id); reautenticacao.remover(s.id);
+      log('painel: acesso externo desligado pelo proprietário');
+      return json(res,200,{ok:true}, {'Set-Cookie':'painel=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0; Secure'});
+    }
     if (req.method === 'POST' && url.pathname !== '/api/sair' && !statusEstado().gravavel) {
       return json(res, 503, { erro: 'A gravação de dados está indisponível. Confira Robô › Diagnóstico.' });
     }
