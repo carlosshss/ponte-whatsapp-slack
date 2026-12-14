@@ -10,7 +10,7 @@ const { VALIDADE } = require('./pedidos-arquivos');
 function situacaoPedido(i, em = Date.now()) {
   return i.situacao === 'retomavel' && Number.isFinite(i.arquivoAte) && i.arquivoAte <= em ? 'expirado' : i.situacao;
 }
-function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, agora = Date.now, apagarArquivo = () => {}, prazoArquivo = null, esperaAviso = 3000, limiteFila = 12 } = {}) {
+function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, agora = Date.now, apagarArquivo = () => {}, prazoArquivo = null, esperaAviso = 3000, limiteFila = 12, limiteHistorico = 40 } = {}) {
   const E = estado.pedidosDiretos ||= { seq: 0, itens: [] };
   E.itens ||= [];
   const fila = [];
@@ -153,21 +153,44 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     const mensagem = mensagemId ? chave(JSON.stringify([dono, tipo, mensagemId])) : null;
     if (mensagem && E.itens.some((i) => i.mensagem === mensagem)) return Promise.resolve(null);
     if (fila.length >= limiteFila) return Promise.resolve(responder('A fila de pedidos está cheia. Consulte *pedidos whatsapp* e cancele um pedido em espera ou tente mais tarde. Não executei este pedido.'));
-    const item = { id: 'W' + (++E.seq), dono, canal: canalDe(canal), tipo, ...(mensagem ? { mensagem } : {}), situacao: 'fila', criadoEm: agora(), em: agora() };
-    E.itens.push(item);
-    while (E.itens.length > 40) {
-      const pos = E.itens.findIndex((i) => !['fila', 'rodando'].includes(i.situacao));
-      if (pos < 0) break;
-      const [antigo] = E.itens.splice(pos, 1);
+    // O limite do histórico não pode apagar um anexo ainda recuperável ou
+    // ocultar uma tarefa que aguarda autorização válida.
+    for (const i of E.itens) conferirRecuperacao(i);
+    const protegidos = new Set((estado.historicoAutorizacoes||[])
+      .filter(a=>a.situacao==='pendente' && a.ate>agora()).map(a=>a.pedido));
+    const capacidade = Math.max(1,Math.trunc(Number(limiteHistorico))||40);
+    const removiveis=E.itens.filter(i=>!['fila','rodando','retomavel'].includes(i.situacao) && !protegidos.has(i.id));
+    const remover = Math.max(0,E.itens.length-capacidade+1);
+    if(removiveis.length<remover) return Promise.resolve(responder('Há muitos pedidos pendentes ou recuperáveis. Consulte *pedidos ativos* e conclua ou cancele um deles. Não executei este pedido.'));
+    for(const antigo of removiveis.slice(0,remover)){
+      E.itens.splice(E.itens.indexOf(antigo),1);
       apagarPendente(antigo);
     }
+    const item = { id: 'W' + (++E.seq), dono, canal: canalDe(canal), tipo, ...(mensagem ? { mensagem } : {}), situacao: 'fila', criadoEm: agora(), em: agora() };
+    E.itens.push(item);
     registrar(item, 'fila', {}, item.criadoEm);
     return enfileirar(item, executar, responder, cancelavel);
   }
 
   function enfileirar(item, executar, responder, cancelavel) {
     return new Promise((ok, falha) => {
-      const responderMedido=async texto=>{const r=await responder(texto);if(item.primeiraRespostaEm==null&&r!==false&&r!=='mudo'&&r!=='em espera'&&r?.entregue!==false){item.primeiraRespostaEm=agora();salvar();}return r;};
+      const responderMedido=async texto=>{
+        item.tentativasResposta=(item.tentativasResposta||0)+1;
+        try {
+          const r=await responder(texto);
+          // Aceite do transporte não equivale a recibo de entrega. Undefined,
+          // silêncio e estado desconhecido não contam como resposta confirmada.
+          const aceito=r===true||r==='grupo'||r==='avisos'||r?.entregue===true;
+          if(aceito) {
+            item.respostasAceitas=(item.respostasAceitas||0)+1;
+            if(item.primeiraRespostaEm==null)item.primeiraRespostaEm=agora();
+          } else item.respostasSemConfirmacao=(item.respostasSemConfirmacao||0)+1;
+          return r;
+        } catch(e) {
+          item.respostasSemConfirmacao=(item.respostasSemConfirmacao||0)+1;
+          throw e;
+        } finally {salvar();}
+      };
       const j = { item, executar, ok, falha, responder: responderMedido, controle: new AbortController(), cancelavel };
       j.timer = setTimeout(() => {
         if (['fila', 'rodando'].includes(item.situacao) && !item.cancelamentoPendente) Promise.resolve().then(() => {

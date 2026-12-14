@@ -7571,3 +7571,25 @@ test('P0 W04: lançamento sem valor pode ser detalhado sem virar zero',()=>{
   assert.match(c.consultar('detalhes da consulta','a'),/Lançamento pendente.*Valor indisponível/);
   assert.match(c.consultar('detalhe 1','a'),/Valor indisponível/);
 });
+
+test('P0 W06: histórico cheio preserva tarefa recuperável e autorização ativa', async()=>{
+  const {criarPedidosDiretos}=require('./pedidos-diretos');
+  const estado={};let executou=0,apagados=[];
+  const c=criarPedidosDiretos({estado,limiteHistorico:2,agora:()=>1000,apagarArquivo:id=>apagados.push(id)});
+  await c.adicionar('meu:a',async(_,t)=>{t.arquivado(true,2000);return {situacao:'retomavel'};},async()=>true);
+  await c.adicionar('meu:a',async()=>({situacao:'aguardando_autorizacao'}),async()=>true);
+  estado.historicoAutorizacoes=[{pedido:'W2',situacao:'pendente',ate:2000}];
+  let mensagem;
+  await c.adicionar('meu:a',async()=>{executou++},async x=>{mensagem=x;return true;});
+  assert.equal(executou,0);assert.match(mensagem,/Não executei/);
+  assert.deepEqual(estado.pedidosDiretos.itens.map(i=>i.id),['W1','W2']);
+  assert.deepEqual(apagados,[]);
+});
+test('P0 W09: ausência de confirmação não vira primeira resposta aceita',async()=>{
+  const {criarPedidosDiretos}=require('./pedidos-diretos');
+  const estado={},c=criarPedidosDiretos({estado,agora:()=>1000});
+  let n=0;
+  await c.adicionar('meu:a',async r=>{await r('a');await r('b');await r('c');},async()=>[undefined,'desconhecido',true][n++]);
+  const i=estado.pedidosDiretos.itens[0];
+  assert.equal(i.tentativasResposta,3);assert.equal(i.respostasSemConfirmacao,2);assert.equal(i.respostasAceitas,1);assert.equal(i.primeiraRespostaEm,1000);
+});
