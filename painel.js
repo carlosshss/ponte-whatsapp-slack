@@ -602,6 +602,18 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       catch { return json(res, 503, { erro: 'Não consegui consultar o Gmail autorizado. Confira a integração e tente novamente.' }); }
     }
     // P2: pesquisa externa explícita, isolada da leitura síncrona do carrinho e das telas P1.
+    if (url.pathname === '/api/compras/carrinho-externo' && req.method === 'POST') {
+      if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      let c;
+      try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      if (!['mercadoLivre','amazon','shopee'].includes(c?.loja)) return json(res, 400, { erro: 'Loja inválida.' });
+      try {
+        const r = await compras.inspecionarCarrinho(c.loja, 'painel:' + s.id);
+        if (sessaoDe(req, lerSenha())?.id !== s.id) return json(res, 401, { erro: 'Sua sessão expirou.' });
+        return json(res, r.ok ? 200 : 503, r.ok ? r : { erro:r.texto });
+      } catch { return json(res, 503, { erro: 'Consulta indisponível.' }); }
+    }
     if (url.pathname === '/api/compras/conferir-revisao' && req.method === 'POST') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });

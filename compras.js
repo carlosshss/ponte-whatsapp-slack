@@ -253,6 +253,23 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     } finally {conferencias.delete(pedido);}
   }
 
+  // Inspeção explícita: nunca altera carrinho ou reutiliza resultado de outra sessão.
+  const inspecoes = new Set();
+  async function inspecionarCarrinho(loja, origem) {
+    if (!['mercadoLivre','amazon','shopee'].includes(loja) || typeof origem!=='string' || !origem.startsWith('painel:')) return {ok:false,texto:'Consulta inválida.'};
+    if (!nav?.lerCarrinho) return {ok:false,texto:'Navegador indisponível.'};
+    if (inspecoes.has(origem)||inspecoes.size>=3) return {ok:false,texto:'Já há consulta em andamento.'};
+    inspecoes.add(origem);
+    try {
+      const r=await nav.lerCarrinho(loja);
+      if(r?.bloqueio) return {ok:true,loja,situacao:'bloqueio',motivo:['login','mfa','captcha'].includes(r.bloqueio.tipo)?r.bloqueio.tipo:'outro',texto:'Abra a loja para concluir a verificação da conta.',link:require('./marketplaces/lojas').LOJAS[loja].carrinho};
+      const contagem=Number.isSafeInteger(r?.itens)&&r.itens>=0?r.itens:null;
+      return {ok:true,loja,situacao:'leitura_parcial',contagem,inventarioConfirmado:false,em:agora(),link:require('./marketplaces/lojas').LOJAS[loja].carrinho,
+        texto:'Leitura parcial dos elementos da página. Não confirma produtos, quantidades, total ou carrinho vazio. Nenhuma alteração externa foi feita.'};
+    } catch {return {ok:false,texto:'Não consegui consultar o carrinho externo. Abra a loja diretamente.'};}
+    finally {inspecoes.delete(origem);}
+  }
+
   async function conferirOferta(id) {
     const oferta = acharOferta(id);
     if (!oferta || !catalogo?.aceita(oferta)) throw new Error('Anúncio indisponível.');
@@ -526,7 +543,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, buscarAoVivo, verificarRevisao, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos };
+  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos };
 }
 
 module.exports = { criarCompras };
