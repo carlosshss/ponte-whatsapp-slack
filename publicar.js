@@ -36,42 +36,10 @@ const versaoNoAr = () => {
   try { return String(JSON.parse(fs.readFileSync(path.join(CASA, 'ponte', 'VERSAO.json'), 'utf8')).commit || ''); } catch { return ''; }
 };
 
-
-/** A produção pode ter mudanças legítimas fora do Git: o fluxo de melhorias aplica direto no celular.
- *  Em vez de recusar a publicação, guarda esse conteúdo no histórico antes de sobrescrever (T-0043). */
-function resgatarDrift() {
-  if (!LOCAL) return [];
-  const casa = os.homedir();
-  const nomes = git(['ls-tree', '-r', '--name-only', 'master'], { encoding: 'utf8' }).split('\n').filter((f) => f && vai(f));
-  const conhecidos = new Set();
-  for (const l of git(['log', '--format=', '--raw', '--no-abbrev', '-m', '--root', 'master'], { encoding: 'utf8' }).split('\n')) {
-    const m = l.match(/^:\d+ \d+ (\w+) (\w+) \w+\t(.+)$/);
-    if (m) for (const b of [m[1], m[2]]) if (!/^0+$/.test(b)) conhecidos.add(b);
-  }
-  const perdidos = [];
-  for (const f of nomes) {
-    let conteudo;
-    try { conteudo = fs.readFileSync(path.join(casa, 'ponte', f)); } catch { continue; }
-    if (!conhecidos.has(digital(conteudo))) perdidos.push([f, conteudo]);
-  }
-  if (!perdidos.length) return [];
-  const lista = perdidos.map(([f]) => f);
-  for (const [f, conteudo] of perdidos) fs.writeFileSync(path.join(__dirname, f), conteudo);
-  git(['add', '--', ...lista]);
-  git(['commit', '-qm', 'resgate: guarda o estado do celular em ' + lista.join(', ')]);
-  git(['checkout', 'HEAD^', '--', ...lista]);
-  git(['add', '--', ...lista]);
-  git(['commit', '-qm', 'volta ao conteúdo do master depois do resgate']);
-  console.log('resgatei do celular: ' + lista.join(', '));
-  return lista;
-}
-
 async function principal() {
   const quem = arg('quem').replace(/[^\w-]/g, ''), ok = arg('ok-do-dono');
   const candidato = arg('candidato'), reinicios = arg('reiniciar-servicos').split(',').filter(Boolean);
   if (!quem) sair('diga quem está publicando: --quem claude');
-  // Antes de qualquer checagem: guarda no Git o que o celular tem e o Git não tem.
-  resgatarDrift();
   if (process.argv.includes('--ok-do-dono') && ok.trim().length < 2) sair('copie as palavras do dono em --ok-do-dono "...". Cada reinício precisa de um ok novo.');
   if (candidato && (ok || !/^[a-f0-9]{40,64}$/.test(candidato))) sair('use um commit completo de candidato somente na conferência.');
   if (reinicios.length && (!ok || reinicios.some((nome) => !['ia', 'zap', 'vigia'].includes(nome)))) sair('os reinícios precisam de autorização e nomes válidos.');
