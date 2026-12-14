@@ -6,7 +6,7 @@ const ETAPAS = Object.freeze({
   cupons: 'Cupons', carrinho: 'Carrinho externo', pedido: 'Pedido', pagamento: 'Pagamento',
   rastreio: 'Rastreio', devolucao: 'Devolução', reembolso: 'Reembolso',
 });
-function matrizDaLoja(id, api = false, pedidos = false, navegador = false) {
+function matrizDaLoja(id, api = false, pedidos = false, navegador = false, pesquisaAoVivo = false) {
   const pesquisa = id === 'google';
   const ml = id === 'mercadoLivre';
   const loja = ['mercadoLivre', 'amazon', 'shopee'].includes(id);
@@ -33,10 +33,11 @@ function matrizDaLoja(id, api = false, pedidos = false, navegador = false) {
     const nota = ' (navegador autorizado; a validar no S20)';
     dados.busca = 'Pesquisa e leitura de anúncios pelo navegador' + nota;
     dados.conta = 'Sessão guardada cifrada; login, MFA e CAPTCHA são seus';
-    dados.carrinho = 'Carrinho da conta pelo navegador' + nota;
-    dados.pedido = 'Prepara até a conferência; a Ponte não confirma pagamento';
+    dados.carrinho = 'Carrinho externo: módulo disponível, sincronização ainda não integrada' + nota;
+    dados.pedido = 'Conferência de anúncios e checkout assistido; pagamento exclusivamente no site';
     dados.pagamento = 'Você confirma no site, no seu aparelho';
   }
+  if(pesquisaAoVivo&&loja)dados.busca='Pesquisa ao vivo por navegador, com fallback para links; conta e disponibilidade a validar';
   return Object.entries(ETAPAS).map(([chave, nome]) => ({ id: chave, nome, estado: dados[chave] }));
 }
 module.exports = { matrizDaLoja };
