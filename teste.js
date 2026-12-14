@@ -6381,3 +6381,23 @@ test('P0 W06: investigação direta sem entrega por origem não é iniciada no g
     assert.match(respostas[0], /Não iniciei por aqui/);
   } finally { definirRemoto(null); }
 });
+
+
+test('P0 W06: fila direta permite consultar e cancelar sem esperar IA e não repete após reinício', async () => {
+  const { criarPedidosDiretos } = require('./pedidos-diretos');
+  const estado = {}, executados = [];
+  const p = criarPedidosDiretos({ estado, esperaAviso: 60000 });
+  let liberar;
+  const bloqueio = new Promise((r) => { liberar = r; });
+  const a = p.adicionar('dono', async () => { executados.push(1); await bloqueio; }, async () => true);
+  const b = p.adicionar('dono', async () => executados.push(2), async () => true);
+  assert.match(p.comando('pedidos whatsapp', 'dono'), /W2.*na fila/);
+  assert.match(p.comando('pedido W1', 'outro'), /Não encontrei/);
+  assert.match(p.comando('cancelar pedido W2', 'dono'), /cancelado antes de executar/);
+  assert.match(p.comando('cancelar pedido W1', 'dono'), /Só é possível cancelar antes/);
+  liberar(); await Promise.all([a, b]);
+  assert.deepEqual(executados, [1]);
+  estado.pedidosDiretos.itens[0].situacao = 'rodando';
+  const retomada = criarPedidosDiretos({ estado });
+  assert.match(retomada.comando('pedido W1', 'dono'), /interrompido/);
+});

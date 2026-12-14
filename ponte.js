@@ -1942,6 +1942,11 @@ async function iniciarSlack() {
       }
       if (!texto) return null;
       const anotar = (r) => { acompanhamento?.registrar(r); return r; };
+      // Consultar/cancelar fila não depende de terminar a chamada atual da IA.
+      if (cfg.avisosOperacoes === true && agente) {
+        const pedido = agente.comandoPedidoDireto(texto, String(msg.from || ''));
+        if (pedido) return pedido;
+      }
       if (menu) { const rt = await menu.texto(texto); if (rt) return anotar(rt); } // "oi" abre o menu; ou é a resposta que um passo do menu espera
       if (/^(melhorias?|fazer|aplicar|descartar|pensar)(\s|$)/.test(u.normalizarOpcao(texto))) return '🛠️ As melhorias agora ficam no grupo *Meu* e no painel. Escreva por lá.';
       const cmd = await comandoGrupoTeste(texto);

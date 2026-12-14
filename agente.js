@@ -982,13 +982,12 @@ function criarAgente(d) {
    * mas a resposta sai pelo próprio número (responder), nunca no grupo "Meu".
    * Serializado: duas mensagens seguidas não misturam respostas no mesmo canal.
    */
-  let filaPedidoLivre = Promise.resolve();
+  const pedidosDiretos = require('./pedidos-diretos').criarPedidosDiretos({ estado, salvarEstado: d.salvarEstado, log });
   // Memória curta em RAM, separada por identidade do remetente.
   const memoriaDireta = require('./contexto-direto').criarContextoDireto();
   function pedidoLivre(texto, responder, canal = 'avisos', enviarArquivo = null) {
-    const tarefa = filaPedidoLivre.then(() => pedidoLivreAgora(texto, responder, canal, enviarArquivo));
-    filaPedidoLivre = tarefa.catch(() => {});
-    return tarefa;
+    if (!String(texto || '').trim() || typeof responder !== 'function') return Promise.resolve(null);
+    return pedidosDiretos.adicionar(canal, () => pedidoLivreAgora(texto, responder, canal, enviarArquivo), responder);
   }
 
   async function pedidoLivreAgora(texto, responder, canal, enviarArquivo) {
@@ -1800,6 +1799,7 @@ ${descreverPerfis()}`);
     idDoGrupo: () => grupoId,
     executarAcao: (a, refs = []) => executar(a, refs),
     pedidoLivre,
+    comandoPedidoDireto: (texto, canal) => pedidosDiretos.comando(texto, canal),
     pesquisas,
     ativo,
     iniciar,
