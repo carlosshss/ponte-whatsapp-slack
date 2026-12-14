@@ -7954,3 +7954,50 @@ test('P0 rodada 3: formulário em execução local não pode ser repetido após 
     assert.equal(efeitos,1);
   } finally { liberar();await p; }
 });
+
+test('P0 W01/W05: guias do Meu cobrem domínios e não autorizam operações por texto',()=>{
+  const {guiaMeu,guia,melhoriaRestrita}=require('./guias-whatsapp');
+  const {traduzir}=require('./intencoes');
+  for(const area of ['hoje','dinheiro','compras','casa','agenda','contatos','documentos','ia','melhorias','sistema'])
+    assert.ok(guiaMeu('menu '+area),area);
+  assert.equal(guiaMeu('menu melhorias aplicar 12'),null);
+  assert.equal(guiaMeu('menu desconhecido'),null);
+  assert.match(guia('documentos',{privado:true,operacoes:false}),/desativadas/);
+  assert.match(guia('documentos',{privado:true,operacoes:true}),/entrega exige confirmação/);
+  assert.match(guia('melhorias',{privado:true}),/Nenhuma melhoria foi alterada/);
+  assert.equal(melhoriaRestrita(traduzir('como estão as melhorias?'),'avisos:a'),true);
+  assert.equal(melhoriaRestrita('melhorias','meu:a'),false);
+  assert.equal(melhoriaRestrita('aplicar 12','avisos:a'),true);
+});
+test('P0 W05: documentos e melhorias navegam sem liberar capacidades desativadas',async()=>{
+  const estado={};let seq=0,operacoes=false;const comandos=[];
+  const {guia}=require('./guias-whatsapp');
+  const menu=require('./menu').criarMenu({estado,salvarEstado:()=>true,perguntar:async()=> 't'+(++seq),
+    cmd:async(t)=>{comandos.push(t);return 'Consulta realizada';},
+    f:{identidadeMenu:()=> 'avisos:a',operacoesDocumentos:()=>operacoes,
+      guiaDocumentos:()=>guia('documentos',{privado:true,operacoes}),guiaMelhorias:()=>guia('melhorias',{privado:true})}});
+  const atual=()=>estado.menuAvisos.telas[estado.menuAvisos.ultimaTela];
+  const tocar=async trecho=>{const id=estado.menuAvisos.ultimaTela;const op=Object.keys(atual().mapa).find(x=>x.includes(trecho));assert.ok(op,trecho);return menu.tocar(op,id,'avisos:a');};
+  await menu.abrir();
+  assert.equal(Object.keys(atual().mapa).length,12);
+  await tocar('Documentos e melhorias');await tocar('Documentos');
+  assert.doesNotMatch(Object.keys(atual().mapa).join(' '),/Autorizações pendentes/);
+  await menu.texto('menu melhorias','avisos:a');
+  const resposta=await tocar('Como acompanhar');
+  assert.deepEqual(comandos,[]);
+  assert.match(typeof resposta==='string'?resposta:atual().titulo,/Meu/);
+  operacoes=true;await menu.texto('menu documentos','avisos:a');
+  await tocar('Autorizações pendentes');
+  assert.deepEqual(comandos,['autorizacoes pendentes']);
+});
+test('P0 W07: interpretação de melhoria pelo balcão não chega ao executor administrativo',async()=>{
+  const {criarAgente}=require('./agente');const {definirRemoto}=require('./rascunho');
+  const respostas=[];let executou=0;
+  const a=criarAgente({cfg:{},estado:{},salvarEstado(){},log(){},
+    comandoGrupo:async()=>{executou++;return true;}});
+  definirRemoto(async()=>JSON.stringify({acoes:[{acao:'melhoria',texto:'Melhoria fictícia'}]}));
+  try{
+    await a.pedidoLivre('quero uma mudança na ponte',async t=>{respostas.push(t);return true;},'avisos:a',null,'avisos:a');
+    assert.equal(executou,0);assert.match(respostas.at(-1),/grupo \*Meu\*/);
+  }finally{definirRemoto(null);}
+});
