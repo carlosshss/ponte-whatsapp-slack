@@ -436,6 +436,7 @@ async function statusExtra() {
   tenta('banco', () => { const n = banco ? banco.pendentes().length : 0; if (n) sai.esperando.push(`${n} saída(s) do banco sem explicação (*sem explicação*)`); });
   tenta('pesquisas', () => {
     for (const i of Object.values((estado.pesquisas && estado.pesquisas.itens) || {})) {
+      if (i.origem && i.origem !== 'grupo') continue;
       if (i.situacao === 'andamento') sai.rodando.push(`Pesquisa ${i.n}: ${String(i.tema).slice(0, 60)}`);
       else if (i.situacao === 'pausada') sai.rodando.push(`Pesquisa ${i.n} pausada${i.voltaEm ? ` (volta às ${hm(i.voltaEm)})` : ''}: ${String(i.tema).slice(0, 50)}`);
     }
@@ -1783,6 +1784,7 @@ async function iniciarSlack() {
     arquivoLicoes: path.join(BASE, 'aprendizado.json'),
     arquivoDocumentos: path.join(BASE, 'documentos.json'),
     pastaRelatorios: path.join(BASE, 'relatorios'), // pesquisa longa: relatório em PDF a partir de um briefing
+    entregarPesquisaDireta: (origem, texto, arquivo) => avisos?.entregarPesquisaDireta(origem, texto, arquivo) ?? false,
     agenda: require('./agenda').criarAgenda({ arquivo: path.join(BASE, 'agenda.json'), log }),
     produtoFoto: (m, leg) => mercado.registrarFoto(m, leg),
     notaFoto: (m, leg) => mercado.registrarNota(m, leg),
@@ -1946,6 +1948,8 @@ async function iniciarSlack() {
       if (cfg.avisosOperacoes === true && agente) {
         const pedido = agente.comandoPedidoDireto(texto, String(msg.from || ''));
         if (pedido) return pedido;
+        const pesquisa = await agente.comandoPesquisaDireta(texto, responderDireto.origemPesquisa);
+        if (pesquisa) return pesquisa;
       }
       if (menu) { const rt = await menu.texto(texto); if (rt) return anotar(rt); } // "oi" abre o menu; ou é a resposta que um passo do menu espera
       if (/^(melhorias?|fazer|aplicar|descartar|pensar)(\s|$)/.test(u.normalizarOpcao(texto))) return '🛠️ As melhorias agora ficam no grupo *Meu* e no painel. Escreva por lá.';
@@ -1962,7 +1966,7 @@ async function iniciarSlack() {
             const entregue = await responderDireto(anotar(t));
             if (!entregue) log('! avisos: resposta direta não confirmada; não mudei de canal');
             return entregue;
-          }, String(msg.from || ''), responderDireto.arquivo).catch(async () => {
+          }, String(msg.from || ''), responderDireto.arquivo, responderDireto.origemPesquisa).catch(async () => {
             log('! avisos: falha no pedido livre');
             await responderDireto('⚠️ Não consegui concluir seu pedido. Confira o status antes de repetir, para evitar ações duplicadas.').catch(() => {});
           });

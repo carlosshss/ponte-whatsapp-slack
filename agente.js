@@ -228,9 +228,9 @@ function criarAgente(d) {
         if (!exe && !temRemoto()) throw new Error('não achei o Claude Code neste PC');
         return perguntarAoClaude(exe, modelo, entrada, sistema, op);
       },
-      avisar: (t) => noGrupo(t),
+      avisar: (t, origem) => origem === 'grupo' ? noGrupo(t, { soGrupo: true }) : d.entregarPesquisaDireta?.(origem, t) ?? false,
       enquete: d.perguntar ? (t, o) => d.perguntar(t, o) : null,
-      entregarArquivo: enviarArquivoNoGrupo,
+      entregarArquivo: (caminho, nome, legenda, origem) => origem === 'grupo' ? enviarArquivoNoGrupo(caminho, nome, legenda) : d.entregarPesquisaDireta?.(origem, legenda, { caminho, nome, mimetype: nome.endsWith('.pdf') ? 'application/pdf' : 'text/plain' }) ?? false,
       paraPdf: d.paraPdf || ((md, o) => require('./relatorio-pdf').mdParaPdf(md, o)),
       opcaoChat: (k) => (d.opcaoChat ? d.opcaoChat(k) : false),
     });
@@ -985,12 +985,12 @@ function criarAgente(d) {
   const pedidosDiretos = require('./pedidos-diretos').criarPedidosDiretos({ estado, salvarEstado: d.salvarEstado, log });
   // Memória curta em RAM, separada por identidade do remetente.
   const memoriaDireta = require('./contexto-direto').criarContextoDireto();
-  function pedidoLivre(texto, responder, canal = 'avisos', enviarArquivo = null) {
+  function pedidoLivre(texto, responder, canal = 'avisos', enviarArquivo = null, origemPesquisa = null) {
     if (!String(texto || '').trim() || typeof responder !== 'function') return Promise.resolve(null);
-    return pedidosDiretos.adicionar(canal, () => pedidoLivreAgora(texto, responder, canal, enviarArquivo), responder);
+    return pedidosDiretos.adicionar(canal, () => pedidoLivreAgora(texto, responder, canal, enviarArquivo, origemPesquisa), responder);
   }
 
-  async function pedidoLivreAgora(texto, responder, canal, enviarArquivo) {
+  async function pedidoLivreAgora(texto, responder, canal, enviarArquivo, origemPesquisa) {
     const pedido = String(texto || '').trim();
     if (!pedido || typeof responder !== 'function') return null;
     memoriaDireta.selecionar(canal);
@@ -1033,7 +1033,7 @@ function criarAgente(d) {
       return;
     }
     const respostas = [];
-    const contexto = { ativo: true, enviarArquivo, responder: async (texto) => {
+    const contexto = { ativo: true, enviarArquivo, origemPesquisa, responder: async (texto) => {
       const r = await responder(texto);
       if (r !== false && r !== 'mudo' && r !== 'em espera' && r?.entregue !== false) respostas.push(String(texto));
       return r;
@@ -1230,9 +1230,9 @@ function criarAgente(d) {
       return noGrupo(r && r !== true ? r : '🛠️ Não consegui abrir a melhoria agora.');
     }
     if (a.acao === 'investigar') {
-      // O investigador antigo entrega o relatório no Meu; não iniciar em outro
-      // canal até que a origem seja persistida e usada na entrega assíncrona.
-      if (destinoDoPedido()) return noGrupo('A pesquisa aprofundada com PDF ainda entrega pelo grupo Meu. Não iniciei por aqui, para não encaminhar seu assunto para outro canal. Pesquisas rápidas continuam disponíveis nesta conversa.');
+      const direto = !!destinoDoPedido();
+      const origem = direto ? contextoResposta.getStore()?.origemPesquisa : 'grupo';
+      if (!origem || (direto && !d.entregarPesquisaDireta)) return noGrupo('Não consegui vincular a pesquisa a esta conversa. Não iniciei por aqui para proteger seu assunto.');
       const inv = pesquisas();
       if (!inv) throw new Error('A pesquisa longa não está disponível neste PC.');
       const L = docs();
@@ -1247,11 +1247,11 @@ function criarAgente(d) {
         } catch (e) { await noGrupo(erroParaDono(e, { oQue: `baixar o arquivo da mensagem #${n}`, gravou: 'A pesquisa não começou.', onde: 'O arquivo continua no grupo.', tentar: 'Mande o arquivo de novo e peça outra vez.' })); }
       }
       if ((a.ler || []).length && !arquivos.length) return noGrupo('⛔ Não comecei a pesquisa porque não consegui ler o arquivo. Mande o arquivo de novo e peça outra vez.');
-      const r = await inv.registrar({ tema: a.tema, texto: a.texto, arquivos });
+      const r = await inv.registrar({ tema: a.tema, texto: a.texto, arquivos, origem });
       if (r.repetida) return noGrupo(`Já tem uma pesquisa igual em andamento (*${r.repetida.n}*). Para ver: *pesquisas*.`);
       const n = r.item.n;
       const naFila = !!(inv.ocupado && inv.ocupado()); // já tem outra pesquisa rodando: esta espera a vez
-      const enq = d.perguntar ? await d.perguntar(`Pesquisa ${n} em andamento (30 a 60 min). Cancelar?`, [`Cancelar pesquisa ${n}`, 'Deixar rodando']).catch(() => false) : false;
+      const enq = !direto && d.perguntar ? await d.perguntar(`Pesquisa ${n} em andamento (30 a 60 min). Cancelar?`, [`Cancelar pesquisa ${n}`, 'Deixar rodando']).catch(() => false) : false;
       await noGrupo(`🔬 *Pesquisa ${n} ${naFila ? 'na fila' : 'começou'}*: ${r.item.tema}${naFila ? '\nSó começa quando a outra pesquisa terminar.' : ''}\nVou ler o arquivo, dividir em tópicos e pesquisar cada um. Leva 30 a 60 min; seus outros pedidos continuam funcionando. Só leio e pesquiso: não pago, não contrato e não conecto conta. Mando o resumo e o PDF aqui quando terminar.${enq ? '' : `\nPara parar: *pesquisa ${n} cancelar*.`}`);
       inv.comecar(n);
       return;
@@ -1800,6 +1800,7 @@ ${descreverPerfis()}`);
     executarAcao: (a, refs = []) => executar(a, refs),
     pedidoLivre,
     comandoPedidoDireto: (texto, canal) => pedidosDiretos.comando(texto, canal),
+    comandoPesquisaDireta: (texto, origem) => origem ? pesquisas()?.comando(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), origem) : null,
     pesquisas,
     ativo,
     iniciar,

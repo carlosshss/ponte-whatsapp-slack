@@ -57,6 +57,29 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
     const st = await fs.promises.stat(arquivo.caminho);
     if (!st.isFile() || st.size > 25 * 1024 * 1024) throw new Error('Arquivo indisponível ou maior que 25 MB.');
   }
+  // O identificador de origem não contém o número em claro e é conferido novamente
+  // em toda entrega assíncrona, inclusive após reiniciar.
+  const origemPesquisa = () => {
+    const alvo = destino();
+    return alvo ? 'avisos:' + require('crypto').createHash('sha256').update(alvo).digest('hex') : null;
+  };
+  async function entregarPesquisaDireta(origem, texto, arquivo = null) {
+    const alvo = destino(), motorAtual = mb, clienteAtual = cli;
+    const pode = () => !!(alvo && A.ativo && estaPronto() && cli === clienteAtual && mb === motorAtual && origem === origemPesquisa());
+    if (!pode()) return false;
+    if (arquivo) {
+      await conferirArquivo(arquivo);
+      if (!pode()) return false;
+      if (mb) await motorAtual.enviarDocumento(jidDono(), arquivo, texto);
+      else {
+        const media = require('whatsapp-web.js').MessageMedia.fromFilePath(arquivo.caminho);
+        media.filename = arquivo.nome; media.mimetype = arquivo.mimetype;
+        await clienteAtual.sendMessage(alvo, media, { caption: texto, sendMediaAsDocument: true });
+      }
+    } else if (mb) await motorAtual.enviarTexto(jidDono(), texto, null, undefined, true);
+    else await clienteAtual.sendMessage(alvo, texto);
+    return true;
+  }
   function iniciarBaileys() {
     if (mb) return;
     mb = require('./avisos-baileys').criarMotorBaileys({
@@ -85,6 +108,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
           await ctx.responder(jid, texto);
           return true;
         };
+        responderDireto.origemPesquisa = origemPesquisa();
         responderDireto.arquivo = async (arquivo, legenda) => {
           if (!podeResponder()) return false;
           await conferirArquivo(arquivo);
@@ -144,6 +168,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
           await clienteAtual.sendMessage(jid, texto);
           return true;
         };
+        responderDireto.origemPesquisa = origemPesquisa();
         responderDireto.arquivo = async (arquivo, legenda) => {
           if (!podeResponder()) return false;
           await conferirArquivo(arquivo);
@@ -392,6 +417,6 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
   }
 
   if (A.ativo) iniciar();
-  return { telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
+  return { entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
 }
 module.exports = { criarAvisos, TIPOS };

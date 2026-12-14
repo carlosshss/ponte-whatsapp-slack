@@ -1694,9 +1694,9 @@ function investigadorDeTeste(extra = {}) {
   const ia = iaFalsaDaPesquisa({ aoTopico: extra.aoTopico });
   const inv = require('./investigar').criarInvestigador({
     cfg: { pesquisaParalelo: 2, ...(extra.cfg || {}) }, estado, log() {}, pasta, claude: extra.claude || ia.fn, dormir: async () => {},
-    avisar: async (t) => { grupo.push(t); },
+    avisar: extra.avisar || (async (t) => { grupo.push(t); }),
     enquete: async (titulo, opcoes) => { enquetes.push({ titulo, opcoes }); return true; },
-    entregarArquivo: async (caminho, nome, legenda) => { arquivos.push({ caminho, nome, legenda, existe: fs.existsSync(caminho) }); },
+    entregarArquivo: extra.entregarArquivo || (async (caminho, nome, legenda) => { arquivos.push({ caminho, nome, legenda, existe: fs.existsSync(caminho) }); }),
     paraPdf: extra.paraPdf || (async (md) => { const pdf = md.replace(/\.md$/, '.pdf'); fs.writeFileSync(pdf, Buffer.alloc(800, 1)); return { pdf }; }),
   });
   return { inv, estado, pasta, grupo, arquivos, enquetes, ia, limpar: () => { if (!extra.pasta) fs.rmSync(pasta, { recursive: true, force: true }); } };
@@ -6414,4 +6414,24 @@ test('P0 W07: confirmação vinculada ao dono recusa identidade ausente', async 
   assert.deepEqual(a.feitos, []);
   await a.menu.tocar(sim, conf.id, 'dono');
   assert.deepEqual(a.feitos, ['avisos todos desligar']);
+});
+
+
+test('P0 W06: pesquisa direta preserva origem e não aparece na lista do Meu', async () => {
+  const origem = 'avisos:' + 'a'.repeat(64), recebidos = [];
+  const t = investigadorDeTeste({
+    avisar: async (_texto, canal) => { recebidos.push(canal); return true; },
+    entregarArquivo: async (_c, _n, _l, canal) => { recebidos.push(canal); return true; },
+  });
+  try {
+    const { item } = await t.inv.iniciar({ tema: 'Pesquisa privada fictícia', texto: 'teste', origem });
+    await t.inv.aguardar(item.n);
+    assert.equal(item.situacao, 'pronta');
+    assert.equal(item.origem, origem);
+    assert.ok(recebidos.length >= 2);
+    assert.ok(recebidos.every((c) => c === origem));
+    assert.doesNotMatch(await t.inv.comando('pesquisas'), /privada fictícia/);
+    assert.match(await t.inv.comando('pesquisas', origem), /privada fictícia/);
+    assert.match(await t.inv.comando('pesquisa ' + item.n), /neste canal/);
+  } finally { t.limpar(); }
 });

@@ -167,7 +167,8 @@ function criarInvestigador({ cfg = {}, estado, salvarEstado = () => {}, log = ()
     relatorio: cfg.pesquisaModeloRelatorio || cfg.pesquisaModelo || 'sonnet',
   }[qual]);
 
-  const dizer = (t) => Promise.resolve().then(() => avisar(t)).catch((e) => log(`! pesquisa: aviso no grupo falhou (${e.message})`));
+  const origemDe = (i) => i?.origem || 'grupo';
+  const dizer = (t, item) => Promise.resolve().then(() => avisar(t, origemDe(item))).then((r) => r !== false && r?.entregue !== false).catch(() => { log('! pesquisa: aviso no canal de origem falhou'); return false; });
   const itemDe = (n) => E.itens[n] || null;
   const pastaDe = (item) => path.join(pasta, item.id);
   const salvar = () => { try { salvarEstado(); } catch (e) { log(`! pesquisa: não salvei o estado (${e.message})`); } };
@@ -252,7 +253,7 @@ function criarInvestigador({ cfg = {}, estado, salvarEstado = () => {}, log = ()
     job.plano = plano;
     item.topicos = [];
     sincronizar(item, plano);
-    if (opcaoChat('status')) await dizer(`🔬 Pesquisa ${item.n}: plano pronto, ${plano.topicos.length} tópico(s).`);
+    if (opcaoChat('status')) await dizer(`🔬 Pesquisa ${item.n}: plano pronto, ${plano.topicos.length} tópico(s).`, item);
   }
 
   const notaDe = (job, k) => path.join(job.dir, `nota-${k}.md`);
@@ -277,7 +278,7 @@ O que entregar: ${t.entregar || 'achados com fonte, custos e o que não deu para
     item.topicos[idx] = { ...(item.topicos[idx] || { n: k, titulo: t.titulo }), estado: 'ok' };
     delete item.topicos[idx].erro;
     marcar(item, {});
-    if (opcaoChat('status')) await dizer(`🔬 Pesquisa ${item.n}: tópico ${k} de ${plano.topicos.length} pronto (${t.titulo}).`);
+    if (opcaoChat('status')) await dizer(`🔬 Pesquisa ${item.n}: tópico ${k} de ${plano.topicos.length} pronto (${t.titulo}).`, item);
   }
 
   async function etapaTopicos(job, item) {
@@ -359,11 +360,11 @@ ${sem.length ? `\nTÓPICOS QUE NÃO FORAM PESQUISADOS (diga isso no relatório):
   const nomeDoArquivo = (item, ext) => `${slug(item.titulo || item.tema, 50)}.${ext}`;
   async function enviarArquivoPronto(item) {
     const legenda = `📄 ${item.titulo || item.tema}`;
-    if (item.pdf && existe(item.pdf, 500)) return entregarArquivo(item.pdf, nomeDoArquivo(item, 'pdf'), legenda);
+    if (item.pdf && existe(item.pdf, 500)) return entregarArquivo(item.pdf, nomeDoArquivo(item, 'pdf'), legenda, origemDe(item));
     // sem PDF (ou PDF grande demais): manda o texto do relatório como .txt, que abre em qualquer celular
     const dir = pastaDe(item), txt = path.join(dir, 'relatorio.txt');
     fs.writeFileSync(txt, lerSe(path.join(dir, 'relatorio.md')) || '');
-    return entregarArquivo(txt, nomeDoArquivo(item, 'txt'), legenda);
+    return entregarArquivo(txt, nomeDoArquivo(item, 'txt'), legenda, origemDe(item));
   }
 
   async function etapaEntrega(job, item) {
@@ -371,13 +372,13 @@ ${sem.length ? `\nTÓPICOS QUE NÃO FORAM PESQUISADOS (diga isso no relatório):
     if (!item.resumoEnviado) {
       const resumo = (lerSe(path.join(job.dir, 'resumo.txt')) || '').trim();
       const falhas = (item.topicos || []).filter((t) => t.estado === 'falhou').length;
-      await dizer(`✅ *Pesquisa ${item.n} pronta*: ${item.titulo || item.tema}\n\n${paraWhatsapp(resumo)}${falhas ? `\n\n⚠️ ${falhas} tópico(s) não deu para pesquisar (está dito no relatório).` : ''}${item.semPdf ? `\n\n⚠️ ${item.semPdf[0].toUpperCase()}${item.semPdf.slice(1)}; mando o texto do relatório.` : ''}`);
-      marcar(item, { resumoEnviado: true });
+      const resumoOk = await dizer(`✅ *Pesquisa ${item.n} pronta*: ${item.titulo || item.tema}\n\n${paraWhatsapp(resumo)}${falhas ? `\n\n⚠️ ${falhas} tópico(s) não deu para pesquisar (está dito no relatório).` : ''}${item.semPdf ? `\n\n⚠️ ${item.semPdf[0].toUpperCase()}${item.semPdf.slice(1)}; mando o texto do relatório.` : ''}`, item);
+      marcar(item, { resumoEnviado: !!resumoOk });
     }
-    try { await enviarArquivoPronto(item); marcar(item, { entregue: true, entregaErro: null }); }
+    try { if (await enviarArquivoPronto(item) === false) throw new Error('canal de origem indisponível'); marcar(item, { entregue: true, entregaErro: null }); }
     catch (e) {
       marcar(item, { entregue: false, entregaErro: String(e.message).slice(0, 200) });
-      await dizer(`⚠️ Não consegui mandar o arquivo agora (${e.message}). Para receber: *pesquisa ${item.n} reenviar*.`);
+      await dizer(`⚠️ Não consegui mandar o arquivo agora (${e.message}). Para receber: *pesquisa ${item.n} reenviar*.`, item);
     }
     marcar(item, { situacao: 'pronta', fase: 'pronta', pronta: agora().toISOString() });
     log(`pesquisa ${item.n}: pronta (${item.titulo || item.tema})`);
@@ -406,7 +407,7 @@ ${sem.length ? `\nTÓPICOS QUE NÃO FORAM PESQUISADOS (diga isso no relatório):
     marcar(item, { situacao: 'pausada', voltaEm, avisouLimite: true });
     if (primeira) {
       const hora = new Date(voltaEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-      dizer(`⏸️ *Pesquisa ${item.n}* parou: acabou o limite de uso do Claude. O que já foi feito fica guardado e eu continuo sozinho por volta das ${hora}.`);
+      dizer(`⏸️ *Pesquisa ${item.n}* parou: acabou o limite de uso do Claude. O que já foi feito fica guardado e eu continuo sozinho por volta das ${hora}.`, item);
     }
     agendarVolta(item);
   }
@@ -420,8 +421,8 @@ ${sem.length ? `\nTÓPICOS QUE NÃO FORAM PESQUISADOS (diga isso no relatório):
     const motivo = String(e.message || e).replace(/\s+/g, ' ').slice(0, 200);
     marcar(item, { situacao: 'falhou', erro: motivo });
     let mandou = false;
-    if (enquete) { try { mandou = await enquete(`Pesquisa ${item.n} parou (${motivo.slice(0, 90)}). O que faço?`, [`Retomar pesquisa ${item.n}`, `Descartar pesquisa ${item.n}`]); } catch { mandou = false; } }
-    await dizer(`⚠️ *Pesquisa ${item.n}* parou: ${motivo}. O que já foi feito está guardado.${mandou ? '' : `\nPara tentar de novo: *pesquisa ${item.n} retomar*.`}`);
+    if (enquete && origemDe(item) === 'grupo') { try { mandou = await enquete(`Pesquisa ${item.n} parou (${motivo.slice(0, 90)}). O que faço?`, [`Retomar pesquisa ${item.n}`, `Descartar pesquisa ${item.n}`]); } catch { mandou = false; } }
+    await dizer(`⚠️ *Pesquisa ${item.n}* parou: ${motivo}. O que já foi feito está guardado.${mandou ? '' : `\nPara tentar de novo: *pesquisa ${item.n} retomar*.`}`, item);
   }
 
   function seguir(item) {
@@ -449,13 +450,14 @@ ${sem.length ? `\nTÓPICOS QUE NÃO FORAM PESQUISADOS (diga isso no relatório):
 
   // ---------------------------------------------------------- uso pelo agente
   /** Registra a pesquisa (guarda os arquivos), mas só começa em comecar(n). arquivos: [{ nome, mimetype, buffer }]. */
-  async function registrar({ tema, texto = '', arquivos = [] }) {
+  async function registrar({ tema, texto = '', arquivos = [], origem = 'grupo' }) {
+    if (origem !== 'grupo' && !/^avisos:[a-f0-9]{64}$/.test(origem)) throw new Error('Origem da pesquisa inválida.');
     texto = String(texto || '').trim().slice(0, 3000);
     tema = txt(tema, 200) || txt(texto, 120) || txt((arquivos[0] && arquivos[0].nome) || '', 120);
     if (!tema && !arquivos.length) throw new Error('faltou dizer o que pesquisar');
     tema = tema || 'o arquivo enviado';
     const chave = normaliza(tema);
-    const igual = Object.values(E.itens).find((i) => ['andamento', 'pausada'].includes(i.situacao) && normaliza(i.tema) === chave);
+    const igual = Object.values(E.itens).find((i) => ['andamento', 'pausada'].includes(i.situacao) && normaliza(i.tema) === chave && origemDe(i) === origem);
     if (igual) return { repetida: igual };
     const n = ++E.seq;
     const id = `pesquisa-${n}-${slug(tema)}`;
@@ -468,7 +470,7 @@ ${sem.length ? `\nTÓPICOS QUE NÃO FORAM PESQUISADOS (diga isso no relatório):
       fs.writeFileSync(path.join(dir, arq), f.buffer);
       salvos.push({ nome: txt(f.nome, 120) || arq, arq, ext });
     }
-    const item = { n, id, tema, texto, situacao: 'andamento', fase: 'fila', criado: agora().toISOString(), atualizado: agora().toISOString(), arquivos: salvos, topicos: [] };
+    const item = { n, id, tema, texto, origem, situacao: 'andamento', fase: 'fila', criado: agora().toISOString(), atualizado: agora().toISOString(), arquivos: salvos, topicos: [] };
     E.itens[n] = item;
     const velhos = Object.keys(E.itens).map(Number).sort((a, b) => a - b);
     for (const v of velhos.slice(0, Math.max(0, velhos.length - 30))) if (!['andamento', 'pausada'].includes(E.itens[v].situacao)) delete E.itens[v];
@@ -502,7 +504,7 @@ ${sem.length ? `\nTÓPICOS QUE NÃO FORAM PESQUISADOS (diga isso no relatório):
   async function reenviar(n) {
     const item = itemDe(n);
     if (!item || item.situacao !== 'pronta') return `A pesquisa ${n} ainda não terminou.`;
-    try { await enviarArquivoPronto(item); marcar(item, { entregue: true, entregaErro: null }); return null; }
+    try { if (await enviarArquivoPronto(item) === false) throw new Error('canal de origem indisponível'); marcar(item, { entregue: true, entregaErro: null }); return null; }
     catch (e) { return `⚠️ Não consegui mandar o arquivo: ${e.message}`; }
   }
 
@@ -512,19 +514,20 @@ ${sem.length ? `\nTÓPICOS QUE NÃO FORAM PESQUISADOS (diga isso no relatório):
     const fase = i.situacao === 'andamento' ? ({ fila: 'na fila', lendo: 'lendo o arquivo', plano: 'montando o plano', topicos: `pesquisando, ${feitos} de ${(i.topicos || []).length} tópicos`, relatorio: 'escrevendo o relatório', pdf: 'gerando o PDF', entrega: 'enviando' }[i.fase] || 'pesquisando') : ROTULO[i.situacao] || i.situacao;
     return `• *${i.n}* — ${i.tema.slice(0, 70)} — ${fase}`;
   }
-  function lerLista() {
-    const itens = Object.values(E.itens).sort((a, b) => b.n - a.n).slice(0, 6);
+  function lerLista(origem = 'grupo') {
+    const itens = Object.values(E.itens).filter((i) => origemDe(i) === origem).sort((a, b) => b.n - a.n).slice(0, 6);
     if (!itens.length) return '🔬 Nenhuma pesquisa ainda. Mande um arquivo (ex.: briefing em PDF) e peça: "investiga esse briefing".';
     return `🔬 *Pesquisas*\n${itens.map(linhaDe).join('\n')}\n_Para parar: "pesquisa N cancelar"._`;
   }
 
   /** Comandos escritos no grupo: "pesquisas", "pesquisa 3", "pesquisa 3 cancelar|retomar|reenviar". Devolve texto, true (já respondeu) ou null. */
-  async function comando(t) {
+  async function comando(t, origem = 'grupo') {
     const s = String(t || '').trim();
-    if (/^pesquisas$/.test(s)) return lerLista();
+    if (/^pesquisas$/.test(s)) return lerLista(origem);
     let m = s.match(/^pesquisa (\d+)(?: (cancelar|cancela|parar|retomar|continuar|reenviar|status))?$/) || s.match(/^(cancelar|cancela|parar|retomar|continuar|reenviar) pesquisa (\d+)$/);
     if (!m) return null;
     const [n, acao] = /^\d+$/.test(m[1]) ? [Number(m[1]), m[2] || 'status'] : [Number(m[2]), m[1]];
+    if (!itemDe(n) || origemDe(itemDe(n)) !== origem) return `Não achei a pesquisa ${n} neste canal.`;
     if (/^cancel|^parar/.test(acao)) return cancelar(n);
     if (/^retomar|^continuar/.test(acao)) return retomar(n);
     if (acao === 'reenviar') { const r = await reenviar(n); return r === null ? true : r; }
@@ -536,6 +539,8 @@ ${sem.length ? `\nTÓPICOS QUE NÃO FORAM PESQUISADOS (diga isso no relatório):
     const t = normaliza(opcao);
     const m = t.match(/^(cancelar|retomar|descartar) pesquisa (\d+)$/);
     if (!m) return null;
+    const item = itemDe(Number(m[2]));
+    if (!item || origemDe(item) !== 'grupo') return 'Pesquisa indisponível neste canal.';
     return m[1] === 'retomar' ? retomar(Number(m[2])) : cancelar(Number(m[2]));
   }
 
@@ -544,12 +549,12 @@ ${sem.length ? `\nTÓPICOS QUE NÃO FORAM PESQUISADOS (diga isso no relatório):
     for (const item of Object.values(E.itens)) {
       if (ativos.has(item.n) || fila.includes(item.n)) continue;
       if (item.situacao === 'andamento') {
-        if (avisarRetomada) dizer(`▶️ Retomando a *pesquisa ${item.n}* (${item.tema.slice(0, 60)}): a ponte foi reiniciada. O que já estava pronto não se refaz.`);
+        if (avisarRetomada) dizer(`▶️ Retomando a *pesquisa ${item.n}* (${item.tema.slice(0, 60)}): a ponte foi reiniciada. O que já estava pronto não se refaz.`, item);
         comecar(item.n);
       } else if (item.situacao === 'pausada') {
         if ((item.voltaEm || 0) <= Date.now()) seguir(item); else agendarVolta(item);
       } else if (item.situacao === 'pronta' && item.entregue === false) {
-        enviarArquivoPronto(item).then(() => marcar(item, { entregue: true, entregaErro: null })).catch((e) => log(`pesquisa ${item.n}: ainda sem enviar o arquivo (${e.message})`));
+        enviarArquivoPronto(item).then((r) => { if (r !== false) marcar(item, { entregue: true, entregaErro: null }); }).catch((e) => log(`pesquisa ${item.n}: ainda sem enviar o arquivo (${e.message})`));
       }
     }
   }
