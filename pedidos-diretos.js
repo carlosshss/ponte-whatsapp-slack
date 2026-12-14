@@ -17,7 +17,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
   let rodando = false, atual = null;
   const chave = (canal) => createHash('sha256').update(String(canal || '')).digest('hex');
   const salvar = (imediato = false) => {
-    try { salvarEstado(imediato); return true; }
+    try { return salvarEstado(imediato) !== false; }
     catch { log('! pedidos diretos: não gravei os metadados'); return false; }
   };
   function registrar(i, etapa, dados = {}, em = agora()) {
@@ -66,9 +66,20 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     }
   }
   for (const i of E.itens) {
+    const canceladoAntes = i.cancelamentoPendente && !i.efeitoIniciado;
     delete i.cancelavel;
     delete i.cancelamentoPendente;
-    if (i.situacao === 'fila' || i.situacao === 'rodando') marcar(i, i.arquivoPendente ? 'retomavel' : 'interrompido');
+    if (['fila','rodando','retomavel'].includes(i.situacao)) {
+      if (i.efeitoIniciado) {
+        // Mesmo que o arquivo ainda exista, a entrega ou ação pode já ter ocorrido.
+        i.arquivoPendente = false;
+        delete i.arquivoAte;
+        marcar(i, 'interrompido');
+      } else if (canceladoAntes) {
+        apagarPendente(i);
+        marcar(i, 'cancelado');
+      } else if (i.situacao !== 'retomavel') marcar(i, i.arquivoPendente ? 'retomavel' : 'interrompido');
+    }
     conferirRecuperacao(i);
   }
   async function bombear() {
@@ -82,26 +93,33 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
         if (j.cancelavel) j.item.cancelavel = true;
         marcar(j.item, 'rodando');
         try {
-          // O identificador chega ao disco antes de a rotina produzir efeitos.
-          if (j.item.mensagem && !salvar(true)) {
+          // O identificador chega ao disco antes de a rotina produzir efeitos, inclusive na retomada.
+          if (!salvar(true)) {
             marcar(j.item, 'nao_executado');
             await j.responder('Não consegui registrar o pedido. A operação ficou sem execução.');
             j.ok(null);
             continue;
           }
+          const iniciarEfeito = () => {
+            j.controle.signal.throwIfAborted();
+            j.cancelavel = false;
+            delete j.item.cancelavel;
+            if (!j.item.efeitoIniciado) {
+              j.item.efeitoIniciado = true;
+              // A barreira precisa estar no disco antes de permitir o efeito; na dúvida, falha fechado.
+              if (!salvar(true)) throw new Error('Não foi possível registrar o início da ação.');
+            }
+          };
           const r = await j.executar(j.responder, {
             id: j.item.id, sinal: j.controle.signal,
-            podeCancelar: () => { j.cancelavel = true; j.item.cancelavel = true; },
-            registrar: (etapa, dados) => registrar(j.item, etapa, dados),
-            iniciarAcao: () => {
+            podeCancelar: () => {
               j.controle.signal.throwIfAborted();
-              j.cancelavel = false;
-              delete j.item.cancelavel;
+              if (!j.item.efeitoIniciado) { j.cancelavel = true; j.item.cancelavel = true; }
             },
+            registrar: (etapa, dados) => registrar(j.item, etapa, dados),
+            iniciarAcao: iniciarEfeito,
             iniciarEntrega: () => {
-              j.controle.signal.throwIfAborted();
-              j.cancelavel = false;
-              delete j.item.cancelavel;
+              iniciarEfeito();
               registrar(j.item, 'entrega');
             },
             arquivado: (sim, ate = null) => {
@@ -111,13 +129,16 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
               if (!salvar(true)) throw new Error('Metadados do pedido indisponíveis.');
             },
           });
-          const situacao = j.controle.signal.aborted ? 'cancelado' : ['retomavel','interrompido', 'parcial', 'falhou', 'nao_executado', 'aguardando_autorizacao'].includes(r?.situacao) ? r.situacao : 'encerrado';
+          let situacao = j.controle.signal.aborted ? 'cancelado' : ['retomavel','interrompido', 'parcial', 'falhou', 'nao_executado', 'aguardando_autorizacao'].includes(r?.situacao) ? r.situacao : 'encerrado';
+          if (situacao === 'retomavel' && j.item.efeitoIniciado) situacao = 'interrompido';
+          if (situacao === 'cancelado') apagarPendente(j.item);
           marcar(j.item, situacao);
           conferirRecuperacao(j.item);
           j.ok(r);
         }
         catch (e) {
-          marcar(j.item, j.controle.signal.aborted ? 'cancelado' : j.item.arquivoPendente ? 'retomavel' : 'falhou');
+          if (j.controle.signal.aborted) apagarPendente(j.item);
+          marcar(j.item, j.controle.signal.aborted ? 'cancelado' : j.item.efeitoIniciado ? 'interrompido' : j.item.arquivoPendente ? 'retomavel' : 'falhou');
           conferirRecuperacao(j.item);
           if (j.controle.signal.aborted) j.ok(null);
           else j.falha(e);
@@ -164,6 +185,10 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     conferirRecuperacao(item);
     if (atual?.item === item && atual.cancelavel && !atual.controle.signal.aborted) {
       item.cancelamentoPendente = true;
+      if (!salvar(true)) {
+        delete item.cancelamentoPendente;
+        return false; // não confirmar cancelamento que não sobreviveria a uma queda
+      }
       delete item.cancelavel;
       atual.controle.abort();
       registrar(item, 'cancelamento_solicitado');
@@ -213,7 +238,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     if (!i || (tiposPermitidos && !tiposPermitidos.includes(i.tipo))) return null;
     conferirRecuperacao(i);
     if (i.situacao === 'expirado') return Promise.resolve(responder('O prazo de recuperação deste pedido venceu. Envie o pedido original novamente.'));
-    if (i.situacao !== 'retomavel' || fila.length >= limiteFila) return null;
+    if (i.efeitoIniciado || i.situacao !== 'retomavel' || fila.length >= limiteFila) return null;
     marcar(i, 'fila');
     return enfileirar(i, executar, responder, true);
   }

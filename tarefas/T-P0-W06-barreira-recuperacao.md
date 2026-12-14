@@ -1,0 +1,5 @@
+# W06 — Barreira durável entre leitura e efeito
+
+A fila grava a marca de início da ação/entrega antes de permitir seus efeitos. Falha de gravação bloqueia a execução. Após a marca, cancelamento e retomada ficam bloqueados; uma queda indica resultado interrompido, mesmo se a cópia cifrada ainda existir. Cancelamento de tarefa em execução é persistido antes da interrupção. Ao reiniciar, uma solicitação de cancelamento persistida antes de qualquer efeito não reaparece como recuperável. Não amplia o conjunto de ações autorizadas.
+
+Aceite: npm test no S20; simular queda antes e depois da barreira e falha de disco; conferir ausência de repetição de envio ou ação. Testes adicionados, não executados neste ambiente. Proteção vale para rotinas que usam iniciarAcao/iniciarEntrega; não promete idempotência de todos os provedores.

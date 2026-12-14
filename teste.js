@@ -7241,3 +7241,43 @@ test('P1 M01/M20: caminho do painel não expõe ID opaco como título e traduz a
   assert.match(fonte,/Pular para o conteúdo/);
   assert.doesNotThrow(()=>new vm.Script(fonte));
 });
+
+test('P0 W06: barreira persistida antes do efeito impede retomada após queda', async () => {
+  const { criarPedidosDiretos }=require('./pedidos-diretos');
+  const estado={}; let disco, liberar, efeitos=0;
+  const pausa=new Promise(r=>liberar=r);
+  const fila=criarPedidosDiretos({estado,salvarEstado:(imediato)=>{if(imediato) disco=structuredClone(estado);},esperaAviso:60000});
+  const p=fila.adicionar('meu:a',async(_,t)=>{
+    t.arquivado(true,Date.now()+60000);
+    t.iniciarEntrega(); efeitos++;
+    t.podeCancelar(); await pausa;
+  },async()=>true,{cancelavel:true});
+  assert.equal(disco.pedidosDiretos.itens[0].efeitoIniciado,true);
+  assert.match(fila.comando('cancelar pedido W1','meu:a'),/não aceita cancelamento/);
+  const reinicio=criarPedidosDiretos({estado:disco});
+  assert.match(reinicio.comando('pedido W1','meu:a'),/interrompido/);
+  assert.equal(reinicio.retomar('W1','meu:a',()=>{efeitos++},()=>true),null);
+  liberar(); await p; assert.equal(efeitos,1);
+});
+test('P0 W06: cancelamento persistido não reaparece como recuperável', async () => {
+  const { criarPedidosDiretos }=require('./pedidos-diretos');
+  const estado={}; let disco, liberar;
+  const pausa=new Promise(r=>liberar=r);
+  const fila=criarPedidosDiretos({estado,salvarEstado:i=>{if(i) disco=structuredClone(estado);},esperaAviso:60000});
+  const p=fila.adicionar('meu:a',async(_,t)=>{
+    t.arquivado(true,Date.now()+60000);await pausa;t.sinal.throwIfAborted();
+  },async()=>true,{cancelavel:true});
+  assert.match(fila.comando('cancelar pedido W1','meu:a'),/Cancelamento solicitado/);
+  assert.equal(disco.pedidosDiretos.itens[0].cancelamentoPendente,true);
+  const reinicio=criarPedidosDiretos({estado:disco});
+  assert.match(reinicio.comando('pedido W1','meu:a'),/cancelado/);
+  assert.equal(reinicio.retomar('W1','meu:a',()=>{},()=>true),null);
+  liberar();await p;
+});
+test('P0 W06: falha de gravação da barreira não executa efeito', async () => {
+  const {criarPedidosDiretos}=require('./pedidos-diretos');
+  const estado={};let efeitos=0;
+  const fila=criarPedidosDiretos({estado,salvarEstado:i=>!(i&&estado.pedidosDiretos.itens[0]?.efeitoIniciado)});
+  await assert.rejects(fila.adicionar('meu:a',async(_,t)=>{t.iniciarAcao();efeitos++;},async()=>true),/registrar o início/);
+  assert.equal(efeitos,0);
+});
