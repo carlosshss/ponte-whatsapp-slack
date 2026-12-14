@@ -994,7 +994,7 @@ test('P2 R2: histórico deduplica leitura diária e não anuncia melhor custo se
   const o={id:'a',loja:'amazon',nome:'Café 500g',url:'https://www.amazon.com.br/dp/B08N5WRWNW',preco:2000,frete:null,taxas:null,idExterno:{id:'B08N5WRWNW'},leitura:em,disponivel:true};
   const h=I.registrarPrecos([], [o],em);
   assert.equal(I.registrarPrecos(h,[o],em+1000).length,1);
-  assert.equal(I.registrarPrecos(h,[{...o,preco:1900}],em+1000).length,2);
+  assert.equal(I.registrarPrecos(h,[{...o,preco:1900,leitura:em+1000}],em+1000).length,2);
   const r=I.avaliar('café 500g',[o]);
   assert.equal(r.recomendacao,null);assert.equal(r.resultados[0].custo.completo,false);
   assert.equal(I.otimizar([{id:1,qtd:2,oferta:o}],[o],em).totalEstimado,null);
@@ -1079,4 +1079,76 @@ test('P2 R6: cancelar rotina não libera a fila até o executor encerrar',async(
   soltar();await new Promise(setImmediate);
   assert.equal(estado.rotinas.a.situacao,'cancelada');
   a.tique();await new Promise(setImmediate);assert.equal(segundo,1);
+});
+
+
+// R15: regressões dos fluxos R8–R14. Sem rede, credenciais ou compra real.
+const revisaoSync=()=>({id:'r1',revisao:1,itens:[{qtd:2,oferta:{loja:'amazon',url:'https://www.amazon.com.br/dp/B08N5WRWNW',vendedor:'Loja X',variante:'SKU-A',preco:2000}}]});
+const linhaSync=(qtd=1)=>({id:'B08N5WRWNW',vendedor:'Loja X',variante:'SKU-A',qtd,preco:2000});
+const leituraSync=linhas=>({loja:'amazon',homologado:true,inventarioConfirmado:true,linhas});
+test('P2 R11: sincronização exige inventário inequívoco e não altera itens de terceiros',()=>{
+  const S=require('./compras-sincronizacao'),p=revisaoSync();
+  assert.equal(S.planejar(p,'amazon',{...leituraSync([]),homologado:false}).ok,false);
+  assert.equal(S.planejar(p,'amazon',leituraSync([{...linhaSync(),variante:'outra'}])).ok,false);
+  assert.equal(S.planejar(p,'amazon',leituraSync([linhaSync(3)])).ok,false);
+  const r=S.planejar(p,'amazon',leituraSync([linhaSync()]));
+  assert.equal(r.ok,true);assert.equal(r.faltantes.length,1);assert.equal(r.faltantes[0].qtd,1);
+  assert.equal(S.corresponde('amazon',leituraSync([linhaSync(2)]),r.alvo),true);
+});
+test('P2 R11: falha de persistência impede clique e resultado desconhecido preserva inventário esperado',async()=>{
+  const S=require('./compras-sincronizacao'),p=revisaoSync(),plano=S.planejar(p,'amazon',leituraSync([]));
+  let cliques=0;
+  const nav={lerCarrinho:async()=>leituraSync([]),adicionarVerificado:async()=>{cliques++;throw Error('timeout');}};
+  const args={pedido:p,loja:'amazon',escopo:plano.escopo,nav,autorizado:()=>true};
+  await assert.rejects(S.executar({...args,persistir:()=>{throw Error('disco');}}),/disco/);
+  assert.equal(cliques,0);
+  const gravacoes=[];
+  const r=await S.executar({...args,persistir:x=>gravacoes.push(x)});
+  assert.equal(r.situacao,'indeterminado');assert.equal(cliques,1);
+  assert.deepEqual(gravacoes.map(x=>x.situacao),['executando','indeterminado']);
+  assert.deepEqual(gravacoes[0].alvo,plano.alvo);
+});
+test('P2 R11: execução verifica estado final e não repete adições quando já corresponde',async()=>{
+  const S=require('./compras-sincronizacao'),p=revisaoSync();
+  let qtd=1,cliques=0;const nav={lerCarrinho:async()=>leituraSync([linhaSync(qtd)]),adicionarVerificado:async(_,i)=>{qtd+=i.qtd;cliques++;return {ok:true};}};
+  const plano=S.planejar(p,'amazon',await nav.lerCarrinho()),gravacoes=[];
+  assert.equal((await S.executar({pedido:p,loja:'amazon',escopo:plano.escopo,nav,autorizado:()=>true,persistir:x=>gravacoes.push(x)})).situacao,'conferido');
+  const outro=S.planejar(p,'amazon',await nav.lerCarrinho());
+  assert.equal((await S.executar({pedido:p,loja:'amazon',escopo:outro.escopo,nav,autorizado:()=>true,persistir:x=>gravacoes.push(x)})).situacao,'ja_corresponde');
+  assert.equal(cliques,1);
+});
+test('P2 R11: conector não homologado impede planejamento e não acessa carrinho',async()=>{
+  const {criarCompras}=require('./compras');let leituras=0;
+  const c=criarCompras({estado:{},salvarEstado:()=>{},navegador:{lerCarrinho:async()=>{leituras++;}}});
+  assert.equal((await c.planejarSincronizacao('r1','amazon','painel:a')).ok,false);assert.equal(leituras,0);
+});
+test('P2 R12: histórico usa instante original e não fabrica nova leitura periódica',()=>{
+  const I=require('./compras-inteligencia'),em=1700000000000;
+  const o={loja:'amazon',idExterno:{id:'B08N5WRWNW'},preco:2000,leitura:em};
+  const h=I.registrarPrecos([], [o],em+1000);
+  assert.equal(h[0].em,em);
+  assert.deepEqual(I.registrarPrecos(h,[o],em+2*86400000),h);
+});
+test('P2 R12: oportunidades exigem observações reais e pendência externa nunca autoriza repetição',()=>{
+  const {quedasDePreco,revisoesPendentes}=require('./alertas-proativos'),em=1700000000000,d=86400000;
+  const h=[{chave:'amazon:A',preco:10000,em:em-2*d},{chave:'amazon:A',preco:10000,em:em-d},{chave:'amazon:A',preco:8000,em}];
+  assert.equal(quedasDePreco(h,em).length,1);
+  assert.equal(quedasDePreco(h.slice(1),em).length,0);
+  assert.equal(quedasDePreco(h,em+2*d).length,0);
+  const r=revisoesPendentes({amazon:{situacao:'indeterminado',em}});
+  assert.equal(r.length,1);assert.match(r[0].texto,/não repita/);
+});
+test('P2 R13: Gmail revogado invalida resultados em cache',async()=>{
+  const {criarSugestoesPedidos}=require('./compras-gmail');let ativo=true;
+  const g=criarSugestoesPedidos({google:{configurado:()=>ativo,metadadosPedidos:async()=>[]},jaRegistrado:()=>false,agora:()=>1700000000000});
+  await g.listar();ativo=false;
+  await assert.rejects(g.listar(),/autorizado/);assert.equal(g.selecionar('id'),null);
+});
+test('P2 R13: reautenticação de sincronização vincula ação e escopo',()=>{
+  const {sensivel,criarReautenticacao}=require('./painel-reautenticacao'),r=criarReautenticacao(),rota='/api/compras/sincronizar',c={acao:'executar',loja:'amazon',escopo:'a'};
+  assert.equal(sensivel(rota,c),true);assert.equal(sensivel(rota,{acao:'reconciliar'}),true);
+  const token=r.conceder('sessao',rota,c);
+  assert.equal(r.consumir('sessao',token,rota,{...c,escopo:'b'}),false);
+  assert.equal(r.consumir('sessao',token,rota,c),true);
+  assert.equal(r.consumir('sessao',token,rota,c),false);
 });

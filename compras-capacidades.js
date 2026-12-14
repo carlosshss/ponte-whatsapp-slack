@@ -33,7 +33,7 @@ function matrizDaLoja(id, api = false, pedidos = false, navegador = false, pesqu
     const nota = ' (navegador autorizado; a validar no S20)';
     dados.busca = 'Pesquisa e leitura de anúncios pelo navegador' + nota;
     dados.conta = 'Sessão guardada cifrada; login, MFA e CAPTCHA são seus';
-    dados.carrinho = 'Carrinho externo: módulo disponível, sincronização ainda não integrada' + nota;
+    dados.carrinho = 'Carrinho externo: consulta e protocolo de sincronização integrados; escrita bloqueada até homologação' + nota;
     dados.pedido = 'Conferência de anúncios e checkout assistido; pagamento exclusivamente no site';
     dados.pagamento = 'Você confirma no site, no seu aparelho';
   }
