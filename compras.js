@@ -161,7 +161,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const temSessao=!!sessao?.ativa;
     return { id, nome: l.nome, estado: temSessao ? 'Sessão guardada; login a validar' : api ? 'API configurada' : 'Pesquisa assistida',
       capacidade: id === 'google' ? 'Pesquisa' : pedidos ? 'Catálogo, frete e acompanhamento da conta compradora' :
-        api ? 'Catálogo e frete por API' : 'Compra no site da loja', matriz: matrizDaLoja(id, !!api, !!pedidos, temSessao, !!nav), sessaoNavegador: sessao?{ativa:temSessao,salvoEm:sessao.salvoEm||null,motivo:sessao.motivo||null}:null };
+        api ? 'Catálogo e frete por API' : 'Compra no site da loja', matriz: matrizDaLoja(id, !!api, !!pedidos, temSessao, !!nav), sessaoNavegador: sessao?{ativa:temSessao,salvoEm:sessao.salvoEm||null,motivo:sessao.motivo||null}:null, verificacao: dados().sessoes?.[id] || null };
   });
   function carrinho(origem = null, pedido = null) {
     const c = dados();
@@ -604,9 +604,20 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       ...dica, ...r.links.map((l) => l.nome + '\n' + l.url)].join('\n');
   }
 
+  async function verificarSessao(loja) {
+    if (!['mercadoLivre', 'amazon', 'shopee'].includes(loja)) return { loja, estado: 'nao_configurado' };
+    if (!nav || typeof nav.verificarSessao !== 'function') return { loja, estado: 'indisponibilidade_temporaria', motivo: 'navegador_indisponivel' };
+    const r = await nav.verificarSessao(loja);
+    try {
+      const a = dados();
+      salvar({ ...a, sessoes: { ...(a.sessoes || {}), [loja]: { estado: r.estado, verificadoEm: r.verificadoEm || agora(), bloqueio: r.bloqueio?.tipo || null } } });
+    } catch { /* a verificação vale mesmo se só a anotação falhar */ }
+    return r;
+  }
+
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos };
+  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos, verificarSessao };
 }
 
 module.exports = { criarCompras };

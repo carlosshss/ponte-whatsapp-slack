@@ -215,7 +215,35 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       return {ok:clicou===true&&!(await p.conferir()),situacao:'verificacao_posterior_obrigatoria'};
     });
   }
-  return { pesquisar, lerAnuncio, adicionarAoCarrinho, lerCarrinho, prepararCheckout, adicionarVerificado };
+  // C02: presença de cookies não é prova de autenticação. A confirmação vem de uma página
+  // autenticada de cada loja: bloqueio de login/CAPTCHA/MFA para a consulta; sem a marca da conta,
+  // o resultado é só "aguardando_autenticacao" — nunca autenticado_verificado.
+  const MARCA_CONTA = {
+    amazon: /Sua conta/i,
+    mercadoLivre: /(?:^|\n)\s*Sair\s*(?:\n|$)|Meus dados|Minha conta/i,
+    shopee: /(?:^|\n)\s*Sair\s*(?:\n|$)|Minha conta|Perfil/i,
+  };
+  async function verificarSessao(loja, { sinal = null } = {}) {
+    if (!Object.hasOwn(LOJAS, loja)) return { loja, estado: 'nao_configurado', verificadoEm: agora() };
+    let s;
+    try { s = sessao.situacao(base, loja, senha); } catch { return { loja, estado: 'indisponibilidade_temporaria', verificadoEm: agora() }; }
+    if (!s.cookies) return { loja, estado: s.motivo === 'vencida' ? 'sessao_expirada' : s.motivo === 'ilegivel' ? 'acesso_restrito' : 'nao_configurado', motivo: s.motivo || null, verificadoEm: agora() };
+    if (!LOJAS[loja].verificar) return { loja, estado: 'indisponibilidade_temporaria', motivo: 'sem_pagina_de_verificacao', verificadoEm: agora() };
+    try {
+      const r = await comPagina(loja, { exigeSessao: true, sinal }, async (p) => {
+        const bloqueio = await p.ir(LOJAS[loja].verificar);
+        if (bloqueio) return { loja, bloqueio, estado: bloqueio.tipo === 'login' ? 'sessao_expirada' : ['captcha', 'mfa'].includes(bloqueio.tipo) ? 'verificacao_humana_necessaria' : 'acesso_restrito' };
+        const html = await p.html();
+        if (!MARCA_CONTA[loja].test(html)) return { loja, estado: 'aguardando_autenticacao', motivo: 'pagina_sem_marca_de_conta' };
+        return { loja, estado: 'autenticado_verificado', evidencia: 'pagina_autenticada' };
+      });
+      return { ...r, verificadoEm: agora() };
+    } catch (e) {
+      return { loja, estado: 'indisponibilidade_temporaria', motivo: e && e.codigo ? e.codigo : 'falha_verificacao', verificadoEm: agora() };
+    }
+  }
+
+  return { pesquisar, lerAnuncio, adicionarAoCarrinho, lerCarrinho, prepararCheckout, adicionarVerificado, verificarSessao };
 }
 
 /** Driver real: Chromium pelo puppeteer-core, um contexto novo por operação, só recursos da própria loja, sem imagens. */

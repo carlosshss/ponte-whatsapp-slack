@@ -477,6 +477,26 @@ test('C02 sessão da loja: cookies só da loja, cifrados, sem valor no estado e 
   assert.equal(sessao.remover(base, 'amazon'), true);
   assert.equal(sessao.remover(base, 'amazon'), false);
 });
+test('C02 verificar sessão: cookies não bastam; exige página autenticada e distingue bloqueio/erro', async (t) => {
+  const { criarNavegador } = require('./marketplaces/navegador');
+  const { LOJAS } = require('./marketplaces/lojas');
+  const sessao = require('./marketplaces/sessao');
+  const base = pastaTemporaria(t);
+  const sem = await criarNavegador({ base, lancar: async () => { throw new Error('nao devia abrir'); }, senha: 'senha-t' }).verificarSessao('amazon');
+  assert.equal(sem.estado, 'nao_configurado');
+  sessao.guardar(base, 'amazon', [{ name: 'session-id', value: 'v', domain: '.amazon.com.br', path: '/', expires: Date.now() / 1000 + 86400 }], 'senha-t');
+  const url = LOJAS.amazon.verificar;
+  const ok = await criarNavegador({ base, senha: 'senha-t', lancar: navegadorDeMentira({ paginas: { [url]: { html: '<title>Sua conta</title> ...' } } }).lancar }).verificarSessao('amazon');
+  assert.equal(ok.estado, 'autenticado_verificado');
+  const semMarca = await criarNavegador({ base, senha: 'senha-t', lancar: navegadorDeMentira({ paginas: { [url]: { html: '<title>Inicio</title>' } } }).lancar }).verificarSessao('amazon');
+  assert.equal(semMarca.estado, 'aguardando_autenticacao', 'cookie sozinho não comprova conta');
+  const expirada = await criarNavegador({ base, senha: 'senha-t', lancar: navegadorDeMentira({ paginas: { [url]: { redireciona: 'https://www.amazon.com.br/ap/signin' }, 'https://www.amazon.com.br/ap/signin': { html: '<html>Entrar</html>' } } }).lancar }).verificarSessao('amazon');
+  assert.equal(expirada.estado, 'sessao_expirada');
+  const captcha = await criarNavegador({ base, senha: 'senha-t', lancar: navegadorDeMentira({ paginas: { [url]: { html: '<h4>Digite os caracteres que você vê abaixo</h4>' } } }).lancar }).verificarSessao('amazon');
+  assert.equal(captcha.estado, 'verificacao_humana_necessaria');
+  const erro = await criarNavegador({ base, senha: 'senha-t', lancar: async () => { throw new Error('sem chromium'); } }).verificarSessao('amazon');
+  assert.equal(erro.estado, 'indisponibilidade_temporaria');
+});
 
 /** Navegador de mentira: páginas por URL e registro do que foi clicado. */
 function navegadorDeMentira({ paginas = {}, textos = {}, clicaveis = new Set() } = {}) {
