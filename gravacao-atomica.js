@@ -19,8 +19,17 @@ function gravarAtomico(arquivo, dados, { somenteNovo = false } = {}) {
       fs.writeFileSync(fd, dados);
       fs.fsyncSync(fd);
     } finally { fs.closeSync(fd); }
-    if (somenteNovo) fs.linkSync(tmp, arquivo);
-    else fs.renameSync(tmp, arquivo);
+    if (!somenteNovo) fs.renameSync(tmp, arquivo);
+    else {
+      try { fs.linkSync(tmp, arquivo); }
+      catch (e) {
+        // Alguns sistemas de arquivos do Android não deixam criar hardlink (EACCES/EPERM/ENOSYS).
+        // Confere a existência e renomeia, que continua atômico (T-0041).
+        if (!['EACCES', 'EPERM', 'ENOSYS', 'EXDEV', 'EOPNOTSUPP'].includes(e.code)) throw e;
+        if (fs.existsSync(arquivo)) throw Object.assign(new Error('arquivo já existe: ' + arquivo), { code: 'EEXIST' });
+        fs.renameSync(tmp, arquivo);
+      }
+    }
     sincronizarPasta(path.dirname(arquivo));
   } finally {
     if (fd !== undefined) {
