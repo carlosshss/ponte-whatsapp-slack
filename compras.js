@@ -354,6 +354,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       return resultado;
     }
     if (['preparar', 'autorizar', 'cancelarRevisao', 'pedidoAnotar', 'pedidoRecebido', 'pedidoDevolucao', 'pedidoReembolso', 'pedidoPrazo', 'pedidoComprovante', 'pedidoVincular', 'pedidoDesvincular'].includes(c.acao)) {
+      if(c.acao==='autorizar'&&conferencias.has(c.pedido))return erro('Aguarde o resultado da conferência em andamento.');
       if (c.acao === 'preparar' && atual.revisao !== Number(c.revisao)) return erro('O carrinho mudou. Atualize antes de continuar.');
       const reposicao = c.acao === 'pedidoRecebido' ? prepararReposicao(atual, c) : [];
       if (!reposicao) return erro('O pedido ou o estoque mudou. Atualize e confirme as quantidades novamente.');
@@ -412,6 +413,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       } else if (c.acao === 'escolher') {
         const oferta = acharOferta(c.oferta, origem);
         if (!oferta) return erro('Oferta indisponível. Consulte os preços novamente.');
+        if(oferta.fonte==='navegador'&&normalizar(oferta.referencia)!==normalizar(item.nome))return erro('Pesquise o item exato antes de vincular a oferta.');
         if (proximo.itens.some((i) => i.id !== item.id && i.oferta?.url === oferta.url)) return erro('Essa oferta já está no carrinho.');
         proximo.itens[pos] = { ...item, oferta };
         texto = 'Oferta selecionada para ' + item.nome + '.';
