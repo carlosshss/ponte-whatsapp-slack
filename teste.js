@@ -7078,3 +7078,27 @@ test('painel: a Árvore recebe a fila única e as edições do Chat, e não diz 
     trava.soltar(); assert.equal((await ler()).publicador, false);
   } finally { trava.soltar(); srv.closeAllConnections?.(); srv.close(); fs.rmSync(base, { recursive: true, force: true }); }
 });
+
+test('P0 W02/W04: períodos e detalhes naturais não reutilizam lista vencida nem inventam zero', () => {
+  const { criarConsultas, periodo } = require('./consultas-whatsapp');
+  let agora=new Date(2026,11,14,12), estoqueDisponivel=true;
+  const c=criarConsultas({agora:()=>agora,gastos:()=>[
+    {dia:'2026-12-14',valor:0.1,cat:'Teste'},{dia:'2026-12-14',valor:0.2,cat:'Teste'},
+    {dia:'2026-12-14',valor:null},{dia:'2026-12-14',valor:''},{dia:'2026-12-13',valor:15}],
+    estoque:()=>estoqueDisponivel?[{nome:'Arroz',estado:'acabou'}]:null});
+  assert.match(c.consultar('quanto gastei hoje','meu'),/Subtotal conhecido:.*0,30/);
+  assert.match(c.consultar('quanto gastei hoje','meu'),/2 registro\(s\) sem valor/);
+  assert.match(c.consultar('ontem','meu'),/15,00/);
+  assert.equal(c.consultar('ontem','avisos'),null);
+  assert.match(c.consultar('o que falta em casa','meu'),/Arroz/);
+  assert.match(c.consultar('detalhes','meu'),/detalhe 1/);
+  assert.match(c.consultar('o primeiro','meu'),/Arroz/);
+  estoqueDisponivel=false;
+  assert.match(c.consultar('o que falta em casa','meu'),/indisponível/);
+  assert.match(c.consultar('detalhe 1','meu'),/Não há uma lista recente/);
+  c.consultar('quanto gastei hoje','meu');
+  agora=new Date(agora.getTime()+11*60000);
+  assert.match(c.consultar('detalhe 1','meu'),/Não há uma lista recente/);
+  assert.deepEqual(periodo('ate hoje',agora,'agenda'),{de:'2026-12-01',ate:'2026-12-14'});
+  assert.deepEqual(periodo('nos ultimos 7 dias',agora,'gastos'),{de:'2026-12-08',ate:'2026-12-14'});
+});
