@@ -319,8 +319,11 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     }
   }
   function agendarReenvio(p, espera = null) {
-    if (!A.ativo) return; // desligado: fica guardado e só sai quando religar (decisão do dono)
-    const ms = espera || ESPERA_REENVIO[Math.min(p.tentativas, ESPERA_REENVIO.length - 1)];
+    if (p.timer) clearTimeout(p.timer);
+    // Desligado: não enviar, mas manter o relógio de expiração ativo.
+    const restante = p.expira - Date.now();
+    const intervalo = espera || ESPERA_REENVIO[Math.min(p.tentativas, ESPERA_REENVIO.length - 1)];
+    const ms = restante <= 0 ? MINUTO : Math.min(restante, A.ativo ? intervalo : restante);
     p.timer = setTimeout(() => { tentarReenvio(p).catch(() => log('! avisos: não consegui concluir o reenvio')); }, ms);
     if (p.timer && p.timer.unref) p.timer.unref();
   }
@@ -356,8 +359,15 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
   }
   async function tentarReenvio(p) {
     p.timer = null;
-    if (pendentes.get(p.id) !== p || p.enviando || !A.ativo) return;
-    if (Date.now() >= p.expira) { pendentes.delete(p.id); salvarPendentes(); registrarEntrega('expirado',p.tipos || ['outros'],true); return; }
+    if (pendentes.get(p.id) !== p || p.enviando) return;
+    if (Date.now() >= p.expira) {
+      pendentes.delete(p.id);
+      if (process.env.PONTE_SENHA && !salvarPendentes()) {
+        pendentes.set(p.id,p); agendarReenvio(p, MINUTO); return;
+      }
+      registrarEntrega('expirado',p.tipos || ['outros'],true); return;
+    }
+    if (!A.ativo) return agendarReenvio(p);
     if (destino() && destino() !== p.alvo) { pendentes.delete(p.id); salvarPendentes(); registrarEntrega('descartado',p.tipos || ['outros'],true); log('! avisos: destinatário mudou; aviso privado antigo descartado sem envio'); return; }
     if (silencio() && p.tipos?.some((t) => adiaveis.has(t))) return agendarReenvio(p, MINUTO);
     if (p.tipos?.length && p.tipos.every((t) => A.tipos[t] === false)) {
@@ -571,6 +581,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     }
     if (/^avisos? (ligar|liga|ativar|ativa)$/.test(t)) {
       A.ativo = true; salvarEstado(); iniciar();
+      if (estaPronto()) retomarPendentes();
       return estaPronto() ? '🔔 Avisos ligados.' : '🔔 Ligando o número de avisos. Abri uma página com o QR code no PC: escaneie com o WhatsApp Business do SEGUNDO número (Aparelhos conectados → Conectar aparelho). Enquanto não conectar, os avisos comuns saem no grupo; os financeiros/privados ficam em espera.';
     }
     if (/^avisos? (desligar|desliga|desativar|desativa)$/.test(t)) {
@@ -603,6 +614,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
   }
 
   restaurarPendentes();
+  for (const p of pendentes.values()) agendarReenvio(p);
   if (A.ativo) iniciar();
   return { resumoEntrega: () => ({...entregas,lotes:lotes.size,pendentes:pendentes.size,adiadosSilencio:filaSilencio.total(),conectado:estaPronto(),historico: caixaAvisos.listar() }), moverNotificacao: caixaAvisos.mover, origemPesquisa, entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
 }
