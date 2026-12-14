@@ -182,8 +182,9 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     const texto = x.conversation || (x.extendedTextMessage && x.extendedTextMessage.text) || (img && img.caption) || (doc && doc.caption) || '';
     const type = img ? 'image' : aud ? (aud.ptt ? 'ptt' : 'audio') : doc ? 'document' : (texto ? 'chat' : null);
     if (!type) return null;
+    const referenciaCitada = require('./referencia-direta').deBaileys(x,m.key.remoteJid);
     return {
-      from: m.key.remoteJid, body: texto, type, fromMe: false, hasMedia: !!(img || aud || doc),
+      from: m.key.remoteJid, body: texto, type, fromMe: false, hasMedia: !!(img || aud || doc), referenciaCitada,
       async downloadMedia() {
         const buf = await B.downloadMediaMessage(m, 'buffer', {}, { logger, reuploadRequest: s.updateMediaMessage });
         const mt = (img || aud || doc).mimetype || 'application/octet-stream';

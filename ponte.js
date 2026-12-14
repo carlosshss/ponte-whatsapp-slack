@@ -1965,6 +1965,12 @@ async function iniciarSlack() {
       }
       if (!texto || !responderDireto.autorizado()) return null;
       const anotar = (r) => { acompanhamento?.registrar(r); return r; };
+      const referencia = cfg.avisosOperacoes === true && agente ? await require('./referencia-direta').daMensagem(msg) : null;
+      if (!responderDireto.autorizado()) return null;
+      if (referencia) {
+        agente.pedidoLivre(texto,responderDireto,responderDireto.origemPesquisa,responderDireto.arquivo,responderDireto.origemPesquisa,responderDireto.autorizado,referencia).catch(async()=>{await responderDireto('Não consegui analisar a mensagem citada. Consulte *pedidos whatsapp*.').catch(()=>{});});
+        return null;
+      }
       // Consultar/cancelar fila não depende de terminar a chamada atual da IA.
       if (cfg.avisosOperacoes === true && agente) {
         const confirmacao = agente.confirmacaoDireta(texto,responderDireto,responderDireto.origemPesquisa,responderDireto.autorizado);

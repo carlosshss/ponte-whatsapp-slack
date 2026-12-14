@@ -6553,3 +6553,12 @@ test('P0 W02: contexto cifrado sobrevive reinício e limpeza remove arquivo',()=
  const b=criarContextoDireto({armazenamento});b.selecionar('dono');assert.equal(b.ler()[0].resposta,'frutas diferentes');b.limpar();assert.equal(fs.existsSync(path.join(pasta,'consultas.enc')),false);
  assert.equal(criarArmazenamento({pasta,senha:''}),null);a.limpar();}finally{fs.rmSync(pasta,{recursive:true,force:true});}
 });
+
+
+test('P0 W02: citação só utiliza texto da conversa corrente',async()=>{
+ const {deBaileys,daMensagem}=require('./referencia-direta');
+ const x={extendedTextMessage:{contextInfo:{remoteJid:'a',quotedMessage:{conversation:'texto de referência'}}}};
+ assert.equal(deBaileys(x,'a').texto,'texto de referência');assert.equal(deBaileys(x,'b'),null);
+ assert.equal(await daMensagem({from:'a',hasQuotedMsg:true,getQuotedMessage:async()=>({from:'b',body:'privado'})}),null);
+ assert.equal((await daMensagem({from:'a',hasQuotedMsg:true,getQuotedMessage:async()=>({fromMe:true,to:'a',body:'resposta'})})).texto,'resposta');
+});
