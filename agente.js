@@ -779,6 +779,8 @@ function criarAgente(d) {
       if (m.type !== 'chat') continue;
       if (!m.isForwarded && !m._data?.isForwarded && !m.hasQuotedMsg) {
         const grupoAtual = grupoId, origem = 'meu:' + grupoAtual;
+        const guia = require('./guias-whatsapp').guiaMeu(m.body);
+        if (guia) { tratadas.add(idDe(m)); await noGrupo(guia, { citar: idDe(m), soGrupo: true, grupoEsperado: grupoAtual }); continue; }
         const autorizacao = d.aprovacaoNoGrupo && confirmacaoDireta(m.body, (t) => noGrupo(t, { citar: idDe(m), soGrupo: true }),
           origem, () => grupoId === grupoAtual, { grupo: true });
         if (autorizacao) {
@@ -1275,6 +1277,11 @@ function criarAgente(d) {
       return { situacao: 'nao_executado' };
     }
     if (!autorizado()) return { situacao: 'interrompido' };
+    if (String(canal).startsWith('avisos:') && acoes.some(a=>['melhoria','melhorias'].includes(a.acao))) {
+      tarefa.iniciarEntrega();
+      await responder(require('./guias-whatsapp').REDIRECIONAR_MELHORIAS);
+      return {situacao:'nao_executado'};
+    }
     if ((referencia || retomada) && acoes.some(a=>!['responder','pesquisar'].includes(a.acao))) {
       tarefa.iniciarEntrega();
       await responder('Posso explicar ou pesquisar a referência anterior. Para executar uma operação, envie o pedido explícito em uma mensagem separada, sem referência. Nada foi executado.');
