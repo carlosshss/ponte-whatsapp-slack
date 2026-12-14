@@ -6473,3 +6473,12 @@ test('P1: busca global e tarefas não expõem o hash do dono nem tema de pesquis
   assert.equal(r.resultados[0].destino,'casa/estoque');
   assert.equal(buscar({q:'tema privado',tarefas}).total,0);
 });
+
+
+test('P0: legenda de anexo é explícita e não confunde documento com nota',()=>{
+  const {interpretarLegenda}=require('./anexos-diretos');
+  assert.deepEqual(interpretarLegenda('investigue: contrato'),{tipo:'investigar',texto:'contrato'});
+  assert.deepEqual(interpretarLegenda('guarde fatura'),{tipo:'guardar',texto:'fatura'});
+  assert.equal(interpretarLegenda('nota fiscal'),null);
+  assert.equal(interpretarLegenda(''),null);
+});

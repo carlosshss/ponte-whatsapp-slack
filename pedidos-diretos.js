@@ -19,7 +19,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
         const j = fila.shift();
         if (j.item.situacao !== 'fila') { clearTimeout(j.timer); j.ok(null); continue; }
         marcar(j.item, 'rodando');
-        try { const r = await j.executar(); marcar(j.item, 'encerrado'); j.ok(r); }
+        try { const r = await j.executar(); marcar(j.item, r?.situacao === 'interrompido' ? 'interrompido' : 'encerrado'); j.ok(r); }
         catch (e) { marcar(j.item, 'falhou'); j.falha(e); }
         finally { clearTimeout(j.timer); }
       }

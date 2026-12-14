@@ -108,6 +108,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
           await ctx.responder(jid, texto);
           return true;
         };
+        responderDireto.autorizado = podeResponder;
         responderDireto.origemPesquisa = origemPesquisa();
         responderDireto.arquivo = async (arquivo, legenda) => {
           if (!podeResponder()) return false;
@@ -160,7 +161,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
         const meu = alvo ? alvo.split('@')[0] : '';
         const ct = await msg.getContact().catch(() => null);
         const numero = ct && (ct.number || (ct.id && ct.id.user)) || String(msg.from).split('@')[0];
-        if (!meu || numero !== meu) return; // só responde ao dono
+        if (!meu || numero !== meu || destino() !== alvo) return; // só responde ao dono atual
         const dono = destino(), jid = msg.from, clienteAtual = cli;
         const podeResponder = () => A.ativo && destino() === dono && estaPronto() && cli === clienteAtual;
         const responderDireto = async (texto) => {
@@ -168,6 +169,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
           await clienteAtual.sendMessage(jid, texto);
           return true;
         };
+        responderDireto.autorizado = podeResponder;
         responderDireto.origemPesquisa = origemPesquisa();
         responderDireto.arquivo = async (arquivo, legenda) => {
           if (!podeResponder()) return false;

@@ -1918,7 +1918,17 @@ async function iniciarSlack() {
     },
     // mensagens do dono para o número de avisos: calorias (foto, áudio, texto), produto no mercado e comandos
     aoReceber: async (msg, responderDireto) => {
+      if (!responderDireto.autorizado()) return null;
       const corpo = String(msg.body || '').trim();
+      if (cfg.avisosOperacoes === true && agente && ['image','document'].includes(msg.type)) {
+        const pedido = require('./anexos-diretos').interpretarLegenda(corpo);
+        if (pedido) {
+          agente.receberArquivoDireto(msg,pedido,responderDireto,responderDireto.origemPesquisa,responderDireto.autorizado).catch(async()=>{
+            await responderDireto('Não consegui concluir o tratamento do arquivo. Confira *pedidos whatsapp* antes de repetir.').catch(()=>{});
+          });
+          return null;
+        }
+      }
       if (msg.type === 'image') {
         const leg = u.normalizarOpcao(corpo);
         if (/^(nota|cupom|nf|nfce|recibo)\b/.test(leg)) return mercado.registrarNota(msg, corpo.replace(/^(nota|cupom|nf|nfce|recibo)\s*/i, '').trim());
@@ -1929,11 +1939,10 @@ async function iniciarSlack() {
         return bemestar.registrarFoto(msg, corpo.trim());
       }
       if (msg.type === 'document') {
-        // PDF sem legenda (ou marcado como nota) vai para a leitura de nota; outro tipo o menu explica o que fazer
+        // Não confundir documento sem legenda com comprovante ou nota fiscal.
         const leg = u.normalizarOpcao(corpo);
-        if (!leg || /^(nota|cupom|nf|nfce|recibo)\b/.test(leg)) return mercado.registrarNota(msg, corpo.replace(/^(nota|cupom|nf|nfce|recibo)\s*/i, '').trim());
-        if (menu) return menu.foto(msg);
-        return mercado.registrarNota(msg, '');
+        if (/^(nota|cupom|nf|nfce|recibo)\b/.test(leg)) return mercado.registrarNota(msg, corpo.replace(/^(nota|cupom|nf|nfce|recibo)\s*/i, '').trim());
+        return '📎 Arquivo recebido. Reenvie com a legenda *ler*, *resumir*, *investigar [assunto]*, *guardar [título]* ou *nota* para registrar uma nota fiscal. Nenhum lançamento foi criado.';
       }
       let texto = corpo;
       if (msg.type === 'ptt' || msg.type === 'audio') {
@@ -1942,13 +1951,13 @@ async function iniciarSlack() {
         texto = String(r.texto || '').trim();
         if (!texto) return '📝 Não ouvi fala nesse áudio.';
       }
-      if (!texto) return null;
+      if (!texto || !responderDireto.autorizado()) return null;
       const anotar = (r) => { acompanhamento?.registrar(r); return r; };
       // Consultar/cancelar fila não depende de terminar a chamada atual da IA.
       if (cfg.avisosOperacoes === true && agente) {
-        const pedido = agente.comandoPedidoDireto(texto, String(msg.from || ''));
+        const pedido = agente.comandoPedidoDireto(texto, responderDireto.origemPesquisa);
         if (pedido) return pedido;
-        const pesquisa = await agente.comandoPesquisaDireta(texto, responderDireto.origemPesquisa);
+        const pesquisa = await agente.comandoPesquisaDireta(require('./intencoes').traduzir(texto) || texto, responderDireto.origemPesquisa);
         if (pesquisa) return pesquisa;
       }
       if (menu) { const rt = await menu.texto(texto, responderDireto.origemPesquisa); if (rt) return anotar(rt); } // "oi" abre o menu; ou é a resposta que um passo do menu espera
@@ -1966,7 +1975,7 @@ async function iniciarSlack() {
             const entregue = await responderDireto(anotar(t));
             if (!entregue) log('! avisos: resposta direta não confirmada; não mudei de canal');
             return entregue;
-          }, String(msg.from || ''), responderDireto.arquivo, responderDireto.origemPesquisa).catch(async () => {
+          }, responderDireto.origemPesquisa, responderDireto.arquivo, responderDireto.origemPesquisa, responderDireto.autorizado).catch(async () => {
             log('! avisos: falha no pedido livre');
             await responderDireto('⚠️ Não consegui concluir seu pedido. Confira o status antes de repetir, para evitar ações duplicadas.').catch(() => {});
           });

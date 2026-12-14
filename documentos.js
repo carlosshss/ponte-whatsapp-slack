@@ -46,14 +46,14 @@ function separar(saida) {
 
 function criarLeitorDeDocumentos({ exeClaude, cfg, log, arquivoCache }) {
   let cache = {};
-  try { cache = JSON.parse(fs.readFileSync(arquivoCache, 'utf8')); } catch { /* começa vazio */ }
+  if (arquivoCache) { try { cache = JSON.parse(fs.readFileSync(arquivoCache, 'utf8')); } catch { /* começa vazio */ } }
   const lendo = new Map();
 
   function guardar(id, item) {
     cache[id] = item;
     const ids = Object.keys(cache);
     if (ids.length > 300) for (const velho of ids.slice(0, ids.length - 300)) delete cache[velho];
-    try { fs.writeFileSync(arquivoCache, JSON.stringify(cache)); } catch (e) { log(`! documentos: ${e.message}`); }
+    if (arquivoCache) { try { fs.writeFileSync(arquivoCache, JSON.stringify(cache)); } catch (e) { log(`! documentos: ${e.message}`); } }
   }
 
   /** Dá para ler esta mensagem? (documento ou imagem num formato que o Claude lê) */
@@ -76,12 +76,13 @@ function criarLeitorDeDocumentos({ exeClaude, cfg, log, arquivoCache }) {
     const p = (async () => {
       const media = await msg.downloadMedia();
       if (!media || !media.data) throw new Error('não consegui baixar o arquivo');
+      if (Buffer.byteLength(media.data, 'base64') > LIMITE_BYTES) throw new Error('arquivo acima do limite de 20 MB');
       const ext = extensaoDe(media.mimetype, media.filename);
       if (!ext) throw new Error(`formato não suportado (${media.mimetype})`);
       const pronto = (saida, como) => {
         const item = { ...separar(saida), arquivo: media.filename || '', tipo: media.mimetype, lidoEm: new Date().toISOString() };
         guardar(id, item);
-        log(`documentos: ${como}: ${item.resumo.slice(0, 100)}`);
+        log(arquivoCache ? `documentos: ${como}: ${item.resumo.slice(0, 100)}` : 'documento direto: leitura concluída');
         return item;
       };
       // Foto: primeiro o modelo que lê imagens; se não houver ou falhar, o Claude lê o arquivo, como os demais.
