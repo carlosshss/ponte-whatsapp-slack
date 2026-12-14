@@ -2,6 +2,7 @@
 
 const { createHash, randomBytes } = require('node:crypto');
 const financeiro = require('./compras-financeiro');
+const inteligencia = require('./compras-inteligencia');
 const { matrizDaLoja } = require('./compras-capacidades');
 const { lerCondicoes, custoTotal, cenariosDePagamento } = require('./compras-custos');
 const { acaoPedido, revisar, textoRevisao, anotarSugestao } = require('./compras-pedidos');
@@ -214,7 +215,19 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     if (!local) return null;
     const vivo = await pesquisaLojas.pesquisar(local.termo, origem);
     // Não misturar resultados recém-lidos com ofertas monitoradas nem declará-los equivalentes.
-    return { ...local, ofertasAoVivo: vivo.ofertas, lojasConsultadas: vivo.lojas, motivo: vivo.motivo || null };
+    const atual = dados();
+    let historico = atual.historicoPrecos || [], historicoGravado = null;
+    if (vivo.ofertas.length) {
+      const novo = inteligencia.registrarPrecos(historico, vivo.ofertas, agora());
+      try { salvar({ ...atual, historicoPrecos: novo }); historico = novo; historicoGravado = true; }
+      catch { historicoGravado = false; }
+    }
+    const saldo = contas?.livre();
+    const livre = Number.isFinite(saldo?.livre) ? Math.round(saldo.livre*100) : null;
+    const leituraSaldo = saldo?.leituras?.saldo?.validaEm || null;
+    return { ...local, ofertasAoVivo: vivo.ofertas.map(o=>({...o,historico:inteligencia.historico(historico,o)})),
+      comparacao: inteligencia.avaliar(local.termo, vivo.ofertas, { livre, leituraSaldo }),
+      historicoGravado, lojasConsultadas: vivo.lojas, motivo: vivo.motivo || null };
   }
 
   async function conferirOferta(id) {
