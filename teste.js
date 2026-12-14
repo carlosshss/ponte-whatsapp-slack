@@ -7748,3 +7748,25 @@ test('P0 rodada 3: referências de contexto permanecem isoladas com tarefas inte
   assert.equal(b.lerPedido('W2')?.resposta,'azul');
   a.limpar();assert.deepEqual(a.ler(),[]);assert.equal(b.lerPedido('W2')?.resposta,'azul');
 });
+
+test('P0 W04: registros sem data não são apresentados como total completo ou agenda vazia', () => {
+  const {criarConsultas}=require('./consultas-whatsapp');
+  const c=criarConsultas({agora:()=>new Date(2026,11,14,12),
+    gastos:()=>[{dia:'inválida',valor:100},{dia:'2026-12-14',valor:25}],
+    agenda:()=>[{quando:'inválida'}],contas:()=>[{data:'inválida',valor:30}]});
+  assert.match(c.consultar('gastos hoje','a'),/Subtotal conhecido[\s\S]*25,00[\s\S]*sem data válida/);
+  assert.match(c.consultar('agenda hoje','a'),/agenda parcial/);
+  assert.match(c.consultar('contas a pagar hoje','a'),/Total indisponível[\s\S]*lista parcial/);
+  const d=criarConsultas({agora:()=>new Date(2026,11,14,12),gastos:()=>[null]});
+  assert.match(d.consultar('gastos hoje','a'),/Total indisponível/);
+  assert.doesNotMatch(d.consultar('gastos hoje','a'),/Nenhum gasto registrado/);
+});
+
+test('P0 W02: linguagem coloquial conserva o período sem confundir pedido de ação', () => {
+  const {interpretar}=require('./consultas-whatsapp');
+  assert.deepEqual(interpretar('quanto gastei até agora, por favor?'),{tipo:'gastos',periodo:'ate hoje'});
+  assert.deepEqual(interpretar('quanto gastei no mês atual'),{tipo:'gastos',periodo:'esse mes'});
+  assert.deepEqual(interpretar('contas pra pagar amanhã'),{tipo:'contas',periodo:'amanha'});
+  assert.deepEqual(interpretar('o que tá faltando aqui em casa'),{tipo:'reposicao'});
+  assert.equal(interpretar('pague as contas pra pagar amanhã'),null);
+});
