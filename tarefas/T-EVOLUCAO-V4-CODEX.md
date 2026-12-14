@@ -20,3 +20,8 @@ A validação funcional e a operação no S20 ficam para a etapa seguinte, confo
 - M02/M06: a agenda em Hoje tem carregamento próprio. Lembretes podem ser criados, reagendados, concluídos ou cancelados no mesmo serviço usado pelo WhatsApp. Mensagens agendadas e outros tipos de compromisso aparecem para consulta. Cancelar o lembrete local mantém o evento existente no Google Agenda.
 
 Para a validação posterior, usar os dois números com texto e áudio, alternar consultas entre canais e conferir criação, alteração e conclusão do mesmo lembrete no painel.
+
+## Busca e caixa de notificações
+
+- M17: busca com filtros por área, ordenação e páginas. Gastos, contas, agenda e melhorias abrem o lançamento selecionado. Os demais resultados aplicam filtros à lista de origem quando há filtro disponível.
+- W07/M15: vínculo do LID com o número principal e o número de avisos. O painel separa a situação do transporte das ações locais de ler, adiar, resolver e arquivar. A busca e o histórico usam metadados operacionais, sem o corpo da mensagem.

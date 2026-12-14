@@ -29,7 +29,7 @@ function destinoAtual() {
   const [aba, parte, id] = location.hash.slice(1).split('/');
   if (aba === 'busca') return ['busca', ''];
   if (!ABAS.some(([k]) => k === aba)) return ['hoje', ''];
-  const aceitaRegistro = (aba === 'melhorias' && ['historico', 'em-andamento'].includes(parte)) || (aba === 'hoje' && parte === 'agenda');
+  const aceitaRegistro = (aba === 'melhorias' && ['historico', 'em-andamento'].includes(parte)) || (aba === 'hoje' && parte === 'agenda') || (aba === 'dinheiro' && ['gastos', 'contas'].includes(parte));
   const pedido = aceitaRegistro && /^[1-9]\d*$/.test(id || '') ? id : '';
   return [aba, DESTINOS[aba]?.includes(parte) ? parte : '', pedido];
 }
@@ -1433,21 +1433,42 @@ function desempenhoRobo(d){
       atalho('robo/notificacoes','Histórico de notificações'),atalho('robo/preferencias','Configurar notificações'))];
 }
 function centralNotificacoes(d) {
-  const a=d.entregaAvisos;
-  const rotulos={avisos:'Enviado por avisos',grupo:'Enviado ao grupo',espera:'Aguardando reenvio',falhas:'Falha',mudo:'Suprimido por preferência',reenviado:'Reenvio concluído',descartado:'Descartado sem envio'};
-  const categorias=new Map((d.avisos||[]).map(i=>[i.chave,i.nome]));
-  const linhas=(a?.historico||[]).map(i=>{
-    const tipo=(i.tipos||[]).map(k=>categorias.get(k)||k).join(' · ')||'Outros';
-    const situacao=rotulos[i.situacao]||'Estado desconhecido';
-    return {termo:[tipo,situacao,i.privado?'privado':'comum'].join(' '),tipo:i.situacao,
-      no:el('article',{class:'item linha aviso-historico'},el('div',{},el('strong',{},tipo),el('p',{class:'suave'},[quandoLeitura(i.em),i.privado?'Privado':'Comum',quantidade(i.quantidade||1,'mensagem','mensagens')].filter(Boolean).join(' · '))),
-        etiqueta(situacao,['falhas','espera','descartado'].includes(i.situacao)?'aviso':['avisos','grupo','reenviado'].includes(i.situacao)?'bom':'neutro'))};
+  const a = d.entregaAvisos;
+  const rotulos = {
+    avisos: 'Aceito pelo número de avisos', grupo: 'Aceito pelo grupo', espera: 'Aguardando reenvio',
+    falhas: 'Falha de transporte', mudo: 'Suprimido por preferência', reenviado: 'Reenvio aceito',
+    descartado: 'Descartado', expirado: 'Prazo de envio vencido', desconhecido: 'Resultado do envio desconhecido',
+  };
+  const caixa = { nova: 'Nova', lida: 'Lida', adiada: 'Adiada', arquivada: 'Arquivada', resolvida: 'Resolvida' };
+  const categorias = new Map((d.avisos || []).map((i) => [i.chave, i.nome]));
+  const itens = a?.historico || [];
+  const mudar = (i, acao, texto) => botao(texto, { id: i.id, acao }, { rota: '/api/notificacoes', classe: 'leve' });
+  const linhas = itens.map((i) => {
+    const tipo = (i.tipos || []).map((k) => categorias.get(k) || k).join(' · ') || 'Outros';
+    const nome = caixa[i.caixa] || 'Nova';
+    const situacao = rotulos[i.situacao] || 'Estado desconhecido';
+    const emAberto = i.caixa === 'nova' || i.caixa === 'lida';
+    return {
+      termo: [tipo, situacao, i.situacao, nome, i.privado ? 'privado' : 'comum'].join(' '), tipo: i.caixa || 'nova',
+      no: el('article', { class: 'item aviso-historico' },
+        el('div', { class: 'linha' }, el('strong', { class: 'nome' }, tipo), etiqueta(nome, i.caixa === 'nova' ? 'info' : 'neutro')),
+        el('p', { class: 'suave' }, [situacao, quandoLeitura(i.em), i.privado ? 'Privada' : 'Comum', quantidade(i.quantidade || 1, 'mensagem', 'mensagens')].filter(Boolean).join(' · ')),
+        i.adiadoAte ? el('p', { class: 'suave' }, 'Volta à caixa em ' + quandoLeitura(i.adiadoAte)) : null,
+        i.id ? el('div', { class: 'botoes' },
+          i.caixa === 'nova' ? mudar(i, 'lida', 'Marcar como lida') : mudar(i, 'nova', 'Voltar à caixa'),
+          emAberto ? mudar(i, 'adiada', 'Adiar por 1 hora') : null,
+          emAberto ? mudar(i, 'resolvida', 'Resolver') : null,
+          i.caixa !== 'arquivada' ? mudar(i, 'arquivada', 'Arquivar') : null) : null),
+    };
   });
-  return [secao('notificacoes','Central de notificações',
-    !a?vazio('Transporte de avisos indisponível nesta leitura.'):el('div',{class:'resumo-areas'},...[[a.pendentes,'Reenvios pendentes'],[a.lotes,'Lotes aguardando envio'],[a.falhas,'Falhas desde a inicialização']].map(([v,t])=>el('div',{class:'cartao'},el('p',{class:'suave'},t),el('strong',{class:'g'},numeroDisponivel(v)?v:'Indisponível')))),
-    el('p',{class:'suave'},'Histórico dos últimos 120 eventos operacionais, sem conteúdo das mensagens. Envio aceito pelo transporte não significa leitura pelo destinatário.'),
-    el('div',{class:'botoes'},atalho('robo/preferencias','Ajustar tipos de aviso'),atalho('robo/desempenho','Ver desempenho')),
-    filtravel('historico-avisos','Buscar categoria ou situação',[['','Todos os estados'],...Object.entries(rotulos)],linhas,'lista','Nenhum evento de notificação registrado.','Nenhuma notificação corresponde aos filtros.'))];
+  return [secao('notificacoes', 'Central de notificações',
+    !a ? vazio('Transporte de avisos indisponível nesta leitura.') : el('div', { class: 'resumo-areas' },
+      ...[[itens.filter((i) => i.caixa === 'nova').length, 'Na caixa'], [a.pendentes, 'Reenvios pendentes'], [a.falhas, 'Falhas desde a inicialização']]
+        .map(([v, t]) => el('div', { class: 'cartao' }, el('p', { class: 'suave' }, t), el('strong', { class: 'g' }, numeroDisponivel(v) ? v : 'Indisponível')))),
+    el('p', { class: 'suave' }, 'Histórico operacional dos últimos 120 eventos. As ações organizam a caixa do painel.'),
+    el('div', { class: 'botoes' }, atalho('robo/preferencias', 'Preferências de avisos'), atalho('robo/desempenho', 'Ver desempenho')),
+    filtravel('historico-avisos', 'Buscar categoria ou situação', [['', 'Todas as notificações'], ...Object.entries(caixa)], linhas,
+      'lista', 'Nenhum evento de notificação registrado.', 'Nenhuma notificação corresponde aos filtros.', 'Estado na caixa'))];
 }
 function abaRobo(d, parte) {
   const o = [cabecalho('Robô'), subsecoes('robo', parte || 'conexao', [['conexao', 'Visão geral'], ['preferencias', 'Preferências'], ['diagnostico', 'Diagnóstico'], ['desempenho','Desempenho'], ['notificacoes','Notificações']])];
@@ -1848,7 +1869,9 @@ function visaoDinheiro(d, conteudo) {
   ];
 }
 
-function dinheiroComAtalhos(d, parte) {
+function dinheiroComAtalhos(d, parte, id) {
+  if (parte === 'gastos' && id) return gastoSelecionado(id);
+  if (parte === 'contas' && id) return contaSelecionada(d, id);
   // Reusa os valores, listas e ações que a aba já gera. Aqui só muda a apresentação.
   const [titulo, mes, ...corpo] = abaDinheiro(d);
   const atual = parte || 'resumo', tituloSecao = SECOES_DINHEIRO.find(([id]) => id === atual)[1];
@@ -1868,29 +1891,74 @@ function dinheiroComAtalhos(d, parte) {
     el('div', { class: 'dinheiro-painel' }, subsecoes('dinheiro', atual, SECOES_DINHEIRO), secao(atual, tituloSecao, conteudo))];
 }
 
-let buscaPainel = { q: '', situacao: 'inicial', resultados: [], total: 0 };
-function abrirResultadoBusca(r) {
-  if (r.destino === 'dinheiro/gastos') {
-    for (const k of ['mes','cat','tipo','pagina','texto','de','ate','cartao']) rascunhos.delete('gastos-' + k);
-    if (r.filtro) rascunhos.set('gastos-texto', r.filtro);
-    carregar();
-  } else if (r.destino === 'casa/estoque') {
-    rascunhos.delete('estoque-filtro');
-    rascunhos.set('estoque-busca', r.filtro || '');
-  }
-  if(r.destino==='hoje/documentos'){rascunhos.delete('documentos-filtro');rascunhos.set('documentos-busca',r.filtro||'');}
-  location.hash = '#' + r.destino;
+let gastoAberto = null;
+
+function carregarGasto(id) {
+  if (!id || gastoAberto?.id === id) return;
+  const token = csrf, leitura = gastoAberto = { id, situacao: 'carregando' };
+  api('/api/gastos/' + id).then((r) => {
+    if (csrf === token && gastoAberto === leitura) gastoAberto = { id, gasto: r.gasto, situacao: 'pronto' };
+  }).catch((e) => {
+    if (csrf !== token || gastoAberto !== leitura) return;
+    if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
+    else gastoAberto = { id, situacao: e.status === 404 ? 'ausente' : 'erro' };
+  }).finally(() => {
+    if (D && csrf === token && destinoAtual().join('/') === 'dinheiro/gastos/' + id) desenhar();
+  });
 }
-async function pesquisarPainel(q) {
-  q = String(q || '').trim().slice(0,80);
-  if (q.length < 2) { avisar('Digite pelo menos duas letras.', true); return; }
+
+function gastoSelecionado(id) {
+  const leitura = gastoAberto?.id === id ? gastoAberto : null;
+  let corpo;
+  if (leitura?.gasto) corpo = itemGasto(leitura.gasto);
+  else if (leitura?.situacao === 'ausente') corpo = vazio('Este gasto saiu dos registros.');
+  else if (leitura?.situacao === 'erro') corpo = el('div', {}, vazio('Não consegui carregar o gasto.'),
+    el('button', { type: 'button', onclick: () => { gastoAberto = null; carregarGasto(id); desenhar(); } }, 'Tentar novamente'));
+  else corpo = el('p', { class: 'suave', role: 'status' }, 'Carregando gasto…');
+  return [cabecalho('Gasto ' + id), el('div', { class: 'botoes' }, atalho('dinheiro/gastos', 'Todos os gastos'), atalho('busca', 'Voltar à busca')),
+    secao('gastos', 'Lançamento', corpo)];
+}
+
+function contaSelecionada(d, id) {
+  const c = d.dia?.contas;
+  const conjuntos = [[c?.aPagar, 'Em aberto', 'Paguei', 'pagar'], [c?.aReceber, 'A receber', 'Recebi', 'pagar'],
+    [c?.feitas, 'Registrada', 'Desfazer baixa', 'naoPagar'], [c?.proximo?.contas, 'Próximo mês']];
+  const corpo = [];
+  for (const [itens, situacao, rotulo, acao] of conjuntos) {
+    const i = itens?.find((l) => String(l.n) === id);
+    if (!i) continue;
+    corpo.push(el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.nome), etiqueta(situacao, 'neutro')),
+      el('p', { class: 'suave' }, [i.data, numeroDisponivel(i.valor) ? reais(i.valor) : 'Valor indisponível', ORIGEM_CONTA[i.origem]].filter(Boolean).join(' · ')),
+      acao ? botao(rotulo, { acao, id: i.n }, { classe: 'on' }) : null));
+    break;
+  }
+  return [cabecalho('Conta ' + id), el('div', { class: 'botoes' }, atalho('dinheiro/contas', 'Todas as contas'), atalho('busca', 'Voltar à busca')),
+    secao('contas', 'Registro', corpo.length ? corpo : vazio('A conta está fora do período exibido ou saiu dos registros.'))];
+}
+
+const buscaVazia = () => ({ q: '', dominio: '', ordem: '', situacao: 'inicial', resultados: [], total: 0, grupos: [], pagina: 1, paginas: 1 });
+let buscaPainel = buscaVazia();
+function abrirResultadoBusca(r, ev) {
+  if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || !r.filtro) return;
+  const filtros = { 'casa/estoque': 'estoque', 'casa/precos': 'precos', 'hoje/tarefas': 'tarefas', 'hoje/documentos': 'documentos', 'robo/notificacoes': 'historico-avisos' };
+  const prefixo = filtros[r.destino];
+  if (!prefixo) return;
+  rascunhos.set(prefixo + '-busca', r.filtro);
+  rascunhos.delete(prefixo + '-filtro');
+  rascunhos.delete(prefixo + '-pagina');
+}
+
+async function pesquisarPainel(q, { dominio = buscaPainel.dominio, ordem = buscaPainel.ordem, pagina = 1 } = {}) {
+  q = String(q || '').trim().slice(0, 80);
+  if (q.length < 2) { avisar('Digite pelo menos dois caracteres.', true); return; }
   const token = csrf;
-  const consulta = buscaPainel = { q, situacao: 'carregando', resultados: [], total: 0 };
+  const consulta = buscaPainel = { ...buscaPainel, q, dominio, ordem, pagina, situacao: 'carregando', resultados: [] };
   desenhar();
   try {
-    const r = await api('/api/busca?q=' + encodeURIComponent(q));
+    const p = new URLSearchParams({ q, dominio, ordem, pagina });
+    const r = await api('/api/busca?' + p);
     if (csrf !== token || buscaPainel !== consulta) return;
-    buscaPainel = { q, situacao: 'pronta', resultados: r.resultados || [], total: r.total || 0 };
+    buscaPainel = { ...consulta, ...r, situacao: 'pronta' };
   } catch (e) {
     if (csrf !== token || buscaPainel !== consulta) return;
     if (e.status === 401) { abrirLogin('Sua sessão expirou. Entre para continuar.'); return; }
@@ -1898,14 +1966,46 @@ async function pesquisarPainel(q) {
   }
   if (destinoAtual()[0] === 'busca') desenhar();
 }
+
 function abaBusca() {
   const b = buscaPainel;
-  const q = campo('busca-global', 'input', { type: 'search', maxlength: 80, placeholder: 'Conta, gasto, produto, tarefa…', 'aria-label': 'Buscar em toda a plataforma' });
-  const situacao = b.situacao === 'carregando' ? 'Consultando registros…' : b.situacao === 'erro' ? 'Não consegui consultar. Tente novamente.' : b.situacao === 'inicial' ? 'Busque contas, gastos, produtos, pesquisas, agenda e melhorias.' : b.total ? quantidade(b.total,'resultado','resultados') + (b.total > b.resultados.length ? ' · refine a busca para ver os demais' : '') : 'Nenhum registro encontrado para essa busca.';
-  return [cabecalho('Busca global', 'Encontre seus registros sem percorrer todas as telas.'),
-    secao('busca', 'Pesquisar registros', el('form', { class: 'busca-form', onsubmit: ev => { ev.preventDefault(); pesquisarPainel(q.value); } }, q, el('button', { class: 'on', type: 'submit', disabled: b.situacao === 'carregando' }, 'Buscar')),
-      el('p', { class: b.situacao === 'erro' ? 'erro' : 'suave', role: 'status' }, situacao),
-      b.resultados.length ? lista(b.resultados.map(r => el('article', { class: 'item linha' }, el('div', {}, etiqueta(r.tipo,'neutro'), el('div',{class:'nome'},r.titulo),el('div',{class:'suave'},r.detalhe)), el('button', {type:'button', onclick: () => abrirResultadoBusca(r)},'Abrir seção')))) : null)];
+  const q = campo('busca-global', 'input', { type: 'search', minlength: 2, maxlength: 80, required: true,
+    placeholder: 'Conta, gasto, produto, tarefa…', 'aria-label': 'Buscar em toda a plataforma' });
+  const dominios = el('select', { 'aria-label': 'Área', 'data-foco': 'busca-dominio',
+    onchange: (ev) => pesquisarPainel(b.q, { dominio: ev.target.value }) }, el('option', { value: '' }, 'Todas as áreas'),
+    (b.grupos || []).map((g) => el('option', { value: g.chave }, g.nome + ' (' + g.total + ')')));
+  dominios.value = b.dominio;
+  const ordem = el('select', { 'aria-label': 'Ordenar resultados', 'data-foco': 'busca-ordem',
+    onchange: (ev) => pesquisarPainel(b.q, { ordem: ev.target.value }) },
+    el('option', { value: '' }, 'Relevância'), el('option', { value: 'recentes' }, 'Mais recentes'), el('option', { value: 'titulo' }, 'Nome'));
+  ordem.value = b.ordem;
+  const situacao = {
+    carregando: 'Consultando registros…', erro: 'Não consegui consultar os registros.',
+    inicial: 'Pesquise em gastos, contas, produtos, agenda, tarefas, documentos e notificações.',
+    pronta: b.total ? quantidade(b.total, 'resultado', 'resultados') : 'Nenhum registro corresponde à busca.',
+  }[b.situacao];
+  const limpar = el('button', { class: 'leve', type: 'button', onclick: () => {
+    limparCampos(q);
+    buscaPainel = buscaVazia();
+    desenhar();
+    document.querySelector('[data-foco="busca-global"]')?.focus();
+  } }, 'Limpar busca');
+  const navegacao = b.paginas > 1 && b.situacao === 'pronta' ? el('div', { class: 'paginacao-lista' },
+    el('button', { type: 'button', disabled: b.pagina <= 1, 'data-foco': 'busca-anterior', onclick: () => pesquisarPainel(b.q, { pagina: b.pagina - 1 }) }, 'Anterior'),
+    el('span', { class: 'suave' }, 'Página ' + b.pagina + ' de ' + b.paginas),
+    el('button', { type: 'button', disabled: b.pagina >= b.paginas, 'data-foco': 'busca-proxima', onclick: () => pesquisarPainel(b.q, { pagina: b.pagina + 1 }) }, 'Próxima')) : null;
+  return [cabecalho('Busca global'), secao('busca', 'Pesquisar registros',
+    el('form', { class: 'busca-form', onsubmit: (ev) => {
+      ev.preventDefault();
+      pesquisarPainel(q.value);
+    } }, q, el('button', { class: 'on', type: 'submit' }, 'Buscar'), limpar),
+    b.grupos?.length ? el('div', { class: 'campos' }, el('label', {}, 'Área', dominios), el('label', {}, 'Ordenar', ordem)) : null,
+    el('p', { class: b.situacao === 'erro' ? 'erro' : 'suave', role: 'status' }, situacao),
+    b.situacao === 'erro' ? el('button', { type: 'button', onclick: () => pesquisarPainel(b.q, { pagina: b.pagina }) }, 'Tentar novamente') : null,
+    b.resultados.length ? lista(b.resultados.map((r) => el('article', { class: 'item linha' },
+      el('div', {}, etiqueta(r.tipo, 'neutro'), el('div', { class: 'nome' }, r.titulo), el('div', { class: 'suave' }, r.detalhe)),
+      el('a', { class: 'bt', href: '#' + r.destino, 'aria-label': 'Abrir ' + r.titulo, onclick: (ev) => abrirResultadoBusca(r, ev) }, 'Abrir')))) : null,
+    navegacao)];
 }
 const ROTULO_TAREFA = { fila:'Na fila', rodando:'Processando', andamento:'Em andamento', pausada:'Pausada', fazendo:'Em desenvolvimento', debate:'Aguardando decisão', pronta:'Pronta', encerrado:'Processamento encerrado', parcial:'Resultado parcial', nao_executado:'Não executado', aguardando_autorizacao:'Aguardou autorização', interrompido:'Interrompido', falhou:'Falhou', cancelado:'Cancelado', cancelada:'Cancelada', aplicada:'Aplicada', descartada:'Descartada' };
 let agendaPainel = { itens: null, erro: false };
@@ -2078,7 +2178,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'hoje' && parte === 'tarefas') return d.tarefas;
   if (aba === 'hoje' && parte === 'documentos') return d.documentos;
   if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia];
-  if (aba === 'dinheiro') return [d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
+  if (aba === 'dinheiro') return [parte === 'gastos' && destinoAtual()[2] ? gastoAberto : null, d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
   if (aba === 'casa') return [!!d.dia,d.dia?.estoque, d.dia?.contasCasa, ['', 'resumo','compras'].includes(parte) ? d.maisCompra : null, ['', 'resumo','lista', 'estoque', 'precos'].includes(parte) ? d.dia?.precos : null,
     ['', 'resumo','lista', 'ofertas'].includes(parte) ? d.dia?.ofertasLocais : null, ['', 'resumo','bem-estar'].includes(parte) ? d.bemEstar : null, d.avisos];
   if (aba === 'melhorias') return d.melhorias;
@@ -2183,7 +2283,8 @@ function abrirLogin(msg, semSenha) {
   rascunhos.clear();
   agendaPainel = { itens: null, erro: false };
   requisicaoAgenda = null;
-  buscaPainel = { q: '', situacao: 'inicial', resultados: [], total: 0 };
+  buscaPainel = buscaVazia();
+  gastoAberto = null;
   abertos.clear();
   conversas.clear();
   chatEmTela = '';
@@ -2208,6 +2309,8 @@ function carregar() {
     ultimaLeitura = new Date();
     desenhar({ navegar: primeira && !!destinoAtual()[1] });
     if (destinoAtual().slice(0, 2).join('/') === 'hoje/agenda') carregarAgenda();
+    const [aba, parte, id] = destinoAtual();
+    if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);
   }).catch((e) => {
     if (csrf !== token) return;
     if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
@@ -2235,7 +2338,10 @@ async function iniciar() {
 addEventListener('hashchange', () => {
   if (!D || !csrf) return;
   desenhar({ navegar: true });
-  if (destinoAtual().slice(0, 2).join('/') === 'hoje/agenda') carregarAgenda();
+  const [aba, parte, id] = destinoAtual();
+  if (aba === 'hoje' && parte === 'agenda') carregarAgenda();
+  if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);
+  else gastoAberto = null;
 });
 document.addEventListener('visibilitychange', () => {
   if (csrf && !emAcao && document.visibilityState === 'visible' && (!ultimaLeitura || Date.now() - ultimaLeitura > 60000)) carregar();

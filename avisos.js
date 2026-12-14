@@ -5,6 +5,7 @@
 // Comandos no grupo: avisos ligar | avisos desligar | avisos status | avisos teste | avisos foto
 
 const { semDicas } = require('./menu');
+const { randomUUID } = require('node:crypto');
 const MINUTO = 60000;
 
 /** Por que deu errado, em palavras simples: o detalhe técnico fica no log (T-0016 W4). */
@@ -27,6 +28,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
   const fs = require('fs');
   const A = (estado.avisos = estado.avisos || { ativo: false });
   A.tipos = A.tipos || {};
+  const caixaAvisos = require('./caixa-avisos').criarCaixaAvisos(A, salvarEstado);
   let cli = null;
   let pronto = false;
   let numero = '';
@@ -37,7 +39,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
   const categoriaAviso = t => typeof t === 'string' && Object.hasOwn(TIPOS,t) ? t : 'outros';
   function registrarEntrega(situacao, tipos, privado, quantidade=1) {
     const lista = Array.isArray(A.historicoEntrega) ? A.historicoEntrega : [];
-    lista.push({ em:Date.now(),situacao,tipos:[...new Set(tipos.map(categoriaAviso))],privado:!!privado,quantidade:Math.max(1,Math.min(10000,Number(quantidade)||1)) });
+    lista.push({ id:randomUUID(), em:Date.now(),situacao,tipos:[...new Set(tipos.map(categoriaAviso))],privado:!!privado,quantidade:Math.max(1,Math.min(10000,Number(quantidade)||1)) });
     A.historicoEntrega=lista.slice(-120);
     try{salvarEstado();}catch{log('! avisos: histórico operacional indisponível');}
   }
@@ -50,9 +52,20 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
   const jidDono = () => { const a = destino(); return a ? `${a.split('@')[0]}@s.whatsapp.net` : ''; };
   const ehDono = (m) => {
     const meu = (destino() || '').split('@')[0]; if (!meu) return false;
-    const cand = [m.key.remoteJid, m.key.remoteJidAlt, m.key.participantAlt, m.key.senderPn].filter(Boolean).map((j) => String(j).split('@')[0].split(':')[0]);
-    if (cand.includes(meu)) { const lid = String(m.key.remoteJid || '').endsWith('@lid') ? String(m.key.remoteJid).split('@')[0] : ''; if (lid && A.donoLid !== lid) { A.donoLid = lid; salvarEstado(); } return true; }
-    return !!(A.donoLid && cand.includes(A.donoLid));
+    const candidatos = [m.key.remoteJid, m.key.remoteJidAlt, m.key.participantAlt, m.key.senderPn].filter(Boolean);
+    const id = (j) => String(j).split('@')[0].split(':')[0];
+    const numeroConfirmado = candidatos.some((j) => /@s\.whatsapp\.net$/.test(j) && id(j) === meu);
+    const idVinculo = meu + ':' + numero;
+    const lid = String(m.key.remoteJid || '').endsWith('@lid') ? id(m.key.remoteJid) : null;
+    if (numeroConfirmado) {
+      if (lid && numero && (A.donoLid !== lid || A.donoLidDe !== idVinculo)) {
+        A.donoLid = lid;
+        A.donoLidDe = idVinculo;
+        salvarEstado();
+      }
+      return true;
+    }
+    return !!(lid && numero && A.donoLidDe === idVinculo && A.donoLid === lid);
   };
   /** Resposta do dono: texto, { texto, depois } (manda o texto e depois a enquete de volta) ou true (já respondeu por conta própria). */
   async function entregarResposta(resp, mandar) {
@@ -127,7 +140,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
           return true;
         };
         try { await entregarResposta(await aoReceber(msg, responderDireto), responderDireto); }
-        catch (e) { log(`! avisos: ${e.message}`); try { await ctx.responder(m.key.remoteJid, `⚠️ Não consegui tratar sua mensagem (${motivoAviso(e)}). Nada foi alterado; tente de novo daqui a pouco. Para ver o que espera você, mande *status*.`); } catch { /* ignora */ } }
+        catch (e) { log(`! avisos: ${e.message}`); try { await responderDireto(`⚠️ Não consegui confirmar o resultado (${motivoAviso(e)}). Confira o status antes de repetir o pedido.`); } catch { /* ignora */ } }
       },
       onVoto: async (opcao, jid, ctx) => {
         const dono = destino();
@@ -193,7 +206,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
         await entregarResposta(await aoReceber(msg, responderDireto), responderDireto);
       } catch (e) {
         log(`! avisos: ${e.message}`);
-        try { await cli.sendMessage(msg.from, `⚠️ Não consegui tratar sua mensagem (${motivoAviso(e)}). Nada foi alterado; tente de novo daqui a pouco. Para ver o que espera você, mande *status*.`); } catch { /* ignora */ }
+        // A identidade e o cliente podem ter mudado durante a falha.
       }
     });
     // voto em enquete (botões de verdade não funcionam mais no WhatsApp Web; enquete funciona)
@@ -475,6 +488,6 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
 
   restaurarPendentes();
   if (A.ativo) iniciar();
-  return { resumoEntrega: () => ({...entregas,lotes:lotes.size,pendentes:pendentes.size,conectado:estaPronto(),historico:(Array.isArray(A.historicoEntrega)?A.historicoEntrega:[]).slice(-120).reverse().map(i=>({em:i.em,situacao:i.situacao,tipos:(Array.isArray(i.tipos)?i.tipos:[]).map(categoriaAviso),privado:!!i.privado,quantidade:i.quantidade}))}), origemPesquisa, entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
+  return { resumoEntrega: () => ({...entregas,lotes:lotes.size,pendentes:pendentes.size,conectado:estaPronto(),historico: caixaAvisos.listar() }), moverNotificacao: caixaAvisos.mover, origemPesquisa, entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
 }
 module.exports = { criarAvisos, TIPOS };

@@ -24,7 +24,7 @@ function conferirSenha(senha, reg) {
 }
 
 const fluxo = require('./fluxo');
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
+function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const catalogoDocumentos = require('./painel-documentos').criarCatalogo({base,estado});
   const PASTA = path.join(base, 'painel-web');
@@ -140,6 +140,12 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     { chave: 'banco', nome: 'Do banco' }, { chave: 'nota', nome: 'De nota' }, { chave: 'manual', nome: 'Anotado à mão' },
     { chave: 'vinculado', nome: 'Com vínculo' }, { chave: 'sem-vinculo', nome: 'Sem vínculo' }, { chave: 'sem-categoria', nome: 'Sem categoria' },
   ];
+  const exposicaoGasto = (g) => ({
+      id: g.id, dia: g.dia, valor: brl(g.valor), cat: g.cat, desc: String(g.desc || '').slice(0, 80),
+      estab: String(g.estab || g.loja || '').slice(0, 80), cartao: String(g.cartao || '').slice(0, 30), empresa: String(g.empresa || '').slice(0, 60), ramo: String(g.ramo || '').slice(0, 60), detalhe: String(g.detalhe || '').slice(0, 160),
+      banco: !!g.banco, nota: !!g.nota, manual: !g.banco && !g.nota, confirmado: !!g.confirmado,
+      pluggyId: g.pluggyId || null, documento: g.documento || null, vinculo: g.vinculo || null,
+  });
   /** Lista da aba Gastos. Os filtros vêm da URL (/api/dados?gastosMes=...&gastosCat=...). */
   function gastosDoPainel(p = {}) {
     const todos = ((estado.extras && estado.extras.gastos) || []).filter((g) => g && Number.isFinite(Number(g.valor)));
@@ -168,12 +174,6 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       if (texto) return semAcento([g.desc, g.estab, g.loja, g.empresa, g.ramo, g.cat, g.detalhe].filter(Boolean).join(' ')).includes(texto);
       return true;
     }).sort((a, b) => String(b.dia || '').localeCompare(String(a.dia || '')) || (Number(b.id) || 0) - (Number(a.id) || 0));
-    const item = (g) => ({
-      id: g.id, dia: g.dia, valor: brl(g.valor), cat: g.cat, desc: String(g.desc || '').slice(0, 80),
-      estab: String(g.estab || g.loja || '').slice(0, 80), cartao: String(g.cartao || '').slice(0, 30), empresa: String(g.empresa || '').slice(0, 60), ramo: String(g.ramo || '').slice(0, 60), detalhe: String(g.detalhe || '').slice(0, 160),
-      banco: !!g.banco, nota: !!g.nota, manual: !g.banco && !g.nota, confirmado: !!g.confirmado,
-      pluggyId: g.pluggyId || null, documento: g.documento || null, vinculo: g.vinculo || null,
-    });
     const porCat = new Map();
     for (const g of filtrados) { const c = porCat.get(g.cat) || { cat: g.cat, valor: 0, itens: 0 }; c.valor = brl(c.valor + Number(g.valor)); c.itens++; porCat.set(g.cat, c); }
     const porPagina = Math.min(200, Math.max(1, Math.trunc(Number(p.gastosPorPagina)) || GASTOS_POR_PAGINA));
@@ -188,7 +188,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       texto: `${x.n}. ${real(x.valor)} — ${String(x.desc || '').slice(0, 60)} (${x.data})`,
     }));
     return {
-      itens: fatia.map(item), total: filtrados.length, totalValor: brl(filtrados.reduce((s, g) => s + Number(g.valor), 0)),
+      itens: fatia.map(exposicaoGasto), total: filtrados.length, totalValor: brl(filtrados.reduce((s, g) => s + Number(g.valor), 0)),
       pagina, porPagina, paginas, todos: todosItens,
       filtros: { de, ate, mes, cat, tipo, texto, cartao },
       filtrosDisponiveis: {
@@ -206,13 +206,20 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
   function tarefasPainel() {
     return require('./painel-trabalho').tarefasDoEstado(estado, melhoriasLista());
   }
-  function buscarPainel(q) {
-    const busca = String(q || '').trim().slice(0, 80);
-    if (busca.length < 2) return { resultados: [], total: 0 };
-    return require('./painel-trabalho').buscar({ q: busca, dia: casa ? casa.dados() : null,
-      gastos: gastosDoPainel({ gastosTexto: busca, gastosPorPagina: 30 }), melhorias: melhoriasLista(),
-      compromissos: estado.compromissos?.itens || [], tarefas: tarefasPainel(), documentos: catalogoDocumentos.listar().itens });
+  function buscarPainel(p) {
+    const q = String(p.q || '').trim().slice(0, 80);
+    if (q.length < 2) return { resultados: [], total: 0 };
+    const avisos = (entregaAvisos()?.historico || []).map((i) => ({
+      ...i, tipos: (i.tipos || []).map((chave) => tiposAvisos[chave] || chave),
+    }));
+    return require('./painel-trabalho').buscar({
+      q, dominio: p.dominio, pagina: p.pagina, ordem: p.ordem, dia: casa ? casa.dados() : null,
+      gastos: { itens: (estado.extras?.gastos || []).filter((g) => g && Number.isFinite(Number(g.valor))).map(exposicaoGasto) },
+      melhorias: melhoriasLista(), compromissos: estado.compromissos?.itens || [], tarefas: tarefasPainel(),
+      documentos: catalogoDocumentos.listar().itens, avisos,
+    });
   }
+
   async function dados(p = {}) {
     const ms = mesesAtras(6);
     const gastos = (estado.extras && estado.extras.gastos) || [];
@@ -357,7 +364,20 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       stream.on('error',()=>{if(!res.headersSent)json(res,404,{erro:'Relatório indisponível.'});else res.destroy();});
       res.on('close',()=>stream.destroy());return;
     }
-    if (url.pathname === '/api/busca' && req.method === 'GET') return json(res, 200, buscarPainel(url.searchParams.get('q')));
+    if (url.pathname === '/api/busca' && req.method === 'GET') return json(res, 200, buscarPainel(Object.fromEntries(url.searchParams)));
+    const gastoId = url.pathname.match(/^\/api\/gastos\/([1-9]\d*)$/)?.[1];
+    if (gastoId && req.method === 'GET') {
+      const g = (estado.extras?.gastos || []).find((i) => i && String(i.id) === gastoId && Number.isFinite(Number(i.valor)));
+      return g ? json(res, 200, { gasto: exposicaoGasto(g) }) : json(res, 404, { erro: 'Gasto indisponível.' });
+    }
+    if (url.pathname === '/api/notificacoes' && req.method === 'POST') {
+      if (!moverNotificacao) return json(res, 503, { erro: 'Central de notificações indisponível.' });
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      let c;
+      try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      if (!c || !moverNotificacao(c.id, c.acao)) return json(res, 400, { erro: 'Notificação ou ação indisponível.' });
+      return json(res, 200, { ok: true, texto: 'Notificação atualizada.' });
+    }
     if (url.pathname === '/api/agenda' && req.method === 'GET') {
       if (!agenda) return json(res, 503, { erro: 'Agenda indisponível.' });
       return json(res, 200, { itens: agenda.listar() });

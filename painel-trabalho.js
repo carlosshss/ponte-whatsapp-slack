@@ -14,25 +14,61 @@ function tarefasDoEstado(estado, melhorias = []) {
     em: i.em || null, ativo: !['aplicada','descartada'].includes(i.estado), destino: 'melhorias/' + (['aplicada','descartada'].includes(i.estado) ? 'historico/' + i.id : 'em-andamento/' + i.id) });
   return tarefas.sort((a,b) => Number(b.ativo) - Number(a.ativo) || (new Date(b.em || 0).getTime() || 0) - (new Date(a.em || 0).getTime() || 0)).slice(0,100);
 }
-function buscar({q, dia, gastos, melhorias = [], compromissos = [], tarefas = [], documentos = []}) {
+const DOMINIOS = [
+  ['dinheiro', 'Dinheiro'], ['casa', 'Casa e compras'], ['agenda', 'Agenda'],
+  ['tarefas', 'Tarefas e melhorias'], ['documentos', 'Documentos'], ['avisos', 'Notificações'],
+];
+
+function buscar({ q, dia, gastos, melhorias = [], compromissos = [], tarefas = [], documentos = [], avisos = [], dominio, pagina = 1, ordem }) {
   const termos = normalizar(q).split(/\s+/).filter(Boolean);
   if (normalizar(q).length < 2 || !termos.length) return { resultados: [], total: 0 };
   const resultados = [];
-  const incluir = (tipo, titulo, detalhe, destino, filtro = '', pronto = false) => {
-    titulo = curto(titulo); detalhe = curto(detalhe, 180);
-    if (titulo && (pronto || termos.every(t => normalizar(titulo + ' ' + detalhe).includes(t)))) resultados.push({tipo, titulo, detalhe, destino, filtro: curto(filtro,60)});
+  const incluir = (grupo, tipo, titulo, detalhe, destino, filtro = '', em = null) => {
+    titulo = curto(titulo);
+    detalhe = curto(detalhe, 180);
+    if (titulo && termos.every((t) => normalizar([titulo, detalhe, tipo].join(' ')).includes(t))) {
+      resultados.push({ grupo, tipo, titulo, detalhe, destino, filtro: curto(filtro, 80), em });
+    }
   };
-  for (const g of gastos?.itens || []) incluir('Gasto', g.desc || g.estab || 'Gasto', [g.dia, g.cat, moeda(g.valor), g.estab].filter(Boolean).join(' · '), 'dinheiro/gastos', q, true);
-  for (const [lista, tipo] of [[dia?.contas?.aPagar,'Conta a pagar'],[dia?.contas?.aReceber,'Entrada prevista'],[dia?.contas?.feitas,'Conta registrada']])
-    for (const i of lista || []) incluir(tipo, i.nome, [i.data, moeda(i.valor)].filter(Boolean).join(' · '), 'dinheiro/contas');
-  for (const i of dia?.estoque || []) incluir('Produto', i.nome, [i.marca,i.estado].filter(Boolean).join(' · '), 'casa/estoque', i.nome);
-  for (const i of dia?.precos || []) incluir('Preço monitorado', i.nome, i.texto || i.tipo, 'casa/precos');
-  for (const i of melhorias) incluir('Melhoria', i.titulo || i.texto, '#' + i.id + ' · ' + i.estado, 'melhorias/' + (['aplicada','descartada'].includes(i.estado) ? 'historico/' + i.id : 'em-andamento/' + i.id));
-  const agora = Date.now();
-  for (const i of compromissos) if (new Date(i.quando).getTime() >= agora-3600000 && new Date(i.quando).getTime() < agora+8*86400000) incluir('Agenda', i.texto, i.quando, 'hoje/agenda');
-  for (const i of tarefas) if (i.origem !== 'Melhoria') incluir(i.origem, i.titulo, i.id + ' · ' + i.situacao, 'hoje/tarefas');
-  for(const i of documentos)incluir(i.tipo==='relatorio'?'Relatório':'Documento',i.titulo,[i.data,i.situacao,i.formato].filter(Boolean).join(' · '),'hoje/documentos',i.titulo);
-  return { resultados: resultados.slice(0,60), total: resultados.length + Math.max(0, (gastos?.total || 0) - (gastos?.itens || []).length) };
+  for (const g of gastos?.itens || []) {
+    const titulo = g.desc || g.estab || 'Gasto';
+    const id = /^[1-9]\d*$/.test(String(g.id)) ? g.id : '';
+    incluir('dinheiro', 'Gasto', titulo, [g.dia, g.cat, moeda(g.valor), g.estab, g.cartao, g.empresa].filter(Boolean).join(' · '),
+      'dinheiro/gastos' + (id ? '/' + id : ''), id ? '' : titulo, g.dia);
+  }
+  for (const [lista, tipo] of [[dia?.contas?.aPagar, 'Conta a pagar'], [dia?.contas?.aReceber, 'Entrada prevista'], [dia?.contas?.feitas, 'Conta registrada']]) {
+    for (const i of lista || []) incluir('dinheiro', tipo, i.nome, [i.data, moeda(i.valor)].filter(Boolean).join(' · '),
+      'dinheiro/contas' + (i.n ? '/' + i.n : ''), '', i.data);
+  }
+  for (const i of dia?.estoque || []) incluir('casa', 'Produto', i.nome, [i.marca, i.estado].filter(Boolean).join(' · '), 'casa/estoque', i.nome);
+  for (const i of dia?.precos || []) incluir('casa', 'Preço monitorado', i.nome, i.texto || i.tipo, 'casa/precos', i.nome, i.ultimaBusca || null);
+  for (const i of melhorias) incluir('tarefas', 'Melhoria', i.titulo || i.texto, '#' + i.id + ' · ' + i.estado,
+    'melhorias/' + (['aplicada', 'descartada'].includes(i.estado) ? 'historico/' : 'em-andamento/') + i.id, '', i.em);
+  for (const i of compromissos) {
+    if (Number.isFinite(new Date(i.quando).getTime())) incluir('agenda', 'Agenda', i.texto,
+      [new Date(i.quando).toLocaleDateString('pt-BR'), i.local, i.tipo].filter(Boolean).join(' · '),
+      'hoje/agenda' + (i.id ? '/' + i.id : ''), '', i.quando);
+  }
+  for (const i of tarefas) {
+    if (i.origem !== 'Melhoria') incluir('tarefas', i.origem, i.titulo, i.id + ' · ' + i.situacao, 'hoje/tarefas', i.id, i.em);
+  }
+  for (const i of documentos) incluir('documentos', i.tipo === 'relatorio' ? 'Relatório' : 'Documento', i.titulo,
+    [i.data, i.situacao, i.formato].filter(Boolean).join(' · '), 'hoje/documentos', i.titulo, i.data);
+  for (const i of avisos) incluir('avisos', 'Notificação', (i.tipos || []).join(' · '), i.situacao,
+    'robo/notificacoes', (i.tipos || []).join(' '), i.em);
+
+  const grupos = DOMINIOS.map(([chave, nome]) => ({ chave, nome, total: resultados.filter((r) => r.grupo === chave).length }));
+  const recorte = grupos.some((g) => g.chave === dominio) ? resultados.filter((r) => r.grupo === dominio) : resultados;
+  const trecho = normalizar(q);
+  const prioridade = (r) => normalizar(r.titulo) === trecho ? 0 : normalizar(r.titulo).includes(trecho) ? 1 : 2;
+  const data = (r) => (r.em && new Date(r.em).getTime()) || 0;
+  const porNome = (a, b) => a.titulo.localeCompare(b.titulo, 'pt-BR');
+  const porData = (a, b) => data(b) - data(a);
+  const porRelevancia = (a, b) => prioridade(a) - prioridade(b) || porData(a, b);
+  recorte.sort((a, b) => (ordem === 'titulo' ? porNome(a, b) : ordem === 'recentes' ? porData(a, b) : porRelevancia(a, b)) || porNome(a, b) || a.destino.localeCompare(b.destino));
+  const porPagina = 20, paginas = Math.max(1, Math.ceil(recorte.length / porPagina));
+  pagina = Math.max(1, Math.min(paginas, Math.trunc(Number(pagina)) || 1));
+  return { resultados: recorte.slice((pagina - 1) * porPagina, pagina * porPagina), total: recorte.length, grupos, pagina, paginas };
 }
 function metricasWhatsApp(estado) {
   const itens=estado.pedidosDiretos?.itens||[];
