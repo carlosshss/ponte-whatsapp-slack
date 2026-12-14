@@ -6381,22 +6381,47 @@ test('P0 W02: complemento usa contexto e limpeza não chama a IA', async () => {
 });
 
 
-test.skip('P0 W06: documento do cofre solicitado no balcão não é enviado ao grupo', async () => {
+test('P0 W06/W07: documento do cofre exige autorização e nunca desvia ao grupo', async () => {
   const { criarAgente } = require('./agente');
   const { definirRemoto } = require('./rascunho');
   const arquivo = { nome: 'ficticio.pdf', caminho: '/ficticio.pdf', mimetype: 'application/pdf' };
-  const enviados = [], textos = [];
-  const agente = criarAgente({ cfg: {}, estado: {}, salvarEstado() {}, log() {},
-    cofre: { resumo: () => [], pegar: () => ({ id: '1', titulo: 'arquivo fictício', conteudo: '', arquivos: [arquivo] }) },
-    wa: { sendMessage: async () => { throw new Error('arquivo não deve sair no grupo'); } } });
+  const enviados = [], textos = [], estado = {};
+  let grupo=0;
+  const origem='avisos:dono-teste';
+  const resumo={id:'1',tipo:'documento',titulo:'arquivo fictício',criado:'2026-12-14',arquivos:1};
+  const agente = criarAgente({ cfg: {}, estado, salvarEstado() {}, log() {},
+    cofre: { resumo: () => [resumo], pegar: () => ({ id: '1', titulo: resumo.titulo, conteudo: '', arquivos: [arquivo] }) },
+    wa: { sendMessage: async () => { grupo++; throw new Error('arquivo não deve sair no grupo'); } } });
   definirRemoto(async () => JSON.stringify({ acoes: [{ acao: 'entregar', itens: ['1'] }] }));
+  const responder=async texto=>{textos.push(texto);return true;};
+  const enviarArquivo=async f=>{enviados.push(f);return true;};
+  async function confirmar(codigo, opcoes) {
+    assert.equal(agente.confirmacaoDireta('confirmar operação '+codigo,responder,origem,()=>true,opcoes),true);
+    const id=estado.pedidosDiretos.itens.at(-1).id;
+    for(let i=0;i<100;i++){
+      const p=estado.pedidosDiretos.itens.find(x=>x.id===id);
+      if(p && !['fila','rodando'].includes(p.situacao))return p;
+      await new Promise(setImmediate);
+    }
+    assert.fail('Confirmação não terminou');
+  }
   try {
-    await agente.pedidoLivre('mande o documento 1', async (texto) => { textos.push(texto); return true; }, 'dono',
-      async (f) => { enviados.push(f); return true; });
-    assert.deepEqual(enviados, [arquivo]);
-    assert.deepEqual(textos, []);
-    await agente.pedidoLivre('mande o documento 1', async (texto) => { textos.push(texto); return true; }, 'dono');
-    assert.match(textos[0], /não foi encaminhado ao grupo/);
+    await agente.pedidoLivre('mande o documento 1',responder,origem,enviarArquivo,origem);
+    assert.deepEqual(enviados,[]);
+    const codigo=textos.at(-1).match(/confirmar operação ([a-f0-9]{8})/)[1];
+    await confirmar(codigo,{enviarArquivo});
+    assert.deepEqual(enviados,[arquivo]);
+    assert.equal(estado.historicoAutorizacoes.at(-1).situacao,'atendida');
+    await confirmar(codigo,{enviarArquivo});
+    assert.equal(enviados.length,1);
+    await agente.pedidoLivre('mande o documento 1',responder,origem,null,origem);
+    const novo=textos.at(-1).match(/confirmar operação ([a-f0-9]{8})/)[1];
+    const falha=await confirmar(novo,{});
+    assert.equal(falha.situacao,'parcial');
+    assert.equal(estado.historicoAutorizacoes.at(-1).situacao,'indeterminada');
+    assert.match(textos.at(-1),/não foi encaminhado ao grupo/);
+    assert.equal(enviados.length,1);
+    assert.equal(grupo,0);
   } finally { definirRemoto(null); }
 });
 
