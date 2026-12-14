@@ -55,7 +55,12 @@ function periodo(p,agora,tipo) {
   return {de:iso(de),ate:iso(ate)};
 }
 function interpretar(texto,ultimoTipo=null) {
-  const t=limpar(String(texto||'')).replace(/[?!.]+$/,'').trim();
+  const t=limpar(String(texto||'')).replace(/[?!.]+$/,'').trim()
+    .replace(/\b(?:na|durante a) semana passada\b/g,'semana passada')
+    .replace(/\b(?:na|durante a) proxima semana\b/g,'proxima semana')
+    .replace(/\b(?:no|durante o) mes passado\b/g,'mes passado')
+    .replace(/\b(?:no|durante o) proximo mes\b/g,'proximo mes')
+    .replace(/\b(?:nos|durante os) ultimos sete dias\b/g,'nos ultimos 7 dias');
   const regras=[
     ['gastos',new RegExp('^(?:quanto (?:eu )?(?:ja )?gastei|(?:meus |os )?gastos|quanto foi (?:o )?gasto|quanto (?:eu )?desembolsei) (?:de (?=hoje|ontem|anteontem))?'+P+'$')],
     ['agenda',new RegExp('^(?:o que (?:eu )?tenho (?:marcado|agendado|pra fazer|para fazer)|(?:minha )?agenda|(?:meus |os )?(?:compromissos|lembretes)|o que (?:tem|ha) marcado) (?:de (?=hoje|ontem|anteontem|amanha))?'+P+'$')],
@@ -262,7 +267,17 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
   function consultar(texto,origem=null) {
     const h=agora();
     const partes=interpretarComposto(texto);
-    if(!partes)return consultarUnica(texto,origem,h);
+    if(!partes){
+      // Uma falha do provedor local não deve cair na IA como se a consulta não existisse.
+      const contexto=obter(origem,h.getTime());
+      const c=interpretar(texto,contexto?.ativa);
+      try { return consultarUnica(texto,origem,h); }
+      catch (erro) {
+        if(!c)throw erro;
+        limparTipo(origem,c.tipo,h.getTime());
+        return 'Não consegui ler os dados de '+c.tipo+'. Nenhum valor foi presumido. Tente novamente.';
+      }
+    }
     // Mesma referência de data para toda a mensagem. Só a última consulta de
     // cada assunto fica aberta; o usuário pode alternar assuntos explicitamente.
     const respostas=[];
