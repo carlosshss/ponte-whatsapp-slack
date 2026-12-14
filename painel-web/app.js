@@ -700,7 +700,6 @@ function abaDinheiro(d) {
   if (v) {
     const mostrar = n => numeroDisponivel(n) ? reais(n) : 'Não disponível';
     const ln = (r, x) => el('div', { class: 'linha suave' }, el('span', {}, r), el('strong', {}, mostrar(x)));
-    o.push(el('h2', {}, 'Quanto posso gastar agora'));
     const bruto = numeroDisponivel(v.conta) && numeroDisponivel(v.guardado) ? v.conta + v.guardado : null;
     const reservas = Array.isArray(v.guardados) ? v.guardados : [];
     const faturasReservas = reservas.every(g => numeroDisponivel(g.fatura)) ? reservas.reduce((s,g)=>s+g.fatura,0) : null;
@@ -752,14 +751,15 @@ function abaDinheiro(d) {
         el('p',{class:'suave'},'Inclui reservas no cálculo; não é dinheiro liberado para saque agora.')),
       dobra('dinheiro-composicao','Ver contas, faturas e parcelas descontadas',composicao)));
   }
+  if (v) o.push(el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'Quanto posso gastar agora'), o.pop()));
   if (c && Array.isArray(c.aPagar)) {
     const itens = c.aPagar, total = totalConhecido(itens);
-    o.push(el('h2', {}, 'O que falta pagar'), el('div', { class: 'cartao' },
+    o.push(el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'O que falta pagar'), el('div', { class: 'cartao' },
       el('div', { class: 'linha' }, el('strong', {}, quantidade(itens.length, 'conta', 'contas') + ' em aberto'), el('strong', {}, total === null ? 'Não disponível' : reais(total))),
       c.atrasadas?.length ? el('p', { class: 'suave' }, quantidade(c.atrasadas.length, 'conta antiga', 'contas antigas') + ' sem marcação, fora desta soma.') : null,
-      el('p', { class: 'suave' }, 'Faturas do cartão e parcelas aparecem separadas, logo abaixo.'), atalho('dinheiro/contas', 'Ver e marcar como pagas')));
+      el('p', { class: 'suave' }, 'Faturas do cartão e parcelas aparecem separadas, logo abaixo.'), atalho('dinheiro/contas', 'Ver e marcar como pagas'))));
   }
-  if (blocoMes) o.push(el('h2', {}, 'Como o mês fecha'), blocoMes);
+  if (blocoMes) o.push(el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'Como o mês fecha'), blocoMes));
   if (d.banco.conectado) o.push(...blocoBanco(d.banco));
   if (c) {
     const ORIGEM = ORIGEM_CONTA;
@@ -767,7 +767,6 @@ function abaDinheiro(d) {
       linkConta(l,rot==='Recebi'?l.valor:-l.valor,'dia '+diaMes(l.data)+(ORIGEM[l.origem]?' · '+ORIGEM[l.origem]:'')),
       botao(rot,{acao:'pagar',id:l.n},{classe:'on',rotuloLongo:rot+': '+l.nome}));
     if (c.cartoes) o.push(...blocoCartoes(c.cartoes));
-    if (c.anteriores?.length) o.push(conferirMeses(c));
     o.push(el('h2', {}, 'Contas a pagar'));
     if (c.aPagar.length) {
       const hoje = new Date(), iso = hoje.getFullYear()+'-'+doisDigitos(hoje.getMonth()+1)+'-'+doisDigitos(hoje.getDate());
@@ -3005,6 +3004,8 @@ function dinheiroComAtalhos(d, parte, id) {
       if (no.textContent !== tituloSecao) secoes.get(grupo).push(el('h3', { class: 'dinheiro-subtitulo' }, [...no.childNodes]));
     } else secoes.get(grupo).push(no);
   }
+  // a conferência fica em Contas, depois do que ainda vai vencer
+  if (d.dia?.contas?.anteriores?.length) secoes.get('contas').push(conferirMeses(d.dia.contas));
   const secoesAtivas = secoes.get(atual);
   const conteudo = atual === 'projecao' ? [telaProjecao(d.dia && d.dia.projecao),fontesFinanceiras(d)] : atual === 'resumo' ? visaoDinheiro(d, secoesAtivas)
     : atual === 'financiamentos' ? telaFinanciamentos(d) : [...(secoesAtivas.length ? secoesAtivas : [el('p', { class: 'estado-vazio' }, 'Nenhum dado disponível nesta seção.')]), ...(['banco','cartoes'].includes(atual) ? [fontesFinanceiras(d)] : [])];

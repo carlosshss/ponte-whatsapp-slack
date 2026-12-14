@@ -799,3 +799,8 @@ button.total-extrato.ativo { border-color: var(--ok); box-shadow: inset 0 0 0 1p
   .contexto-pagina .botao-tema, .contexto-pagina .caminho-painel { display: none; }
   .subnav.paginas { flex-wrap: wrap; overflow-x: visible; }
 }
+
+.bloco-pergunta { align-self: start; min-width: 0; }
+.bloco-pergunta > h2 { margin: 0 0 8px; }
+.bloco-pergunta > .cartao { margin: 0; }
+.bloco-pergunta .cartao > .bt, .bloco-pergunta .cartao > a { margin-top: 10px; }
