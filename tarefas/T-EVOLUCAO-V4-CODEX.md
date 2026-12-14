@@ -52,3 +52,9 @@ Para a validação posterior, usar os dois números com texto e áudio, alternar
 | Google Shopping | Pesquisa de produtos | Encaminha à loja vendedora |
 
 As quatro pesquisas usam as páginas oficiais e o estoque de ofertas observado pela Ponte. A configuração de APIs de afiliados, conta, frete, pagamento e pedido depende de credenciais e homologação específicas. O aplicativo não trata acesso de vendedor como permissão de compra.
+
+## Revisão de compras e pós-venda
+
+- Uma revisão registra uma cópia do carrinho. A confirmação vale por dez minutos naquela sessão ou conversa e exige a mesma revisão de carrinho e oferta.
+- O checkout assistido fornece links oficiais. O pagamento e a confirmação do marketplace ocorrem no site escolhido.
+- O painel anota o número do pedido informado pelo dono, acompanha código dos Correios e registra recebimento, devolução ou reembolso declarados. Conferência pelo marketplace, conciliação bancária e baixa no estoque exigem as respectivas fontes.

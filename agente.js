@@ -738,7 +738,8 @@ function criarAgente(d) {
       }
       if (m.type !== 'chat') continue;
       if (!m.isForwarded && !m._data?.isForwarded && !m.hasQuotedMsg) {
-        const r = d.consultaLocal?.(m.body, 'meu:' + grupoId) || await d.lembreteNatural?.(m.body);
+        const origem = 'meu:' + grupoId;
+        const r = d.consultaLocal?.(m.body, origem) || d.comandoCompras?.(m.body, origem) || await d.lembreteNatural?.(m.body);
         if (r) { tratadas.add(idDe(m)); await noGrupo(r, { citar: idDe(m) }); continue; }
       }
       const rapido = m.isForwarded || m._data?.isForwarded || m.hasQuotedMsg ? null : respostaRapida(m.body);
@@ -912,7 +913,8 @@ function criarAgente(d) {
       if (!ehAudio(m) || tratadas.has(idDe(m)) || m.isForwarded || m._data?.isForwarded || m.hasQuotedMsg) continue;
       const texto = transcricoes.get(idDe(m));
       if (!texto) continue;
-      const r = d.consultaLocal?.(texto, 'meu:' + grupoId) || await d.lembreteNatural?.(texto);
+      const origem = 'meu:' + grupoId;
+      const r = d.consultaLocal?.(texto, origem) || d.comandoCompras?.(texto, origem) || await d.lembreteNatural?.(texto);
       if (r) { tratadas.add(idDe(m)); await noGrupo(r, { citar: idDe(m) }); }
     }
     const pendentes = new Set(novas.filter((m) => !tratadas.has(idDe(m))).map(idDe));

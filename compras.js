@@ -1,6 +1,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
+const { acaoPedido, revisar, textoRevisao } = require('./compras-pedidos');
 
 const LOJAS = {
   mercadoLivre: {
@@ -43,6 +44,11 @@ function anuncio(link) {
     return loja ? { loja, url: url.origin + url.pathname } : null;
   } catch { return null; }
 }
+
+const rotuloPedido = (s) => ({
+  aguardando_autorizacao: 'Revisão pendente', checkout_assistido: 'Checkout assistido', pedido_anotado: 'Compra anotada',
+  expirado: 'Revisão vencida', cancelado: 'Revisão cancelada',
+})[s] || s;
 
 function criarCompras({ estado, salvarEstado, mercado, extras, contas, agora = Date.now }) {
   function dados() {
@@ -88,7 +94,7 @@ function criarCompras({ estado, salvarEstado, mercado, extras, contas, agora = D
 
   const acharOferta = (id) => ofertas().find((o) => o.id === id);
   const recente = (o, em = agora()) => !!o?.leitura && em - o.leitura < DIA && o.leitura <= em;
-  function carrinho() {
+  function carrinho(origem = null) {
     const c = dados();
     const grupos = new Map();
     let subtotal = 0, semPreco = 0, desatualizados = 0;
@@ -108,6 +114,7 @@ function criarCompras({ estado, salvarEstado, mercado, extras, contas, agora = D
     const livre = contas?.livre();
     return {
       itens, revisao: c.revisao, subtotal, semPreco, desatualizados,
+      pedidos: (c.pedidos || []).slice(-30).reverse().map((p) => revisar(p, origem, agora())),
       grupos: [...grupos.values()], total: null, disponivel: Number.isFinite(livre?.livre) ? Math.round(livre.livre * 100) : null,
       leituraSaldo: livre?.leituras?.saldo?.validaEm || null,
       capacidade: Object.entries(LOJAS).map(([id, l]) => ({ id, nome: l.nome, capacidade: id === 'google' ? 'Pesquisa' : 'Compra no site da loja' })),
@@ -124,10 +131,16 @@ function criarCompras({ estado, salvarEstado, mercado, extras, contas, agora = D
     };
   }
 
-  function acao(c) {
+  function acao(c, origem = null) {
     const erro = (texto) => ({ ok: false, texto });
     if (!c || typeof c.acao !== 'string') return erro('Ação de compras indisponível.');
     const atual = dados();
+    if (['preparar', 'autorizar', 'cancelarRevisao', 'pedidoAnotar', 'pedidoRecebido', 'pedidoDevolucao', 'pedidoReembolso'].includes(c.acao)) {
+      if (c.acao === 'preparar' && atual.revisao !== Number(c.revisao)) return erro('O carrinho mudou. Atualize antes de continuar.');
+      const { proximo, ...resultado } = acaoPedido(atual, c, origem, agora(), c.acao === 'autorizar' ? ofertas() : []);
+      if (proximo) salvar(proximo);
+      return resultado;
+    }
     if (atual.revisao !== Number(c.revisao)) return erro('O carrinho mudou. Atualize e confira os itens.');
     let proximo = { ...atual, itens: atual.itens.slice(), revisao: atual.revisao + 1 };
     let texto;
@@ -182,9 +195,34 @@ function criarCompras({ estado, salvarEstado, mercado, extras, contas, agora = D
       'Para mudar, escreva *carrinho quantidade 1 3* ou *carrinho tirar 1*.'].join('\n');
   }
 
-  function comando(t, bruto = t) {
+  function comando(t, bruto = t, origem = null) {
     if (/^(?:carrinho|meu carrinho)$/.test(t)) return textoCarrinho();
     const revisao = dados().revisao;
+    const nomeLoja = (k) => LOJAS[k]?.nome || 'Loja';
+    const listaPedidos = () => carrinho(origem).pedidos;
+    if (t === 'preparar compra') {
+      const r = acao({ acao: 'preparar', revisao }, origem);
+      const p = listaPedidos().find((i) => i.id === r.id);
+      return p ? textoRevisao(p, nomeLoja, dinheiro) + '\nPara abrir os anúncios, escreva *confirmar compra ' + p.id + '* em até 10 minutos.' : r.texto;
+    }
+    const confirmar = t.match(/^confirmar compra ([a-f0-9]{10})$/);
+    if (confirmar) {
+      const r = acao({ acao: 'autorizar', pedido: confirmar[1] }, origem);
+      return r.links?.length ? r.texto + '\n' + r.links.slice(0, 10).join('\n') + (r.links.length > 10 ? '\nOs demais anúncios estão no painel.' : '') : r.texto;
+    }
+    const cancelar = t.match(/^cancelar revisao ([a-f0-9]{10})$/);
+    if (cancelar) return origem ? acao({ acao: 'cancelarRevisao', pedido: cancelar[1] }, origem).texto : 'Peça o cancelamento diretamente no WhatsApp ou no painel.';
+    if (t === 'pedidos de compra') {
+      const linhas = listaPedidos().slice(0, 8).map((p) => '• ' + p.id + ' · ' + rotuloPedido(p.situacao));
+      return linhas.length ? ['*Pedidos de compra*', ...linhas, 'Consulte com *compra <ID>* ou abra Casa › Carrinho no painel.'].join('\n') : 'Nenhuma revisão registrada.';
+    }
+    const detalhe = t.match(/^compra ([a-f0-9]{10})$/);
+    if (detalhe) {
+      const p = listaPedidos().find((i) => i.id === detalhe[1]);
+      return p ? [textoRevisao(p, nomeLoja, dinheiro), rotuloPedido(p.situacao),
+        ...p.registros.map((r) => nomeLoja(r.loja) + ' · ' + r.numero + ' · ' + r.situacao.replaceAll('_', ' ')),
+      ].join('\n') : 'Revisão indisponível.';
+    }
     if (/^carrinho importar(?: (?:reposicao|estoque|lista))?$/.test(t)) return acao({ acao: 'importar', revisao }).texto;
     const mover = t.match(/^carrinho (?:tirar|remover) (\d+)$/);
     if (mover) return acao({ acao: 'remover', id: mover[1], revisao }).texto;

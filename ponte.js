@@ -1819,6 +1819,7 @@ async function iniciarSlack() {
     comandoGrupo: comandoGrupoReal,
     consultaLocal: consultaWhatsApp,
     lembreteNatural: (texto) => compromissos?.lembreteNatural(texto),
+    comandoCompras: (texto, origem) => compras?.comando(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), texto, origem),
     melhoriasAbertas: () => (melhorias ? melhorias.abertas() : []),
     aoVotarNoGrupo: async (opcao, perguntarNoGrupo) => {
       if (u.normalizarOpcao(opcao) === 'reiniciar agora') return agente.reiniciarPeloDono().then(() => true);
@@ -2029,6 +2030,8 @@ async function iniciarSlack() {
       if (/^comi\s+.{3,}/i.test(texto)) {
         return midia('refeicao', (r) => bemestar.registrarTexto(texto.replace(/^comi\s+/i, ''), r.autorizado));
       }
+      const compra = compras?.comando(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), texto, responderDireto.origemPesquisa);
+      if (compra) return compra;
       const cmd = await comandoGrupoTeste(texto);
       if (cmd === true) return null; // o comando já respondeu por conta própria
       if (cmd) return anotar(cmd);

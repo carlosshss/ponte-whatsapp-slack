@@ -1092,6 +1092,54 @@ async function buscarCompras(q) {
   }
   recarregarTelaCompras();
 }
+function revisoesDeCompra(c, loja, fazer) {
+  const rotulos = { aguardando_autorizacao: 'Para revisar', checkout_assistido: 'Checkout assistido', expirado: 'Revisão vencida',
+    pedido_anotado: 'Compra anotada', cancelado: 'Revisão cancelada', anotado: 'Pedido anotado', recebido: 'Recebido',
+    devolucao_pendente: 'Devolução pendente', reembolso_anotado: 'Reembolso anotado' };
+  const estadosComLinks = new Set(['checkout_assistido', 'pedido_anotado']);
+  const cards = (c.pedidos || []).map((p) => {
+    const seletor = campo('pedido-loja-' + p.id, 'select', { 'aria-label': 'Loja do comprovante' });
+    const lojas = [...new Set(p.itens.map((i) => i.oferta.loja))];
+    seletor.append(...lojas.map((k) => el('option', { value: k }, loja.get(k))));
+    seletor.value = rascunhos.get(seletor.dataset.foco) || lojas[0];
+    const numero = campo('pedido-numero-' + p.id, 'input', { maxlength: 48, placeholder: 'Número do comprovante' });
+    const rastreio = campo('pedido-rastreio-' + p.id, 'input', { maxlength: 13, placeholder: 'Código dos Correios (opcional)' });
+    const registros = (p.registros || []).map((r) => {
+      const corpo = { pedido: p.id, registro: r.id };
+      return el('article', { class: 'item' },
+        el('div', { class: 'linha' }, el('strong', {}, loja.get(r.loja) + ' · ' + r.numero), etiqueta(rotulos[r.situacao] || r.situacao, 'neutro')),
+        el('div', { class: 'botoes' },
+          r.rastreio ? linkExterno('https://rastreamento.correios.com.br/app/index.php?objetos=' + encodeURIComponent(r.rastreio), 'Rastrear nos Correios', 'bt') : null,
+          r.situacao === 'anotado' ? fazer('Confirmar recebimento', 'pedidoRecebido', corpo, { pergunta: 'Você recebeu os produtos desse pedido?' }) : null,
+          ['anotado', 'recebido'].includes(r.situacao) ? fazer('Acompanhar devolução', 'pedidoDevolucao', corpo) : null,
+          r.situacao === 'devolucao_pendente' ? fazer('Anotar reembolso', 'pedidoReembolso', corpo, { pergunta: 'Você confirmou o reembolso com a loja ou no extrato?' }) : null));
+    });
+    return el('article', { class: 'item' },
+      el('div', { class: 'linha' }, el('strong', {}, 'Revisão ' + p.id), etiqueta(rotulos[p.situacao] || p.situacao, 'neutro')),
+      dobra('revisao-' + p.id, 'Ver itens e etapas',
+        lista(p.itens.map((i) => el('div', { class: 'item' },
+          el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.qtd + ' × ' + (i.oferta.nome || i.nome)),
+            el('span', {}, reais((i.qtd * i.oferta.preco) / 100))),
+          el('p', { class: 'suave' }, [loja.get(i.oferta.loja), i.oferta.similar ? 'Anúncio similar' : '', i.oferta.leitura ? 'Conferido ' + quandoLeitura(i.oferta.leitura) : 'Sem conferência recente'].filter(Boolean).join(' · ')),
+          i.oferta.url ? linkExterno(i.oferta.url, 'Abrir anúncio oficial', 'bt') : null))),
+        registros.length ? lista(registros) : null,
+        estadosComLinks.has(p.situacao) ? dobra('anotar-' + p.id, 'Anotar uma compra feita na loja',
+          el('div', { class: 'campos' }, el('label', {}, 'Loja', seletor), el('label', {}, 'Número do pedido', numero),
+            el('label', {}, 'Rastreio dos Correios', rastreio)),
+          botao('Registrar comprovante', () => ({ acao: 'pedidoAnotar', pedido: p.id, loja: seletor.value, numero: numero.value, rastreio: rastreio.value }),
+            { rota: '/api/compras', chave: 'pedido-registrar-' + p.id, aoDar: () => limparCampos(numero, rastreio) })) : null,
+        el('div', { class: 'botoes' },
+          p.podeAutorizar ? fazer('Liberar anúncios para checkout', 'autorizar', { pedido: p.id },
+            { classe: 'on', pergunta: 'Abrir os anúncios desta revisão? Confira frete, variante, estoque, prazo e valor final na loja.' }) : null,
+          ['aguardando_autorizacao', 'checkout_assistido', 'expirado'].includes(p.situacao) ?
+            fazer('Cancelar revisão', 'cancelarRevisao', { pedido: p.id }, { pergunta: 'Cancelar esta revisão local?' }) : null)));
+  });
+  return secao('revisoes-compra', 'Revisão e pedidos',
+    el('p', { class: 'suave' }, 'Você conclui a compra, o pagamento e a devolução no site da loja. Use esta seção para revisar itens e acompanhar o que registrar.'),
+    c.itens.length ? fazer('Preparar revisão', 'preparar', {}, { classe: 'on' }) : null,
+    cards.length ? lista(cards) : vazio('Nenhuma revisão registrada.'));
+}
+
 function abaCarrinho() {
   const { dados: c, erro } = painelCompras;
   const consultarNovamente = el('button', { type: 'button', onclick: () => carregarCompras() }, 'Atualizar carrinho');
@@ -1145,7 +1193,10 @@ function abaCarrinho() {
           atalho('dinheiro/resumo', 'Ver estimativa'))),
       el('div', { class: 'botoes' }, fazer('Importar lista de reposição', 'importar'), atalho('casa/lista', 'Abrir reposição')),
       dobra('carrinho-novo', 'Adicionar item', el('div', { class: 'campos' }, el('label', {}, 'Produto', nome), el('label', {}, 'Quantidade', qtd)), adicionar),
-      itens.length ? lista(itens) : vazio('Nenhum item no carrinho.')),
+      itens.length ? lista(itens) : vazio('Nenhum item no carrinho.'),
+      c.grupos.length ? dobra('carrinho-subtotais', 'Subtotais por marketplace',
+        lista(c.grupos.map((g) => el('div', { class: 'item linha' }, el('strong', {}, loja.get(g.loja)),
+          el('span', {}, reais(g.subtotal / 100) + ' · ' + quantidade(g.itens, 'unidade', 'unidades')))))) : null),
     secao('pesquisar-lojas', 'Comparar lojas',
       el('form', { class: 'busca-form', onsubmit: (ev) => { ev.preventDefault(); buscarCompras(q.value); } },
         q, el('button', { type: 'submit', class: 'on' }, 'Pesquisar')),
@@ -1154,6 +1205,7 @@ function abaCarrinho() {
       r?.situacao === 'pronta' ? el('div', {},
         ofertas?.length ? lista(ofertas) : vazio('Nenhuma oferta acompanhada corresponde à busca.'),
         el('div', { class: 'botoes' }, (r.links || []).map((l) => linkExterno(l.url, l.nome, 'bt')))) : null),
+    revisoesDeCompra(c, loja, fazer),
   ];
 }
 

@@ -386,14 +386,14 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     if (url.pathname === '/api/compras' && req.method === 'GET') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
       const termo = url.searchParams.get('q');
-      return json(res, 200, termo === null ? compras.carrinho() : compras.buscar(termo) || { ofertas: [], links: [] });
+      return json(res, 200, termo === null ? compras.carrinho('painel:' + s.id) : compras.buscar(termo) || { ofertas: [], links: [] });
     }
     if (url.pathname === '/api/compras' && req.method === 'POST') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       let c;
       try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
-      const r = compras.acao(c);
+      const r = compras.acao(c, 'painel:' + s.id);
       return json(res, r.ok ? 200 : 400, r.ok ? r : { erro: r.texto });
     }
     if (url.pathname === '/api/conversas' && req.method === 'POST') {

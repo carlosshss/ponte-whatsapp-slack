@@ -1,0 +1,113 @@
+'use strict';
+
+const { createHash, randomBytes } = require('node:crypto');
+
+const EXPIRA = 10 * 60000;
+const LOJAS = new Set(['mercadoLivre', 'amazon', 'shopee']);
+const terminou = (p, agora) => p.situacao === 'cancelado' ||
+  (p.situacao === 'aguardando_autorizacao' && p.expira <= agora) ||
+  (p.registros.length > 0 && p.registros.every((r) => ['recebido', 'reembolso_anotado'].includes(r.situacao)));
+const donoDe = (origem) => createHash('sha256').update(origem).digest('hex');
+const erro = (texto) => ({ ok: false, texto });
+const gravar = (proximo, texto, extra = {}) => ({ ok: true, texto, proximo, ...extra });
+
+function preparar(atual, origem, agora) {
+  if (!origem) return erro('Abra a revisão no painel ou envie o pedido diretamente pelo WhatsApp.');
+  const itens = atual.itens;
+  if (!itens.length || itens.some((i) => !i.oferta)) {
+    return erro('Selecione um anúncio para cada item antes de preparar a revisão da compra.');
+  }
+  const anteriores = atual.pedidos || [];
+  const anterioresAtivos = anteriores.filter((p) => p.revisao === atual.revisao && p.situacao !== 'cancelado' &&
+    (p.situacao !== 'aguardando_autorizacao' || p.expira > agora));
+  if (anterioresAtivos.length) return erro('Já existe uma revisão para este carrinho. Consulte os pedidos antes de abrir outra.');
+  const id = randomBytes(5).toString('hex');
+  const pedido = {
+    id, dono: donoDe(origem), revisao: atual.revisao, preparadoEm: agora, expira: agora + EXPIRA,
+    situacao: 'aguardando_autorizacao',
+    itens: itens.map((i) => ({ id: i.id, nome: i.nome, qtd: i.qtd, oferta: { ...i.oferta } })),
+    registros: [],
+  };
+  const pedidos = anteriores.slice();
+  if (pedidos.length >= 100) {
+    const antigo = pedidos.findIndex((p) => terminou(p, agora));
+    if (antigo < 0) return erro('Há 100 revisões em acompanhamento. Encerre uma revisão antiga para continuar.');
+    pedidos.splice(antigo, 1);
+  }
+  return gravar({ ...atual, pedidos: [...pedidos, pedido] }, 'Revisão ' + id + ' preparada. Confira os itens e as lojas antes de continuar.', { id });
+}
+
+function textoRevisao(p, nomeLoja, dinheiro) {
+  const linhas = p.itens.slice(0, 12).map((i) => `• ${i.qtd} × ${i.oferta.nome || i.nome} · ${nomeLoja(i.oferta.loja)} · ${dinheiro(i.qtd * i.oferta.preco)}`);
+  if (p.itens.length > 12) linhas.push('Confira os demais itens no painel.');
+  return [`*Revisão ${p.id}*`, ...linhas, 'Frete, estoque, prazo, descontos e valor final serão conferidos nas lojas.'].join('\n');
+}
+
+function acaoPedido(atual, c, origem, agora, ofertas) {
+  if (c.acao === 'preparar') return preparar(atual, origem, agora);
+  const p = (atual.pedidos || []).find((i) => i.id === String(c.pedido || ''));
+  if (!p) return erro('Pedido indisponível.');
+  const salvar = (mudancas, texto, extra) => {
+    const novo = { ...p, ...mudancas, atualizadoEm: agora };
+    return gravar({ ...atual, pedidos: atual.pedidos.map((i) => i === p ? novo : i) }, texto, extra);
+  };
+
+  if (c.acao === 'autorizar') {
+    if (!origem || p.dono !== donoDe(origem) || p.expira <= agora || p.situacao !== 'aguardando_autorizacao') {
+      return erro('Revisão vencida, já utilizada ou criada em outra sessão.');
+    }
+    if (p.revisao !== atual.revisao || p.itens.some((i) => !ofertas.some((o) => o.id === i.oferta.id && o.preco === i.oferta.preco && o.url === i.oferta.url))) {
+      return erro('O carrinho ou os anúncios mudaram. Cancele a revisão antiga e prepare outra.');
+    }
+    return salvar({ situacao: 'checkout_assistido', autorizadoEm: agora },
+      'Anúncios liberados. Revise as condições de compra no site de cada loja.', { links: p.itens.map((i) => i.oferta.url) });
+  }
+  if (c.acao === 'cancelarRevisao') {
+    if (!['aguardando_autorizacao', 'checkout_assistido'].includes(p.situacao)) return erro('Esta revisão já tem um pedido anotado.');
+    return salvar({ situacao: 'cancelado' }, 'Revisão local cancelada. Confira pedidos já realizados diretamente na loja.');
+  }
+  if (c.acao === 'pedidoAnotar') {
+    if (!['checkout_assistido', 'pedido_anotado'].includes(p.situacao)) return erro('Abra o checkout assistido antes de anotar um pedido.');
+    const loja = String(c.loja || '');
+    const numero = String(c.numero || '').trim().toUpperCase();
+    const rastreio = String(c.rastreio || '').trim().toUpperCase();
+    if (!LOJAS.has(loja) || !p.itens.some((i) => i.oferta.loja === loja) || !/^[A-Z0-9][A-Z0-9 _-]{2,47}$/.test(numero)) {
+      return erro('Informe a loja da revisão e o número exibido no comprovante.');
+    }
+    if (rastreio && !/^[A-Z]{2}\d{9}[A-Z]{2}$/.test(rastreio)) return erro('Informe um código dos Correios ou deixe o rastreio em branco.');
+    if (atual.pedidos.some((pedido) => pedido.registros.some((r) => r.loja === loja && r.numero === numero))) {
+      return erro('Esse número de pedido já está registrado.');
+    }
+    if (p.registros.length >= 20) return erro('A revisão já tem 20 pedidos anotados.');
+    const r = { id: randomBytes(5).toString('hex'), loja, numero, rastreio: rastreio || null, situacao: 'anotado', em: agora };
+    return salvar({ registros: [...p.registros, r], situacao: 'pedido_anotado' }, 'Pedido anotado com base no comprovante informado.');
+  }
+  const registro = p.registros.find((r) => r.id === c.registro);
+  if (!registro) return erro('Compra anotada indisponível.');
+  let situacao, texto;
+  if (c.acao === 'pedidoRecebido' && registro.situacao === 'anotado') {
+    situacao = 'recebido';
+    texto = 'Recebimento registrado. Confira e atualize o estoque com o que chegou.';
+  } else if (c.acao === 'pedidoDevolucao' && ['recebido', 'anotado'].includes(registro.situacao)) {
+    situacao = 'devolucao_pendente';
+    texto = 'Devolução registrada para acompanhamento. Solicite a devolução no site da loja.';
+  } else if (c.acao === 'pedidoReembolso' && registro.situacao === 'devolucao_pendente') {
+    situacao = 'reembolso_anotado';
+    texto = 'Reembolso anotado. Confira o crédito na fatura ou no extrato.';
+  } else return erro('Ação indisponível para a situação deste pedido.');
+  const registros = p.registros.map((i) => i === registro ? { ...i, situacao, atualizadoEm: agora } : i);
+  return salvar({ registros }, texto);
+}
+
+function revisar(p, origem, agora) {
+  const { dono, ...dados } = p;
+  const autorizado = ['checkout_assistido', 'pedido_anotado'].includes(p.situacao);
+  return {
+    ...dados,
+    podeAutorizar: !!origem && donoDe(origem) === dono && p.situacao === 'aguardando_autorizacao' && p.expira > agora,
+    situacao: p.situacao === 'aguardando_autorizacao' && p.expira <= agora ? 'expirado' : p.situacao,
+    itens: dados.itens.map((i) => ({ ...i, oferta: { ...i.oferta, url: autorizado ? i.oferta.url : null } })),
+  };
+}
+
+module.exports = { acaoPedido, revisar, textoRevisao };
