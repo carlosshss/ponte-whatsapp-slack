@@ -77,14 +77,24 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
   async function integrar(p, master) {
     const task = 'chat-' + (p.edicao || p.id);
     const integra = path.join(pasta, task + '-' + master.slice(0, 12));
+    const ramo = 't/' + task;
+    const temRamo = async () => { try { await git(base, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + ramo); return true; } catch { return false; } };
+    // Tentativa anterior que morreu no meio deixa worktree sem branch: é lixo, começa de novo (T-0032).
+    if (!(await temRamo())) {
+      for (const velho of [integra, path.join(multi, task)]) {
+        if (!fs.existsSync(velho)) continue;
+        try { await git(base, 'worktree', 'remove', '--force', velho); } catch { fs.rmSync(velho, { recursive: true, force: true }); }
+      }
+      fs.rmSync(path.join(pasta, task + '.patch'), { force: true });
+    }
     if (!fs.existsSync(integra)) {
-      await git(base, 'worktree', 'add', '-b', 'publicacao/' + path.basename(integra), integra, master);
+      await git(base, 'worktree', 'add', '-B', 'publicacao/' + path.basename(integra), integra, master);
     }
     const coord = (...args) => executar(process.execPath, [path.join(integra, 'coordenador.js'), ...args], {
       cwd: integra, env: { ...process.env, PONTE_MULTI: multi, PONTE_TESTES_NO_S20: '1' }, timeout: 220000,
     });
     const patch = path.join(pasta, task + '.patch');
-    if (!fs.existsSync(path.join(multi, task, '.git'))) {
+    if (!(await temRamo())) {
       fs.writeFileSync(patch, await noS20('patch', p.edicao || p.id), { encoding: 'utf8', mode: 0o600 });
       await coord('importar', task, patch);
     }
