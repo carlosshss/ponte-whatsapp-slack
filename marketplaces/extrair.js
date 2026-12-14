@@ -68,7 +68,7 @@ const precoBrl = (s) => {
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 };
 function primeiroPreco(html) {
-  for (const m of String(html).matchAll(/<span[^>]*class=["'][^"']*\ba-offscreen\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/gi)) {
+  for (const m of String(html).matchAll(/<span[^>]*class=["'][^"']*offscreen[^"']*["'][^>]*>([\s\S]*?)<\/span>/gi)) {
     const p = precoBrl(m[1]); if (p !== null) return p;
   }
   return null;

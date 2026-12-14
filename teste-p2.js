@@ -426,7 +426,7 @@ test('C03 extração Amazon sem JSON-LD: lê blocos s-search-result e a página 
   assert.equal(o.length, 2, 'blocos sem título ficam de fora');
   assert.deepEqual([o[0].titulo, o[0].preco, o[0].link, o[0].reputacao], ['Café Pilão 500 g', 3549, 'https://www.amazon.com.br/dp/B0TESTE123', 4.8]);
   assert.equal(o[1].preco, 123450, 'lê milhar com ponto e vírgula decimal');
-  const p = extrairOfertas("<span id=\"productTitle\"> Café Pilão 500 g </span><div id=\"corePriceDisplay_desktop_feature_div\"><span class=\"a-price\"><span class=\"a-offscreen\">&nbsp;</span><span class=\"a-offscreen\">R$&nbsp;35,49</span></span></div><div id=\"availability\"> Em estoque <span>produto</span></div><span id=\"acrPopover\" title=\"4,8 de 5 estrelas\"></span><span class=\"a-icon-alt\">1,0 de 5 estrelas de outro produto</span>", 'https://www.amazon.com.br/dp/B0TESTE123');
+  const p = extrairOfertas("<span id=\"productTitle\"> Café Pilão 500 g </span><div id=\"corePriceDisplay_desktop_feature_div\"><span id=\"apex-pricetopay-accessibility-label\" class=\"aok-offscreen\"> R$&nbsp;35,49 </span><span class=\"a-price\"><span class=\"a-offscreen\">&nbsp;</span><span class=\"a-offscreen\">R$&nbsp;87,44</span></span></div><div id=\"availability\"> Em estoque <span>produto</span></div><span id=\"acrPopover\" title=\"4,8 de 5 estrelas\"></span><span class=\"a-icon-alt\">1,0 de 5 estrelas de outro produto</span>", 'https://www.amazon.com.br/dp/B0TESTE123');
   assert.equal(p.length, 1);
   assert.deepEqual([p[0].titulo, p[0].preco, p[0].disponivel, p[0].link, p[0].reputacao], ['Café Pilão 500 g', 3549, true, 'https://www.amazon.com.br/dp/B0TESTE123', 4.8]);
   const semPreco = extrairOfertas('<span id="productTitle">Sem preço</span>', 'https://www.amazon.com.br/dp/B0TESTE123');
