@@ -423,7 +423,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
   // Rede local: aceita o Host se for IP privado (192.168.x, 10.x, 172.16-31.x) ou o nome do PC; recusa origens fora da rede local.
   // Tailscale usa a faixa CGNAT 100.64.0.0/10 (e nomes *.ts.net no MagicDNS): vale como rede privada.
   const cgnat = (ip) => { const m = String(ip).match(/^100\.(\d+)\./); return !!m && Number(m[1]) >= 64 && Number(m[1]) <= 127; };
-  const ipPrivado = (ip) => cgnat(ip) || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(ip) || ip === '::1';
+  const ipPrivado = (ip) => ip === '::1' || (require('node:net').isIPv4(ip) && (cgnat(ip) || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(ip)));
   const limpaIp = (ip) => String(ip || '').replace(/^::ffff:/, '');
   const hostOk = (req) => {
     const h = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
@@ -433,14 +433,15 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
   };
 
   async function tratar(req, res) {
+    let ativacao = null;
     if (!acessoRemoto && (req.headers['cf-access-jwt-assertion'] || req.headers['cf-connecting-ip'])) return json(res,403,{erro:'Acesso externo desligado.',codigo:'acesso_remoto'});
     if (acessoRemoto) {
-      const ativacao = chaveRemota.ler();
+      ativacao = chaveRemota.ler();
       if (!ativacao) return json(res,403,{erro:'Acesso externo desligado.',codigo:'acesso_remoto'});
       const acesso = await acessoRemoto.autorizar(req);
       if (!acesso.ok || chaveRemota.ler()!==ativacao) return json(res, acesso.status || 403, {erro:'Acesso remoto não autorizado. Abra o endereço HTTPS e autentique-se no Cloudflare Access.', codigo:'acesso_remoto'});
     }
-    if (redeLocal && !ipPrivado(limpaIp(req.socket.remoteAddress)) && !https) { res.writeHead(403, cabecalhos()); return res.end('só rede local'); }
+    if (redeLocal && !ipPrivado(limpaIp(req.socket.remoteAddress))) { res.writeHead(403, cabecalhos()); return res.end('só rede local'); }
     if (!hostOk(req)) { res.writeHead(421, cabecalhos()); return res.end('host não permitido'); }
     const url = new URL(req.url, 'http://x');
     auditoria.observar(req, res);
@@ -462,6 +463,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
         let corpo;
         try { corpo = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
         if (!await login.validar(ip, corpo?.senha, reg, corpo?.codigo)) return json(res, 401, { erro: login.segundoFator ? 'Senha ou código incorreto. Use um código atual do autenticador.' : 'Senha incorreta.' });
+        if (acessoRemoto && chaveRemota.ler()!==ativacao) return json(res,403,{erro:'Acesso externo desligado ou alterado.',codigo:'acesso_remoto'});
         const anterior = cookieDe(req);
         const id = crypto.randomBytes(32).toString('hex'), csrf = crypto.randomBytes(24).toString('hex');
         if (!sessoes.criar(id, csrf, versaoSenha(reg), anterior)) return json(res, 503, { erro: 'Não consegui guardar a sessão. Tente novamente.' });

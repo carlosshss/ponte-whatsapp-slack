@@ -8623,3 +8623,19 @@ test('painel remoto: chave local ausente, inválida e revogada negam ativação'
     fs.writeFileSync(arq,'a'.repeat(64),{mode:0o600});assert.equal(c.ler(),'a'.repeat(64));assert.equal(c.desligar(),true);assert.equal(c.ler(),null);
   }finally{fs.rmSync(base,{recursive:true,force:true});}
 });
+
+test('painel local: cabeçalhos do Cloudflare não habilitam acesso externo',async()=>{
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{once}=require('node:events');
+  const {criarPainel,hashSenha}=require('./painel');
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),'painel-off-'));
+  fs.writeFileSync(path.join(base,'painel-senha.json'),JSON.stringify(hashSenha('senha-ficticia')));
+  let srv;
+  try{
+    srv=criarPainel({base,estado:{},salvarEstado(){},log(){},tiposAvisos:{},porta:0,totp:null}).iniciar();
+    if(!srv.listening)await once(srv,'listening');
+    const url='http://127.0.0.1:'+srv.address().port+'/api/sessao';
+    assert.equal((await fetch(url)).status,200);
+    assert.equal((await fetch(url,{headers:{'cf-connecting-ip':'203.0.113.1','x-forwarded-proto':'https'}})).status,403);
+    assert.equal((await fetch(url,{headers:{'cf-access-jwt-assertion':'falso'}})).status,403);
+  }finally{if(srv?.listening){srv.closeAllConnections?.();await new Promise(ok=>srv.close(ok));}fs.rmSync(base,{recursive:true,force:true});}
+});
