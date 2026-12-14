@@ -8,6 +8,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { AsyncLocalStorage } = require('node:async_hooks');
 const u = require('./util');
 const canais = require('./canais');
 const { acharClaude, perguntarAoClaude, temRemoto } = require('./rascunho');
@@ -271,7 +272,7 @@ function criarAgente(d) {
     // Uma ação principal: o toque (tela do menu ou enquete). Só a pergunta vai no texto, com uma
     // alternativa curta digitada; nada de repetir "responda aqui" quando já há botão.
     const toque = async () => {
-      if (destinoForcado) return false; // balcão: já é a mesma conversa, sem enquete
+      if (destinoDoPedido()) return false; // balcão: já é a mesma conversa, sem enquete
       if (m && d.telaConversa && (await d.telaConversa(c.apelido).catch(() => false))) return true;
       if (!d.perguntar) return false;
       return (await d.perguntar(`${c.apelido}: ${String(texto).replace(/\s+/g, ' ').slice(0, 110)}`, [`Sim ${c.apelido}`, `Não ${c.apelido}`]).catch(() => false)) === true;
@@ -282,7 +283,7 @@ function criarAgente(d) {
     await noGrupo(`❓ *${c.apelido}*: ${pergunta}\n_Pedido pelo ${de}._ ${dica} _Não sigo sem a sua decisão._`, { slack: true });
     // Sem botão, o texto é a única ação: aí a notificação do celular é o que faz tocar. Com botão, ela
     // empilharia duas notificações do mesmo evento no número de avisos.
-    if (!temToque && !destinoForcado && d.notificarWindows) d.notificarWindows(`WhatsApp: ${c.apelido} precisa de você`, texto);
+    if (!temToque && !destinoDoPedido() && d.notificarWindows) d.notificarWindows(`WhatsApp: ${c.apelido} precisa de você`, texto);
   }
 
   /**
@@ -329,15 +330,20 @@ function criarAgente(d) {
     return canais.portaDe(m && m.peloMenu ? 'avisos' : 'grupo');
   }
 
-  // Quando o pedido chega pelo número de avisos (balcão), a resposta sai por lá — não no grupo.
-  let destinoForcado = null;
+  // Contexto por pedido: tarefas concorrentes do Meu, Slack e avisos não compartilham destino.
+  const contextoResposta = new AsyncLocalStorage();
+  const destinoDoPedido = () => {
+    const contexto = contextoResposta.getStore();
+    return contexto && contexto.ativo ? contexto.responder : null;
+  };
 
   /** rapida: { sim, nao, livre } = o comando que um "sim"/"não" (ou o próximo texto) do dono significa. Vale só enquanto esta for a ÚLTIMA mensagem da ponte no grupo. soGrupo: nunca desvia para o número de avisos.
    *  Devolve o desfecho real: { canal: 'grupo'|'slack'|'canal', entregue, motivo? }. Quem chama (inclusive o fallback do número de avisos) não recebe mais "nada" como se tivesse saído. */
   async function noGrupo(texto, { slack = false, citar = null, rapida = null, soGrupo = false } = {}) {
-    if (destinoForcado && !soGrupo) {
+    const destino = !soGrupo && destinoDoPedido();
+    if (destino) {
       try {
-        const r = await destinoForcado(texto);
+        const r = await destino(texto);
         const entregue = !(r === false || r === 'mudo' || r === 'em espera' || (r && typeof r === 'object' && r.entregue === false));
         return { canal: 'canal', entregue, ...(entregue ? {} : { motivo: 'o canal do dono não confirmou a entrega' }) };
       } catch (e) { log(`! resposta no canal: ${e.message}`); return { canal: 'canal', entregue: false, motivo: e.message }; }
@@ -381,7 +387,12 @@ function criarAgente(d) {
   async function votoNoGrupo({ enquete, opcoes = [], deMim } = {}) {
     const E = estado.enquetesGrupo || {};
     const opcao = opcoes[0];
-    if (!deMim || !opcao || !E[enquete] || !E[enquete].opcoes.includes(opcao)) return false;
+    if (!deMim || !opcao || !E[enquete]) return false;
+    const item = E[enquete];
+    if (!Number.isFinite(item.em) || Date.now() - item.em > 7 * 86400000) {
+      delete E[enquete]; d.salvarEstado(); return false;
+    }
+    if (!Array.isArray(item.opcoes) || !item.opcoes.includes(opcao)) return false;
     delete E[enquete]; d.salvarEstado();
     log(`agente: toque no grupo: "${opcao}"`);
     const r = d.aoVotarNoGrupo ? await d.aoVotarNoGrupo(opcao, enqueteNoGrupo) : null;
@@ -991,13 +1002,17 @@ function criarAgente(d) {
       await responder('Não entendi como pedido. Diga o que fazer (agendar, falar com um contato, pesquisar...) ou escreva *ajuda*.');
       return;
     }
-    const antes = destinoForcado;
-    destinoForcado = responder;
-    try {
-      for (const a of acoes) {
-        try { await executar({ ...a, origem: canais.portaDe('avisos') }, []); } catch (e) { log(`! avisos: ${a.acao}: ${e.message}`); await responder(erroParaDono(e, { oQue: 'concluir o pedido', gravou: 'O que já estava salvo continua salvo.', onde: 'Veja o que espera você em *status*.', tentar: 'Mande o pedido de novo.' })); }
+    const contexto = { responder, ativo: true };
+    return contextoResposta.run(contexto, async () => {
+      try {
+        for (const a of acoes) {
+          try { await executar({ ...a, origem: canais.portaDe('avisos') }, []); } catch (e) { log(`! avisos: ${a.acao}: ${e.message}`); await responder(erroParaDono(e, { oQue: 'concluir o pedido', gravou: 'O que já estava salvo continua salvo.', onde: 'Veja o que espera você em *status*.', tentar: 'Mande o pedido de novo.' })); }
+        }
+      } finally {
+        // Callbacks tardios não devem reaproveitar o destino de um pedido encerrado.
+        contexto.ativo = false;
       }
-    } finally { destinoForcado = antes; }
+    });
   }
 
   // ------------------------------------------------------------- cofre
@@ -1211,7 +1226,10 @@ function criarAgente(d) {
         }
         return noGrupo(`🌐 *${a.consulta}*\n\n${r.trim().slice(0, 3500)}`);
       } catch (e) {
-        if (e.limiteUso) { estado.grupoVistoAte = vistoAntes; estado.relerGrupoAoVoltar = true; d.salvarEstado(); return noGrupo('⏸️ Acabou o limite de uso do Claude. Pesquiso quando voltar.'); }
+        if (e.limiteUso) {
+          if (destinoDoPedido() || a.origem !== canais.portaDe('grupo')) return noGrupo('⏸️ O limite de pesquisa da IA foi atingido. A pesquisa não foi concluída; tente novamente quando o serviço voltar.');
+          estado.grupoVistoAte = vistoAntes; estado.relerGrupoAoVoltar = true; d.salvarEstado(); return noGrupo('⏸️ Acabou o limite de uso do Claude. Pesquiso quando voltar.');
+        }
         throw e;
       }
     }
@@ -1245,7 +1263,7 @@ ${descreverPerfis()}`);
 Perfis:
 ${descreverPerfis()}`);
     }
-    if (a.acao === 'corte') return noGrupo(d.corte ? await d.corte(a, destinoForcado ? null : enqueteNoGrupo) : 'O corte de cabelo não está ligado agora.');
+    if (a.acao === 'corte') return noGrupo(d.corte ? await d.corte(a, destinoDoPedido() ? null : enqueteNoGrupo) : 'O corte de cabelo não está ligado agora.');
     if (a.acao === 'lembrete') return noGrupo(d.lembrete ? await d.lembrete(a) : 'Os lembretes ainda estão ligando. Tente de novo em um minuto.');
     if (a.acao === 'melhorias') {
       const l = (d.melhoriasAbertas ? d.melhoriasAbertas() : []).filter((i) => ['pronta', 'falhou', 'debate'].includes(i.estado) && i.esperaVoce !== false);
@@ -1450,7 +1468,8 @@ ${descreverPerfis()}`);
   // ------------------------------------------------------------- conversa
   function agendar(c, ms, pedido = false) {
     clearTimeout(timers.get(c.apelido));
-    timers.set(c.apelido, setTimeout(() => agir(c, { pedido }).catch((e) => log(`! agente ${c.apelido}: ${e.message}`)), ms));
+    // Atendimento futuro é uma tarefa independente do pedido que o agendou.
+    contextoResposta.exit(() => timers.set(c.apelido, setTimeout(() => agir(c, { pedido }).catch((e) => log(`! agente ${c.apelido}: ${e.message}`)), ms)));
   }
 
   async function agir(c, { pedido = false } = {}) {

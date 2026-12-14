@@ -6201,3 +6201,59 @@ test('painel: /api/chat exige sessão e csrf, envia, separa por IA, limpa e não
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+
+test('P0 W03: pedido demorado em avisos não captura respostas concorrentes do Meu', async () => {
+  const { criarAgente } = require('./agente');
+  const { definirRemoto } = require('./rascunho');
+  const grupo = [], avisos = [], fila = [];
+  let liberar, iniciou;
+  const bloqueio = new Promise((r) => { liberar = r; });
+  const inicio = new Promise((r) => { iniciou = r; });
+  const agente = criarAgente({
+    cfg: { grupoComando: 'Meu', claudeCaminho: process.execPath },
+    estado: {}, salvarEstado() {}, log() {}, enfileirar: (_, fn) => fila.push(fn),
+    opcaoChat: () => false,
+    refeicaoTexto: async () => { iniciou(); await bloqueio; return 'Resultado exclusivo dos avisos'; },
+    wa: {
+      getChats: async () => [{ id: { _serialized: 'grupo@g.us' }, name: 'Meu', isGroup: true }],
+      sendMessage: async (_, texto) => { grupo.push(texto); return { id: { _serialized: 'r' + grupo.length } }; },
+    },
+  });
+  definirRemoto(async () => JSON.stringify({ acoes: [{ acao: 'refeicao', descricao: 'arroz' }] }));
+  let pedido;
+  try {
+    await agente.iniciar();
+    pedido = agente.pedidoLivre('calorias do arroz', async (texto) => { avisos.push(texto); return true; });
+    await Promise.race([inicio, pedido.then(() => { throw new Error('pedido terminou antes do bloqueio'); })]);
+    await agente.avisarNoGrupo('Aviso independente do Meu');
+    await agente.executarAcao({ acao: 'responder', texto: 'Resposta exclusiva do Meu' });
+    liberar();
+    await pedido;
+    assert.ok(grupo.some((m) => m.includes('Aviso independente do Meu')));
+    assert.ok(grupo.some((m) => m.includes('Resposta exclusiva do Meu')));
+    assert.ok(!grupo.some((m) => m.includes('Resultado exclusivo dos avisos')));
+    assert.ok(avisos.includes('Resultado exclusivo dos avisos'));
+    assert.ok(!avisos.some((m) => m.includes('do Meu')));
+  } finally {
+    liberar();
+    if (pedido) await pedido.catch(() => {});
+    definirRemoto(null);
+  }
+});
+
+test('P0 W05: voto expirado ou repetido no grupo nunca executa a ação', async () => {
+  const { criarAgente } = require('./agente');
+  const estado = { enquetesGrupo: {
+    antiga: { em: Date.now() - 8 * 86400000, opcoes: ['Aplicar 1'] },
+    atual: { em: Date.now(), opcoes: ['Aplicar 2'] },
+  } };
+  const acoes = [];
+  const agente = criarAgente({ cfg: {}, estado, salvarEstado() {}, log() {},
+    aoVotarNoGrupo: async (opcao) => { acoes.push(opcao); return true; } });
+  assert.equal(await agente.votoNoGrupo({ enquete: 'antiga', opcoes: ['Aplicar 1'], deMim: true }), false);
+  assert.equal(await agente.votoNoGrupo({ enquete: 'atual', opcoes: ['Aplicar 2'], deMim: false }), false);
+  assert.equal(await agente.votoNoGrupo({ enquete: 'atual', opcoes: ['Aplicar 2'], deMim: true }), true);
+  assert.equal(await agente.votoNoGrupo({ enquete: 'atual', opcoes: ['Aplicar 2'], deMim: true }), false);
+  assert.deepEqual(acoes, ['Aplicar 2']);
+});
