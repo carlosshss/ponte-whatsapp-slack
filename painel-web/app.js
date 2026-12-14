@@ -1289,6 +1289,25 @@ function revisoesDeCompra(c, loja, fazer, id) {
     cards.length ? lista(cards) : vazio('Nenhuma revisão registrada.'));
 }
 
+function consultaDaOferta(oferta) {
+  if (!oferta.podeConferir) return null;
+  const resultado = el('p', { class: 'suave', role: 'status' });
+  const consultar = el('button', { type: 'button', onclick: async () => {
+    consultar.disabled = true;
+    resultado.textContent = 'Consultando o catálogo…';
+    try {
+      const r = await api('/api/compras/oferta?id=' + oferta.id);
+      const situacoes = { active: 'Anúncio ativo', paused: 'Anúncio pausado', closed: 'Anúncio encerrado', under_review: 'Anúncio em revisão', inactive: 'Anúncio inativo' };
+      resultado.textContent = [reais(r.preco / 100), situacoes[r.situacao], 'conferido ' + quandoLeitura(r.leitura),
+        r.preco !== oferta.preco ? 'O preço mudou. Confira o total no anúncio.' : ''].filter(Boolean).join(' · ');
+    } catch (e) {
+      if (e.status === 401) return abrirLogin('Sua sessão expirou. Entre para continuar.');
+      resultado.textContent = e.status ? e.message : 'Consulta indisponível agora.';
+    } finally { consultar.disabled = false; }
+  } }, 'Consultar preço na loja');
+  return el('div', {}, consultar, resultado);
+}
+
 function abaCarrinho(id) {
   const { dados: c, erro } = painelCompras.id === id ? painelCompras : {};
   const consultarNovamente = el('button', { type: 'button', onclick: () => carregarCompras() }, 'Atualizar carrinho');
@@ -1324,6 +1343,7 @@ function abaCarrinho(id) {
     return el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, o.nome), el('strong', {}, reais(o.preco / 100))),
       el('p', { class: 'suave' }, [loja.get(o.loja), o.similar ? 'Produto similar' : '', o.leitura ? 'Conferido ' + quandoLeitura(o.leitura) : 'Preço sem conferência recente',
         o.unitario === null ? '' : reais(o.unitario / 100) + ' por ' + o.unidade].filter(Boolean).join(' · ')),
+      consultaDaOferta(o),
       el('div', { class: 'botoes' }, linkExterno(o.url, 'Ver anúncio', 'bt'), seletor, botao('Escolher esta oferta', () => {
         if (o.similar && !confirm('Usar o produto similar “' + o.nome + '”? Confira a variante e a embalagem.')) return null;
         return { acao: seletor.value ? 'escolher' : 'adicionar', oferta: o.id, revisao: c.revisao, id: seletor.value, qtd: 1 };
@@ -1843,31 +1863,44 @@ function carregarMemoria() {
 }
 function abaMemoria() {
   const m = painelMemoria;
-  if (!m) return secao('memoria', 'Memória do chat', el('p', { role: 'status' }, 'Carregando preferências…'));
-  if (m.erro && !m.itens) return secao('memoria', 'Memória do chat', vazio('Não consegui ler as preferências.'),
+  if (!m) return secao('memoria', 'Memória de preferências', el('p', { role: 'status' }, 'Carregando preferências…'));
+  if (m.erro && !m.itens) return secao('memoria', 'Memória de preferências', vazio('Não consegui ler as preferências.'),
     el('button', { type: 'button', onclick: () => carregarMemoria() }, 'Tentar novamente'));
-  if (!m.disponivel) return secao('memoria', 'Memória do chat', vazio('Memória cifrada indisponível. Confira PONTE_SENHA no S20.'));
+  if (!m.disponivel) return secao('memoria', 'Memória de preferências', vazio('Memória cifrada indisponível. Confira PONTE_SENHA no S20.'));
+  const canais = { painel: 'Chat do painel', avisos: 'WhatsApp privado', meu: 'Grupo Meu' };
   const formulario = (i) => {
     const chave = 'memoria-' + (i?.id || 'nova');
     const texto = campo(chave + '-texto', 'textarea', { maxlength: 420, rows: 3, required: true });
     const tags = campo(chave + '-tags', 'input', { maxlength: 180, placeholder: 'relatórios trabalho', required: true });
     if (!rascunhos.has(texto.dataset.foco)) texto.value = i?.texto || '';
     if (!rascunhos.has(tags.dataset.foco)) tags.value = i?.tags?.join(' ') || '';
+    const perfil = campo(chave + '-perfil', 'select');
+    perfil.append(el('option', { value: '' }, 'Preferência geral'),
+      ...(m.perfis || []).map((nome) => el('option', { value: nome }, nome)));
+    perfil.value = rascunhos.get(perfil.dataset.foco) ?? i?.perfil ?? '';
+    const escolhas = Object.entries(canais).map(([canal, nome]) => {
+      const caixa = campo(chave + '-canal-' + canal, 'input', { type: 'checkbox', checked: (i?.canais || ['painel']).includes(canal) });
+      return { canal, caixa, no: el('label', {}, caixa, ' ' + nome) };
+    });
+    const campos = [texto, tags, perfil, ...escolhas.map(({ caixa }) => caixa)];
     return el('div', { class: 'cartao' },
       el('label', {}, 'Preferência', texto),
       el('label', {}, 'Palavras que aparecem no pedido', tags),
+      el('label', {}, 'Perfil', perfil),
+      el('fieldset', {}, el('legend', {}, 'Onde usar a preferência'), escolhas.map(({ no }) => no)),
       el('div', { class: 'botoes' },
         botao('Salvar preferência', () => texto.reportValidity() && tags.reportValidity() ? {
-          acao: 'salvar', id: i?.id, revisao: i?.revisao, texto: texto.value, tags: tags.value,
-        } : null, { rota: '/api/memoria', classe: 'on', chave: chave + '-salvar', aoDar: () => limparCampos(texto, tags) }),
-        i ? botao('Remover', { acao: 'apagar', id: i.id, revisao: i.revisao }, { rota: '/api/memoria', pergunta: 'Remover esta preferência?', aoDar: () => limparCampos(texto, tags) }) : null));
+          acao: 'salvar', id: i?.id, revisao: i?.revisao, texto: texto.value, tags: tags.value, perfil: perfil.value,
+          canais: escolhas.filter(({ caixa }) => caixa.checked).map(({ canal }) => canal),
+        } : null, { rota: '/api/memoria', classe: 'on', chave: chave + '-salvar', aoDar: () => limparCampos(...campos) }),
+        i ? botao('Remover', { acao: 'apagar', id: i.id, revisao: i.revisao }, { rota: '/api/memoria', pergunta: 'Remover esta preferência?', aoDar: () => limparCampos(...campos) }) : null));
   };
-  return secao('memoria', 'Memória do chat',
-    el('p', { class: 'suave' }, 'Claude, Codex e DeepSeek recebem preferências relacionadas às palavras do pedido no chat deste painel.'),
+  return secao('memoria', 'Memória de preferências',
+    el('p', { class: 'suave' }, 'A Ponte usa as preferências quando as palavras de busca aparecem em um pedido nos canais selecionados.'),
     m.erro ? el('p', { class: 'aviso' }, 'Exibindo a última leitura.') : null,
     dobra('memoria-nova', 'Nova preferência', formulario(null)),
     m.itens.length ? lista(m.itens.map((i) => el('article', { class: 'item' },
-      el('p', {}, i.texto), el('p', { class: 'suave' }, i.tags.join(' · ')),
+      el('p', {}, i.texto), el('p', { class: 'suave' }, [...i.tags, i.perfil, ...(i.canais || ['painel']).map((c) => canais[c])].filter(Boolean).join(' · ')),
       dobra('memoria-editar-' + i.id, 'Editar ou remover', formulario(i))))) : vazio('Nenhuma preferência registrada.'));
 }
 function abaRobo(d, parte) {
@@ -2414,7 +2447,7 @@ function abaBusca() {
       el('a', { class: 'bt', href: '#' + r.destino, 'aria-label': 'Abrir ' + r.titulo, onclick: (ev) => abrirResultadoBusca(r, ev) }, 'Abrir')))) : null,
     navegacao)];
 }
-const ROTULO_TAREFA = { agendado:'Agendado', pendente:'Pendente', fila:'Na fila', rodando:'Processando', andamento:'Em andamento', pausada:'Pausada', fazendo:'Em desenvolvimento', debate:'Aguardando decisão', pronta:'Pronta', encerrado:'Processamento encerrado', parcial:'Resultado parcial', nao_executado:'Não executado', aguardando_autorizacao:'Aguardou autorização', interrompido:'Interrompido', falhou:'Falhou', cancelado:'Cancelado', cancelada:'Cancelada', aplicada:'Aplicada', descartada:'Descartada' };
+const ROTULO_TAREFA = { retomavel:'Leitura disponível para retomar', agendado:'Agendado', pendente:'Pendente', fila:'Na fila', rodando:'Processando', andamento:'Em andamento', pausada:'Pausada', fazendo:'Em desenvolvimento', debate:'Aguardando decisão', pronta:'Pronta', encerrado:'Processamento encerrado', parcial:'Resultado parcial', nao_executado:'Não executado', aguardando_autorizacao:'Aguardou autorização', interrompido:'Interrompido', falhou:'Falhou', cancelado:'Cancelado', cancelada:'Cancelada', aplicada:'Aplicada', descartada:'Descartada' };
 let agendaPainel = { itens: null, erro: false };
 let requisicaoAgenda = null;
 
@@ -2442,6 +2475,31 @@ let calendarioAgenda = { modo: 'lista', data: null };
 
 const chaveDiaAgenda = (d) => [d.getFullYear(), doisDigitos(d.getMonth() + 1), doisDigitos(d.getDate())].join('-');
 
+function diasFuturosAgenda(item, inicio, fim) {
+  const primeiro = new Date(item.dia + 'T12:00:00');
+  if (!Number.isFinite(primeiro.getTime()) || item.tipo !== 'lembrete' || !item.repete) return [];
+  const dias = item.repete === 'diario' ? 1 : item.repete === 'semanal' ? 7 : 0;
+  const meses = item.repete === 'mensal' ? 1 : item.repete === 'anual' ? 12 : 0;
+  if (!dias && !meses) return [];
+  const entre = dias ? (inicio - primeiro) / 86400000 / dias :
+    ((inicio.getFullYear() - primeiro.getFullYear()) * 12 + inicio.getMonth() - primeiro.getMonth()) / meses;
+  let salto = Math.max(1, Math.floor(entre) - 1);
+  const futuros = [];
+  for (;;) {
+    const data = new Date(primeiro);
+    if (dias) data.setDate(data.getDate() + salto * dias);
+    else {
+      data.setDate(1);
+      data.setMonth(data.getMonth() + salto * meses);
+      data.setDate(Math.min(item.diaRecorrente || primeiro.getDate(), new Date(data.getFullYear(), data.getMonth() + 1, 0).getDate()));
+    }
+    if (data >= fim) break;
+    if (data >= inicio) futuros.push({ ...item, dia: chaveDiaAgenda(data), previsao: true });
+    salto++;
+  }
+  return futuros;
+}
+
 function visaoCalendario(itens, exibir) {
   const { modo, data } = calendarioAgenda;
   const inicio = new Date(data || Date.now());
@@ -2459,7 +2517,9 @@ function visaoCalendario(itens, exibir) {
     desenhar();
   };
   const porDia = new Map();
-  for (const i of itens) {
+  const noPeriodo = itens.flatMap((i) => [i, ...diasFuturosAgenda(i, inicio, fim)]);
+  noPeriodo.sort((a, b) => a.dia.localeCompare(b.dia) || a.hora.localeCompare(b.hora));
+  for (const i of noPeriodo) {
     if (i.dia < chaveDiaAgenda(inicio) || i.dia >= chaveDiaAgenda(fim)) continue;
     if (!porDia.has(i.dia)) porDia.set(i.dia, []);
     porDia.get(i.dia).push(i);
@@ -2519,10 +2579,11 @@ function abaAgenda(id) {
     const hora = i.tipo === 'lembrete' || i.tipo === 'agendada' ? i.hora || 'Sem horário' : '';
     const metadados = [data, hora, i.local, i.repete ? REPETICOES[i.repete] || 'Repete ' + i.repete : '', i.google ? 'Possui evento no Google Agenda' : ''].filter(Boolean);
     const acao = { id: i.id, revisao: i.revisao };
-    return el('article', { class: 'item agenda-registro', id: 'agenda-registro-' + i.id, tabindex: '-1' },
+    return el('article', { class: 'item agenda-registro', id: i.previsao ? null : 'agenda-registro-' + i.id, tabindex: '-1' },
       el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.texto), etiqueta(rotulos[i.tipo] || 'Compromisso', 'neutro')),
       el('p', { class: 'suave' }, metadados.join(' · ')),
       i.situacao ? etiqueta(i.situacao === 'envio iniciado' ? 'Resultado do envio desconhecido' : 'Destinatário alterado', 'aviso') : null,
+      i.previsao ? atalho('hoje/agenda/' + i.id, 'Abrir lembrete recorrente') :
       i.tipo === 'lembrete' ? el('div', {}, el('div', { class: 'botoes' },
         botao('Marcar como feito', { acao: 'agendaFeito', ...acao }, { rota: '/api/agenda' }),
         botao('Cancelar lembrete', { acao: 'agendaCancelar', ...acao }, { rota: '/api/agenda', pergunta: 'Cancelar o lembrete “' + i.texto + '”?' })),
@@ -2594,8 +2655,8 @@ function abaTarefas(d) {
     no: el('article',{class:'item'},el('div',{class:'linha'},el('strong',{},t.titulo || t.id),etiqueta(ROTULO_TAREFA[t.situacao] || t.situacao,t.ativo?'aviso':'neutro')),
       el('p',{class:'suave'},[t.origem,t.id,t.em ? quandoLeitura(t.em):''].filter(Boolean).join(' · ')),
       t.proximo ? el('p',{class:'suave'},t.proximo):null,t.destino ? atalho(t.destino,'Abrir registro'):null,
-    t.origem === 'WhatsApp' && t.situacao === 'fila' ? botao('Cancelar pedido', { id: t.id }, { rota: '/api/tarefas/cancelar',
-      pergunta: 'Cancelar o pedido ' + t.id + ' antes da execução?' }) : null) }));
+    t.cancelavel ? botao('Cancelar pedido', { id: t.id }, { rota: '/api/tarefas/cancelar',
+      pergunta: 'Cancelar o pedido ' + t.id + '?' }) : null) }));
   return [cabecalho('Central de tarefas','Acompanhe pedidos do WhatsApp e pendências dos registros da ponte.'),
     el('div',{class:'botoes'},atalho('hoje','Voltar para Hoje')),
     el('div',{class:'resumo-areas'},resumoArea('hoje/tarefas','Em andamento',quantidade(itens.filter(t=>t.ativo).length,'tarefa','tarefas'),'Inclui pedidos aguardando decisão'),resumoArea('hoje/tarefas','Histórico',quantidade(itens.filter(t=>!t.ativo).length,'registro','registros'),'Resultados recentes')),

@@ -1,8 +1,8 @@
 'use strict';
 const { createHash } = require('node:crypto');
 const ROTULO_TIPO = Object.freeze({ pedido: 'Pedido', audio: 'Áudio', nota: 'Nota fiscal', produto: 'Foto de produto', refeicao: 'Foto de refeição', documento: 'Documento' });
-const ROTULO = { fila: 'na fila', rodando: 'processando', encerrado: 'processamento encerrado; confira a resposta', falhou: 'erro; confira antes de repetir', cancelado: 'cancelado antes de executar', interrompido: 'interrompido; confira antes de repetir', parcial: 'parcial; confira o resultado de cada etapa', nao_executado: 'nenhuma ação executada', aguardando_autorizacao: 'aguarda autorização; consulte autorizações pendentes', retomavel: 'leitura disponível para retomar' };
-function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, agora = Date.now, esperaAviso = 3000, limiteFila = 12 } = {}) {
+const ROTULO = { fila: 'na fila', rodando: 'processando', encerrado: 'processamento encerrado; confira a resposta', falhou: 'erro; confira antes de repetir', cancelado: 'cancelado', interrompido: 'interrompido; confira antes de repetir', parcial: 'parcial; confira o resultado de cada etapa', nao_executado: 'nenhuma ação executada', aguardando_autorizacao: 'aguarda autorização; consulte autorizações pendentes', retomavel: 'leitura disponível para retomar' };
+function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, agora = Date.now, apagarArquivo = () => {}, esperaAviso = 3000, limiteFila = 12 } = {}) {
   const E = estado.pedidosDiretos ||= { seq: 0, itens: [] };
   E.itens ||= [];
   const fila = [];
@@ -14,7 +14,15 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
   };
   function marcar(i, situacao) { i.situacao = situacao; i.em = agora(); if(situacao==='rodando')i.iniciouEm=i.em; else if(!['fila','rodando'].includes(situacao))i.terminouEm=i.em; salvar(); }
   // Nunca repete operações potencialmente já executadas antes de uma queda.
-  for (const i of E.itens) if (i.situacao === 'fila' || i.situacao === 'rodando') marcar(i, i.arquivoPendente ? 'retomavel' : 'interrompido');
+  function apagarPendente(item) {
+    if (!item.arquivoPendente) return;
+    try { apagarArquivo(item.id); } catch { log('! pedidos diretos: retenção do arquivo será conferida na próxima limpeza'); }
+    item.arquivoPendente = false;
+  }
+  for (const i of E.itens) {
+    delete i.cancelavel;
+    if (i.situacao === 'fila' || i.situacao === 'rodando') marcar(i, i.arquivoPendente ? 'retomavel' : 'interrompido');
+  }
   async function bombear() {
     if (rodando) return;
     rodando = true;
@@ -23,6 +31,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
         const j = fila.shift();
         if (j.item.situacao !== 'fila') { clearTimeout(j.timer); j.ok(null); continue; }
         atual = j;
+        if (j.cancelavel) j.item.cancelavel = true;
         marcar(j.item, 'rodando');
         try {
           // O identificador chega ao disco antes de a rotina produzir efeitos.
@@ -34,8 +43,8 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
           }
           const r = await j.executar(j.responder, {
             id: j.item.id, sinal: j.controle.signal,
-            podeCancelar: () => { j.cancelavel = true; },
-            iniciarEntrega: () => { j.controle.signal.throwIfAborted(); j.cancelavel = false; },
+            podeCancelar: () => { j.cancelavel = true; j.item.cancelavel = true; },
+            iniciarEntrega: () => { j.controle.signal.throwIfAborted(); j.cancelavel = false; delete j.item.cancelavel; },
             arquivado: (sim) => {
               j.item.arquivoPendente = sim;
               if (!salvar(true)) throw new Error('Metadados do pedido indisponíveis.');
@@ -50,7 +59,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
           if (j.controle.signal.aborted) j.ok(null);
           else j.falha(e);
         }
-        finally { clearTimeout(j.timer); atual = null; }
+        finally { clearTimeout(j.timer); delete j.item.cancelavel; atual = null; }
       }
     } finally { rodando = false; }
   }
@@ -62,7 +71,12 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     if (fila.length >= limiteFila) return Promise.resolve(responder('A fila de pedidos está cheia. Consulte *pedidos whatsapp* e cancele um pedido em espera ou tente mais tarde. Não executei este pedido.'));
     const item = { id: 'W' + (++E.seq), dono, tipo, ...(mensagem ? { mensagem } : {}), situacao: 'fila', criadoEm: agora(), em: agora() };
     E.itens.push(item);
-    while (E.itens.length > 40) { const pos = E.itens.findIndex((i) => !['fila', 'rodando'].includes(i.situacao)); if (pos < 0) break; E.itens.splice(pos, 1); }
+    while (E.itens.length > 40) {
+      const pos = E.itens.findIndex((i) => !['fila', 'rodando'].includes(i.situacao));
+      if (pos < 0) break;
+      const [antigo] = E.itens.splice(pos, 1);
+      apagarPendente(antigo);
+    }
     salvar();
     return enfileirar(item, executar, responder, cancelavel);
   }
@@ -87,11 +101,17 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
       atual.controle.abort();
       return true;
     }
+    if (item.situacao === 'retomavel') {
+      apagarPendente(item);
+      marcar(item, 'cancelado');
+      return true;
+    }
     if (item.situacao !== 'fila') return false;
     const pos = fila.findIndex((j) => j.item === item);
     if (pos < 0) return false;
     const [j] = fila.splice(pos, 1);
     clearTimeout(j.timer);
+    apagarPendente(item);
     marcar(item, 'cancelado');
     j.ok(null);
     return true;
@@ -99,7 +119,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
 
   function comando(texto, canal) {
     const t = String(texto || '').normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase().replace(/[?!.]+$/, '');
-    if (/^(ajuda whatsapp|como usar whatsapp)$/.test(t)) return '*O que posso fazer pelo WhatsApp*\n\n*Consultas*\n• quanto gastei hoje?\n• o que vence esta semana?\n• agenda de amanhã (ou agenda amanhã)\n\n*Tarefas*\n• pedidos whatsapp — acompanhar\n• pedido Wn — consultar\n• cancelar pedido Wn — cancelar antes de iniciar\n• pesquisas — relatórios em andamento\n\n*Documentos e conversa*\n• envie arquivo com legenda ler, resumir, investigar ou guardar\n• nova conversa — limpar contexto recente\n• autorizações pendentes — conferir exclusões\n\n*Menus*\n• menu dinheiro, menu compras, menu agenda\n• opções — alternativa por texto\n\nVocê também pode escrever naturalmente. Algumas operações exigem autorização explícita.';
+    if (/^(ajuda whatsapp|como usar whatsapp)$/.test(t)) return '*O que posso fazer pelo WhatsApp*\n\n*Consultas*\n• quanto gastei hoje?\n• o que vence esta semana?\n• agenda de amanhã (ou agenda amanhã)\n\n*Tarefas*\n• pedidos whatsapp — acompanhar\n• pedido Wn — consultar\n• cancelar pedido Wn — cancelar na fila ou interromper uma leitura\n• retomar pedido Wn — retomar uma leitura pendente\n• pesquisas — relatórios em andamento\n\n*Documentos e conversa*\n• envie arquivo com legenda ler, resumir, investigar ou guardar\n• nova conversa — limpar contexto recente\n• autorizações pendentes — conferir exclusões\n\n*Menus*\n• menu dinheiro, menu compras, menu agenda\n• opções — alternativa por texto\n\nVocê também pode escrever naturalmente. Algumas operações exigem autorização explícita.';
     const meus = E.itens.filter((i) => i.dono === chave(canal));
     const linha = (i) => '• *' + i.id + '* · ' + (ROTULO_TIPO[i.tipo] || 'Pedido') + ' · ' + (ROTULO[i.situacao] || 'desconhecido');
     if (/^(?:pedidos (?:do )?whatsapp|meus pedidos whatsapp|acompanhar pedidos)$/.test(t)) return meus.length ? '*Pedidos recentes do WhatsApp*\n' + meus.slice(-8).reverse().map(linha).join('\n') + '\nPara cancelar um pedido na fila: *cancelar pedido Wn*.' : 'Nenhum pedido direto recente.';

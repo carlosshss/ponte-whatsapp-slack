@@ -42,10 +42,40 @@ async function tentar(fn, { esperas = [5000, 15000], sinal = null } = {}) {
 const CODIGO_OK = /^(?:painel-web\/)?[\w.-]+\.(js|md|html|css|bat|vbs)$/;
 const PROIBIDOS = new Set(['melhorias.js', 'senha-painel.js', 'ia-externa.js']);
 
-function criarIAExterna({ base, cfg, estado = null, log = () => {} }) {
+function criarIAExterna({ base, cfg, estado = null, salvarEstado = null, log = () => {} }) {
   const seg = () => { try { return lerSegredos(base); } catch { return {}; } };
   const chave = (k) => String((seg()[k] || {}).chave || '').trim();
   const temDeepseek = () => !!chave('deepseek');
+
+  const motores = ['codex', 'deepseek'];
+  const configurada = String(process.env.PONTE_IA_RESERVA_ORDEM || '').split(',').map((k) => k.trim().toLowerCase());
+  const ordemAutomatica = [...new Set([...configurada.filter((k) => motores.includes(k)), ...motores])];
+  const limites = Object.fromEntries(motores.map((motor) => {
+    const valor = process.env['PONTE_IA_' + motor.toUpperCase() + '_LIMITE_DIARIO'];
+    return [motor, /^\d{1,4}$/.test(valor || '') ? Number(valor) : null];
+  }));
+  const diaDeUso = () => require('./saude').dia();
+  let usoVolatil = null;
+  const usoDoDia = () => {
+    const salvo = estado ? estado.usoDiarioIA : usoVolatil;
+    return salvo?.dia === diaDeUso() ? salvo : { dia: diaDeUso(), codex: 0, deepseek: 0 };
+  };
+
+  function contabilizar(motor) {
+    const maximo = limites[motor];
+    if (maximo === null) return;
+    const uso = usoDoDia();
+    if (uso[motor] >= maximo) throw Object.assign(new Error('Limite diário de chamadas de ' + motor + ' atingido'), { limiteDiario: true });
+    const proximo = { ...uso, [motor]: uso[motor] + 1 };
+    if (!estado) { usoVolatil = proximo; return; }
+    const anterior = estado.usoDiarioIA;
+    estado.usoDiarioIA = proximo;
+    try { salvarEstado?.(true); }
+    catch (e) {
+      if (anterior) estado.usoDiarioIA = anterior; else delete estado.usoDiarioIA;
+      throw e;
+    }
+  }
 
   /** Uma pergunta ao serviço. Se a resposta for cortada por tamanho (finish_reason "length"), pede para continuar de onde parou,
    *  até `continuacoes` vezes, e devolve tudo junto: relatório longo (o DeepSeek escreve no máximo ~8 mil tokens por vez) não sai pela metade. */
@@ -61,7 +91,10 @@ function criarIAExterna({ base, cfg, estado = null, log = () => {} }) {
       const msgs = volta === 0 ? mensagens : [...mensagens, { role: 'assistant', content: acumulado },
         { role: 'user', content: 'Continue exatamente de onde parou, sem repetir nada do que já escreveu e sem comentar.' }];
       operacao.throwIfAborted();
-      const r = await fetch(url, { method: 'POST', signal: operacao, headers: { 'content-type': 'application/json', authorization: `Bearer ${chave(k)}` },
+      const credencial = chave(k);
+      if (!credencial) throw new Error('Credencial de ' + k + ' indisponível');
+      contabilizar(k);
+      const r = await fetch(url, { method: 'POST', signal: operacao, headers: { 'content-type': 'application/json', authorization: `Bearer ${credencial}` },
         body: JSON.stringify({ model: modelo, messages: msgs, max_tokens: maxTokens, temperature: 0.2 }) });
       const j = await r.json().catch(() => ({}));
       operacao.throwIfAborted();
@@ -100,6 +133,7 @@ function criarIAExterna({ base, cfg, estado = null, log = () => {} }) {
     return new Promise((ok, erro) => {
       const exe = acharCodex(); if (!exe) return erro(new Error('Codex CLI não instalado'));
       if (sinal && sinal.aborted) return erro(Object.assign(new Error('cancelado'), { cancelado: true }));
+      contabilizar('codex');
       const os = require('os'), cp = require('child_process');
       const vazia = path.join(os.tmpdir(), 'ponte-codex-vazio');
       try { fs.mkdirSync(vazia, { recursive: true }); } catch { /* usa o temp mesmo */ }
@@ -144,7 +178,8 @@ function criarIAExterna({ base, cfg, estado = null, log = () => {} }) {
       m.pausaAte = 0;
       return texto;
     } catch (e) {
-      if (!e.cancelado) {
+      if (e.limiteDiario) m.ultimoErro = 'Limite diário de chamadas atingido';
+      else if (!e.cancelado) {
         m.falhas++;
         m.ultimoErro = ehTransitorio(e) || sinal?.aborted ? 'Serviço temporariamente indisponível' : 'Falha na resposta do serviço';
         if (ehTransitorio(e) && ++m.sequenciaFalhas >= 3) m.pausaAte = Date.now() + 60000;
@@ -173,11 +208,15 @@ function criarIAExterna({ base, cfg, estado = null, log = () => {} }) {
     if (!tem.codex && !tem.deepseek) throw Object.assign(new Error('sem IA de reserva configurada'), { semReserva: true });
     const timeoutMs = opcoes.timeoutMs || 5 * 60000;
     const sinal = sinalDeOperacao(timeoutMs, opcoes.sinal);
-    const ordem = assumiu() ? ['deepseek', 'codex'] : ['codex', 'deepseek'];
+    const ordem = assumiu() ? ['deepseek', 'codex'] : ordemAutomatica;
     const falhas = [];
     for (const quem of ordem) {
       sinal.throwIfAborted();
       if (!tem[quem]) continue;
+      if (limites[quem] !== null && usoDoDia()[quem] >= limites[quem]) {
+        falhas.push(Object.assign(new Error('Limite diário de chamadas de ' + quem + ' atingido'), { limiteDiario: true }));
+        continue;
+      }
       if (diario[quem].pausaAte > Date.now()) {
         falhas.push(new Error(quem + ' temporariamente indisponível'));
         continue;
@@ -203,6 +242,8 @@ function criarIAExterna({ base, cfg, estado = null, log = () => {} }) {
   function diagnostico() {
     return {
       modo: assumiu() ? 'deepseek' : 'auto',
+      ordemReserva: assumiu() ? ['deepseek', 'codex'] : ordemAutomatica,
+      limiteDiario: Object.fromEntries(motores.map((motor) => [motor, { limite: limites[motor], chamadas: limites[motor] === null ? null : usoDoDia()[motor] }])),
       codex: { disponivel: temCodex(), ...diario.codex },
       deepseek: { disponivel: temDeepseek(), ...diario.deepseek },
     };

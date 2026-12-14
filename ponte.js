@@ -1787,7 +1787,10 @@ async function iniciarSlack() {
   const transcritor = require('./transcricao').criarTranscritor({ cfg, log });
   transcritorGlobal = transcritor.disponivel() ? transcritor : null;
   const opcaoChat = (k) => (opcoes ? opcoes.ligado(k) : false);
+  const memoria = require('./memoria-preferencias').criarMemoriaPreferencias({ estado, salvarEstado });
+  const arquivosDePedidos = require('./pedidos-arquivos').criarArquivosDePedidos(path.join(BASE, 'documentos-recebidos', '.fila'));
   agente = require('./agente').criarAgente({
+    memoriaPreferencias: memoria,
     cfg, estado, salvarEstado, log, wa, corte: (a, perguntarNoGrupo) => (barbeiro ? barbeiro.pedirDoGrupo(a, perguntarNoGrupo) : 'O corte de cabelo ainda está ligando. Tente em um minuto.'), buscarFatura: (qual) => (busca ? busca.buscarUma(qual) : 'A busca de faturas não está ligada.'),
     lembrete: (a) => (compromissos ? compromissos.pedido(a) : 'Os lembretes ainda estão ligando. Tente de novo em um minuto.'), lembretesMarcados: () => (compromissos ? compromissos.marcados() : ''),
     // "Meu" vira painel: só admin passa pela cadeia de comandos; o resto vai para a IA.
@@ -1801,7 +1804,7 @@ async function iniciarSlack() {
     cofre: require('./cofre').criarCofre({ pasta: path.join(BASE, 'cofre'), log }),
     arquivoLicoes: path.join(BASE, 'aprendizado.json'),
     arquivoDocumentos: path.join(BASE, 'documentos.json'),
-    arquivosDePedidos: require('./pedidos-arquivos').criarArquivosDePedidos(path.join(BASE, 'documentos-recebidos', '.fila')),
+    arquivosDePedidos,
     armazenamentoContexto: require('./contexto-direto-disco').criarArmazenamento(),
     pastaRelatorios: path.join(BASE, 'relatorios'), // pesquisa longa: relatório em PDF a partir de um briefing
     entregarPesquisaDireta: (origem, texto, arquivo) => avisos?.entregarPesquisaDireta(origem, texto, arquivo) ?? false,
@@ -2102,7 +2105,7 @@ async function iniciarSlack() {
   });
   rotinas.incluir('mercado', { nome: 'Preços online', intervalo: 30 * 60000, executar: () => mercado.tique() });
   if (financas.pluggyOk()) log('Pluggy configurado.');
-  const ia = require('./ia-externa').criarIAExterna({ base: BASE, cfg, estado, log });
+  const ia = require('./ia-externa').criarIAExterna({ base: BASE, cfg, estado, salvarEstado, log });
   iaExterna = ia;
   require('./rascunho').definirReserva((entrada, sistema, opcoes) => ia.reserva(entrada, sistema, (t) => avisar(t, null, { imediato: true }), opcoes));
   require('./rascunho').definirPreferencia(() => ia.assumiu());
@@ -2172,10 +2175,12 @@ async function iniciarSlack() {
       }).iniciar().catch(() => log('! webhook Pluggy: receptor local indisponível'));
     } catch { log('! webhook Pluggy: não foi possível iniciar o receptor local'); }
   }
+  if (arquivosDePedidos) rotinas.incluir('limpeza-leituras', {
+    nome: 'Expiração de leituras privadas', intervalo: 3600000, atraso: 15000, executar: () => arquivosDePedidos.limparVencidos(),
+  });
   rotinas.iniciar();
-  compras = require('./compras').criarCompras({ estado, salvarEstado, extras, mercado, contas, google });
+  compras = require('./compras').criarCompras({ base: BASE, estado, salvarEstado, extras, mercado, contas, google });
   agentes = require('./agentes').criarAgentes({ base: BASE, log });
-  const memoria = require('./memoria-preferencias').criarMemoriaPreferencias({ estado, salvarEstado });
   const diagnostico = require('./diagnostico-sistema').criarDiagnostico({
     base: BASE, agentes: () => agentes.listar(),
     conexoes: () => ({ principal: waPronto, avisos: avisos.pronto(), slack: slackPronto }),

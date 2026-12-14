@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { cifrar, decifrar } = require('./cripto');
 
 const CAMPO = 'memoriaPainelCifrada';
+const CANAIS = ['painel', 'avisos', 'meu'];
 const SENSIVEL = /\b(?:senh[a-z]*|token|cvv|pin|cpf|cnpj|pix|credencia\w*|password|bearer|secret|api.?key)\b|\d{7,}|[\w.+-]+@[\w.-]+\.[a-z]{2,}/i;
 const normalizar = (s) => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const palavras = (s) => normalizar(s).split(/[^a-z0-9]+/).filter((p) => p.length >= 3);
@@ -40,7 +41,13 @@ function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now }) {
         return { ok: false, texto: 'Informe uma preferência com palavras de busca. Retire senhas, chaves e identificadores pessoais.' };
       }
       if (!atual && itens.length >= 50) return { ok: false, texto: 'A memória já tem 50 preferências.' };
-      const nota = { id: atual?.id || randomUUID(), revisao: randomUUID(), texto, tags, em: agora() };
+      const canais = c.canais === undefined ? atual?.canais || ['painel'] : c.canais;
+      const perfil = c.perfil === undefined ? atual?.perfil || '' : c.perfil;
+      if (!Array.isArray(canais) || !canais.length || canais.length > CANAIS.length ||
+          !canais.every((canal) => CANAIS.includes(canal)) || typeof perfil !== 'string' || (perfil && !perfis().includes(perfil))) {
+        return { ok: false, texto: 'Escolha os canais e um perfil disponível.' };
+      }
+      const nota = { id: atual?.id || randomUUID(), revisao: randomUUID(), texto, tags, canais: [...new Set(canais)], perfil, em: agora() };
       proximo = atual ? itens.map((i) => i === atual ? nota : i) : [...itens, nota];
     } else return { ok: false, texto: 'Ação de memória indisponível.' };
     const anterior = estado[CAMPO];
@@ -53,13 +60,24 @@ function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now }) {
     return { ok: true, texto: c.acao === 'apagar' ? 'Preferência removida.' : 'Preferência salva.' };
   }
 
-  function selecionar(entrada) {
+  const perfis = () => Object.keys(estado.perfis || {}).filter((k) => /^[a-z0-9_-]{1,40}$/i.test(k));
+
+  function perfilDaEntrada(entrada) {
+    const texto = normalizar(entrada);
+    const citados = perfis().filter((nome) => new RegExp('(?:^|[^a-z0-9_-])perfil\\s+' + normalizar(nome) + '(?:$|[^a-z0-9_-])').test(texto));
+    if (citados.length) return citados.length === 1 ? citados[0] : '';
+    return perfis().includes(estado.perfilPadrao) ? estado.perfilPadrao : '';
+  }
+
+  function selecionar(entrada, { canal = 'painel', perfil = perfilDaEntrada(entrada) } = {}) {
     const termos = new Set(palavras(entrada));
-    return ler().itens.map((i) => ({ i, peso: i.tags.filter((t) => termos.has(t)).length }))
+    return ler().itens
+      .filter((i) => (Array.isArray(i.canais) ? i.canais : ['painel']).includes(canal) && (!i.perfil || i.perfil === perfil))
+      .map((i) => ({ i, peso: i.tags.filter((t) => termos.has(t)).length }))
       .filter((x) => x.peso).sort((a, b) => b.peso - a.peso || b.i.em - a.i.em).slice(0, 3).map(({ i }) => i.texto);
   }
 
-  return { listar: ler, atualizar, selecionar };
+  return { listar: () => ({ ...ler(), perfis: perfis() }), atualizar, selecionar };
 }
 
 module.exports = { criarMemoriaPreferencias };

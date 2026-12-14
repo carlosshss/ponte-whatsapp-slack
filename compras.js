@@ -54,7 +54,8 @@ const rotuloPedido = (s) => ({
   expirado: 'Revisão vencida', cancelado: 'Revisão cancelada',
 })[s] || s;
 
-function criarCompras({ estado, salvarEstado, mercado, extras, contas, google = null, agora = Date.now }) {
+function criarCompras({ base = null, estado, salvarEstado, mercado, extras, contas, google = null, agora = Date.now }) {
+  const catalogo = base ? require('./compras-mercado-livre').criarCatalogoMercadoLivre({ base, agora }) : null;
   function dados() {
     return estado.compras || { seq: 0, revisao: 0, itens: [] };
   }
@@ -174,11 +175,18 @@ function criarCompras({ estado, salvarEstado, mercado, extras, contas, google = 
   function buscar(q) {
     const termo = limpar(q);
     if (termo.length < 2) return null;
+    const habilitado = catalogo?.habilitado();
     return {
       termo,
-      ofertas: ofertas(termo).slice(0, 20),
+      ofertas: ofertas(termo).slice(0, 20).map((o) => ({ ...o, podeConferir: !!habilitado && catalogo.aceita(o) })),
       links: Object.values(LOJAS).map((l) => ({ nome: l.nome, url: l.busca(termo) })),
     };
+  }
+
+  async function conferirOferta(id) {
+    const oferta = acharOferta(id);
+    if (!oferta || !catalogo?.aceita(oferta)) throw new Error('Anúncio indisponível.');
+    return catalogo.conferir(oferta);
   }
 
   const jaRegistrado = (loja, numero) => (dados().pedidos || []).some((p) => p.registros.some((r) => r.loja === loja && r.numero === numero));
@@ -305,7 +313,7 @@ function criarCompras({ estado, salvarEstado, mercado, extras, contas, google = 
       ...r.links.map((l) => l.nome + '\n' + l.url)].join('\n');
   }
 
-  return { carrinho, buscar, acao, comando, capacidades, sugerirPedidos };
+  return { carrinho, buscar, conferirOferta, acao, comando, capacidades, sugerirPedidos };
 }
 
 module.exports = { criarCompras };

@@ -435,8 +435,8 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       let c;
       try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
-      if (!c || !cancelarTarefa(c.id)) return json(res, 409, { erro: 'O pedido saiu da fila. Confira a situação antes de repetir.' });
-      return json(res, 200, { ok: true, texto: 'Pedido cancelado antes da execução.' });
+      if (!c || !cancelarTarefa(c.id)) return json(res, 409, { erro: 'O pedido mudou ou esta etapa já não aceita cancelamento.' });
+      return json(res, 200, { ok: true, texto: 'Cancelamento solicitado. Confira a situação do pedido.' });
     }
     if (url.pathname === '/api/memoria') {
       if (!memoria) return json(res, 503, { erro: 'Memória indisponível.' });
@@ -447,6 +447,13 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
       const r = c && typeof c.acao === 'string' ? memoria.atualizar(c) : { ok: false, texto: 'Ação de memória inválida.' };
       return json(res, r.ok ? 200 : 400, r.ok ? r : { erro: r.texto });
+    }
+    if (url.pathname === '/api/compras/oferta' && req.method === 'GET') {
+      if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
+      const id = url.searchParams.get('id');
+      if (!/^[a-f0-9]{16}$/.test(id || '')) return json(res, 400, { erro: 'Anúncio inválido.' });
+      try { return json(res, 200, await compras.conferirOferta(id)); }
+      catch { return json(res, 503, { erro: 'A API da loja não confirmou este anúncio. Confira na página oficial.' }); }
     }
     if (url.pathname === '/api/compras/gmail' && req.method === 'GET') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });

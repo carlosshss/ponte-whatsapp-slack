@@ -24,17 +24,21 @@ function criarArquivosDePedidos(pasta) {
     } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
   }
   function remover(id) { fs.rmSync(arquivo(id), { force: true }); }
-  function gravar(id, dados) {
-    fs.mkdirSync(pasta, { recursive: true, mode: 0o700 });
+  function limparVencidos() {
+    if (!fs.existsSync(pasta)) return;
     for (const nome of fs.readdirSync(pasta)) {
       if (!/^W[1-9]\d*\.enc$/.test(nome)) continue;
       const f = path.join(pasta, nome);
       try { if (Date.now() - fs.statSync(f).mtimeMs > VALIDADE) fs.rmSync(f, { force: true }); }
       catch (e) { if (e.code !== 'ENOENT') throw e; }
     }
+  }
+  function gravar(id, dados) {
+    fs.mkdirSync(pasta, { recursive: true, mode: 0o700 });
+    limparVencidos();
     gravarAtomico(arquivo(id), cifrar(Buffer.from(JSON.stringify(dados)), senha));
   }
-  return { ler, gravar, remover };
+  return { ler, gravar, remover, limparVencidos };
 }
 
 module.exports = { criarArquivosDePedidos };

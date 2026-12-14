@@ -438,7 +438,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
         const q = new Date(it.quando);
         return {
           id: it.id, tipo: it.tipo, quando: it.quando, dia: dia(q), hora: it.temHora === false ? '' : hm(q),
-          texto: it.texto, situacao: it.envioIndeterminado || null, local: it.local || '', repete: it.repete || '',
+          texto: it.texto, situacao: it.envioIndeterminado || null, local: it.local || '', repete: it.repete || '', diaRecorrente: it.diaRecorrente || q.getDate(),
           temHora: it.temHora !== false, google: !!it.eventoId, revisao: revisao(it),
         };
       }).sort((a, b) => a.quando.localeCompare(b.quando));

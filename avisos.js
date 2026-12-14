@@ -375,11 +375,16 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     }
   }
 
+  function textoDoNumero(texto) {
+    const limpo = semDicas(texto);
+    return limpo === texto ? texto : `${limpo}\n_Para responder, mande *oi* e toque no menu._`;
+  }
+
   async function entregar(texto, limite, { privado = false, alvoOriginal = destino(), recebido = () => {}, tipos = ['outros'] } = {}) {
     const alvo = destino();
     if (privado && alvo && alvoOriginal !== alvo) { log('! avisos: destinatário privado mudou; não enviei o lote antigo'); return false; }
     // aqui se responde por toque: a dica "mande *comando*" sai do texto e vira o caminho do menu
-    const limpo = semDicas(texto), visto = limpo === texto ? texto : `${limpo}\n_Para responder, mande *oi* e toque no menu._`;
+    const visto = textoDoNumero(texto);
     if (!A.ativo) return privado ? emEspera(visto,'o canal privado está desativado',alvoOriginal, tipos) : entregarNoGrupo(texto); // privado nunca muda de canal
     if (!(estaPronto() && alvo && cli)) {
       // canal configurado mas fora do ar: privado espera, o resto cai no grupo
@@ -426,7 +431,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     const alvo = destino() || (ePrivado ? destinoPersistido() : null);
     if (!urgente && adiaveis.has(tipo) && silencio()) {
       if (ePrivado) {
-        const r = emEspera(texto, 'horário de silêncio', alvo, [tipo]);
+        const r = emEspera(textoDoNumero(texto), 'horário de silêncio', alvo, [tipo]);
         registrarEntrega(r ? 'silencio' : 'falhas', [tipo], true);
         return r;
       }
