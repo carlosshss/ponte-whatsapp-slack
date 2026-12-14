@@ -1,0 +1,5 @@
+# Dinheiro — saldo em conta versus sobra estimada
+
+Pedido do dono em 14/12/2026: o primeiro card não distingue R$ 7.928,10 em conta, R$ 2.022,15 em reserva PagBank, e R$ 7.887,96 de estimativa. O cálculo livre existente em contas.js considera reservas menos faturas vinculadas, contas abertas e demais faturas/parcelas. O total bruto dos saldos exibidos é R$ 9.950,25; a diferença para a estimativa é R$ 2.062,29. O saldo em conta excede a estimativa em R$ 40,14. Não foi verificada a divisão real dos compromissos no S20.
+
+Alteração de apresentação: saldo em conta é o destaque, com data da leitura; reservas, total bruto e compromissos separados; sobra estimada explícita (inclui reservas e não garante liquidez). A composição detalha contas e faturas totais, sem dupla dedução de fatura vinculada. Não presumir quanto da reserva o banco libera para saque; pagamento pode liberar garantia, mas saída do dinheiro para pagar a fatura reduz saldo. Nenhuma movimentação bancária ou alteração da regra de cálculo. Homologação visual no iPhone e suíte do publicador pendentes.

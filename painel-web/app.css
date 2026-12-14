@@ -765,3 +765,12 @@ button.total-extrato.ativo { border-color: var(--ok); box-shadow: inset 0 0 0 1p
   body { padding-top: env(safe-area-inset-top); }
   main.entrada { min-height: calc(100dvh - env(safe-area-inset-top)); padding-bottom: max(20px, env(safe-area-inset-bottom)); }
 }
+
+/* Saldo bancário real separado da projeção com reservas. */
+.dinheiro-agora .saldo-fonte { font-size: .8rem; margin: 4px 0 12px; }
+.dinheiro-saldos { display: grid; gap: 7px; border-top: 1px solid var(--linha); padding-top: 12px; }
+.dinheiro-saldos p, .dinheiro-sobra p { margin: 0; font-size: .8rem; font-weight: 400; }
+.dinheiro-saldos .linha { align-items: baseline; gap: 12px; }
+.dinheiro-saldos .linha strong { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dinheiro-sobra { border-top: 1px solid var(--linha); margin-top: 12px; padding-top: 12px; display: grid; gap: 5px; }
+.dinheiro-sobra > .g { font-size: 1.45rem; font-variant-numeric: tabular-nums; }

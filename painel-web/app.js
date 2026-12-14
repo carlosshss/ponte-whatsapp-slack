@@ -665,10 +665,37 @@ function abaDinheiro(d) {
   }
   const v = d.dia && d.dia.livre;
   if (v) {
-    const ln = (r, x) => el('div', { class: 'linha suave' }, el('span', {}, r), mov(x));
-    o.push(el('div', { class: 'cartao' }, el('div', { class: 'suave' }, v.livre < 0 ? 'Falta estimada para cobrir compromissos' : 'Disponível estimado agora'), mov(v.livre, 'g livre'),
-      ...v.contas.map((x) => ln('Em conta: ' + x.nome, x.valor)), ln('Contas em aberto', -v.abertas), ln(v.guardados.some((x) => x.fatura) ? 'Faturas dos outros cartões e parceladas' : 'Próximas faturas e parceladas', -v.cartoes),
-      ...v.guardados.map((x) => ln('Guardado em ' + x.nome + (x.fatura ? ', menos a fatura de lá (' + reais(x.valor) + ' − ' + reais(x.fatura) + ')' : ''), x.livre))));
+    const mostrar = n => numeroDisponivel(n) ? reais(n) : 'Não disponível';
+    const ln = (r, x) => el('div', { class: 'linha suave' }, el('span', {}, r), el('strong', {}, mostrar(x)));
+    const bruto = numeroDisponivel(v.conta) && numeroDisponivel(v.guardado) ? v.conta + v.guardado : null;
+    const reservas = Array.isArray(v.guardados) ? v.guardados : [];
+    const faturasReservas = reservas.every(g => numeroDisponivel(g.fatura)) ? reservas.reduce((s,g)=>s+g.fatura,0) : null;
+    const faturasTotal = numeroDisponivel(v.cartoes) && numeroDisponivel(faturasReservas) ? v.cartoes + faturasReservas : null;
+    const compromissos = numeroDisponivel(v.abertas) && numeroDisponivel(faturasTotal) ? v.abertas + faturasTotal : null;
+    const l = v.leituras?.saldo;
+    const composicao = el('div', { class: 'dinheiro-composicao' },
+      ...((v.contas || []).map(x => ln('Em conta: ' + x.nome, x.valor))),
+      ...reservas.map(x => ln('Reserva: ' + x.nome, x.valor)),
+      ln('Contas em aberto do mês e casa', v.abertas),
+      ln('Faturas e parcelas consideradas (total)', faturasTotal),
+      ...reservas.filter(x => x.fatura).map(x => ln('Fatura vinculada à reserva: ' + x.nome, x.fatura)),
+      el('p', {class:'suave'}, 'A fatura vinculada já está incluída no total de faturas. Não desconte novamente. O cálculo usa o saldo e as reservas registrados, não confirma resgate imediato.'),
+      v.antigas?.qtd ? el('p',{class:'suave'}, 'Contas de meses anteriores em aberto, fora desta estimativa: ' + mostrar(v.antigas.total)) : null,
+      el('p',{class:'suave'}, 'Receitas futuras não entram nesta estimativa.'));
+    o.push(el('div', { class: 'cartao dinheiro-agora' },
+      el('div', { class: 'suave' }, 'Saldo em conta agora'),
+      el('span', {class:'g livre' + (v.conta > 0 ? ' entra' : v.conta < 0 ? ' sai' : '')}, mostrar(v.conta)),
+      el('p',{class:'saldo-fonte suave'}, 'Última leitura válida do banco' + (l?.validaEm || v.em ? ' · ' + quandoLeitura(l?.validaEm || v.em) : '') + (l?.motivo ? ' · atualização falhou' : '')),
+      el('div',{class:'dinheiro-saldos'},
+        ln('Reservas / aplicações', v.guardado),
+        el('p',{class:'suave'},'Podem estar vinculadas ao limite do cartão; não são saldo livre em conta.'),
+        ln('Total em contas e reservas', bruto),
+        ln('Compromissos considerados', compromissos)),
+      el('div',{class:'dinheiro-sobra'},
+        el('div',{class:'suave'}, numeroDisponivel(v.livre) && v.livre < 0 ? 'Falta estimada após compromissos' : 'Sobra estimada após compromissos'),
+        el('strong',{class:'g' + (v.livre > 0 ? ' entra' : v.livre < 0 ? ' sai' : '')}, mostrar(v.livre)),
+        el('p',{class:'suave'},'Inclui reservas no cálculo; não é dinheiro liberado para saque agora.')),
+      dobra('dinheiro-composicao','Ver cálculo detalhado',composicao)));
   }
   if (d.banco.conectado) o.push(...blocoBanco(d.banco));
   if (c) {
@@ -2842,8 +2869,8 @@ function indicadoresFinanceiros(d) {
   const exibir = n => numeroDisponivel(n) ? reais(n) : 'Não disponível';
   return el('div',{class:'resumo-areas financeiro-indicadores'},
     resumoArea('dinheiro/banco','Saldo em conta',exibir(x?.saldo?.emConta ?? v?.conta),'Última leitura válida do banco'),
-    resumoArea('dinheiro/banco','Reservas guardadas',exibir(x?.saldo?.guardado ?? v?.guardado),'Pode incluir valores comprometidos'),
-    resumoArea('dinheiro/contas','Contas em aberto do mês',exibir(x?.compromisso?.contasEmAberto ?? v?.abertas),'Conforme cálculo de disponibilidade'),
+    resumoArea('dinheiro/banco','Reservas guardadas',exibir(x?.saldo?.guardado ?? v?.guardado),'Não é saldo em conta; resgate pode estar restrito'),
+    resumoArea('dinheiro/contas','Contas em aberto do mês',exibir(x?.compromisso?.contasEmAberto ?? v?.abertas),'Compromissos considerados na estimativa'),
     resumoArea('dinheiro/cartoes','Faturas e parcelas',exibir(x?.compromisso?.faturas ?? v?.cartoes),'Descontada a parte coberta por reservas'),
     resumoArea('dinheiro/contas','A receber',exibir(x?.previsao?.aReceber ?? totalConhecido(c?.aReceber)),'Previsto · não entra no disponível'),
     resumoArea('dinheiro/projecao','Resultado previsto do mês',exibir(c?.saldo),'Estimativa · receitas e compromissos',numeroDisponivel(c?.saldo)&&c.saldo<0?'sai':''),
@@ -2864,13 +2891,7 @@ function telaFinanciamentos(d) {
     fontesFinanceiras(d)];
 }
 function visaoDinheiro(d, conteudo) {
-  const agora = conteudo.find((no) => no.matches('.cartao:not(.resumo-mes)') && no.querySelector(':scope > .g.livre'));
-  if (agora) {
-    const valor = agora.querySelector(':scope > .g.livre');
-    const detalhes = [...agora.children].slice([...agora.children].indexOf(valor) + 1);
-    agora.classList.add('dinheiro-agora');
-    if (detalhes.length) agora.append(dobra('dinheiro-composicao', 'Ver composição', el('div', { class: 'dinheiro-composicao' }, detalhes)));
-  }
+  const agora = conteudo.find((no) => no.matches('.cartao.dinheiro-agora'));
   const previsao = conteudo.find((no) => no.matches('.cartao.numeros, .cartao.resumo-mes'));
   if (previsao) previsao.prepend(el('h3', { class: 'dinheiro-previsao' }, 'Previsão do mês'));
   const contas = d.dia?.contas?.aPagar?.length || 0, gastos = d.dia?.aExplicar?.length || 0;
