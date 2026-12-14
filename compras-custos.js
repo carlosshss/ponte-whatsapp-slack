@@ -39,10 +39,36 @@ function lerCondicoes(compra, subtotal) {
 
 function cenariosDePagamento(lojas) {
   if (!lojas.length) return [];
-  return Object.entries(PAGAMENTOS).flatMap(([id, nome]) => {
-    if (!lojas.every((l) => Number.isSafeInteger(l.pagamentos?.[id]))) return [];
-    return [{ id, nome, total: lojas.reduce((soma, l) => soma + l.pagamentos[id], 0) }];
-  }).sort((a, b) => a.total - b.total);
+  const valido = (l, id) => Number.isSafeInteger(l.pagamentos?.[id]) && l.pagamentos[id] >= 0 &&
+    (id !== 'parcelado' || (Number.isInteger(l.pagamentos.parcelas) && l.pagamentos.parcelas >= 2 &&
+      l.pagamentos.parcelas <= 24 && l.pagamentos.parcelado >= l.pagamentos.parcelas));
+  const totalDe = (valores) => {
+    const total = valores.reduce((soma, v) => soma + v, 0);
+    return Number.isSafeInteger(total) ? total : null;
+  };
+  const cenarios = Object.entries(PAGAMENTOS).flatMap(([id, nome]) => {
+    if (!lojas.every((l) => valido(l, id))) return [];
+    const total = totalDe(lojas.map((l) => l.pagamentos[id]));
+    return total === null ? [] : [{ id, nome, total }];
+  });
+  // Alternativas independentes: cada loja pode aceitar uma forma de pagamento diferente.
+  // Não preencher lacunas com zero nem assumir que uma modalidade não cotada é mais cara.
+  const escolhas = lojas.map((l) => {
+    const ids = Object.keys(PAGAMENTOS).filter((id) => valido(l, id))
+      .sort((a, b) => l.pagamentos[a] - l.pagamentos[b]);
+    if (!ids.length || typeof l.loja !== 'string' || !l.loja) return null;
+    const id = ids[0];
+    return { loja: l.loja, id, nome: PAGAMENTOS[id], total: l.pagamentos[id],
+      ...(id === 'parcelado' ? { parcelas: l.pagamentos.parcelas } : {}) };
+  });
+  if (lojas.length > 1 && escolhas.every(Boolean) && new Set(escolhas.map((e) => e.loja)).size === lojas.length) {
+    const total = totalDe(escolhas.map((e) => e.total));
+    if (total !== null && new Set(escolhas.map((e) => e.id)).size > 1 &&
+        cenarios.every((c) => c.total > total)) {
+      cenarios.push({ id: 'misto', nome: 'Combinação por loja', total, escolhas });
+    }
+  }
+  return cenarios.sort((a, b) => a.total - b.total);
 }
 
 module.exports = { lerCondicoes, custoTotal, cenariosDePagamento, PAGAMENTOS };

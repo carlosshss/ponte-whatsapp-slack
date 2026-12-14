@@ -381,13 +381,15 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   function textoPagamentos() {
     const c = carrinho();
     if (!c.itens.length) return 'O carrinho está vazio.';
-    if (!c.cenarios.length) return 'A comparação precisa dos valores da mesma forma de pagamento em todas as lojas. Confira as ofertas e preencha os totais em Casa › Carrinho.';
-    const linhas = c.cenarios.map(({ nome, id, total }) => {
+    if (!c.cenarios.length) return 'A comparação precisa de pelo menos uma forma de pagamento com total informado para cada loja. Confira as ofertas e preencha os totais em Casa › Carrinho.';
+    const linhas = c.cenarios.map(({ nome, id, total, escolhas }) => {
       const diferenca = total - c.cenarios[0].total;
       const parcelas = id === 'parcelado' ? ' · ' + c.grupos.map((g) => LOJAS[g.loja].nome + ' em ' + g.pagamentos.parcelas + ' vezes').join(', ') : '';
-      return `• ${nome} ${dinheiro(total)}${diferenca ? ` (+${dinheiro(diferenca)})` : ''}${parcelas}`;
+      const combinado = id === 'misto' ? '\n' + escolhas.map((e) =>
+        '  ' + LOJAS[e.loja].nome + ': ' + e.nome + ' ' + dinheiro(e.total) + (e.parcelas ? ' em ' + e.parcelas + ' vezes' : '')).join('\n') : '';
+      return `• ${nome} ${dinheiro(total)}${diferenca ? ` (+${dinheiro(diferenca)})` : ''}${parcelas}${combinado}`;
     });
-    return ['*Pagamentos do carrinho*', ...linhas, 'Totais informados na cotação. Confira os valores antes de pagar.'].join('\n');
+    return ['*Pagamentos do carrinho*', ...linhas, 'Comparação apenas dos totais informados na cotação; não comprova limite, elegibilidade ou valor final. Confira antes de pagar.'].join('\n');
   }
 
   function ofertaDaComparacao(origem, codigo) {

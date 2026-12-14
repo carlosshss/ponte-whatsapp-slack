@@ -1389,10 +1389,13 @@ function totaisPorPagamento(g) {
 function compararPagamentoCarrinho(c) {
   if (!c.cenarios?.length) return null;
   return secao('pagamentos-carrinho', 'Comparar pagamentos do carrinho',
-    el('p', { class: 'suave' }, 'Totais das formas de pagamento informadas para todas as lojas deste carrinho.'),
-    lista(c.cenarios.map(({ id, nome, total }, i) => el('article', { class: 'item linha' },
+    el('p', { class: 'suave' }, 'Comparação dos totais informados, sem comprovar limite, elegibilidade ou valor final. Confira antes de pagar.'),
+    lista(c.cenarios.map(({ id, nome, total, escolhas }, i) => el('article', { class: 'item linha' },
       el('div', {}, el('strong', {}, nome),
         i && total > c.cenarios[0].total ? vazio(reais((total - c.cenarios[0].total) / 100) + ' a mais que ' + c.cenarios[0].nome) : null,
+        id === 'misto' && escolhas?.length ? el('ul', {}, escolhas.map((e) => el('li', {},
+          (c.capacidade.find((l) => l.id === e.loja)?.nome || e.loja) + ': ' + e.nome + ' ' + reais(e.total / 100) +
+          (e.parcelas ? ' em ' + e.parcelas + ' vezes' : '')))) : null,
         id === 'pix' && numeroDisponivel(c.disponivel) ?
           vazio('Disponível estimado depois do Pix: ' + reais((c.disponivel - total) / 100)) : null),
       el('span', { class: 'valor' }, reais(total / 100))))));

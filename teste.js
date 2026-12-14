@@ -6910,3 +6910,18 @@ test('painel: medidas do aparelho exigem a senha e só levam o histórico quando
     await fetch(url + '/api/aparelho?serie=1', { headers }); assert.deepEqual(pedidos, [{ serie: false }, { serie: true }]);
   } finally { srv.closeAllConnections?.(); srv.close(); fs.rmSync(base, { recursive: true, force: true }); }
 });
+
+test('compras: combina modalidades conhecidas por loja sem presumir valores ausentes', () => {
+  const { cenariosDePagamento } = require('./compras-custos');
+  const a = { loja: 'mercadoLivre', pagamentos: { pix: 10000, aVista: 11000 } };
+  const b = { loja: 'amazon', pagamentos: { pix: 13000, aVista: 10000, parcelado: 9000, parcelas: 3 } };
+  const r = cenariosDePagamento([a, b]);
+  assert.deepEqual(r.map(({ id, total }) => [id, total]), [['misto', 19000], ['aVista', 21000], ['pix', 23000]]);
+  assert.deepEqual(r[0].escolhas.map(({ loja, id, parcelas }) => [loja, id, parcelas]),
+    [['mercadoLivre', 'pix', undefined], ['amazon', 'parcelado', 3]]);
+  assert.equal(cenariosDePagamento([a, { loja: 'amazon', pagamentos: { aVista: 9000 } }])[0].total, 19000);
+  assert.deepEqual(cenariosDePagamento([a, { loja: 'amazon', pagamentos: {} }]), []);
+  assert.deepEqual(cenariosDePagamento([{ loja: 'amazon', pagamentos: { parcelado: 1000 } }]), []);
+  assert.deepEqual(cenariosDePagamento([a, { loja: 'amazon', pagamentos: { pix: 10000, aVista: 10000 } }]).map((c) => c.id), ['pix', 'aVista']);
+  assert.equal(cenariosDePagamento([{ loja: 'amazon', pagamentos: { pix: 0 } }])[0].total, 0);
+});
