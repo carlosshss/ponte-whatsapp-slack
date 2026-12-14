@@ -2001,19 +2001,19 @@ async function iniciarSlack() {
       }
       if (msg.type === 'ptt' || msg.type === 'audio') {
         if (!transcritorGlobal) return 'O transcritor de áudio está indisponível. Escreva seu pedido.';
-        return midia('audio', async (r) => {
-          const bruto = await transcritorGlobal.transcrever(msg, { revisar: false });
-          if (!r.autorizado()) return { situacao: 'interrompido' };
-          const texto = String(bruto.texto || '').trim();
-          if (!texto) {
-            await r('📝 Não ouvi fala nesse áudio. Tente novamente ou escreva seu pedido.');
-            return { situacao: 'nao_executado' };
-          }
-          const referenciaCitada = await require('./referencia-direta').daMensagem(msg);
-          return receberAviso({ type: 'chat', body: texto, id: msg.id, referenciaCitada }, r);
+        agente.receberAudioDireto(msg, responderDireto, async (texto, r) => {
+          const retorno = await receberAviso({ type: 'chat', body: texto, id: msg.id, deAudio: true }, r);
+          if (typeof retorno === 'string' && !await r(retorno)) return { situacao: 'parcial' };
+          return retorno;
+        }).catch(async () => {
+          await responderDireto('Não consegui processar o áudio. Consulte *pedidos whatsapp* antes de repetir.').catch(() => {});
         });
+        return null;
       }
       const texto = corpo;
+      if (msg.deAudio && /^(?:confirmar|autorizar|(?:retomar|cancelar) pedido|cancelar operacao|cancelar agendamento)\b/.test(u.normalizarOpcao(texto))) {
+        return 'Para confirmar, autorizar, retomar ou cancelar pelo número de avisos, digite o comando na conversa.';
+      }
       if (!texto || !responderDireto.autorizado()) return null;
       const anotar = (r) => { acompanhamento?.registrar(r); return r; };
       const referencia = cfg.avisosOperacoes === true && agente ? await require('./referencia-direta').daMensagem(msg) : null;
@@ -2022,6 +2022,7 @@ async function iniciarSlack() {
         agente.pedidoLivre(texto,responderDireto,responderDireto.origemPesquisa,responderDireto.arquivo,responderDireto.origemPesquisa,responderDireto.autorizado,referencia,id).catch(async()=>{await responderDireto('Não consegui analisar a mensagem citada. Consulte *pedidos whatsapp*.').catch(()=>{});});
         return null;
       }
+      if (msg.hasQuotedMsg) return 'Recebi a citação. Escreva o pedido em uma mensagem separada para executar uma ação.';
       // Consultar/cancelar fila não depende de terminar a chamada atual da IA.
       if (cfg.avisosOperacoes === true && agente) {
         const retomado = agente.retomarAnexoDireto(texto, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado);

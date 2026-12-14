@@ -143,27 +143,47 @@ function criarTranscritor({ cfg, log, spawnWhisper = spawn }) {
     }
   }
 
-  async function transcreverArquivo(msg) {
+  async function transcreverArquivo(msg, sinal) {
+    sinal?.throwIfAborted();
     if (!disponivel()) throw new Error('o transcritor não está instalado neste aparelho');
     const media = await msg.downloadMedia();
-    if (!media || !media.data) throw new Error('não consegui baixar o áudio');
-    const ext = ((media.mimetype || '').split('/')[1] || 'ogg').split(';')[0];
-    const arquivo = path.join(os.tmpdir(), `ponte-audio-${Date.now()}-${seq}.${ext}`);
-    fs.writeFileSync(arquivo, Buffer.from(media.data, 'base64'));
+    sinal?.throwIfAborted();
+    if (!media?.data) throw new Error('não consegui baixar o áudio');
+    if (Buffer.byteLength(media.data, 'base64') > 20 * 1024 * 1024) throw new Error('áudio acima de 20 MB');
+    const formato = (media.mimetype || '').split('/')[1]?.split(';')[0]?.toLowerCase();
+    const ext = /^(?:ogg|opus|mpeg|mp3|mp4|m4a|aac|wav|webm|amr|3gpp|x-wav)$/.test(formato || '') ? formato : 'ogg';
+    const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-audio-'));
+    const arquivo = path.join(pasta, 'audio.' + ext);
+    let operacao;
     try {
+      fs.writeFileSync(arquivo, Buffer.from(media.data, 'base64'), { mode: 0o600 });
       const t0 = Date.now();
-      const r = await whisper(arquivo);
-      return { bruto: (r.texto || '').trim(), duracao: r.duracao, segundos: Math.round((Date.now() - t0) / 1000) };
+      operacao = whisper(arquivo);
+      let cancelar;
+      try {
+        const resultado = !sinal ? await operacao : await Promise.race([operacao, new Promise((_, recusar) => {
+          cancelar = () => recusar(sinal.reason);
+          if (sinal.aborted) cancelar();
+          else sinal.addEventListener('abort', cancelar, { once: true });
+        })]);
+        return { bruto: (resultado.texto || '').trim(), duracao: resultado.duracao, segundos: Math.round((Date.now() - t0) / 1000) };
+      } finally {
+        if (cancelar) sinal.removeEventListener('abort', cancelar);
+      }
     } finally {
-      fs.unlink(arquivo, () => {});
+      const limpar = () => fs.rm(pasta, { recursive: true, force: true }, () => {});
+      // O processo compartilhado pode continuar lendo seu arquivo após um cancelamento do pedido.
+      if (operacao && sinal?.aborted) operacao.then(limpar, limpar);
+      else limpar();
     }
   }
 
   /** Só o Whisper, com cache por mensagem. Devolve { bruto, duracao, segundos }. */
-  async function bruto(msg) {
+  async function bruto(msg, sinal) {
+    sinal?.throwIfAborted();
     const id = msg.id && msg.id._serialized;
     if (id && cache.has(id)) return cache.get(id);
-    const r = await transcreverArquivo(msg);
+    const r = await transcreverArquivo(msg, sinal);
     if (id) {
       cache.set(id, r);
       if (cache.size > 100) cache.delete(cache.keys().next().value);
@@ -176,9 +196,9 @@ function criarTranscritor({ cfg, log, spawnWhisper = spawn }) {
    * revisar: passa pelo Claude. tirarMarca: remove o "transcreva" falado no começo.
    * Devolve { texto, bruto, duracao, segundos }.
    */
-  async function transcrever(msg, { revisar: comRevisao = true, tirarMarca = false } = {}) {
+  async function transcrever(msg, { revisar: comRevisao = true, tirarMarca = false, sinal } = {}) {
     const t0 = Date.now();
-    const r = await bruto(msg);
+    const r = await bruto(msg, sinal);
     let texto = r.bruto;
     if (tirarMarca) {
       const resto = u.tirarMarcaTranscricao(texto);

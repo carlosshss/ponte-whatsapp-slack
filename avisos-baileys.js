@@ -187,7 +187,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     const isForwarded = !!(contexto?.isForwarded || contexto?.forwardingScore > 0);
     const referenciaCitada = require('./referencia-direta').deBaileys(x,m.key.remoteJid);
     return {
-      id: { _serialized: m.key.id }, from: m.key.remoteJid, body: texto, type, fromMe: false, hasMedia: !!(img || aud || doc), isForwarded, referenciaCitada,
+      id: { _serialized: m.key.id }, from: m.key.remoteJid, body: texto, type, fromMe: false, hasMedia: !!(img || aud || doc), isForwarded, hasQuotedMsg: !!contexto?.quotedMessage, referenciaCitada,
       async downloadMedia() {
         const buf = await B.downloadMediaMessage(m, 'buffer', {}, { logger, reuploadRequest: s.updateMediaMessage });
         const mt = (img || aud || doc).mimetype || 'application/octet-stream';

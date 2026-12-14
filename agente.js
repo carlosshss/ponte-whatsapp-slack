@@ -1244,6 +1244,59 @@ function criarAgente(d) {
     }
   }
 
+  async function transcreverAudioDireto(dados, tarefa, responder, autorizado, aoTexto) {
+    const { sinal, id } = tarefa;
+    try {
+      sinal.throwIfAborted();
+      if (!autorizado()) return { situacao: arquivosDePedidos ? 'retomavel' : 'interrompido' };
+      if (!d.transcritor) {
+        await responder('O transcritor está indisponível.' + (arquivosDePedidos ? ' Para tentar depois, escreva *retomar pedido ' + id + '*.' : ''));
+        return { situacao: arquivosDePedidos ? 'retomavel' : 'nao_executado' };
+      }
+      const r = await d.transcritor.transcrever({ downloadMedia: async () => dados.media }, { revisar: false, sinal });
+      sinal.throwIfAborted();
+      if (!autorizado()) return { situacao: arquivosDePedidos ? 'retomavel' : 'interrompido' };
+      const texto = String(r.texto || '').trim();
+      tarefa.iniciarEntrega();
+      if (arquivosDePedidos) { tarefa.arquivado(false); arquivosDePedidos.remover(id); }
+      if (!texto) {
+        await responder('📝 Não ouvi fala nesse áudio. Tente novamente ou escreva seu pedido.');
+        return { situacao: 'nao_executado' };
+      }
+      if (aoTexto && !dados.citado) return aoTexto(texto, responder);
+      const nota = dados.citado ? 'Escreva o pedido separadamente para executar uma ação.' :
+        'Se quiser executar o pedido falado, envie-o em uma nova mensagem.';
+      const resposta = '📝 *Transcrição*\n' + texto.slice(0, 3200) + '\n\n' + nota;
+      return (await responder(resposta)) === false ? { situacao: 'parcial' } : undefined;
+    } finally {
+      if (arquivosDePedidos && sinal.aborted) { tarefa.arquivado(false); arquivosDePedidos.remover(id); }
+    }
+  }
+
+  function receberAudioDireto(msg, responder, aoTexto) {
+    const origem = responder.origemPesquisa;
+    const autorizado = responder.autorizado;
+    if (!origem || !autorizado?.()) return Promise.resolve(null);
+    return pedidosDiretos.adicionar(origem, async (enviar, tarefa) => {
+      const media = await msg.downloadMedia();
+      tarefa.sinal.throwIfAborted();
+      if (!autorizado()) return { situacao: 'interrompido' };
+      if (!media?.data || Buffer.byteLength(media.data, 'base64') > 20 * 1024 * 1024) {
+        await enviar('Não consegui baixar o áudio ou ele ultrapassa 20 MB. Envie um áudio menor ou escreva o pedido.');
+        return { situacao: 'nao_executado' };
+      }
+      const dados = { origem, tipo: 'audio', media: { data: media.data, mimetype: media.mimetype },
+        citado: !!(msg.hasQuotedMsg || msg.referenciaCitada) };
+      if (arquivosDePedidos) {
+        arquivosDePedidos.gravar(tarefa.id, dados);
+        tarefa.arquivado(true);
+      }
+      return transcreverAudioDireto(dados, tarefa, enviar, autorizado, (texto, r) => aoTexto(texto, Object.assign(r, {
+        origemPesquisa: origem, autorizado, arquivo: responder.arquivo,
+      })));
+    }, responder, { tipo: 'audio', mensagemId: msg.id?._serialized, cancelavel: true });
+  }
+
   function retomarAnexoDireto(texto, responder, origem, autorizado) {
     const m = String(texto).trim().match(/^retomar pedido (W[1-9]\d*)[.!?]?$/i);
     if (!m || !origem || !autorizado()) return null;
@@ -1253,10 +1306,11 @@ function criarAgente(d) {
       const dados = arquivosDePedidos?.ler(id);
       if (!dados || dados.origem !== origem) {
         tarefa.arquivado(false);
-        await enviar('O arquivo da leitura expirou ou está indisponível. Reenvie o documento com a legenda original.');
+        await enviar('O arquivo expirou ou está indisponível. Reenvie o áudio ou o documento.');
         return { situacao: 'nao_executado' };
       }
-      return lerAnexoDireto(dados, tarefa, enviar, autorizado, true);
+      return dados.tipo === 'audio' ? transcreverAudioDireto(dados, tarefa, enviar, autorizado) :
+        lerAnexoDireto(dados, tarefa, enviar, autorizado, true);
     }, responder);
     if (!pedido) return 'Esse pedido ainda está em execução, saiu da fila ou não pode ser retomado nesta conversa.';
     pedido.catch(() => responder('Não consegui concluir a leitura. Consulte *pedido ' + id + '*.').catch(() => {}));
@@ -2092,6 +2146,7 @@ ${descreverPerfis()}`);
     tarefaDireta,
     receberArquivoDireto,
     retomarAnexoDireto,
+    receberAudioDireto,
     confirmacaoDireta,
     cancelarPedidoPeloPainel: pedidosDiretos.cancelarPeloPainel,
     comandoPedidoDireto: (texto, canal) => pedidosDiretos.comando(texto, canal),
