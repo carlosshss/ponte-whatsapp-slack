@@ -411,7 +411,8 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, reini
     const parada = M.itens.filter(faltaReiniciar).map((i) => i.id);
     const aviso = parada.length ? `\n⏳ Aplicada(s) mas ainda sem valer, falta reiniciar: ${parada.join(', ')} (*reinicia*)` : '';
     const fechadas = M.itens.length - abertas.length;
-    const linha = (i) => `${i.id}. ${ROTULO[i.estado] || i.estado} — ${i.titulo || String(i.texto || '').replace(/\s+/g, ' ').slice(0, 70)}${proximoPasso(i) ? `\n   ↳ ${proximoPasso(i)}` : ''}`;
+    const quando = (i) => { const d = new Date(Number(i.criado) || 0); return Number.isFinite(d.getTime()) && d.getTime() > 0 ? d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) : ''; };
+    const linha = (i) => `${i.id}. ${ROTULO[i.estado] || i.estado}${quando(i) ? ` (${quando(i)})` : ''} — ${i.titulo || String(i.texto || '').replace(/\s+/g, ' ').slice(0, 70)}${proximoPasso(i) ? `\n   ↳ ${proximoPasso(i)}` : ''}`;
     if (todas) return '🛠️ Melhorias (as últimas):\n' + M.itens.slice(-15).map(linha).join('\n');
     if (!abertas.length) return `🛠️ Nenhuma melhoria aberta.${fechadas ? ` (${fechadas} anterior(es): *melhorias todas*)` : ''}\nPara pedir uma: *melhoria <o que você quer>*.${aviso}`;
     return '🛠️ Melhorias abertas:\n' + abertas.map(linha).join('\n') + (fechadas ? `\n(${fechadas} já aplicada(s) ou descartada(s): *melhorias todas*)` : '') + aviso;
