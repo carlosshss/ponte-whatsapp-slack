@@ -17,7 +17,7 @@ function criarCaixaAvisos(estadoAvisos, salvarEstado, agora = Date.now) {
       return {
         id: idDe(i), em: i.em, situacao: i.situacao,
         tipos: Array.isArray(i.tipos) ? i.tipos : [], privado: !!i.privado, quantidade: i.quantidade,
-        caixa, adiadoAte: caixa === 'adiada' ? adiadoAte : null,
+        caixa, entregueEm: Number(i.entregueEm) || null, adiadoAte: caixa === 'adiada' ? adiadoAte : null,
       };
     });
   }
@@ -27,7 +27,7 @@ function criarCaixaAvisos(estadoAvisos, salvarEstado, agora = Date.now) {
     if (!item || !['lida', 'arquivada', 'adiada', 'resolvida', 'nova'].includes(acao)) return false;
     // Fixa o ID também nos registros de versões anteriores.
     for (const i of itens) i.id = idDe(i);
-    const anterior = { caixa: item.caixa, adiadoAte: item.adiadoAte };
+    const anterior = { caixa: item.caixa, entregueEm: Number(i.entregueEm) || null, adiadoAte: item.adiadoAte };
     item.caixa = acao;
     item.adiadoAte = acao === 'adiada' ? agora() + 3600000 : null;
     try { salvarEstado(true); }

@@ -23,11 +23,15 @@ const TIPOS = {
 };
 const ALIAS = { remedio: 'remedio', remedios: 'remedio', agua: 'agua', mercado: 'mercado', estoque: 'mercado', resumo: 'resumos', resumos: 'resumos', prazo: 'prazos', prazos: 'prazos', aniversario: 'prazos', aniversarios: 'prazos', grupo: 'grupos', grupos: 'grupos', empresa: 'empresas', empresas: 'empresas', email: 'emails', emails: 'emails', banco: 'banco', bancos: 'banco' };
 
-function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersistido = () => null, abrirQr, paginaQr, acharNavegador, argsNavegador = [], fallback, aoReceber = null, aoVotar = null, aoGrupo = null, aoDireto = null, motor = 'baileys' }) {
+function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersistido = () => null, abrirQr, paginaQr, acharNavegador, argsNavegador = [], fallback, aoReceber = null, aoVotar = null, aoGrupo = null, aoDireto = null, motor = 'baileys', silencio = () => false }) {
   const path = require('path');
   const fs = require('fs');
   const A = (estado.avisos = estado.avisos || { ativo: false });
   A.tipos = A.tipos || {};
+  const recibos = require('./recibos-avisos').criarRecibosAvisos(A, salvarEstado);
+  const adiados = new Map();
+  const adiaveis = new Set(['mercado', 'resumos', 'grupos', 'agua', 'emails', 'banco']);
+  let timerSilencio;
   const caixaAvisos = require('./caixa-avisos').criarCaixaAvisos(A, salvarEstado);
   let cli = null;
   let pronto = false;
@@ -39,9 +43,12 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
   const categoriaAviso = t => typeof t === 'string' && Object.hasOwn(TIPOS,t) ? t : 'outros';
   function registrarEntrega(situacao, tipos, privado, quantidade=1) {
     const lista = Array.isArray(A.historicoEntrega) ? A.historicoEntrega : [];
-    lista.push({ id:randomUUID(), em:Date.now(),situacao,tipos:[...new Set(tipos.map(categoriaAviso))],privado:!!privado,quantidade:Math.max(1,Math.min(10000,Number(quantidade)||1)) });
+    const item = { id: randomUUID(), em: Date.now(), situacao, tipos: [...new Set(tipos.map(categoriaAviso))],
+      privado: !!privado, quantidade: Math.max(1, Math.min(10000, Number(quantidade) || 1)) };
+    lista.push(item);
     A.historicoEntrega=lista.slice(-120);
     try{salvarEstado();}catch{log('! avisos: histórico operacional indisponível');}
+    return item;
   }
   const ARQ_QR = path.join(base, 'qr-avisos.html');
 
@@ -150,6 +157,10 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
         catch (e) { log('! avisos: falha ao tratar voto'); if (destino() === dono) await ctx.responder(jid, '⚠️ Não consegui confirmar o resultado. Confira o status antes de repetir.').catch(() => {}); }
       },
       onGrupo: aoGrupo,
+      onEntrega: (k) => {
+        const alvo = destino();
+        if (alvo && ehDono({ key: k })) recibos.receber(k.id, alvo);
+      },
     });
     cli = { baileys: true, aguardando: true };
     mb.iniciar().catch((e) => { log(`! avisos: ${e.message}`); mb = null; cli = null; pronto = false; });
@@ -210,6 +221,10 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
       }
     });
     // voto em enquete (botões de verdade não funcionam mais no WhatsApp Web; enquete funciona)
+    cli.on('message_ack', (msg, ack) => {
+      const alvo = destino();
+      if (ack >= 2 && msg.fromMe && msg.to === alvo) recibos.receber(msg.id?._serialized, alvo);
+    });
     cli.on('vote_update', async (voto) => {
       try {
         if (!A.ativo || !aoVotar || !voto || !voto.selectedOptions || !voto.selectedOptions.length) return;
@@ -244,7 +259,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     if (!process.env.PONTE_SENHA) return false;
     try {
       const { cifrar } = require('./cripto');
-      const dados = [...pendentes.values()].map(({ id, texto, alvo, expira, tentativas, enviando }) => ({ id, texto, alvo, expira, tentativas, enviando: !!enviando }));
+      const dados = [...pendentes.values()].map(({ id, texto, alvo, expira, tentativas, enviando, tipos }) => ({ id, texto, alvo, expira, tentativas, tipos, enviando: !!enviando }));
       const anterior = A.pendentesCifrados;
       A.pendentesCifrados = cifrar(Buffer.from(JSON.stringify(dados)), process.env.PONTE_SENHA).toString('base64');
       try { salvarEstado(true); }
@@ -299,11 +314,11 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     if (p.timer && p.timer.unref) p.timer.unref();
   }
   /** Guarda o aviso do canal do dono para reenviar no MESMO destino. Nunca desvia para o grupo. */
-  function emEspera(texto, motivo, alvo = destino()) {
+  function emEspera(texto, motivo, alvo = destino(), tipos = ['outros']) {
     if (!alvo) { log('! avisos: destinatário privado não identificado; não vou reenviar'); return false; }
     const id = identificador(alvo + '\n' + texto);
     if (pendentes.has(id)) return 'em espera'; // reenvio idempotente: uma cópia por aviso
-    const p = { id, texto, alvo, expira: Date.now() + VALIDADE_REENVIO, tentativas: 0, timer: null, enviando: false };
+    const p = { id, texto, alvo, tipos, expira: Date.now() + VALIDADE_REENVIO, tentativas: 0, timer: null, enviando: false };
     pendentes.set(id, p);
     if (process.env.PONTE_SENHA && !salvarPendentes()) {
       pendentes.delete(id);
@@ -324,6 +339,10 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     if (pendentes.get(p.id) !== p || p.enviando || !A.ativo) return;
     if (Date.now() >= p.expira) { pendentes.delete(p.id); salvarPendentes(); registrarEntrega('expirado',['outros'],true); return; }
     if (destino() && destino() !== p.alvo) { pendentes.delete(p.id); salvarPendentes(); registrarEntrega('descartado',['outros'],true); log('! avisos: destinatário mudou; aviso privado antigo descartado sem envio'); return; }
+    if (silencio() && p.tipos?.some((t) => adiaveis.has(t))) return agendarReenvio(p, MINUTO);
+    if (p.tipos?.length && p.tipos.every((t) => A.tipos[t] === false)) {
+      pendentes.delete(p.id); salvarPendentes(); registrarEntrega('mudo', p.tipos, true); return;
+    }
     // canal fora do ar: espera o `onPronto` ou confere de novo em 15 min (sem gastar as 3 tentativas de envio)
     if (!(estaPronto() && destino() && cli)) return agendarReenvio(p, 15 * MINUTO);
     p.enviando = true;
@@ -334,10 +353,10 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     }
     try {
       // prazo novo a cada tentativa: o reenvio não herda o prazo (já vencido) do primeiro envio
-      await enviarPeloNumero(p.texto, Math.min(p.expira, Date.now() + MINUTO), p.alvo);
+      const msg = await enviarPeloNumero(p.texto, Math.min(p.expira, Date.now() + MINUTO), p.alvo);
       pendentes.delete(p.id);
       salvarPendentes();
-      registrarEntrega('reenviado',['outros'],true);
+      recibos.vincular(registrarEntrega('reenviado', p.tipos || ['outros'], true), msg?.key?.id || msg?.id?._serialized, p.alvo);
       log('avisos: aviso privado em espera entregue no reenvio.');
     } catch (e) {
       p.tentativas += 1;
@@ -356,37 +375,79 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     }
   }
 
-  async function entregar(texto, limite, { privado = false, alvoOriginal = destino() } = {}) {
+  async function entregar(texto, limite, { privado = false, alvoOriginal = destino(), recebido = () => {}, tipos = ['outros'] } = {}) {
     const alvo = destino();
     if (privado && alvo && alvoOriginal !== alvo) { log('! avisos: destinatário privado mudou; não enviei o lote antigo'); return false; }
     // aqui se responde por toque: a dica "mande *comando*" sai do texto e vira o caminho do menu
     const limpo = semDicas(texto), visto = limpo === texto ? texto : `${limpo}\n_Para responder, mande *oi* e toque no menu._`;
-    if (!A.ativo) return privado ? emEspera(visto,'o canal privado está desativado',alvoOriginal) : entregarNoGrupo(texto); // privado nunca muda de canal
+    if (!A.ativo) return privado ? emEspera(visto,'o canal privado está desativado',alvoOriginal, tipos) : entregarNoGrupo(texto); // privado nunca muda de canal
     if (!(estaPronto() && alvo && cli)) {
       // canal configurado mas fora do ar: privado espera, o resto cai no grupo
-      if (privado) return emEspera(visto, 'o número de avisos está fora do ar', alvoOriginal);
+      if (privado) return emEspera(visto, 'o número de avisos está fora do ar', alvoOriginal, tipos);
       return entregarNoGrupo(texto);
     }
     if (mesmoNumero(alvo)) throw new Error('o número de avisos é o mesmo do principal');
     if (pendentes.has(identificador(alvo + '\n' + visto))) return 'em espera'; // já tem uma cópia esperando: não manda de novo
-    try { await enviarPeloNumero(visto, limite, alvo); return 'avisos'; }
+    try {
+      const msg = await enviarPeloNumero(visto, limite, alvo);
+      recebido(msg?.key?.id || msg?.id?._serialized);
+      return 'avisos';
+    }
     catch (e) {
       log(`! avisos: envio falhou (${e.message})${privado ? '; aviso privado fica em espera' : '; usando o grupo'}`);
       if (privado && destino() !== alvo) return false;
-      if (privado) return emEspera(visto, 'o envio pelo número de avisos falhou', alvo);
+      if (privado) return emEspera(visto, 'o envio pelo número de avisos falhou', alvo, tipos);
       return entregarNoGrupo(texto);
     }
   }
 
+  function programarSilencio() {
+    if (timerSilencio || !adiados.size) return;
+    timerSilencio = setTimeout(() => {
+      timerSilencio = null;
+      const em = Date.now();
+      for (const [id, p] of adiados) {
+        if (p.ate <= em) { adiados.delete(id); registrarEntrega('expirado', [p.tipo], false); }
+        else if (!silencio()) {
+          adiados.delete(id);
+          if (p.alvo !== (destino() || destinoPersistido())) { registrarEntrega('descartado', [p.tipo], false); continue; }
+          enviar(p.texto, p.tipo).catch(() => {});
+        }
+      }
+      programarSilencio();
+    }, MINUTO);
+    timerSilencio.unref?.();
+  }
+
   /** Junta os textos do minuto, na ordem. Cada chamada recebe o desfecho real da entrega. */
-  async function enviar(texto, tipo, { imediato = false, privado = null } = {}) {
+  async function enviar(texto, tipo, { imediato = false, privado = null, urgente = false } = {}) {
     const ePrivado = privado == null ? ehPrivado(tipo) : !!privado;
-    if (tipo && A.tipos[tipo] === false) { entregas.mudo++; registrarEntrega('mudo',[tipo],ePrivado); return 'mudo'; }
+    if (tipo && A.tipos[tipo] === false) { entregas.mudo++; registrarEntrega('mudo', [tipo], ePrivado); return 'mudo'; }
     const alvo = destino() || (ePrivado ? destinoPersistido() : null);
-    const enviarLote = (t,l,tipos,n) => entregar(t,l,{privado:ePrivado,alvoOriginal:alvo}).then(r=>{
-      const situacao=r==='avisos'?'avisos':r==='grupo'?'grupo':r==='em espera'?'espera':'falhas';
-      entregas[situacao]++; registrarEntrega(situacao,tipos,ePrivado,n);return r;
-    },e=>{entregas.falhas++;registrarEntrega('falhas',tipos,ePrivado,n);throw e;});
+    if (!urgente && adiaveis.has(tipo) && silencio()) {
+      if (ePrivado) {
+        const r = emEspera(texto, 'horário de silêncio', alvo, [tipo]);
+        registrarEntrega(r ? 'silencio' : 'falhas', [tipo], true);
+        return r;
+      }
+      const id = identificador(tipo + '\n' + texto);
+      if (adiados.has(id)) return 'em espera';
+      if (adiados.size >= 100) { registrarEntrega('falhas', [tipo], false); return false; }
+      adiados.set(id, { texto, tipo, alvo: destino() || destinoPersistido(), ate: Date.now() + VALIDADE_REENVIO });
+      registrarEntrega('silencio', [tipo], false);
+      programarSilencio();
+      return 'em espera';
+    }
+    async function enviarLote(t, l, tipos, n) {
+      let id;
+      try {
+        const r = await entregar(t, l, { privado: ePrivado, alvoOriginal: alvo, recebido: (chave) => { id = chave; }, tipos });
+        const situacao = r === 'avisos' ? 'avisos' : r === 'grupo' ? 'grupo' : r === 'em espera' ? 'espera' : 'falhas';
+        entregas[situacao]++;
+        recibos.vincular(registrarEntrega(situacao, tipos, ePrivado, n), id, alvo);
+        return r;
+      } catch (e) { entregas.falhas++; registrarEntrega('falhas', tipos, ePrivado, n); throw e; }
+    }
     if (imediato) return enviarLote(texto,undefined,[tipo],1);
     const agora = Date.now(), fim = (Math.floor(agora / MINUTO) + 1) * MINUTO;
     const chave = JSON.stringify([alvo,ePrivado]);

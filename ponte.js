@@ -1892,6 +1892,7 @@ async function iniciarSlack() {
   avisos = require('./avisos').criarAvisos({
     base: BASE, estado, salvarEstado, log, acharNavegador, argsNavegador: ARGS_NAVEGADOR, abrirQr: abrirNoWindows, paginaQr,
     destino: () => (wa.info && wa.info.wid ? wa.info.wid._serialized : null),
+    silencio: () => compromissos?.naoPerturbe() || false,
     destinoPersistido: () => /^\d{8,16}$/.test(estado.numeroWhatsapp || '') ? estado.numeroWhatsapp + '@c.us' : null,
     // Fallback do número de avisos: SEMPRE o grupo (soGrupo), nunca de volta para o próprio número de avisos.
     // O desfecho real volta para avisos.js, que só conta "grupo" quando a entrega foi confirmada.

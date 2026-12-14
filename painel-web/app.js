@@ -1652,7 +1652,7 @@ function centralNotificacoes(d) {
   const rotulos = {
     avisos: 'Aceito pelo número de avisos', grupo: 'Aceito pelo grupo', espera: 'Aguardando reenvio',
     falhas: 'Falha de transporte', mudo: 'Suprimido por preferência', reenviado: 'Reenvio aceito',
-    descartado: 'Descartado', expirado: 'Prazo de envio vencido', desconhecido: 'Resultado do envio desconhecido',
+    silencio: 'Adiado por horário de silêncio', descartado: 'Descartado', expirado: 'Prazo de envio vencido', desconhecido: 'Resultado do envio desconhecido',
   };
   const caixa = { nova: 'Nova', lida: 'Lida', adiada: 'Adiada', arquivada: 'Arquivada', resolvida: 'Resolvida' };
   const categorias = new Map((d.avisos || []).map((i) => [i.chave, i.nome]));
@@ -1661,7 +1661,7 @@ function centralNotificacoes(d) {
   const linhas = itens.map((i) => {
     const tipo = (i.tipos || []).map((k) => categorias.get(k) || k).join(' · ') || 'Outros';
     const nome = caixa[i.caixa] || 'Nova';
-    const situacao = rotulos[i.situacao] || 'Estado desconhecido';
+    const situacao = i.entregueEm ? 'Entrega confirmada ' + quandoLeitura(i.entregueEm) : rotulos[i.situacao] || 'Estado desconhecido';
     const emAberto = i.caixa === 'nova' || i.caixa === 'lida';
     return {
       termo: [tipo, situacao, i.situacao, nome, i.privado ? 'privado' : 'comum'].join(' '), tipo: i.caixa || 'nova',

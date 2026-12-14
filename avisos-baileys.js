@@ -43,7 +43,7 @@ function nomesVotados(mensagemDaEnquete, voto) {
   return ((voto && voto.selectedOptions) || []).map((h) => porHash.get(paraHex(h))).filter(Boolean);
 }
 
-function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = null, onVoto, onCaiu, pasta = '.sessao-avisos-baileys', carregarBaileys = () => import('@whiskeysockets/baileys') }) {
+function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = null, onVoto, onCaiu, onEntrega = () => {}, pasta = '.sessao-avisos-baileys', carregarBaileys = () => import('@whiskeysockets/baileys') }) {
   let sock = null, parado = false, tentativas = 0, enviosHora = [], respostasHora = [];
   let fila = Promise.resolve();
   let ultimoEnvio = -Infinity;
@@ -149,6 +149,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     s.ev.on('messages.update', async (ups) => {
       for (const up of ups) {
         try {
+          if (up.key?.fromMe && [3, 4, 5].includes(up.update?.status)) onEntrega(up.key);
           if (!up.update || !up.update.pollUpdates) continue;
           const original = enquetes.get(up.key.id);
           if (!original) {
