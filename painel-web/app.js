@@ -285,12 +285,13 @@ function resumoArea(destino, titulo, valor, detalhe, acento = '') {
 }
 function indicadoresHoje(d) {
   const c = d.dia?.contas, estoque = d.dia?.estoque;
-  const aberto = totalConhecido(c?.aPagar), livre = d.dia?.livre?.livre;
+  const aberto = totalConhecido(c?.aPagar), saldo = d.dia?.livre?.conta;
+  const livre = numeroDisponivel(saldo) ? Math.max(0, saldo) : null;
   const repor = Array.isArray(estoque) ? estoque.filter(estoqueEmFalta).length : null;
   const ag = Array.isArray(d.compromissos) ? d.compromissos.length : null;
   return el('div', { class: 'resumo-areas', 'aria-label': 'Visão das áreas' },
-    resumoArea('dinheiro/resumo', 'Disponível estimado', numeroDisponivel(livre) ? reais(livre) : 'Não disponível',
-      'Estimativa da composição atual · ver cálculo', numeroDisponivel(livre) && livre < 0 ? 'sai' : ''),
+    resumoArea('dinheiro/banco', 'Saldo livre em conta corrente', numeroDisponivel(livre) ? reais(livre) : 'Não disponível',
+      'Última leitura do saldo em conta · sem reservas ou previsões'),
     resumoArea('dinheiro/contas', 'Contas em aberto', aberto === null ? 'Não disponível' : reais(aberto), Array.isArray(c?.aPagar) ? quantidade(c.aPagar.length, 'conta', 'contas') : 'Sem leitura das contas'),
     resumoArea('casa/lista', 'Lista de reposição', repor === null ? 'Não disponível' : quantidade(repor, 'item', 'itens'), 'Produtos acabando ou em falta'),
     resumoArea('hoje/agenda', 'Agenda', ag === null ? 'Não disponível' : quantidade(ag, 'registro', 'registros'), 'Próximos 8 dias · registros retornados'));

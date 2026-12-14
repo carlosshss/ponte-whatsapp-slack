@@ -8478,3 +8478,18 @@ test('contas: detalhe dos compromissos usa os mesmos itens do cálculo, sem dupl
   p.cartoes.total+=1;
   assert.equal(c.livre(p).detalheCompromissos.diferenca,1);
 });
+
+test('painel Hoje: saldo livre em conta exclui reservas, compromissos e projeções', () => {
+  const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+  const fonte=fs.readFileSync(path.join(__dirname,'painel-web','app.js'),'utf8');
+  const inicio=fonte.indexOf('function indicadoresHoje(d) {'),fim=fonte.indexOf('function abaHoje(',inicio);
+  assert.ok(inicio>=0&&fim>inicio);
+  const contexto={numeroDisponivel:v=>typeof v==='number'&&Number.isFinite(v),totalConhecido:()=>null,estoqueEmFalta:()=>false,quantidade:n=>String(n),reais:v=>v.toFixed(2),resumoArea:(destino,titulo,valor,detalhe)=>({destino,titulo,valor,detalhe}),el:(_tag,_attrs,...itens)=>itens};
+  const f=vm.runInNewContext(fonte.slice(inicio,fim)+'; indicadoresHoje',contexto);
+  const valor=livre=>f({dia:{livre}})[0];
+  assert.equal(valor({conta:7928.10,guardado:2022.15,livre:7887.96}).valor,'7928.10');
+  assert.equal(valor({conta:0,guardado:2000,livre:1500}).valor,'0.00');
+  assert.equal(valor({conta:-50,guardado:2000}).valor,'0.00');
+  assert.equal(valor({guardado:2000,livre:1500}).valor,'Não disponível');
+  assert.equal(valor({conta:100}).destino,'dinheiro/banco');
+});
