@@ -167,6 +167,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const lojas = [...grupos.values()].map((g) => ({ ...g, total: custoTotal(g) }));
     const total = !semPreco && lojas.length && lojas.every((g) => Number.isSafeInteger(g.total)) ?
       lojas.reduce((soma, g) => soma + g.total, 0) : null;
+    const consultaML = catalogo?.pedidosHabilitados();
     const livre = contas?.livre();
     return {
       itens, revisao: c.revisao, subtotal, semPreco, desatualizados,
@@ -174,6 +175,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         const dadosPedido = revisar(p, origem, agora());
         return { ...dadosPedido, registros: p.registros.map((r) => ({
           ...r, linkLoja: LOJAS[r.loja]?.pedidos || null,
+          podeConsultarLoja: !!consultaML && r.loja === 'mercadoLivre' && catalogo.aceitaPedido(r.numero),
           conciliacao: financeiro.conciliacao(r, fontes, c.pedidos || []),
           reposicao: r.situacao === 'anotado' ? itensParaEstoque(p, r) : [],
         })) };
@@ -205,6 +207,24 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const oferta = acharOferta(id);
     if (!oferta || !catalogo?.aceita(oferta)) throw new Error('Anúncio indisponível.');
     return catalogo.frete(oferta, cep);
+  }
+
+  async function consultarPedidoNaLoja(pedidoId, registroId) {
+    const pedido = (dados().pedidos || []).find((p) => p.id === pedidoId);
+    const registro = pedido?.registros.find((r) => r.id === registroId);
+    if (!registro || registro.loja !== 'mercadoLivre' || !catalogo?.aceitaPedido(registro.numero)) {
+      throw Object.assign(new Error('Pedido indisponível'), { codigo: 'ausente' });
+    }
+    const retorno = await catalogo.consultarPedido(registro.numero);
+    const atual = dados();
+    const p = (atual.pedidos || []).find((i) => i.id === pedidoId);
+    const r = p?.registros.find((i) => i.id === registroId);
+    if (!r || r.numero !== registro.numero || r.loja !== registro.loja) {
+      throw Object.assign(new Error('Pedido alterado durante a consulta'), { codigo: 'ausente' });
+    }
+    const proximo = { ...p, registros: p.registros.map((i) => i === r ? { ...r, leituraLoja: retorno } : i) };
+    salvar({ ...atual, pedidos: atual.pedidos.map((i) => i === p ? proximo : i) });
+    return retorno;
   }
 
   const jaRegistrado = (loja, numero) => (dados().pedidos || []).some((p) => p.registros.some((r) => r.loja === loja && r.numero === numero));
@@ -352,7 +372,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       ...r.links.map((l) => l.nome + '\n' + l.url)].join('\n');
   }
 
-  return { carrinho, buscar, conferirOferta, cotarFrete, reconciliar, acao, comando, capacidades, sugerirPedidos };
+  return { carrinho, buscar, conferirOferta, cotarFrete, consultarPedidoNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos };
 }
 
 module.exports = { criarCompras };

@@ -4,6 +4,14 @@ const { lerSegredos } = require('./cripto');
 
 const VALIDADE = 5 * 60000;
 const DOMINIO = 'https://api.mercadolibre.com';
+const PEDIDO = new Set(['confirmed', 'payment_required', 'payment_in_process', 'paid', 'cancelled', 'invalid', 'partially_paid']);
+const ENVIO = new Set(['pending', 'handling', 'ready_to_ship', 'shipped', 'delivered', 'not_delivered', 'cancelled']);
+const PAGAMENTO = new Set(['approved', 'pending', 'in_process', 'rejected', 'cancelled', 'refunded', 'charged_back', 'authorized']);
+const situacao = (valor, valores) => valores.has(valor) ? valor : null;
+const numeroPedido = (v) => /^\d{8,18}$/.test(String(v ?? ''));
+const idExato = (v) => typeof v === 'string' || Number.isSafeInteger(v) ? String(v) : '';
+const erroDaLoja = (codigo, status = 503) =>
+  Object.assign(new Error('Consulta ao Mercado Livre indisponível'), { codigo, status });
 const itemDoAnuncio = (link) => {
   try {
     const url = new URL(link);
@@ -15,18 +23,24 @@ const itemDoAnuncio = (link) => {
 function criarCatalogoMercadoLivre({ base, agora = Date.now }) {
   const cache = new Map();
   const emCurso = new Map();
-  const token = () => {
-    try { return String(lerSegredos(base)?.mercadoLivre?.accessToken || '').trim(); }
-    catch { return ''; }
+  const credenciais = () => {
+    try { return lerSegredos(base)?.mercadoLivre || {}; }
+    catch { return {}; }
   };
+  const tokenDe = (c) => String(c.accessToken || '').trim();
+  const token = () => tokenDe(credenciais());
+  const permitePedidos = (c) => c.consultarCompras === true && !!tokenDe(c);
   const itemDe = (oferta) => oferta?.loja === 'mercadoLivre' ? itemDoAnuncio(oferta.url) : null;
 
-  async function consultar(caminho, acesso) {
+  async function consultar(caminho, acesso, cabecalhos = {}) {
     const resposta = await fetch(DOMINIO + caminho, {
-      headers: { authorization: 'Bearer ' + acesso, accept: 'application/json' },
+      headers: { authorization: 'Bearer ' + acesso, accept: 'application/json', ...cabecalhos },
       redirect: 'error', signal: AbortSignal.timeout(7000),
     });
-    if (!resposta.ok) throw new Error('O Mercado Livre não confirmou o anúncio por API.');
+    if (resposta.status === 401 || resposta.status === 403) throw erroDaLoja('sem_acesso');
+    if (resposta.status === 404) throw erroDaLoja('ausente');
+    if (resposta.status === 429) throw erroDaLoja('limite', 429);
+    if (!resposta.ok) throw erroDaLoja('indisponivel');
     return resposta.json();
   }
 
@@ -80,7 +94,37 @@ function criarCatalogoMercadoLivre({ base, agora = Date.now }) {
     });
   }
 
-  return { habilitado: () => !!token(), aceita: (oferta) => !!itemDe(oferta), conferir, frete };
+  async function consultarPedido(numero) {
+    const config = credenciais(), acesso = tokenDe(config);
+    if (!permitePedidos(config) || !numeroPedido(numero)) throw erroDaLoja('sem_acesso');
+    return executar('pedido:' + numero, async () => {
+      const conta = await consultar('/users/me', acesso);
+      const comprador = idExato(conta?.id);
+      if (!comprador) throw erroDaLoja('sem_acesso');
+      const pedido = await consultar('/orders/' + numero, acesso);
+      if (idExato(pedido?.id) !== numero || idExato(pedido?.buyer?.id) !== comprador) throw erroDaLoja('sem_acesso');
+
+      const idEnvio = idExato(pedido.shipping?.id);
+      let envio = null, consultaEnvio = false;
+      if (numeroPedido(idEnvio)) {
+        try {
+          const dados = await consultar('/shipments/' + idEnvio, acesso, { 'x-format-new': 'true' });
+          if (idExato(dados?.id) === idEnvio) { envio = situacao(dados.status, ENVIO); consultaEnvio = true; }
+        } catch { /* O marketplace pode liberar o pedido e restringir o envio. */ }
+      }
+      return {
+        situacao: situacao(pedido.status, PEDIDO),
+        pagamentos: [...new Set((Array.isArray(pedido.payments) ? pedido.payments : [])
+          .map((p) => situacao(p?.status, PAGAMENTO)).filter(Boolean))],
+        envio, consultaEnvio, existeEnvio: !!idEnvio, em: agora(),
+      };
+    });
+  }
+
+  return { habilitado: () => !!token(), aceita: (oferta) => !!itemDe(oferta), conferir, frete,
+    aceitaPedido: (numero) => numeroPedido(numero),
+    pedidosHabilitados: () => permitePedidos(credenciais()),
+    consultarPedido };
 }
 
 module.exports = { criarCatalogoMercadoLivre };

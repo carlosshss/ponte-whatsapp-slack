@@ -175,7 +175,7 @@ function botao(rotulo, corpo, { classe = '', rota = '/api/acao', pergunta = '', 
       const r = await api(rota, c);
       if (aoDar) aoDar();
       if (rota === '/api/agenda') { await requisicaoAgenda; await carregarAgenda(); }
-      if (rota === '/api/compras') { await requisicaoCompras; await carregarCompras(); }
+      if (rota === '/api/compras' || rota === '/api/compras/pedido-loja') { await requisicaoCompras; await carregarCompras(); }
       if (rota === '/api/memoria') { await requisicaoMemoria; await carregarMemoria(); }
       avisar(r.texto || (rota === '/api/reiniciar' ? 'Reiniciando. Volte em uns 2 minutos.' : 'Feito.'));
       if (depois && location.hash === origem) location.hash = depois;
@@ -1223,6 +1223,24 @@ function conciliarPedido(p, r, fazer) {
       r.comprovantes && Object.values(ligado).length === 0 ? vazio('Nenhum lançamento corresponde à loja, ao valor e à data informados.') : null);
 }
 
+function leituraDoMarketplace(p, r) {
+  if (!r.leituraLoja && !r.podeConsultarLoja) return null;
+  const i = r.leituraLoja;
+  const estados = { confirmed: 'Confirmado', payment_required: 'Aguardando pagamento', payment_in_process: 'Pagamento em análise',
+    paid: 'Pago', partially_paid: 'Pagamento parcial', cancelled: 'Cancelado', invalid: 'Inválido',
+    pending: 'Pendente', handling: 'Em preparação', ready_to_ship: 'Pronto para envio', shipped: 'Enviado',
+    delivered: 'Entregue', not_delivered: 'Entrega não concluída', approved: 'Aprovado',
+    in_process: 'Em análise', rejected: 'Recusado', refunded: 'Reembolsado', charged_back: 'Contestação registrada', authorized: 'Autorizado' };
+  const mostrar = (campo, valor) => valor ? el('div', {}, el('dt', {}, campo), el('dd', {}, valor)) : null;
+  return dobra('pedido-loja-' + r.id, 'Situação informada pela loja',
+    i ? el('dl', { class: 'indicadores' },
+      mostrar('Pedido', estados[i.situacao] || 'Situação indisponível'),
+      mostrar('Pagamentos', (i.pagamentos || []).map((k) => estados[k]).filter(Boolean).join(' · ')),
+      mostrar('Envio', estados[i.envio] || (i.existeEnvio ? 'Situação indisponível' : 'Envio ainda sem registro')),
+      mostrar('Última consulta', quandoLeitura(i.em))) : null,
+    r.podeConsultarLoja ? botao('Consultar no Mercado Livre', { pedido: p.id, registro: r.id }, { rota: '/api/compras/pedido-loja' }) : null);
+}
+
 function prazoPedido(p, r) {
   const chave = 'entrega-' + r.id;
   const dia = campo(chave, 'input', { type: 'date' });
@@ -1276,6 +1294,7 @@ function revisoesDeCompra(c, loja, fazer, id) {
         r.entregaPrevista ? el('p', { class: 'suave' }, 'Entrega prevista: ' + r.entregaPrevista.split('-').reverse().join('/')) : null,
         r.situacao === 'anotado' ? prazoPedido(p, r) : null,
         r.situacao === 'anotado' ? confirmarRecebimento(p, r, fazer) : null,
+        leituraDoMarketplace(p, r),
         conciliarPedido(p, r, fazer));
     });
     return el('article', { class: 'item' },

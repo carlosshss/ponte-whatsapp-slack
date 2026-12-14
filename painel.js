@@ -478,6 +478,27 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       try { return json(res, 200, await compras.cotarFrete(c.id, c.cep)); }
       catch { return json(res, 503, { erro: 'A API da loja não confirmou opções de frete. Confira no anúncio.' }); }
     }
+    if (url.pathname === '/api/compras/pedido-loja' && req.method === 'POST') {
+      if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      let c;
+      try { c = await lerCorpo(req, 1024); } catch { return json(res, 400, { erro: 'Consulta inválida.' }); }
+      if (typeof c?.pedido !== 'string' || typeof c.registro !== 'string' ||
+          ![c.pedido, c.registro].every((id) => /^[a-f0-9]{10}$/.test(id))) {
+        return json(res, 400, { erro: 'Pedido inválido.' });
+      }
+      try {
+        const leitura = await compras.consultarPedidoNaLoja(c.pedido, c.registro);
+        return json(res, 200, { ok: true, texto: 'Situação informada pela loja atualizada.', leitura });
+      } catch (e) {
+        const mensagens = {
+          sem_acesso: 'A consulta exige uma credencial da conta compradora com acesso ao pedido.',
+          ausente: 'O Mercado Livre não confirmou esse número de pedido. Confira na loja.',
+          limite: 'A loja limitou temporariamente as consultas. Tente novamente mais tarde.',
+        };
+        return json(res, e?.codigo === 'limite' ? 429 : 503, { erro: mensagens[e?.codigo] || 'Não consegui consultar a loja agora.' });
+      }
+    }
     if (url.pathname === '/api/compras/gmail' && req.method === 'GET') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
       try { return json(res, 200, { sugestoes: await compras.sugerirPedidos() }); }
