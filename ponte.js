@@ -2228,7 +2228,7 @@ async function iniciarSlack() {
         capacidade: 'Texto e anexos conforme o modelo', em: m.codex.ultimoOk || null },
       { nome: 'DeepSeek', estado: m.deepseek.disponivel ? 'Configurado' : 'Aguardando configuração',
         capacidade: 'Texto por API', em: m.deepseek.ultimoOk || null, falhou: m.deepseek.pausaAte > Date.now() },
-      ...compras.capacidades().map((i) => ({ ...i, estado: 'Pesquisa assistida' })),
+      ...compras.capacidades(),
     ];
     ultimaConexao = { em: Date.now(), itens };
     return itens;

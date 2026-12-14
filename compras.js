@@ -145,7 +145,13 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     return [...unicos.values()];
   }
 
-  const capacidades = () => Object.entries(LOJAS).map(([id, l]) => ({ id, nome: l.nome, capacidade: id === 'google' ? 'Pesquisa' : 'Compra no site da loja' }));
+  const capacidades = () => Object.entries(LOJAS).map(([id, l]) => {
+    const api = id === 'mercadoLivre' && catalogo?.habilitado();
+    const pedidos = api && catalogo.pedidosHabilitados();
+    return { id, nome: l.nome, estado: api ? 'API configurada' : 'Pesquisa assistida',
+      capacidade: id === 'google' ? 'Pesquisa' : pedidos ? 'Catálogo, frete e acompanhamento da conta compradora' :
+        api ? 'Catálogo e frete por API' : 'Compra no site da loja' };
+  });
   function carrinho(origem = null, pedido = null) {
     const c = dados();
     const grupos = new Map();

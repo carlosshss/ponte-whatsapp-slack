@@ -1,6 +1,7 @@
 'use strict';
 
 const { lerSegredos } = require('./cripto');
+const { criarOAuthMercadoLivre } = require('./compras-mercado-livre-oauth');
 
 const VALIDADE = 5 * 60000;
 const DOMINIO = 'https://api.mercadolibre.com';
@@ -21,15 +22,14 @@ const itemDoAnuncio = (link) => {
 };
 
 function criarCatalogoMercadoLivre({ base, agora = Date.now }) {
+  const oauth = criarOAuthMercadoLivre({ base, agora });
   const cache = new Map();
   const emCurso = new Map();
   const credenciais = () => {
     try { return lerSegredos(base)?.mercadoLivre || {}; }
     catch { return {}; }
   };
-  const tokenDe = (c) => String(c.accessToken || '').trim();
-  const token = () => tokenDe(credenciais());
-  const permitePedidos = (c) => c.consultarCompras === true && !!tokenDe(c);
+  const permitePedidos = (c) => c.consultarCompras === true && oauth.habilitado(c);
   const itemDe = (oferta) => oferta?.loja === 'mercadoLivre' ? itemDoAnuncio(oferta.url) : null;
 
   async function consultar(caminho, acesso, cabecalhos = {}) {
@@ -37,11 +37,25 @@ function criarCatalogoMercadoLivre({ base, agora = Date.now }) {
       headers: { authorization: 'Bearer ' + acesso, accept: 'application/json', ...cabecalhos },
       redirect: 'error', signal: AbortSignal.timeout(7000),
     });
-    if (resposta.status === 401 || resposta.status === 403) throw erroDaLoja('sem_acesso');
+    if (resposta.status === 401) throw erroDaLoja('credencial_recusada');
+    if (resposta.status === 403) throw erroDaLoja('sem_acesso');
     if (resposta.status === 404) throw erroDaLoja('ausente');
     if (resposta.status === 429) throw erroDaLoja('limite', 429);
     if (!resposta.ok) throw erroDaLoja('indisponivel');
     return resposta.json();
+  }
+
+  async function comAcesso(config, executarConsulta) {
+    const acesso = await oauth.obter(config);
+    try { return await executarConsulta(acesso); }
+    catch (e) {
+      if (e.codigo !== 'credencial_recusada') throw e;
+      try { return await executarConsulta(await oauth.obter(config, acesso)); }
+      catch (falha) {
+        if (falha.codigo === 'credencial_recusada') throw erroDaLoja('sem_acesso');
+        throw falha;
+      }
+    }
   }
 
   async function ler(item, acesso) {
@@ -59,11 +73,11 @@ function criarCatalogoMercadoLivre({ base, agora = Date.now }) {
   }
 
   async function conferir(oferta) {
-    const item = itemDe(oferta), acesso = token();
-    if (!item || !acesso) throw new Error('Consulta indisponível para este anúncio.');
+    const item = itemDe(oferta), config = credenciais();
+    if (!item || !oauth.habilitado(config)) throw new Error('Consulta indisponível para este anúncio.');
     const salvo = cache.get(item);
     if (salvo && salvo.leitura + VALIDADE > agora()) return salvo;
-    return executar(item, () => ler(item, acesso));
+    return executar(item, () => comAcesso(config, (acesso) => ler(item, acesso)));
   }
 
   function executar(chave, consulta) {
@@ -75,12 +89,13 @@ function criarCatalogoMercadoLivre({ base, agora = Date.now }) {
   }
 
   async function frete(oferta, cepInformado) {
-    const item = itemDe(oferta), acesso = token();
+    const item = itemDe(oferta), config = credenciais();
     const cep = String(cepInformado || '').trim();
-    if (!item || !acesso || !/^\d{5}-?\d{3}$/.test(cep)) throw new Error('Informe um CEP brasileiro de oito dígitos.');
+    if (!item || !oauth.habilitado(config) || !/^\d{5}-?\d{3}$/.test(cep)) throw new Error('Informe um CEP brasileiro de oito dígitos.');
     const codigo = cep.replace('-', '');
     return executar('frete:' + item + ':' + codigo, async () => {
-      const resposta = await consultar('/items/MLB' + item + '/shipping_options?' + new URLSearchParams({ zip_code: codigo }), acesso);
+      const resposta = await comAcesso(config, (acesso) =>
+        consultar('/items/MLB' + item + '/shipping_options?' + new URLSearchParams({ zip_code: codigo }), acesso));
       if (!Array.isArray(resposta?.options)) throw new Error('O Mercado Livre não retornou opções de entrega.');
       const opcoes = resposta.options.flatMap((opcao) => {
         if (opcao?.currency_id !== 'BRL' || !Number.isFinite(opcao.cost) || opcao.cost < 0) return [];
@@ -95,9 +110,9 @@ function criarCatalogoMercadoLivre({ base, agora = Date.now }) {
   }
 
   async function consultarPedido(numero) {
-    const config = credenciais(), acesso = tokenDe(config);
+    const config = credenciais();
     if (!permitePedidos(config) || !numeroPedido(numero)) throw erroDaLoja('sem_acesso');
-    return executar('pedido:' + numero, async () => {
+    return executar('pedido:' + numero, () => comAcesso(config, async (acesso) => {
       const conta = await consultar('/users/me', acesso);
       const comprador = idExato(conta?.id);
       if (!comprador) throw erroDaLoja('sem_acesso');
@@ -118,10 +133,10 @@ function criarCatalogoMercadoLivre({ base, agora = Date.now }) {
           .map((p) => situacao(p?.status, PAGAMENTO)).filter(Boolean))],
         envio, consultaEnvio, existeEnvio: !!idEnvio, em: agora(),
       };
-    });
+    }));
   }
 
-  return { habilitado: () => !!token(), aceita: (oferta) => !!itemDe(oferta), conferir, frete,
+  return { habilitado: () => oauth.habilitado(credenciais()), aceita: (oferta) => !!itemDe(oferta), conferir, frete,
     aceitaPedido: (numero) => numeroPedido(numero),
     pedidosHabilitados: () => permitePedidos(credenciais()),
     consultarPedido };
