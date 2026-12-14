@@ -1160,6 +1160,7 @@ function cartaoPreco(p) {
 
 let painelCompras = { dados: null, erro: false };
 let cotacaoCompras = null, requisicaoCompras = null, sugestoesCompras = null;
+let leituraCarrinhoExterno = null;
 
 function recarregarTelaCompras() {
   if (D && csrf && destinoAtual().slice(0, 2).join('/') === 'casa/carrinho') desenhar();
@@ -1198,6 +1199,34 @@ async function buscarCompras(q, aoVivo = false) {
   }
   recarregarTelaCompras();
 }
+async function consultarCarrinhoExterno(loja) {
+  if (leituraCarrinhoExterno?.carregando && leituraCarrinhoExterno.token === csrf) return;
+  const token = csrf, consulta = leituraCarrinhoExterno = { loja, token, carregando: true };
+  recarregarTelaCompras();
+  try {
+    const r = await api('/api/compras/carrinho-externo', { loja }, 105000);
+    if (csrf === token && leituraCarrinhoExterno === consulta) leituraCarrinhoExterno = { ...r, token };
+  } catch (e) {
+    if (csrf !== token || leituraCarrinhoExterno !== consulta) return;
+    if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
+    else leituraCarrinhoExterno = { loja, token, erro: e.message };
+  }
+  if (csrf === token) recarregarTelaCompras();
+}
+
+function carrinhosExternos(c) {
+  const r = leituraCarrinhoExterno?.token === csrf ? leituraCarrinhoExterno : null;
+  const lojas = c.capacidade.filter(l => ['mercadoLivre','amazon','shopee'].includes(l.id));
+  return dobra('carrinhos-externos', 'Carrinhos nas lojas',
+    vazio('Consulta somente leitura. A sincronização de produtos depende da homologação de cada loja.'),
+    el('div', { class: 'botoes' }, lojas.map(l => el('button', { type: 'button', disabled: r?.carregando || null, onclick: () => consultarCarrinhoExterno(l.id) }, 'Consultar ' + l.nome))),
+    r?.carregando ? el('p', {role:'status'}, 'Consultando carrinho externo…') : null,
+    r?.erro ? vazio(r.erro) : null,
+    r?.situacao ? el('article',{class:'item'},el('strong',{},lojas.find(l=>l.id===r.loja)?.nome||r.loja),
+      vazio(r.texto), r.contagem!=null ? vazio('Elementos identificados: '+r.contagem+' (não é quantidade confirmada)') : null,
+      r.link ? linkExterno(r.link,'Abrir carrinho na loja','bt') : null) : null);
+}
+
 function sugestoesDoGmail(loja, fazer) {
   const listaAtual = sugestoesCompras;
   const consultar = async () => {
@@ -1528,6 +1557,7 @@ function abaCarrinho(id) {
       c.grupos.length ? dobra('carrinho-subtotais', 'Valores por marketplace',
         lista(c.grupos.map((g) => valoresPorLoja(g, loja.get(g.loja), c.revisao)))) : null),
     compararPagamentoCarrinho(c),
+    carrinhosExternos(c),
     dobra('compras-capacidades', 'O que cada loja permite pela Ponte',
       el('p', { class: 'suave' }, 'Capacidades implementadas e limitações. Uma API configurada ainda precisa de validação com a conta real.'),
       lista(c.capacidade.map((l) => el('article', { class: 'item' },
