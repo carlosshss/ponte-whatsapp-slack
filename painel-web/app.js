@@ -3064,7 +3064,7 @@ function detalheDoPedido(d, id) {
   const eventos = pedido?.eventos || [];
   return [cabecalho('Pedido ' + id), atalho('hoje/tarefas', 'Todas as tarefas'),
     secao('andamento-pedido', 'Andamento', pedido ? el('div', {},
-      el('div', { class: 'linha item' }, el('strong', {}, pedido.titulo), etiqueta(ROTULO_TAREFA[pedido.situacao] || pedido.situacao, 'neutro')),
+      el('div', { class: 'linha item' }, el('strong', {}, pedido.titulo), etiqueta(pedido.cancelamentoPendente ? 'Cancelamento solicitado' : ROTULO_TAREFA[pedido.situacao] || pedido.situacao, 'neutro')),
       el('p', { class: 'suave' }, [pedido.canal, pedido.proximo].filter(Boolean).join(' · ')),
       cancelar, eventos.length ? lista(eventos.map((e) => el('div', { class: 'item linha' },
         el('strong', {}, ETAPAS_PEDIDO[e.etapa] || ROTULO_TAREFA[e.etapa] || e.etapa),
@@ -3082,7 +3082,7 @@ function abaTarefas(d, id) {
   if (id) return detalheDoPedido(d, id);
   const itens = d.tarefas || [];
   const linhas = itens.map(t => ({ termo: [t.id,t.titulo,t.origem,ROTULO_TAREFA[t.situacao] || t.situacao].join(' '), tipo: t.ativo ? 'ativas' : 'historico',
-    no: el('article',{class:'item'},el('div',{class:'linha'},el('strong',{},t.titulo || t.id),etiqueta(ROTULO_TAREFA[t.situacao] || t.situacao,t.ativo?'aviso':'neutro')),
+    no: el('article',{class:'item'},el('div',{class:'linha'},el('strong',{},t.titulo || t.id),etiqueta(t.cancelamentoPendente ? 'Cancelamento solicitado' : ROTULO_TAREFA[t.situacao] || t.situacao,t.ativo?'aviso':'neutro')),
       el('p',{class:'suave'},[t.origem,t.id,t.em ? quandoLeitura(t.em):''].filter(Boolean).join(' · ')),
       t.proximo ? el('p',{class:'suave'},t.proximo):null,t.destino ? atalho(t.destino,'Abrir registro'):null,
     t.cancelavel ? botao('Cancelar pedido', { id: t.id }, { rota: '/api/tarefas/cancelar',

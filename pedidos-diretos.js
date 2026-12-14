@@ -27,6 +27,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
 
   function marcar(i, situacao) {
     i.situacao = situacao;
+    if (situacao !== 'rodando') delete i.cancelamentoPendente;
     i.em = agora();
     if (situacao === 'rodando') i.iniciouEm = i.em;
     else if (situacao === 'fila') delete i.terminouEm;
@@ -41,6 +42,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
   }
   for (const i of E.itens) {
     delete i.cancelavel;
+    delete i.cancelamentoPendente;
     if (i.situacao === 'fila' || i.situacao === 'rodando') marcar(i, i.arquivoPendente ? 'retomavel' : 'interrompido');
   }
   async function bombear() {
@@ -65,6 +67,11 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
             id: j.item.id, sinal: j.controle.signal,
             podeCancelar: () => { j.cancelavel = true; j.item.cancelavel = true; },
             registrar: (etapa, dados) => registrar(j.item, etapa, dados),
+            iniciarAcao: () => {
+              j.controle.signal.throwIfAborted();
+              j.cancelavel = false;
+              delete j.item.cancelavel;
+            },
             iniciarEntrega: () => {
               j.controle.signal.throwIfAborted();
               j.cancelavel = false;
@@ -112,9 +119,10 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
       const responderMedido=async texto=>{const r=await responder(texto);if(item.primeiraRespostaEm==null&&r!==false&&r!=='mudo'&&r!=='em espera'&&r?.entregue!==false){item.primeiraRespostaEm=agora();salvar();}return r;};
       const j = { item, executar, ok, falha, responder: responderMedido, controle: new AbortController(), cancelavel };
       j.timer = setTimeout(() => {
-        if (['fila', 'rodando'].includes(item.situacao)) Promise.resolve().then(() => responderMedido(
-          '⏳ ' + ROTULO_TIPO[item.tipo] + ' *' + item.id + '* ' + ROTULO[item.situacao] + '. Consulte *pedido ' + item.id + '*.',
-        )).catch(() => {});
+        if (['fila', 'rodando'].includes(item.situacao) && !item.cancelamentoPendente) Promise.resolve().then(() => {
+          if (!['fila', 'rodando'].includes(item.situacao) || item.cancelamentoPendente) return;
+          return responderMedido('⏳ ' + ROTULO_TIPO[item.tipo] + ' *' + item.id + '* ' + ROTULO[item.situacao] + '. Consulte *pedido ' + item.id + '*.');
+        }).catch(() => {});
       }, esperaAviso);
       j.timer.unref?.();
       fila.push(j);
@@ -124,6 +132,8 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
   function cancelarItem(item) {
     if (!item) return false;
     if (atual?.item === item && atual.cancelavel && !atual.controle.signal.aborted) {
+      item.cancelamentoPendente = true;
+      delete item.cancelavel;
       atual.controle.abort();
       registrar(item, 'cancelamento_solicitado');
       return true;
@@ -152,15 +162,18 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     if (/^(ajuda whatsapp|como usar whatsapp)$/.test(t)) return '*O que posso fazer pelo WhatsApp*\n\n*Consultas*\n• quanto gastei hoje?\n• o que vence esta semana?\n• agenda de amanhã (ou agenda amanhã)\n\n*Tarefas*\n• pedidos whatsapp — acompanhar\n• pedido Wn — consultar\n• cancelar pedido Wn — cancelar na fila ou interromper uma leitura\n• retomar pedido Wn — retomar leitura ou transcrição\n• pesquisas — relatórios em andamento\n\n*Documentos e conversa*\n• envie arquivo com legenda ler, resumir, investigar ou guardar\n• nova conversa — limpar contexto recente\n• autorizações pendentes — conferir exclusões\n\n*Menus*\n• menu dinheiro, menu compras, menu agenda\n• opções — alternativa por texto\n\nVocê também pode escrever naturalmente. Algumas operações exigem autorização explícita.';
     const dono = chave(canal);
     const meus = E.itens.filter((i) => i.dono === dono && (!tiposPermitidos || tiposPermitidos.includes(i.tipo)));
-    const linha = (i) => '• *' + i.id + '* · ' + (ROTULO_TIPO[i.tipo] || 'Pedido') + ' · ' + (ROTULO[i.situacao] || 'desconhecido');
+    const linha = (i) => '• *' + i.id + '* · ' + (ROTULO_TIPO[i.tipo] || 'Pedido') + ' · ' +
+      (i.cancelamentoPendente ? 'cancelamento solicitado; aguardando interrupção' : ROTULO[i.situacao] || 'desconhecido');
     if (/^(?:pedidos (?:do )?whatsapp|meus pedidos whatsapp|acompanhar pedidos)$/.test(t)) return meus.length ? '*Pedidos recentes do WhatsApp*\n' + meus.slice(-8).reverse().map(linha).join('\n') + '\nPara cancelar um pedido na fila: *cancelar pedido Wn*.' : 'Nenhum pedido direto recente.';
     const m = t.match(/^(cancelar pedido|cancela pedido|pedido|status (?:do )?pedido)\s+(w\d+)$/);
     if (!m) return null;
     const item = meus.find((i) => i.id.toLowerCase() === m[2]);
     if (!item) return 'Não encontrei esse pedido nesta conversa.';
     if (m[1] === 'pedido' || m[1].startsWith('status')) return linha(item) + (item.situacao === 'retomavel' ? '\nEscreva *retomar pedido ' + item.id + '*.' : '');
+    if (item.cancelamentoPendente) return linha(item);
     if (!cancelarItem(item)) return linha(item) + '\nEsta etapa já começou e não aceita cancelamento.';
-    return '✅ Pedido *' + item.id + '* recebeu o cancelamento.';
+    return item.situacao === 'cancelado' ? '✅ Pedido *' + item.id + '* cancelado antes de continuar.' :
+      'Cancelamento solicitado para *' + item.id + '*. Consulte o pedido para confirmar a interrupção.';
   }
   function retomar(id, canal, executar, responder, tiposPermitidos = null) {
     const i = E.itens.find((item) => item.id === id && item.dono === chave(canal));

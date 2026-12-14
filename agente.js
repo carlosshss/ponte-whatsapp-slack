@@ -1140,15 +1140,17 @@ function criarAgente(d) {
 
   function pedidoLivre(texto, responder, canal = 'avisos', enviarArquivo = null, origemPesquisa = null, autorizado = () => true, referencia = null, mensagemId = null) {
     if (!String(texto || '').trim() || typeof responder !== 'function') return Promise.resolve(null);
-    return pedidosDiretos.adicionar(canal, (responderMedido, tarefa) => pedidoLivreAgora(texto, responderMedido, canal, enviarArquivo, origemPesquisa, autorizado, referencia, tarefa), responder, { mensagemId });
+    return pedidosDiretos.adicionar(canal, (responderMedido, tarefa) => pedidoLivreAgora(texto, responderMedido, canal, enviarArquivo, origemPesquisa, autorizado, referencia, tarefa), responder, { mensagemId, cancelavel: true });
   }
 
   async function pedidoLivreAgora(texto, responder, canal, enviarArquivo, origemPesquisa, autorizado, referencia, tarefa) {
     const pedido = String(texto || '').trim();
     if (!pedido || typeof responder !== 'function') return null;
     if (!autorizado()) return { situacao: 'interrompido' };
+    tarefa.sinal.throwIfAborted();
     memoriaDireta.selecionar(canal);
     if (/^(limpar contexto|nova conversa|esquecer conversa)[.!?]*$/i.test(u.normalizarOpcao(pedido))) {
+      tarefa.iniciarAcao();
       memoriaDireta.limpar();
       await responder('Contexto recente limpo. Podemos começar outro assunto. Seus registros e lembretes continuam salvos.');
       return;
@@ -1164,14 +1166,18 @@ function criarAgente(d) {
     const modelo = cfg.agenteModeloPedido || cfg.agenteModelo;
     const sistemaComPreferencias = sistema + contextoPreferencias(pedido, 'avisos');
     const interpretar = async (nome) => {
+      tarefa.sinal.throwIfAborted();
       tarefa.registrar('interpretacao', { modelo: nome });
-      return u.interpretarPedidoAgente(await claude(entrada, sistemaComPreferencias, nome));
+      const retorno = await claude(entrada, sistemaComPreferencias, nome, { sinal: tarefa.sinal });
+      tarefa.sinal.throwIfAborted();
+      return u.interpretarPedidoAgente(retorno);
     };
     let acoes;
     try {
       try {
         acoes = await interpretar(modelo);
       } catch (e) {
+        tarefa.sinal.throwIfAborted();
         if (e.limiteUso || modelo === cfg.agenteModelo) throw e;
         log('agente: modelo de pedidos indisponível no balcão; usando modelo padrão');
         acoes = await interpretar(cfg.agenteModelo);
@@ -1182,18 +1188,23 @@ function criarAgente(d) {
         if (acoes.some((a) => a.acao === 'escalar')) acoes = [];
       }
     } catch (e) {
+      tarefa.sinal.throwIfAborted();
+      tarefa.iniciarEntrega();
       log('! avisos: interpretação do pedido: ' + (motivoSimples(e) || 'falha da IA'));
       await responder(e.limiteUso
         ? '⏸️ O limite de uso da IA foi atingido. Não executei nenhuma ação. Quando o serviço voltar, envie o pedido novamente.'
         : '⚠️ A IA não conseguiu interpretar seu pedido agora. Nenhuma ação foi executada. Tente novamente daqui a pouco.');
       return { situacao: 'nao_executado' };
     }
+    tarefa.sinal.throwIfAborted();
     if (!acoes.length) {
+      tarefa.iniciarEntrega();
       await responder('Não identifiquei uma ação segura neste pedido. Nenhuma operação foi executada.\n\nVocê pode escrever, por exemplo: *quanto gastei hoje?*, *o que vence esta semana?*, *me lembre amanhã de...* ou *pesquise...*. Para conhecer as opções: *ajuda whatsapp*.');
       return { situacao: 'nao_executado' };
     }
     if (!autorizado()) return { situacao: 'interrompido' };
     if (referencia && acoes.some(a=>!['responder','pesquisar'].includes(a.acao))) {
+      tarefa.iniciarEntrega();
       await responder('Posso explicar ou pesquisar a mensagem citada. Para executar uma operação, envie o pedido explícito em uma mensagem separada, sem a citação. Nada foi executado.');
       return;
     }
@@ -1208,6 +1219,7 @@ function criarAgente(d) {
       try {
         for (const a of acoes) {
           if (!autorizado()) return { situacao: 'interrompido' };
+          tarefa.iniciarAcao(); // a partir daqui pode haver efeito externo; não simular cancelamento
           tarefa.registrar('acao', { acao: a.acao });
           if (acoesComConfirmacao.has(a.acao)) {
             if (await pedirConfirmacaoAcao(origemPesquisa, a, contexto.responder, tarefa.id)) pendentes++;

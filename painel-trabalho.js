@@ -18,8 +18,10 @@ function tarefasDoEstado(estado, melhorias = [], { dia, conversas = [], encomend
     tarefas.push({ id: String(i.id), origem: 'WhatsApp', canal: i.canal, titulo: (ROTULO_TIPO[i.tipo] || 'Pedido') + ' ' + i.id,
       situacao: i.situacao, em: i.em, ativo: ativo(i.situacao), eventos, destino: 'hoje/tarefas/' + i.id,
       primeiraRespostaEm: i.primeiraRespostaEm,
-      cancelavel: i.situacao === 'fila' || i.situacao === 'retomavel' || (i.situacao === 'rodando' && !!i.cancelavel),
-      proximo: i.situacao === 'retomavel' ? 'No WhatsApp de origem: retomar pedido ' + i.id :
+      cancelamentoPendente: i.situacao === 'rodando' && !!i.cancelamentoPendente,
+      cancelavel: !i.cancelamentoPendente && (i.situacao === 'fila' || i.situacao === 'retomavel' || (i.situacao === 'rodando' && !!i.cancelavel)),
+      proximo: i.cancelamentoPendente ? 'Aguardando interrupção; não repita o pedido.' :
+        i.situacao === 'retomavel' ? 'No WhatsApp de origem: retomar pedido ' + i.id :
         'Consultar no WhatsApp: pedido ' + i.id });
   }
   for (const i of Object.values(estado.pesquisas?.itens || {})) tarefas.push({ id: 'P' + i.n, origem: i.origem && i.origem !== 'grupo' ? 'Pesquisa privada' : 'Pesquisa',

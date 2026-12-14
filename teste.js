@@ -6403,7 +6403,7 @@ test('P0 W06: investigação direta sem entrega por origem não é iniciada no g
 });
 
 
-test.skip('P0 W06: fila direta permite consultar e cancelar sem esperar IA e não repete após reinício', async () => {
+test('P0 W06: fila direta permite consultar e cancelar sem esperar IA e não repete após reinício', async () => {
   const { criarPedidosDiretos } = require('./pedidos-diretos');
   const estado = {}, executados = [];
   const p = criarPedidosDiretos({ estado, esperaAviso: 60000 });
@@ -6413,8 +6413,8 @@ test.skip('P0 W06: fila direta permite consultar e cancelar sem esperar IA e nã
   const b = p.adicionar('dono', async () => executados.push(2), async () => true);
   assert.match(p.comando('pedidos whatsapp', 'dono'), /W2.*na fila/);
   assert.match(p.comando('pedido W1', 'outro'), /Não encontrei/);
-  assert.match(p.comando('cancelar pedido W2', 'dono'), /cancelado antes de executar/);
-  assert.match(p.comando('cancelar pedido W1', 'dono'), /Só é possível cancelar antes/);
+  assert.match(p.comando('cancelar pedido W2', 'dono'), /cancelado antes de continuar/);
+  assert.match(p.comando('cancelar pedido W1', 'dono'), /não aceita cancelamento/);
   liberar(); await Promise.all([a, b]);
   assert.deepEqual(executados, [1]);
   estado.pedidosDiretos.itens[0].situacao = 'rodando';
@@ -6963,4 +6963,32 @@ test('compras: desconexão local impede reativar uma credencial anterior', () =>
     if (anterior === undefined) delete process.env.PONTE_SENHA; else process.env.PONTE_SENHA = anterior;
     fs.rmSync(base, { recursive: true, force: true });
   }
+});
+
+test('P0 W06: cancelar interpretação não executa ações; bloqueia cancelamento depois de iniciar ação', async () => {
+  const { criarPedidosDiretos } = require('./pedidos-diretos');
+  const { tarefasDoEstado } = require('./painel-trabalho');
+  const estado = {}, fila = criarPedidosDiretos({ estado, esperaAviso: 60000 });
+  let liberar, efeitos = 0;
+  const pausa = new Promise(r => liberar = r);
+  const a = fila.adicionar('meu:teste', async (_, tarefa) => {
+    await pausa;
+    tarefa.iniciarAcao();
+    efeitos++;
+  }, async () => true, { cancelavel: true });
+  assert.match(fila.comando('cancelar pedido W1', 'meu:teste'), /Cancelamento solicitado/);
+  assert.match(fila.comando('pedido W1', 'meu:teste'), /aguardando interrupção/);
+  assert.equal(tarefasDoEstado(estado)[0].cancelavel, false);
+  assert.equal(tarefasDoEstado(estado)[0].cancelamentoPendente, true);
+  liberar(); await a;
+  assert.equal(efeitos, 0);
+  assert.match(fila.comando('pedido W1', 'meu:teste'), /cancelado/);
+  let continuar;
+  const pausa2 = new Promise(r => continuar = r);
+  const b = fila.adicionar('meu:teste', async (_, tarefa) => {
+    tarefa.iniciarAcao(); await pausa2; efeitos++;
+  }, async () => true, { cancelavel: true });
+  assert.match(fila.comando('cancelar pedido W2', 'meu:teste'), /não aceita cancelamento/);
+  continuar(); await b;
+  assert.equal(efeitos, 1);
 });
