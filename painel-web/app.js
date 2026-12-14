@@ -1137,6 +1137,56 @@ function sugestoesDoGmail(loja, fazer) {
         if (sugestoesCompras?.itens) sugestoesCompras = { itens: sugestoesCompras.itens.filter((x) => x.id !== i.id) };
       } })))) : listaAtual?.itens ? vazio('Nenhuma sugestão nova nesta consulta.') : null);
 }
+function conciliarPedido(p, r, fazer) {
+  const chave = 'conciliar-' + r.id;
+  const tipos = { compra: 'Cobrança', nota: 'Nota fiscal', reembolso: 'Reembolso' };
+  const ligado = r.conciliacao?.ligados || {};
+  const fontes = r.conciliacao?.candidatos || [];
+  const corpo = { pedido: p.id, registro: r.id };
+  const formularios = ['compra', ...(['devolucao_pendente', 'reembolso_anotado'].includes(r.situacao) ? ['reembolso'] : [])].map((tipo) => {
+    const data = campo(chave + '-' + tipo + '-data', 'input', { type: 'date', required: true });
+    const valor = campo(chave + '-' + tipo + '-valor', 'input', { inputmode: 'decimal', maxlength: 10, placeholder: '0,00', required: true });
+    const salvo = r.comprovantes?.[tipo];
+    if (!rascunhos.has(data.dataset.foco)) data.value = salvo?.dia || '';
+    if (!rascunhos.has(valor.dataset.foco)) valor.value = salvo ? (salvo.centavos / 100).toFixed(2).replace('.', ',') : '';
+    return el('div', { class: 'botoes' },
+      el('label', {}, 'Data — ' + tipos[tipo], data), el('label', {}, 'Valor — ' + tipos[tipo], valor),
+      botao('Buscar ' + tipos[tipo].toLowerCase(), () => data.reportValidity() && valor.reportValidity() ?
+        { ...corpo, acao: 'pedidoComprovante', tipo, dia: data.value, valor: valor.value } : null,
+      { rota: '/api/compras', chave: chave + '-' + tipo + '-buscar', aoDar: () => limparCampos(data, valor) }));
+  });
+  const detalhes = (f) => el('span', {}, [tipos[f.tipo], f.dia, reais(f.centavos / 100), f.rotulo].filter(Boolean).join(' · '));
+  const links = (f) => [f.nota ? atalho('hoje/documentos/' + f.nota, 'Abrir nota fiscal') : null,
+    f.gasto ? atalho('dinheiro/gastos/' + f.gasto, 'Abrir gasto') : null];
+  return dobra(chave, 'Comprovante e conciliação',
+    formularios,
+    Object.values(ligado).map((f) => el('div', { class: 'item' }, detalhes(f),
+      f.indisponivel ? vazio('Registro original indisponível.') : null,
+      el('div', { class: 'botoes' }, links(f), fazer('Desvincular', 'pedidoDesvincular', { ...corpo, tipo: f.tipo })))),
+    fontes.length ? lista(fontes.map((f) => el('div', { class: 'item' }, detalhes(f),
+      el('div', { class: 'botoes' }, links(f), fazer('Vincular ao pedido', 'pedidoVincular', { ...corpo, fonte: f.id }))))) :
+      r.comprovantes && Object.values(ligado).length === 0 ? vazio('Nenhum lançamento corresponde à loja, ao valor e à data informados.') : null);
+}
+
+function confirmarRecebimento(p, r, fazer) {
+  const corpo = { pedido: p.id, registro: r.id };
+  const itens = (r.reposicao || []).map((i) => {
+    const campoQtd = campo('repor-' + r.id + '-' + i.id, 'input', { type: 'number', min: 0, max: i.limite, step: 1 });
+    return { i, campoQtd, no: el('label', {}, i.nome + ' (' + i.qtd + ' em estoque)', campoQtd) };
+  });
+  if (!itens.length) return fazer('Confirmar recebimento', 'pedidoRecebido', corpo, { pergunta: 'Você recebeu os produtos desse pedido?' });
+  return dobra('receber-' + r.id, 'Confirmar recebimento e repor estoque',
+    el('p', { class: 'suave' }, 'Informe quantas unidades chegaram de cada item que quer acrescentar ao estoque.'),
+    el('div', { class: 'campos' }, itens.map(({ no }) => no)),
+    botao('Registrar recebimento', () => {
+      if (!itens.every(({ campoQtd }) => campoQtd.reportValidity())) return null;
+      const repor = itens.filter(({ campoQtd }) => Number(campoQtd.value) > 0).map(({ i, campoQtd }) =>
+        ({ id: i.id, atual: i.qtd, qtd: Number(campoQtd.value) }));
+      return { ...corpo, acao: 'pedidoRecebido', repor };
+    }, { rota: '/api/compras', chave: 'confirmar-' + r.id, pergunta: 'Registrar as quantidades recebidas?',
+      aoDar: () => limparCampos(...itens.map(({ campoQtd }) => campoQtd)) }));
+}
+
 function revisoesDeCompra(c, loja, fazer, id) {
   const rotulos = { aguardando_autorizacao: 'Para revisar', checkout_assistido: 'Checkout assistido', expirado: 'Revisão vencida',
     pedido_anotado: 'Compra anotada', cancelado: 'Revisão cancelada', anotado: 'Pedido anotado', recebido: 'Recebido',
@@ -1155,13 +1205,15 @@ function revisoesDeCompra(c, loja, fazer, id) {
         el('div', { class: 'linha' }, el('strong', {}, loja.get(r.loja) + ' · ' + r.numero), etiqueta(rotulos[r.situacao] || r.situacao, 'neutro')),
         el('div', { class: 'botoes' },
           r.rastreio ? linkExterno('https://rastreamento.correios.com.br/app/index.php?objetos=' + encodeURIComponent(r.rastreio), 'Rastrear nos Correios', 'bt') : null,
-          r.situacao === 'anotado' ? fazer('Confirmar recebimento', 'pedidoRecebido', corpo, { pergunta: 'Você recebeu os produtos desse pedido?' }) : null,
+          r.linkLoja ? linkExterno(r.linkLoja, 'Abrir pedidos na loja', 'bt') : null,
           ['anotado', 'recebido'].includes(r.situacao) ? fazer('Acompanhar devolução', 'pedidoDevolucao', corpo) : null,
-          r.situacao === 'devolucao_pendente' ? fazer('Anotar reembolso', 'pedidoReembolso', corpo, { pergunta: 'Você confirmou o reembolso com a loja ou no extrato?' }) : null));
+          r.situacao === 'devolucao_pendente' ? fazer('Anotar reembolso', 'pedidoReembolso', corpo, { pergunta: 'Você confirmou o reembolso com a loja ou no extrato?' }) : null),
+        r.situacao === 'anotado' ? confirmarRecebimento(p, r, fazer) : null,
+        conciliarPedido(p, r, fazer));
     });
     return el('article', { class: 'item' },
       el('div', { class: 'linha' }, el('strong', {}, (p.origem === 'gmail' ? 'Compra importada ' : 'Revisão ') + p.id), etiqueta(rotulos[p.situacao] || p.situacao, 'neutro')),
-      dobra('revisao-' + p.id, 'Ver itens e etapas',
+      (id ? el.bind(null, 'div', {}) : dobra.bind(null, 'revisao-' + p.id, 'Ver itens e etapas'))(
         lista(p.itens.map((i) => el('div', { class: 'item' },
           el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.qtd + ' × ' + (i.oferta.nome || i.nome)),
             el('span', {}, reais((i.qtd * i.oferta.preco) / 100))),
@@ -2456,6 +2508,7 @@ function abaDocumentos(d, id) {
       el('div', { class: 'botoes' },
         (i.arquivos || []).map((f) => el('a', { class: 'bt', href: '/api/documentos/relatorio?n=' + encodeURIComponent(i.n) + '&formato=' + f }, 'Baixar ' + f.toUpperCase())),
         (i.gastos || []).map((g) => atalho('dinheiro/gastos/' + g.id, 'Abrir gasto · ' + (g.categoria || g.id))),
+        i.pedido ? atalho('casa/carrinho/' + i.pedido.id, 'Abrir pedido ' + i.pedido.numero) : null,
         id ? null : atalho('hoje/documentos/' + i.id, 'Abrir registro'))),
   }));
   return [cabecalho('Documentos'), id ? atalho('hoje/documentos', 'Todos os documentos') : atalho('hoje', 'Voltar para Hoje'),

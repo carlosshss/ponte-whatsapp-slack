@@ -43,7 +43,7 @@ function textoRevisao(p, nomeLoja, dinheiro) {
   return [`*Revisão ${p.id}*`, ...linhas, 'Frete, estoque, prazo, descontos e valor final serão conferidos nas lojas.'].join('\n');
 }
 
-function acaoPedido(atual, c, origem, agora, ofertas) {
+function acaoPedido(atual, c, origem, agora, ofertas, financeiro) {
   if (c.acao === 'preparar') return preparar(atual, origem, agora);
   const p = (atual.pedidos || []).find((i) => i.id === String(c.pedido || ''));
   if (!p) return erro('Pedido indisponível.');
@@ -84,10 +84,26 @@ function acaoPedido(atual, c, origem, agora, ofertas) {
   }
   const registro = p.registros.find((r) => r.id === c.registro);
   if (!registro) return erro('Compra anotada indisponível.');
+  const atualizar = (novo, texto) => salvar({ registros: p.registros.map((i) => i === registro ? novo : i) }, texto);
+  if (c.acao === 'pedidoComprovante') {
+    const novo = financeiro.atualizarComprovante(registro, c);
+    return novo ? atualizar(novo, 'Data e valor do comprovante registrados.') : erro('Informe a data e o valor do comprovante.');
+  }
+  if (c.acao === 'pedidoVincular') {
+    const f = financeiro.candidatos(registro).find((i) => i.id === c.fonte);
+    if (!f) return erro('O lançamento mudou. Atualize a página e confira os candidatos.');
+    return atualizar({ ...registro, vinculos: { ...registro.vinculos, [f.tipo]: f } }, 'Lançamento vinculado ao pedido.');
+  }
+  if (c.acao === 'pedidoDesvincular') {
+    if (!Object.hasOwn(registro.vinculos || {}, c.tipo)) return erro('Vínculo indisponível.');
+    const vinculos = { ...registro.vinculos };
+    delete vinculos[c.tipo];
+    return atualizar({ ...registro, vinculos }, 'Vínculo removido.');
+  }
   let situacao, texto;
   if (c.acao === 'pedidoRecebido' && registro.situacao === 'anotado') {
     situacao = 'recebido';
-    texto = 'Recebimento registrado. Confira e atualize o estoque com o que chegou.';
+    texto = 'Recebimento registrado.';
   } else if (c.acao === 'pedidoDevolucao' && ['recebido', 'anotado'].includes(registro.situacao)) {
     situacao = 'devolucao_pendente';
     texto = 'Devolução registrada para acompanhamento. Solicite a devolução no site da loja.';

@@ -42,9 +42,9 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
   /** Nota já lançada que ainda não tem transação do banco: loja parecida, dia próximo e total igual. */
   function documentoDaTransacao(t, valor, data) {
     const loja = limpar(t.description); if (chaveLoja(loja).length < 3) return null;
-    return grupos({ notas: true })
-      .filter((d) => !d.ligado && Math.abs(d.total - valor) < 0.015 && dias(d.dia, data) <= 1 && mesmaLoja(d.loja, loja))
-      .sort((a, b) => dias(a.dia, data) - dias(b.dia, data))[0] || null;
+    const candidatos = grupos({ notas: true })
+      .filter((d) => !d.ligado && Math.abs(d.total - valor) < 0.015 && dias(d.dia, data) <= 1 && mesmaLoja(d.loja, loja));
+    return candidatos.length === 1 ? candidatos[0] : null;
   }
 
   /** Liga a transação à nota: os gastos da nota passam a ter a identidade do banco (e somem juntos num estorno). */
@@ -82,21 +82,20 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
   /** Crédito no cartão nunca é dinheiro que entrou: é compra cancelada/devolvida ou o pagamento da fatura. Na conta, só se o banco disser que é estorno. */
   const ehEstorno = (t) => t.contaTipo === 'CREDIT' || /estorn|cancelad|cancelament|devoluc|chargeback|refund/.test(semAcento(t.description));
   /** Tira dos gastos tudo o que forma essa compra (as categorias da nota também) e guarda o que saiu. */
-  function removerGrupo(x) {
+  function removerGrupo(x, estorno = {}) {
     const gs = gastos();
     for (const g of x.gastos) { const i = gs.indexOf(g); if (i >= 0) gs.splice(i, 1); }
     if (!x.gastos.length) return null;
     B.estornados = [...(B.estornados || []), ...x.gastos].slice(-50);
-    B.canceladas = [...(B.canceladas || []), { valor: x.total, loja: x.loja, dia: x.dia, em: Date.now() }].slice(-100);
+    B.canceladas = [...(B.canceladas || []), { valor: x.total, loja: x.loja, dia: x.dia, em: Date.now(), idEstorno: estorno.id, diaEstorno: estorno.data }].slice(-100);
     salvarEstado();
     return x.gastos;
   }
   /** Tira dos gastos a compra que o banco mostra cancelada (mesma loja, valor e perto da data). Devolve o que saiu ou null. */
-  function tirarCancelada({ valor, loja, data }) {
-    const x = grupos()
-      .filter((d) => Math.abs(d.total - valor) < 0.015 && mesmaLoja(d.loja, loja) && dias(d.dia, data) <= 60)
-      .sort((a, b) => dias(a.dia, data) - dias(b.dia, data))[0];
-    return x ? removerGrupo(x) : null;
+  function tirarCancelada(estorno) {
+    const { valor, loja, data } = estorno;
+    const candidatos = grupos().filter((d) => Math.abs(d.total - valor) < 0.015 && mesmaLoja(d.loja, loja) && dias(d.dia, data) <= 60);
+    return candidatos.length === 1 ? removerGrupo(candidatos[0], estorno) : null;
   }
   /** Cancelamentos anunciados como "Entrou" antes desta correção: só os que batem com uma compra lançada (mesma loja e valor). */
   function corrigirAntigas() {
@@ -152,7 +151,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
         loja: removidos.map((g) => g.estab || g.desc).find(Boolean) || '',
         dia: removidos.map((g) => g.dia).sort()[0] || '',
         gastos: removidos,
-      });
+      }, { id: idDe(e), data: diaDe(e) });
       mudou = true;
       log(`banco: compra estornada saiu dos gastos (${limpar(c.description)}${removidos.length > 1 ? `, ${removidos.length} lançamentos` : ''})`);
     }
@@ -176,7 +175,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
       const data = diaDe(t) || dia();
       if (!saida && ehEstorno(t)) { // não avisa: só tira a compra dos gastos, ou guarda para quando ela aparecer
         if (ehPagamentoFatura(t) || /^(pagamento|pgto|pagto)/.test(semAcento(t.description))) continue;
-        const e = { valor: v, loja: limpar(t.description), data };
+        const e = { id: idDe(t), valor: v, loja: limpar(t.description), data };
         const k = compras.findIndex((c) => Math.abs(c.gasto.valor - v) < 0.015 && mesmaLoja(c.gasto.estab || c.gasto.desc, e.loja));
         if (tirarCancelada(e)) { if (k >= 0) compras.splice(k, 1); } else B.estornos = [...B.estornos, e].slice(-50);
         continue;
@@ -193,8 +192,12 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
         if (primeira && !data.startsWith(dia().slice(0, 7))) continue; // na 1ª vez só lança o mês corrente
         const j = B.estornos.findIndex((e) => Math.abs(e.valor - v) < 0.015 && mesmaLoja(e.loja, limpar(t.description)) && dias(e.data, data) <= 60);
         if (j >= 0) { // já veio cancelada: a compra que a nota lançou também sai
-          B.estornos.splice(j, 1);
-          tirarCancelada({ valor: v, loja: limpar(t.description), data });
+          const [estorno] = B.estornos.splice(j, 1);
+          if (!tirarCancelada(estorno) && estorno.id) {
+            B.canceladas = [...B.canceladas, {
+              valor: v, loja: limpar(t.description), dia: data, em: Date.now(), idEstorno: estorno.id, diaEstorno: estorno.data,
+            }].slice(-100);
+          }
           continue;
         }
         if (explicada(t, v, data)) continue;

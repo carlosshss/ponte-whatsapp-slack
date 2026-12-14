@@ -1,23 +1,27 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
+const financeiro = require('./compras-financeiro');
 const { acaoPedido, revisar, textoRevisao, anotarSugestao } = require('./compras-pedidos');
 
 const LOJAS = {
   mercadoLivre: {
     nome: 'Mercado Livre',
+    pedidos: 'https://www.mercadolivre.com.br/compras/lista',
     busca: (q) => 'https://lista.mercadolivre.com.br/' + encodeURIComponent(q.replace(/\s+/g, '-')),
     anuncio: (u) => ['www.mercadolivre.com.br', 'produto.mercadolivre.com.br'].includes(u.hostname) &&
       /(?:^|\/)(?:p\/)?MLB[-\d]/i.test(u.pathname),
   },
   amazon: {
     nome: 'Amazon Brasil',
+    pedidos: 'https://www.amazon.com.br/gp/your-account/order-history',
     busca: (q) => 'https://www.amazon.com.br/s?k=' + encodeURIComponent(q),
     anuncio: (u) => ['amazon.com.br', 'www.amazon.com.br'].includes(u.hostname) &&
       /\/(?:dp|gp\/product)\/[a-z\d]{10}(?:\/|$)/i.test(u.pathname),
   },
   shopee: {
     nome: 'Shopee',
+    pedidos: 'https://shopee.com.br/user/purchase/',
     busca: (q) => 'https://shopee.com.br/search?keyword=' + encodeURIComponent(q),
     anuncio: (u) => ['shopee.com.br', 'www.shopee.com.br'].includes(u.hostname) &&
       (/-i\.\d+\.\d+(?:\/|$)/.test(u.pathname) || /^\/product\/\d+\/\d+(?:\/|$)/.test(u.pathname)),
@@ -55,11 +59,19 @@ function criarCompras({ estado, salvarEstado, mercado, extras, contas, google = 
     return estado.compras || { seq: 0, revisao: 0, itens: [] };
   }
 
-  function salvar(proximo) {
+  function salvar(proximo, reposicao = []) {
     const anterior = estado.compras;
+    const estoque = estado.extras?.estoque;
+    const anteriores = reposicao.map(({ nome }) => [nome, estoque[nome]]);
+    for (const { nome, qtd } of reposicao) {
+      const item = { ...estoque[nome], qtd };
+      delete item.estado;
+      estoque[nome] = item;
+    }
     estado.compras = proximo;
     try { salvarEstado(true); }
     catch (e) {
+      for (const [nome, item] of anteriores) estoque[nome] = item;
       if (anterior) estado.compras = anterior;
       else delete estado.compras;
       throw e;
@@ -94,10 +106,40 @@ function criarCompras({ estado, salvarEstado, mercado, extras, contas, google = 
 
   const acharOferta = (id) => ofertas().find((o) => o.id === id);
   const recente = (o, em = agora()) => !!o?.leitura && em - o.leitura < DIA && o.leitura <= em;
+  function itensParaEstoque(p, r) {
+    const estoque = extras?.listaEstoque() || [];
+    return p.itens.flatMap((i) => {
+      if (i.oferta.loja !== r.loja || i.oferta.similar || normalizar(i.nome) !== normalizar(i.oferta.referencia)) return [];
+      const iguais = estoque.filter((e) => normalizar(e.nome) === normalizar(i.nome));
+      if (iguais.length !== 1) return [];
+      const e = iguais[0];
+      const quantidade = e.qtd ?? (e.estado === 'acabou' ? 0 : null);
+      if (!Number.isInteger(quantidade) || quantidade < 0 || quantidade >= 999) return [];
+      return [{ id: i.id, nome: e.nome, qtd: quantidade, limite: Math.min(i.qtd, 999 - quantidade) }];
+    });
+  }
+
+  function prepararReposicao(atual, c) {
+    if (c.repor === undefined) return [];
+    if (!Array.isArray(c.repor) || c.repor.length > LIMITE_ITENS) return null;
+    const p = (atual.pedidos || []).find((i) => i.id === c.pedido);
+    const r = p?.registros.find((i) => i.id === c.registro);
+    if (!r || r.situacao !== 'anotado') return null;
+    const itens = itensParaEstoque(p, r);
+    const unicos = new Map();
+    for (const v of c.repor) {
+      const i = itens.find((produto) => produto.id === v?.id);
+      if (!i || unicos.has(i.nome) || v.atual !== i.qtd || !Number.isInteger(v.qtd) || v.qtd < 1 || v.qtd > i.limite) return null;
+      unicos.set(i.nome, { nome: i.nome, qtd: i.qtd + v.qtd });
+    }
+    return [...unicos.values()];
+  }
+
   const capacidades = () => Object.entries(LOJAS).map(([id, l]) => ({ id, nome: l.nome, capacidade: id === 'google' ? 'Pesquisa' : 'Compra no site da loja' }));
   function carrinho(origem = null, pedido = null) {
     const c = dados();
     const grupos = new Map();
+    const fontes = financeiro.fontesFinanceiras(estado);
     let subtotal = 0, semPreco = 0, desatualizados = 0;
     const itens = c.itens.map((i) => {
       const { oferta } = i, previsto = oferta ? oferta.preco * i.qtd : null;
@@ -115,7 +157,14 @@ function criarCompras({ estado, salvarEstado, mercado, extras, contas, google = 
     const livre = contas?.livre();
     return {
       itens, revisao: c.revisao, subtotal, semPreco, desatualizados,
-      pedidos: (pedido ? (c.pedidos || []).filter((p) => p.id === pedido) : (c.pedidos || []).slice(-30).reverse()).map((p) => revisar(p, origem, agora())),
+      pedidos: (pedido ? (c.pedidos || []).filter((p) => p.id === pedido) : (c.pedidos || []).slice(-30).reverse()).map((p) => {
+        const dadosPedido = revisar(p, origem, agora());
+        return { ...dadosPedido, registros: p.registros.map((r) => ({
+          ...r, linkLoja: LOJAS[r.loja]?.pedidos || null,
+          conciliacao: financeiro.conciliacao(r, fontes, c.pedidos || []),
+          reposicao: r.situacao === 'anotado' ? itensParaEstoque(p, r) : [],
+        })) };
+      }),
       grupos: [...grupos.values()], total: null, disponivel: Number.isFinite(livre?.livre) ? Math.round(livre.livre * 100) : null,
       leituraSaldo: livre?.leituras?.saldo?.validaEm || null,
       capacidade: capacidades(),
@@ -146,10 +195,16 @@ function criarCompras({ estado, salvarEstado, mercado, extras, contas, google = 
       if (proximo) salvar(proximo);
       return resultado;
     }
-    if (['preparar', 'autorizar', 'cancelarRevisao', 'pedidoAnotar', 'pedidoRecebido', 'pedidoDevolucao', 'pedidoReembolso'].includes(c.acao)) {
+    if (['preparar', 'autorizar', 'cancelarRevisao', 'pedidoAnotar', 'pedidoRecebido', 'pedidoDevolucao', 'pedidoReembolso', 'pedidoComprovante', 'pedidoVincular', 'pedidoDesvincular'].includes(c.acao)) {
       if (c.acao === 'preparar' && atual.revisao !== Number(c.revisao)) return erro('O carrinho mudou. Atualize antes de continuar.');
-      const { proximo, ...resultado } = acaoPedido(atual, c, origem, agora(), c.acao === 'autorizar' ? ofertas() : []);
-      if (proximo) salvar(proximo);
+      const reposicao = c.acao === 'pedidoRecebido' ? prepararReposicao(atual, c) : [];
+      if (!reposicao) return erro('O pedido ou o estoque mudou. Atualize e confirme as quantidades novamente.');
+      const { proximo, ...resultado } = acaoPedido(atual, c, origem, agora(), c.acao === 'autorizar' ? ofertas() : [], {
+        atualizarComprovante: financeiro.atualizarComprovante,
+        candidatos: (r) => financeiro.conciliacao(r, financeiro.fontesFinanceiras(estado), atual.pedidos || []).candidatos,
+      });
+      if (proximo) salvar(proximo, reposicao);
+      if (reposicao.length && resultado.ok) resultado.texto += ' Estoque atualizado para ' + reposicao.map((i) => i.nome).join(', ') + '.';
       return resultado;
     }
     if (atual.revisao !== Number(c.revisao)) return erro('O carrinho mudou. Atualize e confira os itens.');

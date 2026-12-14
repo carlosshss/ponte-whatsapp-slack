@@ -61,6 +61,12 @@ function criarCatalogo({base,estado}){
       if (Number.isSafeInteger(g.id) && g.id > 0) nota.gastos.push({ id: g.id, categoria: curto(g.cat), valor: g.valor });
       if (g.banco) nota.situacao = 'conciliada com o banco';
     }
+    for (const pedido of estado.compras?.pedidos || []) {
+      for (const registro of pedido.registros || []) {
+        const nota = grupos.get(registro.vinculos?.nota?.id);
+        if (nota) nota.pedido = { id: pedido.id, numero: registro.numero };
+      }
+    }
     return [...grupos.values()];
   }
   function listar(id = ''){
