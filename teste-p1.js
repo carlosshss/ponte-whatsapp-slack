@@ -504,3 +504,72 @@ test('busca: exige sessão, acha lançamentos do banco e do cartão, leva ao Ext
     assert.equal((await fetch(p.url + '/api/busca?q=g', { headers: { cookie } }).then((r) => r.json())).total, 0, 'termo curto não busca');
   } finally { p.fechar(); fs.rmSync(base0, { recursive: true, force: true }); }
 });
+
+// ---------- M20: interação num navegador de verdade (pula se não houver Chromium) ----------
+function acharChromium() {
+  const candidatos = [process.env.PONTE_CHROMIUM, '/usr/bin/chromium-browser', '/usr/bin/chromium', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable'].filter(Boolean);
+  return candidatos.find((c) => { try { return fs.statSync(c).isFile(); } catch { return false; } }) || null;
+}
+const CHROMIUM = acharChromium();
+
+test('painel no navegador: duplo clique não repete, rolagem e texto digitado sobrevivem à atualização, teclado alcança os controles', { skip: CHROMIUM ? false : 'sem Chromium neste ambiente', timeout: 120000 }, async () => {
+  const puppeteer = require('puppeteer-core');
+  const agora = Date.now();
+  const historico = Array.from({ length: 40 }, (_, i) => ({ id: 'n' + i, em: agora - i * 7 * 3600000, tipos: ['cat' + i], situacao: 'avisos', caixa: 'nova', quantidade: 1, entregueEm: agora - i * 7 * 3600000 + 500 }));
+  let chamadas = 0;
+  const p = await painelDeTeste({
+    entregaAvisos: () => ({ historico, grupos: undefined, pendentes: 0, adiadosSilencio: 0, falhas: 0 }),
+    moverNotificacao: (id, acao) => { chamadas++; const i = historico.find((x) => x.id === id); if (i) i.caixa = acao; return !!i; },
+    tiposAvisos: Object.fromEntries(historico.map((_, i) => ['cat' + i, 'Categoria ' + i])),
+  });
+  const navegador = await puppeteer.launch({ executablePath: CHROMIUM, args: ['--no-sandbox', '--disable-gpu'], headless: true });
+  try {
+    const { cookie } = await p.entrar();
+    const corte = cookie.indexOf('='), nome = cookie.slice(0, corte), valor = cookie.slice(corte + 1);
+    const pagina = await navegador.newPage();
+    const errosDaPagina = [];
+    pagina.on('pageerror', (e) => errosDaPagina.push(String(e.message).slice(0, 200)));
+    await pagina.setViewport({ width: 390, height: 800 });
+    await pagina.setCookie({ name: nome, value: valor, url: p.url });
+    await pagina.goto(p.url + '/#robo/notificacoes', { waitUntil: 'load' });
+    await pagina.waitForSelector('#notificacoes article', { timeout: 10000 });
+    const textoDaTela = await pagina.evaluate(() => document.getElementById('conteudo').innerText);
+    assert.doesNotMatch(textoDaTela, /\[object |\bnull\b|\bundefined\b|\bNaN\b/, 'a tela não escreve valores internos');
+
+    // 1) texto digitado no filtro e rolagem sobrevivem a uma atualização que muda os dados
+    await pagina.type('input[data-foco="historico-avisos-busca"]', 'categoria 1');
+    await pagina.evaluate(() => window.scrollTo(0, 400));
+    const antes = await pagina.evaluate(() => ({ y: scrollY, texto: document.querySelector('input[data-foco="historico-avisos-busca"]').value }));
+    assert.ok(antes.y > 100, 'a página rolou (' + antes.y + ')');
+    historico.push({ id: 'novo', em: Date.now(), tipos: ['cat1'], situacao: 'avisos', caixa: 'nova', quantidade: 1, entregueEm: Date.now() });
+    await pagina.evaluate(() => carregar({ emFundo: true }));
+    await pagina.waitForFunction(() => !!document.querySelector('#notificacoes article'));
+    await new Promise((r) => setTimeout(r, 400));
+    const depois = await pagina.evaluate(() => ({ y: scrollY, texto: document.querySelector('input[data-foco="historico-avisos-busca"]').value }));
+    assert.equal(depois.texto, 'categoria 1', 'o que o dono digitou não se perde');
+    // um evento novo entra na lista filtrada acima do que está na tela: o navegador pode ajustar a rolagem pela altura dele, mas nunca volta ao topo
+    assert.ok(depois.y > 100 && Math.abs(depois.y - antes.y) <= 80, 'rolagem preservada: ' + antes.y + ' → ' + depois.y);
+
+    // 2) duplo clique: a operação roda uma vez só
+    const botaoLer = await pagina.$('#notificacoes article:not([hidden]) button[data-acao]');
+    assert.ok(botaoLer, 'há um botão de ação visível');
+    let pedidosPost = 0;
+    pagina.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/api/notificacoes')) pedidosPost++; });
+    await pagina.evaluate((b) => { b.click(); b.click(); b.click(); }, botaoLer);
+    await new Promise((r) => setTimeout(r, 800));
+    assert.equal(pedidosPost, 1, 'três cliques seguidos viram um pedido ao servidor');
+    assert.ok(chamadas >= 1, 'e o pedido foi aplicado na caixa');
+    assert.deepEqual(errosDaPagina, [], 'nenhum erro de script na página');
+
+    // 3) teclado: Tab sai da página, passa pela navegação e chega a um botão com foco visível
+    await pagina.evaluate(() => { window.scrollTo(0, 0); document.activeElement.blur(); });
+    const visitados = [];
+    for (let i = 0; i < 12; i++) {
+      await pagina.keyboard.press('Tab');
+      visitados.push(await pagina.evaluate(() => { const e = document.activeElement, c = getComputedStyle(e); return { tag: e.tagName, nome: (e.getAttribute('aria-label') || e.textContent || '').trim().slice(0, 20), contorno: c.outlineStyle !== 'none' && parseFloat(c.outlineWidth) > 0 || c.boxShadow !== 'none' }; }));
+    }
+    assert.ok(visitados.every((v) => ['A', 'BUTTON', 'INPUT', 'SELECT', 'SUMMARY'].includes(v.tag)), 'o foco só para em controles: ' + JSON.stringify(visitados.map((v) => v.tag)));
+    assert.ok(visitados.filter((v) => v.contorno).length >= visitados.length - 1, 'o foco é visível em quase todos os controles');
+    assert.equal(new Set(visitados.map((v) => v.nome + v.tag)).size >= 8, true, 'o foco anda de verdade, sem ficar preso');
+  } finally { await navegador.close(); p.fechar(); }
+});

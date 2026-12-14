@@ -2380,8 +2380,8 @@ function abaRobo(d, parte) {
   const o = [cabecalho('Robô'), subsecoes('robo', parte || 'conexao', [['conexao', 'Visão geral'], ['preferencias', 'Preferências'], ['diagnostico', 'Diagnóstico'], ['desempenho','Desempenho'], ['notificacoes','Notificações'], ['integracoes','Integrações'], ['auditoria','Auditoria'], ['autorizacoes','Autorizações'], ['memoria','Memória']])];
   if (parte === 'preferencias') return [...o, preferenciasRobo(d)];
   if (parte === 'diagnostico') return [...o, diagnosticoRobo(d)];
-  if (parte === 'desempenho') return [...o, desempenhoRobo(d)];
-  if (parte === 'notificacoes') return [...o, centralNotificacoes(d)];
+  if (parte === 'desempenho') return [...o, ...[].concat(desempenhoRobo(d))];
+  if (parte === 'notificacoes') return [...o, ...[].concat(centralNotificacoes(d))];
   if (parte === 'integracoes') return [...o, abaIntegracoes(d)];
   if (parte === 'auditoria') return [...o, abaAuditoria(d)];
   if (parte === 'autorizacoes') return [...o, abaAutorizacoes(d)];
@@ -3479,7 +3479,8 @@ function desenhar({ navegar = false } = {}) {
     const chatAnterior = principal.querySelector('.chat-mensagens');
     const rolagemChat = chatAnterior ? { ia: chatAnterior.dataset.chatIa, topo: chatAnterior.scrollTop,
       pertoDoFim: chatAnterior.scrollHeight - chatAnterior.clientHeight - chatAnterior.scrollTop <= 72 } : null;
-    principal.replaceChildren(...telas[aba](D, parte, id));
+    // cada tela devolve uma lista que pode ter listas dentro e itens vazios (null): o navegador escreveria "null" e "[object HTMLElement]" na tela
+    principal.replaceChildren(...[telas[aba](D, parte, id)].flat(Infinity).filter((no) => no instanceof Node));
     const nav = principal.querySelector('.subnav.paginas');
     if (nav) {
       if (!navegar && rolagemNav != null) nav.scrollLeft = rolagemNav;

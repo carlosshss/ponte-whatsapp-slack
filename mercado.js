@@ -222,7 +222,7 @@ Confira o frete no anúncio.`);
     const ultima = certo ? `Procurei ${quando(certo)}` : '';
     if (b.erro) return { tipo: 'falhou', texto: `Não consegui procurar: ${b.erro}. Retomando automaticamente ${quando(b.proxima)}.${ultima ? ` Última que deu certo: ${quando(certo)}.` : ''}` };
     if (!certo) return { tipo: 'nunca', texto: 'Ainda não procurei.' };
-    if (!o) return { tipo: 'nada', texto: `${ultima} e não achei oferta confiável.` };
+    if (!o || !(o.preco_unit > 0)) return { tipo: 'nada', texto: `${ultima} e não achei oferta confiável.` };
 
     const achei = `${brl(o.preco_unit)} por ${o.unidade} em ${o.loja}`;
     if (o.divergiu || estranha(i, o)) return { tipo: 'conferir', texto: `${ultima}. Achei ${achei}. Confira o preço e a embalagem no anúncio.` };

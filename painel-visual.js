@@ -49,7 +49,24 @@ async function medir({ navegador, url, cookie, destino, largura, tema, pasta }) 
           if (!cortado) largos.push((e.tagName + '.' + String(e.className || '').split(' ')[0]).slice(0, 60) + ' ' + Math.round(b.right));
         }
       }
-      return { rolagem: de.scrollWidth > largura + 1, scrollWidth: de.scrollWidth, largura, largos: largos.slice(0, 6), titulo: (document.querySelector('h1,h2') || {}).textContent || '' };
+      // acessibilidade básica: nome para botões, links e campos; um h1; região principal; alvos de toque
+      const visivel = (e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+      const rotulo = (e) => (e.getAttribute('aria-label') || (e.getAttribute('aria-labelledby') ? (document.getElementById(e.getAttribute('aria-labelledby')) || {}).textContent : '') || e.textContent || e.title || '').trim();
+      const semNome = [];
+      for (const e of document.querySelectorAll('button, a[href]')) if (visivel(e) && !rotulo(e)) semNome.push(e.tagName + '.' + String(e.className || '').split(' ')[0]);
+      for (const e of document.querySelectorAll('input:not([type=hidden]), select, textarea')) if (visivel(e) && !(e.labels && e.labels.length) && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby') && !e.title) semNome.push(e.tagName + '[' + (e.type || '') + ']' + (e.placeholder ? ' ' + e.placeholder.slice(0, 24) : ''));
+      const pequenos = [];
+      if (largura < 500) for (const e of document.querySelectorAll('button, a[href], input, select')) { if (!visivel(e)) continue; const b = e.getBoundingClientRect(); if (b.height < 32 && b.width < 44 && !e.closest('nav.subnav')) pequenos.push((e.textContent || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 24) + ' ' + Math.round(b.width) + 'x' + Math.round(b.height)); }
+      return { rolagem: de.scrollWidth > largura + 1, scrollWidth: de.scrollWidth, largura, largos: largos.slice(0, 6), titulo: (document.querySelector('h1,h2') || {}).textContent || '',
+        textoQuebrado: (() => {
+          const achados = [], raizTexto = document.getElementById('conteudo') || document.body, andar = document.createTreeWalker(raizTexto, NodeFilter.SHOW_TEXT);
+          for (let n = andar.nextNode(); n && achados.length < 3; n = andar.nextNode()) {
+            const m = n.nodeValue.match(/\[object [A-Za-z]+\]|\bundefined\b|\bNaN\b|\bnull\b/);
+            if (m && n.parentElement && getComputedStyle(n.parentElement).display !== 'none') achados.push(m[0] + ' em «' + (n.parentElement.parentElement || n.parentElement).textContent.trim().replace(/\s+/g, ' ').slice(0, 70) + '»');
+          }
+          return achados;
+        })(),
+        a11y: { semNome: semNome.slice(0, 6), h1: document.querySelectorAll('h1').length, main: !!document.querySelector('main, [role=main]'), nav: !!document.querySelector('nav'), lang: de.lang, pequenos: pequenos.slice(0, 5) } };
     });
     if (pasta) { fs.mkdirSync(pasta, { recursive: true }); await pagina.screenshot({ path: path.join(pasta, `${destino.replace(/\//g, '_') || 'inicio'}-${largura}-${tema}.png`), fullPage: false }); }
     await ctx.close();
@@ -66,8 +83,20 @@ async function principal(pasta, destinos) {
   fs.cpSync(path.join(__dirname, 'painel-web'), path.join(base, 'painel-web'), { recursive: true });
   const estado = dadosDeTeste();
   const trs = estado.trs; delete estado.trs;
+  // Casa, contas, estoque e preços de verdade (sem rede), para as telas mostrarem dados e não só estados vazios
+  estado.extras.estoque = { cafe: { qtd: null, min: 1 }, arroz: { qtd: 2, min: 1 }, 'detergente neutro de louça concentrado com nome bem comprido': { qtd: 0, min: 2 } };
+  estado.mercadoProd = { itens: [{ id: 1, nome: 'Café torrado e moído extra forte 500 g', marca: 'Pilão', qtd: 500, un: 'g', base: 'g', pago: 18.9, pagoUnit: 0.0378, criado: Date.now(), ultimoCheck: Date.now() - 3600000,
+    ofertas: [{ loja: 'Mercado Bom Preço Atacado', preco: 16.5, preco_unit: 0.033, unidade: 'g', total: 16.5, link: 'https://exemplo.com.br/cafe', em: Date.now() - 7200000 }] }], seq: 1, compras: [{ nome: 'Café', total: 18.9, dia: '2026-12-01', loja: 'Mercado' }], notas: [], fotosPend: [], fotosRespondidas: [] };
+  const extras = require('./extras').criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => {}, claude: async () => '' });
+  const mercado = require('./mercado').criarMercado({ estado, salvarEstado() {}, enviar: async () => {}, claude: async () => '{"ofertas":[]}' });
+  const contas = require('./contas').criarContas({ estado, salvarEstado() {} });
+  const casa = require('./painel-casa').criarPainelCasa({ estado, salvarEstado() {}, extras, mercado, contas });
+  const agora = Date.now();
+  const melhoriasLista = () => [{ id: 1, titulo: 'Mostrar o consumo de energia por cômodo no painel com um título bem longo', texto: 'x', estado: 'fazendo', em: agora - 600000, hist: [] }, { id: 2, titulo: 'Cor do botão', texto: 'x', estado: 'aplicada', em: agora - 86400000, hist: [] }];
+  const historicoAvisos = Array.from({ length: 12 }, (_, i) => ({ id: 'n' + i, em: agora - i * 5 * 3600000, tipos: i % 3 ? ['contas'] : ['estoque'], privado: i % 4 === 0, situacao: i % 5 === 0 ? 'falhas' : 'avisos', caixa: 'nova', quantidade: 1 + (i % 3), entregueEm: i % 5 === 0 ? null : agora - i * 5 * 3600000 + 800 }));
   const financas = { pluggyOk: () => true, transacoes: async () => trs, saldos: async () => null, nomes: () => ({}) };
-  const painel = criarPainel({ base, estado, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas, tiposAvisos: {}, host: '127.0.0.1', porta: 0, intervaloBanco: 5 });
+  const painel = criarPainel({ base, estado, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas, tiposAvisos: { contas: 'Contas', estoque: 'Estoque' }, host: '127.0.0.1', porta: 0, intervaloBanco: 5,
+    casa, melhoriasLista, entregaAvisos: () => ({ historico: historicoAvisos, pendentes: 1, adiadosSilencio: 0, falhas: 2, avisos: 7, grupo: 3, lotes: 0, mudo: 1 }), moverNotificacao: () => true });
   const srv = painel.iniciar();
   if (!srv.listening) await once(srv, 'listening');
   const url = 'http://127.0.0.1:' + srv.address().port;
@@ -96,8 +125,8 @@ if (require.main === module) {
     const resumo = path.join(process.argv[2] || os.tmpdir(), 'resultado.json');
     try { fs.mkdirSync(path.dirname(resumo), { recursive: true }); fs.writeFileSync(resumo, JSON.stringify(rs, null, 1)); } catch { /* só evidência */ }
     for (const r of rs) {
-      const problema = r.rolagem || r.erros.length;
-      if (problema) { ruim++; console.log(`✗ ${r.destino || 'inicio'} ${r.largura}px ${r.tema}: ${r.rolagem ? `rolagem horizontal (${r.scrollWidth} > ${r.largura}) ${r.largos.join('; ')}` : ''} ${r.erros.slice(0, 1).map((e) => e.slice(0, 120)).join(' | ')}`); }
+      const problema = r.rolagem || r.erros.length || r.textoQuebrado.length || r.a11y.semNome.length || r.a11y.h1 !== 1 || !r.a11y.main || !r.a11y.lang;
+      if (problema) { ruim++; console.log(`✗ ${r.destino || 'inicio'} ${r.largura}px ${r.tema}: ${r.rolagem ? `rolagem horizontal (${r.scrollWidth} > ${r.largura}) ${r.largos.join('; ')}` : ''} ${r.erros.slice(0, 1).map((e) => e.slice(0, 120)).join(' | ')}${r.a11y.semNome.length ? ' sem nome: ' + r.a11y.semNome.join('; ') : ''}${r.a11y.h1 !== 1 ? ' h1=' + r.a11y.h1 : ''}${!r.a11y.main ? ' sem main' : ''}${r.textoQuebrado.length ? ' TEXTO QUEBRADO: ' + r.textoQuebrado.join(', ') : ''}`); }
     }
     console.log(`${rs.length} telas conferidas, ${ruim} com problema.`);
     process.exit(ruim ? 1 : 0);
