@@ -2382,6 +2382,13 @@ async function iniciarSlack() {
   setInterval(() => { if (waPronto) lerFort(); }, 24 * 3600000);
   empresas = require('./empresas').criarEmpresas({
     estado, salvarEstado, log, horasCobranca: cfg.cobrarRespostaHoras || 24,
+    conversa: (apelido) => { const m = estado.missoes?.[apelido]; return m && m.ate > Date.now() ? m : null; },
+    // o dono tocou: leva o mesmo pedido para o número novo e para de insistir no canal anterior
+    continuarEm: (apelido, numero) => {
+      const pedido = (estado.missoes?.[apelido]?.instrucoes || []).slice(-3).join('; ').slice(0, 1200) || 'Continuar o atendimento';
+      if (agente.peloMenu.conversas().some((c) => c.apelido === apelido)) agente.peloMenu.pausar(apelido);
+      return agente.peloMenu.comecar({ para: `${apelido} novo canal`, numero, tipo: 'outro', texto: `${pedido}. A empresa ${apelido} encaminhou o atendimento para este número` });
+    },
     // pergunta com enquete (toque), em vez de pedir para digitar; false se não deu (aí sai o texto com o comando)
     perguntar: async (titulo, opcoes) => {
       if (!(avisos && avisos.pronto() && await avisos.enquete(titulo, opcoes, 'empresas'))) return false;

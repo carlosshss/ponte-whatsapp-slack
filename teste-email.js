@@ -82,3 +82,19 @@ test('e-mail: procurar, abrir, responder pelo número e frases de todo dia', asy
   assert.match(await x.email.comando('ajuda email'), /Nada é enviado/);
   for (const nao of ['emails', 'gastos', 'ler emails de hoje', 'acompanhar café', 'manda mensagem para a caixa', 'melhoria mandar email sozinho', 'bom dia']) assert.equal(await x.email.comando(nao), null, nao);
 });
+
+test('encaminhamento: outro número vira pergunta, chat de site vira aviso, e o toque vale uma vez', async () => {
+  const { criarEmpresas, comandoDoToque: toqueEmpresa, encaminhamento } = require('./empresas');
+  assert.deepEqual(encaminhamento('Para isso chame no WhatsApp (47) 3521-0000'), { numero: '554735210000' });
+  assert.deepEqual(encaminhamento('Acesse https://wa.me/554899990000'), { numero: '554899990000' });
+  assert.deepEqual(encaminhamento('Não atendemos por aqui, use https://chat.exemplo.com.br.'), { link: 'https://chat.exemplo.com.br' });
+  for (const nao of ['Seu protocolo é 2026121400012345', 'CPF do atendimento: 123.456.789-09', 'Baixe sua fatura em https://exemplo.com/f.pdf', 'Chame no WhatsApp (47) 3521-0000']) assert.equal(encaminhamento(nao, '554735210000'), null, nao);
+  const perguntas = [], abertos = [];
+  const e = criarEmpresas({ estado: {}, salvarEstado() {}, avisar: async () => {}, perguntar: async (t, o) => { perguntas.push(o); return true; }, conversa: () => ({}), continuarEm: (a, n) => { abertos.push([a, n]); return 'ok'; } });
+  await e.recebida({ apelido: 'unifique', numero: '554700000000' }, 'Fale com o setor no WhatsApp 47 3521-0000');
+  await e.recebida({ apelido: 'unifique', numero: '554700000000' }, 'Fale com o setor no WhatsApp 47 3521-0000');
+  assert.equal(perguntas.length, 1, 'não repete a pergunta'); assert.equal(abertos.length, 0, 'nada começa sem o toque');
+  const cmd = toqueEmpresa(perguntas[0][0]);
+  assert.equal(e.comando(cmd), 'ok'); assert.deepEqual(abertos, [['unifique', '554735210000']]);
+  assert.match(e.comando(cmd), /não está mais aberto/); assert.equal(abertos.length, 1);
+});
