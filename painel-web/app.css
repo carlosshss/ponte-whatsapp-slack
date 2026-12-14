@@ -645,3 +645,5 @@ div > span.g.livre { display: block; }
 
 /* P1 Casa: visão geral com grupos de informação e navegação compacta. */
 #bem-estar meter{width:100%;margin-top:12px}.casa-nav{gap:6px}.resumo-area .suave{overflow-wrap:anywhere}.resumo-area .indicador-valor{line-height:1.2}.resumo-areas .cartao>p{margin-top:0}@media(max-width:590px){.subnav.paginas{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;padding:4px 2px 10px;scroll-padding-inline:10px;scrollbar-width:thin}.subnav.paginas>a{flex:0 0 auto;white-space:nowrap;min-height:44px}.subnav.paginas>a:focus-visible{outline-offset:-2px}.resumo-areas .cartao{min-width:0;padding:12px}.resumo-areas .g{overflow-wrap:anywhere}}
+
+.aviso-historico{align-items:flex-start;gap:12px}.aviso-historico>div{min-width:0;overflow-wrap:anywhere}.aviso-historico .etiqueta{white-space:normal;max-width:48%;text-align:right}

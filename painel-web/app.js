@@ -23,7 +23,7 @@ function botaoTema() {
 }
 const DESTINOS = {
   hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'bem-estar'],
-  melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico', 'desempenho'],
+  melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes'],
 };
 function destinoAtual() {
   const [aba, parte, id] = location.hash.slice(1).split('/');
@@ -1403,13 +1403,31 @@ function desempenhoRobo(d){
     secao('entregas','Notificações',a?el('div',{class:'resumo-areas'},
       ...[['Enviados por avisos',a.avisos],['Enviados ao grupo',a.grupo],['Lotes em espera',a.lotes],['Reenvios pendentes',a.pendentes],['Falhas de entrega',a.falhas],['Suprimidos por preferência',a.mudo]].map(([k,v])=>el('div',{class:'cartao'},el('p',{class:'suave'},k),el('strong',{class:'g'},v)))):vazio('Sem leitura do transporte de avisos.'),
       el('p',{class:'suave'},'Contadores de notificações desde a inicialização; não incluem mensagens diretas. Lotes privados são separados dos avisos comuns.'),
-      atalho('robo/preferencias','Configurar notificações'))];
+      atalho('robo/notificacoes','Histórico de notificações'),atalho('robo/preferencias','Configurar notificações'))];
+}
+function centralNotificacoes(d) {
+  const a=d.entregaAvisos;
+  const rotulos={avisos:'Enviado por avisos',grupo:'Enviado ao grupo',espera:'Aguardando reenvio',falhas:'Falha',mudo:'Suprimido por preferência',reenviado:'Reenvio concluído',descartado:'Descartado sem envio'};
+  const categorias=new Map((d.avisos||[]).map(i=>[i.chave,i.nome]));
+  const linhas=(a?.historico||[]).map(i=>{
+    const tipo=(i.tipos||[]).map(k=>categorias.get(k)||k).join(' · ')||'Outros';
+    const situacao=rotulos[i.situacao]||'Estado desconhecido';
+    return {termo:[tipo,situacao,i.privado?'privado':'comum'].join(' '),tipo:i.situacao,
+      no:el('article',{class:'item linha aviso-historico'},el('div',{},el('strong',{},tipo),el('p',{class:'suave'},[quandoLeitura(i.em),i.privado?'Privado':'Comum',quantidade(i.quantidade||1,'mensagem','mensagens')].filter(Boolean).join(' · '))),
+        etiqueta(situacao,['falhas','espera','descartado'].includes(i.situacao)?'aviso':['avisos','grupo','reenviado'].includes(i.situacao)?'bom':'neutro'))};
+  });
+  return [secao('notificacoes','Central de notificações',
+    !a?vazio('Transporte de avisos indisponível nesta leitura.'):el('div',{class:'resumo-areas'},...[[a.pendentes,'Reenvios pendentes'],[a.lotes,'Lotes aguardando envio'],[a.falhas,'Falhas desde a inicialização']].map(([v,t])=>el('div',{class:'cartao'},el('p',{class:'suave'},t),el('strong',{class:'g'},numeroDisponivel(v)?v:'Indisponível')))),
+    el('p',{class:'suave'},'Histórico dos últimos 120 eventos operacionais, sem conteúdo das mensagens. Envio aceito pelo transporte não significa leitura pelo destinatário.'),
+    el('div',{class:'botoes'},atalho('robo/preferencias','Ajustar tipos de aviso'),atalho('robo/desempenho','Ver desempenho')),
+    filtravel('historico-avisos','Buscar categoria ou situação',[['','Todos os estados'],...Object.entries(rotulos)],linhas,'lista','Nenhum evento de notificação registrado.','Nenhuma notificação corresponde aos filtros.'))];
 }
 function abaRobo(d, parte) {
-  const o = [cabecalho('Robô'), subsecoes('robo', parte || 'conexao', [['conexao', 'Visão geral'], ['preferencias', 'Preferências'], ['diagnostico', 'Diagnóstico'], ['desempenho','Desempenho']])];
+  const o = [cabecalho('Robô'), subsecoes('robo', parte || 'conexao', [['conexao', 'Visão geral'], ['preferencias', 'Preferências'], ['diagnostico', 'Diagnóstico'], ['desempenho','Desempenho'], ['notificacoes','Notificações']])];
   if (parte === 'preferencias') return [...o, preferenciasRobo(d)];
   if (parte === 'diagnostico') return [...o, diagnosticoRobo(d)];
   if (parte === 'desempenho') return [...o, desempenhoRobo(d)];
+  if (parte === 'notificacoes') return [...o, centralNotificacoes(d)];
   const s = d.servidor || {}, e = s.estacao || {}, ia = d.ias;
   const st = (n, t, classe = '', nota) => el('div', { class: 'cartao indicador' }, el('dt', {}, n), el('dd', { class: classe }, t),
     nota ? el('dd', { class: 'suave' }, nota) : null);
