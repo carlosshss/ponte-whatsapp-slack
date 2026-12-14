@@ -1,6 +1,6 @@
 'use strict';
 
-const { createHash } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const financeiro = require('./compras-financeiro');
 const { lerCondicoes, custoTotal, cenariosDePagamento } = require('./compras-custos');
 const { acaoPedido, revisar, textoRevisao, anotarSugestao } = require('./compras-pedidos');
@@ -35,6 +35,7 @@ const LOJAS = {
 const DIA = 86400000;
 const LIMITE_ITENS = 50;
 const INTERVALO_LOJA = 6 * 3600000;
+const VALIDADE_COMPARACAO = 10 * 60000;
 const limpar = (v, limite = 120) => String(v ?? '').replace(/[\u0000-\u001f*_~`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limite);
 const normalizar = (v) => limpar(v).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const chave = (valor) => createHash('sha256').update(JSON.stringify(valor)).digest('hex').slice(0, 16);
@@ -58,6 +59,7 @@ const rotuloPedido = (s) => ({
 
 function criarCompras({ base = null, estado, salvarEstado, mercado, extras, contas, google = null, agora = Date.now }) {
   const catalogo = base ? require('./compras-mercado-livre').criarCatalogoMercadoLivre({ base, agora }) : null;
+  const comparacoes = new Map();
   function dados() {
     return estado.compras || { seq: 0, revisao: 0, itens: [] };
   }
@@ -372,11 +374,32 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     if (c.itens.length > 12) linhas.push('Veja os outros itens em *Casa › Carrinho*, no painel.');
     return ['*Carrinho*', ...linhas, `Subtotal conhecido ${dinheiro(c.subtotal)}.`,
       c.total === null ? 'Total com frete, taxas e descontos a confirmar.' : 'Total com os valores informados: ' + dinheiro(c.total) + '.',
-      'Para mudar, escreva *carrinho quantidade 1 3* ou *carrinho tirar 1*.'].join('\n');
+      c.cenarios.length ? 'Formas de pagamento em *pagamentos do carrinho*.' : null,
+      'Para mudar, escreva *carrinho quantidade 1 3* ou *carrinho tirar 1*.'].filter(Boolean).join('\n');
+  }
+
+  function textoPagamentos() {
+    const c = carrinho();
+    if (!c.itens.length) return 'O carrinho está vazio.';
+    if (!c.cenarios.length) return 'A comparação precisa dos valores da mesma forma de pagamento em todas as lojas. Confira as ofertas e preencha os totais em Casa › Carrinho.';
+    const linhas = c.cenarios.map(({ nome, id, total }) => {
+      const diferenca = total - c.cenarios[0].total;
+      const parcelas = id === 'parcelado' ? ' · ' + c.grupos.map((g) => LOJAS[g.loja].nome + ' em ' + g.pagamentos.parcelas + ' vezes').join(', ') : '';
+      return `• ${nome} ${dinheiro(total)}${diferenca ? ` (+${dinheiro(diferenca)})` : ''}${parcelas}`;
+    });
+    return ['*Pagamentos do carrinho*', ...linhas, 'Totais informados na cotação. Confira os valores antes de pagar.'].join('\n');
+  }
+
+  function ofertaDaComparacao(origem, codigo) {
+    const anterior = origem && comparacoes.get(origem);
+    if (!anterior || !codigo.startsWith(anterior.lote) || anterior.expira <= agora()) return null;
+    const id = anterior.ofertas[Number(codigo.slice(-1)) - 1];
+    return id ? acharOferta(id) : null;
   }
 
   function comando(t, bruto = t, origem = null) {
     if (/^(?:carrinho|meu carrinho)$/.test(t)) return textoCarrinho();
+    if (/^(?:pagamentos? (?:do|no) carrinho|comparar pagamentos)$/.test(t)) return textoPagamentos();
     const revisao = dados().revisao;
     const nomeLoja = (k) => LOJAS[k]?.nome || 'Loja';
     const listaPedidos = () => carrinho(origem).pedidos;
@@ -408,15 +431,39 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     if (mover) return acao({ acao: 'remover', id: mover[1], revisao }).texto;
     const alterar = t.match(/^carrinho quantidade (\d+) (\d+)$/);
     if (alterar) return acao({ acao: 'quantidade', id: alterar[1], qtd: alterar[2], revisao }).texto;
+    const selecionar = t.match(/^carrinho (adicionar|item) (\d+) oferta(?: (.*))?$/);
+    if (selecionar) {
+      const [, tipo, numero, codigo] = selecionar;
+      if (!/^[a-f0-9]{8}[1-4]$/.test(codigo || '')) return 'Copie o código exibido ao lado da oferta na comparação.';
+      const oferta = ofertaDaComparacao(origem, codigo);
+      if (!oferta) return 'Esse código venceu ou a oferta mudou. Compare o produto novamente nesta conversa.';
+      if (tipo === 'adicionar') return acao({ acao: 'adicionar', oferta: oferta.id, qtd: numero, revisao }).texto;
+      const item = dados().itens.find((i) => i.id === Number(numero));
+      if (!item) return 'Esse item saiu do carrinho. Escreva *carrinho* para conferir a lista.';
+      if (item.oferta?.id === oferta.id) return 'Essa oferta já está selecionada para ' + item.nome + '.';
+      if (normalizar(item.nome) !== normalizar(oferta.referencia)) {
+        return 'A oferta é de ' + oferta.referencia + '. Compare o produto *' + item.nome + '* para atualizar este item.';
+      }
+      return acao({ acao: 'escolher', id: numero, oferta: oferta.id, revisao }).texto;
+    }
     const novo = String(bruto).trim().match(/^carrinho adicionar (\d+) (.+)$/i);
     if (novo) return acao({ acao: 'adicionar', qtd: novo[1], nome: novo[2], revisao }).texto;
     const pesquisa = String(bruto).trim().match(/^(?:comparar|pesquisar|procurar) (?:nas )?lojas (.+)$/i);
     if (!pesquisa) return null;
     const r = buscar(pesquisa[1]);
     if (!r) return 'Informe o nome do produto a pesquisar.';
-    const info = r.ofertas.slice(0, 4).map((o) => `• ${LOJAS[o.loja].nome} · ${dinheiro(o.preco)}${o.similar ? ' · similar' : ''}${recente(o) ? '' : ' · sem conferência recente'}\n${o.url}`);
+    const ofertasExibidas = r.ofertas.slice(0, 4);
+    const lote = origem && ofertasExibidas.length ? randomBytes(4).toString('hex') : '';
+    if (origem) {
+      comparacoes.delete(origem);
+      if (lote) comparacoes.set(origem, { lote, ofertas: ofertasExibidas.map((o) => o.id), expira: agora() + VALIDADE_COMPARACAO });
+      if (comparacoes.size > 20) comparacoes.delete(comparacoes.keys().next().value);
+    }
+    const info = ofertasExibidas.map((o, i) => `• ${o.nome} · ${LOJAS[o.loja].nome} · ${dinheiro(o.preco)}${o.similar ? ' · similar' : ''}${recente(o) ? '' : ' · sem conferência recente'}${lote ? ` · Cód. ${lote}${i + 1}` : ''}\n${o.url}`);
+    const dica = lote ? [`Adicionar a primeira oferta · *carrinho adicionar 1 oferta ${lote}1*`,
+      `Trocar a oferta do item nº 1 · *carrinho item 1 oferta ${lote}1*`, 'Os códigos valem por 10 minutos nesta conversa.'] : [];
     return [`*${r.termo}*`, ...(info.length ? ['Ofertas já monitoradas', ...info, 'Confirme frete e prazo no anúncio.'] : ['Nenhuma oferta monitorada para esse produto.']),
-      ...r.links.map((l) => l.nome + '\n' + l.url)].join('\n');
+      ...dica, ...r.links.map((l) => l.nome + '\n' + l.url)].join('\n');
   }
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,

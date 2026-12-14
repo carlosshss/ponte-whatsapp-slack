@@ -427,7 +427,7 @@ async function comandoGrupoReal(t, bruto, origemPesquisa = null) {
     || (empresas ? empresas.comando(t) : null)
     || (busca ? await busca.comando(suave) : null)
     || (contas ? contas.comando(suave) : null)
-    || (compras ? compras.comando(suave, bruto) : null)
+    || (compras ? compras.comando(suave, bruto, origemPesquisa) : null)
     || (extras ? await extras.comando(suave, bruto) : null)
     || (ofertas ? await ofertas.comando(t) : null)
     || (t === 'encarte fort' && lerFort ? (lerFort(), '🛒 Lendo o encarte do Fort pelo link (print + OCR). Aviso quando terminar.') : null)
@@ -2562,7 +2562,7 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
     aoNaoEntender: () => acompanhamento?.registrar('Não entendi.'),
     estado, salvarEstado, log,
     perguntar: (titulo, opcoes) => avisos.telaMenu(titulo, opcoes),
-    cmd: (texto) => comandoGrupoTeste(texto),
+    cmd: (texto, origem) => comandoGrupoTeste(texto, origem),
     f: {
       contas: () => { // as de agora e as do mês que vem, que dá para pagar adiantado
         const p = contas.doPainel(), q = contas.projecao() || { contas: [], entra: [] }, junta = (x, y) => [...x, ...y.filter((i) => !x.some((j) => j.n === i.n))].filter((i) => i.n);

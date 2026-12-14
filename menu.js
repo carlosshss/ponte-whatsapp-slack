@@ -342,7 +342,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     produto: { pai: 'produtos', passos: [['nome', 'texto', 'Qual produto? Diga a marca e o tamanho, se souber.']], fim: (d) => f.acompanhar(d.nome) },
     precoFoto: { pai: 'produtos', passos: [['valor', 'valor', 'Quanto custou?']], fim: (d) => f.extra('mercado', `preco ${valor(d.valor)}`) },
     nomeFoto: { pai: 'produtos', passos: [['nome', 'texto', 'Qual é o produto da foto?']], fim: async (d) => depoisDoProduto(await f.extra('mercado', `produto ${d.id} ${d.nome}`)) },
-    comparar: { pai: 'mercado', passos: [['nome', 'texto', 'Comparar qual produto?']], fim: (d) => cmd('comparar lojas ' + d.nome) },
+    comparar: { pai: 'mercado', passos: [['nome', 'texto', 'Comparar qual produto?']], fim: (d) => cmd('comparar lojas ' + d.nome, f.identidadeMenu?.()) },
     rastreio: { pai: 'encomendas', passos: [['nome', 'texto', 'Mande o código de rastreio.']], confere: (d) => (/^[a-z]{2}\d{9}[a-z]{2}$/i.test(d.nome.replace(/\s/g, '')) ? null : 'Esse código não parece dos Correios (2 letras, 9 números, 2 letras). Mande de novo.'), fim: (d) => f.extra('extras', 'rastreia ' + d.nome.replace(/\s/g, '').toUpperCase()) },
     vigia: { pai: 'links', passos: [['nome', 'texto', 'Mande o link do anúncio.'], ['valor', 'valor', 'Avisar quando chegar a quanto?', [50, 100, 200, 300, 500, 1000]]], confere: (d) => (/^https:\/\/\S+$/i.test(d.nome) ? null : 'Preciso do link completo, começando com https. Mande de novo.'), resumo: (d) => `Avisar quando esse anúncio chegar a ${brl(d.valor)}?`, fim: (d) => f.extra('extras', `vigia ${d.nome} ${valor(d.valor)}`) },
   };
