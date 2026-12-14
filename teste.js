@@ -7770,3 +7770,30 @@ test('P0 W02: linguagem coloquial conserva o período sem confundir pedido de a�
   assert.deepEqual(interpretar('o que tá faltando aqui em casa'),{tipo:'reposicao'});
   assert.equal(interpretar('pague as contas pra pagar amanhã'),null);
 });
+
+test('P0 W07: falha na barreira persistente não libera uma segunda tentativa de efeito', async () => {
+  const {criarPedidosDiretos}=require('./pedidos-diretos');
+  const estado={};let falhar=true,efeitos=0;
+  const p=criarPedidosDiretos({estado,esperaAviso:60000,salvarEstado:imediato=>
+    !(imediato&&falhar&&estado.pedidosDiretos.itens.some(i=>i.efeitoIniciado))});
+  await p.adicionar('meu:a',async(_,t)=>{
+    assert.throws(()=>t.iniciarAcao(),/registrar o início/);
+    assert.throws(()=>t.iniciarEntrega(),/registrar o início/);
+    falhar=false;
+    t.iniciarAcao();efeitos++;
+  },async()=>true);
+  assert.equal(efeitos,1);
+});
+test('P0 W06: pedidos ativos não incluem autorização encerrada ou vencida',async()=>{
+  const {criarPedidosDiretos}=require('./pedidos-diretos');
+  const estado={};let em=1000;
+  const p=criarPedidosDiretos({estado,agora:()=>em,esperaAviso:60000});
+  await p.adicionar('meu:a',async()=>({situacao:'aguardando_autorizacao'}),async()=>true);
+  estado.historicoAutorizacoes=[{pedido:'W1',situacao:'pendente',ate:2000}];
+  assert.match(p.comando('pedidos ativos','meu:a'),/W1/);
+  em=2000;assert.doesNotMatch(p.comando('pedidos ativos','meu:a'),/W1/);
+  estado.historicoAutorizacoes[0].situacao='consumida';
+  assert.match(p.comando('pedidos ativos','meu:a'),/W1/);
+  estado.historicoAutorizacoes[0].situacao='atendida';
+  assert.doesNotMatch(p.comando('pedidos ativos','meu:a'),/W1/);
+});
