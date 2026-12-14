@@ -8462,3 +8462,19 @@ test('painel: manifesto e ícones de instalação não incluem dados privados',(
   for(const i of [...m.icons,{src:'/icone-180.png',sizes:'180x180'}]){const b=fs.readFileSync(path.join(pasta,i.src.slice(1)));assert.equal(b.readUInt32BE(16),Number(i.sizes.split('x')[0]));assert.equal(b.readUInt32BE(20),Number(i.sizes.split('x')[1]));}
   assert.match(fs.readFileSync(path.join(pasta,'index.html'),'utf8'),/apple-touch-icon/);
 });
+
+test('contas: detalhe dos compromissos usa os mesmos itens do cálculo, sem dupla dedução da reserva', () => {
+  const {criarContas}=require('./contas');
+  const estado={contas:{lanc:[]},banco:{saldos:{em:1,total:7928.10,contas:[{nome:'Banco',valor:7928.10}],guardado:[{nome:'PagBank',valor:2022.15}],totalGuardado:2022.15}}};
+  const c=criarContas({estado,salvarEstado(){}});
+  const p={mes:'2026-12',aPagar:[{nome:'Energia fictícia',valor:200,data:'2026-12-20'},{nome:'Próximo mês fictício',valor:300,data:'2027-01-03'}],aReceber:[],
+    cartoes:{total:862.29,totalParcelas:200,casa:{valor:800,paga:false},lista:[{nome:'PagBank Visa',aVista:600,vence:'2027-01-10',fechada:{falta:262.29,vence:'2026-12-20'}}],parcelas:[{nome:'Compra fictícia',cartao:'PagBank Visa',valor:200,numero:2,total:5}]}};
+  const v=c.livre(p),d=v.detalheCompromissos;
+  assert.equal(d.total,2062.29);assert.equal(d.somaItens,d.total);assert.equal(d.confere,true);
+  assert.equal(v.livre,7887.96);assert.equal(d.itens.length,5);
+  assert.deepEqual(d.itens.map(x=>x.tipo),['conta','casa','fatura_aberta','fatura_fechada','parcela']);
+  assert.equal(d.itens.some(x=>x.nome==='Próximo mês fictício'),false);
+  assert.equal(d.itens.find(x=>x.tipo==='fatura_aberta').vence,'2027-01-10');
+  p.cartoes.total+=1;
+  assert.equal(c.livre(p).detalheCompromissos.diferenca,1);
+});

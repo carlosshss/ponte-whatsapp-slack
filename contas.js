@@ -326,7 +326,8 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   /** Quanto dá para gastar agora: o que está em conta menos tudo o que já está comprometido. */
   function livre(p = doPainel()) {
     const s = estado.banco && estado.banco.saldos; if (!s) return null;
-    const abertas = cent(p.aPagar.filter((x) => x.data.slice(0, 7) === p.mes).reduce((a, x) => a + x.valor, 0)), k = p.cartoes;
+    const contasConsideradas = p.aPagar.filter((x) => x.data.slice(0, 7) === p.mes);
+    const abertas = cent(contasConsideradas.reduce((a, x) => a + x.valor, 0)), k = p.cartoes;
     const casa = k && k.casa && !k.casa.paga ? k.casa.valor : 0, doCartao = k ? cent(k.total + k.totalParcelas) : 0;
     // guardado no banco de um cartão vira limite dele: livre ali é o guardado menos a fatura. Os outros cartões saem da conta.
     const guardados = s.guardado.map((g) => {
@@ -339,6 +340,21 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     return {
       em: s.em, conta: s.total, contas: s.contas.filter((c) => Math.abs(c.valor) >= 0.005), guardado: s.totalGuardado, guardados,
       abertas: cent(abertas + casa), cartoes: cent(doCartao - cobertas), livre: cent(disponivel - compromisso),
+      // A lista nasce dos mesmos registros usados nesta execução do cálculo.
+      // As faturas vinculadas à reserva são informativas: não entram duas vezes.
+      detalheCompromissos: (() => {
+        const itens = contasConsideradas.map(x => ({ tipo: 'conta', nome: x.nome, valor: x.valor, vence: x.data, origem: x.origem, n: x.n }));
+        if (k?.casa && !k.casa.paga) itens.push({ tipo: 'casa', nome: 'Prestação do financiamento da casa', valor: casa, vence: null, n: k.casa.n });
+        for (const c of k?.lista || []) {
+          if (c.aVista) itens.push({ tipo: 'fatura_aberta', nome: c.nome, valor: c.aVista, vence: c.vence || null });
+          if (c.fechada?.falta) itens.push({ tipo: 'fatura_fechada', nome: c.nome, valor: c.fechada.falta, vence: c.fechada.vence || null });
+        }
+        for (const x of k?.parcelas || []) itens.push({ tipo: 'parcela', nome: x.nome, cartao: x.cartao || null, valor: x.valor, numero: x.numero, parcelas: x.total, vence: k.lista.find(c => c.nome === x.cartao)?.vence || null });
+        const total = cent(abertas + casa + doCartao);
+        const somaItens = cent(itens.reduce((s, x) => s + x.valor, 0));
+        const diferenca = cent(total - somaItens);
+        return { mes: p.mes, itens, total, somaItens, diferenca, confere: diferenca === 0, cartoesLidos: !!k };
+      })(),
       // de onde veio cada número: saldo lido do banco, compromisso já lançado e previsão (o que ainda vai entrar fica de fora)
       composicao: {
         saldo: { emConta: s.total, guardado: s.totalGuardado, guardadoLivre, total: disponivel },

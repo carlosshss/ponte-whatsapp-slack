@@ -671,13 +671,34 @@ function abaDinheiro(d) {
     const reservas = Array.isArray(v.guardados) ? v.guardados : [];
     const faturasReservas = reservas.every(g => numeroDisponivel(g.fatura)) ? reservas.reduce((s,g)=>s+g.fatura,0) : null;
     const faturasTotal = numeroDisponivel(v.cartoes) && numeroDisponivel(faturasReservas) ? v.cartoes + faturasReservas : null;
-    const compromissos = numeroDisponivel(v.abertas) && numeroDisponivel(faturasTotal) ? v.abertas + faturasTotal : null;
+    const detalhe = v.detalheCompromissos;
+    const compromissos = numeroDisponivel(detalhe?.total) ? detalhe.total : numeroDisponivel(v.abertas) && numeroDisponivel(faturasTotal) ? v.abertas + faturasTotal : null;
     const l = v.leituras?.saldo;
     const composicao = el('div', { class: 'dinheiro-composicao' },
       ...((v.contas || []).map(x => ln('Em conta: ' + x.nome, x.valor))),
       ...reservas.map(x => ln('Reserva: ' + x.nome, x.valor)),
-      ln('Contas em aberto do mês e casa', v.abertas),
-      ln('Faturas e parcelas consideradas (total)', faturasTotal),
+      el('h4', {}, 'O que está sendo descontado'),
+      ...(detalhe ? [
+        ...[
+          ['conta', 'Contas em aberto deste mês'],
+          ['casa', 'Financiamento da casa'],
+          ['fatura_fechada', 'Faturas fechadas ainda não pagas'],
+          ['fatura_aberta', 'Faturas abertas (sem as parcelas abaixo)'],
+          ['parcela', 'Parcelas consideradas neste cálculo'],
+        ].map(([tipo, titulo]) => {
+          const itens = detalhe.itens.filter(x => x.tipo === tipo);
+          return el('div', {class:'compromissos-grupo'}, ln(titulo, itens.reduce((s,x)=>s+x.valor,0)),
+            ...itens.map(x=>el('div',{class:'linha suave'},el('span',{},
+              x.nome + (x.cartao ? ' · '+x.cartao : '') + (x.numero && x.parcelas ? ' · '+x.numero+'/'+x.parcelas : ''),
+              el('small', {class:'suave'}, x.vence ? 'Vence '+diaMes(x.vence)+'/'+x.vence.slice(0,4) : 'Vencimento não informado')),
+              el('strong',{},mostrar(x.valor)))),
+            itens.length ? null : el('p',{class:'suave'},'Nenhum item considerado.'));
+        }),
+        !detalhe.cartoesLidos ? el('p',{class:'aviso'},'Cartões sem leitura: o cálculo não inclui faturas ou parcelas não conhecidas.') : null,
+        !detalhe.confere ? el('p',{class:'aviso'},'Atenção: a lista não concilia com o cálculo. Diferença não detalhada: '+mostrar(detalhe.diferenca)+'.') : null,
+        ln('Total dos itens descontados', detalhe.total)
+      ] : [ln('Contas em aberto do mês e casa', v.abertas), ln('Faturas e parcelas consideradas (total)', faturasTotal),
+        el('p',{class:'aviso'},'Detalhamento por lançamento indisponível nesta versão.')]),
       ...reservas.filter(x => x.fatura).map(x => ln('Fatura vinculada à reserva: ' + x.nome, x.fatura)),
       el('p', {class:'suave'}, 'A fatura vinculada já está incluída no total de faturas. Não desconte novamente. O cálculo usa o saldo e as reservas registrados, não confirma resgate imediato.'),
       v.antigas?.qtd ? el('p',{class:'suave'}, 'Contas de meses anteriores em aberto, fora desta estimativa: ' + mostrar(v.antigas.total)) : null,
@@ -695,7 +716,7 @@ function abaDinheiro(d) {
         el('div',{class:'suave'}, numeroDisponivel(v.livre) && v.livre < 0 ? 'Falta estimada após compromissos' : 'Sobra estimada após compromissos'),
         el('strong',{class:'g' + (v.livre > 0 ? ' entra' : v.livre < 0 ? ' sai' : '')}, mostrar(v.livre)),
         el('p',{class:'suave'},'Inclui reservas no cálculo; não é dinheiro liberado para saque agora.')),
-      dobra('dinheiro-composicao','Ver cálculo detalhado',composicao)));
+      dobra('dinheiro-composicao','Ver contas, faturas e parcelas descontadas',composicao)));
   }
   if (d.banco.conectado) o.push(...blocoBanco(d.banco));
   if (c) {
