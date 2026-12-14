@@ -3,6 +3,7 @@
 const { createHash, randomBytes } = require('node:crypto');
 const financeiro = require('./compras-financeiro');
 const inteligencia = require('./compras-inteligencia');
+const revisaoViva = require('./compras-revisao-viva');
 const { matrizDaLoja } = require('./compras-capacidades');
 const { lerCondicoes, custoTotal, cenariosDePagamento } = require('./compras-custos');
 const { acaoPedido, revisar, textoRevisao, anotarSugestao } = require('./compras-pedidos');
@@ -228,6 +229,22 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     return { ...local, ofertasAoVivo: vivo.ofertas.map(o=>({...o,historico:inteligencia.historico(historico,o)})),
       comparacao: inteligencia.avaliar(local.termo, vivo.ofertas, { livre, leituraSaldo }),
       historicoGravado, lojasConsultadas: vivo.lojas, motivo: vivo.motivo || null };
+  }
+
+  const conferencias = new Set();
+  async function verificarRevisao(pedido, origem) {
+    const p = (dados().pedidos || []).find(i=>i.id===pedido);
+    if (!revisaoViva.pendente(p,origem,agora()) || p.revisao!==dados().revisao || conferencias.has(pedido)) return {ok:false,texto:'Revisão indisponível ou alterada.'};
+    conferencias.add(pedido);
+    try {
+      const resultado=await revisaoViva.conferir(p,origem,nav,agora);
+      const atual=dados();
+      if (atual.revisao!==p.revisao || !(atual.pedidos||[]).includes(p) || !revisaoViva.pendente(p,origem,agora())) return {ok:false,texto:'Revisão alterada durante a consulta.'};
+      const {prova,...resposta}=resultado;
+      const novo={...p,conferenciaViva:prova||null};
+      salvar({...atual,pedidos:atual.pedidos.map(i=>i===p?novo:i)});
+      return {...resposta,conferenciaViva:revisaoViva.resumo(prova)};
+    } finally {conferencias.delete(pedido);}
   }
 
   async function conferirOferta(id) {
@@ -501,7 +518,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, buscarAoVivo, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos };
+  return { carrinho, buscar, buscarAoVivo, verificarRevisao, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos };
 }
 
 module.exports = { criarCompras };
