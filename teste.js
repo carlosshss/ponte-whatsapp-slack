@@ -7731,3 +7731,20 @@ test('P0 rodada 3: cancelamento da fila exige gravação e sobrevive ao reiníci
   assert.match(reinicio.comando('pedido W2','meu:a'),/cancelado/);
   liberar();await Promise.all([a,b]);assert.equal(efeitos,0);
 });
+
+test('P0 rodada 3: referências de contexto permanecem isoladas com tarefas intercaladas',async()=>{
+  const {criarContextoDireto}=require('./contexto-direto');
+  const c=criarContextoDireto({agora:()=>1000});
+  const a=c.para('meu:a'),b=c.para('avisos:b');
+  let liberar;
+  const pausa=new Promise(r=>liberar=r);
+  const trabalho=(async()=>{await pausa;a.guardar('frutas',[{acao:'responder'}],['maçã'],'W1');})();
+  b.guardar('cores',[{acao:'responder'}],['azul'],'W2');
+  c.selecionar('avisos:b');
+  liberar();await trabalho;
+  assert.equal(a.lerPedido('W1')?.resposta,'maçã');
+  assert.equal(a.lerPedido('W2'),null);
+  assert.equal(b.lerPedido('W1'),null);
+  assert.equal(b.lerPedido('W2')?.resposta,'azul');
+  a.limpar();assert.deepEqual(a.ler(),[]);assert.equal(b.lerPedido('W2')?.resposta,'azul');
+});
