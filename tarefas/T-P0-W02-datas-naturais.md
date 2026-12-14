@@ -1,0 +1,3 @@
+# W02 — Consultas com períodos explícitos
+
+Consultas de gastos, contas e agenda aceitam anteontem, últimos/próximos N dias, dia/mês com ano opcional e intervalo de datas. O ano omitido é o ano corrente; datas inválidas ou intervalos invertidos são recusados antes de consultar. Gastos futuros não são simulados; a consulta continua estritamente informativa. Exemplos: "quanto gastei no dia 13/12/2026", "gastos de 01/12/2026 a 13/12/2026", "agenda de amanhã". Testes acrescentados; execução no S20 pendente.

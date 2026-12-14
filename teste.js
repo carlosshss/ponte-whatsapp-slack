@@ -7336,3 +7336,21 @@ test('P0 W03: nova conversa elimina todos os assuntos recentes', () => {
   assert.equal(c.consultar('nova conversa','a'),null);
   assert.match(c.consultar('consultas recentes','a'),/Nenhuma/);
 });
+
+test('P0 W02: datas explícitas, últimos N dias e períodos inválidos', () => {
+  const { criarConsultas, periodo, interpretar } = require('./consultas-whatsapp');
+  const h=new Date(2026,11,14,12);
+  const c=criarConsultas({agora:()=>h,gastos:()=>[
+    {dia:'2026-12-01',valor:10},{dia:'2026-12-13',valor:20},{dia:'2026-12-14',valor:30}],
+    agenda:()=>[{quando:new Date(2026,11,15,14),texto:'Dentista'}]});
+  assert.match(c.consultar('quanto gastei no dia 13/12/2026','a'),/20,00/);
+  assert.match(c.consultar('gastos de 01/12/2026 a 13/12/2026','a'),/30,00/);
+  assert.match(c.consultar('quanto gastei nos últimos 30 dias','a'),/60,00/);
+  assert.match(c.consultar('agenda de amanhã','a'),/Dentista/);
+  assert.match(c.consultar('gastos dia 31/02/2026','a'),/Período inválido/);
+  assert.match(c.consultar('gastos de 14/12/2026 a 01/12/2026','a'),/Período inválido/);
+  assert.match(c.consultar('gastos nos últimos 0 dias','a'),/Período inválido/);
+  assert.match(c.consultar('gastos dia 15/12/2026','a'),/período futuro/);
+  assert.deepEqual(periodo('anteontem',h,'gastos'),{de:'2026-12-12',ate:'2026-12-12'});
+  assert.equal(interpretar('paguei boleto dia 13/12/2026'),null);
+});

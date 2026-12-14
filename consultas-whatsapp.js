@@ -9,12 +9,34 @@ const dataValida = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) &
   Number.isFinite(Date.parse(s+'T00:00:00Z')) && new Date(s+'T00:00:00Z').toISOString().slice(0,10) === s;
 const centavos = v => (typeof v === 'number' || (typeof v === 'string' && /^-?\d+(?:\.\d+)?$/.test(v.trim()))) &&
   Number.isFinite(Number(v)) && Number.isSafeInteger(Math.round(Number(v)*100)) ? Math.round(Number(v)*100) : null;
-const P = '(hoje|ontem|amanha|(?:essa|esta|nesta|nessa) semana|semana passada|proxima semana|(?:esse|este|neste|nesse) mes|mes passado|proximo mes|nos proximos (?:7 |sete )?dias|nos ultimos (?:7 |sete )?dias|ate hoje)';
+// normalizarOpcao converte barras em espaços; as datas exigem um prefixo explícito.
+const DATA = '\\d{1,2} \\d{1,2}(?: \\d{4})?';
+const P = '(hoje|ontem|anteontem|amanha|(?:essa|esta|nesta|nessa) semana|semana passada|proxima semana|(?:esse|este|neste|nesse|no) mes|mes passado|proximo mes|nos proximos (?:(?:\\d{1,3}|sete) )?dias|nos ultimos (?:(?:\\d{1,3}|sete) )?dias|ate hoje|(?:no )?dia '+DATA+'|de '+DATA+' a '+DATA+')';
+function dataInformada(texto, ano) {
+  const m = texto.match(/^(\d{1,2}) (\d{1,2})(?: (\d{4}))?$/);
+  if (!m) return null;
+  const s = (m[3] || String(ano))+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0');
+  if (!dataValida(s)) return null;
+  const [a,b,c]=s.split('-').map(Number);
+  if (a<1900 || a>2200) return null;
+  return new Date(a,b-1,c);
+}
 function periodo(p,agora,tipo) {
   const h=dia(agora), semana=mais(h,-(h.getDay()+6)%7);
   let de=h,ate=h;
   if(p==='ontem') de=ate=mais(h,-1);
+  else if(p==='anteontem') de=ate=mais(h,-2);
   else if(p==='amanha') de=ate=mais(h,1);
+  else if (/^(?:no )?dia /.test(p)) {
+    de=ate=dataInformada(p.replace(/^(?:no )?dia /,''),h.getFullYear());
+    if (!de) return {invalido:true};
+  }
+  else if (p.startsWith('de ')) {
+    const datas=p.slice(3).split(' a ');
+    de=dataInformada(datas[0]||'',h.getFullYear());
+    ate=dataInformada(datas[1]||'',h.getFullYear());
+    if (!de || !ate || de>ate) return {invalido:true};
+  }
   else if(/semana passada/.test(p)) { de=mais(semana,-7); ate=mais(semana,-1); }
   else if(/proxima semana/.test(p)) { de=mais(semana,7); ate=mais(semana,13); }
   else if(/semana/.test(p)) { de=semana; ate=mais(semana,6); }
@@ -22,8 +44,12 @@ function periodo(p,agora,tipo) {
   else if(p==='proximo mes') { de=new Date(h.getFullYear(),h.getMonth()+1,1); ate=new Date(h.getFullYear(),h.getMonth()+2,0); }
   else if(p==='ate hoje') { de=new Date(h.getFullYear(),h.getMonth(),1); }
   else if(/mes/.test(p)) { de=new Date(h.getFullYear(),h.getMonth(),1); ate=new Date(h.getFullYear(),h.getMonth()+1,0); }
-  else if(/proximos/.test(p)) ate=mais(h,6);
-  else if(/ultimos/.test(p)) de=mais(h,-6);
+  else if(/proximos|ultimos/.test(p)) {
+    const n=Number(p.match(/\b\d{1,3}\b/)?.[0]||7);
+    if (n<1 || n>366) return {invalido:true};
+    if (/proximos/.test(p)) ate=mais(h,n-1);
+    else de=mais(h,1-n);
+  }
   if(tipo==='gastos' && ate>h) ate=h;
   if(de>ate) return {de:iso(de),ate:iso(ate),futuro:true};
   return {de:iso(de),ate:iso(ate)};
@@ -31,9 +57,9 @@ function periodo(p,agora,tipo) {
 function interpretar(texto,ultimoTipo=null) {
   const t=limpar(String(texto||'')).replace(/[?!.]+$/,'').trim();
   const regras=[
-    ['gastos',new RegExp('^(?:quanto (?:eu )?(?:ja )?gastei|(?:meus |os )?gastos|quanto foi (?:o )?gasto) '+P+'$')],
-    ['agenda',new RegExp('^(?:o que (?:eu )?tenho (?:marcado|agendado|pra fazer|para fazer)|(?:minha )?agenda|(?:meus |os )?(?:compromissos|lembretes)|o que (?:tem|ha) marcado) '+P+'$')],
-    ['contas',new RegExp('^(?:o que (?:eu )?(?:tenho|devo|falta|preciso) (?:pra|para|de) pagar|o que vence|contas (?:a pagar|pendentes|em aberto|que vencem)|(?:tem|ha) (?:alguma )?contas?(?: (?:pra pagar|a pagar|vencendo))?) '+P+'$')]
+    ['gastos',new RegExp('^(?:quanto (?:eu )?(?:ja )?gastei|(?:meus |os )?gastos|quanto foi (?:o )?gasto|quanto (?:eu )?desembolsei) (?:de (?=hoje|ontem|anteontem))?'+P+'$')],
+    ['agenda',new RegExp('^(?:o que (?:eu )?tenho (?:marcado|agendado|pra fazer|para fazer)|(?:minha )?agenda|(?:meus |os )?(?:compromissos|lembretes)|o que (?:tem|ha) marcado) (?:de (?=hoje|ontem|anteontem|amanha))?'+P+'$')],
+    ['contas',new RegExp('^(?:o que (?:eu )?(?:tenho|devo|falta|preciso) (?:pra|para|de) pagar|o que vence|(?:contas|boletos|faturas) (?:a pagar|pendentes|em aberto|que vencem)|(?:tem|ha) (?:alguma )?contas?(?: (?:pra pagar|a pagar|vencendo))?) '+P+'$')]
   ];
   for(const [tipo,re] of regras) { const m=t.match(re); if(m)return {tipo,periodo:m[1]}; }
   if (/^(?:quanto (?:eu )?(?:posso|consigo|da pra|da para) gastar(?: ate (?:o )?fim (?:do|deste|desse) mes)?|quanto (?:me )?sobra (?:no|este|esse) mes|quanto (?:eu )?tenho livre)$/.test(t)) return { tipo: 'livre' };
@@ -164,7 +190,9 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
       return ['*O que repor em casa*', ...linhas, dica].join('\n');
     }
     limparTipo(origem,c.tipo,em);
-    const p=periodo(c.periodo,h,c.tipo), intervalo=p.futuro?'período futuro':p.de===p.ate?br(p.de):br(p.de)+' a '+br(p.ate);
+    const p=periodo(c.periodo,h,c.tipo);
+    if(p.invalido)return 'Período inválido. Confira as datas (dia/mês/ano), a ordem inicial/final ou informe entre 1 e 366 dias.';
+    const intervalo=p.futuro?'período futuro':p.de===p.ate?br(p.de):br(p.de)+' a '+br(p.ate);
     if(p.futuro)return 'Não existem gastos realizados nesse período futuro. Para previsões, consulte o próximo mês.';
     const fonte=c.tipo==='gastos'?gastos:c.tipo==='agenda'?agenda:contas;
     const l=fonte?.();
