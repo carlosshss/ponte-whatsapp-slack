@@ -8544,3 +8544,53 @@ test('melhorias: opção adicionada em enquete do dono vira revisão vinculada, 
   assert.deepEqual(chamados,[['Enviar e responder e-mails',{revisaoId:36}]]);
   assert.equal(await a.votoNoGrupo({enquete:'E',opcoes:['Fazer 36'],deMim:true}),false);
 });
+
+test('painel remoto: configuração parcial falha, origem privada e JWT real obrigatório',async()=>{
+  const {configRemota,criarAcessoRemoto}=require('./painel-acesso-remoto'),crypto=require('node:crypto');
+  const env={PONTE_PAINEL_REMOTO_HOST:'agente.example.com',PONTE_PAINEL_CF_TEAM:'equipe',PONTE_PAINEL_CF_AUD:'a'.repeat(64),PONTE_PAINEL_CF_EMAIL:'dono@example.com'};
+  assert.equal(configRemota({}),null);
+  assert.throws(()=>configRemota({PONTE_PAINEL_REMOTO_HOST:'agente.example.com'}));
+  const cfg=configRemota(env),{publicKey,privateKey}=crypto.generateKeyPairSync('rsa',{modulusLength:2048});
+  const jwk={...publicKey.export({format:'jwk'}),kid:'k',alg:'RS256',use:'sig'};
+  let em=Date.now(),buscas=0;
+  const ac=criarAcessoRemoto({config:cfg,agora:()=>em,buscar:async(url,op)=>{
+    assert.equal(url,'https://equipe.cloudflareaccess.com/cdn-cgi/access/certs');assert.equal(op.redirect,'error');buscas++;
+    return {ok:true,text:async()=>JSON.stringify({keys:[jwk]})};
+  }});
+  const b=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
+  const jwt=(extra={},cab={})=>{const s=b({alg:'RS256',kid:'k',...cab})+'.'+b({iss:'https://equipe.cloudflareaccess.com',type:'app',aud:[cfg.aud],email:cfg.email,sub:'dono',iat:Math.floor(em/1000)-1,exp:Math.floor(em/1000)+60,...extra});return s+'.'+crypto.sign('RSA-SHA256',Buffer.from(s),privateKey).toString('base64url');};
+  const req=(token,extra={})=>({method:'GET',socket:{remoteAddress:'127.0.0.1'},headers:{host:cfg.host,'cf-access-jwt-assertion':token},...extra});
+  assert.equal((await ac.autorizar(req(undefined))).ok,false);
+  assert.equal((await ac.autorizar(req(jwt()))).ok,true);
+  assert.equal((await ac.autorizar(req(jwt({email:'outro@example.com'})))).ok,false);
+  assert.equal((await ac.autorizar(req(jwt({aud:['outra']})))).ok,false);
+  assert.equal((await ac.autorizar(req(jwt({iss:'https://outra.cloudflareaccess.com'})))).ok,false);
+  assert.equal((await ac.autorizar(req(jwt({exp:Math.floor(em/1000)-1})))).ok,false);
+  assert.equal((await ac.autorizar(req(jwt({}, {alg:'none'})))).ok,false);
+  const original=jwt(); const partes=original.split('.');partes[2]=(partes[2][0]==='A'?'B':'A')+partes[2].slice(1);
+  assert.equal((await ac.autorizar(req(partes.join('.')))).ok,false);
+  assert.equal((await ac.autorizar(req(original,{socket:{remoteAddress:'192.168.1.10'}}))).ok,false);
+  assert.equal((await ac.autorizar(req(original,{headers:{host:'localhost','cf-access-jwt-assertion':original}}))).status,421);
+  assert.equal((await ac.autorizar(req(original,{method:'POST'}))).ok,false);
+  assert.equal((await ac.autorizar(req(original,{method:'POST',headers:{host:cfg.host,origin:'https://'+cfg.host,'cf-access-jwt-assertion':original}}))).ok,true);
+  assert.equal(buscas,1);
+  em+=61000;assert.equal((await ac.autorizar(req(original))).ok,false);
+});
+test('painel remoto: não permite escutar na LAN nem expor assets sem Access',async()=>{
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{once}=require('node:events');
+  const {criarPainel,hashSenha}=require('./painel');
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),'painel-remoto-'));
+  fs.writeFileSync(path.join(base,'painel-senha.json'),JSON.stringify(hashSenha('senha-ficticia')));
+  const remoto={host:'agente.example.com',team:'equipe',aud:'a'.repeat(64),email:'dono@example.com'};
+  const op={base,estado:{},salvarEstado(){},log(){},tiposAvisos:{},porta:0,remoto};
+  let srv;
+  try{
+    assert.throws(()=>criarPainel({...op,host:'0.0.0.0'}));
+    srv=criarPainel(op).iniciar();if(!srv.listening)await once(srv,'listening');
+    const http=require('node:http');
+    for(const rota of ['/','/api/sessao','/api/dados','/manifest.webmanifest']){
+      const resultado=await new Promise((resolve,reject)=>{http.get({host:'127.0.0.1',port:srv.address().port,path:rota,headers:{host:remoto.host,'x-forwarded-proto':'https','cf-access-authenticated-user-email':remoto.email}},r=>{r.resume();r.on('end',()=>resolve(r.statusCode));}).on('error',reject);});
+      assert.equal(resultado,403);
+    }
+  }finally{if(srv?.listening){srv.closeAllConnections?.();await new Promise(ok=>srv.close(ok));}fs.rmSync(base,{recursive:true,force:true});}
+});

@@ -2296,7 +2296,9 @@ async function iniciarSlack() {
       }
       throw new Error('IA indisponível nesta máquina');
     };
+    const remotoPainel = require('./painel-acesso-remoto').configRemota();
     require('./painel').criarPainel({
+      remoto: remotoPainel,
       agentes, rotinas: rotinas.listar, diagnostico: diagnostico.ler, aparelho: medidor.aoVivo, filaPublicacao: publicacao, integracoes, statusEstado,
       base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista: () => (melhorias ? melhorias.lista() : []),
       aoMelhoria: (acao, id, texto) => (melhorias ? melhorias.peloPainel(acao, id, texto) : null),
@@ -2331,7 +2333,7 @@ async function iniciarSlack() {
         perguntar: (nomeIA, entrada, sistema) => chatIA(nomeIA, entrada, undefined, sistema),
       }),
       publicacoesChat: require('./publicacoes-chat').criarPublicacoesChat(),
-      host: (cfg.painel && cfg.painel.host) || '0.0.0.0', porta: (cfg.painel && cfg.painel.porta) || 3998,
+      host: remotoPainel ? '127.0.0.1' : (cfg.painel && cfg.painel.host) || '0.0.0.0', porta: (cfg.painel && cfg.painel.porta) || 3998,
       https: !!process.env.PAINEL_HTTPS, hostsPermitidos: ((cfg.painel && cfg.painel.hosts) || []).map(String),
     }).iniciar();
   } catch (e) { log(`! painel: ${e.message}`); }

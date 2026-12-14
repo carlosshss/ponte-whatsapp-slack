@@ -25,7 +25,10 @@ function conferirSenha(senha, reg) {
 }
 
 const fluxo = require('./fluxo');
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, aparelho = null, filaPublicacao = null, integracoes = () => [], statusEstado = () => ({ gravavel: true }), memoria = null, cancelarTarefa = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
+function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, aparelho = null, filaPublicacao = null, integracoes = () => [], statusEstado = () => ({ gravavel: true }), memoria = null, cancelarTarefa = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], remoto = null, intervaloBanco = 10 * 60000 }) {
+  if (remoto && host !== '127.0.0.1') throw Error('Painel remoto exige origem 127.0.0.1.');
+  const acessoRemoto = remoto ? require('./painel-acesso-remoto').criarAcessoRemoto({config:remoto}) : null;
+  if (acessoRemoto) https = true; // HTTPS termina no Cloudflare; nunca inferir de headers externos.
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const { criarCatalogo, chaveNotaPainel } = require('./painel-documentos');
   const catalogoDocumentos = criarCatalogo({ base, estado });
@@ -401,7 +404,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     return s ? { id, ...s } : null;
   }
   function cabecalhos(extra = {}) {
-    return { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Resource-Policy': 'same-origin',
+    return { 'Cache-Control': 'no-store', ...(acessoRemoto ? {'Cloudflare-CDN-Cache-Control':'no-store','CDN-Cache-Control':'no-store'} : {}), 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Resource-Policy': 'same-origin',
       'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       ...(https ? { 'Strict-Transport-Security': 'max-age=31536000' } : {}), ...extra };
   }
@@ -421,16 +424,21 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
   const limpaIp = (ip) => String(ip || '').replace(/^::ffff:/, '');
   const hostOk = (req) => {
     const h = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
+    if (remoto) return h === remoto.host;
     if (['127.0.0.1', 'localhost', '[::1]'].includes(h) || hostsPermitidos.includes(h)) return true;
     return redeLocal && (ipPrivado(h) || /\.ts\.net$/i.test(h) || h === require('os').hostname().toLowerCase());
   };
 
   async function tratar(req, res) {
+    if (acessoRemoto) {
+      const acesso = await acessoRemoto.autorizar(req);
+      if (!acesso.ok) return json(res, acesso.status, {erro:'Acesso remoto não autorizado. Abra o endereço HTTPS e autentique-se no Cloudflare Access.', codigo:'acesso_remoto'});
+    }
     if (redeLocal && !ipPrivado(limpaIp(req.socket.remoteAddress)) && !https) { res.writeHead(403, cabecalhos()); return res.end('só rede local'); }
     if (!hostOk(req)) { res.writeHead(421, cabecalhos()); return res.end('host não permitido'); }
     const url = new URL(req.url, 'http://x');
     auditoria.observar(req, res);
-    const ip = limpaIp(req.socket.remoteAddress) || '?';
+    const ip = acessoRemoto ? 'acesso-remoto' : limpaIp(req.socket.remoteAddress) || '?';
     const reg = lerSenha();
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
       const nome = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\//, '');

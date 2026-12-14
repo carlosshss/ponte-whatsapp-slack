@@ -127,13 +127,16 @@ function reautenticar(caminho, corpo) {
 }
 
 async function api(caminho, corpo, timeoutMs = 15000, autenticacao = null) {
-  const opcoes = { signal: AbortSignal.timeout(timeoutMs) };
+  const opcoes = { signal: AbortSignal.timeout(timeoutMs), redirect: 'manual', cache: 'no-store', credentials: 'same-origin' };
   if (corpo) {
     const headers = { 'content-type': 'application/json', 'x-csrf': csrf };
     if (autenticacao) headers['x-ponte-reautenticacao'] = autenticacao;
     Object.assign(opcoes, { method: 'POST', headers, body: JSON.stringify(corpo) });
   }
   const r = await fetch(caminho, opcoes);
+  if (r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400)) {
+    const e = new Error('O acesso externo precisa ser renovado. Reabra o painel para autenticar; não repita a operação sem conferir.'); e.status = 403; e.acessoRemoto = true; throw e;
+  }
   const j = await r.json().catch(() => ({}));
   if (r.status === 428 && j.codigo === 'reautenticar' && !autenticacao) {
     const token = await reautenticar(caminho, corpo);
@@ -142,7 +145,7 @@ async function api(caminho, corpo, timeoutMs = 15000, autenticacao = null) {
     cancelada.status = 499;
     throw cancelada;
   }
-  if (!r.ok) { const e = new Error(j.erro || 'Não deu certo agora.'); e.status = r.status; throw e; }
+  if (!r.ok) { const e = new Error(j.erro || 'Não deu certo agora.'); e.status = r.status; e.acessoRemoto = j.codigo === 'acesso_remoto'; throw e; }
   return j;
 }
 
@@ -3734,8 +3737,9 @@ function agendarLeitura() {
 }
 function mostrarErroInicial(tentar) {
   raiz.replaceChildren(el('main', { class: 'entrada' }, el('div', { class: 'entrar cartao' },
-    marcaPainel(), el('h1', {}, 'Painel indisponível'), el('p', { class: 'suave' }, 'Confira a conexão com o robô e tente novamente.'),
-    el('button', { class: 'on', type: 'button', onclick: tentar }, 'Tentar novamente'))));
+    marcaPainel(), el('h1', {}, 'Painel indisponível'), el('p', { class: 'suave' }, 'Confira a conexão com o robô. No acesso remoto, reabra o painel para renovar a autenticação.'),
+    el('button', { class: 'on', type: 'button', onclick: tentar }, 'Tentar novamente'),
+    el('button', { type: 'button', onclick: () => location.reload() }, 'Reabrir painel'))));
 }
 function abrirLogin(msg, semSenha) {
   csrf = '';
@@ -3816,6 +3820,7 @@ function carregar({ emFundo = false } = {}) {
   }).catch((e) => {
     if (csrf !== token) return;
     if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
+    else if (e.acessoRemoto) { abrirLogin('A autenticação externa expirou.'); mostrarErroInicial(iniciar); }
     else if (!D) mostrarErroInicial(carregar);
     else falhaLeitura = true;
   }).finally(() => {
