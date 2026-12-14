@@ -7549,3 +7549,25 @@ test('P0 W06: referência ambígua não cancela automaticamente nem expõe outra
   assert.doesNotMatch(p.comando('pedidos ativos','meu:a'),/W2/);
   liberar(true);await Promise.all([a,b]);
 });
+
+test('P0 W02: consultas compostas só leem quando todas as etapas são reconhecidas',()=>{
+  const {criarConsultas,interpretarComposto}=require('./consultas-whatsapp');
+  let leituras=0;
+  const c=criarConsultas({agora:()=>new Date(2026,11,14,12),
+    gastos:()=>{leituras++;return [{dia:'2026-12-14',valor:20},{dia:'2026-12-13',valor:15}];},
+    agenda:()=>[{quando:new Date(2026,11,15,9),texto:'Compromisso de teste'}]});
+  assert.match(c.consultar('quanto gastei hoje e ontem?','a'),/20,00[\s\S]*15,00/);
+  assert.match(c.consultar('gastos hoje; agenda amanhã','a'),/20,00[\s\S]*Compromisso de teste/);
+  assert.match(c.consultar('consultas recentes','a'),/Gastos[\s\S]*Agenda/);
+  const antes=leituras;
+  assert.equal(interpretarComposto('gastos hoje e pague a conta'),null);
+  assert.equal(c.consultar('gastos hoje e pague a conta','a'),null);
+  assert.equal(leituras,antes);
+});
+test('P0 W04: lançamento sem valor pode ser detalhado sem virar zero',()=>{
+  const {criarConsultas}=require('./consultas-whatsapp');
+  const c=criarConsultas({agora:()=>new Date(2026,11,14,12),gastos:()=>[{dia:'2026-12-14',desc:'Lançamento pendente',valor:null}]});
+  assert.match(c.consultar('gastos hoje','a'),/Total indisponível[\s\S]*mais detalhes/);
+  assert.match(c.consultar('detalhes da consulta','a'),/Lançamento pendente.*Valor indisponível/);
+  assert.match(c.consultar('detalhe 1','a'),/Valor indisponível/);
+});

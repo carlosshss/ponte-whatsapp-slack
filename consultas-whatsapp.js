@@ -67,6 +67,22 @@ function interpretar(texto,ultimoTipo=null) {
   const m=['gastos','contas','agenda'].includes(ultimoTipo)&&t.match(new RegExp('^(?:e )?'+P+'$'));
   return m?{tipo:ultimoTipo,periodo:m[1]}:null;
 }
+// Só compõe consultas locais se TODAS as partes forem inequivocamente leituras.
+function interpretarComposto(texto) {
+  const original=String(texto||'').trim();
+  if (original.length>600 || original.includes('://')) return null;
+  const partes=original.split(/(?:[;\n]+|\?\s+|\s+e\s+)/i).map(x=>x.trim()).filter(Boolean);
+  if (partes.length<2 || partes.length>4) return null;
+  let tipo=null;
+  const consultas=[];
+  for(const parte of partes) {
+    const c=interpretar(parte,tipo);
+    if(!c)return null;
+    consultas.push({texto:parte,...c});
+    tipo=c.tipo;
+  }
+  return consultas;
+}
 const POR_PAGINA = 6;
 const ORDINAIS = ['primeiro', 'segundo', 'terceiro', 'quarto', 'quinto', 'sexto'];
 
@@ -118,8 +134,8 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
       acoes.join(' · '),
     ].join('\n');
   }
-  function consultar(texto,origem=null) {
-    const h = agora(), em = h.getTime();
+  function consultarUnica(texto,origem=null,h=agora(),consultaExplicita=null) {
+    const em = h.getTime();
     const entrada = limpar(texto).replace(/[?!.]+$/, '').trim();
     const navConsulta = entrada.match(/^(detalhes|mais detalhes|ver detalhes|pagina anterior|proxima pagina|detalhe [1-6]) da consulta$/);
     const t = navConsulta ? navConsulta[1] : entrada;
@@ -168,7 +184,7 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
         }
       }
     }
-    const c = interpretar(texto, anterior?.tipo);
+    const c = consultaExplicita || interpretar(texto, anterior?.tipo);
     if (!c) return null;
     if (c.tipo === 'livre') {
       if (grupo) grupo.ativa = null;
@@ -208,9 +224,10 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
       const registros=l.filter(g=>g&&dataValida(g.dia)&&g.dia>=p.de&&g.dia<=p.ate);
       const itens=registros.filter(g=>centavos(g.valor)!==null);
       const ausentes=registros.length-itens.length;
-      guardar([...itens].sort((a, b) => String(b.dia).localeCompare(String(a.dia))).map(g => {
+      guardar([...registros].sort((a, b) => String(b.dia).localeCompare(String(a.dia))).map(g => {
         const nome = g.estab || g.desc || g.cat || 'Gasto registrado';
-        const resumo = [nome, dinheiro(centavos(g.valor)/100), br(g.dia)].join(' · ');
+        const valor=centavos(g.valor);
+        const resumo = [nome, valor===null?'Valor indisponível':dinheiro(valor/100), br(g.dia)].join(' · ');
         const fonte = g.banco ? 'Banco' : g.nota ? 'Nota fiscal' : 'Registro manual';
         return { resumo, detalhe: [resumo, [g.cat, fonte, g.cartao].filter(Boolean).join(' · ')].join('\n') };
       }));
@@ -220,7 +237,7 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
       const top=[...cats].sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,v])=>'• '+k+': '+dinheiro(v/100));
       const resumo=ausentes&&!itens.length?'Total indisponível':(ausentes?'Subtotal conhecido: ':'')+dinheiro(total/100)+' em '+itens.length+' lançamento(s).';
       return '*Gastos registrados — '+intervalo+'*\n'+resumo+(top.length?'\n'+top.join('\n'):!ausentes?'\nNenhum gasto registrado nesse período.':'')+
-        (ausentes?'\n'+ausentes+' registro(s) sem valor válido; não incluídos no total.':'')+'\n_Registro consolidado disponível; não é todo o extrato bancário._'+dica(itens);
+        (ausentes?'\n'+ausentes+' registro(s) sem valor válido; não incluídos no total.':'')+'\n_Registro consolidado disponível; não é todo o extrato bancário._'+dica(registros);
     }
     if(c.tipo==='agenda') {
       const itens=l.filter(i=>{if(!i||!i.quando)return false;const q=new Date(i.quando);return Number.isFinite(q.getTime())&&iso(q)>=p.de&&iso(q)<=p.ate;}).sort((a,b)=>new Date(a.quando)-new Date(b.quando));
@@ -242,6 +259,24 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
     guardar(linhas);
     return '*Contas em aberto — '+intervalo+'*\n'+(completo?dinheiro(itens.reduce((s,i)=>s+centavos(i.valor),0)/100):'Total indisponível')+' · '+itens.length+' registro(s).\n'+(linhas.slice(0, 8).map((i) => '• ' + i.resumo).join('\n')||'Nenhuma conta listada nesse período.')+(itens.length>8?'\n+'+(itens.length-8)+' registros.':'')+'\n_Lista do módulo de contas; faturas e financiamentos podem aparecer em separado._'+dica(itens);
   }
+  function consultar(texto,origem=null) {
+    const h=agora();
+    const partes=interpretarComposto(texto);
+    if(!partes)return consultarUnica(texto,origem,h);
+    // Mesma referência de data para toda a mensagem. Só a última consulta de
+    // cada assunto fica aberta; o usuário pode alternar assuntos explicitamente.
+    const respostas=[];
+    for(const c of partes) {
+      try {
+        respostas.push(consultarUnica(c.texto,origem,h,c));
+      } catch {
+        limparTipo(origem,c.tipo,h.getTime());
+        respostas.push('Não consegui ler os dados de '+c.tipo+'. Nenhum valor foi presumido.');
+      }
+    }
+    return '*Consultas solicitadas*\n\n'+respostas.join('\n\n────────\n\n')+
+      '\n\nPara retornar a outro assunto: *consultas recentes*.';
+  }
   return {consultar};
 }
-module.exports={criarConsultas,interpretar,periodo};
+module.exports={criarConsultas,interpretar,interpretarComposto,periodo};
