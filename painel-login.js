@@ -106,7 +106,7 @@ function criarLogin({ log = () => {}, agora = Date.now, totp = null, base = null
     }
     const em = agora();
     if(em>=global.expira&&em>=global.ate)global={n:0,expira:0,ate:0};
-    global.n++; global.expira=em+30*MINUTO;
+    if(arquivo){global.n++; global.expira=em+30*MINUTO;}
     if(global.n>=5){global.ate=em+15*MINUTO;log('painel: autenticação bloqueada em todas as origens por 15 minutos');}
     persistir();
     const n = (falhas.get(ip)?.n || 0) + 1;

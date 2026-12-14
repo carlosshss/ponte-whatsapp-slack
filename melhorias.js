@@ -158,7 +158,7 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
     }
     const web = path.join(raiz, 'painel-web');
     if (fs.existsSync(web)) for (const nome of fs.readdirSync(web)) {
-      if (CODIGO.test(nome) && fs.lstatSync(path.join(web, nome)).isFile()) out.push(`painel-web/${nome}`);
+      if (fs.lstatSync(path.join(web, nome)).isFile()) out.push(`painel-web/${nome}`);
     }
     const lojas = path.join(raiz, 'marketplaces');
     if (fs.existsSync(lojas)) for (const nome of fs.readdirSync(lojas)) {
