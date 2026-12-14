@@ -7120,3 +7120,33 @@ test('P0 W06/P1: recuperação vence pelo prazo original, sem executar novamente
   assert.match(msg,/venceu/);assert.equal(executados,0);
   assert.equal(estado.pedidosDiretos.itens[0].terminouEm,1000);
 });
+
+test('P0 W05: tela de pedido antigo não cancela nem altera formulário novo', async () => {
+  const a=menuSimples();
+  await a.menu.abrir('agenda'); await a.votar('Novo lembrete'); await a.menu.texto('menu');
+  const antiga=a.ultima(); const id=a.estado.menuAvisos.form.id;
+  await a.menu.texto('cancelar');
+  await a.menu.abrir('agenda'); await a.votar('Novo lembrete');
+  const atual=a.estado.menuAvisos.form.id;
+  assert.notEqual(atual,id);
+  await a.votar('Cancelar',antiga);
+  assert.equal(a.estado.menuAvisos.form.id,atual);
+  assert.match(a.ultima().titulo,/Opção antiga/);
+  await a.votar('Cancelar');
+  assert.equal(a.estado.menuAvisos.form,null);
+  assert.deepEqual(a.feitos,[]);
+});
+test('P0 W05: páginas e voltar por texto não executam ações', async () => {
+  const a=menuSimples({menuAvisos:{},extras:{gastos:Array.from({length:30},(_,i)=>({id:i+1,desc:'Gasto '+i,cat:'outros',dia:'2026-12-01',valor:1}))}});
+  await a.menu.abrir('apagarGasto');
+  assert.match(a.ultima().titulo,/página 1\//);
+  await a.menu.texto('próxima página');
+  assert.match(a.ultima().titulo,/página 2\//);
+  await a.menu.texto('página anterior');
+  assert.match(a.ultima().titulo,/página 1\//);
+  await a.menu.texto('voltar');
+  assert.match(a.ultima().titulo,/Acertar gastos/);
+  await a.menu.texto('menu principal');
+  assert.match(a.ultima().titulo,/O que você quer ver/);
+  assert.deepEqual(a.feitos,[]);
+});
