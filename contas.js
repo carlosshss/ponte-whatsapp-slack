@@ -507,7 +507,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   }
   async function tique(forcar = false) {
     { const antes = C.lanc.length; gerarFixos(); if (C.lanc.length !== antes) salvarEstado(); } // as contas do mês que vem entram sozinhas, sem abrir o painel
-    tiqueFaturas(forcar).catch((e) => log(`! faturas por e-mail: ${e.message}`));
+    await tiqueFaturas(forcar).catch((e) => log(`! faturas por e-mail: ${e.message}`));
     if (!financiamentos) return;
     const h = new Date().getHours();
     if (!forcar && (h < 8 || h >= 22 || Date.now() - (C.finEm || 0) < 20 * 3600000)) return;

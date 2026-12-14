@@ -7,7 +7,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const https = require('https');
+const { buscarPagina } = require('./pagina-publica');
 const { dia } = require('./saude');
 const { pistaDoNome } = require('./identifica');
 
@@ -26,17 +26,6 @@ const num = (s) => {
 };
 const ESTOQUE_PADRAO = [['tapioca', 1], ['ketchup', 1], ['cafe', 1], ['sacos de lixo', 1], ['racao special cat castrados 15kg', 1]];
 
-function buscarPagina(url, tentativas = 3, timeoutMs = 20000) {
-  return new Promise((ok, falha) => {
-    const req = https.get(url, { headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'accept-language': 'pt-BR' }, timeout: timeoutMs }, (r) => {
-      if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && tentativas > 0) {
-        r.resume(); return buscarPagina(new URL(r.headers.location, url).href, tentativas - 1, timeoutMs).then(ok, falha);
-      }
-      let d = ''; r.setEncoding('utf8'); r.on('data', (c) => { if (d.length < 2e6) d += c; }); r.on('end', () => ok(d));
-    });
-    req.on('error', falha); req.on('timeout', () => { req.destroy(); falha(new Error('tempo esgotado')); });
-  });
-}
 function extrairPreco(html) {
   // Pega o número inteiro (com milhar e/ou decimal), não só os dois primeiros dígitos: "R$ 1.299,00"
   // virava 1,23 e o vigia anunciava "boa oferta" de R$ 1,29 num produto de R$ 1.299.

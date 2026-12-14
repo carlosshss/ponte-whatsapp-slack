@@ -88,14 +88,19 @@ function definirPreferencia(fn) { preferirReserva = fn; }
 async function perguntarComReserva(exe, modelo, entrada, sistema, opcoes = {}) {
   // IA em processo próprio: manda a pergunta para a estação e devolve a resposta.
   if (remoto) return remoto({ modelo, entrada, sistema: sistema || INSTRUCOES, ferramentas: opcoes.ferramentas, pasta: opcoes.pasta, timeoutMs: opcoes.timeoutMs, sinal: opcoes.sinal });
+  const timeoutMs = opcoes.timeoutMs || 5 * 60000;
+  const prazo = AbortSignal.timeout(timeoutMs);
+  const sinal = opcoes.sinal ? AbortSignal.any([prazo, opcoes.sinal]) : prazo;
+  const comPrazo = { ...opcoes, sinal };
+  const reservaComPrazo = { ...opcoes, timeoutMs, sinal };
   // DeepSeek assumiu: texto vai direto para ele. Ferramentas (foto, PDF, web) continuam no Claude.
   if (reserva && preferirReserva && preferirReserva() && !opcoes.ferramentas) {
-    try { return await reserva(entrada, sistema || INSTRUCOES); } catch (e) { if (!e.semReserva) throw e; }
+    try { return await reserva(entrada, sistema || INSTRUCOES, reservaComPrazo); } catch (e) { if (!e.semReserva) throw e; }
   }
-  try { return await perguntarAoClaude(exe, modelo, entrada, sistema, opcoes); }
+  try { return await perguntarAoClaude(exe, modelo, entrada, sistema, comPrazo); }
   catch (e) {
-    if (!reserva || opcoes.ferramentas) throw e;
-    try { return await reserva(entrada, sistema || INSTRUCOES); }
+    if (!reserva || opcoes.ferramentas || sinal.aborted) throw e;
+    try { return await reserva(entrada, sistema || INSTRUCOES, reservaComPrazo); }
     // Sem reserva configurada, o erro que interessa é o do Claude (a reserva só não existe).
     catch (r) { throw (r && r.semReserva) ? e : r; }
   }

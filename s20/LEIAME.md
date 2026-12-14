@@ -77,13 +77,13 @@ O que é salvo:
 
 | O quê | Onde |
 |---|---|
-| `estado.json`, `config.json`, `agenda.json`, `documentos.json`, `aprendizado.json`, `segredos.json`, `painel-senha.json` e a pasta `cofre/` | `backup-dados/AAAA-MM-DD/` (pasta do dia) e `backup-dados/AAAA-MM-DD.tar.gz` (tudo junto) |
+| Estado atual e última versão válida, configuração, agenda, documentos, aprendizado, credenciais, cofre, relatórios, arquivos recebidos e fila do webhook | `backup-dados/AAAA-MM-DD.tar.gz`. O manifesto interno lista arquivos presentes e ausentes. |
 | `.sessao-whatsapp`, sem os caches, **só aos domingos** | `backup-sessao/sessao-AAAA-MM-DD.tar.gz` |
 
 - **Retenção**: os **14** backups diários mais novos e as **2** últimas sessões; o mais antigo é apagado sozinho.
 - **Caches que ficam de fora da sessão**: `Cache`, `Code Cache`, `GPUCache`, `Crashpad`, `ShaderCache`, `GrShaderCache`, `DawnCache`, `component_crx_cache`.
 - **Log**: `s20/logs/backup.log`, uma linha com data por passo (deu certo, o que faltou, o que foi apagado).
-- **Uma execução por vez**: `s20/logs/backup.lock` guarda o PID de quem está rodando; se esse PID já morreu, o lock velho é refeito.
+- Uma execução por vez com `flock` ou com a pasta `s20/logs/backup.lock.dir`. Na alternativa por pasta, confira o PID antes de liberar uma trava deixada por interrupção.
 - `sh s20/backup.sh --listar` mostra o que seria salvo e apagado, sem gravar nada.
 - `bash s20/parar.sh` também para o laço (um backup em andamento termina sozinho).
 
@@ -91,24 +91,20 @@ O que é salvo:
 
 1. **Pare a ponte e o laço**: `bash s20/parar.sh`. Para restaurar a sessão do WhatsApp, confirme também que a estação (zap/Chromium) está parada — o `parar.sh` não mexe na estação.
 2. **Veja o que tem**: `ls backup-dados/` e `ls backup-sessao/`.
-3. **Dados** — escolha o dia e confira o conteúdo antes de copiar. A pasta do dia já fica pronta ao lado do `.tar.gz`; o compacto serve para levar para fora do celular ou para quando só ele existir:
+3. **Dados**. Verifique e extraia para uma pasta separada antes de escolher quais arquivos restaurar.
 
    ```bash
    cd ~/ponte
-   tar -tzf backup-dados/2026-12-12.tar.gz | head
+   sh s20/backup.sh --verificar AAAA-MM-DD
+   destino=$(mktemp -d)
+   tar -xzf backup-dados/AAAA-MM-DD.tar.gz -C "$destino"
+   cd "$destino/AAAA-MM-DD"
+   sha256sum -c SHA256SUMS
    ```
 
-   Copie de volta só o que precisa (o backup não sobrescreve nada sozinho):
+   Restaure somente os arquivos necessários depois de conferir a pasta extraída e preservar a versão atual. Ao usar um `config.json` ou `estado.json` antigo, revise os contatos e canais que mudaram desde o dia do backup.
 
-   ```bash
-   cp -p backup-dados/2026-12-12/*.json ~/ponte/
-   rm -rf ~/ponte/cofre
-   cp -R backup-dados/2026-12-12/cofre ~/ponte/cofre
-   ```
-
-   Se só tiver o `.tar.gz` (por exemplo, veio do notebook), extraia com `tar -xzf backup-dados/2026-12-12.tar.gz`, que recria `backup-dados/2026-12-12/`.
-
-   Ao voltar um `config.json`/`estado.json` antigo, confira contatos e canais que mudaram depois da data do backup.
+   Para preparar uma cópia externa, gere primeiro o arquivo cifrado com `sh s20/backup.sh --exportar-cifrado AAAA-MM-DD`. O arquivo fica no celular. Guarde a senha de restauração em outro local.
 4. **Sessão do WhatsApp** (para não pedir QR) — com o Termux parado (passo 1), guarde a sessão atual e extraia a do backup:
 
    ```bash

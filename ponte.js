@@ -1889,6 +1889,7 @@ async function iniciarSlack() {
   avisos = require('./avisos').criarAvisos({
     base: BASE, estado, salvarEstado, log, acharNavegador, argsNavegador: ARGS_NAVEGADOR, abrirQr: abrirNoWindows, paginaQr,
     destino: () => (wa.info && wa.info.wid ? wa.info.wid._serialized : null),
+    destinoPersistido: () => /^\d{8,16}$/.test(estado.numeroWhatsapp || '') ? estado.numeroWhatsapp + '@c.us' : null,
     // Fallback do número de avisos: SEMPRE o grupo (soGrupo), nunca de volta para o próprio número de avisos.
     // O desfecho real volta para avisos.js, que só conta "grupo" quando a entrega foi confirmada.
     fallback: (texto) => agente.avisarNoGrupo(texto, { soGrupo: true }),
@@ -2056,6 +2057,8 @@ async function iniciarSlack() {
       return midia('refeicao', (r) => bemestar.registrarTexto(texto.replace(/^(comi|calorias?)\s+/i, ''), r.autorizado));
     },
   });
+  const rotinas = require('./agendador').criarAgendador({ estado, salvarEstado, log });
+  const avisarIntegracao = (texto, tipo) => avisos.enviar(texto, tipo, { imediato: !waPronto });
   const avisar = async (texto, tipo, opcoesEnvio) => { if (!waPronto) throw new Error('WhatsApp desconectado'); return avisos.enviar(texto, tipo, opcoesEnvio); };
   lembretes = require('./lembretes').criarLembretes({
     cfg, estado, salvarEstado, log,
@@ -2084,15 +2087,15 @@ async function iniciarSlack() {
   setInterval(() => { if (waPronto) bemestar.tique().catch((e) => log(`! bemestar: ${e.message}`)); }, 60000);
   mercado = require('./mercado').criarMercado({
     estado, salvarEstado, log, opcaoChat,
-    perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), enviar: (texto) => avisar(texto, 'mercado'),
+    perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), enviar: (texto) => avisarIntegracao(texto, 'mercado'),
     adicionarGasto: (v, c, d, e) => extras.adicionarGasto(v, c, d, e), aoComprar: (nomes) => extras.comprou(nomes),
     claude: claudeFundo,
   });
-  setInterval(() => { if (waPronto) mercado.tique().catch((e) => log(`! mercado: ${e.message}`)); }, 30 * 60000);
+  rotinas.incluir('mercado', { nome: 'Preços online', intervalo: 30 * 60000, executar: () => mercado.tique() });
   if (financas.pluggyOk()) log('Pluggy configurado.');
   const ia = require('./ia-externa').criarIAExterna({ base: BASE, cfg, estado, log });
   iaExterna = ia;
-  require('./rascunho').definirReserva((entrada, sistema) => ia.reserva(entrada, sistema, (t) => avisar(t, null, { imediato: true })));
+  require('./rascunho').definirReserva((entrada, sistema, opcoes) => ia.reserva(entrada, sistema, (t) => avisar(t, null, { imediato: true }), opcoes));
   require('./rascunho').definirPreferencia(() => ia.assumiu());
   // Foto recebida: um modelo que lê imagens (o mesmo da ponte) descreve o conteúdo, e o assistente responde com base na descrição.
   require('./rascunho').definirDescreverImagem(({ buffer, mimetype, legenda }) => {
@@ -2133,22 +2136,20 @@ async function iniciarSlack() {
     remota: () => (iaRemota ? iaRemota.status() : null),
     aoMudarModo: (modo) => (iaRemota ? iaRemota.modo(modo) : null),
   });
-  contas = require('./contas').criarContas({ estado, salvarEstado, log, emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.resolve([])), financiamentos: () => (financas.pluggyOk() ? financas.financiamentos() : Promise.resolve([])), enviar: (texto) => avisar(texto, 'banco') });
+  contas = require('./contas').criarContas({ estado, salvarEstado, log, emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.resolve([])), financiamentos: () => (financas.pluggyOk() ? financas.financiamentos() : Promise.resolve([])), enviar: (texto) => avisarIntegracao(texto, 'banco') });
   identifica = require('./identifica').criarIdentifica({ estado, salvarEstado, log, claude: claudeFundo });
-  banco = require('./banco').criarBanco({ estado, salvarEstado, financas, extras, contas, identifica, nomesProprios: cfg.bancoNomesProprios || [], perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), log, enviar: (texto) => avisar(texto, 'banco') });
+  banco = require('./banco').criarBanco({ estado, salvarEstado, financas, extras, contas, identifica, nomesProprios: cfg.bancoNomesProprios || [], perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), log, enviar: (texto) => avisarIntegracao(texto, 'banco') });
   busca = require('./contas-busca').criarBusca({
     pedirNoChat: (k, dados) => require('./casan-chat').pedirFatura({ log, dados: { ...(agente && dados.perfil ? agente.dadosDoPerfil(dados.perfil) : {}), email: dados.email || cfg.emailContas || '', ...dados } }),
     estado, salvarEstado, contas, log, contatos: () => cfg.contatos.map((c) => c.apelido),
     pedir: async (apelido, instrucao, numero, perfil) => { if (!waPronto || !agente) throw new Error('o WhatsApp está fora do ar'); if (perfil && (estado.perfis || {})[perfil] && !(estado.perfilContato || {})[apelido]) { estado.perfilContato = { ...(estado.perfilContato || {}), [apelido]: perfil }; salvarEstado(); } await agente.executarAcao({ acao: 'conversar', apelido, instrucao, ...(numero ? { numero } : {}) }); },
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),
-    emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.resolve([])), enviar: (texto) => avisar(texto, 'banco'),
+    emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.resolve([])), enviar: (texto) => avisarIntegracao(texto, 'banco'),
   });
-  setInterval(() => { if (waPronto) busca.tique().catch((e) => log(`! busca de contas: ${e.message}`)); }, 3600000);
-  setTimeout(() => { if (waPronto) busca.tique().catch((e) => log(`! busca de contas: ${e.message}`)); }, 180000);
-  setInterval(() => { if (waPronto) banco.tique().catch((e) => log(`! banco: ${e.message}`)); }, 30 * 60000);
-  setTimeout(() => { if (waPronto) banco.tique().catch((e) => log(`! banco: ${e.message}`)); }, 90000); // sincroniza logo ao subir
-  setInterval(() => { if (waPronto) contas.tique().catch((e) => log(`! contas: ${e.message}`)); }, 3600000);
-  setTimeout(() => { if (waPronto) contas.tique().catch((e) => log(`! contas: ${e.message}`)); }, 120000);
+  rotinas.incluir('banco', { nome: 'Banco', fila: 'finanças', intervalo: 30 * 60000, atraso: 90000, disponivel: () => financas.pluggyOk(), executar: () => banco.tique() });
+  rotinas.incluir('contas', { nome: 'Contas e faturas', fila: 'finanças', intervalo: 3600000, atraso: 120000, executar: () => contas.tique() });
+  rotinas.incluir('busca-contas', { nome: 'Busca de contas', fila: 'finanças', intervalo: 3600000, atraso: 180000, disponivel: () => waPronto, executar: () => busca.tique() });
+  rotinas.iniciar();
   compras = require('./compras').criarCompras({ estado, salvarEstado, extras, mercado, contas });
   agentes = require('./agentes').criarAgentes({ base: BASE, log });
   try {
@@ -2163,12 +2164,12 @@ async function iniciarSlack() {
       }
       if (nomeIA === 'codex') return ia.codexTexto(entrada, sistema, timeoutMs);
       if (nomeIA === 'deepseek') {
-        return ia.deepseek([{ role: 'system', content: sistema }, ...(mensagens || [{ role: 'user', content: entrada }])], { continuacoes: 0, timeoutMs });
+        return ia.deepseek([{ role: 'system', content: sistema }, ...(mensagens || [{ role: 'user', content: entrada }])], { continuacoes: 0, timeoutMs, erroSeTruncar: true });
       }
       throw new Error('IA indisponível nesta máquina');
     };
     require('./painel').criarPainel({
-      agentes,
+      agentes, rotinas: rotinas.listar,
       base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista: () => (melhorias ? melhorias.lista() : []),
       aoMelhoria: (acao, id, texto) => (melhorias ? melhorias.peloPainel(acao, id, texto) : null),
       aoReiniciar: () => { log('Reinício pedido no painel'); return reiniciarSeguro('pedido no painel', (t) => agente.avisarNoGrupo(t)); },

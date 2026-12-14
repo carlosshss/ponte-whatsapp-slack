@@ -183,7 +183,7 @@ async function deepseek(cop, multi, tarefa, cfg) {
   const mudou = new Set(), respostas = [];
   let erros = [];
   for (let tentativa = 0; tentativa < 3; tentativa++) {
-    const resp = await ia.deepseek(msgs, { maxTokens: 8000 });
+    const resp = await ia.deepseek(msgs, { maxTokens: 8000, erroSeTruncar: true });
     respostas.push(resp);
     fs.writeFileSync(path.join(multi, id + '.log'), respostas.join('\n\n'));
     for (const [, f] of resp.matchAll(/^### ARQUIVO:\s*([^\r\n]+)/gm)) arquivo(f.trim().replace(/['"\x60]/g, ''));

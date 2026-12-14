@@ -21,7 +21,7 @@ function criarGoogle({ base, log = () => {} }) {
     if (acesso && Date.now() < expira - 60000) return acesso;
     const g = cfgG();
     if (!g.refreshToken) throw new Error('Google não configurado (falta autorizar)');
-    const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: g.clientId, client_secret: g.clientSecret, refresh_token: g.refreshToken, grant_type: 'refresh_token' }) });
+    const r = await fetch('https://oauth2.googleapis.com/token', { signal: AbortSignal.timeout(20000), method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: g.clientId, client_secret: g.clientSecret, refresh_token: g.refreshToken, grant_type: 'refresh_token' }) });
     const j = await r.json();
     recusado = !r.ok;
     if (!r.ok) throw new Error(`Google recusou o acesso: ${j.error_description || j.error}`);
@@ -29,7 +29,7 @@ function criarGoogle({ base, log = () => {} }) {
     return acesso;
   }
   async function api(url, opcoes = {}) {
-    const r = await fetch(url, { ...opcoes, headers: { authorization: `Bearer ${await token()}`, ...(opcoes.headers || {}) } });
+    const r = await fetch(url, { signal: AbortSignal.timeout(30000), ...opcoes, headers: { authorization: `Bearer ${await token()}`, ...(opcoes.headers || {}) } });
     const t = await r.text(); let j = {}; try { j = JSON.parse(t); } catch { /* resposta não JSON */ }
     if (!r.ok) throw new Error(`Google ${r.status}: ${(j.error && (j.error.message || j.error)) || t.slice(0, 120)}`);
     return j;
@@ -98,7 +98,7 @@ async function autorizar(base) {
   console.log('Abra este endereço no navegador e entre na sua conta Google:\n\n' + url + '\n');
   try { require('child_process').exec(`start "" "${url}"`); } catch { /* abre à mão */ }
   const code = await new Promise((ok) => { const s = http.createServer((q, r) => { const c = new URL(q.url, redirect).searchParams.get('code'); r.end('Pronto! Pode fechar esta aba.'); if (c) { s.close(); ok(c); } }).listen(porta, '127.0.0.1'); });
-  const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ code, client_id: g.clientId, client_secret: g.clientSecret, redirect_uri: redirect, grant_type: 'authorization_code' }) });
+  const r = await fetch('https://oauth2.googleapis.com/token', { signal: AbortSignal.timeout(20000), method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ code, client_id: g.clientId, client_secret: g.clientSecret, redirect_uri: redirect, grant_type: 'authorization_code' }) });
   const j = await r.json();
   if (!j.refresh_token) { console.error('Não veio o refresh token:', j.error_description || j.error || JSON.stringify(j)); process.exit(1); }
   segredos.google = { ...g, refreshToken: j.refresh_token };

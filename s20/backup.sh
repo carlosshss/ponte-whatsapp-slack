@@ -19,10 +19,12 @@ LOCK="$LOGS/backup.lock"
 PIDFILE="$LOGS/backup.loop.pid"
 
 HOJE="$(date '+%Y-%m-%d')"
-DIA="$DADOS/$HOJE"
 if [ "$(date '+%u')" = "7" ]; then DOMINGO=1; else DOMINGO=0; fi
 
-ARQUIVOS="estado.json config.json agenda.json documentos.json aprendizado.json segredos.json painel-senha.json"
+ARQUIVOS="estado.json estado.json.valido config.json agenda.json documentos.json aprendizado.json segredos.enc segredos.json painel-senha.json"
+PASTAS="cofre relatorios documentos-recebidos webhook"
+STAGE=""
+LOCKDIR=""
 DIAS_DADOS=14
 SESSOES=2
 MODO="fazer"
@@ -32,6 +34,8 @@ uso() {
 Backup diário da ponte no próprio celular.
   sh s20/backup.sh            faz o backup do dia e apaga os antigos
   sh s20/backup.sh --listar   mostra o que faria, sem gravar nada
+  sh s20/backup.sh --verificar AAAA-MM-DD   confere o backup em uma pasta isolada
+  sh s20/backup.sh --exportar-cifrado AAAA-MM-DD   gera uma cópia GPG local
 Salva estado, config, agenda, documentos, aprendizado, segredos, senha do painel e cofre/.
 Mantém 14 dias. Aos domingos guarda também a sessão do WhatsApp (as 2 últimas).
 FIM
@@ -43,28 +47,33 @@ log() {
 }
 
 # ---------------------------------------------------------------- trava
+limpar() {
+  if [ -n "$STAGE" ]; then rm -rf -- "$STAGE"; fi
+  if [ -n "$LOCKDIR" ]; then rm -f -- "$LOCKDIR/pid"; rmdir "$LOCKDIR"; fi
+}
+
 pegar_lock() {
   if ! mkdir -p "$LOGS"; then
-    printf 'backup: não consegui criar %s\n' "$LOGS" >&2
+    printf 'backup: não consegui criar a pasta de registros\n' >&2
     exit 1
   fi
-  if [ -f "$LOCK" ]; then
-    pid_antigo="$(cat "$LOCK" 2>/dev/null || true)"
-    if [ -n "$pid_antigo" ] && kill -0 "$pid_antigo" 2>/dev/null; then
-      log "backup: já tem um rodando (pid $pid_antigo); saí sem fazer nada"
+  # A trava de kernel acaba junto com o processo e impede duas cópias simultâneas.
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"$LOCK" || exit 1
+    if ! flock -n 9; then
+      log "backup: já existe uma execução"
       exit 0
     fi
-    log "backup: lock velho (pid ${pid_antigo:-?}) não existe mais; refazendo"
-    rm -f "$LOCK"
+  else
+    if ! mkdir "$LOCK.dir" 2>/dev/null; then
+      log "backup: trava ocupada em $LOCK.dir; confira o PID se uma execução anterior foi interrompida"
+      exit 0
+    fi
+    LOCKDIR="$LOCK.dir"
+    printf '%s\n' "$$" > "$LOCKDIR/pid"
   fi
-  printf '%s\n' "$$" > "$LOCK" || exit 1
-  # se dois começaram juntos, o último a escrever fica com a trava
-  if [ "$(cat "$LOCK" 2>/dev/null || true)" != "$$" ]; then
-    log "backup: outro processo pegou a trava; saí sem fazer nada"
-    exit 0
-  fi
-  trap 'rm -f -- "$LOCK"' 0
-  trap 'rm -f -- "$LOCK"; exit 1' 1 2 15
+  trap limpar 0
+  trap 'exit 1' 1 2 15
 }
 
 # ---------------------------------------------------------------- dados
@@ -74,93 +83,113 @@ tamanho_kb() {
 
 fazer_dados() {
   if [ ! -d "$BASE" ]; then
-    log "! pasta $BASE não existe; confira onde a ponte está instalada"
+    log "! pasta de trabalho indisponível"
     return 1
   fi
-  case "$DIA" in
-    "$DADOS"/????-??-??) ;;
-    *) log "! caminho inesperado para o backup do dia: $DIA"; return 1 ;;
-  esac
-  if ! mkdir -p "$DADOS" || ! mkdir -p "$DIA"; then
-    log "! não consegui criar $DIA"
+  if [ ! -f "$BASE/estado.json" ] || [ ! -f "$BASE/config.json" ]; then
+    log "! estado ou configuração ausente; último arquivo de backup preservado"
     return 1
   fi
-  # se já rodou hoje (laço + manual), refaz em vez de misturar arquivos velhos
-  rm -f -- "$DIA"/*.json "$DIA"/*.tar.gz 2>/dev/null || true
-  rm -rf -- "$DIA/cofre" 2>/dev/null || true
-  rm -f -- "$DADOS/$HOJE.tar.gz.tmp."* 2>/dev/null || true
-
+  mkdir -p "$DADOS" || return 1
+  STAGE="$(mktemp -d "$DADOS/.backup.XXXXXX")" || return 1
+  mkdir -p "$STAGE/$HOJE" || return 1
   salvos=0
-  faltou=""
-  for nome in $ARQUIVOS; do
-    if [ -f "$BASE/$nome" ]; then
-      if cp -- "$BASE/$nome" "$DIA/$nome"; then
-        salvos=$((salvos + 1))
+  {
+    printf 'formato=2\ncriado_em=%s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')"
+    for nome in $ARQUIVOS $PASTAS; do
+      if [ -f "$BASE/$nome" ] || [ -d "$BASE/$nome" ]; then
+        if cp -R -- "$BASE/$nome" "$STAGE/$HOJE/$nome"; then
+          salvos=$((salvos + 1))
+          printf 'incluido=%s\n' "$nome"
+        else
+          log "! falha parcial em $nome; último arquivo de backup preservado"
+          return 1
+        fi
       else
-        log "! falhou ao copiar $nome"
+        printf 'ausente=%s\n' "$nome"
       fi
-    else
-      faltou="$faltou $nome"
-    fi
-  done
-
-  tem_cofre=0
-  if [ -d "$BASE/cofre" ]; then
-    if cp -R -- "$BASE/cofre" "$DIA/cofre"; then
-      tem_cofre=1
-    else
-      log "! falhou ao copiar cofre/"
-    fi
-  else
-    faltou="$faltou cofre/"
-  fi
-
-  if [ "$salvos" -eq 0 ] && [ "$tem_cofre" -eq 0 ]; then
-    log "! nada para salvar em $BASE (nem os .json, nem cofre/)"
-    rmdir "$DIA" 2>/dev/null || true
+    done
+  } > "$STAGE/$HOJE/MANIFESTO" || return 1
+  if ! node -e '
+    const fs = require("node:fs"), path = require("node:path");
+    const raiz = process.argv[1];
+    require(path.join(process.argv[2], "estado-disco.js")).validarEstado(fs.readFileSync(path.join(raiz, "estado.json")));
+    for (const n of fs.readdirSync(raiz).filter(a => a.endsWith(".json") && a !== "estado.json")) {
+      JSON.parse(fs.readFileSync(path.join(raiz, n)));
+    }
+  ' "$STAGE/$HOJE" "$BASE"; then
+    log "! dados de origem não passaram na validação; último arquivo de backup preservado"
     return 1
   fi
-
-  compacto="$DADOS/$HOJE.tar.gz"
-  if tar -czf "$compacto.tmp.$$" -C "$DADOS" "$HOJE"; then
-    mv -f -- "$compacto.tmp.$$" "$compacto"
-  else
-    rm -f -- "$compacto.tmp.$$"
-    log "! falhou ao compactar o dia em $compacto"
+  if ! (cd "$STAGE/$HOJE" && find . -type f ! -path './SHA256SUMS' -exec sha256sum -- {} + > SHA256SUMS); then
+    log "! não consegui gerar o manifesto de integridade"
     return 1
   fi
-
-  cofre_txt="sem cofre"
-  if [ "$tem_cofre" -eq 1 ]; then cofre_txt="com cofre"; fi
-  kb="$(tamanho_kb "$compacto")"
-  log "dados: $salvos de 7 arquivo(s), $cofre_txt -> $compacto (${kb:-?} KB)"
-  if [ -n "$faltou" ]; then
-    log "  não estavam lá:$faltou"
+  if ! tar -czf "$STAGE/dados.tar.gz" -C "$STAGE" "$HOJE" || ! tar -tzf "$STAGE/dados.tar.gz" >/dev/null; then
+    log "! compactação inválida; último arquivo de backup preservado"
+    return 1
   fi
+  if ! mv -f -- "$STAGE/dados.tar.gz" "$DADOS/$HOJE.tar.gz"; then
+    log "! não consegui instalar o novo backup"
+    return 1
+  fi
+  log "dados: $salvos fontes em $HOJE.tar.gz ($(tamanho_kb "$DADOS/$HOJE.tar.gz") KB)"
   return 0
 }
 
+dias_salvos() {
+  for f in "$DADOS"/????-??-?? "$DADOS"/????-??-??.tar.gz; do
+    [ -e "$f" ] || continue
+    nome="${f##*/}"
+    printf '%s\n' "${nome%.tar.gz}"
+  done | LC_ALL=C sort -u
+}
+
 podar_dados() {
-  total=0
-  for d in "$DADOS"/????-??-??; do
-    [ -d "$d" ] || continue
-    total=$((total + 1))
-  done
+  dias="$(dias_salvos)"
+  [ -z "$dias" ] && return 0
+  total="$(printf '%s\n' "$dias" | wc -l)"
   sobra=$((total - DIAS_DADOS))
   if [ "$sobra" -gt 0 ]; then
-    n=0
-    for d in "$DADOS"/????-??-??; do
-      [ -d "$d" ] || continue
-      n=$((n + 1))
-      [ "$n" -le "$sobra" ] || break
-      nome="${d##*/}"
-      rm -rf -- "$d"
+    printf '%s\n' "$dias" | head -n "$sobra" | while IFS= read -r nome; do
+      rm -rf -- "$DADOS/$nome"
       rm -f -- "$DADOS/$nome.tar.gz"
-      log "  apagado backup antigo: $nome"
+      log "  backup antigo removido: $nome"
     done
     total=$DIAS_DADOS
   fi
   log "retenção: $total dia(s) guardado(s) (limite $DIAS_DADOS)"
+}
+
+validar_data() {
+  case "${1:-}" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) return 0 ;;
+    *) printf 'Use a data do backup no formato AAAA-MM-DD.\n' >&2; return 1 ;;
+  esac
+}
+
+verificar() {
+  data="$1"
+  validar_data "$data" || return 1
+  arquivo="$DADOS/$data.tar.gz"
+  [ -f "$arquivo" ] || return 1
+  STAGE="$(mktemp -d "$DADOS/.verificacao.XXXXXX")" || return 1
+  if ! tar --no-same-owner --no-same-permissions -xzf "$arquivo" -C "$STAGE"; then return 1; fi
+  if ! (cd "$STAGE/$data" && sha256sum -c --status SHA256SUMS); then
+    printf 'Falha de integridade do backup %s.\n' "$data" >&2
+    return 1
+  fi
+  printf 'Backup %s extraído e conferido em pasta isolada.\n' "$data"
+}
+
+exportar_cifrado() {
+  data="$1"
+  verificar "$data" || return 1
+  command -v gpg >/dev/null 2>&1 || { printf 'Instale GnuPG para cifrar a cópia.\n' >&2; return 1; }
+  saida="$DADOS/$data.tar.gz.gpg"
+  gpg --symmetric --cipher-algo AES256 --output "$STAGE/copia.gpg" "$DADOS/$data.tar.gz" || return 1
+  mv -f -- "$STAGE/copia.gpg" "$saida" || return 1
+  printf 'Cópia cifrada salva localmente em %s.\n' "$saida"
 }
 
 # ---------------------------------------------------------------- sessão
@@ -191,7 +220,11 @@ fazer_sessao() {
     --exclude='DawnCache' \
     --exclude='component_crx_cache' \
     -czf "$destino.tmp.$$" -C "$BASE" .sessao-whatsapp; then
-    mv -f -- "$destino.tmp.$$" "$destino"
+    if ! tar -tzf "$destino.tmp.$$" >/dev/null || ! mv -f -- "$destino.tmp.$$" "$destino"; then
+      rm -f -- "$destino.tmp.$$"
+      log "! sessão: o novo arquivo não foi validado"
+      return 1
+    fi
   else
     rm -f -- "$destino.tmp.$$"
     log "! falhou ao compactar a sessão; esta semana ficou sem backup dela"
@@ -225,25 +258,10 @@ podar_sessoes() {
 
 # ---------------------------------------------------------------- listar
 listar_apagar_dados() {
-  total=0
-  tem_hoje=0
-  for d in "$DADOS"/????-??-??; do
-    [ -d "$d" ] || continue
-    total=$((total + 1))
-    if [ "$d" = "$DIA" ]; then tem_hoje=1; fi
-  done
-  if [ "$tem_hoje" -eq 0 ]; then total=$((total + 1)); fi
+  dias="$( { dias_salvos; printf '%s\n' "$HOJE"; } | LC_ALL=C sort -u)"
+  total="$(printf '%s\n' "$dias" | wc -l)"
   sobra=$((total - DIAS_DADOS))
-  if [ "$sobra" -le 0 ]; then return 0; fi
-  n=0
-  for d in "$DADOS"/????-??-??; do
-    [ -d "$d" ] || continue
-    if [ "$d" = "$DIA" ]; then continue; fi
-    n=$((n + 1))
-    if [ "$n" -le "$sobra" ]; then
-      printf '  apagaria %s/ e %s.tar.gz\n' "${d##*/}" "${d##*/}"
-    fi
-  done
+  if [ "$sobra" -gt 0 ]; then printf '%s\n' "$dias" | head -n "$sobra"; fi
 }
 
 listar() {
@@ -258,25 +276,13 @@ listar() {
     printf 'AVISO: %s não existe; num backup de verdade eu pararia aqui.\n' "$BASE"
   fi
 
-  if [ -d "$DIA" ]; then
-    printf 'pasta do dia: %s/ (já existe; seria refeita)\n' "$DIA"
-  else
-    printf 'pasta do dia: %s/ (seria criada)\n' "$DIA"
-  fi
-  for nome in $ARQUIVOS; do
-    if [ -f "$BASE/$nome" ]; then
-      bytes="$(wc -c < "$BASE/$nome" 2>/dev/null | tr -d ' ')"
-      printf '  salvaria %-18s (%s bytes)\n' "$nome" "${bytes:-?}"
+  for nome in $ARQUIVOS $PASTAS; do
+    if [ -e "$BASE/$nome" ]; then
+      printf '  incluiria %s\n' "$nome"
     else
-      printf '  faltaria %-18s (não existe)\n' "$nome"
+      printf '  registraria a ausência de %s\n' "$nome"
     fi
   done
-  if [ -d "$BASE/cofre" ]; then
-    kb="$(tamanho_kb "$BASE/cofre")"
-    printf '  salvaria cofre/            (%s KB)\n' "${kb:-?}"
-  else
-    printf '  faltaria cofre/            (não existe)\n'
-  fi
   printf 'compacto do dia: %s\n' "$DADOS/$HOJE.tar.gz"
 
   printf 'retenção de dados: manter os %s dias mais novos\n' "$DIAS_DADOS"
@@ -322,6 +328,12 @@ listar() {
 # ---------------------------------------------------------------- principal
 case "${1:-}" in
   --listar) MODO="listar" ;;
+  --verificar|--exportar-cifrado)
+    [ "$#" -eq 2 ] || { uso; exit 2; }
+    pegar_lock
+    if [ "$1" = "--verificar" ]; then verificar "$2"; else exportar_cifrado "$2"; fi
+    exit "$?"
+    ;;
   -h|--ajuda|--help) uso; exit 0 ;;
   "") ;;
   *) printf 'opção desconhecida: %s\n\n' "$1" >&2; uso >&2; exit 2 ;;

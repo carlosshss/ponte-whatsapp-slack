@@ -254,12 +254,12 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, reini
     if (tamanho > 220000) throw new Error('arquivos grandes demais para o DeepSeek');
     const ctx = arqs.map((f) => `===== ${f} =====\n${originais[f]}`).join('\n\n');
     const msgs = [{ role: 'system', content: SISTEMA_DEEPSEEK }, { role: 'user', content: `Pedido do dono: ${item.texto}${combinado}\n\nArquivos atuais:\n${ctx}` }];
-    let resp = await ia.deepseek(msgs, { maxTokens: 8000 });
+    let resp = await ia.deepseek(msgs, { maxTokens: 8000, erroSeTruncar: true });
     let r = ia.aplicarBlocos(resp, cop);
     if (r.erros.length) { // uma segunda chance, mostrando os erros
       for (const f of arqs) fs.writeFileSync(path.join(cop, f), originais[f]);
       msgs.push({ role: 'assistant', content: resp }, { role: 'user', content: `Os blocos falharam:\n${r.erros.join('\n')}\nRefaça TODOS os blocos copiando o trecho BUSCAR exatamente como está nos arquivos acima.` });
-      resp = await ia.deepseek(msgs, { maxTokens: 8000 });
+      resp = await ia.deepseek(msgs, { maxTokens: 8000, erroSeTruncar: true });
       r = ia.aplicarBlocos(resp, cop);
       if (r.erros.length) throw new Error(`blocos inválidos: ${r.erros[0]}`);
     }

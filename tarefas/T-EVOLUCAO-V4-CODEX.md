@@ -58,3 +58,10 @@ As quatro pesquisas usam as páginas oficiais e o estoque de ofertas observado p
 - Uma revisão registra uma cópia do carrinho. A confirmação vale por dez minutos naquela sessão ou conversa e exige a mesma revisão de carrinho e oferta.
 - O checkout assistido fornece links oficiais. O pagamento e a confirmação do marketplace ocorrem no site escolhido.
 - O painel anota o número do pedido informado pelo dono, acompanha código dos Correios e registra recebimento, devolução ou reembolso declarados. Conferência pelo marketplace, conciliação bancária e baixa no estoque exigem as respectivas fontes.
+
+## Rotinas, IA e backup
+
+- M10/M21: banco e contas têm fila compartilhada e executam com o WhatsApp fora. Busca que depende de atendimento aguarda o canal. O painel exibe última e próxima execução.
+- M11: o prazo da reserva inclui chamadas, continuações e espera entre tentativas. Chamadas de produção sinalizam saída incompleta. A telemetria coleta latência e tokens quando informados pelo provedor.
+- M13: o backup de dados prepara e valida o arquivo antes da troca, inclui manifesto SHA-256 e permite validar a restauração num diretório isolado. A exportação GPG gera uma cópia cifrada no dispositivo.
+- C18: verificação HTTP de páginas de ofertas aceita HTTPS público, fixa os endereços validados durante a conexão e verifica cada redirecionamento.

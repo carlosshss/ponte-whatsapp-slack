@@ -7,6 +7,13 @@
 const fs = require('fs');
 const path = require('path');
 const { lerSegredos } = require('./cripto');
+const { setTimeout: esperar } = require('node:timers/promises');
+const { performance } = require('node:perf_hooks');
+
+function sinalDeOperacao(ms, sinal) {
+  const limite = AbortSignal.timeout(ms);
+  return sinal ? AbortSignal.any([limite, sinal]) : limite;
+}
 
 // ------------------------------------------------------------------ rede
 // Falha que costuma passar sozinha (internet oscilando, serviço fora, 429/5xx). Só essas valem repetir.
@@ -17,14 +24,16 @@ function ehTransitorio(e) {
   return REDE.test(String(e.message || e));
 }
 /** Roda fn; se falhar por rede, repete com espera curta (5 s e 15 s). Erro de outra natureza sobe na hora. */
-async function tentar(fn, { esperas = [5000, 15000] } = {}) {
+async function tentar(fn, { esperas = [5000, 15000], sinal = null } = {}) {
   let ultimo;
   for (let i = 0; i <= esperas.length; i += 1) {
+    sinal?.throwIfAborted();
     try { return await fn(); }
     catch (e) {
       ultimo = e;
+      sinal?.throwIfAborted();
       if (i === esperas.length || !ehTransitorio(e)) break;
-      await new Promise((ok) => setTimeout(ok, esperas[i]));
+      await esperar(esperas[i], undefined, { signal: sinal || undefined });
     }
   }
   throw ultimo;
@@ -40,24 +49,37 @@ function criarIAExterna({ base, cfg, estado = null, log = () => {} }) {
 
   /** Uma pergunta ao serviço. Se a resposta for cortada por tamanho (finish_reason "length"), pede para continuar de onde parou,
    *  até `continuacoes` vezes, e devolve tudo junto: relatório longo (o DeepSeek escreve no máximo ~8 mil tokens por vez) não sai pela metade. */
-  async function chat(url, k, modelo, mensagens, { timeoutMs = 5 * 60000, maxTokens = 8000, continuacoes = 3 } = {}) {
+  async function chat(url, k, modelo, mensagens, { timeoutMs = 5 * 60000, maxTokens = 8000, continuacoes = 3, sinal = null, erroSeTruncar = false } = {}) {
+    const operacao = sinalDeOperacao(timeoutMs, sinal);
     let acumulado = '';
+    const truncado = () => {
+      log(k + ': resposta incompleta após atingir o limite de tamanho');
+      if (erroSeTruncar) throw new Error(k + ': resposta incompleta. Divida o pedido e tente novamente.');
+      return acumulado;
+    };
     for (let volta = 0; ; volta++) {
       const msgs = volta === 0 ? mensagens : [...mensagens, { role: 'assistant', content: acumulado },
         { role: 'user', content: 'Continue exatamente de onde parou, sem repetir nada do que já escreveu e sem comentar.' }];
-      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), timeoutMs);
-      try {
-        const r = await fetch(url, { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${chave(k)}` },
-          body: JSON.stringify({ model: modelo, messages: msgs, max_tokens: maxTokens, temperature: 0.2 }) });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(`${k} ${r.status}: ${String((j.error && j.error.message) || '').slice(0, 160)}`);
-        const ch = j.choices && j.choices[0];
-        const txt = ch && ch.message && ch.message.content;
-        if (!txt) { if (acumulado) return acumulado; throw new Error(`${k}: resposta vazia`); }
-        acumulado += String(txt);
-        if (!ch || ch.finish_reason !== 'length' || volta >= continuacoes) return acumulado;
-        log(`${k}: resposta cortada pelo limite de tamanho; pedindo a continuação (${volta + 1}/${continuacoes})`);
-      } finally { clearTimeout(t); }
+      operacao.throwIfAborted();
+      const r = await fetch(url, { method: 'POST', signal: operacao, headers: { 'content-type': 'application/json', authorization: `Bearer ${chave(k)}` },
+        body: JSON.stringify({ model: modelo, messages: msgs, max_tokens: maxTokens, temperature: 0.2 }) });
+      const j = await r.json().catch(() => ({}));
+      operacao.throwIfAborted();
+      if (!r.ok) throw new Error(`${k} HTTP ${r.status}`);
+      const meta = diario[k];
+      meta.modelo = j.model || modelo;
+      if (Number.isSafeInteger(j.usage?.prompt_tokens)) meta.tokensEntrada += j.usage.prompt_tokens;
+      if (Number.isSafeInteger(j.usage?.completion_tokens)) meta.tokensSaida += j.usage.completion_tokens;
+      const ch = j.choices?.[0];
+      const txt = ch?.message?.content;
+      if (!txt) {
+        if (acumulado) return truncado();
+        throw new Error(`${k}: resposta vazia`);
+      }
+      acumulado += String(txt);
+      if (ch.finish_reason !== 'length') return acumulado;
+      if (volta >= continuacoes) return truncado();
+      log(`${k}: resposta cortada pelo limite de tamanho; pedindo a continuação (${volta + 1}/${continuacoes})`);
     }
   }
   const deepseek = (msgs, o) => chat('https://api.deepseek.com/chat/completions', 'deepseek', cfg.deepseekModelo || 'deepseek-chat', msgs, o);
@@ -109,56 +131,70 @@ function criarIAExterna({ base, cfg, estado = null, log = () => {} }) {
 
   let avisadoEm = 0;
   // Quem respondeu/o que falhou em cada motor — é isso que o status e o painel mostram.
-  const diario = {
-    codex: { ok: 0, falhas: 0, ultimoErro: '', ultimoOk: 0 },
-    deepseek: { ok: 0, falhas: 0, ultimoErro: '', ultimoOk: 0 },
-  };
+  const criarDiario = () => ({ ok: 0, falhas: 0, ultimoErro: '', ultimoOk: 0, latenciaMs: null, sequenciaFalhas: 0, pausaAte: 0, tokensEntrada: 0, tokensSaida: 0 });
+  const diario = { codex: criarDiario(), deepseek: criarDiario() };
+  async function registrar(motor, executar, sinal) {
+    const m = diario[motor];
+    const inicio = performance.now();
+    try {
+      const texto = await executar();
+      m.ok++;
+      m.ultimoOk = Date.now();
+      m.sequenciaFalhas = 0;
+      m.pausaAte = 0;
+      return texto;
+    } catch (e) {
+      if (!e.cancelado) {
+        m.falhas++;
+        m.ultimoErro = ehTransitorio(e) || sinal?.aborted ? 'Serviço temporariamente indisponível' : 'Falha na resposta do serviço';
+        if (ehTransitorio(e) && ++m.sequenciaFalhas >= 3) m.pausaAte = Date.now() + 60000;
+      }
+      throw e;
+    } finally { m.latenciaMs = Math.round(performance.now() - inicio); }
+  }
   /** O dono mandou o DeepSeek assumir tudo? (estado.iaModo === 'deepseek') */
   const assumiu = () => !!(estado && estado.iaModo === 'deepseek');
 
-  async function viaCodex(entrada, sistema) {
-    if (!temCodex()) throw new Error('Codex CLI não instalado');
-    try { const r = await tentar(() => codexTexto(entrada, sistema)); diario.codex.ok += 1; diario.codex.ultimoOk = Date.now(); log('IA reserva: respondeu o ChatGPT (Codex).'); return r; }
-    catch (e) { diario.codex.falhas += 1; diario.codex.ultimoErro = e.message; log(`! Codex: ${e.message}`); throw e; }
+  function viaCodex(entrada, sistema, sinal, timeoutMs) {
+    return registrar('codex', () => tentar(() => codexTexto(entrada, sistema, timeoutMs, { sinal }), { sinal }), sinal);
   }
 
-  /** ChatGPT (Codex) com imagem anexada e/ou pesquisa na internet: o que o DeepSeek não consegue (ele só recebe texto). */
+  /** ChatGPT (Codex) com imagem anexada e/ou pesquisa na internet. */
   async function codexArquivos(entrada, sistema, o = {}) {
     if (!temCodex()) throw new Error('Codex CLI não instalado');
-    const imagens = o.imagens || [];
-    try {
-      const r = await tentar(() => codexTexto(entrada, `${REGRAS_CODEX}\n\n${sistema || ''}`, o.timeoutMs || 4 * 60000, { imagens, busca: !!o.busca, sinal: o.sinal || null }));
-      diario.codex.ok += 1; diario.codex.ultimoOk = Date.now();
-      log(`IA reserva: o ChatGPT (Codex) ${imagens.length ? 'viu a imagem' : o.busca ? 'pesquisou na internet' : 'respondeu'}.`);
-      return r;
-    } catch (e) {
-      if (!e.cancelado) { diario.codex.falhas += 1; diario.codex.ultimoErro = e.message; log(`! Codex: ${e.message}`); }
-      throw e;
-    }
+    const timeoutMs = o.timeoutMs || 4 * 60000;
+    const sinal = sinalDeOperacao(timeoutMs, o.sinal);
+    const args = { imagens: o.imagens || [], busca: !!o.busca, sinal };
+    return registrar('codex', () => tentar(() => codexTexto(entrada, `${REGRAS_CODEX}\n\n${sistema || ''}`, timeoutMs, args), { sinal }), sinal);
   }
 
-  async function viaDeepseek(entrada, sistema, avisar, opcoes = {}) {
-    if (!temDeepseek()) throw new Error('chave do DeepSeek não configurada');
-    if (avisar && Date.now() - avisadoEm > 30 * 60000) { avisadoEm = Date.now(); try { await avisar('⚠️ O Claude' + (temCodex() ? ' e o ChatGPT estão' : ' está') + ' indisponível(is). Estou usando o DeepSeek (outro serviço, pago por uso) até voltarem. Fotos e pesquisa na web continuam esperando o Claude.'); } catch { /* ignora */ } }
-    try {
-      const r = await tentar(() => deepseek([{ role: 'system', content: sistema }, { role: 'user', content: entrada }], { maxTokens: opcoes.maxTokens || 8000 }));
-      diario.deepseek.ok += 1; diario.deepseek.ultimoOk = Date.now(); log('IA reserva: respondeu o DeepSeek.'); return r;
-    } catch (e) { diario.deepseek.falhas += 1; diario.deepseek.ultimoErro = e.message; log(`! DeepSeek: ${e.message}`); throw e; }
-  }
-
-  /** Cadeia de TEXTO quando o Claude falha (ou quando o DeepSeek assumiu): ChatGPT (Codex) ↔ DeepSeek, com aviso antes do DeepSeek. */
   async function reserva(entrada, sistema, avisar, opcoes = {}) {
     const tem = { codex: temCodex(), deepseek: temDeepseek() };
-    // Nada configurado: marcado para quem chamou saber que o erro real é o do Claude.
-    if (!tem.codex && !tem.deepseek) { const e = new Error('sem IA de reserva configurada'); e.semReserva = true; throw e; }
+    if (!tem.codex && !tem.deepseek) throw Object.assign(new Error('sem IA de reserva configurada'), { semReserva: true });
+    const timeoutMs = opcoes.timeoutMs || 5 * 60000;
+    const sinal = sinalDeOperacao(timeoutMs, opcoes.sinal);
     const ordem = assumiu() ? ['deepseek', 'codex'] : ['codex', 'deepseek'];
     const falhas = [];
     for (const quem of ordem) {
+      sinal.throwIfAborted();
       if (!tem[quem]) continue;
-      try { return quem === 'codex' ? await viaCodex(entrada, sistema) : await viaDeepseek(entrada, sistema, avisar, opcoes); }
-      catch (e) { falhas.push(e); }
+      if (diario[quem].pausaAte > Date.now()) {
+        falhas.push(new Error(quem + ' temporariamente indisponível'));
+        continue;
+      }
+      try {
+        if (quem === 'codex') return await viaCodex(entrada, sistema, sinal, timeoutMs);
+        if (avisar && Date.now() - avisadoEm > 30 * 60000) {
+          avisadoEm = Date.now();
+          Promise.resolve().then(() => avisar('⚠️ Estou usando o DeepSeek como reserva para texto, com cobrança por uso.')).catch(() => {});
+        }
+        return await registrar('deepseek', () => tentar(() => deepseek([
+          { role: 'system', content: sistema }, { role: 'user', content: entrada },
+        ], { maxTokens: opcoes.maxTokens || 8000, timeoutMs, sinal, erroSeTruncar: true }), { sinal }), sinal);
+      } catch (e) { falhas.push(e); }
     }
-    const ultimo = falhas[falhas.length - 1] || new Error('sem IA de reserva disponível');
+    sinal.throwIfAborted();
+    const ultimo = falhas.at(-1) || new Error('sem IA de reserva disponível');
     if (falhas.some(ehTransitorio)) ultimo.transitorio = true;
     throw ultimo;
   }

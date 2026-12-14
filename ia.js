@@ -50,7 +50,7 @@ function criarIAEstacao({ base = __dirname, cfg = {}, porta = PORTA_PADRAO, host
   const rasc = require('./rascunho');
   const estadoLocal = {}; // só o modo; o resto o rascunho guarda sozinho
   const externa = require('./ia-externa').criarIAExterna({ base, cfg, estado: estadoLocal, log });
-  rasc.definirReserva((entrada, sistema) => externa.reserva(entrada, sistema, (t) => log('aviso: ' + String(t).slice(0, 120))));
+  rasc.definirReserva((entrada, sistema, opcoes) => externa.reserva(entrada, sistema, (t) => log('aviso: ' + String(t).slice(0, 120)), opcoes));
   rasc.definirPreferencia(() => externa.assumiu());
   let limite = null, chamadas = 0, ultimaChamada = 0, ultimoErro = '';
   rasc.definirAoLimiteDeUso((e) => { limite = { desde: Date.now(), voltaEm: e.voltaEm }; log('limite do Claude: volta às ' + new Date(e.voltaEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })); });
@@ -139,7 +139,7 @@ function criarIAEstacao({ base = __dirname, cfg = {}, porta = PORTA_PADRAO, host
             const historico = Array.isArray(c.mensagens) && c.mensagens.at(-1)?.role === 'user'
               ? c.mensagens.filter((m) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.content === 'string')
               : [{ role: 'user', content: entrada }];
-            return responderJson(res, 200, { texto: await externa.deepseek([{ role: 'system', content: sistema }, ...historico], { timeoutMs, continuacoes: 0 }), motor: 'deepseek' });
+            return responderJson(res, 200, { texto: await externa.deepseek([{ role: 'system', content: sistema }, ...historico], { timeoutMs, continuacoes: 0, erroSeTruncar: true }), motor: 'deepseek' });
           }
           return responderJson(res, 400, { erro: 'IA inválida' });
         } catch (e) {

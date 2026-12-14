@@ -82,11 +82,11 @@ function criarFinancas({ base, estado, salvarEstado, claude, log = () => {}, meu
     const p = seg().pluggy || {};
     if (!pluggyOk()) throw new Error('Pluggy não configurado');
     if (!chavePluggy || Date.now() > chaveExpira) {
-      const r = await fetch(pluggyBase() + '/auth', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientId: p.clientId, clientSecret: p.clientSecret }) });
+      const r = await fetch(pluggyBase() + '/auth', { signal: AbortSignal.timeout(25000), method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientId: p.clientId, clientSecret: p.clientSecret }) });
       const j = await r.json(); if (!r.ok || !j.apiKey) throw new Error(`Pluggy recusou a chave (${r.status})`);
       chavePluggy = j.apiKey; chaveExpira = Date.now() + 100 * 60000;
     }
-    const r = await fetch(pluggyBase() + caminho, { headers: { 'X-API-KEY': chavePluggy } });
+    const r = await fetch(pluggyBase() + caminho, { signal: AbortSignal.timeout(30000), headers: { 'X-API-KEY': chavePluggy } });
     const j = await r.json(); if (!r.ok) throw new Error(`Pluggy ${r.status}: ${j.message || ''}`);
     return j;
   }

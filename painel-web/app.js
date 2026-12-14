@@ -1670,6 +1670,10 @@ function abaRobo(d, parte) {
       atalho('robo/preferencias', [icone('⚙︎'), el('span', {}, el('strong', {}, 'Preferências'), el('span', { class: 'suave' }, 'Mensagens no chat e tipos de aviso')), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho'),
       atalho('robo/diagnostico', [icone('↻'), el('span', {}, el('strong', {}, 'Diagnóstico'), el('span', { class: 'suave' }, 'Estado dos processos e registros')), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho')),
     dobra('manutencao', 'Manutenção', el('div', { class: 'botoes' }, botaoReiniciar(), ia ? botao(ia.modo === 'deepseek' ? 'Voltar para o Claude' : 'Usar só o DeepSeek', { modo: ia.modo === 'deepseek' ? 'auto' : 'deepseek' }, { rota: '/api/ia' }) : null))));
+  if (d.rotinas?.length) o.push(secao('rotinas', 'Rotinas automáticas', lista(d.rotinas.map((r) =>
+    el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, r.nome), etiqueta(r.situacao || 'Programada', 'neutro')),
+      r.ultima ? el('p', { class: 'suave' }, 'Última execução ' + new Date(r.ultima).toLocaleString('pt-BR')) : null,
+      r.proxima && r.situacao !== 'executando' ? el('p', { class: 'suave' }, 'Próxima ' + new Date(r.proxima).toLocaleString('pt-BR')) : null)))));
   o.push(el('button', { type: 'button', class: 'leve', 'data-foco': 'sair', onclick: async () => {
     try { await api('/api/sair', {}); abrirLogin(); }
     catch (e) {
@@ -2383,7 +2387,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'chat') return [conversas.get(chatEmTela)];
   const s = d.servidor || {};
   return [s.estacao, s.memoria?.total ? Math.round((1 - s.memoria.livre / s.memoria.total) * 100) : null, s.disco, s.nome,
-    s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro,d.metricasWhatsApp,d.entregaAvisos];
+    s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro,d.metricasWhatsApp,d.entregaAvisos,d.rotinas];
 }
 
 function desenhar({ navegar = false } = {}) {

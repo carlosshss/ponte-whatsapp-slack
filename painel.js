@@ -24,7 +24,7 @@ function conferirSenha(senha, reg) {
 }
 
 const fluxo = require('./fluxo');
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
+function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const catalogoDocumentos = require('./painel-documentos').criarCatalogo({base,estado});
   const PASTA = path.join(base, 'painel-web');
@@ -278,6 +278,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       publicadorAtivo=publicacoesChat?.publicadorAtivo?.()??null;
     }catch{publicacoesErro=true;}
     return {
+      rotinas: rotinas(),
       dia, hoje: casa ? casa.hoje({ ...dia, melhorias, /* sem pergunta sobre quem manda dinheiro: entrada não se explica, conta só o saldo */ estacao: servidor.estacao }) : [],
       resumo: { totalMes, projecaoMes: brl(totalMes / Math.max(1, hoje.getDate()) * dm), mes: mAtual },
       meses: ms, porCategoria, combustivel: comb, maisCompra, bemEstar, gastos: gastosDoPainel(p),
@@ -344,8 +345,8 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       if (!reg) return json(res, 503, { erro: 'Defina a senha primeiro: node senha-painel.js' });
       const vaga = login.iniciar(ip);
       if (vaga.espera) return json(res, 429, { erro: `Aguarde ${vaga.espera} s antes de tentar novamente.` }, { 'Retry-After': String(vaga.espera) });
-      const expirarPedido = () => req.destroy();
-      req.setTimeout(8000, expirarPedido);
+      const prazoPedido = setTimeout(() => req.destroy(), 8000);
+      prazoPedido.unref();
       try {
         let corpo;
         try { corpo = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
@@ -356,8 +357,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
         sessoes.set(id, { csrf, criada: Date.now(), ultima: Date.now(), versao: versaoSenha(reg) });
         return json(res, 200, { ok: true }, { 'Set-Cookie': `painel=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSAO_MAX_MS / 1000}${https ? '; Secure' : ''}` });
       } finally {
-        req.removeListener('timeout', expirarPedido);
-        req.setTimeout(0);
+        clearTimeout(prazoPedido);
         vaga.terminar();
       }
     }
