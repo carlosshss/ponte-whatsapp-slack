@@ -243,6 +243,7 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
     const guardar = (itens) => registrar(origem, { ...c, titulo, itens }, em);
     const dica = (itens) => origem && itens.length ? '\nEscreva *mais detalhes* para ver os registros.' : '';
     if(c.tipo==='gastos') {
+      const semData=l.filter(g=>!g||!dataValida(g.dia)).length;
       const registros=l.filter(g=>g&&dataValida(g.dia)&&g.dia>=p.de&&g.dia<=p.ate);
       const itens=registros.filter(g=>centavos(g.valor)!==null);
       const ausentes=registros.length-itens.length;
@@ -257,12 +258,16 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
       let total=0;
       for(const g of itens){const v=centavos(g.valor);total+=v;const k=String(g.cat||'Sem categoria');cats.set(k,(cats.get(k)||0)+v);}
       const top=[...cats].sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,v])=>'• '+k+': '+dinheiro(v/100));
-      const resumo=ausentes&&!itens.length?'Total indisponível':(ausentes?'Subtotal conhecido: ':'')+dinheiro(total/100)+' em '+itens.length+' lançamento(s).';
-      return '*Gastos registrados — '+intervalo+'*\n'+resumo+(top.length?'\n'+top.join('\n'):!ausentes?'\nNenhum gasto registrado nesse período.':'')+
-        (ausentes?'\n'+ausentes+' registro(s) sem valor válido; não incluídos no total.':'')+'\n_Registro consolidado disponível; não é todo o extrato bancário._'+dica(registros);
+      const parcial=ausentes>0||semData>0;
+      const resumo=parcial&&!itens.length?'Total indisponível':(parcial?'Subtotal conhecido: ':'')+dinheiro(total/100)+' em '+itens.length+' lançamento(s).';
+      return '*Gastos registrados — '+intervalo+'*\n'+resumo+(top.length?'\n'+top.join('\n'):!parcial?'\nNenhum gasto registrado nesse período.':'')+
+        (ausentes?'\n'+ausentes+' registro(s) sem valor válido; não incluídos no total.':'')+
+        (semData?'\n'+semData+' registro(s) sem data válida; não foi possível determinar se pertencem ao período.':'')+'\n_Registro consolidado disponível; não é todo o extrato bancário._'+dica(registros);
     }
     if(c.tipo==='agenda') {
-      const itens=l.filter(i=>{if(!i||!i.quando)return false;const q=new Date(i.quando);return Number.isFinite(q.getTime())&&iso(q)>=p.de&&iso(q)<=p.ate;}).sort((a,b)=>new Date(a.quando)-new Date(b.quando));
+      const dataAgendaValida=i=>i&&i.quando&&Number.isFinite(new Date(i.quando).getTime());
+      const semData=l.filter(i=>!dataAgendaValida(i)).length;
+      const itens=l.filter(i=>{if(!dataAgendaValida(i))return false;const q=new Date(i.quando);return iso(q)>=p.de&&iso(q)<=p.ate;}).sort((a,b)=>new Date(a.quando)-new Date(b.quando));
       const linhas = itens.map((i) => {
         const q = new Date(i.quando);
         const quando = br(iso(q)) + (i.temHora !== false ? ' ' + q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ' · Sem horário');
@@ -270,16 +275,17 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
         return { resumo, detalhe: [resumo, i.local, i.repete ? 'Recorrência ' + i.repete : '', i.tipo === 'lembrete' && i.id ? 'Lembrete nº ' + i.id : ''].filter(Boolean).join('\n') };
       });
       guardar(linhas);
-      return '*Agenda registrada — '+intervalo+'*\n'+(linhas.slice(0, 8).map((i) => '• ' + i.resumo).join('\n')||'Nenhum compromisso no período.')+(itens.length>8?'\n+'+(itens.length-8)+' registros.':'')+'\n_Agenda local; eventos não sincronizados podem estar ausentes._'+dica(itens);
+      return '*Agenda registrada — '+intervalo+'*\n'+(linhas.slice(0, 8).map((i) => '• ' + i.resumo).join('\n')||(semData?'Nenhum compromisso com data válida no período.':'Nenhum compromisso no período.'))+(semData?'\n'+semData+' registro(s) sem data válida; agenda parcial.':'')+(itens.length>8?'\n+'+(itens.length-8)+' registros.':'')+'\n_Agenda local; eventos não sincronizados podem estar ausentes._'+dica(itens);
     }
     const itens=l.filter(i=>i&&dataValida(i.data)&&i.data>=p.de&&i.data<=p.ate).sort((a,b)=>a.data.localeCompare(b.data));
-    const completo=itens.every(i=>centavos(i.valor)!==null);
+    const semData=l.filter(i=>!i||!dataValida(i.data)).length;
+    const completo=!semData&&itens.every(i=>centavos(i.valor)!==null);
     const linhas = itens.map((i) => {
       const resumo = [i.nome || 'Conta', br(i.data), centavos(i.valor)!==null ? dinheiro(centavos(i.valor)/100) : 'Valor indisponível'].join(' · ');
       return { resumo, detalhe: [resumo, i.n ? 'Conta nº ' + i.n : '', i.origem === 'chegou' ? 'Valor da fatura recebida' : 'Registro de contas da ponte'].filter(Boolean).join('\n') };
     });
     guardar(linhas);
-    return '*Contas em aberto — '+intervalo+'*\n'+(completo?dinheiro(itens.reduce((s,i)=>s+centavos(i.valor),0)/100):'Total indisponível')+' · '+itens.length+' registro(s).\n'+(linhas.slice(0, 8).map((i) => '• ' + i.resumo).join('\n')||'Nenhuma conta listada nesse período.')+(itens.length>8?'\n+'+(itens.length-8)+' registros.':'')+'\n_Lista do módulo de contas; faturas e financiamentos podem aparecer em separado._'+dica(itens);
+    return '*Contas em aberto — '+intervalo+'*\n'+(completo?dinheiro(itens.reduce((s,i)=>s+centavos(i.valor),0)/100):'Total indisponível')+' · '+itens.length+' registro(s).\n'+(linhas.slice(0, 8).map((i) => '• ' + i.resumo).join('\n')||(semData?'Nenhuma conta com data válida nesse período.':'Nenhuma conta listada nesse período.'))+(semData?'\n'+semData+' registro(s) sem data válida; lista parcial.':'')+(itens.length>8?'\n+'+(itens.length-8)+' registros.':'')+'\n_Lista do módulo de contas; faturas e financiamentos podem aparecer em separado._'+dica(itens);
   }
   function consultarInterna(texto,origem=null) {
     const h=agora();
