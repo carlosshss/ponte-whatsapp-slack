@@ -1173,8 +1173,9 @@ function criarAgente(d) {
         if (!autorizado()) { autorizacoesDiretas.concluir(p,'recusada'); return {situacao:'nao_executado'}; }
         tarefa.iniciarAcao();
         const resultado = await (grupo ? executar(a, []) : contextoResposta.run(contexto, () => executar(a, [])));
-        autorizacoesDiretas.concluir(p, resultado === false || resultado?.entregue === false ? 'indeterminada' : 'atendida');
-        return resultado;
+        const semConfirmacao = resultado === false || resultado?.entregue === false;
+        autorizacoesDiretas.concluir(p, semConfirmacao ? 'indeterminada' : 'atendida');
+        return semConfirmacao ? { situacao: 'parcial' } : resultado;
       } catch (e) {
         autorizacoesDiretas.concluir(p, 'indeterminada');
         throw e;
@@ -1533,20 +1534,22 @@ function criarAgente(d) {
     const contexto = contextoResposta.getStore();
     const direto = !!destinoDoPedido();
     const itens = [];
+    let falhou = false;
     for (const id of ids) {
       const item = d.cofre.pegar(id);
-      if (!item) await noGrupo(`Não achei o item ${id} no cofre.`);
+      if (!item) { falhou = true; await noGrupo(`Não achei o item ${id} no cofre.`); }
       else itens.push(item);
     }
     // textos juntos numa mensagem só
     const textos = itens.filter((i) => i.conteudo || !i.arquivos.length).map((i) => `🗂️ *${i.titulo}*: ${i.conteudo || '(sem texto)'}`);
-    if (textos.length) await noGrupo(textos.join('\n'));
+    if (textos.length) { const r = await noGrupo(textos.join('\n')); if (r?.entregue !== true) falhou = true; }
     for (const item of itens) {
       const cab = `🗂️ *${item.titulo}*`;
       for (const f of item.arquivos) {
         try {
           if (direto) {
             if (!contexto.ativo || typeof contexto.enviarArquivo !== 'function' || !(await contexto.enviarArquivo(f, cab))) {
+              falhou = true;
               await noGrupo('⚠️ Não consegui entregar o arquivo solicitado neste canal. Ele continua no cofre; não foi encaminhado ao grupo.');
               continue;
             }
@@ -1555,9 +1558,10 @@ function criarAgente(d) {
             media.filename = f.nome;
             if (f.mimetype) media.mimetype = f.mimetype;
             const m = await wa.sendMessage(grupoId, media, { caption: `${P} ${cab}`, sendMediaAsDocument: !/^image\//.test(media.mimetype || '') });
-            if (m && m.id) minhas.add(idDe(m));
+            if (m && m.id) minhas.add(idDe(m)); else falhou = true;
           }
         } catch (e) {
+          falhou = true;
           await noGrupo(direto
             ? '⚠️ Não consegui confirmar a entrega do arquivo neste canal (limite de 25 MB). Ele continua no cofre; não encaminhei ao grupo.'
             : erroParaDono(e, { oQue: `mandar o arquivo ${f.nome}`, gravou: 'Ele continua guardado no cofre.', onde: `O arquivo está no seu PC: ${f.caminho}`, tentar: 'Peça de novo para eu mandar.' }));
@@ -1565,6 +1569,7 @@ function criarAgente(d) {
       }
       log(`cofre: solicitação de entrega processada #${item.id}`);
     }
+    return !falhou && itens.length > 0;
   }
 
   // ------------------------------------------------------------- anexos para contatos
