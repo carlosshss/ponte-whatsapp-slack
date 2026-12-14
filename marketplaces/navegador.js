@@ -100,13 +100,14 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
         return conferir();
       },
       html: () => p.html(), url: () => p.url(), conferir,
-      async clicar(seletores) {
+      async clicar(seletores, { autorizado = ()=>true, rotuloExato = null } = {}) {
         for (const sel of [].concat(seletores)) {
           sinal.throwIfAborted();
           const rotulo = String(await p.textoDe(sel) ?? '');
           if (ACAO_FINAL.test(rotulo)) throw erro('ACAO_FINAL', 'A Ponte não confirma pagamento: essa etapa é sua.');
-          if (!rotulo.trim()) continue;
+          if (!rotulo.trim() || (rotuloExato && rotulo.trim()!==rotuloExato)) continue;
           sinal.throwIfAborted();
+          if (!autorizado()) return false;
           if (await p.clicar(sel)) return true;
         }
         return false;
@@ -198,7 +199,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
   // até a homologação dos seletores e da identidade da variante por loja.
   async function adicionarVerificado(loja,item,{autorizado=()=>false}={}) {
     const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
-    if(!cfg?.homologado||!cfg.inventario||!cfg.varianteAnuncio||!cfg.adicionarExato||!autorizado())
+    if(!cfg?.homologado||!cfg.inventario||!cfg.varianteAnuncio||typeof cfg.adicionarExato?.seletor!=='string'||!['Adicionar ao carrinho','Adicionar ao Carrinho','Add to Cart'].includes(cfg.adicionarExato.rotulo)||!autorizado())
       return {ok:false,situacao:'nao_executado'};
     const id=idExterno(item?.url);
     if(id?.loja!==loja||id.id!==item.id||!Number.isInteger(item.qtd)||item.qtd<1||item.qtd>99)return {ok:false};
@@ -209,7 +210,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       // O SKU/variante tem de estar explícito, não inferido a partir do título.
       if(!a||a.sku!==item.variante||a.vendedor!==item.vendedor||a.preco!==item.preco||a.disponivel!==true||!autorizado())return {ok:false};
       if(await p.definirQuantidade(cfg.passos.qtd,item.qtd)!==true||!autorizado())return {ok:false};
-      const clicou=await p.clicar(cfg.adicionarExato);
+      const clicou=await p.clicar(cfg.adicionarExato.seletor,{autorizado,rotuloExato:cfg.adicionarExato.rotulo});
       return {ok:clicou===true&&!(await p.conferir()),situacao:'verificacao_posterior_obrigatoria'};
     });
   }
