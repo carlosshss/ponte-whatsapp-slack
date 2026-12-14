@@ -38,7 +38,7 @@ function tarefasDoEstado(estado, melhorias = [], { dia, conversas = [], encomend
   }
   for (const i of Object.values(estado.pesquisas?.itens || {})) tarefas.push({ id: 'P' + i.n, origem: i.origem && i.origem !== 'grupo' ? 'Pesquisa privada' : 'Pesquisa',
     titulo: i.origem && i.origem !== 'grupo' ? 'Pesquisa ' + i.n : curto(i.tema), situacao: i.situacao, em: i.pronta || i.em || null,
-    ativo: ativo(i.situacao) && i.situacao !== 'pronta', proximo: 'No canal de origem: pesquisa ' + i.n + (i.situacao === 'pronta' ? ' reenviar' : '') });
+    ativo: ativo(i.situacao) && i.situacao !== 'pronta', destino: 'hoje/tarefas/P' + i.n, proximo: 'No canal de origem: pesquisa ' + i.n + (i.situacao === 'pronta' ? ' reenviar' : '') });
   for (const i of melhorias || []) tarefas.push({ id: 'M' + i.id, origem: 'Melhoria', titulo: curto(i.titulo || i.texto), situacao: i.estado,
     em: i.em || null, ativo: !['aplicada','descartada'].includes(i.estado), destino: 'melhorias/' + (['aplicada','descartada'].includes(i.estado) ? 'historico/' + i.id : 'em-andamento/' + i.id) });
   const hoje = new Date(agora).toLocaleDateString('sv-SE');
@@ -82,22 +82,35 @@ function buscar({ q, dia, gastos, melhorias = [], compromissos = [], tarefas = [
   const termos = normalizar(q).split(/\s+/).filter(Boolean);
   if (normalizar(q).length < 2 || !termos.length) return { resultados: [], total: 0 };
   const resultados = [];
-  const incluir = (grupo, tipo, titulo, detalhe, destino, filtro = '', em = null) => {
+  const refValida = v => /^(?:[a-z]{0,2})[1-9]\d{0,14}$/i.test(String(v ?? '')) ? String(v).toUpperCase() : '';
+  const dataBusca = em => {
+    if (typeof em === 'string' && /^\d{4}-\d{2}-\d{2}/.test(em)) return em.slice(8,10)+'/'+em.slice(5,7)+'/'+em.slice(0,4);
+    const d = new Date(em);
+    return em && Number.isFinite(d.getTime()) ? d.toLocaleDateString('pt-BR') : '';
+  };
+  const incluir = (grupo, tipo, titulo, detalhe, destino, filtro = '', em = null, id = '') => {
     titulo = curto(titulo);
     detalhe = curto(detalhe, 180);
-    if (titulo && termos.every((t) => normalizar([titulo, detalhe, tipo].join(' ')).includes(t))) {
-      resultados.push({ grupo, tipo, titulo, detalhe, destino, filtro: curto(filtro, 80), em });
+    const referencia = refValida(id), ref = normalizar(referencia);
+    const texto = normalizar([titulo, detalhe, tipo, referencia, dataBusca(em)].join(' '));
+    const corresponde = termos.every(t => {
+      if (t.startsWith('#')) return !!ref && t.slice(1) === ref;
+      if (termos.length === 1 && /^[wpm][1-9]\d*$/.test(t)) return t === ref;
+      return texto.includes(t);
+    });
+    if (titulo && corresponde) {
+      resultados.push({ grupo, tipo, titulo, detalhe, destino, filtro: curto(filtro, 80), em, ...(referencia ? {referencia} : {}) });
     }
   };
   for (const g of gastos?.itens || []) {
     const titulo = g.desc || g.estab || 'Gasto';
     const id = /^[1-9]\d*$/.test(String(g.id)) ? g.id : '';
-    incluir('dinheiro', 'Gasto', titulo, [g.dia, g.cat, moeda(g.valor), g.estab, g.cartao, g.empresa].filter(Boolean).join(' · '),
-      'dinheiro/gastos' + (id ? '/' + id : ''), id ? '' : titulo, g.dia);
+    incluir('dinheiro', 'Gasto', titulo, [g.dia, g.cat, g.valor == null ? 'Valor indisponível' : moeda(g.valor), g.estab, g.cartao, g.empresa].filter(Boolean).join(' · '),
+      'dinheiro/gastos' + (id ? '/' + id : ''), id ? '' : titulo, g.dia, id);
   }
   for (const [lista, tipo] of [[dia?.contas?.aPagar, 'Conta a pagar'], [dia?.contas?.aReceber, 'Entrada prevista'], [dia?.contas?.feitas, 'Conta registrada']]) {
     for (const i of lista || []) incluir('dinheiro', tipo, i.nome, [i.data, moeda(i.valor)].filter(Boolean).join(' · '),
-      'dinheiro/contas' + (i.n ? '/' + i.n : ''), '', i.data);
+      'dinheiro/contas' + (i.n ? '/' + i.n : ''), '', i.data, i.n);
   }
   for (const i of dia?.estoque || []) incluir('casa', 'Produto', i.nome, [i.marca, i.estado].filter(Boolean).join(' · '), 'casa/estoque', i.nome);
   for (const i of dia?.precos || []) incluir('casa', 'Preço monitorado', i.nome, i.texto || i.tipo, 'casa/precos', i.nome, i.ultimaBusca || null);
@@ -109,17 +122,17 @@ function buscar({ q, dia, gastos, melhorias = [], compromissos = [], tarefas = [
       'casa/carrinho/' + p.id, '', r.em);
   }
   for (const i of melhorias) incluir('tarefas', 'Melhoria', i.titulo || i.texto, '#' + i.id + ' · ' + i.estado,
-    'melhorias/' + (['aplicada', 'descartada'].includes(i.estado) ? 'historico/' : 'em-andamento/') + i.id, '', i.em);
+    'melhorias/' + (['aplicada', 'descartada'].includes(i.estado) ? 'historico/' : 'em-andamento/') + i.id, '', i.em, 'M' + i.id);
   for (const i of compromissos) {
     if (Number.isFinite(new Date(i.quando).getTime())) incluir('agenda', 'Agenda', i.texto,
       [new Date(i.quando).toLocaleDateString('pt-BR'), i.local, i.tipo].filter(Boolean).join(' · '),
-      'hoje/agenda' + (i.id ? '/' + i.id : ''), '', i.quando);
+      'hoje/agenda' + (i.id ? '/' + i.id : ''), '', i.quando, i.id);
   }
   for (const i of tarefas) {
-    if (i.origem !== 'Melhoria') incluir('tarefas', i.origem, i.titulo, i.id + ' · ' + i.situacao, i.destino || 'hoje/tarefas', i.destino ? '' : i.id, i.em);
+    if (i.origem !== 'Melhoria') incluir('tarefas', i.origem, i.titulo, [i.id, i.canal, i.situacao].filter(Boolean).join(' · '), i.destino || 'hoje/tarefas', i.destino ? '' : i.id, i.em, i.id);
   }
   for (const i of documentos) incluir('documentos', i.tipo === 'relatorio' ? 'Relatório' : i.tipo === 'nota' ? 'Nota fiscal' : 'Documento', i.titulo,
-    [i.data, i.situacao, i.formato].filter(Boolean).join(' · '), 'hoje/documentos' + (i.id ? '/' + i.id : ''), i.id ? '' : i.titulo, i.data);
+    [i.data, i.situacao, i.formato].filter(Boolean).join(' · '), 'hoje/documentos' + (i.id ? '/' + i.id : ''), i.id ? '' : i.titulo, i.data, i.id);
   for (const i of avisos) incluir('avisos', 'Notificação', (i.tipos || []).join(' · '), i.situacao,
     'robo/notificacoes', (i.tipos || []).join(' '), i.em);
 
