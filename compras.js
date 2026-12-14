@@ -58,9 +58,16 @@ const rotuloPedido = (s) => ({
   expirado: 'Revisão vencida', cancelado: 'Revisão cancelada',
 })[s] || s;
 
-function criarCompras({ base = null, estado, salvarEstado, mercado, extras, contas, google = null, sessaoLoja = () => null, agora = Date.now }) {
+function criarCompras({ base = null, estado, salvarEstado, mercado, extras, contas, google = null, sessaoLoja = () => null, agora = Date.now, navegador = undefined }) {
   const catalogo = base ? require('./compras-mercado-livre').criarCatalogoMercadoLivre({ base, agora }) : null;
   const comparacoes = new Map();
+  // O serviço de compras é o único dono deste pool; Chromium só abre por pedido explícito.
+  const nav = navegador !== undefined ? navegador : base ? (() => {
+    const { criarNavegador, lancarPuppeteer } = require('./marketplaces/navegador');
+    const limitador = require('./limitador').criarLimitador({ limites: { navegador: 1 }, tamanhoFila: 3, esperaMaximaMs: 30000 });
+    return criarNavegador({ base, lancar: lancarPuppeteer(), limitador, agora });
+  })() : null;
+  const pesquisaLojas = require('./compras-pesquisa').criarPesquisaLojas({ navegador: nav, agora });
   function dados() {
     return estado.compras || { seq: 0, revisao: 0, itens: [] };
   }
@@ -110,7 +117,8 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     return os.sort((a, b) => Number(a.similar) - Number(b.similar) || a.preco - b.preco);
   }
 
-  const acharOferta = (id) => ofertas().find((o) => o.id === id);
+  const ofertasDaOrigem = (origem) => [...ofertas(), ...pesquisaLojas.vigentes(origem)];
+  const acharOferta = (id, origem = null) => ofertasDaOrigem(origem).find((o) => o.id === id);
   const recente = (o, em = agora()) => !!o?.leitura && em - o.leitura < DIA && o.leitura <= em;
   function itensParaEstoque(p, r) {
     const estoque = extras?.listaEstoque() || [];
@@ -199,6 +207,14 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       ofertas: ofertas(termo).slice(0, 20).map((o) => ({ ...o, podeConferir: !!habilitado && catalogo.aceita(o) })),
       links: Object.values(LOJAS).map((l) => ({ nome: l.nome, url: l.busca(termo) })),
     };
+  }
+
+  async function buscarAoVivo(q, origem) {
+    const local = buscar(q);
+    if (!local) return null;
+    const vivo = await pesquisaLojas.pesquisar(local.termo, origem);
+    // Não misturar resultados recém-lidos com ofertas monitoradas nem declará-los equivalentes.
+    return { ...local, ofertasAoVivo: vivo.ofertas, lojasConsultadas: vivo.lojas, motivo: vivo.motivo || null };
   }
 
   async function conferirOferta(id) {
@@ -305,7 +321,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       if (c.acao === 'preparar' && atual.revisao !== Number(c.revisao)) return erro('O carrinho mudou. Atualize antes de continuar.');
       const reposicao = c.acao === 'pedidoRecebido' ? prepararReposicao(atual, c) : [];
       if (!reposicao) return erro('O pedido ou o estoque mudou. Atualize e confirme as quantidades novamente.');
-      const { proximo, ...resultado } = acaoPedido(atual, c, origem, agora(), c.acao === 'autorizar' ? ofertas() : [], {
+      const { proximo, ...resultado } = acaoPedido(atual, c, origem, agora(), c.acao === 'autorizar' ? ofertasDaOrigem(origem) : [], {
         atualizarComprovante: financeiro.atualizarComprovante,
         candidatos: (r) => financeiro.conciliacao(r, financeiro.fontesFinanceiras(estado), atual.pedidos || []).candidatos,
       });
@@ -336,7 +352,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       texto = novos.length + (novos.length === 1 ? ' item importado da reposição.' : ' itens importados da reposição.');
     } else if (c.acao === 'adicionar') {
       if (proximo.itens.length >= LIMITE_ITENS) return erro('O carrinho já tem 50 itens.');
-      const oferta = c.oferta ? acharOferta(c.oferta) : null;
+      const oferta = c.oferta ? acharOferta(c.oferta, origem) : null;
       if (c.oferta && !oferta) return erro('A oferta mudou. Consulte os preços novamente.');
       const nome = oferta?.referencia || limpar(c.nome);
       const qtd = Number(c.qtd);
@@ -358,7 +374,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         proximo.itens[pos] = { ...item, qtd };
         texto = 'Quantidade atualizada.';
       } else if (c.acao === 'escolher') {
-        const oferta = acharOferta(c.oferta);
+        const oferta = acharOferta(c.oferta, origem);
         if (!oferta) return erro('Oferta indisponível. Consulte os preços novamente.');
         if (proximo.itens.some((i) => i.id !== item.id && i.oferta?.url === oferta.url)) return erro('Essa oferta já está no carrinho.');
         proximo.itens[pos] = { ...item, oferta };
@@ -472,7 +488,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos };
+  return { carrinho, buscar, buscarAoVivo, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos };
 }
 
 module.exports = { criarCompras };
