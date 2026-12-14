@@ -601,6 +601,19 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       try { return json(res, 200, { sugestoes: await compras.sugerirPedidos() }); }
       catch { return json(res, 503, { erro: 'Não consegui consultar o Gmail autorizado. Confira a integração e tente novamente.' }); }
     }
+    // P2: pesquisa externa explícita, isolada da leitura síncrona do carrinho e das telas P1.
+    if (url.pathname === '/api/compras/pesquisa' && req.method === 'POST') {
+      if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      let c;
+      try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      if (typeof c?.termo !== 'string' || c.termo.trim().length < 2 || c.termo.length > 120) return json(res, 400, { erro: 'Informe o produto a procurar.' });
+      try {
+        const r = await compras.buscarAoVivo(c.termo, 'painel:' + s.id);
+        if (!sessaoDe(req, lerSenha())) return json(res, 401, { erro: 'Sua sessão expirou.' });
+        return r ? json(res, 200, r) : json(res, 400, { erro: 'Consulta inválida.' });
+      } catch { return json(res, 503, { erro: 'Pesquisa nas lojas indisponível. Utilize as ofertas monitoradas ou os links oficiais.' }); }
+    }
     if (url.pathname === '/api/compras' && req.method === 'GET') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
       const termo = url.searchParams.get('q');
