@@ -13,10 +13,10 @@ function criarCatalogo({base,estado}){
       const dados=JSON.parse(fs.readFileSync(arquivo,'utf8'));
       if(!dados||typeof dados!=='object'||Array.isArray(dados))throw new Error('cache inválido');
       const vistos=new Set(),itens=[];
-      for(const i of Object.values(dados)){
+      for(const i of Object.values(dados).sort((a,b)=>String(b?.lidoEm||'').localeCompare(String(a?.lidoEm||'')))){
         if(!i||typeof i!=='object')continue;
         const nome=curto(i.arquivo)||'Documento sem nome',data=curto(i.lidoEm,40),formato=curto(i.tipo,60);
-        const k=JSON.stringify([nome,data,formato]);if(vistos.has(k))continue;vistos.add(k);
+        const k=/^[a-f0-9]{64}$/.test(i.hash) ? i.hash : JSON.stringify([nome,data,formato]);if(vistos.has(k))continue;vistos.add(k);
         itens.push({tipo:'leitura',titulo:nome,data,formato,situacao:'lido',nota:'Metadados de documento lido; arquivo original não disponível no painel.'});
       }
       cache={chave,itens:itens.sort((a,b)=>String(b.data).localeCompare(String(a.data))).slice(0,150),situacao:'ok'};

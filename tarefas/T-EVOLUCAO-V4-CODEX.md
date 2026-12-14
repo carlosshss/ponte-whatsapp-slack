@@ -99,3 +99,19 @@ As quatro pesquisas usam as páginas oficiais e o estoque de ofertas observado p
 | M04, M05, M10–M14, M16, M18, M19, M21 e M22 | Login, estado, rotinas, ingestão e observabilidade modularizados. Instalação, integração e recuperação reais no S20 ainda precisam de validação. |
 | M07 e C01–C18 | Comparação e checkout assistidos, carrinho e histórico manual ou sugerido pelo Gmail. APIs de checkout e pós-venda, conciliação bancária automática de pedidos e homologação de marketplaces seguem pendentes. |
 | M08 e M25 | Preferências cifradas no chat do painel e registro de entregas. A sincronização de memória entre todos os perfis e canais segue pendente. |
+
+## Jornadas e conferência no dispositivo
+
+| Jornada | Sugestão de entrada | Resultado esperado na validação |
+| --- | --- | --- |
+| Finanças | Quanto gastei hoje? E ontem? Quanto posso gastar até o fim do mês? | Períodos separados e disponibilidade estimada com fonte e data |
+| Casa | O que falta em casa? Mais detalhes | Reposição do estoque registrado e navegação vinculada ao canal |
+| Agenda | Me lembra amanhã de pagar a luz | Mesmo lembrete no WhatsApp e em Hoje › Agenda, com edição e conclusão |
+| Atendimentos | Abrir Hoje › Atendimentos | Situação real e ações vinculadas à revisão que a tela exibiu |
+| Documentos | Arquivo com legenda Resumir ou Nota | Leitura ou lançamento conforme a legenda. Reenvio aparece uma vez na biblioteca por conteúdo |
+| Pesquisa | Pedir uma pesquisa e consultar o ID | Andamento verdadeiro e entrega no canal solicitado |
+| Desenvolvimento | Abrir uma melhoria no Meu ou no painel | Acompanhamento da proposta e do estado de publicação pelos fluxos existentes |
+| Compras | Comparar lojas café; abrir Casa › Carrinho | Comparar preços conhecidos, preparar a revisão e registrar a compra após concluir na loja |
+| Continuidade | Alternar entre os dois números e consultar ou cancelar um pedido | Contextos isolados, cancelamento enquanto na fila e resultado informado na conversa de origem |
+
+A biblioteca passou a reconhecer documentos idênticos por SHA-256. O catálogo anterior continua legível. O hash e o conteúdo da leitura ficam fora das respostas da biblioteca.

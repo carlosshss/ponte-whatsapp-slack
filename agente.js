@@ -851,7 +851,7 @@ function criarAgente(d) {
       if (tratadas.has(idDe(m)) || !['image', 'document'].includes(m.type)) continue;
       const leg = u.normalizarOpcao(m.body || '').replace(/[?!.]+$/, '').trim();
       const pediuLer = !!leg;
-      if (leg && !/^(le|ler|le isso|le essa|le esse|o que (diz|tem|e)( isso| aqui)?|extrai|extrair|transcreve( a)? (imagem|foto)|ocr)$/.test(leg)) continue;
+      if (leg && !/^(le|ler|resume|resuma|resumir|le isso|le essa|le esse|o que (diz|tem|e)( isso| aqui)?|extrai|extrair|transcreve( a)? (imagem|foto)|ocr)$/.test(leg)) continue;
       const L = docs();
       if (!L || !L.legivel(m)) continue;
       tratadas.add(idDe(m));

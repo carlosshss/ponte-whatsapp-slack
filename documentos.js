@@ -7,6 +7,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { createHash } = require('node:crypto');
+const { gravarAtomico } = require('./gravacao-atomica');
 const { perguntarAoClaude, descreverFoto } = require('./rascunho');
 
 const INSTRUCOES_LEITURA = `Você lê documentos recebidos no WhatsApp (PDF, imagem, print, texto) e passa o conteúdo para outro assistente, que está conversando com quem mandou.
@@ -45,15 +47,24 @@ function separar(saida) {
 }
 
 function criarLeitorDeDocumentos({ exeClaude, cfg, log, arquivoCache }) {
-  let cache = {};
-  if (arquivoCache) { try { cache = JSON.parse(fs.readFileSync(arquivoCache, 'utf8')); } catch { /* começa vazio */ } }
+  let cache = Object.create(null), podeGravar = true;
+  if (arquivoCache) {
+    try {
+      const salvo = JSON.parse(fs.readFileSync(arquivoCache, 'utf8'));
+      if (!salvo || typeof salvo !== 'object' || Array.isArray(salvo)) throw new Error('cache inválido');
+      cache = Object.assign(cache, salvo);
+    } catch (e) {
+      podeGravar = e.code === 'ENOENT';
+      if (!podeGravar) log('! documentos: catálogo ilegível preservado; novas leituras ficam em memória');
+    }
+  }
   const lendo = new Map();
 
   function guardar(id, item) {
     cache[id] = item;
     const ids = Object.keys(cache);
     if (ids.length > 300) for (const velho of ids.slice(0, ids.length - 300)) delete cache[velho];
-    if (arquivoCache) { try { fs.writeFileSync(arquivoCache, JSON.stringify(cache)); } catch (e) { log(`! documentos: ${e.message}`); } }
+    if (arquivoCache && podeGravar) { try { gravarAtomico(arquivoCache, JSON.stringify(cache)); } catch (e) { log(`! documentos: ${e.message}`); } }
   }
 
   /** Dá para ler esta mensagem? (documento ou imagem num formato que o Claude lê) */
@@ -79,25 +90,26 @@ function criarLeitorDeDocumentos({ exeClaude, cfg, log, arquivoCache }) {
       if (Buffer.byteLength(media.data, 'base64') > LIMITE_BYTES) throw new Error('arquivo acima do limite de 20 MB');
       const ext = extensaoDe(media.mimetype, media.filename);
       if (!ext) throw new Error(`formato não suportado (${media.mimetype})`);
-      const pronto = (saida, como) => {
-        const item = { ...separar(saida), arquivo: media.filename || '', tipo: media.mimetype, lidoEm: new Date().toISOString() };
+      const buffer = Buffer.from(media.data, 'base64');
+      const hash = createHash('sha256').update(buffer).digest('hex');
+      const pronto = (saida) => {
+        const item = { ...separar(saida), arquivo: media.filename || '', tipo: media.mimetype, hash, lidoEm: new Date().toISOString() };
         guardar(id, item);
-        log(arquivoCache ? `documentos: ${como}: ${item.resumo.slice(0, 100)}` : 'documento direto: leitura concluída');
+        log(arquivoCache ? 'documentos: leitura registrada' : 'documento direto: leitura concluída');
         return item;
       };
       // Foto: primeiro o modelo que lê imagens; se não houver ou falhar, o Claude lê o arquivo, como os demais.
       if (['jpg', 'png', 'webp', 'gif'].includes(ext)) {
-        const descricao = await descreverFoto({ buffer: Buffer.from(media.data, 'base64'), mimetype: `image/${ext}`, legenda: msg.body || '' });
-        if (descricao) return pronto(descricao, 'foto descrita');
+        const descricao = await descreverFoto({ buffer, mimetype: `image/${ext}`, legenda: msg.body || '' });
+        if (descricao) return pronto(descricao);
       }
       const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-doc-'));
       const arq = path.join(pasta, `documento.${ext}`);
-      fs.writeFileSync(arq, Buffer.from(media.data, 'base64'));
-      const inicio = Date.now();
       try {
+        fs.writeFileSync(arq, buffer, { mode: 0o600 });
         const saida = await perguntarAoClaude(exeClaude, cfg.documentoModelo || 'sonnet',
           `Leia o arquivo ${arq} e responda no formato pedido.`, INSTRUCOES_LEITURA, { ferramentas: 'Read', pasta });
-        return pronto(saida, `lido em ${Math.round((Date.now() - inicio) / 1000)}s`);
+        return pronto(saida);
       } finally {
         fs.rmSync(pasta, { recursive: true, force: true });
       }
