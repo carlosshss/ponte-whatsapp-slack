@@ -33,20 +33,41 @@ function abrirEstado(arquivo, padrao) {
     if (e.code !== 'ENOENT' || fs.existsSync(anterior)) throw e;
   }
   const estado = { ...padrao, ...(ultimo === undefined ? {} : validarEstado(ultimo)) };
+  let falha = null, gravacaoIncerta = false;
+
   function gravar() {
-    const atual = JSON.stringify({ ...estado, versaoEsquema: VERSAO });
-    validarEstado(atual);
-    // Não sobrescreve uma edição concorrente ou corrupção detectada durante a execução.
-    let existente;
-    try { existente = fs.readFileSync(arquivo, 'utf8'); }
-    catch (e) { if (e.code !== 'ENOENT') throw e; }
-    if (existente !== ultimo) throw new Error('Estado alterado fora da ponte. Gravação bloqueada.');
-    if (atual === ultimo) return;
-    if (ultimo !== undefined) gravarAtomico(anterior, ultimo);
-    gravarAtomico(arquivo, atual);
-    ultimo = atual;
+    try {
+      if (gravacaoIncerta) throw Object.assign(new Error('A última gravação precisa de verificação.'), { code: 'ESTADO_INCERTO' });
+      const atual = JSON.stringify({ ...estado, versaoEsquema: VERSAO });
+      validarEstado(atual);
+      // Não sobrescreve uma edição concorrente ou corrupção detectada durante a execução.
+      let existente;
+      try { existente = fs.readFileSync(arquivo, 'utf8'); }
+      catch (e) { if (e.code !== 'ENOENT') throw e; }
+      if (existente !== ultimo) throw Object.assign(new Error('Estado alterado fora da ponte. Gravação bloqueada.'), { code: 'ESTADO_ALTERADO' });
+      if (atual === ultimo) return;
+      if (ultimo !== undefined) gravarAtomico(anterior, ultimo);
+      try { gravarAtomico(arquivo, atual); }
+      catch (e) {
+        // A troca do arquivo ocorreu, mas a durabilidade da última versão ainda não está confirmada.
+        if (e.instalado) { gravacaoIncerta = true; e.code = 'ESTADO_INCERTO'; }
+        throw e;
+      }
+      ultimo = atual;
+      falha = null;
+    } catch (e) {
+      const rotulos = {
+        ENOSPC: 'Sem espaço para gravar o estado', EDQUOT: 'Limite de armazenamento atingido',
+        EROFS: 'Armazenamento em somente leitura', EACCES: 'Gravação sem permissão', EPERM: 'Gravação sem permissão',
+        ESTADO_ALTERADO: 'O estado foi alterado fora da Ponte', ESTADO_INCERTO: 'A última gravação precisa de verificação',
+      };
+      falha = { codigo: Object.hasOwn(rotulos, e.code || '') ? e.code : 'ERRO_IO',
+        motivo: rotulos[e.code] || 'Não foi possível gravar o estado', desde: falha?.desde || Date.now() };
+      throw e;
+    }
   }
-  return { estado, gravar };
+  const status = () => falha ? { gravavel: false, ...falha } : { gravavel: true };
+  return { estado, gravar, status };
 }
 
 function recuperar(arquivo) {

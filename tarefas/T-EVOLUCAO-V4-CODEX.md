@@ -5,7 +5,7 @@ Base no GitHub em `f20e8b6`. Os commits desse ponto já incluem alterações de 
 ## Estado, segurança e ingestão
 
 - M04: limite global e por origem no login, verificação scrypt assíncrona com concorrência limitada, revogação ao mudar a senha e proteção CSRF na saída.
-- M05: validação compatível com o estado anterior, cópia da última versão válida e gravação sincronizada. Estado ilegível abre o diagnóstico local em modo degradado e suspende as integrações.
+- M05: validação compatível com o estado anterior, cópia da última versão válida e gravação sincronizada. Estado ilegível abre o diagnóstico local em modo degradado e suspende as integrações. Se a gravação falhar em execução, Diagnóstico mostra a causa e o painel, o balcão de avisos e novas execuções do agendador pausam alterações. Se o arquivo já mudou e a sincronização falhou, a gravação aguarda verificação.
 - M14: novas gravações de credenciais exigem `PONTE_SENHA`. A migração dos arquivos existentes continua explícita por `node cripto.js proteger`.
 - M22: o receptor confirma somente após gravar o evento. Identificadores da Pluggy ou hashes de conteúdo deduplicam entradas. Consumidores usam `chaveIdempotencia` para deduplicar efeitos entre a execução e a gravação do resultado. Com o segredo configurado, eventos assinados de transações solicitam a leitura bancária persistida. O receptor escuta no loopback.
 

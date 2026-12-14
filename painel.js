@@ -25,7 +25,7 @@ function conferirSenha(senha, reg) {
 }
 
 const fluxo = require('./fluxo');
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, integracoes = () => [], memoria = null, cancelarTarefa = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
+function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, integracoes = () => [], statusEstado = () => ({ gravavel: true }), memoria = null, cancelarTarefa = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const { criarCatalogo, chaveNotaPainel } = require('./painel-documentos');
   const catalogoDocumentos = criarCatalogo({ base, estado });
@@ -305,7 +305,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       publicadorAtivo=publicacoesChat?.publicadorAtivo?.()??null;
     }catch{publicacoesErro=true;}
     return {
-      rotinas: rotinas(), integracoes: integracoes(), auditoria: auditoria.listar(),
+      estadoDisco: statusEstado(), rotinas: rotinas(), integracoes: integracoes(), auditoria: auditoria.listar(),
       diagnostico: medicao ? { ...medicao, processos: undefined } : null,
       dia, hoje: casa ? casa.hoje({ ...dia, melhorias, /* sem pergunta sobre quem manda dinheiro: entrada não se explica, conta só o saldo */ estacao: servidor.estacao }) : [],
       resumo: { totalMes, projecaoMes: brl(totalMes / Math.max(1, hoje.getDate()) * dm), mes: mAtual },
@@ -394,6 +394,9 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     const s = sessaoDe(req, reg);
     if (url.pathname === '/api/sessao') return json(res, 200, { logado: !!s, csrf: s ? s.csrf : null, semSenha: !reg, segundoFator: login.segundoFator });
     if (!s) return json(res, 401, { erro: 'entre com a senha' });
+    if (req.method === 'POST' && url.pathname !== '/api/sair' && !statusEstado().gravavel) {
+      return json(res, 503, { erro: 'A gravação de dados está indisponível. Confira Robô › Diagnóstico.' });
+    }
     const confirmado = (c) => {
       if (!sensivel(url.pathname, c)) return true;
       if (reautenticacao.consumir(s.id, req.headers['x-ponte-reautenticacao'], url.pathname, c)) return true;

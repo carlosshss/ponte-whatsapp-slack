@@ -1885,7 +1885,13 @@ function diagnosticoRobo(d) {
   const m = d.diagnostico;
   const fonte = (v, unidade) => numeroDisponivel(v) ? v + unidade : 'Indisponível';
   const historico = m?.historico?.slice(-12).reverse();
+  const armazenamento = d.estadoDisco;
   return secao('diagnostico', 'Diagnóstico',
+    armazenamento && !armazenamento.gravavel ? el('div', { class: 'destaque', role: 'status' },
+      el('strong', {}, armazenamento.motivo),
+      el('p', {}, 'As ações do painel e as rotinas estão pausadas desde ' + quandoLeitura(armazenamento.desde) + '.'),
+      el('p', {}, 'No S20, confira o armazenamento e use o comando de diagnóstico do estado.'),
+      el('code', {}, 'node estado-disco.js verificar')) : null,
     m ? el('div', { class: 'resumo-areas' }, ...[
       ['CPU', fonte(m.cpu, '%')], ['Temperatura da bateria', fonte(m.temperatura, ' °C')],
       ['Interfaces ativas', fonte(m.rede, '')],
@@ -3045,7 +3051,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'robo' && parte === 'integracoes') return [d.integracoes, conexaoMercadoLivre];
   const s = d.servidor || {};
   return [s.estacao, s.memoria?.total ? Math.round((1 - s.memoria.livre / s.memoria.total) * 100) : null, s.disco, s.nome,
-    s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro, d.metricasWhatsApp, d.entregaAvisos, d.rotinas, d.integracoes, d.auditoria, d.autorizacoes, d.diagnostico];
+    s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro, d.metricasWhatsApp, d.entregaAvisos, d.rotinas, d.integracoes, d.auditoria, d.autorizacoes, d.diagnostico, d.estadoDisco];
 }
 
 function desenhar({ navegar = false } = {}) {

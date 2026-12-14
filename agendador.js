@@ -3,7 +3,7 @@
 const SEGUNDO = 1000;
 const MINUTO = 60 * SEGUNDO;
 
-function criarAgendador({ estado, salvarEstado, log, agora = Date.now }) {
+function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel = () => true }) {
   const historico = (estado.rotinas ||= {});
   const rotinas = [];
   const ocupados = new Set();
@@ -73,6 +73,7 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now }) {
   }
 
   function tique() {
+    if (!gravavel()) return;
     for (const job of rotinas) {
       if (ocupados.size >= 2) break;
       if (ocupados.has(job.fila) || agora() < job.r.proxima) continue;
