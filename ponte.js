@@ -405,6 +405,8 @@ async function comandoGrupoReal(t, bruto, origemPesquisa = null) {
   if (consultaPeriodo) return consultaPeriodo;
   // frase do dia a dia ("quanto gastei esse mês?", "como estão as melhorias?") vira o comando de verdade (intencoes.js)
   const via = require('./intencoes').traduzir(orig);
+  const guias = require('./guias-whatsapp');
+  if (guias.melhoriaRestrita(t, origemPesquisa) || (via && guias.melhoriaRestrita(via, origemPesquisa))) return guias.REDIRECIONAR_MELHORIAS;
   if (via && via !== t) return comandoGrupoReal(via, via, origemPesquisa);
   const suave = orig.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[?!.]+\s*$/, '').trim();
   const semEmoji = suave.replace(/\p{Extended_Pictographic}|\u200d|\ufe0f/gu, '').replace(/\s+/g, ' ').trim();
@@ -2575,6 +2577,13 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
       if (origem && agente) {
         const pedido = agente.comandoPedidoDireto(texto, origem, cfg.avisosOperacoes !== true);
         if (pedido) return pedido;
+        if (texto === 'autorizacoes pendentes' || texto === 'pesquisas') {
+          if (cfg.avisosOperacoes !== true) return 'Esta consulta está desativada no balcão. Use o grupo Meu.';
+          const autorizado = () => origem === avisos?.origemPesquisa() && !!avisos?.pronto();
+          if (!autorizado()) return 'Canal indisponível. Nenhuma consulta foi iniciada.';
+          if (texto === 'autorizacoes pendentes') return agente.confirmacaoDireta(texto, t => avisos.entregarPesquisaDireta(origem,t), origem, autorizado);
+          return agente.comandoPesquisaDireta(texto, origem) || 'Nenhuma consulta disponível.';
+        }
         const tipo = tipoDaConsultaBancaria(texto);
         if (tipo) {
           const autorizado = () => origem === avisos?.origemPesquisa() && !!avisos?.pronto();
@@ -2605,6 +2614,9 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
       perfis: () => agente.peloMenu.perfis(), contatosResolver: () => agente.peloMenu.contatos(), conversas: () => agente.peloMenu.conversas(),
       procurarContato: (q) => agente.peloMenu.procurar(q), comecarConversa: (p) => agente.peloMenu.comecar(p),
       ...Object.fromEntries(['decidir', 'orientar', 'pausar', 'continuar', 'encerrar', 'ultimas'].map((k) => [k, (...a) => agente.peloMenu[k](...a)])),
+      operacoesDocumentos: () => cfg.avisosOperacoes === true && !!agente,
+      guiaDocumentos: () => require('./guias-whatsapp').guia('documentos', { privado: true, operacoes: cfg.avisosOperacoes === true && !!agente }),
+      guiaMelhorias: () => require('./guias-whatsapp').guia('melhorias', { privado: true }),
       identidadeMenu: () => avisos?.origemPesquisa(),
       enviarMenuTexto: (origem, texto) => avisos?.entregarPesquisaDireta(origem, texto) ?? false,
       tiposAviso: () => avisos.tipos(),
