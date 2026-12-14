@@ -247,7 +247,7 @@ function lancarPuppeteer({ executavel = process.env.NAVEGADOR || (process.env.PR
         textoDe: (sel) => pagina.$eval(sel, (e) => (e.innerText || e.value || '').trim()).catch(() => null),
         clicar: async (sel) => { const e = await pagina.$(sel).catch(() => null); if (!e) return false; await e.click(); await new Promise((ok) => setTimeout(ok, 1500)); return true; },
         definirQuantidade: async (sel, qtd) => pagina.$eval(sel, (e, v) => { e.value = String(v); e.dispatchEvent(new Event('change', { bubbles: true })); return e.value===String(v); }, qtd).catch(() => false),
-        contar: async (sel) => (await pagina.$(sel).catch(() => [])).length,
+        contar: async (sel) => (await pagina.$$(sel).catch(() => [])).length,
         lerInventario: async (spec,loja) => {
           if(!['linha','vazio','link','vendedor','variante','quantidade','preco'].every(k=>typeof spec[k]==='string'&&spec[k]))return null;
           const bruto=await pagina.evaluate(s=>{
@@ -259,8 +259,8 @@ function lancarPuppeteer({ executavel = process.env.NAVEGADOR || (process.env.PR
           },spec).catch(()=>null);
           if(!Array.isArray(bruto))return null;
           const linhas=bruto.map(i=>{
-            const id=idExterno(i.link);const qtd=/^\\d{1,2}$/.test(i.quantidade||'')?Number(i.quantidade):null;
-            const preco=/^R\\$\\s*\\d{1,3}(?:\\.\\d{3})*,\\d{2}$|^R\\$\\s*\\d+,\\d{2}$/.test(i.preco||'')?Math.round(Number(i.preco.replace(/[^\\d,]/g,'').replace(',','.'))*100):null;
+            const id=idExterno(i.link);const qtd=/^\d{1,2}$/.test(i.quantidade||'')?Number(i.quantidade):null;
+            const preco=/^R\$\s*\d{1,3}(?:\.\d{3})*,\d{2}$|^R\$\s*\d+,\d{2}$/.test(i.preco||'')?Math.round(Number(i.preco.replace(/[^\d,]/g,'').replace(',','.'))*100):null;
             return id?.loja===loja&&i.vendedor&&i.variante&&qtd>0&&preco>0?{id:id.id,vendedor:i.vendedor,variante:i.variante,qtd,preco}:null;
           });
           return linhas.every(Boolean)?linhas:null;
