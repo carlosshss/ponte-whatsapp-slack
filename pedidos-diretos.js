@@ -100,14 +100,16 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
             j.ok(null);
             continue;
           }
+          let barreiraConfirmada = false;
           const iniciarEfeito = () => {
             j.controle.signal.throwIfAborted();
             j.cancelavel = false;
             delete j.item.cancelavel;
-            if (!j.item.efeitoIniciado) {
+            if (!barreiraConfirmada) {
               j.item.efeitoIniciado = true;
               // A barreira precisa estar no disco antes de permitir o efeito; na dúvida, falha fechado.
               if (!salvar(true)) throw new Error('Não foi possível registrar o início da ação.');
+              barreiraConfirmada = true;
             }
           };
           const r = await j.executar(j.responder, {
@@ -265,7 +267,13 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     const linha = (i) => '• *' + i.id + '* · ' + (ROTULO_TIPO[i.tipo] || 'Pedido') + ' · ' +
       (i.cancelamentoPendente ? 'cancelamento solicitado; aguardando interrupção' : ROTULO[i.situacao] || 'desconhecido');
     if (/^(?:pedidos ativos|tarefas ativas|o que esta rodando|o que estou aguardando)$/.test(t)) {
-      const ativos=meus.filter(i=>['fila','rodando','retomavel','aguardando_autorizacao'].includes(i.situacao));
+      const historico=Array.isArray(estado.historicoAutorizacoes)?estado.historicoAutorizacoes:[];
+      const ativos=meus.filter(i=>{
+        if (['fila','rodando','retomavel'].includes(i.situacao)) return true;
+        if (i.situacao!=='aguardando_autorizacao') return false;
+        const vinculadas=historico.filter(a=>a.pedido===i.id);
+        return !vinculadas.length || vinculadas.some(a=>a.situacao==='consumida'||(a.situacao==='pendente'&&a.ate>agora()));
+      });
       return ativos.length?'*Pedidos ativos desta conversa*\n'+ativos.slice(-12).reverse().map(linha).join('\n')+'\nConsulte o ID para ver o próximo passo.':'Nenhum pedido ativo nesta conversa.';
     }
     if (/^(?:cancelar|cancela|retomar|continuar) (?:aquele|esse|o ultimo) pedido$/.test(t)) {
