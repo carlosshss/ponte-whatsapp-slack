@@ -77,6 +77,20 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
   const C = (estado.compromissos = estado.compromissos || { itens: [], seq: 0 });
   C.itens = C.itens || [];
 
+  const agendamentosEmEnvio = new Set();
+
+  function retirarAgendamento(it) {
+    if (agendamentosEmEnvio.has(it)) return { ok: false, texto: 'O envio está em andamento. Atualize a agenda para ver o resultado.' };
+    const anterior = C.itens;
+    C.itens = anterior.filter((i) => i !== it);
+    try { salvarEstado(true); }
+    catch {
+      C.itens = anterior;
+      return { ok: false, texto: 'Não consegui atualizar a agenda. Tente novamente.' };
+    }
+    return { ok: true, texto: it.envioIndeterminado ? 'Acompanhamento encerrado. Confira a conversa para saber se a mensagem saiu.' : 'Agendamento cancelado.' };
+  }
+
   const agendaAutorizada = resolverAgendamento ? require('./autorizacoes-diretas').criarAutorizacoesDiretas({
     estado, salvarEstado, campo: 'autorizacoesAgendaCifradas', agora: relogio,
   }) : null;
@@ -268,7 +282,9 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
   }
 
   function revisao(it) {
-    return createHash('sha256').update(JSON.stringify([it.id, it.quando, it.texto, it.temHora, it.repete, it.local])).digest('hex');
+    const dados = [it.id, it.quando, it.texto, it.temHora, it.repete, it.local];
+    if (it.tipo === 'agendada') dados.push(it.para, it.destinatario, it.envioIndeterminado);
+    return createHash('sha256').update(JSON.stringify(dados)).digest('hex');
   }
 
   function proxima(it) {
@@ -334,28 +350,37 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
         continue;
       }
       if (it.tipo === 'agendada') {
-        if (d > agora) continue;
-        if (it.envioIndeterminado) continue;
-        if (it.destinatario && resolverAgendamento?.(it.para) !== it.destinatario) {
-          it.envioIndeterminado = 'destinatário alterado';
-          salvarEstado(true);
-          await dizer('⚠️ O destinatário de uma mensagem agendada mudou. Revise a agenda.');
+        if (d > agora || it.envioIndeterminado || !C.itens.includes(it)) continue;
+        if (resolverAgendamento && (!it.destinatario || resolverAgendamento(it.para) !== it.destinatario)) {
+          it.envioIndeterminado = it.destinatario ? 'destinatário alterado' : 'destinatário não confirmado';
+          try { salvarEstado(true); }
+          catch { delete it.envioIndeterminado; continue; }
+          await dizer('⚠️ O destinatário de uma mensagem agendada precisa de nova confirmação. Revise a agenda.');
           continue;
         }
         it.envioIndeterminado = 'envio iniciado';
-        salvarEstado(true);
+        try { salvarEstado(true); }
+        catch {
+          delete it.envioIndeterminado;
+          log('! mensagem agendada: não consegui gravar o início do envio');
+          continue;
+        }
+        agendamentosEmEnvio.add(it);
         try {
           const aceito = await enviarContato(it.para, it.texto, it.destinatario);
           if (aceito === false) throw new Error('transporte indisponível');
+          const anterior = C.itens;
+          const estadoAnterior = { ...it };
           const p = proxima(it);
           if (p) { it.quando = p.toISOString(); it.avisados = []; delete it.envioIndeterminado; }
           else C.itens = C.itens.filter((x) => x !== it);
-          salvarEstado(true);
+          try { salvarEstado(true); }
+          catch (e) { C.itens = anterior; Object.assign(it, estadoAnterior); throw e; }
           await dizer('📤 Mensagem agendada aceita pelo WhatsApp para ' + it.para + '.');
         } catch (e) {
           log('! mensagem agendada: envio sem confirmação');
           await dizer('⚠️ Resultado da mensagem agendada para ' + it.para + ' desconhecido. Confira a conversa antes de tentar de novo.');
-        }
+        } finally { agendamentosEmEnvio.delete(it); }
         continue;
       }
       // avisos por dia (prazo/manutenção/aniversário), a partir das 09:00
@@ -481,7 +506,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
         const q = new Date(it.quando);
         return {
           id: it.id, tipo: it.tipo, quando: it.quando, dia: dia(q), hora: it.temHora === false ? '' : hm(q),
-          texto: it.texto, situacao: it.envioIndeterminado || null, local: it.local || '', repete: it.repete || '', diaRecorrente: it.diaRecorrente || q.getDate(),
+          texto: it.texto, situacao: agendamentosEmEnvio.has(it) ? 'enviando' : it.envioIndeterminado || null, local: it.local || '', repete: it.repete || '', diaRecorrente: it.diaRecorrente || q.getDate(),
           temHora: it.temHora !== false, google: !!it.eventoId, revisao: revisao(it),
         };
       }).sort((a, b) => a.quando.localeCompare(b.quando));
@@ -494,6 +519,11 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
       if (c.revisao !== silencioPainel().revisao) return erro('O horário mudou. Atualize a agenda e confira novamente.');
       if (typeof c.ligado !== 'boolean') return erro('Escolha se o horário ficará ativo.');
       return mudarSilencio(c.ligado, c.de, c.ate);
+    }
+    if (c.acao === 'agendaRetirarEnvio') {
+      const it = C.itens.find((i) => i.tipo === 'agendada' && i.id === Number(c.id));
+      if (!it || revisao(it) !== c.revisao) return erro('O agendamento mudou. Atualize a agenda e confira novamente.');
+      return retirarAgendamento(it);
     }
     const repete = c.repete === undefined ? undefined : String(c.repete);
     if (repete !== undefined && !['', 'diario', 'semanal', 'mensal', 'anual'].includes(repete)) return erro('Escolha uma frequência válida.');
@@ -546,6 +576,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     if ((m = t.match(/^(?:apaga|apagar|remove|cancela)\s+(?:compromisso\s+)?(\d+)$/))) {
       const it = C.itens.find((x) => x.id === Number(m[1]));
       if (!it) return null;
+      if (it.tipo === 'agendada') return retirarAgendamento(it).texto;
       if (it.tipo === 'lembrete') encerrar(it); else { C.itens = C.itens.filter((x) => x !== it); salvarEstado(); }
       return `🗑️ Removido: ${descricao(it)}`;
     }

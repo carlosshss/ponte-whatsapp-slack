@@ -2718,15 +2718,20 @@ function abaAgenda(id) {
     const hora = i.tipo === 'lembrete' || i.tipo === 'agendada' ? i.hora || 'Sem horário' : '';
     const metadados = [data, hora, i.local, i.repete ? REPETICOES[i.repete] || 'Repete ' + i.repete : '', i.google ? 'Possui evento no Google Agenda' : ''].filter(Boolean);
     const acao = { id: i.id, revisao: i.revisao };
+    const estadosDeEnvio = { 'envio iniciado': 'Resultado do envio desconhecido', 'destinatário alterado': 'Destinatário alterado',
+      'destinatário não confirmado': 'Destinatário precisa de confirmação', enviando: 'Envio em andamento' };
     return el('article', { class: 'item agenda-registro', id: i.previsao ? null : 'agenda-registro-' + i.id, tabindex: '-1' },
       el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.texto), etiqueta(rotulos[i.tipo] || 'Compromisso', 'neutro')),
       el('p', { class: 'suave' }, metadados.join(' · ')),
-      i.situacao ? etiqueta(i.situacao === 'envio iniciado' ? 'Resultado do envio desconhecido' : 'Destinatário alterado', 'aviso') : null,
+      i.situacao ? etiqueta(estadosDeEnvio[i.situacao] || i.situacao, 'aviso') : null,
       i.previsao ? atalho('hoje/agenda/' + i.id, 'Abrir lembrete recorrente') :
       i.tipo === 'lembrete' ? el('div', {}, el('div', { class: 'botoes' },
         botao('Marcar como feito', { acao: 'agendaFeito', ...acao }, { rota: '/api/agenda' }),
         botao('Cancelar lembrete', { acao: 'agendaCancelar', ...acao }, { rota: '/api/agenda', pergunta: 'Cancelar o lembrete “' + i.texto + '”?' })),
-      dobra('agenda-editar-' + i.id, 'Editar lembrete', camposLembrete(i))) : null);
+      dobra('agenda-editar-' + i.id, 'Editar lembrete', camposLembrete(i))) :
+      i.tipo === 'agendada' && i.situacao !== 'enviando' ? botao(i.situacao ? 'Encerrar acompanhamento' : 'Cancelar agendamento',
+        { acao: 'agendaRetirarEnvio', ...acao }, { rota: '/api/agenda', extra: { disabled: erro },
+          pergunta: i.situacao ? 'Encerrar o acompanhamento desta mensagem?' : 'Cancelar este agendamento de envio?' }) : null);
   };
   const aviso = erro ? el('div', { class: 'cartao' }, vazio('Não consegui atualizar a agenda. Os registros abaixo são da última leitura.'), retry) : null;
   if (id) {
