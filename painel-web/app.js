@@ -2,10 +2,10 @@
 // Todo texto vindo da ponte entra por textContent (nunca innerHTML): nomes de produtos vêm da internet/OCR.
 const raiz = document.getElementById('raiz'), recado = document.getElementById('recado');
 let csrf = '', D = null, emAcao = false;
-const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['melhorias', '✧', 'Melhorias'], ['chat', '💬', 'Chat'], ['robo', '⚙︎', 'Robô']];
+const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['melhorias', '✧', 'Melhorias'], ['chat', '💬', 'Chat'], ['arvore', '🌳', 'Árvore'], ['robo', '⚙︎', 'Robô']];
 const DESTINOS = {
   hoje: ['atalhos', 'pendencias', 'agenda'], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco'], casa: ['lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras'],
-  melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], robo: ['conexao', 'preferencias', 'diagnostico'],
+  melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico'],
 };
 function destinoAtual() {
   const [aba, parte, id] = location.hash.slice(1).split('/');
@@ -1137,6 +1137,62 @@ function cartaoMelhoria(x) {
       })));
 }
 
+function abaArvoreRoteada(d, parte) {
+  return abaArvore(d);
+}
+/** Etapas do desenvolvimento de uma melhoria, na ordem em que o dono acompanha. */
+const ETAPAS_ARVORE = [
+  ['pedido', 'Pedido enviado', ['debate', 'fazendo', 'pronta', 'falhou', 'aplicada', 'descartada']],
+  ['conversa', 'Conversa e plano', ['debate', 'fazendo', 'pronta', 'falhou', 'aplicada', 'descartada']],
+  ['implementacao', 'Implementação', ['fazendo', 'pronta', 'falhou', 'aplicada']],
+  ['testes', 'Testes', ['pronta', 'aplicada']],
+  ['publicacao', 'Publicação', ['aplicada']],
+  ['no-ar', 'No ar', ['aplicada']],
+];
+/** Em que etapa a melhoria está: índice da última etapa alcançada. */
+function etapaDaMelhoria(x) {
+  if (x.estado === 'aplicada') return ETAPAS_ARVORE.length - 1;
+  if (x.estado === 'pronta') return 3;
+  if (x.estado === 'fazendo') return 2;
+  if (x.estado === 'falhou') return 2;
+  return 1;
+}
+function ramoArvore(x, atual) {
+  const ate = etapaDaMelhoria(x);
+  const itens = ETAPAS_ARVORE.map(([chave, nome], i) => {
+    const feito = i <= ate, agora = i === ate && x.estado !== 'aplicada';
+    return el('li', { class: 'arvore-etapa' + (feito ? ' feito' : '') + (agora ? ' agora' : '') + (i === atual ? ' foco' : '') },
+      el('span', { class: 'arvore-marca', 'aria-hidden': 'true' }, feito ? (agora ? '◐' : '●') : '○'),
+      el('span', { class: 'arvore-nome' }, nome));
+  });
+  return el('li', { class: 'arvore-ramo' },
+    el('div', { class: 'arvore-ramo-topo' },
+      el('span', { class: 'suave' }, '#' + x.id),
+      etiqueta(x.rotulo || x.estado, x.esperaVoce ? 'atencao' : 'info')),
+    el('div', { class: 'arvore-ramo-titulo' }, x.titulo || x.texto || 'Melhoria ' + x.id),
+    el('ol', { class: 'arvore-etapas' }, itens));
+}
+function abaArvore(d) {
+  const l = (d.melhorias || []).slice().sort((a, b) => b.id - a.id);
+  const abertas = l.filter((x) => !['aplicada', 'descartada'].includes(x.estado));
+  const noAr = l.filter((x) => x.estado === 'aplicada').slice(0, 6);
+  const arvore = el('div', { class: 'arvore-painel' },
+    el('section', { class: 'arvore-coluna', 'aria-labelledby': 'arvore-titulo' },
+      el('h2', { id: 'arvore-titulo' }, 'Desenvolvimento'),
+      abertas.length
+        ? el('ol', { class: 'arvore-ramos' }, abertas.map((x) => ramoArvore(x)))
+        : el('p', { class: 'suave' }, 'Nenhuma melhoria em andamento. Peça uma em Melhorias › Novo pedido.'),
+      noAr.length ? el('div', { class: 'arvore-no-ar' },
+        el('h3', {}, 'No ar'),
+        el('ul', { class: 'arvore-lista-no-ar' }, noAr.map((x) => el('li', {},
+          el('span', { class: 'arvore-marca', 'aria-hidden': 'true' }, '●'),
+          el('span', {}, '#' + x.id + ' ' + (x.titulo || x.texto || 'Melhoria ' + x.id)))))) : null),
+    el('section', { class: 'arvore-chat', 'aria-labelledby': 'arvore-chat-titulo' },
+      el('h2', { id: 'arvore-chat-titulo' }, 'Chat'),
+      el('p', { class: 'suave' }, 'Converse com a IA sobre o que está sendo desenvolvido. O histórico fica em Chat.'),
+      el('div', { class: 'arvore-chat-atalho' }, atalho('chat/claude', 'Abrir o chat', 'bt'))));
+  return [cabecalho('Árvore', 'Acompanhe o desenvolvimento e a publicação ao lado do chat.'), arvore];
+}
 function abaMelhorias(d, parte, id) {
   const l = d.melhorias || [];
   const abertas = l.filter((x) => !['aplicada', 'descartada'].includes(x.estado)).sort((a, b) => b.id - a.id);
@@ -1164,6 +1220,64 @@ function abaMelhorias(d, parte, id) {
       el('div', { class: 'botoes' }, atalho('melhorias/novo-pedido', 'Pedir melhoria', 'bt on'), encerradas.length ? atalho('melhorias/historico', 'Ver histórico') : null)) : null)];
 }
 const botaoReiniciar = (classe = '') => botao('Reiniciar o robô', {}, { rota: '/api/reiniciar', classe, pergunta: 'O robô faz os testes, reinicia e fica uns 2 minutos fora do ar. Pode ser agora?' });
+
+// ---------- Árvore de acompanhamento ----------
+// Cada pedido de melhoria vira um galho: desenvolvimento → publicação → no ar.
+// Os estados vêm de d.melhorias (estado) e d.publicacoes (situacao), sem inventar dado novo.
+const FASES_ARVORE = [
+  ['pedido', 'Pedido', 'recebido'],
+  ['desenvolvimento', 'Desenvolvimento', 'em andamento'],
+  ['testes', 'Testes', 'conferindo'],
+  ['publicacao', 'Publicação', 'enviando'],
+  ['no-ar', 'No ar', 'publicado'],
+];
+const ESTADO_MELHORIA_FASE = {
+  debate: 'desenvolvimento', fazendo: 'desenvolvimento', pronta: 'testes', falhou: 'desenvolvimento',
+  aplicada: 'publicacao', descartada: 'pedido',
+};
+const SITUACAO_PUBLICACAO_FASE = {
+  fila: 'publicacao', integrando: 'publicacao', testando: 'testes', publicando: 'publicacao',
+  publicada: 'no-ar', conflito: 'publicacao', falhou: 'publicacao', rejeitada: 'publicacao',
+};
+const TOM_FASE = { pedido: 'neutro', desenvolvimento: 'aviso', testes: 'aviso', publicacao: 'aviso', 'no-ar': 'bom' };
+function faseDoPedido(m, pub) {
+  if (pub && SITUACAO_PUBLICACAO_FASE[pub.situacao]) return SITUACAO_PUBLICACAO_FASE[pub.situacao];
+  return ESTADO_MELHORIA_FASE[m.estado] || 'pedido';
+}
+function galhoArvore(m, pub) {
+  const fase = faseDoPedido(m, pub);
+  const indice = FASES_ARVORE.findIndex(([k]) => k === fase);
+  const passos = FASES_ARVORE.map(([k, nome], i) => {
+    const feito = i < indice, atual = i === indice;
+    return el('li', { class: 'arvore-passo' + (feito ? ' feito' : '') + (atual ? ' atual' : ''), 'aria-current': atual ? 'step' : null },
+      el('span', { class: 'arvore-marca', 'aria-hidden': 'true' }, feito ? '✓' : atual ? '●' : '○'),
+      el('span', { class: 'arvore-nome' }, nome));
+  });
+  const detalhe = pub && pub.texto ? pub.texto : (m.resumo || '');
+  return el('li', { class: 'arvore-galho' },
+    el('div', { class: 'arvore-cabeca' },
+      el('span', { class: 'arvore-id' }, '#' + m.id),
+      el('span', { class: 'arvore-assunto' }, String(m.titulo || m.texto || 'Pedido ' + m.id).slice(0, 90)),
+      etiqueta(FASES_ARVORE[indice] ? FASES_ARVORE[indice][1] : 'Pedido', TOM_FASE[fase] || 'neutro')),
+    el('ol', { class: 'arvore-passos', 'aria-label': 'Etapas do pedido ' + m.id }, passos),
+    detalhe ? el('p', { class: 'suave arvore-detalhe' }, String(detalhe).slice(0, 200)) : null);
+}
+function abaArvore(d) {
+  const melhorias = (d.melhorias || []).slice().sort((a, b) => b.id - a.id);
+  const pubs = new Map((d.publicacoes || []).map((p) => [p.id, p]));
+  const porMelhoria = new Map();
+  for (const p of d.publicacoes || []) if (p.melhoria) porMelhoria.set(p.melhoria, p);
+  const galhos = melhorias.map((m) => galhoArvore(m, porMelhoria.get(m.id) || pubs.get(m.id)));
+  const noAr = (d.publicacoes || []).filter((p) => p.situacao === 'publicada').length;
+  return [cabecalho('Árvore de acompanhamento', 'Cada pedido cresce do pedido até o ar.'),
+    secao('arvore', 'Desenvolvimento e publicação',
+      el('div', { class: 'arvore-resumo' },
+        el('span', {}, quantidade(melhorias.length, 'pedido', 'pedidos')),
+        el('span', {}, quantidade(noAr, 'publicado no ar', 'publicados no ar'))),
+      galhos.length ? el('ul', { class: 'arvore' }, galhos)
+        : el('div', { class: 'cartao' }, vazio('Nenhum pedido ainda. Peça uma melhoria para começar a árvore.'),
+          el('div', { class: 'botoes' }, atalho('melhorias/novo-pedido', 'Pedir melhoria', 'bt on'))))];
+}
 
 // ---------- Robô ----------
 const NOMES_CHAT = {
@@ -1551,7 +1665,7 @@ async function enviarChat(ia, caixa, contexto, modo = 'conversa') {
 let buscaAtual = null, logo = null, ultimaLeitura = null, falhaLeitura = false, registro = null;
 let consultaEmVoo = '', repetirLeitura = false;
 let telaAtual = '';
-const telas = { hoje: abaHoje, dinheiro: dinheiroComAtalhos, casa: abaCasa, melhorias: abaMelhorias, chat: abaChat, robo: abaRobo };
+const telas = { hoje: abaHoje, dinheiro: dinheiroComAtalhos, casa: abaCasa, melhorias: abaMelhorias, chat: abaChat, arvore: abaArvore, robo: abaRobo };
 
 const SECOES_DINHEIRO = [
   ['resumo', 'Visão geral'], ['projecao', 'Próximo mês'], ['contas', 'Contas'], ['cartoes', 'Cartões'], ['gastos', 'Gastos'], ['banco', 'Banco'],
