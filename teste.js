@@ -7102,3 +7102,29 @@ test('P0 W02/W04: períodos e detalhes naturais não reutilizam lista vencida ne
   assert.deepEqual(periodo('ate hoje',agora,'agenda'),{de:'2026-12-01',ate:'2026-12-14'});
   assert.deepEqual(periodo('nos ultimos 7 dias',agora,'gastos'),{de:'2026-12-08',ate:'2026-12-14'});
 });
+
+test('P0 W03: alternar conversas mantém contextos separados, reinício e limpeza seletiva', () => {
+  const { criarContextoDireto } = require('./contexto-direto');
+  const { createHash } = require('node:crypto');
+  let em=1000, salvo={identidade:createHash('sha256').update('a').digest('hex'),itens:[{em,pedido:'frutas',resposta:'maçã'}]};
+  const armazenamento={ler:()=>salvo,gravar:v=>{salvo=structuredClone(v)},limpar:()=>{salvo=null}};
+  const a=criarContextoDireto({agora:()=>em,ttl:100,armazenamento});
+  assert.deepEqual(a.ler(),[]);
+  a.selecionar('a'); assert.equal(a.ler()[0].resposta,'maçã');
+  a.selecionar('b'); assert.deepEqual(a.ler(),[]);
+  a.guardar('cores',[{acao:'responder'}],['azul']);
+  a.selecionar('a'); assert.equal(a.ler()[0].resposta,'maçã');
+  a.selecionar(null); assert.deepEqual(a.ler(),[]);
+  const b=criarContextoDireto({agora:()=>em,ttl:100,armazenamento});
+  b.selecionar('a'); b.limpar(); assert.deepEqual(b.ler(),[]);
+  b.selecionar('b'); assert.equal(b.ler()[0].resposta,'azul');
+  em+=101; assert.deepEqual(b.ler(),[]); assert.equal(salvo,null);
+  a.ler();
+});
+test('P0 W03: memória direta limita a quantidade de conversas', () => {
+  const { criarContextoDireto }=require('./contexto-direto');
+  const c=criarContextoDireto({limiteConversas:2});
+  for(const id of ['a','b','c']) {c.selecionar(id); c.guardar('consulta '+id,[{acao:'responder'}],['resultado '+id]);}
+  c.selecionar('a'); assert.deepEqual(c.ler(),[]);
+  c.selecionar('b'); assert.equal(c.ler()[0].resposta,'resultado b');
+});

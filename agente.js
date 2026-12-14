@@ -1050,7 +1050,7 @@ function criarAgente(d) {
    */
   const arquivosDePedidos = d.arquivosDePedidos || null;
   const pedidosDiretos = require('./pedidos-diretos').criarPedidosDiretos({ estado, salvarEstado: d.salvarEstado, log, apagarArquivo: (id) => arquivosDePedidos?.remover(id) });
-  // Memória curta em RAM, separada por identidade do remetente.
+  // Memória curta isolada por conversa, com armazenamento cifrado opcional.
   const memoriaDireta = require('./contexto-direto').criarContextoDireto({ armazenamento: d.armazenamentoContexto || null });
   const autorizacoesDiretas = require('./autorizacoes-diretas').criarAutorizacoesDiretas({ estado, salvarEstado: d.salvarEstado });
   function alvoSensivel(a) {
