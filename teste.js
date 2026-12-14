@@ -8001,3 +8001,34 @@ test('P0 W07: interpretação de melhoria pelo balcão não chega ao executor ad
     assert.equal(executou,0);assert.match(respostas.at(-1),/grupo \*Meu\*/);
   }finally{definirRemoto(null);}
 });
+
+test('P0 homologação: autorização sem aceite do aviso é cancelada e código não libera arquivo',async()=>{
+  const {criarAgente}=require('./agente');const {definirRemoto}=require('./rascunho');
+  const estado={},textos=[];let arquivos=0;
+  const origem='avisos:a',resumo={id:'1',tipo:'documento',titulo:'Documento fictício',criado:'2026-12-14',arquivos:1};
+  const a=criarAgente({cfg:{},estado,salvarEstado(){},log(){},cofre:{resumo:()=>[resumo],
+    pegar:()=>{arquivos++;throw Error('Não deve acessar o arquivo');}}});
+  definirRemoto(async()=>JSON.stringify({acoes:[{acao:'entregar',itens:['1']}]}));
+  try{
+    for(const retorno of [undefined,'desconhecido',{entregue:false}]){
+      await a.pedidoLivre('mande documento 1',async t=>{textos.push(t);return retorno;},origem,null,origem);
+      assert.equal(estado.historicoAutorizacoes.at(-1).situacao,'cancelada');
+      const codigo=textos.at(-1).match(/confirmar operação ([a-f0-9]{8})/)[1];
+      assert.equal(a.confirmacaoDireta('confirmar operação '+codigo,async()=>true,origem,()=>true),true);
+      const item=estado.pedidosDiretos.itens.at(-1);
+      for(let i=0;i<100&&['fila','rodando'].includes(item.situacao);i++) await new Promise(setImmediate);
+      assert.equal(item.situacao,'nao_executado');
+    }
+    assert.equal(arquivos,0);
+  }finally{definirRemoto(null);}
+});
+test('P0 homologação: resposta sem aceite não encerra consulta como bem sucedida',async()=>{
+  const {criarAgente}=require('./agente');const {definirRemoto}=require('./rascunho');
+  const estado={};const a=criarAgente({cfg:{},estado,salvarEstado(){},log(){}});
+  definirRemoto(async()=>JSON.stringify({acoes:[{acao:'responder',texto:'Resposta fictícia'}]}));
+  try{
+    await a.pedidoLivre('explique arroz',async()=>undefined,'avisos:a',null,'avisos:a');
+    assert.equal(estado.pedidosDiretos.itens.at(-1).situacao,'falhou');
+    assert.equal(estado.pedidosDiretos.itens.at(-1).respostasAceitas||0,0);
+  }finally{definirRemoto(null);}
+});
