@@ -270,8 +270,19 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     return [...revisoes, ...whatsapp].slice(0, 120);
   }
 
+  /** Entrega de avisos com os eventos repetidos agrupados (P1/M15). A caixa original não muda. */
+  function entregaComGrupos() {
+    const e = entregaAvisos();
+    return e ? { ...e, grupos: require('./notificacoes-agrupar').agruparEventos(e.historico) } : e;
+  }
   function tarefasPainel(dia = casa?.dados()) {
     return require('./tarefas-central').enriquecer(require('./painel-trabalho').tarefasDoEstado(estado, melhoriasLista(), { dia, conversas: conversasPainel(), encomendas: encomendasPainel() }));
+  }
+  /** Lançamentos do banco e do cartão que já estão em memória (nunca dispara leitura nova só por causa da busca). */
+  function transacoesParaBusca() {
+    const c = cacheBanco.dados;
+    if (!c || !Array.isArray(c.trs)) return [];
+    return require('./financeiro-consolidado').doBanco(c.trs).slice(0, 2000);
   }
   function buscarPainel(p) {
     const q = String(p.q || '').trim().slice(0, 80);
@@ -283,6 +294,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     return require('./painel-trabalho').buscar({
       q, dominio: p.dominio, pagina: p.pagina, ordem: p.ordem, dia,
       gastos: { itens: (estado.extras?.gastos || []).filter((g) => g && typeof g === 'object').map(exposicaoGasto) },
+      transacoes: transacoesParaBusca(),
       melhorias: melhoriasLista(), compromissos: estado.compromissos?.itens || [], tarefas: tarefasPainel(dia),
       conversas: conversasPainel(), pedidos: estado.compras?.pedidos || [], encomendas: encomendasPainel(),
       documentos: catalogoDocumentos.listar().itens, avisos,
@@ -296,7 +308,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       case 'tarefas': return { tarefas: tarefasPainel(), autorizacoes: autorizacoesPainel() };
       case 'conversas': return { conversas: conversasPainel() };
       case 'melhorias': return { melhorias: melhoriasLista() };
-      case 'notificacoes': return { entregaAvisos: entregaAvisos() };
+      case 'notificacoes': return { entregaAvisos: entregaComGrupos() };
       case 'integracoes': return { integracoes: integracoes() };
       case 'auditoria': return { auditoria: auditoria.listar() };
       case 'gastos': return { gastos: gastosDoPainel(p) };
@@ -359,7 +371,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       banco: doBanco,
       compromissos: ((estado.compromissos && estado.compromissos.itens) || []).map((it) => (it.tipo === 'lembrete' && it.temHora === false && new Date(it.quando) < new Date() ? { ...it, quando: new Date().toISOString() } : it)) // sem horário e sem resposta: é de hoje
         .filter((it) => new Date(it.quando) >= new Date(Date.now() - 3600000) && new Date(it.quando) < new Date(Date.now() + 8 * 86400000)).sort((a, b) => new Date(a.quando) - new Date(b.quando)).slice(0, 15).map((it) => ({ id: it.id, temHora: it.temHora, quando: it.quando, texto: String(it.texto).slice(0, 80), local: String(it.local || '').slice(0, 80), tipo: it.tipo })),
-      melhorias, servidor, acompanhamento: acompanhamento(), autorizacoes: autorizacoesPainel(), tarefas: tarefasPainel(dia), documentos: catalogoDocumentos.listar(String(p.documento || '')), metricasWhatsApp: require('./painel-trabalho').metricasWhatsApp(estado), entregaAvisos: entregaAvisos(),
+      melhorias, servidor, acompanhamento: acompanhamento(), autorizacoes: autorizacoesPainel(), tarefas: tarefasPainel(dia), documentos: catalogoDocumentos.listar(String(p.documento || '')), metricasWhatsApp: require('./painel-trabalho').metricasWhatsApp(estado), entregaAvisos: entregaComGrupos(),
       ias: iaStatus ? await Promise.resolve().then(iaStatus).catch(() => null) : null,
       conversas: conversasPainel(),
       encomendas: encomendasPainel(),
@@ -618,6 +630,15 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       let c;
       try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      // um grupo de eventos repetidos manda os ids de todos; cada um é movido na mesma caixa de sempre
+      const ids = Array.isArray(c?.ids) ? c.ids : null;
+      if (ids) {
+        if (!ids.length || ids.length > 100 || !ids.every((x) => typeof x === 'string' && x.length <= 80)) return json(res, 400, { erro: 'Notificação ou ação indisponível.' });
+        let aplicadas = 0;
+        for (const id of ids) { if (!moverNotificacao(id, c.acao)) break; aplicadas++; }
+        return aplicadas === ids.length ? json(res, 200, { ok: true, texto: aplicadas + ' notificações atualizadas.', aplicadas })
+          : json(res, 400, { erro: 'Só ' + aplicadas + ' de ' + ids.length + ' notificações foram atualizadas.', aplicadas });
+      }
       if (!c || !moverNotificacao(c.id, c.acao)) return json(res, 400, { erro: 'Notificação ou ação indisponível.' });
       return json(res, 200, { ok: true, texto: 'Notificação atualizada.' });
     }

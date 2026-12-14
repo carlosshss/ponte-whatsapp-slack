@@ -207,8 +207,8 @@ test('livro: contas a pagar são conciliadas com o extrato sem reaproveitar lan�
 });
 
 // ---------- M01: painel web ----------
-async function painelDeTeste(extra = {}) {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-p1-'));
+async function painelDeTeste({ base: baseDada, ...extra } = {}) {
+  const base = baseDada || fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-p1-'));
   const { criarPainel, hashSenha } = require('./painel');
   fs.writeFileSync(path.join(base, 'painel-senha.json'), JSON.stringify(hashSenha('senha-de-teste-123')));
   fs.cpSync(path.join(__dirname, 'painel-web'), path.join(base, 'painel-web'), { recursive: true });
@@ -369,4 +369,138 @@ test('tarefas: cada origem recebe categoria, prioridade, prazo, responsável, pr
   assert.deepEqual(ordem, [...ordem].sort((a, b) => ({ alta: 0, normal: 1, baixa: 2 }[a] - { alta: 0, normal: 1, baixa: 2 }[b])), 'prioridade alta primeiro');
   assert.deepEqual(enriquecer(null), []);
   assert.deepEqual(enriquecer([null, 5, undefined]), []);
+});
+
+// ---------- M24: biblioteca de documentos ----------
+test('documentos: categoria por metadados, cópias repetidas viram um registro e o conteúdo nunca sai', () => {
+  const { criarCatalogo, categorizarDocumento } = require('./painel-documentos');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-docs-'));
+  try {
+    const hash = 'a'.repeat(64), hash2 = 'b'.repeat(64);
+    fs.writeFileSync(path.join(base, 'documentos.json'), JSON.stringify({
+      a1: { arquivo: 'boleto-condominio.pdf', lidoEm: '2026-12-10T10:00:00Z', tipo: 'application/pdf', hash, resumo: 'SEGREDO-RESUMO', conteudo: 'CPF 123.456.789-00 SEGREDO' },
+      a2: { arquivo: 'boleto-condominio (1).pdf', lidoEm: '2026-12-12T10:00:00Z', tipo: 'application/pdf', hash, resumo: 'SEGREDO-RESUMO' },
+      a3: { arquivo: 'boleto-condominio (2).pdf', lidoEm: '2026-12-13T10:00:00Z', tipo: 'application/pdf', hash },
+      b1: { arquivo: 'Fatura Cartão Caixa.pdf', lidoEm: '2026-12-11T10:00:00Z', tipo: 'application/pdf', hash: hash2 },
+      c1: { arquivo: 'foto.jpg', lidoEm: '2026-12-09T10:00:00Z', tipo: 'image/jpeg' },
+    }));
+    const estado = {
+      extras: { gastos: [{ id: 5, dia: '2026-12-08', valor: 10, cat: 'mercado', nota: true, documento: 'NF-1', loja: 'Mercado Bom' }] },
+      pesquisas: { itens: { 3: { n: 3, tema: 'Relatório de cafeteiras', situacao: 'pronta', origem: 'privado', id: 'pesquisa-3-x' } } },
+    };
+    const { itens, cache } = criarCatalogo({ base, estado }).listar();
+    assert.equal(cache, 'ok');
+    const boleto = itens.find((i) => i.categoria === 'boleto');
+    assert.equal(boleto.copias, 3, 'três vezes o mesmo arquivo');
+    assert.equal(boleto.data, '2026-12-13T10:00:00Z', 'fica o registro mais recente');
+    assert.equal(boleto.identificador, hash.slice(0, 12));
+    assert.equal(boleto.origem, 'leitura-whatsapp');
+    assert.equal(itens.filter((i) => i.categoria === 'boleto').length, 1, 'sem repetir na lista');
+    assert.equal(itens.find((i) => i.titulo === 'Fatura Cartão Caixa.pdf').categoria, 'fatura');
+    assert.equal(itens.find((i) => i.titulo === 'foto.jpg').categoria, 'outros');
+    assert.equal(itens.find((i) => i.tipo === 'nota').categoria, 'nota-fiscal');
+    const priv = itens.find((i) => i.tipo === 'relatorio');
+    assert.equal(priv.titulo, 'Pesquisa privada 3', 'pesquisa privada não mostra o tema');
+    assert.deepEqual(priv.arquivos, []);
+    const bruto = JSON.stringify(itens);
+    assert.doesNotMatch(bruto, /SEGREDO|123\.456|cafeteiras/, 'nenhum conteúdo, resumo ou CPF na biblioteca');
+    assert.equal(categorizarDocumento('Comprovante Pix.png', '', 'leitura'), 'comprovante');
+    assert.equal(categorizarDocumento('NF-e 123.pdf', '', 'leitura'), 'nota-fiscal');
+    assert.equal(categorizarDocumento('x', '', 'relatorio'), 'relatorio');
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+// ---------- M15: central de notificações ----------
+test('notificações: eventos repetidos agrupam por categoria, canal e situação; falha nunca vira entrega confirmada', () => {
+  const { agruparEventos } = require('./notificacoes-agrupar');
+  const h = 3600000, t0 = Date.parse('2026-12-14T12:00:00Z');
+  const ev = (id, horas, o = {}) => ({ id, em: t0 - horas * h, tipos: ['contas'], privado: false, situacao: 'avisos', caixa: 'nova', quantidade: 1, entregueEm: t0 - horas * h + 1000, ...o });
+  const historico = [
+    ev('a', 0), ev('b', 1), ev('c', 2), // mesmo grupo
+    ev('f', 1.5, { situacao: 'falhas', entregueEm: null }), // outra situação: grupo próprio
+    ev('d', 10), // longe demais do grupo anterior (mais de 6 h do mais antigo)
+    ev('e', 3, { tipos: ['estoque'] }),
+    ev('g', 3.5, { privado: true }),
+    ev('p', 4, { situacao: 'espera', entregueEm: null, caixa: 'lida' }),
+  ];
+  const g = agruparEventos(historico);
+  const por = (id) => g.find((x) => x.ids.includes(id));
+  assert.deepEqual(por('a').ids, ['a', 'b', 'c']);
+  assert.equal(por('a').repeticoes, 3);
+  assert.equal(por('a').confirmadas, 3);
+  assert.equal(por('a').naoConfirmadas, 0);
+  assert.equal(por('a').ultimaEm, t0);
+  assert.equal(por('a').primeiraEm, t0 - 2 * h);
+  assert.equal(por('f').repeticoes, 1);
+  assert.equal(por('f').confirmadas, 0, 'falha de transporte não é entrega');
+  assert.equal(por('f').naoConfirmadas, 1);
+  assert.notEqual(por('d'), por('a'), 'fora da janela de 6 h');
+  assert.notEqual(por('e'), por('a'), 'outra categoria');
+  assert.notEqual(por('g'), por('a'), 'canal privado separado do comum');
+  assert.equal(por('p').caixa, 'lida');
+  assert.equal(g.reduce((n, x) => n + x.ids.length, 0), historico.length, 'nenhum evento se perde nem se repete');
+  assert.deepEqual(agruparEventos(null), []);
+  assert.deepEqual(agruparEventos([null, 3]), []);
+  const misto = agruparEventos([ev('m1', 0), ev('m2', 1, { entregueEm: null, situacao: 'avisos' })]);
+  assert.equal(misto[0].confirmadas, 1);
+  assert.equal(misto[0].naoConfirmadas, 1, 'um confirmado e um sem confirmação ficam contados separados');
+});
+
+test('notificações: o painel age em grupo pela mesma caixa e informa quando só parte foi aplicada', async () => {
+  const movidos = [];
+  const historico = [{ id: 'n1', em: Date.now(), tipos: ['contas'], situacao: 'avisos', caixa: 'nova', entregueEm: Date.now() }, { id: 'n2', em: Date.now() - 1000, tipos: ['contas'], situacao: 'avisos', caixa: 'nova', entregueEm: null }];
+  const p = await painelDeTeste({ entregaAvisos: () => ({ historico }), moverNotificacao: (id, acao) => { if (id === 'ruim') return false; movidos.push([id, acao]); return true; } });
+  try {
+    const { cookie, csrf } = await p.entrar();
+    const post = (corpo, comCsrf = true) => fetch(p.url + '/api/notificacoes', { method: 'POST', headers: { cookie, 'content-type': 'application/json', ...(comCsrf ? { 'x-csrf': csrf } : {}) }, body: JSON.stringify(corpo) });
+    assert.equal((await post({ ids: ['n1'], acao: 'lida' }, false)).status, 403, 'sem csrf não muda a caixa');
+    const dados = await fetch(p.url + '/api/dados?area=notificacoes', { headers: { cookie } }).then((r) => r.json());
+    assert.equal(dados.entregaAvisos.grupos.length, 1);
+    assert.deepEqual(dados.entregaAvisos.grupos[0].ids, ['n1', 'n2']);
+    assert.equal(dados.entregaAvisos.grupos[0].confirmadas, 1);
+    assert.equal(dados.entregaAvisos.historico.length, 2, 'o histórico original continua inteiro');
+    const ok = await post({ ids: ['n1', 'n2'], acao: 'resolvida' });
+    assert.equal(ok.status, 200);
+    assert.equal((await ok.json()).aplicadas, 2);
+    assert.deepEqual(movidos, [['n1', 'resolvida'], ['n2', 'resolvida']]);
+    const parcial = await post({ ids: ['n1', 'ruim', 'n2'], acao: 'arquivada' });
+    assert.equal(parcial.status, 400);
+    const j = await parcial.json();
+    assert.equal(j.aplicadas, 1);
+    assert.match(j.erro, /Só 1 de 3/);
+    assert.equal((await post({ ids: [], acao: 'lida' })).status, 400);
+    assert.equal((await post({ ids: Array.from({ length: 101 }, (_, i) => 'x' + i), acao: 'lida' })).status, 400, 'limite de 100 por pedido');
+    assert.equal((await post({ ids: ['n1', 5], acao: 'lida' })).status, 400, 'id que não é texto é recusado');
+    assert.equal((await post({ id: 'n1', acao: 'lida' })).status, 200, 'o formato antigo (um id) continua valendo');
+  } finally { p.fechar(); }
+});
+
+// ---------- M17: busca global ----------
+test('busca: exige sessão, acha lançamentos do banco e do cartão, leva ao Extrato e não devolve segredo nem conteúdo de documento', async () => {
+  const trs = [
+    tx({ id: 'b1', amount: -77.7, description: 'Pet Shop Gatinho Feliz', date: '2026-12-02T12:00:00.000Z' }),
+    tx({ id: 'b2', contaTipo: 'CREDIT', conta: 'Cartão', amount: 33.3, description: 'Gatinho Ração', date: '2026-12-03T12:00:00.000Z' }),
+    tx({ id: 'b3', amount: null, description: 'Gatinho sem valor', date: '2026-12-04T12:00:00.000Z' }),
+  ];
+  const base0 = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-busca-'));
+  fs.writeFileSync(path.join(base0, 'documentos.json'), JSON.stringify({ d1: { arquivo: 'Contrato gatinho.pdf', lidoEm: '2026-12-01T10:00:00Z', tipo: 'application/pdf', hash: 'c'.repeat(64), resumo: 'TOKEN-SECRETO-XYZ', conteudo: 'CPF 111.222.333-44' } }));
+  const estado = { extras: { gastos: [{ id: 1, dia: '2026-12-05', valor: 10, desc: 'Gatinho brinquedo', cat: 'pet' }] } };
+  const p = await painelDeTeste({ base: base0, estado, intervaloBanco: 5, financas: { pluggyOk: () => true, transacoes: async () => trs, saldos: async () => null, nomes: () => ({}) } });
+  try {
+    assert.equal((await fetch(p.url + '/api/busca?q=gatinho')).status, 401, 'sem sessão não busca');
+    const { cookie } = await p.entrar();
+    for (let i = 0; i < 40; i++) { const f = await fetch(p.url + '/api/financeiro', { headers: { cookie } }).then((r) => r.json()); if (f.fontes.extrato.lancamentos) break; await new Promise((r) => setTimeout(r, 25)); }
+    const j = await fetch(p.url + '/api/busca?q=gatinho', { headers: { cookie } }).then((r) => r.json());
+    const tipos = j.resultados.map((r) => r.tipo).sort();
+    assert.deepEqual(tipos, ['Compra no cartão', 'Documento', 'Gasto', 'Lançamento do banco', 'Lançamento do banco'].sort());
+    const banco = j.resultados.find((r) => r.tipo === 'Lançamento do banco' && /Pet Shop/.test(r.titulo));
+    assert.equal(banco.destino, 'dinheiro/extrato');
+    assert.match(banco.detalhe, /77,70/);
+    assert.match(j.resultados.find((r) => /sem valor/.test(r.titulo)).detalhe, /Valor indisponível/, 'sem valor não vira zero');
+    assert.equal(j.grupos.find((g) => g.chave === 'dinheiro').total, 4);
+    assert.doesNotMatch(JSON.stringify(j), /TOKEN-SECRETO|111\.222|senha|csrf/i, 'a busca não devolve conteúdo de documento nem segredo');
+    const so = await fetch(p.url + '/api/busca?q=gatinho&dominio=documentos', { headers: { cookie } }).then((r) => r.json());
+    assert.equal(so.total, 1);
+    assert.equal((await fetch(p.url + '/api/busca?q=g', { headers: { cookie } }).then((r) => r.json())).total, 0, 'termo curto não busca');
+  } finally { p.fechar(); fs.rmSync(base0, { recursive: true, force: true }); }
 });

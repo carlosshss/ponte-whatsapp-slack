@@ -733,12 +733,22 @@ function subsecoes(aba, atual, opcoes) {
     opcoes.map(([parte, nome, n]) => el('a', { href: '#' + aba + '/' + parte, 'aria-current': parte === atual ? 'page' : null },
       nome, n > 0 ? el('span', { class: 'contagem' }, n) : null)));
 }
-function filtravel(id, dica, opcoes, linhas, classe, vazioOriginal, vazioFiltro, rotuloFiltro = 'Filtrar por situação') {
+/** `extras`: filtros a mais ({ chave, rotulo, opcoes: [[valor, nome]] | tipo: 'data-de'|'data-ate', combina(linha, valor) }), todos combinados com a busca e o filtro principal. */
+function filtravel(id, dica, opcoes, linhas, classe, vazioOriginal, vazioFiltro, rotuloFiltro = 'Filtrar por situação', extras = []) {
   const busca = campo(id + '-busca', 'input', { type: 'search', placeholder: dica, autocomplete: 'off', 'aria-label': dica });
   const estado = campo(id + '-filtro', 'select', { 'aria-label': rotuloFiltro });
   const selecionado = rascunhos.get(id + '-filtro');
   for (const [k, nome] of opcoes) estado.append(el('option', { value: k }, nome));
   estado.value = opcoes.some(([k]) => k === selecionado) ? selecionado : '';
+  const extraCampos = extras.map((x) => {
+    if (x.opcoes) {
+      const c = campo(id + '-' + x.chave, 'select', { 'aria-label': x.rotulo }), salvo = rascunhos.get(id + '-' + x.chave);
+      for (const [v, nome] of x.opcoes) c.append(el('option', { value: v }, nome));
+      c.value = x.opcoes.some(([v]) => v === salvo) ? salvo : '';
+      return { x, c };
+    }
+    return { x, c: campo(id + '-' + x.chave, 'input', { type: 'date', 'aria-label': x.rotulo, title: x.rotulo }) };
+  });
   const resultado = el('span', { class: 'suave', role: 'status' });
   const grupo = el('div', { class: classe }, linhas.map((l) => l.no));
   const porPagina=24, chavePagina=id+'-pagina';
@@ -749,13 +759,13 @@ function filtravel(id, dica, opcoes, linhas, classe, vazioOriginal, vazioFiltro,
   const paginacao=el('div',{class:'paginacao-lista'},anterior,paginaTexto,seguinte);
   const semItens = el('p', { class: 'estado-vazio' }, linhas.length ? vazioFiltro : vazioOriginal);
   const limpar = el('button', { type: 'button', class: 'leve', 'data-foco': id + '-limpar', onclick: () => {
-    limparCampos(busca, estado);
+    limparCampos(busca, estado, ...extraCampos.map((e) => e.c));
     pagina=1;filtrar();
     busca.focus();
   } }, 'Limpar filtros');
   const filtrar = () => {
     const termo = normalizarBusca(busca.value).replace(/^#/, '');
-    const filtradas=linhas.filter(l=>(!estado.value||estado.value===l.tipo)&&combinaBusca(l.termo,termo));
+    const filtradas=linhas.filter(l=>(!estado.value||estado.value===l.tipo)&&combinaBusca(l.termo,termo)&&extraCampos.every(({x,c})=>!c.value||x.combina(l,c.value)));
     const n=filtradas.length, paginas=Math.max(1,Math.ceil(n/porPagina));
     pagina=Math.min(paginas,Math.max(1,pagina));
     rascunhos.set(chavePagina,String(pagina));
@@ -767,12 +777,13 @@ function filtravel(id, dica, opcoes, linhas, classe, vazioOriginal, vazioFiltro,
     resultado.textContent = quantidade(n, 'resultado', 'resultados')+(paginas>1?' · '+((pagina-1)*porPagina+1)+'–'+Math.min(pagina*porPagina,n):'');
     semItens.hidden = !!n;
     grupo.hidden = !n;
-    limpar.hidden = !busca.value && !estado.value;
+    limpar.hidden = !busca.value && !estado.value && extraCampos.every((e) => !e.c.value);
   };
   busca.addEventListener('input', ()=>{pagina=1;filtrar();});
   estado.addEventListener('input', ()=>{pagina=1;filtrar();});
+  for (const { c } of extraCampos) c.addEventListener('input', () => { pagina = 1; filtrar(); });
   filtrar();
-  return [linhas.length ? el('div', { class: 'ferramentas' }, busca, estado,
+  return [linhas.length ? el('div', { class: 'ferramentas' }, busca, estado, ...extraCampos.map((e) => e.c),
     el('div', { class: 'resumo-filtro' }, resultado, limpar)) : null, grupo, semItens, paginacao];
 }
 
@@ -2148,19 +2159,24 @@ function centralNotificacoes(d) {
   const caixa = { nova: 'Nova', lida: 'Lida', adiada: 'Adiada', arquivada: 'Arquivada', resolvida: 'Resolvida' };
   const categorias = new Map((d.avisos || []).map((i) => [i.chave, i.nome]));
   const itens = a?.historico || [];
-  const mudar = (i, acao, texto) => botao(texto, { id: i.id, acao }, { rota: '/api/notificacoes', classe: 'leve' });
-  const linhas = itens.map((i) => {
+  // eventos repetidos já chegam agrupados do servidor (P1/M15); sem agrupamento cada evento é um grupo de um
+  const grupos = a?.grupos || itens.map((i) => ({ ...i, ids: [i.id], repeticoes: 1, primeiraEm: i.em, ultimaEm: i.em, confirmadas: i.entregueEm ? 1 : 0, naoConfirmadas: i.entregueEm ? 0 : 1 }));
+  const mudar = (i, acao, texto) => botao(texto + (i.repeticoes > 1 ? ' (' + i.repeticoes + ')' : ''), i.repeticoes > 1 ? { ids: i.ids, acao } : { id: i.id, acao }, { rota: '/api/notificacoes', classe: 'leve' });
+  const linhas = grupos.map((i) => {
     const tipo = (i.tipos || []).map((k) => categorias.get(k) || k).join(' · ') || 'Outros';
     const nome = caixa[i.caixa] || 'Nova';
-    const situacao = i.entregueEm ? 'Entrega confirmada ' + quandoLeitura(i.entregueEm) : rotulos[i.situacao] || 'Estado desconhecido';
+    // só chama de entrega o que tem confirmação; falha ou resultado desconhecido continua aparecendo como tal
+    const situacao = i.repeticoes > 1
+      ? (i.confirmadas === i.repeticoes ? 'Entrega confirmada em todos' : i.confirmadas ? i.confirmadas + ' de ' + i.repeticoes + ' com entrega confirmada · ' + (rotulos[i.situacao] || 'Estado desconhecido') : rotulos[i.situacao] || 'Estado desconhecido')
+      : i.entregueEm ? 'Entrega confirmada ' + quandoLeitura(i.entregueEm) : rotulos[i.situacao] || 'Estado desconhecido';
     const emAberto = i.caixa === 'nova' || i.caixa === 'lida';
     return {
-      termo: [tipo, situacao, i.situacao, nome, i.privado ? 'privado' : 'comum'].join(' '), tipo: i.caixa || 'nova',
+      termo: [tipo, situacao, i.situacao, nome, i.privado ? 'privado' : 'comum'].join(' '), tipo: i.caixa || 'nova', tipos: i.tipos?.length ? i.tipos : ['outros'],
       no: el('article', { class: 'item aviso-historico' },
         el('div', { class: 'linha' }, el('strong', { class: 'nome' }, tipo), etiqueta(nome, i.caixa === 'nova' ? 'info' : 'neutro')),
-        el('p', { class: 'suave' }, [situacao, quandoLeitura(i.em), i.privado ? 'Privada' : 'Comum', quantidade(i.quantidade || 1, 'mensagem', 'mensagens')].filter(Boolean).join(' · ')),
+        el('p', { class: 'suave' }, [situacao, i.repeticoes > 1 ? quantidade(i.repeticoes, 'evento igual', 'eventos iguais') + ' de ' + quandoLeitura(i.primeiraEm) + ' a ' + quandoLeitura(i.ultimaEm) : quandoLeitura(i.em), i.privado ? 'Privada' : 'Comum', quantidade(i.quantidade || 1, 'mensagem', 'mensagens')].filter(Boolean).join(' · ')),
         i.adiadoAte ? el('p', { class: 'suave' }, 'Volta à caixa em ' + quandoLeitura(i.adiadoAte)) : null,
-        i.id ? el('div', { class: 'botoes' },
+        i.ids?.length && i.ids.every(Boolean) ? el('div', { class: 'botoes' },
           i.caixa === 'nova' ? mudar(i, 'lida', 'Marcar como lida') : mudar(i, 'nova', 'Voltar à caixa'),
           emAberto ? mudar(i, 'adiada', 'Adiar por 1 hora') : null,
           emAberto ? mudar(i, 'resolvida', 'Resolver') : null,
@@ -2174,7 +2190,8 @@ function centralNotificacoes(d) {
     el('p', { class: 'suave' }, 'Histórico operacional dos últimos 120 eventos. As ações organizam a caixa do painel.'),
     el('div', { class: 'botoes' }, atalho('robo/preferencias', 'Preferências de avisos'), atalho('robo/desempenho', 'Ver desempenho')),
     filtravel('historico-avisos', 'Buscar categoria ou situação', [['', 'Todas as notificações'], ...Object.entries(caixa)], linhas,
-      'lista', 'Nenhum evento de notificação registrado.', 'Nenhuma notificação corresponde aos filtros.', 'Estado na caixa'))];
+      'lista', 'Nenhum evento de notificação registrado.', 'Nenhuma notificação corresponde aos filtros.', 'Estado na caixa', [
+        { chave: 'categoria', rotulo: 'Categoria', opcoes: [['', 'Todas as categorias'], ...[...categorias].map(([k, n]) => [k, n]), ['outros', 'Outros']], combina: (l, v) => l.tipos.includes(v) }]))];
 }
 let conexaoMercadoLivre = null, requisicaoConexaoMercadoLivre = null, formConexaoMercadoLivre = null;
 
@@ -2958,6 +2975,11 @@ let buscaPainel = buscaVazia();
 function abrirResultadoBusca(r, ev) {
   if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || !r.filtro) return;
   const filtros = { 'casa/estoque': 'estoque', 'casa/precos': 'precos', 'hoje/tarefas': 'tarefas', 'hoje/documentos': 'documentos', 'robo/notificacoes': 'historico-avisos' };
+  if (r.destino === 'dinheiro/extrato') {
+    for (const k of ['de', 'ate', 'fonte', 'indicador', 'ordem', 'pagina']) rascunhos.delete('extrato-' + k);
+    rascunhos.set('extrato-q', r.filtro);
+    return;
+  }
   if (r.destino === 'dinheiro/gastos') {
     for (const k of ['mes','cat','tipo','de','ate','cartao','pagina']) rascunhos.delete('gastos-'+k);
     rascunhos.set('gastos-texto', r.filtro);
@@ -3219,11 +3241,14 @@ function abaAgenda(id) {
 
 function abaDocumentos(d, id) {
   const tipos = { relatorio: 'Relatório', nota: 'Nota fiscal', leitura: 'Documento lido' };
+  const categorias = { 'nota-fiscal': 'Nota fiscal', boleto: 'Boleto', fatura: 'Fatura', comprovante: 'Comprovante', contrato: 'Contrato', relatorio: 'Relatório de pesquisa', outros: 'Outros' };
+  const origens = { 'leitura-whatsapp': 'Lido do WhatsApp', gastos: 'Gastos e notas', pesquisa: 'Pesquisa' };
   const itens = (d.documentos?.itens || []).filter((i) => !id || i.id === id);
-  const linhas = itens.map((i) => ({ termo: [i.titulo, i.tipo, i.formato, i.situacao, i.data].filter(Boolean).join(' '), tipo: i.tipo,
+  const linhas = itens.map((i) => ({ termo: [i.titulo, i.tipo, i.categoria, categorias[i.categoria], origens[i.origem], i.formato, i.situacao, i.data].filter(Boolean).join(' '), tipo: i.tipo, categoria: i.categoria, origem: i.origem, data: String(i.data || '').slice(0, 10),
     no: el('article', { class: 'item documento-item' },
-      el('div', { class: 'linha' }, el('strong', {}, i.titulo), etiqueta(tipos[i.tipo], 'neutro')),
-      el('p', { class: 'suave' }, [i.data, i.formato, ROTULO_TAREFA[i.situacao] || i.situacao, numeroDisponivel(i.total) ? reais(i.total) : ''].filter(Boolean).join(' · ')),
+      el('div', { class: 'linha' }, el('strong', {}, i.titulo), etiqueta(categorias[i.categoria] || tipos[i.tipo], 'neutro')),
+      el('p', { class: 'suave' }, [origens[i.origem], i.data, i.formato, ROTULO_TAREFA[i.situacao] || i.situacao, numeroDisponivel(i.total) ? reais(i.total) : ''].filter(Boolean).join(' · ')),
+      i.copias > 1 ? el('p', { class: 'suave' }, 'Este arquivo já chegou ' + quantidade(i.copias, 'vez', 'vezes') + '; mostro só o registro mais recente (identificador ' + i.identificador + ').') : null,
       i.nota ? el('p', { class: 'suave' }, i.nota) : null,
       el('div', { class: 'botoes' },
         (i.arquivos || []).map((f) => el('a', { class: 'bt', href: '/api/documentos/relatorio?n=' + encodeURIComponent(i.n) + '&formato=' + f }, 'Baixar ' + f.toUpperCase())),
@@ -3233,8 +3258,12 @@ function abaDocumentos(d, id) {
   }));
   return [cabecalho('Documentos'), id ? atalho('hoje/documentos', 'Todos os documentos') : atalho('hoje', 'Voltar para Hoje'),
     secao('documentos', id ? 'Registro' : 'Registros disponíveis', id ? linhas[0]?.no || vazio('Este documento saiu do catálogo.') :
-      filtravel('documentos', 'Buscar documento', [['', 'Todos'], ...Object.entries(tipos)], linhas, 'lista',
-        'Nenhum documento catalogado.', 'Nenhum documento corresponde aos filtros.'))];
+      filtravel('documentos', 'Buscar documento', [['', 'Todos os tipos'], ...Object.entries(tipos)], linhas, 'lista',
+        'Nenhum documento catalogado.', 'Nenhum documento corresponde aos filtros.', 'Tipo de documento', [
+          { chave: 'categoria', rotulo: 'Categoria', opcoes: [['', 'Todas as categorias'], ...Object.entries(categorias)], combina: (l, v) => l.categoria === v },
+          { chave: 'origem', rotulo: 'Origem', opcoes: [['', 'Todas as origens'], ...Object.entries(origens)], combina: (l, v) => l.origem === v },
+          { chave: 'de', rotulo: 'Desde', tipo: 'data-de', combina: (l, v) => !!l.data && l.data >= v },
+          { chave: 'ate', rotulo: 'Até', tipo: 'data-ate', combina: (l, v) => !!l.data && l.data <= v }]))];
 }
 function abaConversas(d, id) {
   const itens = (d.conversas || []).filter((i) => !id || i.id === id);
