@@ -43,4 +43,26 @@ function historico(anterior, oferta) {
   const chave=oferta?.idExterno?.id ? oferta.loja+':'+oferta.idExterno.id:null;
   return chave?(anterior||[]).filter(o=>o.chave===chave).slice(-30).map(({preco,em})=>({preco,em})):[];
 }
-module.exports={avaliar,registrarPrecos,historico};
+// Estimativa de compras individuais: não simula desconto de frete de carrinho agrupado.
+function otimizar(itens, ofertas, agora=Date.now()){
+  const escolhas=[], faltam=[];
+  for(const i of itens||[]){
+    const ref=i.oferta;
+    const equivalentes=(ofertas||[]).filter(o=>{
+      if(!ref||!o||o.disponivel!==true||!Number.isFinite(o.leitura)||o.leitura>agora||agora-o.leitura>86400000)return false;
+      return o.id===ref.id || (gtinValido(ref.gtin)&&ref.gtin===o.gtin&&compativel({titulo:ref.nome,base:ref.unidade,quantidade:ref.quantidade},{titulo:o.nome,base:o.unidade,quantidade:o.quantidade}).compativel);
+    });
+    if(ref&&ref.disponivel===true&&Number.isFinite(ref.leitura)&&agora-ref.leitura<=86400000&&!equivalentes.some(o=>o.id===ref.id))equivalentes.push(ref);
+    const candidatos=equivalentes.flatMap(o=>{
+      // Multiplicação de frete por unidade é apenas uma estimativa de envios individuais.
+      const custo=custoEfetivo(o);
+      if(!custo.completo||!Number.isInteger(i.qtd)||i.qtd<1||!Number.isSafeInteger(custo.total*i.qtd))return [];
+      return [{id:i.id,oferta:o.id,loja:o.loja,total:custo.total*i.qtd,qtd:i.qtd}];
+    }).sort((a,b)=>a.total-b.total);
+    if(candidatos.length)escolhas.push(candidatos[0]);else faltam.push(i.id);
+  }
+  const total=escolhas.reduce((s,x)=>s+x.total,0);
+  return {escolhas,faltam,totalEstimado:faltam.length||!escolhas.length||!Number.isSafeInteger(total)?null:total,
+    nota:'Estimativa por envios individuais com custos informados; não comprova frete combinado, estoque para toda a quantidade, nem valor final.'};
+}
+module.exports={avaliar,registrarPrecos,historico,otimizar};
