@@ -499,3 +499,5 @@ Documento de origem: `Documents\Codex\2026-12-12\...\outputs\Financeiro-e-WhatsA
 - Palavras dele: "remove essa diretriz de ter que ter meu OK se eu pedi pode publicar direto".
 - Quem recebeu o pedido enfileira com --ok-do-dono "<palavras do pedido>"; no GitHub, a linha Pedido-do-dono: em cada commit. Melhoria do grupo Meu que passou nos testes sem aviso de risco entra sozinha.
 - Continua perguntando: o que não veio de pedido dele, melhoria com risco apontado ou sem teste, e reinício da estação de IA, do WhatsApp ou do vigia.
+
+O [registro P0 das rodadas R05 a R15](tarefas/T-P0-R05-R15-codex.md) descreve os ajustes de latência, o acompanhamento no Meu e a verificação do candidato no S20.

@@ -274,6 +274,10 @@ Para só procurar, sem mandar nada: `agenda Zé`, ou `procura contato Zé`. Só 
 
 **Respostas pelo Slack.** As perguntas ❓ do agente também podem ser respondidas no #wa-controle. Se mais de uma conversa estiver esperando, comece com o nome: `caixa: sim`.
 
+## Consultas e acompanhamento no WhatsApp
+
+No grupo **Meu**, consultas bancárias como `saldo` e `extrato` podem entrar na fila assim que chegam. Use `pedidos whatsapp` para acompanhar, `pesquisas` ou `pesquisa N` para ver relatórios e `como estão as melhorias?` para consultar propostas. Consultas locais respondidas pelo **Avisos** usam uma espera de digitação mais curta. O aviso de andamento dos pedidos demorados sai antes do resultado quando o envio já começou.
+
 ## 5j. Anexos, menus, formulários e formatos novos do WhatsApp
 
 **Anexos.** Mande um arquivo no grupo e peça "manda esse pdf pra caixa": a ponte envia ao contato. Documentos do cofre também ("manda meu comprovante pra caixa"); senhas nunca. Se o agente quiser mandar algo do cofre por conta própria, ele pergunta antes.
