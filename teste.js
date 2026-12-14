@@ -8090,3 +8090,49 @@ test('painel: trocar a senha exige a atual, derruba as outras sessões e mantém
     assert.equal((await entrar('outra-senha-456')).status, 200);
   } finally { srv.closeAllConnections?.(); srv.close(); fs.rmSync(base, { recursive: true, force: true }); }
 });
+
+test('P0 W09: resposta já em transporte suprime aviso atrasado', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { criarPedidosDiretos } = require('./pedidos-diretos');
+  const fila = criarPedidosDiretos({ estado: {}, esperaAviso: 10 });
+  const envios = [];
+  let liberar;
+  const transporte = new Promise(resolve => { liberar = resolve; });
+  const pedido = fila.adicionar('avisos:ficticio', enviar => enviar('Resultado'), async texto => {
+    envios.push(texto);
+    await transporte;
+    return true;
+  });
+  t.mock.timers.tick(11);
+  await Promise.resolve();
+  assert.deepEqual(envios, ['Resultado']);
+  liberar();
+  assert.equal(await pedido, true);
+});
+
+test('P0 W09: resultado aguarda aviso já iniciado mesmo se o aviso falhar', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { criarPedidosDiretos } = require('./pedidos-diretos');
+  const estado = {};
+  const fila = criarPedidosDiretos({ estado, esperaAviso: 10 });
+  const envios = [];
+  let ler, falharAviso;
+  const leitura = new Promise(resolve => { ler = resolve; });
+  const aviso = new Promise((_, reject) => { falharAviso = reject; });
+  const pedido = fila.adicionar('avisos:ficticio', async enviar => enviar(await leitura), async texto => {
+    envios.push(texto);
+    if (texto.startsWith('⏳')) return aviso;
+    return true;
+  });
+  t.mock.timers.tick(11);
+  ler('Resultado');
+  await Promise.resolve();
+  assert.equal(envios.length, 1);
+  assert.match(envios[0], /processando/);
+  falharAviso(new Error('transporte fictício indisponível'));
+  assert.equal(await pedido, true);
+  assert.equal(envios[1], 'Resultado');
+  const [item] = estado.pedidosDiretos.itens;
+  assert.equal(item.respostasSemConfirmacao, 1);
+  assert.equal(item.respostasAceitas, 1);
+});

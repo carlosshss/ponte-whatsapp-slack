@@ -183,7 +183,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
 
   function enfileirar(item, executar, responder, cancelavel) {
     return new Promise((ok, falha) => {
-      const responderMedido=async texto=>{
+      const responderMedido = async texto => {
         item.tentativasResposta=(item.tentativasResposta||0)+1;
         try {
           const r=await responder(texto);
@@ -200,12 +200,18 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
           throw e;
         } finally {salvar();}
       };
-      const j = { item, executar, ok, falha, responder: responderMedido, controle: new AbortController(), cancelavel };
+      let avisoEmCurso;
+      const j = { item, executar, ok, falha, controle: new AbortController(), cancelavel,
+        responder: async texto => {
+          clearTimeout(j.timer);
+          if (avisoEmCurso) await avisoEmCurso;
+          return responderMedido(texto);
+        },
+      };
       j.timer = setTimeout(() => {
-        if (['fila', 'rodando'].includes(item.situacao) && !item.cancelamentoPendente) Promise.resolve().then(() => {
-          if (!['fila', 'rodando'].includes(item.situacao) || item.cancelamentoPendente) return;
-          return responderMedido('⏳ ' + ROTULO_TIPO[item.tipo] + ' *' + item.id + '* ' + ROTULO[item.situacao] + '. Consulte *pedido ' + item.id + '*.');
-        }).catch(() => {});
+        if (!['fila', 'rodando'].includes(item.situacao) || item.cancelamentoPendente) return;
+        const texto = '⏳ ' + ROTULO_TIPO[item.tipo] + ' *' + item.id + '* ' + ROTULO[item.situacao] + '. Consulte *pedido ' + item.id + '*.';
+        avisoEmCurso = responderMedido(texto).catch(() => {});
       }, esperaAviso);
       j.timer.unref?.();
       fila.push(j);
