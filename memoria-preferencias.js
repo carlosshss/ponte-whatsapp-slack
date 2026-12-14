@@ -2,12 +2,14 @@
 
 const { randomUUID } = require('node:crypto');
 const { cifrar, decifrar } = require('./cripto');
+const { redigir }=require('./redigir');
 
 const CAMPO = 'memoriaPainelCifrada';
 const CANAIS = ['painel', 'avisos', 'meu'];
 const TIPOS = { preferencia: 'Preferência', projeto: 'Contexto de projeto', decisao: 'Decisão', historico: 'Histórico de tarefa', temporaria: 'Nota temporária' };
 const CONFIANCA = ['confirmada', 'hipotese'];
 const SENSIVEL = /\b(?:senh[a-z]*|token|cvv|pin|cpf|cnpj|pix|credencia\w*|password|bearer|secret|api.?key)\b|\d{7,}|[\w.+-]+@[\w.-]+\.[a-z]{2,}/i;
+const seguro=s=>typeof s==='string'&&!SENSIVEL.test(s)&&redigir(s)===s;
 const normalizar = (s) => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const palavras = (s) => normalizar(s).split(/[^a-z0-9]+/).filter((p) => p.length >= 3);
 
@@ -28,7 +30,7 @@ function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now }) {
     try {
       const itens = JSON.parse(decifrar(Buffer.from(dado, 'base64'), senha()).toString('utf8'));
       if (!Array.isArray(itens)) throw new Error('Memória inválida');
-      const resultado = { disponivel: true, itens: itens.filter((i) => i && typeof i.texto === 'string' && !SENSIVEL.test(i.texto) && Array.isArray(i.tags)).slice(-50) };
+      const resultado = { disponivel: true, itens: itens.filter((i) => i && seguro(i.texto) && Array.isArray(i.tags) && i.tags.every(seguro) && (!i.projeto||seguro(i.projeto))).slice(-50) };
       cache = { dado, senha: senha(), resultado };
       return resultado;
     } catch { return { disponivel: false, itens: [] }; }
@@ -47,7 +49,7 @@ function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now }) {
     } else if (c.acao === 'salvar') {
       const texto = String(c.texto || '').trim();
       const tags = [...new Set(palavras(String(c.tags || '').slice(0, 180)))].slice(0, 6);
-      if (texto.length < 3 || texto.length > 420 || !tags.length || SENSIVEL.test(texto) || SENSIVEL.test(tags.join(' '))) {
+      if (texto.length < 3 || texto.length > 420 || !tags.length || !seguro(texto) || !seguro(tags.join(' '))) {
         return { ok: false, texto: 'Informe uma nota com palavras de busca. Retire senhas, chaves e identificadores pessoais.' };
       }
       const mantidos = itens.filter((i) => i === atual || !vencida(i));
@@ -58,7 +60,7 @@ function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now }) {
       const validade = c.expira === undefined ? atual?.expira || '' : c.expira;
       const expira = validade ? diaValido(validade) : null;
       if (typeof tipo !== 'string' || !Object.hasOwn(TIPOS, tipo) || !CONFIANCA.includes(confianca) ||
-          projeto.length > 60 || (projeto && (!palavras(projeto).length || SENSIVEL.test(projeto)))) {
+          projeto.length > 60 || (projeto && (!palavras(projeto).length || !seguro(projeto)))) {
         return { ok: false, texto: 'Revise o tipo, a confiança ou o nome do projeto.' };
       }
       if (['projeto', 'decisao', 'historico'].includes(tipo) && !projeto) {
