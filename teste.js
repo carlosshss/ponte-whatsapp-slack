@@ -4200,13 +4200,17 @@ function menuDeTeste(t0 = {}) {
   const avisos = require('./avisos').criarAvisos({ base, estado, salvarEstado, log, destino: () => null, fallback: async () => {} });
   const mods = [require('./opcoes').criarOpcoes({ estado, salvarEstado }), require('./banco').criarBanco({ estado, salvarEstado, financas: {}, extras, enviar }), avisos, require('./lembretes').criarLembretes({ cfg: {}, estado, salvarEstado, log, enviar }),
     comp, require('./empresas').criarEmpresas({ estado, salvarEstado, log, avisar: enviar, perguntar: nada }), contas, extras, require('./ofertas').criarOfertas({ base, cfg: {}, estado, salvarEstado, extras, avisar: enviar }), require('./bemestar').criarBemEstar({ estado, salvarEstado, log, enviar, claude })];
-  const deRede = /^(saldo|extrato|mes a mes|assinaturas|energia|balanco|status|ia (status|assumir|voltar)|grupos|emails|encarte fort|pesquisas|carrinho|relatorio|busca produto \d+|produtos|tira produto \d+|corte rotina \d+|(cobra|reabre) caixa|financiamento|boletos)$/;
+  const pedidos = require('./pedidos-diretos').criarPedidosDiretos({ estado });
+  const consultas = require('./consultas-whatsapp').criarConsultas({ agenda: () => estado.compromissos.itens, contas: () => [] });
+  const deRede = /^(saldo|extrato|mes a mes|assinaturas|energia|balanco|status|ia (status|assumir|voltar)|grupos|emails|encarte fort|pesquisas|carrinho|relatorio|busca produto \d+|produtos|tira produto \d+|corte rotina \d+|(cobra|reabre) caixa|financiamento|boletos|uso)$/;
   const feitos = [], perdidos = [], telas = [];
   const suave = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
   const cmd = async (texto) => {
     feitos.push(texto);
     const via = require('./intencoes').traduzir(texto); assert.ok(!via || via === texto, 'o tradutor de frases mudou "' + texto + '" para "' + via + '"');
     if (deRede.test(texto)) return 'ok';
+    if (/^(agenda hoje|o que vence hoje|desempenho consultas)$/.test(texto)) return consultas.consultar(texto, 'avisos:ficticio');
+    if (/^(pedidos whatsapp|pedidos ativos|desempenho whatsapp)$/.test(texto)) return pedidos.comando(texto, 'avisos:ficticio');
     for (const m of mods) { const r = await m.comando(m === comp || m === contas || m === extras || m === avisos || m === mods[9] ? suave(texto) : u.normalizarOpcao(texto), texto); if (r) return r; }
     perdidos.push(texto); return null;
   };
@@ -4219,14 +4223,20 @@ function menuDeTeste(t0 = {}) {
     },
     f: { contas: () => contas.doPainel(), novaConta: (d) => contas.nova({ ...d, valor: String(d.valor).replace('.', ',') }).texto, pendentes: () => estado.banco.pend, estoque: () => extras.listaEstoque(), contatos: () => ['caixa'], contatosResolver: () => ['caixa'], perfis: () => [['Carlos', 'carlos'], ['Júlio', 'julio']], conversas: () => [{ apelido: 'caixa', pergunta: 'Aceito?', desde: 1 }, { apelido: 'nio', pausada: true }, { apelido: 'ana' }], procurarContato: async () => [], tiposAviso: () => avisos.tipos(), opcoes: () => mods[0].catalogo(),
       extra: async (q, x) => { feitos.push(x); return ({ compromissos: comp, extras, mercado: { comando: anota('mercado') }, ofertas: { comando: anota('ofertas') } })[q].comando(suave(x), x); },
-      ...Object.fromEntries(['projecao', 'buscarFatura', 'marcarEstoque', 'tirarEstoque', 'novoItem', 'acompanhar', 'corte', 'refeicao', 'fotoRefeicao', 'fotoProduto', 'fotoNota', 'decidir', 'orientar', 'pausar', 'continuar', 'encerrar', 'ultimas', 'comecarConversa'].map((k) => [k, anota(k)])) } });
+      ...Object.fromEntries(['projecao', 'reclassificar', 'guiaDocumentos', 'guiaMelhorias', 'buscarFatura', 'marcarEstoque', 'tirarEstoque', 'novoItem', 'acompanhar', 'corte', 'refeicao', 'fotoRefeicao', 'fotoProduto', 'fotoNota', 'decidir', 'orientar', 'pausar', 'continuar', 'encerrar', 'ultimas', 'comecarConversa'].map((k) => [k, anota(k)])) } });
   const ultima = () => telas[telas.length - 1];
   const toca = async (trecho) => { const t = ultima(), o = t.opcoes.find((x) => x.includes(trecho)); assert.ok(o, 'não achei "' + trecho + '" em ' + t.titulo + ': ' + t.opcoes.join(' | ')); const r = await menu.tocar(o, t.id); if (r && r.depois) await r.depois(); return r && r.texto ? r.texto : r; };
-  return { menu, estado, telas, ultima, toca, feitos, perdidos, chamadas, contas };
+  return { menu, estado, telas, ultima, toca, feitos, perdidos, chamadas, contas, base };
 }
 
-test.skip('menu: toda opção de toda tela leva a algum lugar e todo comando existe de verdade', async () => {
-  const x = menuDeTeste(), vistas = new Set(), fila = ['principal'], usadas = new Set(), forms = new Set();
+test('menu: telas, formulários e comandos têm rota a partir do menu principal', async (t) => {
+  const fs = require('node:fs');
+  const montar = () => {
+    const ambiente = menuDeTeste();
+    t.after(() => fs.rmSync(ambiente.base, { recursive: true, force: true }));
+    return ambiente;
+  };
+  const x = montar(), vistas = new Set(), fila = ['principal'], usadas = new Set(), forms = new Set();
   while (fila.length) {
     const id = fila.shift(); if (vistas.has(id)) continue; vistas.add(id);
     const [k, ...r] = id.split(':'), T = x.menu.telas[k]; assert.ok(T, 'tela que não existe: ' + id); usadas.add(k);
@@ -4242,7 +4252,9 @@ test.skip('menu: toda opção de toda tela leva a algum lugar e todo comando exi
   for (const id of vistas) { // cada opção é tocada num robô novo, para uma não atrapalhar a outra
     const [k, ...r] = id.split(':'), quantas = x.menu.telas[k].itens(r.join(':')).length;
     for (let i = 0; i < quantas; i++) {
-      const y = menuDeTeste(), it = y.menu.telas[k].itens(r.join(':'))[i]; if (!it || it.tela || it.form || (!it.cmd && !it.confirma)) continue;
+      const it = x.menu.telas[k].itens(r.join(':'))[i];
+      if (!it || it.tela || it.form || (!it.cmd && !it.fn && !it.confirma)) continue;
+      const y = montar();
       await y.menu.abrir(id); if (!y.ultima().opcoes.includes(it.texto)) continue;
       await y.toca(it.texto); if (it.confirma) { assert.equal(y.feitos.length, 0, 'fez sem confirmar: ' + it.texto); await y.toca(it.acao.texto); }
       assert.deepEqual(y.perdidos, [], id + ' > ' + it.texto); assert.ok(y.feitos.length + y.chamadas.length, it.texto);
@@ -4250,8 +4262,10 @@ test.skip('menu: toda opção de toda tela leva a algum lugar e todo comando exi
   }
 });
 
-test.skip('menu: pedido em passos grava certo, só uma vez, e toque antigo não vira outra coisa', async () => {
+test('menu: pedido em passos grava certo, só uma vez, e toque antigo não vira outra coisa', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2027, 0, 10, 10) });
   const x = menuDeTeste(), { toca, ultima, menu, estado } = x;
+  t.after(() => require('node:fs').rmSync(x.base, { recursive: true, force: true }));
   assert.equal(await menu.texto('Oi!'), true); assert.match(ultima().titulo, /O que você quer ver/);
   await toca('Dinheiro'); await toca('Anotar um gasto'); await toca('Lazer'); await toca('Outro valor');
   assert.equal(await menu.texto('não sei'), '🤔 Não achei o valor. Mande só o número. Ex.: 35,90');
@@ -4278,7 +4292,11 @@ test.skip('menu: pedido em passos grava certo, só uma vez, e toque antigo não 
   const m = {}; await menu.foto(m); await toca('O que eu comi'); assert.deepEqual(x.chamadas.pop(), ['fotoRefeicao', m]);
   // lista grande pagina sem perder ninguém
   estado.extras.gastos = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, valor: 1, cat: 'outros', desc: 'g' + i })); await menu.abrir('apagarGasto'); const ids = new Set();
-  for (let i = 0; i < 4; i++) { ultima().opcoes.filter((o) => /^g\d/.test(o)).forEach((o) => ids.add(o)); if (ultima().opcoes.some((o) => /Ver mais/.test(o))) await toca('Ver mais'); } assert.equal(ids.size, 30);
+  for (let i = 0; i < 4; i++) {
+    ultima().opcoes.filter(o => /^g\d/.test(o)).forEach(o => ids.add(o));
+    if (ultima().opcoes.some(o => /Próxima página/.test(o))) await toca('Próxima página');
+  }
+  assert.equal(ids.size, 30);
 });
 
 /** Menu pequeno, sem módulos: prazo, confirmação e reinício. `reiniciar()` leva o estado para JSON e volta. */

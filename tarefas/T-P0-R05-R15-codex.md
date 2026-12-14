@@ -15,6 +15,7 @@ Base de trabalho `966b120e42f345a7235b7c5bb7bd2502d1587a9b`. Os números das rod
 | R13 | Restaurar três testes de validade de toques e lembretes | Enquete vencida, toque repetido após reinício e avisos de outra ocorrência. |
 | R14 | Acrescentar regressões integradas com transporte fictício e rotas do Meu | A resposta breve respeita espaçamento e revogação. O roteador não repete a leitura bancária. |
 | R15 | Consolidar a verificação e o roteiro físico | Registrar o hash implantado, a suíte oficial, a evidência por canal e o aceite W09. |
+| R16 | Recuperar dois testes antigos de menu por toque | Rotas acessíveis, efeitos após confirmação, escolha por paginação e valores digitados. |
 
 ## Verificação no S20
 
