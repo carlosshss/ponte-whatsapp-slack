@@ -14,6 +14,7 @@ const LOJAS = {
     hosts: [/(^|\.)mercadolivre\.com\.br$/, /(^|\.)mercadolibre\.com$/, /(^|\.)mlstatic\.com$/],
     busca: (q) => 'https://lista.mercadolivre.com.br/' + encodeURIComponent(q.trim().replace(/\s+/g, '-')),
     carrinho: 'https://www.mercadolivre.com.br/carrinho',
+    verificar: 'https://www.mercadolivre.com.br/',
     login: /\/(?:login|jms\/mlb\/lgz)/i,
     passos: {
       adicionar: ['button[data-testid="add-to-cart"]', 'button.andes-button--loud:has(span)'],
@@ -28,6 +29,7 @@ const LOJAS = {
     hosts: [/(^|\.)amazon\.com\.br$/, /(^|\.)media-amazon\.com$/, /(^|\.)ssl-images-amazon\.com$/],
     busca: (q) => 'https://www.amazon.com.br/s?k=' + encodeURIComponent(q.trim()),
     carrinho: 'https://www.amazon.com.br/gp/cart/view.html',
+    verificar: 'https://www.amazon.com.br/gp/css/homepage.html',
     login: /\/ap\/signin|\/ax\/claim|\/ap\/mfa/i,
     passos: {
       adicionar: ['#add-to-cart-button', 'input#add-to-cart-button'],
@@ -42,6 +44,7 @@ const LOJAS = {
     hosts: [/(^|\.)shopee\.com\.br$/, /(^|\.)shopeemobile\.com$/, /(^|\.)susercontent\.com$/],
     busca: (q) => 'https://shopee.com.br/search?keyword=' + encodeURIComponent(q.trim()),
     carrinho: 'https://shopee.com.br/cart',
+    verificar: 'https://shopee.com.br/user/account',
     login: /\/buyer\/login|\/user\/login/i,
     passos: {
       adicionar: ['button.btn-solid-primary.btn--l', 'button:has-text("Adicionar ao carrinho")'],
