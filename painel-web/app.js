@@ -18,7 +18,7 @@ function botaoTema() {
   const proximo = TEMAS[(TEMAS.findIndex(([k]) => k === chave) + 1) % TEMAS.length];
   return el('button', { type: 'button', class: 'botao-tema', 'data-foco': 'tema',
     'aria-label': 'Tema: ' + nome + '. Trocar para ' + proximo[1] + '.', title: 'Tema: ' + nome,
-    onclick: () => { aplicarTema(proximo[0]); desenhar(); } },
+    onclick: (ev) => { aplicarTema(proximo[0]); const novo = botaoTema(); ev.currentTarget.replaceWith(novo); novo.focus({ preventScroll: true }); } },
     el('span', { class: 'simbolo', 'aria-hidden': 'true' }, simbolo), el('span', {}, nome));
 }
 const DESTINOS = {
@@ -1521,7 +1521,7 @@ function abaChat(d, parte) {
     subsecoes('chat', ia, IAS_CHAT)];
   const ocupado = chat.carregando || chat.enviando;
   const conversa = el('div', { class: 'chat-mensagens', role: 'log', 'aria-live': 'polite', 'aria-busy': String(ocupado),
-    'aria-label': 'Conversa com o ' + nome, tabindex: '0' });
+    'aria-label': 'Conversa com o ' + nome, 'data-chat-ia': ia, tabindex: '0' });
   if (chat.carregando && !chat.mensagens.length) conversa.append(el('p', { class: 'suave', role: 'status' }, 'Carregando a conversa…'));
   else if (!chat.mensagens.length) conversa.append(el('p', { class: 'suave' }, 'Nenhuma mensagem ainda. Escreva abaixo para começar.'));
   else conversa.append(...chat.mensagens.map((m) => mensagemDaConversa(m, ia, chat)));
@@ -1707,6 +1707,9 @@ function montarPainel() {
   raiz.replaceChildren(el('div', { class: 'painel' },
     el('aside', { class: 'lateral' }, marcaPainel(), el('nav', { class: 'nav-principal', 'aria-label': 'Áreas do painel' }, links)),
     el('div', { class: 'area' }, topo, el('div', { class: 'pagina' },
+      el('div', { class: 'contexto-pagina' },
+        el('div', { class: 'contexto-local' }, el('span', { class: 'suave', id: 'local-painel' }), el('time', { id: 'leitura-painel', class: 'suave' })),
+        botaoTema()),
       el('p', { id: 'falha-leitura', class: 'destaque', role: 'status', hidden: true }),
       el('main', { id: 'conteudo' })))));
 }
@@ -1722,13 +1725,24 @@ function atualizarCabecalho() {
     whatsapp.className = 'conexao ' + tipo;
     whatsapp.textContent = texto;
   }
+  const leitura = document.getElementById('leitura-painel');
+  if (leitura) {
+    leitura.textContent = ultimaLeitura ? (falhaLeitura ? 'Última leitura válida: ' : 'Painel atualizado: ') + quandoLeitura(ultimaLeitura.getTime()) : 'Sem leitura confirmada';
+    if (ultimaLeitura) leitura.dateTime = ultimaLeitura.toISOString(); else leitura.removeAttribute('datetime');
+    leitura.classList.toggle('leitura-desatualizada', falhaLeitura);
+  }
+  const local = document.getElementById('local-painel');
+  if (local) {
+    const [aba, parte] = destinoAtual();
+    local.textContent = (ABAS.find(([k]) => k === aba)?.[2] || 'Hoje') + (parte ? ' / ' + parte.replace(/-/g, ' ') : '');
+  }
   const falha = document.getElementById('falha-leitura');
   falha.hidden = !falhaLeitura;
   if (falhaLeitura) falha.textContent = 'Não consegui atualizar. Dados de ' + ultimaLeitura.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + '. Use Atualizar para tentar novamente.';
   const b = document.getElementById('atualizar');
   b.setAttribute('aria-busy', String(!!buscaAtual));
   b.lastChild.textContent = buscaAtual ? 'Atualizando…' : 'Atualizar';
-  const n = D.hoje.length, contagem = document.getElementById('contagem');
+  const n = (D.hoje || []).length, contagem = document.getElementById('contagem');
   contagem.hidden = !n;
   contagem.textContent = n;
   const hoje = document.querySelector('[data-aba="hoje"]');
@@ -1739,9 +1753,10 @@ function dadosVisiveis(aba, parte) {
   const d = D;
   if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar];
   if (aba === 'dinheiro') return [d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
-  if (aba === 'casa') return [d.dia?.estoque, d.dia?.contasCasa, parte === 'compras' ? d.maisCompra : null, parte === 'precos' ? d.dia?.precos : null,
+  if (aba === 'casa') return [d.dia?.estoque, d.dia?.contasCasa, parte === 'compras' ? d.maisCompra : null, ['', 'lista', 'estoque', 'precos'].includes(parte) ? d.dia?.precos : null,
     ['', 'lista', 'ofertas'].includes(parte) ? d.dia?.ofertasLocais : null, parte === 'estoque' ? d.bemEstar : null, d.avisos];
   if (aba === 'melhorias') return d.melhorias;
+  if (aba === 'arvore') return [d.melhorias, d.publicacoes];
   if (aba === 'chat') return [conversas.get(chatEmTela)];
   const s = d.servidor || {};
   return [s.estacao, s.memoria?.total ? Math.round((1 - s.memoria.livre / s.memoria.total) * 100) : null, s.disco, s.nome,
@@ -1768,18 +1783,21 @@ function desenhar({ navegar = false } = {}) {
     const posicao = [ativo?.selectionStart, ativo?.selectionEnd];
     const y = scrollY;
     const yLista = historico ? principal.querySelector('#historico-pedidos')?.scrollTop : null;
+    const chatAnterior = principal.querySelector('.chat-mensagens');
+    const rolagemChat = chatAnterior ? { ia: chatAnterior.dataset.chatIa, topo: chatAnterior.scrollTop,
+      pertoDoFim: chatAnterior.scrollHeight - chatAnterior.clientHeight - chatAnterior.scrollTop <= 72 } : null;
     principal.replaceChildren(...telas[aba](D, parte, id));
     const listaPedidos = principal.querySelector('#historico-pedidos');
     if (listaPedidos && yLista) listaPedidos.scrollTop = yLista;
     const conversa = principal.querySelector('.chat-mensagens');
-    if (conversa) conversa.scrollTop = conversa.scrollHeight;
+    if (conversa) conversa.scrollTop = !navegar && rolagemChat && rolagemChat.ia === conversa.dataset.chatIa && !rolagemChat.pertoDoFim ? rolagemChat.topo : conversa.scrollHeight;
     telaAtual = versao;
     if (!navegar) {
       if (chave) {
         const proximo = [...principal.querySelectorAll('[data-foco]')].find((e) => e.dataset.foco === chave && !e.closest('[hidden]'));
         const destino = proximo || document.getElementById(sec + '-titulo') || principal.querySelector('h1');
         destino?.focus({ preventScroll: true });
-        if (proximo && posicao[0] != null) proximo.setSelectionRange(...posicao);
+        if (proximo && posicao[0] != null && typeof proximo.setSelectionRange === 'function') proximo.setSelectionRange(...posicao);
       }
       scrollTo(0, y);
     }

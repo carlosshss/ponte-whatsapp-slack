@@ -6435,3 +6435,10 @@ test('P0 W06: pesquisa direta preserva origem e não aparece na lista do Meu', a
     assert.match(await t.inv.comando('pesquisa ' + item.n), /neste canal/);
   } finally { t.limpar(); }
 });
+
+
+test('P1: frontend do painel mantém sintaxe JS válida', () => {
+  const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+  const codigo = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  assert.doesNotThrow(() => new vm.Script(codigo, { filename: 'painel-web/app.js' }));
+});
