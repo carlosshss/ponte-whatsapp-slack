@@ -1,6 +1,7 @@
 'use strict';
 
 const { createHash, randomBytes } = require('node:crypto');
+const { PAGAMENTOS } = require('./compras-custos');
 
 const EXPIRA = 10 * 60000;
 const LOJAS = new Set(['mercadoLivre', 'amazon', 'shopee']);
@@ -43,6 +44,11 @@ function textoRevisao(p, nomeLoja, dinheiro) {
   if (p.itens.length > 12) linhas.push('Confira os demais itens no painel.');
   for (const [loja, g] of Object.entries(p.condicoes || {})) {
     if (Number.isSafeInteger(g.total)) linhas.push(nomeLoja(loja) + ' · Total informado: ' + dinheiro(g.total));
+    for (const [tipo, rotulo] of Object.entries(PAGAMENTOS)) {
+      const p = g.pagamentos;
+      if (Number.isSafeInteger(p?.[tipo])) linhas.push(nomeLoja(loja) + ' · ' + rotulo + ' ' + dinheiro(p[tipo]) +
+        (tipo === 'parcelado' && p.parcelas ? ' em ' + p.parcelas + ' vezes' : ''));
+    }
   }
   return [`*Revisão ${p.id}*`, ...linhas, 'Frete, estoque, prazo, descontos e valor final serão conferidos nas lojas.'].join('\n');
 }

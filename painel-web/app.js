@@ -1315,8 +1315,9 @@ function revisoesDeCompra(c, loja, fazer, id) {
             el('span', {}, reais((i.qtd * i.oferta.preco) / 100))),
           el('p', { class: 'suave' }, [loja.get(i.oferta.loja), i.oferta.similar ? 'Anúncio similar' : '', i.oferta.leitura ? 'Conferido ' + quandoLeitura(i.oferta.leitura) : 'Sem conferência recente'].filter(Boolean).join(' · ')),
           i.oferta.url ? linkExterno(i.oferta.url, 'Abrir anúncio oficial', 'bt') : null))),
-        Object.entries(p.condicoes || {}).map(([k, g]) => Number.isSafeInteger(g.total) ?
-          el('p', { class: 'suave' }, loja.get(k) + ' · Total informado na revisão: ' + reais(g.total / 100)) : null),
+        Object.entries(p.condicoes || {}).map(([k, g]) => el('div', { class: 'item' },
+          el('strong', {}, loja.get(k)), Number.isSafeInteger(g.total) ?
+            vazio('Total informado na revisão: ' + reais(g.total / 100)) : null, totaisPorPagamento(g))),
         registros.length ? lista(registros) : null,
         p.itens.length && estadosComLinks.has(p.situacao) ? dobra('anotar-' + p.id, 'Anotar uma compra feita na loja',
           el('div', { class: 'campos' }, el('label', {}, 'Loja', seletor), el('label', {}, 'Número do pedido', numero),
@@ -1374,6 +1375,28 @@ function consultaDaOferta(oferta) {
   return el('div', {}, consultar, resultado, dobra('frete-' + oferta.id, 'Frete para uma unidade', formulario));
 }
 
+const PAGAMENTOS_CARRINHO = { pix: 'Pix', aVista: 'Cartão à vista', parcelado: 'Cartão parcelado' };
+
+function totaisPorPagamento(g) {
+  const p = g.pagamentos || {};
+  return Object.entries(PAGAMENTOS_CARRINHO).flatMap(([id, forma]) => Number.isSafeInteger(p[id]) ? [
+    el('p', { class: 'suave' }, forma + ' · ' + reais(p[id] / 100) +
+      (id === 'parcelado' && p.parcelas ? ' em ' + p.parcelas + ' vezes' : '')),
+  ] : []);
+}
+
+function compararPagamentoCarrinho(c) {
+  if (!c.cenarios?.length) return null;
+  return secao('pagamentos-carrinho', 'Comparar pagamentos do carrinho',
+    el('p', { class: 'suave' }, 'Totais das formas de pagamento informadas para todas as lojas deste carrinho.'),
+    lista(c.cenarios.map(({ id, nome, total }, i) => el('article', { class: 'item linha' },
+      el('div', {}, el('strong', {}, nome),
+        i && total > c.cenarios[0].total ? vazio(reais((total - c.cenarios[0].total) / 100) + ' a mais que ' + c.cenarios[0].nome) : null,
+        id === 'pix' && numeroDisponivel(c.disponivel) ?
+          vazio('Disponível estimado depois do Pix: ' + reais((c.disponivel - total) / 100)) : null),
+      el('span', { class: 'valor' }, reais(total / 100))))));
+}
+
 function valoresPorLoja(g, nome, revisao) {
   const chave = 'custos-' + g.loja;
   const campos = [['frete', 'Frete'], ['taxas', 'Taxas'], ['desconto', 'Desconto']].map(([k, rotulo]) => {
@@ -1381,16 +1404,28 @@ function valoresPorLoja(g, nome, revisao) {
     if (!rascunhos.has(c.dataset.foco)) c.value = Number.isSafeInteger(g[k]) ? (g[k] / 100).toFixed(2).replace('.', ',') : '';
     return { k, c, no: el('label', {}, rotulo, c) };
   });
+  const pagamentos = Object.entries(PAGAMENTOS_CARRINHO).map(([k, forma]) => {
+    const c = campo(chave + '-' + k, 'input', { inputmode: 'decimal', maxlength: 10, placeholder: 'A confirmar' });
+    const valor = g.pagamentos?.[k];
+    if (!rascunhos.has(c.dataset.foco)) c.value = Number.isSafeInteger(valor) ? (valor / 100).toFixed(2).replace('.', ',') : '';
+    return { k, c, no: el('label', {}, 'Total no ' + forma, c) };
+  });
+  const parcelas = campo(chave + '-parcelas', 'input', { type: 'number', min: 2, max: 24, step: 1 });
+  if (!rascunhos.has(parcelas.dataset.foco)) parcelas.value = g.pagamentos?.parcelas ?? '';
   return el('article', { class: 'item' },
     el('div', { class: 'linha' }, el('strong', {}, nome), el('span', {}, 'Subtotal ' + reais(g.subtotal / 100))),
     el('p', { class: 'suave' }, g.total === null ? 'Total a confirmar' : 'Total informado: ' + reais(g.total / 100)),
+    totaisPorPagamento(g),
     g.em ? el('p', { class: 'suave' }, 'Atualizado ' + quandoLeitura(g.em)) : null,
     dobra(chave, 'Registrar valores da loja',
       el('p', { class: 'suave' }, 'Use zero quando a loja confirmar que não há cobrança ou desconto. Deixe o campo em branco enquanto faltar o valor.'),
       el('div', { class: 'campos' }, campos.map(({ no }) => no)),
-      botao('Salvar valores', () => ({
+      el('p', { class: 'suave' }, 'Para comparar pagamentos, informe os totais do checkout já com frete, taxas e descontos.'),
+      el('div', { class: 'campos' }, pagamentos.map(({ no }) => no), el('label', {}, 'Quantidade de parcelas', parcelas)),
+      botao('Salvar valores', () => parcelas.reportValidity() ? ({
         acao: 'condicoes', loja: g.loja, revisao, ...Object.fromEntries(campos.map(({ k, c }) => [k, c.value])),
-      }), { rota: '/api/compras', chave: chave + '-salvar', aoDar: () => limparCampos(...campos.map(({ c }) => c)) })));
+        pagamentos: { ...Object.fromEntries(pagamentos.map(({ k, c }) => [k, c.value])), parcelas: parcelas.value },
+      }) : null, { rota: '/api/compras', chave: chave + '-salvar', aoDar: () => limparCampos(...[...campos, ...pagamentos].map(({ c }) => c), parcelas) })));
 }
 
 function abaCarrinho(id) {
@@ -1452,6 +1487,7 @@ function abaCarrinho(id) {
       itens.length ? lista(itens) : vazio('Nenhum item no carrinho.'),
       c.grupos.length ? dobra('carrinho-subtotais', 'Valores por marketplace',
         lista(c.grupos.map((g) => valoresPorLoja(g, loja.get(g.loja), c.revisao)))) : null),
+    compararPagamentoCarrinho(c),
     secao('pesquisar-lojas', 'Comparar lojas',
       el('form', { class: 'busca-form', onsubmit: (ev) => { ev.preventDefault(); buscarCompras(q.value); } },
         q, el('button', { type: 'submit', class: 'on' }, 'Pesquisar')),
