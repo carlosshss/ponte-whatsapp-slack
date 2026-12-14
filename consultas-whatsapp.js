@@ -11,7 +11,7 @@ const centavos = v => (typeof v === 'number' || (typeof v === 'string' && /^-?\d
   Number.isFinite(Number(v)) && Number.isSafeInteger(Math.round(Number(v)*100)) ? Math.round(Number(v)*100) : null;
 // normalizarOpcao converte barras em espaços; as datas exigem um prefixo explícito.
 const DATA = '\\d{1,2} \\d{1,2}(?: \\d{4})?';
-const P = '(hoje|ontem|anteontem|amanha|(?:essa|esta|nesta|nessa) semana|semana passada|proxima semana|(?:esse|este|neste|nesse|no) mes|mes passado|proximo mes|nos proximos (?:(?:\\d{1,3}|sete) )?dias|nos ultimos (?:(?:\\d{1,3}|sete) )?dias|ate hoje|(?:no )?dia '+DATA+'|de '+DATA+' a '+DATA+')';
+const P = '(hoje|ontem|anteontem|amanha|(?:essa|esta|nesta|nessa) semana|semana passada|proxima semana|(?:essa|esta|nessa|nesta) quinzena|(?:esse|este|neste|nesse|no) mes|mes passado|proximo mes|nos proximos (?:(?:\\d{1,3}|sete) )?dias|nos ultimos (?:(?:\\d{1,3}|sete) )?dias|ate hoje|(?:no )?dia '+DATA+'|de '+DATA+' a '+DATA+')';
 function dataInformada(texto, ano) {
   const m = texto.match(/^(\d{1,2}) (\d{1,2})(?: (\d{4}))?$/);
   if (!m) return null;
@@ -40,6 +40,7 @@ function periodo(p,agora,tipo) {
   else if(/semana passada/.test(p)) { de=mais(semana,-7); ate=mais(semana,-1); }
   else if(/proxima semana/.test(p)) { de=mais(semana,7); ate=mais(semana,13); }
   else if(/semana/.test(p)) { de=semana; ate=mais(semana,6); }
+  else if(/quinzena/.test(p)) { de=new Date(h.getFullYear(),h.getMonth(),h.getDate()<=15?1:16); ate=h.getDate()<=15?new Date(h.getFullYear(),h.getMonth(),15):new Date(h.getFullYear(),h.getMonth()+1,0); }
   else if(p==='mes passado') { de=new Date(h.getFullYear(),h.getMonth()-1,1); ate=new Date(h.getFullYear(),h.getMonth(),0); }
   else if(p==='proximo mes') { de=new Date(h.getFullYear(),h.getMonth()+1,1); ate=new Date(h.getFullYear(),h.getMonth()+2,0); }
   else if(p==='ate hoje') { de=new Date(h.getFullYear(),h.getMonth(),1); }
@@ -55,7 +56,7 @@ function periodo(p,agora,tipo) {
   return {de:iso(de),ate:iso(ate)};
 }
 function interpretar(texto,ultimoTipo=null) {
-  const t=limpar(String(texto||'')).replace(/[?!.]+$/,'').trim()
+  const t=limpar(String(texto||'').replace(/\bat[ée] agora(?=\s*[?!.]*\s*$)/i,'até hoje')).replace(/[?!.]+$/,'').trim()
     .replace(/\b(?:na|durante a) semana passada\b/g,'semana passada')
     .replace(/\b(?:na|durante a) proxima semana\b/g,'proxima semana')
     .replace(/\b(?:no|durante o) mes passado\b/g,'mes passado')
