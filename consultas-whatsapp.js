@@ -70,9 +70,11 @@ function interpretar(texto,ultimoTipo=null) {
     .replace(/\b(?:na|durante a) quinzena atual\b/g,'essa quinzena')
     .replace(/\b(?:ate (?:o )?fim|no restante) (?:do|deste|desse) mes$/,'restante do mes')
     .replace(/\b(?:ate (?:o )?fim|no restante) (?:da|desta|dessa) semana$/,'restante da semana');
+  if (/^(?:(?:qual|quais)(?: (?:foi|foram|sao|e))? )?(?:os |meus )?(?:ultimos gastos|gastos recentes)$/.test(t)) return {tipo:'gastos',periodo:'recentes'};
+  if (/^(?:(?:qual|quais)(?: (?:sao|e))? )?(?:os |meus )?(?:proximos )?compromissos$/.test(t) || /^(?:minha )?agenda$/.test(t)) return {tipo:'agenda',periodo:'nos proximos 7 dias'};
   const regras=[
     ['gastos',new RegExp('^(?:quanto (?:eu )?(?:ja )?gastei|(?:meus |os )?gastos|quanto foi (?:o )?gasto|quanto (?:eu )?desembolsei) (?:de (?=hoje|ontem|anteontem))?'+P+'$')],
-    ['agenda',new RegExp('^(?:o que (?:eu )?tenho (?:marcado|agendado|pra fazer|para fazer)|(?:minha )?agenda|(?:meus |os )?(?:compromissos|lembretes)|o que (?:tem|ha) marcado) (?:de (?=hoje|ontem|anteontem|amanha))?'+P+'$')],
+    ['agenda',new RegExp('^(?:o que (?:eu )?tenho (?:marcado|agendado|pra fazer|para fazer)|(?:minha )?agenda|(?:(?:quais sao|quais) )?(?:meus |os )?(?:compromissos|lembretes)|o que (?:tem|ha) marcado) (?:de (?=hoje|ontem|anteontem|amanha))?'+P+'$')],
     ['contas',new RegExp('^(?:o que (?:eu )?(?:tenho|devo|falta|preciso) (?:pra|para|de) pagar|o que vence|(?:contas|boletos|faturas) (?:a pagar|pra pagar|para pagar|pendentes|em aberto|que vencem)|(?:tem|ha) (?:alguma )?contas?(?: (?:pra pagar|a pagar|vencendo))?) '+P+'$')]
   ];
   for(const [tipo,re] of regras) { const m=t.replace(/^e /,'').match(re); if(m)return {tipo,periodo:m[1]}; }
@@ -247,6 +249,19 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
       return ['*O que repor em casa*', ...linhas, dica].join('\n');
     }
     limparTipo(origem,c.tipo,em);
+    if (c.tipo === 'gastos' && c.periodo === 'recentes') {
+      const l = gastos?.();
+      if (!Array.isArray(l)) return 'Dados de gastos indisponíveis agora.';
+      const semData = l.filter(g => !g || !dataValida(g.dia)).length;
+      const ultimos = l.filter(g => g && dataValida(g.dia) && g.dia <= iso(h)).sort((a,b) => b.dia.localeCompare(a.dia)).slice(0,5);
+      const itens = ultimos.map(g => {
+        const valor = centavos(g.valor);
+        const resumo = [g.estab || g.desc || g.cat || 'Gasto registrado', valor===null?'Valor indisponível':dinheiro(valor/100), br(g.dia)].join(' · ');
+        return { resumo, detalhe: [resumo, g.banco?'Banco':g.nota?'Nota fiscal':'Registro manual'].join('\n') };
+      });
+      registrar(origem, { ...c, titulo:'Últimos gastos registrados', itens }, em);
+      return '*Últimos gastos registrados (até 5)*\n'+(itens.map(i=>'• '+i.resumo).join('\n') || 'Nenhum gasto com data válida registrado.')+(semData?'\n'+semData+' registro(s) sem data válida; lista parcial.':'')+'\n_Registro consolidado disponível; não é todo o extrato bancário._';
+    }
     const p=periodo(c.periodo,h,c.tipo);
     if(p.invalido)return 'Período inválido. Confira as datas (dia/mês/ano), a ordem inicial/final ou informe entre 1 e 366 dias.';
     const intervalo=p.futuro?'período futuro':p.de===p.ate?br(p.de):br(p.de)+' a '+br(p.ate);

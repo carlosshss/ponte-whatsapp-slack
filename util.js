@@ -824,6 +824,7 @@ function acaoDoPedido(j) {
     return s;
   }
   if (j.acao === 'melhoria') { const q = String(j.texto || '').trim().slice(0, 6000); const id = Number(j.id); return q ? { acao: 'melhoria', texto: q, ...(Number.isInteger(id) && id > 0 ? { id } : {}) } : null; }
+  if (j.acao === 'consultar') { const consulta = String(j.consulta || '').trim().slice(0, 300); return consulta ? { acao: 'consultar', consulta } : null; }
   if (j.acao === 'pesquisar') { const q = String(j.consulta || j.texto || '').trim().slice(0, 300); return q ? { acao: 'pesquisar', consulta: q } : null; }
   if (j.acao === 'investigar') {
     const texto = String(j.texto || j.consulta || '').trim().slice(0, 3000);

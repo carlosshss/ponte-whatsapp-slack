@@ -2024,8 +2024,8 @@ async function iniciarSlack() {
       }
       if (msg.type === 'ptt' || msg.type === 'audio') {
         // A fila de áudio guarda o pedido recuperável quando o transcritor está indisponível.
-        agente.receberAudioDireto(msg, responderDireto, async (texto, r) => {
-          const retorno = await receberAviso({ type: 'chat', body: texto, id: msg.id, deAudio: true }, r);
+        agente.receberAudioDireto(msg, responderDireto, async (texto, r, tarefaAudio) => {
+          const retorno = await receberAviso({ type: 'chat', body: texto, id: msg.id, deAudio: true, tarefaAudio }, r);
           if (typeof retorno === 'string' && !await r(retorno)) return { situacao: 'parcial' };
           return retorno;
         }).catch(async () => {
@@ -2086,6 +2086,11 @@ async function iniciarSlack() {
       if (cmd) return anotar(cmd);
       // só vira refeição o que parece refeição; texto solto (ex.: resposta a um aviso do banco) NÃO vai para o contador de calorias
       if (!/^(comi|calorias?|kcal|almocei|jantei|lanchei|bebi|tomei (um |uma )?(cafe|suco|leite|vitamina)|(no |de )?(almoco|jantar|janta|cafe da manha|lanche)\b)/.test(u.normalizarOpcao(texto))) {
+        // Voz livre: depois das rotas determinísticas, usar a IA na mesma tarefa,
+        // inclusive no balcão básico, sem liberar funções restritas.
+        if (msg.deAudio && msg.tarefaAudio && agente) {
+          return agente.interpretarAudioNaTarefa(texto, responderDireto, msg.tarefaAudio, !operacoesAtivas);
+        }
         // Balcão (avisosOperacoes): pedido livre vai para a IA e a resposta sai por aqui mesmo.
         if (cfg.avisosOperacoes === true && agente) {
           // Resposta solicitada não é notificação: não entra no lote do minuto,

@@ -8349,3 +8349,46 @@ test('P0 H02: áudio de saldo bancário conclui na mesma tarefa e não entra no 
   assert.equal(estado.pedidosDiretos.itens.length, 1);
   assert.equal(estado.pedidosDiretos.itens[0].situacao, 'encerrado');
 });
+
+test('P0 R20: voz livre interpreta intenção via IA e consulta dados reais na mesma tarefa', async () => {
+  const { criarAgente } = require('./agente');
+  const { definirRemoto } = require('./rascunho');
+  const estado = {}, saidas = [], chamadas = [];
+  let fala = 'Como estão as coisas que marquei para os próximos dias?';
+  const agente = criarAgente({cfg:{},estado,salvarEstado(){},log(){},
+    transcritor:{transcrever:async()=>({texto:fala})},
+    consultaLocal:(q,o)=>{chamadas.push([q,o]); return 'Agenda real fictícia';},
+  });
+  const responder = Object.assign(async t=>{saidas.push(t);return true;},{origemPesquisa:'avisos:ficticio',autorizado:()=>true});
+  const enviar = id => agente.receberAudioDireto({id:{_serialized:id},downloadMedia:async()=>({data:'eA==',mimetype:'audio/ogg'})},responder,
+    (texto,r,tarefa)=>agente.interpretarAudioNaTarefa(texto,r,tarefa,true));
+  definirRemoto(async ({entrada})=>{
+    assert.match(entrada,/Como estão as coisas/);
+    return JSON.stringify({acoes:[{acao:'consultar',consulta:'agenda nos proximos 7 dias'}]});
+  });
+  try {
+    await enviar('voz-1');
+    assert.deepEqual(chamadas,[['agenda nos proximos 7 dias','avisos:ficticio']]);
+    assert.deepEqual(saidas,['Agenda real fictícia']);
+    assert.equal(estado.pedidosDiretos.itens.length,1);
+    assert.equal(estado.pedidosDiretos.itens[0].situacao,'encerrado');
+    fala='manda documento para alguém';
+    definirRemoto(async()=>JSON.stringify({acoes:[{acao:'conversar',apelido:'ficticio',instrucao:'enviar documento',itens:['1']}]}));
+    await enviar('voz-2');
+    assert.match(saidas.at(-1),/Nenhuma ação foi executada/);
+    assert.equal(estado.pedidosDiretos.itens.at(-1).situacao,'nao_executado');
+  } finally { definirRemoto(null); }
+});
+
+test('P0 R20: próximos compromissos e últimos gastos têm dados e período explícitos', () => {
+  const {criarConsultas,interpretar}=require('./consultas-whatsapp');
+  assert.deepEqual(interpretar('quais são meus compromissos?'),{tipo:'agenda',periodo:'nos proximos 7 dias'});
+  assert.deepEqual(interpretar('quais foram meus últimos gastos?'),{tipo:'gastos',periodo:'recentes'});
+  const c=criarConsultas({agora:()=>new Date(2026,11,14,12),
+    agenda:()=>[{quando:new Date(2026,11,15,10),texto:'Dentista'}],
+    gastos:()=>[{dia:'2026-12-10',desc:'Antigo',valor:10},{dia:'2026-12-14',desc:'Mercado',valor:20}]});
+  assert.match(c.consultar('quais são meus compromissos?','a'),/Dentista/);
+  const r=c.consultar('quais foram meus últimos gastos?','a');
+  assert.match(r,/Mercado[\s\S]*Antigo/);
+  assert.match(r,/até 5/);
+});
