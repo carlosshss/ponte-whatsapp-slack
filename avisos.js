@@ -227,6 +227,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
   const ehPrivado = (tipo) => !tipo || PRIVADOS.has(tipo);
   const pendentes = new Map(); // id -> { id, texto, tentativas, timer, enviando }
   const MAX_REENVIOS = 3;
+  const VALIDADE_REENVIO = 24 * 60 * MINUTO;
   const ESPERA_REENVIO = [MINUTO, 5 * MINUTO, 15 * MINUTO];
   const identificador = (texto) => require('crypto').createHash('sha256').update(String(texto)).digest('hex');
 
@@ -261,7 +262,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
     if (!alvo) { log('! avisos: destinatário privado não identificado; não vou reenviar'); return false; }
     const id = identificador(alvo + '\n' + texto);
     if (pendentes.has(id)) return 'em espera'; // reenvio idempotente: uma cópia por aviso
-    const p = { id, texto, alvo, tentativas: 0, timer: null, enviando: false };
+    const p = { id, texto, alvo, expira: Date.now() + VALIDADE_REENVIO, tentativas: 0, timer: null, enviando: false };
     pendentes.set(id, p);
     log(`! avisos: ${motivo}; aviso privado em espera de reenvio (não mudei de destino).`);
     agendarReenvio(p);
@@ -276,13 +277,14 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
   async function tentarReenvio(p) {
     p.timer = null;
     if (pendentes.get(p.id) !== p || p.enviando || !A.ativo) return;
+    if (Date.now() >= p.expira) { pendentes.delete(p.id); registrarEntrega('expirado',['outros'],true); return; }
     if (destino() && destino() !== p.alvo) { pendentes.delete(p.id); registrarEntrega('descartado',['outros'],true); log('! avisos: destinatário mudou; aviso privado antigo descartado sem envio'); return; }
     // canal fora do ar: espera o `onPronto` ou confere de novo em 15 min (sem gastar as 3 tentativas de envio)
     if (!(estaPronto() && destino() && cli)) return agendarReenvio(p, 15 * MINUTO);
     p.enviando = true;
     try {
       // prazo novo a cada tentativa: o reenvio não herda o prazo (já vencido) do primeiro envio
-      await enviarPeloNumero(p.texto, Date.now() + MINUTO, p.alvo);
+      await enviarPeloNumero(p.texto, Math.min(p.expira, Date.now() + MINUTO), p.alvo);
       pendentes.delete(p.id);
       registrarEntrega('reenviado',['outros'],true);
       log('avisos: aviso privado em espera entregue no reenvio.');
