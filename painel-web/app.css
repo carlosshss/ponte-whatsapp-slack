@@ -698,3 +698,22 @@ dialog[aria-labelledby="titulo-reautenticacao"] p:empty { display: none; }
 .aparelho-coluna { display: grid; gap: 12px; min-width: 0; }
 .aparelho-grade { margin-top: 10px; }
 #aparelho-dia > h3 { margin: 24px 0 10px; }
+
+/* Publicações ao vivo (T-0046) */
+.pub-agora { display: grid; gap: 10px; margin-bottom: 16px; }
+.pub-agora .cartao { display: flex; gap: 12px; align-items: flex-start; margin: 0; padding: 14px 16px; border-left: 4px solid var(--linha); }
+.pub-agora .cartao > span { font-size: 1.3rem; line-height: 1.2; }
+.pub-agora .cartao > div { min-width: 0; overflow-wrap: anywhere; }
+.pub-agora p { margin: 3px 0 0; }
+.pub-agora .bom { border-left-color: var(--ok); } .pub-agora .aviso { border-left-color: var(--aviso); } .pub-agora .ruim { border-left-color: var(--ruim); }
+.pub-passos { list-style: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 10px 0 0; padding: 0; font-size: .78rem; color: var(--suave); }
+.pub-passos li { position: relative; display: grid; justify-items: center; align-content: start; gap: 3px; text-align: center; min-width: 0; }
+.pub-passos li + li::before { content: ""; position: absolute; top: 10px; right: calc(50% + 15px); left: calc(-50% + 15px); height: 2px; background: var(--linha); }
+.pub-passos li.feito + li::before { background: var(--ok); }
+.pub-passos i { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--linha); background: var(--cartao); font-style: normal; font-size: .72rem; line-height: 1; }
+.pub-passos .feito i { border-color: var(--ok); color: var(--ok); }
+.pub-passos .atual { color: var(--tinta); font-weight: 680; } .pub-passos .atual i { background: var(--ok); border-color: var(--ok); color: var(--sobreok); }
+.pub-passos .ruim { color: var(--ruim); font-weight: 680; } .pub-passos .ruim i { background: var(--ruim); border-color: var(--ruim); color: var(--fundoruim); }
+.pub-passos small { font-weight: 400; font-variant-numeric: tabular-nums; min-height: 1.2em; }
+.pub-ruim { border-color: var(--ruim); } .pub-motivo { margin: 10px 0 4px; }
+.pub-contas { grid-template-columns: repeat(auto-fit, minmax(min(45%, 140px), 1fr)); }

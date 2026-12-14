@@ -1762,7 +1762,7 @@ const botaoReiniciar = (classe = '') => botao('Reiniciar o robô', {}, { rota: '
 
 // ---------- Árvore de acompanhamento ----------
 // Cada pedido de melhoria vira um galho: desenvolvimento → publicação → no ar.
-// Os estados vêm de d.melhorias (estado) e d.publicacoes (situacao), sem inventar dado novo.
+// Os estados vêm de d.melhorias (estado) e de /api/publicacoes (situacao), sem inventar dado novo.
 const FASES_ARVORE = [
   ['pedido', 'Pedido', 'recebido'],
   ['desenvolvimento', 'Desenvolvimento', 'em andamento'],
@@ -1791,29 +1791,85 @@ function galhoArvore(m) {
     m.resumo?el('p',{class:'suave arvore-detalhe'},String(m.resumo).slice(0,240)):null,
     el('div',{class:'botoes'},atalho('melhorias/'+(['aplicada','descartada'].includes(m.estado)?'historico/'+m.id:'em-andamento/'+m.id),'Ver melhoria')));
 }
-function galhoPublicacao(p) {
-  const tom=p.situacao==='publicada'?'bom':['falhou','conflito'].includes(p.situacao)?'aviso':'neutro';
-  return el('article',{class:'arvore-galho'},el('div',{class:'arvore-cabeca'},
-    el('span',{class:'arvore-id'},nomeDaIA(p.ia)+' · '+String(p.id).slice(0,8)),etiqueta(ESTADOS_PUBLICACAO[p.situacao]||p.situacao,tom)),
-    el('h3',{},p.titulo||'Edição de código'),p.texto?el('p',{class:'suave arvore-detalhe'},String(p.texto).slice(0,500)):null,
-    el('p',{class:'suave'},[p.em?quandoLeitura(p.em):'',p.versao?'Versão '+String(p.versao).slice(0,12):''].filter(Boolean).join(' · ')),
-    el('div',{class:'botoes'},atalho('chat/'+(ehIA(p.ia)?p.ia:'claude'),'Abrir chat da edição')));
+// ---------- publicações ao vivo (T-0046): a fila única e as edições do Chat na mesma lista ----------
+const pubVivo = { dados: null, falha: 0, lendo: false };
+const FASES_PUB = ['Na fila', 'Testes', 'Seu ok', 'Instalação', 'No ar'];
+const QUEM_PUB = { github: 'GitHub', claude: 'Claude', codex: 'Codex', deepseek: 'DeepSeek', melhorias: 'Melhoria', autocorrecao: 'Autocorreção' };
+const PROBLEMA_PUB = ['falhou', 'conflito', 'rejeitada'];
+const quemPub = (q) => QUEM_PUB[q] || maiuscula(String(q || 'agente'));
+const tipoPub = (p) => (p.situacao === 'publicada' ? 'publicadas' : PROBLEMA_PUB.includes(p.situacao) ? 'problemas' : p.situacao === 'aguardando' ? 'aguardando' : 'ativas');
+function rotuloPub(p) {
+  if (p.situacao === 'publicada') return 'No ar';
+  if (p.situacao === 'falhou') return 'Não subiu';
+  if (p.situacao === 'conflito') return 'Não subiu: conflito';
+  if (p.situacao === 'rejeitada') return 'Rejeitada';
+  if (p.situacao === 'aguardando') return 'Esperando seu ok';
+  if (p.situacao === 'publicando') return 'Instalando agora';
+  if (p.fase === 3) return p.situacao === 'fila' ? 'Autorizada, vai começar' : 'Preparando a instalação';
+  return { fila: 'Na fila', integrando: 'Juntando ao código', testando: 'Testando' }[p.situacao] || p.situacao;
 }
+function motivoPub(p) {
+  if (p.situacao === 'conflito') return 'Mexe no mesmo trecho que outra mudança e não deu para juntar sozinho. A versão no ar não mudou' + (p.ramo ? ' e o trabalho ficou guardado em ' + p.ramo + '.' : '.');
+  if (p.situacao !== 'falhou') return '';
+  return (/testes? (?:falharam|falhou)|✖/i.test(p.texto || '') ? 'Quebrou testes que funcionavam, então não foi instalada.' : 'A publicação não terminou.') + ' O trabalho continua guardado.';
+}
+function galhoPublicacao(p) {
+  const ruim = PROBLEMA_PUB.includes(p.situacao), tipo = tipoPub(p), motivo = motivoPub(p);
+  return el('article', { class: 'arvore-galho' + (ruim ? ' pub-ruim' : '') },
+    el('div', { class: 'arvore-cabeca' }, el('span', { class: 'arvore-id' }, quemPub(p.quem) + ' · ' + (p.commit || String(p.id).slice(0, 8))),
+      el('span', { class: 'arvore-assunto' }, p.titulo || 'Edição de código'), etiqueta(rotuloPub(p), tipo === 'publicadas' ? 'bom' : ruim || tipo === 'aguardando' ? 'aviso' : 'neutro')),
+    el('ol', { class: 'pub-passos', 'aria-label': 'Etapas' }, FASES_PUB.map((nome, i) => {
+      const fim = p.situacao === 'publicada', estado = i === p.fase && ruim ? 'ruim' : i < p.fase || fim ? 'feito' : i === p.fase ? 'atual' : '';
+      return el('li', { class: estado, 'aria-current': estado === 'atual' ? 'step' : null }, el('i', { 'aria-hidden': 'true' }, estado === 'ruim' ? '✕' : estado === 'feito' ? '✓' : estado === 'atual' ? '●' : ''),
+        el('span', {}, nome), el('small', {}, estado && p.horas?.[i] ? quandoLeitura(p.horas[i]).replace('hoje às ', '') : ''));
+    })),
+    motivo ? el('p', { class: 'pub-motivo' }, motivo) : null,
+    ruim && p.texto ? dobra('pub-' + p.id, 'Ver o erro', el('pre', { class: 'log', tabindex: '0' }, p.texto))
+      : p.texto && tipo === 'ativas' ? el('p', { class: 'suave arvore-detalhe' }, p.texto) : null,
+    p.chat ? el('div', { class: 'botoes' }, atalho('chat/' + (ehIA(p.quem) ? p.quem : 'claude'), 'Abrir chat da edição')) : null);
+}
+/** Uma frase sobre o que está acontecendo agora, com o que é mais importante primeiro. */
+function agoraPublicacao(a) {
+  const itens = a.itens, so = (f) => itens.filter(f), nomes = (l) => l.slice(0, 3).map((p) => p.titulo || 'Edição de código').join('; ') + (l.length > 3 ? ' e mais ' + (l.length - 3) : '');
+  const instalando = so((p) => p.situacao === 'publicando'), preparando = so((p) => p.fase === 3 && ['fila', 'integrando', 'testando'].includes(p.situacao));
+  const testando = so((p) => p.fase < 2 && ['integrando', 'testando'].includes(p.situacao)), fila = so((p) => p.fase === 0 && p.situacao === 'fila');
+  const avisos = [];
+  if (pubVivo.falha >= 2) avisos.push(instalando.length || preparando.length ? ['🔄', 'A ponte está reiniciando com a versão nova', 'É normal ficar uns 2 minutos fora do ar. Esta tela volta sozinha, e pode pedir a senha de novo.', 'bom'] : ['⚠️', 'A ponte não está respondendo', 'O que aparece abaixo é a última leitura.', 'ruim']);
+  else if (instalando.length) avisos.push(['🚀', 'Publicação em andamento', nomes(instalando) + '. A ponte reinicia e esta tela pode cair por uns 2 minutos.', 'bom']);
+  else if (preparando.length) avisos.push(['🚀', 'Você autorizou: a publicação está começando', nomes(preparando), 'bom']);
+  if (a.publicador === false) avisos.push(['⚠️', 'O publicador está parado', 'Nada vai ser testado nem publicado até ele voltar.', 'ruim']);
+  if (testando.length) avisos.push(['🧪', 'Testando ' + quantidade(testando.length, 'mudança', 'mudanças'), nomes(testando), '']);
+  else if (fila.length) avisos.push(['⏳', quantidade(fila.length, 'mudança', 'mudanças') + ' na fila', nomes(fila), '']);
+  if (a.lote) avisos.push(['✋', 'Lote ' + a.lote.n + ' testado, esperando seu ok', quantidade(a.lote.itens, 'mudança', 'mudanças') + '. ' + (a.lote.perguntado ? 'A pergunta está no grupo Meu.' : testando.length || fila.length ? 'A pergunta vai para o grupo Meu quando os testes terminarem.' : 'A pergunta vai para o grupo Meu em alguns minutos.'), 'aviso']);
+  if (!avisos.length) avisos.push(['✅', 'Nada em andamento', 'Tudo o que foi autorizado já está no ar.', 'bom']);
+  return el('div', { class: 'pub-agora', role: 'status' }, avisos.map(([i, t, x, c]) => el('div', { class: 'cartao ' + c }, el('span', { 'aria-hidden': 'true' }, i), el('div', {}, el('strong', {}, t), el('p', { class: 'suave' }, x)))),
+    a.noAr?.commit ? el('p', { class: 'suave' }, 'Versão no ar: ' + a.noAr.commit + (a.noAr.em ? ', desde ' + quandoLeitura(Date.parse(a.noAr.em)) : '')) : null);
+}
+async function lerPublicacoes() {
+  if (pubVivo.lendo || !csrf || document.visibilityState !== 'visible' || destinoAtual()[0] !== 'arvore') return;
+  pubVivo.lendo = true;
+  try { pubVivo.dados = await api('/api/publicacoes'); pubVivo.falha = 0; }
+  catch (e) {
+    if (e.status === 401) { pubVivo.lendo = false; return abrirLogin('Sua sessão expirou. Entre para continuar.'); }
+    pubVivo.falha = Math.min(2, pubVivo.falha + 1);
+  }
+  pubVivo.lendo = false;
+  if (D && destinoAtual()[0] === 'arvore') desenhar(); // só refaz a tela se algo mudou
+}
+setInterval(lerPublicacoes, 4000);
 function abaArvore(d) {
-  const melhorias=(d.melhorias||[]).slice().sort((a,b)=>b.id-a.id),pubs=d.publicacoes||[];
-  const ativas=pubs.filter(p=>!['publicada','falhou','rejeitada'].includes(p.situacao));
-  const falhas=pubs.filter(p=>['falhou','conflito'].includes(p.situacao));
-  const publicadas=pubs.filter(p=>p.situacao==='publicada');
-  const linhas=pubs.map(p=>({termo:[p.id,p.ia,p.titulo,ESTADOS_PUBLICACAO[p.situacao],p.versao].filter(Boolean).join(' '),
-    tipo:p.situacao==='publicada'?'publicadas':['falhou','conflito','rejeitada'].includes(p.situacao)?'problemas':'ativas',no:galhoPublicacao(p)}));
-  const pedidos=melhorias.map(m=>({termo:[m.id,m.titulo,m.texto,ESTADO_MELHORIA_REAL[m.estado]].filter(Boolean).join(' '),
-    tipo:['aplicada','descartada'].includes(m.estado)?'encerradas':'ativas',no:galhoArvore(m)}));
-  return [cabecalho('Desenvolvimento e publicação','Pedidos e publicações são registros distintos. Só o publicador informa se a edição foi publicada.'),
-    el('div',{class:'resumo-areas'},...[[ativas.length,'Em processamento'],[falhas.length,'Falhas ou conflitos'],[publicadas.length,'Publicadas pelo publicador']].map(([n,t])=>el('div',{class:'cartao'},el('p',{class:'suave'},t),el('strong',{class:'g'},n)))),
-    secao('publicacoes','Publicações dos agentes',el('div',{class:'linha'},etiqueta(d.publicadorAtivo===true?'Publicador ativo':d.publicadorAtivo===false?'Publicador sem pulso recente':'Publicador sem leitura',d.publicadorAtivo===true?'bom':'aviso'),atalho('chat','Abrir chat')),
-      d.publicacoesErro?el('p',{class:'erro'},'Não consegui ler a fila de publicação.'):null,
-      filtravel('publicacoes','Buscar edição, agente ou versão',[['','Todas'],['ativas','Em processamento'],['problemas','Falhas, conflitos ou rejeições'],['publicadas','Publicadas']],linhas,'arvore','Nenhuma publicação registrada.','Nenhuma publicação corresponde aos filtros.')),
-    secao('arvore','Pedidos de melhoria',filtravel('arvore-pedidos','Buscar pedido',[['','Todos'],['ativas','Em andamento'],['encerradas','Encerrados']],pedidos,'arvore','Nenhum pedido registrado.','Nenhum pedido corresponde aos filtros.'))];
+  setTimeout(() => { if (!pubVivo.dados) lerPublicacoes(); }, 0);
+  const melhorias = (d.melhorias || []).slice().sort((a, b) => b.id - a.id), a = pubVivo.dados || d.acompanhamento;
+  const pedidos = melhorias.map((m) => ({ termo: [m.id, m.titulo, m.texto, ESTADO_MELHORIA_REAL[m.estado]].filter(Boolean).join(' '),
+    tipo: ['aplicada', 'descartada'].includes(m.estado) ? 'encerradas' : 'ativas', no: galhoArvore(m) }));
+  const conta = (t) => (a?.itens || []).filter((p) => tipoPub(p) === t).length;
+  return [cabecalho('Desenvolvimento e publicação', 'Acompanhe cada mudança, da fila até entrar no ar. Atualiza sozinho.'),
+    secao('publicacoes', 'Publicações', !a || a.erro ? el('p', { class: a?.erro ? 'erro' : 'suave' }, a?.erro ? 'Não consegui ler a fila de publicação.' : 'Lendo a fila de publicação…') : [
+      agoraPublicacao(a),
+      el('div', { class: 'resumo-areas pub-contas' }, [[conta('ativas'), 'Em andamento'], [conta('aguardando'), 'Esperando seu ok'], [conta('problemas'), 'Não subiram'], [conta('publicadas'), 'No ar']].map(([n, t]) => el('div', { class: 'cartao' }, el('p', { class: 'suave' }, t), el('strong', { class: 'g' }, n)))),
+      filtravel('publicacoes', 'Buscar mudança, agente ou versão', [['', 'Todas'], ['ativas', 'Em andamento'], ['aguardando', 'Esperando seu ok'], ['problemas', 'Não subiram'], ['publicadas', 'No ar']],
+        a.itens.map((p) => ({ termo: [p.id, p.quem, quemPub(p.quem), p.titulo, rotuloPub(p), p.commit].filter(Boolean).join(' '), tipo: tipoPub(p), no: galhoPublicacao(p) })), 'arvore', 'Nenhuma publicação registrada.', 'Nenhuma publicação corresponde aos filtros.')]),
+    secao('arvore', 'Pedidos de melhoria', filtravel('arvore-pedidos', 'Buscar pedido', [['', 'Todos'], ['ativas', 'Em andamento'], ['encerradas', 'Encerrados']], pedidos, 'arvore', 'Nenhum pedido registrado.', 'Nenhum pedido corresponde aos filtros.'))];
 }
 
 // ---------- Robô ----------
@@ -3184,7 +3240,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'casa') return [!!d.dia,d.dia?.estoque, d.dia?.contasCasa, ['', 'resumo','compras'].includes(parte) ? d.maisCompra : null, ['', 'resumo','lista', 'estoque', 'precos'].includes(parte) ? d.dia?.precos : null,
     ['', 'resumo','lista', 'ofertas'].includes(parte) ? d.dia?.ofertasLocais : null, ['', 'resumo','bem-estar'].includes(parte) ? d.bemEstar : null, d.avisos];
   if (aba === 'melhorias') return d.melhorias;
-  if (aba === 'arvore') return [d.melhorias, d.publicacoes, d.publicadorAtivo, d.publicacoesErro];
+  if (aba === 'arvore') return [d.melhorias, pubVivo.dados || d.acompanhamento, pubVivo.falha >= 2];
   if (aba === 'chat') return [conversas.get(chatEmTela)];
   if (aba === 'robo' && parte === 'memoria') return painelMemoria;
   if (aba === 'robo' && parte === 'integracoes') return [d.integracoes, conexaoMercadoLivre];
