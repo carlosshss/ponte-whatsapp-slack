@@ -1966,6 +1966,8 @@ async function iniciarSlack() {
       const anotar = (r) => { acompanhamento?.registrar(r); return r; };
       // Consultar/cancelar fila não depende de terminar a chamada atual da IA.
       if (cfg.avisosOperacoes === true && agente) {
+        const confirmacao = agente.confirmacaoDireta(texto,responderDireto,responderDireto.origemPesquisa,responderDireto.autorizado);
+        if(confirmacao) return confirmacao;
         const pedido = agente.comandoPedidoDireto(texto, responderDireto.origemPesquisa);
         if (pedido) return pedido;
         const pesquisa = await agente.comandoPesquisaDireta(require('./intencoes').traduzir(texto) || texto, responderDireto.origemPesquisa);

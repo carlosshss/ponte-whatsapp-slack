@@ -987,6 +987,39 @@ function criarAgente(d) {
   const pedidosDiretos = require('./pedidos-diretos').criarPedidosDiretos({ estado, salvarEstado: d.salvarEstado, log });
   // Memória curta em RAM, separada por identidade do remetente.
   const memoriaDireta = require('./contexto-direto').criarContextoDireto();
+  const autorizacoesDiretas = require('./autorizacoes-diretas').criarAutorizacoesDiretas();
+  function alvoDestrutivo(a) {
+    if(a.acao==='apagar'){
+      const ids=[...new Set(a.itens||[])].map(String);
+      const itens=(d.cofre?.resumo()||[]).filter(i=>ids.includes(String(i.id)));
+      if(!ids.length||itens.length!==ids.length)return null;
+      itens.sort((x,y)=>String(x.id).localeCompare(String(y.id)));
+      return {descricao:'Apagar do cofre: '+itens.map(i=>'#'+i.id+' '+String(i.titulo).slice(0,80)).join('; '),revisao:JSON.stringify(itens)};
+    }
+    if(a.acao==='apagar_perfil'){
+      const perfil=estado.perfis[a.perfil];if(!perfil)return null;
+      const dados=itemDadosPerfil(a.perfil);
+      return {descricao:'Apagar o perfil '+a.perfil+' e seus dados vinculados',revisao:JSON.stringify({perfil,id:dados?.id||null})};
+    }
+    return null;
+  }
+  function confirmacaoDireta(texto,responder,origem,autorizado){
+    const c=autorizacoesDiretas.interpretar(texto);
+    if(!c)return null;
+    if(!origem||!autorizado())return true;
+    if(c.tipo==='listar')return autorizacoesDiretas.lista(origem);
+    if(c.tipo==='cancelar')return autorizacoesDiretas.cancelar(origem,c.codigo)?'Confirmação cancelada. Nenhuma exclusão foi executada.':'Confirmação não encontrada ou vencida.';
+    pedidosDiretos.adicionar(origem,async(r)=>{
+      if(!autorizado())return {situacao:'interrompido'};
+      const p=autorizacoesDiretas.consumir(origem,c.codigo);
+      if(!p)return r('Confirmação inválida, vencida ou já utilizada. Nenhuma exclusão foi executada.');
+      const atual=alvoDestrutivo(p.acao);
+      if(!atual||atual.revisao!==p.revisao)return r('O registro mudou desde a confirmação. Nenhuma exclusão foi executada; solicite novamente se necessário.');
+      const contexto={ativo:true,responder:r,origemPesquisa:origem};
+      return contextoResposta.run(contexto,async()=>{try{return await executar({...p.acao,origem:canais.portaDe('avisos')},[]);}finally{contexto.ativo=false;}});
+    },responder).catch(async()=>{await responder('Não consegui confirmar o resultado da operação. Consulte o registro antes de repetir.').catch(()=>{});});
+    return true;
+  }
   function pedidoLivre(texto, responder, canal = 'avisos', enviarArquivo = null, origemPesquisa = null, autorizado = () => true) {
     if (!String(texto || '').trim() || typeof responder !== 'function') return Promise.resolve(null);
     return pedidosDiretos.adicionar(canal, (responderMedido) => pedidoLivreAgora(texto, responderMedido, canal, enviarArquivo, origemPesquisa, autorizado), responder);
@@ -1046,6 +1079,14 @@ function criarAgente(d) {
       try {
         for (const a of acoes) {
           if (!autorizado()) return { situacao: 'interrompido' };
+          if (['apagar','apagar_perfil'].includes(a.acao)) {
+            const alvo=alvoDestrutivo(a);
+            if(!alvo){await contexto.responder('Não encontrei todos os registros solicitados. Nenhuma exclusão foi realizada.');continue;}
+            if(!origemPesquisa){await contexto.responder('Não consegui vincular a autorização a esta conversa. Nenhuma exclusão foi realizada.');continue;}
+            const p=autorizacoesDiretas.solicitar(origemPesquisa,a,alvo);
+            await contexto.responder('⚠️ '+alvo.descricao+'\nNenhuma exclusão realizada. Para autorizar exatamente esta operação, escreva *confirmar operação '+p.codigo+'* em até 5 minutos. Para desistir: *cancelar operação '+p.codigo+'*.');
+            continue;
+          }
           try { await executar({ ...a, origem: canais.portaDe('avisos') }, []); } catch (e) { log(`! avisos: ${a.acao}: ${e.message}`); await responder(erroParaDono(e, { oQue: 'concluir o pedido', gravou: 'O que já estava salvo continua salvo.', onde: 'Veja o que espera você em *status*.', tentar: 'Mande o pedido de novo.' })); }
         }
       } finally {
@@ -1846,6 +1887,7 @@ ${descreverPerfis()}`);
     executarAcao: (a, refs = []) => executar(a, refs),
     pedidoLivre,
     receberArquivoDireto,
+    confirmacaoDireta,
     comandoPedidoDireto: (texto, canal) => pedidosDiretos.comando(texto, canal),
     comandoPesquisaDireta: (texto, origem) => origem ? pesquisas()?.comando(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), origem) : null,
     pesquisas,

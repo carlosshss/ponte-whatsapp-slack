@@ -6501,3 +6501,15 @@ test('P0 W09: métricas usam apenas amostras registradas',()=>{
   assert.equal(m.fila,1);
   assert.equal(m.duracao.ms,800);
 });
+
+
+test('P0 W07: autorização de exclusão é vinculada ao canal, expira e é consumida uma vez',()=>{
+  const {criarAutorizacoesDiretas}=require('./autorizacoes-diretas');let agora=10;
+  const a=criarAutorizacoesDiretas({agora:()=>agora,ttl:100});
+  const p=a.solicitar('a',{acao:'apagar',itens:['1']},{descricao:'Apagar #1',revisao:'v1'});
+  assert.equal(a.consumir('b',p.codigo),null);
+  assert.equal(a.consumir('a',p.codigo).revisao,'v1');
+  assert.equal(a.consumir('a',p.codigo),null);
+  const q=a.solicitar('a',{acao:'apagar',itens:['2']},{descricao:'Apagar #2',revisao:'v2'});
+  agora=111;assert.equal(a.consumir('a',q.codigo),null);
+});
