@@ -1,6 +1,6 @@
 'use strict';
 
-const { lerSegredos } = require('./cripto');
+const { criarConfigMercadoLivre } = require('./compras-mercado-livre-config');
 const { criarOAuthMercadoLivre } = require('./compras-mercado-livre-oauth');
 
 const VALIDADE = 5 * 60000;
@@ -25,10 +25,8 @@ function criarCatalogoMercadoLivre({ base, agora = Date.now }) {
   const oauth = criarOAuthMercadoLivre({ base, agora });
   const cache = new Map();
   const emCurso = new Map();
-  const credenciais = () => {
-    try { return lerSegredos(base)?.mercadoLivre || {}; }
-    catch { return {}; }
-  };
+  const configLoja = criarConfigMercadoLivre(base);
+  const credenciais = configLoja.credenciais;
   const permitePedidos = (c) => c.consultarCompras === true && oauth.habilitado(c);
   const itemDe = (oferta) => oferta?.loja === 'mercadoLivre' ? itemDoAnuncio(oferta.url) : null;
 
@@ -136,10 +134,17 @@ function criarCatalogoMercadoLivre({ base, agora = Date.now }) {
     }));
   }
 
+  async function testarConexao() {
+    const config = credenciais();
+    const conta = await executar('conta', () => comAcesso(config, (acesso) => consultar('/users/me', acesso)));
+    if (!idExato(conta?.id)) throw erroDaLoja('sem_acesso');
+    return { ok: true, texto: 'O Mercado Livre confirmou a credencial da conta.' };
+  }
+
   return { habilitado: () => oauth.habilitado(credenciais()), aceita: (oferta) => !!itemDe(oferta), conferir, frete,
     aceitaPedido: (numero) => numeroPedido(numero),
     pedidosHabilitados: () => permitePedidos(credenciais()),
-    consultarPedido };
+    consultarPedido, configLoja, testarConexao };
 }
 
 module.exports = { criarCatalogoMercadoLivre };

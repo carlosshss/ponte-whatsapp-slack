@@ -178,6 +178,7 @@ function botao(rotulo, corpo, { classe = '', rota = '/api/acao', pergunta = '', 
       if (rota === '/api/agenda') { await requisicaoAgenda; await carregarAgenda(); }
       if (rota === '/api/compras' || rota === '/api/compras/pedido-loja') { await requisicaoCompras; await carregarCompras(); }
       if (rota === '/api/memoria') { await requisicaoMemoria; await carregarMemoria(); }
+      if (rota === '/api/compras/conexao') await carregarConexaoMercadoLivre();
       avisar(r.texto || (rota === '/api/reiniciar' ? 'Reiniciando. Volte em uns 2 minutos.' : 'Feito.'));
       if (depois && location.hash === origem) location.hash = depois;
       await carregar();
@@ -1968,12 +1969,79 @@ function centralNotificacoes(d) {
     filtravel('historico-avisos', 'Buscar categoria ou situação', [['', 'Todas as notificações'], ...Object.entries(caixa)], linhas,
       'lista', 'Nenhum evento de notificação registrado.', 'Nenhuma notificação corresponde aos filtros.', 'Estado na caixa'))];
 }
+let conexaoMercadoLivre = null, requisicaoConexaoMercadoLivre = null, formConexaoMercadoLivre = null;
+
+function carregarConexaoMercadoLivre() {
+  if (requisicaoConexaoMercadoLivre) return requisicaoConexaoMercadoLivre;
+  const token = csrf;
+  const r = api('/api/compras/conexao').then((dados) => {
+    if (csrf === token) conexaoMercadoLivre = dados;
+  }).catch((e) => {
+    if (csrf !== token) return;
+    if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
+    else conexaoMercadoLivre = { erro: true };
+  }).finally(() => {
+    if (requisicaoConexaoMercadoLivre === r) requisicaoConexaoMercadoLivre = null;
+    if (D && csrf === token && destinoAtual().slice(0, 2).join('/') === 'robo/integracoes') desenhar();
+  });
+  requisicaoConexaoMercadoLivre = r;
+  return r;
+}
+
+function ajustarConexaoMercadoLivre(c) {
+  const chave = JSON.stringify([c.revisao, c.ativa, c.podeEditar, c.compras]);
+  if (formConexaoMercadoLivre?.chave === chave) return formConexaoMercadoLivre.no;
+  const campos = [
+    ['clientId', 'ID da aplicação', 'text'], ['clientSecret', 'Segredo da aplicação', 'password'],
+    ['accessToken', 'Token de acesso', 'password'], ['refreshToken', 'Token de renovação', 'password'],
+  ].map(([k, rotulo, type]) => {
+    const entrada = el('input', { type, maxlength: 1024, autocomplete: type === 'password' ? 'new-password' : 'off',
+      autocapitalize: 'off', spellcheck: 'false', 'data-foco': 'ml-credencial-' + k });
+    return { k, entrada, no: el('label', {}, rotulo, entrada) };
+  });
+  const compras = el('input', { type: 'checkbox', checked: c.compras, 'data-foco': 'ml-permissao-compras' });
+  const rota = '/api/compras/conexao';
+  const no = el('div', { class: 'cartao' },
+    el('p', { class: 'suave' }, 'Mantenha todos os campos vazios para mudar apenas a permissão de compras. Para trocar a credencial, preencha os dados da nova autorização.'),
+    el('div', { class: 'campos' }, campos.map((i) => i.no)),
+    el('label', {}, compras, ' Acompanhar pedidos da conta compradora'),
+    botao('Salvar conexão', () => ({
+      acao: 'salvar', revisao: c.revisao, compras: compras.checked,
+      ...Object.fromEntries(campos.map(({ k, entrada }) => [k, entrada.value.trim()])),
+    }), { rota, chave: 'ml-credencial-salvar', classe: 'on', aoDar: () => {
+      for (const { entrada } of campos) entrada.value = '';
+      formConexaoMercadoLivre = null;
+    } }));
+  formConexaoMercadoLivre = { chave, no };
+  return no;
+}
+
+function conexaoDoMercadoLivre() {
+  const c = conexaoMercadoLivre;
+  const rota = '/api/compras/conexao';
+  let conteudo;
+  if (!c) conteudo = el('p', { class: 'suave', role: 'status' }, 'Carregando conexão…');
+  else if (c.erro || c.indisponivel) conteudo = el('div', {}, vazio('A conexão do Mercado Livre está indisponível.'),
+    el('button', { type: 'button', onclick: carregarConexaoMercadoLivre }, 'Tentar novamente'));
+  else conteudo = el('div', {},
+    el('p', { class: 'suave' }, c.configurada ? [c.ativa ? 'Ativa' : 'Pausada',
+      c.renovacao ? 'Renovação disponível' : 'Token de acesso', c.compras ? 'Acompanhamento de compras habilitado' : ''].filter(Boolean).join(' · ') :
+      'Aguardando configuração.'),
+    c.transportePrivado ? c.podeEditar ? ajustarConexaoMercadoLivre(c) : vazio('A chave PONTE_SENHA habilita a edição cifrada da conexão.') :
+      vazio('Abra o painel por HTTPS ou no endereço local do servidor para gerenciar credenciais.'),
+    el('div', { class: 'botoes' },
+      c.configurada && c.ativa && c.transportePrivado ? botao('Testar conexão', { acao: 'testar', revisao: c.revisao }, { rota }) : null,
+      c.configurada && c.podeEditar ? botao(c.ativa ? 'Pausar conexão' : 'Reativar conexão',
+        { acao: c.ativa ? 'pausar' : 'reativar', revisao: c.revisao }, { rota }) : null));
+  return dobra('integracoes-mercado-livre', 'Gerenciar Mercado Livre', conteudo);
+}
+
 function abaIntegracoes(d) {
   const linhas = (d.integracoes || []).map((i) => el('article', { class: 'item' },
     el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.nome), etiqueta(i.estado, i.falhou ? 'aviso' : 'neutro')),
     el('p', { class: 'suave' }, [i.capacidade, i.ultimoRecebido ? 'Último evento recebido ' + quandoLeitura(i.ultimoRecebido) : '',
       i.em ? (i.ultimoRecebido ? 'Último encaminhamento ' : 'Último sucesso ') + quandoLeitura(i.em) : '', i.falhou ? 'Falha na última tentativa' : ''].filter(Boolean).join(' · '))));
-  return secao('integracoes', 'Integrações', linhas.length ? lista(linhas) : vazio('Não há leitura disponível.'),
+  return secao('integracoes', 'Integrações', linhas.length ? lista(linhas) : vazio('Não há leitura disponível.'), conexaoDoMercadoLivre(),
     dobra('integracoes-google', 'Autorizar ou revogar Google no S20',
       el('p', { class: 'suave' }, 'Use a cópia ativa da ponte no S20 com PONTE_SENHA configurada.'),
       el('code', {}, 'node google.js autorizar'), el('br'), el('code', {}, 'node google.js revogar')));
@@ -2958,6 +3026,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'arvore') return [d.melhorias, d.publicacoes, d.publicadorAtivo, d.publicacoesErro];
   if (aba === 'chat') return [conversas.get(chatEmTela)];
   if (aba === 'robo' && parte === 'memoria') return painelMemoria;
+  if (aba === 'robo' && parte === 'integracoes') return [d.integracoes, conexaoMercadoLivre];
   const s = d.servidor || {};
   return [s.estacao, s.memoria?.total ? Math.round((1 - s.memoria.livre / s.memoria.total) * 100) : null, s.disco, s.nome,
     s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro, d.metricasWhatsApp, d.entregaAvisos, d.rotinas, d.integracoes, d.auditoria, d.autorizacoes, d.diagnostico];
@@ -3045,6 +3114,9 @@ function mostrarErroInicial(tentar) {
 function abrirLogin(msg, semSenha) {
   csrf = '';
   D = null;
+  conexaoMercadoLivre = null;
+  requisicaoConexaoMercadoLivre = null;
+  formConexaoMercadoLivre = null;
   telaAtual = '';
   registro = null;
   ultimaLeitura = null;
@@ -3105,6 +3177,7 @@ function carregar({ emFundo = false } = {}) {
     const [aba, parte, id] = destinoAtual();
     if (aba === 'casa' && parte === 'carrinho') carregarCompras();
     if (aba === 'robo' && parte === 'memoria') carregarMemoria();
+    if (aba === 'robo' && parte === 'integracoes' && !conexaoMercadoLivre) carregarConexaoMercadoLivre();
     if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);
   }).catch((e) => {
     if (csrf !== token) return;
@@ -3139,6 +3212,8 @@ addEventListener('hashchange', () => {
   if (aba === 'hoje' && parte === 'documentos') carregar({ emFundo: !id });
   if (aba === 'casa' && parte === 'carrinho') carregarCompras();
   if (aba === 'robo' && parte === 'memoria') carregarMemoria();
+  if (aba === 'robo' && parte === 'integracoes') carregarConexaoMercadoLivre();
+  else formConexaoMercadoLivre = null;
   if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);
   else gastoAberto = null;
 });

@@ -63,6 +63,7 @@ ponte.pid
 # ------------------------------------------------------------------ arquivos de recuperação e credenciais cifradas
 segredos.enc
 oauth-mercado-livre.enc
+conexao-mercado-livre.enc
 oauth-mercado-livre.*.em-renovacao*
 estado.json.valido
 estado.json.anterior-*

@@ -5,7 +5,7 @@ const { performance } = require('node:perf_hooks');
 
 const ACOES = new Set(['/api/login', '/api/sair', '/api/acao', '/api/agenda', '/api/conversas', '/api/compras',
   '/api/notificacoes', '/api/tarefas/cancelar', '/api/memoria', '/api/avisos', '/api/opcoes', '/api/ia', '/api/melhorias', '/api/reiniciar', '/api/agentes/reiniciar', '/api/chat/publicacoes',
-  '/api/chat', '/api/chat/limpar', '/api/reautenticar', '/api/compras/frete', '/api/compras/pedido-loja']);
+  '/api/chat', '/api/chat/limpar', '/api/reautenticar', '/api/compras/frete', '/api/compras/pedido-loja', '/api/compras/conexao']);
 
 function criarAuditoria({ estado, salvarEstado, log = () => {} }) {
   const referencias = new WeakMap();
