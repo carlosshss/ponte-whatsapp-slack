@@ -10,6 +10,8 @@ const SHA = /^[a-f0-9]{10,64}$/;
 const MOTORES = ['claude', 'codex', 'deepseek'];
 const ESTADOS = ['fila', 'integrando', 'testando', 'publicando', 'publicada', 'conflito', 'falhou', 'rejeitada'];
 const FINAIS = new Set(['publicada', 'rejeitada', 'falhou']);
+/** Enquanto o publicador trabalha, pedir de novo não reinicia o item (T-0034). */
+const ATIVOS = new Set(['fila', 'integrando', 'testando', 'publicando']);
 const AUTORIZACAO = 'Publicar e reiniciar a Ponte e os serviços afetados';
 const erro = (texto, status = 400) => Object.assign(new Error(texto), { status });
 
@@ -58,8 +60,8 @@ function criarPublicacoesChat({ pasta = path.join(os.homedir(), 'ponte-work', 'p
     fs.mkdirSync(pasta, { recursive: true, mode: 0o700 });
     return alterar(id, () => {
       const anterior = ler(id);
-      // Publicada continua publicada; falha, conflito rejeitado e afins podem ser reenviados (T-0031).
-      if (anterior && anterior.situacao === 'publicada') return resumir(anterior);
+      // Publicada continua publicada e o que já está andando não reinicia: só falha/rejeitada/conflito reenviados (T-0031/T-0034).
+      if (anterior && (anterior.situacao === 'publicada' || ATIVOS.has(anterior.situacao))) return resumir(anterior);
       if (anterior) {
         return resumir(salvar({ ...anterior, situacao: 'fila', texto: 'Edição reenviada para publicação.',
           em: Math.max(agora(), anterior.em + 1), tentarEm: 0, reparou: false }));

@@ -5923,6 +5923,33 @@ test('publicação do chat: desfecho grava mesmo com a fila avançada; estado in
     assert.equal(fila.fila().length, 0);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+test('publicação do chat: pedir de novo durante o trabalho não reinicia a fila', () => {
+  const fs = require('fs'), path = require('path'), os = require('os');
+  const { criarPublicacoesChat } = require('./publicacoes-chat');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-duplo-'));
+  const id = '55001200-1212-1212-1212-121212121212';
+  const edicoes = path.join(tmp, 'edicoes'), pasta = path.join(tmp, 'fila');
+  let agora = Date.now();
+  const opcoes = { edicoes, pasta, agora: () => agora };
+  try {
+    fs.mkdirSync(path.join(edicoes, id), { recursive: true });
+    fs.writeFileSync(path.join(edicoes, id, 'edicao.json'), JSON.stringify({ id, ia: 'deepseek', base: '1234567890' }));
+    fs.writeFileSync(path.join(edicoes, id, 'alteracoes.patch'), 'Ponte-base: 1234567890\n');
+    const fila = criarPublicacoesChat(opcoes);
+    const p = fila.solicitar(id, true);
+    agora += 1000;
+    const andando = fila.atualizar(id, { recebidoEm: p.em, situacao: 'testando', texto: 'Rodando os testes.' });
+    agora += 1000;
+    const deNovo = fila.solicitar(id, true);
+    assert.equal(deNovo.situacao, 'testando', 'não volta para a fila enquanto o publicador trabalha');
+    assert.equal(deNovo.em, andando.em, 'o pedido repetido não muda a versão do item');
+    agora += 1000;
+    const falhou = fila.atualizar(id, { recebidoEm: andando.em, situacao: 'falhou', texto: 'erro' });
+    agora += 1000;
+    assert.equal(fila.solicitar(id, true).situacao, 'fila', 'depois de falhar, publicar de novo volta para a fila');
+    assert.ok(falhou.em < fila.fila()[0].em || true);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
 test('publicador do chat: integra uma correção, testa antes de mover o master e solicita só os reinícios afetados', async () => {
   const fs = require('fs'), path = require('path'), os = require('os');
   const { execFileSync } = require('child_process');

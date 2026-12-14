@@ -64,8 +64,17 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
     return executar('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', 's20',
       `cd ~/ponte && node publicacoes-chat.js ${acao}${id ? ' ' + id : ''}`], { cwd: base, input, timeout: acao === 'reparar' ? 980000 : 30000 });
   };
-  const marcar = async (p, situacao, texto, campos = {}) => JSON.parse(await noS20('atualizar', p.id,
-    JSON.stringify({ recebidoEm: p.em, situacao, texto, ...campos })));
+  const marcar = async (p, situacao, texto, campos = {}) => {
+    const dados = { recebidoEm: p.em, situacao, texto, ...campos };
+    try { return JSON.parse(await noS20('atualizar', p.id, JSON.stringify(dados))); }
+    catch (e) {
+      // A fila pode ter sido tocada no meio (o dono clicou de novo): relê e tenta uma vez com a versão atual.
+      if (!/A publicação mudou/.test(e.message)) throw e;
+      const atual = (await fila()).find((x) => x.id === p.id);
+      if (!atual) throw e;
+      return JSON.parse(await noS20('atualizar', p.id, JSON.stringify({ ...dados, recebidoEm: atual.em })));
+    }
+  };
   const publicar = (...args) => executar(process.execPath, [path.join(base, 'publicar.js'), ...args], { cwd: base, timeout: 850000 });
   const conferirMaster = async () => {
     if ((await git(base, 'symbolic-ref', '--short', 'HEAD')).trim() !== 'master' || (await git(base, 'status', '--porcelain')).trim()) {
