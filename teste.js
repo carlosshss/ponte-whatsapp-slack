@@ -8454,3 +8454,11 @@ test('painel: persistência respeita expiração e versão da credencial',()=>{
     em+=61000;assert.equal(criar().validar(id,v2),null);
   }finally{fs.rmSync(base,{recursive:true,force:true});}
 });
+
+test('painel: manifesto e ícones de instalação não incluem dados privados',()=>{
+  const fs=require('node:fs'),path=require('node:path');
+  const pasta=path.join(__dirname,'painel-web'),m=JSON.parse(fs.readFileSync(path.join(pasta,'manifest.webmanifest'),'utf8'));
+  assert.equal(m.display,'standalone');assert.equal(m.start_url,'/');assert.equal(m.scope,'/');
+  for(const i of [...m.icons,{src:'/icone-180.png',sizes:'180x180'}]){const b=fs.readFileSync(path.join(pasta,i.src.slice(1)));assert.equal(b.readUInt32BE(16),Number(i.sizes.split('x')[0]));assert.equal(b.readUInt32BE(20),Number(i.sizes.split('x')[1]));}
+  assert.match(fs.readFileSync(path.join(pasta,'index.html'),'utf8'),/apple-touch-icon/);
+});

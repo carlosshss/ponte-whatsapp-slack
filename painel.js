@@ -12,7 +12,7 @@ const crypto = require('crypto');
 const SESSAO_MAX_MS = 2 * 3600000, SESSAO_OCIOSA_MS = 30 * 60000;
 const { criarLogin } = require('./painel-login');
 const { sensivel, criarReautenticacao } = require('./painel-reautenticacao');
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.webmanifest': 'application/manifest+json; charset=utf-8', '.png': 'image/png' };
 
 function hashSenha(senha, salt = crypto.randomBytes(16).toString('hex')) {
   return { salt, hash: crypto.scryptSync(String(senha), salt, 64, { N: 16384, r: 8, p: 1 }).toString('hex') };
@@ -402,7 +402,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
   }
   function cabecalhos(extra = {}) {
     return { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Resource-Policy': 'same-origin',
-      'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+      'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       ...(https ? { 'Strict-Transport-Security': 'max-age=31536000' } : {}), ...extra };
   }
   const json = (res, st, o, extra) => { res.writeHead(st, cabecalhos({ 'Content-Type': 'application/json; charset=utf-8', ...extra })); res.end(JSON.stringify(o)); };
@@ -434,7 +434,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     const reg = lerSenha();
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
       const nome = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\//, '');
-      if (!/^(index\.html|app\.js|app\.css|tema\.js)$/.test(nome)) { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
+      if (!/^(index\.html|app\.js|app\.css|tema\.js|manifest\.webmanifest|icone-(?:180|192|512)\.png)$/.test(nome)) { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
       res.writeHead(200, cabecalhos({ 'Content-Type': MIME[path.extname(nome)] }));
       return res.end(fs.readFileSync(path.join(PASTA, nome)));
     }

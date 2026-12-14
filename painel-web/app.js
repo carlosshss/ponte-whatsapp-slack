@@ -3777,4 +3777,9 @@ addEventListener('hashchange', () => {
 document.addEventListener('visibilitychange', () => {
   if (csrf && !emAcao && document.visibilityState === 'visible' && (!ultimaLeitura || Date.now() - ultimaLeitura > 60000)) carregar();
 });
+addEventListener('online', () => {
+  if (document.visibilityState !== 'visible' || emAcao) return;
+  if (csrf) carregar();
+  else if (!document.querySelector('input[type=password]')) iniciar();
+});
 iniciar();
