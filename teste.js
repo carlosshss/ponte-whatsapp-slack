@@ -7696,3 +7696,38 @@ test('P0 rodada 5: atalhos Hoje e IA chegam a comandos reais de consulta',async(
   assert.ok(opcoes.some(o=>o.includes('Desempenho das consultas')));
   assert.ok(Object.values(estado.menuAvisos.telas.t2.mapa).some(o=>o.cmd==='desempenho consultas'));
 });
+
+test('P0 rodada 2: histórico cheio mantém autorização pendente e consumida até desfecho',()=>{
+  const {criarAutorizacoesDiretas}=require('./autorizacoes-diretas');
+  const estado={},a=criarAutorizacoesDiretas({estado,agora:()=>1000});
+  const p=a.solicitar('meu:a',{acao:'apagar'},{descricao:'Operação fictícia',revisao:'r',pedido:'W1'});
+  const id=estado.historicoAutorizacoes[0].id;
+  estado.historicoAutorizacoes.push(...Array.from({length:120},(_,i)=>({id:'finalizado-'+i,situacao:'atendida'})));
+  a.solicitar('meu:b',{acao:'apagar'},{descricao:'Outra operação fictícia',revisao:'r',pedido:'W2'});
+  assert.equal(estado.historicoAutorizacoes.length,120);
+  assert.equal(estado.historicoAutorizacoes.find(x=>x.id===id)?.situacao,'pendente');
+  const consumida=a.consumir('meu:a',p.codigo);
+  assert.ok(consumida);
+  a.concluir(consumida,'atendida');
+  assert.equal(estado.historicoAutorizacoes.find(x=>x.id===id)?.situacao,'atendida');
+});
+test('P0 rodada 3: cancelamento da fila exige gravação e sobrevive ao reinício',async()=>{
+  const {criarPedidosDiretos}=require('./pedidos-diretos');
+  const estado={};let disco, falhar=true, liberar, efeitos=0;
+  const pausa=new Promise(r=>liberar=r);
+  const p=criarPedidosDiretos({estado,esperaAviso:60000,salvarEstado:i=>{
+    if(i&&falhar&&estado.pedidosDiretos.itens.find(x=>x.id==='W2')?.cancelamentoPendente)return false;
+    if(i)disco=structuredClone(estado);
+    return true;
+  }});
+  const a=p.adicionar('meu:a',()=>pausa,async()=>true);
+  const b=p.adicionar('meu:a',async()=>{efeitos++},async()=>true);
+  assert.match(p.comando('cancelar pedido W2','meu:a'),/não aceita cancelamento/);
+  assert.match(p.comando('pedido W2','meu:a'),/na fila/);
+  falhar=false;
+  assert.match(p.comando('cancelar pedido W2','meu:a'),/cancelado antes de continuar/);
+  assert.equal(disco.pedidosDiretos.itens.find(x=>x.id==='W2').cancelamentoPendente,true);
+  const reinicio=criarPedidosDiretos({estado:disco});
+  assert.match(reinicio.comando('pedido W2','meu:a'),/cancelado/);
+  liberar();await Promise.all([a,b]);assert.equal(efeitos,0);
+});
