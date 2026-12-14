@@ -1913,9 +1913,9 @@ ${descreverPerfis()}`);
       m.pausada = true; clearTimeout(timers.get(apelido)); d.salvarEstado();
       return `⏸️ Pausei a conversa com *${apelido}*. Não respondo até você continuar.`;
     },
-    continuar(apelido) {
+    continuar(apelido, porta = 'avisos') {
       const m = estado.missoes[apelido], c = d.contatoPorApelido(apelido); if (!m || !c) return `A conversa com *${apelido}* já terminou.`;
-      m.pausada = false; m.peloMenu = true; m.origem = canais.portaDe('avisos'); m.enviadas = []; m.falhas = 0; d.salvarEstado(); agendar(c, 1000, true);
+      m.pausada = false; m.peloMenu = porta === 'avisos'; m.origem = canais.portaDe(porta); m.enviadas = []; m.falhas = 0; d.salvarEstado(); agendar(c, 1000, true);
       return `▶️ Continuando com *${apelido}*.`;
     },
     async encerrar(apelido) {
@@ -1940,8 +1940,30 @@ ${descreverPerfis()}`);
     if (d.notificarWindows) d.notificarWindows(`WhatsApp: ${c.apelido} concluído`, resumo);
   }
 
+  function painelConversas() {
+    const agora = Date.now();
+    return Object.entries(estado.missoes).flatMap(([apelido, m]) => {
+      if (!d.contatoPorApelido(apelido) || !(m.ate > agora)) return [];
+      const situacao = m.pausada ? 'pausada' : m.aguardando ? 'decisao' : m.esperaLimite ? 'limite' : 'ativa';
+      const revisao = require('node:crypto').createHash('sha256')
+        .update(JSON.stringify([apelido, m.ate, situacao, m.aguardando?.desde, m.origem])).digest('hex');
+      return [{ apelido, situacao, origem: origemDe(m), ate: m.ate, revisao }];
+    });
+  }
+
+  async function acaoConversaPainel({ apelido, revisao, acao }) {
+    const atual = painelConversas().find((m) => m.apelido === apelido);
+    if (!atual || atual.revisao !== revisao) return { ok: false, texto: 'O atendimento mudou. Atualize a lista antes de continuar.' };
+    if (acao === 'pausar' && atual.situacao !== 'pausada') return { ok: true, texto: peloMenu.pausar(apelido) };
+    if (acao === 'continuar' && atual.situacao === 'pausada') return { ok: true, texto: peloMenu.continuar(apelido, 'painel') };
+    if (acao === 'encerrar') return { ok: true, texto: await peloMenu.encerrar(apelido) };
+    return { ok: false, texto: 'Ação indisponível para esse atendimento.' };
+  }
+
   const agente = {
     peloMenu,
+    painelConversas,
+    acaoConversaPainel,
     idDoGrupo: () => grupoId,
     executarAcao: (a, refs = []) => executar(a, refs),
     pedidoLivre,

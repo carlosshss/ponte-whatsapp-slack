@@ -2174,6 +2174,7 @@ async function iniciarSlack() {
       tiposAvisos: require('./avisos').TIPOS,
       entregaAvisos: () => avisos?.resumoEntrega() || null,
       moverNotificacao: (id, acao) => avisos?.moverNotificacao(id, acao) || false,
+      conversas: { listar: () => agente.painelConversas(), acao: (c) => agente.acaoConversaPainel(c) },
       iaStatus: () => (statusIA ? statusIA.dados() : null), aoMudarIA: (modo) => (statusIA ? statusIA.mudar(modo) : null),
       perguntarIA: chatIA,
       edicoesChat: require('./edicoes-chat').criarEdicoesChat({

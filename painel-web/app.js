@@ -22,7 +22,7 @@ function botaoTema() {
     el('span', { class: 'simbolo', 'aria-hidden': 'true' }, simbolo), el('span', {}, nome));
 }
 const DESTINOS = {
-  hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'bem-estar'],
+  hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'bem-estar'],
   melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes'],
 };
 function destinoAtual() {
@@ -222,6 +222,7 @@ function indicadoresHoje(d) {
 }
 function abaHoje(d, parte, id) {
   if (parte === 'agenda') return abaAgenda(id);
+  if (parte === 'conversas') return abaConversas(d);
   if (parte === 'tarefas') return abaTarefas(d);
   if (parte === 'documentos') return abaDocumentos(d);
   const n = d.hoje.length;
@@ -253,6 +254,7 @@ function abaHoje(d, parte, id) {
     ['casa/precos', '↘', 'Ver preços'],
     ['melhorias/novo-pedido', '✧', 'Pedir uma melhoria'],
     ['hoje/tarefas', '≡', 'Acompanhar tarefas'],
+    ['hoje/conversas', '☎', 'Atendimentos'],
     ['hoje/documentos', '▤', 'Documentos'],
   ];
   const inicioDia = new Date(agora), limite = new Date(agora);
@@ -466,7 +468,7 @@ function campoGastos(chave, atributos, opcoes) {
 let esperaGastos = null;
 function recarregarGastos(demora = 0) {
   clearTimeout(esperaGastos);
-  esperaGastos = setTimeout(() => { esperaGastos = null; carregar(); }, demora);
+  esperaGastos = setTimeout(() => { esperaGastos = null; carregar({ emFundo: true }); }, demora);
 }
 function itemGasto(g) {
   const valor = Number(g.valor) || 0, marcas = [];
@@ -481,6 +483,19 @@ function itemGasto(g) {
     el('div', { class: 'suave' }, sub),
     g.detalhe ? el('div', { class: 'suave gasto-detalhe' }, g.detalhe) : null,
     marcas.length ? el('div', { class: 'marcas' }, marcas.map(([texto, tom]) => etiqueta(texto, tom))) : null);
+}
+function explicarSaida(p, n) {
+  const opcoes = [['', 'Selecione'], ['mercado', 'Mercado'], ['combustivel', 'Combustível'], ['comida', 'Comida fora'],
+    ['casa', 'Casa'], ['carro', 'Carro'], ['saude', 'Saúde'], ['lazer', 'Lazer'], ['estudo', 'Estudo e trabalho'],
+    ['gatos', 'Gatos'], ['construcao', 'Construção'], ['roupas', 'Roupas'], ['lojas', 'Lojas'], ['outros', 'Outros'], ['ignorar', 'Ignorar']];
+  const chave = 'explicar-' + n;
+  const categoria = campoGastos(chave, {}, opcoes);
+  return el('div', { class: 'botoes' }, el('label', {}, 'Categoria', categoria),
+    botao('Salvar classificação', () => {
+      if (!categoria.value) { categoria.focus(); avisar('Selecione a categoria da saída.', true); return null; }
+      if (categoria.value === 'ignorar' && !confirm('Ignorar a saída ' + (p.desc || n) + '?')) return null;
+      return { acao: 'explicar', id: n, cat: categoria.value };
+    }, { chave: chave + '-salvar', aoDar: () => limparCampos(categoria) }));
 }
 function blocoGastos(d) {
   const g = d && d.gastos;
@@ -527,14 +542,14 @@ function blocoGastos(d) {
   const pendTotal = Math.max(pend.length, Number(g.pendenciasTotal) || 0);
   if (pend.length) {
     o.push(el('h3', { class: 'gastos-titulo' }, 'Saídas do banco para explicar', el('span', { class: 'suave' }, pendTotal)));
-    o.push(el('p', { class: 'suave' }, 'São as mesmas pendências do WhatsApp. Responda com ', el('code', {}, 'explico N mercado'), ' (ou outra categoria) ou ', el('code', {}, 'explico N ignorar'), '. Se a saída já está lançada como gasto, use ', el('code', {}, 'vinculo N gastoM'), '.'));
+    o.push(el('p', { class: 'suave' }, 'Classifique a saída ou ignore um lançamento que você já explicou. Para vincular a um gasto existente, use o comando de vínculo no WhatsApp.'));
     o.push(lista(pend.slice(0, 50).map((p) => {
       const n = p.n ?? 'N';
       return el('div', { class: 'item' },
         el('div', { class: 'linha' }, el('span', { class: 'nome' }, p.desc || 'Saída do banco'), mov(-(Number(p.valor) || 0))),
         el('div', { class: 'suave' }, [p.dia ? diaMes(p.dia) : '', p.empresa, p.ramo].filter(Boolean).join(' · ')),
         p.detalhe ? el('div', { class: 'suave' }, p.detalhe) : null,
-        el('p', { class: 'instrucao' }, 'No WhatsApp: ', el('code', {}, 'explico ' + n + ' mercado'), ' ou ', el('code', {}, 'explico ' + n + ' ignorar'), '.'));
+        explicarSaida(p, n));
     })));
     if (pend.length > 50) o.push(el('p', { class: 'suave' }, '+ ' + (pendTotal - 50) + ' pendências. Resolva algumas para ver o resto.'));
   }
@@ -1782,7 +1797,7 @@ async function enviarChat(ia, caixa, contexto, modo = 'conversa') {
 }
 
 // ---------- tela ----------
-let buscaAtual = null, logo = null, ultimaLeitura = null, falhaLeitura = false, registro = null;
+let buscaAtual = null, logo = null, ultimaLeitura = null, leituraCompletaEm = 0, falhaLeitura = false, registro = null;
 let consultaEmVoo = '', repetirLeitura = false;
 let telaAtual = '';
 const telas = { busca: abaBusca, hoje: abaHoje, dinheiro: dinheiroComAtalhos, casa: abaCasa, melhorias: abaMelhorias, chat: abaChat, arvore: abaArvore, robo: abaRobo };
@@ -2102,6 +2117,29 @@ function abaDocumentos(d) {
     el('p',{class:'suave'},'O cofre e os relatórios privados não são expostos nesta biblioteca. Arquivos originais de documentos lidos não ficam disponíveis automaticamente.'),
     secao('documentos','Registros disponíveis',filtravel('documentos','Buscar documento',[['','Todos'],['relatorio','Relatórios'],['leitura','Documentos lidos']],linhas,'lista','Nenhum documento catalogado.','Nenhum documento corresponde aos filtros.'))];
 }
+function abaConversas(d) {
+  const itens = d.conversas || [];
+  const situacoes = { ativa: 'Em andamento', pausada: 'Pausada', decisao: 'Aguardando decisão', limite: 'Aguardando serviço de IA' };
+  const linhas = itens.map((m) => {
+    const registro = { apelido: m.apelido, revisao: m.revisao };
+    const principal = m.situacao === 'pausada' ?
+      botao('Retomar atendimento', { ...registro, acao: 'continuar' }, { rota: '/api/conversas', classe: 'on',
+        pergunta: 'Retomar o atendimento com ' + m.apelido + '? A ponte pode continuar enviando mensagens nesse atendimento.' }) :
+      botao('Pausar', { ...registro, acao: 'pausar' }, { rota: '/api/conversas' });
+    return {
+      termo: [m.apelido, m.origem, situacoes[m.situacao]].join(' '), tipo: m.situacao,
+      no: el('article', { class: 'item' },
+        el('div', { class: 'linha' }, el('strong', { class: 'nome' }, m.apelido), etiqueta(situacoes[m.situacao] || 'Em andamento', 'neutro')),
+        el('p', { class: 'suave' }, [m.origem, m.ate ? 'Prazo ' + quandoLeitura(m.ate) : ''].filter(Boolean).join(' · ')),
+        m.situacao === 'decisao' ? el('p', { class: 'suave' }, 'Confira o pedido de aprovação no canal do atendimento.') : null,
+        el('div', { class: 'botoes' }, principal, botao('Encerrar', { ...registro, acao: 'encerrar' }, { rota: '/api/conversas',
+          pergunta: 'Encerrar o atendimento com ' + m.apelido + '?' }))),
+    };
+  });
+  return [cabecalho('Atendimentos', 'Acompanhe as conversas autorizadas que a ponte está conduzindo.'), atalho('hoje', 'Voltar para Hoje'),
+    secao('conversas', 'Em acompanhamento', filtravel('conversas', 'Buscar contato ou canal', [['', 'Todas as situações'], ...Object.entries(situacoes)],
+      linhas, 'lista', 'Nenhum atendimento em andamento.', 'Nenhum atendimento corresponde aos filtros.'))];
+}
 function abaTarefas(d) {
   const itens = d.tarefas || [];
   const linhas = itens.map(t => ({ termo: [t.id,t.titulo,t.origem,ROTULO_TAREFA[t.situacao] || t.situacao].join(' '), tipo: t.ativo ? 'ativas' : 'historico',
@@ -2175,6 +2213,7 @@ function dadosVisiveis(aba, parte) {
   const d = D;
   if (aba === 'busca') return buscaPainel;
   if (aba === 'hoje' && parte === 'agenda') return agendaPainel;
+  if (aba === 'hoje' && parte === 'conversas') return d.conversas;
   if (aba === 'hoje' && parte === 'tarefas') return d.tarefas;
   if (aba === 'hoje' && parte === 'documentos') return d.documentos;
   if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia];
@@ -2259,7 +2298,7 @@ function agendarLeitura() {
   const andamento = D?.banco?.carregando || D?.dia?.precos?.some((p) => p.verificando || ['buscando', 'fila'].includes(p.tipo))
     || D?.melhorias?.some((m) => m.estado === 'fazendo');
   logo = setTimeout(() => {
-    if (csrf && !emAcao && document.visibilityState === 'visible') carregar();
+    if (csrf && !emAcao && document.visibilityState === 'visible') carregar({ emFundo: true });
     else if (csrf) agendarLeitura();
   }, andamento && !falhaLeitura ? 6000 : 60000);
 }
@@ -2282,6 +2321,7 @@ function abrirLogin(msg, semSenha) {
   recado.textContent = '';
   rascunhos.clear();
   agendaPainel = { itens: null, erro: false };
+  leituraCompletaEm = 0;
   requisicaoAgenda = null;
   buscaPainel = buscaVazia();
   gastoAberto = null;
@@ -2292,9 +2332,19 @@ function abrirLogin(msg, semSenha) {
   repetirLeitura = false;
   telaLogin(semSenha, msg);
 }
-function carregar() {
+const ATUALIZACOES = {
+  'hoje/documentos': 'documentos', 'hoje/tarefas': 'tarefas', 'hoje/conversas': 'conversas',
+  'robo/notificacoes': 'notificacoes', 'dinheiro/gastos': 'gastos',
+};
+function carregar({ emFundo = false } = {}) {
   // Filtros e página da lista de gastos vão na URL: o servidor devolve só o recorte pedido.
-  const consulta = consultaGastos();
+  const [aba, parte, id] = destinoAtual();
+  // No máximo um minuto entre as leituras completas, para atualizar também o cabeçalho.
+  const parcial = D && emFundo && Date.now() - leituraCompletaEm < 60000 && !id;
+  const area = parcial ? ATUALIZACOES[aba + '/' + parte] || (aba === 'melhorias' ? 'melhorias' : '') : '';
+  const parametros = new URLSearchParams(consultaGastos());
+  if (area) parametros.set('area', area);
+  const consulta = parametros.toString();
   if (buscaAtual) {
     if (consulta !== consultaEmVoo) repetirLeitura = true;
     return buscaAtual;
@@ -2304,7 +2354,8 @@ function carregar() {
   buscaAtual = api('/api/dados' + (consulta ? '?' + consulta : '')).then((dados) => {
     if (csrf !== token) return;
     const primeira = !D;
-    D = dados;
+    D = area ? { ...D, ...dados } : dados;
+    if (!area) leituraCompletaEm = Date.now();
     falhaLeitura = false;
     ultimaLeitura = new Date();
     desenhar({ navegar: primeira && !!destinoAtual()[1] });

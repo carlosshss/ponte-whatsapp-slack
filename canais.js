@@ -35,6 +35,7 @@ const PORTAS = Object.freeze({
   grupo: 'grupo Meu',
   avisos: 'número de avisos',
   slack: 'Slack',
+  painel: 'painel',
 });
 
 /** Nome legível da porta: aceita a chave ('grupo', 'avisos', 'slack') ou o próprio rótulo. */

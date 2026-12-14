@@ -30,3 +30,9 @@ Para a validação posterior, usar os dois números com texto e áudio, alternar
 
 - W06: consultas locais de texto do grupo Meu têm fila de resposta separada. No número de avisos, áudio, notas e fotos com legenda explícita geram pedidos consultáveis pelo ID. O histórico persiste tipo, situação e chave de deduplicação, sem o conteúdo do pedido.
 - W07/W08: respostas diretas e anexos revalidam o destinatário ao chegar à fila de envio. Rotinas de mídia verificam a identidade novamente antes de registrar dados.
+
+## Atendimentos, gastos e carregamento do painel
+
+- A lista de atendimentos mostra situação, prazo e origem. Pausar, retomar e encerrar usam o serviço do WhatsApp e recusam ações sobre um atendimento que mudou desde a leitura.
+- Pendências de classificação bancária podem ser resolvidas no painel pela mesma operação usada no WhatsApp.
+- Atualizações de gastos, documentos, tarefas, atendimentos, melhorias e notificações podem buscar só a seção ativa. O painel mantém uma leitura completa periódica para o cabeçalho e as demais áreas.
