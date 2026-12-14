@@ -997,9 +997,31 @@ function criarAgente(d) {
       `Itens salvos no cofre do PC (id — tipo — título):\n${descreverCofre()}\n\n` +
       `Lembretes marcados (número — quando — o quê):\n${(d.lembretesMarcados && d.lembretesMarcados()) || '(nenhum)'}\n\n` +
       `Pedido do dono: ${pedido}\n\nResponda com o JSON.`;
-    const acoes = u.interpretarPedidoAgente(await claude(entrada, INSTRUCOES_PEDIDO, cfg.agenteModeloPedido || cfg.agenteModelo));
+    const sistema = INSTRUCOES_PEDIDO + '\n\nCANAL DIRETO: converse naturalmente, inclusive em perguntas gerais ou saudações. Use responder para explicar dados e capacidades reais, sem inventar consultas nem ações realizadas. Execute apenas o pedido atual; ações que exigem autorização continuam sujeitas às validações existentes. Não use números # de mensagens do grupo, pois não estão disponíveis neste canal.';
+    const modelo = cfg.agenteModeloPedido || cfg.agenteModelo;
+    let acoes;
+    try {
+      try {
+        acoes = u.interpretarPedidoAgente(await claude(entrada, sistema, modelo));
+      } catch (e) {
+        if (e.limiteUso || modelo === cfg.agenteModelo) throw e;
+        log('agente: modelo de pedidos indisponível no balcão; usando modelo padrão');
+        acoes = u.interpretarPedidoAgente(await claude(entrada, sistema, cfg.agenteModelo));
+      }
+      // Uma interpretação vazia ou complexa recebe uma segunda análise antes de agir.
+      if (!acoes.length || acoes.some((a) => a.acao === 'escalar')) {
+        acoes = u.interpretarPedidoAgente(await claude(entrada, sistema, FORTE()));
+        if (acoes.some((a) => a.acao === 'escalar')) acoes = [];
+      }
+    } catch (e) {
+      log('! avisos: interpretação do pedido: ' + (motivoSimples(e) || 'falha da IA'));
+      await responder(e.limiteUso
+        ? '⏸️ O limite de uso da IA foi atingido. Não executei nenhuma ação. Quando o serviço voltar, envie o pedido novamente.'
+        : '⚠️ A IA não conseguiu interpretar seu pedido agora. Nenhuma ação foi executada. Tente novamente daqui a pouco.');
+      return;
+    }
     if (!acoes.length) {
-      await responder('Não entendi como pedido. Diga o que fazer (agendar, falar com um contato, pesquisar...) ou escreva *ajuda*.');
+      await responder('Não consegui identificar com segurança o que você quer fazer. Descreva o resultado que espera em uma frase; não precisa usar comandos. Posso ajudar com agenda, lembretes, finanças, compras, pesquisas e conversas.');
       return;
     }
     const contexto = { responder, ativo: true };
