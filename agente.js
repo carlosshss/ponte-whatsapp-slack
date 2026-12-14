@@ -370,6 +370,7 @@ function criarAgente(d) {
 
   // Contexto por pedido: tarefas concorrentes do Meu, Slack e avisos não compartilham destino.
   const contextoResposta = new AsyncLocalStorage();
+  const respostaAceita = r => r === true || r === 'grupo' || r === 'avisos' || r?.entregue === true;
   const destinoDoPedido = () => {
     const contexto = contextoResposta.getStore();
     return contexto && contexto.ativo ? contexto.responder : null;
@@ -384,7 +385,7 @@ function criarAgente(d) {
     if (destino) {
       try {
         const r = await destino(texto);
-        const entregue = !(r === false || r === 'mudo' || r === 'em espera' || (r && typeof r === 'object' && r.entregue === false));
+        const entregue = respostaAceita(r);
         return { canal: 'canal', entregue, ...(entregue ? {} : { motivo: 'o canal do dono não confirmou a entrega' }) };
       } catch (e) { log(`! resposta no canal: ${e.message}`); return { canal: 'canal', entregue: false, motivo: e.message }; }
     }
@@ -781,11 +782,11 @@ function criarAgente(d) {
         const grupoAtual = grupoId, origem = 'meu:' + grupoAtual;
         const guia = require('./guias-whatsapp').guiaMeu(m.body);
         if (guia) { tratadas.add(idDe(m)); await noGrupo(guia, { citar: idDe(m), soGrupo: true, grupoEsperado: grupoAtual }); continue; }
-        const autorizacao = d.aprovacaoNoGrupo && confirmacaoDireta(m.body, (t) => noGrupo(t, { citar: idDe(m), soGrupo: true }),
+        const autorizacao = d.aprovacaoNoGrupo && confirmacaoDireta(m.body, (t) => noGrupo(t, { citar: idDe(m), soGrupo: true, grupoEsperado: grupoAtual }),
           origem, () => grupoId === grupoAtual, { grupo: true });
         if (autorizacao) {
           tratadas.add(idDe(m));
-          if (autorizacao !== true) await noGrupo(autorizacao, { citar: idDe(m), soGrupo: true });
+          if (autorizacao !== true) await noGrupo(autorizacao, { citar: idDe(m), soGrupo: true, grupoEsperado: grupoAtual });
           continue;
         }
         const r = d.agendamento?.(m.body, origem) || d.consultaLocal?.(m.body, origem) || d.comandoCompras?.(m.body, origem) || await d.lembreteNatural?.(m.body);
@@ -1139,9 +1140,11 @@ function criarAgente(d) {
       await responder('Não registrei a autorização. Confira *autorizações pendentes* ou tente novamente quando o armazenamento estiver disponível. Nenhuma ação foi executada.');
       return false;
     }
-    const enviado = await responder('⚠️ ' + alvo.descricao + '\nPara autorizar, escreva *confirmar operação ' + p.codigo +
-      '* em até 5 minutos. Para desistir, escreva *cancelar operação ' + p.codigo + '*.');
-    if (enviado === false || enviado === 'mudo' || enviado === 'em espera' || enviado?.entregue === false) {
+    let enviado;
+    try { enviado = await responder('⚠️ ' + alvo.descricao + '\nPara autorizar, escreva *confirmar operação ' + p.codigo +
+      '* em até 5 minutos. Para desistir, escreva *cancelar operação ' + p.codigo + '*.'); }
+    catch { enviado = false; }
+    if (!respostaAceita(enviado)) {
       autorizacoesDiretas.cancelar(origem,p.codigo);
       return false;
     }
@@ -1174,7 +1177,19 @@ function criarAgente(d) {
       try {
         if (!autorizado()) { autorizacoesDiretas.concluir(p,'recusada'); return {situacao:'nao_executado'}; }
         tarefa.iniciarAcao();
-        const resultado = await (grupo ? executar(a, []) : contextoResposta.run(contexto, () => executar(a, [])));
+        // Até mensagens e anexos da autorização no Meu ficam presos à origem.
+        if (grupo) contexto.enviarArquivo = async (f, legenda) => {
+          if (!autorizado() || !grupoId || origem !== 'meu:' + grupoId) return false;
+          const { MessageMedia } = require('whatsapp-web.js');
+          const media = MessageMedia.fromFilePath(f.caminho);
+          media.filename = f.nome;
+          if (f.mimetype) media.mimetype = f.mimetype;
+          if (!autorizado() || origem !== 'meu:' + grupoId) return false;
+          const m = await wa.sendMessage(grupoId, media, { caption: `${P} ${legenda}`, sendMediaAsDocument: !/^image\//.test(media.mimetype || '') });
+          if (m?.id) minhas.add(idDe(m));
+          return !!m?.id;
+        };
+        const resultado = await contextoResposta.run(contexto, () => executar(a, []));
         const semConfirmacao = resultado === false || resultado?.entregue === false;
         autorizacoesDiretas.concluir(p, semConfirmacao ? 'indeterminada' : 'atendida');
         return semConfirmacao ? { situacao: 'parcial' } : resultado;
@@ -1291,7 +1306,7 @@ function criarAgente(d) {
     let falhas = 0, pendentes = 0, executadas = 0;
     const contexto = { ativo: true, enviarArquivo, origemPesquisa, responder: async (texto) => {
       const r = await responder(texto);
-      if (r !== false && r !== 'mudo' && r !== 'em espera' && r?.entregue !== false) respostas.push(String(texto));
+      if (respostaAceita(r)) respostas.push(String(texto));
       return r;
     } };
     return contextoResposta.run(contexto, async () => {
@@ -1555,7 +1570,7 @@ function criarAgente(d) {
       for (const f of item.arquivos) {
         try {
           if (direto) {
-            if (!contexto.ativo || typeof contexto.enviarArquivo !== 'function' || !(await contexto.enviarArquivo(f, cab))) {
+            if (!contexto.ativo || typeof contexto.enviarArquivo !== 'function' || !respostaAceita(await contexto.enviarArquivo(f, cab))) {
               falhou = true;
               await noGrupo('⚠️ Não consegui entregar o arquivo solicitado neste canal. Ele continua no cofre; não foi encaminhado ao grupo.');
               continue;
