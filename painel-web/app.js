@@ -3073,6 +3073,8 @@ function detalheDoPedido(d, id) {
     secao('andamento-pedido', 'Andamento', pedido ? el('div', {},
       el('div', { class: 'linha item' }, el('strong', {}, pedido.titulo), etiqueta(pedido.cancelamentoPendente ? 'Cancelamento solicitado' : ROTULO_TAREFA[pedido.situacao] || pedido.situacao, 'neutro')),
       el('p', { class: 'suave' }, [pedido.canal, pedido.proximo].filter(Boolean).join(' · ')),
+      pedido.autorizacoesPendentes ? el('p', { class: 'suave' }, quantidade(pedido.autorizacoesPendentes, 'autorização pendente', 'autorizações pendentes') +
+        ' · primeira vence ' + quandoLeitura(pedido.prazoAutorizacao)) : null,
       cancelar, eventos.length ? lista(eventos.map((e) => el('div', { class: 'item linha' },
         el('strong', {}, ETAPAS_PEDIDO[e.etapa] || ROTULO_TAREFA[e.etapa] || e.etapa),
         el('span', { class: 'suave' }, [e.modelo, e.acao?.replaceAll('_', ' '), quandoLeitura(e.em)].filter(Boolean).join(' · '))))) : null,
@@ -3091,12 +3093,16 @@ function abaTarefas(d, id) {
   const linhas = itens.map(t => ({ termo: [t.id,t.titulo,t.origem,t.canal,t.cancelamentoPendente?'Cancelamento solicitado':'',ROTULO_TAREFA[t.situacao] || t.situacao].join(' '), tipo: t.ativo ? 'ativas' : 'historico',
     no: el('article',{class:'item'},el('div',{class:'linha'},el('strong',{},t.titulo || t.id),etiqueta(t.cancelamentoPendente ? 'Cancelamento solicitado' : ROTULO_TAREFA[t.situacao] || t.situacao,t.ativo?'aviso':'neutro')),
       el('p',{class:'suave'},[t.origem,t.canal,t.id,t.em ? quandoLeitura(t.em):''].filter(Boolean).join(' · ')),
+      t.autorizacoesPendentes ? el('p',{class:'suave'},quantidade(t.autorizacoesPendentes,'autorização pendente','autorizações pendentes')+' · vence '+quandoLeitura(t.prazoAutorizacao)) : null,
       t.proximo ? el('p',{class:'suave'},t.proximo):null,t.destino ? atalho(t.destino,'Abrir registro'):null,
     t.cancelavel ? botao('Cancelar pedido', { id: t.id }, { rota: '/api/tarefas/cancelar',
       pergunta: 'Cancelar o pedido ' + t.id + '?' }) : null) }));
   return [cabecalho('Central de tarefas','Acompanhe pedidos do WhatsApp e pendências dos registros da ponte.'),
-    el('div',{class:'botoes'},atalho('hoje','Voltar para Hoje')),
-    el('div',{class:'resumo-areas'},resumoArea('hoje/tarefas','Em andamento',quantidade(itens.filter(t=>t.ativo).length,'tarefa','tarefas'),'Inclui pedidos aguardando decisão'),resumoArea('hoje/tarefas','Histórico',quantidade(itens.filter(t=>!t.ativo).length,'registro','registros'),'Resultados recentes')),
+    el('div',{class:'botoes'},atalho('hoje','Voltar para Hoje'),atalho('robo/autorizacoes','Ver autorizações')),
+    el('div',{class:'resumo-areas'},resumoArea('hoje/tarefas','Em andamento',quantidade(itens.filter(t=>t.ativo).length,'tarefa','tarefas'),'Inclui pedidos aguardando decisão'),
+      resumoArea('robo/autorizacoes','Aguardando confirmação',quantidade((d.autorizacoes||[]).filter(a=>a.situacao==='pendente').length,'operação','operações'),'Confira antes de expirar'),
+      resumoArea('hoje/tarefas','Histórico',quantidade(itens.filter(t=>!t.ativo).length,'registro','registros'),'Resultados recentes')),
+    el('p',{class:'suave'},'Lista de até 100 registros: autorizações com prazo e entregas atrasadas primeiro.'),
     secao('tarefas','Acompanhamento',filtravel('tarefas','Buscar tarefa',[['','Todas'],['ativas','Em andamento'],['historico','Histórico']],linhas,'lista','Nenhuma tarefa registrada.','Nenhuma tarefa corresponde aos filtros.'))];
 }
 function marcaPainel() {

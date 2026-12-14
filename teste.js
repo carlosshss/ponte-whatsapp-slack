@@ -7012,3 +7012,25 @@ test('W09/M20: métricas por canal não tratam falta de resposta como zero nem m
   assert.equal(m.desde,1000); assert.equal(m.ate,9000);
   assert.equal(metricasWhatsApp({}).canais[0].primeiraResposta.ms,null);
 });
+
+test('P1 M06: autorização vigente mantém tarefa ativa; vencida ou consumida não', () => {
+  const { tarefasDoEstado } = require('./painel-trabalho');
+  const estado={pedidosDiretos:{itens:[
+    {id:'W1',situacao:'aguardando_autorizacao',em:1},
+    {id:'W2',situacao:'aguardando_autorizacao',em:2},
+    {id:'W3',situacao:'aguardando_autorizacao',em:3},
+    {id:'W4',situacao:'rodando',em:4}
+  ]},historicoAutorizacoes:[
+    {pedido:'W1',situacao:'pendente',ate:2000},
+    {pedido:'W1',situacao:'pendente',ate:3000},
+    {pedido:'W2',situacao:'pendente',ate:1000},
+    {pedido:'W3',situacao:'consumida',ate:4000}
+  ]};
+  const r=tarefasDoEstado(estado,[],{agora:1000});
+  assert.equal(r[0].id,'W1'); assert.equal(r[0].ativo,true);
+  assert.equal(r[0].autorizacoesPendentes,2); assert.equal(r[0].prazoAutorizacao,2000);
+  assert.equal(r.find(t=>t.id==='W2').ativo,false);
+  assert.equal(r.find(t=>t.id==='W3').ativo,false);
+  assert.equal(r.find(t=>t.id==='W4').ativo,true);
+  assert.equal(tarefasDoEstado(estado,[],{agora:4000}).find(t=>t.id==='W1').ativo,false);
+});

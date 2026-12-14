@@ -4,8 +4,14 @@ const curto = (v, n = 120) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(
 const moeda = (v) => typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '';
 const { ROTULO_TIPO, ETAPAS } = require('./pedidos-diretos');
 const ativo = (s) => ['fila', 'rodando', 'andamento', 'pausada', 'fazendo', 'debate', 'pronta', 'publicando', 'retomavel'].includes(s);
-function tarefasDoEstado(estado, melhorias = [], { dia, conversas = [], encomendas = [] } = {}) {
+function tarefasDoEstado(estado, melhorias = [], { dia, conversas = [], encomendas = [], agora = Date.now() } = {}) {
   const tarefas = [];
+  const autorizacoes = new Map();
+  for (const a of estado.historicoAutorizacoes || []) {
+    if (a.situacao !== 'pendente' || !Number.isFinite(a.ate) || a.ate <= agora || !/^W[1-9]\d*$/.test(a.pedido || '')) continue;
+    const grupo = autorizacoes.get(a.pedido) || [];
+    grupo.push(a.ate); autorizacoes.set(a.pedido, grupo);
+  }
   for (const i of estado.pedidosDiretos?.itens || []) {
     const eventos = (i.eventos || []).filter((e) => ETAPAS.has(e.etapa) && Number.isFinite(e.em)).map((e) => ({
       etapa: e.etapa, em: e.em, modelo: curto(e.modelo, 48), acao: curto(e.acao, 40),
@@ -15,12 +21,15 @@ function tarefasDoEstado(estado, melhorias = [], { dia, conversas = [], encomend
       if (i.iniciouEm) eventos.push({ etapa: 'rodando', em: i.iniciouEm });
       if (i.terminouEm) eventos.push({ etapa: i.situacao, em: i.terminouEm });
     }
+    const pendentes = autorizacoes.get(i.id) || [];
     tarefas.push({ id: String(i.id), origem: 'WhatsApp', canal: i.canal, titulo: (ROTULO_TIPO[i.tipo] || 'Pedido') + ' ' + i.id,
-      situacao: i.situacao, em: i.em, ativo: ativo(i.situacao), eventos, destino: 'hoje/tarefas/' + i.id,
+      situacao: i.situacao, em: i.em, ativo: ativo(i.situacao) || pendentes.length > 0, eventos, destino: 'hoje/tarefas/' + i.id,
+      autorizacoesPendentes: pendentes.length, prazoAutorizacao: pendentes.length ? Math.min(...pendentes) : null,
       primeiraRespostaEm: i.primeiraRespostaEm,
       cancelamentoPendente: i.situacao === 'rodando' && !!i.cancelamentoPendente,
       cancelavel: !i.cancelamentoPendente && (i.situacao === 'fila' || i.situacao === 'retomavel' || (i.situacao === 'rodando' && !!i.cancelavel)),
       proximo: i.cancelamentoPendente ? 'Aguardando interrupção; não repita o pedido.' :
+        pendentes.length ? 'No WhatsApp de origem: autorizações pendentes.' :
         i.situacao === 'retomavel' ? 'No WhatsApp de origem: retomar pedido ' + i.id :
         'Consultar no WhatsApp: pedido ' + i.id });
   }
@@ -29,7 +38,7 @@ function tarefasDoEstado(estado, melhorias = [], { dia, conversas = [], encomend
     ativo: ativo(i.situacao) && i.situacao !== 'pronta', proximo: 'No canal de origem: pesquisa ' + i.n + (i.situacao === 'pronta' ? ' reenviar' : '') });
   for (const i of melhorias || []) tarefas.push({ id: 'M' + i.id, origem: 'Melhoria', titulo: curto(i.titulo || i.texto), situacao: i.estado,
     em: i.em || null, ativo: !['aplicada','descartada'].includes(i.estado), destino: 'melhorias/' + (['aplicada','descartada'].includes(i.estado) ? 'historico/' + i.id : 'em-andamento/' + i.id) });
-  const hoje = new Date().toLocaleDateString('sv-SE');
+  const hoje = new Date(agora).toLocaleDateString('sv-SE');
   for (const i of estado.compromissos?.itens || []) if (i.tipo === 'lembrete' || i.envioIndeterminado) {
     tarefas.push({ id: 'A' + i.id, origem: 'Agenda', titulo: curto(i.texto), situacao: i.envioIndeterminado ? 'debate' : 'agendado',
       em: i.quando, ativo: true, destino: 'hoje/agenda/' + i.id });
@@ -47,7 +56,7 @@ function tarefasDoEstado(estado, melhorias = [], { dia, conversas = [], encomend
       ativo: true, destino: 'casa/encomendas/' + i.id });
   }
   for (const p of estado.compras?.pedidos || []) {
-    if (p.situacao === 'aguardando_autorizacao' && p.expira > Date.now()) {
+    if (p.situacao === 'aguardando_autorizacao' && p.expira > agora) {
       tarefas.push({ id: p.id, origem: 'Compras', titulo: 'Revisar compra ' + p.id, situacao: 'debate',
         em: p.preparadoEm, ativo: true, destino: 'casa/carrinho/' + p.id });
     }
@@ -56,7 +65,10 @@ function tarefasDoEstado(estado, melhorias = [], { dia, conversas = [], encomend
         em: r.entregaPrevista || r.em, ativo: true, destino: 'casa/carrinho/' + p.id });
     }
   }
-  return tarefas.sort((a,b) => Number(b.ativo) - Number(a.ativo) || (new Date(b.em || 0).getTime() || 0) - (new Date(a.em || 0).getTime() || 0)).slice(0,100);
+  const prioridade = t => t.autorizacoesPendentes ? 3 : t.situacao === 'atrasado' ? 2 : t.ativo ? 1 : 0;
+  return tarefas.sort((a,b) => prioridade(b) - prioridade(a) ||
+    (a.autorizacoesPendentes && b.autorizacoesPendentes ? a.prazoAutorizacao - b.prazoAutorizacao : 0) ||
+    (new Date(b.em || 0).getTime() || 0) - (new Date(a.em || 0).getTime() || 0)).slice(0,100);
 }
 const DOMINIOS = [
   ['dinheiro', 'Dinheiro'], ['casa', 'Casa e compras'], ['agenda', 'Agenda'],
