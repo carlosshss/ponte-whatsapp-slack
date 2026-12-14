@@ -1289,6 +1289,54 @@ const ehIA = (ia) => IAS_CHAT.some(([k]) => k === ia);
 const conversas = new Map();
 let chatEmTela = '';
 const CONFIRMA_PUBLICAR = 'Autoriza publicar a edição e reiniciar a Ponte e os serviços afetados no S20?';
+const ANEXOS = new Map(); // ia -> { nome, tipo, dados(base64), tamanho }
+const ANEXO_MAX = 15 * 1024 * 1024;
+const ANEXO_TIPOS = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+function lerAnexo(arquivo) {
+  return new Promise((ok, erro) => {
+    if (!arquivo) return ok(null);
+    if (!ANEXO_TIPOS.includes(arquivo.type)) return erro(new Error('Formato não aceito. Use PDF, JPG, PNG, WEBP ou GIF.'));
+    if (arquivo.size > ANEXO_MAX) return erro(new Error('Arquivo grande demais (máximo 15 MB).'));
+    const leitor = new FileReader();
+    leitor.onerror = () => erro(new Error('Não consegui ler o arquivo.'));
+    leitor.onload = () => ok({ nome: arquivo.name || 'anexo', tipo: arquivo.type, dados: String(leitor.result).split(',')[1] || '', tamanho: arquivo.size });
+    leitor.readAsDataURL(arquivo);
+  });
+}
+function anexoChat(ia, caixa) {
+  const entrada = el('input', { type: 'file', accept: 'application/pdf,image/jpeg,image/png,image/webp,image/gif', hidden: true });
+  const rotulo = el('span', { class: 'suave' });
+  const mostrar = () => {
+    const a = ANEXOS.get(ia);
+    rotulo.textContent = a ? 'Anexo: ' + a.nome + ' (' + Math.round(a.tamanho / 1024) + ' KB)' : '';
+  };
+  const botaoAnexar = el('button', { type: 'button', class: 'leve', 'data-foco': 'chat-anexar', onclick: () => entrada.click() }, '📎 Anexar PDF ou imagem');
+  const remover = el('button', { type: 'button', class: 'leve', hidden: true, onclick: () => { ANEXOS.delete(ia); mostrar(); remover.hidden = true; } }, 'Remover anexo');
+  entrada.addEventListener('change', async () => {
+    try {
+      const a = await lerAnexo(entrada.files && entrada.files[0]);
+      if (a) { ANEXOS.set(ia, a); mostrar(); remover.hidden = false; }
+    } catch (e) { avisar(e.message, true); }
+    entrada.value = '';
+  });
+  caixa.addEventListener('paste', async (ev) => {
+    const itens = ev.clipboardData && ev.clipboardData.items;
+    if (!itens) return;
+    for (const it of itens) {
+      if (it.kind === 'file' && it.type.startsWith('image/')) {
+        ev.preventDefault();
+        try {
+          const a = await lerAnexo(it.getAsFile());
+          if (a) { ANEXOS.set(ia, a); mostrar(); remover.hidden = false; avisar('Print colado como anexo.'); }
+        } catch (e) { avisar(e.message, true); }
+        return;
+      }
+    }
+  });
+  mostrar();
+  remover.hidden = !ANEXOS.get(ia);
+  return el('div', { class: 'chat-anexo' }, el('div', { class: 'botoes' }, botaoAnexar, remover), rotulo, entrada);
+}
 const ESTADOS_PUBLICACAO = { fila: 'Na fila', integrando: 'Integrando no Git', testando: 'Testando no S20',
   publicando: 'Publicando', publicada: 'Publicada', conflito: 'Conflito de código', falhou: 'Publicação interrompida', rejeitada: 'Rejeitada' };
 
@@ -1427,11 +1475,12 @@ function abaChat(d, parte) {
         enviarChat(ia, caixa, contexto);
       } },
         el('label', {}, 'Sua mensagem', caixa),
+        anexoChat(ia, caixa),
         el('label', {}, 'Anexar a última resposta de', contexto),
         chat.edicaoAnterior ? el('div', { class: 'botoes' },
           el('span', { class: 'suave' }, 'Continuando a edição ' + chat.edicaoAnterior.slice(0, 8)),
           el('button', { class: 'leve', type: 'button', disabled: ocupado, onclick: () => { chat.edicaoAnterior = ''; desenhar(); } }, 'Nova edição')) : null,
-        el('p', { class: 'suave', id: 'chat-dica' }, 'Enter envia. Shift+Enter quebra a linha.'),
+        el('p', { class: 'suave', id: 'chat-dica' }, 'Enter envia. Shift+Enter quebra a linha. Cole um print (Ctrl+V) ou use o botão de anexo.'),
         el('div', { class: 'botoes' }, enviar, limpar))))];
 }
 
