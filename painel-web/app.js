@@ -29,7 +29,7 @@ function destinoAtual() {
   const [aba, parte, id] = location.hash.slice(1).split('/');
   if (aba === 'busca') return ['busca', ''];
   if (!ABAS.some(([k]) => k === aba)) return ['hoje', ''];
-  const pedido = aba === 'melhorias' && parte === 'historico' && /^[1-9]\d*$/.test(id || '') ? id : '';
+  const pedido = aba === 'melhorias' && ['historico','em-andamento'].includes(parte) && /^[1-9]\d*$/.test(id || '') ? id : '';
   return [aba, DESTINOS[aba]?.includes(parte) ? parte : '', pedido];
 }
 const reais = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format;
@@ -642,29 +642,39 @@ function filtravel(id, dica, opcoes, linhas, classe, vazioOriginal, vazioFiltro,
   estado.value = opcoes.some(([k]) => k === selecionado) ? selecionado : '';
   const resultado = el('span', { class: 'suave', role: 'status' });
   const grupo = el('div', { class: classe }, linhas.map((l) => l.no));
+  const porPagina=24, chavePagina=id+'-pagina';
+  let pagina=Math.max(1,Number(rascunhos.get(chavePagina))||1);
+  const anterior=el('button',{type:'button',class:'leve','aria-label':'Página anterior',onclick:()=>{pagina--;filtrar();}},'Anterior');
+  const seguinte=el('button',{type:'button',class:'leve','aria-label':'Próxima página',onclick:()=>{pagina++;filtrar();}},'Próxima');
+  const paginaTexto=el('span',{class:'suave',role:'status'});
+  const paginacao=el('div',{class:'paginacao-lista'},anterior,paginaTexto,seguinte);
   const semItens = el('p', { class: 'estado-vazio' }, linhas.length ? vazioFiltro : vazioOriginal);
   const limpar = el('button', { type: 'button', class: 'leve', 'data-foco': id + '-limpar', onclick: () => {
     limparCampos(busca, estado);
-    filtrar();
+    pagina=1;filtrar();
     busca.focus();
   } }, 'Limpar filtros');
   const filtrar = () => {
     const termo = normalizarBusca(busca.value).replace(/^#/, '');
-    let n = 0;
-    for (const l of linhas) {
-      l.no.hidden = !!estado.value && estado.value !== l.tipo || !combinaBusca(l.termo, termo);
-      if (!l.no.hidden) n++;
-    }
-    resultado.textContent = quantidade(n, 'resultado', 'resultados');
+    const filtradas=linhas.filter(l=>(!estado.value||estado.value===l.tipo)&&combinaBusca(l.termo,termo));
+    const n=filtradas.length, paginas=Math.max(1,Math.ceil(n/porPagina));
+    pagina=Math.min(paginas,Math.max(1,pagina));
+    rascunhos.set(chavePagina,String(pagina));
+    const visiveis=new Set(filtradas.slice((pagina-1)*porPagina,pagina*porPagina));
+    for(const l of linhas)l.no.hidden=!visiveis.has(l);
+    anterior.disabled=pagina<=1;seguinte.disabled=pagina>=paginas;
+    paginaTexto.textContent='Página '+pagina+' de '+paginas;
+    paginacao.hidden=paginas<=1;
+    resultado.textContent = quantidade(n, 'resultado', 'resultados')+(paginas>1?' · '+((pagina-1)*porPagina+1)+'–'+Math.min(pagina*porPagina,n):'');
     semItens.hidden = !!n;
     grupo.hidden = !n;
     limpar.hidden = !busca.value && !estado.value;
   };
-  busca.addEventListener('input', filtrar);
-  estado.addEventListener('input', filtrar);
+  busca.addEventListener('input', ()=>{pagina=1;filtrar();});
+  estado.addEventListener('input', ()=>{pagina=1;filtrar();});
   filtrar();
   return [linhas.length ? el('div', { class: 'ferramentas' }, busca, estado,
-    el('div', { class: 'resumo-filtro' }, resultado, limpar)) : null, grupo, semItens];
+    el('div', { class: 'resumo-filtro' }, resultado, limpar)) : null, grupo, semItens, paginacao];
 }
 
 function formularioCasa(chave, rotulo, montar, ...campos) {
@@ -1232,7 +1242,7 @@ function abaMelhorias(d, parte, id) {
   const l = d.melhorias || [];
   const abertas = l.filter((x) => !['aplicada', 'descartada'].includes(x.estado)).sort((a, b) => b.id - a.id);
   const encerradas = l.filter((x) => ['aplicada', 'descartada'].includes(x.estado)).sort((a, b) => b.id - a.id);
-  const o = [cabecalho('Melhorias'), subsecoes('melhorias', parte || 'em-andamento', [
+  const o = [cabecalho('Melhorias','Acompanhe pedidos, resultados, decisões e mudanças no projeto.'), subsecoes('melhorias', parte || 'em-andamento', [
     ['em-andamento', 'Em andamento', abertas.length], ['historico', 'Histórico', encerradas.length], ['novo-pedido', 'Novo pedido'],
   ])];
   if (parte === 'historico') return [...o, historicoMelhorias(encerradas, id)];
@@ -1240,17 +1250,31 @@ function abaMelhorias(d, parte, id) {
     el('div', { class: 'cartao' }, escreverMelhoria()), el('aside', { class: 'cartao' }, el('h3', {}, 'Como o pedido segue'),
       el('ol', { class: 'etapas-pedido' }, el('li', {}, 'Você descreve a mudança.'), el('li', {}, 'A proposta aparece em Em andamento para você revisar.'),
         el('li', {}, 'Quando estiver pronta, você decide se quer aplicar.')))))];
+  if (parte === 'em-andamento' && id) {
+    const pedido = abertas.find(x=>String(x.id)===id);
+    const encerrado = encerradas.find(x=>String(x.id)===id);
+    return [...o,el('div',{class:'botoes'},atalho('melhorias/em-andamento','Voltar aos pedidos')),
+      secao('pedido-aberto','Pedido #'+id,pedido?cartaoMelhoria(pedido):encerrado?atalho('melhorias/historico/'+id,'Consultar pedido encerrado'):vazio('Este pedido não está disponível na leitura atual.'))];
+  }
   const paradas = encerradas.filter((x) => x.faltaReiniciar);
   const ordemDecisao = { pronta: 0, debate: 1, falhou: 2 };
   const decidir = abertas.filter((x) => x.esperaVoce).sort((a, b) => (ordemDecisao[a.estado] ?? 3) - (ordemDecisao[b.estado] ?? 3));
   const acompanhando = abertas.filter((x) => !x.esperaVoce);
-  const fila = (titulo, pedidos) => pedidos.length ? el('div', { class: 'fila-melhorias' }, el('h3', {}, titulo, el('span', { class: 'suave' }, pedidos.length)),
-    el('div', { class: 'grade-melhorias' }, pedidos.map(cartaoMelhoria))) : null;
+  const ordem=[...decidir,...acompanhando];
+  const linhas=ordem.map(x=>({termo:[x.id,x.titulo,x.texto,x.resumo,x.estado].filter(Boolean).join(' '),
+    tipo:x.esperaVoce?'decisao':x.estado==='falhou'?'falhou':x.estado==='fazendo'?'fazendo':'acompanhando',
+    no:el('article',{class:'item melhoria-lista'},el('div',{class:'linha'},
+      el('span',{class:'suave'},'#'+x.id),etiqueta(x.esperaVoce?'Aguardando decisão':ESTADO_MELHORIA_REAL[x.estado]||x.rotulo||x.estado,x.esperaVoce?'atencao':'neutro')),
+      el('h3',{},x.titulo||x.texto||'Melhoria '+x.id),
+      x.criado?el('p',{class:'suave'},'Criado '+quandoLeitura(x.criado)):null,
+      x.resumo?el('p',{class:'melhoria-previa'},String(x.resumo).slice(0,240)):null,
+      el('div',{class:'botoes'},atalho('melhorias/em-andamento/'+x.id,'Abrir pedido',x.esperaVoce?'bt on':'bt')))}));
   return [...o, secao('em-andamento', 'Melhorias em andamento',
     paradas.length ? el('div', { class: 'cartao destaque' }, el('h3', { class: 'nome' }, 'Aguardando reinício'),
       el('p', {}, quantidade(paradas.length, 'melhoria aplicada aguarda o reinício', 'melhorias aplicadas aguardam o reinício')),
       el('div', { class: 'botoes' }, atalho('melhorias/historico/' + paradas[0].id, paradas.length === 1 ? 'Ver melhoria' : 'Ver última melhoria'), botaoReiniciar())) : null,
-    fila('Para decidir', decidir), fila('Em acompanhamento', acompanhando),
+    el('div',{class:'resumo-areas'},...[[decidir.length,'Aguardando decisão'],[acompanhando.length,'Em acompanhamento'],[paradas.length,'Aguardando reinício'],[encerradas.length,'Encerradas']].map(([n,t])=>el('div',{class:'cartao'},el('p',{class:'suave'},t),el('strong',{class:'g'},n)))),
+    abertas.length?filtravel('melhorias-abertas','Buscar pedido ou número',[['','Todos'],['decisao','Aguardando decisão'],['fazendo','Em execução'],['falhou','Falhou'],['acompanhando','Em acompanhamento']],linhas,'lista','Nenhum pedido em andamento.','Nenhum pedido corresponde aos filtros.'):null,
     !abertas.length ? el('div', { class: 'cartao' }, vazio('Nenhum pedido em andamento.'),
       el('div', { class: 'botoes' }, atalho('melhorias/novo-pedido', 'Pedir melhoria', 'bt on'), encerradas.length ? atalho('melhorias/historico', 'Ver histórico') : null)) : null)];
 }
@@ -1285,7 +1309,7 @@ function galhoArvore(m) {
   return el('article',{class:'arvore-galho'},el('div',{class:'arvore-cabeca'},el('span',{class:'arvore-id'},'#'+m.id),
     el('span',{class:'arvore-assunto'},String(m.titulo||m.texto||'Pedido '+m.id).slice(0,140)),etiqueta(situacao,m.estado==='falhou'||m.faltaReiniciar?'aviso':'neutro')),
     m.resumo?el('p',{class:'suave arvore-detalhe'},String(m.resumo).slice(0,240)):null,
-    el('div',{class:'botoes'},atalho('melhorias/'+(['aplicada','descartada'].includes(m.estado)?'historico/'+m.id:'em-andamento'),'Ver melhoria')));
+    el('div',{class:'botoes'},atalho('melhorias/'+(['aplicada','descartada'].includes(m.estado)?'historico/'+m.id:'em-andamento/'+m.id),'Ver melhoria')));
 }
 function galhoPublicacao(p) {
   const tom=p.situacao==='publicada'?'bom':['falhou','conflito'].includes(p.situacao)?'aviso':'neutro';

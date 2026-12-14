@@ -11,7 +11,7 @@ function tarefasDoEstado(estado, melhorias = []) {
     titulo: i.origem && i.origem !== 'grupo' ? 'Pesquisa ' + i.n : curto(i.tema), situacao: i.situacao, em: i.pronta || i.em || null,
     ativo: ativo(i.situacao) && i.situacao !== 'pronta', proximo: 'No canal de origem: pesquisa ' + i.n + (i.situacao === 'pronta' ? ' reenviar' : '') });
   for (const i of melhorias || []) tarefas.push({ id: 'M' + i.id, origem: 'Melhoria', titulo: curto(i.titulo || i.texto), situacao: i.estado,
-    em: i.em || null, ativo: !['aplicada','descartada'].includes(i.estado), destino: 'melhorias/' + (['aplicada','descartada'].includes(i.estado) ? 'historico/' + i.id : 'em-andamento') });
+    em: i.em || null, ativo: !['aplicada','descartada'].includes(i.estado), destino: 'melhorias/' + (['aplicada','descartada'].includes(i.estado) ? 'historico/' + i.id : 'em-andamento/' + i.id) });
   return tarefas.sort((a,b) => Number(b.ativo) - Number(a.ativo) || (new Date(b.em || 0).getTime() || 0) - (new Date(a.em || 0).getTime() || 0)).slice(0,100);
 }
 function buscar({q, dia, gastos, melhorias = [], compromissos = [], tarefas = [], documentos = []}) {
@@ -27,7 +27,7 @@ function buscar({q, dia, gastos, melhorias = [], compromissos = [], tarefas = []
     for (const i of lista || []) incluir(tipo, i.nome, [i.data, moeda(i.valor)].filter(Boolean).join(' · '), 'dinheiro/contas');
   for (const i of dia?.estoque || []) incluir('Produto', i.nome, [i.marca,i.estado].filter(Boolean).join(' · '), 'casa/estoque', i.nome);
   for (const i of dia?.precos || []) incluir('Preço monitorado', i.nome, i.texto || i.tipo, 'casa/precos');
-  for (const i of melhorias) incluir('Melhoria', i.titulo || i.texto, '#' + i.id + ' · ' + i.estado, 'melhorias/' + (['aplicada','descartada'].includes(i.estado) ? 'historico/' + i.id : 'em-andamento'));
+  for (const i of melhorias) incluir('Melhoria', i.titulo || i.texto, '#' + i.id + ' · ' + i.estado, 'melhorias/' + (['aplicada','descartada'].includes(i.estado) ? 'historico/' + i.id : 'em-andamento/' + i.id));
   const agora = Date.now();
   for (const i of compromissos) if (new Date(i.quando).getTime() >= agora-3600000 && new Date(i.quando).getTime() < agora+8*86400000) incluir('Agenda', i.texto, i.quando, 'hoje/agenda');
   for (const i of tarefas) if (i.origem !== 'Melhoria') incluir(i.origem, i.titulo, i.id + ' · ' + i.situacao, 'hoje/tarefas');
