@@ -113,6 +113,21 @@ function criarPublicacoesChat({ pasta = path.join(os.homedir(), 'ponte-work', 'p
       .sort((a, b) => a.em - b.em);
   }
 
+  function listar(limite=100) {
+    if(!fs.existsSync(pasta))return [];
+    const itens=[];
+    for(const f of fs.readdirSync(pasta)){
+      if(!f.endsWith('.json')||!ID.test(f.slice(0,-5)))continue;
+      try{
+        const p=ler(f.slice(0,-5));
+        if(!p||p.id!==f.slice(0,-5)||!ESTADOS.includes(p.situacao)||!MOTORES.includes(p.ia))continue;
+        let titulo='';
+        try{titulo=String(lerEdicao(p.edicao||p.id).pedido||'').replace(/\s+/g,' ').slice(0,140);}catch{}
+        itens.push({...resumir(p),titulo});
+      }catch{/* um registro indisponível não esconde a fila inteira */}
+    }
+    return itens.sort((a,b)=>Number(FINAIS.has(a.situacao))-Number(FINAIS.has(b.situacao))||b.em-a.em).slice(0,Math.max(1,Math.min(200,Number(limite)||100)));
+  }
   function estado(id) { const p = ler(id); return p ? resumir(p) : null; }
   const pulso = path.join(pasta, 'publicador.pulso');
   function registrarPulso() {
@@ -150,7 +165,7 @@ function criarPublicacoesChat({ pasta = path.join(os.homedir(), 'ponte-work', 'p
     if (!r.edicao) throw erro('A IA não encontrou uma correção aplicável.', 422);
     return r.edicao;
   }
-  return { solicitar, decidir, atualizar, fila, estado, patch, reparar, registrarPulso, publicadorAtivo, logDoPublicador };
+  return { solicitar, decidir, atualizar, fila, listar, estado, patch, reparar, registrarPulso, publicadorAtivo, logDoPublicador };
 }
 
 if (require.main === module) {

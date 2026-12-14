@@ -1251,39 +1251,37 @@ function faseDoPedido(m, pub) {
   if (pub && SITUACAO_PUBLICACAO_FASE[pub.situacao]) return SITUACAO_PUBLICACAO_FASE[pub.situacao];
   return ESTADO_MELHORIA_FASE[m.estado] || 'pedido';
 }
-function galhoArvore(m, pub) {
-  const fase = faseDoPedido(m, pub);
-  const indice = FASES_ARVORE.findIndex(([k]) => k === fase);
-  const passos = FASES_ARVORE.map(([k, nome], i) => {
-    const feito = i < indice, atual = i === indice;
-    return el('li', { class: 'arvore-passo' + (feito ? ' feito' : '') + (atual ? ' atual' : ''), 'aria-current': atual ? 'step' : null },
-      el('span', { class: 'arvore-marca', 'aria-hidden': 'true' }, feito ? '✓' : atual ? '●' : '○'),
-      el('span', { class: 'arvore-nome' }, nome));
-  });
-  const detalhe = pub && pub.texto ? pub.texto : (m.resumo || '');
-  return el('li', { class: 'arvore-galho' },
-    el('div', { class: 'arvore-cabeca' },
-      el('span', { class: 'arvore-id' }, '#' + m.id),
-      el('span', { class: 'arvore-assunto' }, String(m.titulo || m.texto || 'Pedido ' + m.id).slice(0, 90)),
-      etiqueta(FASES_ARVORE[indice] ? FASES_ARVORE[indice][1] : 'Pedido', TOM_FASE[fase] || 'neutro')),
-    el('ol', { class: 'arvore-passos', 'aria-label': 'Etapas do pedido ' + m.id }, passos),
-    detalhe ? el('p', { class: 'suave arvore-detalhe' }, String(detalhe).slice(0, 200)) : null);
+const ESTADO_MELHORIA_REAL={debate:'Em análise',fazendo:'Em desenvolvimento',pronta:'Pronta para decisão',falhou:'Falhou',aplicada:'Aplicada no registro',descartada:'Descartada'};
+function galhoArvore(m) {
+  const situacao=m.faltaReiniciar?'Aguardando reinício':ESTADO_MELHORIA_REAL[m.estado]||m.estado||'Sem estado';
+  return el('article',{class:'arvore-galho'},el('div',{class:'arvore-cabeca'},el('span',{class:'arvore-id'},'#'+m.id),
+    el('span',{class:'arvore-assunto'},String(m.titulo||m.texto||'Pedido '+m.id).slice(0,140)),etiqueta(situacao,m.estado==='falhou'||m.faltaReiniciar?'aviso':'neutro')),
+    m.resumo?el('p',{class:'suave arvore-detalhe'},String(m.resumo).slice(0,240)):null,
+    el('div',{class:'botoes'},atalho('melhorias/'+(['aplicada','descartada'].includes(m.estado)?'historico/'+m.id:'em-andamento'),'Ver melhoria')));
+}
+function galhoPublicacao(p) {
+  const tom=p.situacao==='publicada'?'bom':['falhou','conflito'].includes(p.situacao)?'aviso':'neutro';
+  return el('article',{class:'arvore-galho'},el('div',{class:'arvore-cabeca'},
+    el('span',{class:'arvore-id'},nomeDaIA(p.ia)+' · '+String(p.id).slice(0,8)),etiqueta(ESTADOS_PUBLICACAO[p.situacao]||p.situacao,tom)),
+    el('h3',{},p.titulo||'Edição de código'),p.texto?el('p',{class:'suave arvore-detalhe'},String(p.texto).slice(0,500)):null,
+    el('p',{class:'suave'},[p.em?quandoLeitura(p.em):'',p.versao?'Versão '+String(p.versao).slice(0,12):''].filter(Boolean).join(' · ')),
+    el('div',{class:'botoes'},atalho('chat/'+(ehIA(p.ia)?p.ia:'claude'),'Abrir chat da edição')));
 }
 function abaArvore(d) {
-  const melhorias = (d.melhorias || []).slice().sort((a, b) => b.id - a.id);
-  const pubs = new Map((d.publicacoes || []).map((p) => [p.id, p]));
-  const porMelhoria = new Map();
-  for (const p of d.publicacoes || []) if (p.melhoria) porMelhoria.set(p.melhoria, p);
-  const galhos = melhorias.map((m) => galhoArvore(m, porMelhoria.get(m.id) || pubs.get(m.id)));
-  const noAr = (d.publicacoes || []).filter((p) => p.situacao === 'publicada').length;
-  return [cabecalho('Árvore de acompanhamento', 'Cada pedido cresce do pedido até o ar.'),
-    secao('arvore', 'Desenvolvimento e publicação',
-      el('div', { class: 'arvore-resumo' },
-        el('span', {}, quantidade(melhorias.length, 'pedido', 'pedidos')),
-        el('span', {}, quantidade(noAr, 'publicado no ar', 'publicados no ar'))),
-      galhos.length ? el('ul', { class: 'arvore' }, galhos)
-        : el('div', { class: 'cartao' }, vazio('Nenhum pedido ainda. Peça uma melhoria para começar a árvore.'),
-          el('div', { class: 'botoes' }, atalho('melhorias/novo-pedido', 'Pedir melhoria', 'bt on'))))];
+  const melhorias=(d.melhorias||[]).slice().sort((a,b)=>b.id-a.id),pubs=d.publicacoes||[];
+  const ativas=pubs.filter(p=>!['publicada','falhou','rejeitada'].includes(p.situacao));
+  const falhas=pubs.filter(p=>['falhou','conflito'].includes(p.situacao));
+  const publicadas=pubs.filter(p=>p.situacao==='publicada');
+  const linhas=pubs.map(p=>({termo:[p.id,p.ia,p.titulo,ESTADOS_PUBLICACAO[p.situacao],p.versao].filter(Boolean).join(' '),
+    tipo:p.situacao==='publicada'?'publicadas':['falhou','conflito','rejeitada'].includes(p.situacao)?'problemas':'ativas',no:galhoPublicacao(p)}));
+  const pedidos=melhorias.map(m=>({termo:[m.id,m.titulo,m.texto,ESTADO_MELHORIA_REAL[m.estado]].filter(Boolean).join(' '),
+    tipo:['aplicada','descartada'].includes(m.estado)?'encerradas':'ativas',no:galhoArvore(m)}));
+  return [cabecalho('Desenvolvimento e publicação','Pedidos e publicações são registros distintos. Só o publicador informa se a edição foi publicada.'),
+    el('div',{class:'resumo-areas'},...[[ativas.length,'Em processamento'],[falhas.length,'Falhas ou conflitos'],[publicadas.length,'Publicadas pelo publicador']].map(([n,t])=>el('div',{class:'cartao'},el('p',{class:'suave'},t),el('strong',{class:'g'},n)))),
+    secao('publicacoes','Publicações dos agentes',el('div',{class:'linha'},etiqueta(d.publicadorAtivo===true?'Publicador ativo':d.publicadorAtivo===false?'Publicador sem pulso recente':'Publicador sem leitura',d.publicadorAtivo===true?'bom':'aviso'),atalho('chat','Abrir chat')),
+      d.publicacoesErro?el('p',{class:'erro'},'Não consegui ler a fila de publicação.'):null,
+      filtravel('publicacoes','Buscar edição, agente ou versão',[['','Todas'],['ativas','Em processamento'],['problemas','Falhas, conflitos ou rejeições'],['publicadas','Publicadas']],linhas,'arvore','Nenhuma publicação registrada.','Nenhuma publicação corresponde aos filtros.')),
+    secao('arvore','Pedidos de melhoria',filtravel('arvore-pedidos','Buscar pedido',[['','Todos'],['ativas','Em andamento'],['encerradas','Encerrados']],pedidos,'arvore','Nenhum pedido registrado.','Nenhum pedido corresponde aos filtros.'))];
 }
 
 // ---------- Robô ----------
@@ -1497,9 +1495,8 @@ async function acaoPublicar(chat, id, decisao) {
 /** Log do laço do publicador (T-0024): some quando não há nada e nunca apaga o que já está na tela. */
 function blocoLogPublicador(chat) {
   const log = String(chat.logPublicador || '').trim();
-  return el('div', { class: 'chat-log', 'aria-label': 'Log do publicador' },
-    el('h3', {}, 'Log do publicador'),
-    log ? el('pre', { tabindex: '0' }, log) : el('p', { class: 'suave' }, 'O publicador ainda não registrou nada.'));
+  return dobra('chat-log-'+chatEmTela,'Diagnóstico do publicador',el('div',{class:'chat-log','aria-label':'Log do publicador'},
+    log?el('pre',{tabindex:'0'},log):el('p',{class:'suave'},'O publicador ainda não registrou nada.')));
 }
 
 function andamentoPublicacao(edicao, chat) {
@@ -1509,6 +1506,8 @@ function andamentoPublicacao(edicao, chat) {
   if (!p) return botaoPublicacao('Publicar edição');
   return el('div', { class: 'chat-publicacao' },
     el('p', { role: 'status' }, el('strong', {}, ESTADOS_PUBLICACAO[p.situacao] || 'Publicação'), ' · ', p.texto),
+    p.versao?el('p',{class:'suave'},'Versão '+String(p.versao).slice(0,12)):null,
+    p.em?el('p',{class:'suave'},'Atualizado '+quandoLeitura(p.em)):null,
     p.situacao === 'fila' && chat.publicadorAtivo === false ? el('p', { class: 'suave' }, 'A publicação será retomada quando o publicador do servidor voltar a responder.') : null,
     p.situacao === 'falhou' ? el('div', { class: 'botoes' }, botaoPublicacao('Tentar novamente')) : null,
     p.situacao === 'conflito' ? el('div', { class: 'botoes' },
@@ -1554,9 +1553,9 @@ function mensagemDaConversa(m, ia, chat) {
     el('div', { class: 'chat-balao quebra' }, String(m.texto == null ? '' : m.texto),
       m.referencia ? el('details', {}, el('summary', {}, 'Resposta anexada de ' + nomeDaIA(m.referencia.ia)),
         el('div', { class: 'quebra' }, m.referencia.texto)) : null,
-      patch ? el('div', {},
-        el('p', { class: 'suave' }, 'Arquivos na cópia Git'),
-        el('ul', {}, m.edicao.arquivos.map((nome) => el('li', {}, el('code', {}, nome)))),
+      patch ? el('div', {class:'chat-edicao'},
+        dobra('arquivos-edicao-'+m.edicao.id,quantidade((m.edicao.arquivos||[]).length,'arquivo alterado','arquivos alterados'),
+          el('ul',{},(m.edicao.arquivos||[]).map(nome=>el('li',{},el('code',{},nome))))),
         el('div', { class: 'botoes' },
           el('a', { class: 'bt', href: patch + '&ver=1', target: '_blank', rel: 'noopener' }, 'Ver diff'),
           el('button', { type: 'button', class: 'leve', disabled: chat.enviando, onclick: () => {
@@ -1572,7 +1571,7 @@ function mensagemDaConversa(m, ia, chat) {
 function abaChat(d, parte) {
   const ia = ehIA(parte) ? parte : 'claude', nome = nomeDaIA(ia);
   const chat = conversas.get(ia);
-  const o = [cabecalho('Chat'),
+  const o = [cabecalho('Chat', 'Converse, edite e acompanhe as alterações de cada agente.'),
     subsecoes('chat', ia, IAS_CHAT)];
   const ocupado = chat.carregando || chat.enviando;
   const conversa = el('div', { class: 'chat-mensagens', role: 'log', 'aria-live': 'polite', 'aria-busy': String(ocupado),
@@ -1591,7 +1590,7 @@ function abaChat(d, parte) {
   contexto.value = rascunhos.get(chaveContexto) || '';
   contexto.addEventListener('change', () => rascunhos.set(chaveContexto, contexto.value));
   caixa.addEventListener('keydown', (ev) => {
-    if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey || !matchMedia('(pointer: fine)').matches) return;
     ev.preventDefault();
     enviarChat(ia, caixa, contexto);
   });
@@ -1604,7 +1603,11 @@ function abaChat(d, parte) {
   });
   return [...o, el('section', { class: 'secao', id: 'conversa', 'aria-labelledby': ia + '-titulo' },
     el('h2', { id: ia + '-titulo', tabindex: '-1' }, 'Conversa com o ' + nome),
-    el('div', { class: 'cartao chat' }, conversa, blocoLogPublicador(chat),
+    el('div', { class: 'cartao chat' },
+      el('div',{class:'chat-cabecalho'},el('div',{},etiqueta(chat.enviando?'Respondendo':chat.carregando?'Carregando':'Disponível para mensagem',ocupado?'aviso':'neutro'),
+        el('p',{class:'suave'},quantidade(chat.mensagens.length,'mensagem','mensagens')+' no histórico carregado')),
+        el('div',{class:'botoes'},el('button',{type:'button',class:'leve',onclick:()=>{conversa.scrollTop=conversa.scrollHeight;conversa.focus({preventScroll:true});}},'Ir ao fim'),atalho('arvore','Publicações'))),
+      conversa,
       chat.erro ? el('p', { class: 'erro', role: 'alert' }, chat.erro) : null,
       el('form', { class: 'chat-form', onsubmit: (ev) => {
         ev.preventDefault();
@@ -1612,12 +1615,13 @@ function abaChat(d, parte) {
       } },
         el('label', {}, 'Sua mensagem', caixa),
         anexoChat(ia, caixa),
-        el('label', {}, 'Anexar a última resposta de', contexto),
+        dobra('contexto-chat-'+ia,contexto.value?'Contexto: '+nomeDaIA(contexto.value):'Contexto de outro agente',el('label',{},'Anexar a última resposta de',contexto)),
         chat.edicaoAnterior ? el('div', { class: 'botoes' },
           el('span', { class: 'suave' }, 'Continuando a edição ' + chat.edicaoAnterior.slice(0, 8)),
           el('button', { class: 'leve', type: 'button', disabled: ocupado, onclick: () => { chat.edicaoAnterior = ''; desenhar(); } }, 'Nova edição')) : null,
-        el('p', { class: 'suave', id: 'chat-dica' }, 'Enter envia. Shift+Enter quebra a linha. Cole um print (Ctrl+V) ou use o botão de anexo.'),
-        el('div', { class: 'botoes' }, enviar, limpar))))];
+        el('p', { class: 'suave', id: 'chat-dica' }, 'No computador, Enter envia e Shift+Enter quebra a linha. No celular, use Enviar.'),
+        el('div', { class: 'botoes' }, enviar)),
+      dobra('chat-opcoes-'+ia,'Histórico e diagnóstico',limpar,blocoLogPublicador(chat))))];
 }
 
 /** Troca de IA (ou volta para a aba) recarrega o histórico dela; nunca mistura as conversas. */
@@ -1923,7 +1927,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'casa') return [d.dia?.estoque, d.dia?.contasCasa, parte === 'compras' ? d.maisCompra : null, ['', 'lista', 'estoque', 'precos'].includes(parte) ? d.dia?.precos : null,
     ['', 'lista', 'ofertas'].includes(parte) ? d.dia?.ofertasLocais : null, parte === 'estoque' ? d.bemEstar : null, d.avisos];
   if (aba === 'melhorias') return d.melhorias;
-  if (aba === 'arvore') return [d.melhorias, d.publicacoes];
+  if (aba === 'arvore') return [d.melhorias, d.publicacoes, d.publicadorAtivo, d.publicacoesErro];
   if (aba === 'chat') return [conversas.get(chatEmTela)];
   const s = d.servidor || {};
   return [s.estacao, s.memoria?.total ? Math.round((1 - s.memoria.livre / s.memoria.total) * 100) : null, s.disco, s.nome,

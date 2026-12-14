@@ -6528,3 +6528,17 @@ test('P1 M24: biblioteca não expõe conteúdo ou relatório privado',()=>{
     assert.ok(c.abrirRelatorio('1','txt'));assert.equal(c.abrirRelatorio('2','txt'),null);assert.equal(c.abrirRelatorio('../1','txt'),null);
   }finally{fs.rmSync(base,{recursive:true,force:true});}
 });
+
+
+test('P1: lista de publicações mantém UUID real e não confunde melhorias',()=>{
+  const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+  const {criarPublicacoesChat}=require('./publicacoes-chat');
+  const pasta=fs.mkdtempSync(path.join(os.tmpdir(),'ponte-pub-lista-'));
+  try{
+    const id='00000000-0000-0000-0000-000000000001';
+    fs.writeFileSync(path.join(pasta,id+'.json'),JSON.stringify({id,ia:'codex',situacao:'testando',texto:'testes em curso',em:10}));
+    fs.writeFileSync(path.join(pasta,'1.json'),'{}');
+    const p=criarPublicacoesChat({pasta,edicoes:path.join(pasta,'edicoes')});
+    assert.equal(p.listar().length,1);assert.equal(p.listar()[0].id,id);assert.equal(p.listar()[0].situacao,'testando');
+  }finally{fs.rmSync(pasta,{recursive:true,force:true});}
+});
