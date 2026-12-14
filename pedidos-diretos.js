@@ -1,6 +1,6 @@
 'use strict';
 const { createHash } = require('node:crypto');
-const ROTULO = { fila: 'na fila', rodando: 'processando', encerrado: 'processamento encerrado; confira a resposta', falhou: 'erro; confira antes de repetir', cancelado: 'cancelado antes de executar', interrompido: 'interrompido; confira antes de repetir' };
+const ROTULO = { fila: 'na fila', rodando: 'processando', encerrado: 'processamento encerrado; confira a resposta', falhou: 'erro; confira antes de repetir', cancelado: 'cancelado antes de executar', interrompido: 'interrompido; confira antes de repetir', parcial: 'parcial; confira o resultado de cada etapa', nao_executado: 'nenhuma ação executada', aguardando_autorizacao: 'aguarda autorização; consulte autorizações pendentes' };
 function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, agora = Date.now, esperaAviso = 3000, limiteFila = 12 } = {}) {
   const E = estado.pedidosDiretos ||= { seq: 0, itens: [] };
   E.itens ||= [];
@@ -19,7 +19,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
         const j = fila.shift();
         if (j.item.situacao !== 'fila') { clearTimeout(j.timer); j.ok(null); continue; }
         marcar(j.item, 'rodando');
-        try { const r = await j.executar(j.responder); marcar(j.item, r?.situacao === 'interrompido' ? 'interrompido' : 'encerrado'); j.ok(r); }
+        try { const r = await j.executar(j.responder); marcar(j.item, ['interrompido','parcial','falhou','nao_executado','aguardando_autorizacao'].includes(r?.situacao) ? r.situacao : 'encerrado'); j.ok(r); }
         catch (e) { marcar(j.item, 'falhou'); j.falha(e); }
         finally { clearTimeout(j.timer); }
       }
@@ -44,6 +44,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
   }
   function comando(texto, canal) {
     const t = String(texto || '').trim().toLowerCase().replace(/[?!.]+$/, '');
+    if (/^(ajuda whatsapp|como usar whatsapp)$/.test(t)) return '*O que posso fazer pelo WhatsApp*\n\n*Consultas*\n• quanto gastei hoje?\n• o que vence esta semana?\n• agenda de amanhã (ou agenda amanhã)\n\n*Tarefas*\n• pedidos whatsapp — acompanhar\n• pedido Wn — consultar\n• cancelar pedido Wn — cancelar antes de iniciar\n• pesquisas — relatórios em andamento\n\n*Documentos e conversa*\n• envie arquivo com legenda ler, resumir, investigar ou guardar\n• nova conversa — limpar contexto recente\n• autorizações pendentes — conferir exclusões\n\n*Menus*\n• menu dinheiro, menu compras, menu agenda\n• opções — alternativa por texto\n\nVocê também pode escrever naturalmente. Algumas operações exigem autorização explícita.';
     const meus = E.itens.filter((i) => i.dono === chave(canal));
     const linha = (i) => '• *' + i.id + '* — ' + (ROTULO[i.situacao] || 'desconhecido');
     if (t === 'pedidos whatsapp') return meus.length ? '*Pedidos recentes do WhatsApp*\n' + meus.slice(-8).reverse().map(linha).join('\n') + '\nPara cancelar um pedido na fila: *cancelar pedido Wn*.' : 'Nenhum pedido direto recente.';

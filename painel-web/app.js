@@ -1862,7 +1862,7 @@ function abaBusca() {
       el('p', { class: b.situacao === 'erro' ? 'erro' : 'suave', role: 'status' }, situacao),
       b.resultados.length ? lista(b.resultados.map(r => el('article', { class: 'item linha' }, el('div', {}, etiqueta(r.tipo,'neutro'), el('div',{class:'nome'},r.titulo),el('div',{class:'suave'},r.detalhe)), el('button', {type:'button', onclick: () => abrirResultadoBusca(r)},'Abrir seção')))) : null)];
 }
-const ROTULO_TAREFA = { fila:'Na fila', rodando:'Processando', andamento:'Em andamento', pausada:'Pausada', fazendo:'Em desenvolvimento', debate:'Aguardando decisão', pronta:'Pronta', encerrado:'Processamento encerrado', interrompido:'Interrompido', falhou:'Falhou', cancelado:'Cancelado', cancelada:'Cancelada', aplicada:'Aplicada', descartada:'Descartada' };
+const ROTULO_TAREFA = { fila:'Na fila', rodando:'Processando', andamento:'Em andamento', pausada:'Pausada', fazendo:'Em desenvolvimento', debate:'Aguardando decisão', pronta:'Pronta', encerrado:'Processamento encerrado', parcial:'Resultado parcial', nao_executado:'Não executado', aguardando_autorizacao:'Aguardou autorização', interrompido:'Interrompido', falhou:'Falhou', cancelado:'Cancelado', cancelada:'Cancelada', aplicada:'Aplicada', descartada:'Descartada' };
 function abaDocumentos(d) {
   const b=d.documentos, itens=b?.itens||[];
   const linhas=itens.map(i=>({termo:[i.titulo,i.tipo,i.formato,i.situacao,i.data].filter(Boolean).join(' '),tipo:i.tipo,
