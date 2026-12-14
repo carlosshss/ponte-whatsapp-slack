@@ -207,13 +207,14 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
    * Serializa as operações do número de avisos e aplica o espaçamento e o limite de 40/h. Resposta a um toque ou pedido do dono
    * (resposta = true) é conversa, não aviso: espaço menor e conta à parte (150/h), para o menu não travar nem tirar a vez dos avisos.
    */
-  function enfileirar(acao, { jid, tamanho, chaveLida, limite = Infinity, resposta = false } = {}) {
+  function enfileirar(acao, { jid, tamanho, chaveLida, limite = Infinity, resposta = false, autorizado = null } = {}) {
     if (!ligado()) return Promise.reject(new Error('avisos desconectado'));
     const s = sock;
     const erroPrazo = 'acabou o tempo de espera do aviso';
     let timer, expirou = false;
     const conferir = () => {
       if (sock !== s || !ligado()) throw new Error('avisos desconectado');
+      if (autorizado && !autorizado()) throw new Error('autorização do envio revogada');
       if (expirou || Date.now() > limite) throw new Error(erroPrazo);
     };
     const envio = fila.then(async () => {
@@ -244,9 +245,9 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     });
     return Promise.race([envio, prazo]).finally(() => clearTimeout(timer));
   }
-  function enviarTexto(jid, texto, chaveLida = null, limite, resposta = false) {
+  function enviarTexto(jid, texto, chaveLida = null, limite, resposta = false, autorizado = null) {
     const text = String(texto);
-    return enfileirar((s) => s.sendMessage(jid, { text }), { jid, tamanho: text.length, chaveLida, limite, resposta });
+    return enfileirar((s) => s.sendMessage(jid, { text }), { jid, tamanho: text.length, chaveLida, limite, resposta, autorizado });
   }
   // Documentos de um pedido direto usam a mesma fila e limite de respostas.
   function enviarDocumento(jid, arquivo, legenda, chaveLida = null) {
