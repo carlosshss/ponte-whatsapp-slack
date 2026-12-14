@@ -2,6 +2,7 @@
 
 const { createHash, randomBytes } = require('node:crypto');
 const { PAGAMENTOS } = require('./compras-custos');
+const viva = require('./compras-revisao-viva');
 
 const EXPIRA = 10 * 60000;
 const LOJAS = new Set(['mercadoLivre', 'amazon', 'shopee']);
@@ -69,10 +70,14 @@ function acaoPedido(atual, c, origem, agora, ofertas, financeiro) {
     if (p.revisao !== atual.revisao || p.itens.some((i) => !ofertas.some((o) => o.id === i.oferta.id && o.preco === i.oferta.preco && o.url === i.oferta.url))) {
       return erro('O carrinho ou os anúncios mudaram. Cancele a revisão antiga e prepare outra.');
     }
-    return salvar({ situacao: 'checkout_assistido', autorizadoEm: agora },
+    const exigeConferencia = p.itens.some(i=>i.oferta.fonte==='navegador') || !!p.conferenciaViva;
+    const conferenciaViva = exigeConferencia ? viva.autorizar(p,origem,agora) : null;
+    if (exigeConferencia && !conferenciaViva) return erro('Confira os anúncios ao vivo nesta sessão antes de autorizar; se mudaram, prepare nova revisão.');
+    return salvar({ situacao: 'checkout_assistido', autorizadoEm: agora, ...(conferenciaViva?{conferenciaViva}:{}) },
       'Anúncios liberados. Revise as condições de compra no site de cada loja.', { links: p.itens.map((i) => i.oferta.url) });
   }
   if (c.acao === 'cancelarRevisao') {
+    if (p.situacao==='aguardando_autorizacao' && (!origem || p.dono!==donoDe(origem))) return erro('Revisão criada em outra sessão.');
     if (!['aguardando_autorizacao', 'checkout_assistido'].includes(p.situacao)) return erro('Esta revisão já tem um pedido anotado.');
     return salvar({ situacao: 'cancelado' }, 'Revisão local cancelada. Confira pedidos já realizados diretamente na loja.');
   }
@@ -157,10 +162,12 @@ function anotarSugestao(atual, i, agora) {
 }
 
 function revisar(p, origem, agora) {
-  const { dono, ...dados } = p;
+  const { dono, conferenciaViva, ...dados } = p;
   const autorizado = ['checkout_assistido', 'pedido_anotado'].includes(p.situacao);
   return {
     ...dados,
+    conferenciaViva: viva.resumo(conferenciaViva),
+    exigeConferencia: p.itens.some(i=>i.oferta.fonte==='navegador'),
     podeAutorizar: !!origem && donoDe(origem) === dono && p.situacao === 'aguardando_autorizacao' && p.expira > agora,
     situacao: p.situacao === 'aguardando_autorizacao' && p.expira <= agora ? 'expirado' : p.situacao,
     itens: dados.itens.map((i) => ({ ...i, oferta: { ...i.oferta, url: autorizado ? i.oferta.url : null } })),
