@@ -234,6 +234,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
         const bloqueio = await p.ir(LOJAS[loja].verificar);
         if (bloqueio) return { loja, bloqueio, estado: bloqueio.tipo === 'login' ? 'sessao_expirada' : ['captcha', 'mfa'].includes(bloqueio.tipo) ? 'verificacao_humana_necessaria' : 'acesso_restrito' };
         const html = await p.html();
+        if (/Hubo un error accediendo|web-risk-verification|verifica[cç][aã]o de seguran[cç]a/i.test(html)) return { loja, estado: 'verificacao_humana_necessaria', motivo: 'pagina_de_seguranca' };
         if (!MARCA_CONTA[loja].test(html)) return { loja, estado: 'aguardando_autenticacao', motivo: 'pagina_sem_marca_de_conta' };
         return { loja, estado: 'autenticado_verificado', evidencia: 'pagina_autenticada' };
       });

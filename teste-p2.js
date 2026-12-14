@@ -494,6 +494,8 @@ test('C02 verificar sessão: cookies não bastam; exige página autenticada e di
   assert.equal(expirada.estado, 'sessao_expirada');
   const captcha = await criarNavegador({ base, senha: 'senha-t', lancar: navegadorDeMentira({ paginas: { [url]: { html: '<h4>Digite os caracteres que você vê abaixo</h4>' } } }).lancar }).verificarSessao('amazon');
   assert.equal(captcha.estado, 'verificacao_humana_necessaria');
+  const risco = await criarNavegador({ base, senha: 'senha-t', lancar: navegadorDeMentira({ paginas: { [url]: { html: '<title>Erro</title> Hubo un error accediendo a esta pagina' } } }).lancar }).verificarSessao('amazon');
+  assert.equal(risco.estado, 'verificacao_humana_necessaria', 'pagina de risco do ML vira verificacao humana');
   const erro = await criarNavegador({ base, senha: 'senha-t', lancar: async () => { throw new Error('sem chromium'); } }).verificarSessao('amazon');
   assert.equal(erro.estado, 'indisponibilidade_temporaria');
 });
