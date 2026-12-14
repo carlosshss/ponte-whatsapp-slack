@@ -8516,3 +8516,5 @@ test('contas: gerir recorrência manual e parcelamento sem apagar histórico nem
   assert.ok(f);assert.equal(c.apagarLancamento(f.n).ok,false);
   assert.equal(c.registrarIntegrada('internet','Internet',150,'2027-01-11').n,f.n);
 });
+
+test('painel: contas da projeção têm atalho para editar recorrência e valores sem quebra',()=>{const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');const s=fs.readFileSync(path.join(__dirname,'painel-web','app.js'),'utf8');assert.doesNotThrow(()=>new vm.Script(s));assert.match(s,/p\.contas\.map\(\(x\) => linkConta/);assert.match(s,/dinheiro\/contas\/'\+l\.n/);assert.match(s,/Encerrar recorrência/);assert.match(fs.readFileSync(path.join(__dirname,'painel-web','app.css'),'utf8'),/\.conta-link-valor[^}]*white-space:nowrap/);});

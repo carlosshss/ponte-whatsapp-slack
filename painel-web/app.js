@@ -493,6 +493,18 @@ function blocoBanco(b) {
   return o;
 }
 /** O mês que vem: quanto entra, quanto sai e com quanto ele deve ficar. As faturas mudam a cada leitura do banco. */
+function rotuloRecorrencia(r) {
+  return ({integrada:'Integrada · automática',mensal:'Recorrente mensal',parcelada:'Parcelada',inferida:'Recorrência inferida pelo histórico',avulsa:'Avulsa',encerrada:'Recorrência encerrada'})[r?.modo] || 'Recorrência não identificada';
+}
+function linkConta(l, valor, sub) {
+  const r=l.recorrencia;
+  return atalho('dinheiro/contas/'+l.n, [
+    el('div',{class:'conta-link-texto'},el('div',{class:'nome'},l.nome),
+      el('div',{class:'suave'},sub),
+      el('small',{class:'suave'},rotuloRecorrencia(r)+(r?.modo==='parcelada' ? ' · '+r.parcelaNumero+'/'+r.parcelaTotal : ''))),
+    el('div',{class:'conta-link-valor'},mov(valor),el('span',{'aria-hidden':'true'},'›'))
+  ],'item linha conta-link');
+}
 function telaProjecao(p) {
   if (!p) return vazio('Ainda não li o saldo do banco. Tente em alguns minutos.');
   const m = nomeMes(p.mes), este = nomeMes(p.mesAtual), t = p.totais, q = p.cartoesEm ? new Date(p.cartoesEm) : null;
@@ -511,7 +523,7 @@ function telaProjecao(p) {
     el('h3', { class: 'dinheiro-subtitulo' }, 'Entra em ' + m),
     p.entra.length ? lista([...p.entra.map((x) => item(x.nome, x.valor, 'dia ' + diaMes(x.data))), total('Total', t.entra)]) : vazio('Nenhuma entrada prevista.'),
     el('h3', { class: 'dinheiro-subtitulo' }, 'Contas a pagar'),
-    p.contas.length ? lista([...p.contas.map((x) => item(x.nome, -x.valor, 'dia ' + diaMes(x.data) + (ORIGEM[x.origem] ? ' · ' + ORIGEM[x.origem] : ''))), total('Total', -t.contas)]) : vazio('Nenhuma conta prevista.'),
+    p.contas.length ? lista([...p.contas.map((x) => linkConta(x, -x.valor, 'dia ' + diaMes(x.data) + (ORIGEM[x.origem] ? ' · ' + ORIGEM[x.origem] : ''))), total('Total', -t.contas)]) : vazio('Nenhuma conta prevista.'),
     el('h3', { class: 'dinheiro-subtitulo' }, 'Faturas dos cartões'),
     q ? el('p', { class: 'suave' }, 'Mudam sozinhas quando o banco mostra uma compra. Última leitura ' + (q.toDateString() === new Date().toDateString() ? 'hoje' : 'em ' + q.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })) + ' às ' + q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + '.') : null,
     p.faturas.length ? lista([...p.faturas.map((x) => item(x.nome, -x.valor, [x.vence ? 'vence ' + diaMes(x.vence) : '', x.fecha ? 'fecha ' + diaMes(x.fecha) : '', x.parcelas ? reais(x.parcelas) + ' de parceladas' : ''].filter(Boolean).join(' · '))), total('Total até agora', -t.cartoes)]) : vazio('Nenhum cartão lido do banco.'),
@@ -722,7 +734,9 @@ function abaDinheiro(d) {
   if (d.banco.conectado) o.push(...blocoBanco(d.banco));
   if (c) {
     const ORIGEM = ORIGEM_CONTA;
-    const conta = (l, rot) => el('div', { class: 'item linha' }, el('div', {}, el('div', { class: 'nome' }, l.nome), el('div', { class: 'suave' }, mov(rot === 'Recebi' ? l.valor : -l.valor), ' · dia ' + diaMes(l.data) + (ORIGEM[l.origem] ? ' · ' + ORIGEM[l.origem] : ''))), botao(rot, { acao: 'pagar', id: l.n }, { classe: 'on', rotuloLongo: rot + ': ' + l.nome }));
+    const conta = (l, rot) => el('div',{class:'conta-com-acoes'},
+      linkConta(l,rot==='Recebi'?l.valor:-l.valor,'dia '+diaMes(l.data)+(ORIGEM[l.origem]?' · '+ORIGEM[l.origem]:'')),
+      botao(rot,{acao:'pagar',id:l.n},{classe:'on',rotuloLongo:rot+': '+l.nome}));
     if (c.cartoes) o.push(...blocoCartoes(c.cartoes));
     o.push(el('h2', {}, 'Contas a pagar'));
     if (c.aPagar.length) {
@@ -737,9 +751,9 @@ function abaDinheiro(d) {
     if (c.podeCopiar) o.push(botao('Repetir as contas do mês passado (' + c.podeCopiar + ')', { acao: 'copiarMes' }, { classe: 'on' }));
     if (c.aReceber.length) o.push(el('h2', {}, 'A receber'),el('p',{class:'suave'},'Entradas previstas: '+(numeroDisponivel(totalConhecido(c.aReceber))?reais(totalConhecido(c.aReceber)):'Não disponível')+'. Não representam saldo recebido.'),lista(c.aReceber.map((l) => conta(l, 'Recebi'))));
     if (c.proximo && c.proximo.contas.length) o.push(dobra('proximo', maiuscula(nomeMes(c.proximo.mes)) + ': ' + c.proximo.contas.length + ' contas, ' + reais(c.proximo.total),
-      lista(c.proximo.contas.map((l) => el('div', { class: 'item linha' }, el('div', {}, l.nome, el('div', { class: 'suave' }, 'dia ' + diaMes(l.data) + (ORIGEM[l.origem] ? ' · ' + ORIGEM[l.origem] : ''))), mov(-l.valor))))));
+      lista(c.proximo.contas.map((l) => linkConta(l,-l.valor,'dia '+diaMes(l.data)+(ORIGEM[l.origem]?' · '+ORIGEM[l.origem]:''))))));
     o.push(dobra('nova', 'Adicionar conta ou entrada', formConta()));
-    const abertas = [...c.aPagar, ...c.aReceber];
+    const abertas = [...c.aPagar, ...c.aReceber].filter(l=>l.recorrencia && !l.recorrencia.protegida && !l.pago);
     if (abertas.length) o.push(dobra('apagar', 'Apagar uma conta errada', lista(abertas.map((l) => el('div', { class: 'item linha' }, el('div', {}, l.nome, el('div', { class: 'suave' }, reais(l.valor) + ' · dia ' + diaMes(l.data))), botao('Apagar', { acao: 'apagarConta', id: l.n }, { rotuloLongo: 'Apagar: ' + l.nome, pergunta: 'Apagar ' + l.nome + ' de ' + reais(l.valor) + '? Só a deste mês.' }))))));
     if (c.cartoes && c.aPagar.length) o.push(dobra('vaicartao', 'Alguma conta vem no cartão?', lista([...new Set(c.aPagar.map((l) => l.nome))].map((n) => el('div', { class: 'item linha' }, el('span', {}, n), botao('Vem no cartão', { acao: 'noCartao', nome: n, vai: true }, { rotuloLongo: n + ' vem no cartão' }))))));
     if (c.feitas.length) {
@@ -3106,14 +3120,37 @@ function gastoSelecionado(id) {
 function contaSelecionada(d, id) {
   const c = d.dia?.contas;
   const conjuntos = [[c?.aPagar, 'Em aberto', 'Paguei', 'pagar'], [c?.aReceber, 'A receber', 'Recebi', 'pagar'],
-    [c?.feitas, 'Registrada', 'Desfazer baixa', 'naoPagar'], [c?.proximo?.contas, 'Próximo mês']];
+    [c?.feitas, 'Registrada', 'Desfazer baixa', 'naoPagar'], [c?.proximo?.contas, 'Próximo mês'], [d.dia?.projecao?.contas, 'Prevista']];
   const corpo = [];
   for (const [itens, situacao, rotulo, acao] of conjuntos) {
     const i = itens?.find((l) => String(l.n) === id);
     if (!i) continue;
-    corpo.push(el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.nome), etiqueta(situacao, 'neutro')),
-      el('p', { class: 'suave' }, [i.data, numeroDisponivel(i.valor) ? reais(i.valor) : 'Valor indisponível', ORIGEM_CONTA[i.origem]].filter(Boolean).join(' · ')),
+    const r=i.recorrencia, integrada=r?.protegida, entrada=situacao==='A receber'||i.tipo==='entrada';
+    const origem=({energia:'Celesc',agua:'Casan',internet:'Unifique',lixo:'Coleta de lixo',financiamento_bancario:'Contrato bancário',fatura_integrada:'Fatura integrada'})[r?.integracao];
+    corpo.push(el('article', { class: 'cartao' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.nome), etiqueta(situacao, 'neutro')),
+      el('div',{class:'g livre'},numeroDisponivel(i.valor)?reais(i.valor):'Valor indisponível'),
+      el('p',{class:'suave'},'Vencimento: '+i.data),
+      el('p',{class:'suave'},'Origem da obrigação: '+(origem?'Integração · '+origem:r?'Cadastro manual / importado':'Não identificada')),
+      el('p',{class:'suave'},'Origem do valor: '+(ORIGEM_CONTA[i.origem]||'Não identificada')),
+      el('p',{},'Recorrência: '+rotuloRecorrencia(r)+(r?.modo==='parcelada'?' · '+r.parcelaNumero+' de '+r.parcelaTotal:'')),
       acao ? botao(rotulo, { acao, id: i.n }, { classe: 'on' }) : null));
+    if (!entrada && r) {
+      if (integrada) corpo.push(el('div',{class:'cartao'},el('h3',{},'Conta integrada'),el('p',{class:'suave'},'A recorrência é automática. O valor pode ser estimado até a fatura chegar. Não pode ser excluída nem desativada manualmente.')));
+      else {
+        const numero=el('input',{type:'number',min:1,max:600,value:r.parcelaNumero||1,'aria-label':'Parcela atual'});
+        const total=el('input',{type:'number',min:1,max:600,value:r.parcelaTotal||1,'aria-label':'Total de parcelas'});
+        const conf=(modo)=>({acao:'recorrenciaConta',id:i.n,modo});
+        corpo.push(el('div',{class:'cartao'},el('h3',{},'Configurar recorrência'),
+          el('p',{class:'suave'},'Escolha como esta obrigação deve aparecer nos próximos meses. Encerrar não apaga pagamentos anteriores nem a conta selecionada.'),
+          el('div',{class:'botoes'},
+            botao('Recorrente mensal',conf('mensal'),{classe:r.modo==='mensal'?'on':'',pergunta:'Repetir todo mês até você encerrar?'}),
+            botao('Somente uma vez',conf('avulsa'),{classe:r.modo==='avulsa'?'on':'',pergunta:'Desativar a recorrência e retirar previsões futuras não pagas?'})),
+          el('div',{class:'campos'},el('label',{},'Parcela atual',numero),el('label',{},'Total de parcelas',total)),
+          botao('Salvar parcelamento',()=>({ ...conf('parcelada'),numero:Number(numero.value),total:Number(total.value)}),{chave:'parcelamento-'+i.n,pergunta:'Configurar número de parcelas e encerrar automaticamente na última?'}),
+          botao('Encerrar recorrência',conf('encerrada'),{pergunta:'Encerrar esta obrigação e retirar previsões futuras não pagas? O histórico e a conta selecionada serão preservados.'}),
+          !i.pago && situacao!=='Registrada' ? botao('Excluir só este lançamento',{acao:'apagarConta',id:i.n},{depois:'dinheiro/contas',pergunta:'Excluir somente esta ocorrência? Para não voltar nos próximos meses, encerre primeiro a recorrência.'}) : null));
+      }
+    }
     break;
   }
   return [cabecalho('Conta ' + id), el('div', { class: 'botoes' }, atalho('dinheiro/contas', 'Todas as contas'), atalho('busca', 'Voltar à busca')),
