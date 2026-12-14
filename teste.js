@@ -7677,3 +7677,22 @@ test('P0 rodada 6: métricas locais isolam origens e não prometem latência de 
   c.consultar('limpar contexto','a');
   assert.match(c.consultar('desempenho consultas','a'),/Sem amostras/);
 });
+
+test('P0 rodada 4: quinzena e até agora não se confundem com todo o mês',()=>{
+  const {criarConsultas}=require('./consultas-whatsapp');
+  const c=criarConsultas({agora:()=>new Date(2026,11,20,12),gastos:()=>[
+    {dia:'2026-12-10',valor:100},{dia:'2026-12-18',valor:20},{dia:'2026-12-23',valor:500}]});
+  assert.match(c.consultar('quanto gastei essa quinzena?','a'),/16\/12\/2026 a 20\/12\/2026[\s\S]*20,00/);
+  assert.match(c.consultar('quanto gastei até agora?','a'),/01\/12\/2026 a 20\/12\/2026[\s\S]*120,00/);
+});
+test('P0 rodada 5: atalhos Hoje e IA chegam a comandos reais de consulta',async()=>{
+  const estado={};let opcoes,seq=0;
+  const m=require('./menu').criarMenu({estado,salvarEstado(){},perguntar:async(_,o)=>{opcoes=o;return 't'+(++seq);},
+    cmd:async()=>true,f:{identidadeMenu:()=> 'avisos:a'}});
+  await m.texto('menu hoje','avisos:a');
+  assert.ok(opcoes.some(o=>o.includes('Agenda de hoje')));
+  assert.ok(Object.values(estado.menuAvisos.telas.t1.mapa).some(o=>o.cmd==='agenda hoje'));
+  await m.texto('menu ia','avisos:a');
+  assert.ok(opcoes.some(o=>o.includes('Desempenho das consultas')));
+  assert.ok(Object.values(estado.menuAvisos.telas.t2.mapa).some(o=>o.cmd==='desempenho consultas'));
+});
