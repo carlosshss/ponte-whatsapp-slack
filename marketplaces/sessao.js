@@ -10,7 +10,10 @@ const { cifrar, decifrar } = require('../cripto');
 const { gravarAtomico } = require('../gravacao-atomica');
 const { LOJAS } = require('./lojas');
 
-const arquivoDe = (base, loja) => path.join(base, 'navegador-lojas', loja + '.cookies.enc');
+const arquivoDe = (base, loja) => {
+  if (!Object.hasOwn(LOJAS, loja)) throw new Error('Loja desconhecida.');
+  return path.join(base, 'navegador-lojas', loja + '.cookies.enc');
+};
 const dominioDaLoja = (loja, dominio) => LOJAS[loja]?.hosts.some((h) => h.test(String(dominio || '').replace(/^\./, '')));
 
 function filtrar(loja, cookies) {
@@ -21,7 +24,7 @@ function filtrar(loja, cookies) {
 }
 
 function guardar(base, loja, cookies, senha = process.env.PONTE_SENHA) {
-  if (!LOJAS[loja]) throw new Error('Loja desconhecida.');
+  if (!Object.hasOwn(LOJAS, loja)) throw new Error('Loja desconhecida.');
   if (!senha) throw new Error('Defina PONTE_SENHA para guardar a sessão da loja.');
   const aceitos = filtrar(loja, cookies);
   if (!aceitos.length) throw new Error('Nenhum cookie válido da loja foi encontrado.');
@@ -31,6 +34,7 @@ function guardar(base, loja, cookies, senha = process.env.PONTE_SENHA) {
 }
 
 function carregar(base, loja, senha = process.env.PONTE_SENHA) {
+  if (!Object.hasOwn(LOJAS, loja)) throw new Error('Loja desconhecida.');
   if (!senha) return { cookies: [], motivo: 'sem-senha' };
   let bruto;
   try { bruto = fs.readFileSync(arquivoDe(base, loja)); } catch (e) { if (e.code === 'ENOENT') return { cookies: [], motivo: 'sem-sessao' }; throw e; }
