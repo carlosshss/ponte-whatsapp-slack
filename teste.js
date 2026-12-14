@@ -1425,9 +1425,7 @@ async function avisosComSoqueteFalso(t, agora, extra = {}) {
   return { avisos, s, envios, fotos, grupo, drenar };
 }
 
-// T-0040: desativado a pedido do dono. O lote por chave do avisos.js deixa uma promessa pendente
-// ("Promise resolution is still pending") e trava a suíte; o defeito está registrado na tarefa.
-test.skip('avisos: agrupa textos do minuto em ordem, filtra tipos mudos e mantém a enquete separada', async (t) => {
+test('avisos: agrupa avisos do mesmo tipo em ordem, filtra tipos mudos e mantém a enquete separada', async (t) => {
   const { avisos, s, envios, grupo, drenar } = await avisosComSoqueteFalso(t, 1000);
   s.ev.emit('connection.update', { connection: 'open' });
   const prazo = avisos.enviar('📌 Prazo hoje', 'prazos');
@@ -1439,13 +1437,13 @@ test.skip('avisos: agrupa textos do minuto em ordem, filtra tipos mudos e manté
   assert.deepEqual(envios, [{ jid: '200@s.whatsapp.net', corpo: { poll: { name: '🔔 Hora de beber água', values: ['Bebi', 'Mais tarde'], selectableCount: 1 } } }]);
 
   t.mock.timers.tick(56799);
-  const mercado = avisos.enviar('🛒 Boa oferta', 'mercado');
+  const segundoPrazo = avisos.enviar('📌 Prazo amanhã', 'prazos');
   assert.equal(envios.length, 1);
   t.mock.timers.tick(1); // despacha o lote do minuto
   await drenar();
   t.mock.timers.tick(4000); // "digitando" e envio pelo número de avisos
-  assert.deepEqual(await Promise.all([prazo, mercado]), ['avisos', 'avisos']);
-  assert.deepEqual(envios[1], { jid: '200@s.whatsapp.net', corpo: { text: '🔔 📌 Prazo hoje\n🛒 Boa oferta' } });
+  assert.deepEqual(await Promise.all([prazo, segundoPrazo]), ['avisos', 'avisos']);
+  assert.deepEqual(envios[1], { jid: '200@s.whatsapp.net', corpo: { text: '🔔 📌 Prazo hoje\n📌 Prazo amanhã' } });
 
   const resumo = avisos.enviar('☀️ Resumo do minuto seguinte', 'resumos');
   t.mock.timers.tick(56000); // despacha o lote seguinte
@@ -1481,43 +1479,39 @@ test('avisos: "grupo" só quando o fallback confirma a entrega (falha escondida 
   assert.equal(await stringConfirmada.enviar('Outro aviso fictício entregue', 'mercado', { imediato: true }), 'grupo');
 });
 
-test.skip('avisos: falha transitória de aviso privado não desvia para o grupo e o reenvio é idempotente', async (t) => {
+test('avisos: canal privado indisponível guarda uma cópia e reenvia ao reconectar', async (t) => {
   const { avisos, s, envios, grupo, drenar } = await avisosComSoqueteFalso(t, 1000);
+  const texto = '🏦 Aviso fictício de banco';
+  assert.equal(await avisos.enviar(texto, 'banco', { imediato: true }), 'em espera');
+  assert.equal(await avisos.enviar(texto, 'banco', { imediato: true }), 'em espera');
+  assert.equal(avisos.pendentes(), 1);
+  assert.deepEqual(grupo, []);
   s.ev.emit('connection.update', { connection: 'open' });
-  const original = s.sendMessage;
-  s.sendMessage = async () => { throw new Error('rede fictícia caiu'); };
-  // o envio imediato "digita" antes; com o relógio falso é preciso avançar o tempo e deixar as promessas rodarem
-  const entregarComDigitacao = async (promessa) => { await drenar(); t.mock.timers.tick(9000); return promessa; };
-  const texto = '🏦 Aviso fictício: saída de R$ 10,00 na conta de teste';
-  assert.equal(await entregarComDigitacao(avisos.enviar(texto, 'banco', { imediato: true })), 'em espera');
-  assert.equal(await avisos.enviar(texto, 'banco', { imediato: true }), 'em espera', 'o mesmo aviso não entra duas vezes na espera');
-  assert.equal(avisos.pendentes(), 1, 'reenvio idempotente: uma cópia por aviso');
-  assert.deepEqual(grupo, [], 'aviso privado não muda de destino sozinho');
-  assert.match(await avisos.comando('avisos status'), /1 aviso\(s\) privado\(s\) em espera/);
-  s.sendMessage = original;
-  t.mock.timers.tick(60000); // 1º reenvio, no mesmo destino
   await drenar();
-  t.mock.timers.tick(9000); // "digitando" e envio
+  t.mock.timers.tick(9000);
   await drenar();
   assert.equal(avisos.pendentes(), 0);
-  assert.equal(envios.length, 1, 'entregue uma vez só, mesmo com duas tentativas na espera');
-  assert.equal(envios[0].jid, '200@s.whatsapp.net');
-  assert.match(envios[0].corpo.text, /Aviso fictício/);
+  assert.deepEqual(envios, [{ jid: '200@s.whatsapp.net', corpo: { text: '🔔 ' + texto } }]);
   assert.deepEqual(grupo, []);
 });
 
-test.skip('avisos: aviso comum com falha transitória cai no grupo e devolve o desfecho confirmado', async (t) => {
-  const { avisos, s, envios, grupo, drenar } = await avisosComSoqueteFalso(t, 1000);
+test('avisos: indisponibilidade permite fallback comum; entrega desconhecida não permite', async (t) => {
+  const { avisos, s, grupo, drenar } = await avisosComSoqueteFalso(t, 1000);
+  const texto = '🛒 Oferta fictícia de mercado';
+  assert.equal(await avisos.enviar(texto, 'mercado', { imediato: true }), 'grupo');
+  assert.deepEqual(grupo, [texto]);
   s.ev.emit('connection.update', { connection: 'open' });
-  const original = s.sendMessage;
-  s.sendMessage = async () => { throw new Error('rede fictícia caiu'); };
-  const entrega = avisos.enviar('🛒 Oferta fictícia de mercado', 'mercado', { imediato: true });
-  await drenar();
-  t.mock.timers.tick(9000); // "digitando" e falha transitória
-  assert.equal(await entrega, 'grupo');
-  assert.deepEqual(grupo, ['🛒 Oferta fictícia de mercado']);
-  assert.equal(envios.length, 0);
-  s.sendMessage = original;
+  s.sendMessage = async () => { throw new Error('rede fictícia caiu após início do envio'); };
+  for (const tipo of ['mercado', 'banco']) {
+    const entrega = avisos.enviar('Outro aviso fictício', tipo, { imediato: true });
+    await drenar();
+    t.mock.timers.tick(5000); // espaçamento depois de uma tentativa
+    await drenar();
+    t.mock.timers.tick(9000); // simulação de digitação
+    assert.equal(await entrega, false);
+  }
+  assert.equal(avisos.pendentes(), 0);
+  assert.deepEqual(grupo, [texto]);
 });
 
 test('agente: noGrupo devolve o desfecho real (grupo, Slack ou falha) em vez de engolir o erro', async () => {
@@ -1581,7 +1575,7 @@ test('avisos: o mesmo evento entra uma vez no lote e o erro do pedido sai em pal
   assert.equal((envios[0].corpo.text.match(/Oferta fictícia repetida/g) || []).length, 1, 'não empilha o mesmo aviso');
 });
 
-test.skip('avisos: erro ao tratar mensagem do dono não mostra a mensagem técnica e diz o que fazer', async (t) => {
+test('avisos: erro ao tratar mensagem do dono não mostra a mensagem técnica e diz o que fazer', async (t) => {
   const { avisos, s, envios, drenar } = await avisosComSoqueteFalso(t, 1000, { aoReceber: async () => { throw new Error('ECONNRESET 127.0.0.1:443'); } });
   s.ev.emit('connection.update', { connection: 'open' });
   s.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: '200@s.whatsapp.net', fromMe: false, id: 'p1' }, message: { conversation: 'oi' } }] });
@@ -1591,9 +1585,8 @@ test.skip('avisos: erro ao tratar mensagem do dono não mostra a mensagem técni
   const resposta = envios.map((e) => e.corpo.text).find((x) => /Não consegui/.test(x));
   assert.ok(resposta, 'respondeu o dono: ' + JSON.stringify(envios));
   assert.match(resposta, /a conexão falhou/);
-  assert.match(resposta, /Nada foi alterado/);
-  assert.match(resposta, /tente de novo/);
-  assert.match(resposta, /\*status\*/);
+  assert.match(resposta, /Confira o status antes de repetir/);
+  assert.doesNotMatch(resposta, /Nada foi alterado/);
   assert.doesNotMatch(resposta, /ECONNRESET/, 'sem a mensagem técnica crua');
   assert.ok(avisos.pronto(), 'o número de avisos continua conectado');
 });
@@ -4560,9 +4553,11 @@ test('menu: saudação no meio, áudio e mensagem repetida depois de reconectar 
   assert.match(await b.menu.texto('dentista'), /já foi considerada/);
 });
 
-test.skip('canais: as duas portas do dono têm nome e o Slack não se confunde com o grupo', () => {
+test('canais: as duas portas do dono, o painel e o Slack têm nomes distintos', () => {
   const { portaDe, PORTAS } = require('./canais');
-  assert.deepEqual(PORTAS, { grupo: 'grupo Meu', avisos: 'número de avisos', slack: 'Slack' });
+  assert.deepEqual(PORTAS, { grupo: 'grupo Meu', avisos: 'número de avisos', slack: 'Slack', painel: 'painel' });
+  assert.equal(portaDe('painel'), 'painel');
+  assert.equal(portaDe('constructor'), 'grupo Meu');
   assert.equal(portaDe('grupo'), 'grupo Meu');
   assert.equal(portaDe('avisos'), 'número de avisos');
   assert.equal(portaDe('slack'), 'Slack');

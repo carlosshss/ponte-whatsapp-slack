@@ -41,7 +41,7 @@ const PORTAS = Object.freeze({
 /** Nome legível da porta: aceita a chave ('grupo', 'avisos', 'slack') ou o próprio rótulo. */
 function portaDe(nome = 'grupo') {
   const k = String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-  if (PORTAS[k]) return PORTAS[k];
+  if (Object.hasOwn(PORTAS, k)) return PORTAS[k];
   if (/avis|balc/.test(k)) return PORTAS.avisos;
   if (/slack/.test(k)) return PORTAS.slack;
   return PORTAS.grupo;
