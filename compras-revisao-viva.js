@@ -28,10 +28,12 @@ async function conferir(p,origem,nav,agora=Date.now){
     }
   }finally{clearTimeout(timer);}
   if(controle.signal.aborted||itens.length!==p.itens.length||!pendente(p,origem,agora()))return {ok:false,texto:'Preço, vendedor, estoque ou prazo não foram confirmados. Revise os anúncios na loja.',resultados};
+  const expira=Math.min(p.expira,Math.min(...resultados.map(r=>r.em))+validade);
+  if(expira<=agora())return {ok:false,texto:'A conferência venceu; consulte novamente.',resultados};
   const subtotal=itens.reduce((s,i)=>s+i.preco*i.qtd,0);
   const transacao=T.pedirAutorizacao(T.criar({itens,total:subtotal},agora()),{origem:donoDe(origem),agora:agora()});
   return {ok:true,texto:'Anúncios conferidos. Frete, quantidade disponível, endereço e valor final devem ser confirmados no site.',resultados,
-    prova:{escopo:escopo(p),em:agora(),expira:Math.min(p.expira,agora()+validade),transacao}};
+    prova:{escopo:escopo(p),em:agora(),expira,transacao}};
 }
 function autorizar(p,origem,agora){
   const prova=p.conferenciaViva;
