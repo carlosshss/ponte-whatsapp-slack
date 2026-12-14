@@ -1,0 +1,3 @@
+# W05 — Navegação textual e pedido atual
+
+O menu mostra página atual/total e aceita próxima página, página anterior, voltar e menu principal sem executar operações. Atalhos de área ampliados. Controles de recuperação de formulários são vinculados ao ID e à revisão mostrada: uma tela antiga não cancela ou altera outro formulário. Formulário aguardando texto não grava comandos de navegação como dados. Testes adicionados; aceite no S20 com toque, texto e formulários ativos, ainda não executado por este agente.

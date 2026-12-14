@@ -255,7 +255,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
   /** Manda uma enquete e guarda o que cada opção faz. `extra` diz o prazo e, na confirmação, a que operação ela pertence. */
   const textoDaTela = (T) => `${T.titulo}\n${Object.keys(T.mapa).map((t, i) => `${i + 1}. ${t}`).join('\n')}\n\nPara escolher, escreva *opção ${T.codigo} N* (troque N pelo número).`;
   async function tela(titulo, itens, origem = 'principal', extra = {}) {
-    const mapa = {}, textos = [];
+    const mapa = Object.create(null), textos = [];
     for (const i of itens) {
       let t = String(i.texto).slice(0, 95);
       for (let n = 2; mapa[t]; n++) t = `${String(i.texto).slice(0, 90)} #${n}`;
@@ -288,11 +288,15 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     const fixos = k === 'principal' ? [] : [...(T.pai ? [v('⬅️ Voltar', T.pai)] : []), v(VOLTA, 'principal')];
     const divide = todos.length > MAX - fixos.length;
     const por = MAX - fixos.length - (divide ? 2 : 0);
+    const paginas = Math.max(1, Math.ceil(todos.length / por));
+    pagina = Math.max(0, Math.min(paginas - 1, Math.trunc(Number(pagina)) || 0));
     const parte = todos.slice(pagina * por, (pagina + 1) * por);
-    if (!parte.length) return abrir(id);
     if (divide && pagina > 0) parte.push({ texto: '⬅️ Página anterior', tela: id, pagina: pagina - 1 });
     if (divide && (pagina + 1) * por < todos.length) parte.push({ texto: '➡️ Próxima página', tela: id, pagina: pagina + 1 });
-    return (await tela(aviso + tituloDe(id) + (pagina ? ` (${pagina + 1})` : ''), [...parte, ...fixos], id)) ? true : FORA;
+    const nome = aviso + tituloDe(id);
+    // numa pergunta o número da página vai na frente, para ela continuar terminando na pergunta
+    const marca = divide ? `página ${pagina + 1}/${paginas}` : '', pergunta = /\?$/.test(nome);
+    return (await tela(!marca ? nome : pergunta ? marca + ' · ' + nome : nome + ' · ' + marca, [...parte, ...fixos], id)) ? true : FORA;
   }
 
   /** Resposta + caminho de volta. Se a resposta é curta, as duas coisas saem numa mensagem só. */
@@ -487,6 +491,8 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
    * Voltar mexe nos dados guardados; Continuar mostra a pergunta (ou o resumo) de novo;
    * Cancelar é o único caminho que joga o formulário fora.
    */
+  const revisaoPedido = F => assinatura({ id: F.id, passo: F.passo, dados: F.dados, digita: F.digita,
+    tentativa: F.tentativa || 0, desfecho: F.desfecho || null });
   async function abrirPedido(aviso = '') {
     const F = M.form;
     if (!F) return abrir();
@@ -505,7 +511,8 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       { texto: sit ? '🔁 Continuar (tentar de novo)' : '▶️ Continuar', pedido: 'continuar' },
       { texto: '✖️ Cancelar', pedido: 'cancelar' },
     ];
-    return (await tela(titulo, itens, D.pai || 'principal', { prazo: PRAZO_TELA })) ? true : FORA;
+    const revisao = revisaoPedido(F);
+    return (await tela(titulo, itens.map(i => ({ ...i, dePedido: F.id, revisao })), D.pai || 'principal', { prazo: PRAZO_TELA })) ? true : FORA;
   }
   async function concluir() {
     const F = M.form;
@@ -609,6 +616,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     if (a.pedido) {
       const F = M.form;
       if (!F) return comVolta('⌛ Esse pedido já terminou. Comece de novo pelo menu.', T.origem);
+      if (a.dePedido !== F.id || a.revisao !== revisaoPedido(F)) return abrirPedido('⌛ Opção antiga; confira o pedido atual. ');
       const sit = situacaoDoPedido(F);
       if (sit === 'executando') return comVolta('⏳ Ainda estou terminando este pedido. Espere a resposta antes de tentar de novo.', FORMS[F.nome].pai || 'principal');
       if (a.pedido === 'cancelar') return cancelar();
@@ -675,7 +683,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
    * Com um pedido aberto nada é descartado: a saudação ou um texto fora de hora mostra o pedido com
    * Voltar / Continuar / Cancelar. Mensagem repetida depois de reconectar não anda o pedido de novo.
    */
-  const SAUDACAO = /^(menu|ajuda|comandos?|inicio|comecar|voltar|(oi+|ola|opa|e ai)( (bom dia|boa tarde|boa noite|tudo bem))?|bom dia|boa tarde|boa noite)$/;
+  const SAUDACAO = /^(menu|menu principal|ajuda|comandos?|inicio|comecar|voltar|(oi+|ola|opa|e ai)( (bom dia|boa tarde|boa noite|tudo bem))?|bom dia|boa tarde|boa noite)$/;
   async function texto(t, quem = null) {
     esquecerFormInvalido();
     const n = normalizarOpcao(t).replace(/[?!.,]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -691,7 +699,21 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       return tocar(opcao, id, quem);
     }
     if (!F) {
-      const atalhos = { dinheiro: 'dinheiro', compras: 'mercado', mercado: 'mercado', casa: 'contas', agenda: 'agenda', contatos: 'resolver', avisos: 'avisos', sistema: 'robo', robo: 'robo', saude: 'saude' };
+      const atalhos = { principal: 'principal', dinheiro: 'dinheiro', compras: 'mercado', mercado: 'mercado', casa: 'contas', agenda: 'agenda', contatos: 'resolver', avisos: 'avisos', sistema: 'robo', robo: 'robo', saude: 'saude', resumos: 'resumos', empresas: 'empresas' };
+      // Apenas navegação: nunca seleciona comando, confirmação ou formulário por texto genérico.
+      if (/^(voltar|pagina anterior|proxima pagina)$/.test(n)) {
+        const T = M.telas[M.ultimaTela];
+        if (T && (!T.quem || T.quem === quem) && Date.now() <= prazoDe(T) && !T.conf) {
+          if (n === 'voltar') {
+            const pai = partes(T.origem).T.pai || 'principal';
+            return abrir(pai);
+          }
+          const a = Object.values(T.mapa).find(i => i.tela === T.origem && Number.isInteger(i.pagina) &&
+            normalizarOpcao(i.texto).includes(n));
+          if (a) return abrir(a.tela, a.pagina);
+        }
+        return n === 'voltar' ? abrir() : 'Não há essa página no menu atual. Escreva *menu* para navegar.';
+      }
       const area = n.match(/^menu (.+)$/)?.[1];
       if (area && Object.hasOwn(atalhos, area)) return abrir(atalhos[area]);
     }
@@ -706,7 +728,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     // formulário esperando texto: a fala transcrita é a resposta (até um "bom dia" pode ser a mensagem)
     if (F && F.digita && Date.now() - F.em <= 30 * 60000) {
       if (/^(cancelar?|deixa|esquece)$/.test(n)) return cancelar();
-      if (/^(menu|ajuda|comandos?|voltar)$/.test(n)) return abrirPedido('👋 ');
+      if (/^(menu|menu principal|ajuda|comandos?|voltar|pagina anterior|proxima pagina)$/.test(n)) return abrirPedido('👋 ');
       const antes = F.passo;
       let r;
       if (F.digita === 'valor') {
