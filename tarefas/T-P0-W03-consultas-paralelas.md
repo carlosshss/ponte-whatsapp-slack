@@ -1,0 +1,3 @@
+# W03 — Continuidade de consultas por assunto
+
+Consultas recentes locais mantêm resultados independentes de gastos, agenda, contas e reposição por origem. "consultas recentes" lista assuntos; "retomar consulta gastos/agenda/contas/reposição" reabre a lista anterior explicitamente identificada como leitura passada. Falha de atualização invalida somente o assunto solicitado; não seleciona outro automaticamente. TTL de dez minutos, limite de 20 origens e 200 itens por assunto. Nova conversa limpa todos os assuntos locais. Não persiste valores financeiros em disco nem reexecuta ações. Testes adicionados; execução no S20 pendente. Não substitui gestão de todas as tarefas de IA.

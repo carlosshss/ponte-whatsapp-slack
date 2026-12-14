@@ -46,12 +46,35 @@ const ORDINAIS = ['primeiro', 'segundo', 'terceiro', 'quarto', 'quinto', 'sexto'
 
 function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => new Date() } = {}) {
   const contextos = new Map();
-
+  const nomes = { gastos:'Gastos', agenda:'Agenda', contas:'Contas', reposicao:'Reposição', livre:'Disponibilidade' };
+  const TTL = 10 * 60000, MAX_ITENS = 200;
+  function obter(origem, em) {
+    if (!origem) return null;
+    const c = contextos.get(origem);
+    if (!c) return null;
+    for (const [tipo, consulta] of c.consultas) {
+      if (em < consulta.em || em - consulta.em >= TTL) c.consultas.delete(tipo);
+    }
+    if (!c.consultas.has(c.ativa)) c.ativa = null; // não selecionar outro assunto implicitamente
+    if (!c.consultas.size) { contextos.delete(origem); return null; }
+    return c;
+  }
   function registrar(origem, consulta, em) {
     if (!origem) return;
+    const c = obter(origem, em) || { ativa:null, consultas:new Map() };
+    c.ativa = consulta.tipo;
+    c.consultas.set(consulta.tipo, { ...consulta, em, pagina:0,
+      ...(Array.isArray(consulta.itens) ? { itens:consulta.itens.slice(0,MAX_ITENS), totalItens:consulta.itens.length } : {}) });
     contextos.delete(origem);
-    contextos.set(origem, { ...consulta, em, pagina: 0 });
+    contextos.set(origem, c);
     if (contextos.size > 20) contextos.delete(contextos.keys().next().value);
+  }
+  function limparTipo(origem, tipo, em) {
+    const c = obter(origem, em);
+    if (!c) return;
+    c.consultas.delete(tipo);
+    c.ativa = null;
+    if (!c.consultas.size) contextos.delete(origem);
   }
 
   function pagina(c, delta = 0) {
@@ -66,17 +89,34 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
     if (c.pagina + 1 < fim) acoes.push('*mais detalhes*');
     return [`*Detalhes · ${c.titulo} · ${c.pagina + 1}/${fim}*`,
       ...fatia.map((item, i) => `${i + 1}. ${item.resumo}`),
+      ...(c.totalItens > todos.length ? ['Mostrando até '+todos.length+' de '+c.totalItens+' registros. Refine a consulta pelo período.'] : []),
       acoes.join(' · '),
     ].join('\n');
   }
   function consultar(texto,origem=null) {
     const h = agora(), em = h.getTime();
     const t = limpar(texto).replace(/[?!.]+$/, '').trim();
-    let anterior = origem ? contextos.get(origem) : null;
-    if (anterior && (em < anterior.em || em - anterior.em >= 10 * 60000)) { contextos.delete(origem); anterior = null; }
+    const grupo = obter(origem, em);
+    const anterior = grupo?.consultas.get(grupo.ativa) || null;
     if (origem && /^(nova conversa|limpar contexto|esquecer conversa)$/.test(t)) {
       contextos.delete(origem);
       return null; // o fluxo conversacional também limpa sua própria memória
+    }
+    if (/^(?:consultas recentes|minhas consultas|consultas abertas)$/.test(t)) {
+      if (!grupo) return 'Nenhuma consulta recente nesta conversa.';
+      return ['*Consultas recentes desta conversa*',
+        ...[...grupo.consultas.values()].filter(c=>c.titulo && Array.isArray(c.itens)).map(c=>
+          '• '+c.titulo+(grupo.ativa===c.tipo?' (atual)':'')+' — *retomar consulta '+c.tipo+'*'),
+        'Resultados temporários: até 10 minutos. Nenhuma operação é repetida.'].join('\n');
+    }
+    const retomar = t.match(/^(?:retomar|voltar (?:a|para)) (?:a )?consulta (gastos|agenda|contas|reposicao)$/);
+    if (retomar) {
+      const c = grupo?.consultas.get(retomar[1]);
+      if (!c?.titulo || !Array.isArray(c.itens)) return 'Não há uma consulta recente desse assunto nesta conversa. Faça a consulta novamente.';
+      grupo.ativa = c.tipo;
+      c.detalhesAbertos = true;
+      return '*Resultado anterior* · consultado às '+new Date(c.em).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+
+        '. Não é uma nova leitura.\n'+pagina(c);
     }
     if (!anterior && /^(?:detalhes? [1-6]|pagina anterior|proxima pagina)$/.test(t)) {
       return 'Não há uma lista recente nesta conversa. Faça a consulta novamente antes de escolher uma opção.';
@@ -101,11 +141,11 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
     const c = interpretar(texto, anterior?.tipo);
     if (!c) return null;
     if (c.tipo === 'livre') {
-      if (origem) contextos.delete(origem);
+      if (grupo) grupo.ativa = null;
       return livre?.() || 'A estimativa de disponibilidade está indisponível. Consulte o saldo do banco.';
     }
     if (c.tipo === 'reposicao') {
-      if (origem) contextos.delete(origem);
+      limparTipo(origem, 'reposicao', em);
       const lista = estoque?.();
       if (!Array.isArray(lista)) return 'Estoque indisponível agora.';
       const grupos = [['acabou', 'Em falta'], ['acabando', 'Acabando']];
@@ -123,7 +163,7 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
       const dica = origem ? 'Escreva *mais detalhes* para percorrer a lista ou *menu compras* no número de avisos.' : 'Consulte o estoque para alterar um item.';
       return ['*O que repor em casa*', ...linhas, dica].join('\n');
     }
-    registrar(origem, c, em);
+    limparTipo(origem,c.tipo,em);
     const p=periodo(c.periodo,h,c.tipo), intervalo=p.futuro?'período futuro':p.de===p.ate?br(p.de):br(p.de)+' a '+br(p.ate);
     if(p.futuro)return 'Não existem gastos realizados nesse período futuro. Para previsões, consulte o próximo mês.';
     const fonte=c.tipo==='gastos'?gastos:c.tipo==='agenda'?agenda:contas;

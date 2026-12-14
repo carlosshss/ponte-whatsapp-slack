@@ -7308,3 +7308,31 @@ test('fila: a pergunta não fica adiada para sempre e o toque numa pergunta já 
     assert.equal(fila.autorizar(l.n, 'de novo'), null);
   } finally { fs.rmSync(raiz, { recursive: true, force: true }); }
 });
+
+test('P0 W03: consultas recentes independentes por assunto e por conversa', () => {
+  const { criarConsultas }=require('./consultas-whatsapp');
+  let h=new Date(2026,11,14,12), disponibilidade=true;
+  const c=criarConsultas({agora:()=>h,gastos:()=>disponibilidade?[{dia:'2026-12-14',desc:'Mercado',valor:25}]:null,
+    estoque:()=>[{nome:'Arroz',estado:'acabou'}],agenda:()=>[{quando:new Date(2026,11,14,14),texto:'Dentista'}]});
+  assert.match(c.consultar('quanto gastei hoje','meu:a'),/25,00/);
+  c.consultar('mais detalhes','meu:a');
+  c.consultar('agenda hoje','meu:a');
+  c.consultar('o que falta em casa','meu:a');
+  assert.match(c.consultar('consultas recentes','meu:a'),/Gastos[\s\S]*Agenda[\s\S]*Reposição/);
+  assert.match(c.consultar('retomar consulta gastos','meu:a'),/Resultado anterior[\s\S]*Mercado/);
+  assert.match(c.consultar('detalhe 1','meu:a'),/Mercado/);
+  assert.match(c.consultar('retomar consulta gastos','avisos:a'),/Não há/);
+  disponibilidade=false;
+  assert.match(c.consultar('quanto gastei hoje','meu:a'),/indisponíveis/);
+  assert.match(c.consultar('retomar consulta gastos','meu:a'),/Não há/);
+  assert.match(c.consultar('retomar consulta agenda','meu:a'),/Dentista/);
+  h=new Date(h.getTime()+11*60000);
+  assert.match(c.consultar('retomar consulta reposição','meu:a'),/Não há/);
+});
+test('P0 W03: nova conversa elimina todos os assuntos recentes', () => {
+  const { criarConsultas }=require('./consultas-whatsapp');
+  const c=criarConsultas({agora:()=>new Date(2026,11,14,12),gastos:()=>[],estoque:()=>[]});
+  c.consultar('quanto gastei hoje','a');c.consultar('lista de compras','a');
+  assert.equal(c.consultar('nova conversa','a'),null);
+  assert.match(c.consultar('consultas recentes','a'),/Nenhuma/);
+});
