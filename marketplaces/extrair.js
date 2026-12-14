@@ -54,13 +54,73 @@ function meta(html, nome) {
   return m ? m[1] : null;
 }
 
+// Amazon Brasil não expõe mais JSON-LD nas listas de busca (verificado na sessão autenticada do S20 em 14/12/2026).
+// O fallback lê o DOM dos blocos de resultado; só devolve o que está escrito na página, nunca preço presumido.
+const entidadesHtml = (s) => String(s ?? '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"')
+  .replace(/&#0*39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+  .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
+const semTags = (s) => entidadesHtml(String(s ?? '').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+const precoBrl = (s) => {
+  const limpo = entidadesHtml(s).replace(/\s/g, '').replace(/^R\$/, '');
+  const m = limpo.match(/^(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})$/);
+  if (!m) return null;
+  const n = Number(m[1].replace(/\./g, '')) * 100 + Number(m[2]);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+};
+function primeiroPreco(html) {
+  for (const m of String(html).matchAll(/<span[^>]*class=["'][^"']*\ba-offscreen\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/gi)) {
+    const p = precoBrl(m[1]); if (p !== null) return p;
+  }
+  return null;
+}
+/** Blocos s-search-result da busca da Amazon: título, preço e ASIN viram oferta padrão. */
+function amazonBuscaDom(html, urlPagina) {
+  const aberturas = [...String(html).matchAll(/<div\b[^>]*\bdata-component-type=["']s-search-result["'][^>]*>/gi)];
+  const saida = [];
+  for (let i = 0; i < aberturas.length; i++) {
+    const abertura = aberturas[i], bloco = String(html).slice(abertura.index, i + 1 < aberturas.length ? aberturas[i + 1].index : undefined);
+    const asin = (abertura[0].match(/\bdata-asin=["']([A-Z0-9]{10})["']/i) || [])[1];
+    const h2 = bloco.match(/<h2[^>]*>([\s\S]*?)<\/h2>/i);
+    const titulo = semTags(h2 ? h2[1] : '').slice(0, 200);
+    if (!asin || !titulo) continue;
+    const nota = bloco.match(/([0-9]+,[0-9]+)\s+de\s+5\s+estrelas/i);
+    saida.push({
+      titulo, marca: null, gtin: null, sku: null, preco: primeiroPreco(bloco), vendedor: null,
+      disponivel: null, link: 'https://www.amazon.com.br/dp/' + asin.toUpperCase(),
+      reputacao: nota ? Number(nota[1].replace(',', '.')) : null,
+    });
+  }
+  return saida;
+}
+/** Página de anúncio sem JSON-LD: título e preço principal saem só dos contêineres oficiais da página. */
+function amazonProdutoDom(html, urlPagina) {
+  const t = String(html).match(/<span[^>]*\bid=["']productTitle["'][^>]*>([\s\S]*?)<\/span>/i);
+  const titulo = semTags(t ? t[1] : '').slice(0, 200);
+  if (!titulo) return [];
+  let preco = null;
+  for (const chave of ['corePriceDisplay_desktop_feature_div', 'corePrice_feature_div', 'price_inside_buybox', 'priceblock_ourprice']) {
+    const i = String(html).indexOf(chave);
+    if (i >= 0) { preco = primeiroPreco(String(html).slice(i, i + 40000)); if (preco !== null) break; }
+  }
+  const avail = String(html).match(/\bid=["']availability["'][^>]*>([\s\S]{0,4000})/i);
+  const textoDisp = semTags(avail ? avail[1] : '').toLowerCase();
+  const disponivel = /em estoque/.test(textoDisp) ? true : /indispon[ií]vel/.test(textoDisp) ? false : null;
+  const acr = String(html).match(/id=["']acrPopover["'][\s\S]{0,600}?title=["']([0-9]+,[0-9]+)\s+de\s+5\s+estrelas/i);
+  const nota = acr ? acr[1] : null;
+  return [{ titulo, marca: null, gtin: null, sku: null, preco, vendedor: null, disponivel,
+    link: urlPagina || null, reputacao: nota ? Number(nota.replace(',', '.')) : null }];
+}
+
 function extrairOfertas(html, urlPagina = null) {
   const doJsonLd = blocosJsonLd(html).flatMap((b) => produtos(b)).map((p) => ofertaDe(p, urlPagina)).filter((o) => o.titulo);
   if (doJsonLd.length) return doJsonLd.slice(0, 40);
   const moeda=meta(html,'product:price:currency')||meta(html,'og:price:currency');
   const preco = moeda&&moeda.toUpperCase()!=='BRL'?null:centavos(meta(html, 'product:price:amount') || meta(html, 'og:price:amount'));
   const titulo = texto(meta(html, 'og:title') || '');
-  return titulo && preco ? [{ titulo, marca: null, gtin: null, sku: null, preco, vendedor: null, disponivel: null, link: urlPagina, reputacao: null }] : [];
+  if (titulo && preco) return [{ titulo, marca: null, gtin: null, sku: null, preco, vendedor: null, disponivel: null, link: urlPagina, reputacao: null }];
+  const busca = amazonBuscaDom(html, urlPagina);
+  if (busca.length) return busca.slice(0, 40);
+  return amazonProdutoDom(html, urlPagina);
 }
 
 module.exports = { extrairOfertas, centavos };
