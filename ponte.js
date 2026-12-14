@@ -415,7 +415,7 @@ async function comandoGrupoReal(t, bruto, origemPesquisa = null) {
   return (agente ? await agente.comandoMeta(t, bruto, origemPesquisa) : null)
     || (barbeiro ? await barbeiro.comando(t, bruto) : null)
     || (statusIA ? await statusIA.comando(t) : null)
-    || (melhorias ? melhorias.comando(t, bruto) : null)
+    || (melhorias && !String(origemPesquisa || '').startsWith('avisos:') ? melhorias.comando(t, bruto) : null)
     || (acompanhamento ? await acompanhamento.comando(t) : null)
     || (opcoes ? opcoes.comando(t) : null)
     || (banco ? banco.comando(t) : null)
