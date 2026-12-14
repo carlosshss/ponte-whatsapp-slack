@@ -170,7 +170,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     const doPeriodo = livro.filtrar(lancamentos, { de: p.de, ate: p.ate, q: p.q, conta: p.conta, cartao: p.cartao, estab: p.estab, categoria: p.categoria, fonte: p.fonte, classe: p.classe });
     const resumo = livro.resumir(doPeriodo);
     const so = livro.idsDoIndicador(resumo, p.indicador);
-    const filtrados = so ? doPeriodo.filter((x) => so.has(x.id)) : doPeriodo;
+    const filtrados = so ? doPeriodo.filter((x) => so.has(x.id)) : doPeriodo.filter((x) => x.fora !== 'duplicada');
     const lista = livro.paginar(filtrados, { ordem: p.ordem, pagina: p.pagina, por: p.por });
     const limite = (t) => ({ centavos: t.centavos, quantidade: t.ids.length });
     const extrato = procedencia.estadoDaFonte({ em: lei.leituras.extrato.validaEm, tentativaEm: lei.leituras.extrato.tentativaEm, motivo: lei.leituras.extrato.motivo, maxIdadeMs: IDADE_MAX_EXTRATO_MS });

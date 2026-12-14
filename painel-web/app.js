@@ -674,18 +674,20 @@ function blocoGastos(d) {
 }
 function abaDinheiro(d) {
   const c = d.dia && d.dia.contas, o = [el('h1', {}, 'Dinheiro'), el('p', { class: 'suave' }, maiuscula(nomeMes(d.resumo.mes)))];
+  let blocoMes = null;
   if (c) {
     const k = c.cartoes, entra = c.renda && c.renda.length ? c.renda.map((x) => x.nome + ' ' + (x.nota || '')).join(' · ') : '';
     const faixa = (nome, valor, sub) => el('div', { class: 'faixa' }, el('div', { class: 'linha' }, el('span', {}, nome, sub ? el('span', { class: 'suave' }, ' · ' + sub) : null), mov(-valor)),
       el('div', { class: 'barra saida', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.min(100, Math.max(valor > 0 ? 1 : 0, valor / Math.max(1, c.entradas) * 100)).toFixed(1) + '%' })));
-    o.push(el('div', { class: 'cartao resumo-mes' }, el('div', { class: 'suave' }, 'Entra no mês'), mov(c.entradas, 'g livre'), entra ? el('div', { class: 'suave' }, entra) : null,
-      faixa('Contas do mês', c.despesas), k ? faixa('Cartões até agora', k.total) : null, k ? faixa('Parceladas e casa', k.parceladas) : null,
+    blocoMes = (el('div', { class: 'cartao resumo-mes' }, el('div', { class: 'suave' }, 'Entra no mês'), mov(c.entradas, 'g livre'), entra ? el('div', { class: 'suave' }, entra) : null,
+      faixa('Contas do mês', c.despesas), k ? faixa('Faturas do cartão (abertas e fechadas)', k.total) : null, k ? faixa('Parcelas e casa', k.parceladas) : null,
       c.podeCopiar ? null : el('div', { class: 'linha sobra' }, el('span', {}, c.saldo < 0 ? 'Vai faltar' : k ? 'Sobra depois de tudo' : 'Sobra depois das contas'), mov(c.saldo, 'g'))));
   }
   const v = d.dia && d.dia.livre;
   if (v) {
     const mostrar = n => numeroDisponivel(n) ? reais(n) : 'Não disponível';
     const ln = (r, x) => el('div', { class: 'linha suave' }, el('span', {}, r), el('strong', {}, mostrar(x)));
+    o.push(el('h2', {}, 'Quanto posso gastar agora'));
     const bruto = numeroDisponivel(v.conta) && numeroDisponivel(v.guardado) ? v.conta + v.guardado : null;
     const reservas = Array.isArray(v.guardados) ? v.guardados : [];
     const faturasReservas = reservas.every(g => numeroDisponivel(g.fatura)) ? reservas.reduce((s,g)=>s+g.fatura,0) : null;
@@ -737,6 +739,14 @@ function abaDinheiro(d) {
         el('p',{class:'suave'},'Inclui reservas no cálculo; não é dinheiro liberado para saque agora.')),
       dobra('dinheiro-composicao','Ver contas, faturas e parcelas descontadas',composicao)));
   }
+  if (c && Array.isArray(c.aPagar)) {
+    const itens = [...(c.atrasadas || []), ...c.aPagar], total = totalConhecido(itens);
+    o.push(el('h2', {}, 'O que falta pagar'), el('div', { class: 'cartao' },
+      el('div', { class: 'linha' }, el('strong', {}, quantidade(itens.length, 'conta', 'contas') + ' em aberto'), el('strong', {}, total === null ? 'Não disponível' : reais(total))),
+      c.atrasadas?.length ? el('p', { class: 'suave' }, quantidade(c.atrasadas.length, 'é de meses anteriores', 'são de meses anteriores') + '.') : null,
+      el('p', { class: 'suave' }, 'Faturas do cartão e parcelas aparecem separadas, logo abaixo.'), atalho('dinheiro/contas', 'Ver e marcar como pagas')));
+  }
+  if (blocoMes) o.push(el('h2', {}, 'Como o mês fecha'), blocoMes);
   if (d.banco.conectado) o.push(...blocoBanco(d.banco));
   if (c) {
     const ORIGEM = ORIGEM_CONTA;
@@ -3002,9 +3012,11 @@ const FONTES_EXTRATO = [['', 'Todas as origens'], ['banco', 'Conta do banco'], [
 const ORDENS_EXTRATO = [['data-desc', 'Mais recentes'], ['data-asc', 'Mais antigos'], ['valor-desc', 'Maior valor'], ['valor-asc', 'Menor valor']];
 const ESTADO_FONTE = { real: ['atualizado', 'bom'], desatualizado: ['desatualizado', 'atencao'], desconhecido: ['sem leitura', 'ruim'], estimado: ['estimado', 'info'] };
 const emReais = (c) => reais(c / 100);
+function inicioDoMes() { const h = new Date(); return h.getFullYear() + '-' + doisDigitos(h.getMonth() + 1) + '-01'; }
 function consultaExtrato() {
   const p = new URLSearchParams(), v = (k) => String(rascunhos.get('extrato-' + k) ?? '').trim();
   for (const k of ['q', 'de', 'ate', 'fonte', 'indicador', 'ordem']) if (v(k)) p.set(k, v(k));
+  if (!v('de') && !v('ate') && !v('tudo')) p.set('de', inicioDoMes());
   const pagina = Math.trunc(Number(v('pagina')));
   if (pagina > 1) p.set('pagina', String(pagina));
   p.set('por', '25');
@@ -3081,7 +3093,7 @@ function abaExtrato() {
   let espera = null;
   const aplicar = () => { clearTimeout(espera); espera = setTimeout(() => mudarExtrato({ q: q.value.trim(), de: de.value, ate: ate.value, fonte: fonte.value, ordem: ordem.value === 'data-desc' ? '' : ordem.value }), 350); };
   for (const c of [q, de, ate, fonte, ordem]) c.addEventListener('input', aplicar);
-  const limpar = el('button', { type: 'button', class: 'leve', onclick: () => { for (const k of ['q', 'de', 'ate', 'fonte', 'indicador', 'ordem', 'pagina']) rascunhos.delete('extrato-' + k); carregarExtrato(true); recarregarTelaExtrato(); } }, 'Limpar filtros');
+  const limpar = el('button', { type: 'button', class: 'leve', onclick: () => { for (const k of ['q', 'de', 'ate', 'fonte', 'indicador', 'ordem', 'pagina', 'tudo']) rascunhos.delete('extrato-' + k); carregarExtrato(true); recarregarTelaExtrato(); } }, 'Limpar filtros');
   const fora = Object.entries(r.fora || {}).filter(([, t]) => t.quantidade > 0);
   const pagina = el('div', { class: 'paginacao-lista' },
     el('button', { type: 'button', class: 'leve', disabled: j.pagina <= 1, 'aria-label': 'Página anterior', onclick: () => mudarExtrato({ pagina: String(j.pagina - 1) }, false) }, 'Anterior'),
@@ -3092,6 +3104,8 @@ function abaExtrato() {
     el('div', { class: 'extrato-fontes' }, fonteDoExtrato({ ...j.fontes.extrato, nome: 'Extrato do banco e cartões' }), fonteDoExtrato({ ...j.fontes.gastos, nome: 'Gastos anotados', local: true })),
     e.situacao === 'erro' ? el('p', { class: 'aviso', role: 'alert' }, 'A última atualização falhou; estes dados podem estar velhos.', ' ', el('button', { type: 'button', class: 'leve', onclick: () => carregarExtrato(true) }, 'Tentar novamente')) : null,
     r.parcial ? el('p', { class: 'aviso', role: 'status' }, 'Total parcial: ' + quantidade(r.semValor, 'lançamento sem valor informado ficou', 'lançamentos sem valor informado ficaram') + ' de fora da conta. Não presumi zero.') : null,
+    el('p', { class: 'suave' }, rascunhos.get('extrato-de') || rascunhos.get('extrato-ate') ? 'Período escolhido nos filtros.' : rascunhos.get('extrato-tudo') ? 'Todo o período.' : 'Somente este mês. ', ' ',
+      rascunhos.get('extrato-de') || rascunhos.get('extrato-ate') ? null : el('button', { type: 'button', class: 'leve', onclick: () => mudarExtrato({ tudo: rascunhos.get('extrato-tudo') ? '' : '1' }) }, rascunhos.get('extrato-tudo') ? 'Ver só este mês' : 'Ver todo o período')),
     el('div', { class: 'resumo-areas', 'aria-label': 'Totais do período' },
       totalExtrato('Receitas', r.receitas, 'receitas', ativo === 'receitas', true), totalExtrato('Despesas (já descontados estornos)', r.despesas, 'despesas', ativo === 'despesas', true),
       el('div', { class: 'resumo-area total-extrato' }, el('span', { class: 'suave' }, 'Resultado'), el('strong', { class: r.saldo.centavos > 0 ? 'entra' : r.saldo.centavos < 0 ? 'sai' : '' }, emReais(r.saldo.centavos)), el('span', { class: 'suave' }, r.parcial ? 'parcial' : 'receitas menos despesas'))),
