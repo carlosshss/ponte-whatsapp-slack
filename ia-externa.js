@@ -63,10 +63,10 @@ function criarIAExterna({ base, cfg, estado = null, salvarEstado = null, log = (
 
   function contabilizar(motor) {
     const maximo = limites[motor];
-    if (maximo === null) return;
     const uso = usoDoDia();
-    if (uso[motor] >= maximo) throw Object.assign(new Error('Limite diário de chamadas de ' + motor + ' atingido'), { limiteDiario: true });
-    const proximo = { ...uso, [motor]: uso[motor] + 1 };
+    const chamadas = Number.isSafeInteger(uso[motor]) && uso[motor]>=0 ? uso[motor] : 0;
+    if (maximo !== null && chamadas >= maximo) throw Object.assign(new Error('Limite diário de chamadas de ' + motor + ' atingido'), { limiteDiario: true });
+    const proximo = { ...uso, [motor]: chamadas + 1 };
     if (!estado) { usoVolatil = proximo; return; }
     const anterior = estado.usoDiarioIA;
     estado.usoDiarioIA = proximo;
@@ -101,8 +101,9 @@ function criarIAExterna({ base, cfg, estado = null, salvarEstado = null, log = (
       if (!r.ok) throw new Error(`${k} HTTP ${r.status}`);
       const meta = diario[k];
       meta.modelo = j.model || modelo;
-      if (Number.isSafeInteger(j.usage?.prompt_tokens)) meta.tokensEntrada += j.usage.prompt_tokens;
-      if (Number.isSafeInteger(j.usage?.completion_tokens)) meta.tokensSaida += j.usage.completion_tokens;
+      if (Number.isSafeInteger(j.usage?.prompt_tokens) && j.usage.prompt_tokens>=0) meta.tokensEntrada += j.usage.prompt_tokens;
+      if (Number.isSafeInteger(j.usage?.completion_tokens) && j.usage.completion_tokens>=0) meta.tokensSaida += j.usage.completion_tokens;
+      if (!Number.isSafeInteger(j.usage?.prompt_tokens) || !Number.isSafeInteger(j.usage?.completion_tokens)) meta.respostasSemUso=(meta.respostasSemUso||0)+1;
       const ch = j.choices?.[0];
       const txt = ch?.message?.content;
       if (!txt) {
@@ -243,7 +244,7 @@ function criarIAExterna({ base, cfg, estado = null, salvarEstado = null, log = (
     return {
       modo: assumiu() ? 'deepseek' : 'auto',
       ordemReserva: assumiu() ? ['deepseek', 'codex'] : ordemAutomatica,
-      limiteDiario: Object.fromEntries(motores.map((motor) => [motor, { limite: limites[motor], chamadas: limites[motor] === null ? null : usoDoDia()[motor] }])),
+      limiteDiario: Object.fromEntries(motores.map((motor) => [motor, { limite: limites[motor], chamadas: Number.isSafeInteger(usoDoDia()[motor]) ? usoDoDia()[motor] : 0 }])),
       codex: { disponivel: temCodex(), ...diario.codex },
       deepseek: { disponivel: temDeepseek(), ...diario.deepseek },
     };
