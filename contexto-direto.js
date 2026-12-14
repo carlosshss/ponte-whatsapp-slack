@@ -5,43 +5,72 @@
 // O histórico nunca representa autorização.
 const SENSIVEL = /\b(?:senhas?|password|passcode|token|secret|api.?key|credencia\w*|pin|cpf|cnpj|rg|pix|cart[aã]o|cvv|c[oó]digo|documento|cofre|endere[cç]o|conta banc[aá]ria|diagn[oó]stico|receita m[eé]dica)\b|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\d{7,}|(?:\d[ .-]?){11,}/i;
 const ERRO = /^(?:⚠️|⏸️|⛔|❓|Não consegui|Não foi possível)/i;
-function criarContextoDireto({ agora = Date.now, ttl = 30 * 60000, limite = 6, armazenamento = null } = {}) {
+function criarContextoDireto({ agora = Date.now, ttl = 30 * 60000, limite = 6, armazenamento = null, limiteConversas = 4 } = {}) {
   const hash = v => require('node:crypto').createHash('sha256').update(String(v)).digest('hex');
-  let identidade = null, itens = [], timer = null;
+  let identidade = null, timer = null;
+  const conversas = new Map();
+  const idValido = v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
+  const itemValido = (i, em) => i && Number.isFinite(i.em) && i.em <= em && i.em > em-ttl &&
+    typeof i.pedido === 'string' && typeof i.resposta === 'string' && !SENSIVEL.test(i.pedido) && !SENSIVEL.test(i.resposta);
+  function podar() {
+    const em = agora();
+    let alterou = false;
+    for (const [id, itens] of conversas) {
+      const validos = itens.filter(i => itemValido(i, em)).slice(-limite);
+      if (validos.length !== itens.length) alterou = true;
+      if (validos.length) conversas.set(id, validos);
+      else conversas.delete(id);
+    }
+    while (conversas.size > limiteConversas) {
+      conversas.delete(conversas.keys().next().value);
+      alterou = true;
+    }
+    // Teto em bytes abaixo do limite de leitura do arquivo cifrado; nunca truncar JSON.
+    while (conversas.size && Buffer.byteLength(JSON.stringify([...conversas])) > 60000) {
+      const id = conversas.keys().next().value;
+      const itens = conversas.get(id).slice(1);
+      if (itens.length) conversas.set(id, itens);
+      else conversas.delete(id);
+      alterou = true;
+    }
+    return alterou;
+  }
   function persistir() {
     if (timer) clearTimeout(timer);
     timer = null;
     try {
-      if (identidade && itens.length) armazenamento?.gravar({ identidade, itens });
+      if (conversas.size) armazenamento?.gravar({ versao: 2, conversas: [...conversas] });
       else armazenamento?.limpar();
     } catch { /* memória volátil permanece funcional */ }
-    if (itens.length && armazenamento) {
-      timer = setTimeout(() => { ler(); }, Math.max(1, itens[0].em + ttl - agora() + 1));
+    if (conversas.size && armazenamento) {
+      const primeiro = Math.min(...[...conversas.values()].map(itens => itens[0].em));
+      timer = setTimeout(() => { if (podar()) persistir(); }, Math.max(1, primeiro + ttl - agora() + 1));
       timer.unref?.();
     }
   }
   try {
     const salvo = armazenamento?.ler();
-    if (salvo && /^[a-f0-9]{64}$/.test(salvo.identidade) && Array.isArray(salvo.itens)) {
-      identidade = salvo.identidade;
-      itens = salvo.itens.filter(i => i && Number.isFinite(i.em) && i.em <= agora() && i.em >= agora()-ttl &&
-        typeof i.pedido === 'string' && typeof i.resposta === 'string' && !SENSIVEL.test(i.pedido) && !SENSIVEL.test(i.resposta))
-        .sort((a,b)=>a.em-b.em).slice(-limite);
-      persistir();
+    const registros = salvo?.versao === 2 && Array.isArray(salvo.conversas) ? salvo.conversas :
+      idValido(salvo?.identidade) && Array.isArray(salvo.itens) ? [[salvo.identidade, salvo.itens]] : [];
+    for (const par of registros.slice(-limiteConversas)) {
+      if (!Array.isArray(par) || !idValido(par[0]) || !Array.isArray(par[1])) continue;
+      const itens = par[1].filter(i => itemValido(i, agora())).sort((a,b)=>a.em-b.em).slice(-limite);
+      if (itens.length) conversas.set(par[0], itens.map(i=>({em:i.em,pedido:i.pedido.slice(0,800),resposta:i.resposta.slice(0,1800)})));
     }
+    podar();
+    if (salvo) persistir();
   } catch { /* conteúdo inválido nunca entra no prompt */ }
-  function limpar() { itens = []; persistir(); }
   function selecionar(canal) {
-    const id = canal ? hash(canal) : '';
-    if (id !== identidade || !id) limpar();
-    identidade = id;
+    identidade = typeof canal === 'string' && canal ? hash(canal) : null;
+    if (podar()) persistir();
+  }
+  function limpar() {
+    if (identidade) conversas.delete(identidade);
+    persistir();
   }
   function ler() {
-    const corte = agora() - ttl;
-    const antes = itens.length;
-    itens = itens.filter((i) => i.em >= corte);
-    if (antes !== itens.length) persistir();
-    return identidade ? itens.map(({ pedido, resposta }) => ({ pedido, resposta })) : [];
+    if (podar()) persistir();
+    return identidade ? (conversas.get(identidade) || []).map(({ pedido, resposta }) => ({ pedido, resposta })) : [];
   }
   function guardar(pedido, acoes, respostas) {
     ler();
@@ -49,8 +78,10 @@ function criarContextoDireto({ agora = Date.now, ttl = 30 * 60000, limite = 6, a
     if (!Array.isArray(respostas) || !respostas.length) return;
     const p = String(pedido || ''), r = respostas.map(String).join('\n');
     if (!p.trim() || !r.trim() || SENSIVEL.test(p) || SENSIVEL.test(r) || respostas.some((x) => ERRO.test(String(x).trim()))) return;
-    itens.push({ em: agora(), pedido: p.slice(0, 800), resposta: r.slice(0, 1800) });
-    itens = itens.slice(-limite);
+    const itens = [...(conversas.get(identidade) || []), { em: agora(), pedido: p.slice(0, 800), resposta: r.slice(0, 1800) }].slice(-limite);
+    conversas.delete(identidade);
+    conversas.set(identidade, itens);
+    podar();
     persistir();
   }
   return { selecionar, ler, guardar, limpar };

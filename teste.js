@@ -6403,7 +6403,7 @@ test('P0 W06: investigação direta sem entrega por origem não é iniciada no g
 });
 
 
-test.skip('P0 W06: fila direta permite consultar e cancelar sem esperar IA e não repete após reinício', async () => {
+test('P0 W06: fila direta permite consultar e cancelar sem esperar IA e não repete após reinício', async () => {
   const { criarPedidosDiretos } = require('./pedidos-diretos');
   const estado = {}, executados = [];
   const p = criarPedidosDiretos({ estado, esperaAviso: 60000 });
@@ -6413,8 +6413,8 @@ test.skip('P0 W06: fila direta permite consultar e cancelar sem esperar IA e nã
   const b = p.adicionar('dono', async () => executados.push(2), async () => true);
   assert.match(p.comando('pedidos whatsapp', 'dono'), /W2.*na fila/);
   assert.match(p.comando('pedido W1', 'outro'), /Não encontrei/);
-  assert.match(p.comando('cancelar pedido W2', 'dono'), /cancelado antes de executar/);
-  assert.match(p.comando('cancelar pedido W1', 'dono'), /Só é possível cancelar antes/);
+  assert.match(p.comando('cancelar pedido W2', 'dono'), /cancelado antes de continuar/);
+  assert.match(p.comando('cancelar pedido W1', 'dono'), /não aceita cancelamento/);
   liberar(); await Promise.all([a, b]);
   assert.deepEqual(executados, [1]);
   estado.pedidosDiretos.itens[0].situacao = 'rodando';
@@ -6911,6 +6911,130 @@ test('painel: medidas do aparelho exigem a senha e só levam o histórico quando
   } finally { srv.closeAllConnections?.(); srv.close(); fs.rmSync(base, { recursive: true, force: true }); }
 });
 
+test('compras: combina modalidades conhecidas por loja sem presumir valores ausentes', () => {
+  const { cenariosDePagamento } = require('./compras-custos');
+  const a = { loja: 'mercadoLivre', pagamentos: { pix: 10000, aVista: 11000 } };
+  const b = { loja: 'amazon', pagamentos: { pix: 13000, aVista: 10000, parcelado: 9000, parcelas: 3 } };
+  const r = cenariosDePagamento([a, b]);
+  assert.deepEqual(r.map(({ id, total }) => [id, total]), [['misto', 19000], ['aVista', 21000], ['pix', 23000]]);
+  assert.deepEqual(r[0].escolhas.map(({ loja, id, parcelas }) => [loja, id, parcelas]),
+    [['mercadoLivre', 'pix', undefined], ['amazon', 'parcelado', 3]]);
+  assert.equal(cenariosDePagamento([a, { loja: 'amazon', pagamentos: { aVista: 9000 } }])[0].total, 19000);
+  assert.deepEqual(cenariosDePagamento([a, { loja: 'amazon', pagamentos: {} }]), []);
+  assert.deepEqual(cenariosDePagamento([{ loja: 'amazon', pagamentos: { parcelado: 1000 } }]), []);
+  assert.deepEqual(cenariosDePagamento([a, { loja: 'amazon', pagamentos: { pix: 10000, aVista: 10000 } }]).map((c) => c.id), ['pix', 'aVista']);
+  assert.equal(cenariosDePagamento([{ loja: 'amazon', pagamentos: { pix: 0 } }])[0].total, 0);
+});
+
+test('compras: matriz não confunde configuração de catálogo com autorização de compra', () => {
+  const { matrizDaLoja } = require('./compras-capacidades');
+  const ler = (id, api, pedidos) => Object.fromEntries(matrizDaLoja(id, api, pedidos).map((e) => [e.id, e.estado]));
+  const ml = ler('mercadoLivre', true, true);
+  assert.match(ml.frete, /uma unidade/);
+  assert.match(ml.conta, /validar/);
+  assert.match(ml.pagamento, /sem execução/);
+  assert.match(ler('mercadoLivre', true, false).conta, /Não integrada/);
+  assert.match(ler('amazon').catalogo, /API não integrada/);
+  assert.match(ler('shopee').devolucao, /site da loja/);
+  assert.match(ler('google').pedido, /Não se aplica/);
+  assert.deepEqual(matrizDaLoja('desconhecida'), []);
+});
+
+test('compras: desconexão local impede reativar uma credencial anterior', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { criarConfigMercadoLivre } = require('./compras-mercado-livre-config');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-ml-desconectar-'));
+  const anterior = process.env.PONTE_SENHA;
+  process.env.PONTE_SENHA = 'senha-de-teste-ml-123';
+  try {
+    const cfg = criarConfigMercadoLivre(base);
+    const r = cfg.atualizar({ acao: 'salvar', revisao: cfg.estado().revisao, accessToken: 'token-ficticio', compras: true });
+    assert.equal(r.ok, true);
+    const rev = cfg.estado().revisao;
+    assert.equal(cfg.atualizar({ acao: 'desconectar', revisao: 'velha' }).status, 409);
+    assert.equal(cfg.atualizar({ acao: 'desconectar', revisao: rev }).ok, true);
+    assert.deepEqual(cfg.credenciais(), {});
+    assert.equal(cfg.contexto(), null);
+    assert.equal(cfg.estado().configurada, false);
+    assert.equal(cfg.atualizar({ acao: 'reativar', revisao: cfg.estado().revisao }).ok, false);
+    assert.equal(criarConfigMercadoLivre(base).estado().configurada, false);
+    assert.doesNotMatch(fs.readFileSync(path.join(base, 'conexao-mercado-livre.enc')).toString(), /token-ficticio/);
+  } finally {
+    if (anterior === undefined) delete process.env.PONTE_SENHA; else process.env.PONTE_SENHA = anterior;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('P0 W06: cancelar interpretação não executa ações; bloqueia cancelamento depois de iniciar ação', async () => {
+  const { criarPedidosDiretos } = require('./pedidos-diretos');
+  const { tarefasDoEstado } = require('./painel-trabalho');
+  const estado = {}, fila = criarPedidosDiretos({ estado, esperaAviso: 60000 });
+  let liberar, efeitos = 0;
+  const pausa = new Promise(r => liberar = r);
+  const a = fila.adicionar('meu:teste', async (_, tarefa) => {
+    await pausa;
+    tarefa.iniciarAcao();
+    efeitos++;
+  }, async () => true, { cancelavel: true });
+  assert.match(fila.comando('cancelar pedido W1', 'meu:teste'), /Cancelamento solicitado/);
+  assert.match(fila.comando('pedido W1', 'meu:teste'), /aguardando interrupção/);
+  assert.equal(tarefasDoEstado(estado)[0].cancelavel, false);
+  assert.equal(tarefasDoEstado(estado)[0].cancelamentoPendente, true);
+  liberar(); await a;
+  assert.equal(efeitos, 0);
+  assert.match(fila.comando('pedido W1', 'meu:teste'), /cancelado/);
+  let continuar;
+  const pausa2 = new Promise(r => continuar = r);
+  const b = fila.adicionar('meu:teste', async (_, tarefa) => {
+    tarefa.iniciarAcao(); await pausa2; efeitos++;
+  }, async () => true, { cancelavel: true });
+  assert.match(fila.comando('cancelar pedido W2', 'meu:teste'), /não aceita cancelamento/);
+  continuar(); await b;
+  assert.equal(efeitos, 1);
+});
+
+test('W09/M20: métricas por canal não tratam falta de resposta como zero nem misturam resultados', () => {
+  const { metricasWhatsApp } = require('./painel-trabalho');
+  const m = metricasWhatsApp({ pedidosDiretos:{ itens:[
+    {canal:'Meu', situacao:'encerrado', criadoEm:1000, iniciouEm:1100, primeiraRespostaEm:1300, terminouEm:2000},
+    {canal:'Meu', situacao:'fila', criadoEm:2000},
+    {canal:'Avisos', situacao:'parcial', criadoEm:2000, iniciouEm:2100, primeiraRespostaEm:6000, terminouEm:9000},
+    {canal:'Avisos', situacao:'falhou', criadoEm:9000, primeiraRespostaEm:8000}
+  ]}});
+  assert.equal(m.total,4);
+  assert.deepEqual(m.primeiraResposta,{amostra:2,ms:4000});
+  assert.deepEqual(m.canais[0].primeiraResposta,{amostra:1,ms:300});
+  assert.deepEqual(m.canais[0].ate3s,{amostra:1,quantidade:1});
+  assert.equal(m.canais[0].semPrimeiraResposta,1);
+  assert.deepEqual(m.canais[1].ate3s,{amostra:1,quantidade:0});
+  assert.equal(m.canais[1].contagem.parcial,1);
+  assert.equal(m.canais[1].semPrimeiraResposta,1);
+  assert.equal(m.desde,1000); assert.equal(m.ate,9000);
+  assert.equal(metricasWhatsApp({}).canais[0].primeiraResposta.ms,null);
+});
+
+test('P1 M06: autorização vigente mantém tarefa ativa; vencida ou consumida não', () => {
+  const { tarefasDoEstado } = require('./painel-trabalho');
+  const estado={pedidosDiretos:{itens:[
+    {id:'W1',situacao:'aguardando_autorizacao',em:1},
+    {id:'W2',situacao:'aguardando_autorizacao',em:2},
+    {id:'W3',situacao:'aguardando_autorizacao',em:3},
+    {id:'W4',situacao:'rodando',em:4}
+  ]},historicoAutorizacoes:[
+    {pedido:'W1',situacao:'pendente',ate:2000},
+    {pedido:'W1',situacao:'pendente',ate:3000},
+    {pedido:'W2',situacao:'pendente',ate:1000},
+    {pedido:'W3',situacao:'consumida',ate:4000}
+  ]};
+  const r=tarefasDoEstado(estado,[],{agora:1000});
+  assert.equal(r[0].id,'W1'); assert.equal(r[0].ativo,true);
+  assert.equal(r[0].autorizacoesPendentes,2); assert.equal(r[0].prazoAutorizacao,2000);
+  assert.equal(r.find(t=>t.id==='W2').ativo,false);
+  assert.equal(r.find(t=>t.id==='W3').ativo,false);
+  assert.equal(r.find(t=>t.id==='W4').ativo,true);
+  assert.equal(tarefasDoEstado(estado,[],{agora:4000}).find(t=>t.id==='W1').ativo,false);
+});
+
 // ---------- acompanhamento das publicações (T-0046) ----------
 test('fila: guarda a hora de cada etapa e diz em que ponto está ou onde parou', () => {
   const fs = require('fs'), os = require('os'), path = require('path'), { criarFila, etapas } = require('./fila-publicacao');
@@ -6973,4 +7097,71 @@ test('pedido do dono publica direto: GitHub com a linha em todos os commits e me
     assert.equal(await m.entregarDireto(item, { testes: '300 passam', aviso: '', oQue: 'Alteração feita.' }), true);
     assert.match(r.fila.todos()[0].ok, /Pedido do dono, melhoria 1: mudar o A/); assert.equal(item.estado, 'publicando'); assert.match(grupo[0], /já vou publicar/); assert.deepEqual(enq, []);
   } finally { r.fim(); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('P0 W02/W04: períodos e detalhes naturais não reutilizam lista vencida nem inventam zero', () => {
+  const { criarConsultas, periodo } = require('./consultas-whatsapp');
+  let agora=new Date(2026,11,14,12), estoqueDisponivel=true;
+  const c=criarConsultas({agora:()=>agora,gastos:()=>[
+    {dia:'2026-12-14',valor:0.1,cat:'Teste'},{dia:'2026-12-14',valor:0.2,cat:'Teste'},
+    {dia:'2026-12-14',valor:null},{dia:'2026-12-14',valor:''},{dia:'2026-12-13',valor:15}],
+    estoque:()=>estoqueDisponivel?[{nome:'Arroz',estado:'acabou'}]:null});
+  assert.match(c.consultar('quanto gastei hoje','meu'),/Subtotal conhecido:.*0,30/);
+  assert.match(c.consultar('quanto gastei hoje','meu'),/2 registro\(s\) sem valor/);
+  assert.match(c.consultar('ontem','meu'),/15,00/);
+  assert.equal(c.consultar('ontem','avisos'),null);
+  assert.match(c.consultar('o que falta em casa','meu'),/Arroz/);
+  assert.match(c.consultar('detalhes','meu'),/detalhe 1/);
+  assert.match(c.consultar('o primeiro','meu'),/Arroz/);
+  estoqueDisponivel=false;
+  assert.match(c.consultar('o que falta em casa','meu'),/indisponível/);
+  assert.match(c.consultar('detalhe 1','meu'),/Não há uma lista recente/);
+  c.consultar('quanto gastei hoje','meu');
+  agora=new Date(agora.getTime()+11*60000);
+  assert.match(c.consultar('detalhe 1','meu'),/Não há uma lista recente/);
+  assert.deepEqual(periodo('ate hoje',agora,'agenda'),{de:'2026-12-01',ate:'2026-12-14'});
+  assert.deepEqual(periodo('nos ultimos 7 dias',agora,'gastos'),{de:'2026-12-08',ate:'2026-12-14'});
+});
+
+test('P0 W03: alternar conversas mantém contextos separados, reinício e limpeza seletiva', () => {
+  const { criarContextoDireto } = require('./contexto-direto');
+  const { createHash } = require('node:crypto');
+  let em=1000, salvo={identidade:createHash('sha256').update('a').digest('hex'),itens:[{em,pedido:'frutas',resposta:'maçã'}]};
+  const armazenamento={ler:()=>salvo,gravar:v=>{salvo=structuredClone(v)},limpar:()=>{salvo=null}};
+  const a=criarContextoDireto({agora:()=>em,ttl:100,armazenamento});
+  assert.deepEqual(a.ler(),[]);
+  a.selecionar('a'); assert.equal(a.ler()[0].resposta,'maçã');
+  a.selecionar('b'); assert.deepEqual(a.ler(),[]);
+  a.guardar('cores',[{acao:'responder'}],['azul']);
+  a.selecionar('a'); assert.equal(a.ler()[0].resposta,'maçã');
+  a.selecionar(null); assert.deepEqual(a.ler(),[]);
+  const b=criarContextoDireto({agora:()=>em,ttl:100,armazenamento});
+  b.selecionar('a'); b.limpar(); assert.deepEqual(b.ler(),[]);
+  b.selecionar('b'); assert.equal(b.ler()[0].resposta,'azul');
+  em+=101; assert.deepEqual(b.ler(),[]); assert.equal(salvo,null);
+  a.ler();
+});
+test('P0 W03: memória direta limita a quantidade de conversas', () => {
+  const { criarContextoDireto }=require('./contexto-direto');
+  const c=criarContextoDireto({limiteConversas:2});
+  for(const id of ['a','b','c']) {c.selecionar(id); c.guardar('consulta '+id,[{acao:'responder'}],['resultado '+id]);}
+  c.selecionar('a'); assert.deepEqual(c.ler(),[]);
+  c.selecionar('b'); assert.equal(c.ler()[0].resposta,'resultado b');
+});
+
+test('P1 M02/M03: gastos desconhecidos aparecem na lista sem virar zero ou inflar total', async () => {
+  const estado={extras:{gastos:[
+    {id:1,dia:'2026-12-14',cat:'mercado',valor:0.1},
+    {id:2,dia:'2026-12-14',cat:'mercado',valor:'0.20'},
+    {id:3,dia:'2026-12-14',cat:'mercado',valor:null},
+    {id:4,dia:'2026-12-14',cat:'outros',valor:''}
+  ]}};
+  const painel=require('./painel').criarPainel({base:require('os').tmpdir(),estado,salvarEstado(){},log(){},opcoes:null,extras:null,mercado:null,financas:null,tiposAvisos:{},host:'127.0.0.1',porta:0});
+  const d=await painel.dados({gastosMes:'2026-12'});
+  assert.equal(d.gastos.total,4);assert.equal(d.gastos.semValor,2);
+  assert.equal(d.gastos.totalValor,0.3);
+  assert.equal(d.gastos.itens.find(g=>g.id===3).valor,null);
+  assert.equal(d.gastos.categorias.find(c=>c.cat==='mercado').semValor,1);
+  const outro=await painel.dados({gastosCat:'outros'});
+  assert.equal(outro.gastos.totalValor,null);
 });

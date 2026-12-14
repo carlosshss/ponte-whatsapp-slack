@@ -529,8 +529,8 @@ function recarregarGastos(demora = 0) {
   clearTimeout(esperaGastos);
   esperaGastos = setTimeout(() => { esperaGastos = null; carregar({ emFundo: true }); }, demora);
 }
-function itemGasto(g) {
-  const valor = Number(g.valor) || 0, marcas = [];
+function itemGasto(g, comAtalho = true) {
+  const valor = numeroDisponivel(g.valor) ? g.valor : null, marcas = [];
   if (g.banco) marcas.push(['Do banco', 'info']);
   if (g.nota) marcas.push(['De nota', 'bom']);
   if (g.manual) marcas.push(['Anotado à mão', 'neutro']);
@@ -538,11 +538,12 @@ function itemGasto(g) {
   const titulo = g.desc || g.estab || 'Gasto ' + (g.id ?? '');
   const sub = [g.dia ? diaMes(g.dia) : '', rotuloGasto(g.cat), g.cartao ? 'Cartão ' + g.cartao : '', g.empresa, g.ramo].filter(Boolean).join(' · ');
   return el('div', { class: 'item gasto-item' },
-    el('div', { class: 'linha' }, el('span', { class: 'nome' }, titulo, g.estab && g.estab !== g.desc ? el('span', { class: 'suave' }, ' · ' + g.estab) : null), mov(-valor)),
+    el('div', { class: 'linha' }, el('span', { class: 'nome' }, titulo, g.estab && g.estab !== g.desc ? el('span', { class: 'suave' }, ' · ' + g.estab) : null), valor === null ? el('span',{class:'suave'},'Valor indisponível') : mov(-valor)),
     el('div', { class: 'suave' }, sub),
     g.detalhe ? el('div', { class: 'suave gasto-detalhe' }, g.detalhe) : null,
     marcas.length ? el('div', { class: 'marcas' }, marcas.map(([texto, tom]) => etiqueta(texto, tom))) : null,
-    g.notaId ? atalho('hoje/documentos/' + g.notaId, 'Abrir nota fiscal') : null);
+    el('div',{class:'botoes'},comAtalho && /^[1-9]\d*$/.test(String(g.id)) ? atalho('dinheiro/gastos/' + g.id,'Ver lançamento') : null,
+      g.notaId ? atalho('hoje/documentos/' + g.notaId, 'Abrir nota fiscal') : null));
 }
 function explicarSaida(p, n) {
   const opcoes = [['', 'Selecione'], ['mercado', 'Mercado'], ['combustivel', 'Combustível'], ['comida', 'Comida fora'],
@@ -579,24 +580,27 @@ function blocoGastos(d) {
     recarregarGastos();
     busca.focus();
   } }, 'Limpar filtros');
-  const contagem = el('span', { class: 'suave', role: 'status' }, total ? quantidade(total, 'gasto', 'gastos') + ' · ' + reais(g.totalValor || 0) : 'Nenhum gasto');
+  const semValor=Number(g.semValor)||0, valorTotal=numeroDisponivel(g.totalValor)?reais(g.totalValor):'Não disponível';
+  const contagem = el('span', { class: 'suave', role: 'status' }, total ? quantidade(total, 'gasto', 'gastos') + ' · ' + valorTotal : 'Nenhum gasto');
   const resumo = el('div', { class: 'cartao gastos-resumo' },
     el('div', { class: 'linha' },
-      el('div', {}, el('div', { class: 'suave' }, total ? 'Total no filtro' : 'Sem gastos no filtro'), el('div', { class: 'g livre' }, reais(g.totalValor || 0))),
+      el('div', {}, el('div', { class: 'suave' }, total ? (semValor?'Subtotal conhecido no filtro':'Total no filtro') : 'Sem gastos no filtro'), el('div', { class: 'g livre' }, valorTotal)),
       el('div', { class: 'gastos-contagem' }, el('strong', {}, quantidade(total, 'gasto', 'gastos')), total ? el('span', { class: 'suave' }, 'Página ' + pagina + ' de ' + paginas) : null)),
+    semValor ? el('p',{class:'suave'},quantidade(semValor,'registro sem valor','registros sem valor')+'; não entram no total.') : null,
     itens.length ? el('p', { class: 'suave' }, 'Mostrando ' + ((pagina - 1) * porPagina + 1) + '–' + ((pagina - 1) * porPagina + itens.length) + ' de ' + total + '.') : null);
   const filtros = el('div', { class: 'gastos-filtros' },
     el('label', { class: 'gastos-busca' }, 'Buscar', busca),
     el('label', {}, 'Mês', mes), el('label', {}, 'Categoria', cat), el('label', {}, 'Tipo', tipo),
     el('label',{},'De',de),el('label',{},'Até',ate),el('label',{},'Cartão',cartao),
     el('div', { class: 'gastos-filtros-rodape' }, contagem, emFiltro ? limpar : null));
-  const categorias = (g.categorias || []).filter((c) => Math.abs(Number(c.valor)) >= 0.01);
+  const categorias = (g.categorias || []).filter((c) => Math.abs(Number(c.valor)) >= 0.01 || c.semValor);
   const maxCat = Math.max(1, ...categorias.map((c) => Math.abs(Number(c.valor))));
   const totaisCategoria = categorias.length ? dobra('gastos-categorias', 'Totais por categoria (' + categorias.length + ')',
     lista(categorias.map((c) => el('div', { class: 'item' },
       el('div', { class: 'linha' }, el('span', {}, rotuloGasto(c.cat)), mov(-(Number(c.valor) || 0))),
       el('div', { class: 'barra saida', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(2, Math.round(Math.abs(Number(c.valor)) / maxCat * 100)) + '%' })),
-      el('div', { class: 'suave' }, quantidade(Number(c.itens) || 0, 'gasto', 'gastos')))))) : null;
+      el('div', { class: 'suave' }, quantidade(Number(c.itens) || 0, 'gasto', 'gastos') + (c.semValor ? ' · '+c.semValor+' sem valor' : '')),
+      c.cat ? el('button',{type:'button',class:'leve',onclick:()=>{rascunhos.set('gastos-cat',String(c.cat));rascunhos.delete('gastos-pagina');cat.value=String(c.cat);recarregarGastos();}},'Ver gastos desta categoria') : null)))) : null;
   const o = [resumo, filtros, totaisCategoria].filter(Boolean);
   const pend = Array.isArray(g.pendencias) ? g.pendencias : [];
   const pendTotal = Math.max(pend.length, Number(g.pendenciasTotal) || 0);
@@ -622,7 +626,7 @@ function blocoGastos(d) {
       el('div', { class: 'suave' }, [v.n ? 'saída ' + v.n : '', (v.gastos || []).length ? 'gasto ' + v.gastos.join(', ') : 'gasto removido'].filter(Boolean).join(' · ')),
       el('p', { class: 'instrucao' }, 'No WhatsApp: ', el('code', {}, 'desfaz vinculo ' + (v.id ?? 'N')), '.')))));
   }
-  o.push(itens.length ? lista(itens.map(itemGasto)) : el('p', { class: 'estado-vazio' }, emFiltro ? 'Nenhum gasto com esses filtros.' : 'Nenhum gasto registrado ainda.'));
+  o.push(itens.length ? lista(itens.map(g=>itemGasto(g))) : el('p', { class: 'estado-vazio' }, emFiltro ? 'Nenhum gasto com esses filtros.' : 'Nenhum gasto registrado ainda.'));
   if (total) {
     const irPara = (n) => { rascunhos.set('gastos-pagina', String(n)); recarregarGastos(); };
     o.push(el('div', { class: 'gastos-paginacao' },
@@ -687,7 +691,8 @@ function abaDinheiro(d) {
     if (ex.length > 1) o.push(vazio('Depois deste, ' + (ex.length === 2 ? 'falta 1.' : 'faltam ' + (ex.length - 1) + '.')));
   }
   const i = d.meses.length - 1, cats = d.porCategoria.map((s) => ({ n: s.cat, v: s.valores[i] })).filter((x) => x.v > 0).sort((a, b) => b.v - a.v), max = Math.max(1, ...cats.map((x) => x.v));
-  o.push(el('h2', {}, 'Compras por tipo'), el('p', { class: 'suave' }, 'Cartão, débito e o que você anotou em ' + nomeMes(d.resumo.mes) + ': ' + reais(d.resumo.totalMes)));
+  o.push(el('h2', {}, 'Compras por tipo'), el('p', { class: 'suave' }, 'Cartão, débito e registros de ' + nomeMes(d.resumo.mes) + ': ' + (numeroDisponivel(d.resumo.totalMes)?reais(d.resumo.totalMes):'Não disponível') +
+    (d.resumo.semValorMes?' · '+d.resumo.semValorMes+' registros sem valor; subtotal conhecido.':'')));
   o.push(cats.length ? lista(cats.map((x) => el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, maiuscula(x.n)), mov(-x.v)),
     el('div', { class: 'barra saida' }, el('i', { style: 'width:' + Math.max(2, Math.round(x.v / max * 100)) + '%' }))))) : vazio('Nenhum gasto anotado neste mês.'));
   const outros = [], cb = d.combustivel[i];
@@ -1389,10 +1394,13 @@ function totaisPorPagamento(g) {
 function compararPagamentoCarrinho(c) {
   if (!c.cenarios?.length) return null;
   return secao('pagamentos-carrinho', 'Comparar pagamentos do carrinho',
-    el('p', { class: 'suave' }, 'Totais das formas de pagamento informadas para todas as lojas deste carrinho.'),
-    lista(c.cenarios.map(({ id, nome, total }, i) => el('article', { class: 'item linha' },
+    el('p', { class: 'suave' }, 'Comparação dos totais informados, sem comprovar limite, elegibilidade ou valor final. Confira antes de pagar.'),
+    lista(c.cenarios.map(({ id, nome, total, escolhas }, i) => el('article', { class: 'item linha' },
       el('div', {}, el('strong', {}, nome),
         i && total > c.cenarios[0].total ? vazio(reais((total - c.cenarios[0].total) / 100) + ' a mais que ' + c.cenarios[0].nome) : null,
+        id === 'misto' && escolhas?.length ? el('ul', {}, escolhas.map((e) => el('li', {},
+          (c.capacidade.find((l) => l.id === e.loja)?.nome || e.loja) + ': ' + e.nome + ' ' + reais(e.total / 100) +
+          (e.parcelas ? ' em ' + e.parcelas + ' vezes' : '')))) : null,
         id === 'pix' && numeroDisponivel(c.disponivel) ?
           vazio('Disponível estimado depois do Pix: ' + reais((c.disponivel - total) / 100)) : null),
       el('span', { class: 'valor' }, reais(total / 100))))));
@@ -1489,6 +1497,11 @@ function abaCarrinho(id) {
       c.grupos.length ? dobra('carrinho-subtotais', 'Valores por marketplace',
         lista(c.grupos.map((g) => valoresPorLoja(g, loja.get(g.loja), c.revisao)))) : null),
     compararPagamentoCarrinho(c),
+    dobra('compras-capacidades', 'O que cada loja permite pela Ponte',
+      el('p', { class: 'suave' }, 'Capacidades implementadas e limitações. Uma API configurada ainda precisa de validação com a conta real.'),
+      lista(c.capacidade.map((l) => el('article', { class: 'item' },
+        el('div', { class: 'linha' }, el('strong', {}, l.nome), etiqueta(l.estado, 'neutro')),
+        el('ul', {}, (l.matriz || []).map((m) => el('li', {}, el('strong', {}, m.nome + ': '), m.estado))))))),
     secao('pesquisar-lojas', 'Comparar lojas',
       el('form', { class: 'busca-form', onsubmit: (ev) => { ev.preventDefault(); buscarCompras(q.value); } },
         q, el('button', { type: 'submit', class: 'on' }, 'Pesquisar')),
@@ -2096,6 +2109,13 @@ function desempenhoRobo(d){
   const medida=(titulo,x)=>el('div',{class:'cartao indicador'},el('dt',{},titulo),el('dd',{},tempo(x?.ms)),el('dd',{class:'suave'},'P95 · '+(x?.amostra||0)+' pedidos medidos'));
   return [secao('desempenho','Pedidos do WhatsApp',m?el('dl',{class:'indicadores'},medida('Primeira resposta',m.primeiraResposta),medida('Espera na fila',m.espera),medida('Duração da execução',m.duracao)):vazio('Métricas ainda indisponíveis.'),
     m?el('p',{class:'suave'},m.fila+' na fila · '+m.rodando+' processando · '+m.falhas+' falhas · '+m.interrompidos+' interrompidos. Amostra: '+m.total+' registros recentes. Primeira resposta inclui aviso de andamento; não comprova leitura pelo destinatário.'):null,
+    m?.desde != null ? el('p',{class:'suave'},'Registros recebidos de '+quandoLeitura(m.desde)+' até '+quandoLeitura(m.ate)+'.') : null,
+    m?.canais?.length ? el('div',{class:'resumo-areas'},m.canais.map(c=>el('article',{class:'cartao'},
+      el('h3',{},c.canal), el('p',{class:'suave'},quantidade(c.total,'pedido registrado','pedidos registrados')),
+      el('dl',{class:'indicadores'},medida('Primeira resposta',c.primeiraResposta),medida('Espera na fila',c.espera)),
+      el('p',{class:'suave'},c.ate3s.amostra ? c.ate3s.quantidade+' de '+c.ate3s.amostra+' primeiras respostas medidas em até 3 s.' : 'Ainda sem primeiras respostas medidas.'),
+      el('p',{class:'suave'},c.semPrimeiraResposta+' sem primeira resposta medida · '+c.falhas+' falhas · '+c.contagem.parcial+' parciais · '+c.contagem.cancelado+' cancelados.')))) : null,
+    el('p',{class:'suave'},'Indicador de 3 s é descritivo: inclui pedidos curtos e demorados. Não representa aceite das metas W09 sem classificação das jornadas e medição nos aparelhos.'),
     atalho('hoje/tarefas','Ver tarefas')),
     secao('entregas','Notificações',a?el('div',{class:'resumo-areas'},
       ...[['Enviados por avisos',a.avisos],['Enviados ao grupo',a.grupo],['Lotes em espera',a.lotes],['Reenvios pendentes',a.pendentes],['Falhas de entrega',a.falhas],['Suprimidos por preferência',a.mudo]].map(([k,v])=>el('div',{class:'cartao'},el('p',{class:'suave'},k),el('strong',{class:'g'},v)))):vazio('Sem leitura do transporte de avisos.'),
@@ -2203,7 +2223,9 @@ function conexaoDoMercadoLivre() {
     el('div', { class: 'botoes' },
       c.configurada && c.ativa && c.transportePrivado ? botao('Testar conexão', { acao: 'testar', revisao: c.revisao }, { rota }) : null,
       c.configurada && c.podeEditar ? botao(c.ativa ? 'Pausar conexão' : 'Reativar conexão',
-        { acao: c.ativa ? 'pausar' : 'reativar', revisao: c.revisao }, { rota }) : null));
+        { acao: c.ativa ? 'pausar' : 'reativar', revisao: c.revisao }, { rota }) : null,
+       c.configurada && c.podeEditar ? botao('Desconectar da Ponte', { acao: 'desconectar', revisao: c.revisao },
+         { rota, pergunta: 'Desativar esta conexão e remover a credencial ativa local? Para revogar o acesso na loja, faça também a revogação na conta do Mercado Livre.' }) : null));
   return dobra('integracoes-mercado-livre', 'Gerenciar Mercado Livre', conteudo);
 }
 
@@ -2769,7 +2791,7 @@ function carregarGasto(id) {
 function gastoSelecionado(id) {
   const leitura = gastoAberto?.id === id ? gastoAberto : null;
   let corpo;
-  if (leitura?.gasto) corpo = itemGasto(leitura.gasto);
+  if (leitura?.gasto) corpo = itemGasto(leitura.gasto,false);
   else if (leitura?.situacao === 'ausente') corpo = vazio('Este gasto saiu dos registros.');
   else if (leitura?.situacao === 'erro') corpo = el('div', {}, vazio('Não consegui carregar o gasto.'),
     el('button', { type: 'button', onclick: () => { gastoAberto = null; carregarGasto(id); desenhar(); } }, 'Tentar novamente'));
@@ -3110,8 +3132,10 @@ function detalheDoPedido(d, id) {
   const eventos = pedido?.eventos || [];
   return [cabecalho('Pedido ' + id), atalho('hoje/tarefas', 'Todas as tarefas'),
     secao('andamento-pedido', 'Andamento', pedido ? el('div', {},
-      el('div', { class: 'linha item' }, el('strong', {}, pedido.titulo), etiqueta(ROTULO_TAREFA[pedido.situacao] || pedido.situacao, 'neutro')),
+      el('div', { class: 'linha item' }, el('strong', {}, pedido.titulo), etiqueta(pedido.cancelamentoPendente ? 'Cancelamento solicitado' : ROTULO_TAREFA[pedido.situacao] || pedido.situacao, 'neutro')),
       el('p', { class: 'suave' }, [pedido.canal, pedido.proximo].filter(Boolean).join(' · ')),
+      pedido.autorizacoesPendentes ? el('p', { class: 'suave' }, quantidade(pedido.autorizacoesPendentes, 'autorização pendente', 'autorizações pendentes') +
+        ' · primeira vence ' + quandoLeitura(pedido.prazoAutorizacao)) : null,
       cancelar, eventos.length ? lista(eventos.map((e) => el('div', { class: 'item linha' },
         el('strong', {}, ETAPAS_PEDIDO[e.etapa] || ROTULO_TAREFA[e.etapa] || e.etapa),
         el('span', { class: 'suave' }, [e.modelo, e.acao?.replaceAll('_', ' '), quandoLeitura(e.em)].filter(Boolean).join(' · '))))) : null,
@@ -3127,15 +3151,19 @@ function detalheDoPedido(d, id) {
 function abaTarefas(d, id) {
   if (id) return detalheDoPedido(d, id);
   const itens = d.tarefas || [];
-  const linhas = itens.map(t => ({ termo: [t.id,t.titulo,t.origem,ROTULO_TAREFA[t.situacao] || t.situacao].join(' '), tipo: t.ativo ? 'ativas' : 'historico',
-    no: el('article',{class:'item'},el('div',{class:'linha'},el('strong',{},t.titulo || t.id),etiqueta(ROTULO_TAREFA[t.situacao] || t.situacao,t.ativo?'aviso':'neutro')),
-      el('p',{class:'suave'},[t.origem,t.id,t.em ? quandoLeitura(t.em):''].filter(Boolean).join(' · ')),
+  const linhas = itens.map(t => ({ termo: [t.id,t.titulo,t.origem,t.canal,t.cancelamentoPendente?'Cancelamento solicitado':'',ROTULO_TAREFA[t.situacao] || t.situacao].join(' '), tipo: t.ativo ? 'ativas' : 'historico',
+    no: el('article',{class:'item'},el('div',{class:'linha'},el('strong',{},t.titulo || t.id),etiqueta(t.cancelamentoPendente ? 'Cancelamento solicitado' : ROTULO_TAREFA[t.situacao] || t.situacao,t.ativo?'aviso':'neutro')),
+      el('p',{class:'suave'},[t.origem,t.canal,t.id,t.em ? quandoLeitura(t.em):''].filter(Boolean).join(' · ')),
+      t.autorizacoesPendentes ? el('p',{class:'suave'},quantidade(t.autorizacoesPendentes,'autorização pendente','autorizações pendentes')+' · vence '+quandoLeitura(t.prazoAutorizacao)) : null,
       t.proximo ? el('p',{class:'suave'},t.proximo):null,t.destino ? atalho(t.destino,'Abrir registro'):null,
     t.cancelavel ? botao('Cancelar pedido', { id: t.id }, { rota: '/api/tarefas/cancelar',
       pergunta: 'Cancelar o pedido ' + t.id + '?' }) : null) }));
   return [cabecalho('Central de tarefas','Acompanhe pedidos do WhatsApp e pendências dos registros da ponte.'),
-    el('div',{class:'botoes'},atalho('hoje','Voltar para Hoje')),
-    el('div',{class:'resumo-areas'},resumoArea('hoje/tarefas','Em andamento',quantidade(itens.filter(t=>t.ativo).length,'tarefa','tarefas'),'Inclui pedidos aguardando decisão'),resumoArea('hoje/tarefas','Histórico',quantidade(itens.filter(t=>!t.ativo).length,'registro','registros'),'Resultados recentes')),
+    el('div',{class:'botoes'},atalho('hoje','Voltar para Hoje'),atalho('robo/autorizacoes','Ver autorizações')),
+    el('div',{class:'resumo-areas'},resumoArea('hoje/tarefas','Em andamento',quantidade(itens.filter(t=>t.ativo).length,'tarefa','tarefas'),'Inclui pedidos aguardando decisão'),
+      resumoArea('robo/autorizacoes','Aguardando confirmação',quantidade((d.autorizacoes||[]).filter(a=>a.situacao==='pendente').length,'operação','operações'),'Confira antes de expirar'),
+      resumoArea('hoje/tarefas','Histórico',quantidade(itens.filter(t=>!t.ativo).length,'registro','registros'),'Resultados recentes')),
+    el('p',{class:'suave'},'Lista de até 100 registros: autorizações com prazo e entregas atrasadas primeiro.'),
     secao('tarefas','Acompanhamento',filtravel('tarefas','Buscar tarefa',[['','Todas'],['ativas','Em andamento'],['historico','Histórico']],linhas,'lista','Nenhuma tarefa registrada.','Nenhuma tarefa corresponde aos filtros.'))];
 }
 function marcaPainel() {

@@ -144,16 +144,18 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     { chave: 'banco', nome: 'Do banco' }, { chave: 'nota', nome: 'De nota' }, { chave: 'manual', nome: 'Anotado à mão' },
     { chave: 'vinculado', nome: 'Com vínculo' }, { chave: 'sem-vinculo', nome: 'Sem vínculo' }, { chave: 'sem-categoria', nome: 'Sem categoria' },
   ];
+  const valorGasto = v => (typeof v === 'number' || (typeof v === 'string' && /^-?\d+(?:\.\d+)?$/.test(v.trim()))) &&
+    Number.isFinite(Number(v)) && Number.isSafeInteger(Math.round(Number(v)*100)) ? brl(Number(v)) : null;
   const exposicaoGasto = (g) => ({
       notaId: g.nota && typeof g.documento === 'string' && g.documento ? chaveNotaPainel(g.documento) : null,
-      id: g.id, dia: g.dia, valor: brl(g.valor), cat: g.cat, desc: String(g.desc || '').slice(0, 80),
+      id: g.id, dia: g.dia, valor: valorGasto(g.valor), cat: g.cat, desc: String(g.desc || '').slice(0, 80),
       estab: String(g.estab || g.loja || '').slice(0, 80), cartao: String(g.cartao || '').slice(0, 30), empresa: String(g.empresa || '').slice(0, 60), ramo: String(g.ramo || '').slice(0, 60), detalhe: String(g.detalhe || '').slice(0, 160),
       banco: !!g.banco, nota: !!g.nota, manual: !g.banco && !g.nota, confirmado: !!g.confirmado,
       pluggyId: g.pluggyId || null, documento: g.documento || null, vinculo: g.vinculo || null,
   });
   /** Lista da aba Gastos. Os filtros vêm da URL (/api/dados?gastosMes=...&gastosCat=...). */
   function gastosDoPainel(p = {}) {
-    const todos = ((estado.extras && estado.extras.gastos) || []).filter((g) => g && Number.isFinite(Number(g.valor)));
+    const todos = ((estado.extras && estado.extras.gastos) || []).filter((g) => g && typeof g === 'object');
     const dataOk = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
     const de = dataOk(p.gastosDe) ? String(p.gastosDe) : '';
     const ate = dataOk(p.gastosAte) ? String(p.gastosAte) : '';
@@ -180,7 +182,13 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       return true;
     }).sort((a, b) => String(b.dia || '').localeCompare(String(a.dia || '')) || (Number(b.id) || 0) - (Number(a.id) || 0));
     const porCat = new Map();
-    for (const g of filtrados) { const c = porCat.get(g.cat) || { cat: g.cat, valor: 0, itens: 0 }; c.valor = brl(c.valor + Number(g.valor)); c.itens++; porCat.set(g.cat, c); }
+    for (const g of filtrados) {
+      const c = porCat.get(g.cat) || { cat: g.cat, valor: 0, itens: 0, semValor: 0 };
+      const v = valorGasto(g.valor);
+      if (v === null) c.semValor++; else c.valor = brl(c.valor + v);
+      c.itens++; porCat.set(g.cat, c);
+    }
+    const semValor = filtrados.filter(g=>valorGasto(g.valor)===null).length;
     const porPagina = Math.min(200, Math.max(1, Math.trunc(Number(p.gastosPorPagina)) || GASTOS_POR_PAGINA));
     const paginas = Math.max(1, Math.ceil(filtrados.length / porPagina));
     const pagina = Math.min(paginas, Math.max(1, Math.trunc(Number(p.gastosPagina)) || 1));
@@ -193,7 +201,8 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       texto: `${x.n}. ${real(x.valor)} — ${String(x.desc || '').slice(0, 60)} (${x.data})`,
     }));
     return {
-      itens: fatia.map(exposicaoGasto), total: filtrados.length, totalValor: brl(filtrados.reduce((s, g) => s + Number(g.valor), 0)),
+      itens: fatia.map(exposicaoGasto), total: filtrados.length, semValor,
+      totalValor: semValor && semValor === filtrados.length ? null : brl(filtrados.reduce((s, g) => s + (valorGasto(g.valor) ?? 0), 0)),
       pagina, porPagina, paginas, todos: todosItens,
       filtros: { de, ate, mes, cat, tipo, texto, cartao },
       filtrosDisponiveis: {
@@ -236,7 +245,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     const dia = casa?.dados();
     return require('./painel-trabalho').buscar({
       q, dominio: p.dominio, pagina: p.pagina, ordem: p.ordem, dia,
-      gastos: { itens: (estado.extras?.gastos || []).filter((g) => g && Number.isFinite(Number(g.valor))).map(exposicaoGasto) },
+      gastos: { itens: (estado.extras?.gastos || []).filter((g) => g && typeof g === 'object').map(exposicaoGasto) },
       melhorias: melhoriasLista(), compromissos: estado.compromissos?.itens || [], tarefas: tarefasPainel(dia),
       conversas: conversasPainel(), pedidos: estado.compras?.pedidos || [], encomendas: encomendasPainel(),
       documentos: catalogoDocumentos.listar().itens, avisos,
@@ -260,13 +269,16 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
 
   async function dados(p = {}) {
     const ms = mesesAtras(6);
-    const gastos = (estado.extras && estado.extras.gastos) || [];
+    const registrosGastos = ((estado.extras && estado.extras.gastos) || []).filter(g=>g && typeof g === 'object');
+    const gastos = registrosGastos.filter(g=>valorGasto(g.valor)!==null).map(g=>({...g,valor:valorGasto(g.valor)}));
     const cats = {};
     for (const g of gastos) { const m = mesDe(g.dia); if (!ms.includes(m)) continue; const c = (cats[g.cat] = cats[g.cat] || {}); c[m] = (c[m] || 0) + g.valor; }
     const porCategoria = Object.entries(cats).map(([cat, v]) => ({ cat, valores: ms.map((m) => brl(v[m] || 0)) })).sort((a, b) => b.valores.reduce((x, y) => x + y, 0) - a.valores.reduce((x, y) => x + y, 0));
     const comb = ms.map((m) => { const gs = gastos.filter((g) => g.cat === 'combustível' && mesDe(g.dia) === m); const bruto = gs.filter((g) => g.valor > 0).reduce((a, g) => a + g.valor, 0); const dev = -gs.filter((g) => g.valor < 0).reduce((a, g) => a + g.valor, 0); return { mes: m, bruto: brl(bruto), devolvido: brl(dev), liquido: brl(bruto - dev) }; });
     const hoje = new Date(), mAtual = ms[ms.length - 1];
-    const totalMes = brl(gastos.filter((g) => mesDe(g.dia) === mAtual).reduce((a, g) => a + g.valor, 0));
+    const semValorMes = registrosGastos.filter(g=>mesDe(g.dia)===mAtual && valorGasto(g.valor)===null).length;
+    const gastosMes = gastos.filter(g=>mesDe(g.dia)===mAtual);
+    const totalMes = semValorMes && !gastosMes.length ? null : brl(gastosMes.reduce((a,g)=>a+g.valor,0));
     const dm = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0).getDate();
     const diaLocal = (d) => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
     const diaHoje = diaLocal(hoje);
@@ -302,7 +314,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       estadoDisco: statusEstado(), rotinas: rotinas(), integracoes: integracoes(), auditoria: auditoria.listar(),
       diagnostico: medicao ? { ...medicao, processos: undefined } : null,
       dia, hoje: casa ? casa.hoje({ ...dia, melhorias, /* sem pergunta sobre quem manda dinheiro: entrada não se explica, conta só o saldo */ estacao: servidor.estacao }) : [],
-      resumo: { totalMes, projecaoMes: brl(totalMes / Math.max(1, hoje.getDate()) * dm), mes: mAtual },
+      resumo: { totalMes, semValorMes, projecaoMes: totalMes===null || semValorMes ? null : brl(totalMes / Math.max(1, hoje.getDate()) * dm), mes: mAtual },
       meses: ms, porCategoria, combustivel: comb, maisCompra, bemEstar, gastos: gastosDoPainel(p),
       avisos: Object.entries(tiposAvisos).map(([k, nome]) => ({ chave: k, nome, ligado: !(A.tipos && A.tipos[k] === false) })),
       numeroAvisos: !!A.ativo,
@@ -449,7 +461,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     if (url.pathname === '/api/busca' && req.method === 'GET') return json(res, 200, buscarPainel(Object.fromEntries(url.searchParams)));
     const gastoId = url.pathname.match(/^\/api\/gastos\/([1-9]\d*)$/)?.[1];
     if (gastoId && req.method === 'GET') {
-      const g = (estado.extras?.gastos || []).find((i) => i && String(i.id) === gastoId && Number.isFinite(Number(i.valor)));
+      const g = (estado.extras?.gastos || []).find((i) => i && String(i.id) === gastoId);
       return g ? json(res, 200, { gasto: exposicaoGasto(g) }) : json(res, 404, { erro: 'Gasto indisponível.' });
     }
     if (url.pathname === '/api/tarefas/cancelar' && req.method === 'POST') {
@@ -484,7 +496,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       let c;
       try { c = await lerCorpo(req, 10000); } catch { return json(res, 400, { erro: 'Configuração inválida.' }); }
-      if (!c || !['salvar', 'pausar', 'reativar', 'testar'].includes(c.acao)) return json(res, 400, { erro: 'Configuração inválida.' });
+      if (!c || !['salvar', 'pausar', 'reativar', 'testar', 'desconectar'].includes(c.acao)) return json(res, 400, { erro: 'Configuração inválida.' });
       if (!confirmado(c)) return;
       if (c.acao === 'testar') {
         if (c.revisao !== conexao.estado().revisao) return json(res, 409, { erro: 'A conexão mudou. Atualize a página.' });
