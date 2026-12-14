@@ -28,19 +28,26 @@ function tokenDoBase(base) {
   return t;
 }
 
-/** Confere X-Pluggy-Signature: t=<timestamp>,v1=<hmac sha256 de "<t>.<corpo>">. */
+/** Confere assinatura, bytes originais e tolerância de cinco minutos da Pluggy. */
 function assinaturaValida(cabecalho, corpoBruto, segredo) {
-  try {
-    const partes = String(cabecalho || '').split(',').reduce((o, p) => {
-      const i = p.indexOf('=');
-      if (i > 0) o[p.slice(0, i).trim()] = p.slice(i + 1).trim();
-      return o;
-    }, {});
-    if (!/^\d{1,13}$/.test(partes.t) || !/^[a-f\d]{64}$/i.test(partes.v1)) return false;
-    const esperado = crypto.createHmac('sha256', segredo).update(partes.t + '.' + corpoBruto).digest('hex');
-    const a = Buffer.from(esperado, 'hex'), b = Buffer.from(partes.v1, 'hex');
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
-  } catch { return false; }
+  const campos = new Map();
+  for (const parte of String(cabecalho || '').split(',')) {
+    const i = parte.indexOf('=');
+    if (i <= 0) return false;
+    const campo = parte.slice(0, i).trim();
+    if (campos.has(campo)) return false;
+    campos.set(campo, parte.slice(i + 1).trim());
+  }
+  const t = campos.get('t') || '', v1 = campos.get('v1') || '';
+  if (!/^\d{1,12}$/.test(t) || !/^[a-f0-9]{64}$/.test(v1)) return false;
+  if (Math.abs(Math.floor(Date.now() / 1000) - Number(t)) > 300) return false;
+  const recebido = Buffer.from(v1, 'hex');
+  const chaves = Array.isArray(segredo) ? segredo : [segredo];
+  return chaves.some((chave) => {
+    if (typeof chave !== 'string' || !chave) return false;
+    const esperado = crypto.createHmac('sha256', chave).update(t + '.').update(corpoBruto).digest();
+    return crypto.timingSafeEqual(esperado, recebido);
+  });
 }
 
 function ordenarJSON(valor) {
@@ -146,7 +153,7 @@ function criarReceptor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0
       if (n <= MAX_CORPO) partes.push(bloco);
       else { req.resume(); return null; }
     }
-    return Buffer.concat(partes).toString('utf8');
+    return Buffer.concat(partes);
   }
 
   async function tratar(req, res) {
@@ -163,7 +170,7 @@ function criarReceptor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0
     const assinaturaOk = segredo ? assinaturaValida(req.headers['x-pluggy-signature'], bruto, segredo) : null;
     if (segredo && !assinaturaOk) return responder(res, 401, { erro: 'assinatura inválida' });
     let corpo;
-    try { corpo = JSON.parse(bruto); } catch { return responder(res, 400, { erro: 'JSON inválido' }); }
+    try { corpo = JSON.parse(bruto.toString('utf8')); } catch { return responder(res, 400, { erro: 'JSON inválido' }); }
     if (!corpo || Array.isArray(corpo) || typeof corpo !== 'object' || typeof corpo.event !== 'string' || !corpo.event) {
       return responder(res, 400, { erro: 'evento inválido' });
     }

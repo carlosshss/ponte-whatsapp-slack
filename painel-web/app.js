@@ -1231,6 +1231,9 @@ function leituraDoMarketplace(p, r) {
     pending: 'Pendente', handling: 'Em preparação', ready_to_ship: 'Pronto para envio', shipped: 'Enviado',
     delivered: 'Entregue', not_delivered: 'Entrega não concluída', approved: 'Aprovado',
     in_process: 'Em análise', rejected: 'Recusado', refunded: 'Reembolsado', charged_back: 'Contestação registrada', authorized: 'Autorizado' };
+  const acao = { pedido: p.id, registro: r.id };
+  const reembolsado = i?.pagamentos?.length && i.pagamentos.every((pagamento) => pagamento === 'refunded');
+  const encerrado = i && (i.situacao === 'cancelled' || reembolsado || (i.envio === 'delivered' && r.situacao !== 'devolucao_pendente'));
   const mostrar = (campo, valor) => valor ? el('div', {}, el('dt', {}, campo), el('dd', {}, valor)) : null;
   return dobra('pedido-loja-' + r.id, 'Situação informada pela loja',
     i ? el('dl', { class: 'indicadores' },
@@ -1238,7 +1241,13 @@ function leituraDoMarketplace(p, r) {
       mostrar('Pagamentos', (i.pagamentos || []).map((k) => estados[k]).filter(Boolean).join(' · ')),
       mostrar('Envio', estados[i.envio] || (i.existeEnvio ? 'Situação indisponível' : 'Envio ainda sem registro')),
       mostrar('Última consulta', quandoLeitura(i.em))) : null,
-    r.podeConsultarLoja ? botao('Consultar no Mercado Livre', { pedido: p.id, registro: r.id }, { rota: '/api/compras/pedido-loja' }) : null);
+    r.acompanharLoja ? vazio(r.falhouLoja ? 'A última consulta automática ficou indisponível. A situação acima é da leitura anterior.' :
+      'Acompanhamento automático ligado.') : null,
+    el('div', { class: 'botoes' },
+      r.podeConsultarLoja ? botao('Consultar no Mercado Livre', acao, { rota: '/api/compras/pedido-loja' }) : null,
+      r.acompanharLoja || (i && r.podeConsultarLoja && !encerrado) ?
+        botao(r.acompanharLoja ? 'Desligar acompanhamento' : 'Acompanhar atualizações da loja',
+          { ...acao, acao: 'acompanharPedidoLoja', ligado: !r.acompanharLoja }, { rota: '/api/compras' }) : null));
 }
 
 function prazoPedido(p, r) {
@@ -2718,15 +2727,20 @@ function abaAgenda(id) {
     const hora = i.tipo === 'lembrete' || i.tipo === 'agendada' ? i.hora || 'Sem horário' : '';
     const metadados = [data, hora, i.local, i.repete ? REPETICOES[i.repete] || 'Repete ' + i.repete : '', i.google ? 'Possui evento no Google Agenda' : ''].filter(Boolean);
     const acao = { id: i.id, revisao: i.revisao };
+    const estadosDeEnvio = { 'envio iniciado': 'Resultado do envio desconhecido', 'destinatário alterado': 'Destinatário alterado',
+      'destinatário não confirmado': 'Destinatário precisa de confirmação', enviando: 'Envio em andamento' };
     return el('article', { class: 'item agenda-registro', id: i.previsao ? null : 'agenda-registro-' + i.id, tabindex: '-1' },
       el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.texto), etiqueta(rotulos[i.tipo] || 'Compromisso', 'neutro')),
       el('p', { class: 'suave' }, metadados.join(' · ')),
-      i.situacao ? etiqueta(i.situacao === 'envio iniciado' ? 'Resultado do envio desconhecido' : 'Destinatário alterado', 'aviso') : null,
+      i.situacao ? etiqueta(estadosDeEnvio[i.situacao] || i.situacao, 'aviso') : null,
       i.previsao ? atalho('hoje/agenda/' + i.id, 'Abrir lembrete recorrente') :
       i.tipo === 'lembrete' ? el('div', {}, el('div', { class: 'botoes' },
         botao('Marcar como feito', { acao: 'agendaFeito', ...acao }, { rota: '/api/agenda' }),
         botao('Cancelar lembrete', { acao: 'agendaCancelar', ...acao }, { rota: '/api/agenda', pergunta: 'Cancelar o lembrete “' + i.texto + '”?' })),
-      dobra('agenda-editar-' + i.id, 'Editar lembrete', camposLembrete(i))) : null);
+      dobra('agenda-editar-' + i.id, 'Editar lembrete', camposLembrete(i))) :
+      i.tipo === 'agendada' && i.situacao !== 'enviando' ? botao(i.situacao ? 'Encerrar acompanhamento' : 'Cancelar agendamento',
+        { acao: 'agendaRetirarEnvio', ...acao }, { rota: '/api/agenda', extra: { disabled: erro },
+          pergunta: i.situacao ? 'Encerrar o acompanhamento desta mensagem?' : 'Cancelar este agendamento de envio?' }) : null);
   };
   const aviso = erro ? el('div', { class: 'cartao' }, vazio('Não consegui atualizar a agenda. Os registros abaixo são da última leitura.'), retry) : null;
   if (id) {

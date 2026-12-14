@@ -2172,7 +2172,8 @@ async function iniciarSlack() {
     try {
       const { criarReceptor } = require('./webhook');
       receptorPluggy = criarReceptor({
-        base: BASE, segredo: segredoPluggy, guardarCorpo: false, log,
+        base: BASE, segredo: [segredoPluggy, process.env.PONTE_PLUGGY_WEBHOOK_SECRET_PREVIOUS].filter(Boolean),
+        guardarCorpo: false, log,
         aoEvento: ({ assinaturaOk, evento, chaveIdempotencia }) => {
           if (assinaturaOk && /^(?:transactions?\/(?:created|updated|deleted)|item\/(?:created|updated))$/.test(evento)) {
             rotinas.solicitar('banco', chaveIdempotencia);
@@ -2190,6 +2191,8 @@ async function iniciarSlack() {
   compras = require('./compras').criarCompras({ base: BASE, estado, salvarEstado, extras, mercado, contas, google });
   rotinas.incluir('conciliacao-pedidos', { nome: 'Conciliação de pedidos', fila: 'finanças',
     intervalo: 15 * 60000, atraso: 4 * 60000, executar: () => compras.reconciliar() });
+  rotinas.incluir('acompanhar-pedidos-loja', { nome: 'Acompanhamento nas lojas', intervalo: 30 * 60000,
+    executar: () => compras.acompanharPedidosNaLoja() });
   rotinas.iniciar();
   agentes = require('./agentes').criarAgentes({ base: BASE, log });
   const diagnostico = require('./diagnostico-sistema').criarDiagnostico({

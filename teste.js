@@ -959,7 +959,8 @@ test('webhook: recebe evento só com token e confere a assinatura da Pluggy', as
   const { criarReceptor } = require('./webhook');
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-hook-'));
   const segredo = 'segredo-de-teste';
-  const r = criarReceptor({ base, porta: 0, segredo, log() {} });
+  const anterior = 'segredo-anterior-de-teste';
+  const r = criarReceptor({ base, porta: 0, segredo: [segredo, anterior], log() {} });
   try {
     const { porta, token } = await r.iniciar();
     const alvo = 'http://127.0.0.1:' + porta + '/pluggy?token=' + token;
@@ -968,6 +969,17 @@ test('webhook: recebe evento só com token e confere a assinatura da Pluggy', as
     const v1 = crypto.createHmac('sha256', segredo).update(t + '.' + corpo).digest('hex');
     const assinado = await fetch(alvo, { method: 'POST', headers: { 'content-type': 'application/json', 'x-pluggy-signature': 't=' + t + ',v1=' + v1 }, body: corpo });
     assert.equal(assinado.status, 200);
+    const expirado = String(Number(t) - 301);
+    const futuro = String(Number(t) + 301);
+    for (const hora of [expirado, futuro]) {
+      const assinatura = crypto.createHmac('sha256', segredo).update(hora + '.' + corpo).digest('hex');
+      const recusado = await fetch(alvo, { method: 'POST', headers: { 'x-pluggy-signature': 't=' + hora + ',v1=' + assinatura }, body: corpo });
+      assert.equal(recusado.status, 401);
+    }
+    const assinaturaAnterior = crypto.createHmac('sha256', anterior).update(t + '.' + corpo).digest('hex');
+    const repetido = await fetch(alvo, { method: 'POST', headers: { 'x-pluggy-signature': 't=' + t + ',v1=' + assinaturaAnterior }, body: corpo });
+    assert.equal(repetido.status, 200);
+    assert.equal((await repetido.json()).duplicado, true);
     const semAssinatura = await fetch(alvo, { method: 'POST', headers: { 'content-type': 'application/json', 'x-pluggy-signature': 't=' + t + ',v1=00' }, body: corpo });
     assert.equal(semAssinatura.status, 401);
     const tokenErrado = await fetch('http://127.0.0.1:' + porta + '/pluggy?token=errado', { method: 'POST', headers: { 'content-type': 'application/json' }, body: corpo });
