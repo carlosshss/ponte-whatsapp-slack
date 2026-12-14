@@ -16,7 +16,7 @@ const brl = (v) => (typeof v === 'number' || (typeof v === 'string' && /^-?\d+(?
 const curto = (s, n = 45) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 const diaMes = (iso) => typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : 'data indisponível';
 const iso = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
-const br = (s) => diaMes(s) + '/' + s.slice(0, 4);
+const br = (s) => diaMes(s) === 'data indisponível' ? 'data indisponível' : diaMes(s) + '/' + s.slice(0, 4);
 const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const MAX = 12; // o WhatsApp aceita 12 opções por enquete
@@ -378,7 +378,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     return 'desconhecido';
   }
   async function iniciarForm(nome, dados = {}, aviso = '', origem = porta) {
-    M.form = { nome, dados: { ...dados }, passo: 0, fixos: Object.keys(dados), id: Date.now().toString(36) + (++seq), em: Date.now(), origem, tentativa: 0, desfecho: null };
+    M.form = { nome, dados: { ...dados }, passo: 0, fixos: Object.keys(dados), id: Date.now().toString(36) + (++seq), em: Date.now(), origem, quem: f.identidadeMenu?.() || null, tentativa: 0, desfecho: null };
     pular();
     return perguntarPasso('', aviso);
   }
@@ -521,7 +521,14 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     const D = FORMS[F.nome];
     if (!D) { largar(); return comVolta('⌛ Esse pedido antigo não existe mais. Nada foi feito. Abra o menu de novo.', 'principal'); }
     if (situacaoDoPedido(F) === 'executando') return comVolta('⏳ Ainda estou terminando este pedido. Espere a resposta antes de tentar de novo.', D.pai || 'principal');
-    F.desfecho = 'executando'; F.desdeDesfecho = Date.now(); F.em = Date.now(); salvarEstado();
+    if (F.quem && f.identidadeMenu?.() !== F.quem) return 'A conversa original mudou. Nada foi executado.';
+    F.desfecho = 'executando'; F.desdeDesfecho = Date.now(); F.em = Date.now();
+    try {
+      if (salvarEstado(true) === false) throw new Error('gravação indisponível');
+    } catch {
+      F.desfecho = 'falhou'; F.motivo = 'armazenamento indisponível antes da execução';
+      return 'Armazenamento indisponível. Nada foi executado. Seus campos continuam no pedido; consulte *menu* antes de tentar novamente.';
+    }
     let r = null, erro = null;
     try {
       r = await D.fim(F.dados);
@@ -600,7 +607,8 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     esquecerFormInvalido();
     const T = idEnquete && M.telas[idEnquete];
     if (!T || !Object.prototype.hasOwnProperty.call(T.mapa, opcao)) return null;
-    if (T.quem && T.quem !== quem) return '⛔ Essa opção não pertence a esta conversa. Nada foi feito.';
+    if (T.quem && (T.quem !== quem || (f.identidadeMenu && f.identidadeMenu() !== T.quem))) return '⛔ Essa opção não pertence a esta conversa. Nada foi feito.';
+    if (M.form?.quem && M.form.quem !== quem) return 'Há um pedido de outra conversa. Nenhuma informação ou operação foi acessada.';
     if (Date.now() > prazoDe(T)) return comVolta('⌛ Esse pedido venceu (foi mostrado há tempo demais). Nada foi feito. Abra o menu de novo.', T.origem);
     const a = T.mapa[opcao];
     if (T.opcoesUsadas?.includes(opcao)) return 'Essa opção já foi usada. Escreva *menu* para abrir outra.';
@@ -672,10 +680,6 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     }
     if (a.nao) return comVolta('👍 Ok, deixei como está.', T.origem);
     if (a.fn && typeof f[a.fn] !== 'function') return 'Esta ação está indisponível agora. Nada foi executado. Abra *menu* para escolher outra opção.';
-    if (a.fn === 'corte') { // o corte segue com as próprias enquetes; se ele perguntou, não mando outra por cima
-      const antes = seqCorte; const r = await f.corte(...a.args);
-      return antes === seqCorte ? entregar(r, 'corte') : true;
-    }
     if (a.fn || a.cmd) {
       if (Date.now() - T.em > PRAZO_CONFIRMA) return 'Essa opção ficou antiga. Abra o menu novamente.';
       (T.opcoesUsadas ||= []).push(opcao);
@@ -684,6 +688,10 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       } catch { return 'Armazenamento indisponível. Não executei a operação. Abra o menu novamente após resolver a falha.'; }
       const origem = T.quem || quem || null;
       if (T.quem && f.identidadeMenu && f.identidadeMenu() !== T.quem) return 'A conversa original mudou. Nada foi executado.';
+      if (a.fn === 'corte') { // mesma proteção contra repetição das outras ações
+        const antes = seqCorte; const r = await f.corte(...(a.args || []));
+        return antes === seqCorte ? entregar(r, 'corte') : true;
+      }
       const r = a.fn ? await f[a.fn](...(a.args || [])) : await cmd(a.cmd, origem);
       return entregar(r, a.volta || T.origem);
     }
@@ -701,6 +709,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     const entrada = normalizarOpcao(t).replace(/[?!.,]+/g, ' ').replace(/\s+/g, ' ').trim();
     const n = entrada.replace(/^(voltar|pagina anterior|proxima pagina) do menu$/, '$1');
     const F = M.form;
+    if (F?.quem && (F.quem !== quem || (f.identidadeMenu && f.identidadeMenu() !== F.quem))) return 'Há um pedido de outra conversa. Nenhuma informação ou operação foi acessada.';
     if (n === 'opcoes' || n === 'menu texto' || /^opcao [a-f0-9]{8} \d{1,2}$/.test(n)) {
       const id = M.ultimaTela, T = M.telas[id];
       if (!T || !T.codigo || (T.quem && T.quem !== quem) || Date.now() > prazoDe(T)) return 'Menu indisponível ou vencido. Escreva *menu* para abrir outro.';
