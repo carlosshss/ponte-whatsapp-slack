@@ -219,7 +219,13 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
         return this.marcar('conflito', e.message, { ramo });
       },
       async falhou(e) {
-        comum.avisar('⚠️ *' + this.titulo + '* (' + i.quem + ') não entrou no ar: ' + (FALHA_DE_TESTE.test(e.message) ? 'quebrou testes que funcionavam' : 'a instalação não deu certo') + '. O trabalho continua guardado no Git.');
+        const falhouTeste = FALHA_DE_TESTE.test(e.message);
+        // O aplicador já devolve os nomes dos testes, não a saída bruta (que pode conter dados).
+        const nomes = falhouTeste ? String(e.message).split(/\r?\n/).filter(l=>/^✖\s+/.test(l))
+          .slice(0,5).map(l=>l.replace(/^✖\s+/,'').replace(/[\u0000-\u001f\u007f]/g,'').slice(0,150)) : [];
+        const detalhe = falhouTeste ? (nomes.length ? '\nTestes que falharam:\n'+nomes.map(n=>'• '+n).join('\n') :
+          '\nO relatório não trouxe nomes de testes. Confira os detalhes da fila de publicação.') : '';
+        comum.avisar('⚠️ *' + this.titulo + '* (' + i.quem + ') não entrou no ar: ' + (falhouTeste ? 'quebrou testes que funcionavam' : 'a instalação não deu certo') + '. O trabalho continua guardado no Git.'+detalhe);
         return this.marcar('falhou', String(e.message).slice(0, 1400));
       },
       esperar() { return this.marcar('fila', 'Aguardando o repositório ou outra publicação ficar disponível.', { tentarEm: agora() + 60000 }); },

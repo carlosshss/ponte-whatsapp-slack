@@ -6685,7 +6685,7 @@ test('fila: a mudança que quebra os testes sai do lote e as outras seguem', asy
     await e.p.ciclo();
     assert.equal(r.fila.pegar(ruim.id).situacao, 'falhou'); assert.equal(r.fila.pegar(boa.id).situacao, 'publicada');
     assert.equal(r.git('show', 'master:a.js') + r.git('show', 'master:b.js'), '1;2;');
-    assert.ok(r.recados().some((t) => /Ruim.*quebrou testes/.test(t)));
+    assert.ok(r.recados().some((t) => /Ruim.*quebrou testes/.test(t) && /Testes que falharam:[\s\S]*a/.test(t)));
   } finally { r.fim(); }
 });
 

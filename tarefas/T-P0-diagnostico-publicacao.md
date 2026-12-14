@@ -1,0 +1,3 @@
+# P0 — Diagnóstico da publicação recusada
+
+A notificação do publicador informa até cinco nomes de testes que o aplicador S20 já identificou, sem incluir a saída bruta da suíte. Mantém bloqueio de publicação e histórico. Caso a saída não tenha nomes, orienta consultar a fila. O aviso recebido sobre e1b8b2c não contém os nomes dos testes; a causa específica permanece sem confirmação até obter a saída de node fila-publicacao.js listar no S20. Nenhum teste foi desativado nem houve alteração de estado de produção. Aceite: simular recusa com nome de teste e confirmar nome na notificação, mantendo o candidato recusado.
