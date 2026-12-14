@@ -5,7 +5,11 @@ const dia = d => new Date(d.getFullYear(),d.getMonth(),d.getDate());
 const mais = (d,n) => { const x=dia(d); x.setDate(x.getDate()+n); return x; };
 const dinheiro = n => n.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const br = s => s.slice(8,10)+'/'+s.slice(5,7)+'/'+s.slice(0,4);
-const P = '(hoje|ontem|amanha|(?:essa|esta|nesta|nessa) semana|semana passada|proxima semana|(?:esse|este|neste|nesse) mes|mes passado|proximo mes|nos proximos (?:7 |sete )?dias|ate hoje)';
+const dataValida = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) &&
+  Number.isFinite(Date.parse(s+'T00:00:00Z')) && new Date(s+'T00:00:00Z').toISOString().slice(0,10) === s;
+const centavos = v => (typeof v === 'number' || (typeof v === 'string' && /^-?\d+(?:\.\d+)?$/.test(v.trim()))) &&
+  Number.isFinite(Number(v)) && Number.isSafeInteger(Math.round(Number(v)*100)) ? Math.round(Number(v)*100) : null;
+const P = '(hoje|ontem|amanha|(?:essa|esta|nesta|nessa) semana|semana passada|proxima semana|(?:esse|este|neste|nesse) mes|mes passado|proximo mes|nos proximos (?:7 |sete )?dias|nos ultimos (?:7 |sete )?dias|ate hoje)';
 function periodo(p,agora,tipo) {
   const h=dia(agora), semana=mais(h,-(h.getDay()+6)%7);
   let de=h,ate=h;
@@ -16,8 +20,10 @@ function periodo(p,agora,tipo) {
   else if(/semana/.test(p)) { de=semana; ate=mais(semana,6); }
   else if(p==='mes passado') { de=new Date(h.getFullYear(),h.getMonth()-1,1); ate=new Date(h.getFullYear(),h.getMonth(),0); }
   else if(p==='proximo mes') { de=new Date(h.getFullYear(),h.getMonth()+1,1); ate=new Date(h.getFullYear(),h.getMonth()+2,0); }
-  else if(/mes|ate hoje/.test(p)) { de=new Date(h.getFullYear(),h.getMonth(),1); ate=new Date(h.getFullYear(),h.getMonth()+1,0); }
+  else if(p==='ate hoje') { de=new Date(h.getFullYear(),h.getMonth(),1); }
+  else if(/mes/.test(p)) { de=new Date(h.getFullYear(),h.getMonth(),1); ate=new Date(h.getFullYear(),h.getMonth()+1,0); }
   else if(/proximos/.test(p)) ate=mais(h,6);
+  else if(/ultimos/.test(p)) de=mais(h,-6);
   if(tipo==='gastos' && ate>h) ate=h;
   if(de>ate) return {de:iso(de),ate:iso(ate),futuro:true};
   return {de:iso(de),ate:iso(ate)};
@@ -32,7 +38,7 @@ function interpretar(texto,ultimoTipo=null) {
   for(const [tipo,re] of regras) { const m=t.match(re); if(m)return {tipo,periodo:m[1]}; }
   if (/^(?:quanto (?:eu )?(?:posso|consigo|da pra|da para) gastar(?: ate (?:o )?fim (?:do|deste|desse) mes)?|quanto (?:me )?sobra (?:no|este|esse) mes|quanto (?:eu )?tenho livre)$/.test(t)) return { tipo: 'livre' };
   if (/^(?:o que (?:esta |ta )?faltando (?:em|na) casa|o que falta (?:em|na) casa|o que (?:preciso|tenho que) (?:repor|comprar) (?:pra|para) casa|lista de (?:compras|reposicao))$/.test(t)) return { tipo: 'reposicao' };
-  const m=['gastos','contas','agenda'].includes(ultimoTipo)&&t.match(new RegExp('^e '+P+'$'));
+  const m=['gastos','contas','agenda'].includes(ultimoTipo)&&t.match(new RegExp('^(?:e )?'+P+'$'));
   return m?{tipo:ultimoTipo,periodo:m[1]}:null;
 }
 const POR_PAGINA = 6;
@@ -55,31 +61,37 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
     c.pagina = Math.min(fim - 1, Math.max(0, c.pagina + delta));
     const de = c.pagina * POR_PAGINA;
     const fatia = todos.slice(de, de + POR_PAGINA);
-    const acoes = ['*detalhe 2* mostra o segundo item desta página'];
+    const acoes = ['*detalhe 1* mostra o primeiro item desta página'];
     if (c.pagina > 0) acoes.push('*página anterior*');
     if (c.pagina + 1 < fim) acoes.push('*mais detalhes*');
     return [`*Detalhes · ${c.titulo} · ${c.pagina + 1}/${fim}*`,
       ...fatia.map((item, i) => `${i + 1}. ${item.resumo}`),
-      ...(fatia.length > 1 ? [acoes.join(' · ')] : acoes.slice(1)),
+      acoes.join(' · '),
     ].join('\n');
   }
   function consultar(texto,origem=null) {
     const h = agora(), em = h.getTime();
     const t = limpar(texto).replace(/[?!.]+$/, '').trim();
     let anterior = origem ? contextos.get(origem) : null;
-    if (anterior && em - anterior.em >= 10 * 60000) { contextos.delete(origem); anterior = null; }
-    if (origem && /^(nova conversa|limpar contexto|esquecer conversa)$/.test(t)) contextos.delete(origem);
+    if (anterior && (em < anterior.em || em - anterior.em >= 10 * 60000)) { contextos.delete(origem); anterior = null; }
+    if (origem && /^(nova conversa|limpar contexto|esquecer conversa)$/.test(t)) {
+      contextos.delete(origem);
+      return null; // o fluxo conversacional também limpa sua própria memória
+    }
+    if (!anterior && /^(?:detalhes? [1-6]|pagina anterior|proxima pagina)$/.test(t)) {
+      return 'Não há uma lista recente nesta conversa. Faça a consulta novamente antes de escolher uma opção.';
+    }
     if (anterior) {
       if (/^(mais detalhes|ver detalhes|detalhes|proxima pagina)$/.test(t)) {
-        const delta = anterior.detalhesAbertos && t !== 'detalhes' ? 1 : 0;
+        const delta = anterior.detalhesAbertos && ['mais detalhes','proxima pagina'].includes(t) ? 1 : 0;
         anterior.detalhesAbertos = true;
         return pagina(anterior, delta);
       }
-      if (t === 'pagina anterior' && anterior.detalhesAbertos) return pagina(anterior, -1);
+      if (t === 'pagina anterior') return anterior.detalhesAbertos ? pagina(anterior, -1) : 'Abra a lista com *detalhes* primeiro.';
       if (anterior.detalhesAbertos) {
         const numero = t.match(/^detalhes? ([1-6])$/)?.[1];
-        const ordinal = ORDINAIS.indexOf(t.replace(/^e (?:o |a )?/, '').replace(/a$/, 'o'));
-        if (numero || (t.startsWith('e ') && ordinal >= 0)) {
+        const ordinal = ORDINAIS.indexOf(t.replace(/^(?:e )?(?:o |a )?/, '').replace(/a$/, 'o'));
+        if (numero || ordinal >= 0) {
           const pos = Number(numero || ordinal + 1) - 1;
           const item = anterior.itens?.[anterior.pagina * POR_PAGINA + pos];
           return item ? item.detalhe : 'Essa opção não está na página atual. Escreva *detalhes* para rever a lista.';
@@ -93,6 +105,7 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
       return livre?.() || 'A estimativa de disponibilidade está indisponível. Consulte o saldo do banco.';
     }
     if (c.tipo === 'reposicao') {
+      if (origem) contextos.delete(origem);
       const lista = estoque?.();
       if (!Array.isArray(lista)) return 'Estoque indisponível agora.';
       const grupos = [['acabou', 'Em falta'], ['acabando', 'Acabando']];
@@ -120,21 +133,25 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
     const guardar = (itens) => registrar(origem, { ...c, titulo, itens }, em);
     const dica = (itens) => origem && itens.length ? '\nEscreva *mais detalhes* para ver os registros.' : '';
     if(c.tipo==='gastos') {
-      const itens=l.filter(g=>g&&String(g.dia)>=p.de&&String(g.dia)<=p.ate&&Number.isFinite(Number(g.valor)));
+      const registros=l.filter(g=>g&&dataValida(g.dia)&&g.dia>=p.de&&g.dia<=p.ate);
+      const itens=registros.filter(g=>centavos(g.valor)!==null);
+      const ausentes=registros.length-itens.length;
       guardar([...itens].sort((a, b) => String(b.dia).localeCompare(String(a.dia))).map(g => {
         const nome = g.estab || g.desc || g.cat || 'Gasto registrado';
-        const resumo = [nome, dinheiro(Number(g.valor)), br(g.dia)].join(' · ');
+        const resumo = [nome, dinheiro(centavos(g.valor)/100), br(g.dia)].join(' · ');
         const fonte = g.banco ? 'Banco' : g.nota ? 'Nota fiscal' : 'Registro manual';
         return { resumo, detalhe: [resumo, [g.cat, fonte, g.cartao].filter(Boolean).join(' · ')].join('\n') };
       }));
       const cats=new Map();
       let total=0;
-      for(const g of itens){const v=Number(g.valor);total+=v;const k=String(g.cat||'Sem categoria');cats.set(k,(cats.get(k)||0)+v);}
-      const top=[...cats].sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,v])=>'• '+k+': '+dinheiro(v));
-      return '*Gastos registrados — '+intervalo+'*\n'+dinheiro(total)+' em '+itens.length+' lançamento(s).'+(top.length?'\n'+top.join('\n'):'\nNenhum gasto registrado nesse período.')+'\n_Registro consolidado disponível; não é todo o extrato bancário._'+dica(itens);
+      for(const g of itens){const v=centavos(g.valor);total+=v;const k=String(g.cat||'Sem categoria');cats.set(k,(cats.get(k)||0)+v);}
+      const top=[...cats].sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,v])=>'• '+k+': '+dinheiro(v/100));
+      const resumo=ausentes&&!itens.length?'Total indisponível':(ausentes?'Subtotal conhecido: ':'')+dinheiro(total/100)+' em '+itens.length+' lançamento(s).';
+      return '*Gastos registrados — '+intervalo+'*\n'+resumo+(top.length?'\n'+top.join('\n'):!ausentes?'\nNenhum gasto registrado nesse período.':'')+
+        (ausentes?'\n'+ausentes+' registro(s) sem valor válido; não incluídos no total.':'')+'\n_Registro consolidado disponível; não é todo o extrato bancário._'+dica(itens);
     }
     if(c.tipo==='agenda') {
-      const itens=l.filter(i=>{const q=new Date(i.quando);return Number.isFinite(q.getTime())&&iso(q)>=p.de&&iso(q)<=p.ate;}).sort((a,b)=>new Date(a.quando)-new Date(b.quando));
+      const itens=l.filter(i=>{if(!i||!i.quando)return false;const q=new Date(i.quando);return Number.isFinite(q.getTime())&&iso(q)>=p.de&&iso(q)<=p.ate;}).sort((a,b)=>new Date(a.quando)-new Date(b.quando));
       const linhas = itens.map((i) => {
         const q = new Date(i.quando);
         const quando = br(iso(q)) + (i.temHora !== false ? ' ' + q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ' · Sem horário');
@@ -144,14 +161,14 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
       guardar(linhas);
       return '*Agenda registrada — '+intervalo+'*\n'+(linhas.slice(0, 8).map((i) => '• ' + i.resumo).join('\n')||'Nenhum compromisso no período.')+(itens.length>8?'\n+'+(itens.length-8)+' registros.':'')+'\n_Agenda local; eventos não sincronizados podem estar ausentes._'+dica(itens);
     }
-    const itens=l.filter(i=>String(i.data)>=p.de&&String(i.data)<=p.ate).sort((a,b)=>String(a.data).localeCompare(String(b.data)));
-    const completo=itens.every(i=>typeof i.valor==='number'&&Number.isFinite(i.valor));
+    const itens=l.filter(i=>i&&dataValida(i.data)&&i.data>=p.de&&i.data<=p.ate).sort((a,b)=>a.data.localeCompare(b.data));
+    const completo=itens.every(i=>centavos(i.valor)!==null);
     const linhas = itens.map((i) => {
-      const resumo = [i.nome || 'Conta', br(i.data), Number.isFinite(i.valor) ? dinheiro(i.valor) : 'Valor indisponível'].join(' · ');
+      const resumo = [i.nome || 'Conta', br(i.data), centavos(i.valor)!==null ? dinheiro(centavos(i.valor)/100) : 'Valor indisponível'].join(' · ');
       return { resumo, detalhe: [resumo, i.n ? 'Conta nº ' + i.n : '', i.origem === 'chegou' ? 'Valor da fatura recebida' : 'Registro de contas da ponte'].filter(Boolean).join('\n') };
     });
     guardar(linhas);
-    return '*Contas em aberto — '+intervalo+'*\n'+(completo?dinheiro(itens.reduce((s,i)=>s+i.valor,0)):'Total indisponível')+' · '+itens.length+' registro(s).\n'+(linhas.slice(0, 8).map((i) => '• ' + i.resumo).join('\n')||'Nenhuma conta listada nesse período.')+(itens.length>8?'\n+'+(itens.length-8)+' registros.':'')+'\n_Lista do módulo de contas; faturas e financiamentos podem aparecer em separado._'+dica(itens);
+    return '*Contas em aberto — '+intervalo+'*\n'+(completo?dinheiro(itens.reduce((s,i)=>s+centavos(i.valor),0)/100):'Total indisponível')+' · '+itens.length+' registro(s).\n'+(linhas.slice(0, 8).map((i) => '• ' + i.resumo).join('\n')||'Nenhuma conta listada nesse período.')+(itens.length>8?'\n+'+(itens.length-8)+' registros.':'')+'\n_Lista do módulo de contas; faturas e financiamentos podem aparecer em separado._'+dica(itens);
   }
   return {consultar};
 }
