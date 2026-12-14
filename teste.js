@@ -8136,3 +8136,17 @@ test('P0 W09: resultado aguarda aviso já iniciado mesmo se o aviso falhar', asy
   assert.equal(item.respostasSemConfirmacao, 1);
   assert.equal(item.respostasAceitas, 1);
 });
+
+test('P0 W09: consulta bancária sem aceite explícito fica parcial', async () => {
+  const { criarAgente } = require('./agente');
+  const estado = {};
+  const agente = criarAgente({ cfg: {}, estado, salvarEstado() {}, log() {},
+    leituraBancaria: async () => 'Saldo fictício' });
+  const enviar = async () => ({ canal: 'avisos' });
+  agente.receberConsultaBancaria('saldo', 'banco-1', enviar, 'avisos:ficticio', () => true);
+  await new Promise(setImmediate);
+  const [item] = estado.pedidosDiretos.itens;
+  assert.equal(item.situacao, 'parcial');
+  assert.equal(item.respostasSemConfirmacao, 1);
+  assert.equal(item.primeiraRespostaEm, undefined);
+});

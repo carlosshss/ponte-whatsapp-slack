@@ -1467,7 +1467,7 @@ function criarAgente(d) {
         return { situacao: 'nao_executado' };
       }
       const r = await responder(texto);
-      return r === false || r?.entregue === false ? { situacao: 'parcial' } : undefined;
+      return respostaAceita(r) ? undefined : { situacao: 'parcial' };
     } finally {
       if (arquivosDePedidos && tarefa.sinal.aborted) {
         tarefa.arquivado(false);
