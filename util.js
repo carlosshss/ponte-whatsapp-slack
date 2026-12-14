@@ -840,6 +840,10 @@ function acaoDoPedido(j) {
     if (tipo === 'criar' && !texto) return null;
     return { acao: 'lembrete', tipo, texto, data, hora, umaVez: j.umaVez === true && !!hora, ...(Number.isInteger(id) && id > 0 ? { id } : {}) };
   }
+  if (j.acao === 'email_rascunho') {
+    const c = (k, n) => String(j[k] || '').replace(/\s+/g, ' ').trim().slice(0, n), empresa = c('empresa', 80), assunto = c('assunto', 120);
+    return empresa && assunto ? { acao: 'email_rascunho', empresa, assunto, pedido: c('pedido', 2000) || assunto } : null;
+  }
   if (j.acao === 'buscar_fatura') return { acao: 'buscar_fatura', conta: String(j.conta || '').slice(0, 30) };
   if (j.acao === 'corte') {
     const c = (k, n = 40) => String(j[k] || '').trim().slice(0, n), tipo = normalizarOpcao(c('tipo')), servico = normalizarOpcao(c('servico')).replace(/ (e|mais) |\s+/g, '+');
