@@ -7833,3 +7833,48 @@ test('P0 rodada 1: mesmo pedido atualizado não cria referência histórica dupl
   assert.equal(a.lerPedido('W1').resposta,'banana');
   assert.equal(b.lerPedido('W1'),null);
 });
+
+test('P0 rodada 2: formulário pertence à origem e não executa sem gravação durável',async()=>{
+  const estado={};let quem='avisos:a',falhar=false,efeitos=0,seq=0;
+  const menu=require('./menu').criarMenu({estado,salvarEstado:i=>!(i&&falhar),
+    perguntar:async()=> 't'+(++seq),cmd:async()=>true,
+    f:{identidadeMenu:()=>quem,acompanhar:()=>{efeitos++;return true;}}});
+  await menu.abrir('produtos');
+  const id=estado.menuAvisos.ultimaTela;
+  const opcao=Object.keys(estado.menuAvisos.telas[id].mapa).find(x=>x.includes('Acompanhar um produto'));
+  await menu.tocar(opcao,id,quem);
+  quem='avisos:b';
+  assert.match(await menu.texto('produto fictício',quem),/outra conversa/);
+  assert.equal(efeitos,0);
+  quem='avisos:a';falhar=true;
+  assert.match(await menu.texto('produto fictício',quem),/Nada foi executado/);
+  assert.equal(efeitos,0);
+  assert.equal(estado.menuAvisos.form.dados.nome,'produto fictício');
+});
+test('P0 rodada 2: ação especial de corte não aceita toque repetido ou origem alterada',async()=>{
+  const estado={};let quem='avisos:a',seq=0,efeitos=0;
+  const menu=require('./menu').criarMenu({estado,salvarEstado:()=>true,
+    perguntar:async()=> 't'+(++seq),cmd:async()=>true,
+    f:{identidadeMenu:()=>quem,corte:async()=>{efeitos++;return true;}}});
+  await menu.abrir('corte');
+  const id=estado.menuAvisos.ultimaTela;
+  const opcao=Object.keys(estado.menuAvisos.telas[id].mapa).find(x=>x.includes('O que está marcado'));
+  quem='avisos:b';
+  assert.match(await menu.tocar(opcao,id,'avisos:a'),/não pertence/);
+  quem='avisos:a';
+  await menu.tocar(opcao,id,quem);await menu.tocar(opcao,id,quem);
+  assert.equal(efeitos,1);
+});
+test('P0 rodada 2: expiração privada com falha de disco preserva fila até confirmar descarte',async(t)=>{
+  const {criarAvisos}=require('./avisos');
+  const antiga=process.env.PONTE_SENHA;process.env.PONTE_SENHA='senha-ficticia-de-teste';
+  t.after(()=>{if(antiga===undefined)delete process.env.PONTE_SENHA;else process.env.PONTE_SENHA=antiga;});
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:1000});
+  let falhar=false,envios=0;
+  const a=criarAvisos({base:require('os').tmpdir(),estado:{avisos:{ativo:false}},
+    salvarEstado:()=>!falhar,log(){},destino:()=> '200@c.us',fallback:async()=>{envios++;return true;}});
+  assert.equal(await a.enviar('Aviso fictício','banco',{imediato:true}),'em espera');
+  falhar=true;t.mock.timers.tick(24*60*60000);assert.equal(a.pendentes(),1);
+  falhar=false;t.mock.timers.tick(60000);assert.equal(a.pendentes(),0);
+  assert.equal(envios,0);
+});
