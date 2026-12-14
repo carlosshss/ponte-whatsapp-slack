@@ -171,7 +171,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
   const TELAS = {
     principal: { titulo: 'O que você quer ver?', itens: () => [
       v('💰 Dinheiro', 'dinheiro'), v('🧾 Contas de casa', 'contas'), v('📅 Agenda e lembretes', 'agenda'), v('💊 Saúde', 'saude'),
-      v('🛒 Mercado e compras', 'mercado'), v('✂️ Corte de cabelo', 'corte'), v('🗣️ Resolver com um contato', 'resolver'), v('💬 Empresas', 'empresas'), v('📰 Resumos', 'resumos'),
+      v('🛒 Mercado e compras', 'mercado'), v('✂️ Corte de cabelo', 'corte'), v('🗣️ Resolver com um contato', 'resolver'), v('💬 Empresas', 'empresas'), v('☀️ Hoje e resumos', 'resumos'),
       v('🔔 Avisos', 'avisos'), v('⚙️ Robô', 'robo')] },
 
     dinheiro: { titulo: '💰 Dinheiro', itens: () => [
@@ -242,12 +242,12 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     cobrar: { titulo: 'Cobrar quem?', pai: 'empresas', vazio: 'Nenhum contato ligado ao robô.', itens: () => lista('contatos').map((a) => sim(a, `Mandar mensagem para ${a} cobrando resposta?`, c('📣 Sim, cobrar ' + a, 'cobra ' + a, 'empresas'))) },
     reabrir: { titulo: 'Reabrir com quem?', pai: 'empresas', vazio: 'Nenhum contato ligado ao robô.', itens: () => lista('contatos').map((a) => sim(a, `Mandar mensagem para ${a} reabrindo o atendimento?`, c('↩️ Sim, reabrir ' + a, 'reabre ' + a, 'empresas'))) },
 
-    resumos: { titulo: '📰 Resumos', itens: () => [c('☀️ Resumo do dia', 'resumo do dia'), c('⏳ O que espera por mim', 'status'), c('👥 Grupos de hoje', 'grupos'), c('📧 Ler os e-mails', 'emails'), c('📈 Relatório da semana', 'relatorio'), c('🔬 Pesquisas', 'pesquisas')] },
+    resumos: { titulo: '☀️ Hoje e resumos', itens: () => [c('☀️ Resumo do dia', 'resumo do dia'), c('📅 Agenda de hoje', 'agenda hoje'), c('💸 Contas de hoje', 'o que vence hoje'), c('⏳ O que espera por mim', 'status'), c('👥 Grupos de hoje', 'grupos'), c('📧 Ler os e-mails', 'emails'), c('📈 Relatório da semana', 'relatorio'), c('🔬 Pesquisas', 'pesquisas')] },
 
-    avisos: { titulo: '🔔 Avisos', itens: () => [v('🎚️ Ligar ou desligar', 'tipos'), c('🔔 Ligar todos', 'avisos todos ligar'), sim('🔕 Desligar todos', 'Desligar todos os avisos? Só os seus lembretes continuam.', c('🔕 Sim, desligar todos', 'avisos todos desligar')), v('🌙 Não perturbe', 'silencio')] },
+    avisos: { titulo: '🔔 Avisos', itens: () => [c('📊 Estado da entrega de avisos', 'avisos status'), v('🎚️ Ligar ou desligar', 'tipos'), c('🔔 Ligar todos', 'avisos todos ligar'), sim('🔕 Desligar todos', 'Desligar todos os avisos? Só os seus lembretes continuam.', c('🔕 Sim, desligar todos', 'avisos todos desligar')), v('🌙 Não perturbe', 'silencio')] },
     tipos: { titulo: 'Toque no aviso para ligar ou desligar', pai: 'avisos', itens: () => lista('tiposAviso').map((t) => c(`${t.ligado ? '🔔 Ligado' : '🔕 Desligado'}: ${curto(t.nome, 70)}`, `${t.ligado ? 'desligar' : 'ligar'} aviso ${t.chave}`)) },
 
-    robo: { titulo: '⚙️ Robô', itens: () => [c('📊 Situação', 'status'), c('🤖 Quem está respondendo', 'ia status'), sim('DeepSeek responde tudo', 'Passar todas as respostas para o DeepSeek?', c('Sim, DeepSeek assume', 'ia assumir')), c('Claude volta a responder', 'ia voltar'), c('🪙 Uso das IAs', 'uso'), c('📋 Pedidos recentes', 'pedidos whatsapp'), c('⏳ Pedidos ativos', 'pedidos ativos'), v('💬 O que eu escrevo', 'opcoes')] },
+    robo: { titulo: '⚙️ Robô', itens: () => [c('📊 Situação', 'status'), c('🤖 Quem está respondendo', 'ia status'), sim('DeepSeek responde tudo', 'Passar todas as respostas para o DeepSeek?', c('Sim, DeepSeek assume', 'ia assumir')), c('Claude volta a responder', 'ia voltar'), c('🪙 Uso das IAs', 'uso'), c('📋 Pedidos recentes', 'pedidos whatsapp'), c('⏳ Pedidos ativos', 'pedidos ativos'), c('⏱️ Desempenho dos pedidos', 'desempenho whatsapp'), c('⏱️ Desempenho das consultas', 'desempenho consultas'), v('💬 O que eu escrevo', 'opcoes')] },
     opcoes: { titulo: 'Toque para ligar ou desligar', pai: 'robo', itens: () => lista('opcoes').map((o) => c(`${o.ligado ? '✅ Ligado' : '⬜ Desligado'}: ${curto(o.nome, 70)}`, `${o.ligado ? 'desligar' : 'ligar'} ${o.chave}`)) },
   };
   const partes = (id) => { const [k, ...r] = String(id).split(':'); return TELAS[k] ? { k, T: TELAS[k], a: r.join(':') } : { k: 'principal', T: TELAS.principal, a: '' }; };
@@ -712,7 +712,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       return tocar(opcao, id, quem);
     }
     if (!F) {
-      const atalhos = { principal: 'principal', dinheiro: 'dinheiro', compras: 'mercado', mercado: 'mercado', casa: 'contas', agenda: 'agenda', contatos: 'resolver', avisos: 'avisos', sistema: 'robo', robo: 'robo', saude: 'saude', resumos: 'resumos', empresas: 'empresas' };
+      const atalhos = { principal: 'principal', hoje: 'resumos', ia: 'robo', dinheiro: 'dinheiro', compras: 'mercado', mercado: 'mercado', casa: 'contas', agenda: 'agenda', contatos: 'resolver', avisos: 'avisos', sistema: 'robo', robo: 'robo', saude: 'saude', resumos: 'resumos', empresas: 'empresas' };
       // Apenas navegação: nunca seleciona comando, confirmação ou formulário por texto genérico.
       if (/^(voltar|pagina anterior|proxima pagina)$/.test(n)) {
         const T = M.telas[M.ultimaTela];
