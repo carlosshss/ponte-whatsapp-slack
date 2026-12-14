@@ -94,6 +94,7 @@ try {
   return;
 }
 
+const statusEstado = () => armazenamentoEstado.status();
 let timerEstado = null;
 function salvarEstado(imediato = false) {
   if (imediato) {
@@ -515,6 +516,7 @@ function iniciarServidorLocal() {
     };
     if (url.pathname === '/status') {
       return responder(200, {
+        dados: statusEstado(),
         whatsapp: waPronto ? 'conectado' : 'desconectado',
         numero: meuNumero(),
         precisaLogin: !waPronto,
@@ -1936,6 +1938,7 @@ async function iniciarSlack() {
     },
     // voto numa enquete de aviso: vira o mesmo comando digitado
     aoVotar: async (opcao, idEnquete, quem) => {
+      if (!statusEstado().gravavel) return 'A gravação de dados está indisponível. Confira o diagnóstico no painel.';
       if (menu) { const rt = await menu.tocar(opcao, idEnquete, quem); if (rt) { acompanhamento?.registrar(rt); return rt; } } // telas do menu (menu.js)
       const lb = compromissos ? compromissos.tocar(opcao, idEnquete) : null; // aviso de lembrete: Já fiz, Mudar o dia ou Cancelar
       if (lb) return lb.mudar ? (menu ? menu.mudarLembrete(lb.mudar) : 'O robô ainda está ligando. Toque de novo em um minuto.') : lb;
@@ -1967,6 +1970,7 @@ async function iniciarSlack() {
     // mensagens do dono para o número de avisos: calorias (foto, áudio, texto), produto no mercado e comandos
     aoReceber: async function receberAviso(msg, responderDireto) {
       if (!responderDireto.autorizado()) return null;
+      if (!statusEstado().gravavel) return 'Os pedidos estão pausados porque o armazenamento está indisponível. Confira o painel.';
       const corpo = String(msg.body || '').trim();
       if (msg.isForwarded || msg._data?.isForwarded) {
         return 'Recebi o encaminhamento. Para pedir uma ação, escreva o pedido em uma nova mensagem e cite o encaminhamento como referência.';
@@ -2096,7 +2100,7 @@ async function iniciarSlack() {
       return midia('refeicao', (r) => bemestar.registrarTexto(texto.replace(/^(comi|calorias?)\s+/i, ''), r.autorizado));
     },
   });
-  const rotinas = require('./agendador').criarAgendador({ estado, salvarEstado, log });
+  const rotinas = require('./agendador').criarAgendador({ estado, salvarEstado, log, gravavel: () => statusEstado().gravavel });
   const avisarIntegracao = (texto, tipo) => avisos.enviar(texto, tipo, { imediato: !waPronto });
   const avisar = async (texto, tipo, opcoesEnvio) => { if (!waPronto) throw new Error('WhatsApp desconectado'); return avisos.enviar(texto, tipo, opcoesEnvio); };
   lembretes = require('./lembretes').criarLembretes({
@@ -2273,7 +2277,7 @@ async function iniciarSlack() {
       throw new Error('IA indisponível nesta máquina');
     };
     require('./painel').criarPainel({
-      agentes, rotinas: rotinas.listar, diagnostico: diagnostico.ler, integracoes,
+      agentes, rotinas: rotinas.listar, diagnostico: diagnostico.ler, integracoes, statusEstado,
       base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista: () => (melhorias ? melhorias.lista() : []),
       aoMelhoria: (acao, id, texto) => (melhorias ? melhorias.peloPainel(acao, id, texto) : null),
       aoReiniciar: () => { log('Reinício pedido no painel'); return reiniciarSeguro('pedido no painel', (t) => agente.avisarNoGrupo(t)); },
