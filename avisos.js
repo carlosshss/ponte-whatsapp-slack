@@ -228,13 +228,14 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
   const pendentes = new Map(); // id -> { id, texto, tentativas, timer, enviando }
   // Não persistir texto privado sem criptografia. O arquivo fica no estado local cifrado.
   function salvarPendentes() {
-    if (!process.env.PONTE_SENHA) return;
+    if (!process.env.PONTE_SENHA) return false;
     try {
       const { cifrar } = require('./cripto');
-      const dados = [...pendentes.values()].map(({ id, texto, alvo, expira, tentativas }) => ({ id, texto, alvo, expira, tentativas }));
+      const dados = [...pendentes.values()].map(({ id, texto, alvo, expira, tentativas, enviando }) => ({ id, texto, alvo, expira, tentativas, enviando: !!enviando }));
       A.pendentesCifrados = cifrar(Buffer.from(JSON.stringify(dados)), process.env.PONTE_SENHA).toString('base64');
       salvarEstado();
-    } catch { log('! avisos: persistência cifrada da fila indisponível'); }
+      return true;
+    } catch { log('! avisos: persistência cifrada da fila indisponível'); return false; }
   }
   function restaurarPendentes() {
     if (!A.pendentesCifrados || !process.env.PONTE_SENHA) return;
@@ -244,8 +245,11 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
       if (!Array.isArray(dados)) throw new Error('fila inválida');
       for (const p of dados) {
         if (!p || typeof p.texto !== 'string' || typeof p.alvo !== 'string' || p.id !== identificador(p.alvo + '\n' + p.texto) || !Number.isFinite(p.expira) || p.expira <= Date.now() || !Number.isInteger(p.tentativas) || p.tentativas < 0 || p.tentativas >= MAX_REENVIOS) continue;
+        // Um envio interrompido pode já ter sido aceito pelo WhatsApp. Não repetir sem evidência.
+        if (p.enviando) { registrarEntrega('desconhecido',['outros'],true); continue; }
         pendentes.set(p.id, { ...p, timer: null, enviando: false });
       }
+      salvarPendentes();
     } catch { log('! avisos: não foi possível restaurar a fila cifrada'); }
   }
   const MAX_REENVIOS = 3;
@@ -305,6 +309,11 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
     // canal fora do ar: espera o `onPronto` ou confere de novo em 15 min (sem gastar as 3 tentativas de envio)
     if (!(estaPronto() && destino() && cli)) return agendarReenvio(p, 15 * MINUTO);
     p.enviando = true;
+    if (process.env.PONTE_SENHA && !salvarPendentes()) {
+      p.enviando = false;
+      agendarReenvio(p, 15 * MINUTO);
+      return;
+    }
     try {
       // prazo novo a cada tentativa: o reenvio não herda o prazo (já vencido) do primeiro envio
       await enviarPeloNumero(p.texto, Math.min(p.expira, Date.now() + MINUTO), p.alvo);
@@ -314,6 +323,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
       log('avisos: aviso privado em espera entregue no reenvio.');
     } catch (e) {
       p.tentativas += 1;
+      p.enviando = false;
       salvarPendentes();
       log(`! avisos: reenvio falhou (${e.message}).`);
       if (p.tentativas < MAX_REENVIOS) agendarReenvio(p);
