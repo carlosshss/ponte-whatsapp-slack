@@ -13,7 +13,7 @@ const limparProduto = (x, max) => String(x ?? '').replace(/[\u0000-\u001f*_~\x60
 /** Quando o pedido saiu: "às 09:12" se foi hoje, senão "em 12/12/2026". */
 const quandoPedido = (ts) => { if (!ts) return ''; const d = new Date(ts); return diaISO(d) === diaISO() ? 'às ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'em ' + d.toLocaleDateString('pt-BR'); };
 
-function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, contas = null, banco = null, financas = null, busca = null, problemas = () => [] }) {
+function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, contas = null, banco = null, financas = null, busca = null, problemas = () => [], mostrarGastosParecidos = () => false }) {
   const gastosSemCategoria = () => ((estado.extras && estado.extras.gastos) || []).filter((g) => g.banco && g.valor > 0 && g.cat === 'outros' && !g.confirmado && g.dia >= diaISO(new Date(Date.now() - 35 * 86400000)));
 
   const chaveLoja = (g) => String(g.estab || '#' + g.id).toLowerCase();
@@ -44,6 +44,10 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     const o = [], h = diaISO();
     if (d.estacao && d.estacao.ok === false) o.push({ icone: '🔴', titulo: 'WhatsApp fora do ar', texto: 'O robô não está conseguindo falar com o WhatsApp.', acoes: [{ rotulo: 'Ver situação', aba: 'robo' }] });
     else if (d.estacao && d.estacao.ok && !d.estacao.pronto) o.push({ icone: '🟠', titulo: 'WhatsApp desconectado', texto: 'Se não voltar em alguns minutos, pode precisar ler o QR code de novo.', acoes: [{ rotulo: 'Ver situação', aba: 'robo' }] });
+    if (mostrarGastosParecidos()) {
+      const { despesasParecidas } = require('./sugestoes-financeiras');
+      o.push(...despesasParecidas(estado.extras?.gastos || []));
+    }
     for (const p of problemas()) o.push({ icone: '🟠', titulo: p.titulo, texto: p.texto, acoes: [] });
     if (d.livre && d.livre.livre < 0) o.push({ icone: '🔴', titulo: `Faltam ${brl(-d.livre.livre)} para cobrir tudo`, texto: 'O que está em conta e guardado hoje não paga todas as contas em aberto e as próximas faturas. Não contei o que ainda vai entrar.', acoes: [{ rotulo: 'Ver', aba: 'dinheiro' }] });
     for (const q of d.duvidas || []) o.push({ icone: '❓', titulo: `O dinheiro com ${q.nome} é da casa?`, texto: `Nos últimos meses você recebeu ${brl(q.entrou)} e mandou ${brl(q.saiu)}. Se for da casa, conto só a diferença.`, acoes: [{ rotulo: 'Sim, é da casa', corpo: { acao: 'contaNossa', nome: q.nome, sim: true } }, { rotulo: 'Não', corpo: { acao: 'contaNossa', nome: q.nome, sim: false } }] });

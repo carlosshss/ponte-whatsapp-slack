@@ -162,8 +162,10 @@ const secao = (id, titulo, ...itens) => el('section', { class: 'secao', id, 'ari
   el('h2', { id: id + '-titulo', tabindex: '-1' }, titulo), ...itens);
 const cabecalho = (titulo, detalhe) => el('div', { class: 'titulo-pagina' }, el('h1', { tabindex: '-1' }, titulo), detalhe ? el('p', { class: 'suave' }, detalhe) : null);
 
+let exigeSegundoFator = false;
 function telaLogin(semSenha, msg) {
   const senha = el('input', { type: 'password', name: 'senha', autocomplete: 'current-password', required: true });
+  const codigo = exigeSegundoFator ? el('input', { type: 'text', name: 'codigo', autocomplete: 'one-time-code', inputmode: 'numeric', pattern: '[0-9]{6}', maxlength: 6, required: true }) : null;
   const entrar = el('button', { class: 'on', type: 'submit', disabled: semSenha }, 'Entrar');
   const erro = el('p', { class: 'erro', role: 'alert', hidden: !msg }, msg);
   raiz.replaceChildren(el('main', { class: 'entrada' }, el('div', { class: 'entrar cartao' }, marcaPainel(),
@@ -176,7 +178,7 @@ function telaLogin(semSenha, msg) {
       entrar.textContent = 'Entrando…';
       erro.hidden = true;
       try {
-        await api('/api/login', { senha: senha.value });
+        await api('/api/login', { senha: senha.value, codigo: codigo?.value });
         senha.value = '';
         await iniciar();
       } catch (e) {
@@ -188,7 +190,7 @@ function telaLogin(semSenha, msg) {
         entrar.disabled = false;
         entrar.textContent = 'Entrar';
       }
-    } }, el('label', {}, 'Senha do painel', senha), entrar, erro))));
+    } }, el('label', {}, 'Senha do painel', senha), codigo ? el('label', {}, 'Código do autenticador', codigo) : null, entrar, erro))));
   if (msg) senha.focus();
 }
 
@@ -240,7 +242,7 @@ function abaHoje(d, parte, id) {
   const acaoDe = (a, i) => {
     const classe = i ? 'bt' : 'bt on';
     if (a.link) return linkExterno(a.link, a.rotulo, classe) || atalho('casa/precos', 'Ver preços');
-    if (a.aba) return atalho(destino(a), a.rotulo, classe);
+    if (a.aba) return atalho(a.destino || destino(a), a.rotulo, classe);
     return botao(a.rotulo, a.corpo, { classe: i ? '' : 'on', depois: a.depois === 'casa' ? 'casa/precos' : a.depois });
   };
   const grupos = new Map(['Prioridade', 'Dinheiro', 'Casa', 'Melhorias', 'Outros avisos'].map((titulo) => [titulo, []]));
@@ -2388,7 +2390,9 @@ function abaTarefas(d) {
   const linhas = itens.map(t => ({ termo: [t.id,t.titulo,t.origem,ROTULO_TAREFA[t.situacao] || t.situacao].join(' '), tipo: t.ativo ? 'ativas' : 'historico',
     no: el('article',{class:'item'},el('div',{class:'linha'},el('strong',{},t.titulo || t.id),etiqueta(ROTULO_TAREFA[t.situacao] || t.situacao,t.ativo?'aviso':'neutro')),
       el('p',{class:'suave'},[t.origem,t.id,t.em ? quandoLeitura(t.em):''].filter(Boolean).join(' · ')),
-      t.proximo ? el('p',{class:'suave'},t.proximo):null,t.destino ? atalho(t.destino,'Abrir melhoria'):null) }));
+      t.proximo ? el('p',{class:'suave'},t.proximo):null,t.destino ? atalho(t.destino,'Abrir melhoria'):null,
+    t.origem === 'WhatsApp' && t.situacao === 'fila' ? botao('Cancelar pedido', { id: t.id }, { rota: '/api/tarefas/cancelar',
+      pergunta: 'Cancelar o pedido ' + t.id + ' antes da execução?' }) : null) }));
   return [cabecalho('Central de tarefas','Pedidos do WhatsApp, pesquisas e melhorias em um único lugar.'),
     el('div',{class:'botoes'},atalho('hoje','Voltar para Hoje')),
     el('div',{class:'resumo-areas'},resumoArea('hoje/tarefas','Em andamento',quantidade(itens.filter(t=>t.ativo).length,'tarefa','tarefas'),'Inclui pedidos aguardando decisão'),resumoArea('hoje/tarefas','Histórico',quantidade(itens.filter(t=>!t.ativo).length,'registro','registros'),'Resultados recentes')),
@@ -2633,6 +2637,7 @@ async function iniciar() {
   aplicarTema(temaSalvo());
   try {
     const s = await api('/api/sessao');
+    exigeSegundoFator = !!s.segundoFator;
     if (!s.logado) return abrirLogin('', s.semSenha);
     csrf = s.csrf;
     await carregar();

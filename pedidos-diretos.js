@@ -64,6 +64,17 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
       void bombear();
     });
   }
+  function cancelarItem(item) {
+    if (!item || item.situacao !== 'fila') return false;
+    const pos = fila.findIndex((j) => j.item === item);
+    if (pos < 0) return false;
+    const [j] = fila.splice(pos, 1);
+    clearTimeout(j.timer);
+    marcar(item, 'cancelado');
+    j.ok(null);
+    return true;
+  }
+
   function comando(texto, canal) {
     const t = String(texto || '').normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase().replace(/[?!.]+$/, '');
     if (/^(ajuda whatsapp|como usar whatsapp)$/.test(t)) return '*O que posso fazer pelo WhatsApp*\n\n*Consultas*\n• quanto gastei hoje?\n• o que vence esta semana?\n• agenda de amanhã (ou agenda amanhã)\n\n*Tarefas*\n• pedidos whatsapp — acompanhar\n• pedido Wn — consultar\n• cancelar pedido Wn — cancelar antes de iniciar\n• pesquisas — relatórios em andamento\n\n*Documentos e conversa*\n• envie arquivo com legenda ler, resumir, investigar ou guardar\n• nova conversa — limpar contexto recente\n• autorizações pendentes — conferir exclusões\n\n*Menus*\n• menu dinheiro, menu compras, menu agenda\n• opções — alternativa por texto\n\nVocê também pode escrever naturalmente. Algumas operações exigem autorização explícita.';
@@ -76,12 +87,9 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     if (!item) return 'Não encontrei esse pedido nesta conversa.';
     if (m[1] === 'pedido' || m[1].startsWith('status')) return linha(item);
     if (item.situacao !== 'fila') return linha(item) + '\nSó é possível cancelar antes de iniciar. Confira o resultado antes de repetir.';
-    const pos = fila.findIndex((j) => j.item === item);
-    if (pos < 0) return 'Não foi possível confirmar o cancelamento.';
-    const [j] = fila.splice(pos, 1);
-    clearTimeout(j.timer); marcar(item, 'cancelado'); j.ok(null);
+    if (!cancelarItem(item)) return 'Não foi possível confirmar o cancelamento.';
     return '✅ Pedido *' + item.id + '* cancelado antes de executar.';
   }
-  return { adicionar, comando };
+  return { adicionar, comando, cancelarPeloPainel: (id) => cancelarItem(E.itens.find((i) => i.id === id)) };
 }
 module.exports = { criarPedidosDiretos, ROTULO_TIPO };

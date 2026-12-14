@@ -76,3 +76,9 @@ As quatro pesquisas usam as páginas oficiais e o estoque de ofertas observado p
 
 - M09: autorizações de exclusão no número de avisos persistem cifradas com PONTE_SENHA. A confirmação é consumida no disco antes da execução. O canal e a revisão do registro continuam vinculados.
 - M08: preferências explícitas do chat do painel ficam cifradas, com inclusão, edição e remoção. Os três motores de chat recebem até três preferências relacionadas a palavras do pedido atual.
+
+## Ações de rotina e segurança
+
+- M04: segundo fator TOTP opcional configurado por `PONTE_PAINEL_TOTP` no S20. A senha e o código usam o mesmo controle de tentativas. Um código aceito tem uso único enquanto o painel está em execução.
+- M06: pedidos em fila no WhatsApp podem ser cancelados pela Central de tarefas. Se a execução já começou, a tela devolve a situação atual da fila.
+- M18: a preferência `gastos-parecidos` mostra em Hoje lançamentos bancários distintos com o mesmo valor, data, cartão e estabelecimento. Os atalhos abrem os lançamentos para conferência, sem dar baixa nem mudar a classificação.

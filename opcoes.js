@@ -3,6 +3,7 @@
 const OPCOES = {
   ocr: { padrao: false, nome: 'mostrar a leitura (OCR) de fotos e PDFs no grupo', alias: ['ocr', 'leitura', 'leituras'] },
   status: { padrao: false, nome: 'mensagens de andamento ("Lendo a imagem...", "Analisando seu pedido...")', alias: ['status', 'andamento', 'progresso'] },
+  gastosParecidos: { padrao: false, nome: 'dicas de despesas parecidas em Hoje', alias: ['gastos-parecidos', 'duplicidades'] },
   detalhes: { padrao: false, nome: 'detalhes longos nas respostas de pesquisa e notas (listas completas)', alias: ['detalhes', 'detalhe'] },
 };
 

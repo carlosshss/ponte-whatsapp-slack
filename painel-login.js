@@ -8,7 +8,42 @@ const LIMITE_ORIGEM = 5;
 const LIMITE_GLOBAL = 50;
 const MINUTO = 60000;
 
-function criarLogin({ log = () => {}, agora = Date.now } = {}) {
+function chaveTotp(texto) {
+  const alfabeto = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const t = String(texto).toUpperCase().replace(/\s+/g, '').replace(/=+$/, '');
+  if (!/^[A-Z2-7]{16,128}$/.test(t)) return null;
+  let acumulado = 0, bits = 0;
+  const bytes = [];
+  for (const letra of t) {
+    acumulado = (acumulado << 5) | alfabeto.indexOf(letra);
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((acumulado >>> bits) & 255);
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+function conferirTotp(chave, codigo, em, ultimo) {
+  if (!chave || !/^\d{6}$/.test(String(codigo || ''))) return null;
+  const janela = Math.floor(em / 30000);
+  for (const passo of [janela, janela - 1, janela + 1]) {
+    if (passo <= ultimo || passo < 0) continue;
+    const contador = Buffer.alloc(8);
+    contador.writeBigUInt64BE(BigInt(passo));
+    const digest = crypto.createHmac('sha1', chave).update(contador).digest();
+    const offset = digest.at(-1) & 15;
+    const esperado = String((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, '0');
+    if (crypto.timingSafeEqual(Buffer.from(esperado), Buffer.from(String(codigo)))) return passo;
+  }
+  return null;
+}
+
+function criarLogin({ log = () => {}, agora = Date.now, totp = null } = {}) {
+  const chave = totp ? chaveTotp(totp) : null;
+  if (totp && !chave) log('! painel: configuração do segundo fator inválida');
+  let ultimoCodigo = -1;
   const falhas = new Map();
   const origensAtivas = new Set();
   let janela = 0;
@@ -36,11 +71,16 @@ function criarLogin({ log = () => {}, agora = Date.now } = {}) {
     return { terminar: () => origensAtivas.delete(ip) };
   }
 
-  async function validar(ip, senha, reg) {
+  async function validar(ip, senha, reg, codigo) {
     let valido = false;
     if (typeof senha === 'string' && senha.length <= 200 && typeof reg.salt === 'string' && /^[a-f\d]{128}$/i.test(reg.hash)) {
       const recebido = await derivar(senha, reg.salt, 64, opcoes);
       valido = crypto.timingSafeEqual(recebido, Buffer.from(reg.hash, 'hex'));
+    }
+    if (valido && totp) {
+      const passo = conferirTotp(chave, codigo, agora(), ultimoCodigo);
+      valido = passo !== null;
+      if (valido) ultimoCodigo = passo;
     }
     if (valido) {
       falhas.delete(ip);
@@ -54,7 +94,7 @@ function criarLogin({ log = () => {}, agora = Date.now } = {}) {
     return false;
   }
 
-  return { iniciar, validar, limpar };
+  return { iniciar, validar, limpar, segundoFator: !!totp };
 }
 
 module.exports = { criarLogin };

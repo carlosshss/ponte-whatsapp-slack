@@ -24,14 +24,14 @@ function conferirSenha(senha, reg) {
 }
 
 const fluxo = require('./fluxo');
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, integracoes = () => [], memoria = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
+function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, integracoes = () => [], memoria = null, cancelarTarefa = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const catalogoDocumentos = require('./painel-documentos').criarCatalogo({base,estado});
   const PASTA = path.join(base, 'painel-web');
   const chats = require('./chats').criarChats({ base, perguntar: perguntarIA, editar: edicoesChat?.editar, log });
   const redeLocal = host !== '127.0.0.1' && host !== 'localhost' && host !== '::1';
   const sessoes = new Map(); // id -> { csrf, criada, ultima }
-  const login = criarLogin({ log });
+  const login = criarLogin({ log, totp: process.env.PONTE_PAINEL_TOTP });
   const auditoria = require('./auditoria-painel').criarAuditoria({ estado, salvarEstado, log });
   let servidor = null;
   const lerSenha = () => { try { return JSON.parse(fs.readFileSync(ARQ_SENHA, 'utf8')); } catch { return null; } };
@@ -356,7 +356,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       try {
         let corpo;
         try { corpo = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
-        if (!await login.validar(ip, corpo?.senha, reg)) return json(res, 401, { erro: 'Senha incorreta.' });
+        if (!await login.validar(ip, corpo?.senha, reg, corpo?.codigo)) return json(res, 401, { erro: login.segundoFator ? 'Senha ou código incorreto. Use um código atual do autenticador.' : 'Senha incorreta.' });
         const anterior = cookieDe(req);
         if (anterior) sessoes.delete(anterior);
         const id = crypto.randomBytes(32).toString('hex'), csrf = crypto.randomBytes(24).toString('hex');
@@ -368,7 +368,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       }
     }
     const s = sessaoDe(req, reg);
-    if (url.pathname === '/api/sessao') return json(res, 200, { logado: !!s, csrf: s ? s.csrf : null, semSenha: !reg });
+    if (url.pathname === '/api/sessao') return json(res, 200, { logado: !!s, csrf: s ? s.csrf : null, semSenha: !reg, segundoFator: login.segundoFator });
     if (!s) return json(res, 401, { erro: 'entre com a senha' });
     if (url.pathname === '/api/sair' && req.method === 'POST') {
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
@@ -388,6 +388,14 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     if (gastoId && req.method === 'GET') {
       const g = (estado.extras?.gastos || []).find((i) => i && String(i.id) === gastoId && Number.isFinite(Number(i.valor)));
       return g ? json(res, 200, { gasto: exposicaoGasto(g) }) : json(res, 404, { erro: 'Gasto indisponível.' });
+    }
+    if (url.pathname === '/api/tarefas/cancelar' && req.method === 'POST') {
+      if (!cancelarTarefa) return json(res, 503, { erro: 'Fila do WhatsApp indisponível.' });
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      let c;
+      try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      if (!c || !cancelarTarefa(c.id)) return json(res, 409, { erro: 'O pedido saiu da fila. Confira a situação antes de repetir.' });
+      return json(res, 200, { ok: true, texto: 'Pedido cancelado antes da execução.' });
     }
     if (url.pathname === '/api/memoria') {
       if (!memoria) return json(res, 503, { erro: 'Memória indisponível.' });

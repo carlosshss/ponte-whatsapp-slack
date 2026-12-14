@@ -2208,6 +2208,7 @@ async function iniciarSlack() {
       aoReiniciar: () => { log('Reinício pedido no painel'); return reiniciarSeguro('pedido no painel', (t) => agente.avisarNoGrupo(t)); },
       casa: require('./painel-casa').criarPainelCasa({
         estado, salvarEstado, extras, mercado, contas, banco, financas, busca,
+        mostrarGastosParecidos: () => opcaoChat('gastosParecidos'),
         problemas: () => (google && google.recusado() ? [{ titulo: 'O Google cancelou a autorização', texto: 'Sem ela não leio os e-mails da Caixa nem as faturas, e não uso a agenda.' }] : []),
       }),
       compras,
@@ -2215,6 +2216,7 @@ async function iniciarSlack() {
       tiposAvisos: require('./avisos').TIPOS,
       entregaAvisos: () => avisos?.resumoEntrega() || null,
       moverNotificacao: (id, acao) => avisos?.moverNotificacao(id, acao) || false,
+      cancelarTarefa: (id) => agente.cancelarPedidoPeloPainel(id),
       conversas: { listar: () => agente.painelConversas(), acao: (c) => agente.acaoConversaPainel(c) },
       iaStatus: () => (statusIA ? statusIA.dados() : null), aoMudarIA: (modo) => (statusIA ? statusIA.mudar(modo) : null),
       memoria,

@@ -1972,6 +1972,7 @@ ${descreverPerfis()}`);
     tarefaDireta,
     receberArquivoDireto,
     confirmacaoDireta,
+    cancelarPedidoPeloPainel: pedidosDiretos.cancelarPeloPainel,
     comandoPedidoDireto: (texto, canal) => pedidosDiretos.comando(texto, canal),
     comandoPesquisaDireta: (texto, origem) => origem ? pesquisas()?.comando(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), origem) : null,
     pesquisas,
