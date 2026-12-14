@@ -4,7 +4,7 @@ const curto = (v, n = 120) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(
 const moeda = (v) => typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '';
 const { ROTULO_TIPO } = require('./pedidos-diretos');
 const ativo = (s) => ['fila', 'rodando', 'andamento', 'pausada', 'fazendo', 'debate', 'pronta'].includes(s);
-function tarefasDoEstado(estado, melhorias = []) {
+function tarefasDoEstado(estado, melhorias = [], { dia, conversas = [], encomendas = [] } = {}) {
   const tarefas = [];
   for (const i of estado.pedidosDiretos?.itens || []) tarefas.push({ id: String(i.id), origem: 'WhatsApp', titulo: (ROTULO_TIPO[i.tipo] || 'Pedido') + ' ' + i.id,
     situacao: i.situacao, em: i.em, ativo: ativo(i.situacao), proximo: i.situacao === 'fila' ? 'Cancelar pelo WhatsApp: cancelar pedido ' + i.id : 'Consultar no WhatsApp: pedido ' + i.id });
@@ -13,14 +13,41 @@ function tarefasDoEstado(estado, melhorias = []) {
     ativo: ativo(i.situacao) && i.situacao !== 'pronta', proximo: 'No canal de origem: pesquisa ' + i.n + (i.situacao === 'pronta' ? ' reenviar' : '') });
   for (const i of melhorias || []) tarefas.push({ id: 'M' + i.id, origem: 'Melhoria', titulo: curto(i.titulo || i.texto), situacao: i.estado,
     em: i.em || null, ativo: !['aplicada','descartada'].includes(i.estado), destino: 'melhorias/' + (['aplicada','descartada'].includes(i.estado) ? 'historico/' + i.id : 'em-andamento/' + i.id) });
+  const hoje = new Date().toLocaleDateString('sv-SE');
+  for (const i of estado.compromissos?.itens || []) if (i.tipo === 'lembrete' || i.envioIndeterminado) {
+    tarefas.push({ id: 'A' + i.id, origem: 'Agenda', titulo: curto(i.texto), situacao: i.envioIndeterminado ? 'debate' : 'agendado',
+      em: i.quando, ativo: true, destino: 'hoje/agenda/' + i.id });
+  }
+  for (const i of dia?.contas?.aPagar || []) if (i.data <= hoje) {
+    tarefas.push({ id: 'C' + i.n, origem: 'Contas', titulo: curto(i.nome), situacao: 'pendente', em: i.data,
+      ativo: true, destino: 'dinheiro/contas/' + i.n });
+  }
+  for (const i of conversas) if (i.situacao === 'decisao') {
+    tarefas.push({ id: 'AT' + i.id, origem: 'Atendimento', titulo: curto(i.apelido), situacao: 'debate', em: i.ate,
+      ativo: true, destino: 'hoje/conversas/' + i.id });
+  }
+  for (const i of encomendas) {
+    tarefas.push({ id: 'E' + i.id, origem: 'Encomendas', titulo: curto(i.nome || i.cod), situacao: 'andamento', em: i.desde,
+      ativo: true, destino: 'casa/encomendas/' + i.id });
+  }
+  for (const p of estado.compras?.pedidos || []) {
+    if (p.situacao === 'aguardando_autorizacao' && p.expira > Date.now()) {
+      tarefas.push({ id: p.id, origem: 'Compras', titulo: 'Revisar compra ' + p.id, situacao: 'debate',
+        em: p.preparadoEm, ativo: true, destino: 'casa/carrinho/' + p.id });
+    }
+    for (const r of p.registros || []) if (['anotado', 'devolucao_pendente'].includes(r.situacao)) {
+      tarefas.push({ id: r.id, origem: 'Compras', titulo: 'Pedido ' + r.numero, situacao: 'andamento',
+        em: r.em, ativo: true, destino: 'casa/carrinho/' + p.id });
+    }
+  }
   return tarefas.sort((a,b) => Number(b.ativo) - Number(a.ativo) || (new Date(b.em || 0).getTime() || 0) - (new Date(a.em || 0).getTime() || 0)).slice(0,100);
 }
 const DOMINIOS = [
   ['dinheiro', 'Dinheiro'], ['casa', 'Casa e compras'], ['agenda', 'Agenda'],
-  ['tarefas', 'Tarefas e melhorias'], ['documentos', 'Documentos'], ['avisos', 'Notificações'],
+  ['conversas', 'Atendimentos'], ['tarefas', 'Tarefas e melhorias'], ['documentos', 'Documentos'], ['avisos', 'Notificações'],
 ];
 
-function buscar({ q, dia, gastos, melhorias = [], compromissos = [], tarefas = [], documentos = [], avisos = [], dominio, pagina = 1, ordem }) {
+function buscar({ q, dia, gastos, melhorias = [], compromissos = [], tarefas = [], documentos = [], avisos = [], conversas = [], encomendas = [], pedidos = [], dominio, pagina = 1, ordem }) {
   const termos = normalizar(q).split(/\s+/).filter(Boolean);
   if (normalizar(q).length < 2 || !termos.length) return { resultados: [], total: 0 };
   const resultados = [];
@@ -43,6 +70,13 @@ function buscar({ q, dia, gastos, melhorias = [], compromissos = [], tarefas = [
   }
   for (const i of dia?.estoque || []) incluir('casa', 'Produto', i.nome, [i.marca, i.estado].filter(Boolean).join(' · '), 'casa/estoque', i.nome);
   for (const i of dia?.precos || []) incluir('casa', 'Preço monitorado', i.nome, i.texto || i.tipo, 'casa/precos', i.nome, i.ultimaBusca || null);
+  for (const i of conversas) incluir('conversas', 'Atendimento', i.apelido, [i.origem, i.situacao].filter(Boolean).join(' · '),
+    'hoje/conversas/' + i.id, '', i.ate);
+  for (const i of encomendas) incluir('casa', 'Encomenda', i.nome || i.cod, i.cod, 'casa/encomendas/' + i.id, '', i.desde);
+  for (const p of pedidos) for (const r of p.registros || []) {
+    incluir('casa', 'Pedido', r.numero, [r.loja, r.rastreio, r.situacao].filter(Boolean).join(' · '),
+      'casa/carrinho/' + p.id, '', r.em);
+  }
   for (const i of melhorias) incluir('tarefas', 'Melhoria', i.titulo || i.texto, '#' + i.id + ' · ' + i.estado,
     'melhorias/' + (['aplicada', 'descartada'].includes(i.estado) ? 'historico/' : 'em-andamento/') + i.id, '', i.em);
   for (const i of compromissos) {
@@ -51,10 +85,10 @@ function buscar({ q, dia, gastos, melhorias = [], compromissos = [], tarefas = [
       'hoje/agenda' + (i.id ? '/' + i.id : ''), '', i.quando);
   }
   for (const i of tarefas) {
-    if (i.origem !== 'Melhoria') incluir('tarefas', i.origem, i.titulo, i.id + ' · ' + i.situacao, 'hoje/tarefas', i.id, i.em);
+    if (i.origem !== 'Melhoria') incluir('tarefas', i.origem, i.titulo, i.id + ' · ' + i.situacao, i.destino || 'hoje/tarefas', i.destino ? '' : i.id, i.em);
   }
-  for (const i of documentos) incluir('documentos', i.tipo === 'relatorio' ? 'Relatório' : 'Documento', i.titulo,
-    [i.data, i.situacao, i.formato].filter(Boolean).join(' · '), 'hoje/documentos', i.titulo, i.data);
+  for (const i of documentos) incluir('documentos', i.tipo === 'relatorio' ? 'Relatório' : i.tipo === 'nota' ? 'Nota fiscal' : 'Documento', i.titulo,
+    [i.data, i.situacao, i.formato].filter(Boolean).join(' · '), 'hoje/documentos' + (i.id ? '/' + i.id : ''), i.id ? '' : i.titulo, i.data);
   for (const i of avisos) incluir('avisos', 'Notificação', (i.tipos || []).join(' · '), i.situacao,
     'robo/notificacoes', (i.tipos || []).join(' '), i.em);
 

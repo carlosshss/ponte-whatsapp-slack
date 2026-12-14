@@ -26,7 +26,8 @@ function conferirSenha(senha, reg) {
 const fluxo = require('./fluxo');
 function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, integracoes = () => [], memoria = null, cancelarTarefa = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
-  const catalogoDocumentos = require('./painel-documentos').criarCatalogo({base,estado});
+  const { criarCatalogo, chaveNotaPainel } = require('./painel-documentos');
+  const catalogoDocumentos = criarCatalogo({ base, estado });
   const PASTA = path.join(base, 'painel-web');
   const chats = require('./chats').criarChats({ base, perguntar: perguntarIA, editar: edicoesChat?.editar, log });
   const redeLocal = host !== '127.0.0.1' && host !== 'localhost' && host !== '::1';
@@ -142,6 +143,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     { chave: 'vinculado', nome: 'Com vínculo' }, { chave: 'sem-vinculo', nome: 'Sem vínculo' }, { chave: 'sem-categoria', nome: 'Sem categoria' },
   ];
   const exposicaoGasto = (g) => ({
+      notaId: g.nota && typeof g.documento === 'string' && g.documento ? chaveNotaPainel(g.documento) : null,
       id: g.id, dia: g.dia, valor: brl(g.valor), cat: g.cat, desc: String(g.desc || '').slice(0, 80),
       estab: String(g.estab || g.loja || '').slice(0, 80), cartao: String(g.cartao || '').slice(0, 30), empresa: String(g.empresa || '').slice(0, 60), ramo: String(g.ramo || '').slice(0, 60), detalhe: String(g.detalhe || '').slice(0, 160),
       banco: !!g.banco, nota: !!g.nota, manual: !g.banco && !g.nota, confirmado: !!g.confirmado,
@@ -204,8 +206,13 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     };
   }
 
-  function tarefasPainel() {
-    return require('./painel-trabalho').tarefasDoEstado(estado, melhoriasLista());
+  const conversasPainel = () => (conversas?.listar() || []).map((c) => ({
+    ...c, id: crypto.createHash('sha256').update(c.apelido).digest('hex').slice(0, 16),
+  }));
+  const encomendasPainel = () => (estado.extras?.encomendas || []).filter((e) => /^[A-Z]{2}\d{9}[A-Z]{2}$/.test(e.cod));
+
+  function tarefasPainel(dia = casa?.dados()) {
+    return require('./painel-trabalho').tarefasDoEstado(estado, melhoriasLista(), { dia, conversas: conversasPainel(), encomendas: encomendasPainel() });
   }
   function buscarPainel(p) {
     const q = String(p.q || '').trim().slice(0, 80);
@@ -213,19 +220,21 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     const avisos = (entregaAvisos()?.historico || []).map((i) => ({
       ...i, tipos: (i.tipos || []).map((chave) => tiposAvisos[chave] || chave),
     }));
+    const dia = casa?.dados();
     return require('./painel-trabalho').buscar({
-      q, dominio: p.dominio, pagina: p.pagina, ordem: p.ordem, dia: casa ? casa.dados() : null,
+      q, dominio: p.dominio, pagina: p.pagina, ordem: p.ordem, dia,
       gastos: { itens: (estado.extras?.gastos || []).filter((g) => g && Number.isFinite(Number(g.valor))).map(exposicaoGasto) },
-      melhorias: melhoriasLista(), compromissos: estado.compromissos?.itens || [], tarefas: tarefasPainel(),
+      melhorias: melhoriasLista(), compromissos: estado.compromissos?.itens || [], tarefas: tarefasPainel(dia),
+      conversas: conversasPainel(), pedidos: estado.compras?.pedidos || [], encomendas: encomendasPainel(),
       documentos: catalogoDocumentos.listar().itens, avisos,
     });
   }
 
   async function dadosDaArea(area, p) {
     switch (area) {
-      case 'documentos': return { documentos: catalogoDocumentos.listar() };
+      case 'documentos': return { documentos: catalogoDocumentos.listar(String(p.id || '')) };
       case 'tarefas': return { tarefas: tarefasPainel() };
-      case 'conversas': return { conversas: conversas?.listar() || [] };
+      case 'conversas': return { conversas: conversasPainel() };
       case 'melhorias': return { melhorias: melhoriasLista() };
       case 'notificacoes': return { entregaAvisos: entregaAvisos() };
       case 'integracoes': return { integracoes: integracoes() };
@@ -293,9 +302,10 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       banco: doBanco,
       compromissos: ((estado.compromissos && estado.compromissos.itens) || []).map((it) => (it.tipo === 'lembrete' && it.temHora === false && new Date(it.quando) < new Date() ? { ...it, quando: new Date().toISOString() } : it)) // sem horário e sem resposta: é de hoje
         .filter((it) => new Date(it.quando) >= new Date(Date.now() - 3600000) && new Date(it.quando) < new Date(Date.now() + 8 * 86400000)).sort((a, b) => new Date(a.quando) - new Date(b.quando)).slice(0, 15).map((it) => ({ id: it.id, temHora: it.temHora, quando: it.quando, texto: String(it.texto).slice(0, 80), local: String(it.local || '').slice(0, 80), tipo: it.tipo })),
-      melhorias, servidor, publicacoes, publicadorAtivo, publicacoesErro, tarefas: tarefasPainel(), documentos: catalogoDocumentos.listar(), metricasWhatsApp: require('./painel-trabalho').metricasWhatsApp(estado), entregaAvisos: entregaAvisos(),
+      melhorias, servidor, publicacoes, publicadorAtivo, publicacoesErro, tarefas: tarefasPainel(dia), documentos: catalogoDocumentos.listar(String(p.documento || '')), metricasWhatsApp: require('./painel-trabalho').metricasWhatsApp(estado), entregaAvisos: entregaAvisos(),
       ias: iaStatus ? await Promise.resolve().then(iaStatus).catch(() => null) : null,
-      conversas: conversas?.listar() || [],
+      conversas: conversasPainel(),
+      encomendas: encomendasPainel(),
       agentes: medicao?.processos || (agentes ? agentes.listar() : []),
     };
   }
@@ -415,7 +425,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     if (url.pathname === '/api/compras' && req.method === 'GET') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
       const termo = url.searchParams.get('q');
-      return json(res, 200, termo === null ? compras.carrinho('painel:' + s.id) : compras.buscar(termo) || { ofertas: [], links: [] });
+      return json(res, 200, termo === null ? compras.carrinho('painel:' + s.id, url.searchParams.get('pedido')) : compras.buscar(termo) || { ofertas: [], links: [] });
     }
     if (url.pathname === '/api/compras' && req.method === 'POST') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });

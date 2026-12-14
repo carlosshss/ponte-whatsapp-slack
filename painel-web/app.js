@@ -22,7 +22,7 @@ function botaoTema() {
     el('span', { class: 'simbolo', 'aria-hidden': 'true' }, simbolo), el('span', {}, nome));
 }
 const DESTINOS = {
-  hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'bem-estar'],
+  hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'encomendas', 'bem-estar'],
   melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria'],
 };
 function destinoAtual() {
@@ -30,7 +30,11 @@ function destinoAtual() {
   if (aba === 'busca') return ['busca', ''];
   if (!ABAS.some(([k]) => k === aba)) return ['hoje', ''];
   const aceitaRegistro = (aba === 'melhorias' && ['historico', 'em-andamento'].includes(parte)) || (aba === 'hoje' && parte === 'agenda') || (aba === 'dinheiro' && ['gastos', 'contas'].includes(parte));
-  const pedido = aceitaRegistro && /^[1-9]\d*$/.test(id || '') ? id : '';
+  const opaco = aba === 'hoje' && parte === 'conversas' ? /^[a-f0-9]{16}$/ :
+    aba === 'casa' && parte === 'carrinho' ? /^[a-f0-9]{10}$/ :
+      aba === 'hoje' && parte === 'documentos' ? /^(?:[a-f0-9]{24}|p[1-9]\d{0,9})$/ : null;
+  const numerico = aceitaRegistro || (aba === 'casa' && parte === 'encomendas');
+  const pedido = (opaco?.test(id || '') || (numerico && /^[1-9]\d*$/.test(id || ''))) ? id : '';
   return [aba, DESTINOS[aba]?.includes(parte) ? parte : '', pedido];
 }
 const reais = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format;
@@ -226,9 +230,9 @@ function indicadoresHoje(d) {
 }
 function abaHoje(d, parte, id) {
   if (parte === 'agenda') return abaAgenda(id);
-  if (parte === 'conversas') return abaConversas(d);
+  if (parte === 'conversas') return abaConversas(d, id);
   if (parte === 'tarefas') return abaTarefas(d);
-  if (parte === 'documentos') return abaDocumentos(d);
+  if (parte === 'documentos') return abaDocumentos(d, id);
   const n = d.hoje.length;
   const agora = new Date();
   const data = maiuscula(agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
@@ -486,7 +490,8 @@ function itemGasto(g) {
     el('div', { class: 'linha' }, el('span', { class: 'nome' }, titulo, g.estab && g.estab !== g.desc ? el('span', { class: 'suave' }, ' · ' + g.estab) : null), mov(-valor)),
     el('div', { class: 'suave' }, sub),
     g.detalhe ? el('div', { class: 'suave gasto-detalhe' }, g.detalhe) : null,
-    marcas.length ? el('div', { class: 'marcas' }, marcas.map(([texto, tom]) => etiqueta(texto, tom))) : null);
+    marcas.length ? el('div', { class: 'marcas' }, marcas.map(([texto, tom]) => etiqueta(texto, tom))) : null,
+    g.notaId ? atalho('hoje/documentos/' + g.notaId, 'Abrir nota fiscal') : null);
 }
 function explicarSaida(p, n) {
   const opcoes = [['', 'Selecione'], ['mercado', 'Mercado'], ['combustivel', 'Combustível'], ['comida', 'Comida fora'],
@@ -933,18 +938,26 @@ function resumoCasa(d) {
       resumoArea('casa/compras','Histórico de compras',qtd(d.maisCompra,'produto','produtos'),'Itens de notas fiscais · últimos 90 dias'),
       resumoArea('casa/bem-estar','Bem-estar',numeroDisponivel(d.bemEstar?.aguaMl)?d.bemEstar.aguaMl.toLocaleString('pt-BR')+' ml':'Não disponível','Água e refeições registradas hoje')))];
 }
-function abaCasa(d, parte) {
+function abaCasa(d, parte, id) {
   const x = d.dia || {}, estoque = x.estoque || [], precos = x.precos || [];
   const local = x.ofertasLocais || { ofertas: [], fontes: [] };
   const casa = x.contasCasa || null;
   const pagina = parte || 'resumo';
   const pedidos = casa ? (casa.faltando || []).length + (casa.recebidas || []).length : 0;
   const nav = subsecoes('casa', pagina, [['resumo','Visão geral'], ['lista', 'Lista de compras', estoque.filter(estoqueEmFalta).length],
-    ['faturas', 'Faturas da casa', pedidos], ['estoque', 'Estoque'], ['precos', 'Preços online'], ['ofertas', 'Ofertas locais'], ['carrinho', 'Carrinho'], ['compras', 'Histórico'], ['bem-estar','Bem-estar']]);
+    ['faturas', 'Faturas da casa', pedidos], ['estoque', 'Estoque'], ['precos', 'Preços online'], ['ofertas', 'Ofertas locais'], ['carrinho', 'Carrinho'], ['encomendas', 'Encomendas'], ['compras', 'Histórico'], ['bem-estar','Bem-estar']]);
   nav.classList.add('casa-nav');
   const o = [cabecalho('Casa','Estoque, reposição, contas domésticas e compras.'), nav];
   if (pagina === 'resumo') return [...o,...resumoCasa(d)];
-  if (pagina === 'carrinho') return [...o, abaCarrinho()];
+  if (pagina === 'carrinho') return [...o, abaCarrinho(id)];
+  if (pagina === 'encomendas') {
+    const itens = (d.encomendas || []).filter((i) => !id || String(i.id) === id);
+    return [...o, secao('encomendas', 'Encomendas', id ? atalho('casa/encomendas', 'Todas as encomendas') : null,
+      itens.length ? lista(itens.map((i) => el('article', { class: 'item' },
+        el('strong', {}, i.nome || i.cod), i.nome ? el('p', { class: 'suave' }, i.cod) : null,
+        linkExterno('https://rastreamento.correios.com.br/app/index.php?objetos=' + encodeURIComponent(i.cod), 'Rastrear nos Correios', 'bt')))) :
+        vazio(id ? 'Esta encomenda saiu da lista.' : 'Nenhuma encomenda em acompanhamento.'))];
+  }
   if (pagina === 'bem-estar') return [...o,painelBemEstar(d)];
   if (!d.dia && pagina !== 'compras') return [...o,vazio('Os dados domésticos não estão disponíveis nesta leitura. Não interprete isso como estoque vazio ou ausência de contas.')];
   if (pagina === 'compras') return [...o, comprasRegistradas(d.maisCompra || [])];
@@ -1064,18 +1077,20 @@ function recarregarTelaCompras() {
   if (D && csrf && destinoAtual().slice(0, 2).join('/') === 'casa/carrinho') desenhar();
 }
 function carregarCompras() {
-  if (requisicaoCompras) return requisicaoCompras;
+  const id = destinoAtual()[2];
+  if (requisicaoCompras?.id === id) return requisicaoCompras;
   const token = csrf;
-  const r = api('/api/compras').then((dados) => {
-    if (csrf === token) painelCompras = { dados, erro: false };
+  const r = api('/api/compras' + (id ? '?pedido=' + id : '')).then((dados) => {
+    if (csrf === token && requisicaoCompras === r) painelCompras = { dados, erro: false, id };
   }).catch((e) => {
-    if (csrf !== token) return;
+    if (csrf !== token || requisicaoCompras !== r) return;
     if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
-    else painelCompras = { ...painelCompras, erro: true };
+    else painelCompras = { dados: painelCompras.id === id ? painelCompras.dados : null, erro: true, id };
   }).finally(() => {
     if (requisicaoCompras === r) requisicaoCompras = null;
     if (csrf === token) recarregarTelaCompras();
   });
+  r.id = id;
   requisicaoCompras = r;
   return r;
 }
@@ -1122,12 +1137,12 @@ function sugestoesDoGmail(loja, fazer) {
         if (sugestoesCompras?.itens) sugestoesCompras = { itens: sugestoesCompras.itens.filter((x) => x.id !== i.id) };
       } })))) : listaAtual?.itens ? vazio('Nenhuma sugestão nova nesta consulta.') : null);
 }
-function revisoesDeCompra(c, loja, fazer) {
+function revisoesDeCompra(c, loja, fazer, id) {
   const rotulos = { aguardando_autorizacao: 'Para revisar', checkout_assistido: 'Checkout assistido', expirado: 'Revisão vencida',
     pedido_anotado: 'Compra anotada', cancelado: 'Revisão cancelada', anotado: 'Pedido anotado', recebido: 'Recebido',
     devolucao_pendente: 'Devolução pendente', reembolso_anotado: 'Reembolso anotado' };
   const estadosComLinks = new Set(['checkout_assistido', 'pedido_anotado']);
-  const cards = (c.pedidos || []).map((p) => {
+  const cards = (c.pedidos || []).filter((p) => !id || p.id === id).map((p) => {
     const seletor = campo('pedido-loja-' + p.id, 'select', { 'aria-label': 'Loja do comprovante' });
     const lojas = [...new Set(p.itens.map((i) => i.oferta.loja))];
     seletor.append(...lojas.map((k) => el('option', { value: k }, loja.get(k))));
@@ -1164,6 +1179,8 @@ function revisoesDeCompra(c, loja, fazer) {
           ['aguardando_autorizacao', 'checkout_assistido', 'expirado'].includes(p.situacao) ?
             fazer('Cancelar revisão', 'cancelarRevisao', { pedido: p.id }, { pergunta: 'Cancelar esta revisão local?' }) : null)));
   });
+  if (id) return secao('revisoes-compra', 'Pedido', atalho('casa/carrinho', 'Voltar ao carrinho'),
+    cards.length ? lista(cards) : vazio('Esta revisão saiu do histórico de compras.'));
   return secao('revisoes-compra', 'Revisão e pedidos',
     el('p', { class: 'suave' }, 'Você conclui a compra, o pagamento e a devolução no site da loja. Use esta seção para revisar itens e acompanhar o que registrar.'),
     c.itens.length ? fazer('Preparar revisão', 'preparar', {}, { classe: 'on' }) : null,
@@ -1171,12 +1188,13 @@ function revisoesDeCompra(c, loja, fazer) {
     cards.length ? lista(cards) : vazio('Nenhuma revisão registrada.'));
 }
 
-function abaCarrinho() {
-  const { dados: c, erro } = painelCompras;
+function abaCarrinho(id) {
+  const { dados: c, erro } = painelCompras.id === id ? painelCompras : {};
   const consultarNovamente = el('button', { type: 'button', onclick: () => carregarCompras() }, 'Atualizar carrinho');
   if (!c) return secao('carrinho', 'Carrinho', erro ? vazio('Carrinho indisponível agora.') : vazio('Carregando carrinho…'), erro ? consultarNovamente : null);
   const loja = new Map(c.capacidade.map((l) => [l.id, l.nome]));
   const fazer = (rotulo, acao, args = {}, opcoes = {}) => botao(rotulo, { acao, revisao: c.revisao, ...args }, { rota: '/api/compras', ...opcoes });
+  if (id) return revisoesDeCompra(c, loja, fazer, id);
   const nome = campo('carrinho-nome', 'input', { maxlength: 120, placeholder: 'Nome do produto' });
   const qtd = campo('carrinho-qtd', 'input', { type: 'number', min: 1, max: 99, step: 1, required: true });
   if (!rascunhos.has('carrinho-qtd')) qtd.value = '1';
@@ -2295,7 +2313,7 @@ function abaBusca() {
       el('a', { class: 'bt', href: '#' + r.destino, 'aria-label': 'Abrir ' + r.titulo, onclick: (ev) => abrirResultadoBusca(r, ev) }, 'Abrir')))) : null,
     navegacao)];
 }
-const ROTULO_TAREFA = { fila:'Na fila', rodando:'Processando', andamento:'Em andamento', pausada:'Pausada', fazendo:'Em desenvolvimento', debate:'Aguardando decisão', pronta:'Pronta', encerrado:'Processamento encerrado', parcial:'Resultado parcial', nao_executado:'Não executado', aguardando_autorizacao:'Aguardou autorização', interrompido:'Interrompido', falhou:'Falhou', cancelado:'Cancelado', cancelada:'Cancelada', aplicada:'Aplicada', descartada:'Descartada' };
+const ROTULO_TAREFA = { agendado:'Agendado', pendente:'Pendente', fila:'Na fila', rodando:'Processando', andamento:'Em andamento', pausada:'Pausada', fazendo:'Em desenvolvimento', debate:'Aguardando decisão', pronta:'Pronta', encerrado:'Processamento encerrado', parcial:'Resultado parcial', nao_executado:'Não executado', aguardando_autorizacao:'Aguardou autorização', interrompido:'Interrompido', falhou:'Falhou', cancelado:'Cancelado', cancelada:'Cancelada', aplicada:'Aplicada', descartada:'Descartada' };
 let agendaPainel = { itens: null, erro: false };
 let requisicaoAgenda = null;
 
@@ -2318,6 +2336,47 @@ function carregarAgenda() {
   return requisicao;
 }
 
+const REPETICOES = { '': 'Uma vez', diario: 'Todo dia', semanal: 'Toda semana', mensal: 'Todo mês', anual: 'Todo ano' };
+let calendarioAgenda = { modo: 'lista', data: null };
+
+const chaveDiaAgenda = (d) => [d.getFullYear(), doisDigitos(d.getMonth() + 1), doisDigitos(d.getDate())].join('-');
+
+function visaoCalendario(itens, exibir) {
+  const { modo, data } = calendarioAgenda;
+  const inicio = new Date(data || Date.now());
+  inicio.setHours(12, 0, 0, 0);
+  if (modo === 'mes') inicio.setDate(1);
+  else inicio.setDate(inicio.getDate() - (inicio.getDay() + 6) % 7);
+  const fim = new Date(inicio);
+  if (modo === 'mes') fim.setMonth(fim.getMonth() + 1);
+  else fim.setDate(fim.getDate() + 7);
+  const mudar = (passo) => {
+    const proxima = new Date(inicio);
+    if (modo === 'mes') proxima.setMonth(proxima.getMonth() + passo);
+    else proxima.setDate(proxima.getDate() + passo * 7);
+    calendarioAgenda.data = proxima.getTime();
+    desenhar();
+  };
+  const porDia = new Map();
+  for (const i of itens) {
+    if (i.dia < chaveDiaAgenda(inicio) || i.dia >= chaveDiaAgenda(fim)) continue;
+    if (!porDia.has(i.dia)) porDia.set(i.dia, []);
+    porDia.get(i.dia).push(i);
+  }
+  const ultimo = new Date(fim);
+  ultimo.setDate(ultimo.getDate() - 1);
+  const rotulo = modo === 'mes' ? inicio.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }) :
+    inicio.toLocaleDateString('pt-BR') + ' a ' + ultimo.toLocaleDateString('pt-BR');
+  return [el('nav', { class: 'botoes', 'aria-label': 'Período da agenda' },
+    el('button', { type: 'button', onclick: () => mudar(-1) }, 'Anterior'),
+    el('strong', { role: 'status' }, maiuscula(rotulo)),
+    el('button', { type: 'button', onclick: () => mudar(1) }, 'Próximo'),
+    el('button', { type: 'button', onclick: () => { calendarioAgenda.data = null; desenhar(); } }, 'Hoje')),
+  porDia.size ? [...porDia].map(([dia, registros]) => el('section', {},
+    el('h3', {}, maiuscula(new Date(dia + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }))),
+    lista(registros.map(exibir)))) : vazio('Nenhum compromisso no período.')];
+}
+
 function camposLembrete(item) {
   const chave = 'agenda-' + (item?.id || 'novo');
   const hoje = new Date();
@@ -2325,20 +2384,23 @@ function camposLembrete(item) {
   const texto = !item && campo(chave + '-texto', 'input', { type: 'text', maxlength: 180, placeholder: 'Pagar a conta de luz' });
   const dia = campo(chave + '-dia', 'input', { type: 'date', required: true });
   const hora = campo(chave + '-hora', 'input', { type: 'time' });
+  const repete = campo(chave + '-repete', 'select');
+  repete.append(...Object.entries(REPETICOES).map(([value, rotulo]) => el('option', { value }, rotulo)));
+  repete.value = rascunhos.get(repete.dataset.foco) ?? item?.repete ?? '';
   if (!rascunhos.has(dia.dataset.foco)) dia.value = item?.dia || diaInicial;
   if (!rascunhos.has(hora.dataset.foco)) hora.value = item?.hora || '';
   const enviar = () => {
     if (!dia.reportValidity() || !hora.reportValidity()) return null;
     if (!item && !texto.value.trim()) { texto.focus(); avisar('Escreva o texto do lembrete.', true); return null; }
-    return item ? { acao: 'agendaMudar', id: item.id, revisao: item.revisao, dia: dia.value, hora: hora.value } :
-      { acao: 'agendaCriar', texto: texto.value, dia: dia.value, hora: hora.value };
+    return item ? { acao: 'agendaMudar', id: item.id, revisao: item.revisao, dia: dia.value, hora: hora.value, repete: repete.value } :
+      { acao: 'agendaCriar', texto: texto.value, dia: dia.value, hora: hora.value, repete: repete.value };
   };
   return [
     texto ? el('label', {}, 'Lembrar de', texto) : null,
-    el('div', { class: 'campos' }, el('label', {}, 'Dia', dia), el('label', {}, 'Horário (opcional)', hora)),
-    botao(item ? 'Salvar novo horário' : 'Criar lembrete', enviar, {
+    el('div', { class: 'campos' }, el('label', {}, 'Dia', dia), el('label', {}, 'Horário (opcional)', hora), el('label', {}, 'Repetição', repete)),
+    botao(item ? 'Salvar lembrete' : 'Criar lembrete', enviar, {
       classe: 'on', chave: chave + '-salvar', rota: '/api/agenda',
-      aoDar: () => limparCampos(...[texto, dia, hora].filter(Boolean)),
+      aoDar: () => limparCampos(...[texto, dia, hora, repete].filter(Boolean)),
     }),
   ];
 }
@@ -2354,15 +2416,16 @@ function abaAgenda(id) {
   const exibir = (i) => {
     const data = i.dia ? i.dia.split('-').reverse().join('/') : 'Data indisponível';
     const hora = i.tipo === 'lembrete' || i.tipo === 'agendada' ? i.hora || 'Sem horário' : '';
-    const metadados = [data, hora, i.local, i.repete ? 'Repete ' + i.repete : '', i.google ? 'Possui evento no Google Agenda' : ''].filter(Boolean);
+    const metadados = [data, hora, i.local, i.repete ? REPETICOES[i.repete] || 'Repete ' + i.repete : '', i.google ? 'Possui evento no Google Agenda' : ''].filter(Boolean);
     const acao = { id: i.id, revisao: i.revisao };
     return el('article', { class: 'item agenda-registro', id: 'agenda-registro-' + i.id, tabindex: '-1' },
       el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.texto), etiqueta(rotulos[i.tipo] || 'Compromisso', 'neutro')),
       el('p', { class: 'suave' }, metadados.join(' · ')),
+      i.situacao ? etiqueta(i.situacao === 'envio iniciado' ? 'Resultado do envio desconhecido' : 'Destinatário alterado', 'aviso') : null,
       i.tipo === 'lembrete' ? el('div', {}, el('div', { class: 'botoes' },
         botao('Marcar como feito', { acao: 'agendaFeito', ...acao }, { rota: '/api/agenda' }),
         botao('Cancelar lembrete', { acao: 'agendaCancelar', ...acao }, { rota: '/api/agenda', pergunta: 'Cancelar o lembrete “' + i.texto + '”?' })),
-      dobra('agenda-editar-' + i.id, 'Alterar dia ou horário', camposLembrete(i))) : null);
+      dobra('agenda-editar-' + i.id, 'Editar lembrete', camposLembrete(i))) : null);
   };
   const aviso = erro ? el('div', { class: 'cartao' }, vazio('Não consegui atualizar a agenda. Os registros abaixo são da última leitura.'), retry) : null;
   if (id) {
@@ -2373,25 +2436,35 @@ function abaAgenda(id) {
     termo: [i.texto, i.local, i.dia, rotulos[i.tipo], String(i.id)].filter(Boolean).join(' '), tipo: i.tipo,
     no: exibir(i),
   }));
+  const modos = el('nav', { class: 'botoes', 'aria-label': 'Vista da agenda' },
+    ...[['lista', 'Lista'], ['semana', 'Semana'], ['mes', 'Mês']].map(([modo, rotulo]) => el('button', {
+      type: 'button', 'aria-pressed': String(calendarioAgenda.modo === modo),
+      onclick: () => { calendarioAgenda.modo = modo; desenhar(); },
+    }, rotulo)));
   return [...cab, aviso, dobra('agenda-novo', 'Novo lembrete', el('div', { class: 'cartao' }, camposLembrete(null))),
-    secao('agenda', 'Compromissos', filtravel('agenda', 'Buscar por assunto, data ou local', [['', 'Todos os tipos'], ...Object.entries(rotulos)], linhas, 'lista', 'Nenhum compromisso registrado.', 'Nenhum compromisso corresponde aos filtros.', 'Filtrar por tipo'))];
+    secao('agenda', 'Compromissos', modos, calendarioAgenda.modo !== 'lista' ? visaoCalendario(itens, exibir) : filtravel('agenda', 'Buscar por assunto, data ou local', [['', 'Todos os tipos'], ...Object.entries(rotulos)], linhas, 'lista', 'Nenhum compromisso registrado.', 'Nenhum compromisso corresponde aos filtros.', 'Filtrar por tipo'))];
 }
 
-function abaDocumentos(d) {
-  const b=d.documentos, itens=b?.itens||[];
-  const linhas=itens.map(i=>({termo:[i.titulo,i.tipo,i.formato,i.situacao,i.data].filter(Boolean).join(' '),tipo:i.tipo,
-    no:el('article',{class:'item documento-item'},el('div',{class:'linha'},el('strong',{},i.titulo),etiqueta(i.tipo==='relatorio'?'Relatório':'Documento','neutro')),
-      el('p',{class:'suave'},[i.data?quandoLeitura(i.data):'',i.formato,ROTULO_TAREFA[i.situacao]||i.situacao].filter(Boolean).join(' · ')),
-      el('p',{class:'suave'},i.nota),
-      i.arquivos?.length?el('div',{class:'botoes'},i.arquivos.map(f=>el('a',{class:'bt',href:'/api/documentos/relatorio?n='+encodeURIComponent(i.n)+'&formato='+encodeURIComponent(f),download:'pesquisa-'+i.n+'.'+f},'Baixar '+f.toUpperCase()))):null)}));
-  return [cabecalho('Biblioteca de documentos','Metadados de arquivos lidos e relatórios gerados.'),
-    el('div',{class:'botoes'},atalho('hoje','Voltar para Hoje'),atalho('hoje/tarefas','Acompanhar pesquisas')),
-    b?.cache==='indisponivel'?el('p',{class:'aviso'},'Não consegui ler o catálogo de documentos. Relatórios registrados continuam disponíveis.'):null,
-    el('p',{class:'suave'},'O cofre e os relatórios privados não são expostos nesta biblioteca. Arquivos originais de documentos lidos não ficam disponíveis automaticamente.'),
-    secao('documentos','Registros disponíveis',filtravel('documentos','Buscar documento',[['','Todos'],['relatorio','Relatórios'],['leitura','Documentos lidos']],linhas,'lista','Nenhum documento catalogado.','Nenhum documento corresponde aos filtros.'))];
+function abaDocumentos(d, id) {
+  const tipos = { relatorio: 'Relatório', nota: 'Nota fiscal', leitura: 'Documento lido' };
+  const itens = (d.documentos?.itens || []).filter((i) => !id || i.id === id);
+  const linhas = itens.map((i) => ({ termo: [i.titulo, i.tipo, i.formato, i.situacao, i.data].filter(Boolean).join(' '), tipo: i.tipo,
+    no: el('article', { class: 'item documento-item' },
+      el('div', { class: 'linha' }, el('strong', {}, i.titulo), etiqueta(tipos[i.tipo], 'neutro')),
+      el('p', { class: 'suave' }, [i.data, i.formato, ROTULO_TAREFA[i.situacao] || i.situacao, numeroDisponivel(i.total) ? reais(i.total) : ''].filter(Boolean).join(' · ')),
+      i.nota ? el('p', { class: 'suave' }, i.nota) : null,
+      el('div', { class: 'botoes' },
+        (i.arquivos || []).map((f) => el('a', { class: 'bt', href: '/api/documentos/relatorio?n=' + encodeURIComponent(i.n) + '&formato=' + f }, 'Baixar ' + f.toUpperCase())),
+        (i.gastos || []).map((g) => atalho('dinheiro/gastos/' + g.id, 'Abrir gasto · ' + (g.categoria || g.id))),
+        id ? null : atalho('hoje/documentos/' + i.id, 'Abrir registro'))),
+  }));
+  return [cabecalho('Documentos'), id ? atalho('hoje/documentos', 'Todos os documentos') : atalho('hoje', 'Voltar para Hoje'),
+    secao('documentos', id ? 'Registro' : 'Registros disponíveis', id ? linhas[0]?.no || vazio('Este documento saiu do catálogo.') :
+      filtravel('documentos', 'Buscar documento', [['', 'Todos'], ...Object.entries(tipos)], linhas, 'lista',
+        'Nenhum documento catalogado.', 'Nenhum documento corresponde aos filtros.'))];
 }
-function abaConversas(d) {
-  const itens = d.conversas || [];
+function abaConversas(d, id) {
+  const itens = (d.conversas || []).filter((i) => !id || i.id === id);
   const situacoes = { ativa: 'Em andamento', pausada: 'Pausada', decisao: 'Aguardando decisão', limite: 'Aguardando serviço de IA' };
   const linhas = itens.map((m) => {
     const registro = { apelido: m.apelido, revisao: m.revisao };
@@ -2409,7 +2482,7 @@ function abaConversas(d) {
           pergunta: 'Encerrar o atendimento com ' + m.apelido + '?' }))),
     };
   });
-  return [cabecalho('Atendimentos', 'Acompanhe as conversas autorizadas que a ponte está conduzindo.'), atalho('hoje', 'Voltar para Hoje'),
+  return [cabecalho('Atendimentos', 'Acompanhe as conversas autorizadas que a ponte está conduzindo.'), id ? atalho('hoje/conversas', 'Todos os atendimentos') : atalho('hoje', 'Voltar para Hoje'),
     secao('conversas', 'Em acompanhamento', filtravel('conversas', 'Buscar contato ou canal', [['', 'Todas as situações'], ...Object.entries(situacoes)],
       linhas, 'lista', 'Nenhum atendimento em andamento.', 'Nenhum atendimento corresponde aos filtros.'))];
 }
@@ -2418,10 +2491,10 @@ function abaTarefas(d) {
   const linhas = itens.map(t => ({ termo: [t.id,t.titulo,t.origem,ROTULO_TAREFA[t.situacao] || t.situacao].join(' '), tipo: t.ativo ? 'ativas' : 'historico',
     no: el('article',{class:'item'},el('div',{class:'linha'},el('strong',{},t.titulo || t.id),etiqueta(ROTULO_TAREFA[t.situacao] || t.situacao,t.ativo?'aviso':'neutro')),
       el('p',{class:'suave'},[t.origem,t.id,t.em ? quandoLeitura(t.em):''].filter(Boolean).join(' · ')),
-      t.proximo ? el('p',{class:'suave'},t.proximo):null,t.destino ? atalho(t.destino,'Abrir melhoria'):null,
+      t.proximo ? el('p',{class:'suave'},t.proximo):null,t.destino ? atalho(t.destino,'Abrir registro'):null,
     t.origem === 'WhatsApp' && t.situacao === 'fila' ? botao('Cancelar pedido', { id: t.id }, { rota: '/api/tarefas/cancelar',
       pergunta: 'Cancelar o pedido ' + t.id + ' antes da execução?' }) : null) }));
-  return [cabecalho('Central de tarefas','Pedidos do WhatsApp, pesquisas e melhorias em um único lugar.'),
+  return [cabecalho('Central de tarefas','Acompanhe pedidos do WhatsApp e pendências dos registros da ponte.'),
     el('div',{class:'botoes'},atalho('hoje','Voltar para Hoje')),
     el('div',{class:'resumo-areas'},resumoArea('hoje/tarefas','Em andamento',quantidade(itens.filter(t=>t.ativo).length,'tarefa','tarefas'),'Inclui pedidos aguardando decisão'),resumoArea('hoje/tarefas','Histórico',quantidade(itens.filter(t=>!t.ativo).length,'registro','registros'),'Resultados recentes')),
     secao('tarefas','Acompanhamento',filtravel('tarefas','Buscar tarefa',[['','Todas'],['ativas','Em andamento'],['historico','Histórico']],linhas,'lista','Nenhuma tarefa registrada.','Nenhuma tarefa corresponde aos filtros.'))];
@@ -2627,6 +2700,7 @@ function carregar({ emFundo = false } = {}) {
   const area = parcial ? ATUALIZACOES[aba + '/' + parte] || (aba === 'melhorias' ? 'melhorias' : '') : '';
   const parametros = new URLSearchParams(consultaGastos());
   if (area) parametros.set('area', area);
+  if (aba === 'hoje' && parte === 'documentos' && id) parametros.set('documento', id);
   const consulta = parametros.toString();
   if (buscaAtual) {
     if (consulta !== consultaEmVoo) repetirLeitura = true;
@@ -2677,6 +2751,7 @@ addEventListener('hashchange', () => {
   desenhar({ navegar: true });
   const [aba, parte, id] = destinoAtual();
   if (aba === 'hoje' && parte === 'agenda') carregarAgenda();
+  if (aba === 'hoje' && parte === 'documentos') carregar({ emFundo: !id });
   if (aba === 'casa' && parte === 'carrinho') carregarCompras();
   if (aba === 'robo' && parte === 'memoria') carregarMemoria();
   if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);

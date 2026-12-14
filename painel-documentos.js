@@ -1,6 +1,8 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
 const curto=(v,n=140)=>String(v??'').replace(/[\u0000-\u001f]/g,' ').trim().slice(0,n);
+const { createHash } = require('node:crypto');
+const chaveNotaPainel = (chave) => createHash('sha256').update('nota:' + chave).digest('hex').slice(0, 24);
 const MAX=25*1024*1024;
 function criarCatalogo({base,estado}){
   let cache={chave:null,itens:[],situacao:'ausente'};
@@ -17,7 +19,8 @@ function criarCatalogo({base,estado}){
         if(!i||typeof i!=='object')continue;
         const nome=curto(i.arquivo)||'Documento sem nome',data=curto(i.lidoEm,40),formato=curto(i.tipo,60);
         const k=/^[a-f0-9]{64}$/.test(i.hash) ? i.hash : JSON.stringify([nome,data,formato]);if(vistos.has(k))continue;vistos.add(k);
-        itens.push({tipo:'leitura',titulo:nome,data,formato,situacao:'lido',nota:'Metadados de documento lido; arquivo original não disponível no painel.'});
+        const id = createHash('sha256').update('leitura:' + k).digest('hex').slice(0, 24);
+        itens.push({id,tipo:'leitura',titulo:nome,data,formato,situacao:'lido',nota:'Metadados de documento lido; arquivo original não disponível no painel.'});
       }
       cache={chave,itens:itens.sort((a,b)=>String(b.data).localeCompare(String(a.data))).slice(0,150),situacao:'ok'};
     }catch(e){cache={chave:null,itens:[],situacao:e.code==='ENOENT'?'ausente':'indisponivel'};}
@@ -45,17 +48,33 @@ function criarCatalogo({base,estado}){
     }catch{/* pasta indisponível */}
     return null;
   }
-  function listar(){
-    const c=lerCache(),itens=[...c.itens];
+  function notas() {
+    const grupos = new Map();
+    for (const g of estado.extras?.gastos || []) {
+      if (!g.nota || typeof g.documento !== 'string' || !g.documento) continue;
+      const id = chaveNotaPainel(g.documento);
+      if (!grupos.has(id)) grupos.set(id, {
+        id, tipo: 'nota', titulo: 'Nota de ' + (curto(g.loja || g.estab) || 'compra'), data: g.dia,
+        total: Number.isFinite(g.documentoTotal) ? g.documentoTotal : null, situacao: 'registrada', gastos: [],
+      });
+      const nota = grupos.get(id);
+      if (Number.isSafeInteger(g.id) && g.id > 0) nota.gastos.push({ id: g.id, categoria: curto(g.cat), valor: g.valor });
+      if (g.banco) nota.situacao = 'conciliada com o banco';
+    }
+    return [...grupos.values()];
+  }
+  function listar(id = ''){
+
+    const c=lerCache(),itens=[...c.itens, ...notas()];
     for(const i of Object.values(estado.pesquisas?.itens||{})){
       if(!i||!Number.isInteger(Number(i.n)))continue;
       const privado=i.origem&&i.origem!=='grupo';
       const arquivos=privado?[]:['pdf','txt'].filter(f=>abrirRelatorio(i.n,f));
-      itens.push({tipo:'relatorio',n:i.n,titulo:privado?'Pesquisa privada '+i.n:curto(i.titulo||i.tema)||'Pesquisa '+i.n,
+      itens.push({id:'p'+i.n,tipo:'relatorio',n:i.n,titulo:privado?'Pesquisa privada '+i.n:curto(i.titulo||i.tema)||'Pesquisa '+i.n,
         data:i.pronta||i.atualizado||i.criado||null,situacao:i.situacao,arquivos,nota:privado?'Disponível apenas no canal de origem.':arquivos.length?'Relatório gerado; download autenticado.':'Arquivo ainda não disponível.'});
     }
-    return {itens:itens.sort((a,b)=>String(b.data||'').localeCompare(String(a.data||''))).slice(0,180),cache:c.situacao};
+    return {itens:id ? itens.filter((item) => item.id === id) : itens.sort((a,b)=>String(b.data||'').localeCompare(String(a.data||''))).slice(0,180),cache:c.situacao};
   }
   return {listar,abrirRelatorio};
 }
-module.exports={criarCatalogo};
+module.exports={criarCatalogo,chaveNotaPainel};

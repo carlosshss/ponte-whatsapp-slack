@@ -184,7 +184,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     return `✖️ Cancelei o lembrete: ${it.texto}.${it.eventoId ? ' Ele continua na sua agenda do Google.' : ''}`;
   }
   /** Novo dia (e novo horário, se vier um). Sem horário novo, fica como estava. */
-  async function mudarLembrete(id, texto, { semHora = false } = {}) {
+  async function mudarLembrete(id, texto, { semHora = false, repete } = {}) {
     const it = lembretePorId(id) || encerradoPorId(id);
     if (!it) return '🤔 Não achei mais esse lembrete. Crie um novo.';
     const agora = new Date(relogio()), q = lerQuando(String(texto), agora);
@@ -195,6 +195,8 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     if (comHora && d <= agora) return `🤔 ${br(d)} às ${hm(d)} já passou. Escolha outro dia.`;
     if (!comHora && diasAte(d, agora) < 0) return '🤔 Esse dia já passou. Escolha outro.';
     it.quando = d.toISOString(); it.temHora = comHora; it.soNaHora = q.relativo;
+    if (repete !== undefined) it.repete = repete || null;
+    if (it.repete) it.diaRecorrente = d.getDate();
     it.ultimoAviso = agora.getTime(); it.sairAvisado = false; it.avisados = [];
     C.encerrados = (C.encerrados || []).filter((x) => x !== it);
     if (!C.itens.includes(it)) C.itens.push(it);
@@ -204,7 +206,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     else if (it.eventoId && moverEvento) { try { await moverEvento(it.eventoId, d); ag = ' Mudei também no Google Agenda.'; } catch (e) { log(`! mover evento: ${e.message}`); ag = ' No Google Agenda não consegui mudar: ajuste por lá.'; } }
     return `📅 Mudado: ${it.texto}, ${br(d)}${comHora ? ` às ${hm(d)}` : ''}. ${comoAvisa(it)}${ag}`;
   }
-  const comoAvisa = (it) => (it.soNaHora ? 'Aviso na hora.' : it.temHora === false
+  const comoAvisa = (it) => (it.repete ? 'Aviso uma vez por ocorrência.' : it.soNaHora ? 'Aviso na hora.' : it.temHora === false
     ? 'Aviso de hora em hora nesse dia, a partir das 9h, até você dizer que fez, mudar o dia ou cancelar.'
     : 'Aviso de hora em hora nesse dia, só até esse horário.');
   /** Toque num aviso de lembrete. null = a enquete não é daqui. { mudar } = quem chamou pergunta o dia novo. */
@@ -228,16 +230,32 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
 
   function proxima(it) {
     const d = new Date(it.quando);
-    if (it.repete === 'anual') d.setFullYear(d.getFullYear() + 1);
-    else if (it.repete === 'mensal') d.setMonth(d.getMonth() + 1);
-    else if (/^meses:(\d+)$/.test(it.repete || '')) d.setMonth(d.getMonth() + Number(RegExp.$1));
-    else return null;
+    if (it.repete === 'diario' || it.repete === 'semanal') {
+      d.setDate(d.getDate() + (it.repete === 'diario' ? 1 : 7));
+      if (d.getTime() <= relogio()) {
+        const hoje = new Date(relogio());
+        const passo = it.repete === 'diario' ? 1 : 7;
+        d.setDate(d.getDate() + Math.floor(diasAte(hoje, d) / passo) * passo);
+        if (d <= hoje) d.setDate(d.getDate() + passo);
+      }
+      return d;
+    }
+    const intervalo = /^meses:(\d+)$/.exec(it.repete || '');
+    const meses = it.repete === 'anual' ? 12 : it.repete === 'mensal' ? 1 : Number(intervalo?.[1]);
+    if (!Number.isSafeInteger(meses) || meses < 1 || meses > 1200) return null;
+    const diaBase = it.diaRecorrente || d.getDate();
+    it.diaRecorrente = diaBase;
+    do {
+      d.setDate(1);
+      d.setMonth(d.getMonth() + meses);
+      d.setDate(Math.min(diaBase, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+    } while (d.getTime() <= relogio());
     return d;
   }
 
   const diasAte = (d, agora) => Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(agora.getFullYear(), agora.getMonth(), agora.getDate())) / 86400000);
 
-  async function dizer(texto, tipo) { try { await enviar(texto, tipo); } catch (e) { log(`! compromissos: ${e.message}`); return false; } return true; }
+  async function dizer(texto, tipo) { try { return (await enviar(texto, tipo)) !== false; } catch (e) { log(`! compromissos: ${e.message}`); return false; } }
 
   let emTique = false; // um envio lento não pode deixar o minuto seguinte mandar o mesmo aviso de novo
   async function tique() {
@@ -369,8 +387,8 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
   }
 
   async function criarLembrete(texto, q) {
-    const it = novo({ tipo: 'lembrete', quando: q.data.toISOString(), temHora: q.temHora, soNaHora: q.relativo, ultimoAviso: relogio(), texto });
-    if (!q.temHora) return `✅ Combinado (nº ${it.id}): ${descricao(it)}\n${comoAvisa(it)}`;
+    const it = novo({ tipo: 'lembrete', quando: q.data.toISOString(), temHora: q.temHora, soNaHora: q.relativo, ultimoAviso: relogio(), texto, repete: q.repete || null, diaRecorrente: q.repete ? q.data.getDate() : null });
+    if (!q.temHora || q.repete) return `✅ Combinado (nº ${it.id}): ${descricao(it)}\n${comoAvisa(it)}`;
     let ag = `Para pôr no Google Agenda: ${linkAgenda(texto, q.data)}`;
     if (criarEvento && q.temHora) {
       try { const ev = await criarEvento({ titulo: texto, inicio: q.data }); it.eventoId = ev.id; salvarEstado(); ag = `📆 Já está no seu Google Agenda: ${ev.link}`; }
@@ -429,6 +447,8 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
   async function acaoPainel(c) {
     const erro = (texto) => ({ ok: false, texto });
     const ok = (texto) => ({ ok: true, texto });
+    const repete = c.repete === undefined ? undefined : String(c.repete);
+    if (repete !== undefined && !['', 'diario', 'semanal', 'mensal', 'anual'].includes(repete)) return erro('Escolha uma frequência válida.');
     if (c.acao === 'agendaFeito' || c.acao === 'agendaCancelar' || c.acao === 'agendaMudar') {
       const it = lembretePorId(c.id);
       if (!it || revisao(it) !== c.revisao) return erro('O lembrete mudou. Atualize a agenda e revise o pedido.');
@@ -439,7 +459,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
       if (!q) return erro('Informe um dia e, se quiser, um horário válidos.');
       const data = q.data;
       const destino = `${pad(data.getDate())}/${pad(data.getMonth() + 1)}/${data.getFullYear()}${q.temHora ? ' ' + hm(data) : ''}`;
-      const resposta = await mudarLembrete(it.id, destino, { semHora: !q.temHora });
+      const resposta = await mudarLembrete(it.id, destino, { semHora: !q.temHora, repete });
       return resposta.startsWith('📅') ? ok(resposta) : erro(resposta);
     }
     if (c.acao !== 'agendaCriar') return erro('Ação de agenda indisponível.');
@@ -449,7 +469,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     if (!q) return erro('Informe um dia e, se quiser, um horário válidos.');
     const hoje = new Date(relogio());
     if (q.temHora ? q.data <= hoje : diasAte(q.data, hoje) < 0) return erro('Essa data ou horário já passou.');
-    return ok(await criarLembrete(texto, q));
+    return ok(await criarLembrete(texto, { ...q, repete }));
   }
 
   function lerDataPainel(c) {
