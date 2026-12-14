@@ -328,6 +328,19 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     if (url.pathname === '/api/sessao') return json(res, 200, { logado: !!s, csrf: s ? s.csrf : null, semSenha: !reg });
     if (!s) return json(res, 401, { erro: 'entre com a senha' });
     if (url.pathname === '/api/sair' && req.method === 'POST') { sessoes.delete(s.id); return json(res, 200, { ok: true }, { 'Set-Cookie': 'painel=; HttpOnly; Path=/; Max-Age=0' }); }
+    if (url.pathname === '/api/senha' && req.method === 'POST') {
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      let c; try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      const atual = typeof c.atual === 'string' ? c.atual : '', nova = typeof c.nova === 'string' ? c.nova : '';
+      if (!reg || !conferirSenha(atual, reg)) { await new Promise((r) => setTimeout(r, 800)); return json(res, 401, { erro: 'Senha atual incorreta.' }); }
+      if (nova.length < 10) return json(res, 400, { erro: 'A nova senha precisa ter pelo menos 10 caracteres.' });
+      if (nova.length > 200) return json(res, 400, { erro: 'A nova senha é longa demais.' });
+      try { fs.writeFileSync(ARQ_SENHA, JSON.stringify(hashSenha(nova))); }
+      catch (e) { log(`! painel: gravar senha: ${e.message}`); return json(res, 500, { erro: 'Não consegui salvar a nova senha.' }); }
+      for (const k of [...sessoes.keys()]) if (k !== s.id) sessoes.delete(k); // derruba as outras sessões
+      log('painel: senha redefinida');
+      return json(res, 200, { ok: true, texto: 'Senha alterada.' });
+    }
     if (url.pathname === '/api/dados' && req.method === 'GET') return json(res, 200, await dados(Object.fromEntries(url.searchParams)));
     if (url.pathname === '/api/agentes/log' && req.method === 'GET') {
       if (!agentes) return json(res, 503, { erro: 'agentes indisponíveis' });
