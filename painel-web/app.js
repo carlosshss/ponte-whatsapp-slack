@@ -1851,6 +1851,8 @@ function galhoPublicacao(p) {
         el('span', {}, nome), el('small', {}, estado && p.horas?.[i] ? quandoLeitura(p.horas[i]).replace('hoje às ', '') : ''));
     })),
     motivo ? el('p', { class: 'pub-motivo' }, motivo) : null,
+    p.levou?.length > 1 ? dobra('pub-levou-' + p.id, 'Ver os ' + p.levou.length + ' commits desta publicação',
+      el('ul', { class: 'pub-levou' }, p.levou.map((c) => el('li', {}, el('span', { class: 'arvore-id' }, c.split(' ')[0]), ' ' + c.slice(c.indexOf(' ') + 1))))) : null,
     ruim && p.texto ? dobra('pub-' + p.id, 'Ver o erro', el('pre', { class: 'log', tabindex: '0' }, p.texto))
       : p.texto && tipo === 'ativas' ? el('p', { class: 'suave arvore-detalhe' }, p.texto) : null,
     p.chat ? el('div', { class: 'botoes' }, atalho('chat/' + (ehIA(p.quem) ? p.quem : 'claude'), 'Abrir chat da edição')) : null);

@@ -6672,6 +6672,8 @@ test('fila: um lote junta vários agentes, testa uma vez e publica uma vez; sem 
     assert.deepEqual(e.passos, ['testa', 'publica: pode instalar'], 'um teste e uma instalação para os dois');
     assert.equal(r.git('show', 'master:a.js') + r.git('show', 'master:b.js') + r.git('show', 'master:c.js'), '2;2;1;');
     assert.deepEqual([i1, i2, i3].map((i) => r.fila.pegar(i.id).situacao), ['publicada', 'publicada', 'fila']);
+    assert.deepEqual([i1, i2].map((i) => r.fila.pegar(i.id).levou.length), [1, 1], 'cada publicação guarda os commits que levou');
+    assert.equal(r.fila.acompanhar().itens.find((i) => i.id === i1.id).levou.length, 1);
     const master = r.git('rev-parse', 'master');
     await e.p.ciclo();
     assert.equal(r.fila.pegar(i3.id).situacao, 'aguardando');

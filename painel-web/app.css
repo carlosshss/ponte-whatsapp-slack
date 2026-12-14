@@ -714,6 +714,7 @@ dialog[aria-labelledby="titulo-reautenticacao"] p:empty { display: none; }
 .pub-passos .feito i { border-color: var(--ok); color: var(--ok); }
 .pub-passos .atual { color: var(--tinta); font-weight: 680; } .pub-passos .atual i { background: var(--ok); border-color: var(--ok); color: var(--sobreok); }
 .pub-passos .ruim { color: var(--ruim); font-weight: 680; } .pub-passos .ruim i { background: var(--ruim); border-color: var(--ruim); color: var(--fundoruim); }
+.pub-levou { margin: 6px 0 0; padding-left: 18px; font-size: .82rem; overflow-wrap: anywhere; }
 .pub-passos small { font-weight: 400; font-variant-numeric: tabular-nums; min-height: 1.2em; }
 .pub-ruim { border-color: var(--ruim); } .pub-motivo { margin: 10px 0 4px; }
 .pub-contas { grid-template-columns: repeat(auto-fit, minmax(min(45%, 140px), 1fr)); }

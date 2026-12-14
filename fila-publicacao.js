@@ -194,7 +194,7 @@ function criarFila({ raiz = RAIZ, agora = Date.now } = {}) {
     const itens = todos().filter((i) => i.situacao !== 'substituida'), l = lote();
     const visiveis = [...itens.filter((i) => !FINAIS.has(i.situacao)), ...itens.filter((i) => FINAIS.has(i.situacao)).sort((a, b) => b.em - a.em).slice(0, limite)];
     return {
-      itens: visiveis.map((i) => ({ id: i.id, quem: i.quem, titulo: i.titulo, commit: i.commit.slice(0, 10), situacao: i.situacao, texto: String(i.texto || '').slice(0, 1400), ramo: i.ramo || null, em: i.em, ...etapas(i) })),
+      itens: visiveis.map((i) => ({ id: i.id, quem: i.quem, titulo: i.titulo, commit: i.commit.slice(0, 10), situacao: i.situacao, texto: String(i.texto || '').slice(0, 1400), ramo: i.ramo || null, em: i.em, levou: i.levou || [], ...etapas(i) })),
       lote: l ? { n: l.n, itens: l.itens.length, reinicios: l.reinicios, perguntado: !!l.perguntado } : null,
     };
   }

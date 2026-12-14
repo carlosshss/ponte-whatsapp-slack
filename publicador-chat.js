@@ -229,7 +229,7 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
         return this.marcar('falhou', String(e.message).slice(0, 1400));
       },
       esperar() { return this.marcar('fila', 'Aguardando o repositório ou outra publicação ficar disponível.', { tentarEm: agora() + 60000 }); },
-      publicada(texto) { return this.marcar('publicada', texto); },
+      publicada(texto) { return this.marcar('publicada', texto, this.levou?.length ? { levou: this.levou } : {}); },
     };
   }
   function deChat(pedido) {
@@ -279,6 +279,8 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
       try {
         await t.marcar('integrando', 'Salvando a edição no Git e conferindo conflitos com o trabalho atual.', t.chat ? { alvo: master, versao: null, limparDecisao: !!t.item().alvo && t.item().alvo !== master } : {});
         t.tip = await t.commit(master);
+        // o que esta mudança leva de novo: uma publicação pode carregar vários commits, e a Árvore mostra todos
+        t.levou = String(await git(base, 'log', '--no-merges', '--format=%h %s', candidato + '..' + t.tip)).split('\n').filter(Boolean).slice(0, 60).map((l) => l.slice(0, 180));
         candidato = await juntar(candidato, t.tip, { titulo: t.titulo, quem: t.quem, escolha: t.escolha ? t.escolha(master) : null });
         dentro.push(t);
       } catch (e) { await tratar(t, e); }
