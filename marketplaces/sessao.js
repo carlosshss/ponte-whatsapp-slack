@@ -16,6 +16,18 @@ const arquivoDe = (base, loja) => {
 };
 const dominioDaLoja = (loja, dominio) => LOJAS[loja]?.hosts.some((h) => h.test(String(dominio || '').replace(/^\./, '')));
 
+function chaveDe(base, criar) {
+  if (process.env.PONTE_SENHA) return process.env.PONTE_SENHA;
+  const arquivo = path.join(base, 'navegador-lojas', '.chave');
+  try {
+    if (criar) {
+      fs.mkdirSync(path.dirname(arquivo), { recursive: true, mode: 0o700 });
+      try { fs.writeFileSync(arquivo, require('node:crypto').randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    }
+    return fs.readFileSync(arquivo, 'utf8').trim() || undefined;
+  } catch (e) { if (e.code === 'ENOENT') return undefined; throw e; }
+}
+
 function filtrar(loja, cookies) {
   const agora = Date.now() / 1000;
   return (Array.isArray(cookies) ? cookies : []).filter((c) => c && typeof c.name === 'string' && typeof c.value === 'string'
@@ -23,7 +35,7 @@ function filtrar(loja, cookies) {
     .map(({ name, value, domain, path: caminho, expires, httpOnly, secure, sameSite }) => ({ name, value, domain, path: caminho || '/', expires, httpOnly, secure, sameSite }));
 }
 
-function guardar(base, loja, cookies, senha = process.env.PONTE_SENHA) {
+function guardar(base, loja, cookies, senha = chaveDe(base, true)) {
   if (!Object.hasOwn(LOJAS, loja)) throw new Error('Loja desconhecida.');
   if (!senha) throw new Error('Defina PONTE_SENHA para guardar a sessão da loja.');
   const aceitos = filtrar(loja, cookies);
@@ -33,7 +45,7 @@ function guardar(base, loja, cookies, senha = process.env.PONTE_SENHA) {
   return { loja, cookies: aceitos.length };
 }
 
-function carregar(base, loja, senha = process.env.PONTE_SENHA) {
+function carregar(base, loja, senha = chaveDe(base, false)) {
   if (!Object.hasOwn(LOJAS, loja)) throw new Error('Loja desconhecida.');
   if (!senha) return { cookies: [], motivo: 'sem-senha' };
   let bruto;
@@ -50,7 +62,7 @@ function remover(base, loja) {
 }
 
 /** Estado sem revelar valores: serve ao painel de integrações. */
-function situacao(base, loja, senha = process.env.PONTE_SENHA) {
+function situacao(base, loja, senha = chaveDe(base, false)) {
   const s = carregar(base, loja, senha);
   return { loja, ativa: s.cookies.length > 0, cookies: s.cookies.length, salvoEm: s.salvoEm || null, motivo: s.motivo };
 }

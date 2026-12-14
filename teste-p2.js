@@ -1152,3 +1152,14 @@ test('P2 R13: reautenticação de sincronização vincula ação e escopo',()=>{
   assert.equal(r.consumir('sessao',token,rota,c),true);
   assert.equal(r.consumir('sessao',token,rota,c),false);
 });
+
+test('lojas: sem PONTE_SENHA a sessão é guardada cifrada com uma chave própria', (t) => {
+  const s = require('./marketplaces/sessao'), base = pastaTemporaria(t), antes = process.env.PONTE_SENHA;
+  delete process.env.PONTE_SENHA;
+  try {
+    assert.equal(s.situacao(base, 'amazon').motivo, 'sem-senha');
+    s.guardar(base, 'amazon', [{ name: 'at-acbbr', value: 'valor-secreto', domain: '.amazon.com.br', path: '/' }]);
+    assert.equal(s.carregar(base, 'amazon').cookies[0].value, 'valor-secreto');
+    assert.doesNotMatch(fs.readFileSync(path.join(base, 'navegador-lojas', 'amazon.cookies.enc'), 'latin1'), /valor-secreto/);
+  } finally { if (antes !== undefined) process.env.PONTE_SENHA = antes; }
+});
