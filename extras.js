@@ -389,7 +389,7 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     if ((m = t.match(/^entregue\s+(\d+)$/))) { X.encomendas = X.encomendas.filter((e) => e.id !== Number(m[1])); salvarEstado(); return '📦 Ok, tirei da lista.'; }
     if (/^(minha situacao|contas)$/.test(t)) return `📋 Situação\nSaldo: ainda não conectado ao banco (depende do Pluggy).\n${resumoCompromissos()}\n${textoGastos()}\n${X.encomendas.length ? '📦 ' + X.encomendas.length + ' encomenda(s) a caminho.' : ''}\n${textoEstoque()}`;
     if ((m = t.match(/^compara(?:r)?\s+(.{3,})$/))) return comparar(orig.slice(t.length - m[1].length));
-    if (/^carrinho$/.test(t)) return carrinho();
+    if (/^carrinho(?: sugerido)?$/.test(t)) return carrinho();
     if (/^(relatorio|relatorio semanal)$/.test(t)) return relatorio();
     if (/^(uso|gasto de tokens|tokens)$/.test(t)) return usoTokens(7);
     if ((m = t.match(/^traduz(?:ir)?\s+(?:para\s+(?:o\s+)?)?(ingles|espanhol|frances|italiano|alemao|portugues)\s*[:\-]?\s*(.+)$/s))) {

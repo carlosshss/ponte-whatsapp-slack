@@ -216,7 +216,7 @@ Confira o frete no anúncio.`);
   }
   const listaPainel = () => M.itens.map((i) => {
     const o = preferida(i), estadoBusca = situacao(i);
-    const resumir = (p) => ({ valor: p.preco_unit, unidade: p.unidade, loja: p.loja, total: p.preco_total, similar: p.similar, conferido: recente(p) ? p.conferido : 0,
+    const resumir = (p) => ({ titulo: p.titulo, valor: p.preco_unit, unidade: p.unidade, loja: p.loja, total: p.preco_total, similar: p.similar, conferido: recente(p) ? p.conferido : 0,
       link: typeof p.link === 'string' && /^https:\/\//i.test(p.link) ? p.link : '' });
     const resultado = o ? resumir(o) : null;
     return { origem: 'produto', id: i.id, nome: i.nome, marca: i.marca, qtd: i.qtd, un: i.un, alvo: i.alvo || null,

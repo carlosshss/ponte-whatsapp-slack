@@ -411,6 +411,7 @@ async function comandoGrupoReal(t, bruto) {
     || (empresas ? empresas.comando(t) : null)
     || (busca ? await busca.comando(suave) : null)
     || (contas ? contas.comando(suave) : null)
+    || (compras ? compras.comando(suave, bruto) : null)
     || (extras ? await extras.comando(suave, bruto) : null)
     || (ofertas ? await ofertas.comando(t) : null)
     || (t === 'encarte fort' && lerFort ? (lerFort(), '🛒 Lendo o encarte do Fort pelo link (print + OCR). Aviso quando terminar.') : null)
@@ -954,6 +955,7 @@ let empresas = null; // protocolos, cobrança, golpes
 let compromissos = null; // agenda, prazos, aniversários
 let transcritorGlobal = null;
 let mercado = null;     // foto de produto + preço
+let compras = null;
 let bemestar = null;    // calorias e água
 let avisos = null;      // segundo número só de avisos
 let banco = null;       // saídas sem explicação (Pluggy)
@@ -2144,6 +2146,7 @@ async function iniciarSlack() {
   setTimeout(() => { if (waPronto) banco.tique().catch((e) => log(`! banco: ${e.message}`)); }, 90000); // sincroniza logo ao subir
   setInterval(() => { if (waPronto) contas.tique().catch((e) => log(`! contas: ${e.message}`)); }, 3600000);
   setTimeout(() => { if (waPronto) contas.tique().catch((e) => log(`! contas: ${e.message}`)); }, 120000);
+  compras = require('./compras').criarCompras({ estado, salvarEstado, extras, mercado, contas });
   agentes = require('./agentes').criarAgentes({ base: BASE, log });
   try {
     const chatIA = async (nomeIA, entrada, mensagens, sistema = require('./chats').sistemaDoChat(nomeIA)) => {
@@ -2170,6 +2173,7 @@ async function iniciarSlack() {
         estado, salvarEstado, extras, mercado, contas, banco, financas, busca,
         problemas: () => (google && google.recusado() ? [{ titulo: 'O Google cancelou a autorização', texto: 'Sem ela não leio os e-mails da Caixa nem as faturas, e não uso a agenda.' }] : []),
       }),
+      compras,
       agenda: { listar: () => compromissos?.agendaPainel() || [], acao: (c) => compromissos?.acaoPainel(c) },
       tiposAvisos: require('./avisos').TIPOS,
       entregaAvisos: () => avisos?.resumoEntrega() || null,

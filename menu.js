@@ -214,7 +214,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
 
     mercado: { titulo: '🛒 Mercado e compras', itens: () => [
       c('📋 Lista de compras', 'estoque'), v('🧺 Acabou ou comprei', 'estoque'), fm('➕ Pôr item na lista', 'item'), fm('🔎 Procurar oferta', 'oferta'), v('🏷️ Produtos que acompanho', 'produtos'),
-      c('📖 Ler encarte do Fort', 'encarte fort'), c('🛒 Carrinho mais barato', 'carrinho'), fm('⚖️ Comparar um produto', 'comparar'), v('📦 Encomendas', 'encomendas'), v('🔗 Preço de um link', 'links')] },
+      c('📖 Ler encarte do Fort', 'encarte fort'), c('🛒 Meu carrinho', 'carrinho'), fm('⚖️ Comparar um produto', 'comparar'), v('📦 Encomendas', 'encomendas'), v('🔗 Preço de um link', 'links')] },
     estoque: { titulo: 'Qual item?', pai: 'mercado', vazio: 'A lista está vazia.', itens: () => lista('estoque').map((e) => v(`${curto(e.nome, 40)}: ${e.estado}`, 'item:' + e.nome)) },
     item: { titulo: (n) => curto(n, 60), pai: 'estoque', itens: (n) => [fn('✅ Comprei, tem', 'marcarEstoque', [n, 'tem'], 'estoque'), fn('🟡 Está acabando', 'marcarEstoque', [n, 'acabando'], 'estoque'), fn('🔴 Acabou', 'marcarEstoque', [n, 'acabou'], 'estoque'), sim('🗑️ Tirar da lista', `Tirar ${curto(n, 60)} da lista?`, fn('🗑️ Sim, tirar', 'tirarEstoque', [n], 'estoque'))] },
     produtos: { titulo: '🏷️ Produtos que acompanho', pai: 'mercado', itens: () => [c('📋 Ver todos', 'produtos'), fm('➕ Acompanhar um produto', 'produto'), ...produtos().map((i) => v(`${curto(i.nome)} (${i.id})`, 'produto:' + i.id))] },
@@ -342,7 +342,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     produto: { pai: 'produtos', passos: [['nome', 'texto', 'Qual produto? Diga a marca e o tamanho, se souber.']], fim: (d) => f.acompanhar(d.nome) },
     precoFoto: { pai: 'produtos', passos: [['valor', 'valor', 'Quanto custou?']], fim: (d) => f.extra('mercado', `preco ${valor(d.valor)}`) },
     nomeFoto: { pai: 'produtos', passos: [['nome', 'texto', 'Qual é o produto da foto?']], fim: async (d) => depoisDoProduto(await f.extra('mercado', `produto ${d.id} ${d.nome}`)) },
-    comparar: { pai: 'mercado', passos: [['nome', 'texto', 'Comparar qual produto?']], fim: (d) => f.extra('extras', 'compara ' + d.nome) },
+    comparar: { pai: 'mercado', passos: [['nome', 'texto', 'Comparar qual produto?']], fim: (d) => cmd('comparar lojas ' + d.nome) },
     rastreio: { pai: 'encomendas', passos: [['nome', 'texto', 'Mande o código de rastreio.']], confere: (d) => (/^[a-z]{2}\d{9}[a-z]{2}$/i.test(d.nome.replace(/\s/g, '')) ? null : 'Esse código não parece dos Correios (2 letras, 9 números, 2 letras). Mande de novo.'), fim: (d) => f.extra('extras', 'rastreia ' + d.nome.replace(/\s/g, '').toUpperCase()) },
     vigia: { pai: 'links', passos: [['nome', 'texto', 'Mande o link do anúncio.'], ['valor', 'valor', 'Avisar quando chegar a quanto?', [50, 100, 200, 300, 500, 1000]]], confere: (d) => (/^https:\/\/\S+$/i.test(d.nome) ? null : 'Preciso do link completo, começando com https. Mande de novo.'), resumo: (d) => `Avisar quando esse anúncio chegar a ${brl(d.valor)}?`, fim: (d) => f.extra('extras', `vigia ${d.nome} ${valor(d.valor)}`) },
   };

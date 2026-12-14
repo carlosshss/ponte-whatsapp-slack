@@ -1,0 +1,207 @@
+'use strict';
+
+const { createHash } = require('node:crypto');
+
+const LOJAS = {
+  mercadoLivre: {
+    nome: 'Mercado Livre',
+    busca: (q) => 'https://lista.mercadolivre.com.br/' + encodeURIComponent(q.replace(/\s+/g, '-')),
+    anuncio: (u) => ['www.mercadolivre.com.br', 'produto.mercadolivre.com.br'].includes(u.hostname) &&
+      /(?:^|\/)(?:p\/)?MLB[-\d]/i.test(u.pathname),
+  },
+  amazon: {
+    nome: 'Amazon Brasil',
+    busca: (q) => 'https://www.amazon.com.br/s?k=' + encodeURIComponent(q),
+    anuncio: (u) => ['amazon.com.br', 'www.amazon.com.br'].includes(u.hostname) &&
+      /\/(?:dp|gp\/product)\/[a-z\d]{10}(?:\/|$)/i.test(u.pathname),
+  },
+  shopee: {
+    nome: 'Shopee',
+    busca: (q) => 'https://shopee.com.br/search?keyword=' + encodeURIComponent(q),
+    anuncio: (u) => ['shopee.com.br', 'www.shopee.com.br'].includes(u.hostname) &&
+      (/-i\.\d+\.\d+(?:\/|$)/.test(u.pathname) || /^\/product\/\d+\/\d+(?:\/|$)/.test(u.pathname)),
+  },
+  google: {
+    nome: 'Google Shopping',
+    busca: (q) => 'https://www.google.com/search?tbm=shop&q=' + encodeURIComponent(q),
+  },
+};
+const DIA = 86400000;
+const LIMITE_ITENS = 50;
+const limpar = (v, limite = 120) => String(v ?? '').replace(/[\u0000-\u001f*_~`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limite);
+const normalizar = (v) => limpar(v).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const chave = (valor) => createHash('sha256').update(JSON.stringify(valor)).digest('hex').slice(0, 16);
+const centavos = (valor) => typeof valor === 'number' && Number.isFinite(valor) && valor >= 0 && valor < 10000000 ? Math.round(valor * 100) : null;
+const dinheiro = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const quantidadeValida = (n) => Number.isInteger(n) && n >= 1 && n <= 99;
+
+function anuncio(link) {
+  try {
+    const url = new URL(link);
+    if (url.protocol !== 'https:' || url.port || url.username || url.password) return null;
+    const loja = Object.keys(LOJAS).find((k) => LOJAS[k].anuncio?.(url));
+    return loja ? { loja, url: url.origin + url.pathname } : null;
+  } catch { return null; }
+}
+
+function criarCompras({ estado, salvarEstado, mercado, extras, contas, agora = Date.now }) {
+  function dados() {
+    return estado.compras || { seq: 0, revisao: 0, itens: [] };
+  }
+
+  function salvar(proximo) {
+    const anterior = estado.compras;
+    estado.compras = proximo;
+    try { salvarEstado(true); }
+    catch (e) {
+      if (anterior) estado.compras = anterior;
+      else delete estado.compras;
+      throw e;
+    }
+  }
+
+  function ofertas(q = '') {
+    const termos = normalizar(q).split(' ').filter(Boolean);
+    const vistos = new Set();
+    const os = [];
+    for (const p of mercado?.listaPainel() || []) {
+      if (p.origem !== 'produto' || !termos.every((t) => normalizar([p.nome, p.marca].filter(Boolean).join(' ')).includes(t))) continue;
+      for (const o of [p.resultado, ...(p.alternativas || [])]) {
+        const destino = anuncio(o?.link);
+        if (!destino || vistos.has(destino.url)) continue;
+        const preco = centavos(o.total);
+        if (!(preco > 0)) continue;
+        vistos.add(destino.url);
+        const nome = limpar(o.titulo || [p.nome, p.marca].filter(Boolean).join(' '));
+        const leitura = Number(o.conferido) || null;
+        const similar = !!o.similar;
+        const unidade = limpar(o.unidade, 12);
+        const unitario = centavos(o.valor);
+        os.push({
+          id: chave([destino.url, preco, unidade, similar, p.id, leitura]), produto: p.id, nome, referencia: p.nome,
+          ...destino, preco, unidade, unitario, similar, leitura, frete: null, taxas: null,
+        });
+      }
+    }
+    return os.sort((a, b) => Number(a.similar) - Number(b.similar) || a.preco - b.preco);
+  }
+
+  const acharOferta = (id) => ofertas().find((o) => o.id === id);
+  const recente = (o, em = agora()) => !!o?.leitura && em - o.leitura < DIA && o.leitura <= em;
+  function carrinho() {
+    const c = dados();
+    const grupos = new Map();
+    let subtotal = 0, semPreco = 0, desatualizados = 0;
+    const itens = c.itens.map((i) => {
+      const { oferta } = i, previsto = oferta ? oferta.preco * i.qtd : null;
+      if (previsto === null) semPreco++;
+      else {
+        subtotal += previsto;
+        const g = grupos.get(oferta.loja) || { loja: oferta.loja, subtotal: 0, itens: 0, frete: null, taxas: null, total: null };
+        g.subtotal += previsto;
+        g.itens += i.qtd;
+        grupos.set(oferta.loja, g);
+        if (!recente(oferta)) desatualizados++;
+      }
+      return { ...i, previsto, atualizado: recente(oferta) };
+    });
+    const livre = contas?.livre();
+    return {
+      itens, revisao: c.revisao, subtotal, semPreco, desatualizados,
+      grupos: [...grupos.values()], total: null, disponivel: Number.isFinite(livre?.livre) ? Math.round(livre.livre * 100) : null,
+      leituraSaldo: livre?.leituras?.saldo?.validaEm || null,
+      capacidade: Object.entries(LOJAS).map(([id, l]) => ({ id, nome: l.nome, capacidade: id === 'google' ? 'Pesquisa' : 'Compra no site da loja' })),
+    };
+  }
+
+  function buscar(q) {
+    const termo = limpar(q);
+    if (termo.length < 2) return null;
+    return {
+      termo,
+      ofertas: ofertas(termo).slice(0, 20),
+      links: Object.values(LOJAS).map((l) => ({ nome: l.nome, url: l.busca(termo) })),
+    };
+  }
+
+  function acao(c) {
+    const erro = (texto) => ({ ok: false, texto });
+    if (!c || typeof c.acao !== 'string') return erro('Ação de compras indisponível.');
+    const atual = dados();
+    if (atual.revisao !== Number(c.revisao)) return erro('O carrinho mudou. Atualize e confira os itens.');
+    let proximo = { ...atual, itens: atual.itens.slice(), revisao: atual.revisao + 1 };
+    let texto;
+    if (c.acao === 'importar') {
+      const nomes = new Set(proximo.itens.map((i) => normalizar(i.nome)));
+      const faltando = (extras?.listaEstoque() || []).filter((i) => ['acabou', 'acabando'].includes(i.estado));
+      const novos = faltando.filter((i) => !nomes.has(normalizar(i.nome))).slice(0, LIMITE_ITENS - proximo.itens.length);
+      if (!novos.length) return { ok: true, texto: 'A lista de reposição não trouxe itens novos para o carrinho.' };
+      for (const i of novos) proximo.itens.push({ id: ++proximo.seq, nome: limpar(i.nome), qtd: 1, oferta: null });
+      texto = novos.length + (novos.length === 1 ? ' item importado da reposição.' : ' itens importados da reposição.');
+    } else if (c.acao === 'adicionar') {
+      if (proximo.itens.length >= LIMITE_ITENS) return erro('O carrinho já tem 50 itens.');
+      const oferta = c.oferta ? acharOferta(c.oferta) : null;
+      if (c.oferta && !oferta) return erro('A oferta mudou. Consulte os preços novamente.');
+      const nome = oferta?.referencia || limpar(c.nome);
+      const qtd = Number(c.qtd);
+      if (!nome || !quantidadeValida(qtd)) return erro('Informe o produto e uma quantidade inteira entre 1 e 99.');
+      if (proximo.itens.some((i) => normalizar(i.nome) === normalizar(nome) && !oferta && !i.oferta)) return erro('Produto já listado. Ajuste a quantidade no carrinho.');
+      if (oferta && proximo.itens.some((i) => i.oferta?.url === oferta.url)) return erro('Oferta já listada. Ajuste a quantidade no carrinho.');
+      proximo.itens.push({ id: ++proximo.seq, nome, qtd, oferta });
+      texto = nome + ' entrou no carrinho.';
+    } else {
+      const pos = proximo.itens.findIndex((i) => i.id === Number(c.id));
+      if (pos < 0) return erro('Item indisponível.');
+      const item = proximo.itens[pos];
+      if (c.acao === 'remover') {
+        proximo.itens.splice(pos, 1);
+        texto = item.nome + ' saiu do carrinho.';
+      } else if (c.acao === 'quantidade') {
+        const qtd = Number(c.qtd);
+        if (!quantidadeValida(qtd)) return erro('Informe uma quantidade inteira entre 1 e 99.');
+        proximo.itens[pos] = { ...item, qtd };
+        texto = 'Quantidade atualizada.';
+      } else if (c.acao === 'escolher') {
+        const oferta = acharOferta(c.oferta);
+        if (!oferta) return erro('Oferta indisponível. Consulte os preços novamente.');
+        if (proximo.itens.some((i) => i.id !== item.id && i.oferta?.url === oferta.url)) return erro('Essa oferta já está no carrinho.');
+        proximo.itens[pos] = { ...item, oferta };
+        texto = 'Oferta selecionada para ' + item.nome + '.';
+      } else return erro('Ação de compras indisponível.');
+    }
+    salvar(proximo);
+    return { ok: true, texto };
+  }
+
+  function textoCarrinho() {
+    const c = carrinho();
+    if (!c.itens.length) return '🛒 Carrinho vazio. Escreva *carrinho importar reposição* ou *carrinho adicionar 2 arroz*.';
+    const linhas = c.itens.slice(0, 12).map((i) => `• Nº ${i.id} · ${i.qtd} × ${i.nome} · ${i.previsto === null ? 'preço a definir' : dinheiro(i.previsto)}${i.oferta && !i.atualizado ? ' (sem conferência recente)' : ''}`);
+    if (c.itens.length > 12) linhas.push('Veja os outros itens em *Casa › Carrinho*, no painel.');
+    return ['*Carrinho*', ...linhas, `Subtotal conhecido ${dinheiro(c.subtotal)}. Frete, taxas e preço final a confirmar.`,
+      'Para mudar, escreva *carrinho quantidade 1 3* ou *carrinho tirar 1*.'].join('\n');
+  }
+
+  function comando(t, bruto = t) {
+    if (/^(?:carrinho|meu carrinho)$/.test(t)) return textoCarrinho();
+    const revisao = dados().revisao;
+    if (/^carrinho importar(?: (?:reposicao|estoque|lista))?$/.test(t)) return acao({ acao: 'importar', revisao }).texto;
+    const mover = t.match(/^carrinho (?:tirar|remover) (\d+)$/);
+    if (mover) return acao({ acao: 'remover', id: mover[1], revisao }).texto;
+    const alterar = t.match(/^carrinho quantidade (\d+) (\d+)$/);
+    if (alterar) return acao({ acao: 'quantidade', id: alterar[1], qtd: alterar[2], revisao }).texto;
+    const novo = String(bruto).trim().match(/^carrinho adicionar (\d+) (.+)$/i);
+    if (novo) return acao({ acao: 'adicionar', qtd: novo[1], nome: novo[2], revisao }).texto;
+    const pesquisa = String(bruto).trim().match(/^(?:comparar|pesquisar|procurar) (?:nas )?lojas (.+)$/i);
+    if (!pesquisa) return null;
+    const r = buscar(pesquisa[1]);
+    if (!r) return 'Informe o nome do produto a pesquisar.';
+    const info = r.ofertas.slice(0, 4).map((o) => `• ${LOJAS[o.loja].nome} · ${dinheiro(o.preco)}${o.similar ? ' · similar' : ''}${recente(o) ? '' : ' · sem conferência recente'}\n${o.url}`);
+    return [`*${r.termo}*`, ...(info.length ? ['Ofertas já monitoradas', ...info, 'Confirme frete e prazo no anúncio.'] : ['Nenhuma oferta monitorada para esse produto.']),
+      ...r.links.map((l) => l.nome + '\n' + l.url)].join('\n');
+  }
+
+  return { carrinho, buscar, acao, comando };
+}
+
+module.exports = { criarCompras };

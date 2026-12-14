@@ -36,3 +36,19 @@ Para a validação posterior, usar os dois números com texto e áudio, alternar
 - A lista de atendimentos mostra situação, prazo e origem. Pausar, retomar e encerrar usam o serviço do WhatsApp e recusam ações sobre um atendimento que mudou desde a leitura.
 - Pendências de classificação bancária podem ser resolvidas no painel pela mesma operação usada no WhatsApp.
 - Atualizações de gastos, documentos, tarefas, atendimentos, melhorias e notificações podem buscar só a seção ativa. O painel mantém uma leitura completa periódica para o cabeçalho e as demais áreas.
+
+## Compras e carrinho
+
+- Pesquisa assistida em Mercado Livre, Amazon Brasil, Shopee e Google Shopping. Cada fonte tem link de pesquisa próprio. O comparador exibe preços dos anúncios já acompanhados pela Ponte, com conferência e indicação de similares quando disponíveis.
+- Carrinho persistente em Casa e no WhatsApp, com importação da lista de reposição, seleção de ofertas, quantidades e subtotais em centavos. Frete e taxas ficam desconhecidos até a conferência na loja. O saldo disponível usa a estimativa das contas da Ponte.
+
+### Capacidades das lojas
+
+| Plataforma | Pesquisa da Ponte | Compra |
+| --- | --- | --- |
+| Mercado Livre | Link oficial e anúncios já acompanhados, quando encontrados | Site do marketplace |
+| Amazon Brasil | Link oficial e anúncios já acompanhados, quando encontrados | Site do marketplace |
+| Shopee | Link oficial e anúncios já acompanhados, quando encontrados | Site do marketplace |
+| Google Shopping | Pesquisa de produtos | Encaminha à loja vendedora |
+
+As quatro pesquisas usam as páginas oficiais e o estoque de ofertas observado pela Ponte. A configuração de APIs de afiliados, conta, frete, pagamento e pedido depende de credenciais e homologação específicas. O aplicativo não trata acesso de vendedor como permissão de compra.

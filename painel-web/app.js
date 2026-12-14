@@ -22,7 +22,7 @@ function botaoTema() {
     el('span', { class: 'simbolo', 'aria-hidden': 'true' }, simbolo), el('span', {}, nome));
 }
 const DESTINOS = {
-  hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'bem-estar'],
+  hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'bem-estar'],
   melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes'],
 };
 function destinoAtual() {
@@ -122,6 +122,7 @@ function botao(rotulo, corpo, { classe = '', rota = '/api/acao', pergunta = '', 
       const r = await api(rota, c);
       if (aoDar) aoDar();
       if (rota === '/api/agenda') { await requisicaoAgenda; await carregarAgenda(); }
+      if (rota === '/api/compras') { await requisicaoCompras; await carregarCompras(); }
       avisar(r.texto || (rota === '/api/reiniciar' ? 'Reiniciando. Volte em uns 2 minutos.' : 'Feito.'));
       if (depois && location.hash === origem) location.hash = depois;
       await carregar();
@@ -924,7 +925,7 @@ function resumoCasa(d) {
     secao('prioridades-casa','Próximas reposições',
       repor?.length?lista([...repor].sort(ordemDaCasa).slice(0,6).map(i=>el('div',{class:'item linha'},el('div',{},el('strong',{},i.nome),el('p',{class:'suave'},i.marca||'')),etiqueta(i.estado==='acabou'?'Em falta':'Acabando','aviso')))):
         vazio(Array.isArray(l)?'Nenhum produto marcado para reposição.':'Estoque indisponível.'),
-      el('div',{class:'botoes'},atalho('casa/lista','Abrir lista de compras','bt on'),atalho('casa/estoque','Gerenciar estoque','bt'))),
+      el('div',{class:'botoes'},atalho('casa/lista','Abrir lista de compras','bt on'),atalho('casa/estoque','Gerenciar estoque','bt'), atalho('casa/carrinho','Abrir carrinho','bt'))),
     secao('registros-casa','Outros registros',el('div',{class:'resumo-areas'},
       resumoArea('casa/compras','Histórico de compras',qtd(d.maisCompra,'produto','produtos'),'Itens de notas fiscais · últimos 90 dias'),
       resumoArea('casa/bem-estar','Bem-estar',numeroDisponivel(d.bemEstar?.aguaMl)?d.bemEstar.aguaMl.toLocaleString('pt-BR')+' ml':'Não disponível','Água e refeições registradas hoje')))];
@@ -936,10 +937,11 @@ function abaCasa(d, parte) {
   const pagina = parte || 'resumo';
   const pedidos = casa ? (casa.faltando || []).length + (casa.recebidas || []).length : 0;
   const nav = subsecoes('casa', pagina, [['resumo','Visão geral'], ['lista', 'Lista de compras', estoque.filter(estoqueEmFalta).length],
-    ['faturas', 'Faturas da casa', pedidos], ['estoque', 'Estoque'], ['precos', 'Preços online'], ['ofertas', 'Ofertas locais'], ['compras', 'Histórico'], ['bem-estar','Bem-estar']]);
+    ['faturas', 'Faturas da casa', pedidos], ['estoque', 'Estoque'], ['precos', 'Preços online'], ['ofertas', 'Ofertas locais'], ['carrinho', 'Carrinho'], ['compras', 'Histórico'], ['bem-estar','Bem-estar']]);
   nav.classList.add('casa-nav');
   const o = [cabecalho('Casa','Estoque, reposição, contas domésticas e compras.'), nav];
   if (pagina === 'resumo') return [...o,...resumoCasa(d)];
+  if (pagina === 'carrinho') return [...o, abaCarrinho()];
   if (pagina === 'bem-estar') return [...o,painelBemEstar(d)];
   if (!d.dia && pagina !== 'compras') return [...o,vazio('Os dados domésticos não estão disponíveis nesta leitura. Não interprete isso como estoque vazio ou ausência de contas.')];
   if (pagina === 'compras') return [...o, comprasRegistradas(d.maisCompra || [])];
@@ -1050,6 +1052,109 @@ function cartaoPreco(p) {
       p.alternativas?.length ? el('ul', { class: 'casa-fontes' }, p.alternativas.map((a) => el('li', {}, a.loja + ' · ' + reais(a.valor) + ' por ' + a.unidade + (a.similar ? ' · Similar' : ''), ' ', a.link ? linkExterno(a.link, 'Anúncio') : null))) : null,
       alvoForm, el('div', { class: 'botoes' }, conferir, botao('Parar de acompanhar', { acao: produto ? 'pararProduto' : 'pararVigia', id: p.id },
         { classe: 'leve', pergunta: 'Parar de acompanhar ' + p.nome + '?', rotuloLongo: 'Parar de acompanhar ' + p.nome })))));
+}
+
+let painelCompras = { dados: null, erro: false };
+let cotacaoCompras = null, requisicaoCompras = null;
+
+function recarregarTelaCompras() {
+  if (D && csrf && destinoAtual().slice(0, 2).join('/') === 'casa/carrinho') desenhar();
+}
+function carregarCompras() {
+  if (requisicaoCompras) return requisicaoCompras;
+  const token = csrf;
+  const r = api('/api/compras').then((dados) => {
+    if (csrf === token) painelCompras = { dados, erro: false };
+  }).catch((e) => {
+    if (csrf !== token) return;
+    if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
+    else painelCompras = { ...painelCompras, erro: true };
+  }).finally(() => {
+    if (requisicaoCompras === r) requisicaoCompras = null;
+    if (csrf === token) recarregarTelaCompras();
+  });
+  requisicaoCompras = r;
+  return r;
+}
+async function buscarCompras(q) {
+  const termo = q.trim();
+  if (termo.length < 2) return;
+  const token = csrf, consulta = { termo, situacao: 'carregando' };
+  cotacaoCompras = consulta;
+  recarregarTelaCompras();
+  try {
+    const r = await api('/api/compras?q=' + encodeURIComponent(termo));
+    if (csrf === token && cotacaoCompras === consulta) cotacaoCompras = { ...r, situacao: 'pronta' };
+  } catch (e) {
+    if (csrf !== token || cotacaoCompras !== consulta) return;
+    if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
+    else cotacaoCompras = { ...consulta, situacao: 'erro' };
+  }
+  recarregarTelaCompras();
+}
+function abaCarrinho() {
+  const { dados: c, erro } = painelCompras;
+  const consultarNovamente = el('button', { type: 'button', onclick: () => carregarCompras() }, 'Atualizar carrinho');
+  if (!c) return secao('carrinho', 'Carrinho', erro ? vazio('Carrinho indisponível agora.') : vazio('Carregando carrinho…'), erro ? consultarNovamente : null);
+  const loja = new Map(c.capacidade.map((l) => [l.id, l.nome]));
+  const fazer = (rotulo, acao, args = {}, opcoes = {}) => botao(rotulo, { acao, revisao: c.revisao, ...args }, { rota: '/api/compras', ...opcoes });
+  const nome = campo('carrinho-nome', 'input', { maxlength: 120, placeholder: 'Nome do produto' });
+  const qtd = campo('carrinho-qtd', 'input', { type: 'number', min: 1, max: 99, step: 1, required: true });
+  if (!rascunhos.has('carrinho-qtd')) qtd.value = '1';
+  const adicionar = botao('Adicionar item', () => qtd.reportValidity() ? { acao: 'adicionar', revisao: c.revisao, nome: nome.value, qtd: qtd.value } : null,
+    { chave: 'carrinho-adicionar', rota: '/api/compras', classe: 'on', aoDar: () => limparCampos(nome, qtd) });
+  const itens = c.itens.map((i) => {
+    const chave = 'carrinho-qtd-' + i.id;
+    const numero = campo(chave, 'input', { type: 'number', min: 1, max: 99, step: 1, required: true });
+    if (!rascunhos.has(chave)) numero.value = i.qtd;
+    return el('article', { class: 'item' }, el('div', { class: 'linha' },
+      el('strong', { class: 'nome' }, i.nome), el('strong', {}, i.previsto === null ? 'Preço a definir' : reais(i.previsto / 100))),
+      i.oferta ? el('p', { class: 'suave' }, [loja.get(i.oferta.loja), i.oferta.nome !== i.nome ? i.oferta.nome : null,
+        i.oferta.similar ? 'Anúncio similar' : null, i.atualizado ? 'Conferido ' + quandoLeitura(i.oferta.leitura) : 'Preço sem conferência recente'].filter(Boolean).join(' · ')) : null,
+      el('div', { class: 'botoes' }, el('label', {}, 'Quantidade', numero),
+        botao('Salvar quantidade', () => numero.reportValidity() ? { acao: 'quantidade', revisao: c.revisao, id: i.id, qtd: numero.value } : null,
+          { chave: 'carrinho-salvar-' + i.id, rota: '/api/compras', aoDar: () => limparCampos(numero) }),
+        fazer('Tirar', 'remover', { id: i.id }, { pergunta: 'Tirar “' + i.nome + '” do carrinho?' })));
+  });
+  const q = campo('compras-pesquisa', 'input', { type: 'search', minlength: 2, maxlength: 120, required: true, 'aria-label': 'Produto para pesquisar' });
+  const r = cotacaoCompras;
+  const ofertas = r?.ofertas?.map((o) => {
+    const seletor = campo('compras-destino-' + o.id, 'select', { 'aria-label': 'Item do carrinho para vincular à oferta' });
+    seletor.append(el('option', { value: '' }, 'Adicionar novo item'),
+      ...c.itens.map((i) => el('option', { value: String(i.id) }, 'Usar em ' + i.nome)));
+    seletor.value = rascunhos.get('compras-destino-' + o.id) || '';
+    return el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, o.nome), el('strong', {}, reais(o.preco / 100))),
+      el('p', { class: 'suave' }, [loja.get(o.loja), o.similar ? 'Produto similar' : '', o.leitura ? 'Conferido ' + quandoLeitura(o.leitura) : 'Preço sem conferência recente',
+        o.unitario === null ? '' : reais(o.unitario / 100) + ' por ' + o.unidade].filter(Boolean).join(' · ')),
+      el('div', { class: 'botoes' }, linkExterno(o.url, 'Ver anúncio', 'bt'), seletor, botao('Escolher esta oferta', () => {
+        if (o.similar && !confirm('Usar o produto similar “' + o.nome + '”? Confira a variante e a embalagem.')) return null;
+        return { acao: seletor.value ? 'escolher' : 'adicionar', oferta: o.id, revisao: c.revisao, id: seletor.value, qtd: 1 };
+      }, { rota: '/api/compras', chave: 'compras-oferta-' + o.id })));
+  });
+  return [
+    secao('carrinho', 'Carrinho',
+      erro ? el('div', { class: 'cartao' }, vazio('Exibindo a última leitura do carrinho.'), consultarNovamente) : null,
+      el('div', { class: 'resumo-areas' },
+        el('div', { class: 'cartao' }, el('strong', {}, 'Subtotal conhecido'),
+          el('p', { class: 'g' }, c.itens.length > c.semPreco ? reais(c.subtotal / 100) : 'A definir'),
+          el('p', { class: 'suave' }, [c.semPreco ? quantidade(c.semPreco, 'item sem preço', 'itens sem preço') : '', c.desatualizados ? quantidade(c.desatualizados, 'preço a conferir', 'preços a conferir') : '',
+            'Frete, taxas e total final a confirmar'].filter(Boolean).join(' · '))),
+        el('div', { class: 'cartao' }, el('strong', {}, 'Disponível estimado'),
+          el('p', { class: 'g' }, c.disponivel === null ? 'Indisponível' : reais(c.disponivel / 100)),
+          el('p', { class: 'suave' }, c.leituraSaldo ? 'Saldo lido ' + quandoLeitura(c.leituraSaldo) : 'Consulte a composição em Dinheiro'),
+          atalho('dinheiro/resumo', 'Ver estimativa'))),
+      el('div', { class: 'botoes' }, fazer('Importar lista de reposição', 'importar'), atalho('casa/lista', 'Abrir reposição')),
+      dobra('carrinho-novo', 'Adicionar item', el('div', { class: 'campos' }, el('label', {}, 'Produto', nome), el('label', {}, 'Quantidade', qtd)), adicionar),
+      itens.length ? lista(itens) : vazio('Nenhum item no carrinho.')),
+    secao('pesquisar-lojas', 'Comparar lojas',
+      el('form', { class: 'busca-form', onsubmit: (ev) => { ev.preventDefault(); buscarCompras(q.value); } },
+        q, el('button', { type: 'submit', class: 'on' }, 'Pesquisar')),
+      r?.situacao === 'carregando' ? el('p', { role: 'status' }, 'Consultando preços acompanhados…') : null,
+      r?.situacao === 'erro' ? el('button', { type: 'button', onclick: () => buscarCompras(r.termo) }, 'Tentar novamente') : null,
+      r?.situacao === 'pronta' ? el('div', {},
+        ofertas?.length ? lista(ofertas) : vazio('Nenhuma oferta acompanhada corresponde à busca.'),
+        el('div', { class: 'botoes' }, (r.links || []).map((l) => linkExterno(l.url, l.nome, 'bt')))) : null),
+  ];
 }
 
 function comprasRegistradas(compras) {
@@ -2218,6 +2323,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'hoje' && parte === 'documentos') return d.documentos;
   if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia];
   if (aba === 'dinheiro') return [parte === 'gastos' && destinoAtual()[2] ? gastoAberto : null, d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
+  if (aba === 'casa' && parte === 'carrinho') return [painelCompras, cotacaoCompras];
   if (aba === 'casa') return [!!d.dia,d.dia?.estoque, d.dia?.contasCasa, ['', 'resumo','compras'].includes(parte) ? d.maisCompra : null, ['', 'resumo','lista', 'estoque', 'precos'].includes(parte) ? d.dia?.precos : null,
     ['', 'resumo','lista', 'ofertas'].includes(parte) ? d.dia?.ofertasLocais : null, ['', 'resumo','bem-estar'].includes(parte) ? d.bemEstar : null, d.avisos];
   if (aba === 'melhorias') return d.melhorias;
@@ -2325,6 +2431,9 @@ function abrirLogin(msg, semSenha) {
   requisicaoAgenda = null;
   buscaPainel = buscaVazia();
   gastoAberto = null;
+  painelCompras = { dados: null, erro: false };
+  cotacaoCompras = null;
+  requisicaoCompras = null;
   abertos.clear();
   conversas.clear();
   chatEmTela = '';
@@ -2361,6 +2470,7 @@ function carregar({ emFundo = false } = {}) {
     desenhar({ navegar: primeira && !!destinoAtual()[1] });
     if (destinoAtual().slice(0, 2).join('/') === 'hoje/agenda') carregarAgenda();
     const [aba, parte, id] = destinoAtual();
+    if (aba === 'casa' && parte === 'carrinho') carregarCompras();
     if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);
   }).catch((e) => {
     if (csrf !== token) return;
@@ -2391,6 +2501,7 @@ addEventListener('hashchange', () => {
   desenhar({ navegar: true });
   const [aba, parte, id] = destinoAtual();
   if (aba === 'hoje' && parte === 'agenda') carregarAgenda();
+  if (aba === 'casa' && parte === 'carrinho') carregarCompras();
   if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);
   else gastoAberto = null;
 });
