@@ -7230,3 +7230,14 @@ test('P1 M17: busca por referência exata, data brasileira e pesquisa sem tema p
   assert.equal(buscar({q:'mercado 14/12/2026',gastos}).resultados[0].referencia,'42');
   assert.match(buscar({q:'#42',gastos}).resultados[0].detalhe,/Valor indisponível/);
 });
+
+test('P1 M01/M20: caminho do painel não expõe ID opaco como título e traduz as seções', () => {
+  const fs=require('node:fs'), path=require('node:path'), vm=require('node:vm');
+  const fonte=fs.readFileSync(path.join(__dirname,'painel-web','app.js'),'utf8');
+  const bloco=fonte.slice(fonte.indexOf('const DESTINOS ='),fonte.indexOf('function destinoAtual()'));
+  const caminho=vm.runInNewContext("const ABAS=[['hoje','','Hoje'],['dinheiro','','Dinheiro'],['robo','','Robô']];"+bloco+"; JSON.stringify(caminhoPainel('hoje','documentos','a'.repeat(24)))");
+  assert.deepEqual(JSON.parse(caminho).map(i=>i.nome),['Hoje','Documentos','Registro']);
+  assert.match(fonte,/Última leitura completa/);
+  assert.match(fonte,/Pular para o conteúdo/);
+  assert.doesNotThrow(()=>new vm.Script(fonte));
+});

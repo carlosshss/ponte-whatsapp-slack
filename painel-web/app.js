@@ -25,6 +25,22 @@ const DESTINOS = {
   hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'encomendas', 'bem-estar'],
   melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria', 'autorizacoes'],
 };
+// Os nomes são os mesmos das seções; o caminho não depende de dados financeiros ou de conteúdo privado.
+const NOMES_SECOES = {
+  atalhos:'Atalhos', pendencias:'Pendências', agenda:'Agenda', tarefas:'Central de tarefas', documentos:'Documentos', conversas:'Atendimentos',
+  resumo:'Visão geral', projecao:'Próximo mês', contas:'Contas', cartoes:'Cartões', gastos:'Gastos', banco:'Banco', financiamentos:'Financiamentos',
+  lista:'Lista de compras', faturas:'Faturas da casa', estoque:'Estoque', precos:'Preços online', ofertas:'Ofertas locais', compras:'Histórico de compras',
+  carrinho:'Carrinho', encomendas:'Encomendas', 'bem-estar':'Bem-estar', 'em-andamento':'Em andamento', historico:'Histórico', 'novo-pedido':'Novo pedido',
+  claude:'Claude', codex:'Codex', deepseek:'DeepSeek', geral:'Visão geral', conexao:'Visão geral', preferencias:'Preferências', diagnostico:'Diagnóstico',
+  desempenho:'Desempenho', notificacoes:'Notificações', integracoes:'Integrações', auditoria:'Auditoria', memoria:'Memória', autorizacoes:'Autorizações',
+};
+function caminhoPainel(aba, parte, id) {
+  const nome = aba === 'busca' ? 'Busca global' : ABAS.find(([k]) => k === aba)?.[2] || 'Hoje';
+  const caminho = [{ destino: aba, nome }];
+  if (parte && DESTINOS[aba]?.includes(parte)) caminho.push({destino: aba+'/'+parte,nome:NOMES_SECOES[parte] || parte});
+  if (id && caminho.length > 1) caminho.push({destino:aba+'/'+parte+'/'+id,nome:'Registro'});
+  return caminho;
+}
 function destinoAtual() {
   const [aba, parte, id] = location.hash.slice(1).split('/');
   if (aba === 'busca') return ['busca', ''];
@@ -2664,7 +2680,7 @@ async function enviarChat(ia, caixa, contexto, modo = 'conversa') {
 
 // ---------- tela ----------
 let buscaAtual = null, logo = null, ultimaLeitura = null, leituraCompletaEm = 0, falhaLeitura = false, registro = null;
-let consultaEmVoo = '', repetirLeitura = false;
+let consultaEmVoo = '', repetirLeitura = false, leituraParcial = null;
 let telaAtual = '';
 const telas = { busca: abaBusca, hoje: abaHoje, dinheiro: dinheiroComAtalhos, casa: abaCasa, melhorias: abaMelhorias, chat: abaChat, arvore: abaArvore, robo: abaRobo };
 
@@ -3188,13 +3204,20 @@ function montarPainel() {
         if (!emAcao) carregar();
       } }, icone('↻'), el('span', {}, 'Atualizar')))));
   raiz.replaceChildren(el('div', { class: 'painel' },
+    el('a',{class:'pular-conteudo',href:'#conteudo',onclick:ev=>{
+      ev.preventDefault();
+      const principal=document.getElementById('conteudo');
+      principal?.focus({preventScroll:true});
+      principal?.scrollIntoView({block:'start'});
+    }},'Pular para o conteúdo'),
     el('aside', { class: 'lateral' }, marcaPainel(), el('nav', { class: 'nav-principal', 'aria-label': 'Áreas do painel' }, links)),
     el('div', { class: 'area' }, topo, el('div', { class: 'pagina' },
       el('div', { class: 'contexto-pagina' },
-        el('div', { class: 'contexto-local' }, el('span', { class: 'suave', id: 'local-painel' }), el('time', { id: 'leitura-painel', class: 'suave' })),
+        el('div', { class: 'contexto-local' }, el('nav', { id: 'local-painel', class:'caminho-painel', 'aria-label':'Caminho de navegação' }),
+          el('time', { id: 'leitura-painel', class: 'suave' }),el('span',{id:'leitura-secao',class:'suave',hidden:true})),
         botaoTema()),
       el('p', { id: 'falha-leitura', class: 'destaque', role: 'status', hidden: true }),
-      el('main', { id: 'conteudo' })))));
+      el('main', { id: 'conteudo', tabindex:'-1' })))));
 }
 
 function atualizarCabecalho() {
@@ -3210,18 +3233,31 @@ function atualizarCabecalho() {
   }
   const leitura = document.getElementById('leitura-painel');
   if (leitura) {
-    leitura.textContent = ultimaLeitura ? (falhaLeitura ? 'Última leitura válida: ' : 'Painel atualizado: ') + quandoLeitura(ultimaLeitura.getTime()) : 'Sem leitura confirmada';
+    leitura.textContent = ultimaLeitura ? 'Última leitura completa: ' + quandoLeitura(ultimaLeitura.getTime()) : 'Sem leitura completa confirmada';
     if (ultimaLeitura) leitura.dateTime = ultimaLeitura.toISOString(); else leitura.removeAttribute('datetime');
     leitura.classList.toggle('leitura-desatualizada', falhaLeitura);
   }
+  const [aba, parte, id] = destinoAtual();
+  const secaoLida = document.getElementById('leitura-secao');
+  if (secaoLida) {
+    const area = ATUALIZACOES[aba+'/'+parte] || (aba === 'melhorias' ? 'melhorias' : '');
+    const mostrar = !!leituraParcial && area === leituraParcial.area && !id;
+    secaoLida.hidden = !mostrar;
+    if (mostrar) secaoLida.textContent = 'Atualização desta seção: ' + quandoLeitura(leituraParcial.em);
+  }
   const local = document.getElementById('local-painel');
   if (local) {
-    const [aba, parte] = destinoAtual();
-    local.textContent = (aba === 'busca' ? 'Busca' : ABAS.find(([k]) => k === aba)?.[2] || 'Hoje') + (parte ? ' / ' + parte.replace(/-/g, ' ') : '');
+    const caminho = caminhoPainel(aba,parte,id), versao = caminho.map(i=>i.destino).join('|');
+    if (local.dataset.caminho !== versao) {
+      local.dataset.caminho = versao;
+      local.replaceChildren(el('ol',{},caminho.map((i,pos)=>el('li',{},
+        pos === caminho.length-1 ? el('span',{'aria-current':'page'},i.nome) : atalho(i.destino,i.nome,'caminho-link')))));
+    }
   }
   const falha = document.getElementById('falha-leitura');
   falha.hidden = !falhaLeitura;
-  if (falhaLeitura) falha.textContent = 'Não consegui atualizar. Dados de ' + ultimaLeitura.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + '. Use Atualizar para tentar novamente.';
+  if (falhaLeitura) falha.textContent = 'Não consegui atualizar. A última leitura completa foi ' +
+    (ultimaLeitura ? quandoLeitura(ultimaLeitura.getTime()) : 'indisponível') + '. Use Atualizar para tentar novamente.';
   const b = document.getElementById('atualizar');
   b.setAttribute('aria-busy', String(!!buscaAtual));
   b.lastChild.textContent = buscaAtual ? 'Atualizando…' : 'Atualizar';
@@ -3275,15 +3311,31 @@ function desenhar({ navegar = false } = {}) {
     const posicao = [ativo?.selectionStart, ativo?.selectionEnd];
     const y = scrollY;
     const yLista = historico ? principal.querySelector('#historico-pedidos')?.scrollTop : null;
+    const navAnterior = principal.querySelector('.subnav.paginas');
+    const rolagemNav = navAnterior?.scrollLeft;
     const chatAnterior = principal.querySelector('.chat-mensagens');
     const rolagemChat = chatAnterior ? { ia: chatAnterior.dataset.chatIa, topo: chatAnterior.scrollTop,
       pertoDoFim: chatAnterior.scrollHeight - chatAnterior.clientHeight - chatAnterior.scrollTop <= 72 } : null;
     principal.replaceChildren(...telas[aba](D, parte, id));
+    const nav = principal.querySelector('.subnav.paginas');
+    if (nav) {
+      if (!navegar && rolagemNav != null) nav.scrollLeft = rolagemNav;
+      else {
+        const atual = nav.querySelector('[aria-current="page"]');
+        if (atual) {
+          const a = atual.getBoundingClientRect(), n = nav.getBoundingClientRect();
+          if (a.left < n.left) nav.scrollLeft += a.left-n.left-8;
+          else if (a.right > n.right) nav.scrollLeft += a.right-n.right+8;
+        }
+      }
+    }
     const listaPedidos = principal.querySelector('#historico-pedidos');
     if (listaPedidos && yLista) listaPedidos.scrollTop = yLista;
     const conversa = principal.querySelector('.chat-mensagens');
     if (conversa) conversa.scrollTop = !navegar && rolagemChat && rolagemChat.ia === conversa.dataset.chatIa && !rolagemChat.pertoDoFim ? rolagemChat.topo : conversa.scrollHeight;
     telaAtual = versao;
+    const titulo = principal.querySelector('h1')?.textContent;
+    if (titulo) document.title = (parte && NOMES_SECOES[parte] && NOMES_SECOES[parte] !== titulo ? NOMES_SECOES[parte]+' — ' : '') + titulo + ' | Painel da ponte';
     if (!navegar) {
       if (chave) {
         const proximo = [...principal.querySelectorAll('[data-foco]')].find((e) => e.dataset.foco === chave && !e.closest('[hidden]'));
@@ -3343,6 +3395,8 @@ function abrirLogin(msg, semSenha) {
   telaAtual = '';
   registro = null;
   ultimaLeitura = null;
+  leituraParcial = null;
+  document.title = 'Painel da ponte';
   falhaLeitura = false;
   clearTimeout(logo);
   clearTimeout(esperaGastos);
@@ -3376,7 +3430,7 @@ function carregar({ emFundo = false } = {}) {
   // Filtros e página da lista de gastos vão na URL: o servidor devolve só o recorte pedido.
   const [aba, parte, id] = destinoAtual();
   // No máximo um minuto entre as leituras completas, para atualizar também o cabeçalho.
-  const parcial = D && emFundo && Date.now() - leituraCompletaEm < 60000 && !id;
+  const parcial = D && emFundo && !falhaLeitura && Date.now() - leituraCompletaEm < 60000 && !id;
   const area = parcial ? ATUALIZACOES[aba + '/' + parte] || (aba === 'melhorias' ? 'melhorias' : '') : '';
   const parametros = new URLSearchParams(consultaGastos());
   if (area) parametros.set('area', area);
@@ -3392,9 +3446,12 @@ function carregar({ emFundo = false } = {}) {
     if (csrf !== token) return;
     const primeira = !D;
     D = area ? { ...D, ...dados } : dados;
-    if (!area) leituraCompletaEm = Date.now();
+    if (!area) {
+      leituraCompletaEm = Date.now();
+      ultimaLeitura = new Date(leituraCompletaEm);
+      leituraParcial = null;
+    } else leituraParcial = {area,em:Date.now()};
     falhaLeitura = false;
-    ultimaLeitura = new Date();
     desenhar({ navegar: primeira && !!destinoAtual()[1] });
     if (destinoAtual().slice(0, 2).join('/') === 'hoje/agenda') carregarAgenda();
     const [aba, parte, id] = destinoAtual();

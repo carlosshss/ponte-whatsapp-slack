@@ -1,0 +1,5 @@
+# M01/M20 — Navegação, foco e atualizações
+
+Caminho navegável por área/seção/registro com nomes legíveis e título da página. Atalho de teclado para saltar ao conteúdo sem mudar a rota. A subnavegação horizontal mantém sua posição durante atualizações e revela a seção selecionada ao navegar. Ajustes de telas pequenas, foco de teclado, valores longos e preferência de movimento reduzido. O horário da leitura completa não avança por uma leitura parcial; a seção consultada mostra seu próprio horário. Uma falha força nova leitura completa.
+
+Aceite: no S20, testar navegador a 320, 390 e 768 px, teclado, VoiceOver/TalkBack, troca de seção, atualização parcial e falha de rede. Teste de caminho e sintaxe acrescentado, não executado por este agente. Não constitui homologação visual ou conclusão integral de M01/M20.
