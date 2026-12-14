@@ -4208,6 +4208,7 @@ function menuDeTeste(t0 = {}) {
   const suave = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
   const cmd = async (texto) => {
     feitos.push(texto);
+    { const doEmail = await require('./email').criarEmail({ estado, salvarEstado }).comando(texto); if (doEmail) return doEmail; }
     // como em ponte.js: a consulta por período responde antes de qualquer tradução
     if (/^(agenda hoje|o que vence hoje|desempenho consultas)$/.test(texto)) return consultas.consultar(texto, 'avisos:ficticio');
     const via = require('./intencoes').traduzir(texto); assert.ok(!via || via === texto, 'o tradutor de frases mudou "' + texto + '" para "' + via + '"');

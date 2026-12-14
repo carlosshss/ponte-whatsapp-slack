@@ -404,6 +404,8 @@ async function comandoGrupoReal(t, bruto, origemPesquisa = null) {
   // t vem de normalizarOpcao, que troca / , - : por espaço; datas ("15/03"), preços ("89,90") e links precisam da pontuação.
   // "suave" tira só acentos e maiúsculas (mesmo tamanho do original, para recortar o texto) e o ponto final.
   const orig = String(bruto || t);
+  const doEmail = email ? await email.comando(orig, origemPesquisa) : null; // e-mail: procurar, escrever, responder, acompanhar
+  if (doEmail) return doEmail;
   const consultaPeriodo = consultaWhatsApp(orig, origemPesquisa);
   if (consultaPeriodo) return consultaPeriodo;
   // frase do dia a dia ("quanto gastei esse mês?", "como estão as melhorias?") vira o comando de verdade (intencoes.js)
@@ -960,6 +962,7 @@ function iniciarServidorLocal() {
 let slack = null;      // App do Bolt
 let botId = null;      // id do bot da ponte (para reconhecer as próprias mensagens)
 let rascunhador = null;
+let email = null;
 let google = null, financas = null, caixa = null; // integrações com chave (ligam quando você preencher segredos.json)
 let grupos = null; // resumo de grupos e menções
 let ofertas = null; // ofertas de mercado nos grupos (Fort, Brasil, Catarinão...)
@@ -1814,6 +1817,7 @@ async function iniciarSlack() {
     cfg, estado, salvarEstado, log, wa, corte: (a, perguntarNoGrupo) => (barbeiro ? barbeiro.pedirDoGrupo(a, perguntarNoGrupo) : 'O corte de cabelo ainda está ligando. Tente em um minuto.'), buscarFatura: (qual) => (busca ? busca.buscarUma(qual) : 'A busca de faturas não está ligada.'),
     lembrete: (a) => (compromissos ? compromissos.pedido(a) : 'Os lembretes ainda estão ligando. Tente de novo em um minuto.'), lembretesMarcados: () => (compromissos ? compromissos.marcados() : ''),
     emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.reject(new Error('o Google não está ligado'))), // rascunho de e-mail
+    email: { escrever: (...a) => email.escrever(...a) },
     // "Meu" vira painel: só admin passa pela cadeia de comandos; o resto vai para a IA.
     console: cfg.meuConsole === true,
     contarNosAvisos: (texto) => (avisos && avisos.pronto() ? avisos.enviar(texto) : null),
@@ -1851,6 +1855,8 @@ async function iniciarSlack() {
     melhoriasAbertas: () => (melhorias ? melhorias.abertas() : []),
     aoVotarNoGrupo: async (opcao, perguntarNoGrupo, {revisaoId = null} = {}) => {
       if (revisaoId) return melhorias ? melhorias.tocar(opcao, {revisaoId}) : null;
+      const te = require('./email').comandoDoToque(opcao);
+      if (te) return comandoGrupoTeste(te);
       if (u.normalizarOpcao(opcao) === 'reiniciar agora') return agente.reiniciarPeloDono().then(() => true);
       // decisão de conversa pelo grupo ("Sim caixa", "Refazer pedidos"): a mesma porta do número de avisos
       if (agente && agente.votar) { const rv = await agente.votar(opcao, 'grupo'); if (rv) return rv; }
@@ -1950,6 +1956,8 @@ async function iniciarSlack() {
       if (gx) return comandoGrupoTeste(`categoria ${gx[1]} ${gx[2]}`); // compra sem categoria
       if (vg) return comandoGrupoTeste(`vigiar ${vg[1]}`); // item da nota para vigiar preço
       if (op === 'nao vigiar') return '👍 Ok, não vou vigiar.';
+      const te = require('./email').comandoDoToque(opcao);
+      if (te) return comandoGrupoTeste(te, avisos.origemPesquisa());
       // enquetes das empresas (empresas.js): o toque vira o mesmo comando digitado ("cobra closet", "reabre closet")
       const ce = require('./empresas').comandoDoToque(opcao);
       if (ce === 'deixar assim') return '👍 Ok, deixei como está.';
@@ -2073,6 +2081,7 @@ async function iniciarSlack() {
         agente.receberConsultaBancaria(consultaBanco, id, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado);
         return null;
       }
+      if (email && /^\s*me avis.*\be[- ]?mail/i.test(texto)) { const r = await email.comando(texto, responderDireto.origemPesquisa); if (r) return r; }
       const lembrete = await compromissos?.lembreteNatural(texto);
       if (lembrete) return lembrete;
       if (menu) { const rt = await menu.texto(texto, responderDireto.origemPesquisa); if (rt) return anotar(rt); } // "oi" abre o menu; ou é a resposta que um passo do menu espera
@@ -2384,6 +2393,20 @@ async function iniciarSlack() {
       require('./notificar').notificarWindows('Ponte', texto.replace(/[*_]/g, ''), log);
     },
   });
+  email = require('./email').criarEmail({
+    estado, salvarEstado, log, google: () => google,
+    redigir: (entrada, sistema) => claudeFundo(cfg.agenteModelo || 'fundo', entrada, sistema),
+    avisar: async (texto) => {
+      if (avisos && avisos.pronto()) await avisos.enviar(texto); else await agente.avisarNoGrupo(texto, { soGrupo: true });
+    },
+    // os botões aparecem onde o pedido foi feito: número de avisos ou grupo Meu
+    perguntar: async (titulo, opcoes, origem) => {
+      const noNumero = origem && avisos && avisos.pronto() && (origem === 'avisos' || origem === avisos.origemPesquisa());
+      if (!noNumero && agente && await agente.enqueteNoGrupo(titulo, opcoes)) return true;
+      return !!(avisos && avisos.pronto() && await avisos.enquete(titulo, opcoes));
+    },
+  });
+  rotinas.incluir('email', { nome: 'Acompanhamento de e-mail', intervalo: 300000, disponivel: () => waPronto, executar: () => email.tique() });
   rotinas.incluir('empresas', { nome: 'Atendimento de empresas', intervalo: 300000, disponivel: () => waPronto, executar: () => empresas.tique() });
   compromissos = require('./compromissos').criarCompromissos({
     cfg, estado, salvarEstado, log,

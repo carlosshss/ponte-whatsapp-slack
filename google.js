@@ -11,7 +11,7 @@ const http = require('http');
 const { randomBytes } = require('node:crypto');
 const { lerSegredos, gravarSegredos } = require('./cripto');
 
-const ESCOPOS = ['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/drive.file'];
+const ESCOPOS = ['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/drive.file'];
 
 function criarGoogle({ base, log = () => {} }) {
   let acesso = null, expira = 0, recusado = false;
@@ -66,6 +66,16 @@ function criarGoogle({ base, log = () => {} }) {
     });
   }
 
+  // ---------- Gmail (envio: só o que o dono viu e mandou enviar, ver email.js) ----------
+  async function enviarEmail({ para, assunto, texto, thread = '', msgId = '' }) {
+    if (!/^[^\s<>,;"]+@[^\s<>,;"]+\.[^\s<>,;"]+$/.test(para)) throw new Error('destinatário inválido');
+    const linha = (x) => String(x || '').replace(/[\r\n]+/g, ' ');
+    const b64 = (x) => Buffer.from(String(x), 'utf8').toString('base64');
+    const mime = ['To: ' + para, 'Subject: =?UTF-8?B?' + b64(linha(assunto)) + '?=', ...(msgId ? ['In-Reply-To: ' + linha(msgId), 'References: ' + linha(msgId)] : []), 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64(texto).replace(/(.{76})/g, '$1\r\n')].join('\r\n');
+    const r = await api('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ raw: Buffer.from(mime).toString('base64url'), ...(thread ? { threadId: thread } : {}) }) });
+    return { id: r.id, thread: r.threadId };
+  }
+
   // ---------- Gmail (leitura) ----------
   async function emails(consulta, max = 10) {
     const lista = await api(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=${max}&q=${encodeURIComponent(consulta)}`);
@@ -77,7 +87,7 @@ function criarGoogle({ base, log = () => {} }) {
       const ir = (p) => { if (!p) return; if (/\.pdf$/i.test(p.filename || '') && p.body && p.body.attachmentId && p.body.size < 10e6) pdfs.push({ nome: p.filename, ler: async () => Buffer.from((await api(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${m.id}/attachments/${p.body.attachmentId}`)).data, 'base64url') }); else if (p.mimeType === 'text/plain' && p.body && p.body.data) corpo.push(Buffer.from(p.body.data, 'base64url').toString('utf8')); else if (p.mimeType === 'text/html' && p.body && p.body.data) html.push(Buffer.from(p.body.data, 'base64url').toString('utf8')); (p.parts || []).forEach(ir); };
       ir(d.payload);
       if (!corpo.length && html.length) corpo.push(html.join('\n').replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/[ \t\r\n]+/g, ' ')); // e-mail só em HTML (ex.: faturas)
-      saida.push({ id: m.id, pdfs, de: h('from'), assunto: h('subject'), data: h('date'), texto: (corpo.join('\n') || d.snippet || '').slice(0, 6000) });
+      saida.push({ id: m.id, pdfs, de: h('from'), para: h('to'), responder: h('reply-to'), thread: d.threadId || '', msgId: h('message-id'), enviado: (d.labelIds || []).includes('SENT'), assunto: h('subject'), data: h('date'), texto: (corpo.join('\n') || d.snippet || '').slice(0, 6000) });
     }
     return saida;
   }
@@ -113,7 +123,7 @@ function criarGoogle({ base, log = () => {} }) {
     return api('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink', { method: 'POST', headers: { 'content-type': `multipart/related; boundary=${limite}` }, body: corpo });
   }
 
-  return { recusado: () => recusado, leituras: () => ({ ...leituras }), configurado, criarEvento, moverEvento, emails, metadadosPedidos, enviarAoDrive, token };
+  return { recusado: () => recusado, leituras: () => ({ ...leituras }), configurado, criarEvento, moverEvento, emails, enviarEmail, metadadosPedidos, enviarAoDrive, token };
 }
 
 /** `node google.js autorizar`: abre o navegador para você entrar na sua conta e guarda o refreshToken. */

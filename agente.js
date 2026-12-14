@@ -279,6 +279,7 @@ function criarAgente(d) {
   // ------------------------------------------------------------- e-mail (só rascunho: o Gmail da ponte é de leitura)
   /** Acha a última conversa com a empresa sobre o assunto, escreve o e-mail e mostra para o dono aprovar. */
   async function rascunharEmail({ empresa, assunto, pedido }) {
+    if (d.email) return noGrupo(await d.email.escrever({ termos: `${empresa} ${assunto}`, pedido: String(pedido || assunto), digitado: (String(pedido).match(/[\w.+-]+@[\w-]+\.[\w.-]+\w/) || [])[0] || '' }, destinoDoPedido() ? 'avisos' : null));
     if (!d.emails) return noGrupo('📧 Não consigo ler seu e-mail: o Google não está ligado. Nada foi enviado.');
     const limpo = (t) => String(t).replace(/["(){}:]/g, ' ').replace(/(^|\s)-+/g, '$1').replace(/\s+/g, ' ').trim();
     let achados, soEmpresa = false;

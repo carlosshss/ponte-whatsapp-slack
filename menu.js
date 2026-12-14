@@ -249,7 +249,9 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     cobrar: { titulo: 'Cobrar quem?', pai: 'empresas', vazio: 'Nenhum contato ligado ao robô.', itens: () => lista('contatos').map((a) => sim(a, `Mandar mensagem para ${a} cobrando resposta?`, c('📣 Sim, cobrar ' + a, 'cobra ' + a, 'empresas'))) },
     reabrir: { titulo: 'Reabrir com quem?', pai: 'empresas', vazio: 'Nenhum contato ligado ao robô.', itens: () => lista('contatos').map((a) => sim(a, `Mandar mensagem para ${a} reabrindo o atendimento?`, c('↩️ Sim, reabrir ' + a, 'reabre ' + a, 'empresas'))) },
 
-    resumos: { titulo: '☀️ Hoje e resumos', itens: () => [c('☀️ Resumo do dia', 'resumo do dia'), c('📅 Agenda de hoje', 'agenda hoje'), c('💸 Contas de hoje', 'o que vence hoje'), c('⏳ O que espera por mim', 'status'), c('👥 Grupos de hoje', 'grupos'), c('📧 Ler os e-mails', 'emails'), c('📈 Relatório da semana', 'relatorio'), c('🔬 Pesquisas', 'pesquisas')] },
+    resumos: { titulo: '☀️ Hoje e resumos', itens: () => [c('☀️ Resumo do dia', 'resumo do dia'), c('📅 Agenda de hoje', 'agenda hoje'), c('💸 Contas de hoje', 'o que vence hoje'), c('⏳ O que espera por mim', 'status'), c('👥 Grupos de hoje', 'grupos'), v('📧 E-mail (ler, escrever, acompanhar)', 'email'), c('📈 Relatório da semana', 'relatorio'), c('🔬 Pesquisas', 'pesquisas')] },
+
+    email: { titulo: '📧 E-mail', pai: 'resumos', itens: () => [fm('✍️ Escrever e-mail', 'emailNovo'), fm('🔎 Procurar e-mail', 'emailBuscar'), fm('👀 Acompanhar resposta', 'emailSeguir'), c('📋 O que estou acompanhando', 'acompanhamentos de email'), c('🔄 Verificar respostas agora', 'verificar acompanhamentos'), c('📥 Ler os e-mails recentes', 'emails'), c('❓ Como pedir', 'ajuda email')] },
 
     avisos: { titulo: '🔔 Avisos', itens: () => [c('📊 Estado da entrega de avisos', 'avisos status'), v('🎚️ Ligar ou desligar', 'tipos'), c('🔔 Ligar todos', 'avisos todos ligar'), sim('🔕 Desligar todos', 'Desligar todos os avisos? Só os seus lembretes continuam.', c('🔕 Sim, desligar todos', 'avisos todos desligar')), v('🌙 Não perturbe', 'silencio')] },
     tipos: { titulo: 'Toque no aviso para ligar ou desligar', pai: 'avisos', itens: () => lista('tiposAviso').map((t) => c(`${t.ligado ? '🔔 Ligado' : '🔕 Desligado'}: ${curto(t.nome, 70)}`, `${t.ligado ? 'desligar' : 'ligar'} aviso ${t.chave}`)) },
@@ -347,6 +349,9 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       ['nome', 'texto', (d) => ({ problema: 'Conte o problema e o que você quer que aconteça. Pode ser por áudio.', info: 'Qual informação você quer?', via: 'Segunda via de quê? Ex.: internet de dezembro' })[d.tipo] || 'O que eu digo ou peço? Pode ser por áudio.', 1500]],
       resumo: (d) => `Falar com ${curto(d.para, 50)}${(lista('perfis').find((p) => p[1] === d.perfil) || [])[0] ? ' em nome de ' + curto(lista('perfis').find((p) => p[1] === d.perfil)[0], 30) : ''} sobre: ${curto(d.nome, 110)}?`,
       fim: (d) => { M.ocultos = ocultos().filter((y) => y !== d.para); return f.comecarConversa({ para: d.para, numero: d.numero, tipo: d.tipo, texto: d.nome, perfil: d.perfil }); } }, // voltou a falar com ele: volta para a lista
+    emailNovo: { pai: 'email', passos: [['para', 'texto', 'Para quem? Ex.: unifamma ou nome@empresa.com'], ['nome', 'texto', 'O que o e-mail deve dizer ou perguntar? Pode ser por áudio.', 1500]], fim: (d) => cmd(`manda email para ${d.para} sobre ${d.nome}`) },
+    emailBuscar: { pai: 'email', passos: [['nome', 'texto', 'Procurar de quem ou sobre o quê?']], fim: (d) => cmd(`email de ${d.nome}`) },
+    emailSeguir: { pai: 'email', passos: [['nome', 'texto', 'Acompanhar resposta de quem? Ex.: nubank portabilidade']], fim: (d) => cmd(`acompanhar email de ${d.nome}`) },
     orientar: { pai: 'conversas', passos: [['nome', 'texto', (d) => `O que eu faço com ${d.para}?`, 1500]], fim: (d) => (d.desde ? f.decidir(d.para, d.desde, d.nome) : f.orientar(d.para, d.nome)) },
     refeicao: { pai: 'comida', passos: [['nome', 'texto', 'O que você comeu? Escreva, fale ou mande a foto do prato.']], fim: (d) => f.refeicao(d.nome) },
     item: { pai: 'mercado', passos: [['nome', 'texto', 'Qual item está faltando?']], fim: (d) => f.novoItem(d.nome) },
@@ -730,7 +735,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       return tocar(opcao, id, quem);
     }
     if (!F) {
-      const atalhos = { principal: 'principal', hoje: 'resumos', ia: 'robo', dinheiro: 'dinheiro', compras: 'mercado', mercado: 'mercado', casa: 'contas', agenda: 'agenda', contatos: 'resolver', avisos: 'avisos', sistema: 'robo', robo: 'robo', saude: 'saude', resumos: 'resumos', empresas: 'empresas', documentos: 'documentos', melhorias: 'melhorias' };
+      const atalhos = { principal: 'principal', hoje: 'resumos', ia: 'robo', dinheiro: 'dinheiro', compras: 'mercado', mercado: 'mercado', casa: 'contas', agenda: 'agenda', email: 'email', contatos: 'resolver', avisos: 'avisos', sistema: 'robo', robo: 'robo', saude: 'saude', resumos: 'resumos', empresas: 'empresas', documentos: 'documentos', melhorias: 'melhorias' };
       // Apenas navegação: nunca seleciona comando, confirmação ou formulário por texto genérico.
       if (/^(voltar|pagina anterior|proxima pagina)$/.test(n)) {
         const T = M.telas[M.ultimaTela];
