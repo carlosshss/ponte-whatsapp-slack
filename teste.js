@@ -8149,3 +8149,81 @@ test('P0 W09: consulta bancária sem aceite explícito fica parcial', async () =
   assert.equal(item.respostasSemConfirmacao, 1);
   assert.equal(item.primeiraRespostaEm, undefined);
 });
+
+test('P0 W09: consulta local do Avisos usa presença breve e mantém a autorização', async (t) => {
+  let dono = '200@c.us';
+  const { s, envios, drenar } = await avisosComSoqueteFalso(t, 1000, {
+    destino: () => dono,
+    aoReceber: async (_, responder) => responder('Resultado '.repeat(50), { breve: true }),
+  });
+  const lidas = [];
+  s.readMessages = async chaves => lidas.push(...chaves);
+  s.ev.emit('connection.update', { connection: 'open' });
+  const receber = id => s.ev.emit('messages.upsert', { type: 'notify', messages: [{
+    key: { remoteJid: '200@s.whatsapp.net', fromMe: false, id },
+    message: { conversation: 'agenda hoje' },
+  }] });
+
+  receber('consulta-1');
+  await drenar();
+  t.mock.timers.tick(100);
+  await drenar();
+  assert.equal(lidas.length, 1);
+  t.mock.timers.tick(179);
+  await drenar();
+  assert.equal(envios.length, 0);
+  t.mock.timers.tick(1);
+  await drenar();
+  assert.equal(envios.length, 1);
+
+  receber('consulta-2');
+  await drenar();
+  t.mock.timers.tick(899);
+  await drenar();
+  assert.equal(lidas.length, 1, 'respeita o espaçamento do número');
+  t.mock.timers.tick(1 + 100);
+  await drenar();
+  t.mock.timers.tick(100);
+  await drenar();
+  assert.equal(lidas.length, 2);
+  dono = '201@c.us';
+  t.mock.timers.tick(180);
+  await drenar();
+  assert.equal(envios.length, 1, 'não envia após a troca de destinatário');
+});
+
+test('P0 W01/W09: o console Meu usa rotas determinísticas e não relê a consulta bancária', async () => {
+  const { criarAgente } = require('./agente');
+  const { tipoConsultaBancaria } = require('./intencoes');
+  const estado = {};
+  const grupo = 'grupo-ficticio@g.us';
+  const pendentes = [], envios = [], rotas = [], leituras = [];
+  const agora = Math.floor(Date.now() / 1000);
+  const evento = (id, body) => ({ id: { _serialized: id }, body, fromMe: true, to: grupo, type: 'chat', timestamp: agora });
+  const saldo = evento('b1', 'saldo');
+  const mensagens = [saldo, evento('p1', 'pesquisas'), evento('p2', 'pesquisa 1'), evento('m1', 'como estão as melhorias?')];
+  const agente = criarAgente({ cfg: { grupoComando: 'Meu' }, estado, log() {}, salvarEstado() {}, console: true,
+    enfileirar: (_, fn) => pendentes.push(fn),
+    leituraBancaria: async tipo => { leituras.push(tipo); return 'Saldo fictício'; },
+    tipoDaConsultaBancaria: tipoConsultaBancaria,
+    comandoGrupo: async (texto, _, origem) => { rotas.push([texto, origem]); return 'Melhorias fictícias'; },
+    investigador: { retomarTudo() {}, comando: async (texto, origem) => {
+      rotas.push([texto, origem]);
+      return 'Pesquisa fictícia';
+    } },
+    wa: {
+      getChats: async () => [{ id: { _serialized: grupo }, isGroup: true, name: 'Meu' }],
+      getChatById: async () => ({ fetchMessages: async () => mensagens }),
+      sendMessage: async (destino, _, opcoes) => { envios.push([destino, opcoes.quotedMessageId]); },
+    },
+  });
+  await agente.iniciar();
+  assert.equal(agente.aoMensagem(saldo), true);
+  assert.deepEqual(leituras, ['saldo'], 'a leitura começa antes do agrupamento');
+  await new Promise(setImmediate);
+  await pendentes.shift()();
+  assert.equal(agente.aoMensagem(saldo), true);
+  assert.deepEqual(leituras, ['saldo'], 'o cursor e a reentrega não repetem o pedido');
+  assert.deepEqual(rotas, [['pesquisas', 'grupo'], ['pesquisa 1', 'grupo'], ['melhorias', 'meu:' + grupo]]);
+  assert.deepEqual(envios, [[grupo, 'b1'], [grupo, 'p1'], [grupo, 'p2'], [grupo, 'm1']]);
+});
