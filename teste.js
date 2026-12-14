@@ -6992,3 +6992,23 @@ test('P0 W06: cancelar interpretação não executa ações; bloqueia cancelamen
   continuar(); await b;
   assert.equal(efeitos, 1);
 });
+
+test('W09/M20: métricas por canal não tratam falta de resposta como zero nem misturam resultados', () => {
+  const { metricasWhatsApp } = require('./painel-trabalho');
+  const m = metricasWhatsApp({ pedidosDiretos:{ itens:[
+    {canal:'Meu', situacao:'encerrado', criadoEm:1000, iniciouEm:1100, primeiraRespostaEm:1300, terminouEm:2000},
+    {canal:'Meu', situacao:'fila', criadoEm:2000},
+    {canal:'Avisos', situacao:'parcial', criadoEm:2000, iniciouEm:2100, primeiraRespostaEm:6000, terminouEm:9000},
+    {canal:'Avisos', situacao:'falhou', criadoEm:9000, primeiraRespostaEm:8000}
+  ]}});
+  assert.equal(m.total,4);
+  assert.deepEqual(m.primeiraResposta,{amostra:2,ms:4000});
+  assert.deepEqual(m.canais[0].primeiraResposta,{amostra:1,ms:300});
+  assert.deepEqual(m.canais[0].ate3s,{amostra:1,quantidade:1});
+  assert.equal(m.canais[0].semPrimeiraResposta,1);
+  assert.deepEqual(m.canais[1].ate3s,{amostra:1,quantidade:0});
+  assert.equal(m.canais[1].contagem.parcial,1);
+  assert.equal(m.canais[1].semPrimeiraResposta,1);
+  assert.equal(m.desde,1000); assert.equal(m.ate,9000);
+  assert.equal(metricasWhatsApp({}).canais[0].primeiraResposta.ms,null);
+});

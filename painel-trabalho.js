@@ -123,10 +123,20 @@ function buscar({ q, dia, gastos, melhorias = [], compromissos = [], tarefas = [
 }
 function metricasWhatsApp(estado) {
   const itens=estado.pedidosDiretos?.itens||[];
-  const med=(a,b)=>itens.filter(i=>Number.isFinite(i[a])&&Number.isFinite(i[b])&&i[b]>=i[a]).map(i=>i[b]-i[a]).sort((x,y)=>x-y);
-  const p95=a=>({amostra:a.length,ms:a.length?a[Math.ceil(a.length*.95)-1]:null});
-  return {total:itens.length,fila:itens.filter(i=>i.situacao==='fila').length,rodando:itens.filter(i=>i.situacao==='rodando').length,
-    interrompidos:itens.filter(i=>i.situacao==='interrompido').length,falhas:itens.filter(i=>i.situacao==='falhou').length,
-    primeiraResposta:p95(med('criadoEm','primeiraRespostaEm')),espera:p95(med('criadoEm','iniciouEm')),duracao:p95(med('iniciouEm','terminouEm'))};
+  const resumir = (registros) => {
+    const med=(a,b)=>registros.filter(i=>Number.isFinite(i[a])&&Number.isFinite(i[b])&&i[b]>=i[a]).map(i=>i[b]-i[a]).sort((x,y)=>x-y);
+    const p95=a=>({amostra:a.length,ms:a.length?a[Math.ceil(a.length*.95)-1]:null});
+    const situacoes = ['fila','rodando','encerrado','cancelado','interrompido','falhou','parcial','nao_executado','aguardando_autorizacao','retomavel'];
+    const contagem=Object.fromEntries(situacoes.map(s=>[s,registros.filter(i=>i.situacao===s).length]));
+    const respostas=med('criadoEm','primeiraRespostaEm');
+    const datas=registros.flatMap(i=>Number.isFinite(i.criadoEm)?[i.criadoEm]:[]);
+    return {total:registros.length,fila:contagem.fila,rodando:contagem.rodando,
+      interrompidos:contagem.interrompido,falhas:contagem.falhou,contagem,
+      primeiraResposta:p95(respostas),espera:p95(med('criadoEm','iniciouEm')),duracao:p95(med('iniciouEm','terminouEm')),
+      semPrimeiraResposta:registros.length-respostas.length,
+      ate3s:{amostra:respostas.length,quantidade:respostas.filter(ms=>ms<=3000).length},
+      desde:datas.length?Math.min(...datas):null,ate:datas.length?Math.max(...datas):null};
+  };
+  return {...resumir(itens), canais:['Meu','Avisos'].map(canal=>({canal,...resumir(itens.filter(i=>i.canal===canal))}))};
 }
 module.exports = { tarefasDoEstado, buscar, metricasWhatsApp };
