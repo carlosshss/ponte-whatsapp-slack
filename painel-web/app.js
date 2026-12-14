@@ -1058,7 +1058,7 @@ function cartaoPreco(p) {
 }
 
 let painelCompras = { dados: null, erro: false };
-let cotacaoCompras = null, requisicaoCompras = null;
+let cotacaoCompras = null, requisicaoCompras = null, sugestoesCompras = null;
 
 function recarregarTelaCompras() {
   if (D && csrf && destinoAtual().slice(0, 2).join('/') === 'casa/carrinho') desenhar();
@@ -1095,6 +1095,33 @@ async function buscarCompras(q) {
   }
   recarregarTelaCompras();
 }
+function sugestoesDoGmail(loja, fazer) {
+  const listaAtual = sugestoesCompras;
+  const consultar = async () => {
+    if (sugestoesCompras?.carregando) return;
+    const token = csrf, consulta = sugestoesCompras = { carregando: true };
+    recarregarTelaCompras();
+    try {
+      const r = await api('/api/compras/gmail', null, 180000);
+      if (csrf === token && sugestoesCompras === consulta) sugestoesCompras = { itens: r.sugestoes || [] };
+    } catch (e) {
+      if (csrf !== token || sugestoesCompras !== consulta) return;
+      if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
+      else sugestoesCompras = { erro: e.message };
+    }
+    recarregarTelaCompras();
+  };
+  return dobra('compras-gmail', 'Compras encontradas no Gmail',
+    el('p', { class: 'suave' }, 'A Ponte lê metadados de mensagens autenticadas de marketplaces e sugere pedidos para você registrar.'),
+    el('button', { type: 'button', disabled: !!listaAtual?.carregando, onclick: consultar }, listaAtual?.erro ? 'Tentar novamente' : 'Consultar Gmail'),
+    listaAtual?.carregando ? el('p', { role: 'status' }, 'Consultando o Gmail autorizado…') : null,
+    listaAtual?.erro ? el('p', { class: 'erro', role: 'status' }, listaAtual.erro) : null,
+    listaAtual?.itens?.length ? lista(listaAtual.itens.map((i) => el('div', { class: 'item linha' },
+      el('div', {}, el('strong', {}, loja.get(i.loja) + ' · ' + i.numero), i.em ? el('p', { class: 'suave' }, quandoLeitura(i.em)) : null),
+      fazer('Registrar compra', 'importarGmail', { id: i.id }, { aoDar: () => {
+        if (sugestoesCompras?.itens) sugestoesCompras = { itens: sugestoesCompras.itens.filter((x) => x.id !== i.id) };
+      } })))) : listaAtual?.itens ? vazio('Nenhuma sugestão nova nesta consulta.') : null);
+}
 function revisoesDeCompra(c, loja, fazer) {
   const rotulos = { aguardando_autorizacao: 'Para revisar', checkout_assistido: 'Checkout assistido', expirado: 'Revisão vencida',
     pedido_anotado: 'Compra anotada', cancelado: 'Revisão cancelada', anotado: 'Pedido anotado', recebido: 'Recebido',
@@ -1118,7 +1145,7 @@ function revisoesDeCompra(c, loja, fazer) {
           r.situacao === 'devolucao_pendente' ? fazer('Anotar reembolso', 'pedidoReembolso', corpo, { pergunta: 'Você confirmou o reembolso com a loja ou no extrato?' }) : null));
     });
     return el('article', { class: 'item' },
-      el('div', { class: 'linha' }, el('strong', {}, 'Revisão ' + p.id), etiqueta(rotulos[p.situacao] || p.situacao, 'neutro')),
+      el('div', { class: 'linha' }, el('strong', {}, (p.origem === 'gmail' ? 'Compra importada ' : 'Revisão ') + p.id), etiqueta(rotulos[p.situacao] || p.situacao, 'neutro')),
       dobra('revisao-' + p.id, 'Ver itens e etapas',
         lista(p.itens.map((i) => el('div', { class: 'item' },
           el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.qtd + ' × ' + (i.oferta.nome || i.nome)),
@@ -1126,7 +1153,7 @@ function revisoesDeCompra(c, loja, fazer) {
           el('p', { class: 'suave' }, [loja.get(i.oferta.loja), i.oferta.similar ? 'Anúncio similar' : '', i.oferta.leitura ? 'Conferido ' + quandoLeitura(i.oferta.leitura) : 'Sem conferência recente'].filter(Boolean).join(' · ')),
           i.oferta.url ? linkExterno(i.oferta.url, 'Abrir anúncio oficial', 'bt') : null))),
         registros.length ? lista(registros) : null,
-        estadosComLinks.has(p.situacao) ? dobra('anotar-' + p.id, 'Anotar uma compra feita na loja',
+        p.itens.length && estadosComLinks.has(p.situacao) ? dobra('anotar-' + p.id, 'Anotar uma compra feita na loja',
           el('div', { class: 'campos' }, el('label', {}, 'Loja', seletor), el('label', {}, 'Número do pedido', numero),
             el('label', {}, 'Rastreio dos Correios', rastreio)),
           botao('Registrar comprovante', () => ({ acao: 'pedidoAnotar', pedido: p.id, loja: seletor.value, numero: numero.value, rastreio: rastreio.value }),
@@ -1140,6 +1167,7 @@ function revisoesDeCompra(c, loja, fazer) {
   return secao('revisoes-compra', 'Revisão e pedidos',
     el('p', { class: 'suave' }, 'Você conclui a compra, o pagamento e a devolução no site da loja. Use esta seção para revisar itens e acompanhar o que registrar.'),
     c.itens.length ? fazer('Preparar revisão', 'preparar', {}, { classe: 'on' }) : null,
+    sugestoesDoGmail(loja, fazer),
     cards.length ? lista(cards) : vazio('Nenhuma revisão registrada.'));
 }
 
@@ -2465,7 +2493,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'hoje' && parte === 'documentos') return d.documentos;
   if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia];
   if (aba === 'dinheiro') return [parte === 'gastos' && destinoAtual()[2] ? gastoAberto : null, d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
-  if (aba === 'casa' && parte === 'carrinho') return [painelCompras, cotacaoCompras];
+  if (aba === 'casa' && parte === 'carrinho') return [painelCompras, cotacaoCompras, sugestoesCompras];
   if (aba === 'casa') return [!!d.dia,d.dia?.estoque, d.dia?.contasCasa, ['', 'resumo','compras'].includes(parte) ? d.maisCompra : null, ['', 'resumo','lista', 'estoque', 'precos'].includes(parte) ? d.dia?.precos : null,
     ['', 'resumo','lista', 'ofertas'].includes(parte) ? d.dia?.ofertasLocais : null, ['', 'resumo','bem-estar'].includes(parte) ? d.bemEstar : null, d.avisos];
   if (aba === 'melhorias') return d.melhorias;
@@ -2578,6 +2606,7 @@ function abrirLogin(msg, semSenha) {
   requisicaoMemoria = null;
   painelCompras = { dados: null, erro: false };
   cotacaoCompras = null;
+  sugestoesCompras = null;
   requisicaoCompras = null;
   abertos.clear();
   conversas.clear();

@@ -2150,7 +2150,7 @@ async function iniciarSlack() {
   rotinas.incluir('contas', { nome: 'Contas e faturas', fila: 'finanças', intervalo: 3600000, atraso: 120000, executar: () => contas.tique() });
   rotinas.incluir('busca-contas', { nome: 'Busca de contas', fila: 'finanças', intervalo: 3600000, atraso: 180000, disponivel: () => waPronto, executar: () => busca.tique() });
   rotinas.iniciar();
-  compras = require('./compras').criarCompras({ estado, salvarEstado, extras, mercado, contas });
+  compras = require('./compras').criarCompras({ estado, salvarEstado, extras, mercado, contas, google });
   agentes = require('./agentes').criarAgentes({ base: BASE, log });
   const memoria = require('./memoria-preferencias').criarMemoriaPreferencias({ estado, salvarEstado });
   const diagnostico = require('./diagnostico-sistema').criarDiagnostico({

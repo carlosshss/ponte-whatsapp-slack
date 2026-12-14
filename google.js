@@ -82,6 +82,21 @@ function criarGoogle({ base, log = () => {} }) {
     return saida;
   }
 
+  /** Somente cabeçalhos necessários para sugerir pedidos, sem baixar corpos ou anexos. */
+  async function metadadosPedidos(dominios) {
+    const host = 'https://gmail.googleapis.com/gmail/v1/users/me/messages';
+    const q = 'newer_than:45d {' + dominios.map((d) => 'from:' + d).join(' ') + '}';
+    const lista = await api(host + '?' + new URLSearchParams({ q, maxResults: '15' }));
+    const ids = (lista.messages || []).map((i) => i.id).filter((i) => /^[a-zA-Z0-9]+$/.test(i));
+    const p = new URLSearchParams({ format: 'metadata' });
+    for (const nome of ['From', 'Subject', 'Authentication-Results']) p.append('metadataHeaders', nome);
+    const mensagens = [];
+    for (let i = 0; i < ids.length; i += 3) {
+      mensagens.push(...await Promise.all(ids.slice(i, i + 3).map((id) => api(host + '/' + id + '?' + p))));
+    }
+    return mensagens;
+  }
+
   // ---------- Drive (só arquivos que a ponte cria) ----------
   async function pastaDrive(nome) {
     const q = encodeURIComponent(`name='${nome.replace(/'/g, "\\'")}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
@@ -98,7 +113,7 @@ function criarGoogle({ base, log = () => {} }) {
     return api('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink', { method: 'POST', headers: { 'content-type': `multipart/related; boundary=${limite}` }, body: corpo });
   }
 
-  return { recusado: () => recusado, leituras: () => ({ ...leituras }), configurado, criarEvento, moverEvento, emails, enviarAoDrive, token };
+  return { recusado: () => recusado, leituras: () => ({ ...leituras }), configurado, criarEvento, moverEvento, emails, metadadosPedidos, enviarAoDrive, token };
 }
 
 /** `node google.js autorizar`: abre o navegador para você entrar na sua conta e guarda o refreshToken. */

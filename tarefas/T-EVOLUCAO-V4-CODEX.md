@@ -82,3 +82,20 @@ As quatro pesquisas usam as páginas oficiais e o estoque de ofertas observado p
 - M04: segundo fator TOTP opcional configurado por `PONTE_PAINEL_TOTP` no S20. A senha e o código usam o mesmo controle de tentativas. Um código aceito tem uso único enquanto o painel está em execução.
 - M06: pedidos em fila no WhatsApp podem ser cancelados pela Central de tarefas. Se a execução já começou, a tela devolve a situação atual da fila.
 - M18: a preferência `gastos-parecidos` mostra em Hoje lançamentos bancários distintos com o mesmo valor, data, cartão e estabelecimento. Os atalhos abrem os lançamentos para conferência, sem dar baixa nem mudar a classificação.
+
+## Conferência de compras externas
+
+- C13: o painel pode consultar o Gmail já autorizado e sugerir compras externas a partir de cabeçalhos autenticados de marketplaces. Para registrar a compra, o usuário escolhe a sugestão. Números repetidos são deduplicados por loja. A operação não lê corpos ou anexos.
+- C14/C17: a ponte acompanha estados declarados pelo usuário. O rastreio usa link oficial dos Correios quando há código informado. A conferência de entrega, devolução e reembolso continua nas respectivas lojas.
+
+## Cobertura e pendências de validação
+
+| Escopo | Entrega e dependências restantes |
+| --- | --- |
+| W01–W05 | Consultas e fluxos existentes reaproveitados, com continuidade local, menus paginados e atalhos. A matriz de aceitação no iPhone depende da validação nos dois números. |
+| W06–W08, M09 e M23 | Fila de mídia, autorizações e guardas de destino. As confirmações de atendimentos e de publicações continuam nos respectivos serviços. |
+| W09–W10 e M20 | Os dados de desempenho são coletados pelo produto. A suíte e as jornadas reais no S20 e no iPhone ficaram para a etapa de testes. |
+| M01, M02, M03, M06, M15, M17 e M24 | Telas e ações ampliadas. A biblioteca mantém metadados autorizados e a proteção atual de documentos e relatórios privados. |
+| M04, M05, M10–M14, M16, M18, M19, M21 e M22 | Login, estado, rotinas, ingestão e observabilidade modularizados. Instalação, integração e recuperação reais no S20 ainda precisam de validação. |
+| M07 e C01–C18 | Comparação e checkout assistidos, carrinho e histórico manual ou sugerido pelo Gmail. APIs de checkout e pós-venda, conciliação bancária automática de pedidos e homologação de marketplaces seguem pendentes. |
+| M08 e M25 | Preferências cifradas no chat do painel e registro de entregas. A sincronização de memória entre todos os perfis e canais segue pendente. |

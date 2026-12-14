@@ -1,7 +1,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
-const { acaoPedido, revisar, textoRevisao } = require('./compras-pedidos');
+const { acaoPedido, revisar, textoRevisao, anotarSugestao } = require('./compras-pedidos');
 
 const LOJAS = {
   mercadoLivre: {
@@ -50,7 +50,7 @@ const rotuloPedido = (s) => ({
   expirado: 'Revisão vencida', cancelado: 'Revisão cancelada',
 })[s] || s;
 
-function criarCompras({ estado, salvarEstado, mercado, extras, contas, agora = Date.now }) {
+function criarCompras({ estado, salvarEstado, mercado, extras, contas, google = null, agora = Date.now }) {
   function dados() {
     return estado.compras || { seq: 0, revisao: 0, itens: [] };
   }
@@ -132,10 +132,20 @@ function criarCompras({ estado, salvarEstado, mercado, extras, contas, agora = D
     };
   }
 
+  const jaRegistrado = (loja, numero) => (dados().pedidos || []).some((p) => p.registros.some((r) => r.loja === loja && r.numero === numero));
+  const sugestoes = google ? require('./compras-gmail').criarSugestoesPedidos({ google, jaRegistrado, agora }) : null;
+  async function sugerirPedidos() { return sugestoes ? sugestoes.listar() : []; }
+
   function acao(c, origem = null) {
     const erro = (texto) => ({ ok: false, texto });
     if (!c || typeof c.acao !== 'string') return erro('Ação de compras indisponível.');
     const atual = dados();
+    if (c.acao === 'importarGmail') {
+      if (!origem?.startsWith('painel:')) return erro('Importe pedidos pela conta autenticada no painel.');
+      const { proximo, ...resultado } = anotarSugestao(atual, sugestoes?.selecionar(c.id), agora());
+      if (proximo) salvar(proximo);
+      return resultado;
+    }
     if (['preparar', 'autorizar', 'cancelarRevisao', 'pedidoAnotar', 'pedidoRecebido', 'pedidoDevolucao', 'pedidoReembolso'].includes(c.acao)) {
       if (c.acao === 'preparar' && atual.revisao !== Number(c.revisao)) return erro('O carrinho mudou. Atualize antes de continuar.');
       const { proximo, ...resultado } = acaoPedido(atual, c, origem, agora(), c.acao === 'autorizar' ? ofertas() : []);
@@ -240,7 +250,7 @@ function criarCompras({ estado, salvarEstado, mercado, extras, contas, agora = D
       ...r.links.map((l) => l.nome + '\n' + l.url)].join('\n');
   }
 
-  return { carrinho, buscar, acao, comando, capacidades };
+  return { carrinho, buscar, acao, comando, capacidades, sugerirPedidos };
 }
 
 module.exports = { criarCompras };

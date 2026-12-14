@@ -407,6 +407,11 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       const r = c && typeof c.acao === 'string' ? memoria.atualizar(c) : { ok: false, texto: 'Ação de memória inválida.' };
       return json(res, r.ok ? 200 : 400, r.ok ? r : { erro: r.texto });
     }
+    if (url.pathname === '/api/compras/gmail' && req.method === 'GET') {
+      if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
+      try { return json(res, 200, { sugestoes: await compras.sugerirPedidos() }); }
+      catch { return json(res, 503, { erro: 'Não consegui consultar o Gmail autorizado. Confira a integração e tente novamente.' }); }
+    }
     if (url.pathname === '/api/compras' && req.method === 'GET') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
       const termo = url.searchParams.get('q');

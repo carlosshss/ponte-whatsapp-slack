@@ -99,6 +99,25 @@ function acaoPedido(atual, c, origem, agora, ofertas) {
   return salvar({ registros }, texto);
 }
 
+function anotarSugestao(atual, i, agora) {
+  if (!i || !LOJAS.has(i.loja) || (atual.pedidos || []).some((p) => p.registros.some((r) => r.loja === i.loja && r.numero === i.numero))) {
+    return erro('Essa sugestão venceu ou já foi importada.');
+  }
+  const pedidos = (atual.pedidos || []).slice();
+  if (pedidos.length >= 100) {
+    const antigo = pedidos.findIndex((p) => terminou(p, agora));
+    if (antigo < 0) return erro('Há 100 revisões em acompanhamento. Encerre uma revisão antiga para continuar.');
+    pedidos.splice(antigo, 1);
+  }
+  pedidos.push({
+    id: randomBytes(5).toString('hex'), situacao: 'pedido_anotado', origem: 'gmail',
+    preparadoEm: agora, itens: [], registros: [{
+      id: randomBytes(5).toString('hex'), loja: i.loja, numero: i.numero, rastreio: null, situacao: 'anotado', em: i.em || agora,
+    }],
+  });
+  return gravar({ ...atual, pedidos }, 'Compra registrada a partir do e-mail selecionado.');
+}
+
 function revisar(p, origem, agora) {
   const { dono, ...dados } = p;
   const autorizado = ['checkout_assistido', 'pedido_anotado'].includes(p.situacao);
@@ -110,4 +129,4 @@ function revisar(p, origem, agora) {
   };
 }
 
-module.exports = { acaoPedido, revisar, textoRevisao };
+module.exports = { acaoPedido, revisar, textoRevisao, anotarSugestao };
