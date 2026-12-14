@@ -1122,9 +1122,18 @@ function criarAgente(d) {
       await responder('Não consegui identificar o registro para confirmar esta operação.');
       return false;
     }
-    const p = autorizacoesDiretas.solicitar(origem, a, { ...alvo, pedido });
-    await responder('⚠️ ' + alvo.descricao + '\nPara autorizar, escreva *confirmar operação ' + p.codigo +
+    let p;
+    try { p = autorizacoesDiretas.solicitar(origem, a, { ...alvo, pedido }); }
+    catch(e) {
+      await responder('Não registrei a autorização. Confira *autorizações pendentes* ou tente novamente quando o armazenamento estiver disponível. Nenhuma ação foi executada.');
+      return false;
+    }
+    const enviado = await responder('⚠️ ' + alvo.descricao + '\nPara autorizar, escreva *confirmar operação ' + p.codigo +
       '* em até 5 minutos. Para desistir, escreva *cancelar operação ' + p.codigo + '*.');
+    if (enviado === false || enviado === 'mudo' || enviado === 'em espera' || enviado?.entregue === false) {
+      autorizacoesDiretas.cancelar(origem,p.codigo);
+      return false;
+    }
     return true;
   }
 
@@ -1132,22 +1141,28 @@ function criarAgente(d) {
     const c = autorizacoesDiretas.interpretar(texto);
     if (!c) return null;
     if (!origem || !autorizado()) return true;
-    if (c.tipo === 'listar') return autorizacoesDiretas.lista(origem);
-    if (c.tipo === 'cancelar') return autorizacoesDiretas.cancelar(origem, c.codigo) ?
-      'Confirmação cancelada.' : 'Confirmação não encontrada ou vencida.';
+    if (c.tipo === 'listar' || c.tipo === 'cancelar') {
+      try {
+        return c.tipo === 'listar' ? autorizacoesDiretas.lista(origem) : autorizacoesDiretas.cancelar(origem,c.codigo) ?
+          'Confirmação cancelada.' : 'Confirmação não encontrada ou vencida.';
+      } catch { return 'Registro de autorizações indisponível. Não confirmei nenhuma alteração.'; }
+    }
     pedidosDiretos.adicionar(origem, async (r, tarefa) => {
       if (!autorizado()) return { situacao: 'interrompido' };
       const p = autorizacoesDiretas.consumir(origem, c.codigo, 'consumida', tarefa.id);
-      if (!p) return r('Confirmação inválida, vencida ou já utilizada.');
+      if (!p) { await r('Confirmação inválida, vencida ou já utilizada.'); return {situacao:'nao_executado'}; }
       tarefa.registrar('autorizacao', { acao: p.acao.acao });
       const atual = alvoSensivel(p.acao);
       if (!atual || atual.revisao !== p.revisao) {
         autorizacoesDiretas.concluir(p, 'recusada');
-        return r('O registro mudou desde a confirmação. Solicite a operação novamente.');
+        await r('O registro mudou desde a confirmação. Solicite a operação novamente.');
+        return {situacao:'nao_executado'};
       }
       const a = { ...p.acao, origem: canais.portaDe(grupo ? 'grupo' : 'avisos') };
       const contexto = { ativo: true, responder: r, origemPesquisa: origem, enviarArquivo };
       try {
+        if (!autorizado()) { autorizacoesDiretas.concluir(p,'recusada'); return {situacao:'nao_executado'}; }
+        tarefa.iniciarAcao();
         const resultado = await (grupo ? executar(a, []) : contextoResposta.run(contexto, () => executar(a, [])));
         autorizacoesDiretas.concluir(p, resultado === false || resultado?.entregue === false ? 'indeterminada' : 'atendida');
         return resultado;
@@ -1239,7 +1254,7 @@ function criarAgente(d) {
     if (referencia && acoes.some(a=>!['responder','pesquisar'].includes(a.acao))) {
       tarefa.iniciarEntrega();
       await responder('Posso explicar ou pesquisar a mensagem citada. Para executar uma operação, envie o pedido explícito em uma mensagem separada, sem a citação. Nada foi executado.');
-      return;
+      return {situacao:'nao_executado'};
     }
     const respostas = [];
     let falhas = 0, pendentes = 0, executadas = 0;

@@ -7506,3 +7506,24 @@ test('P0 revisão: parecer volta ao desenvolvedor e a versão corrigida é revis
     assert.equal(r.fila.todos().length,1);assert.equal(fs.readFileSync(path.join(base,'a.js'),'utf8'),'module.exports=1;\n');
   } finally {r.fim();fs.rmSync(base,{recursive:true,force:true});}
 });
+
+test('P0 W07: autorização cheia, expirada e falha de gravação nunca liberam ação indevida', () => {
+  const {criarAutorizacoesDiretas}=require('./autorizacoes-diretas');
+  let em=1000, falhar=false;
+  const estado={}, a=criarAutorizacoesDiretas({estado,agora:()=>em,ttl:100,limite:1,salvarEstado:()=>!falhar});
+  const p=a.solicitar('meu:a',{acao:'apagar',itens:['1']},{descricao:'Apagar item 1',revisao:'r',pedido:'W1'});
+  assert.throws(()=>a.solicitar('meu:b',{acao:'apagar'},{descricao:'Outro',revisao:'r'}),/Limite/);
+  assert.match(a.lista('meu:a'),new RegExp(p.codigo));
+  assert.doesNotMatch(a.lista('meu:b'),new RegExp(p.codigo));
+  falhar=true;
+  assert.throws(()=>a.consumir('meu:a',p.codigo),/gravar/);
+  assert.equal(estado.historicoAutorizacoes[0].situacao,'pendente');
+  falhar=false;
+  em+=101; assert.equal(a.consumir('meu:a',p.codigo),null);
+  assert.equal(estado.historicoAutorizacoes[0].situacao,'expirada');
+  const novo=a.solicitar('meu:a',{acao:'apagar'},{descricao:'Outra',revisao:'v2'});
+  const consumida=a.consumir('meu:a',novo.codigo);
+  assert.equal(a.consumir('meu:a',novo.codigo),null);
+  a.concluir(consumida,'atendida');a.concluir(consumida,'recusada');
+  assert.equal(estado.historicoAutorizacoes.find(x=>x.id===consumida.id).situacao,'atendida');
+});

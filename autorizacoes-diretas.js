@@ -15,8 +15,8 @@ function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 
     try {
       const registros = JSON.parse(decifrar(Buffer.from(estado[campo], 'base64'), senha()).toString('utf8'));
       if (!Array.isArray(registros)) throw new Error('registro de autorizações inválido');
-      fila = new Map(registros.filter((p) => /^[a-f0-9]{8}$/.test(p?.codigo) && p.ate > agora() && p.acao && typeof p.origem === 'string')
-        .slice(-limite).map((p) => [p.codigo, p]));
+      const validos = registros.filter((p) => /^[a-f0-9]{8}$/.test(p?.codigo) && Number.isFinite(p.ate) && p.acao && typeof p.origem === 'string' && p.origem);
+      fila = new Map(validos.map(p=>[p.codigo,p]));
     } catch { bloqueada = true; }
   }
 
@@ -37,14 +37,15 @@ function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 
     estado.historicoAutorizacoes = [...eventos.filter((i) => i.id !== p.id), registro].slice(-120);
   }
 
-  function trocar(proxima, p, situacao) {
-    if (bloqueada) throw new Error('Não consegui abrir o registro de autorizações.');
+  function trocar(proxima, p, situacao, adicionais = []) {
+    if (bloqueada || (estado?.[campo] && !senha())) throw new Error('Não consegui abrir o registro de autorizações.');
     if (estado) {
       const anterior = estado[campo], historico = estado.historicoAutorizacoes;
       try {
         if (senha()) estado[campo] = cifrar(Buffer.from(JSON.stringify([...proxima.values()])), senha()).toString('base64');
+        for (const [registro, status] of adicionais) anotar(registro, status);
         anotar(p, situacao);
-        salvarEstado(true);
+        if (salvarEstado(true) === false) throw new Error('Não consegui gravar a autorização.');
       } catch (e) {
         if (anterior === undefined) delete estado[campo]; else estado[campo] = anterior;
         if (historico === undefined) delete estado.historicoAutorizacoes; else estado.historicoAutorizacoes = historico;
@@ -55,17 +56,24 @@ function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 
   }
 
   function concluir(p, situacao) {
-    if (['atendida', 'recusada', 'indeterminada'].includes(situacao)) trocar(fila, p, situacao);
+    if (!p || !['atendida', 'recusada', 'indeterminada'].includes(situacao)) return;
+    if (estado && !(estado.historicoAutorizacoes || []).some(i=>i.id===p.id && i.situacao==='consumida')) return;
+    trocar(fila, p, situacao);
   }
 
   function limpar() {
-    for (const [k, p] of fila) if (p.ate <= agora()) fila.delete(k);
+    const vencidos = [...fila.values()].filter(p=>p.ate<=agora());
+    if (!vencidos.length) return;
+    const proxima = new Map(fila);
+    for (const p of vencidos) proxima.delete(p.codigo);
+    trocar(proxima, null, null, vencidos.map(p=>[p,'expirada']));
   }
 
   function solicitar(origem, acao, { descricao, revisao, pedido }) {
+    if (typeof origem !== 'string' || !origem.trim()) throw new Error('Origem da autorização inválida.');
     limpar();
     const proxima = new Map(fila);
-    while (proxima.size >= limite) proxima.delete(proxima.keys().next().value);
+    if (proxima.size >= limite) throw new Error('Limite de autorizações pendentes. Confirme ou cancele uma operação antes de solicitar outra.');
     let codigo;
     do { codigo = randomBytes(4).toString('hex'); } while (proxima.has(codigo));
     const p = { id: randomUUID(), codigo, origem, acao: JSON.parse(JSON.stringify(acao)), descricao: String(descricao).slice(0, 1000), revisao, ate: agora() + ttl, ...(pedidoValido(pedido) ? { pedido } : {}) };
@@ -91,7 +99,7 @@ function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 
     if (bloqueada) return 'O registro de autorizações está indisponível.';
     limpar();
     const l = [...fila.values()].filter((p) => p.origem === origem);
-    return l.length ? '*Autorizações pendentes*\n' + l.map((p) => '• ' + p.descricao + ' — confirmar operação ' + p.codigo).join('\n') :
+    return l.length ? '*Autorizações pendentes*\n' + l.map((p) => '• ' + p.descricao + ' — confirmar operação ' + p.codigo + ' (até '+new Date(p.ate).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+')\n  cancelar operação '+p.codigo).join('\n') :
       'Nenhuma autorização pendente nesta conversa.';
   }
 
@@ -103,6 +111,17 @@ function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 
   }
 
   lerFila();
+  if (!bloqueada) {
+    try {
+      limpar();
+      const historico = estado?.historicoAutorizacoes;
+      if (Array.isArray(historico) && historico.some(i=>i.situacao==='consumida')) {
+        estado.historicoAutorizacoes = historico.map(i=>i.situacao==='consumida'?{...i,situacao:'indeterminada',atualizada:agora()}:i);
+        try { if (salvarEstado(true) === false) throw new Error('Gravação indisponível'); }
+        catch(e) { estado.historicoAutorizacoes=historico; throw e; }
+      }
+    } catch { bloqueada=true; }
+  }
   return { solicitar, consumir, cancelar, concluir, lista, interpretar };
 }
 
