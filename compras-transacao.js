@@ -36,13 +36,13 @@ const erro = (codigo, texto) => Object.assign(new Error(texto), { codigo });
 
 /** Conteúdo que a autorização cobre. Qualquer mudança aqui invalida a aprovação. */
 function conteudoAutorizavel(t) {
-  return { itens: t.itens.map((i) => ({ id: i.id, loja: i.loja, qtd: i.qtd, preco: i.preco, vendedor: i.vendedor ?? null })),
+  return { itens: t.itens.map((i) => ({ id: i.id, loja: i.loja, qtd: i.qtd, preco: i.preco, vendedor: i.vendedor ?? null, url: i.url ?? null, variante: i.variante ?? null })),
     total: t.total, enderecoHash: t.enderecoHash ?? null, pagamento: t.pagamento ?? null };
 }
 
 function criar({ itens, total, enderecoHash = null, pagamento = null }, agora = Date.now()) {
   if (!Array.isArray(itens) || !itens.length) throw erro('SEM_ITENS', 'A compra não tem itens.');
-  if (itens.some((i) => !i.loja || !Number.isSafeInteger(i.preco) || i.preco <= 0 || !Number.isInteger(i.qtd) || i.qtd < 1)) {
+  if (new Set(itens.map(i=>i?.id)).size!==itens.length || itens.some((i) => !i?.id || !i.loja || !Number.isSafeInteger(i.preco) || i.preco <= 0 || !Number.isInteger(i.qtd) || i.qtd < 1)) {
     throw erro('ITEM_INVALIDO', 'Cada item precisa de loja, preço e quantidade válidos.');
   }
   if (!Number.isSafeInteger(total) || total <= 0) throw erro('TOTAL_INVALIDO', 'O total da compra é desconhecido.');
@@ -77,7 +77,7 @@ function autorizar(t, { codigo, origem, agora = Date.now() }) {
   const a = t.autorizacao;
   if (t.estado !== 'aguardando_autorizacao' || !a) throw erro('SEM_PEDIDO', 'Não há autorização pendente.');
   if (a.usada) throw erro('JA_USADA', 'Esta autorização já foi usada.');
-  if (agora > a.expira) throw erro('EXPIRADA', 'Autorização vencida. Prepare a compra de novo.');
+  if (agora >= a.expira) throw erro('EXPIRADA', 'Autorização vencida. Prepare a compra de novo.');
   if (!origem || origem !== a.origem) throw erro('ORIGEM', 'Só quem pediu pode autorizar.');
   if (codigo !== a.codigo) throw erro('CODIGO', 'Código de autorização incorreto.');
   if (a.conteudo !== hashDe(conteudoAutorizavel(t))) throw erro('CONTEUDO_MUDOU', 'A compra mudou depois do pedido. Peça uma nova autorização.');
@@ -92,16 +92,21 @@ const mudouPreco = (antes, depois) => Math.abs(depois - antes) > Math.max(100, M
  */
 function revalidar(t, atual) {
   const mudancas = [];
+  const recebidos=Array.isArray(atual?.itens)?atual.itens:[];
+  if (recebidos.length!==t.itens.length || new Set(recebidos.map(i=>i?.id)).size!==recebidos.length) mudancas.push({campo:'itens',motivo:'quantidade ou identidade de itens divergente'});
   for (const i of t.itens) {
-    const a = (atual.itens || []).find((x) => x.id === i.id);
+    const a = recebidos.find((x) => x?.id === i.id);
     if (!a) { mudancas.push({ campo: 'item', id: i.id, motivo: 'anúncio não encontrado' }); continue; }
-    if (a.disponivel === false) mudancas.push({ campo: 'estoque', id: i.id, motivo: 'indisponível' });
-    if (!Number.isSafeInteger(a.preco)) mudancas.push({ campo: 'preco', id: i.id, motivo: 'preço desconhecido' });
+    if (a.disponivel !== true) mudancas.push({ campo: 'estoque', id: i.id, motivo: a.disponivel===false?'indisponível':'desconhecido' });
+    if (a.qtd!==undefined && a.qtd!==i.qtd) mudancas.push({campo:'quantidade',id:i.id});
+    if (i.url!=null && a.url!==i.url) mudancas.push({campo:'anuncio',id:i.id});
+    if (i.variante!=null && a.variante!==i.variante) mudancas.push({campo:'variante',id:i.id});
+    if (!Number.isSafeInteger(a.preco) || a.preco<=0) mudancas.push({ campo: 'preco', id: i.id, motivo: 'preço desconhecido' });
     else if (mudouPreco(i.preco, a.preco)) mudancas.push({ campo: 'preco', id: i.id, de: i.preco, para: a.preco });
     if ((i.vendedor ?? null) !== (a.vendedor ?? null)) mudancas.push({ campo: 'vendedor', id: i.id, de: i.vendedor ?? null, para: a.vendedor ?? null });
   }
   if (Number.isSafeInteger(atual.total) && mudouPreco(t.total, atual.total)) mudancas.push({ campo: 'total', de: t.total, para: atual.total });
-  if (!Number.isSafeInteger(atual.total)) mudancas.push({ campo: 'total', motivo: 'total desconhecido' });
+  if (!Number.isSafeInteger(atual.total) || atual.total<=0) mudancas.push({ campo: 'total', motivo: 'total desconhecido' });
   if ((t.enderecoHash ?? null) !== (atual.enderecoHash ?? null)) mudancas.push({ campo: 'endereco' });
   if ((t.pagamento ?? null) !== (atual.pagamento ?? null)) mudancas.push({ campo: 'pagamento' });
   return { ok: mudancas.length === 0, mudancas };
@@ -112,7 +117,8 @@ function podeExecutar(t, agora = Date.now()) {
   if (t.estado === 'estado_desconhecido') return { ok: false, motivo: 'Resultado anterior desconhecido: consulte a loja antes de tentar de novo.' };
   if (t.estado !== 'autorizado') return { ok: false, motivo: 'Compra não autorizada.' };
   const a = t.autorizacao;
-  if (!a?.usada || !a.autorizadaEm || agora - a.autorizadaEm > VALIDADE_AUTORIZACAO) return { ok: false, motivo: 'Autorização vencida.' };
+  if (!a?.usada || !Number.isFinite(a.autorizadaEm) || agora<a.autorizadaEm || agora>=a.expira || agora-a.autorizadaEm>=VALIDADE_AUTORIZACAO) return { ok: false, motivo: 'Autorização vencida.' };
+  if (a.conteudo!==hashDe(conteudoAutorizavel(t))) return {ok:false,motivo:'Conteúdo alterado após autorização.'};
   return { ok: true };
 }
 
