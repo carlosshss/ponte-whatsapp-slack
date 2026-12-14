@@ -22,7 +22,7 @@ function criarAvisosAdiados({ estado, salvarEstado, log, silencio, origem, decid
       try {
         if (proximos.size) estado[CAMPO] = cifrar(Buffer.from(JSON.stringify([...proximos.values()])), senha()).toString('base64');
         else delete estado[CAMPO];
-        salvarEstado(true);
+        if (salvarEstado(true) === false) throw new Error('Armazenamento indisponível.');
       } catch {
         if (anterior === undefined) delete estado[CAMPO]; else estado[CAMPO] = anterior;
         log('! avisos: fila cifrada do horário de silêncio indisponível');
@@ -95,8 +95,8 @@ function criarAvisosAdiados({ estado, salvarEstado, log, silencio, origem, decid
     }
   }
 
-  function adiar(texto, tipo, quantidade) {
-    const p = { texto, tipo, quantidade, origem: origem(), ate: Date.now() + VALIDADE };
+  function adiar(texto, tipo, quantidade, origemOriginal = origem()) {
+    const p = { texto, tipo, quantidade, origem: origemOriginal, ate: Date.now() + VALIDADE };
     if (!p.origem?.numero && !p.origem?.grupo) return false;
     p.id = idDe(p);
     if (itens.has(p.id)) return true;

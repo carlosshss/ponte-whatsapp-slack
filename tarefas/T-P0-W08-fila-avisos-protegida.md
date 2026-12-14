@@ -1,0 +1,3 @@
+# W08 — Fila protegida e destino original
+
+Corrige variável inexistente na alteração de estado de notificações; recibo de entrega é preservado e alterações são revertidas se falhar a gravação. Fila privada cifrada ilegível ou sem chave não pode ser sobrescrita por aviso novo; informa bloqueio no comando avisos status e limita novos pendentes a 100. Lotes comuns preservam grupo conhecido na criação; alterações de destino não redirecionam avisos antigos. Categorias preservadas no histórico de expiração/falha. A fila de silêncio respeita falha explícita de gravação. Testes adicionados, execução no S20 pendente. Não altera sessão, chaves, configuração nem estado de produção.

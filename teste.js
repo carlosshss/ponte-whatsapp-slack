@@ -7376,3 +7376,37 @@ test('P0 W06: linguagem natural bancária usa tipo de consulta sem interpretar e
   assert.equal(tipoConsultaBancaria('pague a conta com o saldo'),null);
   assert.equal(tipoConsultaBancaria('quanto gastei hoje'),null);
 });
+
+test('P0 W08: mover aviso não altera recibo e restaura estado se não gravar', () => {
+  const {criarCaixaAvisos}=require('./caixa-avisos');
+  const item={em:100,entregueEm:120,situacao:'avisos',tipos:['banco']},estado={historicoEntrega:[item]};
+  let falhar=false;
+  const caixa=criarCaixaAvisos(estado,()=>!falhar,()=>200);
+  const id=caixa.listar()[0].id;
+  assert.equal(caixa.mover(id,'adiada'),true);
+  assert.equal(item.adiadoAte,3600200); assert.equal(item.entregueEm,120);
+  falhar=true;const antes=structuredClone(item);
+  assert.throws(()=>caixa.mover(id,'resolvida'),/Armazenamento/);
+  assert.deepEqual(item,antes);
+  falhar=false;assert.equal(caixa.mover(id,'resolvida'),true);
+  assert.equal(caixa.listar()[0].caixa,'resolvida');assert.equal(item.entregueEm,120);
+});
+test('P0 W08: fila privada ilegível não é sobrescrita por aviso novo', async (t) => {
+  const {criarAvisos}=require('./avisos');
+  const antiga=process.env.PONTE_SENHA;process.env.PONTE_SENHA='senha-ficticia-de-teste';
+  t.after(()=>{if(antiga===undefined)delete process.env.PONTE_SENHA;else process.env.PONTE_SENHA=antiga;});
+  const estado={avisos:{ativo:false,pendentesCifrados:'conteudo-cifrado-ilegivel'}};
+  const a=criarAvisos({base:require('os').tmpdir(),estado,salvarEstado(){},log(){},destino:()=> '200@c.us',fallback:async()=>{throw Error('não deve desviar');}});
+  assert.equal(await a.enviar('Aviso privado fictício','banco',{imediato:true}),false);
+  assert.equal(estado.avisos.pendentesCifrados,'conteudo-cifrado-ilegivel');
+  assert.match(await a.comando('avisos status'),/Fila privada cifrada indisponível/);
+});
+test('P0 W08: lote comum não redireciona ao grupo novo', async (t) => {
+  const {criarAvisos}=require('./avisos');
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:1000});
+  let grupo='original',envios=0;
+  const a=criarAvisos({base:require('os').tmpdir(),estado:{avisos:{ativo:false}},salvarEstado(){},log(){},destino:()=>null,destinoGrupo:()=>grupo,fallback:async()=>{envios++;return true;}});
+  const p=a.enviar('Aviso fictício','mercado');
+  grupo='outro';t.mock.timers.tick(59000);
+  assert.equal(await p,false);assert.equal(envios,0);
+});

@@ -253,21 +253,24 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
   // Aviso sem tipo definido conta como privado: na dúvida, não muda de destino sozinho.
   const ehPrivado = (tipo) => !tipo || PRIVADOS.has(tipo);
   const pendentes = new Map(); // id -> { id, texto, tentativas, timer, enviando }
+  let pendentesBloqueados = false;
+  const LIMITE_PENDENTES = 100;
   // Não persistir texto privado sem criptografia. O arquivo fica no estado local cifrado.
   function salvarPendentes() {
-    if (!process.env.PONTE_SENHA) return false;
+    if (pendentesBloqueados || !process.env.PONTE_SENHA) return false;
     try {
       const { cifrar } = require('./cripto');
       const dados = [...pendentes.values()].map(({ id, texto, alvo, expira, tentativas, enviando, tipos }) => ({ id, texto, alvo, expira, tentativas, tipos, enviando: !!enviando }));
       const anterior = A.pendentesCifrados;
       A.pendentesCifrados = cifrar(Buffer.from(JSON.stringify(dados)), process.env.PONTE_SENHA).toString('base64');
-      try { salvarEstado(true); }
+      try { if (salvarEstado(true) === false) throw new Error('Armazenamento indisponível.'); }
       catch (e) { A.pendentesCifrados = anterior; throw e; }
       return true;
     } catch { log('! avisos: persistência cifrada da fila indisponível'); return false; }
   }
   function restaurarPendentes() {
-    if (!A.pendentesCifrados || !process.env.PONTE_SENHA) return;
+    if (!A.pendentesCifrados) return;
+    if (!process.env.PONTE_SENHA) { pendentesBloqueados = true; return; }
     try {
       const { decifrar } = require('./cripto');
       const dados = JSON.parse(decifrar(Buffer.from(A.pendentesCifrados, 'base64'), process.env.PONTE_SENHA).toString('utf8'));
@@ -279,7 +282,11 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
         pendentes.set(p.id, { ...p, timer: null, enviando: false });
       }
       salvarPendentes();
-    } catch { log('! avisos: não foi possível restaurar a fila cifrada'); }
+    } catch {
+      pendentesBloqueados = true;
+      pendentes.clear();
+      log('! avisos: não foi possível restaurar a fila cifrada; preservada sem sobrescrever');
+    }
   }
   const MAX_REENVIOS = 3;
   const VALIDADE_REENVIO = 24 * 60 * MINUTO;
@@ -296,6 +303,10 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     return { entregue: false, canal: 'grupo', motivo: 'o fallback não confirmou a entrega' };
   }
   async function entregarNoGrupo(texto, grupoEsperado) {
+    if (grupoEsperado && destinoGrupo() !== grupoEsperado) {
+      log('! avisos: grupo original indisponível ou alterado; não redirecionei');
+      return false;
+    }
     try {
       const d = desfechoDoFallback(await fallback(texto, grupoEsperado));
       if (d.entregue) return 'grupo';
@@ -317,6 +328,10 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     if (!alvo) { log('! avisos: destinatário privado não identificado; não vou reenviar'); return false; }
     const id = identificador(alvo + '\n' + texto);
     if (pendentes.has(id)) return 'em espera'; // reenvio idempotente: uma cópia por aviso
+    if (pendentesBloqueados || pendentes.size >= LIMITE_PENDENTES) {
+      log('! avisos: fila privada indisponível ou cheia; não confirmei armazenamento');
+      return false;
+    }
     const p = { id, texto, alvo, tipos, expira: Date.now() + VALIDADE_REENVIO, tentativas: 0, timer: null, enviando: false };
     pendentes.set(id, p);
     if (process.env.PONTE_SENHA && !salvarPendentes()) {
@@ -341,8 +356,8 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
   async function tentarReenvio(p) {
     p.timer = null;
     if (pendentes.get(p.id) !== p || p.enviando || !A.ativo) return;
-    if (Date.now() >= p.expira) { pendentes.delete(p.id); salvarPendentes(); registrarEntrega('expirado',['outros'],true); return; }
-    if (destino() && destino() !== p.alvo) { pendentes.delete(p.id); salvarPendentes(); registrarEntrega('descartado',['outros'],true); log('! avisos: destinatário mudou; aviso privado antigo descartado sem envio'); return; }
+    if (Date.now() >= p.expira) { pendentes.delete(p.id); salvarPendentes(); registrarEntrega('expirado',p.tipos || ['outros'],true); return; }
+    if (destino() && destino() !== p.alvo) { pendentes.delete(p.id); salvarPendentes(); registrarEntrega('descartado',p.tipos || ['outros'],true); log('! avisos: destinatário mudou; aviso privado antigo descartado sem envio'); return; }
     if (silencio() && p.tipos?.some((t) => adiaveis.has(t))) return agendarReenvio(p, MINUTO);
     if (p.tipos?.length && p.tipos.every((t) => A.tipos[t] === false)) {
       pendentes.delete(p.id); salvarPendentes(); registrarEntrega('mudo', p.tipos, true); return;
@@ -376,7 +391,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
       salvarPendentes();
       log(`! avisos: reenvio falhou (${e.message}).`);
       if (p.tentativas < MAX_REENVIOS) agendarReenvio(p);
-      else { pendentes.delete(p.id); salvarPendentes(); registrarEntrega('falhas',['outros'],true); log('! avisos: desisti de reenviar um aviso privado; não mudei de destino.'); }
+      else { pendentes.delete(p.id); salvarPendentes(); registrarEntrega('falhas',p.tipos || ['outros'],true); log('! avisos: desisti de reenviar um aviso privado; não mudei de destino.'); }
     } finally { p.enviando = false; }
   }
   /** Canal voltou: tenta agora os avisos que estavam em espera, cada um uma vez. */
@@ -398,7 +413,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     if ((privado || grupoEsperado !== undefined) && alvo && alvoOriginal !== alvo) { log('! avisos: destinatário privado mudou; não enviei o lote antigo'); return false; }
     // aqui se responde por toque: a dica "mande *comando*" sai do texto e vira o caminho do menu
     const visto = textoDoNumero(texto);
-    if (!A.ativo) return privado ? emEspera(visto,'o canal privado está desativado',alvoOriginal, tipos) : entregarNoGrupo(texto); // privado nunca muda de canal
+    if (!A.ativo) return privado ? emEspera(visto,'o canal privado está desativado',alvoOriginal, tipos) : entregarNoGrupo(texto, grupoEsperado); // privado nunca muda de canal
     if (!(estaPronto() && alvo && cli)) {
       // canal configurado mas fora do ar: privado espera, o resto cai no grupo
       if (privado) return emEspera(visto, 'o número de avisos está fora do ar', alvoOriginal, tipos);
@@ -450,6 +465,8 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
   async function enviar(texto, tipo, { imediato = false, privado = null, urgente = false } = {}) {
     const ePrivado = privado == null ? ehPrivado(tipo) : !!privado;
     const alvo = destino() || (ePrivado ? destinoPersistido() : null);
+    const grupoOriginal = destinoGrupo() || undefined;
+    const origemSilencio = { numero: alvo || destinoPersistido(), grupo: grupoOriginal };
     const adiavel = !urgente && adiaveis.has(tipo);
     const entregarAgora = (t, l, n) => {
       if (tipo && A.tipos[tipo] === false) {
@@ -458,16 +475,16 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
         return 'mudo';
       }
       if (adiavel && silencio()) {
-        const r = ePrivado ? emEspera(textoDoNumero(t), 'horário de silêncio', alvo, [tipo]) : filaSilencio.adiar(t, tipo, n);
+        const r = ePrivado ? emEspera(textoDoNumero(t), 'horário de silêncio', alvo, [tipo]) : filaSilencio.adiar(t, tipo, n, origemSilencio);
         registrarEntrega(r ? 'silencio' : 'falhas', [tipo], ePrivado, n);
         return r ? 'em espera' : false;
       }
-      return enviarLote(t, l, [tipo], n, ePrivado, alvo);
+      return enviarLote(t, l, [tipo], n, ePrivado, alvo, grupoOriginal);
     };
     if (imediato || (adiavel && silencio()) || (tipo && A.tipos[tipo] === false)) return entregarAgora(texto, undefined, 1);
 
     const agora = Date.now(), fim = (Math.floor(agora / MINUTO) + 1) * MINUTO;
-    const chave = JSON.stringify([alvo, ePrivado, tipo, adiavel]);
+    const chave = JSON.stringify([alvo, grupoOriginal, ePrivado, tipo, adiavel]);
     let lote=lotes.get(chave);
     if(lote && lote.fim!==fim){lote.entregar();lote=null;}
     if(!lote){
@@ -555,7 +572,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     }
     if (/^avisos?( status)?$/.test(t)) {
       const conectada = estaPronto();
-      const espera = pendentes.size ? ` ${pendentes.size} aviso(s) privado(s) em espera de reenvio; não mudei de destino.` : '';
+      const espera = pendentesBloqueados ? ' Fila privada cifrada indisponível; dados preservados, sem sobrescrever. Confira o armazenamento.' : pendentes.size ? ` ${pendentes.size} aviso(s) privado(s) em espera de reenvio; não mudei de destino.` : '';
       return `🔔 Avisos pelo segundo número: ${A.ativo ? 'ligado' : 'desligado'}; sessão ${conectada ? `conectada (${numero})` : 'não conectada'}. ${A.ativo && !conectada ? 'Os avisos comuns saem no grupo até conectar; os privados ficam em espera.' : ''}${espera}`;
     }
     if (/^avisos? teste$/.test(t)) {

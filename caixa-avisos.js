@@ -25,13 +25,17 @@ function criarCaixaAvisos(estadoAvisos, salvarEstado, agora = Date.now) {
     const itens = Array.isArray(estadoAvisos.historicoEntrega) ? estadoAvisos.historicoEntrega : [];
     const item = itens.find((i) => idDe(i) === id);
     if (!item || !['lida', 'arquivada', 'adiada', 'resolvida', 'nova'].includes(acao)) return false;
-    // Fixa o ID também nos registros de versões anteriores.
-    for (const i of itens) i.id = idDe(i);
-    const anterior = { caixa: item.caixa, entregueEm: Number(i.entregueEm) || null, adiadoAte: item.adiadoAte };
+    // Fixa o ID do registro alterado sem modificar o recibo de transporte.
+    const campos = ['id','caixa','adiadoAte'];
+    const anterior = campos.map(k=>[k,Object.hasOwn(item,k),item[k]]);
+    item.id = idDe(item);
     item.caixa = acao;
     item.adiadoAte = acao === 'adiada' ? agora() + 3600000 : null;
-    try { salvarEstado(true); }
-    catch (e) { Object.assign(item, anterior); throw e; }
+    try { if (salvarEstado(true) === false) throw new Error('Armazenamento indisponível.'); }
+    catch (e) {
+      for (const [k,existia,v] of anterior) { if(existia) item[k]=v; else delete item[k]; }
+      throw e;
+    }
     return true;
   }
   return { listar, mover };
