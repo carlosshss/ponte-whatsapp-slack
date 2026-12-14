@@ -174,7 +174,12 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     principal: { titulo: 'O que você quer ver?', itens: () => [
       v('💰 Dinheiro', 'dinheiro'), v('🧾 Contas de casa', 'contas'), v('📅 Agenda e lembretes', 'agenda'), v('💊 Saúde', 'saude'),
       v('🛒 Mercado e compras', 'mercado'), v('✂️ Corte de cabelo', 'corte'), v('🗣️ Resolver com um contato', 'resolver'), v('💬 Empresas', 'empresas'), v('☀️ Hoje e resumos', 'resumos'),
-      v('🔔 Avisos', 'avisos'), v('⚙️ Robô', 'robo')] },
+      v('🔔 Avisos', 'avisos'), v('⚙️ Robô', 'robo'), v('📁 Documentos e melhorias', 'documentosMelhorias')] },
+    documentosMelhorias: { titulo: '📁 Documentos e melhorias', pai: 'principal', itens: () => [v('📄 Documentos', 'documentos'), v('🛠️ Melhorias', 'melhorias')] },
+    documentos: { titulo: '📄 Documentos', pai: 'documentosMelhorias', itens: () => [
+      fn('📖 Como ler, guardar ou recuperar', 'guiaDocumentos'), c('📋 Pedidos recentes', 'pedidos whatsapp'),
+      ...(f.operacoesDocumentos?.() === true ? [c('🔐 Autorizações pendentes', 'autorizacoes pendentes'), c('🔬 Pesquisas e relatórios', 'pesquisas')] : [])] },
+    melhorias: { titulo: '🛠️ Melhorias — disponíveis no Meu e painel', pai: 'documentosMelhorias', itens: () => [fn('📖 Como acompanhar no Meu', 'guiaMelhorias')] },
 
     dinheiro: { titulo: '💰 Dinheiro', itens: () => [
       c('💵 Quanto posso gastar', 'livre'), fn('🔮 Próximo mês', 'projecao'), c('🏦 Saldo', 'saldo'), c('📄 Extrato', 'extrato'),
@@ -725,7 +730,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       return tocar(opcao, id, quem);
     }
     if (!F) {
-      const atalhos = { principal: 'principal', hoje: 'resumos', ia: 'robo', dinheiro: 'dinheiro', compras: 'mercado', mercado: 'mercado', casa: 'contas', agenda: 'agenda', contatos: 'resolver', avisos: 'avisos', sistema: 'robo', robo: 'robo', saude: 'saude', resumos: 'resumos', empresas: 'empresas' };
+      const atalhos = { principal: 'principal', hoje: 'resumos', ia: 'robo', dinheiro: 'dinheiro', compras: 'mercado', mercado: 'mercado', casa: 'contas', agenda: 'agenda', contatos: 'resolver', avisos: 'avisos', sistema: 'robo', robo: 'robo', saude: 'saude', resumos: 'resumos', empresas: 'empresas', documentos: 'documentos', melhorias: 'melhorias' };
       // Apenas navegação: nunca seleciona comando, confirmação ou formulário por texto genérico.
       if (/^(voltar|pagina anterior|proxima pagina)$/.test(n)) {
         const T = M.telas[M.ultimaTela];
