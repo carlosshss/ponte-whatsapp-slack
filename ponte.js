@@ -1951,7 +1951,7 @@ async function iniciarSlack() {
         const pesquisa = await agente.comandoPesquisaDireta(texto, responderDireto.origemPesquisa);
         if (pesquisa) return pesquisa;
       }
-      if (menu) { const rt = await menu.texto(texto); if (rt) return anotar(rt); } // "oi" abre o menu; ou é a resposta que um passo do menu espera
+      if (menu) { const rt = await menu.texto(texto, responderDireto.origemPesquisa); if (rt) return anotar(rt); } // "oi" abre o menu; ou é a resposta que um passo do menu espera
       if (/^(melhorias?|fazer|aplicar|descartar|pensar)(\s|$)/.test(u.normalizarOpcao(texto))) return '🛠️ As melhorias agora ficam no grupo *Meu* e no painel. Escreva por lá.';
       const cmd = await comandoGrupoTeste(texto);
       if (cmd === true) return null; // o comando já respondeu por conta própria
@@ -2374,6 +2374,8 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
       perfis: () => agente.peloMenu.perfis(), contatosResolver: () => agente.peloMenu.contatos(), conversas: () => agente.peloMenu.conversas(),
       procurarContato: (q) => agente.peloMenu.procurar(q), comecarConversa: (p) => agente.peloMenu.comecar(p),
       ...Object.fromEntries(['decidir', 'orientar', 'pausar', 'continuar', 'encerrar', 'ultimas'].map((k) => [k, (...a) => agente.peloMenu[k](...a)])),
+      identidadeMenu: () => avisos?.origemPesquisa(),
+      enviarMenuTexto: (origem, texto) => avisos?.entregarPesquisaDireta(origem, texto) ?? false,
       tiposAviso: () => avisos.tipos(),
       opcoes: () => opcoes.catalogo(),
       refeicao: (texto) => bemestar.registrarTexto(texto.replace(/^comi\s+/i, '')),

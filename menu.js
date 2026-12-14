@@ -253,6 +253,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
   const tituloDe = (id) => { const { T, a } = partes(id); return typeof T.titulo === 'function' ? T.titulo(a) : T.titulo; };
 
   /** Manda uma enquete e guarda o que cada opção faz. `extra` diz o prazo e, na confirmação, a que operação ela pertence. */
+  const textoDaTela = (T) => `${T.titulo}\n${Object.keys(T.mapa).map((t, i) => `${i + 1}. ${t}`).join('\n')}\n\nPara escolher, escreva *opção ${T.codigo} N* (troque N pelo número).`;
   async function tela(titulo, itens, origem = 'principal', extra = {}) {
     const mapa = {}, textos = [];
     for (const i of itens) {
@@ -261,13 +262,21 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       mapa[t] = i; textos.push(t);
     }
     if (textos.length > MAX) log(`! menu: "${titulo}" tem ${textos.length} opções`);
+    const agora = Date.now(), quem = f.identidadeMenu?.() || null;
+    const codigo = require('node:crypto').randomBytes(4).toString('hex');
+    const T = { titulo: String(titulo), codigo, quem, em: agora, origem, mapa, expiraEm: agora + (extra.prazo || PRAZO_TELA), ...(extra.conf ? { conf: extra.conf } : {}) };
     let id = null;
     try { id = await perguntar(curto(titulo, TITULO_MAX) === titulo ? titulo : String(titulo).slice(0, TITULO_MAX), textos); } catch (e) { log(`! menu: ${e.message}`); }
-    if (!id) return false;
-    const agora = Date.now();
+    if (quem && f.identidadeMenu?.() !== quem) return false;
+    if (!id) {
+      if (!quem || !f.enviarMenuTexto) return false;
+      try { if (!(await f.enviarMenuTexto(quem, textoDaTela(T)))) return false; } catch { return false; }
+      if (f.identidadeMenu?.() !== quem) return false;
+      id = 'texto-' + codigo;
+    }
     const ficam = Object.entries(M.telas).filter(([, t]) => agora - t.em < PRAZO_TELA).sort((a, b) => b[1].em - a[1].em).slice(0, 39);
     M.telas = Object.fromEntries(ficam);
-    M.telas[id] = { em: agora, origem, mapa, expiraEm: agora + (extra.prazo || PRAZO_TELA), ...(extra.conf ? { conf: extra.conf } : {}) };
+    M.telas[id] = T; M.ultimaTela = id;
     salvarEstado();
     return true;
   }
@@ -542,8 +551,9 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     if (!FORMS[F.nome]) { largar(); return comVolta('👍 Cancelei um pedido antigo que não existe mais. Nada foi mudado.', 'principal'); }
     const pai = FORMS[F.nome].pai;
     if (situacaoDoPedido(F) === 'executando') return comVolta('⏳ Ainda estou terminando este pedido; não dá para cancelar no meio.', pai);
+    const incerto = situacaoDoPedido(F) === 'desconhecido';
     largar(); // o único caminho que descarta os dados
-    return comVolta('👍 Cancelado. Nada foi mudado.', pai);
+    return comVolta(incerto ? 'Pedido encerrado. O resultado da tentativa anterior é desconhecido; confira o registro antes de repetir.' : '👍 Cancelado. Nada foi mudado.', pai);
   }
   function entregar(r, volta, d) {
     if (r === true) return true; // quem atendeu já respondeu
@@ -578,6 +588,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     esquecerFormInvalido();
     const T = idEnquete && M.telas[idEnquete];
     if (!T || !Object.prototype.hasOwnProperty.call(T.mapa, opcao)) return null;
+    if (T.quem && T.quem !== quem) return '⛔ Essa opção não pertence a esta conversa. Nada foi feito.';
     if (Date.now() > prazoDe(T)) return comVolta('⌛ Esse pedido venceu (foi mostrado há tempo demais). Nada foi feito. Abra o menu de novo.', T.origem);
     const a = T.mapa[opcao];
     // confirmação de antes de um pedido em passos: não executa nem joga o pedido fora
@@ -654,10 +665,26 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
    * Voltar / Continuar / Cancelar. Mensagem repetida depois de reconectar não anda o pedido de novo.
    */
   const SAUDACAO = /^(menu|ajuda|comandos?|inicio|comecar|voltar|(oi+|ola|opa|e ai)( (bom dia|boa tarde|boa noite|tudo bem))?|bom dia|boa tarde|boa noite)$/;
-  async function texto(t) {
+  async function texto(t, quem = null) {
     esquecerFormInvalido();
     const n = normalizarOpcao(t).replace(/[?!.,]+/g, ' ').replace(/\s+/g, ' ').trim();
     const F = M.form;
+    if (n === 'opcoes' || n === 'menu texto' || /^opcao [a-f0-9]{8} \d{1,2}$/.test(n)) {
+      const id = M.ultimaTela, T = M.telas[id];
+      if (!T || !T.codigo || (T.quem && T.quem !== quem) || Date.now() > prazoDe(T)) return 'Menu indisponível ou vencido. Escreva *menu* para abrir outro.';
+      if (n === 'opcoes' || n === 'menu texto') return textoDaTela(T);
+      const [, codigo, pos] = n.split(' ');
+      const opcao = Object.keys(T.mapa)[Number(pos) - 1];
+      if (codigo !== T.codigo || !opcao || T.textoUsado) return 'Opção inválida, antiga ou já usada. Escreva *opções* para consultar o menu atual.';
+      T.textoUsado = true; salvarEstado();
+      return tocar(opcao, id, quem);
+    }
+    if (!F) {
+      const atalhos = { dinheiro: 'dinheiro', compras: 'mercado', mercado: 'mercado', casa: 'contas', agenda: 'agenda', contatos: 'resolver', avisos: 'avisos', sistema: 'robo', robo: 'robo', saude: 'saude' };
+      const area = n.match(/^menu (.+)$/)?.[1];
+      if (area && Object.hasOwn(atalhos, area)) return abrir(atalhos[area]);
+    }
+    if (F && /^(cancelar?|deixa|esquece)$/.test(n)) return cancelar();
     const bruto = String(t).replace(/\s+/g, ' ').trim();
     const chave = assinatura(bruto);
     if (!F && M.ultimaConcluida && M.ultimaConcluida.chave === chave && Date.now() - M.ultimaConcluida.em < PRAZO_REPETIDA) return '🔁 Essa mensagem já foi considerada.';

@@ -6442,3 +6442,21 @@ test('P1: frontend do painel mantém sintaxe JS válida', () => {
   const codigo = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
   assert.doesNotThrow(() => new vm.Script(codigo, { filename: 'painel-web/app.js' }));
 });
+
+
+test('P0 W05: menu por texto funciona sem enquete e rejeita outro dono e código antigo', async () => {
+  const estado = {}, saidas = [], feitos = [];
+  const menu = require('./menu').criarMenu({ estado, salvarEstado() {}, perguntar: async () => null,
+    cmd: async (t) => { feitos.push(t); return 'ok'; },
+    f: { identidadeMenu: () => 'dono', enviarMenuTexto: async (_, t) => { saidas.push(t); return true; } } });
+  assert.equal(await menu.texto('menu dinheiro', 'dono'), true);
+  const T = estado.menuAvisos.telas[estado.menuAvisos.ultimaTela];
+  const n = Object.keys(T.mapa).findIndex((x) => x.includes('Quanto posso gastar')) + 1;
+  assert.ok(n > 0); assert.match(saidas[0], /opção [a-f0-9]{8} N/);
+  assert.match(await menu.texto('opção ' + T.codigo + ' ' + n, 'outro'), /indisponível/);
+  assert.deepEqual(feitos, []);
+  await menu.texto('opção ' + T.codigo + ' ' + n, 'dono');
+  assert.deepEqual(feitos, ['livre']);
+  await menu.texto('opção ' + T.codigo + ' ' + n, 'dono');
+  assert.deepEqual(feitos, ['livre']);
+});

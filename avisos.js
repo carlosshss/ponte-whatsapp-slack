@@ -123,7 +123,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
         const dono = destino();
         if (!A.ativo || !aoVotar || !dono || !ehDono({ key: { remoteJid: jid } })) return;
         if (ctx.votante && !ehDono({ key: { remoteJid: ctx.votante } })) return;
-        try { await entregarResposta(await aoVotar(opcao, ctx.enquete, dono), (x) => destino() === dono ? ctx.responder(jid, x) : false); }
+        try { await entregarResposta(await aoVotar(opcao, ctx.enquete, origemPesquisa()), (x) => destino() === dono ? ctx.responder(jid, x) : false); }
         catch (e) { log('! avisos: falha ao tratar voto'); if (destino() === dono) await ctx.responder(jid, '⚠️ Não consegui confirmar o resultado. Confira o status antes de repetir.').catch(() => {}); }
       },
       onGrupo: aoGrupo,
@@ -197,7 +197,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
         }
         const id = voto.parentMessage && voto.parentMessage.id && voto.parentMessage.id._serialized;
         if (destino() !== alvo) return;
-        await entregarResposta(await aoVotar(voto.selectedOptions[0].name, id, alvo), (x) => destino() === alvo ? cli.sendMessage(voto.voter, x) : false);
+        await entregarResposta(await aoVotar(voto.selectedOptions[0].name, id, origemPesquisa()), (x) => destino() === alvo ? cli.sendMessage(voto.voter, x) : false);
       } catch (e) { log(`! avisos: voto: ${e.message}`); }
     });
     cli.on('disconnected', (m) => { pronto = false; log(`! avisos: desconectado (${m}). Os avisos voltam a sair no grupo.`); try { cli.destroy(); } catch { /* já fechado */ } cli = null; });
@@ -417,6 +417,6 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
   }
 
   if (A.ativo) iniciar();
-  return { entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
+  return { origemPesquisa, entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
 }
 module.exports = { criarAvisos, TIPOS };
