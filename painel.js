@@ -26,6 +26,7 @@ function conferirSenha(senha, reg) {
 const fluxo = require('./fluxo');
 function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
+  const catalogoDocumentos = require('./painel-documentos').criarCatalogo({base,estado});
   const PASTA = path.join(base, 'painel-web');
   const chats = require('./chats').criarChats({ base, perguntar: perguntarIA, editar: edicoesChat?.editar, log });
   const redeLocal = host !== '127.0.0.1' && host !== 'localhost' && host !== '::1';
@@ -210,7 +211,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     if (busca.length < 2) return { resultados: [], total: 0 };
     return require('./painel-trabalho').buscar({ q: busca, dia: casa ? casa.dados() : null,
       gastos: gastosDoPainel({ gastosTexto: busca, gastosPorPagina: 30 }), melhorias: melhoriasLista(),
-      compromissos: estado.compromissos?.itens || [], tarefas: tarefasPainel() });
+      compromissos: estado.compromissos?.itens || [], tarefas: tarefasPainel(), documentos: catalogoDocumentos.listar().itens });
   }
   async function dados(p = {}) {
     const ms = mesesAtras(6);
@@ -271,7 +272,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       banco: doBanco,
       compromissos: ((estado.compromissos && estado.compromissos.itens) || []).map((it) => (it.tipo === 'lembrete' && it.temHora === false && new Date(it.quando) < new Date() ? { ...it, quando: new Date().toISOString() } : it)) // sem horário e sem resposta: é de hoje
         .filter((it) => new Date(it.quando) >= new Date(Date.now() - 3600000) && new Date(it.quando) < new Date(Date.now() + 8 * 86400000)).sort((a, b) => new Date(a.quando) - new Date(b.quando)).slice(0, 15).map((it) => ({ quando: it.quando, texto: String(it.texto).slice(0, 80), local: String(it.local || '').slice(0, 80), tipo: it.tipo })),
-      melhorias, servidor, publicacoes, tarefas: tarefasPainel(), metricasWhatsApp: require('./painel-trabalho').metricasWhatsApp(estado), entregaAvisos: entregaAvisos(),
+      melhorias, servidor, publicacoes, tarefas: tarefasPainel(), documentos: catalogoDocumentos.listar(), metricasWhatsApp: require('./painel-trabalho').metricasWhatsApp(estado), entregaAvisos: entregaAvisos(),
       ias: iaStatus ? await iaStatus() : null,
       agentes: agentes ? agentes.listar() : [],
     };
@@ -341,6 +342,14 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     if (url.pathname === '/api/sessao') return json(res, 200, { logado: !!s, csrf: s ? s.csrf : null, semSenha: !reg });
     if (!s) return json(res, 401, { erro: 'entre com a senha' });
     if (url.pathname === '/api/sair' && req.method === 'POST') { sessoes.delete(s.id); return json(res, 200, { ok: true }, { 'Set-Cookie': 'painel=; HttpOnly; Path=/; Max-Age=0' }); }
+    if (url.pathname === '/api/documentos/relatorio' && req.method === 'GET') {
+      const arquivo=catalogoDocumentos.abrirRelatorio(url.searchParams.get('n'),url.searchParams.get('formato'));
+      if(!arquivo)return json(res,404,{erro:'Relatório indisponível neste canal.'});
+      const stream=fs.createReadStream(arquivo.caminho);
+      stream.once('open',()=>{res.writeHead(200,cabecalhos({'Content-Type':arquivo.mime,'Content-Length':arquivo.tamanho,'Content-Disposition':'attachment; filename="'+arquivo.nome+'"'}));stream.pipe(res);});
+      stream.on('error',()=>{if(!res.headersSent)json(res,404,{erro:'Relatório indisponível.'});else res.destroy();});
+      res.on('close',()=>stream.destroy());return;
+    }
     if (url.pathname === '/api/busca' && req.method === 'GET') return json(res, 200, buscarPainel(url.searchParams.get('q')));
     if (url.pathname === '/api/dados' && req.method === 'GET') return json(res, 200, await dados(Object.fromEntries(url.searchParams)));
     if (url.pathname === '/api/agentes/log' && req.method === 'GET') {

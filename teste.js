@@ -6513,3 +6513,18 @@ test('P0 W07: autorização de exclusão é vinculada ao canal, expira e é cons
   const q=a.solicitar('a',{acao:'apagar',itens:['2']},{descricao:'Apagar #2',revisao:'v2'});
   agora=111;assert.equal(a.consumir('a',q.codigo),null);
 });
+
+
+test('P1 M24: biblioteca não expõe conteúdo ou relatório privado',()=>{
+  const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+  const {criarCatalogo}=require('./painel-documentos');
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),'ponte-docs-painel-'));
+  try{
+    fs.writeFileSync(path.join(base,'documentos.json'),JSON.stringify({msg:{arquivo:'fatura.pdf',conteudo:'segredo de teste',lidoEm:'2026-12-13'}}));
+    const estado={pesquisas:{itens:{1:{n:1,id:'pesquisa-1-teste',situacao:'pronta',origem:'grupo'},2:{n:2,id:'pesquisa-2-privado',situacao:'pronta',origem:'avisos:segredo',tema:'tema reservado'}}}};
+    for(const id of ['pesquisa-1-teste','pesquisa-2-privado']){const p=path.join(base,'relatorios',id);fs.mkdirSync(p,{recursive:true});fs.writeFileSync(path.join(p,'relatorio.txt'),'teste');}
+    const c=criarCatalogo({base,estado});
+    assert.doesNotMatch(JSON.stringify(c.listar()),/segredo|tema reservado|conteudo/);
+    assert.ok(c.abrirRelatorio('1','txt'));assert.equal(c.abrirRelatorio('2','txt'),null);assert.equal(c.abrirRelatorio('../1','txt'),null);
+  }finally{fs.rmSync(base,{recursive:true,force:true});}
+});

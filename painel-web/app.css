@@ -637,3 +637,5 @@ div > span.g.livre { display: block; }
 
 /* P1: visão financeira e procedência dos dados */
 .fontes-financeiras { margin-block: 14px; } .fontes-financeiras summary { cursor:pointer; font-weight:700; } .fontes-financeiras>p { margin:12px 0; } .fonte-financeira { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 0; border-bottom:1px solid var(--linha); } .fonte-financeira:last-child { border-bottom:0; } .financiamento-progresso { margin:14px 0; } .financiamento-progresso meter { width:100%; } .financeiro-indicadores { margin-top:16px; } .fonte-financeira .etiqueta { flex-shrink:0; max-width:45%; white-space:normal; } 
+
+.documento-item .nome,.documento-item strong{overflow-wrap:anywhere;min-width:0}.documento-item .botoes{margin-top:10px}.documento-item .linha{gap:12px;align-items:flex-start}

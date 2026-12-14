@@ -14,7 +14,7 @@ function tarefasDoEstado(estado, melhorias = []) {
     em: i.em || null, ativo: !['aplicada','descartada'].includes(i.estado), destino: 'melhorias/' + (['aplicada','descartada'].includes(i.estado) ? 'historico/' + i.id : 'em-andamento') });
   return tarefas.sort((a,b) => Number(b.ativo) - Number(a.ativo) || (new Date(b.em || 0).getTime() || 0) - (new Date(a.em || 0).getTime() || 0)).slice(0,100);
 }
-function buscar({q, dia, gastos, melhorias = [], compromissos = [], tarefas = []}) {
+function buscar({q, dia, gastos, melhorias = [], compromissos = [], tarefas = [], documentos = []}) {
   const termos = normalizar(q).split(/\s+/).filter(Boolean);
   if (normalizar(q).length < 2 || !termos.length) return { resultados: [], total: 0 };
   const resultados = [];
@@ -31,6 +31,7 @@ function buscar({q, dia, gastos, melhorias = [], compromissos = [], tarefas = []
   const agora = Date.now();
   for (const i of compromissos) if (new Date(i.quando).getTime() >= agora-3600000 && new Date(i.quando).getTime() < agora+8*86400000) incluir('Agenda', i.texto, i.quando, 'hoje/agenda');
   for (const i of tarefas) if (i.origem !== 'Melhoria') incluir(i.origem, i.titulo, i.id + ' · ' + i.situacao, 'hoje/tarefas');
+  for(const i of documentos)incluir(i.tipo==='relatorio'?'Relatório':'Documento',i.titulo,[i.data,i.situacao,i.formato].filter(Boolean).join(' · '),'hoje/documentos',i.titulo);
   return { resultados: resultados.slice(0,60), total: resultados.length + Math.max(0, (gastos?.total || 0) - (gastos?.itens || []).length) };
 }
 function metricasWhatsApp(estado) {

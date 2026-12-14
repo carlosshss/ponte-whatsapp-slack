@@ -22,7 +22,7 @@ function botaoTema() {
     el('span', { class: 'simbolo', 'aria-hidden': 'true' }, simbolo), el('span', {}, nome));
 }
 const DESTINOS = {
-  hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco', 'financiamentos'], casa: ['lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras'],
+  hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco', 'financiamentos'], casa: ['lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras'],
   melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico', 'desempenho'],
 };
 function destinoAtual() {
@@ -220,6 +220,7 @@ function indicadoresHoje(d) {
 }
 function abaHoje(d, parte) {
   if (parte === 'tarefas') return abaTarefas(d);
+  if (parte === 'documentos') return abaDocumentos(d);
   const n = d.hoje.length;
   const agora = new Date();
   const data = maiuscula(agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
@@ -249,6 +250,7 @@ function abaHoje(d, parte) {
     ['casa/precos', '↘', 'Ver preços'],
     ['melhorias/novo-pedido', '✧', 'Pedir uma melhoria'],
     ['hoje/tarefas', '≡', 'Acompanhar tarefas'],
+    ['hoje/documentos', '▤', 'Documentos'],
   ];
   const inicioDia = new Date(agora), limite = new Date(agora);
   inicioDia.setHours(0, 0, 0, 0);
@@ -1799,6 +1801,7 @@ function abrirResultadoBusca(r) {
     rascunhos.delete('estoque-filtro');
     rascunhos.set('estoque-busca', r.filtro || '');
   }
+  if(r.destino==='hoje/documentos'){rascunhos.delete('documentos-filtro');rascunhos.set('documentos-busca',r.filtro||'');}
   location.hash = '#' + r.destino;
 }
 async function pesquisarPainel(q) {
@@ -1828,6 +1831,19 @@ function abaBusca() {
       b.resultados.length ? lista(b.resultados.map(r => el('article', { class: 'item linha' }, el('div', {}, etiqueta(r.tipo,'neutro'), el('div',{class:'nome'},r.titulo),el('div',{class:'suave'},r.detalhe)), el('button', {type:'button', onclick: () => abrirResultadoBusca(r)},'Abrir seção')))) : null)];
 }
 const ROTULO_TAREFA = { fila:'Na fila', rodando:'Processando', andamento:'Em andamento', pausada:'Pausada', fazendo:'Em desenvolvimento', debate:'Aguardando decisão', pronta:'Pronta', encerrado:'Processamento encerrado', interrompido:'Interrompido', falhou:'Falhou', cancelado:'Cancelado', cancelada:'Cancelada', aplicada:'Aplicada', descartada:'Descartada' };
+function abaDocumentos(d) {
+  const b=d.documentos, itens=b?.itens||[];
+  const linhas=itens.map(i=>({termo:[i.titulo,i.tipo,i.formato,i.situacao,i.data].filter(Boolean).join(' '),tipo:i.tipo,
+    no:el('article',{class:'item documento-item'},el('div',{class:'linha'},el('strong',{},i.titulo),etiqueta(i.tipo==='relatorio'?'Relatório':'Documento','neutro')),
+      el('p',{class:'suave'},[i.data?quandoLeitura(i.data):'',i.formato,ROTULO_TAREFA[i.situacao]||i.situacao].filter(Boolean).join(' · ')),
+      el('p',{class:'suave'},i.nota),
+      i.arquivos?.length?el('div',{class:'botoes'},i.arquivos.map(f=>el('a',{class:'bt',href:'/api/documentos/relatorio?n='+encodeURIComponent(i.n)+'&formato='+encodeURIComponent(f),download:'pesquisa-'+i.n+'.'+f},'Baixar '+f.toUpperCase()))):null)}));
+  return [cabecalho('Biblioteca de documentos','Metadados de arquivos lidos e relatórios gerados.'),
+    el('div',{class:'botoes'},atalho('hoje','Voltar para Hoje'),atalho('hoje/tarefas','Acompanhar pesquisas')),
+    b?.cache==='indisponivel'?el('p',{class:'aviso'},'Não consegui ler o catálogo de documentos. Relatórios registrados continuam disponíveis.'):null,
+    el('p',{class:'suave'},'O cofre e os relatórios privados não são expostos nesta biblioteca. Arquivos originais de documentos lidos não ficam disponíveis automaticamente.'),
+    secao('documentos','Registros disponíveis',filtravel('documentos','Buscar documento',[['','Todos'],['relatorio','Relatórios'],['leitura','Documentos lidos']],linhas,'lista','Nenhum documento catalogado.','Nenhum documento corresponde aos filtros.'))];
+}
 function abaTarefas(d) {
   const itens = d.tarefas || [];
   const linhas = itens.map(t => ({ termo: [t.id,t.titulo,t.origem,ROTULO_TAREFA[t.situacao] || t.situacao].join(' '), tipo: t.ativo ? 'ativas' : 'historico',
@@ -1901,6 +1917,7 @@ function dadosVisiveis(aba, parte) {
   const d = D;
   if (aba === 'busca') return buscaPainel;
   if (aba === 'hoje' && parte === 'tarefas') return d.tarefas;
+  if (aba === 'hoje' && parte === 'documentos') return d.documentos;
   if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia];
   if (aba === 'dinheiro') return [d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
   if (aba === 'casa') return [d.dia?.estoque, d.dia?.contasCasa, parte === 'compras' ? d.maisCompra : null, ['', 'lista', 'estoque', 'precos'].includes(parte) ? d.dia?.precos : null,
