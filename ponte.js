@@ -2180,8 +2180,10 @@ async function iniciarSlack() {
   if (arquivosDePedidos) rotinas.incluir('limpeza-leituras', {
     nome: 'Expiração de leituras privadas', intervalo: 3600000, atraso: 15000, executar: () => arquivosDePedidos.limparVencidos(),
   });
-  rotinas.iniciar();
   compras = require('./compras').criarCompras({ base: BASE, estado, salvarEstado, extras, mercado, contas, google });
+  rotinas.incluir('conciliacao-pedidos', { nome: 'Conciliação de pedidos', fila: 'finanças',
+    intervalo: 15 * 60000, atraso: 4 * 60000, executar: () => compras.reconciliar() });
+  rotinas.iniciar();
   agentes = require('./agentes').criarAgentes({ base: BASE, log });
   const diagnostico = require('./diagnostico-sistema').criarDiagnostico({
     base: BASE, agentes: () => agentes.listar(),

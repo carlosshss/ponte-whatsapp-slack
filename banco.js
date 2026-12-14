@@ -89,7 +89,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     for (const g of x.gastos) { const i = gs.indexOf(g); if (i >= 0) gs.splice(i, 1); }
     if (!x.gastos.length) return null;
     B.estornados = [...(B.estornados || []), ...x.gastos].slice(-50);
-    B.canceladas = [...(B.canceladas || []), { valor: x.total, loja: x.loja, dia: x.dia, em: Date.now(), idEstorno: estorno.id, diaEstorno: estorno.data }].slice(-100);
+    B.canceladas = [...(B.canceladas || []), { valor: x.total, loja: x.loja, dia: x.dia, em: Date.now(), idEstorno: estorno.id, diaEstorno: estorno.data, descricaoEstorno: estorno.descricao }].slice(-100);
     salvarEstado();
     return x.gastos;
   }
@@ -153,7 +153,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
         loja: removidos.map((g) => g.estab || g.desc).find(Boolean) || '',
         dia: removidos.map((g) => g.dia).sort()[0] || '',
         gastos: removidos,
-      }, { id: idDe(e), data: diaDe(e) });
+      }, { id: idDe(e), data: diaDe(e), descricao: String(e.description || '').slice(0, 120) });
       mudou = true;
       log(`banco: compra estornada saiu dos gastos (${limpar(c.description)}${removidos.length > 1 ? `, ${removidos.length} lançamentos` : ''})`);
     }
@@ -177,7 +177,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
       const data = diaDe(t) || dia();
       if (!saida && ehEstorno(t)) { // não avisa: só tira a compra dos gastos, ou guarda para quando ela aparecer
         if (ehPagamentoFatura(t) || /^(pagamento|pgto|pagto)/.test(semAcento(t.description))) continue;
-        const e = { id: idDe(t), valor: v, loja: limpar(t.description), data };
+        const e = { id: idDe(t), valor: v, loja: limpar(t.description), data, descricao: String(t.description || '').slice(0, 120) };
         const k = compras.findIndex((c) => Math.abs(c.gasto.valor - v) < 0.015 && mesmaLoja(c.gasto.estab || c.gasto.desc, e.loja));
         if (tirarCancelada(e)) { if (k >= 0) compras.splice(k, 1); } else B.estornos = [...B.estornos, e].slice(-50);
         continue;
@@ -197,7 +197,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
           const [estorno] = B.estornos.splice(j, 1);
           if (!tirarCancelada(estorno) && estorno.id) {
             B.canceladas = [...B.canceladas, {
-              valor: v, loja: limpar(t.description), dia: data, em: Date.now(), idEstorno: estorno.id, diaEstorno: estorno.data,
+              valor: v, loja: limpar(t.description), dia: data, em: Date.now(), idEstorno: estorno.id, diaEstorno: estorno.data, descricaoEstorno: estorno.descricao,
             }].slice(-100);
           }
           continue;

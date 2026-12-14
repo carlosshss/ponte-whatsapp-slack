@@ -1215,6 +1215,7 @@ function conciliarPedido(p, r, fazer) {
   return dobra(chave, 'Comprovante e conciliação',
     formularios,
     Object.values(ligado).map((f) => el('div', { class: 'item' }, detalhes(f),
+      f.automatico ? el('p', { class: 'suave' }, 'Vinculado pelo número do pedido no lançamento.') : null,
       f.indisponivel ? vazio('Registro original indisponível.') : null,
       el('div', { class: 'botoes' }, links(f), fazer('Desvincular', 'pedidoDesvincular', { ...corpo, tipo: f.tipo })))),
     fontes.length ? lista(fontes.map((f) => el('div', { class: 'item' }, detalhes(f),
@@ -1324,7 +1325,24 @@ function consultaDaOferta(oferta) {
       resultado.textContent = e.status ? e.message : 'Consulta indisponível agora.';
     } finally { consultar.disabled = false; }
   } }, 'Consultar preço na loja');
-  return el('div', {}, consultar, resultado);
+  const cep = el('input', { inputmode: 'numeric', autocomplete: 'postal-code', maxlength: 9, required: true, pattern: '[0-9]{5}-?[0-9]{3}' });
+  const frete = el('div', { class: 'suave', role: 'status' });
+  const cotar = el('button', { type: 'submit' }, 'Consultar frete');
+  const formulario = el('form', { onsubmit: async (ev) => {
+    ev.preventDefault();
+    cotar.disabled = true;
+    frete.textContent = 'Consultando opções para uma unidade…';
+    try {
+      const r = await api('/api/compras/frete', { id: oferta.id, cep: cep.value });
+      frete.replaceChildren(...(r.opcoes.length ? [el('ul', {}, r.opcoes.map((o) => el('li', {}, [
+        o.nome, reais(o.custo / 100), o.data ? 'Estimativa ' + o.data.split('-').reverse().join('/') : '',
+      ].filter(Boolean).join(' · '))))] : [vazio('A loja não retornou uma opção de frete para este CEP.')]));
+    } catch (e) {
+      if (e.status === 401) return abrirLogin('Sua sessão expirou. Entre para continuar.');
+      frete.textContent = e.status ? e.message : 'Consulta indisponível agora.';
+    } finally { cotar.disabled = false; }
+  } }, el('div', { class: 'botoes' }, el('label', {}, 'CEP de entrega', cep), cotar), frete);
+  return el('div', {}, consultar, resultado, dobra('frete-' + oferta.id, 'Frete para uma unidade', formulario));
 }
 
 function valoresPorLoja(g, nome, revisao) {

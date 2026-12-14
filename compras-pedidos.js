@@ -101,8 +101,9 @@ function acaoPedido(atual, c, origem, agora, ofertas, financeiro) {
   if (c.acao === 'pedidoDesvincular') {
     if (!Object.hasOwn(registro.vinculos || {}, c.tipo)) return erro('Vínculo indisponível.');
     const vinculos = { ...registro.vinculos };
+    const bloqueiosAutomaticos = { ...registro.bloqueiosAutomaticos, [c.tipo]: true };
     delete vinculos[c.tipo];
-    return atualizar({ ...registro, vinculos }, 'Vínculo removido.');
+    return atualizar({ ...registro, vinculos, bloqueiosAutomaticos }, 'Vínculo removido.');
   }
   if (c.acao === 'pedidoPrazo') {
     if (registro.situacao !== 'anotado') return erro('Este pedido já saiu da lista de entregas.');

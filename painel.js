@@ -467,6 +467,17 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       try { return json(res, 200, await compras.conferirOferta(id)); }
       catch { return json(res, 503, { erro: 'A API da loja não confirmou este anúncio. Confira na página oficial.' }); }
     }
+    if (url.pathname === '/api/compras/frete' && req.method === 'POST') {
+      if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      let c;
+      try { c = await lerCorpo(req, 1024); } catch { return json(res, 400, { erro: 'Consulta inválida.' }); }
+      if (typeof c?.id !== 'string' || !/^[a-f0-9]{16}$/.test(c.id) || typeof c.cep !== 'string' || !/^\d{5}-?\d{3}$/.test(c.cep.trim())) {
+        return json(res, 400, { erro: 'Informe um CEP brasileiro de oito dígitos.' });
+      }
+      try { return json(res, 200, await compras.cotarFrete(c.id, c.cep)); }
+      catch { return json(res, 503, { erro: 'A API da loja não confirmou opções de frete. Confira no anúncio.' }); }
+    }
     if (url.pathname === '/api/compras/gmail' && req.method === 'GET') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
       try { return json(res, 200, { sugestoes: await compras.sugerirPedidos() }); }

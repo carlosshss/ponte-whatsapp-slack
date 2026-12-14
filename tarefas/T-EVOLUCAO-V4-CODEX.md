@@ -57,7 +57,7 @@ As quatro pesquisas usam as páginas oficiais e o estoque de ofertas observado p
 
 - Uma revisão registra uma cópia do carrinho. A confirmação vale por dez minutos naquela sessão ou conversa e exige a mesma revisão de carrinho e oferta.
 - O checkout assistido fornece links oficiais. O pagamento e a confirmação do marketplace ocorrem no site escolhido.
-- O painel anota o número do pedido informado pelo dono, acompanha código dos Correios e registra recebimento, devolução ou reembolso declarados. A conciliação usa data e valor do comprovante para localizar candidatos de banco, nota e estorno. O registro da entrega pode somar ao estoque a quantidade recebida dos itens identificados.
+- O painel anota o número do pedido informado pelo dono, acompanha código dos Correios e registra recebimento, devolução ou reembolso declarados. A conciliação usa loja, data e valor do comprovante para localizar cobranças, notas e estornos. Quando o lançamento também informa o número exato do pedido e a referência é única, a rotina registra o vínculo. Sem referência exata, a decisão fica no painel. O registro da entrega pode somar ao estoque a quantidade recebida dos itens identificados.
 
 ## Rotinas, IA e backup
 
@@ -95,7 +95,7 @@ As quatro pesquisas usam as páginas oficiais e o estoque de ofertas observado p
 - A agenda exibe lista, semana e mês. Lembretes locais podem repetir por dia, semana, mês ou ano. Os avisos selecionados aguardam o fim do horário de silêncio. Com `PONTE_SENHA`, a fila de avisos comuns fica cifrada, mantém o destino original e sobrevive a reinícios. O painel confirma entrega pelo número de avisos quando recebe o recibo do WhatsApp.
 - `PONTE_PLUGGY_WEBHOOK_SECRET` habilita a escuta local na porta 3996. Configure o token de rota de `webhook/token.txt` no encaminhamento. As consultas bancárias continuam dentro da janela de leitura configurada na Ponte.
 - A ordem dos provedores e os limites diários de chamadas podem ser configurados pelas variáveis no `.env.exemplo`. Os limites incluem novas tentativas e continuações.
-- Para consultar anúncios do Mercado Livre por API, o armazenamento de credenciais aceita `mercadoLivre.accessToken`. A opção aparece nos anúncios acompanhados cujo identificador de item esteja na URL. A pesquisa assistida e os links de pós-venda continuam disponíveis nos marketplaces.
+- Para consultar anúncios do Mercado Livre por API, o armazenamento de credenciais aceita `mercadoLivre.accessToken`. A opção aparece nos anúncios acompanhados cujo identificador de item esteja na URL. O painel consulta frete para uma unidade com o CEP informado a cada consulta, sem persistir o CEP. A pesquisa assistida e os links de pós-venda continuam disponíveis nos marketplaces.
 
 ## Cobertura e pendências de validação
 

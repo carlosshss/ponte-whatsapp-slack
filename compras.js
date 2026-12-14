@@ -201,9 +201,22 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     return catalogo.conferir(oferta);
   }
 
+  async function cotarFrete(id, cep) {
+    const oferta = acharOferta(id);
+    if (!oferta || !catalogo?.aceita(oferta)) throw new Error('Anúncio indisponível.');
+    return catalogo.frete(oferta, cep);
+  }
+
   const jaRegistrado = (loja, numero) => (dados().pedidos || []).some((p) => p.registros.some((r) => r.loja === loja && r.numero === numero));
   const sugestoes = google ? require('./compras-gmail').criarSugestoesPedidos({ google, jaRegistrado, agora }) : null;
   async function sugerirPedidos() { return sugestoes ? sugestoes.listar() : []; }
+
+  function reconciliar() {
+    const atual = dados();
+    if (!atual.pedidos?.some((p) => p.registros.some((r) => r.comprovantes))) return;
+    const pedidos = financeiro.reconciliarPorReferencia(atual.pedidos, financeiro.fontesFinanceiras(estado));
+    if (pedidos) salvar({ ...atual, pedidos });
+  }
 
   function acao(c, origem = null) {
     const erro = (texto) => ({ ok: false, texto });
@@ -339,7 +352,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       ...r.links.map((l) => l.nome + '\n' + l.url)].join('\n');
   }
 
-  return { carrinho, buscar, conferirOferta, acao, comando, capacidades, sugerirPedidos };
+  return { carrinho, buscar, conferirOferta, cotarFrete, reconciliar, acao, comando, capacidades, sugerirPedidos };
 }
 
 module.exports = { criarCompras };
