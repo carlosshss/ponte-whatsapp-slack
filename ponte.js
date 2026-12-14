@@ -89,8 +89,9 @@ try {
   armazenamentoEstado = require('./estado-disco').abrirEstado(ARQ_ESTADO, estado);
   estado = armazenamentoEstado.estado;
 } catch (e) {
-  log(`! estado.json indisponível; partida suspensa para preservar os dados (${e.message}). Rode node estado-disco.js verificar.`);
-  process.exit(2);
+  log('! estado indisponível. Rode node estado-disco.js verificar.');
+  require('./estado-disco').servirModoDegradado(ARQ_ESTADO, cfg.porta || 3999, log);
+  return;
 }
 
 let timerEstado = null;
@@ -2092,7 +2093,7 @@ async function iniciarSlack() {
     silencio: () => (compromissos ? compromissos.naoPerturbe() : false),
     claude: claudeFundo,
   });
-  setInterval(() => { if (waPronto) bemestar.tique().catch((e) => log(`! bemestar: ${e.message}`)); }, 60000);
+  rotinas.incluir('bemestar', { nome: 'Bem-estar', intervalo: 60000, disponivel: () => waPronto, executar: () => bemestar.tique() });
   mercado = require('./mercado').criarMercado({
     estado, salvarEstado, log, opcaoChat,
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), enviar: (texto) => avisarIntegracao(texto, 'mercado'),
@@ -2154,9 +2155,23 @@ async function iniciarSlack() {
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),
     emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.resolve([])), enviar: (texto) => avisarIntegracao(texto, 'banco'),
   });
-  rotinas.incluir('banco', { nome: 'Banco', fila: 'finanças', intervalo: 30 * 60000, atraso: 90000, disponivel: () => financas.pluggyOk(), executar: () => banco.tique() });
+  rotinas.incluir('banco', { nome: 'Banco', fila: 'finanças', intervalo: 30 * 60000, atraso: 90000, disponivel: () => financas.pluggyOk() && require('./banco').janelaDeLeitura(), executar: () => banco.tique() });
   rotinas.incluir('contas', { nome: 'Contas e faturas', fila: 'finanças', intervalo: 3600000, atraso: 120000, executar: () => contas.tique() });
   rotinas.incluir('busca-contas', { nome: 'Busca de contas', fila: 'finanças', intervalo: 3600000, atraso: 180000, disponivel: () => waPronto, executar: () => busca.tique() });
+  const segredoPluggy = process.env.PONTE_PLUGGY_WEBHOOK_SECRET;
+  if (segredoPluggy) {
+    try {
+      const { criarReceptor } = require('./webhook');
+      criarReceptor({
+        base: BASE, segredo: segredoPluggy, guardarCorpo: false, log,
+        aoEvento: ({ assinaturaOk, evento, chaveIdempotencia }) => {
+          if (assinaturaOk && /^(?:transactions?\/(?:created|updated|deleted)|item\/(?:created|updated))$/.test(evento)) {
+            rotinas.solicitar('banco', chaveIdempotencia);
+          }
+        },
+      }).iniciar().catch(() => log('! webhook Pluggy: receptor local indisponível'));
+    } catch { log('! webhook Pluggy: não foi possível iniciar o receptor local'); }
+  }
   rotinas.iniciar();
   compras = require('./compras').criarCompras({ estado, salvarEstado, extras, mercado, contas, google });
   agentes = require('./agentes').criarAgentes({ base: BASE, log });
@@ -2247,7 +2262,7 @@ async function iniciarSlack() {
       https: !!process.env.PAINEL_HTTPS, hostsPermitidos: ((cfg.painel && cfg.painel.hosts) || []).map(String),
     }).iniciar();
   } catch (e) { log(`! painel: ${e.message}`); }
-  setInterval(() => { if (waPronto) extras.tique().catch((e) => log(`! extras: ${e.message}`)); }, 300000);
+  rotinas.incluir('extras', { nome: 'Casa e estoque', intervalo: 300000, disponivel: () => waPronto, executar: () => extras.tique() });
   grupos = require('./grupos').criarGrupos({
     base: BASE, cfg, estado, salvarEstado, log,
     meuNumero: () => (wa.info && wa.info.wid ? wa.info.wid.user : ''),
@@ -2255,13 +2270,13 @@ async function iniciarSlack() {
     avisar: async (texto) => { if (waPronto) await avisos.enviar(texto, 'grupos'); },
     claude: (modelo, entrada, sistema) => require('./rascunho').perguntarAoClaude(require('./rascunho').acharClaude(cfg), modelo, entrada, sistema),
   });
-  setInterval(() => { if (waPronto) grupos.tique().catch((e) => log(`! grupos: ${e.message}`)); }, 300000);
+  rotinas.incluir('grupos', { nome: 'Grupos', intervalo: 300000, disponivel: () => waPronto, executar: () => grupos.tique() });
   ofertas = require('./ofertas').criarOfertas({
     base: BASE, cfg, estado, salvarEstado, log, extras,
     avisar: (texto) => avisar(texto, 'mercado'),
     gruposAvisos: () => (avisos && avisos.grupos ? avisos.grupos() : []),
   });
-  setInterval(() => { if (waPronto) ofertas.tique().catch((e) => log(`! ofertas: ${e.message}`)); }, 10 * 60000);
+  rotinas.incluir('ofertas', { nome: 'Ofertas', intervalo: 600000, disponivel: () => waPronto, executar: () => ofertas.tique() });
   setTimeout(() => { if (waPronto) ofertas.tique().catch(() => {}); }, 120000);
   // Fort: o encarte é link (não tem grupo). Abre no Chromium, tira print e o OCR lê os preços.
   lerFort = async () => {
@@ -2293,7 +2308,7 @@ async function iniciarSlack() {
       require('./notificar').notificarWindows('Ponte', texto.replace(/[*_]/g, ''), log);
     },
   });
-  setInterval(() => { if (waPronto) empresas.tique().catch((e) => log(`! empresas: ${e.message}`)); }, 300000);
+  rotinas.incluir('empresas', { nome: 'Atendimento de empresas', intervalo: 300000, disponivel: () => waPronto, executar: () => empresas.tique() });
   compromissos = require('./compromissos').criarCompromissos({
     cfg, estado, salvarEstado, log,
     enviar: async (texto, tipo) => {
@@ -2328,14 +2343,15 @@ async function iniciarSlack() {
     gastosMes: () => [extras ? extras.resumoGastosMes() : '', contas ? contas.vencimentos() : ''].filter(Boolean).join('\n\n'),
     statusRemedio: () => { const r = lembretes && lembretes.comando('remedio'); return r ? r.replace(/^💊 /, '').split('\n').slice(1).join(' ') : ''; },
   });
-  setInterval(() => { if (waPronto) { compromissos.tique().catch((e) => log(`! compromissos: ${e.message}`)); compromissos.tiqueResumo().catch((e) => log(`! resumo: ${e.message}`)); } }, 60000);
+  rotinas.incluir('agenda', { nome: 'Agenda', intervalo: 60000, disponivel: () => waPronto, executar: () => compromissos.tique() });
+  rotinas.incluir('resumo', { nome: 'Resumo diário', intervalo: 60000, disponivel: () => waPronto, executar: () => compromissos.tiqueResumo() });
   caixa = require('./caixa').criarCaixa({
     google, claude: claudeSimples, estado, salvarEstado, log,
     avisar: async (texto) => { if (waPronto) await avisos.enviar(texto, 'emails'); },
     adicionarPrazo: (n, q, k) => compromissos.adicionarPrazo(n, q, k),
     adicionarEncomenda: (c, n) => extras.adicionarEncomenda(c, n),
   });
-  setInterval(() => { if (waPronto) caixa.tique().catch((e) => log(`! caixa: ${e.message}`)); }, 600000);
+  rotinas.incluir('caixa', { nome: 'Caixa de e-mail', intervalo: 600000, disponivel: () => waPronto, executar: () => caixa.tique() });
   // Faturas que chegam pelo WhatsApp (e-mail continua no caixa)
   faturas = require('./faturas').criarFaturas({
     claude: claudeFundo,
@@ -2343,7 +2359,7 @@ async function iniciarSlack() {
     avisar: async (texto) => { try { await avisos.enviar(texto, 'prazos'); } catch (e) { log('! aviso fatura: ' + e.message); } },
     estado, salvarEstado, log,
   });
-  setInterval(() => { if (waPronto) lembretes.tique().catch((e) => log(`! lembrete: ${e.message}`)); }, 60000);
+  rotinas.incluir('lembretes', { nome: 'Remédios', intervalo: 60000, disponivel: () => waPronto, executar: () => lembretes.tique() });
 
   // limite de uso do Claude: avisa quando acaba e quando volta
   const rasc = require('./rascunho');

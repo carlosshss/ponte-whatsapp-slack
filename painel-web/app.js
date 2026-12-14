@@ -74,12 +74,61 @@ function el(tag, attrs = {}, ...filhos) {
   return e;
 }
 
-async function api(caminho, corpo, timeoutMs = 15000) {
-  const opcoes = { signal: AbortSignal.timeout(timeoutMs) };
-  if (corpo) Object.assign(opcoes, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf': csrf }, body: JSON.stringify(corpo) });
-  const r = await fetch(caminho, opcoes);
-  const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(j.erro || 'Não deu certo agora.'); e.status = r.status; throw e; } return j;
+function reautenticar(caminho, corpo) {
+  return new Promise((resolver) => {
+    const senha = el('input', { type: 'password', autocomplete: 'current-password', required: true, maxlength: 512 });
+    const codigo = exigeSegundoFator ? el('input', { inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, required: true }) : null;
+    const enviar = el('button', { type: 'submit', class: 'on' }, 'Confirmar');
+    const erro = el('p', { class: 'erro', role: 'status' });
+    let token;
+    const modal = el('dialog', { 'aria-labelledby': 'titulo-reautenticacao' },
+      el('form', { onsubmit: async (ev) => {
+        ev.preventDefault();
+        enviar.disabled = true;
+        try {
+          const r = await api('/api/reautenticar', { rota: caminho, corpo, senha: senha.value, codigo: codigo?.value });
+          token = r.token;
+          modal.close();
+        } catch (e) {
+          if (e.status === 401) { modal.close(); abrirLogin('Sua sessão expirou. Entre para continuar.'); }
+          else { erro.textContent = e.message; senha.select(); }
+        } finally {
+          senha.value = '';
+          if (codigo) codigo.value = '';
+          enviar.disabled = false;
+        }
+      } },
+      el('h2', { id: 'titulo-reautenticacao' }, 'Confirme esta operação'),
+      el('label', {}, 'Senha do painel', senha),
+      codigo ? el('label', {}, 'Código atual do autenticador', codigo) : null,
+      erro, el('div', { class: 'botoes' }, enviar, el('button', { type: 'button', onclick: () => modal.close() }, 'Cancelar'))));
+    modal.addEventListener('close', () => { modal.remove(); resolver(token); }, { once: true });
+    document.body.append(modal);
+    modal.showModal();
+    senha.focus();
+  });
 }
+
+async function api(caminho, corpo, timeoutMs = 15000, autenticacao = null) {
+  const opcoes = { signal: AbortSignal.timeout(timeoutMs) };
+  if (corpo) {
+    const headers = { 'content-type': 'application/json', 'x-csrf': csrf };
+    if (autenticacao) headers['x-ponte-reautenticacao'] = autenticacao;
+    Object.assign(opcoes, { method: 'POST', headers, body: JSON.stringify(corpo) });
+  }
+  const r = await fetch(caminho, opcoes);
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 428 && j.codigo === 'reautenticar' && !autenticacao) {
+    const token = await reautenticar(caminho, corpo);
+    if (token) return api(caminho, corpo, timeoutMs, token);
+    const cancelada = new Error('Operação cancelada.');
+    cancelada.status = 499;
+    throw cancelada;
+  }
+  if (!r.ok) { const e = new Error(j.erro || 'Não deu certo agora.'); e.status = r.status; throw e; }
+  return j;
+}
+
 let sumir = null;
 function avisar(texto, erro = false) {
   recado.textContent = texto;

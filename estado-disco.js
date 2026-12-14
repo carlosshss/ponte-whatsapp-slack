@@ -61,7 +61,25 @@ function recuperar(arquivo) {
   return original ? path.basename(preservado) : null;
 }
 
-module.exports = { abrirEstado, validarEstado };
+function servirModoDegradado(arquivo, porta, log) {
+  const resposta = () => {
+    let copiaValida = false;
+    try { validarEstado(fs.readFileSync(arquivo + '.valido', 'utf8')); copiaValida = true; } catch { /* operador verifica a cópia */ }
+    return { ok: false, modo: 'degradado', whatsapp: 'desconectado', slack: 'desconectado',
+      motivo: 'Estado indisponível', copiaValida, verificar: 'node estado-disco.js verificar' };
+  };
+  const servidor = require('node:http').createServer((req, res) => {
+    const consulta = req.method === 'GET' && req.url === '/status';
+    res.writeHead(consulta ? 503 : req.method === 'GET' ? 404 : 405, {
+      'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+    });
+    res.end(JSON.stringify(consulta ? resposta() : { erro: 'Use GET /status' }));
+  });
+  servidor.on('error', () => { log('! estado: diagnóstico local indisponível'); process.exitCode = 2; });
+  servidor.listen(porta, '127.0.0.1');
+}
+
+module.exports = { abrirEstado, validarEstado, servirModoDegradado };
 
 if (require.main === module) {
   const arquivo = path.join(__dirname, 'estado.json');

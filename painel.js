@@ -11,6 +11,7 @@ const crypto = require('crypto');
 
 const SESSAO_MAX_MS = 2 * 3600000, SESSAO_OCIOSA_MS = 30 * 60000;
 const { criarLogin } = require('./painel-login');
+const { sensivel, criarReautenticacao } = require('./painel-reautenticacao');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 
 function hashSenha(senha, salt = crypto.randomBytes(16).toString('hex')) {
@@ -31,6 +32,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
   const PASTA = path.join(base, 'painel-web');
   const chats = require('./chats').criarChats({ base, perguntar: perguntarIA, editar: edicoesChat?.editar, log });
   const redeLocal = host !== '127.0.0.1' && host !== 'localhost' && host !== '::1';
+  const reautenticacao = criarReautenticacao();
   const sessoes = new Map(); // id -> { csrf, criada, ultima }
   const login = criarLogin({ log, totp: process.env.PONTE_PAINEL_TOTP });
   const auditoria = require('./auditoria-painel').criarAuditoria({ estado, salvarEstado, log });
@@ -368,7 +370,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
         try { corpo = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
         if (!await login.validar(ip, corpo?.senha, reg, corpo?.codigo)) return json(res, 401, { erro: login.segundoFator ? 'Senha ou código incorreto. Use um código atual do autenticador.' : 'Senha incorreta.' });
         const anterior = cookieDe(req);
-        if (anterior) sessoes.delete(anterior);
+        if (anterior) { sessoes.delete(anterior); reautenticacao.remover(anterior); }
         const id = crypto.randomBytes(32).toString('hex'), csrf = crypto.randomBytes(24).toString('hex');
         sessoes.set(id, { csrf, criada: Date.now(), ultima: Date.now(), versao: versaoSenha(reg) });
         return json(res, 200, { ok: true }, { 'Set-Cookie': `painel=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSAO_MAX_MS / 1000}${https ? '; Secure' : ''}` });
@@ -380,9 +382,38 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     const s = sessaoDe(req, reg);
     if (url.pathname === '/api/sessao') return json(res, 200, { logado: !!s, csrf: s ? s.csrf : null, semSenha: !reg, segundoFator: login.segundoFator });
     if (!s) return json(res, 401, { erro: 'entre com a senha' });
+    const confirmado = (c) => {
+      if (!sensivel(url.pathname, c)) return true;
+      if (reautenticacao.consumir(s.id, req.headers['x-ponte-reautenticacao'], url.pathname, c)) return true;
+      json(res, 428, { codigo: 'reautenticar', erro: 'Confirme suas credenciais para esta operação.' });
+      return false;
+    };
+    if (url.pathname === '/api/reautenticar' && req.method === 'POST') {
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      const vaga = login.iniciar(ip);
+      if (vaga.espera) return json(res, 429, { erro: `Aguarde ${vaga.espera} s antes de tentar novamente.` });
+      const prazo = setTimeout(() => req.destroy(), 8000);
+      prazo.unref();
+      try {
+        let c;
+        try { c = await lerCorpo(req, 20000); } catch { return json(res, 400, { erro: 'Pedido inválido.' }); }
+        if (!sensivel(c?.rota, c?.corpo) || !c.corpo || Array.isArray(c.corpo) || typeof c.corpo !== 'object') {
+          return json(res, 400, { erro: 'Operação indisponível.' });
+        }
+        if (!await login.validar(ip, c.senha, reg, c.codigo)) {
+          return json(res, 403, { erro: login.segundoFator ? 'Senha ou código incorreto. Use um código atual do autenticador.' : 'Senha incorreta.' });
+        }
+        if (!sessaoDe(req, lerSenha())) return json(res, 401, { erro: 'Sua sessão expirou.' });
+        return json(res, 200, { token: reautenticacao.conceder(s.id, c.rota, c.corpo) });
+      } finally {
+        clearTimeout(prazo);
+        vaga.terminar();
+      }
+    }
     if (url.pathname === '/api/sair' && req.method === 'POST') {
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       sessoes.delete(s.id);
+      reautenticacao.remover(s.id);
       return json(res, 200, { ok: true }, { 'Set-Cookie': 'painel=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' + (https ? '; Secure' : '') });
     }
     if (url.pathname === '/api/documentos/relatorio' && req.method === 'GET') {
@@ -432,6 +463,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       let c;
       try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      if (!confirmado(c)) return;
       const r = compras.acao(c, 'painel:' + s.id);
       return json(res, r.ok ? 200 : 400, r.ok ? r : { erro: r.texto });
     }
@@ -441,6 +473,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       let c;
       try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
       if (!c || typeof c.apelido !== 'string') return json(res, 400, { erro: 'Atendimento inválido.' });
+      if (!confirmado(c)) return;
       const r = await conversas.acao(c);
       return json(res, r?.ok ? 200 : 400, r?.ok ? r : { erro: r?.texto || 'Ação indisponível.' });
     }
@@ -479,12 +512,15 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       if (!agentes) return json(res, 503, { erro: 'agentes indisponíveis' });
       let c; try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      if (!confirmado(c)) return;
       try { const pid = agentes.reiniciar(String(c.nome || '')); return json(res, 200, { ok: true, pid }); }
       catch (e) { return json(res, 400, { erro: e.message }); }
     }
     if (req.method === 'POST' && (url.pathname === '/api/melhorias' || url.pathname === '/api/reiniciar')) {
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       if (url.pathname === '/api/reiniciar') {
+        let c; try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+        if (!confirmado(c)) return;
         if (!aoReiniciar) return json(res, 503, { erro: 'reinício indisponível' });
         json(res, 200, { ok: true });
         setTimeout(() => Promise.resolve(aoReiniciar()).catch((e) => log(`! painel: reinício: ${e.message}`)), 300); // responde antes: os testes travam a ponte uns segundos
@@ -543,6 +579,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
         if (req.method === 'POST') {
           if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
           const c = await lerCorpo(req, 4096);
+          if (!confirmado(c)) return;
           const id = String(c?.id || '');
           const p = c?.decisao ? publicacoesChat.decidir(id, c.decisao) : publicacoesChat.solicitar(id, c?.autoriza === true);
           return json(res, 200, { publicacao: p });
@@ -552,6 +589,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     if (url.pathname === '/api/chat' && req.method === 'POST') {
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       let c; try { c = await lerCorpo(req, 16384); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      if (!confirmado(c)) return;
       try {
         if (c?.publicar === true && (!publicacoesChat || c.modo !== 'edicao' || c.autoriza !== true)) {
           return json(res, 400, { erro: 'Autorize a publicação e o reinício dos serviços afetados.' });

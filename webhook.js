@@ -2,13 +2,8 @@
 /**
  * Receptor de webhooks da Pluggy (o endereço "seu", no lugar do webhook.site).
  *
- * Enquanto a ponte só consulta a Pluggy de tempo em tempos, isso serve de teste.
- * Quando a produção for aprovada, este é o endereço que recebe os eventos de verdade:
- * nada de dado bancário passando por serviço de terceiros.
- *
- * Segurança: só 127.0.0.1, token no caminho, e (se você gerar o "secret de assinatura"
- * no painel da Pluggy) confere o header X-Pluggy-Signature com HMAC-SHA256 — exatamente
- * como a documentação deles manda: v1 = HMAC(secret, "<t>.<corpo bruto>").
+ * Em execução com a ponte, os eventos assinados solicitam a leitura bancária já agendada.
+ * O receptor grava o evento antes de responder. A rota escuta no loopback.
  *
  * Uso:  node webhook.js          (escuta na 3996)
  *       node webhook.js testar   (manda um evento falso para si mesmo)
@@ -55,11 +50,12 @@ function ordenarJSON(valor) {
 }
 
 function chaveRegistro(registro) {
+  if (!registro.id && /^[a-f0-9]{64}$/.test(registro.hashCorpo || '')) return registro.hashCorpo;
   const chave = registro.id ? ['id', registro.id] : ['corpo', ordenarJSON(registro.corpo)];
   return crypto.createHash('sha256').update(JSON.stringify(chave)).digest('hex');
 }
 
-function criarReceptor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0.1', token = null, segredo = null, log = () => {}, aoEvento = null } = {}) {
+function criarReceptor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0.1', token = null, segredo = null, log = () => {}, aoEvento = null, guardarCorpo = true } = {}) {
   const pasta = path.join(base, 'webhook');
   const arquivo = path.join(pasta, 'eventos.jsonl');
   const conclusoes = path.join(pasta, 'processados');
@@ -150,7 +146,9 @@ function criarReceptor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0
     try { url = new URL(req.url, 'http://localhost'); } catch { return responder(res, 400, { erro: 'url inválida' }); }
     if (req.method === 'GET' && url.pathname === '/status') return responder(res, erroDiario ? 503 : 200, { ok: !erroDiario, recebidos, pendentes: pendentes.size, porta: portaReal, assinatura: !!segredo });
     if (req.method !== 'POST' || url.pathname !== '/pluggy') return responder(res, 404, { erro: 'rota desconhecida' });
-    if (String(url.searchParams.get('token') || '') !== chave) return responder(res, 401, { erro: 'token inválido' });
+    const token = Buffer.from(String(url.searchParams.get('token') || ''));
+    const esperado = Buffer.from(chave);
+    if (token.length !== esperado.length || !crypto.timingSafeEqual(token, esperado)) return responder(res, 401, { erro: 'token inválido' });
     if (Number(req.headers['content-length']) > MAX_CORPO) return responder(res, 413, { erro: 'corpo grande demais' });
     const bruto = await lerCorpo(req);
     if (bruto === null) return responder(res, 413, { erro: 'corpo grande demais' });
@@ -165,6 +163,11 @@ function criarReceptor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0
     const id = registro.chaveIdempotencia = chaveRegistro(registro);
     if (vistos.has(id)) return responder(res, 200, { ok: true, duplicado: true });
     if (erroDiario) return responder(res, 503, { erro: 'armazenamento indisponível' });
+    if (!guardarCorpo) {
+      if (!registro.id) registro.hashCorpo = id;
+      delete registro.corpo;
+      delete registro.itemId;
+    }
     try { gravar(registro); }
     catch {
       erroDiario = true;

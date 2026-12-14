@@ -650,3 +650,18 @@ div > span.g.livre { display: block; }
 
 /* P1: listagem resumida e detalhe de cada melhoria. */
 .melhoria-lista h3{font-size:1rem;margin:10px 0 5px;overflow-wrap:anywhere}.melhoria-previa{color:var(--suave);font-size:.88rem;line-height:1.5;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.paginacao-lista{display:flex;align-items:center;justify-content:center;gap:12px;margin:16px 0;flex-wrap:wrap}.paginacao-lista[hidden]{display:none}.paginacao-lista button{min-height:44px}.paginacao-lista button:disabled{opacity:.45}
+
+dialog[aria-labelledby="titulo-reautenticacao"] {
+  width: min(100% - 32px, 420px);
+  max-height: calc(100vh - 32px);
+  color: var(--tinta);
+  background: var(--cartao);
+  border: 1px solid var(--linha);
+  border-radius: var(--raio);
+  padding: 20px;
+}
+dialog[aria-labelledby="titulo-reautenticacao"]::backdrop { background: #0007; }
+dialog[aria-labelledby="titulo-reautenticacao"] form { display: grid; gap: 12px; }
+dialog[aria-labelledby="titulo-reautenticacao"] h2,
+dialog[aria-labelledby="titulo-reautenticacao"] p { margin: 0; }
+dialog[aria-labelledby="titulo-reautenticacao"] p:empty { display: none; }

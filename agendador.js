@@ -14,15 +14,34 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now }) {
     const r = (historico[chave] ||= { proxima: em + atraso });
     if (r.situacao === 'executando' || r.situacao === 'tempo excedido') {
       r.situacao = 'interrompida';
-      r.proxima = em + atraso;
+      r.proxima = r.solicitacao ? em : em + atraso;
     }
-    rotinas.push({ nome, intervalo, fila, prazo, disponivel, executar, r });
+    rotinas.push({ chave, nome, intervalo, fila, prazo, disponivel, executar, r });
+  }
+
+  function solicitar(chave, evento) {
+    const job = rotinas.find((j) => j.chave === chave);
+    if (!job || !/^[a-f0-9]{64}$/.test(evento)) throw new Error('Solicitação de rotina inválida');
+    const r = job.r;
+    const ids = r.eventos || [];
+    if (ids.includes(evento)) return;
+    const anterior = { ...r };
+    r.eventos = [...ids, evento].slice(-200);
+    const solicitava = r.solicitacao || 0;
+    r.solicitacao = solicitava + 1;
+    if (!solicitava || r.situacao === 'executando') r.proxima = Math.min(r.proxima, agora());
+    try { salvarEstado(true); }
+    catch (e) {
+      for (const k of Object.keys(r)) delete r[k];
+      Object.assign(r, anterior);
+      throw e;
+    }
   }
 
   async function rodar(job) {
     const { nome, intervalo, fila, prazo, executar, r } = job;
     ocupados.add(fila);
-    const inicio = agora();
+    const inicio = agora(), solicitacao = r.solicitacao;
     const controlador = new AbortController();
     Object.assign(r, { situacao: 'executando', ultima: inicio, proxima: inicio + intervalo });
     let limite;
@@ -38,6 +57,8 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now }) {
       if (controlador.signal.aborted) throw new Error('tempo excedido');
       r.falhas = 0;
       r.situacao = 'concluída';
+      if (solicitacao === r.solicitacao) delete r.solicitacao;
+      else r.proxima = agora();
     } catch (e) {
       r.falhas = (r.falhas || 0) + 1;
       r.situacao = controlador.signal.aborted ? 'tempo excedido' : 'falhou';
@@ -47,7 +68,7 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now }) {
       clearTimeout(limite);
       r.duracaoMs = agora() - inicio;
       ocupados.delete(fila);
-      salvarEstado();
+      salvarEstado(!!solicitacao);
     }
   }
 
@@ -70,10 +91,10 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now }) {
   }
 
   function listar() {
-    return rotinas.map(({ nome, r }) => ({ nome, ...r }));
+    return rotinas.map(({ nome, r: { eventos, solicitacao, ...r } }) => ({ nome, ...r, solicitada: !!solicitacao }));
   }
 
-  return { incluir, iniciar, listar };
+  return { incluir, iniciar, listar, solicitar };
 }
 
 module.exports = { criarAgendador };

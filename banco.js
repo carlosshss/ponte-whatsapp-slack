@@ -5,6 +5,8 @@ const dia = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).p
 
 const { identificada, classificar } = require('./fluxo');
 
+const janelaDeLeitura = (d = new Date()) => d.getHours() >= 8 && d.getHours() < 22;
+
 function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nomesProprios = [], identifica = null, enviar, perguntar = async () => false, log = () => {} }) {
   const B = (estado.banco = estado.banco || {});
   B.vistos = B.vistos || {}; B.pend = B.pend || []; B.seq = B.seq || 0; B.entradas = B.entradas || []; B.estornos = B.estornos || [];
@@ -254,7 +256,7 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
 
   async function tique() {
     if (!financas || !financas.pluggyOk()) return;
-    const hora = new Date().getHours(); if (hora < 8 || hora >= 22) return;
+    if (!janelaDeLeitura()) return;
     // janela cobre o tempo em que a ponte esteve fora (mínimo 3 dias, máximo 35)
     const dias = Math.min(35, Math.max(3, Math.ceil((Date.now() - (B.ultimo || 0)) / 86400000) + 1));
     const primeira = !B.ultimo;
@@ -359,4 +361,4 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
   }
   return { processar, reclassificar, tique, lerCartoes, comando, pendentes: () => B.pend, entradas: () => B.entradas, vinculos: () => B.vinculos, canceladas: () => B.canceladas };
 }
-module.exports = { criarBanco };
+module.exports = { criarBanco, janelaDeLeitura };
