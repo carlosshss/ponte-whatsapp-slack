@@ -2215,7 +2215,8 @@ async function iniciarSlack() {
   if (arquivosDePedidos) rotinas.incluir('limpeza-leituras', {
     nome: 'Expiração de leituras privadas', intervalo: 3600000, atraso: 15000, executar: () => arquivosDePedidos.limparVencidos(),
   });
-  compras = require('./compras').criarCompras({ base: BASE, estado, salvarEstado, extras, mercado, contas, google });
+  compras = require('./compras').criarCompras({ base: BASE, estado, salvarEstado, extras, mercado, contas, google,
+    sessaoLoja: (loja) => { try { return require('./marketplaces/sessao').situacao(BASE, loja); } catch { return null; } } });
   const medidor = require('./medidor-aparelho').criarMedidor({
     arquivo: path.join(BASE, 'registros', 'aparelho.json'), log,
     avisar: (texto) => avisar(texto, 'aparelho'),

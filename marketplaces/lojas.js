@@ -1,0 +1,84 @@
+'use strict';
+/**
+ * C01/C18: o que a Ponte sabe de cada loja para trabalhar pelo navegador.
+ * Hosts permitidos (qualquer navegação fora deles é bloqueada, inclusive redirecionamentos), página de busca e
+ * os sinais de que a loja pediu login, CAPTCHA ou verificação em duas etapas.
+ *
+ * Os seletores de carrinho/checkout NÃO foram homologados em contas reais (este ambiente não alcança as lojas):
+ * cada passo registra `homologado: false` até o dono validar no S20. Mudou o site, o passo falha com erro claro.
+ */
+
+const LOJAS = {
+  mercadoLivre: {
+    nome: 'Mercado Livre',
+    hosts: [/(^|\.)mercadolivre\.com\.br$/, /(^|\.)mercadolibre\.com$/, /(^|\.)mlstatic\.com$/],
+    busca: (q) => 'https://lista.mercadolivre.com.br/' + encodeURIComponent(q.trim().replace(/\s+/g, '-')),
+    carrinho: 'https://www.mercadolivre.com.br/carrinho',
+    login: /\/(?:login|jms\/mlb\/lgz)/i,
+    passos: {
+      adicionar: ['button[data-testid="add-to-cart"]', 'button.andes-button--loud:has(span)'],
+      qtd: 'select[name="quantity"], input[name="quantity"]',
+      itensCarrinho: '[data-testid="cart-item"], .cart-item',
+      continuarCompra: 'button[data-testid="continue-to-checkout"]',
+    },
+    homologado: false,
+  },
+  amazon: {
+    nome: 'Amazon Brasil',
+    hosts: [/(^|\.)amazon\.com\.br$/, /(^|\.)media-amazon\.com$/, /(^|\.)ssl-images-amazon\.com$/],
+    busca: (q) => 'https://www.amazon.com.br/s?k=' + encodeURIComponent(q.trim()),
+    carrinho: 'https://www.amazon.com.br/gp/cart/view.html',
+    login: /\/ap\/signin|\/ax\/claim|\/ap\/mfa/i,
+    passos: {
+      adicionar: ['#add-to-cart-button', 'input#add-to-cart-button'],
+      qtd: '#quantity',
+      itensCarrinho: '.sc-list-item, [data-name="Active Items"] .sc-list-item',
+      continuarCompra: 'input[name="proceedToRetailCheckout"]',
+    },
+    homologado: false,
+  },
+  shopee: {
+    nome: 'Shopee',
+    hosts: [/(^|\.)shopee\.com\.br$/, /(^|\.)shopeemobile\.com$/, /(^|\.)susercontent\.com$/],
+    busca: (q) => 'https://shopee.com.br/search?keyword=' + encodeURIComponent(q.trim()),
+    carrinho: 'https://shopee.com.br/cart',
+    login: /\/buyer\/login|\/user\/login/i,
+    passos: {
+      adicionar: ['button.btn-solid-primary.btn--l', 'button:has-text("Adicionar ao carrinho")'],
+      qtd: 'input[role="spinbutton"]',
+      itensCarrinho: '.shopee-cart-item, [class*="cart-item"]',
+      continuarCompra: 'button.shopee-button-solid--primary',
+    },
+    homologado: false,
+  },
+};
+
+/** A navegação pode ir para esta URL? HTTPS, sem porta nem credenciais, host da própria loja. */
+function urlPermitida(loja, link, { hostsExtras = [] } = {}) {
+  const cfg = LOJAS[loja];
+  if (!cfg) return false;
+  try {
+    const u = new URL(link);
+    if (u.protocol === 'about:' || u.protocol === 'data:' || u.protocol === 'blob:') return true; // recursos internos da página
+    const extra = hostsExtras.includes(u.host);
+    if (!extra && (u.protocol !== 'https:' || u.port || u.username || u.password)) return false;
+    return extra || cfg.hosts.some((h) => h.test(u.hostname));
+  } catch { return false; }
+}
+
+const SINAIS = {
+  captcha: /captcha|robot check|digite os caracteres|verifique que voc[eê] n[aã]o [eé] um rob[oô]|are you a human|prove you're not a robot/i,
+  mfa: /c[oó]digo de verifica[cç][aã]o|verifica[cç][aã]o em duas etapas|two-step|one-time password|enviamos um c[oó]digo/i,
+};
+
+/** Identifica uma página que pede algo ao dono. A Ponte não tenta resolver nenhuma delas. */
+function detectarBloqueio(loja, url, html) {
+  const cfg = LOJAS[loja];
+  const texto = String(html || '').slice(0, 200000);
+  if (SINAIS.captcha.test(texto)) return { tipo: 'captcha' };
+  if (cfg?.login.test(String(url || ''))) return { tipo: SINAIS.mfa.test(texto) ? 'mfa' : 'login' };
+  if (SINAIS.mfa.test(texto) && /(?:senha|password|c[oó]digo)/i.test(texto) && /<input/i.test(texto)) return { tipo: 'mfa' };
+  return null;
+}
+
+module.exports = { LOJAS, urlPermitida, detectarBloqueio };

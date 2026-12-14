@@ -68,3 +68,6 @@ oauth-mercado-livre.*.em-renovacao*
 estado.json.valido
 estado.json.anterior-*
 webhook/processados/
+
+# sessões das lojas (cookies cifrados, C02)
+navegador-lojas/
