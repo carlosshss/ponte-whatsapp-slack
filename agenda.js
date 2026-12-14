@@ -4,6 +4,7 @@
 
 const fs = require('fs');
 const u = require('./util');
+const { lerJsonSeguro, gravarJsonSeguro } = require('./armazem-json');
 
 function criarAgenda({ arquivo, log = () => {} }) {
   let cache = null;
@@ -13,7 +14,10 @@ function criarAgenda({ arquivo, log = () => {} }) {
     try {
       const st = fs.statSync(arquivo);
       if (!cache || st.mtimeMs !== mtime) {
-        cache = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
+        const r = lerJsonSeguro(arquivo, null, { validar: (x) => !!x && typeof x === 'object' && !Array.isArray(x) });
+        if (r.dados === null) throw new Error('agenda.json ilegível e sem cópia válida; o arquivo foi preservado');
+        if (r.origem === 'copia') log('! agenda: arquivo ilegível; usando a última cópia válida');
+        cache = r.dados;
         if (!Array.isArray(cache.contatos)) cache.contatos = [];
         mtime = st.mtimeMs;
       }
@@ -26,8 +30,7 @@ function criarAgenda({ arquivo, log = () => {} }) {
 
   function salvar(contatos) {
     const dados = { atualizado: new Date().toISOString(), contatos };
-    fs.writeFileSync(arquivo + '.tmp', JSON.stringify(dados, null, 1));
-    fs.renameSync(arquivo + '.tmp', arquivo);
+    gravarJsonSeguro(arquivo, dados, { validar: (x) => !!x && Array.isArray(x.contatos) });
     cache = dados;
     mtime = fs.statSync(arquivo).mtimeMs;
   }

@@ -27,8 +27,10 @@ const MODO_DESCOBRIR = process.argv.includes('--descobrir');
 
 const ARQ_LOG = path.join(BASE, 'ponte.log');
 const saude = require('./saude');
+const { redigir } = require('./redigir');
 const registro = saude.criarRegistro({ base: __dirname });
-function log(...a) {
+function log(...bruto) {
+  const a = bruto.map((x) => (x === null || x === undefined ? '' : redigir(String(x)))); // M16: segredos não vão para o log
   const linha = `[${new Date().toLocaleTimeString('pt-BR')}] ${a.join(' ')}`;
   const t0 = String(a[0] || '');
   if (t0.startsWith('!') || t0.startsWith('[ERRO]')) { try { registro.contar('erros', { detalhe: a.join(' ').replace(/^!\s*/, '') }); } catch { /* ignora */ } }
@@ -194,6 +196,7 @@ const wa = new Proxy({}, {
 });
 let waPronto = false;
 let qrAberto = false;
+let limitadorTarefas = null; // M12: criado quando a estação de IA conecta
 
 /** Número da sessão (mesmo caída, a estação lembra o último que entrou). */
 function meuNumero() {
@@ -2228,6 +2231,7 @@ async function iniciarSlack() {
   const diagnostico = require('./diagnostico-sistema').criarDiagnostico({
     base: BASE, agentes: () => agentes.listar(),
     conexoes: () => ({ principal: waPronto, avisos: avisos.pronto(), slack: slackPronto }),
+    tarefas: () => (limitadorTarefas ? limitadorTarefas.estado() : null),
   });
   let ultimaConexao = { em: 0, itens: [] };
   function integracoes() {
@@ -2510,7 +2514,14 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
       iaRemota = iaCli;
       // PDF, foto e internet quando o DeepSeek assumiu (ou o Claude está no limite): ia-arquivos.js; o resto segue direto para a estação
       const arquivosIA = require('./ia-arquivos').criarIAArquivos({ estado, cfg, log, externa: () => iaExterna });
-      require('./rascunho').definirRemoto((o) => arquivosIA.perguntar(o, (x) => iaCli.perguntar(x)));
+      // M12: poucas tarefas pesadas ao mesmo tempo (a memória do S20 é curta); conversa curta passa na frente de pesquisa longa.
+      const { criarLimitador, classificarPergunta } = require('./limitador');
+      limitadorTarefas = criarLimitador();
+      const perguntarLimitado = (x) => {
+        const { pool, prioridade } = classificarPergunta(x);
+        return limitadorTarefas.executar(pool, () => iaCli.perguntar(x), { prioridade, sinal: x && x.sinal });
+      };
+      require('./rascunho').definirRemoto((o) => arquivosIA.perguntar(o, perguntarLimitado));
       log('IA pela estação (ia.js) — a ponte só faz a pergunta.');
       // "DeepSeek assume" fica guardado aqui (estado.iaModo); a estação esquece quando reinicia, então a ponte reenvia.
       const modoDesejado = () => (estado.iaModo === 'deepseek' ? 'deepseek' : 'auto');

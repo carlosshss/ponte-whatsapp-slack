@@ -256,7 +256,8 @@ function criarAgente(d) {
   // ------------------------------------------------------------- lições (aprender com erros)
   const ARQ_LICOES = d.arquivoLicoes;
   let licoes = { contatos: {}, geral: [] };
-  try { if (ARQ_LICOES && fs.existsSync(ARQ_LICOES)) licoes = { contatos: {}, geral: [], ...JSON.parse(fs.readFileSync(ARQ_LICOES, 'utf8')) }; } catch { /* começa vazio */ }
+  const licoesValidas = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+  try { if (ARQ_LICOES) licoes = { contatos: {}, geral: [], ...require('./armazem-json').lerJsonSeguro(ARQ_LICOES, {}, { validar: licoesValidas }).dados }; } catch { /* começa vazio */ }
   function guardarLicao(apelido, l) {
     const lista = licoes.contatos[apelido] || (licoes.contatos[apelido] = []);
     const chave = u.normalizarOpcao(`${l.pergunta}|${l.enviado || ''}|${l.funcionou || ''}`);
@@ -265,7 +266,7 @@ function criarAgente(d) {
     if (lista.length > 15) lista.shift();
     licoes.geral.push({ ...l, contato: apelido });
     if (licoes.geral.length > 30) licoes.geral.shift();
-    try { if (ARQ_LICOES) fs.writeFileSync(ARQ_LICOES, JSON.stringify(licoes, null, 1)); } catch (e) { log(`! lições: ${e.message}`); }
+    try { if (ARQ_LICOES) require('./armazem-json').gravarJsonSeguro(ARQ_LICOES, licoes, { validar: licoesValidas }); } catch (e) { log(`! lições: ${e.message}`); }
     log(`agente: lição guardada (${apelido}): ${u.textoLicao(l).slice(0, 120)}`);
   }
   function licoesPara(apelido) {
