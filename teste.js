@@ -5904,6 +5904,25 @@ test('publicação do chat: edição que falhou volta para a fila e pode ser pub
     assert.ok(deNovo.em > falhou.em);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+test('publicação do chat: desfecho grava mesmo com a fila avançada; estado intermediário continua exigindo a versão', () => {
+  const fs = require('fs'), path = require('path'), os = require('os');
+  const { criarPublicacoesChat } = require('./publicacoes-chat');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-desfecho-'));
+  const id = '44001200-1212-1212-1212-121212121212';
+  const edicoes = path.join(tmp, 'edicoes'), pasta = path.join(tmp, 'fila');
+  const opcoes = { edicoes, pasta, agora: () => Date.now() };
+  try {
+    fs.mkdirSync(path.join(edicoes, id), { recursive: true });
+    fs.writeFileSync(path.join(edicoes, id, 'edicao.json'), JSON.stringify({ id, ia: 'deepseek', base: '1234567890' }));
+    fs.writeFileSync(path.join(edicoes, id, 'alteracoes.patch'), 'Ponte-base: 1234567890\n');
+    const fila = criarPublicacoesChat(opcoes);
+    const p = fila.solicitar(id, true);
+    assert.throws(() => fila.atualizar(id, { recebidoEm: p.em + 99, situacao: 'testando', texto: 'x' }), /mudou/);
+    const publicada = fila.atualizar(id, { recebidoEm: p.em + 99, situacao: 'publicada', texto: 'no ar' });
+    assert.equal(publicada.situacao, 'publicada', 'o desfecho registra mesmo com a fila avançada');
+    assert.equal(fila.fila().length, 0);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
 test('publicador do chat: integra uma correção, testa antes de mover o master e solicita só os reinícios afetados', async () => {
   const fs = require('fs'), path = require('path'), os = require('os');
   const { execFileSync } = require('child_process');

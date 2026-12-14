@@ -80,7 +80,8 @@ function criarPublicacoesChat({ pasta = path.join(os.homedir(), 'ponte-work', 'p
       if (!p) throw erro('Publicação não encontrada.', 404);
       if (FINAIS.has(p.situacao)) return p;
       if (!ESTADOS.includes(dados.situacao)) throw erro('Estado de publicação inválido.');
-      if (dados.recebidoEm !== p.em) throw erro('A publicação mudou. Recarregue a fila.', 409);
+      // Estado final (publicada/falhou/rejeitada) é o desfecho: grava mesmo se a fila já avançou (T-0033).
+      if (!FINAIS.has(dados.situacao) && dados.recebidoEm !== p.em) throw erro('A publicação mudou. Recarregue a fila.', 409);
       const proxima = { ...p, situacao: dados.situacao, texto: String(dados.texto || '').slice(0, 1400), em: Math.max(agora(), p.em + 1) };
       for (const chave of ['alvo', 'versao']) {
         if (dados[chave] === null) delete proxima[chave];
