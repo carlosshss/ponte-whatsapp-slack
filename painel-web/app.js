@@ -197,6 +197,26 @@ function grupoPendencia(p) {
   return 'Outros avisos';
 }
 
+// Indicadores nunca confundem falta de dados com valor zero.
+const numeroDisponivel = (v) => typeof v === 'number' && Number.isFinite(v);
+const totalConhecido = (itens) => Array.isArray(itens) && itens.every((i) => numeroDisponivel(i.valor)) ? itens.reduce((s, i) => s + i.valor, 0) : null;
+function resumoArea(destino, titulo, valor, detalhe, acento = '') {
+  return atalho(destino, [el('span', { class: 'suave' }, titulo),
+    el('strong', { class: 'indicador-valor ' + acento }, valor), el('span', { class: 'suave' }, detalhe),
+    el('span', { class: 'indicador-seta', 'aria-hidden': 'true' }, '›')], 'resumo-area');
+}
+function indicadoresHoje(d) {
+  const c = d.dia?.contas, estoque = d.dia?.estoque;
+  const aberto = totalConhecido(c?.aPagar), livre = d.dia?.livre?.livre;
+  const repor = Array.isArray(estoque) ? estoque.filter(estoqueEmFalta).length : null;
+  const ag = Array.isArray(d.compromissos) ? d.compromissos.length : null;
+  return el('div', { class: 'resumo-areas', 'aria-label': 'Visão das áreas' },
+    resumoArea('dinheiro/resumo', 'Disponível estimado', numeroDisponivel(livre) ? reais(livre) : 'Não disponível',
+      'Estimativa da composição atual · ver cálculo', numeroDisponivel(livre) && livre < 0 ? 'sai' : ''),
+    resumoArea('dinheiro/contas', 'Contas em aberto', aberto === null ? 'Não disponível' : reais(aberto), Array.isArray(c?.aPagar) ? quantidade(c.aPagar.length, 'conta', 'contas') : 'Sem leitura das contas'),
+    resumoArea('casa/lista', 'Lista de reposição', repor === null ? 'Não disponível' : quantidade(repor, 'item', 'itens'), 'Produtos acabando ou em falta'),
+    resumoArea('hoje/agenda', 'Agenda', ag === null ? 'Não disponível' : quantidade(ag, 'registro', 'registros'), 'Próximos 8 dias · registros retornados'));
+}
 function abaHoje(d) {
   const n = d.hoje.length;
   const agora = new Date();
@@ -249,10 +269,10 @@ function abaHoje(d) {
       [x.q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), x.l].filter(Boolean).join(' · ')))
       : atalho('dinheiro/contas', [el('span', { class: 'nome' }, x.t), el('span', { class: 'suave' }, 'Vencimento · ' + reais(x.valor))], 'agenda-conta')))));
   })) : el('p', { class: 'estado-vazio' }, 'Nenhum compromisso ou conta a vencer no período.');
-  const resumo = el('div', { class: 'resumo-hoje' }, el('div', {}, el('p', { class: 'chamada' }, n ? quantidade(n, 'pendência', 'pendências') : 'Tudo em dia'),
+  const resumo = el('div', { class: 'resumo-hoje' }, el('div', {}, el('p', { class: 'chamada' }, n ? quantidade(n, 'pendência', 'pendências') : d.dia ? 'Nenhuma pendência registrada' : 'Dados indisponíveis'),
     el('div', { class: 'resumo-hoje-acoes' }, n ? atalho('hoje/pendencias', 'Para resolver ↓', 'atalho-resumo-hoje') : null,
       atalho('hoje/agenda', 'Ver agenda ↓', 'atalho-resumo-hoje'))), el('span', { class: 'resumo-icone', 'aria-hidden': 'true' }, n ? '☼' : '✓'));
-  return [cabecalho('Hoje', data), resumo,
+  return [cabecalho('Hoje', data), resumo, indicadoresHoje(d),
     secao('atalhos', 'Acesso rápido', el('div', { class: 'lista atalhos hoje-atalhos' }, atalhos.map(([href, marca, titulo]) =>
       atalho(href, [icone(marca), el('span', {}, titulo), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho')))),
     el('div', { class: 'grade-hoje' }, pendencias, secao('agenda', 'Agenda dos próximos dias', agenda))];
@@ -721,16 +741,22 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
 }
 
 function listaDaCasa(estoque, locais, precos = []) {
-  const baixos = estoque.filter(estoqueEmFalta);
-  const itens = [...estoque].sort(ordemDaCasa);
+  const itens = estoque.filter(estoqueEmFalta).sort(ordemDaCasa);
+  const acabou = itens.filter((e) => e.estado === 'acabou').length;
+  const linhas = itens.map((e) => ({ termo: [e.nome, e.marca].filter(Boolean).join(' '), tipo: e.estado,
+    no: itemDoEstoque(e, 'lista-' + e.nome, {
+      ofertas: locais.filter((o) => Array.isArray(o.itens) && o.itens.includes(e.nome)).length, jaComprei: true, precos,
+    }) }));
   return secao('lista', 'Lista de compras',
+    el('div', { class: 'resumo-areas resumo-reposicao' },
+      resumoArea('casa/lista', 'Em falta', quantidade(acabou, 'item', 'itens'), 'Prioridade de reposição'),
+      resumoArea('casa/lista', 'Acabando', quantidade(itens.length - acabou, 'item', 'itens'), 'Planejar próxima compra'),
+      resumoArea('casa/estoque', 'Estoque completo', quantidade(estoque.length, 'item', 'itens'), 'Consultar e editar os demais produtos')),
     el('div', { class: 'casa-lista-acoes' }, el('div', { class: 'acao-secao' },
-      dobra('adicionar-reposicao', 'Adicionar à lista', novaEntradaEstoque('novo-item-lista', 'acabou'))),
-      baixos.length ? el('strong', {}, quantidade(baixos.length, 'item para repor', 'itens para repor')) : null),
-    itens.length ? el('div', { class: 'grade-estoque' }, itens.map((e) => itemDoEstoque(e, 'lista-' + e.nome, {
-      ofertas: locais.filter((o) => o.itens.includes(e.nome)).length, jaComprei: estoqueEmFalta(e), precos,
-    }))) : el('div', { class: 'estado-vazio casa-vazio' }, el('strong', {}, 'Seu estoque ainda está vazio.'),
-      el('p', {}, 'Adicione um produto para montar a lista de compras.'), atalho('casa/estoque', 'Abrir estoque', 'bt')));
+      dobra('adicionar-reposicao', 'Adicionar à lista', novaEntradaEstoque('novo-item-lista', 'acabou')))),
+    itens.length ? filtravel('reposicao', 'Buscar na lista de compras', [['', 'Tudo para repor'], ['acabou', 'Em falta'], ['acabando', 'Acabando']], linhas, 'grade-estoque', 'Nenhum item para repor.', 'Nenhum produto corresponde aos filtros.')
+      : el('div', { class: 'estado-vazio casa-vazio' }, el('strong', {}, estoque.length ? 'Nenhum produto marcado para reposição.' : 'Seu estoque ainda está vazio.'),
+      el('p', {}, estoque.length ? 'Marque como acabando ou em falta no estoque para aparecer aqui.' : 'Adicione um produto para montar a lista de compras.'), atalho('casa/estoque', 'Abrir estoque', 'bt')));
 }
 
 function estoqueDaCasa(estoque, precos = []) {
@@ -1751,7 +1777,7 @@ function atualizarCabecalho() {
 
 function dadosVisiveis(aba, parte) {
   const d = D;
-  if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar];
+  if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia];
   if (aba === 'dinheiro') return [d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
   if (aba === 'casa') return [d.dia?.estoque, d.dia?.contasCasa, parte === 'compras' ? d.maisCompra : null, ['', 'lista', 'estoque', 'precos'].includes(parte) ? d.dia?.precos : null,
     ['', 'lista', 'ofertas'].includes(parte) ? d.dia?.ofertasLocais : null, parte === 'estoque' ? d.bemEstar : null, d.avisos];

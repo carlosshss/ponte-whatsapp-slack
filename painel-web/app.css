@@ -622,3 +622,12 @@ div > span.g.livre { display: block; }
 .contexto-pagina .botao-tema { min-height: 44px; }
 @media (max-width: 780px) { .nav-principal a { min-width: 0; font-size: clamp(.58rem, 1.65vw, .72rem); } .nav-principal a > span:not(.simbolo) { overflow-wrap: anywhere; text-align: center; } }
 @media (max-width: 590px) { .contexto-pagina { margin-bottom: 15px; padding-bottom: 10px; gap: 8px; } .contexto-local { flex: 1 1 150px; } .contexto-local .suave { font-size: .75rem; } .contexto-pagina .botao-tema { padding-inline: 10px; } }
+
+/* P1 — indicadores compactos com navegação ao dado detalhado. */
+.resumo-areas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); gap: 12px; margin: 16px 0 24px; }
+.resumo-area { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 16px 28px 16px 16px; border: 1px solid var(--linha); background: var(--cartao); color: var(--tinta); text-decoration: none; border-radius: var(--raio); }
+.resumo-area:hover { border-color: var(--ok); }
+.resumo-area:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
+.indicador-valor { font-size: clamp(1.1rem, 2.5vw, 1.4rem); line-height: 1.25; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.indicador-seta { position: absolute; right: 12px; top: 16px; color: var(--suave); font-size: 1.2rem; }
+@media (max-width: 590px) { .resumo-areas { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-block: 12px 18px; } .resumo-area { padding: 11px 21px 11px 11px; } .resumo-area .suave { font-size: .75rem; } .indicador-seta { right: 7px; top: 10px; } }
