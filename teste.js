@@ -3007,6 +3007,7 @@ test('melhorias: aplicar vira commit na fila sem gravar na ponte, e o painel usa
     fs.mkdirSync(path.join(work, '1'), { recursive: true }); fs.writeFileSync(path.join(work, '1', 'a.js'), '2;\n');
     const grupo = [], enq = [];
     const m = require('./melhorias').criarMelhorias({ base, estado, salvarEstado() {}, publicacao: r.fila, repo: r.repo, claude: async () => 'Vou mostrar nos dois lugares.\nPode fazer? Responda *fazer 2*.', avisarGrupo: async (t, op) => { grupo.push({ t, ...op }); }, perguntar: async (t, o) => { enq.push(o); return true; } });
+    aprovarMelhoriaDeEnsaio(estado.melhorias.itens[0],path.join(work,'1'));
     assert.match(m.tocar('Aplicar 1'), /entrou na fila.*publico e reinicio/);
     assert.equal(fs.readFileSync(path.join(base, 'a.js'), 'utf8'), '1;\n', 'a ponte não é tocada');
     const [naFila] = r.fila.todos();
@@ -3088,6 +3089,7 @@ test('melhorias: pedido grande vai por partes, com nome, e a pronta pede uma dec
     const item = estado.melhorias.itens[0];
     fs.mkdirSync(path.join(base, 'w', '1'), { recursive: true }); fs.writeFileSync(path.join(base, 'w', '1', 'a.js'), '2;\n');
     Object.assign(item, { estado: 'pronta', arquivos: ['a.js'], reinicio: true, antes: { 'a.js': require('crypto').createHash('sha256').update('1;\n').digest('hex') } });
+    aprovarMelhoriaDeEnsaio(item,path.join(base,'w','1'));
     assert.match(m.tocar('Aplicar e reiniciar 1'), /entrou na fila/);
     const [naFila] = r.fila.todos(); assert.match(naFila.ok, /Aplicar e reiniciar 1/, 'o toque já é a autorização'); assert.equal(item.estado, 'publicando');
     assert.equal(fs.readFileSync(path.join(base, 'a.js'), 'utf8'), '1;\n');
@@ -7103,7 +7105,8 @@ test('pedido do dono publica direto: GitHub com a linha em todos os commits e me
     const item = { id: 1, texto: 'mudar o A', titulo: 'A novo', estado: 'pronta', arquivos: ['a.js'], versao: r.inicial, antes: {} }; estado.melhorias.itens.push(item);
     assert.equal(await m.entregarDireto(item, { testes: 'não rodei', aviso: '', oQue: 'x' }), false, 'sem teste, pergunta'); assert.equal(await m.entregarDireto(item, { testes: '300 passam', aviso: '⚠️ O revisor apontou', oQue: 'x' }), false, 'com risco, pergunta');
     assert.equal(r.fila.todos().length, 0); assert.equal(item.estado, 'pronta');
-    assert.equal(await m.entregarDireto(item, { testes: '300 passam', aviso: '', oQue: 'Alteração feita.' }), true);
+    aprovarMelhoriaDeEnsaio(item,path.join(base,'w','1'));
+    assert.equal(await m.entregarDireto(item, { testes: '300 passam, 0 falham', aviso: '', oQue: 'Alteração feita.' }), true);
     assert.match(r.fila.todos()[0].ok, /Pedido do dono, melhoria 1: mudar o A/); assert.equal(item.estado, 'publicando'); assert.match(grupo[0], /já vou publicar/); assert.deepEqual(enq, []);
   } finally { r.fim(); fs.rmSync(base, { recursive: true, force: true }); }
 });
@@ -7417,4 +7420,48 @@ test('P0 W08: aviso privado sem destinatário original jamais usa o grupo', asyn
   const a=criarAvisos({base:require('os').tmpdir(),estado:{avisos:{ativo:false}},salvarEstado(){},log(){},destino:()=>null,destinoGrupo:()=> 'grupo-ficticio',fallback:async()=>{envios++;return true;}});
   assert.equal(await a.enviar('Aviso financeiro fictício','banco',{imediato:true}),false);
   assert.equal(envios,0);
+});
+
+function aprovarMelhoriaDeEnsaio(item, cop) {
+  const fs=require('node:fs'), path=require('node:path'), crypto=require('node:crypto');
+  const {assinaturaRevisao}=require('./melhorias');
+  const hashes=Object.fromEntries(item.arquivos.map(f=>[f,crypto.createHash('sha256').update(fs.readFileSync(path.join(cop,f))).digest('hex')]));
+  Object.assign(item,{revisao:'OK',checks:'sintaxe ok',testes:'300 passam, 0 falham',revisaoAssinatura:assinaturaRevisao(item.arquivos,hashes)});
+}
+
+test('P0 W01: revisão obrigatória é estrita e vinculada à versão da cópia', () => {
+  const {revisaoAprovada,testesAprovados,assinaturaRevisao}=require('./melhorias');
+  assert.equal(revisaoAprovada('OK'),true);
+  for(const p of ['', 'OK, mas há um erro', 'revisão indisponível', 'NÃO OK', 'OK\nCorrija o erro']) assert.equal(revisaoAprovada(p),false);
+  assert.equal(testesAprovados('300 passam, 0 falham'),true);
+  assert.equal(testesAprovados('300 passam, 1 falham'),false);
+  assert.equal(testesAprovados('0 passam, 0 falham'),false);
+  assert.notEqual(assinaturaRevisao(['a.js'],{'a.js':'a'.repeat(64)}),assinaturaRevisao(['a.js'],{'a.js':'b'.repeat(64)}));
+  assert.equal(assinaturaRevisao(['a.js'],{}),null);
+});
+test('P0 W01: nem toque manual publica revisão rejeitada, indisponível ou desatualizada', () => {
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),'ponte-revisao-'));
+  try {
+    const cop=path.join(base,'w','1');fs.mkdirSync(cop,{recursive:true});fs.writeFileSync(path.join(cop,'a.js'),'1;\n');
+    fs.writeFileSync(path.join(base,'config.json'),JSON.stringify({melhoriasPasta:path.join(base,'w'),melhoriasBackupPasta:path.join(base,'b')}));
+    const item={id:1,estado:'pronta',arquivos:['a.js'],texto:'teste',testes:'300 passam, 0 falham',checks:'sintaxe ok'};
+    const m=require('./melhorias').criarMelhorias({base,estado:{melhorias:{seq:1,itens:[item]}},salvarEstado(){},claude:async()=>'',avisarGrupo:async()=>{},publicacao:{enfileirar(){throw Error('não deve publicar')}}});
+    for(const parecer of ['erro na regex','revisão indisponível','OK, mas há problema']) {
+      aprovarMelhoriaDeEnsaio(item,cop);item.estado='pronta';item.revisao=parecer;
+      assert.match(m.comando('aplicar 1'),/revisão e pelos testes/);
+      assert.equal(item.estado,'falhou');
+    }
+    aprovarMelhoriaDeEnsaio(item,cop);item.estado='pronta';fs.writeFileSync(path.join(cop,'a.js'),'2;\n');
+    assert.match(m.comando('aplicar 1'),/revisão e pelos testes/);
+    assert.equal(item.estado,'falhou');
+  } finally {fs.rmSync(base,{recursive:true,force:true});}
+});
+test('P0 W05: ajuda não confunde contato com conta nem dia e família com IA', async () => {
+  const a=menuSimples();
+  await a.menu.naoEntendi('contato'); assert.equal(a.estado.menuAvisos.telas[a.estado.menuAvisos.ultimaTela].origem,'resolver');
+  await a.menu.naoEntendi('dia'); assert.equal(a.estado.menuAvisos.telas[a.estado.menuAvisos.ultimaTela].origem,'principal');
+  await a.menu.naoEntendi('família'); assert.equal(a.estado.menuAvisos.telas[a.estado.menuAvisos.ultimaTela].origem,'principal');
+  await a.menu.naoEntendi('IA'); assert.equal(a.estado.menuAvisos.telas[a.estado.menuAvisos.ultimaTela].origem,'robo');
+  await a.menu.naoEntendi('conta'); assert.equal(a.estado.menuAvisos.telas[a.estado.menuAvisos.ultimaTela].origem,'dinheiro');
 });

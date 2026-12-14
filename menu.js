@@ -767,15 +767,17 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     if (n.split(/\s+/).length < 4 || !PEDIDO.test(n) || !f.comecarConversa) {
       aoNaoEntender();
       // não entendeu: indica o caminho no menu em vez de só dizer "não entendi"
-      const dica = /gast|dinheiro|pagu?ei|comprei|saldo|extrato|conta|boleto|assinatura|limite|or[çc]amento/.test(n) ? 'dinheiro'
-        : /agend|lembr|compromiss|anivers|prazo|manuten|hor[áa]rio|marcad/.test(n) ? 'agenda'
-        : /rem[ée]dio|[áa]gua|comi|comida|caloria|refei[çc][ãa]o|peso|sa[úu]de/.test(n) ? 'saude'
-        : /mercado|compr|estoque|produto|oferta|encarte|encomenda|carrinho|pre[çc]o/.test(n) ? 'mercado'
-        : /contato|conversa|empresa|protocolo|cobrar|reabrir|falar com/.test(n) ? 'resolver'
-        : /resumo|e-?mail|relat[óo]rio|pesquisa|grupo/.test(n) ? 'resumos'
-        : /aviso|notifica|perturbe|sil[êe]ncio/.test(n) ? 'avisos'
-        : /rob[ôo]|ia\b|deepseek|claude|situa[çc][ãa]o|status/.test(n) ? 'robo'
-        : null;
+      const candidatas = [
+        ['resolver', /\b(?:contatos?|conversas?|empresas?|protocolos?|cobrar|reabrir|falar com)\b/],
+        ['dinheiro', /\b(?:gastos?|gastei|dinheiro|paguei|saldo|extrato|contas?|boletos?|assinaturas?|limites?|orcamentos?)\b/],
+        ['agenda', /\b(?:agenda|agendado|lembrete|lembretes|lembrar|compromissos?|aniversarios?|prazos?|manutencao|horarios?|marcado)\b/],
+        ['saude', /\b(?:remedios?|agua|comi|comida|calorias?|refeicoes?|peso|saude)\b/],
+        ['mercado', /\b(?:mercado|compras?|comprei|comprar|estoque|produtos?|ofertas?|encartes?|encomendas?|carrinho|precos?)\b/],
+        ['resumos', /\b(?:resumos?|e ?mails?|relatorios?|pesquisas?|grupos?)\b/],
+        ['avisos', /\b(?:avisos?|notificacoes?|perturbe|silencio)\b/],
+        ['robo', /\b(?:robo|ia|deepseek|claude|status)\b/],
+      ].filter(([,re])=>re.test(n));
+      const dica = candidatas.length === 1 ? candidatas[0][0] : null;
       return abrir(dica || 'principal', 0, dica ? '🤔 Não entendi esse pedido. Toque no que você quer: ' : '🤔 Não entendi. ');
     }
     const texto = String(t).replace(/\s+/g, ' ').trim().slice(0, 1500), quem = (f.contatosResolver() || []).filter((a) => ` ${n.replace(/[^a-z0-9]+/g, ' ')} `.includes(` ${normalizarOpcao(a).replace(/[^a-z0-9]+/g, ' ')} `)).sort((a, b) => b.length - a.length)[0];
