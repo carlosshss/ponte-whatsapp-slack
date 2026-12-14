@@ -8,6 +8,10 @@ const OCULTO = '[oculto]';
 const NOMES = '(?:token|senha|secret|segredo|password|passwd|chave|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|authorization|cookie|sessao)';
 
 const REGRAS = [
+  // Cookies HTTP podem conter vários pares; nunca deixar os pares seguintes no log.
+  [/(\b(?:set-cookie|cookie)\s*:\s*)[^\r\n]+/gi, '$1' + OCULTO],
+  // Valores entre aspas podem conter espaços, pontuação e caracteres escapados.
+  [new RegExp('(\\b' + NOMES + '[\\w-]*["\\\']?\\s*[:=]\\s*")((?:\\\\.|[^"\\\\])*)(")', 'gi'), '$1' + OCULTO + '$3'],
   // Cabeçalho ou valor "Bearer xxx" / "Basic xxx"
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 ' + OCULTO],
   // nome: valor, nome=valor, "nome":"valor" (o nome fica, o valor some)
