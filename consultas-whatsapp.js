@@ -30,39 +30,128 @@ function interpretar(texto,ultimoTipo=null) {
     ['contas',new RegExp('^(?:o que (?:eu )?(?:tenho|devo|falta|preciso) (?:pra|para|de) pagar|o que vence|contas (?:a pagar|pendentes|em aberto|que vencem)|(?:tem|ha) (?:alguma )?contas?(?: (?:pra pagar|a pagar|vencendo))?) '+P+'$')]
   ];
   for(const [tipo,re] of regras) { const m=t.match(re); if(m)return {tipo,periodo:m[1]}; }
-  const m=ultimoTipo&&t.match(new RegExp('^e '+P+'$'));
+  if (/^(?:quanto (?:eu )?(?:posso|consigo|da pra|da para) gastar(?: ate (?:o )?fim (?:do|deste|desse) mes)?|quanto (?:me )?sobra (?:no|este|esse) mes|quanto (?:eu )?tenho livre)$/.test(t)) return { tipo: 'livre' };
+  if (/^(?:o que (?:esta |ta )?faltando (?:em|na) casa|o que falta (?:em|na) casa|o que (?:preciso|tenho que) (?:repor|comprar) (?:pra|para) casa|lista de (?:compras|reposicao))$/.test(t)) return { tipo: 'reposicao' };
+  const m=['gastos','contas','agenda'].includes(ultimoTipo)&&t.match(new RegExp('^e '+P+'$'));
   return m?{tipo:ultimoTipo,periodo:m[1]}:null;
 }
-function criarConsultas({gastos,agenda,contas,agora=()=>new Date()}={}) {
-  let contexto=null;
+const POR_PAGINA = 6;
+const ORDINAIS = ['primeiro', 'segundo', 'terceiro', 'quarto', 'quinto', 'sexto'];
+
+function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => new Date() } = {}) {
+  const contextos = new Map();
+
+  function registrar(origem, consulta, em) {
+    if (!origem) return;
+    contextos.delete(origem);
+    contextos.set(origem, { ...consulta, em, pagina: 0 });
+    if (contextos.size > 20) contextos.delete(contextos.keys().next().value);
+  }
+
+  function pagina(c, delta = 0) {
+    const todos = c.itens;
+    if (!todos?.length) return 'Nenhum registro para detalhar nesta consulta.';
+    const fim = Math.ceil(todos.length / POR_PAGINA);
+    c.pagina = Math.min(fim - 1, Math.max(0, c.pagina + delta));
+    const de = c.pagina * POR_PAGINA;
+    const fatia = todos.slice(de, de + POR_PAGINA);
+    const acoes = ['*detalhe 2* mostra o segundo item desta página'];
+    if (c.pagina > 0) acoes.push('*página anterior*');
+    if (c.pagina + 1 < fim) acoes.push('*mais detalhes*');
+    return [`*Detalhes · ${c.titulo} · ${c.pagina + 1}/${fim}*`,
+      ...fatia.map((item, i) => `${i + 1}. ${item.resumo}`),
+      ...(fatia.length > 1 ? [acoes.join(' · ')] : acoes.slice(1)),
+    ].join('\n');
+  }
   function consultar(texto,origem=null) {
-    const h=agora();
-    const ultima=origem && contexto?.origem===origem && h.getTime()-contexto.em<10*60000?contexto.tipo:null;
-    const c=interpretar(texto,ultima);
-    if(!c)return null;
-    if(origem) contexto={origem,tipo:c.tipo,em:h.getTime()};
+    const h = agora(), em = h.getTime();
+    const t = limpar(texto).replace(/[?!.]+$/, '').trim();
+    let anterior = origem ? contextos.get(origem) : null;
+    if (anterior && em - anterior.em >= 10 * 60000) { contextos.delete(origem); anterior = null; }
+    if (origem && /^(nova conversa|limpar contexto|esquecer conversa)$/.test(t)) contextos.delete(origem);
+    if (anterior) {
+      if (/^(mais detalhes|ver detalhes|detalhes|proxima pagina)$/.test(t)) {
+        const delta = anterior.detalhesAbertos && t !== 'detalhes' ? 1 : 0;
+        anterior.detalhesAbertos = true;
+        return pagina(anterior, delta);
+      }
+      if (t === 'pagina anterior' && anterior.detalhesAbertos) return pagina(anterior, -1);
+      if (anterior.detalhesAbertos) {
+        const numero = t.match(/^detalhes? ([1-6])$/)?.[1];
+        const ordinal = ORDINAIS.indexOf(t.replace(/^e (?:o |a )?/, '').replace(/a$/, 'o'));
+        if (numero || (t.startsWith('e ') && ordinal >= 0)) {
+          const pos = Number(numero || ordinal + 1) - 1;
+          const item = anterior.itens?.[anterior.pagina * POR_PAGINA + pos];
+          return item ? item.detalhe : 'Essa opção não está na página atual. Escreva *detalhes* para rever a lista.';
+        }
+      }
+    }
+    const c = interpretar(texto, anterior?.tipo);
+    if (!c) return null;
+    if (c.tipo === 'livre') {
+      if (origem) contextos.delete(origem);
+      return livre?.() || 'A estimativa de disponibilidade está indisponível. Consulte o saldo do banco.';
+    }
+    if (c.tipo === 'reposicao') {
+      const lista = estoque?.();
+      if (!Array.isArray(lista)) return 'Estoque indisponível agora.';
+      const grupos = [['acabou', 'Em falta'], ['acabando', 'Acabando']];
+      const selecionados = grupos.flatMap(([estado, titulo]) => lista.filter((i) => i.estado === estado).map((i) => ({ ...i, titulo })));
+      const itens = selecionados.map((i) => ({
+        resumo: [i.nome, i.titulo].join(' · '),
+        detalhe: [`*${i.nome}*`, i.titulo, i.marca, Number.isFinite(i.qtd) ? `${i.qtd} no estoque` : 'Quantidade desconhecida'].filter(Boolean).join('\n'),
+      }));
+      registrar(origem, { ...c, titulo: 'Reposição', itens }, em);
+      const linhas = grupos.flatMap(([estado, titulo]) => {
+        const doGrupo = selecionados.filter((i) => i.estado === estado);
+        return doGrupo.length ? [`*${titulo}* · ${doGrupo.length}`, ...doGrupo.slice(0, 4).map((i) => '• ' + i.nome)] : [];
+      });
+      if (!linhas.length) return lista.length ? 'Nenhum item do estoque está marcado para repor. Confira as quantidades em *estoque*.' : 'Estoque sem itens cadastrados.';
+      const dica = origem ? 'Escreva *mais detalhes* para percorrer a lista ou *menu compras* no número de avisos.' : 'Consulte o estoque para alterar um item.';
+      return ['*O que repor em casa*', ...linhas, dica].join('\n');
+    }
+    registrar(origem, c, em);
     const p=periodo(c.periodo,h,c.tipo), intervalo=p.futuro?'período futuro':p.de===p.ate?br(p.de):br(p.de)+' a '+br(p.ate);
     if(p.futuro)return 'Não existem gastos realizados nesse período futuro. Para previsões, consulte o próximo mês.';
     const fonte=c.tipo==='gastos'?gastos:c.tipo==='agenda'?agenda:contas;
     const l=fonte?.();
     if(!Array.isArray(l))return 'Dados de '+c.tipo+' indisponíveis agora. Não vou apresentar um valor sem registros.';
+    const titulo = { gastos: 'Gastos', agenda: 'Agenda', contas: 'Contas em aberto' }[c.tipo] + ' · ' + intervalo;
+    const guardar = (itens) => registrar(origem, { ...c, titulo, itens }, em);
+    const dica = (itens) => origem && itens.length ? '\nEscreva *mais detalhes* para ver os registros.' : '';
     if(c.tipo==='gastos') {
       const itens=l.filter(g=>g&&String(g.dia)>=p.de&&String(g.dia)<=p.ate&&Number.isFinite(Number(g.valor)));
+      guardar([...itens].sort((a, b) => String(b.dia).localeCompare(String(a.dia))).map(g => {
+        const nome = g.estab || g.desc || g.cat || 'Gasto registrado';
+        const resumo = [nome, dinheiro(Number(g.valor)), br(g.dia)].join(' · ');
+        const fonte = g.banco ? 'Banco' : g.nota ? 'Nota fiscal' : 'Registro manual';
+        return { resumo, detalhe: [resumo, [g.cat, fonte, g.cartao].filter(Boolean).join(' · ')].join('\n') };
+      }));
       const cats=new Map();
       let total=0;
       for(const g of itens){const v=Number(g.valor);total+=v;const k=String(g.cat||'Sem categoria');cats.set(k,(cats.get(k)||0)+v);}
       const top=[...cats].sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,v])=>'• '+k+': '+dinheiro(v));
-      return '*Gastos registrados — '+intervalo+'*\n'+dinheiro(total)+' em '+itens.length+' lançamento(s).'+(top.length?'\n'+top.join('\n'):'\nNenhum gasto registrado nesse período.')+'\n_Registro consolidado disponível; não é todo o extrato bancário._';
+      return '*Gastos registrados — '+intervalo+'*\n'+dinheiro(total)+' em '+itens.length+' lançamento(s).'+(top.length?'\n'+top.join('\n'):'\nNenhum gasto registrado nesse período.')+'\n_Registro consolidado disponível; não é todo o extrato bancário._'+dica(itens);
     }
     if(c.tipo==='agenda') {
       const itens=l.filter(i=>{const q=new Date(i.quando);return Number.isFinite(q.getTime())&&iso(q)>=p.de&&iso(q)<=p.ate;}).sort((a,b)=>new Date(a.quando)-new Date(b.quando));
-      const linhas=itens.slice(0,8).map(i=>{const q=new Date(i.quando);return '• '+br(iso(q))+(i.temHora!==false?' '+q.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):'')+' — '+String(i.texto||'Compromisso').slice(0,150);});
-      return '*Agenda registrada — '+intervalo+'*\n'+(linhas.join('\n')||'Nenhum compromisso no período.')+(itens.length>8?'\n+'+(itens.length-8)+' registros.':'')+'\n_Agenda local; eventos não sincronizados podem estar ausentes._';
+      const linhas = itens.map((i) => {
+        const q = new Date(i.quando);
+        const quando = br(iso(q)) + (i.temHora !== false ? ' ' + q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ' · Sem horário');
+        const resumo = quando + ' — ' + String(i.texto || 'Compromisso').slice(0, 150);
+        return { resumo, detalhe: [resumo, i.local, i.repete ? 'Recorrência ' + i.repete : '', i.tipo === 'lembrete' && i.id ? 'Lembrete nº ' + i.id : ''].filter(Boolean).join('\n') };
+      });
+      guardar(linhas);
+      return '*Agenda registrada — '+intervalo+'*\n'+(linhas.slice(0, 8).map((i) => '• ' + i.resumo).join('\n')||'Nenhum compromisso no período.')+(itens.length>8?'\n+'+(itens.length-8)+' registros.':'')+'\n_Agenda local; eventos não sincronizados podem estar ausentes._'+dica(itens);
     }
     const itens=l.filter(i=>String(i.data)>=p.de&&String(i.data)<=p.ate).sort((a,b)=>String(a.data).localeCompare(String(b.data)));
     const completo=itens.every(i=>typeof i.valor==='number'&&Number.isFinite(i.valor));
-    const linhas=itens.slice(0,8).map(i=>'• '+br(i.data)+' — '+String(i.nome||'Conta').slice(0,80)+' — '+(typeof i.valor==='number'&&Number.isFinite(i.valor)?dinheiro(i.valor):'valor indisponível'));
-    return '*Contas em aberto — '+intervalo+'*\n'+(completo?dinheiro(itens.reduce((s,i)=>s+i.valor,0)):'Total indisponível')+' · '+itens.length+' registro(s).\n'+(linhas.join('\n')||'Nenhuma conta listada nesse período.')+(itens.length>8?'\n+'+(itens.length-8)+' registros.':'')+'\n_Lista do módulo de contas; faturas e financiamentos podem aparecer em separado._';
+    const linhas = itens.map((i) => {
+      const resumo = [i.nome || 'Conta', br(i.data), Number.isFinite(i.valor) ? dinheiro(i.valor) : 'Valor indisponível'].join(' · ');
+      return { resumo, detalhe: [resumo, i.n ? 'Conta nº ' + i.n : '', i.origem === 'chegou' ? 'Valor da fatura recebida' : 'Registro de contas da ponte'].filter(Boolean).join('\n') };
+    });
+    guardar(linhas);
+    return '*Contas em aberto — '+intervalo+'*\n'+(completo?dinheiro(itens.reduce((s,i)=>s+i.valor,0)):'Total indisponível')+' · '+itens.length+' registro(s).\n'+(linhas.slice(0, 8).map((i) => '• ' + i.resumo).join('\n')||'Nenhuma conta listada nesse período.')+(itens.length>8?'\n+'+(itens.length-8)+' registros.':'')+'\n_Lista do módulo de contas; faturas e financiamentos podem aparecer em separado._'+dica(itens);
   }
   return {consultar};
 }

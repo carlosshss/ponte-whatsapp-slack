@@ -721,7 +721,11 @@ function criarAgente(d) {
         continue;
       }
       if (m.type !== 'chat') continue;
-      const rapido = m.isForwarded || (m._data && m._data.isForwarded) ? null : respostaRapida(m.body);
+      if (!m.isForwarded && !m._data?.isForwarded && !m.hasQuotedMsg) {
+        const r = d.consultaLocal?.(m.body, 'meu:' + grupoId) || await d.lembreteNatural?.(m.body);
+        if (r) { tratadas.add(idDe(m)); await noGrupo(r, { citar: idDe(m) }); continue; }
+      }
+      const rapido = m.isForwarded || m._data?.isForwarded || m.hasQuotedMsg ? null : respostaRapida(m.body);
       if (rapido) {
         tratadas.add(idDe(m)); delete estado.perguntaRapida;
         if (rapido === 'reinicia') { await reiniciarPeloDono(); continue; }
@@ -730,14 +734,14 @@ function criarAgente(d) {
         continue;
       }
       // "reinicia": aplica a correção que a autocorreção deixou pronta (só com o ok do dono)
-      if (/^(reinicia|reiniciar|reinicie|pode reiniciar|reinicia a ponte|reiniciar a ponte)$/.test(u.normalizarOpcao(m.body).replace(/[?!.]+$/, '').trim())) {
+      if (!m.isForwarded && !m._data?.isForwarded && !m.hasQuotedMsg && /^(reinicia|reiniciar|reinicie|pode reiniciar|reinicia a ponte|reiniciar a ponte)$/.test(u.normalizarOpcao(m.body).replace(/[?!.]+$/, '').trim())) {
         tratadas.add(idDe(m));
         await reiniciarPeloDono();
         continue;
       }
       if (m.isForwarded || (m._data && m._data.isForwarded)) {
         // texto encaminhado não altera melhorias nem completa o cadastro de um produto
-        if (/^(?:(?:melhorias?|aplicar|descartar|cobra|cobrar|reabre|reabrir)\b|produto\s+\d+\s+)/.test(u.normalizarOpcao(m.body || ''))) { tratadas.add(idDe(m)); continue; }
+        if (/^(?:(?:melhorias?|aplicar|descartar|reinicia|reiniciar|reinicie|pode reiniciar|cobra|cobrar|reabre|reabrir)\b|produto\s+\d+\s+)/.test(u.normalizarOpcao(m.body || ''))) { tratadas.add(idDe(m)); continue; }
       }
       // Modo console (grupo "Meu" = painel): só o que é admin passa pela cadeia de comandos;
       // o resto vai para a IA, sem resposta enlatada de robô.
@@ -751,7 +755,7 @@ function criarAgente(d) {
         const comRascunho = Object.keys(estado.missoes).filter((ap) => estado.missoes[ap].aguardando && estado.missoes[ap].aguardando.rascunho);
         const nt = u.normalizarOpcao(m.body).replace(/[?!.]+$/, '').trim();
         const alvo = comRascunho.length === 1 ? comRascunho[0] : comRascunho.find((ap) => nt.startsWith(ap + ' '));
-        if (alvo && (u.ehAprovacao(nt.replace(alvo + ' ', '')) || /^(sim|pode|pode mandar|manda|envia)( ?\w*)?$/.test(nt.replace(alvo + ' ', '')))) {
+        if (alvo && !m.isForwarded && !m._data?.isForwarded && !m.hasQuotedMsg && (u.ehAprovacao(nt.replace(alvo + ' ', '')) || /^(sim|pode|pode mandar|manda|envia)( ?\w*)?$/.test(nt.replace(alvo + ' ', '')))) {
           tratadas.add(idDe(m));
           await enviarRascunho(alvo);
           continue;
@@ -887,6 +891,13 @@ function criarAgente(d) {
           ? '🎤 Não ouvi fala nesse áudio (o áudio continua no grupo). Mande de novo falando mais perto do microfone ou escreva o pedido.'
           : '🎤 Não consegui transcrever seu áudio (o áudio continua no grupo). Fale de novo mais perto do microfone ou escreva o pedido.';
       await noGrupo(texto);
+    }
+    for (const m of novas) {
+      if (!ehAudio(m) || tratadas.has(idDe(m)) || m.isForwarded || m._data?.isForwarded || m.hasQuotedMsg) continue;
+      const texto = transcricoes.get(idDe(m));
+      if (!texto) continue;
+      const r = d.consultaLocal?.(texto, 'meu:' + grupoId) || await d.lembreteNatural?.(texto);
+      if (r) { tratadas.add(idDe(m)); await noGrupo(r, { citar: idDe(m) }); }
     }
     const pendentes = new Set(novas.filter((m) => !tratadas.has(idDe(m))).map(idDe));
     if (!pendentes.size) return;

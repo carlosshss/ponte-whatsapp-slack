@@ -29,7 +29,8 @@ function destinoAtual() {
   const [aba, parte, id] = location.hash.slice(1).split('/');
   if (aba === 'busca') return ['busca', ''];
   if (!ABAS.some(([k]) => k === aba)) return ['hoje', ''];
-  const pedido = aba === 'melhorias' && ['historico','em-andamento'].includes(parte) && /^[1-9]\d*$/.test(id || '') ? id : '';
+  const aceitaRegistro = (aba === 'melhorias' && ['historico', 'em-andamento'].includes(parte)) || (aba === 'hoje' && parte === 'agenda');
+  const pedido = aceitaRegistro && /^[1-9]\d*$/.test(id || '') ? id : '';
   return [aba, DESTINOS[aba]?.includes(parte) ? parte : '', pedido];
 }
 const reais = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format;
@@ -120,6 +121,7 @@ function botao(rotulo, corpo, { classe = '', rota = '/api/acao', pergunta = '', 
       if (!csrf) return;
       const r = await api(rota, c);
       if (aoDar) aoDar();
+      if (rota === '/api/agenda') { await requisicaoAgenda; await carregarAgenda(); }
       avisar(r.texto || (rota === '/api/reiniciar' ? 'Reiniciando. Volte em uns 2 minutos.' : 'Feito.'));
       if (depois && location.hash === origem) location.hash = depois;
       await carregar();
@@ -218,7 +220,8 @@ function indicadoresHoje(d) {
     resumoArea('casa/lista', 'Lista de reposição', repor === null ? 'Não disponível' : quantidade(repor, 'item', 'itens'), 'Produtos acabando ou em falta'),
     resumoArea('hoje/agenda', 'Agenda', ag === null ? 'Não disponível' : quantidade(ag, 'registro', 'registros'), 'Próximos 8 dias · registros retornados'));
 }
-function abaHoje(d, parte) {
+function abaHoje(d, parte, id) {
+  if (parte === 'agenda') return abaAgenda(id);
   if (parte === 'tarefas') return abaTarefas(d);
   if (parte === 'documentos') return abaDocumentos(d);
   const n = d.hoje.length;
@@ -256,7 +259,7 @@ function abaHoje(d, parte) {
   inicioDia.setHours(0, 0, 0, 0);
   limite.setHours(0, 0, 0, 0);
   limite.setDate(limite.getDate() + 8);
-  const prox = [...d.compromissos.map((c) => ({ q: new Date(c.quando), t: c.texto, l: c.local, h: true })),
+  const prox = [...(d.compromissos || []).map((c) => ({ q: new Date(c.quando), t: c.texto, l: c.local, id: c.id, h: true, temHora: c.temHora !== false })),
     ...((d.dia && d.dia.contas && d.dia.contas.aPagar) || []).map((c) => ({ q: new Date(c.data + 'T12:00:00'), t: c.nome, valor: c.valor }))]
     .filter((x) => x.q >= (x.h ? agora.getTime() - 3600000 : inicioDia.getTime()) && x.q < limite).sort((a, b) => a.q - b.q);
   const dias = new Map();
@@ -270,8 +273,8 @@ function abaHoje(d, parte) {
     const dia = q.toDateString() === agora.toDateString() ? 'Hoje' : maiuscula(q.toLocaleDateString('pt-BR', { weekday: 'long' }));
     return el('div', { class: 'item' }, el('h3', {}, dia, el('time', { class: 'suave', datetime: q.toISOString() },
       q.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }))),
-    el('ul', {}, itens.map((x) => el('li', {}, x.h ? el('div', {}, el('div', { class: 'nome' }, x.t), el('div', { class: 'suave' },
-      [x.q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), x.l].filter(Boolean).join(' · ')))
+    el('ul', {}, itens.map((x) => el('li', {}, x.h ? atalho('hoje/agenda' + (x.id ? '/' + x.id : ''), [el('span', { class: 'nome' }, x.t), el('span', { class: 'suave' },
+      [x.temHora ? x.q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'Sem horário', x.l].filter(Boolean).join(' · '))], 'agenda-conta')
       : atalho('dinheiro/contas', [el('span', { class: 'nome' }, x.t), el('span', { class: 'suave' }, 'Vencimento · ' + reais(x.valor))], 'agenda-conta')))));
   })) : el('p', { class: 'estado-vazio' }, 'Nenhum compromisso ou conta a vencer no período.');
   const resumo = el('div', { class: 'resumo-hoje' }, el('div', {}, el('p', { class: 'chamada' }, n ? quantidade(n, 'pendência', 'pendências') : d.dia ? 'Nenhuma pendência registrada' : 'Dados indisponíveis'),
@@ -280,7 +283,7 @@ function abaHoje(d, parte) {
   return [cabecalho('Hoje', data), resumo, indicadoresHoje(d),
     secao('atalhos', 'Acesso rápido', el('div', { class: 'lista atalhos hoje-atalhos' }, atalhos.map(([href, marca, titulo]) =>
       atalho(href, [icone(marca), el('span', {}, titulo), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho')))),
-    el('div', { class: 'grade-hoje' }, pendencias, secao('agenda', 'Agenda dos próximos dias', agenda))];
+    el('div', { class: 'grade-hoje' }, pendencias, secao('agenda', 'Agenda dos próximos dias', agenda, atalho('hoje/agenda', 'Abrir agenda')))];
 }
 
 // ---------- Dinheiro ----------
@@ -1905,6 +1908,87 @@ function abaBusca() {
       b.resultados.length ? lista(b.resultados.map(r => el('article', { class: 'item linha' }, el('div', {}, etiqueta(r.tipo,'neutro'), el('div',{class:'nome'},r.titulo),el('div',{class:'suave'},r.detalhe)), el('button', {type:'button', onclick: () => abrirResultadoBusca(r)},'Abrir seção')))) : null)];
 }
 const ROTULO_TAREFA = { fila:'Na fila', rodando:'Processando', andamento:'Em andamento', pausada:'Pausada', fazendo:'Em desenvolvimento', debate:'Aguardando decisão', pronta:'Pronta', encerrado:'Processamento encerrado', parcial:'Resultado parcial', nao_executado:'Não executado', aguardando_autorizacao:'Aguardou autorização', interrompido:'Interrompido', falhou:'Falhou', cancelado:'Cancelado', cancelada:'Cancelada', aplicada:'Aplicada', descartada:'Descartada' };
+let agendaPainel = { itens: null, erro: false };
+let requisicaoAgenda = null;
+
+function carregarAgenda() {
+  if (requisicaoAgenda) return requisicaoAgenda;
+  const token = csrf;
+  const requisicao = api('/api/agenda').then((r) => {
+    if (csrf === token) agendaPainel = { itens: r.itens, erro: false };
+  }).catch((e) => {
+    if (csrf !== token) return;
+    if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
+    else agendaPainel = { ...agendaPainel, erro: true };
+  }).finally(() => {
+    if (requisicaoAgenda === requisicao) requisicaoAgenda = null;
+    if (D && csrf === token && destinoAtual().slice(0, 2).join('/') === 'hoje/agenda') {
+      desenhar({ navegar: !!destinoAtual()[2] && !document.activeElement?.closest('#conteudo') });
+    }
+  });
+  requisicaoAgenda = requisicao;
+  return requisicao;
+}
+
+function camposLembrete(item) {
+  const chave = 'agenda-' + (item?.id || 'novo');
+  const hoje = new Date();
+  const diaInicial = `${hoje.getFullYear()}-${doisDigitos(hoje.getMonth() + 1)}-${doisDigitos(hoje.getDate())}`;
+  const texto = !item && campo(chave + '-texto', 'input', { type: 'text', maxlength: 180, placeholder: 'Pagar a conta de luz' });
+  const dia = campo(chave + '-dia', 'input', { type: 'date', required: true });
+  const hora = campo(chave + '-hora', 'input', { type: 'time' });
+  if (!rascunhos.has(dia.dataset.foco)) dia.value = item?.dia || diaInicial;
+  if (!rascunhos.has(hora.dataset.foco)) hora.value = item?.hora || '';
+  const enviar = () => {
+    if (!dia.reportValidity() || !hora.reportValidity()) return null;
+    if (!item && !texto.value.trim()) { texto.focus(); avisar('Escreva o texto do lembrete.', true); return null; }
+    return item ? { acao: 'agendaMudar', id: item.id, revisao: item.revisao, dia: dia.value, hora: hora.value } :
+      { acao: 'agendaCriar', texto: texto.value, dia: dia.value, hora: hora.value };
+  };
+  return [
+    texto ? el('label', {}, 'Lembrar de', texto) : null,
+    el('div', { class: 'campos' }, el('label', {}, 'Dia', dia), el('label', {}, 'Horário (opcional)', hora)),
+    botao(item ? 'Salvar novo horário' : 'Criar lembrete', enviar, {
+      classe: 'on', chave: chave + '-salvar', rota: '/api/agenda',
+      aoDar: () => limparCampos(...[texto, dia, hora].filter(Boolean)),
+    }),
+  ];
+}
+
+function abaAgenda(id) {
+  const { itens, erro } = agendaPainel;
+  const rotulos = { lembrete: 'Lembrete', agendada: 'Mensagem agendada', aniversario: 'Aniversário', prazo: 'Prazo', manutencao: 'Manutenção' };
+  const cab = [cabecalho('Agenda', 'Compromissos e lembretes registrados na ponte.'),
+    el('div', { class: 'botoes' }, atalho('hoje', 'Voltar para Hoje'), id ? atalho('hoje/agenda', 'Ver todos') : null)];
+  const retry = el('button', { type: 'button', onclick: () => carregarAgenda() }, 'Tentar novamente');
+  if (!itens) return [...cab, erro ? el('div', { class: 'cartao' }, vazio('Não consegui carregar a agenda.'), retry) :
+    el('p', { class: 'suave', role: 'status' }, 'Carregando agenda…')];
+  const exibir = (i) => {
+    const data = i.dia ? i.dia.split('-').reverse().join('/') : 'Data indisponível';
+    const hora = i.tipo === 'lembrete' || i.tipo === 'agendada' ? i.hora || 'Sem horário' : '';
+    const metadados = [data, hora, i.local, i.repete ? 'Repete ' + i.repete : '', i.google ? 'Possui evento no Google Agenda' : ''].filter(Boolean);
+    const acao = { id: i.id, revisao: i.revisao };
+    return el('article', { class: 'item agenda-registro', id: 'agenda-registro-' + i.id, tabindex: '-1' },
+      el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.texto), etiqueta(rotulos[i.tipo] || 'Compromisso', 'neutro')),
+      el('p', { class: 'suave' }, metadados.join(' · ')),
+      i.tipo === 'lembrete' ? el('div', {}, el('div', { class: 'botoes' },
+        botao('Marcar como feito', { acao: 'agendaFeito', ...acao }, { rota: '/api/agenda' }),
+        botao('Cancelar lembrete', { acao: 'agendaCancelar', ...acao }, { rota: '/api/agenda', pergunta: 'Cancelar o lembrete “' + i.texto + '”?' })),
+      dobra('agenda-editar-' + i.id, 'Alterar dia ou horário', camposLembrete(i))) : null);
+  };
+  const aviso = erro ? el('div', { class: 'cartao' }, vazio('Não consegui atualizar a agenda. Os registros abaixo são da última leitura.'), retry) : null;
+  if (id) {
+    const item = itens.find((i) => String(i.id) === id);
+    return [...cab, aviso, item ? secao('agenda', 'Compromisso', exibir(item)) : vazio('Este compromisso saiu da agenda ou já foi concluído.')];
+  }
+  const linhas = itens.map((i) => ({
+    termo: [i.texto, i.local, i.dia, rotulos[i.tipo], String(i.id)].filter(Boolean).join(' '), tipo: i.tipo,
+    no: exibir(i),
+  }));
+  return [...cab, aviso, dobra('agenda-novo', 'Novo lembrete', el('div', { class: 'cartao' }, camposLembrete(null))),
+    secao('agenda', 'Compromissos', filtravel('agenda', 'Buscar por assunto, data ou local', [['', 'Todos os tipos'], ...Object.entries(rotulos)], linhas, 'lista', 'Nenhum compromisso registrado.', 'Nenhum compromisso corresponde aos filtros.', 'Filtrar por tipo'))];
+}
+
 function abaDocumentos(d) {
   const b=d.documentos, itens=b?.itens||[];
   const linhas=itens.map(i=>({termo:[i.titulo,i.tipo,i.formato,i.situacao,i.data].filter(Boolean).join(' '),tipo:i.tipo,
@@ -1990,6 +2074,7 @@ function atualizarCabecalho() {
 function dadosVisiveis(aba, parte) {
   const d = D;
   if (aba === 'busca') return buscaPainel;
+  if (aba === 'hoje' && parte === 'agenda') return agendaPainel;
   if (aba === 'hoje' && parte === 'tarefas') return d.tarefas;
   if (aba === 'hoje' && parte === 'documentos') return d.documentos;
   if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia];
@@ -2061,7 +2146,8 @@ function desenhar({ navegar = false } = {}) {
         return;
       }
     }
-    const alvo = parte && document.getElementById(parte + '-titulo');
+    const alvo = (aba === 'hoje' && parte === 'agenda' && id && document.getElementById('agenda-registro-' + id)) ||
+      (parte && document.getElementById(parte + '-titulo'));
     (alvo || principal.querySelector('h1'))?.focus({ preventScroll: true });
     if (alvo && aba === 'hoje') alvo.scrollIntoView({ block: 'start' });
     else scrollTo(0, 0);
@@ -2095,6 +2181,8 @@ function abrirLogin(msg, semSenha) {
   recado.className = '';
   recado.textContent = '';
   rascunhos.clear();
+  agendaPainel = { itens: null, erro: false };
+  requisicaoAgenda = null;
   buscaPainel = { q: '', situacao: 'inicial', resultados: [], total: 0 };
   abertos.clear();
   conversas.clear();
@@ -2119,6 +2207,7 @@ function carregar() {
     falhaLeitura = false;
     ultimaLeitura = new Date();
     desenhar({ navegar: primeira && !!destinoAtual()[1] });
+    if (destinoAtual().slice(0, 2).join('/') === 'hoje/agenda') carregarAgenda();
   }).catch((e) => {
     if (csrf !== token) return;
     if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
@@ -2143,7 +2232,11 @@ async function iniciar() {
     await carregar();
   } catch { mostrarErroInicial(iniciar); }
 }
-addEventListener('hashchange', () => { if (D && csrf) desenhar({ navegar: true }); });
+addEventListener('hashchange', () => {
+  if (!D || !csrf) return;
+  desenhar({ navegar: true });
+  if (destinoAtual().slice(0, 2).join('/') === 'hoje/agenda') carregarAgenda();
+});
 document.addEventListener('visibilitychange', () => {
   if (csrf && !emAcao && document.visibilityState === 'visible' && (!ultimaLeitura || Date.now() - ultimaLeitura > 60000)) carregar();
 });

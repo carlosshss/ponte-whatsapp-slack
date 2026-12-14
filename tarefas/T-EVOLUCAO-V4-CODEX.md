@@ -12,3 +12,11 @@ Base no GitHub em `f20e8b6`. Os commits desse ponto já incluem alterações de 
 Com a ponte parada, `node estado-disco.js verificar` valida as duas versões de estado. `node estado-disco.js recuperar --ponte-parada` instala a última versão válida e guarda o arquivo anterior antes da troca.
 
 A validação funcional e a operação no S20 ficam para a etapa seguinte, conforme solicitado.
+
+## Experiência no WhatsApp e agenda
+
+- W02/W03/W04: consultas locais nos dois números. `Quanto gastei hoje?`, `E ontem?`, `O que falta em casa?` e `Quanto posso gastar até o fim do mês?` usam os registros da Ponte. `Mais detalhes`, `página anterior` e `detalhe 2` consultam o resultado recente nesta conversa.
+- W05/W07: páginas do menu avançam e voltam. Opções acionadas repetidamente e avisos de lembretes que já mudaram recebem feedback explícito. Um encaminhamento não confirma operações no número de avisos.
+- M02/M06: a agenda em Hoje tem carregamento próprio. Lembretes podem ser criados, reagendados, concluídos ou cancelados no mesmo serviço usado pelo WhatsApp. Mensagens agendadas e outros tipos de compromisso aparecem para consulta. Cancelar o lembrete local mantém o evento existente no Google Agenda.
+
+Para a validação posterior, usar os dois números com texto e áudio, alternar consultas entre canais e conferir criação, alteração e conclusão do mesmo lembrete no painel.

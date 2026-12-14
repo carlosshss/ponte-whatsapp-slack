@@ -24,7 +24,7 @@ function conferirSenha(senha, reg) {
 }
 
 const fluxo = require('./fluxo');
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
+function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const catalogoDocumentos = require('./painel-documentos').criarCatalogo({base,estado});
   const PASTA = path.join(base, 'painel-web');
@@ -267,7 +267,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       opcoes: opcoes ? opcoes.catalogo() : [],
       banco: doBanco,
       compromissos: ((estado.compromissos && estado.compromissos.itens) || []).map((it) => (it.tipo === 'lembrete' && it.temHora === false && new Date(it.quando) < new Date() ? { ...it, quando: new Date().toISOString() } : it)) // sem horário e sem resposta: é de hoje
-        .filter((it) => new Date(it.quando) >= new Date(Date.now() - 3600000) && new Date(it.quando) < new Date(Date.now() + 8 * 86400000)).sort((a, b) => new Date(a.quando) - new Date(b.quando)).slice(0, 15).map((it) => ({ quando: it.quando, texto: String(it.texto).slice(0, 80), local: String(it.local || '').slice(0, 80), tipo: it.tipo })),
+        .filter((it) => new Date(it.quando) >= new Date(Date.now() - 3600000) && new Date(it.quando) < new Date(Date.now() + 8 * 86400000)).sort((a, b) => new Date(a.quando) - new Date(b.quando)).slice(0, 15).map((it) => ({ id: it.id, temHora: it.temHora, quando: it.quando, texto: String(it.texto).slice(0, 80), local: String(it.local || '').slice(0, 80), tipo: it.tipo })),
       melhorias, servidor, publicacoes, publicadorAtivo, publicacoesErro, tarefas: tarefasPainel(), documentos: catalogoDocumentos.listar(), metricasWhatsApp: require('./painel-trabalho').metricasWhatsApp(estado), entregaAvisos: entregaAvisos(),
       ias: iaStatus ? await iaStatus() : null,
       agentes: agentes ? agentes.listar() : [],
@@ -358,6 +358,19 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       res.on('close',()=>stream.destroy());return;
     }
     if (url.pathname === '/api/busca' && req.method === 'GET') return json(res, 200, buscarPainel(url.searchParams.get('q')));
+    if (url.pathname === '/api/agenda' && req.method === 'GET') {
+      if (!agenda) return json(res, 503, { erro: 'Agenda indisponível.' });
+      return json(res, 200, { itens: agenda.listar() });
+    }
+    if (url.pathname === '/api/agenda' && req.method === 'POST') {
+      if (!agenda) return json(res, 503, { erro: 'Agenda indisponível.' });
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      let c;
+      try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      if (!c || typeof c.acao !== 'string') return json(res, 400, { erro: 'Ação de agenda inválida.' });
+      const r = await agenda.acao(c);
+      return json(res, r?.ok ? 200 : 400, r?.ok ? r : { erro: r?.texto || 'Agenda indisponível.' });
+    }
     if (url.pathname === '/api/dados' && req.method === 'GET') return json(res, 200, await dados(Object.fromEntries(url.searchParams)));
     if (url.pathname === '/api/agentes/log' && req.method === 'GET') {
       if (!agentes) return json(res, 503, { erro: 'agentes indisponíveis' });

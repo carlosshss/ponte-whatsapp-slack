@@ -287,10 +287,11 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     if (!todos.length) return comVolta(T.vazio || 'Nada aqui agora.', T.pai || 'principal');
     const fixos = k === 'principal' ? [] : [...(T.pai ? [v('⬅️ Voltar', T.pai)] : []), v(VOLTA, 'principal')];
     const divide = todos.length > MAX - fixos.length;
-    const por = MAX - fixos.length - (divide ? 1 : 0);
+    const por = MAX - fixos.length - (divide ? 2 : 0);
     const parte = todos.slice(pagina * por, (pagina + 1) * por);
-    if (!parte.length) return abrir(id); // a lista encolheu desde o último toque
-    if (divide) parte.push((pagina + 1) * por < todos.length ? { texto: '➡️ Ver mais', tela: id, pagina: pagina + 1 } : { texto: '⏮️ Voltar ao começo', tela: id, pagina: 0 });
+    if (!parte.length) return abrir(id);
+    if (divide && pagina > 0) parte.push({ texto: '⬅️ Página anterior', tela: id, pagina: pagina - 1 });
+    if (divide && (pagina + 1) * por < todos.length) parte.push({ texto: '➡️ Próxima página', tela: id, pagina: pagina + 1 });
     return (await tela(aviso + tituloDe(id) + (pagina ? ` (${pagina + 1})` : ''), [...parte, ...fixos], id)) ? true : FORA;
   }
 
@@ -300,7 +301,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     const opcoes = k === 'principal' ? [v(VOLTA, 'principal'), v('💰 Dinheiro', 'dinheiro')] : [v('⬅️ ' + curto(tituloDe(id).replace(/^[^\p{L}]+/u, ''), 60), id), v(VOLTA, 'principal')];
     const limpo = String(texto).replace(/[*_]/g, '');
     if (limpo.length <= TITULO_MAX && limpo.split('\n').length <= 4 && !/https?:\/\//.test(limpo)) return (await tela(limpo, opcoes, id)) ? true : texto;
-    return { texto, depois: () => tela('E agora?', opcoes, id) };
+    return texto + '\n\nPara abrir outra opção, escreva *menu*.';
   }
 
   // ---------------------------------------------------------------- pedidos em passos
@@ -314,7 +315,10 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     limite: { pai: 'acertar', passos: [['cat', 'lista', 'Limite para quê?', GASTOS], ['valor', 'valor', 'Até quanto por mês?', [200, 300, 500, 800, 1000, 1500]]], resumo: (d) => `Avisar quando ${d.cat} passar de ${brl(d.valor)} no mês?`, fim: (d) => cmd(`limite ${d.cat} ${valor(d.valor)}`) },
     conta: { pai: 'contas', passos: [['nome', 'texto', 'Qual é o nome? Ex.: Seguro'], ['valor', 'valor', 'Qual é o valor?', [50, 100, 150, 200, 300, 500, 1000]], ['diaMes', 'diaMes', 'Que dia do mês?'], ['repete', 'lista', 'Repete?', [['🔁 Todo mês', 'sim'], ['Só uma vez', 'nao']]]], resumo: (d) => `${d.tipo === 'entrada' ? 'Nova entrada' : 'Nova conta'}: ${d.nome}, ${brl(d.valor)}, dia ${d.diaMes}, ${d.repete === 'sim' ? 'todo mês' : 'só uma vez'}. Está certo?`, fim: (d) => f.novaConta({ tipo: d.tipo, nome: d.nome, valor: d.valor, dia: d.diaMes, repete: d.repete === 'sim' }) },
     lembrete: { pai: 'agenda', passos: [['dia', 'dia', 'Que dia?'], ['hora', 'horaLivre', 'Quer pôr um horário?'], ['nome', 'texto', 'Lembrar de quê?']], resumo: (d) => `Lembrar em ${br(d.dia)}: ${curto(d.nome, 110)}?\n${d.hora ? `Aviso de hora em hora, só até as ${d.hora}.` : 'Aviso de hora em hora até você dizer que fez, mudar o dia ou cancelar.'}`, fim: (d) => f.extra('compromissos', `lembra ${quando(d)} ${d.nome}`) },
-    mudarLembrete: { pai: 'agenda', passos: [['dia', 'dia', 'Para que dia?']], fim: (d) => f.extra('compromissos', `muda lembrete ${d.id} ${br(d.dia)}`) },
+    mudarLembrete: { pai: 'agenda', passos: [['dia', 'dia', 'Para que dia?']], fim: (d) => {
+      if (d.revisao && !f.lembreteVigente?.(d.id, d.revisao)) return '⚠️ O lembrete mudou. Abra a agenda e confira o horário atual.';
+      return f.extra('compromissos', `muda lembrete ${d.id} ${br(d.dia)}`);
+    } },
     mensagem: { pai: 'agenda', passos: [['dia', 'dia', 'Que dia eu mando?'], ['hora', 'hora', 'Que horas?'], ['nome', 'texto', 'Qual é a mensagem?']], resumo: (d) => `Mandar para ${d.para} em ${quando(d)}: "${d.nome}"?`, fim: (d) => f.extra('compromissos', `agendar ${d.para} ${quando(d)} ${d.nome}`) },
     local: { pai: 'agenda', passos: [['nome', 'texto', 'Qual é o endereço?']], resumo: (d) => `Usar o endereço ${d.nome}?`, fim: (d) => f.extra('compromissos', `local ${d.id} ${d.nome}`) },
     aniversario: { pai: 'agenda', passos: [['nome', 'texto', 'De quem é o aniversário?'], ['dia', 'data', 'Em que mês?']], resumo: (d) => `Aniversário de ${d.nome} em ${diaMes(d.dia)}, todo ano?`, fim: (d) => f.extra('compromissos', `aniversario ${d.nome} ${diaMes(d.dia)}`) },
@@ -591,6 +595,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     if (T.quem && T.quem !== quem) return '⛔ Essa opção não pertence a esta conversa. Nada foi feito.';
     if (Date.now() > prazoDe(T)) return comVolta('⌛ Esse pedido venceu (foi mostrado há tempo demais). Nada foi feito. Abra o menu de novo.', T.origem);
     const a = T.mapa[opcao];
+    if (T.opcoesUsadas?.includes(opcao)) return 'Essa opção já foi usada. Escreva *menu* para abrir outra.';
     // confirmação de antes de um pedido em passos: não executa nem joga o pedido fora
     if (M.form && T.conf) return abrirPedido('👆 ');
     if (T.conf) {
@@ -655,8 +660,14 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       const antes = seqCorte; const r = await f.corte(...a.args);
       return antes === seqCorte ? entregar(r, 'corte') : true;
     }
-    if (a.fn) return entregar(await f[a.fn](...(a.args || [])), a.volta || T.origem);
-    return entregar(await cmd(a.cmd), a.volta || T.origem);
+    if (a.fn || a.cmd) {
+      if (Date.now() - T.em > PRAZO_CONFIRMA) return 'Essa opção ficou antiga. Abra o menu novamente.';
+      (T.opcoesUsadas ||= []).push(opcao);
+      salvarEstado();
+      const r = a.fn ? await f[a.fn](...(a.args || [])) : await cmd(a.cmd);
+      return entregar(r, a.volta || T.origem);
+    }
+    return null;
   }
 
   /**
@@ -769,10 +780,10 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
   }
 
   /** Tocou em "Mudar o dia" num aviso de lembrete. */
-  function mudarLembrete({ id, texto: t }) {
+  function mudarLembrete({ id, texto: t, revisao }) {
     esquecerFormInvalido();
     if (M.form) return abrirPedido('👆 Termine ou cancele este pedido antes de mudar o lembrete. ');
-    return iniciarForm('mudarLembrete', { id }, `"${curto(t, 100)}": `);
+    return iniciarForm('mudarLembrete', { id, revisao }, `"${curto(t, 100)}": `);
   }
 
   return { perguntouCorte: () => { seqCorte++; }, mudarLembrete, abrir, tocar, texto, foto, naoEntendi, telas: TELAS, formularios: FORMS };

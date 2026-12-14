@@ -379,7 +379,9 @@ function consultaWhatsApp(texto, origem = null) {
   consultasWhatsApp ||= require('./consultas-whatsapp').criarConsultas({
     gastos: () => estado.extras?.gastos,
     agenda: () => estado.compromissos?.itens,
-    contas: () => contas?.doPainel()?.aPagar,
+    contas: () => contas?.contasEmAberto(),
+    estoque: () => extras?.listaEstoque(),
+    livre: () => contas?.textoLivre(),
   });
   return consultasWhatsApp.consultar(texto, origem);
 }
@@ -1813,6 +1815,8 @@ async function iniciarSlack() {
     reiniciar: (motivo) => { log(`Reinício pedido no grupo: ${motivo}`); reiniciarSeguro(motivo, (t) => agente.avisarNoGrupo(t)); },
     statusExtra,
     comandoGrupo: comandoGrupoReal,
+    consultaLocal: consultaWhatsApp,
+    lembreteNatural: (texto) => compromissos?.lembreteNatural(texto),
     melhoriasAbertas: () => (melhorias ? melhorias.abertas() : []),
     aoVotarNoGrupo: async (opcao, perguntarNoGrupo) => {
       if (u.normalizarOpcao(opcao) === 'reiniciar agora') return agente.reiniciarPeloDono().then(() => true);
@@ -1934,6 +1938,9 @@ async function iniciarSlack() {
     aoReceber: async (msg, responderDireto) => {
       if (!responderDireto.autorizado()) return null;
       const corpo = String(msg.body || '').trim();
+      if (msg.isForwarded || msg._data?.isForwarded) {
+        return 'Recebi o encaminhamento. Para pedir uma ação, escreva o pedido em uma nova mensagem e cite o encaminhamento como referência.';
+      }
       if (cfg.avisosOperacoes === true && agente && ['image','document'].includes(msg.type)) {
         const pedido = require('./anexos-diretos').interpretarLegenda(corpo);
         if (pedido) {
@@ -1982,10 +1989,12 @@ async function iniciarSlack() {
         const pesquisa = await agente.comandoPesquisaDireta(require('./intencoes').traduzir(texto) || texto, responderDireto.origemPesquisa);
         if (pesquisa) return pesquisa;
       }
-      if (menu) { const rt = await menu.texto(texto, responderDireto.origemPesquisa); if (rt) return anotar(rt); } // "oi" abre o menu; ou é a resposta que um passo do menu espera
-      if (/^(melhorias?|fazer|aplicar|descartar|pensar)(\s|$)/.test(u.normalizarOpcao(texto))) return '🛠️ As melhorias agora ficam no grupo *Meu* e no painel. Escreva por lá.';
       const consultaPeriodo = consultaWhatsApp(texto, responderDireto.origemPesquisa);
       if (consultaPeriodo) return consultaPeriodo;
+      const lembrete = await compromissos?.lembreteNatural(texto);
+      if (lembrete) return lembrete;
+      if (menu) { const rt = await menu.texto(texto, responderDireto.origemPesquisa); if (rt) return anotar(rt); } // "oi" abre o menu; ou é a resposta que um passo do menu espera
+      if (/^(melhorias?|fazer|aplicar|descartar|pensar)(\s|$)/.test(u.normalizarOpcao(texto))) return '🛠️ As melhorias agora ficam no grupo *Meu* e no painel. Escreva por lá.';
       const cmd = await comandoGrupoTeste(texto);
       if (cmd === true) return null; // o comando já respondeu por conta própria
       if (cmd) return anotar(cmd);
@@ -2129,6 +2138,7 @@ async function iniciarSlack() {
         estado, salvarEstado, extras, mercado, contas, banco, financas, busca,
         problemas: () => (google && google.recusado() ? [{ titulo: 'O Google cancelou a autorização', texto: 'Sem ela não leio os e-mails da Caixa nem as faturas, e não uso a agenda.' }] : []),
       }),
+      agenda: { listar: () => compromissos?.agendaPainel() || [], acao: (c) => compromissos?.acaoPainel(c) },
       tiposAvisos: require('./avisos').TIPOS,
       entregaAvisos: () => avisos?.resumoEntrega() || null,
       iaStatus: () => (statusIA ? statusIA.dados() : null), aoMudarIA: (modo) => (statusIA ? statusIA.mudar(modo) : null),
@@ -2417,6 +2427,7 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
       fotoProduto: (msg) => mercado.registrarFoto(msg, ''),
       fotoNota: (msg) => mercado.registrarNota(msg, ''),
       // texto livre vai direto a quem cuida dele, sem passar pelo tradutor de frases ("lembra amanhã cortar o cabelo" não é pedido de corte)
+      lembreteVigente: (id, versao) => compromissos?.vigente(id, versao),
       extra: (quem, texto) => ({ compromissos, extras, ofertas, mercado })[quem].comando(texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim(), texto.trim()),
     },
   });

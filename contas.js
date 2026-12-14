@@ -516,6 +516,12 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     if (r && r.mudou) await enviar(`🏠 Financiamento atualizado: parcela de ${r.ult ? brl(r.ult.valor) + ' em ' + dm(r.ult.data) : 'nova'} paga. Saldo devedor ${r.f.saldoDevedor == null ? '?' : brl(r.f.saldoDevedor)}; faltam ${r.f.aVencer} de ${r.f.total}.${r.acertou}`);
   }
 
+  function contasEmAberto() {
+    gerarFixos();
+    return C.lanc.filter((l) => l.tipo === 'despesa' && !l.pago && !noCartao(l))
+      .map((l) => ({ n: l.n, nome: l.nome, valor: l.valor, data: l.data, origem: origemDe(l) }));
+  }
+
   const achar = (n) => C.lanc.find((l) => l.n === Number(n));
 
   // ---------- renda do mês (regra do dono: só salário/bonificação da Viacredi e o VR do RecargaPay) ----------
@@ -663,7 +669,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     return null;
   }
 
-  return { doPainel, projecao, textoProjecao, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
+  return { doPainel, contasEmAberto, projecao, textoProjecao, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
 }
 
 module.exports = { criarContas, lerFaturaCelesc };
