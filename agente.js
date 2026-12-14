@@ -2378,14 +2378,16 @@ ${descreverPerfis()}`);
       const situacao = m.pausada ? 'pausada' : m.aguardando ? 'decisao' : m.esperaLimite ? 'limite' : 'ativa';
       const revisao = require('node:crypto').createHash('sha256')
         .update(JSON.stringify([apelido, m.ate, situacao, m.aguardando?.desde, m.origem])).digest('hex');
-      return [{ apelido, situacao, origem: origemDe(m), ate: m.ate, revisao, ...(situacao === 'decisao' ? { pergunta: String(m.aguardando.texto || '').slice(0, 600) } : {}) }];
+      return [{ apelido, situacao, origem: origemDe(m), ate: m.ate, revisao, ...(situacao === 'decisao' ? { pergunta: String(m.aguardando.texto || '').slice(0, 600), simNao: !!(m.aguardando.rascunho || m.aguardando.envio) } : {}) }];
     });
   }
 
-  async function acaoConversaPainel({ apelido, revisao, acao }) {
+  async function acaoConversaPainel({ apelido, revisao, acao, texto }) {
     const atual = painelConversas().find((m) => m.apelido === apelido);
     if (!atual || atual.revisao !== revisao) return { ok: false, texto: 'O atendimento mudou. Atualize a lista antes de continuar.' };
     if ((acao === 'aprovar' || acao === 'recusar') && atual.situacao === 'decisao') return { ok: true, texto: peloMenu.decidir(apelido, estado.missoes[apelido].aguardando.desde, acao === 'aprovar' ? 'sim' : 'não') };
+    const dito = String(texto || '').trim().slice(0, 1000);
+    if (acao === 'responder' && atual.situacao === 'decisao' && dito) return { ok: true, texto: peloMenu.decidir(apelido, estado.missoes[apelido].aguardando.desde, dito) };
     if (acao === 'pausar' && atual.situacao !== 'pausada') return { ok: true, texto: peloMenu.pausar(apelido) };
     if (acao === 'continuar' && atual.situacao === 'pausada') return { ok: true, texto: peloMenu.continuar(apelido, 'painel') };
     if (acao === 'encerrar') return { ok: true, texto: await peloMenu.encerrar(apelido) };

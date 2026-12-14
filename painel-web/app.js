@@ -2,7 +2,7 @@
 // Todo texto vindo da ponte entra por textContent (nunca innerHTML): nomes de produtos vêm da internet/OCR.
 const raiz = document.getElementById('raiz'), recado = document.getElementById('recado');
 let csrf = '', D = null, emAcao = false, acessoRemotoAtivo = false;
-const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['melhorias', '✧', 'Melhorias'], ['chat', '💬', 'Chat'], ['arvore', '🌳', 'Árvore'], ['robo', '⚙︎', 'Robô']];
+const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['melhorias', '✧', 'Melhorias'], ['chat', '💬', 'Chat'], ['arvore', '🌳', 'Publicações'], ['robo', '⚙︎', 'Robô']];
 // Tema do painel: 'auto' segue o sistema; 'claro' e 'escuro' fixam a escolha do dono.
 const TEMAS = [['auto', 'Automático', '◐'], ['claro', 'Claro', '☀'], ['escuro', 'Escuro', '☾']];
 function temaSalvo() {
@@ -290,7 +290,7 @@ function resumoArea(destino, titulo, valor, detalhe, acento = '') {
 }
 function indicadoresHoje(d) {
   const c = d.dia?.contas, estoque = d.dia?.estoque;
-  const emAberto = Array.isArray(c?.aPagar) ? [...(c.atrasadas || []), ...c.aPagar] : c?.aPagar;
+  const emAberto = c?.aPagar;
   const aberto = totalConhecido(emAberto), saldo = d.dia?.livre?.conta;
   const livre = numeroDisponivel(saldo) ? Math.max(0, saldo) : null;
   const repor = Array.isArray(estoque) ? estoque.filter(estoqueEmFalta).length : null;
@@ -298,9 +298,9 @@ function indicadoresHoje(d) {
   return el('div', { class: 'resumo-areas', 'aria-label': 'Visão das áreas' },
     resumoArea('dinheiro/banco', 'Saldo livre em conta corrente', numeroDisponivel(livre) ? reais(livre) : 'Não disponível',
       'Última leitura do saldo em conta · sem reservas ou previsões'),
-    resumoArea('dinheiro/contas', 'Contas em aberto', aberto === null ? 'Não disponível' : reais(aberto), Array.isArray(c?.aPagar) ? quantidade(emAberto.length, 'conta', 'contas') + (c.atrasadas?.length ? ' · ' + c.atrasadas.length + ' de meses anteriores' : '') : 'Sem leitura das contas'),
+    resumoArea('dinheiro/contas', 'Contas em aberto', aberto === null ? 'Não disponível' : reais(aberto), Array.isArray(c?.aPagar) ? quantidade(emAberto.length, 'conta', 'contas') + (c.atrasadas?.length ? ' · ' + c.atrasadas.length + ' antigas sem marcação' : '') : 'Sem leitura das contas'),
     resumoArea('casa/lista', 'Lista de reposição', repor === null ? 'Não disponível' : quantidade(repor, 'item', 'itens'), 'Produtos acabando ou em falta'),
-    resumoArea('hoje/agenda', 'Agenda', ag === null ? 'Não disponível' : quantidade(ag, 'registro', 'registros'), 'Próximos 8 dias · registros retornados'));
+    resumoArea('hoje/agenda', 'Agenda', ag === null ? 'Não disponível' : quantidade(ag, 'registro', 'registros'), 'Próximos 8 dias'));
 }
 function abaHoje(d, parte, id) {
   if (parte === 'agenda') return abaAgenda(id);
@@ -672,6 +672,19 @@ function blocoGastos(d) {
   }
   return o;
 }
+/** Meses que já passaram: escolher o mês, marcar ou desfazer o pagamento de cada lançamento. */
+function conferirMeses(c) {
+  const meses = c.anteriores.map((a) => a.mes), aberto = c.atrasadas?.length ? c.atrasadas[c.atrasadas.length - 1].data.slice(0, 7) : meses[0];
+  const mes = meses.includes(rascunhos.get('conf-mes')) ? rascunhos.get('conf-mes') : meses.includes(aberto) ? aberto : meses[0];
+  const itens = c.anteriores.find((a) => a.mes === mes).itens, abertas = itens.filter((l) => !l.pago && l.tipo === 'despesa');
+  return el('section', {}, el('h2', {}, 'Conferir meses anteriores'),
+    el('div', { class: 'botoes' }, meses.map((m) => el('button', { type: 'button', class: m === mes ? 'on' : 'bt', 'aria-pressed': String(m === mes), 'data-foco': 'conf-' + m, onclick: () => { rascunhos.set('conf-mes', m); desenhar(); } }, maiuscula(nomeMes(m))))),
+    el('p', { class: 'suave' }, abertas.length ? quantidade(abertas.length, 'conta sem marcar como paga.', 'contas sem marcar como pagas.') : 'Tudo marcado neste mês.'),
+    abertas.length > 1 ? el('div', { class: 'botoes' }, botao('Marcar todas como pagas', { acao: 'quitarMes', mes }, { pergunta: 'Marcar as ' + abertas.length + ' contas de ' + nomeMes(mes) + ' como pagas?' })) : null,
+    lista(itens.map((l) => el('div', { class: 'conta-com-acoes' },
+      linkConta(l, l.tipo === 'entrada' ? l.valor : -l.valor, 'dia ' + diaMes(l.data) + ' · ' + (l.pago ? (l.tipo === 'entrada' ? 'recebida' : 'paga') : 'em aberto')),
+      botao(l.pago ? 'Desfazer' : l.tipo === 'entrada' ? 'Recebi' : 'Paguei', { acao: l.pago ? 'naoPagar' : 'pagar', id: l.n }, { classe: l.pago ? 'leve' : 'on', rotuloLongo: (l.pago ? 'Desfazer ' : 'Marcar ') + l.nome })))));
+}
 function abaDinheiro(d) {
   const c = d.dia && d.dia.contas, o = [el('h1', {}, 'Dinheiro'), el('p', { class: 'suave' }, maiuscula(nomeMes(d.resumo.mes)))];
   let blocoMes = null;
@@ -740,10 +753,10 @@ function abaDinheiro(d) {
       dobra('dinheiro-composicao','Ver contas, faturas e parcelas descontadas',composicao)));
   }
   if (c && Array.isArray(c.aPagar)) {
-    const itens = [...(c.atrasadas || []), ...c.aPagar], total = totalConhecido(itens);
+    const itens = c.aPagar, total = totalConhecido(itens);
     o.push(el('h2', {}, 'O que falta pagar'), el('div', { class: 'cartao' },
       el('div', { class: 'linha' }, el('strong', {}, quantidade(itens.length, 'conta', 'contas') + ' em aberto'), el('strong', {}, total === null ? 'Não disponível' : reais(total))),
-      c.atrasadas?.length ? el('p', { class: 'suave' }, quantidade(c.atrasadas.length, 'é de meses anteriores', 'são de meses anteriores') + '.') : null,
+      c.atrasadas?.length ? el('p', { class: 'suave' }, quantidade(c.atrasadas.length, 'conta antiga', 'contas antigas') + ' sem marcação, fora desta soma.') : null,
       el('p', { class: 'suave' }, 'Faturas do cartão e parcelas aparecem separadas, logo abaixo.'), atalho('dinheiro/contas', 'Ver e marcar como pagas')));
   }
   if (blocoMes) o.push(el('h2', {}, 'Como o mês fecha'), blocoMes);
@@ -754,9 +767,7 @@ function abaDinheiro(d) {
       linkConta(l,rot==='Recebi'?l.valor:-l.valor,'dia '+diaMes(l.data)+(ORIGEM[l.origem]?' · '+ORIGEM[l.origem]:'')),
       botao(rot,{acao:'pagar',id:l.n},{classe:'on',rotuloLongo:rot+': '+l.nome}));
     if (c.cartoes) o.push(...blocoCartoes(c.cartoes));
-    if (c.atrasadas?.length) o.push(el('h2', {}, 'Atrasadas de meses anteriores'),
-      el('p', { class: 'suave' }, quantidade(c.atrasadas.length, 'conta', 'contas') + (numeroDisponivel(totalConhecido(c.atrasadas)) ? ' · ' + reais(totalConhecido(c.atrasadas)) : '') + '. Toque em Paguei nas que já foram pagas.'),
-      lista(c.atrasadas.map((l) => conta(l, 'Paguei'))));
+    if (c.anteriores?.length) o.push(conferirMeses(c));
     o.push(el('h2', {}, 'Contas a pagar'));
     if (c.aPagar.length) {
       const hoje = new Date(), iso = hoje.getFullYear()+'-'+doisDigitos(hoje.getMonth()+1)+'-'+doisDigitos(hoje.getDate());
@@ -1109,8 +1120,8 @@ function abaCasa(d, parte, id) {
   const casa = x.contasCasa || null;
   const pagina = parte || 'resumo';
   const pedidos = casa ? (casa.faltando || []).length + (casa.recebidas || []).length : 0;
-  const nav = subsecoes('casa', pagina, [['resumo','Visão geral'], ['lista', 'Lista de compras', estoque.filter(estoqueEmFalta).length],
-    ['faturas', 'Faturas da casa', pedidos], ['estoque', 'Estoque'], ['precos', 'Preços online'], ['ofertas', 'Ofertas locais'], ['carrinho', 'Carrinho'], ['encomendas', 'Encomendas'], ['compras', 'Histórico'], ['bem-estar','Bem-estar']]);
+  const nav = subsecoes('casa', pagina, [['resumo','Visão geral'], 
+    ['faturas', 'Faturas da casa', pedidos], ['estoque', 'Estoque e lista', estoque.filter(estoqueEmFalta).length], ['ofertas', 'Ofertas locais'], ['carrinho', 'Carrinho'], ['encomendas', 'Encomendas'], ['compras', 'Histórico'], ['bem-estar','Bem-estar']]);
   nav.classList.add('casa-nav');
   const o = [cabecalho('Casa','Estoque, reposição, contas domésticas e compras.'), nav];
   if (pagina === 'resumo') return [...o,...resumoCasa(d)];
@@ -1130,7 +1141,7 @@ function abaCasa(d, parte, id) {
   if (pagina === 'precos') return [...o, precosDaCasa(estoque, precos, avisosDeCasa(d))];
   if (pagina === 'faturas') return [...o, faturasDaCasa(casa)];
   if (pagina === 'lista') return [...o, listaDaCasa(estoque, local.ofertas, precos)];
-  o.push(estoqueDaCasa(estoque, precos));
+  o.push(el('div', { class: 'botoes' }, atalho('casa/lista', 'Lista para levar ao mercado', 'bt'), atalho('casa/precos', 'Preços online', 'bt')), estoqueDaCasa(estoque, precos));
   return o;
 }
 
@@ -2045,12 +2056,13 @@ function abaArvore(d) {
   const pedidos = melhorias.map((m) => ({ termo: [m.id, m.titulo, m.texto, ESTADO_MELHORIA_REAL[m.estado]].filter(Boolean).join(' '),
     tipo: ['aplicada', 'descartada'].includes(m.estado) ? 'encerradas' : 'ativas', no: galhoArvore(m) }));
   const conta = (t) => (a?.itens || []).filter((p) => tipoPub(p) === t).length;
-  return [cabecalho('Desenvolvimento e publicação', 'Acompanhe cada mudança, da fila até entrar no ar. Atualiza sozinho.'),
+  return [cabecalho('Publicações', 'Acompanhe cada mudança, da fila até entrar no ar. Atualiza sozinho.'),
     secao('publicacoes', 'Publicações', !a || a.erro ? el('p', { class: a?.erro ? 'erro' : 'suave' }, a?.erro ? 'Não consegui ler a fila de publicação.' : 'Lendo a fila de publicação…') : [
       agoraPublicacao(a),
       el('div', { class: 'resumo-areas pub-contas' }, [[conta('ativas'), 'Em andamento'], [conta('aguardando'), 'Esperando seu ok'], [conta('problemas'), 'Não subiram'], [conta('publicadas'), 'No ar']].map(([n, t]) => el('div', { class: 'cartao' }, el('p', { class: 'suave' }, t), el('strong', { class: 'g' }, n)))),
       filtravel('publicacoes', 'Buscar mudança, agente ou versão', [['', 'Todas'], ['ativas', 'Em andamento'], ['aguardando', 'Esperando seu ok'], ['problemas', 'Não subiram'], ['publicadas', 'No ar']],
         a.itens.map((p) => ({ termo: [p.id, p.quem, quemPub(p.quem), p.titulo, rotuloPub(p), p.commit].filter(Boolean).join(' '), tipo: tipoPub(p), no: galhoPublicacao(p) })), 'arvore', 'Nenhuma publicação registrada.', 'Nenhuma publicação corresponde aos filtros.')]),
+    a?.rejeitadas?.length ? dobra('pub-rejeitadas', 'Rejeitadas e substituídas (' + a.rejeitadas.length + ')', lista(a.rejeitadas.map((p) => el('article', { class: 'item' }, el('strong', {}, p.titulo), el('p', { class: 'suave quebra' }, [quemPub(p.quem), p.commit, p.texto].filter(Boolean).join(' · ')))))) : null,
     secao('arvore', 'Pedidos de melhoria', filtravel('arvore-pedidos', 'Buscar pedido', [['', 'Todos'], ['ativas', 'Em andamento'], ['encerradas', 'Encerrados']], pedidos, 'arvore', 'Nenhum pedido registrado.', 'Nenhum pedido corresponde aos filtros.'))];
 }
 
@@ -2428,11 +2440,13 @@ function abaIntegracoes(d) {
       el('code', {}, 'node google.js autorizar'), el('br'), el('code', {}, 'node google.js revogar')));
 }
 
+const ROTA_LEGIVEL = { '/api/login': 'Entrada no painel', '/api/sair': 'Saída do painel', '/api/reautenticar': 'Confirmação de senha', '/api/acao': 'Ação no painel', '/api/conversas': 'Atendimento', '/api/notificacoes': 'Notificações', '/api/senha': 'Troca de senha', '/api/chat': 'Chat', '/api/acesso-remoto/desligar': 'Desligar acesso de fora' };
+const resultadoLegivel = (n) => (n < 400 ? 'deu certo' : n === 401 ? 'senha recusada' : n === 403 ? 'sem permissão' : n === 429 ? 'muitas tentativas' : n < 500 ? 'recusado' : 'erro');
 function abaAuditoria(d) {
   const linhas = (d.auditoria || []).map((i) => ({
     termo: [i.rota, i.id, i.resultado, i.pedido].join(' '), tipo: i.resultado >= 400 ? 'falhas' : 'sucesso',
     no: el('article', { class: 'item' },
-      el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.rota), etiqueta('HTTP ' + i.resultado, i.resultado >= 400 ? 'aviso' : 'neutro')),
+      el('div', { class: 'linha' }, el('strong', { class: 'nome' }, ROTA_LEGIVEL[i.rota] || i.rota), etiqueta(resultadoLegivel(i.resultado), i.resultado >= 400 ? 'aviso' : 'neutro')),
       el('p', { class: 'suave' }, [quandoLeitura(i.em), i.duracaoMs + ' ms', i.id].join(' · ')),
       i.pedido ? atalho('hoje/tarefas/' + i.pedido, 'Abrir ' + i.pedido) : null),
   }));
@@ -2533,7 +2547,7 @@ function abaAutorizacoes(d) {
 
 function abaRobo(d, parte) {
   const o = [cabecalho('Robô'), subsecoes('robo', parte || 'conexao', [['conexao', 'Visão geral'], ['preferencias', 'Preferências'], ['diagnostico', 'Diagnóstico'], ['desempenho','Desempenho'], ['notificacoes','Notificações'], ['integracoes','Integrações'], ['auditoria','Auditoria'], ['autorizacoes','Autorizações'], ['memoria','Memória']])];
-  if (parte === 'preferencias') return [...o, preferenciasRobo(d)];
+  if (parte === 'preferencias') return [...o, secao('tema', 'Aparência', botaoTema()), preferenciasRobo(d)];
   if (parte === 'diagnostico') return [...o, diagnosticoRobo(d)];
   if (parte === 'desempenho') return [...o, ...[].concat(desempenhoRobo(d))];
   if (parte === 'notificacoes') return [...o, ...[].concat(centralNotificacoes(d))];
@@ -3486,6 +3500,10 @@ function abaDocumentos(d, id) {
           { chave: 'de', rotulo: 'Desde', tipo: 'data-de', combina: (l, v) => !!l.data && l.data >= v },
           { chave: 'ate', rotulo: 'Até', tipo: 'data-ate', combina: (l, v) => !!l.data && l.data <= v }]))];
 }
+function respostaAtendimento(m, registro) {
+  const chave = 'resposta-' + m.apelido, texto = campo(chave, 'textarea', { rows: 3, maxlength: 1000, 'aria-label': 'Sua resposta para ' + m.apelido, placeholder: 'Diga o que a ponte deve fazer' });
+  return el('div', {}, texto, el('div', { class: 'botoes' }, botao('Responder', () => ({ ...registro, acao: 'responder', texto: texto.value.trim() }), { rota: '/api/conversas', classe: 'on', chave: chave + '-enviar', pergunta: 'Enviar essa orientação sobre ' + m.apelido + '? A ponte pode mandar mensagem.' })));
+}
 function abaConversas(d, id) {
   const itens = (d.conversas || []).filter((i) => !id || i.id === id);
   const situacoes = { ativa: 'Em andamento', pausada: 'Pausada', decisao: 'Aguardando decisão', limite: 'Aguardando serviço de IA' };
@@ -3501,8 +3519,8 @@ function abaConversas(d, id) {
         el('div', { class: 'linha' }, el('strong', { class: 'nome' }, m.apelido), etiqueta(situacoes[m.situacao] || 'Em andamento', 'neutro')),
         el('p', { class: 'suave' }, [m.origem, m.ate ? 'Prazo ' + quandoLeitura(m.ate) : ''].filter(Boolean).join(' · ')),
         m.situacao === 'decisao' ? el('div', {}, el('p', { class: 'quebra' }, m.pergunta || 'Confira o pedido de aprovação no canal do atendimento.'),
-          el('div', { class: 'botoes' }, botao('Aprovar', { ...registro, acao: 'aprovar' }, { rota: '/api/conversas', classe: 'on', rotuloLongo: 'Aprovar o pedido de ' + m.apelido, pergunta: 'Aprovar o pedido de ' + m.apelido + '? A ponte segue e pode enviar a mensagem.' }),
-            botao('Recusar', { ...registro, acao: 'recusar' }, { rota: '/api/conversas', rotuloLongo: 'Recusar o pedido de ' + m.apelido, pergunta: 'Recusar o pedido de ' + m.apelido + '?' }))) : null,
+          m.simNao ? el('div', { class: 'botoes' }, botao('Aprovar', { ...registro, acao: 'aprovar' }, { rota: '/api/conversas', classe: 'on', rotuloLongo: 'Aprovar o pedido de ' + m.apelido, pergunta: 'Aprovar o pedido de ' + m.apelido + '? A ponte segue e pode enviar a mensagem.' }),
+            botao('Recusar', { ...registro, acao: 'recusar' }, { rota: '/api/conversas', rotuloLongo: 'Recusar o pedido de ' + m.apelido, pergunta: 'Recusar o pedido de ' + m.apelido + '?' })) : respostaAtendimento(m, registro)) : null,
         el('div', { class: 'botoes' }, principal, botao('Encerrar', { ...registro, acao: 'encerrar' }, { rota: '/api/conversas',
           pergunta: 'Encerrar o atendimento com ' + m.apelido + '?' }))),
     };
@@ -3596,7 +3614,7 @@ function montarPainel() {
       principal?.focus({preventScroll:true});
       principal?.scrollIntoView({block:'start'});
     }},'Pular para o conteúdo'),
-    el('aside', { class: 'lateral' }, marcaPainel(), el('nav', { class: 'nav-principal', 'aria-label': 'Áreas do painel' }, links)),
+    el('aside', { class: 'lateral' }, marcaPainel(), el('nav', { class: 'nav-principal', 'aria-label': 'Áreas do painel' }, links, el('button', { type: 'button', class: 'nav-mais', 'aria-expanded': 'false', onclick: (ev) => { const aberto = ev.currentTarget.parentElement.classList.toggle('mais-aberto'); ev.currentTarget.setAttribute('aria-expanded', String(aberto)); } }, el('span', { class: 'simbolo', 'aria-hidden': 'true' }, '⋯'), el('span', {}, 'Mais')))),
     el('div', { class: 'area' }, topo, el('div', { class: 'pagina' },
       el('div', { class: 'contexto-pagina' },
         el('div', { class: 'contexto-local' }, el('nav', { id: 'local-painel', class:'caminho-painel', 'aria-label':'Caminho de navegação' }),
