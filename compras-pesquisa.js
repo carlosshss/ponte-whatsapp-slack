@@ -1,0 +1,76 @@
+'use strict';
+
+// P2 C01/C02: busca explicitamente solicitada. Sem checkout, sem gravação de cookies,
+// sem usar a sessão WhatsApp. Ofertas transitórias são isoladas por origem.
+const { createHash } = require('node:crypto');
+const { idExterno } = require('./compras-normalizacao');
+const LOJAS = ['mercadoLivre', 'amazon', 'shopee'];
+const VALIDADE = 10 * 60000;
+const LIMITE_ORIGENS = 20;
+const LIMITE_OFERTAS = 10;
+const hash = v => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 24);
+const limpar = v => String(v ?? '').replace(/[\u0000-\u001f*_~\x60]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+
+function ofertaDaLoja(loja, o, termo, em, lote) {
+  if (!o || o.loja !== loja || !Number.isSafeInteger(o.preco) || o.preco <= 0) return null;
+  let u;
+  try { u = new URL(o.link); } catch { return null; }
+  const id = idExterno(u.href);
+  if (!id || id.loja !== loja || u.protocol !== 'https:' || u.username || u.password || u.port) return null;
+  const url = u.origin + u.pathname;
+  const nome = limpar(o.titulo);
+  if (!nome) return null;
+  return { id: hash([lote, loja, url, o.preco, o.vendedor ?? null]), loja, url, nome, referencia: termo,
+    preco: o.preco, leitura: em, fonte: 'navegador', similar: true, correspondencia: 'a verificar',
+    unidade: o.base || null, unitario: Number.isSafeInteger(o.precoUnitario) ? o.precoUnitario : null,
+    quantidade: Number.isFinite(o.quantidade) && o.quantidade > 0 ? o.quantidade : null,
+    vendedor: limpar(o.vendedor) || null, marca: limpar(o.marca) || null, gtin: o.gtin || null,
+    frete: Number.isSafeInteger(o.frete) && o.frete >= 0 ? o.frete : null, taxas: null, disponivel: o.disponivel ?? null,
+    idExterno: id, podeConferir: false };
+}
+
+function criarPesquisaLojas({ navegador, agora = Date.now }) {
+  const cache = new Map(), emCurso = new Map();
+  let seq = 0;
+  function vigentes(origem) {
+    const r = cache.get(origem);
+    if (!r || r.expira <= agora()) { cache.delete(origem); return []; }
+    return r.ofertas;
+  }
+  async function pesquisar(termo, origem, lojas = LOJAS) {
+    const q = limpar(termo);
+    if (q.length < 2 || typeof origem !== 'string' || !origem.trim()) return { termo: q, ofertas: [], lojas: [], motivo: 'Consulta ou origem inválida.' };
+    const selecionadas = [...new Set(lojas)].filter(l => LOJAS.includes(l));
+    if (!navegador) return { termo: q, ofertas: [], lojas: selecionadas.map(loja => ({ loja, situacao: 'indisponivel' })) };
+    if (emCurso.has(origem) || emCurso.size >= 3) return { termo: q, ofertas: [], lojas: [], motivo: 'Há uma pesquisa em andamento. Tente novamente após a resposta.' };
+    const lote = hash([origem, agora(), ++seq]);
+    emCurso.set(origem, lote);
+    cache.delete(origem);
+    try {
+      const ofertas = [], situacoes = [];
+      for (const loja of selecionadas) {
+        try {
+          const r = await navegador.pesquisar(loja, q);
+          if (r?.bloqueio) {
+            const tipo = ['login','mfa','captcha'].includes(r.bloqueio.tipo) ? r.bloqueio.tipo : 'outro';
+            situacoes.push({ loja, situacao: 'bloqueio', motivo: tipo });
+            continue;
+          }
+          const em = agora(), vistas = new Set();
+          for (const bruta of (Array.isArray(r?.ofertas) ? r.ofertas : []).slice(0,40)) {
+            const o = ofertaDaLoja(loja, bruta, q, em, lote);
+            if (!o || vistas.has(o.url)) continue;
+            vistas.add(o.url); ofertas.push(o);
+            if (vistas.size >= LIMITE_OFERTAS) break;
+          }
+          situacoes.push({ loja, situacao: vistas.size ? 'consultada' : 'sem_resultado', quantidade: vistas.size });
+        } catch { situacoes.push({ loja, situacao: 'indisponivel' }); }
+      }
+      if (cache.size >= LIMITE_ORIGENS) cache.delete(cache.keys().next().value);
+      cache.set(origem, { expira: agora() + VALIDADE, ofertas });
+      return { termo: q, ofertas: ofertas.slice(), lojas: situacoes };
+    } finally { emCurso.delete(origem); }
+  }
+  return { pesquisar, vigentes };
+}
+module.exports = { criarPesquisaLojas, ofertaDaLoja };
