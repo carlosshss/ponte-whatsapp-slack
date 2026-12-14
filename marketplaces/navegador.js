@@ -15,7 +15,7 @@ const { extrairOfertas } = require('./extrair');
 const sessao = require('./sessao');
 const { normalizarOferta, idExterno } = require('../compras-normalizacao');
 
-const ACAO_FINAL = /finalizar|confirmar\s+(?:a\s+)?(?:compra|pedido|pagamento)|pagar|comprar\s+agora|fazer\s+(?:o\s+)?pedido|place\s+your\s+order|buy\s+now|pay\s+now/i;
+const ACAO_FINAL = /finalizar|fechar\s+(?:o\s+)?pedido|confirmar\s+(?:a\s+)?(?:compra|pedido|pagamento)|pagar|comprar\s+agora|fazer\s+(?:o\s+)?pedido|place\s+your\s+order|buy\s+now|pay\s+now/i;
 const PRAZO_PADRAO = 90000;
 
 const erro = (codigo, texto) => Object.assign(new Error(texto), { codigo });
@@ -105,6 +105,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
           sinal.throwIfAborted();
           const rotulo = String(await p.textoDe(sel) ?? '');
           if (ACAO_FINAL.test(rotulo)) throw erro('ACAO_FINAL', 'A Ponte não confirma pagamento: essa etapa é sua.');
+          if (!rotulo.trim()) continue;
           sinal.throwIfAborted();
           if (await p.clicar(sel)) return true;
         }
@@ -159,10 +160,11 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       const bloqueio = await p.ir(link);
       if (bloqueio) return { loja, ok: false, bloqueio };
       const passos = LOJAS[loja].passos;
-      if (qtd > 1) await p.definirQuantidade(passos.qtd, qtd);
+      if (qtd > 1 && await p.definirQuantidade(passos.qtd, qtd)!==true) return {loja,ok:false,bloqueio:null,motivo:'Quantidade não confirmada antes do clique.'};
       const clicou = await p.clicar(passos.adicionar);
       if (!clicou) return { loja, ok: false, bloqueio: null, motivo: 'botão de adicionar não encontrado (seletor a homologar)' };
-      return { loja, ok: true, bloqueio: await p.conferir(), id: id.id };
+      const bloqueioDepois=await p.conferir();
+      return { loja, ok: !bloqueioDepois, bloqueio: bloqueioDepois, id: id.id, situacao: bloqueioDepois?'indeterminado':'clique_enviado', verificacaoPendente:true };
     });
   }
 
@@ -218,7 +220,7 @@ function lancarPuppeteer({ executavel = process.env.NAVEGADOR || (process.env.PR
         html: () => pagina.content(),
         textoDe: (sel) => pagina.$eval(sel, (e) => (e.innerText || e.value || '').trim()).catch(() => null),
         clicar: async (sel) => { const e = await pagina.$(sel).catch(() => null); if (!e) return false; await e.click(); await new Promise((ok) => setTimeout(ok, 1500)); return true; },
-        definirQuantidade: async (sel, qtd) => { await pagina.$eval(sel, (e, v) => { e.value = String(v); e.dispatchEvent(new Event('change', { bubbles: true })); }, qtd).catch(() => {}); },
+        definirQuantidade: async (sel, qtd) => pagina.$eval(sel, (e, v) => { e.value = String(v); e.dispatchEvent(new Event('change', { bubbles: true })); return e.value===String(v); }, qtd).catch(() => false),
         contar: async (sel) => (await pagina.$$(sel).catch(() => [])).length,
       },
     };
