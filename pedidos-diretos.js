@@ -10,7 +10,7 @@ const { VALIDADE } = require('./pedidos-arquivos');
 function situacaoPedido(i, em = Date.now()) {
   return i.situacao === 'retomavel' && Number.isFinite(i.arquivoAte) && i.arquivoAte <= em ? 'expirado' : i.situacao;
 }
-function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, agora = Date.now, apagarArquivo = () => {}, prazoArquivo = null, esperaAviso = 3000, limiteFila = 12, limiteHistorico = 40 } = {}) {
+function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, agora = Date.now, apagarArquivo = () => {}, prazoArquivo = null, esperaAviso = 1300, limiteFila = 12, limiteHistorico = 40 } = {}) {
   const E = estado.pedidosDiretos ||= { seq: 0, itens: [] };
   E.itens ||= [];
   // Deduplicação independente da retenção de detalhes; contém somente hashes.
@@ -183,10 +183,10 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
 
   function enfileirar(item, executar, responder, cancelavel) {
     return new Promise((ok, falha) => {
-      const responderMedido = async texto => {
+      const responderMedido = async (texto, opcoes) => {
         item.tentativasResposta=(item.tentativasResposta||0)+1;
         try {
-          const r=await responder(texto);
+          const r=await responder(texto, opcoes);
           // Aceite do transporte não equivale a recibo de entrega. Undefined,
           // silêncio e estado desconhecido não contam como resposta confirmada.
           const aceito=r===true||r==='grupo'||r==='avisos'||r?.entregue===true;
@@ -211,7 +211,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
       j.timer = setTimeout(() => {
         if (!['fila', 'rodando'].includes(item.situacao) || item.cancelamentoPendente) return;
         const texto = '⏳ ' + ROTULO_TIPO[item.tipo] + ' *' + item.id + '* ' + ROTULO[item.situacao] + '. Consulte *pedido ' + item.id + '*.';
-        avisoEmCurso = responderMedido(texto).catch(() => {});
+        avisoEmCurso = responderMedido(texto, { breve: true }).catch(() => {});
       }, esperaAviso);
       j.timer.unref?.();
       fila.push(j);

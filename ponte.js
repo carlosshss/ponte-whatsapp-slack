@@ -2090,8 +2090,8 @@ async function iniciarSlack() {
         if (cfg.avisosOperacoes === true && agente) {
           // Resposta solicitada não é notificação: não entra no lote do minuto,
           // não depende da preferência "resumos" e nunca é desviada ao grupo.
-          agente.pedidoLivre(texto, async (t) => {
-            const entregue = await responderDireto(anotar(t));
+          agente.pedidoLivre(texto, async (t, opcoes) => {
+            const entregue = await responderDireto(anotar(t), opcoes);
             if (!entregue) log('! avisos: resposta direta não confirmada; não mudei de canal');
             return entregue;
           }, responderDireto.origemPesquisa, responderDireto.arquivo, responderDireto.origemPesquisa, responderDireto.autorizado, null, id).catch(async () => {
