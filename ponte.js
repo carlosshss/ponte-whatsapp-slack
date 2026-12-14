@@ -2023,14 +2023,17 @@ async function iniciarSlack() {
         return null;
       }
       if (msg.hasQuotedMsg) return 'Recebi a citação. Escreva o pedido em uma mensagem separada para executar uma ação.';
-      // Consultar/cancelar fila não depende de terminar a chamada atual da IA.
-      if (cfg.avisosOperacoes === true && agente) {
-        const retomado = agente.retomarAnexoDireto(texto, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado);
+      // Consultar ou cancelar a fila não depende de terminar a chamada atual.
+      const operacoesAtivas = cfg.avisosOperacoes === true;
+      if (agente) {
+        const retomado = agente.retomarAnexoDireto(texto, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado, !operacoesAtivas);
         if (retomado) return retomado;
-        const confirmacao = agente.confirmacaoDireta(texto, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado, { enviarArquivo: responderDireto.arquivo });
-        if(confirmacao) return confirmacao;
-        const pedido = agente.comandoPedidoDireto(texto, responderDireto.origemPesquisa);
+        const pedido = agente.comandoPedidoDireto(texto, responderDireto.origemPesquisa, !operacoesAtivas);
         if (pedido) return pedido;
+      }
+      if (operacoesAtivas && agente) {
+        const confirmacao = agente.confirmacaoDireta(texto, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado, { enviarArquivo: responderDireto.arquivo });
+        if (confirmacao) return confirmacao;
         const pesquisa = await agente.comandoPesquisaDireta(require('./intencoes').traduzir(texto) || texto, responderDireto.origemPesquisa);
         if (pesquisa) return pesquisa;
       }

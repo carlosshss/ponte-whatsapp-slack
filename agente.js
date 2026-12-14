@@ -1297,7 +1297,7 @@ function criarAgente(d) {
     }, responder, { tipo: 'audio', mensagemId: msg.id?._serialized, cancelavel: true });
   }
 
-  function retomarAnexoDireto(texto, responder, origem, autorizado) {
+  function retomarAnexoDireto(texto, responder, origem, autorizado, somenteAudio = false) {
     const m = String(texto).trim().match(/^retomar pedido (W[1-9]\d*)[.!?]?$/i);
     if (!m || !origem || !autorizado()) return null;
     const id = m[1].toUpperCase();
@@ -1311,7 +1311,7 @@ function criarAgente(d) {
       }
       return dados.tipo === 'audio' ? transcreverAudioDireto(dados, tarefa, enviar, autorizado) :
         lerAnexoDireto(dados, tarefa, enviar, autorizado, true);
-    }, responder);
+    }, responder, somenteAudio);
     if (!pedido) return 'Esse pedido ainda está em execução, saiu da fila ou não pode ser retomado nesta conversa.';
     pedido.catch(() => responder('Não consegui concluir a leitura. Consulte *pedido ' + id + '*.').catch(() => {}));
     return true;
@@ -2149,7 +2149,7 @@ ${descreverPerfis()}`);
     receberAudioDireto,
     confirmacaoDireta,
     cancelarPedidoPeloPainel: pedidosDiretos.cancelarPeloPainel,
-    comandoPedidoDireto: (texto, canal) => pedidosDiretos.comando(texto, canal),
+    comandoPedidoDireto: (texto, canal, somenteAudio) => pedidosDiretos.comando(texto, canal, somenteAudio),
     comandoPesquisaDireta: (texto, origem) => origem ? pesquisas()?.comando(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), origem) : null,
     pesquisas,
     ativo,

@@ -117,10 +117,14 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     return true;
   }
 
-  function comando(texto, canal) {
+  function comando(texto, canal, somenteAudio = false) {
     const t = String(texto || '').normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase().replace(/[?!.]+$/, '');
+    if (somenteAudio && /^(ajuda whatsapp|como usar whatsapp)$/.test(t)) {
+      return '*Áudios no WhatsApp*\n• pedidos whatsapp — acompanhar áudios\n• pedido Wn — consultar\n• cancelar pedido Wn — interromper a transcrição\n• retomar pedido Wn — recuperar a transcrição';
+    }
     if (/^(ajuda whatsapp|como usar whatsapp)$/.test(t)) return '*O que posso fazer pelo WhatsApp*\n\n*Consultas*\n• quanto gastei hoje?\n• o que vence esta semana?\n• agenda de amanhã (ou agenda amanhã)\n\n*Tarefas*\n• pedidos whatsapp — acompanhar\n• pedido Wn — consultar\n• cancelar pedido Wn — cancelar na fila ou interromper uma leitura\n• retomar pedido Wn — retomar leitura ou transcrição\n• pesquisas — relatórios em andamento\n\n*Documentos e conversa*\n• envie arquivo com legenda ler, resumir, investigar ou guardar\n• nova conversa — limpar contexto recente\n• autorizações pendentes — conferir exclusões\n\n*Menus*\n• menu dinheiro, menu compras, menu agenda\n• opções — alternativa por texto\n\nVocê também pode escrever naturalmente. Algumas operações exigem autorização explícita.';
-    const meus = E.itens.filter((i) => i.dono === chave(canal));
+    const dono = chave(canal);
+    const meus = E.itens.filter((i) => i.dono === dono && (!somenteAudio || i.tipo === 'audio'));
     const linha = (i) => '• *' + i.id + '* · ' + (ROTULO_TIPO[i.tipo] || 'Pedido') + ' · ' + (ROTULO[i.situacao] || 'desconhecido');
     if (/^(?:pedidos (?:do )?whatsapp|meus pedidos whatsapp|acompanhar pedidos)$/.test(t)) return meus.length ? '*Pedidos recentes do WhatsApp*\n' + meus.slice(-8).reverse().map(linha).join('\n') + '\nPara cancelar um pedido na fila: *cancelar pedido Wn*.' : 'Nenhum pedido direto recente.';
     const m = t.match(/^(cancelar pedido|cancela pedido|pedido|status (?:do )?pedido)\s+(w\d+)$/);
@@ -131,9 +135,9 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     if (!cancelarItem(item)) return linha(item) + '\nEsta etapa já começou e não aceita cancelamento.';
     return '✅ Pedido *' + item.id + '* recebeu o cancelamento.';
   }
-  function retomar(id, canal, executar, responder) {
+  function retomar(id, canal, executar, responder, somenteAudio = false) {
     const i = E.itens.find((item) => item.id === id && item.dono === chave(canal));
-    if (!i || i.situacao !== 'retomavel' || fila.length >= limiteFila) return null;
+    if (!i || (somenteAudio && i.tipo !== 'audio') || i.situacao !== 'retomavel' || fila.length >= limiteFila) return null;
     marcar(i, 'fila');
     return enfileirar(i, executar, responder, true);
   }
