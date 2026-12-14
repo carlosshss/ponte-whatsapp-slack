@@ -111,6 +111,8 @@ function criarStatusIA({ base = __dirname, estado, salvarEstado, ia, melhorias =
         : { estado: 'disponivel' },
       codex: d.codex,
       deepseek: d.deepseek,
+      ordemReservaLocal: local?.ordemReserva || [],
+      limiteDiarioLocal: local?.limiteDiario || null,
       ocupado: !!(melhorias && melhorias.ocupado && melhorias.ocupado()),
       melhorias: melhoriasAbertas().map((i) => ({ id: i.id, estado: i.estado, texto: String(i.texto || '').slice(0, 90) })),
       conversas: conversas().map((c) => ({ apelido: c.apelido, pausada: !!c.pausada, esperando: c.esperandoVoce ? true : false })),

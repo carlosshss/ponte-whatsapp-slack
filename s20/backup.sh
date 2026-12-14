@@ -35,6 +35,7 @@ uso() {
 Backup diário da ponte no próprio celular.
   sh s20/backup.sh            faz o backup do dia e apaga os antigos
   sh s20/backup.sh --listar   mostra o que faria, sem gravar nada
+  sh s20/backup.sh --verificar-copia-cifrada ARQUIVO   decifra e confere uma cópia externa
   sh s20/backup.sh --verificar AAAA-MM-DD   confere o backup em uma pasta isolada
   sh s20/backup.sh --exportar-cifrado AAAA-MM-DD [PASTA]   gera uma cópia GPG verificada
   sh s20/backup.sh --verificar-sessao AAAA-MM-DD   confere a sessão sem ativá-la
@@ -186,19 +187,30 @@ conferir_membros() {
     awk '!/^[-d]/ { exit 1 } END { if (!NR) exit 1 }' "$STAGE/tipos"
 }
 
+extrair_e_conferir_dados() {
+  arquivo_dados="$1"
+  pasta_dados="$2"
+  conferir_membros "$arquivo_dados" "$pasta_dados" &&
+    tar --no-same-owner --no-same-permissions -xzf "$arquivo_dados" -C "$STAGE" || return 1
+  (
+    cd "$STAGE/$pasta_dados" || exit 1
+    [ -s estado.json ] && [ -s config.json ] &&
+      awk '
+        substr($0, 1, 64) ~ /[^a-fA-F0-9]/ || substr($0, 65, 4) != "  ./" || \
+        $0 ~ /(^|\/)\.\.(\/|$)/ || index($0, "\\") { exit 1 }
+        END { if (!NR) exit 1 }
+      ' SHA256SUMS && sha256sum -c --status --strict SHA256SUMS
+  ) || { printf 'Falha de integridade do backup %s.\n' "$pasta_dados" >&2; return 1; }
+  printf 'Backup %s extraído e conferido em pasta isolada.\n' "$pasta_dados"
+}
+
 verificar() {
   data="$1"
   validar_data "$data" || return 1
   arquivo="$DADOS/$data.tar.gz"
   [ -f "$arquivo" ] || return 1
   STAGE="$(mktemp -d "$DADOS/.verificacao.XXXXXX")" || return 1
-  if ! conferir_membros "$arquivo" "$data" ||
-     ! tar --no-same-owner --no-same-permissions -xzf "$arquivo" -C "$STAGE"; then return 1; fi
-  if ! (cd "$STAGE/$data" && sha256sum -c --status SHA256SUMS); then
-    printf 'Falha de integridade do backup %s.\n' "$data" >&2
-    return 1
-  fi
-  printf 'Backup %s extraído e conferido em pasta isolada.\n' "$data"
+  extrair_e_conferir_dados "$arquivo" "$data"
 }
 
 cifrar_copia() {
@@ -217,17 +229,44 @@ cifrar_copia() {
   printf 'Cópia cifrada conferida em %s.\n' "$saida"
 }
 
+extrair_e_conferir_sessao() {
+  fonte_sessao="$1"
+  conferir_membros "$fonte_sessao" ".sessao-whatsapp" &&
+    tar --no-same-owner --no-same-permissions -xzf "$fonte_sessao" -C "$STAGE" &&
+    [ -d "$STAGE/.sessao-whatsapp/session" ] &&
+    [ -n "$(find "$STAGE/.sessao-whatsapp/session" -type f -print -quit)" ] || return 1
+  printf 'Backup de sessão extraído e conferido em pasta isolada.\n'
+}
+
 conferir_sessao() {
   data="$1"
   validar_data "$data" || return 1
   arquivo="$SESSAO_BACKUP/sessao-$data.tar.gz"
   [ -f "$arquivo" ] || return 1
   STAGE="$(mktemp -d "$SESSAO_BACKUP/.verificacao.XXXXXX")" || return 1
-  conferir_membros "$arquivo" ".sessao-whatsapp" &&
-    tar --no-same-owner --no-same-permissions -xzf "$arquivo" -C "$STAGE" &&
-    [ -d "$STAGE/.sessao-whatsapp/session" ] &&
-    [ -n "$(find "$STAGE/.sessao-whatsapp/session" -type f -print -quit)" ] || return 1
-  printf 'Backup de sessão %s extraído e conferido em pasta isolada.\n' "$data"
+  extrair_e_conferir_sessao "$arquivo"
+}
+
+verificar_copia_cifrada() {
+  copia="$1"
+  case "$copia" in /*) ;; *) copia="$PWD/$copia" ;; esac
+  [ -f "$copia" ] || { printf 'Arquivo cifrado indisponível.\n' >&2; return 1; }
+  command -v gpg >/dev/null 2>&1 || { printf 'Instale GnuPG para verificar a cópia.\n' >&2; return 1; }
+  nome="${copia##*/}"
+  case "$nome" in
+    sessao-????-??-??.tar.gz.gpg) tipo="sessao"; data="${nome#sessao-}" ;;
+    ????-??-??.tar.gz.gpg) tipo="dados"; data="$nome" ;;
+    *) printf 'Use o nome AAAA-MM-DD.tar.gz.gpg ou sessao-AAAA-MM-DD.tar.gz.gpg.\n' >&2; return 1 ;;
+  esac
+  data="${data%.tar.gz.gpg}"
+  validar_data "$data" || return 1
+  STAGE="$(mktemp -d "${TMPDIR:-/tmp}/ponte-verificacao.XXXXXX")" || return 1
+  trap limpar 0
+  trap 'exit 1' 1 2 15
+  gpg --output "$STAGE/copia.tar.gz" --decrypt "$copia" || return 1
+  if [ "$tipo" = "sessao" ]; then extrair_e_conferir_sessao "$STAGE/copia.tar.gz"
+  else extrair_e_conferir_dados "$STAGE/copia.tar.gz" "$data"
+  fi
 }
 
 preparar_sessao() {
@@ -377,6 +416,11 @@ listar() {
 # ---------------------------------------------------------------- principal
 case "${1:-}" in
   --listar) MODO="listar" ;;
+  --verificar-copia-cifrada)
+    [ "$#" -eq 2 ] || { uso; exit 2; }
+    verificar_copia_cifrada "$2"
+    exit "$?"
+    ;;
   --verificar|--verificar-sessao)
     [ "$#" -eq 2 ] || { uso; exit 2; }
     pegar_lock

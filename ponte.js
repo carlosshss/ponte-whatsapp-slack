@@ -2164,17 +2164,21 @@ async function iniciarSlack() {
   rotinas.incluir('contas', { nome: 'Contas e faturas', fila: 'finanças', intervalo: 3600000, atraso: 120000, executar: () => contas.tique() });
   rotinas.incluir('busca-contas', { nome: 'Busca de contas', fila: 'finanças', intervalo: 3600000, atraso: 180000, disponivel: () => waPronto, executar: () => busca.tique() });
   const segredoPluggy = process.env.PONTE_PLUGGY_WEBHOOK_SECRET;
+  let receptorPluggy = null;
   if (segredoPluggy) {
     try {
       const { criarReceptor } = require('./webhook');
-      criarReceptor({
+      receptorPluggy = criarReceptor({
         base: BASE, segredo: segredoPluggy, guardarCorpo: false, log,
         aoEvento: ({ assinaturaOk, evento, chaveIdempotencia }) => {
           if (assinaturaOk && /^(?:transactions?\/(?:created|updated|deleted)|item\/(?:created|updated))$/.test(evento)) {
             rotinas.solicitar('banco', chaveIdempotencia);
+            return true;
           }
+          return false;
         },
-      }).iniciar().catch(() => log('! webhook Pluggy: receptor local indisponível'));
+      });
+      receptorPluggy.iniciar().catch(() => log('! webhook Pluggy: receptor local indisponível'));
     } catch { log('! webhook Pluggy: não foi possível iniciar o receptor local'); }
   }
   if (arquivosDePedidos) rotinas.incluir('limpeza-leituras', {
@@ -2195,6 +2199,7 @@ async function iniciarSlack() {
     const banc = estado.banco?.leituras || {};
     const g = google.leituras();
     const m = ia.diagnostico();
+    const webhook = receptorPluggy?.status();
     let temGoogle = false;
     try { temGoogle = google.configurado(); } catch { /* cofre indisponível */ }
     const estadoGoogle = google.recusado() ? 'Autorização recusada' : temGoogle ? 'Configurado' : 'Aguardando configuração';
@@ -2207,6 +2212,11 @@ async function iniciarSlack() {
       })),
       { nome: 'Pluggy', estado: financas.pluggyOk() ? 'Configurado' : 'Aguardando configuração',
         capacidade: 'Leitura financeira', em: Math.max(...Object.values(banc).map((i) => i?.validaEm || 0), 0) || null },
+      { nome: 'Webhook Pluggy', estado: !segredoPluggy ? 'Aguardando configuração' : !webhook?.ativo || !webhook.ok ?
+          'Indisponível' : !webhook.ultimoRecebido ? 'Aguardando evento assinado' : 'Recebendo eventos',
+        capacidade: webhook?.ativo ? 'Solicita leitura bancária · ' + webhook.pendentes + ' na fila' : 'Solicita a leitura bancária',
+        em: webhook?.ultimoEncaminhado, ultimoRecebido: webhook?.ultimoRecebido,
+        falhou: !!(webhook?.falhouEm || (segredoPluggy && (!webhook?.ativo || !webhook.ok))) },
       { nome: 'Claude Code', estado: iaRemota || require('./rascunho').acharClaude(cfg) ? 'Configurado' : 'Indisponível', capacidade: 'Texto, visão e pesquisa conforme o modelo' },
       { nome: 'Codex', estado: m.codex.disponivel ? 'Configurado localmente' : iaRemota ? 'Consultar estação de IA' : 'Indisponível',
         capacidade: 'Texto e anexos conforme o modelo', em: m.codex.ultimoOk || null },

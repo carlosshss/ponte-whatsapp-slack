@@ -64,6 +64,10 @@ function criarReceptor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0
   const vistos = new Set();
   const pendentes = new Map();
   let servidor = null, portaReal = 0, recebidos = 0, timer, rodando, erroDiario = false;
+  let ultimoRecebido = null, ultimoEncaminhado = null, falhouEm = null;
+
+  const status = () => ({ ok: !erroDiario, ativo: !!servidor?.listening, recebidos, pendentes: pendentes.size,
+    porta: portaReal, assinatura: !!segredo, ultimoRecebido, ultimoEncaminhado, falhouEm });
 
   function carregar() {
     let dados;
@@ -74,6 +78,7 @@ function criarReceptor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0
       if (!linha.trim()) continue;
       const evento = JSON.parse(linha);
       const id = chaveRegistro(evento);
+      if (evento.assinaturaOk === true && Number.isFinite(evento.recebido)) ultimoRecebido = Math.max(ultimoRecebido || 0, evento.recebido);
       vistos.add(id);
       if (aoEvento && evento.chaveIdempotencia === id && !fs.existsSync(path.join(conclusoes, id))) {
         pendentes.set(id, { evento, tentativas: 0, proxima: 0 });
@@ -114,11 +119,14 @@ function criarReceptor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0
     if (!p) return;
     const id = p.evento.chaveIdempotencia;
     try {
-      await aoEvento(p.evento);
-      gravarAtomico(path.join(conclusoes, id), String(Date.now()) + '\n');
+      const encaminhou = await aoEvento(p.evento);
+      const em = Date.now();
+      gravarAtomico(path.join(conclusoes, id), String(em) + '\n');
+      if (encaminhou !== false) { ultimoEncaminhado = em; falhouEm = null; }
       pendentes.delete(id);
     } catch {
       p.tentativas++;
+      falhouEm = Date.now();
       p.proxima = Date.now() + Math.min(30 * 60000, 5000 * 2 ** Math.min(10, p.tentativas - 1));
       log('! webhook: processamento pendente; nova tentativa programada');
     }
@@ -144,7 +152,7 @@ function criarReceptor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0
   async function tratar(req, res) {
     let url;
     try { url = new URL(req.url, 'http://localhost'); } catch { return responder(res, 400, { erro: 'url inválida' }); }
-    if (req.method === 'GET' && url.pathname === '/status') return responder(res, erroDiario ? 503 : 200, { ok: !erroDiario, recebidos, pendentes: pendentes.size, porta: portaReal, assinatura: !!segredo });
+    if (req.method === 'GET' && url.pathname === '/status') return responder(res, erroDiario ? 503 : 200, status());
     if (req.method !== 'POST' || url.pathname !== '/pluggy') return responder(res, 404, { erro: 'rota desconhecida' });
     const token = Buffer.from(String(url.searchParams.get('token') || ''));
     const esperado = Buffer.from(chave);
@@ -176,6 +184,7 @@ function criarReceptor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0
     }
     vistos.add(id);
     recebidos++;
+    ultimoRecebido = registro.recebido;
     if (aoEvento) pendentes.set(id, { evento: registro, tentativas: 0, proxima: 0 });
     responder(res, 200, { ok: true });
     programar();
@@ -205,7 +214,7 @@ function criarReceptor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0
     servidor = null;
   }
 
-  return { iniciar, fechar, porta: () => portaReal, token: () => chave, recebidos: () => recebidos };
+  return { iniciar, fechar, status, porta: () => portaReal, token: () => chave, recebidos: () => recebidos };
 }
 
 module.exports = { criarReceptor, assinaturaValida, tokenDoBase, PORTA_PADRAO };

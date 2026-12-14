@@ -1830,6 +1830,29 @@ function diagnosticoRobo(d) {
     sistema.length ? dobra('sistema', 'Informações do sistema', el('ul', { class: 'suave' }, sistema.map((t) => el('li', {}, t)))) : null);
 }
 
+function desempenhoIA(ia) {
+  const nomes = { codex: 'Codex', deepseek: 'DeepSeek' };
+  if (!ia) return null;
+  const ordem = (ia.ordemReservaLocal || []).map((motor) => nomes[motor]).filter(Boolean);
+  const motores = Object.entries(nomes).map(([motor, nome]) => {
+    const m = ia[motor] || {}, limite = ia.limiteDiarioLocal?.[motor];
+    const detalhes = [
+      m.modelo,
+      Number.isFinite(m.latenciaMs) ? 'Última execução em ' + (m.latenciaMs / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' s' : '',
+      m.tokensEntrada || m.tokensSaida ? (m.tokensEntrada || 0).toLocaleString('pt-BR') + ' tokens de entrada · ' +
+        (m.tokensSaida || 0).toLocaleString('pt-BR') + ' de saída' : '',
+      limite && numeroDisponivel(limite.limite) ? limite.chamadas + ' de ' + limite.limite + ' chamadas locais hoje' : '',
+      m.pausaAte > Date.now() ? 'Pausado até ' + quandoLeitura(m.pausaAte) : '',
+      m.ultimoErro ? 'Último erro: ' + m.ultimoErro : '',
+    ].filter(Boolean);
+    return el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, nome),
+      etiqueta(m.disponivel ? 'Disponível' : 'Indisponível', 'neutro')),
+      detalhes.length ? el('p', { class: 'suave' }, detalhes.join(' · ')) : null);
+  });
+  return secao('desempenho-ia', 'IA de reserva',
+    ordem.length ? el('p', { class: 'suave' }, 'Ordem local: ' + ordem.join(' → ')) : null, lista(motores));
+}
+
 function desempenhoRobo(d){
   const m=d.metricasWhatsApp, a=d.entregaAvisos;
   const tempo=v=>Number.isFinite(v)?(v/1000).toLocaleString('pt-BR',{maximumFractionDigits:1})+' s':'Sem amostra';
@@ -1840,7 +1863,7 @@ function desempenhoRobo(d){
     secao('entregas','Notificações',a?el('div',{class:'resumo-areas'},
       ...[['Enviados por avisos',a.avisos],['Enviados ao grupo',a.grupo],['Lotes em espera',a.lotes],['Reenvios pendentes',a.pendentes],['Falhas de entrega',a.falhas],['Suprimidos por preferência',a.mudo]].map(([k,v])=>el('div',{class:'cartao'},el('p',{class:'suave'},k),el('strong',{class:'g'},v)))):vazio('Sem leitura do transporte de avisos.'),
       el('p',{class:'suave'},'Contadores de notificações desde a inicialização; não incluem mensagens diretas. Lotes privados são separados dos avisos comuns.'),
-      atalho('robo/notificacoes','Histórico de notificações'),atalho('robo/preferencias','Configurar notificações'))];
+      atalho('robo/notificacoes','Histórico de notificações'),atalho('robo/preferencias','Configurar notificações')), desempenhoIA(d.ias)];
 }
 function centralNotificacoes(d) {
   const a = d.entregaAvisos;
@@ -1883,7 +1906,8 @@ function centralNotificacoes(d) {
 function abaIntegracoes(d) {
   const linhas = (d.integracoes || []).map((i) => el('article', { class: 'item' },
     el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.nome), etiqueta(i.estado, i.falhou ? 'aviso' : 'neutro')),
-    el('p', { class: 'suave' }, [i.capacidade, i.em ? 'Último sucesso ' + quandoLeitura(i.em) : '', i.falhou ? 'Falha na última tentativa' : ''].filter(Boolean).join(' · '))));
+    el('p', { class: 'suave' }, [i.capacidade, i.ultimoRecebido ? 'Último evento recebido ' + quandoLeitura(i.ultimoRecebido) : '',
+      i.em ? (i.ultimoRecebido ? 'Último encaminhamento ' : 'Último sucesso ') + quandoLeitura(i.em) : '', i.falhou ? 'Falha na última tentativa' : ''].filter(Boolean).join(' · '))));
   return secao('integracoes', 'Integrações', linhas.length ? lista(linhas) : vazio('Não há leitura disponível.'),
     dobra('integracoes-google', 'Autorizar ou revogar Google no S20',
       el('p', { class: 'suave' }, 'Use a cópia ativa da ponte no S20 com PONTE_SENHA configurada.'),

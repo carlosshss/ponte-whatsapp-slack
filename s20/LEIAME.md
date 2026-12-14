@@ -112,7 +112,9 @@ O que é salvo:
    sh s20/backup.sh --preparar-sessao AAAA-MM-DD PASTA
    ```
 
-   O comando informa a pasta onde extraiu `.sessao-whatsapp`. Para salvar a sessão cifrada em outro dispositivo montado, use `sh s20/backup.sh --exportar-sessao-cifrada AAAA-MM-DD PASTA`.
+   Em outro dispositivo com uma cópia do repositório e GnuPG, confira o arquivo recebido diretamente com `sh s20/backup.sh --verificar-copia-cifrada ARQUIVO`. A rotina decifra, confere e limpa a pasta temporária sem consultar o backup original nem instalar a sessão.
+
+   O comando de preparo informa a pasta onde extraiu `.sessao-whatsapp`. Para salvar a sessão cifrada em outro dispositivo montado, use `sh s20/backup.sh --exportar-sessao-cifrada AAAA-MM-DD PASTA`.
    Com a estação parada, preserve a sessão atual antes de instalar a extraída. Se a estação pedir QR depois de reiniciar, pare a estação e volte à sessão preservada.
 5. **Confira** o `/status` e os logs (`bash s20/ver_log.sh`); se o backup era de outro dia, o WhatsApp pode demorar a sincronizar as mensagens.
 
