@@ -7281,3 +7281,21 @@ test('P0 W06: falha de gravação da barreira não executa efeito', async () => 
   await assert.rejects(fila.adicionar('meu:a',async(_,t)=>{t.iniciarAcao();efeitos++;},async()=>true),/registrar o início/);
   assert.equal(efeitos,0);
 });
+
+test('fila: a pergunta não fica adiada para sempre e o toque numa pergunta já mandada publica o que foi visto', () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { criarFila } = require('./fila-publicacao');
+  const raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-pergunta-')); let t = 1_000_000;
+  const fila = criarFila({ raiz, agora: () => t }), h = (c) => c.repeat(40), min = 60000;
+  const entra = (c, ids) => { const i = fila.enfileirar({ commit: h(c), quem: 'github', titulo: c }); const l = fila.guardarLote({ itens: [...ids, i.id], candidato: h('f'), base: h('e'), reinicios: [] }, fila.lote()); return [i.id, l]; };
+  try {
+    const [a] = entra('a', []); const ids = [a];
+    assert.equal(fila.semPergunta(), null);
+    for (const c of ['b', 'c']) { t += 4 * min; ids.push(entra(c, ids)[0]); assert.equal(fila.semPergunta(), null, 'ainda não passaram 10 minutos'); }
+    t += 3 * min; const l = fila.semPergunta(); assert.equal(l.itens.length, 3, 'chegando sem parar, pergunta com 10 minutos'); fila.marcarPerguntado(l.n);
+    t += min; const [d] = entra('d', ids); t += min; assert.equal(fila.semPergunta(), null, 'não repete em menos de 10 minutos');
+    const ok = fila.autorizar(l.n, 'Publicar lote (toque do dono)'); assert.deepEqual(ok.itens, ids);
+    assert.ok(ids.every((id) => fila.pegar(id).ok && fila.pegar(id).situacao === 'fila'));
+    assert.deepEqual([fila.pegar(d).ok, fila.pegar(d).situacao], ['', 'fila'], 'o que chegou depois não vai junto');
+    assert.equal(fila.autorizar(l.n, 'de novo'), null);
+  } finally { fs.rmSync(raiz, { recursive: true, force: true }); }
+});

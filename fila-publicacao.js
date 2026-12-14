@@ -144,7 +144,9 @@ function criarFila({ raiz = RAIZ, agora = Date.now } = {}) {
     return comVez(() => {
       const antes = ler(arqLote);
       if ((anterior ? anterior.n : 0) !== (antes && antes.situacao === 'aguardando' ? antes.n : 0)) return null;
-      const l = gravar(arqLote, { n: ((antes && antes.n) || 0) + 1, itens, candidato, base, reinicios, situacao: 'aguardando', perguntado: false, em: agora() });
+      // as perguntas já mandadas continuam valendo: o toque nelas publica o que ele viu
+      const anteriores = [...((antes && antes.anteriores) || []), ...(antes && antes.perguntado ? [{ n: antes.n, itens: antes.itens, candidato: antes.candidato, reinicios: antes.reinicios }] : [])].slice(-6);
+      const l = gravar(arqLote, { n: ((antes && antes.n) || 0) + 1, itens, candidato, base, reinicios, situacao: 'aguardando', perguntado: false, perguntadoEm: (antes && antes.perguntadoEm) || 0, anteriores, em: agora() });
       for (const id of itens) { const i = pegar(id); gravar(arq(id), comPasso(i, { ...i, situacao: 'aguardando', texto: 'Testada. Falta o ok do dono.', em: agora() })); }
       return l;
     });
@@ -154,17 +156,28 @@ function criarFila({ raiz = RAIZ, agora = Date.now } = {}) {
     const ok = String(palavras || '').trim();
     if (ok.length < 2) throw new Error('copie as palavras do dono');
     return comVez(() => {
-      const l = lote();
-      if (!l || l.n !== Number(n)) return null;
+      const atual = lote();
+      if (!atual) return null;
+      const l = atual.n === Number(n) ? atual : (atual.anteriores || []).find((a) => a.n === Number(n) && a.itens.every((id) => pegar(id)?.situacao === 'aguardando'));
+      if (!l) return null;
+      // o que entrou depois da pergunta não vai junto: volta para a fila e ganha outra pergunta
+      for (const id of atual.itens.filter((x) => !l.itens.includes(x))) { const i = pegar(id); gravar(arq(id), comPasso(i, { ...i, situacao: 'fila', texto: 'Chegou depois da pergunta; vai no próximo lote.', tentarEm: 0, em: agora() })); }
       for (const id of l.itens) { const i = pegar(id); gravar(arq(id), comPasso(i, { ...i, ok, reinicios: l.reinicios, integrado: l.candidato, situacao: 'fila', texto: 'Autorizada. A publicação já vai começar.', tentarEm: 0, em: agora() }, 'autorizada')); }
-      return gravar(arqLote, { ...l, situacao: 'autorizado', ok });
+      return gravar(arqLote, { ...atual, n: atual.n, itens: l.itens, candidato: l.candidato, reinicios: l.reinicios, anteriores: [], situacao: 'autorizado', ok });
     });
   }
-  const marcarPerguntado = (n) => comVez(() => { const l = lote(); if (l && l.n === n) gravar(arqLote, { ...l, perguntado: true }); });
+  const marcarPerguntado = (n) => comVez(() => { const l = lote(); if (l && l.n === n) gravar(arqLote, { ...l, perguntado: true, perguntadoEm: agora() }); });
   /** "Depois": a mesma pergunta volta daqui a 12 horas (cada enquete vale um toque só). */
   const adiar = (n) => comVez(() => { const l = lote(); if (!l || l.n !== Number(n)) return false; gravar(arqLote, { ...l, perguntado: false, perguntarEm: agora() + 12 * 3600000 }); return true; });
-  /** Só pergunta com a fila parada há 5 minutos: vários commits seguidos viram uma pergunta, não uma por commit. */
-  const semPergunta = () => { const l = lote(); return l && !l.perguntado && !(l.perguntarEm > agora()) && agora() - l.em >= 5 * 60000 && !todos().some((i) => !FINAIS.has(i.situacao) && i.situacao !== 'aguardando') ? l : null; };
+  /** Pergunta com a fila parada há 5 minutos (vários commits seguidos viram uma pergunta só). Se não param de chegar,
+   *  não espera para sempre: com a mudança mais antiga parada há 10 minutos, pergunta assim mesmo, no máximo de 10 em 10. */
+  const semPergunta = () => {
+    const l = lote();
+    if (!l || l.perguntado || l.perguntarEm > agora()) return null;
+    if (agora() - l.em >= 5 * 60000 && !todos().some((i) => !FINAIS.has(i.situacao) && i.situacao !== 'aguardando')) return l;
+    const desde = Math.min(...l.itens.map((id) => { const i = pegar(id); return (i?.passos || []).find((p) => p.s === 'aguardando')?.em ?? i?.em ?? agora(); }));
+    return agora() - desde >= 10 * 60000 && agora() - (l.perguntadoEm || 0) >= 10 * 60000 ? l : null;
+  };
 
   // ---------------------------------------------------------------- recados: quem fala com o WhatsApp é a ponte
   const recados = path.join(pasta, 'recados');
