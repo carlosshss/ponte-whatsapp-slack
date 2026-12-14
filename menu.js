@@ -124,6 +124,8 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
   };
   const esquecerFoto = (id) => { M.fotos = fotosPend().filter((x) => x.id !== id); };
   let seq = 0, seqCorte = 0;
+  // A passagem do relógio não prova que uma promessa local terminou.
+  const formulariosEmExecucao = new Set();
 
   // ---------------------------------------------------------------- telas
   const c = (texto, comando, volta) => ({ texto, cmd: comando, volta });
@@ -372,6 +374,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
    * Se o processo caiu no meio, 'executando' velho vira 'desconhecido' — nunca some com os dados.
    */
   function situacaoDoPedido(F) {
+    if (formulariosEmExecucao.has(F)) return 'executando';
     if (F.desfecho !== 'executando') return F.desfecho || null;
     if (Date.now() - (F.desdeDesfecho || 0) < PRAZO_EXECUCAO) return 'executando';
     F.desfecho = 'desconhecido'; F.motivo = 'o processo reiniciou no meio'; F.tentativa = (F.tentativa || 0) + 1; F.desdeDesfecho = Date.now(); salvarEstado();
@@ -530,12 +533,13 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       return 'Armazenamento indisponível. Nada foi executado. Seus campos continuam no pedido; consulte *menu* antes de tentar novamente.';
     }
     let r = null, erro = null;
+    formulariosEmExecucao.add(F);
     try {
       r = await D.fim(F.dados);
     } catch (e) {
       erro = e;
       log(`! menu: ${F.nome}: ${e.message}`);
-    }
+    } finally { formulariosEmExecucao.delete(F); }
     const d = erro ? { estado: 'desconhecido', motivo: motivoSimples(erro) } : desfechoDe(r);
     if (d.estado === 'confirmado' || d.estado === 'concluido') {
       const aindaEste = M.form === F; // a ação pode ter aberto um pedido novo (foto que pede o nome/preço)
