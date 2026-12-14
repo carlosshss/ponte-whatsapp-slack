@@ -142,3 +142,9 @@ codex login
 - `npm install` sem rede? Rode `pkg update && pkg install -y nodejs-lts` de novo.
 - Android matando o processo: confirme `termux-wake-lock` e desligue a otimização de bateria do Termux.
 - A ponte responde em `127.0.0.1:3999`; a estação, só pelo IP do notebook.
+
+## Publicador no celular
+
+Desde a T-0024 o laço do publicador roda no próprio S20: ele lê a fila local,
+testa e publica sem precisar de ssh. Sobe junto com `bash s20/iniciar.sh` e
+para com `bash s20/parar.sh`.
