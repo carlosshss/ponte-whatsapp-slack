@@ -1,0 +1,3 @@
+# P0 W02 — continuidade de perguntas no WhatsApp direto
+
+Incremento: histórico curto, isolado por remetente, com até seis consultas por 30 minutos. Só perguntas e pesquisas com resposta entregue são candidatas; ações de escrita, mensagens com indicadores de dados sensíveis e erros ficam fora. Memória em RAM, sem persistência. Comandos nova conversa/limpar contexto/esquecer conversa apagam o contexto. Histórico entra no prompt como referência, nunca como autorização. Testes de continuidade, isolamento, expiração e limpeza incluídos; executar no S20. Persistência protegida, contexto das demais operações e outros canais continuam pendentes.

@@ -6307,3 +6307,44 @@ test('P0 W04: resposta solicitada no número de avisos é imediata e independe d
   assert.ok(envios.some((e) => e.jid === '200@s.whatsapp.net' && e.corpo.text === 'Resposta direta fictícia'));
   assert.deepEqual(grupo, []);
 });
+
+
+test('P0 W02: memória curta mantém referência, não retém escrita ou segredo, expira e isola remetentes', () => {
+  const { criarContextoDireto } = require('./contexto-direto');
+  let agora = 1000;
+  const c = criarContextoDireto({ agora: () => agora, ttl: 100, limite: 2 });
+  c.selecionar('dono-a');
+  c.guardar('compare arroz e feijão', [{ acao: 'responder' }], ['arroz e feijão']);
+  c.guardar('salve minha senha', [{ acao: 'salvar' }], ['salvei']);
+  c.guardar('qual a senha?', [{ acao: 'responder' }], ['senha: fictícia']);
+  c.guardar('outra consulta', [{ acao: 'pesquisar' }], ['resultado']);
+  assert.deepEqual(c.ler().map((i) => i.pedido), ['compare arroz e feijão', 'outra consulta']);
+  c.selecionar('dono-b');
+  assert.deepEqual(c.ler(), []);
+  c.guardar('nova pergunta', [{ acao: 'responder' }], ['resposta']);
+  agora += 101;
+  assert.deepEqual(c.ler(), []);
+});
+
+test('P0 W02: complemento usa contexto e limpeza não chama a IA', async () => {
+  const { criarAgente } = require('./agente');
+  const { definirRemoto } = require('./rascunho');
+  const entradas = [], respostas = [];
+  const agente = criarAgente({ cfg: {}, estado: {}, salvarEstado() {}, log() {} });
+  definirRemoto(async ({ entrada }) => {
+    entradas.push(entrada);
+    return JSON.stringify({ acoes: [{ acao: 'responder', texto: 'Resultado da consulta' }] });
+  });
+  const responder = async (texto) => { respostas.push(texto); return true; };
+  try {
+    await agente.pedidoLivre('Explique a diferença entre arroz e feijão', responder, 'dono');
+    await agente.pedidoLivre('E o segundo?', responder, 'dono');
+    assert.match(entradas[1], /Explique a diferença entre arroz e feijão/);
+    assert.match(entradas[1], /Resultado da consulta/);
+    await agente.pedidoLivre('limpar contexto', responder, 'dono');
+    assert.equal(entradas.length, 2);
+    await agente.pedidoLivre('outro assunto', responder, 'dono');
+    assert.doesNotMatch(entradas[2], /Explique a diferença entre arroz e feijão/);
+    assert.match(respostas[2], /Contexto recente limpo/);
+  } finally { definirRemoto(null); }
+});
