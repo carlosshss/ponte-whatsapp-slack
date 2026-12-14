@@ -489,17 +489,27 @@ function criarAgente(d) {
     if (msg.type === 'chat' && !msg.isForwarded && !msg._data?.isForwarded && !msg.hasQuotedMsg) {
       const id = idDe(msg), grupo = grupoId;
       if (id && (estado.consultasGrupo || []).includes(id)) return true;
-      const resposta = id && msg.timestamp > (estado.grupoVistoAte || 0) && d.consultaLocal?.(msg.body, 'meu:' + grupo);
-      if (resposta) {
-        estado.consultasGrupo = [...(estado.consultasGrupo || []), id].slice(-120);
-        d.salvarEstado();
-        d.enfileirar('consulta-meu', async () => {
-          if (grupoId !== grupo) return;
-          const saida = await wa.sendMessage(grupo, `${P} ${resposta}`, { quotedMessageId: id });
-          if (saida) minhas.add(idDe(saida));
-          if (minhas.size > 500) minhas.delete(minhas.values().next().value);
-        });
-        return true;
+      if (id && msg.timestamp > (estado.grupoVistoAte || 0)) {
+        const origem = 'meu:' + grupo;
+        const resposta = d.consultaLocal?.(msg.body, origem);
+        const tipoBanco = !resposta && typeof d.leituraBancaria === 'function' && d.tipoDaConsultaBancaria?.(msg.body);
+        if (resposta || tipoBanco) {
+          estado.consultasGrupo = [...(estado.consultasGrupo || []), id].slice(-120);
+          if (tipoBanco) {
+            const podeResponder = () => grupoId === grupo;
+            const responder = texto => noGrupo(texto, { citar: id, soGrupo: true, grupoEsperado: grupo });
+            receberConsultaBancaria(tipoBanco, id, responder, origem, podeResponder);
+          } else {
+            d.enfileirar('consulta-meu', async () => {
+              if (grupoId !== grupo) return;
+              const saida = await wa.sendMessage(grupo, `${P} ${resposta}`, { quotedMessageId: id });
+              if (saida) minhas.add(idDe(saida));
+              if (minhas.size > 500) minhas.delete(minhas.values().next().value);
+            });
+          }
+          d.salvarEstado();
+          return true;
+        }
       }
     }
     // espera uns segundos: o pedido pode vir em várias mensagens (texto + contato, áudio + "transcreva")
