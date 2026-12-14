@@ -6,7 +6,7 @@ const inteligencia = require('./compras-inteligencia');
 const revisaoViva = require('./compras-revisao-viva');
 const { matrizDaLoja } = require('./compras-capacidades');
 const { lerCondicoes, custoTotal, cenariosDePagamento } = require('./compras-custos');
-const { acaoPedido, revisar, textoRevisao, anotarSugestao } = require('./compras-pedidos');
+const { acaoPedido, revisar, textoRevisao, anotarSugestao, registroExiste } = require('./compras-pedidos');
 
 const LOJAS = {
   mercadoLivre: {
@@ -124,6 +124,8 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   const recente = (o, em = agora()) => !!o?.leitura && em - o.leitura < DIA && o.leitura <= em;
   function itensParaEstoque(p, r) {
     const estoque = extras?.listaEstoque() || [];
+    // Pedidos distintos da mesma loja não identificam automaticamente os itens recebidos.
+    if (p.registros.filter(x=>x.loja===r.loja).length!==1) return [];
     return p.itens.flatMap((i) => {
       if (i.oferta.loja !== r.loja || i.oferta.similar || normalizar(i.nome) !== normalizar(i.oferta.referencia)) return [];
       const iguais = estoque.filter((e) => normalizar(e.nome) === normalizar(i.nome));
@@ -314,7 +316,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     if (resultados.some((r) => r.status === 'rejected')) throw new Error('Uma ou mais consultas da loja ficaram indisponíveis.');
   }
 
-  const jaRegistrado = (loja, numero) => (dados().pedidos || []).some((p) => p.registros.some((r) => r.loja === loja && r.numero === numero));
+  const jaRegistrado = (loja, numero) => registroExiste(dados(),loja,numero);
   const sugestoes = google ? require('./compras-gmail').criarSugestoesPedidos({ google, jaRegistrado, agora }) : null;
   async function sugerirPedidos() { return sugestoes ? sugestoes.listar() : []; }
 
