@@ -238,6 +238,16 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       metaAguaMl: Number((B.agua && B.agua.metaMl) || 0),
     };
     const servidor = await dadosServidor(), melhorias = melhoriasLista(), dia = casa ? casa.dados() : null, doBanco = banco();
+    // Situação de cada publicação ligada à melhoria (a árvore usa isto para as fases).
+    const publicacoes = [];
+    if (publicacoesChat) {
+      for (const m of melhorias) {
+        try {
+          const p = publicacoesChat.estado(String(m.id));
+          if (p) publicacoes.push({ ...p, melhoria: m.id });
+        } catch { /* sem publicação para esta melhoria */ }
+      }
+    }
     return {
       dia, hoje: casa ? casa.hoje({ ...dia, melhorias, /* sem pergunta sobre quem manda dinheiro: entrada não se explica, conta só o saldo */ estacao: servidor.estacao }) : [],
       resumo: { totalMes, projecaoMes: brl(totalMes / Math.max(1, hoje.getDate()) * dm), mes: mAtual },
@@ -248,7 +258,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       banco: doBanco,
       compromissos: ((estado.compromissos && estado.compromissos.itens) || []).map((it) => (it.tipo === 'lembrete' && it.temHora === false && new Date(it.quando) < new Date() ? { ...it, quando: new Date().toISOString() } : it)) // sem horário e sem resposta: é de hoje
         .filter((it) => new Date(it.quando) >= new Date(Date.now() - 3600000) && new Date(it.quando) < new Date(Date.now() + 8 * 86400000)).sort((a, b) => new Date(a.quando) - new Date(b.quando)).slice(0, 15).map((it) => ({ quando: it.quando, texto: String(it.texto).slice(0, 80), local: String(it.local || '').slice(0, 80), tipo: it.tipo })),
-      melhorias, servidor,
+      melhorias, servidor, publicacoes,
       ias: iaStatus ? await iaStatus() : null,
       agentes: agentes ? agentes.listar() : [],
     };

@@ -329,6 +329,28 @@ select:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
 .escrever-melhoria textarea[aria-invalid="true"] { border-color: var(--ruim); }
 .robo-preferencias-grupo > .linha { margin-bottom: 4px; }
 .robo-preferencias-grupo > .linha > :last-child { white-space: nowrap; }
+.arvore-painel { display: grid; gap: 16px; align-items: start; }
+.arvore-coluna, .arvore-chat { background: var(--cartao); border: 1px solid var(--linha); border-radius: var(--raio); box-shadow: var(--sombra); padding: clamp(16px, 3vw, 24px); min-width: 0; }
+.arvore-coluna h2, .arvore-chat h2 { margin-top: 0; }
+.arvore-ramos { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; }
+.arvore-ramo { padding: 12px 14px; border: 1px solid var(--linha); border-radius: 12px; background: var(--fundo); }
+.arvore-ramo-topo { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: .8rem; }
+.arvore-ramo-titulo { margin: 6px 0 10px; font-weight: 640; line-height: 1.35; overflow-wrap: anywhere; }
+.arvore-etapas { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+.arvore-etapa { display: flex; align-items: center; gap: 8px; color: var(--suave); font-size: .86rem; }
+.arvore-etapa.feito { color: var(--tinta); }
+.arvore-etapa.agora { color: var(--ok); font-weight: 650; }
+.arvore-marca { display: inline-grid; place-items: center; width: 1.1em; color: var(--suave); }
+.arvore-etapa.feito .arvore-marca { color: var(--ok); }
+.arvore-no-ar { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--linha); }
+.arvore-no-ar h3 { margin-bottom: 8px; }
+.arvore-lista-no-ar { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; font-size: .88rem; }
+.arvore-lista-no-ar li { display: flex; align-items: baseline; gap: 8px; overflow-wrap: anywhere; }
+.arvore-chat-atalho { margin-top: 12px; }
+@media (min-width: 901px) {
+  .arvore-painel { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+  .arvore-chat { position: sticky; top: 12px; }
+}
 .robo-atalhos .atalho > span:nth-child(2) { display: grid; }
 .robo-atalho { color: var(--ok); font-weight: 620; display: inline-flex; align-items: center; min-height: 44px; }
 .indicador meter { display: block; width: 100%; height: 10px; }
@@ -353,6 +375,26 @@ select:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
 .indicador { margin: 0; }
 .indicador dt { color: var(--suave); font-size: .87rem; font-weight: 600; }
 .indicador dd { font-weight: 720; margin: 6px 0 0; letter-spacing: -.02em; font-size: 1.14rem; }
+.arvore-resumo { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 12px; color: var(--suave); font-size: .86rem; font-weight: 600; }
+.arvore { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.arvore-galho { background: var(--cartao); border: 1px solid var(--linha); border-radius: var(--raio); box-shadow: var(--sombra); padding: 14px 16px; }
+.arvore-cabeca { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 10px; }
+.arvore-id { font-variant-numeric: tabular-nums; color: var(--suave); font-weight: 650; font-size: .82rem; }
+.arvore-assunto { flex: 1 1 12rem; min-width: 0; font-weight: 640; line-height: 1.35; overflow-wrap: anywhere; }
+.arvore-passos { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 0; padding: 0; margin: 0; }
+.arvore-passo { display: flex; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0; padding: 4px 8px 4px 0; color: var(--suave); font-size: .8rem; position: relative; }
+.arvore-passo + .arvore-passo::before { content: ""; position: absolute; left: -6px; top: 50%; width: 10px; height: 1px; background: var(--linha); }
+.arvore-marca { display: grid; place-items: center; flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--linha); font-size: .72rem; }
+.arvore-passo.feito { color: var(--ok); }
+.arvore-passo.feito .arvore-marca { background: var(--realce); border-color: var(--ok); color: var(--ok); }
+.arvore-passo.atual { color: var(--tinta); font-weight: 700; }
+.arvore-passo.atual .arvore-marca { background: var(--ok); border-color: var(--ok); color: var(--sobreok); }
+.arvore-nome { overflow-wrap: anywhere; }
+.arvore-detalhe { margin-top: 10px; }
+@media (max-width: 600px) {
+  .arvore-passos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .arvore-passo + .arvore-passo::before { display: none; }
+}
 .processo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(60px, .26fr) minmax(190px, auto); gap: 10px 17px; }
 .processo .etiqueta { justify-self: start; }
 .processo .botoes { margin: 0; justify-content: end; }
@@ -520,6 +562,20 @@ div > span.g.livre { display: block; }
   .chat-form .botoes button { flex: 1 1 auto; }
   .chat-form .botoes .leve { margin-left: 0; }
 }
+
+/* Árvore de acompanhamento: cada pedido cresce do pedido até o ar. */
+.arvore-resumo { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 12px; color: var(--suave); font-size: .86rem; }
+.arvore { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.arvore-galho { padding: 12px 14px; border: 1px solid var(--linha); border-radius: 12px; background: var(--cartao); }
+.arvore-cabeca { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 8px; }
+.arvore-id { color: var(--suave); font-weight: 620; font-size: .82rem; }
+.arvore-assunto { flex: 1 1 220px; font-weight: 620; overflow-wrap: anywhere; }
+.arvore-passos { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.arvore-passo { display: flex; align-items: center; gap: 5px; color: var(--suave); font-size: .82rem; }
+.arvore-passo.feito { color: var(--ok); }
+.arvore-passo.atual { color: var(--tinta); font-weight: 680; }
+.arvore-marca { display: inline-grid; place-items: center; width: 1.1em; }
+.arvore-detalhe { margin-top: 8px; font-size: .82rem; }
 
 /* Log do publicador (T-0026): rolagem própria para não esticar a conversa. */
 .chat-log { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--linha); }
