@@ -168,11 +168,14 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     });
   }
 
-  function lerCarrinho(loja) {
-    return comPagina(loja, { exigeSessao: true }, async (p) => {
+  function lerCarrinho(loja, { sinal = null } = {}) {
+    return comPagina(loja, { exigeSessao: true, sinal }, async (p) => {
       const bloqueio = await p.ir(LOJAS[loja].carrinho);
       if (bloqueio) return { loja, bloqueio, itens: null };
-      return { loja, bloqueio: null, itens: await p.contar(LOJAS[loja].passos.itensCarrinho), homologado: LOJAS[loja].homologado };
+      const cfg=LOJAS[loja];
+      const itens=await p.contar(cfg.passos.itensCarrinho);
+      // Contagem de seletores não é inventário: não concluir que o carrinho está vazio.
+      return { loja, bloqueio: null, itens, homologado: cfg.homologado, inventarioConfirmado:false, link:cfg.carrinho };
     });
   }
 
