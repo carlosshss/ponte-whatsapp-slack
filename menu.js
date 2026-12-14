@@ -293,7 +293,10 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     const parte = todos.slice(pagina * por, (pagina + 1) * por);
     if (divide && pagina > 0) parte.push({ texto: '⬅️ Página anterior', tela: id, pagina: pagina - 1 });
     if (divide && (pagina + 1) * por < todos.length) parte.push({ texto: '➡️ Próxima página', tela: id, pagina: pagina + 1 });
-    return (await tela(aviso + tituloDe(id) + (divide ? ` · página ${pagina + 1}/${paginas}` : ''), [...parte, ...fixos], id)) ? true : FORA;
+    const nome = aviso + tituloDe(id);
+    // numa pergunta o número da página vai na frente, para ela continuar terminando na pergunta
+    const marca = divide ? `página ${pagina + 1}/${paginas}` : '', pergunta = /\?$/.test(nome);
+    return (await tela(!marca ? nome : pergunta ? marca + ' · ' + nome : nome + ' · ' + marca, [...parte, ...fixos], id)) ? true : FORA;
   }
 
   /** Resposta + caminho de volta. Se a resposta é curta, as duas coisas saem numa mensagem só. */
