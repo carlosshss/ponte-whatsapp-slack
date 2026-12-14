@@ -34,7 +34,14 @@ function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 
       ...(pedidoValido(p.confirmacao) ? { confirmacao: p.confirmacao } : {}),
       em: anterior?.em || agora(), ate: p.ate, atualizada: agora(), situacao,
     };
-    estado.historicoAutorizacoes = [...eventos.filter((i) => i.id !== p.id), registro].slice(-120);
+    const atualizados = [...eventos.filter((i) => i.id !== p.id), registro];
+    // O limite se aplica ao histórico concluído, nunca a autorizações ainda
+    // pendentes ou já consumidas cujo desfecho está em andamento.
+    const emCurso = atualizados.filter(i=>['pendente','consumida'].includes(i.situacao));
+    const finalizados = atualizados.filter(i=>!['pendente','consumida'].includes(i.situacao));
+    const vagas = Math.max(0,120-emCurso.length);
+    const manter = new Set([...emCurso,...(vagas ? finalizados.slice(-vagas) : [])]);
+    estado.historicoAutorizacoes = atualizados.filter(i=>manter.has(i));
   }
 
   function trocar(proxima, p, situacao, adicionais = []) {
