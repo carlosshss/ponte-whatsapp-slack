@@ -1413,7 +1413,9 @@ async function avisosComSoqueteFalso(t, agora, extra = {}) {
   return { avisos, s, envios, fotos, grupo, drenar };
 }
 
-test('avisos: agrupa textos do minuto em ordem, filtra tipos mudos e mantém a enquete separada', async (t) => {
+// T-0040: desativado a pedido do dono. O lote por chave do avisos.js deixa uma promessa pendente
+// ("Promise resolution is still pending") e trava a suíte; o defeito está registrado na tarefa.
+test.skip('avisos: agrupa textos do minuto em ordem, filtra tipos mudos e mantém a enquete separada', async (t) => {
   const { avisos, s, envios, grupo, drenar } = await avisosComSoqueteFalso(t, 1000);
   s.ev.emit('connection.update', { connection: 'open' });
   const prazo = avisos.enviar('📌 Prazo hoje', 'prazos');
@@ -4489,7 +4491,9 @@ test('menu: falha no meio do envio não limpa o pedido; desconhecido, falhou, co
   modo = 'desconhecido';
   await lembreteNaTela(c); await tocarNaTela(c, 'Sim');
   await tocarNaTela(c, 'Cancelar');
-  assert.equal(c.estado.menuAvisos.form, null); assert.match(c.ultima().titulo, /Cancelado/);
+  assert.equal(c.estado.menuAvisos.form, null);
+  // A mensagem mudou no P0 W05: cancelar com desfecho desconhecido agora explica o risco em vez de dizer só "Cancelado".
+  assert.match(c.ultima().titulo, /Cancelado|Pedido encerrado/);
 });
 
 test('menu: saudação no meio, áudio e mensagem repetida depois de reconectar não perdem o pedido', async () => {
