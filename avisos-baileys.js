@@ -142,7 +142,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
           }
           const msg = paraMsg(m, B, s, logger);
           if (!msg) continue;
-          await onMensagem(msg, m, { responder: (jid, texto, autorizado) => enviarTexto(jid, texto, m.key, undefined, true, autorizado) });
+          await onMensagem(msg, m, { responder: (jid, texto, autorizado, breve) => enviarTexto(jid, texto, m.key, undefined, true, autorizado, breve) });
         } catch (e) { log(`! avisos: ${e.message}`); }
       }
     });
@@ -196,12 +196,15 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     };
   }
 
-  async function digitar(s, jid, tamanho, chaveLida, rapido = false) {
+  async function digitar(s, jid, tamanho, chaveLida, rapido = false, breve = false) {
     try {
-      if (chaveLida) { await dorme(rapido ? entre(300, 800) : entre(1000, 3000)); await s.readMessages([chaveLida]); }
+      if (chaveLida) { await dorme(breve ? entre(100, 200) : rapido ? entre(300, 800) : entre(1000, 3000)); await s.readMessages([chaveLida]); }
       await s.presenceSubscribe(jid);
       await s.sendPresenceUpdate('composing', jid);
-      await dorme(rapido ? Math.min(2000, entre(400, 800) + tamanho * 4) : Math.min(8000, entre(1500, 2500) + tamanho * 35));
+      const espera = breve ? entre(180, 300) : rapido
+        ? Math.min(2000, entre(400, 800) + tamanho * 4)
+        : Math.min(8000, entre(1500, 2500) + tamanho * 35);
+      await dorme(espera);
       await s.sendPresenceUpdate('paused', jid);
     } catch { /* presença é só aparência */ }
   }
@@ -210,7 +213,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
    * Serializa as operações do número de avisos e aplica o espaçamento e o limite de 40/h. Resposta a um toque ou pedido do dono
    * (resposta = true) é conversa, não aviso: espaço menor e conta à parte (150/h), para o menu não travar nem tirar a vez dos avisos.
    */
-  function enfileirar(acao, { jid, tamanho, chaveLida, limite = Infinity, resposta = false, autorizado = null } = {}) {
+  function enfileirar(acao, { jid, tamanho, chaveLida, limite = Infinity, resposta = false, autorizado = null, breve = false } = {}) {
     if (!ligado()) return Promise.reject(new Error('avisos desconectado'));
     const s = sock;
     const erroPrazo = 'acabou o tempo de espera do aviso';
@@ -233,7 +236,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
         await dorme(sobra + (agora + sobra + 1500 < limite ? entre(0, resposta ? 300 : 1500) : 0));
       }
       conferir();
-      if (jid && limite - Date.now() > 8000) await digitar(s, jid, tamanho, chaveLida, resposta);
+      if (jid && limite - Date.now() > 8000) await digitar(s, jid, tamanho, chaveLida, resposta, resposta && breve);
       conferir();
       clearTimeout(timer); // a entrega já começou; não deve sair também no grupo por causa do prazo da fila
       (resposta ? respostasHora : enviosHora).push(Date.now());
@@ -252,9 +255,9 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     });
     return Promise.race([envio, prazo]).finally(() => clearTimeout(timer));
   }
-  function enviarTexto(jid, texto, chaveLida = null, limite, resposta = false, autorizado = null) {
+  function enviarTexto(jid, texto, chaveLida = null, limite, resposta = false, autorizado = null, breve = false) {
     const text = String(texto);
-    return enfileirar((s) => s.sendMessage(jid, { text }), { jid, tamanho: text.length, chaveLida, limite, resposta, autorizado });
+    return enfileirar((s) => s.sendMessage(jid, { text }), { jid, tamanho: text.length, chaveLida, limite, resposta, autorizado, breve });
   }
   // Documentos de um pedido direto usam a mesma fila e limite de respostas.
   function enviarDocumento(jid, arquivo, legenda, chaveLida = null, autorizado = null) {

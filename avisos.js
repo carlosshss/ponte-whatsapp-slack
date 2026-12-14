@@ -132,9 +132,9 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
         if (!A.ativo || !aoReceber) return;
         const dono = destino(), jid = m.key.remoteJid, motorAtual = mb;
         const podeResponder = () => A.ativo && destino() === dono && estaPronto() && mb === motorAtual;
-        const responderDireto = async (texto) => {
+        const responderDireto = async (texto, { breve = false } = {}) => {
           if (!podeResponder()) return false;
-          await ctx.responder(jid, texto, podeResponder);
+          await ctx.responder(jid, texto, podeResponder, breve);
           return true;
         };
         responderDireto.autorizado = podeResponder;

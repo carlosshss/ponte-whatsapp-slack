@@ -2063,7 +2063,10 @@ async function iniciarSlack() {
       const agendaMensagem = compromissos?.agendamento(texto, responderDireto.origemPesquisa);
       if (agendaMensagem) return agendaMensagem;
       const consultaPeriodo = consultaWhatsApp(texto, responderDireto.origemPesquisa);
-      if (consultaPeriodo) return consultaPeriodo;
+      if (consultaPeriodo) {
+        await responderDireto(consultaPeriodo, { breve: true });
+        return null;
+      }
       const consultaBanco = tipoDaConsultaBancaria(texto);
       if (consultaBanco && agente) {
         agente.receberConsultaBancaria(consultaBanco, id, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado);
