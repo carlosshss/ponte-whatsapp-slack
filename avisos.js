@@ -357,21 +357,26 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
       throw erro;
     }
   }
+  // Um descarte por preferência ou identidade deve sobreviver ao reinício.
+  function descartarPendente(p, situacao) {
+    pendentes.delete(p.id);
+    if (process.env.PONTE_SENHA && !salvarPendentes()) {
+      pendentes.set(p.id,p); agendarReenvio(p, MINUTO); return false;
+    }
+    registrarEntrega(situacao,p.tipos || ['outros'],true);
+    return true;
+  }
   async function tentarReenvio(p) {
     p.timer = null;
     if (pendentes.get(p.id) !== p || p.enviando) return;
     if (Date.now() >= p.expira) {
-      pendentes.delete(p.id);
-      if (process.env.PONTE_SENHA && !salvarPendentes()) {
-        pendentes.set(p.id,p); agendarReenvio(p, MINUTO); return;
-      }
-      registrarEntrega('expirado',p.tipos || ['outros'],true); return;
+      descartarPendente(p, 'expirado'); return;
     }
     if (!A.ativo) return agendarReenvio(p);
-    if (destino() && destino() !== p.alvo) { pendentes.delete(p.id); salvarPendentes(); registrarEntrega('descartado',p.tipos || ['outros'],true); log('! avisos: destinatário mudou; aviso privado antigo descartado sem envio'); return; }
+    if (destino() && destino() !== p.alvo) { if (descartarPendente(p, 'descartado')) log('! avisos: destinatário mudou; aviso privado antigo descartado sem envio'); return; }
     if (silencio() && p.tipos?.some((t) => adiaveis.has(t))) return agendarReenvio(p, MINUTO);
     if (p.tipos?.length && p.tipos.every((t) => A.tipos[t] === false)) {
-      pendentes.delete(p.id); salvarPendentes(); registrarEntrega('mudo', p.tipos, true); return;
+      descartarPendente(p, 'mudo'); return;
     }
     // canal fora do ar: espera o `onPronto` ou confere de novo em 15 min (sem gastar as 3 tentativas de envio)
     if (!(estaPronto() && destino() && cli)) return agendarReenvio(p, 15 * MINUTO);
