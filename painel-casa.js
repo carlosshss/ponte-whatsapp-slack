@@ -98,7 +98,14 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     }
     for (const compra of estado.compras?.pedidos || []) {
       for (const r of compra.registros || []) {
-        if (r.situacao !== 'anotado' || !r.entregaPrevista || r.entregaPrevista >= h) continue;
+        if (r.situacao !== 'anotado') continue;
+        if (r.leituraLoja?.envio === 'delivered') {
+          o.push({ icone: '📦', titulo: 'A loja informou a entrega · ' + r.numero,
+            texto: 'Confira o recebimento antes de atualizar o estoque.',
+            acoes: [{ rotulo: 'Abrir pedido', aba: 'casa', destino: 'casa/carrinho/' + compra.id }] });
+          continue;
+        }
+        if (r.leituraLoja?.situacao === 'cancelled' || !r.entregaPrevista || r.entregaPrevista >= h) continue;
         o.push({ icone: '📦', titulo: 'Entrega a conferir · ' + r.numero,
           texto: 'A data informada pela loja era ' + r.entregaPrevista.split('-').reverse().join('/') + '.',
           acoes: [{ rotulo: 'Abrir pedido', aba: 'casa', destino: 'casa/carrinho/' + compra.id }] });

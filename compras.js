@@ -33,6 +33,7 @@ const LOJAS = {
 };
 const DIA = 86400000;
 const LIMITE_ITENS = 50;
+const INTERVALO_LOJA = 6 * 3600000;
 const limpar = (v, limite = 120) => String(v ?? '').replace(/[\u0000-\u001f*_~`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limite);
 const normalizar = (v) => limpar(v).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const chave = (valor) => createHash('sha256').update(JSON.stringify(valor)).digest('hex').slice(0, 16);
@@ -209,22 +210,59 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     return catalogo.frete(oferta, cep);
   }
 
-  async function consultarPedidoNaLoja(pedidoId, registroId) {
+  function pedidoRegistrado(pedidoId, registroId) {
     const pedido = (dados().pedidos || []).find((p) => p.id === pedidoId);
-    const registro = pedido?.registros.find((r) => r.id === registroId);
-    if (!registro || registro.loja !== 'mercadoLivre' || !catalogo?.aceitaPedido(registro.numero)) {
-      throw Object.assign(new Error('Pedido indisponível'), { codigo: 'ausente' });
-    }
-    const retorno = await catalogo.consultarPedido(registro.numero);
+    return pedido?.registros.find((r) => r.id === registroId);
+  }
+
+  function alterarRegistro(pedidoId, registroId, atualizar) {
     const atual = dados();
     const p = (atual.pedidos || []).find((i) => i.id === pedidoId);
     const r = p?.registros.find((i) => i.id === registroId);
-    if (!r || r.numero !== registro.numero || r.loja !== registro.loja) {
-      throw Object.assign(new Error('Pedido alterado durante a consulta'), { codigo: 'ausente' });
+    if (!r) return false;
+    const novo = atualizar(r);
+    if (!novo) return false;
+    if (novo === r) return true;
+    const pedido = { ...p, registros: p.registros.map((i) => i === r ? novo : i) };
+    salvar({ ...atual, pedidos: atual.pedidos.map((i) => i === p ? pedido : i) });
+    return true;
+  }
+
+  function consultaPermitida(registro) {
+    return registro?.loja === 'mercadoLivre' && !!catalogo?.aceitaPedido(registro.numero);
+  }
+
+  async function consultarPedidoNaLoja(pedidoId, registroId, emRotina = false) {
+    const registro = pedidoRegistrado(pedidoId, registroId);
+    if (!consultaPermitida(registro) || (emRotina && !registro.acompanharLoja)) {
+      throw Object.assign(new Error('Pedido indisponível'), { codigo: 'ausente' });
     }
-    const proximo = { ...p, registros: p.registros.map((i) => i === r ? { ...r, leituraLoja: retorno } : i) };
-    salvar({ ...atual, pedidos: atual.pedidos.map((i) => i === p ? proximo : i) });
-    return retorno;
+    try {
+      const retorno = await catalogo.consultarPedido(registro.numero);
+      const salvo = alterarRegistro(pedidoId, registroId, (r) => {
+        if (r.numero !== registro.numero || r.loja !== registro.loja) return null;
+        const reembolsado = retorno.pagamentos.length > 0 && retorno.pagamentos.every((pagamento) => pagamento === 'refunded');
+        const terminado = retorno.situacao === 'cancelled' || reembolsado ||
+          (retorno.envio === 'delivered' && r.situacao !== 'devolucao_pendente');
+        return { ...r, leituraLoja: retorno, acompanharLoja: !!r.acompanharLoja && !terminado, falhouLoja: false,
+          tentativaLoja: retorno.em };
+      });
+      if (!salvo) throw Object.assign(new Error('Pedido alterado durante a consulta'), { codigo: 'ausente' });
+      return retorno;
+    } catch (e) {
+      if (registro.acompanharLoja) alterarRegistro(pedidoId, registroId, (r) =>
+        r.acompanharLoja ? { ...r, falhouLoja: true, tentativaLoja: agora() } : r);
+      throw e;
+    }
+  }
+
+  async function acompanharPedidosNaLoja() {
+    if (!catalogo?.pedidosHabilitados()) return;
+    const venceram = (dados().pedidos || []).flatMap((p) => p.registros.map((r) => ({ p, r })))
+      .filter(({ r }) => r.acompanharLoja && consultaPermitida(r) && agora() - (r.tentativaLoja || 0) >= INTERVALO_LOJA)
+      .sort((a, b) => (a.r.tentativaLoja || 0) - (b.r.tentativaLoja || 0)).slice(0, 3);
+    const resultados = await Promise.allSettled(venceram.map(({ p, r }) => consultarPedidoNaLoja(p.id, r.id, true)));
+    if (resultados.some((r) => r.status === 'rejected')) throw new Error('Uma ou mais consultas da loja ficaram indisponíveis.');
   }
 
   const jaRegistrado = (loja, numero) => (dados().pedidos || []).some((p) => p.registros.some((r) => r.loja === loja && r.numero === numero));
@@ -242,6 +280,18 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const erro = (texto) => ({ ok: false, texto });
     if (!c || typeof c.acao !== 'string') return erro('Ação de compras indisponível.');
     const atual = dados();
+    if (c.acao === 'acompanharPedidoLoja') {
+      if (!origem?.startsWith('painel:') || typeof c.ligado !== 'boolean') return erro('Configure o acompanhamento no painel.');
+      const r = pedidoRegistrado(c.pedido, c.registro);
+      if (!consultaPermitida(r)) return erro('Pedido indisponível.');
+      if (c.ligado && (!r.leituraLoja || !catalogo.pedidosHabilitados())) {
+        return erro('Consulte o pedido com a credencial da conta compradora antes de ativar.');
+      }
+      if (!alterarRegistro(c.pedido, c.registro, (registro) => ({ ...registro, acompanharLoja: c.ligado, falhouLoja: false }))) {
+        return erro('Pedido indisponível.');
+      }
+      return { ok: true, texto: c.ligado ? 'Acompanhamento periódico ativado.' : 'Acompanhamento periódico desligado.' };
+    }
     if (c.acao === 'importarGmail') {
       if (!origem?.startsWith('painel:')) return erro('Importe pedidos pela conta autenticada no painel.');
       const { proximo, ...resultado } = anotarSugestao(atual, sugestoes?.selecionar(c.id), agora());
@@ -372,7 +422,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       ...r.links.map((l) => l.nome + '\n' + l.url)].join('\n');
   }
 
-  return { carrinho, buscar, conferirOferta, cotarFrete, consultarPedidoNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos };
+  return { carrinho, buscar, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos };
 }
 
 module.exports = { criarCompras };

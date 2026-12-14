@@ -1231,6 +1231,9 @@ function leituraDoMarketplace(p, r) {
     pending: 'Pendente', handling: 'Em preparação', ready_to_ship: 'Pronto para envio', shipped: 'Enviado',
     delivered: 'Entregue', not_delivered: 'Entrega não concluída', approved: 'Aprovado',
     in_process: 'Em análise', rejected: 'Recusado', refunded: 'Reembolsado', charged_back: 'Contestação registrada', authorized: 'Autorizado' };
+  const acao = { pedido: p.id, registro: r.id };
+  const reembolsado = i?.pagamentos?.length && i.pagamentos.every((pagamento) => pagamento === 'refunded');
+  const encerrado = i && (i.situacao === 'cancelled' || reembolsado || (i.envio === 'delivered' && r.situacao !== 'devolucao_pendente'));
   const mostrar = (campo, valor) => valor ? el('div', {}, el('dt', {}, campo), el('dd', {}, valor)) : null;
   return dobra('pedido-loja-' + r.id, 'Situação informada pela loja',
     i ? el('dl', { class: 'indicadores' },
@@ -1238,7 +1241,13 @@ function leituraDoMarketplace(p, r) {
       mostrar('Pagamentos', (i.pagamentos || []).map((k) => estados[k]).filter(Boolean).join(' · ')),
       mostrar('Envio', estados[i.envio] || (i.existeEnvio ? 'Situação indisponível' : 'Envio ainda sem registro')),
       mostrar('Última consulta', quandoLeitura(i.em))) : null,
-    r.podeConsultarLoja ? botao('Consultar no Mercado Livre', { pedido: p.id, registro: r.id }, { rota: '/api/compras/pedido-loja' }) : null);
+    r.acompanharLoja ? vazio(r.falhouLoja ? 'A última consulta automática ficou indisponível. A situação acima é da leitura anterior.' :
+      'Acompanhamento automático ligado.') : null,
+    el('div', { class: 'botoes' },
+      r.podeConsultarLoja ? botao('Consultar no Mercado Livre', acao, { rota: '/api/compras/pedido-loja' }) : null,
+      r.acompanharLoja || (i && r.podeConsultarLoja && !encerrado) ?
+        botao(r.acompanharLoja ? 'Desligar acompanhamento' : 'Acompanhar atualizações da loja',
+          { ...acao, acao: 'acompanharPedidoLoja', ligado: !r.acompanharLoja }, { rota: '/api/compras' }) : null));
 }
 
 function prazoPedido(p, r) {
