@@ -145,7 +145,8 @@ function criarPublicacoesChat({ pasta = path.join(os.homedir(), 'ponte-work', 'p
   function logDoPublicador({ linhas = 60 } = {}) {
     try {
       const texto = fs.readFileSync(logPublicador, 'utf8').split('\n').filter((l) => l.trim());
-      return texto.slice(-Math.min(Math.max(Math.floor(Number(linhas)) || 60, 1), 400)).join('\n');
+      return texto.slice(-Math.min(Math.max(Math.floor(Number(linhas)) || 60, 1), 400)).join('\n')
+        .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?Z/g, (u) => new Date(u).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }).replace(',', ''));
     } catch { return ''; }
   }
 

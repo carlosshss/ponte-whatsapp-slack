@@ -537,8 +537,8 @@ function telaProjecao(p) {
 }
 
 // ---------- Gastos: lista completa, filtros, totais e as pendências do WhatsApp ----------
-const GASTOS_POR_PAGINA = 25;
-const PAGINAS_GASTOS = [25, 50, 100];
+const GASTOS_POR_PAGINA = 10;
+const PAGINAS_GASTOS = [10, 25, 50, 100];
 const ORIGEM_CONTA = { anterior: 'valor do mês passado até a conta chegar', chegou: 'a conta já chegou', fixa: 'valor fixo', semBanco: 'marcada à mão, ainda não vi no banco', banco: 'visto no banco', anotada: 'anotada à mão', previsto: 'previsto' };
 const rotuloGasto = (c) => (c ? maiuscula(String(c)) : 'Sem categoria');
 const porPaginaGastos = () => { const n = Number(rascunhos.get('gastos-por-pagina')); return PAGINAS_GASTOS.includes(n) ? n : GASTOS_POR_PAGINA; };
@@ -843,7 +843,7 @@ function filtravel(id, dica, opcoes, linhas, classe, vazioOriginal, vazioFiltro,
   });
   const resultado = el('span', { class: 'suave', role: 'status' });
   const grupo = el('div', { class: classe }, linhas.map((l) => l.no));
-  const porPagina=24, chavePagina=id+'-pagina';
+  const porPagina=/^(publicacoes|arvore-pedidos)$/.test(id)?8:24, chavePagina=id+'-pagina';
   let pagina=Math.max(1,Number(rascunhos.get(chavePagina))||1);
   const anterior=el('button',{type:'button',class:'leve','aria-label':'Página anterior',onclick:()=>{pagina--;filtrar();}},'Anterior');
   const seguinte=el('button',{type:'button',class:'leve','aria-label':'Próxima página',onclick:()=>{pagina++;filtrar();}},'Próxima');
@@ -3485,12 +3485,13 @@ function abaDocumentos(d, id) {
       el('div', { class: 'linha' }, el('strong', {}, i.titulo), etiqueta(categorias[i.categoria] || tipos[i.tipo], 'neutro')),
       el('p', { class: 'suave' }, [origens[i.origem], dataLegivel(i.data), formatoLegivel(i.formato), ROTULO_TAREFA[i.situacao] || i.situacao, numeroDisponivel(i.total) ? reais(i.total) : ''].filter(Boolean).join(' · ')),
       i.copias > 1 ? el('p', { class: 'suave' }, 'Este arquivo já chegou ' + quantidade(i.copias, 'vez', 'vezes') + '; mostro só o registro mais recente (identificador ' + i.identificador + ').') : null,
+      id && i.resumo ? el('p', { class: 'quebra' }, i.resumo) : null,
       i.nota ? el('p', { class: 'suave' }, i.nota) : null,
       el('div', { class: 'botoes' },
         (i.arquivos || []).map((f) => el('a', { class: 'bt', href: '/api/documentos/relatorio?n=' + encodeURIComponent(i.n) + '&formato=' + f }, 'Baixar ' + f.toUpperCase())),
         (i.gastos || []).map((g) => atalho('dinheiro/gastos/' + g.id, 'Abrir gasto · ' + (g.categoria || g.id))),
         i.pedido ? atalho('casa/carrinho/' + i.pedido.id, 'Abrir pedido ' + i.pedido.numero) : null,
-        id ? null : atalho('hoje/documentos/' + i.id, 'Abrir registro'))),
+        id ? null : atalho('hoje/documentos/' + i.id, i.resumo ? 'Ver o que foi lido' : 'Abrir registro'))),
   }));
   return [cabecalho('Documentos'), id ? atalho('hoje/documentos', 'Todos os documentos') : atalho('hoje', 'Voltar para Hoje'),
     secao('documentos', id ? 'Registro' : 'Registros disponíveis', id ? linhas[0]?.no || vazio('Este documento saiu do catálogo.') :

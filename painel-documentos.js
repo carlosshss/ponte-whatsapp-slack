@@ -1,5 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
+const semNumeros=(v)=>v.replace(/\d(?:[ .\/-]?\d){10,}/g,'•••');
 const curto=(v,n=140)=>String(v??'').replace(/[\u0000-\u001f]/g,' ').trim().slice(0,n);
 const { createHash } = require('node:crypto');
 const chaveNotaPainel = (chave) => createHash('sha256').update('nota:' + chave).digest('hex').slice(0, 24);
@@ -32,7 +33,7 @@ function criarCatalogo({base,estado}){
         if(vistos.has(k)){const antes=vistos.get(k);antes.copias+=1;if(data&&!antes.copiasEm.includes(data)&&antes.copiasEm.length<5)antes.copiasEm.push(data);continue;}
         const id = createHash('sha256').update('leitura:' + k).digest('hex').slice(0, 24);
         const item={id,tipo:'leitura',origem:'leitura-whatsapp',categoria:categorizarDocumento(nome,formato,'leitura'),titulo:nome,data,formato,situacao:'lido',
-          identificador:porHash?i.hash.slice(0,12):null,copias:1,copiasEm:[],nota:'Metadados de documento lido; arquivo original não disponível no painel.'};
+          identificador:porHash?i.hash.slice(0,12):null,copias:1,copiasEm:[],resumo:semNumeros(curto(i.resumo,600))||null,nota:'A ponte não guarda o arquivo original; só o que ela leu.'};
         vistos.set(k,item);itens.push(item);
       }
       cache={chave,itens:itens.sort((a,b)=>String(b.data).localeCompare(String(a.data))).slice(0,150),situacao:'ok'};
