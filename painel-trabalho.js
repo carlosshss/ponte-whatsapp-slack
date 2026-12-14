@@ -78,7 +78,7 @@ const DOMINIOS = [
   ['conversas', 'Atendimentos'], ['tarefas', 'Tarefas e melhorias'], ['documentos', 'Documentos'], ['avisos', 'Notificações'],
 ];
 
-function buscar({ q, dia, gastos, melhorias = [], compromissos = [], tarefas = [], documentos = [], avisos = [], conversas = [], encomendas = [], pedidos = [], dominio, pagina = 1, ordem }) {
+function buscar({ q, dia, gastos, transacoes = [], melhorias = [], compromissos = [], tarefas = [], documentos = [], avisos = [], conversas = [], encomendas = [], pedidos = [], dominio, pagina = 1, ordem }) {
   const termos = normalizar(q).split(/\s+/).filter(Boolean);
   if (normalizar(q).length < 2 || !termos.length) return { resultados: [], total: 0 };
   const resultados = [];
@@ -108,6 +108,9 @@ function buscar({ q, dia, gastos, melhorias = [], compromissos = [], tarefas = [
     incluir('dinheiro', 'Gasto', titulo, [g.dia, g.cat, g.valor == null ? 'Valor indisponível' : moeda(g.valor), g.estab, g.cartao, g.empresa].filter(Boolean).join(' · '),
       'dinheiro/gastos' + (id ? '/' + id : ''), id ? '' : titulo, g.dia, id);
   }
+  // extrato do banco e do cartão (P1/M17): só o que o livro consolidado já expõe; gastos anotados entram acima
+  for (const x of transacoes) incluir('dinheiro', x.fonte === 'cartao' ? 'Compra no cartão' : 'Lançamento do banco', x.descricao,
+    [x.data, x.centavos == null ? 'Valor indisponível' : moeda(x.centavos / 100), x.conta].filter(Boolean).join(' · '), 'dinheiro/extrato', x.descricao, x.data);
   for (const [lista, tipo] of [[dia?.contas?.aPagar, 'Conta a pagar'], [dia?.contas?.aReceber, 'Entrada prevista'], [dia?.contas?.feitas, 'Conta registrada']]) {
     for (const i of lista || []) incluir('dinheiro', tipo, i.nome, [i.data, moeda(i.valor)].filter(Boolean).join(' · '),
       'dinheiro/contas' + (i.n ? '/' + i.n : ''), '', i.data, i.n);

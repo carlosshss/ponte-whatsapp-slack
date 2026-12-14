@@ -4,6 +4,14 @@ const curto=(v,n=140)=>String(v??'').replace(/[\u0000-\u001f]/g,' ').trim().slic
 const { createHash } = require('node:crypto');
 const chaveNotaPainel = (chave) => createHash('sha256').update('nota:' + chave).digest('hex').slice(0, 24);
 const MAX=25*1024*1024;
+/** Categoria pelo nome e formato do arquivo (P1/M24). Só olha metadados: o conteúdo do documento nunca passa por aqui. */
+const CATEGORIAS_DOC=[['boleto',/\bboleto/i],['fatura',/\bfatura|\binvoice/i],['comprovante',/comprovante|\brecibo|\bpix\b|transfer[eê]ncia/i],
+  ['nota-fiscal',/nota fiscal|\bnf-?e\b|danfe|cupom fiscal|\bnfc-?e\b/i],['contrato',/contrato|\btermo\b/i],['relatorio',/relat[oó]rio/i]];
+function categorizarDocumento(titulo,formato,tipo){
+  const texto=String(titulo||'')+' '+String(formato||'');
+  for(const [c,re] of CATEGORIAS_DOC)if(re.test(texto))return c;
+  return tipo==='nota'?'nota-fiscal':tipo==='relatorio'?'relatorio':'outros';
+}
 function criarCatalogo({base,estado}){
   let cache={chave:null,itens:[],situacao:'ausente'};
   function lerCache(){
@@ -14,13 +22,18 @@ function criarCatalogo({base,estado}){
       if(chave===cache.chave)return cache;
       const dados=JSON.parse(fs.readFileSync(arquivo,'utf8'));
       if(!dados||typeof dados!=='object'||Array.isArray(dados))throw new Error('cache inválido');
-      const vistos=new Set(),itens=[];
+      const vistos=new Map(),itens=[];
       for(const i of Object.values(dados).sort((a,b)=>String(b?.lidoEm||'').localeCompare(String(a?.lidoEm||'')))){
         if(!i||typeof i!=='object')continue;
         const nome=curto(i.arquivo)||'Documento sem nome',data=curto(i.lidoEm,40),formato=curto(i.tipo,60);
-        const k=/^[a-f0-9]{64}$/.test(i.hash) ? i.hash : JSON.stringify([nome,data,formato]);if(vistos.has(k))continue;vistos.add(k);
+        const porHash=/^[a-f0-9]{64}$/.test(i.hash);
+        const k=porHash ? i.hash : JSON.stringify([nome,data,formato]);
+        // repetido: o registro mais recente continua sendo o único da lista e passa a dizer quantas cópias já chegaram
+        if(vistos.has(k)){const antes=vistos.get(k);antes.copias+=1;if(data&&!antes.copiasEm.includes(data)&&antes.copiasEm.length<5)antes.copiasEm.push(data);continue;}
         const id = createHash('sha256').update('leitura:' + k).digest('hex').slice(0, 24);
-        itens.push({id,tipo:'leitura',titulo:nome,data,formato,situacao:'lido',nota:'Metadados de documento lido; arquivo original não disponível no painel.'});
+        const item={id,tipo:'leitura',origem:'leitura-whatsapp',categoria:categorizarDocumento(nome,formato,'leitura'),titulo:nome,data,formato,situacao:'lido',
+          identificador:porHash?i.hash.slice(0,12):null,copias:1,copiasEm:[],nota:'Metadados de documento lido; arquivo original não disponível no painel.'};
+        vistos.set(k,item);itens.push(item);
       }
       cache={chave,itens:itens.sort((a,b)=>String(b.data).localeCompare(String(a.data))).slice(0,150),situacao:'ok'};
     }catch(e){cache={chave:null,itens:[],situacao:e.code==='ENOENT'?'ausente':'indisponivel'};}
@@ -54,7 +67,7 @@ function criarCatalogo({base,estado}){
       if (!g.nota || typeof g.documento !== 'string' || !g.documento) continue;
       const id = chaveNotaPainel(g.documento);
       if (!grupos.has(id)) grupos.set(id, {
-        id, tipo: 'nota', titulo: 'Nota de ' + (curto(g.loja || g.estab) || 'compra'), data: g.dia,
+        id, tipo: 'nota', origem: 'gastos', categoria: 'nota-fiscal', titulo: 'Nota de ' + (curto(g.loja || g.estab) || 'compra'), data: g.dia,
         total: Number.isFinite(g.documentoTotal) ? g.documentoTotal : null, situacao: 'registrada', gastos: [],
       });
       const nota = grupos.get(id);
@@ -76,11 +89,11 @@ function criarCatalogo({base,estado}){
       if(!i||!Number.isInteger(Number(i.n)))continue;
       const privado=i.origem&&i.origem!=='grupo';
       const arquivos=privado?[]:['pdf','txt'].filter(f=>abrirRelatorio(i.n,f));
-      itens.push({id:'p'+i.n,tipo:'relatorio',n:i.n,titulo:privado?'Pesquisa privada '+i.n:curto(i.titulo||i.tema)||'Pesquisa '+i.n,
+      itens.push({id:'p'+i.n,tipo:'relatorio',origem:'pesquisa',categoria:'relatorio',n:i.n,titulo:privado?'Pesquisa privada '+i.n:curto(i.titulo||i.tema)||'Pesquisa '+i.n,
         data:i.pronta||i.atualizado||i.criado||null,situacao:i.situacao,arquivos,nota:privado?'Disponível apenas no canal de origem.':arquivos.length?'Relatório gerado; download autenticado.':'Arquivo ainda não disponível.'});
     }
     return {itens:id ? itens.filter((item) => item.id === id) : itens.sort((a,b)=>String(b.data||'').localeCompare(String(a.data||''))).slice(0,180),cache:c.situacao};
   }
   return {listar,abrirRelatorio};
 }
-module.exports={criarCatalogo,chaveNotaPainel};
+module.exports={criarCatalogo,chaveNotaPainel,categorizarDocumento};

@@ -5382,6 +5382,7 @@ test('privacidade: nenhum CPF escrito no código-fonte', () => {
 });
 
 require('./teste-t0016');
+require('./teste-p1');
 
 /** Ponte de lembretes com relógio de mentira e enquetes guardadas. */
 function lembretesDeTeste(inicio, extra = {}) {
