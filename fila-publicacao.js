@@ -124,13 +124,15 @@ function criarFila({ raiz = RAIZ, agora = Date.now } = {}) {
     if (!/^[\w-]{2,30}$/.test(quem || '')) throw new Error('diga quem está enfileirando');
     if (reinicios.some((s) => !SERVICOS.includes(s))) throw new Error('serviço desconhecido');
     return comVez(() => {
-      const igual = todos().find((i) => i.commit === commit && i.situacao !== 'substituida');
+      const atuais = todos(), igual = atuais.find((i) => i.commit === commit && i.situacao !== 'substituida');
       if (igual) {
         if (!ok || igual.ok || igual.situacao === 'publicada') return igual;
         return gravar(arq(igual.id), comPasso(igual, { ...igual, ok, reinicios, situacao: 'fila', tentarEm: 0, em: agora() }));
       }
       const id = marca(new Date(agora())) + '-' + randomBytes(3).toString('hex');
-      return gravar(arq(id), comPasso(null, { id, commit, quem, origem, titulo: String(titulo).replace(/\s+/g, ' ').trim().slice(0, 160), ok: String(ok).trim(), reinicios, extra, situacao: 'fila', texto: '', criado: agora(), em: agora() }));
+      return gravar(arq(id), comPasso(null, { id, commit, quem, origem, titulo: String(titulo).replace(/\s+/g, ' ').trim().slice(0, 160), ok: String(ok).trim(), reinicios, extra, situacao: 'fila', texto: '',
+        // nunca empata: dois que chegam no mesmo milissegundo ficariam na ordem do sorteio do id
+        criado: atuais.reduce((m, i) => Math.max(m, i.criado + 1), agora()), em: agora() }));
     });
   }
   const atualizar = (id, dados) => comVez(() => { const i = pegar(id); if (!i) throw new Error('item não está na fila: ' + id); return gravar(arq(id), comPasso(i, { ...i, ...dados, em: agora() })); });

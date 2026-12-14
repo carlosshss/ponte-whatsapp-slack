@@ -8051,3 +8051,13 @@ test('publicação: toda pasta de código que a ponte carrega vai para o celular
   }
   assert.deepEqual(fora, [], 'pasta que o publicador não leva');
 });
+
+test('fila: itens que chegam no mesmo milissegundo ficam na ordem de chegada', () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { criarFila } = require('./fila-publicacao');
+  const raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-ordem-'));
+  try {
+    const fila = criarFila({ raiz, agora: () => 5000 });
+    const ids = [...'0123456789ab'].map((c) => fila.enfileirar({ commit: c.repeat(40), quem: 'claude' }).id);
+    assert.deepEqual(fila.todos().map((i) => i.id), ids);
+  } finally { fs.rmSync(raiz, { recursive: true, force: true }); }
+});
