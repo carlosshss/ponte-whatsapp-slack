@@ -73,7 +73,13 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
           return;
         }
         if (!A.ativo || !aoReceber) return;
-        try { await entregarResposta(await aoReceber(msg), (x) => ctx.responder(m.key.remoteJid, x)); }
+        const dono = destino(), jid = m.key.remoteJid;
+        const responderDireto = async (texto) => {
+          if (!A.ativo || destino() !== dono || !estaPronto()) return false;
+          await ctx.responder(jid, texto);
+          return true;
+        };
+        try { await entregarResposta(await aoReceber(msg, responderDireto), responderDireto); }
         catch (e) { log(`! avisos: ${e.message}`); try { await ctx.responder(m.key.remoteJid, `⚠️ Não consegui tratar sua mensagem (${motivoAviso(e)}). Nada foi alterado; tente de novo daqui a pouco. Para ver o que espera você, mande *status*.`); } catch { /* ignora */ } }
       },
       onVoto: async (opcao, jid, ctx) => { if (!A.ativo || !aoVotar) return; try { await entregarResposta(await aoVotar(opcao, ctx.enquete), (x) => ctx.responder(jid, x)); } catch (e) { log(`! avisos: toque: ${e.message}`); await ctx.responder(jid, `⚠️ Não consegui anotar sua resposta (${motivoAviso(e)}). Nada foi alterado; toque de novo ou mande *status* para ver o que espera você.`).catch(() => {}); } },
@@ -112,7 +118,13 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
         const ct = await msg.getContact().catch(() => null);
         const numero = ct && (ct.number || (ct.id && ct.id.user)) || String(msg.from).split('@')[0];
         if (!meu || numero !== meu) return; // só responde ao dono
-        await entregarResposta(await aoReceber(msg), (x) => cli.sendMessage(msg.from, x));
+        const dono = destino(), jid = msg.from;
+        const responderDireto = async (texto) => {
+          if (!A.ativo || destino() !== dono || !estaPronto() || !cli) return false;
+          await cli.sendMessage(jid, texto);
+          return true;
+        };
+        await entregarResposta(await aoReceber(msg, responderDireto), responderDireto);
       } catch (e) {
         log(`! avisos: ${e.message}`);
         try { await cli.sendMessage(msg.from, `⚠️ Não consegui tratar sua mensagem (${motivoAviso(e)}). Nada foi alterado; tente de novo daqui a pouco. Para ver o que espera você, mande *status*.`); } catch { /* ignora */ }

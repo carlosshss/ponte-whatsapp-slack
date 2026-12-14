@@ -6290,3 +6290,20 @@ test('P0 W01: limite da IA no balcão não promete execução nem altera cursor 
     assert.equal(estado.relerGrupoAoVoltar, undefined);
   } finally { definirRemoto(null); }
 });
+
+
+test('P0 W04: resposta solicitada no número de avisos é imediata e independe de resumos', async (t) => {
+  let respondeu;
+  const { avisos, s, envios, grupo, drenar } = await avisosComSoqueteFalso(t, 1000, {
+    aoReceber: async (_msg, responderDireto) => { respondeu = responderDireto('Resposta direta fictícia'); return null; },
+  });
+  s.ev.emit('connection.update', { connection: 'open' });
+  avisos.comando('desligar aviso resumos');
+  s.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: '200@s.whatsapp.net', fromMe: false, id: 'p-w04' }, message: { conversation: 'oi' } }] });
+  await drenar();
+  t.mock.timers.tick(4000);
+  await drenar();
+  assert.equal(await respondeu, true);
+  assert.ok(envios.some((e) => e.jid === '200@s.whatsapp.net' && e.corpo.text === 'Resposta direta fictícia'));
+  assert.deepEqual(grupo, []);
+});

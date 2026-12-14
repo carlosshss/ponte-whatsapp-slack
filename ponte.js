@@ -1915,7 +1915,7 @@ async function iniciarSlack() {
       return cmd ? comandoGrupoTeste(cmd) : null;
     },
     // mensagens do dono para o número de avisos: calorias (foto, áudio, texto), produto no mercado e comandos
-    aoReceber: async (msg) => {
+    aoReceber: async (msg, responderDireto) => {
       const corpo = String(msg.body || '').trim();
       if (msg.type === 'image') {
         const leg = u.normalizarOpcao(corpo);
@@ -1951,9 +1951,15 @@ async function iniciarSlack() {
       if (!/^(comi|calorias?|kcal|almocei|jantei|lanchei|bebi|tomei (um |uma )?(cafe|suco|leite|vitamina)|(no |de )?(almoco|jantar|janta|cafe da manha|lanche)\b)/.test(u.normalizarOpcao(texto))) {
         // Balcão (avisosOperacoes): pedido livre vai para a IA e a resposta sai por aqui mesmo.
         if (cfg.avisosOperacoes === true && agente) {
-          agente.pedidoLivre(texto, (t) => avisar(anotar(t), 'resumos')).catch(async (e) => {
-            log(`! avisos: pedido livre: ${e.message}`);
-            await avisar(`⚠️ Não consegui tratar o pedido: ${e.message}`, 'resumos').catch(() => {});
+          // Resposta solicitada não é notificação: não entra no lote do minuto,
+          // não depende da preferência "resumos" e nunca é desviada ao grupo.
+          agente.pedidoLivre(texto, async (t) => {
+            const entregue = await responderDireto(anotar(t));
+            if (!entregue) log('! avisos: resposta direta não confirmada; não mudei de canal');
+            return entregue;
+          }).catch(async () => {
+            log('! avisos: falha no pedido livre');
+            await responderDireto('⚠️ Não consegui concluir seu pedido. Confira o status antes de repetir, para evitar ações duplicadas.').catch(() => {});
           });
           return null;
         }
