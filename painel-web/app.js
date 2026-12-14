@@ -529,8 +529,8 @@ function recarregarGastos(demora = 0) {
   clearTimeout(esperaGastos);
   esperaGastos = setTimeout(() => { esperaGastos = null; carregar({ emFundo: true }); }, demora);
 }
-function itemGasto(g) {
-  const valor = Number(g.valor) || 0, marcas = [];
+function itemGasto(g, comAtalho = true) {
+  const valor = numeroDisponivel(g.valor) ? g.valor : null, marcas = [];
   if (g.banco) marcas.push(['Do banco', 'info']);
   if (g.nota) marcas.push(['De nota', 'bom']);
   if (g.manual) marcas.push(['Anotado à mão', 'neutro']);
@@ -538,11 +538,12 @@ function itemGasto(g) {
   const titulo = g.desc || g.estab || 'Gasto ' + (g.id ?? '');
   const sub = [g.dia ? diaMes(g.dia) : '', rotuloGasto(g.cat), g.cartao ? 'Cartão ' + g.cartao : '', g.empresa, g.ramo].filter(Boolean).join(' · ');
   return el('div', { class: 'item gasto-item' },
-    el('div', { class: 'linha' }, el('span', { class: 'nome' }, titulo, g.estab && g.estab !== g.desc ? el('span', { class: 'suave' }, ' · ' + g.estab) : null), mov(-valor)),
+    el('div', { class: 'linha' }, el('span', { class: 'nome' }, titulo, g.estab && g.estab !== g.desc ? el('span', { class: 'suave' }, ' · ' + g.estab) : null), valor === null ? el('span',{class:'suave'},'Valor indisponível') : mov(-valor)),
     el('div', { class: 'suave' }, sub),
     g.detalhe ? el('div', { class: 'suave gasto-detalhe' }, g.detalhe) : null,
     marcas.length ? el('div', { class: 'marcas' }, marcas.map(([texto, tom]) => etiqueta(texto, tom))) : null,
-    g.notaId ? atalho('hoje/documentos/' + g.notaId, 'Abrir nota fiscal') : null);
+    el('div',{class:'botoes'},comAtalho && /^[1-9]\d*$/.test(String(g.id)) ? atalho('dinheiro/gastos/' + g.id,'Ver lançamento') : null,
+      g.notaId ? atalho('hoje/documentos/' + g.notaId, 'Abrir nota fiscal') : null));
 }
 function explicarSaida(p, n) {
   const opcoes = [['', 'Selecione'], ['mercado', 'Mercado'], ['combustivel', 'Combustível'], ['comida', 'Comida fora'],
@@ -579,24 +580,27 @@ function blocoGastos(d) {
     recarregarGastos();
     busca.focus();
   } }, 'Limpar filtros');
-  const contagem = el('span', { class: 'suave', role: 'status' }, total ? quantidade(total, 'gasto', 'gastos') + ' · ' + reais(g.totalValor || 0) : 'Nenhum gasto');
+  const semValor=Number(g.semValor)||0, valorTotal=numeroDisponivel(g.totalValor)?reais(g.totalValor):'Não disponível';
+  const contagem = el('span', { class: 'suave', role: 'status' }, total ? quantidade(total, 'gasto', 'gastos') + ' · ' + valorTotal : 'Nenhum gasto');
   const resumo = el('div', { class: 'cartao gastos-resumo' },
     el('div', { class: 'linha' },
-      el('div', {}, el('div', { class: 'suave' }, total ? 'Total no filtro' : 'Sem gastos no filtro'), el('div', { class: 'g livre' }, reais(g.totalValor || 0))),
+      el('div', {}, el('div', { class: 'suave' }, total ? (semValor?'Subtotal conhecido no filtro':'Total no filtro') : 'Sem gastos no filtro'), el('div', { class: 'g livre' }, valorTotal)),
       el('div', { class: 'gastos-contagem' }, el('strong', {}, quantidade(total, 'gasto', 'gastos')), total ? el('span', { class: 'suave' }, 'Página ' + pagina + ' de ' + paginas) : null)),
+    semValor ? el('p',{class:'suave'},quantidade(semValor,'registro sem valor','registros sem valor')+'; não entram no total.') : null,
     itens.length ? el('p', { class: 'suave' }, 'Mostrando ' + ((pagina - 1) * porPagina + 1) + '–' + ((pagina - 1) * porPagina + itens.length) + ' de ' + total + '.') : null);
   const filtros = el('div', { class: 'gastos-filtros' },
     el('label', { class: 'gastos-busca' }, 'Buscar', busca),
     el('label', {}, 'Mês', mes), el('label', {}, 'Categoria', cat), el('label', {}, 'Tipo', tipo),
     el('label',{},'De',de),el('label',{},'Até',ate),el('label',{},'Cartão',cartao),
     el('div', { class: 'gastos-filtros-rodape' }, contagem, emFiltro ? limpar : null));
-  const categorias = (g.categorias || []).filter((c) => Math.abs(Number(c.valor)) >= 0.01);
+  const categorias = (g.categorias || []).filter((c) => Math.abs(Number(c.valor)) >= 0.01 || c.semValor);
   const maxCat = Math.max(1, ...categorias.map((c) => Math.abs(Number(c.valor))));
   const totaisCategoria = categorias.length ? dobra('gastos-categorias', 'Totais por categoria (' + categorias.length + ')',
     lista(categorias.map((c) => el('div', { class: 'item' },
       el('div', { class: 'linha' }, el('span', {}, rotuloGasto(c.cat)), mov(-(Number(c.valor) || 0))),
       el('div', { class: 'barra saida', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(2, Math.round(Math.abs(Number(c.valor)) / maxCat * 100)) + '%' })),
-      el('div', { class: 'suave' }, quantidade(Number(c.itens) || 0, 'gasto', 'gastos')))))) : null;
+      el('div', { class: 'suave' }, quantidade(Number(c.itens) || 0, 'gasto', 'gastos') + (c.semValor ? ' · '+c.semValor+' sem valor' : '')),
+      c.cat ? el('button',{type:'button',class:'leve',onclick:()=>{rascunhos.set('gastos-cat',String(c.cat));rascunhos.delete('gastos-pagina');cat.value=String(c.cat);recarregarGastos();}},'Ver gastos desta categoria') : null)))) : null;
   const o = [resumo, filtros, totaisCategoria].filter(Boolean);
   const pend = Array.isArray(g.pendencias) ? g.pendencias : [];
   const pendTotal = Math.max(pend.length, Number(g.pendenciasTotal) || 0);
@@ -622,7 +626,7 @@ function blocoGastos(d) {
       el('div', { class: 'suave' }, [v.n ? 'saída ' + v.n : '', (v.gastos || []).length ? 'gasto ' + v.gastos.join(', ') : 'gasto removido'].filter(Boolean).join(' · ')),
       el('p', { class: 'instrucao' }, 'No WhatsApp: ', el('code', {}, 'desfaz vinculo ' + (v.id ?? 'N')), '.')))));
   }
-  o.push(itens.length ? lista(itens.map(itemGasto)) : el('p', { class: 'estado-vazio' }, emFiltro ? 'Nenhum gasto com esses filtros.' : 'Nenhum gasto registrado ainda.'));
+  o.push(itens.length ? lista(itens.map(g=>itemGasto(g))) : el('p', { class: 'estado-vazio' }, emFiltro ? 'Nenhum gasto com esses filtros.' : 'Nenhum gasto registrado ainda.'));
   if (total) {
     const irPara = (n) => { rascunhos.set('gastos-pagina', String(n)); recarregarGastos(); };
     o.push(el('div', { class: 'gastos-paginacao' },
@@ -687,7 +691,8 @@ function abaDinheiro(d) {
     if (ex.length > 1) o.push(vazio('Depois deste, ' + (ex.length === 2 ? 'falta 1.' : 'faltam ' + (ex.length - 1) + '.')));
   }
   const i = d.meses.length - 1, cats = d.porCategoria.map((s) => ({ n: s.cat, v: s.valores[i] })).filter((x) => x.v > 0).sort((a, b) => b.v - a.v), max = Math.max(1, ...cats.map((x) => x.v));
-  o.push(el('h2', {}, 'Compras por tipo'), el('p', { class: 'suave' }, 'Cartão, débito e o que você anotou em ' + nomeMes(d.resumo.mes) + ': ' + reais(d.resumo.totalMes)));
+  o.push(el('h2', {}, 'Compras por tipo'), el('p', { class: 'suave' }, 'Cartão, débito e registros de ' + nomeMes(d.resumo.mes) + ': ' + (numeroDisponivel(d.resumo.totalMes)?reais(d.resumo.totalMes):'Não disponível') +
+    (d.resumo.semValorMes?' · '+d.resumo.semValorMes+' registros sem valor; subtotal conhecido.':'')));
   o.push(cats.length ? lista(cats.map((x) => el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, maiuscula(x.n)), mov(-x.v)),
     el('div', { class: 'barra saida' }, el('i', { style: 'width:' + Math.max(2, Math.round(x.v / max * 100)) + '%' }))))) : vazio('Nenhum gasto anotado neste mês.'));
   const outros = [], cb = d.combustivel[i];
@@ -2730,7 +2735,7 @@ function carregarGasto(id) {
 function gastoSelecionado(id) {
   const leitura = gastoAberto?.id === id ? gastoAberto : null;
   let corpo;
-  if (leitura?.gasto) corpo = itemGasto(leitura.gasto);
+  if (leitura?.gasto) corpo = itemGasto(leitura.gasto,false);
   else if (leitura?.situacao === 'ausente') corpo = vazio('Este gasto saiu dos registros.');
   else if (leitura?.situacao === 'erro') corpo = el('div', {}, vazio('Não consegui carregar o gasto.'),
     el('button', { type: 'button', onclick: () => { gastoAberto = null; carregarGasto(id); desenhar(); } }, 'Tentar novamente'));

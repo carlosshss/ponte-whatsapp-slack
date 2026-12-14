@@ -7084,3 +7084,20 @@ test('P0 W03: memória direta limita a quantidade de conversas', () => {
   c.selecionar('a'); assert.deepEqual(c.ler(),[]);
   c.selecionar('b'); assert.equal(c.ler()[0].resposta,'resultado b');
 });
+
+test('P1 M02/M03: gastos desconhecidos aparecem na lista sem virar zero ou inflar total', async () => {
+  const estado={extras:{gastos:[
+    {id:1,dia:'2026-12-14',cat:'mercado',valor:0.1},
+    {id:2,dia:'2026-12-14',cat:'mercado',valor:'0.20'},
+    {id:3,dia:'2026-12-14',cat:'mercado',valor:null},
+    {id:4,dia:'2026-12-14',cat:'outros',valor:''}
+  ]}};
+  const painel=require('./painel').criarPainel({base:require('os').tmpdir(),estado,salvarEstado(){},log(){},opcoes:null,extras:null,mercado:null,financas:null,tiposAvisos:{},host:'127.0.0.1',porta:0});
+  const d=await painel.dados({gastosMes:'2026-12'});
+  assert.equal(d.gastos.total,4);assert.equal(d.gastos.semValor,2);
+  assert.equal(d.gastos.totalValor,0.3);
+  assert.equal(d.gastos.itens.find(g=>g.id===3).valor,null);
+  assert.equal(d.gastos.categorias.find(c=>c.cat==='mercado').semValor,1);
+  const outro=await painel.dados({gastosCat:'outros'});
+  assert.equal(outro.gastos.totalValor,null);
+});
