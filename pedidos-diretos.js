@@ -13,6 +13,10 @@ function situacaoPedido(i, em = Date.now()) {
 function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, agora = Date.now, apagarArquivo = () => {}, prazoArquivo = null, esperaAviso = 3000, limiteFila = 12, limiteHistorico = 40 } = {}) {
   const E = estado.pedidosDiretos ||= { seq: 0, itens: [] };
   E.itens ||= [];
+  // Deduplicação independente da retenção de detalhes; contém somente hashes.
+  const LIMITE_MENSAGENS = 256;
+  E.mensagensRecentes = (Array.isArray(E.mensagensRecentes)?E.mensagensRecentes:[])
+    .filter(v=>typeof v==='string' && /^[a-f0-9]{64}$/.test(v)).slice(-LIMITE_MENSAGENS);
   const fila = [];
   let rodando = false, atual = null;
   const chave = (canal) => createHash('sha256').update(String(canal || '')).digest('hex');
@@ -153,7 +157,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     if (!Object.hasOwn(ROTULO_TIPO, tipo)) tipo = 'pedido';
     const dono = chave(canal);
     const mensagem = mensagemId ? chave(JSON.stringify([dono, tipo, mensagemId])) : null;
-    if (mensagem && E.itens.some((i) => i.mensagem === mensagem)) return Promise.resolve(null);
+    if (mensagem && (E.mensagensRecentes.includes(mensagem) || E.itens.some((i) => i.mensagem === mensagem))) return Promise.resolve(null);
     if (fila.length >= limiteFila) return Promise.resolve(responder('A fila de pedidos está cheia. Consulte *pedidos whatsapp* e cancele um pedido em espera ou tente mais tarde. Não executei este pedido.'));
     // O limite do histórico não pode apagar um anexo ainda recuperável ou
     // ocultar uma tarefa que aguarda autorização válida.
@@ -166,6 +170,9 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     if(removiveis.length<remover) return Promise.resolve(responder('Há muitos pedidos pendentes ou recuperáveis. Consulte *pedidos ativos* e conclua ou cancele um deles. Não executei este pedido.'));
     for(const antigo of removiveis.slice(0,remover)){
       E.itens.splice(E.itens.indexOf(antigo),1);
+      if (typeof antigo.mensagem==='string' && /^[a-f0-9]{64}$/.test(antigo.mensagem)) {
+        E.mensagensRecentes=[...E.mensagensRecentes.filter(h=>h!==antigo.mensagem),antigo.mensagem].slice(-LIMITE_MENSAGENS);
+      }
       apagarPendente(antigo);
     }
     const item = { id: 'W' + (++E.seq), dono, canal: canalDe(canal), tipo, ...(mensagem ? { mensagem } : {}), situacao: 'fila', criadoEm: agora(), em: agora() };
@@ -255,14 +262,20 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
         const ms=itens.filter(i=>Number.isFinite(i.criadoEm)&&Number.isFinite(i.primeiraRespostaEm)&&i.primeiraRespostaEm>=i.criadoEm)
           .map(i=>i.primeiraRespostaEm-i.criadoEm).sort((a,b)=>a-b);
         const p95=ms.length?ms[Math.ceil(ms.length*.95)-1]:null;
-        const sem=itens.filter(i=>!Number.isFinite(i.primeiraRespostaEm)).length;
+        const sem=itens.length-ms.length;
+        const duracoes=(inicio,fim)=>itens.filter(i=>Number.isFinite(i[inicio])&&Number.isFinite(i[fim])&&i[fim]>=i[inicio]).map(i=>i[fim]-i[inicio]).sort((a,b)=>a-b);
+        const mostrarP95=a=>a.length?'P95 '+a[Math.ceil(a.length*.95)-1]+' ms ('+a.length+' amostras)':'sem amostra';
+        const espera=duracoes('criadoEm','iniciouEm'), processamento=duracoes('iniciouEm','terminouEm');
+        const estados=Object.entries(itens.reduce((acc,i)=>{const s=situacaoPedido(i,agora());if(Object.hasOwn(ROTULO,s))acc[s]=(acc[s]||0)+1;return acc;},Object.create(null))).map(([s,n])=>s.replace(/_/g,' ')+': '+n).join(', ');
         const tentativas=itens.reduce((n,i)=>n+(Number(i.tentativasResposta)||0),0);
         const aceitas=itens.reduce((n,i)=>n+(Number(i.respostasAceitas)||0),0);
         linhas.push('• '+ROTULO_TIPO[tipo]+': '+itens.length+' pedido(s); '+(p95===null?'P95 sem amostra':'P95 '+p95+' ms ('+ms.length+' amostras)')+
-          '; '+sem+' sem feedback registrado; '+aceitas+'/'+tentativas+' respostas aceitas (instrumentação nova).');
+          '; '+sem+' sem feedback registrado; '+aceitas+'/'+tentativas+' respostas aceitas (instrumentação nova).'+
+          '\n  Fila: '+mostrarP95(espera)+' · Processamento: '+mostrarP95(processamento)+'.'+
+          (estados?'\n  Estados: '+estados+'.':''));
       }
       return '*Desempenho de pedidos desta conversa*\n'+(linhas.join('\n')||'Ainda não há amostras.')+
-        '\nMeta de feedback inicial: até 3 s para pedidos demorados. Aceite do transporte não significa recibo de leitura. Consultas imediatas fora da fila não estão nesta medição.';
+        '\nMeta de feedback inicial: até 3 s para pedidos demorados. Aceite do transporte não significa recibo de leitura. Consultas imediatas fora da fila não estão nesta medição. Amostra limitada ao histórico retido; fila e processamento usam os horários registrados, inclusive retomadas. Encerrado não significa sucesso de negócio.';
     }
     const historico=Array.isArray(estado.historicoAutorizacoes)?estado.historicoAutorizacoes:[];
     const autorizacoesDoPedido=i=>historico.filter(a=>a.pedido===i.id);
