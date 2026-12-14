@@ -6939,3 +6939,28 @@ test('compras: matriz não confunde configuração de catálogo com autorizaçã
   assert.match(ler('google').pedido, /Não se aplica/);
   assert.deepEqual(matrizDaLoja('desconhecida'), []);
 });
+
+test('compras: desconexão local impede reativar uma credencial anterior', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { criarConfigMercadoLivre } = require('./compras-mercado-livre-config');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-ml-desconectar-'));
+  const anterior = process.env.PONTE_SENHA;
+  process.env.PONTE_SENHA = 'senha-de-teste-ml-123';
+  try {
+    const cfg = criarConfigMercadoLivre(base);
+    const r = cfg.atualizar({ acao: 'salvar', revisao: cfg.estado().revisao, accessToken: 'token-ficticio', compras: true });
+    assert.equal(r.ok, true);
+    const rev = cfg.estado().revisao;
+    assert.equal(cfg.atualizar({ acao: 'desconectar', revisao: 'velha' }).status, 409);
+    assert.equal(cfg.atualizar({ acao: 'desconectar', revisao: rev }).ok, true);
+    assert.deepEqual(cfg.credenciais(), {});
+    assert.equal(cfg.contexto(), null);
+    assert.equal(cfg.estado().configurada, false);
+    assert.equal(cfg.atualizar({ acao: 'reativar', revisao: cfg.estado().revisao }).ok, false);
+    assert.equal(criarConfigMercadoLivre(base).estado().configurada, false);
+    assert.doesNotMatch(fs.readFileSync(path.join(base, 'conexao-mercado-livre.enc')).toString(), /token-ficticio/);
+  } finally {
+    if (anterior === undefined) delete process.env.PONTE_SENHA; else process.env.PONTE_SENHA = anterior;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

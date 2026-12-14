@@ -477,7 +477,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       let c;
       try { c = await lerCorpo(req, 10000); } catch { return json(res, 400, { erro: 'Configuração inválida.' }); }
-      if (!c || !['salvar', 'pausar', 'reativar', 'testar'].includes(c.acao)) return json(res, 400, { erro: 'Configuração inválida.' });
+      if (!c || !['salvar', 'pausar', 'reativar', 'testar', 'desconectar'].includes(c.acao)) return json(res, 400, { erro: 'Configuração inválida.' });
       if (!confirmado(c)) return;
       if (c.acao === 'testar') {
         if (c.revisao !== conexao.estado().revisao) return json(res, 409, { erro: 'A conexão mudou. Atualize a página.' });

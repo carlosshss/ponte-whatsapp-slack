@@ -27,6 +27,11 @@ function criarCatalogoMercadoLivre({ base, agora = Date.now }) {
   const emCurso = new Map();
   const configLoja = criarConfigMercadoLivre(base);
   const credenciais = configLoja.credenciais;
+  const contexto = configLoja.contexto;
+  const conferirContexto = (ctx) => {
+    const atual = contexto();
+    if (!ctx || !atual || atual.revisao !== ctx.revisao) throw erroDaLoja('sem_acesso');
+  };
   const permitePedidos = (c) => c.consultarCompras === true && oauth.habilitado(c);
   const itemDe = (oferta) => oferta?.loja === 'mercadoLivre' ? itemDoAnuncio(oferta.url) : null;
 
@@ -43,12 +48,20 @@ function criarCatalogoMercadoLivre({ base, agora = Date.now }) {
     return resposta.json();
   }
 
-  async function comAcesso(config, executarConsulta) {
-    const acesso = await oauth.obter(config);
-    try { return await executarConsulta(acesso); }
+  async function comAcesso(ctx, executarConsulta) {
+    conferirContexto(ctx);
+    const acesso = await oauth.obter(ctx.credenciais);
+    const executar = async (token) => {
+      conferirContexto(ctx);
+      const resultado = await executarConsulta(token);
+      conferirContexto(ctx);
+      return resultado;
+    };
+    try { return await executar(acesso); }
     catch (e) {
       if (e.codigo !== 'credencial_recusada') throw e;
-      try { return await executarConsulta(await oauth.obter(config, acesso)); }
+      conferirContexto(ctx);
+      try { return await executar(await oauth.obter(ctx.credenciais, acesso)); }
       catch (falha) {
         if (falha.codigo === 'credencial_recusada') throw erroDaLoja('sem_acesso');
         throw falha;
@@ -65,17 +78,21 @@ function criarCatalogoMercadoLivre({ base, agora = Date.now }) {
       preco: Math.round(j.price * 100), situacao: ['active', 'paused', 'closed', 'under_review', 'inactive'].includes(j.status) ? j.status : null,
       leitura: agora(), fonte: 'Catálogo do Mercado Livre',
     };
-    cache.set(item, dados);
-    if (cache.size > 100) cache.delete(cache.keys().next().value);
     return dados;
   }
 
   async function conferir(oferta) {
-    const item = itemDe(oferta), config = credenciais();
-    if (!item || !oauth.habilitado(config)) throw new Error('Consulta indisponível para este anúncio.');
-    const salvo = cache.get(item);
+    const item = itemDe(oferta), ctx = contexto();
+    if (!item || !ctx || !oauth.habilitado(ctx.credenciais)) throw new Error('Consulta indisponível para este anúncio.');
+    const chave = ctx.revisao + ':item:' + item;
+    const salvo = cache.get(chave);
     if (salvo && salvo.leitura + VALIDADE > agora()) return salvo;
-    return executar(item, () => comAcesso(config, (acesso) => ler(item, acesso)));
+    return executar(chave, async () => {
+      const dados = await comAcesso(ctx, (acesso) => ler(item, acesso));
+      cache.set(chave, dados);
+      if (cache.size > 100) cache.delete(cache.keys().next().value);
+      return dados;
+    });
   }
 
   function executar(chave, consulta) {
@@ -87,12 +104,12 @@ function criarCatalogoMercadoLivre({ base, agora = Date.now }) {
   }
 
   async function frete(oferta, cepInformado) {
-    const item = itemDe(oferta), config = credenciais();
+    const item = itemDe(oferta), ctx = contexto();
     const cep = String(cepInformado || '').trim();
-    if (!item || !oauth.habilitado(config) || !/^\d{5}-?\d{3}$/.test(cep)) throw new Error('Informe um CEP brasileiro de oito dígitos.');
+    if (!item || !ctx || !oauth.habilitado(ctx.credenciais) || !/^\d{5}-?\d{3}$/.test(cep)) throw new Error('Informe um CEP brasileiro de oito dígitos.');
     const codigo = cep.replace('-', '');
-    return executar('frete:' + item + ':' + codigo, async () => {
-      const resposta = await comAcesso(config, (acesso) =>
+    return executar(ctx.revisao + ':frete:' + item + ':' + codigo, async () => {
+      const resposta = await comAcesso(ctx, (acesso) =>
         consultar('/items/MLB' + item + '/shipping_options?' + new URLSearchParams({ zip_code: codigo }), acesso));
       if (!Array.isArray(resposta?.options)) throw new Error('O Mercado Livre não retornou opções de entrega.');
       const opcoes = resposta.options.flatMap((opcao) => {
@@ -108,18 +125,20 @@ function criarCatalogoMercadoLivre({ base, agora = Date.now }) {
   }
 
   async function consultarPedido(numero) {
-    const config = credenciais();
-    if (!permitePedidos(config) || !numeroPedido(numero)) throw erroDaLoja('sem_acesso');
-    return executar('pedido:' + numero, () => comAcesso(config, async (acesso) => {
+    const ctx = contexto();
+    if (!ctx || !permitePedidos(ctx.credenciais) || !numeroPedido(numero)) throw erroDaLoja('sem_acesso');
+    return executar(ctx.revisao + ':pedido:' + numero, () => comAcesso(ctx, async (acesso) => {
       const conta = await consultar('/users/me', acesso);
       const comprador = idExato(conta?.id);
       if (!comprador) throw erroDaLoja('sem_acesso');
+      conferirContexto(ctx);
       const pedido = await consultar('/orders/' + numero, acesso);
       if (idExato(pedido?.id) !== numero || idExato(pedido?.buyer?.id) !== comprador) throw erroDaLoja('sem_acesso');
 
       const idEnvio = idExato(pedido.shipping?.id);
       let envio = null, consultaEnvio = false;
       if (numeroPedido(idEnvio)) {
+        conferirContexto(ctx);
         try {
           const dados = await consultar('/shipments/' + idEnvio, acesso, { 'x-format-new': 'true' });
           if (idExato(dados?.id) === idEnvio) { envio = situacao(dados.status, ENVIO); consultaEnvio = true; }
@@ -135,8 +154,9 @@ function criarCatalogoMercadoLivre({ base, agora = Date.now }) {
   }
 
   async function testarConexao() {
-    const config = credenciais();
-    const conta = await executar('conta', () => comAcesso(config, (acesso) => consultar('/users/me', acesso)));
+    const ctx = contexto();
+    if (!ctx) throw erroDaLoja('sem_acesso');
+    const conta = await executar(ctx.revisao + ':conta', () => comAcesso(ctx, (acesso) => consultar('/users/me', acesso)));
     if (!idExato(conta?.id)) throw erroDaLoja('sem_acesso');
     return { ok: true, texto: 'O Mercado Livre confirmou a credencial da conta.' };
   }

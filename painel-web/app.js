@@ -2155,7 +2155,9 @@ function conexaoDoMercadoLivre() {
     el('div', { class: 'botoes' },
       c.configurada && c.ativa && c.transportePrivado ? botao('Testar conexão', { acao: 'testar', revisao: c.revisao }, { rota }) : null,
       c.configurada && c.podeEditar ? botao(c.ativa ? 'Pausar conexão' : 'Reativar conexão',
-        { acao: c.ativa ? 'pausar' : 'reativar', revisao: c.revisao }, { rota }) : null));
+        { acao: c.ativa ? 'pausar' : 'reativar', revisao: c.revisao }, { rota }) : null,
+       c.configurada && c.podeEditar ? botao('Desconectar da Ponte', { acao: 'desconectar', revisao: c.revisao },
+         { rota, pergunta: 'Desativar esta conexão e remover a credencial ativa local? Para revogar o acesso na loja, faça também a revogação na conta do Mercado Livre.' }) : null));
   return dobra('integracoes-mercado-livre', 'Gerenciar Mercado Livre', conteudo);
 }
 

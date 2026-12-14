@@ -60,6 +60,11 @@ function criarConfigMercadoLivre(base) {
       if (!dados.accessToken && !dados.refreshToken) return erro('Informe um token de acesso ou de renovação.');
       proximo.ativa = true;
       proximo.credenciais = { ...dados, consultarCompras: c.compras };
+    } else if (c.acao === 'desconectar') {
+      // A configuração vazia cifrada prevalece sobre credenciais legadas.
+      // Revogar o consentimento remoto é uma operação separada, feita na conta da loja.
+      proximo.ativa = false;
+      proximo.credenciais = {};
     } else if (c.acao === 'pausar') {
       proximo.ativa = false;
     } else if (c.acao === 'reativar') {
@@ -70,13 +75,16 @@ function criarConfigMercadoLivre(base) {
     }
     try { gravarAtomico(arquivo, cifrar(Buffer.from(JSON.stringify(proximo)), senha())); }
     catch { return erro('Não consegui salvar a configuração cifrada.', 503); }
-    return { ok: true, texto: c.acao === 'pausar' ? 'Conexão pausada na Ponte.' : 'Conexão atualizada.' };
+    return { ok: true, texto: c.acao === 'desconectar' ?
+      'Conexão desativada e credenciais ativas removidas da configuração local. Revogue o acesso também na conta do Mercado Livre.' :
+      c.acao === 'pausar' ? 'Conexão pausada na Ponte.' : 'Conexão atualizada.' };
   }
 
-  return { estado, atualizar, credenciais: () => {
-    try { const c = ler(); return c.ativa ? c.credenciais : {}; }
-    catch { return {}; }
-  } };
+  function contexto() {
+    try { const c = ler(); return c.ativa ? { revisao: c.revisao, credenciais: c.credenciais } : null; }
+    catch { return null; }
+  }
+  return { estado, atualizar, contexto, credenciais: () => contexto()?.credenciais || {} };
 }
 
 module.exports = { criarConfigMercadoLivre };
