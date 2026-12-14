@@ -41,6 +41,7 @@ Para a validação posterior, usar os dois números com texto e áudio, alternar
 
 - Pesquisa assistida em Mercado Livre, Amazon Brasil, Shopee e Google Shopping. Cada fonte tem link de pesquisa próprio. O comparador exibe preços dos anúncios já acompanhados pela Ponte, com conferência e indicação de similares quando disponíveis. A página de preços guarda o histórico das leituras confirmadas por anúncio e variante.
 - Carrinho persistente em Casa e no WhatsApp, com importação da lista de reposição, seleção de ofertas, quantidades e subtotais em centavos. Frete, taxas, descontos e totais de Pix, cartão à vista e parcelado podem ser registrados por loja. O carrinho compara cada forma somente quando o total dessa forma foi informado em todas as lojas. A revisão guarda esses valores. O total e o impacto no saldo aparecem quando todos os valores do carrinho estão preenchidos. O saldo disponível usa a estimativa das contas da Ponte.
+- Depois de `comparar lojas café` ou de comparar pelo menu de avisos, use o código que acompanha o anúncio em `carrinho adicionar 1 oferta CÓDIGO` ou `carrinho item 1 oferta CÓDIGO`. O código vale na conversa de origem por dez minutos, até a próxima comparação ou até reiniciar a Ponte. `pagamentos do carrinho` consulta os totais já preenchidos no painel.
 
 ### Capacidades das lojas
 
