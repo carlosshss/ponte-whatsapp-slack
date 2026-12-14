@@ -41,7 +41,7 @@ function registrarPrecos(anterior, ofertas, agora) {
 }
 function historico(anterior, oferta) {
   const chave=oferta?.idExterno?.id ? oferta.loja+':'+oferta.idExterno.id:null;
-  return chave?(anterior||[]).filter(o=>o.chave===chave).slice(-30).map(({preco,em})=>({preco,em})):[];
+  return chave?(Array.isArray(anterior)?anterior:[]).filter(o=>o.chave===chave).slice(-30).map(({preco,em})=>({preco,em})):[];
 }
 // Estimativa de compras individuais: não simula desconto de frete de carrinho agrupado.
 function otimizar(itens, ofertas, agora=Date.now()){
@@ -52,7 +52,7 @@ function otimizar(itens, ofertas, agora=Date.now()){
       if(!ref||!o||o.disponivel!==true||!Number.isFinite(o.leitura)||o.leitura>agora||agora-o.leitura>86400000)return false;
       return o.id===ref.id || (gtinValido(ref.gtin)&&ref.gtin===o.gtin&&compativel({titulo:ref.nome,base:ref.unidade,quantidade:ref.quantidade},{titulo:o.nome,base:o.unidade,quantidade:o.quantidade}).compativel);
     });
-    if(ref&&ref.disponivel===true&&Number.isFinite(ref.leitura)&&agora-ref.leitura<=86400000&&!equivalentes.some(o=>o.id===ref.id))equivalentes.push(ref);
+    if(ref&&ref.disponivel===true&&Number.isFinite(ref.leitura)&&ref.leitura<=agora&&agora-ref.leitura<=86400000&&!equivalentes.some(o=>o.id===ref.id))equivalentes.push(ref);
     const candidatos=equivalentes.flatMap(o=>{
       // Multiplicação de frete por unidade é apenas uma estimativa de envios individuais.
       const custo=custoEfetivo(o);
