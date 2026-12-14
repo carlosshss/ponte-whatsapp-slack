@@ -21,9 +21,9 @@ async function conferir(p,origem,nav,agora=Date.now){
       try{
         const r=await nav.lerAnuncio(o.loja,o.url,{sinal:controle.signal});
         const a=r?.anuncio, externo=idExterno(o.url);
-        const confere=externo&&a?.idExterno?.id===externo.id&&a.loja===o.loja&&a.preco===o.preco&&a.disponivel===true&&typeof o.vendedor==='string'&&!!o.vendedor&&a.vendedor===o.vendedor;
+        const confere=externo&&a?.idExterno?.id===externo.id&&a.loja===o.loja&&a.preco===o.preco&&a.disponivel===true&&typeof o.vendedor==='string'&&!!o.vendedor&&a.vendedor===o.vendedor&&(!o.variante||a.variante===o.variante);
         resultados.push({id:i.id,situacao:confere?'conferido':r?.bloqueio?'bloqueio':'mudou_ou_desconhecido',preco:a?.preco??null,disponivel:a?.disponivel??null,em:agora()});
-        if(confere)itens.push({id:String(i.id),loja:o.loja,qtd:i.qtd,preco:o.preco,vendedor:o.vendedor,url:o.url});
+        if(confere)itens.push({id:String(i.id),loja:o.loja,qtd:i.qtd,preco:o.preco,vendedor:o.vendedor,url:o.url,variante:o.variante??null});
       }catch{resultados.push({id:i.id,situacao:'indisponivel'});}
     }
   }finally{clearTimeout(timer);}
@@ -45,4 +45,4 @@ function autorizar(p,origem,agora){
   }catch{return null;}
 }
 function resumo(prova){return prova?{em:prova.em,expira:prova.expira,estado:prova.transacao?.estado,escopo:'conferência de anúncios; sem execução de compra'}:null;}
-module.exports={conferir,autorizar,resumo,pendente};
+module.exports={conferir,autorizar,resumo,pendente,escopo};
