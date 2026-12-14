@@ -267,9 +267,11 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
     agendarReenvio(p);
     return 'em espera';
   }
-  async function enviarPeloNumero(texto, limite) {
-    if (mb) return mb.enviarTexto(jidDono(), `🔔 ${texto}`, null, limite);
-    return cli.sendMessage(destino(), `🔔 ${texto}`);
+  async function enviarPeloNumero(texto, limite, alvo = destino()) {
+    const autorizado = () => !!alvo && A.ativo && destino() === alvo;
+    if (!autorizado()) throw new Error('autorização do envio revogada');
+    if (mb) return mb.enviarTexto(`${alvo.split('@')[0]}@s.whatsapp.net`, `🔔 ${texto}`, null, limite, false, autorizado);
+    return cli.sendMessage(alvo, `🔔 ${texto}`);
   }
   async function tentarReenvio(p) {
     p.timer = null;
@@ -280,7 +282,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
     p.enviando = true;
     try {
       // prazo novo a cada tentativa: o reenvio não herda o prazo (já vencido) do primeiro envio
-      await enviarPeloNumero(p.texto, Date.now() + MINUTO);
+      await enviarPeloNumero(p.texto, Date.now() + MINUTO, p.alvo);
       pendentes.delete(p.id);
       registrarEntrega('reenviado',['outros'],true);
       log('avisos: aviso privado em espera entregue no reenvio.');
@@ -312,9 +314,10 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
     }
     if (mesmoNumero(alvo)) throw new Error('o número de avisos é o mesmo do principal');
     if (pendentes.has(identificador(alvo + '\n' + visto))) return 'em espera'; // já tem uma cópia esperando: não manda de novo
-    try { await enviarPeloNumero(visto, limite); return 'avisos'; }
+    try { await enviarPeloNumero(visto, limite, alvo); return 'avisos'; }
     catch (e) {
       log(`! avisos: envio falhou (${e.message})${privado ? '; aviso privado fica em espera' : '; usando o grupo'}`);
+      if (privado && destino() !== alvo) return false;
       if (privado) return emEspera(visto, 'o envio pelo número de avisos falhou', alvo);
       return entregarNoGrupo(texto);
     }
