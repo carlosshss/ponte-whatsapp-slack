@@ -3078,7 +3078,7 @@ test('melhorias: pedido grande vai por partes, com nome, e a pronta pede uma dec
     const m = criarMelhorias({ base, estado, salvarEstado() {}, publicacao: r.fila, repo: r.repo, claude: async () => resp, avisarGrupo: async (t, op) => { grupo.push({ t, ...op }); }, perguntar: async (t, o) => { enq.push({ t, o }); return true; } });
     const esperar = async () => { for (let i = 0; i < 200 && (m.ocupado() || !grupo.length); i++) await new Promise((ok) => setTimeout(ok, 10)); };
     m.comando('melhoria arrumar precos, estoque e painel'); await esperar();
-    assert.match(grupo[0].t, /Melhoria 1 — Busca de preços/); assert.match(grupo[0].t, /vou por partes/); assert.ok(!/TITULO|DEPOIS/.test(grupo[0].t)); assert.match(grupo[0].t,/Etapas preservadas: estoque só tocando; painel em abas/);
+    assert.match(grupo[0].t, /Melhoria 1 — Busca de preços/); assert.match(grupo[0].t, /vou por partes/); assert.ok(!/TITULO|DEPOIS/.test(grupo[0].t)); assert.match(grupo[0].t,/Etapas preservadas:\*? estoque só tocando; painel em abas/);
     assert.equal(enq[0].t, 'Busca de preços: posso fazer?');
     const item = estado.melhorias.itens[0];
     fs.mkdirSync(path.join(base, 'w', '1'), { recursive: true }); fs.writeFileSync(path.join(base, 'w', '1', 'a.js'), '2;\n');
