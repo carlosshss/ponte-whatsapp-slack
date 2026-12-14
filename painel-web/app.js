@@ -23,7 +23,7 @@ function botaoTema() {
 }
 const DESTINOS = {
   hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'encomendas', 'bem-estar'],
-  melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria'],
+  melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria', 'autorizacoes'],
 };
 function destinoAtual() {
   const [aba, parte, id] = location.hash.slice(1).split('/');
@@ -1268,6 +1268,8 @@ function revisoesDeCompra(c, loja, fazer, id) {
             el('span', {}, reais((i.qtd * i.oferta.preco) / 100))),
           el('p', { class: 'suave' }, [loja.get(i.oferta.loja), i.oferta.similar ? 'Anúncio similar' : '', i.oferta.leitura ? 'Conferido ' + quandoLeitura(i.oferta.leitura) : 'Sem conferência recente'].filter(Boolean).join(' · ')),
           i.oferta.url ? linkExterno(i.oferta.url, 'Abrir anúncio oficial', 'bt') : null))),
+        Object.entries(p.condicoes || {}).map(([k, g]) => Number.isSafeInteger(g.total) ?
+          el('p', { class: 'suave' }, loja.get(k) + ' · Total informado na revisão: ' + reais(g.total / 100)) : null),
         registros.length ? lista(registros) : null,
         p.itens.length && estadosComLinks.has(p.situacao) ? dobra('anotar-' + p.id, 'Anotar uma compra feita na loja',
           el('div', { class: 'campos' }, el('label', {}, 'Loja', seletor), el('label', {}, 'Número do pedido', numero),
@@ -1306,6 +1308,25 @@ function consultaDaOferta(oferta) {
     } finally { consultar.disabled = false; }
   } }, 'Consultar preço na loja');
   return el('div', {}, consultar, resultado);
+}
+
+function valoresPorLoja(g, nome, revisao) {
+  const chave = 'custos-' + g.loja;
+  const campos = [['frete', 'Frete'], ['taxas', 'Taxas'], ['desconto', 'Desconto']].map(([k, rotulo]) => {
+    const c = campo(chave + '-' + k, 'input', { inputmode: 'decimal', maxlength: 10, placeholder: 'A confirmar' });
+    if (!rascunhos.has(c.dataset.foco)) c.value = Number.isSafeInteger(g[k]) ? (g[k] / 100).toFixed(2).replace('.', ',') : '';
+    return { k, c, no: el('label', {}, rotulo, c) };
+  });
+  return el('article', { class: 'item' },
+    el('div', { class: 'linha' }, el('strong', {}, nome), el('span', {}, 'Subtotal ' + reais(g.subtotal / 100))),
+    el('p', { class: 'suave' }, g.total === null ? 'Total a confirmar' : 'Total informado: ' + reais(g.total / 100)),
+    g.em ? el('p', { class: 'suave' }, 'Atualizado ' + quandoLeitura(g.em)) : null,
+    dobra(chave, 'Registrar valores da loja',
+      el('p', { class: 'suave' }, 'Use zero quando a loja confirmar que não há cobrança ou desconto. Deixe o campo em branco enquanto faltar o valor.'),
+      el('div', { class: 'campos' }, campos.map(({ no }) => no)),
+      botao('Salvar valores', () => ({
+        acao: 'condicoes', loja: g.loja, revisao, ...Object.fromEntries(campos.map(({ k, c }) => [k, c.value])),
+      }), { rota: '/api/compras', chave: chave + '-salvar', aoDar: () => limparCampos(...campos.map(({ c }) => c)) })));
 }
 
 function abaCarrinho(id) {
@@ -1356,17 +1377,17 @@ function abaCarrinho(id) {
         el('div', { class: 'cartao' }, el('strong', {}, 'Subtotal conhecido'),
           el('p', { class: 'g' }, c.itens.length > c.semPreco ? reais(c.subtotal / 100) : 'A definir'),
           el('p', { class: 'suave' }, [c.semPreco ? quantidade(c.semPreco, 'item sem preço', 'itens sem preço') : '', c.desatualizados ? quantidade(c.desatualizados, 'preço a conferir', 'preços a conferir') : '',
-            'Frete, taxas e total final a confirmar'].filter(Boolean).join(' · '))),
+            c.total === null ? 'Total com frete, taxas e descontos a confirmar' : 'Total com os valores informados: ' + reais(c.total / 100)].filter(Boolean).join(' · '))),
         el('div', { class: 'cartao' }, el('strong', {}, 'Disponível estimado'),
           el('p', { class: 'g' }, c.disponivel === null ? 'Indisponível' : reais(c.disponivel / 100)),
           el('p', { class: 'suave' }, c.leituraSaldo ? 'Saldo lido ' + quandoLeitura(c.leituraSaldo) : 'Consulte a composição em Dinheiro'),
+          c.total !== null && c.disponivel !== null ? el('p', { class: 'suave' }, 'Estimativa após a compra: ' + reais((c.disponivel - c.total) / 100)) : null,
           atalho('dinheiro/resumo', 'Ver estimativa'))),
       el('div', { class: 'botoes' }, fazer('Importar lista de reposição', 'importar'), atalho('casa/lista', 'Abrir reposição')),
       dobra('carrinho-novo', 'Adicionar item', el('div', { class: 'campos' }, el('label', {}, 'Produto', nome), el('label', {}, 'Quantidade', qtd)), adicionar),
       itens.length ? lista(itens) : vazio('Nenhum item no carrinho.'),
-      c.grupos.length ? dobra('carrinho-subtotais', 'Subtotais por marketplace',
-        lista(c.grupos.map((g) => el('div', { class: 'item linha' }, el('strong', {}, loja.get(g.loja)),
-          el('span', {}, reais(g.subtotal / 100) + ' · ' + quantidade(g.itens, 'unidade', 'unidades')))))) : null),
+      c.grupos.length ? dobra('carrinho-subtotais', 'Valores por marketplace',
+        lista(c.grupos.map((g) => valoresPorLoja(g, loja.get(g.loja), c.revisao)))) : null),
     secao('pesquisar-lojas', 'Comparar lojas',
       el('form', { class: 'busca-form', onsubmit: (ev) => { ev.preventDefault(); buscarCompras(q.value); } },
         q, el('button', { type: 'submit', class: 'on' }, 'Pesquisar')),
@@ -1903,14 +1924,32 @@ function abaMemoria() {
       el('p', {}, i.texto), el('p', { class: 'suave' }, [...i.tags, i.perfil, ...(i.canais || ['painel']).map((c) => canais[c])].filter(Boolean).join(' · ')),
       dobra('memoria-editar-' + i.id, 'Editar ou remover', formulario(i))))) : vazio('Nenhuma preferência registrada.'));
 }
+function abaAutorizacoes(d) {
+  const rotulos = { apagar: 'Apagar item do cofre', apagar_perfil: 'Apagar perfil', entregar: 'Entregar item do cofre',
+    parar: 'Encerrar atendimento', agendada: 'Agendar mensagem', compra: 'Revisar compra' };
+  const situacoes = { pendente: 'Aguarda confirmação', expirada: 'Vencida', consumida: 'Confirmação utilizada',
+    atendida: 'Operação processada', recusada: 'Revisão recusada', indeterminada: 'Resultado desconhecido', cancelada: 'Cancelada' };
+  const linhas = (d.autorizacoes || []).map((i) => ({
+    termo: [rotulos[i.tipo], i.canal, situacoes[i.situacao]].join(' '), tipo: i.situacao,
+    no: el('article', { class: 'item' }, el('div', { class: 'linha' },
+      el('strong', { class: 'nome' }, rotulos[i.tipo] || 'Operação'), etiqueta(situacoes[i.situacao] || i.situacao, 'neutro')),
+      el('p', { class: 'suave' }, [i.canal, quandoLeitura(i.em), i.situacao === 'pendente' ? 'Vence ' + quandoLeitura(i.ate) : ''].filter(Boolean).join(' · ')),
+      i.destino ? atalho(i.destino, 'Abrir revisão') : i.situacao === 'pendente' ? vazio('Confirme na conversa que solicitou a operação.') : null),
+  }));
+  return secao('autorizacoes', 'Autorizações', el('div', { class: 'botoes' }, atalho('arvore', 'Publicações'), atalho('robo/auditoria', 'Auditoria do painel')),
+    filtravel('autorizacoes', 'Buscar operação ou canal', [['', 'Todas as situações'], ...Object.entries(situacoes)], linhas, 'lista',
+      'Nenhuma autorização registrada.', 'Nenhuma autorização corresponde aos filtros.'));
+}
+
 function abaRobo(d, parte) {
-  const o = [cabecalho('Robô'), subsecoes('robo', parte || 'conexao', [['conexao', 'Visão geral'], ['preferencias', 'Preferências'], ['diagnostico', 'Diagnóstico'], ['desempenho','Desempenho'], ['notificacoes','Notificações'], ['integracoes','Integrações'], ['auditoria','Auditoria'], ['memoria','Memória']])];
+  const o = [cabecalho('Robô'), subsecoes('robo', parte || 'conexao', [['conexao', 'Visão geral'], ['preferencias', 'Preferências'], ['diagnostico', 'Diagnóstico'], ['desempenho','Desempenho'], ['notificacoes','Notificações'], ['integracoes','Integrações'], ['auditoria','Auditoria'], ['autorizacoes','Autorizações'], ['memoria','Memória']])];
   if (parte === 'preferencias') return [...o, preferenciasRobo(d)];
   if (parte === 'diagnostico') return [...o, diagnosticoRobo(d)];
   if (parte === 'desempenho') return [...o, desempenhoRobo(d)];
   if (parte === 'notificacoes') return [...o, centralNotificacoes(d)];
   if (parte === 'integracoes') return [...o, abaIntegracoes(d)];
   if (parte === 'auditoria') return [...o, abaAuditoria(d)];
+  if (parte === 'autorizacoes') return [...o, abaAutorizacoes(d)];
   if (parte === 'memoria') return [...o, abaMemoria()];
   const s = d.servidor || {}, e = s.estacao || {}, ia = d.ias;
   const st = (n, t, classe = '', nota) => el('div', { class: 'cartao indicador' }, el('dt', {}, n), el('dd', { class: classe }, t),
@@ -2730,6 +2769,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia];
   if (aba === 'dinheiro') return [parte === 'gastos' && destinoAtual()[2] ? gastoAberto : null, d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
   if (aba === 'casa' && parte === 'carrinho') return [painelCompras, cotacaoCompras, sugestoesCompras];
+  if (aba === 'casa' && parte === 'encomendas') return d.encomendas;
   if (aba === 'casa') return [!!d.dia,d.dia?.estoque, d.dia?.contasCasa, ['', 'resumo','compras'].includes(parte) ? d.maisCompra : null, ['', 'resumo','lista', 'estoque', 'precos'].includes(parte) ? d.dia?.precos : null,
     ['', 'resumo','lista', 'ofertas'].includes(parte) ? d.dia?.ofertasLocais : null, ['', 'resumo','bem-estar'].includes(parte) ? d.bemEstar : null, d.avisos];
   if (aba === 'melhorias') return d.melhorias;
@@ -2738,7 +2778,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'robo' && parte === 'memoria') return painelMemoria;
   const s = d.servidor || {};
   return [s.estacao, s.memoria?.total ? Math.round((1 - s.memoria.livre / s.memoria.total) * 100) : null, s.disco, s.nome,
-    s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro, d.metricasWhatsApp, d.entregaAvisos, d.rotinas, d.integracoes, d.auditoria, d.diagnostico];
+    s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro, d.metricasWhatsApp, d.entregaAvisos, d.rotinas, d.integracoes, d.auditoria, d.autorizacoes, d.diagnostico];
 }
 
 function desenhar({ navegar = false } = {}) {
@@ -2853,7 +2893,7 @@ function abrirLogin(msg, semSenha) {
 }
 const ATUALIZACOES = {
   'hoje/documentos': 'documentos', 'hoje/tarefas': 'tarefas', 'hoje/conversas': 'conversas',
-  'robo/notificacoes': 'notificacoes', 'robo/integracoes': 'integracoes', 'robo/auditoria': 'auditoria', 'dinheiro/gastos': 'gastos',
+  'robo/notificacoes': 'notificacoes', 'robo/integracoes': 'integracoes', 'robo/auditoria': 'auditoria', 'robo/autorizacoes': 'autorizacoes', 'dinheiro/gastos': 'gastos',
 };
 function carregar({ emFundo = false } = {}) {
   // Filtros e página da lista de gastos vão na URL: o servidor devolve só o recorte pedido.

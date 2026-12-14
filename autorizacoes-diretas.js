@@ -1,6 +1,6 @@
 'use strict';
 
-const { randomBytes } = require('node:crypto');
+const { randomBytes, randomUUID } = require('node:crypto');
 const { normalizarOpcao } = require('./util');
 const { cifrar, decifrar } = require('./cripto');
 
@@ -20,19 +20,37 @@ function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 
     } catch { bloqueada = true; }
   }
 
-  function trocar(proxima) {
+  function anotar(p, situacao) {
+    if (!estado || !p) return;
+    p.id ||= randomUUID();
+    const eventos = estado.historicoAutorizacoes || [];
+    const anterior = eventos.find((i) => i.id === p.id);
+    const registro = {
+      id: p.id, canal: p.origem.startsWith('meu:') ? 'grupo Meu' : 'WhatsApp privado',
+      tipo: p.acao.acao || p.acao.tipo, em: anterior?.em || agora(), ate: p.ate, atualizada: agora(), situacao,
+    };
+    estado.historicoAutorizacoes = [...eventos.filter((i) => i.id !== p.id), registro].slice(-120);
+  }
+
+  function trocar(proxima, p, situacao) {
     if (bloqueada) throw new Error('Não consegui abrir o registro de autorizações.');
-    if (senha()) {
-      const anterior = estado[campo];
-      estado[campo] = cifrar(Buffer.from(JSON.stringify([...proxima.values()])), senha()).toString('base64');
-      try { salvarEstado(true); }
-      catch (e) {
-        if (anterior === undefined) delete estado[campo];
-        else estado[campo] = anterior;
+    if (estado) {
+      const anterior = estado[campo], historico = estado.historicoAutorizacoes;
+      try {
+        if (senha()) estado[campo] = cifrar(Buffer.from(JSON.stringify([...proxima.values()])), senha()).toString('base64');
+        anotar(p, situacao);
+        salvarEstado(true);
+      } catch (e) {
+        if (anterior === undefined) delete estado[campo]; else estado[campo] = anterior;
+        if (historico === undefined) delete estado.historicoAutorizacoes; else estado.historicoAutorizacoes = historico;
         throw e;
       }
     }
     fila = proxima;
+  }
+
+  function concluir(p, situacao) {
+    if (['atendida', 'recusada', 'indeterminada'].includes(situacao)) trocar(fila, p, situacao);
   }
 
   function limpar() {
@@ -45,23 +63,23 @@ function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 
     while (proxima.size >= limite) proxima.delete(proxima.keys().next().value);
     let codigo;
     do { codigo = randomBytes(4).toString('hex'); } while (proxima.has(codigo));
-    const p = { codigo, origem, acao: JSON.parse(JSON.stringify(acao)), descricao: String(descricao).slice(0, 1000), revisao, ate: agora() + ttl };
+    const p = { id: randomUUID(), codigo, origem, acao: JSON.parse(JSON.stringify(acao)), descricao: String(descricao).slice(0, 1000), revisao, ate: agora() + ttl };
     proxima.set(codigo, p);
-    trocar(proxima);
+    trocar(proxima, p, 'pendente');
     return { codigo, ate: p.ate };
   }
 
-  function consumir(origem, codigo) {
+  function consumir(origem, codigo, situacao = 'consumida') {
     limpar();
     const p = fila.get(codigo);
     if (!p || p.origem !== origem) return null;
     const proxima = new Map(fila);
     proxima.delete(codigo);
-    trocar(proxima);
+    trocar(proxima, p, situacao);
     return p;
   }
 
-  function cancelar(origem, codigo) { return !!consumir(origem, codigo); }
+  function cancelar(origem, codigo) { return !!consumir(origem, codigo, 'cancelada'); }
 
   function lista(origem) {
     if (bloqueada) return 'O registro de autorizações está indisponível.';
@@ -79,7 +97,7 @@ function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 
   }
 
   lerFila();
-  return { solicitar, consumir, cancelar, lista, interpretar };
+  return { solicitar, consumir, cancelar, concluir, lista, interpretar };
 }
 
 module.exports = { criarAutorizacoesDiretas };

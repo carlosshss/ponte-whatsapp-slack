@@ -1090,14 +1090,20 @@ function criarAgente(d) {
       const p = autorizacoesDiretas.consumir(origem, c.codigo);
       if (!p) return r('Confirmação inválida, vencida ou já utilizada.');
       const atual = alvoSensivel(p.acao);
-      if (!atual || atual.revisao !== p.revisao) return r('O registro mudou desde a confirmação. Solicite a operação novamente.');
+      if (!atual || atual.revisao !== p.revisao) {
+        autorizacoesDiretas.concluir(p, 'recusada');
+        return r('O registro mudou desde a confirmação. Solicite a operação novamente.');
+      }
       const a = { ...p.acao, origem: canais.portaDe(grupo ? 'grupo' : 'avisos') };
-      if (grupo) return executar(a, []);
       const contexto = { ativo: true, responder: r, origemPesquisa: origem, enviarArquivo };
-      return contextoResposta.run(contexto, async () => {
-        try { return await executar(a, []); }
-        finally { contexto.ativo = false; }
-      });
+      try {
+        const resultado = await (grupo ? executar(a, []) : contextoResposta.run(contexto, () => executar(a, [])));
+        autorizacoesDiretas.concluir(p, resultado === false || resultado?.entregue === false ? 'indeterminada' : 'atendida');
+        return resultado;
+      } catch (e) {
+        autorizacoesDiretas.concluir(p, 'indeterminada');
+        throw e;
+      } finally { contexto.ativo = false; }
     }, responder).catch(() => responder('Não consegui confirmar o resultado da operação. Consulte o registro antes de repetir.').catch(() => {}));
     return true;
   }

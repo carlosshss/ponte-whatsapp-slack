@@ -40,7 +40,7 @@ Para a validação posterior, usar os dois números com texto e áudio, alternar
 ## Compras e carrinho
 
 - Pesquisa assistida em Mercado Livre, Amazon Brasil, Shopee e Google Shopping. Cada fonte tem link de pesquisa próprio. O comparador exibe preços dos anúncios já acompanhados pela Ponte, com conferência e indicação de similares quando disponíveis.
-- Carrinho persistente em Casa e no WhatsApp, com importação da lista de reposição, seleção de ofertas, quantidades e subtotais em centavos. Frete e taxas ficam desconhecidos até a conferência na loja. O saldo disponível usa a estimativa das contas da Ponte.
+- Carrinho persistente em Casa e no WhatsApp, com importação da lista de reposição, seleção de ofertas, quantidades e subtotais em centavos. Frete, taxas e descontos podem ser registrados por loja. O total e o impacto no saldo aparecem quando todos os valores do carrinho estão preenchidos. O saldo disponível usa a estimativa das contas da Ponte.
 
 ### Capacidades das lojas
 
@@ -91,7 +91,7 @@ As quatro pesquisas usam as páginas oficiais e o estoque de ofertas observado p
 ## Operação adicionada nesta rodada
 
 - No WhatsApp de origem, `pedido Wn` informa a situação, `cancelar pedido Wn` interrompe uma leitura ainda cancelável e `retomar pedido Wn` reabre uma leitura pendente. A cópia cifrada expira após 24 horas. `PONTE_SENHA` habilita a guarda temporária.
-- Arquivos do cofre, agendamentos externos e encerramentos solicitados ao agente usam confirmação vinculada ao canal e à operação. O painel pede reautenticação para retomar atendimento, liberar checkout, reiniciar e iniciar ou decidir uma publicação.
+- Arquivos do cofre, agendamentos externos e encerramentos solicitados ao agente usam confirmação vinculada ao canal e à operação. A central de autorizações mostra a situação das confirmações do WhatsApp, as revisões de compras e atalhos para publicações e auditoria. O painel pede reautenticação para retomar atendimento, liberar checkout, reiniciar e iniciar ou decidir uma publicação.
 - A agenda exibe lista, semana e mês. Lembretes locais podem repetir por dia, semana, mês ou ano. Os avisos selecionados aguardam o fim do horário de silêncio. O painel confirma entrega pelo número de avisos quando recebe o recibo do WhatsApp.
 - `PONTE_PLUGGY_WEBHOOK_SECRET` habilita a escuta local na porta 3996. Configure o token de rota de `webhook/token.txt` no encaminhamento. As consultas bancárias continuam dentro da janela de leitura configurada na Ponte.
 - A ordem dos provedores e os limites diários de chamadas podem ser configurados pelas variáveis no `.env.exemplo`. Os limites incluem novas tentativas e continuações.

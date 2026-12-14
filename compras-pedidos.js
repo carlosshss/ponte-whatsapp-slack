@@ -26,6 +26,7 @@ function preparar(atual, origem, agora) {
     id, dono: donoDe(origem), revisao: atual.revisao, preparadoEm: agora, expira: agora + EXPIRA,
     situacao: 'aguardando_autorizacao',
     itens: itens.map((i) => ({ id: i.id, nome: i.nome, qtd: i.qtd, oferta: { ...i.oferta } })),
+    condicoes: { ...atual.condicoes },
     registros: [],
   };
   const pedidos = anteriores.slice();
@@ -40,6 +41,9 @@ function preparar(atual, origem, agora) {
 function textoRevisao(p, nomeLoja, dinheiro) {
   const linhas = p.itens.slice(0, 12).map((i) => `• ${i.qtd} × ${i.oferta.nome || i.nome} · ${nomeLoja(i.oferta.loja)} · ${dinheiro(i.qtd * i.oferta.preco)}`);
   if (p.itens.length > 12) linhas.push('Confira os demais itens no painel.');
+  for (const [loja, g] of Object.entries(p.condicoes || {})) {
+    if (Number.isSafeInteger(g.total)) linhas.push(nomeLoja(loja) + ' · Total informado: ' + dinheiro(g.total));
+  }
   return [`*Revisão ${p.id}*`, ...linhas, 'Frete, estoque, prazo, descontos e valor final serão conferidos nas lojas.'].join('\n');
 }
 

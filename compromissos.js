@@ -90,9 +90,11 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
       if (confirmar[1].toLowerCase() === 'cancelar') return agendaAutorizada.cancelar(origem, confirmar[2].toLowerCase()) ? 'Revisão cancelada.' : 'Revisão indisponível.';
       const p = agendaAutorizada.consumir(origem, confirmar[2].toLowerCase());
       if (!p || resolverAgendamento(p.acao.para) !== p.revisao || Date.parse(p.acao.quando) <= relogio()) {
+        if (p) agendaAutorizada.concluir(p, 'recusada');
         return 'Revisão vencida, utilizada ou com destinatário alterado. Prepare outro agendamento.';
       }
       const it = novo({ ...p.acao, destinatario: p.revisao }, true);
+      agendaAutorizada.concluir(p, 'atendida');
       return '📤 Mensagem agendada para ' + it.para + ' em ' + br(new Date(it.quando)) + ' às ' + hm(new Date(it.quando)) + '. Nº ' + it.id + '.';
     }
     const m = /^agendar\s+(?:para\s+)?(\S+)\s+(.+)$/i.exec(bruto);

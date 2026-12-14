@@ -38,6 +38,14 @@ const normalizar = (v) => limpar(v).normalize('NFD').replace(/\p{M}/gu, '').toLo
 const chave = (valor) => createHash('sha256').update(JSON.stringify(valor)).digest('hex').slice(0, 16);
 const centavos = (valor) => typeof valor === 'number' && Number.isFinite(valor) && valor >= 0 && valor < 10000000 ? Math.round(valor * 100) : null;
 const dinheiro = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const CUSTOS = ['frete', 'taxas', 'desconto'];
+const lerCusto = (v) => {
+  if (v === '' || v == null) return null;
+  const valor = String(v).trim().replace(',', '.');
+  return /^\d{1,7}(?:\.\d{1,2})?$/.test(valor) ? centavos(Number(valor)) : NaN;
+};
+const custoTotal = ({ subtotal, frete, taxas, desconto }) =>
+  [frete, taxas, desconto].every(Number.isSafeInteger) ? subtotal + frete + taxas - desconto : null;
 const quantidadeValida = (n) => Number.isInteger(n) && n >= 1 && n <= 99;
 
 function anuncio(link) {
@@ -147,7 +155,8 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       if (previsto === null) semPreco++;
       else {
         subtotal += previsto;
-        const g = grupos.get(oferta.loja) || { loja: oferta.loja, subtotal: 0, itens: 0, frete: null, taxas: null, total: null };
+        const g = grupos.get(oferta.loja) || { frete: null, taxas: null, desconto: null, ...c.condicoes?.[oferta.loja],
+          loja: oferta.loja, subtotal: 0, itens: 0 };
         g.subtotal += previsto;
         g.itens += i.qtd;
         grupos.set(oferta.loja, g);
@@ -155,6 +164,9 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       }
       return { ...i, previsto, atualizado: recente(oferta) };
     });
+    const lojas = [...grupos.values()].map((g) => ({ ...g, total: custoTotal(g) }));
+    const total = !semPreco && lojas.length && lojas.every((g) => Number.isSafeInteger(g.total)) ?
+      lojas.reduce((soma, g) => soma + g.total, 0) : null;
     const livre = contas?.livre();
     return {
       itens, revisao: c.revisao, subtotal, semPreco, desatualizados,
@@ -166,7 +178,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
           reposicao: r.situacao === 'anotado' ? itensParaEstoque(p, r) : [],
         })) };
       }),
-      grupos: [...grupos.values()], total: null, disponivel: Number.isFinite(livre?.livre) ? Math.round(livre.livre * 100) : null,
+      grupos: lojas, total, disponivel: Number.isFinite(livre?.livre) ? Math.round(livre.livre * 100) : null,
       leituraSaldo: livre?.leituras?.saldo?.validaEm || null,
       capacidade: capacidades(),
     };
@@ -216,7 +228,20 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       return resultado;
     }
     if (atual.revisao !== Number(c.revisao)) return erro('O carrinho mudou. Atualize e confira os itens.');
-    let proximo = { ...atual, itens: atual.itens.slice(), revisao: atual.revisao + 1 };
+    if (c.acao === 'condicoes') {
+      const loja = String(c.loja || '');
+      const itens = atual.itens.filter((i) => i.oferta?.loja === loja);
+      if (!Object.hasOwn(LOJAS, loja) || !itens.length) return erro('Escolha uma loja que esteja no carrinho.');
+      const custos = Object.fromEntries(CUSTOS.map((k) => [k, lerCusto(c[k])]));
+      if (CUSTOS.some((k) => Number.isNaN(custos[k]))) return erro('Informe os valores em reais.');
+      const subtotal = itens.reduce((soma, i) => soma + i.qtd * i.oferta.preco, 0);
+      const total = custoTotal({ subtotal, ...custos });
+      if (total !== null && total < 0) return erro('O desconto supera o total da loja.');
+      const condicoes = { ...atual.condicoes, [loja]: { ...custos, total, em: agora() } };
+      salvar({ ...atual, condicoes, revisao: atual.revisao + 1 });
+      return { ok: true, texto: 'Valores de ' + LOJAS[loja].nome + ' salvos no carrinho.' };
+    }
+    const proximo = { ...atual, itens: atual.itens.slice(), condicoes: {}, revisao: atual.revisao + 1 };
     let texto;
     if (c.acao === 'importar') {
       const nomes = new Set(proximo.itens.map((i) => normalizar(i.nome)));
@@ -265,7 +290,8 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     if (!c.itens.length) return '🛒 Carrinho vazio. Escreva *carrinho importar reposição* ou *carrinho adicionar 2 arroz*.';
     const linhas = c.itens.slice(0, 12).map((i) => `• Nº ${i.id} · ${i.qtd} × ${i.nome} · ${i.previsto === null ? 'preço a definir' : dinheiro(i.previsto)}${i.oferta && !i.atualizado ? ' (sem conferência recente)' : ''}`);
     if (c.itens.length > 12) linhas.push('Veja os outros itens em *Casa › Carrinho*, no painel.');
-    return ['*Carrinho*', ...linhas, `Subtotal conhecido ${dinheiro(c.subtotal)}. Frete, taxas e preço final a confirmar.`,
+    return ['*Carrinho*', ...linhas, `Subtotal conhecido ${dinheiro(c.subtotal)}.`,
+      c.total === null ? 'Total com frete, taxas e descontos a confirmar.' : 'Total com os valores informados: ' + dinheiro(c.total) + '.',
       'Para mudar, escreva *carrinho quantidade 1 3* ou *carrinho tirar 1*.'].join('\n');
   }
 

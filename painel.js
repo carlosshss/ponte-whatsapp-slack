@@ -213,6 +213,17 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
   }));
   const encomendasPainel = () => (estado.extras?.encomendas || []).filter((e) => /^[A-Z]{2}\d{9}[A-Z]{2}$/.test(e.cod));
 
+  function autorizacoesPainel() {
+    const agora = Date.now();
+    const whatsapp = (estado.historicoAutorizacoes || []).slice().reverse().map((i) => ({
+      ...i, situacao: i.situacao === 'pendente' && i.ate <= agora ? 'expirada' : i.situacao,
+    }));
+    const revisoes = (estado.compras?.pedidos || []).filter((p) => p.situacao === 'aguardando_autorizacao' && p.expira > agora)
+      .map((p) => ({ id: p.id, tipo: 'compra', canal: 'Compras', situacao: 'pendente', em: p.preparadoEm,
+        ate: p.expira, destino: 'casa/carrinho/' + p.id }));
+    return [...revisoes, ...whatsapp].slice(0, 120);
+  }
+
   function tarefasPainel(dia = casa?.dados()) {
     return require('./painel-trabalho').tarefasDoEstado(estado, melhoriasLista(), { dia, conversas: conversasPainel(), encomendas: encomendasPainel() });
   }
@@ -235,6 +246,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
   async function dadosDaArea(area, p) {
     switch (area) {
       case 'documentos': return { documentos: catalogoDocumentos.listar(String(p.id || '')) };
+      case 'autorizacoes': return { autorizacoes: autorizacoesPainel() };
       case 'tarefas': return { tarefas: tarefasPainel() };
       case 'conversas': return { conversas: conversasPainel() };
       case 'melhorias': return { melhorias: melhoriasLista() };
@@ -304,7 +316,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       banco: doBanco,
       compromissos: ((estado.compromissos && estado.compromissos.itens) || []).map((it) => (it.tipo === 'lembrete' && it.temHora === false && new Date(it.quando) < new Date() ? { ...it, quando: new Date().toISOString() } : it)) // sem horário e sem resposta: é de hoje
         .filter((it) => new Date(it.quando) >= new Date(Date.now() - 3600000) && new Date(it.quando) < new Date(Date.now() + 8 * 86400000)).sort((a, b) => new Date(a.quando) - new Date(b.quando)).slice(0, 15).map((it) => ({ id: it.id, temHora: it.temHora, quando: it.quando, texto: String(it.texto).slice(0, 80), local: String(it.local || '').slice(0, 80), tipo: it.tipo })),
-      melhorias, servidor, publicacoes, publicadorAtivo, publicacoesErro, tarefas: tarefasPainel(dia), documentos: catalogoDocumentos.listar(String(p.documento || '')), metricasWhatsApp: require('./painel-trabalho').metricasWhatsApp(estado), entregaAvisos: entregaAvisos(),
+      melhorias, servidor, publicacoes, publicadorAtivo, publicacoesErro, autorizacoes: autorizacoesPainel(), tarefas: tarefasPainel(dia), documentos: catalogoDocumentos.listar(String(p.documento || '')), metricasWhatsApp: require('./painel-trabalho').metricasWhatsApp(estado), entregaAvisos: entregaAvisos(),
       ias: iaStatus ? await Promise.resolve().then(iaStatus).catch(() => null) : null,
       conversas: conversasPainel(),
       encomendas: encomendasPainel(),
