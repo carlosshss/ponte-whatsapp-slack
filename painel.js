@@ -32,8 +32,8 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
   const PASTA = path.join(base, 'painel-web');
   const chats = require('./chats').criarChats({ base, perguntar: perguntarIA, editar: edicoesChat?.editar, log });
   const redeLocal = host !== '127.0.0.1' && host !== 'localhost' && host !== '::1';
-  const reautenticacao = criarReautenticacao();
-  const sessoes = new Map(); // id -> { csrf, criada, ultima }
+  let reautenticacao = criarReautenticacao();
+  const sessoes = require('./painel-sessoes').criarSessoes({ base, log, maxMs: SESSAO_MAX_MS, ociosaMs: SESSAO_OCIOSA_MS });
   const login = criarLogin({ log, totp: process.env.PONTE_PAINEL_TOTP });
   const auditoria = require('./auditoria-painel').criarAuditoria({ estado, salvarEstado, log });
   let servidor = null;
@@ -394,12 +394,11 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
 
   // ---------- http ----------
   const cookieDe = (req) => { const m = String(req.headers.cookie || '').match(/(?:^|;\s*)painel=([a-f0-9]{64})/); return m ? m[1] : null; };
-  const versaoSenha = (reg) => reg ? reg.salt + ':' + reg.hash : null;
+  const versaoSenha = (reg) => reg ? crypto.createHash('sha256').update(JSON.stringify([reg.salt, reg.hash, process.env.PONTE_PAINEL_TOTP || ''])).digest('hex') : null;
   function sessaoDe(req, reg) {
-    const id = cookieDe(req); const s = id && sessoes.get(id); const agora = Date.now();
-    if (!s) return null;
-    if (!reg || s.versao !== versaoSenha(reg) || agora - s.criada > SESSAO_MAX_MS || agora - s.ultima > SESSAO_OCIOSA_MS) { sessoes.delete(id); return null; }
-    s.ultima = agora; return { id, ...s };
+    const id = cookieDe(req);
+    const s = id && sessoes.validar(id, versaoSenha(reg));
+    return s ? { id, ...s } : null;
   }
   function cabecalhos(extra = {}) {
     return { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Resource-Policy': 'same-origin',
@@ -450,9 +449,9 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
         try { corpo = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
         if (!await login.validar(ip, corpo?.senha, reg, corpo?.codigo)) return json(res, 401, { erro: login.segundoFator ? 'Senha ou código incorreto. Use um código atual do autenticador.' : 'Senha incorreta.' });
         const anterior = cookieDe(req);
-        if (anterior) { sessoes.delete(anterior); reautenticacao.remover(anterior); }
         const id = crypto.randomBytes(32).toString('hex'), csrf = crypto.randomBytes(24).toString('hex');
-        sessoes.set(id, { csrf, criada: Date.now(), ultima: Date.now(), versao: versaoSenha(reg) });
+        if (!sessoes.criar(id, csrf, versaoSenha(reg), anterior)) return json(res, 503, { erro: 'Não consegui guardar a sessão. Tente novamente.' });
+        if (anterior) reautenticacao.remover(anterior);
         return json(res, 200, { ok: true }, { 'Set-Cookie': `painel=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSAO_MAX_MS / 1000}${https ? '; Secure' : ''}` });
       } finally {
         clearTimeout(prazoPedido);
@@ -495,7 +494,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     }
     if (url.pathname === '/api/sair' && req.method === 'POST') {
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
-      sessoes.delete(s.id);
+      if (!sessoes.revogar(s.id)) return json(res, 503, { erro: 'Não consegui encerrar a sessão. Tente novamente.' });
       reautenticacao.remover(s.id);
       return json(res, 200, { ok: true }, { 'Set-Cookie': 'painel=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' + (https ? '; Secure' : '') });
     }
@@ -521,8 +520,10 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
           fs.renameSync(ARQ_SENHA + '.novo', ARQ_SENHA);
         } catch (e) { log(`! painel: gravar senha: ${e.code || 'falhou'}`); return json(res, 500, { erro: 'Não consegui salvar a nova senha. A anterior continua valendo.' }); }
         // as outras sessões caem; esta continua, já na senha nova
-        for (const k of [...sessoes.keys()]) { reautenticacao.remover(k); if (k !== s.id) sessoes.delete(k); }
-        sessoes.get(s.id).versao = versaoSenha(novo);
+        reautenticacao = criarReautenticacao();
+        if (!sessoes.trocarVersao(s.id, versaoSenha(novo))) {
+          return json(res, 200, { ok: true, texto: 'Senha alterada. Entre novamente para continuar.' });
+        }
         log('painel: senha do painel trocada');
         return json(res, 200, { ok: true, texto: 'Senha alterada.' });
       } finally {
@@ -883,7 +884,8 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     servidor = http.createServer((req, res) => { tratar(req, res).catch((e) => { log(`! painel: ${e.message}`); try { json(res, 500, { erro: 'erro interno' }); } catch { /* ignora */ } }); });
     servidor.on('error', (e) => log(`! painel: ${e.message}`));
     servidor.listen(porta, host, () => log(`painel: http://${host}:${porta}/ (senha em painel-senha.json)`));
-    setInterval(() => { const a = Date.now(); for (const [k, v] of sessoes) if (a - v.criada > SESSAO_MAX_MS || a - v.ultima > SESSAO_OCIOSA_MS) sessoes.delete(k); login.limpar(); }, 60000).unref();
+    const limpeza = setInterval(() => { sessoes.limpar(); login.limpar(); }, 60000); limpeza.unref();
+    servidor.once('close', () => clearInterval(limpeza));
     return servidor;
   }
   return { iniciar, dados };

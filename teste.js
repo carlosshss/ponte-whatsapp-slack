@@ -8419,3 +8419,38 @@ test('P0 R21: voz livre inicia atendimento autorizado e não confunde leitura co
     assert.deepEqual(enviados,[]);
   } finally { definirRemoto(null); }
 });
+
+test('painel: sessão sobrevive ao reinício do servidor e logout revoga', async () => {
+  const fs=require('node:fs'), os=require('node:os'), path=require('node:path'), {once}=require('node:events');
+  const {criarPainel,hashSenha}=require('./painel');
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),'painel-reinicio-'));
+  fs.writeFileSync(path.join(base,'painel-senha.json'),JSON.stringify(hashSenha('senha-de-teste-123')));
+  let srv;
+  async function abrir(){srv=criarPainel({base,estado:{},salvarEstado(){},log(){},tiposAvisos:{},porta:0}).iniciar(); if(!srv.listening)await once(srv,'listening');return 'http://127.0.0.1:'+srv.address().port;}
+  async function fechar(){if(srv?.listening){srv.closeAllConnections?.();await new Promise(ok=>srv.close(ok));}}
+  try {
+    let url=await abrir();
+    const r=await fetch(url+'/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({senha:'senha-de-teste-123'})});
+    assert.equal(r.status,200);
+    const cookie=r.headers.get('set-cookie').split(';')[0], token=cookie.split('=')[1];
+    const sessao=()=>fetch(url+'/api/sessao',{headers:{cookie}}).then(r=>r.json());
+    const primeira=await sessao();assert.equal(primeira.logado,true);
+    const disco=fs.readFileSync(path.join(base,'.painel-sessoes','sessoes.json'),'utf8');assert.ok(!disco.includes(token));
+    await fechar();url=await abrir();assert.deepEqual(await sessao(),primeira);
+    assert.equal((await fetch(url+'/api/sair',{method:'POST',headers:{cookie,'x-csrf':primeira.csrf}})).status,200);
+    await fechar();url=await abrir();assert.equal((await sessao()).logado,false);
+  } finally {await fechar();fs.rmSync(base,{recursive:true,force:true});}
+});
+test('painel: persistência respeita expiração e versão da credencial',()=>{
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+  const {criarSessoes}=require('./painel-sessoes');
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),'painel-prazo-'));let em=100000;
+  const criar=()=>criarSessoes({base,agora:()=>em,maxMs:120000,ociosaMs:60000});
+  const id='a'.repeat(64),csrf='b'.repeat(48),v='c'.repeat(64),v2='d'.repeat(64);
+  try {
+    let s=criar();assert.equal(s.criar(id,csrf,v),true);
+    em+=31000;assert.ok(s.validar(id,v));s=criar();assert.ok(s.validar(id,v));assert.equal(s.validar(id,v2),null);
+    assert.equal(s.trocarVersao(id,v2),true);s=criar();assert.equal(s.validar(id,v),null);assert.ok(s.validar(id,v2));
+    em+=61000;assert.equal(criar().validar(id,v2),null);
+  }finally{fs.rmSync(base,{recursive:true,force:true});}
+});

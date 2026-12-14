@@ -71,3 +71,6 @@ webhook/processados/
 
 # sessões das lojas (cookies cifrados, C02)
 navegador-lojas/
+
+# Sessões privadas do painel
+.painel-sessoes/
