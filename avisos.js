@@ -5,7 +5,6 @@
 // Comandos no grupo: avisos ligar | avisos desligar | avisos status | avisos teste | avisos foto
 
 const { semDicas } = require('./menu');
-const { randomUUID } = require('node:crypto');
 const MINUTO = 60000;
 
 /** Por que deu errado, em palavras simples: o detalhe técnico fica no log (T-0016 W4). */
@@ -16,6 +15,10 @@ const motivoAviso = (e) => {
   if (/ECONN|ENOTFOUND|ETIMEDOUT|fetch failed|network|socket|\brede\b|conex[ãa]o|desconectado/i.test(m)) return 'a conexão falhou';
   return 'deu um erro inesperado';
 };
+// processado = o pedido já tinha rodado e só a resposta falhou: aí não dá para garantir que nada foi salvo
+const falhaAoTratar = (e, processado) => processado
+  ? `⚠️ Não consegui terminar de responder (${motivoAviso(e)}). Seu pedido já tinha sido processado e pode ter sido salvo. Confira em *status* e, só se não aparecer lá, tente de novo mandando a mesma mensagem.`
+  : `⚠️ Não consegui tratar sua mensagem (${motivoAviso(e)}). Nada foi alterado nem salvo. Espere um pouco e tente de novo mandando a mesma mensagem. Para ver o que espera você, mande *status*.`;
 
 const TIPOS = {
   remedio: 'remédio da manhã', agua: 'água', mercado: 'mercado (estoque, preços, relatório semanal)', resumos: 'resumo do dia',
@@ -23,30 +26,24 @@ const TIPOS = {
 };
 const ALIAS = { remedio: 'remedio', remedios: 'remedio', agua: 'agua', mercado: 'mercado', estoque: 'mercado', resumo: 'resumos', resumos: 'resumos', prazo: 'prazos', prazos: 'prazos', aniversario: 'prazos', aniversarios: 'prazos', grupo: 'grupos', grupos: 'grupos', empresa: 'empresas', empresas: 'empresas', email: 'emails', emails: 'emails', banco: 'banco', bancos: 'banco' };
 
-function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersistido = () => null, destinoGrupo = () => null, abrirQr, paginaQr, acharNavegador, argsNavegador = [], fallback, aoReceber = null, aoVotar = null, aoGrupo = null, aoDireto = null, motor = 'baileys', silencio = () => false }) {
+function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, paginaQr, acharNavegador, argsNavegador = [], fallback, aoReceber = null, aoVotar = null, aoGrupo = null, aoDireto = null, motor = 'baileys' }) {
   const path = require('path');
   const fs = require('fs');
   const A = (estado.avisos = estado.avisos || { ativo: false });
   A.tipos = A.tipos || {};
-  const recibos = require('./recibos-avisos').criarRecibosAvisos(A, salvarEstado);
-  const adiaveis = new Set(['mercado', 'resumos', 'grupos', 'agua', 'emails', 'banco']);
-  const caixaAvisos = require('./caixa-avisos').criarCaixaAvisos(A, salvarEstado);
   let cli = null;
   let pronto = false;
   let numero = '';
   let qrAberto = false;
   const lotes = new Map();
-  const entregas = { avisos: 0, grupo: 0, espera: 0, falhas: 0, desconhecido: 0, mudo: 0 };
+  const entregas = { avisos: 0, grupo: 0, espera: 0, falhas: 0, mudo: 0 };
   // Histórico operacional, sem conteúdo, telefone, endereço, hash ou mensagem de erro bruta.
   const categoriaAviso = t => typeof t === 'string' && Object.hasOwn(TIPOS,t) ? t : 'outros';
   function registrarEntrega(situacao, tipos, privado, quantidade=1) {
     const lista = Array.isArray(A.historicoEntrega) ? A.historicoEntrega : [];
-    const item = { id: randomUUID(), em: Date.now(), situacao, tipos: [...new Set(tipos.map(categoriaAviso))],
-      privado: !!privado, quantidade: Math.max(1, Math.min(10000, Number(quantidade) || 1)) };
-    lista.push(item);
+    lista.push({ em:Date.now(),situacao,tipos:[...new Set(tipos.map(categoriaAviso))],privado:!!privado,quantidade:Math.max(1,Math.min(10000,Number(quantidade)||1)) });
     A.historicoEntrega=lista.slice(-120);
     try{salvarEstado();}catch{log('! avisos: histórico operacional indisponível');}
-    return item;
   }
   const ARQ_QR = path.join(base, 'qr-avisos.html');
 
@@ -57,20 +54,9 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
   const jidDono = () => { const a = destino(); return a ? `${a.split('@')[0]}@s.whatsapp.net` : ''; };
   const ehDono = (m) => {
     const meu = (destino() || '').split('@')[0]; if (!meu) return false;
-    const candidatos = [m.key.remoteJid, m.key.remoteJidAlt, m.key.participantAlt, m.key.senderPn].filter(Boolean);
-    const id = (j) => String(j).split('@')[0].split(':')[0];
-    const numeroConfirmado = candidatos.some((j) => /@s\.whatsapp\.net$/.test(j) && id(j) === meu);
-    const idVinculo = meu + ':' + numero;
-    const lid = String(m.key.remoteJid || '').endsWith('@lid') ? id(m.key.remoteJid) : null;
-    if (numeroConfirmado) {
-      if (lid && numero && (A.donoLid !== lid || A.donoLidDe !== idVinculo)) {
-        A.donoLid = lid;
-        A.donoLidDe = idVinculo;
-        salvarEstado();
-      }
-      return true;
-    }
-    return !!(lid && numero && A.donoLidDe === idVinculo && A.donoLid === lid);
+    const cand = [m.key.remoteJid, m.key.remoteJidAlt, m.key.participantAlt, m.key.senderPn].filter(Boolean).map((j) => String(j).split('@')[0].split(':')[0]);
+    if (cand.includes(meu)) { const lid = String(m.key.remoteJid || '').endsWith('@lid') ? String(m.key.remoteJid).split('@')[0] : ''; if (lid && A.donoLid !== lid) { A.donoLid = lid; salvarEstado(); } return true; }
+    return !!(A.donoLid && cand.includes(A.donoLid));
   };
   /** Resposta do dono: texto, { texto, depois } (manda o texto e depois a enquete de volta) ou true (já respondeu por conta própria). */
   async function entregarResposta(resp, mandar) {
@@ -97,13 +83,13 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     if (arquivo) {
       await conferirArquivo(arquivo);
       if (!pode()) return false;
-      if (mb) await motorAtual.enviarDocumento(jidDono(), arquivo, texto, null, pode);
+      if (mb) await motorAtual.enviarDocumento(jidDono(), arquivo, texto);
       else {
         const media = require('whatsapp-web.js').MessageMedia.fromFilePath(arquivo.caminho);
         media.filename = arquivo.nome; media.mimetype = arquivo.mimetype;
         await clienteAtual.sendMessage(alvo, media, { caption: texto, sendMediaAsDocument: true });
       }
-    } else if (mb) await motorAtual.enviarTexto(jidDono(), texto, null, undefined, true, pode);
+    } else if (mb) await motorAtual.enviarTexto(jidDono(), texto, null, undefined, true);
     else await clienteAtual.sendMessage(alvo, texto);
     return true;
   }
@@ -132,7 +118,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
         const podeResponder = () => A.ativo && destino() === dono && estaPronto() && mb === motorAtual;
         const responderDireto = async (texto) => {
           if (!podeResponder()) return false;
-          await ctx.responder(jid, texto, podeResponder);
+          await ctx.responder(jid, texto);
           return true;
         };
         responderDireto.autorizado = podeResponder;
@@ -141,24 +127,21 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
           if (!podeResponder()) return false;
           await conferirArquivo(arquivo);
           if (!podeResponder()) return false;
-          await motorAtual.enviarDocumento(jid, arquivo, legenda, m.key, podeResponder);
+          await motorAtual.enviarDocumento(jid, arquivo, legenda, m.key);
           return true;
         };
-        try { await entregarResposta(await aoReceber(msg, responderDireto), responderDireto); }
-        catch (e) { log(`! avisos: ${e.message}`); try { await responderDireto(`⚠️ Não consegui confirmar o resultado (${motivoAviso(e)}). Confira o status antes de repetir o pedido.`); } catch { /* ignora */ } }
+        let processado = false;
+        try { const resp = await aoReceber(msg, responderDireto); processado = true; await entregarResposta(resp, responderDireto); }
+        catch (e) { log(`! avisos: ${e.message}`); try { await ctx.responder(m.key.remoteJid, falhaAoTratar(e, processado)); } catch { /* ignora */ } }
       },
       onVoto: async (opcao, jid, ctx) => {
         const dono = destino();
         if (!A.ativo || !aoVotar || !dono || !ehDono({ key: { remoteJid: jid } })) return;
         if (ctx.votante && !ehDono({ key: { remoteJid: ctx.votante } })) return;
         try { await entregarResposta(await aoVotar(opcao, ctx.enquete, origemPesquisa()), (x) => destino() === dono ? ctx.responder(jid, x) : false); }
-        catch (e) { log('! avisos: falha ao tratar voto'); if (destino() === dono) await ctx.responder(jid, '⚠️ Não consegui confirmar o resultado. Confira o status antes de repetir.').catch(() => {}); }
+        catch (e) { log('! avisos: falha ao tratar voto'); if (destino() === dono) await ctx.responder(jid, '⚠️ Não consegui confirmar o resultado. Nada foi salvo. É só tocar na mesma opção de novo; se não funcionar, mande *status* antes de repetir.').catch(() => {}); }
       },
       onGrupo: aoGrupo,
-      onEntrega: (k) => {
-        const alvo = destino();
-        if (alvo && ehDono({ key: k })) recibos.receber(k.id, alvo);
-      },
     });
     cli = { baileys: true, aguardando: true };
     mb.iniciar().catch((e) => { log(`! avisos: ${e.message}`); mb = null; cli = null; pronto = false; });
@@ -186,6 +169,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     cli.on('ready', () => { pronto = true; numero = cli.info && cli.info.wid ? cli.info.wid.user : ''; log(`avisos: conectado como ${numero}.`); retomarPendentes(); });
     // o dono escreve para o número de avisos (foto/áudio/texto da refeição, comandos): responde por aqui
     cli.on('message', async (msg) => {
+      let processado = false;
       try {
         if (!A.ativo || !aoReceber || msg.fromMe || String(msg.from).endsWith('@g.us') || msg.from === 'status@broadcast') return;
         const alvo = destino();
@@ -212,17 +196,15 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
           await clienteAtual.sendMessage(jid, media, { caption: legenda, sendMediaAsDocument: true });
           return true;
         };
-        await entregarResposta(await aoReceber(msg, responderDireto), responderDireto);
+        const resp = await aoReceber(msg, responderDireto);
+        processado = true;
+        await entregarResposta(resp, responderDireto);
       } catch (e) {
         log(`! avisos: ${e.message}`);
-        // A identidade e o cliente podem ter mudado durante a falha.
+        try { await cli.sendMessage(msg.from, falhaAoTratar(e, processado)); } catch { /* ignora */ }
       }
     });
     // voto em enquete (botões de verdade não funcionam mais no WhatsApp Web; enquete funciona)
-    cli.on('message_ack', (msg, ack) => {
-      const alvo = destino();
-      if (ack >= 2 && msg.fromMe && msg.to === alvo) recibos.receber(msg.id?._serialized, alvo);
-    });
     cli.on('vote_update', async (voto) => {
       try {
         if (!A.ativo || !aoVotar || !voto || !voto.selectedOptions || !voto.selectedOptions.length) return;
@@ -257,11 +239,9 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     if (!process.env.PONTE_SENHA) return false;
     try {
       const { cifrar } = require('./cripto');
-      const dados = [...pendentes.values()].map(({ id, texto, alvo, expira, tentativas, enviando, tipos }) => ({ id, texto, alvo, expira, tentativas, tipos, enviando: !!enviando }));
-      const anterior = A.pendentesCifrados;
+      const dados = [...pendentes.values()].map(({ id, texto, alvo, expira, tentativas, enviando }) => ({ id, texto, alvo, expira, tentativas, enviando: !!enviando }));
       A.pendentesCifrados = cifrar(Buffer.from(JSON.stringify(dados)), process.env.PONTE_SENHA).toString('base64');
-      try { salvarEstado(true); }
-      catch (e) { A.pendentesCifrados = anterior; throw e; }
+      salvarEstado();
       return true;
     } catch { log('! avisos: persistência cifrada da fila indisponível'); return false; }
   }
@@ -294,9 +274,9 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     if (r === 'em espera') return { entregue: false, canal: 'grupo', motivo: 'ficou em espera de reenvio' };
     return { entregue: false, canal: 'grupo', motivo: 'o fallback não confirmou a entrega' };
   }
-  async function entregarNoGrupo(texto, grupoEsperado) {
+  async function entregarNoGrupo(texto) {
     try {
-      const d = desfechoDoFallback(await fallback(texto, grupoEsperado));
+      const d = desfechoDoFallback(await fallback(texto));
       if (d.entregue) return 'grupo';
       log(`! avisos: o grupo não confirmou a entrega${d.motivo ? ` (${d.motivo})` : ''}; não vou dizer que saiu.`);
       return false;
@@ -308,20 +288,17 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
   function agendarReenvio(p, espera = null) {
     if (!A.ativo) return; // desligado: fica guardado e só sai quando religar (decisão do dono)
     const ms = espera || ESPERA_REENVIO[Math.min(p.tentativas, ESPERA_REENVIO.length - 1)];
-    p.timer = setTimeout(() => { tentarReenvio(p).catch(() => log('! avisos: não consegui concluir o reenvio')); }, ms);
+    p.timer = setTimeout(() => { tentarReenvio(p); }, ms);
     if (p.timer && p.timer.unref) p.timer.unref();
   }
   /** Guarda o aviso do canal do dono para reenviar no MESMO destino. Nunca desvia para o grupo. */
-  function emEspera(texto, motivo, alvo = destino(), tipos = ['outros']) {
+  function emEspera(texto, motivo, alvo = destino()) {
     if (!alvo) { log('! avisos: destinatário privado não identificado; não vou reenviar'); return false; }
     const id = identificador(alvo + '\n' + texto);
     if (pendentes.has(id)) return 'em espera'; // reenvio idempotente: uma cópia por aviso
-    const p = { id, texto, alvo, tipos, expira: Date.now() + VALIDADE_REENVIO, tentativas: 0, timer: null, enviando: false };
+    const p = { id, texto, alvo, expira: Date.now() + VALIDADE_REENVIO, tentativas: 0, timer: null, enviando: false };
     pendentes.set(id, p);
-    if (process.env.PONTE_SENHA && !salvarPendentes()) {
-      pendentes.delete(id);
-      return false;
-    }
+    salvarPendentes();
     log(`! avisos: ${motivo}; aviso privado em espera de reenvio (não mudei de destino).`);
     agendarReenvio(p);
     return 'em espera';
@@ -330,22 +307,13 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     const autorizado = () => !!alvo && A.ativo && destino() === alvo;
     if (!autorizado()) throw new Error('autorização do envio revogada');
     if (mb) return mb.enviarTexto(`${alvo.split('@')[0]}@s.whatsapp.net`, `🔔 ${texto}`, null, limite, false, autorizado);
-    try { return await cli.sendMessage(alvo, `🔔 ${texto}`); }
-    catch (causa) {
-      const erro = new Error('Resultado do envio pelo WhatsApp desconhecido', { cause: causa });
-      erro.envioIndeterminado = true;
-      throw erro;
-    }
+    return cli.sendMessage(alvo, `🔔 ${texto}`);
   }
   async function tentarReenvio(p) {
     p.timer = null;
     if (pendentes.get(p.id) !== p || p.enviando || !A.ativo) return;
     if (Date.now() >= p.expira) { pendentes.delete(p.id); salvarPendentes(); registrarEntrega('expirado',['outros'],true); return; }
     if (destino() && destino() !== p.alvo) { pendentes.delete(p.id); salvarPendentes(); registrarEntrega('descartado',['outros'],true); log('! avisos: destinatário mudou; aviso privado antigo descartado sem envio'); return; }
-    if (silencio() && p.tipos?.some((t) => adiaveis.has(t))) return agendarReenvio(p, MINUTO);
-    if (p.tipos?.length && p.tipos.every((t) => A.tipos[t] === false)) {
-      pendentes.delete(p.id); salvarPendentes(); registrarEntrega('mudo', p.tipos, true); return;
-    }
     // canal fora do ar: espera o `onPronto` ou confere de novo em 15 min (sem gastar as 3 tentativas de envio)
     if (!(estaPronto() && destino() && cli)) return agendarReenvio(p, 15 * MINUTO);
     p.enviando = true;
@@ -356,20 +324,12 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     }
     try {
       // prazo novo a cada tentativa: o reenvio não herda o prazo (já vencido) do primeiro envio
-      const msg = await enviarPeloNumero(p.texto, Math.min(p.expira, Date.now() + MINUTO), p.alvo);
+      await enviarPeloNumero(p.texto, Math.min(p.expira, Date.now() + MINUTO), p.alvo);
       pendentes.delete(p.id);
       salvarPendentes();
-      recibos.vincular(registrarEntrega('reenviado', p.tipos || ['outros'], true), msg?.key?.id || msg?.id?._serialized, p.alvo);
+      registrarEntrega('reenviado',['outros'],true);
       log('avisos: aviso privado em espera entregue no reenvio.');
     } catch (e) {
-      if (e.envioIndeterminado) {
-        pendentes.delete(p.id);
-        salvarPendentes();
-        registrarEntrega('desconhecido', p.tipos || ['outros'], true);
-        entregas.desconhecido++;
-        log('! avisos: resultado do reenvio desconhecido; confira a conversa');
-        return;
-      }
       p.tentativas += 1;
       p.enviando = false;
       salvarPendentes();
@@ -386,103 +346,57 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     }
   }
 
-  function textoDoNumero(texto) {
-    const limpo = semDicas(texto);
-    return limpo === texto ? texto : `${limpo}\n_Para responder, mande *oi* e toque no menu._`;
-  }
-
-  async function entregar(texto, limite, { privado = false, alvoOriginal = destino(), grupoEsperado, recebido = () => {}, tipos = ['outros'] } = {}) {
+  async function entregar(texto, limite, { privado = false, alvoOriginal = destino() } = {}) {
     const alvo = destino();
-    if (grupoEsperado !== undefined && !alvoOriginal) return entregarNoGrupo(texto, grupoEsperado);
-    if ((privado || grupoEsperado !== undefined) && alvo && alvoOriginal !== alvo) { log('! avisos: destinatário privado mudou; não enviei o lote antigo'); return false; }
+    if (privado && alvoOriginal !== alvo) { log('! avisos: destinatário privado mudou; não enviei o lote antigo'); return false; }
     // aqui se responde por toque: a dica "mande *comando*" sai do texto e vira o caminho do menu
-    const visto = textoDoNumero(texto);
-    if (!A.ativo) return privado ? emEspera(visto,'o canal privado está desativado',alvoOriginal, tipos) : entregarNoGrupo(texto); // privado nunca muda de canal
+    const limpo = semDicas(texto), visto = limpo === texto ? texto : `${limpo}\n_Para responder, mande *oi* e toque no menu._`;
+    if (!A.ativo) return privado ? emEspera(visto,'o canal privado está desativado',alvo) : entregarNoGrupo(texto); // privado nunca muda de canal
     if (!(estaPronto() && alvo && cli)) {
       // canal configurado mas fora do ar: privado espera, o resto cai no grupo
-      if (privado) return emEspera(visto, 'o número de avisos está fora do ar', alvoOriginal, tipos);
-      return entregarNoGrupo(texto, grupoEsperado);
+      if (privado) return emEspera(visto, 'o número de avisos está fora do ar', alvo);
+      return entregarNoGrupo(texto);
     }
     if (mesmoNumero(alvo)) throw new Error('o número de avisos é o mesmo do principal');
     if (pendentes.has(identificador(alvo + '\n' + visto))) return 'em espera'; // já tem uma cópia esperando: não manda de novo
-    try {
-      const msg = await enviarPeloNumero(visto, limite, alvo);
-      recebido(msg?.key?.id || msg?.id?._serialized);
-      return 'avisos';
-    }
+    try { await enviarPeloNumero(visto, limite, alvo); return 'avisos'; }
     catch (e) {
-      if (e.envioIndeterminado) return 'desconhecido';
       log(`! avisos: envio falhou (${e.message})${privado ? '; aviso privado fica em espera' : '; usando o grupo'}`);
       if (privado && destino() !== alvo) return false;
-      if (privado) return emEspera(visto, 'o envio pelo número de avisos falhou', alvo, tipos);
-      return entregarNoGrupo(texto, grupoEsperado);
+      if (privado) return emEspera(visto, 'o envio pelo número de avisos falhou', alvo);
+      return entregarNoGrupo(texto);
     }
   }
 
-  async function enviarLote(t, l, tipos, n, ePrivado, alvo, grupoEsperado) {
-    let id;
-    try {
-      const r = await entregar(t, l, { privado: ePrivado, alvoOriginal: alvo, grupoEsperado, recebido: (chave) => { id = chave; }, tipos });
-      const situacao = r === 'em espera' ? 'espera' : r || 'falhas';
-      entregas[situacao]++;
-      recibos.vincular(registrarEntrega(situacao, tipos, ePrivado, n), id, alvo);
-      if (r === 'desconhecido') log('! avisos: resultado do envio desconhecido; confira a conversa');
-      return r === 'desconhecido' ? false : r;
-    } catch (e) { entregas.falhas++; registrarEntrega('falhas', tipos, ePrivado, n); throw e; }
-  }
-
-  const filaSilencio = require('./avisos-adiados').criarAvisosAdiados({
-    estado: A, salvarEstado, log, silencio,
-    origem: () => ({ numero: destino() || destinoPersistido(), grupo: destinoGrupo() }),
-    decidir: (p) => {
-      if (A.tipos[p.tipo] === false) return 'mudo';
-      const numeroAtual = destino() || destinoPersistido();
-      const grupoAtual = destinoGrupo();
-      if ((p.origem.numero && numeroAtual && numeroAtual !== p.origem.numero) || (grupoAtual && p.origem.grupo && grupoAtual !== p.origem.grupo)) return 'descartado';
-      if (p.origem.numero && A.ativo && estaPronto() && cli && destino() === p.origem.numero) return 'liberar';
-      return grupoAtual && grupoAtual === p.origem.grupo ? 'liberar' : 'esperar';
-    },
-    entregar: (p) => enviarLote(p.texto, Math.min(p.ate, Date.now() + MINUTO), [p.tipo], p.quantidade, false, p.origem.numero, p.origem.grupo),
-    registrar: (situacao, p) => registrarEntrega(situacao, [p.tipo], false, p.quantidade),
-  });
-
-  async function enviar(texto, tipo, { imediato = false, privado = null, urgente = false } = {}) {
+  /** Junta os textos do minuto, na ordem. Cada chamada recebe o desfecho real da entrega. */
+  async function enviar(texto, tipo, { imediato = false, privado = null } = {}) {
     const ePrivado = privado == null ? ehPrivado(tipo) : !!privado;
-    const alvo = destino() || (ePrivado ? destinoPersistido() : null);
-    const adiavel = !urgente && adiaveis.has(tipo);
-    const entregarAgora = (t, l, n) => {
-      if (tipo && A.tipos[tipo] === false) {
-        entregas.mudo++;
-        registrarEntrega('mudo', [tipo], ePrivado, n);
-        return 'mudo';
-      }
-      if (adiavel && silencio()) {
-        const r = ePrivado ? emEspera(textoDoNumero(t), 'horário de silêncio', alvo, [tipo]) : filaSilencio.adiar(t, tipo, n);
-        registrarEntrega(r ? 'silencio' : 'falhas', [tipo], ePrivado, n);
-        return r ? 'em espera' : false;
-      }
-      return enviarLote(t, l, [tipo], n, ePrivado, alvo);
-    };
-    if (imediato || (adiavel && silencio()) || (tipo && A.tipos[tipo] === false)) return entregarAgora(texto, undefined, 1);
-
+    if (tipo && A.tipos[tipo] === false) { entregas.mudo++; registrarEntrega('mudo',[tipo],ePrivado); return 'mudo'; }
+    const alvo = destino();
+    const enviarLote = (t,l,tipos,n) => entregar(t,l,{privado:ePrivado,alvoOriginal:alvo}).then(r=>{
+      const situacao=r==='avisos'?'avisos':r==='grupo'?'grupo':r==='em espera'?'espera':'falhas';
+      entregas[situacao]++; registrarEntrega(situacao,tipos,ePrivado,n);return r;
+    },e=>{entregas.falhas++;registrarEntrega('falhas',tipos,ePrivado,n);throw e;});
+    if (imediato) return enviarLote(texto,undefined,[tipo],1);
     const agora = Date.now(), fim = (Math.floor(agora / MINUTO) + 1) * MINUTO;
-    const chave = JSON.stringify([alvo, ePrivado, tipo, adiavel]);
+    const chave = JSON.stringify([alvo,ePrivado]);
     let lote=lotes.get(chave);
     if(lote && lote.fim!==fim){lote.entregar();lote=null;}
     if(!lote){
-      const atual={fim,textos:[],enviado:false};
+      const atual={fim,textos:[],tipos:new Set(),enviado:false};
       atual.resultado=new Promise((ok,falha)=>{
         const timer=setTimeout(()=>atual.entregar(),fim-agora);
         atual.entregar=()=>{
           if(atual.enviado)return;
           atual.enviado=true;clearTimeout(timer);
           if(lotes.get(chave)===atual)lotes.delete(chave);
-          Promise.resolve().then(() => entregarAgora(atual.textos.join('\n'), Date.now() + MINUTO, atual.textos.length)).then(ok, falha);
+          enviarLote(atual.textos.join('\n'),Date.now()+MINUTO,[...atual.tipos],atual.textos.length).then(ok,falha);
         };
       });
       lotes.set(chave,atual);lote=atual;
     }
     if(!lote.textos.includes(texto))lote.textos.push(texto);
+    lote.tipos.add(categoriaAviso(tipo));
     return lote.resultado;
   }
 
@@ -525,7 +439,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     } catch (e) {
       if (!conectado()) return desconectado;
       log(`! avisos: foto: ${e.message}`);
-      return '⚠️ Não consegui atualizar a foto do número de avisos.';
+      return '⚠️ Não consegui atualizar a foto do número de avisos. A foto anterior continua; nada foi trocado. É só mandar a imagem de novo com *avisos foto*.';
     }
   }
   async function comando(t) {
@@ -562,13 +476,13 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
       if (via === 'avisos') return '🔔 Teste enviado pelo número de avisos. Chegou no seu celular?';
       if (via === 'grupo') return '🔔 O número de avisos não está pronto; o teste saiu aqui no grupo (a entrega foi confirmada).';
       if (via === 'em espera') return '⏳ O número de avisos está fora do ar; o teste ficou em espera de reenvio.';
-      return '⚠️ Não consegui enviar o teste: nem o número de avisos nem o grupo confirmaram a entrega.';
+      return '⚠️ Não consegui enviar o teste: nem o número de avisos nem o grupo confirmaram a entrega. Nada foi enviado. É só mandar *avisos teste* de novo daqui a pouco.';
     }
     return null;
   }
 
   restaurarPendentes();
   if (A.ativo) iniciar();
-  return { resumoEntrega: () => ({...entregas,lotes:lotes.size,pendentes:pendentes.size,adiadosSilencio:filaSilencio.total(),conectado:estaPronto(),historico: caixaAvisos.listar() }), moverNotificacao: caixaAvisos.mover, origemPesquisa, entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
+  return { resumoEntrega: () => ({...entregas,lotes:lotes.size,pendentes:pendentes.size,conectado:estaPronto(),historico:(Array.isArray(A.historicoEntrega)?A.historicoEntrega:[]).slice(-120).reverse().map(i=>({em:i.em,situacao:i.situacao,tipos:(Array.isArray(i.tipos)?i.tipos:[]).map(categoriaAviso),privado:!!i.privado,quantidade:i.quantidade}))}), origemPesquisa, entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
 }
 module.exports = { criarAvisos, TIPOS };
