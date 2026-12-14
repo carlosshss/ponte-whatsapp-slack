@@ -1409,14 +1409,10 @@ function abaChat(d, parte) {
   caixa.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey) return;
     ev.preventDefault();
-    enviarChat(ia, caixa, contexto, chat.edicaoAnterior ? 'edicao' : 'conversa');
+    enviarChat(ia, caixa, contexto);
   });
   const enviar = el('button', { type: 'submit', class: 'on', 'data-foco': 'chat-enviar', disabled: ocupado,
-    'aria-disabled': String(ocupado), value: 'conversa' }, chat.enviando === 'conversa' ? 'Enviando…' : 'Enviar');
-  const editar = el('button', { type: 'submit', 'data-foco': 'chat-editar', disabled: ocupado, value: 'edicao' },
-    chat.enviando === 'edicao' ? 'Editando…' : chat.edicaoAnterior ? 'Continuar edição' : 'Editar projeto');
-  const publicar = el('button', { type: 'submit', 'data-foco': 'chat-publicar', disabled: ocupado, value: 'publicacao' },
-    chat.enviando === 'publicacao' ? 'Preparando publicação…' : 'Editar e publicar');
+    'aria-disabled': String(ocupado) }, chat.enviando ? 'Enviando…' : 'Enviar');
   const limpar = botao('Limpar histórico', { ia }, {
     rota: '/api/chat/limpar', classe: 'leve', rotuloLongo: 'Limpar histórico com o ' + nome,
     pergunta: 'Apagar o histórico com o ' + nome + '? A conversa não pode ser recuperada.', extra: { disabled: ocupado },
@@ -1428,7 +1424,7 @@ function abaChat(d, parte) {
       chat.erro ? el('p', { class: 'erro', role: 'alert' }, chat.erro) : null,
       el('form', { class: 'chat-form', onsubmit: (ev) => {
         ev.preventDefault();
-        enviarChat(ia, caixa, contexto, ev.submitter?.value || (chat.edicaoAnterior ? 'edicao' : 'conversa'));
+        enviarChat(ia, caixa, contexto);
       } },
         el('label', {}, 'Sua mensagem', caixa),
         el('label', {}, 'Anexar a última resposta de', contexto),
@@ -1436,7 +1432,7 @@ function abaChat(d, parte) {
           el('span', { class: 'suave' }, 'Continuando a edição ' + chat.edicaoAnterior.slice(0, 8)),
           el('button', { class: 'leve', type: 'button', disabled: ocupado, onclick: () => { chat.edicaoAnterior = ''; desenhar(); } }, 'Nova edição')) : null,
         el('p', { class: 'suave', id: 'chat-dica' }, 'Enter envia. Shift+Enter quebra a linha.'),
-        el('div', { class: 'botoes' }, enviar, editar, publicar, limpar))))];
+        el('div', { class: 'botoes' }, enviar, limpar))))];
 }
 
 /** Troca de IA (ou volta para a aba) recarrega o histórico dela; nunca mistura as conversas. */
@@ -1480,19 +1476,15 @@ async function enviarChat(ia, caixa, contexto, modo = 'conversa') {
     document.querySelector('[data-foco="chat-texto-' + ia + '"]')?.focus();
     return;
   }
-  const publicar = modo === 'publicacao';
-  if (publicar && !confirm(CONFIRMA_PUBLICAR)) return;
-  const editar = publicar || modo === 'edicao';
-  const edicaoAnterior = editar ? chat.edicaoAnterior || '' : '';
-  chat.enviando = modo;
+  const edicaoAnterior = chat.edicaoAnterior || '';
+  chat.enviando = 'enviando';
   chat.erro = '';
   desenhar();
   try {
-    const r = await api('/api/chat', { ia, texto, contextoDe, modo: editar ? 'edicao' : 'conversa', edicaoAnterior,
-      publicar, autoriza: publicar }, editar ? 980000 : 140000);
+    const r = await api('/api/chat', { ia, texto, contextoDe, modo: 'auto', edicaoAnterior }, 980000);
     if (conversas.get(ia) !== chat) return;
     chat.mensagens = Array.isArray(r.mensagens) ? r.mensagens : [];
-    if (editar && chat.mensagens.at(-1)?.edicao) chat.edicaoAnterior = chat.mensagens.at(-1).edicao.id;
+    if (chat.mensagens.at(-1)?.edicao) chat.edicaoAnterior = chat.mensagens.at(-1).edicao.id;
     if (r.publicacao) (chat.publicacoes ||= {})[r.publicacao.id] = r.publicacao;
     if (rascunhos.get(caixa.dataset.foco) === caixa.value) rascunhos.delete(caixa.dataset.foco);
     if (rascunhos.get(contexto.dataset.foco) === contextoDe) rascunhos.delete(contexto.dataset.foco);

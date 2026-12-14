@@ -28,6 +28,9 @@ function normalizarTexto(texto) {
  * Histórico e envio do chat. `perguntar(ia, entrada)` devolve o texto da IA; quem monta esse
  * caminho é a ponte (estação de IA, ia-externa), então aqui não se fala com provedor nenhum.
  */
+const SISTEMA_INTENCAO = 'Você classifica uma mensagem do dono no chat do projeto. Responda SOMENTE com JSON: {"mudanca":true} quando ele pede alteração no código (corrigir, implementar, ajustar, adicionar, remover, aplicar uma proposta anterior) e {"mudanca":false} quando é conversa, pergunta, opinião ou pedido de informação. Na dúvida, use true.';
+const APROVA = /^(sim|pode|aplic[ae]|manda|faz|vai|ok|beleza|isso|bora|claro|confirma)\b/i;
+
 function criarChats({ base, perguntar = null, editar = null, log = () => {} } = {}) {
   const pasta = path.join(base, 'chats');
   const cache = new Map(); // ia -> mensagens (as últimas MAX_HISTORICO)
@@ -138,16 +141,36 @@ function criarChats({ base, perguntar = null, editar = null, log = () => {} } = 
     return atual;
   }
 
+  /** A mensagem pede alteração no código? Aprovação curta conta como pedido; o resto a IA classifica. */
+  async function pedeMudanca(ia, texto, anteriores) {
+    if (APROVA.test(String(texto).trim())) return true;
+    const ultima = [...anteriores].reverse().find((m) => m.de === 'ia');
+    const entrada = (ultima ? 'Última resposta da IA, para contexto:\n' + String(ultima.texto).slice(0, 1200) + '\n\n' : '') + 'Mensagem do dono:\n' + texto;
+    try {
+      const bruta = await perguntar(ia, entrada, undefined, SISTEMA_INTENCAO);
+      return /"mudanca"\s*:\s*true/.test(String(bruta || '').toLowerCase());
+    } catch (e) {
+      log(`! chat ${ia}: intenção não classificada (${String((e && e.message) || e).slice(0, 120)})`);
+      return false;
+    }
+  }
+
   function enviar(ia, texto, contextoDe = '', { modo = 'conversa', edicaoAnterior = '' } = {}) {
     conferirIA(ia);
-    if (!['conversa', 'edicao'].includes(modo)) throw falha('Modo de chat inválido.', 400);
+    if (!['conversa', 'edicao', 'auto'].includes(modo)) throw falha('Modo de chat inválido.', 400);
     if (modo === 'edicao' && !editar) throw falha('A edição de projeto está indisponível neste painel.', 503);
-    if (modo === 'conversa' && !perguntar) return Promise.reject(falha('O chat com as IAs não está disponível neste painel.', 503));
+    if (modo !== 'edicao' && !perguntar) return Promise.reject(falha('O chat com as IAs não está disponível neste painel.', 503));
     const limpo = normalizarTexto(texto);
     if (!limpo) return Promise.reject(falha('Escreva uma mensagem antes de enviar.', 400));
     if (contextoDe && conferirIA(contextoDe) === ia) throw falha('Escolha outra IA para anexar uma resposta.', 400);
     return naFila(ia, async () => {
       const anteriores = ler(ia);
+      // Modo automático (só o botão Enviar): a IA decide se é conversa ou edição (T-0030).
+      let alvo = modo;
+      if (alvo === 'auto') {
+        alvo = await pedeMudanca(ia, limpo, anteriores) ? 'edicao' : 'conversa';
+        if (alvo === 'edicao' && !editar) alvo = 'conversa';
+      }
       const pergunta = { de: 'voce', texto: limpo };
       if (contextoDe) {
         const ultima = ler(contextoDe).at(-1);
@@ -163,7 +186,7 @@ function criarChats({ base, perguntar = null, editar = null, log = () => {} } = 
       mensagens.push({ role: 'user', content: contexto });
       let resposta, edicao;
       try {
-        if (modo === 'edicao') {
+        if (alvo === 'edicao') {
           const r = await editar(ia, entrada, edicaoAnterior);
           resposta = String(r?.texto || '').trim();
           edicao = r?.edicao;
@@ -173,7 +196,7 @@ function criarChats({ base, perguntar = null, editar = null, log = () => {} } = 
         }
       } catch (e) {
         log(`! chat ${ia}: ${String((e && e.message) || e).slice(0, 200)}`);
-        if (modo === 'edicao' && [400, 404, 409, 422].includes(e?.status)) throw e;
+        if (alvo === 'edicao' && [400, 404, 409, 422].includes(e?.status)) throw e;
         throw erroAmigavel(ia, e);
       }
       if (!resposta) {

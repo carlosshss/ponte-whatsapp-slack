@@ -5506,6 +5506,28 @@ test('chat: modelos respondem em paralelo e a referência é anexada como contex
   } finally { responderDeepSeek('fim'); fs.rmSync(base, { recursive: true, force: true }); }
 });
 
+test('chat: no modo automático a IA decide entre conversa e edição (T-0030)', async () => {
+  const fs = require('fs'), path = require('path'), os = require('os');
+  const { criarChats } = require('./chats');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-auto-'));
+  try {
+    const passos = [];
+    const perguntar = async (ia, entrada, mensagens, sistema) => {
+      passos.push(sistema ? 'intencao' : 'conversa');
+      if (sistema) return /APLICAR/.test(entrada) ? '{"mudanca":true}' : '{"mudanca":false}';
+      return 'resposta de conversa';
+    };
+    const editar = async () => { passos.push('edicao'); return { texto: 'editei', edicao: { id: 'e1', arquivos: ['ponte.js'] } }; };
+    const chats = criarChats({ base: tmp, perguntar, editar });
+    await chats.enviar('deepseek', 'bom dia, como você está?', '', { modo: 'auto' });
+    assert.deepEqual(passos, ['intencao', 'conversa'], 'pergunta vira conversa');
+    const r = await chats.enviar('deepseek', 'APLICAR a mudança no painel', '', { modo: 'auto' });
+    assert.deepEqual(passos.slice(2), ['intencao', 'edicao'], 'pedido de mudança vira edição');
+    assert.equal(r.mensagens.at(-1).edicao.arquivos[0], 'ponte.js');
+    await chats.enviar('deepseek', 'pode', '', { modo: 'auto' });
+    assert.deepEqual(passos.slice(-1), ['edicao'], 'aprovação curta vai direto para a edição, sem classificar');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
 test('chat: Claude, Codex e DeepSeek gravam edições Git independentes e permitem continuar sem sobrescrever a anterior', async () => {
   const fs = require('fs'), os = require('os'), path = require('path');
   const { spawnSync } = require('child_process');
