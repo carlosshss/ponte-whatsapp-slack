@@ -7593,3 +7593,21 @@ test('P0 W09: ausência de confirmação não vira primeira resposta aceita',asy
   const i=estado.pedidosDiretos.itens[0];
   assert.equal(i.tentativasResposta,3);assert.equal(i.respostasSemConfirmacao,2);assert.equal(i.respostasAceitas,1);assert.equal(i.primeiraRespostaEm,1000);
 });
+
+test('P0 W05: toque preserva a origem e não executa após falha de persistência',async()=>{
+  const estado={}, chamadas=[];
+  let falhar=false;
+  const menu=require('./menu').criarMenu({estado, salvarEstado:()=>!falhar, perguntar:async()=> 'tela1',
+    cmd:async(t,origem)=>{chamadas.push([t,origem]);return true;},
+    f:{identidadeMenu:()=> 'avisos:dono'}});
+  await menu.abrir('dinheiro');
+  const saldo=Object.keys(estado.menuAvisos.telas.tela1.mapa).find(x=>x.includes('Saldo'));
+  assert.ok(saldo);
+  assert.match(await menu.tocar(saldo,'tela1','avisos:outro'),/não pertence/);
+  assert.deepEqual(chamadas,[]);
+  await menu.tocar(saldo,'tela1','avisos:dono');
+  assert.deepEqual(chamadas,[['saldo','avisos:dono']]);
+  await menu.abrir('dinheiro');falhar=true;
+  assert.match(await menu.tocar(saldo,'tela1','avisos:dono'),/Não executei/);
+  assert.equal(chamadas.length,1);
+});
