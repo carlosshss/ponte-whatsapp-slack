@@ -118,7 +118,7 @@ sincronia_rodando() {
 subir_sincronia() {
   if sincronia_rodando; then return 0; fi
   rm -f s20/logs/sync.loop.pid
-  nohup sh -c 'echo $$ > s20/logs/sync.loop.pid; while :; do sh s20/sincronizar-github.sh; sleep 300; done' \
+  nohup sh -c 'echo $$ > s20/logs/sync.loop.pid; while :; do sh s20/sincronizar-github.sh; sleep 15; done' \
     > /dev/null 2>> s20/logs/github-sync.log &
   echo "sincronia do GitHub subiu (laço pid $!)"
 }
