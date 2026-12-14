@@ -372,10 +372,21 @@ function pegarCodigo(de, desdeMs) {
   return null;
 }
 
+let consultasWhatsApp = null;
+function consultaWhatsApp(texto, origem = null) {
+  consultasWhatsApp ||= require('./consultas-whatsapp').criarConsultas({
+    gastos: () => estado.extras?.gastos,
+    agenda: () => estado.compromissos?.itens,
+    contas: () => contas?.doPainel()?.aPagar,
+  });
+  return consultasWhatsApp.consultar(texto, origem);
+}
 async function comandoGrupoReal(t, bruto) {
   // t vem de normalizarOpcao, que troca / , - : por espaço; datas ("15/03"), preços ("89,90") e links precisam da pontuação.
   // "suave" tira só acentos e maiúsculas (mesmo tamanho do original, para recortar o texto) e o ponto final.
   const orig = String(bruto || t);
+  const consultaPeriodo = consultaWhatsApp(orig);
+  if (consultaPeriodo) return consultaPeriodo;
   // frase do dia a dia ("quanto gastei esse mês?", "como estão as melhorias?") vira o comando de verdade (intencoes.js)
   const via = require('./intencoes').traduzir(orig);
   if (via && via !== t) return comandoGrupoReal(via, via);
@@ -1962,6 +1973,8 @@ async function iniciarSlack() {
       }
       if (menu) { const rt = await menu.texto(texto, responderDireto.origemPesquisa); if (rt) return anotar(rt); } // "oi" abre o menu; ou é a resposta que um passo do menu espera
       if (/^(melhorias?|fazer|aplicar|descartar|pensar)(\s|$)/.test(u.normalizarOpcao(texto))) return '🛠️ As melhorias agora ficam no grupo *Meu* e no painel. Escreva por lá.';
+      const consultaPeriodo = consultaWhatsApp(texto, responderDireto.origemPesquisa);
+      if (consultaPeriodo) return consultaPeriodo;
       const cmd = await comandoGrupoTeste(texto);
       if (cmd === true) return null; // o comando já respondeu por conta própria
       if (cmd) return anotar(cmd);

@@ -6482,3 +6482,13 @@ test('P0: legenda de anexo é explícita e não confunde documento com nota',()=
   assert.equal(interpretarLegenda('nota fiscal'),null);
   assert.equal(interpretarLegenda(''),null);
 });
+
+
+test('P0 W01: consulta de gastos respeita período e complemento só na mesma conversa',()=>{
+  const {criarConsultas,interpretar}=require('./consultas-whatsapp');
+  const c=criarConsultas({agora:()=>new Date(2026,11,13,12),gastos:()=>[{dia:'2026-12-13',cat:'mercado',valor:15},{dia:'2026-12-12',cat:'mercado',valor:25},{dia:'2026-12-01',cat:'outros',valor:100}]});
+  assert.match(c.consultar('quanto gastei hoje?','a'),/15,00/);
+  assert.match(c.consultar('e ontem?','a'),/25,00/);
+  assert.equal(c.consultar('e ontem?','b'),null);
+  assert.equal(interpretar('paguei a conta hoje'),null);
+});
