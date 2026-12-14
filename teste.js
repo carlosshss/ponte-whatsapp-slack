@@ -6542,3 +6542,14 @@ test('P1: lista de publicações mantém UUID real e não confunde melhorias',()
     assert.equal(p.listar().length,1);assert.equal(p.listar()[0].id,id);assert.equal(p.listar()[0].situacao,'testando');
   }finally{fs.rmSync(pasta,{recursive:true,force:true});}
 });
+
+
+test('P0 W02: contexto cifrado sobrevive reinício e limpeza remove arquivo',()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {criarArmazenamento}=require('./contexto-direto-disco');const {criarContextoDireto}=require('./contexto-direto');
+ const pasta=fs.mkdtempSync(path.join(os.tmpdir(),'ponte-contexto-'));
+ try{const armazenamento=criarArmazenamento({pasta,senha:'senha de teste'});const a=criarContextoDireto({armazenamento});a.selecionar('dono');a.guardar('compare maçã e pera',[{acao:'responder'}],['frutas diferentes']);
+ assert.doesNotMatch(fs.readFileSync(path.join(pasta,'consultas.enc')).toString(),/frutas diferentes/);
+ const b=criarContextoDireto({armazenamento});b.selecionar('dono');assert.equal(b.ler()[0].resposta,'frutas diferentes');b.limpar();assert.equal(fs.existsSync(path.join(pasta,'consultas.enc')),false);
+ assert.equal(criarArmazenamento({pasta,senha:''}),null);a.limpar();}finally{fs.rmSync(pasta,{recursive:true,force:true});}
+});
