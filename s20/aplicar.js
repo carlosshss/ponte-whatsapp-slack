@@ -44,12 +44,25 @@ function trocar(de, para) {
   fs.renameSync(tmp, para);
 }
 
+/** A trava é de um publicador que morreu, ou passou de 20 minutos sem ninguém terminar: pode sair. */
+function travaAbandonada(dono, idadeMs, vivoPid) {
+  if (idadeMs > 20 * 60000) return true;
+  const pid = Number(dono && dono.pid);
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  return !vivoPid(pid);
+}
+
 async function principal({ pacote, quem, instalar }) {
   const casa = process.env.HOME, P = path.join(casa, 'ponte'), trava = path.join(casa, 'ponte-work', 'publicando.trava');
   const info = JSON.parse(fs.readFileSync(path.join(pacote, 'PACOTE.json'), 'utf8')), diz = (x) => console.log(`${new Date().toTimeString().slice(0, 8)} ${x}`);
   const parou = (x) => { throw Object.assign(new Error(x), { recusa: true }); };
-  try { if (Date.now() - fs.statSync(trava).mtimeMs > 20 * 60000) fs.rmSync(trava); } catch { /* livre */ }
-  try { fs.writeFileSync(trava, JSON.stringify({ quem, commit: info.commit }), { flag: 'wx' }); } catch { diz(`RECUSADO: já tem uma publicação em andamento: ${fs.readFileSync(trava, 'utf8')}`); return 1; }
+  // Trava de quem morreu no meio (celular matou, ssh caiu) não pode bloquear a próxima publicação por 20 min (T-0028).
+  try {
+    const idade = Date.now() - fs.statSync(trava).mtimeMs;
+    let dono = null; try { dono = JSON.parse(fs.readFileSync(trava, 'utf8')); } catch { /* formato antigo */ }
+    if (travaAbandonada(dono, idade, vivo)) fs.rmSync(trava, { force: true });
+  } catch { /* livre */ }
+  try { fs.writeFileSync(trava, JSON.stringify({ quem, commit: info.commit, pid: process.pid }), { flag: 'wx' }); } catch { diz(`RECUSADO: já tem uma publicação em andamento: ${fs.readFileSync(trava, 'utf8')}`); return 1; }
   const teste = path.join(casa, 'ponte-work', 'teste-' + info.commit);
   const limpaTeste = () => { try { fs.unlinkSync(path.join(teste, 'node_modules')); } catch { /* sem atalho */ } fs.rmSync(teste, { recursive: true, force: true }); };
   let podeLigar = true;
@@ -166,5 +179,5 @@ async function principal({ pacote, quem, instalar }) {
     return ficou.length ? 1 : 0;
   } catch (e) { if (podeLigar && pidDe(PONTE) === 0 && instalar) { spawnSync('bash', ['s20/iniciar.sh'], { cwd: P, stdio: 'ignore', timeout: 60000 }); } diz((e.recusa ? 'RECUSADO: ' : 'ERRO: ') + e.message); return 1; } finally { limpaTeste(); fs.rmSync(trava, { force: true }); }
 }
-module.exports = { comparar, digital, ehProcesso };
+module.exports = { comparar, digital, ehProcesso, travaAbandonada };
 if (require.main === module) principal({ pacote: path.resolve(__dirname, '..'), quem: process.argv[2] || '?', instalar: process.argv[3] === 'instalar' }).then((c) => process.exit(c));

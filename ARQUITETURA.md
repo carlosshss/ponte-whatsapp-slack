@@ -2,28 +2,36 @@
 
 Uma frase: **a ponte espelha conversas autorizadas do WhatsApp em canais do Slack, deixa você
 (ou o Claude) responder por lá, e executa pedidos feitos no grupo "Meu" e no número de avisos.**
+Desde 12/12/2026 roda inteira num **celular Android (o S20)**, sem computador ligado.
 
 ```
-WhatsApp (conta pessoal)                 PC (Windows)                      Slack
-        │                                    │                              │
-   Chrome + zap.js  ←── HTTP 3994 ───→  ponte.js  ←── socket mode ───→  #wa-<contato>
-   (sessão, prints, menus)               │       └── HTTP 3993 ──→ ia.js      #wa-controle
-                                         │                          │        (aprovações)
-                                    estado/config              Claude Code / Codex CLI
-                                              │                (ou DeepSeek por API)
-                                         vigia.js (saúde, Healthchecks, sobe o que caiu)
+S20 (Termux + Ubuntu/proot)                                    Slack
+  zap.js + Chromium ──3994──┐                              #wa-<contato>
+                            │                                   ▲
+  ponte.js ──── 3999 ───────┴────── socket mode ────────────────┘
+    │  └── 3993 ──→ ia.js (proot) ──→ Claude Code, Codex CLI, DeepSeek (API)
+    ├── painel.js 3998  (chat das 3 IAs, publicações, cofre, agenda, documentos)
+    ├── vigia.js 3995   webhook.js 3996
+    └── publicador-chat.js  (fila → Git → testes → publicar.js)
+
+  Git: ~/git/ponte.git (bare, fonte da verdade)  +  ~/src/ponte (cópia de trabalho, master)
+  Produção: ~/ponte (somente leitura; só o s20/aplicar.js troca)
 ```
 
 ## Processos e portas
 
-| Processo | Porta | Papel | Onde pode rodar |
-|---|---|---|---|
-| `zap.js` (estação) | 3994 | dono da sessão do WhatsApp; Chrome; prints; menus | **só no notebook** (tem a conta pessoal) |
-| `ponte.js` | 3999 | cérebro: Slack, comandos, estado, canais | notebook ou S20 |
-| `ia.js` (estação de IA) | 3993 | chamadas ao Claude/Codex/DeepSeek, limite de uso | notebook ou S20 |
-| `painel.js` | 3998 | painel web (senha em `painel-senha.json`) | onde a ponte roda |
-| `vigia.js` | 3995 | saúde, Healthchecks, religa estação/IA | onde a ponte roda |
-| `webhook.js` | 3996 | recebe eventos (Pluggy) com token | onde a ponte roda |
+| Processo | Porta | Papel |
+|---|---|---|
+| `zap.js` (estação) | 3994 | dona da sessão do WhatsApp; Chromium headless; prints; menus |
+| `ponte.js` | 3999 | cérebro: Slack, comandos, estado, canais |
+| `ia.js` (estação de IA) | 3993 | chamadas ao Claude/Codex/DeepSeek, limite de uso, modo "DeepSeek assume" |
+| `painel.js` | 3998 | painel web (senha em `painel-senha.json`) |
+| `vigia.js` | 3995 | saúde, Healthchecks, sobe o que caiu |
+| `webhook.js` | 3996 | recebe eventos (Pluggy) com token |
+| `publicador-chat.js` | — | laço da fila de publicações: integra, testa e publica no próprio celular |
+| `s20/backup.sh` | — | backup diário dos dados e da sessão |
+
+O notebook não roda nada: guarda só um clone de leitura do Git.
 
 ## Dados (nunca versionados)
 
@@ -31,11 +39,12 @@ WhatsApp (conta pessoal)                 PC (Windows)                      Slack
 |---|---|
 | `.env`, `segredos.json` | tokens do Slack e chaves de API |
 | `config.json` | contatos autorizados, nomes de canais, opções |
-| `estado.json` | canais do Slack, o que já foi espelhado, missões, melhorias |
+| `estado.json` | canais do Slack, o que já foi espelhado, missões, melhorias, modo da IA |
 | `.sessao-whatsapp/`, `backup-sessao/` | sessão da conta pessoal (é a chave da conta) |
 | `zap/token.txt`, `ia/token.txt` | tokens dos servidores internos |
-| `cofre/` | senhas/documentos criptografados com DPAPI (só Windows) |
+| `cofre/` | senhas/documentos cifrados (AES-256-GCM; chave em `~/.ponte-chave/cofre.key`) |
 | `registros/`, `historico/`, `grupos/`, `prints/`, `documentos-recebidos/` | histórico e saídas |
+| `VERSAO.json` | commit no ar, quem publicou, autorização, backup guardado |
 
 ## Canais
 
@@ -50,8 +59,9 @@ WhatsApp (conta pessoal)                 PC (Windows)                      Slack
 1. **Contato → Slack**: `zap.js` emite `mensagem` → `ponte` formata → `#wa-<apelido>` (+ mídia até 20 MB).
 2. **Slack → contato**: mensagem no canal → `ponte` envia pela estação (`POST /enviar`); `//` é nota e não sai.
 3. **Pedido no "Meu"**: mensagem → admin? cadeia : IA (`agente.js`) → ações (`conversar`, `pesquisar`, `melhorar`...) → resultado volta no grupo.
-4. **Melhoria**: IA propõe → dono confirma → `melhorias.js` monta a cópia de teste, roda os testes, aplica → dono manda `reinicia`.
-5. **Avisos**: mensagem do dono → cadeia → (se `avisosOperacoes`) IA no próprio número.
+4. **Edição pelo chat do painel**: IA escolhida (Claude/ChatGPT/DeepSeek) → cópia com Git próprio → testes → patch → fila → `publicador-chat.js` integra no `master`, roda a suíte e chama `publicar.js`.
+5. **Conflito**: `coordenador.js` tenta o **Opus**; sem ele, **Codex** e depois **DeepSeek**; se ninguém resolver, a decisão vai para o dono no painel.
+6. **Avisos**: mensagem do dono → cadeia → (se `avisosOperacoes`) IA no próprio número.
 
 ## Módulos que importam
 
@@ -61,6 +71,10 @@ WhatsApp (conta pessoal)                 PC (Windows)                      Slack
 | [agente.js](agente.js) | decisão dos pedidos (JSON de ações) e execução |
 | [canais.js](canais.js) | roteador admin x IA |
 | [melhorias.js](melhorias.js) | ciclo de mudança com cópia de teste |
+| [publicar.js](publicar.js) / [s20/aplicar.js](s20/aplicar.js) | publicar e instalar com trava, backup, teste antes e volta atrás |
+| [publicador-chat.js](publicador-chat.js) / [publicacoes-chat.js](publicacoes-chat.js) | fila de publicações do chat e o laço que a executa |
+| [edicoes-chat.js](edicoes-chat.js) | edição de código pelas três IAs, em cópia com Git |
+| [chats.js](chats.js) / [conflitos-git.js](conflitos-git.js) | conversas das IAs e resolução de conflito (Opus → Codex → DeepSeek) |
 | [avisos.js](avisos.js) / [avisos-baileys.js](avisos-baileys.js) | número de avisos (Baileys é o motor padrão) |
 | [zap.js](zap.js) / [zap-cliente.js](zap-cliente.js) / [whatsapp-estacao.js](whatsapp-estacao.js) | estação e seu cliente |
 | [ia.js](ia.js) / [ia-externa.js](ia-externa.js) / [rascunho.js](rascunho.js) | modelos: Claude (plano), Codex (plano), DeepSeek (API) |
@@ -69,5 +83,7 @@ WhatsApp (conta pessoal)                 PC (Windows)                      Slack
 
 - [AGENTS.md](AGENTS.md) — regras para qualquer agente (git, segredos, testes, entrega).
 - [LEIAME.md](LEIAME.md) — manual do dono (instalação, comandos, problemas).
+- [RESUMO-PROJETO.md](RESUMO-PROJETO.md) — visão para encaminhar (acesso, operação, riscos).
 - [CONTEXTO-DEEPSEEK.md](CONTEXTO-DEEPSEEK.md) — decisões e armadilhas do projeto.
-- [MIGRACAO-S20.md](MIGRACAO-S20.md) — o que falta para a ponte rodar no celular.
+- [MIGRACAO-S20.md](MIGRACAO-S20.md) — como foi a migração para o celular.
+- [s20/LEIAME.md](s20/LEIAME.md) — kit do celular, backup e restauração.

@@ -5835,6 +5835,14 @@ test('publicacoes-chat: o log do publicador vem do laço que roda no S20, e sem 
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+test('aplicar: trava velha ou de publicador morto não bloqueia a próxima publicação', () => {
+  const { travaAbandonada } = require('./s20/aplicar');
+  assert.equal(travaAbandonada({ pid: 10 }, 1000, () => true), false, 'publicador vivo segura a trava');
+  assert.equal(travaAbandonada({ pid: 10 }, 1000, () => false), true, 'PID morto libera na hora');
+  assert.equal(travaAbandonada({ pid: 10 }, 21 * 60000, () => true), true, 'passados 20 min libera de qualquer jeito');
+  assert.equal(travaAbandonada(null, 1000, () => true), false, 'trava antiga sem PID continua valendo');
+  assert.equal(travaAbandonada({}, 1000, () => true), false, 'trava sem PID não é abandonada na hora');
+});
 test('publicador do chat no S20 lê a fila no próprio celular, sem ssh', async () => {
   const fs = require('fs'), path = require('path'), os = require('os');
   const { criarPublicador } = require('./publicador-chat');

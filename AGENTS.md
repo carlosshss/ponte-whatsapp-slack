@@ -29,8 +29,8 @@ lendo isto: estas regras vêm antes da sua tarefa.
 
 Em 12/12 uma IA copiou a pasta dela por cima do que a outra tinha acabado de instalar, e a ponte ficou fora do ar. Por isso:
 
-- **O único jeito de mudar código no S20 é `node publicar.js`.** Nada de `scp`, `tar`, `cat >` ou editar por ssh em `~/ponte`. Os arquivos de lá são somente leitura: "Permission denied" é de propósito. **Não use chmod para contornar.**
-- **Ordem**: trabalhe no seu branch → testes → traga o master para o seu branch → leve ao master (`git merge --ff-only`) → `node publicar.js --quem <você>` (só confere) → peça o ok do dono → `node publicar.js --quem <você> --ok-do-dono "<palavras dele>"`.
+- **O único jeito de mudar código no S20 é `node publicar.js`.** Nada de `scp`, `tar`, `cat >` ou editar por ssh em `~/ponte`. Os arquivos de lá são somente leitura: "Permission denied" é de propósito. **Não use chmod para contornar.** Desde a T-0023/T-0024 ele roda **no próprio celular**, na cópia de trabalho `~/src/ponte`; rodar do notebook é o caminho antigo, que não é mais usado.
+- **Ordem** (tudo no S20, em `~/src/ponte`): trabalhe no seu branch → testes → traga o master para o seu branch → leve ao master (`git merge --ff-only`) → `node publicar.js --quem <você>` (só confere) → peça o ok do dono → `node publicar.js --quem <você> --ok-do-dono "<palavras dele>"`.
 - **Cada reinício precisa de um ok novo.** Nunca invente nem reaproveite o texto do ok.
 - Ele publica o master inteiro. Recusa se alguém tem mudança não salva na pasta principal, se outra publicação está em andamento, se o celular tem código que não está no git, ou se algum teste falha. Se a versão nova não subir, volta sozinho para a anterior.
 - **Recusou? Não force.** "Código que não está no git" quase sempre é uma melhoria aplicada pelo grupo Meu: traga esse arquivo para o master e publique de novo.
@@ -39,16 +39,16 @@ Em 12/12 uma IA copiou a pasta dela por cima do que a outra tinha acabado de ins
 
 ## 3. Duas plataformas
 
-**Testes só no S20.** Use uma cópia de trabalho no S20 para rodar a suíte e os testes pontuais. O comando `node publicar.js --quem <você>`, iniciado no notebook, confere e testa o pacote no S20. No Windows, use `codex.cmd` para invocar o Codex CLI.
+**Testes só no S20.** Use a cópia de trabalho no S20 (`~/src/ponte` ou um worktree em `~/src/t-<id>`) para rodar a suíte e os testes pontuais. O `node publicar.js --quem <você>` roda no S20 e confere, testa e instala lá mesmo. No Windows, use `codex.cmd` para invocar o Codex CLI.
 
 | Onde | O que roda | Regras |
 |---|---|---|
 | S20 (Android/Termux), **produção desde 12/12/2026** | tudo: `zap.js` + Chromium + `.sessao-whatsapp`, `ponte.js`, `vigia.js`, painel, avisos, cofre; `ia.js` + CLIs (e o transcritor) dentro do Ubuntu (proot) | sem PowerShell, sem DPAPI, sem SAPI; memória apertada; o Android pode fechar processos |
-| Notebook (Windows) | só o repositório (código, git, testes) e cópias antigas dos dados | **não subir ponte nem estação aqui**: é a mesma conta do WhatsApp e as duas brigam |
+| Notebook (Windows) | **nada do projeto roda**; no máximo um clone de leitura do Git e o terminal do agente | **não subir ponte nem estação aqui**: é a mesma conta do WhatsApp e as duas brigam |
 
-O código do S20 não tem git e pode estar à frente do repositório: melhorias aplicadas pelo grupo mudam só o S20. **Antes de publicar, compare com o S20 e traga o que mudou lá** (o `publicar.js` confere e recusa se faltar). `estado.json`, `config.json` e logs do notebook estão parados em 12/12/2026 às 12:43: não servem para saber a situação atual.
+Desde 13/12/2026 o **Git vive no S20**: `~/git/ponte.git` (bare, fonte da verdade) e `~/src/ponte` (cópia de trabalho no `master`); a produção é `~/ponte`, instalada pelo `publicar.js`. O notebook só guarda um clone de leitura — se ele estiver desligado, a operação continua. `estado.json`, `config.json` e logs do notebook estão parados em 12/12/2026 às 12:43: não servem para saber a situação atual.
 
-Todo código novo precisa funcionar nas duas: use `process.platform`, não assuma caminho nem shell.
+Todo código novo precisa funcionar nas duas: use `process.platform`, não assuma caminho nem shell. Os worktrees de agente ficam no S20 (`~/src/t-<id>`), não no notebook.
 Referência do que já foi tratado: [MIGRACAO-S20.md](MIGRACAO-S20.md#3). Estrutura atual: [CONTEXTO-DEEPSEEK.md](CONTEXTO-DEEPSEEK.md), seções 16 a 20.
 
 ## 4. Fluxo de trabalho
