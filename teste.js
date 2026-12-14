@@ -8277,3 +8277,43 @@ test('P0 áudio: instalação local automática, opção explícita e recuperaç
   assert.equal(diagnosticarDisponibilidade({ plataforma: 'win32', existe: (p) => p.endsWith('transcrever.py') }).motivo, 'python_ausente');
   assert.equal(diagnosticarDisponibilidade({ plataforma: 'win32', existe: () => true }).ok, true);
 });
+
+test('P0 H02: áudio direto recuperável e encaminhado nunca é executado como ordem do dono', async () => {
+  const { criarAgente } = require('./agente');
+  const estado = {}, arquivos = new Map(), respostas = [], executados = [];
+  let transcritor = null;
+  const agente = criarAgente({
+    cfg: {}, estado, salvarEstado() {}, log() {},
+    get transcritor() { return transcritor; },
+    arquivosDePedidos: {
+      gravar: (id, dados) => { arquivos.set(id, dados); return Date.now() + 60000; },
+      ler: id => arquivos.get(id), remover: id => arquivos.delete(id),
+      prazo: id => arquivos.has(id) ? Date.now() + 60000 : null,
+    },
+  });
+  const origem = 'avisos:ficticio', autorizado = () => true;
+  const responder = Object.assign(async texto => { respostas.push(texto); return true; }, { origemPesquisa: origem, autorizado });
+  const msg = (id, extra = {}) => ({ type: 'ptt', id: { _serialized: id }, downloadMedia: async () => ({ data: 'eA==', mimetype: 'audio/ogg' }), ...extra });
+  const aoTexto = async (texto, r) => { executados.push(texto); assert.equal(r.origemPesquisa, origem); return r('Saldo fictício'); };
+  await agente.receberAudioDireto(msg('indisponivel'), responder, aoTexto);
+  const item = estado.pedidosDiretos.itens[0];
+  assert.equal(item.situacao, 'retomavel');
+  assert.equal(arquivos.has(item.id), true);
+  assert.match(respostas.at(-1), /retomar pedido/);
+  assert.deepEqual(executados, []);
+  transcritor = { transcrever: async () => ({ texto: 'saldo' }) };
+  assert.equal(agente.retomarAnexoDireto('retomar pedido ' + item.id, responder, origem, autorizado, true), true);
+  await new Promise(setImmediate);
+  assert.match(respostas.at(-1), /Transcrição/);
+  assert.equal(arquivos.has(item.id), false);
+  assert.deepEqual(executados, [], 'retomar transcreve sem executar uma ordem antiga');
+  await agente.receberAudioDireto(msg('encaminhado', { isForwarded: true }), responder, aoTexto);
+  assert.match(respostas.at(-1), /Escreva o pedido separadamente/);
+  assert.deepEqual(executados, []);
+  await agente.receberAudioDireto(msg('citado', { hasQuotedMsg: true }), responder, aoTexto);
+  assert.deepEqual(executados, []);
+  await agente.receberAudioDireto(msg('novo'), responder, aoTexto);
+  assert.deepEqual(executados, ['saldo']);
+  assert.equal(respostas.at(-1), 'Saldo fictício');
+  assert.equal(arquivos.size, 0);
+});

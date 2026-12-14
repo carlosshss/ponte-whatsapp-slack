@@ -1412,8 +1412,8 @@ function criarAgente(d) {
         await responder('📝 Não ouvi fala nesse áudio. Tente novamente ou escreva seu pedido.');
         return { situacao: 'nao_executado' };
       }
-      if (aoTexto && !dados.citado) return aoTexto(texto, responder);
-      const nota = dados.citado ? 'Escreva o pedido separadamente para executar uma ação.' :
+      if (aoTexto && !dados.citado && !dados.encaminhado) return aoTexto(texto, responder);
+      const nota = (dados.citado || dados.encaminhado) ? 'Escreva o pedido separadamente para executar uma ação.' :
         'Se quiser executar o pedido falado, envie-o em uma nova mensagem.';
       const resposta = '📝 *Transcrição*\n' + texto.slice(0, 3200) + '\n\n' + nota;
       return (await responder(resposta)) === false ? { situacao: 'parcial' } : undefined;
@@ -1435,7 +1435,7 @@ function criarAgente(d) {
         return { situacao: 'nao_executado' };
       }
       const dados = { origem, tipo: 'audio', media: { data: media.data, mimetype: media.mimetype },
-        citado: !!(msg.hasQuotedMsg || msg.referenciaCitada) };
+        citado: !!(msg.hasQuotedMsg || msg.referenciaCitada), encaminhado: !!(msg.isForwarded || msg._data?.isForwarded) };
       if (arquivosDePedidos) {
         tarefa.arquivado(true, arquivosDePedidos.gravar(tarefa.id, dados));
       }

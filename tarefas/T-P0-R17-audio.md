@@ -14,3 +14,7 @@ Evidência do dono em 14/12: voz no Avisos recebeu "O transcritor de áudio est�
 5. Registrar H02 e W09 conforme T-P0-R05-R15-codex.md.
 
 Base: 36bfb6d3d55097c6c566cfae532d478c92d4a920. O valor real da opção, dependências, suíte oficial e homologação física não puderam ser verificados remotamente.
+
+## R18 — regressão H02
+
+A voz encaminhada no Avisos deve ser transcrita como conteúdo de outra pessoa, nunca executada como ordem. Foi adicionada a proteção no roteamento direto e um teste de transcrição recuperável, encaminhada, citada e original, com origem preservada. A execução oficial no S20 segue pendente.
