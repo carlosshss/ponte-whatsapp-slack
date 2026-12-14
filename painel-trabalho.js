@@ -33,4 +33,12 @@ function buscar({q, dia, gastos, melhorias = [], compromissos = [], tarefas = []
   for (const i of tarefas) if (i.origem !== 'Melhoria') incluir(i.origem, i.titulo, i.id + ' · ' + i.situacao, 'hoje/tarefas');
   return { resultados: resultados.slice(0,60), total: resultados.length + Math.max(0, (gastos?.total || 0) - (gastos?.itens || []).length) };
 }
-module.exports = { tarefasDoEstado, buscar };
+function metricasWhatsApp(estado) {
+  const itens=estado.pedidosDiretos?.itens||[];
+  const med=(a,b)=>itens.filter(i=>Number.isFinite(i[a])&&Number.isFinite(i[b])&&i[b]>=i[a]).map(i=>i[b]-i[a]).sort((x,y)=>x-y);
+  const p95=a=>({amostra:a.length,ms:a.length?a[Math.ceil(a.length*.95)-1]:null});
+  return {total:itens.length,fila:itens.filter(i=>i.situacao==='fila').length,rodando:itens.filter(i=>i.situacao==='rodando').length,
+    interrompidos:itens.filter(i=>i.situacao==='interrompido').length,falhas:itens.filter(i=>i.situacao==='falhou').length,
+    primeiraResposta:p95(med('criadoEm','primeiraRespostaEm')),espera:p95(med('criadoEm','iniciouEm')),duracao:p95(med('iniciouEm','terminouEm'))};
+}
+module.exports = { tarefasDoEstado, buscar, metricasWhatsApp };

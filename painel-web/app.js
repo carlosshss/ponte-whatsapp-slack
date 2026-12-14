@@ -23,7 +23,7 @@ function botaoTema() {
 }
 const DESTINOS = {
   hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco', 'financiamentos'], casa: ['lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras'],
-  melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico'],
+  melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico', 'desempenho'],
 };
 function destinoAtual() {
   const [aba, parte, id] = location.hash.slice(1).split('/');
@@ -1365,10 +1365,23 @@ function diagnosticoRobo(d) {
     sistema.length ? dobra('sistema', 'Informações do sistema', el('ul', { class: 'suave' }, sistema.map((t) => el('li', {}, t)))) : null);
 }
 
+function desempenhoRobo(d){
+  const m=d.metricasWhatsApp, a=d.entregaAvisos;
+  const tempo=v=>Number.isFinite(v)?(v/1000).toLocaleString('pt-BR',{maximumFractionDigits:1})+' s':'Sem amostra';
+  const medida=(titulo,x)=>el('div',{class:'cartao indicador'},el('dt',{},titulo),el('dd',{},tempo(x?.ms)),el('dd',{class:'suave'},'P95 · '+(x?.amostra||0)+' pedidos medidos'));
+  return [secao('desempenho','Pedidos do WhatsApp',m?el('dl',{class:'indicadores'},medida('Primeira resposta',m.primeiraResposta),medida('Espera na fila',m.espera),medida('Duração da execução',m.duracao)):vazio('Métricas ainda indisponíveis.'),
+    m?el('p',{class:'suave'},m.fila+' na fila · '+m.rodando+' processando · '+m.falhas+' falhas · '+m.interrompidos+' interrompidos. Amostra: '+m.total+' registros recentes. Primeira resposta inclui aviso de andamento; não comprova leitura pelo destinatário.'):null,
+    atalho('hoje/tarefas','Ver tarefas')),
+    secao('entregas','Notificações',a?el('div',{class:'resumo-areas'},
+      ...[['Enviados por avisos',a.avisos],['Enviados ao grupo',a.grupo],['Lotes em espera',a.lotes],['Reenvios pendentes',a.pendentes],['Falhas de entrega',a.falhas],['Suprimidos por preferência',a.mudo]].map(([k,v])=>el('div',{class:'cartao'},el('p',{class:'suave'},k),el('strong',{class:'g'},v)))):vazio('Sem leitura do transporte de avisos.'),
+      el('p',{class:'suave'},'Contadores de notificações desde a inicialização; não incluem mensagens diretas. Lotes privados são separados dos avisos comuns.'),
+      atalho('robo/preferencias','Configurar notificações'))];
+}
 function abaRobo(d, parte) {
-  const o = [cabecalho('Robô'), subsecoes('robo', parte || 'conexao', [['conexao', 'Visão geral'], ['preferencias', 'Preferências'], ['diagnostico', 'Diagnóstico']])];
+  const o = [cabecalho('Robô'), subsecoes('robo', parte || 'conexao', [['conexao', 'Visão geral'], ['preferencias', 'Preferências'], ['diagnostico', 'Diagnóstico'], ['desempenho','Desempenho']])];
   if (parte === 'preferencias') return [...o, preferenciasRobo(d)];
   if (parte === 'diagnostico') return [...o, diagnosticoRobo(d)];
+  if (parte === 'desempenho') return [...o, desempenhoRobo(d)];
   const s = d.servidor || {}, e = s.estacao || {}, ia = d.ias;
   const st = (n, t, classe = '', nota) => el('div', { class: 'cartao indicador' }, el('dt', {}, n), el('dd', { class: classe }, t),
     nota ? el('dd', { class: 'suave' }, nota) : null);
@@ -1897,7 +1910,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'chat') return [conversas.get(chatEmTela)];
   const s = d.servidor || {};
   return [s.estacao, s.memoria?.total ? Math.round((1 - s.memoria.livre / s.memoria.total) * 100) : null, s.disco, s.nome,
-    s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro];
+    s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro,d.metricasWhatsApp,d.entregaAvisos];
 }
 
 function desenhar({ navegar = false } = {}) {

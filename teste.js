@@ -6492,3 +6492,12 @@ test('P0 W01: consulta de gastos respeita período e complemento só na mesma co
   assert.equal(c.consultar('e ontem?','b'),null);
   assert.equal(interpretar('paguei a conta hoje'),null);
 });
+
+
+test('P0 W09: métricas usam apenas amostras registradas',()=>{
+  const {metricasWhatsApp}=require('./painel-trabalho');
+  const m=metricasWhatsApp({pedidosDiretos:{itens:[{situacao:'encerrado',criadoEm:100,iniciouEm:200,primeiraRespostaEm:350,terminouEm:1000},{situacao:'fila'}]}});
+  assert.deepEqual(m.primeiraResposta,{amostra:1,ms:250});
+  assert.equal(m.fila,1);
+  assert.equal(m.duracao.ms,800);
+});

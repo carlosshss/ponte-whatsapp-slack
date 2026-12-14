@@ -31,7 +31,8 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
   let pronto = false;
   let numero = '';
   let qrAberto = false;
-  let lote = null;
+  const lotes = new Map();
+  const entregas = { avisos: 0, grupo: 0, espera: 0, falhas: 0, mudo: 0 };
   const ARQ_QR = path.join(base, 'qr-avisos.html');
 
   // ---------- motor Baileys (padrão): sem navegador, muito mais leve ----------
@@ -289,8 +290,9 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
     }
   }
 
-  async function entregar(texto, limite, { privado = false } = {}) {
+  async function entregar(texto, limite, { privado = false, alvoOriginal = destino() } = {}) {
     const alvo = destino();
+    if (privado && alvoOriginal !== alvo) { log('! avisos: destinatário privado mudou; não enviei o lote antigo'); return false; }
     // aqui se responde por toque: a dica "mande *comando*" sai do texto e vira o caminho do menu
     const limpo = semDicas(texto), visto = limpo === texto ? texto : `${limpo}\n_Para responder, mande *oi* e toque no menu._`;
     if (!A.ativo) return entregarNoGrupo(texto); // o dono desligou o número de avisos: o combinado é o grupo
@@ -311,29 +313,30 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
 
   /** Junta os textos do minuto, na ordem. Cada chamada recebe o desfecho real da entrega. */
   async function enviar(texto, tipo, { imediato = false, privado = null } = {}) {
-    if (tipo && A.tipos[tipo] === false) return 'mudo';
+    if (tipo && A.tipos[tipo] === false) { entregas.mudo++; return 'mudo'; }
     const ePrivado = privado == null ? ehPrivado(tipo) : !!privado;
-    if (imediato) return entregar(texto, undefined, { privado: ePrivado });
-    const agora = Date.now();
-    const fim = (Math.floor(agora / MINUTO) + 1) * MINUTO;
-    if (lote && lote.fim !== fim) lote.entregar();
-    if (!lote) {
-      const atual = { fim, textos: [], privado: ePrivado };
-      atual.resultado = new Promise((ok, falha) => {
-        const timer = setTimeout(() => atual.entregar(), fim - agora);
-        atual.entregar = () => {
-          clearTimeout(timer);
-          lote = null;
-          // prazo contado da HORA DO ENVIO, não da chegada do primeiro texto: um lote que começa no
-          // comecinho do minuto não pode vencer no mesmo instante em que é despachado (era o que empurrava
-          // aviso para o grupo e ainda dizia "grupo" como se tivesse dado certo).
-          entregar(atual.textos.join('\n'), Date.now() + MINUTO, { privado: atual.privado }).then(ok, falha);
+    const alvo = destino();
+    const contar = r => { entregas[r === 'avisos' ? 'avisos' : r === 'grupo' ? 'grupo' : r === 'em espera' ? 'espera' : 'falhas']++; return r; };
+    const enviarLote = (t,l) => entregar(t,l,{privado:ePrivado,alvoOriginal:alvo}).then(contar,e=>{entregas.falhas++;throw e;});
+    if (imediato) return enviarLote(texto,undefined);
+    const agora = Date.now(), fim = (Math.floor(agora / MINUTO) + 1) * MINUTO;
+    const chave = JSON.stringify([alvo,ePrivado]);
+    let lote=lotes.get(chave);
+    if(lote && lote.fim!==fim){lote.entregar();lote=null;}
+    if(!lote){
+      const atual={fim,textos:[],enviado:false};
+      atual.resultado=new Promise((ok,falha)=>{
+        const timer=setTimeout(()=>atual.entregar(),fim-agora);
+        atual.entregar=()=>{
+          if(atual.enviado)return;
+          atual.enviado=true;clearTimeout(timer);
+          if(lotes.get(chave)===atual)lotes.delete(chave);
+          enviarLote(atual.textos.join('\n'),Date.now()+MINUTO).then(ok,falha);
         };
       });
-      lote = atual;
+      lotes.set(chave,atual);lote=atual;
     }
-    if (!lote.textos.includes(texto)) lote.textos.push(texto); // o mesmo evento anunciado duas vezes entra uma só
-    if (ePrivado) lote.privado = true; // um aviso privado no lote já basta para não desviar
+    if(!lote.textos.includes(texto))lote.textos.push(texto);
     return lote.resultado;
   }
 
@@ -419,6 +422,6 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
   }
 
   if (A.ativo) iniciar();
-  return { origemPesquisa, entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
+  return { resumoEntrega: () => ({...entregas,lotes:lotes.size,pendentes:pendentes.size,conectado:estaPronto()}), origemPesquisa, entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
 }
 module.exports = { criarAvisos, TIPOS };

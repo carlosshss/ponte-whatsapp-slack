@@ -8,7 +8,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
   let rodando = false;
   const chave = (canal) => createHash('sha256').update(String(canal || '')).digest('hex');
   const salvar = () => { try { salvarEstado(); } catch { log('! pedidos diretos: não gravei os metadados'); } };
-  function marcar(i, situacao) { i.situacao = situacao; i.em = agora(); salvar(); }
+  function marcar(i, situacao) { i.situacao = situacao; i.em = agora(); if(situacao==='rodando')i.iniciouEm=i.em; else if(!['fila','rodando'].includes(situacao))i.terminouEm=i.em; salvar(); }
   // Nunca repete operações potencialmente já executadas antes de uma queda.
   for (const i of E.itens) if (i.situacao === 'fila' || i.situacao === 'rodando') marcar(i, 'interrompido');
   async function bombear() {
@@ -19,7 +19,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
         const j = fila.shift();
         if (j.item.situacao !== 'fila') { clearTimeout(j.timer); j.ok(null); continue; }
         marcar(j.item, 'rodando');
-        try { const r = await j.executar(); marcar(j.item, r?.situacao === 'interrompido' ? 'interrompido' : 'encerrado'); j.ok(r); }
+        try { const r = await j.executar(j.responder); marcar(j.item, r?.situacao === 'interrompido' ? 'interrompido' : 'encerrado'); j.ok(r); }
         catch (e) { marcar(j.item, 'falhou'); j.falha(e); }
         finally { clearTimeout(j.timer); }
       }
@@ -27,14 +27,15 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
   }
   function adicionar(canal, executar, responder) {
     if (fila.length >= limiteFila) return Promise.resolve(responder('A fila de pedidos está cheia. Consulte *pedidos whatsapp* e cancele um pedido em espera ou tente mais tarde. Não executei este pedido.'));
-    const item = { id: 'W' + (++E.seq), dono: chave(canal), situacao: 'fila', em: agora() };
+    const item = { id: 'W' + (++E.seq), dono: chave(canal), situacao: 'fila', criadoEm: agora(), em: agora() };
     E.itens.push(item);
     while (E.itens.length > 40) { const pos = E.itens.findIndex((i) => !['fila', 'rodando'].includes(i.situacao)); if (pos < 0) break; E.itens.splice(pos, 1); }
     salvar();
     return new Promise((ok, falha) => {
-      const j = { item, executar, ok, falha };
+      const responderMedido=async texto=>{const r=await responder(texto);if(item.primeiraRespostaEm==null&&r!==false&&r!=='mudo'&&r!=='em espera'&&r?.entregue!==false){item.primeiraRespostaEm=agora();salvar();}return r;};
+      const j = { item, executar, ok, falha, responder: responderMedido };
       j.timer = setTimeout(() => {
-        if (['fila', 'rodando'].includes(item.situacao)) Promise.resolve().then(() => responder('⏳ Pedido *' + item.id + '* ' + ROTULO[item.situacao] + '. Consulte *pedidos whatsapp*.')).catch(() => {});
+        if (['fila', 'rodando'].includes(item.situacao)) Promise.resolve().then(() => responderMedido('⏳ Pedido *' + item.id + '* ' + ROTULO[item.situacao] + '. Consulte *pedidos whatsapp*.')).catch(() => {});
       }, esperaAviso);
       j.timer.unref?.();
       fila.push(j);

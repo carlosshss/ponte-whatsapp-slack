@@ -989,7 +989,7 @@ function criarAgente(d) {
   const memoriaDireta = require('./contexto-direto').criarContextoDireto();
   function pedidoLivre(texto, responder, canal = 'avisos', enviarArquivo = null, origemPesquisa = null, autorizado = () => true) {
     if (!String(texto || '').trim() || typeof responder !== 'function') return Promise.resolve(null);
-    return pedidosDiretos.adicionar(canal, () => pedidoLivreAgora(texto, responder, canal, enviarArquivo, origemPesquisa, autorizado), responder);
+    return pedidosDiretos.adicionar(canal, (responderMedido) => pedidoLivreAgora(texto, responderMedido, canal, enviarArquivo, origemPesquisa, autorizado), responder);
   }
 
   async function pedidoLivreAgora(texto, responder, canal, enviarArquivo, origemPesquisa, autorizado) {
@@ -1060,7 +1060,7 @@ function criarAgente(d) {
   // O conteúdo de leitura fica em RAM; pesquisa e cofre usam seus próprios registros.
   function receberArquivoDireto(msg, pedido, responder, origem, autorizado) {
     if (!origem || typeof autorizado !== 'function' || !autorizado()) return Promise.resolve({situacao:'interrompido'});
-    return pedidosDiretos.adicionar(origem, async () => {
+    return pedidosDiretos.adicionar(origem, async (responder) => {
       if (!autorizado()) return {situacao:'interrompido'};
       const media = await msg.downloadMedia();
       if (!media?.data || Buffer.byteLength(media.data,'base64') > 20 * 1024 * 1024) {
