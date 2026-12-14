@@ -391,7 +391,7 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
     if (!publicacao || !de) return `🛠️ Não achei o Git da ponte neste aparelho, então não apliquei a melhoria ${item.id}. Nada foi alterado.`;
     let commit, naFila;
     try {
-      commit = guardarNaBranch({ repo, de, ramo: `t/melhoria-${item.id}-${marca()}`, mensagem: `melhoria ${item.id}: ${nomeDe(item)}`,
+      commit = guardarNaBranch({ repo, de, ramo: `t/melhoria-${item.id}-${marca()}-${crypto.randomBytes(2).toString('hex')}`, mensagem: `melhoria ${item.id}: ${nomeDe(item)}`,
         conteudos: Object.fromEntries(item.arquivos.map((f) => [f, fs.readFileSync(path.join(cop, f))])) });
       if (!commit) return `🛠️ A melhoria ${item.id} já está na ponte: não há nada para mudar.`;
       naFila = publicacao.enfileirar({ commit, quem: 'melhorias', origem: 'melhoria', titulo: `Melhoria ${item.id} — ${nomeDe(item)}`, ok: eReiniciar ? `Aplicar e reiniciar ${item.id} (resposta do dono)` : '', extra: { melhoria: item.id } });

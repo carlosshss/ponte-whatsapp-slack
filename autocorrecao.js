@@ -76,7 +76,7 @@ function criarAutocorrecao({ base, cfg, log, avisar, publicacao = null, repo = R
     if (!exe) return;
     const de = versaoNoAr(base);
     if (!publicacao || !de) { log('autocorreção: sem o Git da ponte neste aparelho; o caso fica guardado'); return; }
-    const arvore = abrirArvore({ repo, de, ramo: `t/autocorrecao-${path.basename(arq, '.json').slice(-12).replace(/[^\w]/g, '')}-${marca()}` });
+    const arvore = abrirArvore({ repo, de, ramo: `t/autocorrecao-${path.basename(arq, '.json').slice(-12).replace(/[^\w]/g, '')}-${marca()}-${crypto.randomBytes(2).toString('hex')}` });
     const dentro = (f) => path.join(arvore.pasta, f);
     try {
       // a pasta casos-formato é ignorada pelo Git: o caso (dado pessoal) não entra no commit

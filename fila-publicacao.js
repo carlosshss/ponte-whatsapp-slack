@@ -143,7 +143,8 @@ function criarFila({ raiz = RAIZ, agora = Date.now } = {}) {
   const marcarPerguntado = (n) => comVez(() => { const l = lote(); if (l && l.n === n) gravar(arqLote, { ...l, perguntado: true }); });
   /** "Depois": a mesma pergunta volta daqui a 12 horas (cada enquete vale um toque só). */
   const adiar = (n) => comVez(() => { const l = lote(); if (!l || l.n !== Number(n)) return false; gravar(arqLote, { ...l, perguntado: false, perguntarEm: agora() + 12 * 3600000 }); return true; });
-  const semPergunta = () => { const l = lote(); return l && !l.perguntado && !(l.perguntarEm > agora()) ? l : null; };
+  /** Só pergunta com a fila parada há 5 minutos: vários commits seguidos viram uma pergunta, não uma por commit. */
+  const semPergunta = () => { const l = lote(); return l && !l.perguntado && !(l.perguntarEm > agora()) && agora() - l.em >= 5 * 60000 && !todos().some((i) => !FINAIS.has(i.situacao) && i.situacao !== 'aguardando') ? l : null; };
 
   // ---------------------------------------------------------------- recados: quem fala com o WhatsApp é a ponte
   const recados = path.join(pasta, 'recados');
