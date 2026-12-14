@@ -3679,12 +3679,21 @@ test('faturas: cada fatura tem seu lembrete; reenvio, outra unidade e data velha
 
 test('grupo Meu: toda ação que as instruções ensinam à IA passa pelo filtro e chega em quem executa', async () => {
   const u = require('./util'), fonte = require('fs').readFileSync(require('path').join(__dirname, 'agente.js'), 'utf8'), ins = fonte.slice(fonte.indexOf('INSTRUCOES_PEDIDO = `'), fonte.indexOf('const INSTRUCOES_CONVERSA'));
-  const cheio = { texto: 'x', apelido: 'ana', instrucao: 'x', titulo: 'x', conteudo: 'x', itens: ['1'], perfil: 'ana', falarComo: 'Ana', dados: { cpf: '1' }, consulta: 'x', tema: 'x', descricao: 'x', motivo: 'x', conta: 'agua', tipo: 'marcar' };
+  const cheio = { texto: 'x', apelido: 'ana', instrucao: 'x', titulo: 'x', conteudo: 'x', itens: ['1'], perfil: 'ana', falarComo: 'Ana', dados: { cpf: '1' }, consulta: 'x', tema: 'x', descricao: 'x', motivo: 'x', conta: 'agua', tipo: 'marcar', empresa: 'x', assunto: 'x' };
   const ensinadas = [...new Set([...ins.matchAll(/"acao":"([a-z_]+)"/g)].map((m) => m[1]))].filter((x) => x !== 'nada'); assert.ok(ensinadas.includes('corte') && ensinadas.includes('buscar_fatura'));
   for (const acao of ensinadas) assert.equal((u.interpretarPedidoAgente(JSON.stringify({ acoes: [{ ...cheio, acao }] }))[0] || {}).acao, acao, 'o filtro descarta ' + acao);
   const [c] = u.interpretarPedidoAgente('{"acoes":[{"acao":"corte","tipo":"marcar","data":"2026-12-18","hora":"12:40","barbeiro":"Fauli","servico":"corte + barba"}]}'); assert.deepEqual([c.tipo, c.data, c.hora, c.servico], ['marcar', '2026-12-18', '12:40', 'corte+barba']);
   const chegou = [], ag = require('./agente').criarAgente({ cfg: { claudeCaminho: process.execPath }, estado: {}, salvarEstado() {}, log() {}, avisarSlack: async (x) => { chegou.push(x); }, corte: async (a, p) => { chegou.push([a.tipo, typeof p]); return 'horários'; }, buscarFatura: async (q) => 'conta ' + q });
   await ag.executarAcao(c); assert.deepEqual(chegou, [['marcar', 'function'], 'horários']); await ag.executarAcao({ acao: 'buscar_fatura', conta: 'agua' }); assert.equal(chegou[2], 'conta agua');
+});
+
+test('e-mail: procura a conversa pelo assunto que o dono definiu e não envia nada', async () => {
+  const consultas = [], saiu = [];
+  const ag = require('./agente').criarAgente({ cfg: {}, estado: {}, salvarEstado() {}, log() {}, avisarSlack: async (x) => { saiu.push(x); }, emails: async (q) => { consultas.push(q); throw new Error('o Google não está ligado'); } });
+  const [a] = require('./util').interpretarPedidoAgente('{"acoes":[{"acao":"email_rascunho","empresa":"unifamma","assunto":"colação de grau"}]}');
+  await ag.executarAcao(a);
+  assert.deepEqual(consultas, ['unifamma colação de grau -in:drafts']);
+  assert.match(saiu[0], /Não consegui procurar no seu e-mail: o Google não está ligado/);
 });
 
 test('projeção do próximo mês: saldo de hoje, contas, entradas e faturas abertas; conta de cartão sem leitura volta no mês marcado', () => {
