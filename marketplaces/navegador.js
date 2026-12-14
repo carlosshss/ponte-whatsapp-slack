@@ -23,27 +23,56 @@ const erro = (codigo, texto) => Object.assign(new Error(texto), { codigo });
 function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoMs = PRAZO_PADRAO, hostsExtras = [], senha, agora = Date.now }) {
   if (typeof lancar !== 'function') throw new Error('lancar é obrigatório');
 
-  async function comPagina(loja, { exigeSessao = false } = {}, fn) {
-    if (!LOJAS[loja]) throw erro('LOJA', 'Loja desconhecida.');
-    const s = sessao.carregar(base, loja, senha);
-    if (exigeSessao && !s.cookies.length) return { bloqueio: { tipo: 'login', semSessao: true, motivo: s.motivo } };
+  async function comPagina(loja, { exigeSessao = false, sinal = null } = {}, fn) {
+    if (!Object.hasOwn(LOJAS, loja)) throw erro('LOJA', 'Loja desconhecida.');
+    const controle = new AbortController();
+    const cancelar = () => controle.abort();
+    const limite = setTimeout(cancelar, prazoMs);
+    const sinalLocal = controle.signal;
+    if (sinal?.aborted) cancelar();
+    else sinal?.addEventListener('abort', cancelar, { once: true });
+    const conferirPrazo = () => { if (sinalLocal.aborted) throw erro('PRAZO', 'Prazo da consulta encerrado.'); };
     const rodar = async () => {
-      const controle = new AbortController();
-      const temporizador = setTimeout(() => controle.abort(), prazoMs);
+      conferirPrazo();
+      // Leia a sessão somente depois de obter a vaga: uma sessão revogada na fila
+      // não pode ser reaproveitada a partir de um snapshot antigo.
+      const s = sessao.carregar(base, loja, senha);
+      if (exigeSessao && !s.cookies.length) return { bloqueio: { tipo: 'login', semSessao: true, motivo: s.motivo } };
       let sessaoNavegador;
+      let rejeitar;
+      const aoAbortar = () => rejeitar(erro('PRAZO', 'A loja demorou demais para responder.'));
+      const interrupcao = new Promise((_, rej) => { rejeitar = rej; });
+      sinalLocal.addEventListener('abort', aoAbortar, { once: true });
+      // Um driver que termina de abrir depois do cancelamento também deve fechar.
+      const abrir = Promise.resolve().then(() => {
+        conferirPrazo();
+        return lancar({ loja, cookies: s.cookies, permitir: (u) => urlPermitida(loja, u, { hostsExtras }), sinal: sinalLocal });
+      }).then(async (aberto) => {
+        if (sinalLocal.aborted) {
+          try { await aberto.fechar(); } catch {}
+          conferirPrazo();
+        }
+        sessaoNavegador = aberto;
+        return envolver(loja, aberto.pagina, sinalLocal);
+      });
       try {
-        sessaoNavegador = await lancar({ loja, cookies: s.cookies, permitir: (u) => urlPermitida(loja, u, { hostsExtras }), sinal: controle.signal });
-        const pagina = envolver(loja, sessaoNavegador.pagina, controle.signal);
-        return await Promise.race([
-          fn(pagina),
-          new Promise((_, rej) => controle.signal.addEventListener('abort', () => rej(erro('PRAZO', 'A loja demorou demais para responder.')), { once: true })),
-        ]);
+        const pagina = await Promise.race([abrir, interrupcao]);
+        conferirPrazo();
+        const r = await Promise.race([Promise.resolve().then(() => fn(pagina)), interrupcao]);
+        conferirPrazo();
+        return r;
       } finally {
-        clearTimeout(temporizador);
-        try { await sessaoNavegador?.fechar(); } catch { /* já fechado */ }
+        sinalLocal.removeEventListener('abort', aoAbortar);
+        try { await sessaoNavegador?.fechar(); } catch {}
       }
     };
-    return limitador ? limitador.executar('navegador', rodar) : rodar();
+    try {
+      conferirPrazo();
+      return await (limitador ? limitador.executar('navegador', rodar, { sinal: sinalLocal }) : rodar());
+    } finally {
+      clearTimeout(limite);
+      sinal?.removeEventListener('abort', cancelar);
+    }
   }
 
   /** Página com as travas da Ponte: host permitido, bloqueio detectado e nenhuma ação final. */
@@ -63,13 +92,15 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       html: () => p.html(), url: () => p.url(), conferir,
       async clicar(seletores) {
         for (const sel of [].concat(seletores)) {
+          sinal.throwIfAborted();
           const rotulo = String(await p.textoDe(sel) ?? '');
           if (ACAO_FINAL.test(rotulo)) throw erro('ACAO_FINAL', 'A Ponte não confirma pagamento: essa etapa é sua.');
+          sinal.throwIfAborted();
           if (await p.clicar(sel)) return true;
         }
         return false;
       },
-      definirQuantidade: (sel, qtd) => p.definirQuantidade(sel, qtd),
+      definirQuantidade: (sel, qtd) => { sinal.throwIfAborted(); return p.definirQuantidade(sel, qtd); },
       contar: (sel) => p.contar(sel),
     };
   }
@@ -77,14 +108,18 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
   const normalizar = (loja) => (o) => normalizarOferta({ ...o, loja, fonte: 'navegador', lidoEm: agora() }, agora());
 
   /** Pesquisa na loja. Devolve ofertas normalizadas ou o bloqueio que precisa do dono. */
-  async function pesquisar(loja, consulta) {
+  async function pesquisar(loja, consulta, { sinal = null } = {}) {
     const q = String(consulta || '').trim().slice(0, 120);
     if (q.length < 2) throw erro('CONSULTA', 'Informe o que procurar.');
-    return comPagina(loja, {}, async (p) => {
+    return comPagina(loja, { sinal }, async (p) => {
       const bloqueio = await p.ir(LOJAS[loja].busca(q));
       if (bloqueio) return { loja, ofertas: [], bloqueio };
       const url = await p.url();
-      const ofertas = extrairOfertas(await p.html(), url).map(normalizar(loja)).filter((o) => o.preco && (!o.link || urlPermitida(loja, o.link, { hostsExtras })));
+      const ofertas = extrairOfertas(await p.html(), url).map(o => {
+        let link; try { link = new URL(o.link, url).href; } catch { return null; }
+        if (!urlPermitida(loja, link, { hostsExtras }) || idExterno(link)?.loja !== loja) return null;
+        return { ...normalizar(loja)({ ...o, link }), disponivel: o.disponivel ?? null };
+      }).filter(o => o?.preco);
       return { loja, ofertas, bloqueio: null };
     });
   }
@@ -96,7 +131,11 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     return comPagina(loja, {}, async (p) => {
       const bloqueio = await p.ir(link);
       if (bloqueio) return { loja, bloqueio };
-      const o = extrairOfertas(await p.html(), link)[0];
+      const atual = idExterno(await p.url());
+      if (!atual || atual.loja !== id.loja || atual.id !== id.id) return { loja, bloqueio: null, anuncio: null, motivo: 'anuncio_alterado' };
+      const o = extrairOfertas(await p.html(), link).find(v => {
+        try { const i = idExterno(new URL(v.link, link).href); return i?.loja === loja && i.id === id.id; } catch { return false; }
+      });
       if (!o) return { loja, bloqueio: null, anuncio: null };
       return { loja, bloqueio: null, anuncio: { ...normalizar(loja)({ ...o, link }), disponivel: o.disponivel } };
     });
