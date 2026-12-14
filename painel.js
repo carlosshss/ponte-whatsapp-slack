@@ -24,7 +24,7 @@ function conferirSenha(senha, reg) {
 }
 
 const fluxo = require('./fluxo');
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
+function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, integracoes = () => [], host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], intervaloBanco = 10 * 60000 }) {
   const ARQ_SENHA = path.join(base, 'painel-senha.json');
   const catalogoDocumentos = require('./painel-documentos').criarCatalogo({base,estado});
   const PASTA = path.join(base, 'painel-web');
@@ -32,6 +32,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
   const redeLocal = host !== '127.0.0.1' && host !== 'localhost' && host !== '::1';
   const sessoes = new Map(); // id -> { csrf, criada, ultima }
   const login = criarLogin({ log });
+  const auditoria = require('./auditoria-painel').criarAuditoria({ estado, salvarEstado, log });
   let servidor = null;
   const lerSenha = () => { try { return JSON.parse(fs.readFileSync(ARQ_SENHA, 'utf8')); } catch { return null; } };
   const mesDe = (d) => String(d).slice(0, 7);
@@ -227,6 +228,8 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       case 'conversas': return { conversas: conversas?.listar() || [] };
       case 'melhorias': return { melhorias: melhoriasLista() };
       case 'notificacoes': return { entregaAvisos: entregaAvisos() };
+      case 'integracoes': return { integracoes: integracoes() };
+      case 'auditoria': return { auditoria: auditoria.listar() };
       case 'gastos': return { gastos: gastosDoPainel(p) };
       default: return null;
     }
@@ -270,6 +273,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       aguaMl: aguaHoje,
       metaAguaMl: Number((B.agua && B.agua.metaMl) || 0),
     };
+    const medicao = diagnostico();
     const servidor = await dadosServidor(), melhorias = melhoriasLista(), dia = casa ? casa.dados() : null, doBanco = banco();
     // A fila do chat tem UUIDs próprios; não confundir com o número da melhoria.
     let publicacoes=[], publicadorAtivo=null, publicacoesErro=false;
@@ -278,7 +282,8 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       publicadorAtivo=publicacoesChat?.publicadorAtivo?.()??null;
     }catch{publicacoesErro=true;}
     return {
-      rotinas: rotinas(),
+      rotinas: rotinas(), integracoes: integracoes(), auditoria: auditoria.listar(),
+      diagnostico: medicao ? { ...medicao, processos: undefined } : null,
       dia, hoje: casa ? casa.hoje({ ...dia, melhorias, /* sem pergunta sobre quem manda dinheiro: entrada não se explica, conta só o saldo */ estacao: servidor.estacao }) : [],
       resumo: { totalMes, projecaoMes: brl(totalMes / Math.max(1, hoje.getDate()) * dm), mes: mAtual },
       meses: ms, porCategoria, combustivel: comb, maisCompra, bemEstar, gastos: gastosDoPainel(p),
@@ -291,7 +296,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       melhorias, servidor, publicacoes, publicadorAtivo, publicacoesErro, tarefas: tarefasPainel(), documentos: catalogoDocumentos.listar(), metricasWhatsApp: require('./painel-trabalho').metricasWhatsApp(estado), entregaAvisos: entregaAvisos(),
       ias: iaStatus ? await Promise.resolve().then(iaStatus).catch(() => null) : null,
       conversas: conversas?.listar() || [],
-      agentes: agentes ? agentes.listar() : [],
+      agentes: medicao?.processos || (agentes ? agentes.listar() : []),
     };
   }
 
@@ -333,6 +338,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     if (redeLocal && !ipPrivado(limpaIp(req.socket.remoteAddress)) && !https) { res.writeHead(403, cabecalhos()); return res.end('só rede local'); }
     if (!hostOk(req)) { res.writeHead(421, cabecalhos()); return res.end('host não permitido'); }
     const url = new URL(req.url, 'http://x');
+    auditoria.observar(req, res);
     const ip = limpaIp(req.socket.remoteAddress) || '?';
     const reg = lerSenha();
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {

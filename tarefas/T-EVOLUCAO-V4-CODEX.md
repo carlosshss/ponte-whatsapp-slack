@@ -65,3 +65,9 @@ As quatro pesquisas usam as páginas oficiais e o estoque de ofertas observado p
 - M11: o prazo da reserva inclui chamadas, continuações e espera entre tentativas. Chamadas de produção sinalizam saída incompleta. A telemetria coleta latência e tokens quando informados pelo provedor.
 - M13: o backup de dados prepara e valida o arquivo antes da troca, inclui manifesto SHA-256 e permite validar a restauração num diretório isolado. A exportação GPG gera uma cópia cifrada no dispositivo.
 - C18: verificação HTTP de páginas de ofertas aceita HTTPS público, fixa os endereços validados durante a conexão e verifica cada redirecionamento.
+
+## Integrações e diagnóstico
+
+- M12: Diagnóstico exibe CPU, temperatura da bateria quando disponível, interfaces e memória por processo. A amostragem é feita sem mudar a sessão ou reiniciar a estação.
+- M14: Integrações reúne capacidades e estado das conexões. O Google usa uma autorização OAuth vinculada à tentativa e tem revogação por comando local.
+- M16: o painel gera ID por ação e registra rota, horário, código HTTP e duração. O histórico fica acessível ao usuário autenticado, sem corpo de mensagens ou credenciais.

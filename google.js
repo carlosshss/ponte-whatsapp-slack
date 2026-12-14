@@ -8,13 +8,18 @@
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const { randomBytes } = require('node:crypto');
 const { lerSegredos, gravarSegredos } = require('./cripto');
 
 const ESCOPOS = ['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/drive.file'];
 
 function criarGoogle({ base, log = () => {} }) {
   let acesso = null, expira = 0, recusado = false;
-  const cfgG = () => (lerSegredos(base).google || {});
+  const leituras = {};
+  const cfgG = () => {
+    try { return lerSegredos(base).google || {}; }
+    catch { return {}; }
+  };
   const configurado = () => { const g = cfgG(); return !!(g.clientId && g.clientSecret && g.refreshToken); };
 
   async function token() {
@@ -29,10 +34,18 @@ function criarGoogle({ base, log = () => {} }) {
     return acesso;
   }
   async function api(url, opcoes = {}) {
-    const r = await fetch(url, { signal: AbortSignal.timeout(30000), ...opcoes, headers: { authorization: `Bearer ${await token()}`, ...(opcoes.headers || {}) } });
-    const t = await r.text(); let j = {}; try { j = JSON.parse(t); } catch { /* resposta não JSON */ }
-    if (!r.ok) throw new Error(`Google ${r.status}: ${(j.error && (j.error.message || j.error)) || t.slice(0, 120)}`);
-    return j;
+    const u = new URL(url);
+    const servico = u.hostname === 'gmail.googleapis.com' ? 'gmail' : u.pathname.startsWith('/calendar') ? 'agenda' : 'drive';
+    const estado = (leituras[servico] ||= {});
+    estado.tentativaEm = Date.now();
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(30000), ...opcoes, headers: { authorization: `Bearer ${await token()}`, ...(opcoes.headers || {}) } });
+      const j = await r.json();
+      if (!r.ok) throw new Error(`Google respondeu HTTP ${r.status}`);
+      estado.validaEm = Date.now();
+      estado.falhou = false;
+      return j;
+    } catch (e) { estado.falhou = true; throw e; }
   }
 
   // ---------- Agenda ----------
@@ -85,7 +98,7 @@ function criarGoogle({ base, log = () => {} }) {
     return api('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink', { method: 'POST', headers: { 'content-type': `multipart/related; boundary=${limite}` }, body: corpo });
   }
 
-  return { recusado: () => recusado, configurado, criarEvento, moverEvento, emails, enviarAoDrive, token };
+  return { recusado: () => recusado, leituras: () => ({ ...leituras }), configurado, criarEvento, moverEvento, emails, enviarAoDrive, token };
 }
 
 /** `node google.js autorizar`: abre o navegador para você entrar na sua conta e guarda o refreshToken. */
@@ -94,17 +107,62 @@ async function autorizar(base) {
   const segredos = lerSegredos(base), g = segredos.google || {};
   if (!g.clientId || !g.clientSecret) { console.error('Preencha google.clientId e google.clientSecret em segredos.json (veja o LEIAME, seção 5p).'); process.exit(1); }
   const porta = 8765, redirect = `http://127.0.0.1:${porta}/`;
-  const url = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: g.clientId, redirect_uri: redirect, response_type: 'code', scope: ESCOPOS.join(' '), access_type: 'offline', prompt: 'consent' });
-  console.log('Abra este endereço no navegador e entre na sua conta Google:\n\n' + url + '\n');
-  try { require('child_process').exec(`start "" "${url}"`); } catch { /* abre à mão */ }
-  const code = await new Promise((ok) => { const s = http.createServer((q, r) => { const c = new URL(q.url, redirect).searchParams.get('code'); r.end('Pronto! Pode fechar esta aba.'); if (c) { s.close(); ok(c); } }).listen(porta, '127.0.0.1'); });
+  const state = randomBytes(32).toString('hex');
+  const url = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+    client_id: g.clientId, redirect_uri: redirect, response_type: 'code', scope: ESCOPOS.join(' '),
+    access_type: 'offline', prompt: 'consent', state,
+  });
+  const code = await new Promise((ok, erro) => {
+    const s = http.createServer((req, res) => {
+      let c;
+      try { c = new URL(req.url, redirect); } catch { res.writeHead(400); return res.end(); }
+      res.setHeader('Cache-Control', 'no-store');
+      if (req.method !== 'GET' || c.origin !== redirect || c.pathname !== '/') {
+        res.writeHead(404);
+        return res.end();
+      }
+      if (c.searchParams.get('state') !== state || (!c.searchParams.get('code') && !c.searchParams.has('error'))) {
+        res.writeHead(400);
+        return res.end('Esta resposta de autorização não corresponde ao pedido.');
+      }
+      clearTimeout(timer);
+      s.close();
+      if (c.searchParams.has('error')) {
+        res.end('Autorização encerrada. Pode fechar esta aba.');
+        return erro(new Error('Autorização do Google não concedida.'));
+      }
+      res.end('Autorização recebida. Pode fechar esta aba.');
+      ok(c.searchParams.get('code'));
+    });
+    const timer = setTimeout(() => { s.close(); erro(new Error('O prazo de autorização venceu.')); }, 10 * 60000);
+    s.once('error', (e) => { clearTimeout(timer); erro(e); });
+    s.listen(porta, '127.0.0.1', () => console.log('Abra este endereço no navegador para autorizar a ponte:\n' + url));
+  });
   const r = await fetch('https://oauth2.googleapis.com/token', { signal: AbortSignal.timeout(20000), method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ code, client_id: g.clientId, client_secret: g.clientSecret, redirect_uri: redirect, grant_type: 'authorization_code' }) });
   const j = await r.json();
-  if (!j.refresh_token) { console.error('Não veio o refresh token:', j.error_description || j.error || JSON.stringify(j)); process.exit(1); }
+  if (!j.refresh_token) { console.error('O Google não devolveu uma autorização renovável.'); process.exit(1); }
   segredos.google = { ...g, refreshToken: j.refresh_token };
   gravarSegredos(base, segredos);
   console.log('Google autorizado. Reinicie a ponte (comando "reinicia" no grupo).');
 }
 
+async function revogar(base) {
+  if (!process.env.PONTE_SENHA) throw new Error('Defina PONTE_SENHA antes de revogar o Google.');
+  const segredos = lerSegredos(base);
+  const g = segredos.google;
+  if (!g?.refreshToken) return console.log('A ponte está sem autorização Google salva.');
+  const r = await fetch('https://oauth2.googleapis.com/revoke', {
+    method: 'POST', signal: AbortSignal.timeout(20000),
+    body: new URLSearchParams({ token: g.refreshToken }),
+  });
+  if (!r.ok) throw new Error('O Google não confirmou a revogação. HTTP ' + r.status);
+  delete g.refreshToken;
+  gravarSegredos(base, segredos);
+  console.log('Autorização Google revogada.');
+}
+
 module.exports = { criarGoogle, ESCOPOS };
-if (require.main === module && process.argv[2] === 'autorizar') autorizar(__dirname).catch((e) => { console.error(e.message); process.exit(1); });
+if (require.main === module) {
+  const acao = { autorizar, revogar }[process.argv[2]];
+  if (acao) acao(__dirname).catch((e) => { console.error(e.message); process.exitCode = 1; });
+}

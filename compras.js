@@ -94,6 +94,7 @@ function criarCompras({ estado, salvarEstado, mercado, extras, contas, agora = D
 
   const acharOferta = (id) => ofertas().find((o) => o.id === id);
   const recente = (o, em = agora()) => !!o?.leitura && em - o.leitura < DIA && o.leitura <= em;
+  const capacidades = () => Object.entries(LOJAS).map(([id, l]) => ({ id, nome: l.nome, capacidade: id === 'google' ? 'Pesquisa' : 'Compra no site da loja' }));
   function carrinho(origem = null) {
     const c = dados();
     const grupos = new Map();
@@ -117,7 +118,7 @@ function criarCompras({ estado, salvarEstado, mercado, extras, contas, agora = D
       pedidos: (c.pedidos || []).slice(-30).reverse().map((p) => revisar(p, origem, agora())),
       grupos: [...grupos.values()], total: null, disponivel: Number.isFinite(livre?.livre) ? Math.round(livre.livre * 100) : null,
       leituraSaldo: livre?.leituras?.saldo?.validaEm || null,
-      capacidade: Object.entries(LOJAS).map(([id, l]) => ({ id, nome: l.nome, capacidade: id === 'google' ? 'Pesquisa' : 'Compra no site da loja' })),
+      capacidade: capacidades(),
     };
   }
 
@@ -239,7 +240,7 @@ function criarCompras({ estado, salvarEstado, mercado, extras, contas, agora = D
       ...r.links.map((l) => l.nome + '\n' + l.url)].join('\n');
   }
 
-  return { carrinho, buscar, acao, comando };
+  return { carrinho, buscar, acao, comando, capacidades };
 }
 
 module.exports = { criarCompras };

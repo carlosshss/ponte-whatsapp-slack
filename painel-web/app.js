@@ -23,7 +23,7 @@ function botaoTema() {
 }
 const DESTINOS = {
   hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'bem-estar'],
-  melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes'],
+  melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria'],
 };
 function destinoAtual() {
   const [aba, parte, id] = location.hash.slice(1).split('/');
@@ -1574,6 +1574,8 @@ function diagnosticoRobo(d) {
     return el('article', { class: 'item processo-registro' }, el('div', { class: 'linha processo' },
       el('div', {}, el('h3', { class: 'nome' }, nome), detalhe ? el('p', { class: 'suave' }, detalhe) : null),
       etiqueta(a.vivo ? 'No ar' : 'Parado', a.vivo ? 'bom' : 'atencao'),
+      a.vivo ? el('span', { class: 'suave' }, 'RSS ' + (numeroDisponivel(a.rss) ? Math.round(a.rss / 1048576) + ' MB' : 'indisponível') +
+        (numeroDisponivel(a.pss) ? ' · PSS ' + Math.round(a.pss / 1048576) + ' MB' : '')) : null,
       el('div', { class: 'botoes' }, ver,
         a.reiniciavel ? botao('Reiniciar', { nome: a.nome }, {
           rota: '/api/agentes/reiniciar', rotuloLongo: 'Reiniciar ' + nome, classe: 'leve',
@@ -1588,7 +1590,17 @@ function diagnosticoRobo(d) {
   });
   const uso = ia && ia.uso ? ia.uso.chamadas + ' chamadas de IA hoje' + (ia.uso.usd ? ' (US$ ' + Number(ia.uso.usd).toFixed(2) + ')' : '') : '';
   const sistema = [s.nome, s.plataforma, s.node && 'Node ' + s.node, s.processoMb && 'Robô usa ' + s.processoMb + ' MB', uso].filter(Boolean);
-  return secao('diagnostico', 'Diagnóstico', tec.length ? lista(tec) : el('p', { class: 'estado-vazio' }, 'Nenhum processo para exibir.'),
+  const m = d.diagnostico;
+  const fonte = (v, unidade) => numeroDisponivel(v) ? v + unidade : 'Indisponível';
+  const historico = m?.historico?.slice(-12).reverse();
+  return secao('diagnostico', 'Diagnóstico',
+    m ? el('div', { class: 'resumo-areas' }, ...[
+      ['CPU', fonte(m.cpu, '%')], ['Temperatura da bateria', fonte(m.temperatura, ' °C')],
+      ['Interfaces ativas', fonte(m.rede, '')],
+    ].map(([n, v]) => el('div', { class: 'cartao' }, el('p', { class: 'suave' }, n), el('strong', { class: 'g' }, v)))) : null,
+    historico?.length ? dobra('recursos-historico', 'Últimas leituras', lista(historico.map((i) => el('div', { class: 'item linha' },
+      el('strong', {}, quandoLeitura(i.em)), el('span', { class: 'suave' }, 'CPU ' + fonte(i.cpu, '%') + ' · Memória livre ' + fonte(Math.round(i.memoriaLivre / 1048576), ' MB')))))) : null,
+    tec.length ? lista(tec) : el('p', { class: 'estado-vazio' }, 'Nenhum processo para exibir.'),
     sistema.length ? dobra('sistema', 'Informações do sistema', el('ul', { class: 'suave' }, sistema.map((t) => el('li', {}, t)))) : null);
 }
 
@@ -1642,12 +1654,34 @@ function centralNotificacoes(d) {
     filtravel('historico-avisos', 'Buscar categoria ou situação', [['', 'Todas as notificações'], ...Object.entries(caixa)], linhas,
       'lista', 'Nenhum evento de notificação registrado.', 'Nenhuma notificação corresponde aos filtros.', 'Estado na caixa'))];
 }
+function abaIntegracoes(d) {
+  const linhas = (d.integracoes || []).map((i) => el('article', { class: 'item' },
+    el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.nome), etiqueta(i.estado, i.falhou ? 'aviso' : 'neutro')),
+    el('p', { class: 'suave' }, [i.capacidade, i.em ? 'Último sucesso ' + quandoLeitura(i.em) : '', i.falhou ? 'Falha na última tentativa' : ''].filter(Boolean).join(' · '))));
+  return secao('integracoes', 'Integrações', linhas.length ? lista(linhas) : vazio('Não há leitura disponível.'),
+    dobra('integracoes-google', 'Autorizar ou revogar Google no S20',
+      el('p', { class: 'suave' }, 'Use a cópia ativa da ponte no S20 com PONTE_SENHA configurada.'),
+      el('code', {}, 'node google.js autorizar'), el('br'), el('code', {}, 'node google.js revogar')));
+}
+
+function abaAuditoria(d) {
+  const linhas = (d.auditoria || []).map((i) => ({
+    termo: [i.rota, i.id, i.resultado].join(' '), tipo: i.resultado >= 400 ? 'falhas' : 'sucesso',
+    no: el('article', { class: 'item' },
+      el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.rota), etiqueta('HTTP ' + i.resultado, i.resultado >= 400 ? 'aviso' : 'neutro')),
+      el('p', { class: 'suave' }, [quandoLeitura(i.em), i.duracaoMs + ' ms', i.id].join(' · '))),
+  }));
+  return secao('auditoria', 'Auditoria do painel', filtravel('auditoria', 'Buscar rota, ID ou código HTTP', [['', 'Todos'], ['sucesso', 'Sucesso'], ['falhas', 'Falhas']],
+    linhas, 'lista', 'Nenhuma operação recente registrada.', 'Nenhuma operação corresponde aos filtros.'));
+}
 function abaRobo(d, parte) {
-  const o = [cabecalho('Robô'), subsecoes('robo', parte || 'conexao', [['conexao', 'Visão geral'], ['preferencias', 'Preferências'], ['diagnostico', 'Diagnóstico'], ['desempenho','Desempenho'], ['notificacoes','Notificações']])];
+  const o = [cabecalho('Robô'), subsecoes('robo', parte || 'conexao', [['conexao', 'Visão geral'], ['preferencias', 'Preferências'], ['diagnostico', 'Diagnóstico'], ['desempenho','Desempenho'], ['notificacoes','Notificações'], ['integracoes','Integrações'], ['auditoria','Auditoria']])];
   if (parte === 'preferencias') return [...o, preferenciasRobo(d)];
   if (parte === 'diagnostico') return [...o, diagnosticoRobo(d)];
   if (parte === 'desempenho') return [...o, desempenhoRobo(d)];
   if (parte === 'notificacoes') return [...o, centralNotificacoes(d)];
+  if (parte === 'integracoes') return [...o, abaIntegracoes(d)];
+  if (parte === 'auditoria') return [...o, abaAuditoria(d)];
   const s = d.servidor || {}, e = s.estacao || {}, ia = d.ias;
   const st = (n, t, classe = '', nota) => el('div', { class: 'cartao indicador' }, el('dt', {}, n), el('dd', { class: classe }, t),
     nota ? el('dd', { class: 'suave' }, nota) : null);
@@ -2387,7 +2421,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'chat') return [conversas.get(chatEmTela)];
   const s = d.servidor || {};
   return [s.estacao, s.memoria?.total ? Math.round((1 - s.memoria.livre / s.memoria.total) * 100) : null, s.disco, s.nome,
-    s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro,d.metricasWhatsApp,d.entregaAvisos,d.rotinas];
+    s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro, d.metricasWhatsApp, d.entregaAvisos, d.rotinas, d.integracoes, d.auditoria, d.diagnostico];
 }
 
 function desenhar({ navegar = false } = {}) {
@@ -2499,7 +2533,7 @@ function abrirLogin(msg, semSenha) {
 }
 const ATUALIZACOES = {
   'hoje/documentos': 'documentos', 'hoje/tarefas': 'tarefas', 'hoje/conversas': 'conversas',
-  'robo/notificacoes': 'notificacoes', 'dinheiro/gastos': 'gastos',
+  'robo/notificacoes': 'notificacoes', 'robo/integracoes': 'integracoes', 'robo/auditoria': 'auditoria', 'dinheiro/gastos': 'gastos',
 };
 function carregar({ emFundo = false } = {}) {
   // Filtros e página da lista de gastos vão na URL: o servidor devolve só o recorte pedido.

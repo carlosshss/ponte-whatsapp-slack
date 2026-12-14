@@ -2152,6 +2152,38 @@ async function iniciarSlack() {
   rotinas.iniciar();
   compras = require('./compras').criarCompras({ estado, salvarEstado, extras, mercado, contas });
   agentes = require('./agentes').criarAgentes({ base: BASE, log });
+  const diagnostico = require('./diagnostico-sistema').criarDiagnostico({
+    base: BASE, agentes: () => agentes.listar(),
+    conexoes: () => ({ principal: waPronto, avisos: avisos.pronto(), slack: slackPronto }),
+  });
+  let ultimaConexao = { em: 0, itens: [] };
+  function integracoes() {
+    if (Date.now() - ultimaConexao.em < 10000) return ultimaConexao.itens;
+    const banc = estado.banco?.leituras || {};
+    const g = google.leituras();
+    const m = ia.diagnostico();
+    let temGoogle = false;
+    try { temGoogle = google.configurado(); } catch { /* cofre indisponível */ }
+    const estadoGoogle = google.recusado() ? 'Autorização recusada' : temGoogle ? 'Configurado' : 'Aguardando configuração';
+    const itens = [
+      { nome: 'WhatsApp principal', estado: waPronto ? 'Conectado' : 'Desconectado', capacidade: 'Grupo Meu e contatos autorizados' },
+      { nome: 'WhatsApp de avisos', estado: avisos.pronto() ? 'Conectado' : 'Indisponível', capacidade: 'Balcão e notificações' },
+      { nome: 'Slack', estado: slackPronto ? 'Conectado' : 'Desconectado', capacidade: 'Canais autorizados' },
+      ...[['Gmail', 'Leitura de e-mail', 'gmail'], ['Google Agenda', 'Eventos da Ponte', 'agenda'], ['Google Drive', 'Arquivos da Ponte', 'drive']].map(([nome, capacidade, chave]) => ({
+        nome, capacidade, estado: estadoGoogle, em: g[chave]?.validaEm || null, falhou: g[chave]?.falhou || false,
+      })),
+      { nome: 'Pluggy', estado: financas.pluggyOk() ? 'Configurado' : 'Aguardando configuração',
+        capacidade: 'Leitura financeira', em: Math.max(...Object.values(banc).map((i) => i?.validaEm || 0), 0) || null },
+      { nome: 'Claude Code', estado: iaRemota || require('./rascunho').acharClaude(cfg) ? 'Configurado' : 'Indisponível', capacidade: 'Texto, visão e pesquisa conforme o modelo' },
+      { nome: 'Codex', estado: m.codex.disponivel ? 'Configurado localmente' : iaRemota ? 'Consultar estação de IA' : 'Indisponível',
+        capacidade: 'Texto e anexos conforme o modelo', em: m.codex.ultimoOk || null },
+      { nome: 'DeepSeek', estado: m.deepseek.disponivel ? 'Configurado' : 'Aguardando configuração',
+        capacidade: 'Texto por API', em: m.deepseek.ultimoOk || null, falhou: m.deepseek.pausaAte > Date.now() },
+      ...compras.capacidades().map((i) => ({ ...i, estado: 'Pesquisa assistida' })),
+    ];
+    ultimaConexao = { em: Date.now(), itens };
+    return itens;
+  }
   try {
     const chatIA = async (nomeIA, entrada, mensagens, sistema = require('./chats').sistemaDoChat(nomeIA)) => {
       const timeoutMs = 120000;
@@ -2169,7 +2201,7 @@ async function iniciarSlack() {
       throw new Error('IA indisponível nesta máquina');
     };
     require('./painel').criarPainel({
-      agentes, rotinas: rotinas.listar,
+      agentes, rotinas: rotinas.listar, diagnostico: diagnostico.ler, integracoes,
       base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista: () => (melhorias ? melhorias.lista() : []),
       aoMelhoria: (acao, id, texto) => (melhorias ? melhorias.peloPainel(acao, id, texto) : null),
       aoReiniciar: () => { log('Reinício pedido no painel'); return reiniciarSeguro('pedido no painel', (t) => agente.avisarNoGrupo(t)); },

@@ -55,6 +55,10 @@ function interpretarFrase(t) {
 /** A estação conta o que ela respondeu; a ponte conta o que respondeu sozinha (PDF lido no PC, foto pelo ChatGPT): o status mostra a soma. */
 function somarMotores(est, loc) {
   const junta = (a = {}, b = {}) => ({ ...a, disponivel: !!(a.disponivel || b.disponivel), ok: (a.ok || 0) + (b.ok || 0), falhas: (a.falhas || 0) + (b.falhas || 0),
+    tokensEntrada: (a.tokensEntrada || 0) + (b.tokensEntrada || 0), tokensSaida: (a.tokensSaida || 0) + (b.tokensSaida || 0),
+    latenciaMs: (a.ultimoOk || 0) >= (b.ultimoOk || 0) ? a.latenciaMs : b.latenciaMs,
+    modelo: (a.ultimoOk || 0) >= (b.ultimoOk || 0) ? a.modelo : b.modelo,
+    pausaAte: Math.max(a.pausaAte || 0, b.pausaAte || 0),
     ultimoOk: Math.max(a.ultimoOk || 0, b.ultimoOk || 0), ultimoErro: a.ultimoErro || b.ultimoErro || '' });
   return { ...est, codex: junta(est.codex, loc.codex), deepseek: junta(est.deepseek, loc.deepseek) };
 }

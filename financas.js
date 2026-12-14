@@ -61,7 +61,15 @@ function textoBalanco({ dados = null, gastos = '', mes = '', pagar = '', hoje = 
 }
 
 function criarFinancas({ base, estado, salvarEstado, claude, log = () => {}, meus = [] }) {
-  const seg = () => lerSegredos(base);
+  let avisoCofre = false;
+  const seg = () => {
+    try { const dados = lerSegredos(base); avisoCofre = false; return dados; }
+    catch {
+      if (!avisoCofre) log('! finanças: credenciais locais indisponíveis');
+      avisoCofre = true;
+      return {};
+    }
+  };
   const F = (estado.financas = estado.financas || {});
   F.energia = F.energia || {};
   F.nossos = F.nossos || []; F.outros = F.outros || []; // pessoas que o dono disse que são (ou não são) dinheiro da casa
