@@ -156,10 +156,11 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   const capacidades = () => Object.entries(LOJAS).map(([id, l]) => {
     const api = id === 'mercadoLivre' && catalogo?.habilitado();
     const pedidos = api && catalogo.pedidosHabilitados();
-    const nav = id !== 'google' && !!sessaoLoja(id)?.ativa;
-    return { id, nome: l.nome, estado: nav ? 'Navegador autorizado' : api ? 'API configurada' : 'Pesquisa assistida',
+    const sessao = id==='google'?null:sessaoLoja(id);
+    const temSessao=!!sessao?.ativa;
+    return { id, nome: l.nome, estado: temSessao ? 'Sessão guardada; login a validar' : api ? 'API configurada' : 'Pesquisa assistida',
       capacidade: id === 'google' ? 'Pesquisa' : pedidos ? 'Catálogo, frete e acompanhamento da conta compradora' :
-        api ? 'Catálogo e frete por API' : 'Compra no site da loja', matriz: matrizDaLoja(id, !!api, !!pedidos, nav) };
+        api ? 'Catálogo e frete por API' : 'Compra no site da loja', matriz: matrizDaLoja(id, !!api, !!pedidos, temSessao, !!nav), sessaoNavegador: sessao?{ativa:temSessao,salvoEm:sessao.salvoEm||null,motivo:sessao.motivo||null}:null };
   });
   function carrinho(origem = null, pedido = null) {
     const c = dados();
