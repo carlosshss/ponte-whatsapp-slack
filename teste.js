@@ -6460,3 +6460,16 @@ test('P0 W05: menu por texto funciona sem enquete e rejeita outro dono e código
   await menu.texto('opção ' + T.codigo + ' ' + n, 'dono');
   assert.deepEqual(feitos, ['livre']);
 });
+
+
+test('P1: busca global e tarefas não expõem o hash do dono nem tema de pesquisa privada', () => {
+  const { buscar, tarefasDoEstado } = require('./painel-trabalho');
+  const estado = { pedidosDiretos: { itens: [{id:'W1', dono:'segredo',situacao:'rodando',em:10}] },
+    pesquisas: { itens: { 1:{n:1,tema:'tema privado',origem:'avisos:segredo',situacao:'andamento'} } } };
+  const tarefas = tarefasDoEstado(estado);
+  assert.equal(tarefas.length,2);
+  assert.doesNotMatch(JSON.stringify(tarefas), /segredo|tema privado/);
+  const r = buscar({q:'feijao',dia:{estoque:[{nome:'Feijão',estado:'acabando'}]},tarefas});
+  assert.equal(r.resultados[0].destino,'casa/estoque');
+  assert.equal(buscar({q:'tema privado',tarefas}).total,0);
+});

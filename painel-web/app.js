@@ -22,11 +22,12 @@ function botaoTema() {
     el('span', { class: 'simbolo', 'aria-hidden': 'true' }, simbolo), el('span', {}, nome));
 }
 const DESTINOS = {
-  hoje: ['atalhos', 'pendencias', 'agenda'], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco'], casa: ['lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras'],
+  hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco'], casa: ['lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras'],
   melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico'],
 };
 function destinoAtual() {
   const [aba, parte, id] = location.hash.slice(1).split('/');
+  if (aba === 'busca') return ['busca', ''];
   if (!ABAS.some(([k]) => k === aba)) return ['hoje', ''];
   const pedido = aba === 'melhorias' && parte === 'historico' && /^[1-9]\d*$/.test(id || '') ? id : '';
   return [aba, DESTINOS[aba]?.includes(parte) ? parte : '', pedido];
@@ -217,7 +218,8 @@ function indicadoresHoje(d) {
     resumoArea('casa/lista', 'Lista de reposição', repor === null ? 'Não disponível' : quantidade(repor, 'item', 'itens'), 'Produtos acabando ou em falta'),
     resumoArea('hoje/agenda', 'Agenda', ag === null ? 'Não disponível' : quantidade(ag, 'registro', 'registros'), 'Próximos 8 dias · registros retornados'));
 }
-function abaHoje(d) {
+function abaHoje(d, parte) {
+  if (parte === 'tarefas') return abaTarefas(d);
   const n = d.hoje.length;
   const agora = new Date();
   const data = maiuscula(agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
@@ -246,6 +248,7 @@ function abaHoje(d) {
     ['casa/estoque', '⌂', 'Estoque da casa'],
     ['casa/precos', '↘', 'Ver preços'],
     ['melhorias/novo-pedido', '✧', 'Pedir uma melhoria'],
+    ['hoje/tarefas', '≡', 'Acompanhar tarefas'],
   ];
   const inicioDia = new Date(agora), limite = new Date(agora);
   inicioDia.setHours(0, 0, 0, 0);
@@ -1658,7 +1661,7 @@ async function enviarChat(ia, caixa, contexto, modo = 'conversa') {
 let buscaAtual = null, logo = null, ultimaLeitura = null, falhaLeitura = false, registro = null;
 let consultaEmVoo = '', repetirLeitura = false;
 let telaAtual = '';
-const telas = { hoje: abaHoje, dinheiro: dinheiroComAtalhos, casa: abaCasa, melhorias: abaMelhorias, chat: abaChat, arvore: abaArvore, robo: abaRobo };
+const telas = { busca: abaBusca, hoje: abaHoje, dinheiro: dinheiroComAtalhos, casa: abaCasa, melhorias: abaMelhorias, chat: abaChat, arvore: abaArvore, robo: abaRobo };
 
 const SECOES_DINHEIRO = [
   ['resumo', 'Visão geral'], ['projecao', 'Próximo mês'], ['contas', 'Contas'], ['cartoes', 'Cartões'], ['gastos', 'Gastos'], ['banco', 'Banco'],
@@ -1717,6 +1720,56 @@ function dinheiroComAtalhos(d, parte) {
     el('div', { class: 'dinheiro-painel' }, subsecoes('dinheiro', atual, SECOES_DINHEIRO), secao(atual, tituloSecao, conteudo))];
 }
 
+let buscaPainel = { q: '', situacao: 'inicial', resultados: [], total: 0 };
+function abrirResultadoBusca(r) {
+  if (r.destino === 'dinheiro/gastos') {
+    for (const k of ['mes','cat','tipo','pagina','texto']) rascunhos.delete('gastos-' + k);
+    if (r.filtro) rascunhos.set('gastos-texto', r.filtro);
+    carregar();
+  } else if (r.destino === 'casa/estoque') {
+    rascunhos.delete('estoque-filtro');
+    rascunhos.set('estoque-busca', r.filtro || '');
+  }
+  location.hash = '#' + r.destino;
+}
+async function pesquisarPainel(q) {
+  q = String(q || '').trim().slice(0,80);
+  if (q.length < 2) { avisar('Digite pelo menos duas letras.', true); return; }
+  const token = csrf;
+  const consulta = buscaPainel = { q, situacao: 'carregando', resultados: [], total: 0 };
+  desenhar();
+  try {
+    const r = await api('/api/busca?q=' + encodeURIComponent(q));
+    if (csrf !== token || buscaPainel !== consulta) return;
+    buscaPainel = { q, situacao: 'pronta', resultados: r.resultados || [], total: r.total || 0 };
+  } catch (e) {
+    if (csrf !== token || buscaPainel !== consulta) return;
+    if (e.status === 401) { abrirLogin('Sua sessão expirou. Entre para continuar.'); return; }
+    buscaPainel = { ...consulta, situacao: 'erro' };
+  }
+  if (destinoAtual()[0] === 'busca') desenhar();
+}
+function abaBusca() {
+  const b = buscaPainel;
+  const q = campo('busca-global', 'input', { type: 'search', maxlength: 80, placeholder: 'Conta, gasto, produto, tarefa…', 'aria-label': 'Buscar em toda a plataforma' });
+  const situacao = b.situacao === 'carregando' ? 'Consultando registros…' : b.situacao === 'erro' ? 'Não consegui consultar. Tente novamente.' : b.situacao === 'inicial' ? 'Busque contas, gastos, produtos, pesquisas, agenda e melhorias.' : b.total ? quantidade(b.total,'resultado','resultados') + (b.total > b.resultados.length ? ' · refine a busca para ver os demais' : '') : 'Nenhum registro encontrado para essa busca.';
+  return [cabecalho('Busca global', 'Encontre seus registros sem percorrer todas as telas.'),
+    secao('busca', 'Pesquisar registros', el('form', { class: 'busca-form', onsubmit: ev => { ev.preventDefault(); pesquisarPainel(q.value); } }, q, el('button', { class: 'on', type: 'submit', disabled: b.situacao === 'carregando' }, 'Buscar')),
+      el('p', { class: b.situacao === 'erro' ? 'erro' : 'suave', role: 'status' }, situacao),
+      b.resultados.length ? lista(b.resultados.map(r => el('article', { class: 'item linha' }, el('div', {}, etiqueta(r.tipo,'neutro'), el('div',{class:'nome'},r.titulo),el('div',{class:'suave'},r.detalhe)), el('button', {type:'button', onclick: () => abrirResultadoBusca(r)},'Abrir seção')))) : null)];
+}
+const ROTULO_TAREFA = { fila:'Na fila', rodando:'Processando', andamento:'Em andamento', pausada:'Pausada', fazendo:'Em desenvolvimento', debate:'Aguardando decisão', pronta:'Pronta', encerrado:'Processamento encerrado', interrompido:'Interrompido', falhou:'Falhou', cancelado:'Cancelado', cancelada:'Cancelada', aplicada:'Aplicada', descartada:'Descartada' };
+function abaTarefas(d) {
+  const itens = d.tarefas || [];
+  const linhas = itens.map(t => ({ termo: [t.id,t.titulo,t.origem,ROTULO_TAREFA[t.situacao] || t.situacao].join(' '), tipo: t.ativo ? 'ativas' : 'historico',
+    no: el('article',{class:'item'},el('div',{class:'linha'},el('strong',{},t.titulo || t.id),etiqueta(ROTULO_TAREFA[t.situacao] || t.situacao,t.ativo?'aviso':'neutro')),
+      el('p',{class:'suave'},[t.origem,t.id,t.em ? quandoLeitura(t.em):''].filter(Boolean).join(' · ')),
+      t.proximo ? el('p',{class:'suave'},t.proximo):null,t.destino ? atalho(t.destino,'Abrir melhoria'):null) }));
+  return [cabecalho('Central de tarefas','Pedidos do WhatsApp, pesquisas e melhorias em um único lugar.'),
+    el('div',{class:'botoes'},atalho('hoje','Voltar para Hoje')),
+    el('div',{class:'resumo-areas'},resumoArea('hoje/tarefas','Em andamento',quantidade(itens.filter(t=>t.ativo).length,'tarefa','tarefas'),'Inclui pedidos aguardando decisão'),resumoArea('hoje/tarefas','Histórico',quantidade(itens.filter(t=>!t.ativo).length,'registro','registros'),'Resultados recentes')),
+    secao('tarefas','Acompanhamento',filtravel('tarefas','Buscar tarefa',[['','Todas'],['ativas','Em andamento'],['historico','Histórico']],linhas,'lista','Nenhuma tarefa registrada.','Nenhuma tarefa corresponde aos filtros.'))];
+}
 function marcaPainel() {
   return el('div', { class: 'marca-painel' }, el('span', { class: 'marca-icone', 'aria-hidden': 'true' }, '↔'),
     el('span', {}, 'Painel da ponte'));
@@ -1726,7 +1779,7 @@ function montarPainel() {
     icone(ic), el('span', {}, titulo), k === 'hoje' ? el('b', { id: 'contagem', hidden: true, 'aria-hidden': 'true' }) : null));
   const topo = el('header', { class: 'topo' }, el('div', { class: 'topo-interno' },
     marcaPainel(),
-    el('div', { class: 'acoes-topo' }, el('p', { class: 'conexao', id: 'whatsapp', role: 'status' }),
+    el('div', { class: 'acoes-topo' }, atalho('busca', [icone('⌕'), el('span', {}, 'Buscar')], 'bt busca-painel'), el('p', { class: 'conexao', id: 'whatsapp', role: 'status' }),
       el('button', { id: 'atualizar', class: 'atualizar', type: 'button', onclick: () => {
         if (!emAcao) carregar();
       } }, icone('↻'), el('span', {}, 'Atualizar')))));
@@ -1760,7 +1813,7 @@ function atualizarCabecalho() {
   const local = document.getElementById('local-painel');
   if (local) {
     const [aba, parte] = destinoAtual();
-    local.textContent = (ABAS.find(([k]) => k === aba)?.[2] || 'Hoje') + (parte ? ' / ' + parte.replace(/-/g, ' ') : '');
+    local.textContent = (aba === 'busca' ? 'Busca' : ABAS.find(([k]) => k === aba)?.[2] || 'Hoje') + (parte ? ' / ' + parte.replace(/-/g, ' ') : '');
   }
   const falha = document.getElementById('falha-leitura');
   falha.hidden = !falhaLeitura;
@@ -1777,6 +1830,8 @@ function atualizarCabecalho() {
 
 function dadosVisiveis(aba, parte) {
   const d = D;
+  if (aba === 'busca') return buscaPainel;
+  if (aba === 'hoje' && parte === 'tarefas') return d.tarefas;
   if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia];
   if (aba === 'dinheiro') return [d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
   if (aba === 'casa') return [d.dia?.estoque, d.dia?.contasCasa, parte === 'compras' ? d.maisCompra : null, ['', 'lista', 'estoque', 'precos'].includes(parte) ? d.dia?.precos : null,
@@ -1880,6 +1935,7 @@ function abrirLogin(msg, semSenha) {
   recado.className = '';
   recado.textContent = '';
   rascunhos.clear();
+  buscaPainel = { q: '', situacao: 'inicial', resultados: [], total: 0 };
   abertos.clear();
   conversas.clear();
   chatEmTela = '';

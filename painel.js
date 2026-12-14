@@ -199,6 +199,16 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     };
   }
 
+  function tarefasPainel() {
+    return require('./painel-trabalho').tarefasDoEstado(estado, melhoriasLista());
+  }
+  function buscarPainel(q) {
+    const busca = String(q || '').trim().slice(0, 80);
+    if (busca.length < 2) return { resultados: [], total: 0 };
+    return require('./painel-trabalho').buscar({ q: busca, dia: casa ? casa.dados() : null,
+      gastos: gastosDoPainel({ gastosTexto: busca, gastosPorPagina: 30 }), melhorias: melhoriasLista(),
+      compromissos: estado.compromissos?.itens || [], tarefas: tarefasPainel() });
+  }
   async function dados(p = {}) {
     const ms = mesesAtras(6);
     const gastos = (estado.extras && estado.extras.gastos) || [];
@@ -258,7 +268,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       banco: doBanco,
       compromissos: ((estado.compromissos && estado.compromissos.itens) || []).map((it) => (it.tipo === 'lembrete' && it.temHora === false && new Date(it.quando) < new Date() ? { ...it, quando: new Date().toISOString() } : it)) // sem horário e sem resposta: é de hoje
         .filter((it) => new Date(it.quando) >= new Date(Date.now() - 3600000) && new Date(it.quando) < new Date(Date.now() + 8 * 86400000)).sort((a, b) => new Date(a.quando) - new Date(b.quando)).slice(0, 15).map((it) => ({ quando: it.quando, texto: String(it.texto).slice(0, 80), local: String(it.local || '').slice(0, 80), tipo: it.tipo })),
-      melhorias, servidor, publicacoes,
+      melhorias, servidor, publicacoes, tarefas: tarefasPainel(),
       ias: iaStatus ? await iaStatus() : null,
       agentes: agentes ? agentes.listar() : [],
     };
@@ -328,6 +338,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     if (url.pathname === '/api/sessao') return json(res, 200, { logado: !!s, csrf: s ? s.csrf : null, semSenha: !reg });
     if (!s) return json(res, 401, { erro: 'entre com a senha' });
     if (url.pathname === '/api/sair' && req.method === 'POST') { sessoes.delete(s.id); return json(res, 200, { ok: true }, { 'Set-Cookie': 'painel=; HttpOnly; Path=/; Max-Age=0' }); }
+    if (url.pathname === '/api/busca' && req.method === 'GET') return json(res, 200, buscarPainel(url.searchParams.get('q')));
     if (url.pathname === '/api/dados' && req.method === 'GET') return json(res, 200, await dados(Object.fromEntries(url.searchParams)));
     if (url.pathname === '/api/agentes/log' && req.method === 'GET') {
       if (!agentes) return json(res, 503, { erro: 'agentes indisponíveis' });
