@@ -90,6 +90,21 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     return { arquivo: arqs[0].f, ...r };
   }
 
+  // Origem da obrigação não é a mesma coisa que conciliação de pagamento.
+  const chaveRec = l => l.tipo + '|' + norm(l.nome);
+  function integracaoDe(l) {
+    if (l.tipo !== 'despesa') return null;
+    const n = norm(l.nome);
+    if (l.integracao) return l.integracao;
+    if ((n === 'casa' || /(prestacao|financiamento) (da )?casa|imovel|habitacional/.test(n)) && (Object.keys(C.fin || {}).length || financiamentos)) return 'financiamento_bancario';
+    const e = Object.entries(require('./contas-busca').EMPRESAS).find(([,v]) => v.nome.test(n));
+    return e ? e[0] : l.daFatura ? 'fatura_integrada' : null;
+  }
+  function regraDe(l) {
+    const integracao = integracaoDe(l), regra = (C.regrasRecorrencia || {})[chaveRec(l)];
+    const modo = integracao ? 'integrada' : l.parcelaTotal ? 'parcelada' : l.serieId && l.fixo ? 'mensal' : regra === 'encerrada' ? 'encerrada' : regra === 'avulsa' ? 'avulsa' : (l.repeticaoInferida || (!l.serieId && l.estimado && l.tipo === 'despesa')) ? 'inferida' : 'avulsa';
+    return { integracao, modo, protegida: !!integracao, parcelaNumero: l.parcelaNumero || null, parcelaTotal: l.parcelaTotal || null };
+  }
   const nova_ = { pago: false, conciliado: undefined, pagoEm: undefined, previsto: undefined, daFatura: undefined };
   /** Energia, água, internet e lixo mudam de valor: até a conta nova chegar, vale o valor do mês anterior (estimado). */
   const VARIA = /^(energia|luz|celesc|agua|casan|net|internet|unifique|lixo)\b/;
@@ -103,11 +118,13 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       const [mes, ant, antes] = [i, i - 1, i - 2].map((k) => dataNoMes(hoje.getFullYear(), hoje.getMonth() + k, 1).slice(0, 7));
       const desp = (m) => C.lanc.filter((l) => l.tipo === 'despesa' && l.data.slice(0, 7) === m), ja = (C.repetidas[mes] = C.repetidas[mes] || []);
       for (const l of desp(ant)) {
-        const k = norm(l.nome), x = desp(mes).find((y) => norm(y.nome) === k);
+        const k = norm(l.nome), regra = (C.regrasRecorrencia || {})[chaveRec(l)];
+        if (!integracaoDe(l) && (regra === 'encerrada' || regra === 'avulsa' || l.parcelaTotal)) continue;
+        const x = desp(mes).find((y) => norm(y.nome) === k);
         if (x) { if (x.estimado && !x.pago && !x.daFatura && Math.abs(x.valor - l.valor) >= 0.005) { x.valor = l.valor; mudou = true; } if (!ja.includes(k)) { ja.push(k); mudou = true; } continue; }
         if (l.serieId || ja.includes(k) || (C.noCartao || []).includes(k) || !(VARIA.test(k) || desp(antes).some((y) => norm(y.nome) === k))) continue;
         const [a, m] = mes.split('-').map(Number);
-        C.lanc.push({ ...l, ...nova_, id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, data: dataNoMes(a, m - 1, l.diaConta || Number(l.data.slice(8))), diaConta: l.diaConta || Number(l.data.slice(8)), estimado: true });
+        C.lanc.push({ ...l, ...nova_, id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, data: dataNoMes(a, m - 1, l.diaConta || Number(l.data.slice(8))), diaConta: l.diaConta || Number(l.data.slice(8)), estimado: true, repeticaoInferida: !integracaoDe(l) });
         ja.push(k); mudou = true;
       }
     }
@@ -123,16 +140,17 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     for (const l of C.lanc) if (l.serieId && (!ultimo[l.serieId] || l.data > ultimo[l.serieId].data)) ultimo[l.serieId] = l;
     let gerou = false;
     for (let u of Object.values(ultimo)) {
-      for (let guarda = 0; u.fixo && u.data.slice(0, 7) < alvo && guarda < 36; guarda += 1) {
+      for (let guarda = 0; u.fixo && (!u.parcelaTotal || u.parcelaNumero < u.parcelaTotal) && (integracaoDe(u) || !['encerrada','avulsa'].includes((C.regrasRecorrencia || {})[chaveRec(u)])) && u.data.slice(0, 7) < alvo && guarda < 36; guarda += 1) {
         const [a, m] = u.data.split('-').map(Number); const ancora = u.diaFixo || Number(u.data.slice(8));
         const nova = dataNoMes(a, m, ancora); // m já é o mês seguinte em base 0
         const ja = C.lanc.find((l) => l.serieId === u.serieId && l.data.slice(0, 7) === nova.slice(0, 7));
         if (ja) { u = ja; continue; }
-        const n = { ...u, id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, data: nova, valor: u.tipo === 'entrada' ? u.previsto || u.valor : u.valor, diaFixo: ancora, ...nova_, estimado: u.tipo === 'despesa' };
+        const n = { ...u, id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, data: nova, valor: u.tipo === 'entrada' ? u.previsto || u.valor : u.valor, diaFixo: ancora, ...nova_, estimado: u.tipo === 'despesa', ...(u.parcelaTotal ? { parcelaNumero: u.parcelaNumero + 1 } : {}) };
         C.lanc.push(n); gerou = true; u = n;
       }
     }
-    return repetirContas(hoje) || gerou;
+    const repetiu = repetirContas(hoje); if (gerou && !repetiu) salvarEstado();
+    return repetiu || gerou;
   }
 
   // ---------- cartões (lidos do banco, em estado.banco.cartoes) ----------
@@ -370,7 +388,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
    */
   function projecao(hoje = new Date()) {
     const p = doPainel(hoje), v = livre(p), k = p.cartoes, h = diaISO(hoje), mes = p.mes, pm = p.proximo.mes; if (!v) return null;
-    const { somaMeses } = require('./cartoes'), soma = (l) => cent(l.reduce((s, x) => s + x.valor, 0)), curto = (x) => ({ n: x.n, nome: x.nome, valor: x.valor, data: x.data, origem: origemDe(x) }), ord = (a, b) => a.data.localeCompare(b.data);
+    const { somaMeses } = require('./cartoes'), soma = (l) => cent(l.reduce((s, x) => s + x.valor, 0)), curto = (x) => ({ n: x.n, nome: x.nome, valor: x.valor, data: x.data, origem: origemDe(x), recorrencia: regraDe(x) }), ord = (a, b) => a.data.localeCompare(b.data);
     const doProx = doMes(pm).filter((x) => !x.pago).sort(ord), entra = doProx.filter((x) => x.tipo === 'entrada').map(curto), contas = doProx.filter((x) => x.tipo === 'despesa').map(curto);
     const faltaMes = p.aPagar.filter((x) => x.data.slice(0, 7) === mes).map((x) => ({ nome: x.nome, valor: x.valor, origem: 'compromisso' })); // deste mês, ainda por pagar
     if (k && k.casa && !k.casa.paga) faltaMes.push({ nome: 'Casa', valor: k.casa.valor, origem: 'compromisso' });
@@ -444,7 +462,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const nomes = new Set(doMes(atual).map((l) => l.tipo + '|' + norm(l.nome)));
     let k = 0;
     for (const l of doMes(ant)) {
-      if (nomes.has(l.tipo + '|' + norm(l.nome))) continue;
+      if (nomes.has(l.tipo + '|' + norm(l.nome)) || l.parcelaTotal || (!integracaoDe(l) && ['encerrada','avulsa'].includes((C.regrasRecorrencia || {})[chaveRec(l)]))) continue;
       C.lanc.push({ ...l, id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, data: dataNoMes(hoje.getFullYear(), hoje.getMonth(), Number(l.data.slice(8))), ...nova_, estimado: l.tipo === 'despesa' });
       k += 1;
     }
@@ -580,7 +598,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   function doPainel(hoje = new Date()) {
     gerarFixos(hoje);
     const mes = diaISO(hoje).slice(0, 7), ant = dataNoMes(hoje.getFullYear(), hoje.getMonth() - 1, 1).slice(0, 7), l = doMes(mes);
-    const curto = (x) => ({ n: x.n, nome: x.nome, valor: x.valor, data: x.data, fixo: !!x.fixo, doBanco: !!x.conciliado, previsto: x.previsto || null, origem: origemDe(x) }), ord = (a, b) => a.data.localeCompare(b.data);
+    const curto = (x) => ({ n: x.n, nome: x.nome, valor: x.valor, data: x.data, fixo: !!x.fixo, doBanco: !!x.conciliado, previsto: x.previsto || null, origem: origemDe(x), recorrencia: regraDe(x), pago: !!x.pago }), ord = (a, b) => a.data.localeCompare(b.data);
     const soma = (t) => Math.round(l.filter((x) => x.tipo === t).reduce((s, x) => s + x.valor, 0) * 100) / 100;
     const prox = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && x.data.slice(0, 7) > mes && x.data <= diaISO(new Date(hoje.getTime() + 15 * 86400000)));
     const f = Object.values(C.fin || {})[0], k = cartoes();
@@ -615,6 +633,60 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const k = norm(nome); if (!k || !C.lanc.some((l) => l.tipo === 'despesa' && norm(l.nome) === k)) return '';
     C.noCartao = C.noCartao.filter((x) => x !== k).concat(vai ? [k] : []); if (C.voltaEm) delete C.voltaEm[k]; salvarEstado();
     return vai ? `${nome} saiu das contas: já vem na fatura do cartão.` : `${nome} voltou para as contas.`;
+  }
+  function configurarRecorrencia(n, modo, numero, total, hoje = new Date()) {
+    const l = achar(n), falha = texto => ({ok:false,texto});
+    if (!l || l.tipo !== 'despesa') return falha('Conta não encontrada.');
+    if (integracaoDe(l)) return falha('Conta integrada: a recorrência é automática e protegida.');
+    if (!['mensal','avulsa','encerrada','parcelada'].includes(modo)) return falha('Tipo de recorrência inválido.');
+    const pn = Number(numero), pt = Number(total);
+    if (modo === 'parcelada' && (!Number.isInteger(pn) || !Number.isInteger(pt) || pn < 1 || pt < pn || pt > 600)) return falha('Informe a parcela atual e o total (até 600).');
+    const chave = chaveRec(l), mes = l.data.slice(0,7);
+    const mesmo = C.lanc.filter(x=>chaveRec(x)===chave && x.data.slice(0,7)>=mes);
+    // Contas homônimas podem ser obrigações distintas. Não juntar séries sem certeza.
+    if (mesmo.some(x=>x!==l && x.serieId && x.serieId!==l.serieId) || new Set(mesmo.map(x=>x.data.slice(0,7))).size!==mesmo.length) return falha('Há contas com o mesmo nome ou séries distintas. Não alterei nenhuma para evitar juntar obrigações.');
+    if (mesmo.some(x=>integracaoDe(x))) return falha('Há lançamento integrado com esse nome. Não alterei nenhum.');
+    C.regrasRecorrencia = C.regrasRecorrencia || {};
+    C.regrasRecorrencia[chave] = modo;
+    const serie = l.serieId || 's' + Date.now().toString(36) + '-' + l.n;
+    const ativo = modo==='mensal' || modo==='parcelada';
+    const meses = (data) => { const [a,m]=data.slice(0,7).split('-').map(Number), [aa,mm]=mes.split('-').map(Number);return (a-aa)*12+m-mm; };
+    const retirar = new Set();
+    for (const x of mesmo) {
+      const idx = pn + meses(x.data);
+      const fora = !ativo || (modo==='parcelada' && idx>pt);
+      // Só retirar previsões não pagas, nunca um pagamento ou uma fatura recebida.
+      if (fora && x!==l && x.estimado && !x.pago && !x.conciliado && !x.daFatura) { retirar.add(x); continue; }
+      x.fixo = ativo && !fora;
+      x.serieId = serie; x.diaFixo = l.diaFixo || l.diaConta || Number(l.data.slice(8));
+      x.repeticaoInferida = false;
+      if (modo==='parcelada' && !fora) { x.parcelaNumero=idx; x.parcelaTotal=pt; }
+      else { delete x.parcelaNumero; delete x.parcelaTotal; }
+    }
+    if (!ativo) {
+      // Desativar também o gerador que poderia recriar uma série a partir de mês anterior.
+      for (const x of C.lanc) if (chaveRec(x)===chave && x.serieId===serie) x.fixo=false;
+    }
+    if (retirar.size) C.lanc=C.lanc.filter(x=>!retirar.has(x));
+    gerarFixos(hoje); salvarEstado();
+    return {ok:true,texto:ativo ? (modo==='parcelada' ? 'Parcelamento configurado.' : 'Conta repetirá todo mês até você encerrar.') : 'Recorrência encerrada. Histórico e a conta selecionada preservados; previsões futuras retiradas.'};
+  }
+  function apagarLancamento(n) {
+    const l=achar(n); if (!l) return {ok:false,texto:'Conta não encontrada.'};
+    if (integracaoDe(l)) return {ok:false,texto:'Conta integrada: não pode ser apagada manualmente.'};
+    if (l.pago || l.conciliado) return {ok:false,texto:'Lançamento pago: preserve o histórico.'};
+    C.lanc=C.lanc.filter(x=>x!==l); salvarEstado();
+    return {ok:true,texto:'Apaguei somente esta ocorrência de '+l.nome+'. Para parar os próximos meses, encerre a recorrência.'};
+  }
+  function registrarIntegrada(chave, nome, valor, venc) {
+    const empresa=require('./contas-busca').EMPRESAS[chave];
+    if(!empresa || !Number.isFinite(valor) || valor<=0 || !/^\d{4}-\d{2}-\d{2}$/.test(venc)) return null;
+    let l=C.lanc.find(x=>x.tipo==='despesa' && x.data.slice(0,7)===venc.slice(0,7) && empresa.nome.test(norm(x.nome)));
+    if(!l) {
+      l={id:'c'+Date.now().toString(36)+(C.seq+1),n:++C.seq,tipo:'despesa',nome,valor,data:venc,pago:false,daFatura:true,integracao:chave,serieId:null,fixo:false};
+      C.lanc.push(l); salvarEstado();
+    }
+    return l;
   }
   function marcar(n, pago) {
     const l = achar(n); if (!l) return '';
@@ -679,13 +751,12 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     }
     if ((m = t.match(/^apagar conta (\d+)$/))) {
       const l = achar(m[1]); if (!l) return null;
-      C.lanc = C.lanc.filter((x) => x !== l); salvarEstado();
-      return `🗑️ Apaguei a nº ${l.n} (${l.nome}, ${brl(l.valor)}). Só esta; as dos outros meses da série ficam.`;
+      return apagarLancamento(l.n).texto;
     }
     return null;
   }
 
-  return { doPainel, contasEmAberto, projecao, textoProjecao, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
+  return { configurarRecorrencia, apagarLancamento, registrarIntegrada, doPainel, contasEmAberto, projecao, textoProjecao, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
 }
 
 module.exports = { criarContas, lerFaturaCelesc };

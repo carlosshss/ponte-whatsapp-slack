@@ -8493,3 +8493,26 @@ test('painel Hoje: saldo livre em conta exclui reservas, compromissos e projeç�
   assert.equal(valor({guardado:2000,livre:1500}).valor,'Não disponível');
   assert.equal(valor({conta:100}).destino,'dinheiro/banco');
 });
+
+test('contas: gerir recorrência manual e parcelamento sem apagar histórico nem conta integrada',()=>{
+  const {criarContas}=require('./contas'); const h=new Date(2026,11,12);
+  const l=(n,nome,data,extra={})=>({n,id:'i'+n,tipo:'despesa',nome,valor:200,data,pago:false,...extra});
+  const estado={contas:{lanc:[l(1,'Claudio','2026-11-11',{pago:true}),l(2,'Claudio','2026-12-11',{pago:true}),l(3,'Agua','2026-12-11'),l(4,'Financiamento','2026-12-11')] }};
+  const c=criarContas({estado,salvarEstado(){}});
+  let d=c.doPainel(h), jan=d.proximo.contas.find(x=>x.nome==='Claudio');
+  assert.equal(jan.recorrencia.modo,'inferida');
+  assert.equal(c.configurarRecorrencia(jan.n,'mensal',null,null,h).ok,true);
+  assert.equal(c.doPainel(h).proximo.contas.find(x=>x.nome==='Claudio').recorrencia.modo,'mensal');
+  assert.equal(c.configurarRecorrencia(jan.n,'encerrada',null,null,h).ok,true);
+  assert.equal(c.apagarLancamento(jan.n).ok,true);
+  assert.equal(c.doPainel(new Date(2027,0,12)).proximo.contas.some(x=>x.nome==='Claudio'),false);
+  assert.ok(estado.contas.lanc.find(x=>x.n===2).pago);
+  assert.equal(c.apagarLancamento(3).ok,false);
+  assert.equal(c.configurarRecorrencia(3,'avulsa',null,null,h).ok,false);
+  assert.equal(c.configurarRecorrencia(4,'parcelada',1,2,h).ok,true);
+  assert.equal(c.doPainel(h).proximo.contas.find(x=>x.nome==='Financiamento').recorrencia.parcelaNumero,2);
+  assert.equal(c.doPainel(new Date(2027,0,12)).proximo.contas.some(x=>x.nome==='Financiamento'),false);
+  const f=c.registrarIntegrada('internet','Internet',150,'2027-01-11');
+  assert.ok(f);assert.equal(c.apagarLancamento(f.n).ok,false);
+  assert.equal(c.registrarIntegrada('internet','Internet',150,'2027-01-11').n,f.n);
+});

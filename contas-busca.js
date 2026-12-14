@@ -285,13 +285,15 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
    * Devolve o aviso, ou null se já era conhecida (ou se a unidade não é desta casa).
    */
   function registrar(k, f, origem, texto = '') {
-    const r = reg(k), comp = f.venc.slice(0, 7), c = chegadaDe(k, comp), l = contaDoMes(k, comp);
+    const r = reg(k), comp = f.venc.slice(0, 7), c = chegadaDe(k, comp); let l = contaDoMes(k, comp);
     if (!unidadeConfere(k, texto)) { log(`busca: conta de ${k} de outra unidade, não mexi`); return null; }
     const prox = f.proxima || (f.emissao ? maisUmMes(f.emissao) : null);
     if (prox && prox > (r.proxima || '')) { r.proxima = prox; r.tentativas = 0; salvarEstado(); }
     if (c && c.venc === f.venc && Math.abs(c.valor - f.valor) < 0.005 && (c.codigo || c.pix || !(f.codigo || f.pix))) return null;
     if (!prox && (!r.proxima || r.proxima <= diaISO())) r.proxima = maisUmMes(diaISO()); // sem data na fatura: daqui a um mês
     r.tentativas = 0;
+    if (!l) l = contas?.registrarIntegrada?.(k, EMPRESAS[k].conta, f.valor, f.venc) || null;
+    if (l) l.integracao = k;
     // uma fatura por competência: a de outro mês não sobrescreve esta, e a mais nova é a de referência
     r.chegadas = r.chegadas || {};
     r.chegadas[comp] = { valor: f.valor, venc: f.venc, codigo: f.codigo, pix: f.pix, em: Date.now(), conciliada: !!l, conta: l ? l.n : null, pago: !!(l && l.pago) };

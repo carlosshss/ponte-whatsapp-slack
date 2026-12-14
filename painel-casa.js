@@ -170,7 +170,8 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       case 'pagar': return r(contas && contas.marcar(id, true));
       case 'naoPagar': return r(contas && contas.marcar(id, false));
       case 'novaConta': return contas ? contas.nova({ tipo: c.tipo, nome, valor: c.valor, dia: c.dia, repete: c.repete === true }) : r('');
-      case 'apagarConta': return r(contas && contas.comando('apagar conta ' + id));
+      case 'apagarConta': return contas ? contas.apagarLancamento(id) : r('');
+      case 'recorrenciaConta': return contas ? contas.configurarRecorrencia(id, c.modo, c.numero, c.total) : r('');
       case 'pedirConta': {
         if (!busca) return r('');
         const pedir = busca.pedirPeloPainel ? busca.pedirPeloPainel(nome) : busca.comando('pedir conta: ' + nome);
