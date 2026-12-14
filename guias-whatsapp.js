@@ -8,7 +8,8 @@ const REDIRECIONAR_MELHORIAS = '🛠️ As melhorias ficam no grupo *Meu* e no p
 const normal = t => normalizarOpcao(t).replace(/[?!.]+$/, '').trim();
 function melhoriaRestrita(texto, origem) {
   return typeof origem === 'string' && origem.startsWith('avisos:') &&
-    /^(?:melhorias?|fazer|aplicar|descartar|pensar)(?:\s|$)/.test(normal(texto));
+    (/^(?:melhorias?|fazer|aplicar|descartar|pensar)(?:\s|$)/.test(normal(texto)) ||
+      /^(?:mudar|feita|concluida|aplicada) \d+$|^reiniciar depois$|^(?:pode |quero |manda )?(?:aplicar?|faz(?:er)?|faca) (?:essa |esta |a )?melhoria$|^(?:pode )?aplicar?(?: essa| esta| isso)?$/.test(normal(texto)));
 }
 function guia(area, { privado = false, operacoes = false } = {}) {
   if (area === 'documentos') {
