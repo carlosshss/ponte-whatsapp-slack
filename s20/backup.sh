@@ -25,6 +25,7 @@ ARQUIVOS="estado.json estado.json.valido config.json agenda.json documentos.json
 PASTAS="cofre relatorios documentos-recebidos webhook"
 STAGE=""
 LOCKDIR=""
+SAIDA_TEMP=""
 DIAS_DADOS=14
 SESSOES=2
 MODO="fazer"
@@ -35,7 +36,10 @@ Backup diário da ponte no próprio celular.
   sh s20/backup.sh            faz o backup do dia e apaga os antigos
   sh s20/backup.sh --listar   mostra o que faria, sem gravar nada
   sh s20/backup.sh --verificar AAAA-MM-DD   confere o backup em uma pasta isolada
-  sh s20/backup.sh --exportar-cifrado AAAA-MM-DD   gera uma cópia GPG local
+  sh s20/backup.sh --exportar-cifrado AAAA-MM-DD [PASTA]   gera uma cópia GPG verificada
+  sh s20/backup.sh --verificar-sessao AAAA-MM-DD   confere a sessão sem ativá-la
+  sh s20/backup.sh --preparar-sessao AAAA-MM-DD PASTA   extrai a sessão em pasta isolada
+  sh s20/backup.sh --exportar-sessao-cifrada AAAA-MM-DD [PASTA]   gera a cópia GPG da sessão
 Salva estado, config, agenda, documentos, aprendizado, segredos, senha do painel e cofre/.
 Mantém 14 dias. Aos domingos guarda também a sessão do WhatsApp (as 2 últimas).
 FIM
@@ -48,6 +52,7 @@ log() {
 
 # ---------------------------------------------------------------- trava
 limpar() {
+  if [ -n "$SAIDA_TEMP" ]; then rm -f -- "$SAIDA_TEMP"; fi
   if [ -n "$STAGE" ]; then rm -rf -- "$STAGE"; fi
   if [ -n "$LOCKDIR" ]; then rm -f -- "$LOCKDIR/pid"; rmdir "$LOCKDIR"; fi
 }
@@ -168,13 +173,27 @@ validar_data() {
   esac
 }
 
+# Aceita somente arquivos comuns e diretórios dentro do primeiro componente esperado.
+conferir_membros() {
+  fonte="$1"
+  prefixo="$2"
+  tar -tzf "$fonte" --quoting-style=escape > "$STAGE/membros" &&
+    tar -tvzf "$fonte" --quoting-style=escape > "$STAGE/tipos" &&
+    awk -v raiz="$prefixo" '
+      index($0, raiz "/") != 1 || $0 ~ /(^|\/)\.\.(\/|$)/ || index($0, "\\") { exit 1 }
+      END { if (!NR) exit 1 }
+    ' "$STAGE/membros" &&
+    awk '!/^[-d]/ { exit 1 } END { if (!NR) exit 1 }' "$STAGE/tipos"
+}
+
 verificar() {
   data="$1"
   validar_data "$data" || return 1
   arquivo="$DADOS/$data.tar.gz"
   [ -f "$arquivo" ] || return 1
   STAGE="$(mktemp -d "$DADOS/.verificacao.XXXXXX")" || return 1
-  if ! tar --no-same-owner --no-same-permissions -xzf "$arquivo" -C "$STAGE"; then return 1; fi
+  if ! conferir_membros "$arquivo" "$data" ||
+     ! tar --no-same-owner --no-same-permissions -xzf "$arquivo" -C "$STAGE"; then return 1; fi
   if ! (cd "$STAGE/$data" && sha256sum -c --status SHA256SUMS); then
     printf 'Falha de integridade do backup %s.\n' "$data" >&2
     return 1
@@ -182,14 +201,43 @@ verificar() {
   printf 'Backup %s extraído e conferido em pasta isolada.\n' "$data"
 }
 
-exportar_cifrado() {
-  data="$1"
-  verificar "$data" || return 1
+cifrar_copia() {
+  origem="$1"
+  pasta="$2"
+  [ -d "$pasta" ] || { printf 'Pasta de destino indisponível.\n' >&2; return 1; }
   command -v gpg >/dev/null 2>&1 || { printf 'Instale GnuPG para cifrar a cópia.\n' >&2; return 1; }
-  saida="$DADOS/$data.tar.gz.gpg"
-  gpg --symmetric --cipher-algo AES256 --output "$STAGE/copia.gpg" "$DADOS/$data.tar.gz" || return 1
-  mv -f -- "$STAGE/copia.gpg" "$saida" || return 1
-  printf 'Cópia cifrada salva localmente em %s.\n' "$saida"
+  saida="$pasta/${origem##*/}.gpg"
+  SAIDA_TEMP="$(mktemp "$pasta/.ponte-cifra.XXXXXX")" || return 1
+  gpg --symmetric --cipher-algo AES256 --output - "$origem" > "$SAIDA_TEMP" || return 1
+  gpg --output "$STAGE/conferencia.tar.gz" --decrypt "$SAIDA_TEMP" || return 1
+  cmp -s "$STAGE/conferencia.tar.gz" "$origem" || return 1
+  rm -f -- "$STAGE/conferencia.tar.gz"
+  mv -f -- "$SAIDA_TEMP" "$saida" || return 1
+  SAIDA_TEMP=""
+  printf 'Cópia cifrada conferida em %s.\n' "$saida"
+}
+
+conferir_sessao() {
+  data="$1"
+  validar_data "$data" || return 1
+  arquivo="$SESSAO_BACKUP/sessao-$data.tar.gz"
+  [ -f "$arquivo" ] || return 1
+  STAGE="$(mktemp -d "$SESSAO_BACKUP/.verificacao.XXXXXX")" || return 1
+  conferir_membros "$arquivo" ".sessao-whatsapp" &&
+    tar --no-same-owner --no-same-permissions -xzf "$arquivo" -C "$STAGE" &&
+    [ -d "$STAGE/.sessao-whatsapp/session" ] &&
+    [ -n "$(find "$STAGE/.sessao-whatsapp/session" -type f -print -quit)" ] || return 1
+  printf 'Backup de sessão %s extraído e conferido em pasta isolada.\n' "$data"
+}
+
+preparar_sessao() {
+  [ -d "$2" ] && conferir_sessao "$1" || return 1
+  destino="$(mktemp -d "$2/ponte-sessao.XXXXXX")" || return 1
+  if ! cp -R -- "$STAGE/.sessao-whatsapp" "$destino/"; then
+    rm -rf -- "$destino"
+    return 1
+  fi
+  printf 'Sessão disponível para recuperação manual em %s.\n' "$destino"
 }
 
 # ---------------------------------------------------------------- sessão
@@ -211,6 +259,7 @@ fazer_sessao() {
   log "sessão: compactando .sessao-whatsapp sem os caches..."
   # --exclude sem barra casa o nome em qualquer profundidade (GNU tar, o do Termux)
   if tar \
+    --exclude='Singleton*' \
     --exclude='Cache' \
     --exclude='Code Cache' \
     --exclude='GPUCache' \
@@ -328,10 +377,26 @@ listar() {
 # ---------------------------------------------------------------- principal
 case "${1:-}" in
   --listar) MODO="listar" ;;
-  --verificar|--exportar-cifrado)
+  --verificar|--verificar-sessao)
     [ "$#" -eq 2 ] || { uso; exit 2; }
     pegar_lock
-    if [ "$1" = "--verificar" ]; then verificar "$2"; else exportar_cifrado "$2"; fi
+    if [ "$1" = "--verificar" ]; then verificar "$2"; else conferir_sessao "$2"; fi
+    exit "$?"
+    ;;
+  --exportar-cifrado|--exportar-sessao-cifrada)
+    [ "$#" -ge 2 ] && [ "$#" -le 3 ] || { uso; exit 2; }
+    pegar_lock
+    if [ "$1" = "--exportar-cifrado" ]; then
+      verificar "$2" && cifrar_copia "$DADOS/$2.tar.gz" "${3:-$DADOS}"
+    else
+      conferir_sessao "$2" && cifrar_copia "$SESSAO_BACKUP/sessao-$2.tar.gz" "${3:-$SESSAO_BACKUP}"
+    fi
+    exit "$?"
+    ;;
+  --preparar-sessao)
+    [ "$#" -eq 3 ] || { uso; exit 2; }
+    pegar_lock
+    preparar_sessao "$2" "$3"
     exit "$?"
     ;;
   -h|--ajuda|--help) uso; exit 0 ;;

@@ -104,23 +104,21 @@ O que é salvo:
 
    Restaure somente os arquivos necessários depois de conferir a pasta extraída e preservar a versão atual. Ao usar um `config.json` ou `estado.json` antigo, revise os contatos e canais que mudaram desde o dia do backup.
 
-   Para preparar uma cópia externa, gere primeiro o arquivo cifrado com `sh s20/backup.sh --exportar-cifrado AAAA-MM-DD`. O arquivo fica no celular. Guarde a senha de restauração em outro local.
-4. **Sessão do WhatsApp** (para não pedir QR) — com o Termux parado (passo 1), guarde a sessão atual e extraia a do backup:
+   Para gravar a cópia cifrada em uma pasta externa já montada, use `sh s20/backup.sh --exportar-cifrado AAAA-MM-DD PASTA`. A rotina usa GnuPG, decifra para conferência e só então instala a cópia final. Guarde a senha em outro local.
+4. **Sessão do WhatsApp**. Valide a sessão escolhida e prepare a extração separadamente.
 
    ```bash
-   cd ~/ponte
-   mv .sessao-whatsapp .sessao-whatsapp.antiga      # nunca apague: é a chave da conta
-   tar -xzf backup-sessao/sessao-2026-12-13.tar.gz  # devolve .sessao-whatsapp/
+   sh s20/backup.sh --verificar-sessao AAAA-MM-DD
+   sh s20/backup.sh --preparar-sessao AAAA-MM-DD PASTA
    ```
 
-   Suba de novo com `bash s20/iniciar.sh`. Se pedir QR, o backup não serviu: pare, devolva a
-   antiga (`mv .sessao-whatsapp .sessao-whatsapp.ruim && mv .sessao-whatsapp.antiga .sessao-whatsapp`)
-   e suba outra vez.
+   O comando informa a pasta onde extraiu `.sessao-whatsapp`. Para salvar a sessão cifrada em outro dispositivo montado, use `sh s20/backup.sh --exportar-sessao-cifrada AAAA-MM-DD PASTA`.
+   Com a estação parada, preserve a sessão atual antes de instalar a extraída. Se a estação pedir QR depois de reiniciar, pare a estação e volte à sessão preservada.
 5. **Confira** o `/status` e os logs (`bash s20/ver_log.sh`); se o backup era de outro dia, o WhatsApp pode demorar a sincronizar as mensagens.
 
 **Importante**:
 
-- O backup é no **mesmo aparelho**: protege de apagar sem querer, de atualização ruim e de arquivo corrompido — não de perder ou quebrar o celular. De vez em quando copie um `.tar.gz` para o notebook (`scp`) e apague a cópia do celular.
+- O backup é no **mesmo aparelho**: protege de apagar sem querer, de atualização ruim e de arquivo corrompido — não de perder ou quebrar o celular. Guarde uma cópia `.tar.gz.gpg` em outro dispositivo.
 - O backup automático da sessão pode rodar com o WhatsApp (Chromium) aberto, e aí a cópia pega arquivos no meio da escrita. Para um backup de sessão limpo, rode `sh s20/backup.sh` num domingo com a estação parada (ou depois de `bash s20/parar.sh` + fechar o zap).
 - Dentro de `backup-dados/` vão `segredos.json`, `painel-senha.json` e o `cofre/`: trate como segredo. A pasta já está no `.gitignore`; não commite.
 - A sessão é grande (centenas de MB); o `.tar.gz` sem caches ocupa bem menos, mas ainda pesa. Se o celular estiver sem espaço, o log avisa que a compactação falhou e o backup de dados continua valendo.

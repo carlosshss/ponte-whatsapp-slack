@@ -5,9 +5,9 @@ Base no GitHub em `f20e8b6`. Os commits desse ponto já incluem alterações de 
 ## Estado, segurança e ingestão
 
 - M04: limite global e por origem no login, verificação scrypt assíncrona com concorrência limitada, revogação ao mudar a senha e proteção CSRF na saída.
-- M05: validação compatível com o estado anterior, cópia da última versão válida e gravação sincronizada. Estado ilegível suspende a partida para evitar efeitos com dados incompletos.
+- M05: validação compatível com o estado anterior, cópia da última versão válida e gravação sincronizada. Estado ilegível abre o diagnóstico local em modo degradado e suspende as integrações.
 - M14: novas gravações de credenciais exigem `PONTE_SENHA`. A migração dos arquivos existentes continua explícita por `node cripto.js proteger`.
-- M22: o receptor confirma somente após gravar o evento. Identificadores da Pluggy ou hashes de conteúdo deduplicam entradas. Consumidores usam `chaveIdempotencia` para deduplicar efeitos entre a execução e a gravação do resultado. O receptor permanece com a implantação atual, sem ativação pública.
+- M22: o receptor confirma somente após gravar o evento. Identificadores da Pluggy ou hashes de conteúdo deduplicam entradas. Consumidores usam `chaveIdempotencia` para deduplicar efeitos entre a execução e a gravação do resultado. Com o segredo configurado, eventos assinados de transações solicitam a leitura bancária persistida. O receptor escuta no loopback.
 
 Com a ponte parada, `node estado-disco.js verificar` valida as duas versões de estado. `node estado-disco.js recuperar --ponte-parada` instala a última versão válida e guarda o arquivo anterior antes da troca.
 
@@ -23,7 +23,7 @@ Para a validação posterior, usar os dois números com texto e áudio, alternar
 
 ## Busca e caixa de notificações
 
-- M17: busca com filtros por área, ordenação e páginas. Gastos, contas, agenda e melhorias abrem o lançamento selecionado. Os demais resultados aplicam filtros à lista de origem quando há filtro disponível.
+- M17: busca com filtros por área, ordenação e páginas. Gastos, contas, agenda, melhorias, atendimentos, encomendas, pedidos e documentos abrem o registro selecionado. Produtos e histórico de notificações aplicam filtros à lista de origem.
 - W07/M15: vínculo do LID com o número principal e o número de avisos. O painel separa a situação do transporte das ações locais de ler, adiar, resolver e arquivar. A busca e o histórico usam metadados operacionais, sem o corpo da mensagem.
 
 ## Resposta e processamento de mídia
@@ -46,7 +46,7 @@ Para a validação posterior, usar os dois números com texto e áudio, alternar
 
 | Plataforma | Pesquisa da Ponte | Compra |
 | --- | --- | --- |
-| Mercado Livre | Link oficial e anúncios já acompanhados, quando encontrados | Site do marketplace |
+| Mercado Livre | Link oficial, anúncios acompanhados e consulta de preço e situação do anúncio por API quando configurada | Site do marketplace |
 | Amazon Brasil | Link oficial e anúncios já acompanhados, quando encontrados | Site do marketplace |
 | Shopee | Link oficial e anúncios já acompanhados, quando encontrados | Site do marketplace |
 | Google Shopping | Pesquisa de produtos | Encaminha à loja vendedora |
@@ -57,13 +57,13 @@ As quatro pesquisas usam as páginas oficiais e o estoque de ofertas observado p
 
 - Uma revisão registra uma cópia do carrinho. A confirmação vale por dez minutos naquela sessão ou conversa e exige a mesma revisão de carrinho e oferta.
 - O checkout assistido fornece links oficiais. O pagamento e a confirmação do marketplace ocorrem no site escolhido.
-- O painel anota o número do pedido informado pelo dono, acompanha código dos Correios e registra recebimento, devolução ou reembolso declarados. Conferência pelo marketplace, conciliação bancária e baixa no estoque exigem as respectivas fontes.
+- O painel anota o número do pedido informado pelo dono, acompanha código dos Correios e registra recebimento, devolução ou reembolso declarados. A conciliação usa data e valor do comprovante para localizar candidatos de banco, nota e estorno. O registro da entrega pode somar ao estoque a quantidade recebida dos itens identificados.
 
 ## Rotinas, IA e backup
 
 - M10/M21: banco e contas têm fila compartilhada e executam com o WhatsApp fora. Busca que depende de atendimento aguarda o canal. O painel exibe última e próxima execução.
 - M11: o prazo da reserva inclui chamadas, continuações e espera entre tentativas. Chamadas de produção sinalizam saída incompleta. A telemetria coleta latência e tokens quando informados pelo provedor.
-- M13: o backup de dados prepara e valida o arquivo antes da troca, inclui manifesto SHA-256 e permite validar a restauração num diretório isolado. A exportação GPG gera uma cópia cifrada no dispositivo.
+- M13: o backup de dados prepara e valida o arquivo antes da troca, inclui manifesto SHA-256 e permite validar a restauração num diretório isolado. A exportação GPG confere a cifra e aceita uma pasta externa selecionada. A sessão do WhatsApp pode ser verificada e preparada em uma pasta isolada.
 - C18: verificação HTTP de páginas de ofertas aceita HTTPS público, fixa os endereços validados durante a conexão e verifica cada redirecionamento.
 
 ## Integrações e diagnóstico
@@ -75,18 +75,27 @@ As quatro pesquisas usam as páginas oficiais e o estoque de ofertas observado p
 ## Autorizações e memória
 
 - M09: autorizações de exclusão no número de avisos persistem cifradas com PONTE_SENHA. A confirmação é consumida no disco antes da execução. O canal e a revisão do registro continuam vinculados.
-- M08: preferências explícitas do chat do painel ficam cifradas, com inclusão, edição e remoção. Os três motores de chat recebem até três preferências relacionadas a palavras do pedido atual.
+- M08: preferências explícitas ficam cifradas e podem ser editadas por perfil e canal. Os três motores de chat recebem até três preferências relacionadas a palavras do pedido atual.
 
 ## Ações de rotina e segurança
 
 - M04: segundo fator TOTP opcional configurado por `PONTE_PAINEL_TOTP` no S20. A senha e o código usam o mesmo controle de tentativas. Um código aceito tem uso único enquanto o painel está em execução.
-- M06: pedidos em fila no WhatsApp podem ser cancelados pela Central de tarefas. Se a execução já começou, a tela devolve a situação atual da fila.
+- M06: a Central de tarefas pode cancelar pedidos em fila e leituras que ainda aceitam interrupção. Tarefas da agenda, contas, atendimentos, encomendas e compras abrem seu registro de origem.
 - M18: a preferência `gastos-parecidos` mostra em Hoje lançamentos bancários distintos com o mesmo valor, data, cartão e estabelecimento. Os atalhos abrem os lançamentos para conferência, sem dar baixa nem mudar a classificação.
 
 ## Conferência de compras externas
 
 - C13: o painel pode consultar o Gmail já autorizado e sugerir compras externas a partir de cabeçalhos autenticados de marketplaces. Para registrar a compra, o usuário escolhe a sugestão. Números repetidos são deduplicados por loja. A operação não lê corpos ou anexos.
 - C14/C17: a ponte acompanha estados declarados pelo usuário. O rastreio usa link oficial dos Correios quando há código informado. A conferência de entrega, devolução e reembolso continua nas respectivas lojas.
+
+## Operação adicionada nesta rodada
+
+- No WhatsApp de origem, `pedido Wn` informa a situação, `cancelar pedido Wn` interrompe uma leitura ainda cancelável e `retomar pedido Wn` reabre uma leitura pendente. A cópia cifrada expira após 24 horas. `PONTE_SENHA` habilita a guarda temporária.
+- Arquivos do cofre, agendamentos externos e encerramentos solicitados ao agente usam confirmação vinculada ao canal e à operação. O painel pede reautenticação para retomar atendimento, liberar checkout, reiniciar e iniciar ou decidir uma publicação.
+- A agenda exibe lista, semana e mês. Lembretes locais podem repetir por dia, semana, mês ou ano. Os avisos selecionados aguardam o fim do horário de silêncio. O painel confirma entrega pelo número de avisos quando recebe o recibo do WhatsApp.
+- `PONTE_PLUGGY_WEBHOOK_SECRET` habilita a escuta local na porta 3996. Configure o token de rota de `webhook/token.txt` no encaminhamento. As consultas bancárias continuam dentro da janela de leitura configurada na Ponte.
+- A ordem dos provedores e os limites diários de chamadas podem ser configurados pelas variáveis no `.env.exemplo`. Os limites incluem novas tentativas e continuações.
+- Para consultar anúncios do Mercado Livre por API, o armazenamento de credenciais aceita `mercadoLivre.accessToken`. A opção aparece nos anúncios acompanhados cujo identificador de item esteja na URL. A pesquisa assistida e os links de pós-venda continuam disponíveis nos marketplaces.
 
 ## Cobertura e pendências de validação
 
@@ -97,8 +106,8 @@ As quatro pesquisas usam as páginas oficiais e o estoque de ofertas observado p
 | W09–W10 e M20 | Os dados de desempenho são coletados pelo produto. A suíte e as jornadas reais no S20 e no iPhone ficaram para a etapa de testes. |
 | M01, M02, M03, M06, M15, M17 e M24 | Telas e ações ampliadas. A biblioteca mantém metadados autorizados e a proteção atual de documentos e relatórios privados. |
 | M04, M05, M10–M14, M16, M18, M19, M21 e M22 | Login, estado, rotinas, ingestão e observabilidade modularizados. Instalação, integração e recuperação reais no S20 ainda precisam de validação. |
-| M07 e C01–C18 | Comparação e checkout assistidos, carrinho e histórico manual ou sugerido pelo Gmail. APIs de checkout e pós-venda, conciliação bancária automática de pedidos e homologação de marketplaces seguem pendentes. |
-| M08 e M25 | Preferências cifradas no chat do painel e registro de entregas. A sincronização de memória entre todos os perfis e canais segue pendente. |
+| M07 e C01–C18 | Comparação e checkout assistidos, carrinho e histórico manual ou sugerido pelo Gmail. Conciliação guiada de pagamentos, notas e estornos. APIs de compra e pós-venda e homologação de marketplaces dependem do acesso oferecido por cada plataforma. |
+| M08 e M25 | Preferências cifradas por perfil para painel, número de avisos e grupo Meu. Recibos de entrega quando informados pelo WhatsApp. |
 
 ## Jornadas e conferência no dispositivo
 
