@@ -93,6 +93,22 @@ const ORDINAIS = ['primeiro', 'segundo', 'terceiro', 'quarto', 'quinto', 'sexto'
 
 function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => new Date() } = {}) {
   const contextos = new Map();
+  // Apenas tempos de processamento local, separados por origem. Não guardamos texto ou valores.
+  const metricas = new Map();
+  const relogio = () => require('node:perf_hooks').performance.now();
+  function medir(origem, duracao) {
+    if (!origem) return;
+    const amostras = metricas.get(origem) || [];
+    amostras.push(Math.max(0,duracao));
+    if(amostras.length>200)amostras.shift();
+    metricas.delete(origem); metricas.set(origem,amostras);
+    if(metricas.size>20)metricas.delete(metricas.keys().next().value);
+  }
+  function resumoMetricas(origem) {
+    const a=[...(metricas.get(origem)||[])].sort((x,y)=>x-y);
+    const p95=a.length?Math.ceil(a[Math.ceil(a.length*.95)-1]):null;
+    return '*Desempenho de consultas locais*\n'+(p95===null?'Sem amostras desta conversa.':`${a.length} amostra(s) · P95 ${p95} ms de processamento local.`)+'\nNão inclui transporte, fila, IA ou recibo de leitura; não comprova a meta de 2 s de ponta a ponta. Amostras em memória (até 200 por conversa).';
+  }
   const TTL = 10 * 60000, MAX_ITENS = 200;
   function obter(origem, em) {
     if (!origem) return null;
@@ -264,7 +280,7 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
     guardar(linhas);
     return '*Contas em aberto — '+intervalo+'*\n'+(completo?dinheiro(itens.reduce((s,i)=>s+centavos(i.valor),0)/100):'Total indisponível')+' · '+itens.length+' registro(s).\n'+(linhas.slice(0, 8).map((i) => '• ' + i.resumo).join('\n')||'Nenhuma conta listada nesse período.')+(itens.length>8?'\n+'+(itens.length-8)+' registros.':'')+'\n_Lista do módulo de contas; faturas e financiamentos podem aparecer em separado._'+dica(itens);
   }
-  function consultar(texto,origem=null) {
+  function consultarInterna(texto,origem=null) {
     const h=agora();
     const partes=interpretarComposto(texto);
     if(!partes){
@@ -291,6 +307,15 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
     }
     return '*Consultas solicitadas*\n\n'+respostas.join('\n\n────────\n\n')+
       '\n\nPara retornar a outro assunto: *consultas recentes*.';
+  }
+  function consultar(texto,origem=null) {
+    const t=limpar(texto);
+    if (/^(?:desempenho|metricas) (?:das )?consultas(?: locais)?$/.test(t)) return resumoMetricas(origem);
+    if (/^(nova conversa|limpar contexto|esquecer conversa)$/.test(t)) metricas.delete(origem);
+    const inicio=relogio();
+    const resposta=consultarInterna(texto,origem);
+    if(resposta!==null && resposta!==undefined)medir(origem,relogio()-inicio);
+    return resposta;
   }
   return {consultar};
 }
