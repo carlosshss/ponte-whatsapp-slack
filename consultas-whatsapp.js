@@ -11,7 +11,7 @@ const centavos = v => (typeof v === 'number' || (typeof v === 'string' && /^-?\d
   Number.isFinite(Number(v)) && Number.isSafeInteger(Math.round(Number(v)*100)) ? Math.round(Number(v)*100) : null;
 // normalizarOpcao converte barras em espaços; as datas exigem um prefixo explícito.
 const DATA = '\\d{1,2} \\d{1,2}(?: \\d{4})?';
-const P = '(hoje|ontem|anteontem|amanha|(?:essa|esta|nesta|nessa) semana|semana passada|proxima semana|(?:essa|esta|nessa|nesta) quinzena|(?:esse|este|neste|nesse|no) mes|mes passado|proximo mes|nos proximos (?:(?:\\d{1,3}|sete) )?dias|nos ultimos (?:(?:\\d{1,3}|sete) )?dias|ate hoje|(?:no )?dia '+DATA+'|de '+DATA+' a '+DATA+')';
+const P = '(hoje|ontem|anteontem|amanha|depois de amanha|restante do mes|restante da semana|(?:essa|esta|nesta|nessa) semana|semana passada|proxima semana|(?:essa|esta|nessa|nesta) quinzena|(?:esse|este|neste|nesse|no) mes|mes passado|proximo mes|nos proximos (?:(?:\\d{1,3}|sete) )?dias|nos ultimos (?:(?:\\d{1,3}|sete) )?dias|ate hoje|(?:no )?dia '+DATA+'|de '+DATA+' a '+DATA+')';
 function dataInformada(texto, ano) {
   const m = texto.match(/^(\d{1,2}) (\d{1,2})(?: (\d{4}))?$/);
   if (!m) return null;
@@ -27,6 +27,9 @@ function periodo(p,agora,tipo) {
   if(p==='ontem') de=ate=mais(h,-1);
   else if(p==='anteontem') de=ate=mais(h,-2);
   else if(p==='amanha') de=ate=mais(h,1);
+  else if(p==='depois de amanha') de=ate=mais(h,2);
+  else if(p==='restante do mes') ate=new Date(h.getFullYear(),h.getMonth()+1,0);
+  else if(p==='restante da semana') ate=mais(semana,6);
   else if (/^(?:no )?dia /.test(p)) {
     de=ate=dataInformada(p.replace(/^(?:no )?dia /,''),h.getFullYear());
     if (!de) return {invalido:true};
@@ -64,14 +67,16 @@ function interpretar(texto,ultimoTipo=null) {
     .replace(/\b(?:nos|durante os) ultimos sete dias\b/g,'nos ultimos 7 dias')
     .replace(/\b(?:na|durante a) semana atual\b/g,'essa semana')
     .replace(/\b(?:no|durante o) mes atual\b/g,'esse mes')
-    .replace(/\b(?:na|durante a) quinzena atual\b/g,'essa quinzena');
+    .replace(/\b(?:na|durante a) quinzena atual\b/g,'essa quinzena')
+    .replace(/\b(?:ate (?:o )?fim|no restante) (?:do|deste|desse) mes$/,'restante do mes')
+    .replace(/\b(?:ate (?:o )?fim|no restante) (?:da|desta|dessa) semana$/,'restante da semana');
   const regras=[
     ['gastos',new RegExp('^(?:quanto (?:eu )?(?:ja )?gastei|(?:meus |os )?gastos|quanto foi (?:o )?gasto|quanto (?:eu )?desembolsei) (?:de (?=hoje|ontem|anteontem))?'+P+'$')],
     ['agenda',new RegExp('^(?:o que (?:eu )?tenho (?:marcado|agendado|pra fazer|para fazer)|(?:minha )?agenda|(?:meus |os )?(?:compromissos|lembretes)|o que (?:tem|ha) marcado) (?:de (?=hoje|ontem|anteontem|amanha))?'+P+'$')],
     ['contas',new RegExp('^(?:o que (?:eu )?(?:tenho|devo|falta|preciso) (?:pra|para|de) pagar|o que vence|(?:contas|boletos|faturas) (?:a pagar|pra pagar|para pagar|pendentes|em aberto|que vencem)|(?:tem|ha) (?:alguma )?contas?(?: (?:pra pagar|a pagar|vencendo))?) '+P+'$')]
   ];
-  for(const [tipo,re] of regras) { const m=t.match(re); if(m)return {tipo,periodo:m[1]}; }
-  if (/^(?:quanto (?:eu )?(?:posso|consigo|da pra|da para) gastar(?: ate (?:o )?fim (?:do|deste|desse) mes)?|quanto (?:me )?sobra (?:no|este|esse) mes|quanto (?:eu )?tenho livre)$/.test(t)) return { tipo: 'livre' };
+  for(const [tipo,re] of regras) { const m=t.replace(/^e /,'').match(re); if(m)return {tipo,periodo:m[1]}; }
+  if (/^(?:quanto (?:eu )?(?:posso|consigo|da pra|da para) gastar(?: restante do mes)?|quanto (?:me )?sobra (?:no|este|esse) mes|quanto (?:eu )?tenho livre)$/.test(t)) return { tipo: 'livre' };
   if (/^(?:o que (?:esta |ta )?faltando (?:em casa|na casa|aqui em casa)|o que falta (?:em|na) casa|o que (?:preciso|tenho que) (?:repor|comprar) (?:pra|para) casa|lista de (?:compras|reposicao))$/.test(t)) return { tipo: 'reposicao' };
   const m=['gastos','contas','agenda'].includes(ultimoTipo)&&t.match(new RegExp('^(?:e )?'+P+'$'));
   return m?{tipo:ultimoTipo,periodo:m[1]}:null;
@@ -208,6 +213,13 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
           return item ? item.detalhe : 'Essa opção não está na página atual. Escreva *detalhes* para rever a lista.';
         }
       }
+    }
+    // Uma continuação temporal sem assunto não pode escolher silenciosamente
+    // entre várias consultas recentes, mesmo que uma delas seja a última.
+    const temporal = !consultaExplicita && interpretar(texto,'gastos') && !interpretar(texto);
+    if (temporal && grupo) {
+      const candidatos=[...grupo.consultas.keys()].filter(k=>['gastos','agenda','contas'].includes(k));
+      if (candidatos.length>1) return 'Qual assunto deseja consultar nesse período? '+candidatos.map(k=>'*'+k+'*').join(', ')+'. Escreva o assunto e o período, por exemplo *agenda amanhã*.';
     }
     const c = consultaExplicita || interpretar(texto, anterior?.tipo);
     if (!c) return null;
