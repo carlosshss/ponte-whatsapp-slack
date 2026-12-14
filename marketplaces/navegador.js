@@ -125,10 +125,10 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
   }
 
   /** Lê o anúncio agora (preço, vendedor, estoque) para revalidar antes de qualquer compra. */
-  async function lerAnuncio(loja, link) {
+  async function lerAnuncio(loja, link, { sinal = null } = {}) {
     const id = idExterno(link);
     if (!id || id.loja !== loja) throw erro('URL', 'Link não é de um anúncio desta loja.');
-    return comPagina(loja, {}, async (p) => {
+    return comPagina(loja, { sinal }, async (p) => {
       const bloqueio = await p.ir(link);
       if (bloqueio) return { loja, bloqueio };
       const atual = idExterno(await p.url());
