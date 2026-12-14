@@ -15,7 +15,7 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel 
     const em = agora();
     if (rotinas.some(j=>j.chave===chave)) throw new Error('Rotina duplicada: '+chave);
     const r = (historico[chave] ||= { proxima: em + atraso });
-    if (r.situacao === 'executando' || r.situacao === 'tempo excedido') {
+    if (r.situacao === 'executando' || r.situacao === 'tempo excedido' || r.situacao==='cancelamento solicitado') {
       r.situacao = 'interrompida';
       delete r.aguardaEncerramento;
       r.proxima = r.solicitacao ? em : em + atraso;
@@ -54,7 +54,8 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel 
     try {
       salvarEstado(true);
       limite = setTimeout(() => {
-        controlador.abort();
+        if (controlador.signal.aborted) return;
+        controlador.abort('prazo');
         r.situacao = 'tempo excedido';
         r.aguardaEncerramento = true; // não liberar fila enquanto a operação ainda pode produzir efeitos
         try { salvarEstado(true); } catch { log('! agendador: prazo excedido; registro indisponível'); }
@@ -68,8 +69,8 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel 
       else r.proxima = agora();
     } catch (e) {
       r.falhas = (r.falhas || 0) + 1;
-      r.situacao = controlador.signal.aborted ? 'tempo excedido' : 'falhou';
-      r.proxima = agora() + Math.min(intervalo, MINUTO * 2 ** Math.min(5, r.falhas - 1));
+      r.situacao = controlador.signal.reason==='cancelado' ? 'cancelada' : controlador.signal.aborted ? 'tempo excedido' : 'falhou';
+      r.proxima = controlador.signal.reason==='cancelado' ? agora()+intervalo : agora() + Math.min(intervalo, MINUTO * 2 ** Math.min(5, r.falhas - 1));
       log('! rotina ' + nome + ': ' + e.message);
     } finally {
       clearTimeout(limite);
@@ -100,6 +101,17 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel 
     }
   }
 
+  // Cancela a execução atual, não desabilita a programação periódica.
+  // Uma rotina que ignora AbortSignal mantém a vaga até realmente parar.
+  function cancelar(chave) {
+    const controle=controladores.get(chave),job=rotinas.find(j=>j.chave===chave);
+    if(!controle||controle.signal.aborted||!job)return false;
+    controle.abort('cancelado');
+    job.r.situacao='cancelamento solicitado';job.r.aguardaEncerramento=true;
+    try{salvarEstado(true);}catch{log('! agendador: cancelamento solicitado; registro indisponível');}
+    return true;
+  }
+
   function iniciar() {
     if (timer) return;
     timer = setInterval(tique, 5 * SEGUNDO);
@@ -110,7 +122,7 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel 
     return rotinas.map(({ nome, r: { eventos, solicitacao, ...r } }) => ({ nome, ...r, solicitada: !!solicitacao }));
   }
 
-  return { incluir, iniciar, listar, solicitar, tique };
+  return { incluir, iniciar, listar, solicitar, tique, cancelar };
 }
 
 module.exports = { criarAgendador };
