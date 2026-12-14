@@ -17,6 +17,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { gravarAtomico, sincronizarPasta } = require('./gravacao-atomica');
 
 const PORTA_PADRAO = 3996;
 const MAX_CORPO = 1024 * 1024;
@@ -27,7 +28,8 @@ function tokenDoBase(base) {
   try { const t = fs.readFileSync(arq, 'utf8').trim(); if (t) return t; } catch { /* ainda não existe */ }
   fs.mkdirSync(pasta, { recursive: true });
   const t = crypto.randomBytes(24).toString('hex');
-  fs.writeFileSync(arq, t + '\n', { mode: 0o600 });
+  try { gravarAtomico(arq, t + '\n', { somenteNovo: true }); }
+  catch (e) { if (e.code === 'EEXIST') return fs.readFileSync(arq, 'utf8').trim(); throw e; }
   return t;
 }
 
@@ -39,19 +41,92 @@ function assinaturaValida(cabecalho, corpoBruto, segredo) {
       if (i > 0) o[p.slice(0, i).trim()] = p.slice(i + 1).trim();
       return o;
     }, {});
-    if (!partes.t || !partes.v1) return false;
+    if (!/^\d{1,13}$/.test(partes.t) || !/^[a-f\d]{64}$/i.test(partes.v1)) return false;
     const esperado = crypto.createHmac('sha256', segredo).update(partes.t + '.' + corpoBruto).digest('hex');
     const a = Buffer.from(esperado, 'hex'), b = Buffer.from(partes.v1, 'hex');
     return a.length === b.length && crypto.timingSafeEqual(a, b);
   } catch { return false; }
 }
 
+function ordenarJSON(valor) {
+  if (Array.isArray(valor)) return valor.map(ordenarJSON);
+  if (!valor || typeof valor !== 'object') return valor;
+  return Object.fromEntries(Object.keys(valor).sort().map((k) => [k, ordenarJSON(valor[k])]));
+}
+
+function chaveRegistro(registro) {
+  const chave = registro.id ? ['id', registro.id] : ['corpo', ordenarJSON(registro.corpo)];
+  return crypto.createHash('sha256').update(JSON.stringify(chave)).digest('hex');
+}
+
 function criarReceptor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0.1', token = null, segredo = null, log = () => {}, aoEvento = null } = {}) {
   const pasta = path.join(base, 'webhook');
   const arquivo = path.join(pasta, 'eventos.jsonl');
-  fs.mkdirSync(pasta, { recursive: true });
+  const conclusoes = path.join(pasta, 'processados');
+  fs.mkdirSync(conclusoes, { recursive: true, mode: 0o700 });
   const chave = token || tokenDoBase(base);
-  let servidor = null, portaReal = 0, recebidos = 0;
+  const vistos = new Set();
+  const pendentes = new Map();
+  let servidor = null, portaReal = 0, recebidos = 0, timer, rodando, erroDiario = false;
+
+  function carregar() {
+    let dados;
+    try { dados = fs.readFileSync(arquivo); }
+    catch (e) { if (e.code === 'ENOENT') return; throw e; }
+    const fim = dados.lastIndexOf(10) + 1;
+    for (const linha of dados.subarray(0, fim).toString('utf8').split('\n')) {
+      if (!linha.trim()) continue;
+      const evento = JSON.parse(linha);
+      const id = chaveRegistro(evento);
+      vistos.add(id);
+      if (aoEvento && evento.chaveIdempotencia === id && !fs.existsSync(path.join(conclusoes, id))) {
+        pendentes.set(id, { evento, tentativas: 0, proxima: 0 });
+      }
+    }
+    if (fim < dados.length) {
+      const fd = fs.openSync(arquivo, 'r+');
+      try {
+        fs.ftruncateSync(fd, fim);
+        fs.fsyncSync(fd);
+      } finally { fs.closeSync(fd); }
+      log('webhook: registro incompleto recuperado');
+    }
+  }
+
+  function gravar(registro) {
+    const fd = fs.openSync(arquivo, 'a', 0o600);
+    try {
+      fs.writeFileSync(fd, JSON.stringify(registro) + '\n');
+      fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    sincronizarPasta(pasta);
+  }
+
+  function programar() {
+    if (!servidor?.listening || !aoEvento || rodando || !pendentes.size) return;
+    clearTimeout(timer);
+    const proxima = [...pendentes.values()].reduce((menor, p) => Math.min(menor, p.proxima), Infinity);
+    timer = setTimeout(() => {
+      timer = null;
+      rodando = processar().finally(() => { rodando = null; programar(); });
+    }, Math.max(0, proxima - Date.now()));
+    timer.unref();
+  }
+
+  async function processar() {
+    const p = [...pendentes.values()].find((v) => v.proxima <= Date.now());
+    if (!p) return;
+    const id = p.evento.chaveIdempotencia;
+    try {
+      await aoEvento(p.evento);
+      gravarAtomico(path.join(conclusoes, id), String(Date.now()) + '\n');
+      pendentes.delete(id);
+    } catch {
+      p.tentativas++;
+      p.proxima = Date.now() + Math.min(30 * 60000, 5000 * 2 ** Math.min(10, p.tentativas - 1));
+      log('! webhook: processamento pendente; nova tentativa programada');
+    }
+  }
 
   function responder(res, codigo, dados) {
     const corpo = JSON.stringify(dados);
@@ -59,46 +134,73 @@ function criarReceptor({ base = __dirname, porta = PORTA_PADRAO, host = '127.0.0
     res.end(corpo);
   }
 
-  function lerCorpo(req) {
-    return new Promise((ok, erro) => {
-      let n = 0; const partes = [];
-      req.on('data', (d) => { n += d.length; if (n > MAX_CORPO) { erro(new Error('corpo grande demais')); req.destroy(); } else partes.push(d); });
-      req.on('end', () => ok(Buffer.concat(partes).toString('utf8')));
-      req.on('error', erro);
-    });
+  async function lerCorpo(req) {
+    let n = 0;
+    const partes = [];
+    for await (const bloco of req.iterator({ destroyOnReturn: false })) {
+      n += bloco.length;
+      if (n <= MAX_CORPO) partes.push(bloco);
+      else { req.resume(); return null; }
+    }
+    return Buffer.concat(partes).toString('utf8');
   }
 
   async function tratar(req, res) {
     let url;
     try { url = new URL(req.url, 'http://localhost'); } catch { return responder(res, 400, { erro: 'url inválida' }); }
-    if (req.method === 'GET' && url.pathname === '/status') return responder(res, 200, { ok: true, recebidos, porta: portaReal, assinatura: !!segredo });
+    if (req.method === 'GET' && url.pathname === '/status') return responder(res, erroDiario ? 503 : 200, { ok: !erroDiario, recebidos, pendentes: pendentes.size, porta: portaReal, assinatura: !!segredo });
     if (req.method !== 'POST' || url.pathname !== '/pluggy') return responder(res, 404, { erro: 'rota desconhecida' });
     if (String(url.searchParams.get('token') || '') !== chave) return responder(res, 401, { erro: 'token inválido' });
+    if (Number(req.headers['content-length']) > MAX_CORPO) return responder(res, 413, { erro: 'corpo grande demais' });
     const bruto = await lerCorpo(req);
-    let corpo = {};
-    try { corpo = JSON.parse(bruto || '{}'); } catch { return responder(res, 400, { erro: 'JSON inválido' }); }
+    if (bruto === null) return responder(res, 413, { erro: 'corpo grande demais' });
     const assinaturaOk = segredo ? assinaturaValida(req.headers['x-pluggy-signature'], bruto, segredo) : null;
-    if (segredo && !assinaturaOk) { log('! webhook: assinatura inválida — evento descartado'); return responder(res, 401, { erro: 'assinatura inválida' }); }
-    recebidos += 1;
-    const registro = { recebido: Date.now(), evento: corpo.event || '(sem event)', id: corpo.eventId || null, itemId: corpo.itemId || null, assinaturaOk, corpo };
-    try { fs.appendFileSync(arquivo, JSON.stringify(registro) + '\n'); } catch (e) { log('! webhook: não gravei: ' + e.message); }
-    log('webhook: ' + registro.evento + (registro.itemId ? ' (' + registro.itemId + ')' : ''));
-    if (aoEvento) { try { await aoEvento(registro); } catch (e) { log('! webhook: aoEvento: ' + e.message); } }
-    return responder(res, 200, { ok: true });
+    if (segredo && !assinaturaOk) return responder(res, 401, { erro: 'assinatura inválida' });
+    let corpo;
+    try { corpo = JSON.parse(bruto); } catch { return responder(res, 400, { erro: 'JSON inválido' }); }
+    if (!corpo || Array.isArray(corpo) || typeof corpo !== 'object' || typeof corpo.event !== 'string' || !corpo.event) {
+      return responder(res, 400, { erro: 'evento inválido' });
+    }
+    const registro = { recebido: Date.now(), evento: corpo.event, id: typeof corpo.eventId === 'string' ? corpo.eventId : null, itemId: corpo.itemId || null, assinaturaOk, corpo };
+    const id = registro.chaveIdempotencia = chaveRegistro(registro);
+    if (vistos.has(id)) return responder(res, 200, { ok: true, duplicado: true });
+    if (erroDiario) return responder(res, 503, { erro: 'armazenamento indisponível' });
+    try { gravar(registro); }
+    catch {
+      erroDiario = true;
+      log('! webhook: erro de gravação; receptor aguarda verificação do armazenamento');
+      return responder(res, 503, { erro: 'armazenamento indisponível' });
+    }
+    vistos.add(id);
+    recebidos++;
+    if (aoEvento) pendentes.set(id, { evento: registro, tentativas: 0, proxima: 0 });
+    responder(res, 200, { ok: true });
+    programar();
   }
 
   function iniciar() {
     return new Promise((ok, erro) => {
-      servidor = http.createServer((req, res) => { tratar(req, res).catch((e) => { try { responder(res, 500, { erro: e.message }); } catch { /* já foi */ } }); });
+      carregar();
+      servidor = http.createServer((req, res) => {
+        tratar(req, res).catch(() => { if (!res.headersSent && !res.destroyed) responder(res, 500, { erro: 'erro interno' }); });
+      });
       servidor.on('error', erro);
       servidor.listen(porta, host, () => {
         portaReal = servidor.address().port;
+        programar();
         ok({ porta: portaReal, token: chave });
       });
     });
   }
 
-  async function fechar() { if (!servidor) return; await new Promise((ok) => servidor.close(() => ok())); servidor = null; }
+  async function fechar() {
+    if (!servidor) return;
+    clearTimeout(timer);
+    await new Promise((ok) => servidor.close(ok));
+    clearTimeout(timer);
+    await rodando;
+    servidor = null;
+  }
 
   return { iniciar, fechar, porta: () => portaReal, token: () => chave, recebidos: () => recebidos };
 }

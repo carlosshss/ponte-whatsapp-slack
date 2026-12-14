@@ -59,3 +59,9 @@ qr.html
 s20/logs/
 ponte.pid
 *.tmp
+
+# ------------------------------------------------------------------ arquivos de recuperação e credenciais cifradas
+segredos.enc
+estado.json.valido
+estado.json.anterior-*
+webhook/processados/

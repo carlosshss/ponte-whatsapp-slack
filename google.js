@@ -90,6 +90,7 @@ function criarGoogle({ base, log = () => {} }) {
 
 /** `node google.js autorizar`: abre o navegador para você entrar na sua conta e guarda o refreshToken. */
 async function autorizar(base) {
+  if (!process.env.PONTE_SENHA) throw new Error('Defina PONTE_SENHA antes de autorizar o Google.');
   const segredos = lerSegredos(base), g = segredos.google || {};
   if (!g.clientId || !g.clientSecret) { console.error('Preencha google.clientId e google.clientSecret em segredos.json (veja o LEIAME, seção 5p).'); process.exit(1); }
   const porta = 8765, redirect = `http://127.0.0.1:${porta}/`;

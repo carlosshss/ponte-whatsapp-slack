@@ -10,6 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { gravarAtomico } = require('./gravacao-atomica');
 
 const MAGIA = Buffer.from('PNT1');
 function chave(senha, sal) { return crypto.scryptSync(String(senha), sal, 32); }
@@ -31,15 +32,23 @@ function decifrar(buf, senha) {
 function lerSegredos(base) {
   const enc = path.join(base, 'segredos.enc'), puro = path.join(base, 'segredos.json');
   try {
-    if (fs.existsSync(enc) && process.env.PONTE_SENHA) return JSON.parse(decifrar(fs.readFileSync(enc), process.env.PONTE_SENHA).toString('utf8'));
+    if (fs.existsSync(enc)) {
+      if (!process.env.PONTE_SENHA) throw new Error('defina PONTE_SENHA para abrir segredos.enc');
+      return JSON.parse(decifrar(fs.readFileSync(enc), process.env.PONTE_SENHA).toString('utf8'));
+    }
     if (fs.existsSync(puro)) return JSON.parse(fs.readFileSync(puro, 'utf8'));
   } catch (e) { throw new Error(`segredos: ${e.message}`); }
   return {};
 }
 function gravarSegredos(base, obj) {
   const enc = path.join(base, 'segredos.enc'), puro = path.join(base, 'segredos.json');
-  if (process.env.PONTE_SENHA) { fs.writeFileSync(enc, cifrar(Buffer.from(JSON.stringify(obj)), process.env.PONTE_SENHA)); if (fs.existsSync(puro)) fs.unlinkSync(puro); }
-  else fs.writeFileSync(puro, JSON.stringify(obj, null, 1));
+  const senha = process.env.PONTE_SENHA;
+  if (!senha) throw new Error('defina PONTE_SENHA antes de gravar credenciais');
+  const claro = Buffer.from(JSON.stringify(obj));
+  const protegido = cifrar(claro, senha);
+  gravarAtomico(enc, protegido);
+  if (!decifrar(fs.readFileSync(enc), senha).equals(claro)) throw new Error('não foi possível verificar segredos.enc');
+  if (fs.existsSync(puro)) fs.unlinkSync(puro);
 }
 
 /** Criptografa uma pasta inteira (arquivo.ext -> arquivo.ext.enc). */

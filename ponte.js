@@ -84,24 +84,26 @@ let estado = {
   slackProcessadas: [],// "canal:ts" das mensagens do Slack já tratadas
   novos: { dia: null, qtd: 0 },
 };
+let armazenamentoEstado;
 try {
-  if (fs.existsSync(ARQ_ESTADO)) estado = { ...estado, ...JSON.parse(fs.readFileSync(ARQ_ESTADO, 'utf8')) };
+  armazenamentoEstado = require('./estado-disco').abrirEstado(ARQ_ESTADO, estado);
+  estado = armazenamentoEstado.estado;
 } catch (e) {
-  log(`! estado.json ilegível, começando do zero (${e.message})`);
+  log(`! estado.json indisponível; partida suspensa para preservar os dados (${e.message}). Rode node estado-disco.js verificar.`);
+  process.exit(2);
 }
+
 let timerEstado = null;
-function salvarEstado(jaa = false) {
-  const gravar = () => {
+function salvarEstado(imediato = false) {
+  if (imediato) {
+    clearTimeout(timerEstado);
     timerEstado = null;
-    const tmp = ARQ_ESTADO + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(estado), 'utf8');
-    fs.renameSync(tmp, ARQ_ESTADO);
-  };
-  if (jaa) {
-    if (timerEstado) clearTimeout(timerEstado);
-    return gravar();
+    return armazenamentoEstado.gravar();
   }
-  if (!timerEstado) timerEstado = setTimeout(gravar, 500);
+  if (!timerEstado) timerEstado = setTimeout(() => {
+    timerEstado = null;
+    try { armazenamentoEstado.gravar(); } catch (e) { log(`! estado não gravado: ${e.message}`); }
+  }, 500);
 }
 
 function jaVisto(c, id) {
