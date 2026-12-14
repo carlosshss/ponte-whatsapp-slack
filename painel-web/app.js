@@ -1114,6 +1114,11 @@ function cartaoPreco(p) {
       botao(ocupado ? s.selo + '…' : produto ? 'Buscar de novo' : 'Conferir agora', { acao: produto ? 'procurar' : 'conferirVigia', id: p.id }, { extra: { disabled: ocupado }, rotuloLongo: 'Buscar preço de ' + p.nome })),
     produto ? dobra(chave + '-editar', 'Editar produto', editarProdutoForm({ ...p, nomeAtual: p.nome }, chave + '-editar')) : null,
     dobra(chave, 'Detalhes da busca', preco && !['buscando', 'fila', 'falhou', 'conferir'].includes(p.tipo) ? el('p', { class: 'suave' }, p.texto) : null,
+      p.historicoPrecos?.length ? dobra(chave + '-historico', 'Preços conferidos',
+        lista(p.historicoPrecos.map((h) => el('div', { class: 'item' },
+          el('div', { class: 'linha' }, el('strong', {}, h.titulo || p.nome), el('span', {}, reais(h.centavos / 100))),
+          el('p', { class: 'suave' }, [h.dia.split('-').reverse().join('/'), h.loja, reais(h.unitario) + ' por ' + h.unidade,
+            h.similar ? 'Similar' : ''].filter(Boolean).join(' · ')))))) : null,
       p.alternativas?.length ? el('ul', { class: 'casa-fontes' }, p.alternativas.map((a) => el('li', {}, a.loja + ' · ' + reais(a.valor) + ' por ' + a.unidade + (a.similar ? ' · Similar' : ''), ' ', a.link ? linkExterno(a.link, 'Anúncio') : null))) : null,
       alvoForm, el('div', { class: 'botoes' }, conferir, botao('Parar de acompanhar', { acao: produto ? 'pararProduto' : 'pararVigia', id: p.id },
         { classe: 'leve', pergunta: 'Parar de acompanhar ' + p.nome + '?', rotuloLongo: 'Parar de acompanhar ' + p.nome })))));
@@ -1217,6 +1222,16 @@ function conciliarPedido(p, r, fazer) {
       r.comprovantes && Object.values(ligado).length === 0 ? vazio('Nenhum lançamento corresponde à loja, ao valor e à data informados.') : null);
 }
 
+function prazoPedido(p, r) {
+  const chave = 'entrega-' + r.id;
+  const dia = campo(chave, 'input', { type: 'date' });
+  if (!rascunhos.has(dia.dataset.foco)) dia.value = r.entregaPrevista || '';
+  return dobra(chave, 'Prazo de entrega', el('label', {}, 'Data informada pela loja', dia),
+    botao('Salvar prazo da entrega', () => ({ acao: 'pedidoPrazo', pedido: p.id, registro: r.id, dia: dia.value }), {
+      rota: '/api/compras', chave: chave + '-salvar', aoDar: () => limparCampos(dia),
+    }));
+}
+
 function confirmarRecebimento(p, r, fazer) {
   const corpo = { pedido: p.id, registro: r.id };
   const itens = (r.reposicao || []).map((i) => {
@@ -1257,6 +1272,8 @@ function revisoesDeCompra(c, loja, fazer, id) {
           r.linkLoja ? linkExterno(r.linkLoja, 'Abrir pedidos na loja', 'bt') : null,
           ['anotado', 'recebido'].includes(r.situacao) ? fazer('Acompanhar devolução', 'pedidoDevolucao', corpo) : null,
           r.situacao === 'devolucao_pendente' ? fazer('Anotar reembolso', 'pedidoReembolso', corpo, { pergunta: 'Você confirmou o reembolso com a loja ou no extrato?' }) : null),
+        r.entregaPrevista ? el('p', { class: 'suave' }, 'Entrega prevista: ' + r.entregaPrevista.split('-').reverse().join('/')) : null,
+        r.situacao === 'anotado' ? prazoPedido(p, r) : null,
         r.situacao === 'anotado' ? confirmarRecebimento(p, r, fazer) : null,
         conciliarPedido(p, r, fazer));
     });
@@ -2486,7 +2503,7 @@ function abaBusca() {
       el('a', { class: 'bt', href: '#' + r.destino, 'aria-label': 'Abrir ' + r.titulo, onclick: (ev) => abrirResultadoBusca(r, ev) }, 'Abrir')))) : null,
     navegacao)];
 }
-const ROTULO_TAREFA = { retomavel:'Leitura disponível para retomar', agendado:'Agendado', pendente:'Pendente', fila:'Na fila', rodando:'Processando', andamento:'Em andamento', pausada:'Pausada', fazendo:'Em desenvolvimento', debate:'Aguardando decisão', pronta:'Pronta', encerrado:'Processamento encerrado', parcial:'Resultado parcial', nao_executado:'Não executado', aguardando_autorizacao:'Aguardou autorização', interrompido:'Interrompido', falhou:'Falhou', cancelado:'Cancelado', cancelada:'Cancelada', aplicada:'Aplicada', descartada:'Descartada' };
+const ROTULO_TAREFA = { atrasado:'Prazo vencido', retomavel:'Leitura disponível para retomar', agendado:'Agendado', pendente:'Pendente', fila:'Na fila', rodando:'Processando', andamento:'Em andamento', pausada:'Pausada', fazendo:'Em desenvolvimento', debate:'Aguardando decisão', pronta:'Pronta', encerrado:'Processamento encerrado', parcial:'Resultado parcial', nao_executado:'Não executado', aguardando_autorizacao:'Aguardou autorização', interrompido:'Interrompido', falhou:'Falhou', cancelado:'Cancelado', cancelada:'Cancelada', aplicada:'Aplicada', descartada:'Descartada' };
 let agendaPainel = { itens: null, erro: false };
 let requisicaoAgenda = null;
 

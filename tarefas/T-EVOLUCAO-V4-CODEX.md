@@ -39,7 +39,7 @@ Para a validação posterior, usar os dois números com texto e áudio, alternar
 
 ## Compras e carrinho
 
-- Pesquisa assistida em Mercado Livre, Amazon Brasil, Shopee e Google Shopping. Cada fonte tem link de pesquisa próprio. O comparador exibe preços dos anúncios já acompanhados pela Ponte, com conferência e indicação de similares quando disponíveis.
+- Pesquisa assistida em Mercado Livre, Amazon Brasil, Shopee e Google Shopping. Cada fonte tem link de pesquisa próprio. O comparador exibe preços dos anúncios já acompanhados pela Ponte, com conferência e indicação de similares quando disponíveis. A página de preços guarda o histórico das leituras confirmadas por anúncio e variante.
 - Carrinho persistente em Casa e no WhatsApp, com importação da lista de reposição, seleção de ofertas, quantidades e subtotais em centavos. Frete, taxas e descontos podem ser registrados por loja. O total e o impacto no saldo aparecem quando todos os valores do carrinho estão preenchidos. O saldo disponível usa a estimativa das contas da Ponte.
 
 ### Capacidades das lojas
@@ -86,7 +86,7 @@ As quatro pesquisas usam as páginas oficiais e o estoque de ofertas observado p
 ## Conferência de compras externas
 
 - C13: o painel pode consultar o Gmail já autorizado e sugerir compras externas a partir de cabeçalhos autenticados de marketplaces. Para registrar a compra, o usuário escolhe a sugestão. Números repetidos são deduplicados por loja. A operação não lê corpos ou anexos.
-- C14/C17: a ponte acompanha estados declarados pelo usuário. O rastreio usa link oficial dos Correios quando há código informado. A conferência de entrega, devolução e reembolso continua nas respectivas lojas.
+- C14/C17: a ponte acompanha estados declarados pelo usuário. Um pedido com data prevista informada continua em Hoje se o prazo vencer sem confirmação de recebimento. O rastreio usa link oficial dos Correios quando há código informado. A conferência de entrega, devolução e reembolso continua nas respectivas lojas.
 
 ## Operação adicionada nesta rodada
 

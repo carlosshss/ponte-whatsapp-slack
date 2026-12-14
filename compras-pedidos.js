@@ -104,6 +104,17 @@ function acaoPedido(atual, c, origem, agora, ofertas, financeiro) {
     delete vinculos[c.tipo];
     return atualizar({ ...registro, vinculos }, 'Vínculo removido.');
   }
+  if (c.acao === 'pedidoPrazo') {
+    if (registro.situacao !== 'anotado') return erro('Este pedido já saiu da lista de entregas.');
+    const data = String(c.dia || '');
+    if (data) {
+      const d = new Date(data + 'T12:00:00Z');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || !Number.isFinite(d.getTime()) || d.toISOString().slice(0, 10) !== data) {
+        return erro('Informe uma data de entrega válida.');
+      }
+    }
+    return atualizar({ ...registro, entregaPrevista: data || null }, data ? 'Prazo de entrega registrado.' : 'Prazo de entrega removido.');
+  }
   let situacao, texto;
   if (c.acao === 'pedidoRecebido' && registro.situacao === 'anotado') {
     situacao = 'recebido';

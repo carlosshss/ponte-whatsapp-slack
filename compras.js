@@ -215,7 +215,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       if (proximo) salvar(proximo);
       return resultado;
     }
-    if (['preparar', 'autorizar', 'cancelarRevisao', 'pedidoAnotar', 'pedidoRecebido', 'pedidoDevolucao', 'pedidoReembolso', 'pedidoComprovante', 'pedidoVincular', 'pedidoDesvincular'].includes(c.acao)) {
+    if (['preparar', 'autorizar', 'cancelarRevisao', 'pedidoAnotar', 'pedidoRecebido', 'pedidoDevolucao', 'pedidoReembolso', 'pedidoPrazo', 'pedidoComprovante', 'pedidoVincular', 'pedidoDesvincular'].includes(c.acao)) {
       if (c.acao === 'preparar' && atual.revisao !== Number(c.revisao)) return erro('O carrinho mudou. Atualize antes de continuar.');
       const reposicao = c.acao === 'pedidoRecebido' ? prepararReposicao(atual, c) : [];
       if (!reposicao) return erro('O pedido ou o estoque mudou. Atualize e confirme as quantidades novamente.');

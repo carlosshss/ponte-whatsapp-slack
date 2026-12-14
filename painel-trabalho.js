@@ -38,8 +38,8 @@ function tarefasDoEstado(estado, melhorias = [], { dia, conversas = [], encomend
         em: p.preparadoEm, ativo: true, destino: 'casa/carrinho/' + p.id });
     }
     for (const r of p.registros || []) if (['anotado', 'devolucao_pendente'].includes(r.situacao)) {
-      tarefas.push({ id: r.id, origem: 'Compras', titulo: 'Pedido ' + r.numero, situacao: 'andamento',
-        em: r.em, ativo: true, destino: 'casa/carrinho/' + p.id });
+      tarefas.push({ id: r.id, origem: 'Compras', titulo: 'Pedido ' + r.numero, situacao: r.situacao === 'anotado' && r.entregaPrevista && r.entregaPrevista < hoje ? 'atrasado' : 'andamento',
+        em: r.entregaPrevista || r.em, ativo: true, destino: 'casa/carrinho/' + p.id });
     }
   }
   return tarefas.sort((a,b) => Number(b.ativo) - Number(a.ativo) || (new Date(b.em || 0).getTime() || 0) - (new Date(a.em || 0).getTime() || 0)).slice(0,100);

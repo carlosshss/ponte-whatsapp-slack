@@ -12,6 +12,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { createHash } = require('node:crypto');
 // A mesma página que o vigia de links usa: serve para confirmar se a oferta anunciada ainda existe.
 const { buscarPagina, extrairPreco } = require('./extras');
 
@@ -125,6 +126,22 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
   };
   const motivo = (e) => { const t = String((e && e.message) || e); return (e && e.limiteUso) || /limit/i.test(t) ? 'o Claude chegou no limite de uso' : /authenticat|oauth|login/i.test(t) ? 'o Claude precisa de novo login' : /tempo|timeout|demor/i.test(t) ? 'a pesquisa demorou demais' : /JSON/i.test(t) ? 'a resposta veio incompleta' : 'deu um erro na pesquisa'; };
 
+  function registrarPrecos(item, ofertas) {
+    const corte = Date.now() - 90 * diaMs;
+    const historico = (item.historicoPrecos || []).filter((o) => o.em >= corte);
+    const salvos = new Map(historico.map((o) => [o.id + ':' + o.dia, o]));
+    for (const o of ofertas) {
+      if (!valida(item, o) || !recente(o)) continue;
+      const id = createHash('sha256').update(JSON.stringify([o.link, o.quantidade_total, o.unidade, o.similar])).digest('hex').slice(0, 20);
+      const dia = require('./saude').dia(o.conferido);
+      salvos.set(id + ':' + dia, {
+        id, dia, em: o.conferido, loja: o.loja, titulo: o.titulo, unidade: o.unidade,
+        centavos: Math.round(o.preco_total * 100), unitario: o.preco_unit, similar: o.similar,
+      });
+    }
+    item.historicoPrecos = [...salvos.values()].sort((a, b) => a.em - b.em).slice(-120);
+  }
+
   function conferirLinks(item) {
     const of = item.ofertas;
     const conferir = [...of].sort((a, b) => Number(valida(item, b)) - Number(valida(item, a))).slice(0, 3);
@@ -141,6 +158,7 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     })).then((resultados) => {
       if (!M.itens.includes(item) || item.ofertas !== of) return;
       item.ofertas = of.map((o) => resultados[conferir.indexOf(o)] || o).filter((o) => !o.expirada);
+      registrarPrecos(item, resultados);
       salvarEstado();
     }).finally(() => { if (verificacoes.get(item) === trabalho) verificacoes.delete(item); });
     verificacoes.set(item, trabalho);
@@ -223,6 +241,7 @@ Confira o frete no anúncio.`);
       pago: i.pago > 0 ? `Você pagou ${brl(i.pago)}${i.base !== 'un' || i.qtd > 1 ? ` (${brl(i.pagoUnit)} por ${i.base})` : ''}` : '',
       link: resultado?.link || '', resultado,
       alternativas: publicadas(i).filter((p) => p !== o && valida(i, p)).slice(0, 3).map(resumir),
+      historicoPrecos: (i.historicoPrecos || []).slice(-15).reverse(),
       verificando: verificacoes.has(i), ultimaBusca: i.busca?.sucesso || i.ultimoCheck || 0, proximaBusca: i.busca?.proxima || 0, ...estadoBusca };
   });
   /** Agenda agora, sem mensagem no chat salvo quando foi definido um preço-alvo. */
@@ -277,7 +296,7 @@ Confira o frete no anúncio.`);
     // O objeto é trocado de propósito: qualquer busca em andamento terminou no item antigo e não
     // pode ressuscitar ofertas antigas na vigia renomeada. A busca nova começa do zero.
     const novo = { ...atual, nome, marca, qtd, un, base: medida.un, pagoUnit: (atual.pago || 0) / medida.q, ultimoCheck: 0, ofertas: [] };
-    delete novo.busca; delete novo.avisado; delete novo.filtro;
+    delete novo.busca; delete novo.avisado; delete novo.filtro; delete novo.historicoPrecos;
     M.itens[i] = novo;
     salvarEstado();
     procurarAgora([novo.id]);

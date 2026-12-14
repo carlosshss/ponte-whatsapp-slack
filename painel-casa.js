@@ -96,6 +96,14 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     for (const p of d.precos.filter((x) => ['barato', 'alvo'].includes(x.tipo) && (x.origem === 'link' || Date.now() - x.resultado?.conferido < 86400000))) {
       o.push({ icone: '🏷️', titulo: `${p.tipo === 'alvo' ? 'Atingiu o preço-alvo' : 'Mais barato'}: ${p.nome}`, texto: p.texto, acoes: [p.link ? { rotulo: 'Abrir oferta', link: p.link } : { rotulo: 'Ver preços', aba: 'casa/precos' }] });
     }
+    for (const compra of estado.compras?.pedidos || []) {
+      for (const r of compra.registros || []) {
+        if (r.situacao !== 'anotado' || !r.entregaPrevista || r.entregaPrevista >= h) continue;
+        o.push({ icone: '📦', titulo: 'Entrega a conferir · ' + r.numero,
+          texto: 'A data informada pela loja era ' + r.entregaPrevista.split('-').reverse().join('/') + '.',
+          acoes: [{ rotulo: 'Abrir pedido', aba: 'casa', destino: 'casa/carrinho/' + compra.id }] });
+      }
+    }
     const falhas = d.precos.filter((x) => x.tipo === 'falhou');
     if (falhas.length) o.push({ icone: '🟠', titulo: 'A busca de preços falhou', texto: falhas[0].texto, acoes: [{ rotulo: 'Procurar agora', corpo: { acao: 'procurarTudo' }, depois: 'casa/precos' }] });
     const esperando = (d.melhorias || []).filter((x) => x.esperaVoce);
