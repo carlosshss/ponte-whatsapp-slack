@@ -985,13 +985,13 @@ function criarAgente(d) {
   let filaPedidoLivre = Promise.resolve();
   // Memória curta em RAM, separada por identidade do remetente.
   const memoriaDireta = require('./contexto-direto').criarContextoDireto();
-  function pedidoLivre(texto, responder, canal = 'avisos') {
-    const tarefa = filaPedidoLivre.then(() => pedidoLivreAgora(texto, responder, canal));
+  function pedidoLivre(texto, responder, canal = 'avisos', enviarArquivo = null) {
+    const tarefa = filaPedidoLivre.then(() => pedidoLivreAgora(texto, responder, canal, enviarArquivo));
     filaPedidoLivre = tarefa.catch(() => {});
     return tarefa;
   }
 
-  async function pedidoLivreAgora(texto, responder, canal) {
+  async function pedidoLivreAgora(texto, responder, canal, enviarArquivo) {
     const pedido = String(texto || '').trim();
     if (!pedido || typeof responder !== 'function') return null;
     memoriaDireta.selecionar(canal);
@@ -1034,7 +1034,7 @@ function criarAgente(d) {
       return;
     }
     const respostas = [];
-    const contexto = { ativo: true, responder: async (texto) => {
+    const contexto = { ativo: true, enviarArquivo, responder: async (texto) => {
       const r = await responder(texto);
       if (r !== false && r !== 'mudo' && r !== 'em espera' && r?.entregue !== false) respostas.push(String(texto));
       return r;
@@ -1079,7 +1079,8 @@ function criarAgente(d) {
 
   async function entregarDoCofre(ids) {
     if (!d.cofre) throw new Error('O cofre não está disponível.');
-    const { MessageMedia } = require('whatsapp-web.js');
+    const contexto = contextoResposta.getStore();
+    const direto = !!destinoDoPedido();
     const itens = [];
     for (const id of ids) {
       const item = d.cofre.pegar(id);
@@ -1093,16 +1094,25 @@ function criarAgente(d) {
       const cab = `🗂️ *${item.titulo}*`;
       for (const f of item.arquivos) {
         try {
-          const media = MessageMedia.fromFilePath(f.caminho);
-          media.filename = f.nome;
-          if (f.mimetype) media.mimetype = f.mimetype;
-          const m = await wa.sendMessage(grupoId, media, { caption: `${P} ${cab}`, sendMediaAsDocument: !/^image\//.test(media.mimetype || '') });
-          if (m && m.id) minhas.add(idDe(m));
+          if (direto) {
+            if (!contexto.ativo || typeof contexto.enviarArquivo !== 'function' || !(await contexto.enviarArquivo(f, cab))) {
+              await noGrupo('⚠️ Não consegui entregar o arquivo solicitado neste canal. Ele continua no cofre; não foi encaminhado ao grupo.');
+              continue;
+            }
+          } else {
+            const media = require('whatsapp-web.js').MessageMedia.fromFilePath(f.caminho);
+            media.filename = f.nome;
+            if (f.mimetype) media.mimetype = f.mimetype;
+            const m = await wa.sendMessage(grupoId, media, { caption: `${P} ${cab}`, sendMediaAsDocument: !/^image\//.test(media.mimetype || '') });
+            if (m && m.id) minhas.add(idDe(m));
+          }
         } catch (e) {
-          await noGrupo(erroParaDono(e, { oQue: `mandar o arquivo ${f.nome}`, gravou: 'Ele continua guardado no cofre.', onde: `O arquivo está no seu PC: ${f.caminho}`, tentar: 'Peça de novo para eu mandar.' }));
+          await noGrupo(direto
+            ? '⚠️ Não consegui confirmar a entrega do arquivo neste canal (limite de 25 MB). Ele continua no cofre; não encaminhei ao grupo.'
+            : erroParaDono(e, { oQue: `mandar o arquivo ${f.nome}`, gravou: 'Ele continua guardado no cofre.', onde: `O arquivo está no seu PC: ${f.caminho}`, tentar: 'Peça de novo para eu mandar.' }));
         }
       }
-      log(`cofre: entregue #${item.id}`);
+      log(`cofre: solicitação de entrega processada #${item.id}`);
     }
   }
 
@@ -1221,6 +1231,9 @@ function criarAgente(d) {
       return noGrupo(r && r !== true ? r : '🛠️ Não consegui abrir a melhoria agora.');
     }
     if (a.acao === 'investigar') {
+      // O investigador antigo entrega o relatório no Meu; não iniciar em outro
+      // canal até que a origem seja persistida e usada na entrega assíncrona.
+      if (destinoDoPedido()) return noGrupo('A pesquisa aprofundada com PDF ainda entrega pelo grupo Meu. Não iniciei por aqui, para não encaminhar seu assunto para outro canal. Pesquisas rápidas continuam disponíveis nesta conversa.');
       const inv = pesquisas();
       if (!inv) throw new Error('A pesquisa longa não está disponível neste PC.');
       const L = docs();

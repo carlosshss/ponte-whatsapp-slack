@@ -52,6 +52,11 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
     if (texto) await mandar(texto);
     if (resp.depois) await resp.depois();
   }
+  // Arquivos são fornecidos pelo cofre interno, não por caminhos sugeridos pelo modelo.
+  async function conferirArquivo(arquivo) {
+    const st = await fs.promises.stat(arquivo.caminho);
+    if (!st.isFile() || st.size > 25 * 1024 * 1024) throw new Error('Arquivo indisponível ou maior que 25 MB.');
+  }
   function iniciarBaileys() {
     if (mb) return;
     mb = require('./avisos-baileys').criarMotorBaileys({
@@ -73,10 +78,18 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
           return;
         }
         if (!A.ativo || !aoReceber) return;
-        const dono = destino(), jid = m.key.remoteJid;
+        const dono = destino(), jid = m.key.remoteJid, motorAtual = mb;
+        const podeResponder = () => A.ativo && destino() === dono && estaPronto() && mb === motorAtual;
         const responderDireto = async (texto) => {
-          if (!A.ativo || destino() !== dono || !estaPronto()) return false;
+          if (!podeResponder()) return false;
           await ctx.responder(jid, texto);
+          return true;
+        };
+        responderDireto.arquivo = async (arquivo, legenda) => {
+          if (!podeResponder()) return false;
+          await conferirArquivo(arquivo);
+          if (!podeResponder()) return false;
+          await motorAtual.enviarDocumento(jid, arquivo, legenda, m.key);
           return true;
         };
         try { await entregarResposta(await aoReceber(msg, responderDireto), responderDireto); }
@@ -118,10 +131,21 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
         const ct = await msg.getContact().catch(() => null);
         const numero = ct && (ct.number || (ct.id && ct.id.user)) || String(msg.from).split('@')[0];
         if (!meu || numero !== meu) return; // só responde ao dono
-        const dono = destino(), jid = msg.from;
+        const dono = destino(), jid = msg.from, clienteAtual = cli;
+        const podeResponder = () => A.ativo && destino() === dono && estaPronto() && cli === clienteAtual;
         const responderDireto = async (texto) => {
-          if (!A.ativo || destino() !== dono || !estaPronto() || !cli) return false;
-          await cli.sendMessage(jid, texto);
+          if (!podeResponder()) return false;
+          await clienteAtual.sendMessage(jid, texto);
+          return true;
+        };
+        responderDireto.arquivo = async (arquivo, legenda) => {
+          if (!podeResponder()) return false;
+          await conferirArquivo(arquivo);
+          if (!podeResponder()) return false;
+          const media = require('whatsapp-web.js').MessageMedia.fromFilePath(arquivo.caminho);
+          media.filename = arquivo.nome;
+          if (arquivo.mimetype) media.mimetype = arquivo.mimetype;
+          await clienteAtual.sendMessage(jid, media, { caption: legenda, sendMediaAsDocument: true });
           return true;
         };
         await entregarResposta(await aoReceber(msg, responderDireto), responderDireto);

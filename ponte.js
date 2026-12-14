@@ -1957,7 +1957,7 @@ async function iniciarSlack() {
             const entregue = await responderDireto(anotar(t));
             if (!entregue) log('! avisos: resposta direta não confirmada; não mudei de canal');
             return entregue;
-          }, String(msg.from || '')).catch(async () => {
+          }, String(msg.from || ''), responderDireto.arquivo).catch(async () => {
             log('! avisos: falha no pedido livre');
             await responderDireto('⚠️ Não consegui concluir seu pedido. Confira o status antes de repetir, para evitar ações duplicadas.').catch(() => {});
           });

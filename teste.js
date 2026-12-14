@@ -6348,3 +6348,36 @@ test('P0 W02: complemento usa contexto e limpeza não chama a IA', async () => {
     assert.match(respostas[2], /Contexto recente limpo/);
   } finally { definirRemoto(null); }
 });
+
+
+test('P0 W06: documento do cofre solicitado no balcão não é enviado ao grupo', async () => {
+  const { criarAgente } = require('./agente');
+  const { definirRemoto } = require('./rascunho');
+  const arquivo = { nome: 'ficticio.pdf', caminho: '/ficticio.pdf', mimetype: 'application/pdf' };
+  const enviados = [], textos = [];
+  const agente = criarAgente({ cfg: {}, estado: {}, salvarEstado() {}, log() {},
+    cofre: { resumo: () => [], pegar: () => ({ id: '1', titulo: 'arquivo fictício', conteudo: '', arquivos: [arquivo] }) },
+    wa: { sendMessage: async () => { throw new Error('arquivo não deve sair no grupo'); } } });
+  definirRemoto(async () => JSON.stringify({ acoes: [{ acao: 'entregar', itens: ['1'] }] }));
+  try {
+    await agente.pedidoLivre('mande o documento 1', async (texto) => { textos.push(texto); return true; }, 'dono',
+      async (f) => { enviados.push(f); return true; });
+    assert.deepEqual(enviados, [arquivo]);
+    assert.deepEqual(textos, []);
+    await agente.pedidoLivre('mande o documento 1', async (texto) => { textos.push(texto); return true; }, 'dono');
+    assert.match(textos[0], /não foi encaminhado ao grupo/);
+  } finally { definirRemoto(null); }
+});
+
+test('P0 W06: investigação direta sem entrega por origem não é iniciada no grupo', async () => {
+  const { criarAgente } = require('./agente');
+  const { definirRemoto } = require('./rascunho');
+  const respostas = [];
+  const agente = criarAgente({ cfg: {}, estado: {}, salvarEstado() {}, log() {},
+    investigador: { registrar: async () => { throw new Error('não deve registrar'); } } });
+  definirRemoto(async () => JSON.stringify({ acoes: [{ acao: 'investigar', tema: 'teste', texto: 'investigue' }] }));
+  try {
+    await agente.pedidoLivre('faça uma investigação com PDF', async (texto) => respostas.push(texto));
+    assert.match(respostas[0], /Não iniciei por aqui/);
+  } finally { definirRemoto(null); }
+});

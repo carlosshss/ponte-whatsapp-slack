@@ -1,0 +1,3 @@
+# P0 W06 — entrega de documentos no canal correto
+
+Arquivos do cofre solicitados no número de avisos passam pelo transporte direto autenticado (Baileys ou WhatsApp Web), preservando destinatário e sessão. Limite conservador de 25 MB por arquivo, sem fallback ao grupo e sem expor caminho local na falha. A pesquisa aprofundada antiga, cuja entrega é fixa no Meu, não é iniciada pelo balcão até existir origem persistida para os relatórios; pesquisa rápida permanece disponível. Testes de isolamento e bloqueio incluídos; executar no S20. Não representa conclusão do suporte a arquivos/áudios nem do P0.

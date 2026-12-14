@@ -246,6 +246,15 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     const text = String(texto);
     return enfileirar((s) => s.sendMessage(jid, { text }), { jid, tamanho: text.length, chaveLida, limite, resposta });
   }
+  // Documentos de um pedido direto usam a mesma fila e limite de respostas.
+  function enviarDocumento(jid, arquivo, legenda, chaveLida = null) {
+    return enfileirar((s) => s.sendMessage(jid, {
+      document: { url: arquivo.caminho },
+      fileName: arquivo.nome,
+      mimetype: arquivo.mimetype || 'application/octet-stream',
+      caption: legenda,
+    }), { jid, tamanho: String(legenda || '').length, chaveLida, resposta: true });
+  }
   async function enviarEnquete(jid, titulo, opcoes, { resposta = false } = {}) {
     const r = await enfileirar((s) => s.sendMessage(jid, { poll: { name: titulo, values: opcoes, selectableCount: 1 } }), { jid, tamanho: 20, resposta });
     if (r && r.key) { enquetes.set(r.key.id, { message: r.message, jid }); if (enquetes.size > 160) enquetes.delete(enquetes.keys().next().value); guardarEnquetes(); }
@@ -272,7 +281,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     return [...new Set(fontes.flatMap((f) => [f.nome, f.comunidade]).filter(Boolean))].sort();
   }
 
-  return { iniciar, enviarTexto, enviarEnquete, trocarFoto, destruir, numero: () => numero, ligado, gruposParticipando: () => gruposAtuais.slice() };
+  return { iniciar, enviarTexto, enviarDocumento, enviarEnquete, trocarFoto, destruir, numero: () => numero, ligado, gruposParticipando: () => gruposAtuais.slice() };
 }
 async function fonteDoGrupo(grupo, metadados) {
   const nome = grupo.subject || grupo.id;
