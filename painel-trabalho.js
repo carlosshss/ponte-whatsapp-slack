@@ -2,7 +2,7 @@
 const normalizar = (v) => String(v ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 const curto = (v, n = 120) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const moeda = (v) => typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '';
-const { ROTULO_TIPO, ETAPAS } = require('./pedidos-diretos');
+const { ROTULO_TIPO, ETAPAS, situacaoPedido } = require('./pedidos-diretos');
 const ativo = (s) => ['fila', 'rodando', 'andamento', 'pausada', 'fazendo', 'debate', 'pronta', 'publicando', 'retomavel'].includes(s);
 function tarefasDoEstado(estado, melhorias = [], { dia, conversas = [], encomendas = [], agora = Date.now() } = {}) {
   const tarefas = [];
@@ -22,15 +22,18 @@ function tarefasDoEstado(estado, melhorias = [], { dia, conversas = [], encomend
       if (i.terminouEm) eventos.push({ etapa: i.situacao, em: i.terminouEm });
     }
     const pendentes = autorizacoes.get(i.id) || [];
+    const situacao = situacaoPedido(i, agora);
     tarefas.push({ id: String(i.id), origem: 'WhatsApp', canal: i.canal, titulo: (ROTULO_TIPO[i.tipo] || 'Pedido') + ' ' + i.id,
-      situacao: i.situacao, em: i.em, ativo: ativo(i.situacao) || pendentes.length > 0, eventos, destino: 'hoje/tarefas/' + i.id,
+      situacao, em: i.em, ativo: ativo(situacao) || pendentes.length > 0, eventos, destino: 'hoje/tarefas/' + i.id,
+      recuperavelAte: situacao === 'retomavel' && Number.isFinite(i.arquivoAte) ? i.arquivoAte : null,
       autorizacoesPendentes: pendentes.length, prazoAutorizacao: pendentes.length ? Math.min(...pendentes) : null,
       primeiraRespostaEm: i.primeiraRespostaEm,
       cancelamentoPendente: i.situacao === 'rodando' && !!i.cancelamentoPendente,
-      cancelavel: !i.cancelamentoPendente && (i.situacao === 'fila' || i.situacao === 'retomavel' || (i.situacao === 'rodando' && !!i.cancelavel)),
+      cancelavel: !i.cancelamentoPendente && (situacao === 'fila' || situacao === 'retomavel' || (situacao === 'rodando' && !!i.cancelavel)),
       proximo: i.cancelamentoPendente ? 'Aguardando interrupção; não repita o pedido.' :
         pendentes.length ? 'No WhatsApp de origem: autorizações pendentes.' :
-        i.situacao === 'retomavel' ? 'No WhatsApp de origem: retomar pedido ' + i.id :
+        situacao === 'expirado' ? 'Envie novamente o pedido original no WhatsApp de origem.' :
+        situacao === 'retomavel' ? 'No WhatsApp de origem: retomar pedido ' + i.id :
         'Consultar no WhatsApp: pedido ' + i.id });
   }
   for (const i of Object.values(estado.pesquisas?.itens || {})) tarefas.push({ id: 'P' + i.n, origem: i.origem && i.origem !== 'grupo' ? 'Pesquisa privada' : 'Pesquisa',
@@ -138,8 +141,8 @@ function metricasWhatsApp(estado) {
   const resumir = (registros) => {
     const med=(a,b)=>registros.filter(i=>Number.isFinite(i[a])&&Number.isFinite(i[b])&&i[b]>=i[a]).map(i=>i[b]-i[a]).sort((x,y)=>x-y);
     const p95=a=>({amostra:a.length,ms:a.length?a[Math.ceil(a.length*.95)-1]:null});
-    const situacoes = ['fila','rodando','encerrado','cancelado','interrompido','falhou','parcial','nao_executado','aguardando_autorizacao','retomavel'];
-    const contagem=Object.fromEntries(situacoes.map(s=>[s,registros.filter(i=>i.situacao===s).length]));
+    const situacoes = ['fila','rodando','encerrado','cancelado','interrompido','falhou','parcial','nao_executado','aguardando_autorizacao','retomavel','expirado'];
+    const contagem=Object.fromEntries(situacoes.map(s=>[s,registros.filter(i=>situacaoPedido(i)===s).length]));
     const respostas=med('criadoEm','primeiraRespostaEm');
     const datas=registros.flatMap(i=>Number.isFinite(i.criadoEm)?[i.criadoEm]:[]);
     return {total:registros.length,fila:contagem.fila,rodando:contagem.rodando,

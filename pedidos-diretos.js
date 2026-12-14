@@ -1,12 +1,16 @@
 'use strict';
 const { createHash } = require('node:crypto');
 const ROTULO_TIPO = Object.freeze({ pedido: 'Pedido', audio: 'Áudio', nota: 'Nota fiscal', produto: 'Foto de produto', refeicao: 'Foto de refeição', documento: 'Documento', consulta_bancaria: 'Consulta bancária' });
-const ROTULO = { fila: 'na fila', rodando: 'processando', encerrado: 'processamento encerrado; confira a resposta', falhou: 'erro; confira antes de repetir', cancelado: 'cancelado', interrompido: 'interrompido; confira antes de repetir', parcial: 'parcial; confira o resultado de cada etapa', nao_executado: 'nenhuma ação executada', aguardando_autorizacao: 'aguarda autorização; consulte autorizações pendentes', retomavel: 'arquivo disponível para retomar' };
-const ETAPAS = new Set(['fila', 'rodando', 'cancelado', 'interrompido', 'retomavel', 'encerrado', 'parcial', 'falhou',
+const ROTULO = { fila: 'na fila', rodando: 'processando', encerrado: 'processamento encerrado; confira a resposta', falhou: 'erro; confira antes de repetir', cancelado: 'cancelado', interrompido: 'interrompido; confira antes de repetir', parcial: 'parcial; confira o resultado de cada etapa', nao_executado: 'nenhuma ação executada', aguardando_autorizacao: 'aguarda autorização; consulte autorizações pendentes', retomavel: 'arquivo disponível para retomar', expirado: 'prazo de recuperação vencido; envie o pedido original novamente' };
+const ETAPAS = new Set(['fila', 'rodando', 'cancelado', 'interrompido', 'retomavel', 'expirado', 'encerrado', 'parcial', 'falhou',
   'nao_executado', 'aguardando_autorizacao', 'interpretacao', 'acao', 'entrega', 'leitura_banco', 'transcricao',
   'leitura_documento', 'cancelamento_solicitado', 'autorizacao']);
 const canalDe = (canal) => String(canal).startsWith('meu:') ? 'Meu' : 'Avisos';
-function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, agora = Date.now, apagarArquivo = () => {}, esperaAviso = 3000, limiteFila = 12 } = {}) {
+const { VALIDADE } = require('./pedidos-arquivos');
+function situacaoPedido(i, em = Date.now()) {
+  return i.situacao === 'retomavel' && Number.isFinite(i.arquivoAte) && i.arquivoAte <= em ? 'expirado' : i.situacao;
+}
+function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, agora = Date.now, apagarArquivo = () => {}, prazoArquivo = null, esperaAviso = 3000, limiteFila = 12 } = {}) {
   const E = estado.pedidosDiretos ||= { seq: 0, itens: [] };
   E.itens ||= [];
   const fila = [];
@@ -39,11 +43,33 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     if (!item.arquivoPendente) return;
     try { apagarArquivo(item.id); } catch { log('! pedidos diretos: retenção do arquivo será conferida na próxima limpeza'); }
     item.arquivoPendente = false;
+    delete item.arquivoAte;
+  }
+  function conferirRecuperacao(i) {
+    if (i.situacao !== 'retomavel') return;
+    if (!Number.isFinite(i.arquivoAte) && prazoArquivo) {
+      try {
+        const ate = prazoArquivo(i.id);
+        if (Number.isFinite(ate)) { i.arquivoAte = ate; salvar(); }
+        else if (ate === null) {
+          i.arquivoPendente = false;
+          marcar(i, 'interrompido');
+          return;
+        }
+      } catch { return; } // indisponibilidade temporária não equivale a expiração
+    }
+    if (situacaoPedido(i, agora()) === 'expirado') {
+      i.arquivoPendente = false; // a rotina de limpeza já existente remove o arquivo vencido
+      i.situacao = 'expirado';
+      i.em = agora();
+      registrar(i, 'expirado', {}, i.em);
+    }
   }
   for (const i of E.itens) {
     delete i.cancelavel;
     delete i.cancelamentoPendente;
     if (i.situacao === 'fila' || i.situacao === 'rodando') marcar(i, i.arquivoPendente ? 'retomavel' : 'interrompido');
+    conferirRecuperacao(i);
   }
   async function bombear() {
     if (rodando) return;
@@ -78,17 +104,21 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
               delete j.item.cancelavel;
               registrar(j.item, 'entrega');
             },
-            arquivado: (sim) => {
+            arquivado: (sim, ate = null) => {
               j.item.arquivoPendente = sim;
+              if (sim) j.item.arquivoAte = Number.isFinite(ate) ? ate : agora() + VALIDADE;
+              else delete j.item.arquivoAte;
               if (!salvar(true)) throw new Error('Metadados do pedido indisponíveis.');
             },
           });
           const situacao = j.controle.signal.aborted ? 'cancelado' : ['retomavel','interrompido', 'parcial', 'falhou', 'nao_executado', 'aguardando_autorizacao'].includes(r?.situacao) ? r.situacao : 'encerrado';
           marcar(j.item, situacao);
+          conferirRecuperacao(j.item);
           j.ok(r);
         }
         catch (e) {
           marcar(j.item, j.controle.signal.aborted ? 'cancelado' : j.item.arquivoPendente ? 'retomavel' : 'falhou');
+          conferirRecuperacao(j.item);
           if (j.controle.signal.aborted) j.ok(null);
           else j.falha(e);
         }
@@ -131,6 +161,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
   }
   function cancelarItem(item) {
     if (!item) return false;
+    conferirRecuperacao(item);
     if (atual?.item === item && atual.cancelavel && !atual.controle.signal.aborted) {
       item.cancelamentoPendente = true;
       delete item.cancelavel;
@@ -162,6 +193,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     if (/^(ajuda whatsapp|como usar whatsapp)$/.test(t)) return '*O que posso fazer pelo WhatsApp*\n\n*Consultas*\n• quanto gastei hoje?\n• o que vence esta semana?\n• agenda de amanhã (ou agenda amanhã)\n\n*Tarefas*\n• pedidos whatsapp — acompanhar\n• pedido Wn — consultar\n• cancelar pedido Wn — cancelar na fila ou interromper uma leitura\n• retomar pedido Wn — retomar leitura ou transcrição\n• pesquisas — relatórios em andamento\n\n*Documentos e conversa*\n• envie arquivo com legenda ler, resumir, investigar ou guardar\n• nova conversa — limpar contexto recente\n• autorizações pendentes — conferir exclusões\n\n*Menus*\n• menu dinheiro, menu compras, menu agenda\n• opções — alternativa por texto\n\nVocê também pode escrever naturalmente. Algumas operações exigem autorização explícita.';
     const dono = chave(canal);
     const meus = E.itens.filter((i) => i.dono === dono && (!tiposPermitidos || tiposPermitidos.includes(i.tipo)));
+    for (const i of meus) conferirRecuperacao(i);
     const linha = (i) => '• *' + i.id + '* · ' + (ROTULO_TIPO[i.tipo] || 'Pedido') + ' · ' +
       (i.cancelamentoPendente ? 'cancelamento solicitado; aguardando interrupção' : ROTULO[i.situacao] || 'desconhecido');
     if (/^(?:pedidos (?:do )?whatsapp|meus pedidos whatsapp|acompanhar pedidos)$/.test(t)) return meus.length ? '*Pedidos recentes do WhatsApp*\n' + meus.slice(-8).reverse().map(linha).join('\n') + '\nPara cancelar um pedido na fila: *cancelar pedido Wn*.' : 'Nenhum pedido direto recente.';
@@ -169,7 +201,8 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     if (!m) return null;
     const item = meus.find((i) => i.id.toLowerCase() === m[2]);
     if (!item) return 'Não encontrei esse pedido nesta conversa.';
-    if (m[1] === 'pedido' || m[1].startsWith('status')) return linha(item) + (item.situacao === 'retomavel' ? '\nEscreva *retomar pedido ' + item.id + '*.' : '');
+    if (m[1] === 'pedido' || m[1].startsWith('status')) return linha(item) + (item.situacao === 'retomavel' ?
+      '\nEscreva *retomar pedido ' + item.id + '*.' + (Number.isFinite(item.arquivoAte) ? '\nDisponível até ' + new Date(item.arquivoAte).toLocaleString('pt-BR') + '.' : '') : '');
     if (item.cancelamentoPendente) return linha(item);
     if (!cancelarItem(item)) return linha(item) + '\nEsta etapa já começou e não aceita cancelamento.';
     return item.situacao === 'cancelado' ? '✅ Pedido *' + item.id + '* cancelado antes de continuar.' :
@@ -177,10 +210,13 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
   }
   function retomar(id, canal, executar, responder, tiposPermitidos = null) {
     const i = E.itens.find((item) => item.id === id && item.dono === chave(canal));
-    if (!i || (tiposPermitidos && !tiposPermitidos.includes(i.tipo)) || i.situacao !== 'retomavel' || fila.length >= limiteFila) return null;
+    if (!i || (tiposPermitidos && !tiposPermitidos.includes(i.tipo))) return null;
+    conferirRecuperacao(i);
+    if (i.situacao === 'expirado') return Promise.resolve(responder('O prazo de recuperação deste pedido venceu. Envie o pedido original novamente.'));
+    if (i.situacao !== 'retomavel' || fila.length >= limiteFila) return null;
     marcar(i, 'fila');
     return enfileirar(i, executar, responder, true);
   }
   return { adicionar, comando, retomar, cancelarPeloPainel: (id) => cancelarItem(E.itens.find((i) => i.id === id)) };
 }
-module.exports = { criarPedidosDiretos, ROTULO_TIPO, ETAPAS };
+module.exports = { criarPedidosDiretos, ROTULO_TIPO, ETAPAS, situacaoPedido };

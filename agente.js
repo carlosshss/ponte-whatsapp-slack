@@ -1049,7 +1049,7 @@ function criarAgente(d) {
    * Serializado: duas mensagens seguidas não misturam respostas no mesmo canal.
    */
   const arquivosDePedidos = d.arquivosDePedidos || null;
-  const pedidosDiretos = require('./pedidos-diretos').criarPedidosDiretos({ estado, salvarEstado: d.salvarEstado, log, apagarArquivo: (id) => arquivosDePedidos?.remover(id) });
+  const pedidosDiretos = require('./pedidos-diretos').criarPedidosDiretos({ estado, salvarEstado: d.salvarEstado, log, apagarArquivo: (id) => arquivosDePedidos?.remover(id), prazoArquivo: arquivosDePedidos?.prazo || null });
   // Memória curta isolada por conversa, com armazenamento cifrado opcional.
   const memoriaDireta = require('./contexto-direto').criarContextoDireto({ armazenamento: d.armazenamentoContexto || null });
   const autorizacoesDiretas = require('./autorizacoes-diretas').criarAutorizacoesDiretas({ estado, salvarEstado: d.salvarEstado });
@@ -1322,8 +1322,7 @@ function criarAgente(d) {
       const dados = { origem, tipo: 'audio', media: { data: media.data, mimetype: media.mimetype },
         citado: !!(msg.hasQuotedMsg || msg.referenciaCitada) };
       if (arquivosDePedidos) {
-        arquivosDePedidos.gravar(tarefa.id, dados);
-        tarefa.arquivado(true);
+        tarefa.arquivado(true, arquivosDePedidos.gravar(tarefa.id, dados));
       }
       return transcreverAudioDireto(dados, tarefa, enviar, autorizado, (texto, r) => aoTexto(texto, Object.assign(r, {
         origemPesquisa: origem, autorizado, arquivo: responder.arquivo,
@@ -1368,8 +1367,7 @@ function criarAgente(d) {
       if (!autorizado()) return { situacao: 'interrompido' };
       const dados = { origem, tipo: 'consulta_bancaria', consulta };
       if (arquivosDePedidos) {
-        arquivosDePedidos.gravar(tarefa.id, dados);
-        tarefa.arquivado(true);
+        tarefa.arquivado(true, arquivosDePedidos.gravar(tarefa.id, dados));
       }
       return executarConsultaBancaria(dados, tarefa, enviar, autorizado);
     }, responder, { tipo: 'consulta_bancaria', mensagemId, cancelavel: true })
@@ -1395,7 +1393,7 @@ function criarAgente(d) {
         lerAnexoDireto(dados, tarefa, enviar, autorizado, true);
     }, responder, balcaoBasico ? tiposDoBalcaoBasico : null);
     if (!pedido) return 'Esse pedido ainda está em execução, saiu da fila ou não pode ser retomado nesta conversa.';
-    pedido.catch(() => responder('Não consegui concluir a leitura. Consulte *pedido ' + id + '*.').catch(() => {}));
+    pedido.catch(() => Promise.resolve(responder('Não consegui concluir a leitura. Consulte *pedido ' + id + '*.')).catch(() => {}));
     return true;
   }
 
@@ -1428,8 +1426,7 @@ function criarAgente(d) {
       }
       const dados = { origem, media: { data: media.data, mimetype: media.mimetype }, nome, tipo: msg.type, pergunta: pedido.texto };
       if (arquivosDePedidos) {
-        arquivosDePedidos.gravar(tarefa.id, dados);
-        tarefa.arquivado(true);
+        tarefa.arquivado(true, arquivosDePedidos.gravar(tarefa.id, dados));
       }
       return lerAnexoDireto(dados, tarefa, responder, autorizado, !!arquivosDePedidos);
     }, responder, { tipo: 'documento', mensagemId: msg.id?._serialized, cancelavel: pedido.tipo === 'ler' });
