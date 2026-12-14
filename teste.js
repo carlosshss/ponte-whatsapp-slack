@@ -7465,3 +7465,44 @@ test('P0 W05: ajuda não confunde contato com conta nem dia e família com IA', 
   await a.menu.naoEntendi('IA'); assert.equal(a.estado.menuAvisos.telas[a.estado.menuAvisos.ultimaTela].origem,'robo');
   await a.menu.naoEntendi('conta'); assert.equal(a.estado.menuAvisos.telas[a.estado.menuAvisos.ultimaTela].origem,'dinheiro');
 });
+
+test('P0 revisão: parecer volta ao desenvolvedor e a versão corrigida é revisada antes de publicar', async () => {
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+  const {criarMelhorias}=require('./melhorias');
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),'ponte-revisao-fluxo-'));
+  const suite="const test=require('node:test');const assert=require('node:assert/strict');test('base',()=>assert.ok(require('./a')>0));\n";
+  const r=repoDeEnsaio({'a.js':'module.exports=1;\n','teste.js':suite});
+  const work=path.join(base,'w');
+  try {
+    fs.writeFileSync(path.join(base,'a.js'),'module.exports=1;\n');
+    fs.writeFileSync(path.join(base,'teste.js'),suite);
+    fs.writeFileSync(path.join(base,'VERSAO.json'),JSON.stringify({commit:r.inicial.slice(0,10)}));
+    fs.writeFileSync(path.join(base,'config.json'),JSON.stringify({melhoriasPasta:work,melhoriasBackupPasta:path.join(base,'b')}));
+    let revisoes=0,correcoes=0;
+    const estado={melhorias:{seq:1,itens:[{id:1,estado:'debate',texto:'Mude o número para três',hist:[]}]}},item=estado.melhorias.itens[0];
+    const m=criarMelhorias({base,estado,salvarEstado(){},publicacao:r.fila,repo:r.repo,avisarGrupo:async()=>{},
+      claude:async(_,entrada,sistema,op)=>{
+        if(entrada.includes('DIFF REAL após testes:')){
+          revisoes++;
+          assert.equal(r.fila.todos().length,0);
+          if(revisoes===1){assert.match(entrada,/\+module\.exports=2;/);return 'a.js: deveria retornar três; acrescente teste de regressão.';}
+          assert.match(entrada,/\+module\.exports=3;/);assert.match(entrada,/regressão/);return 'OK';
+        }
+        if(entrada.includes('O revisor rejeitou')){
+          correcoes++;
+          assert.match(entrada,/deveria retornar três/);
+          fs.writeFileSync(path.join(op.pasta,'a.js'),'module.exports=3;\n');
+          fs.appendFileSync(path.join(op.pasta,'teste.js'),"test('regressão',()=>assert.equal(require('./a'),3));\n");
+          return 'REINICIO: sim';
+        }
+        fs.writeFileSync(path.join(op.pasta,'a.js'),'module.exports=2;\n');
+        return 'REINICIO: sim';
+      }});
+    m.comando('fazer 1');
+    const limite=Date.now()+30000;
+    while(m.ocupado() && Date.now()<limite) await new Promise(ok=>setTimeout(ok,25));
+    assert.equal(m.ocupado(),false);assert.equal(correcoes,1);assert.equal(revisoes,2);
+    assert.equal(item.revisao,'OK');assert.equal(item.estado,'publicando');
+    assert.equal(r.fila.todos().length,1);assert.equal(fs.readFileSync(path.join(base,'a.js'),'utf8'),'module.exports=1;\n');
+  } finally {r.fim();fs.rmSync(base,{recursive:true,force:true});}
+});

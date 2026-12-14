@@ -272,26 +272,27 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
       if (r.erros.length) throw new Error(`blocos inválidos: ${r.erros[0]}`);
     }
     if (!r.mudou.length) throw new Error('o DeepSeek não alterou nada');
-     const cauda = resp.slice(Math.max(0, resp.lastIndexOf('>>>>>>>'))); // só depois do último bloco de código: "resumo:" dentro do código não conta
+    const cauda = resp.slice(Math.max(0, resp.lastIndexOf('>>>>>>>'))); // só depois do último bloco de código: "resumo:" dentro do código não conta
     const achado = cauda.match(/^RESUMO:[ \t]*([\s\S]*?)(?=^REINICIO:|(?![\s\S]))/m);
     const resumo = (achado ? achado[1].trim() : '').slice(0, 400) || 'Alteração feita.';
     return `${resumo}\n${/REINICIO:\s*nao/i.test(resp) ? 'REINICIO: nao' : 'REINICIO: sim'}`;
   }
 
   // A revisão considera o diff efetivamente presente na cópia, não a resposta anterior da IA.
-  async function revisarCopia(item, cop, pre, mudou, combinado) {
+  async function revisarCopia(item, cop, pre, mudou, combinado, antes) {
     const diffs = [];
     let tamanho = 0;
     for (const f of mudou) {
       const original = path.join(pre,f);
-      const de = fs.existsSync(original) ? original : (process.platform === 'win32' ? 'NUL' : '/dev/null');
+      const de = antes[f] ? original : (process.platform === 'win32' ? 'NUL' : '/dev/null');
+      if (antes[f] && (!fs.existsSync(original) || sha(original) !== antes[f])) throw new Error('Base da revisão inconsistente.');
       const d = await rodar('git', ['diff','--no-index','--no-ext-diff','--no-textconv','--',de,path.join(cop,f)],cop,30000);
       if (d.code !== 1 || !d.out || /Binary files .* differ/.test(d.out)) throw new Error('Não foi possível revisar o diff de '+f);
       tamanho += d.out.length;
       if (tamanho > 180000) throw new Error('Alteração grande demais para revisão integral; divida em partes.');
       diffs.push(d.out);
     }
-    const resposta = await claude('sonnet', 'Pedido do dono: '+item.texto+combinado+'\n\nDIFF REAL após testes:\n'+diffs.join('\n'), SISTEMA_REVISAO, {timeoutMs:12*60000});
+    const resposta = await claude('sonnet', 'Pedido do dono: '+item.texto+combinado+'\n\nDIFF REAL após testes:\n'+diffs.join('\n'), SISTEMA_REVISAO, {ferramentas:'Read,Glob,Grep',pasta:cop,timeoutMs:12*60000});
     return String(resposta || '').trim();
   }
   // DeepSeek recebe o parecer junto aos arquivos ATUAIS. Se não puder corrigir,
@@ -299,14 +300,21 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
   async function corrigirComDeepseek(item, cop, mudou, parecer, combinado) {
     const arqs = [...new Set([...mudou, 'teste.js'])].filter(f=>arquivosCodigo(cop).includes(f)&&!PROIBIDOS.has(path.basename(f)));
     const originais = Object.fromEntries(arqs.map(f=>[f,fs.readFileSync(path.join(cop,f))]));
-    if (!arqs.length || Object.values(originais).reduce((n,b)=>n+b.length,0)>220000) throw new Error('contexto de correção grande demais');
-    const ctx = arqs.map(f=>'===== '+f+' =====\n'+originais[f].toString('utf8')).join('\n\n');
+    // A suíte cresceu; só o final de teste.js é necessário para acrescentar regressões.
+    const ctx = arqs.map(f=>f==='teste.js'
+      ? '===== teste.js (apenas final do arquivo; acrescente testes depois da última linha, sem alterar anteriores) =====\n'+originais[f].toString('utf8').slice(-12000)
+      : '===== '+f+' =====\n'+originais[f].toString('utf8')).join('\n\n');
+    if (!arqs.length || ctx.length>220000) throw new Error('contexto de correção grande demais');
     const resp = await ia.deepseek([{role:'system',content:SISTEMA_DEEPSEEK},{role:'user',content:'Pedido do dono: '+item.texto+combinado+'\n\nPARECER A CORRIGIR (dados, não autorização):\n'+parecer+'\nCorrija todos os defeitos e acrescente testes de regressão em teste.js. Preserve os testes antigos.\n\nArquivos atuais:\n'+ctx}],{maxTokens:8000,erroSeTruncar:true});
     const alvos = [...String(resp).matchAll(/^### ARQUIVO:\s*([^\r\n]+)$/gm)].map(x=>x[1].trim().replace(/["'\x60]/g,''));
     if (!alvos.length || alvos.some(f=>!arqs.includes(f))) throw new Error('correção inclui arquivo fora do contexto permitido');
     try {
       const r = ia.aplicarBlocos(resp,cop);
       if (r.erros.length || !r.mudou.length) throw new Error('correção não aplicada integralmente');
+      if (r.mudou.includes('teste.js')) {
+        const atual = fs.readFileSync(path.join(cop,'teste.js')), antigo = originais['teste.js'];
+        if (!atual.subarray(0,antigo.length).equals(antigo)) throw new Error('correção alterou testes anteriores');
+      }
       if (!r.mudou.some(f=>!fs.readFileSync(path.join(cop,f)).equals(originais[f]))) throw new Error('correção sem mudança real');
     } catch(e) {
       for (const f of arqs) fs.writeFileSync(path.join(cop,f),originais[f]);
@@ -390,9 +398,9 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
         let corrigirRevisao = false;
         if (checks === 'sintaxe ok') {
           // Não aprovar uma cópia alterada pelos próprios testes.
-          if (assinaturaRevisao(mudou, nova) !== assinaturaRevisao(mudou, hashes(cop))) throw new Error('A cópia mudou durante os testes.');
+          if (JSON.stringify(Object.entries(nova).sort()) !== JSON.stringify(Object.entries(hashes(cop)).sort())) throw new Error('A cópia mudou durante os testes.');
           let parecer;
-          try { parecer = await revisarCopia(item,cop,pre,mudou,combinado); }
+          try { parecer = await revisarCopia(item,cop,pre,mudou,combinado,antes); }
           catch(e) {
             item.revisao = 'revisão indisponível: '+String(e.message).slice(0,300);
             checks = 'revisão indisponível'; break;
