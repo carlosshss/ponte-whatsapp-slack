@@ -409,7 +409,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
 
   async function entregar(texto, limite, { privado = false, alvoOriginal = destino(), grupoEsperado, recebido = () => {}, tipos = ['outros'] } = {}) {
     const alvo = destino();
-    if (grupoEsperado !== undefined && !alvoOriginal) return entregarNoGrupo(texto, grupoEsperado);
+    if (!privado && grupoEsperado !== undefined && !alvoOriginal) return entregarNoGrupo(texto, grupoEsperado);
     if ((privado || grupoEsperado !== undefined) && alvo && alvoOriginal !== alvo) { log('! avisos: destinatário privado mudou; não enviei o lote antigo'); return false; }
     // aqui se responde por toque: a dica "mande *comando*" sai do texto e vira o caminho do menu
     const visto = textoDoNumero(texto);
@@ -479,7 +479,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
         registrarEntrega(r ? 'silencio' : 'falhas', [tipo], ePrivado, n);
         return r ? 'em espera' : false;
       }
-      return enviarLote(t, l, [tipo], n, ePrivado, alvo, grupoOriginal);
+      return enviarLote(t, l, [tipo], n, ePrivado, alvo, ePrivado ? undefined : grupoOriginal);
     };
     if (imediato || (adiavel && silencio()) || (tipo && A.tipos[tipo] === false)) return entregarAgora(texto, undefined, 1);
 

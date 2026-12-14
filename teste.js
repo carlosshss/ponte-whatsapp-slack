@@ -7410,3 +7410,11 @@ test('P0 W08: lote comum não redireciona ao grupo novo', async (t) => {
   grupo='outro';t.mock.timers.tick(59000);
   assert.equal(await p,false);assert.equal(envios,0);
 });
+
+test('P0 W08: aviso privado sem destinatário original jamais usa o grupo', async () => {
+  const {criarAvisos}=require('./avisos');
+  let envios=0;
+  const a=criarAvisos({base:require('os').tmpdir(),estado:{avisos:{ativo:false}},salvarEstado(){},log(){},destino:()=>null,destinoGrupo:()=> 'grupo-ficticio',fallback:async()=>{envios++;return true;}});
+  assert.equal(await a.enviar('Aviso financeiro fictício','banco',{imediato:true}),false);
+  assert.equal(envios,0);
+});
