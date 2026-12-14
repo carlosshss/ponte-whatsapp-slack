@@ -68,3 +68,30 @@ Coletar amostra representativa de pelo menos 20 consultas simples e 20 feedbacks
 Estado atual: **implementação e auditoria estática publicadas; homologação operacional pendente**.
 
 Não declarar P0 100% até fechar as lacunas de cobertura W01/W05, aprovar a suíte integral no hash implantado e obter evidências W09/W10. Registrar cada falha como pendência e corrigir somente P0; não ampliar escopo para P1/P2. A existência deste roteiro não é homologação e nenhuma caixa foi marcada como PASS sem execução.
+
+## Complemento W01/W05 — rodada adicional (14/12/2026)
+
+O dono informou que todos os commits anteriores estão em produção; esta informação não comprova sozinha os resultados de cada cenário H01–H13. A rodada adicional acrescenta:
+
+- `guias-whatsapp.js`: dez domínios com comandos determinísticos no Meu; balcão com instruções de documentos condicionadas a `avisosOperacoes`, sem listar dados privados; melhorias direcionadas ao Meu e painel.
+- `menu.js`: 12 opções na tela principal, com Documentos e Melhorias agrupados numa entrada. Submenus e atalhos `menu documentos` e `menu melhorias`; autorização e pesquisa só quando habilitadas. O guia não executa nenhuma alteração de melhoria nem entrega de arquivo.
+- `ponte.js`: rotas reais de pedidos, autorizações e pesquisas com origem validada, bloqueio de aliases administrativos do balcão e exclusão do módulo de melhorias da cadeia desse canal.
+- `agente.js`: guia textual no Meu e rejeição de ações de melhoria propostas pela IA a partir do balcão.
+- `teste.js`: três novas regressões sobre domínios, menus/capacidades e restrição administrativa. A execução no S20 continua necessária.
+
+### Complemento do inventário de navegação
+
+| Área | Meu (texto) | Avisos (menu) |
+|---|---|---|
+| Hoje | menu hoje | menu hoje |
+| Dinheiro | menu dinheiro | menu dinheiro |
+| Compras | menu compras | menu compras |
+| Casa | menu casa | menu casa |
+| Agenda | menu agenda | menu agenda |
+| Contatos | menu contatos | menu contatos |
+| Documentos | menu documentos | menu documentos (capacidades conforme configuração) |
+| IA | menu ia | menu ia |
+| Melhorias | menu melhorias | menu melhorias (orientação; gestão exclusiva Meu/painel) |
+| Sistema | menu sistema | menu sistema |
+
+Repetir H05, H07 e H11 com os novos atalhos. Confirmar que `como estão as melhorias?`, `pode aplicar`, `mudar 12`, `feita 12` e pedido livre de desenvolvimento no balcão não alteram melhoria; não executar comandos administrativos de teste no ambiente real. Confirmar as opções de documentos com operações habilitadas/desabilitadas em fixtures isoladas. A cobertura de navegação de dez domínios é implementada, não equivale à confirmação de todos os aliases dinâmicos ou de todas as jornadas reais. Ainda faltam W09/W10 no S20, a conferência W01/W05 em uso e evidências de instalação dos novos commits.
