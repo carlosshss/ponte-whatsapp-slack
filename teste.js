@@ -7797,3 +7797,16 @@ test('P0 W06: pedidos ativos não incluem autorização encerrada ou vencida',as
   estado.historicoAutorizacoes[0].situacao='atendida';
   assert.doesNotMatch(p.comando('pedidos ativos','meu:a'),/W1/);
 });
+
+test('P0 W04: situação do pedido distingue aprovação pendente, encerrada e indeterminada',async()=>{
+  const {criarPedidosDiretos}=require('./pedidos-diretos');
+  const estado={};let em=1000;
+  const p=criarPedidosDiretos({estado,agora:()=>em,esperaAviso:60000});
+  await p.adicionar('meu:a',async()=>({situacao:'aguardando_autorizacao'}),async()=>true);
+  estado.historicoAutorizacoes=[{pedido:'W1',situacao:'pendente',ate:2000},{pedido:'W1',situacao:'indeterminada',ate:2000}];
+  assert.match(p.comando('pedido W1','meu:a'),/1 autorização\(ões\) pendente\(s\).*resultado indeterminado/);
+  em=2000;
+  assert.match(p.comando('pedido W1','meu:a'),/2 encerrada/);
+  assert.doesNotMatch(p.comando('pedido W1','meu:a'),/consulte autorizações pendentes/);
+  assert.match(p.comando('pedido W1','avisos:b'),/Não encontrei/);
+});
