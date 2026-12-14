@@ -1900,7 +1900,8 @@ async function iniciarSlack() {
     destinoPersistido: () => /^\d{8,16}$/.test(estado.numeroWhatsapp || '') ? estado.numeroWhatsapp + '@c.us' : null,
     // Fallback do número de avisos: SEMPRE o grupo (soGrupo), nunca de volta para o próprio número de avisos.
     // O desfecho real volta para avisos.js, que só conta "grupo" quando a entrega foi confirmada.
-    fallback: (texto) => agente.avisarNoGrupo(texto, { soGrupo: true }),
+    destinoGrupo: () => agente.grupoDeAvisos(),
+    fallback: (texto, grupoEsperado) => agente.avisarNoGrupo(texto, { soGrupo: true, grupoEsperado }),
     // Grupos de mercado no número de avisos (Fort, Brasil, Catarinão): grava o texto no mesmo
     // arquivo que o grupos.js usa, e o ofertas.js lê dali. Sem isso, grupo era ignorado.
     aoGrupo: async (msg, m, ctx) => {

@@ -1855,7 +1855,7 @@ function centralNotificacoes(d) {
   });
   return [secao('notificacoes', 'Central de notificações',
     !a ? vazio('Transporte de avisos indisponível nesta leitura.') : el('div', { class: 'resumo-areas' },
-      ...[[itens.filter((i) => i.caixa === 'nova').length, 'Na caixa'], [a.pendentes, 'Reenvios pendentes'], [a.falhas, 'Falhas desde a inicialização']]
+      ...[[itens.filter((i) => i.caixa === 'nova').length, 'Na caixa'], [a.pendentes, 'Reenvios privados'], [a.adiadosSilencio, 'Avisos comuns em silêncio'], [a.falhas, 'Falhas desde a inicialização']]
         .map(([v, t]) => el('div', { class: 'cartao' }, el('p', { class: 'suave' }, t), el('strong', { class: 'g' }, numeroDisponivel(v) ? v : 'Indisponível')))),
     el('p', { class: 'suave' }, 'Histórico operacional dos últimos 120 eventos. As ações organizam a caixa do painel.'),
     el('div', { class: 'botoes' }, atalho('robo/preferencias', 'Preferências de avisos'), atalho('robo/desempenho', 'Ver desempenho')),

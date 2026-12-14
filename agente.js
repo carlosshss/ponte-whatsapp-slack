@@ -344,7 +344,7 @@ function criarAgente(d) {
 
   /** rapida: { sim, nao, livre } = o comando que um "sim"/"não" (ou o próximo texto) do dono significa. Vale só enquanto esta for a ÚLTIMA mensagem da ponte no grupo. soGrupo: nunca desvia para o número de avisos.
    *  Devolve o desfecho real: { canal: 'grupo'|'slack'|'canal', entregue, motivo? }. Quem chama (inclusive o fallback do número de avisos) não recebe mais "nada" como se tivesse saído. */
-  async function noGrupo(texto, { slack = false, citar = null, rapida = null, soGrupo = false } = {}) {
+  async function noGrupo(texto, { slack = false, citar = null, rapida = null, soGrupo = false, grupoEsperado } = {}) {
     const ctx = contextoResposta.getStore();
     if (!soGrupo && ctx && !ctx.ativo) return { canal: 'canal', entregue: false, motivo: 'pedido direto encerrado' };
     const destino = !soGrupo && destinoDoPedido();
@@ -355,6 +355,9 @@ function criarAgente(d) {
         return { canal: 'canal', entregue, ...(entregue ? {} : { motivo: 'o canal do dono não confirmou a entrega' }) };
       } catch (e) { log(`! resposta no canal: ${e.message}`); return { canal: 'canal', entregue: false, motivo: e.message }; }
     }
+    if (grupoEsperado !== undefined && (!grupoEsperado || grupoId !== grupoEsperado)) {
+      return { canal: 'grupo', entregue: false, motivo: 'grupo original indisponível' };
+    }
     if (rapida) estado.perguntaRapida = { ...rapida, em: Date.now() }; else delete estado.perguntaRapida;
     let entregue = false, canal = null, motivo = null;
     if (grupoId) {
@@ -364,7 +367,7 @@ function criarAgente(d) {
         entregue = true; canal = 'grupo';
       } catch (e) { log(`! grupo: ${e.message}`); motivo = e.message; }
     }
-    if (slack || !grupoId) {
+    if (grupoEsperado === undefined && (slack || !grupoId)) {
       if (!d.avisarSlack) { if (!entregue) motivo = motivo || 'o Slack não está disponível'; }
       else {
         try {
@@ -2096,6 +2099,7 @@ ${descreverPerfis()}`);
     pesquisas,
     ativo,
     iniciar,
+    grupoDeAvisos: () => grupoId,
     avisarNoGrupo: (texto, op) => noGrupo(texto, op),
     enqueteNoGrupo, votoNoGrupo, reiniciarPeloDono,
     /** O limite de uso do Claude voltou: relê pedidos guardados e retoma conversas paradas. */
