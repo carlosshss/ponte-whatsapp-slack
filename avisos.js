@@ -226,6 +226,28 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
   // Aviso sem tipo definido conta como privado: na dúvida, não muda de destino sozinho.
   const ehPrivado = (tipo) => !tipo || PRIVADOS.has(tipo);
   const pendentes = new Map(); // id -> { id, texto, tentativas, timer, enviando }
+  // Não persistir texto privado sem criptografia. O arquivo fica no estado local cifrado.
+  function salvarPendentes() {
+    if (!process.env.PONTE_SENHA) return;
+    try {
+      const { cifrar } = require('./cripto');
+      const dados = [...pendentes.values()].map(({ id, texto, alvo, expira, tentativas }) => ({ id, texto, alvo, expira, tentativas }));
+      A.pendentesCifrados = cifrar(Buffer.from(JSON.stringify(dados)), process.env.PONTE_SENHA).toString('base64');
+      salvarEstado();
+    } catch { log('! avisos: persistência cifrada da fila indisponível'); }
+  }
+  function restaurarPendentes() {
+    if (!A.pendentesCifrados || !process.env.PONTE_SENHA) return;
+    try {
+      const { decifrar } = require('./cripto');
+      const dados = JSON.parse(decifrar(Buffer.from(A.pendentesCifrados, 'base64'), process.env.PONTE_SENHA).toString('utf8'));
+      if (!Array.isArray(dados)) throw new Error('fila inválida');
+      for (const p of dados) {
+        if (!p || typeof p.texto !== 'string' || typeof p.alvo !== 'string' || p.id !== identificador(p.alvo + '\n' + p.texto) || !Number.isFinite(p.expira) || p.expira <= Date.now() || !Number.isInteger(p.tentativas) || p.tentativas < 0 || p.tentativas >= MAX_REENVIOS) continue;
+        pendentes.set(p.id, { ...p, timer: null, enviando: false });
+      }
+    } catch { log('! avisos: não foi possível restaurar a fila cifrada'); }
+  }
   const MAX_REENVIOS = 3;
   const VALIDADE_REENVIO = 24 * 60 * MINUTO;
   const ESPERA_REENVIO = [MINUTO, 5 * MINUTO, 15 * MINUTO];
@@ -264,6 +286,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
     if (pendentes.has(id)) return 'em espera'; // reenvio idempotente: uma cópia por aviso
     const p = { id, texto, alvo, expira: Date.now() + VALIDADE_REENVIO, tentativas: 0, timer: null, enviando: false };
     pendentes.set(id, p);
+    salvarPendentes();
     log(`! avisos: ${motivo}; aviso privado em espera de reenvio (não mudei de destino).`);
     agendarReenvio(p);
     return 'em espera';
@@ -277,8 +300,8 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
   async function tentarReenvio(p) {
     p.timer = null;
     if (pendentes.get(p.id) !== p || p.enviando || !A.ativo) return;
-    if (Date.now() >= p.expira) { pendentes.delete(p.id); registrarEntrega('expirado',['outros'],true); return; }
-    if (destino() && destino() !== p.alvo) { pendentes.delete(p.id); registrarEntrega('descartado',['outros'],true); log('! avisos: destinatário mudou; aviso privado antigo descartado sem envio'); return; }
+    if (Date.now() >= p.expira) { pendentes.delete(p.id); salvarPendentes(); registrarEntrega('expirado',['outros'],true); return; }
+    if (destino() && destino() !== p.alvo) { pendentes.delete(p.id); salvarPendentes(); registrarEntrega('descartado',['outros'],true); log('! avisos: destinatário mudou; aviso privado antigo descartado sem envio'); return; }
     // canal fora do ar: espera o `onPronto` ou confere de novo em 15 min (sem gastar as 3 tentativas de envio)
     if (!(estaPronto() && destino() && cli)) return agendarReenvio(p, 15 * MINUTO);
     p.enviando = true;
@@ -286,13 +309,15 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
       // prazo novo a cada tentativa: o reenvio não herda o prazo (já vencido) do primeiro envio
       await enviarPeloNumero(p.texto, Math.min(p.expira, Date.now() + MINUTO), p.alvo);
       pendentes.delete(p.id);
+      salvarPendentes();
       registrarEntrega('reenviado',['outros'],true);
       log('avisos: aviso privado em espera entregue no reenvio.');
     } catch (e) {
       p.tentativas += 1;
+      salvarPendentes();
       log(`! avisos: reenvio falhou (${e.message}).`);
       if (p.tentativas < MAX_REENVIOS) agendarReenvio(p);
-      else { pendentes.delete(p.id); registrarEntrega('falhas',['outros'],true); log('! avisos: desisti de reenviar um aviso privado; não mudei de destino.'); }
+      else { pendentes.delete(p.id); salvarPendentes(); registrarEntrega('falhas',['outros'],true); log('! avisos: desisti de reenviar um aviso privado; não mudei de destino.'); }
     } finally { p.enviando = false; }
   }
   /** Canal voltou: tenta agora os avisos que estavam em espera, cada um uma vez. */
@@ -438,6 +463,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
     return null;
   }
 
+  restaurarPendentes();
   if (A.ativo) iniciar();
   return { resumoEntrega: () => ({...entregas,lotes:lotes.size,pendentes:pendentes.size,conectado:estaPronto(),historico:(Array.isArray(A.historicoEntrega)?A.historicoEntrega:[]).slice(-120).reverse().map(i=>({em:i.em,situacao:i.situacao,tipos:(Array.isArray(i.tipos)?i.tipos:[]).map(categoriaAviso),privado:!!i.privado,quantidade:i.quantidade}))}), origemPesquisa, entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
 }
