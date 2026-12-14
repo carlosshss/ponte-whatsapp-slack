@@ -4,13 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Painel da ponte</title>
-  <script>
-    // Aplica o tema antes da primeira pintura para não piscar a tela clara.
-    try {
-      var t = localStorage.getItem('tema');
-      if (t === 'claro' || t === 'escuro') document.documentElement.dataset.tema = t;
-    } catch (e) { /* sem localStorage: segue o sistema */ }
-  </script>
+  <script src="/tema.js"></script>
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>

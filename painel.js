@@ -153,6 +153,43 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       banco: !!g.banco, nota: !!g.nota, manual: !g.banco && !g.nota, confirmado: !!g.confirmado,
       pluggyId: g.pluggyId || null, documento: g.documento || null, vinculo: g.vinculo || null,
   });
+  // ---------- extrato consolidado (P1/M03): banco + cartão + gastos anotados, em centavos, sem contar duas vezes ----------
+  const livro = require('./financeiro-consolidado'), procedencia = require('./procedencia');
+  const IDADE_MAX_EXTRATO_MS = 6 * 3600000;
+  function financeiroDoPainel(p = {}) {
+    if (financas && financas.pluggyOk && financas.pluggyOk()) banco(); // só garante que a leitura em segundo plano esteja andando
+    const lei = leituraBanco(), c = cacheBanco.dados;
+    let nomes = {};
+    try { nomes = (financas && financas.nomes && financas.nomes()) || {}; } catch { /* sem nomes: o par entre contas usa só valor e prazo */ }
+    const { lancamentos, avisos } = livro.consolidar({ trs: c && Array.isArray(c.trs) ? c.trs : [], gastos: (estado.extras && estado.extras.gastos) || [], meus: nomes.meus || [], nossos: nomes.nossos || [] });
+    const doPeriodo = livro.filtrar(lancamentos, { de: p.de, ate: p.ate, q: p.q, conta: p.conta, cartao: p.cartao, estab: p.estab, categoria: p.categoria, fonte: p.fonte, classe: p.classe });
+    const resumo = livro.resumir(doPeriodo);
+    const so = livro.idsDoIndicador(resumo, p.indicador);
+    const filtrados = so ? doPeriodo.filter((x) => so.has(x.id)) : doPeriodo;
+    const lista = livro.paginar(filtrados, { ordem: p.ordem, pagina: p.pagina, por: p.por });
+    const limite = (t) => ({ centavos: t.centavos, quantidade: t.ids.length });
+    const extrato = procedencia.estadoDaFonte({ em: lei.leituras.extrato.validaEm, tentativaEm: lei.leituras.extrato.tentativaEm, motivo: lei.leituras.extrato.motivo, maxIdadeMs: IDADE_MAX_EXTRATO_MS });
+    const gastosAnotados = ((estado.extras && estado.extras.gastos) || []).length;
+    const compromissos = livro.conciliarContas((estado.contas && estado.contas.lanc) || [], lancamentos);
+    const porSituacao = {};
+    for (const x of compromissos) porSituacao[x.situacao] = (porSituacao[x.situacao] || 0) + 1;
+    const hoje = new Date().toISOString().slice(0, 10);
+    const futuras = livro.parcelasFuturas(lancamentos, { hoje }).slice(0, 60);
+    return {
+      geradoEm: Date.now(), moeda: 'BRL', unidade: 'centavos',
+      fontes: { extrato: { ...extrato, conectado: !!(financas && financas.pluggyOk && financas.pluggyOk()), lancamentos: lancamentos.filter((x) => x.fonte === 'banco' || x.fonte === 'cartao').length },
+        gastos: { estado: gastosAnotados ? 'real' : 'desconhecido', lancamentos: gastosAnotados } },
+      resumo: {
+        receitas: limite(resumo.receitas), despesas: limite(resumo.despesas), estornos: limite(resumo.estornos), saldo: { centavos: resumo.saldo.centavos },
+        fora: Object.fromEntries(Object.entries(resumo.fora).map(([k, v]) => [k, limite(v)])),
+        parcial: resumo.parcial, semValor: resumo.semValor.length, procedencia: resumo.procedencia,
+      },
+      avisos: avisos.slice(0, 20), conciliacao: porSituacao,
+      parcelasFuturas: { procedencia: 'estimado', total: futuras.length, centavos: futuras.reduce((a, x) => a + x.centavos, 0), itens: futuras.slice(0, 20) },
+      filtros: { indicador: so ? String(p.indicador) : '' },
+      ...lista,
+    };
+  }
   /** Lista da aba Gastos. Os filtros vêm da URL (/api/dados?gastosMes=...&gastosCat=...). */
   function gastosDoPainel(p = {}) {
     const todos = ((estado.extras && estado.extras.gastos) || []).filter((g) => g && typeof g === 'object');
@@ -233,8 +270,19 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     return [...revisoes, ...whatsapp].slice(0, 120);
   }
 
+  /** Entrega de avisos com os eventos repetidos agrupados (P1/M15). A caixa original não muda. */
+  function entregaComGrupos() {
+    const e = entregaAvisos();
+    return e ? { ...e, grupos: require('./notificacoes-agrupar').agruparEventos(e.historico) } : e;
+  }
   function tarefasPainel(dia = casa?.dados()) {
-    return require('./painel-trabalho').tarefasDoEstado(estado, melhoriasLista(), { dia, conversas: conversasPainel(), encomendas: encomendasPainel() });
+    return require('./tarefas-central').enriquecer(require('./painel-trabalho').tarefasDoEstado(estado, melhoriasLista(), { dia, conversas: conversasPainel(), encomendas: encomendasPainel() }));
+  }
+  /** Lançamentos do banco e do cartão que já estão em memória (nunca dispara leitura nova só por causa da busca). */
+  function transacoesParaBusca() {
+    const c = cacheBanco.dados;
+    if (!c || !Array.isArray(c.trs)) return [];
+    return require('./financeiro-consolidado').doBanco(c.trs).slice(0, 2000);
   }
   function buscarPainel(p) {
     const q = String(p.q || '').trim().slice(0, 80);
@@ -246,6 +294,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     return require('./painel-trabalho').buscar({
       q, dominio: p.dominio, pagina: p.pagina, ordem: p.ordem, dia,
       gastos: { itens: (estado.extras?.gastos || []).filter((g) => g && typeof g === 'object').map(exposicaoGasto) },
+      transacoes: transacoesParaBusca(),
       melhorias: melhoriasLista(), compromissos: estado.compromissos?.itens || [], tarefas: tarefasPainel(dia),
       conversas: conversasPainel(), pedidos: estado.compras?.pedidos || [], encomendas: encomendasPainel(),
       documentos: catalogoDocumentos.listar().itens, avisos,
@@ -259,7 +308,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       case 'tarefas': return { tarefas: tarefasPainel(), autorizacoes: autorizacoesPainel() };
       case 'conversas': return { conversas: conversasPainel() };
       case 'melhorias': return { melhorias: melhoriasLista() };
-      case 'notificacoes': return { entregaAvisos: entregaAvisos() };
+      case 'notificacoes': return { entregaAvisos: entregaComGrupos() };
       case 'integracoes': return { integracoes: integracoes() };
       case 'auditoria': return { auditoria: auditoria.listar() };
       case 'gastos': return { gastos: gastosDoPainel(p) };
@@ -322,7 +371,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       banco: doBanco,
       compromissos: ((estado.compromissos && estado.compromissos.itens) || []).map((it) => (it.tipo === 'lembrete' && it.temHora === false && new Date(it.quando) < new Date() ? { ...it, quando: new Date().toISOString() } : it)) // sem horário e sem resposta: é de hoje
         .filter((it) => new Date(it.quando) >= new Date(Date.now() - 3600000) && new Date(it.quando) < new Date(Date.now() + 8 * 86400000)).sort((a, b) => new Date(a.quando) - new Date(b.quando)).slice(0, 15).map((it) => ({ id: it.id, temHora: it.temHora, quando: it.quando, texto: String(it.texto).slice(0, 80), local: String(it.local || '').slice(0, 80), tipo: it.tipo })),
-      melhorias, servidor, acompanhamento: acompanhamento(), autorizacoes: autorizacoesPainel(), tarefas: tarefasPainel(dia), documentos: catalogoDocumentos.listar(String(p.documento || '')), metricasWhatsApp: require('./painel-trabalho').metricasWhatsApp(estado), entregaAvisos: entregaAvisos(),
+      melhorias, servidor, acompanhamento: acompanhamento(), autorizacoes: autorizacoesPainel(), tarefas: tarefasPainel(dia), documentos: catalogoDocumentos.listar(String(p.documento || '')), metricasWhatsApp: require('./painel-trabalho').metricasWhatsApp(estado), entregaAvisos: entregaComGrupos(),
       ias: iaStatus ? await Promise.resolve().then(iaStatus).catch(() => null) : null,
       conversas: conversasPainel(),
       encomendas: encomendasPainel(),
@@ -386,7 +435,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     const reg = lerSenha();
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
       const nome = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\//, '');
-      if (!/^(index\.html|app\.js|app\.css)$/.test(nome)) { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
+      if (!/^(index\.html|app\.js|app\.css|tema\.js)$/.test(nome)) { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
       res.writeHead(200, cabecalhos({ 'Content-Type': MIME[path.extname(nome)] }));
       return res.end(fs.readFileSync(path.join(PASTA, nome)));
     }
@@ -458,6 +507,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       stream.on('error',()=>{if(!res.headersSent)json(res,404,{erro:'Relatório indisponível.'});else res.destroy();});
       res.on('close',()=>stream.destroy());return;
     }
+    if (url.pathname === '/api/financeiro' && req.method === 'GET') return json(res, 200, financeiroDoPainel(Object.fromEntries(url.searchParams)));
     if (url.pathname === '/api/busca' && req.method === 'GET') return json(res, 200, buscarPainel(Object.fromEntries(url.searchParams)));
     const gastoId = url.pathname.match(/^\/api\/gastos\/([1-9]\d*)$/)?.[1];
     if (gastoId && req.method === 'GET') {
@@ -580,6 +630,15 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       let c;
       try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      // um grupo de eventos repetidos manda os ids de todos; cada um é movido na mesma caixa de sempre
+      const ids = Array.isArray(c?.ids) ? c.ids : null;
+      if (ids) {
+        if (!ids.length || ids.length > 100 || !ids.every((x) => typeof x === 'string' && x.length <= 80)) return json(res, 400, { erro: 'Notificação ou ação indisponível.' });
+        let aplicadas = 0;
+        for (const id of ids) { if (!moverNotificacao(id, c.acao)) break; aplicadas++; }
+        return aplicadas === ids.length ? json(res, 200, { ok: true, texto: aplicadas + ' notificações atualizadas.', aplicadas })
+          : json(res, 400, { erro: 'Só ' + aplicadas + ' de ' + ids.length + ' notificações foram atualizadas.', aplicadas });
+      }
       if (!c || !moverNotificacao(c.id, c.acao)) return json(res, 400, { erro: 'Notificação ou ação indisponível.' });
       return json(res, 200, { ok: true, texto: 'Notificação atualizada.' });
     }

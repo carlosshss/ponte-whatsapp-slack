@@ -188,7 +188,11 @@ function criarFinancas({ base, estado, salvarEstado, claude, log = () => {}, meu
     return '📊 Entrou e saiu de verdade (sem Pix entre as suas contas, aplicação nem compra no cartão contada duas vezes)\n' + fluxo.porMes(await transacoes(diasDeMeses(2), sinal), ms, nomes()).map((m) =>
       `\n*${m.mes.slice(5)}/${m.mes.slice(0, 4)}*\nEntrou: ${real(m.entradas)}\nSaiu: ${real(m.saidas)}\n${m.guardou < 0 ? 'Tirou do que estava guardado' : 'Guardou'}: ${real(Math.abs(m.guardou))}\n` + m.paraOnde.slice(0, 6).map((g) => `• ${g.nome}: ${real(g.valor)}`).join('\n')).join('\n');
   }
-  function comprovantes() { try { return JSON.parse(fs.readFileSync(path.join(base, 'comprovantes.json'), 'utf8')); } catch { return []; } }
+  const { lerJsonSeguro, gravarJsonSeguro } = require('./armazem-json');
+  const arquivoComprovantes = path.join(base, 'comprovantes.json');
+  const listaValida = (x) => Array.isArray(x);
+  // M05: arquivo ilegível não vira lista vazia (a próxima gravação apagaria o histórico): usa a cópia válida
+  function comprovantes() { return lerJsonSeguro(arquivoComprovantes, [], { validar: listaValida }).dados; }
   /** Pix: liga o comprovante recebido à transação do Nubank (mesmo valor, até 2 dias de diferença). */
   function vincular(trans) {
     const comp = comprovantes();
@@ -208,7 +212,7 @@ function criarFinancas({ base, estado, salvarEstado, claude, log = () => {}, meu
     const j = JSON.parse((r.match(/\{[\s\S]*\}/) || ['{}'])[0]);
     if (!j.valor || !j.data) throw new Error('não achei valor e data no comprovante');
     const l = comprovantes(); l.push({ arquivo: path.basename(arquivo), valor: Number(j.valor), data: j.data, para: j.para || '' });
-    fs.writeFileSync(path.join(base, 'comprovantes.json'), JSON.stringify(l.slice(-500), null, 1));
+    gravarJsonSeguro(arquivoComprovantes, l.slice(-500), { validar: listaValida });
     return j;
   }
 

@@ -23,7 +23,7 @@ function temperatura() {
   return graus >= -20 && graus <= 100 ? graus : null;
 }
 
-function criarDiagnostico({ base, agentes, conexoes }) {
+function criarDiagnostico({ base, agentes, conexoes, tarefas = () => null }) {
   const historico = [];
   let anterior = null, cache = null;
 
@@ -51,7 +51,9 @@ function criarDiagnostico({ base, agentes, conexoes }) {
     const sample = { em, cpu: cpu(), memoriaLivre: os.freemem(), discoLivre: disco?.livre ?? null, temperatura: temperatura(), rede };
     historico.push(sample);
     if (historico.length > 48) historico.shift();
-    cache = { ...sample, processos, canais: conexoes(), disco };
+    let filas = null;
+    try { filas = tarefas(); } catch { /* o limitador ainda não subiu */ }
+    cache = { ...sample, processos, canais: conexoes(), disco, tarefas: filas };
     return cache;
   }
   return { ler: () => ({ ...amostrar(), historico: historico.slice() }) };

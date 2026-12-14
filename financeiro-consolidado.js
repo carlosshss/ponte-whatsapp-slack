@@ -1,0 +1,253 @@
+'use strict';
+// Livro consolidado do painel (P1/M03): junta extrato do banco, compras no cartão, gastos anotados e notas
+// sem contar o mesmo dinheiro duas vezes. Tudo em CENTAVOS INTEIROS. Cada indicador devolve os ids dos
+// lançamentos que o compõem, para o painel abrir o registro de origem.
+// Sem rede, sem estado e sem gravação: recebe os dados prontos e devolve novas estruturas. Testado em teste-p1.js.
+//
+// O que NÃO entra no total de receitas e despesas (e aparece em `fora`, com o motivo):
+//   entre-contas  Pix/TED entre as próprias contas (saída e entrada de mesmo valor em outra conta, em até 36 h)
+//   aplicacao     aplicação e resgate (dinheiro que só mudou de lugar)
+//   fatura        pagamento de fatura de cartão: o gasto já foi contado na compra (regime de competência).
+//                 Se o extrato não traz as compras do cartão, o pagamento volta a contar (aviso 'fatura-sem-compras')
+//   duplicada     gasto/nota ligado a outro registro que já foi contado (mesmo pluggyId, vínculo ou documento)
+//   sem-valor     a fonte não trouxe valor: vira "desconhecido" e marca o total como parcial, nunca zero
+const fluxo = require('./fluxo');
+const { numeroOuNull, piorEstado } = require('./procedencia');
+
+const MS_DIA = 86400000;
+
+/** Reais ("12.5", 12.5) → centavos inteiros. Ausente, vazio ou ilegível → null (nunca 0). */
+function paraCentavos(v) {
+  const n = numeroOuNull(v);
+  if (n === null) return null;
+  const c = Math.round(n * 100 + (n < 0 ? -1e-9 : 1e-9));
+  return Number.isSafeInteger(c) ? c : null;
+}
+/** Centavos → texto "R$ 1.234,56" (para mensagens e testes; a tela formata com Intl). */
+function formatarCentavos(c) {
+  if (c == null) return 'não disponível';
+  const neg = c < 0, a = Math.abs(c), reais = Math.trunc(a / 100), cents = String(a % 100).padStart(2, '0');
+  return `${neg ? '−' : ''}R$ ${String(reais).replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${cents}`;
+}
+const dia = (d) => String(d || '').slice(0, 10);
+const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+/** Lançamentos do extrato (Pluggy) → entradas do livro. Conta corrente e cartão ficam distintos. */
+function doBanco(trs, { meus = [], nossos = [] } = {}) {
+  const lista = Array.isArray(trs) ? trs.filter((t) => t && typeof t === 'object') : [];
+  const contas = lista.filter((t) => t.contaTipo !== 'CREDIT');
+  const classes = new Map(fluxo.classificar(contas, { meus, nossos }).map((x) => [x.t, x.classe]));
+  return lista.map((t, i) => {
+    const cartao = t.contaTipo === 'CREDIT';
+    const bruto = numeroOuNull(t.amount);
+    const base = bruto === null ? null : Math.abs(paraCentavos(bruto));
+    let entra = t.type === 'CREDIT' || (t.type !== 'DEBIT' && bruto !== null && bruto > 0);
+    if (cartao && bruto !== null && bruto < 0 && t.type !== 'DEBIT') entra = true; // crédito/estorno na fatura
+    if (cartao && bruto !== null && bruto < 0 && t.type === 'DEBIT') entra = true;
+    const texto = fluxo.tipoPorTexto(t);
+    const classe = cartao ? (texto === 'estorno' || entra ? 'estorno' : null) : classes.get(t) || null;
+    const m = t.creditCardMetadata || {};
+    let fora = null;
+    if (!cartao) {
+      if (classe === 'entre') fora = 'entre-contas';
+      else if (classe === 'aplicacao') fora = 'aplicacao';
+      else if (classe === 'fatura') fora = 'fatura';
+    } else if (texto === 'fatura') fora = 'fatura';
+    if (base === null) fora = 'sem-valor';
+    return {
+      id: 'b:' + (t.id || t.pluggyId || i), fonte: cartao ? 'cartao' : 'banco', pluggyId: t.id || t.pluggyId || null,
+      data: dia(t.date), centavos: base === null ? null : (entra ? base : -base),
+      descricao: String(t.description || '').slice(0, 120), conta: String(t.conta || t.accountName || '').slice(0, 40), contaId: t.accountId || null,
+      categoria: String(t.category || '').slice(0, 40), classe: classe || (entra ? 'entrada' : 'saida'),
+      parcela: Number(m.totalInstallments) > 1 ? { n: Number(m.installmentNumber) || null, de: Number(m.totalInstallments) } : null,
+      fora, procedencia: base === null ? 'desconhecido' : 'real',
+    };
+  });
+}
+
+/** Gastos anotados (estado.extras.gastos): do banco, de nota ou à mão. Valor positivo = saída, como a tela de Gastos mostra. */
+function doGastos(gastos) {
+  const lista = Array.isArray(gastos) ? gastos.filter((g) => g && typeof g === 'object') : [];
+  return lista.map((g, i) => {
+    const c = paraCentavos(g.valor);
+    return {
+      id: 'g:' + (g.id != null ? g.id : i), fonte: g.nota ? 'nota' : g.banco ? 'gasto-banco' : 'manual', pluggyId: g.pluggyId || null,
+      vinculo: g.vinculo && typeof g.vinculo === 'object' ? String(g.vinculo.id || '') || null : g.vinculo ? String(g.vinculo) : null,
+      documento: g.documento ? String(g.documento) : null,
+      data: dia(g.dia), centavos: c === null ? null : -c, descricao: String(g.desc || g.estab || '').slice(0, 120),
+      estab: String(g.estab || g.loja || '').slice(0, 80), conta: '', cartao: String(g.cartao || '').slice(0, 30),
+      categoria: String(g.cat || '').slice(0, 40), classe: c !== null && c < 0 ? 'estorno' : 'saida', parcela: null,
+      fora: c === null ? 'sem-valor' : null, procedencia: c === null ? 'desconhecido' : 'real', confirmado: !!g.confirmado,
+    };
+  });
+}
+
+/**
+ * Junta as duas origens sem repetir:
+ *  - gasto do banco com o mesmo pluggyId de um lançamento do extrato: conta uma vez (o do extrato manda; o gasto traz a categoria);
+ *  - nota ou gasto ligado por vínculo/documento a outro que já entrou: marcado `duplicada`;
+ *  - nada é adivinhado por valor parecido: parecidos só ganham `possivelDuplicata` e continuam contando.
+ */
+function consolidar({ trs = [], gastos = [], meus = [], nossos = [] } = {}) {
+  const banco = doBanco(trs, { meus, nossos }), anotados = doGastos(gastos);
+  const porPluggy = new Map(banco.filter((b) => b.pluggyId).map((b) => [String(b.pluggyId), b]));
+  const vistosVinculo = new Map(), vistosDoc = new Map();
+  const avisos = [];
+  for (const g of anotados) {
+    const par = g.pluggyId ? porPluggy.get(String(g.pluggyId)) : null;
+    if (par) {
+      g.fora = g.fora || 'duplicada'; g.duplicaDe = par.id;
+      if (g.categoria && !par.categoria) par.categoria = g.categoria;
+      if (g.estab) par.estab = g.estab;
+      par.ligados = [...(par.ligados || []), g.id];
+      continue;
+    }
+    for (const [chave, mapa] of [[g.vinculo, vistosVinculo], [g.documento, vistosDoc]]) {
+      if (!chave || g.fora) continue;
+      const antes = mapa.get(chave);
+      if (antes) { g.fora = 'duplicada'; g.duplicaDe = antes.id; antes.ligados = [...(antes.ligados || []), g.id]; }
+      else mapa.set(chave, g);
+    }
+  }
+  const todos = [...banco, ...anotados];
+  // Sem nenhuma compra de cartão no extrato, o pagamento da fatura é a única marca do gasto: não pode sumir do total.
+  const faturas = todos.filter((x) => x.fora === 'fatura');
+  if (faturas.length && !todos.some((x) => x.fonte === 'cartao' && !x.fora)) {
+    for (const x of faturas) x.fora = null;
+    avisos.push({ tipo: 'fatura-sem-compras', ids: faturas.map((x) => x.id) });
+  }
+  // parecidos (mesmo valor e dia, fontes diferentes, sem ligação): avisa, não remove
+  const contando = todos.filter((x) => !x.fora && x.centavos !== null);
+  const chaves = new Map();
+  for (const x of contando) {
+    const k = `${x.data}|${x.centavos}`;
+    chaves.set(k, [...(chaves.get(k) || []), x]);
+  }
+  for (const grupo of chaves.values()) {
+    const fontes = new Set(grupo.map((x) => x.fonte === 'cartao' ? 'banco' : x.fonte === 'gasto-banco' ? 'banco' : x.fonte));
+    if (grupo.length > 1 && fontes.size > 1) {
+      for (const x of grupo) x.possivelDuplicata = grupo.filter((y) => y !== x).map((y) => y.id);
+      avisos.push({ tipo: 'possivel-duplicata', ids: grupo.map((x) => x.id), centavos: grupo[0].centavos, data: grupo[0].data });
+    }
+  }
+  todos.sort((a, b) => String(b.data).localeCompare(String(a.data)) || String(a.id).localeCompare(String(b.id)));
+  return { lancamentos: todos, avisos };
+}
+
+/** Os filtros do painel: período, origem, conta/cartão, estabelecimento, categoria, classe e texto. */
+function filtrar(lancs, f = {}) {
+  const de = /^\d{4}-\d{2}-\d{2}$/.test(String(f.de || '')) ? f.de : '', ate = /^\d{4}-\d{2}-\d{2}$/.test(String(f.ate || '')) ? f.ate : '';
+  const q = norm(f.q).slice(0, 60), conta = norm(f.conta).slice(0, 40), cartao = norm(f.cartao).slice(0, 40), estab = norm(f.estab).slice(0, 60), cat = norm(f.categoria).slice(0, 40);
+  const ids = f.ids instanceof Set ? f.ids : null;
+  return lancs.filter((x) => {
+    if (ids && !ids.has(x.id)) return false;
+    if (de && x.data < de) return false;
+    if (ate && x.data > ate) return false;
+    if (f.fonte && x.fonte !== f.fonte) return false;
+    if (f.classe && x.classe !== f.classe) return false;
+    if (f.fora === 'sim' && !x.fora) return false;
+    if (f.fora === 'nao' && x.fora) return false;
+    if (conta && !norm(x.conta).includes(conta)) return false;
+    if (cartao && !(x.fonte === 'cartao' ? norm(x.conta) : norm(x.cartao)).includes(cartao)) return false;
+    if (estab && !norm(x.estab || x.descricao).includes(estab)) return false;
+    if (cat && !norm(x.categoria).includes(cat)) return false;
+    if (q && !norm([x.descricao, x.estab, x.conta, x.categoria].join(' ')).includes(q)) return false;
+    return true;
+  });
+}
+
+/**
+ * Totais do período em centavos, cada um com os ids que o compõem.
+ * `parcial` = há lançamentos sem valor: o total existe, mas está incompleto e a tela precisa dizer.
+ */
+function resumir(lancs) {
+  const sub = (fn) => { const ids = [], t = { centavos: 0, ids }; for (const x of lancs) if (!x.fora && x.centavos !== null && fn(x)) { t.centavos += x.centavos; ids.push(x.id); } return t; };
+  const receitas = sub((x) => x.centavos > 0 && x.classe !== 'estorno');
+  const despesasBrutas = sub((x) => x.centavos < 0 && x.classe !== 'estorno');
+  const estornos = sub((x) => x.classe === 'estorno');
+  // estorno (compra devolvida) tem o sinal oposto ao da despesa e a reduz; ficam juntos para o painel mostrar a compra e a devolução
+  const despesas = { centavos: despesasBrutas.centavos + estornos.centavos, ids: [...despesasBrutas.ids, ...estornos.ids] };
+  const semValor = lancs.filter((x) => x.centavos === null).map((x) => x.id);
+  const fora = {};
+  for (const x of lancs) if (x.fora && x.fora !== 'sem-valor' && x.centavos !== null) { const f = (fora[x.fora] = fora[x.fora] || { centavos: 0, ids: [] }); f.centavos += x.centavos; f.ids.push(x.id); }
+  const entradas = receitas.centavos, saidas = despesas.centavos;
+  return {
+    receitas, despesas: { centavos: despesas.centavos, ids: despesas.ids }, saldo: { centavos: entradas + saidas, ids: [...receitas.ids, ...despesas.ids] },
+    estornos, fora, parcial: semValor.length > 0, semValor,
+    procedencia: piorEstado(lancs.map((x) => x.procedencia)),
+  };
+}
+
+/** Ids que compõem um indicador do resumo ('receitas', 'despesas', 'estornos', 'saldo', 'fora:<motivo>', 'sem-valor'). null se não existe. */
+function idsDoIndicador(resumo, indicador) {
+  const k = String(indicador || '');
+  if (k === 'sem-valor') return new Set(resumo.semValor);
+  if (k.startsWith('fora:')) { const f = resumo.fora[k.slice(5)]; return f ? new Set(f.ids) : new Set(); }
+  if (['receitas', 'despesas', 'estornos', 'saldo'].includes(k)) return new Set(resumo[k].ids);
+  return null;
+}
+
+/** Ordenação e página sobre o resultado já filtrado. */
+function paginar(lancs, { ordem = 'data-desc', pagina = 1, por = 50 } = {}) {
+  const ord = {
+    'data-desc': (a, b) => String(b.data).localeCompare(String(a.data)) || String(a.id).localeCompare(String(b.id)),
+    'data-asc': (a, b) => String(a.data).localeCompare(String(b.data)) || String(a.id).localeCompare(String(b.id)),
+    'valor-desc': (a, b) => Math.abs(b.centavos ?? -1) - Math.abs(a.centavos ?? -1) || String(a.id).localeCompare(String(b.id)),
+    'valor-asc': (a, b) => Math.abs(a.centavos ?? Infinity) - Math.abs(b.centavos ?? Infinity) || String(a.id).localeCompare(String(b.id)),
+  }[ordem] || null;
+  const lista = [...lancs].sort(ord || ((a, b) => String(b.data).localeCompare(String(a.data))));
+  const porPagina = Math.min(200, Math.max(1, Math.trunc(Number(por)) || 50));
+  const paginas = Math.max(1, Math.ceil(lista.length / porPagina));
+  const p = Math.min(paginas, Math.max(1, Math.trunc(Number(pagina)) || 1));
+  return { itens: lista.slice((p - 1) * porPagina, p * porPagina), total: lista.length, pagina: p, paginas, porPagina, ordem: ord ? ordem : 'data-desc' };
+}
+
+/**
+ * Parcelas futuras de compras parceladas no cartão, a partir de n/de das parcelas já lançadas.
+ * São ESTIMATIVAS (procedencia 'estimado'): o banco só confirma a parcela quando ela entra na fatura.
+ * Cada compra aparece uma vez (a parcela de maior número lançada manda); não repete parcela que já foi lançada.
+ */
+function parcelasFuturas(lancs, { ate = null, hoje = new Date().toISOString().slice(0, 10) } = {}) {
+  const porCompra = new Map();
+  for (const x of lancs) {
+    if (!x.parcela || x.parcela.n == null || x.centavos === null || x.fora) continue;
+    const chave = [x.conta, norm(x.descricao).replace(/\s*\d+\s*\/\s*\d+\s*$/, ''), x.parcela.de, Math.abs(x.centavos)].join('|');
+    const atual = porCompra.get(chave);
+    if (!atual || x.parcela.n > atual.parcela.n) porCompra.set(chave, x);
+  }
+  const saida = [];
+  for (const x of porCompra.values()) {
+    const [a, m, d] = x.data.split('-').map(Number);
+    if (!a || !m) continue;
+    for (let k = 1; x.parcela.n + k <= x.parcela.de; k++) {
+      const alvo = new Date(Date.UTC(a, m - 1 + k, 1)), ultimo = new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate();
+      const data = `${alvo.getUTCFullYear()}-${String(alvo.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(d || 1, ultimo)).padStart(2, '0')}`;
+      if (data <= hoje || (ate && data > ate)) continue;
+      saida.push({ id: `p:${x.id}:${x.parcela.n + k}`, fonte: 'projecao', origem: x.id, data, centavos: x.centavos, descricao: x.descricao, conta: x.conta,
+        categoria: x.categoria, classe: 'saida', parcela: { n: x.parcela.n + k, de: x.parcela.de }, fora: null, procedencia: 'estimado' });
+    }
+  }
+  return saida.sort((a, b) => a.data.localeCompare(b.data) || a.id.localeCompare(b.id));
+}
+
+/**
+ * Conciliação: cada conta a pagar/receber (lançamento de contas.js) procura o lançamento do extrato com o mesmo valor
+ * e data até `janelaDias` de distância, sem reaproveitar um lançamento já conciliado. Contas não entram nos totais.
+ * Resultado por conta: 'conciliada' (com o id do extrato), 'paga-sem-extrato', 'aberta' ou 'sem-valor'.
+ */
+function conciliarContas(contas, lancs, { janelaDias = 3 } = {}) {
+  const livres = lancs.filter((x) => x.fonte === 'banco' && !x.fora && x.centavos !== null);
+  const usados = new Set();
+  return (Array.isArray(contas) ? contas : []).filter((c) => c && typeof c === 'object').map((c) => {
+    const valor = paraCentavos(c.valor);
+    const base = { id: 'c:' + (c.id != null ? c.id : c.n), tipo: c.tipo === 'receita' ? 'receita' : 'despesa', nome: String(c.nome || '').slice(0, 80), data: dia(c.data), centavos: valor, pago: !!c.pago, estimado: !!c.estimado };
+    if (valor === null) return { ...base, situacao: 'sem-valor', procedencia: 'desconhecido' };
+    const alvo = base.tipo === 'receita' ? valor : -valor, t = Date.parse(base.data + 'T12:00:00');
+    const par = Number.isFinite(t) ? livres.filter((x) => !usados.has(x.id) && x.centavos === alvo && Math.abs(Date.parse(x.data + 'T12:00:00') - t) <= janelaDias * MS_DIA)
+      .sort((a, b) => Math.abs(Date.parse(a.data + 'T12:00:00') - t) - Math.abs(Date.parse(b.data + 'T12:00:00') - t))[0] : null;
+    if (par && base.pago) { usados.add(par.id); return { ...base, situacao: 'conciliada', extratoId: par.id, procedencia: c.estimado ? 'estimado' : 'real' }; }
+    return { ...base, situacao: base.pago ? 'paga-sem-extrato' : 'aberta', procedencia: c.estimado ? 'estimado' : 'real' };
+  });
+}
+
+module.exports = { paraCentavos, formatarCentavos, doBanco, doGastos, consolidar, filtrar, resumir, idsDoIndicador, paginar, parcelasFuturas, conciliarContas };

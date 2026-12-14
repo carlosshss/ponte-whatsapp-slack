@@ -1,4 +1,6 @@
 # Ideias e tarefas pendentes da ponte (11/12/2026)
+> **Reconciliado em 14/12/2026 (M25):** este arquivo é histórico de 11/12. O que vale hoje está em `tarefas/T-EVOLUCAO-V4-CODEX.md` e `tarefas/T-P2-claude-lotes-5-8.md`. Já feito desde então: vigia de memória do Chrome (só mede), `avisos foto`, painel com mais dados, TOTP no painel (`PONTE_PAINEL_TOTP`), backup com manifesto e verificação isolada, webhook durável, carrinho e compras. Apple Pay, Telegram, Pix por API e Open Finance adicional continuam descartados.
+
 
 Leia primeiro o CONTEXTO-DEEPSEEK.md (regras do dono e como operar). Itens marcados [DONO] dependem de algo que só o Carlos pode fazer (conta, chave, QR, decisão).
 
