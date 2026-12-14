@@ -189,10 +189,10 @@ function botao(rotulo, corpo, { classe = '', rota = '/api/acao', pergunta = '', 
     try {
       await buscaAtual;
       if (!csrf) return;
-      const r = await api(rota, c);
+      const r = await api(rota, c, rota === '/api/compras/conferir-revisao' ? 135000 : undefined);
       if (aoDar) aoDar();
       if (rota === '/api/agenda') { await requisicaoAgenda; await carregarAgenda(); }
-      if (rota === '/api/compras' || rota === '/api/compras/pedido-loja') { await requisicaoCompras; await carregarCompras(); }
+      if (rota === '/api/compras' || rota === '/api/compras/pedido-loja' || rota === '/api/compras/conferir-revisao') { await requisicaoCompras; await carregarCompras(); }
       if (rota === '/api/memoria') { await requisicaoMemoria; await carregarMemoria(); }
       if (rota === '/api/compras/conexao') await carregarConexaoMercadoLivre();
       avisar(r.texto || (rota === '/api/reiniciar' ? 'Reiniciando. Volte em uns 2 minutos.' : 'Feito.'));
@@ -1182,15 +1182,15 @@ function carregarCompras() {
   requisicaoCompras = r;
   return r;
 }
-async function buscarCompras(q) {
+async function buscarCompras(q, aoVivo = false) {
   const termo = q.trim();
   if (termo.length < 2) return;
-  const token = csrf, consulta = { termo, situacao: 'carregando' };
+  const token = csrf, consulta = { termo, aoVivo, situacao: 'carregando' };
   cotacaoCompras = consulta;
   recarregarTelaCompras();
   try {
-    const r = await api('/api/compras?q=' + encodeURIComponent(termo));
-    if (csrf === token && cotacaoCompras === consulta) cotacaoCompras = { ...r, situacao: 'pronta' };
+    const r = aoVivo ? await api('/api/compras/pesquisa', { termo }, 135000) : await api('/api/compras?q=' + encodeURIComponent(termo));
+    if (csrf === token && cotacaoCompras === consulta) cotacaoCompras = { ...r, aoVivo, situacao: 'pronta' };
   } catch (e) {
     if (csrf !== token || cotacaoCompras !== consulta) return;
     if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
@@ -1358,6 +1358,8 @@ function revisoesDeCompra(c, loja, fazer, id) {
           botao('Registrar comprovante', () => ({ acao: 'pedidoAnotar', pedido: p.id, loja: seletor.value, numero: numero.value, rastreio: rastreio.value }),
             { rota: '/api/compras', chave: 'pedido-registrar-' + p.id, aoDar: () => limparCampos(numero, rastreio) })) : null,
         el('div', { class: 'botoes' },
+          p.podeAutorizar && p.exigeConferencia ? botao('Conferir anúncios ao vivo', { pedido: p.id }, { rota: '/api/compras/conferir-revisao', pergunta: 'Consultar preço, vendedor e disponibilidade nas lojas? Nenhuma compra será feita.' }) : null,
+          p.conferenciaViva ? el('p', { class: 'suave' }, 'Conferência: ' + quandoLeitura(p.conferenciaViva.em) + ' · não inclui total final, endereço ou pagamento.') : null,
           p.podeAutorizar ? fazer('Liberar anúncios para checkout', 'autorizar', { pedido: p.id },
             { classe: 'on', pergunta: 'Abrir os anúncios desta revisão? Confira frete, variante, estoque, prazo e valor final na loja.' }) : null,
           ['aguardando_autorizacao', 'checkout_assistido', 'expirado'].includes(p.situacao) ?
@@ -1491,16 +1493,18 @@ function abaCarrinho(id) {
   });
   const q = campo('compras-pesquisa', 'input', { type: 'search', minlength: 2, maxlength: 120, required: true, 'aria-label': 'Produto para pesquisar' });
   const r = cotacaoCompras;
-  const ofertas = r?.ofertas?.map((o) => {
+  const montarOfertas = (listaOfertas) => (listaOfertas || []).map((o) => {
     const seletor = campo('compras-destino-' + o.id, 'select', { 'aria-label': 'Item do carrinho para vincular à oferta' });
     seletor.append(el('option', { value: '' }, 'Adicionar novo item'),
       ...c.itens.map((i) => el('option', { value: String(i.id) }, 'Usar em ' + i.nome)));
     seletor.value = rascunhos.get('compras-destino-' + o.id) || '';
     return el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, o.nome), el('strong', {}, reais(o.preco / 100))),
-      el('p', { class: 'suave' }, [loja.get(o.loja), o.similar ? 'Produto similar' : '', o.leitura ? 'Conferido ' + quandoLeitura(o.leitura) : 'Preço sem conferência recente',
+      el('p', { class: 'suave' }, [loja.get(o.loja), o.fonte === 'navegador' ? 'Ao vivo · variante a conferir' : o.similar ? 'Produto similar' : '', o.leitura ? 'Conferido ' + quandoLeitura(o.leitura) : 'Preço sem conferência recente',
         o.unitario === null ? '' : reais(o.unitario / 100) + ' por ' + o.unidade].filter(Boolean).join(' · ')),
-      consultaDaOferta(o),
+      o.fonte === 'navegador' ? el('p', { class: 'suave' }, 'Frete: ' + (o.frete == null ? 'a confirmar' : reais(o.frete/100)) + ' · ' + (o.disponivel === true ? 'Estoque indicado' : o.disponivel === false ? 'Indisponível' : 'Estoque não confirmado')) : consultaDaOferta(o),
+      o.historico?.length > 1 ? el('p', { class: 'suave' }, 'Últimas leituras: ' + o.historico.slice(-3).map(h=>reais(h.preco/100)).join(' · ')) : null,
       el('div', { class: 'botoes' }, linkExterno(o.url, 'Ver anúncio', 'bt'), seletor, botao('Escolher esta oferta', () => {
+        if (o.disponivel === false) { avisar('Anúncio indisponível.', true); return null; }
         if (o.similar && !confirm('Usar o produto similar “' + o.nome + '”? Confira a variante e a embalagem.')) return null;
         return { acao: seletor.value ? 'escolher' : 'adicionar', oferta: o.id, revisao: c.revisao, id: seletor.value, qtd: 1 };
       }, { rota: '/api/compras', chave: 'compras-oferta-' + o.id })));
@@ -1531,11 +1535,17 @@ function abaCarrinho(id) {
         el('ul', {}, (l.matriz || []).map((m) => el('li', {}, el('strong', {}, m.nome + ': '), m.estado))))))),
     secao('pesquisar-lojas', 'Comparar lojas',
       el('form', { class: 'busca-form', onsubmit: (ev) => { ev.preventDefault(); buscarCompras(q.value); } },
-        q, el('button', { type: 'submit', class: 'on' }, 'Pesquisar')),
-      r?.situacao === 'carregando' ? el('p', { role: 'status' }, 'Consultando preços acompanhados…') : null,
-      r?.situacao === 'erro' ? el('button', { type: 'button', onclick: () => buscarCompras(r.termo) }, 'Tentar novamente') : null,
+        q, el('button', { type: 'submit', class: 'on' }, 'Pesquisar acompanhados'),
+        el('button', { type: 'button', onclick: () => { if(q.reportValidity() && r?.situacao !== 'carregando') buscarCompras(q.value, true); } }, 'Pesquisar nas lojas ao vivo')),
+      r?.situacao === 'carregando' ? el('p', { role: 'status' }, r.aoVivo ? 'Consultando as três lojas. Resultados podem ser parciais.' : 'Consultando preços acompanhados…') : null,
+      r?.situacao === 'erro' ? el('button', { type: 'button', onclick: () => buscarCompras(r.termo,r.aoVivo) }, 'Tentar novamente') : null,
       r?.situacao === 'pronta' ? el('div', {},
-        ofertas?.length ? lista(ofertas) : vazio('Nenhuma oferta acompanhada corresponde à busca.'),
+        r.aoVivo ? el('div', {}, el('h3', {}, 'Ofertas ao vivo'), r.motivo ? vazio(r.motivo) : null,
+          el('ul', {}, (r.lojasConsultadas||[]).map(l=>el('li', {}, (loja.get(l.loja)||l.loja)+': '+({consultada:'consultada',sem_resultado:'sem anúncios identificados',bloqueio:'login ou verificação necessária',indisponivel:'indisponível',prazo_excedido:'prazo excedido'}[l.situacao]||'não confirmada')))),
+          r.ofertasAoVivo?.length ? lista(montarOfertas(r.ofertasAoVivo)) : vazio('Nenhuma oferta ao vivo confirmada. Use os links oficiais.'),
+          r.comparacao?.nota ? vazio(r.comparacao.nota) : null,
+          r.otimizacaoCarrinho?.totalEstimado != null ? vazio('Estimativa de envios individuais: '+reais(r.otimizacaoCarrinho.totalEstimado/100)) : null) : null,
+        el('h3', {}, 'Ofertas acompanhadas'), r.ofertas?.length ? lista(montarOfertas(r.ofertas)) : vazio('Nenhuma oferta acompanhada corresponde à busca.'),
         el('div', { class: 'botoes' }, (r.links || []).map((l) => linkExterno(l.url, l.nome, 'bt')))) : null),
     revisoesDeCompra(c, loja, fazer),
   ];
