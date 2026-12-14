@@ -148,6 +148,10 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
     if (fs.existsSync(web)) for (const nome of fs.readdirSync(web)) {
       if (CODIGO.test(nome) && fs.lstatSync(path.join(web, nome)).isFile()) out.push(`painel-web/${nome}`);
     }
+    const lojas = path.join(raiz, 'marketplaces');
+    if (fs.existsSync(lojas)) for (const nome of fs.readdirSync(lojas)) {
+      if (CODIGO.test(nome) && fs.lstatSync(path.join(lojas, nome)).isFile()) out.push(`marketplaces/${nome}`);
+    }
     // teste.js importa o aplicador para testar o deploy sem alcançar a ponte real.
     if (fs.existsSync(path.join(raiz, 's20', 'aplicar.js'))) out.push('s20/aplicar.js');
     return out;

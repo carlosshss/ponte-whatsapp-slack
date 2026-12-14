@@ -39,7 +39,7 @@ async function tentar(fn, { esperas = [5000, 15000], sinal = null } = {}) {
   throw ultimo;
 }
 
-const CODIGO_OK = /^(?:painel-web\/)?[\w.-]+\.(js|md|html|css|bat|vbs)$/;
+const CODIGO_OK = /^(?:(?:painel-web|marketplaces)\/)?[\w.-]+\.(js|md|html|css|bat|vbs)$/;
 const PROIBIDOS = new Set(['melhorias.js', 'senha-painel.js', 'ia-externa.js']);
 
 function criarIAExterna({ base, cfg, estado = null, salvarEstado = null, log = () => {} }) {

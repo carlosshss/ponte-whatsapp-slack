@@ -8032,3 +8032,18 @@ test('P0 homologação: resposta sem aceite não encerra consulta como bem suced
     assert.equal(estado.pedidosDiretos.itens.at(-1).respostasAceitas||0,0);
   }finally{definirRemoto(null);}
 });
+
+test('publicação: toda pasta de código que a ponte carrega vai para o celular', () => {
+  const fs = require('fs'), path = require('path');
+  const linha = fs.readFileSync(path.join(__dirname, 'publicar.js'), 'utf8').match(/^const vai = (.+);\r?$/m)[1];
+  const vai = new Function('return ' + linha)();
+  assert.equal(vai('marketplaces/lojas.js'), true);
+  const fora = [];
+  for (const f of fs.readdirSync(__dirname).filter((n) => n.endsWith('.js'))) {
+    for (const [, alvo] of fs.readFileSync(path.join(__dirname, f), 'utf8').matchAll(/require\(['"]\.\/([\w-]+\/[\w./-]+)['"]\)/g)) {
+      const destino = /\.(js|json)$/.test(alvo) ? alvo : alvo + '.js';
+      if (!vai(destino)) fora.push(f + ' -> ' + destino);
+    }
+  }
+  assert.deepEqual(fora, [], 'pasta que o publicador não leva');
+});

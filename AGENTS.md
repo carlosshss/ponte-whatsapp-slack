@@ -45,6 +45,13 @@ Em 12/12 uma IA copiou a pasta dela por cima do que a outra tinha acabado de ins
 - Não edite a pasta principal direto. Se editou, salve no git antes de parar: mudança solta trava a publicação de todos.
 - A estação de IA, o WhatsApp e o vigia só reiniciam se os serviços estiverem incluídos na autorização. No Chat, **Editar e publicar** e **Publicar edição** pedem essa autorização para a edição em andamento, e o publicador a transmite ao `publicar.js`.
 
+### Como um commit seu chega ao celular (vale para Claude, GPT e qualquer outro)
+1. Commits pequenos, um assunto cada, sobre o `master` atual do GitHub (faça `git pull` antes).
+2. Cada commit (menos os de merge) termina com a linha `Pedido-do-dono: <palavras dele>`, escrita em UTF-8. Sem ela, fica esperando o ok no WhatsApp.
+3. **Pasta nova de código:** o publicador só leva as pastas listadas em `publicar.js` (`vai` e a lista de `sub`). Criou pasta? Inclua lá e também em `melhorias.js` (`arquivosCodigo`), `edicoes-chat.js` e `ia-externa.js`, num commit que entre **antes** do que usa a pasta.
+4. Rode `node teste.js` inteiro antes de enviar. Testes que dependem de rede, navegador ou programa que o celular não tem precisam de `skip`.
+5. Envie para o `master` e confira na Árvore do painel (ou em `node fila-publicacao.js listar`) se ficou "publicada". "Falhou" mostra o motivo: conserte num commit novo.
+
 ## 3. Duas plataformas
 
 **Testes só no S20.** Use a cópia de trabalho no S20 (`~/src/ponte` ou um worktree em `~/src/t-<id>`) para rodar a suíte e os testes pontuais. O `node publicar.js --quem <você>` roda no S20 e confere, testa e instala lá mesmo. No Windows, use `codex.cmd` para invocar o Codex CLI.
