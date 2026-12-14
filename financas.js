@@ -86,37 +86,35 @@ function criarFinancas({ base, estado, salvarEstado, claude, log = () => {}, meu
   const pluggyOk = () => { const p = seg().pluggy || {}; return !!(p.clientId && p.clientSecret && (p.itemIds || []).length); };
   /** A Pluggy tem UMA url só: o sandbox são conectores de teste (`GET /connectors?sandbox=true`), não um host separado. */
   const pluggyBase = () => 'https://api.pluggy.ai';
-  async function pluggy(caminho, sinal) {
-    sinal?.throwIfAborted();
-    const noPrazo = (ms) => sinal ? AbortSignal.any([sinal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
+  async function pluggy(caminho) {
     const p = seg().pluggy || {};
     if (!pluggyOk()) throw new Error('Pluggy não configurado');
     if (!chavePluggy || Date.now() > chaveExpira) {
-      const r = await fetch(pluggyBase() + '/auth', { signal: noPrazo(25000), method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientId: p.clientId, clientSecret: p.clientSecret }) });
+      const r = await fetch(pluggyBase() + '/auth', { signal: AbortSignal.timeout(25000), method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientId: p.clientId, clientSecret: p.clientSecret }) });
       const j = await r.json(); if (!r.ok || !j.apiKey) throw new Error(`Pluggy recusou a chave (${r.status})`);
       chavePluggy = j.apiKey; chaveExpira = Date.now() + 100 * 60000;
     }
-    const r = await fetch(pluggyBase() + caminho, { signal: noPrazo(30000), headers: { 'X-API-KEY': chavePluggy } });
+    const r = await fetch(pluggyBase() + caminho, { signal: AbortSignal.timeout(30000), headers: { 'X-API-KEY': chavePluggy } });
     const j = await r.json(); if (!r.ok) throw new Error(`Pluggy ${r.status}: ${j.message || ''}`);
     return j;
   }
-  async function contas(sinal) {
+  async function contas() {
     const out = [];
-    for (const item of (seg().pluggy || {}).itemIds || []) out.push(...((await pluggy(`/accounts?itemId=${item}`, sinal)).results || []));
+    for (const item of (seg().pluggy || {}).itemIds || []) out.push(...((await pluggy(`/accounts?itemId=${item}`)).results || []));
     return out;
   }
-  async function transacoes(dias = 35, sinal) {
+  async function transacoes(dias = 35) {
     const de = new Date(Date.now() - dias * 86400000).toISOString().slice(0, 10), ate = dia();
     const out = [];
-    for (const c of await contas(sinal)) out.push(...await transacoesDe(c, de, ate, sinal));
+    for (const c of await contas()) out.push(...await transacoesDe(c, de, ate));
     return out.sort((a, b) => String(b.date).localeCompare(String(a.date)));
   }
-  async function transacoesDe(c, de, ate, sinal) {
+  async function transacoesDe(c, de, ate) {
     const out = [];
     // API v2, paginação por cursor: a /transactions antiga foi desligada pela Pluggy (410).
     let caminho = `/v2/transactions?accountId=${c.id}&dateFrom=${de}&dateTo=${ate}`;
     for (let pagina = 0; pagina < 20; pagina += 1) {
-      const j = await pluggy(caminho, sinal);
+      const j = await pluggy(caminho);
       out.push(...(j.results || []).map((t) => ({ ...t, conta: c.name, contaTipo: c.type })));
       if (!j.next) break;
       const prox = String(j.next);
@@ -155,20 +153,20 @@ function criarFinancas({ base, estado, salvarEstado, claude, log = () => {}, meu
     return out;
   }
   /** Contas do banco separadas dos cartões, com os totais (só leitura). */
-  async function balanco(sinal) {
-    const cs = await contas(sinal);
+  async function balanco() {
+    const cs = await contas();
     const cartao = cs.filter((c) => c.type === 'CREDIT' || c.subtype === 'CREDIT_CARD');
     const banco = cs.filter((c) => !cartao.includes(c));
     const soma = (l) => l.reduce((a, c) => a + (Number(c.balance) || 0), 0);
     return { banco, cartao, totalBanco: soma(banco), totalCartao: soma(cartao) };
   }
-  async function saldo(sinal) {
-    const d = await balanco(sinal);
+  async function saldo() {
+    const d = await balanco();
     return ['🏦 *Saldo*', `Em conta: ${real(d.totalBanco)}`, ...linhasDeContas(d.banco),
       ...(d.cartao.length ? ['', `💳 Cartões (o que o banco mostra): ${real(d.totalCartao)}`, ...linhasDeContas(d.cartao)] : [])].join('\n');
   }
   /** Assinaturas no cartão ou no débito (ver fluxo.js). trs opcional: aproveita um extrato já lido. */
-  const assinaturas = async (trs = null, sinal) => fluxo.assinaturas(trs || await transacoes(100, sinal));
+  const assinaturas = async (trs = null) => fluxo.assinaturas(trs || await transacoes(100));
   /** Quanto tem em cada conta e quanto está guardado (só o que o banco informa; o rendimento da InfinitePay não aparece). */
   async function saldos() {
     const cs = (await contas()).filter((c) => c.type === 'BANK'), guardado = [];
@@ -183,9 +181,9 @@ function criarFinancas({ base, estado, salvarEstado, claude, log = () => {}, meu
   }
   /** Dias desde o dia 1 de n-1 meses atrás, para não cortar o primeiro mês no meio. */
   const diasDeMeses = (n, h = new Date()) => Math.ceil((h - new Date(h.getFullYear(), h.getMonth() - n + 1, 1)) / 86400000) + 1;
-  async function textoMeses(sinal) {
+  async function textoMeses() {
     const h = new Date(), ms = [1, 0].map((i) => { const d = new Date(h.getFullYear(), h.getMonth() - i, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; });
-    return '📊 Entrou e saiu de verdade (sem Pix entre as suas contas, aplicação nem compra no cartão contada duas vezes)\n' + fluxo.porMes(await transacoes(diasDeMeses(2), sinal), ms, nomes()).map((m) =>
+    return '📊 Entrou e saiu de verdade (sem Pix entre as suas contas, aplicação nem compra no cartão contada duas vezes)\n' + fluxo.porMes(await transacoes(diasDeMeses(2)), ms, nomes()).map((m) =>
       `\n*${m.mes.slice(5)}/${m.mes.slice(0, 4)}*\nEntrou: ${real(m.entradas)}\nSaiu: ${real(m.saidas)}\n${m.guardou < 0 ? 'Tirou do que estava guardado' : 'Guardou'}: ${real(Math.abs(m.guardou))}\n` + m.paraOnde.slice(0, 6).map((g) => `• ${g.nome}: ${real(g.valor)}`).join('\n')).join('\n');
   }
   function comprovantes() { try { return JSON.parse(fs.readFileSync(path.join(base, 'comprovantes.json'), 'utf8')); } catch { return []; } }
@@ -198,8 +196,8 @@ function criarFinancas({ base, estado, salvarEstado, claude, log = () => {}, meu
       return { ...t, comprovante: c ? c.arquivo : null };
     });
   }
-  async function extrato(n = 10, sinal) {
-    const l = vincular((await transacoes(30, sinal)).filter((t) => t.type === 'DEBIT' || t.amount < 0)).slice(0, n);
+  async function extrato(n = 10) {
+    const l = vincular((await transacoes(30)).filter((t) => t.type === 'DEBIT' || t.amount < 0)).slice(0, n);
     return '🧾 Últimas saídas\n' + l.map((t) => `• ${String(t.date).slice(5, 10).split('-').reverse().join('/')} ${brl(Math.abs(t.amount))} ${limparDescricao(t.description)}${t.comprovante ? ' 📎' : ''}`).join('\n');
   }
   /** Lê um comprovante salvo (valor/data) e guarda em comprovantes.json para a vinculação. */
@@ -335,16 +333,6 @@ function criarFinancas({ base, estado, salvarEstado, claude, log = () => {}, meu
     return (el.duration_in_traffic || el.duration).value;
   }
 
-  async function lerBanco(tipo, sinal) {
-    if (!pluggyOk()) return null;
-    if (tipo === 'saldo') return saldo(sinal);
-    if (tipo === 'extrato') return extrato(10, sinal);
-    if (tipo === 'fluxo') return textoMeses(sinal);
-    if (tipo === 'assinaturas') return (await assinaturas(null, sinal))
-      .map((a) => `• ${limparDescricao(a.nome)}: ${brl(a.valor)}/mês`).join('\n') || '🔁 Não achei assinaturas nos últimos 3 meses.';
-    return null;
-  }
-
   async function comando(t) {
     try {
       if (/^saldo$/.test(t)) return pluggyOk() ? await saldo() : '🏦 O Pluggy ainda não está ligado (veja o LEIAME, seção 5p).';
@@ -356,6 +344,6 @@ function criarFinancas({ base, estado, salvarEstado, claude, log = () => {}, meu
     return null;
   }
 
-  return { comando, lerBanco, saldo, balanco, cartoes, saldos, nomes, contaNossa, diasDeMeses, textoMeses, financiamentos, extrato, assinaturas, transacoes, vincular, registrarComprovante, energia, textoEnergia, duracaoComTransito, rotas, pluggyOk, tuyaOk, mapasOk };
+  return { comando, saldo, balanco, cartoes, saldos, nomes, contaNossa, diasDeMeses, textoMeses, financiamentos, extrato, assinaturas, transacoes, vincular, registrarComprovante, energia, textoEnergia, duracaoComTransito, rotas, pluggyOk, tuyaOk, mapasOk };
 }
 module.exports = { criarFinancas, textoBalanco, nomeCurto, linhasDeContas, limparDescricao };
