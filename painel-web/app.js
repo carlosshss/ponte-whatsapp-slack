@@ -31,7 +31,7 @@ function destinoAtual() {
   if (!ABAS.some(([k]) => k === aba)) return ['hoje', ''];
   const aceitaRegistro = (aba === 'melhorias' && ['historico', 'em-andamento'].includes(parte)) || (aba === 'hoje' && parte === 'agenda') || (aba === 'dinheiro' && ['gastos', 'contas'].includes(parte));
   const opaco = aba === 'hoje' && parte === 'conversas' ? /^[a-f0-9]{16}$/ :
-    aba === 'hoje' && parte === 'tarefas' ? /^W[1-9]\d*$/ :
+    aba === 'hoje' && parte === 'tarefas' ? /^[WP][1-9]\d*$/ :
       aba === 'casa' && parte === 'carrinho' ? /^[a-f0-9]{10}$/ :
       aba === 'hoje' && parte === 'documentos' ? /^(?:[a-f0-9]{24}|p[1-9]\d{0,9})$/ : null;
   const numerico = aceitaRegistro || (aba === 'casa' && parte === 'encomendas');
@@ -2822,6 +2822,11 @@ let buscaPainel = buscaVazia();
 function abrirResultadoBusca(r, ev) {
   if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || !r.filtro) return;
   const filtros = { 'casa/estoque': 'estoque', 'casa/precos': 'precos', 'hoje/tarefas': 'tarefas', 'hoje/documentos': 'documentos', 'robo/notificacoes': 'historico-avisos' };
+  if (r.destino === 'dinheiro/gastos') {
+    for (const k of ['mes','cat','tipo','de','ate','cartao','pagina']) rascunhos.delete('gastos-'+k);
+    rascunhos.set('gastos-texto', r.filtro);
+    return;
+  }
   const prefixo = filtros[r.destino];
   if (!prefixo) return;
   rascunhos.set(prefixo + '-busca', r.filtro);
@@ -2851,7 +2856,7 @@ async function pesquisarPainel(q, { dominio = buscaPainel.dominio, ordem = busca
 function abaBusca() {
   const b = buscaPainel;
   const q = campo('busca-global', 'input', { type: 'search', minlength: 2, maxlength: 80, required: true,
-    placeholder: 'Conta, gasto, produto, tarefa…', 'aria-label': 'Buscar em toda a plataforma' });
+    placeholder: 'Conta, produto, data, W12, #42…', 'aria-label': 'Buscar em toda a plataforma' });
   const dominios = el('select', { 'aria-label': 'Área', 'data-foco': 'busca-dominio',
     onchange: (ev) => pesquisarPainel(b.q, { dominio: ev.target.value }) }, el('option', { value: '' }, 'Todas as áreas'),
     (b.grupos || []).map((g) => el('option', { value: g.chave }, g.nome + ' (' + g.total + ')')));
@@ -2862,7 +2867,7 @@ function abaBusca() {
   ordem.value = b.ordem;
   const situacao = {
     carregando: 'Consultando registros…', erro: 'Não consegui consultar os registros.',
-    inicial: 'Pesquise em gastos, contas, produtos, agenda, tarefas, documentos e notificações.',
+    inicial: 'Pesquise em gastos, contas, produtos, agenda, tarefas, documentos e notificações. Use W12 ou P12 para um pedido específico; #42 busca um identificador numérico.',
     pronta: b.total ? quantidade(b.total, 'resultado', 'resultados') : 'Nenhum registro corresponde à busca.',
   }[b.situacao];
   const limpar = el('button', { class: 'leve', type: 'button', onclick: () => {
@@ -2884,7 +2889,8 @@ function abaBusca() {
     el('p', { class: b.situacao === 'erro' ? 'erro' : 'suave', role: 'status' }, situacao),
     b.situacao === 'erro' ? el('button', { type: 'button', onclick: () => pesquisarPainel(b.q, { pagina: b.pagina }) }, 'Tentar novamente') : null,
     b.resultados.length ? lista(b.resultados.map((r) => el('article', { class: 'item linha' },
-      el('div', {}, etiqueta(r.tipo, 'neutro'), el('div', { class: 'nome' }, r.titulo), el('div', { class: 'suave' }, r.detalhe)),
+      el('div', {}, etiqueta(r.tipo, 'neutro'), el('div', { class: 'nome' }, r.titulo),
+        el('div', { class: 'suave' }, [r.referencia ? '#'+r.referencia : '',r.detalhe].filter(Boolean).join(' · '))),
       el('a', { class: 'bt', href: '#' + r.destino, 'aria-label': 'Abrir ' + r.titulo, onclick: (ev) => abrirResultadoBusca(r, ev) }, 'Abrir')))) : null,
     navegacao)];
 }
@@ -3432,7 +3438,10 @@ addEventListener('hashchange', () => {
   if (aba === 'robo' && parte === 'integracoes') carregarConexaoMercadoLivre();
   else formConexaoMercadoLivre = null;
   if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);
-  else gastoAberto = null;
+  else {
+    gastoAberto = null;
+    if (aba === 'dinheiro' && parte === 'gastos') carregar({emFundo:true});
+  }
 });
 document.addEventListener('visibilitychange', () => {
   if (csrf && !emAcao && document.visibilityState === 'visible' && (!ultimaLeitura || Date.now() - ultimaLeitura > 60000)) carregar();

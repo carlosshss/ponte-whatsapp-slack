@@ -7214,3 +7214,19 @@ test('P0 W05: páginas e voltar por texto não executam ações', async () => {
   assert.match(a.ultima().titulo,/O que você quer ver/);
   assert.deepEqual(a.feitos,[]);
 });
+
+test('P1 M17: busca por referência exata, data brasileira e pesquisa sem tema privado', () => {
+  const { buscar,tarefasDoEstado }=require('./painel-trabalho');
+  const tarefas=tarefasDoEstado({pedidosDiretos:{itens:[
+    {id:'W1',canal:'Meu',situacao:'fila',em:10},
+    {id:'W10',canal:'Avisos',situacao:'fila',em:20}
+  ]},pesquisas:{itens:{2:{n:2,tema:'tema privado',origem:'avisos:privado',situacao:'andamento'}}}});
+  assert.equal(buscar({q:'W1',tarefas}).total,1);
+  assert.equal(buscar({q:'#W1',tarefas}).resultados[0].destino,'hoje/tarefas/W1');
+  assert.equal(buscar({q:'P2',tarefas}).resultados[0].destino,'hoje/tarefas/P2');
+  assert.equal(buscar({q:'tema privado',tarefas}).total,0);
+  const gastos={itens:[{id:42,dia:'2026-12-14',desc:'Mercado',valor:null},{id:420,dia:'2026-12-14',desc:'Outros',valor:42}]};
+  assert.equal(buscar({q:'#42',gastos}).total,1);
+  assert.equal(buscar({q:'mercado 14/12/2026',gastos}).resultados[0].referencia,'42');
+  assert.match(buscar({q:'#42',gastos}).resultados[0].detalhe,/Valor indisponível/);
+});

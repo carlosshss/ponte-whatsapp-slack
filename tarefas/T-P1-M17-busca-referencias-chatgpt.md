@@ -1,0 +1,3 @@
+# M17 — Busca global por referência e data
+
+Busca exata por identificadores de pedido (W/P/M) e #ID, pesquisa de data em formato brasileiro, destaque de referência nos resultados. Pesquisas agora abrem registro na Central de Tarefas, preservando título genérico das privadas. Gastos legados sem ID abrem lista com filtro textual e nova consulta ao servidor. Teste incluído; validação no S20 pendente. Não inclui conteúdo privado de documentos ou ampliação de permissões.
