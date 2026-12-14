@@ -1683,6 +1683,7 @@ function abaCarrinho(id) {
       el('p', { class: 'suave' }, 'Capacidades implementadas e limitações. Uma API configurada ainda precisa de validação com a conta real.'),
       lista(c.capacidade.map((l) => el('article', { class: 'item' },
         el('div', { class: 'linha' }, el('strong', {}, l.nome), etiqueta(l.estado, 'neutro')),
+        l.verificacao ? el('p', { class: 'suave' }, 'Sessão: ' + String(l.verificacao.estado || '').replaceAll('_', ' ') + (l.verificacao.verificadoEm ? ' · ' + quandoLeitura(l.verificacao.verificadoEm) : '')) : null,
         el('ul', {}, (l.matriz || []).map((m) => el('li', {}, el('strong', {}, m.nome + ': '), m.estado))))))),
     secao('pesquisar-lojas', 'Comparar lojas',
       el('form', { class: 'busca-form', onsubmit: (ev) => { ev.preventDefault(); buscarCompras(q.value); } },

@@ -703,6 +703,14 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
         return json(res, r.ok ? 200 : 409, r);
       } catch { return json(res, 503, { erro: 'Conferência indisponível. Nenhuma compra foi realizada.' }); }
     }
+    if (url.pathname === '/api/compras/sessao' && req.method === 'POST') {
+      if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      let c; try { c = await lerCorpo(req, 1024); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      if (!['mercadoLivre', 'amazon', 'shopee'].includes(c?.loja)) return json(res, 400, { erro: 'Loja inválida.' });
+      try { return json(res, 200, await compras.verificarSessao(c.loja)); }
+      catch { return json(res, 503, { erro: 'Verificação de sessão indisponível.' }); }
+    }
     if (url.pathname === '/api/compras/pesquisa' && req.method === 'POST') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
