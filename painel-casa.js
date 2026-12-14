@@ -49,7 +49,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       o.push(...despesasParecidas(estado.extras?.gastos || []));
     }
     if (mostrarAlertasProativos()) {
-      try { o.push(...require('./alertas-proativos').gerar({ gastos: estado.extras?.gastos || [], pedidos: estado.compras?.pedidos || [] })); }
+      try { o.push(...require('./alertas-proativos').gerar({ gastos: estado.extras?.gastos || [], pedidos: estado.compras?.pedidos || [], historicoPrecos: estado.compras?.historicoPrecos || [], sincronizacoes: estado.compras?.sincronizacoesExternas || {}, hoje: h })); }
       catch { /* sugestão é opcional: nunca derruba a tela Hoje */ }
     }
     for (const p of problemas()) o.push({ icone: '🟠', titulo: p.titulo, texto: p.texto, acoes: [] });

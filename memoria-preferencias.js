@@ -30,7 +30,7 @@ function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now }) {
     try {
       const itens = JSON.parse(decifrar(Buffer.from(dado, 'base64'), senha()).toString('utf8'));
       if (!Array.isArray(itens)) throw new Error('Memória inválida');
-      const resultado = { disponivel: true, itens: itens.filter((i) => i && seguro(i.texto) && Array.isArray(i.tags) && i.tags.every(seguro) && (!i.projeto||seguro(i.projeto))).slice(-50) };
+      const resultado = { disponivel: true, itens: itens.filter((i) => i && seguro(i.texto) && Array.isArray(i.tags) && i.tags.every(seguro) && (!i.projeto||seguro(i.projeto)) && (!i.perfil||seguro(i.perfil)) && (!i.canais||Array.isArray(i.canais)&&i.canais.every(c=>CANAIS.includes(c)))).slice(-50) };
       cache = { dado, senha: senha(), resultado };
       return resultado;
     } catch { return { disponivel: false, itens: [] }; }
@@ -72,7 +72,7 @@ function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now }) {
       const canais = c.canais === undefined ? atual?.canais || ['painel'] : c.canais;
       const perfil = c.perfil === undefined ? atual?.perfil || '' : c.perfil;
       if (!Array.isArray(canais) || !canais.length || canais.length > CANAIS.length ||
-          !canais.every((canal) => CANAIS.includes(canal)) || typeof perfil !== 'string' || (perfil && !perfis().includes(perfil))) {
+          !canais.every((canal) => CANAIS.includes(canal)) || typeof perfil !== 'string' || (perfil && (!seguro(perfil)||!perfis().includes(perfil)))) {
         return { ok: false, texto: 'Escolha os canais e um perfil disponível.' };
       }
       const nota = { id: atual?.id || randomUUID(), revisao: randomUUID(), texto, tags, canais: [...new Set(canais)], perfil, em: agora(),
@@ -113,7 +113,7 @@ function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now }) {
       });
   }
 
-  return { listar: () => { const r = ler(); return { ...r, itens: r.itens.map((i) => ({ ...i, vencida: vencida(i) })), perfis: perfis(), tipos: TIPOS }; }, atualizar, selecionar };
+  return { listar: () => { const r = ler(); return { ...r, itens: r.itens.map((i) => ({ ...i, tags: [...i.tags], canais: [...(i.canais||['painel'])], vencida: vencida(i) })), perfis: perfis(), tipos: TIPOS }; }, atualizar, selecionar };
 }
 
 module.exports = { criarMemoriaPreferencias };

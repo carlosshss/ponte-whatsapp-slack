@@ -34,7 +34,7 @@ function assinaturas(gastos, hoje = new Date().toISOString().slice(0, 10)) {
     const mensal = intervalos.every((d) => d >= 26 && d <= 35);
     const medio = ultimos.reduce((s, x) => s + x.c, 0) / ultimos.length;
     const estavel = ultimos.every((x) => Math.abs(x.c - medio) <= Math.max(200, medio * 0.05));
-    if (!mensal || !estavel || emDias(ultimos.at(-1).dia, hoje) > 45) continue;
+    if (!mensal || !estavel || (emDias(ultimos.at(-1).dia, hoje) > 45 || emDias(ultimos.at(-1).dia, hoje) < 0)) continue;
     const valor = Math.round(medio);
     saida.push({
       icone: '🔁', titulo: 'Cobrança que parece assinatura: ' + nome,
@@ -113,9 +113,34 @@ function duplicidades(gastos, hoje) {
   }
   return saida.slice(0,3);
 }
-function gerar({ gastos = [], pedidos = [], hoje, agora = Date.now() } = {}) {
+// M18: oportunidade baseada no mesmo anúncio e em leituras distintas, não em preço riscado.
+function quedasDePreco(historico,agora=Date.now()){
+  const grupos=new Map();
+  for(const h of Array.isArray(historico)?historico:[]){
+    if(!h||typeof h.chave!=='string'||!Number.isSafeInteger(h.preco)||h.preco<=0||!Number.isFinite(h.em)||h.em>agora||agora-h.em>30*DIA)continue;
+    if(!grupos.has(h.chave))grupos.set(h.chave,new Map());
+    grupos.get(h.chave).set(h.em,h.preco);
+  }
+  const saida=[];
+  for(const [chave,m] of grupos){
+    const leituras=[...m.entries()].sort((a,b)=>a[0]-b[0]),ultima=leituras.pop();
+    if(!ultima||agora-ultima[0]>DIA||leituras.length<2)continue;
+    const anteriores=leituras.map(x=>x[1]).sort((a,b)=>a-b),mediana=anteriores[Math.floor(anteriores.length/2)];
+    if(ultima[1]>mediana*0.85||mediana-ultima[1]<500)continue;
+    saida.push({icone:'🏷️',titulo:'Preço de anúncio caiu',texto:brl(ultima[1])+' na última leitura, ante '+brl(mediana)+' na mediana anterior. Confira variante, frete e estoque.',
+      motivo:'mesmo identificador externo, duas ou mais leituras anteriores e queda de pelo menos 15%',dados:{chave,preco:ultima[1],mediana,em:ultima[0]},acoes:[{rotulo:'Ver compras',aba:'casa',destino:'casa/carrinho'}]});
+  }
+  return saida.sort((a,b)=>(b.dados.mediana-b.dados.preco)-(a.dados.mediana-a.dados.preco)).slice(0,3);
+}
+function revisoesPendentes(sincronizacoes){
+  return Object.entries(sincronizacoes||{}).filter(([loja,r])=>['amazon','mercadoLivre','shopee'].includes(loja)&&['executando','indeterminado'].includes(r?.situacao))
+    .map(([loja,r])=>({icone:'⚠️',titulo:'Carrinho externo a conferir: '+loja,
+      texto:'A operação anterior não teve confirmação. Verifique o resultado diretamente na loja; não repita a adição.',
+      motivo:'barreira persistida antes da ação externa',dados:{loja,em:r.em||null},acoes:[{rotulo:'Ver compras',aba:'casa',destino:'casa/carrinho'}]}));
+}
+function gerar({ gastos = [], pedidos = [], historicoPrecos = [], sincronizacoes = {}, hoje, agora = Date.now() } = {}) {
   const dia = hoje || new Date(agora).toISOString().slice(0, 10);
-  return [...anomalias(gastos, dia), ...duplicidades(gastos,dia), ...reembolsosParados(pedidos, agora), ...assinaturas(gastos, dia)];
+  return [...revisoesPendentes(sincronizacoes), ...anomalias(gastos, dia), ...duplicidades(gastos,dia), ...reembolsosParados(pedidos, agora), ...quedasDePreco(historicoPrecos,agora), ...assinaturas(gastos, dia)];
 }
 
-module.exports = { assinaturas, anomalias, duplicidades, reembolsosParados, gerar };
+module.exports = { assinaturas, anomalias, duplicidades, reembolsosParados, quedasDePreco, revisoesPendentes, gerar };

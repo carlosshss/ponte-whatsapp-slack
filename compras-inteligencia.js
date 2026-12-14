@@ -27,15 +27,18 @@ function avaliar(termo, ofertas, { livre = null, leituraSaldo = null } = {}) {
     nota:'Custos parciais não são totais de checkout; correspondências sem GTIN confirmado exigem conferência. Cupons e cashback só após confirmação.' };
 }
 function registrarPrecos(anterior, ofertas, agora) {
-  const itens = Array.isArray(anterior) ? anterior.filter(x=>x && typeof x.chave==='string' && Number.isSafeInteger(x.preco) && Number.isFinite(x.em) && x.em>=agora-90*86400000) : [];
+  const itens = Array.isArray(anterior) ? anterior.filter(x=>x && typeof x.chave==='string' && Number.isSafeInteger(x.preco) && Number.isFinite(x.em) && x.em>=agora-90*86400000 && x.em<=agora) : [];
   const proximos = [...itens];
   for (const o of ofertas || []) {
     // Não armazena termo, conta, vendedor ou URL com rastreamento: somente identidade do anúncio.
     if (!o?.idExterno?.id || !['amazon','shopee','mercadoLivre'].includes(o.loja) || centavos(o.preco)===null || o.preco===0) continue;
     const chave = o.loja+':'+o.idExterno.id;
-    const ultimo = proximos.findLast(x=>x.chave===chave);
-    if (ultimo?.preco===o.preco && agora-ultimo.em<86400000) continue;
-    proximos.push({ chave, preco:o.preco, em:agora });
+    const em=Number.isFinite(o.leitura)&&o.leitura<=agora?o.leitura:agora;
+    if(em<agora-90*86400000)continue;
+    const ultimo=proximos.filter(x=>x.chave===chave).sort((a,b)=>b.em-a.em)[0];
+    if(ultimo&&em<=ultimo.em)continue;
+    if (ultimo?.preco===o.preco && em-ultimo.em<86400000) continue;
+    proximos.push({ chave, preco:o.preco, em });
   }
   return proximos.slice(-1000);
 }
