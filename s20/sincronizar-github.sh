@@ -56,7 +56,13 @@ if [ "$remoto" != "$local" ]; then
 fi
 
 atual=$(git -C "$TRABALHO" rev-parse HEAD 2>/dev/null || echo '')
-if [ -n "$atual" ] && [ "$(no_ar)" != "$atual" ]; then
+noar=$(no_ar)
+ja_no_ar=0
+if [ -n "$atual" ] && [ -n "$noar" ]; then
+  # VERSAO.json guarda o commit curto (10); o atual é completo: comparo por prefixo (T-0038).
+  case "$atual" in "$noar"*) ja_no_ar=1 ;; esac
+fi
+if [ -n "$atual" ] && [ "$ja_no_ar" = 0 ]; then
   diz "publicando no S20 a versão $(echo "$atual" | cut -c1-10)"
   if ( cd "$TRABALHO" && node publicar.js --quem github --ok-do-dono "sincronizacao automatica do GitHub pedida pelo dono" >>"$LOG" 2>&1 ); then
     diz "publicado: $(git -C "$TRABALHO" rev-parse --short=10 HEAD)"
