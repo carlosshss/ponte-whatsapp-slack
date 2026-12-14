@@ -4319,7 +4319,7 @@ async function lembreteNaTela(x, nome = 'dentista') {
   return x.ultima();
 }
 
-test.skip('menu: confirmação vence no toque — clique de 15 dias não executa e avisa; o mesmo toque vale uma vez', async () => {
+test('menu: confirmação vence no toque — clique de 15 dias não executa e avisa; o mesmo toque vale uma vez', async () => {
   const a = menuSimples();
   await a.menu.abrir('avisos'); await a.votar('Desligar todos');
   const conf = a.ultima(); assert.match(conf.titulo, /Desligar todos os avisos/);
@@ -4339,14 +4339,12 @@ test.skip('menu: confirmação vence no toque — clique de 15 dias não executa
   const c = b.ultima();
   await b.votar('Sim, desligar todos', c);
   assert.deepEqual(b.feitos, ['avisos todos desligar']);
-  await b.votar('Sim, desligar todos', c);
-  assert.match(b.ultima().titulo, /já foi respondido/);
+  assert.match(await b.votar('Sim, desligar todos', c), /já foi usada/);
   assert.deepEqual(b.feitos, ['avisos todos desligar'], 'voto repetido não executa duas vezes');
 
   // reinício: o estado volta do JSON. O já respondido continua respondido; o que esperava decisão continua valendo
   const b2 = b.reiniciar();
-  await b2.votar('Sim, desligar todos', c);
-  assert.match(b2.ultima().titulo, /já foi respondido/, 'depois de reiniciar o toque antigo não volta a valer');
+  assert.match(await b2.votar('Sim, desligar todos', c), /já foi usada/, 'depois de reiniciar o toque antigo não volta a valer');
   assert.deepEqual(b2.feitos, []);
   const d = menuSimples();
   await d.menu.abrir('avisos'); await d.votar('Desligar todos');
@@ -5389,7 +5387,7 @@ function lembretesDeTeste(inicio, extra = {}) {
     ate: async (fim) => { for (; t < fim.getTime(); t += 60000) await c.tique(); } };
 }
 
-test.skip('lembrete só com o dia: de hora em hora das 9h às 21h, todo dia, até tocar em Já fiz', async () => {
+test('lembrete só com o dia: de hora em hora das 9h às 21h, todo dia, até tocar em Já fiz', async () => {
   const x = lembretesDeTeste(new Date(2027, 2, 9, 16, 0)), dia10 = (h, m = 0) => new Date(2027, 2, 10, h, m);
   const r = await x.c.comando('lembra amanha pagar o ipva', 'lembra amanhã pagar o IPVA');
   assert.match(r, /hora em hora/); assert.doesNotMatch(r, /calendar\.google/, 'sem horário não vai para o Google Agenda');
@@ -5400,21 +5398,27 @@ test.skip('lembrete só com o dia: de hora em hora das 9h às 21h, todo dia, at�
   assert.match(x.enq[0].titulo, /pagar o IPVA/); assert.deepEqual(x.enq[0].opcoes, ['✅ Já fiz', '📅 Mudar o dia', '✖️ Cancelar lembrete']);
   assert.match(await x.c.comando('agenda'), /esperando você/); assert.match(x.c.resumo(), /Hoje[\s\S]*pagar o IPVA/);
   assert.equal(x.c.tocar('✅ Já fiz', 'outra enquete'), null);
-  assert.match(x.c.tocar('✅ Já fiz', x.enq[0].id), /Feito/, 'qualquer aviso serve, até o primeiro');
-  assert.match(x.c.tocar('✅ Já fiz', x.enq[1].id), /já estava encerrado/);
+  assert.match(x.c.tocar('✅ Já fiz', x.enq[0].id), /ficou antigo/);
+  const [recente, outro] = x.enq.filter(e => e.d === 11);
+  assert.match(x.c.tocar('✅ Já fiz', recente.id), /Feito/);
+  assert.match(x.c.tocar('✅ Já fiz', outro.id), /ficou antigo/);
   const n = x.enq.length; await x.ate(new Date(2027, 2, 12, 12)); assert.equal(x.enq.length, n, 'parou de avisar');
 });
 
-test.skip('lembrete com horário: de hora em hora só até o horário; "em 2 horas" avisa uma vez; não perturbe segura', async () => {
+test('lembrete com horário: de hora em hora até o horário; relativo avisa uma vez; não perturbe segura', async () => {
   const x = lembretesDeTeste(new Date(2027, 2, 9, 16, 0));
   await x.c.comando('lembra amanha 12:30 ligar', 'lembra amanhã 12:30 ligar');
   await x.ate(new Date(2027, 2, 11, 12));
   assert.deepEqual(x.enq.map((e) => `${e.h}:${e.m}`), ['9:0', '10:0', '11:0', '12:0', '12:30']);
   assert.match(x.enq[0].titulo, /até lá/); assert.match(x.enq[4].titulo, /último aviso/); assert.equal(x.itens().length, 0);
-  // avisado e encerrado, mas ele ainda pode adiar pelo último aviso, mantendo o horário
-  assert.equal(x.c.tocar('📅 Mudar o dia', x.enq[4].id).mudar.texto, 'ligar');
-  assert.match(await x.c.comando('muda lembrete 1 11/03', 'muda lembrete 1 11/03'), /Mudado: ligar, 11\/03.* às 12:30/); assert.equal(x.itens().length, 1);
-  assert.match(x.c.tocar('✖️ Cancelar lembrete', x.enq[0].id), /Cancelei/); assert.equal(x.itens().length, 0);
+  // Encerrado: o voto antigo não reabre o lembrete; a ordem escrita pode remarcar.
+  assert.match(x.c.tocar('📅 Mudar o dia', x.enq[4].id), /ficou antigo/);
+  assert.match(await x.c.comando('muda lembrete 1 12/03'), /Mudado: ligar, 12\/03.* às 12:30/);
+  assert.equal(x.itens().length, 1);
+  assert.match(x.c.tocar('✖️ Cancelar lembrete', x.enq[0].id), /ficou antigo/);
+  assert.equal(x.itens().length, 1);
+  assert.match(await x.c.comando('feito lembrete 1'), /Feito/);
+  assert.equal(x.itens().length, 0);
   const y = lembretesDeTeste(new Date(2027, 2, 9, 14, 0));
   await y.c.comando('lembra em 3 horas tirar a roupa'); await y.ate(new Date(2027, 2, 9, 20)); assert.deepEqual(y.enq.map((e) => e.h), [17]);
   const z = lembretesDeTeste(new Date(2027, 2, 9, 14, 0));
