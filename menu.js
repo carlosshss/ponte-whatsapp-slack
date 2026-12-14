@@ -671,6 +671,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       return (await tela(a.confirma, [{ ...a.acao, unico: true, volta: a.acao.volta || T.origem }, { texto: '❌ Não', nao: true, unico: true }, v(VOLTA, 'principal')], T.origem, { prazo: PRAZO_CONFIRMA, conf })) ? true : FORA;
     }
     if (a.nao) return comVolta('👍 Ok, deixei como está.', T.origem);
+    if (a.fn && typeof f[a.fn] !== 'function') return 'Esta ação está indisponível agora. Nada foi executado. Abra *menu* para escolher outra opção.';
     if (a.fn === 'corte') { // o corte segue com as próprias enquetes; se ele perguntou, não mando outra por cima
       const antes = seqCorte; const r = await f.corte(...a.args);
       return antes === seqCorte ? entregar(r, 'corte') : true;
@@ -683,7 +684,6 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
       } catch { return 'Armazenamento indisponível. Não executei a operação. Abra o menu novamente após resolver a falha.'; }
       const origem = T.quem || quem || null;
       if (T.quem && f.identidadeMenu && f.identidadeMenu() !== T.quem) return 'A conversa original mudou. Nada foi executado.';
-      if (a.fn && typeof f[a.fn] !== 'function') return 'Esta ação está indisponível agora. Nada foi executado. Abra *menu* para escolher outra opção.';
       const r = a.fn ? await f[a.fn](...(a.args || [])) : await cmd(a.cmd, origem);
       return entregar(r, a.volta || T.origem);
     }
