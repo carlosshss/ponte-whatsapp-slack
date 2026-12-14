@@ -3,6 +3,24 @@
 const raiz = document.getElementById('raiz'), recado = document.getElementById('recado');
 let csrf = '', D = null, emAcao = false;
 const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['melhorias', '✧', 'Melhorias'], ['chat', '💬', 'Chat'], ['arvore', '🌳', 'Árvore'], ['robo', '⚙︎', 'Robô']];
+// Tema do painel: 'auto' segue o sistema; 'claro' e 'escuro' fixam a escolha do dono.
+const TEMAS = [['auto', 'Automático', '◐'], ['claro', 'Claro', '☀'], ['escuro', 'Escuro', '☾']];
+function temaSalvo() {
+  try { const t = localStorage.getItem('tema'); return TEMAS.some(([k]) => k === t) ? t : 'auto'; } catch { return 'auto'; }
+}
+function aplicarTema(t) {
+  if (t === 'claro' || t === 'escuro') document.documentElement.dataset.tema = t;
+  else delete document.documentElement.dataset.tema;
+  try { if (t === 'auto') localStorage.removeItem('tema'); else localStorage.setItem('tema', t); } catch { /* sem localStorage */ }
+}
+function botaoTema() {
+  const atual = temaSalvo(), [chave, nome, simbolo] = TEMAS.find(([k]) => k === atual) || TEMAS[0];
+  const proximo = TEMAS[(TEMAS.findIndex(([k]) => k === chave) + 1) % TEMAS.length];
+  return el('button', { type: 'button', class: 'botao-tema', 'data-foco': 'tema',
+    'aria-label': 'Tema: ' + nome + '. Trocar para ' + proximo[1] + '.', title: 'Tema: ' + nome,
+    onclick: () => { aplicarTema(proximo[0]); desenhar(); } },
+    el('span', { class: 'simbolo', 'aria-hidden': 'true' }, simbolo), el('span', {}, nome));
+}
 const DESTINOS = {
   hoje: ['atalhos', 'pendencias', 'agenda'], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'banco'], casa: ['lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras'],
   melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico'],
@@ -1315,6 +1333,7 @@ function abaRobo(d, parte) {
   const st = (n, t, classe = '', nota) => el('div', { class: 'cartao indicador' }, el('dt', {}, n), el('dd', { class: classe }, t),
     nota ? el('dd', { class: 'suave' }, nota) : null);
   const conectado = e.pronto && e.ok;
+  // (o botão de tema fica no topo; ver botaoTema em atualizarCabecalho)
   const linhas = [st('WhatsApp', e.ok ? (e.pronto ? 'Conectado' : 'Desconectado') : 'Fora do ar', conectado ? 'ok' : 'aviso',
     conectado ? null : atalho('robo/diagnostico', 'Ver diagnóstico', 'robo-atalho'))];
   if (ia) {
@@ -1855,6 +1874,7 @@ function carregar() {
   return buscaAtual;
 }
 async function iniciar() {
+  aplicarTema(temaSalvo());
   try {
     const s = await api('/api/sessao');
     if (!s.logado) return abrirLogin('', s.semSenha);

@@ -4,6 +4,26 @@
   --ok: #17624c; --sobreok: #fff; --realce: #e0efe7; --ruim: #a42d3a; --fundoruim: #faecee;
   --aviso: #82520d; --fundoaviso: #fcf1dc; --raio: 16px; --sombra: 0 3px 12px #17282306;
 }
+/* Tema escuro: vale quando o sistema pede (automático) ou quando o dono escolhe no botão do topo. */
+:root[data-tema="escuro"] {
+  color-scheme: dark;
+  --fundo: #15191e; --cartao: #20262d; --tinta: #edf1f5; --suave: #b3bfca; --linha: #38434d;
+  --ok: #9ee2c7; --sobreok: #13251e; --realce: #233c35; --ruim: #ffa7aa; --fundoruim: #482a2f;
+  --aviso: #f8ce88; --fundoaviso: #40301e;
+  --b1: #338ced; --b2: #e76624; --b3: #00a888; --b4: #98a4b0; --entrou: #35b877; --saiu: #d8434a; --verde: #6fdca5; --vermelho: #ff9a9e;
+}
+:root[data-tema="claro"] { color-scheme: light; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-tema="claro"]) {
+    color-scheme: dark;
+    --fundo: #15191e; --cartao: #20262d; --tinta: #edf1f5; --suave: #b3bfca; --linha: #38434d;
+    --ok: #9ee2c7; --sobreok: #13251e; --realce: #233c35; --ruim: #ffa7aa; --fundoruim: #482a2f;
+    --aviso: #f8ce88; --fundoaviso: #40301e;
+    --b1: #338ced; --b2: #e76624; --b3: #00a888; --b4: #98a4b0; --entrou: #35b877; --saiu: #d8434a; --verde: #6fdca5; --vermelho: #ff9a9e;
+  }
+}
+.botao-tema { gap: 6px; }
+.botao-tema .simbolo { width: 20px; font-size: 1.05rem; }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--fundo); color: var(--tinta); font: 16px/1.5 system-ui, "Segoe UI", Roboto, sans-serif; }
