@@ -4,6 +4,7 @@ const { createHash, randomBytes } = require('node:crypto');
 const financeiro = require('./compras-financeiro');
 const inteligencia = require('./compras-inteligencia');
 const revisaoViva = require('./compras-revisao-viva');
+const sincronizacao = require('./compras-sincronizacao');
 const { matrizDaLoja } = require('./compras-capacidades');
 const { lerCondicoes, custoTotal, cenariosDePagamento } = require('./compras-custos');
 const { acaoPedido, revisar, textoRevisao, anotarSugestao, registroExiste } = require('./compras-pedidos');
@@ -268,6 +269,48 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         texto:'Leitura parcial dos elementos da página. Não confirma produtos, quantidades, total ou carrinho vazio. Nenhuma alteração externa foi feita.'};
     } catch {return {ok:false,texto:'Não consegui consultar o carrinho externo. Abra a loja diretamente.'};}
     finally {inspecoes.delete(origem);}
+  }
+
+  const sincronizando = new Set(), planosExternos = new Map();
+  function revisaoParaSincronizar(id, origem, loja) {
+    const p=(dados().pedidos||[]).find(x=>x.id===id);
+    const t=p?.conferenciaViva?.transacao;
+    if (!['amazon','mercadoLivre','shopee'].includes(loja) || typeof origem!=='string' || !origem.startsWith('painel:') ||
+        !p || p.dono!==createHash('sha256').update(origem).digest('hex') || p.situacao!=='checkout_assistido' ||
+        p.revisao!==dados().revisao || p.conferenciaViva?.expira<=agora() || t?.estado!=='autorizado') return null;
+    return p;
+  }
+  async function planejarSincronizacao(id,loja,origem) {
+    const p=revisaoParaSincronizar(id,origem,loja);
+    if(!p||!nav?.lerCarrinho) return {ok:false,texto:'Autorize uma revisão conferida nesta sessão antes de sincronizar.'};
+    if(!require('./marketplaces/lojas').LOJAS[loja].homologado || typeof nav.adicionarVerificado!=='function')
+      return {ok:false,texto:'Sincronização bloqueada: inventário e seletores da loja ainda não homologados.'};
+    if(sincronizando.has(loja)||['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))
+      return {ok:false,texto:'Há uma operação externa pendente. Confira a loja antes de continuar.'};
+    sincronizando.add(loja);
+    try {
+      const plano=sincronizacao.planejar(p,loja,await nav.lerCarrinho(loja));
+      if(!plano.ok)return plano;
+      if(revisaoParaSincronizar(id,origem,loja)!==p)return {ok:false,texto:'A revisão mudou.'};
+      if(planosExternos.size>=20)planosExternos.delete(planosExternos.keys().next().value);
+      planosExternos.set(origem+':'+loja,{id,escopo:plano.escopo,expira:agora()+60000});
+      return {ok:true,escopo:plano.escopo,faltantes:plano.faltantes.map(i=>({id:i.id,qtd:i.qtd,preco:i.preco})),texto:'Plano de adição; não altera itens existentes.'};
+    } catch {return {ok:false,texto:'Não consegui conferir o inventário externo.'};}
+    finally {sincronizando.delete(loja);}
+  }
+  async function sincronizarCarrinho(id,loja,origem,escopo,origemValida=()=>false) {
+    const p=revisaoParaSincronizar(id,origem,loja), chave=origem+':'+loja, plano=planosExternos.get(chave);
+    if(!p||!plano||plano.id!==id||plano.escopo!==escopo||plano.expira<=agora()||!origemValida()||
+       !require('./marketplaces/lojas').LOJAS[loja].homologado||sincronizando.has(loja)||
+       ['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))
+       return {ok:false,texto:'Sincronização indisponível. Refaça a conferência ou verifique o resultado anterior na loja.'};
+    planosExternos.delete(chave);sincronizando.add(loja);
+    try {
+      return await sincronizacao.executar({pedido:p,loja,escopo,nav,
+        autorizado:()=>origemValida()&&revisaoParaSincronizar(id,origem,loja)===p,
+        persistir:r=>{const atual=dados();salvar({...atual,sincronizacoesExternas:{...atual.sincronizacoesExternas,[loja]:{...r,pedido:id,em:agora()}}});}
+      });
+    }finally{sincronizando.delete(loja);}
   }
 
   async function conferirOferta(id) {
@@ -543,7 +586,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos };
+  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos };
 }
 
 module.exports = { criarCompras };
