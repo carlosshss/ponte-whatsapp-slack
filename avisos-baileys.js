@@ -156,6 +156,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
             continue;
           }
           for (const pu of up.update.pollUpdates) {
+            if (pu?.pollUpdateMessageKey?.fromMe === true) continue;
             const escolhidas = nomesVotados(original.message, pu && pu.vote);
             if (!escolhidas.length) {
               // voto retirado (nenhuma opção) é normal; opção que não bate com nenhuma da enquete é defeito e fica no log
@@ -168,7 +169,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
             if (votosVistos.has(idVoto)) continue;
             votosVistos.add(idVoto); if (votosVistos.size > 500) votosVistos.delete(votosVistos.values().next().value);
             log(`avisos: toque na enquete: "${escolhidas[0]}".`);
-            await onVoto(escolhidas[0], original.jid, { enquete: up.key.id, responder: (jid, texto) => enviarTexto(jid, texto, null, undefined, true) });
+            await onVoto(escolhidas[0], original.jid, { enquete: up.key.id, votante: pu?.pollUpdateMessageKey?.participant || pu?.pollUpdateMessageKey?.remoteJid || null, responder: (jid, texto) => enviarTexto(jid, texto, null, undefined, true) });
           }
         } catch (e) { log(`! avisos: voto: ${e.message}`); }
       }

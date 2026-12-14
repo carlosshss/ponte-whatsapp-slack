@@ -95,7 +95,13 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
         try { await entregarResposta(await aoReceber(msg, responderDireto), responderDireto); }
         catch (e) { log(`! avisos: ${e.message}`); try { await ctx.responder(m.key.remoteJid, `⚠️ Não consegui tratar sua mensagem (${motivoAviso(e)}). Nada foi alterado; tente de novo daqui a pouco. Para ver o que espera você, mande *status*.`); } catch { /* ignora */ } }
       },
-      onVoto: async (opcao, jid, ctx) => { if (!A.ativo || !aoVotar) return; try { await entregarResposta(await aoVotar(opcao, ctx.enquete), (x) => ctx.responder(jid, x)); } catch (e) { log(`! avisos: toque: ${e.message}`); await ctx.responder(jid, `⚠️ Não consegui anotar sua resposta (${motivoAviso(e)}). Nada foi alterado; toque de novo ou mande *status* para ver o que espera você.`).catch(() => {}); } },
+      onVoto: async (opcao, jid, ctx) => {
+        const dono = destino();
+        if (!A.ativo || !aoVotar || !dono || !ehDono({ key: { remoteJid: jid } })) return;
+        if (ctx.votante && !ehDono({ key: { remoteJid: ctx.votante } })) return;
+        try { await entregarResposta(await aoVotar(opcao, ctx.enquete, dono), (x) => destino() === dono ? ctx.responder(jid, x) : false); }
+        catch (e) { log('! avisos: falha ao tratar voto'); if (destino() === dono) await ctx.responder(jid, '⚠️ Não consegui confirmar o resultado. Confira o status antes de repetir.').catch(() => {}); }
+      },
       onGrupo: aoGrupo,
     });
     cli = { baileys: true, aguardando: true };
@@ -165,7 +171,8 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
           if (!ct || ct.number !== (alvo || '').split('@')[0]) return;
         }
         const id = voto.parentMessage && voto.parentMessage.id && voto.parentMessage.id._serialized;
-        await entregarResposta(await aoVotar(voto.selectedOptions[0].name, id), (x) => cli.sendMessage(voto.voter, x));
+        if (destino() !== alvo) return;
+        await entregarResposta(await aoVotar(voto.selectedOptions[0].name, id, alvo), (x) => destino() === alvo ? cli.sendMessage(voto.voter, x) : false);
       } catch (e) { log(`! avisos: voto: ${e.message}`); }
     });
     cli.on('disconnected', (m) => { pronto = false; log(`! avisos: desconectado (${m}). Os avisos voltam a sair no grupo.`); try { cli.destroy(); } catch { /* já fechado */ } cli = null; });
@@ -214,10 +221,11 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
     if (p.timer && p.timer.unref) p.timer.unref();
   }
   /** Guarda o aviso do canal do dono para reenviar no MESMO destino. Nunca desvia para o grupo. */
-  function emEspera(texto, motivo) {
-    const id = identificador(texto);
+  function emEspera(texto, motivo, alvo = destino()) {
+    if (!alvo) { log('! avisos: destinatário privado não identificado; não vou reenviar'); return false; }
+    const id = identificador(alvo + '\n' + texto);
     if (pendentes.has(id)) return 'em espera'; // reenvio idempotente: uma cópia por aviso
-    const p = { id, texto, tentativas: 0, timer: null, enviando: false };
+    const p = { id, texto, alvo, tentativas: 0, timer: null, enviando: false };
     pendentes.set(id, p);
     log(`! avisos: ${motivo}; aviso privado em espera de reenvio (não mudei de destino).`);
     agendarReenvio(p);
@@ -230,6 +238,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
   async function tentarReenvio(p) {
     p.timer = null;
     if (pendentes.get(p.id) !== p || p.enviando || !A.ativo) return;
+    if (destino() && destino() !== p.alvo) { pendentes.delete(p.id); log('! avisos: destinatário mudou; aviso privado antigo descartado sem envio'); return; }
     // canal fora do ar: espera o `onPronto` ou confere de novo em 15 min (sem gastar as 3 tentativas de envio)
     if (!(estaPronto() && destino() && cli)) return agendarReenvio(p, 15 * MINUTO);
     p.enviando = true;
@@ -260,15 +269,15 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, abrirQr, pagina
     if (!A.ativo) return entregarNoGrupo(texto); // o dono desligou o número de avisos: o combinado é o grupo
     if (!(estaPronto() && alvo && cli)) {
       // canal configurado mas fora do ar: privado espera, o resto cai no grupo
-      if (privado) return emEspera(visto, 'o número de avisos está fora do ar');
+      if (privado) return emEspera(visto, 'o número de avisos está fora do ar', alvo);
       return entregarNoGrupo(texto);
     }
     if (mesmoNumero(alvo)) throw new Error('o número de avisos é o mesmo do principal');
-    if (pendentes.has(identificador(visto))) return 'em espera'; // já tem uma cópia esperando: não manda de novo
+    if (pendentes.has(identificador(alvo + '\n' + visto))) return 'em espera'; // já tem uma cópia esperando: não manda de novo
     try { await enviarPeloNumero(visto, limite); return 'avisos'; }
     catch (e) {
       log(`! avisos: envio falhou (${e.message})${privado ? '; aviso privado fica em espera' : '; usando o grupo'}`);
-      if (privado) return emEspera(visto, `o envio pelo número de avisos falhou (${e.message})`);
+      if (privado) return emEspera(visto, 'o envio pelo número de avisos falhou', alvo);
       return entregarNoGrupo(texto);
     }
   }

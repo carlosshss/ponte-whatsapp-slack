@@ -583,7 +583,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     // confirmação de antes de um pedido em passos: não executa nem joga o pedido fora
     if (M.form && T.conf) return abrirPedido('👆 ');
     if (T.conf) {
-      if (T.conf.quem && quem && T.conf.quem !== quem) return comVolta('⛔ Esse pedido não é desta conversa. Nada foi feito.', T.origem);
+      if (T.conf.quem && T.conf.quem !== quem) return comVolta('⛔ Esse pedido não é desta conversa. Nada foi feito.', T.origem);
       if (T.usado) return comVolta('👍 Isso já foi respondido.', T.origem);
       if (a.nao) { T.usado = true; salvarEstado(); return comVolta('👍 Ok, deixei como está.', T.origem); }
       // só a opção que faz alguma coisa é conferida; "Não" e "Menu principal" seguem valendo

@@ -1885,8 +1885,8 @@ async function iniciarSlack() {
       } catch (e) { log(`! avisos direto: ${e.message}`); }
     },
     // voto numa enquete de aviso: vira o mesmo comando digitado
-    aoVotar: async (opcao, idEnquete) => {
-      if (menu) { const rt = await menu.tocar(opcao, idEnquete); if (rt) { acompanhamento?.registrar(rt); return rt; } } // telas do menu (menu.js)
+    aoVotar: async (opcao, idEnquete, quem) => {
+      if (menu) { const rt = await menu.tocar(opcao, idEnquete, quem); if (rt) { acompanhamento?.registrar(rt); return rt; } } // telas do menu (menu.js)
       const lb = compromissos ? compromissos.tocar(opcao, idEnquete) : null; // aviso de lembrete: Já fiz, Mudar o dia ou Cancelar
       if (lb) return lb.mudar ? (menu ? menu.mudarLembrete(lb.mudar) : 'O robô ainda está ligando. Toque de novo em um minuto.') : lb;
       const op = u.normalizarOpcao(opcao), sx = op.match(/^saida (\d+) (mercado|combustivel|comida fora|lazer|estudo trabalho|carro|saude|casa|gatos|construcao|roupas|lojas|outros|ignorar)$/), gx = op.match(/^gasto (\d+) (mercado|combustivel|comida fora|lazer|estudo trabalho|carro|saude|casa|gatos|construcao|roupas|lojas|outros)$/), vg = op.match(/^vigiar item (\d)$/);

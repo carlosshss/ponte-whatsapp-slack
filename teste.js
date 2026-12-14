@@ -6401,3 +6401,17 @@ test('P0 W06: fila direta permite consultar e cancelar sem esperar IA e não rep
   const retomada = criarPedidosDiretos({ estado });
   assert.match(retomada.comando('pedido W1', 'dono'), /interrompido/);
 });
+
+
+test('P0 W07: confirmação vinculada ao dono recusa identidade ausente', async () => {
+  const a = menuSimples();
+  await a.menu.abrir('avisos');
+  await a.votar('Desligar todos', a.ultima(), 'dono');
+  const conf = a.ultima();
+  const sim = conf.opcoes.find((x) => x.includes('Sim, desligar todos'));
+  assert.ok(sim);
+  await a.menu.tocar(sim, conf.id);
+  assert.deepEqual(a.feitos, []);
+  await a.menu.tocar(sim, conf.id, 'dono');
+  assert.deepEqual(a.feitos, ['avisos todos desligar']);
+});
