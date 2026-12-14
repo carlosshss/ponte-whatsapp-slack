@@ -6712,6 +6712,21 @@ test('conflito sem solução: master intacto, branch conflito-<data>, aviso e o 
   }
 });
 
+test('fila: commits seguidos viram uma pergunta só, com a fila parada há 5 minutos', async () => {
+  const r = repoDeEnsaio();
+  try {
+    let agora = Date.now(); const { criarFila, criarPergunta } = require('./fila-publicacao');
+    const fila = criarFila({ raiz: r.path.join(r.tmp, 'outra'), agora: () => agora }), perguntas = [];
+    const p = criarPergunta({ fila, avisar: async () => {}, perguntar: async (t, o) => { perguntas.push(o); return true; } });
+    const por = (letra, anterior) => { const i = fila.enfileirar({ commit: letra.repeat(40), quem: 'github' }); return fila.guardarLote({ itens: [...(anterior ? anterior.itens : []), i.id], candidato: letra.repeat(40), base: r.inicial, reinicios: [] }, anterior); };
+    const um = por('a', null); await p.tique(); agora += 3 * 60000; const dois = por('b', um); await p.tique(); assert.equal(perguntas.length, 0);
+    agora += 5 * 60000; const novo = fila.enfileirar({ commit: 'c'.repeat(40), quem: 'github' }); await p.tique(); assert.equal(perguntas.length, 0, 'ainda tem commit para testar');
+    fila.atualizar(novo.id, { situacao: 'falhou' }); await p.tique(); await p.tique();
+    assert.deepEqual(perguntas, [['Publicar lote ' + dois.n, 'Publicar depois ' + dois.n]]);
+    p.tocar('Publicar depois ' + dois.n); await p.tique(); assert.equal(perguntas.length, 1); agora += 12 * 3600000; await p.tique(); assert.equal(perguntas.length, 2);
+  } finally { r.fim(); }
+});
+
 test('trava única: um por vez, quem tem a chave entra junto e trava de morto sai', () => {
   const r = repoDeEnsaio(), fs = r.fs;
   try {
