@@ -6257,3 +6257,36 @@ test('P0 W05: voto expirado ou repetido no grupo nunca executa a ação', async 
   assert.equal(await agente.votoNoGrupo({ enquete: 'atual', opcoes: ['Aplicar 2'], deMim: true }), false);
   assert.deepEqual(acoes, ['Aplicar 2']);
 });
+
+
+test('P0 W01: balcão usa modelo forte antes de executar pedido complexo', async () => {
+  const { criarAgente } = require('./agente');
+  const { definirRemoto } = require('./rascunho');
+  const modelos = [], respostas = [];
+  const agente = criarAgente({ cfg: { agenteModeloPedido: 'haiku', agenteModelo: 'sonnet', agenteModeloForte: 'opus' }, estado: {}, salvarEstado() {}, log() {} });
+  definirRemoto(async ({ modelo }) => {
+    modelos.push(modelo);
+    if (modelo === 'haiku') return JSON.stringify({ acoes: [{ acao: 'escalar', motivo: 'pedido complexo' }, { acao: 'responder', texto: 'rascunho que não deve sair' }] });
+    return JSON.stringify({ acoes: [{ acao: 'responder', texto: 'Resultado da análise' }] });
+  });
+  try {
+    await agente.pedidoLivre('explique o andamento', async (texto) => respostas.push(texto));
+    assert.deepEqual(modelos, ['haiku', 'opus']);
+    assert.deepEqual(respostas, ['Resultado da análise']);
+  } finally { definirRemoto(null); }
+});
+
+test('P0 W01: limite da IA no balcão não promete execução nem altera cursor do Meu', async () => {
+  const { criarAgente } = require('./agente');
+  const { definirRemoto } = require('./rascunho');
+  const estado = { grupoVistoAte: 123 }, respostas = [];
+  const agente = criarAgente({ cfg: { agenteModelo: 'sonnet' }, estado, salvarEstado() {}, log() {} });
+  definirRemoto(async () => { throw Object.assign(new Error('limite'), { limiteUso: true }); });
+  try {
+    await agente.pedidoLivre('pesquise algo', async (texto) => respostas.push(texto));
+    assert.equal(respostas.length, 1);
+    assert.match(respostas[0], /Não executei nenhuma ação/);
+    assert.equal(estado.grupoVistoAte, 123);
+    assert.equal(estado.relerGrupoAoVoltar, undefined);
+  } finally { definirRemoto(null); }
+});
