@@ -7101,3 +7101,22 @@ test('P1 M02/M03: gastos desconhecidos aparecem na lista sem virar zero ou infla
   const outro=await painel.dados({gastosCat:'outros'});
   assert.equal(outro.gastos.totalValor,null);
 });
+
+test('P0 W06/P1: recuperação vence pelo prazo original, sem executar novamente', async () => {
+  const {criarPedidosDiretos}=require('./pedidos-diretos');
+  const {tarefasDoEstado}=require('./painel-trabalho');
+  let em=1000, executados=0;
+  const estado={}, p=criarPedidosDiretos({estado,agora:()=>em,esperaAviso:60000});
+  await p.adicionar('meu:a',async(_,t)=>{t.arquivado(true,2000);return {situacao:'retomavel'};},async()=>true);
+  assert.match(p.comando('pedido W1','meu:a'),/Disponível até/);
+  assert.equal(tarefasDoEstado(estado,[],{agora:1500})[0].recuperavelAte,2000);
+  em=2000;
+  assert.equal(tarefasDoEstado(estado,[],{agora:em})[0].situacao,'expirado');
+  assert.equal(tarefasDoEstado(estado,[],{agora:em})[0].cancelavel,false);
+  assert.match(p.comando('pedido W1','meu:a'),/prazo de recuperação vencido/);
+  assert.equal(p.retomar('W1','meu:b',()=>{},()=>{}),null);
+  let msg;
+  await p.retomar('W1','meu:a',()=>{executados++},async(t)=>{msg=t});
+  assert.match(msg,/venceu/);assert.equal(executados,0);
+  assert.equal(estado.pedidosDiretos.itens[0].terminouEm,1000);
+});
