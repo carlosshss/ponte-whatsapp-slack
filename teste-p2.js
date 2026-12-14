@@ -1193,3 +1193,16 @@ test('homologação: memória funciona sem PONTE_SENHA, com chave própria, e n�
     assert.equal(fs.existsSync(arquivo), false, 'com dado gravado, não cria chave nova');
   } finally { if (antes !== undefined) process.env.PONTE_SENHA = antes; }
 });
+
+test('contas: conferência de meses anteriores marca só o mês pedido e dá para desfazer', () => {
+  const hoje = new Date(), dia = (d) => new Date(hoje.getFullYear(), hoje.getMonth() - d, 10).toISOString().slice(0, 10);
+  const linha = (n, data) => ({ n, tipo: 'despesa', nome: 'Conta ' + n, valor: 10, data, pago: false });
+  const estado = { contas: { seq: 3, lanc: [linha(1, dia(2)), linha(2, dia(1)), linha(3, dia(0))], fin: {}, noCartao: [] } };
+  const c = require('./contas').criarContas({ estado, salvarEstado() {} });
+  assert.equal(c.doPainel().anteriores.length, 2);
+  assert.equal(c.quitarMes(dia(0).slice(0, 7)), 0, 'o mês atual não entra');
+  assert.equal(c.quitarMes(dia(2).slice(0, 7)), 1);
+  assert.deepEqual(estado.contas.lanc.map((x) => x.pago), [true, false, false]);
+  c.marcar(1, false);
+  assert.equal(estado.contas.lanc[0].pago, false);
+});

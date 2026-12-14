@@ -622,6 +622,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       } : null,
       aPagar: [...l.filter((x) => x.tipo === 'despesa' && !x.pago && !ehCasa(x)), ...prox.filter((x) => !ehCasa(x))].sort(ord).map(curto),
       atrasadas: C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && !ehPrestacaoCasa(x) && x.data.slice(0, 7) < mes).sort(ord).map(curto),
+      anteriores: [...new Set(C.lanc.map((x) => x.data.slice(0, 7)).filter((m) => m < mes))].sort().reverse().slice(0, 12).map((m) => ({ mes: m, itens: C.lanc.filter((x) => x.data.slice(0, 7) === m && !noCartao(x) && !ehPrestacaoCasa(x)).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo })) })).filter((a) => a.itens.length),
       aReceber: l.filter((x) => x.tipo === 'entrada' && !x.pago).sort(ord).map(curto),
       feitas: l.filter((x) => x.pago).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo })),
       podeCopiar: l.some((x) => x.tipo === 'despesa') ? 0 : doMes(ant).filter((x) => x.tipo === 'despesa').length,
@@ -688,6 +689,14 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       C.lanc.push(l); salvarEstado();
     }
     return l;
+  }
+  /** Dá como pagas as contas em aberto de um mês que já passou (conferência no painel). */
+  function quitarMes(m, hoje = new Date()) {
+    if (!/^\d{4}-\d{2}$/.test(String(m)) || m >= diaISO(hoje).slice(0, 7)) return 0;
+    const l = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && !ehPrestacaoCasa(x) && x.data.slice(0, 7) === m);
+    for (const x of l) x.pago = true;
+    if (l.length) salvarEstado();
+    return l.length;
   }
   function marcar(n, pago) {
     const l = achar(n); if (!l) return '';
@@ -757,7 +766,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     return null;
   }
 
-  return { configurarRecorrencia, apagarLancamento, registrarIntegrada, doPainel, contasEmAberto, projecao, textoProjecao, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
+  return { quitarMes, configurarRecorrencia, apagarLancamento, registrarIntegrada, doPainel, contasEmAberto, projecao, textoProjecao, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
 }
 
 module.exports = { criarContas, lerFaturaCelesc };
