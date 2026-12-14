@@ -70,7 +70,7 @@ As quatro pesquisas usam as páginas oficiais e o estoque de ofertas observado p
 
 - M12: Diagnóstico exibe CPU, temperatura da bateria quando disponível, interfaces e memória por processo. A amostragem é feita sem mudar a sessão ou reiniciar a estação.
 - M14: Integrações reúne capacidades e estado das conexões. O Google usa uma autorização OAuth vinculada à tentativa e tem revogação por comando local.
-- M16: o painel gera ID por ação e registra rota, horário, código HTTP e duração. O histórico fica acessível ao usuário autenticado, sem corpo de mensagens ou credenciais.
+- M16: o painel gera ID por ação e registra rota, horário, código HTTP e duração. Os pedidos do WhatsApp têm linha do tempo por ID com espera, execução, leituras, etapas de IA, tentativa de entrega, cancelamento e autorizações que geraram ou consumiram. O histórico fica acessível ao usuário autenticado, sem corpo de mensagens ou credenciais.
 
 ## Autorizações e memória
 

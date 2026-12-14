@@ -247,7 +247,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     switch (area) {
       case 'documentos': return { documentos: catalogoDocumentos.listar(String(p.id || '')) };
       case 'autorizacoes': return { autorizacoes: autorizacoesPainel() };
-      case 'tarefas': return { tarefas: tarefasPainel() };
+      case 'tarefas': return { tarefas: tarefasPainel(), autorizacoes: autorizacoesPainel() };
       case 'conversas': return { conversas: conversasPainel() };
       case 'melhorias': return { melhorias: melhoriasLista() };
       case 'notificacoes': return { entregaAvisos: entregaAvisos() };
@@ -448,6 +448,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       let c;
       try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
       if (!c || !cancelarTarefa(c.id)) return json(res, 409, { erro: 'O pedido mudou ou esta etapa já não aceita cancelamento.' });
+      auditoria.correlacionar(req, c.id);
       return json(res, 200, { ok: true, texto: 'Cancelamento solicitado. Confira a situação do pedido.' });
     }
     if (url.pathname === '/api/memoria') {

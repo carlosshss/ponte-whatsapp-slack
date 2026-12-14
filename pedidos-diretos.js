@@ -2,6 +2,10 @@
 const { createHash } = require('node:crypto');
 const ROTULO_TIPO = Object.freeze({ pedido: 'Pedido', audio: 'Áudio', nota: 'Nota fiscal', produto: 'Foto de produto', refeicao: 'Foto de refeição', documento: 'Documento', consulta_bancaria: 'Consulta bancária' });
 const ROTULO = { fila: 'na fila', rodando: 'processando', encerrado: 'processamento encerrado; confira a resposta', falhou: 'erro; confira antes de repetir', cancelado: 'cancelado', interrompido: 'interrompido; confira antes de repetir', parcial: 'parcial; confira o resultado de cada etapa', nao_executado: 'nenhuma ação executada', aguardando_autorizacao: 'aguarda autorização; consulte autorizações pendentes', retomavel: 'arquivo disponível para retomar' };
+const ETAPAS = new Set(['fila', 'rodando', 'cancelado', 'interrompido', 'retomavel', 'encerrado', 'parcial', 'falhou',
+  'nao_executado', 'aguardando_autorizacao', 'interpretacao', 'acao', 'entrega', 'leitura_banco', 'transcricao',
+  'leitura_documento', 'cancelamento_solicitado', 'autorizacao']);
+const canalDe = (canal) => String(canal).startsWith('meu:') ? 'Meu' : 'Avisos';
 function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, agora = Date.now, apagarArquivo = () => {}, esperaAviso = 3000, limiteFila = 12 } = {}) {
   const E = estado.pedidosDiretos ||= { seq: 0, itens: [] };
   E.itens ||= [];
@@ -12,7 +16,23 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     try { salvarEstado(imediato); return true; }
     catch { log('! pedidos diretos: não gravei os metadados'); return false; }
   };
-  function marcar(i, situacao) { i.situacao = situacao; i.em = agora(); if(situacao==='rodando')i.iniciouEm=i.em; else if(!['fila','rodando'].includes(situacao))i.terminouEm=i.em; salvar(); }
+  function registrar(i, etapa, dados = {}, em = agora()) {
+    if (!ETAPAS.has(etapa)) return;
+    const modelo = typeof dados.modelo === 'string' && /^[a-z0-9._-]{1,48}$/i.test(dados.modelo) ? dados.modelo : undefined;
+    const acao = typeof dados.acao === 'string' && /^[a-z_]{1,40}$/.test(dados.acao) ? dados.acao : undefined;
+    const eventos = i.eventos || [];
+    i.eventos = [...eventos, { etapa, em, ...(modelo ? { modelo } : {}), ...(acao ? { acao } : {}) }].slice(-32);
+    salvar();
+  }
+
+  function marcar(i, situacao) {
+    i.situacao = situacao;
+    i.em = agora();
+    if (situacao === 'rodando') i.iniciouEm = i.em;
+    else if (situacao === 'fila') delete i.terminouEm;
+    else i.terminouEm = i.em;
+    registrar(i, situacao, {}, i.em);
+  }
   // Nunca repete operações potencialmente já executadas antes de uma queda.
   function apagarPendente(item) {
     if (!item.arquivoPendente) return;
@@ -44,7 +64,13 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
           const r = await j.executar(j.responder, {
             id: j.item.id, sinal: j.controle.signal,
             podeCancelar: () => { j.cancelavel = true; j.item.cancelavel = true; },
-            iniciarEntrega: () => { j.controle.signal.throwIfAborted(); j.cancelavel = false; delete j.item.cancelavel; },
+            registrar: (etapa, dados) => registrar(j.item, etapa, dados),
+            iniciarEntrega: () => {
+              j.controle.signal.throwIfAborted();
+              j.cancelavel = false;
+              delete j.item.cancelavel;
+              registrar(j.item, 'entrega');
+            },
             arquivado: (sim) => {
               j.item.arquivoPendente = sim;
               if (!salvar(true)) throw new Error('Metadados do pedido indisponíveis.');
@@ -69,7 +95,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     const mensagem = mensagemId ? chave(JSON.stringify([dono, tipo, mensagemId])) : null;
     if (mensagem && E.itens.some((i) => i.mensagem === mensagem)) return Promise.resolve(null);
     if (fila.length >= limiteFila) return Promise.resolve(responder('A fila de pedidos está cheia. Consulte *pedidos whatsapp* e cancele um pedido em espera ou tente mais tarde. Não executei este pedido.'));
-    const item = { id: 'W' + (++E.seq), dono, tipo, ...(mensagem ? { mensagem } : {}), situacao: 'fila', criadoEm: agora(), em: agora() };
+    const item = { id: 'W' + (++E.seq), dono, canal: canalDe(canal), tipo, ...(mensagem ? { mensagem } : {}), situacao: 'fila', criadoEm: agora(), em: agora() };
     E.itens.push(item);
     while (E.itens.length > 40) {
       const pos = E.itens.findIndex((i) => !['fila', 'rodando'].includes(i.situacao));
@@ -77,7 +103,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
       const [antigo] = E.itens.splice(pos, 1);
       apagarPendente(antigo);
     }
-    salvar();
+    registrar(item, 'fila', {}, item.criadoEm);
     return enfileirar(item, executar, responder, cancelavel);
   }
 
@@ -99,6 +125,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     if (!item) return false;
     if (atual?.item === item && atual.cancelavel && !atual.controle.signal.aborted) {
       atual.controle.abort();
+      registrar(item, 'cancelamento_solicitado');
       return true;
     }
     if (item.situacao === 'retomavel') {
@@ -143,4 +170,4 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
   }
   return { adicionar, comando, retomar, cancelarPeloPainel: (id) => cancelarItem(E.itens.find((i) => i.id === id)) };
 }
-module.exports = { criarPedidosDiretos, ROTULO_TIPO };
+module.exports = { criarPedidosDiretos, ROTULO_TIPO, ETAPAS };
