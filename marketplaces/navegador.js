@@ -63,13 +63,21 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
         return r;
       } finally {
         sinalLocal.removeEventListener('abort', aoAbortar);
+        // A resposta pode expirar, mas a vaga só é liberada após a abertura tardia fechar.
+        if (sinalLocal.aborted && !sessaoNavegador) await abrir.catch(() => {});
         try { await sessaoNavegador?.fechar(); } catch {}
       }
     };
+    let rejeitarGlobal;
+    const aoPrazo = () => rejeitarGlobal(erro('PRAZO', 'Prazo da consulta encerrado.'));
+    const expiracao = new Promise((_, rejeitar) => { rejeitarGlobal = rejeitar; });
+    sinalLocal.addEventListener('abort', aoPrazo, { once:true });
     try {
       conferirPrazo();
-      return await (limitador ? limitador.executar('navegador', rodar, { sinal: sinalLocal }) : rodar());
+      const trabalho = limitador ? limitador.executar('navegador', rodar, { sinal: sinalLocal }) : rodar();
+      return await Promise.race([expiracao,trabalho]);
     } finally {
+      sinalLocal.removeEventListener('abort', aoPrazo);
       clearTimeout(limite);
       sinal?.removeEventListener('abort', cancelar);
     }
@@ -77,14 +85,16 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
 
   /** Página com as travas da Ponte: host permitido, bloqueio detectado e nenhuma ação final. */
   function envolver(loja, p, sinal) {
+    const permitidoNavegar = u => /^https:\/\//i.test(u) && urlPermitida(loja,u,{hostsExtras});
     const conferir = async () => {
+      sinal.throwIfAborted();
       const u = await p.url();
-      if (!urlPermitida(loja, u, { hostsExtras })) throw erro('REDIRECIONAMENTO', 'A página saiu do domínio da loja e foi bloqueada.');
+      if (!permitidoNavegar(u)) throw erro('REDIRECIONAMENTO', 'A página saiu do domínio da loja e foi bloqueada.');
       return detectarBloqueio(loja, u, await p.html());
     };
     return {
       async ir(url) {
-        if (!urlPermitida(loja, url, { hostsExtras })) throw erro('URL', 'Endereço fora da loja.');
+        if (!permitidoNavegar(url)) throw erro('URL', 'Endereço fora da loja.');
         sinal.throwIfAborted();
         await p.ir(url);
         return conferir();
