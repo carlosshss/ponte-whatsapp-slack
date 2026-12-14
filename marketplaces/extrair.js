@@ -34,8 +34,10 @@ function produtos(no, acc = []) {
 function ofertaDe(p, urlPagina) {
   const ofertas = [].concat(p.offers || []).flatMap((o) => (o && o.offers ? [].concat(o.offers) : [o])).filter(Boolean);
   const o = ofertas.find((x) => centavos(x.price ?? x.lowPrice) !== null) || ofertas[0] || {};
-  const preco = centavos(o.price ?? o.lowPrice);
-  const disponivel = o.availability ? !/OutOfStock|SoldOut|Discontinued/i.test(String(o.availability)) : null;
+  const moeda=typeof o.priceCurrency==='string'?o.priceCurrency.toUpperCase():null;
+  const preco = moeda&&moeda!=='BRL'?null:centavos(o.price ?? o.lowPrice);
+  const disponibilidade=String(o.availability||'');
+  const disponivel = /(?:^|\/)InStock$/i.test(disponibilidade)?true:/(?:^|\/)(?:OutOfStock|SoldOut|Discontinued)$/i.test(disponibilidade)?false:null;
   return {
     titulo: texto(p.name), marca: texto(typeof p.brand === 'object' ? p.brand?.name : p.brand, 60) || null,
     gtin: texto(p.gtin13 || p.gtin14 || p.gtin12 || p.gtin8 || p.gtin || '', 14) || null,
@@ -55,7 +57,8 @@ function meta(html, nome) {
 function extrairOfertas(html, urlPagina = null) {
   const doJsonLd = blocosJsonLd(html).flatMap((b) => produtos(b)).map((p) => ofertaDe(p, urlPagina)).filter((o) => o.titulo);
   if (doJsonLd.length) return doJsonLd.slice(0, 40);
-  const preco = centavos(meta(html, 'product:price:amount') || meta(html, 'og:price:amount'));
+  const moeda=meta(html,'product:price:currency')||meta(html,'og:price:currency');
+  const preco = moeda&&moeda.toUpperCase()!=='BRL'?null:centavos(meta(html, 'product:price:amount') || meta(html, 'og:price:amount'));
   const titulo = texto(meta(html, 'og:title') || '');
   return titulo && preco ? [{ titulo, marca: null, gtin: null, sku: null, preco, vendedor: null, disponivel: null, link: urlPagina, reputacao: null }] : [];
 }
