@@ -56,20 +56,23 @@ function periodo(p,agora,tipo) {
   return {de:iso(de),ate:iso(ate)};
 }
 function interpretar(texto,ultimoTipo=null) {
-  const t=limpar(String(texto||'').replace(/\bat[ée] agora(?=\s*[?!.]*\s*$)/i,'até hoje')).replace(/[?!.]+$/,'').trim()
+  const t=limpar(String(texto||'').replace(/\bat[ée]\s+agora(?=\s*(?:[,?!.]*\s*(?:por favor|pfv|pf|obrigad[oa]|valeu|vlw|a[ií]))*\s*[?!.]*\s*$)/i,'até hoje')).replace(/[?!.]+$/,'').trim()
     .replace(/\b(?:na|durante a) semana passada\b/g,'semana passada')
     .replace(/\b(?:na|durante a) proxima semana\b/g,'proxima semana')
     .replace(/\b(?:no|durante o) mes passado\b/g,'mes passado')
     .replace(/\b(?:no|durante o) proximo mes\b/g,'proximo mes')
-    .replace(/\b(?:nos|durante os) ultimos sete dias\b/g,'nos ultimos 7 dias');
+    .replace(/\b(?:nos|durante os) ultimos sete dias\b/g,'nos ultimos 7 dias')
+    .replace(/\b(?:na|durante a) semana atual\b/g,'essa semana')
+    .replace(/\b(?:no|durante o) mes atual\b/g,'esse mes')
+    .replace(/\b(?:na|durante a) quinzena atual\b/g,'essa quinzena');
   const regras=[
     ['gastos',new RegExp('^(?:quanto (?:eu )?(?:ja )?gastei|(?:meus |os )?gastos|quanto foi (?:o )?gasto|quanto (?:eu )?desembolsei) (?:de (?=hoje|ontem|anteontem))?'+P+'$')],
     ['agenda',new RegExp('^(?:o que (?:eu )?tenho (?:marcado|agendado|pra fazer|para fazer)|(?:minha )?agenda|(?:meus |os )?(?:compromissos|lembretes)|o que (?:tem|ha) marcado) (?:de (?=hoje|ontem|anteontem|amanha))?'+P+'$')],
-    ['contas',new RegExp('^(?:o que (?:eu )?(?:tenho|devo|falta|preciso) (?:pra|para|de) pagar|o que vence|(?:contas|boletos|faturas) (?:a pagar|pendentes|em aberto|que vencem)|(?:tem|ha) (?:alguma )?contas?(?: (?:pra pagar|a pagar|vencendo))?) '+P+'$')]
+    ['contas',new RegExp('^(?:o que (?:eu )?(?:tenho|devo|falta|preciso) (?:pra|para|de) pagar|o que vence|(?:contas|boletos|faturas) (?:a pagar|pra pagar|para pagar|pendentes|em aberto|que vencem)|(?:tem|ha) (?:alguma )?contas?(?: (?:pra pagar|a pagar|vencendo))?) '+P+'$')]
   ];
   for(const [tipo,re] of regras) { const m=t.match(re); if(m)return {tipo,periodo:m[1]}; }
   if (/^(?:quanto (?:eu )?(?:posso|consigo|da pra|da para) gastar(?: ate (?:o )?fim (?:do|deste|desse) mes)?|quanto (?:me )?sobra (?:no|este|esse) mes|quanto (?:eu )?tenho livre)$/.test(t)) return { tipo: 'livre' };
-  if (/^(?:o que (?:esta |ta )?faltando (?:em|na) casa|o que falta (?:em|na) casa|o que (?:preciso|tenho que) (?:repor|comprar) (?:pra|para) casa|lista de (?:compras|reposicao))$/.test(t)) return { tipo: 'reposicao' };
+  if (/^(?:o que (?:esta |ta )?faltando (?:em casa|na casa|aqui em casa)|o que falta (?:em|na) casa|o que (?:preciso|tenho que) (?:repor|comprar) (?:pra|para) casa|lista de (?:compras|reposicao))$/.test(t)) return { tipo: 'reposicao' };
   const m=['gastos','contas','agenda'].includes(ultimoTipo)&&t.match(new RegExp('^(?:e )?'+P+'$'));
   return m?{tipo:ultimoTipo,periodo:m[1]}:null;
 }
