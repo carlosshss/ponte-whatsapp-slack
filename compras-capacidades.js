@@ -6,7 +6,7 @@ const ETAPAS = Object.freeze({
   cupons: 'Cupons', carrinho: 'Carrinho externo', pedido: 'Pedido', pagamento: 'Pagamento',
   rastreio: 'Rastreio', devolucao: 'Devolução', reembolso: 'Reembolso',
 });
-function matrizDaLoja(id, api = false, pedidos = false) {
+function matrizDaLoja(id, api = false, pedidos = false, navegador = false) {
   const pesquisa = id === 'google';
   const ml = id === 'mercadoLivre';
   const loja = ['mercadoLivre', 'amazon', 'shopee'].includes(id);
@@ -28,6 +28,15 @@ function matrizDaLoja(id, api = false, pedidos = false) {
     devolucao: pesquisa ? fora : assistido + '; registro local manual',
     reembolso: pesquisa ? fora : assistido + '; registro e conciliação locais',
   };
+  if (navegador && loja) {
+    // Sessão autorizada pelo dono (C02). Seletores ainda não homologados em conta real: a tela diz isso.
+    const nota = ' (navegador autorizado; a validar no S20)';
+    dados.busca = 'Pesquisa e leitura de anúncios pelo navegador' + nota;
+    dados.conta = 'Sessão guardada cifrada; login, MFA e CAPTCHA são seus';
+    dados.carrinho = 'Carrinho da conta pelo navegador' + nota;
+    dados.pedido = 'Prepara até a conferência; a Ponte não confirma pagamento';
+    dados.pagamento = 'Você confirma no site, no seu aparelho';
+  }
   return Object.entries(ETAPAS).map(([chave, nome]) => ({ id: chave, nome, estado: dados[chave] }));
 }
 module.exports = { matrizDaLoja };

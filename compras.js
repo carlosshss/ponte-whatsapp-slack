@@ -58,7 +58,7 @@ const rotuloPedido = (s) => ({
   expirado: 'Revisão vencida', cancelado: 'Revisão cancelada',
 })[s] || s;
 
-function criarCompras({ base = null, estado, salvarEstado, mercado, extras, contas, google = null, agora = Date.now }) {
+function criarCompras({ base = null, estado, salvarEstado, mercado, extras, contas, google = null, sessaoLoja = () => null, agora = Date.now }) {
   const catalogo = base ? require('./compras-mercado-livre').criarCatalogoMercadoLivre({ base, agora }) : null;
   const comparacoes = new Map();
   function dados() {
@@ -144,9 +144,10 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   const capacidades = () => Object.entries(LOJAS).map(([id, l]) => {
     const api = id === 'mercadoLivre' && catalogo?.habilitado();
     const pedidos = api && catalogo.pedidosHabilitados();
-    return { id, nome: l.nome, estado: api ? 'API configurada' : 'Pesquisa assistida',
+    const nav = id !== 'google' && !!sessaoLoja(id)?.ativa;
+    return { id, nome: l.nome, estado: nav ? 'Navegador autorizado' : api ? 'API configurada' : 'Pesquisa assistida',
       capacidade: id === 'google' ? 'Pesquisa' : pedidos ? 'Catálogo, frete e acompanhamento da conta compradora' :
-        api ? 'Catálogo e frete por API' : 'Compra no site da loja', matriz: matrizDaLoja(id, !!api, !!pedidos) };
+        api ? 'Catálogo e frete por API' : 'Compra no site da loja', matriz: matrizDaLoja(id, !!api, !!pedidos, nav) };
   });
   function carrinho(origem = null, pedido = null) {
     const c = dados();

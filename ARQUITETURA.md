@@ -89,3 +89,14 @@ O notebook não roda nada: guarda só um clone de leitura do Git.
 - [CONTEXTO-DEEPSEEK.md](CONTEXTO-DEEPSEEK.md) — decisões e armadilhas do projeto.
 - [MIGRACAO-S20.md](MIGRACAO-S20.md) — como foi a migração para o celular.
 - [s20/LEIAME.md](s20/LEIAME.md) — kit do celular, backup e restauração.
+## Módulos da P2 (14/12/2026)
+
+| Arquivo | Papel |
+|---|---|
+| [limitador.js](limitador.js) | limite de tarefas pesadas por pool (IA, leitura, pesquisa, navegador) com prioridade e cancelamento |
+| [redigir.js](redigir.js) | tira segredos e identificadores do log |
+| [armazem-json.js](armazem-json.js) | JSON pequeno com gravação atômica, cópia válida e preservação do arquivo ruim |
+| [marketplaces/](marketplaces/) | lojas pelo navegador: `lojas.js` (hosts, bloqueios), `extrair.js` (JSON-LD), `sessao.js` (cookies cifrados), `navegador.js` (conector), `login.js` (login único) |
+| [compras-normalizacao.js](compras-normalizacao.js) / [compras-comparacao.js](compras-comparacao.js) | identificador, GTIN, unidade, custo efetivo, cupons |
+| [compras-transacao.js](compras-transacao.js) | estados da compra, autorização de uso único, revalidação (sem execução financeira ligada) |
+| [alertas-proativos.js](alertas-proativos.js) | sugestões com motivo, dados e ação (opção `alertasProativos`) |

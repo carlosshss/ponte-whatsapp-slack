@@ -2,6 +2,7 @@
 
 const SEGUNDO = 1000;
 const MINUTO = 60 * SEGUNDO;
+const HISTORICO = 10;
 
 function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel = () => true }) {
   const historico = (estado.rotinas ||= {});
@@ -9,14 +10,14 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel 
   const ocupados = new Set();
   let timer;
 
-  function incluir(chave, { nome, intervalo, atraso = intervalo, fila = chave, prazo = 10 * MINUTO, disponivel = () => true, executar }) {
+  function incluir(chave, { nome, intervalo, atraso = intervalo, fila = chave, prazo = 10 * MINUTO, prioridade = 0, disponivel = () => true, executar }) {
     const em = agora();
     const r = (historico[chave] ||= { proxima: em + atraso });
     if (r.situacao === 'executando' || r.situacao === 'tempo excedido') {
       r.situacao = 'interrompida';
       r.proxima = r.solicitacao ? em : em + atraso;
     }
-    rotinas.push({ chave, nome, intervalo, fila, prazo, disponivel, executar, r });
+    rotinas.push({ chave, nome, intervalo, fila, prazo, prioridade, disponivel, executar, r });
   }
 
   function solicitar(chave, evento) {
@@ -67,6 +68,8 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel 
     } finally {
       clearTimeout(limite);
       r.duracaoMs = agora() - inicio;
+      // M10: as últimas execuções ficam registradas para o painel mostrar o que aconteceu
+      r.historico = [...(r.historico || []), { em: inicio, duracaoMs: r.duracaoMs, situacao: r.situacao }].slice(-HISTORICO);
       ocupados.delete(fila);
       salvarEstado(!!solicitacao);
     }
@@ -74,7 +77,8 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel 
 
   function tique() {
     if (!gravavel()) return;
-    for (const job of rotinas) {
+    // M10/M21: rotina de maior prioridade escolhe a vaga primeiro; empate segue a ordem de cadastro
+    for (const job of [...rotinas].sort((a, b) => b.prioridade - a.prioridade)) {
       if (ocupados.size >= 2) break;
       if (ocupados.has(job.fila) || agora() < job.r.proxima) continue;
       if (!job.disponivel()) {
@@ -95,7 +99,7 @@ function criarAgendador({ estado, salvarEstado, log, agora = Date.now, gravavel 
     return rotinas.map(({ nome, r: { eventos, solicitacao, ...r } }) => ({ nome, ...r, solicitada: !!solicitacao }));
   }
 
-  return { incluir, iniciar, listar, solicitar };
+  return { incluir, iniciar, listar, solicitar, tique };
 }
 
 module.exports = { criarAgendador };

@@ -1,0 +1,99 @@
+'use strict';
+/**
+ * M18/C17: sugestões que a Ponte faz sozinha, sempre com motivo, dados e próxima ação, e sempre só para conferir:
+ * nada aqui baixa conta, cancela, compra ou reclassifica por inferência. Desligado por padrão (opção `alertasProativos`).
+ */
+const brl = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const DIA = 86400000;
+const emDias = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / DIA);
+const centavos = (v) => Math.round(Number(v) * 100);
+const nomeDe = (g) => String(g.estab || g.desc || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+const chaveNome = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+function porEstabelecimento(gastos) {
+  const m = new Map();
+  for (const g of gastos) {
+    if (!g?.banco || !(g.valor > 0) || !Number.isFinite(g.valor) || !/^\d{4}-\d{2}-\d{2}$/.test(g.dia || '')) continue;
+    const nome = nomeDe(g);
+    if (!nome) continue;
+    const k = chaveNome(nome);
+    if (!m.has(k)) m.set(k, { nome, itens: [] });
+    m.get(k).itens.push({ id: g.id, dia: g.dia, c: centavos(g.valor) });
+  }
+  return m;
+}
+
+/** Mesma cobrança, valor quase igual, a cada ~30 dias, em pelo menos 3 meses seguidos: parece assinatura. */
+function assinaturas(gastos, hoje = new Date().toISOString().slice(0, 10)) {
+  const saida = [];
+  for (const { nome, itens } of porEstabelecimento(gastos).values()) {
+    const ordenados = itens.sort((a, b) => a.dia.localeCompare(b.dia));
+    const ultimos = ordenados.slice(-4);
+    if (ultimos.length < 3) continue;
+    const intervalos = ultimos.slice(1).map((x, i) => emDias(ultimos[i].dia, x.dia));
+    const mensal = intervalos.every((d) => d >= 26 && d <= 35);
+    const medio = ultimos.reduce((s, x) => s + x.c, 0) / ultimos.length;
+    const estavel = ultimos.every((x) => Math.abs(x.c - medio) <= Math.max(200, medio * 0.05));
+    if (!mensal || !estavel || emDias(ultimos.at(-1).dia, hoje) > 45) continue;
+    const valor = Math.round(medio);
+    saida.push({
+      icone: '🔁', titulo: 'Cobrança que parece assinatura: ' + nome,
+      texto: `${brl(valor)} por mês em ${ultimos.length} meses seguidos (última em ${ultimos.at(-1).dia.split('-').reverse().join('/')}). Se não usa mais, vale cancelar na própria empresa.`,
+      motivo: 'mesmo estabelecimento, valor quase igual e intervalo de cerca de 30 dias',
+      dados: { estabelecimento: nome, valorMensal: valor, ocorrencias: ultimos.length, porAno: valor * 12 },
+      acoes: ultimos.slice(-2).map((x) => ({ rotulo: 'Ver gasto ' + x.id, aba: 'dinheiro', destino: 'dinheiro/gastos/' + x.id })),
+    });
+  }
+  return saida.sort((a, b) => b.dados.valorMensal - a.dados.valorMensal).slice(0, 5);
+}
+
+/** Gasto de hoje muito acima do que o mesmo estabelecimento costuma custar. Só avisa; não muda nada. */
+function anomalias(gastos, hoje = new Date().toISOString().slice(0, 10)) {
+  const saida = [];
+  for (const { nome, itens } of porEstabelecimento(gastos).values()) {
+    const recentes = itens.filter((x) => x.dia === hoje || emDias(x.dia, hoje) === 1);
+    const antes = itens.filter((x) => emDias(x.dia, hoje) > 1 && emDias(x.dia, hoje) <= 180).map((x) => x.c).sort((a, b) => a - b);
+    if (!recentes.length || antes.length < 4) continue;
+    const mediana = antes[Math.floor(antes.length / 2)];
+    for (const r of recentes) {
+      if (r.c >= 10000 && r.c > mediana * 3) {
+        saida.push({
+          icone: '⚠️', titulo: 'Gasto bem acima do normal: ' + nome,
+          texto: `${brl(r.c)} em ${r.dia.split('-').reverse().join('/')}. O comum nesse lugar é cerca de ${brl(mediana)}. Pode ser compra grande ou cobrança errada.`,
+          motivo: 'mais de 3 vezes a mediana dos últimos 6 meses no mesmo estabelecimento',
+          dados: { estabelecimento: nome, valor: r.c, mediana, historico: antes.length },
+          acoes: [{ rotulo: 'Ver gasto ' + r.id, aba: 'dinheiro', destino: 'dinheiro/gastos/' + r.id }],
+        });
+      }
+    }
+  }
+  return saida.slice(0, 3);
+}
+
+/** Devolução pedida e reembolso sem aparecer depois de `dias`. */
+function reembolsosParados(pedidos, agora = Date.now(), dias = 10) {
+  const saida = [];
+  for (const p of pedidos || []) {
+    for (const r of p.registros || []) {
+      if (r.situacao !== 'devolucao_pendente') continue;
+      const desde = r.atualizadoEm || r.em;
+      if (!Number.isFinite(desde) || agora - desde < dias * DIA) continue;
+      const parados = Math.floor((agora - desde) / DIA);
+      saida.push({
+        icone: '💸', titulo: 'Reembolso ainda não apareceu: pedido ' + r.numero,
+        texto: `A devolução foi anotada há ${parados} dias e o reembolso não foi registrado. Confira o extrato e, se não chegou, fale com a loja.`,
+        motivo: `devolução pendente há mais de ${dias} dias sem reembolso anotado`,
+        dados: { loja: r.loja, pedido: r.numero, dias: parados },
+        acoes: [{ rotulo: 'Abrir compras', aba: 'casa', destino: 'casa/carrinho' }],
+      });
+    }
+  }
+  return saida.slice(0, 3);
+}
+
+function gerar({ gastos = [], pedidos = [], hoje, agora = Date.now() } = {}) {
+  const dia = hoje || new Date(agora).toISOString().slice(0, 10);
+  return [...anomalias(gastos, dia), ...reembolsosParados(pedidos, agora), ...assinaturas(gastos, dia)];
+}
+
+module.exports = { assinaturas, anomalias, reembolsosParados, gerar };

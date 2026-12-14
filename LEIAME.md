@@ -524,3 +524,19 @@ Para encerrar de vez do lado de fora: no iPhone, app **Atalhos** → **Automaç�
 - **Reinício no meio**: a melhoria que estava "sendo feita" vira "não deu certo" (motivo: interrompida pelo reinício) e dá para tentar de novo com `fazer N`.
 - **Falhas em português**: o motivo vem simples ("o limite de uso da IA estourou", "demorou demais", "a conexão falhou", "a mudança quebrou testes que já funcionavam"...); código e erro técnico não aparecem no WhatsApp.
 - **Antes de reiniciar**, a ponte confere a sintaxe de **todos** os `.js` da pasta e roda os testes; se algo falhar, não reinicia e diz o motivo.
+## 5w. Lojas pelo navegador, limites e segurança da P2 (14/12/2026)
+
+**Mercado Livre, Amazon e Shopee pelo navegador** (`marketplaces/`). As APIs não servem a pessoa física que compra, então a Ponte usa um Chromium sem tela com a SUA sessão:
+- **Login uma vez só**, num computador com tela: `PONTE_SENHA=... NAVEGADOR=/caminho/do/chrome node marketplaces/login.js amazon` (ou `mercadoLivre`, `shopee`). Você entra na conta (senha, MFA e CAPTCHA são com você), aperta Enter, e só os cookies da loja são guardados, cifrados com a `PONTE_SENHA`, em `navegador-lojas/<loja>.cookies.enc`. Copie esse arquivo para a mesma pasta no S20. Sem a `PONTE_SENHA` ele não abre.
+- A Ponte pesquisa, lê o anúncio para conferir preço e estoque, mexe no carrinho da conta e leva o checkout até a conferência. **Ela nunca clica em finalizar, pagar ou comprar agora**: essa etapa é sua, no seu aparelho. Não guarda cartão, CVV nem códigos.
+- Pediu login, CAPTCHA ou verificação em duas etapas? A Ponte para e avisa; ela não tenta contornar. Sessão vencida: refaça o login.
+- O navegador só acessa os domínios da própria loja (também nos redirecionamentos), roda um por vez (limitador `navegador`) e fecha ao terminar.
+- **Os seletores de carrinho e checkout (`marketplaces/lojas.js`) não foram testados em conta real**: este ambiente de desenvolvimento não alcança as lojas. A tela Casa › Carrinho mostra "a validar no S20" até você testar. A leitura de preço usa os dados estruturados da página (JSON-LD), que mudam menos que o visual.
+- `compras-normalizacao.js` (ASIN/MLB/Shopee, GTIN, quantidade e preço por unidade), `compras-comparacao.js` (custo efetivo, cupons, exata × similar, frete desconhecido ≠ zero) e `compras-transacao.js` (estados, autorização de uso único, revalidação e "estado desconhecido" que bloqueia repetição) são a base; a execução financeira automática continua desligada.
+
+**Outros itens da P2**
+- `limitador.js` (M12): no máximo 3 conversas, 2 leituras de arquivo, 2 pesquisas e 1 navegador ao mesmo tempo (ajustável por `PONTE_LIMITE_IA|LEITURA|PESQUISA|NAVEGADOR`). Conversa curta passa na frente de pesquisa longa. Estado em Diagnóstico.
+- `redigir.js` (M16): tokens, senhas, chaves, CPF/CNPJ e cartões saem do `ponte.log`. Os outros processos (zap, ia, vigia) ainda têm log próprio sem essa proteção.
+- `armazem-json.js` (M05): comprovantes, lições e agenda de contatos gravam de forma atômica, guardam a última versão válida e nunca sobrescrevem um arquivo ilegível sem preservá-lo (`*.corrompido-<data>`).
+- `agendador.js` (M10): prioridade e histórico das 10 últimas execuções por rotina.
+- `alertas-proativos.js` (M18): assinaturas, gasto fora do normal e reembolso parado, em Hoje. Desligado por padrão: `ligar assinaturas`.
