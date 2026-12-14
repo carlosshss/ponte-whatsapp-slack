@@ -8392,3 +8392,30 @@ test('P0 R20: próximos compromissos e últimos gastos têm dados e período exp
   assert.match(r,/Mercado[\s\S]*Antigo/);
   assert.match(r,/até 5/);
 });
+
+test('P0 R21: voz livre inicia atendimento autorizado e não confunde leitura com envio de arquivo', async () => {
+  const { criarAgente } = require('./agente');
+  const { definirRemoto } = require('./rascunho');
+  const estado={}, saidas=[], fila=[], enviados=[];
+  const contato={apelido:'ficticio',numero:'554700000001',chatId:'c1',permissao:'responder'};
+  const agente=criarAgente({cfg:{contatos:[contato]},estado,salvarEstado(){},log(){},
+    transcritor:{transcrever:async()=>({texto:'Resolve com o fictício aquele problema pendente'})},
+    opcaoChat:()=>false,enfileirar:(_,fn)=>fila.push(fn),
+    contatoPorApelido:a=>a===contato.apelido?contato:null,
+    contatoPorNumero:n=>n===contato.numero?contato:null,
+    enviar:async(c,txt)=>{enviados.push([c.apelido,txt]);return true;},
+    wa:{getChatById:async()=>({fetchMessages:async()=>[]}),getContactById:async()=>({isBusiness:true})},
+  });
+  definirRemoto(async ({entrada})=>/Canal: mensagem DIRETA/.test(entrada)
+    ? JSON.stringify({acoes:[{acao:'conversar',apelido:'ficticio',instrucao:'Ler o histórico e resolver o problema pendente'}]})
+    : 'NADA: aguardando');
+  try {
+    const r=Object.assign(async txt=>{saidas.push(txt);return true;},{origemPesquisa:'avisos:ficticio',autorizado:()=>true});
+    await agente.receberAudioDireto({id:{_serialized:'voz-atendimento'},downloadMedia:async()=>({data:'eA==',mimetype:'audio/ogg'})},r,
+      (texto,responder,tarefa)=>agente.interpretarAudioNaTarefa(texto,responder,tarefa,true));
+    assert.match(estado.missoes.ficticio.instrucoes.at(-1),/resolver o problema/);
+    assert.equal(estado.missoes.ficticio.origem,require('./canais').portaDe('avisos'));
+    assert.equal(estado.pedidosDiretos.itens.length,1);
+    assert.deepEqual(enviados,[]);
+  } finally { definirRemoto(null); }
+});

@@ -1348,7 +1348,7 @@ function criarAgente(d) {
             continue;
           }
           try {
-            const r = await executar({ ...a, origem: canais.portaDe(canalPreferencias) }, [], { sinal: tarefa.sinal, autorizado });
+            const r = await executar({ ...a, origem: canais.portaDe(canalPreferencias) }, [], { sinal: tarefa.sinal, aindaAutorizado: autorizado });
             if (r === false || r?.entregue === false) falhas++; else if (a.acao !== 'nada') executadas++;
           } catch (e) {
             falhas++;
@@ -1751,12 +1751,13 @@ function criarAgente(d) {
       const origem = contextoResposta.getStore()?.origemPesquisa || (grupoId ? 'meu:' + grupoId : null);
       const sinal = op.sinal || AbortSignal.timeout(90000);
       sinal.throwIfAborted();
-      if (op.autorizado && !op.autorizado()) return false;
-      let resultado = d.consultaLocal?.(a.consulta, origem);
+      if (op.aindaAutorizado && !op.aindaAutorizado()) return false;
+      const consultas = require('./consultas-whatsapp');
+      let resultado = (consultas.interpretar(a.consulta) || consultas.interpretarComposto(a.consulta)) ? d.consultaLocal?.(a.consulta, origem) : null;
       const banco = !resultado && (d.tipoDaConsultaBancaria || require('./intencoes').tipoConsultaBancaria)(a.consulta);
       if (banco && consultasBancarias.has(banco) && typeof d.leituraBancaria === 'function') resultado = await d.leituraBancaria(banco, sinal);
       sinal.throwIfAborted();
-      if (op.autorizado && !op.autorizado()) return false;
+      if (op.aindaAutorizado && !op.aindaAutorizado()) return false;
       if (typeof resultado !== 'string' || !resultado.trim()) return noGrupo('Não consegui obter os dados dessa consulta. Informe o assunto ou período; não vou inventar um resultado.');
       return noGrupo(resultado);
     }

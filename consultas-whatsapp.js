@@ -71,7 +71,7 @@ function interpretar(texto,ultimoTipo=null) {
     .replace(/\b(?:ate (?:o )?fim|no restante) (?:do|deste|desse) mes$/,'restante do mes')
     .replace(/\b(?:ate (?:o )?fim|no restante) (?:da|desta|dessa) semana$/,'restante da semana');
   if (/^(?:(?:qual|quais)(?: (?:foi|foram|sao|e))? )?(?:os |meus )?(?:ultimos gastos|gastos recentes)$/.test(t)) return {tipo:'gastos',periodo:'recentes'};
-  if (/^(?:(?:qual|quais)(?: (?:sao|e))? )?(?:os |meus )?(?:proximos )?compromissos$/.test(t) || /^(?:minha )?agenda$/.test(t)) return {tipo:'agenda',periodo:'nos proximos 7 dias'};
+  if (/^(?:(?:qual|quais)(?: (?:sao|e))? )?(?:os |meus )?(?:proximos )?compromissos$/.test(t) || /^minha agenda$/.test(t)) return {tipo:'agenda',periodo:'nos proximos 7 dias'};
   const regras=[
     ['gastos',new RegExp('^(?:quanto (?:eu )?(?:ja )?gastei|(?:meus |os )?gastos|quanto foi (?:o )?gasto|quanto (?:eu )?desembolsei) (?:de (?=hoje|ontem|anteontem))?'+P+'$')],
     ['agenda',new RegExp('^(?:o que (?:eu )?tenho (?:marcado|agendado|pra fazer|para fazer)|(?:minha )?agenda|(?:(?:quais sao|quais) )?(?:meus |os )?(?:compromissos|lembretes)|o que (?:tem|ha) marcado) (?:de (?=hoje|ontem|anteontem|amanha))?'+P+'$')],
