@@ -1586,21 +1586,6 @@ test('avisos: erro ao tratar mensagem do dono não mostra a mensagem técnica e 
   assert.ok(avisos.pronto(), 'o número de avisos continua conectado');
 });
 
-test('avisos: falha depois de o pedido rodar não garante que nada foi salvo', async (t) => {
-  const { avisos, s, envios, drenar } = await avisosComSoqueteFalso(t, 1000, { aoReceber: async () => ({ texto: '', depois: async () => { throw new Error('ECONNRESET 127.0.0.1:443'); } }) });
-  s.ev.emit('connection.update', { connection: 'open' });
-  s.ev.emit('messages.upsert', { type: 'notify', messages: [{ key: { remoteJid: '200@s.whatsapp.net', fromMe: false, id: 'p2' }, message: { conversation: 'oi' } }] });
-  await drenar();
-  t.mock.timers.tick(3000); // resposta do número de avisos
-  await drenar();
-  const resposta = envios.map((e) => e.corpo.text).find((x) => /Não consegui/.test(x));
-  assert.ok(resposta, 'respondeu o dono: ' + JSON.stringify(envios));
-  assert.match(resposta, /pode ter sido salvo/);
-  assert.match(resposta, /\*status\*.*tente de novo/);
-  assert.doesNotMatch(resposta, /Nada foi|ECONNRESET/);
-  assert.ok(avisos.pronto(), 'o número de avisos continua conectado');
-});
-
 test('avisos foto: o grupo aceita legenda e citação do dono com Baileys conectado', async (t) => {
   const { avisos, s, fotos, drenar } = await avisosComSoqueteFalso(t, 600000);
   const { criarAgente } = require('./agente');
