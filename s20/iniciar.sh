@@ -80,6 +80,28 @@ subir_publicador() {
   echo "publicador subiu (pid $(pid_de publicador-chat))"
 }
 
+# Espelho do Git no GitHub pessoal: mantém o repositório remoto com os commits (T-0029).
+# Um único processo `sh` em laço; se já existe um vivo, não sobe outro.
+espelho_rodando() {
+  [ -f s20/logs/espelho.loop.pid ] || return 1
+  pid_loop="$(cat s20/logs/espelho.loop.pid 2>/dev/null || true)"
+  [ -n "$pid_loop" ] || return 1
+  kill -0 "$pid_loop" 2>/dev/null || return 1
+  if [ -r "/proc/$pid_loop/cmdline" ]; then
+    tr '\0' ' ' < "/proc/$pid_loop/cmdline" | grep -q "espelhar-github\.sh" || return 1
+  fi
+  echo "espelho do GitHub já está rodando (laço pid $pid_loop)"
+  return 0
+}
+
+subir_espelho() {
+  if espelho_rodando; then return 0; fi
+  rm -f s20/logs/espelho.loop.pid
+  nohup sh -c 'echo $ > s20/logs/espelho.loop.pid; while :; do sh s20/espelhar-github.sh; sleep 300; done' \
+    > /dev/null 2>> s20/logs/github.log &
+  echo "espelho do GitHub subiu (laço pid $!)"
+}
+
 # Estação local (depois que o WhatsApp Web passar a rodar no celular): se a sessão
 # estiver aqui, sobe o zap.js antes de tudo. Enquanto a estação estiver no notebook,
 # o .env aponta ZAP_URL para lá e nada sobe aqui.
@@ -97,6 +119,7 @@ subir vigia
 subir ponte
 subir_publicador
 subir_backup
+subir_espelho
 
 sleep 3
 echo

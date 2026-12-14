@@ -35,4 +35,22 @@ else
   echo "backup não estava rodando"
 fi
 
+# O laço do espelho do GitHub (T-0029)
+pidfile="s20/logs/espelho.loop.pid"
+if [ -f "$pidfile" ]; then
+  pid_loop="$(cat "$pidfile" 2>/dev/null || true)"
+  if [ -n "$pid_loop" ] && kill -0 "$pid_loop" 2>/dev/null; then
+    if [ -r "/proc/$pid_loop/cmdline" ] && ! tr '\0' ' ' < "/proc/$pid_loop/cmdline" | grep -q "espelhar-github\.sh"; then
+      echo "espelho: pid $pid_loop não é o laço; não mexi"
+    else
+      kill "$pid_loop" 2>/dev/null && echo "espelho do GitHub parado (laço pid $pid_loop)"
+    fi
+  else
+    echo "espelho do GitHub não estava rodando"
+  fi
+  rm -f "$pidfile"
+else
+  echo "espelho do GitHub não estava rodando"
+fi
+
 termux-wake-unlock 2>/dev/null || true
