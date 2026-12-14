@@ -89,7 +89,9 @@ function criarContextoDireto({ agora = Date.now, ttl = 30 * 60000, limite = 6, a
     if (!Array.isArray(respostas) || !respostas.length) return;
     const p = String(pedido || ''), r = respostas.map(String).join('\n');
     if (!p.trim() || !r.trim() || SENSIVEL.test(p) || SENSIVEL.test(r) || respostas.some((x) => ERRO.test(String(x).trim()))) return;
-    const itens = [...(conversas.get(canalId) || []), { em: agora(), pedido: p.slice(0, 800), resposta: r.slice(0, 1800), ...(pedidoValido(id)?{id}:{}) }].slice(-limite);
+    // Uma recuperação do mesmo pedido substitui seu registro, sem deixar duas respostas concorrentes.
+    const anteriores=(conversas.get(canalId)||[]).filter(i=>!pedidoValido(id)||i.id!==id);
+    const itens = [...anteriores, { em: agora(), pedido: p.slice(0, 800), resposta: r.slice(0, 1800), ...(pedidoValido(id)?{id}:{}) }].slice(-limite);
     conversas.delete(canalId);
     conversas.set(canalId, itens);
     podar();
