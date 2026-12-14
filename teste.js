@@ -7878,3 +7878,54 @@ test('P0 rodada 2: expiração privada com falha de disco preserva fila até con
   falhar=false;t.mock.timers.tick(60000);assert.equal(a.pendentes(),0);
   assert.equal(envios,0);
 });
+
+test('P0 rodada 3: mensagem retirada do histórico não executa novamente após reinício',async()=>{
+  const {criarPedidosDiretos}=require('./pedidos-diretos');
+  const estado={};let efeitos=0;
+  const acao=async()=>{efeitos++;};
+  const p=criarPedidosDiretos({estado,limiteHistorico:1,esperaAviso:60000});
+  await p.adicionar('meu:a',acao,async()=>true,{mensagemId:'original'});
+  await p.adicionar('meu:a',acao,async()=>true,{mensagemId:'outra'});
+  assert.equal(estado.pedidosDiretos.itens.length,1);
+  assert.equal(estado.pedidosDiretos.mensagensRecentes.length,1);
+  assert.match(estado.pedidosDiretos.mensagensRecentes[0],/^[a-f0-9]{64}$/);
+  const reinicio=criarPedidosDiretos({estado:structuredClone(estado),limiteHistorico:1,esperaAviso:60000});
+  await reinicio.adicionar('meu:a',acao,async()=>true,{mensagemId:'original'});
+  assert.equal(efeitos,2);
+  await reinicio.adicionar('avisos:b',acao,async()=>true,{mensagemId:'original'});
+  assert.equal(efeitos,3);
+});
+test('P0 rodada 3: métricas separam feedback, fila, processamento e estado registrado',async()=>{
+  const {criarPedidosDiretos}=require('./pedidos-diretos');
+  let em=1000;
+  const p=criarPedidosDiretos({estado:{},agora:()=>em,esperaAviso:60000});
+  await p.adicionar('meu:a',async r=>{em+=200;await r('teste');em+=100;return {situacao:'parcial'};},async()=>true);
+  const m=p.comando('desempenho whatsapp','meu:a');
+  assert.match(m,/P95 200 ms/);
+  assert.match(m,/Fila: P95 0 ms/);
+  assert.match(m,/Processamento: P95 300 ms/);
+  assert.match(m,/Estados: parcial: 1/);
+  assert.match(m,/Encerrado não significa sucesso/);
+  assert.match(p.comando('desempenho whatsapp','avisos:b'),/Ainda não há amostras/);
+});
+test('P0 rodada 3: formulário em execução local não pode ser repetido após dois minutos',async(t)=>{
+  t.mock.timers.enable({apis:['Date'],now:1000});
+  const estado={};let efeitos=0,seq=0,liberar,comecar;
+  const pausa=new Promise(r=>liberar=r), iniciou=new Promise(r=>comecar=r);
+  const menu=require('./menu').criarMenu({estado,salvarEstado:()=>true,
+    perguntar:async()=> 't'+(++seq),cmd:async()=>true,
+    f:{identidadeMenu:()=> 'avisos:a',acompanhar:async()=>{efeitos++;comecar();await pausa;return true;}}});
+  await menu.abrir('produtos');
+  const id=estado.menuAvisos.ultimaTela;
+  const op=Object.keys(estado.menuAvisos.telas[id].mapa).find(x=>x.includes('Acompanhar um produto'));
+  await menu.tocar(op,id,'avisos:a');
+  const p=menu.texto('produto fictício','avisos:a');
+  await iniciou;
+  t.mock.timers.tick(180000);
+  try {
+    await menu.texto('cancelar','avisos:a');
+    assert.equal(estado.menuAvisos.form.desfecho,'executando');
+    await menu.texto('produto fictício','avisos:a');
+    assert.equal(efeitos,1);
+  } finally { liberar();await p; }
+});
