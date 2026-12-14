@@ -221,6 +221,13 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     for (const i of meus) conferirRecuperacao(i);
     const linha = (i) => '• *' + i.id + '* · ' + (ROTULO_TIPO[i.tipo] || 'Pedido') + ' · ' +
       (i.cancelamentoPendente ? 'cancelamento solicitado; aguardando interrupção' : ROTULO[i.situacao] || 'desconhecido');
+    if (/^(?:pedidos ativos|tarefas ativas|o que esta rodando|o que estou aguardando)$/.test(t)) {
+      const ativos=meus.filter(i=>['fila','rodando','retomavel','aguardando_autorizacao'].includes(i.situacao));
+      return ativos.length?'*Pedidos ativos desta conversa*\n'+ativos.slice(-12).reverse().map(linha).join('\n')+'\nConsulte o ID para ver o próximo passo.':'Nenhum pedido ativo nesta conversa.';
+    }
+    if (/^(?:cancelar|cancela|retomar|continuar) (?:aquele|esse|o ultimo) pedido$/.test(t)) {
+      return 'Informe o ID do pedido para evitar agir sobre a tarefa errada.\n'+(meus.length?meus.slice(-8).reverse().map(linha).join('\n'):'Nenhum pedido recente nesta conversa.');
+    }
     if (/^(?:pedidos (?:do )?whatsapp|meus pedidos whatsapp|acompanhar pedidos)$/.test(t)) return meus.length ? '*Pedidos recentes do WhatsApp*\n' + meus.slice(-8).reverse().map(linha).join('\n') + '\nPara cancelar um pedido na fila: *cancelar pedido Wn*.' : 'Nenhum pedido direto recente.';
     const m = t.match(/^(cancelar pedido|cancela pedido|pedido|status (?:do )?pedido)\s+(w\d+)$/);
     if (!m) return null;

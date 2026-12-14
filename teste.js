@@ -7527,3 +7527,25 @@ test('P0 W07: autorização cheia, expirada e falha de gravação nunca liberam 
   a.concluir(consumida,'atendida');a.concluir(consumida,'recusada');
   assert.equal(estado.historicoAutorizacoes.find(x=>x.id===consumida.id).situacao,'atendida');
 });
+
+test('P0 W03: referência de pedido recupera somente o contexto informativo da própria conversa',()=>{
+  const {criarContextoDireto}=require('./contexto-direto');
+  let em=1000,salvo=null;
+  const armazenamento={ler:()=>salvo,gravar:v=>{salvo=structuredClone(v)},limpar:()=>{salvo=null}};
+  const c=criarContextoDireto({agora:()=>em,ttl:100,armazenamento});
+  c.selecionar('a');c.guardar('frutas',[{acao:'responder'}],['maçã'],'W1');c.guardar('cores',[{acao:'responder'}],['azul'],'W2');
+  assert.equal(c.lerPedido('W1').resposta,'maçã');assert.deepEqual(c.listarPedidos().map(i=>i.id),['W1','W2']);
+  c.selecionar('b');assert.equal(c.lerPedido('W1'),null);assert.deepEqual(c.listarPedidos(),[]);
+  const novo=criarContextoDireto({agora:()=>em,ttl:100,armazenamento});novo.selecionar('a');
+  assert.equal(novo.lerPedido('W2').resposta,'azul');em+=101;assert.equal(novo.lerPedido('W1'),null);c.ler();
+});
+test('P0 W06: referência ambígua não cancela automaticamente nem expõe outra conversa',async()=>{
+  const {criarPedidosDiretos}=require('./pedidos-diretos');let liberar;
+  const espera=new Promise(r=>liberar=r),p=criarPedidosDiretos({estado:{},esperaAviso:60000});
+  const a=p.adicionar('meu:a',()=>espera,()=>true,{cancelavel:true});
+  const b=p.adicionar('avisos:b',async()=>true,()=>true);
+  assert.match(p.comando('cancela aquele pedido','meu:a'),/Informe o ID/);
+  assert.match(p.comando('pedidos ativos','meu:a'),/W1/);
+  assert.doesNotMatch(p.comando('pedidos ativos','meu:a'),/W2/);
+  liberar(true);await Promise.all([a,b]);
+});

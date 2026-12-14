@@ -1,0 +1,3 @@
+# W03/W06 — referência a tarefa informativa
+
+Histórico cifrado existente recebe IDs W para respostas informativas. `contextos recentes` lista as referências daquela conversa e `sobre pedido Wn: pergunta` seleciona somente aquele resultado. Retomadas de contexto não executam escrita; tarefa ambígua pede ID em vez de cancelar arbitrariamente. `pedidos ativos` mostra fila da própria origem. Preferências e rótulo de canal não são fixados em Avisos quando o pedido direto vem de Meu. Não cria paralelismo de efeitos nem substitui a fila da pesquisa longa. Testes acrescentados; execução no S20 pendente.

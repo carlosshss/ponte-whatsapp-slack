@@ -10,6 +10,7 @@ function criarContextoDireto({ agora = Date.now, ttl = 30 * 60000, limite = 6, a
   let identidade = null, timer = null;
   const conversas = new Map();
   const idValido = v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
+  const pedidoValido = v => typeof v === 'string' && /^W[1-9]\d*$/.test(v);
   const itemValido = (i, em) => i && Number.isFinite(i.em) && i.em <= em && i.em > em-ttl &&
     typeof i.pedido === 'string' && typeof i.resposta === 'string' && !SENSIVEL.test(i.pedido) && !SENSIVEL.test(i.resposta);
   function podar() {
@@ -55,7 +56,7 @@ function criarContextoDireto({ agora = Date.now, ttl = 30 * 60000, limite = 6, a
     for (const par of registros.slice(-limiteConversas)) {
       if (!Array.isArray(par) || !idValido(par[0]) || !Array.isArray(par[1])) continue;
       const itens = par[1].filter(i => itemValido(i, agora())).sort((a,b)=>a.em-b.em).slice(-limite);
-      if (itens.length) conversas.set(par[0], itens.map(i=>({em:i.em,pedido:i.pedido.slice(0,800),resposta:i.resposta.slice(0,1800)})));
+      if (itens.length) conversas.set(par[0], itens.map(i=>({em:i.em,pedido:i.pedido.slice(0,800),resposta:i.resposta.slice(0,1800),...(pedidoValido(i.id)?{id:i.id}:{})})));
     }
     podar();
     if (salvo) persistir();
@@ -72,18 +73,28 @@ function criarContextoDireto({ agora = Date.now, ttl = 30 * 60000, limite = 6, a
     if (podar()) persistir();
     return identidade ? (conversas.get(identidade) || []).map(({ pedido, resposta }) => ({ pedido, resposta })) : [];
   }
-  function guardar(pedido, acoes, respostas) {
+  function lerPedido(id) {
+    ler();
+    if (!identidade || !pedidoValido(id)) return null;
+    const item=(conversas.get(identidade)||[]).find(i=>i.id===id);
+    return item ? {pedido:item.pedido,resposta:item.resposta} : null;
+  }
+  function listarPedidos() {
+    ler();
+    return identidade ? (conversas.get(identidade)||[]).filter(i=>pedidoValido(i.id)).map(i=>({id:i.id,em:i.em,pedido:i.pedido.slice(0,100)})) : [];
+  }
+  function guardar(pedido, acoes, respostas, id = null) {
     ler();
     if (!identidade || !Array.isArray(acoes) || !acoes.length || !acoes.every((a) => a.acao === 'responder' || a.acao === 'pesquisar')) return;
     if (!Array.isArray(respostas) || !respostas.length) return;
     const p = String(pedido || ''), r = respostas.map(String).join('\n');
     if (!p.trim() || !r.trim() || SENSIVEL.test(p) || SENSIVEL.test(r) || respostas.some((x) => ERRO.test(String(x).trim()))) return;
-    const itens = [...(conversas.get(identidade) || []), { em: agora(), pedido: p.slice(0, 800), resposta: r.slice(0, 1800) }].slice(-limite);
+    const itens = [...(conversas.get(identidade) || []), { em: agora(), pedido: p.slice(0, 800), resposta: r.slice(0, 1800), ...(pedidoValido(id)?{id}:{}) }].slice(-limite);
     conversas.delete(identidade);
     conversas.set(identidade, itens);
     podar();
     persistir();
   }
-  return { selecionar, ler, guardar, limpar };
+  return { selecionar, ler, guardar, limpar, lerPedido, listarPedidos };
 }
 module.exports = { criarContextoDireto };
