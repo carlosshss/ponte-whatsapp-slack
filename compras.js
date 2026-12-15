@@ -213,7 +213,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       }),
       grupos: lojas, total, cenarios: semPreco ? [] : cenariosDePagamento(lojas), disponivel: Number.isFinite(livre?.livre) ? Math.round(livre.livre * 100) : null,
       leituraSaldo: livre?.leituras?.saldo?.validaEm || null,
-      capacidade: capacidades().map(l=>({...l,sincronizacaoHomologada:!!require('./marketplaces/lojas').LOJAS[l.id]?.homologado,sincronizacaoPendente:['executando','indeterminado'].includes(c.sincronizacoesExternas?.[l.id]?.situacao)})),
+      capacidade: capacidades().map(l=>({...l,sincronizacaoHomologada:!!require('./marketplaces/lojas').LOJAS[l.id]?.homologado,edicaoHomologada:edicaoDisponivel(l.id),sincronizacaoPendente:['executando','indeterminado'].includes(c.sincronizacoesExternas?.[l.id]?.situacao)})),
     };
   }
 
@@ -327,6 +327,36 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     }finally{sincronizando.delete(loja);}
   }
 
+  const planosEdicao=new Map();
+  const edicaoDisponivel=loja=>{
+    const cfg=require('./marketplaces/lojas').LOJAS[loja];
+    return !!(cfg?.homologado&&cfg.edicaoCarrinho&&nav?.editarCarrinhoVerificado);
+  };
+  async function planejarEdicaoExterna(loja,origem,alvo,qtd){
+    if(!['amazon','mercadoLivre','shopee'].includes(loja)||!origem?.startsWith('painel:')||!edicaoDisponivel(loja)||sincronizando.has(loja)||
+       ['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))return {ok:false,texto:'Edição indisponível ou ainda não homologada.'};
+    sincronizando.add(loja);
+    try{
+      const p=sincronizacao.planejarEdicao(loja,await nav.lerCarrinho(loja),alvo,qtd);
+      if(!p.ok)return p;
+      for(const [k,v] of planosEdicao)if(v.expira<=agora())planosEdicao.delete(k);
+      if(planosEdicao.size>=20)planosEdicao.delete(planosEdicao.keys().next().value);
+      const expira=agora()+60000;
+      planosEdicao.set(origem+':'+loja,{plano:p,expira});
+      return {ok:true,escopo:p.escopo,linha:p.linha,qtd:p.qtd,expira,texto:p.qtd===0?'Remover exclusivamente este produto.':'Alterar exclusivamente a quantidade deste produto.'};
+    }catch{return {ok:false,texto:'Não consegui preparar a edição.'};}
+    finally{sincronizando.delete(loja);}
+  }
+  async function executarEdicaoExterna(loja,origem,escopo,origemValida=()=>false){
+    const chave=origem+':'+loja,p=planosEdicao.get(chave);
+    if(!origem?.startsWith('painel:')||!p||p.expira<=agora()||p.plano.escopo!==escopo||!origemValida()||!edicaoDisponivel(loja)||sincronizando.has(loja)||
+       ['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))return {ok:false,texto:'Plano vencido ou operação pendente. Consulte novamente.'};
+    planosEdicao.delete(chave);sincronizando.add(loja);
+    try{
+      return await sincronizacao.executarEdicao({loja,plano:p.plano,nav,autorizado:()=>origemValida()&&p.expira>agora(),
+        persistir:r=>{const atual=dados();salvar({...atual,sincronizacoesExternas:{...atual.sincronizacoesExternas,[loja]:{...r,em:agora()}}});}});
+    }finally{sincronizando.delete(loja);}
+  }
   async function reconciliarCarrinhoExterno(loja,origem,origemValida=()=>false) {
     if(!['amazon','mercadoLivre','shopee'].includes(loja)||!origem?.startsWith('painel:')||!origemValida()||sincronizando.has(loja))return {ok:false,texto:'Consulta indisponível.'};
     const anterior=dados().sincronizacoesExternas?.[loja];
@@ -739,7 +769,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, prepararCheckoutConferido, consultarCondicoesExternas, resumoPosCompra, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
+  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, resumoPosCompra, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
 }
 
 module.exports = { criarCompras, interpretarBuscaAoVivo };
