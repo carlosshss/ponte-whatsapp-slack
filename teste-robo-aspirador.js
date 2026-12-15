@@ -1,0 +1,264 @@
+'use strict';
+// Robô aspirador (robo-aspirador.js / robo-comandos.js) contra um robô FALSO local que fala Tuya 3.3.
+// Nada aqui toca o robô de verdade: servidor TCP em 127.0.0.1, chave e id de mentira.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const net = require('node:net');
+const dgram = require('node:dgram');
+
+const robo = require('./robo-aspirador');
+const { interpretar, comando } = require('./robo-comandos');
+const P = robo._protocolo;
+
+const CHAVE = 'abcdefghijklmnop';           // chave de mentira (16 bytes)
+const ID = 'idfalso0000000000000aa';
+const COMODOS = [['Quarto', 3], ['Banheiro', 6], ['Lavação', 0], ['Corredor', 7], ['Sala', 1], ['Escritório', 4], ['Fundos', 2]];
+const TEMPOS = { conectar: 400, resposta: 400, retentar: 20, folga: 5, descoberta: 300, cacheDescoberta: 0, intervalo: 10, confirmaAcao: 200, inicioGeral: 200,
+  enquete: 15, leitura: 600, respostaComodo: 200, autoInicio: 80, inicioPoll: 200, confirmarInicio: 20, entreTentativas: 20, aposErroEnvio: 20,
+  pausaVolta: 200, assentar: 10, esperaBase: 2000, retornoBase: 2000, acordar: 400, falhaConfirma: 20, offline: 600, limiteComodo: 6000,
+  recarga: 3000, cheioGraca: 60, avisoRecarga: 1000, lembretePano: 5000, limitePano: 8000 };
+
+/** Robô falso: estado em DPs, uma conexão TCP por vez, limpeza por cômodo que termina voltando à base. */
+function roboFalso({ limpezaMs = 60, voltaMs = 50, umaPorVez = true, device22 = false, avulso = false } = {}) {
+  const chave = Buffer.from(CHAVE);
+  const dps = { 2: false, 3: 'chargego', 5: 'charge_done', 6: 100, 14: 'normal', 16: 0, 17: 0, 18: 0, 101: false, 102: '2', 107: false, 109: 0, 110: true, 111: 'cn', 112: 100, 113: true };
+  const r = { dps, comodosLimpos: [], recebidos: [], conexoes: 0, abertas: new Set(), timers: new Set(), ignorarPausas: 0 };
+  const depois = (ms, f) => { const t = setTimeout(() => { r.timers.delete(t); f(); }, ms); r.timers.add(t); };
+  const limparTimers = () => { for (const t of r.timers) clearTimeout(t); r.timers.clear(); };
+  const avisar = (mud) => {
+    for (const s of r.abertas) s.write(P.montarQuadro(0, 8, P.codificar(chave, 8, { devId: ID, dps: mud }), 0));
+  };
+  const mudar = (mud) => { Object.assign(dps, mud); avisar(mud); };
+  const voltarBase = () => { mudar({ 3: 'chargego', 5: 'to_charge', 2: false }); depois(voltaMs, () => mudar({ 5: 'charging' })); };
+  function aplicar(novo) {
+    r.recebidos.push(novo);
+    for (const [k, v] of Object.entries(novo)) {
+      if (k === '105') {
+        const q = P.lerQuadroComodos(v);
+        if (!q || q.cmd !== 0x37 || q.ids.some((id) => !COMODOS.some((c) => c[1] === id))) { mudar({ 109: 512 }); depois(5, () => mudar({ 109: 0 })); continue; }
+        if (dps[5] === 'to_charge') { mudar({ 109: 8 }); depois(5, () => mudar({ 109: 0 })); continue; }
+        mudar({ 109: 2048 });
+        depois(10, () => {
+          limparTimers();
+          r.comodosLimpos.push(...q.ids);
+          mudar({ 109: 0, 3: 'selectroom', 5: 'selectroom', 2: true, 101: true, 6: Math.max(1, dps[6] - 1) });
+          depois(limpezaMs, voltarBase);
+        });
+      } else if (k === '101' && v === true) {
+        if (r.ignorarPausas > 0) { r.ignorarPausas--; continue; }
+        if (dps[5] === 'to_charge') { limparTimers(); depois(10, () => mudar({ 5: 'standby', 2: false, 101: false })); }
+        else if (['selectroom', 'smart'].includes(dps[5])) { limparTimers(); mudar({ 5: 'paused' }); }
+      } else if (k === '101' && v === false && dps[5] === 'paused') { mudar({ 5: dps[3] === 'smart' ? 'smart' : 'selectroom', 101: true }); depois(limpezaMs, voltarBase); }
+      else if (k === '3' && v === 'chargego') { limparTimers(); voltarBase(); }
+      else if (k === '3' && v === 'smart') { limparTimers(); mudar({ 3: 'smart', 5: 'smart', 2: true }); depois(limpezaMs, voltarBase); }
+      else if (k === '3') mudar({ 3: v });
+      else if (k === '2' && v === false) { if (['selectroom', 'smart', 'paused'].includes(dps[5])) { limparTimers(); mudar({ 2: false, 5: 'standby' }); } }
+      else if (k === '13') r.localizou = true;
+      else mudar({ [k]: v });
+    }
+  }
+  const servidor = net.createServer((sock) => {
+    r.conexoes++;
+    if (umaPorVez && r.abertas.size) { sock.destroy(); return; }
+    r.abertas.add(sock);
+    let buf = Buffer.alloc(0);
+    sock.on('data', (d) => {
+      buf = Buffer.concat([buf, d]);
+      const { quadros, resto } = P.lerQuadros(buf, false); buf = Buffer.from(resto);
+      for (const q of quadros) {
+        assert.ok(q.crcOk, 'CRC do cliente confere');
+        const pedido = P.decodificar(chave, q.payload);
+        if (q.cmd === 10 && device22) sock.write(P.montarQuadro(q.seq, 10, P.cifrar(chave, Buffer.from('json obj data unvalid')), 1));
+        else if (q.cmd === 10) {
+          if (avulso) sock.write(P.montarQuadro(0, 8, P.codificar(chave, 8, { devId: ID, dps: { 5: 'standby', 17: 3 } }), 0)); // atualização avulsa antes da resposta
+          sock.write(P.montarQuadro(q.seq, 10, P.codificar(chave, 10, { devId: ID, dps: { ...dps } }), 0));
+        } else if (q.cmd === 13 && device22) sock.write(P.montarQuadro(q.seq, 8, P.codificar(chave, 8, { devId: ID, dps: Object.fromEntries(Object.keys(pedido.dps).filter((k) => k in dps).map((k) => [k, dps[k]])) }), 0));
+        else if (q.cmd === 7) { sock.write(P.montarQuadro(q.seq, 7, Buffer.alloc(0), 0)); aplicar(pedido.dps); }
+      }
+    });
+    sock.on('close', () => r.abertas.delete(sock));
+    sock.on('error', () => {});
+  });
+  r.iniciar = () => new Promise((ok) => servidor.listen(0, '127.0.0.1', () => { r.porta = servidor.address().port; ok(r); }));
+  r.fechar = () => { limparTimers(); for (const s of r.abertas) s.destroy(); return new Promise((ok) => servidor.close(() => ok())); };
+  r.mudar = mudar;
+  return r;
+}
+
+function pastaRobo(porta, ip = '127.0.0.1') {
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'robo-teste-'));
+  fs.writeFileSync(path.join(pasta, 'robo.json'), '﻿' + JSON.stringify({ ip, porta, id: ID, protocolo: '3.3', chave: CHAVE }));
+  fs.writeFileSync(path.join(pasta, 'mapa.json'), JSON.stringify({ comodos: COMODOS.map(([nome, id]) => ({ nome, id, passadas: 1, incluido: true })) }));
+  return pasta;
+}
+async function portaLivreUdp() { const s = dgram.createSocket('udp4'); await new Promise((ok) => s.bind(0, '127.0.0.1', ok)); const p = s.address().port; s.close(); return p; }
+function anunciar(porta, ip) {
+  const s = dgram.createSocket('udp4');
+  const msg = P.montarQuadro(0, 19, P.cifrar(P.CHAVE_ANUNCIO, Buffer.from(JSON.stringify({ ip, gwId: ID, active: 2, ability: 0, mode: 0, encrypt: true, productKey: 'pfalso', version: '3.3' }))), 0);
+  const t = setInterval(() => s.send(msg, porta, '127.0.0.1'), 30);
+  return () => { clearInterval(t); s.close(); };
+}
+const esperarAte = async (f, ms = 5000) => { const fim = Date.now() + ms; while (Date.now() < fim) { if (await f()) return true; await new Promise((ok) => setTimeout(ok, 10)); } return false; };
+
+test('aspirador: quadro Tuya 3.3 (CRC, AES, cabeçalho "3.3") e o quadro curto de cômodos igual ao do app Tuya', () => {
+  const chave = Buffer.from(CHAVE);
+  const q = P.montarQuadro(5, 7, P.codificar(chave, 7, { devId: ID, dps: { 1: true } }));
+  assert.equal(q.readUInt32BE(0), 0x000055aa);
+  assert.equal(q.readUInt32BE(q.length - 4), 0x0000aa55);
+  const { quadros, resto } = P.lerQuadros(Buffer.concat([Buffer.from([1, 2, 3]), q, q.subarray(0, 10)]), false);
+  assert.equal(quadros.length, 1, 'acha o quadro mesmo com lixo antes e pedaço depois');
+  assert.equal(resto.length, 10, 'o pedaço incompleto fica para a próxima leitura');
+  assert.ok(quadros[0].crcOk);
+  assert.equal(quadros[0].payload.subarray(0, 3).toString(), '3.3', 'CONTROL leva o cabeçalho de versão');
+  assert.deepEqual(P.decodificar(chave, quadros[0].payload), { devId: ID, dps: { 1: true } });
+  const consulta = P.codificar(chave, 10, { gwId: ID });
+  assert.notEqual(consulta.subarray(0, 3).toString(), '3.3', 'DP_QUERY vai sem o cabeçalho');
+  assert.throws(() => P.decodificar(Buffer.from('ponmlkjihgfedcba'), consulta), (e) => e.chave === true, 'chave errada é detectada');
+  const estragado = Buffer.from(q); estragado[20] ^= 0xff;
+  assert.equal(P.lerQuadros(estragado, false).quadros[0].crcOk, false, 'CRC errado é marcado');
+  // valores reais do registro do notebook (DP 105 que o app mandou ao robô): cômodo 3 e cômodo 1, uma passada
+  assert.equal(P.quadroComodos([3], 1), 'qgQ3AQEDPA==');
+  assert.equal(P.quadroComodos([1], 1), 'qgQ3AQEBOg==');
+  assert.deepEqual(P.lerQuadroComodos('qgQ3AQEHQA=='), { cmd: 0x37, passadas: 1, ids: [7] });
+  // anúncio UDP 6667 (chave fixa MD5 de "yGAdlopoPVldABfn")
+  const anuncio = P.montarQuadro(0, 19, P.cifrar(P.CHAVE_ANUNCIO, Buffer.from(JSON.stringify({ ip: '192.168.1.50', gwId: ID, version: '3.3' }))), 0);
+  assert.deepEqual(P.lerAnuncio(anuncio), { ip: '192.168.1.50', gwId: ID, version: '3.3' });
+});
+
+test('aspirador: frases do dono viram plano na ordem certa, com passadas e troca de pano', () => {
+  const comodos = () => COMODOS.map(([nome, id]) => ({ nome, id }));
+  const p = interpretar('aspirador limpa a sala, o corredor e o quarto, passa 2 vezes no corredor, 3 vezes na sala, 1 vez no banheiro, troca de pano a cada 2 cômodos', { comodos });
+  assert.deepEqual(p, { acao: 'plano', itens: [{ comodo: 'Sala', passadas: 3 }, { comodo: 'Corredor', passadas: 2 }, { comodo: 'Quarto', passadas: 1 }, { comodo: 'Banheiro', passadas: 1 }], opcoes: { panoACada: 2, terminarNaBase: true } });
+  assert.deepEqual(interpretar('robô plano sala:3, corredor:2, banheiro:1 pano:2', { comodos }).itens.map((i) => [i.comodo, i.passadas]), [['Sala', 3], ['Corredor', 2], ['Banheiro', 1]]);
+  const q = interpretar('aspirador plano lavanderia 2x, escritório pano de 2 em 2 água alta sucção forte sem base', { comodos });
+  assert.deepEqual(q.itens, [{ comodo: 'Lavação', passadas: 2 }, { comodo: 'Escritório', passadas: 1 }]);
+  assert.deepEqual(q.opcoes, { panoACada: 2, terminarNaBase: false, agua: 'alta', succao: 'alta' });
+  assert.equal(interpretar('aspirador plano cozinha 2', { comodos }).acao, 'erro', 'cômodo que não existe não vira limpeza de outro');
+  assert.equal(interpretar('aspirador limpar tudo').acao, 'iniciar');
+  assert.equal(interpretar('aspirador volta pra base').acao, 'base');
+  assert.equal(interpretar('aspirador para').acao, 'parar');
+  assert.deepEqual(interpretar('aspirador água média'), { acao: 'ajustar', args: { agua: 'media' } });
+  assert.equal(interpretar('aspirador').acao, 'estado');
+  assert.equal(interpretar('já troquei', { esperandoPano: true }).acao, 'continuar');
+  assert.equal(interpretar('já troquei', { esperandoPano: false }), null, '"já troquei" solto só vale com o plano esperando o pano');
+  for (const t of ['status', 'robo status', 'saldo', 'para de mandar aviso', 'limpa o histórico']) assert.equal(interpretar(t, { comodos }), null, t);
+  const { permitido } = require('./catalogo-comandos');
+  for (const c of ['aspirador', 'aspirador plano sala 3, corredor 2 pano 2', 'aspirador base', 'aspirador parar', 'aspirador continuar', 'aspirador agua media', 'aspirador comodos'])
+    assert.equal(permitido(c), 'livre', c);
+});
+
+test('aspirador: estado e ajustes pelo robô falso; IP novo pelo anúncio UDP é gravado', async () => {
+  const f = await roboFalso().iniciar();
+  const portaUdp = await portaLivreUdp();
+  const pasta = pastaRobo(f.porta, '127.0.0.2');   // IP antigo: ninguém atende lá
+  const parar = anunciar(portaUdp, '127.0.0.1');
+  try {
+    const r = robo.criarRobo({ pasta, tempos: TEMPOS, portaAnuncio: portaUdp });
+    const e = await r.estado();
+    assert.equal(e.ok, true, e.texto);
+    assert.equal(e.bateria, 100);
+    assert.equal(e.estadoTexto, 'Carregado na base');
+    assert.equal(e.ajustes.agua, 'media');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(pasta, 'robo.json'), 'utf8')).ip, '127.0.0.1', 'IP novo gravado');
+    assert.equal((fs.statSync(path.join(pasta, 'robo.json')).mode & 0o777).toString(8), process.platform === 'win32' ? (fs.statSync(path.join(pasta, 'robo.json')).mode & 0o777).toString(8) : '600');
+    const a = await r.acao('ajustar', { succao: 'alta', volume: 60, naoPerturbe: true });
+    assert.equal(a.ok, true, a.texto);
+    assert.equal(f.dps[14], 'strong'); assert.equal(f.dps[112], 60); assert.equal(f.dps[107], true);
+    assert.equal((await r.acao('localizar')).ok, true); assert.equal(f.localizou, true);
+    assert.deepEqual(r.comodos().map((c) => c.nome), COMODOS.map((c) => c[0]));
+  } finally { parar(); await f.fechar(); }
+});
+
+test('aspirador: estado completo mesmo com atualização avulsa antes da resposta, e no tipo "device22"', async () => {
+  for (const op of [{ avulso: true }, { device22: true }]) {
+    const f = await roboFalso(op).iniciar();
+    try {
+      const e = await robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS }).estado();
+      assert.equal(e.ok, true, JSON.stringify(op) + ' ' + e.texto);
+      assert.equal(e.bateria, 100, JSON.stringify(op));
+      assert.equal(e.estado, 'charge_done', JSON.stringify(op));
+    } finally { await f.fechar(); }
+  }
+});
+
+test('aspirador: robô ocupado (outra conexão aberta) responde claro e sem tentar em laço', async () => {
+  const f = await roboFalso().iniciar();
+  const portaUdp = await portaLivreUdp();
+  const pasta = pastaRobo(f.porta);
+  const parar = anunciar(portaUdp, '127.0.0.1');
+  const app = net.connect(f.porta, '127.0.0.1');          // o "programa do notebook" segurando a conexão
+  await new Promise((ok) => app.once('connect', ok));
+  try {
+    const r = robo.criarRobo({ pasta, tempos: TEMPOS, portaAnuncio: portaUdp });
+    const antes = f.conexoes;
+    const e = await r.estado();
+    assert.equal(e.ok, false);
+    assert.equal(e.motivo, 'ocupado');
+    assert.match(e.texto, /notebook/);
+    assert.ok(f.conexoes - antes <= 2, `tentou ${f.conexoes - antes} vezes`);
+    const p = await r.plano([{ comodo: 'sala', passadas: 1 }]);
+    assert.equal(p.ok, false, 'plano não começa com o robô ocupado');
+    assert.equal(r.planoAtual(), null);
+  } finally { app.destroy(); parar(); await f.fechar(); }
+});
+
+test('aspirador: plano cômodo a cômodo, com passadas, pausa da volta, troca de pano e volta à base', async () => {
+  const f = await roboFalso().iniciar();
+  const avisos = [];
+  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS, avisar: async (t) => { avisos.push(t); } });
+  try {
+    const p = await r.plano([{ comodo: 'Sala', passadas: 2 }, { comodo: 'corredor', passadas: 1 }, { comodo: 'Quarto', passadas: 1 }], { panoACada: 2 });
+    assert.equal(p.ok, true, p.texto);
+    assert.match(p.texto, /1\) Sala ×2 → 2\) Corredor ×1 → 3\) Quarto ×1/);
+    assert.ok(await esperarAte(() => r.planoAtual().situacao === 'esperando-pano', 8000), 'parou para a troca de pano: ' + JSON.stringify(r.planoAtual().mensagens.slice(-3)));
+    assert.deepEqual(f.comodosLimpos, [1, 1, 7], 'sala duas vezes e corredor, antes da troca');
+    assert.ok(f.recebidos.some((d) => d['101'] === true), 'pausou a volta à base entre as passadas');
+    assert.ok(avisos.some((t) => /Troque o pano/.test(t)), 'avisou no WhatsApp para trocar o pano');
+    await new Promise((ok) => setTimeout(ok, 100));
+    assert.deepEqual(f.comodosLimpos, [1, 1, 7], 'espera o dono: não segue sozinho');
+    assert.equal(r.continuar().ok, true);
+    assert.ok(await esperarAte(() => r.planoAtual().situacao === 'concluido', 8000), JSON.stringify(r.planoAtual().mensagens.slice(-3)));
+    assert.deepEqual(f.comodosLimpos, [1, 1, 7, 3]);
+    assert.deepEqual(r.planoAtual().itens.map((i) => [i.comodo, i.feitas, i.situacao]), [['Sala', 2, 'concluido'], ['Corredor', 1, 'concluido'], ['Quarto', 1, 'concluido']]);
+    assert.ok(avisos.some((t) => /Plano do aspirador concluído: 3 de 3/.test(t)));
+    assert.ok(!JSON.stringify(avisos).includes(CHAVE), 'a chave nunca vai em aviso');
+  } finally { await r.cancelar(); await f.fechar(); }
+});
+
+test('aspirador: "para o robô" cancela o plano e para a limpeza; comando pelo texto', async () => {
+  const f = await roboFalso({ limpezaMs: 5000 }).iniciar();
+  const avisos = [];
+  const pasta = pastaRobo(f.porta);
+  const r = robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS, avisar: async (t) => { avisos.push(t); } });
+  try {
+    assert.match(await comando('aspirador', { robo: r }), /Carregado na base · bateria 100%/);
+    assert.equal(await comando('saldo', { robo: r }), null, 'o que não é do aspirador passa adiante');
+    assert.match(await comando('aspirador plano sala 3, quarto', { robo: r }), /Plano do aspirador começou.*1\) Sala ×3 → 2\) Quarto ×1/);
+    assert.ok(await esperarAte(() => f.dps[5] === 'selectroom'), 'começou a limpar');
+    const segundo = await r.plano([{ comodo: 'Quarto' }]);
+    assert.equal(segundo.ok, false, 'não começa dois planos');
+    assert.match(await comando('aspirador', { robo: r }), /Plano em andamento: 0 de 2 cômodos · agora Sala/);
+    assert.match(await comando('aspirador para', { robo: r }), /cancelado/);
+    assert.equal(r.planoAtual().situacao, 'cancelado');
+    assert.ok(f.recebidos.some((d) => d['2'] === false), 'mandou parar a limpeza');
+    assert.equal(f.dps[5], 'standby');
+    assert.ok(avisos.some((t) => /cancelado/i.test(t) && /O robô parou/.test(t)), avisos.join(' | '));
+    assert.deepEqual(f.comodosLimpos, [1], 'não mandou outro cômodo depois de cancelar');
+  } finally { await f.fechar(); }
+});
+
+test('aspirador: cômodo desconhecido, robô fora da base e bateria baixa não começam o plano', async () => {
+  const f = await roboFalso().iniciar();
+  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS });
+  try {
+    assert.match((await r.plano([{ comodo: 'cozinha' }])).texto, /Não conheço o cômodo "cozinha"/);
+    f.mudar({ 6: 10 });
+    assert.match((await r.plano([{ comodo: 'sala' }])).texto, /Bateria em 10%/);
+    f.mudar({ 6: 80, 5: 'smart' });
+    assert.match((await r.plano([{ comodo: 'sala' }])).texto, /na base ou parado/);
+    assert.deepEqual(f.comodosLimpos, []);
+  } finally { await f.fechar(); }
+});

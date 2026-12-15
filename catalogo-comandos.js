@@ -16,6 +16,7 @@ CORTE: corte | corte horários | corte barbeiro NOME | corte serviço NOME
 PESQUISAS: pesquisas | pesquisa N cancelar | pesquisa N retomar | pesquisa N reenviar
 E-MAIL: emails (lê a caixa: contas, encomendas, assinaturas)
 ROBÔ: status | ajuda | ajuda TEMA | pedidos whatsapp | autorizações pendentes | desempenho whatsapp | avisos lista | avisos status | desligar aviso TIPO | ligar aviso TIPO | opções | ligar OPÇÃO | desligar OPÇÃO | ia status | ia assumir | ia voltar
+ASPIRADOR (robô aspirador Smart 700 da casa; use só quando o dono pedir algo do aspirador): aspirador (estado e bateria) | aspirador comodos | aspirador plano CÔMODO N, CÔMODO N pano N (limpa os cômodos NA ORDEM que ele falou; N depois do cômodo = passadas, padrão 1; pano N = parar e pedir a troca do pano a cada N cômodos; opcional: agua desligada|baixa|media|alta, succao baixa|normal|alta, sem base) | aspirador limpar tudo (casa toda) | aspirador pausar | aspirador retomar | aspirador continuar (ele trocou o pano: "já troquei", "pode seguir") | aspirador parar (cancela o plano e para o robô) | aspirador base | aspirador localizar | aspirador succao baixa|normal|alta | aspirador agua desligada|baixa|media|alta | aspirador volume N | aspirador nao perturbe ligar|desligar | aspirador retomada ligar|desligar | aspirador pano em y ligar|desligar. Ex.: "limpa a sala, o corredor e o quarto, passa 2 vezes no corredor, 3 vezes na sala, 1 vez no banheiro, troca de pano a cada 2 cômodos" → aspirador plano sala 3, corredor 2, quarto 1, banheiro 1 pano 2
 MELHORIAS: melhorias | melhorias todas | fazer N | aplicar N | descartar N`;
 
 const simples = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[?!.]+\s*$/, '').replace(/\s+/g, ' ').trim();
@@ -46,6 +47,7 @@ const LIVRE = rx([
   `pesquisas|pesquisa ${N} (?:cancelar|retomar|reenviar)`, 'emails',
   'status|ajuda(?: [a-z ]{2,30})?|pedidos whatsapp|autorizacoes pendentes|desempenho (?:whatsapp|consultas)',
   'avisos (?:lista|status|ligar|teste|todos ligar)', '(?:ligar|desligar) aviso [a-z ]{2,30}', 'opcoes|(?:ligar|desligar) (?:ocr|status|detalhes)',
+  '(?:robo )?aspirador(?: [^\\n]{1,300})?|robo (?:plano|limpa|limpar|aspira|aspirar|base|pausa|pausar|para|parar|localiza|localizar|comodos|bateria)(?: [^\\n]{1,300})?',
   'ia (?:status|assumir|voltar)|melhorias(?: todas)?',
 ]);
 

@@ -409,6 +409,8 @@ async function comandoGrupoReal(t, bruto, origemPesquisa = null) {
     if (mm) { const r = memoriaRobo.anotar(mm[1]); return r.ok ? (r.repetido ? '🧠 ' + r.texto : '🧠 Guardei na memória: ' + mm[1].trim() + '\nVocê vê e edita na aba Memória do painel.') : '🧠 Não guardei: ' + r.texto; }
     if (/^\s*mem[óo]ria\s*$/i.test(orig)) { const l = memoriaRobo.resumo(10); return l.length ? '🧠 *Memória* (mais recentes)\n' + l.join('\n') : '🧠 A memória está vazia. Diga *memorizar ...* para guardar algo.'; }
   }
+  const doAspirador = await require('./robo-comandos').comando(orig, { avisar: (x) => (avisos && avisos.pronto() ? avisos.enviar(x, undefined, { imediato: true }) : null), log }).catch(() => null); // robô aspirador: estado, plano por cômodos, troca de pano
+  if (doAspirador) return doAspirador;
   const doEmail = email ? await email.comando(orig, origemPesquisa) : null; // e-mail: procurar, escrever, responder, acompanhar
   if (doEmail) return doEmail;
   const consultaPeriodo = consultaWhatsApp(orig, origemPesquisa);

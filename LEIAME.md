@@ -544,3 +544,14 @@ Para encerrar de vez do lado de fora: no iPhone, app **Atalhos** → **Automaç�
 - `armazem-json.js` (M05): comprovantes, lições e agenda de contatos gravam de forma atômica, guardam a última versão válida e nunca sobrescrevem um arquivo ilegível sem preservá-lo (`*.corrompido-<data>`).
 - `agendador.js` (M10): prioridade e histórico das 10 últimas execuções por rotina.
 - `alertas-proativos.js` (M18): assinaturas, gasto fora do normal e reembolso parado, em Hoje. Desligado por padrão: `ligar assinaturas`.
+
+## 5x. Robô aspirador pelo número de avisos (15/12/2026)
+
+O robô aspirador KaBuM! Smart 700 é comandado pela rede de casa, direto do S20 (Tuya local 3.3, sem nuvem): `robo-aspirador.js` (cliente, plano e API para o painel) e `robo-comandos.js` (comandos de texto). Escreva ou fale no número de avisos:
+
+- *aspirador* — estado, bateria e ajustes · *aspirador cômodos* — cômodos do mapa
+- *aspirador plano sala 3, corredor 2, quarto pano 2* — limpa nessa ordem; o número é a quantidade de passadas (padrão 1); *pano 2* para e pede a troca do pano a cada 2 cômodos. Responda *já troquei* para seguir. Opcional: *água média*, *sucção alta*, *sem base*.
+- *aspirador limpar tudo*, *pausar*, *retomar*, *parar* (cancela o plano), *base*, *localizar*, *sucção alta*, *água média*, *volume 60*, *não perturbe ligar*, *retomada ligar*, *pano em y ligar*.
+- Por áudio, fale do seu jeito ("limpa a sala e o corredor, 2 vezes no corredor, troca o pano a cada 2 cômodos"): o Claude transforma no comando.
+
+Os dados ficam fora do git, em `~/ponte-work/robo/`: `robo.json` (IP, id, chave local; modo 600) e `mapa.json` (cômodos e planta, copiados do programa do notebook). O IP muda por DHCP: a ponte escuta o anúncio do robô (UDP 6667) e grava o IP novo. O robô aceita uma conexão por vez: com o programa "Robô Aspirador" do notebook aberto e conectado, a resposta é "ocupado". Se a ponte reiniciar no meio de um plano, o plano se perde (o robô termina o cômodo da vez e volta à base).
