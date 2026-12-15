@@ -1358,6 +1358,33 @@ async function editarExternoP3(loja,alvo,qtd,escopo=null){
   }catch(e){if(csrf===token&&planoEdicaoP3===req){if(e.status===401)abrirLogin('Sua sessão expirou.');else planoEdicaoP3={...req,carregando:false,erro:e.message};}}
   if(csrf===token)recarregarTelaCompras();
 }
+let comparacaoCestasP3=null;
+async function compararCestaP3(loja,cep,revisao){
+  const token=csrf;
+  if(comparacaoCestasP3?.token===token&&comparacaoCestasP3.carregando)return;
+  const consulta={token,loja,revisao,cep,carregando:true};comparacaoCestasP3=consulta;recarregarTelaCompras();
+  try{
+    const r=await api('/api/compras/comparar-cesta',{loja,cep},105000);
+    if(csrf===token&&comparacaoCestasP3===consulta)comparacaoCestasP3={...consulta,...r,carregando:false};
+  }catch(e){if(csrf===token&&comparacaoCestasP3===consulta){if(e.status===401)abrirLogin('Sua sessão expirou.');else comparacaoCestasP3={...consulta,carregando:false,erro:e.message};}}
+  if(csrf===token)recarregarTelaCompras();
+}
+function painelCestasP3(c){
+  const r=comparacaoCestasP3?.token===csrf&&comparacaoCestasP3.revisao===c.revisao?comparacaoCestasP3:null;
+  const cep=campo('cestas-cep-p3','input',{inputmode:'numeric',maxlength:9,placeholder:'00000-000',required:true,pattern:'[0-9]{5}-?[0-9]{3}'});
+  if(!rascunhos.has('cestas-cep-p3')&&r?.cep)cep.value=r.cep;
+  const lojas=c.capacidade.filter(l=>['amazon','mercadoLivre','shopee'].includes(l.id));
+  return dobra('cestas-p3','Comparar cestas completas',
+    vazio('Compara os carrinhos existentes nas lojas para o mesmo destino e produtos equivalentes. Não modifica carrinhos.'),
+    el('label',{},'CEP de entrega',cep),
+    el('div',{class:'botoes'},lojas.map(l=>el('button',{type:'button',disabled:r?.carregando||null,onclick:()=>{if(cep.reportValidity())compararCestaP3(l.id,cep.value,c.revisao);}},'Cotar '+l.nome))),
+    r?.carregando?vazio('Consultando a cesta…'):null,r?.erro?vazio(r.erro):null,r?.texto?vazio(r.texto):null,
+    r?.alternativas?.length?lista(r.alternativas.map(i=>el('article',{class:'item'},el('strong',{},lojas.find(l=>l.id===i.loja)?.nome||i.loja),
+      vazio(i.completo?'Total a pagar '+reais(i.totalAPagar/100):'Cesta ou condições não confirmadas'),
+      i.cashback!=null?vazio('Cashback posterior: '+reais(i.cashback/100)):null,
+      r.melhor===i.id&&r.alternativas.filter(a=>a.completo).length>1?vazio('Menor total entre as cotações confirmadas'):null))):null,
+    r?.nota?vazio(r.nota):null);
+}
 function carrinhosExternos(c) {
   const r = leituraCarrinhoExterno?.token === csrf ? leituraCarrinhoExterno : null;
   const lojas = c.capacidade.filter(l => ['mercadoLivre','amazon','shopee'].includes(l.id));
@@ -1746,6 +1773,7 @@ function abaCarrinho(id) {
         lista(c.grupos.map((g) => valoresPorLoja(g, loja.get(g.loja), c.revisao)))) : null),
     compararPagamentoCarrinho(c),
     carrinhosExternos(c),
+    painelCestasP3(c),
     painelPosCompraP3(c),
     dobra('compras-capacidades', 'O que cada loja permite pela Ponte',
       el('p', { class: 'suave' }, 'Capacidades implementadas e limitações. Uma API configurada ainda precisa de validação com a conta real.'),
