@@ -1592,3 +1592,23 @@ test('Amazon: uma enquete por item com até 3 ofertas + "Pedir alteração"; toc
   assert.match(await c.tocarEscolha([feijao[0]]), /✅ \*feijao 1kg\*/); assert.equal(adicionados.length, 2);
   assert.match(await c.tocarEscolha(['✏️ Pedir alteração deste item (#zz)']), /expirou/);
 });
+
+test('Amazon: filtro tolerante (OMO sem a palavra "roupas" entra e fica à frente do Uau), kit não vira opção, "A ou B" pesquisa as duas, "100 folhas" não derruba lenço', async () => {
+  const { criarCompras } = require('./compras');
+  const consultas = [], enquetes = [];
+  const nav = { async pesquisar(loja, q) { consultas.push(q); const ok = (n, p, id) => ({ loja, titulo: n, preco: p, frete: 0, link: 'https://www.amazon.com.br/dp/B0' + id });
+      if (/sabao/.test(q)) return { loja, bloqueio: null, ofertas: [ok('Sabão Líquido Refil Uau Lava Roupas Perfumes Rosas 800 ml', 1999, 'UAU00001'), ok('Sabão Líquido OMO Lavagem Perfeita, Refil, 900ml', 1299, 'OMO00001'), ok('Kit com 3 Sabão Líquido Lava Roupas Omo Refil 900ml', 5414, 'KIT00001'), ok('Detergente Lava Louças Ypê 500ml', 300, 'YPE00001')] };
+      if (/lenco/.test(q)) return { loja, bloqueio: null, ofertas: [ok('Lenços Umedecidos Huggies Max Cuidado 96 Unidades', 1500, 'LENC0001'), ok('Lenços Umedecidos Pom Pom 100 Unidades', 1200, 'LENC0002')] };
+      if (/leite em po/.test(q)) return { loja, bloqueio: null, ofertas: [ok('Leite em Pó Integral Ninho 400g', 2500, 'NINHO001')] };
+      if (/leite liquido/.test(q)) return { loja, bloqueio: null, ofertas: [ok('Leite Líquido Integral Piracanjuba 4l', 3200, 'PIRA0001')] };
+      return { loja, bloqueio: null, ofertas: [] }; },
+    async adicionarAoCarrinho() { return { ok: true, bloqueio: null }; }, async lerCarrinho() { return { itens: 0, bloqueio: null }; }, async conferirNoCarrinho(l, ids) { return { lido: true, presentes: ids }; } };
+  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav, atrasoEnquete: 5, intervaloEnquete: 1, enquete: async (t, o) => { enquetes.push({ t, o }); return true; }, avisar: async () => true });
+  await c.comandoAoVivo('x', 'mais barato amazon sabao roupas liquido refil; lenco umedecido 100 folhas; leite em po ou leite liquido 4l', 'avisos:abc');
+  await new Promise((r) => setTimeout(r, 150));
+  const sabao = enquetes.find((e) => /sabao/.test(e.t)).o;
+  assert.match(sabao[0], /OMO/); assert.match(sabao[1], /Uau/); assert.doesNotMatch(sabao.join(), /Kit|Ypê/i);
+  const lenco = enquetes.find((e) => /lenco/.test(e.t)).o; assert.ok(lenco.length >= 3, 'dois lenços + alterar');
+  const leite = enquetes.find((e) => /leite/.test(e.t)).o; assert.match(leite.join(' '), /Ninho/); assert.match(leite.join(' '), /Piracanjuba/);
+  assert.ok(consultas.some((q) => /leite em po/.test(q)) && consultas.some((q) => /leite liquido/.test(q)), 'as duas alternativas foram pesquisadas');
+});

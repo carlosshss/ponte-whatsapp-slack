@@ -958,15 +958,32 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const saida = [];
     for (const original of itens) {
       const { termo, qtd } = separarQtd(original);
-      let r = null;
-      try { r = await pesquisaLojas.pesquisar(termo, origem, ['amazon']); } catch { r = null; }
-      const sit = (r?.lojas || []).find((l) => l.loja === 'amazon');
-      const ofertas = soDoItem((r?.ofertas || []).filter((o) => o.loja === 'amazon' && o.url && Number.isFinite(o.preco) && o.preco > 0 && o.disponivel !== false), termo);
-      const querMedida = /\d\s*(?:kg|g|ml|l)\b/i.test(termo) && !/\b(?:kit|pack|fardo|caixa|unidades|c\/)\b/i.test(termo);
-      const avulsas = querMedida ? ofertas.filter((o) => !ehMultipack(o.nome)) : ofertas;
-      const ordenadas = ordenarOfertas(avulsas.length ? avulsas : ofertas);
-      const somenteKit = querMedida && !avulsas.length && ofertas.length > 0;
-      saida.push({ termo, qtd, somenteKit, ofertas: ordenadas, motivo: sit && sit.situacao !== 'consultada' ? (sit.motivo || sit.situacao) : (r?.motivo || null) });
+      // "leite em pó ou leite líquido 4l": cada alternativa é pesquisada e as ofertas se juntam
+      const alts = termo.split(/\s+ou\s+/).map((t) => t.trim()).filter((t) => t.length > 1).slice(0, 2);
+      const juntas = [], soKits = [], vistas = new Set(); let motivo = null, algumaConsultada = false, kitSo = false, avulsaAchada = false;
+      for (const alt of (alts.length ? alts : [termo])) {
+        let r = null;
+        try { r = await pesquisaLojas.pesquisar(alt, origem, ['amazon'], { semFiltro: true }); } catch { r = null; }
+        const sit = (r?.lojas || []).find((l) => l.loja === 'amazon');
+        if (sit && sit.situacao === 'consultada') algumaConsultada = true;
+        motivo = motivo || (sit && sit.situacao !== 'consultada' ? (sit.motivo || sit.situacao) : (r?.motivo || null));
+        // palavras genéricas ("roupas", "lava") e "100 folhas"/"4 rolos" não derrubam um anúncio que é claramente o item (ex.: "Sabão Líquido OMO … Refil 900ml")
+        const frouxo = alt.toLowerCase().replace(/\d+\s*(?:folhas?|rolos?|unidades?|un)\b/g, ' ').replace(/\b(?:roupas?|lavar|lava|uso|tipo|produto|marca)\b/g, ' ').replace(/\s+/g, ' ').trim();
+        const base = (r?.ofertas || []).filter((o) => o.loja === 'amazon' && o.url && Number.isFinite(o.preco) && o.preco > 0 && o.disponivel !== false);
+        const ofertas = soDoItem(base, frouxo.length > 1 ? frouxo : alt);
+        const querKit = /\b(?:kit|pack|fardo|caixa|c\/)\b/i.test(alt);
+        // quando ele pede a contagem ("100 folhas", "4 rolos"), "100 Unidades" no anúncio é o próprio produto, não um kit
+        const pedeContagem = /\d+\s*(?:folhas?|rolos?|unidades?|un)\b/i.test(alt);
+        const ehKit = (n) => pedeContagem ? /\b(?:kit|pack|fardo)\b|\bcaixa (?:com|c\/)\b|\b\d+\s*[x×]\s*\d/i.test(String(n || '')) : ehMultipack(n);
+        const avulsas = querKit ? ofertas : ofertas.filter((o) => !ehKit(o.nome));
+        if (!querKit && !avulsas.length && ofertas.length) { kitSo = true; for (const o of ofertas) soKits.push(o); }
+        if (avulsas.length) avulsaAchada = true;
+        for (const o of avulsas) if (!vistas.has(o.url)) { vistas.add(o.url); juntas.push(o); }
+      }
+      const ordenadas = ordenarOfertas(avulsaAchada ? juntas : soKits);
+      const somenteKit = kitSo && !avulsaAchada;
+      const sit = algumaConsultada ? { situacao: 'consultada' } : null;
+      saida.push({ termo, qtd, somenteKit, ofertas: ordenadas, motivo: sit ? null : motivo });
     }
     return saida;
   }

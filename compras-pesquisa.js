@@ -63,7 +63,7 @@ function criarPesquisaLojas({ navegador, agora = Date.now, prazoMs = 120000 }) {
     if (!r || r.expira <= agora()) { cache.delete(origem); return []; }
     return r.ofertas.map(o => ({ ...o, idExterno: { ...o.idExterno } }));
   }
-  async function pesquisar(termo, origem, lojas = LOJAS_PADRAO) {
+  async function pesquisar(termo, origem, lojas = LOJAS_PADRAO, opcoes = {}) {
     const q = limpar(termo);
     if (q.length < 2 || typeof origem !== 'string' || !origem.trim()) return { termo: q, ofertas: [], lojas: [], motivo: 'Consulta ou origem inválida.' };
     const selecionadas = [...new Set(Array.isArray(lojas) ? lojas : [])].filter(l => LOJAS.includes(l));
@@ -95,7 +95,7 @@ function criarPesquisaLojas({ navegador, agora = Date.now, prazoMs = 120000 }) {
             if(vistas.has(identidade))continue;
             vistas.add(identidade); daLoja.push(o);
           }
-          const escolhidas = doItem(daLoja, q).slice(0, LIMITE_OFERTAS);
+          const escolhidas = (opcoes && opcoes.semFiltro ? daLoja : doItem(daLoja, q)).slice(0, LIMITE_OFERTAS);
           ofertas.push(...escolhidas);
           situacoes.push({ loja, situacao: escolhidas.length ? 'consultada' : 'sem_resultado', quantidade: escolhidas.length });
         } catch { situacoes.push({ loja, situacao: controle.signal.aborted ? 'prazo_excedido' : 'indisponivel' }); }
