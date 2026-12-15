@@ -376,9 +376,9 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         }
       }
       if(!origemValida()||dados().sincronizacoesExternas?.[loja]!==anterior)return {ok:false,texto:'Consulta mudou.'};
-      if(!['conferido','sem_alteracao'].includes(situacao))return {ok:false,texto:'Inventário ou condições divergentes. Não repita a operação; confira a loja.'};
-      const atual=dados();salvar({...atual,sincronizacoesExternas:{...atual.sincronizacoesExternas,[loja]:{...anterior,situacao,reconciliadoEm:agora()}}});
-      return {ok:true,situacao,texto:situacao==='sem_alteracao'?'Estado inicial confirmado. É possível preparar um novo plano.':'Operação conferida sem repetir cliques.'};
+      if(!['conferido','sem_alteracao','parcial_conferido'].includes(situacao))return {ok:false,texto:'Inventário ou condições divergentes. Não repita a operação; confira a loja.'};
+      const atual=dados();salvar({...atual,sincronizacoesExternas:{...atual.sincronizacoesExternas,[loja]:{...anterior,situacao,reconciliadoEm:agora(),inventarioReconciliado:leitura.linhas}}});
+      return {ok:true,situacao,texto:situacao==='parcial_conferido'?'Adição parcial conferida. Prepare uma nova revisão para os itens restantes; nenhum clique foi repetido.':situacao==='sem_alteracao'?'Estado inicial confirmado. É possível preparar um novo plano.':'Operação conferida sem repetir cliques.'};
     }catch{return {ok:false,texto:'Não foi possível reconciliar o carrinho.'};}
     finally{sincronizando.delete(loja);}
   }
@@ -571,7 +571,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         retorno=r.pedido;
       }
       const salvo = alterarRegistro(pedidoId, registroId, (r) => {
-        if (r.numero !== registro.numero || r.loja !== registro.loja) return null;
+        if (r.numero !== registro.numero || r.loja !== registro.loja || (emRotina&&!r.acompanharLoja)) return null;
         const reembolsado = retorno.pagamentos.length > 0 && retorno.pagamentos.every((pagamento) => pagamento === 'refunded');
         const terminado = retorno.situacao === 'cancelled' || reembolsado ||
           (retorno.envio === 'delivered' && r.situacao !== 'devolucao_pendente');
@@ -682,7 +682,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     if (c.acao === 'acompanharPedidoLoja') {
       if (!origem?.startsWith('painel:') || typeof c.ligado !== 'boolean') return erro('Configure o acompanhamento no painel.');
       const r = pedidoRegistrado(c.pedido, c.registro);
-      if (!consultaPermitida(r)) return erro('Pedido indisponível.');
+      if (!r || (c.ligado&&!consultaPermitida(r))) return erro('Pedido indisponível.');
       if (c.ligado && !r.leituraLoja) {
         return erro('Consulte o pedido com a credencial da conta compradora antes de ativar.');
       }
