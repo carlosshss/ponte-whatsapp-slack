@@ -919,6 +919,13 @@ function acaoDoPedido(j) {
 }
 
 /** Lê o JSON que o Sonnet devolve ao interpretar o grupo: lista de ações (vazia = nada). */
+/** Dado pessoal em confirmação no chat: documento aparece só com o final (nunca o número inteiro). */
+function mascararDadoPessoal(campo, valor) {
+  const v = String(valor ?? '');
+  if (!/(^|_)(cpf|cnpj|rg|cnh|documento|passaporte|cartao|conta|nis|pis|titulo|cns|sus|matricula|identidade)(_|$)/i.test(String(campo).normalize('NFD').replace(/[\u0300-\u036f]/g, ''))) return v;
+  return v.length > 2 ? '•••' + v.slice(-2) : '•••';
+}
+
 function interpretarPedidoAgente(texto) {
   const t = String(texto || '');
   const i = t.indexOf('{');
@@ -1027,6 +1034,7 @@ module.exports = {
   interpretarSaidaAgente,
   separarAnexos,
   interpretarPedidoAgente,
+  mascararDadoPessoal,
   ehPedidoTranscricao,
   tirarMarcaTranscricao,
   detectarFalha,

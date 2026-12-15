@@ -35,6 +35,7 @@ const USOS_POR_TIPO = {
   document: ['nota', 'ler', 'guardar', 'investigar'],
   video: ['refeicao', 'produto', 'ler', 'guardar'],
   ptv: ['refeicao', 'produto', 'ler', 'guardar'],
+  audio: ['ler', 'guardar'],
 };
 
 /** Legenda com prefixo antigo → função de reserva (usada quando a IA está fora). */
@@ -52,6 +53,8 @@ function usoDaLegenda(corpo, tipo) {
     const p = require('./anexos-diretos').interpretarLegenda(bruto);
     if (p) return { uso: p.tipo, texto: p.texto };
   }
+  // "salva/guarda esse arquivo..." sem IA: o mais seguro é guardar o arquivo no cofre
+  if (/^(salva|guarda)\b/.test(leg)) return { uso: 'guardar', texto: tira(/^(salva|guarda)\s*/i) };
   return null;
 }
 
