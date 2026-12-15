@@ -182,3 +182,9 @@ test('casan: pergunta pela unidade consumidora é respondida com a matrícula; p
   assert.equal(decidir(msg('Informe a unidade consumidora:'), d, usadas).valor, '21614172');
   assert.deepEqual(decidir(msg('Informe a unidade consumidora:'), d, usadas), { parar: true });
 });
+
+test('casan: "Não encontrei nenhuma fatura pendente" é sem conta em aberto, não um passo que precisa de ação', () => {
+  const { semContaEmAberto } = require('./casan-chat');
+  for (const f of ['Não encontrei nenhuma fatura pendente no nosso sistema. A CASAN agradece o seu contato. Como deseja prosseguir?', 'Nenhuma fatura pendente para esta matrícula.', 'Não localizei nenhum débito em aberto.']) assert.equal(semContaEmAberto(f), true, f);
+  for (const f of ['Encontrei uma fatura pendente de R$ 90,00. Como deseja prosseguir?', 'Informe o CPF do titular:']) assert.equal(semContaEmAberto(f), false, f);
+});

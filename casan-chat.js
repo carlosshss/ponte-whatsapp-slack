@@ -15,7 +15,9 @@ function semContaEmAberto(texto) {
   return /\bsem contas? (?:em|a) aberto/.test(t)
     || /nao (?:ha|existem?|possui|tem)\b[^.]{0,40}\b(?:contas?|debitos?|pendencias?)\b/.test(t)
     || /nao constam (?:contas?|debitos?|pendencias?)/.test(t)
-    || /nada (?:em|a) aberto/.test(t);
+    || /nada (?:em|a) aberto/.test(t)
+    || /nao (?:encontr\w+|localiz\w+|identific\w+)[^.]{0,30}\b(?:nenhum[a]?|qualquer)\b[^.]{0,30}\b(?:faturas?|contas?|debitos?|pendencias?)\b/.test(t) // 15/12, texto real da Casan: "Não encontrei nenhuma fatura pendente no nosso sistema"
+    || /nenhum[a]? (?:faturas?|contas?|debitos?) (?:pendente|em aberto|a pagar)/.test(t);
 }
 
 function opcoesDe(m) {
