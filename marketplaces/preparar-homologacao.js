@@ -20,6 +20,14 @@ async function diagnosticar(nav,loja,perfil,{numero=null,cep=null,link=null}={})
   if(!await consultar('inventario',()=>nav.diagnosticarInventario(loja,{spec:a.inventario?perfil.inventario:null}),r=>({situacao:r.situacao,contagem:r.contagem,mapa:r.mapa,estavel:r.situacao==='candidato_estavel'})))return {loja,homologado:false,auditoria,etapas};
   if(a.anuncio&&idExterno(link)?.loja===loja&&!await consultar('anuncio',()=>nav.diagnosticarAnuncio(loja,link,perfil.anuncioExato),r=>({situacao:r.situacao,estavel:r.situacao==='candidato_estavel'})))return {loja,homologado:false,auditoria,etapas};
   if(!etapas.anuncio)etapas.anuncio={situacao:'contrato_ou_link_pendente'};
+  const controlesAnuncio=[],controlesCarrinho=[];
+  if(a.adicao)controlesAnuncio.push({nome:'adicionar',seletor:perfil.adicionarExato.seletor,rotulo:perfil.adicionarExato.rotulo});
+  if(a.frete)controlesAnuncio.push({nome:'formulario_frete',seletor:perfil.freteAnuncio.formulario},{nome:'cep',seletor:perfil.freteAnuncio.formulario+' '+perfil.freteAnuncio.cep},{nome:'consultar_frete',seletor:perfil.freteAnuncio.formulario+' '+perfil.freteAnuncio.botao,rotulo:perfil.freteAnuncio.rotulo});
+  if(a.aplicarCupom)controlesCarrinho.push({nome:'formulario_cupom',seletor:perfil.aplicarCupom.formulario},{nome:'campo_cupom',seletor:perfil.aplicarCupom.formulario+' '+perfil.aplicarCupom.campo},{nome:'aplicar_cupom',seletor:perfil.aplicarCupom.formulario+' '+perfil.aplicarCupom.botao,rotulo:perfil.aplicarCupom.rotulo});
+  const resumoControles=r=>({situacao:'candidato',resultados:r.resultados||[]});
+  if(controlesAnuncio.length&&idExterno(link)?.loja===loja&&!await consultar('controlesAnuncio',()=>nav.diagnosticarControles(loja,link,controlesAnuncio),resumoControles))return {loja,homologado:false,auditoria,etapas};
+  if(controlesCarrinho.length&&!await consultar('controlesCarrinho',()=>nav.diagnosticarControles(loja,LOJAS[loja].carrinho,controlesCarrinho),resumoControles))return {loja,homologado:false,auditoria,etapas};
+
   if(a.condicoes&&!await consultar('condicoes',()=>nav.lerCondicoesCarrinho(loja,{spec:perfil.condicoesCarrinho,inventarioCandidato:a.inventario?perfil.inventario:null,cep}),r=>({situacao:r.situacao,conciliado:r.resumo?.conciliado===true,desconhecidos:r.resumo?.desconhecidos??null})))return {loja,homologado:false,auditoria,etapas};
   if(a.cupons&&!await consultar('cupons',()=>nav.consultarCupons(loja,{spec:perfil.cuponsCarrinho}),r=>({situacao:r.situacao,quantidade:Array.isArray(r.cupons)?r.cupons.length:null})))return {loja,homologado:false,auditoria,etapas};
   if(a.pedidos&&numeroValido(numero))await consultar('pedidos',()=>nav.consultarPedido(loja,numero,{spec:perfil.contratoPedidos}),r=>({situacao:r.situacao,encontrado:!!r.pedido}));
