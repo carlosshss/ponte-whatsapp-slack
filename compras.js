@@ -500,7 +500,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         const reembolsado = retorno.pagamentos.length > 0 && retorno.pagamentos.every((pagamento) => pagamento === 'refunded');
         const terminado = retorno.situacao === 'cancelled' || reembolsado ||
           (retorno.envio === 'delivered' && r.situacao !== 'devolucao_pendente');
-        return { ...r, leituraLoja: retorno, acompanharLoja: !!r.acompanharLoja && !terminado, falhouLoja: false,
+        return { ...r, leituraLoja: retorno, avisarEntregaP3: !!r.acompanharLoja || !!r.avisarEntregaP3, acompanharLoja: !!r.acompanharLoja && !terminado, falhouLoja: false,
           tentativaLoja: retorno.em };
       });
       if (!salvo) throw Object.assign(new Error('Pedido alterado durante a consulta'), { codigo: 'ausente' });
@@ -545,6 +545,38 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     return {entregas:entregas.slice(0,100),pendencias:pendencias.slice(0,100),
       reposicao:(extras?.listaEstoque()||[]).filter(i=>['acabou','acabando'].includes(i.estado)).map(i=>({nome:i.nome,estado:i.estado})).slice(0,50)};
   }
+  // Avisos privados e opt-in pelo acompanhamento do pedido. Uma reserva durável
+  // evita repetir uma mensagem cujo envio possa ter ocorrido antes de uma queda.
+  let avisandoCompras=false;
+  async function avisarEntregas(enviar){
+    if(avisandoCompras||typeof enviar!=='function')return;
+    avisandoCompras=true;
+    try{
+      const candidatos=(dados().pedidos||[]).flatMap(p=>(p.registros||[]).flatMap(r=>{
+        const l=r.leituraLoja;
+        // A consulta pode desligar acompanhamento ao informar entrega; preservar
+        // intenção de acompanhar via marca gravada durante a consulta.
+        if(!(r.acompanharLoja||r.avisarEntregaP3)||r.situacao!=='anotado'||!Number.isFinite(l?.em)||l.em>agora()||agora()-l.em>DIA)return [];
+        const evento=l.envio==='delivered'?'entregue':l.envio==='shipped'?'enviado':l.situacao==='cancelled'?'cancelado':null;
+        if(!evento||r.avisosP3?.[evento])return [];
+        return [{pedido:p.id,registro:r.id,loja:r.loja,evento,em:l.em}];
+      })).slice(0,3);
+      for(const c of candidatos){
+        const reservado=alterarRegistro(c.pedido,c.registro,r=>{
+          if(r.avisosP3?.[c.evento]||r.situacao!=='anotado'||r.leituraLoja?.em!==c.em||!(r.acompanharLoja||r.avisarEntregaP3))return null;
+          return {...r,avisosP3:{...r.avisosP3,[c.evento]:{situacao:'reservado',em:agora()}}};
+        });
+        if(!reservado)continue;
+        let via='indeterminado';
+        try{
+          const frase=c.evento==='entregue'?'A loja informa entrega. Confirme o recebimento físico antes de atualizar o estoque.':c.evento==='enviado'?'A loja informa que o pedido foi enviado.':'A loja informa cancelamento. Confira o pedido.';
+          const r=await enviar('📦 '+LOJAS[c.loja].nome+' — '+frase+'\nConsulte Casa › Carrinho no painel.');
+          via=['avisos','em espera','mudo'].includes(r)?r:r===false?'falhou':'indeterminado';
+        }catch{}
+        alterarRegistro(c.pedido,c.registro,r=>({...r,avisosP3:{...r.avisosP3,[c.evento]:{situacao:via,em:agora()}}}));
+      }
+    }finally{avisandoCompras=false;}
+  }
   function reconciliar() {
     const atual = dados();
     if (!atual.pedidos?.some((p) => p.registros.some((r) => r.comprovantes))) return;
@@ -563,7 +595,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       if (c.ligado && !r.leituraLoja) {
         return erro('Consulte o pedido com a credencial da conta compradora antes de ativar.');
       }
-      if (!alterarRegistro(c.pedido, c.registro, (registro) => ({ ...registro, acompanharLoja: c.ligado, falhouLoja: false }))) {
+      if (!alterarRegistro(c.pedido, c.registro, (registro) => ({ ...registro, acompanharLoja: c.ligado, avisarEntregaP3: c.ligado, falhouLoja: false }))) {
         return erro('Pedido indisponível.');
       }
       return { ok: true, texto: c.ligado ? 'Acompanhamento periódico ativado.' : 'Acompanhamento periódico desligado.' };
@@ -794,7 +826,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, compararCestaExterna, resumoPosCompra, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
+  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
 }
 
 module.exports = { criarCompras, interpretarBuscaAoVivo };
