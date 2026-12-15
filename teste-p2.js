@@ -1275,6 +1275,27 @@ test('P3 R11: busca ao vivo pelo WhatsApp entende o pedido em linguagem natural 
   assert.equal(await c.comandoAoVivo('x', 'Pesquisa ketchup Heinz nas três lojas', null), null, 'sem origem não abre navegador');
 });
 
+test('busca ao vivo: frete grátis vem primeiro, mostra o frete e só traz o item pedido; "buscar X na amazon" também vale', async () => {
+  const { criarCompras, interpretarBuscaAoVivo } = require('./compras');
+  assert.equal(interpretarBuscaAoVivo('buscar café pilão na amazon'), 'cafe pilao');
+  assert.equal(interpretarBuscaAoVivo('pesquisar preço de fralda na amazon e no mercado livre'), 'fralda');
+  assert.equal(interpretarBuscaAoVivo('comparar preço arroz'), null);
+  const nav = { async pesquisar(loja) { return loja === 'amazon'
+    ? { loja, bloqueio: null, ofertas: [
+      { loja, titulo: 'Café Pilão 500g barato com frete', preco: 2000, frete: 500, link: 'https://www.amazon.com.br/dp/B0AAAAAAA1' },
+      { loja, titulo: 'Café Pilão 500g com frete grátis', preco: 2600, frete: 0, entrega: 'seg., 21 de dez.', freteCondicao: 'no seu primeiro pedido', link: 'https://www.amazon.com.br/dp/B0AAAAAAA2' },
+      { loja, titulo: 'Cappuccino Pilão 200g', preco: 900, frete: 0, link: 'https://www.amazon.com.br/dp/B0AAAAAAA3' }] }
+    : { loja, bloqueio: null, ofertas: [] }; } };
+  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav });
+  const r = await c.buscarAoVivo('café pilão 500g', 'painel:t');
+  assert.deepEqual(r.ofertasAoVivo.map((o) => o.url.slice(-1)), ['2', '1'], 'cappuccino de 200g não é o item pedido; grátis antes do mais barato');
+  const texto = await c.comandoAoVivo('x', 'buscar café pilão 500g na amazon', 'meu:teste');
+  assert.ok(texto.indexOf('frete grátis') < texto.indexOf('frete R$'), 'frete grátis aparece primeiro');
+  assert.match(texto, /seg\., 21 de dez\. — no seu primeiro pedido/);
+  assert.match(texto, /total R\$\s*25,00/);
+  assert.doesNotMatch(texto, /Cappuccino/);
+});
+
 test('documentos sem nome ganham nome pelo que foi lido, sem números longos', () => {
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'nome-'));

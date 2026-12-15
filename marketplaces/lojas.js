@@ -44,7 +44,7 @@ const LOJAS = {
     verificar: 'https://www.amazon.com.br/gp/css/homepage.html',
     login: /\/ap\/signin|\/ax\/claim|\/ap\/mfa/i,
     passos: {
-      adicionar: ['#add-to-cart-button', 'input#add-to-cart-button'],
+      adicionar: ['input#add-to-cart-button[value="Adicionar ao carrinho"]', '#add-to-cart-button'],
       qtd: '#quantity',
       itensCarrinho: '.sc-list-item, [data-name="Active Items"] .sc-list-item',
       continuarCompra: 'input[name="proceedToRetailCheckout"]',
