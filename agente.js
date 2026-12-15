@@ -1398,6 +1398,9 @@ function criarAgente(d) {
       tarefa.sinal.throwIfAborted();
       tarefa.iniciarEntrega();
       log('! avisos: interpretação do pedido: ' + (motivoSimples(e) || 'falha da IA'));
+      // IA fora do ar: ainda tenta o comando direto do robô, em vez de só dizer que falhou
+      const reserva = d.comandoGrupo && !e.limiteUso ? await d.comandoGrupo(u.normalizarOpcao(pedido).replace(/[?!.]+$/, '').trim(), pedido, contextoResposta.getStore()?.origemPesquisa || null).catch(() => null) : null;
+      if (reserva) { if (reserva !== true) await responder('ℹ️ A IA não respondeu; usei o comando direto do robô.\n' + reserva); return { situacao: 'reserva' }; }
       await responder(e.limiteUso
         ? '⏸️ O limite de uso da IA foi atingido. Não executei nenhuma ação. Quando o serviço voltar, envie o pedido novamente.'
         : '⚠️ A IA não conseguiu interpretar seu pedido agora. Nenhuma ação foi executada. Tente novamente daqui a pouco.');
