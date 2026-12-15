@@ -881,9 +881,18 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   function comandoAoVivo(t, bruto = t, origem = null) {
     const texto=normalizar(bruto);
+    if(origem&&/^(?:cashback das compras|meu cashback|cashback pendente)$/.test(texto)){
+      const r=require('./compras-cashback').resumo(dados().pedidos,agora());
+      const linhas=r.slice(-8).map(i=>'• '+LOJAS[i.loja].nome+' · '+dinheiro(i.creditado??i.valor)+' · '+(i.vencido?'prazo vencido; conferir':i.situacao.replaceAll('_',' ')));
+      return Promise.resolve(linhas.length?['*Cashback das compras*',...linhas,'Valores registrados para acompanhamento; não são saldo bancário.'].join('\n'):'Nenhum cashback registrado. Confira Casa › Carrinho no painel.');
+    }
+    if(origem&&/^(?:ajuda compras|comandos de compras)$/.test(texto))return Promise.resolve([
+      '*Compras — comandos*','Pesquisar ketchup nas três lojas','Carrinho','Otimizar carrinho','Entregas pendentes','Cashback das compras','Pedidos de compra','Pagamentos do carrinho',
+      'Cupons, alterações externas e checkout: use o painel autenticado. Nenhum pagamento automático.'
+    ].join('\n'));
     if(origem&&/^(?:entregas das compras|entregas pendentes|acompanhar minhas compras)$/.test(texto)){
       const r=resumoPosCompra(), linhas=r.entregas.slice(0,8).map(i=>{
-        const estado=({shipped:'enviado',delivered:'entregue pela loja',returned:'devolvido'})[i.envio]||i.situacao.replaceAll('_',' ');
+        const estado=i.reembolsoInformado?'reembolso informado; confira o extrato':i.situacaoLoja==='cancelled'?'cancelado pela loja':({shipped:'enviado',delivered:'entregue pela loja',returned:'devolvido'})[i.envio]||i.situacao.replaceAll('_',' ');
         return '• '+LOJAS[i.loja].nome+' · '+estado+(i.confirmarRecebimento?' — confirme o recebimento no painel':'')+(i.prazo?' · prazo '+i.prazo:'');
       });
       return Promise.resolve(linhas.length?['*Entregas pendentes*',...linhas,'Casa › Carrinho: detalhes, recebimento e estoque.'].join('\n'):'Nenhuma entrega pendente registrada.');
