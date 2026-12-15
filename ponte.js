@@ -620,6 +620,19 @@ function iniciarServidorLocal() {
         .then(() => responder(200, { ok: true })).catch((e) => responder(500, { erro: e.message }));
       return;
     }
+    if (url.pathname === '/teste-voz-avisos' && req.method === 'POST') {
+      // TESTE (pedido do dono, 15/12): manda um áudio PELO NÚMERO DO DONO para o número de avisos, para exercitar o pedido por voz de verdade.
+      // Só esse destino (nunca contato) e só arquivo .ogg de ../ponte-work/voz-teste.
+      const alvo = avisos && avisos.numeroAvisos && avisos.numeroAvisos();
+      const nome = path.basename(url.searchParams.get('arquivo') || '');
+      const caminho = path.join(BASE, '..', 'ponte-work', 'voz-teste', nome);
+      if (!alvo || !waPronto) return responder(503, { erro: 'número de avisos ou WhatsApp indisponível' });
+      if (!/\.(ogg|opus)$/i.test(nome) || !fs.existsSync(caminho)) return responder(404, { erro: 'arquivo não encontrado em ponte-work/voz-teste' });
+      const { MessageMedia } = require('whatsapp-web.js');
+      wa.sendMessage(alvo + '@c.us', new MessageMedia('audio/ogg; codecs=opus', fs.readFileSync(caminho).toString('base64'), 'voz.ogg'), { sendAudioAsVoice: true })
+        .then(() => responder(200, { ok: true })).catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
     if (url.pathname === '/teste-foto') {
       // processa uma foto que o dono já mandou no grupo "Meu" (n = posição entre as imagens, 0 = a mais recente) e responde no grupo
       const g = agente && agente.grupo();
