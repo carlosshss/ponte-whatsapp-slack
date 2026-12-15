@@ -23,7 +23,7 @@ function botaoTema() {
     el('span', { class: 'simbolo', 'aria-hidden': 'true' }, simbolo), el('span', {}, nome));
 }
 const DESTINOS = {
-  hoje: ['atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'encomendas', 'bem-estar'],
+  hoje: ['bem-estar', 'atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'encomendas', 'bem-estar'],
   melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria', 'autorizacoes'],
 };
 // Os nomes são os mesmos das seções; o caminho não depende de dados financeiros ou de conteúdo privado.
@@ -308,6 +308,7 @@ function abaHoje(d, parte, id) {
   if (parte === 'conversas') return abaConversas(d, id);
   if (parte === 'tarefas') return abaTarefas(d, id);
   if (parte === 'documentos') return abaDocumentos(d, id);
+  if (parte === 'bem-estar') return [cabecalho('Hoje', 'Água e refeições'), painelBemEstar(d)];
   const n = d.hoje.length;
   const agora = new Date();
   const data = maiuscula(agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
@@ -333,7 +334,7 @@ function abaHoje(d, parte, id) {
           p.acoes.length ? el('div', { class: 'botoes' }, p.acoes.map(acaoDe)) : null)))))) : el('p', { class: 'estado-vazio' }, 'Nenhuma pendência agora.'));
   const atalhos = [
     ['dinheiro/contas', 'R$', 'Contas do mês'],
-    ['casa/estoque', '⌂', 'Estoque da casa'],
+    ['casa/estoque', '⌂', 'Estoque da casa'], ['hoje/bem-estar', '♡', 'Água e refeições'],
     ['casa/precos', '↘', 'Ver preços'],
     ['melhorias/novo-pedido', '✧', 'Pedir uma melhoria'],
     ['hoje/tarefas', '≡', 'Acompanhar tarefas'],
@@ -861,7 +862,7 @@ function filtravel(id, dica, opcoes, linhas, classe, vazioOriginal, vazioFiltro,
   } }, 'Limpar filtros');
   const filtrar = () => {
     const termo = normalizarBusca(busca.value).replace(/^#/, '');
-    const filtradas=linhas.filter(l=>(!estado.value||estado.value===l.tipo)&&combinaBusca(l.termo,termo)&&extraCampos.every(({x,c})=>!c.value||x.combina(l,c.value)));
+    const filtradas=linhas.filter(l=>(!estado.value||[].concat(l.tipo).includes(estado.value))&&combinaBusca(l.termo,termo)&&extraCampos.every(({x,c})=>!c.value||x.combina(l,c.value)));
     const n=filtradas.length, paginas=Math.max(1,Math.ceil(n/porPagina));
     pagina=Math.min(paginas,Math.max(1,pagina));
     rascunhos.set(chavePagina,String(pagina));
@@ -972,34 +973,27 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
     dobra('gerir-estoque-' + chave, 'Quantidade e opções', quantidade, el('div', { class: 'botoes' }, remover)), editar);
 }
 
-function listaDaCasa(estoque, locais, precos = []) {
-  const itens = estoque.filter(estoqueEmFalta).sort(ordemDaCasa);
-  const acabou = itens.filter((e) => e.estado === 'acabou').length;
-  const linhas = itens.map((e) => ({ termo: [e.nome, e.marca].filter(Boolean).join(' '), tipo: e.estado,
-    no: itemDoEstoque(e, 'lista-' + e.nome, {
-      ofertas: locais.filter((o) => Array.isArray(o.itens) && o.itens.includes(e.nome)).length, jaComprei: true, precos,
-    }) }));
-  return secao('lista', 'Lista de compras',
-    el('div', { class: 'resumo-areas resumo-reposicao' },
-      resumoArea('casa/lista', 'Em falta', quantidade(acabou, 'item', 'itens'), 'Prioridade de reposição'),
-      resumoArea('casa/lista', 'Acabando', quantidade(itens.length - acabou, 'item', 'itens'), 'Planejar próxima compra'),
-      resumoArea('casa/estoque', 'Estoque completo', quantidade(estoque.length, 'item', 'itens'), 'Consultar e editar os demais produtos')),
-    el('div', { class: 'casa-lista-acoes' }, el('div', { class: 'acao-secao' },
-      dobra('adicionar-reposicao', 'Adicionar à lista', novaEntradaEstoque('novo-item-lista', 'acabou')))),
-    itens.length ? filtravel('reposicao', 'Buscar na lista de compras', [['', 'Tudo para repor'], ['acabou', 'Em falta'], ['acabando', 'Acabando']], linhas, 'grade-estoque', 'Nenhum item para repor.', 'Nenhum produto corresponde aos filtros.')
-      : el('div', { class: 'estado-vazio casa-vazio' }, el('strong', {}, estoque.length ? 'Nenhum produto marcado para reposição.' : 'Seu estoque ainda está vazio.'),
-      el('p', {}, estoque.length ? 'Marque como acabando ou em falta no estoque para aparecer aqui.' : 'Adicione um produto para montar a lista de compras.'), atalho('casa/estoque', 'Abrir estoque', 'bt')));
-}
-
-function estoqueDaCasa(estoque, precos = []) {
+/** Estoque e lista de compras na mesma tela: os cartões de cima filtram. */
+function estoqueDaCasa(estoque, precos = [], locais = []) {
   const novo = novaEntradaEstoque();
-  const opcoes = [['', 'Todas as situações'], ['acabou', 'Acabou'], ['acabando', 'Acabando'], ['tem', 'Em estoque'], ['sem', 'Sem situação']];
-  const linhas = estoque.map((e) => ({ termo: [e.nome,e.marca].filter(Boolean).join(' '), tipo: e.estado || 'sem', no: itemDoEstoque(e, 'estoque-' + e.nome, { precos }) }));
-  return secao('estoque', 'Estoque',
+  const opcoes = [['', 'Todas as situações'], ['repor', 'Para repor (lista do mercado)'], ['acabou', 'Em falta'], ['acabando', 'Acabando'], ['tem', 'Em estoque'], ['sem', 'Sem situação']];
+  const linhas = [...estoque].sort(ordemDaCasa).map((e) => ({ termo: [e.nome, e.marca].filter(Boolean).join(' '),
+    tipo: [e.estado === 'pouco' ? 'acabando' : e.estado || 'sem', estoqueEmFalta(e) ? 'repor' : ''],
+    no: itemDoEstoque(e, 'estoque-' + e.nome, { precos, jaComprei: estoqueEmFalta(e),
+      ofertas: estoqueEmFalta(e) ? locais.filter((o) => Array.isArray(o.itens) && o.itens.includes(e.nome)).length : 0 }) }));
+  const faltam = estoque.filter((e) => e.estado === 'acabou').length, acabando = estoque.filter(estoqueEmFalta).length - faltam;
+  const cartao = (filtro, titulo, n, detalhe) => el('button', { type: 'button', class: 'resumo-area', 'data-foco': 'estoque-cartao-' + (filtro || 'todos'),
+    'aria-pressed': String((rascunhos.get('estoque-filtro') || '') === filtro),
+    onclick: () => { rascunhos.set('estoque-filtro', filtro); rascunhos.set('estoque-pagina', '1'); desenhar(); } },
+    el('span', { class: 'suave' }, titulo), el('strong', { class: 'indicador-valor' }, quantidade(n, 'item', 'itens')), el('span', { class: 'suave' }, detalhe));
+  return secao('estoque', 'Estoque e lista de compras',
+    el('div', { class: 'resumo-areas resumo-reposicao' },
+      cartao('acabou', 'Em falta', faltam, 'Comprar primeiro'),
+      cartao('acabando', 'Acabando', acabando, 'Próxima compra'),
+      cartao('', 'Tudo', estoque.length, 'Ver o estoque inteiro')),
     estoque.length ? el('div', { class: 'acao-secao' }, dobra('adicionar-estoque', 'Adicionar item', novo)) : novo,
-    filtravel('estoque', 'Buscar no estoque', opcoes, linhas, 'grade-estoque', 'Os itens cadastrados aparecem aqui.', 'Nenhum item corresponde à busca.'));
+    filtravel('estoque', 'Buscar no estoque', opcoes, linhas, 'grade-estoque', 'Os itens cadastrados aparecem aqui.', 'Nenhum item neste filtro.'));
 }
-
 function avisosDeCasa(d) {
   const a = d.avisos?.find((o) => o.chave === 'mercado');
   if (!a) return null;
@@ -1107,15 +1101,14 @@ function resumoCasa(d) {
     resumoArea('casa/estoque','Estoque completo',qtd(l,'produto','produtos'),'Cadastro e situação dos itens'),
     resumoArea('casa/precos','Preços encontrados',qtd(comPreco,'registro','registros'),qtd(p,'monitoramento','monitoramentos')+' no total'),
     resumoArea('casa/ofertas','Ofertas locais',qtd(o?.ofertas,'oferta','ofertas'),'Validade conforme encarte e origem'),
-    resumoArea('casa/faturas','Pedidos de faturas',qtd(f?.faltando,'pedido','pedidos'),'Contas a solicitar ou acompanhar'),
-    resumoArea('casa/faturas','Faturas recebidas',qtd(f?.recebidas,'fatura','faturas'),'Recebimento não significa pagamento')),
+    resumoArea('dinheiro/contas','Pedidos de faturas',qtd(f?.faltando,'pedido','pedidos'),'Contas a solicitar ou acompanhar'),
+    resumoArea('dinheiro/contas','Faturas recebidas',qtd(f?.recebidas,'fatura','faturas'),'Recebimento não significa pagamento')),
     secao('prioridades-casa','Próximas reposições',
       repor?.length?lista([...repor].sort(ordemDaCasa).slice(0,6).map(i=>el('div',{class:'item linha'},el('div',{},el('strong',{},i.nome),el('p',{class:'suave'},i.marca||'')),etiqueta(i.estado==='acabou'?'Em falta':'Acabando','aviso')))):
         vazio(Array.isArray(l)?'Nenhum produto marcado para reposição.':'Estoque indisponível.'),
       el('div',{class:'botoes'},atalho('casa/lista','Abrir lista de compras','bt on'),atalho('casa/estoque','Gerenciar estoque','bt'), atalho('casa/carrinho','Abrir carrinho','bt'))),
     secao('registros-casa','Outros registros',el('div',{class:'resumo-areas'},
-      resumoArea('casa/compras','Histórico de compras',qtd(d.maisCompra,'produto','produtos'),'Itens de notas fiscais · últimos 90 dias'),
-      resumoArea('casa/bem-estar','Bem-estar',numeroDisponivel(d.bemEstar?.aguaMl)?d.bemEstar.aguaMl.toLocaleString('pt-BR')+' ml':'Não disponível','Água e refeições registradas hoje')))];
+      resumoArea('casa/compras','Histórico de compras',qtd(d.maisCompra,'produto','produtos'),'Itens de notas fiscais · últimos 90 dias')))];
 }
 function abaCasa(d, parte, id) {
   const x = d.dia || {}, estoque = x.estoque || [], precos = x.precos || [];
@@ -1124,7 +1117,7 @@ function abaCasa(d, parte, id) {
   const pagina = parte || 'resumo';
   const pedidos = casa ? (casa.faltando || []).length + (casa.recebidas || []).length : 0;
   const nav = subsecoes('casa', pagina, [['resumo','Visão geral'], 
-    ['faturas', 'Faturas da casa', pedidos], ['estoque', 'Estoque e lista', estoque.filter(estoqueEmFalta).length], ['ofertas', 'Ofertas locais'], ['carrinho', 'Carrinho'], ['encomendas', 'Encomendas'], ['compras', 'Histórico'], ['bem-estar','Bem-estar']]);
+    ['estoque', 'Estoque e lista', estoque.filter(estoqueEmFalta).length], ['ofertas', 'Ofertas locais'], ['carrinho', 'Carrinho'], ['encomendas', 'Encomendas'], ['compras', 'Histórico']]);
   nav.classList.add('casa-nav');
   const o = [cabecalho('Casa','Estoque, reposição, contas domésticas e compras.'), nav];
   if (pagina === 'resumo') return [...o,...resumoCasa(d)];
@@ -1143,8 +1136,12 @@ function abaCasa(d, parte, id) {
   if (pagina === 'ofertas') return [...o, ofertasDaCasa(local, avisosDeCasa(d))];
   if (pagina === 'precos') return [...o, precosDaCasa(estoque, precos, avisosDeCasa(d))];
   if (pagina === 'faturas') return [...o, faturasDaCasa(casa)];
-  if (pagina === 'lista') return [...o, listaDaCasa(estoque, local.ofertas, precos)];
-  o.push(el('div', { class: 'botoes' }, atalho('casa/lista', 'Lista para levar ao mercado', 'bt'), atalho('casa/precos', 'Preços online', 'bt')), estoqueDaCasa(estoque, precos));
+  // #casa/lista abre já filtrada para repor; #casa/estoque mostra tudo
+  if (rascunhos.get('casa-pagina') !== pagina) {
+    rascunhos.set('casa-pagina', pagina);
+    rascunhos.set('estoque-filtro', pagina === 'lista' ? 'repor' : '');
+  }
+  o.push(el('div', { class: 'botoes' }, atalho('casa/precos', 'Preços online', 'bt')), estoqueDaCasa(estoque, precos, local.ofertas));
   return o;
 }
 
@@ -2435,16 +2432,19 @@ function conexaoDoMercadoLivre() {
 
 function abaIntegracoes(d) {
   const linhas = (d.integracoes || []).map((i) => el('article', { class: 'item' },
-    el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.nome), etiqueta(i.estado, i.falhou ? 'aviso' : 'neutro')),
+    el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.nome), etiqueta(i.teste?.ok === false ? 'Com erro' : i.estado, i.falhou || i.teste?.ok === false ? 'aviso' : i.teste?.ok ? 'bom' : 'neutro')),
     el('p', { class: 'suave' }, [i.capacidade, i.ultimoRecebido ? 'Último evento recebido ' + quandoLeitura(i.ultimoRecebido) : '',
-      i.em ? (i.ultimoRecebido ? 'Último encaminhamento ' : 'Último sucesso ') + quandoLeitura(i.em) : '', i.falhou ? 'Falha na última tentativa' : ''].filter(Boolean).join(' · '))));
+      i.em ? (i.ultimoRecebido ? 'Último encaminhamento ' : 'Último sucesso ') + quandoLeitura(i.em) : '', i.falhou ? 'Falha na última tentativa' : ''].filter(Boolean).join(' · ')),
+    i.teste ? el('p', { class: i.teste.ok ? 'suave' : 'aviso' }, i.teste.ok ? 'Teste deu certo ' + quandoLeitura(i.teste.em) : 'Último erro ' + quandoLeitura(i.teste.em) + ': ' + i.teste.erro) : null,
+    !i.teste?.ok && i.teste?.sucesso ? el('p', { class: 'suave' }, 'Último sucesso ' + quandoLeitura(i.teste.sucesso)) : null,
+    i.testavel ? el('div', { class: 'botoes' }, botao('Testar', { nome: i.nome }, { rota: '/api/integracoes/testar', rotuloLongo: 'Testar ' + i.nome })) : null));
   return secao('integracoes', 'Integrações', linhas.length ? lista(linhas) : vazio('Não há leitura disponível.'), conexaoDoMercadoLivre(),
-    dobra('integracoes-google', 'Autorizar ou revogar Google no S20',
-      el('p', { class: 'suave' }, 'Use a cópia ativa da ponte no S20 com PONTE_SENHA configurada.'),
+    dobra('integracoes-google', 'Autorizar ou cancelar o Google',
+      el('p', { class: 'suave' }, 'É feito no próprio celular do robô, com o seu login. Comandos para quem for fazer:'),
       el('code', {}, 'node google.js autorizar'), el('br'), el('code', {}, 'node google.js revogar')));
 }
 
-const ROTA_LEGIVEL = { '/api/login': 'Entrada no painel', '/api/sair': 'Saída do painel', '/api/reautenticar': 'Confirmação de senha', '/api/acao': 'Ação no painel', '/api/conversas': 'Atendimento', '/api/notificacoes': 'Notificações', '/api/senha': 'Troca de senha', '/api/chat': 'Chat', '/api/acesso-remoto/desligar': 'Desligar acesso de fora' };
+const ROTA_LEGIVEL = { '/api/login': 'Entrada no painel', '/api/sair': 'Saída do painel', '/api/reautenticar': 'Confirmação de senha', '/api/acao': 'Ação no painel', '/api/conversas': 'Atendimento', '/api/notificacoes': 'Notificações', '/api/integracoes/testar': 'Teste de integração', '/api/senha': 'Troca de senha', '/api/chat': 'Chat', '/api/acesso-remoto/desligar': 'Desligar acesso de fora' };
 const resultadoLegivel = (n) => (n < 400 ? 'deu certo' : n === 401 ? 'senha recusada' : n === 403 ? 'sem permissão' : n === 429 ? 'muitas tentativas' : n < 500 ? 'recusado' : 'erro');
 function abaAuditoria(d) {
   const linhas = (d.auditoria || []).map((i) => ({
@@ -2550,9 +2550,12 @@ function abaAutorizacoes(d) {
       'Nenhuma autorização registrada.', 'Nenhuma autorização corresponde aos filtros.'));
 }
 
+const ROTINA_COM_PROBLEMA = new Set(['falhou', 'tempo excedido', 'interrompida', 'dependência indisponível']);
 function abaRobo(d, parte) {
-  const o = [cabecalho('Robô'), subsecoes('robo', parte || 'conexao', [['conexao', 'Visão geral'], ['preferencias', 'Preferências'], ['diagnostico', 'Diagnóstico'], ['desempenho','Desempenho'], ['notificacoes','Notificações'], ['integracoes','Integrações'], ['auditoria','Auditoria'], ['autorizacoes','Autorizações'], ['memoria','Memória']])];
-  if (parte === 'preferencias') return [...o, secao('tema', 'Aparência', botaoTema()), preferenciasRobo(d)];
+  const grupo = !parte || ['diagnostico', 'desempenho', 'auditoria', 'autorizacoes', 'memoria'].includes(parte) ? 'conexao' : parte === 'notificacoes' ? 'preferencias' : parte;
+  const voltar = parte && parte !== grupo ? el('div', { class: 'botoes' }, atalho('robo/' + grupo, grupo === 'conexao' ? '‹ Saúde do robô' : '‹ Avisos e preferências', 'bt')) : null;
+  const o = [cabecalho('Robô'), subsecoes('robo', grupo, [['conexao', 'Saúde do robô'], ['preferencias', 'Avisos e preferências'], ['integracoes', 'Integrações']]), voltar];
+  if (parte === 'preferencias') return [...o, el('div', { class: 'botoes' }, atalho('robo/notificacoes', 'Ver os avisos já enviados', 'bt')), secao('tema', 'Aparência', botaoTema()), preferenciasRobo(d)];
   if (parte === 'diagnostico') return [...o, diagnosticoRobo(d)];
   if (parte === 'desempenho') return [...o, ...[].concat(desempenhoRobo(d))];
   if (parte === 'notificacoes') return [...o, ...[].concat(centralNotificacoes(d))];
@@ -2582,10 +2585,21 @@ function abaRobo(d, parte) {
       atalho('robo/preferencias', [icone('⚙︎'), el('span', {}, el('strong', {}, 'Preferências'), el('span', { class: 'suave' }, 'Mensagens no chat e tipos de aviso')), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho'),
       atalho('robo/diagnostico', [icone('↻'), el('span', {}, el('strong', {}, 'Diagnóstico'), el('span', { class: 'suave' }, 'Estado dos processos e registros')), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho')),
     dobra('manutencao', 'Manutenção', el('div', { class: 'botoes' }, botaoReiniciar(), ia ? botao(ia.modo === 'deepseek' ? 'Voltar para o Claude' : 'Usar só o DeepSeek', { modo: ia.modo === 'deepseek' ? 'auto' : 'deepseek' }, { rota: '/api/ia' }) : null))));
-  if (d.rotinas?.length) o.push(secao('rotinas', 'Rotinas automáticas', lista(d.rotinas.map((r) =>
-    el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, r.nome), etiqueta(r.situacao || 'Programada', 'neutro')),
+  if (d.rotinas?.length) {
+    const linha = (r) => el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, r.nome), etiqueta(r.situacao || 'Programada', ROTINA_COM_PROBLEMA.has(r.situacao) ? 'aviso' : 'neutro')),
       r.ultima ? el('p', { class: 'suave' }, 'Última execução ' + new Date(r.ultima).toLocaleString('pt-BR')) : null,
-      r.proxima && r.situacao !== 'executando' ? el('p', { class: 'suave' }, 'Próxima ' + new Date(r.proxima).toLocaleString('pt-BR')) : null)))));
+      r.proxima && r.situacao !== 'executando' ? el('p', { class: 'suave' }, 'Próxima ' + new Date(r.proxima).toLocaleString('pt-BR')) : null);
+    const comProblema = d.rotinas.filter((r) => ROTINA_COM_PROBLEMA.has(r.situacao));
+    o.push(secao('rotinas', 'Rotinas automáticas', comProblema.length ? lista(comProblema.map(linha)) : el('p', { class: 'suave' }, 'Todas funcionando.'),
+      dobra('rotinas-todas', 'Ver todas as rotinas (' + d.rotinas.length + ')', lista(d.rotinas.map(linha)))));
+  }
+  const mais = (destino, nome, explica) => atalho(destino, [el('span', {}, el('strong', {}, nome), el('span', { class: 'suave' }, explica)), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho-hoje');
+  o.push(secao('mais', 'Mais detalhes', el('div', { class: 'lista robo-atalhos' },
+    mais('robo/diagnostico', 'Diagnóstico', 'O que está ligado agora e os últimos erros'),
+    mais('robo/desempenho', 'Desempenho', 'Quanto tempo o robô leva para responder'),
+    mais('robo/auditoria', 'Registro do painel', 'Tudo o que foi feito aqui e quando'),
+    mais('robo/autorizacoes', 'Autorizações', 'O que ainda espera o seu "sim" e o que você já autorizou'),
+    mais('robo/memoria', 'Memória', 'Preferências suas que o robô guarda para lembrar nas próximas conversas'))));
   o.push(cartaoSenha());
   o.push(el('div',{class:'cartao'},el('h3',{},'Acesso externo'),
     el('p',{class:'suave'},acessoRemotoAtivo?'Ligado por HTTPS. Você pode interromper novas solicitações externas agora.':'Desligado no painel local. A ativação só pode ser feita no S20.'),
@@ -3019,6 +3033,7 @@ function dinheiroComAtalhos(d, parte, id) {
   }
   // a conferência fica em Contas, depois do que ainda vai vencer
   if (d.dia?.contas?.anteriores?.length) secoes.get('contas').push(conferirMeses(d.dia.contas));
+  if (d.dia?.contasCasa) secoes.get('contas').push(dobra('contas-faturas-casa', 'Faturas da casa (pedir e acompanhar)', faturasDaCasa(d.dia.contasCasa)));
   const secoesAtivas = secoes.get(atual);
   const conteudo = atual === 'projecao' ? [telaProjecao(d.dia && d.dia.projecao),fontesFinanceiras(d)] : atual === 'resumo' ? visaoDinheiro(d, secoesAtivas)
     : atual === 'financiamentos' ? telaFinanciamentos(d) : [...(secoesAtivas.length ? secoesAtivas : [el('p', { class: 'estado-vazio' }, 'Nenhum dado disponível nesta seção.')]), ...(['banco','cartoes'].includes(atual) ? [fontesFinanceiras(d)] : [])];

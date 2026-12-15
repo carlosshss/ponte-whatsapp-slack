@@ -25,7 +25,7 @@ function conferirSenha(senha, reg) {
 }
 
 const fluxo = require('./fluxo');
-function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, aparelho = null, filaPublicacao = null, integracoes = () => [], statusEstado = () => ({ gravavel: true }), memoria = null, cancelarTarefa = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], remoto = null, totp = process.env.PONTE_PAINEL_TOTP, intervaloBanco = 10 * 60000 }) {
+function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, aparelho = null, filaPublicacao = null, integracoes = () => [], statusEstado = () => ({ gravavel: true }), memoria = null, cancelarTarefa = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], remoto = null, totp = process.env.PONTE_PAINEL_TOTP, intervaloBanco = 10 * 60000 }) {
   if (remoto && (host !== '127.0.0.1' || [8022,3999].includes(Number(porta)))) throw Error('Painel remoto exige origem 127.0.0.1.');
   const acessoRemoto = remoto ? require('./painel-acesso-remoto').criarAcessoRemoto({config:remoto}) : null;
   const chaveRemota = acessoRemoto ? require('./painel-acesso-remoto').criarChaveRemota(base) : null;
@@ -825,6 +825,14 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       if (!r || !r.ok) return json(res, 400, { erro: (r && r.texto) || 'pedido inválido' });
       log(`painel: melhoria ${String(c.acao)} ${Number(c.id) || ''}`);
       return json(res, 200, r);
+    }
+    if (url.pathname === '/api/integracoes/testar' && req.method === 'POST') {
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      if (!testarIntegracao) return json(res, 503, { erro: 'indisponível' });
+      let c; try { c = await lerCorpo(req); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      const r = await testarIntegracao(String(c?.nome || '').slice(0, 60));
+      if (!r) return json(res, 400, { erro: 'essa integração não tem teste' });
+      return json(res, 200, { ok: true, texto: r.ok ? 'Teste deu certo.' : 'Não funcionou: ' + r.erro });
     }
     if (url.pathname === '/api/acao' && req.method === 'POST') {
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
