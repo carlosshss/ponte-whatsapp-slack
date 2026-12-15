@@ -99,7 +99,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
         await p.ir(url);
         return conferir();
       },
-      html: () => p.html(), url: () => p.url(), conferir,
+      html: () => p.html(), url: () => p.url(), conferir, textoDe: (sel) => p.textoDe(sel),
       async clicar(seletores, { autorizado = ()=>true, rotuloExato = null } = {}) {
         for (const sel of [].concat(seletores)) {
           sinal.throwIfAborted();
@@ -127,13 +127,24 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     return comPagina(loja, { sinal }, async (p) => {
       const bloqueio = await p.ir(LOJAS[loja].busca(q));
       if (bloqueio) return { loja, ofertas: [], bloqueio };
-      const url = await p.url();
-      const ofertas = extrairOfertas(await p.html(), url).map(o => {
-        let link; try { link = new URL(o.link, url).href; } catch { return null; }
-        if (!urlPermitida(loja, link, { hostsExtras }) || idExterno(link)?.loja !== loja) return null;
-        return { ...normalizar(loja)({ ...o, link }), disponivel: o.disponivel ?? null };
-      }).filter(o => o?.preco);
-      return { loja, ofertas, bloqueio: null };
+      const montar = async () => {
+        const url = await p.url();
+        const ofertas = extrairOfertas(await p.html(), url).map(o => {
+          let link; try { link = new URL(o.link, url).href; } catch { return null; }
+          if (!urlPermitida(loja, link, { hostsExtras }) || idExterno(link)?.loja !== loja) return null;
+          return { ...normalizar(loja)({ ...o, link }), disponivel: o.disponivel ?? null };
+        }).filter(o => o?.preco);
+        return { loja, ofertas, bloqueio: null };
+      };
+      let r = await montar();
+      // A página de busca do ML e a SPA da Shopee montam depois do domcontentloaded.
+      for (let i = 0; i < 15 && !r.ofertas.length; i++) {
+        await new Promise((ok) => setTimeout(ok, 400));
+        const b = await p.conferir();
+        if (b) return { loja, ofertas: [], bloqueio: b };
+        r = await montar();
+      }
+      return r;
     });
   }
 
@@ -231,11 +242,15 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     if (!LOJAS[loja].verificar) return { loja, estado: 'indisponibilidade_temporaria', motivo: 'sem_pagina_de_verificacao', verificadoEm: agora() };
     try {
       const r = await comPagina(loja, { exigeSessao: true, sinal }, async (p) => {
-        const bloqueio = await p.ir(LOJAS[loja].verificar);
+        await p.ir(LOJAS[loja].verificar);
+        await new Promise((ok) => setTimeout(ok, 1500));
+        const bloqueio = await p.conferir();
         if (bloqueio) return { loja, bloqueio, estado: bloqueio.tipo === 'login' ? 'sessao_expirada' : ['captcha', 'mfa'].includes(bloqueio.tipo) ? 'verificacao_humana_necessaria' : 'acesso_restrito' };
         const html = await p.html();
-        if (/Hubo un error accediendo|web-risk-verification|verifica[cç][aã]o de seguran[cç]a/i.test(html)) return { loja, estado: 'verificacao_humana_necessaria', motivo: 'pagina_de_seguranca' };
-        if (!MARCA_CONTA[loja].test(html)) return { loja, estado: 'aguardando_autenticacao', motivo: 'pagina_sem_marca_de_conta' };
+        const texto = (await p.textoDe('body')) || '';
+        if (/Hubo un error accediendo|web-risk-verification|verifica[cç][aã]o de seguran[cç]a/i.test(html + ' ' + texto)) return { loja, estado: 'verificacao_humana_necessaria', motivo: 'pagina_de_seguranca' };
+        const marca = loja === 'shopee' ? (/\bCarrinho\b/i.test(texto) && !/\bEntrar\b/i.test(texto)) : (MARCA_CONTA[loja].test(html) || MARCA_CONTA[loja].test(texto));
+        if (!marca) return { loja, estado: 'aguardando_autenticacao', motivo: 'pagina_sem_marca_de_conta' };
         return { loja, estado: 'autenticado_verificado', evidencia: 'pagina_autenticada' };
       });
       return { ...r, verificadoEm: agora() };
@@ -247,13 +262,16 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
   return { pesquisar, lerAnuncio, adicionarAoCarrinho, lerCarrinho, prepararCheckout, adicionarVerificado, verificarSessao };
 }
 
+/** UA do próprio Chrome (não HeadlessChrome): o ML bloqueia o UA padrão do headless; CAPTCHA continua sendo bloqueio. */
+const UA_NAVEGADOR = process.env.PONTE_UA_NAVEGADOR || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
 /** Driver real: Chromium pelo puppeteer-core, um contexto novo por operação, só recursos da própria loja, sem imagens. */
 function lancarPuppeteer({ executavel = process.env.NAVEGADOR || (process.env.PREFIX ? process.env.PREFIX + '/bin/chromium-browser' : 'chromium-browser'), argumentos = [] } = {}) {
   return async ({ loja, cookies, permitir, sinal }) => {
     const puppeteer = require('puppeteer-core');
     sinal?.throwIfAborted();
     const navegador = await puppeteer.launch({ executablePath: executavel, headless: 'new', timeout: 20000,
-      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--hide-scrollbars', ...argumentos] });
+      ignoreDefaultArgs: ['--enable-automation'],
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--hide-scrollbars', '--user-agent=' + UA_NAVEGADOR, ...argumentos] });
     let fechando;
     const fechar = () => (fechando ||= navegador.close().catch(() => {}));
     const aoAbortar = () => { void fechar(); };
