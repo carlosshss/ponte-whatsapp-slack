@@ -14,7 +14,7 @@ const { LOJAS, urlPermitida, detectarBloqueio } = require('./lojas');
 const { extrairOfertas } = require('./extrair');
 const pedidosLoja=require('./pedidos');
 const cuponsLoja=require('./cupons');
-const {cepValido,extrairFrete,validarContratoResumo,normalizarResumo,validarContratoFrete,normalizarFreteDinamico}=require('./condicoes');
+const {cepValido,extrairFrete,validarContratoResumo,normalizarResumo,validarContratoFrete,normalizarFreteDinamico,normalizarPagamento}=require('./condicoes');
 const { validarContrato, normalizarLinhas, assinaturaLinhas } = require('./inventario');
 const sessao = require('./sessao');
 const { normalizarOferta, idExterno } = require('../compras-normalizacao');
@@ -352,7 +352,8 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       const homologado=!spec&&cfg.condicoesHomologadas===true&&resumo.conciliado;
       const destinoConfirmado=!!cepValido(cep)&&cepValido(r2.cepDestino)===cepValido(cep);
       return {loja,situacao:homologado?'conciliado':'candidato',homologado,resumo,em:agora(),
-        ...(paraComparacao||incluirInventario?{destinoConfirmado,linhas:homologado&&(incluirInventario||destinoConfirmado)?linhas:null}:{})};
+        ...(paraComparacao||incluirInventario?{destinoConfirmado,linhas:homologado&&(incluirInventario||destinoConfirmado)?linhas:null}:{}),
+        pagamentos:homologado?normalizarPagamento(r2):null};
     });
   }
 
@@ -606,7 +607,7 @@ function interfaceDaPagina(pagina) {
         },spec).catch(()=>null),
         lerResumo: async spec=>pagina.evaluate(s=>{
           const r={};
-          for(const k of ['subtotal','frete','taxas','desconto','cashback','total','cupom','cepDestino']){
+          for(const k of ['subtotal','frete','taxas','desconto','cashback','total','cupom','cepDestino','pixTotal','cartaoTotal','parceladoTotal','parcelas']){
             if(typeof s[k]!=='string'){r[k]=null;continue;}
             const ns=[...document.querySelectorAll(s[k])].filter(n=>n.getClientRects().length>0);
             r[k]=ns.length===1?(ns[0].innerText||'').trim():null;
