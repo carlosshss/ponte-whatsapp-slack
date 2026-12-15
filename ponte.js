@@ -2470,6 +2470,7 @@ async function iniciarSlack() {
       }),
       compras,
       agenda: { listar: () => compromissos?.agendaPainel() || [], silencio: () => compromissos?.silencioPainel(), acao: (c) => compromissos?.acaoPainel(c) },
+      aspirador: require('./robo-aspirador').padrao({ avisar: (x) => (avisos && avisos.pronto() ? avisos.enviar(x, undefined, { imediato: true }) : null), log }), // aba Aspirador: o mesmo robô dos comandos do WhatsApp
       tiposAvisos: require('./avisos').TIPOS,
       entregaAvisos: () => avisos?.resumoEntrega() || null,
       moverNotificacao: (id, acao) => avisos?.moverNotificacao(id, acao) || false,

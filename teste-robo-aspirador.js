@@ -263,3 +263,145 @@ test('aspirador: cômodo desconhecido, robô fora da base e bateria baixa não c
     assert.deepEqual(f.comodosLimpos, []);
   } finally { await f.fechar(); }
 });
+
+// ---------- aba Aspirador do painel (rotas /api/aspirador) contra o robô FALSO ----------
+const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+async function painelAspirador(aspirador) {
+  const { once } = require('node:events');
+  const { criarPainel, hashSenha } = require('./painel');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-asp-'));
+  fs.writeFileSync(path.join(base, 'painel-senha.json'), JSON.stringify(hashSenha('senha-de-teste-123')));
+  const srv = criarPainel({ base, estado: {}, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas: null, tiposAvisos: {}, host: '127.0.0.1', porta: 0, aspirador }).iniciar();
+  if (!srv.listening) await once(srv, 'listening');
+  const url = 'http://127.0.0.1:' + srv.address().port;
+  const r = await fetch(url + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ senha: 'senha-de-teste-123' }) });
+  const cookie = String(r.headers.get('set-cookie')).split(';')[0];
+  const { csrf } = await fetch(url + '/api/sessao', { headers: { cookie } }).then((x) => x.json());
+  const ler = async (p) => { const x = await fetch(url + p, { headers: { cookie } }); return { status: x.status, corpo: await x.json(), bruto: x }; };
+  const mandar = async (corpo, { semCsrf = false } = {}) => {
+    const x = await fetch(url + '/api/aspirador', { method: 'POST', headers: { cookie, 'content-type': 'application/json', ...(semCsrf ? {} : { 'x-csrf': csrf }) }, body: JSON.stringify(corpo) });
+    return { status: x.status, corpo: await x.json() };
+  };
+  return { url, ler, mandar, fechar: () => { srv.close(); fs.rmSync(base, { recursive: true, force: true }); } };
+}
+
+test('aspirador no painel: estado, mapa, validação rigorosa, confirmação, ajustes e plano com troca de pano pelo robô falso', async () => {
+  const f = await roboFalso().iniciar();
+  const pasta = pastaRobo(f.porta);
+  fs.writeFileSync(path.join(pasta, 'mapa.json'), JSON.stringify({ trocaPanoACada: 2, terminarNaBase: true, imagemPng: PNG_1X1,
+    comodos: COMODOS.map(([nome, id]) => ({ nome, id, passadas: nome === 'Sala' ? 3 : 1, incluido: nome !== 'Fundos', limites: nome === 'Sala' ? '[0.1,0.2,0.5,0.6]' : nome === 'Quarto' ? '[0.9,0.1,0.2,0.3]' : null })) }));
+  const r = robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS });
+  const p = await painelAspirador(r);
+  try {
+    assert.equal((await fetch(p.url + '/api/aspirador')).status, 401, 'sem sessão não entra');
+    const g = await p.ler('/api/aspirador?mapa=1');
+    assert.equal(g.status, 200);
+    assert.equal(g.corpo.configurado, true);
+    assert.deepEqual(g.corpo.comodos.map((c) => [c.nome, c.passadas, c.incluido]), COMODOS.map(([n]) => [n, n === 'Sala' ? 3 : 1, n !== 'Fundos']));
+    assert.deepEqual(g.corpo.padroes, { panoACada: 2, terminarNaBase: true });
+    assert.equal(g.corpo.mapa.imagem, 'data:image/png;base64,' + PNG_1X1);
+    assert.deepEqual(g.corpo.mapa.comodos.find((c) => c.nome === 'Sala').limites, [0.1, 0.2, 0.5, 0.6]);
+    assert.equal(g.corpo.mapa.comodos.find((c) => c.nome === 'Quarto').limites, null, 'retângulo invertido não vira planta inventada');
+    assert.equal((await p.ler('/api/aspirador')).corpo.mapa, undefined, 'a planta só vem quando pedida');
+    const e = await p.ler('/api/aspirador/estado');
+    assert.equal(e.corpo.estado.ok, true, JSON.stringify(e.corpo));
+    assert.equal(e.corpo.estado.bateria, 100);
+    assert.equal(e.corpo.estado.estadoTexto, 'Carregado na base');
+    assert.equal(e.corpo.estado.ajustes.agua, 'media');
+    for (const x of [g, e]) { const t = JSON.stringify(x.corpo); assert.ok(!t.includes(CHAVE) && !t.includes(ID) && !t.includes('127.0.0.1') && !/"ip"/.test(t), 'sem chave, id ou IP: ' + t.slice(0, 200)); }
+
+    // validação: só ações, cômodos e valores da lista; nada a mais no corpo
+    assert.equal((await p.mandar({ acao: 'pausar' }, { semCsrf: true })).status, 403);
+    const invalidos = [
+      { acao: 'explodir' }, { acao: 'base', ip: '1.2.3.4', confirmado: true }, { acao: 'plano', itens: [{ comodo: 'Cozinha', passadas: 1 }], confirmado: true },
+      { acao: 'plano', itens: [{ comodo: 'sala', passadas: 1 }], confirmado: true }, { acao: 'plano', itens: [{ comodo: 'Sala', passadas: 6 }], confirmado: true },
+      { acao: 'plano', itens: [{ comodo: 'Sala', passadas: 0 }], confirmado: true }, { acao: 'plano', itens: [{ comodo: 'Sala', passadas: '2' }], confirmado: true },
+      { acao: 'plano', itens: [{ comodo: 'Sala', passadas: 1 }, { comodo: 'Sala', passadas: 2 }], confirmado: true }, { acao: 'plano', itens: [], confirmado: true },
+      { acao: 'plano', itens: [{ comodo: 'Sala', passadas: 1, id: 3 }], confirmado: true }, { acao: 'plano', itens: [{ comodo: 'Sala', passadas: 1 }], panoACada: 21, confirmado: true },
+      { acao: 'plano', itens: [{ comodo: 'Sala', passadas: 1 }], succao: 'turbo', confirmado: true }, { acao: 'ajustar', volume: 101 }, { acao: 'ajustar', volume: 5.5 },
+      { acao: 'ajustar', succao: 'turbo' }, { acao: 'ajustar', naoPerturbe: 'sim' }, { acao: 'ajustar' }, { acao: 'localizar', confirmado: 'sim' },
+    ];
+    for (const c of invalidos) assert.equal((await p.mandar(c)).status, 400, JSON.stringify(c));
+    // o que mexe no robô só vai com a confirmação da tela
+    for (const acao of ['localizar', 'base', 'iniciar', 'retomar']) {
+      const x = await p.mandar({ acao });
+      assert.equal(x.status, 400, acao); assert.equal(x.corpo.codigo, 'confirmar', acao);
+    }
+    assert.equal(f.localizou, undefined, 'sem confirmação nada chegou ao robô');
+    assert.equal(f.recebidos.length, 0, 'nenhum comando foi mandado ao robô até aqui');
+    const loc = await p.mandar({ acao: 'localizar', confirmado: true });
+    assert.equal(loc.status, 200, JSON.stringify(loc.corpo)); assert.equal(f.localizou, true);
+    const aj = await p.mandar({ acao: 'ajustar', succao: 'alta', volume: 40, panoY: false });
+    assert.equal(aj.status, 200, JSON.stringify(aj.corpo));
+    assert.equal(f.dps[14], 'strong'); assert.equal(f.dps[112], 40); assert.equal(f.dps[113], false);
+    assert.equal(aj.corpo.estado.ajustes.succao, 'alta', 'a resposta traz o estado confirmado pelo robô');
+    assert.doesNotMatch(aj.corpo.texto, /\*/, 'sem marcação do WhatsApp no painel');
+    const pausar = await p.mandar({ acao: 'pausar' });
+    assert.equal(pausar.status, 409, 'nada para pausar: o robô respondeu, não é erro do painel');
+    assert.match(pausar.corpo.erro, /Nada para pausar/);
+
+    // plano: na ordem da tela, troca de pano a cada cômodo e "Já troquei" pelo painel
+    const pl = await p.mandar({ acao: 'plano', itens: [{ comodo: 'Corredor', passadas: 1 }, { comodo: 'Sala', passadas: 1 }], panoACada: 1, terminarNaBase: true, confirmado: true });
+    assert.equal(pl.status, 200, JSON.stringify(pl.corpo));
+    assert.match(pl.corpo.texto, /1\) Corredor ×1 → 2\) Sala ×1/);
+    assert.equal((await p.mandar({ acao: 'plano', itens: [{ comodo: 'Quarto', passadas: 1 }], confirmado: true })).status, 409, 'não começa dois planos');
+    assert.ok(await esperarAte(async () => (await p.ler('/api/aspirador')).corpo.plano.situacao === 'esperando-pano', 8000), 'esperou a troca do pano');
+    const vista = (await p.ler('/api/aspirador')).corpo.plano;
+    assert.deepEqual(vista.itens.map((i) => [i.comodo, i.situacao]), [['Corredor', 'concluido'], ['Sala', 'aguardando']]);
+    assert.ok(vista.mensagens.length && vista.mensagens.every((m) => !m.texto.includes('*')));
+    assert.deepEqual(f.comodosLimpos, [7], 'espera o dono antes do próximo cômodo');
+    assert.equal((await p.mandar({ acao: 'continuar' })).status, 200);
+    assert.ok(await esperarAte(async () => (await p.ler('/api/aspirador')).corpo.plano.situacao === 'concluido', 8000));
+    assert.deepEqual(f.comodosLimpos, [7, 1]);
+    assert.equal((await p.mandar({ acao: 'continuar' })).status, 409, 'sem plano esperando, "Já troquei" não faz nada');
+  } finally { await r.cancelar(); p.fechar(); await f.fechar(); }
+});
+
+test('aspirador no painel: robô ocupado pelo programa do notebook responde "ocupado" sem laço; uma ação de cada vez', async () => {
+  const f = await roboFalso().iniciar();
+  const portaUdp = await portaLivreUdp();
+  const parar = anunciar(portaUdp, '127.0.0.1');
+  const app = net.connect(f.porta, '127.0.0.1');          // o "programa do notebook" segurando a conexão
+  await new Promise((ok) => app.once('connect', ok));
+  const p = await painelAspirador(robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: portaUdp, tempos: TEMPOS }));
+  try {
+    const antes = f.conexoes;
+    const e = await p.ler('/api/aspirador/estado');
+    assert.equal(e.corpo.estado.ok, false);
+    assert.equal(e.corpo.estado.motivo, 'ocupado');
+    assert.match(e.corpo.estado.texto, /notebook/);
+    assert.ok(f.conexoes - antes <= 2, `tentou ${f.conexoes - antes} vezes`);
+    const b = await p.mandar({ acao: 'base', confirmado: true });
+    assert.equal(b.status, 409);
+    assert.equal(b.corpo.motivo, 'ocupado');
+    assert.equal((await p.ler('/api/aspirador')).corpo.estado.motivo, 'ocupado', 'a tela continua mostrando "ocupado"');
+    assert.ok(f.conexoes - antes <= 4, `tentou ${f.conexoes - antes} vezes`);
+  } finally { app.destroy(); parar(); p.fechar(); await f.fechar(); }
+
+  // uma ação de cada vez pelo painel (a segunda não entra na fila nem é repetida)
+  let soltar;
+  const lento = { configurado: () => true, comodos: () => [], mapa: () => null, planoAtual: () => null, estado: async () => ({ ok: false, motivo: 'offline', texto: 'x' }),
+    acao: (nome) => new Promise((ok) => { soltar = () => ok({ ok: true, texto: nome + ' feito' }); }), continuar: () => ({ ok: false, texto: 'Não há plano.' }), cancelar: async () => ({ ok: false, texto: 'Não há plano.' }) };
+  const q = await painelAspirador(lento);
+  try {
+    const primeira = q.mandar({ acao: 'pausar' });
+    await esperarAte(() => !!soltar);
+    const segunda = await q.mandar({ acao: 'parar' });
+    assert.equal(segunda.status, 409); assert.equal(segunda.corpo.motivo, 'painel');
+    soltar();
+    assert.equal((await primeira).status, 200);
+    assert.equal((await q.mandar({ acao: 'plano', itens: [{ comodo: 'Sala', passadas: 1 }], confirmado: true })).status, 400, 'sem mapa, nenhum cômodo vale');
+  } finally { q.fechar(); }
+});
+
+test('aspirador no painel: a aba existe no menu, nas telas e não lê o robô em laço', () => {
+  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  assert.match(app, /\['aspirador', '🧹', 'Aspirador'\]/);
+  assert.ok(require('./painel-web-destinos').includes('aspirador'));
+  assert.match(app, /aspirador: abaAspirador/);
+  assert.equal((app.match(/api\('\/api\/aspirador\/estado'/g) || []).length, 1, 'uma só leitura do robô, a do botão/abertura da aba');
+  assert.match(app, /Vai mover o robô\. Confirmar\?/);
+  const css = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.css'), 'utf8');
+  assert.match(css, /\.aspirador-grade/);
+  assert.match(css, /repeat\(6, minmax\(0, 1fr\)\)/);
+});
