@@ -89,7 +89,10 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     // as contas são refeitas a cada pedido: responder "é da casa?" muda os números na hora, sem reler o banco
     const nomes = financas.nomes ? financas.nomes() : {};
     const ms = mesesAtras(4), fim = fluxo.saldosPorMes(c.trs, ms, c.saldos, nomes);
-    return { conectado: true, ...leitura, meses: fluxo.porMes(c.trs, ms, nomes).map((m, i) => ({ ...m, saldo: fim ? fim[i] : null })), assinaturas: fluxo.assinaturas(c.trs).slice(0, 12) };
+    const primeiro = new Map();
+    for (const t of c.trs) { const dia = String(t.date).slice(0, 10); if (t.contaTipo !== 'CREDIT' && t.conta && (!primeiro.has(t.conta) || dia < primeiro.get(t.conta))) primeiro.set(t.conta, dia); }
+    const parcial = [...primeiro].filter(([, dia]) => dia > ms[0] + '-07').map(([banco, desde]) => ({ banco, desde }));
+    return { conectado: true, parcial, ...leitura, meses: fluxo.porMes(c.trs, ms, nomes).map((m, i) => ({ ...m, saldo: fim ? fim[i] : null })), assinaturas: fluxo.assinaturas(c.trs).slice(0, 12) };
   }
   async function lerBanco() {
     const tentativaEm = Date.now();

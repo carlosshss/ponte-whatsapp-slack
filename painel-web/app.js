@@ -426,7 +426,10 @@ function blocoCartoes(k) {
       ? 'Fatura fechada: falta ' + reais(f.falta) + (Math.abs(Number(f.total) - Number(f.falta)) >= 0.005 ? ' de ' + reais(f.total) : '') + (f.pago ? ', pago ' + reais(f.pago) : '') + (f.fecha ? ', fechou ' + dm(f.fecha) : '') + (f.vence ? ', vence ' + dm(f.vence) : '')
       : 'Fatura de ' + (f.vence ? dm(f.vence) : '?') + ' já paga (' + reais(f.total) + ')', f.falta ? 'aviso' : 'suave') : null;
     const conf = c.conferencia;
-    const dif = conf && conf.bate === false ? el('p', { class: 'aviso' }, 'O banco mostra ' + reais(conf.faturaAberta) + ' e as compras listadas somam ' + reais(conf.somaCompras) + ': diferença de ' + reais(Math.abs(Number(conf.diferenca) || 0)) + '.' + (Number(conf.diferenca) > 0 ? ' Parte o banco ainda não detalhou.' : ' O banco já abateu um crédito.')) : null;
+    const sem = conf ? Number(conf.diferenca) || 0 : 0;
+    const dif = conf && conf.bate === false ? el('p', { class: 'aviso' }, sem > 0
+      ? 'Dos ' + reais(conf.faturaAberta) + ' que o banco mostra, ' + reais(conf.somaCompras) + ' estão nas compras abaixo. Os outros ' + reais(sem) + ' o banco soma, mas não diz de que compra são (pode ser compra recente, anuidade ou encargo). Confira na fatura do cartão.'
+      : 'As compras abaixo somam ' + reais(conf.somaCompras) + ', mas o banco cobra só ' + reais(conf.faturaAberta) + ': ele abateu ' + reais(-sem) + ' (pode ser pagamento adiantado ou estorno).') : null;
     const qtdParcelas = Number(c.ciclos && c.ciclos.parcelas && c.ciclos.parcelas.quantidade) || 0;
     return linha(c.nome, valor, datas ? suave(datas) : null, fech, dif, qtdParcelas ? suave(quantidade(qtdParcelas, 'compra parcelada', 'compras parceladas')) : null, compras(c));
   });
@@ -478,6 +481,7 @@ function blocoBanco(b) {
   if (b.carregando) return [...o, vazio('Lendo o banco…')];
   if (b.erro) return [...o, el('p', { class: 'erro' }, 'Não consegui ler o banco agora.')];
   const ms = Array.isArray(b.meses) ? b.meses : []; if (!ms.length) return [...o,vazio('Nenhum período bancário disponível na última leitura.')];
+  if (b.parcial?.length) o.push(el('p', { class: 'aviso' }, 'Histórico parcial. ' + b.parcial.map((p) => contaOuCartao(p.banco) + ' só tem lançamentos a partir de ' + p.desde.split('-').reverse().join('/')).join('; ') + '. Antes disso, os meses não incluem essa conta.'));
   if (!ms.some((m) => m.mes === mesBanco)) mesBanco = ms[ms.length - 1].mes;
   const x = ms.find((m) => m.mes === mesBanco), atual = x === ms[ms.length - 1], s = x.saldo;
   const ln = (r, v, cl) => el('div', { class: 'linha ' + (cl || '') }, el('span', {}, r), mov(v));
@@ -547,6 +551,7 @@ function telaProjecao(p) {
 // ---------- Gastos: lista completa, filtros, totais e as pendências do WhatsApp ----------
 const GASTOS_POR_PAGINA = 10;
 const PAGINAS_GASTOS = [10, 25, 50, 100];
+const quandoFoi = (l) => l.pagaEm ? 'vence ' + diaMes(l.data) + ' · ' + (l.tipo === 'entrada' ? 'recebida' : 'paga') + ' em ' + diaMes(l.pagaEm) : 'dia ' + diaMes(l.data);
 const quandoVence = (x) => 'dia ' + diaMes(x.data) + (x.vencPadrao ? ' (padrão)' : '');
 const ORIGEM_CONTA = { anterior: 'valor do mês passado até a conta chegar', chegou: 'a conta já chegou', fixa: 'valor fixo', semBanco: 'marcada à mão, ainda não vi no banco', banco: 'visto no banco', anotada: 'anotada à mão', previsto: 'previsto' };
 const rotuloGasto = (c) => (c ? maiuscula(String(c)) : 'Sem categoria');
@@ -716,7 +721,7 @@ function conferirMeses(c) {
     el('p', { class: 'suave' }, abertas.length ? quantidade(abertas.length, 'conta sem marcar como paga.', 'contas sem marcar como pagas.') : 'Tudo marcado neste mês.'),
     abertas.length > 1 ? el('div', { class: 'botoes' }, botao('Marcar todas como pagas', { acao: 'quitarMes', mes }, { pergunta: 'Marcar as ' + abertas.length + ' contas de ' + nomeMes(mes) + ' como pagas?' })) : null,
     [['Contas', 'despesa'], ['Entradas (dinheiro que você recebe)', 'entrada']].map(([nome, tipo]) => !itens.some((l) => l.tipo === tipo) ? null : el('div', {}, el('h3', {}, nome), lista(itens.filter((l) => l.tipo === tipo).map((l) => el('div', { class: 'conta-com-acoes' },
-      linkConta(l, l.tipo === 'entrada' ? l.valor : -l.valor, 'dia ' + diaMes(l.data) + ' · ' + (l.pago ? (l.tipo === 'entrada' ? 'recebida' : 'paga') : 'em aberto')),
+      linkConta(l, l.tipo === 'entrada' ? l.valor : -l.valor, l.pagaEm ? quandoFoi(l) : 'dia ' + diaMes(l.data) + ' · ' + (l.pago ? (l.tipo === 'entrada' ? 'recebida' : 'paga') : 'em aberto')),
       botao(l.pago ? 'Desfazer' : l.tipo === 'entrada' ? 'Recebi' : 'Paguei', { acao: l.pago ? 'naoPagar' : 'pagar', id: l.n }, { classe: l.pago ? 'leve' : 'on', rotuloLongo: (l.pago ? 'Desfazer ' : 'Marcar ') + l.nome })))))));
 }
 function abaDinheiro(d) {
@@ -824,7 +829,7 @@ function abaDinheiro(d) {
     if (c.cartoes && c.aPagar.length) o.push(dobra('vaicartao', 'Alguma conta vem no cartão?', lista([...new Set(c.aPagar.map((l) => l.nome))].map((n) => el('div', { class: 'item linha' }, el('span', {}, n), botao('Vem no cartão', { acao: 'noCartao', nome: n, vai: true }, { rotuloLongo: n + ' vem no cartão' }))))));
     if (c.feitas.length) {
       o.push(dobra('feitas', 'Já pagas e recebidas (' + c.feitas.length + ')', lista(c.feitas.map((l) => el('div', { class: 'item linha' },
-        el('div', {}, l.nome, el('div', { class: 'suave' }, mov(l.tipo === 'entrada' ? l.valor : -l.valor), ' · dia ' + diaMes(l.data) + (ORIGEM[l.origem] ? ' · ' + ORIGEM[l.origem] : '') + (l.previsto ? ' (previsto ' + reais(l.previsto) + ')' : ''))), botao('Desfazer', { acao: 'naoPagar', id: l.n }, { classe: 'leve', rotuloLongo: 'Desfazer: ' + l.nome }))))));
+        el('div', {}, l.nome, el('div', { class: 'suave' }, mov(l.tipo === 'entrada' ? l.valor : -l.valor), ' · ' + quandoFoi(l) + (ORIGEM[l.origem] ? ' · ' + ORIGEM[l.origem] : '') + (l.previsto ? ' (previsto ' + reais(l.previsto) + ')' : ''))), botao('Desfazer', { acao: 'naoPagar', id: l.n }, { classe: 'leve', rotuloLongo: 'Desfazer: ' + l.nome }))))));
     }
   }
   o.push(el('h2', {}, 'Gastos'), ...blocoGastos(d));
@@ -3238,9 +3243,10 @@ function contaSelecionada(d, id) {
     if (!i) continue;
     const r=i.recorrencia, integrada=r?.protegida, entrada=situacao==='A receber'||i.tipo==='entrada';
     const origem=({energia:'Celesc',agua:'Casan',internet:'Unifique',lixo:'Coleta de lixo',financiamento_bancario:'Contrato bancário',fatura_integrada:'Fatura integrada'})[r?.integracao];
-    corpo.push(el('article', { class: 'cartao' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.nome), etiqueta(situacao, 'neutro')),
+    corpo.push(el('article', { class: 'cartao' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.nome), etiqueta(i.pagaEm ? (i.tipo === 'entrada' ? 'Recebida' : 'Paga') : situacao, 'neutro')),
       el('div',{class:'g livre'},numeroDisponivel(i.valor)?reais(i.valor):'Valor indisponível'),
-      el('p',{class:'suave'},'Vencimento: '+i.data),
+      el('p',{class:'suave'},'Vencimento: '+String(i.data).split('-').reverse().join('/')),
+      i.pagaEm ? el('p',{},(i.tipo === 'entrada' ? 'Recebida em ' : 'Paga em ')+String(i.pagaEm).split('-').reverse().join('/')+(i.doBanco ? ', conforme o lançamento do banco.' : '.')) : null,
       el('p',{class:'suave'},'Origem da obrigação: '+(origem?'Integração · '+origem:r?'Cadastro manual / importado':'Não identificada')),
       el('p',{class:'suave'},'Origem do valor: '+(ORIGEM_CONTA[i.origem]||'Não identificada')),
       el('p',{},'Recorrência: '+rotuloRecorrencia(r)+(r?.modo==='parcelada'?' · '+r.parcelaNumero+' de '+r.parcelaTotal:'')),
