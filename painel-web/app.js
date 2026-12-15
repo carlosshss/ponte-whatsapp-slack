@@ -3,7 +3,7 @@
 const raiz = document.getElementById('raiz'), recado = document.getElementById('recado');
 let atualizacaoPedida = false;
 let csrf = '', D = null, emAcao = false, acessoRemotoAtivo = false;
-const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['melhorias', '✧', 'Pedidos'], ['chat', '💬', 'Pedidos'], ['arvore', '🌳', 'Publicações'], ['robo', '⚙︎', 'Robô']];
+const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['melhorias', '✧', 'Pedidos'], ['chat', '💬', 'Conversa'], ['arvore', '🌳', 'Publicações'], ['robo', '⚙︎', 'Robô']];
 // Tema do painel: 'auto' segue o sistema; 'claro' e 'escuro' fixam a escolha do dono.
 const TEMAS = [['auto', 'Automático', '◐'], ['claro', 'Claro', '☀'], ['escuro', 'Escuro', '☾']];
 function temaSalvo() {
@@ -59,7 +59,13 @@ const reais = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL
 const MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const nomeMes = (m) => MES[Number(m.split('-')[1]) - 1];
 const diaMes = (d) => d.slice(8, 10) + '/' + d.slice(5, 7);
-const maiuscula = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const ACENTOS = { cafe: 'café', racao: 'ração', agua: 'água', salario: 'salário', tres: 'três', conferencia: 'conferência', cartao: 'cartão', saude: 'saúde', farmacia: 'farmácia', combustivel: 'combustível',
+  pao: 'pão', feijao: 'feijão', acucar: 'açúcar', oleo: 'óleo', limao: 'limão', macarrao: 'macarrão', sabao: 'sabão', higienico: 'higiênico', credito: 'crédito', debito: 'débito', reuniao: 'reunião', medico: 'médico', agencia: 'agência' };
+/** Põe o acento que faltou no que foi digitado sem ele, só na hora de mostrar. */
+const acentuar = (t) => String(t ?? '').replace(/\p{L}+/gu, (p) => { const c = ACENTOS[p.toLowerCase()]; return !c ? p : p[0] === p[0].toUpperCase() ? c[0].toUpperCase() + c.slice(1) : c; });
+/** Título de mudança sem o código interno da fila. */
+const tituloLimpo = (t) => String(t || '').replace(/^\s*[PRTM]-?\d+(\s+[RM]\d+)*\s*[:—–-]?\s*/i, '').replace(/\s*[,—–-]?\s*(merge|conflito) resolvido\b/i, '').trim() || 'Edição de código';
+const maiuscula = (s) => { const t = acentuar(s); return t.charAt(0).toUpperCase() + t.slice(1); };
 const doisDigitos = (n) => String(n).padStart(2, '0');
 /** Quando a leitura do banco foi feita: "hoje às 07:10" ou "12/12 às 07:10". */
 function quandoLeitura(em) {
@@ -328,15 +334,15 @@ function abaHoje(d, parte, id) {
   const grupos = new Map(['Prioridade', 'Dinheiro', 'Casa', 'Pedidos', 'Outros avisos'].map((titulo) => [titulo, []]));
   for (const p of d.hoje) grupos.get(grupoPendencia(p)).push(p);
   const pendencias = secao('pendencias', 'Precisa de você', n ? [...grupos].filter(([, itens]) => itens.length).map(([titulo, itens]) =>
-    el('div', { class: 'grupo-hoje' }, el('h3', {}, titulo, el('span', { class: 'suave' }, itens.length)),
+    el('div', { class: 'grupo-hoje' }, el('h3', {}, titulo, el('span', { class: 'suave' }, itens.reduce((t, p) => t + (Number((/^(\d+)\s/.exec(p.titulo || '') || [])[1]) || 1), 0))),
       lista(itens.map((p) => el('article', { class: 'item pend' }, el('span', { class: 'ic', 'aria-hidden': 'true' }, p.icone),
-        el('div', { class: 'corpo' }, el('h4', { class: 'nome' }, p.titulo), p.texto ? el('p', { class: 'suave' }, p.texto) : null,
+        el('div', { class: 'corpo' }, el('h4', { class: 'nome' }, acentuar(p.titulo)), p.texto ? el('p', { class: 'suave' }, acentuar(p.texto)) : null,
           p.acoes.length ? el('div', { class: 'botoes' }, p.acoes.map(acaoDe)) : null)))))) : el('p', { class: 'estado-vazio' }, 'Nenhuma pendência agora.'));
   const atalhos = [
     ['dinheiro/contas', 'R$', 'Contas do mês'],
     ['casa/estoque', '⌂', 'Estoque da casa'], ['hoje/bem-estar', '♡', 'Água e refeições'],
     ['casa/precos', '↘', 'Ver preços'],
-    ['melhorias/novo-pedido', '✧', 'Pedir uma melhoria'],
+    ['melhorias/novo-pedido', '✧', 'Novo pedido'],
     ['hoje/tarefas', '≡', 'Acompanhar tarefas'],
     ['hoje/conversas', '☎', 'Atendimentos'],
     ['hoje/documentos', '▤', 'Documentos'],
@@ -502,12 +508,12 @@ function blocoBanco(b) {
 }
 /** O mês que vem: quanto entra, quanto sai e com quanto ele deve ficar. As faturas mudam a cada leitura do banco. */
 function rotuloRecorrencia(r) {
-  return ({integrada:'Integrada · automática',mensal:'Recorrente mensal',parcelada:'Parcelada',inferida:'Recorrência inferida pelo histórico',avulsa:'Avulsa',encerrada:'Recorrência encerrada'})[r?.modo] || 'Recorrência não identificada';
+  return ({integrada:'Vem da fatura, sozinha',mensal:'Recorrente mensal',parcelada:'Parcelada',inferida:'Recorrência inferida pelo histórico',avulsa:'Avulsa',encerrada:'Recorrência encerrada'})[r?.modo] || 'Recorrência não identificada';
 }
 function linkConta(l, valor, sub) {
   const r=l.recorrencia;
   return atalho('dinheiro/contas/'+l.n, [
-    el('div',{class:'conta-link-texto'},el('div',{class:'nome'},l.nome),
+    el('div',{class:'conta-link-texto'},el('div',{class:'nome'},acentuar(l.nome)),
       el('div',{class:'suave'},sub),
       el('small',{class:'suave'},rotuloRecorrencia(r)+(r?.modo==='parcelada' ? ' · '+r.parcelaNumero+'/'+r.parcelaTotal : ''))),
     el('div',{class:'conta-link-valor'},mov(valor),el('span',{'aria-hidden':'true'},'›'))
@@ -1920,7 +1926,7 @@ function abaMelhorias(d, parte, id) {
     ['em-andamento', 'Em andamento', abertas.length], ['historico', 'Histórico', encerradas.length], ['novo-pedido', 'Novo pedido'],
   ])];
   if (parte === 'historico') return [...o, historicoMelhorias(encerradas, id)];
-  if (parte === 'novo-pedido') return [...o, secao('novo-pedido', 'Pedir uma melhoria', el('div', { class: 'novo-pedido-grade' },
+  if (parte === 'novo-pedido') return [...o, secao('novo-pedido', 'Novo pedido', el('div', { class: 'novo-pedido-grade' },
     el('div', { class: 'cartao' }, escreverMelhoria()), el('aside', { class: 'cartao' }, el('h3', {}, 'Como o pedido segue'),
       el('ol', { class: 'etapas-pedido' }, el('li', {}, 'Você descreve a mudança.'), el('li', {}, 'A proposta aparece em Em andamento para você revisar.'),
         el('li', {}, 'Quando estiver pronta, você decide se quer aplicar.')))))];
@@ -1944,7 +1950,7 @@ function abaMelhorias(d, parte, id) {
       x.criado?el('p',{class:'suave'},'Criado '+quandoLeitura(x.criado)):null,
       x.resumo?el('p',{class:'melhoria-previa'},String(x.resumo).slice(0,240)):null,
       el('div',{class:'botoes'},atalho('melhorias/em-andamento/'+x.id,'Abrir pedido',x.esperaVoce?'bt on':'bt')))}));
-  return [...o, secao('em-andamento', 'Melhorias em andamento',
+  return [...o, secao('em-andamento', 'Pedidos em andamento',
     paradas.length ? el('div', { class: 'cartao destaque' }, el('h3', { class: 'nome' }, 'Aguardando reinício'),
       el('p', {}, quantidade(paradas.length, 'melhoria aplicada aguarda o reinício', 'melhorias aplicadas aguardam o reinício')),
       el('div', { class: 'botoes' }, atalho('melhorias/historico/' + paradas[0].id, paradas.length === 1 ? 'Ver melhoria' : 'Ver última melhoria'), botaoReiniciar())) : null,
@@ -1978,7 +1984,7 @@ function faseDoPedido(m, pub) {
   if (pub && SITUACAO_PUBLICACAO_FASE[pub.situacao]) return SITUACAO_PUBLICACAO_FASE[pub.situacao];
   return ESTADO_MELHORIA_FASE[m.estado] || 'pedido';
 }
-const ESTADO_MELHORIA_REAL={debate:'Em análise',fazendo:'Em execução',pronta:'Aguardando sua decisão',publicando:'Entrando no ar',falhou:'Falhou',aplicada:'Aplicada no registro',descartada:'Descartada'};
+const ESTADO_MELHORIA_REAL={debate:'Em análise',fazendo:'Em execução',pronta:'Aguardando sua decisão',publicando:'Entrando no ar',falhou:'Falhou',aplicada:'Aplicada',descartada:'Descartada'};
 function galhoArvore(m) {
   const situacao=m.faltaReiniciar?'Aguardando reinício':m.estado==='falhou'?'Falhou':m.esperaVoce?'Aguardando sua decisão':ESTADO_MELHORIA_REAL[m.estado]||m.estado||'Sem estado';
   return el('article',{class:'arvore-galho'},el('div',{class:'arvore-cabeca'},el('span',{class:'arvore-id'},'#'+m.id),
@@ -2012,7 +2018,7 @@ function galhoPublicacao(p) {
   const ruim = PROBLEMA_PUB.includes(p.situacao), tipo = tipoPub(p), motivo = motivoPub(p);
   return el('article', { class: 'arvore-galho' + (ruim ? ' pub-ruim' : '') },
     el('div', { class: 'arvore-cabeca' }, el('span', { class: 'arvore-id' }, quemPub(p.quem) + ' · ' + (p.commit || String(p.id).slice(0, 8))),
-      el('span', { class: 'arvore-assunto' }, p.titulo || 'Edição de código'), etiqueta(rotuloPub(p), tipo === 'publicadas' ? 'bom' : ruim || tipo === 'aguardando' ? 'aviso' : 'neutro')),
+      el('span', { class: 'arvore-assunto' }, tituloLimpo(p.titulo)), etiqueta(rotuloPub(p), tipo === 'publicadas' ? 'bom' : ruim || tipo === 'aguardando' ? 'aviso' : 'neutro')),
     el('ol', { class: 'pub-passos', 'aria-label': 'Etapas' }, FASES_PUB.map((nome, i) => {
       const fim = p.situacao === 'publicada', estado = i === p.fase && ruim ? 'ruim' : i < p.fase || fim ? 'feito' : i === p.fase ? 'atual' : '';
       return el('li', { class: estado, 'aria-current': estado === 'atual' ? 'step' : null }, el('i', { 'aria-hidden': 'true' }, estado === 'ruim' ? '✕' : estado === 'feito' ? '✓' : estado === 'atual' ? '●' : ''),
@@ -2027,7 +2033,7 @@ function galhoPublicacao(p) {
 }
 /** Uma frase sobre o que está acontecendo agora, com o que é mais importante primeiro. */
 function agoraPublicacao(a) {
-  const itens = a.itens, so = (f) => itens.filter(f), nomes = (l) => l.slice(0, 3).map((p) => p.titulo || 'Edição de código').join('; ') + (l.length > 3 ? ' e mais ' + (l.length - 3) : '');
+  const itens = a.itens, so = (f) => itens.filter(f), nomes = (l) => l.slice(0, 3).map((p) => tituloLimpo(p.titulo)).join('; ') + (l.length > 3 ? ' e mais ' + (l.length - 3) : '');
   const instalando = so((p) => p.situacao === 'publicando'), preparando = so((p) => p.fase === 3 && ['fila', 'integrando', 'testando'].includes(p.situacao));
   const testando = so((p) => p.fase < 2 && ['integrando', 'testando'].includes(p.situacao)), fila = so((p) => p.fase === 0 && p.situacao === 'fila');
   const avisos = [];
@@ -2067,7 +2073,7 @@ function abaArvore(d) {
       filtravel('publicacoes', 'Buscar mudança, agente ou versão', [['', 'Todas'], ['ativas', 'Em andamento'], ['aguardando', 'Esperando seu ok'], ['problemas', 'Não subiram'], ['publicadas', 'No ar']],
         a.itens.map((p) => ({ termo: [p.id, p.quem, quemPub(p.quem), p.titulo, rotuloPub(p), p.commit].filter(Boolean).join(' '), tipo: tipoPub(p), no: galhoPublicacao(p) })), 'arvore', 'Nenhuma publicação registrada.', 'Nenhuma publicação corresponde aos filtros.')]),
     a?.rejeitadas?.length ? dobra('pub-rejeitadas', 'Rejeitadas e substituídas (' + a.rejeitadas.length + ')', lista(a.rejeitadas.map((p) => el('article', { class: 'item' }, el('strong', {}, p.titulo), el('p', { class: 'suave quebra' }, [quemPub(p.quem), p.commit, p.texto].filter(Boolean).join(' · ')))))) : null,
-    secao('arvore', 'Pedidos de melhoria', filtravel('arvore-pedidos', 'Buscar pedido', [['', 'Todos'], ['ativas', 'Em andamento'], ['encerradas', 'Encerrados']], pedidos, 'arvore', 'Nenhum pedido registrado.', 'Nenhum pedido corresponde aos filtros.'))];
+    secao('arvore', 'Mudanças, uma a uma', filtravel('arvore-pedidos', 'Buscar pedido', [['', 'Todos'], ['ativas', 'Em andamento'], ['encerradas', 'Encerrados']], pedidos, 'arvore', 'Nenhum pedido registrado.', 'Nenhum pedido corresponde aos filtros.'))];
 }
 
 // ---------- Robô ----------
@@ -2240,8 +2246,7 @@ function diagnosticoRobo(d) {
     return el('article', { class: 'item processo-registro' }, el('div', { class: 'linha processo' },
       el('div', {}, el('h3', { class: 'nome' }, nome), detalhe ? el('p', { class: 'suave' }, detalhe) : null),
       etiqueta(a.vivo ? 'No ar' : 'Parado', a.vivo ? 'bom' : 'atencao'),
-      a.vivo ? el('span', { class: 'suave' }, 'RSS ' + (numeroDisponivel(a.rss) ? Math.round(a.rss / 1048576) + ' MB' : 'indisponível') +
-        (numeroDisponivel(a.pss) ? ' · PSS ' + Math.round(a.pss / 1048576) + ' MB' : '')) : null,
+      a.vivo && (numeroDisponivel(a.pss) || numeroDisponivel(a.rss)) ? el('span', { class: 'suave' }, 'Memória ' + Math.round((numeroDisponivel(a.pss) ? a.pss : a.rss) / 1048576) + ' MB') : null,
       el('div', { class: 'botoes' }, ver,
         a.reiniciavel ? botao('Reiniciar', { nome: a.nome }, {
           rota: '/api/agentes/reiniciar', rotuloLongo: 'Reiniciar ' + nome, classe: 'leve',
@@ -2287,8 +2292,6 @@ function desempenhoIA(ia) {
     const detalhes = [
       m.modelo,
       Number.isFinite(m.latenciaMs) ? 'Última execução em ' + (m.latenciaMs / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' s' : '',
-      m.tokensEntrada || m.tokensSaida ? (m.tokensEntrada || 0).toLocaleString('pt-BR') + ' tokens de entrada · ' +
-        (m.tokensSaida || 0).toLocaleString('pt-BR') + ' de saída' : '',
       limite && numeroDisponivel(limite.limite) ? limite.chamadas + ' de ' + limite.limite + ' chamadas locais hoje' : '',
       m.pausaAte > Date.now() ? 'Pausado até ' + quandoLeitura(m.pausaAte) : '',
       m.ultimoErro ? 'Último erro: ' + m.ultimoErro : '',
@@ -2304,7 +2307,7 @@ function desempenhoIA(ia) {
 function desempenhoRobo(d){
   const m=d.metricasWhatsApp, a=d.entregaAvisos;
   const tempo=v=>Number.isFinite(v)?(v/1000).toLocaleString('pt-BR',{maximumFractionDigits:1})+' s':'Sem amostra';
-  const medida=(titulo,x)=>el('div',{class:'cartao indicador'},el('dt',{},titulo),el('dd',{},tempo(x?.ms)),el('dd',{class:'suave'},'P95 · '+(x?.amostra||0)+' pedidos medidos'));
+  const medida=(titulo,x)=>el('div',{class:'cartao indicador'},el('dt',{},titulo),el('dd',{},tempo(x?.ms)),el('dd',{class:'suave'},'Quase todos levam até isso · '+(x?.amostra||0)+' pedidos medidos'));
   return [secao('desempenho','Pedidos do WhatsApp',m?el('dl',{class:'indicadores'},medida('Primeira resposta',m.primeiraResposta),medida('Espera na fila',m.espera),medida('Duração da execução',m.duracao)):vazio('Métricas ainda indisponíveis.'),
     m?el('p',{class:'suave'},m.fila+' na fila · '+m.rodando+' processando · '+m.falhas+' falhas · '+m.interrompidos+' interrompidos. Amostra: '+m.total+' registros recentes. Primeira resposta inclui aviso de andamento; não comprova leitura pelo destinatário.'):null,
     m?.desde != null ? el('p',{class:'suave'},'Registros recebidos de '+quandoLeitura(m.desde)+' até '+quandoLeitura(m.ate)+'.') : null,
@@ -2313,11 +2316,11 @@ function desempenhoRobo(d){
       el('dl',{class:'indicadores'},medida('Primeira resposta',c.primeiraResposta),medida('Espera na fila',c.espera)),
       el('p',{class:'suave'},c.ate3s.amostra ? c.ate3s.quantidade+' de '+c.ate3s.amostra+' primeiras respostas medidas em até 3 s.' : 'Ainda sem primeiras respostas medidas.'),
       el('p',{class:'suave'},c.semPrimeiraResposta+' sem primeira resposta medida · '+c.falhas+' falhas · '+c.contagem.parcial+' parciais · '+c.contagem.cancelado+' cancelados.')))) : null,
-    el('p',{class:'suave'},'Indicador de 3 s é descritivo: inclui pedidos curtos e demorados. Não representa aceite das metas W09 sem classificação das jornadas e medição nos aparelhos.'),
+    el('p',{class:'suave'},'Os tempos juntam pedidos rápidos e demorados.'),
     atalho('hoje/tarefas','Ver tarefas')),
     secao('entregas','Notificações',a?el('div',{class:'resumo-areas'},
-      ...[['Enviados por avisos',a.avisos],['Enviados ao grupo',a.grupo],['Lotes em espera',a.lotes],['Reenvios pendentes',a.pendentes],['Falhas de entrega',a.falhas],['Suprimidos por preferência',a.mudo]].map(([k,v])=>el('div',{class:'cartao'},el('p',{class:'suave'},k),el('strong',{class:'g'},v)))):vazio('Sem leitura do transporte de avisos.'),
-      el('p',{class:'suave'},'Contadores de notificações desde a inicialização; não incluem mensagens diretas. Lotes privados são separados dos avisos comuns.'),
+      ...[['Enviados por avisos',a.avisos],['Enviados ao grupo',a.grupo],['Juntando para enviar',a.lotes],['Reenvios pendentes',a.pendentes],['Falhas de entrega',a.falhas],['Suprimidos por preferência',a.mudo]].map(([k,v])=>el('div',{class:'cartao'},el('p',{class:'suave'},k),el('strong',{class:'g'},v)))):vazio('Sem leitura do transporte de avisos.'),
+      el('p',{class:'suave'},'Contadores de notificações desde a inicialização; não incluem mensagens diretas.'),
       atalho('robo/notificacoes','Histórico de notificações'),atalho('robo/preferencias','Configurar notificações')), desempenhoIA(d.ias)];
 }
 function centralNotificacoes(d) {
@@ -2334,7 +2337,7 @@ function centralNotificacoes(d) {
   const grupos = a?.grupos || itens.map((i) => ({ ...i, ids: [i.id], repeticoes: 1, primeiraEm: i.em, ultimaEm: i.em, confirmadas: i.entregueEm ? 1 : 0, naoConfirmadas: i.entregueEm ? 0 : 1 }));
   const mudar = (i, acao, texto) => botao(texto + (i.repeticoes > 1 ? ' (' + i.repeticoes + ')' : ''), i.repeticoes > 1 ? { ids: i.ids, acao } : { id: i.id, acao }, { rota: '/api/notificacoes', classe: 'leve' });
   const linhas = grupos.map((i) => {
-    const tipo = (i.tipos || []).map((k) => categorias.get(k) || k).join(' · ') || 'Outros';
+    const tipo = (i.tipos || []).map((k) => maiuscula(categorias.get(k) || k)).join(' · ') || 'Outros';
     const nome = caixa[i.caixa] || 'Nova';
     // só chama de entrega o que tem confirmação; falha ou resultado desconhecido continua aparecendo como tal
     const situacao = i.repeticoes > 1
@@ -2456,10 +2459,10 @@ function abaAuditoria(d) {
     termo: [i.rota, i.id, i.resultado, i.pedido].join(' '), tipo: i.resultado >= 400 ? 'falhas' : 'sucesso',
     no: el('article', { class: 'item' },
       el('div', { class: 'linha' }, el('strong', { class: 'nome' }, ROTA_LEGIVEL[i.rota] || i.rota), etiqueta(resultadoLegivel(i.resultado), i.resultado >= 400 ? 'aviso' : 'neutro')),
-      el('p', { class: 'suave' }, [quandoLeitura(i.em), i.duracaoMs + ' ms', i.id].join(' · ')),
+      el('p', { class: 'suave' }, quandoLeitura(i.em)),
       i.pedido ? atalho('hoje/tarefas/' + i.pedido, 'Abrir ' + i.pedido) : null),
   }));
-  return secao('auditoria', 'Auditoria do painel', filtravel('auditoria', 'Buscar rota, ID ou código HTTP', [['', 'Todos'], ['sucesso', 'Sucesso'], ['falhas', 'Falhas']],
+  return secao('auditoria', 'Registro do painel', filtravel('auditoria', 'Buscar no registro', [['', 'Todos'], ['sucesso', 'Sucesso'], ['falhas', 'Falhas']],
     linhas, 'lista', 'Nenhuma operação recente registrada.', 'Nenhuma operação corresponde aos filtros.'));
 }
 let painelMemoria = null, requisicaoMemoria = null;
@@ -2550,7 +2553,7 @@ function abaAutorizacoes(d) {
       el('p', { class: 'suave' }, [i.canal, quandoLeitura(i.em), i.situacao === 'pendente' ? 'Vence ' + quandoLeitura(i.ate) : ''].filter(Boolean).join(' · ')),
       i.destino ? atalho(i.destino, 'Abrir revisão') : i.situacao === 'pendente' ? vazio('Confirme na conversa que solicitou a operação.') : null),
   }));
-  return secao('autorizacoes', 'Autorizações', el('p', {}, 'Registro do que você autorizou o robô a fazer. Vazio quer dizer que nada foi registrado ainda.'), el('div', { class: 'botoes' }, atalho('arvore', 'Publicações'), atalho('robo/auditoria', 'Auditoria do painel')),
+  return secao('autorizacoes', 'Autorizações', el('p', {}, 'Registro do que você autorizou o robô a fazer. Vazio quer dizer que nada foi registrado ainda.'), el('div', { class: 'botoes' }, atalho('arvore', 'Publicações'), atalho('robo/auditoria', 'Registro do painel')),
     filtravel('autorizacoes', 'Buscar operação ou canal', [['', 'Todas as situações'], ...Object.entries(situacoes)], linhas, 'lista',
       'Nenhuma autorização registrada.', 'Nenhuma autorização corresponde aos filtros.'));
 }
@@ -2599,7 +2602,7 @@ function abaRobo(d, parte) {
       atalho('robo/diagnostico', [icone('↻'), el('span', {}, el('strong', {}, 'Diagnóstico'), el('span', { class: 'suave' }, 'Estado dos processos e registros')), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho')),
     dobra('manutencao', 'Manutenção', el('div', { class: 'botoes' }, botaoReiniciar(), ia ? botao(ia.modo === 'deepseek' ? 'Voltar para o Claude' : 'Usar só o DeepSeek', { modo: ia.modo === 'deepseek' ? 'auto' : 'deepseek' }, { rota: '/api/ia' }) : null))));
   if (d.rotinas?.length) {
-    const linha = (r) => el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, r.nome), etiqueta(r.situacao || 'Programada', ROTINA_COM_PROBLEMA.has(r.situacao) ? 'aviso' : 'neutro')),
+    const linha = (r) => el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, r.nome), etiqueta(({ 'aguarda dependência': 'Esperando outro serviço', 'dependência indisponível': 'Um serviço está fora do ar' })[r.situacao] || r.situacao || 'Programada', ROTINA_COM_PROBLEMA.has(r.situacao) ? 'aviso' : 'neutro')),
       r.ultima ? el('p', { class: 'suave' }, 'Última execução ' + new Date(r.ultima).toLocaleString('pt-BR')) : null,
       r.proxima && r.situacao !== 'executando' ? el('p', { class: 'suave' }, 'Próxima ' + new Date(r.proxima).toLocaleString('pt-BR')) : null);
     const comProblema = d.rotinas.filter((r) => ROTINA_COM_PROBLEMA.has(r.situacao));
