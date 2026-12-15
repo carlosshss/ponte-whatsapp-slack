@@ -2,7 +2,7 @@
 // Todo texto vindo da ponte entra por textContent (nunca innerHTML): nomes de produtos vêm da internet/OCR.
 const raiz = document.getElementById('raiz'), recado = document.getElementById('recado');
 let csrf = '', D = null, emAcao = false, acessoRemotoAtivo = false;
-const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['melhorias', '✧', 'Melhorias'], ['chat', '💬', 'Chat'], ['arvore', '🌳', 'Publicações'], ['robo', '⚙︎', 'Robô']];
+const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['melhorias', '✧', 'Melhorias'], ['chat', '💬', 'Pedidos'], ['arvore', '🌳', 'Publicações'], ['robo', '⚙︎', 'Robô']];
 // Tema do painel: 'auto' segue o sistema; 'claro' e 'escuro' fixam a escolha do dono.
 const TEMAS = [['auto', 'Automático', '◐'], ['claro', 'Claro', '☀'], ['escuro', 'Escuro', '☾']];
 function temaSalvo() {
@@ -2521,6 +2521,7 @@ function abaMemoria() {
         i ? botao('Remover', { acao: 'apagar', id: i.id, revisao: i.revisao }, { rota: '/api/memoria', pergunta: 'Remover este registro?', aoDar: () => limparCampos(...campos) }) : null));
   };
   return secao('memoria', 'Memória da Ponte',
+    el('p', {}, 'É o que o robô lembra sobre você, como preferências e decisões. Exemplo: "prefiro respostas curtas".'),
     el('p', { class: 'suave' }, 'A Ponte usa registros relacionados às palavras do pedido. Ao vincular um registro a um projeto, mencione o nome dele no pedido.'),
     m.erro ? el('p', { class: 'aviso' }, 'Exibindo a última leitura.') : null,
     dobra('memoria-nova', 'Novo registro', formulario(null)),
@@ -2543,7 +2544,7 @@ function abaAutorizacoes(d) {
       el('p', { class: 'suave' }, [i.canal, quandoLeitura(i.em), i.situacao === 'pendente' ? 'Vence ' + quandoLeitura(i.ate) : ''].filter(Boolean).join(' · ')),
       i.destino ? atalho(i.destino, 'Abrir revisão') : i.situacao === 'pendente' ? vazio('Confirme na conversa que solicitou a operação.') : null),
   }));
-  return secao('autorizacoes', 'Autorizações', el('div', { class: 'botoes' }, atalho('arvore', 'Publicações'), atalho('robo/auditoria', 'Auditoria do painel')),
+  return secao('autorizacoes', 'Autorizações', el('p', {}, 'Registro do que você autorizou o robô a fazer. Vazio quer dizer que nada foi registrado ainda.'), el('div', { class: 'botoes' }, atalho('arvore', 'Publicações'), atalho('robo/auditoria', 'Auditoria do painel')),
     filtravel('autorizacoes', 'Buscar operação ou canal', [['', 'Todas as situações'], ...Object.entries(situacoes)], linhas, 'lista',
       'Nenhuma autorização registrada.', 'Nenhuma autorização corresponde aos filtros.'));
 }
@@ -2914,7 +2915,14 @@ async function enviarChat(ia, caixa, contexto, modo = 'conversa') {
 let buscaAtual = null, logo = null, ultimaLeitura = null, leituraCompletaEm = 0, falhaLeitura = false, registro = null;
 let consultaEmVoo = '', repetirLeitura = false, leituraParcial = null;
 let telaAtual = '';
-const telas = { busca: abaBusca, hoje: abaHoje, dinheiro: dinheiroComAtalhos, casa: abaCasa, melhorias: abaMelhorias, chat: abaChat, arvore: abaArvore, robo: abaRobo };
+const PEDIDOS = [['chat', 'Conversa'], ['melhorias', 'Pedidos'], ['arvore', 'Publicações']];
+/** A barra de cima da área "Pedidos": as três telas são partes da mesma coisa. */
+const comPedidos = (atual, tela) => (...args) => {
+  const r = tela(...args);
+  if (Array.isArray(r)) r.splice(1, 0, el('nav', { class: 'subnav area-pedidos', 'aria-label': 'Pedidos ao robô' }, PEDIDOS.map(([k, nome]) => el('a', { href: '#' + k, 'aria-current': k === atual ? 'page' : null }, nome))));
+  return r;
+};
+const telas = { busca: abaBusca, hoje: abaHoje, dinheiro: dinheiroComAtalhos, casa: abaCasa, melhorias: comPedidos('melhorias', abaMelhorias), chat: comPedidos('chat', abaChat), arvore: comPedidos('arvore', abaArvore), robo: abaRobo };
 
 const SECOES_DINHEIRO = [
   ['resumo', 'Visão geral'], ['projecao', 'Próximo mês'], ['contas', 'Contas'], ['cartoes', 'Cartões'], ['gastos', 'Gastos'], ['extrato', 'Extrato'], ['banco', 'Banco'], ['financiamentos','Financiamentos'],
@@ -3771,7 +3779,7 @@ function desenhar({ navegar = false } = {}) {
     }
   }
   for (const link of document.querySelectorAll('[data-aba]')) {
-    if (link.dataset.aba === aba) link.setAttribute('aria-current', 'page');
+    if (link.dataset.aba === (aba === 'melhorias' || aba === 'arvore' ? 'chat' : aba)) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
   if (navegar) {

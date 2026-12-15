@@ -810,3 +810,11 @@ button.total-extrato.ativo { border-color: var(--ok); box-shadow: inset 0 0 0 1p
 @media (max-width: 590px) { .hoje-atalhos .atalho { gap: 6px; padding: 8px; font-size: .8rem; } .hoje-atalhos .atalho > span:nth-child(2) { overflow-wrap: anywhere; } .hoje-atalhos .atalho .simbolo { width: 28px; height: 28px; } }
 
 html, body { overflow-x: clip; }
+
+/* Melhorias e Publicações ficam dentro de "Pedidos": sobram cinco áreas, sem "Mais" */
+.nav-principal a[data-aba="melhorias"], .nav-principal a[data-aba="arvore"] { display: none; }
+.area-pedidos { margin-bottom: 14px; }
+@media (max-width: 700px) {
+  .nav-principal a[data-aba="robo"] { display: flex; }
+  .nav-mais { display: none; }
+}
