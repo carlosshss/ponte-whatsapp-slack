@@ -1612,3 +1612,21 @@ test('Amazon: filtro tolerante (OMO sem a palavra "roupas" entra e fica à frent
   const leite = enquetes.find((e) => /leite/.test(e.t)).o; assert.match(leite.join(' '), /Ninho/); assert.match(leite.join(' '), /Piracanjuba/);
   assert.ok(consultas.some((q) => /leite em po/.test(q)) && consultas.some((q) => /leite liquido/.test(q)), 'as duas alternativas foram pesquisadas');
 });
+
+test('Amazon: mais barato de verdade (frete "a confirmar" não vai para o fim), utensílio não é o alimento, plural acha singular, rótulo traz o preço por kg', async () => {
+  const { criarCompras } = require('./compras');
+  const enquetes = [];
+  const nav = { async pesquisar(loja, q) { const ok = (n, p, id, frete) => ({ loja, titulo: n, preco: p, frete, link: 'https://www.amazon.com.br/dp/B0' + id });
+      if (/suco/.test(q)) return { loja, bloqueio: null, ofertas: [ok('Suco Detox Blessy Melancia em Pó 210g', 15381, 'DETOX001', 0), ok('Suco em Pó Tang Laranja 18g', 120, 'TANG0001', undefined), ok('Suco em Pó Fresh Uva 25g', 150, 'FRESH001', undefined)] };
+      if (/alho/.test(q)) return { loja, bloqueio: null, ofertas: [ok('Triturador de Alho Manual em Aço Inox', 1090, 'TRIT0001', 0), ok('Alho Triturado Sem Sal Pote 200g', 890, 'ALHO0001', 0)] };
+      if (/tempero/.test(q)) return { loja, bloqueio: null, ofertas: [ok('Mix de Tempero Baiano Kitano 40g', 590, 'TEMP0001', 0)] };
+      return { loja, bloqueio: null, ofertas: [] }; },
+    async adicionarAoCarrinho() { return { ok: true, bloqueio: null }; }, async lerCarrinho() { return { itens: 0, bloqueio: null }; }, async conferirNoCarrinho(l, ids) { return { lido: true, presentes: ids }; } };
+  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav, atrasoEnquete: 5, intervaloEnquete: 1, enquete: async (t, o) => { enquetes.push({ t, o }); return true; }, avisar: async () => true });
+  await c.comandoAoVivo('x', 'mais barato amazon suco em po; alho triturado; mix de temperos', 'avisos:abc');
+  await new Promise((r) => setTimeout(r, 150));
+  const suco = enquetes.find((e) => /suco/.test(e.t)).o; assert.match(suco[0], /Fresh/); assert.match(suco[1], /Tang/); assert.match(suco[2], /Detox/);
+  const alho = enquetes.find((e) => /alho/.test(e.t)).o; assert.match(alho[0], /Alho Triturado/); assert.doesNotMatch(alho.join(), /Triturador/);
+  const tempero = enquetes.find((e) => /tempero/.test(e.t)); assert.ok(tempero && /Tempero Baiano/.test(tempero.o[0]), 'mix de temperos acha "Mix de Tempero"');
+  assert.match(alho[0], /\/kg\)/, 'mostra o preço por kg quando o anúncio tem a medida'); assert.ok(alho.every((x) => x.length <= 100));
+});

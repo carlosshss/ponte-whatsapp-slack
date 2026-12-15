@@ -58,7 +58,9 @@ function baseDe(nome) {
 const ehMultipack = (nome) => { const t = String(nome || '').toLowerCase(); const u = t.match(/\b(\d{1,3})\s*(?:uni\w*|un|pcs|pecas|peças)\b/); return !!(u && Number(u[1]) > 1) || /\b(?:kit|pack|fardo)\b|\bcaixa (?:com|c\/)\b|\b\d+\s*[x×]\s*\d/.test(t); };
 const valorPorBase = (o) => { const b = baseDe(o.nome); return b ? (o.preco + (Number.isFinite(o.frete) ? o.frete : 0)) / b.q : null; };
 /** Frete grátis primeiro; depois o mais barato POR KG/LITRO quando todos têm a medida no título (500 g não ganha de 1 kg só por ser menor). */
-const ordenarOfertas = (lista) => lista.slice().sort(lista.length && lista.every((o) => baseDe(o.nome)) ? ((a, b) => (a.frete === 0 ? 0 : 1) - (b.frete === 0 ? 0 : 1) || valorPorBase(a) - valorPorBase(b)) : porFreteGratis);
+// O mais barato de verdade: frete conhecido soma, frete "a confirmar" não joga o anúncio para o fim (na Amazon quase tudo é grátis; um item de R$ 3 não pode ficar atrás de um de R$ 150 só por não trazer o frete).
+const custoDaOferta = (o) => o.preco + (Number.isFinite(o.frete) ? o.frete : 0);
+const ordenarOfertas = (lista) => lista.slice().sort(lista.length && lista.every((o) => baseDe(o.nome)) ? ((a, b) => valorPorBase(a) - valorPorBase(b)) : ((a, b) => custoDaOferta(a) - custoDaOferta(b)));
 const precoComBase = (o) => { const b = ehMultipack(o.nome) ? null : baseDe(o.nome); return dinheiro(o.preco) + (b ? ' (' + dinheiro(Math.round(o.preco / b.q)) + '/' + b.un + ')' : ''); };
 /** "2 caixas de leite 1l" → { termo: 'leite 1l', qtd: 2 } (só quando há palavra de embalagem; "3 corações" continua sendo nome). */
 function separarQtd(texto) {
@@ -968,14 +970,19 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         if (sit && sit.situacao === 'consultada') algumaConsultada = true;
         motivo = motivo || (sit && sit.situacao !== 'consultada' ? (sit.motivo || sit.situacao) : (r?.motivo || null));
         // palavras genéricas ("roupas", "lava") e "100 folhas"/"4 rolos" não derrubam um anúncio que é claramente o item (ex.: "Sabão Líquido OMO … Refil 900ml")
-        const frouxo = alt.toLowerCase().replace(/\d+\s*(?:folhas?|rolos?|unidades?|un)\b/g, ' ').replace(/\b(?:roupas?|lavar|lava|uso|tipo|produto|marca)\b/g, ' ').replace(/\s+/g, ' ').trim();
+        // plural não derruba ("temperos" acha "Tempero"): palavras longas perdem o "s" final
+        const frouxo = alt.toLowerCase().replace(/\d+\s*(?:folhas?|rolos?|unidades?|un)\b/g, ' ').replace(/\b(?:roupas?|lavar|lava|uso|tipo|produto|marca)\b/g, ' ').replace(/\s+/g, ' ').trim().split(' ').map((w) => (w.length > 4 && /^[a-z]+s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w)).join(' ');
         const base = (r?.ofertas || []).filter((o) => o.loja === 'amazon' && o.url && Number.isFinite(o.preco) && o.preco > 0 && o.disponivel !== false);
         const ofertas = soDoItem(base, frouxo.length > 1 ? frouxo : alt);
         const querKit = /\b(?:kit|pack|fardo|caixa|c\/)\b/i.test(alt);
         // quando ele pede a contagem ("100 folhas", "4 rolos"), "100 Unidades" no anúncio é o próprio produto, não um kit
         const pedeContagem = /\d+\s*(?:folhas?|rolos?|unidades?|un)\b/i.test(alt);
         const ehKit = (n) => pedeContagem ? /\b(?:kit|pack|fardo)\b|\bcaixa (?:com|c\/)\b|\b\d+\s*[x×]\s*\d/i.test(String(n || '')) : ehMultipack(n);
-        const avulsas = querKit ? ofertas : ofertas.filter((o) => !ehKit(o.nome));
+        // utensílio não é o alimento ("alho triturado" não é "Triturador de Alho")
+        const UTENSILIO = /\b(?:triturador\w*|amassador\w*|espremedor\w*|descascador\w*|processador\w*|moedor\w*|ralador\w*|cortador\w*|prensa\w*|dispenser|saleiro\w*|abridor\w*|escorredor\w*|fatiador\w*|batedor\w*)\b/;
+        const semAcento = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+        const ehUtensilio = (n) => UTENSILIO.test(semAcento(n)) && !UTENSILIO.test(semAcento(alt));
+        const avulsas = (querKit ? ofertas : ofertas.filter((o) => !ehKit(o.nome))).filter((o) => !ehUtensilio(o.nome));
         if (!querKit && !avulsas.length && ofertas.length) { kitSo = true; for (const o of ofertas) soKits.push(o); }
         if (avulsas.length) avulsaAchada = true;
         for (const o of avulsas) if (!vistas.has(o.url)) { vistas.add(o.url); juntas.push(o); }
@@ -1009,7 +1016,8 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       }
       const id = (++seqEscolha).toString(36), itens = new Map();
       tres.forEach((o, i) => {
-        let rot = (i + 1) + 'º · ' + String(o.nome || a.termo).replace(/\s+/g, ' ').trim().slice(0, 70) + ' — ' + dinheiro(o.preco);
+        const sufixo = ' — ' + precoComBase(o);
+        let rot = (i + 1) + 'º · ' + String(o.nome || a.termo).replace(/\s+/g, ' ').trim().slice(0, Math.max(20, 92 - sufixo.length)) + sufixo;
         while (emUso(rot) || itens.has(rot)) rot += ' ·';
         itens.set(rot, { termo: a.termo, qtd: a.qtd || 1, o });
       });
