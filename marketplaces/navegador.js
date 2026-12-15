@@ -123,6 +123,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       mapearInventario: p.mapearInventario ? (sel) => p.mapearInventario(sel) : null,
       lerResumo: p.lerResumo ? (spec) => p.lerResumo(spec) : null,
       lerCupons: p.lerCupons ? spec=>p.lerCupons(spec) : null,
+      aplicarCupom: p.aplicarCupom ? async (spec,codigo,autorizado)=>{sinal.throwIfAborted();if(await conferir()||!autorizado())return false;return p.aplicarCupom(spec,codigo,()=>!sinal.aborted&&autorizado());} : null,
       lerPedidos: p.lerPedidos ? (spec) => p.lerPedidos(spec) : null,
       consultarFreteDinamico: p.consultarFreteDinamico ? async (spec,cep)=>{sinal.throwIfAborted();if(await conferir())return false;return p.consultarFreteDinamico(spec,cep,()=>!sinal.aborted);} : null,
       lerFreteDinamico: p.lerFreteDinamico ? spec=>p.lerFreteDinamico(spec) : null,
@@ -289,6 +290,29 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     });
   }
 
+  async function aplicarCupomVerificado(loja,{codigo,linhas,antes,autorizado=()=>false}={}){
+    const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
+    const assinatura=assinaturaLinhas(linhas);
+    if(!cfg?.homologado||cfg.cuponsHomologados!==true||cfg.condicoesHomologadas!==true||!cuponsLoja.validarAplicacao(cfg.aplicarCupom)||!cuponsLoja.codigoValido(codigo)||assinatura===null||!linhas.length||!antes?.conciliado||!autorizado())
+      return {ok:false,situacao:'nao_executado'};
+    let tentou=false;
+    try{
+      const r=await comPagina(loja,{exigeSessao:true},async p=>{
+        if(await p.ir(cfg.carrinho)||!p.lerResumo||!p.lerInventario||!p.aplicarCupom)return {ok:false};
+        const atual=await p.lerInventario(cfg.inventario,loja),resumo=normalizarResumo(await p.lerResumo(cfg.condicoesCarrinho),atual);
+        if(assinaturaLinhas(atual)!==assinatura||JSON.stringify(resumo)!==JSON.stringify(antes)||!autorizado())return {ok:false};
+        if(resumo.cupom?.toUpperCase()===codigo.toUpperCase())return {ok:true,jaAplicado:true};
+        tentou=true;
+        if(!await p.aplicarCupom(cfg.aplicarCupom,codigo,autorizado))return {ok:false};
+        return {ok:true};
+      });
+      if(!r?.ok)return {ok:false,situacao:tentou?'indeterminado':'nao_executado'};
+      const leitura=await lerCondicoesCarrinho(loja,{incluirInventario:true});
+      const confirmado=leitura?.homologado===true&&assinaturaLinhas(leitura.linhas)===assinatura&&cuponsLoja.conferirAplicacao(codigo,antes,leitura.resumo);
+      return confirmado?{ok:true,situacao:'conferido',...confirmado}:{ok:false,situacao:'indeterminado'};
+    }catch{return {ok:false,situacao:tentou?'indeterminado':'nao_executado'};}
+  }
+
   async function consultarCupons(loja,{sinal=null,spec=null}={}){
     const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
     if(!cfg)throw erro('LOJA','Loja desconhecida.');
@@ -307,7 +331,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
   }
 
   // Resumo de condições comerciais do carrinho, exclusivamente leitura.
-  async function lerCondicoesCarrinho(loja,{sinal=null,spec=null,cep=null,paraComparacao=false}={}){
+  async function lerCondicoesCarrinho(loja,{sinal=null,spec=null,cep=null,paraComparacao=false,incluirInventario=false}={}){
     const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
     if(!cfg)throw erro('LOJA','Loja desconhecida.');
     const contrato=spec||cfg.condicoesCarrinho;
@@ -328,7 +352,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       const homologado=!spec&&cfg.condicoesHomologadas===true&&resumo.conciliado;
       const destinoConfirmado=!!cepValido(cep)&&cepValido(r2.cepDestino)===cepValido(cep);
       return {loja,situacao:homologado?'conciliado':'candidato',homologado,resumo,em:agora(),
-        ...(paraComparacao?{destinoConfirmado,linhas:homologado&&destinoConfirmado?linhas:null}:{})};
+        ...(paraComparacao||incluirInventario?{destinoConfirmado,linhas:homologado&&(incluirInventario||destinoConfirmado)?linhas:null}:{})};
     });
   }
 
@@ -478,7 +502,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     }
   }
 
-  return { pesquisar, lerAnuncio, cotarFrete, consultarPedido, consultarCupons, lerCondicoesCarrinho, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
+  return { pesquisar, lerAnuncio, cotarFrete, consultarPedido, consultarCupons, aplicarCupomVerificado, lerCondicoesCarrinho, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
 }
 
 /** UA do próprio Chrome (não HeadlessChrome): o ML bloqueia o UA padrão do headless; CAPTCHA continua sendo bloqueio. */
@@ -547,6 +571,27 @@ function interfaceDaPagina(pagina) {
           };
           return {destino:campo(s.destino),valor:campo(s.valor),prazo:campo(s.prazo)};
         },spec).catch(()=>null),
+        aplicarCupom: async (spec,codigo,autorizado)=>{
+          if(!cuponsLoja.validarAplicacao(spec)||!cuponsLoja.codigoValido(codigo)||!autorizado())return false;
+          const forms=await pagina.$$(spec.formulario);
+          try{
+            if(forms.length!==1)return false;
+            const campos=await forms[0].$$(spec.campo),botoes=await forms[0].$$(spec.botao);
+            try{
+              if(campos.length!==1||botoes.length!==1||!autorizado())return false;
+              const botao=botoes[0],campo=campos[0];
+              const rotulo=()=>botao.evaluate(n=>n.disabled||!n.getClientRects().length?'':(n.innerText||n.value||'').trim());
+              if(await rotulo()!==spec.rotulo||ACAO_FINAL.test(spec.rotulo)||!autorizado())return false;
+              const ok=await campo.evaluate((n,v)=>{
+                if(n.tagName!=='INPUT'||!['text','search'].includes(n.type)||n.disabled||n.readOnly||!n.getClientRects().length)return false;
+                const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;if(!set)return false;
+                set.call(n,v);n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));return n.value===v;
+              },codigo);
+              if(!ok||await rotulo()!==spec.rotulo||!autorizado())return false;
+              await botao.click();await new Promise(ok=>setTimeout(ok,1000));return true;
+            }finally{for(const e of [...campos,...botoes])await e.dispose().catch(()=>{});}
+          }finally{for(const e of forms)await e.dispose().catch(()=>{});}
+        },
         lerCupons: async spec=>pagina.evaluate(s=>{
           const rows=[...document.querySelectorAll(s.linha)].filter(n=>n.getClientRects().length>0);
           if(rows.length>50)return null;
