@@ -122,6 +122,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       lerInventario: p.lerInventario ? (spec,loja) => p.lerInventario(spec,loja) : null,
       lerIdentidadeAnuncio: p.lerIdentidadeAnuncio ? spec=>p.lerIdentidadeAnuncio(spec) : null,
       mapearInventario: p.mapearInventario ? (sel) => p.mapearInventario(sel) : null,
+      mapearEstrutura: p.mapearEstrutura ? ()=>p.mapearEstrutura() : null,
       lerResumo: p.lerResumo ? (spec) => p.lerResumo(spec) : null,
       lerCupons: p.lerCupons ? spec=>p.lerCupons(spec) : null,
       aplicarCupom: p.aplicarCupom ? async (spec,codigo,autorizado)=>{sinal.throwIfAborted();if(await conferir()||!autorizado())return false;return p.aplicarCupom(spec,codigo,()=>!sinal.aborted&&autorizado());} : null,
@@ -195,6 +196,21 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
 
   // Inspeciona apenas a presença e o rótulo dos controles candidatos.
   // Não preenche CEP, não aplica cupom, não altera quantidade nem clica.
+  // Inventário de nomes estruturais da página, sem HTML, texto, links,
+  // valores de campos, cookies ou identificadores da conta.
+  async function diagnosticarEstrutura(loja,tipo,{link=null,sinal=null}={}){
+    const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
+    if(!cfg||!['carrinho','anuncio','pedidos'].includes(tipo))throw erro('CONTRATO','Página inválida.');
+    const destino=tipo==='anuncio'?link:cfg[tipo];
+    if(tipo==='anuncio'&&idExterno(destino)?.loja!==loja)throw erro('URL','Anúncio inválido.');
+    return comPagina(loja,{exigeSessao:true,sinal},async p=>{
+      const b=await p.ir(destino);if(b)return {loja,bloqueio:b,homologado:false};
+      if(!p.mapearEstrutura)return {loja,situacao:'driver_indisponivel',homologado:false};
+      await new Promise(ok=>setTimeout(ok,700));
+      const bloqueio=await p.conferir();if(bloqueio)return {loja,bloqueio,homologado:false};
+      return {loja,tipo,homologado:false,mapa:await p.mapearEstrutura()};
+    });
+  }
   async function diagnosticarControles(loja,link,controles,{sinal=null}={}){
     const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
     if(!cfg||(link!==cfg.carrinho&&idExterno(link)?.loja!==loja)||!Array.isArray(controles)||controles.length>20||
@@ -512,7 +528,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       };
       const varianteVisivel=async()=>validarContratoAnuncio(cfg.anuncioExato)||await p.contar(cfg.varianteAnuncio)===1&&String(await p.textoDe(cfg.varianteAnuncio)??'').trim()===item.variante;
       if(!await confereOferta()||!await varianteVisivel()||!autorizado())return {ok:false,situacao:'nao_executado'};
-      if(await p.definirQuantidade(cfg.passos.qtd,item.qtd)!==true||!autorizado())return {ok:false,situacao:'nao_executado'};
+      if(await p.definirQuantidade(cfg.quantidadeAnuncio||cfg.passos.qtd,item.qtd)!==true||!autorizado())return {ok:false,situacao:'nao_executado'};
       const bloqueioAntes=await p.conferir();
       if(bloqueioAntes)return {ok:false,bloqueio:bloqueioAntes,situacao:'nao_executado'};
       if(!await confereOferta()||!await varianteVisivel()||!autorizado())return {ok:false,situacao:'nao_executado'};
@@ -553,7 +569,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     }
   }
 
-  return { pesquisar, lerAnuncio, diagnosticarAnuncio, diagnosticarControles, cotarFrete, consultarPedido, consultarCupons, aplicarCupomVerificado, lerCondicoesCarrinho, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
+  return { pesquisar, lerAnuncio, diagnosticarAnuncio, diagnosticarControles, diagnosticarEstrutura, cotarFrete, consultarPedido, consultarCupons, aplicarCupomVerificado, lerCondicoesCarrinho, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
 }
 
 /** UA do próprio Chrome (não HeadlessChrome): o ML bloqueia o UA padrão do headless; CAPTCHA continua sendo bloqueio. */
@@ -689,6 +705,20 @@ function interfaceDaPagina(pagina) {
           }
           return r;
         },spec).catch(()=>null),
+        mapearEstrutura: async ()=>pagina.evaluate(()=>{
+          const mapa=new Map(),termos=/cart|carrinho|quantity|quantidade|seller|vendedor|variant|variacao|sku|price|preco|subtotal|total|shipping|frete|delivery|entrega|coupon|cupom|discount|desconto|cashback|order|pedido|tracking|rastre|stock|estoque|available|dispon|payment|pagamento|parcel|empty|vazio|remove|delete|excluir|remover/i;
+          const token=v=>typeof v==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(v)&&!/\d{4,}/.test(v)&&termos.test(v);
+          for(const n of [...document.querySelectorAll('a,button,input,select,div,span,li,p,strong,section')].slice(0,12000)){
+            if(!n.getClientRects().length)continue;
+            const tag=n.tagName.toLowerCase(),ss=[];
+            for(const a of ['id','data-testid','data-test','data-qa','name']){
+              const v=n.getAttribute(a);if(token(v))ss.push(tag+'['+a+'="'+v+'"]');
+            }
+            for(const c of [...n.classList].filter(token).slice(0,4))ss.push(tag+'.'+c);
+            for(const sel of ss)mapa.set(sel,(mapa.get(sel)||0)+1);
+          }
+          return [...mapa].map(([seletor,ocorrencias])=>({seletor,ocorrencias})).sort((a,b)=>a.ocorrencias-b.ocorrencias||a.seletor.localeCompare(b.seletor)).slice(0,150);
+        }).catch(()=>null),
         mapearInventario: async (sel) => pagina.evaluate(seletor=>{
           const rows=[...document.querySelectorAll(seletor)];
           if(rows.length>50)return {motivo:'mais_de_50_linhas'};
