@@ -570,7 +570,12 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         const reembolsado = retorno.pagamentos.length > 0 && retorno.pagamentos.every((pagamento) => pagamento === 'refunded');
         const terminado = retorno.situacao === 'cancelled' || reembolsado ||
           (retorno.envio === 'delivered' && r.situacao !== 'devolucao_pendente');
-        return { ...r, leituraLoja: retorno, avisarEntregaP3: !!r.acompanharLoja || !!r.avisarEntregaP3, acompanharLoja: !!r.acompanharLoja && !terminado, falhouLoja: false,
+        const evento={situacao:retorno.situacao||null,envio:retorno.envio||null,devolucao:retorno.devolucao||null,pagamentos:retorno.pagamentos||[],em:retorno.em};
+        const historico=Array.isArray(r.historicoLojaP3)?r.historicoLojaP3:[];
+        const assinatura=e=>JSON.stringify([e.situacao,e.envio,e.devolucao,e.pagamentos]);
+        const anterior=historico.at(-1);
+        return { ...r, leituraLoja: retorno, historicoLojaP3:anterior&&assinatura(anterior)===assinatura(evento)?historico:[...historico,evento].slice(-30),
+          avisarEntregaP3: !!r.acompanharLoja || !!r.avisarEntregaP3, acompanharLoja: !!r.acompanharLoja && !terminado, falhouLoja: false,
           tentativaLoja: retorno.em };
       });
       if (!salvo) throw Object.assign(new Error('Pedido alterado durante a consulta'), { codigo: 'ausente' });
@@ -604,13 +609,15 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       const entregaInformada=leitura?.envio==='delivered';
       const atual=Number.isFinite(leitura?.em)&&leitura.em<=agora()&&agora()-leitura.em<=DIA;
       const item={pedido:p.id,registro:r.id,loja:r.loja,situacao:r.situacao,
-        envio:atual?leitura.envio:null,rastreio:r.rastreio||(atual?leitura.rastreio:null)||null,
+        envio:atual?leitura.envio:null,situacaoLoja:atual?leitura.situacao:null,devolucaoLoja:atual?leitura.devolucao||null:null,
+        reembolsoInformado:atual&&Array.isArray(leitura.pagamentos)&&leitura.pagamentos.length>0&&leitura.pagamentos.every(x=>x==='refunded'),
+        rastreio:r.rastreio||(atual?leitura.rastreio:null)||null,
         prazo:r.entregaPrevista||null,leitura:leitura?.em||null,confirmarRecebimento:r.situacao==='anotado'&&atual&&entregaInformada,
         reposicaoPossivel:r.situacao==='anotado'&&itensParaEstoque(p,r).length>0,
         conciliacao:financeiro.conciliacao(r,financeiro.fontesFinanceiras(estado),c.pedidos||[])};
       entregas.push(item);
-      if(item.confirmarRecebimento||r.situacao==='devolucao_pendente'||r.falhouLoja)pendencias.push({pedido:p.id,registro:r.id,loja:r.loja,
-        motivo:item.confirmarRecebimento?'confirmar_recebimento':r.situacao==='devolucao_pendente'?'acompanhar_devolucao':'consulta_indisponivel'});
+      if(item.confirmarRecebimento||item.reembolsoInformado||r.situacao==='devolucao_pendente'||r.falhouLoja)pendencias.push({pedido:p.id,registro:r.id,loja:r.loja,
+        motivo:item.reembolsoInformado?'conferir_credito':item.confirmarRecebimento?'confirmar_recebimento':r.situacao==='devolucao_pendente'?'acompanhar_devolucao':'consulta_indisponivel'});
     }
     return {entregas:entregas.slice(0,100),pendencias:pendencias.slice(0,100),cashback:require('./compras-cashback').resumo(c.pedidos,agora()),
       reposicao:(extras?.listaEstoque()||[]).filter(i=>['acabou','acabando'].includes(i.estado)).map(i=>({nome:i.nome,estado:i.estado})).slice(0,50)};
@@ -626,20 +633,20 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         const l=r.leituraLoja;
         // A consulta pode desligar acompanhamento ao informar entrega; preservar
         // intenção de acompanhar via marca gravada durante a consulta.
-        if(!(r.acompanharLoja||r.avisarEntregaP3)||r.situacao!=='anotado'||!Number.isFinite(l?.em)||l.em>agora()||agora()-l.em>DIA)return [];
-        const evento=l.envio==='delivered'?'entregue':l.envio==='shipped'?'enviado':l.situacao==='cancelled'?'cancelado':null;
+        if(!(r.acompanharLoja||r.avisarEntregaP3)||!['anotado','devolucao_pendente'].includes(r.situacao)||!Number.isFinite(l?.em)||l.em>agora()||agora()-l.em>DIA)return [];
+        const evento=l.pagamentos?.length&&l.pagamentos.every(x=>x==='refunded')?'reembolso':l.situacao==='cancelled'?'cancelado':l.devolucao==='returned'?'devolvido':r.situacao==='anotado'?(l.envio==='delivered'?'entregue':l.envio==='shipped'?'enviado':null):null;
         if(!evento||r.avisosP3?.[evento])return [];
         return [{pedido:p.id,registro:r.id,loja:r.loja,evento,em:l.em}];
       })).slice(0,3);
       for(const c of candidatos){
         const reservado=alterarRegistro(c.pedido,c.registro,r=>{
-          if(r.avisosP3?.[c.evento]||r.situacao!=='anotado'||r.leituraLoja?.em!==c.em||!(r.acompanharLoja||r.avisarEntregaP3))return null;
+          if(r.avisosP3?.[c.evento]||!['anotado','devolucao_pendente'].includes(r.situacao)||r.leituraLoja?.em!==c.em||!(r.acompanharLoja||r.avisarEntregaP3))return null;
           return {...r,avisosP3:{...r.avisosP3,[c.evento]:{situacao:'reservado',em:agora()}}};
         });
         if(!reservado)continue;
         let via='indeterminado';
         try{
-          const frase=c.evento==='entregue'?'A loja informa entrega. Confirme o recebimento físico antes de atualizar o estoque.':c.evento==='enviado'?'A loja informa que o pedido foi enviado.':'A loja informa cancelamento. Confira o pedido.';
+          const frase=c.evento==='entregue'?'A loja informa entrega. Confirme o recebimento físico antes de atualizar o estoque.':c.evento==='enviado'?'A loja informa que o pedido foi enviado.':c.evento==='reembolso'?'A loja informa reembolso. Confira o crédito no extrato antes de registrá-lo.':c.evento==='devolvido'?'A loja informa devolução. Confira o pedido.':'A loja informa cancelamento. Confira o pedido.';
           const r=await enviar('📦 '+LOJAS[c.loja].nome+' — '+frase+'\nConsulte Casa › Carrinho no painel.');
           via=['avisos','em espera','mudo'].includes(r)?r:r===false?'falhou':'indeterminado';
         }catch{}
@@ -874,9 +881,18 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   function comandoAoVivo(t, bruto = t, origem = null) {
     const texto=normalizar(bruto);
+    if(origem&&/^(?:cashback das compras|meu cashback|cashback pendente)$/.test(texto)){
+      const r=require('./compras-cashback').resumo(dados().pedidos,agora());
+      const linhas=r.slice(-8).map(i=>'• '+LOJAS[i.loja].nome+' · '+dinheiro(i.creditado??i.valor)+' · '+(i.vencido?'prazo vencido; conferir':i.situacao.replaceAll('_',' ')));
+      return Promise.resolve(linhas.length?['*Cashback das compras*',...linhas,'Valores registrados para acompanhamento; não são saldo bancário.'].join('\n'):'Nenhum cashback registrado. Confira Casa › Carrinho no painel.');
+    }
+    if(origem&&/^(?:ajuda compras|comandos de compras)$/.test(texto))return Promise.resolve([
+      '*Compras — comandos*','Pesquisar ketchup nas três lojas','Carrinho','Otimizar carrinho','Entregas pendentes','Cashback das compras','Pedidos de compra','Pagamentos do carrinho',
+      'Cupons, alterações externas e checkout: use o painel autenticado. Nenhum pagamento automático.'
+    ].join('\n'));
     if(origem&&/^(?:entregas das compras|entregas pendentes|acompanhar minhas compras)$/.test(texto)){
       const r=resumoPosCompra(), linhas=r.entregas.slice(0,8).map(i=>{
-        const estado=({shipped:'enviado',delivered:'entregue pela loja',returned:'devolvido'})[i.envio]||i.situacao.replaceAll('_',' ');
+        const estado=i.reembolsoInformado?'reembolso informado; confira o extrato':i.situacaoLoja==='cancelled'?'cancelado pela loja':({shipped:'enviado',delivered:'entregue pela loja',returned:'devolvido'})[i.envio]||i.situacao.replaceAll('_',' ');
         return '• '+LOJAS[i.loja].nome+' · '+estado+(i.confirmarRecebimento?' — confirme o recebimento no painel':'')+(i.prazo?' · prazo '+i.prazo:'');
       });
       return Promise.resolve(linhas.length?['*Entregas pendentes*',...linhas,'Casa › Carrinho: detalhes, recebimento e estoque.'].join('\n'):'Nenhuma entrega pendente registrada.');
