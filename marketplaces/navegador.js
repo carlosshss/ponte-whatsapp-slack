@@ -273,7 +273,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
   }
 
   // Resumo de condições comerciais do carrinho, exclusivamente leitura.
-  async function lerCondicoesCarrinho(loja,{sinal=null,spec=null}={}){
+  async function lerCondicoesCarrinho(loja,{sinal=null,spec=null,cep=null,paraComparacao=false}={}){
     const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
     if(!cfg)throw erro('LOJA','Loja desconhecida.');
     const contrato=spec||cfg.condicoesCarrinho;
@@ -292,7 +292,9 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       const resumo=normalizarResumo(r2,linhas);
       // Mesmo um resumo conciliado não é homologação dos seletores comerciais.
       const homologado=!spec&&cfg.condicoesHomologadas===true&&resumo.conciliado;
-      return {loja,situacao:homologado?'conciliado':'candidato',homologado,resumo,em:agora()};
+      const destinoConfirmado=!!cepValido(cep)&&cepValido(r2.cepDestino)===cepValido(cep);
+      return {loja,situacao:homologado?'conciliado':'candidato',homologado,resumo,em:agora(),
+        ...(paraComparacao?{destinoConfirmado,linhas:homologado&&destinoConfirmado?linhas:null}:{})};
     });
   }
 
@@ -480,7 +482,7 @@ function interfaceDaPagina(pagina) {
         },spec).catch(()=>null),
         lerResumo: async spec=>pagina.evaluate(s=>{
           const r={};
-          for(const k of ['subtotal','frete','taxas','desconto','cashback','total','cupom']){
+          for(const k of ['subtotal','frete','taxas','desconto','cashback','total','cupom','cepDestino']){
             if(typeof s[k]!=='string'){r[k]=null;continue;}
             const ns=[...document.querySelectorAll(s[k])].filter(n=>n.getClientRects().length>0);
             r[k]=ns.length===1?(ns[0].innerText||'').trim():null;
