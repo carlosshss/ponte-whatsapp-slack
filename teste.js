@@ -5408,6 +5408,8 @@ require('./teste-p2');
 require('./teste-t0170');
 require('./teste-t0171');
 require('./teste-t0210');
+require('./teste-t0211');
+require('./teste-titulo-pergunta');
 // os testes do aspirador dependem de tempo real: rodam SOZINHOS, depois de todas as fatias terminarem (celular ocupado os derrubava)
 require("./teste-fatias").esperarFilhas(test, assert);
 require('./teste-robo-aspirador');

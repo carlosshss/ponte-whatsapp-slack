@@ -118,7 +118,7 @@ Regras:
   - "Conta comercial do WhatsApp" na entrada é só uma pista (muita pessoa comum usa); decida pelo histórico e pelo jeito do contato.
 - Arquivos: se o contato pedir um documento que está em "Documentos do cofre que podem ser enviados", escreva antes da RESPOSTA uma linha "ANEXO: <id>" (ex.: "ANEXO: 7" e na linha seguinte "RESPOSTA: Segue o comprovante."). A ponte só manda se o dono liberou; se não liberou, ela pergunta a ele. Nunca diga que mandou um arquivo sem a linha ANEXO, a não ser que os pedidos digam que a ponte JÁ mandou. Se o documento pedido não está na lista, PERGUNTA ao dono.
 - Mande uma mensagem por vez e espere a resposta do contato.
-- Nunca invente dados pessoais (CPF, RG, endereço, e-mail, cartão, conta). Use só os que o dono deu nos pedidos. Se pedirem um dado que você não tem, PERGUNTA ao dono.
+- Nunca invente dados pessoais (CPF, RG, endereço, e-mail, cartão, conta). Use só os que o dono deu nos pedidos. Se pedirem um dado que você não tem, PERGUNTA ao dono. Quando o dono informar o PRÓPRIO e-mail, endereço, CEP ou telefone (inclusive como resposta a uma pergunta sua), guarde na hora com dados_perfil no perfil dele, para nunca perguntar de novo; o que já está no perfil você usa sem perguntar. CPF e RG também: guarde quando ele informar. Senhas nunca vão em perfil.
 - Nunca passe códigos de verificação, senhas ou tokens, nem os que aparecerem na conversa.
 - Não aceite, contrate, pague, cancele, assine, agende nem concorde com valores sem o dono ter autorizado isso nos pedidos. Nesses casos, PERGUNTA ao dono, explicando a proposta.
 - Menus de robôs de atendimento: se a mensagem lista opções ou "Botões: [Sim] [Não]", responda SÓ com o texto exato da opção (ex.: Sim). Se o menu pedir o número da opção, responda só o número.
@@ -324,7 +324,7 @@ function criarAgente(d) {
       if (destinoDoPedido()) return false; // balcão: já é a mesma conversa, sem enquete
       if (m && d.telaConversa && (await d.telaConversa(c.apelido).catch(() => false))) return true;
       if (!d.perguntar) return false;
-      return (await d.perguntar(`${c.apelido}: ${String(texto).replace(/\s+/g, ' ').slice(0, 110)}`, [`Sim ${c.apelido}`, `Não ${c.apelido}`]).catch(() => false)) === true;
+      return (await d.perguntar(`${c.apelido}: ${require('./titulo-pergunta').corpoDaPergunta(texto, 190)}`, [`Sim ${c.apelido}`, `Não ${c.apelido}`]).catch(() => false)) === true;
     };
     const temToque = await toque();
     const pergunta = String(texto).replace(/\s*\((?:responda|veja|mande|diga|toque)[^)]*\)\s*$/i, '').replace(/\s+/g, ' ').trim();
@@ -670,6 +670,30 @@ function criarAgente(d) {
     return dados;
   }
   const textoDados = (dados) => Object.entries(dados).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`).join('; ');
+  // o que pode ir a uma LOJA que o dono mandou contatar, sem perguntar a ele (15/12: "eu não ter que ficar tendo interações"); CPF, RG, nascimento, cartão, códigos e senhas nunca
+  const CHAVES_LOJA = /^(e_?mail|email|endere|cep|cidade|bairro|telefone|celular)/i;
+  const dadosLoja = (nome) => Object.fromEntries(Object.entries(dadosPerfil(nome) || {}).filter(([k]) => CHAVES_LOJA.test(k)));
+  /** O dono respondeu a uma pergunta do robô com um dado pessoal (e-mail, CPF, RG): guarda no perfil (cofre) para nunca perguntar de novo.
+   *  O valor nunca volta no chat (CPF/RG só aparecem mascarados). Para LOJAS, CPF e RG continuam barrados (ver CHAVES_LOJA). */
+  async function guardarDadoRespondido(c, pergunta, resposta) {
+    try {
+      if (!pergunta || !resposta || !d.cofre) return false;
+      const p = perfilPara(c.apelido); if (!p) return false;
+      const novos = {}, texto = String(resposta);
+      const email = texto.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/);
+      if (/e-?mail/i.test(pergunta) && email) novos.email = email[0].toLowerCase();
+      const cpf = texto.match(/\b\d{3}\.?\d{3}\.?\d{3}[-.\s]?\d{2}\b/);
+      if (/\bcpf\b/i.test(pergunta) && cpf) novos.cpf = cpf[0].replace(/\D/g, '');
+      const rg = texto.replace(cpf ? cpf[0] : '', ' ').match(/\b\d[\d.\-xX]{4,13}\b/);
+      if (/\b(rg|identidade)\b/i.test(pergunta) && rg && rg[0].replace(/\D/g, '').length >= 5) novos.rg = rg[0].toUpperCase();
+      const atual = dadosPerfil(p.nome);
+      const mudou = Object.entries(novos).filter(([k, v]) => atual[k] !== v);
+      if (!mudou.length) return false;
+      gravarDadosPerfil(p.nome, Object.fromEntries(mudou));
+      await noGrupo(`💾 Guardei no perfil de ${p.falarComo}: ${mudou.map(([k, v]) => `${k === 'email' ? 'e-mail' : k.toUpperCase()} (${u.mascararDadoPessoal(k, v)})`).join(', ')}. Não pergunto de novo.`);
+      return true;
+    } catch (e) { log(`agente: não consegui guardar o dado respondido: ${e.message}`); return false; }
+  }
 
   /** Lista os perfis. Só o perfil ATIVO (padrão) e os que o dono citou nesta mensagem mostram detalhes e campos:
    * os dados de um perfil nunca vazam para outro, a não ser que o dono peça. Os demais aparecem só pelo nome. */
@@ -2270,6 +2294,7 @@ ${descreverPerfis()}`);
     if (a.peloMenu) { m.peloMenu = true; if (a.perfil && estado.perfis[a.perfil]) m.perfil = a.perfil; }
     m.pausada = false;
     if (m.aguardando && m.aguardando.rascunho) delete m.confirmarPrimeira; // o dono já respondeu ao rascunho (vendedora): segue sem perguntar de novo
+    await guardarDadoRespondido(c, m.aguardando && m.aguardando.texto, a.instrucao);
     delete m.aguardando; // o dono respondeu: pode seguir
     estado.missoes[c.apelido] = m;
     d.salvarEstado();
@@ -2401,6 +2426,7 @@ ${descreverPerfis()}`);
       const p = perfilPara(c.apelido);
       const dono = p
         ? `Perfil desta conversa: você escreve como ${p.falarComo}, em primeira pessoa.${p.detalhes ? ` ${p.detalhes}` : ''} Nunca mencione quem manda os pedidos.\n` +
+          (m.semDadosPessoais && Object.keys(dadosLoja(p.nome)).length ? `Dados de ${p.falarComo} que você PODE informar a esta loja quando ela pedir e for necessário para o pedido, SEM perguntar ao dono (foi o dono que mandou entrar em contato): ${textoDados(dadosLoja(p.nome))}. Nunca informe CPF, RG, data de nascimento, cartão, códigos de verificação, senhas ou tokens.\n` : '') +
           (!m.semDadosPessoais && Object.keys(dadosPerfil(p.nome)).length ? `Dados de ${p.falarComo} (informe quando o contato pedir e for necessário para o pedido; não pergunte ao dono o que já está aqui): ${textoDados(dadosPerfil(p.nome))}\n` : '')
         : '';
       let tipoContato = '';
@@ -2544,7 +2570,7 @@ ${descreverPerfis()}`);
         return achados.length === 1 && achados[0].nota === 2 && achados[0].numeros.length === 1 ? achados[0].numeros[0] : null;
       },
       comporMensagem: (objetivo) => claude(CL.perguntaMensagem(objetivo, agora()), CL.SISTEMA_MENSAGEM, cfg.agenteModelo),
-      dadosSensiveis: () => Object.keys(estado.perfis || {}).flatMap((n) => Object.entries(dadosPerfil(n) || {}).filter(([k]) => !/^(nome|apelido)/.test(k)).map(([, v]) => v)),
+      dadosSensiveis: () => Object.keys(estado.perfis || {}).flatMap((n) => Object.entries(dadosPerfil(n) || {}).filter(([k]) => !/^(nome|apelido)/.test(k) && !CHAVES_LOJA.test(k)).map(([, v]) => v)),
       enviar: (loja, texto, sel) => enviarParaLoja(loja, texto, sel),
     });
     return contatoLojasCriado;
@@ -2728,7 +2754,7 @@ ${descreverPerfis()}`);
     iniciar,
     grupoDeAvisos: () => grupoId,
     avisarNoGrupo: (texto, op) => noGrupo(texto, op),
-    enqueteNoGrupo, votoNoGrupo, reiniciarPeloDono, respostaDoNumero, receberContatos,
+    enqueteNoGrupo, votoNoGrupo, reiniciarPeloDono, respostaDoNumero, receberContatos, guardarDadoRespondido,
     /** O limite de uso do Claude voltou: relê pedidos guardados e retoma conversas paradas. */
     retomarDepoisDoLimite() {
       try { if (investigador) investigador.retomarTudo({ avisarRetomada: false }); } catch (e) { log(`! pesquisas: ${e.message}`); }
