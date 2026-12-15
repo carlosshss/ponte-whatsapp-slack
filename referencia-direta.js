@@ -29,8 +29,9 @@ function deBaileys(x,jid){
   const q=c.quotedMessage, qi=q.documentWithCaptionMessage?.message||q;
   const dm=!/@g\.us$/.test(String(jid));
   const midia=midiaDoCitado(q,c.stanzaId);
-  const ref=limitar(q.conversation||q.extendedTextMessage?.text||qi.imageMessage?.caption||qi.documentMessage?.caption||qi.videoMessage?.caption,
-    qi.imageMessage?'legenda de imagem':qi.documentMessage?'legenda de documento':'texto',dm);
+  const cartao=q.contactMessage?[q.contactMessage]:(q.contactsArrayMessage?.contacts||[]); // cartão de contato citado (ex.: "põe na lista de lojas" citando o cartão): nome e telefone como texto, só contexto
+  const ref=limitar(q.conversation||q.extendedTextMessage?.text||qi.imageMessage?.caption||qi.documentMessage?.caption||qi.videoMessage?.caption||(cartao.length?cartao.slice(0,3).map(c=>'Cartão de contato: '+String(c.displayName||'')+'\n'+String(c.vcard||'')).join('\n'):''),
+    qi.imageMessage?'legenda de imagem':qi.documentMessage?'legenda de documento':cartao.length?'cartão de contato':'texto',dm);
   return comMidia(ref,midia,dm);
 }
 async function daMensagem(msg){
