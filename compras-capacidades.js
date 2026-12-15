@@ -8,7 +8,7 @@ const ETAPAS = Object.freeze({
 });
 function cfgParaCarrinho(id){
   const cfg=require('./marketplaces/lojas').LOJAS[id],I=require('./marketplaces/inventario');
-  return cfg?.homologado===true&&I.validarContrato(cfg.inventario)&&!!cfg.adicionarExato;
+  return cfg?.homologado===true&&I.validarContrato(cfg.inventario);
 }
 function matrizDaLoja(id, api = false, pedidos = false, navegador = false, pesquisaAoVivo = false) {
   const pesquisa = id === 'google';
@@ -37,10 +37,10 @@ function matrizDaLoja(id, api = false, pedidos = false, navegador = false, pesqu
     const nota = ' (navegador autorizado; a validar no S20)';
     dados.busca = 'Pesquisa e leitura de anúncios pelo navegador' + nota;
     dados.conta = 'Sessão guardada cifrada; login, MFA e CAPTCHA são seus';
-    dados.carrinho = cfgParaCarrinho(id)?'Carrinho externo: sincronização conservadora e recuperação de operações; sem pagamento':'Carrinho externo: leitura parcial disponível; escrita bloqueada até homologação' + nota;
     const cfg=require('./marketplaces/lojas').LOJAS[id];
+    dados.carrinho = cfgParaCarrinho(id)?'Inventário conferido; '+(cfg.adicaoHomologada===true?'sincronização conservadora':'adição aguarda homologação')+'; '+(cfg.edicaoHomologada===true?'edição autorizada':'edição aguarda homologação')+'; sem pagamento':'Carrinho externo: leitura parcial disponível; escrita bloqueada até homologação' + nota;
     dados.frete = cfg.freteHomologado===true?'Cotação por formulário de anúncio quando disponível; confirmar no checkout':'Frete declarado para CEP quando disponível; formulário dinâmico aguarda homologação';
-    dados.cupons = cfg.cuponsHomologados===true&&cfg.condicoesHomologadas===true?'Consulta de cupons; aplicação somente por plano autorizado e verificado; cashback posterior':'Consulta e aplicação autorizada desenvolvidas; contratos ainda não homologados';
+    dados.cupons = cfg.cuponsHomologados===true?'Consulta de cupons; '+(cfg.aplicarCupomHomologado===true&&cfg.condicoesHomologadas===true?'aplicação por plano autorizado e verificado':'aplicação aguarda homologação')+'; cashback posterior':'Consulta e aplicação autorizada desenvolvidas; contratos ainda não homologados';
     dados.pedido = 'Checkout assistido; '+(cfg.pedidosHomologados===true?'consulta de pedidos pelo navegador':'consulta pelo navegador depende de homologação dos seletores')+'; pagamento no site';
     dados.rastreio = cfg.pedidosHomologados===true?'Consulta de rastreio da conta compradora':ml&&pedidos?condicionado:'Leitura de rastreio desenvolvida; validação da loja pendente';
     dados.pagamento = 'Você confirma no site, no seu aparelho';
