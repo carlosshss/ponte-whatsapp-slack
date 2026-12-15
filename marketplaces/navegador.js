@@ -186,7 +186,15 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
         const b=await p.conferir(); if (b) return {loja, ok:false, bloqueio:b};
       }
       await new Promise((ok)=>setTimeout(ok, 800));
+      const atual = idExterno(await p.url());
+      if (atual?.loja !== loja || atual.id !== id.id) return {loja,ok:false,bloqueio:null,motivo:'anuncio_alterado'};
+      const antes = await p.conferir();
+      if (antes) return {loja,ok:false,bloqueio:antes};
       if (qtd > 1 && await p.definirQuantidade(passos.qtd, qtd)!==true) return {loja,ok:false,bloqueio:null,motivo:'Quantidade não confirmada antes do clique.'};
+      const antesClique = await p.conferir();
+      if (antesClique) return {loja,ok:false,bloqueio:antesClique};
+      const destino = idExterno(await p.url());
+      if (destino?.loja !== loja || destino.id !== id.id) return {loja,ok:false,bloqueio:null,motivo:'anuncio_alterado'};
       const clicou = await p.clicar(passos.adicionar);
       if (!clicou) return { loja, ok: false, bloqueio: null, motivo: 'botão de adicionar não encontrado (seletor a homologar)' };
       const bloqueioDepois=await p.conferir();
@@ -207,7 +215,15 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
         itens=await p.contar(cfg.passos.itensCarrinho);
       }
       // Só um contrato de seletores explicitamente homologado pode confirmar linhas ou vazio.
-      const linhas=cfg.homologado && cfg.inventario && p.lerInventario ? await p.lerInventario(cfg.inventario,loja) : null;
+      let linhas=null;
+      if (cfg.homologado && cfg.inventario && p.lerInventario) {
+        const primeira=await p.lerInventario(cfg.inventario,loja);
+        await new Promise(ok=>setTimeout(ok,400));
+        const b=await p.conferir(); if(b) return {loja,bloqueio:b,itens:null};
+        const segunda=await p.lerInventario(cfg.inventario,loja);
+        const chave=l=>Array.isArray(l)?JSON.stringify(l.map(x=>JSON.stringify(x)).sort()):null;
+        if(Array.isArray(primeira)&&Array.isArray(segunda)&&chave(primeira)===chave(segunda)) linhas=segunda;
+      }
       // Contagem de seletores não é inventário: não concluir que o carrinho está vazio.
       return { loja, bloqueio: null, itens, homologado: cfg.homologado, inventarioConfirmado:Array.isArray(linhas), linhas, link:cfg.carrinho };
     });
@@ -232,15 +248,23 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     if(!cfg?.homologado||!cfg.inventario||!cfg.varianteAnuncio||typeof cfg.adicionarExato?.seletor!=='string'||!['Adicionar ao carrinho','Adicionar ao Carrinho','Add to Cart'].includes(cfg.adicionarExato.rotulo)||!autorizado())
       return {ok:false,situacao:'nao_executado'};
     const id=idExterno(item?.url);
-    if(id?.loja!==loja||id.id!==item.id||!Number.isInteger(item.qtd)||item.qtd<1||item.qtd>99)return {ok:false};
+    if(id?.loja!==loja||id.id!==item.id||!Number.isInteger(item.qtd)||item.qtd<1||item.qtd>99||!Number.isSafeInteger(item.preco)||item.preco<=0||typeof item.variante!=='string'||!item.variante.trim()||typeof item.vendedor!=='string'||!item.vendedor.trim())return {ok:false,situacao:'nao_executado'};
     return comPagina(loja,{exigeSessao:true},async p=>{
       const bloqueio=await p.ir(item.url);
       if(bloqueio)return {ok:false,bloqueio};
       const atual=idExterno(await p.url());if(atual?.loja!==loja||atual.id!==item.id)return {ok:false};
-      const a=extrairOfertas(await p.html(),item.url).find(o=>idExterno(o.link)?.id===item.id);
-      // O SKU/variante tem de estar explícito, não inferido a partir do título.
-      if(!a||a.sku!==item.variante||a.vendedor!==item.vendedor||a.preco!==item.preco||a.disponivel!==true||!autorizado())return {ok:false};
-      if(await p.definirQuantidade(cfg.passos.qtd,item.qtd)!==true||!autorizado())return {ok:false};
+      const confereOferta=async()=>{
+        const atual=idExterno(await p.url());
+        if(atual?.loja!==loja||atual.id!==item.id)return false;
+        const ofertas=extrairOfertas(await p.html(),item.url).filter(o=>{const i=idExterno(o.link);return i?.loja===loja&&i.id===item.id;});
+        // Não escolher arbitrariamente entre ofertas do mesmo anúncio.
+        return ofertas.length===1&&ofertas.every(a=>a.sku===item.variante&&a.vendedor===item.vendedor&&a.preco===item.preco&&a.disponivel===true);
+      };
+      if(!await confereOferta()||!autorizado())return {ok:false,situacao:'nao_executado'};
+      if(await p.definirQuantidade(cfg.passos.qtd,item.qtd)!==true||!autorizado())return {ok:false,situacao:'nao_executado'};
+      const bloqueioAntes=await p.conferir();
+      if(bloqueioAntes)return {ok:false,bloqueio:bloqueioAntes,situacao:'nao_executado'};
+      if(!await confereOferta()||!autorizado())return {ok:false,situacao:'nao_executado'};
       const clicou=await p.clicar(cfg.adicionarExato.seletor,{autorizado,rotuloExato:cfg.adicionarExato.rotulo});
       return {ok:clicou===true&&!(await p.conferir()),situacao:'verificacao_posterior_obrigatoria'};
     });
