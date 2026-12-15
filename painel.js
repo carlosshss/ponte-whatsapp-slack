@@ -147,7 +147,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
   const real = (n) => 'R$ ' + Number(n || 0).toFixed(2).replace('.', ',');
   const TIPOS_GASTO = [
     { chave: 'banco', nome: 'Do banco' }, { chave: 'nota', nome: 'De nota' }, { chave: 'manual', nome: 'Anotado à mão' },
-    { chave: 'vinculado', nome: 'Com vínculo' }, { chave: 'sem-vinculo', nome: 'Sem vínculo' }, { chave: 'sem-categoria', nome: 'Sem categoria' },
+    { chave: 'vinculado', nome: 'Já conferido com banco ou nota' }, { chave: 'sem-vinculo', nome: 'Ainda sem conferir' }, { chave: 'sem-categoria', nome: 'Sem categoria' },
   ];
   const valorGasto = v => (typeof v === 'number' || (typeof v === 'string' && /^-?\d+(?:\.\d+)?$/.test(v.trim()))) &&
     Number.isFinite(Number(v)) && Number.isSafeInteger(Math.round(Number(v)*100)) ? brl(Number(v)) : null;

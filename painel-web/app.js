@@ -567,18 +567,43 @@ function recarregarGastos(demora = 0) {
   clearTimeout(esperaGastos);
   esperaGastos = setTimeout(() => { esperaGastos = null; carregar({ emFundo: true }); }, demora);
 }
+/** Nome do banco em letra de gente: "PostoBelaAlianca" vira "Posto Bela Alianca". O original fica no detalhe. */
+function nomeLimpo(t) {
+  const original = String(t || '').trim();
+  if (/deepsee/i.test(original)) return 'DeepSeek';
+  let s = original.replace(/^\s*(pg|pdv|pag)\s*\*/i, '').replace(/^(\d[\d .\/-]{5,})\s+/, '').replace(/([a-zà-ú])([A-ZÀ-Ú])/g, '$1 $2').replace(/\s+/g, ' ').trim();
+  if (s && (s === s.toUpperCase() || s !== original)) {
+    s = s.toLowerCase().replace(/(^|[\s|·(-])(\S)/g, (x, a, b) => a + b.toUpperCase()).replace(/ (De|Da|Do|Das|Dos|E) /g, (x) => x.toLowerCase());
+  }
+  return s || original;
+}
+/** "Visa Gold Credit" é o cartão "Pagseguro Visa Gold"; a conta do banco é débito, não cartão. */
+function contaOuCartao(nome) {
+  const cru = String(nome || '').trim(); if (!cru) return '';
+  const limpa = (x) => String(x).toLowerCase().replace(/\b(credit|cr[eé]dito)\b/g, '').replace(/\s+/g, ' ').trim();
+  const cartoes = (D?.dia?.contas?.cartoes?.lista || []).map((c) => c.nome);
+  const doCartao = /credit|cr[eé]dito|visa|master|platinum|gold|black|elo\b/i.test(cru);
+  if (doCartao) return 'Cartão ' + (cartoes.find((c) => limpa(c) === limpa(cru)) || cartoes.find((c) => limpa(c).includes(limpa(cru))) || cru.replace(/\s*\b(credit|cr[eé]dito)\b/i, ''));
+  const banco = /nu pagamentos|nubank/i.test(cru) ? 'Nubank' : /pagseguro/i.test(cru) ? 'PagSeguro' : /infinite|cloudwalk/i.test(cru) ? 'InfinitePay' : cru.replace(/\s+(s\.?a\.?|ltda)\b.*$/i, '');
+  return 'Débito ' + banco;
+}
+const semVizinhos = (t) => String(t || '').replace(/,\s*[^,]*\b(depois|antes) de [^,]*/g, '');
+
 function itemGasto(g, comAtalho = true) {
   const valor = numeroDisponivel(g.valor) ? g.valor : null, marcas = [];
   if (g.banco) marcas.push(['Do banco', 'info']);
   if (g.nota) marcas.push(['De nota', 'bom']);
   if (g.manual) marcas.push(['Anotado à mão', 'neutro']);
   if (g.vinculo) marcas.push(['Ligado a uma saída do banco', 'info']);
-  const titulo = g.desc || g.estab || 'Gasto ' + (g.id ?? '');
-  const sub = [g.dia ? diaMes(g.dia) : '', rotuloGasto(g.cat), g.cartao ? 'Cartão ' + g.cartao : '', g.empresa, g.ramo].filter(Boolean).join(' · ');
+  const cru = g.desc || g.estab || '';
+  const titulo = cru ? (g.banco ? nomeLimpo(cru) : cru) : 'Gasto ' + (g.id ?? '');
+  const loja = g.estab && g.estab !== g.desc ? (g.banco ? nomeLimpo(g.estab) : g.estab) : '';
+  const sub = [g.dia ? diaMes(g.dia) : '', rotuloGasto(g.cat), contaOuCartao(g.cartao), g.empresa, g.ramo].filter(Boolean).join(' · ');
   return el('div', { class: 'item gasto-item' },
-    el('div', { class: 'linha' }, el('span', { class: 'nome' }, titulo, g.estab && g.estab !== g.desc ? el('span', { class: 'suave' }, ' · ' + g.estab) : null), valor === null ? el('span',{class:'suave'},'Valor indisponível') : mov(-valor)),
+    el('div', { class: 'linha' }, el('span', { class: 'nome' }, titulo, loja && loja !== titulo ? el('span', { class: 'suave' }, ' · ' + loja) : null), valor === null ? el('span',{class:'suave'},'Valor indisponível') : mov(-valor)),
     el('div', { class: 'suave' }, sub),
-    g.detalhe ? el('div', { class: 'suave gasto-detalhe' }, g.detalhe) : null,
+    g.detalhe && semVizinhos(g.detalhe) ? el('div', { class: 'suave gasto-detalhe' }, semVizinhos(g.detalhe)) : null,
+    !comAtalho && cru && cru !== titulo ? el('div', { class: 'suave' }, 'No extrato do banco: ' + cru) : null,
     marcas.length ? el('div', { class: 'marcas' }, marcas.map(([texto, tom]) => etiqueta(texto, tom))) : null,
     el('div',{class:'botoes'},comAtalho && /^[1-9]\d*$/.test(String(g.id)) ? atalho('dinheiro/gastos/' + g.id,'Ver lançamento') : null,
       g.notaId ? atalho('hoje/documentos/' + g.notaId, 'Abrir nota fiscal') : null));
@@ -607,7 +632,7 @@ function blocoGastos(d) {
   const cat = campoGastos('gastos-cat', { 'aria-label': 'Filtrar gastos por categoria' }, [['', 'Qualquer'], ...(fd.categorias || []).map((c) => [c, rotuloGasto(c)])]);
   const tipo = campoGastos('gastos-tipo', { 'aria-label': 'Filtrar gastos por tipo' }, [['', 'Qualquer tipo'], ...((fd.tipos || []).map((t) => [t.chave, t.nome]))]);
   const de=campo('gastos-de','input',{type:'date','aria-label':'Data inicial'}), ate=campo('gastos-ate','input',{type:'date','aria-label':'Data final'});
-  const cartao=campoGastos('gastos-cartao',{'aria-label':'Filtrar cartão'},[['','Todos os cartões'],...(fd.cartoes||[]).map(k=>[k,k])]);
+  const cartao=campoGastos('gastos-cartao',{'aria-label':'Filtrar cartão'},[['','Todos os cartões'],...(fd.cartoes||[]).map(k=>[k,contaOuCartao(k)])]);
   const tamanho = campoGastos('gastos-por-pagina', { 'aria-label': 'Gastos por página' }, PAGINAS_GASTOS.map((n) => [String(n), n + ' por página']));
   for (const c of [mes, cat, tipo, tamanho, de, ate, cartao]) c.addEventListener('input', () => { rascunhos.delete('gastos-pagina'); recarregarGastos(); });
   busca.addEventListener('input', () => { rascunhos.delete('gastos-pagina'); recarregarGastos(350); });
@@ -629,7 +654,7 @@ function blocoGastos(d) {
   const filtros = el('div', { class: 'gastos-filtros' },
     el('label', { class: 'gastos-busca' }, 'Buscar', busca),
     el('label', {}, 'Mês', mes), el('label', {}, 'Categoria', cat), el('label', {}, 'Tipo', tipo),
-    el('label',{},'De',de),el('label',{},'Até',ate),el('label',{},'Cartão',cartao),
+    el('label',{},'De',de),el('label',{},'Até',ate),el('label',{},'Cartão ou conta',cartao),
     el('div', { class: 'gastos-filtros-rodape' }, contagem, emFiltro ? limpar : null));
   const categorias = (g.categorias || []).filter((c) => Math.abs(Number(c.valor)) >= 0.01 || c.semValor);
   const maxCat = Math.max(1, ...categorias.map((c) => Math.abs(Number(c.valor))));
@@ -648,7 +673,7 @@ function blocoGastos(d) {
     o.push(lista(pend.slice(0, 50).map((p) => {
       const n = p.n ?? 'N';
       return el('div', { class: 'item' },
-        el('div', { class: 'linha' }, el('span', { class: 'nome' }, p.desc || 'Saída do banco'), mov(-(Number(p.valor) || 0))),
+        el('div', { class: 'linha' }, el('span', { class: 'nome' }, p.desc ? nomeLimpo(p.desc) : 'Saída do banco'), mov(-(Number(p.valor) || 0))),
         el('div', { class: 'suave' }, [p.dia ? diaMes(p.dia) : '', p.empresa, p.ramo].filter(Boolean).join(' · ')),
         p.detalhe ? el('div', { class: 'suave' }, p.detalhe) : null,
         explicarSaida(p, n));
@@ -657,10 +682,10 @@ function blocoGastos(d) {
   }
   const vinculos = Array.isArray(g.vinculos) ? g.vinculos : [];
   if (vinculos.length) {
-    o.push(el('h3', { class: 'gastos-titulo' }, 'Vínculos manuais', el('span', { class: 'suave' }, vinculos.length)));
+    o.push(el('h3', { class: 'gastos-titulo' }, 'Ligações feitas à mão', el('span', { class: 'suave' }, vinculos.length)));
     o.push(el('p', { class: 'suave' }, 'Ligações feitas à mão entre uma saída do banco e um gasto. Para desfazer no WhatsApp: ', el('code', {}, 'desfaz vinculo N'), '.'));
     o.push(lista(vinculos.map((v) => el('div', { class: 'item' },
-      el('div', { class: 'linha' }, el('span', { class: 'nome' }, 'Vínculo ' + (v.id ?? 'N') + (v.tipo ? ' · ' + v.tipo : '')), el('span', { class: 'suave' }, v.em ? new Date(v.em).toLocaleDateString('pt-BR') : '')),
+      el('div', { class: 'linha' }, el('span', { class: 'nome' }, 'Ligação ' + (v.id ?? 'N') + (v.tipo ? ' · ' + v.tipo : '')), el('span', { class: 'suave' }, v.em ? new Date(v.em).toLocaleDateString('pt-BR') : '')),
       el('div', { class: 'suave' }, [v.n ? 'saída ' + v.n : '', (v.gastos || []).length ? 'gasto ' + v.gastos.join(', ') : 'gasto removido'].filter(Boolean).join(' · ')),
       el('p', { class: 'instrucao' }, 'No WhatsApp: ', el('code', {}, 'desfaz vinculo ' + (v.id ?? 'N')), '.')))));
   }
@@ -3123,10 +3148,10 @@ function linhaExtrato(x) {
   if (x.possivelDuplicata) marcas.push(['Possível repetição', 'atencao']);
   if (x.classe === 'estorno') marcas.push(['Estorno: dinheiro devolvido', 'bom']);
   if (x.parcela?.de > 1) marcas.push(['Parcela ' + (x.parcela.n || '?') + '/' + x.parcela.de, 'neutro']);
-  const sub = [x.data ? diaMes(x.data) : '', x.conta || x.cartao, x.categoria ? rotuloGasto(x.categoria) : ''].filter(Boolean).join(' · ');
+  const sub = [x.data ? diaMes(x.data) : '', contaOuCartao(x.conta || x.cartao), x.categoria ? rotuloGasto(x.categoria) : ''].filter(Boolean).join(' · ');
   const gastoId = /^g:([1-9]\d*)$/.exec(x.id)?.[1];
   return el('div', { class: 'item gasto-item' + (x.fora ? ' fora-do-total' : '') },
-    el('div', { class: 'linha' }, el('span', { class: 'nome' }, x.descricao || x.estab || 'Lançamento'), valor),
+    el('div', { class: 'linha' }, el('span', { class: 'nome' }, x.descricao ? nomeLimpo(x.descricao) : x.estab || 'Lançamento'), valor),
     el('div', { class: 'suave' }, sub), marcas.length ? el('div', { class: 'marcas' }, marcas.map(([t, tom]) => etiqueta(t, tom))) : null,
     gastoId ? el('div', { class: 'botoes' }, atalho('dinheiro/gastos/' + gastoId, 'Ver lançamento')) : null);
 }
