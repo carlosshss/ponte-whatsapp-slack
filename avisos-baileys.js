@@ -43,6 +43,21 @@ function nomesVotados(mensagemDaEnquete, voto) {
   return ((voto && voto.selectedOptions) || []).map((h) => porHash.get(paraHex(h))).filter(Boolean);
 }
 
+/** Abre os embrulhos do WhatsApp (temporária, ver uma vez, documento com legenda). Edição não é aberta: não é pedido novo. */
+function desembrulhar(x) {
+  for (let i = 0; i < 5 && x; i++) {
+    const e = x.ephemeralMessage || x.viewOnceMessage || x.viewOnceMessageV2 || x.viewOnceMessageV2Extension || x.documentWithCaptionMessage;
+    if (!e || !e.message) break;
+    x = e.message;
+  }
+  return x || {};
+}
+/** Título e opções de uma enquete guardada (para o Claude rotear o toque). */
+function infoDaEnquete(message) {
+  const p = message && (message.pollCreationMessageV3 || message.pollCreationMessageV2 || message.pollCreationMessage);
+  return p ? { titulo: String(p.name || ''), opcoes: (p.options || []).map((o) => String(o.optionName || '')).filter(Boolean) } : {};
+}
+
 function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = null, onVoto, onCaiu, onEntrega = () => {}, pasta = '.sessao-avisos-baileys', carregarBaileys = () => import('@whiskeysockets/baileys') }) {
   let sock = null, parado = false, tentativas = 0, enviosHora = [], respostasHora = [];
   let fila = Promise.resolve();
@@ -170,7 +185,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
             if (votosVistos.has(idVoto)) continue;
             votosVistos.add(idVoto); if (votosVistos.size > 500) votosVistos.delete(votosVistos.values().next().value);
             log(`avisos: toque na enquete: "${escolhidas[0]}".`);
-            await onVoto(escolhidas[0], original.jid, { enquete: up.key.id, votante: pu?.pollUpdateMessageKey?.participant || pu?.pollUpdateMessageKey?.remoteJid || null, responder: (jid, texto, autorizado) => enviarTexto(jid, texto, null, undefined, true, autorizado) });
+            await onVoto(escolhidas[0], original.jid, { enquete: up.key.id, ...infoDaEnquete(original.message), votante: pu?.pollUpdateMessageKey?.participant || pu?.pollUpdateMessageKey?.remoteJid || null, responder: (jid, texto, autorizado) => enviarTexto(jid, texto, null, undefined, true, autorizado) });
           }
         } catch (e) { log(`! avisos: voto: ${e.message}`); }
       }
@@ -178,22 +193,24 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
   }
 
   function paraMsg(m, B, s, logger) {
-    const x = m.message;
-    const img = x.imageMessage, aud = x.audioMessage, doc = x.documentMessage;
-    const texto = x.conversation || (x.extendedTextMessage && x.extendedTextMessage.text) || (img && img.caption) || (doc && doc.caption) || '';
+    // vídeo, figurinha e localização também chegam (Claude primeiro em tudo, 15/12); embrulhos (temporária, ver uma vez, documento com legenda) são abertos
+    const x = desembrulhar(m.message);
+    const img = x.imageMessage, aud = x.audioMessage, doc = x.documentMessage, vid = x.videoMessage || x.ptvMessage, fig = x.stickerMessage, loc = x.locationMessage || x.liveLocationMessage;
+    const arq = img || aud || doc || vid || fig;
+    const texto = x.conversation || (x.extendedTextMessage && x.extendedTextMessage.text) || (img && img.caption) || (doc && doc.caption) || (vid && vid.caption) || (loc && loc.comment) || '';
     const cartoes = x.contactMessage ? [x.contactMessage.vcard] : (x.contactsArrayMessage?.contacts || []).map((c) => c.vcard);
     const vCards = cartoes.filter(Boolean);
-    const type = img ? 'image' : aud ? (aud.ptt ? 'ptt' : 'audio') : doc ? 'document' : vCards.length ? (vCards.length > 1 ? 'multi_vcard' : 'vcard') : (texto ? 'chat' : null);
+    const type = img ? 'image' : aud ? (aud.ptt ? 'ptt' : 'audio') : doc ? 'document' : vid ? (x.ptvMessage ? 'ptv' : 'video') : fig ? 'sticker' : loc ? 'location' : vCards.length ? (vCards.length > 1 ? 'multi_vcard' : 'vcard') : (texto ? 'chat' : null);
     if (!type) return null;
-    const contexto = x.extendedTextMessage?.contextInfo || (img || aud || doc)?.contextInfo;
+    const contexto = x.extendedTextMessage?.contextInfo || (arq || loc)?.contextInfo;
     const isForwarded = !!(contexto?.isForwarded || contexto?.forwardingScore > 0);
     const referenciaCitada = require('./referencia-direta').deBaileys(x,m.key.remoteJid);
     return {
       vCards, _data: doc ? { filename: doc.fileName || '', mimetype: doc.mimetype || '' } : {},
-      id: { _serialized: m.key.id }, from: m.key.remoteJid, body: texto || vCards[0] || '', type, fromMe: false, hasMedia: !!(img || aud || doc), isForwarded, hasQuotedMsg: !!contexto?.quotedMessage, referenciaCitada,
+      id: { _serialized: m.key.id }, from: m.key.remoteJid, body: texto || vCards[0] || '', type, fromMe: false, hasMedia: !!arq, isForwarded, location: loc ? { latitude: loc.degreesLatitude, longitude: loc.degreesLongitude, name: loc.name || '', address: loc.address || '' } : undefined, hasQuotedMsg: !!contexto?.quotedMessage, referenciaCitada,
       async downloadMedia() {
         const buf = await B.downloadMediaMessage(m, 'buffer', {}, { logger, reuploadRequest: s.updateMediaMessage });
-        const mt = (img || aud || doc).mimetype || 'application/octet-stream';
+        const mt = (arq || {}).mimetype || 'application/octet-stream';
         return { mimetype: mt, data: Buffer.from(buf).toString('base64'), filename: (doc && doc.fileName) || null };
       },
     };

@@ -161,7 +161,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
         const dono = destino();
         if (!A.ativo || !aoVotar || !dono || !ehDono({ key: { remoteJid: jid } })) return;
         if (ctx.votante && !ehDono({ key: { remoteJid: ctx.votante } })) return;
-        try { await entregarResposta(await aoVotar(opcao, ctx.enquete, origemPesquisa()), (x) => destino() === dono ? ctx.responder(jid, x) : false); }
+        try { await entregarResposta(await aoVotar(opcao, ctx.enquete, origemPesquisa(), { titulo: ctx.titulo, opcoes: ctx.opcoes }), (x) => destino() === dono ? ctx.responder(jid, x) : false); }
         catch (e) { log('! avisos: falha ao tratar voto'); if (destino() === dono) await ctx.responder(jid, '⚠️ Não consegui confirmar o resultado. Confira o status antes de repetir.').catch(() => {}); }
       },
       onGrupo: aoGrupo,

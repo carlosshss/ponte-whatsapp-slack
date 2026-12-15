@@ -833,6 +833,7 @@ function acaoDoPedido(j) {
     return tema || ler.length ? { acao: 'investigar', tema: tema || 'o arquivo enviado', texto, ler } : null;
   }
   if (j.acao === 'refeicao') { const q = String(j.descricao || '').trim().slice(0, 500); return q ? { acao: 'refeicao', descricao: q } : null; }
+  if (j.acao === 'anexo') { const uso = normalizarOpcao(j.uso); return /^[a-z]{2,20}$/.test(uso) ? { acao: 'anexo', uso, texto: String(j.texto || '').trim().slice(0, 1000) } : null; }
   if (j.acao === 'melhorias') return { acao: 'melhorias' };
   if (j.acao === 'lembrete') {
     const tipo = ['criar', 'mudar', 'feito', 'cancelar', 'listar'].includes(normalizarOpcao(j.tipo)) ? normalizarOpcao(j.tipo) : 'criar';
