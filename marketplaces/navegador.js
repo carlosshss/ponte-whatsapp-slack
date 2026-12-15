@@ -331,7 +331,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
   }
 
   // Resumo de condições comerciais do carrinho, exclusivamente leitura.
-  async function lerCondicoesCarrinho(loja,{sinal=null,spec=null,cep=null,paraComparacao=false,incluirInventario=false}={}){
+  async function lerCondicoesCarrinho(loja,{sinal=null,spec=null,cep=null,paraComparacao=false,incluirInventario=false,inventarioCandidato=null}={}){
     const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
     if(!cfg)throw erro('LOJA','Loja desconhecida.');
     const contrato=spec||cfg.condicoesCarrinho;
@@ -339,17 +339,18 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     return comPagina(loja,{exigeSessao:true,sinal},async p=>{
       const bloqueio=await p.ir(cfg.carrinho);if(bloqueio)return {loja,bloqueio,resumo:null,homologado:false};
       if(!p.lerResumo)return {loja,situacao:'driver_indisponivel',resumo:null,homologado:false};
-      const inventario=cfg.homologado&&cfg.inventario&&p.lerInventario;
-      const antes=inventario?await p.lerInventario(cfg.inventario,loja):null;
+      const contratoInventario=spec&&validarContrato(inventarioCandidato)?inventarioCandidato:cfg.homologado?cfg.inventario:null;
+      const inventario=contratoInventario&&p.lerInventario;
+      const antes=inventario?await p.lerInventario(contratoInventario,loja):null;
       const r1=await p.lerResumo(contrato);
       await new Promise(ok=>setTimeout(ok,700));
       const b=await p.conferir();if(b)return {loja,bloqueio:b,resumo:null,homologado:false};
-      const r2=await p.lerResumo(contrato),depois=inventario?await p.lerInventario(cfg.inventario,loja):null;
+      const r2=await p.lerResumo(contrato),depois=inventario?await p.lerInventario(contratoInventario,loja):null;
       if(!r1||!r2||JSON.stringify(r1)!==JSON.stringify(r2))return {loja,situacao:'resumo_instavel',resumo:null,homologado:false};
       const chave=assinaturaLinhas(antes),linhas=chave!==null&&chave===assinaturaLinhas(depois)?depois:null;
       const resumo=normalizarResumo(r2,linhas);
       // Mesmo um resumo conciliado não é homologação dos seletores comerciais.
-      const homologado=!spec&&cfg.condicoesHomologadas===true&&resumo.conciliado;
+      const homologado=!spec&&!inventarioCandidato&&cfg.condicoesHomologadas===true&&resumo.conciliado;
       const destinoConfirmado=!!cepValido(cep)&&cepValido(r2.cepDestino)===cepValido(cep);
       return {loja,situacao:homologado?'conciliado':'candidato',homologado,resumo,em:agora(),
         ...(paraComparacao||incluirInventario?{destinoConfirmado,linhas:homologado&&(incluirInventario||destinoConfirmado)?linhas:null}:{}),
@@ -461,11 +462,12 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
         // Não escolher arbitrariamente entre ofertas do mesmo anúncio.
         return ofertas.length===1&&ofertas.every(a=>a.sku===item.variante&&a.vendedor===item.vendedor&&a.preco===item.preco&&a.disponivel===true);
       };
-      if(!await confereOferta()||!autorizado())return {ok:false,situacao:'nao_executado'};
+      const varianteVisivel=async()=>await p.contar(cfg.varianteAnuncio)===1&&String(await p.textoDe(cfg.varianteAnuncio)??'').trim()===item.variante;
+      if(!await confereOferta()||!await varianteVisivel()||!autorizado())return {ok:false,situacao:'nao_executado'};
       if(await p.definirQuantidade(cfg.passos.qtd,item.qtd)!==true||!autorizado())return {ok:false,situacao:'nao_executado'};
       const bloqueioAntes=await p.conferir();
       if(bloqueioAntes)return {ok:false,bloqueio:bloqueioAntes,situacao:'nao_executado'};
-      if(!await confereOferta()||!autorizado())return {ok:false,situacao:'nao_executado'};
+      if(!await confereOferta()||!await varianteVisivel()||!autorizado())return {ok:false,situacao:'nao_executado'};
       const clicou=await p.clicar(cfg.adicionarExato.seletor,{autorizado,rotuloExato:cfg.adicionarExato.rotulo});
       return {ok:clicou===true&&!(await p.conferir()),situacao:'verificacao_posterior_obrigatoria'};
     });
@@ -523,7 +525,21 @@ function interfaceDaPagina(pagina) {
             await e.click();await new Promise(ok=>setTimeout(ok,1500));return true;
           }finally{for(const e of es)await e.dispose().catch(()=>{});}
         },
-        definirQuantidade: async (sel, qtd) => pagina.$eval(sel, (e, v) => { e.value = String(v); e.dispatchEvent(new Event('change', { bubbles: true })); return e.value===String(v); }, qtd).catch(() => false),
+        definirQuantidade: async (sel,qtd)=>{
+          if(!Number.isInteger(qtd)||qtd<1||qtd>99)return false;
+          const es=await pagina.$$(sel).catch(()=>[]);
+          try{
+            if(es.length!==1)return false;
+            const e=es[0],tipo=await e.evaluate(n=>n.disabled||n.readOnly||!n.getClientRects().length?null:n.tagName.toLowerCase());
+            if(tipo==='select')return (await e.select(String(qtd))).includes(String(qtd));
+            if(tipo!=='input')return false;
+            return await e.evaluate((n,v)=>{
+              if(!['number','text','tel'].includes(n.type))return false;
+              const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;if(!set)return false;
+              set.call(n,String(v));n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));return n.value===String(v);
+            },qtd);
+          }finally{for(const e of es)await e.dispose().catch(()=>{});}
+        },
         contar: async (sel) => (await pagina.$$(sel).catch(() => [])).length,
         // Mapa estrutural local: não exporta HTML, valores de inputs, tokens, URLs ou texto da conta.
         lerPedidos: async spec=>pagina.evaluate(s=>{
