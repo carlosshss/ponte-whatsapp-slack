@@ -8809,3 +8809,99 @@ test('contas sem vencimento: vale o dia da fatura e, sem fatura, o dia 10', () =
   assert.equal(dia('Loovi'), '2027-01-10', 'sem fatura, dia 10');
   assert.equal(dia('Claudio'), '2027-01-11', 'o dia que ele informou não muda');
 });
+
+// ---------- T-0130: 11 pontos do painel conferidos em 15/12 ----------
+test('painel T-0130: busca mostra conta paga, sinônimo por palavra inteira e abre o lançamento certo', () => {
+  const fs = require('fs'), path = require('path');
+  const { buscar } = require('./painel-trabalho');
+  const dia = { contas: { aPagar: [], aReceber: [], feitas: [{ n: 52, nome: 'Energia', valor: 333.28, data: '2026-12-15', pagaEm: '2026-12-07', doBanco: true, tipo: 'despesa' }] } };
+  const transacoes = [
+    { id: 'b:t1', fonte: 'banco', descricao: 'Pix enviado | Luziane Souza', data: '2026-12-03', centavos: -5000, conta: 'Nubank' },
+    { id: 'b:t2', fonte: 'banco', descricao: 'Pagamento conta de luz', data: '2026-12-07', centavos: -33328, conta: 'Nubank' },
+  ];
+  const r = buscar({ q: 'energia', dia, transacoes });
+  const conta = r.resultados.find((x) => x.titulo === 'Energia');
+  assert.equal(conta.tipo, 'Conta paga');
+  assert.match(conta.detalhe, /paga em 07\/12(\/2026)?, conforme o banco/);
+  assert.ok(!r.resultados.some((x) => /Luziane/i.test(x.titulo + x.detalhe)), 'Pix para pessoa com "luz" no nome não entra');
+  const luz = r.resultados.find((x) => x.lancamento === 'b:t2');
+  assert.ok(luz, 'a conta de luz do banco entra');
+  assert.equal(luz.destino, 'dinheiro/extrato');
+  assert.equal(buscar({ q: 'atacadao', transacoes: [{ id: 'b:t3', fonte: 'banco', descricao: 'Supermercados Bom Preço', data: '2026-12-01', centavos: -100, conta: 'Nubank' }] }).total, 0);
+  assert.equal(buscar({ q: 'mercado', transacoes: [{ id: 'b:t4', fonte: 'banco', descricao: 'Brasil Atacadista', data: '2026-12-01', centavos: -100, conta: 'Nubank' }] }).total, 1, 'radical continua casando');
+  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  assert.match(app, /rascunhos\.set\('extrato-id', r\.lancamento\)/);
+  assert.match(app, /for \(const k of \['q', 'de', 'ate', 'fonte', 'indicador', 'ordem', 'id'\]\)/);
+  assert.match(fs.readFileSync(path.join(__dirname, 'painel.js'), 'utf8'), /ids: p\.id \? new Set/);
+});
+
+test('painel T-0130: VR recebido não fica "previsto" e conta antiga mostra o dia usual sem mudar o dado', () => {
+  const fs = require('fs'), path = require('path');
+  const estado = {}; const c = require('./contas').criarContas({ estado, salvarEstado() {} });
+  estado.contas.lanc.push(
+    { id: 'n1', n: 1, tipo: 'despesa', nome: 'Energia', valor: 320, data: '2026-11-11', categoria: 'Contas fixas', pago: true, serieId: null, diaFixo: null, fixo: false },
+    { id: 'n2', n: 2, tipo: 'despesa', nome: 'Cartão Mensal', valor: 1500, data: '2026-11-30', categoria: 'Outros', pago: true, serieId: null, diaFixo: null, fixo: false },
+    { id: 'd1', n: 3, tipo: 'despesa', nome: 'Energia', valor: 333.28, data: '2026-12-15', categoria: 'Contas fixas', pago: true, pagoEm: '2026-12-07', conciliado: 'x1', diaConta: 15, serieId: null, diaFixo: null, fixo: false },
+    { id: 'v1', n: 4, tipo: 'entrada', nome: 'VR', valor: 800, data: '2026-12-01', categoria: '', pago: true, serieId: 'sv', diaFixo: 1, fixo: true });
+  const p = c.doPainel(new Date(2026, 11, 15, 12));
+  assert.equal(p.feitas.find((x) => x.nome === 'VR').origem, 'recebida');
+  const nov = p.anteriores.find((a) => a.mes === '2026-11').itens;
+  assert.equal(nov.find((x) => x.nome === 'Energia').vencUsual, '2026-11-15');
+  assert.equal(nov.find((x) => x.nome === 'Cartão Mensal').vencUsual, undefined, 'sem dia conhecido, fica a data anotada');
+  assert.equal(estado.contas.lanc.find((x) => x.id === 'n1').data, '2026-11-11', 'o dado guardado não muda');
+  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  assert.match(app, /recebida: 'marcada como recebida'/);
+  assert.match(app, /'vence ' \+ diaMes\(l\.vencUsual\)/);
+  assert.doesNotMatch(app, /' \(previsto ' \+ reais/);
+});
+
+test('painel T-0130: preço de outra embalagem fica à parte e produto que junta dois itens pode ser separado', async () => {
+  const estado = {};
+  const oferta = { loja: 'Drogaria', titulo: 'Ração Castrados 10,1 kg', preco_total: 136.31, preco_unit: 13.5, quantidade_total: 10.1, unidade: 'kg', link: 'https://loja.example/racao', similar: true };
+  const mercado = require('./mercado').criarMercado({ estado, salvarEstado() {}, enviar: async () => {}, consultarPagina: async () => '', claude: async () => JSON.stringify({ ofertas: [oferta] }) });
+  mercado.acompanhar('ração castrados 15kg');
+  for (let n = 0; n < 400 && !estado.mercadoProd.itens[0].busca?.sucesso; n++) await new Promise((ok) => setTimeout(ok, 5));
+  const [p] = mercado.listaPainel();
+  assert.equal(p.resultado, null, 'a de 10,1 kg não vira o preço da de 15 kg');
+  assert.equal(p.outrasEmbalagens.length, 1);
+  assert.match(p.texto, /Não achei a embalagem de 15 kg/);
+  const extras = require('./extras').criarExtras({ base: require('os').tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => {}, claude: async () => '' });
+  const casa = require('./painel-casa').criarPainelCasa({ estado, salvarEstado() {}, extras, mercado });
+  assert.equal(casa.acao({ acao: 'estoqueNovo', nome: 'Molho de tomates, sabão de lava-loça.', buscar: true }).ok, true);
+  const junto = mercado.listaPainel().find((x) => /molho/i.test(x.nome));
+  const r = casa.acao({ acao: 'separarProduto', id: junto.id });
+  assert.equal(r.ok, true, r.texto);
+  const nomes = mercado.listaPainel().map((x) => x.nome);
+  assert.ok(nomes.includes('Molho de tomates'), nomes.join(' | '));
+  assert.ok(nomes.some((n) => /^Sabão de lava-louça$/i.test(n)), nomes.join(' | '));
+  assert.equal(casa.acao({ acao: 'separarProduto', id: p.id }).ok, false, 'produto único não se separa');
+  const app = require('fs').readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  assert.match(app, /\['precos', 'Preços online', precos\.length\]/);
+  assert.doesNotMatch(app, /blocos\.reverse\(\)/);
+});
+
+test('painel T-0130: mensagens de teste não contam como avisos reais', () => {
+  const fs = require('fs'), path = require('path');
+  const { ehAvisoDeTeste } = require('./notificacoes-agrupar');
+  assert.equal(ehAvisoDeTeste({ texto: 'Teste 3/7 (Claude): emojis' }), true);
+  assert.equal(ehAvisoDeTeste({ texto: 'Teste de aviso da ponte. Se o celular tocou, está tudo certo.' }), true);
+  assert.equal(ehAvisoDeTeste({ texto: 'Resumo do dia: 3 contas a pagar' }), false);
+  assert.equal(ehAvisoDeTeste({ texto: 'Teste de glicemia amanhã às 7h' }), false);
+  assert.match(fs.readFileSync(path.join(__dirname, 'painel.js'), 'utf8'), /historico: validos, testes:/);
+  assert.match(fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8'), /'Mensagens de teste \('/);
+});
+
+test('painel T-0130: acentos na exibição, nome cortado do banco, categoria "reais" e gráfico do banco avisa o que falta', () => {
+  const fs = require('fs'), path = require('path'), vm = require('vm');
+  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  assert.doesNotThrow(() => new vm.Script(app, { filename: 'painel-web/app.js' }));
+  const trecho = (de, ate) => { const i = app.indexOf(de), f = app.indexOf(ate, i); assert.ok(i >= 0 && f > i, de); return app.slice(i, f); };
+  const codigo = trecho('const ACENTOS', 'const doisDigitos') + trecho('// "reais" virou categoria', 'const porPaginaGastos') + trecho('function nomeLimpo', '/** "Visa Gold');
+  const ctx = {};
+  vm.runInNewContext(codigo + '; this.r = [acentuar("Distribuicao Producoes Agua"), maiuscula("racao"), fraseInicial("não mudou nenhum arquivo"), nomeLimpo("NcsAgenciaE"), rotuloGasto("reais"), rotuloGasto("mercado"), acentuar("Paguei: Salario")];', ctx);
+  assert.deepEqual([...ctx.r], ['Distribuição Produções Água', 'Ração', 'Não mudou nenhum arquivo', 'Ncs Agência E…', 'Sem categoria', 'Mercado', 'Paguei: Salário']);
+  assert.match(app, /'aria-label': rotuloLongo \? acentuar\(rotuloLongo\) : null/);
+  assert.match(app, /todos: true, topo/);
+  assert.match(app, /Nem todo banco aparece como barra/);
+  assert.match(fs.readFileSync(path.join(__dirname, 'melhorias.js'), 'utf8'), /item\.resumo = 'Não mudou nenhum arquivo'/);
+});

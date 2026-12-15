@@ -83,6 +83,9 @@ const estadoLegivel = (s) => ESTADOS_LEGIVEIS[s] || s;
 // quem procura "energia" também quer a Celesc, e assim por diante
 const SINONIMOS = [['energia', 'luz', 'celesc'], ['agua', 'casan'], ['internet', 'unifique', 'net'], ['gasolina', 'combustivel', 'posto'], ['mercado', 'atacad', 'supermercad']];
 const parecidos = (t) => SINONIMOS.find((g) => g.includes(t)) || [t];
+// sinônimo só vale como palavra inteira: "luz" acha a conta de luz, não o Pix para alguém com "luz" no nome
+const RADICAIS = new Set(['atacad', 'supermercad']);
+const palavraInteira = (p, texto) => new RegExp('\\b' + p + (RADICAIS.has(p) ? '' : '\\b')).test(texto);
 const dataCurtaNoTexto = (s) => String(s || '').replace(/\b(\d{4})-(\d{2})-(\d{2})(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?/g, (x, a, m, d) => d + '/' + m + (Number(a) === new Date().getFullYear() ? '' : '/' + a));
 
 function buscar({ contasTodas = [], q, dia, gastos, transacoes = [], melhorias = [], compromissos = [], tarefas = [], documentos = [], avisos = [], conversas = [], encomendas = [], pedidos = [], dominio, pagina = 1, ordem }) {
@@ -102,7 +105,7 @@ function buscar({ contasTodas = [], q, dia, gastos, transacoes = [], melhorias =
   }).filter(Boolean).join(' · ');
   const contaCurta = (t) => /nu pagamentos|nubank/i.test(t || '') ? 'Nubank' : /pagseguro/i.test(t || '') && !/visa|gold/i.test(t) ? 'PagSeguro' : String(t || '').replace(/\s+(s\.?a\.?|ltda)\b.*$/i, '');
   const inicial = (t) => String(t || '').charAt(0).toUpperCase() + String(t || '').slice(1);
-  const incluir = (grupo, tipo, titulo, detalhe, destino, filtro = '', em = null, id = '') => {
+  const incluir = (grupo, tipo, titulo, detalhe, destino, filtro = '', em = null, id = '', extra = null) => {
     titulo = curto(titulo);
     detalhe = curto(dataCurtaNoTexto(detalhe), 180);
     const referencia = refValida(id), ref = normalizar(referencia);
@@ -110,10 +113,10 @@ function buscar({ contasTodas = [], q, dia, gastos, transacoes = [], melhorias =
     const corresponde = termos.every(t => {
       if (t.startsWith('#')) return !!ref && t.slice(1) === ref;
       if (termos.length === 1 && /^[wpm][1-9]\d*$/.test(t)) return t === ref;
-      return parecidos(t).some((p) => (p === 'net' ? /\bnet\b/.test(texto) : texto.includes(p)));
+      return parecidos(t).some((p) => (p === t && p !== 'net' ? texto.includes(p) : palavraInteira(p, texto)));
     });
     if (titulo && corresponde) {
-      resultados.push({ grupo, tipo, titulo, detalhe, destino, filtro: curto(filtro, 80), em, ...(referencia ? {referencia} : {}) });
+      resultados.push({ grupo, tipo, titulo, detalhe, destino, filtro: curto(filtro, 80), em, ...(referencia ? {referencia} : {}), ...(extra || {}) });
     }
   };
   for (const g of gastos?.itens || []) {
@@ -124,9 +127,11 @@ function buscar({ contasTodas = [], q, dia, gastos, transacoes = [], melhorias =
   }
   // extrato do banco e do cartão (P1/M17): só o que o livro consolidado já expõe; gastos anotados entram acima
   for (const x of transacoes) incluir('dinheiro', x.fonte === 'cartao' ? 'Compra no cartão' : 'Lançamento do banco', limparBanco(x.descricao),
-    [x.data, x.centavos == null ? 'Valor indisponível' : moeda(x.centavos / 100), contaCurta(x.conta)].filter(Boolean).join(' · '), 'dinheiro/extrato', x.descricao, x.data);
-  for (const [lista, tipo] of [[dia?.contas?.aPagar, 'Conta a pagar'], [dia?.contas?.aReceber, 'Entrada prevista'], [dia?.contas?.feitas, 'Conta registrada']]) {
-    for (const i of lista || []) incluir('dinheiro', tipo, i.nome, [i.data, moeda(i.valor)].filter(Boolean).join(' · '),
+    [x.data, x.centavos == null ? 'Valor indisponível' : moeda(x.centavos / 100), contaCurta(x.conta)].filter(Boolean).join(' · '), 'dinheiro/extrato', x.descricao, x.data, '', x.id ? { lancamento: String(x.id).slice(0, 120) } : null);
+  // conta já paga aparece como paga, com o dia do pagamento (e "conforme o banco" quando veio do extrato)
+  const pagamento = (i) => { const em = i.pagaEm || i.pagoEm; return em ? (i.tipo === 'entrada' ? 'recebida em ' : 'paga em ') + em + (i.doBanco || i.conciliado ? ', conforme o banco' : '') : ''; };
+  for (const [lista, tipo] of [[dia?.contas?.aPagar, 'Conta a pagar'], [dia?.contas?.aReceber, 'Entrada prevista'], [dia?.contas?.feitas, '']]) {
+    for (const i of lista || []) incluir('dinheiro', tipo || (i.tipo === 'entrada' ? 'Entrada recebida' : 'Conta paga'), i.nome, [i.data, moeda(i.valor), pagamento(i)].filter(Boolean).join(' · '),
       'dinheiro/contas' + (i.n ? '/' + i.n : ''), '', i.data, i.n);
   }
   // as contas dos outros meses também (as do mês já entraram acima)
@@ -134,7 +139,7 @@ function buscar({ contasTodas = [], q, dia, gastos, transacoes = [], melhorias =
   for (const i of contasTodas) {
     if (!i || jaEntrou.has(i.n)) continue;
     incluir('dinheiro', i.tipo === 'entrada' ? 'Entrada' : i.pago ? 'Conta paga' : 'Conta', i.nome,
-      [i.data, moeda(i.valor)].filter(Boolean).join(' · '), 'dinheiro/contas/' + i.n, '', i.data, i.n);
+      [i.data, moeda(i.valor), i.pago ? pagamento(i) : ''].filter(Boolean).join(' · '), 'dinheiro/contas/' + i.n, '', i.data, i.n);
   }
   for (const i of dia?.estoque || []) incluir('casa', 'Produto', i.nome, [i.marca, i.estado].filter(Boolean).join(' · '), 'casa/estoque', i.nome);
   for (const i of dia?.precos || []) incluir('casa', 'Preço monitorado', i.nome, i.texto || i.tipo, 'casa/precos', i.nome, i.ultimaBusca || null);

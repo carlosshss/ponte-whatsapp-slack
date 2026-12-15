@@ -10,6 +10,13 @@ const maiuscula = (s) => { const t = String(s || ''); return t.charAt(0).toUpper
 /** Mesma chave de comparação do mercado: sem acento, sem pontuação e sem caixa. */
 const chaveProduto = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const limparProduto = (x, max) => String(x ?? '').replace(/[\u0000-\u001f*_~\x60]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+/** "Molho de tomates, sabão de lava-loça." junta dois produtos: devolve as partes (lista vazia se for um produto só). Mesmo critério de partesDoProduto no app.js. */
+function dividirProduto(nome) {
+  const partes = String(nome || '').replace(/[.;,\s]+$/, '').split(/\s*[,;]\s*|\s+\+\s+/).map((x) => x.trim()).filter(Boolean);
+  const produto = (x) => x.split(/\s+/).length >= 2 && /\p{L}{4,}/u.test(x) && !/^(tipo|sabor|marca|com|sem|cor|tamanho|pacote|caixa|refil|fardo|kit)\b/i.test(x);
+  if (partes.length < 2 || !partes.every(produto)) return [];
+  return partes.map((x) => { const s = x.replace(/\blava-?lo[cç]as?\b/gi, 'lava-louça'); return s.charAt(0).toUpperCase() + s.slice(1); });
+}
 /** Quando o pedido saiu: "às 09:12" se foi hoje, senão "em 12/12/2026". */
 const quandoPedido = (ts) => { if (!ts) return ''; const d = new Date(ts); return diaISO(d) === diaISO() ? 'às ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'em ' + d.toLocaleDateString('pt-BR'); };
 
@@ -236,6 +243,22 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         return mercado.acompanhar(nome, { alvo: c.alvo, marca: e && e.marca, qtd: e && e.qtdPacote, un: e && e.unPacote }) ? r(`Busca de ${nome} agendada.`) : { ok: false, texto: 'Confira o preço-alvo ou libere uma vaga entre os 20 produtos acompanhados.' };
       }
       case 'editarProduto': return editarProdutoDoCasa(c);
+      case 'separarProduto': {
+        // um toque do dono separa o produto que juntou dois itens; cada parte ganha a sua busca de preço
+        const p = mercado ? mercado.listaPainel().find((x) => x.origem !== 'link' && x.id === id) : null;
+        if (!p || !extras) return { ok: false, texto: 'Produto não encontrado. Atualize a página.' };
+        const partes = dividirProduto(p.nome);
+        if (partes.length < 2) return { ok: false, texto: 'Este nome não parece juntar mais de um produto.' };
+        const antes = extras.listaEstoque().find((e) => chaveProduto(e.nome) === chaveProduto(p.nome));
+        const feito = editarProdutoDoCasa({ id: p.id, nomeAtual: p.nome, nome: partes[0], marca: p.marca || '', qtd: String(p.qtd || 1), un: p.un || 'un' });
+        if (!feito.ok) return feito;
+        const faltaram = [];
+        for (const parte of partes.slice(1)) {
+          if (!extras.listaEstoque().some((e) => chaveProduto(e.nome) === chaveProduto(parte))) extras.marcarEstoque(parte, antes ? antes.estado : 'tem', { criar: true });
+          if (!mercado.listaPainel().some((x) => chaveProduto(x.nome) === chaveProduto(parte)) && !mercado.acompanhar(parte)) faltaram.push(parte);
+        }
+        return { ok: true, texto: `Separei em ${partes.length} produtos: ${partes.join(', ')}.` + (faltaram.length ? ` Não consegui agendar a busca de ${faltaram.join(', ')} (limite de 20 produtos).` : ' O preço de cada um será procurado de novo.') };
+      }
       case 'precoAlvo': return mercado && mercado.definirAlvo(id, c.alvo)
         ? r(c.alvo === '' ? 'Preço-alvo removido.' : 'Preço-alvo salvo.') : { ok: false, texto: 'Informe um preço-alvo maior que zero.' };
       case 'pararProduto': return r(mercado && mercado.parar(id) && 'Parei de acompanhar.');

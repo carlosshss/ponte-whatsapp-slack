@@ -30,4 +30,8 @@ function agruparEventos(historico, { janelaMs = JANELA_PADRAO_MS } = {}) {
   return grupos.map((g) => ({ ...g, naoConfirmadas: g.repeticoes - g.confirmadas }));
 }
 
-module.exports = { agruparEventos, JANELA_PADRAO_MS };
+// Envios de teste ("Teste 3/7 (Claude): ...", "Teste de aviso da ponte...") não são avisos reais: o painel mostra à parte.
+const TESTE = /^\s*teste\b[^\n]{0,30}\((?:claude|codex|deepseek|chatgpt|gpt)\)|^\s*teste de aviso da ponte\b/i;
+function ehAvisoDeTeste(i) { return !!i && typeof i === 'object' && (i.teste === true || TESTE.test(String(i.texto || ''))); }
+
+module.exports = { agruparEventos, ehAvisoDeTeste, JANELA_PADRAO_MS };

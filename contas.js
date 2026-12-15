@@ -622,10 +622,18 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   // ---------- painel ----------
   /** De onde veio o valor da conta, para o painel. */
   function origemDe(x) {
-    if (x.tipo !== 'despesa') return x.conciliado ? 'banco' : 'previsto';
+    if (x.tipo !== 'despesa') return x.conciliado ? 'banco' : x.pago ? 'recebida' : 'previsto';
     if (x.conciliado) return 'banco'; if (x.daFatura) return 'chegou';
     if (x.pago) return 'semBanco'; // marcada à mão, e o pagamento não apareceu no extrato
     return x.estimado ? (VARIA.test(norm(x.nome)) ? 'anterior' : 'fixa') : 'anotada';
+  }
+  /** Conta antiga sem dia próprio (importada toda num dia só): o painel mostra o dia usual da mesma conta. O dado não muda. */
+  function vencUsual(x) {
+    if (x.tipo !== 'despesa' || x.diaConta || x.daFatura || x.vencInformado || x.vencDaFatura || x.pagoEm) return {};
+    const k = norm(x.nome), dia = (C.lanc.find((y) => y !== x && y.diaConta && norm(y.nome) === k) || {}).diaConta;
+    if (!dia || Number(x.data.slice(8, 10)) === Number(dia)) return {};
+    const [a, m] = x.data.split('-').map(Number);
+    return { vencUsual: dataNoMes(a, m - 1, Number(dia)) };
   }
   /** O mês em números e as listas. Contas em aberto de meses anteriores não entram (mesma regra do "a pagar"). */
   function doPainel(hoje = new Date()) {
@@ -655,7 +663,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       } : null,
       aPagar: [...l.filter((x) => x.tipo === 'despesa' && !x.pago && !ehCasa(x)), ...prox.filter((x) => !ehCasa(x))].sort(ord).map(curto),
       atrasadas: C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && !ehPrestacaoCasa(x) && x.data.slice(0, 7) < mes).sort(ord).map(curto),
-      anteriores: [...new Set(C.lanc.map((x) => x.data.slice(0, 7)).filter((m) => m < mes))].sort().reverse().slice(0, 12).map((m) => ({ mes: m, itens: C.lanc.filter((x) => x.data.slice(0, 7) === m && !noCartao(x) && !ehPrestacaoCasa(x)).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo })) })).filter((a) => a.itens.length),
+      anteriores: [...new Set(C.lanc.map((x) => x.data.slice(0, 7)).filter((m) => m < mes))].sort().reverse().slice(0, 12).map((m) => ({ mes: m, itens: C.lanc.filter((x) => x.data.slice(0, 7) === m && !noCartao(x) && !ehPrestacaoCasa(x)).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo, ...vencUsual(x) })) })).filter((a) => a.itens.length),
       aReceber: l.filter((x) => x.tipo === 'entrada' && !x.pago).sort(ord).map(curto),
       feitas: l.filter((x) => x.pago).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo })),
       podeCopiar: l.some((x) => x.tipo === 'despesa') ? 0 : doMes(ant).filter((x) => x.tipo === 'despesa').length,

@@ -119,7 +119,7 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
   const recente = (o) => o.conferido > 0 && Date.now() - o.conferido < diaMs;
   const estranha = (i, o) => i.pagoUnit > 0 && o.preco_unit < i.pagoUnit * 0.4;
   const valida = (i, o) => Number.isFinite(o.preco_unit) && o.preco_unit > 0 && !o.expirada && !o.divergiu && !estranha(i, o);
-  const publicadas = (i) => (i.ofertas || []).filter((o) => !o.expirada).sort((a, b) => a.preco_unit - b.preco_unit);
+  const mesmaEmbalagem = (i, o) => { const ref = paraBase(Number(i.qtd) || 1, i.un); if (ref.un === 'un' && !(Number(i.qtd) > 1)) return true; return Number(o.quantidade_total) > 0 && Math.abs(Number(o.quantidade_total) - ref.q) <= ref.q * 0.02; }; /* embalagem de outro tamanho fica à parte, fora da comparação */ const publicadas = (i) => (i.ofertas || []).filter((o) => !o.expirada && mesmaEmbalagem(i, o)).sort((a, b) => a.preco_unit - b.preco_unit); const outrasEmbalagens = (i) => (i.ofertas || []).filter((o) => !o.expirada && !mesmaEmbalagem(i, o)).sort((a, b) => a.preco_unit - b.preco_unit);
   const preferida = (i) => {
     const of = publicadas(i), validas = of.filter((o) => valida(i, o));
     return validas.find((o) => recente(o) && noAlvo(i, o)) || validas[0] || of[0];
@@ -222,7 +222,7 @@ Confira o frete no anúncio.`);
     const ultima = certo ? `Procurei ${quando(certo)}` : '';
     if (b.erro) return { tipo: 'falhou', texto: `Não consegui procurar: ${b.erro}. Retomando automaticamente ${quando(b.proxima)}.${ultima ? ` Última que deu certo: ${quando(certo)}.` : ''}` };
     if (!certo) return { tipo: 'nunca', texto: 'Ainda não procurei.' };
-    if (!o || !(o.preco_unit > 0)) return { tipo: 'nada', texto: `${ultima} e não achei oferta confiável.` };
+    if (!o && outrasEmbalagens(i).length) return { tipo: 'nada', texto: `${ultima}. Não achei a embalagem de ${String(i.qtd).replace('.', ',')} ${i.un}; ${outrasEmbalagens(i).length === 1 ? 'a oferta de outro tamanho fica' : 'as ofertas de outro tamanho ficam'} à parte, sem comparar.` }; if (!o || !(o.preco_unit > 0)) return { tipo: 'nada', texto: `${ultima} e não achei oferta confiável.` };
 
     const achei = `${brl(o.preco_unit)} por ${o.unidade} em ${o.loja}`;
     if (o.divergiu || estranha(i, o)) return { tipo: 'conferir', texto: `${ultima}. Achei ${achei}. Confira o preço e a embalagem no anúncio.` };
@@ -240,7 +240,7 @@ Confira o frete no anúncio.`);
     return { origem: 'produto', id: i.id, nome: i.nome, marca: i.marca, qtd: i.qtd, un: i.un, alvo: i.alvo || null,
       pago: i.pago > 0 ? `Você pagou ${brl(i.pago)}${i.base !== 'un' || i.qtd > 1 ? ` (${brl(i.pagoUnit)} por ${i.base})` : ''}` : '',
       link: resultado?.link || '', resultado,
-      alternativas: publicadas(i).filter((p) => p !== o && valida(i, p)).slice(0, 3).map(resumir),
+      alternativas: publicadas(i).filter((p) => p !== o && valida(i, p)).slice(0, 3).map(resumir), outrasEmbalagens: outrasEmbalagens(i).slice(0, 3).map((p) => ({ ...resumir(p), quantidade: p.quantidade_total })),
       historicoPrecos: (i.historicoPrecos || []).slice(-15).reverse(),
       verificando: verificacoes.has(i), ultimaBusca: i.busca?.sucesso || i.ultimoCheck || 0, proximaBusca: i.busca?.proxima || 0, ...estadoBusca };
   });
