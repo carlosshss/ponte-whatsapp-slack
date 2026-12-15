@@ -1694,7 +1694,7 @@ function iaFalsaDaPesquisa({ aoTopico = null } = {}) {
   };
   return { fn, chamadas };
 }
-const esperarAte = async (cond, voltas = 400) => { for (let i = 0; i < voltas && !cond(); i++) await new Promise((ok) => setImmediate(ok)); assert.ok(cond(), 'a condição não ficou verdadeira a tempo'); };
+const esperarAte = async (cond, voltas = 400) => { const limite = Date.now() + 5000; for (let i = 0; !cond() && (i < voltas || Date.now() < limite); i++) await new Promise((ok) => (i < voltas ? setImmediate(ok) : setTimeout(ok, 5))); assert.ok(cond(), 'a condição não ficou verdadeira a tempo'); };
 
 function investigadorDeTeste(extra = {}) {
   const fs = require('fs'), os = require('os'), path = require('path');
@@ -5408,6 +5408,8 @@ require('./teste-p2');
 require('./teste-t0170');
 require('./teste-t0171');
 require('./teste-t0210');
+// os testes do aspirador dependem de tempo real: rodam SOZINHOS, depois de todas as fatias terminarem (celular ocupado os derrubava)
+require("./teste-fatias").esperarFilhas(test, assert);
 require('./teste-robo-aspirador');
 
 /** Ponte de lembretes com relógio de mentira e enquetes guardadas. */
@@ -9078,4 +9080,3 @@ test('lista de compras por mensagem: "põe X, Y na lista de compras" entra na li
   assert.equal(itensDoPedido('arroz 1kg, feijão 1kg, molho de tomate, sabão lava louças, tapioca 1kg, suco em pó, ketchup 1kg, lenço umedecido 100 folhas, papel higiênico 4 rolos, alho triturado, mix de temperos, sabão roupas líquido refil, café solúvel em refil, leite em pó').length, 14);
 });
 
-require("./teste-fatias").esperarFilhas(test, assert);
