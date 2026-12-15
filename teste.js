@@ -2468,7 +2468,7 @@ test('intencoes: frases do dia a dia viram o comando certo e o resto não é toc
     'quanto gastei esse mês?': 'gastos', 'Quanto eu gastei hoje': 'gastos', 'me mostra os gastos': 'gastos', 'qual meu saldo': 'saldo', 'quanto tenho na conta': 'saldo',
     'o que tenho pra pagar': 'a pagar', 'o que vence essa semana': 'a pagar', 'como estão as melhorias?': 'melhorias', 'quais melhorias eu pedi': 'melhorias',
     'o que está pendente': 'status', 'o que eu preciso decidir': 'status', 'como estão as pesquisas': 'pesquisas', 'meus compromissos': 'agenda',
-    'o que tenho marcado hoje': 'agenda', 'o que tenho de compromisso amanhã': 'agenda', 'o que tenho na agenda hoje': 'agenda', 'quanta água eu bebi hoje': 'agua', 'quantas calorias eu comi hoje': 'calorias', 'por favor me mostra o extrato': 'extrato',
+    'o que tenho marcado hoje': 'agenda', 'quanta água eu bebi hoje': 'agua', 'quantas calorias eu comi hoje': 'calorias', 'por favor me mostra o extrato': 'extrato',
     'oi, quanto gastei esse mês por favor': 'gastos', 'como está meu dinheiro': 'balanco', 'me manda o saldo': 'saldo', 'minhas assinaturas': 'assinaturas',
   };
   for (const [frase, cmd] of Object.entries(casos)) {
@@ -5458,6 +5458,14 @@ test('lembrete: "apaga N" tira também o evento do Google Agenda e avisa quando 
   const z = lembretesDeTeste(new Date(2027, 2, 9, 16, 0), { criarEvento: async () => ({ id: 'g3', link: 'L' }) });
   await z.c.comando('lembra amanha 15h dentista');
   assert.match(await z.c.comando('apaga 1'), /continua na sua agenda do Google/);
+});
+
+test('consulta falada: "o que tenho de compromisso hoje/amanhã" e "o que tenho na agenda" viram a agenda', () => {
+  const { interpretar } = require('./consultas-whatsapp');
+  assert.equal(interpretar('o que tenho de compromisso hoje')?.tipo, 'agenda');
+  assert.equal(interpretar('o que tenho de compromisso amanha')?.tipo, 'agenda');
+  assert.equal(interpretar('o que tenho na agenda hoje')?.tipo, 'agenda');
+  assert.equal(interpretar('o que tenho de compromissos')?.tipo ?? 'nada', 'nada', 'sem período não adivinha');
 });
 
 test('lembrete falado: "às 9 horas", "9 e meia" e "às 9" viram horário e não ficam no texto', async () => {
