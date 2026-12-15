@@ -502,6 +502,10 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const historico=inteligencia.registrarPrecos(anteriores,novas,agora());
     if(JSON.stringify(historico)!==JSON.stringify(anteriores))salvar({...atual,historicoPrecos:historico});
   }
+  async function conferirOfertaAoVivo(id,origem){
+    if(!origem?.startsWith('painel:'))return {ok:false,texto:'Consulta indisponível.'};
+    return pesquisaLojas.conferirOferta(origem,id);
+  }
   async function conferirOferta(id) {
     const oferta = acharOferta(id);
     if (!oferta || !catalogo?.aceita(oferta)) throw new Error('Anúncio indisponível.');
@@ -922,7 +926,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
+  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
 }
 
 module.exports = { criarCompras, interpretarBuscaAoVivo };
