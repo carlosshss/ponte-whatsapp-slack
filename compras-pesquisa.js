@@ -48,7 +48,8 @@ function medidaConfere(p, nome) {
 function soDoItem(ofertas, termo) {
   const palavras = paraComparar(termo).split(/[^a-z0-9,.]+/).filter((p) => p.length > 1 && !['de', 'da', 'do', 'com', 'para', 'em'].includes(p));
   const certas = ofertas.filter((o) => { const nome = paraComparar(o.nome); return palavras.every((p) => /\d/.test(p) ? (new RegExp('(^|[^0-9,.])' + p.replace(/[.]/g, '\\.') + '(?![a-z0-9])').test(nome) || medidaConfere(p, nome)) : nome.includes(p)); });
-  return certas;
+  const t = paraComparar(termo);
+  return certas.filter((o) => /lou[cç]a/.test(paraComparar(o.nome)) ? /lou[cç]a/.test(t) : true);
 }
 function doItem(ofertas, termo) { const c = soDoItem(ofertas, termo); return c.length ? c : ofertas; }
 

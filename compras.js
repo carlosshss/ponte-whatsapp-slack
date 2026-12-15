@@ -59,7 +59,7 @@ const ehMultipack = (nome) => { const t = String(nome || '').toLowerCase(); cons
 const valorPorBase = (o) => { const b = baseDe(o.nome); return b ? (o.preco + (Number.isFinite(o.frete) ? o.frete : 0)) / b.q : null; };
 /** Frete grátis primeiro; depois o mais barato POR KG/LITRO quando todos têm a medida no título (500 g não ganha de 1 kg só por ser menor). */
 const ordenarOfertas = (lista) => lista.slice().sort(lista.length && lista.every((o) => baseDe(o.nome)) ? ((a, b) => (a.frete === 0 ? 0 : 1) - (b.frete === 0 ? 0 : 1) || valorPorBase(a) - valorPorBase(b)) : porFreteGratis);
-const precoComBase = (o) => { const b = baseDe(o.nome); return dinheiro(o.preco) + (b ? ' (' + dinheiro(Math.round(o.preco / b.q)) + '/' + b.un + ')' : ''); };
+const precoComBase = (o) => { const b = ehMultipack(o.nome) ? null : baseDe(o.nome); return dinheiro(o.preco) + (b ? ' (' + dinheiro(Math.round(o.preco / b.q)) + '/' + b.un + ')' : ''); };
 /** "2 caixas de leite 1l" → { termo: 'leite 1l', qtd: 2 } (só quando há palavra de embalagem; "3 corações" continua sendo nome). */
 function separarQtd(texto) {
   const NUM = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6 };
@@ -965,7 +965,8 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       const querMedida = /\d\s*(?:kg|g|ml|l)\b/i.test(termo) && !/\b(?:kit|pack|fardo|caixa|unidades|c\/)\b/i.test(termo);
       const avulsas = querMedida ? ofertas.filter((o) => !ehMultipack(o.nome)) : ofertas;
       const ordenadas = ordenarOfertas(avulsas.length ? avulsas : ofertas);
-      saida.push({ termo, qtd, ofertas: ordenadas, motivo: sit && sit.situacao !== 'consultada' ? (sit.motivo || sit.situacao) : (r?.motivo || null) });
+      const somenteKit = querMedida && !avulsas.length && ofertas.length > 0;
+      saida.push({ termo, qtd, somenteKit, ofertas: ordenadas, motivo: sit && sit.situacao !== 'consultada' ? (sit.motivo || sit.situacao) : (r?.motivo || null) });
     }
     return saida;
   }
@@ -990,6 +991,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const linhas = achados.map((a) => {
       const o = a.ofertas[0];
       if (!o) return '• *' + a.termo + '*: ' + semOfertaAmazon(a) + '.';
+      if (a.somenteKit) return ['• *' + a.termo + '*: só achei kit/pacote com várias unidades (confira a quantidade):', '   ' + o.nome + ' — ' + precoComBase(o) + ' — ' + fretePorExtenso(o), '   ' + o.url].join('\n');
       const outras = a.ofertas.slice(1, 3).map((x) => '   ou ' + precoComBase(x) + ' — ' + x.nome + ' — ' + fretePorExtenso(x) + '\n   ' + x.url);
       return ['• *' + a.termo + '*', '   ' + o.nome + ' — ' + precoComBase(o) + ' — ' + fretePorExtenso(o), '   ' + o.url, ...outras].join('\n');
     });
@@ -1005,6 +1007,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     for (const a of achados) {
       const o = a.ofertas[0];
       if (!o) { linhas.push('⚠️ *' + a.termo + '*: ' + semOfertaAmazon(a) + '. Não pus nada.'); continue; }
+      if (a.somenteKit) { linhas.push('⚠️ *' + a.termo + '*: só achei kit/pacote com várias unidades; não pus no carrinho. Se quiser mesmo: ' + o.url); continue; }
       let r = null, falha = null;
       try { r = await nav.adicionarAoCarrinho('amazon', o.url, a.qtd || 1); } catch (e) { falha = String(e.message || e).slice(0, 80); }
       const ok = r && r.ok && !r.bloqueio;

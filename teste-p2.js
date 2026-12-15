@@ -1347,6 +1347,11 @@ test('Amazon por voz/texto: "ketchup 1 kg mais barato" e "põe arroz 1 quilo e f
   const kit = await criarCompras({ estado: {}, salvarEstado() {}, navegador: { async pesquisar(loja) { const o = (n, p, f, id) => ({ loja, titulo: n, preco: p, frete: f, link: 'https://www.amazon.com.br/dp/B0' + id });
     return { loja, bloqueio: null, ofertas: [o('Heinz Ketchup Tradicional 1,033KG - 12 UNI', 20925, 5706, 'KIT00001'), o('Heinz Ketchup Tradicional 1,033KG', 2090, 0, 'KIT00002')] }; } } }).comandoAoVivo('x', 'ketchup heinz 1kg mais barato', 'meu:t');
   assert.match(kit, /KIT00002/); assert.doesNotMatch(kit, /12 UNI/, 'o fardo de 12 não entra quando ele pediu 1 kg');
+  const so = { async pesquisar(loja) { return { loja, bloqueio: null, ofertas: [{ loja, titulo: 'Kit 6 Detergente Líquido Coco frasco 500ml', preco: 3999, frete: 0, link: 'https://www.amazon.com.br/dp/B0KITSO001' }, { loja, titulo: 'Finish Detergente Lava Louças em Pó 500ml', preco: 2000, frete: 0, link: 'https://www.amazon.com.br/dp/B0LOUCA001' }] }; } };
+  const ck = criarCompras({ estado: {}, salvarEstado() {}, navegador: { ...so, adicionarAoCarrinho: async () => { throw new Error('não podia adicionar kit'); }, lerCarrinho: async () => ({ itens: 0 }) } });
+  assert.match(await ck.comandoAoVivo('x', 'detergente liquido 500ml mais barato', 'meu:t'), /só achei kit\/pacote/);
+  const pk = await ck.comandoAoVivo('x', 'põe detergente liquido 500ml no carrinho', 'meu:t');
+  assert.match(pk, /não pus no carrinho/); assert.doesNotMatch(pk, /LOUCA001/, 'lava-louças não entra quando ele pediu detergente líquido');
   // "2 caixas de leite": a quantidade vai ao carrinho; "3 corações" segue sendo nome
   const qs = require('./compras');
   assert.deepEqual(interpretarAmazon('adiciona 2 caixas de leite 1 litro no carrinho').itens, ['2 caixas de leite 1l']);
