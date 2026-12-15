@@ -390,10 +390,12 @@ function interfaceDaPagina(pagina) {
           if(!['linha','vazio','link','vendedor','variante','quantidade','preco'].every(k=>typeof spec[k]==='string'&&spec[k]))return null;
           const bruto=await pagina.evaluate(s=>{
             const linhas=[...document.querySelectorAll(s.linha)];
-            if(!linhas.length)return document.querySelector(s.vazio)?[]:null;
-            if(linhas.length>50)return null;
-            const campo=(e,sel)=>{const n=e.querySelector(sel);return n?String(n.value??n.textContent??'').trim():null;};
-            return linhas.map(e=>({link:e.querySelector(s.link)?.href,vendedor:campo(e,s.vendedor),variante:campo(e,s.variante),quantidade:campo(e,s.quantidade),preco:campo(e,s.preco)}));
+            const vazios=document.querySelectorAll(s.vazio);
+            if(!linhas.length)return vazios.length===1?[]:null;
+            if(vazios.length||linhas.length>50||linhas.some(e=>linhas.some(o=>o!==e&&e.contains(o))))return null;
+            const unico=(e,sel)=>{const ns=e.querySelectorAll(sel);return ns.length===1?ns[0]:null;};
+            const campo=(e,sel)=>{const n=unico(e,sel);return n?String(n.value??n.textContent??'').trim():null;};
+            return linhas.map(e=>({link:unico(e,s.link)?.href,vendedor:campo(e,s.vendedor),variante:campo(e,s.variante),quantidade:campo(e,s.quantidade),preco:campo(e,s.preco)}));
           },spec).catch(()=>null);
           if(!Array.isArray(bruto))return null;
           const linhas=bruto.map(i=>{
@@ -401,7 +403,9 @@ function interfaceDaPagina(pagina) {
             const preco=/^R\$\s*\d{1,3}(?:\.\d{3})*,\d{2}$|^R\$\s*\d+,\d{2}$/.test(i.preco||'')?Math.round(Number(i.preco.replace(/[^\d,]/g,'').replace(',','.'))*100):null;
             return id?.loja===loja&&i.vendedor&&i.variante&&qtd>0&&preco>0?{id:id.id,vendedor:i.vendedor,variante:i.variante,qtd,preco}:null;
           });
-          return linhas.every(Boolean)?linhas:null;
+          if(!linhas.every(Boolean))return null;
+          const chaves=new Set(linhas.map(i=>JSON.stringify([i.id,i.vendedor,i.variante])));
+          return chaves.size===linhas.length?linhas:null;
         },
   };
 }
