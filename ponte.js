@@ -2055,6 +2055,7 @@ async function iniciarSlack() {
       const corpo = String(msg.body || '').trim();
       if (['vcard', 'multi_vcard', 'document'].includes(msg.type) && agente?.receberContatos) {
         const contatos = await agente.receberContatos(msg);
+        if (contatos && contatos.jaRespondido) return null; // já respondido (ex.: cartão de loja incluído na seleção)
         if (contatos) return contatos;
         if (msg.type !== 'document') return '📇 Não consegui ler o número desse contato.';
       }
