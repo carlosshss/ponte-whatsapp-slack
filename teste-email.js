@@ -122,3 +122,11 @@ test('e-mail por voz: "não manda esse email não, descarta ele" cancela o únic
   assert.match(await x.email.comando('descarta o email'), /Tem 2 e-mails esperando envio/);
   assert.doesNotMatch(String(await x.email.comando('não manda esse email pro contador')), /Não enviei o e-mail/, 'com destinatário não é descarte sem número');
 });
+
+test('e-mail por voz: "abre o primeiro email" e "abre o email" sem número', async () => {
+  const x = montar();
+  assert.match(await x.email.comando('abre o email'), /Não tem e-mail na lista/);
+  await x.email.comando('tem email da unifamma?');
+  assert.match(await x.email.comando('abre o primeiro e-mail'), /colação será em fevereiro/i);
+  assert.match(await x.email.comando('abre o e-mail'), /colação será em fevereiro|Qual deles/);
+});
