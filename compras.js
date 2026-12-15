@@ -213,7 +213,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       }),
       grupos: lojas, total, cenarios: semPreco ? [] : cenariosDePagamento(lojas), disponivel: Number.isFinite(livre?.livre) ? Math.round(livre.livre * 100) : null,
       leituraSaldo: livre?.leituras?.saldo?.validaEm || null,
-      capacidade: capacidades().map(l=>({...l,sincronizacaoHomologada:!!require('./marketplaces/lojas').LOJAS[l.id]?.homologado,edicaoHomologada:edicaoDisponivel(l.id),cupomHomologado:!!(require('./marketplaces/lojas').LOJAS[l.id]?.homologado&&require('./marketplaces/lojas').LOJAS[l.id]?.cuponsHomologados&&require('./marketplaces/lojas').LOJAS[l.id]?.condicoesHomologadas&&require('./marketplaces/cupons').validarAplicacao(require('./marketplaces/lojas').LOJAS[l.id]?.aplicarCupom)),sincronizacaoPendente:['executando','indeterminado'].includes(c.sincronizacoesExternas?.[l.id]?.situacao)})),
+      capacidade: capacidades().map(l=>({...l,sincronizacaoHomologada:!!(require('./marketplaces/lojas').LOJAS[l.id]?.homologado&&require('./marketplaces/lojas').LOJAS[l.id]?.adicaoHomologada),edicaoHomologada:edicaoDisponivel(l.id),cupomHomologado:!!(require('./marketplaces/lojas').LOJAS[l.id]?.homologado&&require('./marketplaces/lojas').LOJAS[l.id]?.cuponsHomologados&&require('./marketplaces/lojas').LOJAS[l.id]?.aplicarCupomHomologado&&require('./marketplaces/lojas').LOJAS[l.id]?.condicoesHomologadas&&require('./marketplaces/cupons').validarAplicacao(require('./marketplaces/lojas').LOJAS[l.id]?.aplicarCupom)),sincronizacaoPendente:['executando','indeterminado'].includes(c.sincronizacoesExternas?.[l.id]?.situacao)})),
     };
   }
 
@@ -297,7 +297,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   async function planejarSincronizacao(id,loja,origem) {
     const p=revisaoParaSincronizar(id,origem,loja);
     if(!p||!nav?.lerCarrinho) return {ok:false,texto:'Autorize uma revisão conferida nesta sessão antes de sincronizar.'};
-    if(!require('./marketplaces/lojas').LOJAS[loja].homologado || typeof nav.adicionarVerificado!=='function')
+    if(!require('./marketplaces/lojas').LOJAS[loja].homologado || !require('./marketplaces/lojas').LOJAS[loja].adicaoHomologada || typeof nav.adicionarVerificado!=='function')
       return {ok:false,texto:'Sincronização bloqueada: inventário e seletores da loja ainda não homologados.'};
     if(sincronizando.has(loja)||['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))
       return {ok:false,texto:'Há uma operação externa pendente. Confira a loja antes de continuar.'};
@@ -315,7 +315,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   async function sincronizarCarrinho(id,loja,origem,escopo,origemValida=()=>false) {
     const p=revisaoParaSincronizar(id,origem,loja), chave=origem+':'+loja, plano=planosExternos.get(chave);
     if(!p||!plano||plano.id!==id||plano.escopo!==escopo||plano.expira<=agora()||!origemValida()||
-       !require('./marketplaces/lojas').LOJAS[loja].homologado||sincronizando.has(loja)||
+       !require('./marketplaces/lojas').LOJAS[loja].homologado||!require('./marketplaces/lojas').LOJAS[loja].adicaoHomologada||sincronizando.has(loja)||
        ['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))
        return {ok:false,texto:'Sincronização indisponível. Refaça a conferência ou verifique o resultado anterior na loja.'};
     planosExternos.delete(chave);sincronizando.add(loja);invalidarCestasLoja(loja);
@@ -330,7 +330,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   const planosEdicao=new Map();
   const edicaoDisponivel=loja=>{
     const cfg=require('./marketplaces/lojas').LOJAS[loja];
-    return !!(cfg?.homologado&&cfg.edicaoCarrinho&&nav?.editarCarrinhoVerificado);
+    return !!(cfg?.homologado&&cfg.edicaoHomologada===true&&cfg.edicaoCarrinho&&nav?.editarCarrinhoVerificado);
   };
   async function planejarEdicaoExterna(loja,origem,alvo,qtd){
     if(!['amazon','mercadoLivre','shopee'].includes(loja)||!origem?.startsWith('painel:')||!edicaoDisponivel(loja)||sincronizando.has(loja)||
@@ -408,7 +408,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   async function planejarCupom(loja,origem,codigo){
     const C=require('./marketplaces/cupons'),I=require('./marketplaces/inventario');
     const cfg=require('./marketplaces/lojas').LOJAS[loja];
-    if(!['amazon','mercadoLivre','shopee'].includes(loja)||!origem?.startsWith('painel:')||!C.codigoValido(codigo)||!cfg?.homologado||cfg.cuponsHomologados!==true||cfg.condicoesHomologadas!==true||!C.validarAplicacao(cfg.aplicarCupom)||!nav?.aplicarCupomVerificado||sincronizando.has(loja)||['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))return {ok:false,texto:'Aplicação de cupom indisponível ou ainda não homologada.'};
+    if(!['amazon','mercadoLivre','shopee'].includes(loja)||!origem?.startsWith('painel:')||!C.codigoValido(codigo)||!cfg?.homologado||cfg.aplicarCupomHomologado!==true||cfg.cuponsHomologados!==true||cfg.condicoesHomologadas!==true||!C.validarAplicacao(cfg.aplicarCupom)||!nav?.aplicarCupomVerificado||sincronizando.has(loja)||['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))return {ok:false,texto:'Aplicação de cupom indisponível ou ainda não homologada.'};
     sincronizando.add(loja);
     try{
       const r=await nav.lerCondicoesCarrinho(loja,{incluirInventario:true}),assinatura=I.assinaturaLinhas(r?.linhas);
@@ -422,7 +422,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   }
   async function executarCupom(loja,origem,escopo,origemValida=()=>false){
     const k=origem+':'+loja,p=planosCupom.get(k),cfg=require('./marketplaces/lojas').LOJAS[loja];
-    if(!p||p.escopo!==escopo||p.expira<=agora()||!origemValida()||!cfg?.homologado||cfg.cuponsHomologados!==true||sincronizando.has(loja)||['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))return {ok:false,texto:'Plano vencido ou operação pendente.'};
+    if(!p||p.escopo!==escopo||p.expira<=agora()||!origemValida()||!cfg?.homologado||cfg.aplicarCupomHomologado!==true||cfg.cuponsHomologados!==true||cfg.condicoesHomologadas!==true||sincronizando.has(loja)||['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))return {ok:false,texto:'Plano vencido ou operação pendente.'};
     planosCupom.delete(k);sincronizando.add(loja);invalidarCestasLoja(loja);
     const alvo=p.linhas.map(i=>[JSON.stringify([i.id,i.vendedor,i.variante]),i]).sort(([a],[b])=>a.localeCompare(b));
     const persistir=(situacao,extra={})=>{const a=dados();salvar({...a,sincronizacoesExternas:{...a.sincronizacoesExternas,[loja]:{operacao:'cupom',escopo,antes:alvo,alvo,codigo:p.codigo,resumoAntes:p.antes,situacao,em:agora(),...extra}}});};
