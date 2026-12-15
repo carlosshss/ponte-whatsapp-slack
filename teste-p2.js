@@ -1303,6 +1303,8 @@ test('Amazon por voz/texto: "ketchup 1 kg mais barato" e "põe arroz 1 quilo e f
   assert.deepEqual(interpretarAmazon('busca café pilão, café melitta e café 3 corações mais barato na amazon').itens, ['cafe pilao', 'cafe melitta', 'cafe 3 coracoes']);
   assert.deepEqual(interpretarAmazon('põe arroz 1 quilo, feijão 1kg e molho de tomate no carrinho'), { tipo: 'carrinho', itens: ['arroz 1kg', 'feijao 1kg', 'molho de tomate'] });
   assert.deepEqual(interpretarAmazon('coloca no carrinho da amazon: sabão de máquina de lavar louça meio quilo').itens, ['sabao de maquina de lavar louca 500g']);
+  assert.deepEqual(interpretarAmazon('busca o café mais barato de 3 marcas diferentes'), { tipo: 'barato', itens: ['cafe'], marcas: 3 });
+  assert.deepEqual(interpretarAmazon('busca sabão de máquina de lavar louça mais barato de 1 quilo, meio quilo, umas coisas assim'), { tipo: 'barato', itens: ['sabao de maquina de lavar louca 1kg', 'sabao de maquina de lavar louca 500g'] });
   for (const x of ['carrinho', 'saldo', 'buscar café na amazon', 'o mais barato é o heinz']) assert.equal(interpretarAmazon(x), null, x);
   const lojasVistas = [], adicionados = [];
   let noCarrinho = 2;
@@ -1323,6 +1325,13 @@ test('Amazon por voz/texto: "ketchup 1 kg mais barato" e "põe arroz 1 quilo e f
   assert.match(cart, /✅ \*arroz 1kg\*/); assert.match(cart, /⚠️ \*feijao 1kg\*: não achei na Amazon/);
   assert.match(cart, /2 → 3 itens/); assert.match(cart, /amazon\.com\.br\/gp\/cart\/view\.html/); assert.match(cart, /Não finalizei nem comprei nada/);
   assert.deepEqual([...new Set(lojasVistas)], ['amazon'], 'nenhuma outra loja é consultada');
+  // "café mais barato de 3 marcas diferentes": uma oferta por marca, a mais barata de cada
+  const cafes = { async pesquisar(loja) { const o = (n, p, f, id) => ({ loja, titulo: n, preco: p, frete: f, link: 'https://www.amazon.com.br/dp/B0' + id });
+    return { loja, bloqueio: null, ofertas: [o('Café Pilão Extra Forte 500g', 2400, 0, 'CAFE0001'), o('Café Pilão Tradicional 250g', 1300, 0, 'CAFE0002'), o('Café Melitta Tradicional 500g', 2200, 0, 'CAFE0003'), o('Café 3 Corações Gourmet 500g', 2600, 0, 'CAFE0004'), o('Café Santa Clara 500g', 2100, 0, 'CAFE0005')] }; } };
+  const cc = criarCompras({ estado: {}, salvarEstado() {}, navegador: cafes });
+  const tres = await cc.comandoAoVivo('x', 'busca o café mais barato de 3 marcas diferentes', 'meu:t');
+  assert.match(tres, /o mais barato de 3 marca/); assert.equal((tres.match(/amazon\.com\.br\/dp\//g) || []).length, 3, 'três ofertas');
+  assert.equal((tres.match(/Pilão/g) || []).length, 1, 'não repete a mesma marca');
   // foto do produto + legenda: mesmo fluxo; "parecidos" ignora a marca; "adiciona" põe no carrinho
   const termos = [];
   const nav2 = { ...nav, async pesquisar(loja, q) { termos.push(q); return nav.pesquisar(loja, 'arroz'); } };

@@ -84,6 +84,20 @@ function interpretarAmazon(texto) {
   if ((m = s.match(/^(?:carrinho amazon|amazon carrinho)\s*:?\s+(.+)$/))) return pedido('carrinho', m[1]);
   if (/\bcarrinho\b/.test(s) && (m = s.match(/^(?:(?:pode|vai)\s+)?(?:poe|pon|poem|coloca|colocar|bota|botar|adiciona|adicionar|inclui|incluir|joga|por)\s+(?:no\s+carrinho(?:\s+da\s+amazon)?\s*:?\s*)?(.+?)(?:\s+(?:no|ao|pro)\s+carrinho(?:\s+da\s+amazon)?)?$/))) return pedido('carrinho', m[1]);
   if ((m = s.match(/^mais barato amazon\s*:?\s+(.+)$/))) return pedido('barato', m[1]);
+  const VERBO = '(?:(?:me\\s+)?(?:busca|buscar|procura|procurar|pesquisa|pesquisar|acha|achar|ve|mostra|mostrar|traz|trazer)\\s+)?(?:(?:o|a|os|as|um|uma)\\s+)?';
+  const NUMM = { duas: 2, dois: 2, tres: 3, quatro: 4, cinco: 5 };
+  // "café mais barato de 3 marcas diferentes" → o mais barato de cada uma das N marcas
+  if ((m = s.match(new RegExp('^' + VERBO + '(.+?)(?:\\s+(?:na|da|no)\\s+amazon)?\\s+mais\\s+barat[oa]s?\\s+(?:de|entre|em)\\s+(\\d+|duas|dois|tres|quatro|cinco)\\s+marcas?(?:\\s+diferentes?)?(?:\\s+(?:na|da|no)\\s+amazon)?$')))) {
+    const t = itensDoPedido(m[1])[0], n = Math.min(6, Number(m[2]) || NUMM[m[2]] || 3);
+    return t ? { tipo: 'barato', itens: [t], marcas: n } : null;
+  }
+  // "sabão de máquina de lavar louça mais barato de 1 quilo, meio quilo, umas coisas assim" → um item por tamanho
+  if ((m = s.match(new RegExp('^' + VERBO + '(.+?)(?:\\s+(?:na|da|no)\\s+amazon)?\\s+mais\\s+barat[oa]s?\\s+(?:de|em|nos\\s+tamanhos\\s+de|nas\\s+medidas\\s+de)\\s+(.+)$')))) {
+    const lista = unificarMedidas(m[2].replace(/\b(?:umas?\s+coisas?\s+assim|e\s+por\s+ai|e\s+assim\s+por\s+diante|etc)\b/g, '')).split(/\s*(?:,|;|\s+e\s+|\s+ou\s+)\s*/).map((x) => x.trim()).filter(Boolean);
+    const medidas = lista.filter((x) => /^\d+(?:[.,]\d+)?(?:kg|g|l|ml)$/.test(x));
+    const t = itensDoPedido(m[1])[0];
+    if (t && medidas.length && medidas.length === lista.length) return { tipo: 'barato', itens: [...new Set(medidas)].slice(0, 6).map((x) => t + ' ' + x) };
+  }
   if ((m = s.match(/^(?:(?:me\s+)?(?:busca|buscar|procura|procurar|pesquisa|pesquisar|acha|achar|ve|mostra|mostrar|traz|trazer|qual\s+(?:e\s+)?)\s*)?(?:(?:o|a|os|as|um|uma)\s+)?(.+?)(?:\s+(?:na|da|no)\s+amazon)?\s+(?:mais\s+barat[oa]s?|mais\s+em\s+conta|de\s+menor\s+preco)(?:\s+(?:na|da|no)\s+amazon)?$/))) return pedido('barato', m[1]);
   return null;
 }
@@ -930,8 +944,20 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     + (o.entrega ? ', ' + o.entrega : '') + (o.freteCondicao ? ' — ' + o.freteCondicao : '');
   const semOfertaAmazon = (a) => 'não achei na Amazon' + (a.motivo ? ' (' + String(a.motivo).replaceAll('_', ' ') + ')' : ' um produto que seja exatamente isso');
 
-  async function amazonBarato(itens, origem) {
+  async function amazonBarato(itens, origem, marcas = null) {
     const achados = await amazonPorItem(itens, origem);
+    if (marcas) {
+      // uma oferta (a mais barata, frete grátis primeiro) por marca; a marca vem da loja ou da primeira palavra "de verdade" do título
+      const GENERICAS = new Set(['cafe', 'torrado', 'torrados', 'moido', 'moida', 'em', 'po', 'graos', 'grao', 'capsulas', 'pacote', 'kit', 'extra', 'forte', 'tradicional', 'almofada', 'vacuo', 'a', 'gourmet', 'especial', 'de', 'do', 'da', 'e', 'com', 'para', 'caixa', 'sabao', 'arroz', 'feijao', 'molho', 'ketchup', 'oleo', 'leite', 'agua']);
+      const chave = (o) => { const m = normalizar(o.marca || ''); if (m) return m; return normalizar(o.nome).split(/[^a-z0-9]+/).find((p) => p.length > 1 && !GENERICAS.has(p) && !/^\d/.test(p)) || ''; };
+      const a = achados[0], vistas = new Map();
+      for (const o of a.ofertas) { const k = chave(o); if (k && !vistas.has(k)) vistas.set(k, o); }
+      const escolhidas = [...vistas.values()].sort(porFreteGratis).slice(0, marcas);
+      if (!escolhidas.length) return ['*Amazon — ' + a.termo + ' por marca*', '• ' + semOfertaAmazon(a) + '.'].join('\n');
+      const linhasM = escolhidas.map((o, i) => (i + 1) + '. ' + o.nome + ' — ' + dinheiro(o.preco) + ' — ' + fretePorExtenso(o) + '\n   ' + o.url);
+      return ['*Amazon — ' + a.termo + ': o mais barato de ' + escolhidas.length + ' marca(s) diferente(s)*' + (escolhidas.length < marcas ? ' (só achei ' + escolhidas.length + ')' : ''), ...linhasM,
+        'Para pôr um no carrinho, peça pelo nome. Nada foi comprado.'].join('\n');
+    }
     const linhas = achados.map((a) => {
       const o = a.ofertas[0];
       if (!o) return '• *' + a.termo + '*: ' + semOfertaAmazon(a) + '.';
@@ -1003,7 +1029,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         ['*Estimativa do carrinho*',...r.escolhas.slice(0,10).map(i=>'• Item '+i.id+' · '+LOJAS[i.loja].nome+' · '+dinheiro(i.total)),'Total estimado '+dinheiro(r.totalEstimado),r.nota].join('\n'));
     }
     const amazon = interpretarAmazon(bruto);
-    if (amazon && origem && nav) return (amazon.tipo === 'carrinho' ? amazonCarrinho(amazon.itens, origem) : amazonBarato(amazon.itens, origem)).catch(() => 'Não consegui falar com a Amazon agora. Nada foi alterado.');
+    if (amazon && origem && nav) return (amazon.tipo === 'carrinho' ? amazonCarrinho(amazon.itens, origem) : amazonBarato(amazon.itens, origem, amazon.marcas || null)).catch(() => 'Não consegui falar com a Amazon agora. Nada foi alterado.');
     const termo = interpretarBuscaAoVivo(bruto);
     if (!termo || termo.length < 2 || !origem || !nav) return null;
     const nomeLoja = (k) => LOJAS[k]?.nome || k;
