@@ -2261,7 +2261,7 @@ async function iniciarSlack() {
     avisoLigado: () => estado.avisos?.tipos?.aparelho !== false,
   });
   rotinas.incluir('medidas-aparelho', { nome: 'Medidas do aparelho', intervalo: 60000, executar: () => medidor.amostrar() });
-  rotinas.incluir('conciliacao-pedidos', { nome: 'Conciliação de pedidos', fila: 'finanças',
+  rotinas.incluir('conciliacao-pedidos', { nome: 'Conferir pedidos das lojas', fila: 'finanças',
     intervalo: 15 * 60000, atraso: 4 * 60000, executar: () => compras.reconciliar() });
   rotinas.incluir('acompanhar-pedidos-loja', { nome: 'Acompanhamento nas lojas', intervalo: 30 * 60000,
     executar: () => compras.acompanharPedidosNaLoja() });

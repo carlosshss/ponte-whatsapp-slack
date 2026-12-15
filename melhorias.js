@@ -360,7 +360,7 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
       const origem = await testarCopia(cop);
       if (!origem.ok) {
         item.estado = 'falhou'; item.checks = 'cópia base com testes falhando'; item.testes = origem.texto;
-        item.resumo = 'A suíte da versão atual falhou antes de editar a cópia.';
+        item.resumo = 'Os testes da versão atual falharam antes de editar a cópia.';
         salvarEstado();
         log(`! melhoria ${item.id}: testes da cópia base: ${origem.texto}`);
         return falhou(item, 'os testes da versão atual falharam na cópia antes da alteração');
