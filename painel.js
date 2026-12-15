@@ -690,6 +690,21 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
         return json(res,r.ok?200:409,r.ok?r:{erro:r.texto,situacao:r.situacao||null});
       } catch { return json(res,503,{erro:'Operação indisponível. Confira o carrinho na loja antes de repetir.'}); }
     }
+    if(url.pathname==='/api/compras/cupom-externo'&&req.method==='POST'){
+      if(!compras?.planejarCupom||!compras?.executarCupom)return json(res,503,{erro:'Compras indisponíveis.'});
+      if(req.headers['x-csrf']!==s.csrf)return json(res,403,{erro:'token inválido'});
+      let c;try{c=await lerCorpo(req,1024);}catch{return json(res,400,{erro:'Plano inválido.'});}
+      if(!['planejar','executar'].includes(c?.acao)||!['amazon','mercadoLivre','shopee'].includes(c.loja)||
+         (c.acao==='planejar'&&!require('./marketplaces/cupons').codigoValido(c.codigo))||
+         (c.acao==='executar'&&!/^[a-f0-9]{64}$/.test(c.escopo||'')))return json(res,400,{erro:'Plano inválido.'});
+      if(!confirmado(c))return;
+      const origem='painel:'+s.id,valida=()=>sessaoDe(req,lerSenha())?.id===s.id&&statusEstado().gravavel;
+      try{
+        const r=c.acao==='planejar'?await compras.planejarCupom(c.loja,origem,c.codigo):await compras.executarCupom(c.loja,origem,c.escopo,valida);
+        if(!valida())return json(res,401,{erro:'Sessão indisponível. Confira o cupom na loja.'});
+        return json(res,r.ok?200:409,r.ok?r:{erro:r.texto});
+      }catch{return json(res,503,{erro:'Operação indisponível. Confira a loja antes de repetir.'});}
+    }
     if(url.pathname==='/api/compras/comparar-cesta'&&req.method==='POST'){
       if(!compras?.compararCestaExterna)return json(res,503,{erro:'Compras indisponíveis.'});
       if(req.headers['x-csrf']!==s.csrf)return json(res,403,{erro:'token inválido'});
@@ -726,10 +741,10 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       let c;try{c=await lerCorpo(req,1024);}catch{return json(res,400,{erro:'Consulta inválida.'});}
       if(!['amazon','mercadoLivre','shopee'].includes(c?.loja))return json(res,400,{erro:'Loja inválida.'});
       const checkout=url.pathname.endsWith('/checkout-assistido'),origem='painel:'+s.id;
-      if(checkout&&!/^[a-f0-9]{10}$/.test(c.pedido||''))return json(res,400,{erro:'Revisão inválida.'});
+      if(checkout&&(!/^[a-f0-9]{10}$/.test(c.pedido||'')||(c.cep!=null&&(typeof c.cep!=='string'||!/^\d{5}-?\d{3}$/.test(c.cep.trim())))))return json(res,400,{erro:'Revisão ou CEP inválido.'});
       const valida=()=>sessaoDe(req,lerSenha())?.id===s.id&&statusEstado().gravavel;
       try{
-        const r=checkout?await compras.prepararCheckoutConferido(c.pedido,c.loja,origem,valida):url.pathname.endsWith('/cupons-externos')?await compras.consultarCuponsExternos(c.loja,origem):await compras.consultarCondicoesExternas(c.loja,origem);
+        const r=checkout?await compras.prepararCheckoutConferido(c.pedido,c.loja,origem,valida,c.cep??null):url.pathname.endsWith('/cupons-externos')?await compras.consultarCuponsExternos(c.loja,origem):await compras.consultarCondicoesExternas(c.loja,origem);
         if(!valida())return json(res,401,{erro:'Sessão indisponível.'});
         return json(res,r.ok?200:409,r.ok?r:{erro:r.texto});
       }catch{return json(res,503,{erro:'Consulta indisponível.'});}
