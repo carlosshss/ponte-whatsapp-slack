@@ -199,7 +199,6 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const lojas = [...grupos.values()].map((g) => ({ ...g, total: custoTotal(g) }));
     const total = !semPreco && lojas.length && lojas.every((g) => Number.isSafeInteger(g.total)) ?
       lojas.reduce((soma, g) => soma + g.total, 0) : null;
-    const consultaML = catalogo?.pedidosHabilitados();
     const livre = contas?.livre();
     return {
       itens, revisao: c.revisao, subtotal, semPreco, desatualizados,
@@ -207,7 +206,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         const dadosPedido = revisar(p, origem, agora());
         return { ...dadosPedido, registros: p.registros.map((r) => ({
           ...r, linkLoja: LOJAS[r.loja]?.pedidos || null,
-          podeConsultarLoja: !!consultaML && r.loja === 'mercadoLivre' && catalogo.aceitaPedido(r.numero),
+          podeConsultarLoja: consultaPermitida(r),
           conciliacao: financeiro.conciliacao(r, fontes, c.pedidos || []),
           reposicao: r.situacao === 'anotado' ? itensParaEstoque(p, r) : [],
         })) };
@@ -405,16 +404,30 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   }
 
   function consultaPermitida(registro) {
-    return registro?.loja === 'mercadoLivre' && !!catalogo?.aceitaPedido(registro.numero);
+    if(!registro)return false;
+    if(registro.loja==='mercadoLivre'&&catalogo?.pedidosHabilitados()&&catalogo.aceitaPedido(registro.numero))return true;
+    const cfg=require('./marketplaces/lojas').LOJAS[registro.loja];
+    const pedidos=require('./marketplaces/pedidos');
+    return !!(nav?.consultarPedido&&cfg?.pedidosHomologados===true&&pedidos.validarContrato(cfg.contratoPedidos)&&pedidos.numeroValido(registro.numero));
   }
+  const consultasPedidos=new Set();
 
   async function consultarPedidoNaLoja(pedidoId, registroId, emRotina = false) {
     const registro = pedidoRegistrado(pedidoId, registroId);
     if (!consultaPermitida(registro) || (emRotina && !registro.acompanharLoja)) {
       throw Object.assign(new Error('Pedido indisponível'), { codigo: 'ausente' });
     }
+    const chaveConsulta=pedidoId+':'+registroId;
+    if(consultasPedidos.has(chaveConsulta)||consultasPedidos.size>=3)throw Object.assign(new Error('Consulta em andamento'),{codigo:'ocupado'});
+    consultasPedidos.add(chaveConsulta);
     try {
-      const retorno = await catalogo.consultarPedido(registro.numero);
+      let retorno;
+      if(registro.loja==='mercadoLivre'&&catalogo?.pedidosHabilitados()&&catalogo.aceitaPedido(registro.numero))retorno=await catalogo.consultarPedido(registro.numero);
+      else{
+        const r=await nav.consultarPedido(registro.loja,registro.numero);
+        if(r?.homologado!==true||!r.pedido||r.bloqueio)throw Object.assign(new Error('Pedido não confirmado'),{codigo:'ausente'});
+        retorno=r.pedido;
+      }
       const salvo = alterarRegistro(pedidoId, registroId, (r) => {
         if (r.numero !== registro.numero || r.loja !== registro.loja) return null;
         const reembolsado = retorno.pagamentos.length > 0 && retorno.pagamentos.every((pagamento) => pagamento === 'refunded');
@@ -429,11 +442,10 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       if (registro.acompanharLoja) alterarRegistro(pedidoId, registroId, (r) =>
         r.acompanharLoja ? { ...r, falhouLoja: true, tentativaLoja: agora() } : r);
       throw e;
-    }
+    } finally {consultasPedidos.delete(chaveConsulta);}
   }
 
   async function acompanharPedidosNaLoja() {
-    if (!catalogo?.pedidosHabilitados()) return;
     const venceram = (dados().pedidos || []).flatMap((p) => p.registros.map((r) => ({ p, r })))
       .filter(({ r }) => r.acompanharLoja && consultaPermitida(r) && agora() - (r.tentativaLoja || 0) >= INTERVALO_LOJA)
       .sort((a, b) => (a.r.tentativaLoja || 0) - (b.r.tentativaLoja || 0)).slice(0, 3);
@@ -460,7 +472,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       if (!origem?.startsWith('painel:') || typeof c.ligado !== 'boolean') return erro('Configure o acompanhamento no painel.');
       const r = pedidoRegistrado(c.pedido, c.registro);
       if (!consultaPermitida(r)) return erro('Pedido indisponível.');
-      if (c.ligado && (!r.leituraLoja || !catalogo.pedidosHabilitados())) {
+      if (c.ligado && !r.leituraLoja) {
         return erro('Consulte o pedido com a credencial da conta compradora antes de ativar.');
       }
       if (!alterarRegistro(c.pedido, c.registro, (registro) => ({ ...registro, acompanharLoja: c.ligado, falhouLoja: false }))) {
