@@ -9048,3 +9048,16 @@ test('painel T-0150 (4 e 5): conta antiga mostra o dia usual e o pagamento visto
   assert.match(fs.readFileSync(path.join(__dirname, 'painel-casa.js'), 'utf8'), /contas\.doPainel\(undefined, \{ trs: opcoes\.trs \}\)/);
   assert.match(fs.readFileSync(path.join(__dirname, 'painel.js'), 'utf8'), /casa\.dados\(\{ trs: trsDoBanco\(\) \}\)/);
 });
+
+test('citação na conversa direta é resposta do dono ao robô (executa); em grupo continua só contexto', async () => {
+  const { deBaileys, daMensagem } = require('./referencia-direta');
+  const x = { extendedTextMessage: { contextInfo: { remoteJid: '5547@s.whatsapp.net', quotedMessage: { conversation: 'Li a fatura. Salvar como quem?' } } } };
+  assert.equal(deBaileys(x, '5547@s.whatsapp.net').conversaDireta, true);
+  const g = { extendedTextMessage: { contextInfo: { remoteJid: '1203@g.us', quotedMessage: { conversation: 'oi' } } } };
+  assert.equal(deBaileys(g, '1203@g.us').conversaDireta, undefined);
+  const r = await daMensagem({ from: '5547@c.us', hasQuotedMsg: true, getQuotedMessage: async () => ({ fromMe: true, to: '5547@c.us', body: 'resposta' }) });
+  assert.equal(r.conversaDireta, true);
+  const fs = require('fs');
+  const ag = fs.readFileSync(require('path').join(__dirname, 'agente.js'), 'utf8');
+  assert.match(ag, /referencia && !referencia\.conversaDireta/, 'só citação de fora fica limitada a explicar/pesquisar');
+});
