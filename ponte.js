@@ -2495,6 +2495,7 @@ async function iniciarSlack() {
     perguntar: (titulo, opcoes) => (!cfg.lembretePara && avisos && avisos.pronto() ? avisos.telaMenu(titulo, opcoes) : null), // lembrete com botões
     criarEvento: (e) => google.criarEvento(e),
     moverEvento: (id, d) => google.moverEvento(id, d),
+    apagarEvento: (id) => google.apagarEvento(id),
     sugerirParabens: (nome) => extras.sugerirParabens(nome),
     duracao: (o, d) => financas.duracaoComTransito(o, d),
     rotas: (o, d) => financas.rotas(o, d),

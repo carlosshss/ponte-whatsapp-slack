@@ -73,7 +73,7 @@ function linkAgenda(titulo, data) {
   return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(titulo)}&dates=${f(data)}/${f(fim)}`;
 }
 
-function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, statusRemedio, gastosMes = null, criarEvento = null, sugerirParabens = null, duracao = null, rotas = null, previsao = null, log = () => {}, perguntar = null, moverEvento = null, resolverAgendamento = null, agora: relogio = () => Date.now() }) {
+function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, statusRemedio, gastosMes = null, criarEvento = null, sugerirParabens = null, duracao = null, rotas = null, previsao = null, log = () => {}, perguntar = null, moverEvento = null, apagarEvento = null, resolverAgendamento = null, agora: relogio = () => Date.now() }) {
   const C = (estado.compromissos = estado.compromissos || { itens: [], seq: 0 });
   C.itens = C.itens || [];
 
@@ -593,7 +593,13 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
       if (!it) return null;
       if (it.tipo === 'agendada') return retirarAgendamento(it).texto;
       if (it.tipo === 'lembrete') encerrar(it); else { C.itens = C.itens.filter((x) => x !== it); salvarEstado(); }
-      return `🗑️ Removido: ${descricao(it)}`;
+      // o evento que a própria ponte pôs no Google Agenda sai junto; se não der, avisa em vez de deixar escondido
+      let ag = '';
+      if (it.eventoId) {
+        if (apagarEvento) { try { await apagarEvento(it.eventoId); ag = ' Tirei também do Google Agenda.'; } catch (e) { log(`! apagar evento: ${e.message}`); ag = ' Não consegui tirar do Google Agenda; ele continua lá.'; } }
+        else ag = ' Ele continua na sua agenda do Google.';
+      }
+      return `🗑️ Removido: ${descricao(it)}${ag}`;
     }
     if ((m = t.match(/^nao perturbe\s+(?:das\s+)?(\d{1,2}(?:(?::|h)\d{2}|h)?)\s*(?:-|as|ate as|a)\s*(\d{1,2}(?:(?::|h)\d{2}|h)?)$/))) {
       return mudarSilencio(true, m[1], m[2]).texto;

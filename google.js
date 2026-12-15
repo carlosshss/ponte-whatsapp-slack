@@ -57,6 +57,12 @@ function criarGoogle({ base, log = () => {} }) {
     });
     return { id: j.id, link: j.htmlLink };
   }
+  /** Tira da agenda um evento que a própria ponte criou. Já apagado (404/410) conta como feito. */
+  async function apagarEvento(id) {
+    const r = await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(id)}`, {
+      method: 'DELETE', signal: AbortSignal.timeout(30000), headers: { authorization: `Bearer ${await token()}` } });
+    if (!r.ok && r.status !== 404 && r.status !== 410) throw new Error(`Google respondeu HTTP ${r.status}`);
+  }
   /** Muda um evento de data, com uma hora de duração. */
   async function moverEvento(id, inicio) {
     const i = new Date(inicio);
@@ -126,7 +132,7 @@ function criarGoogle({ base, log = () => {} }) {
   /** Uma leitura mínima só para saber se o serviço responde. */
   const testar = async (servico) => api(servico === 'agenda' ? 'https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=1' : 'https://www.googleapis.com/drive/v3/files?pageSize=1&fields=files(id)');
 
-  return { testar, recusado: () => recusado, leituras: () => ({ ...leituras }), configurado, criarEvento, moverEvento, emails, enviarEmail, metadadosPedidos, enviarAoDrive, token };
+  return { testar, recusado: () => recusado, leituras: () => ({ ...leituras }), configurado, criarEvento, moverEvento, apagarEvento, emails, enviarEmail, metadadosPedidos, enviarAoDrive, token };
 }
 
 /** `node google.js autorizar`: abre o navegador para você entrar na sua conta e guarda o refreshToken. */

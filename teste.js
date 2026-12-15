@@ -5447,6 +5447,19 @@ test('lembrete com horário: de hora em hora até o horário; relativo avisa uma
   await z.c.comando('nao perturbe 13-18'); await z.c.comando('lembra hoje varrer'); await z.ate(new Date(2027, 2, 9, 19, 30)); assert.deepEqual(z.enq.map((e) => e.h), [18, 19]);
 });
 
+test('lembrete: "apaga N" tira também o evento do Google Agenda e avisa quando não consegue', async () => {
+  const apagados = [];
+  const x = lembretesDeTeste(new Date(2027, 2, 9, 16, 0), { criarEvento: async () => ({ id: 'g1', link: 'L' }), apagarEvento: async (id) => { apagados.push(id); } });
+  await x.c.comando('lembra amanha 15h dentista');
+  assert.match(await x.c.comando('apaga 1'), /Removido[\s\S]*Tirei também do Google Agenda/); assert.deepEqual(apagados, ['g1']);
+  const y = lembretesDeTeste(new Date(2027, 2, 9, 16, 0), { criarEvento: async () => ({ id: 'g2', link: 'L' }), apagarEvento: async () => { throw new Error('sem rede'); } });
+  await y.c.comando('lembra amanha 15h dentista');
+  assert.match(await y.c.comando('apaga 1'), /Removido[\s\S]*Não consegui tirar do Google Agenda/);
+  const z = lembretesDeTeste(new Date(2027, 2, 9, 16, 0), { criarEvento: async () => ({ id: 'g3', link: 'L' }) });
+  await z.c.comando('lembra amanha 15h dentista');
+  assert.match(await z.c.comando('apaga 1'), /continua na sua agenda do Google/);
+});
+
 test('lembrete: mudar o dia leva o evento do Google junto, recusa horário que já passou e sem botões vai por texto', async () => {
   const movidos = [], x = lembretesDeTeste(new Date(2027, 2, 9, 16, 0), { criarEvento: async () => ({ id: 'g1', link: 'L' }), moverEvento: async (id, d) => { movidos.push([id, d.getDate(), d.getHours()]); } });
   await x.c.comando('lembra amanha 15h dentista');
