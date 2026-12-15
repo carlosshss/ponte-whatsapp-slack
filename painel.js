@@ -9,7 +9,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const SESSAO_MAX_MS = 2 * 3600000, SESSAO_OCIOSA_MS = 30 * 60000;
+// 7 dias a pedido do dono (15/12/2026), enquanto o painel está em desenvolvimento; ele pretende diminuir depois.
+const SESSAO_MAX_MS = 7 * 86400000, SESSAO_OCIOSA_MS = SESSAO_MAX_MS;
 const { criarLogin } = require('./painel-login');
 const { sensivel, criarReautenticacao } = require('./painel-reautenticacao');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.webmanifest': 'application/manifest+json; charset=utf-8', '.png': 'image/png' };
