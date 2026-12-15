@@ -49,7 +49,7 @@ const LOJAS = {
     passos: {
       adicionar: ['button.btn-solid-primary.btn--l', 'button:has-text("Adicionar ao carrinho")'],
       qtd: 'input[role="spinbutton"]',
-      itensCarrinho: '.shopee-cart-item, [class*="cart-item"]',
+      itensCarrinho: '[role="listitem"]:has(input[role="spinbutton"])',
       continuarCompra: 'button.shopee-button-solid--primary',
     },
     homologado: false,

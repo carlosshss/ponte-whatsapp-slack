@@ -191,7 +191,13 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       const bloqueio = await p.ir(LOJAS[loja].carrinho);
       if (bloqueio) return { loja, bloqueio, itens: null };
       const cfg=LOJAS[loja];
-      const itens=await p.contar(cfg.passos.itensCarrinho);
+      let itens=await p.contar(cfg.passos.itensCarrinho);
+      // Carrinho de SPA (Shopee/ML) monta depois do domcontentloaded; espera até aparecer ou estabilizar.
+      for (let i=0;i<15 && itens===0;i++) {
+        await new Promise((ok)=>setTimeout(ok, 400));
+        const b=await p.conferir(); if(b) return {loja, bloqueio:b, itens:null};
+        itens=await p.contar(cfg.passos.itensCarrinho);
+      }
       // Só um contrato de seletores explicitamente homologado pode confirmar linhas ou vazio.
       const linhas=cfg.homologado && cfg.inventario && p.lerInventario ? await p.lerInventario(cfg.inventario,loja) : null;
       // Contagem de seletores não é inventário: não concluir que o carrinho está vazio.
