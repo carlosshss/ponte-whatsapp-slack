@@ -497,7 +497,7 @@ function pareceAceite(mensagemContato, resposta) {
 // Cada tema lista os comandos que a ponte entende de verdade. "ajuda" mostra só o índice; "ajuda <tema>" os detalhes; "ajuda tudo" tudo.
 const AJUDA = {
   melhorias: `🛠️ *MELHORIAS DA PONTE* (você pede, eu converso; só mudo algo quando você mandar)
-Tudo acontece no grupo Meu e no painel (nunca no número de avisos).
+Tudo acontece aqui no número de avisos e no painel.
 • Diga o que você quer mudar ("melhoria <o que você quer>") → respondo com o plano
 • Toque na opção ou responda *sim*, *não* ou o que quer diferente. Vale também "fazer 3", "melhoria 3 <o que mudar>", "descartar 3"
 • Quando fica pronta, pergunto uma vez se começo a usar ("aplicar e reiniciar 3")
@@ -576,7 +576,7 @@ Tudo acontece no grupo Meu e no painel (nunca no número de avisos).
 • "o endereço do meu pai é ..." / "o cpf do carlos é ..." (dados do perfil)
 • "apaga o perfil maria"`,
   audio: `🎙️ *ÁUDIOS*
-• Áudio sem "transcreva" = pedido (o agente faz o que você falou; no número de avisos vira o comando falado)
+• Áudio sem "transcreva" = pedido (a ponte entende o que você falou e faz)
 • "transcreva" (ou ts, tr, transcreve, transcrever) respondendo um áudio → devolve o texto
 • Ou comece o áudio falando "transcreva"`,
   outros: `⚙️ *OUTROS*
@@ -841,6 +841,10 @@ function acaoDoPedido(j) {
     if (tipo === 'criar' && !texto) return null;
     const antes = Math.min(Math.round(Number(j.antes) || 0), 7 * 1440);
     return { acao: 'lembrete', tipo, texto, data, hora, umaVez: j.umaVez === true && !!hora, ...(antes > 0 ? { antes } : {}), ...(Number.isInteger(id) && id > 0 ? { id } : {}) };
+  }
+  if (j.acao === 'comando') {
+    const comando = String(j.comando || '').replace(/\s+/g, ' ').trim().slice(0, 420);
+    return require('./catalogo-comandos').permitido(comando) ? { acao: 'comando', comando } : null;
   }
   if (j.acao === 'email') {
     const c = (k, n) => String(j[k] || '').replace(/\s+/g, ' ').trim().slice(0, n), de = c('de', 80), sobre = c('sobre', 120), numero = Number(j.numero), pedido = normalizarOpcao(j.tipo);

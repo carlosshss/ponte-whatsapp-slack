@@ -1,0 +1,57 @@
+'use strict';
+/**
+ * O que a ponte já sabe fazer, em forma de comando digitado. A IA usa este catálogo para ligar
+ * qualquer jeito de pedir (texto ou áudio) à função que já existe.
+ *
+ * permitido() é a trava: só passa o que está aqui. 'livre' = consulta ou registro que dá para desfazer;
+ * 'confirmar' = apaga, cobra empresa ou mexe no próprio robô; null = a IA não pode rodar.
+ */
+const TEXTO = `DINHEIRO: balanço | saldo | extrato | assinaturas | mês a mês | livre (quanto dá para gastar) | energia (medidor de luz) | boletos | gastos | gastei VALOR CATEGORIA | abasteci VALOR | me pagaram VALOR do combustível | combustível | limite CATEGORIA VALOR | categoria N CATEGORIA | explico N CATEGORIA | sem explicação | apaga gasto N | contas | a pagar | paguei N | recebi N | nova conta NOME VALOR dia DIA | nova entrada NOME VALOR dia DIA | apagar conta N | contas copiar mês | pedir conta de água | relatório | uso
+AGENDA: agenda | resumo do dia | o que vence hoje | agendar CONTATO QUANDO MENSAGEM (manda na hora marcada) | apaga N (tira da agenda) | local N ENDEREÇO | aniversário NOME DD/MM | prazo NOME DD/MM anual | manutenção NOME a cada N meses | reclamação EMPRESA em N dias | protocolos | protocolos EMPRESA | não perturbe 22-7 | não perturbe desligar
+SAÚDE: tomei | não tomei | remédio | teve hoje | bebi VALOR | água | água ligar | água pausar | água das 8 às 20 | água a cada 60 min | meta água VALOR | calorias | calorias ontem | refeições | desfaz refeição | meta calorias VALOR
+COMPRAS: estoque | estoque ITEM N | usei ITEM | acabou ITEM | mínimo ITEM N | produtos | produto N NOME | busca produto N | tira produto N | carrinho | compara PRODUTO | ofertas PRODUTO | histórico BUSCA | vigia LINK PREÇO | vigias | tira vigia N | rastreia CÓDIGO NOME | encomendas | entregue N
+EMPRESAS E CONVERSAS: contatos | pedidos ativos | cobra EMPRESA | reabre EMPRESA | grupos
+CORTE: corte | corte horários | corte barbeiro NOME | corte serviço NOME
+PESQUISAS: pesquisas | pesquisa N cancelar | pesquisa N retomar | pesquisa N reenviar
+E-MAIL: emails (lê a caixa: contas, encomendas, assinaturas)
+ROBÔ: status | ajuda | ajuda TEMA | pedidos whatsapp | autorizações pendentes | desempenho whatsapp | avisos lista | avisos status | desligar aviso TIPO | ligar aviso TIPO | opções | ligar OPÇÃO | desligar OPÇÃO | ia status | ia assumir | ia voltar
+MELHORIAS: melhorias | melhorias todas | fazer N | aplicar N | descartar N`;
+
+const simples = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[?!.]+\s*$/, '').replace(/\s+/g, ' ').trim();
+
+const N = '\\d{1,6}', V = '(?:r\\$ ?)?\\d[\\d.]*(?:,\\d{1,2})?';
+const rx = (lista) => new RegExp(`^(?:${lista.join('|')})$`);
+
+const CONFIRMAR = rx([
+  `apaga(?:r)? ${N}`, `apaga(?:r)? gasto ${N}`, `apaga(?:r)? conta ${N}`, `tira (?:produto|vigia) ${N}`,
+  '(?:cobra|reabre) [a-z0-9 -]{2,40}', 'avisos (?:desligar|todos desligar)', `(?:fazer|aplicar|descartar) ${N}`,
+]);
+
+const LIVRE = rx([
+  'balanco|saldo|extrato|assinaturas|mes a mes|livre|energia|boletos|gastos(?: hoje| ontem)?|combustivel|sem explicacao|contas|a pagar|contas copiar mes|relatorio|uso',
+  `gastei ${V} [a-z0-9 ]{2,40}`, `abasteci ${V}(?: [\\d,]+ ?l)?`, `me pagaram ${V} do combustivel`, `limite [a-z ]{2,30} ${V}`,
+  `(?:categoria|explico) ${N} [a-z ]{2,30}`, `(?:paguei|recebi) ${N}`, `nova (?:conta|entrada) [a-z0-9 ]{2,40} ${V} dia \\d{1,2}`, 'pedir conta d[eao] [a-z ]{2,20}',
+  'agenda(?: [a-z ]{2,30})?|resumo do dia|o que vence hoje|compromissos', 'agendar .{6,400}', `local ${N} .{3,200}`,
+  'aniversario [a-z ]{2,40} \\d{1,2}/\\d{1,2}(?:/\\d{4})?', 'prazo [a-z0-9 ]{2,40} \\d{1,2}/\\d{1,2}(?:/\\d{4})?(?: anual| mensal)?',
+  `manutencao [a-z0-9 ]{2,40} a cada ${N} (?:mes|meses)`, `reclamacao [a-z0-9 ]{2,40} em ${N} dias`, 'protocolos(?: [a-z0-9 ]{2,40})?',
+  'nao perturbe(?: desligar| \\d{1,2}(?::\\d{2})? ?- ?\\d{1,2}(?::\\d{2})?)?',
+  'tomei|nao tomei|remedio|teve (?:hoje|ontem|\\d{1,2}/\\d{1,2})', `bebi(?: ${N})?`, 'agua(?: ligar| pausar| das \\d{1,2} as \\d{1,2}| a cada \\d{1,3} min)?',
+  `meta (?:agua|calorias) ${N}`, 'calorias(?: ontem)?|refeicoes|desfaz (?:refeicao|copo)',
+  `estoque(?: [a-z0-9 ]{2,40} ${N})?`, '(?:usei|acabou) [a-z0-9 ]{2,40}', `minimo [a-z0-9 ]{2,40} ${N}`,
+  `produtos|produto ${N} .{2,80}|busca produto ${N}|carrinho|vigias|encomendas`, '(?:compara|comparar lojas|ofertas|historico) .{2,80}', 'ofertas',
+  `vigia https://\\S{4,300} ${V}`, 'rastreia [a-z0-9]{8,30}(?: .{1,60})?', `entregue ${N}`,
+  'contatos|pedidos ativos|grupos', 'corte(?: horarios| barbeiro [a-z ]{2,30}| servico [a-z+ ]{2,30})?',
+  `pesquisas|pesquisa ${N} (?:cancelar|retomar|reenviar)`, 'emails',
+  'status|ajuda(?: [a-z ]{2,30})?|pedidos whatsapp|autorizacoes pendentes|desempenho (?:whatsapp|consultas)',
+  'avisos (?:lista|status|ligar|teste|todos ligar)', '(?:ligar|desligar) aviso [a-z ]{2,30}', 'opcoes|(?:ligar|desligar) (?:ocr|status|detalhes)',
+  'ia (?:status|assumir|voltar)|melhorias(?: todas)?',
+]);
+
+function permitido(comando) {
+  const s = simples(comando);
+  if (!s || s.length > 420 || /[\n\r]/.test(String(comando))) return null;
+  if (CONFIRMAR.test(s)) return 'confirmar';
+  return LIVRE.test(s) ? 'livre' : null;
+}
+
+module.exports = { TEXTO, permitido };

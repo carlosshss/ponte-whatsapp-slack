@@ -181,13 +181,16 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     const x = m.message;
     const img = x.imageMessage, aud = x.audioMessage, doc = x.documentMessage;
     const texto = x.conversation || (x.extendedTextMessage && x.extendedTextMessage.text) || (img && img.caption) || (doc && doc.caption) || '';
-    const type = img ? 'image' : aud ? (aud.ptt ? 'ptt' : 'audio') : doc ? 'document' : (texto ? 'chat' : null);
+    const cartoes = x.contactMessage ? [x.contactMessage.vcard] : (x.contactsArrayMessage?.contacts || []).map((c) => c.vcard);
+    const vCards = cartoes.filter(Boolean);
+    const type = img ? 'image' : aud ? (aud.ptt ? 'ptt' : 'audio') : doc ? 'document' : vCards.length ? (vCards.length > 1 ? 'multi_vcard' : 'vcard') : (texto ? 'chat' : null);
     if (!type) return null;
     const contexto = x.extendedTextMessage?.contextInfo || (img || aud || doc)?.contextInfo;
     const isForwarded = !!(contexto?.isForwarded || contexto?.forwardingScore > 0);
     const referenciaCitada = require('./referencia-direta').deBaileys(x,m.key.remoteJid);
     return {
-      id: { _serialized: m.key.id }, from: m.key.remoteJid, body: texto, type, fromMe: false, hasMedia: !!(img || aud || doc), isForwarded, hasQuotedMsg: !!contexto?.quotedMessage, referenciaCitada,
+      vCards, _data: doc ? { filename: doc.fileName || '', mimetype: doc.mimetype || '' } : {},
+      id: { _serialized: m.key.id }, from: m.key.remoteJid, body: texto || vCards[0] || '', type, fromMe: false, hasMedia: !!(img || aud || doc), isForwarded, hasQuotedMsg: !!contexto?.quotedMessage, referenciaCitada,
       async downloadMedia() {
         const buf = await B.downloadMediaMessage(m, 'buffer', {}, { logger, reuploadRequest: s.updateMediaMessage });
         const mt = (img || aud || doc).mimetype || 'application/octet-stream';

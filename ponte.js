@@ -420,7 +420,7 @@ async function comandoGrupoReal(t, bruto, origemPesquisa = null) {
   return (agente ? await agente.comandoMeta(t, bruto, origemPesquisa) : null)
     || (barbeiro ? await barbeiro.comando(t, bruto) : null)
     || (statusIA ? await statusIA.comando(t) : null)
-    || (melhorias && !String(origemPesquisa || '').startsWith('avisos:') ? melhorias.comando(t, bruto) : null)
+    || (melhorias ? melhorias.comando(t, bruto) : null)
     || (acompanhamento ? await acompanhamento.comando(t) : null)
     || (opcoes ? opcoes.comando(t) : null)
     || (banco ? banco.comando(t) : null)
@@ -1812,17 +1812,16 @@ async function iniciarSlack() {
   const opcaoChat = (k) => (opcoes ? opcoes.ligado(k) : false);
   const memoria = require('./memoria-preferencias').criarMemoriaPreferencias({ estado, salvarEstado, base: BASE });
   const arquivosDePedidos = require('./pedidos-arquivos').criarArquivosDePedidos(path.join(BASE, 'documentos-recebidos', '.fila'));
+  const canalDoDono = require('./canal-dono').criarCanalDono({ avisos: () => avisos, silencio: () => compromissos?.naoPerturbe() || false, estado, salvarEstado, log });
+  require('./canal-dono').desativarGrupo({ estado, salvarEstado });
   agente = require('./agente').criarAgente({
     memoriaPreferencias: memoria,
     cfg, estado, salvarEstado, log, wa, corte: (a, perguntarNoGrupo) => (barbeiro ? barbeiro.pedirDoGrupo(a, perguntarNoGrupo) : 'O corte de cabelo ainda está ligando. Tente em um minuto.'), buscarFatura: (qual) => (busca ? busca.buscarUma(qual) : 'A busca de faturas não está ligada.'),
     lembrete: (a) => (compromissos ? compromissos.pedido(a) : 'Os lembretes ainda estão ligando. Tente de novo em um minuto.'), lembretesMarcados: () => (compromissos ? compromissos.marcados() : ''),
     emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.reject(new Error('o Google não está ligado'))), // rascunho de e-mail
     email: { escrever: (...a) => email.escrever(...a), acao: (a) => email.acao(a) },
-    canalDoDono: {
-      enviar: async (texto) => !!(avisos && avisos.pronto() && !compromissos?.naoPerturbe() && await avisos.direto(texto)),
-      enquete: async (titulo, opcoes) => !!(avisos && avisos.pronto() && !compromissos?.naoPerturbe() && await avisos.enquete(titulo, opcoes)),
-      arquivo: async (caminho, nome, legenda) => !!(avisos && avisos.pronto() && await avisos.arquivoDireto(caminho, nome, legenda)),
-    },
+    // ponte.js: recados ao dono saem pelo número de avisos (canal-dono.js)
+    canalDoDono,
     // "Meu" vira painel: só admin passa pela cadeia de comandos; o resto vai para a IA.
     console: cfg.meuConsole === true,
     contarNosAvisos: (texto) => (avisos && avisos.pronto() ? avisos.enviar(texto) : null),
@@ -1991,6 +1990,11 @@ async function iniciarSlack() {
       if (!responderDireto.autorizado()) return null;
       if (!statusEstado().gravavel) return 'Os pedidos estão pausados porque o armazenamento está indisponível. Confira o painel.';
       const corpo = String(msg.body || '').trim();
+      if (['vcard', 'multi_vcard', 'document'].includes(msg.type) && agente?.receberContatos) {
+        const contatos = await agente.receberContatos(msg);
+        if (contatos) return contatos;
+        if (msg.type !== 'document') return '📇 Não consegui ler o número desse contato.';
+      }
       if (msg.isForwarded || msg._data?.isForwarded) {
         return 'Recebi o encaminhamento. Para pedir uma ação, escreva o pedido em uma nova mensagem e cite o encaminhamento como referência.';
       }
@@ -2134,6 +2138,7 @@ async function iniciarSlack() {
     },
   });
   const rotinas = require('./agendador').criarAgendador({ estado, salvarEstado, log, gravavel: () => statusEstado().gravavel });
+  rotinas.incluir('recados', { nome: 'Recados guardados no não perturbe', intervalo: 60000, disponivel: () => waPronto, executar: () => canalDoDono.soltar() });
   const avisarIntegracao = (texto, tipo) => avisos.enviar(texto, tipo, { imediato: !waPronto });
   const avisar = async (texto, tipo, opcoesEnvio) => { if (!waPronto) throw new Error('WhatsApp desconectado'); return avisos.enviar(texto, tipo, opcoesEnvio); };
   lembretes = require('./lembretes').criarLembretes({
