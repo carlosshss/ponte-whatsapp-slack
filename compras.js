@@ -278,6 +278,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       const r=await nav.lerCarrinho(loja);
       if(r?.bloqueio) return {ok:true,loja,situacao:'bloqueio',motivo:['login','mfa','captcha'].includes(r.bloqueio.tipo)?r.bloqueio.tipo:'outro',texto:'Abra a loja para concluir a verificação da conta.',link:require('./marketplaces/lojas').LOJAS[loja].carrinho};
       const contagem=Number.isSafeInteger(r?.itens)&&r.itens>=0?r.itens:null;
+      if(r?.homologado===true&&r.inventarioConfirmado===true&&Array.isArray(r.linhas))return {ok:true,loja,situacao:'inventario_conferido',contagem:r.linhas.length,inventarioConfirmado:true,linhas:r.linhas,em:agora(),link:require('./marketplaces/lojas').LOJAS[loja].carrinho,texto:'Inventário externo confirmado nesta consulta; nenhuma alteração realizada.'};
       return {ok:true,loja,situacao:'leitura_parcial',contagem,inventarioConfirmado:false,em:agora(),link:require('./marketplaces/lojas').LOJAS[loja].carrinho,
         texto:'Leitura parcial dos elementos da página. Não confirma produtos, quantidades, total ou carrinho vazio. Nenhuma alteração externa foi feita.'};
     } catch {return {ok:false,texto:'Não consegui consultar o carrinho externo. Abra a loja diretamente.'};}
@@ -340,6 +341,17 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     }catch{return {ok:false,texto:'Não foi possível reconciliar o carrinho.'};}
     finally{sincronizando.delete(loja);}
   }
+  async function consultarCondicoesExternas(loja,origem){
+    if(!origem?.startsWith('painel:')||!['amazon','mercadoLivre','shopee'].includes(loja)||!nav?.lerCondicoesCarrinho||inspecoes.has(origem)||inspecoes.size>=3)return {ok:false,texto:'Consulta indisponível.'};
+    inspecoes.add(origem);
+    try{
+      const r=await nav.lerCondicoesCarrinho(loja);
+      return {ok:true,loja,situacao:r?.situacao||(r?.bloqueio?'bloqueio':'nao_confirmado'),homologado:r?.homologado===true,
+        resumo:r?.resumo||null,em:r?.em||agora(),texto:r?.homologado?'Condições conciliadas nesta consulta.':'Condições ainda não confirmadas; confira no site.'};
+    }catch{return {ok:false,texto:'Não consegui ler as condições comerciais.'};}
+    finally{inspecoes.delete(origem);}
+  }
+
   // Checkout assistido: nenhuma ação de pagamento; revalidação imediatamente antes de entregar o link.
   async function prepararCheckoutConferido(id,loja,origem,origemValida=()=>false) {
     const p=revisaoParaSincronizar(id,origem,loja);
@@ -727,7 +739,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, prepararCheckoutConferido, resumoPosCompra, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
+  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, prepararCheckoutConferido, consultarCondicoesExternas, resumoPosCompra, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
 }
 
 module.exports = { criarCompras, interpretarBuscaAoVivo };
