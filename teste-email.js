@@ -75,6 +75,8 @@ test('e-mail: procurar, abrir, responder pelo número e frases de todo dia', asy
   const r = await x.email.comando('tem email da unifamma?');
   assert.match(r, /1\) \*Colação de grau\*/); assert.ok(!r.includes('https://'));
   assert.match(await x.email.comando('abrir email 1'), /colação será em fevereiro/i);
+  assert.match(await x.email.comando('abre o email um'), /colação será em fevereiro/i, 'número por extenso (áudio)');
+  assert.match(await x.email.comando('responde o email um dizendo que eu recebi'), /confira antes de enviar/);
   assert.match(await x.email.comando('responder email 1 dizendo que vou'), /confira antes de enviar/);
   assert.match(await x.email.comando('me avisa quando a unifamma responder o email'), /Acompanhamento/);
   assert.match(await x.email.comando('quero que você acompanhe o email da nubank sobre portabilidade'), /nubank sobre portabilidade/i);
