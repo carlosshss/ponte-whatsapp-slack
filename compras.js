@@ -382,6 +382,17 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     finally{inspecoes.delete(origem);}
   }
 
+  async function consultarCuponsExternos(loja,origem){
+    if(!origem?.startsWith('painel:')||!['amazon','mercadoLivre','shopee'].includes(loja)||!nav?.consultarCupons||inspecoes.has(origem)||inspecoes.size>=3)return {ok:false,texto:'Consulta indisponível.'};
+    inspecoes.add(origem);
+    try{
+      const r=await nav.consultarCupons(loja);
+      return {ok:true,loja,situacao:r?.situacao||(r?.bloqueio?'bloqueio':'nao_confirmado'),cupons:r?.homologado===true?r.cupons:null,
+        texto:r?.homologado===true?'Cupons exibidos; elegibilidade e desconto dependem da loja.':'A consulta de cupons ainda não foi confirmada.'};
+    }catch{return {ok:false,texto:'Não consegui consultar cupons.'};}
+    finally{inspecoes.delete(origem);}
+  }
+
   // Cotações de cestas reais, sem modificar carrinhos de nenhuma loja.
   const cestasP3=new Map();
   async function compararCestaExterna(loja,origem,cep){
@@ -826,7 +837,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
+  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
 }
 
 module.exports = { criarCompras, interpretarBuscaAoVivo };

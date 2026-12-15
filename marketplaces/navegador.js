@@ -13,6 +13,7 @@
 const { LOJAS, urlPermitida, detectarBloqueio } = require('./lojas');
 const { extrairOfertas } = require('./extrair');
 const pedidosLoja=require('./pedidos');
+const cuponsLoja=require('./cupons');
 const {cepValido,extrairFrete,validarContratoResumo,normalizarResumo,validarContratoFrete,normalizarFreteDinamico}=require('./condicoes');
 const { validarContrato, normalizarLinhas, assinaturaLinhas } = require('./inventario');
 const sessao = require('./sessao');
@@ -121,6 +122,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       lerInventario: p.lerInventario ? (spec,loja) => p.lerInventario(spec,loja) : null,
       mapearInventario: p.mapearInventario ? (sel) => p.mapearInventario(sel) : null,
       lerResumo: p.lerResumo ? (spec) => p.lerResumo(spec) : null,
+      lerCupons: p.lerCupons ? spec=>p.lerCupons(spec) : null,
       lerPedidos: p.lerPedidos ? (spec) => p.lerPedidos(spec) : null,
       consultarFreteDinamico: p.consultarFreteDinamico ? async (spec,cep)=>{sinal.throwIfAborted();if(await conferir())return false;return p.consultarFreteDinamico(spec,cep,()=>!sinal.aborted);} : null,
       lerFreteDinamico: p.lerFreteDinamico ? spec=>p.lerFreteDinamico(spec) : null,
@@ -284,6 +286,23 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
         if(a&&b&&JSON.stringify(a)===JSON.stringify(b))return {loja,situacao:'encontrado',pedido:{...b,em:agora()},homologado:!spec&&cfg.pedidosHomologados===true};
       }
       return {loja,situacao:'nao_confirmado',pedido:null,homologado:false};
+    });
+  }
+
+  async function consultarCupons(loja,{sinal=null,spec=null}={}){
+    const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
+    if(!cfg)throw erro('LOJA','Loja desconhecida.');
+    const contrato=spec||cfg.cuponsCarrinho;
+    if(!cuponsLoja.validarContrato(contrato)||(!spec&&cfg.cuponsHomologados!==true))return {loja,situacao:'contrato_pendente',cupons:null,homologado:false};
+    return comPagina(loja,{exigeSessao:true,sinal},async p=>{
+      const bloqueio=await p.ir(cfg.carrinho);if(bloqueio)return {loja,bloqueio,cupons:null};
+      if(!p.lerCupons)return {loja,situacao:'driver_indisponivel',cupons:null};
+      const a=cuponsLoja.normalizarCupons(await p.lerCupons(contrato));
+      await new Promise(ok=>setTimeout(ok,700));
+      const b=await p.conferir();if(b)return {loja,bloqueio:b,cupons:null};
+      const c=cuponsLoja.normalizarCupons(await p.lerCupons(contrato));
+      if(!a||!c||JSON.stringify(a)!==JSON.stringify(c))return {loja,situacao:'leitura_instavel',cupons:null};
+      return {loja,situacao:'consultado',cupons:c,homologado:!spec&&cfg.cuponsHomologados===true,em:agora(),aviso:'Cupons exibidos pela loja; disponibilidade e aplicação a confirmar.'};
     });
   }
 
@@ -459,7 +478,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     }
   }
 
-  return { pesquisar, lerAnuncio, cotarFrete, consultarPedido, lerCondicoesCarrinho, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
+  return { pesquisar, lerAnuncio, cotarFrete, consultarPedido, consultarCupons, lerCondicoesCarrinho, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
 }
 
 /** UA do próprio Chrome (não HeadlessChrome): o ML bloqueia o UA padrão do headless; CAPTCHA continua sendo bloqueio. */
@@ -527,6 +546,18 @@ function interfaceDaPagina(pagina) {
             return ns.length===1?(ns[0].innerText||ns[0].value||'').trim():null;
           };
           return {destino:campo(s.destino),valor:campo(s.valor),prazo:campo(s.prazo)};
+        },spec).catch(()=>null),
+        lerCupons: async spec=>pagina.evaluate(s=>{
+          const rows=[...document.querySelectorAll(s.linha)].filter(n=>n.getClientRects().length>0);
+          if(rows.length>50)return null;
+          return rows.map(row=>{
+            const r={};
+            for(const k of ['codigo','descricao','validade','condicoes']){
+              if(!s[k]){r[k]=null;continue;}
+              const ns=[...row.querySelectorAll(s[k])].filter(n=>n.getClientRects().length>0);
+              r[k]=ns.length===1?(ns[0].innerText||'').trim():null;
+            }return r;
+          });
         },spec).catch(()=>null),
         lerResumo: async spec=>pagina.evaluate(s=>{
           const r={};
