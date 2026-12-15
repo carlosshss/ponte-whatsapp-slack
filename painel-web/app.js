@@ -3008,7 +3008,8 @@ function telaFinanciamentos(d) {
     fontesFinanceiras(d)];
 }
 function visaoDinheiro(d, conteudo) {
-  const agora = conteudo.find((no) => no.matches('.cartao.dinheiro-agora'));
+  // o cartão do saldo vem dentro do bloco "Quanto posso gastar agora"
+  const agora = conteudo.find((no) => no.matches('.cartao.dinheiro-agora') || no.querySelector('.cartao.dinheiro-agora'));
   const previsao = conteudo.find((no) => no.matches('.cartao.numeros, .cartao.resumo-mes'));
   if (previsao && !previsao.matches('.resumo-mes')) previsao.prepend(el('h3', { class: 'dinheiro-previsao' }, 'Previsão do mês'));
   const contas = d.dia?.contas?.aPagar?.length || 0, gastos = d.dia?.aExplicar?.length || 0;
@@ -3021,7 +3022,7 @@ function visaoDinheiro(d, conteudo) {
       atalho('dinheiro/' + parte, [icone(parte === 'contas' ? 'R$' : '?'), el('span', {}, rotulo),
         el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho')))) : null;
   if (agora) return [el('div', { class: 'dinheiro-resumo' }, el('div', { class: 'dinheiro-prioridades' }, agora, acoes),
-    conteudo.filter((no) => no !== agora)), indicadoresFinanceiros(d), fontesFinanceiras(d)];
+    el('div', { class: 'dinheiro-prioridades' }, conteudo.filter((no) => no !== agora))), indicadoresFinanceiros(d), fontesFinanceiras(d)];
   return [
     conteudo.length ? el('div', { class: 'dinheiro-resumo' }, conteudo) : vazio('Ainda não há um resumo para este mês.'),
     acoes, indicadoresFinanceiros(d), fontesFinanceiras(d),
