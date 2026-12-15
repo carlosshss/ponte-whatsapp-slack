@@ -633,6 +633,13 @@ function iniciarServidorLocal() {
         .then(() => responder(200, { ok: true })).catch((e) => responder(500, { erro: e.message }));
       return;
     }
+    if (url.pathname === '/teste-amazon') {
+      // TESTE (pedido do dono, 15/12): roda o pedido da Amazon (mais barato / carrinho) e devolve o texto aqui, sem mandar nada ao WhatsApp. Só local (127.0.0.1:3999).
+      const t = String(url.searchParams.get('t') || '').slice(0, 300);
+      Promise.resolve(compras?.comandoAoVivo(u.normalizarOpcao(t).replace(/[?!.]+$/, ''), t, 'teste:amazon'))
+        .then((r) => responder(200, { resposta: r ?? null })).catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
     if (url.pathname === '/teste-foto-avisos' && req.method === 'POST') {
       // TESTE (pedido do dono, 15/12): manda uma FOTO com legenda PELO NÚMERO DO DONO para o número de avisos (só esse destino; só .jpg/.png de ../ponte-work/voz-teste).
       const alvo = avisos && avisos.numeroAvisos && avisos.numeroAvisos();

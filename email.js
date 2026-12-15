@@ -239,6 +239,13 @@ function criarEmail({ estado, salvarEstado, google = () => null, redigir = null,
       if (!r || r.situacao !== 'pronto') return `📧 Não há e-mail ${m[1]} esperando envio.`;
       r.situacao = 'cancelado'; salvarEstado(); return `👍 Não enviei o e-mail ${m[1]}.`;
     }
+    // áudio, sem número: "não manda esse email não, descarta ele" → só cancela (nunca envia); com mais de um pronto, pede o número
+    if (s.length <= 70 && !/\d/.test(s) && /\b(?:nao (?:manda|envia|mande|envie|enviar|mandar)|descarta|descarte|cancela|esquece)\b/.test(s) && new RegExp(`\\b(?:${EM}|rascunho)\\b`).test(s) && !/\b(?:para|pra|pro|ao|a)\b +\w/.test(s.replace(/^.*?\b(?:email|mail|rascunho)\b/, ''))) {
+      const prontos = Object.entries(E.rascunhos).filter(([, r]) => r.situacao === 'pronto');
+      if (!prontos.length) return '📧 Não há e-mail esperando envio. Nada foi enviado.';
+      if (prontos.length > 1) return `📧 Tem ${prontos.length} e-mails esperando envio (${prontos.map(([k]) => k).join(', ')}). Diga qual descartar, ex.: *descartar email ${prontos[0][0]}*.`;
+      prontos[0][1].situacao = 'cancelado'; salvarEstado(); return `👍 Não enviei o e-mail ${prontos[0][0]}.`;
+    }
     if ((m = casa(`^(?:mudar|muda|ajustar|ajusta|alterar|altera|trocar|refazer) (?:o )?${EM} (\\d+)(?:[:,]? +(.+))?$`))) {
       const r = E.rascunhos[m[1]];
       if (!r || r.situacao !== 'pronto') return `📧 Não há e-mail ${m[1]} para mudar.`;

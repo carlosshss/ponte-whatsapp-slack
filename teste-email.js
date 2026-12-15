@@ -110,3 +110,15 @@ test('e-mail: acompanhamento procura só pela empresa; o assunto fica no nome', 
   assert.match(await x.email.acao({ tipo: 'listar' }), /Acompanhando/);
   assert.match(await x.email.acao({ tipo: 'parar', numero: 1 }), /Parei/);
 });
+
+test('e-mail por voz: "não manda esse email não, descarta ele" cancela o único rascunho pronto; com dois pede o número; nunca envia', async () => {
+  const x = montar();
+  await x.email.comando('tem email da unifamma?');
+  assert.match(await x.email.comando('não manda esse email não, descarta ele'), /Não há e-mail esperando envio/);
+  await x.email.comando('responder email 1 dizendo que vou');
+  assert.match(await x.email.comando('não manda esse email não, descarta ele'), /Não enviei o e-mail \d+/);
+  assert.match(await x.email.comando('descarta esse email'), /Não há e-mail esperando envio/);
+  await x.email.comando('responder email 1 dizendo que vou'); await x.email.comando('responder email 1 dizendo que confirmo');
+  assert.match(await x.email.comando('descarta o email'), /Tem 2 e-mails esperando envio/);
+  assert.doesNotMatch(String(await x.email.comando('não manda esse email pro contador')), /Não enviei o e-mail/, 'com destinatário não é descarte sem número');
+});
