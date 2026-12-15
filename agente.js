@@ -2675,7 +2675,7 @@ ${descreverPerfis()}`);
     d.salvarEstado();
     log(`agente: ${c.apelido} concluído`);
     await noGrupo(`✅ *${c.apelido}* concluído: ${resumo}`, { slack: true });
-    if (d.notificarWindows) d.notificarWindows(`WhatsApp: ${c.apelido} concluído`, resumo);
+    if (d.notificarWindows) d.notificarWindows(`WhatsApp: ${c.apelido} concluído`, resumo, { jaAvisadoNoCelular: true }); // o ✅ acima já foi pelo número de avisos: a notificação não repete lá
   }
 
   function painelConversas() {

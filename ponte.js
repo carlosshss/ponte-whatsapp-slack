@@ -1887,10 +1887,10 @@ async function iniciarSlack() {
     refeicaoTexto: (t) => bemestar.registrarTexto(t),
     refeicaoFoto: (m, leg) => bemestar.registrarFoto(m, leg),
     fotoAvisos: (m) => avisos.trocarFoto(m),
-    notificarWindows: (titulo, texto) => {
+    notificarWindows: (titulo, texto, opcoes = {}) => {
       require('./notificar').notificarWindows(titulo, texto, log);
       // no celular: só pelo número de avisos (no grupo a mensagem já aparece, sem tocar)
-      if (avisos && avisos.pronto()) avisos.enviar(`*${titulo}*\n${texto}`).catch(() => {});
+      if (avisos && avisos.pronto() && !opcoes.jaAvisadoNoCelular) avisos.enviar(`*${titulo}*\n${texto}`).catch(() => {});
     },
     reiniciar: (motivo) => { log(`Reinício pedido no grupo: ${motivo}`); reiniciarSeguro(motivo, (t) => agente.avisarNoGrupo(t)); },
     statusExtra,
