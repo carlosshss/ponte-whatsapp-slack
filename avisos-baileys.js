@@ -208,6 +208,17 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     return {
       vCards, _data: doc ? { filename: doc.fileName || '', mimetype: doc.mimetype || '' } : {},
       id: { _serialized: m.key.id }, from: m.key.remoteJid, body: texto || vCards[0] || '', type, fromMe: false, hasMedia: !!arq, isForwarded, location: loc ? { latitude: loc.degreesLatitude, longitude: loc.degreesLongitude, name: loc.name || '', address: loc.address || '' } : undefined, hasQuotedMsg: !!contexto?.quotedMessage, referenciaCitada,
+      // arquivo da mensagem CITADA (o dono respondeu a um arquivo antigo): baixa pelas chaves que vêm na própria citação
+      async baixarCitada() {
+        if (!contexto?.quotedMessage || !contexto.stanzaId) return null;
+        const q = desembrulhar(contexto.quotedMessage);
+        const md = q.documentMessage || q.imageMessage || q.videoMessage || q.ptvMessage || q.audioMessage || q.stickerMessage;
+        if (!md) return null;
+        const eu = String(s.user?.id || '').split('@')[0].split(':')[0];
+        const deMim = !!(eu && contexto.participant && String(contexto.participant).split('@')[0].split(':')[0] === eu);
+        const buf = await B.downloadMediaMessage({ key: { remoteJid: m.key.remoteJid, id: contexto.stanzaId, fromMe: deMim }, message: contexto.quotedMessage }, 'buffer', {}, { logger, reuploadRequest: s.updateMediaMessage });
+        return { mimetype: md.mimetype || 'application/octet-stream', data: Buffer.from(buf).toString('base64'), filename: md.fileName || null };
+      },
       async downloadMedia() {
         const buf = await B.downloadMediaMessage(m, 'buffer', {}, { logger, reuploadRequest: s.updateMediaMessage });
         const mt = (arq || {}).mimetype || 'application/octet-stream';

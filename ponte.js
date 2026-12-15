@@ -1873,6 +1873,7 @@ async function iniciarSlack() {
     cofre: require('./cofre').criarCofre({ pasta: path.join(BASE, 'cofre'), log }),
     arquivoLicoes: path.join(BASE, 'aprendizado.json'),
     arquivoDocumentos: path.join(BASE, 'documentos.json'),
+    midiaCitavel: require('./midia-citavel').criarMidiaCitavel(path.join(BASE, 'documentos-recebidos', '.citaveis')),
     arquivosDePedidos,
     armazenamentoContexto: require('./contexto-direto-disco').criarArmazenamento(),
     pastaRelatorios: path.join(BASE, 'relatorios'), // pesquisa longa: relatório em PDF a partir de um briefing
@@ -2056,14 +2057,16 @@ async function iniciarSlack() {
       // Claude primeiro também para arquivos e tipos sem texto (pedido do dono, 15/12): foto, documento, vídeo,
       // figurinha, localização... O Claude lê o conteúdo e escolhe a função do robô; a legenda antiga vira reserva.
       const claudePrimeiro = cfg.avisosClaudePrimeiro !== false && cfg.avisosOperacoes !== false && !!agente?.receberAnexoLivre;
-      if (claudePrimeiro && require('./anexo-livre').COM_ARQUIVO.has(msg.type)) {
+      {
         // funções do robô que o Claude pode usar com o arquivo (as mesmas das legendas nota/produto/comi/amazon)
-        const usarAnexo = (uso, texto, m, autorizado) => uso === 'nota' ? mercado.registrarNota(m, texto, autorizado)
+      }
+      const usarAnexo = (uso, texto, m, autorizado) => uso === 'nota' ? mercado.registrarNota(m, texto, autorizado)
           : uso === 'produto' ? mercado.registrarFoto(m, texto, autorizado)
           : uso === 'refeicao' ? bemestar.registrarFoto(m, texto, autorizado)
           // Amazon: vale a legenda do dono (só ela decide "carrinho"); nunca finaliza compra
           : uso === 'amazon' && compras?.amazonDaFoto ? compras.amazonDaFoto(m, corpo, responderDireto.origemPesquisa || 'meu:foto', autorizado)
           : 'Essa função não está disponível agora. Nada foi feito com o arquivo.';
+      if (claudePrimeiro && require('./anexo-livre').COM_ARQUIVO.has(msg.type)) {
         agente.receberAnexoLivre(msg, responderDireto, usarAnexo).catch(async () => {
           await responderDireto('Não consegui concluir o tratamento do arquivo. Confira *pedidos whatsapp* antes de repetir.').catch(() => {});
         });
@@ -2143,6 +2146,29 @@ async function iniciarSlack() {
       const anotar = (r) => { acompanhamento?.registrar(r); return r; };
       const referencia = cfg.avisosOperacoes !== false && agente ? await require('./referencia-direta').daMensagem(msg) : null;
       if (!responderDireto.autorizado()) return null;
+      // Resposta CITANDO um arquivo desta conversa (pedido do dono, 15/12: "Salva esses dados dessa fatura" citando a fatura):
+      // é como se ele mandasse o arquivo agora com o texto como legenda. O arquivo vem do WhatsApp (chaves da citação)
+      // ou da cópia guardada; se nenhum der, a resposta diz isso claramente e pede para reenviar.
+      if (referencia?.conversaDireta && referencia.midia && claudePrimeiro) {
+        const md = referencia.midia;
+        const citada = Object.assign(Object.create(msg), {
+          id: { _serialized: (id || 'msg') + ':citada' }, type: md.tipo, body: texto, hasQuotedMsg: false, referenciaCitada: null,
+          _data: { filename: md.nome, mimetype: md.mimetype },
+          downloadMedia: async () => {
+            try { const m = typeof msg.baixarCitada === 'function' ? await msg.baixarCitada() : null; if (m?.data) return m; }
+            catch (e) { log('! avisos: arquivo citado não veio do WhatsApp (' + String(e.message || e).slice(0, 80) + '); procurando cópia guardada'); }
+            return agente.midiaGuardada(md.id);
+          },
+        });
+        agente.receberAnexoLivre(citada, responderDireto, usarAnexo, {
+          citada: true,
+          contexto: referencia.texto ? 'Texto original da mensagem citada (só contexto): ' + JSON.stringify(referencia.texto) + '\n' : '',
+          semArquivo: '📎 Não consegui recuperar o arquivo da mensagem que você citou: o WhatsApp não entregou de novo e não achei cópia guardada. Nada foi feito. Reenvie o arquivo com o pedido na legenda (ex.: "salva meus dados dessa fatura").',
+        }).catch(async () => {
+          await responderDireto('Não consegui concluir o pedido com o arquivo citado. Confira *pedidos whatsapp* antes de repetir.').catch(() => {});
+        });
+        return null;
+      }
       if (referencia) {
         agente.pedidoLivre(texto,responderDireto,responderDireto.origemPesquisa,responderDireto.arquivo,responderDireto.origemPesquisa,responderDireto.autorizado,referencia,id).catch(async()=>{await responderDireto('Não consegui analisar a mensagem citada. Consulte *pedidos whatsapp*.').catch(()=>{});});
         return null;
