@@ -731,7 +731,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       if(!compras?.resumoPosCompra)return json(res,503,{erro:'Compras indisponíveis.'});
       return json(res,200,compras.resumoPosCompra());
     }
-    if(['/api/compras/condicoes-externas','/api/compras/checkout-assistido'].includes(url.pathname)&&req.method==='POST'){
+    if(['/api/compras/condicoes-externas','/api/compras/cupons-externos','/api/compras/checkout-assistido'].includes(url.pathname)&&req.method==='POST'){
       if(!compras)return json(res,503,{erro:'Compras indisponíveis.'});
       if(req.headers['x-csrf']!==s.csrf)return json(res,403,{erro:'token inválido'});
       let c;try{c=await lerCorpo(req,1024);}catch{return json(res,400,{erro:'Consulta inválida.'});}
@@ -740,7 +740,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       if(checkout&&!/^[a-f0-9]{10}$/.test(c.pedido||''))return json(res,400,{erro:'Revisão inválida.'});
       const valida=()=>sessaoDe(req,lerSenha())?.id===s.id&&statusEstado().gravavel;
       try{
-        const r=checkout?await compras.prepararCheckoutConferido(c.pedido,c.loja,origem,valida):await compras.consultarCondicoesExternas(c.loja,origem);
+        const r=checkout?await compras.prepararCheckoutConferido(c.pedido,c.loja,origem,valida):url.pathname.endsWith('/cupons-externos')?await compras.consultarCuponsExternos(c.loja,origem):await compras.consultarCondicoesExternas(c.loja,origem);
         if(!valida())return json(res,401,{erro:'Sessão indisponível.'});
         return json(res,r.ok?200:409,r.ok?r:{erro:r.texto});
       }catch{return json(res,503,{erro:'Consulta indisponível.'});}
