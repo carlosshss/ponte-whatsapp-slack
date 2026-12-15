@@ -701,6 +701,17 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
         return json(res,r.ok?200:409,r.ok?r:{erro:r.texto,situacao:r.situacao||null});
       } catch { return json(res,503,{erro:'Operação indisponível. Confira o carrinho na loja antes de repetir.'}); }
     }
+    if(url.pathname==='/api/compras/comparar-cesta'&&req.method==='POST'){
+      if(!compras?.compararCestaExterna)return json(res,503,{erro:'Compras indisponíveis.'});
+      if(req.headers['x-csrf']!==s.csrf)return json(res,403,{erro:'token inválido'});
+      let c;try{c=await lerCorpo(req,1024);}catch{return json(res,400,{erro:'Consulta inválida.'});}
+      if(!['amazon','mercadoLivre','shopee'].includes(c?.loja)||typeof c.cep!=='string'||!/^\d{5}-?\d{3}$/.test(c.cep.trim()))return json(res,400,{erro:'Loja ou CEP inválido.'});
+      try{
+        const r=await compras.compararCestaExterna(c.loja,'painel:'+s.id,c.cep);
+        if(sessaoDe(req,lerSenha())?.id!==s.id)return json(res,401,{erro:'Sua sessão expirou.'});
+        return json(res,r.ok?200:409,r.ok?r:{erro:r.texto});
+      }catch{return json(res,503,{erro:'Comparação indisponível.'});}
+    }
     if(url.pathname==='/api/compras/editar-externo'&&req.method==='POST'){
       if(!compras)return json(res,503,{erro:'Compras indisponíveis.'});
       if(req.headers['x-csrf']!==s.csrf)return json(res,403,{erro:'token inválido'});

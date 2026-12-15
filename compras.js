@@ -382,6 +382,31 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     finally{inspecoes.delete(origem);}
   }
 
+  // Cotações de cestas reais, sem modificar carrinhos de nenhuma loja.
+  const cestasP3=new Map();
+  async function compararCestaExterna(loja,origem,cep){
+    const cesta=require('./compras-cestas'),codigo=require('./marketplaces/condicoes').cepValido(cep);
+    const atual=dados(),escopo=cesta.escopoCesta(atual.itens,codigo);
+    if(!origem?.startsWith('painel:')||!['amazon','mercadoLivre','shopee'].includes(loja)||!escopo||!nav?.lerCondicoesCarrinho||inspecoes.has(origem)||inspecoes.size>=3)
+      return {ok:false,texto:'Informe o CEP e selecione ofertas no carrinho antes de comparar.'};
+    inspecoes.add(origem);
+    try{
+      const r=await nav.lerCondicoesCarrinho(loja,{cep:codigo,paraComparacao:true});
+      const novo=dados();
+      if(novo.revisao!==atual.revisao||cesta.escopoCesta(novo.itens,codigo)!==escopo)return {ok:false,texto:'O carrinho mudou durante a consulta.'};
+      const equivalente=r?.homologado===true&&r.destinoConfirmado===true&&cesta.equivale(atual.itens,r.linhas,loja,ofertasDaOrigem(origem));
+      for(const [k,v] of cestasP3)if(v.expira<=agora())cestasP3.delete(k);
+      let sessao=cestasP3.get(origem);
+      if(!sessao||sessao.escopo!==escopo||sessao.revisao!==atual.revisao)sessao={escopo,revisao:atual.revisao,cotacoes:new Map(),expira:agora()+15*60000};
+      if(!cestasP3.has(origem)&&cestasP3.size>=20)cestasP3.delete(cestasP3.keys().next().value);
+      sessao.cotacoes.set(loja,{id:loja,loja,escopo,em:r?.em||agora(),homologado:equivalente,resumo:r?.resumo});
+      cestasP3.set(origem,sessao);
+      const resultado=inteligencia.compararCestas([...sessao.cotacoes.values()],{escopo,agora:agora()});
+      return {ok:true,loja,equivalente:!!equivalente,...resultado,texto:equivalente?'Cesta e destino conferidos.':'A loja não confirmou uma cesta equivalente para este destino.'};
+    }catch{return {ok:false,texto:'Não consegui comparar a cesta.'};}
+    finally{inspecoes.delete(origem);}
+  }
+
   // Checkout assistido: nenhuma ação de pagamento; revalidação imediatamente antes de entregar o link.
   async function prepararCheckoutConferido(id,loja,origem,origemValida=()=>false) {
     const p=revisaoParaSincronizar(id,origem,loja);
@@ -769,7 +794,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, resumoPosCompra, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
+  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, compararCestaExterna, resumoPosCompra, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
 }
 
 module.exports = { criarCompras, interpretarBuscaAoVivo };
