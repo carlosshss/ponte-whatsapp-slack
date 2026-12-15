@@ -364,6 +364,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     sincronizando.add(loja);
     try {
       const leitura=await nav.lerCarrinho(loja);
+      if(anterior.operacao==='cupom'){const r=await nav.lerCondicoesCarrinho(loja);if(r?.homologado!==true||r.resumo?.cupom?.toUpperCase()!==anterior.codigo?.toUpperCase())return {ok:false,texto:'Cupom ainda não confirmado. Confira na loja.'};}
       if(!origemValida()||dados().sincronizacoesExternas?.[loja]!==anterior)return {ok:false,texto:'Consulta mudou.'};
       if(!sincronizacao.corresponde(loja,leitura,anterior.alvo))return {ok:false,texto:'Inventário ainda não corresponde. Não repita a operação; confira a loja.'};
       const atual=dados();salvar({...atual,sincronizacoesExternas:{...atual.sincronizacoesExternas,[loja]:{...anterior,situacao:'conferido',reconciliadoEm:agora()}}});
@@ -391,6 +392,42 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         texto:r?.homologado===true?'Cupons exibidos; elegibilidade e desconto dependem da loja.':'A consulta de cupons ainda não foi confirmada.'};
     }catch{return {ok:false,texto:'Não consegui consultar cupons.'};}
     finally{inspecoes.delete(origem);}
+  }
+
+  const planosCupom=new Map(),resultadosCupom=new Map();
+  async function planejarCupom(loja,origem,codigo){
+    const C=require('./marketplaces/cupons'),I=require('./marketplaces/inventario');
+    const cfg=require('./marketplaces/lojas').LOJAS[loja];
+    if(!['amazon','mercadoLivre','shopee'].includes(loja)||!origem?.startsWith('painel:')||!C.codigoValido(codigo)||!cfg?.homologado||cfg.cuponsHomologados!==true||cfg.condicoesHomologadas!==true||!C.validarAplicacao(cfg.aplicarCupom)||!nav?.aplicarCupomVerificado||sincronizando.has(loja)||['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))return {ok:false,texto:'Aplicação de cupom indisponível ou ainda não homologada.'};
+    sincronizando.add(loja);
+    try{
+      const r=await nav.lerCondicoesCarrinho(loja,{incluirInventario:true}),assinatura=I.assinaturaLinhas(r?.linhas);
+      if(r?.homologado!==true||assinatura===null||!r.linhas.length||!r.resumo?.conciliado)return {ok:false,texto:'Condições do carrinho não confirmadas.'};
+      const escopo=createHash('sha256').update(JSON.stringify([loja,assinatura,r.resumo,codigo])).digest('hex');
+      for(const [k,v] of planosCupom)if(v.expira<=agora())planosCupom.delete(k);
+      if(planosCupom.size>=20)planosCupom.delete(planosCupom.keys().next().value);
+      planosCupom.set(origem+':'+loja,{codigo,linhas:r.linhas,antes:r.resumo,escopo,expira:agora()+120000});
+      return {ok:true,escopo,codigo,totalAntes:r.resumo.total,cupomAnterior:r.resumo.cupom,expira:agora()+120000,texto:'Aplique somente este cupom; a loja pode substituir o desconto atual.'};
+    }catch{return {ok:false,texto:'Não consegui preparar a aplicação.'};}finally{sincronizando.delete(loja);}
+  }
+  async function executarCupom(loja,origem,escopo,origemValida=()=>false){
+    const k=origem+':'+loja,p=planosCupom.get(k),cfg=require('./marketplaces/lojas').LOJAS[loja];
+    if(!p||p.escopo!==escopo||p.expira<=agora()||!origemValida()||!cfg?.homologado||cfg.cuponsHomologados!==true||sincronizando.has(loja)||['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))return {ok:false,texto:'Plano vencido ou operação pendente.'};
+    planosCupom.delete(k);sincronizando.add(loja);
+    const alvo=p.linhas.map(i=>[JSON.stringify([i.id,i.vendedor,i.variante]),i]).sort(([a],[b])=>a.localeCompare(b));
+    const persistir=(situacao,extra={})=>{const a=dados();salvar({...a,sincronizacoesExternas:{...a.sincronizacoesExternas,[loja]:{operacao:'cupom',escopo,alvo,codigo:p.codigo,situacao,em:agora(),...extra}}});};
+    try{
+      persistir('executando');
+      const r=await nav.aplicarCupomVerificado(loja,{...p,autorizado:()=>origemValida()&&p.expira>agora()});
+      if(r?.ok!==true){persistir(r?.situacao==='nao_executado'?'nao_executado':'indeterminado');return {ok:false,texto:'Cupom não confirmado. Confira na loja antes de repetir.'};}
+      persistir('conferido',{total:r.total});
+      const chaveCesta=createHash('sha256').update(JSON.stringify([loja,alvo,p.antes.frete,p.antes.taxas])).digest('hex');
+      const anteriores=(resultadosCupom.get(k)||[]).filter(i=>agora()-i.em<=900000&&i.escopo===chaveCesta);
+      if(!resultadosCupom.has(k)&&resultadosCupom.size>=20)resultadosCupom.delete(resultadosCupom.keys().next().value);
+      const resultados=[...anteriores.filter(i=>i.codigo!==r.codigo),{codigo:r.codigo,total:r.total,confirmado:true,escopo:chaveCesta,em:agora()}].slice(-20);
+      resultadosCupom.set(k,resultados);
+      return {ok:true,...r,comparacao:require('./marketplaces/cupons').compararCupons(resultados,{escopo:chaveCesta,agora:agora()}),texto:'Cupom conferido. Nenhum pagamento realizado.'};
+    }catch{try{persistir('indeterminado');}catch{}return {ok:false,texto:'Resultado indeterminado. Confira na loja.'};}finally{sincronizando.delete(loja);}
   }
 
   // Cotações de cestas reais, sem modificar carrinhos de nenhuma loja.
@@ -837,7 +874,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
+  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
 }
 
 module.exports = { criarCompras, interpretarBuscaAoVivo };
