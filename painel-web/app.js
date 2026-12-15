@@ -1550,7 +1550,7 @@ function leituraDoMarketplace(p, r) {
     paid: 'Pago', partially_paid: 'Pagamento parcial', cancelled: 'Cancelado', invalid: 'Inválido',
     pending: 'Pendente', handling: 'Em preparação', ready_to_ship: 'Pronto para envio', shipped: 'Enviado',
     delivered: 'Entregue', not_delivered: 'Entrega não concluída', approved: 'Aprovado',
-    in_process: 'Em análise', rejected: 'Recusado', refunded: 'Reembolsado', charged_back: 'Contestação registrada', authorized: 'Autorizado' };
+    in_process: 'Em análise', rejected: 'Recusado', refunded: 'Reembolsado', charged_back: 'Contestação registrada', authorized: 'Autorizado',processing:'Em preparação',returned:'Devolvido',return_requested:'Devolução solicitada',refund_pending:'Reembolso em processamento' };
   const acao = { pedido: p.id, registro: r.id };
   const reembolsado = i?.pagamentos?.length && i.pagamentos.every((pagamento) => pagamento === 'refunded');
   const encerrado = i && (i.situacao === 'cancelled' || reembolsado || (i.envio === 'delivered' && r.situacao !== 'devolucao_pendente'));
@@ -1560,11 +1560,13 @@ function leituraDoMarketplace(p, r) {
       mostrar('Pedido', estados[i.situacao] || 'Situação indisponível'),
       mostrar('Pagamentos', (i.pagamentos || []).map((k) => estados[k]).filter(Boolean).join(' · ')),
       mostrar('Envio', estados[i.envio] || (i.existeEnvio ? 'Situação indisponível' : 'Envio ainda sem registro')),
+      mostrar('Devolução', estados[i.devolucao]||null),mostrar('Rastreamento',i.rastreio||null),
       mostrar('Última consulta', quandoLeitura(i.em))) : null,
+    r.historicoLojaP3?.length?dobra('historico-loja-'+r.id,'Histórico da loja',lista(r.historicoLojaP3.slice().reverse().map(e=>el('p',{},[quandoLeitura(e.em),estados[e.situacao],estados[e.envio],estados[e.devolucao]].filter(Boolean).join(' · '))))):null,
     r.acompanharLoja ? vazio(r.falhouLoja ? 'A última consulta automática ficou indisponível. A situação acima é da leitura anterior.' :
       'Acompanhamento automático ligado.') : null,
     el('div', { class: 'botoes' },
-      r.podeConsultarLoja ? botao('Consultar no Mercado Livre', acao, { rota: '/api/compras/pedido-loja' }) : null,
+      r.podeConsultarLoja ? botao('Consultar pedido na loja', acao, { rota: '/api/compras/pedido-loja' }) : null,
       r.acompanharLoja || (i && r.podeConsultarLoja && !encerrado) ?
         botao(r.acompanharLoja ? 'Desligar acompanhamento' : 'Acompanhar atualizações da loja',
           { ...acao, acao: 'acompanharPedidoLoja', ligado: !r.acompanharLoja }, { rota: '/api/compras' }) : null));
@@ -1713,7 +1715,7 @@ function revisoesDeCompra(c, loja, fazer, id) {
 }
 
 function consultaDaOferta(oferta) {
-  if (!oferta.podeConferir) return null;
+  if (!oferta.podeConferir && !['amazon','mercadoLivre','shopee'].includes(oferta.loja)) return null;
   const resultado = el('p', { class: 'suave', role: 'status' });
   const consultar = el('button', { type: 'button', onclick: async () => {
     consultar.disabled = true;
@@ -1736,16 +1738,26 @@ function consultaDaOferta(oferta) {
     cotar.disabled = true;
     frete.textContent = 'Consultando opções para uma unidade…';
     try {
-      const r = await api('/api/compras/frete', { id: oferta.id, cep: cep.value });
+      const r = await api('/api/compras/frete', { id: oferta.id, cep: cep.value }, 105000);
       frete.replaceChildren(...(r.opcoes.length ? [el('ul', {}, r.opcoes.map((o) => el('li', {}, [
-        o.nome, reais(o.custo / 100), o.data ? 'Estimativa ' + o.data.split('-').reverse().join('/') : '',
+        o.nome, reais(o.custo / 100), o.data ? 'Estimativa ' + o.data.split('-').reverse().join('/') : o.prazo ? 'Prazo '+o.prazo.min+'–'+o.prazo.max+' dias'+(o.prazo.uteis?' úteis':'') : '',
       ].filter(Boolean).join(' · '))))] : [vazio('A loja não retornou uma opção de frete para este CEP.')]));
     } catch (e) {
       if (e.status === 401) return abrirLogin('Sua sessão expirou. Entre para continuar.');
       frete.textContent = e.status ? e.message : 'Consulta indisponível agora.';
     } finally { cotar.disabled = false; }
   } }, el('div', { class: 'botoes' }, el('label', {}, 'CEP de entrega', cep), cotar), frete);
-  return el('div', {}, consultar, resultado, dobra('frete-' + oferta.id, 'Frete para uma unidade', formulario));
+  const conferirViva=oferta.fonte==='navegador'?el('button',{type:'button',onclick:async()=>{
+    const token=csrf,origem=cotacaoCompras;conferirViva.disabled=true;resultado.textContent='Conferindo identidade e preço…';
+    try{
+      const r=await api('/api/compras/oferta-viva',{id:oferta.id},105000);
+      if(csrf!==token||cotacaoCompras!==origem)return;
+      cotacaoCompras={...origem,ofertasAoVivo:(origem.ofertasAoVivo||[]).map(o=>o.id===oferta.id?r.oferta:o)};
+      avisar(r.texto);recarregarTelaCompras();
+    }catch(e){if(csrf===token){if(e.status===401)abrirLogin('Sua sessão expirou.');else resultado.textContent=e.message;}}
+    finally{conferirViva.disabled=false;}
+  }},'Conferir vendedor, variante e preço'):null;
+  return el('div', {}, oferta.podeConferir?consultar:conferirViva, resultado, dobra('frete-' + oferta.id, 'Frete para uma unidade', formulario));
 }
 
 const PAGAMENTOS_CARRINHO = { pix: 'Pix', aVista: 'Cartão à vista', parcelado: 'Cartão parcelado' };
@@ -1839,7 +1851,8 @@ function abaCarrinho(id) {
     return el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, o.nome), el('strong', {}, reais(o.preco / 100))),
       el('p', { class: 'suave' }, [loja.get(o.loja), o.fonte === 'navegador' ? 'Ao vivo · variante a conferir' : o.similar ? 'Produto similar' : '', o.leitura ? 'Conferido ' + quandoLeitura(o.leitura) : 'Preço sem conferência recente',
         o.unitario === null ? '' : reais(o.unitario / 100) + ' por ' + o.unidade].filter(Boolean).join(' · ')),
-      o.fonte === 'navegador' ? el('p', { class: 'suave' }, 'Frete: ' + (o.frete == null ? 'a confirmar' : reais(o.frete/100)) + ' · ' + (o.disponivel === true ? 'Estoque indicado' : o.disponivel === false ? 'Indisponível' : 'Estoque não confirmado')) : consultaDaOferta(o),
+      o.fonte === 'navegador' ? el('p', { class: 'suave' }, ['Vendedor: '+(o.vendedor||'a conferir'),'Variante: '+(o.variante||'a conferir'),o.disponivel===true?'Estoque indicado':o.disponivel===false?'Indisponível':'Estoque não confirmado'].join(' · ')) : null,
+      consultaDaOferta(o),
       o.historico?.length > 1 ? el('p', { class: 'suave' }, 'Últimas leituras: ' + o.historico.slice(-3).map(h=>reais(h.preco/100)).join(' · ')) : null,
       el('div', { class: 'botoes' }, linkExterno(o.url, 'Ver anúncio', 'bt'), seletor, botao('Escolher esta oferta', () => {
         if (o.disponivel === false) { avisar('Anúncio indisponível.', true); return null; }
