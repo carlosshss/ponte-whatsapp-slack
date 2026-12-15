@@ -44,7 +44,7 @@ const LOJAS = {
     hosts: [/(^|\.)shopee\.com\.br$/, /(^|\.)shopeemobile\.com$/, /(^|\.)susercontent\.com$/],
     busca: (q) => 'https://shopee.com.br/search?keyword=' + encodeURIComponent(q.trim()),
     carrinho: 'https://shopee.com.br/cart',
-    verificar: 'https://shopee.com.br/user/account',
+    verificar: 'https://shopee.com.br/',
     login: /\/buyer\/login|\/user\/login/i,
     passos: {
       adicionar: ['button.btn-solid-primary.btn--l', 'button:has-text("Adicionar ao carrinho")'],
@@ -70,14 +70,16 @@ function urlPermitida(loja, link, { hostsExtras = [] } = {}) {
 }
 
 const SINAIS = {
-  captcha: /captcha|robot check|digite os caracteres|verifique que voc[eê] n[aã]o [eé] um rob[oô]|are you a human|prove you're not a robot/i,
+  captcha: /captcha|robot check|digite os caracteres|verifique que voc[eê] n[aã]o [eé] um rob[oô]|are you a human|prove you're not a robot|verifica[cç][aã]o falhou/i,
   mfa: /c[oó]digo de verifica[cç][aã]o|verifica[cç][aã]o em duas etapas|two-step|one-time password|enviamos um c[oó]digo/i,
 };
 
 /** Identifica uma página que pede algo ao dono. A Ponte não tenta resolver nenhuma delas. */
 function detectarBloqueio(loja, url, html) {
   const cfg = LOJAS[loja];
-  const texto = String(html || '').slice(0, 200000);
+  if (/\/verify\/(?:captcha|traffic)|\/captcha(?:[\/?#]|$)|web-risk-verification/i.test(String(url || ''))) return { tipo: 'captcha' };
+  // O HTML do Shopee traz chaves de assets como "pcmall-captcha" em <script>: isso não é desafio.
+  const texto = String(html || '').slice(0, 200000).replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ');
   if (SINAIS.captcha.test(texto)) return { tipo: 'captcha' };
   if (cfg?.login.test(String(url || ''))) return { tipo: SINAIS.mfa.test(texto) ? 'mfa' : 'login' };
   if (SINAIS.mfa.test(texto) && /(?:senha|password|c[oó]digo)/i.test(texto) && /<input/i.test(texto)) return { tipo: 'mfa' };

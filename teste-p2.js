@@ -438,6 +438,8 @@ test('C18 hosts e bloqueios: só domínios da loja, sem porta nem credencial; lo
   const { urlPermitida, detectarBloqueio } = require('./marketplaces/lojas');
   assert.equal(urlPermitida('amazon', 'https://www.amazon.com.br/dp/B08N5WRWNW'), true);
   assert.equal(urlPermitida('amazon', 'https://www.amazon.com.br.evil.com/dp/B08N5WRWNW'), false);
+  assert.deepEqual(detectarBloqueio('shopee', 'https://shopee.com.br/verify/captcha?x=1', '<html>Tente Novamente Mais Tarde</html>'), { tipo: 'captcha' }, 'a rota de captcha real da Shopee é bloqueio');
+  assert.equal(detectarBloqueio('shopee', 'https://shopee.com.br/', '<html><script>"pcmall-captcha":1</script>Ir para o conteúdo</html>'), null, 'chave de asset em script não é CAPTCHA');
   assert.equal(urlPermitida('amazon', 'http://www.amazon.com.br/'), false);
   assert.equal(urlPermitida('amazon', 'https://www.amazon.com.br:8443/'), false);
   assert.equal(urlPermitida('amazon', 'https://user:pw@www.amazon.com.br/'), false);
@@ -496,6 +498,11 @@ test('C02 verificar sessão: cookies não bastam; exige página autenticada e di
   assert.equal(captcha.estado, 'verificacao_humana_necessaria');
   const risco = await criarNavegador({ base, senha: 'senha-t', lancar: navegadorDeMentira({ paginas: { [url]: { html: '<title>Erro</title> Hubo un error accediendo a esta pagina' } } }).lancar }).verificarSessao('amazon');
   assert.equal(risco.estado, 'verificacao_humana_necessaria', 'pagina de risco do ML vira verificacao humana');
+  sessao.guardar(base, 'shopee', [{ name: 'SPC_U', value: 'v', domain: '.shopee.com.br', path: '/', expires: Date.now() / 1000 + 86400 }], 'senha-t');
+  const shopeeOk = await criarNavegador({ base, senha: 'senha-t', lancar: navegadorDeMentira({ paginas: { [LOJAS.shopee.verificar]: { html: '<html></html>' } }, textos: { body: 'Shopee Brasil Carrinho 0 Favoritos' } }).lancar }).verificarSessao('shopee');
+  assert.equal(shopeeOk.estado, 'autenticado_verificado', 'Shopee logada tem Carrinho e não Entrar');
+  const shopeeOut = await criarNavegador({ base, senha: 'senha-t', lancar: navegadorDeMentira({ paginas: { [LOJAS.shopee.verificar]: { html: '<html></html>' } }, textos: { body: 'Entrar Carrinho 0' } }).lancar }).verificarSessao('shopee');
+  assert.equal(shopeeOut.estado, 'aguardando_autenticacao', 'texto com Entrar não confirma conta');
   const erro = await criarNavegador({ base, senha: 'senha-t', lancar: async () => { throw new Error('sem chromium'); } }).verificarSessao('amazon');
   assert.equal(erro.estado, 'indisponibilidade_temporaria');
 });
