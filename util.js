@@ -839,7 +839,14 @@ function acaoDoPedido(j) {
     const data = /^\d{4}-\d{2}-\d{2}$/.test(String(j.data || '').trim()) ? String(j.data).trim() : '', hora = (String(j.hora || '').match(/^\s*([01]?\d|2[0-3]):([0-5]\d)/) || []).slice(1).map((x) => x.padStart(2, '0')).join(':');
     const texto = String(j.texto || '').replace(/\s+/g, ' ').trim().slice(0, 300), id = Number(j.id);
     if (tipo === 'criar' && !texto) return null;
-    return { acao: 'lembrete', tipo, texto, data, hora, umaVez: j.umaVez === true && !!hora, ...(Number.isInteger(id) && id > 0 ? { id } : {}) };
+    const antes = Math.min(Math.round(Number(j.antes) || 0), 7 * 1440);
+    return { acao: 'lembrete', tipo, texto, data, hora, umaVez: j.umaVez === true && !!hora, ...(antes > 0 ? { antes } : {}), ...(Number.isInteger(id) && id > 0 ? { id } : {}) };
+  }
+  if (j.acao === 'email') {
+    const c = (k, n) => String(j[k] || '').replace(/\s+/g, ' ').trim().slice(0, n), de = c('de', 80), sobre = c('sobre', 120), numero = Number(j.numero), pedido = normalizarOpcao(j.tipo);
+    const tipo = ['acompanhar', 'procurar', 'ler', 'verificar', 'listar', 'parar'].includes(pedido) ? pedido : de || sobre ? 'procurar' : 'listar';
+    if ((tipo === 'acompanhar' || tipo === 'procurar') && !de && !sobre) return null;
+    return { acao: 'email', tipo, de, sobre, ...(Number.isInteger(numero) && numero > 0 ? { numero } : {}) };
   }
   if (j.acao === 'email_rascunho') {
     const c = (k, n) => String(j[k] || '').replace(/\s+/g, ' ').trim().slice(0, n), empresa = c('empresa', 80), assunto = c('assunto', 120);

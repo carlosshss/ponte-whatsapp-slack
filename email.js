@@ -135,10 +135,19 @@ function criarEmail({ estado, salvarEstado, google = () => null, redigir = null,
     return id;
   }
 
-  async function seguir(termos) {
+  /** "nubank referente à portabilidade" → procura só por "nubank"; o assunto fica no nome do acompanhamento. */
+  function separar(frase) {
+    const t = String(frase || '').replace(/[,;]?\s+e\s+me\s+avis.*$/i, '').trim();
+    const c = simples(t).match(/[,;]?\s+(?:(?:em\s+)?(?:referentes?|referencia|relacao|respeito)(?:\s+(?:a|ao|de|da|do|com))?|a respeito (?:de|da|do)|sobre|falando (?:de|da|do|sobre)|quanto (?:a|ao))\s+/);
+    return c ? { de: t.slice(0, c.index).trim(), sobre: t.slice(c.index + c[0].length).trim() } : { de: t, sobre: '' };
+  }
+
+  async function seguir(frase, assunto = '') {
+    const partes = assunto ? { de: String(frase), sobre: assunto } : separar(frase);
+    const termos = partes.de;
     const p = palavras(termos);
     if (!p.length) return '📧 Acompanhar de quem? Ex.: *acompanhar email da unifamma*';
-    const id = seguirNovo({ rotulo: termos, consulta: p.map((x) => (x.includes('@') ? `from:${x}` : x)).join(' ') });
+    const id = seguirNovo({ rotulo: partes.sobre ? `${termos} sobre ${partes.sobre}` : termos, consulta: p.map((x) => (x.includes('@') ? `from:${x}` : x)).join(' ') });
     let ultimo = '';
     try { // o que já existe não é novidade: guarda como visto e mostra o último
       const jaHa = await procurar(termos, 6);
@@ -146,7 +155,7 @@ function criarEmail({ estado, salvarEstado, google = () => null, redigir = null,
       const r = jaHa.find((m) => !m.enviado);
       ultimo = r ? `\n\nO mais recente que já está na caixa:\n${resumo(r, null, 200)}` : '\n\nAinda não há e-mail deles na caixa.';
     } catch (e) { log(`! email: ${e.message}`); }
-    return `👀 Acompanhamento ${id}: "${termos}". Aviso assim que chegar e-mail novo e conto o resultado às ${HORARIOS.join('h, ')}h. Para parar: *parar acompanhamento ${id}*${ultimo}`;
+    return `👀 Acompanhamento ${id}: "${E.segue[id].rotulo}". Aviso assim que chegar e-mail novo e conto o resultado às ${HORARIOS.join('h, ')}h. Para parar: *parar acompanhamento ${id}*${ultimo}`;
   }
 
   const listar = () => {
@@ -173,6 +182,19 @@ function criarEmail({ estado, salvarEstado, google = () => null, redigir = null,
       } else if (relatar && !s.chegou) await avisar(`👀 Verifiquei às ${new Date(agora()).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}: "${s.rotulo}" ainda sem resposta.`);
     }
     return novidades;
+  }
+
+  /** Pedido entendido pela IA (texto ou áudio). Devolve a resposta, ou '' quando os avisos já disseram tudo. */
+  async function acao({ tipo, de = '', sobre = '', numero }) {
+    if (tipo === 'listar') return listar();
+    if (tipo === 'parar') return numero ? parar(numero) : listar();
+    if (!G()) return semGoogle;
+    if (tipo === 'ler') return abrir(numero || 1);
+    if (tipo === 'acompanhar') return seguir(de || sobre, de ? sobre : '');
+    if (tipo === 'procurar') return buscar(de || sobre);
+    if (!Object.keys(E.segue).length) return de ? buscar(de) : listar();
+    const n = await verificar(true);
+    return !n && Object.values(E.segue).every((x) => x.chegou) ? '👀 Verifiquei agora: nada novo.' : '';
   }
 
   let ultimaOlhada = 0, rodando = false;
@@ -263,7 +285,7 @@ function criarEmail({ estado, salvarEstado, google = () => null, redigir = null,
     return null;
   }
 
-  return { comando, escrever, tique, verificar, procurar, lista: listar, AJUDA };
+  return { comando, escrever, acao, tique, verificar, procurar, lista: listar, AJUDA };
 }
 
 /** Toque num botão de e-mail → o comando digitado equivalente. */

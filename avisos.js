@@ -621,6 +621,23 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
   restaurarPendentes();
   for (const p of pendentes.values()) agendarReenvio(p);
   if (A.ativo) iniciar();
-  return { resumoEntrega: () => ({...entregas,lotes:lotes.size,pendentes:pendentes.size,adiadosSilencio:filaSilencio.total(),conectado:estaPronto(),historico: caixaAvisos.listar() }), moverNotificacao: caixaAvisos.mover, origemPesquisa, entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
+  /** Canal único: fala com o dono agora. false = não saiu (quem chamou decide a reserva); nunca cai no grupo por aqui. */
+  async function direto(texto) {
+    const alvo = destino();
+    if (!(A.ativo && estaPronto() && alvo && cli)) return false;
+    try { await enviarPeloNumero(texto, Date.now() + MINUTO, alvo); return true; }
+    catch (e) { log(`! avisos: envio direto falhou (${e.message})`); return !!e.envioIndeterminado; } // pode ter saído: não repete
+  }
+  async function arquivoDireto(caminho, nome, legenda) {
+    const alvo = destino(), atual = mb;
+    if (!(A.ativo && atual && estaPronto() && alvo)) return false;
+    try {
+      await conferirArquivo({ caminho, nome });
+      await atual.enviarDocumento(jidDono(), { caminho, nome }, legenda, null, () => A.ativo && destino() === alvo && mb === atual);
+      return true;
+    } catch (e) { log(`! avisos: arquivo não saiu (${e.message})`); return false; }
+  }
+
+  return { direto, arquivoDireto, resumoEntrega: () => ({...entregas,lotes:lotes.size,pendentes:pendentes.size,adiadosSilencio:filaSilencio.total(),conectado:estaPronto(),historico: caixaAvisos.listar() }), moverNotificacao: caixaAvisos.mover, origemPesquisa, entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
 }
 module.exports = { criarAvisos, TIPOS };
