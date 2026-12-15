@@ -98,3 +98,13 @@ test('encaminhamento: outro número vira pergunta, chat de site vira aviso, e o 
   assert.equal(e.comando(cmd), 'ok'); assert.deepEqual(abertos, [['unifique', '554735210000']]);
   assert.match(e.comando(cmd), /não está mais aberto/); assert.equal(abertos.length, 1);
 });
+
+test('e-mail: acompanhamento procura só pela empresa; o assunto fica no nome', async () => {
+  const x = montar();
+  assert.match(await x.email.comando('quero que você acompanhe o email do nubank em referente a minha portabilidade de salário'), /nubank sobre minha portabilidade/i);
+  assert.equal(x.estado.email.segue[1].consulta, 'nubank');
+  assert.match(await x.email.acao({ tipo: 'acompanhar', de: 'nubank', sobre: 'portabilidade' }), /nubank sobre portabilidade/);
+  assert.equal(x.estado.email.segue[2].consulta, 'nubank');
+  assert.match(await x.email.acao({ tipo: 'listar' }), /Acompanhando/);
+  assert.match(await x.email.acao({ tipo: 'parar', numero: 1 }), /Parei/);
+});

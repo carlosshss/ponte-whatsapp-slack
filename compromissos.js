@@ -263,6 +263,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     else if (it.eventoId && moverEvento) { try { await moverEvento(it.eventoId, d); ag = ' Mudei também no Google Agenda.'; } catch (e) { log(`! mover evento: ${e.message}`); ag = ' No Google Agenda não consegui mudar: ajuste por lá.'; } }
     return `📅 Mudado: ${it.texto}, ${br(d)}${comHora ? ` às ${hm(d)}` : ''}. ${comoAvisa(it)}${ag}`;
   }
+  const tempoAntes = (min) => (min % 1440 === 0 ? `${min / 1440} dia(s)` : min % 60 === 0 ? `${min / 60} h` : `${min} min`);
   const comoAvisa = (it) => (it.repete ? 'Aviso uma vez por ocorrência.' : it.soNaHora ? 'Aviso na hora.' : it.temHora === false
     ? 'Aviso de hora em hora nesse dia, a partir das 9h, até você dizer que fez, mudar o dia ou cancelar.'
     : 'Aviso de hora em hora nesse dia, só até esse horário.');
@@ -337,6 +338,9 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
             await dizer(`🚗 Hora de sair: ${it.texto} às ${hm(d)}. Trânsito agora: ${Math.round(seg / 60)} min. Saia até as ${hm(sair)} para chegar com 10 min de folga.`);
           }
         } catch (e) { log(`! hora de sair: ${e.message}`); }
+      }
+      if (it.tipo === 'lembrete' && it.antes && it.temHora !== false && it.antesDe !== it.quando && agora < d && d - agora <= it.antes * 60000) {
+        if (await dizer(`⏰ Daqui a ${tempoAntes(Math.max(1, Math.round((d - agora) / 60000)))}: ${it.texto}, às ${hm(d)}.`)) { it.antesDe = it.quando; salvarEstado(); }
       }
       if (it.tipo === 'lembrete') {
         const vez = C.itens.includes(it) && vezDoLembrete(it, agora); // pode ter sido encerrado enquanto outro saía
@@ -456,13 +460,22 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
 
   async function criarLembrete(texto, q) {
     const it = novo({ tipo: 'lembrete', quando: q.data.toISOString(), temHora: q.temHora, soNaHora: q.relativo, ultimoAviso: relogio(), texto, repete: q.repete || null, diaRecorrente: q.repete ? q.data.getDate() : null });
-    if (!q.temHora || q.repete) return `✅ Combinado (nº ${it.id}): ${descricao(it)}\n${comoAvisa(it)}`;
+    // com aviso antecipado pedido: avisa antes e na hora, sem a cobrança de hora em hora
+    let antecipado = '';
+    if (q.antes > 0 && q.temHora && !q.repete) {
+      const em = new Date(q.data.getTime() - q.antes * 60000);
+      it.soNaHora = true;
+      if (em.getTime() > relogio()) { it.antes = q.antes; antecipado = `\n🔔 Aviso antes: ${tempoAntes(q.antes)} antes, ${br(em)} às ${hm(em)}.`; }
+      else antecipado = '\n⚠️ O horário do aviso antecipado já passou; aviso só na hora.';
+      salvarEstado();
+    }
+    if (!q.temHora || q.repete) return `✅ Combinado (nº ${it.id}): ${descricao(it)}\n${comoAvisa(it)}${antecipado}`;
     let ag = `Para pôr no Google Agenda: ${linkAgenda(texto, q.data)}`;
     if (criarEvento && q.temHora) {
       try { const ev = await criarEvento({ titulo: texto, inicio: q.data }); it.eventoId = ev.id; salvarEstado(); ag = `📆 Já está no seu Google Agenda: ${ev.link}`; }
       catch (e) { if (!/não configurado/.test(e.message)) ag = `(Google Agenda falhou: ${e.message}) ${ag}`; }
     }
-    return `✅ Combinado (nº ${it.id}): ${descricao(it)}\n${comoAvisa(it)}\n${ag}`;
+    return `✅ Combinado (nº ${it.id}): ${descricao(it)}\n${comoAvisa(it)}${antecipado}\n${ag}`;
   }
   /** Pedido entendido pela IA do grupo Meu: { tipo, id, texto, data 'AAAA-MM-DD', hora 'HH:MM', umaVez }. Sempre devolve a resposta. */
   async function pedido(a) {
@@ -475,13 +488,15 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     if (data.getMonth() !== m - 1 || data.getDate() !== d) return '🤔 Essa data não existe. Me diga o dia de novo.';
     if (a.tipo === 'mudar') return a.data || a.hora ? mudarLembrete(a.id, `${a.data ? `${pad(d)}/${pad(m)}/${y}` : 'hoje'}${a.hora ? ' ' + a.hora : ''}`) : '🤔 Para que dia?';
     if (a.hora ? data <= agora : diasAte(data, agora) < 0) return `🤔 ${br(data)}${a.hora ? ` às ${a.hora}` : ''} já passou. Para quando é?`;
-    return criarLembrete(a.texto, { data, temHora: !!a.hora, relativo: !!a.umaVez });
+    if (a.antes > 0 && !a.hora) return '🤔 Para avisar antes eu preciso do horário. Que horas é?';
+    return criarLembrete(a.texto, { data, temHora: !!a.hora, relativo: !!a.umaVez, antes: a.antes });
   }
   function lembreteNatural(texto) {
     const original = String(texto || '').normalize('NFC').trim().replace(/[?!]+$/, '');
     const limpo = original.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
     const inicio = limpo.match(/^(?:(?:por favor,? )?(?:me lembra|me lembre|lembra|lembre)|(?:me avisa|me avise))\s+(?:de\s+)?/);
     if (!inicio || original.length > 360) return null;
+    if (/\b(\d+|um|uma|duas|meia)\s*(h|hrs?|horas?|min|minutos?|dias?)\b.{0,12}\bantes\b/.test(limpo)) return null; // antecedência: a IA entende
 
     const corpo = limpo.slice(inicio[0].length);
     const intacto = original.slice(inicio[0].length);

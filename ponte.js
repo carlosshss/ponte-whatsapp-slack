@@ -412,8 +412,6 @@ async function comandoGrupoReal(t, bruto, origemPesquisa = null) {
   if (compraViva) return await compraViva;
   // frase do dia a dia ("quanto gastei esse mês?", "como estão as melhorias?") vira o comando de verdade (intencoes.js)
   const via = require('./intencoes').traduzir(orig);
-  const guias = require('./guias-whatsapp');
-  if (guias.melhoriaRestrita(t, origemPesquisa) || (via && guias.melhoriaRestrita(via, origemPesquisa))) return guias.REDIRECIONAR_MELHORIAS;
   if (via && via !== t) return comandoGrupoReal(via, via, origemPesquisa);
   const suave = orig.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[?!.]+\s*$/, '').trim();
   const semEmoji = suave.replace(/\p{Extended_Pictographic}|\u200d|\ufe0f/gu, '').replace(/\s+/g, ' ').trim();
@@ -1819,7 +1817,12 @@ async function iniciarSlack() {
     cfg, estado, salvarEstado, log, wa, corte: (a, perguntarNoGrupo) => (barbeiro ? barbeiro.pedirDoGrupo(a, perguntarNoGrupo) : 'O corte de cabelo ainda está ligando. Tente em um minuto.'), buscarFatura: (qual) => (busca ? busca.buscarUma(qual) : 'A busca de faturas não está ligada.'),
     lembrete: (a) => (compromissos ? compromissos.pedido(a) : 'Os lembretes ainda estão ligando. Tente de novo em um minuto.'), lembretesMarcados: () => (compromissos ? compromissos.marcados() : ''),
     emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.reject(new Error('o Google não está ligado'))), // rascunho de e-mail
-    email: { escrever: (...a) => email.escrever(...a) },
+    email: { escrever: (...a) => email.escrever(...a), acao: (a) => email.acao(a) },
+    canalDoDono: {
+      enviar: async (texto) => !!(avisos && avisos.pronto() && !compromissos?.naoPerturbe() && await avisos.direto(texto)),
+      enquete: async (titulo, opcoes) => !!(avisos && avisos.pronto() && !compromissos?.naoPerturbe() && await avisos.enquete(titulo, opcoes)),
+      arquivo: async (caminho, nome, legenda) => !!(avisos && avisos.pronto() && await avisos.arquivoDireto(caminho, nome, legenda)),
+    },
     // "Meu" vira painel: só admin passa pela cadeia de comandos; o resto vai para a IA.
     console: cfg.meuConsole === true,
     contarNosAvisos: (texto) => (avisos && avisos.pronto() ? avisos.enviar(texto) : null),
@@ -1974,9 +1977,11 @@ async function iniciarSlack() {
       if (op === 'manter corte') return '👍 Ok, mantive o corte.';
       if (op === 'nao marcar corte' || op === 'nenhum desses horarios') return '👍 Ok, não marquei nada.';
       if (agente && agente.votar) { const rv = await agente.votar(opcao, 'avisos'); if (rv) return rv; }
-      // melhorias saíram deste número: enquete antiga ainda funciona, mas a conversa continua no grupo "Meu"
-      const rm = melhorias ? melhorias.tocar(opcao) : null;
-      if (rm) { if (rm !== true) await agente.avisarNoGrupo(rm, { soGrupo: true }); return '👍 Recebi. As melhorias agora ficam no grupo *Meu* e no painel.'; }
+      if (u.normalizarOpcao(opcao) === 'reiniciar agora' && agente) { await agente.reiniciarPeloDono(); return null; }
+      if (acompanhamento) { const ra = await acompanhamento.comando(opcao); if (ra) return ra; }
+      const rp = perguntaPublicacao.tocar(opcao); if (rp) return rp === true ? null : rp;
+      const rm = melhorias ? await melhorias.tocar(opcao) : null;
+      if (rm) return rm === true ? null : rm;
       const mapa = { 'tomei': 'tomei', 'nao tomei': 'nao tomei', 'bebi 250 ml': 'bebi 250', 'bebi 500 ml': 'bebi 500' };
       const cmd = mapa[u.normalizarOpcao(opcao)];
       return cmd ? comandoGrupoTeste(cmd) : null;
@@ -1989,7 +1994,7 @@ async function iniciarSlack() {
       if (msg.isForwarded || msg._data?.isForwarded) {
         return 'Recebi o encaminhamento. Para pedir uma ação, escreva o pedido em uma nova mensagem e cite o encaminhamento como referência.';
       }
-      if (cfg.avisosOperacoes === true && agente && ['image','document'].includes(msg.type)) {
+      if (cfg.avisosOperacoes !== false && agente && ['image','document'].includes(msg.type)) {
         const pedido = require('./anexos-diretos').interpretarLegenda(corpo);
         if (pedido) {
           agente.receberArquivoDireto(msg,pedido,responderDireto,responderDireto.origemPesquisa,responderDireto.autorizado).catch(async()=>{
@@ -2030,7 +2035,7 @@ async function iniciarSlack() {
         return menu ? menu.foto(msg) : 'Envie a foto com a legenda *nota*, *produto* ou *comi*.';
       }
       if (msg.type === 'document') {
-        return cfg.avisosOperacoes === true
+        return cfg.avisosOperacoes !== false
           ? '📎 Arquivo recebido. Reenvie com a legenda *ler*, *resumir*, *investigar [assunto]*, *guardar [título]* ou *nota*.'
           : '📎 Arquivo recebido. Envie no grupo *Meu* para leitura ou reenvie aqui com a legenda *nota* para lançar uma nota fiscal.';
       }
@@ -2051,7 +2056,7 @@ async function iniciarSlack() {
       }
       if (!texto || !responderDireto.autorizado()) return null;
       const anotar = (r) => { acompanhamento?.registrar(r); return r; };
-      const referencia = cfg.avisosOperacoes === true && agente ? await require('./referencia-direta').daMensagem(msg) : null;
+      const referencia = cfg.avisosOperacoes !== false && agente ? await require('./referencia-direta').daMensagem(msg) : null;
       if (!responderDireto.autorizado()) return null;
       if (referencia) {
         agente.pedidoLivre(texto,responderDireto,responderDireto.origemPesquisa,responderDireto.arquivo,responderDireto.origemPesquisa,responderDireto.autorizado,referencia,id).catch(async()=>{await responderDireto('Não consegui analisar a mensagem citada. Consulte *pedidos whatsapp*.').catch(()=>{});});
@@ -2059,12 +2064,18 @@ async function iniciarSlack() {
       }
       if (msg.hasQuotedMsg) return 'Recebi a citação. Escreva o pedido em uma mensagem separada para executar uma ação.';
       // Consultar ou cancelar a fila não depende de terminar a chamada atual.
-      const operacoesAtivas = cfg.avisosOperacoes === true;
+      const operacoesAtivas = cfg.avisosOperacoes !== false;
       if (agente) {
         const retomado = agente.retomarAnexoDireto(texto, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado, !operacoesAtivas);
         if (retomado) return retomado;
         const pedido = agente.comandoPedidoDireto(texto, responderDireto.origemPesquisa, !operacoesAtivas);
         if (pedido) return pedido;
+        const rapida = agente.respostaDoNumero(texto, { voz: !!msg.deAudio });
+        if (rapida === 'reinicia') { await agente.reiniciarPeloDono(); return null; }
+        if (rapida) {
+          const rr = await comandoGrupoTeste(rapida, responderDireto.origemPesquisa);
+          return rr && rr !== true ? anotar(rr) : null;
+        }
       }
       if (operacoesAtivas && agente) {
         const confirmacao = agente.confirmacaoDireta(texto, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado, { enviarArquivo: responderDireto.arquivo });
@@ -2088,7 +2099,6 @@ async function iniciarSlack() {
       const lembrete = await compromissos?.lembreteNatural(texto);
       if (lembrete) return lembrete;
       if (menu) { const rt = await menu.texto(texto, responderDireto.origemPesquisa); if (rt) return anotar(rt); } // "oi" abre o menu; ou é a resposta que um passo do menu espera
-      if (/^(melhorias?|fazer|aplicar|descartar|pensar)(\s|$)/.test(u.normalizarOpcao(texto))) return '🛠️ As melhorias agora ficam no grupo *Meu* e no painel. Escreva por lá.';
       if (/^comi\s+.{3,}/i.test(texto)) {
         return midia('refeicao', (r) => bemestar.registrarTexto(texto.replace(/^comi\s+/i, ''), r.autorizado));
       }
@@ -2105,7 +2115,7 @@ async function iniciarSlack() {
           return agente.interpretarAudioNaTarefa(texto, responderDireto, msg.tarefaAudio, !operacoesAtivas);
         }
         // Balcão (avisosOperacoes): pedido livre vai para a IA e a resposta sai por aqui mesmo.
-        if (cfg.avisosOperacoes === true && agente) {
+        if (cfg.avisosOperacoes !== false && agente) {
           // Resposta solicitada não é notificação: não entra no lote do minuto,
           // não depende da preferência "resumos" e nunca é desviada ao grupo.
           agente.pedidoLivre(texto, async (t, opcoes) => {
@@ -2635,10 +2645,10 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
       // Toque e opção numerada mantêm a mesma origem e fila do pedido digitado.
       if (origem && origem !== avisos?.origemPesquisa()) return 'A conversa original mudou. Nada foi executado.';
       if (origem && agente) {
-        const pedido = agente.comandoPedidoDireto(texto, origem, cfg.avisosOperacoes !== true);
+        const pedido = agente.comandoPedidoDireto(texto, origem, cfg.avisosOperacoes === false);
         if (pedido) return pedido;
         if (texto === 'autorizacoes pendentes' || texto === 'pesquisas') {
-          if (cfg.avisosOperacoes !== true) return 'Esta consulta está desativada no balcão. Use o grupo Meu.';
+          if (cfg.avisosOperacoes === false) return 'Esta consulta está desativada no balcão. Use o grupo Meu.';
           const autorizado = () => origem === avisos?.origemPesquisa() && !!avisos?.pronto();
           if (!autorizado()) return 'Canal indisponível. Nenhuma consulta foi iniciada.';
           if (texto === 'autorizacoes pendentes') return agente.confirmacaoDireta(texto, t => avisos.entregarPesquisaDireta(origem,t), origem, autorizado);
@@ -2674,8 +2684,8 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
       perfis: () => agente.peloMenu.perfis(), contatosResolver: () => agente.peloMenu.contatos(), conversas: () => agente.peloMenu.conversas(),
       procurarContato: (q) => agente.peloMenu.procurar(q), comecarConversa: (p) => agente.peloMenu.comecar(p),
       ...Object.fromEntries(['decidir', 'orientar', 'pausar', 'continuar', 'encerrar', 'ultimas'].map((k) => [k, (...a) => agente.peloMenu[k](...a)])),
-      operacoesDocumentos: () => cfg.avisosOperacoes === true && !!agente,
-      guiaDocumentos: () => require('./guias-whatsapp').guia('documentos', { privado: true, operacoes: cfg.avisosOperacoes === true && !!agente }),
+      operacoesDocumentos: () => cfg.avisosOperacoes !== false && !!agente,
+      guiaDocumentos: () => require('./guias-whatsapp').guia('documentos', { privado: true, operacoes: cfg.avisosOperacoes !== false && !!agente }),
       guiaMelhorias: () => require('./guias-whatsapp').guia('melhorias', { privado: true }),
       identidadeMenu: () => avisos?.origemPesquisa(),
       enviarMenuTexto: (origem, texto) => avisos?.entregarPesquisaDireta(origem, texto) ?? false,

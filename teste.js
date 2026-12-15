@@ -5225,7 +5225,7 @@ test('menu: foto que não dá mais para abrir explica o que reenviar (reinício,
   const f = menuSimples();
   await f.menu.foto({ type: 'document' });
   assert.match(f.ultima().titulo, /Recebi um arquivo/);
-  assert.match(f.ultima().titulo, /grupo Meu/);
+  assert.match(f.ultima().titulo, /legenda ler, resumir ou guardar/);
 });
 
 test('menu: foto durante um pedido aberto avisa e pede para mandar de novo; falha na refeição mantém o pedido', async () => {
@@ -7980,18 +7980,14 @@ test('P0 rodada 3: formulário em execução local não pode ser repetido após 
 });
 
 test('P0 W01/W05: guias do Meu cobrem domínios e não autorizam operações por texto',()=>{
-  const {guiaMeu,guia,melhoriaRestrita}=require('./guias-whatsapp');
-  const {traduzir}=require('./intencoes');
+  const {guiaMeu,guia}=require('./guias-whatsapp');
   for(const area of ['hoje','dinheiro','compras','casa','agenda','contatos','documentos','ia','melhorias','sistema'])
     assert.ok(guiaMeu('menu '+area),area);
   assert.equal(guiaMeu('menu melhorias aplicar 12'),null);
   assert.equal(guiaMeu('menu desconhecido'),null);
   assert.match(guia('documentos',{privado:true,operacoes:false}),/desativadas/);
   assert.match(guia('documentos',{privado:true,operacoes:true}),/entrega exige confirmação/);
-  assert.match(guia('melhorias',{privado:true}),/Nenhuma melhoria foi alterada/);
-  assert.equal(melhoriaRestrita(traduzir('como estão as melhorias?'),'avisos:a'),true);
-  assert.equal(melhoriaRestrita('melhorias','meu:a'),false);
-  assert.equal(melhoriaRestrita('aplicar 12','avisos:a'),true);
+  assert.match(guia('melhorias',{privado:true}),/Escreva \*melhorias\*/);
 });
 test('P0 W05: documentos e melhorias navegam sem liberar capacidades desativadas',async()=>{
   const estado={};let seq=0,operacoes=false;const comandos=[];
@@ -8009,12 +8005,12 @@ test('P0 W05: documentos e melhorias navegam sem liberar capacidades desativadas
   await menu.texto('menu melhorias','avisos:a');
   const resposta=await tocar('Como acompanhar');
   assert.deepEqual(comandos,[]);
-  assert.match(typeof resposta==='string'?resposta:atual().titulo,/Meu/);
+  assert.match(typeof resposta==='string'?resposta:atual().titulo,/Melhorias/);
   operacoes=true;await menu.texto('menu documentos','avisos:a');
   await tocar('Autorizações pendentes');
   assert.deepEqual(comandos,['autorizacoes pendentes']);
 });
-test('P0 W07: interpretação de melhoria pelo balcão não chega ao executor administrativo',async()=>{
+test('P0 W07: melhoria pedida no número de avisos chega ao executor (canal único)',async()=>{
   const {criarAgente}=require('./agente');const {definirRemoto}=require('./rascunho');
   const respostas=[];let executou=0;
   const a=criarAgente({cfg:{},estado:{},salvarEstado(){},log(){},
@@ -8022,7 +8018,7 @@ test('P0 W07: interpretação de melhoria pelo balcão não chega ao executor ad
   definirRemoto(async()=>JSON.stringify({acoes:[{acao:'melhoria',texto:'Melhoria fictícia'}]}));
   try{
     await a.pedidoLivre('quero uma mudança na ponte',async t=>{respostas.push(t);return true;},'avisos:a',null,'avisos:a');
-    assert.equal(executou,0);assert.match(respostas.at(-1),/grupo \*Meu\*/);
+    assert.equal(executou,1,'canal único: o número de avisos faz o que o grupo fazia');assert.ok(!respostas.some(t=>/grupo \*Meu\*/.test(t)));
   }finally{definirRemoto(null);}
 });
 
@@ -8639,4 +8635,45 @@ test('painel local: cabeçalhos do Cloudflare não habilitam acesso externo',asy
     assert.equal((await fetch(url,{headers:{'cf-connecting-ip':'203.0.113.1','x-forwarded-proto':'https'}})).status,403);
     assert.equal((await fetch(url,{headers:{'cf-access-jwt-assertion':'falso'}})).status,403);
   }finally{if(srv?.listening){srv.closeAllConnections?.();await new Promise(ok=>srv.close(ok));}fs.rmSync(base,{recursive:true,force:true});}
+});
+
+test('canal único: o que a ponte manda sai no número de avisos; o grupo fica de reserva', async () => {
+  const grupo = [], numero = [], enquetes = [], estado = {};
+  let pronto = true;
+  const ag = require('./agente').criarAgente({ cfg: { grupoComando: 'Meu' }, estado, salvarEstado() {}, log() {},
+    wa: { getChats: async () => [{ isGroup: true, name: 'Meu', id: { _serialized: 'g@g.us' } }], sendMessage: async (a, t) => { grupo.push(t); return { id: { _serialized: 'm' + grupo.length } }; }, enviarEnquete: async () => { grupo.push('enquete'); return { id: 'p' }; } },
+    enfileirar() {},
+    canalDoDono: { enviar: async (t) => pronto && !!numero.push(t), enquete: async (t, o) => pronto && !!enquetes.push(o), arquivo: async () => false } });
+  await ag.iniciar();
+  assert.equal((await ag.avisarNoGrupo('aviso um')).canal, 'avisos');
+  assert.equal((await ag.avisarNoGrupo('quer assim?', { soGrupo: true, rapida: { sim: 'aplicar 3' } })).canal, 'avisos');
+  await ag.enqueteNoGrupo('escolha', ['A', 'B']);
+  assert.deepEqual([numero.length, enquetes.length, grupo.length], [2, 1, 0]);
+  assert.equal(ag.respostaDoNumero('sim'), 'aplicar 3'); assert.equal(ag.respostaDoNumero('sim'), null, 'vale só uma vez');
+  // o reserva do próprio número de avisos (grupo esperado) continua indo ao grupo, sem voltar ao número
+  assert.equal((await ag.avisarNoGrupo('reserva', { soGrupo: true, grupoEsperado: 'g@g.us' })).canal, 'grupo');
+  pronto = false;
+  assert.equal((await ag.avisarNoGrupo('número caiu')).canal, 'grupo');
+  assert.equal(numero.length, 2);
+});
+
+test('canal único: a IA acompanha e-mail pela ação própria e o lembrete guarda a antecedência', () => {
+  const u = require('./util');
+  const [e] = u.interpretarPedidoAgente('{"acoes":[{"acao":"email","tipo":"acompanhar","de":"nubank","sobre":"portabilidade de salário"}]}');
+  assert.deepEqual(e, { acao: 'email', tipo: 'acompanhar', de: 'nubank', sobre: 'portabilidade de salário' });
+  const [l] = u.interpretarPedidoAgente('{"acoes":[{"acao":"lembrete","tipo":"criar","texto":"médico","data":"2026-12-15","hora":"15:00","antes":120}]}');
+  assert.equal(l.antes, 120);
+});
+
+test('lembrete com aviso antes: avisa na antecedência pedida, uma vez, sem cobrar de hora em hora', async () => {
+  const textos = [], estado = {};
+  let em = new Date(2026, 11, 14, 10, 0).getTime();
+  const c = require('./compromissos').criarCompromissos({ cfg: {}, estado, salvarEstado() {}, log() {}, agora: () => em, enviar: async (x) => { textos.push(x); }, enviarContato: async () => {} });
+  assert.match(await c.pedido({ tipo: 'criar', texto: 'médico', data: '2026-12-15', hora: '15:00', antes: 120 }), /Aviso antes: 2 h antes/);
+  assert.match(await c.pedido({ tipo: 'criar', texto: 'dentista', data: '2026-12-15', hora: '', antes: 60 }), /preciso do horário/);
+  em = new Date(2026, 11, 15, 10, 0).getTime(); await c.tique(); assert.equal(textos.length, 0);
+  em = new Date(2026, 11, 15, 13, 1).getTime(); await c.tique(); await c.tique();
+  assert.equal(textos.length, 1); assert.match(textos[0], /Daqui a .*médico, às 15:00/);
+  em = new Date(2026, 11, 15, 15, 0).getTime(); await c.tique(); assert.equal(textos.length, 2);
+  assert.equal(await c.lembreteNatural('me lembre amanhã às 15h do médico, 2 horas antes'), null);
 });

@@ -179,7 +179,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     documentos: { titulo: '📄 Documentos', pai: 'documentosMelhorias', itens: () => [
       fn('📖 Como ler, guardar ou recuperar', 'guiaDocumentos'), c('📋 Pedidos recentes', 'pedidos whatsapp'),
       ...(f.operacoesDocumentos?.() === true ? [c('🔐 Autorizações pendentes', 'autorizacoes pendentes'), c('🔬 Pesquisas e relatórios', 'pesquisas')] : [])] },
-    melhorias: { titulo: '🛠️ Melhorias — disponíveis no Meu e painel', pai: 'documentosMelhorias', itens: () => [fn('📖 Como acompanhar no Meu', 'guiaMelhorias')] },
+    melhorias: { titulo: '🛠️ Melhorias', pai: 'documentosMelhorias', itens: () => [fn('📖 Como acompanhar', 'guiaMelhorias')] },
 
     dinheiro: { titulo: '💰 Dinheiro', itens: () => [
       c('💵 Quanto posso gastar', 'livre'), fn('🔮 Próximo mês', 'projecao'), c('🏦 Saldo', 'saldo'), c('📄 Extrato', 'extrato'),
@@ -840,7 +840,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     const tipo = String((msg && msg.type) || 'image');
     if (tipo !== 'image' && tipo !== 'sticker') {
       const rotulo = /pdf|document/i.test(tipo) ? 'arquivo (PDF ou documento)' : /audio|ptt/i.test(tipo) ? 'áudio' : 'vídeo';
-      return comVolta(`📎 Recebi um ${rotulo}, não uma foto. Para *nota fiscal, produto ou prato* eu preciso da foto; documento (PDF, boleto, comprovante) vai no grupo *Meu*, com o que você quer que eu faça.`, 'principal');
+      return comVolta(`📎 Recebi um ${rotulo}, não uma foto. Para *nota fiscal, produto ou prato* eu preciso da foto; para documento (PDF, boleto, comprovante) reenvie aqui com a legenda *ler*, *resumir* ou *guardar [título]*.`, 'principal');
     }
     const id = Date.now().toString(36) + (++seq);
     fotos.set(id, msg); if (fotos.size > 10) fotos.delete(fotos.keys().next().value);
