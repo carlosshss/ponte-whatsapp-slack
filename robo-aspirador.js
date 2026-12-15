@@ -28,6 +28,15 @@
  *   robo.planoAtual()            → null | {id, situacao:'rodando'|'esperando-pano'|'concluido'|'interrompido'|'cancelado',
  *                                    itens:[{comodo,id,passadas,feitas,situacao}], atual, mensagens:[{em,texto}], inicio, fim}
  *   robo.aoMudar(fn)             → assina mudanças do plano: fn(planoAtual()); devolve a função que desassina
+ *   (15/12, acréscimos compatíveis)
+ *   robo.prepararPlano(itens, op) → {ok:true, itens:[{comodo,id,passadas}], opcoes} | {ok:false, texto}  (só confere, não toca o robô)
+ *   robo.planoSalvo()            → plano que estava andando quando a ponte caiu (de ~/ponte-work/robo/plano.json) ou null
+ *   robo.restantes(plano)        → [{comodo, passadas}] que faltam desse plano (o cômodo da vez com as passadas que faltam)
+ *   robo.descartarPlanoSalvo(t)  → marca o plano salvo como interrompido (não mexe no robô)
+ *   robo.aguaDosComodos()        → {Sala:'alta', ...} água que o robô usou em cada cômodo da última vez (vista durante a limpeza)
+ * CONFIRMAÇÃO: este módulo executa o que pedem. A confirmação do dono (enquete "Sim, executar") fica em robo-comandos.js,
+ * que é a porta do WhatsApp e do Claude. Notificações do plano saem por `avisar` (agrupadas e limitadas, nunca em laço).
+ * Plano em andamento é gravado em ~/ponte-work/robo/plano.json (sem chave): se a ponte reiniciar, robo-comandos avisa e pergunta.
  */
 const crypto = require('crypto');
 const fs = require('fs');
@@ -151,7 +160,17 @@ const VOLTANDO = new Set(['to_charge', 'goto_charge']);
 const PAUSADO = new Set(['pause', 'paused']);
 
 const textoFalha = (codigo) => (Number.isInteger(codigo) && codigo > 0)
-  ? (Object.entries(FALHAS).filter(([b]) => codigo & Number(b)).map(([, t]) => t).join(', ') || `código ${codigo}`) : '';
+  ? (Object.entries(FALHAS).filter(([b]) => codigo & Number(b)).map(([, t]) => t).join(', ') || `código ${codigo} (desconhecido; veja no app KaBuM! Smart)`) : '';
+
+// ------------------------------------------------------------------ segredos: a chave nunca sai em log, aviso, resposta ou erro
+const SEGREDOS = new Set();
+const escaparRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Tira a chave (e qualquer campo "chave"/"key" de JSON) de um texto antes de ele sair do módulo. */
+function redigir(texto) {
+  let t = String(texto == null ? '' : texto);
+  for (const s of SEGREDOS) if (s) t = t.replace(new RegExp(escaparRx(s), 'g'), '[chave oculta]').replace(new RegExp(escaparRx(JSON.stringify(s).slice(1, -1)), 'g'), '[chave oculta]');
+  return t.replace(/("?(?:chave|local_?key|localKey|key)"?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,}]+)/gi, '$1"[oculto]"');
+}
 const nomeDe = (mapa, valor) => (Object.entries(mapa).find(([, v]) => v === String(valor)) || [])[0] || null;
 const inteiro = (v) => (Number.isInteger(v) ? v : (/^\d+$/.test(String(v ?? '')) ? Number(v) : null));
 
@@ -171,7 +190,7 @@ function resumirEstado(dps) {
 }
 
 // ------------------------------------------------------------------ erros e tempos
-class ErroRobo extends Error { constructor(motivo, texto) { super(texto); this.motivo = motivo; } }
+class ErroRobo extends Error { constructor(motivo, texto) { super(redigir(texto)); this.motivo = motivo; } }
 class Interrompido extends Error {}
 const TEXTOS = {
   ocupado: 'O robô aspirador não atendeu: o programa "Robô Aspirador" do notebook (ou o app do celular) está usando o robô. Feche o programa no notebook e tente de novo.',
@@ -179,13 +198,20 @@ const TEXTOS = {
   mudo: 'O robô aspirador conectou, mas não respondeu: o programa "Robô Aspirador" do notebook pode estar usando o robô (feche e tente de novo). Se continuar, a chave salva pode estar desatualizada.',
   chave: 'A chave local do robô não confere (ele foi pareado de novo no app?). É preciso exportar a chave de novo do notebook.',
   'sem-config': 'O robô aspirador ainda não foi configurado neste aparelho (falta ~/ponte-work/robo/robo.json).',
+  'config-invalida': 'O arquivo do robô aspirador (~/ponte-work/robo/robo.json) está com defeito: não é um JSON válido ou falta IP/id/chave. Exporte de novo do notebook.',
+  tempo: 'O robô aspirador demorou demais para responder (tempo esgotado). Veja se ele está ligado e no Wi-Fi.',
 };
+/** Erro de rede/robô em português simples (para avisos ao dono). */
+const MOTIVOS = { ocupado: 'robô ocupado (o programa do notebook ou o app do celular está conectado nele)', offline: 'sem conexão com o robô (não achei ele no Wi-Fi)',
+  mudo: 'o robô conectou mas não respondeu', chave: 'a chave do robô não confere', 'sem-config': 'robô não configurado', 'config-invalida': 'arquivo do robô com defeito',
+  derrubou: 'o robô derrubou a conexão', recusou: 'o robô recusou a conexão', erro: 'erro ao falar com o robô' };
 const TEMPOS = {
   conectar: 4000, resposta: 5000, retentar: 1500, folga: 250, descoberta: 8000, cacheDescoberta: 60000, intervalo: 700, confirmaAcao: 2000, inicioGeral: 5000,
   enquete: 3000, leitura: 30000, respostaComodo: 4000, autoInicio: 3000, inicioPoll: 6000, confirmarInicio: 2000, entreTentativas: 2000,
   aposErroEnvio: 3000, pausaVolta: 4000, tentativasPausa: 3, assentar: 1000, esperaBase: 240000, retornoBase: 240000, acordar: 45000,
   falhaConfirma: 3000, offline: 90000, limiteComodo: 3600000, recarga: 5 * 3600000, cheioGraca: 240000, avisoRecarga: 300000,
   lembretePano: 30 * 60000, limitePano: 6 * 3600000,
+  semResposta: 20000, avisoRepetido: 10 * 60000, avisosPorHora: 30, acompanhar: 15000, limiteGeral: 4 * 3600000,
 };
 const BATERIA_MINIMA = 20, BATERIA_PASSADA = 30, BATERIA_RETOMA = 40, VOLTA_SOZINHO = 21, CHEIA = 95;
 
@@ -287,32 +313,70 @@ function descobrir(id, { ms = 8000, porta = 6667, dgram = require('dgram') } = {
 
 // ------------------------------------------------------------------ o robô (estado, ações e plano)
 const PASTA_PADRAO = path.join(os.homedir(), 'ponte-work', 'robo');
-const lerJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8').replace(/^﻿/, ''));
+/** Lê JSON tolerando BOM. Erro de leitura NUNCA repete o conteúdo (o Node 20+ põe um pedaço do texto na mensagem do JSON.parse). */
+function lerJson(f) {
+  let bruto;
+  try { bruto = fs.readFileSync(f, 'utf8'); } catch (e) { const x = new Error(`não li ${path.basename(f)} (${e.code || 'erro'})`); x.code = e.code; throw x; }
+  try { return JSON.parse(bruto.replace(/^﻿/, '').trim()); } catch { const x = new Error(`${path.basename(f)} não é um JSON válido`); x.code = 'EJSON'; throw x; }
+}
+function gravarJson(f, obj, modo = 0o600) {
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f + '.novo', JSON.stringify(obj, null, 2) + '\n', { mode: modo });
+  fs.renameSync(f + '.novo', f);
+}
 const simples = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos = {}, net = require('net'), dgram = require('dgram'), portaAnuncio = 6667 } = {}) {
   const T = { ...TEMPOS, ...tempos };
   const arquivo = path.join(pasta, 'robo.json'), arquivoMapa = path.join(pasta, 'mapa.json');
+  const arquivoPlano = path.join(pasta, 'plano.json'), arquivoAgua = path.join(pasta, 'agua-comodos.json');
   const proto = { device22: false };
-  let fila = Promise.resolve(), descoberta = null, plano = null, idPlano = 0, fechouEm = 0;
+  let fila = Promise.resolve(), descoberta = null, plano = null, idPlano = 0, fechouEm = 0, iniciando = false;
   const ouvintes = new Set();
   const opcoes = { avisar, log };
+  const registrar = (t) => { try { opcoes.log(redigir(t)); } catch { /* log com defeito */ } };
 
   function lerConfig() {
-    let c; try { c = lerJson(arquivo); } catch { throw new ErroRobo('sem-config', TEXTOS['sem-config']); }
-    if (!c || !c.ip || !c.id || typeof c.chave !== 'string' || Buffer.byteLength(c.chave) !== 16) throw new ErroRobo('sem-config', TEXTOS['sem-config']);
-    if (c.protocolo && String(c.protocolo) !== '3.3') throw new ErroRobo('erro', `O protocolo ${c.protocolo} do robô ainda não é suportado aqui (só 3.3).`);
+    let c;
+    try { c = lerJson(arquivo); } catch (e) { throw new ErroRobo(e.code === 'EJSON' ? 'config-invalida' : 'sem-config', TEXTOS[e.code === 'EJSON' ? 'config-invalida' : 'sem-config']); }
+    if (c && typeof c.chave === 'string' && c.chave) SEGREDOS.add(c.chave);
+    if (!c || typeof c !== 'object' || !c.ip || !c.id || typeof c.chave !== 'string' || Buffer.byteLength(c.chave) !== 16) throw new ErroRobo('config-invalida', TEXTOS['config-invalida']);
+    if (c.protocolo && String(c.protocolo) !== '3.3') throw new ErroRobo('erro', `O protocolo ${String(c.protocolo).slice(0, 8)} do robô ainda não é suportado aqui (só 3.3).`);
     return c;
   }
   function salvarIp(ip) {
     try {
       const c = lerJson(arquivo);
       c.ip = ip; c.ipAtualizadoEm = new Date().toISOString();
-      fs.writeFileSync(arquivo + '.novo', JSON.stringify(c, null, 2) + '\n', { mode: 0o600 });
-      fs.renameSync(arquivo + '.novo', arquivo);
-    } catch (e) { opcoes.log('! robô aspirador: não gravei o IP novo (' + e.code + ')'); }
+      gravarJson(arquivo, c);
+    } catch (e) { registrar('! robô aspirador: não gravei o IP novo (' + (e.code || 'erro') + ')'); }
   }
   const configurado = () => { try { lerConfig(); return true; } catch { return false; } };
+  /** Por que o robô não está configurado (texto seguro) ou null. */
+  const problemaConfig = () => { try { lerConfig(); return null; } catch (e) { return e instanceof ErroRobo ? e.message : TEXTOS['config-invalida']; } };
+
+  // ---------------- plano gravado em disco (sem chave) para sobreviver a um reinício da ponte
+  let planoGuardado = null;
+  try {
+    const salvo = lerJson(arquivoPlano);
+    if (salvo && salvo.plano && ['rodando', 'esperando-pano'].includes(salvo.plano.situacao) && Array.isArray(salvo.plano.itens)) planoGuardado = salvo.plano;
+  } catch { /* sem plano salvo */ }
+  function gravarPlano(f) {
+    try { gravarJson(arquivoPlano, { versao: 1, salvoEm: new Date().toISOString(), plano: f }); } catch (e) { registrar('! robô aspirador: não gravei o andamento do plano (' + (e.code || 'erro') + ')'); }
+  }
+  function aguaDosComodos() {
+    try { const a = lerJson(arquivoAgua); return Object.fromEntries(Object.entries(a.comodos || {}).map(([k, v]) => [k, v && v.agua]).filter(([, v]) => v)); } catch { return {}; }
+  }
+  function anotarAgua(comodo, nivel) {
+    if (!nivel) return;
+    try {
+      let a = {}; try { a = lerJson(arquivoAgua); } catch { /* novo */ }
+      a.comodos = a.comodos || {};
+      if (a.comodos[comodo] && a.comodos[comodo].agua === nivel) return;
+      a.comodos[comodo] = { agua: nivel, vistoEm: new Date().toISOString() };
+      gravarJson(arquivoAgua, a);
+    } catch { /* só informativo */ }
+  }
 
   function emFila(fn) { const p = fila.then(fn, fn); fila = p.catch(() => {}); return p; }
   const pausa = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -341,7 +405,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
           const achado = await acharIp(cfg);
           if (!achado) throw new ErroRobo('offline', TEXTOS.offline);
           if (achado.ip === cfg.ip) throw new ErroRobo('ocupado', TEXTOS.ocupado);
-          salvarIp(achado.ip); opcoes.log(`robô aspirador: IP mudou para ${achado.ip}`);
+          salvarIp(achado.ip); registrar(`robô aspirador: IP mudou para ${achado.ip}`);
           try { sess = await abrir({ ...cfg }, achado.ip); } catch (e2) { throw new ErroRobo(e2.motivo === 'offline' ? 'offline' : 'ocupado', e2.motivo === 'offline' ? TEXTOS.offline : TEXTOS.ocupado); }
         }
       }
@@ -380,16 +444,14 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     } catch (e) { return falhou(e); }
   }
   function falhou(e) {
-    if (e instanceof ErroRobo) return { ok: false, motivo: e.motivo, texto: e.message };
-    opcoes.log('! robô aspirador: ' + (e && e.message));
+    if (e instanceof ErroRobo) return { ok: false, motivo: e.motivo, texto: redigir(e.message) };
+    registrar('! robô aspirador: ' + (e && e.message));
     return { ok: false, motivo: 'erro', texto: 'Não consegui falar com o robô aspirador agora.' };
   }
   const textoEstado = (d) => { const r = resumirEstado(d); return `${r.estadoTexto}${r.bateria != null ? ` · bateria ${r.bateria}%` : ''}`; };
 
-  const ACOES = {
-    async iniciar() {
-      if (rodando()) return { ok: false, texto: 'Há um plano do aspirador em andamento. Diga *aspirador parar* antes.' };
-      return comRobo(async (s) => {
+  function iniciarGeral() {
+    return comRobo(async (s) => {
         const antes = await s.consultar();
         const st = antes[DP.estado];
         if (st === 'fault') return { ok: false, texto: `O robô informou uma falha${textoFalha(antes[DP.falha]) ? ': ' + textoFalha(antes[DP.falha]) : ''}. Resolva antes de limpar.` };
@@ -403,6 +465,12 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
         return LIMPANDO.has(d[DP.estado]) ? { ok: true, texto: '🧹 Limpeza geral iniciada (a casa toda).', estado: resumirEstado(d) }
           : { ok: false, texto: `Mandei começar, mas o robô ainda não confirmou (${textoEstado(d)}).`, estado: resumirEstado(d) };
       });
+  }
+  const ACOES = {
+    async iniciar() {
+      if (rodando() || iniciando) return { ok: false, motivo: 'plano', texto: 'Há um plano do aspirador em andamento. Diga *aspirador parar* antes.' };
+      iniciando = true;
+      try { return await iniciarGeral(); } finally { iniciando = false; }
     },
     async pausar() {
       return comRobo(async (s) => {
@@ -481,7 +549,17 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
   async function acao(nome, args) {
     const f = ACOES[nome];
     if (!f) return { ok: false, texto: 'Ação desconhecida do aspirador.' };
-    try { return await f(args); } catch (e) { return falhou(e); }
+    if (nome === 'parar') pararAcompanhamento();
+    if (nome === 'pausar' && acompanhamento) acompanhamento.pausaPedida = true;
+    let r;
+    try { r = await f(args); } catch (e) { return falhou(e); }
+    // acompanha o que ficou andando fora de um plano: avisa o fim, falha, bateria baixa e pausa
+    if (r && r.ok && !rodando()) {
+      if (nome === 'iniciar') acompanhar('A limpeza geral');
+      else if (nome === 'retomar') acompanhar('A limpeza');
+      else if (nome === 'base' && !/já está na base/.test(r.texto)) acompanhar('base');
+    }
+    return r;
   }
 
   // ---------------- cômodos e mapa
@@ -506,18 +584,35 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     mensagens: j.mensagens.slice(-30),
   };
   const planoAtual = () => fotografia(plano);
-  function mudou() { const f = planoAtual(); for (const fn of ouvintes) { try { fn(f); } catch { /* ouvinte com defeito */ } } }
-  function aoMudar(fn) { ouvintes.add(fn); return () => ouvintes.delete(fn); }
-  async function enviarAviso(texto) {
-    if (typeof opcoes.avisar !== 'function') return;
-    try { await opcoes.avisar(texto); } catch { opcoes.log('! robô aspirador: aviso não saiu'); }
+  function mudou() {
+    const f = planoAtual();
+    if (f) gravarPlano(f);
+    for (const fn of ouvintes) { try { fn(f); } catch { /* ouvinte com defeito */ } }
   }
+  function aoMudar(fn) { ouvintes.add(fn); return () => ouvintes.delete(fn); }
+  // Avisos ao dono: sem repetir o mesmo texto em T.avisoRepetido e no máximo T.avisosPorHora por hora (o resto fica no log e no painel).
+  const enviados = new Map();
+  let janelaHora = { desde: 0, n: 0, calou: false };
+  async function enviarAviso(texto, { forcar = false } = {}) {
+    if (typeof opcoes.avisar !== 'function') return false;
+    const t = redigir(texto), agora = Date.now();
+    for (const [k, em] of enviados) if (agora - em > T.avisoRepetido) enviados.delete(k);
+    if (!forcar && enviados.has(t)) return false;
+    if (agora - janelaHora.desde > 3600000) janelaHora = { desde: agora, n: 0, calou: false };
+    if (!forcar && janelaHora.n >= T.avisosPorHora) {
+      if (!janelaHora.calou) { janelaHora.calou = true; try { await opcoes.avisar('🤖 Muitos avisos do aspirador nesta hora: sigo só com o fim, erros e trocas de pano. O andamento completo fica em *aspirador*.'); } catch { /* segue */ } }
+      return false;
+    }
+    enviados.set(t, agora); janelaHora.n++;
+    try { await opcoes.avisar(t); return true; } catch { registrar('! robô aspirador: aviso não saiu'); return false; }
+  }
+  /** avisar: false | true (aviso comum) | 'importante' (fim, erro, troca de pano: passa do limite por hora). */
   function informar(job, texto, avisar = false) {
-    job.mensagens.push({ em: new Date().toISOString(), texto });
+    job.mensagens.push({ em: new Date().toISOString(), texto: redigir(texto) });
     if (job.mensagens.length > 80) job.mensagens.splice(0, job.mensagens.length - 80);
-    opcoes.log('robô aspirador: ' + texto);
+    registrar('robô aspirador: ' + texto);
     mudou();
-    if (avisar) return enviarAviso('🤖 ' + texto);
+    if (avisar) return enviarAviso('🤖 ' + texto, { forcar: avisar === 'importante' });
     return null;
   }
   function esperar(job, ms) {
@@ -539,7 +634,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     for (;;) {
       checar(job);
       try { return await ler(); } catch (e) {
-        if (e.motivo === 'chave' || e.motivo === 'sem-config' || Date.now() >= limite) throw new Interrompido(e.message);
+        if (['chave', 'sem-config', 'config-invalida'].includes(e.motivo) || Date.now() >= limite) throw new Interrompido(e.motivo === 'ocupado' ? `O robô ficou ocupado (${MOTIVOS.ocupado}).` : e.message);
         await esperar(job, Math.min(1000, T.enquete));
       }
     }
@@ -552,23 +647,28 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
   }
 
   async function esperarFimDoComodo(job, it, { cedo = false, saida = null } = {}) {
-    let prazo = Date.now() + T.limiteComodo, confirma = 0, pronto = 0, offlineDesde = null, ultimaBat = null, recarga = null;
+    let prazo = Date.now() + T.limiteComodo, confirma = 0, pronto = 0, offlineDesde = null, ultimaBat = null, recarga = null, avisouSemResposta = false;
     while (Date.now() < prazo) {
       await esperar(job, T.enquete);
       let d;
       try { d = await ler(); } catch (e) {
-        if (e.motivo === 'chave' || e.motivo === 'sem-config') throw new Interrompido(e.message);
+        if (e.motivo === 'chave' || e.motivo === 'sem-config' || e.motivo === 'config-invalida') throw new Interrompido(e.message);
         pronto = 0; offlineDesde = offlineDesde || Date.now();
-        if (Date.now() - offlineDesde >= T.offline) throw new Interrompido(`Perdi a conexão com o robô durante ${it.comodo} (${e.message})`);
+        if (!avisouSemResposta && Date.now() - offlineDesde >= T.semResposta) {
+          avisouSemResposta = true;
+          informar(job, `⚠️ ${it.comodo}: sem resposta do robô (${MOTIVOS[e.motivo] || 'erro de conexão'}). Sigo tentando por até ${Math.round(T.offline / 60000) || 1} min; se o programa do notebook estiver aberto, feche-o.`, true);
+        }
+        if (Date.now() - offlineDesde >= T.offline) throw new Interrompido(`Perdi a conexão com o robô durante ${it.comodo} (${MOTIVOS[e.motivo] || e.message}).`);
         continue;
       }
+      if (avisouSemResposta) { avisouSemResposta = false; informar(job, `${it.comodo}: o robô voltou a responder.`, true); }
       offlineDesde = null; job.ultimo = d;
       const st = d[DP.estado], bat = inteiro(d[DP.bateria]), agora = Date.now();
       if (st === 'fault') { pronto = 0; if (++confirma >= 2) { const f = textoFalha(d[DP.falha]); throw new Interrompido(`O robô informou uma falha em ${it.comodo}${f ? ': ' + f : ''}.`); } continue; }
       if (COMODO.has(st) || BORDAS.has(st)) {
         if (bat != null) ultimaBat = bat;
         pronto = confirma = 0;
-        if (recarga) { recarga = null; prazo = agora + T.limiteComodo; informar(job, `${it.comodo}: o robô retomou depois de recarregar.`); }
+        if (recarga) { recarga = null; prazo = agora + T.limiteComodo; informar(job, `🔋 ${it.comodo}: o robô recarregou (bateria ${bat ?? '?'}%) e voltou a limpar.`, true); }
         continue;
       }
       if (!ENTRE_COMODOS.has(st) && !VOLTANDO.has(st)) {
@@ -581,14 +681,14 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
       if (!recarga && baixa && retomaSozinho(d)) {
         recarga = { desde: agora, cheioDesde: null, avisado: agora };
         prazo = Math.max(prazo, agora + T.recarga);
-        informar(job, `${it.comodo}: bateria em ${Math.min(...vistas)}%; o robô voltou para carregar. Espero ele recarregar e retomar sozinho.`, true);
+        informar(job, `🔋 ${it.comodo}: bateria baixa (${Math.min(...vistas)}%); o robô voltou para carregar. Espero ele recarregar e retomar sozinho.`, true);
       }
       if (recarga) {
         pronto = 0;
         if (agora - recarga.avisado >= T.avisoRecarga) { recarga.avisado = agora; informar(job, `${it.comodo}: aguardando a recarga (bateria ${bat ?? '?'}%).`); }
         if (NA_BASE.has(st) && (st === 'charge_done' || (bat != null && bat >= CHEIA))) {
           recarga.cheioDesde = recarga.cheioDesde || agora;
-          if (agora - recarga.cheioDesde >= T.cheioGraca) { informar(job, `${it.comodo}: carregado e sem retomar sozinho; considero a passada concluída.`); return d; }
+          if (agora - recarga.cheioDesde >= T.cheioGraca) { informar(job, `🔋 ${it.comodo}: carregado e o robô não retomou sozinho; considero a passada concluída.`, true); return d; }
         } else recarga.cheioDesde = null;
         if (agora - recarga.desde > T.recarga) throw new Interrompido(`A recarga durante ${it.comodo} demorou demais.`);
         continue;
@@ -608,9 +708,9 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
       await esperar(job, Math.max(T.enquete, 1));
       let d; try { d = await ler(); } catch { continue; }
       const st = d[DP.estado], b = bateria(d);
-      if (!avisou) { avisou = true; informar(job, `${it.comodo}: bateria em ${b}%; espero carregar até ${BATERIA_RETOMA}% antes de seguir.`, true); }
+      if (!avisou) { avisou = true; informar(job, `🔋 ${it.comodo}: bateria em ${b}%; espero carregar até ${BATERIA_RETOMA}% antes de seguir.`, true); }
       if (st === 'fault') { await falhaConfirmada(job, d, `carregando antes de ${it.comodo}`); continue; }
-      if (NA_BASE.has(st) && b >= BATERIA_RETOMA) return d;
+      if (NA_BASE.has(st) && b >= BATERIA_RETOMA) { informar(job, `🔋 Bateria em ${b}%: sigo para ${it.comodo}.`, true); return d; }
       if (!mandou && ['standby', 'sleep', 'pause', 'paused'].includes(st)) { mandou = true; await garantirBase(job); }
     }
     throw new Interrompido(`A recarga antes de ${it.comodo} demorou demais.`);
@@ -759,13 +859,15 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
   /** Sucção do plano: escrita com o robô já limpando (uma vez; se ele não mantiver, desiste). Água: o robô usa a do cômodo; só confere. */
   async function ajustesDoComodo(job, it) {
     const { succao, agua } = job.opcoes;
-    if (!succao && !agua) return;
+    const primeira = !job.aguaVista.has(it.comodo); // lê uma vez por cômodo a água que o robô usa (fica gravada para o próximo resumo)
+    if (!succao && !agua && !primeira) return;
     try {
       const d = await comRobo(async (s) => {
         if (succao && !job.succaoTravada) await s.definir({ [DP.succao]: SUCCAO[succao] }, { ms: 300 });
         await pausa(T.assentar);
         return s.consultar();
       });
+      if (COMODO.has(d[DP.estado])) { const nivel = nomeDe(AGUA, d[DP.agua]); if (nivel) { job.aguaVista.add(it.comodo); it.agua = nivel; anotarAgua(it.comodo, nivel); } }
       if (succao && !job.succaoTravada && d[DP.succao] !== SUCCAO[succao]) { job.succaoTravada = true; informar(job, `${it.comodo}: o robô não aceitou sucção ${succao} na limpeza por cômodo; segue com ${nomeDe(SUCCAO, d[DP.succao]) || d[DP.succao]}.`); }
       if (agua && d[DP.agua] != null && String(d[DP.agua]) !== AGUA[agua]) {
         if (AGUA[agua] === '0') {
@@ -778,15 +880,15 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
   }
   async function esperarTrocaPano(job, feitos, total) {
     job.situacao = 'esperando-pano'; job.continuado = false;
-    const texto = `🧽 ${feitos} de ${total} cômodos prontos e o robô está indo para a base. Troque o pano e me responda *já troquei* (ou *aspirador continuar*). Para encerrar: *aspirador parar*.`;
-    informar(job, texto, true);
+    const texto = `🧽 ${feitos} de ${total} cômodos prontos e o robô está indo para a base. Estou esperando você: troque o pano e me responda *já troquei* (ou *aspirador continuar*). Para encerrar: *aspirador parar*.`;
+    informar(job, texto, 'importante');
     const desde = Date.now();
     let lembrou = desde;
     while (!job.continuado) {
       await esperar(job, Math.max(T.enquete, 1));
       if (job.continuado) break;
       if (Date.now() - desde >= T.limitePano) throw new Interrompido('Ninguém confirmou a troca do pano em 6 horas; encerrei o plano.');
-      if (Date.now() - lembrou >= T.lembretePano) { lembrou = Date.now(); informar(job, `Lembrete: o aspirador espera a troca do pano (${feitos} de ${total} cômodos prontos). Responda *já troquei*.`, true); }
+      if (Date.now() - lembrou >= T.lembretePano) { lembrou = Date.now(); informar(job, `Lembrete: o aspirador espera a troca do pano (${feitos} de ${total} cômodos prontos). Responda *já troquei*.`, 'importante'); }
     }
     job.situacao = 'rodando'; mudou();
     informar(job, 'Pano trocado: seguindo para o próximo cômodo.');
@@ -828,6 +930,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
           for (;;) {
             checar(job);
             ultimo = await iniciarPassada(job, it, volta);
+            if (volta === 1 && !refeitas && !it.avisouInicio) { it.avisouInicio = true; informar(job, `▶️ Começou ${it.comodo}: cômodo ${i + 1} de ${n}, ${it.passadas} passada${it.passadas > 1 ? 's' : ''}${bateria(ultimo) ? ` · bateria ${bateria(ultimo)}%` : ''}.`, true); }
             await ajustesDoComodo(job, it);
             const saida = {};
             ultimo = await esperarFimDoComodo(job, it, { cedo: volta < it.passadas || emenda, saida });
@@ -847,7 +950,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
       }
       checar(job);
       job.situacao = 'concluido';
-      nota = `🏁 Plano do aspirador concluído: ${feitos} de ${n} cômodos.`;
+      nota = `🏁 Plano do aspirador concluído: ${feitos} de ${n} cômodos (${resumoItens(job)}) em ${duracao(job)}${bateria(ultimo) ? ` · bateria ${bateria(ultimo)}%` : ''}.`;
       if (job.opcoes.terminarNaBase !== false && !NA_BASE.has(ultimo && ultimo[DP.estado]) && !VOLTANDO.has(ultimo && ultimo[DP.estado])) {
         try { await comRobo((s) => s.definir({ [DP.modo]: 'chargego' }, { ms: 500 })); nota += ' Mandei o robô para a base.'; } catch { nota += ' Não consegui mandar o robô à base.'; }
       }
@@ -856,50 +959,134 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
       job.situacao = job.cancelado ? 'cancelado' : 'interrompido';
       const it = job.itens[job.atual];
       if (it && it.situacao !== 'concluido') it.situacao = 'interrompido';
-      nota = `${job.cancelado ? '⏹️' : '⚠️'} ${motivo} Concluídos: ${feitos} de ${n}.`;
+      const faltam = job.itens.filter((x) => x.situacao !== 'concluido').map((x) => `${x.comodo} ×${Math.max(1, x.passadas - (x.feitas || 0))}`).join(', ');
+      nota = `${job.cancelado ? '⏹️' : '⚠️'} ${motivo} Concluídos: ${feitos} de ${n}${feitos ? ` (${resumoItens(job, true)})` : ''}${faltam ? `; faltaram: ${faltam}` : ''} · ${duracao(job)}.`;
       if (talvezLimpando && job.pararRobo !== false) {
         const parou = await pararDepoisDeInterromper().catch(() => false);
         nota += parou ? ' O robô parou.' : ' Confira o robô: não confirmei que ele parou.';
       }
     }
     job.fim = new Date().toISOString(); job.atual = null;
-    await informar(job, nota, true);
+    await informar(job, nota, 'importante');
+  }
+  function resumoItens(job, soFeitos = false) {
+    return job.itens.filter((x) => !soFeitos || x.situacao === 'concluido').map((x) => `${x.comodo} ×${x.passadas}${x.situacao === 'concluido' ? ' ✅' : ''}`).join(', ');
+  }
+  function duracao(job) {
+    const min = Math.max(0, Math.round((Date.now() - Date.parse(job.inicio)) / 60000));
+    return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
   }
 
-  async function iniciarPlano(itens, op = {}) {
-    if (rodando()) return { ok: false, texto: 'Já há um plano do aspirador em andamento. Diga *aspirador parar* para cancelar antes.' };
+  /** Confere o pedido de plano sem tocar no robô: {ok, itens, opcoes} ou {ok:false, texto}. */
+  function prepararPlano(itens, op = {}) {
     if (!Array.isArray(itens) || !itens.length) return { ok: false, texto: 'Diga quais cômodos limpar.' };
     if (itens.length > 20) return { ok: false, texto: 'No máximo 20 cômodos por plano.' };
     const lista = [];
     for (const x of itens) {
-      const c = acharComodo(x.comodo);
-      if (!c) return { ok: false, texto: `Não conheço o cômodo "${x.comodo}". Cômodos do mapa: ${comodos().map((m) => m.nome).join(', ') || '(mapa não copiado)'}.` };
+      const c = acharComodo(x && x.comodo);
+      if (!c) return { ok: false, texto: `Não conheço o cômodo "${String(x && x.comodo).slice(0, 40)}". Cômodos do mapa: ${comodos().map((m) => m.nome).join(', ') || '(mapa não copiado)'}.` };
       const passadas = x.passadas == null ? 1 : Number(x.passadas);
       if (!Number.isInteger(passadas) || passadas < 1 || passadas > 5) return { ok: false, texto: `Passadas em ${c.nome}: de 1 a 5.` };
-      lista.push({ comodo: c.nome, id: c.id, passadas, feitas: 0, situacao: 'aguardando' });
+      lista.push({ comodo: c.nome, id: c.id, passadas });
     }
     const panoACada = op.panoACada == null ? 0 : Number(op.panoACada);
     if (!Number.isInteger(panoACada) || panoACada < 0 || panoACada > 20) return { ok: false, texto: 'Troca de pano: a cada 1 a 20 cômodos (0 = sem troca).' };
     if (op.succao && !SUCCAO[op.succao]) return { ok: false, texto: 'Sucção: baixa, normal ou alta.' };
     if (op.agua && !AGUA[op.agua]) return { ok: false, texto: 'Água: desligada, baixa, média ou alta.' };
+    return { ok: true, itens: lista, opcoes: { panoACada, terminarNaBase: op.terminarNaBase !== false, succao: op.succao || null, agua: op.agua || null } };
+  }
+  async function iniciarPlano(itens, op = {}) {
+    if (rodando() || iniciando) return { ok: false, motivo: 'plano', texto: 'Já há um plano do aspirador em andamento. Diga *aspirador parar* para cancelar antes.' };
+    const prep = prepararPlano(itens, op);
+    if (!prep.ok) return prep;
+    iniciando = true;
+    try { return await iniciarPlanoAgora(prep, op); } finally { iniciando = false; }
+  }
+  async function iniciarPlanoAgora(prep, op) {
     let d;
     try { d = await ler(); } catch (e) { return falhou(e); }
+    if (rodando()) return { ok: false, motivo: 'plano', texto: 'Já há um plano do aspirador em andamento. Diga *aspirador parar* para cancelar antes.' };
     const st = d[DP.estado];
-    if (st === 'fault') return { ok: false, texto: `O robô informou uma falha${textoFalha(d[DP.falha]) ? ': ' + textoFalha(d[DP.falha]) : ''}. Resolva antes de começar.` };
-    if (!ENTRE_COMODOS.has(st)) return { ok: false, texto: `O robô precisa estar na base ou parado para começar o plano (agora: ${textoEstado(d).toLowerCase()}).` };
-    if (bateria(d) < BATERIA_MINIMA) return { ok: false, texto: `Bateria em ${bateria(d)}%: carregue o robô até pelo menos ${BATERIA_MINIMA}% antes do plano.` };
+    if (st === 'fault') return { ok: false, motivo: 'falha', texto: `O robô informou uma falha${textoFalha(d[DP.falha]) ? ': ' + textoFalha(d[DP.falha]) : ''}. Resolva antes de começar.` };
+    if (!ENTRE_COMODOS.has(st)) return { ok: false, motivo: 'estado', texto: `O robô precisa estar na base ou parado para começar o plano (agora: ${textoEstado(d).toLowerCase()}).` };
+    if (bateria(d) < BATERIA_MINIMA) return { ok: false, motivo: 'bateria', texto: `Bateria em ${bateria(d)}%: carregue o robô até pelo menos ${BATERIA_MINIMA}% antes do plano.` };
+    pararAcompanhamento();
+    const lista = prep.itens.map((x) => ({ ...x, feitas: 0, situacao: 'aguardando' }));
+    const { panoACada } = prep.opcoes;
     const job = { id: ++idPlano, situacao: 'rodando', itens: lista, atual: 0, inicio: new Date().toISOString(), fim: null, mensagens: [],
-      opcoes: { panoACada, terminarNaBase: op.terminarNaBase !== false, succao: op.succao || null, agua: op.agua || null },
-      cancelado: false, motivoCancelar: 'Plano cancelado.', despertar: new Set(), continuado: false, aguaAvisada: new Set(), ultimo: d };
+      opcoes: { ...prep.opcoes },
+      cancelado: false, motivoCancelar: 'Plano cancelado.', despertar: new Set(), continuado: false, aguaAvisada: new Set(), aguaVista: new Set(), ultimo: d };
     plano = job;
-    informar(job, 'Plano começou.');
-    job.promessa = rodarPlano(job).catch((e) => opcoes.log('! robô aspirador: plano ' + (e && e.message)));
+    if (planoGuardado) planoGuardado = null; // o plano novo substitui o que ficou do reinício
     const ordem = lista.map((x, i) => `${i + 1}) ${x.comodo} ×${x.passadas}`).join(' → ');
-    return { ok: true, texto: `🧹 Plano do aspirador começou (bateria ${bateria(d)}%): ${ordem}.`
+    const texto = `🧹 Plano do aspirador começou (bateria ${bateria(d)}%): ${ordem}.`
       + (panoACada ? ` Troca de pano a cada ${panoACada} cômodo${panoACada > 1 ? 's' : ''}: aviso aqui e espero você dizer *já troquei*.` : '')
-      + (job.opcoes.succao ? ` Sucção ${job.opcoes.succao}.` : '') + (job.opcoes.agua ? ` Água ${job.opcoes.agua} (o robô pode usar a gravada em cada cômodo).` : '')
-      + (job.opcoes.terminarNaBase ? ' No fim volta à base.' : '') + ' Para cancelar: *aspirador parar*.' };
+      + (job.opcoes.succao ? ` Sucção ${job.opcoes.succao}.` : '') + (job.opcoes.agua ? ` Água ${job.opcoes.agua} (o robô usa a gravada em cada cômodo).` : '')
+      + (job.opcoes.terminarNaBase ? ' No fim volta à base.' : '') + ' Para cancelar: *aspirador parar*.';
+    informar(job, 'Plano começou: ' + ordem, op.avisarInicio === false ? false : true);
+    job.promessa = rodarPlano(job).catch((e) => registrar('! robô aspirador: plano ' + (e && e.message)));
+    return { ok: true, texto };
   }
+  // ---------------- plano que ficou do reinício da ponte (não continua sozinho: robo-comandos pergunta ao dono)
+  const planoSalvo = () => (planoGuardado && !rodando() ? JSON.parse(JSON.stringify(planoGuardado)) : null);
+  function restantes(p) {
+    return ((p && p.itens) || []).filter((x) => x.situacao !== 'concluido')
+      .map((x) => ({ comodo: x.comodo, passadas: Math.max(1, (Number(x.passadas) || 1) - (Number(x.feitas) || 0)) }));
+  }
+  function descartarPlanoSalvo(motivo = 'Plano interrompido pelo reinício da ponte.') {
+    if (!planoGuardado) return false;
+    const f = { ...planoGuardado, situacao: 'interrompido', fim: new Date().toISOString(), atual: null,
+      mensagens: [...(planoGuardado.mensagens || []), { em: new Date().toISOString(), texto: redigir(motivo) }].slice(-30) };
+    planoGuardado = null;
+    if (!plano) gravarPlano(f);
+    return true;
+  }
+
+  // ---------------- acompanhamento das ações avulsas (limpar tudo, retomar, base): avisa o fim, falhas e bateria
+  let acompanhamento = null;
+  function pararAcompanhamento() { if (acompanhamento) { acompanhamento.parar = true; acompanhamento = null; } }
+  function acompanhar(rotulo) {
+    pararAcompanhamento();
+    const a = { parar: false };
+    acompanhamento = a;
+    const aviso = (t, imp = false) => (a.parar ? null : enviarAviso('🤖 ' + t, { forcar: imp }));
+    (async () => {
+      const inicio = Date.now(), limite = inicio + T.limiteGeral;
+      let erroDesde = null, avisouErro = false, avisouFalha = false, avisouPausa = false, recarga = false, parado = 0, viuMexer = rotulo !== 'base', cheioDesde = null;
+      while (!a.parar && Date.now() < limite) {
+        await pausa(T.acompanhar);
+        if (a.parar || rodando()) break;
+        let d;
+        try { d = await ler(); } catch (e) {
+          erroDesde = erroDesde || Date.now();
+          if (!avisouErro && Date.now() - erroDesde >= T.semResposta) { avisouErro = true; aviso(`⚠️ Sem resposta do robô (${MOTIVOS[e.motivo] || 'erro de conexão'}). Continuo olhando.`); }
+          if (Date.now() - erroDesde >= T.offline * 10) { aviso('⚠️ Parei de acompanhar o aspirador: ele não responde há muito tempo. Confira o robô.', true); break; }
+          continue;
+        }
+        if (avisouErro) { avisouErro = false; aviso('O robô voltou a responder.'); }
+        erroDesde = null;
+        const st = d[DP.estado], bat = inteiro(d[DP.bateria]);
+        if (st === 'fault') { if (!avisouFalha) { avisouFalha = true; aviso(`⚠️ O robô parou com falha: ${textoFalha(d[DP.falha]) || 'falha sem código'}. Confira o robô.`, true); } continue; }
+        avisouFalha = false;
+        if (LIMPANDO.has(st) || BORDAS.has(st)) { viuMexer = true; parado = 0; avisouPausa = false; cheioDesde = null; if (recarga) { recarga = false; aviso(`🔋 O robô recarregou (bateria ${bat ?? '?'}%) e voltou a limpar.`); } continue; }
+        if (PAUSADO.has(st)) { if (!avisouPausa) { avisouPausa = true; if (!a.pausaPedida) aviso('⏸️ O robô foi pausado (por fora). Para seguir: *aspirador retomar*.'); } continue; }
+        a.pausaPedida = false;
+        if (VOLTANDO.has(st)) { viuMexer = true; if (!recarga && bat != null && bat <= VOLTA_SOZINHO && rotulo !== 'base') { recarga = retomaSozinho(d); aviso(`🔋 Bateria baixa (${bat}%): o robô voltou para carregar${recarga ? '; ele retoma sozinho depois.' : '.'}`); } continue; }
+        if (recarga && NA_BASE.has(st)) {
+          if (st === 'charge_done' || (bat != null && bat >= CHEIA)) { cheioDesde = cheioDesde || Date.now(); if (Date.now() - cheioDesde < T.cheioGraca) continue; }
+          else continue;
+        }
+        if (!viuMexer) continue;
+        if (++parado < 2) continue;
+        const min = Math.max(0, Math.round((Date.now() - inicio) / 60000));
+        aviso(rotulo === 'base' ? `🏠 O robô chegou à base (${textoEstado(d).toLowerCase()}).`
+          : `🏁 ${rotulo} terminou: ${textoEstado(d).toLowerCase()}${inteiro(d[DP.area]) != null ? ` · ${inteiro(d[DP.area])} m²` : ''} · ${min} min acompanhando.`, true);
+        break;
+      }
+      if (acompanhamento === a) acompanhamento = null;
+    })().catch(() => {});
+  }
+
   function continuar() {
     if (!plano || plano.situacao !== 'esperando-pano') return { ok: false, texto: rodando() ? 'O plano não está esperando troca de pano agora.' : 'Não há plano do aspirador esperando.' };
     plano.continuado = true;
@@ -919,6 +1106,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
 
   return {
     estado, acao, comodos, mapa, plano: iniciarPlano, continuar, cancelar, planoAtual, aoMudar, configurado,
+    problemaConfig, prepararPlano, planoSalvo, restantes, descartarPlanoSalvo, aguaDosComodos, acompanhando: () => !!acompanhamento, pararAcompanhamento,
     definirAvisos(av, lg) { if (typeof av === 'function') opcoes.avisar = av; if (typeof lg === 'function') opcoes.log = lg; },
     _tempos: T,
   };
@@ -938,6 +1126,6 @@ function padrao(op = {}) {
 }
 
 module.exports = {
-  criarRobo, padrao, resumirEstado, textoAjustes, ErroRobo, DP, SUCCAO, AGUA, ESTADOS,
+  criarRobo, padrao, resumirEstado, textoAjustes, ErroRobo, DP, SUCCAO, AGUA, ESTADOS, redigir, textoFalha, MOTIVOS,
   _protocolo: { montarQuadro, lerQuadros, codificar, decodificar, cifrar, decifrar, crc32, quadroComodos, lerQuadroComodos, lerAnuncio, CHAVE_ANUNCIO, CMD, descobrir },
 };

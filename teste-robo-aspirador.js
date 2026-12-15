@@ -10,7 +10,7 @@ const net = require('node:net');
 const dgram = require('node:dgram');
 
 const robo = require('./robo-aspirador');
-const { interpretar, comando } = require('./robo-comandos');
+const { interpretar, comando, tocar, tique, confirmacaoDigitada, _pendente, _reinicio, OPCOES } = require('./robo-comandos');
 const P = robo._protocolo;
 
 const CHAVE = 'abcdefghijklmnop';           // chave de mentira (16 bytes)
@@ -19,7 +19,8 @@ const COMODOS = [['Quarto', 3], ['Banheiro', 6], ['Lavação', 0], ['Corredor', 
 const TEMPOS = { conectar: 400, resposta: 400, retentar: 20, folga: 20, descoberta: 300, cacheDescoberta: 0, intervalo: 10, confirmaAcao: 200, inicioGeral: 200,
   enquete: 15, leitura: 600, respostaComodo: 200, autoInicio: 80, inicioPoll: 200, confirmarInicio: 20, entreTentativas: 20, aposErroEnvio: 20,
   pausaVolta: 200, assentar: 10, esperaBase: 2000, retornoBase: 2000, acordar: 400, falhaConfirma: 20, offline: 600, limiteComodo: 6000,
-  recarga: 3000, cheioGraca: 60, avisoRecarga: 1000, lembretePano: 5000, limitePano: 8000 };
+  recarga: 3000, cheioGraca: 60, avisoRecarga: 1000, lembretePano: 5000, limitePano: 8000,
+  semResposta: 150, avisoRepetido: 2000, avisosPorHora: 200, acompanhar: 15, limiteGeral: 6000 };
 
 /** Robô falso: estado em DPs, uma conexão TCP por vez, limpeza por cômodo que termina voltando à base. */
 function roboFalso({ limpezaMs = 60, voltaMs = 50, umaPorVez = true, device22 = false, avulso = false } = {}) {
@@ -102,6 +103,13 @@ function anunciar(porta, ip) {
   const t = setInterval(() => s.send(msg, porta, '127.0.0.1'), 30);
   return () => { clearInterval(t); s.close(); };
 }
+/** deps do robo-comandos com avisos e enquetes de mentira (registra o que sairia no WhatsApp). */
+function depsTeste(r, extra = {}) {
+  const d = { robo: r, avisos: [], enquetes: [], atrasoEnquete: 0, log: () => {}, ...extra };
+  d.avisar = async (t) => { d.avisos.push(t); return true; };
+  d.perguntar = async (titulo, opcoes) => { const id = 'enq-' + (d.enquetes.length + 1); d.enquetes.push({ id, titulo, opcoes }); return id; };
+  return d;
+}
 const esperarAte = async (f, ms = 5000) => { const fim = Date.now() + ms; while (Date.now() < fim) { if (await f()) return true; await new Promise((ok) => setTimeout(ok, 10)); } return false; };
 
 test('aspirador: quadro Tuya 3.3 (CRC, AES, cabeçalho "3.3") e o quadro curto de cômodos igual ao do app Tuya', () => {
@@ -149,6 +157,10 @@ test('aspirador: frases do dono viram plano na ordem certa, com passadas e troca
   const { permitido } = require('./catalogo-comandos');
   for (const c of ['aspirador', 'aspirador plano sala 3, corredor 2 pano 2', 'aspirador base', 'aspirador parar', 'aspirador continuar', 'aspirador agua media', 'aspirador comodos'])
     assert.equal(permitido(c), 'livre', c);
+  // a confirmação é só do dono: a IA não consegue mandar "confirmar aspirador" (nem pelo comando nem pelo catálogo)
+  for (const c of ['confirmar aspirador AB12', 'aspirador confirmar AB12', 'robo aspirador confirma AB12']) assert.equal(permitido(c), null, c);
+  assert.equal(interpretar('aspirador confirmar AB12').acao, 'confirmar-texto');
+  assert.match(require('./catalogo-comandos').TEXTO, /VOCÊ SÓ PROPÕE/);
 });
 
 test('aspirador: estado e ajustes pelo robô falso; IP novo pelo anúncio UDP é gravado', async () => {
@@ -217,7 +229,7 @@ test('aspirador: plano cômodo a cômodo, com passadas, pausa da volta, troca de
     assert.ok(await esperarAte(() => r.planoAtual().situacao === 'esperando-pano', 8000), 'parou para a troca de pano: ' + JSON.stringify(r.planoAtual().mensagens.slice(-3)));
     assert.deepEqual(f.comodosLimpos, [1, 1, 7], 'sala duas vezes e corredor, antes da troca');
     assert.ok(f.recebidos.some((d) => d['101'] === true), 'pausou a volta à base entre as passadas');
-    assert.ok(avisos.some((t) => /Troque o pano/.test(t)), 'avisou no WhatsApp para trocar o pano');
+    assert.ok(avisos.some((t) => /troque o pano/i.test(t)), 'avisou no WhatsApp para trocar o pano');
     await new Promise((ok) => setTimeout(ok, 100));
     assert.deepEqual(f.comodosLimpos, [1, 1, 7], 'espera o dono: não segue sozinho');
     assert.equal(r.continuar().ok, true);
@@ -237,7 +249,11 @@ test('aspirador: "para o robô" cancela o plano e para a limpeza; comando pelo t
   try {
     assert.match(await comando('aspirador', { robo: r }), /Carregado na base · bateria 100%/);
     assert.equal(await comando('saldo', { robo: r }), null, 'o que não é do aspirador passa adiante');
-    assert.match(await comando('aspirador plano sala 3, quarto', { robo: r }), /Plano do aspirador começou.*1\) Sala ×3 → 2\) Quarto ×1/);
+    const d = depsTeste(r);
+    const proposta = await comando('aspirador plano sala 3, quarto', d);
+    assert.match(proposta, /Confirme antes/);
+    await _pendente(r).enviandoEnquete;
+    assert.match(await tocar(OPCOES.SIM, d.enquetes[0].id, d), /Plano do aspirador começou.*1\) Sala ×3 → 2\) Quarto ×1/);
     assert.ok(await esperarAte(() => f.dps[5] === 'selectroom'), 'começou a limpar');
     const segundo = await r.plano([{ comodo: 'Quarto' }]);
     assert.equal(segundo.ok, false, 'não começa dois planos');
@@ -262,4 +278,219 @@ test('aspirador: cômodo desconhecido, robô fora da base e bateria baixa não c
     assert.match((await r.plano([{ comodo: 'sala' }])).texto, /na base ou parado/);
     assert.deepEqual(f.comodosLimpos, []);
   } finally { await f.fechar(); }
+});
+
+// ------------------------------------------------------------------ confirmação, avisos, reinício e riscos (15/12)
+test('aspirador: plano só anda depois do "Sim, executar"; avisos de começo, cômodo, fim com resumo', async () => {
+  const f = await roboFalso().iniciar();
+  const avisosRobo = [];
+  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS, avisar: async (t) => { avisosRobo.push(t); } });
+  const d = depsTeste(r);
+  try {
+    const t = await comando('aspirador plano sala 2, corredor pano 1 água média', d);
+    assert.match(t, /Confirme antes de eu mexer no robô/);
+    assert.match(t, /1\) Sala — 2 passadas/); assert.match(t, /2\) Corredor — 1 passada/);
+    assert.match(t, /Troca de pano: a cada 1 cômodo/);
+    assert.match(t, /Água: o robô usa a gravada em cada cômodo/); assert.match(t, /nível de água pedido \(média\) não vale/);
+    assert.match(t, /Bateria agora: 100%/);
+    await _pendente(r).enviandoEnquete;
+    assert.equal(d.enquetes.length, 1);
+    assert.deepEqual(d.enquetes[0].opcoes, [OPCOES.SIM, OPCOES.NAO]);
+    assert.ok(!f.recebidos.length, 'nada foi mandado ao robô antes da confirmação');
+    assert.equal(r.planoAtual(), null);
+    assert.equal(await tocar(OPCOES.SIM, 'outra-enquete', d), null, 'enquete de outro assunto passa adiante');
+    const ok = await tocar(OPCOES.SIM, d.enquetes[0].id, d);
+    assert.match(ok, /Confirmado .*Plano do aspirador começou/);
+    assert.ok(await esperarAte(() => r.planoAtual().situacao === 'esperando-pano', 8000));
+    assert.ok(avisosRobo.some((x) => /▶️ Começou Sala: cômodo 1 de 2, 2 passadas/.test(x)), avisosRobo.join(' | '));
+    assert.ok(avisosRobo.some((x) => /✅ Sala pronto/.test(x)));
+    assert.ok(avisosRobo.some((x) => /Estou esperando você: troque o pano/.test(x)));
+    r.continuar();
+    assert.ok(await esperarAte(() => r.planoAtual().situacao === 'concluido', 8000));
+    const fim = avisosRobo.find((x) => /🏁 Plano do aspirador concluído/.test(x));
+    assert.match(fim, /2 de 2 cômodos \(Sala ×2 ✅, Corredor ×1 ✅\) em \d+ min · bateria \d+%/);
+    assert.equal(new Set(avisosRobo).size, avisosRobo.length, 'nenhum aviso repetido');
+    assert.match(await tocar(OPCOES.SIM, d.enquetes[0].id, d), /já foi respondida.*Nada foi feito/, 'tocar de novo não repete o plano');
+  } finally { await r.cancelar(); await f.fechar(); }
+});
+
+test('aspirador: "Não", confirmação vencida e código digitado; Claude não confirma', async () => {
+  const f = await roboFalso().iniciar();
+  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS });
+  let relogio = Date.now();
+  const d = depsTeste(r, { agora: () => relogio, prazo: 60000 });
+  try {
+    await comando('aspirador base', d); await _pendente(r).enviandoEnquete;
+    assert.match(await tocar(OPCOES.NAO, d.enquetes[0].id, d), /não mexi no robô/);
+    assert.equal(_pendente(r), null);
+    // vencida: o tique avisa e o toque depois não executa
+    await comando('aspirador limpar tudo', d); await _pendente(r).enviandoEnquete;
+    relogio += 61000;
+    await tique(d);
+    assert.ok(d.avisos.some((x) => /venceu sem confirmação\. Nada foi feito/.test(x)), d.avisos.join(' | '));
+    assert.match(await tocar(OPCOES.SIM, d.enquetes[1].id, d), /venceu\. Nada foi feito/);
+    // o Claude só chega ao comando(): "aspirador confirmar" não executa
+    const p = await comando('aspirador localizar', d); await _pendente(r).enviandoEnquete;
+    const codigo = /código (\w{4})/.exec(p)[1];
+    assert.match(await comando('aspirador confirmar ' + codigo, d), /Nada foi executado/);
+    assert.equal(f.localizou, undefined);
+    assert.match(await confirmacaoDigitada('confirmar aspirador ZZZZ', d), /não confere/);
+    assert.match(await confirmacaoDigitada('confirmar aspirador ' + codigo.toLowerCase(), d), /Confirmado/);
+    assert.equal(f.localizou, true, 'digitado pelo dono com o código certo executa');
+    assert.ok(!f.recebidos.some((x) => x['3'] === 'chargego' || x['3'] === 'smart'), 'base e limpar tudo não foram executados');
+    // pausar e parar são imediatos; volume também (não mexe no robô)
+    assert.doesNotMatch(await comando('aspirador volume 40', d), /Confirme/);
+    assert.equal(f.dps[112], 40);
+  } finally { await f.fechar(); }
+});
+
+test('aspirador: robô ocupado na confirmação não perde o pedido; plano duplo é recusado', async () => {
+  const f = await roboFalso({ limpezaMs: 4000 }).iniciar();
+  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS });
+  const d = depsTeste(r);
+  const app = net.connect(f.porta, '127.0.0.1'); // o programa do notebook segurando a conexão
+  await new Promise((ok) => app.once('connect', ok));
+  try {
+    const t = await comando('aspirador plano sala', d); await _pendente(r).enviandoEnquete;
+    assert.match(t, /Não consegui ler o robô agora: .*notebook/);
+    const conexoes = f.conexoes;
+    const ocupado = await tocar(OPCOES.SIM, d.enquetes[0].id, d);
+    assert.match(ocupado, /Nada foi executado: .*notebook[\s\S]*continua valendo/);
+    assert.ok(f.conexoes - conexoes <= 3, 'não tentou em laço');
+    assert.ok(_pendente(r), 'o pedido continua guardado');
+    app.destroy(); await new Promise((ok) => setTimeout(ok, 50));
+    assert.match(await tocar(OPCOES.SIM, d.enquetes[0].id, d), /Plano do aspirador começou/);
+    assert.match(await comando('aspirador plano quarto', d), /Já há um plano do aspirador em andamento/);
+    const [a, b] = await Promise.all([r.plano([{ comodo: 'Quarto' }]), r.plano([{ comodo: 'Quarto' }])]);
+    assert.ok(!a.ok && !b.ok, 'com um plano andando, nenhum outro começa');
+    assert.match(await comando('aspirador parar', d), /cancelado/);
+    // dois pedidos simultâneos de plano: só um começa
+    await esperarAte(() => ['standby', 'charging', 'charge_done'].includes(f.dps[5]));
+    const [x, y] = await Promise.all([r.plano([{ comodo: 'Quarto' }]), r.plano([{ comodo: 'Sala' }])]);
+    assert.equal([x, y].filter((z) => z.ok).length, 1, JSON.stringify([x.texto, y.texto]));
+  } finally { app.destroy(); await r.cancelar(); await f.fechar(); }
+});
+
+test('aspirador: falha do robô vira aviso em português e o plano para', async () => {
+  const f = await roboFalso({ limpezaMs: 3000 }).iniciar();
+  const avisosRobo = [];
+  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS, avisar: async (t) => { avisosRobo.push(t); } });
+  try {
+    assert.equal((await r.plano([{ comodo: 'Sala' }, { comodo: 'Quarto' }])).ok, true);
+    assert.ok(await esperarAte(() => avisosRobo.some((x) => /▶️ Começou Sala/.test(x)), 5000), avisosRobo.join(' | '));
+    f.mudar({ 5: 'fault', 18: 4, 2: false });
+    assert.ok(await esperarAte(() => avisosRobo.some((x) => /^🤖 ⚠️ O robô informou uma falha/.test(x)), 5000), avisosRobo.join(' | '));
+    assert.equal(r.planoAtual().situacao, 'interrompido');
+    const fim = avisosRobo.find((x) => /⚠️ O robô informou uma falha em Sala: escova central travada/.test(x));
+    assert.ok(fim, avisosRobo.join(' | '));
+    assert.match(fim, /faltaram: Sala ×1, Quarto ×1/);
+    assert.deepEqual(f.comodosLimpos, [1], 'não seguiu para o próximo cômodo');
+    assert.match(robo.textoFalha(1 << 22), /código 4194304 \(desconhecido/);
+  } finally { await r.cancelar(); await f.fechar(); }
+});
+
+test('aspirador: a ponte reinicia no meio do plano: avisa, pergunta e só continua com o toque', async () => {
+  const f = await roboFalso({ limpezaMs: 400 }).iniciar();
+  const pasta = pastaRobo(f.porta);
+  const r1 = robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS });
+  try {
+    assert.equal((await r1.plano([{ comodo: 'Sala' }, { comodo: 'Quarto', passadas: 2 }])).ok, true);
+    assert.ok(await esperarAte(() => r1.planoAtual().itens[0].situacao === 'concluido' && r1.planoAtual().itens[1].situacao === 'limpando', 8000));
+    const gravado = fs.readFileSync(path.join(pasta, 'plano.json'), 'utf8');
+    assert.equal(JSON.parse(gravado).plano.situacao, 'rodando');
+    assert.ok(!gravado.includes(CHAVE), 'o plano gravado não tem a chave');
+    await r1.cancelar({ parar: false }); // a "ponte velha" some sem mexer no robô
+    fs.writeFileSync(path.join(pasta, 'plano.json'), gravado); // como estava quando caiu
+    await esperarAte(() => ['charging', 'charge_done'].includes(f.dps[5]));
+    const limposAntes = f.comodosLimpos.length, recebidosAntes = f.recebidos.length;
+    const r2 = robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS }); // a ponte subiu de novo
+    assert.deepEqual(r2.restantes(r2.planoSalvo()), [{ comodo: 'Quarto', passadas: 2 }]);
+    const d = depsTeste(r2);
+    await tique(d);
+    assert.match(d.avisos[0], /A ponte reiniciou no meio do plano do aspirador\. Agora o robô está (carregando|carregado)/);
+    assert.match(d.avisos[0], /Já feitos: Sala\.\nFaltam: Quarto ×2\./);
+    assert.deepEqual(d.enquetes[0].opcoes, [OPCOES.CONTINUAR, OPCOES.CANCELAR]);
+    await tique(d);
+    assert.equal(d.avisos.length, 1, 'pergunta uma vez só');
+    await new Promise((ok) => setTimeout(ok, 100));
+    assert.equal(f.comodosLimpos.length, limposAntes, 'não continuou sozinho');
+    assert.equal(f.recebidos.length, recebidosAntes, 'nenhum comando ao robô antes do toque');
+    assert.match(await tocar(OPCOES.CONTINUAR, d.enquetes[0].id, d), /Retomando o plano antigo.*1\) Quarto ×2/);
+    assert.ok(await esperarAte(() => r2.planoAtual() && r2.planoAtual().situacao === 'concluido', 8000));
+    assert.deepEqual(f.comodosLimpos.slice(limposAntes), [3, 3]);
+    assert.equal(r2.planoSalvo(), null);
+  } finally { await r1.cancelar(); await f.fechar(); }
+});
+
+test('aspirador: depois do reinício, "Cancelar o plano" para o robô que ficou limpando', async () => {
+  const f = await roboFalso({ limpezaMs: 5000 }).iniciar();
+  const pasta = pastaRobo(f.porta);
+  fs.writeFileSync(path.join(pasta, 'plano.json'), JSON.stringify({ versao: 1, plano: { id: 1, situacao: 'rodando', atual: 0, inicio: new Date().toISOString(), opcoes: { panoACada: 0, terminarNaBase: true },
+    itens: [{ comodo: 'Sala', id: 1, passadas: 1, feitas: 0, situacao: 'limpando' }], mensagens: [] } }));
+  f.mudar({ 3: 'selectroom', 5: 'selectroom', 2: true });
+  const r = robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS });
+  const d = depsTeste(r);
+  try {
+    await tique(d);
+    assert.match(d.avisos[0], /o robô está limpando cômodo/);
+    assert.match(await tocar(OPCOES.CANCELAR, d.enquetes[0].id, d), /Plano antigo do aspirador cancelado/);
+    assert.ok(f.recebidos.some((x) => x['2'] === false), 'mandou parar');
+    assert.equal(r.planoSalvo(), null);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(pasta, 'plano.json'), 'utf8')).plano.situacao, 'interrompido');
+  } finally { await f.fechar(); }
+});
+
+test('aspirador: robo.json com BOM funciona; com defeito, nenhuma mensagem, log ou erro mostra a chave', async () => {
+  const f = await roboFalso().iniciar();
+  try {
+    const pasta = pastaRobo(f.porta); // já grava com BOM
+    assert.equal((await robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS }).estado()).ok, true, 'BOM no começo do arquivo não atrapalha');
+    const logs = [];
+    fs.writeFileSync(path.join(pasta, 'robo.json'), '﻿{"ip":"127.0.0.1","porta":' + f.porta + ',"id":"' + ID + '","chave":"' + CHAVE + '",,}');
+    const r = robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS, log: (t) => logs.push(t) });
+    const e = await r.estado();
+    assert.equal(e.ok, false); assert.equal(e.motivo, 'config-invalida');
+    const resposta = await comando('aspirador', depsTeste(r));
+    assert.match(resposta, /com defeito/);
+    const tudo = JSON.stringify([e, resposta, logs, r.problemaConfig()]);
+    assert.ok(!tudo.includes(CHAVE), 'a chave não aparece: ' + tudo);
+    // chave curta demais: também "com defeito", sem repetir o conteúdo
+    fs.writeFileSync(path.join(pasta, 'robo.json'), JSON.stringify({ ip: '127.0.0.1', id: ID, chave: 'curta' }));
+    assert.ok(!JSON.stringify(await r.estado()).includes('curta'));
+    // redigir: tira a chave conhecida e campos "chave"/"key" de qualquer texto
+    await robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS }).estado(); // aprende a chave
+    assert.ok(!robo.redigir(`erro: ${CHAVE}`).includes(CHAVE));
+    assert.ok(!robo.redigir('{"local_key":"zzzz1234"}').includes('zzzz1234'));
+    assert.ok(!robo.redigir('chave=qwerty987').includes('qwerty987'));
+  } finally { await f.fechar(); }
+});
+
+test('aspirador: "limpar tudo" confirmado é acompanhado até o fim e avisa', async () => {
+  const f = await roboFalso({ limpezaMs: 1500, voltaMs: 100 }).iniciar();
+  const avisosRobo = [];
+  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS, avisar: async (t) => { avisosRobo.push(t); } });
+  const d = depsTeste(r);
+  try {
+    assert.match(await comando('aspirador limpar tudo', d), /Limpar a casa toda/);
+    await _pendente(r).enviandoEnquete;
+    assert.match(await tocar(OPCOES.SIM, d.enquetes[0].id, d), /Limpeza geral iniciada/);
+    assert.ok(await esperarAte(() => avisosRobo.some((x) => /🏁 A limpeza geral terminou/.test(x)), 5000), avisosRobo.join(' | '));
+    assert.equal(r.acompanhando(), false);
+  } finally { r.pararAcompanhamento(); await f.fechar(); }
+});
+
+test('aspirador: robô some no meio do cômodo: um aviso só, e o plano para depois do limite', async () => {
+  const f = await roboFalso({ limpezaMs: 5000 }).iniciar();
+  const avisosRobo = [];
+  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS, avisar: async (t) => { avisosRobo.push(t); } });
+  try {
+    assert.equal((await r.plano([{ comodo: 'Sala' }])).ok, true);
+    assert.ok(await esperarAte(() => f.dps[5] === 'selectroom'));
+    const app = net.connect(f.porta, '127.0.0.1'); await new Promise((ok) => app.once('connect', ok)); // notebook pega o robô
+    try {
+      assert.ok(await esperarAte(() => avisosRobo.some((x) => /Perdi a conexão/.test(x)), 8000), JSON.stringify(r.planoAtual().mensagens.slice(-3)));
+    } finally { app.destroy(); }
+    assert.equal(avisosRobo.filter((x) => /sem resposta do robô/.test(x)).length, 1, avisosRobo.join(' | '));
+    assert.ok(avisosRobo.some((x) => /Perdi a conexão com o robô durante Sala \(robô ocupado/.test(x)), avisosRobo.join(' | '));
+  } finally { await r.cancelar(); await f.fechar(); }
 });
