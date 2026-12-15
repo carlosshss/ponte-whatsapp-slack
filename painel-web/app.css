@@ -312,6 +312,8 @@ select:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
 .dinheiro-painel .paginas + .secao > h2 { margin-bottom: 14px; }
 .dinheiro-resumo { display: grid; align-items: start; gap: 15px; }
 .dinheiro-resumo > .cartao, .dinheiro-prioridades > .cartao { margin: 0; }
+.dinheiro-prioridades { display: grid; align-content: start; gap: 15px; min-width: 0; }
+.dinheiro-prioridades > .dinheiro-pendencias { margin-top: 0; }
 .dinheiro-agora { background: var(--realce); }
 .dinheiro-agora > .suave { color: var(--tinta); font-weight: 650; }
 .dinheiro-agora > .g.livre { font-size: clamp(1.9rem, 4.6vw, 2.8rem); overflow-wrap: anywhere; line-height: 1.14; margin: 7px 0 4px; }
