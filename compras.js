@@ -141,7 +141,7 @@ const rotuloPedido = (s) => ({
   expirado: 'Revisão vencida', cancelado: 'Revisão cancelada',
 })[s] || s;
 
-function criarCompras({ base = null, estado, salvarEstado, mercado, extras, contas, google = null, sessaoLoja = () => null, agora = Date.now, navegador = undefined, enquete = null, atrasoEnquete = 6000, avisar = null }) {
+function criarCompras({ base = null, estado, salvarEstado, mercado, extras, contas, google = null, sessaoLoja = () => null, agora = Date.now, navegador = undefined, enquete = null, atrasoEnquete = 6000, intervaloEnquete = 1500, avisar = null }) {
   const catalogo = base ? require('./compras-mercado-livre').criarCatalogoMercadoLivre({ base, agora }) : null;
   const comparacoes = new Map();
   // O serviço de compras é o único dono deste pool; Chromium só abre por pedido explícito.
@@ -974,53 +974,52 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     + (o.entrega ? ', ' + o.entrega : '') + (o.freteCondicao ? ' — ' + o.freteCondicao : '');
   const semOfertaAmazon = (a) => 'não achei na Amazon' + (a.motivo ? ' (' + String(a.motivo).replaceAll('_', ' ') + ')' : ' um produto que seja exatamente isso');
 
-  /** Depois do resultado, uma enquete de seleção múltipla: o dono marca o que quer e toca em "🛒 Pôr os marcados no carrinho". */
+  /** Depois do resultado: UMA enquete por item com até 3 ofertas (1ª, 2ª e 3ª mais baratas dentro do que foi pedido) + "Pedir alteração".
+   *  Tocar numa oferta já põe no carrinho; item sem oferta recebe um cartão "não achei". */
   const escolhas = new Map(); let seqEscolha = 0;
-  const ROTULO_PORTA = '🛒 Pôr os marcados no carrinho';
+  const ROTULO_ALTERAR = '✏️ Pedir alteração deste item';
   function oferecerEscolha(achados, origem) {
     if (typeof enquete !== 'function' || !String(origem || '').startsWith('avisos:') || typeof nav?.adicionarAoCarrinho !== 'function') return;
-    const bons = achados.filter((a) => a.ofertas[0] && !a.somenteKit && a.ofertas[0].url);
-    if (!bons.length) return;
     for (const [k, v] of escolhas) if (Date.now() - v.criado > 3 * 3600000) escolhas.delete(k);
-    // por item: até 3 ofertas de marcas diferentes (a marca está no nome do anúncio); se só achou uma, só ela. As do mesmo item ficam juntas na mesma enquete.
-    const marcaDe = (o) => normalizar(String(o.nome || '')).split(/\s+/).slice(0, 2).join(' ');
-    const alternativas = (a) => { const vistas = new Set(), r = []; for (const o of a.ofertas) { if (!o.url) continue; const m = marcaDe(o); if (vistas.has(m)) continue; vistas.add(m); r.push(o); if (r.length >= 3) break; } return r; };
-    const partes = []; let atual = [], usadas = 0;
-    for (const a of bons) { const alts = alternativas(a); if (usadas + alts.length > 11 && atual.length) { partes.push(atual); atual = []; usadas = 0; } atual.push({ a, alts }); usadas += alts.length; }
-    if (atual.length) partes.push(atual);
-    const polls = partes.map((parte, c) => {
-      const id = (++seqEscolha).toString(36), itens = new Map();
-      for (const { a, alts } of parte) {
-        for (const o of alts) {
-          const preco = ' — ' + dinheiro(o.preco), cab = a.termo.slice(0, 22) + ': ';
-          let rot = (cab + String(o.nome || a.termo).replace(/\s+/g, ' ').trim().slice(0, 98 - cab.length - preco.length)).trim() + preco;
-          if (itens.has(rot)) rot += ' (' + (itens.size + 1) + ')';
-          itens.set(rot, { termo: a.termo, qtd: a.qtd || 1, o });
-        }
+    const emUso = (rot) => [...escolhas.values()].some((p) => p.itens.has(rot) || p.alterar === rot);
+    const passos = [];
+    for (const a of achados) {
+      const vistas = new Set(), tres = [];
+      if (!a.somenteKit) for (const o of a.ofertas) { if (!o.url || vistas.has(o.url)) continue; vistas.add(o.url); tres.push(o); if (tres.length >= 3) break; }
+      if (!tres.length) {
+        passos.push({ cartao: '❌ *' + a.termo + '*: ' + (a.somenteKit ? 'só achei kit/pacote com várias unidades, não pus como opção' : semOfertaAmazon(a)) + '. Se quiser, me diga outro jeito de pesquisar (marca, tamanho, outra palavra) que eu tento de novo.' });
+        continue;
       }
-      const confirmar = ROTULO_PORTA + ' (#' + id + ')';
-      escolhas.set(id, { itens, confirmar, criado: Date.now(), usado: false });
-      return { titulo: 'Amazon' + (partes.length > 1 ? ' ' + (c + 1) + '/' + partes.length : '') + ': marque o que ponho no carrinho e toque em "Pôr os marcados"', opcoes: [...itens.keys(), confirmar] };
-    });
-    setTimeout(async () => { for (const p of polls) { try { await enquete(p.titulo, p.opcoes, { multipla: true }); } catch { /* sem enquete: o texto já tem tudo */ } } }, atrasoEnquete);
-  }
-  /** Voto numa enquete de seleção: undefined = não é daqui; null = marcação sem resposta; texto = executou. */
-  async function tocarEscolha(escolhidas) {
-    const marcadas = new Set(escolhidas || []);
-    const todas = [...escolhas.values()];
-    const confirmada = todas.reverse().find((p) => marcadas.has(p.confirmar));
-    if (!confirmada) {
-      if ([...escolhas.values()].some((p) => [...marcadas].some((l) => p.itens.has(l)))) return null;
-      const porta = [...marcadas].find((l) => l.startsWith(ROTULO_PORTA));
-      return porta ? 'Essa escolha de itens expirou (a ponte reiniciou ou passou muito tempo). Peça a pesquisa de novo. Nada foi alterado.' : undefined;
+      const id = (++seqEscolha).toString(36), itens = new Map();
+      tres.forEach((o, i) => {
+        let rot = (i + 1) + 'º · ' + String(o.nome || a.termo).replace(/\s+/g, ' ').trim().slice(0, 70) + ' — ' + dinheiro(o.preco);
+        while (emUso(rot) || itens.has(rot)) rot += ' ·';
+        itens.set(rot, { termo: a.termo, qtd: a.qtd || 1, o });
+      });
+      const alterar = ROTULO_ALTERAR + ' (#' + id + ')';
+      escolhas.set(id, { itens, alterar, termo: a.termo, criado: Date.now(), usado: false });
+      passos.push({ titulo: 'Amazon — ' + a.termo + ': toque na opção para pôr no carrinho', opcoes: [...itens.keys(), alterar] });
     }
-    const todasMarcadas = [...confirmada.itens.entries()].filter(([l]) => marcadas.has(l)).map(([, v]) => v);
-    const lista = [], ignorados = [], jaTem = new Set();
-    for (const v of todasMarcadas) { if (jaTem.has(v.termo)) { ignorados.push(v); continue; } jaTem.add(v.termo); lista.push(v); }
-    if (!lista.length) return 'Você tocou em "Pôr os marcados", mas não marcou nenhum item. Marque os itens e toque de novo. Nada foi alterado.';
-    if (confirmada.usado) return '👍 Esses itens já foram tratados. Peça a pesquisa de novo se quiser outra rodada.';
-    confirmada.usado = true;
-    return adicionarEscolhidos(lista.slice(0, 8), lista.length - Math.min(8, lista.length), ignorados);
+    setTimeout(async () => {
+      for (const p of passos) {
+        try { if (p.cartao) { if (typeof avisar === 'function') await avisar(origem, p.cartao); } else await enquete(p.titulo, p.opcoes, null); } catch { /* sem enquete: o texto já tem tudo */ }
+        await new Promise((r) => setTimeout(r, intervaloEnquete));
+      }
+    }, atrasoEnquete);
+  }
+  /** Toque numa enquete de item: undefined = não é daqui; texto = executou (ou explicou). */
+  async function tocarEscolha(escolhidas) {
+    const lista = [...escolhas.values()].reverse(), toque = (escolhidas || [])[0];
+    if (!toque) return undefined;
+    const poll = lista.find((p) => p.itens.has(toque) || p.alterar === toque);
+    if (!poll) return String(toque).startsWith('✏️ Pedir alteração deste item') ? 'Essa enquete expirou (a ponte reiniciou ou passou muito tempo). Peça a pesquisa de novo. Nada foi alterado.' : undefined;
+    if (poll.alterar === toque) return '✏️ Certo, *' + poll.termo + '*: me diga o que mudar (marca, tamanho, preço máximo ou outra palavra). Por exemplo: "mais barato amazon ' + poll.termo + ' marca Camil". Nada foi colocado no carrinho.';
+    if (poll.usado) return '👍 *' + poll.termo + '* já foi tratado. Se quiser outra opção, peça de novo a pesquisa desse item.';
+    poll.usado = true;
+    const v = poll.itens.get(toque);
+    const r = await adicionarEscolhidos([v], 0, []);
+    if (/^⚠️/m.test(r) && !/^✅/m.test(r)) poll.usado = false;
+    return r;
   }
   async function adicionarEscolhidos(lista, sobraram, ignorados = []) {
     const contar = async () => { try { const r = await nav.lerCarrinho('amazon'); return r?.bloqueio ? null : (Number.isFinite(r?.itens) ? r.itens : null); } catch { return null; } };
@@ -1039,7 +1038,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       if (lido && lido.lido) { const faltam = asins.filter((id) => !lido.presentes.includes(id)); conferido = faltam.length ? 'Conferi o carrinho: ' + lido.presentes.length + ' de ' + asins.length + ' apareceram. Não vi: ' + faltam.map((id) => 'https://www.amazon.com.br/dp/' + id).join(' ') : 'Conferi o carrinho da Amazon: todos os ' + asins.length + ' apareceram lá.'; }
       else conferido = antes !== null && depois !== null && depois - antes >= enviados ? 'Conferi no carrinho: ' + antes + ' → ' + depois + ' itens.' : 'Cliquei em adicionar, mas não consegui conferir o carrinho agora; abra o link e veja.';
     }
-    return ['*Amazon — carrinho (itens que você marcou)*', ...linhas, ignorados.length ? 'Você marcou mais de uma marca para o mesmo item; pus só a primeira de cada. Não pus: ' + ignorados.map((v) => v.termo + ' (' + String(v.o.nome || '').slice(0, 40) + ')').join('; ') + '.' : '', sobraram > 0 ? 'Ficaram ' + sobraram + ' item(ns) de fora (máximo 8 por vez). Marque-os numa nova pesquisa.' : '', conferido, 'Carrinho: ' + (LOJAS.amazon?.carrinho || 'https://www.amazon.com.br/gp/cart/view.html'), 'Não finalizei nem comprei nada: o pagamento é com você.'].filter(Boolean).join('\n');
+    return ['*Amazon — carrinho*', ...linhas, ignorados.length ? 'Você marcou mais de uma marca para o mesmo item; pus só a primeira de cada. Não pus: ' + ignorados.map((v) => v.termo + ' (' + String(v.o.nome || '').slice(0, 40) + ')').join('; ') + '.' : '', sobraram > 0 ? 'Ficaram ' + sobraram + ' item(ns) de fora (máximo 8 por vez). Marque-os numa nova pesquisa.' : '', conferido, 'Carrinho: ' + (LOJAS.amazon?.carrinho || 'https://www.amazon.com.br/gp/cart/view.html'), 'Não finalizei nem comprei nada: o pagamento é com você.'].filter(Boolean).join('\n');
   }
   /** Avisa o dono (só no número de avisos) que a pesquisa começou, com o tempo aproximado. */
   const avisarInicio = (origem, texto) => { if (typeof avisar === 'function' && String(origem || '').startsWith('avisos:')) Promise.resolve().then(() => avisar(origem, texto)).catch(() => {}); };

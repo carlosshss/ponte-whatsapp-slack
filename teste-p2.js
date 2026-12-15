@@ -1546,34 +1546,6 @@ test('P3 R09: inventário e leitura de cupons não autorizam mutações',()=>{
   assert.throws(()=>configurarRevisado('amazon',LOJAS.amazon,{...registro,habilitar:{...registro.habilitar,aplicarCupom:true}}),/Perfil revisado incompleto/);
 });
 
-test('Amazon: depois do "mais barato", enquete de seleção múltipla; marcar não faz nada, "Pôr os marcados" adiciona só os marcados (uma vez)', async () => {
-  const { criarCompras } = require('./compras');
-  const adicionados = []; const enquetes = []; let noCarrinho = 0;
-  const nav = {
-    async pesquisar(loja, q) { const id = /arroz/.test(q) ? 'ARROZ001' : 'FEIJAO01'; return { loja, bloqueio: null, ofertas: [{ loja, titulo: (/arroz/.test(q) ? 'Arroz Tio João 1kg' : 'Feijão Camil 1kg'), preco: /arroz/.test(q) ? 700 : 900, frete: 0, link: 'https://www.amazon.com.br/dp/B0' + id }] }; },
-    async adicionarAoCarrinho(loja, link) { adicionados.push(link); noCarrinho++; return { loja, ok: true, bloqueio: null }; },
-    async lerCarrinho() { return { loja: 'amazon', bloqueio: null, itens: noCarrinho }; },
-    async conferirNoCarrinho(loja, ids) { return { loja, lido: true, presentes: ids }; },
-  };
-  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav, atrasoEnquete: 5, enquete: async (t, o, opts) => { enquetes.push({ t, o, opts }); return true; } });
-  assert.equal(await c.comandoAoVivo('x', 'mais barato amazon arroz 1kg; feijão 1kg', 'meu:t').then(() => enquetes.length), 0, 'fora do número de avisos não manda enquete');
-  const texto = await c.comandoAoVivo('x', 'mais barato amazon arroz 1kg; feijão 1kg', 'avisos:abc');
-  assert.match(texto, /Arroz Tio João/);
-  await new Promise((r) => setTimeout(r, 60));
-  assert.equal(enquetes.length, 1); assert.equal(enquetes[0].opts.multipla, true);
-  const [arroz, feijao, porta] = enquetes[0].o;
-  assert.match(arroz, /arroz 1kg: Arroz Tio João 1kg — R\$/); assert.match(porta, /^🛒 Pôr os marcados no carrinho \(#/);
-  assert.equal(await c.tocarEscolha([arroz]), null, 'só marcar não responde');
-  assert.equal(await c.tocarEscolha(['outra coisa']), undefined, 'enquete de outra coisa passa adiante');
-  assert.match(await c.tocarEscolha([porta]), /não marcou nenhum item/);
-  const r = await c.tocarEscolha([arroz, porta]);
-  assert.match(r, /✅ \*arroz 1kg\*/); assert.doesNotMatch(r, /feij/i); assert.match(r, /todos os 1 apareceram/);
-  assert.deepEqual(adicionados, ['https://www.amazon.com.br/dp/B0ARROZ001']);
-  assert.match(await c.tocarEscolha([arroz, feijao, porta]), /já foram tratados/);
-  assert.equal(adicionados.length, 1, 'não repete');
-  assert.match(await c.tocarEscolha(['🛒 Pôr os marcados no carrinho (#zz)']), /expirou/);
-});
-
 test('Amazon pelo número de avisos: avisa que começou a pesquisar (com tempo) e que está pondo no carrinho', async () => {
   const { criarCompras } = require('./compras');
   const avisos = [];
@@ -1588,24 +1560,35 @@ test('Amazon pelo número de avisos: avisa que começou a pesquisar (com tempo) 
   assert.equal(avisos.length, 2, 'fora do número de avisos não avisa por aqui');
 });
 
-test('Amazon: a enquete de seleção traz a marca/nome do produto e até 3 marcas por item quando achou mais de uma; marcar duas do mesmo item põe só a primeira', async () => {
+
+test('Amazon: uma enquete por item com até 3 ofertas + "Pedir alteração"; tocar já põe no carrinho; item sem oferta recebe cartão "não achei"', async () => {
   const { criarCompras } = require('./compras');
-  const adicionados = []; const enquetes = [];
+  const adicionados = [], enquetes = [], cartoes = [];
   const nav = {
     async pesquisar(loja, q) { const ok = (n, p, id) => ({ loja, titulo: n, preco: p, frete: 0, link: 'https://www.amazon.com.br/dp/B0' + id });
       if (/arroz/.test(q)) return { loja, bloqueio: null, ofertas: [ok('Arroz Tio João Tipo 1 1kg', 600, 'ARROZ001'), ok('Arroz Camil Tipo 1 1kg', 650, 'ARROZ002'), ok('Arroz Prato Fino 1kg', 700, 'ARROZ003'), ok('Arroz Namorado 1kg', 800, 'ARROZ004')] };
-      return { loja, bloqueio: null, ofertas: [ok('Feijão Camil Carioca 1kg', 900, 'FEIJAO01')] }; },
+      if (/feijao/.test(q)) return { loja, bloqueio: null, ofertas: [ok('Feijão Camil Carioca 1kg', 900, 'FEIJAO01')] };
+      return { loja, bloqueio: null, ofertas: [] }; },
     async adicionarAoCarrinho(l, link) { adicionados.push(link); return { ok: true, bloqueio: null }; },
     async lerCarrinho() { return { itens: adicionados.length, bloqueio: null }; }, async conferirNoCarrinho(l, ids) { return { lido: true, presentes: ids }; },
   };
-  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav, atrasoEnquete: 5, enquete: async (t, o, opts) => { enquetes.push(o); return true; } });
-  const txt = await c.comandoAoVivo('x', 'mais barato amazon arroz 1kg; feijão 1kg', 'avisos:abc');
-  await new Promise((r) => setTimeout(r, 60));
-  const o = enquetes[0];
-
-  assert.equal(o.length, 5, '3 marcas de arroz + 1 de feijão + botão'); assert.ok(o.every((x) => x.length <= 100));
-  assert.match(o[0], /Tio João/); assert.match(o[1], /Camil/); assert.match(o[2], /Prato Fino/); assert.doesNotMatch(o.join(), /Namorado/); assert.match(o[3], /Feijão Camil/);
-  const r = await c.tocarEscolha([o[1], o[2], o[3], o[4]]);
-  assert.deepEqual(adicionados, ['https://www.amazon.com.br/dp/B0ARROZ002', 'https://www.amazon.com.br/dp/B0FEIJAO01']);
-  assert.match(r, /só a primeira de cada/); assert.match(r, /Prato Fino/);
+  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav, atrasoEnquete: 5, intervaloEnquete: 1,
+    enquete: async (t, o, opts) => { enquetes.push({ t, o, opts }); return true; }, avisar: async (orig, txt) => { cartoes.push(txt); return true; } });
+  assert.equal(await c.comandoAoVivo('x', 'mais barato amazon arroz 1kg', 'meu:t').then(() => enquetes.length), 0, 'fora do número de avisos não manda enquete');
+  await c.comandoAoVivo('x', 'mais barato amazon arroz 1kg; feijão 1kg; ketchup 1kg', 'avisos:abc');
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(enquetes.length, 2, 'uma enquete por item achado');
+  assert.ok(!enquetes[0].opts, 'seleção única: tocar já age');
+  const [arroz, feijao] = [enquetes[0].o, enquetes[1].o];
+  assert.equal(arroz.length, 4, '3 ofertas + alterar'); assert.match(arroz[0], /^1.{1,6}Arroz Tio João.*R\$\s6,00/); assert.match(arroz[1], /^2.{1,6}Arroz Camil/); assert.match(arroz[2], /^3.{1,6}Arroz Prato Fino/);
+  assert.doesNotMatch(arroz.join(), /Namorado/); assert.match(arroz[3], /Pedir alteração/); assert.ok(arroz.every((x) => x.length <= 100));
+  assert.equal(feijao.length, 2, 'só 1 oferta disponível + alterar'); assert.match(feijao[0], /Feijão Camil/);
+  assert.ok(cartoes.some((t) => /ketchup 1kg/.test(t) && /não achei/.test(t)), 'cartão do que não achou');
+  assert.equal(await c.tocarEscolha(['outra coisa']), undefined);
+  assert.match(await c.tocarEscolha([arroz[3]]), /me diga o que mudar/); assert.equal(adicionados.length, 0, 'alterar não põe nada');
+  const r = await c.tocarEscolha([arroz[1]]);
+  assert.match(r, /✅ \*arroz 1kg\*/); assert.match(r, /Camil/); assert.deepEqual(adicionados, ['https://www.amazon.com.br/dp/B0ARROZ002']);
+  assert.match(await c.tocarEscolha([arroz[0]]), /já foi tratado/); assert.equal(adicionados.length, 1, 'não repete');
+  assert.match(await c.tocarEscolha([feijao[0]]), /✅ \*feijao 1kg\*/); assert.equal(adicionados.length, 2);
+  assert.match(await c.tocarEscolha(['✏️ Pedir alteração deste item (#zz)']), /expirou/);
 });
