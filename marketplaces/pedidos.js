@@ -11,7 +11,9 @@ const status={
   'em preparacao':'processing','preparando pedido':'processing','enviado':'shipped','em transito':'shipped',
   'saiu para entrega':'shipped','entregue':'delivered','pedido entregue':'delivered',
   'cancelado':'cancelled','pedido cancelado':'cancelled','aguardando pagamento':'pending',
-  'pagamento aprovado':'approved','reembolsado':'refunded','devolvido':'returned',
+  'pagamento aprovado':'approved','reembolsado':'refunded','reembolso concluido':'refunded','devolvido':'returned',
+  'devolucao solicitada':'return_requested','devolucao em andamento':'return_requested','reembolso solicitado':'refund_pending','reembolso em processamento':'refund_pending',
+  'pagamento recusado':'rejected','pagamento pendente':'pending','pedido em separacao':'processing',
 };
 function normalizarPedido(linhas,numero,em=Date.now()){
   if(!numeroValido(numero)||!Array.isArray(linhas)||linhas.length>100)return null;
@@ -21,6 +23,7 @@ function normalizarPedido(linhas,numero,em=Date.now()){
   const rastreio=typeof l.rastreio==='string'&&/^[A-Z0-9-]{5,40}$/i.test(l.rastreio.trim())?l.rastreio.trim().toUpperCase():null;
   if(!situacao&&!envio&&!pagamento&&!rastreio)return null;
   return {situacao,envio:['shipped','delivered','returned'].includes(envio)?envio:['shipped','delivered','returned'].includes(situacao)?situacao:null,
-    pagamentos:['approved','pending','refunded'].includes(pagamento)?[pagamento]:[],rastreio,em,fonte:'navegador'};
+    pagamentos:['approved','pending','refunded','rejected'].includes(pagamento)?[pagamento]:situacao==='refunded'?['refunded']:[],rastreio,em,fonte:'navegador',
+    devolucao:['return_requested','returned','refund_pending','refunded'].includes(situacao)?situacao:null};
 }
 module.exports={validarContrato,numeroValido,normalizarPedido};
