@@ -1321,15 +1321,15 @@ async function consultarCarrinhoExterno(loja) {
   if (csrf === token) recarregarTelaCompras();
 }
 
-let leituraCondicoesP3=null, leituraPosCompraP3=null, checkoutP3=null;
+let leituraCondicoesP3=null, leituraPosCompraP3=null, checkoutP3=null, leituraCuponsP3=null;
 async function consultarP3(tipo,loja,pedido){
   const token=csrf, r={token,loja,pedido,carregando:true};
-  const atual=()=>tipo==='condicoes'?leituraCondicoesP3:tipo==='pos'?leituraPosCompraP3:checkoutP3;
-  const set=v=>{if(tipo==='condicoes')leituraCondicoesP3=v;else if(tipo==='pos')leituraPosCompraP3=v;else checkoutP3=v;};
+  const atual=()=>tipo==='condicoes'?leituraCondicoesP3:tipo==='pos'?leituraPosCompraP3:tipo==='cupons'?leituraCuponsP3:checkoutP3;
+  const set=v=>{if(tipo==='condicoes')leituraCondicoesP3=v;else if(tipo==='pos')leituraPosCompraP3=v;else if(tipo==='cupons')leituraCuponsP3=v;else checkoutP3=v;};
   if(atual()?.token===token&&atual()?.carregando)return;
   set(r);recarregarTelaCompras();
   try{
-    const v=await api('/api/compras/'+({condicoes:'condicoes-externas',pos:'pos-compra',checkout:'checkout-assistido'}[tipo]),tipo==='pos'?null:{loja,...(pedido?{pedido}:{})},105000);
+    const v=await api('/api/compras/'+({condicoes:'condicoes-externas',pos:'pos-compra',checkout:'checkout-assistido',cupons:'cupons-externos'}[tipo]),tipo==='pos'?null:{loja,...(pedido?{pedido}:{})},105000);
     if(csrf===token&&atual()===r)set({...r,...v,carregando:false});
   }catch(e){if(csrf===token&&atual()===r){if(e.status===401)abrirLogin('Sua sessão expirou.');else set({...r,carregando:false,erro:e.message});}}
   if(csrf===token)recarregarTelaCompras();
@@ -1389,6 +1389,7 @@ function carrinhosExternos(c) {
   const r = leituraCarrinhoExterno?.token === csrf ? leituraCarrinhoExterno : null;
   const lojas = c.capacidade.filter(l => ['mercadoLivre','amazon','shopee'].includes(l.id));
   const cond=leituraCondicoesP3?.token===csrf?leituraCondicoesP3:null;
+  const cupons=leituraCuponsP3?.token===csrf?leituraCuponsP3:null;
   const ed=planoEdicaoP3?.token===csrf?planoEdicaoP3:null;
   const podeEditar=lojas.find(l=>l.id===r?.loja)?.edicaoHomologada&&!lojas.find(l=>l.id===r?.loja)?.sincronizacaoPendente;
   return dobra('carrinhos-externos', 'Carrinhos nas lojas',
@@ -1412,7 +1413,10 @@ function carrinhosExternos(c) {
       r.link ? linkExterno(r.link,'Abrir carrinho na loja','bt') : null) : null,
     el('div',{class:'botoes'},lojas.map(l=>el('button',{type:'button',disabled:cond?.carregando||null,onclick:()=>consultarP3('condicoes',l.id)},'Condições '+l.nome))),
     cond?.carregando?vazio('Consultando condições…'):null,cond?.erro?vazio(cond.erro):null,cond?.texto?vazio(cond.texto):null,
-    cond?.resumo?el('div',{},...Object.entries({subtotal:'Subtotal',frete:'Frete',taxas:'Taxas',desconto:'Desconto',total:'Total exibido',cashback:'Cashback posterior'}).map(([k,n])=>vazio(n+': '+(cond.resumo[k]==null?'Não confirmado':reais(cond.resumo[k]/100))))):null);
+    cond?.resumo?el('div',{},...Object.entries({subtotal:'Subtotal',frete:'Frete',taxas:'Taxas',desconto:'Desconto',total:'Total exibido',cashback:'Cashback posterior'}).map(([k,n])=>vazio(n+': '+(cond.resumo[k]==null?'Não confirmado':reais(cond.resumo[k]/100))))):null,
+    el('div',{class:'botoes'},lojas.map(l=>el('button',{type:'button',disabled:cupons?.carregando||null,onclick:()=>consultarP3('cupons',l.id)},'Consultar cupons '+l.nome))),
+    cupons?.carregando?vazio('Consultando cupons…'):null,cupons?.erro?vazio(cupons.erro):null,cupons?.texto?vazio(cupons.texto):null,
+    Array.isArray(cupons?.cupons)?(cupons.cupons.length?lista(cupons.cupons.map(c=>el('article',{class:'item'},el('strong',{},c.codigo),vazio(c.descricao),c.validade?vazio(c.validade):null,c.condicoes?vazio(c.condicoes):null,vazio('Elegibilidade a confirmar na loja.')))):vazio('Nenhum cupom identificado nesta leitura.')):null);
 }
 
 function sugestoesDoGmail(loja, fazer) {
