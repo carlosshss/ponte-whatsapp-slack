@@ -15,7 +15,7 @@ const { extrairOfertas } = require('./extrair');
 const pedidosLoja=require('./pedidos');
 const cuponsLoja=require('./cupons');
 const {cepValido,extrairFrete,validarContratoResumo,normalizarResumo,validarContratoFrete,normalizarFreteDinamico,normalizarPagamento}=require('./condicoes');
-const { validarContrato, normalizarLinhas, assinaturaLinhas } = require('./inventario');
+const { validarContrato, normalizarLinhas, assinaturaLinhas, validarContratoAnuncio, normalizarAnuncio } = require('./inventario');
 const sessao = require('./sessao');
 const { normalizarOferta, idExterno } = require('../compras-normalizacao');
 
@@ -120,6 +120,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       definirQuantidade: (sel, qtd) => { sinal.throwIfAborted(); return p.definirQuantidade(sel, qtd); },
       contar: (sel) => p.contar(sel),
       lerInventario: p.lerInventario ? (spec,loja) => p.lerInventario(spec,loja) : null,
+      lerIdentidadeAnuncio: p.lerIdentidadeAnuncio ? spec=>p.lerIdentidadeAnuncio(spec) : null,
       mapearInventario: p.mapearInventario ? (sel) => p.mapearInventario(sel) : null,
       lerResumo: p.lerResumo ? (spec) => p.lerResumo(spec) : null,
       lerCupons: p.lerCupons ? spec=>p.lerCupons(spec) : null,
@@ -179,7 +180,27 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
         try { const i = idExterno(new URL(v.link, link).href); return i?.loja === loja && i.id === id.id; } catch { return false; }
       });
       if (!o) return { loja, bloqueio: null, anuncio: null };
+      const cfg=LOJAS[loja];
+      if(cfg.homologado===true&&validarContratoAnuncio(cfg.anuncioExato)&&p.lerIdentidadeAnuncio){
+        const a=normalizarAnuncio(loja,await p.url(),await p.lerIdentidadeAnuncio(cfg.anuncioExato),cfg.anuncioExato);
+        if(!a||a.id!==id.id)return {loja,bloqueio:null,anuncio:null,motivo:'identidade_nao_confirmada'};
+        return {loja,bloqueio:null,anuncio:{...normalizar(loja)({...o,link,sku:a.variante,vendedor:a.vendedor,preco:a.preco,disponivel:true}),disponivel:true}};
+      }
       return { loja, bloqueio: null, anuncio: { ...normalizar(loja)({ ...o, link }), disponivel: o.disponivel } };
+    });
+  }
+
+  async function diagnosticarAnuncio(loja,link,spec,{sinal=null}={}){
+    const id=idExterno(link);
+    if(id?.loja!==loja||!validarContratoAnuncio(spec))throw erro('CONTRATO','Anúncio ou contrato candidato inválido.');
+    return comPagina(loja,{sinal,exigeSessao:true},async p=>{
+      const bloqueio=await p.ir(link);if(bloqueio)return {loja,bloqueio,homologado:false};
+      if(!p.lerIdentidadeAnuncio)return {loja,situacao:'driver_indisponivel',homologado:false};
+      const ler=async()=>normalizarAnuncio(loja,await p.url(),await p.lerIdentidadeAnuncio(spec),spec);
+      const a=await ler();await new Promise(ok=>setTimeout(ok,700));
+      const b=await p.conferir();if(b)return {loja,bloqueio:b,homologado:false};
+      const c=await ler(),estavel=!!a&&a.id===id.id&&JSON.stringify(a)===JSON.stringify(c);
+      return {loja,situacao:estavel?'candidato_estavel':'candidato_incompleto',homologado:false,identidade:estavel?c:null};
     });
   }
 
@@ -447,7 +468,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
   // até a homologação dos seletores e da identidade da variante por loja.
   async function adicionarVerificado(loja,item,{autorizado=()=>false}={}) {
     const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
-    if(!cfg?.homologado||!cfg.inventario||!cfg.varianteAnuncio||typeof cfg.adicionarExato?.seletor!=='string'||!['Adicionar ao carrinho','Adicionar ao Carrinho','Add to Cart'].includes(cfg.adicionarExato.rotulo)||!autorizado())
+    if(!cfg?.homologado||!cfg.inventario||(!cfg.varianteAnuncio&&!validarContratoAnuncio(cfg.anuncioExato))||typeof cfg.adicionarExato?.seletor!=='string'||!['Adicionar ao carrinho','Adicionar ao Carrinho','Add to Cart'].includes(cfg.adicionarExato.rotulo)||!autorizado())
       return {ok:false,situacao:'nao_executado'};
     const id=idExterno(item?.url);
     if(id?.loja!==loja||id.id!==item.id||!Number.isInteger(item.qtd)||item.qtd<1||item.qtd>99||!Number.isSafeInteger(item.preco)||item.preco<=0||typeof item.variante!=='string'||!item.variante.trim()||typeof item.vendedor!=='string'||!item.vendedor.trim())return {ok:false,situacao:'nao_executado'};
@@ -458,11 +479,16 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       const confereOferta=async()=>{
         const atual=idExterno(await p.url());
         if(atual?.loja!==loja||atual.id!==item.id)return false;
+        if(validarContratoAnuncio(cfg.anuncioExato)){
+          if(!p.lerIdentidadeAnuncio)return false;
+          const a=normalizarAnuncio(loja,await p.url(),await p.lerIdentidadeAnuncio(cfg.anuncioExato),cfg.anuncioExato);
+          return !!a&&a.id===item.id&&a.variante===item.variante&&a.vendedor===item.vendedor&&a.preco===item.preco;
+        }
         const ofertas=extrairOfertas(await p.html(),item.url).filter(o=>{const i=idExterno(o.link);return i?.loja===loja&&i.id===item.id;});
         // Não escolher arbitrariamente entre ofertas do mesmo anúncio.
         return ofertas.length===1&&ofertas.every(a=>a.sku===item.variante&&a.vendedor===item.vendedor&&a.preco===item.preco&&a.disponivel===true);
       };
-      const varianteVisivel=async()=>await p.contar(cfg.varianteAnuncio)===1&&String(await p.textoDe(cfg.varianteAnuncio)??'').trim()===item.variante;
+      const varianteVisivel=async()=>validarContratoAnuncio(cfg.anuncioExato)||await p.contar(cfg.varianteAnuncio)===1&&String(await p.textoDe(cfg.varianteAnuncio)??'').trim()===item.variante;
       if(!await confereOferta()||!await varianteVisivel()||!autorizado())return {ok:false,situacao:'nao_executado'};
       if(await p.definirQuantidade(cfg.passos.qtd,item.qtd)!==true||!autorizado())return {ok:false,situacao:'nao_executado'};
       const bloqueioAntes=await p.conferir();
@@ -505,7 +531,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     }
   }
 
-  return { pesquisar, lerAnuncio, cotarFrete, consultarPedido, consultarCupons, aplicarCupomVerificado, lerCondicoesCarrinho, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
+  return { pesquisar, lerAnuncio, diagnosticarAnuncio, cotarFrete, consultarPedido, consultarCupons, aplicarCupomVerificado, lerCondicoesCarrinho, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
 }
 
 /** UA do próprio Chrome (não HeadlessChrome): o ML bloqueia o UA padrão do headless; CAPTCHA continua sendo bloqueio. */
@@ -542,6 +568,17 @@ function interfaceDaPagina(pagina) {
         },
         contar: async (sel) => (await pagina.$$(sel).catch(() => [])).length,
         // Mapa estrutural local: não exporta HTML, valores de inputs, tokens, URLs ou texto da conta.
+        lerIdentidadeAnuncio: async spec=>pagina.evaluate(s=>{
+          const resultado={};
+          for(const k of ['vendedor','variante','preco','disponibilidade']){
+            const r=s[k],sel=typeof r==='string'?r:r.seletor;
+            const ns=[...document.querySelectorAll(sel)].filter(n=>n.getClientRects().length>0);
+            if(ns.length!==1)return null;
+            const n=ns[0],a=typeof r==='object'?r.atributo:null;
+            resultado[k]=String(a?n.getAttribute(a)??'':n.value??n.innerText??n.textContent??'').trim();
+          }
+          return resultado;
+        },spec).catch(()=>null),
         lerPedidos: async spec=>pagina.evaluate(s=>{
           const rows=[...document.querySelectorAll(s.linha)].filter(n=>n.getClientRects().length>0);
           if(rows.length>100)return null;
