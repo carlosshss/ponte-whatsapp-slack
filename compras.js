@@ -93,12 +93,12 @@ function unificarMedidas(texto) {
     .replace(/(\d+(?:[.,]\d+)?)\s*(?:quilos?|kilos?|kgs?)\b/g, '$1kg').replace(/(\d+(?:[.,]\d+)?)\s*(?:mililitros?|ml)\b/g, '$1ml')
     .replace(/(\d+(?:[.,]\d+)?)\s*(?:litros?|lts?|l)\b/g, '$1l').replace(/(\d+(?:[.,]\d+)?)\s*(?:gramas?|grs?|g)\b/g, '$1g');
 }
-/** "café pilão 500g, café melitta 500g e arroz 1kg" → itens separados (no máximo 8). */
+/** "café pilão 500g, café melitta 500g e arroz 1kg" → itens separados (no máximo 20; o carrinho aceita 8 por vez). */
 function itensDoPedido(texto) {
   return unificarMedidas(String(texto || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase())
     .replace(/\s+e\s+(?:me\s+)?(?:traz|manda|passa|envia|da)\s+(?:o\s+)?link\b.*$/, '').replace(/\s+e\s+o\s+link\b.*$/, '').replace(/\s+(?:no|ao|pro)\s+carrinho(?:\s+(?:da|na)\s+amazon)?/g, '')
     .replace(/\s+(?:na|da|no)\s+amazon\b/g, '').replace(/\s+de\s+(?=\d)/g, ' ').split(/\s*(?:;|,|\s+e\s+)\s*/)
-    .map((x) => x.replace(/^(?:um|uma|o|a|os|as)\s+/, '').replace(/\s+/g, ' ').trim()).filter((x) => x.length >= 2 && x.length <= 80 && !/^(?:esse|essa|este|esta|isso|aquele|aquela|aqui)\b/.test(x)).slice(0, 8);
+    .map((x) => x.replace(/^(?:um|uma|o|a|os|as)\s+/, '').replace(/\s+/g, ' ').trim()).filter((x) => x.length >= 2 && x.length <= 80 && !/^(?:esse|essa|este|esta|isso|aquele|aquela|aqui)\b/.test(x)).slice(0, 20);
 }
 /** Pedido da Amazon por texto ou voz: { tipo: 'carrinho' | 'barato', itens } ou null. Nunca compra. */
 function interpretarAmazon(texto) {
@@ -988,6 +988,10 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       return ['*Amazon — ' + a.termo + ': o mais barato de ' + escolhidas.length + ' marca(s) diferente(s)*' + (escolhidas.length < marcas ? ' (só achei ' + escolhidas.length + ')' : ''), ...linhasM,
         'Para pôr um no carrinho, peça pelo nome. Nada foi comprado.'].join('\n');
     }
+    if (achados.length > 6) { // lista grande: só a melhor oferta de cada item, em poucas linhas
+      const l = achados.map((a) => { const o = a.ofertas[0]; if (!o) return '• *' + a.termo + '*: ' + semOfertaAmazon(a) + '.'; return '• *' + a.termo + '*' + (a.somenteKit ? ' (só kit/pacote; confira a quantidade)' : '') + '\n   ' + o.nome + ' — ' + precoComBase(o) + ' — ' + fretePorExtenso(o) + '\n   ' + o.url; });
+      return ['*Amazon — o mais barato de cada um dos ' + achados.length + ' itens (frete grátis primeiro)*', ...l, 'Para pôr no carrinho (até 8 por vez): *põe ITEM; ITEM no carrinho*. Nada foi comprado.'].join('\n');
+    }
     const linhas = achados.map((a) => {
       const o = a.ofertas[0];
       if (!o) return '• *' + a.termo + '*: ' + semOfertaAmazon(a) + '.';
@@ -1000,6 +1004,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   async function amazonCarrinho(itens, origem) {
     if (typeof nav?.adicionarAoCarrinho !== 'function') return 'O carrinho da Amazon não está disponível agora. Nada foi alterado.';
+    if (itens.length > 8) return 'São ' + itens.length + ' itens; ponho no máximo 8 por vez no carrinho. Peça em partes (os primeiros 8: ' + itens.slice(0, 8).join('; ') + '). Nada foi alterado.';
     const achados = await amazonPorItem(itens, origem);
     const contar = async () => { try { const r = await nav.lerCarrinho('amazon'); return r?.bloqueio ? null : (Number.isFinite(r?.itens) ? r.itens : null); } catch { return null; } };
     const antes = await contar();

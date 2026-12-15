@@ -9061,3 +9061,16 @@ test('citação na conversa direta é resposta do dono ao robô (executa); em gr
   const ag = fs.readFileSync(require('path').join(__dirname, 'agente.js'), 'utf8');
   assert.match(ag, /referencia && !referencia\.conversaDireta/, 'só citação de fora fica limitada a explicar/pesquisar');
 });
+
+test('lista de compras por mensagem: "põe X, Y na lista de compras" entra na lista da Casa; Amazon aceita lista grande', async () => {
+  const { criarExtras } = require('./extras');
+  const estado = {};
+  const x = criarExtras({ base: require('os').tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => {}, claude: async () => '' });
+  const r = await x.comando('põem arroz 1kg, feijão 1kg, molho de tomate e ketchup 1kg na lista de compras e pesquisa pelo mais barato na amazon', 'Põem arroz 1kg, feijão 1kg, molho de tomate e ketchup 1kg na lista de compras e pesquisa pelo mais barato na amazon');
+  assert.match(r, /Coloquei 4 item/); assert.match(r, /Não pesquisei na Amazon/);
+  assert.deepEqual(x.listaEstoque().map((i) => i.estado), ['acabou', 'acabou', 'acabou', 'acabou']);
+  assert.match(await x.comando('lista add arroz 1kg; café solúvel', 'lista add arroz 1kg; café solúvel'), /Coloquei 1 item.*café solúvel.*\n.*Já estavam na lista: arroz 1kg/);
+  assert.equal(await x.comando('põe arroz no carrinho', 'põe arroz no carrinho'), null, 'sem "na lista" não é lista de compras');
+  const { itensDoPedido } = require('./compras');
+  assert.equal(itensDoPedido('arroz 1kg, feijão 1kg, molho de tomate, sabão lava louças, tapioca 1kg, suco em pó, ketchup 1kg, lenço umedecido 100 folhas, papel higiênico 4 rolos, alho triturado, mix de temperos, sabão roupas líquido refil, café solúvel em refil, leite em pó').length, 14);
+});
