@@ -11,6 +11,12 @@
  *   aspirador nao perturbe ligar|desligar | retomada ligar|desligar | pano em y ligar|desligar
  * Também aceita "robô aspirador ..." e "robô plano/limpa/base ...". Com o plano esperando a troca de pano,
  * "já troquei", "pano trocado" e "continua" seguem o plano.
+ *
+ * CONFIRMAÇÃO (pedido do dono, 15/12): o que faz o robô andar ou muda ajuste físico (limpar tudo, plano, retomar, base,
+ * localizar, sucção/água/pano em Y/retomada/não perturbe) NÃO executa aqui: vira um resumo exato + enquete
+ * "Sim, executar / Não" (avisos.telaMenu). Só executa por tocar() com o id daquela enquete, ou por confirmacaoDigitada()
+ * ("confirmar aspirador CÓDIGO", chamada pela ponte no caminho exato, antes do Claude). Vence em 5 min. Ler, pausar,
+ * parar e "já troquei" seguem na hora. O Claude só chega a comando() (propõe), nunca a tocar()/confirmacaoDigitada().
  */
 const simples = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
@@ -83,6 +89,7 @@ function interpretar(texto, { comodos = () => [], esperandoPano = false } = {}) 
   const m = PREFIXO.exec(s);
   if (!m) return esperandoPano && CONTINUAR_SOLTO.test(s) ? { acao: 'continuar' } : null;
   let r = (m[1] || '').trim();
+  if (/^confirm/.test(r)) return { acao: 'confirmar-texto' }; // "aspirador confirmar X" pode vir do Claude: não confirma nada
   if (!r || /^(?:estado|status|situacao|bateria|como esta|como ta|ta onde|onde ta|onde esta)$/.test(r)) return /^onde/.test(r) ? { acao: 'localizar' } : { acao: 'estado' };
   if (/^(?:comodos|lista|lista comodos|quais comodos|mapa)$/.test(r)) return { acao: 'comodos' };
   if (/^(?:ajuda|comandos|o que voce faz)$/.test(r)) return { acao: 'ajuda' };
@@ -117,10 +124,21 @@ const AJUDA = `🤖 *Aspirador* (robô Smart 700, pela rede de casa)
 • *aspirador* — estado e bateria
 • *aspirador cômodos* — cômodos do mapa
 • *aspirador plano sala 3, corredor 2, quarto pano 2* — limpa nessa ordem; número = passadas (padrão 1); pano 2 = para e pede troca de pano a cada 2 cômodos. Opcional: água baixa/média/alta, sucção baixa/normal/alta, sem base
-• *aspirador limpar tudo* · *pausar* · *retomar* · *parar* · *base* · *localizar*
+• *aspirador limpar tudo* · *retomar* · *base* · *localizar*
+• *aspirador pausar* · *aspirador parar* — na hora, sem confirmação
 • *já troquei* — segue o plano depois da troca do pano
 • *aspirador sucção alta* · *água média* · *volume 60* · *não perturbe ligar* · *retomada ligar* · *pano em y ligar*
+🔒 O que faz o robô andar ou muda como ele limpa pede *confirmação*: mando o resumo e uma enquete; ele só se mexe quando você toca *Sim, executar* (ou escreve *confirmar aspirador CÓDIGO*). Vale por 5 min.
+🔔 Aviso o começo, cada cômodo, troca de pano, bateria, pausas, erros e o fim.
 Por áudio, fale do seu jeito: "limpa a sala e o corredor, 2 vezes no corredor, troca o pano a cada 2 cômodos".`;
+
+const NIVEL = { desligada: 'desligada', baixa: 'baixa', media: 'média', alta: 'alta' };
+const SUCCAO_TXT = { baixa: 'baixa', normal: 'normal', alta: 'alta' };
+const AJUSTE_NOME = { succao: 'Sucção', agua: 'Água', volume: 'Volume', naoPerturbe: 'Não perturbe', retomar: 'Retomar após recarga', panoY: 'Pano em Y' };
+const OPCAO_SIM = 'Sim, executar', OPCAO_NAO = 'Não';
+const OPCAO_CONTINUAR = 'Continuar o plano', OPCAO_CANCELAR = 'Cancelar o plano';
+const PRAZO = 5 * 60000, PRAZO_REINICIO = 15 * 60000;
+const PASSAGEIRO = new Set(['ocupado', 'offline', 'mudo', 'derrubou', 'recusou', 'erro']);
 
 function textoEstado(e, plano) {
   if (!e.ok) return '🤖 ' + e.texto;
@@ -140,30 +158,288 @@ function textoPlano(p) {
   return `Plano ${nomes[p.situacao] || p.situacao}: ${feitos} de ${p.itens.length} cômodos` + (atual && p.situacao === 'rodando' ? ` · agora ${atual.comodo} (${atual.feitas}/${atual.passadas} passadas)` : '');
 }
 
-/** Comando de texto → resposta (string) ou null se não for do aspirador. deps: {avisar(texto), log} (robo: só nos testes). */
-async function comando(texto, deps = {}) {
+// ------------------------------------------------------------------ confirmação do dono (uma pendente por vez, por robô)
+const estados = new WeakMap();
+function estadoDe(robo) {
+  let st = estados.get(robo);
+  if (!st) { st = { pendente: null, historico: new Map(), reinicio: null, reinicioTentativas: 0, reinicioVisto: false }; estados.set(robo, st); }
+  return st;
+}
+function lembrarEnquete(st, id, motivo) {
+  if (!id) return;
+  st.historico.set(id, motivo);
+  while (st.historico.size > 30) st.historico.delete(st.historico.keys().next().value);
+}
+const ALFABETO = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const gerarCodigo = () => Array.from({ length: 4 }, () => ALFABETO[require('crypto').randomInt(ALFABETO.length)]).join('');
+const hora = (ms) => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
+const curtoTitulo = (t) => (t.length > 200 ? t.slice(0, 197) + '…' : t);
+function roboDe(deps) {
   const roboMod = require('./robo-aspirador');
-  const robo = deps.robo || roboMod.padrao({ avisar: deps.avisar, log: deps.log });
+  return deps.robo || roboMod.padrao({ avisar: deps.avisar, log: deps.log });
+}
+async function avisarDono(deps, texto) {
+  if (typeof deps.avisar !== 'function') return false;
+  try { return (await deps.avisar(require('./robo-aspirador').redigir(texto))) !== false; } catch { return false; }
+}
+async function enquete(deps, titulo, opcoes) {
+  if (typeof deps.perguntar !== 'function') return null;
+  try { const id = await deps.perguntar(curtoTitulo(titulo), opcoes); return typeof id === 'string' && id ? id : null; } catch { return null; }
+}
+
+/** Resumo exato do que vai acontecer (para o dono decidir). Lê o robô uma vez; se não der, diz por quê. */
+function montarResumo(robo, pedido, prep, e) {
+  const linhas = [], avisos = [];
+  const bateria = e && e.ok ? `Bateria agora: ${e.bateria ?? '?'}% (${e.estadoTexto})` : `Não consegui ler o robô agora: ${e ? e.texto : 'sem resposta'} Se continuar assim quando você confirmar, nada acontece e eu aviso.`;
+  let curto = '';
+  if (pedido.acao === 'plano') {
+    const agua = robo.aguaDosComodos ? robo.aguaDosComodos() : {};
+    linhas.push('🧹 *Plano por cômodos, nesta ordem:*');
+    prep.itens.forEach((x, i) => linhas.push(`${i + 1}) ${x.comodo} — ${x.passadas} passada${x.passadas > 1 ? 's' : ''} · água ${agua[x.comodo] ? NIVEL[agua[x.comodo]] || agua[x.comodo] : 'a gravada no cômodo'}`));
+    const op = prep.opcoes;
+    linhas.push(op.panoACada ? `🧽 Troca de pano: a cada ${op.panoACada} cômodo${op.panoACada > 1 ? 's' : ''} (paro e espero você dizer *já troquei*).` : '🧽 Sem troca de pano no meio.');
+    linhas.push(`💨 Sucção: ${op.succao ? `${SUCCAO_TXT[op.succao]} (peço ao robô em cada cômodo)` : `a atual do robô${e && e.ok && e.ajustes.succao ? ` (${SUCCAO_TXT[e.ajustes.succao] || e.ajustes.succao})` : ''}`}.`);
+    linhas.push('💧 Água: o robô usa a gravada em cada cômodo no app KaBuM! Smart (não dá para mudar daqui; acima, a última que ele usou).');
+    if (op.agua && op.agua !== 'desligada') avisos.push(`O nível de água pedido (${NIVEL[op.agua]}) não vale na limpeza por cômodo.`);
+    if (op.agua === 'desligada') avisos.push('Você pediu água desligada: se o robô molhar em algum cômodo, paro o plano na hora.');
+    linhas.push(op.terminarNaBase ? '🏠 No fim: volta à base.' : '🏠 No fim: fica onde terminar.');
+    curto = prep.itens.map((x) => `${x.comodo}×${x.passadas}`).join(' → ') + (op.panoACada ? `, pano a cada ${op.panoACada}` : '');
+    if (e && e.ok && !['charging', 'charge_done', 'docked', 'standby', 'sleep'].includes(e.estado)) avisos.push(`O robô está ${String(e.estadoTexto).toLowerCase()}: o plano só começa com ele na base ou parado.`);
+    if (e && e.ok && e.bateria != null && e.bateria < 20) avisos.push('Bateria abaixo de 20%: o plano não começa assim.');
+  } else if (pedido.acao === 'iniciar') {
+    linhas.push('🧹 *Limpar a casa toda* (limpeza geral do robô).');
+    if (e && e.ok) linhas.push(`💨 Sucção ${SUCCAO_TXT[e.ajustes.succao] || '?'} · 💧 água ${NIVEL[e.ajustes.agua] || '?'} (os ajustes atuais).`);
+    linhas.push('No fim ele volta à base sozinho.');
+    curto = 'limpar a casa toda';
+  } else if (pedido.acao === 'retomar') {
+    linhas.push('▶️ *Retomar a limpeza pausada*.');
+    curto = 'retomar a limpeza';
+    if (e && e.ok && !['pause', 'paused'].includes(e.estado)) avisos.push(`O robô não está pausado agora (${String(e.estadoTexto).toLowerCase()}).`);
+  } else if (pedido.acao === 'base') {
+    linhas.push('🏠 *Mandar o robô de volta à base*.');
+    const p = robo.planoAtual();
+    if (p && ['rodando', 'esperando-pano'].includes(p.situacao)) avisos.push('Isso cancela o plano em andamento.');
+    curto = 'voltar à base';
+  } else if (pedido.acao === 'localizar') {
+    linhas.push('🔊 *Localizar*: o robô fala/apita para você achá-lo (ele não anda).');
+    curto = 'localizar (apitar)';
+  } else if (pedido.acao === 'ajustar') {
+    linhas.push('⚙️ *Mudar ajustes do robô:*');
+    const a = (e && e.ok && e.ajustes) || {};
+    const sl = (v) => (v == null ? '?' : v ? 'ligado' : 'desligado');
+    for (const [k, v] of Object.entries(pedido.args || {})) {
+      const antes = k === 'succao' ? SUCCAO_TXT[a.succao] : k === 'agua' ? NIVEL[a.agua] : k === 'volume' ? (a.volume != null ? a.volume + '%' : null) : sl(a[k]);
+      const depois = k === 'succao' ? SUCCAO_TXT[v] : k === 'agua' ? NIVEL[v] : k === 'volume' ? v + '%' : sl(v);
+      linhas.push(`• ${AJUSTE_NOME[k]}: ${antes || '?'} → ${depois}`);
+    }
+    if (pedido.args && pedido.args.agua) avisos.push('A água vale na limpeza geral; na limpeza por cômodo o robô usa a gravada em cada cômodo.');
+    if (pedido.args && pedido.args.retomar === true) avisos.push('Com isso ligado, o robô volta a limpar sozinho depois de recarregar.');
+    curto = 'ajustes: ' + Object.entries(pedido.args || {}).map(([k, v]) => `${AJUSTE_NOME[k].toLowerCase()} ${typeof v === 'boolean' ? (v ? 'ligado' : 'desligado') : (NIVEL[v] || SUCCAO_TXT[v] || v)}`).join(', ');
+  }
+  linhas.push('🔋 ' + bateria);
+  for (const a of avisos) linhas.push('⚠️ ' + a);
+  return { texto: linhas.join('\n'), curto };
+}
+
+async function propor(robo, st, pedido, deps) {
+  const agora = (deps.agora || Date.now)();
+  let prep = null;
+  const p = robo.planoAtual();
+  const andando = !!(p && ['rodando', 'esperando-pano'].includes(p.situacao));
+  if (pedido.acao === 'plano') {
+    prep = robo.prepararPlano(pedido.itens, pedido.opcoes);
+    if (!prep.ok) return '🤖 ' + prep.texto;
+  }
+  if (andando && ['plano', 'iniciar'].includes(pedido.acao)) return `🤖 Já há um plano do aspirador em andamento (${textoPlano(p)}). Não começo outro ao mesmo tempo: diga *aspirador parar* antes.`;
+  const e = await robo.estado();
+  const { texto, curto } = montarResumo(robo, pedido, prep, e);
+  let substituiu = '';
+  if (st.pendente) { lembrarEnquete(st, st.pendente.idEnquete, 'foi substituída por um pedido mais novo'); substituiu = `\n(O pedido anterior, código ${st.pendente.codigo}, foi descartado.)`; }
+  const prazo = deps.prazo || PRAZO;
+  const pend = { codigo: gerarCodigo(), pedido, prep, curto, criadoEm: agora, expiraEm: agora + prazo, idEnquete: null, usado: false, executando: false };
+  st.pendente = pend;
+  const atraso = deps.atrasoEnquete == null ? 1500 : deps.atrasoEnquete;
+  const mandar = async () => {
+    const id = await enquete(deps, `Aspirador (${pend.codigo}): ${curto}. Executar?`, [OPCAO_SIM, OPCAO_NAO]);
+    if (id) { if (st.pendente === pend) pend.idEnquete = id; else lembrarEnquete(st, id, 'foi substituída por um pedido mais novo'); }
+    pend.enqueteEnviada = !!id;
+  };
+  pend.enviandoEnquete = new Promise((ok) => { const t = setTimeout(() => mandar().catch(() => {}).finally(ok), atraso); if (t.unref) t.unref(); });
+  const min = Math.round(prazo / 60000);
+  return `🤖 *Confirme antes de eu mexer no robô* (código ${pend.codigo})\n${texto}\n👉 Toque *${OPCAO_SIM}* na enquete (ou escreva *confirmar aspirador ${pend.codigo}*) até ${hora(pend.expiraEm)} (${min} min). Sem confirmação, nada acontece.${substituiu}`;
+}
+
+async function executarPedido(robo, pend) {
+  const { pedido, prep } = pend;
+  if (pedido.acao === 'plano') return robo.plano(prep.itens.map(({ comodo, passadas }) => ({ comodo, passadas })), { ...prep.opcoes, avisarInicio: false });
+  if (pedido.acao === 'ajustar') return robo.acao('ajustar', pedido.args);
+  return robo.acao(pedido.acao);
+}
+
+async function confirmarPendente(robo, st, deps) {
+  const pend = st.pendente, agora = (deps.agora || Date.now)();
+  if (!pend) return '⌛ Não há pedido do aspirador esperando confirmação. Nada foi feito.';
+  if (agora > pend.expiraEm) { st.pendente = null; lembrarEnquete(st, pend.idEnquete, 'venceu'); return `⌛ O pedido do aspirador (código ${pend.codigo}) venceu às ${hora(pend.expiraEm)}. Nada foi feito; peça de novo.`; }
+  if (pend.executando) return '⏳ Já estou executando esse pedido do aspirador. Espere a resposta.';
+  pend.executando = true;
+  let r;
+  try { r = await executarPedido(robo, pend); } catch { r = { ok: false, motivo: 'erro', texto: 'Não consegui falar com o robô aspirador agora.' }; }
+  finally { pend.executando = false; }
+  if (!r.ok && PASSAGEIRO.has(r.motivo)) {
+    // robô ocupado/sem conexão: o pedido NÃO se perde; continua valendo até o prazo
+    return `⚠️ Nada foi executado: ${r.texto}\nO pedido (código ${pend.codigo}) continua valendo até ${hora(pend.expiraEm)}: resolva e toque *${OPCAO_SIM}* de novo (ou escreva *confirmar aspirador ${pend.codigo}*).`;
+  }
+  if (st.pendente === pend) st.pendente = null;
+  lembrarEnquete(st, pend.idEnquete, 'já foi respondida');
+  return r.ok ? `✅ Confirmado (${pend.codigo}). ${r.texto}` : `⚠️ Nada foi executado: ${r.texto}`;
+}
+function negarPendente(st) {
+  const pend = st.pendente;
+  if (!pend) return '👍 Nada pendente no aspirador.';
+  st.pendente = null;
+  lembrarEnquete(st, pend.idEnquete, 'já foi respondida');
+  return `👍 Ok, não mexi no robô (pedido ${pend.codigo} descartado).`;
+}
+
+// ------------------------------------------------------------------ plano que ficou do reinício da ponte
+async function perguntarReinicio(robo, st, deps) {
+  const salvo = robo.planoSalvo ? robo.planoSalvo() : null;
+  if (!salvo) { st.reinicioVisto = true; return false; }
+  const faltam = robo.restantes(salvo);
+  if (!faltam.length) { robo.descartarPlanoSalvo('Plano já tinha terminado quando a ponte reiniciou.'); st.reinicioVisto = true; return false; }
+  const e = await robo.estado();
+  const agora = (deps.agora || Date.now)();
+  const codigo = gerarCodigo();
+  const feitos = salvo.itens.filter((x) => x.situacao === 'concluido').map((x) => x.comodo);
+  const ondeRobo = e.ok ? `o robô está ${String(e.estadoTexto).toLowerCase()}${e.bateria != null ? `, bateria ${e.bateria}%` : ''}` : `não consegui ler o robô (${e.texto})`;
+  const texto = `🤖 ⚠️ A ponte reiniciou no meio do plano do aspirador. Agora ${ondeRobo}.\n`
+    + (feitos.length ? `Já feitos: ${feitos.join(', ')}.\n` : '')
+    + `Faltam: ${faltam.map((x) => `${x.comodo} ×${x.passadas}`).join(', ')}.\n`
+    + `Não continuo sozinho. Toque *${OPCAO_CONTINUAR}* ou *${OPCAO_CANCELAR}* (ou escreva *confirmar aspirador ${codigo}* para continuar, *aspirador parar* para cancelar) até ${hora(agora + (deps.prazoReinicio || PRAZO_REINICIO))}.`;
+  if (!(await avisarDono(deps, texto))) { if (++st.reinicioTentativas >= 3) st.reinicioVisto = true; return false; }
+  st.reinicioVisto = true;
+  const r = { codigo, salvo, faltam, expiraEm: agora + (deps.prazoReinicio || PRAZO_REINICIO), idEnquete: null, executando: false };
+  st.reinicio = r;
+  const id = await enquete(deps, `Aspirador (${codigo}): a ponte reiniciou; faltam ${faltam.map((x) => `${x.comodo}×${x.passadas}`).join(', ')}. Continuar?`, [OPCAO_CONTINUAR, OPCAO_CANCELAR]);
+  if (id) r.idEnquete = id;
+  return true;
+}
+async function continuarReinicio(robo, st, deps) {
+  const r = st.reinicio;
+  if (!r) return '⌛ Não há plano antigo do aspirador esperando decisão.';
+  if ((deps.agora || Date.now)() > r.expiraEm) return '⌛ Esse pedido venceu: o plano antigo foi descartado. Peça um plano novo.';
+  if (r.executando) return '⏳ Já estou retomando o plano. Espere a resposta.';
+  r.executando = true;
+  let x;
+  try { x = await robo.plano(r.faltam, { ...(r.salvo.opcoes || {}), avisarInicio: false }); } catch { x = { ok: false, motivo: 'erro', texto: 'Não consegui falar com o robô aspirador agora.' }; }
+  finally { r.executando = false; }
+  if (!x.ok && (PASSAGEIRO.has(x.motivo) || x.motivo === 'estado')) return `⚠️ Ainda não retomei: ${x.texto}\nO pedido continua valendo até ${hora(r.expiraEm)}: toque *${OPCAO_CONTINUAR}* de novo quando der.`;
+  st.reinicio = null;
+  lembrarEnquete(st, r.idEnquete, 'já foi respondida');
+  if (!x.ok) { robo.descartarPlanoSalvo('Não deu para retomar: ' + x.texto); return `⚠️ Não retomei: ${x.texto} Descartei o plano antigo.`; }
+  return `✅ Retomando o plano antigo (${r.codigo}). ${x.texto}`;
+}
+async function cancelarReinicio(robo, st, motivo = 'Cancelado por você depois do reinício da ponte.') {
+  const r = st.reinicio;
+  st.reinicio = null;
+  if (r) lembrarEnquete(st, r.idEnquete, 'já foi respondida');
+  robo.descartarPlanoSalvo(motivo);
+  const e = await robo.estado();
+  if (e.ok && ['selectroom', 'select_room', 'pause', 'paused'].includes(e.estado)) {
+    const p = await robo.acao('parar');
+    return `⏹️ Plano antigo do aspirador cancelado. ${p.ok ? p.texto : 'Tentei parar o robô, mas ele não confirmou: ' + p.texto}`;
+  }
+  return `⏹️ Plano antigo do aspirador cancelado. O robô não estava limpando cômodo${e.ok ? ` (${String(e.estadoTexto).toLowerCase()})` : ''}.`;
+}
+
+/** Rotina de 1 em 1 minuto da ponte: avisa o plano que ficou do reinício e vence confirmações antigas. Nunca mexe no robô. */
+async function tique(deps = {}) {
+  const robo = roboDe(deps);
+  const st = estadoDe(robo), agora = (deps.agora || Date.now)();
+  const pend = st.pendente;
+  if (pend && !pend.executando && agora > pend.expiraEm) {
+    st.pendente = null; lembrarEnquete(st, pend.idEnquete, 'venceu');
+    await avisarDono(deps, `⌛ O pedido do aspirador (código ${pend.codigo}: ${pend.curto}) venceu sem confirmação. Nada foi feito.`);
+  }
+  if (st.reinicio && !st.reinicio.executando && agora > st.reinicio.expiraEm) {
+    const r = st.reinicio; st.reinicio = null; lembrarEnquete(st, r.idEnquete, 'venceu');
+    robo.descartarPlanoSalvo('Sem resposta depois do reinício da ponte.');
+    await avisarDono(deps, '⌛ Sem resposta sobre o plano antigo do aspirador: descartei (não mexi no robô).');
+  }
+  if (!st.reinicioVisto && robo.configurado()) await perguntarReinicio(robo, st, deps);
+}
+
+/** Toque numa enquete do número de avisos. Só responde às enquetes do aspirador (pelo id); as outras seguem adiante (null). */
+async function tocar(opcao, idEnquete, deps = {}) {
+  if (!idEnquete) return null;
+  const robo = roboDe(deps);
+  const st = estadoDe(robo);
+  const op = simples(opcao);
+  if (st.reinicio && st.reinicio.idEnquete === idEnquete) {
+    if (op === simples(OPCAO_CONTINUAR)) return '🤖 ' + await continuarReinicio(robo, st, deps);
+    if (op === simples(OPCAO_CANCELAR)) return '🤖 ' + await cancelarReinicio(robo, st);
+    return null;
+  }
+  if (st.pendente && st.pendente.idEnquete === idEnquete) {
+    if (op === simples(OPCAO_SIM)) return '🤖 ' + await confirmarPendente(robo, st, deps);
+    if (op === simples(OPCAO_NAO)) return '🤖 ' + negarPendente(st);
+    return null;
+  }
+  if (st.historico.has(idEnquete)) return `⌛ Essa enquete do aspirador ${st.historico.get(idEnquete)}. Nada foi feito.`;
+  return null;
+}
+
+/** Confirmação DIGITADA pelo dono (caminho exato da ponte, antes do Claude): "confirmar aspirador CÓDIGO" / "cancelar aspirador CÓDIGO". */
+async function confirmacaoDigitada(texto, deps = {}) {
+  const s = simples(texto);
+  const m = /^(confirmar|confirma|confirmo|cancelar|cancela) aspirador ([a-z0-9]{4})$/.exec(s);
+  if (!m) return null;
+  const robo = roboDe(deps);
+  const st = estadoDe(robo), codigo = m[2].toUpperCase(), sim = /^confirm/.test(m[1]);
+  if (st.pendente && st.pendente.codigo === codigo) return '🤖 ' + (sim ? await confirmarPendente(robo, st, deps) : negarPendente(st));
+  if (st.reinicio && st.reinicio.codigo === codigo) return '🤖 ' + (sim ? await continuarReinicio(robo, st, deps) : await cancelarReinicio(robo, st));
+  return `🤖 ⌛ O código ${codigo} do aspirador não confere ou já venceu. Nada foi feito.`;
+}
+
+/** Comando de texto → resposta (string) ou null se não for do aspirador. deps: {avisar(texto), perguntar(titulo, opcoes) → id da enquete, log} (robo: só nos testes).
+ *  Ler (estado, cômodos), pausar e parar: na hora. O que faz o robô andar ou muda ajuste físico: só PROPÕE (resumo + enquete). */
+async function comando(texto, deps = {}) {
+  const robo = roboDe(deps);
+  const st = estadoDe(robo);
   const p = robo.planoAtual();
   const pedido = interpretar(texto, { comodos: () => robo.comodos(), esperandoPano: !!(p && p.situacao === 'esperando-pano') });
   if (!pedido) return null;
   if (pedido.acao === 'ajuda') return AJUDA;
   if (pedido.acao === 'erro') return '🤖 ' + pedido.texto;
-  if (!robo.configurado()) return '🤖 O robô aspirador ainda não foi configurado neste aparelho (falta a chave do robô em ~/ponte-work/robo).';
+  if (pedido.acao === 'confirmar-texto') return `🤖 Para confirmar, toque *${OPCAO_SIM}* na enquete do aspirador ou escreva exatamente *confirmar aspirador CÓDIGO* (o código vem no resumo). Nada foi executado.`;
+  if (!robo.configurado()) return '🤖 ' + ((robo.problemaConfig && robo.problemaConfig()) || 'O robô aspirador ainda não foi configurado neste aparelho (falta a chave do robô em ~/ponte-work/robo).');
   if (pedido.acao === 'comodos') {
     const l = robo.comodos();
     return l.length ? `🤖 Cômodos do mapa do aspirador: ${l.map((c) => c.nome).join(', ')}.` : '🤖 O mapa do aspirador ainda não foi copiado para cá.';
   }
-  if (pedido.acao === 'estado') return textoEstado(await robo.estado(), robo.planoAtual());
-  if (pedido.acao === 'continuar') {
-    if (p && p.situacao === 'esperando-pano') return '🤖 ' + robo.continuar().texto;
-    if (p && p.situacao === 'rodando') return '🤖 O plano do aspirador já está andando.';
-    const r = await robo.acao('retomar');
-    return '🤖 ' + r.texto;
+  if (pedido.acao === 'estado') {
+    let t = textoEstado(await robo.estado(), robo.planoAtual());
+    if (st.pendente) t += `\n⏳ Esperando sua confirmação: ${st.pendente.curto} (código ${st.pendente.codigo}, até ${hora(st.pendente.expiraEm)}).`;
+    if (st.reinicio) t += `\n⏳ Plano antigo (reinício da ponte) esperando você: continuar ou cancelar (código ${st.reinicio.codigo}).`;
+    return t;
   }
-  if (pedido.acao === 'plano') return '🤖 ' + (await robo.plano(pedido.itens, pedido.opcoes)).texto;
-  const r = await robo.acao(pedido.acao, pedido.args);
-  return '🤖 ' + r.texto;
+  // segurança: na hora, sem confirmação
+  if (pedido.acao === 'pausar') return '🤖 ' + (await robo.acao('pausar')).texto;
+  if (pedido.acao === 'parar') {
+    const notas = [];
+    if (st.pendente) notas.push(negarPendente(st));
+    if (st.reinicio) notas.push(await cancelarReinicio(robo, st, 'Cancelado por você (aspirador parar).'));
+    const r = await robo.acao('parar');
+    return '🤖 ' + [...notas, r.texto].join('\n');
+  }
+  if (pedido.acao === 'continuar') {
+    if (p && p.situacao === 'esperando-pano') return '🤖 ' + robo.continuar().texto; // resposta do dono dentro do plano
+    if (p && p.situacao === 'rodando') return '🤖 O plano do aspirador já está andando.';
+    return propor(robo, st, { acao: 'retomar' }, deps);
+  }
+  if (pedido.acao === 'ajustar' && Object.keys(pedido.args || {}).every((k) => k === 'volume')) return '🤖 ' + (await robo.acao('ajustar', pedido.args)).texto;
+  return propor(robo, st, pedido, deps);
 }
 
-module.exports = { comando, interpretar, lerItens, AJUDA };
+module.exports = { comando, interpretar, lerItens, tocar, tique, confirmacaoDigitada, AJUDA, OPCOES: { SIM: OPCAO_SIM, NAO: OPCAO_NAO, CONTINUAR: OPCAO_CONTINUAR, CANCELAR: OPCAO_CANCELAR },
+  _pendente: (robo) => estadoDe(robo).pendente, _reinicio: (robo) => estadoDe(robo).reinicio };
