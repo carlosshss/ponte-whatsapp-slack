@@ -1867,6 +1867,7 @@ async function iniciarSlack() {
     // "Meu" vira painel: só admin passa pela cadeia de comandos; o resto vai para a IA.
     console: cfg.meuConsole === true,
     contarNosAvisos: (texto) => (avisos && avisos.pronto() ? avisos.enviar(texto) : null),
+    enqueteSelecao: (t, o, op) => (avisos && avisos.pronto() ? avisos.enquete(t, o, null, op) : Promise.resolve(false)), // contato com lojas: seleção múltipla
     telaConversa: async (apelido) => !!(menu && avisos && avisos.pronto() && (await menu.abrir('conversa:' + apelido)) === true),
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),
     opcaoChat,
@@ -1997,6 +1998,7 @@ async function iniciarSlack() {
     aoVotar: async (opcao, idEnquete, quem, info) => {
       // enquete de seleção múltipla da Amazon ("quais itens ponho no carrinho"): marcar não responde; o item "🛒 Pôr os marcados" executa
       if (compras?.tocarEscolha && info?.escolhidas) { const re = await compras.tocarEscolha(info.escolhidas); if (re !== undefined) return re; }
+      if (agente?.tocarSelecaoLojas && info?.escolhidas) { const rl = await agente.tocarSelecaoLojas(info.escolhidas); if (rl !== undefined) return rl; } // contato com lojas: marcar não responde; as ações agem
       // Toques nos menus também passam pelo Claude (pedido do dono, 15/12: "Os toques nos menus o claude roteia também").
       // O toque é ordem explícita do dono: a função executada é a mesma do caminho exato; sem IA, só o caminho exato.
       const exato = () => toqueExato(opcao, idEnquete, quem);
