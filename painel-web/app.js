@@ -1,8 +1,9 @@
 'use strict';
 // Todo texto vindo da ponte entra por textContent (nunca innerHTML): nomes de produtos vêm da internet/OCR.
 const raiz = document.getElementById('raiz'), recado = document.getElementById('recado');
+let atualizacaoPedida = false;
 let csrf = '', D = null, emAcao = false, acessoRemotoAtivo = false;
-const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['melhorias', '✧', 'Melhorias'], ['chat', '💬', 'Pedidos'], ['arvore', '🌳', 'Publicações'], ['robo', '⚙︎', 'Robô']];
+const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['melhorias', '✧', 'Pedidos'], ['chat', '💬', 'Pedidos'], ['arvore', '🌳', 'Publicações'], ['robo', '⚙︎', 'Robô']];
 // Tema do painel: 'auto' segue o sistema; 'claro' e 'escuro' fixam a escolha do dono.
 const TEMAS = [['auto', 'Automático', '◐'], ['claro', 'Claro', '☀'], ['escuro', 'Escuro', '☾']];
 function temaSalvo() {
@@ -762,7 +763,7 @@ function abaDinheiro(d) {
       c.atrasadas?.length ? el('p', { class: 'suave' }, quantidade(c.atrasadas.length, 'conta antiga', 'contas antigas') + ' sem marcação, fora desta soma.') : null,
       atalho('dinheiro/contas', 'Ver e marcar como pagas'))));
   }
-  if (blocoMes) o.push(el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'Como o mês fecha'), blocoMes));
+  if (blocoMes) o.push(el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'Como o mês fecha'), el('p', { class: 'suave' }, 'Mês inteiro, contando o que já foi pago. Por isso difere de "O que falta pagar".'), blocoMes));
   if (d.banco.conectado) o.push(...blocoBanco(d.banco));
   if (c) {
     const ORIGEM = ORIGEM_CONTA;
@@ -1882,8 +1883,8 @@ function escreverMelhoria(pedido) {
 
 const DECISAO_MELHORIA = { debate: () => ['Autorizar execução', 'fazer'], pronta: (x) => (x.reinicio ? ['Aplicar e reiniciar', 'aplicar e reiniciar'] : ['Aplicar melhoria', 'aplicar']), falhou: () => ['Tentar de novo', 'fazer'] };
 function cartaoMelhoria(x) {
-  const status = { debate: x.esperaVoce ? 'Proposta para revisar' : 'Aguardando proposta', pronta: 'Pronta para aplicar',
-    fazendo: 'Em execução', publicando: 'Entrando no ar', falhou: 'Precisa de nova tentativa' };
+  const status = { debate: x.esperaVoce ? 'Aguardando sua decisão' : 'Em análise', pronta: 'Aguardando sua decisão',
+    fazendo: 'Em execução', publicando: 'Entrando no ar', falhou: 'Falhou' };
   const texto = x.estado === 'debate' ? x.resposta : ['pronta', 'falhou'].includes(x.estado) ? x.resumo : '';
   const acoes = {
     debate: x.esperaVoce ? ['Autorizar execução', 'fazer'] : ['Pedir resposta novamente', 'pensar'],
@@ -1915,7 +1916,7 @@ function abaMelhorias(d, parte, id) {
   const l = d.melhorias || [];
   const abertas = l.filter((x) => !['aplicada', 'descartada'].includes(x.estado)).sort((a, b) => b.id - a.id);
   const encerradas = l.filter((x) => ['aplicada', 'descartada'].includes(x.estado)).sort((a, b) => b.id - a.id);
-  const o = [cabecalho('Melhorias','Acompanhe pedidos, resultados, decisões e mudanças no projeto.'), subsecoes('melhorias', parte || 'em-andamento', [
+  const o = [cabecalho('Pedidos','Acompanhe pedidos, resultados, decisões e mudanças no projeto.'), subsecoes('melhorias', parte || 'em-andamento', [
     ['em-andamento', 'Em andamento', abertas.length], ['historico', 'Histórico', encerradas.length], ['novo-pedido', 'Novo pedido'],
   ])];
   if (parte === 'historico') return [...o, historicoMelhorias(encerradas, id)];
@@ -1935,9 +1936,9 @@ function abaMelhorias(d, parte, id) {
   const acompanhando = abertas.filter((x) => !x.esperaVoce);
   const ordem=[...decidir,...acompanhando];
   const linhas=ordem.map(x=>({termo:[x.id,x.titulo,x.texto,x.resumo,x.estado].filter(Boolean).join(' '),
-    tipo:x.esperaVoce?'decisao':x.estado==='falhou'?'falhou':x.estado==='fazendo'?'fazendo':'acompanhando',
+    tipo:x.estado==='falhou'?'falhou':x.esperaVoce?'decisao':x.estado==='fazendo'?'fazendo':'acompanhando',
     no:el('article',{class:'item melhoria-lista'},el('div',{class:'linha'},
-      el('span',{class:'suave'},'#'+x.id),etiqueta(x.esperaVoce?({debate:'Proposta para revisar',pronta:'Pronta para aplicar',falhou:'Precisa de nova tentativa'}[x.estado]||'Aguardando decisão'):ESTADO_MELHORIA_REAL[x.estado]||x.rotulo||x.estado,x.esperaVoce?'atencao':'neutro')),
+      el('span',{class:'suave'},'#'+x.id),etiqueta(x.estado==='falhou'?'Falhou':x.esperaVoce?'Aguardando sua decisão':ESTADO_MELHORIA_REAL[x.estado]||x.rotulo||x.estado,x.esperaVoce?'atencao':'neutro')),
       el('h3',{},x.titulo||x.texto||'Melhoria '+x.id),
       x.esperaVoce && DECISAO_MELHORIA[x.estado] ? (([rotulo, acao]) => el('div',{class:'botoes'},acaoMelhoria(rotulo,{acao,id:x.id},{classe:'on',rotuloLongo:rotulo+': melhoria '+x.id,pergunta:acao==='aplicar e reiniciar'?'Aplicar agora e reiniciar a ponte?':''})))(DECISAO_MELHORIA[x.estado](x)):null,
       x.criado?el('p',{class:'suave'},'Criado '+quandoLeitura(x.criado)):null,
@@ -1947,8 +1948,8 @@ function abaMelhorias(d, parte, id) {
     paradas.length ? el('div', { class: 'cartao destaque' }, el('h3', { class: 'nome' }, 'Aguardando reinício'),
       el('p', {}, quantidade(paradas.length, 'melhoria aplicada aguarda o reinício', 'melhorias aplicadas aguardam o reinício')),
       el('div', { class: 'botoes' }, atalho('melhorias/historico/' + paradas[0].id, paradas.length === 1 ? 'Ver melhoria' : 'Ver última melhoria'), botaoReiniciar())) : null,
-    el('div',{class:'resumo-areas'},...[[decidir.length,'Aguardando decisão'],[acompanhando.length,'Em acompanhamento'],[paradas.length,'Aguardando reinício'],[encerradas.length,'Encerradas']].map(([n,t])=>el('div',{class:'cartao'},el('p',{class:'suave'},t),el('strong',{class:'g'},n)))),
-    abertas.length?filtravel('melhorias-abertas','Buscar pedido ou número',[['','Todos'],['decisao','Aguardando decisão'],['fazendo','Em execução'],['falhou','Falhou'],['acompanhando','Em acompanhamento']],linhas,'lista','Nenhum pedido em andamento.','Nenhum pedido corresponde aos filtros.'):null,
+    el('div',{class:'resumo-areas'},...[[decidir.filter((x)=>x.estado!=='falhou').length,'Aguardando sua decisão'],[abertas.filter((x)=>x.estado==='falhou').length,'Falharam'],[acompanhando.filter((x)=>x.estado!=='falhou').length,'Em acompanhamento'],[paradas.length,'Aguardando reinício'],[encerradas.length,'Encerradas']].map(([n,t])=>el('div',{class:'cartao'},el('p',{class:'suave'},t),el('strong',{class:'g'},n)))),
+    abertas.length?filtravel('melhorias-abertas','Buscar pedido ou número',[['','Todos'],['decisao','Aguardando sua decisão'],['fazendo','Em execução'],['falhou','Falhou'],['acompanhando','Em acompanhamento']],linhas,'lista','Nenhum pedido em andamento.','Nenhum pedido corresponde aos filtros.'):null,
     !abertas.length ? el('div', { class: 'cartao' }, vazio('Nenhum pedido em andamento.'),
       el('div', { class: 'botoes' }, atalho('melhorias/novo-pedido', 'Pedir melhoria', 'bt on'), encerradas.length ? atalho('melhorias/historico', 'Ver histórico') : null)) : null)];
 }
@@ -1977,9 +1978,9 @@ function faseDoPedido(m, pub) {
   if (pub && SITUACAO_PUBLICACAO_FASE[pub.situacao]) return SITUACAO_PUBLICACAO_FASE[pub.situacao];
   return ESTADO_MELHORIA_FASE[m.estado] || 'pedido';
 }
-const ESTADO_MELHORIA_REAL={debate:'Em análise',fazendo:'Em desenvolvimento',pronta:'Pronta para decisão',publicando:'Entrando no ar',falhou:'Falhou',aplicada:'Aplicada no registro',descartada:'Descartada'};
+const ESTADO_MELHORIA_REAL={debate:'Em análise',fazendo:'Em execução',pronta:'Aguardando sua decisão',publicando:'Entrando no ar',falhou:'Falhou',aplicada:'Aplicada no registro',descartada:'Descartada'};
 function galhoArvore(m) {
-  const situacao=m.faltaReiniciar?'Aguardando reinício':ESTADO_MELHORIA_REAL[m.estado]||m.estado||'Sem estado';
+  const situacao=m.faltaReiniciar?'Aguardando reinício':m.estado==='falhou'?'Falhou':m.esperaVoce?'Aguardando sua decisão':ESTADO_MELHORIA_REAL[m.estado]||m.estado||'Sem estado';
   return el('article',{class:'arvore-galho'},el('div',{class:'arvore-cabeca'},el('span',{class:'arvore-id'},'#'+m.id),
     el('span',{class:'arvore-assunto'},String(m.titulo||m.texto||'Pedido '+m.id).slice(0,140)),etiqueta(situacao,m.estado==='falhou'||m.faltaReiniciar?'aviso':'neutro')),
     m.resumo?el('p',{class:'suave arvore-detalhe'},String(m.resumo).slice(0,240)):null,
@@ -2795,7 +2796,7 @@ function mensagemDaConversa(m, ia, chat) {
 function abaChat(d, parte) {
   const ia = ehIA(parte) ? parte : 'claude', nome = nomeDaIA(ia);
   const chat = conversas.get(ia);
-  const o = [cabecalho('Chat', 'Converse, edite e acompanhe as alterações de cada agente.'),
+  const o = [cabecalho('Conversa', 'Converse, edite e acompanhe as alterações de cada agente.'),
     subsecoes('chat', ia, IAS_CHAT)];
   const ocupado = chat.carregando || chat.enviando;
   const conversa = el('div', { class: 'chat-mensagens', role: 'log', 'aria-live': 'polite', 'aria-busy': String(ocupado),
@@ -2960,7 +2961,7 @@ function indicadoresFinanceiros(d) {
     resumoArea('dinheiro/banco','Saldo em conta',exibir(x?.saldo?.emConta ?? v?.conta),'Última leitura válida do banco'),
     resumoArea('dinheiro/banco','Reservas guardadas',exibir(x?.saldo?.guardado ?? v?.guardado),'Não é saldo em conta; resgate pode estar restrito'),
     resumoArea('dinheiro/contas','Contas em aberto do mês',exibir(x?.compromisso?.contasEmAberto ?? v?.abertas),'Compromissos considerados na estimativa'),
-    resumoArea('dinheiro/cartoes','Faturas e parcelas',exibir(x?.compromisso?.faturas ?? v?.cartoes),'Descontada a parte coberta por reservas'),
+    resumoArea('dinheiro/cartoes','Faturas e parcelas a pagar',exibir(v?.detalheCompromissos ? Math.round(v.detalheCompromissos.itens.filter((p) => ['fatura_aberta','fatura_fechada','parcela'].includes(p.tipo)).reduce((s, p) => s + (p.valor || 0), 0) * 100) / 100 : x?.compromisso?.faturas ?? v?.cartoes),'O mesmo de "O que falta pagar"'),
     resumoArea('dinheiro/contas','A receber',exibir(x?.previsao?.aReceber ?? totalConhecido(c?.aReceber)),'Previsto · não entra no disponível'),
     resumoArea('dinheiro/projecao','Resultado previsto do mês',exibir(c?.saldo),'Estimativa · receitas e compromissos',numeroDisponivel(c?.saldo)&&c.saldo<0?'sai':''),
     k?.casa || c?.casa ? resumoArea('dinheiro/financiamentos','Saldo devedor da casa',exibir(k?.casa?.saldoDevedor ?? c?.casa?.saldoDevedor),'Contrato registrado') : null);
@@ -3099,6 +3100,7 @@ function linhaExtrato(x) {
   if (x.procedencia === 'desconhecido') marcas.push(['Valor desconhecido', 'ruim']);
   if (x.fora) marcas.push(['Fora do total: ' + (FORA_DO_TOTAL[x.fora]?.[0] || (x.fora === 'sem-valor' ? 'sem valor' : x.fora)), 'neutro']);
   if (x.possivelDuplicata) marcas.push(['Possível repetição', 'atencao']);
+  if (x.classe === 'estorno') marcas.push(['Estorno: dinheiro devolvido', 'bom']);
   if (x.parcela?.de > 1) marcas.push(['Parcela ' + (x.parcela.n || '?') + '/' + x.parcela.de, 'neutro']);
   const sub = [x.data ? diaMes(x.data) : '', x.conta || x.cartao, x.categoria ? rotuloGasto(x.categoria) : ''].filter(Boolean).join(' · ');
   const gastoId = /^g:([1-9]\d*)$/.exec(x.id)?.[1];
@@ -3632,7 +3634,7 @@ function montarPainel() {
     marcaPainel(),
     el('div', { class: 'acoes-topo' }, atalho('busca', [icone('⌕'), el('span', {}, 'Buscar')], 'bt busca-painel'), el('p', { class: 'conexao', id: 'whatsapp', role: 'status' }),
       el('button', { id: 'atualizar', class: 'atualizar', type: 'button', onclick: () => {
-        if (!emAcao) carregar();
+        if (!emAcao) { atualizacaoPedida = true; carregar(); }
       } }, icone('↻'), el('span', {}, 'Atualizar')))));
   raiz.replaceChildren(el('div', { class: 'painel' },
     el('a',{class:'pular-conteudo',href:'#conteudo',onclick:ev=>{
@@ -3690,8 +3692,9 @@ function atualizarCabecalho() {
   if (falhaLeitura) falha.textContent = 'Não consegui atualizar. A última leitura completa foi ' +
     (ultimaLeitura ? quandoLeitura(ultimaLeitura.getTime()) : 'indisponível') + '. Use Atualizar para tentar novamente.';
   const b = document.getElementById('atualizar');
-  b.setAttribute('aria-busy', String(!!buscaAtual));
-  b.lastChild.textContent = buscaAtual ? 'Atualizando…' : 'Atualizar';
+  if (!buscaAtual) atualizacaoPedida = false;
+  b.setAttribute('aria-busy', String(atualizacaoPedida));
+  b.lastChild.textContent = atualizacaoPedida ? 'Atualizando…' : 'Atualizar';
   const n = (D.hoje || []).length, contagem = document.getElementById('contagem');
   contagem.hidden = !n;
   contagem.textContent = n;

@@ -818,3 +818,9 @@ html, body { overflow-x: clip; }
   .nav-principal a[data-aba="robo"] { display: flex; }
   .nav-mais { display: none; }
 }
+
+/* o topo nunca corta o botão Atualizar */
+@media (max-width: 780px) {
+  .topo-interno { flex-wrap: wrap; gap: 8px; }
+  .acoes-topo { min-width: 0; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
+}
