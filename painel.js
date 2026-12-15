@@ -701,6 +701,21 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
         return json(res,r.ok?200:409,r.ok?r:{erro:r.texto,situacao:r.situacao||null});
       } catch { return json(res,503,{erro:'Operação indisponível. Confira o carrinho na loja antes de repetir.'}); }
     }
+    if(url.pathname==='/api/compras/editar-externo'&&req.method==='POST'){
+      if(!compras)return json(res,503,{erro:'Compras indisponíveis.'});
+      if(req.headers['x-csrf']!==s.csrf)return json(res,403,{erro:'token inválido'});
+      let c;try{c=await lerCorpo(req,2048);}catch{return json(res,400,{erro:'Plano inválido.'});}
+      if(!['planejar','executar'].includes(c?.acao)||!['amazon','mercadoLivre','shopee'].includes(c.loja))return json(res,400,{erro:'Plano inválido.'});
+      if(c.acao==='planejar'&&(!Number.isInteger(c.qtd)||c.qtd<0||c.qtd>99||!c.alvo||!['id','vendedor','variante'].every(k=>typeof c.alvo[k]==='string'&&c.alvo[k].length<=160)||!Number.isInteger(c.alvo.qtd)||!Number.isSafeInteger(c.alvo.preco)))return json(res,400,{erro:'Item inválido.'});
+      if(c.acao==='executar'&&!/^[a-f0-9]{64}$/.test(c.escopo||''))return json(res,400,{erro:'Escopo inválido.'});
+      if(!confirmado(c))return;
+      const origem='painel:'+s.id,valida=()=>sessaoDe(req,lerSenha())?.id===s.id&&statusEstado().gravavel;
+      try{
+        const r=c.acao==='planejar'?await compras.planejarEdicaoExterna(c.loja,origem,c.alvo,c.qtd):await compras.executarEdicaoExterna(c.loja,origem,c.escopo,valida);
+        if(!valida())return json(res,401,{erro:'Sessão indisponível. Confira diretamente na loja.'});
+        return json(res,r.ok?200:409,r.ok?r:{erro:r.texto,situacao:r.situacao||null});
+      }catch{return json(res,503,{erro:'Edição indisponível. Confira a loja antes de repetir.'});}
+    }
     if(url.pathname==='/api/compras/pos-compra'&&req.method==='GET'){
       if(!compras?.resumoPosCompra)return json(res,503,{erro:'Compras indisponíveis.'});
       return json(res,200,compras.resumoPosCompra());
