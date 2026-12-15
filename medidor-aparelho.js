@@ -13,7 +13,7 @@ const MINUTO = 60000, HORA = 60 * MINUTO, DIA = 24 * HORA;
 const PASSO = 5 * MINUTO;
 const executar = (cmd, args, prazo) => new Promise((ok, falha) => execFile(cmd, args, { encoding: 'utf8', timeout: prazo, maxBuffer: 4 << 20 }, (e, out) => (e ? falha(e) : ok(out))));
 const lerProcessosSistema = () => executar('ps', ['-eo', 'rss=,args='], 5000);
-const lerBateriaSistema = async () => JSON.parse(await executar('termux-battery-status', [], 8000));
+const lerBateriaSistema = async () => JSON.parse(await executar('termux-battery-status', [], 15000));
 const inteiro = (v) => (Number.isFinite(v) ? Math.round(v) : null);
 
 /** Soma a memória por programa. `args` fica aqui dentro: pode conter caminho ou endereço. */
@@ -85,8 +85,8 @@ function criarMedidor({ arquivo, raiz = '/', agora = Date.now, log = () => {}, a
     if (lendoBateria) return lendoBateria;
     if (agora() < proximaBateria) return Promise.resolve();
     lendoBateria = Promise.resolve().then(lerBateria).then((b) => {
-      bateria = lerBateriaCrua(b); bateriaEm = agora(); proximaBateria = agora() + (bateria ? 50000 : 10 * MINUTO);
-    }).catch(() => { proximaBateria = agora() + 10 * MINUTO; }).finally(() => { lendoBateria = null; });
+      bateria = lerBateriaCrua(b); bateriaEm = agora(); proximaBateria = agora() + (bateria ? 50000 : MINUTO);
+    }).catch(() => { proximaBateria = agora() + MINUTO; }).finally(() => { lendoBateria = null; }); // falha (celular ocupado, reinício) não deixa o painel sem bateria por 10 minutos: tenta de novo em 1
     return lendoBateria;
   }
   const bateriaAtual = () => (bateria && agora() - bateriaEm < 5 * MINUTO ? bateria : null);

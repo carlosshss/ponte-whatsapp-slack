@@ -2432,7 +2432,7 @@ function partesAparelho() {
         b ? [el('p', { class: 'g' }, b.nivel + '%'), el('p', { class: b.naTomada ? 'suave' : 'aviso' }, b.carregando ? 'Carregando' : b.naTomada ? 'Na tomada' : 'Fora da tomada'),
           b.temperatura !== null ? el('p', { class: 'suave' }, 'Temperatura: ' + b.temperatura.toLocaleString('pt-BR') + ' °C') : null,
           b.saude ? el('p', { class: 'suave' }, 'Saúde: ' + ({ GOOD: 'boa', OVERHEAT: 'superaquecida', DEAD: 'ruim', COLD: 'fria', OVER_VOLTAGE: 'tensão alta' }[b.saude] || 'desconhecida')) : null]
-          : el('p', { class: 'suave' }, 'O Android só libera a bateria com o aplicativo Termux:API instalado no S20.')))),
+          : el('p', { class: 'suave' }, 'Não consegui ler a bateria agora (o Termux:API precisa estar instalado e respondendo no S20). Tento de novo a cada minuto.')))),
   ];
 }
 function graficosAparelho() {

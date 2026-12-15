@@ -1,4 +1,5 @@
 // Testes das funções puras: npm test
+require("./teste-fatias").preparar();
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const u = require('./util');
@@ -9076,3 +9077,5 @@ test('lista de compras por mensagem: "põe X, Y na lista de compras" entra na li
   const { itensDoPedido } = require('./compras');
   assert.equal(itensDoPedido('arroz 1kg, feijão 1kg, molho de tomate, sabão lava louças, tapioca 1kg, suco em pó, ketchup 1kg, lenço umedecido 100 folhas, papel higiênico 4 rolos, alho triturado, mix de temperos, sabão roupas líquido refil, café solúvel em refil, leite em pó').length, 14);
 });
+
+require("./teste-fatias").esperarFilhas(test, assert);
