@@ -74,6 +74,12 @@ const LOJAS = {
   },
 };
 
+// Apenas este arquivo versionado alimenta a configuração operacional. Modelos
+// locais e diagnósticos nunca habilitam funcionalidades por conta própria.
+const {configurarRevisado}=require('./perfis-p3');
+const perfisRevisados=require('./perfis-revisados.json');
+for(const loja of Object.keys(LOJAS))LOJAS[loja]=configurarRevisado(loja,LOJAS[loja],perfisRevisados[loja]);
+
 /** A navegação pode ir para esta URL? HTTPS, sem porta nem credenciais, host da própria loja. */
 function urlPermitida(loja, link, { hostsExtras = [] } = {}) {
   const cfg = Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;

@@ -181,7 +181,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
         try { const i = idExterno(new URL(v.link, link).href); return i?.loja === loja && i.id === id.id; } catch { return false; }
       });
       const cfg=LOJAS[loja];
-      if(cfg.homologado===true&&validarContratoAnuncio(cfg.anuncioExato)&&p.lerIdentidadeAnuncio){
+      if(cfg.anuncioHomologado===true&&validarContratoAnuncio(cfg.anuncioExato)&&p.lerIdentidadeAnuncio){
         const a=normalizarAnuncio(loja,await p.url(),await p.lerIdentidadeAnuncio(cfg.anuncioExato),cfg.anuncioExato);
         if(!a||a.id!==id.id)return {loja,bloqueio:null,anuncio:null,motivo:'identidade_nao_confirmada'};
         const titulo=o?.titulo||(await p.contar('h1')===1?String(await p.textoDe('h1')??'').trim():null);
@@ -352,7 +352,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
   async function aplicarCupomVerificado(loja,{codigo,linhas,antes,autorizado=()=>false}={}){
     const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
     const assinatura=assinaturaLinhas(linhas);
-    if(!cfg?.homologado||cfg.cuponsHomologados!==true||cfg.condicoesHomologadas!==true||!cuponsLoja.validarAplicacao(cfg.aplicarCupom)||!cuponsLoja.codigoValido(codigo)||assinatura===null||!linhas.length||!antes?.conciliado||!autorizado())
+    if(!cfg?.homologado||cfg.aplicarCupomHomologado!==true||cfg.cuponsHomologados!==true||cfg.condicoesHomologadas!==true||!cuponsLoja.validarAplicacao(cfg.aplicarCupom)||!cuponsLoja.codigoValido(codigo)||assinatura===null||!linhas.length||!antes?.conciliado||!autorizado())
       return {ok:false,situacao:'nao_executado'};
     let tentou=false;
     try{
@@ -475,7 +475,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
   async function editarCarrinhoVerificado(loja,{antes,alvo,qtd,autorizado=()=>false}={}){
     const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null, ed=cfg?.edicaoCarrinho;
     const assinatura=assinaturaLinhas(antes);
-    if(!cfg?.homologado||!cfg.inventario||!ed||assinatura===null||!alvo||!Number.isInteger(qtd)||qtd<0||qtd>99||!autorizado())return {ok:false,situacao:'nao_executado'};
+    if(!cfg?.homologado||cfg.edicaoHomologada!==true||!cfg.inventario||!ed||assinatura===null||!alvo||!Number.isInteger(qtd)||qtd<0||qtd>99||!autorizado())return {ok:false,situacao:'nao_executado'};
     const igual=i=>i.id===alvo.id&&i.vendedor===alvo.vendedor&&i.variante===alvo.variante;
     const linha=antes.find(igual);
     if(!linha||linha.preco!==alvo.preco||linha.qtd!==alvo.qtd)return {ok:false,situacao:'nao_executado'};
@@ -506,7 +506,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
   // até a homologação dos seletores e da identidade da variante por loja.
   async function adicionarVerificado(loja,item,{autorizado=()=>false}={}) {
     const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
-    if(!cfg?.homologado||!cfg.inventario||(!cfg.varianteAnuncio&&!validarContratoAnuncio(cfg.anuncioExato))||typeof cfg.adicionarExato?.seletor!=='string'||!['Adicionar ao carrinho','Adicionar ao Carrinho','Add to Cart'].includes(cfg.adicionarExato.rotulo)||!autorizado())
+    if(!cfg?.homologado||cfg.adicaoHomologada!==true||cfg.anuncioHomologado!==true||!cfg.inventario||(!cfg.varianteAnuncio&&!validarContratoAnuncio(cfg.anuncioExato))||typeof cfg.adicionarExato?.seletor!=='string'||!['Adicionar ao carrinho','Adicionar ao Carrinho','Add to Cart'].includes(cfg.adicionarExato.rotulo)||!autorizado())
       return {ok:false,situacao:'nao_executado'};
     const id=idExterno(item?.url);
     if(id?.loja!==loja||id.id!==item.id||!Number.isInteger(item.qtd)||item.qtd<1||item.qtd>99||!Number.isSafeInteger(item.preco)||item.preco<=0||typeof item.variante!=='string'||!item.variante.trim()||typeof item.vendedor!=='string'||!item.vendedor.trim())return {ok:false,situacao:'nao_executado'};
