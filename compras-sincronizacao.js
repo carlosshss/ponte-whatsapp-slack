@@ -62,7 +62,7 @@ async function executar({pedido,loja,escopo,nav,persistir,autorizado=()=>false})
   if(!plano.ok||plano.escopo!==escopo||!autorizado())return erro('O carrinho, a revisão ou a autorização mudou. Refaça a conferência.');
   if(!plano.faltantes.length)return {ok:true,situacao:'ja_corresponde',texto:'O carrinho já corresponde à revisão. Nenhum clique executado.'};
   // Só depois de gravar a barreira se permite qualquer ação de escrita externa.
-  await persistir({situacao:'executando',escopo,loja,antes:plano.antes,alvo:plano.alvo});
+  await persistir({situacao:'executando',escopo,loja,operacao:'adicao',antes:plano.antes,alvo:plano.alvo});
   const esperado=new Map(plano.antes);
   try{
     for(const i of plano.faltantes){
@@ -74,10 +74,10 @@ async function executar({pedido,loja,escopo,nav,persistir,autorizado=()=>false})
       esperado.set(k,{id:i.id,vendedor:i.vendedor,variante:i.variante,qtd:(ant?.qtd||0)+i.qtd,preco:i.preco});
       if(!corresponde(loja,await nav.lerCarrinho(loja),[...esperado.entries()].sort(([a],[b])=>a.localeCompare(b))))throw Error('resultado desconhecido');
     }
-    await persistir({situacao:'conferido',escopo,loja,antes:plano.antes,alvo:plano.alvo});
+    await persistir({situacao:'conferido',escopo,loja,operacao:'adicao',antes:plano.antes,alvo:plano.alvo});
     return {ok:true,situacao:'conferido',texto:'Itens conferidos no carrinho externo. Confira o total e conclua manualmente na loja.'};
   }catch{
-    try{await persistir({situacao:'indeterminado',escopo,loja,antes:plano.antes,alvo:plano.alvo});}catch{/* barreira anterior continua gravada */}
+    try{await persistir({situacao:'indeterminado',escopo,loja,operacao:'adicao',antes:plano.antes,alvo:plano.alvo});}catch{/* barreira anterior continua gravada */}
     return {ok:false,situacao:'indeterminado',texto:'Resultado externo desconhecido. Não repita; confira diretamente na loja.'};
   }
 }
@@ -119,6 +119,16 @@ function classificarRecuperacao(loja,leitura,pendente){
   if(!pendente||!['executando','indeterminado'].includes(pendente.situacao))return 'nao_pendente';
   if(Array.isArray(pendente.alvo)&&corresponde(loja,leitura,pendente.alvo))return 'conferido';
   if(Array.isArray(pendente.antes)&&corresponde(loja,leitura,pendente.antes))return 'sem_alteracao';
+  // Recuperação de adições interrompidas: o inventário atual pode ser um
+  // subconjunto do alvo, mas jamais conter itens extras, preços alterados,
+  // quantidades removidas ou uma edição/cupom parcialmente executado.
+  if((!pendente.operacao||pendente.operacao==='adicao')&&leitura?.loja===loja&&leitura.homologado===true&&leitura.inventarioConfirmado===true&&!leitura.bloqueio&&Array.isArray(pendente.antes)&&Array.isArray(pendente.alvo)){
+    const mapear=pares=>validarLinhas(loja,pares.map(p=>Array.isArray(p)?p[1]:null));
+    const antes=mapear(pendente.antes),alvo=mapear(pendente.alvo),atual=validarLinhas(loja,leitura.linhas);
+    if(antes&&alvo&&atual&&[...antes].every(([k,i])=>alvo.has(k)&&alvo.get(k).preco===i.preco&&alvo.get(k).qtd>=i.qtd&&atual.has(k)&&atual.get(k).qtd>=i.qtd)&&
+      [...atual].every(([k,i])=>alvo.has(k)&&i.preco===alvo.get(k).preco&&i.qtd<=alvo.get(k).qtd))
+      return 'parcial_conferido';
+  }
   return 'divergente';
 }
 module.exports={planejar,executar,corresponde,planejarEdicao,executarEdicao,classificarRecuperacao};
