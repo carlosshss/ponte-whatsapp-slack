@@ -50,12 +50,14 @@ function criarLembretes({ cfg, estado, salvarEstado, enviar, log = () => {} }) {
   /** Comando do dono no grupo (texto já normalizado, sem acento). Devolve a resposta ou null. */
   function comando(t) {
     if (/^(tomei|ja tomei|tomei sim|tomado|tomei o remedio|tomei remedio)$/.test(t)) {
-      if (!devidoHoje()) return null;
+      // o botão do menu existe todo dia: fora dos dias do remédio ele responde, em vez de não fazer nada
+      if (!devidoHoje()) return /^(nao )?tomei$/.test(t) ? '💊 Hoje não é dia do remédio da manhã; não anotei nada.' : null;
       L.dia = hoje(); L.confirmado = 'tomei'; registrar('tomei'); salvarEstado();
       return '✅ Anotado: tomou hoje. Paro os lembretes de hoje.';
     }
     if (/^(nao tomei|ainda nao|nao vou tomar|hoje nao)$/.test(t)) {
-      if (!devidoHoje()) return null;
+      // o botão do menu existe todo dia: fora dos dias do remédio ele responde, em vez de não fazer nada
+      if (!devidoHoje()) return /^(nao )?tomei$/.test(t) ? '💊 Hoje não é dia do remédio da manhã; não anotei nada.' : null;
       L.dia = hoje(); L.confirmado = 'nao'; registrar('nao tomei'); salvarEstado();
       return '📝 Anotado: não tomou hoje. Paro os lembretes de hoje.';
     }
