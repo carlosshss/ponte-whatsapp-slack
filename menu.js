@@ -13,6 +13,7 @@ const { normalizarOpcao } = require('./util');
 const p2 = (n) => String(n).padStart(2, '0');
 const brl = (v) => (typeof v === 'number' || (typeof v === 'string' && /^-?\d+(?:\.\d+)?$/.test(v.trim()))) && Number.isFinite(Number(v))
   ? 'R$ ' + Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : 'Valor indisponível';
+const { corpoDaPergunta } = require('./titulo-pergunta');
 const curto = (s, n = 45) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 const diaMes = (iso) => typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : 'data indisponível';
 const iso = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
@@ -237,7 +238,7 @@ function criarMenu({ estado, salvarEstado, perguntar, cmd, f = {}, log = () => {
     tirarContato: { titulo: 'Toque em quem você quer tirar da lista. A conversa no WhatsApp não é apagada.', pai: 'resolver', vazio: 'A lista está vazia.', itens: () => [...(ocultos().length ? [v(`↩️ Pôr de volta (${ocultos().length})`, 'porContato')] : []), ...lista('contatosResolver').map((a) => ({ texto: '🗑️ ' + a, oculta: a }))] },
     porContato: { titulo: 'Quem volta para a lista?', pai: 'tirarContato', vazio: 'Ninguém foi tirado da lista.', itens: () => ocultos().map((a) => ({ texto: '↩️ ' + a, mostra: a })) },
     conversas: { titulo: '💬 Conversas em andamento', pai: 'resolver', vazio: 'Nenhuma conversa em andamento.', itens: () => conversas().map((y) => v(`${y.pergunta ? '❓ ' : y.pausada ? '⏸️ ' : '▶️ '}${y.apelido}: ${y.pergunta ? 'espera você' : y.pausada ? 'pausada' : 'andando'}`, 'conversa:' + y.apelido)) },
-    conversa: { titulo: (a) => { const y = conversas().find((z) => z.apelido === a); return !y ? `${a}: conversa terminada.` : y.pergunta ? `❓ ${a}: ${curto(y.pergunta.replace(/[*_]/g, '').replace(/\s*\((?:responda|veja)[^)]*\)\s*$/i, ''), 200)}` : `💬 ${a}: ${y.pausada ? 'conversa pausada.' : 'conversa andando, eu respondo sozinho.'}`; }, pai: 'conversas', itens: (a) => {
+    conversa: { titulo: (a) => { const y = conversas().find((z) => z.apelido === a); return !y ? `${a}: conversa terminada.` : y.pergunta ? `❓ ${a}: ${corpoDaPergunta(y.pergunta, 190)}` : `💬 ${a}: ${y.pausada ? 'conversa pausada.' : 'conversa andando, eu respondo sozinho.'}`; }, pai: 'conversas', itens: (a) => {
       const y = conversas().find((z) => z.apelido === a);
       if (!y) return [];
       return [...(y.pergunta ? [fn(y.rascunho ? '✅ Sim, pode enviar' : '✅ Sim', 'decidir', [a, y.desde, 'sim'], 'resolver'), fn(y.rascunho ? '❌ Não enviar' : '❌ Não', 'decidir', [a, y.desde, 'não'], 'conversa:' + a)] : []),
