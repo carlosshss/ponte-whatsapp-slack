@@ -1398,3 +1398,37 @@ test('P3 fechamento: parcelas exigem quantidade e total explícitos e reembolso 
   assert.equal(C.normalizarPagamento({parceladoTotal:'R$ 99,00',parcelas:'3'}).parcelado,9900);
   assert.equal(P.normalizarPedido([{numero:'ABC-123',situacao:'Reembolso em processamento'}],'ABC-123',7).devolucao,'refund_pending');
 });
+
+test('P3 R06: modelos por loja não habilitam capacidades e perfil incompleto falha fechado',()=>{
+  const P=require('./marketplaces/perfis-p3'),C=require('./marketplaces/contratos-p3'),{LOJAS}=require('./marketplaces/lojas');
+  for(const loja of ['amazon','mercadoLivre','shopee']){
+    const modelo=C.modelo(loja),a=C.auditar(loja,modelo);
+    assert.equal(modelo.quantidadeAnuncio,P.candidatos(loja).quantidadeAnuncio);
+    assert.equal(a.homologado,false);
+    assert.ok(a.faltam.includes('inventario'));
+    const cfg=P.configurarRevisado(loja,LOJAS[loja],{perfil:modelo,habilitar:{}});
+    assert.equal(cfg.homologado,false);
+    assert.equal(cfg.freteHomologado,false);
+    assert.throws(()=>P.configurarRevisado(loja,LOJAS[loja],{perfil:modelo,habilitar:{inventario:true}}),/Perfil revisado incompleto/);
+  }
+});
+test('P3 R06: perfil limpa placeholders sem completar campos obrigatórios',()=>{
+  const {limparPerfil}=require('./marketplaces/perfis-p3');
+  const perfil=limparPerfil({inventario:{linha:'.linha',vendedor:null},pedido:{envio:null,numero:'.numero'}});
+  assert.deepEqual(perfil,{inventario:{linha:'.linha'},pedido:{numero:'.numero'}});
+});
+test('P3 R06: adição parcial conferida não admite preço diferente, remoção ou item extra',()=>{
+  const S=require('./compras-sincronizacao');
+  const a={id:'B08N5WRWNW',vendedor:'Loja',variante:'A',qtd:1,preco:1000};
+  const b={id:'B012345678',vendedor:'Loja',variante:'B',qtd:1,preco:2000};
+  const p={id:'r',revisao:1,itens:[{qtd:3,oferta:{loja:'amazon',url:'https://www.amazon.com.br/dp/'+a.id,vendedor:a.vendedor,variante:a.variante,preco:a.preco}},{qtd:1,oferta:{loja:'amazon',url:'https://www.amazon.com.br/dp/'+b.id,vendedor:b.vendedor,variante:b.variante,preco:b.preco}}]};
+  const leitura=linhas=>({loja:'amazon',homologado:true,inventarioConfirmado:true,linhas});
+  const plano=S.planejar(p,'amazon',leitura([a]));
+  assert.equal(plano.ok,true);
+  const pendente={...plano,operacao:'adicao',situacao:'indeterminado'};
+  assert.equal(S.classificarRecuperacao('amazon',leitura([{...a,qtd:2}]),pendente),'parcial_conferido');
+  assert.equal(S.classificarRecuperacao('amazon',leitura([]),pendente),'divergente');
+  assert.equal(S.classificarRecuperacao('amazon',leitura([{...a,qtd:2,preco:900}]),pendente),'divergente');
+  assert.equal(S.classificarRecuperacao('amazon',leitura([a,{...b,id:'B987654321'}]),pendente),'divergente');
+  assert.equal(S.classificarRecuperacao('amazon',leitura([{...a,qtd:2}]),{...pendente,operacao:'edicao'}),'divergente');
+});
