@@ -147,7 +147,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   function padronizarVencimentos(hoje) {
     const mes = diaISO(hoje).slice(0, 7); let mudou = false;
     for (const x of C.lanc) {
-      if (x.tipo !== 'despesa' || x.daFatura || x.vencInformado || x.data.slice(0, 7) < mes) continue;
+      if (x.tipo !== 'despesa' || x.pago || x.daFatura || x.vencInformado || x.data.slice(0, 7) < mes) continue;
       const sem = x.vencPadrao || semVencimento(x);
       if (!sem && !x.estimado) continue;
       const doc = diaDaFatura(x.nome, x.data.slice(0, 7));
@@ -631,7 +631,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   function doPainel(hoje = new Date()) {
     gerarFixos(hoje);
     const mes = diaISO(hoje).slice(0, 7), ant = dataNoMes(hoje.getFullYear(), hoje.getMonth() - 1, 1).slice(0, 7), l = doMes(mes);
-    const curto = (x) => ({ ...(x.vencPadrao && !x.vencDaFatura && !x.daFatura && !x.vencInformado ? { vencPadrao: true } : {}), n: x.n, nome: x.nome, valor: x.valor, data: x.data, fixo: !!x.fixo, doBanco: !!x.conciliado, previsto: x.previsto || null, origem: origemDe(x), recorrencia: regraDe(x), pago: !!x.pago }), ord = (a, b) => a.data.localeCompare(b.data);
+    const curto = (x) => ({ ...(x.vencPadrao && !x.vencDaFatura && !x.daFatura && !x.vencInformado ? { vencPadrao: true } : {}), ...(x.pago && x.pagoEm ? { pagaEm: x.pagoEm } : {}), n: x.n, nome: x.nome, valor: x.valor, data: x.data, fixo: !!x.fixo, doBanco: !!x.conciliado, previsto: x.previsto || null, origem: origemDe(x), recorrencia: regraDe(x), pago: !!x.pago }), ord = (a, b) => a.data.localeCompare(b.data);
     const soma = (t) => Math.round(l.filter((x) => x.tipo === t).reduce((s, x) => s + x.valor, 0) * 100) / 100;
     const prox = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && x.data.slice(0, 7) > mes && x.data <= diaISO(new Date(hoje.getTime() + 15 * 86400000)));
     const f = Object.values(C.fin || {})[0], k = cartoes();

@@ -203,6 +203,22 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     }
   }
   function aprenderLoja(estab, cat) { X.estabCats = X.estabCats || {}; X.estabCats[norm1(estab)] = cat; }
+  const duas = (t) => norm1(String(t || '').replace(/^nota /i, '')).split(/[^a-z0-9]+/).filter(Boolean).slice(0, 2).join(' ');
+  function revisarPelasNotas() {
+    const notas = (X.gastos || []).filter((g) => g.nota && g.cat && g.cat !== 'outros' && g.cat !== 'combustível');
+    let mudou = 0;
+    for (const g of X.gastos || []) {
+      if (!g.banco || g.cat !== 'combustível') continue;
+      const nome = g.estab || g.desc;
+      if (pistaDoNome(nome) === 'combustível' || duas(nome).split(' ').length < 2) continue;
+      const nota = notas.find((n) => duas(n.desc) === duas(nome));
+      if (!nota) continue;
+      g.cat = nota.cat; g.como = 'pela nota da loja'; aprenderLoja(nome, nota.cat); mudou++;
+    }
+    if (mudou) salvarEstado();
+    return mudou;
+  }
+  revisarPelasNotas();
   const conferindoVigias = new Set();
   const vigiasPainel = () => X.vigias.map((v) => {
     let site = 'loja'; try { site = new URL(v.url).hostname.replace(/^www\./, ''); } catch { /* link ruim */ }

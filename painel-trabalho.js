@@ -95,6 +95,13 @@ function buscar({ contasTodas = [], q, dia, gastos, transacoes = [], melhorias =
     const d = new Date(em);
     return em && Number.isFinite(d.getTime()) ? d.toLocaleDateString('pt-BR') : '';
   };
+  // descrição do banco legível: sem barras, sem tudo em maiúsculas
+  const limparBanco = (t) => String(t || '').split('|').map((x) => {
+    const s = x.replace(/\s+/g, ' ').trim();
+    return s && s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s(-])(\S)/g, (y, a, b) => a + b.toUpperCase()).replace(/ (De|Da|Do|Das|Dos|E) /g, (y) => y.toLowerCase()) : s;
+  }).filter(Boolean).join(' · ');
+  const contaCurta = (t) => /nu pagamentos|nubank/i.test(t || '') ? 'Nubank' : /pagseguro/i.test(t || '') && !/visa|gold/i.test(t) ? 'PagSeguro' : String(t || '').replace(/\s+(s\.?a\.?|ltda)\b.*$/i, '');
+  const inicial = (t) => String(t || '').charAt(0).toUpperCase() + String(t || '').slice(1);
   const incluir = (grupo, tipo, titulo, detalhe, destino, filtro = '', em = null, id = '') => {
     titulo = curto(titulo);
     detalhe = curto(dataCurtaNoTexto(detalhe), 180);
@@ -112,12 +119,12 @@ function buscar({ contasTodas = [], q, dia, gastos, transacoes = [], melhorias =
   for (const g of gastos?.itens || []) {
     const titulo = g.desc || g.estab || 'Gasto';
     const id = /^[1-9]\d*$/.test(String(g.id)) ? g.id : '';
-    incluir('dinheiro', 'Gasto', titulo, [g.dia, g.cat, g.valor == null ? 'Valor indisponível' : moeda(g.valor), g.estab, g.cartao, g.empresa].filter(Boolean).join(' · '),
+    incluir('dinheiro', 'Gasto', limparBanco(titulo), [g.dia, inicial(g.cat), g.valor == null ? 'Valor indisponível' : moeda(g.valor), g.estab && g.estab !== titulo ? limparBanco(g.estab) : '', contaCurta(g.cartao), g.empresa].filter(Boolean).join(' · '),
       'dinheiro/gastos' + (id ? '/' + id : ''), id ? '' : titulo, g.dia, id);
   }
   // extrato do banco e do cartão (P1/M17): só o que o livro consolidado já expõe; gastos anotados entram acima
-  for (const x of transacoes) incluir('dinheiro', x.fonte === 'cartao' ? 'Compra no cartão' : 'Lançamento do banco', x.descricao,
-    [x.data, x.centavos == null ? 'Valor indisponível' : moeda(x.centavos / 100), x.conta].filter(Boolean).join(' · '), 'dinheiro/extrato', x.descricao, x.data);
+  for (const x of transacoes) incluir('dinheiro', x.fonte === 'cartao' ? 'Compra no cartão' : 'Lançamento do banco', limparBanco(x.descricao),
+    [x.data, x.centavos == null ? 'Valor indisponível' : moeda(x.centavos / 100), contaCurta(x.conta)].filter(Boolean).join(' · '), 'dinheiro/extrato', x.descricao, x.data);
   for (const [lista, tipo] of [[dia?.contas?.aPagar, 'Conta a pagar'], [dia?.contas?.aReceber, 'Entrada prevista'], [dia?.contas?.feitas, 'Conta registrada']]) {
     for (const i of lista || []) incluir('dinheiro', tipo, i.nome, [i.data, moeda(i.valor)].filter(Boolean).join(' · '),
       'dinheiro/contas' + (i.n ? '/' + i.n : ''), '', i.data, i.n);

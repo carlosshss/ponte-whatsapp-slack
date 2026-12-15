@@ -2278,6 +2278,9 @@ async function iniciarSlack() {
   const TESTES = {
     'WhatsApp principal': async () => { if (!waPronto) throw new Error('desconectado'); await wa.getChats(); },
     'WhatsApp de avisos': async () => { if (!avisos?.pronto() || !(await avisos.direto('Teste pelo painel: o número de avisos está funcionando.'))) throw new Error('desconectado'); },
+    Slack: async () => { if (!slackPronto) throw new Error('desconectado'); await slack.client.auth.test(); },
+    'Claude Code': async () => { if (!(await claudeFundo('fundo', 'Responda apenas: ok', 'Responda somente a palavra ok.'))) throw new Error('sem resposta'); },
+    Codex: async () => { if (!(await ia.codexTexto('Responda apenas: ok', 'Responda somente a palavra ok.', 40000))) throw new Error('sem resposta'); },
     Gmail: async () => { await google.emails('newer_than:2d', 1); },
     'Google Agenda': async () => { await google.testar('agenda'); },
     'Google Drive': async () => { await google.testar('drive'); },

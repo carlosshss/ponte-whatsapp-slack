@@ -128,7 +128,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     const pedidos = (d.melhorias || []).filter((x) => !['aplicada', 'descartada'].includes(x.estado));
     const falharam = pedidos.filter((x) => x.estado === 'falhou'), aguardam = pedidos.filter((x) => x.esperaVoce && x.estado !== 'falhou');
     const esperando = [...aguardam, ...falharam];
-    if (esperando.length) o.push({ icone: '🛠️', titulo: [aguardam.length ? (aguardam.length === 1 ? '1 pedido aguardando sua decisão' : aguardam.length + ' pedidos aguardando sua decisão') : null, falharam.length ? (falharam.length === 1 ? '1 pedido falhou' : falharam.length + ' pedidos falharam') : null].filter(Boolean).join(' · '), texto: esperando.slice(0, 3).map((x) => x.titulo || String(x.texto).slice(0, 45)).join(' · '), acoes: [{ rotulo: 'Ver', aba: 'melhorias' }] });
+    if (esperando.length) o.push({ icone: '🛠️', quantidade: esperando.length, titulo: [aguardam.length ? (aguardam.length === 1 ? '1 pedido aguardando sua decisão' : aguardam.length + ' pedidos aguardando sua decisão') : null, falharam.length ? (falharam.length === 1 ? '1 pedido falhou' : falharam.length + ' pedidos falharam') : null].filter(Boolean).join(' · '), texto: esperando.slice(0, 3).map((x) => x.titulo || String(x.texto).slice(0, 45)).join(' · '), acoes: [{ rotulo: 'Ver', aba: 'melhorias' }] });
     if ((d.melhorias || []).some((x) => x.faltaReiniciar)) o.push({ icone: '🔄', titulo: 'Tem melhoria pronta para valer', texto: 'Falta só reiniciar o robô.', acoes: [{ rotulo: 'Ver', aba: 'melhorias' }] });
     return o;
   }
