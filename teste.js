@@ -3767,6 +3767,9 @@ test('mercado/extras: preço em formato brasileiro não vira 100 vezes nem perde
   const x = criarExtras({ base: require('os').tmpdir(), cfg: {}, estado: {}, salvarEstado() {}, enviar: async () => {}, claude: async () => '' });
   assert.match(await x.comando('gastei 45.90 mercado'), /R\$ 45,90/);
   assert.match(await x.comando('gastei 1.200 mercado'), /R\$ 1200,00/);
+  // pedido falado: "gastei 20 reais no mercado" é 20 em mercado (antes a categoria virava "reais")
+  assert.match(await x.comando('gastei 20 reais no mercado'), /R\$ 20,00 em mercado/);
+  assert.doesNotMatch(await x.comando('gastei 12 reais em padaria'), /em reais/);
   // página do vigia: "1.299,00" era lido como 1,23 e virava "boa oferta" falsa de R$ 1,29.
   assert.equal(extrairPreco('<script>{"price":"1.299,00"}</script>'), 1299);
   assert.equal(extrairPreco('<script>{"price": "89.90"}</script>'), 89.9);

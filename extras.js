@@ -370,12 +370,12 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
       }
       salvarEstado(); return `🏷️ Gasto nº ${g.id} (${brl(g.valor)}) agora é de *${g.cat}*.${mais ? ` Mudei também ${mais === 1 ? 'outra compra' : `outras ${mais} compras`} nessa loja.` : ''}`;
     }
-    if ((m = t.match(/^gastei\s+(?:r\$\s*)?(\d[\d.,]*)$/))) {
+    if ((m = t.match(/^gastei\s+(?:r\$\s*)?(\d[\d.,]*)(?:\s+(?:reais|real|conto|contos))?$/))) {
       const g = adicionarGasto(num(m[1]), 'outros', '');
       perguntar(`${brl(g.valor)}: em que foi?`, ['Mercado', 'Combustível', 'Carro', 'Saúde', 'Gatos', 'Construção', 'Outros'].map((k) => `Gasto ${g.id}: ${k}`)).catch(() => false);
       return `💸 Anotei ${brl(g.valor)}. Toque na enquete para dizer em que foi (ou responda *categoria ${g.id} mercado*).`;
     }
-    if ((m = t.match(/^gastei\s+(?:r\$\s*)?(\d[\d.,]*)\s+(?:em\s+|no\s+|na\s+|de\s+|com\s+)?(\S+)(?:\s+(.*))?$/))) {
+    if ((m = t.match(/^gastei\s+(?:r\$\s*)?(\d[\d.,]*)\s+(?:(?:reais|real|conto|contos)\s+)?(?:em\s+|no\s+|na\s+|de\s+|com\s+)?(\S+)(?:\s+(.*))?$/))) { // "gastei 20 reais no mercado" (áudio): "reais" não é a categoria
       const v = num(m[1]); const g = adicionarGasto(v, m[2], m[3] || '');
       const tot = totaisDoMes()[g.cat], lim = X.limites[g.cat] || X.limites[m[2]];
       return `💸 Anotado: ${brl(v)} em ${g.cat}. Mês: ${brl(tot)}${lim ? ` de ${brl(lim)} (${Math.round(tot / lim * 100)}%)${tot >= lim ? ' 🚨 limite estourado' : tot >= lim * 0.8 ? ' ⚠️ passou de 80%' : ''}` : ''}.`;
