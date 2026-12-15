@@ -37,16 +37,17 @@ function decidir(msgs, dados, usadas = new Set()) {
     return { parar: true };
   }
   const q = fim || t;
-  const campo = /matricula/.test(q) && dados.matricula ? ['matricula', 'a matrícula'] : /\bcpf\b|cnpj/.test(q) ? ['cpf', 'o cpf'] : /matricula/.test(q) ? ['matricula', 'a matrícula'] : /e-?mail/.test(q) ? ['email', 'o email'] : /telefone|celular/.test(q) ? ['telefone', 'o telefone'] : /\bnome\b/.test(q) ? ['nome_completo', 'o nome'] : null;
+  const UNIDADE = /unidade consumidora|numero da unidade|inscricao/; // 15/12: na Casan a matrícula é o número da unidade consumidora (o dono: "21614172 é o número"); pergunta com outro nome, em geral só com dígitos, e vale como resposta nova (não como repetição da matrícula)
+  const campo = /matricula/.test(q) && dados.matricula ? ['matricula', 'a matrícula'] : UNIDADE.test(q) && !/matricula/.test(q) ? ['unidade', 'a matrícula'] : /\bcpf\b|cnpj/.test(q) ? ['cpf', 'o cpf'] : /matricula/.test(q) ? ['matricula', 'a matrícula'] : /e-?mail/.test(q) ? ['email', 'o email'] : /telefone|celular/.test(q) ? ['telefone', 'o telefone'] : /\bnome\b/.test(q) ? ['nome_completo', 'o nome'] : null;
   if (!campo) {
     // abertura com "Como posso ajudar?" é conversa, não pedido de dado: pede a fatura uma vez em vez de desistir
     if (/\?/.test(q) && (/^(ola|bom dia|boa tarde|boa noite|seja bem|bem[- ]?vindo)/.test(q) || /(?:como|em que|no que) posso (?:te )?ajudar/.test(q)) && !usadas.has('abertura')) { usadas.add('abertura'); return { valor: 'Quero a 2ª via da fatura de água.' }; }
     return /\?|informe|digite|escolha|selecione/.test(q) ? { parar: true } : { esperar: true };
   }
   if (!/informe|digite|qual|preciso|por favor|insira|envie|\?|:$/.test(q)) return { esperar: true };
-  const v = dados[campo[0]]; if (!v) return { falta: campo[1] };
+  const v = campo[0] === 'unidade' ? dados.matricula : dados[campo[0]]; if (!v) return { falta: campo[1] };
   if (usadas.has(campo[0])) return { parar: true }; // perguntou de novo: a resposta não serviu
-  usadas.add(campo[0]); return { valor: campo[0] === 'cpf' ? String(v).replace(/\D/g, '') : String(v), campo: campo[0] };
+  usadas.add(campo[0]); return { valor: campo[0] === 'cpf' || campo[0] === 'unidade' ? String(v).replace(/\D/g, '') : String(v), campo: campo[0] };
 }
 
 /**
@@ -99,7 +100,7 @@ function pedirFatura({ dados = {}, log = () => {}, abrir = () => new WebSocket(E
       const d = decidir(lote, dados, usadas);
       if (d.esperar) return;
       if (d.falta) return acabar({ falta: d.falta });
-      if (d.parar) return encerrar('precisa_acao');
+      if (d.parar) { try { const ops = lote.flatMap(opcoesDe).map((o) => String(o.texto).slice(0, 40)).slice(0, 8), fim = String(lote[lote.length - 1].message_text || '').replace(/<[^>]+>/g, ' ').replace(/\d/g, '#').replace(/\s+/g, ' ').trim().slice(-160); log(`casan: passo sem resposta — opções: ${ops.length ? ops.join(' | ') : '(nenhuma)'} — fim da mensagem: ${fim}`); } catch { /* só diagnóstico */ } return encerrar('precisa_acao'); }
       mudarEtapa('busca_da_fatura');
       log('casan: respondeu ' + (d.campo || 'uma opção do menu'));
       dizer(d.valor, d.opcao);

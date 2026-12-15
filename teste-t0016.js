@@ -165,3 +165,20 @@ test('melhoria: teste quebrado volta para a IA consertar com a saída do erro; d
   m.comando('fazer 2'); await esperar();
   assert.equal(estado.melhorias.itens[1].estado, 'falhou'); assert.equal(pedidos.length, 5, 'uma vez fazendo e duas consertando');
 });
+
+test('casan: pergunta pela unidade consumidora é respondida com a matrícula; passo sem resposta é registrado mascarado', () => {
+  const { decidir } = require('./casan-chat');
+  const msg = (t) => [{ message_text: t }];
+  const d = { matricula: '2161417-2', cpf: '111.222.333-44', email: 'a@b.c' };
+  for (const p of ['Informe o número da unidade consumidora:', 'Qual a unidade consumidora?', 'Digite a inscrição do imóvel:']) {
+    const r = decidir(msg(p), d);
+    assert.equal(r.valor, '21614172', p); assert.equal(r.campo, 'unidade');
+  }
+  assert.deepEqual(decidir(msg('Qual a unidade consumidora?'), { cpf: '1' }), { falta: 'a matrícula' });
+  assert.equal(decidir(msg('Informe seu CPF:'), d).campo, 'cpf');
+  // a matrícula já foi dada antes: a pergunta pela unidade consumidora ainda tem resposta; a mesma pergunta de novo, não
+  const usadas = new Set();
+  assert.equal(decidir(msg('Informe a matrícula:'), d, usadas).valor, '2161417-2');
+  assert.equal(decidir(msg('Informe a unidade consumidora:'), d, usadas).valor, '21614172');
+  assert.deepEqual(decidir(msg('Informe a unidade consumidora:'), d, usadas), { parar: true });
+});
