@@ -247,6 +247,7 @@ class Sessao {
   }
   /** Envia DPs e junta o que o robô informar por até `ms` (ou até `ate(junta)` ser verdadeiro). */
   async definir(dps, { ms = 1200, ate = null } = {}) {
+    this.mandouComando = true;
     this.enviar(CMD.CONTROL, { devId: this.id, uid: this.id, t: this.agoraT(), dps });
     const junta = {}, limite = Date.now() + ms;
     while (Date.now() < limite) {
@@ -344,7 +345,15 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
           try { sess = await abrir({ ...cfg }, achado.ip); } catch (e2) { throw new ErroRobo(e2.motivo === 'offline' ? 'offline' : 'ocupado', e2.motivo === 'offline' ? TEXTOS.offline : TEXTOS.ocupado); }
         }
       }
-      try { return await fn(sess); } catch (e) {
+      try {
+        try { return await fn(sess); } catch (e) {
+          // conexão aceita e logo fechada antes de qualquer comando: tenta uma vez de novo (nada foi mandado ao robô)
+          if (e.motivo !== 'derrubou' || sess.mandouComando) throw e;
+          sess.fechar(); fechouEm = Date.now(); await pausa(T.retentar);
+          sess = await abrir(cfg, lerConfig().ip).catch((e2) => { throw new ErroRobo('derrubou', e2.message); });
+          return await fn(sess);
+        }
+      } catch (e) {
         if (e.motivo === 'derrubou' || e.motivo === 'mudo') throw new ErroRobo('ocupado', e.motivo === 'mudo' ? TEXTOS.mudo : TEXTOS.ocupado);
         throw e;
       } finally { sess.fechar(); fechouEm = Date.now(); }

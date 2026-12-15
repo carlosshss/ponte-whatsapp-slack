@@ -16,7 +16,7 @@ const P = robo._protocolo;
 const CHAVE = 'abcdefghijklmnop';           // chave de mentira (16 bytes)
 const ID = 'idfalso0000000000000aa';
 const COMODOS = [['Quarto', 3], ['Banheiro', 6], ['Lavação', 0], ['Corredor', 7], ['Sala', 1], ['Escritório', 4], ['Fundos', 2]];
-const TEMPOS = { conectar: 400, resposta: 400, retentar: 20, folga: 5, descoberta: 300, cacheDescoberta: 0, intervalo: 10, confirmaAcao: 200, inicioGeral: 200,
+const TEMPOS = { conectar: 400, resposta: 400, retentar: 20, folga: 20, descoberta: 300, cacheDescoberta: 0, intervalo: 10, confirmaAcao: 200, inicioGeral: 200,
   enquete: 15, leitura: 600, respostaComodo: 200, autoInicio: 80, inicioPoll: 200, confirmarInicio: 20, entreTentativas: 20, aposErroEnvio: 20,
   pausaVolta: 200, assentar: 10, esperaBase: 2000, retornoBase: 2000, acordar: 400, falhaConfirma: 20, offline: 600, limiteComodo: 6000,
   recarga: 3000, cheioGraca: 60, avisoRecarga: 1000, lembretePano: 5000, limitePano: 8000 };
@@ -79,6 +79,7 @@ function roboFalso({ limpezaMs = 60, voltaMs = 50, umaPorVez = true, device22 = 
         else if (q.cmd === 7) { sock.write(P.montarQuadro(q.seq, 7, Buffer.alloc(0), 0)); aplicar(pedido.dps); }
       }
     });
+    sock.on('end', () => r.abertas.delete(sock));
     sock.on('close', () => r.abertas.delete(sock));
     sock.on('error', () => {});
   });
@@ -206,7 +207,7 @@ test('aspirador: robô ocupado (outra conexão aberta) responde claro e sem tent
 });
 
 test('aspirador: plano cômodo a cômodo, com passadas, pausa da volta, troca de pano e volta à base', async () => {
-  const f = await roboFalso().iniciar();
+  const f = await roboFalso({ voltaMs: 800 }).iniciar();   // volta à base demorada: dá tempo de pausar a volta entre as passadas
   const avisos = [];
   const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS, avisar: async (t) => { avisos.push(t); } });
   try {
