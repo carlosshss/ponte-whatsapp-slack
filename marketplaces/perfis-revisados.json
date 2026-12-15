@@ -1,0 +1,17 @@
+{
+  "amazon": {
+    "habilitar": {},
+    "evidencias": {},
+    "perfil": {}
+  },
+  "mercadoLivre": {
+    "habilitar": {},
+    "evidencias": {},
+    "perfil": {}
+  },
+  "shopee": {
+    "habilitar": {},
+    "evidencias": {},
+    "perfil": {}
+  }
+}
