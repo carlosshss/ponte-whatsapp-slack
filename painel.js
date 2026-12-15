@@ -154,10 +154,18 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
   ];
   const valorGasto = v => (typeof v === 'number' || (typeof v === 'string' && /^-?\d+(?:\.\d+)?$/.test(v.trim()))) &&
     Number.isFinite(Number(v)) && Number.isSafeInteger(Math.round(Number(v)*100)) ? brl(Number(v)) : null;
-  const exposicaoGasto = (g) => ({
+  // o banco corta o nome da loja; quando há nota da mesma loja, o nome completo dela aparece no lugar
+  const duasPalavras = (t) => String(t || '').replace(/^nota /i, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).slice(0, 2).join(' ');
+  const nomeCompleto = (g) => {
+    const cortado = String(g.estab || g.desc || '');
+    if (!g.banco || cortado.length < 18) return null;
+    const nota = (estado.extras?.gastos || []).find((x) => x.nota && duasPalavras(x.desc) === duasPalavras(cortado));
+    return nota ? String(nota.desc).replace(/^nota /i, '') : null;
+  };
+  const exposicaoGasto = (g, completo = nomeCompleto(g)) => ({
       notaId: g.nota && typeof g.documento === 'string' && g.documento ? chaveNotaPainel(g.documento) : null,
-      id: g.id, dia: g.dia, valor: valorGasto(g.valor), cat: g.cat, desc: String(g.desc || '').slice(0, 80),
-      estab: String(g.estab || g.loja || '').slice(0, 80), cartao: String(g.cartao || '').slice(0, 30), empresa: String(g.empresa || '').slice(0, 60), ramo: String(g.ramo || '').slice(0, 60), detalhe: String(g.detalhe || '').slice(0, 160),
+      id: g.id, dia: g.dia, valor: valorGasto(g.valor), cat: g.cat, desc: String(completo || g.desc || '').slice(0, 80),
+      estab: String(completo ? '' : g.estab || g.loja || '').slice(0, 80), cartao: String(g.cartao || '').slice(0, 30), empresa: String(g.empresa || '').slice(0, 60), ramo: String(g.ramo || '').slice(0, 60), detalhe: String(g.detalhe || '').slice(0, 160),
       banco: !!g.banco, nota: !!g.nota, manual: !g.banco && !g.nota, confirmado: !!g.confirmado,
       pluggyId: g.pluggyId || null, documento: g.documento || null, vinculo: g.vinculo || null,
   });
@@ -247,7 +255,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       texto: `${x.n}. ${real(x.valor)} — ${String(x.desc || '').slice(0, 60)} (${x.data})`,
     }));
     return {
-      itens: fatia.map(exposicaoGasto), total: filtrados.length, semValor,
+      itens: fatia.map((g) => exposicaoGasto(g)), total: filtrados.length, semValor,
       totalValor: semValor && semValor === filtrados.length ? null : brl(filtrados.reduce((s, g) => s + (valorGasto(g.valor) ?? 0), 0)),
       pagina, porPagina, paginas, todos: todosItens,
       filtros: { de, ate, mes, cat, tipo, texto, cartao },
@@ -304,7 +312,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     return require('./painel-trabalho').buscar({
       q, dominio: p.dominio, pagina: p.pagina, ordem: p.ordem, dia,
       contasTodas: (estado.contas?.lanc || []).filter((l) => l && l.nome && l.data),
-      gastos: { itens: (estado.extras?.gastos || []).filter((g) => g && typeof g === 'object').map(exposicaoGasto) },
+      gastos: { itens: (estado.extras?.gastos || []).filter((g) => g && typeof g === 'object').map((g) => exposicaoGasto(g)) },
       transacoes: transacoesParaBusca(),
       melhorias: melhoriasLista(), compromissos: estado.compromissos?.itens || [], tarefas: tarefasPainel(dia),
       conversas: conversasPainel(), pedidos: estado.compras?.pedidos || [], encomendas: encomendasPainel(),

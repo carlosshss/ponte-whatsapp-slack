@@ -60,7 +60,7 @@ const MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho'
 const nomeMes = (m) => MES[Number(m.split('-')[1]) - 1];
 const diaMes = (d) => d.slice(8, 10) + '/' + d.slice(5, 7);
 const ACENTOS = { cafe: 'café', racao: 'ração', agua: 'água', salario: 'salário', tres: 'três', conferencia: 'conferência', cartao: 'cartão', saude: 'saúde', farmacia: 'farmácia', combustivel: 'combustível',
-  pao: 'pão', feijao: 'feijão', acucar: 'açúcar', oleo: 'óleo', limao: 'limão', macarrao: 'macarrão', sabao: 'sabão', higienico: 'higiênico', credito: 'crédito', debito: 'débito', reuniao: 'reunião', medico: 'médico', agencia: 'agência' };
+  pao: 'pão', feijao: 'feijão', acucar: 'açúcar', oleo: 'óleo', limao: 'limão', macarrao: 'macarrão', sabao: 'sabão', higienico: 'higiênico', credito: 'crédito', debito: 'débito', reuniao: 'reunião', medico: 'médico', agencia: 'agência', alianca: 'aliança' };
 /** Põe o acento que faltou no que foi digitado sem ele, só na hora de mostrar. */
 const acentuar = (t) => String(t ?? '').replace(/\p{L}+/gu, (p) => { const c = ACENTOS[p.toLowerCase()]; return !c ? p : p[0] === p[0].toUpperCase() ? c[0].toUpperCase() + c.slice(1) : c; });
 /** Título de mudança sem o código interno da fila. */
@@ -94,7 +94,18 @@ function idadeDaLeitura(em) {
 function el(tag, attrs = {}, ...filhos) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) { if (v == null || v === false) continue; if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? '' : v); }
-  for (const f of filhos.flat(2)) if (f != null && f !== false) e.append(f.nodeType ? f : document.createTextNode(String(f)));
+  const cru = tag === 'code' || tag === 'pre' || tag === 'textarea' || /\bquebra\b/.test(e.className);
+  const nome = tag === 'h3' || tag === 'h4' || tag === 'strong' || /\bnome\b/.test(e.className);
+  let primeiro = true;
+  for (const f of filhos.flat(2)) {
+    if (f == null || f === false) continue;
+    if (f.nodeType) { e.append(f); primeiro = false; continue; }
+    let t = cru ? String(f) : acentuar(f);
+    // só palavra comum em minúscula no começo (nunca e-mail, endereço ou código)
+    if (nome && primeiro && /^\p{Ll}+(\s|,|$)/u.test(t)) t = t.charAt(0).toUpperCase() + t.slice(1);
+    primeiro = false;
+    e.append(document.createTextNode(t));
+  }
   return e;
 }
 
@@ -481,7 +492,7 @@ function blocoBanco(b) {
   if (b.carregando) return [...o, vazio('Lendo o banco…')];
   if (b.erro) return [...o, el('p', { class: 'erro' }, 'Não consegui ler o banco agora.')];
   const ms = Array.isArray(b.meses) ? b.meses : []; if (!ms.length) return [...o,vazio('Nenhum período bancário disponível na última leitura.')];
-  if (b.parcial?.length) o.push(el('p', { class: 'aviso' }, 'Histórico parcial. ' + b.parcial.map((p) => contaOuCartao(p.banco) + ' só tem lançamentos a partir de ' + p.desde.split('-').reverse().join('/')).join('; ') + '. Antes disso, os meses não incluem essa conta.'));
+  if (b.parcial?.length) o.push(el('p', { class: 'aviso' }, 'Histórico parcial. ' + b.parcial.map((p) => contaOuCartao(p.banco).replace(/^Débito /, '') + ' só tem lançamentos a partir de ' + p.desde.split('-').reverse().join('/')).join('; ') + '. Antes disso, os meses não incluem essa conta.'));
   if (!ms.some((m) => m.mes === mesBanco)) mesBanco = ms[ms.length - 1].mes;
   const x = ms.find((m) => m.mes === mesBanco), atual = x === ms[ms.length - 1], s = x.saldo;
   const ln = (r, v, cl) => el('div', { class: 'linha ' + (cl || '') }, el('span', {}, r), mov(v));
@@ -582,11 +593,14 @@ function recarregarGastos(demora = 0) {
 function nomeLimpo(t) {
   const original = String(t || '').trim();
   if (/deepsee/i.test(original)) return 'DeepSeek';
-  let s = original.replace(/^\s*(pg|pdv|pag)\s*\*/i, '').replace(/^(\d[\d .\/-]{5,})\s+/, '').replace(/([a-zà-ú])([A-ZÀ-Ú])/g, '$1 $2').replace(/\s+/g, ' ').trim();
-  if (s && (s === s.toUpperCase() || s !== original)) {
-    s = s.toLowerCase().replace(/(^|[\s|·(-])(\S)/g, (x, a, b) => a + b.toUpperCase()).replace(/ (De|Da|Do|Das|Dos|E) /g, (x) => x.toLowerCase());
-  }
-  return s || original;
+  const parte = (x) => {
+    let s = x.replace(/^\s*(pg|pdv|pag)\s*\*/i, '').replace(/^(\d[\d .\/-]{5,})\s+/, '').replace(/([a-zà-ú])([A-ZÀ-Ú])/g, '$1 $2').replace(/\s+/g, ' ').trim();
+    if (s && (s === s.toUpperCase() || s !== x.trim())) {
+      s = s.toLowerCase().replace(/(^|[\s(-])(\S)/g, (y, a, b) => a + b.toUpperCase()).replace(/ (De|Da|Do|Das|Dos|E) /g, (y) => y.toLowerCase()).replace(/\bS\.a\b\.?/g, 'S.A.');
+    }
+    return s;
+  };
+  return acentuar(original.split('|').map(parte).filter(Boolean).join(' · ') || original);
 }
 /** "Visa Gold Credit" é o cartão "Pagseguro Visa Gold"; a conta do banco é débito, não cartão. */
 function contaOuCartao(nome) {
@@ -609,11 +623,15 @@ function itemGasto(g, comAtalho = true) {
   const cru = g.desc || g.estab || '';
   const titulo = cru ? (g.banco ? nomeLimpo(cru) : cru) : 'Gasto ' + (g.id ?? '');
   const loja = g.estab && g.estab !== g.desc ? (g.banco ? nomeLimpo(g.estab) : g.estab) : '';
-  const sub = [g.dia ? diaMes(g.dia) : '', rotuloGasto(g.cat), contaOuCartao(g.cartao), g.empresa, g.ramo].filter(Boolean).join(' · ');
+  const extra = semVizinhos(g.detalhe || '').replace(/^[^,]*?\d\d\/\d\d às (\d\d:\d\d)/, 'às $1').replace(/, (débito|cartão de crédito|crédito)[^,]*/g, '');
+  const hora = comAtalho ? (/^às (\d\d:\d\d)/.exec(extra) || [])[1] : null;
+  const detalheCurto = comAtalho ? extra.replace(/^às \d\d:\d\d(, )?/, '') : semVizinhos(g.detalhe || '');
+  const igual = (a, b) => String(a || '').toLowerCase().replace(/[^a-z0-9]/g, '') === String(b || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const sub = [g.dia ? diaMes(g.dia) + (hora ? ' às ' + hora : '') : '', rotuloGasto(g.cat), contaOuCartao(g.cartao), igual(g.empresa, titulo) ? '' : g.empresa, g.ramo].filter(Boolean).join(' · ');
   return el('div', { class: 'item gasto-item' },
     el('div', { class: 'linha' }, el('span', { class: 'nome' }, titulo, loja && loja !== titulo ? el('span', { class: 'suave' }, ' · ' + loja) : null), valor === null ? el('span',{class:'suave'},'Valor indisponível') : mov(-valor)),
     el('div', { class: 'suave' }, sub),
-    g.detalhe && semVizinhos(g.detalhe) ? el('div', { class: 'suave gasto-detalhe' }, semVizinhos(g.detalhe)) : null,
+    detalheCurto ? el('div', { class: 'suave gasto-detalhe' }, detalheCurto) : null,
     !comAtalho && cru && cru !== titulo ? el('div', { class: 'suave' }, 'No extrato do banco: ' + cru) : null,
     marcas.length ? el('div', { class: 'marcas' }, marcas.map(([texto, tom]) => etiqueta(texto, tom))) : null,
     el('div',{class:'botoes'},comAtalho && /^[1-9]\d*$/.test(String(g.id)) ? atalho('dinheiro/gastos/' + g.id,'Ver lançamento') : null,
@@ -3282,7 +3300,8 @@ function abrirResultadoBusca(r, ev) {
   const filtros = { 'casa/estoque': 'estoque', 'casa/precos': 'precos', 'hoje/tarefas': 'tarefas', 'hoje/documentos': 'documentos', 'robo/notificacoes': 'historico-avisos' };
   if (r.destino === 'dinheiro/extrato') {
     for (const k of ['de', 'ate', 'fonte', 'indicador', 'ordem', 'pagina']) rascunhos.delete('extrato-' + k);
-    rascunhos.set('extrato-q', r.filtro);
+    rascunhos.set('extrato-q', r.filtro.split('|')[0].trim());
+    if (/^\d{4}-\d{2}-\d{2}$/.test(r.em || '')) { rascunhos.set('extrato-de', r.em); rascunhos.set('extrato-ate', r.em); }
     return;
   }
   if (r.destino === 'dinheiro/gastos') {
@@ -3353,7 +3372,7 @@ function abaBusca() {
     b.situacao === 'erro' ? el('button', { type: 'button', onclick: () => pesquisarPainel(b.q, { pagina: b.pagina }) }, 'Tentar novamente') : null,
     b.resultados.length ? lista(b.resultados.map((r) => el('article', { class: 'item linha' },
       el('div', {}, etiqueta(r.tipo, 'neutro'), el('div', { class: 'nome' }, r.titulo),
-        el('div', { class: 'suave' }, [r.referencia ? '#'+r.referencia : '',r.detalhe].filter(Boolean).join(' · '))),
+        el('div', { class: 'suave' }, r.detalhe)),
       el('a', { class: 'bt', href: '#' + r.destino, 'aria-label': 'Abrir ' + r.titulo, onclick: (ev) => abrirResultadoBusca(r, ev) }, 'Abrir')))) : null,
     navegacao)];
 }
