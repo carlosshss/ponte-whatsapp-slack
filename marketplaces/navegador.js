@@ -13,7 +13,7 @@
 const { LOJAS, urlPermitida, detectarBloqueio } = require('./lojas');
 const { extrairOfertas } = require('./extrair');
 const pedidosLoja=require('./pedidos');
-const {cepValido,extrairFrete,validarContratoResumo,normalizarResumo}=require('./condicoes');
+const {cepValido,extrairFrete,validarContratoResumo,normalizarResumo,validarContratoFrete,normalizarFreteDinamico}=require('./condicoes');
 const { validarContrato, normalizarLinhas, assinaturaLinhas } = require('./inventario');
 const sessao = require('./sessao');
 const { normalizarOferta, idExterno } = require('../compras-normalizacao');
@@ -122,6 +122,8 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       mapearInventario: p.mapearInventario ? (sel) => p.mapearInventario(sel) : null,
       lerResumo: p.lerResumo ? (spec) => p.lerResumo(spec) : null,
       lerPedidos: p.lerPedidos ? (spec) => p.lerPedidos(spec) : null,
+      consultarFreteDinamico: p.consultarFreteDinamico ? async (spec,cep)=>{sinal.throwIfAborted();if(await conferir())return false;return p.consultarFreteDinamico(spec,cep,()=>!sinal.aborted);} : null,
+      lerFreteDinamico: p.lerFreteDinamico ? spec=>p.lerFreteDinamico(spec) : null,
       alterarLinha: p.alterarLinha ? async (args) => {sinal.throwIfAborted();if(await conferir()||!args.autorizado())return false;return p.alterarLinha({...args,autorizado:()=>!sinal.aborted&&args.autorizado()});} : null,
     };
   }
@@ -187,8 +189,21 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       const atual=idExterno(await p.url());
       if(atual?.loja!==loja||atual.id!==id.id)return {loja,frete:null,prazo:null,situacao:'anuncio_alterado'};
       const r=extrairFrete(await p.html(),{loja,link,cep,quantidade});
-      const b=await p.conferir();
-      return b?{loja,bloqueio:b,frete:null,prazo:null}:{loja,...r,em:agora()};
+      const b=await p.conferir();if(b)return {loja,bloqueio:b,frete:null,prazo:null};
+      const cfg=LOJAS[loja],spec=cfg.freteAnuncio;
+      if(r.frete!==null||quantidade!==1||cfg.freteHomologado!==true||!validarContratoFrete(spec)||!p.consultarFreteDinamico||!p.lerFreteDinamico)
+        return {loja,...r,em:agora()};
+      if(!await p.consultarFreteDinamico(spec,cepValido(cep)))return {loja,...r,em:agora()};
+      let anterior=null;
+      for(let i=0;i<12;i++){
+        await new Promise(ok=>setTimeout(ok,500));
+        const bloqueio=await p.conferir();if(bloqueio)return {loja,bloqueio,frete:null,prazo:null};
+        const atual=idExterno(await p.url());if(atual?.loja!==loja||atual.id!==id.id)return {loja,frete:null,prazo:null,situacao:'anuncio_alterado'};
+        const leitura=normalizarFreteDinamico(await p.lerFreteDinamico(spec),cep);
+        if(leitura&&anterior&&JSON.stringify(leitura)===JSON.stringify(anterior))return {loja,...leitura,em:agora()};
+        anterior=leitura;
+      }
+      return {loja,...r,em:agora()};
     });
   }
 
@@ -479,6 +494,39 @@ function interfaceDaPagina(pagina) {
             }
             return r;
           });
+        },spec).catch(()=>null),
+        consultarFreteDinamico: async (spec,cep,autorizado)=>{
+          if(!validarContratoFrete(spec)||!cepValido(cep)||!autorizado())return false;
+          const formularios=await pagina.$$(spec.formulario);
+          try{
+            if(formularios.length!==1||!autorizado())return false;
+            const form=formularios[0],inputs=await form.$$(spec.cep),botoes=await form.$$(spec.botao);
+            try{
+              if(inputs.length!==1||botoes.length!==1||!autorizado())return false;
+              const campo=inputs[0],botao=botoes[0];
+              const info=await botao.evaluate(n=>({rotulo:(n.innerText||n.value||'').trim(),visivel:n.getClientRects().length>0,desabilitado:n.disabled||n.getAttribute('aria-disabled')==='true'}));
+              if(!info.visivel||info.desabilitado||info.rotulo!==spec.rotulo||ACAO_FINAL.test(info.rotulo)||!autorizado())return false;
+              const preenchido=await campo.evaluate((n,v)=>{
+                if(n.tagName!=='INPUT'||!['text','tel','search'].includes(n.type)||n.disabled||n.readOnly||!n.getClientRects().length)return false;
+                const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;if(!set)return false;
+                set.call(n,v);n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));return n.value.replace(/[^0-9]/g,'')===v;
+              },cep);
+              if(!preenchido||!autorizado())return false;
+              const rotulo=await botao.evaluate(n=>(n.innerText||n.value||'').trim());
+              if(rotulo!==spec.rotulo||ACAO_FINAL.test(rotulo)||!autorizado())return false;
+              await botao.click();return true;
+            }finally{for(const e of [...inputs,...botoes])await e.dispose().catch(()=>{});}
+          }finally{for(const e of formularios)await e.dispose().catch(()=>{});}
+        },
+        lerFreteDinamico: async spec=>pagina.evaluate(s=>{
+          const raiz=[...document.querySelectorAll(s.resultado)].filter(n=>n.getClientRects().length>0);
+          if(raiz.length!==1)return null;
+          const campo=sel=>{
+            if(!sel)return null;
+            const ns=[...raiz[0].querySelectorAll(sel)].filter(n=>n.getClientRects().length>0);
+            return ns.length===1?(ns[0].innerText||ns[0].value||'').trim():null;
+          };
+          return {destino:campo(s.destino),valor:campo(s.valor),prazo:campo(s.prazo)};
         },spec).catch(()=>null),
         lerResumo: async spec=>pagina.evaluate(s=>{
           const r={};
