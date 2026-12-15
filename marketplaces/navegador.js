@@ -12,6 +12,7 @@
  */
 const { LOJAS, urlPermitida, detectarBloqueio } = require('./lojas');
 const { extrairOfertas } = require('./extrair');
+const {cepValido,extrairFrete}=require('./condicoes');
 const { validarContrato, normalizarLinhas, assinaturaLinhas } = require('./inventario');
 const sessao = require('./sessao');
 const { normalizarOferta, idExterno } = require('../compras-normalizacao');
@@ -170,6 +171,20 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       });
       if (!o) return { loja, bloqueio: null, anuncio: null };
       return { loja, bloqueio: null, anuncio: { ...normalizar(loja)({ ...o, link }), disponivel: o.disponivel } };
+    });
+  }
+
+  async function cotarFrete(loja,link,cep,{quantidade=1,sinal=null}={}){
+    const id=idExterno(link);
+    if(id?.loja!==loja||!cepValido(cep)||!Number.isInteger(quantidade)||quantidade<1||quantidade>99)throw erro('COTACAO','Anúncio, CEP ou quantidade inválida.');
+    return comPagina(loja,{sinal},async p=>{
+      const bloqueio=await p.ir(link);
+      if(bloqueio)return {loja,bloqueio,frete:null,prazo:null};
+      const atual=idExterno(await p.url());
+      if(atual?.loja!==loja||atual.id!==id.id)return {loja,frete:null,prazo:null,situacao:'anuncio_alterado'};
+      const r=extrairFrete(await p.html(),{loja,link,cep,quantidade});
+      const b=await p.conferir();
+      return b?{loja,bloqueio:b,frete:null,prazo:null}:{loja,...r,em:agora()};
     });
   }
 
@@ -378,7 +393,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     }
   }
 
-  return { pesquisar, lerAnuncio, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
+  return { pesquisar, lerAnuncio, cotarFrete, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
 }
 
 /** UA do próprio Chrome (não HeadlessChrome): o ML bloqueia o UA padrão do headless; CAPTCHA continua sendo bloqueio. */
