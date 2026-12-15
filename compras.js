@@ -341,6 +341,24 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     }catch{return {ok:false,texto:'Não foi possível reconciliar o carrinho.'};}
     finally{sincronizando.delete(loja);}
   }
+  // Checkout assistido: nenhuma ação de pagamento; revalidação imediatamente antes de entregar o link.
+  async function prepararCheckoutConferido(id,loja,origem,origemValida=()=>false) {
+    const p=revisaoParaSincronizar(id,origem,loja);
+    const cfg=require('./marketplaces/lojas').LOJAS[loja];
+    if(!p||!cfg?.homologado||!nav?.lerCarrinho||!origemValida()||sincronizando.has(loja)||
+       ['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))
+      return {ok:false,texto:'Checkout indisponível. Confira e autorize novamente a revisão.'};
+    sincronizando.add(loja);
+    try{
+      const leitura=await nav.lerCarrinho(loja);
+      const plano=sincronizacao.planejar(p,loja,leitura);
+      if(!plano.ok||plano.faltantes.length)return {ok:false,texto:'O carrinho externo não corresponde à revisão.'};
+      if(!origemValida()||revisaoParaSincronizar(id,origem,loja)!==p)return {ok:false,texto:'A autorização mudou.'};
+      return {ok:true,situacao:'checkout_assistido',loja,link:cfg.carrinho,
+        texto:'Carrinho conferido. Abra o site, confirme endereço, frete, descontos e pagamento. Nenhuma compra foi efetuada.'};
+    }catch{return {ok:false,texto:'Não foi possível conferir o carrinho externo.'};}
+    finally{sincronizando.delete(loja);}
+  }
   function registrarHistoricoMonitorado() {
     const atual=dados(), anteriores=atual.historicoPrecos||[];
     const novas=ofertas().filter(o=>recente(o)&&!o.similar).map(o=>({...o,idExterno:require('./compras-normalizacao').idExterno(o.url)}));
@@ -353,10 +371,19 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     return catalogo.conferir(oferta);
   }
 
-  async function cotarFrete(id, cep) {
-    const oferta = acharOferta(id);
-    if (!oferta || !catalogo?.aceita(oferta)) throw new Error('Anúncio indisponível.');
-    return catalogo.frete(oferta, cep);
+  async function cotarFrete(id, cep, origem = null) {
+    const oferta = acharOferta(id, origem);
+    if (!oferta || !/^\d{5}-?\d{3}$/.test(String(cep||'').trim())) throw new Error('Anúncio ou CEP inválido.');
+    if (catalogo?.aceita(oferta)) {
+      try { const r=await catalogo.frete(oferta,cep); if(r.opcoes?.length)return r; }
+      catch { /* alternativa somente leitura abaixo */ }
+    }
+    if(!nav?.cotarFrete)throw new Error('Cotação indisponível.');
+    const r=await nav.cotarFrete(oferta.loja,oferta.url,String(cep).trim());
+    if(r?.bloqueio)return {opcoes:[],fonte:'navegador',situacao:'bloqueio',bloqueio:r.bloqueio.tipo,leitura:agora()};
+    const opcoes=Number.isSafeInteger(r?.frete)&&r.frete>=0?[{nome:'Entrega declarada no anúncio',custo:r.frete,data:null,prazo:r.prazo}]:[];
+    return {opcoes,fonte:'navegador',situacao:r?.situacao||'nao_confirmado',leitura:r?.em||agora(),
+      aviso:'Cotação de uma unidade; confirme vendedor, variante e valor no checkout.'};
   }
 
   function pedidoRegistrado(pedidoId, registroId) {
@@ -649,7 +676,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
+  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, prepararCheckoutConferido, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
 }
 
 module.exports = { criarCompras, interpretarBuscaAoVivo };
