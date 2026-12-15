@@ -81,4 +81,38 @@ async function executar({pedido,loja,escopo,nav,persistir,autorizado=()=>false})
     return {ok:false,situacao:'indeterminado',texto:'Resultado externo desconhecido. Não repita; confira diretamente na loja.'};
   }
 }
-module.exports={planejar,executar,corresponde};
+// Edição explícita: separada da sincronização aditiva. O plano vincula toda
+// a fotografia do carrinho, inclusive os itens não editados.
+function planejarEdicao(loja,leitura,alvo,qtd){
+  if(!lojas.includes(loja)||!Number.isInteger(qtd)||qtd<0||qtd>99||!alvo)return erro('Edição inválida.');
+  if(leitura?.loja!==loja||leitura.homologado!==true||leitura.inventarioConfirmado!==true||leitura.bloqueio)return erro('Inventário externo não confirmado.');
+  const antes=validarLinhas(loja,leitura.linhas);
+  if(!antes)return erro('Inventário externo incompleto.');
+  const k=chave(alvo),linha=antes.get(k);
+  if(!linha||linha.preco!==alvo.preco||linha.qtd!==alvo.qtd)return erro('O produto ou o preço mudou. Consulte novamente.');
+  const depois=new Map(antes);
+  if(qtd===0)depois.delete(k);else depois.set(k,{...linha,qtd});
+  const ordenar=m=>[...m.entries()].sort(([a],[b])=>a.localeCompare(b));
+  const inicial=ordenar(antes),final=ordenar(depois);
+  return {ok:true,antes:inicial,alvo:final,linha,qtd,escopo:hash(['edicao',loja,inicial,final,k,qtd])};
+}
+async function executarEdicao({loja,plano,nav,persistir,autorizado=()=>false}){
+  if(!plano?.ok||!autorizado()||typeof persistir!=='function'||typeof nav?.editarCarrinhoVerificado!=='function')return erro('Edição indisponível.');
+  let atual;
+  try{atual=planejarEdicao(loja,await nav.lerCarrinho(loja),plano.linha,plano.qtd);}catch{return erro('Não consegui conferir o carrinho.');}
+  if(!atual.ok||atual.escopo!==plano.escopo||!autorizado())return erro('O carrinho mudou. Refaça o plano.');
+  if(atual.linha.qtd===atual.qtd)return {ok:true,situacao:'ja_corresponde',texto:'Nenhuma alteração necessária.'};
+  const estado={loja,escopo:atual.escopo,alvo:atual.alvo,operacao:'edicao'};
+  await persistir({...estado,situacao:'executando'});
+  try{
+    if(!autorizado())throw Error('autorizacao');
+    const r=await nav.editarCarrinhoVerificado(loja,{antes:atual.antes.map(([,i])=>i),alvo:atual.linha,qtd:atual.qtd,autorizado});
+    if(r?.ok!==true||!corresponde(loja,await nav.lerCarrinho(loja),atual.alvo))throw Error('resultado');
+    await persistir({...estado,situacao:'conferido'});
+    return {ok:true,situacao:'conferido',texto:'Alteração conferida no carrinho da loja.'};
+  }catch{
+    try{await persistir({...estado,situacao:'indeterminado'});}catch{}
+    return {ok:false,situacao:'indeterminado',texto:'Resultado não confirmado. Confira diretamente na loja antes de repetir.'};
+  }
+}
+module.exports={planejar,executar,corresponde,planejarEdicao,executarEdicao};
