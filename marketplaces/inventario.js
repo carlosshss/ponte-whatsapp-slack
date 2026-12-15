@@ -41,4 +41,17 @@ function normalizarLinhas(loja,bruto,{base,precoFormato='brl'}={}){
   }
   return assinaturaLinhas(linhas)===null?null:linhas;
 }
-module.exports={validarContrato,precoCentavos,normalizarLinhas,assinaturaLinhas};
+// Identidade do anúncio atual: campos explícitos, nunca texto global da página.
+function validarContratoAnuncio(s){
+  return !!(s&&['vendedor','variante','preco','disponibilidade'].every(k=>regra(s[k]))&&
+    [undefined,'brl','decimal','centavos'].includes(s.precoFormato)&&
+    Array.isArray(s.disponiveis)&&s.disponiveis.length>0&&s.disponiveis.length<=10&&s.disponiveis.every(v=>identidade(v)));
+}
+function normalizarAnuncio(loja,link,bruto,spec){
+  const id=idExterno(link);
+  if(id?.loja!==loja||!validarContratoAnuncio(spec)||!identidade(bruto?.vendedor)||!identidade(bruto.variante))return null;
+  const preco=precoCentavos(bruto.preco,spec.precoFormato);
+  if(preco===null||typeof bruto.disponibilidade!=='string'||!spec.disponiveis.includes(bruto.disponibilidade.trim()))return null;
+  return {id:id.id,vendedor:bruto.vendedor.trim(),variante:bruto.variante.trim(),preco,disponivel:true};
+}
+module.exports={validarContrato,precoCentavos,normalizarLinhas,assinaturaLinhas,validarContratoAnuncio,normalizarAnuncio};
