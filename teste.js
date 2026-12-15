@@ -5406,6 +5406,7 @@ require('./teste-p1');
 require('./teste-p2');
 require('./teste-t0170');
 require('./teste-t0171');
+require('./teste-t0210');
 require('./teste-robo-aspirador');
 
 /** Ponte de lembretes com relógio de mentira e enquetes guardadas. */
