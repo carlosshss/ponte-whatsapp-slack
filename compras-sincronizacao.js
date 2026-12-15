@@ -62,7 +62,7 @@ async function executar({pedido,loja,escopo,nav,persistir,autorizado=()=>false})
   if(!plano.ok||plano.escopo!==escopo||!autorizado())return erro('O carrinho, a revisão ou a autorização mudou. Refaça a conferência.');
   if(!plano.faltantes.length)return {ok:true,situacao:'ja_corresponde',texto:'O carrinho já corresponde à revisão. Nenhum clique executado.'};
   // Só depois de gravar a barreira se permite qualquer ação de escrita externa.
-  await persistir({situacao:'executando',escopo,loja,alvo:plano.alvo});
+  await persistir({situacao:'executando',escopo,loja,antes:plano.antes,alvo:plano.alvo});
   const esperado=new Map(plano.antes);
   try{
     for(const i of plano.faltantes){
@@ -74,10 +74,10 @@ async function executar({pedido,loja,escopo,nav,persistir,autorizado=()=>false})
       esperado.set(k,{id:i.id,vendedor:i.vendedor,variante:i.variante,qtd:(ant?.qtd||0)+i.qtd,preco:i.preco});
       if(!corresponde(loja,await nav.lerCarrinho(loja),[...esperado.entries()].sort(([a],[b])=>a.localeCompare(b))))throw Error('resultado desconhecido');
     }
-    await persistir({situacao:'conferido',escopo,loja,alvo:plano.alvo});
+    await persistir({situacao:'conferido',escopo,loja,antes:plano.antes,alvo:plano.alvo});
     return {ok:true,situacao:'conferido',texto:'Itens conferidos no carrinho externo. Confira o total e conclua manualmente na loja.'};
   }catch{
-    try{await persistir({situacao:'indeterminado',escopo,loja,alvo:plano.alvo});}catch{/* barreira anterior continua gravada */}
+    try{await persistir({situacao:'indeterminado',escopo,loja,antes:plano.antes,alvo:plano.alvo});}catch{/* barreira anterior continua gravada */}
     return {ok:false,situacao:'indeterminado',texto:'Resultado externo desconhecido. Não repita; confira diretamente na loja.'};
   }
 }
@@ -102,7 +102,7 @@ async function executarEdicao({loja,plano,nav,persistir,autorizado=()=>false}){
   try{atual=planejarEdicao(loja,await nav.lerCarrinho(loja),plano.linha,plano.qtd);}catch{return erro('Não consegui conferir o carrinho.');}
   if(!atual.ok||atual.escopo!==plano.escopo||!autorizado())return erro('O carrinho mudou. Refaça o plano.');
   if(atual.linha.qtd===atual.qtd)return {ok:true,situacao:'ja_corresponde',texto:'Nenhuma alteração necessária.'};
-  const estado={loja,escopo:atual.escopo,alvo:atual.alvo,operacao:'edicao'};
+  const estado={loja,escopo:atual.escopo,antes:atual.antes,alvo:atual.alvo,operacao:'edicao'};
   await persistir({...estado,situacao:'executando'});
   try{
     if(!autorizado())throw Error('autorizacao');
@@ -115,4 +115,10 @@ async function executarEdicao({loja,plano,nav,persistir,autorizado=()=>false}){
     return {ok:false,situacao:'indeterminado',texto:'Resultado não confirmado. Confira diretamente na loja antes de repetir.'};
   }
 }
-module.exports={planejar,executar,corresponde,planejarEdicao,executarEdicao};
+function classificarRecuperacao(loja,leitura,pendente){
+  if(!pendente||!['executando','indeterminado'].includes(pendente.situacao))return 'nao_pendente';
+  if(Array.isArray(pendente.alvo)&&corresponde(loja,leitura,pendente.alvo))return 'conferido';
+  if(Array.isArray(pendente.antes)&&corresponde(loja,leitura,pendente.antes))return 'sem_alteracao';
+  return 'divergente';
+}
+module.exports={planejar,executar,corresponde,planejarEdicao,executarEdicao,classificarRecuperacao};
