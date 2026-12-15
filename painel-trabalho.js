@@ -80,7 +80,12 @@ const DOMINIOS = [
 
 const ESTADOS_LEGIVEIS = { debate: 'aguardando decisão', decisao: 'aguardando decisão', pronta: 'pronta para aplicar', fazendo: 'em execução', publicando: 'entrando no ar', falhou: 'precisa de nova tentativa', ativa: 'em andamento', agendado: 'agendado', atrasado: 'prazo vencido' };
 const estadoLegivel = (s) => ESTADOS_LEGIVEIS[s] || s;
-function buscar({ q, dia, gastos, transacoes = [], melhorias = [], compromissos = [], tarefas = [], documentos = [], avisos = [], conversas = [], encomendas = [], pedidos = [], dominio, pagina = 1, ordem }) {
+// quem procura "energia" também quer a Celesc, e assim por diante
+const SINONIMOS = [['energia', 'luz', 'celesc'], ['agua', 'casan'], ['internet', 'unifique', 'net'], ['gasolina', 'combustivel', 'posto'], ['mercado', 'atacad', 'supermercad']];
+const parecidos = (t) => SINONIMOS.find((g) => g.includes(t)) || [t];
+const dataCurtaNoTexto = (s) => String(s || '').replace(/\b(\d{4})-(\d{2})-(\d{2})(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?/g, (x, a, m, d) => d + '/' + m + (Number(a) === new Date().getFullYear() ? '' : '/' + a));
+
+function buscar({ contasTodas = [], q, dia, gastos, transacoes = [], melhorias = [], compromissos = [], tarefas = [], documentos = [], avisos = [], conversas = [], encomendas = [], pedidos = [], dominio, pagina = 1, ordem }) {
   const termos = normalizar(q).split(/\s+/).filter(Boolean);
   if (normalizar(q).length < 2 || !termos.length) return { resultados: [], total: 0 };
   const resultados = [];
@@ -92,13 +97,13 @@ function buscar({ q, dia, gastos, transacoes = [], melhorias = [], compromissos 
   };
   const incluir = (grupo, tipo, titulo, detalhe, destino, filtro = '', em = null, id = '') => {
     titulo = curto(titulo);
-    detalhe = curto(detalhe, 180);
+    detalhe = curto(dataCurtaNoTexto(detalhe), 180);
     const referencia = refValida(id), ref = normalizar(referencia);
     const texto = normalizar([titulo, detalhe, tipo, referencia, dataBusca(em)].join(' '));
     const corresponde = termos.every(t => {
       if (t.startsWith('#')) return !!ref && t.slice(1) === ref;
       if (termos.length === 1 && /^[wpm][1-9]\d*$/.test(t)) return t === ref;
-      return texto.includes(t);
+      return parecidos(t).some((p) => (p === 'net' ? /\bnet\b/.test(texto) : texto.includes(p)));
     });
     if (titulo && corresponde) {
       resultados.push({ grupo, tipo, titulo, detalhe, destino, filtro: curto(filtro, 80), em, ...(referencia ? {referencia} : {}) });
@@ -116,6 +121,13 @@ function buscar({ q, dia, gastos, transacoes = [], melhorias = [], compromissos 
   for (const [lista, tipo] of [[dia?.contas?.aPagar, 'Conta a pagar'], [dia?.contas?.aReceber, 'Entrada prevista'], [dia?.contas?.feitas, 'Conta registrada']]) {
     for (const i of lista || []) incluir('dinheiro', tipo, i.nome, [i.data, moeda(i.valor)].filter(Boolean).join(' · '),
       'dinheiro/contas' + (i.n ? '/' + i.n : ''), '', i.data, i.n);
+  }
+  // as contas dos outros meses também (as do mês já entraram acima)
+  const jaEntrou = new Set([dia?.contas?.aPagar, dia?.contas?.aReceber, dia?.contas?.feitas].flatMap((l) => (l || []).map((i) => i.n)));
+  for (const i of contasTodas) {
+    if (!i || jaEntrou.has(i.n)) continue;
+    incluir('dinheiro', i.tipo === 'entrada' ? 'Entrada' : i.pago ? 'Conta paga' : 'Conta', i.nome,
+      [i.data, moeda(i.valor)].filter(Boolean).join(' · '), 'dinheiro/contas/' + i.n, '', i.data, i.n);
   }
   for (const i of dia?.estoque || []) incluir('casa', 'Produto', i.nome, [i.marca, i.estado].filter(Boolean).join(' · '), 'casa/estoque', i.nome);
   for (const i of dia?.precos || []) incluir('casa', 'Preço monitorado', i.nome, i.texto || i.tipo, 'casa/precos', i.nome, i.ultimaBusca || null);
@@ -138,7 +150,7 @@ function buscar({ q, dia, gastos, transacoes = [], melhorias = [], compromissos 
   }
   for (const i of documentos) incluir('documentos', i.tipo === 'relatorio' ? 'Relatório' : i.tipo === 'nota' ? 'Nota fiscal' : 'Documento', i.titulo,
     [i.data, i.situacao, i.formato].filter(Boolean).join(' · '), 'hoje/documentos' + (i.id ? '/' + i.id : ''), i.id ? '' : i.titulo, i.data, i.id);
-  for (const i of avisos) incluir('avisos', 'Notificação', (i.tipos || []).join(' · '), i.situacao,
+  for (const i of avisos) incluir('avisos', 'Notificação', (i.tipos || []).join(' · '), i.texto || '',
     'robo/notificacoes', (i.tipos || []).join(' '), i.em);
 
   const grupos = DOMINIOS.map(([chave, nome]) => ({ chave, nome, total: resultados.filter((r) => r.grupo === chave).length }));
