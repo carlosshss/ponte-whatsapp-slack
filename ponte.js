@@ -400,6 +400,8 @@ async function leituraBancaria(tipo, sinal) {
   return financas?.lerBanco(tipo, limite);
 }
 
+/** Robô aspirador: avisos e enquetes (confirmação "Sim, executar") pelo número de avisos. */
+function depsRobo() { return { avisar: (x) => (avisos && avisos.pronto() ? avisos.enviar(x, undefined, { imediato: true }) : null), perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.telaMenu(titulo, opcoes) : null), log }; }
 async function comandoGrupoReal(t, bruto, origemPesquisa = null) {
   // t vem de normalizarOpcao, que troca / , - : por espaço; datas ("15/03"), preços ("89,90") e links precisam da pontuação.
   // "suave" tira só acentos e maiúsculas (mesmo tamanho do original, para recortar o texto) e o ponto final.
@@ -409,7 +411,7 @@ async function comandoGrupoReal(t, bruto, origemPesquisa = null) {
     if (mm) { const r = memoriaRobo.anotar(mm[1]); return r.ok ? (r.repetido ? '🧠 ' + r.texto : '🧠 Guardei na memória: ' + mm[1].trim() + '\nVocê vê e edita na aba Memória do painel.') : '🧠 Não guardei: ' + r.texto; }
     if (/^\s*mem[óo]ria\s*$/i.test(orig)) { const l = memoriaRobo.resumo(10); return l.length ? '🧠 *Memória* (mais recentes)\n' + l.join('\n') : '🧠 A memória está vazia. Diga *memorizar ...* para guardar algo.'; }
   }
-  const doAspirador = await require('./robo-comandos').comando(orig, { avisar: (x) => (avisos && avisos.pronto() ? avisos.enviar(x, undefined, { imediato: true }) : null), log }).catch(() => null); // robô aspirador: estado, plano por cômodos, troca de pano
+  const doAspirador = await require('./robo-comandos').comando(orig, depsRobo()).catch(() => null); // robô aspirador: estado, plano por cômodos, troca de pano
   if (doAspirador) return doAspirador;
   const doEmail = email ? await email.comando(orig, origemPesquisa) : null; // e-mail: procurar, escrever, responder, acompanhar
   if (doEmail) return doEmail;
@@ -2008,6 +2010,7 @@ async function iniciarSlack() {
       }
       async function toqueExato(opcao, idEnquete, quem) {
       if (!statusEstado().gravavel) return 'A gravação de dados está indisponível. Confira o diagnóstico no painel.';
+      { const rr = await require('./robo-comandos').tocar(opcao, idEnquete, depsRobo()).catch(() => null); if (rr) return rr; } // enquete do aspirador: só o toque do dono executa
       if (menu) { const rt = await menu.tocar(opcao, idEnquete, quem); if (rt) { acompanhamento?.registrar(rt); return rt; } } // telas do menu (menu.js)
       const lb = compromissos ? compromissos.tocar(opcao, idEnquete) : null; // aviso de lembrete: Já fiz, Mudar o dia ou Cancelar
       if (lb) return lb.mudar ? (menu ? menu.mudarLembrete(lb.mudar) : 'O robô ainda está ligando. Toque de novo em um minuto.') : lb;
@@ -2188,6 +2191,7 @@ async function iniciarSlack() {
           return rr && rr !== true ? anotar(rr) : null;
         }
       }
+      { const cr = await require('./robo-comandos').confirmacaoDigitada(texto, depsRobo()).catch(() => null); if (cr) return cr; } // "confirmar aspirador CÓDIGO" digitado pelo dono, antes do Claude
       if (operacoesAtivas && agente) {
         const confirmacao = agente.confirmacaoDireta(texto, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado, { enviarArquivo: responderDireto.arquivo });
         if (confirmacao) return confirmacao;
@@ -2261,6 +2265,7 @@ async function iniciarSlack() {
   });
   const rotinas = require('./agendador').criarAgendador({ estado, salvarEstado, log, gravavel: () => statusEstado().gravavel });
   rotinas.incluir('recados', { nome: 'Recados guardados no não perturbe', intervalo: 60000, disponivel: () => waPronto, executar: () => canalDoDono.soltar() });
+  rotinas.incluir('robo-aspirador', { nome: 'Robô aspirador (confirmações e reinício)', intervalo: 60000, atraso: 45000, disponivel: () => !!(avisos && avisos.pronto()), executar: () => require('./robo-comandos').tique(depsRobo()) });
   const avisarIntegracao = (texto, tipo) => avisos.enviar(texto, tipo, { imediato: !waPronto });
   const avisar = async (texto, tipo, opcoesEnvio) => { if (!waPronto) throw new Error('WhatsApp desconectado'); return avisos.enviar(texto, tipo, opcoesEnvio); };
   lembretes = require('./lembretes').criarLembretes({
