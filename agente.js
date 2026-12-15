@@ -47,10 +47,12 @@ Entenda o que o dono quer AGORA (nas mensagens NOVAS, usando as anteriores como 
 
 Cada ação é uma destas:
 - {"acao":"consultar","consulta":"<consulta de leitura normalizada>"} para consultar dados reais: "saldo", "extrato", "balanco", "assinaturas", "agenda nos proximos 7 dias", "agenda amanha", "gastos recentes", "gastos hoje", "quanto gastei nos ultimos 7 dias", "contas a pagar essa semana", "quanto posso gastar", "o que falta em casa". Use essa ação para perguntas sobre compromissos, saldo e gastos mesmo quando formuladas de maneiras novas. Preserve datas, quantidades e assunto; não invente valores e não use para pagamento, transferência ou envio a terceiros. Se a consulta for específica a um banco ou conta não suportados, peça esclarecimento em vez de retornar um saldo geral como se fosse específico.
-- {"acao":"conversar","apelido":"<nome curto do contato, ex.: caixa>","numero":"<só dígitos, se o dono deu ou compartilhou>","nome":"<nome para procurar nas conversas dele, quando não há número nem apelido conhecido>","instrucao":"<o que fazer nessa conversa, com todos os detalhes e dados que o dono deu>","anexos":[<opcional: números # das mensagens do grupo com arquivos para mandar ao contato>],"itens":["<opcional: ids do cofre com arquivo para mandar ao contato>"],"legenda":"<opcional: texto que vai junto do arquivo>","ler":[<opcional: números # das mensagens do grupo com documentos (pdf, foto) cujos DADOS o dono quer usar na conversa, sem mandar o arquivo>]}
+- {"acao":"conversar","apelido":"<nome curto do contato, ex.: caixa>","numero":"<só dígitos, se o dono deu ou compartilhou>","nome":"<nome para procurar nas conversas dele, quando não há número nem apelido conhecido>","da_conversa":"<opcional: apelido da conversa em andamento que este número novo continua>","instrucao":"<o que fazer nessa conversa, com todos os detalhes e dados que o dono deu>","anexos":[<opcional: números # das mensagens do grupo com arquivos para mandar ao contato>],"itens":["<opcional: ids do cofre com arquivo para mandar ao contato>"],"legenda":"<opcional: texto que vai junto do arquivo>","ler":[<opcional: números # das mensagens do grupo com documentos (pdf, foto) cujos DADOS o dono quer usar na conversa, sem mandar o arquivo>]}
   Arquivos: quando o dono mandar enviar ao contato um arquivo do grupo ("manda esse pdf pra caixa", arquivo encaminhado + "envia pra unifique") use "anexos"; quando for um documento salvo no cofre ("manda meu comprovante de residência pra caixa") use "itens" com o id. A ponte manda os arquivos antes da conversa seguir. Se a Ponte perguntou se pode mandar um item do cofre (id N) e o dono disse sim, use "conversar" com "itens":["N"]. Nunca mande senhas nem itens tipo senha.
   Quando o dono manda um documento no grupo para você TIRAR DADOS dele ("usa os dados dessa fatura", "o CEP está nessa conta", fatura/conta/boleto mandado junto do pedido sem dizer para enviar), use "ler" com o # da mensagem: a ponte lê o documento e passa o conteúdo para a conversa. Na dúvida entre mandar e ler, use "ler".
   Use para mandar mensagem a alguém e também para levar a um contato a resposta ou decisão do dono (por exemplo, quando você perguntou algo no grupo e o dono respondeu).
+- {"acao":"contatar_lojas","lojas":[{"nome":"<nome da loja, empresa ou pessoa>","numero":"<só dígitos, se aparecer no pedido, na mensagem citada ou no histórico; senão vazio>","cidade":"<cidade, se souber>"}],"objetivo":"<o que o dono quer saber ou tratar>","mensagem":"<a primeira mensagem exata para cada loja: curta, educada, em primeira pessoa, sem assinatura, sem dizer que é IA, sem nenhum dado pessoal do dono (CPF, endereço, e-mail, telefone), sem códigos nem senhas>"} quando o dono pedir para entrar em contato, perguntar ou mandar mensagem a DUAS OU MAIS lojas, empresas ou pessoas de uma vez (ex.: "Schumann, Koerich, Colombo entra em contato perguntando se tem cômoda"), ou a uma loja que saiu numa pesquisa e não está em "Contatos que você já conhece". Ponha TODAS as lojas citadas, com o número só quando ele aparecer. A ponte pesquisa o WhatsApp de quem não tem número, avisa quem não achou, manda uma enquete para o dono marcar as lojas e só envia depois do "Sim, enviar" dele. Use UMA ação com todas as lojas; não use "conversar" para cada uma.
+- Atendimento que passou para outro número: se há conversa em andamento em "Contatos que você já conhece" (ex.: a loja passou o atendimento para uma vendedora noutro número) e o dono manda esse número novo ("+55 49 9... responde esse número", "fala com a vendedora nesse número"), use "conversar" com "numero" = o número novo, "apelido" curto (ex.: "schumann-vendedora"), "da_conversa" = apelido da conversa em andamento e "instrucao" = o objetivo daquela conversa (o que o dono queria saber) mais o que ele acrescentou agora, mesmo que seja uma frase curta ("cômoda do quarto que quero comprar"). Não pergunte o que dizer quando o objetivo já está na conversa em andamento; não use o apelido antigo para falar com o número novo.
 - {"acao":"parar","apelido":"..."} quando o dono mandar parar de conversar com um contato.
 - {"acao":"ler_documento","apelido":"<contato>","pergunta":"<opcional: o que o dono quer saber do documento>"} quando o dono pedir para ler, abrir, resumir ou dizer o que diz o documento, PDF, boleto, comprovante ou foto que um contato mandou (ex.: "lê o documento da caixa", "o que diz o pdf da caixa?", "qual o valor do boleto da unifique?").
 - {"acao":"salvar","tipo":"senha|numero|documento|ingresso|endereco|anotacao|outro","titulo":"<nome curto para achar depois, ex.: senha do wifi, ingresso show Coldplay>","conteudo":"<o texto a guardar, copiado exatamente (senhas, números, códigos de cliente, observações)>","anexos":[<números # das mensagens com os arquivos a guardar>]}
@@ -362,7 +364,7 @@ function criarAgente(d) {
     m.enviadas = m.enviadas || [];
     m.enviadas.push(Date.now());
     d.salvarEstado();
-    await noGrupo(`→ *${apelido}*: ${texto}`);
+    delete m.confirmarPrimeira; if (cfg.espelharContatos === true) await noGrupo(`→ *${apelido}*: ${texto}`); else await noGrupo(`📤 Enviado para *${apelido}*.`); // o texto fica no chat do contato
     return { estado: 'concluido' };
   }
 
@@ -1341,6 +1343,12 @@ function criarAgente(d) {
     if (!autorizado()) return { situacao: 'interrompido' };
     tarefa.sinal.throwIfAborted();
     const memoriaDoPedido = memoriaDireta.para(canal);
+    if (contatoLojas().esperaNome(pedido)) { // resposta ao "➕ Qual loja eu incluo?"
+      tarefa.iniciarAcao(); tarefa.iniciarEntrega();
+      const r = await contatoLojas().receberNome(pedido);
+      if (r) await responder(r);
+      return { situacao: 'encerrado' };
+    }
     if (/^(limpar contexto|nova conversa|esquecer conversa)[.!?]*$/i.test(u.normalizarOpcao(pedido))) {
       tarefa.iniciarAcao();
       memoriaDoPedido.limpar();
@@ -1427,6 +1435,7 @@ function criarAgente(d) {
       await responder('Posso explicar ou pesquisar a referência anterior. Para executar uma operação, envie o pedido explícito em uma mensagem separada, sem referência. Nada foi executado.');
       return {situacao:'nao_executado'};
     }
+    acoes = require('./contato-lojas').agruparConversas(acoes); // vários contatos no mesmo pedido: cada um é tratado (W103, 15/12)
     const respostas = [];
     let falhas = 0, pendentes = 0, executadas = 0;
     const contexto = { ativo: true, enviarArquivo, origemPesquisa, responder: async (texto) => {
@@ -1457,8 +1466,8 @@ function criarAgente(d) {
           } catch (e) {
             falhas++;
             log('! avisos: falha na ação ' + a.acao);
-            await contexto.responder('⚠️ Não consegui confirmar o resultado de uma etapa. As etapas anteriores podem ter sido realizadas. Confira os registros antes de repetir o pedido.');
-            break; // não executar etapas dependentes depois de falha desconhecida
+            await contexto.responder(a.acao === 'conversar' ? erroParaDono(e, { oQue: `falar com *${a.nome || a.apelido || a.numero || 'o contato'}*`, gravou: 'Nada foi enviado a esse contato.', onde: '', tentar: '' }) : '⚠️ Não consegui confirmar o resultado de uma etapa. As etapas anteriores podem ter sido realizadas. Confira os registros antes de repetir o pedido.');
+            if (a.acao !== 'conversar') break; // não executar etapas dependentes depois de falha desconhecida (um contato não depende do outro)
           }
         }
         if (falhas) return { situacao: executadas || pendentes ? 'parcial' : 'falhou' };
@@ -2050,6 +2059,10 @@ function criarAgente(d) {
       inv.comecar(n);
       return;
     }
+    if (a.acao === 'contatar_lojas') { // várias lojas/pessoas: pesquisa, enquete de seleção e "Sim, enviar" (contato-lojas.js)
+      const r = await contatoLojas().iniciar({ lojas: a.lojas, mensagem: a.mensagem, objetivo: a.objetivo || a.instrucao, cidade: a.cidade });
+      return typeof r === 'string' ? noGrupo(r) : r;
+    }
     if (a.acao === 'pesquisar') {
       const detalhes = d.opcaoChat('detalhes');
       if (detalhes || d.opcaoChat('status')) await noGrupo(`🔎 Pesquisando: ${a.consulta}...`);
@@ -2193,6 +2206,13 @@ ${descreverPerfis()}`);
     }
     const c = await resolverAlvo(a);
     const m = estado.missoes[c.apelido] || { instrucoes: [], criado: Date.now(), enviadas: [] };
+    if (a.da_conversa && a.da_conversa !== c.apelido && estado.missoes[a.da_conversa]) { // a loja passou o atendimento para outro número (vendedora): mesma conversa, mesmo objetivo, sem dados pessoais
+      const orig = estado.missoes[a.da_conversa];
+      if (!m.vinculo) { m.instrucoes.push(...(orig.instrucoes || []).slice(-3).map((x) => `[da conversa com ${a.da_conversa}, que passou o atendimento para este número] ${x}`)); m.confirmarPrimeira = true; }
+      m.vinculo = a.da_conversa; orig.passouPara = c.apelido;
+      if (orig.semDadosPessoais) m.semDadosPessoais = true;
+      if (orig.contatoLojas) m.contatoLojas = orig.contatoLojas;
+    }
     // de onde veio a ação (grupo Meu, número de avisos ou Slack): aparece na decisão e no status
     if (a.origem) m.origem = canais.portaDe(a.origem);
     else if (!m.origem) m.origem = canais.portaDe('grupo');
@@ -2247,6 +2267,7 @@ ${descreverPerfis()}`);
     m.ate = Date.now() + (cfg.agenteHorasPadrao || 24) * 3600000;
     if (a.peloMenu) { m.peloMenu = true; if (a.perfil && estado.perfis[a.perfil]) m.perfil = a.perfil; }
     m.pausada = false;
+    if (m.aguardando && m.aguardando.rascunho) delete m.confirmarPrimeira; // o dono já respondeu ao rascunho (vendedora): segue sem perguntar de novo
     delete m.aguardando; // o dono respondeu: pode seguir
     estado.missoes[c.apelido] = m;
     d.salvarEstado();
@@ -2378,7 +2399,7 @@ ${descreverPerfis()}`);
       const p = perfilPara(c.apelido);
       const dono = p
         ? `Perfil desta conversa: você escreve como ${p.falarComo}, em primeira pessoa.${p.detalhes ? ` ${p.detalhes}` : ''} Nunca mencione quem manda os pedidos.\n` +
-          (Object.keys(dadosPerfil(p.nome)).length ? `Dados de ${p.falarComo} (informe quando o contato pedir e for necessário para o pedido; não pergunte ao dono o que já está aqui): ${textoDados(dadosPerfil(p.nome))}\n` : '')
+          (!m.semDadosPessoais && Object.keys(dadosPerfil(p.nome)).length ? `Dados de ${p.falarComo} (informe quando o contato pedir e for necessário para o pedido; não pergunte ao dono o que já está aqui): ${textoDados(dadosPerfil(p.nome))}\n` : '')
         : '';
       let tipoContato = '';
       let ehEmpresa = c.tipo ? c.tipo === 'empresa' : null;
@@ -2447,17 +2468,22 @@ ${descreverPerfis()}`);
       }
 
       // com pessoa: nunca responde sem mostrar ao dono (o 1º envio pedido no grupo vai direto; pelo menu, ele vê até o 1º)
-      if (saida.tipo === 'resposta' && saida.texto && (!pedido || m.peloMenu) && !ehEmpresa && cfg.aprovarRespostaPessoa !== false) {
+      if (saida.tipo === 'resposta' && saida.texto && (m.confirmarPrimeira || ((!pedido || m.peloMenu) && !ehEmpresa && cfg.aprovarRespostaPessoa !== false))) {
         await pedirDecisao(c, `Para *${c.apelido}* eu responderia:\n"${saida.texto}"\nPosso enviar? (responda *sim*, *não* ou o que devo dizer)`, { rascunho: saida.texto });
         return;
       }
 
       if (saida.tipo === 'resposta' && saida.texto) {
+        if (m.semDadosPessoais && require('./contato-lojas').problemaDeTexto(saida.texto, contatoLojas().sensiveis())) { // loja: nunca CPF, códigos, senhas nem dados do dono
+          m.pausada = true; d.salvarEstado();
+          return pedirDecisao(c, `Eu ia responder *${c.apelido}* com um dado pessoal, código ou senha; para loja eu não mando isso. Nada foi enviado. O que devo dizer?`);
+        }
         const ok = await d.enviar(c, saida.texto);
         if (ok) {
           m.enviadas.push(Date.now());
-          if (m.peloMenu && pedido) contarNosAvisos(`📤 Mandei para *${c.apelido}*: ${saida.texto}`);
-          await noGrupo(`→ *${c.apelido}*${p ? ` (como ${p.falarComo})` : ''}${modelo === FORTE() ? ' (Opus)' : ''}: ${saida.texto}`);
+          delete m.confirmarPrimeira; if (m.peloMenu && pedido) contarNosAvisos(`📤 Mandei para *${c.apelido}*${cfg.espelharContatos === true ? `: ${saida.texto}` : '. A conversa segue no chat dele.'}`);
+          if (cfg.espelharContatos === true) await noGrupo(`→ *${c.apelido}*${p ? ` (como ${p.falarComo})` : ''}${modelo === FORTE() ? ' (Opus)' : ''}: ${saida.texto}`);
+          else if (pedido && !m.peloMenu) await noGrupo(`📤 Enviado para *${c.apelido}*. A conversa segue no chat dele.`); // sem espelhar o texto (pedido do dono, 15/12)
         } else {
           if (m.peloMenu) contarNosAvisos(`⚠️ Não consegui enviar a mensagem para *${c.apelido}*.`);
           await noGrupo(`⚠️ Não consegui enviar para *${c.apelido}* (veja o Slack).`);
@@ -2468,8 +2494,7 @@ ${descreverPerfis()}`);
       } else if (saida.tipo === 'concluido') {
         await concluir(c, saida.texto);
       } else if (pedido) {
-        if (m.peloMenu) contarNosAvisos(`*${c.apelido}*: nada a enviar agora${saida.texto ? ` (${saida.texto})` : ''}. Continuo de olho.`);
-        await noGrupo(`*${c.apelido}*: nada a enviar agora${saida.texto ? ` (${saida.texto})` : ''}. Continuo de olho.`);
+        if (!/A ponte JÁ mandou ao contato/.test(m.instrucoes[m.instrucoes.length - 1] || '')) await noGrupo(`📭 Não mandei nada para *${c.apelido}* agora${saida.texto ? `: ${saida.texto}` : ''}. Se quiser que eu mande algo, diga o quê (ou *parar*). Continuo de olho nas respostas.`); // nada a enviar num pedido do dono: diz o motivo e pergunta, sem silêncio
       } else {
         log(`agente: ${c.apelido}: nada a responder (${saida.texto})`);
       }
@@ -2494,6 +2519,57 @@ ${descreverPerfis()}`);
 
   // ------------------------------------------------------------- conversas pelo menu do número de avisos
   function contarNosAvisos(texto) { if (d.contarNosAvisos) Promise.resolve(d.contarNosAvisos(texto)).catch((e) => log(`! avisos: ${e.message}`)); }
+  // Contato com várias lojas/pessoas (W103, 15/12): pesquisa o WhatsApp de quem não tem número, enquete de seleção
+  // múltipla no número de avisos, resumo exato + "Sim, enviar" antes de mandar e resumo final (contato-lojas.js).
+  let contatoLojasCriado = null;
+  function contatoLojas() {
+    if (contatoLojasCriado) return contatoLojasCriado;
+    const CL = require('./contato-lojas');
+    contatoLojasCriado = CL.criarContatoLojas({
+      estado, salvar: () => d.salvarEstado(), log,
+      avisar: (texto) => noGrupo(texto),
+      enquete: async (titulo, opcoes, op) => !!(d.enqueteSelecao && await d.enqueteSelecao(titulo, opcoes, op)),
+      pesquisarNumero: ({ nome, cidade, evitar }) => {
+        exe = exe || acharClaude(cfg);
+        if (!exe && !temRemoto()) throw new Error('pesquisa indisponível');
+        return perguntarAoClaude(exe, cfg.modeloFundo || 'haiku', CL.perguntaPesquisa({ nome, cidade, evitar, hoje: agora() }), CL.SISTEMA_PESQUISA, { ferramentas: 'WebSearch,WebFetch', timeoutMs: 4 * 60000 });
+      },
+      temWhatsapp: async (numero) => { if (!wa || typeof wa.getNumberId !== 'function') return null; try { return !!(await wa.getNumberId(numero)); } catch { return null; } },
+      conhecido: async (nome) => {
+        const c = d.contatoPorApelido && d.contatoPorApelido(u.normalizarApelido(nome));
+        if (c && c.numero) return c.numero;
+        const achados = await procurarPorNome(nome).catch(() => []);
+        return achados.length === 1 && achados[0].nota === 2 && achados[0].numeros.length === 1 ? achados[0].numeros[0] : null;
+      },
+      comporMensagem: (objetivo) => claude(CL.perguntaMensagem(objetivo, agora()), CL.SISTEMA_MENSAGEM, cfg.agenteModelo),
+      dadosSensiveis: () => Object.keys(estado.perfis || {}).flatMap((n) => Object.entries(dadosPerfil(n) || {}).filter(([k]) => !/^(nome|apelido)/.test(k)).map(([, v]) => v)),
+      enviar: (loja, texto, sel) => enviarParaLoja(loja, texto, sel),
+    });
+    return contatoLojasCriado;
+  }
+  /** Manda a mensagem aprovada (texto exato) e deixa a conversa com a loja acompanhada, sem dados pessoais. */
+  async function enviarParaLoja(loja, texto, sel) {
+    let c = d.contatoPorNumero(loja.numero);
+    try { if (!c) c = await d.adicionarContato(loja.numero, u.normalizarApelido(loja.nome) || loja.numero); }
+    catch (e) { throw new Error(motivoSimples(e) || e.message); }
+    if (!c) throw new Error('não consegui cadastrar o número');
+    if (/black\W*barber/i.test(c.apelido)) throw new Error('com a Black Barber é só pelo site');
+    if (c.permissao !== 'responder') throw new Error(`${c.apelido} está como só leitura`);
+    if (!c.chatId) throw new Error('o número não tem WhatsApp');
+    const ok = await Promise.resolve(d.enviar(c, texto)).catch(() => false);
+    if (!ok) throw new Error('o WhatsApp não confirmou o envio');
+    const m = estado.missoes[c.apelido] || { instrucoes: [], criado: Date.now(), enviadas: [] }; // missão da loja
+    m.instrucoes.push(require('./contato-lojas').instrucaoMissao(sel.objetivo, texto));
+    if (m.instrucoes.length > 12) m.instrucoes.shift();
+    m.enviadas = [...(m.enviadas || []), Date.now()];
+    m.ate = Date.now() + (cfg.agenteHorasPadrao || 24) * 3600000;
+    m.origem = canais.portaDe('avisos'); m.semDadosPessoais = true; m.contatoLojas = sel.id; m.pausada = false;
+    delete m.aguardando;
+    estado.missoes[c.apelido] = m;
+    d.salvarEstado();
+    log(`agente: contato com loja ${c.apelido} (seleção ${sel.id})`);
+    return { apelido: c.apelido };
+  }
   const SO_SITE = /black\W*barber/i; // com a Black Barber só pelo site
   const decidindo = new Set();
   /** Faz em segundo plano (a IA leva até minutos); o menu responde na hora e o resultado chega depois. */
@@ -2665,6 +2741,7 @@ ${descreverPerfis()}`);
       }
     },
     grupo: () => grupoId,
+    tocarSelecaoLojas: (escolhidas) => contatoLojas().tocar(escolhidas),
     aoMensagem,
 
     /** Mensagem nova do contato: repassa ao grupo e responde depois de alguns segundos. */
@@ -2673,7 +2750,8 @@ ${descreverPerfis()}`);
       if (!m || m.ate <= Date.now()) return false;
       const t = u.mensagemWaEmTexto(dadosDe(msg));
       const esperando = m.aguardando || m.pausada;
-      await noGrupo(`📩 *${c.apelido}*: ${t.length > 700 ? t.slice(0, 700) + '…' : t}${esperando ? '\n_(não respondo: estou esperando a sua decisão)_' : ''}`);
+      if (cfg.espelharContatos === true) await noGrupo(`📩 *${c.apelido}*: ${t.length > 700 ? t.slice(0, 700) + '…' : t}${esperando ? '\n_(não respondo: estou esperando a sua decisão)_' : ''}`);
+      else if (esperando && m.aguardando && !m.aguardando.avisouResposta) { m.aguardando.avisouResposta = true; d.salvarEstado(); await noGrupo(`📩 *${c.apelido}* respondeu (veja no chat dele). Não respondo enquanto espero a sua decisão.`); }
       const L = docs();
       if (L && L.legivel(msg)) {
         // lê já (o agente usa a mesma leitura) e conta no grupo o que o documento diz
@@ -2692,10 +2770,11 @@ ${descreverPerfis()}`);
 
     /** A cada minuto: encerra conversas que passaram do prazo. */
     verificarPrazos() {
+      try { contatoLojas().lembrar(); } catch (e) { log(`! lojas: ${e.message}`); }
       const agora = Date.now();
       for (const [apelido, m] of Object.entries(estado.missoes)) {
         const a = m.aguardando;
-        if (a && agora - a.ultimoAviso > 30 * 60000 && a.avisos < 5) {
+        if (a && agora - a.ultimoAviso > (a.avisos < 5 ? 30 * 60000 : 2 * 3600000)) { // até o dono decidir (regra dele): 5 lembretes de 30 min, depois a cada 2 h até o prazo da conversa
           a.ultimoAviso = agora;
           a.avisos += 1;
           d.salvarEstado();

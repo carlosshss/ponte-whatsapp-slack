@@ -887,6 +887,13 @@ function acaoDoPedido(j) {
     const itens = (Array.isArray(j.itens) ? j.itens : [j.itens]).filter(Boolean).map((x) => String(x).replace('#', '').trim()).slice(0, 10);
     return itens.length ? { acao: j.acao, itens } : null;
   }
+  if (j.acao === 'contatar_lojas') { // várias lojas/pessoas de uma vez: pesquisa, enquete de seleção e "Sim, enviar" (contato-lojas.js)
+    const lojas = (Array.isArray(j.lojas) ? j.lojas : (j.nome || j.apelido || j.numero) ? [{ nome: j.nome || j.apelido, numero: j.numero }] : []).filter((l) => l && typeof l === 'object')
+      .map((l) => ({ nome: String(l.nome || l.apelido || '').replace(/\s+/g, ' ').trim().slice(0, 60), numero: String(l.numero || '').replace(/\D/g, '').slice(0, 15), cidade: String(l.cidade || '').trim().slice(0, 40) }))
+      .filter((l) => l.nome || l.numero).slice(0, 12);
+    const objetivo = String(j.objetivo || j.instrucao || '').trim().slice(0, 600), mensagem = String(j.mensagem || '').trim().slice(0, 800);
+    return lojas.length && (objetivo || mensagem) ? { acao: 'contatar_lojas', lojas, objetivo, mensagem } : null;
+  }
   const acao = ['conversar', 'parar', 'responder', 'nada'].includes(j.acao) ? j.acao : 'nada';
   const saida = { acao };
   if (j.apelido) saida.apelido = normalizarApelido(j.apelido);
@@ -895,6 +902,7 @@ function acaoDoPedido(j) {
     if (n.length >= 12 && n.length <= 15) saida.numero = n;
   }
   if (j.nome) saida.nome = String(j.nome).slice(0, 80);
+  if (acao === 'conversar' && j.da_conversa) saida.da_conversa = normalizarApelido(j.da_conversa); // número novo que continua uma conversa (vendedora da loja)
   if (j.instrucao) saida.instrucao = String(j.instrucao).slice(0, 2000);
   if (j.texto) saida.texto = String(j.texto).slice(0, 2000);
   if (acao === 'conversar') {
