@@ -385,6 +385,37 @@ function criarContatoLojas({
     return null;
   }
 
+  /** Está esperando o dono dizer qual loja incluir ("➕ Qual loja eu incluo?")? */
+  function esperandoInclusao() {
+    const e = st().esperandoNome;
+    return !!(e && st().selecoes[e.id] && agora() - e.desde <= PRAZO_NOME);
+  }
+  /** O dono respondeu com um cartão de contato (ex.: "Berlanda, conta comercial"): vira loja da seleção, com o número do cartão. */
+  async function receberContatos(contatos) {
+    if (!esperandoInclusao()) return null;
+    const s = st(), e = s.esperandoNome, sel = s.selecoes[e.id];
+    delete s.esperandoNome; salvar();
+    const novas = [], notas = [];
+    for (const c of (Array.isArray(contatos) ? contatos : []).slice(0, 5)) {
+      const nome = String((c && c.nome) || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      const numero = ((c && c.numeros) || []).map((n) => numeroValido(n)).find(Boolean) || null;
+      if (!nome && !numero) continue;
+      const existente = sel.lojas.find((x) => (numero && x.numero === numero) || (nome && nomesParecidos(x.nome, nome)));
+      if (existente) {
+        if (numero && existente.numero !== numero && existente.situacao !== 'enviada') { existente.numero = numero; existente.motivo = ''; existente.semWa = null; existente.pesquisado = false; novas.push(existente); notas.push(`Atualizei *${existente.nome}* com ${formatar(numero)}.`); }
+        else notas.push(`*${existente.nome}* já estava na lista.`);
+        continue;
+      }
+      if (sel.lojas.length >= MAX_LOJAS) { notas.push(`A seleção já tem ${MAX_LOJAS} lojas (limite da enquete); *${nome}* ficou de fora.`); continue; }
+      const l = { nome: nome || formatar(numero), cidade: '', numero, fonte: '', motivo: '' };
+      sel.lojas.push(l); novas.push(l); notas.push(`Incluí *${l.nome}*${numero ? ' com o número do cartão ' + formatar(numero) : ''}.`);
+    }
+    if (!notas.length) return null;
+    if (novas.length) await conferir(sel, novas);
+    await mostrar(sel, '➕ ' + notas.join(' '));
+    return true;
+  }
+
   /** A cada minuto (verificarPrazos): lembra a confirmação pendente (30 min, depois a cada 2 h) até decidir ou vencer. */
   function lembrar() {
     const t = agora();
@@ -401,7 +432,7 @@ function criarContatoLojas({
     limpar();
   }
 
-  return { iniciar, tocar, esperaNome, receberNome, lembrar, sensiveis };
+  return { iniciar, tocar, esperaNome, receberNome, esperandoInclusao, receberContatos, lembrar, sensiveis };
 }
 
 module.exports = {

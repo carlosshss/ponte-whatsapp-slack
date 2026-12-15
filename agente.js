@@ -526,6 +526,8 @@ function criarAgente(d) {
     }
     const r = u.contatosDeArquivo(dados, nome, tipo);
     if (!r || !r.contatos.length) return null;
+    // respondendo ao "➕ Qual loja eu incluo?" com um cartão de contato: o cartão é a loja (não vai para a agenda)
+    if (contatoLojas().esperandoInclusao && contatoLojas().esperandoInclusao()) { const feito = await contatoLojas().receberContatos(r.contatos); if (feito) return { jaRespondido: true }; }
     const s = d.agenda.importar(r.contatos), lista = r.contatos.slice(0, 5).map((c) => `${c.nome} (${c.numeros.join(', ')})`).join('; ');
     lembrarDito(`O dono compartilhou o(s) contato(s): ${lista}`); d.salvarEstado();
     return `📇 Guardei na agenda: ${lista}${r.contatos.length > 5 ? ` e mais ${r.contatos.length - 5}` : ''}${s.total ? ` (agora são ${s.total})` : ''}.\nAgora é só dizer o que fazer, ex.: "manda mensagem para ${r.contatos[0].nome} perguntando o preço" ou "contato da água ${r.contatos[0].nome}".`;

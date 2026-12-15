@@ -326,3 +326,20 @@ test('T-0210 "+55 800 642 4242 Colombo": o número dado vale para a loja parecid
   await t2.lojas.receberNome('+55 800 642 4242 Colombo');
   assert.match(t2.ditos[t2.ditos.length - 1], /0800 642 4242.*não tem WhatsApp/);
 });
+
+test('T-0210 cartão de contato como resposta ao "Qual loja eu incluo?" vira loja da seleção com o número do cartão', async () => {
+  const t = montar({ comWa: () => true });
+  await t.lojas.iniciar({ lojas: [{ nome: 'Schumann', numero: '5549991551257' }], mensagem: 'Olá, tem cômoda?' });
+  assert.equal(t.lojas.esperandoInclusao(), false);
+  assert.equal(await t.lojas.receberContatos([{ nome: 'Berlanda', numeros: ['5549991494796'] }]), null, 'sem estar esperando, não faz nada (o cartão segue para a agenda)');
+  let e = t.enquetes[t.enquetes.length - 1];
+  await t.lojas.tocar([acao(e, '➕ Incluir')]);
+  assert.equal(t.lojas.esperandoInclusao(), true);
+  assert.equal(await t.lojas.receberContatos([{ nome: 'Berlanda', numeros: ['5549991494796'] }]), true);
+  e = t.enquetes[t.enquetes.length - 1];
+  assert.ok(e.opcoes.some((o) => o.startsWith('Berlanda — (49) 99149-4796')), 'Berlanda entra na enquete com o número do cartão');
+  assert.ok(e.opcoes.some((o) => o.startsWith('Schumann')), 'a outra loja continua');
+  assert.match(t.ditos[t.ditos.length - 1], /Incluí \*Berlanda\* com o número do cartão/);
+  assert.equal(t.lojas.esperandoInclusao(), false, 'uma resposta só');
+  assert.equal(t.pesquisas.length, 0, 'tinha o número: não precisou pesquisar na internet');
+});
