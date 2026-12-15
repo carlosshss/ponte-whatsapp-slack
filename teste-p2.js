@@ -1630,3 +1630,21 @@ test('Amazon: mais barato de verdade (frete "a confirmar" não vai para o fim), 
   const tempero = enquetes.find((e) => /tempero/.test(e.t)); assert.ok(tempero && /Tempero Baiano/.test(tempero.o[0]), 'mix de temperos acha "Mix de Tempero"');
   assert.match(alho[0], /\/kg\)/, 'mostra o preço por kg quando o anúncio tem a medida'); assert.ok(alho.every((x) => x.length <= 100));
 });
+
+test('Amazon: só utensílio vira "não achei" (não "kit"); "suco em pó" também pesquisa "refresco em pó"', async () => {
+  const { criarCompras } = require('./compras');
+  const consultas = [], cartoes = [], enquetes = [];
+  const nav = { async pesquisar(loja, q) { consultas.push(q); const ok = (n, p, id) => ({ loja, titulo: n, preco: p, frete: 0, link: 'https://www.amazon.com.br/dp/B0' + id });
+      if (/alho/.test(q)) return { loja, bloqueio: null, ofertas: [ok('Triturador de Alho Manual em Aço Inox', 1090, 'TRIT0001')] };
+      if (/refresco/.test(q)) return { loja, bloqueio: null, ofertas: [ok('Refresco em Pó Tang Laranja 18g', 120, 'TANG0001')] };
+      if (/suco/.test(q)) return { loja, bloqueio: null, ofertas: [ok('Suco Detox Blessy Melancia em Pó 210g', 15381, 'DETOX001')] };
+      return { loja, bloqueio: null, ofertas: [] }; },
+    async adicionarAoCarrinho() { return { ok: true, bloqueio: null }; }, async lerCarrinho() { return { itens: 0, bloqueio: null }; }, async conferirNoCarrinho(l, ids) { return { lido: true, presentes: ids }; } };
+  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav, atrasoEnquete: 5, intervaloEnquete: 1, enquete: async (t, o) => { enquetes.push({ t, o }); return true; }, avisar: async (o, t) => { cartoes.push(t); return true; } });
+  const texto = await c.comandoAoVivo('x', 'mais barato amazon alho triturado; suco em po', 'avisos:abc');
+  await new Promise((r) => setTimeout(r, 150));
+  assert.match(texto, /\*alho triturado\*: não achei/); assert.doesNotMatch(texto, /kit\/pacote/);
+  assert.ok(cartoes.some((t) => /alho triturado/.test(t) && /não achei/.test(t)));
+  assert.ok(consultas.includes('refresco em po'), 'pesquisou o nome de prateleira');
+  const suco = enquetes.find((e) => /suco/.test(e.t)).o; assert.match(suco[0], /Tang/);
+});

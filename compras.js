@@ -962,6 +962,8 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       const { termo, qtd } = separarQtd(original);
       // "leite em pó ou leite líquido 4l": cada alternativa é pesquisada e as ofertas se juntam
       const alts = termo.split(/\s+ou\s+/).map((t) => t.trim()).filter((t) => t.length > 1).slice(0, 2);
+      // nome de prateleira: na Amazon "suco em pó" é vendido como "refresco em pó"
+      if (alts.length === 1 && /^suco em po\b/.test(alts[0])) alts.push(alts[0].replace(/^suco em po/, 'refresco em po'));
       const juntas = [], soKits = [], vistas = new Set(); let motivo = null, algumaConsultada = false, kitSo = false, avulsaAchada = false;
       for (const alt of (alts.length ? alts : [termo])) {
         let r = null;
@@ -982,13 +984,14 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         const UTENSILIO = /\b(?:triturador\w*|amassador\w*|espremedor\w*|descascador\w*|processador\w*|moedor\w*|ralador\w*|cortador\w*|prensa\w*|dispenser|saleiro\w*|abridor\w*|escorredor\w*|fatiador\w*|batedor\w*)\b/;
         const semAcento = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
         const ehUtensilio = (n) => UTENSILIO.test(semAcento(n)) && !UTENSILIO.test(semAcento(alt));
-        const avulsas = (querKit ? ofertas : ofertas.filter((o) => !ehKit(o.nome))).filter((o) => !ehUtensilio(o.nome));
-        if (!querKit && !avulsas.length && ofertas.length) { kitSo = true; for (const o of ofertas) soKits.push(o); }
+        const semKit = querKit ? ofertas : ofertas.filter((o) => !ehKit(o.nome));
+        const avulsas = semKit.filter((o) => !ehUtensilio(o.nome));
+        if (!querKit && !semKit.length && ofertas.length) { kitSo = true; for (const o of ofertas) if (!ehUtensilio(o.nome)) soKits.push(o); }
         if (avulsas.length) avulsaAchada = true;
         for (const o of avulsas) if (!vistas.has(o.url)) { vistas.add(o.url); juntas.push(o); }
       }
       const ordenadas = ordenarOfertas(avulsaAchada ? juntas : soKits);
-      const somenteKit = kitSo && !avulsaAchada;
+      const somenteKit = kitSo && !avulsaAchada && soKits.length > 0;
       const sit = algumaConsultada ? { situacao: 'consultada' } : null;
       saida.push({ termo, qtd, somenteKit, ofertas: ordenadas, motivo: sit ? null : motivo });
     }
