@@ -650,10 +650,10 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
       let c;
       try { c = await lerCorpo(req, 1024); } catch { return json(res, 400, { erro: 'Consulta inválida.' }); }
-      if (typeof c?.id !== 'string' || !/^[a-f0-9]{16}$/.test(c.id) || typeof c.cep !== 'string' || !/^\d{5}-?\d{3}$/.test(c.cep.trim())) {
+      if (typeof c?.id !== 'string' || !/^(?:[a-f0-9]{16}|[a-f0-9]{24})$/.test(c.id) || typeof c.cep !== 'string' || !/^\d{5}-?\d{3}$/.test(c.cep.trim())) {
         return json(res, 400, { erro: 'Informe um CEP brasileiro de oito dígitos.' });
       }
-      try { return json(res, 200, await compras.cotarFrete(c.id, c.cep)); }
+      try { const r=await compras.cotarFrete(c.id,c.cep,'painel:'+s.id);if(sessaoDe(req,lerSenha())?.id!==s.id)return json(res,401,{erro:'Sua sessão expirou.'});return json(res,200,r); }
       catch { return json(res, 503, { erro: 'A API da loja não confirmou opções de frete. Confira no anúncio.' }); }
     }
     if (url.pathname === '/api/compras/pedido-loja' && req.method === 'POST') {
@@ -700,6 +700,24 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
         if (!origemValida()) return json(res,401,{erro:'Sessão ou gravação indisponível. Confira diretamente na loja.'});
         return json(res,r.ok?200:409,r.ok?r:{erro:r.texto,situacao:r.situacao||null});
       } catch { return json(res,503,{erro:'Operação indisponível. Confira o carrinho na loja antes de repetir.'}); }
+    }
+    if(url.pathname==='/api/compras/pos-compra'&&req.method==='GET'){
+      if(!compras?.resumoPosCompra)return json(res,503,{erro:'Compras indisponíveis.'});
+      return json(res,200,compras.resumoPosCompra());
+    }
+    if(['/api/compras/condicoes-externas','/api/compras/checkout-assistido'].includes(url.pathname)&&req.method==='POST'){
+      if(!compras)return json(res,503,{erro:'Compras indisponíveis.'});
+      if(req.headers['x-csrf']!==s.csrf)return json(res,403,{erro:'token inválido'});
+      let c;try{c=await lerCorpo(req,1024);}catch{return json(res,400,{erro:'Consulta inválida.'});}
+      if(!['amazon','mercadoLivre','shopee'].includes(c?.loja))return json(res,400,{erro:'Loja inválida.'});
+      const checkout=url.pathname.endsWith('/checkout-assistido'),origem='painel:'+s.id;
+      if(checkout&&!/^[a-f0-9]{10}$/.test(c.pedido||''))return json(res,400,{erro:'Revisão inválida.'});
+      const valida=()=>sessaoDe(req,lerSenha())?.id===s.id&&statusEstado().gravavel;
+      try{
+        const r=checkout?await compras.prepararCheckoutConferido(c.pedido,c.loja,origem,valida):await compras.consultarCondicoesExternas(c.loja,origem);
+        if(!valida())return json(res,401,{erro:'Sessão indisponível.'});
+        return json(res,r.ok?200:409,r.ok?r:{erro:r.texto});
+      }catch{return json(res,503,{erro:'Consulta indisponível.'});}
     }
     if (url.pathname === '/api/compras/carrinho-externo' && req.method === 'POST') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
