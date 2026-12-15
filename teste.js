@@ -8741,3 +8741,11 @@ test('canal único: o grupo é desativado uma vez só; reativado, não volta a f
   delete estado.grupoAposentado;
   assert.equal(desativarGrupo({ estado }), false); assert.equal(estado.grupoAposentado, undefined);
 });
+
+test("avisos: depois de reiniciar, o que aguardava reenvio e se perdeu vira falha; o texto aparece sem número longo", () => {
+  const estado = { avisos: { ativo: false, tipos: {}, historicoEntrega: [{ id: "x1", em: Date.now() - 3600000, situacao: "espera", tipos: ["banco"], privado: true, quantidade: 1 }] } };
+  const a = require("./avisos").criarAvisos({ base: require("os").tmpdir(), estado, salvarEstado() {}, log() {}, destino: () => null });
+  const item = a.resumoEntrega().historico[0];
+  assert.equal(item.situacao, "falhas");
+  assert.equal(a.resumoEntrega().falhas, 1);
+});

@@ -17,6 +17,7 @@ function criarCaixaAvisos(estadoAvisos, salvarEstado, agora = Date.now) {
       return {
         id: idDe(i), em: i.em, situacao: i.situacao,
         tipos: Array.isArray(i.tipos) ? i.tipos : [], privado: !!i.privado, quantidade: i.quantidade,
+        texto: typeof i.texto === 'string' ? i.texto : null,
         caixa, entregueEm: Number(i.entregueEm) || null, adiadoAte: caixa === 'adiada' ? adiadoAte : null,
       };
     });
