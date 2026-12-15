@@ -567,6 +567,14 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
       stream.on('error',()=>{if(!res.headersSent)json(res,404,{erro:'Relatório indisponível.'});else res.destroy();});
       res.on('close',()=>stream.destroy());return;
     }
+    if (url.pathname === '/api/documentos/original' && req.method === 'GET') {
+      const arquivo=catalogoDocumentos.abrirOriginal(url.searchParams.get('id'));
+      if(!arquivo)return json(res,404,{erro:'Arquivo não guardado.'});
+      const stream=fs.createReadStream(arquivo.caminho);
+      stream.once('open',()=>{res.writeHead(200,cabecalhos({'Content-Type':arquivo.mime,'Content-Length':arquivo.tamanho,'Content-Disposition':'attachment; filename="'+arquivo.nome+'"'}));stream.pipe(res);});
+      stream.on('error',()=>{if(!res.headersSent)json(res,404,{erro:'Arquivo indisponível.'});else res.destroy();});
+      res.on('close',()=>stream.destroy());return;
+    }
     if (url.pathname === '/api/financeiro' && req.method === 'GET') return json(res, 200, financeiroDoPainel(Object.fromEntries(url.searchParams)));
     if (url.pathname === '/api/busca' && req.method === 'GET') return json(res, 200, buscarPainel(Object.fromEntries(url.searchParams)));
     const gastoId = url.pathname.match(/^\/api\/gastos\/([1-9]\d*)$/)?.[1];

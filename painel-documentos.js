@@ -23,7 +23,7 @@ function criarCatalogo({base,estado}){
       if(chave===cache.chave)return cache;
       const dados=JSON.parse(fs.readFileSync(arquivo,'utf8'));
       if(!dados||typeof dados!=='object'||Array.isArray(dados))throw new Error('cache inválido');
-      const vistos=new Map(),itens=[];
+      const vistos=new Map(),itens=[],originais=new Map();
       for(const i of Object.values(dados).sort((a,b)=>String(b?.lidoEm||'').localeCompare(String(a?.lidoEm||'')))){
         if(!i||typeof i!=='object')continue;
         const data=curto(i.lidoEm,40),formato=curto(i.tipo,60),quando=Date.parse(data),nome=curto(i.arquivo)||('Documento sem nome'+(Number.isFinite(quando)?', lido em '+new Date(quando).toLocaleDateString('pt-BR'):''));
@@ -33,10 +33,11 @@ function criarCatalogo({base,estado}){
         if(vistos.has(k)){const antes=vistos.get(k);antes.copias+=1;if(data&&!antes.copiasEm.includes(data)&&antes.copiasEm.length<5)antes.copiasEm.push(data);continue;}
         const id = createHash('sha256').update('leitura:' + k).digest('hex').slice(0, 24);
         const item={id,tipo:'leitura',origem:'leitura-whatsapp',categoria:categorizarDocumento(nome,formato,'leitura'),titulo:nome,data,formato,situacao:'lido',
-          identificador:porHash?i.hash.slice(0,12):null,copias:1,copiasEm:[],resumo:semNumeros(curto(i.resumo,600))||null,nota:'A ponte não guarda o arquivo original; só o que ela leu.'};
+          identificador:porHash?i.hash.slice(0,12):null,copias:1,copiasEm:[],resumo:semNumeros(curto(i.resumo,600))||null,nota:'Lido antes de a ponte passar a guardar o arquivo; só há o que ela leu.'};
+        if(typeof i.original==='string'){originais.set(id,i.original);item.original=true;item.nota=null;}
         vistos.set(k,item);itens.push(item);
       }
-      cache={chave,itens:itens.sort((a,b)=>String(b.data).localeCompare(String(a.data))).slice(0,150),situacao:'ok'};
+      cache={originais,chave,itens:itens.sort((a,b)=>String(b.data).localeCompare(String(a.data))).slice(0,150),situacao:'ok'};
     }catch(e){cache={chave:null,itens:[],situacao:e.code==='ENOENT'?'ausente':'indisponivel'};}
     return cache;
   }
@@ -95,6 +96,18 @@ function criarCatalogo({base,estado}){
     }
     return {itens:id ? itens.filter((item) => item.id === id) : itens.sort((a,b)=>String(b.data||'').localeCompare(String(a.data||''))).slice(0,180),cache:c.situacao};
   }
-  return {listar,abrirRelatorio};
+  /** O arquivo original de um documento lido, quando foi guardado. */
+  function abrirOriginal(id){
+    const nome=lerCache().originais?.get(String(id));
+    if(!/^[a-f0-9]{64}\.(pdf|jpg|png|webp|gif|txt|csv)$/.test(String(nome||'')))return null;
+    try{
+      const arq=path.join(fs.realpathSync(path.join(base,'documentos-arquivos')),nome),st=fs.lstatSync(arq);
+      if(!st.isFile()||!st.size)return null;
+      const ext=nome.split('.')[1];
+      const mime={pdf:'application/pdf',jpg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',txt:'text/plain; charset=utf-8',csv:'text/csv; charset=utf-8'}[ext];
+      return {caminho:arq,tamanho:st.size,mime,nome:'documento-'+nome.slice(0,8)+'.'+ext};
+    }catch{return null;}
+  }
+  return {listar,abrirRelatorio,abrirOriginal};
 }
 module.exports={criarCatalogo,chaveNotaPainel,categorizarDocumento};

@@ -96,6 +96,14 @@ function criarLeitorDeDocumentos({ exeClaude, cfg, log, arquivoCache }) {
       const hash = createHash('sha256').update(buffer).digest('hex');
       const pronto = (saida) => {
         const item = { ...separar(saida), arquivo: media.filename || '', tipo: media.mimetype, hash, lidoEm: new Date().toISOString() };
+        if (arquivoCache && podeGravar) {
+          try {
+            const onde = path.join(path.dirname(arquivoCache), 'documentos-arquivos');
+            fs.mkdirSync(onde, { recursive: true, mode: 0o700 });
+            fs.writeFileSync(path.join(onde, `${hash}.${ext}`), buffer, { mode: 0o600 });
+            item.original = `${hash}.${ext}`;
+          } catch (e) { log(`! documentos: não guardei o original: ${e.message}`); }
+        }
         guardar(id, item);
         log(arquivoCache ? 'documentos: leitura registrada' : 'documento direto: leitura concluída');
         return item;
