@@ -47,6 +47,18 @@ const centavos = (valor) => typeof valor === 'number' && Number.isFinite(valor) 
 const dinheiro = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const quantidadeValida = (n) => Number.isInteger(n) && n >= 1 && n <= 99;
 
+/** “Pesquisa ketchup Heinz nas três lojas …” / “pesquisar ao vivo …”: busca real nos três conectores. */
+function interpretarBuscaAoVivo(texto) {
+  const s = String(texto || '').normalize('NFD').replace(/\p{M}/gu, '').trim().replace(/[?!.]+$/, '').replace(/\s+/g, ' ');
+  let m = s.match(/^(?:pesquisa|pesquisar|procura|procurar|compara|comparar|busca|buscar)\s+(.+?)\s+(?:nas|nos|entre\s+as?)\s+(?:3|tres)\s+lojas\b/i);
+  if (m) return limpar(m[1], 120);
+  m = s.match(/^(?:pesquisa|pesquisar|procura|procurar|compara|comparar|busca|buscar)\s+(?:ao\s+vivo|nas\s+lojas\s+ao\s+vivo)\s+(.+)$/i);
+  if (m) return limpar(m[1], 120);
+  m = s.match(/^(?:pesquisa|pesquisar|procura|procurar|compara|comparar|busca|buscar)\s+nas\s+(?:3|tres)\s+lojas\s+(.+)$/i);
+  if (m) return limpar(m[1], 120);
+  return null;
+}
+
 function anuncio(link) {
   try {
     const url = new URL(link);
@@ -617,9 +629,27 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     return r;
   }
 
+  function comandoAoVivo(t, bruto = t, origem = null) {
+    const termo = interpretarBuscaAoVivo(bruto);
+    if (!termo || termo.length < 2 || !origem || !nav) return null;
+    const nomeLoja = (k) => LOJAS[k]?.nome || k;
+    return buscarAoVivo(termo, origem).then((r) => {
+      if (!r) return null;
+      const rotulo = { consultada: 'consultada', sem_resultado: 'sem resultado', bloqueio: 'bloqueio', indisponivel: 'indisponível', prazo_excedido: 'prazo excedido' };
+      const lojas = (r.lojasConsultadas || []).map((s) => nomeLoja(s.loja) + ': ' + (rotulo[s.situacao] || s.situacao) + (s.motivo ? ' (' + s.motivo + ')' : '') + (s.quantidade ? ' — ' + s.quantidade + ' oferta(s)' : '')).join('\n');
+      const ofertas = (r.ofertasAoVivo || []).slice().sort((a, b) => a.preco - b.preco).slice(0, 8);
+      const linhas = ofertas.map((o, i) => (i + 1) + '. ' + o.nome + ' — ' + nomeLoja(o.loja) + ' — ' + dinheiro(o.preco)
+        + (Number.isFinite(o.unitario) ? ' (' + dinheiro(o.unitario) + '/' + (o.unidade || 'un') + ')' : '')
+        + (o.disponivel === false ? ' — indisponível' : '') + '\n' + o.url);
+      return ['*Pesquisa ao vivo — ' + r.termo + '*', lojas || 'Nenhuma loja consultada.',
+        linhas.length ? 'Ofertas ao vivo (preço do anúncio; frete não confirmado):\n' + linhas.join('\n') : 'Nenhuma oferta ao vivo confirmada.',
+        r.motivo ? '_' + r.motivo + '_' : '', 'Nada foi comprado.'].filter(Boolean).join('\n');
+    }).catch(() => 'Não consegui consultar as lojas ao vivo agora. Tente novamente mais tarde.');
+  }
+
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, capacidades, sugerirPedidos, verificarSessao };
+  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
 }
 
-module.exports = { criarCompras };
+module.exports = { criarCompras, interpretarBuscaAoVivo };

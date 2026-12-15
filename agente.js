@@ -825,7 +825,7 @@ function criarAgente(d) {
           if (autorizacao !== true) await noGrupo(autorizacao, { citar: idDe(m), soGrupo: true, grupoEsperado: grupoAtual });
           continue;
         }
-        const r = d.agendamento?.(m.body, origem) || d.consultaLocal?.(m.body, origem) || d.comandoCompras?.(m.body, origem) || await d.lembreteNatural?.(m.body);
+        const r = d.agendamento?.(m.body, origem) || d.consultaLocal?.(m.body, origem) || await d.comandoComprasAoVivo?.(m.body, origem) || d.comandoCompras?.(m.body, origem) || await d.lembreteNatural?.(m.body);
         if (r) { tratadas.add(idDe(m)); await noGrupo(r, { citar: idDe(m) }); continue; }
         const responderPedido = (texto) => noGrupo(texto, { citar: idDe(m), soGrupo: true, grupoEsperado: grupoAtual });
         const autorizadoPedido = () => grupoId === grupoAtual;
@@ -1024,7 +1024,7 @@ function criarAgente(d) {
         if(resposta && resposta!==true) await responderPedido(resposta);
         continue;
       }
-      const r = d.agendamento?.(texto, origem) || d.consultaLocal?.(texto, origem) || d.comandoCompras?.(texto, origem) || await d.lembreteNatural?.(texto);
+      const r = d.agendamento?.(texto, origem) || d.consultaLocal?.(texto, origem) || await d.comandoComprasAoVivo?.(texto, origem) || d.comandoCompras?.(texto, origem) || await d.lembreteNatural?.(texto);
       if (r) { tratadas.add(idDe(m)); await responderPedido(r); continue; }
       // Consultas bancárias por voz usam a mesma fila e origem do texto.
       // Não encaminhar comandos de autorização/cancelamento a partir da fala.
