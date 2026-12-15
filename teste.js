@@ -5412,7 +5412,9 @@ require('./teste-t0211');
 require('./teste-titulo-pergunta');
 // os testes do aspirador dependem de tempo real: rodam SOZINHOS, depois de todas as fatias terminarem (celular ocupado os derrubava)
 require("./teste-fatias").esperarFilhas(test, assert);
-require('./teste-robo-aspirador');
+// DESATIVADO a pedido do dono (15/12, "Desativa os testes do robô"): os testes do robô aspirador dependem de tempo real e recusavam publicações com o celular ocupado.
+// Para religar (rodar no celular sem carga): TESTE_ASPIRADOR=1 node --test teste.js, ou node --test teste-robo-aspirador.js
+if (process.env.TESTE_ASPIRADOR === '1') require('./teste-robo-aspirador');
 
 /** Ponte de lembretes com relógio de mentira e enquetes guardadas. */
 function lembretesDeTeste(inicio, extra = {}) {
