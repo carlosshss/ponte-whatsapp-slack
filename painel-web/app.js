@@ -50,7 +50,7 @@ function destinoAtual() {
   const opaco = aba === 'hoje' && parte === 'conversas' ? /^[a-f0-9]{16}$/ :
     aba === 'hoje' && parte === 'tarefas' ? /^[WP][1-9]\d*$/ :
       aba === 'casa' && parte === 'carrinho' ? /^[a-f0-9]{10}$/ :
-      aba === 'hoje' && parte === 'documentos' ? /^(?:[a-f0-9]{24}|p[1-9]\d{0,9})$/ : null;
+      aba === 'hoje' && parte === 'documentos' ? /^(?:[a-f0-9]{24}|p[1-9]\d{0,9})$/ : aba === 'dinheiro' && parte === 'extrato' ? /^[bg]:[A-Za-z0-9_-]{1,100}$/ : null;
   const numerico = aceitaRegistro || (aba === 'casa' && parte === 'encomendas');
   const pedido = (opaco?.test(id || '') || (numerico && /^[1-9]\d*$/.test(id || ''))) ? id : '';
   return [aba, DESTINOS[aba]?.includes(parte) ? parte : '', pedido];
@@ -487,13 +487,18 @@ function colunas({ titulo, nota, meses, series, empilha, topo, todos = false }) 
   return el('figure', { class: 'grafico' }, el('figcaption', {}, el('strong', {}, titulo), nota ? el('span', { class: 'suave' }, nota) : null),
     nomes.size > 1 ? el('div', { class: 'legenda' }, [...nomes].map(([n, cor]) => el('span', {}, el('i', { class: cor }), n))) : null,
     el('div', { class: 'colunas' }, meses.map((m) => {
-      const s = series(m), dica = maiuscula(nomeMes(m.mes)) + ': ' + s.filter((x) => todos || x.valor >= 1).map((x) => x.nome + ' ' + reais(x.valor)).join(', ');
+      const s = series(m), dica = maiuscula(nomeMes(m.mes)) + ': ' + s.filter((x) => todos || x.valor >= 1).map((x) => x.nome + ' ' + (x.texto || reais(x.valor))).join(', ');
       return el('button', { type: 'button', class: 'coluna', title: dica, 'aria-label': dica, 'aria-pressed': String(m.mes === mesBanco), 'data-foco': titulo + m.mes, onclick: () => { mesBanco = m.mes; telaAtual = ''; desenhar(); } },
         topo ? el('span', { class: 'topo-coluna' }, topo(m)) : null,
         el('span', { class: empilha ? 'pilha' : 'par', style: 'height:' + ALT + 'px' }, (empilha ? [...s].reverse() : s).filter((x) => x.valor >= 1).map((x) => el('i', { class: x.cor, style: 'height:' + Math.max(2, Math.round(x.valor / max * (ALT - 4))) + 'px' }))),
         el('span', { class: 'rotulo' }, nomeMes(m.mes).slice(0, 3)));
     })));
 }
+/** Por que o banco não virou barra no mês: sem dado, rendimento não informado, zerado ou negativo. Nunca "R$ 0,00" sem explicar. */
+const semBarraTexto = (k) => k.semDados ? k.nome + ' sem dado (nenhum lançamento lido deste banco até este mês)'
+  : k.guardadoSemDado && k.total < 1 ? k.nome + ' ' + reais(k.conta) + ' em conta; o rendimento o banco não informa'
+  : Math.abs(k.total) < 0.01 ? k.nome + ' fechou o mês com R$ 0,00 em conta' + (k.movimentos ? ' (' + quantidade(k.movimentos, 'lançamento', 'lançamentos') + ' no mês)' : '')
+  : k.nome + ' ' + reais(k.total);
 function blocoBanco(b) {
   const o = [el('h2', {}, 'No banco, mês a mês')];
   if (b.carregando) return [...o, vazio('Lendo o banco…')];
@@ -505,18 +510,21 @@ function blocoBanco(b) {
   const ln = (r, v, cl) => el('div', { class: 'linha ' + (cl || '') }, el('span', {}, r), mov(v));
   const graf = [];
   if (ms.every((m) => m.saldo)) {
-    graf.push(colunas({ titulo: 'Saldo no fim do mês', nota: 'Em conta mais o guardado, por banco', meses: ms, empilha: true, todos: true, topo: (m) => curto(m.saldo.total), series: (m) => m.saldo.bancos.map((k) => ({ nome: k.nome, cor: corBanco(k.nome), valor: k.total })) }));
+    graf.push(colunas({ titulo: 'Saldo no fim do mês', nota: 'Em conta mais o guardado, por banco', meses: ms, empilha: true, todos: true, topo: (m) => curto(m.saldo.total), series: (m) => m.saldo.bancos.map((k) => ({ nome: k.nome, cor: corBanco(k.nome), valor: k.total, texto: k.semDados ? 'sem dado' : null })) }));
     // banco sem barra no mês (zero, negativo ou pequeno demais para a escala) é dito por escrito: o gráfico não fica parcial em silêncio
     const escala = Math.max(1, ...ms.map((m) => m.saldo.bancos.reduce((s, k) => s + Math.max(0, k.total), 0)));
     const semBarra = ms.map((m) => [m, m.saldo.bancos.filter((k) => k.total < 1 || k.total / escala * 128 < 3)]).filter(([, l]) => l.length);
-    if (semBarra.length) graf.push(el('p', { class: 'aviso' }, 'Nem todo banco aparece como barra (saldo zero, negativo ou pequeno demais para a escala). ' + semBarra.map(([m, l]) => maiuscula(nomeMes(m.mes)) + ': ' + l.map((k) => k.nome + ' ' + reais(k.total)).join(', ')).join('; ') + '. O valor de cada banco está no detalhe do mês, abaixo.'));
+    if (semBarra.length) graf.push(el('p', { class: 'aviso' }, 'Nem todo banco aparece como barra (sem dado, saldo zero, negativo ou pequeno demais para a escala). ' + semBarra.map(([m, l]) => maiuscula(nomeMes(m.mes)) + ': ' + l.map(semBarraTexto).join(', ')).join('; ') + '. O valor de cada banco está no detalhe do mês, abaixo.'));
   }
   graf.push(colunas({ titulo: 'Entrou e saiu', nota: 'Sem contar o que só passou entre as suas contas', meses: ms, series: (m) => [{ nome: 'Entrou', cor: 'entrou', valor: m.entradas }, { nome: 'Saiu', cor: 'saiu', valor: m.saidas }] }));
   o.push(el('div', { class: 'cartao graficos' }, graf, el('p', { class: 'suave dica-mes' }, 'Toque em um mês para ver os números dele.')));
   const nomeM = maiuscula(nomeMes(x.mes)), det = [el('h3', {}, nomeM + (atual ? ' (até agora)' : ''))];
   if (s) det.push(el('div', { class: 'suave' }, atual ? 'Saldo hoje' : 'Saldo final do mês' + (s.guardado >= 1 ? ' (aproximado)' : '')), mov(s.total, 'g livre'),
-    ...s.bancos.filter((k) => k.total >= 0.01 || k.total < 0).map((k) => el('div', { class: 'linha-banco' }, el('div', { class: 'linha' }, el('span', {}, el('i', { class: 'ponto-banco ' + corBanco(k.nome) }), k.nome), mov(k.total)),
-      k.guardado >= 0.01 ? el('div', { class: 'suave' }, reais(k.conta) + ' em conta e ' + reais(k.guardado) + ' guardado') : null)),
+    ...s.bancos.filter((k) => k.total >= 0.01 || k.total < 0 || k.semDados || k.guardadoSemDado || k.movimentos).map((k) => el('div', { class: 'linha-banco' }, el('div', { class: 'linha' }, el('span', {}, el('i', { class: 'ponto-banco ' + corBanco(k.nome) }), k.nome), k.semDados ? el('span', { class: 'suave' }, 'sem dado') : mov(k.total)),
+      k.semDados ? el('div', { class: 'suave' }, 'Nenhum lançamento deste banco lido até este mês: o saldo não é conhecido.')
+        : k.guardado >= 0.01 ? el('div', { class: 'suave' }, reais(k.conta) + ' em conta e ' + reais(k.guardado) + ' guardado' + (k.guardadoSemDado ? ' (refeito pelo extrato: o banco não informa o rendimento)' : ''))
+        : k.guardadoSemDado ? el('div', { class: 'suave' }, reais(k.conta) + ' em conta; o rendimento o banco não informa.')
+        : Math.abs(k.total) < 0.01 ? el('div', { class: 'suave' }, 'Fechou o mês com R$ 0,00 em conta' + (k.movimentos ? ', com ' + quantidade(k.movimentos, 'lançamento', 'lançamentos') + ' no mês' : '') + '.') : null)),
     el('p', { class: 'suave' }, 'Bancos que entram nesta conta: ' + s.bancos.map((k) => k.nome).join(', ') + '.'));
   det.push(ln('Entrou', x.entradas, 'gasto'), ln('Saiu', -x.saidas, 'gasto'));
   if (Math.abs(x.guardou) >= 1) det.push(el('div', { class: 'linha gasto' }, el('span', {}, x.guardou > 0 ? 'Guardou (continua seu)' : 'Tirou do guardado'), el('span', { class: 'valor' }, reais(Math.abs(x.guardou)))));
@@ -575,7 +583,7 @@ function telaProjecao(p) {
 // ---------- Gastos: lista completa, filtros, totais e as pendências do WhatsApp ----------
 const GASTOS_POR_PAGINA = 10;
 const PAGINAS_GASTOS = [10, 25, 50, 100];
-const quandoFoi = (l) => l.pagaEm ? 'vence ' + diaMes(l.data) + ' · ' + (l.tipo === 'entrada' ? 'recebida' : 'paga') + ' em ' + diaMes(l.pagaEm) : 'dia ' + diaMes(l.data);
+const quandoFoi = (l) => l.pagaEm ? 'vence ' + diaMes(l.vencUsual || l.data) + ' · ' + (l.tipo === 'entrada' ? 'recebida' : 'paga') + ' em ' + diaMes(l.pagaEm) : 'dia ' + diaMes(l.data);
 const quandoVence = (x) => 'dia ' + diaMes(x.data) + (x.vencPadrao ? ' (padrão)' : '');
 const ORIGEM_CONTA = { anterior: 'valor do mês passado até a conta chegar', chegou: 'a conta já chegou', fixa: 'valor fixo', semBanco: 'marcada à mão, ainda não vi no banco', banco: 'visto no banco', anotada: 'anotada à mão', previsto: 'previsto', recebida: 'marcada como recebida' };
 // "reais" virou categoria por engano em gastos falados antigos ("gastei 20 reais no mercado"): aparece como sem categoria, sem mudar o dado
@@ -615,8 +623,12 @@ function nomeLimpo(t) {
     }
     return s;
   };
-  // o banco às vezes corta o nome ("NcsAgenciaE"): a letra solta no fim ganha reticências, para não parecer o nome inteiro
-  return acentuar(original.split('|').map(parte).filter(Boolean).join(' · ') || original) + (/[a-zà-ú][A-ZÀ-Ú]$/.test(original) ? '…' : '');
+  // o banco às vezes corta o nome ("NcsAgenciaE"): mostra o texto inteiro que veio, sem reticências inventadas; nomeCortado() avisa à parte
+  return acentuar(original.split('|').map(parte).filter(Boolean).join(' · ') || original);
+}
+/** O banco mandou o nome cortado? ("NcsAgenciaE": letra maiúscula solta no fim) */
+function nomeCortado(t) {
+  return /[a-zà-ú][A-ZÀ-Ú]$/.test(String(t || '').trim());
 }
 /** "Visa Gold Credit" é o cartão "Pagseguro Visa Gold"; a conta do banco é débito, não cartão. */
 function contaOuCartao(nome) {
@@ -639,16 +651,18 @@ function itemGasto(g, comAtalho = true) {
   const cru = g.desc || g.estab || '';
   const titulo = cru ? (g.banco ? nomeLimpo(cru) : cru) : 'Gasto ' + (g.id ?? '');
   const loja = g.estab && g.estab !== g.desc ? (g.banco ? nomeLimpo(g.estab) : g.estab) : '';
+  const cortadoDoBanco = g.banco ? [g.desc, g.estab].find(nomeCortado) : '';
   const extra = semVizinhos(g.detalhe || '').replace(/^[^,]*?\d\d\/\d\d às (\d\d:\d\d)/, 'às $1').replace(/, (débito|cartão de crédito|crédito)[^,]*/g, '');
   const hora = comAtalho ? (/^às (\d\d:\d\d)/.exec(extra) || [])[1] : null;
   const detalheCurto = comAtalho ? extra.replace(/^às \d\d:\d\d(, )?/, '') : semVizinhos(g.detalhe || '');
   const igual = (a, b) => String(a || '').toLowerCase().replace(/[^a-z0-9]/g, '') === String(b || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   const sub = [g.dia ? diaMes(g.dia) + (hora ? ' às ' + hora : '') : '', rotuloGasto(g.cat), contaOuCartao(g.cartao), igual(g.empresa, titulo) ? '' : g.empresa, g.ramo].filter(Boolean).join(' · ');
   return el('div', { class: 'item gasto-item' },
-    el('div', { class: 'linha' }, el('span', { class: 'nome' }, titulo, loja && loja !== titulo ? el('span', { class: 'suave' }, ' · ' + loja) : null), valor === null ? el('span',{class:'suave'},'Valor indisponível') : mov(-valor)),
+    el('div', { class: 'linha' }, el('span', { class: 'nome', title: cru || null }, titulo, loja && loja !== titulo ? el('span', { class: 'suave' }, ' · ' + loja) : null), valor === null ? el('span',{class:'suave'},'Valor indisponível') : mov(-valor)),
     el('div', { class: 'suave' }, sub),
     detalheCurto ? el('div', { class: 'suave gasto-detalhe' }, detalheCurto) : null,
-    !comAtalho && cru && cru !== titulo ? el('div', { class: 'suave' }, 'No extrato do banco: ' + cru + (titulo.endsWith('…') ? ' (o banco mandou o nome cortado; o nome completo não veio no extrato)' : '')) : null,
+    cortadoDoBanco ? el('div', { class: 'suave nota-cortado' }, 'O banco mandou o nome cortado (', el('code', {}, cortadoDoBanco), '); o nome completo não veio no extrato.') : null,
+    !comAtalho && cru && cru !== titulo ? el('div', { class: 'suave' }, 'No extrato do banco: ' + cru) : null,
     marcas.length ? el('div', { class: 'marcas' }, marcas.map(([texto, tom]) => etiqueta(texto, tom))) : null,
     el('div',{class:'botoes'},comAtalho && /^[1-9]\d*$/.test(String(g.id)) ? atalho('dinheiro/gastos/' + g.id,'Ver lançamento') : null,
       g.notaId ? atalho('hoje/documentos/' + g.notaId, 'Abrir nota fiscal') : null));
@@ -755,7 +769,7 @@ function conferirMeses(c) {
     el('p', { class: 'suave' }, abertas.length ? quantidade(abertas.length, 'conta sem marcar como paga.', 'contas sem marcar como pagas.') : 'Tudo marcado neste mês.'),
     abertas.length > 1 ? el('div', { class: 'botoes' }, botao('Marcar todas como pagas', { acao: 'quitarMes', mes }, { pergunta: 'Marcar as ' + abertas.length + ' contas de ' + nomeMes(mes) + ' como pagas?' })) : null,
     [['Contas', 'despesa'], ['Entradas (dinheiro que você recebe)', 'entrada']].map(([nome, tipo]) => !itens.some((l) => l.tipo === tipo) ? null : el('div', {}, el('h3', {}, nome), lista(itens.filter((l) => l.tipo === tipo).map((l) => el('div', { class: 'conta-com-acoes' },
-      linkConta(l, l.tipo === 'entrada' ? l.valor : -l.valor, l.pagaEm ? quandoFoi(l) : (l.vencUsual ? 'vence ' + diaMes(l.vencUsual) + ' (dia usual desta conta)' : 'dia ' + diaMes(l.data)) + ' · ' + (l.pago ? (l.tipo === 'entrada' ? 'recebida' : 'paga') + (l.vencUsual ? ', dia do pagamento não registrado' : '') : 'em aberto')),
+      linkConta(l, (l.tipo === 'entrada' ? 1 : -1) * (l.valorBanco ?? l.valor), l.pagaEm ? quandoFoi(l) + (l.doBanco ? ' · visto no banco' : '') + (l.doBanco && l.previsto ? ' · esperado ' + reais(l.previsto) : '') : (l.vencUsual ? 'vence ' + diaMes(l.vencUsual) + ' (dia usual desta conta)' : 'dia ' + diaMes(l.data)) + ' · ' + (l.pago ? (l.tipo === 'entrada' ? 'recebida' : 'paga') + (l.vencUsual ? ', dia do pagamento não registrado' : '') : 'em aberto')),
       botao(l.pago ? 'Desfazer' : l.tipo === 'entrada' ? 'Recebi' : 'Paguei', { acao: l.pago ? 'naoPagar' : 'pagar', id: l.n }, { classe: l.pago ? 'leve' : 'on', rotuloLongo: (l.pago ? 'Desfazer ' : 'Marcar ') + l.nome })))))));
 }
 function abaDinheiro(d) {
@@ -3298,11 +3312,15 @@ const FONTES_EXTRATO = [['', 'Todas as origens'], ['banco', 'Conta do banco'], [
 const ORDENS_EXTRATO = [['data-desc', 'Mais recentes'], ['data-asc', 'Mais antigos'], ['valor-desc', 'Maior valor'], ['valor-asc', 'Menor valor']];
 const ESTADO_FONTE = { real: ['atualizado', 'bom'], desatualizado: ['desatualizado', 'atencao'], desconhecido: ['sem leitura', 'ruim'], estimado: ['estimado', 'info'] };
 const emReais = (c) => reais(c / 100);
+/** Lançamento aberto pela busca: vem no endereço (#dinheiro/extrato/<id>), então abre o mesmo também ao recarregar. */
+const lancamentoAberto = () => { const [aba, parte, id] = destinoAtual(); return aba === 'dinheiro' && parte === 'extrato' ? id : ''; };
 function inicioDoMes() { const h = new Date(); return h.getFullYear() + '-' + doisDigitos(h.getMonth() + 1) + '-01'; }
 function consultaExtrato() {
   const p = new URLSearchParams(), v = (k) => String(rascunhos.get('extrato-' + k) ?? '').trim();
   for (const k of ['q', 'de', 'ate', 'fonte', 'indicador', 'ordem', 'id']) if (v(k)) p.set(k, v(k));
-  if (!v('de') && !v('ate') && !v('tudo') && !v('id')) p.set('de', inicioDoMes());
+  const aberto = lancamentoAberto();
+  if (aberto) { for (const k of [...p.keys()]) p.delete(k); p.set('id', aberto); }
+  else if (!v('de') && !v('ate') && !v('tudo') && !v('id')) p.set('de', inicioDoMes());
   const pagina = Math.trunc(Number(v('pagina')));
   if (pagina > 1) p.set('pagina', String(pagina));
   p.set('por', '25');
@@ -3361,13 +3379,40 @@ function linhaExtrato(x) {
   if (x.fora) marcas.push(['Fora do total: ' + (FORA_DO_TOTAL[x.fora]?.[0] || (x.fora === 'sem-valor' ? 'sem valor' : x.fora)), 'neutro']);
   if (x.possivelDuplicata) marcas.push(['Possível repetição', 'atencao']);
   if (x.classe === 'estorno') marcas.push(['Estorno: dinheiro devolvido', 'bom']);
+  if (nomeCortado(x.descricao)) marcas.push(['Nome cortado pelo banco', 'neutro']);
   if (x.parcela?.de > 1) marcas.push(['Parcela ' + (x.parcela.n || '?') + '/' + x.parcela.de, 'neutro']);
   const sub = [x.data ? diaMes(x.data) : '', contaOuCartao(x.conta || x.cartao), x.categoria ? rotuloGasto(x.categoria) : ''].filter(Boolean).join(' · ');
   const gastoId = /^g:([1-9]\d*)$/.exec(x.id)?.[1];
-  return el('div', { class: 'item gasto-item' + (x.fora ? ' fora-do-total' : '') },
+  return el('div', { class: 'item gasto-item' + (x.fora ? ' fora-do-total' : '') + (x.id && x.id === destaqueExtrato ? ' lancamento-aberto' : ''), 'data-lancamento': x.id || null },
     el('div', { class: 'linha' }, el('span', { class: 'nome' }, x.descricao ? nomeLimpo(x.descricao) : x.estab || 'Lançamento'), valor),
     el('div', { class: 'suave' }, sub), marcas.length ? el('div', { class: 'marcas' }, marcas.map(([t, tom]) => etiqueta(t, tom))) : null,
     gastoId ? el('div', { class: 'botoes' }, atalho('dinheiro/gastos/' + gastoId, 'Ver lançamento')) : null);
+}
+let destaqueExtrato = '';
+/** Rola até o lançamento destacado quando o extrato do dia chegar. */
+function rolarAteDestaque(tentativas = 12) {
+  const alvo = document.querySelector('.lancamento-aberto');
+  if (alvo) { alvo.scrollIntoView({ block: 'center' }); return; }
+  if (tentativas > 0) setTimeout(() => rolarAteDestaque(tentativas - 1), 400);
+}
+/** Só o lançamento aberto pela busca, em destaque, com o texto inteiro do banco e o caminho para o dia ou para o extrato completo. */
+function extratoAberto(id, j) {
+  const x = (j.itens || []).find((i) => i.id === id);
+  const limpar = () => { for (const k of ['q', 'de', 'ate', 'fonte', 'indicador', 'ordem', 'pagina', 'tudo', 'id']) rascunhos.delete('extrato-' + k); };
+  const completo = el('button', { type: 'button', class: 'leve', onclick: () => { limpar(); destaqueExtrato = ''; location.hash = 'dinheiro/extrato'; } }, 'Ver o extrato completo');
+  if (!x) return [el('p', { class: 'aviso', role: 'status' }, 'Não achei este lançamento na última leitura do banco (pode ser de antes do período lido).'), el('div', { class: 'botoes' }, completo, atalho('busca', 'Voltar à busca'))];
+  destaqueExtrato = x.id;
+  const doDia = el('button', { type: 'button', class: 'on', onclick: () => { limpar(); rascunhos.set('extrato-de', x.data); rascunhos.set('extrato-ate', x.data); destaqueExtrato = x.id; location.hash = 'dinheiro/extrato'; rolarAteDestaque(); } }, 'Ver no extrato do dia');
+  const fora = x.fora ? FORA_DO_TOTAL[x.fora]?.[0] || x.fora : '';
+  return [
+    el('p', { class: 'suave', role: 'status' }, 'Lançamento aberto pela busca.'),
+    el('div', { class: 'lista' }, linhaExtrato(x)),
+    el('div', { class: 'cartao' },
+      el('p', {}, 'Data: ' + String(x.data).split('-').reverse().join('/')),
+      x.descricao ? el('p', { class: 'quebra' }, 'Como veio do banco: ' + x.descricao) : null,
+      fora ? el('p', { class: 'suave' }, 'Fora do total: ' + fora + '.') : null),
+    el('div', { class: 'botoes' }, doDia, completo, atalho('busca', 'Voltar à busca')),
+  ];
 }
 function abaExtrato() {
   const e = extratoPainel, j = e.dados;
@@ -3376,6 +3421,8 @@ function abaExtrato() {
       ? el('div', { class: 'estado-vazio' }, el('p', {}, 'Não consegui carregar o extrato.'), el('button', { type: 'button', onclick: () => carregarExtrato(true) }, 'Tentar novamente'))
       : el('p', { class: 'estado-vazio', role: 'status' }, 'Carregando o extrato…');
   }
+  const aberto = lancamentoAberto();
+  if (aberto) return e.consulta === consultaExtrato() ? extratoAberto(aberto, j) : el('p', { class: 'estado-vazio', role: 'status' }, 'Abrindo o lançamento…');
   const r = j.resumo, ativo = j.filtros?.indicador || '';
   const q = campo('extrato-q', 'input', { type: 'search', placeholder: 'Buscar por descrição, conta ou categoria', autocomplete: 'off', 'aria-label': 'Buscar no extrato' });
   const de = campo('extrato-de', 'input', { type: 'date', 'aria-label': 'Desde' }), ate = campo('extrato-ate', 'input', { type: 'date', 'aria-label': 'Até' });
@@ -3462,8 +3509,10 @@ function contaSelecionada(d, id) {
     const origem=({energia:'Celesc',agua:'Casan',internet:'Unifique',lixo:'Coleta de lixo',financiamento_bancario:'Contrato bancário',fatura_integrada:'Fatura integrada'})[r?.integracao];
     corpo.push(el('article', { class: 'cartao' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.nome), etiqueta(i.pagaEm ? (i.tipo === 'entrada' ? 'Recebida' : 'Paga') : situacao, 'neutro')),
       el('div',{class:'g livre'},numeroDisponivel(i.valor)?reais(i.valor):'Valor indisponível'),
-      el('p',{class:'suave'},'Vencimento: '+String(i.data).split('-').reverse().join('/')),
+      el('p',{class:'suave'},'Vencimento: '+String(i.vencUsual || i.data).split('-').reverse().join('/')+(i.vencUsual ? ' (dia usual desta conta)' : '')),
       i.pagaEm ? el('p',{},(i.tipo === 'entrada' ? 'Recebida em ' : 'Paga em ')+String(i.pagaEm).split('-').reverse().join('/')+(i.doBanco ? ', conforme o lançamento do banco.' : '.')) : null,
+      i.valorBanco != null ? el('p',{},'Saiu do banco: ',mov(-i.valorBanco),i.previsto ? el('span',{class:'suave'},' (esperado '+reais(i.previsto)+')') : null) : null,
+      i.extratoId ? atalho('dinheiro/extrato/'+i.extratoId,'Ver no extrato') : null,
       el('p',{class:'suave'},'Origem da obrigação: '+(origem?'Integração · '+origem:r?'Cadastro manual / importado':'Não identificada')),
       el('p',{class:'suave'},'Origem do valor: '+(ORIGEM_CONTA[i.origem]||'Não identificada')),
       el('p',{},'Recorrência: '+rotuloRecorrencia(r)+(r?.modo==='parcelada'?' · '+r.parcelaNumero+' de '+r.parcelaTotal:'')),
@@ -3497,9 +3546,10 @@ let buscaPainel = buscaVazia();
 function abrirResultadoBusca(r, ev) {
   if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || !r.filtro) return;
   const filtros = { 'casa/estoque': 'estoque', 'casa/precos': 'precos', 'hoje/tarefas': 'tarefas', 'hoje/documentos': 'documentos', 'robo/notificacoes': 'historico-avisos' };
-  if (r.destino === 'dinheiro/extrato') {
+  if (r.destino === 'dinheiro/extrato' || r.destino.startsWith('dinheiro/extrato/')) {
     for (const k of ['de', 'ate', 'fonte', 'indicador', 'ordem', 'pagina', 'tudo', 'id', 'q']) rascunhos.delete('extrato-' + k);
     // com o id, o extrato abre só nesse lançamento, sem depender do texto nem do mês
+    if (r.lancamento && r.destino !== 'dinheiro/extrato') { destaqueExtrato = ''; return; } // o id já vai no endereço
     if (r.lancamento) { rascunhos.set('extrato-id', r.lancamento); return; }
     rascunhos.set('extrato-q', r.filtro.split('|')[0].trim());
     if (/^\d{4}-\d{2}-\d{2}$/.test(r.em || '')) { rascunhos.set('extrato-de', r.em); rascunhos.set('extrato-ate', r.em); }

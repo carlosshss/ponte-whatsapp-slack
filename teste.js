@@ -8833,7 +8833,7 @@ test('painel T-0130: busca mostra conta paga, sinônimo por palavra inteira e ab
   assert.ok(!r.resultados.some((x) => /Luziane/i.test(x.titulo + x.detalhe)), 'Pix para pessoa com "luz" no nome não entra');
   const luz = r.resultados.find((x) => x.lancamento === 'b:t2');
   assert.ok(luz, 'a conta de luz do banco entra');
-  assert.equal(luz.destino, 'dinheiro/extrato');
+  assert.equal(luz.destino, 'dinheiro/extrato/b:t2');
   assert.equal(buscar({ q: 'atacadao', transacoes: [{ id: 'b:t3', fonte: 'banco', descricao: 'Supermercados Bom Preço', data: '2026-12-01', centavos: -100, conta: 'Nubank' }] }).total, 0);
   assert.equal(buscar({ q: 'mercado', transacoes: [{ id: 'b:t4', fonte: 'banco', descricao: 'Brasil Atacadista', data: '2026-12-01', centavos: -100, conta: 'Nubank' }] }).total, 1, 'radical continua casando');
   const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
@@ -8906,7 +8906,7 @@ test('painel T-0130: acentos na exibição, nome cortado do banco, categoria "re
   const codigo = trecho('const ACENTOS', 'const doisDigitos') + trecho('// "reais" virou categoria', 'const porPaginaGastos') + trecho('function nomeLimpo', '/** "Visa Gold');
   const ctx = {};
   vm.runInNewContext(codigo + '; this.r = [acentuar("Distribuicao Producoes Agua"), maiuscula("racao"), fraseInicial("não mudou nenhum arquivo"), nomeLimpo("NcsAgenciaE"), rotuloGasto("reais"), rotuloGasto("mercado"), acentuar("Paguei: Salario")];', ctx);
-  assert.deepEqual([...ctx.r], ['Distribuição Produções Água', 'Ração', 'Não mudou nenhum arquivo', 'Ncs Agência E…', 'Sem categoria', 'Mercado', 'Paguei: Salário']);
+  assert.deepEqual([...ctx.r], ['Distribuição Produções Água', 'Ração', 'Não mudou nenhum arquivo', 'Ncs Agência E', 'Sem categoria', 'Mercado', 'Paguei: Salário']);
   assert.match(app, /'aria-label': rotuloLongo \? acentuar\(rotuloLongo\) : null/);
   assert.match(app, /todos: true, topo/);
   assert.match(app, /Nem todo banco aparece como barra/);
@@ -8958,4 +8958,91 @@ test('memória: o robô anota fatos duráveis, sem duplicar nem guardar dado sen
   assert.match(m.resumo()[0], /ketchup/);
   assert.equal(m.listar().itens[0].origem, 'robo');
   assert.equal(require('./catalogo-comandos').permitido('memorizar o dono prefere cafe em po de 500g'), 'livre');
+});
+
+// ---------- T-0150: 5 pontos do painel (busca, saldo por banco, nome cortado, data e pagamento das contas antigas) ----------
+test('painel T-0150 (1): "Abrir" de lançamento do banco na busca leva ao próprio lançamento', () => {
+  const fs = require('fs'), path = require('path');
+  const { buscar } = require('./painel-trabalho');
+  const transacoes = [{ id: 'b:4b0ff688-c1', fonte: 'banco', descricao: 'Transferência enviada pelo Pix|CELESC DISTRIBUICAO S.A', data: '2026-11-05', centavos: -30073, conta: 'Nubank' },
+    { id: 'b:id estranho', fonte: 'banco', descricao: 'Celesc outro', data: '2026-11-06', centavos: -100, conta: 'Nubank' }];
+  const r = buscar({ q: 'celesc', transacoes });
+  assert.equal(r.resultados.find((x) => x.lancamento === 'b:4b0ff688-c1').destino, 'dinheiro/extrato/b:4b0ff688-c1');
+  assert.equal(r.resultados.find((x) => x.lancamento === 'b:id estranho').destino, 'dinheiro/extrato', 'id fora do formato não vai para o endereço');
+  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  assert.match(app, /aba === 'dinheiro' && parte === 'extrato' \? \/\^\[bg\]:\[A-Za-z0-9_-\]\{1,100\}\$\/ : null/, 'o endereço aceita o id do lançamento');
+  assert.match(app, /if \(aberto\) \{ for \(const k of \[\.\.\.p\.keys\(\)\]\) p\.delete\(k\); p\.set\('id', aberto\); \}/, 'com o id, o extrato pede só esse lançamento');
+  assert.match(app, /if \(aberto\) return e\.consulta === consultaExtrato\(\) \? extratoAberto\(aberto, j\)/, 'mostra só ele, sem os totais nem as parcelas futuras do extrato geral');
+  assert.match(app, /'Ver no extrato do dia'/); assert.match(app, /' lancamento-aberto'/);
+});
+
+test('painel T-0150 (2): saldo no fim do mês diz o motivo em vez de R$ 0,00', () => {
+  const fs = require('fs'), path = require('path'), vm = require('vm');
+  const { saldosPorMes } = require('./fluxo');
+  const t = (d, v, desc, c, op = 'PIX') => ({ id: d + v + c, date: d + 'T15:00:00Z', amount: v, type: v > 0 ? 'CREDIT' : 'DEBIT', operationType: op, description: desc, accountId: c, conta: c, contaTipo: 'BANK' });
+  // Nubank só de passagem em setembro (entrou e saiu tudo); PagSeguro só aparece em novembro; InfinitePay guarda no rendimento
+  const trs = [t('2026-09-03', 300, 'Transferência Recebida|Fulano', 'nu'), t('2026-09-04', -300, 'Transferência enviada pelo Pix|CELESC', 'nu'),
+    t('2026-12-04', 500, 'Transferência Recebida|Salario', 'nu'), t('2026-11-24', -10, 'Compra', 'pg'), t('2026-09-10', -900, 'Outros', 'ip')];
+  const r = saldosPorMes(trs, ['2026-09', '2026-10', '2026-11', '2026-12'], { contas: [{ id: 'nu', nome: 'Nubank', valor: 500 }, { id: 'pg', nome: 'Pagseguro', valor: 0 }, { id: 'ip', nome: 'InfinitePay', valor: 0 }], guardado: [] });
+  const b = (i, nome) => r[i].bancos.find((x) => x.nome === nome);
+  assert.equal(b(0, 'Nubank').total, 0); assert.equal(b(0, 'Nubank').movimentos, 2, 'o zero de setembro é real: o extrato do Nubank fecha em zero');
+  assert.ok(!b(0, 'Nubank').semDados);
+  assert.equal(b(0, 'Pagseguro').semDados, true, 'antes do primeiro lançamento lido não há dado');
+  assert.ok(!b(2, 'Pagseguro').semDados);
+  assert.equal(b(3, 'InfinitePay').guardadoSemDado, true, 'o banco não informa o rendimento');
+  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const i = app.indexOf('const semBarraTexto'), f = app.indexOf('function blocoBanco', i);
+  const ctx = { reais: (v) => 'R$ ' + Number(v).toFixed(2).replace('.', ','), quantidade: (n, s, p) => n + ' ' + (n === 1 ? s : p) };
+  vm.runInNewContext(app.slice(i, f) + '; this.f = semBarraTexto;', ctx);
+  assert.match(ctx.f(b(0, 'Pagseguro')), /Pagseguro sem dado/);
+  assert.match(ctx.f(b(3, 'InfinitePay')), /InfinitePay R\$ 0,00 em conta; o rendimento o banco não informa/);
+  assert.match(ctx.f(b(0, 'Nubank')), /Nubank fechou o mês com R\$ 0,00 em conta \(2 lançamentos no mês\)/);
+  assert.match(app, /texto: k\.semDados \? 'sem dado' : null/);
+});
+
+test('painel T-0150 (3): nome cortado pelo banco aparece inteiro, sem reticências, com a nota de que veio cortado', () => {
+  const fs = require('fs'), path = require('path'), vm = require('vm');
+  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const i = app.indexOf('function nomeCortado'), f = app.indexOf('/** "Visa Gold', i);
+  const ctx = {}; vm.runInNewContext(app.slice(i, f) + '; this.r = [nomeCortado("NcsAgenciaE"), nomeCortado("Posto Bela Alianca"), nomeCortado("")];', ctx);
+  assert.deepEqual([...ctx.r], [true, false, false]);
+  assert.doesNotMatch(app, /\? '…' : ''\);/, 'sem reticências inventadas');
+  assert.match(app, /'O banco mandou o nome cortado \(', el\('code', \{\}, cortadoDoBanco\)/);
+  assert.match(app, /class: 'nome', title: cru \|\| null/);
+  assert.match(app, /\['Nome cortado pelo banco', 'neutro'\]/);
+});
+
+test('painel T-0150 (4 e 5): conta antiga mostra o dia usual e o pagamento visto no banco, igual na busca e em Contas, sem mudar o registro', () => {
+  const fs = require('fs'), path = require('path');
+  const estado = {}; const c = require('./contas').criarContas({ estado, salvarEstado() {} });
+  estado.contas.lanc.push(
+    { id: 'n1', n: 1, tipo: 'despesa', nome: 'Energia', valor: 320, data: '2026-11-11', categoria: 'Contas fixas', pago: true, serieId: null, diaFixo: null, fixo: false },
+    { id: 'o1', n: 2, tipo: 'despesa', nome: 'Energia', valor: 320, data: '2026-10-11', categoria: 'Contas fixas', pago: true, serieId: null, diaFixo: null, fixo: false },
+    { id: 'd1', n: 3, tipo: 'despesa', nome: 'Energia', valor: 333.28, data: '2026-12-15', categoria: 'Contas fixas', pago: true, pagoEm: '2026-12-07', conciliado: 'x1', diaConta: 15, serieId: null, diaFixo: null, fixo: false });
+  const tx = (id, d, v, desc) => ({ id, date: d + 'T12:00:00.000Z', amount: v, type: 'DEBIT', description: desc, contaTipo: 'BANK', conta: 'Nubank' });
+  const trs = [tx('t1', '2026-11-05', -300.73, 'Transferência enviada pelo Pix|CELESC DISTRIBUICAO S.A'), tx('t2', '2026-11-06', -300.73, 'Transferência enviada pelo Pix|Fulano de Tal'),
+    tx('t3', '2026-10-06', -329.93, 'Transferência enviada pelo Pix|CELESC DISTRIBUICAO S.A'), tx('t4', '2026-10-20', -310, 'Pagamento|CELESC DISTRIBUICAO S.A')];
+  const antes = JSON.stringify(estado.contas.lanc.filter((x) => x.id === 'n1' || x.id === 'o1'));
+  const p = c.doPainel(new Date(2026, 11, 15, 12), { trs });
+  const nov = p.anteriores.find((a) => a.mes === '2026-11').itens.find((x) => x.nome === 'Energia');
+  assert.equal(nov.vencUsual, '2026-11-15');
+  assert.equal(nov.pagaEm, '2026-11-05'); assert.equal(nov.doBanco, true); assert.equal(nov.origem, 'banco');
+  assert.equal(nov.valorBanco, 300.73); assert.equal(nov.previsto, 320); assert.equal(nov.extratoId, 'b:t1');
+  const out = p.anteriores.find((a) => a.mes === '2026-10').itens.find((x) => x.nome === 'Energia');
+  assert.equal(out.pagaEm, undefined, 'duas saídas possíveis para a Celesc em outubro: não liga nenhuma');
+  assert.equal(JSON.stringify(estado.contas.lanc.filter((x) => x.id === 'n1' || x.id === 'o1')), antes, 'o registro do dono não muda');
+  assert.equal(c.doPainel(new Date(2026, 11, 15, 12)).anteriores.find((a) => a.mes === '2026-11').itens.find((x) => x.nome === 'Energia').pagaEm, undefined, 'sem extrato, nada é inventado');
+  const { buscar } = require('./painel-trabalho');
+  const r = buscar({ q: 'energia', dia: { contas: p }, contasTodas: estado.contas.lanc });
+  const nb = r.resultados.find((x) => x.destino === 'dinheiro/contas/1');
+  assert.match(nb.detalhe, /^15\/11/, 'a busca usa o mesmo dia usual que Contas');
+  assert.doesNotMatch(nb.detalhe, /11\/11/);
+  assert.match(nb.detalhe, /300,73/); assert.match(nb.detalhe, /paga em 05\/11(\/2026)?, conforme o banco/);
+  assert.match(r.resultados.find((x) => x.destino === 'dinheiro/contas/2').detalhe, /^15\/10/);
+  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  assert.match(app, /\(l\.doBanco \? ' · visto no banco' : ''\) \+ \(l\.doBanco && l\.previsto \? ' · esperado ' \+ reais\(l\.previsto\) : ''\)/);
+  assert.match(app, /'vence ' \+ diaMes\(l\.vencUsual \|\| l\.data\)/);
+  assert.match(app, /atalho\('dinheiro\/extrato\/'\+i\.extratoId,'Ver no extrato'\)/);
+  assert.match(fs.readFileSync(path.join(__dirname, 'painel-casa.js'), 'utf8'), /contas\.doPainel\(undefined, \{ trs: opcoes\.trs \}\)/);
+  assert.match(fs.readFileSync(path.join(__dirname, 'painel.js'), 'utf8'), /casa\.dados\(\{ trs: trsDoBanco\(\) \}\)/);
 });
