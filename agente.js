@@ -126,6 +126,7 @@ Regras:
 - Se houver "Lições de erros anteriores", siga-as: não repita uma resposta que já falhou. Se sua última resposta não funcionou, tente outro formato (o texto exato do botão, o número da opção, só a palavra-chave, ou "atendente").
 - Se não conseguir decidir com segurança o próximo passo (conversa confusa, menus ambíguos, várias tentativas falhando), use DIFICIL: um modelo mais forte vai assumir esta decisão.
 - Quando o pedido estiver cumprido (conseguiu a informação, resolveu, ou o contato encerrou), use CONCLUIDO com um resumo útil para o dono (valores, prazos, protocolo, próximos passos).
+- Se o contato disse que OUTRA pessoa ou número cuida do assunto (ex.: "fale com o Marcos no 47 98813-1507", "manda para a vendedora"), use OUTRO_NUMERO com o número dessa pessoa: a ponte continua a conversa com ela sozinha. Nunca diga que não consegue falar com outro número nem passe o número para o dono fazer. Se vierem vários números, prefira o de celular (WhatsApp).
 - Se o contato disse que vai retornar, ou é só esperar, use NADA.
 
 Responda com exatamente UMA destas formas, sem mais nada:
@@ -134,6 +135,7 @@ PERGUNTA: <pergunta curta ao dono, dizendo o que falta ou o que ele precisa deci
 NADA: <motivo curto>
 CONCLUIDO: <resumo para o dono>
 DIFICIL: <por que não consegue decidir>
+OUTRO_NUMERO: <só dígitos com DDD> | <nome da pessoa ou setor> | <o que ficou combinado, curto>
 Se quiser agradecer ou se despedir ao concluir, escreva RESPOSTA: <mensagem> e, na linha seguinte, CONCLUIDO: <resumo>.`;
 
 const INSTRUCOES_EMAIL = `Você escreve um e-mail em nome do dono, para ele ler e aprovar antes. Nada é enviado por você.
@@ -2234,7 +2236,7 @@ ${descreverPerfis()}`);
     const m = estado.missoes[c.apelido] || { instrucoes: [], criado: Date.now(), enviadas: [] };
     if (a.da_conversa && a.da_conversa !== c.apelido && estado.missoes[a.da_conversa]) { // a loja passou o atendimento para outro número (vendedora): mesma conversa, mesmo objetivo, sem dados pessoais
       const orig = estado.missoes[a.da_conversa];
-      if (!m.vinculo) { m.instrucoes.push(...(orig.instrucoes || []).slice(-3).map((x) => `[da conversa com ${a.da_conversa}, que passou o atendimento para este número] ${x}`)); m.confirmarPrimeira = true; }
+      if (!m.vinculo) { m.instrucoes.push(...(orig.instrucoes || []).slice(-3).map((x) => `[da conversa com ${a.da_conversa}, que passou o atendimento para este número] ${x}`)); m.confirmarPrimeira = !(orig.semDadosPessoais && orig.contatoLojas); }
       m.vinculo = a.da_conversa; orig.passouPara = c.apelido;
       if (orig.semDadosPessoais) m.semDadosPessoais = true;
       if (orig.contatoLojas) m.contatoLojas = orig.contatoLojas;
@@ -2377,6 +2379,25 @@ ${descreverPerfis()}`);
     contextoResposta.exit(() => timers.set(c.apelido, setTimeout(() => agir(c, { pedido }).catch((e) => log(`! agente ${c.apelido}: ${e.message}`)), ms)));
   }
 
+  /** A loja indicou outra pessoa/número (vendedor): a conversa continua com ele, sem o dono precisar fazer nada. Só para conversas de loja. */
+  async function passarParaOutroNumero(c, m, saida) {
+    const [numRaw, quem, combinado] = String(saida.texto || '').split('|').map((s) => s.trim());
+    const numero = require('./contato-lojas').numeroValido(numRaw);
+    const loja = !!(m.semDadosPessoais && m.contatoLojas);
+    if (!loja || !numero || numero === c.numero) {
+      return pedirDecisao(c, `${c.apelido} indicou outro contato${quem ? ` (${quem})` : ''}${numRaw ? `: ${numRaw}` : ''}${combinado ? `. ${combinado}` : ''}. Quer que eu fale com ele? (responda *sim* ou o número)`);
+    }
+    const apelido = u.normalizarApelido(`${c.apelido}-${String(quem || 'contato').split(/[\s(,]/)[0]}`) || `${c.apelido}-2`;
+    try {
+      await executar({ acao: 'conversar', apelido, numero, da_conversa: c.apelido, origem: m.origem ? undefined : undefined,
+        instrucao: `A loja (${c.apelido}) indicou ${quem || 'este contato'} para seguir o atendimento${combinado ? ` (${combinado})` : ''}. Continue o objetivo original com ele.` }, [], {});
+    } catch (e) {
+      log(`! agente: ${c.apelido}: não consegui seguir com ${quem || numero}: ${e.message}`);
+      return pedirDecisao(c, `${c.apelido} indicou ${quem || 'outro contato'} (${numRaw}), mas não consegui falar com esse número: ${String(e.message).replace(/\*/g, '').slice(0, 160)}. O que faço?`);
+    }
+    contarNosAvisos(`↪️ A loja *${c.apelido}* indicou ${quem || 'outro contato'} (${numRaw}). Continuei a conversa com ele.`);
+    await concluir(c, `A loja indicou ${quem || 'outro contato'}${combinado ? ` (${combinado})` : ''}; a conversa seguiu com ${apelido}.`);
+  }
   async function agir(c, { pedido = false } = {}) {
     if (rodando.has(c.apelido)) { repetir.set(c.apelido, pedido || repetir.get(c.apelido) || false); return; }
     const m = estado.missoes[c.apelido];
@@ -2519,6 +2540,8 @@ ${descreverPerfis()}`);
         if (saida.concluido) await concluir(c, saida.concluido);
       } else if (saida.tipo === 'pergunta') {
         await pedirDecisao(c, saida.texto);
+      } else if (saida.tipo === 'outro_numero') {
+        await passarParaOutroNumero(c, m, saida);
       } else if (saida.tipo === 'concluido') {
         await concluir(c, saida.texto);
       } else if (pedido) {
@@ -2754,7 +2777,7 @@ ${descreverPerfis()}`);
     iniciar,
     grupoDeAvisos: () => grupoId,
     avisarNoGrupo: (texto, op) => noGrupo(texto, op),
-    enqueteNoGrupo, votoNoGrupo, reiniciarPeloDono, respostaDoNumero, receberContatos, guardarDadoRespondido,
+    enqueteNoGrupo, votoNoGrupo, reiniciarPeloDono, respostaDoNumero, receberContatos, guardarDadoRespondido, agirNaConversa: (c) => agir(c, {}),
     /** O limite de uso do Claude voltou: relê pedidos guardados e retoma conversas paradas. */
     retomarDepoisDoLimite() {
       try { if (investigador) investigador.retomarTudo({ avisarRetomada: false }); } catch (e) { log(`! pesquisas: ${e.message}`); }

@@ -423,9 +423,9 @@ function separarAnexos(texto) {
 
 function interpretarSaidaAgente(texto) {
   const t = String(texto || '').trim().replace(/^```[a-z]*\n?|```$/g, '').trim();
-  const m = t.match(/^(RESPOSTA|PERGUNTA|NADA|CONCLU[IÍ]DO|DIF[IÍ]CIL|IDENTIDADE)\s*:\s*([\s\S]*)$/i);
+  const m = t.match(/^(RESPOSTA|PERGUNTA|NADA|CONCLU[IÍ]DO|DIF[IÍ]CIL|IDENTIDADE|OUTRO[_ ]N[UÚ]MERO)\s*:\s*([\s\S]*)$/i);
   if (!m) return t ? { tipo: 'pergunta', texto: `não entendi a saída do Sonnet: ${t.slice(0, 200)}` } : { tipo: 'nada', texto: '' };
-  const tipo = m[1].toLowerCase().replace(/í/g, 'i');
+  const tipo = m[1].toLowerCase().replace(/í/g, 'i').replace(/ú/g, 'u').replace(/ /g, '_');
   let corpo = m[2].trim();
   if (tipo === 'resposta') {
     const c = corpo.match(/\n\s*CONCLU[IÍ]DO\s*:\s*([\s\S]*)$/i);
