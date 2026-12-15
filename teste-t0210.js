@@ -29,7 +29,8 @@ test('T-0210 utilitários: número, privacidade, assinatura, pesquisa e agrupame
   assert.equal(CL.numeroValido('+55 49 99174-0507'), '5549991740507');
   assert.equal(CL.numeroValido('55 99123-4567'), '5555991234567', 'DDD 55 também');
   assert.equal(CL.numeroValido('123'), null);
-  assert.match(CL.problemaDeTexto('Meu CPF é 123.456.789-01'), /CPF/);
+  assert.match(CL.problemaDeTexto('Meu cartão é 4539 1488 0343 6467'), /cartão/);
+  assert.equal(CL.problemaDeTexto('Meu CPF é 123.456.789-01'), null, 'CPF pode ir (pedido do dono, 15/12)');
   assert.match(CL.problemaDeTexto('o código é 482913'), /código/);
   assert.match(CL.problemaDeTexto('a senha do site'), /senha/);
   assert.match(CL.problemaDeTexto('entregar na Rua das Flores, 10', ['Rua das Flores, 10']), /dado pessoal/);
@@ -142,7 +143,7 @@ test('T-0210 incluir outra loja e pesquisar de novo', async () => {
 
 test('T-0210 privacidade: mensagem com CPF ou dado do perfil não sai; pesquisa que falha é avisada', async () => {
   const t = montar({ sensiveis: ['Rua das Flores, 10'], pesquisa: { X: new Error('estação fora') } });
-  assert.match(await t.lojas.iniciar({ lojas: [{ nome: 'A', numero: '5547999990001' }], mensagem: 'Meu CPF 123.456.789-01' }), /Não mando essa mensagem.*CPF/);
+  assert.match(await t.lojas.iniciar({ lojas: [{ nome: 'A', numero: '5547999990001' }], mensagem: 'Meu cartão 4539 1488 0343 6467' }), /Não mando essa mensagem.*cartão/);
   assert.match(await t.lojas.iniciar({ lojas: [{ nome: 'A', numero: '5547999990001' }], mensagem: 'Entregar na Rua das Flores, 10' }), /dado pessoal/);
   assert.equal(t.enquetes.length, 0);
   await t.lojas.iniciar({ lojas: [{ nome: 'X' }], mensagem: 'Oi, tem cômoda?' });
@@ -261,15 +262,11 @@ test('T-0210 W105/W106: loja passa para a vendedora noutro número; "responde es
     assert.equal(m.vinculo, 'schumann');
     assert.equal(m.semDadosPessoais, true);
     assert.match(conversas[0], /\[da conversa com schumann, que passou o atendimento para este número\].*Objetivo: perguntar se tem cômoda/);
-    assert.equal(t.enviados.length, 0, 'primeira mensagem à vendedora espera o Sim do dono');
-    assert.match(m.aguardando.rascunho, /cômoda de quarto em madeira clara/);
-    const tudo = ditas.concat(t.avisos).join('\n');
-    assert.match(tudo, /Para \*schumann-vendedora\* eu responderia/);
-    assert.ok(!/nada a enviar agora/.test(tudo));
-    // o Sim por toque manda exatamente o rascunho, sem espelhar o texto no aviso
-    const r = await t.agente.votar('Sim schumann-vendedora', 'avisos');
-    assert.ok(r);
+    // 15/12, o dono: "não precisa ficar me pedindo autorização se fui eu que mandei entrar em contato": a primeira mensagem à vendedora sai direto
     assert.deepEqual(t.enviados.map((x) => [x.numero, x.texto]), [['5549991740507', 'Oi! Tudo bem? Sobre a cômoda de quarto em madeira clara: quais modelos vocês têm, preços e prazo de entrega?']]);
+    const tudo = ditas.concat(t.avisos).join('\n');
+    assert.ok(!/eu responderia/.test(tudo), 'sem pedir o Sim: ' + tudo);
+    assert.ok(!/nada a enviar agora/.test(tudo));
     assert.ok(!t.avisos.some((x) => /→ \*schumann-vendedora\*/.test(x)), 'sem eco do texto: ' + t.avisos.join(' | '));
     assert.equal(m.confirmarPrimeira, undefined);
     // a vendedora responde: o texto dela não é repetido no aviso
@@ -459,10 +456,10 @@ test('T-0220 contatar as marcadas sem mensagem: pergunta o assunto → resumo ex
   assert.match(await t.lojas.tocar([acao(e2, '📨 Contatar')]), /as 2 lojas marcadas/, 'sem marcar = todas da enquete');
   assert.match(await t.lojas.receberNome('cancelar'), /Não contatei nenhuma loja/);
   assert.equal(t.enviados.length, 1);
-  // assunto com CPF não vira mensagem (desmarca e marca de novo o Contatar na mesma enquete)
+  // assunto com número de cartão não vira mensagem (desmarca e marca de novo o Contatar na mesma enquete)
   assert.equal(await t.lojas.tocar([e2.opcoes[0]]), null);
   assert.match(await t.lojas.tocar([e2.opcoes[0], acao(e2, '📨 Contatar')]), /O que eu digo/);
-  assert.match(await t.lojas.receberNome('manda meu CPF 123.456.789-01 para reservar'), /Não mando isso a lojas: tem um número que parece CPF/);
+  assert.match(await t.lojas.receberNome('manda meu cartão 4539148803436467 para reservar'), /Não mando isso a lojas: parece ter um número de cartão/);
   assert.equal(t.enviados.length, 1);
   assert.equal(t.lojas.esperaNome('qualquer'), false);
 });

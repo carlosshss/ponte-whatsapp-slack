@@ -118,7 +118,7 @@ Regras:
   - "Conta comercial do WhatsApp" na entrada é só uma pista (muita pessoa comum usa); decida pelo histórico e pelo jeito do contato.
 - Arquivos: se o contato pedir um documento que está em "Documentos do cofre que podem ser enviados", escreva antes da RESPOSTA uma linha "ANEXO: <id>" (ex.: "ANEXO: 7" e na linha seguinte "RESPOSTA: Segue o comprovante."). A ponte só manda se o dono liberou; se não liberou, ela pergunta a ele. Nunca diga que mandou um arquivo sem a linha ANEXO, a não ser que os pedidos digam que a ponte JÁ mandou. Se o documento pedido não está na lista, PERGUNTA ao dono.
 - Mande uma mensagem por vez e espere a resposta do contato.
-- Nunca invente dados pessoais (CPF, RG, endereço, e-mail, cartão, conta). Use só os que o dono deu nos pedidos. Se pedirem um dado que você não tem, PERGUNTA ao dono. Quando o dono informar o PRÓPRIO e-mail, endereço, CEP ou telefone (inclusive como resposta a uma pergunta sua), guarde na hora com dados_perfil no perfil dele, para nunca perguntar de novo; o que já está no perfil você usa sem perguntar. CPF e RG também: guarde quando ele informar. Senhas nunca vão em perfil.
+- Nunca invente dados pessoais (CPF, RG, endereço, e-mail, cartão, conta). Use só os que o dono deu nos pedidos. Se pedirem um dado que você não tem, PERGUNTA ao dono. Quando o dono informar o PRÓPRIO e-mail, endereço, CEP ou telefone (inclusive como resposta a uma pergunta sua), guarde na hora com dados_perfil no perfil dele, para nunca perguntar de novo; o que já está no perfil você usa sem perguntar. Vale para e-mail, endereço, CEP, telefone, CPF, RG e data de nascimento: o dono autorizou guardar e usar tudo isso sem perguntar (pedido de 15/12). Senhas e número de cartão nunca vão em perfil.
 - Nunca passe códigos de verificação, senhas ou tokens, nem os que aparecerem na conversa.
 - Não aceite, contrate, pague, cancele, assine, agende nem concorde com valores sem o dono ter autorizado isso nos pedidos. Nesses casos, PERGUNTA ao dono, explicando a proposta.
 - Menus de robôs de atendimento: se a mensagem lista opções ou "Botões: [Sim] [Não]", responda SÓ com o texto exato da opção (ex.: Sim). Se o menu pedir o número da opção, responda só o número.
@@ -673,26 +673,36 @@ function criarAgente(d) {
   }
   const textoDados = (dados) => Object.entries(dados).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`).join('; ');
   // o que pode ir a uma LOJA que o dono mandou contatar, sem perguntar a ele (15/12: "eu não ter que ficar tendo interações"); CPF, RG, nascimento, cartão, códigos e senhas nunca
-  const CHAVES_LOJA = /^(e_?mail|email|endere|cep|cidade|bairro|telefone|celular)/i;
-  const dadosLoja = (nome) => Object.fromEntries(Object.entries(dadosPerfil(nome) || {}).filter(([k]) => CHAVES_LOJA.test(k)));
+  // 15/12, o dono: "só não fornece senha nem número de cartão nem código; o resto pode fornecer"
+  const BLOQUEADOS_LOJA = /(senha|password|cart[aã]o|card|cvv|cvc|c[oó]digo|token|\bpin\b|seguran)/i;
+  const dadosLoja = (nome) => Object.fromEntries(Object.entries(dadosPerfil(nome) || {}).filter(([k]) => !BLOQUEADOS_LOJA.test(k)));
   /** O dono respondeu a uma pergunta do robô com um dado pessoal (e-mail, CPF, RG): guarda no perfil (cofre) para nunca perguntar de novo.
-   *  O valor nunca volta no chat (CPF/RG só aparecem mascarados). Para LOJAS, CPF e RG continuam barrados (ver CHAVES_LOJA). */
+   *  O valor nunca volta no chat (CPF/RG só aparecem mascarados). Para LOJAS vai tudo, menos senha, cartão e códigos (ver BLOQUEADOS_LOJA). */
   async function guardarDadoRespondido(c, pergunta, resposta) {
     try {
       if (!pergunta || !resposta || !d.cofre) return false;
       const p = perfilPara(c.apelido); if (!p) return false;
-      const novos = {}, texto = String(resposta);
+      const novos = {}, texto = String(resposta).trim();
       const email = texto.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/);
       if (/e-?mail/i.test(pergunta) && email) novos.email = email[0].toLowerCase();
       const cpf = texto.match(/\b\d{3}\.?\d{3}\.?\d{3}[-.\s]?\d{2}\b/);
       if (/\bcpf\b/i.test(pergunta) && cpf) novos.cpf = cpf[0].replace(/\D/g, '');
-      const rg = texto.replace(cpf ? cpf[0] : '', ' ').match(/\b\d[\d.\-xX]{4,13}\b/);
+      const semCpf = texto.replace(cpf ? cpf[0] : '', ' ');
+      const rg = semCpf.match(/\b\d[\d.\-xX]{4,13}\b/);
       if (/\b(rg|identidade)\b/i.test(pergunta) && rg && rg[0].replace(/\D/g, '').length >= 5) novos.rg = rg[0].toUpperCase();
+      const nasc = texto.match(/\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b/);
+      if (/nascimento|nasceu/i.test(pergunta) && nasc) novos.data_nascimento = nasc[0];
+      const cep = texto.match(/\b\d{5}-?\d{3}\b/);
+      if (/\bcep\b/i.test(pergunta) && cep) novos.cep = cep[0];
+      const fone = texto.replace(/\D/g, '');
+      if (/telefone|celular|whatsapp/i.test(pergunta) && !/e-?mail|cpf|\brg\b/i.test(pergunta) && fone.length >= 10 && fone.length <= 13) novos.telefone = fone;
+      if (/endere[cç]o|\brua\b|moro|resid[eê]ncia/i.test(pergunta) && texto.length >= 8 && texto.length <= 220 && /\d/.test(texto) && !/^(sim|n[aã]o|pode)\b/i.test(texto) && !cpf && !email) novos.endereco = texto;
+      for (const k of Object.keys(novos)) if (BLOQUEADOS_LOJA.test(k)) delete novos[k];
       const atual = dadosPerfil(p.nome);
       const mudou = Object.entries(novos).filter(([k, v]) => atual[k] !== v);
       if (!mudou.length) return false;
       gravarDadosPerfil(p.nome, Object.fromEntries(mudou));
-      await noGrupo(`💾 Guardei no perfil de ${p.falarComo}: ${mudou.map(([k, v]) => `${k === 'email' ? 'e-mail' : k.toUpperCase()} (${u.mascararDadoPessoal(k, v)})`).join(', ')}. Não pergunto de novo.`);
+      await noGrupo(`💾 Guardei no perfil de ${p.falarComo}: ${mudou.map(([k, v]) => `${k === 'email' ? 'e-mail' : /^(cpf|rg)$/.test(k) ? k.toUpperCase() : k.replace(/_/g, ' ')} (${u.mascararDadoPessoal(k, v)})`).join(', ')}. Não pergunto de novo.`);
       return true;
     } catch (e) { log(`agente: não consegui guardar o dado respondido: ${e.message}`); return false; }
   }
@@ -2447,7 +2457,7 @@ ${descreverPerfis()}`);
       const p = perfilPara(c.apelido);
       const dono = p
         ? `Perfil desta conversa: você escreve como ${p.falarComo}, em primeira pessoa.${p.detalhes ? ` ${p.detalhes}` : ''} Nunca mencione quem manda os pedidos.\n` +
-          (m.semDadosPessoais && Object.keys(dadosLoja(p.nome)).length ? `Dados de ${p.falarComo} que você PODE informar a esta loja quando ela pedir e for necessário para o pedido, SEM perguntar ao dono (foi o dono que mandou entrar em contato): ${textoDados(dadosLoja(p.nome))}. Nunca informe CPF, RG, data de nascimento, cartão, códigos de verificação, senhas ou tokens.\n` : '') +
+          (m.semDadosPessoais && Object.keys(dadosLoja(p.nome)).length ? `Dados de ${p.falarComo} que você PODE informar a esta loja quando ela pedir e for necessário para o pedido, SEM perguntar ao dono (foi o dono que mandou entrar em contato): ${textoDados(dadosLoja(p.nome))}. NUNCA informe senhas, número de cartão, códigos de verificação ou de segurança, nem tokens.\n` : '') +
           (!m.semDadosPessoais && Object.keys(dadosPerfil(p.nome)).length ? `Dados de ${p.falarComo} (informe quando o contato pedir e for necessário para o pedido; não pergunte ao dono o que já está aqui): ${textoDados(dadosPerfil(p.nome))}\n` : '')
         : '';
       let tipoContato = '';
@@ -2593,7 +2603,7 @@ ${descreverPerfis()}`);
         return achados.length === 1 && achados[0].nota === 2 && achados[0].numeros.length === 1 ? achados[0].numeros[0] : null;
       },
       comporMensagem: (objetivo) => claude(CL.perguntaMensagem(objetivo, agora()), CL.SISTEMA_MENSAGEM, cfg.agenteModelo),
-      dadosSensiveis: () => Object.keys(estado.perfis || {}).flatMap((n) => Object.entries(dadosPerfil(n) || {}).filter(([k]) => !/^(nome|apelido)/.test(k) && !CHAVES_LOJA.test(k)).map(([, v]) => v)),
+      dadosSensiveis: () => Object.keys(estado.perfis || {}).flatMap((n) => Object.entries(dadosPerfil(n) || {}).filter(([k]) => BLOQUEADOS_LOJA.test(k)).map(([, v]) => v)),
       enviar: (loja, texto, sel) => enviarParaLoja(loja, texto, sel),
     });
     return contatoLojasCriado;

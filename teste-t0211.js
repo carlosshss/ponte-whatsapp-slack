@@ -3,13 +3,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { instrucaoMissao, problemaDeTexto } = require('./contato-lojas');
 
-test('lojas: a missão deixa informar e-mail/endereço sem perguntar ao dono, mas CPF, código e senha continuam barrados', () => {
+test('lojas: a missão manda informar CPF, RG, endereço etc. sem perguntar ao dono; senha, cartão e código continuam barrados', () => {
   const t = instrucaoMissao('saber o preço da cômoda', 'Olá, tem cômoda?');
   assert.match(t, /informe SEM perguntar ao dono/);
-  assert.match(t, /Nunca informe CPF, RG, data de nascimento, cartão/);
-  assert.doesNotMatch(t, /endereço, e-mail, data de nascimento, telefone\)/);
-  assert.equal(problemaDeTexto('Meu e-mail é fulano@exemplo.com', []), null, 'e-mail não é mais bloqueado por si só');
-  assert.match(problemaDeTexto('Meu CPF é 123.456.789-09', []), /CPF/);
+  assert.match(t, /CPF, RG, data de nascimento, endereço/);
+  assert.match(t, /NUNCA informe senhas, número de cartão, códigos/);
+  assert.equal(problemaDeTexto('Meu e-mail é fulano@exemplo.com', []), null);
+  assert.equal(problemaDeTexto('Meu CPF é 123.456.789-09, RG 12.345.678-9, nasci em 01/02/1990, moro na Rua A, 10', []), null, 'CPF, RG, nascimento e endereço podem ir');
+  assert.equal(problemaDeTexto('meu telefone é 5547988131507', []), null, 'telefone com 55 não é cartão');
+  assert.match(problemaDeTexto('cartão 4539 1488 0343 6467', []), /cartão/);
   assert.match(problemaDeTexto('o código é 482913', []), /código/);
   assert.match(problemaDeTexto('minha senha é abc', []), /senha/);
 });
@@ -43,6 +45,14 @@ test('lojas: o e-mail que o dono responde a uma pergunta do robô é guardado no
   assert.ok(!chat.includes('12345678909') && !chat.includes('123.456.789') && !chat.includes('12.345.678'), 'CPF/RG nunca aparecem inteiros no chat: ' + chat);
   assert.match(chat, /CPF \(•••09\)/);
   assert.equal(await agente.guardarDadoRespondido(c, 'Qual o seu CPF?', 'não lembro'), false);
+  assert.equal(await agente.guardarDadoRespondido(c, 'Qual a sua data de nascimento?', '15/03/1990'), true);
+  assert.equal(await agente.guardarDadoRespondido(c, 'Qual o seu endereço completo?', 'Rua das Flores, 10, Centro, Rio do Sul'), true);
+  assert.equal(await agente.guardarDadoRespondido(c, 'Qual o CEP?', '89160-000'), true);
+  assert.equal(await agente.guardarDadoRespondido(c, 'Qual o seu telefone?', '(47) 98813-1507'), true);
+  const d2 = JSON.parse(itens.find((i) => i.titulo === 'perfil carlos').conteudo);
+  assert.equal(d2.data_nascimento, '15/03/1990'); assert.equal(d2.endereco, 'Rua das Flores, 10, Centro, Rio do Sul'); assert.equal(d2.cep, '89160-000'); assert.equal(d2.telefone, '47988131507');
+  assert.equal(d2.cpf, '12345678909', 'o que já estava continua');
+  assert.equal(await agente.guardarDadoRespondido(c, 'Qual a sua senha?', 'abc12345'), false, 'senha nunca é guardada');
 });
 
 test('lojas: a loja indica o vendedor (OUTRO_NUMERO) → a conversa segue com ele sozinha, sem pergunta ao dono e sem confirmar a primeira mensagem', async () => {
