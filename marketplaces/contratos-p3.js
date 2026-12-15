@@ -9,7 +9,8 @@ function auditar(loja,perfil={}){
   const cfg=LOJAS[loja];
   const valido={
     inventario:I.validarContrato(perfil.inventario),
-    adicao:sel(perfil.varianteAnuncio)&&sel(perfil.adicionarExato?.seletor)&&['Adicionar ao carrinho','Adicionar ao Carrinho','Add to Cart'].includes(perfil.adicionarExato?.rotulo),
+    anuncio:I.validarContratoAnuncio(perfil.anuncioExato),
+    adicao:(I.validarContratoAnuncio(perfil.anuncioExato)||sel(perfil.varianteAnuncio))&&sel(perfil.adicionarExato?.seletor)&&['Adicionar ao carrinho','Adicionar ao Carrinho','Add to Cart'].includes(perfil.adicionarExato?.rotulo),
     edicao:sel(perfil.edicaoCarrinho?.quantidade?.seletor)&&sel(perfil.edicaoCarrinho?.remover?.seletor)&&/^(Excluir|Remover|Apagar|Delete|Remove)(?: item| produto)?$/i.test(perfil.edicaoCarrinho?.remover?.rotulo||''),
     condicoes:C.validarContratoResumo(perfil.condicoesCarrinho),
     destino:sel(perfil.condicoesCarrinho?.cepDestino),
