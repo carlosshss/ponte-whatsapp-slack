@@ -126,6 +126,7 @@ Regras:
 - Se houver "Lições de erros anteriores", siga-as: não repita uma resposta que já falhou. Se sua última resposta não funcionou, tente outro formato (o texto exato do botão, o número da opção, só a palavra-chave, ou "atendente").
 - Se não conseguir decidir com segurança o próximo passo (conversa confusa, menus ambíguos, várias tentativas falhando), use DIFICIL: um modelo mais forte vai assumir esta decisão.
 - Quando o pedido estiver cumprido (conseguiu a informação, resolveu, ou o contato encerrou), use CONCLUIDO com um resumo útil para o dono (valores, prazos, protocolo, próximos passos).
+- Se as instruções não dizem o assunto ou objetivo da conversa, NUNCA improvise: não pergunte ao contato "qual é o assunto" como se ele tivesse procurado o dono, não diga que foi engano nem peça desculpas por isso. Use PERGUNTA ao dono dizendo o que falta. A primeira mensagem a quem ainda não conversou com o dono diz de forma curta quem fala e o assunto, não só "boa tarde".
 - Se o contato disse que OUTRA pessoa ou número cuida do assunto (ex.: "fale com o Marcos no 47 98813-1507", "manda para a vendedora"), use OUTRO_NUMERO com o número dessa pessoa: a ponte continua a conversa com ela sozinha. Nunca diga que não consegue falar com outro número nem passe o número para o dono fazer. Se vierem vários números, prefira o de celular (WhatsApp).
 - Se o contato disse que vai retornar, ou é só esperar, use NADA.
 
@@ -2244,8 +2245,9 @@ ${descreverPerfis()}`);
     }
     const c = await resolverAlvo(a);
     const m = estado.missoes[c.apelido] || { instrucoes: [], criado: Date.now(), enviadas: [] };
-    if (a.da_conversa && a.da_conversa !== c.apelido && estado.missoes[a.da_conversa]) { // a loja passou o atendimento para outro número (vendedora): mesma conversa, mesmo objetivo, sem dados pessoais
-      const orig = estado.missoes[a.da_conversa];
+    if (!a.da_conversa && !estado.missoes[c.apelido]) { const enc = encerradaQueCitou(c, a); if (enc && enc !== c.apelido) a.da_conversa = enc; }
+    if (a.da_conversa && a.da_conversa !== c.apelido && origemDaConversa(a.da_conversa)) { // a loja passou o atendimento para outro número (vendedora): mesma conversa, mesmo objetivo, sem dados pessoais
+      const orig = origemDaConversa(a.da_conversa);
       if (!m.vinculo) { m.instrucoes.push(...(orig.instrucoes || []).slice(-3).map((x) => `[da conversa com ${a.da_conversa}, que passou o atendimento para este número] ${x}`)); m.confirmarPrimeira = !(orig.semDadosPessoais && orig.contatoLojas); }
       m.vinculo = a.da_conversa; orig.passouPara = c.apelido;
       if (orig.semDadosPessoais) m.semDadosPessoais = true;
@@ -2729,7 +2731,30 @@ ${descreverPerfis()}`);
     },
   };
 
+  /** Conversa de loja que acabou: guarda o objetivo por 24 h. Se o dono mandar seguir com a pessoa que a loja indicou (ex.: "fala com o Marcos 47 98813-1507"),
+   *  a nova conversa herda o objetivo em vez de começar do zero (15/12: o robô perguntou ao Marcos "qual o assunto?" porque não sabia o motivo). */
+  function guardarEncerrada(c, resumo) {
+    try {
+      const m0 = estado.missoes[c.apelido];
+      if (!m0 || !(m0.semDadosPessoais && m0.contatoLojas)) return;
+      const lista = estado.encerradas = estado.encerradas || {};
+      lista[c.apelido] = { instrucoes: (m0.instrucoes || []).slice(0, 3), semDadosPessoais: true, contatoLojas: m0.contatoLojas, perfil: m0.perfil, origem: m0.origem, resumo: String(resumo || '').slice(0, 600), em: Date.now() };
+      for (const [k, v] of Object.entries(lista)) if (Date.now() - (v.em || 0) > 24 * 3600000) delete lista[k];
+    } catch { /* guardar o contexto é só conveniência */ }
+  }
+  const origemDaConversa = (ap) => estado.missoes[ap] || ((estado.encerradas || {})[ap] && Date.now() - estado.encerradas[ap].em < 24 * 3600000 ? estado.encerradas[ap] : null);
+  /** O dono mandou falar com alguém que uma conversa de loja recém-encerrada citou (pelo número ou pelo primeiro nome)? */
+  function encerradaQueCitou(c, a) {
+    const dig = String(c.numero || '').replace(/\D/g, '').slice(-8);
+    const nome = u.normalizarApelido(String(a.nome || a.apelido || '')).split(/[-\s]/)[0];
+    const achadas = Object.entries(estado.encerradas || {}).filter(([, v]) => Date.now() - (v.em || 0) < 24 * 3600000).filter(([, v]) => {
+      const r = String(v.resumo || ''), rn = u.normalizarApelido(r);
+      return (dig.length === 8 && r.replace(/\D/g, '').includes(dig)) || (nome.length >= 3 && rn.includes(nome));
+    });
+    return achadas.length === 1 ? achadas[0][0] : null;
+  }
   async function concluir(c, resumo) {
+    guardarEncerrada(c, resumo);
     limparPendente(estado.missoes[c.apelido]);
     delete estado.missoes[c.apelido];
     clearTimeout(timers.get(c.apelido));

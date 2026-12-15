@@ -85,3 +85,41 @@ test('lojas: a loja indica o vendedor (OUTRO_NUMERO) → a conversa segue com el
     assert.notEqual(m2.confirmarPrimeira, true, 'loja: não pede confirmação da primeira mensagem');
   } finally { definirRemoto(null); }
 });
+
+test('lojas: o dono manda falar com o vendedor que a loja citou (conversa já encerrada) → a nova conversa herda o objetivo, não começa do zero', async () => {
+  const { criarAgente } = require('./agente');
+  const { definirRemoto } = require('./rascunho');
+  const contatos = [{ numero: '554733518169', apelido: 'quero-quero', permissao: 'responder', chatId: '554733518169@c.us' }];
+  const estado = { missoes: { 'quero-quero': { instrucoes: ['Contato com loja. Objetivo: saber se tem cômoda em pronta entrega, fotos e valores.'], criado: Date.now(), enviadas: [], semDadosPessoais: true, contatoLojas: 'sel1', ate: Date.now() + 3600000 } }, perfis: { carlos: { falarComo: 'Carlos Henrique', detalhes: '' } }, perfilPadrao: 'carlos' };
+  const enviados = [], decisoes = [];
+  const wa = { getNumberId: async () => ({ _serialized: 'x' }), getContacts: async () => [], getContactById: async () => ({ isBusiness: false }),
+    getChatById: async () => ({ fetchMessages: async () => [{ fromMe: false, type: 'chat', body: 'Esse número é do administrativo.', timestamp: Math.floor(Date.now() / 1000), id: { _serialized: 'm1' }, _data: {} }] }) };
+  const agente = criarAgente({
+    cfg: { claudeCaminho: process.execPath, contatos, agenteEsperaSegundos: 1 }, estado, salvarEstado() {}, log() {}, wa, avisarSlack: async () => {},
+    canalDoDono: { enviar: async () => true, enquete: async () => true }, enqueteSelecao: async () => true, perguntar: async (t) => { decisoes.push(String(t)); return true; },
+    contatoPorNumero: (n) => contatos.find((c) => c.numero === n) || null, contatoPorApelido: (a) => contatos.find((c) => c.apelido === a) || null,
+    adicionarContato: async (numero, apelido) => { const c = { numero, apelido, permissao: 'responder', chatId: numero + '@c.us' }; contatos.push(c); return c; },
+    enviar: async (c, texto) => { enviados.push({ numero: c.numero, texto }); return true; }, opcaoChat: () => false,
+  });
+  const pedidos = [];
+  definirRemoto(async (p) => {
+    pedidos.push(p);
+    if (/"acao":"conversar"/.test(p.sistema || '') && /Pedido do dono/.test(p.entrada || '')) return JSON.stringify({ acoes: [{ acao: 'conversar', apelido: 'marcos', numero: '5547988131507', instrucao: 'Falar com o Marcos' }] });
+    if (pedidos.length === 1) return 'CONCLUIDO: A loja (Quero Quero) indicou o Marcos (47 98813-1507) para fotos e valores.';
+    return 'RESPOSTA: Boa tarde, Marcos! A Quero Quero me passou seu contato: vocês têm cômoda em pronta entrega? Pode mandar fotos e valores?';
+  });
+  try {
+    await agente.agirNaConversa(contatos[0]); // a IA conclui a conversa da loja
+    assert.ok(estado.encerradas && estado.encerradas['quero-quero'], 'guardou o contexto da conversa encerrada');
+    await agente.pedidoLivre('fala com o Marcos 47 98813-1507', async () => true);
+    const m = estado.missoes.marcos;
+    assert.ok(m, 'conversa com o Marcos criada');
+    assert.equal(m.vinculo, 'quero-quero', 'ligada à conversa da loja');
+    assert.match(m.instrucoes.join('\n'), /da conversa com quero-quero.*Objetivo: saber se tem cômoda em pronta entrega/s, 'herdou o objetivo');
+    assert.equal(m.semDadosPessoais, true);
+    assert.equal(decisoes.length, 0, decisoes.join(' | '));
+    assert.equal(enviados.length, 1);
+    assert.match(enviados[0].texto, /cômoda em pronta entrega/);
+    assert.match(pedidos[pedidos.length - 1].sistema, /NUNCA improvise/);
+  } finally { definirRemoto(null); }
+});
