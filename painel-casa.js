@@ -20,7 +20,7 @@ function dividirProduto(nome) {
 /** Quando o pedido saiu: "às 09:12" se foi hoje, senão "em 12/12/2026". */
 const quandoPedido = (ts) => { if (!ts) return ''; const d = new Date(ts); return diaISO(d) === diaISO() ? 'às ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'em ' + d.toLocaleDateString('pt-BR'); };
 
-function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, contas = null, banco = null, financas = null, busca = null, problemas = () => [], mostrarGastosParecidos = () => false, mostrarAlertasProativos = () => false }) {
+function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, contas = null, banco = null, financas = null, busca = null, problemas = () => [], mostrarGastosParecidos = () => false, mostrarAlertasProativos = () => false, precosDaLista = null }) {
   const gastosSemCategoria = () => ((estado.extras && estado.extras.gastos) || []).filter((g) => g.banco && g.valor > 0 && g.cat === 'outros' && !g.confirmado && g.dia >= diaISO(new Date(Date.now() - 35 * 86400000)));
 
   const chaveLoja = (g) => String(g.estab || '#' + g.id).toLowerCase();
@@ -43,6 +43,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       contas: contas ? contas.doPainel(undefined, { trs: opcoes.trs }) : null, contasCasa: busca ? busca.painel() : null, livre: contas && contas.livre ? contas.livre() : null, projecao: contas && contas.projecao ? contas.projecao() : null,
       estoque, ofertasLocais: ofertasParaCasa(estado, estoque),
       precos: [...(mercado ? mercado.listaPainel() : []), ...(extras ? extras.vigiasPainel() : [])],
+      precosDaLista: precosDaLista ? precosDaLista() : [],
     };
   }
 

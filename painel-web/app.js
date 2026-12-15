@@ -1205,7 +1205,7 @@ function abaCasa(d, parte, id) {
     // Preços online é uma aba dentro de Ofertas (pedido do dono): uma tela por vez, sem repetir a outra embaixo
     const sub = subsecoes('casa', pagina, [['ofertas', 'Ofertas locais', (local.ofertas || []).length], ['precos', 'Preços online', precos.length]]);
     sub.classList.add('casa-subnav'); sub.setAttribute('aria-label', 'Dentro de Ofertas');
-    return [...o, sub, pagina === 'precos' ? precosDaCasa(estoque, precos, null) : ofertasDaCasa(local, avisosDeCasa(d))];
+    return [...o, sub, pagina === 'precos' ? precosDaCasa(estoque, precos, null, x.precosDaLista || []) : ofertasDaCasa(local, avisosDeCasa(d))];
   }
   if (pagina === 'faturas') return [...o, faturasDaCasa(casa)];
   // #casa/lista abre já filtrada para repor; #casa/estoque mostra tudo
@@ -1240,7 +1240,22 @@ function ofertasDaCasa(local, avisos) {
       fontes.length ? el('ul', { class: 'casa-fontes' }, fontes.map((f) => el('li', {}, f.loja, f.ultima ? ' · ' + data(f.ultima) : ''))) : null, avisos));
 }
 
-function precosDaCasa(estoque, precos, avisos) {
+/** Itens da lista de compras com o preço da Amazon, o veredito e o histórico (precos-estoque.js). */
+function precosDaListaDeCompras(itens) {
+  if (!itens.length) return null;
+  const tom = { bom: 'bom', normal: 'info', caro: 'atencao' };
+  return el('div', {}, el('h3', { class: 'casa-titulo' }, 'Lista de compras na Amazon', el('span', { class: 'suave' }, itens.filter((i) => i.preco).length + ' de ' + itens.length + ' com preço')),
+    el('p', { class: 'suave' }, 'Procuro cada item uma vez por dia e guardo o preço. Depois de alguns dias, digo se vale comprar agora ou esperar. Eu não compro nada.'),
+    el('div', { class: 'grade-precos' }, itens.map((i) => el('article', { class: 'cartao casa-oferta' },
+      el('div', { class: 'linha' }, el('h3', { class: 'nome' }, maiuscula(i.nome)), i.preco ? el('strong', {}, reais(i.preco)) : null),
+      i.titulo ? el('p', { class: 'suave' }, i.titulo + (i.frete === 0 ? ' · frete grátis' : i.frete > 0 ? ' · frete ' + reais(i.frete) : '')) : null,
+      tom[i.tom] ? etiqueta(i.situacao, tom[i.tom]) : el('p', { class: 'suave' }, i.situacao),
+      i.link ? linkExterno(i.link, 'Ver na Amazon', 'bt') : null,
+      i.historico.length > 1 ? dobra('preco-lista-' + i.nome, 'Histórico (' + i.historico.length + ')', el('ul', { class: 'casa-fontes' },
+        i.historico.map((h) => el('li', {}, diaMes(h.dia) + ' · ' + reais(h.preco))))) : null))));
+}
+
+function precosDaCasa(estoque, precos, avisos, daLista = []) {
   const nome = campoCasa('novo-produto', { placeholder: 'Ex.: café torrado 500 g', required: true, maxlength: 60 });
   const alvo = campoCasa('novo-produto-alvo', { placeholder: 'Ex.: 24,90', inputmode: 'decimal', maxlength: 12 });
   // Criar em Preços cria no estoque (a lista é uma só) e já agenda a busca uma vez.
@@ -1255,6 +1270,7 @@ function precosDaCasa(estoque, precos, avisos) {
   return secao('precos', 'Preços online', avisos,
     el('div', { class: 'casa-precos-acoes' }, precos.length ? el('div', { class: 'acao-secao' }, dobra('adicionar-preco', 'Acompanhar produto', novo)) : novo,
       atualizaveis ? botao('Atualizar todos os produtos', { acao: 'procurarTudo' }) : null),
+    precosDaListaDeCompras(daLista),
     el('h3', { class: 'casa-titulo' }, 'Produtos do estoque', el('span', { class: 'suave' }, produtos.length)),
     produtos.length ? el('div', { class: 'lista' }, produtos.map((e) => itemDoEstoque(e, 'precos-' + e.nome, { compacto: true, precos })))
       : el('p', { class: 'suave' }, 'Nenhum produto no estoque ainda. Adicione um acima: ele entra no estoque e a busca de preço começa.'),

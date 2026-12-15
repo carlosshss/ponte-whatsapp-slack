@@ -642,6 +642,18 @@ function iniciarServidorLocal() {
         .then(() => responder(200, { ok: true })).catch((e) => responder(500, { erro: e.message }));
       return;
     }
+    if (url.pathname === '/ofertas-historico') {
+      // Pede ao celular do número de avisos as últimas mensagens dos contatos de mercado e passa cada uma pelo leitor de ofertas. Só local; não envia nada a ninguém.
+      Promise.resolve().then(async () => {
+        const r = await avisos.historicoDe(ofertas.contatosDeMercado().map((c) => c.id));
+        let lidas = 0;
+        for (const x of r.mensagens || []) { const loja = ofertas.lojaDoContato(x.m); if (loja) { await gravarOfertaDeMercado(x.msg, loja); lidas++; } }
+        if (lidas) await ofertas.tique();
+        log(`ofertas: histórico dos contatos de mercado: ${r.ok ? lidas + ' mensagem(ns)' : r.motivo}`);
+        return { ok: !!r.ok, motivo: r.motivo || null, lidas };
+      }).then((r) => responder(200, r)).catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
     if (url.pathname === '/teste-amazon') {
       // TESTE (pedido do dono, 15/12): roda o pedido da Amazon (mais barato / carrinho) e devolve o texto aqui, sem mandar nada ao WhatsApp. Só local (127.0.0.1:3999).
       const t = String(url.searchParams.get('t') || '').slice(0, 300);
@@ -1017,6 +1029,7 @@ let empresas = null; // protocolos, cobrança, golpes
 let compromissos = null; // agenda, prazos, aniversários
 
 let mercado = null;     // foto de produto + preço
+let precosEstoque = null;
 let compras = null;
 let bemestar = null;    // calorias e água
 let avisos = null;      // segundo número só de avisos
@@ -1963,6 +1976,16 @@ async function iniciarSlack() {
         log(`ofertas: imagem de ${nome} (${fonte}) -> ${itens.length} item(ns)`);
         if (itens.length) texto = `${texto}\n${itens.map((i) => `${i.produto} R$ ${i.preco.toFixed(2).replace('.', ',')}`).join('\n')}`.trim();
       }
+      if (msg.hasMedia && msg.type === 'document') { // encarte em PDF
+        const mid = await msg.downloadMedia();
+        if (mid && mid.data && /pdf/i.test(mid.mimetype || '')) {
+          const lido = require('./pdf-texto').textoPdf(Buffer.from(mid.data, 'base64'));
+          if (!periodo.validade) periodo = require('./ofertas').periodoOfertas(lido);
+          const itens = require('./ofertas').extrairOfertasDeEncarte(lido);
+          log(`ofertas: PDF de ${nome} -> ${itens.length} item(ns)`);
+          if (itens.length) texto = `${texto}\n${itens.map((i) => `${i.produto} R$ ${i.preco.toFixed(2).replace('.', ',')}`).join('\n')}`.trim();
+        }
+      }
       if (!texto.trim()) return;
       fs.mkdirSync(path.join(BASE, 'grupos'), { recursive: true });
       fs.appendFileSync(path.join(BASE, 'grupos', saude.dia(new Date()) + '.jsonl'),
@@ -1990,7 +2013,8 @@ async function iniciarSlack() {
     // Contato de mercado (ex.: Brasil Atacadista) manda oferta direto no número de avisos.
     aoDireto: async (msg, m, ctx) => {
       try {
-        const nome = ofertas && [m.verifiedBizName, m.pushName].map((s) => String(s || '').trim()).find((s) => s && ofertas.ehMercado(s));
+        const nome = ofertas && (ofertas.lojaDoContato(m) || [m.verifiedBizName, m.pushName].map((s) => String(s || '').trim()).find((s) => s && ofertas.ehMercado(s)));
+        if (nome) log(`ofertas: mensagem direta de ${nome} (${msg.type || 'texto'})`);
         if (nome) await gravarOfertaDeMercado(msg, nome);
       } catch (e) { log(`! avisos direto: ${e.message}`); }
     },
@@ -2305,6 +2329,7 @@ async function iniciarSlack() {
     claude: claudeFundo,
   });
   rotinas.incluir('mercado', { nome: 'Preços online', intervalo: 30 * 60000, executar: () => mercado.tique() });
+  rotinas.incluir('precos-estoque', { nome: 'Preços da lista de compras', intervalo: 10 * 60000, executar: () => precosEstoque?.tique() });
   if (financas.pluggyOk()) log('Pluggy configurado.');
   const ia = require('./ia-externa').criarIAExterna({ base: BASE, cfg, estado, salvarEstado, log });
   iaExterna = ia;
@@ -2385,6 +2410,8 @@ async function iniciarSlack() {
   if (arquivosDePedidos) rotinas.incluir('limpeza-leituras', {
     nome: 'Expiração de leituras privadas', intervalo: 3600000, atraso: 15000, executar: () => arquivosDePedidos.limparVencidos(),
   });
+  precosEstoque = require('./precos-estoque').criarPrecosEstoque({ estado, salvarEstado, log, listar: () => extras.listaEstoque(), buscar: (termo) => compras.amazonPrecos(termo) });
+  extras.definirListaDeCompras((local) => precosEstoque.texto(local));
   compras = require('./compras').criarCompras({ base: BASE, estado, salvarEstado, extras, mercado, contas, google,
     enquete: (t, o, opts) => (avisos && avisos.pronto() ? avisos.enquete(t, o, null, opts || {}) : Promise.resolve(false)),
     avisar: (origem, texto) => avisos?.entregarPesquisaDireta(origem, texto) ?? false,
@@ -2500,7 +2527,7 @@ async function iniciarSlack() {
       base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista: () => (melhorias ? melhorias.lista() : []),
       aoMelhoria: (acao, id, texto) => (melhorias ? melhorias.peloPainel(acao, id, texto) : null),
       aoReiniciar: () => { log('Reinício pedido no painel'); return reiniciarSeguro('pedido no painel', (t) => agente.avisarNoGrupo(t)); },
-      casa: require('./painel-casa').criarPainelCasa({
+      casa: require('./painel-casa').criarPainelCasa({ precosDaLista: () => (precosEstoque ? precosEstoque.painel() : []), 
         estado, salvarEstado, extras, mercado, contas, banco, financas, busca,
         mostrarGastosParecidos: () => opcaoChat('gastosParecidos'),
         mostrarAlertasProativos: () => opcaoChat('alertasProativos'),

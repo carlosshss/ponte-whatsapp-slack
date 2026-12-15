@@ -45,7 +45,8 @@ function lerOcr(caminho, timeoutMs = 120000, psm = null) {
 
 const MERCADOS_PADRAO = [
   { loja: 'Fort Atacadista', nomes: ['fort atacadista', 'fort'] },
-  { loja: 'Brasil Atacadista', nomes: ['brasil atacadista', 'brasil'] },
+  // contato salvo como "Brasil" no número de avisos (15/12): telefone com e sem o nono dígito e o lid do WhatsApp
+  { loja: 'Brasil Atacadista', nomes: ['brasil atacadista', 'brasil'], contatos: ['554792482241', '5547992482241', '272086312456269'] },
   { loja: 'Catarinão', nomes: ['catarinão', 'catarinao'] },
 ];
 
@@ -157,6 +158,14 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
     }));
     return m ? m.loja : null;
   };
+  /** Mercado dono do número que mandou a mensagem direta (o nome salvo no celular não chega na mensagem). */
+  const lojaDoContato = (m) => {
+    const k = (m && m.key) || {};
+    const ids = [k.remoteJid, k.remoteJidAlt, k.senderPn, k.senderLid].filter(Boolean).map((j) => String(j).split('@')[0].split(':')[0]);
+    const achado = mercados.find((x) => (x.contatos || []).some((c) => ids.includes(String(c))));
+    return achado ? achado.loja : null;
+  };
+  const contatosDeMercado = () => mercados.flatMap((x) => (x.contatos || []).map((id) => ({ loja: x.loja, id: String(id) })));
   const listaEstoque = () => extras ? extras.listaEstoque() : [];
   let lendo = false;
 
@@ -284,7 +293,7 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
   /** Grupo de mercado pelo nome do grupo ou pelo nome da comunidade a que ele pertence. */
   const ehMercado = (nome, comunidade = '') => !!lojaDoGrupo(nome) || (!!comunidade && !!lojaDoGrupo(comunidade));
 
-  return { tique, comando, historico, lista, extrairOfertas, ehMercado, lerOcr, registrarLote };
+  return { tique, comando, historico, lista, extrairOfertas, ehMercado, lojaDoContato, contatosDeMercado, lerOcr, registrarLote };
 }
 
 /**

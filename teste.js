@@ -9084,3 +9084,5 @@ test('lista de compras por mensagem: "põe X, Y na lista de compras" entra na li
   assert.equal(itensDoPedido('arroz 1kg, feijão 1kg, molho de tomate, sabão lava louças, tapioca 1kg, suco em pó, ketchup 1kg, lenço umedecido 100 folhas, papel higiênico 4 rolos, alho triturado, mix de temperos, sabão roupas líquido refil, café solúvel em refil, leite em pó').length, 14);
 });
 
+
+require('./teste-t0230');

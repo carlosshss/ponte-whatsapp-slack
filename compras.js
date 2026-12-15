@@ -997,6 +997,8 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     }
     return saida;
   }
+  /** Só leitura, para a rotina de preços da lista de compras: ofertas da Amazon de um item, sem avisar ninguém. */
+  async function amazonPrecos(termo) { return (await amazonPorItem([String(termo)], 'rotina:precos'))[0] || null; }
   const fretePorExtenso = (o) => (o.frete === 0 ? 'frete grátis' : Number.isFinite(o.frete) ? 'frete ' + dinheiro(o.frete) + ' (total ' + dinheiro(o.preco + o.frete) + ')' : 'frete a confirmar no anúncio')
     + (o.entrega ? ', ' + o.entrega : '') + (o.freteCondicao ? ' — ' + o.freteCondicao : '');
   const semOfertaAmazon = (a) => 'não achei na Amazon' + (a.motivo ? ' (' + String(a.motivo).replaceAll('_', ' ') + ')' : ' um produto que seja exatamente isso');
@@ -1201,7 +1203,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { tocarEscolha, amazonDaFoto, amazonBarato, amazonCarrinho, carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
+  return { amazonPrecos, tocarEscolha, amazonDaFoto, amazonBarato, amazonCarrinho, carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
 }
 
 module.exports = { criarCompras, interpretarBuscaAoVivo, interpretarAmazon, itensDoPedido, unificarMedidas };

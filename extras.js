@@ -136,6 +136,7 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   }
 
   // ---------- estoque ----------
+  let listaDeCompras = null; // ligado pela ponte: lista com os preços da Amazon e o cruzamento dos mercados (precos-estoque.js)
   function textoEstoque() {
     const it = Object.entries(X.estoque); if (!it.length) return '🧺 Estoque vazio. Use *estoque iniciar* para criar a lista básica.';
     return '🧺 Estoque:\n' + it.map(([n, e]) => `• ${n}: ${e.qtd != null ? e.qtd : estadoDe(e) || 'não marcado'}${['acabou', 'acabando'].includes(estadoDe(e)) ? ' ⚠️' : ''}`).join('\n');
@@ -402,6 +403,7 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
         }
       }
     }
+    if (listaDeCompras && /^(lista de compras( local)?|lista local)$/.test(t)) return listaDeCompras(/local/.test(t));
     if (/^(estoque|lista de compras)$/.test(t)) return textoEstoque();
     if ((m = t.match(/^estoque\s+(.+?)\s+(\d+)$/))) { const k = achaItem(m[1]) || m[1]; X.estoque[k] = X.estoque[k] || { qtd: null, min: 1 }; X.estoque[k].qtd = Number(m[2]); delete X.estoque[k].estado; salvarEstado(); return `🧺 ${k}: ${m[2]}.` + (X.estoque[k].qtd <= X.estoque[k].min ? ' ⚠️ no mínimo, vou lembrar de repor.' : ''); }
     if ((m = t.match(/^(?:usei|acabou)\s+(.+?)(?:\s+(\d+))?$/))) { const k = achaItem(m[1]); if (!k) return null; const e = X.estoque[k]; e.qtd = Math.max(0, (e.qtd == null ? 1 : e.qtd) - (m[2] ? Number(m[2]) : (t.startsWith('acabou') ? (e.qtd || 1) : 1))); delete e.estado; salvarEstado(); return `🧺 ${k}: ${e.qtd}.` + (e.qtd <= e.min ? ' ⚠️ hora de repor.' : ''); }
@@ -430,6 +432,6 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   }
 
   const lojaConhecida = (estab) => (X.estabCats || {})[norm1(estab)] || null;
-  return { lojaConhecida, listaEstoque, marcarEstoque, quantidadeEstoque, tirarEstoque, editarEstoque, comprou, vigiasPainel, conferirVigia, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
+  return { definirListaDeCompras: (f) => { listaDeCompras = f; }, lojaConhecida, listaEstoque, marcarEstoque, quantidadeEstoque, tirarEstoque, editarEstoque, comprou, vigiasPainel, conferirVigia, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
 }
 module.exports = { criarExtras, extrairPreco, buscarPagina };

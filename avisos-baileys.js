@@ -192,6 +192,38 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     });
   }
 
+  /**
+   * Últimas mensagens de uma conversa, pedidas ao celular deste mesmo número (histórico sob demanda do WhatsApp).
+   * Não manda nada a contato nenhum. O celular pode não responder; aí volta vazio com o motivo.
+   */
+  async function historicoDe(ids, n = 40, esperaMs = 45000) {
+    const s = sock;
+    if (!s || !numero || typeof s.fetchMessageHistory !== 'function') return { ok: false, motivo: 'número de avisos desconectado', mensagens: [] };
+    const B = await carregarBaileys(), logger = criarLoggerBaileys(log);
+    const quer = new Set(ids.map(String)), achadas = new Map();
+    const id = (j) => String(j || '').split('@')[0].split(':')[0];
+    const ouvir = (h) => {
+      for (const m of (h && h.messages) || []) {
+        const k = m.key || {};
+        if (k.fromMe || !m.message || !(quer.has(id(k.remoteJid)) || quer.has(id(k.remoteJidAlt)))) continue;
+        const msg = paraMsg(m, B, s, logger);
+        if (msg) achadas.set(k.id, { msg, m });
+      }
+    };
+    s.ev.on('messaging-history.set', ouvir);
+    let pedidos = 0, erro = '';
+    try {
+      for (const alvo of quer) {
+        const jid = alvo + (alvo.length >= 15 ? '@lid' : '@s.whatsapp.net');
+        try { await s.fetchMessageHistory(n, { remoteJid: jid, fromMe: false, id: '3EB0' + Date.now().toString(16).toUpperCase() }, Date.now()); pedidos++; }
+        catch (e) { erro = e.message; }
+      }
+      if (pedidos) await new Promise((ok) => setTimeout(ok, esperaMs));
+    } finally { s.ev.off('messaging-history.set', ouvir); }
+    if (achadas.size) return { ok: true, mensagens: [...achadas.values()] };
+    return { ok: false, motivo: pedidos ? 'o WhatsApp não devolveu nenhuma mensagem desse contato' : (erro || 'não consegui pedir o histórico'), mensagens: [] };
+  }
+
   function paraMsg(m, B, s, logger) {
     // vídeo, figurinha e localização também chegam (Claude primeiro em tudo, 15/12); embrulhos (temporária, ver uma vez, documento com legenda) são abertos
     const x = desembrulhar(m.message);
@@ -325,7 +357,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     return [...new Set(fontes.flatMap((f) => [f.nome, f.comunidade]).filter(Boolean))].sort();
   }
 
-  return { iniciar, enviarTexto, enviarDocumento, enviarEnquete, trocarFoto, destruir, numero: () => numero, ligado, gruposParticipando: () => gruposAtuais.slice() };
+  return { historicoDe, iniciar, enviarTexto, enviarDocumento, enviarEnquete, trocarFoto, destruir, numero: () => numero, ligado, gruposParticipando: () => gruposAtuais.slice() };
 }
 async function fonteDoGrupo(grupo, metadados) {
   const nome = grupo.subject || grupo.id;

@@ -1,0 +1,145 @@
+'use strict';
+// Preços dos itens da lista da Casa: procura cada item na Amazon (só leitura, um por vez), guarda o histórico e diz se vale
+// comprar agora. Também monta as respostas de "lista de compras" e "lista de compras local" (cruzando as ofertas dos mercados).
+// Pedido do dono, 15/12/2026. A ponte NUNCA compra, e bloqueio ou CAPTCHA da loja pausa a busca: nada é contornado.
+const { dia } = require('./saude');
+const { ofertasParaCasa } = require('./ofertas');
+
+const HORA = 3600000, DIA = 24 * HORA;
+const norm = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const brl = (v) => 'R$ ' + Number(v).toFixed(2).replace('.', ',');
+const maiuscula = (s) => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
+const dm = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
+const repor = (i) => ['acabou', 'acabando', 'pouco'].includes(i.estado);
+
+function avaliar(r) {
+  if (!r || !r.atual) return null;
+  const h = r.hist || [], hoje = dia(new Date(r.atual.em)), antes = h.filter((x) => x.dia !== hoje);
+  if (antes.length < 3) return { tom: 'juntando', texto: `🆕 juntando histórico (${h.length} ${h.length === 1 ? 'dia' : 'dias'})` };
+  const precos = antes.map((x) => x.preco).sort((a, b) => a - b), min = precos[0], meio = precos[Math.floor(precos.length / 2)], p = r.atual.preco;
+  if (p <= min * 1.03) return { tom: 'bom', texto: `✅ vale comprar (o menor que eu tinha visto era ${brl(min)})` };
+  if (p > meio * 1.1) return { tom: 'caro', texto: `🔴 espere, está caro (costuma ${brl(meio)}, já vi por ${brl(min)})` };
+  return { tom: 'normal', texto: `🟡 preço normal (costuma ${brl(meio)}, já vi por ${brl(min)})` };
+}
+
+function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, log = () => {}, agora = Date.now }) {
+  const P = (estado.precosEstoque = estado.precosEstoque || {});
+  P.itens = P.itens || {};
+  let rodando = false;
+
+  /** Procura UM item: o que está há mais tempo sem busca. Cada item volta à fila uma vez por dia. */
+  async function tique() {
+    const t = agora(), h = new Date(t).getHours();
+    if (rodando || h < 8 || h >= 22 || t < (P.pausaAte || 0)) return null;
+    const fila = listar().filter((i) => norm(i.nome) && t >= (P.itens[norm(i.nome)]?.proxima || 0))
+      .sort((a, b) => Number(repor(b)) - Number(repor(a)) || (P.itens[norm(a.nome)]?.tentou || 0) - (P.itens[norm(b.nome)]?.tentou || 0));
+    const alvo = fila[0];
+    if (!alvo) return null;
+    const k = norm(alvo.nome), r = (P.itens[k] = P.itens[k] || { hist: [] });
+    r.nome = alvo.nome; r.tentou = t; rodando = true;
+    try {
+      const a = await buscar([alvo.nome, alvo.marca].filter(Boolean).join(' '));
+      if (a && a.motivo) {
+        r.erro = String(a.motivo).slice(0, 100); r.proxima = t + 6 * HORA;
+        if (/captcha|bloque|verifica|desafio|login|robo/i.test(r.erro)) { P.pausaAte = t + 12 * HORA; log('preços do estoque: a Amazon não deixou pesquisar (' + r.erro + '); paro por 12 h'); }
+        return r;
+      }
+      delete r.erro; r.proxima = t + 22 * HORA;
+      const o = a && a.ofertas && a.ofertas[0];
+      if (!o || !(o.preco > 0)) { r.semOferta = true; delete r.atual; return r; }
+      delete r.semOferta;
+      const frete = Number.isFinite(o.frete) ? o.frete : null;
+      r.atual = { titulo: String(o.nome || '').slice(0, 140), preco: o.preco, frete, url: String(o.url || ''), em: t, kit: !!a.somenteKit };
+      if (!a.somenteKit) { // kit com várias unidades não entra na conta do preço de uma
+        const d = dia(new Date(t));
+        r.hist = (r.hist || []).filter((x) => x.dia !== d && t - x.em < 365 * DIA);
+        r.hist.push({ dia: d, em: t, preco: o.preco, frete, titulo: r.atual.titulo });
+        r.hist = r.hist.slice(-400);
+      }
+      return r;
+    } catch (e) {
+      r.erro = String((e && e.message) || e).slice(0, 100); r.proxima = t + 6 * HORA;
+      log('! preços do estoque: ' + r.erro);
+      return r;
+    } finally { rodando = false; salvarEstado(); }
+  }
+
+  const freteTexto = (a) => (a.frete === 0 ? ', frete grátis' : Number.isFinite(a.frete) ? ` + ${brl(a.frete)} de frete` : '');
+  function linhaAmazon(i) {
+    const r = P.itens[norm(i.nome)];
+    if (!r || (!r.atual && !r.semOferta && !r.erro)) return `• *${maiuscula(i.nome)}*: ainda não pesquisei`;
+    if (r.atual) {
+      const v = r.atual.kit ? { texto: '📦 só achei kit, confira a quantidade' } : avaliar(r);
+      return `• *${maiuscula(i.nome)}*: ${brl(r.atual.preco)}${freteTexto(r.atual)} ${v ? v.texto : ''}`.trim();
+    }
+    if (r.semOferta) return `• *${maiuscula(i.nome)}*: não achei na Amazon`;
+    return `• *${maiuscula(i.nome)}*: a busca falhou, tento de novo`;
+  }
+
+  function textoLista() {
+    const itens = listar(), comprar = itens.filter(repor), tem = itens.filter((i) => !repor(i));
+    if (!itens.length) return '🛒 A lista da Casa está vazia.';
+    const l = comprar.length
+      ? [`🛒 *Lista de compras* (${comprar.length} ${comprar.length === 1 ? 'item' : 'itens'}, preços da Amazon)`, ...comprar.map(linhaAmazon)]
+      : ['🛒 Nada faltando na lista agora.'];
+    if (tem.length) l.push('', '*Em casa por enquanto:*', ...tem.map(linhaAmazon));
+    l.push('', 'O produto e o link de cada um estão no painel, em Casa → Ofertas → Preços online.', 'Para saber em qual mercado comprar: *lista de compras local*');
+    return l.join('\n');
+  }
+
+  function textoLocal() {
+    const itens = listar().filter(repor);
+    if (!itens.length) return '🛒 Nada faltando na lista agora.';
+    const ofertas = ofertasParaCasa(estado, itens, agora()).ofertas.filter((o) => o.itens.length);
+    const porItem = new Map(); // item -> loja -> oferta mais barata
+    for (const o of ofertas) for (const nome of o.itens) {
+      const m = porItem.get(nome) || porItem.set(nome, new Map()).get(nome);
+      if (!m.has(o.loja) || m.get(o.loja).preco > o.preco) m.set(o.loja, o);
+    }
+    const semOferta = itens.filter((i) => !porItem.has(i.nome)).map((i) => i.nome);
+    const rodape = semOferta.length ? ['', `*Sem oferta nos mercados agora (${semOferta.length}):* ${semOferta.join(', ')}`] : [];
+    if (!porItem.size) return ['🛒 Nenhum item da sua lista está nas ofertas dos mercados agora.', ...rodape].join('\n');
+
+    const plano = new Map(), lojas = new Map(); // loja -> [{nome, o}]
+    let totalDividido = 0;
+    for (const [nome, m] of porItem) {
+      const melhor = [...m.values()].sort((a, b) => a.preco - b.preco)[0];
+      (plano.get(melhor.loja) || plano.set(melhor.loja, []).get(melhor.loja)).push({ nome, o: melhor });
+      totalDividido += melhor.preco;
+      for (const [loja, o] of m) (lojas.get(loja) || lojas.set(loja, []).get(loja)).push({ nome, o });
+    }
+    const soma = (l) => l.reduce((s, x) => s + x.o.preco, 0);
+    const linhas = ['🛒 *Onde comprar cada coisa*'];
+    for (const [loja, l] of [...plano].sort((a, b) => b[1].length - a[1].length)) {
+      linhas.push('', `*${loja}* (${l.length} ${l.length === 1 ? 'item' : 'itens'}, ${brl(soma(l))})`);
+      for (const { nome, o } of l) linhas.push(`• ${maiuscula(nome)}: ${brl(o.preco)} (${o.produto}${o.validade ? ', até ' + dm(o.validade) : ''})`);
+    }
+    const n = porItem.size;
+    if (lojas.size === 1) linhas.push('', `👉 Tudo o que tem oferta está no *${[...lojas.keys()][0]}*. Vá só lá.`);
+    else {
+      const ranking = [...lojas].map(([loja, l]) => ({ loja, l, total: soma(l) })).sort((a, b) => b.l.length - a.l.length || a.total - b.total);
+      linhas.push('', '*E se for em um mercado só?*');
+      for (const r of ranking) linhas.push(`• Só no ${r.loja}: ${r.l.length} de ${n} ${n === 1 ? 'item' : 'itens'} em oferta, ${brl(r.total)}`);
+      const s = ranking[0];
+      const melhorDosMesmos = s.l.reduce((acc, x) => acc + Math.min(...[...porItem.get(x.nome).values()].map((o) => o.preco)), 0);
+      const economia = s.total - melhorDosMesmos, faltam = [...porItem.keys()].filter((nome) => !porItem.get(nome).has(s.loja));
+      if (economia < 10 && !faltam.length) linhas.push(`👉 Vale ir só no *${s.loja}*${economia > 0.009 ? `: dividir economizaria só ${brl(economia)}` : ''}.`);
+      else if (economia < 10) linhas.push(`👉 Se quer uma viagem só, vá no *${s.loja}*. Lá não tem oferta de: ${faltam.join(', ')}.`);
+      else linhas.push(`👉 Vale dividir: indo só no ${s.loja} você paga ${brl(economia)} a mais nos mesmos itens.`);
+    }
+    linhas.push(...rodape, '', 'Conta 1 unidade de cada. Confira marca e tamanho.');
+    return linhas.join('\n');
+  }
+
+  const painel = () => listar().map((i) => {
+    const r = P.itens[norm(i.nome)] || {}, v = r.atual && !r.atual.kit ? avaliar(r) : null;
+    return { nome: i.nome, estado: i.estado || '', preco: r.atual?.preco ?? null, frete: r.atual?.frete ?? null, titulo: r.atual?.titulo || '',
+      link: /^https:\/\/(www\.)?amazon\.com\.br\//i.test(r.atual?.url || '') ? r.atual.url : '', quando: r.atual?.em || r.tentou || 0, kit: !!r.atual?.kit,
+      situacao: r.atual ? (v ? v.texto : '📦 só achei kit, confira a quantidade') : r.semOferta ? 'Não achei na Amazon.' : r.erro ? 'A busca falhou. Tento de novo mais tarde.' : 'Ainda não pesquisei.',
+      tom: v?.tom || '', historico: (r.hist || []).slice(-15).reverse().map((x) => ({ dia: x.dia, preco: x.preco, titulo: x.titulo })) };
+  });
+
+  return { tique, textoLista, textoLocal, painel, texto: (local) => (local ? textoLocal() : textoLista()) };
+}
+
+module.exports = { criarPrecosEstoque, avaliar };
