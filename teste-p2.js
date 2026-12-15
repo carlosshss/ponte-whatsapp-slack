@@ -1297,3 +1297,33 @@ test('P3 R5: extração dos cartões da busca Shopee (HTML do Chrome normal) com
   assert.equal(o[1].titulo, 'Pilão Extra Forte 250g');
   assert.equal(o[1].preco, 1949);
 });
+
+
+test('P3 inventário: diagnóstico só lê, não homologa e rejeita candidatos instáveis', async t=>{
+  const {criarNavegador}=require('./marketplaces/navegador');
+  const {LOJAS}=require('./marketplaces/lojas');
+  const base=pastaTemporaria(t), loja='amazon';
+  require('./marketplaces/sessao').guardar(base,loja,[{name:'s',value:'v',domain:'.amazon.com.br',expires:Date.now()/1000+9999}],'senha-t');
+  const spec={linha:'.linha',vazio:'.vazio',link:'a',vendedor:'.vendedor',variante:'.sku',quantidade:'select',preco:'.unitario'};
+  const linha={id:'B08N5WRWNW',vendedor:'Loja X',variante:'SKU-A',qtd:2,preco:2000};
+  let leituras=0,instavel=false,duplicado=false,bloqueio=false;
+  const lancar=async()=>({fechar:async()=>{},pagina:{
+    ir:async()=>{},url:async()=>LOJAS[loja].carrinho,html:async()=>bloqueio?'captcha':'<html>carrinho</html>',
+    contar:async()=>duplicado?2:1,mapearInventario:async()=>({candidatos:[{seletor:'.sku'}]}),
+    lerInventario:async()=>{leituras++;return duplicado?[linha,linha]:[{...linha,qtd:instavel?leituras:2}];},
+    clicar:async()=>assert.fail('diagnóstico não pode clicar'),definirQuantidade:async()=>assert.fail('diagnóstico não pode alterar quantidade')
+  }});
+  const nav=criarNavegador({base,lancar,senha:'senha-t'});
+  const mapa=await nav.diagnosticarInventario(loja);
+  assert.equal(mapa.situacao,'mapa_estrutural');assert.equal(mapa.homologado,false);assert.equal(leituras,0);
+  const r=await nav.diagnosticarInventario(loja,{spec});
+  assert.equal(r.situacao,'candidato_estavel');assert.deepEqual(r.linhasCandidatas,[linha]);assert.equal(r.homologado,false);
+  assert.equal((await nav.lerCarrinho(loja)).inventarioConfirmado,false);
+  instavel=true;
+  assert.equal((await nav.diagnosticarInventario(loja,{spec})).linhasCandidatas,null);
+  instavel=false;duplicado=true;
+  assert.equal((await nav.diagnosticarInventario(loja,{spec})).linhasCandidatas,null);
+  await assert.rejects(nav.diagnosticarInventario(loja,{spec:{linha:'.linha'}}),e=>e.codigo==='CONTRATO');
+  bloqueio=true;
+  assert.equal((await nav.diagnosticarInventario(loja,{spec})).bloqueio.tipo,'captcha');
+});
