@@ -136,13 +136,18 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
         }).filter(o => o?.preco);
         return { loja, ofertas, bloqueio: null };
       };
-      let r = await montar();
+      let r = await montar(), iguais = 0;
       // A página de busca do ML e a SPA da Shopee montam depois do domcontentloaded.
-      for (let i = 0; i < 15 && !r.ofertas.length; i++) {
+      // Se já achou ofertas, espera o número parar de crescer (a Shopee chega em lotes: 4 > 18).
+      for (let i = 0; i < 30; i++) {
+        if (r.ofertas.length > 0 && iguais >= 3) break;
+        if (r.ofertas.length === 0 && i >= 15) break;
         await new Promise((ok) => setTimeout(ok, 400));
         const b = await p.conferir();
         if (b) return { loja, ofertas: [], bloqueio: b };
+        const antes = r.ofertas.length;
         r = await montar();
+        iguais = (r.ofertas.length > 0 && r.ofertas.length === antes) ? iguais + 1 : 0;
       }
       return r;
     });
