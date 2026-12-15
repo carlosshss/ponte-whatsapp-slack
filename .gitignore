@@ -29,6 +29,7 @@ config.json
 estado.json
 agenda.json
 documentos.json
+documentos-arquivos/
 aprendizado.json
 chats/
 backup-dados/
