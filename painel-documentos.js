@@ -7,10 +7,13 @@ const chaveNotaPainel = (chave) => createHash('sha256').update('nota:' + chave).
 const MAX=25*1024*1024;
 /** Categoria pelo nome e formato do arquivo (P1/M24). Só olha metadados: o conteúdo do documento nunca passa por aqui. */
 const CATEGORIAS_DOC=[['boleto',/\bboleto/i],['fatura',/\bfatura|\binvoice/i],['comprovante',/comprovante|\brecibo|\bpix\b|transfer[eê]ncia/i],
-  ['nota-fiscal',/nota fiscal|\bnf-?e\b|danfe|cupom fiscal|\bnfc-?e\b/i],['contrato',/contrato|\btermo\b/i],['relatorio',/relat[oó]rio/i]];
-function categorizarDocumento(titulo,formato,tipo){
+  ['nota-fiscal',/nota fiscal|\bnf-?e\b|danfe|cupom fiscal|\bnfc-?e\b/i],['contrato',/contrato|\btermo\b/i],['relatorio',/relat[oó]rio/i],
+  ['pagamento',/pagamento|cobran[cç]a|d[eé]bito|vencimento/i],['saude',/exame|receita m[eé]dica|consulta|laudo|atestado/i],['pessoal',/\bcpf\b|\brg\b|\bcnh\b|certid[aã]o|identidade/i],
+  ['casa',/energia|[aá]gua|internet|im[oó]vel|matr[ií]cula|obra|financiamento/i],['orcamento',/or[cç]amento|proposta|cota[cç][aã]o/i],['conversa',/conversa|mensagem|print|captura de tela/i]];
+function categorizarDocumento(titulo,formato,tipo,resumo=''){
   const texto=String(titulo||'')+' '+String(formato||'');
   for(const [c,re] of CATEGORIAS_DOC)if(re.test(texto))return c;
+  if(resumo)for(const [c,re] of CATEGORIAS_DOC)if(re.test(resumo))return c;
   return tipo==='nota'?'nota-fiscal':tipo==='relatorio'?'relatorio':'outros';
 }
 /** Documento que chegou sem nome: o começo do que a ponte leu (sem números longos) e o dia. */
@@ -36,14 +39,17 @@ function criarCatalogo({base,estado}){
         if(!i||typeof i!=='object')continue;
         const data=curto(i.lidoEm,40),formato=curto(i.tipo,60),quando=Date.parse(data),nome=curto(i.arquivo)||nomeDoLido(i.resumo,formato,quando);
         const porHash=/^[a-f0-9]{64}$/.test(i.hash);
+        // o mesmo nome de arquivo (fora os genéricos) conta como o mesmo documento, mesmo regravado
+        const nomeProprio=curto(i.arquivo),repetePeloNome=nomeProprio.length>=12&&!/^(documento|document|image|img|foto|scan|arquivo|file|whatsapp)[-_ .\d(]/i.test(nomeProprio);
         const k=porHash ? i.hash : JSON.stringify([nome,data,formato]);
+        const chaves=[k,...(repetePeloNome?['nome:'+nomeProprio.toLowerCase()]:[])],achada=chaves.find((c)=>vistos.has(c));
         // repetido: o registro mais recente continua sendo o único da lista e passa a dizer quantas cópias já chegaram
-        if(vistos.has(k)){const antes=vistos.get(k);antes.copias+=1;if(data&&!antes.copiasEm.includes(data)&&antes.copiasEm.length<5)antes.copiasEm.push(data);continue;}
+        if(achada){const antes=vistos.get(achada);for(const c of chaves)vistos.set(c,antes);antes.copias+=1;if(data&&!antes.copiasEm.includes(data)&&antes.copiasEm.length<5)antes.copiasEm.push(data);continue;}
         const id = createHash('sha256').update('leitura:' + k).digest('hex').slice(0, 24);
-        const item={id,tipo:'leitura',origem:'leitura-whatsapp',categoria:categorizarDocumento(nome,formato,'leitura'),titulo:nome,data,formato,situacao:'lido',
+        const item={id,tipo:'leitura',origem:'leitura-whatsapp',categoria:categorizarDocumento(nome,formato,'leitura',curto(i.resumo,600)),titulo:nome,data,formato,situacao:'lido',
           identificador:porHash?i.hash.slice(0,12):null,copias:1,copiasEm:[],resumo:semNumeros(curto(i.resumo,600))||null,nota:'Lido antes de a ponte passar a guardar o arquivo; só há o que ela leu.'};
         if(typeof i.original==='string'){originais.set(id,i.original);item.original=true;item.nota=null;}
-        vistos.set(k,item);itens.push(item);
+        for(const c of chaves)vistos.set(c,item);itens.push(item);
       }
       cache={originais,chave,itens:itens.sort((a,b)=>String(b.data).localeCompare(String(a.data))).slice(0,150),situacao:'ok'};
     }catch(e){cache={chave:null,itens:[],situacao:e.code==='ENOENT'?'ausente':'indisponivel'};}

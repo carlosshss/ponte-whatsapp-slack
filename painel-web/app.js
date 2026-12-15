@@ -2078,7 +2078,7 @@ function abaArvore(d) {
 
 // ---------- Robô ----------
 const NOMES_CHAT = {
-  ocr: ['Texto de fotos e PDFs', 'Publica no grupo o texto extraído dos arquivos.'],
+  ocr: ['Texto de fotos e PDFs', 'Manda no número de avisos o texto lido de fotos e PDFs.'],
   status: ['Mensagens de andamento', 'Avisa no chat enquanto o robô analisa um pedido.'],
   detalhes: ['Respostas detalhadas', 'Inclui listas completas em pesquisas e notas.'],
 };
@@ -2531,7 +2531,7 @@ function abaMemoria() {
   };
   return secao('memoria', 'Memória da Ponte',
     el('p', {}, 'É o que o robô lembra sobre você, como preferências e decisões. Exemplo: "prefiro respostas curtas".'),
-    el('p', { class: 'suave' }, 'A Ponte usa registros relacionados às palavras do pedido. Ao vincular um registro a um projeto, mencione o nome dele no pedido.'),
+    el('p', { class: 'suave' }, 'Antes de responder, o robô procura aqui o que tem a ver com o seu pedido. Se uma anotação é de um projeto, cite o nome do projeto quando pedir.'),
     m.erro ? el('p', { class: 'aviso' }, 'Exibindo a última leitura.') : null,
     dobra('memoria-nova', 'Novo registro', formulario(null)),
     m.itens.length ? lista(m.itens.map((i) => el('article', { class: 'item' },
@@ -3532,16 +3532,22 @@ function abaAgenda(id) {
 
 const dataLegivel = (v) => { const s = String(v || ''); if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return s; const dt = new Date(s.length === 10 ? s + 'T12:00:00' : s); return Number.isFinite(dt.getTime()) ? dt.toLocaleDateString('pt-BR') : s; };
 const formatoLegivel = (f) => ({ 'application/pdf': 'PDF', 'image/jpeg': 'Foto', 'image/png': 'Imagem', 'image/webp': 'Imagem', 'text/plain': 'Texto' }[f] || f);
+/** Nome para ler: sem extensão, sem sublinhados, sem o dia repetido (a data aparece na linha de baixo). */
+function tituloDocumento(t) {
+  let s = String(t || '').replace(/\.(pdf|jpe?g|png|webp|gif|txt|csv)$/i, '').replace(/_+/g, ' ').replace(/,?\s*\b\d{2}\/\d{2}(\/\d{4})?$/, '').replace(/\s+/g, ' ').trim();
+  if (s.length > 70) s = s.slice(0, 70).replace(/\s+\S*$/, '') + '…';
+  return maiuscula(s || String(t || 'Documento'));
+}
 function abaDocumentos(d, id) {
   const tipos = { relatorio: 'Relatório', nota: 'Nota fiscal', leitura: 'Documento lido' };
-  const categorias = { 'nota-fiscal': 'Nota fiscal', boleto: 'Boleto', fatura: 'Fatura', comprovante: 'Comprovante', contrato: 'Contrato', relatorio: 'Relatório de pesquisa', outros: 'Outros' };
+  const categorias = { 'nota-fiscal': 'Nota fiscal', boleto: 'Boleto', fatura: 'Fatura', comprovante: 'Comprovante', contrato: 'Contrato', relatorio: 'Relatório de pesquisa', pagamento: 'Pagamentos', saude: 'Saúde', pessoal: 'Documento pessoal', casa: 'Casa', orcamento: 'Orçamento', conversa: 'Conversa ou print', outros: 'Outros' };
   const origens = { 'leitura-whatsapp': 'Lido do WhatsApp', gastos: 'Gastos e notas', pesquisa: 'Pesquisa' };
   const itens = (d.documentos?.itens || []).filter((i) => !id || i.id === id);
   const linhas = itens.map((i) => ({ termo: [i.titulo, i.tipo, i.categoria, categorias[i.categoria], origens[i.origem], i.formato, i.situacao, i.data].filter(Boolean).join(' '), tipo: i.tipo, categoria: i.categoria, origem: i.origem, data: String(i.data || '').slice(0, 10),
     no: el('article', { class: 'item documento-item' },
-      el('div', { class: 'linha' }, el('strong', {}, i.titulo), etiqueta(categorias[i.categoria] || tipos[i.tipo], 'neutro')),
+      el('div', { class: 'linha' }, el('strong', { title: i.titulo }, tituloDocumento(i.titulo)), etiqueta(categorias[i.categoria] || tipos[i.tipo], 'neutro')),
       el('p', { class: 'suave' }, [origens[i.origem], dataLegivel(i.data), formatoLegivel(i.formato), ROTULO_TAREFA[i.situacao] || i.situacao, numeroDisponivel(i.total) ? reais(i.total) : ''].filter(Boolean).join(' · ')),
-      i.copias > 1 ? el('p', { class: 'suave' }, 'Este arquivo já chegou ' + quantidade(i.copias, 'vez', 'vezes') + '; mostro só o registro mais recente (identificador ' + i.identificador + ').') : null,
+      i.copias > 1 ? el('p', { class: 'suave' }, 'Este arquivo já chegou ' + quantidade(i.copias, 'vez', 'vezes') + '; mostro só o mais recente.') : null,
       id && i.resumo ? el('p', { class: 'quebra' }, i.resumo) : null,
       i.nota ? el('p', { class: 'suave' }, i.nota) : null,
       el('div', { class: 'botoes' },
