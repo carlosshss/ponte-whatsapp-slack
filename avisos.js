@@ -39,12 +39,20 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
   const lotes = new Map();
   const imediatos = new Map(); // somente envios simultâneos, não suprime eventos legítimos posteriores
   const entregas = { avisos: 0, grupo: 0, espera: 0, falhas: 0, desconhecido: 0, mudo: 0 };
-  // Histórico operacional, sem conteúdo, telefone, endereço, hash ou mensagem de erro bruta.
+  // Histórico operacional. O texto aparece no painel do dono (pedido dele), sem senha, código nem números longos;
+  // nada de telefone, endereço ou mensagem de erro bruta.
+  const textoDoCartao = (t) => {
+    const s = String(t ?? '').replace(/\n_Para responder[^\n]*_$/, '').trim();
+    if (!s) return {};
+    if (/senha|c[óo]digo de|\btoken\b|\bpin\b|\bcvv\b/i.test(s)) return { texto: 'Conteúdo protegido (senha ou código).', inteiro: false };
+    const limpo = s.replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b|\d{8,}/g, '•••');
+    return { texto: limpo.slice(0, 1200), inteiro: limpo === s && s.length <= 1200 };
+  };
   const categoriaAviso = t => typeof t === 'string' && Object.hasOwn(TIPOS,t) ? t : 'outros';
-  function registrarEntrega(situacao, tipos, privado, quantidade=1) {
+  function registrarEntrega(situacao, tipos, privado, quantidade=1, extra={}) {
     const lista = Array.isArray(A.historicoEntrega) ? A.historicoEntrega : [];
     const item = { id: randomUUID(), em: Date.now(), situacao, tipos: [...new Set(tipos.map(categoriaAviso))],
-      privado: !!privado, quantidade: Math.max(1, Math.min(10000, Number(quantidade) || 1)) };
+      privado: !!privado, quantidade: Math.max(1, Math.min(10000, Number(quantidade) || 1)), ...extra };
     lista.push(item);
     A.historicoEntrega=lista.slice(-120);
     try{salvarEstado();}catch{log('! avisos: histórico operacional indisponível');}
@@ -358,12 +366,38 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     }
   }
   // Um descarte por preferência ou identidade deve sobreviver ao reinício.
+  function resolver(p, situacao) {
+    const h = (A.historicoEntrega || []).find((i) => i.ref === p.id && (i.situacao === 'espera' || i.situacao === 'silencio'));
+    if (!h) return registrarEntrega(situacao, p.tipos || ['outros'], true, 1, textoDoCartao(p.texto));
+    h.situacao = situacao;
+    try { salvarEstado(); } catch { log('! avisos: histórico operacional indisponível'); }
+    return h;
+  }
+  /** Depois de reiniciar: o que aparecia "aguardando reenvio" e não está mais na fila volta para ela ou vira falha. */
+  function conferirPerdidos() {
+    if (pendentesBloqueados) return;
+    let mudou = false;
+    for (const h of A.historicoEntrega || []) {
+      if (!h.privado || (h.situacao !== 'espera' && h.situacao !== 'silencio')) continue;
+      if (h.ref ? pendentes.has(h.ref) : pendentes.size) continue;
+      const alvo = destino();
+      if (h.inteiro && alvo && h.ref === identificador(alvo + '\n' + h.texto) && Date.now() < h.em + VALIDADE_REENVIO) {
+        pendentes.set(h.ref, { id: h.ref, texto: h.texto, alvo, tipos: h.tipos, expira: h.em + VALIDADE_REENVIO, tentativas: 0, timer: null, enviando: false });
+        continue;
+      }
+      h.situacao = 'falhas';
+      h.caixa = 'nova';
+      entregas.falhas++;
+      mudou = true;
+    }
+    if (mudou) { try { salvarEstado(); } catch { /* fica para a próxima */ } }
+  }
   function descartarPendente(p, situacao) {
     pendentes.delete(p.id);
     if (process.env.PONTE_SENHA && !salvarPendentes()) {
       pendentes.set(p.id,p); agendarReenvio(p, MINUTO); return false;
     }
-    registrarEntrega(situacao,p.tipos || ['outros'],true);
+    resolver(p, situacao);
     return true;
   }
   async function tentarReenvio(p) {
@@ -391,13 +425,13 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
       const msg = await enviarPeloNumero(p.texto, Math.min(p.expira, Date.now() + MINUTO), p.alvo);
       pendentes.delete(p.id);
       salvarPendentes();
-      recibos.vincular(registrarEntrega('reenviado', p.tipos || ['outros'], true), msg?.key?.id || msg?.id?._serialized, p.alvo);
+      recibos.vincular(resolver(p, 'reenviado'), msg?.key?.id || msg?.id?._serialized, p.alvo);
       log('avisos: aviso privado em espera entregue no reenvio.');
     } catch (e) {
       if (e.envioIndeterminado) {
         pendentes.delete(p.id);
         salvarPendentes();
-        registrarEntrega('desconhecido', p.tipos || ['outros'], true);
+        resolver(p, 'desconhecido');
         entregas.desconhecido++;
         log('! avisos: resultado do reenvio desconhecido; confira a conversa');
         return;
@@ -407,7 +441,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
       salvarPendentes();
       log(`! avisos: reenvio falhou (${e.message}).`);
       if (p.tentativas < MAX_REENVIOS) agendarReenvio(p);
-      else { pendentes.delete(p.id); salvarPendentes(); registrarEntrega('falhas',p.tipos || ['outros'],true); log('! avisos: desisti de reenviar um aviso privado; não mudei de destino.'); }
+      else { pendentes.delete(p.id); salvarPendentes(); resolver(p, 'falhas'); entregas.falhas++; log('! avisos: desisti de reenviar um aviso privado; não mudei de destino.'); }
     } finally { p.enviando = false; }
   }
   /** Canal voltou: tenta agora os avisos que estavam em espera, cada um uma vez. */
@@ -457,7 +491,8 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
       const r = await entregar(t, l, { privado: ePrivado, alvoOriginal: alvo, grupoEsperado, recebido: (chave) => { id = chave; }, tipos });
       const situacao = r === 'em espera' ? 'espera' : r || 'falhas';
       entregas[situacao]++;
-      recibos.vincular(registrarEntrega(situacao, tipos, ePrivado, n), id, alvo);
+      const extra = { ...textoDoCartao(t), ...(ePrivado && situacao === 'espera' ? { ref: identificador(alvo + '\n' + textoDoNumero(t)) } : {}) };
+      recibos.vincular(registrarEntrega(situacao, tipos, ePrivado, n, extra), id, alvo);
       if (r === 'desconhecido') log('! avisos: resultado do envio desconhecido; confira a conversa');
       return r === 'desconhecido' ? false : r;
     } catch (e) { entregas.falhas++; registrarEntrega('falhas', tipos, ePrivado, n); throw e; }
@@ -492,7 +527,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
       }
       if (adiavel && silencio()) {
         const r = ePrivado ? emEspera(textoDoNumero(t), 'horário de silêncio', alvo, [tipo]) : filaSilencio.adiar(t, tipo, n, origemSilencio);
-        registrarEntrega(r ? 'silencio' : 'falhas', [tipo], ePrivado, n);
+        registrarEntrega(r ? 'silencio' : 'falhas', [tipo], ePrivado, n, { ...textoDoCartao(t), ...(ePrivado ? { ref: identificador(alvo + '\n' + textoDoNumero(t)) } : {}) });
         return r ? 'em espera' : false;
       }
       return enviarLote(t, l, [tipo], n, ePrivado, alvo, ePrivado ? undefined : grupoOriginal);
@@ -619,6 +654,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
   }
 
   restaurarPendentes();
+  conferirPerdidos();
   for (const p of pendentes.values()) agendarReenvio(p);
   if (A.ativo) iniciar();
   /** Canal único: fala com o dono agora. false = não saiu (quem chamou decide a reserva); nunca cai no grupo por aqui. */

@@ -2321,7 +2321,7 @@ function centralNotificacoes(d) {
   const a = d.entregaAvisos;
   const rotulos = {
     avisos: 'Aceito pelo número de avisos', grupo: 'Aceito pelo grupo', espera: 'Aguardando reenvio',
-    falhas: 'Falha de transporte', mudo: 'Suprimido por preferência', reenviado: 'Reenvio aceito',
+    falhas: 'Não foi enviado', mudo: 'Suprimido por preferência', reenviado: 'Reenvio aceito',
     silencio: 'Adiado por horário de silêncio', descartado: 'Descartado', expirado: 'Prazo de envio vencido', desconhecido: 'Resultado do envio desconhecido',
   };
   const caixa = { nova: 'Nova', lida: 'Lida', adiada: 'Adiada', arquivada: 'Arquivada', resolvida: 'Resolvida' };
@@ -2342,6 +2342,7 @@ function centralNotificacoes(d) {
       termo: [tipo, situacao, i.situacao, nome, i.privado ? 'privado' : 'comum'].join(' '), tipo: i.caixa || 'nova', tipos: i.tipos?.length ? i.tipos : ['outros'],
       no: el('article', { class: 'item aviso-historico' },
         el('div', { class: 'linha' }, el('strong', { class: 'nome' }, tipo), etiqueta(nome, i.caixa === 'nova' ? 'info' : 'neutro')),
+        (i.textos || (i.texto ? [i.texto] : [])).map((t) => el('p', { class: 'texto-aviso' }, t)),
         el('p', { class: 'suave' }, [situacao, i.repeticoes > 1 ? quantidade(i.repeticoes, 'evento igual', 'eventos iguais') + ' de ' + quandoLeitura(i.primeiraEm) + ' a ' + quandoLeitura(i.ultimaEm) : quandoLeitura(i.em), i.privado ? 'Privada' : 'Comum', quantidade(i.quantidade || 1, 'mensagem', 'mensagens')].filter(Boolean).join(' · ')),
         i.adiadoAte ? el('p', { class: 'suave' }, 'Volta à caixa em ' + quandoLeitura(i.adiadoAte)) : null,
         i.ids?.length && i.ids.every(Boolean) ? el('div', { class: 'botoes' },
@@ -2353,7 +2354,7 @@ function centralNotificacoes(d) {
   });
   return [secao('notificacoes', 'Central de notificações',
     !a ? vazio('Transporte de avisos indisponível nesta leitura.') : el('div', { class: 'resumo-areas' },
-      ...[[itens.filter((i) => i.caixa === 'nova').length, 'Na caixa'], [a.pendentes, 'Reenvios privados'], [a.adiadosSilencio, 'Avisos comuns em silêncio'], [a.falhas, 'Falhas desde a inicialização']]
+      ...[[itens.filter((i) => i.caixa === 'nova').length, 'Na caixa'], [a.pendentes, 'Reenvios privados'], [a.adiadosSilencio, 'Avisos comuns em silêncio'], [a.falhas, 'Não enviados desde que ligou']]
         .map(([v, t]) => el('div', { class: 'cartao' }, el('p', { class: 'suave' }, t), el('strong', { class: 'g' }, numeroDisponivel(v) ? v : 'Indisponível')))),
     el('p', { class: 'suave' }, 'Histórico operacional dos últimos 120 eventos. As ações organizam a caixa do painel.'),
     el('div', { class: 'botoes' }, atalho('robo/preferencias', 'Preferências de avisos'), atalho('robo/desempenho', 'Ver desempenho')),

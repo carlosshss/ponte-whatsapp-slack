@@ -18,11 +18,12 @@ function agruparEventos(historico, { janelaMs = JANELA_PADRAO_MS } = {}) {
     const em = Number(i.em) || null;
     if (!g || em == null || g.primeiraEm == null || g.primeiraEm - em > janelaMs) {
       g = { id: i.id, ids: [], chave, tipos: i.tipos || [], privado: !!i.privado, situacao: i.situacao, caixa: i.caixa || 'nova',
-        repeticoes: 0, ultimaEm: em, primeiraEm: em, quantidade: 0, confirmadas: 0, adiadoAte: null };
+        repeticoes: 0, ultimaEm: em, primeiraEm: em, quantidade: 0, confirmadas: 0, adiadoAte: null, textos: [] };
       abertos.set(chave, g); grupos.push(g);
     }
     g.ids.push(i.id); g.repeticoes += 1; g.primeiraEm = em ?? g.primeiraEm;
     g.quantidade += Number(i.quantidade) || 1;
+    if (i.texto && g.textos.length < 5 && !g.textos.includes(i.texto)) g.textos.push(i.texto);
     if (i.entregueEm) g.confirmadas += 1;
     if (i.adiadoAte && (!g.adiadoAte || i.adiadoAte > g.adiadoAte)) g.adiadoAte = i.adiadoAte;
   }
