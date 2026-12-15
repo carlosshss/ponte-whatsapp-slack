@@ -123,7 +123,10 @@ function criarGoogle({ base, log = () => {} }) {
     return api('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink', { method: 'POST', headers: { 'content-type': `multipart/related; boundary=${limite}` }, body: corpo });
   }
 
-  return { recusado: () => recusado, leituras: () => ({ ...leituras }), configurado, criarEvento, moverEvento, emails, enviarEmail, metadadosPedidos, enviarAoDrive, token };
+  /** Uma leitura mínima só para saber se o serviço responde. */
+  const testar = async (servico) => api(servico === 'agenda' ? 'https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=1' : 'https://www.googleapis.com/drive/v3/files?pageSize=1&fields=files(id)');
+
+  return { testar, recusado: () => recusado, leituras: () => ({ ...leituras }), configurado, criarEvento, moverEvento, emails, enviarEmail, metadadosPedidos, enviarAoDrive, token };
 }
 
 /** `node google.js autorizar`: abre o navegador para você entrar na sua conta e guarda o refreshToken. */

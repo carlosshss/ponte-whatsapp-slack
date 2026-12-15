@@ -2279,6 +2279,8 @@ async function iniciarSlack() {
     'WhatsApp principal': async () => { if (!waPronto) throw new Error('desconectado'); await wa.getChats(); },
     'WhatsApp de avisos': async () => { if (!avisos?.pronto() || !(await avisos.direto('Teste pelo painel: o número de avisos está funcionando.'))) throw new Error('desconectado'); },
     Gmail: async () => { await google.emails('newer_than:2d', 1); },
+    'Google Agenda': async () => { await google.testar('agenda'); },
+    'Google Drive': async () => { await google.testar('drive'); },
     Pluggy: async () => { if (!financas.pluggyOk()) throw new Error('não configurado'); await financas.saldos(); },
     DeepSeek: async () => { await ia.deepseek([{ role: 'user', content: 'responda apenas: ok' }], { continuacoes: 0, timeoutMs: 40000 }); },
   };
@@ -2309,7 +2311,7 @@ async function iniciarSlack() {
     try { temGoogle = google.configurado(); } catch { /* cofre indisponível */ }
     const estadoGoogle = google.recusado() ? 'Autorização recusada' : temGoogle ? 'Configurado' : 'Aguardando configuração';
     const itens = [
-      { nome: 'WhatsApp principal', estado: waPronto ? 'Conectado' : 'Desconectado', capacidade: 'Grupo Meu e contatos autorizados' },
+      { nome: 'WhatsApp principal', estado: waPronto ? 'Conectado' : 'Desconectado', capacidade: 'Mensagens com as pessoas e empresas; os seus pedidos são pelo número de avisos' },
       { nome: 'WhatsApp de avisos', estado: avisos.pronto() ? 'Conectado' : 'Indisponível', capacidade: 'Balcão e notificações' },
       { nome: 'Slack', estado: slackPronto ? 'Conectado' : 'Desconectado', capacidade: 'Canais autorizados' },
       ...[['Gmail', 'Leitura de e-mail', 'gmail'], ['Google Agenda', 'Eventos da Ponte', 'agenda'], ['Google Drive', 'Arquivos da Ponte', 'drive']].map(([nome, capacidade, chave]) => ({
@@ -2317,11 +2319,12 @@ async function iniciarSlack() {
       })),
       { nome: 'Pluggy', estado: financas.pluggyOk() ? 'Configurado' : 'Aguardando configuração',
         capacidade: 'Leitura financeira', em: Math.max(...Object.values(banc).map((i) => i?.validaEm || 0), 0) || null },
-      { nome: 'Webhook Pluggy', estado: !segredoPluggy ? 'Aguardando configuração' : !webhook?.ativo || !webhook.ok ?
+      // o aviso automático do banco é opcional: só aparece quando foi configurado
+      ...(!segredoPluggy ? [] : [{ nome: 'Aviso automático do banco', estado: !segredoPluggy ? 'Aguardando configuração' : !webhook?.ativo || !webhook.ok ?
           'Indisponível' : !webhook.ultimoRecebido ? 'Aguardando evento assinado' : 'Recebendo eventos',
         capacidade: webhook?.ativo ? 'Solicita leitura bancária · ' + webhook.pendentes + ' na fila' : 'Solicita a leitura bancária',
         em: webhook?.ultimoEncaminhado, ultimoRecebido: webhook?.ultimoRecebido,
-        falhou: !!(webhook?.falhouEm || (segredoPluggy && (!webhook?.ativo || !webhook.ok))) },
+        falhou: !!(webhook?.falhouEm || (segredoPluggy && (!webhook?.ativo || !webhook.ok))) }]),
       { nome: 'Claude Code', estado: iaRemota || require('./rascunho').acharClaude(cfg) ? 'Configurado' : 'Indisponível', capacidade: 'Texto, visão e pesquisa conforme o modelo' },
       { nome: 'Codex', estado: m.codex.disponivel ? 'Configurado localmente' : iaRemota ? 'Consultar estação de IA' : 'Indisponível',
         capacidade: 'Texto e anexos conforme o modelo', em: m.codex.ultimoOk || null },
