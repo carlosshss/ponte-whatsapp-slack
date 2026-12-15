@@ -8750,3 +8750,15 @@ test("avisos: depois de reiniciar, o que aguardava reenvio e se perdeu vira falh
   assert.equal(item.situacao, "falhas");
   assert.equal(a.resumoEntrega().falhas, 1);
 });
+
+test('contas sem vencimento: vale o dia da fatura e, sem fatura, o dia 10', () => {
+  const item = (nome, n) => ({ id: 'x' + n, n, tipo: 'despesa', nome, valor: 50, data: '2027-01-11', categoria: '', pago: false, diaConta: 11, estimado: true });
+  const estado = { contas: { seq: 3, importadoEm: Date.parse('2026-12-11T15:00:00Z'), lanc: [item('Agua', 1), item('Loovi', 2), { ...item('Claudio', 3), vencInformado: true }],
+    busca: { agua: { chegou: { venc: '2026-12-07' } } } } };
+  const c = require('./contas').criarContas({ estado, salvarEstado() {} });
+  c.doPainel(new Date(2026, 11, 14));
+  const dia = (nome) => estado.contas.lanc.find((l) => l.nome === nome && l.data.startsWith('2027-01')).data;
+  assert.equal(dia('Agua'), '2027-01-07', 'o dia da última fatura');
+  assert.equal(dia('Loovi'), '2027-01-10', 'sem fatura, dia 10');
+  assert.equal(dia('Claudio'), '2027-01-11', 'o dia que ele informou não muda');
+});

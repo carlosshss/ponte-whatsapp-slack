@@ -547,7 +547,7 @@ function telaProjecao(p) {
 // ---------- Gastos: lista completa, filtros, totais e as pendências do WhatsApp ----------
 const GASTOS_POR_PAGINA = 10;
 const PAGINAS_GASTOS = [10, 25, 50, 100];
-const quandoVence = (x) => (x.semVenc ? 'vencimento não informado' : 'dia ' + diaMes(x.data));
+const quandoVence = (x) => 'dia ' + diaMes(x.data) + (x.vencPadrao ? ' (padrão)' : '');
 const ORIGEM_CONTA = { anterior: 'valor do mês passado até a conta chegar', chegou: 'a conta já chegou', fixa: 'valor fixo', semBanco: 'marcada à mão, ainda não vi no banco', banco: 'visto no banco', anotada: 'anotada à mão', previsto: 'previsto' };
 const rotuloGasto = (c) => (c ? maiuscula(String(c)) : 'Sem categoria');
 const porPaginaGastos = () => { const n = Number(rascunhos.get('gastos-por-pagina')); return PAGINAS_GASTOS.includes(n) ? n : GASTOS_POR_PAGINA; };
@@ -808,10 +808,10 @@ function abaDinheiro(d) {
     if (c.aPagar.length) {
       const hoje = new Date(), iso = hoje.getFullYear()+'-'+doisDigitos(hoje.getMonth()+1)+'-'+doisDigitos(hoje.getDate());
       const linhas=c.aPagar.map(l=>({termo:[l.nome,l.data,ORIGEM[l.origem]].filter(Boolean).join(' '),
-        tipo:l.semVenc?'semdata':l.data<iso?'atrasada':l.data===iso?'hoje':'futura',no:conta(l,'Paguei')}));
+        tipo:l.data<iso?'atrasada':l.data===iso?'hoje':'futura',no:conta(l,'Paguei')}));
       o.push(el('div',{class:'cartao'},el('div',{class:'linha'},el('strong',{},'Total listado em aberto'),el('strong',{},numeroDisponivel(totalConhecido(c.aPagar))?reais(totalConhecido(c.aPagar)):'Não disponível')),
         el('p',{class:'suave'},'Inclui vencimentos próximos; faturas e financiamento podem estar em seções próprias.')),
-        ...filtravel('contas-pagar','Buscar conta',[['','Todos os vencimentos'],['atrasada','Atrasadas'],['hoje','Vencem hoje'],['futura','A vencer'],['semdata','Sem vencimento informado']],linhas,'lista','Nenhuma conta em aberto.','Nenhuma conta corresponde aos filtros.'));
+        ...filtravel('contas-pagar','Buscar conta',[['','Todos os vencimentos'],['atrasada','Atrasadas'],['hoje','Vencem hoje'],['futura','A vencer']],linhas,'lista','Nenhuma conta em aberto.','Nenhuma conta corresponde aos filtros.'));
     }
     else o.push(vazio(c.podeCopiar ? 'Este mês ainda está sem contas.' : 'Nenhuma conta em aberto.'));
     if (c.podeCopiar) o.push(botao('Repetir as contas do mês passado (' + c.podeCopiar + ')', { acao: 'copiarMes' }, { classe: 'on' }));

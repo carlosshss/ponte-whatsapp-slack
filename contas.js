@@ -134,6 +134,33 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   }
 
   /** Repete as contas fixas (mesma série) até o mês que vem, como o app fazia. */
+  const DIA_PADRAO = 10;
+  /** Dia de vencimento que as faturas desta conta mostram: a da mesma competência ou a mais recente. */
+  function diaDaFatura(nome, mes) {
+    const { EMPRESAS } = require('./contas-busca'), k = norm(nome);
+    const chave = Object.keys(EMPRESAS).find((c) => EMPRESAS[c].nome.test(k)), b = chave ? (C.busca || {})[chave] : null;
+    const venc = b?.chegadas?.[mes]?.venc || b?.chegou?.venc
+      || C.lanc.filter((x) => x.tipo === 'despesa' && x.daFatura && norm(x.nome) === k).map((x) => x.data).sort().pop();
+    return venc ? Number(venc.slice(8, 10)) : null;
+  }
+  /** Do mês atual em diante: vale o dia da fatura; conta sem vencimento e sem fatura vence no dia 10. O que ele informou não muda. */
+  function padronizarVencimentos(hoje) {
+    const mes = diaISO(hoje).slice(0, 7); let mudou = false;
+    for (const x of C.lanc) {
+      if (x.tipo !== 'despesa' || x.daFatura || x.vencInformado || x.data.slice(0, 7) < mes) continue;
+      const sem = x.vencPadrao || semVencimento(x);
+      if (!sem && !x.estimado) continue;
+      const doc = diaDaFatura(x.nome, x.data.slice(0, 7));
+      if (!doc && !sem) continue;
+      const [a, m] = x.data.split('-').map(Number), data = dataNoMes(a, m - 1, doc || DIA_PADRAO), dia = doc || DIA_PADRAO;
+      if (x.data === data && x.vencPadrao && !!x.vencDaFatura === !!doc) continue;
+      x.data = data; x.diaConta = dia; if (x.diaFixo) x.diaFixo = dia;
+      x.vencPadrao = true; x.vencDaFatura = !!doc; mudou = true;
+    }
+    if (mudou) salvarEstado();
+    return mudou;
+  }
+
   function gerarFixos(hoje = new Date()) {
     const alvo = dataNoMes(hoje.getFullYear(), hoje.getMonth() + 1, 1).slice(0, 7);
     const ultimo = {};
@@ -150,7 +177,8 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       }
     }
     const repetiu = repetirContas(hoje); if (gerou && !repetiu) salvarEstado();
-    return repetiu || gerou;
+    const acertou = padronizarVencimentos(hoje);
+    return repetiu || gerou || acertou;
   }
 
   // ---------- cartões (lidos do banco, em estado.banco.cartoes) ----------
@@ -197,8 +225,9 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   }
 
   const semVencimento = (x) => {
-    if (x.tipo !== 'despesa' || x.vencInformado || x.daFatura || x.integracao || !x.diaConta || !C.importadoEm) return false;
-    return x.diaConta === Number(diaISO(new Date(C.importadoEm)).slice(8)) && Number(x.data.slice(8)) === x.diaConta;
+    if (x.tipo !== 'despesa' || x.vencInformado || x.daFatura || !C.importadoEm) return false;
+    const imp = Number(diaISO(new Date(C.importadoEm)).slice(8)); // o app antigo gravava o dia da importação quando não havia vencimento
+    return Number(x.data.slice(8)) === imp && (x.diaConta || x.diaFixo || imp) === imp;
   };
   const doMes = (mes) => C.lanc.filter((l) => l.data.slice(0, 7) === mes && !noCartao(l));
   const linha = (l) => `${l.n}. ${l.nome} — ${brl(l.valor)} (dia ${l.data.slice(8)})${l.pago ? ' ✅' : ''}`;
@@ -602,7 +631,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   function doPainel(hoje = new Date()) {
     gerarFixos(hoje);
     const mes = diaISO(hoje).slice(0, 7), ant = dataNoMes(hoje.getFullYear(), hoje.getMonth() - 1, 1).slice(0, 7), l = doMes(mes);
-    const curto = (x) => ({ ...(semVencimento(x) ? { semVenc: true } : {}), n: x.n, nome: x.nome, valor: x.valor, data: x.data, fixo: !!x.fixo, doBanco: !!x.conciliado, previsto: x.previsto || null, origem: origemDe(x), recorrencia: regraDe(x), pago: !!x.pago }), ord = (a, b) => a.data.localeCompare(b.data);
+    const curto = (x) => ({ ...(x.vencPadrao && !x.vencDaFatura && !x.daFatura && !x.vencInformado ? { vencPadrao: true } : {}), n: x.n, nome: x.nome, valor: x.valor, data: x.data, fixo: !!x.fixo, doBanco: !!x.conciliado, previsto: x.previsto || null, origem: origemDe(x), recorrencia: regraDe(x), pago: !!x.pago }), ord = (a, b) => a.data.localeCompare(b.data);
     const soma = (t) => Math.round(l.filter((x) => x.tipo === t).reduce((s, x) => s + x.valor, 0) * 100) / 100;
     const prox = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && x.data.slice(0, 7) > mes && x.data <= diaISO(new Date(hoje.getTime() + 15 * 86400000)));
     const f = Object.values(C.fin || {})[0], k = cartoes();
@@ -687,12 +716,16 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     l.valor = Math.round(v * 100) / 100;
     const dia = Number(data.slice(8));
     // o dia que o dono confirmar vale também para os próximos meses da mesma conta que ainda não tinham vencimento
-    for (const o of C.lanc) {
-      if (o === l || o.tipo !== l.tipo || o.nome !== l.nome || o.pago || o.data.slice(0, 7) <= data.slice(0, 7) || !semVencimento(o)) continue;
-      const [a, m] = o.data.split('-').map(Number);
-      o.data = dataNoMes(a, m - 1, dia); o.diaConta = dia; o.vencInformado = true; if (o.diaFixo) o.diaFixo = dia;
+    // salvar só o valor de uma conta no dia padrão não conta como confirmar o vencimento
+    const confirmou = !(l.vencPadrao && data === l.data);
+    if (confirmou) {
+      for (const o of C.lanc) {
+        if (o === l || o.tipo !== l.tipo || o.nome !== l.nome || o.pago || o.data.slice(0, 7) <= data.slice(0, 7) || !(o.vencPadrao || semVencimento(o))) continue;
+        const [a, m] = o.data.split('-').map(Number);
+        o.data = dataNoMes(a, m - 1, dia); o.diaConta = dia; o.vencInformado = true; o.vencPadrao = undefined; if (o.diaFixo) o.diaFixo = dia;
+      }
+      l.data = data; l.vencInformado = true; l.vencPadrao = undefined; if (l.diaConta) l.diaConta = dia; if (l.diaFixo) l.diaFixo = dia;
     }
-    l.data = data; l.vencInformado = true; if (l.diaConta) l.diaConta = dia; if (l.diaFixo) l.diaFixo = dia;
     salvarEstado();
     return { ok: true, texto: l.nome + ' atualizada.' };
   }
@@ -729,7 +762,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   function nova({ tipo, nome, valor, dia, repete }, hoje = new Date()) {
     const v = num(String(valor || '').replace(/[^\d.,]/g, '')), d = Number(dia);
     if (!nome || !v || !Number.isInteger(d) || d < 1 || d > 31) return { ok: false, texto: 'Preencha o nome, o valor e o dia (1 a 31).' };
-    const l = { id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, tipo: tipo === 'entrada' ? 'entrada' : 'despesa', nome: String(nome).slice(0, 60), valor: v, data: dataNoMes(hoje.getFullYear(), hoje.getMonth(), d), categoria: '', pago: false, serieId: repete ? 's' + Date.now().toString(36) + C.seq : null, diaFixo: repete ? d : null, fixo: !!repete };
+    const l = { id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, tipo: tipo === 'entrada' ? 'entrada' : 'despesa', nome: String(nome).slice(0, 60), valor: v, data: dataNoMes(hoje.getFullYear(), hoje.getMonth(), d), categoria: '', pago: false, vencInformado: true, serieId: repete ? 's' + Date.now().toString(36) + C.seq : null, diaFixo: repete ? d : null, fixo: !!repete };
     C.lanc.push(l); if (repete) gerarFixos(hoje); salvarEstado();
     return { ok: true, texto: `${l.nome}: ${brl(v)}, dia ${d}${repete ? ', todo mês' : ''}.` };
   }
@@ -769,7 +802,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       const valor = num(m[3]), d = Number(m[4]);
       if (!valor || d < 1 || d > 31) return 'Formato: *nova conta luz 150 dia 10* (vale todo mês).';
       const hoje = new Date(), data = dataNoMes(hoje.getFullYear(), hoje.getMonth(), d);
-      const l = { id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, tipo: m[1] === 'conta' ? 'despesa' : 'entrada', nome: m[2].slice(0, 60), valor, data, categoria: '', pago: false, serieId: 's' + Date.now().toString(36) + C.seq, diaFixo: d, fixo: true };
+      const l = { id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, tipo: m[1] === 'conta' ? 'despesa' : 'entrada', nome: m[2].slice(0, 60), valor, data, categoria: '', pago: false, serieId: 's' + Date.now().toString(36) + C.seq, diaFixo: d, fixo: true, vencInformado: true };
       C.lanc.push(l); gerarFixos(); salvarEstado();
       return `✅ ${l.tipo === 'despesa' ? 'Conta' : 'Entrada'} nº ${l.n}: ${l.nome}, ${brl(valor)}, todo dia ${d}. Para desfazer: *apagar conta ${l.n}*.`;
     }
