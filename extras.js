@@ -385,6 +385,23 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     }
     if (/^(gastos|gastos do mes)$/.test(t)) return resumoGastosMes() + '\n' + textoGastos().split('\n').filter((l) => /de R\$/.test(l)).join('\n');
     if (t === 'estoque iniciar') { for (const [n, mn] of ESTOQUE_PADRAO) X.estoque[n] = X.estoque[n] || { qtd: null, min: mn }; salvarEstado(); return '🧺 Criei a lista básica. Diga as quantidades: *estoque tapioca 2*, *estoque cafe 1*...\n' + textoEstoque(); }
+    { // "põe arroz, feijão e ketchup na lista de compras" / "lista add arroz; feijão" → entram na lista da Casa (estoque marcado como acabou)
+      const ml = /^\s*lista(?: de compras)?\s*(?:add|adiciona|adicionar|\+|:)\s*([\s\S]+)$/i.exec(bruto) || /^\s*(?:p[oõ]e[nm]?|coloca[mn]?|bota[mn]?|adiciona[mn]?|anota[mn]?|inclu[ií][mn]?)\s+([\s\S]+?)\s+na\s+lista(?:\s+de\s+compras)?\b/i.exec(bruto);
+      if (ml) {
+        const itens = ml[1].split(/\s*(?:;|,|\n|\s+e\s+)\s*/).map((x) => x.replace(/\s+/g, ' ').replace(/[.!]+$/, '').trim()).filter((x) => x.length >= 2 && x.length <= 60).slice(0, 40);
+        if (itens.length) {
+          const entrou = [], jaTinha = [], semLugar = [];
+          for (const it of itens) {
+            const ja = Object.keys(X.estoque).find((k) => norm1(k) === norm1(it));
+            if (ja && estadoDe(X.estoque[ja]) === 'acabou') { jaTinha.push(it); continue; }
+            if (marcarEstoque(it, 'acabou', { criar: true })) entrou.push(it); else semLugar.push(it);
+          }
+          return '🧺 ' + (entrou.length ? 'Coloquei ' + entrou.length + ' item(ns) na lista de compras: ' + entrou.join(', ') + '.' : 'Nada novo entrou na lista de compras.')
+            + (jaTinha.length ? '\nJá estavam na lista: ' + jaTinha.join(', ') + '.' : '') + (semLugar.length ? '\n⚠️ Sem espaço (limite de 80 itens da casa): ' + semLugar.join(', ') + '.' : '')
+            + '\nVocê vê tudo no painel, em Casa. Para o mais barato: *mais barato amazon ' + itens.slice(0, 3).join('; ') + '...*' + (/amazon/i.test(bruto) ? '\n(Não pesquisei na Amazon neste comando; peça "mais barato amazon ..." com os itens.)' : '');
+        }
+      }
+    }
     if (/^(estoque|lista de compras)$/.test(t)) return textoEstoque();
     if ((m = t.match(/^estoque\s+(.+?)\s+(\d+)$/))) { const k = achaItem(m[1]) || m[1]; X.estoque[k] = X.estoque[k] || { qtd: null, min: 1 }; X.estoque[k].qtd = Number(m[2]); delete X.estoque[k].estado; salvarEstado(); return `🧺 ${k}: ${m[2]}.` + (X.estoque[k].qtd <= X.estoque[k].min ? ' ⚠️ no mínimo, vou lembrar de repor.' : ''); }
     if ((m = t.match(/^(?:usei|acabou)\s+(.+?)(?:\s+(\d+))?$/))) { const k = achaItem(m[1]); if (!k) return null; const e = X.estoque[k]; e.qtd = Math.max(0, (e.qtd == null ? 1 : e.qtd) - (m[2] ? Number(m[2]) : (t.startsWith('acabou') ? (e.qtd || 1) : 1))); delete e.estado; salvarEstado(); return `🧺 ${k}: ${e.qtd}.` + (e.qtd <= e.min ? ' ⚠️ hora de repor.' : ''); }

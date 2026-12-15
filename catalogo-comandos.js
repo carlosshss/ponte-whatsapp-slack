@@ -10,6 +10,7 @@ const TEXTO = `DINHEIRO: balanço | saldo | extrato | assinaturas | mês a mês 
 AGENDA: agenda | resumo do dia | o que vence hoje | agendar CONTATO QUANDO MENSAGEM (manda na hora marcada) | apaga N (tira da agenda) | local N ENDEREÇO | aniversário NOME DD/MM | prazo NOME DD/MM anual | prazo NOME DD/MM mensal (repete todo mês e avisa antes: use para "todo dia 10 pagar a luz", ex.: prazo pagar a luz 10/01 mensal) | manutenção NOME a cada N meses | reclamação EMPRESA em N dias | protocolos | protocolos EMPRESA | não perturbe 22-7 | não perturbe desligar
 SAÚDE: tomei | não tomei | remédio | teve hoje | bebi VALOR | água | água ligar | água pausar | água das 8 às 20 | água a cada 60 min | meta água VALOR | calorias | calorias ontem | refeições | desfaz refeição | meta calorias VALOR
 MEMÓRIA: memorizar TEXTO (guarda um fato duradouro: preferência, correção, regra da casa; use quando o dono corrigir você ou disser "sempre/nunca/na verdade") | memória (lista o que já guardou)
+LISTA DE COMPRAS DA CASA: lista add ITEM; ITEM; ITEM (põe na lista de compras da casa, que aparece no painel; use SEMPRE que o dono disser "põe/coloca/anota ... na lista de compras", nunca o cofre) | lista de compras (mostra). Pedido "põe X, Y na lista de compras E pesquisa o mais barato na Amazon" = DUAS ações: comando "lista add X; Y" + comando "mais barato amazon X; Y" (até 20 itens; sem mexer no carrinho).
 COMPRAS (carrinho da Amazon: NÃO existe comando para tirar item nem finalizar compra por mensagem; se ele pedir, diga isso com franqueza e mande o link https://www.amazon.com.br/gp/cart/view.html para ele mexer lá; nunca use o comando "carrinho" para isso): estoque | estoque ITEM N | usei ITEM | acabou ITEM | mínimo ITEM N | produtos | produto N NOME | busca produto N | tira produto N | carrinho | mais barato amazon ITEM; ITEM (acha o mais barato, frete grátis primeiro, e traz o link) | carrinho amazon ITEM; ITEM (põe de verdade no carrinho da Amazon e traz o link do carrinho; nunca compra; use medidas como 1kg, 500g, 2l) | compara PRODUTO | ofertas PRODUTO | histórico BUSCA | vigia LINK PREÇO | vigias | tira vigia N | rastreia CÓDIGO NOME | encomendas | entregue N
 EMPRESAS E CONVERSAS: contatos | pedidos ativos | cobra EMPRESA | reabre EMPRESA | grupos
 CORTE: corte | corte horários | corte barbeiro NOME | corte serviço NOME
@@ -30,6 +31,7 @@ const CONFIRMAR = rx([
 ]);
 
 const LIVRE = rx([
+  'lista(?: de compras)?(?: add| adiciona| adicionar|\\+|:) .{2,800}',
   'memoriza(?:r)? .{6,400}|memoria',
   'balanco|saldo|extrato|assinaturas|mes a mes|livre|energia|boletos|gastos(?: hoje| ontem)?|combustivel|sem explicacao|contas|a pagar|contas copiar mes|relatorio|uso',
   `gastei ${V} [a-z0-9 ]{2,40}`, `abasteci ${V}(?: [\\d,]+ ?l)?`, `me pagaram ${V} do combustivel`, `limite [a-z ]{2,30} ${V}`,
@@ -41,7 +43,7 @@ const LIVRE = rx([
   'tomei|nao tomei|remedio|teve (?:hoje|ontem|\\d{1,2}/\\d{1,2})', `bebi(?: ${N})?`, 'agua(?: ligar| pausar| das \\d{1,2} as \\d{1,2}| a cada \\d{1,3} min)?',
   `meta (?:agua|calorias) ${N}`, 'calorias(?: ontem)?|refeicoes|desfaz (?:refeicao|copo)',
   `estoque(?: [a-z0-9 ]{2,40} ${N})?`, '(?:usei|acabou) [a-z0-9 ]{2,40}', `minimo [a-z0-9 ]{2,40} ${N}`,
-  `produtos|produto ${N} .{2,80}|busca produto ${N}|carrinho|vigias|encomendas`, '(?:mais barato|carrinho) amazon:? .{2,300}', '(?:compara|comparar lojas|ofertas|historico) .{2,80}', 'ofertas',
+  `produtos|produto ${N} .{2,80}|busca produto ${N}|carrinho|vigias|encomendas`, '(?:mais barato|carrinho) amazon:? .{2,900}', '(?:compara|comparar lojas|ofertas|historico) .{2,80}', 'ofertas',
   `vigia https://\\S{4,300} ${V}`, 'rastreia [a-z0-9]{8,30}(?: .{1,60})?', `entregue ${N}`,
   'contatos|pedidos ativos|grupos', 'corte(?: horarios| barbeiro [a-z ]{2,30}| servico [a-z+ ]{2,30})?',
   `pesquisas|pesquisa ${N} (?:cancelar|retomar|reenviar)`, 'emails',
