@@ -218,6 +218,11 @@ function criarEmail({ estado, salvarEstado, google = () => null, redigir = null,
   /** Devolve a resposta (texto) ou null se a frase não é de e-mail. origem = de onde veio o pedido (para os botões). */
   async function comando(bruto, origem = null) {
     let orig = String(bruto || '').trim().replace(/[?!.]+$/, '').trim();
+    // áudio: "abre o email um", "responde o email dois dizendo..." (nunca para os comandos de envio)
+    if (!/\b(?:enviar|envia|envie|mandar|manda|mande)\b/i.test(orig)) {
+      const NUMS = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, 'três': 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10 };
+      orig = orig.replace(/\b(e-?mails?)\s+(um|uma|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez)\b/gi, (_t, e, n) => e + ' ' + NUMS[n.toLowerCase()]);
+    }
     let s = simples(orig);
     const educado = s.match(/^(?:(?:oi|ola|ei|por favor|pf|pfv|agora|entao)[,!]?\s+)*(?:(?:voce |vc )?(?:pode|consegue|poderia)\s+|(?:eu )?(?:quero|preciso) (?:que (?:voce |vc )?)?)?/);
     if (educado && educado[0]) { orig = orig.slice(educado[0].length); s = s.slice(educado[0].length); }

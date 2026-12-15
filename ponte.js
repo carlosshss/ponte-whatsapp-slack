@@ -633,6 +633,18 @@ function iniciarServidorLocal() {
         .then(() => responder(200, { ok: true })).catch((e) => responder(500, { erro: e.message }));
       return;
     }
+    if (url.pathname === '/teste-foto-avisos' && req.method === 'POST') {
+      // TESTE (pedido do dono, 15/12): manda uma FOTO com legenda PELO NÚMERO DO DONO para o número de avisos (só esse destino; só .jpg/.png de ../ponte-work/voz-teste).
+      const alvo = avisos && avisos.numeroAvisos && avisos.numeroAvisos();
+      const nome = path.basename(url.searchParams.get('arquivo') || '');
+      const caminho = path.join(BASE, '..', 'ponte-work', 'voz-teste', nome);
+      if (!alvo || !waPronto) return responder(503, { erro: 'número de avisos ou WhatsApp indisponível' });
+      if (!/\.(jpe?g|png)$/i.test(nome) || !fs.existsSync(caminho)) return responder(404, { erro: 'foto não encontrada em ponte-work/voz-teste' });
+      const { MessageMedia } = require('whatsapp-web.js');
+      wa.sendMessage(alvo + '@c.us', new MessageMedia(/png$/i.test(nome) ? 'image/png' : 'image/jpeg', fs.readFileSync(caminho).toString('base64'), nome), { caption: String(url.searchParams.get('legenda') || '').slice(0, 300) })
+        .then(() => responder(200, { ok: true })).catch((e) => responder(500, { erro: e.message }));
+      return;
+    }
     if (url.pathname === '/teste-foto') {
       // processa uma foto que o dono já mandou no grupo "Meu" (n = posição entre as imagens, 0 = a mais recente) e responde no grupo
       const g = agente && agente.grupo();
