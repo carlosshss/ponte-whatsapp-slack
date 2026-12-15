@@ -824,3 +824,6 @@ html, body { overflow-x: clip; }
   .topo-interno { flex-wrap: wrap; gap: 8px; }
   .acoes-topo { min-width: 0; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
 }
+
+/* cartões que filtram a própria tela */
+button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-area[aria-pressed="true"]{border-color:var(--ok);box-shadow:inset 0 0 0 1px var(--ok)}

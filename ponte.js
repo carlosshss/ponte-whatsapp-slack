@@ -2274,6 +2274,31 @@ async function iniciarSlack() {
     tarefas: () => (limitadorTarefas ? limitadorTarefas.estado() : null),
   });
   let ultimaConexao = { em: 0, itens: [] };
+  // Testes de verdade, só de leitura (o do número de avisos manda uma mensagem para o próprio dono).
+  const TESTES = {
+    'WhatsApp principal': async () => { if (!waPronto) throw new Error('desconectado'); await wa.getChats(); },
+    'WhatsApp de avisos': async () => { if (!avisos?.pronto() || !(await avisos.direto('Teste pelo painel: o número de avisos está funcionando.'))) throw new Error('desconectado'); },
+    Gmail: async () => { await google.emails('newer_than:2d', 1); },
+    Pluggy: async () => { if (!financas.pluggyOk()) throw new Error('não configurado'); await financas.saldos(); },
+    DeepSeek: async () => { await ia.deepseek([{ role: 'user', content: 'responda apenas: ok' }], { continuacoes: 0, timeoutMs: 40000 }); },
+  };
+  const motivoDoTeste = (e) => {
+    const t = String(e?.message || e);
+    if (/invalid_grant|revoked|expired|recusa|401|403/i.test(t)) return 'o serviço recusou a autorização';
+    if (/fetch failed|ENOTFOUND|ECONN|timeout|tempo/i.test(t)) return 'sem conexão com o serviço';
+    if (/desconectado/.test(t)) return 'está desconectado';
+    if (/não configurado|Aguardando|configur/i.test(t)) return 'ainda não está configurado';
+    return 'o serviço não respondeu como esperado';
+  };
+  async function testarIntegracao(nome) {
+    if (!TESTES[nome]) return null;
+    const antes = estado.testesIntegracao?.[nome], em = Date.now();
+    let r;
+    try { await Promise.race([TESTES[nome](), new Promise((_, falha) => setTimeout(() => falha(new Error('timeout')), 45000).unref())]); r = { ok: true, em, sucesso: em }; }
+    catch (e) { log(`! teste de integração ${nome}: ${e.message}`); r = { ok: false, em, erro: motivoDoTeste(e), sucesso: antes?.sucesso || null }; }
+    (estado.testesIntegracao ||= {})[nome] = r; salvarEstado(); ultimaConexao.em = 0;
+    return r;
+  }
   function integracoes() {
     if (Date.now() - ultimaConexao.em < 10000) return ultimaConexao.itens;
     const banc = estado.banco?.leituras || {};
@@ -2304,6 +2329,7 @@ async function iniciarSlack() {
         capacidade: 'Texto por API', em: m.deepseek.ultimoOk || null, falhou: m.deepseek.pausaAte > Date.now() },
       ...compras.capacidades(),
     ];
+    for (const i of itens) { if (TESTES[i.nome]) { i.testavel = true; i.teste = estado.testesIntegracao?.[i.nome] || null; } }
     ultimaConexao = { em: Date.now(), itens };
     return itens;
   }
@@ -2328,7 +2354,7 @@ async function iniciarSlack() {
     if (remotoPainel && Number(cfg.painel?.porta || 3998) !== 3998) throw Error('Modo remoto autorizado apenas na porta 3998.');
     require('./painel').criarPainel({
       remoto: remotoPainel,
-      agentes, rotinas: rotinas.listar, diagnostico: diagnostico.ler, aparelho: medidor.aoVivo, filaPublicacao: publicacao, integracoes, statusEstado,
+      agentes, rotinas: rotinas.listar, diagnostico: diagnostico.ler, aparelho: medidor.aoVivo, filaPublicacao: publicacao, integracoes, testarIntegracao, statusEstado,
       base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista: () => (melhorias ? melhorias.lista() : []),
       aoMelhoria: (acao, id, texto) => (melhorias ? melhorias.peloPainel(acao, id, texto) : null),
       aoReiniciar: () => { log('Reinício pedido no painel'); return reiniciarSeguro('pedido no painel', (t) => agente.avisarNoGrupo(t)); },
