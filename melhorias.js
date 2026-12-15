@@ -405,7 +405,7 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
         if (tocados.some(f=>!nova[f])) throw new Error('A alteração removeu arquivos; não posso publicar exclusões por este fluxo.');
         mudou = tocados.filter((f) => !PROIBIDOS.has(path.basename(f)));
         if (tocados.length > mudou.length) { item.estado = 'falhou'; item.resumo = 'a alteração tentou editar arquivos protegidos'; salvarEstado(); return falhou(item, item.resumo); }
-        if (!mudou.length) { item.estado = 'falhou'; item.resumo = 'não mudou nenhum arquivo'; salvarEstado(); return falhou(item, 'não consegui mudar nada'); }
+        if (!mudou.length) { item.estado = 'falhou'; item.resumo = 'Não mudou nenhum arquivo'; salvarEstado(); return falhou(item, 'não consegui mudar nada'); }
         checks = 'sintaxe ok'; testes = 'não rodei'; let pedido = '';
         for (const f of mudou.filter((x) => x.endsWith('.js'))) {
           const r = await rodar(process.execPath, ['--check', f], cop, 30000);

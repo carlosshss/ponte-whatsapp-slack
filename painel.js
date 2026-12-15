@@ -179,7 +179,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     let nomes = {};
     try { nomes = (financas && financas.nomes && financas.nomes()) || {}; } catch { /* sem nomes: o par entre contas usa só valor e prazo */ }
     const { lancamentos, avisos } = livro.consolidar({ trs: c && Array.isArray(c.trs) ? c.trs : [], gastos: (estado.extras && estado.extras.gastos) || [], meus: nomes.meus || [], nossos: nomes.nossos || [] });
-    const doPeriodo = livro.filtrar(lancamentos, { de: p.de, ate: p.ate, q: p.q, conta: p.conta, cartao: p.cartao, estab: p.estab, categoria: p.categoria, fonte: p.fonte, classe: p.classe });
+    const doPeriodo = livro.filtrar(lancamentos, { ids: p.id ? new Set([String(p.id).slice(0, 120)]) : undefined, de: p.de, ate: p.ate, q: p.q, conta: p.conta, cartao: p.cartao, estab: p.estab, categoria: p.categoria, fonte: p.fonte, classe: p.classe });
     const resumo = livro.resumir(doPeriodo);
     const so = livro.idsDoIndicador(resumo, p.indicador);
     const filtrados = so ? doPeriodo.filter((x) => so.has(x.id)) : doPeriodo.filter((x) => x.fora !== 'duplicada');
@@ -291,7 +291,11 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
   /** Entrega de avisos com os eventos repetidos agrupados (P1/M15). A caixa original não muda. */
   function entregaComGrupos() {
     const e = entregaAvisos();
-    return e ? { ...e, grupos: require('./notificacoes-agrupar').agruparEventos(e.historico) } : e;
+    if (!e) return e;
+    // mensagens de teste (rajada do Claude, "Teste de aviso da ponte") ficam guardadas, mas não contam como avisos reais
+    const { agruparEventos, ehAvisoDeTeste } = require('./notificacoes-agrupar'), todos = Array.isArray(e.historico) ? e.historico : [];
+    const validos = todos.filter((i) => !ehAvisoDeTeste(i));
+    return { ...e, historico: validos, testes: todos.filter(ehAvisoDeTeste).map((i) => ({ id: i.id, em: i.em, texto: String(i.texto || '').slice(0, 300) })), grupos: agruparEventos(validos) };
   }
   function tarefasPainel(dia = casa?.dados()) {
     return require('./tarefas-central').enriquecer(require('./painel-trabalho').tarefasDoEstado(estado, melhoriasLista(), { dia, conversas: conversasPainel(), encomendas: encomendasPainel() }));
@@ -305,7 +309,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
   function buscarPainel(p) {
     const q = String(p.q || '').trim().slice(0, 80);
     if (q.length < 2) return { resultados: [], total: 0 };
-    const avisos = (entregaAvisos()?.historico || []).map((i) => ({
+    const avisos = (entregaAvisos()?.historico || []).filter((i) => !require('./notificacoes-agrupar').ehAvisoDeTeste(i)).map((i) => ({
       ...i, tipos: (i.tipos || []).map((chave) => tiposAvisos[chave] || chave),
     }));
     const dia = casa?.dados();
