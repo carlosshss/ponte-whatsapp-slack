@@ -223,12 +223,19 @@ function criarEmail({ estado, salvarEstado, google = () => null, redigir = null,
       const NUMS = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, 'três': 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10 };
       orig = orig.replace(/\b(e-?mails?)\s+(um|uma|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez)\b/gi, (_t, e, n) => e + ' ' + NUMS[n.toLowerCase()]);
     }
+    // "abre o primeiro email" / "o segundo e-mail" (áudio)
+    if (!/\b(?:enviar|envia|envie|mandar|manda|mande)\b/i.test(orig)) {
+      const ORD = { primeiro: 1, primeira: 1, segundo: 2, segunda: 2, terceiro: 3, terceira: 3, quarto: 4, quarta: 4, quinto: 5, quinta: 5 };
+      orig = orig.replace(/\b(primeir[oa]|segund[oa]|terceir[oa]|quart[oa]|quint[oa])\s+(e-?mail)\b/gi, (_t, o, e) => e + ' ' + ORD[o.toLowerCase()]);
+    }
     let s = simples(orig);
     const educado = s.match(/^(?:(?:oi|ola|ei|por favor|pf|pfv|agora|entao)[,!]?\s+)*(?:(?:voce |vc )?(?:pode|consegue|poderia)\s+|(?:eu )?(?:quero|preciso) (?:que (?:voce |vc )?)?)?/);
     if (educado && educado[0]) { orig = orig.slice(educado[0].length); s = s.slice(educado[0].length); }
     const parte = (m, i) => (m.indices[i] ? orig.slice(...m.indices[i]).trim() : '');
     const casa = (rx) => new RegExp(rx, 'd').exec(s);
     const temEmail = new RegExp(`\\b${EM}\\b`).test(s);
+    // "abre o email" sem número: abre o único da lista; com vários, pergunta qual
+    if (casa(`^(?:abre|abrir|le|ler|mostra|mostrar) (?:o |um )?${EM}$`)) return E.lista.length === 1 ? abrir(1) : E.lista.length ? `📧 Qual deles? Diga o número (1 a ${E.lista.length}), ex.: *abrir email 1*.` : '📧 Não tem e-mail na lista. Procure primeiro, ex.: *email da unifique*.';
     let m;
 
     if (casa(`^(?:ajuda (?:do |de |com |sobre )?${EM}|${EM} ajuda)$`)) return AJUDA;

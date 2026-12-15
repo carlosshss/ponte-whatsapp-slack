@@ -370,6 +370,9 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
       }
       salvarEstado(); return `🏷️ Gasto nº ${g.id} (${brl(g.valor)}) agora é de *${g.cat}*.${mais ? ` Mudei também ${mais === 1 ? 'outra compra' : `outras ${mais} compras`} nessa loja.` : ''}`;
     }
+    // áudio: "gastei 23 e 50 na farmácia" = 23,50; "gastei 20 e 13,50 ..." é ambíguo → pergunta em vez de anotar 20 em "e"
+    if (/^gastei\s/.test(t)) t = t.replace(/^(gastei\s+(?:r\$\s*)?\d{1,5}) e (\d{2})(?![\d,.])/, '$1,$2');
+    if (/^gastei\s+(?:r\$\s*)?\d[\d.,]*\s+e\s+\d/.test(t)) return '🤔 Não entendi o valor. Diga de novo, por exemplo: *gastei 23,50 farmácia*.';
     if ((m = t.match(/^gastei\s+(?:r\$\s*)?(\d[\d.,]*)(?:\s+(?:reais|real|conto|contos))?$/))) {
       const g = adicionarGasto(num(m[1]), 'outros', '');
       perguntar(`${brl(g.valor)}: em que foi?`, ['Mercado', 'Combustível', 'Carro', 'Saúde', 'Gatos', 'Construção', 'Outros'].map((k) => `Gasto ${g.id}: ${k}`)).catch(() => false);
