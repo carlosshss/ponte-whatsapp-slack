@@ -58,9 +58,10 @@ function lerQuando(t, agora = new Date()) {
     temHora = relativo = !m[2].startsWith('dia');
     s = s.slice(m[0].length); achou = true;
   }
-  if (!temHora && (m = s.match(/^(?:as\s+|às\s+)?(\d{1,2})(?::|h)(\d{2})?\s*(?:h\b|horas?\b)?\s*/))) {
-    if (Number(m[1]) > 23 || Number(m[2] || 0) > 59) return null;
-    data.setHours(Number(m[1]), Number(m[2] || 0), 0, 0); temHora = true; s = s.slice(m[0].length); achou = true;
+  if (!temHora && (m = s.match(/^(?:as\s+|às\s+)?(\d{1,2})(?:(?::|h)(\d{2})?\s*(?:h\b|horas?\b)?|\s+horas?\b|\s+e\s+(meia)\b)\s*/) || s.match(/^(?:as|às)\s+(\d{1,2})()()(?=\s+[a-zà-ú])\s*/))) {
+    const min = m[3] ? 30 : Number(m[2] || 0); // 9h, 9:30, "às 9 horas", "9 e meia", "às 9" (áudio); número sozinho só vale depois de "às"
+    if (Number(m[1]) > 23 || min > 59) return null;
+    data.setHours(Number(m[1]), min, 0, 0); temHora = true; s = s.slice(m[0].length); achou = true;
   }
   if (!achou || !Number.isFinite(data.getTime())) return null;
   if (!temHora) data.setHours(9, 0, 0, 0);

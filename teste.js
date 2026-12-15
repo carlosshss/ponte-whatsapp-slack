@@ -2468,7 +2468,7 @@ test('intencoes: frases do dia a dia viram o comando certo e o resto não é toc
     'quanto gastei esse mês?': 'gastos', 'Quanto eu gastei hoje': 'gastos', 'me mostra os gastos': 'gastos', 'qual meu saldo': 'saldo', 'quanto tenho na conta': 'saldo',
     'o que tenho pra pagar': 'a pagar', 'o que vence essa semana': 'a pagar', 'como estão as melhorias?': 'melhorias', 'quais melhorias eu pedi': 'melhorias',
     'o que está pendente': 'status', 'o que eu preciso decidir': 'status', 'como estão as pesquisas': 'pesquisas', 'meus compromissos': 'agenda',
-    'o que tenho marcado hoje': 'agenda', 'quanta água eu bebi hoje': 'agua', 'quantas calorias eu comi hoje': 'calorias', 'por favor me mostra o extrato': 'extrato',
+    'o que tenho marcado hoje': 'agenda', 'o que tenho de compromisso amanhã': 'agenda', 'o que tenho na agenda hoje': 'agenda', 'quanta água eu bebi hoje': 'agua', 'quantas calorias eu comi hoje': 'calorias', 'por favor me mostra o extrato': 'extrato',
     'oi, quanto gastei esse mês por favor': 'gastos', 'como está meu dinheiro': 'balanco', 'me manda o saldo': 'saldo', 'minhas assinaturas': 'assinaturas',
   };
   for (const [frase, cmd] of Object.entries(casos)) {
@@ -5458,6 +5458,15 @@ test('lembrete: "apaga N" tira também o evento do Google Agenda e avisa quando 
   const z = lembretesDeTeste(new Date(2027, 2, 9, 16, 0), { criarEvento: async () => ({ id: 'g3', link: 'L' }) });
   await z.c.comando('lembra amanha 15h dentista');
   assert.match(await z.c.comando('apaga 1'), /continua na sua agenda do Google/);
+});
+
+test('lembrete falado: "às 9 horas", "9 e meia" e "às 9" viram horário e não ficam no texto', async () => {
+  const x = lembretesDeTeste(new Date(2027, 2, 9, 7, 0));
+  assert.match(await x.c.comando('lembra amanha as 9 horas de ligar para o contador'), /10\/03(?:\/2027)? 09:00 — de ligar para o contador/);
+  assert.match(await x.c.comando('lembra amanha 9 e meia ligar pro banco'), /10\/03(?:\/2027)? 09:30 — ligar pro banco/);
+  assert.match(await x.c.comando('lembra amanha as 15 pagar o boleto'), /10\/03(?:\/2027)? 15:00 — pagar o boleto/);
+  assert.match(await x.c.comando('lembra amanha 9h dentista'), /09:00 — dentista/);
+  assert.match(await x.c.comando('lembra amanha 3 pessoas para o jantar'), /10\/03(?:\/2027)? — 3 pessoas para o jantar/, 'número sem "às" nem "horas" continua sendo texto');
 });
 
 test('lembrete: mudar o dia leva o evento do Google junto, recusa horário que já passou e sem botões vai por texto', async () => {

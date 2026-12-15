@@ -74,7 +74,7 @@ function interpretar(texto,ultimoTipo=null) {
   if (/^(?:(?:qual|quais)(?: (?:sao|e))? )?(?:os |meus )?(?:proximos )?compromissos$/.test(t) || /^minha agenda$/.test(t)) return {tipo:'agenda',periodo:'nos proximos 7 dias'};
   const regras=[
     ['gastos',new RegExp('^(?:quanto (?:eu )?(?:ja )?gastei|(?:meus |os )?gastos|quanto foi (?:o )?gasto|quanto (?:eu )?desembolsei) (?:de (?=hoje|ontem|anteontem))?'+P+'$')],
-    ['agenda',new RegExp('^(?:o que (?:eu )?tenho (?:marcado|agendado|pra fazer|para fazer)|(?:minha )?agenda|(?:(?:quais sao|quais) )?(?:meus |os )?(?:compromissos|lembretes)|o que (?:tem|ha) marcado) (?:de (?=hoje|ontem|anteontem|amanha))?'+P+'$')],
+    ['agenda',new RegExp('^(?:o que (?:eu )?tenho (?:marcado|agendado|pra fazer|para fazer|de compromissos?|na agenda)|(?:minha )?agenda|(?:(?:quais sao|quais) )?(?:meus |os )?(?:compromissos|lembretes)|o que (?:tem|ha) marcado) (?:de (?=hoje|ontem|anteontem|amanha))?'+P+'$')],
     ['contas',new RegExp('^(?:o que (?:eu )?(?:tenho|devo|falta|preciso) (?:pra|para|de) pagar|o que vence|(?:contas|boletos|faturas) (?:a pagar|pra pagar|para pagar|pendentes|em aberto|que vencem)|(?:tem|ha) (?:alguma )?contas?(?: (?:pra pagar|a pagar|vencendo))?) '+P+'$')]
   ];
   for(const [tipo,re] of regras) { const m=t.replace(/^e /,'').match(re); if(m)return {tipo,periodo:m[1]}; }
