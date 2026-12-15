@@ -73,10 +73,12 @@ function interpretar(texto,ultimoTipo=null) {
   if (/^(?:(?:qual|quais)(?: (?:foi|foram|sao|e))? )?(?:os |meus )?(?:ultimos gastos|gastos recentes)$/.test(t)) return {tipo:'gastos',periodo:'recentes'};
   if (/^(?:(?:qual|quais)(?: (?:sao|e))? )?(?:os |meus )?(?:proximos )?compromissos$/.test(t) || /^minha agenda$/.test(t)) return {tipo:'agenda',periodo:'nos proximos 7 dias'};
   const regras=[
-    ['gastos',new RegExp('^(?:quanto (?:eu )?(?:ja )?gastei|(?:meus |os )?gastos|quanto foi (?:o )?gasto|quanto (?:eu )?desembolsei) (?:de (?=hoje|ontem|anteontem))?'+P+'$')],
+    ['gastos',new RegExp('^(?:quanto (?:eu )?(?:ja )?gastei|(?:meus |os )?gastos|quanto foi (?:o )?gasto|quanto (?:eu )?desembolsei) (?:(?:de|do|da) (?=hoje|ontem|anteontem|mes passado|semana passada|essa semana|esta semana))?'+P+'$')],
     ['agenda',new RegExp('^(?:o que (?:eu )?tenho (?:marcado|agendado|pra fazer|para fazer|de compromissos?|na agenda)|(?:minha )?agenda|(?:(?:quais sao|quais) )?(?:meus |os )?(?:compromissos|lembretes)|o que (?:tem|ha) marcado) (?:de (?=hoje|ontem|anteontem|amanha))?'+P+'$')],
     ['contas',new RegExp('^(?:o que (?:eu )?(?:tenho|devo|falta|preciso) (?:pra|para|de) pagar|o que vence|(?:contas|boletos|faturas) (?:a pagar|pra pagar|para pagar|pendentes|em aberto|que vencem)|(?:tem|ha) (?:alguma )?contas?(?: (?:pra pagar|a pagar|vencendo))?) '+P+'$')]
   ];
+  { const mc=t.replace(/^e /,'').match(new RegExp('^(?:quanto (?:eu )?(?:ja )?(?:gastei|desembolsei)|(?:meus |os )?gastos) (?:com|em|no|na|de|do|da) (?:o |a |os |as )?([a-z]+?)(?: '+P+')?$'));
+    if (mc && !/^(?:hoje|ontem|anteontem|mes|semana|quinzena|dia|esse|essa|esta|este|restante|ate)$/.test(mc[1])) return {tipo:'gastos',periodo:mc[2]||'esse mes',categoria:mc[1]}; }
   for(const [tipo,re] of regras) { const m=t.replace(/^e /,'').match(re); if(m)return {tipo,periodo:m[1]}; }
   if (/^(?:quanto (?:eu )?(?:posso|consigo|da pra|da para) gastar(?: restante do mes)?|quanto (?:me )?sobra (?:no|este|esse) mes|quanto (?:eu )?tenho livre)$/.test(t)) return { tipo: 'livre' };
   if (/^(?:o que (?:esta |ta )?faltando (?:em casa|na casa|aqui em casa)|o que falta (?:em|na) casa|o que (?:preciso|tenho que) (?:repor|comprar) (?:pra|para) casa|lista de (?:compras|reposicao))$/.test(t)) return { tipo: 'reposicao' };
@@ -274,7 +276,7 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
     const dica = (itens) => origem && itens.length ? '\nEscreva *mais detalhes* para ver os registros.' : '';
     if(c.tipo==='gastos') {
       const semData=l.filter(g=>!g||!dataValida(g.dia)).length;
-      const registros=l.filter(g=>g&&dataValida(g.dia)&&g.dia>=p.de&&g.dia<=p.ate);
+      const registros=l.filter(g=>g&&dataValida(g.dia)&&g.dia>=p.de&&g.dia<=p.ate&&(!c.categoria||limpar([g.cat,g.estab,g.desc].filter(Boolean).join(' ')).includes(c.categoria)));
       const itens=registros.filter(g=>centavos(g.valor)!==null);
       const ausentes=registros.length-itens.length;
       guardar([...registros].sort((a, b) => String(b.dia).localeCompare(String(a.dia))).map(g => {
@@ -290,7 +292,7 @@ function criarConsultas({ gastos, agenda, contas, estoque, livre, agora = () => 
       const top=[...cats].sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,v])=>'• '+k+': '+dinheiro(v/100));
       const parcial=ausentes>0||semData>0;
       const resumo=parcial&&!itens.length?'Total indisponível':(parcial?'Subtotal conhecido: ':'')+dinheiro(total/100)+' em '+itens.length+' lançamento(s).';
-      return '*Gastos registrados — '+intervalo+'*\n'+resumo+(top.length?'\n'+top.join('\n'):!parcial?'\nNenhum gasto registrado nesse período.':'')+
+      return '*Gastos registrados'+(c.categoria?' ('+c.categoria+')':'')+' — '+intervalo+'*\n'+resumo+(top.length?'\n'+top.join('\n'):!parcial?'\nNenhum gasto registrado nesse período.':'')+
         (ausentes?'\n'+ausentes+' registro(s) sem valor válido; não incluídos no total.':'')+
         (semData?'\n'+semData+' registro(s) sem data válida; não foi possível determinar se pertencem ao período.':'')+'\n_Registro consolidado disponível; não é todo o extrato bancário._'+dica(registros);
     }

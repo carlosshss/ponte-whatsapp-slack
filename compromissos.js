@@ -58,14 +58,27 @@ function lerQuando(t, agora = new Date()) {
     temHora = relativo = !m[2].startsWith('dia');
     s = s.slice(m[0].length); achou = true;
   }
-  if (!temHora && (m = s.match(/^(?:as\s+|às\s+)?(\d{1,2})(?:(?::|h)(\d{2})?\s*(?:h\b|horas?\b)?|\s+horas?\b|\s+e\s+(meia)\b)\s*/) || s.match(/^(?:as|às)\s+(\d{1,2})()()(?=\s+[a-zà-ú])\s*/))) {
-    const min = m[3] ? 30 : Number(m[2] || 0); // 9h, 9:30, "às 9 horas", "9 e meia", "às 9" (áudio); número sozinho só vale depois de "às"
-    if (Number(m[1]) > 23 || min > 59) return null;
-    data.setHours(Number(m[1]), min, 0, 0); temHora = true; s = s.slice(m[0].length); achou = true;
+  // horário: no começo ("9h", "9:30", "às 9 horas", "9 e meia", "a 7h15") ou no fim do texto depois de "às" ("ligar pro dentista às 8 e meia da manhã"); "da tarde/noite" soma 12h
+  const HORA_RE = '(\\d{1,2})(?:(?::|h)(\\d{2})?\\s*(?:h\\b|horas?\\b)?|\\s+horas?\\b|\\s+e\\s+(meia|quinze|trinta|quarenta e cinco|\\d{2})\\b|(?=\\s+da\\s+(?:manha|tarde|noite)\\b))(?:\\s+da\\s+(manha|tarde|noite))?';
+  const pegarHora = (g) => {
+    let h = Number(g[1]); const min = g[3] ? ({ meia: 30, quinze: 15, trinta: 30, 'quarenta e cinco': 45 }[g[3]] ?? Number(g[3])) : Number(g[2] || 0);
+    if (g[4] && /^(tarde|noite)$/.test(g[4]) && h < 12) h += 12;
+    if (h > 23 || min > 59) return false;
+    data.setHours(h, min, 0, 0); temHora = true; return true;
+  };
+  let periodo = null, cortaFim = 0;
+  if (achou && (m = s.match(/^de\s+(manha|tarde|noite)\b\s*/))) { periodo = m[1]; s = s.slice(m[0].length); } // "amanhã de manhã/de tarde ..."
+  if (!temHora && (m = s.match(new RegExp('^(?:(?:as|às|a)\\s+)?' + HORA_RE + '\\s*')) || s.match(/^(?:as|às)\s+(\d{1,2})(?=\s+[a-zà-ú])()()()\s*/))) {
+    if (!pegarHora(m)) return null;
+    s = s.slice(m[0].length); achou = true;
   }
+  if (!temHora && achou && (m = s.match(new RegExp('\\s(?:as|às)\\s+' + HORA_RE + '\\s*$')) || s.match(/\s(?:as|às)\s+(\d{1,2})()()()\s*$/))) {
+    if (pegarHora(m)) { cortaFim = s.length - m.index; s = s.slice(0, m.index); }
+  }
+  if (!temHora && (periodo === 'tarde' || periodo === 'noite')) { data.setHours(periodo === 'tarde' ? 15 : 20, 0, 0, 0); temHora = true; }
   if (!achou || !Number.isFinite(data.getTime())) return null;
   if (!temHora) data.setHours(9, 0, 0, 0);
-  return { data, temHora, relativo, resto: s.trim() };
+  return { data, temHora, relativo, resto: s.trim(), cortaFim };
 }
 
 function linkAgenda(titulo, data) {
@@ -121,7 +134,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     if (!quando?.temHora || !quando.resto || quando.data.getTime() <= relogio() || quando.resto.length > 1500) {
       return 'Informe data, horário futuro e texto. Exemplo: *agendar loja amanhã 15:00 Olá!*';
     }
-    const mensagem = bruto.slice(-quando.resto.length);
+    const mensagem = bruto.slice(bruto.length - quando.resto.length - (quando.cortaFim || 0), bruto.length - (quando.cortaFim || 0));
     const acao = { tipo: 'agendada', quando: quando.data.toISOString(), temHora: true, para, texto: mensagem };
     const p = agendaAutorizada.solicitar(origem, acao, { descricao: 'Agendar mensagem para ' + para, revisao });
     return 'Agendamento para *' + para + '* em ' + br(quando.data) + ' às ' + hm(quando.data) + '.\n' + mensagem +
@@ -503,7 +516,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     const intacto = original.slice(inicio[0].length);
     const hoje = new Date(relogio());
     let q = lerQuando(corpo, hoje);
-    let assunto = q?.resto ? intacto.slice(intacto.length - q.resto.length).replace(/^de\s+/i, '') : '';
+    let assunto = q?.resto ? intacto.slice(intacto.length - q.resto.length - (q.cortaFim || 0), intacto.length - (q.cortaFim || 0)).replace(/^de\s+/i, '') : '';
     if (!q) {
       const sufixo = /\s+(hoje|amanha|depois de amanha|(?:na |no )?(?:proxim[oa] )?(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:-feira)?|dia \d{1,2}\/\d{1,2}(?:\/\d{4})?|em \d+\s*(?:min|minutos|h|horas|dias?))(?:\s+(?:as\s+)?\d{1,2}(?::\d{2}|h\d{0,2}))?$/.exec(corpo);
       if (!sufixo) return null;
@@ -617,12 +630,12 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     if (!/\b(\d+|um|uma|duas|meia)\s*(h|hrs?|horas?|min|minutos?|dias?)\b.{0,12}\bantes\b/.test(t) && (m = t.match(/^(?:lembra|lembrar|me lembra|lembrete)\s+(?:de\s+)?(.+)$/))) {
       const q = lerQuando(m[1], new Date(relogio()));
       if (!q || !q.resto) return null;
-      return criarLembrete(original.slice(t.length - q.resto.length), q);
+      return criarLembrete(original.slice(t.length - q.resto.length - (q.cortaFim || 0), t.length - (q.cortaFim || 0)).replace(/^de\s+/i, ''), q);
     }
     if ((m = t.match(/^agendar\s+(?:para\s+)?(\S+)\s+(.+)$/))) {
       const q = lerQuando(m[2]);
       if (!q || !q.resto) return null;
-      const resto = original.slice(t.length - q.resto.length);
+      const resto = original.slice(t.length - q.resto.length - (q.cortaFim || 0), t.length - (q.cortaFim || 0));
       const it = novo({ tipo: 'agendada', quando: q.data.toISOString(), temHora: true, para: m[1], texto: resto });
       return `📤 Agendado (nº ${it.id}) para ${m[1]} em ${br(q.data)} ${hm(q.data)}: "${resto}". Sai na hora marcada.`;
     }

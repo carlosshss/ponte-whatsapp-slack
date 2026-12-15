@@ -5473,10 +5473,17 @@ test('consulta falada: "o que tenho de compromisso hoje/amanhã" e "o que tenho 
 
 test('lembrete falado: "às 9 horas", "9 e meia" e "às 9" viram horário e não ficam no texto', async () => {
   const x = lembretesDeTeste(new Date(2027, 2, 9, 7, 0));
-  assert.match(await x.c.comando('lembra amanha as 9 horas de ligar para o contador'), /10\/03(?:\/2027)? 09:00 — de ligar para o contador/);
+  assert.match(await x.c.comando('lembra amanha as 9 horas de ligar para o contador'), /10\/03(?:\/2027)? 09:00 — ligar para o contador/);
   assert.match(await x.c.comando('lembra amanha 9 e meia ligar pro banco'), /10\/03(?:\/2027)? 09:30 — ligar pro banco/);
   assert.match(await x.c.comando('lembra amanha as 15 pagar o boleto'), /10\/03(?:\/2027)? 15:00 — pagar o boleto/);
   assert.match(await x.c.comando('lembra amanha 9h dentista'), /09:00 — dentista/);
+  // pedidos falados bagunçados: a hora no fim da frase, "de manhã/tarde/noite", "a 7h15" (como o Whisper escreve "às")
+  assert.match(await x.c.comando('lembra depois de amanha ligar pro dentista as 8 e meia da manha'), /11\/03(?:\/2027)? 08:30 — ligar pro dentista$/m);
+  assert.match(await x.c.comando('lembra amanha de manha comprar pao'), /10\/03(?:\/2027)? — comprar pao/);
+  assert.match(await x.c.comando('lembra amanha de tarde buscar o filho'), /10\/03(?:\/2027)? 15:00 — buscar o filho/);
+  assert.match(await x.c.comando('lembra amanha as 7 da noite regar as plantas'), /10\/03(?:\/2027)? 19:00 — regar as plantas/);
+  assert.match(await x.c.comando('lembra segunda a 7h15 levar o lixo'), /07:15 — levar o lixo/);
+  assert.match(await x.c.comando('lembra amanha pagar o boleto as 18'), /10\/03(?:\/2027)? 18:00 — pagar o boleto$/m);
   assert.match(await x.c.comando('lembra amanha 3 pessoas para o jantar'), /10\/03(?:\/2027)? — 3 pessoas para o jantar/, 'número sem "às" nem "horas" continua sendo texto');
 });
 
@@ -6603,6 +6610,13 @@ test('P0 W01: consulta de gastos respeita período e complemento só na mesma co
   assert.match(c.consultar('e ontem?','a'),/25,00/);
   assert.equal(c.consultar('e ontem?','b'),null);
   assert.equal(interpretar('paguei a conta hoje'),null);
+  // pedidos falados: categoria e mês passado ("quanto gastei com mercado no mês passado")
+  const m=criarConsultas({agora:()=>new Date(2026,11,13,12),gastos:()=>[{dia:'2026-11-20',cat:'mercado',valor:40},{dia:'2026-11-21',cat:'mercado',valor:10},{dia:'2026-11-22',cat:'combustivel',valor:200},{dia:'2026-12-05',cat:'mercado',valor:7}]});
+  assert.match(m.consultar('quanto gastei com mercado no mes passado','a'),/Gastos registrados \(mercado\) — 01\/11\/2026 a 30\/11\/2026[\s\S]*50,00 em 2/);
+  assert.match(m.consultar('gastos de combustivel no mes passado','b'),/\(combustivel\)[\s\S]*200,00 em 1/);
+  assert.match(m.consultar('quanto gastei com mercado esse mes','c'),/7,00 em 1/);
+  assert.match(m.consultar('gastos do mes passado','d'),/250,00 em 3/);
+  assert.equal(interpretar('quanto gastei hoje').categoria,undefined);
 });
 
 
