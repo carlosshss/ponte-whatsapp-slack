@@ -213,7 +213,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       }),
       grupos: lojas, total, cenarios: semPreco ? [] : cenariosDePagamento(lojas), disponivel: Number.isFinite(livre?.livre) ? Math.round(livre.livre * 100) : null,
       leituraSaldo: livre?.leituras?.saldo?.validaEm || null,
-      capacidade: capacidades().map(l=>({...l,sincronizacaoHomologada:!!require('./marketplaces/lojas').LOJAS[l.id]?.homologado,edicaoHomologada:edicaoDisponivel(l.id),sincronizacaoPendente:['executando','indeterminado'].includes(c.sincronizacoesExternas?.[l.id]?.situacao)})),
+      capacidade: capacidades().map(l=>({...l,sincronizacaoHomologada:!!require('./marketplaces/lojas').LOJAS[l.id]?.homologado,edicaoHomologada:edicaoDisponivel(l.id),cupomHomologado:!!(require('./marketplaces/lojas').LOJAS[l.id]?.homologado&&require('./marketplaces/lojas').LOJAS[l.id]?.cuponsHomologados&&require('./marketplaces/lojas').LOJAS[l.id]?.condicoesHomologadas&&require('./marketplaces/cupons').validarAplicacao(require('./marketplaces/lojas').LOJAS[l.id]?.aplicarCupom)),sincronizacaoPendente:['executando','indeterminado'].includes(c.sincronizacoesExternas?.[l.id]?.situacao)})),
     };
   }
 
