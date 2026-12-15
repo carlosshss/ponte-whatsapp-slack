@@ -3,14 +3,16 @@
 // o arquivo de candidato local é exclusivamente de diagnóstico.
 const I=require('./inventario'),C=require('./condicoes'),P=require('./pedidos'),U=require('./cupons');
 const {LOJAS}=require('./lojas');
+const {candidatos,limparPerfil}=require('./perfis-p3');
 const sel=v=>typeof v==='string'&&v.trim()&&v.length<=300;
 function auditar(loja,perfil={}){
   if(!Object.hasOwn(LOJAS,loja))return null;
+  perfil=limparPerfil(perfil||{});
   const cfg=LOJAS[loja];
   const valido={
     inventario:I.validarContrato(perfil.inventario),
     anuncio:I.validarContratoAnuncio(perfil.anuncioExato),
-    adicao:(I.validarContratoAnuncio(perfil.anuncioExato)||sel(perfil.varianteAnuncio))&&sel(perfil.adicionarExato?.seletor)&&['Adicionar ao carrinho','Adicionar ao Carrinho','Add to Cart'].includes(perfil.adicionarExato?.rotulo),
+    adicao:sel(perfil.quantidadeAnuncio)&&(I.validarContratoAnuncio(perfil.anuncioExato)||sel(perfil.varianteAnuncio))&&sel(perfil.adicionarExato?.seletor)&&['Adicionar ao carrinho','Adicionar ao Carrinho','Add to Cart'].includes(perfil.adicionarExato?.rotulo),
     edicao:sel(perfil.edicaoCarrinho?.quantidade?.seletor)&&sel(perfil.edicaoCarrinho?.remover?.seletor)&&/^(Excluir|Remover|Apagar|Delete|Remove)(?: item| produto)?$/i.test(perfil.edicaoCarrinho?.remover?.rotulo||''),
     condicoes:C.validarContratoResumo(perfil.condicoesCarrinho),
     destino:sel(perfil.condicoesCarrinho?.cepDestino),
@@ -20,16 +22,17 @@ function auditar(loja,perfil={}){
     pedidos:P.validarContrato(perfil.contratoPedidos)
   };
   return {loja,seletorConhecido:cfg.passos.itensCarrinho,contratos:Object.fromEntries(Object.entries(valido).map(([k,v])=>[k,!!v])),
-    faltam:Object.keys(valido).filter(k=>!valido[k]),homologado:false,nota:'Validação estrutural, não prova de correspondência com o DOM real.'};
+    faltam:Object.keys(valido).filter(k=>!valido[k]),candidatos:candidatos(loja),homologado:false,nota:'Validação estrutural, não prova de correspondência com o DOM real.'};
 }
 function modelo(loja){
   if(!Object.hasOwn(LOJAS,loja))throw Error('Loja inválida');
   // Campos nulos são deliberados: não inventar seletores nem ativar gates.
   const campos=(...nomes)=>Object.fromEntries(nomes.map(n=>[n,null]));
   return {
-    inventario:{linha:LOJAS[loja].passos.itensCarrinho,...campos('vazio','link','vendedor','variante','quantidade','preco'),precoFormato:'brl'},
+    inventario:{linha:candidatos(loja).linha,...campos('vazio','link','vendedor','variante','quantidade','preco'),precoFormato:'brl'},
     anuncioExato:{...campos('vendedor','variante','preco','disponibilidade'),precoFormato:'brl',disponiveis:[]},
     adicionarExato:{seletor:null,rotulo:null},
+    quantidadeAnuncio:candidatos(loja).quantidadeAnuncio,
     edicaoCarrinho:{quantidade:{seletor:null},remover:{seletor:null,rotulo:null}},
     condicoesCarrinho:campos('subtotal','frete','taxas','desconto','cashback','total','cupom','cepDestino','pixTotal','cartaoTotal','parceladoTotal','parcelas'),
     freteAnuncio:campos('formulario','cep','botao','rotulo','destino','resultado','valor','prazo'),
