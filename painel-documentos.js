@@ -13,6 +13,14 @@ function categorizarDocumento(titulo,formato,tipo){
   for(const [c,re] of CATEGORIAS_DOC)if(re.test(texto))return c;
   return tipo==='nota'?'nota-fiscal':tipo==='relatorio'?'relatorio':'outros';
 }
+/** Documento que chegou sem nome: o começo do que a ponte leu (sem números longos) e o dia. */
+function nomeDoLido(resumo,formato,quando){
+  const dia=Number.isFinite(quando)?', '+new Date(quando).toLocaleDateString('pt-BR').slice(0,5):'';
+  let t=semNumeros(curto(resumo,300)).replace(/^(este |esse |trata-se de |é |e )?(um |uma |o |a )?/i,'').split(/(?<=[.;])\s|:\s/)[0].replace(/[.;,]+$/,'');
+  if(t.length>60)t=t.slice(0,60).replace(/\s+\S*$/,'')+'…';
+  if(!t)return (String(formato).startsWith('image/')?'Imagem':'Documento')+' sem nome'+dia;
+  return t.charAt(0).toUpperCase()+t.slice(1)+dia;
+}
 function criarCatalogo({base,estado}){
   let cache={chave:null,itens:[],situacao:'ausente'};
   function lerCache(){
@@ -26,7 +34,7 @@ function criarCatalogo({base,estado}){
       const vistos=new Map(),itens=[],originais=new Map();
       for(const i of Object.values(dados).sort((a,b)=>String(b?.lidoEm||'').localeCompare(String(a?.lidoEm||'')))){
         if(!i||typeof i!=='object')continue;
-        const data=curto(i.lidoEm,40),formato=curto(i.tipo,60),quando=Date.parse(data),nome=curto(i.arquivo)||('Documento sem nome'+(Number.isFinite(quando)?', lido em '+new Date(quando).toLocaleDateString('pt-BR'):''));
+        const data=curto(i.lidoEm,40),formato=curto(i.tipo,60),quando=Date.parse(data),nome=curto(i.arquivo)||nomeDoLido(i.resumo,formato,quando);
         const porHash=/^[a-f0-9]{64}$/.test(i.hash);
         const k=porHash ? i.hash : JSON.stringify([nome,data,formato]);
         // repetido: o registro mais recente continua sendo o único da lista e passa a dizer quantas cópias já chegaram

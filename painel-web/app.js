@@ -276,7 +276,7 @@ function grupoPendencia(p) {
   const tipos = p.acoes.map((a) => a.corpo?.acao || a.aba);
   if (p.icone === '🔴' || tipos.includes('robo')) return 'Prioridade';
   if (p.icone === '🧾' || p.icone === '💳' || tipos.some((t) => ['pagar', 'copiarMes', 'dinheiro', 'contaNossa'].includes(t))) return 'Dinheiro';
-  if (tipos.includes('melhorias')) return 'Melhorias';
+  if (tipos.includes('melhorias')) return 'Pedidos';
   if (p.icone === '🏷️' || tipos.some((t) => ['estoque', 'casa', 'procurarNome', 'procurarTudo'].includes(t))) return 'Casa';
   return 'Outros avisos';
 }
@@ -324,7 +324,7 @@ function abaHoje(d, parte, id) {
     if (a.aba) return atalho(a.destino || destino(a), a.rotulo, classe);
     return botao(a.rotulo, a.corpo, { classe: i ? '' : 'on', depois: a.depois === 'casa' ? 'casa/precos' : a.depois });
   };
-  const grupos = new Map(['Prioridade', 'Dinheiro', 'Casa', 'Melhorias', 'Outros avisos'].map((titulo) => [titulo, []]));
+  const grupos = new Map(['Prioridade', 'Dinheiro', 'Casa', 'Pedidos', 'Outros avisos'].map((titulo) => [titulo, []]));
   for (const p of d.hoje) grupos.get(grupoPendencia(p)).push(p);
   const pendencias = secao('pendencias', 'Precisa de você', n ? [...grupos].filter(([, itens]) => itens.length).map(([titulo, itens]) =>
     el('div', { class: 'grupo-hoje' }, el('h3', {}, titulo, el('span', { class: 'suave' }, itens.length)),
@@ -3060,7 +3060,10 @@ function carregarExtrato(forcar = false) {
   if (!forcar && extratoPainel.consulta === consulta && extratoPainel.situacao === 'pronto' && Date.now() - extratoPainel.em < 60000) return Promise.resolve();
   const token = csrf;
   const r = api('/api/financeiro?' + consulta).then((dados) => {
-    if (csrf === token && requisicaoExtrato === r) extratoPainel = { situacao: 'pronto', dados, consulta, em: Date.now() };
+    if (csrf === token && requisicaoExtrato === r) {
+      extratoPainel = { situacao: 'pronto', dados, consulta, em: dados.carregando ? 0 : Date.now() };
+      if (dados.carregando) setTimeout(() => { if (csrf === token && destinoAtual()[1] === 'extrato') carregarExtrato(true); }, 4000);
+    }
   }).catch((e) => {
     if (csrf !== token || requisicaoExtrato !== r) return;
     if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
@@ -3111,7 +3114,7 @@ function linhaExtrato(x) {
 }
 function abaExtrato() {
   const e = extratoPainel, j = e.dados;
-  if (!j) {
+  if (!j || j.carregando) {
     return e.situacao === 'erro'
       ? el('div', { class: 'estado-vazio' }, el('p', {}, 'Não consegui carregar o extrato.'), el('button', { type: 'button', onclick: () => carregarExtrato(true) }, 'Tentar novamente'))
       : el('p', { class: 'estado-vazio', role: 'status' }, 'Carregando o extrato…');

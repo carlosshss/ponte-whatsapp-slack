@@ -1274,3 +1274,13 @@ test('P3 R11: busca ao vivo pelo WhatsApp entende o pedido em linguagem natural 
   assert.equal(chamadas.sort().join(','), 'amazon,mercadoLivre,shopee');
   assert.equal(await c.comandoAoVivo('x', 'Pesquisa ketchup Heinz nas três lojas', null), null, 'sem origem não abre navegador');
 });
+
+test('documentos sem nome ganham nome pelo que foi lido, sem números longos', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'nome-'));
+  fs.writeFileSync(path.join(base, 'documentos.json'), JSON.stringify({ m1: { arquivo: '', tipo: 'image/jpeg', resumo: 'Um comprovante de pagamento do CPF 123.456.789-00. Valor pago.', lidoEm: '2026-12-10T12:00:00Z' } }));
+  const item = require('./painel-documentos').criarCatalogo({ base, estado: {} }).listar().itens.find((i) => i.tipo === 'leitura');
+  assert.match(item.titulo, /^Comprovante de pagamento do CPF •••, 10\/12$/);
+  assert.equal(item.categoria, 'comprovante');
+  fs.rmSync(base, { recursive: true, force: true });
+});

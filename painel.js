@@ -182,6 +182,7 @@ function criarPainel({ base, estado, salvarEstado, log, opcoes, extras, mercado,
     const futuras = livro.parcelasFuturas(lancamentos, { hoje }).slice(0, 60);
     return {
       geradoEm: Date.now(), moeda: 'BRL', unidade: 'centavos',
+      carregando: !!(financas && financas.pluggyOk && financas.pluggyOk()) && !c && !cacheBanco.motivo,
       fontes: { extrato: { ...extrato, conectado: !!(financas && financas.pluggyOk && financas.pluggyOk()), lancamentos: lancamentos.filter((x) => x.fonte === 'banco' || x.fonte === 'cartao').length },
         gastos: { estado: gastosAnotados ? 'real' : 'desconhecido', lancamentos: gastosAnotados } },
       resumo: {
