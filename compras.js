@@ -448,11 +448,11 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const atual=dados(),escopo=cesta.escopoCesta(atual.itens,codigo);
     if(!origem?.startsWith('painel:')||!['amazon','mercadoLivre','shopee'].includes(loja)||!escopo||!nav?.lerCondicoesCarrinho||sincronizando.has(loja)||['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao)||inspecoes.has(origem)||inspecoes.size>=3)
       return {ok:false,texto:'Informe o CEP e selecione ofertas no carrinho antes de comparar.'};
-    inspecoes.add(origem);
+    inspecoes.add(origem);sincronizando.add(loja);
     try{
       const r=await nav.lerCondicoesCarrinho(loja,{cep:codigo,paraComparacao:true});
       const novo=dados();
-      if(sincronizando.has(loja)||['executando','indeterminado'].includes(novo.sincronizacoesExternas?.[loja]?.situacao)||novo.revisao!==atual.revisao||cesta.escopoCesta(novo.itens,codigo)!==escopo)return {ok:false,texto:'O carrinho mudou durante a consulta.'};
+      if(['executando','indeterminado'].includes(novo.sincronizacoesExternas?.[loja]?.situacao)||novo.revisao!==atual.revisao||cesta.escopoCesta(novo.itens,codigo)!==escopo)return {ok:false,texto:'O carrinho mudou durante a consulta.'};
       const itensCotados=r?.homologado===true&&r.destinoConfirmado===true?cesta.subconjunto(atual.itens,r.linhas,loja,ofertasDaOrigem(origem).filter(o=>recente(o))):null;
       const equivalente=!!itensCotados&&itensCotados.length===atual.itens.length;
       for(const [k,v] of cestasP3)if(v.expira<=agora())cestasP3.delete(k);
@@ -467,7 +467,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       const distribuicao=cesta.otimizarCestas(atual.itens,cotacoes,{escopo,agora:agora()});
       return {ok:true,loja,equivalente,...resultado,distribuicao,texto:equivalente?'Cesta e destino conferidos.':itensCotados?'Subconjunto cotado; será combinado com as outras lojas.':'A loja não confirmou produtos equivalentes para este destino.'};
     }catch{return {ok:false,texto:'Não consegui comparar a cesta.'};}
-    finally{inspecoes.delete(origem);}
+    finally{inspecoes.delete(origem);sincronizando.delete(loja);}
   }
 
   // Checkout assistido: nenhuma ação de pagamento; revalidação imediatamente antes de entregar o link.
