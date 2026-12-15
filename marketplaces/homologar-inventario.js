@@ -9,7 +9,15 @@ async function main(args=process.argv.slice(2)){
   const [base,loja,...opcoes]=args;
   const arquivos=opcoes.filter(a=>a!=='--detalhes');
   if(!base||!Object.hasOwn(LOJAS,loja)||arquivos.length>1)throw Error('Uso: BASE amazon|mercadoLivre|shopee [contrato.json] [--detalhes]');
-  const spec=arquivos.length?JSON.parse(fs.readFileSync(arquivos[0],'utf8')):null;
+  const arquivo=arquivos.length?JSON.parse(fs.readFileSync(arquivos[0],'utf8')):null;
+  // Aceita o perfil completo ou o contrato de inventário legado.
+  const perfil=arquivo&&Object.hasOwn(arquivo,'inventario')?arquivo:arquivo?{inventario:arquivo}:null;
+  const spec=perfil?.inventario||null;
+  if(perfil){
+    const auditoria=require('./contratos-p3').auditar(loja,perfil);
+    console.log(JSON.stringify({auditoria},null,2));
+    if(spec&&!auditoria.contratos.inventario)return 3;
+  }
   const nav=criarNavegador({base:path.resolve(base),lancar:lancarPuppeteer()});
   const sessao=await nav.verificarSessao(loja);
   if(sessao.estado!=='autenticado_verificado'){
