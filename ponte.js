@@ -1989,7 +1989,21 @@ async function iniciarSlack() {
       } catch (e) { log(`! avisos direto: ${e.message}`); }
     },
     // voto numa enquete de aviso: vira o mesmo comando digitado
-    aoVotar: async (opcao, idEnquete, quem) => {
+    aoVotar: async (opcao, idEnquete, quem, info) => {
+      // Toques nos menus também passam pelo Claude (pedido do dono, 15/12: "Os toques nos menus o claude roteia também").
+      // O toque é ordem explícita do dono: a função executada é a mesma do caminho exato; sem IA, só o caminho exato.
+      const exato = () => toqueExato(opcao, idEnquete, quem);
+      if (cfg.avisosClaudePrimeiro === false || !agente?.toqueLivre || !statusEstado().gravavel) return exato();
+      return agente.toqueLivre({ opcao, titulo: info?.titulo, opcoes: info?.opcoes, comando: comandoConhecido(opcao) }, exato);
+      function comandoConhecido(o) { // só informativo para o Claude: o comando digitado que a opção equivale
+        const op = u.normalizarOpcao(o); let m;
+        if ((m = op.match(/^saida (\d+) (.+)$/))) return `explico ${m[1]} ${m[2].replace('comida fora', 'comida').replace('estudo trabalho', 'estudo')}`;
+        if ((m = op.match(/^gasto (\d+) (.+)$/))) return `categoria ${m[1]} ${m[2]}`;
+        if ((m = op.match(/^vigiar item (\d)$/))) return `vigiar ${m[1]}`;
+        try { const c = require('./email').comandoDoToque(o) || require('./empresas').comandoDoToque(o); if (c) return c; } catch { /* só informativo */ }
+        return { 'tomei': 'tomei', 'nao tomei': 'nao tomei', 'bebi 250 ml': 'bebi 250', 'bebi 500 ml': 'bebi 500', 'cancelar corte': 'corte cancelar' }[op] || null;
+      }
+      async function toqueExato(opcao, idEnquete, quem) {
       if (!statusEstado().gravavel) return 'A gravação de dados está indisponível. Confira o diagnóstico no painel.';
       if (menu) { const rt = await menu.tocar(opcao, idEnquete, quem); if (rt) { acompanhamento?.registrar(rt); return rt; } } // telas do menu (menu.js)
       const lb = compromissos ? compromissos.tocar(opcao, idEnquete) : null; // aviso de lembrete: Já fiz, Mudar o dia ou Cancelar
@@ -2022,6 +2036,7 @@ async function iniciarSlack() {
       const mapa = { 'tomei': 'tomei', 'nao tomei': 'nao tomei', 'bebi 250 ml': 'bebi 250', 'bebi 500 ml': 'bebi 500' };
       const cmd = mapa[u.normalizarOpcao(opcao)];
       return cmd ? comandoGrupoTeste(cmd) : null;
+      }
     },
     // mensagens do dono para o número de avisos: calorias (foto, áudio, texto), produto no mercado e comandos
     aoReceber: async function receberAviso(msg, responderDireto) {
@@ -2035,6 +2050,29 @@ async function iniciarSlack() {
       }
       if (msg.isForwarded || msg._data?.isForwarded) {
         return 'Recebi o encaminhamento. Para pedir uma ação, escreva o pedido em uma nova mensagem e cite o encaminhamento como referência.';
+      }
+      // Claude primeiro também para arquivos e tipos sem texto (pedido do dono, 15/12): foto, documento, vídeo,
+      // figurinha, localização... O Claude lê o conteúdo e escolhe a função do robô; a legenda antiga vira reserva.
+      const claudePrimeiro = cfg.avisosClaudePrimeiro !== false && cfg.avisosOperacoes !== false && !!agente?.receberAnexoLivre;
+      if (claudePrimeiro && require('./anexo-livre').COM_ARQUIVO.has(msg.type)) {
+        // funções do robô que o Claude pode usar com o arquivo (as mesmas das legendas nota/produto/comi/amazon)
+        const usarAnexo = (uso, texto, m, autorizado) => uso === 'nota' ? mercado.registrarNota(m, texto, autorizado)
+          : uso === 'produto' ? mercado.registrarFoto(m, texto, autorizado)
+          : uso === 'refeicao' ? bemestar.registrarFoto(m, texto, autorizado)
+          // Amazon: vale a legenda do dono (só ela decide "carrinho"); nunca finaliza compra
+          : uso === 'amazon' && compras?.amazonDaFoto ? compras.amazonDaFoto(m, corpo, responderDireto.origemPesquisa || 'meu:foto', autorizado)
+          : 'Essa função não está disponível agora. Nada foi feito com o arquivo.';
+        agente.receberAnexoLivre(msg, responderDireto, usarAnexo).catch(async () => {
+          await responderDireto('Não consegui concluir o tratamento do arquivo. Confira *pedidos whatsapp* antes de repetir.').catch(() => {});
+        });
+        return null;
+      }
+      if (claudePrimeiro && !['chat', 'ptt', 'audio', 'vcard', 'multi_vcard'].includes(msg.type)) {
+        const AL = require('./anexo-livre');
+        agente.pedidoLivre(AL.pedidoSemArquivo(msg), responderDireto, responderDireto.origemPesquisa, responderDireto.arquivo, responderDireto.origemPesquisa, responderDireto.autorizado, null, msg.id?._serialized || null).catch(async () => {
+          await responderDireto('⚠️ Recebi sua ' + AL.nomeDoTipo(msg.type) + ', mas não consegui processar. Tente de novo ou escreva o pedido.').catch(() => {});
+        });
+        return null;
       }
       if (cfg.avisosOperacoes !== false && agente && ['image','document'].includes(msg.type)) {
         const pedido = require('./anexos-diretos').interpretarLegenda(corpo);
