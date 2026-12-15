@@ -470,7 +470,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   }
 
   // Checkout assistido: nenhuma ação de pagamento; revalidação imediatamente antes de entregar o link.
-  async function prepararCheckoutConferido(id,loja,origem,origemValida=()=>false) {
+  async function prepararCheckoutConferido(id,loja,origem,origemValida=()=>false,cep=null) {
     const p=revisaoParaSincronizar(id,origem,loja);
     const cfg=require('./marketplaces/lojas').LOJAS[loja];
     if(!p||!cfg?.homologado||!nav?.lerCarrinho||!origemValida()||sincronizando.has(loja)||
@@ -481,9 +481,17 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       const leitura=await nav.lerCarrinho(loja);
       const plano=sincronizacao.planejar(p,loja,leitura);
       if(!plano.ok||plano.faltantes.length)return {ok:false,texto:'O carrinho externo não corresponde à revisão.'};
+      let condicoes=null,pagamentos=null,destinoConfirmado=false;
+      if(nav.lerCondicoesCarrinho){
+        const r=await nav.lerCondicoesCarrinho(loja,{cep,incluirInventario:true});
+        const I=require('./marketplaces/inventario');
+        if(r?.homologado===true&&I.assinaturaLinhas(r.linhas)===I.assinaturaLinhas(leitura.linhas)){
+          condicoes=r.resumo;pagamentos=r.pagamentos||null;destinoConfirmado=r.destinoConfirmado===true;
+        }
+      }
       if(!origemValida()||revisaoParaSincronizar(id,origem,loja)!==p)return {ok:false,texto:'A autorização mudou.'};
-      return {ok:true,situacao:'checkout_assistido',loja,link:cfg.carrinho,
-        texto:'Carrinho conferido. Abra o site, confirme endereço, frete, descontos e pagamento. Nenhuma compra foi efetuada.'};
+      return {ok:true,situacao:'checkout_assistido',loja,link:cfg.carrinho,condicoes,pagamentos,destinoConfirmado,
+        texto:'Carrinho conferido. Confira endereço completo, frete, descontos, parcelas e pagamento no site. Nenhuma compra foi efetuada.'};
     }catch{return {ok:false,texto:'Não foi possível conferir o carrinho externo.'};}
     finally{sincronizando.delete(loja);}
   }
