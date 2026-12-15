@@ -818,10 +818,12 @@ function abaDinheiro(d) {
         ln('Reservas / aplicações', v.guardado),
         el('p',{class:'suave'},'Podem estar vinculadas ao limite do cartão; não são saldo livre em conta.'),
         ln('Total em contas e reservas', bruto),
-        ln('Compromissos considerados', compromissos)),
+        // com o detalhamento, o total descontado é o mesmo de "O que falta pagar": não repete aqui
+        detalhe ? null : ln('Compromissos considerados', compromissos)),
       el('div',{class:'dinheiro-sobra'},
         el('div',{class:'suave'}, semReserva !== null && semReserva < 0 ? 'Falta em conta para os compromissos' : 'Sobra em conta, sem tocar nas reservas'),
         el('strong',{class:'g' + (semReserva > 0 ? ' entra' : semReserva < 0 ? ' sai' : '')}, mostrar(semReserva)),
+        detalhe && Array.isArray(c?.aPagar) ? el('p',{class:'suave'},'Saldo em conta menos o total de "O que falta pagar".') : null,
         numeroDisponivel(v.livre) && v.livre !== semReserva ? el('p',{class:'suave'},'Contando as reservas: ' + reais(v.livre) + ' (não é dinheiro liberado para saque).') : null),
       dobra('dinheiro-composicao','Ver contas, faturas e parcelas descontadas',composicao)));
   }
@@ -3209,17 +3211,22 @@ function fontesFinanceiras(d) {
     fonteFinanceira('Cartões e faturas',d.dia?.contas?.cartoes?.leituras?.faturas || l.faturas || lb.faturas),
     !b.conectado ? el('p',{class:'aviso'},'Integração bancária indisponível. Os registros locais podem continuar visíveis.') : null);
 }
-function indicadoresFinanceiros(d) {
+// Blocos menores da Visão geral. Com o cartão do saldo na tela (comCartoes), saldo, reservas, contas e faturas já estão
+// nele e em "O que falta pagar"; o resultado do mês já está em "Como o mês fecha" quando ele mostra a sobra. Não repete.
+function indicadoresFinanceiros(d, comCartoes = false) {
   const v=d.dia?.livre, c=d.dia?.contas, x=v?.composicao, k=c?.cartoes;
   const exibir = n => numeroDisponivel(n) ? reais(n) : 'Não disponível';
-  return el('div',{class:'resumo-areas financeiro-indicadores'},
-    resumoArea('dinheiro/banco','Saldo em conta',exibir(x?.saldo?.emConta ?? v?.conta),'Última leitura válida do banco'),
-    resumoArea('dinheiro/banco','Reservas guardadas',exibir(x?.saldo?.guardado ?? v?.guardado),'Não é saldo em conta; resgate pode estar restrito'),
-    resumoArea('dinheiro/contas','Contas em aberto do mês',exibir(x?.compromisso?.contasEmAberto ?? v?.abertas),'Compromissos considerados na estimativa'),
-    resumoArea('dinheiro/cartoes','Faturas e parcelas a pagar',exibir(v?.detalheCompromissos ? Math.round(v.detalheCompromissos.itens.filter((p) => ['fatura_aberta','fatura_fechada','parcela'].includes(p.tipo)).reduce((s, p) => s + (p.valor || 0), 0) * 100) / 100 : x?.compromisso?.faturas ?? v?.cartoes),'O mesmo de "O que falta pagar"'),
+  const blocos = [
+    comCartoes ? null : resumoArea('dinheiro/banco','Saldo em conta',exibir(x?.saldo?.emConta ?? v?.conta),'Última leitura válida do banco'),
+    comCartoes ? null : resumoArea('dinheiro/banco','Reservas guardadas',exibir(x?.saldo?.guardado ?? v?.guardado),'Não é saldo em conta; resgate pode estar restrito'),
+    comCartoes ? null : resumoArea('dinheiro/contas','Contas em aberto do mês',exibir(x?.compromisso?.contasEmAberto ?? v?.abertas),'Compromissos considerados na estimativa'),
+    comCartoes ? null : resumoArea('dinheiro/cartoes','Faturas e parcelas a pagar',exibir(v?.detalheCompromissos ? Math.round(v.detalheCompromissos.itens.filter((p) => ['fatura_aberta','fatura_fechada','parcela'].includes(p.tipo)).reduce((s, p) => s + (p.valor || 0), 0) * 100) / 100 : x?.compromisso?.faturas ?? v?.cartoes),'Faturas abertas, fechadas e parcelas'),
     resumoArea('dinheiro/contas','A receber',exibir(x?.previsao?.aReceber ?? totalConhecido(c?.aReceber)),'Previsto · não entra no disponível'),
-    resumoArea('dinheiro/projecao','Resultado previsto do mês',exibir(c?.saldo),'Estimativa · receitas e compromissos',numeroDisponivel(c?.saldo)&&c.saldo<0?'sai':''),
-    k?.casa || c?.casa ? resumoArea('dinheiro/financiamentos','Saldo devedor da casa',exibir(k?.casa?.saldoDevedor ?? c?.casa?.saldoDevedor),'Contrato registrado') : null);
+    c && !c.podeCopiar ? null : resumoArea('dinheiro/projecao','Resultado previsto do mês',exibir(c?.saldo),'Estimativa · receitas e compromissos',numeroDisponivel(c?.saldo)&&c.saldo<0?'sai':''),
+    k?.casa || c?.casa ? resumoArea('dinheiro/financiamentos','Saldo devedor da casa',exibir(k?.casa?.saldoDevedor ?? c?.casa?.saldoDevedor),'Contrato registrado') : null,
+  ].filter(Boolean);
+  // grade de 2: com número ímpar, o último ocupa a linha inteira (CSS), sem bloco órfão
+  return blocos.length ? el('div',{class:'resumo-areas financeiro-indicadores'}, blocos) : null;
 }
 function telaFinanciamentos(d) {
   const c=d.dia?.contas, f=c?.cartoes?.casa || c?.casa;
@@ -3249,8 +3256,21 @@ function visaoDinheiro(d, conteudo) {
     el('div', { class: 'lista atalhos' }, pendencias.map(([parte, , rotulo]) =>
       atalho('dinheiro/' + parte, [icone(parte === 'contas' ? 'R$' : '?'), el('span', {}, rotulo),
         el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho')))) : null;
-  if (agora) return [el('div', { class: 'dinheiro-resumo' }, el('div', { class: 'dinheiro-prioridades' }, agora, acoes),
-    el('div', { class: 'dinheiro-prioridades' }, conteudo.filter((no) => no !== agora))), indicadoresFinanceiros(d), fontesFinanceiras(d)];
+  if (agora) {
+    // Computador: duas colunas da mesma altura. À esquerda o saldo, o que resolver e os números que só aparecem aqui;
+    // à direita "O que falta pagar" e "Como o mês fecha". O último cartão de cada coluna estica até o fim (sem buraco).
+    // Celular: as colunas somem (display: contents) e a ordem de importância vem das classes ordem-N.
+    const direita = conteudo.filter((no) => no !== agora), extras = indicadoresFinanceiros(d, true);
+    const fecha = direita.find((no) => no.querySelector?.('.resumo-mes')) || direita[direita.length - 1];
+    agora.classList.add('dinheiro-cresce', 'ordem-1');
+    acoes?.classList.add('ordem-2');
+    for (const no of direita) no.classList.add('ordem-3');
+    fecha?.classList.add('dinheiro-cresce');
+    extras?.classList.add('ordem-4');
+    return [el('div', { class: 'dinheiro-visao' + (direita.length ? ' duas-colunas' : '') },
+      el('div', { class: 'dinheiro-coluna' }, agora, acoes, extras),
+      el('div', { class: 'dinheiro-coluna' }, direita)), fontesFinanceiras(d)];
+  }
   return [
     conteudo.length ? el('div', { class: 'dinheiro-resumo' }, conteudo) : vazio('Ainda não há um resumo para este mês.'),
     acoes, indicadoresFinanceiros(d), fontesFinanceiras(d),

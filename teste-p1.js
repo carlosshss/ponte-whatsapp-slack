@@ -609,3 +609,67 @@ test('extrato: pagamento da fatura do cartão fica fora; estorno continua', () =
   for (const [d, v] of [['PGTO.BOLETO REGISTRADO', -500], ['PAGTO.BOLETO', -50], ['Pagamento recebido via Saldo', -80], ['TOTAL DA FATURA ANTERIOR', 900]]) assert.equal(linha(d, v).fora, 'fatura', d);
   for (const d of ['Pagamento recebido via Estorno', 'Loja X']) assert.equal(linha(d, -30).fora, null, d);
 });
+
+test('painel Dinheiro > Visão geral: duas colunas sem buraco, sem número repetido e sem bloco órfão', () => {
+  const vm = require('node:vm');
+  const fonte = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.css'), 'utf8');
+  const trecho = (de, ate) => { const a = fonte.indexOf(de), b = fonte.indexOf(ate, a); assert.ok(a >= 0 && b > a, de); return fonte.slice(a, b); };
+  // DOM mínimo: classes, filhos e seletores de classe (".a.b, .c")
+  const casa = (no, sel) => sel.split(',').some((s) => s.trim().split('.').filter(Boolean).every((c) => no.cls.has(c)));
+  const busca = (no, sel) => { for (const f of no.kids) { if (f.cls && (casa(f, sel) || busca(f, sel))) return f.cls && casa(f, sel) ? f : busca(f, sel); } return null; };
+  const el = (tag, attrs = {}, ...filhos) => {
+    const no = { tag, cls: new Set(String(attrs.class || '').split(/\s+/).filter(Boolean)), kids: filhos.flat(3).filter((f) => f != null && f !== false) };
+    no.matches = (s) => casa(no, s); no.querySelector = (s) => busca(no, s); no.prepend = (f) => no.kids.unshift(f);
+    no.classList = { add: (...c) => c.forEach((x) => no.cls.add(x)) };
+    return no;
+  };
+  const ctx = { el, numeroDisponivel: (v) => typeof v === 'number' && Number.isFinite(v),
+    totalConhecido: (i) => Array.isArray(i) ? i.reduce((s, x) => s + x.valor, 0) : null, reais: (v) => 'R$ ' + v.toFixed(2),
+    quantidade: (n, a, b) => n + ' ' + (n === 1 ? a : b), icone: (t) => el('span', {}, t),
+    atalho: (destino, texto, classe) => el('a', { class: classe }, texto),
+    resumoArea: (destino, titulo, valor) => el('a', { class: 'resumo-area', titulo }, titulo, valor),
+    fontesFinanceiras: () => el('details', { class: 'cartao fontes-financeiras' }) };
+  vm.runInNewContext(trecho('function indicadoresFinanceiros(', 'function telaFinanciamentos(') + trecho('function visaoDinheiro(', 'function dinheiroComAtalhos(') + '; this.visao = visaoDinheiro;', ctx);
+  const titulos = (no) => no ? no.kids.filter((k) => k.cls?.has('resumo-area')).map((k) => k.kids[0]) : [];
+  const montar = (contas) => {
+    const agora = el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'Quanto posso gastar agora'), el('div', { class: 'cartao dinheiro-agora' }));
+    const falta = el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'O que falta pagar'), el('div', { class: 'cartao' }));
+    const mes = el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'Como o mês fecha'), el('div', { class: 'cartao resumo-mes' }));
+    const d = { dia: { livre: { conta: 3100, guardado: 2000, abertas: 1100, cartoes: 862.29 }, contas, aExplicar: [{}] } };
+    return { agora, falta, mes, r: ctx.visao(d, [agora, falta, mes]) };
+  };
+  const contas = { aPagar: [{ valor: 90 }], aReceber: [{ valor: 350 }], saldo: 5930, cartoes: { casa: { saldoDevedor: 150000 } } };
+  const { agora, falta, mes, r } = montar(contas);
+  const [visao, fontes] = r;
+  assert.ok(visao.cls.has('dinheiro-visao') && visao.cls.has('duas-colunas'));
+  assert.ok(fontes.cls.has('fontes-financeiras'));
+  const [esq, dir] = visao.kids;
+  assert.equal(visao.kids.length, 2);
+  assert.ok(esq.cls.has('dinheiro-coluna') && dir.cls.has('dinheiro-coluna'));
+  // esquerda: saldo, o que resolver e os números que só aparecem aqui; direita: falta pagar e como o mês fecha
+  assert.equal(esq.kids[0], agora); assert.ok(esq.kids[1].cls.has('dinheiro-pendencias'));
+  const extras = esq.kids[2]; assert.ok(extras.cls.has('financeiro-indicadores'));
+  assert.deepEqual(dir.kids, [falta, mes]);
+  // cada coluna tem um cartão que estica até o fim: as duas terminam na mesma altura
+  assert.ok(agora.cls.has('dinheiro-cresce') && mes.cls.has('dinheiro-cresce'));
+  // no celular a ordem de importância vem das classes
+  assert.deepEqual([agora, esq.kids[1], falta, mes, extras].map((n) => [...n.cls].find((c) => /^ordem-/.test(c))), ['ordem-1', 'ordem-2', 'ordem-3', 'ordem-3', 'ordem-4']);
+  // sem repetir o que os cartões de cima já mostram
+  assert.deepEqual(titulos(extras), ['A receber', 'Saldo devedor da casa']);
+  const repetidos = ['Saldo em conta', 'Reservas guardadas', 'Contas em aberto do mês', 'Faturas e parcelas a pagar', 'Resultado previsto do mês'];
+  assert.equal(titulos(extras).some((t) => repetidos.includes(t)), false);
+  assert.equal(new Set(titulos(extras)).size, titulos(extras).length);
+  // sem a casa sobra 1 bloco: o CSS faz o último ímpar ocupar a linha inteira
+  assert.deepEqual(titulos(montar({ ...contas, cartoes: null }).r[0].kids[0].kids[2]), ['A receber']);
+  assert.match(css, /\.resumo-areas\.financeiro-indicadores \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/);
+  assert.match(css, /\.resumo-areas\.financeiro-indicadores > :last-child:nth-child\(odd\) \{ grid-column: 1 \/ -1; \}/);
+  // mês ainda sem contas: "Como o mês fecha" não mostra a sobra, então o resultado previsto fica nos blocos
+  assert.ok(titulos(montar({ ...contas, podeCopiar: 3 }).r[0].kids[0].kids[2]).includes('Resultado previsto do mês'));
+  // estrutura do CSS: colunas viram uma só no celular; no computador, flex com o cartão que cresce
+  assert.match(css, /\.dinheiro-visao > \.dinheiro-coluna \{ display: contents; \}/);
+  assert.match(css, /@media \(min-width: 1020px\) \{\s*\.dinheiro-visao\.duas-colunas \{ grid-template-columns: [^}]+\}\s*\.dinheiro-visao\.duas-colunas > \.dinheiro-coluna \{ display: flex; flex-direction: column;/);
+  assert.match(css, /\.dinheiro-visao\.duas-colunas \.dinheiro-cresce > \.cartao \{ flex: 1 1 auto;/);
+  // a fileira antiga de 7 blocos repetidos não volta
+  assert.doesNotMatch(fonte, /O mesmo de "O que falta pagar"/);
+});
