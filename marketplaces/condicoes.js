@@ -57,7 +57,7 @@ function moedaBrl(v){
 function validarContratoResumo(spec){
   return !!spec&&CAMPOS_RESUMO.every(k=>spec[k]===undefined||(typeof spec[k]==='string'&&spec[k].trim()&&spec[k].length<=300))&&
     typeof spec.subtotal==='string'&&!!spec.subtotal.trim()&&typeof spec.total==='string'&&!!spec.total.trim()&&
-    ['cupom','cepDestino'].every(k=>spec[k]===undefined||(typeof spec[k]==='string'&&spec[k].trim()&&spec[k].length<=300));
+    ['cupom','cepDestino','pixTotal','cartaoTotal','parceladoTotal','parcelas'].every(k=>spec[k]===undefined||(typeof spec[k]==='string'&&spec[k].trim()&&spec[k].length<=300));
 }
 function normalizarResumo(bruto,linhas=null){
   const r=Object.fromEntries(CAMPOS_RESUMO.map(k=>[k,moedaBrl(bruto?.[k])]));
@@ -88,4 +88,11 @@ function normalizarFreteDinamico(r,cep){
   return {frete,prazo:min!==null&&max>=min&&max<=365?{min,max,uteis:/úteis/i.test(r.prazo)}:null,
     fonte:'formulario_anuncio',situacao:'cotado_no_anuncio',quantidade:1, aviso:'Frete de uma unidade; confira as condições no checkout.'};
 }
-module.exports={cepValido,extrairFrete,validarContratoResumo,normalizarResumo,moedaBrl,validarContratoFrete,normalizarFreteDinamico};
+// Valores de pagamento só se tornam cenários quando a loja exibe o total.
+// Não calcula parcelamento multiplicando parcelas arredondadas.
+function normalizarPagamento(r){
+  const pix=moedaBrl(r?.pixTotal),aVista=moedaBrl(r?.cartaoTotal),parcelado=moedaBrl(r?.parceladoTotal);
+  const p=typeof r?.parcelas==='string'&&/^\d{1,2}$/.test(r.parcelas.trim())?Number(r.parcelas):null;
+  return {pix,aVista,parcelado:p>=2&&p<=24&&parcelado!==null&&parcelado>=p?parcelado:null,parcelas:p>=2&&p<=24&&parcelado!==null&&parcelado>=p?p:null};
+}
+module.exports={cepValido,extrairFrete,validarContratoResumo,normalizarResumo,moedaBrl,validarContratoFrete,normalizarFreteDinamico,normalizarPagamento};
