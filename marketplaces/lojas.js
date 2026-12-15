@@ -47,7 +47,7 @@ const LOJAS = {
     verificar: 'https://shopee.com.br/',
     login: /\/buyer\/login|\/user\/login/i,
     passos: {
-      adicionar: ['button.btn-solid-primary.btn--l', 'button:has-text("Adicionar ao carrinho")'],
+      adicionar: ['button:has(img[alt="icon-add-to-cart"])'],
       qtd: 'input[role="spinbutton"]',
       itensCarrinho: '[role="listitem"]:has(input[role="spinbutton"])',
       continuarCompra: 'button.shopee-button-solid--primary',
