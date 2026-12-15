@@ -545,6 +545,6 @@ Confira o frete no anúncio.`);
     }
     return null;
   }
-  return { comando, registrarFoto, registrarNota, relatorioMercado, tique, listaPainel, procurarAgora, acompanhar, definirAlvo, editarProduto, parar, pararPorNome };
+  return { comando, lerFoto, registrarFoto, registrarNota, relatorioMercado, tique, listaPainel, procurarAgora, acompanhar, definirAlvo, editarProduto, parar, pararPorNome };
 }
 module.exports = { criarMercado };

@@ -50,12 +50,13 @@ function lerQuando(t, agora = new Date()) {
     const diferenca = (alvo - data.getDay() + 7) % 7;
     data.setDate(data.getDate() + (m[1] && diferenca === 0 ? 7 : diferenca));
     s = s.slice(m[0].length); achou = true;
-  } else if ((m = s.match(/^em\s+(\d+)\s*(min|minutos|h|horas|dias?)\b\s*/))) {
-    const n = Number(m[1]);
-    if (m[2].startsWith('min')) data = new Date(agora.getTime() + n * 60000);
-    else if (m[2].startsWith('h')) data = new Date(agora.getTime() + n * 3600000);
+  } else if ((m = s.match(/^(?:em|daqui\s+(?:a|ha)|dentro\s+de)\s+(?:(meia)\s+hora|(\d+|uma?|duas?|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|quinze|vinte|trinta)\s*(min|minutos?|h|horas?|dias?))\b\s*/))) {
+    const NUM = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, quinze: 15, vinte: 20, trinta: 30 };
+    const n = m[1] ? 30 : (Number(m[2]) || NUM[m[2]]); if (m[1]) m[3] = 'min';
+    if (m[3].startsWith('min')) data = new Date(agora.getTime() + n * 60000);
+    else if (m[3].startsWith('h')) data = new Date(agora.getTime() + n * 3600000);
     else data.setDate(data.getDate() + n);
-    temHora = relativo = !m[2].startsWith('dia');
+    temHora = relativo = !m[3].startsWith('dia');
     s = s.slice(m[0].length); achou = true;
   }
   // horário: no começo ("9h", "9:30", "às 9 horas", "9 e meia", "a 7h15") ou no fim do texto depois de "às" ("ligar pro dentista às 8 e meia da manhã"); "da tarde/noite" soma 12h
@@ -506,19 +507,21 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     return criarLembrete(a.texto, { data, temHora: !!a.hora, relativo: !!a.umaVez, antes: a.antes });
   }
   function lembreteNatural(texto) {
-    const original = String(texto || '').normalize('NFC').trim().replace(/[?!]+$/, '');
+    const original = String(texto || '').normalize('NFC').trim().replace(/[?!.,;]+$/, '');
     const limpo = original.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
     const inicio = limpo.match(/^(?:(?:por favor,? )?(?:me lembra|me lembre|lembra|lembre)|(?:me avisa|me avise))\s+(?:de\s+)?/);
     if (!inicio || original.length > 360) return null;
     if (/\b(\d+|um|uma|duas|meia)\s*(h|hrs?|horas?|min|minutos?|dias?)\b.{0,12}\bantes\b/.test(limpo)) return null; // antecedência: a IA entende
 
-    const corpo = limpo.slice(inicio[0].length);
-    const intacto = original.slice(inicio[0].length);
+    const HORAS = { uma: '1', duas: '2', dois: '2', tres: '3', quatro: '4', cinco: '5', seis: '6', sete: '7', oito: '8', nove: '9', dez: '10', onze: '11', doze: '12' };
+    const numeraisDaHora = (x) => x.replace(/\b(as|às)\s+(uma|duas|dois|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)\b(?=\s+(?:e\s+(?:meia|quinze|trinta)|da\s+(?:manha|manhã|tarde|noite)|horas?)|\s*$)/gi, (_t, a, n) => a + ' ' + (HORAS[n.toLowerCase().replace('ê', 'e')] || n).padEnd(n.length, ' '));
+    const corpo = numeraisDaHora(limpo.slice(inicio[0].length));
+    const intacto = numeraisDaHora(original.slice(inicio[0].length));
     const hoje = new Date(relogio());
     let q = lerQuando(corpo, hoje);
     let assunto = q?.resto ? intacto.slice(intacto.length - q.resto.length - (q.cortaFim || 0), intacto.length - (q.cortaFim || 0)).replace(/^de\s+/i, '') : '';
     if (!q) {
-      const sufixo = /\s+(hoje|amanha|depois de amanha|(?:na |no )?(?:proxim[oa] )?(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:-feira)?|dia \d{1,2}\/\d{1,2}(?:\/\d{4})?|em \d+\s*(?:min|minutos|h|horas|dias?))(?:\s+(?:as\s+)?\d{1,2}(?::\d{2}|h\d{0,2}))?$/.exec(corpo);
+      const sufixo = /\s+(hoje|amanha|depois de amanha|(?:na |no )?(?:proxim[oa] )?(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:-feira)?|dia \d{1,2}\/\d{1,2}(?:\/\d{4})?|(?:em|daqui a|dentro de) (?:\d+|uma?|duas?|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|quinze|vinte|trinta)\s*(?:min|minutos?|h|horas?|dias?)|(?:em|daqui a|dentro de) meia hora)(?:\s+(?:as\s+)?\d{1,2}(?::\d{2}|h\d{0,2}))?$/.exec(corpo);
       if (!sufixo) return null;
       q = lerQuando(sufixo[0], hoje);
       assunto = intacto.slice(0, sufixo.index).trim();

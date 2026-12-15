@@ -1296,6 +1296,47 @@ test('busca ao vivo: frete grátis vem primeiro, mostra o frete e só traz o ite
   assert.doesNotMatch(texto, /Cappuccino/);
 });
 
+test('Amazon por voz/texto: "ketchup 1 kg mais barato" e "põe arroz 1 quilo e feijão 1kg no carrinho" — só a Amazon, frete grátis primeiro, carrinho conferido, nunca compra', async () => {
+  const { criarCompras, interpretarAmazon } = require('./compras');
+  assert.deepEqual(interpretarAmazon('ketchup 1 kg mais barato'), { tipo: 'barato', itens: ['ketchup 1kg'] });
+  assert.deepEqual(interpretarAmazon('Qual o ketchup Heinz 1 kg mais barato na Amazon?'), { tipo: 'barato', itens: ['ketchup heinz 1kg'] });
+  assert.deepEqual(interpretarAmazon('busca café pilão, café melitta e café 3 corações mais barato na amazon').itens, ['cafe pilao', 'cafe melitta', 'cafe 3 coracoes']);
+  assert.deepEqual(interpretarAmazon('põe arroz 1 quilo, feijão 1kg e molho de tomate no carrinho'), { tipo: 'carrinho', itens: ['arroz 1kg', 'feijao 1kg', 'molho de tomate'] });
+  assert.deepEqual(interpretarAmazon('coloca no carrinho da amazon: sabão de máquina de lavar louça meio quilo').itens, ['sabao de maquina de lavar louca 500g']);
+  for (const x of ['carrinho', 'saldo', 'buscar café na amazon', 'o mais barato é o heinz']) assert.equal(interpretarAmazon(x), null, x);
+  const lojasVistas = [], adicionados = [];
+  let noCarrinho = 2;
+  const nav = {
+    async pesquisar(loja, q) { lojasVistas.push(loja); const ok = (n, p, f, id) => ({ loja, titulo: n, preco: p, frete: f, link: 'https://www.amazon.com.br/dp/B0' + id });
+      if (/arroz/.test(q)) return { loja, bloqueio: null, ofertas: [ok('Arroz Tio João 1kg', 700, 0, 'ARROZ001'), ok('Arroz Camil 5kg', 2500, 0, 'ARROZ002'), ok('Arroz Prato Fino 1kg', 500, 990, 'ARROZ003')] };
+      return { loja, bloqueio: null, ofertas: [] }; },
+    async adicionarAoCarrinho(loja, link, qtd) { adicionados.push([loja, link, qtd]); noCarrinho++; return { loja, ok: true, bloqueio: null, situacao: 'clique_enviado' }; },
+    async lerCarrinho() { return { loja: 'amazon', bloqueio: null, itens: noCarrinho }; },
+  };
+  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav });
+  const barato = await c.comandoAoVivo('x', 'arroz 1 kg mais barato na amazon', 'meu:t');
+  assert.match(barato, /Arroz Tio João 1kg/); assert.doesNotMatch(barato, /5kg/);
+  assert.ok(barato.indexOf('Tio João') < barato.indexOf('Prato Fino'), 'frete grátis antes do mais barato com frete');
+  assert.match(barato, /Nada foi comprado/); assert.deepEqual(adicionados, [], 'só procurar não mexe no carrinho');
+  const cart = await c.comandoAoVivo('x', 'põe arroz 1 quilo e feijão 1kg no carrinho', 'meu:t');
+  assert.deepEqual(adicionados, [['amazon', 'https://www.amazon.com.br/dp/B0ARROZ001', 1]], 'só o item achado vai; o que não existe não é inventado');
+  assert.match(cart, /✅ \*arroz 1kg\*/); assert.match(cart, /⚠️ \*feijao 1kg\*: não achei na Amazon/);
+  assert.match(cart, /2 → 3 itens/); assert.match(cart, /amazon\.com\.br\/gp\/cart\/view\.html/); assert.match(cart, /Não finalizei nem comprei nada/);
+  assert.deepEqual([...new Set(lojasVistas)], ['amazon'], 'nenhuma outra loja é consultada');
+  // foto do produto + legenda: mesmo fluxo; "parecidos" ignora a marca; "adiciona" põe no carrinho
+  const termos = [];
+  const nav2 = { ...nav, async pesquisar(loja, q) { termos.push(q); return nav.pesquisar(loja, 'arroz'); } };
+  const mercado = { async lerFoto() { return { produto: 'Arroz', marca: 'Tio João', quantidade: 1, unidade: 'kg' }; } };
+  const f = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav2, mercado });
+  const a = await f.amazonDaFoto({}, 'procura produtos parecidos com esse aqui na Amazon', 'meu:t');
+  assert.match(a, /Vi na foto: \*Arroz 1kg\* \(qualquer marca\)/); assert.doesNotMatch(a, /Tio João 1kg\*/); assert.equal(termos.at(-1), 'Arroz 1kg');
+  const antes = adicionados.length;
+  const b = await f.amazonDaFoto({}, 'adiciona este produto aqui, o mais barato que tiver na Amazon', 'meu:t');
+  assert.match(b, /Vi na foto: \*Arroz Tio João 1kg\*/); assert.equal(adicionados.length, antes + 1, 'adicionar põe no carrinho'); assert.match(b, /Não finalizei nem comprei nada/);
+  const c2 = await criarCompras({ estado: {}, salvarEstado() {}, navegador: nav2, mercado: { async lerFoto() { return { ehProduto: false }; } } }).amazonDaFoto({}, 'procura na amazon', 'meu:t');
+  assert.match(c2, /Não consegui reconhecer o produto/);
+});
+
 test('documentos sem nome ganham nome pelo que foi lido, sem números longos', () => {
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'nome-'));

@@ -2041,6 +2041,9 @@ async function iniciarSlack() {
         return midia('nota', (r) => mercado.registrarNota(msg, legenda, r.autorizado));
       }
       if (msg.type === 'image') {
+        if (!/^(comi|calorias?|kcal)\b/.test(leg) && /\bamazon\b|\bcarrinho\b|parecid|semelhante|similar/.test(leg) && compras?.amazonDaFoto) {
+          return midia('produto', (r) => compras.amazonDaFoto(msg, corpo, responderDireto.origemPesquisa || 'meu:foto', r.autorizado));
+        }
         if (/^(mercado|produto|mais barato|vigia|achei)\b/.test(leg)) {
           const legenda = corpo.replace(/^(mercado|produto|mais barato|vigia|achei)\s*/i, '').trim();
           return midia('produto', (r) => mercado.registrarFoto(msg, legenda, r.autorizado));

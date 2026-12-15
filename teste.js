@@ -5484,6 +5484,11 @@ test('lembrete falado: "às 9 horas", "9 e meia" e "às 9" viram horário e não
   assert.match(await x.c.comando('lembra amanha as 7 da noite regar as plantas'), /10\/03(?:\/2027)? 19:00 — regar as plantas/);
   assert.match(await x.c.comando('lembra segunda a 7h15 levar o lixo'), /07:15 — levar o lixo/);
   assert.match(await x.c.comando('lembra amanha pagar o boleto as 18'), /10\/03(?:\/2027)? 18:00 — pagar o boleto$/m);
+  // áudio do WhatsApp: ponto final, "daqui a duas horas", hora por extenso
+  assert.match(await x.c.lembreteNatural('me lembra depois de amanha de ligar pro dentista as 8 e meia da manha.'), /11\/03(?:\/2027)? 08:30 — ligar pro dentista$/m);
+  assert.match(await x.c.lembreteNatural('me lembra daqui a duas horas de tirar a roupa da maquina'), /09\/03(?:\/2027)? 09:00 — tirar a roupa da maquina/);
+  assert.match(await x.c.lembreteNatural('me lembra de beber agua daqui a meia hora.'), /09\/03(?:\/2027)? 07:30 — beber agua/);
+  assert.match(await x.c.lembreteNatural('me lembra amanha de ligar pro banco as oito e meia da manha'), /10\/03(?:\/2027)? 08:30 — ligar pro banco$/m);
   assert.match(await x.c.comando('lembra amanha 3 pessoas para o jantar'), /10\/03(?:\/2027)? — 3 pessoas para o jantar/, 'número sem "às" nem "horas" continua sendo texto');
 });
 

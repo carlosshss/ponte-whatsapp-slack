@@ -31,11 +31,12 @@ function ofertaDaLoja(loja, o, termo, em, lote) {
 }
 
 const paraComparar = (t) => String(t).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/(\d)\s+(g|kg|mg|ml|l|un)\b/g, '$1$2');
-function doItem(ofertas, termo) {
+function soDoItem(ofertas, termo) {
   const palavras = paraComparar(termo).split(/[^a-z0-9,.]+/).filter((p) => p.length > 1 && !['de', 'da', 'do', 'com', 'para', 'em'].includes(p));
   const certas = ofertas.filter((o) => { const nome = paraComparar(o.nome); return palavras.every((p) => /\d/.test(p) ? new RegExp('(^|[^0-9,.])' + p.replace(/[.]/g, '\\.') + '(?![a-z0-9])').test(nome) : nome.includes(p)); });
-  return certas.length ? certas : ofertas;
+  return certas;
 }
+function doItem(ofertas, termo) { const c = soDoItem(ofertas, termo); return c.length ? c : ofertas; }
 
 function criarPesquisaLojas({ navegador, agora = Date.now, prazoMs = 120000 }) {
   const cache = new Map(), emCurso = new Map();
@@ -106,4 +107,4 @@ function criarPesquisaLojas({ navegador, agora = Date.now, prazoMs = 120000 }) {
   }
   return { pesquisar, vigentes, conferirOferta };
 }
-module.exports = { criarPesquisaLojas, ofertaDaLoja };
+module.exports = { criarPesquisaLojas, ofertaDaLoja, soDoItem };

@@ -63,6 +63,31 @@ function interpretarBuscaAoVivo(texto) {
   return null;
 }
 
+/** "1 quilo", "meio quilo", "500 gramas", "2 litros" → 1kg, 500g, 500g, 2l (como as lojas escrevem). */
+function unificarMedidas(texto) {
+  return String(texto || '').toLowerCase()
+    .replace(/\bmeio\s+(?:quilo|kilo|kg)\b/g, '500g').replace(/\bmeio\s+litro\b/g, '500ml')
+    .replace(/\b(?:um|uma)\s+(?:quilo|kilo)s?\b/g, '1kg').replace(/\b(?:um|uma)\s+litro\b/g, '1l')
+    .replace(/(\d+(?:[.,]\d+)?)\s*(?:quilos?|kilos?|kgs?)\b/g, '$1kg').replace(/(\d+(?:[.,]\d+)?)\s*(?:mililitros?|ml)\b/g, '$1ml')
+    .replace(/(\d+(?:[.,]\d+)?)\s*(?:litros?|lts?|l)\b/g, '$1l').replace(/(\d+(?:[.,]\d+)?)\s*(?:gramas?|grs?|g)\b/g, '$1g');
+}
+/** "café pilão 500g, café melitta 500g e arroz 1kg" → itens separados (no máximo 8). */
+function itensDoPedido(texto) {
+  return unificarMedidas(texto).replace(/\s+(?:na|da|no)\s+amazon\b/g, '').split(/\s*(?:;|,|\s+e\s+)\s*/)
+    .map((x) => x.replace(/^(?:um|uma|o|a|os|as)\s+/, '').replace(/\s+/g, ' ').trim()).filter((x) => x.length >= 2 && x.length <= 80).slice(0, 8);
+}
+/** Pedido da Amazon por texto ou voz: { tipo: 'carrinho' | 'barato', itens } ou null. Nunca compra. */
+function interpretarAmazon(texto) {
+  const s = String(texto || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[?!.]+$/, '').replace(/\s+/g, ' ').trim();
+  const pedido = (tipo, itens) => { const l = itensDoPedido(itens); return l.length ? { tipo, itens: l } : null; };
+  let m;
+  if ((m = s.match(/^(?:carrinho amazon|amazon carrinho)\s*:?\s+(.+)$/))) return pedido('carrinho', m[1]);
+  if (/\bcarrinho\b/.test(s) && (m = s.match(/^(?:(?:pode|vai)\s+)?(?:poe|pon|poem|coloca|colocar|bota|botar|adiciona|adicionar|inclui|incluir|joga|por)\s+(?:no\s+carrinho(?:\s+da\s+amazon)?\s*:?\s*)?(.+?)(?:\s+(?:no|ao|pro)\s+carrinho(?:\s+da\s+amazon)?)?$/))) return pedido('carrinho', m[1]);
+  if ((m = s.match(/^mais barato amazon\s*:?\s+(.+)$/))) return pedido('barato', m[1]);
+  if ((m = s.match(/^(?:(?:me\s+)?(?:busca|buscar|procura|procurar|pesquisa|pesquisar|acha|achar|ve|mostra|mostrar|traz|trazer|qual\s+(?:e\s+)?)\s*)?(?:(?:o|a|os|as|um|uma)\s+)?(.+?)(?:\s+(?:na|da|no)\s+amazon)?\s+(?:mais\s+barat[oa]s?|mais\s+em\s+conta|de\s+menor\s+preco)(?:\s+(?:na|da|no)\s+amazon)?$/))) return pedido('barato', m[1]);
+  return null;
+}
+
 function anuncio(link) {
   try {
     const url = new URL(link);
@@ -888,6 +913,72 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     return r;
   }
 
+  /** Para cada item: ofertas da Amazon que são mesmo o item, frete grátis primeiro e depois a mais barata. Só a Amazon é consultada. */
+  async function amazonPorItem(itens, origem) {
+    const { soDoItem } = require('./compras-pesquisa');
+    const saida = [];
+    for (const termo of itens) {
+      let r = null;
+      try { r = await pesquisaLojas.pesquisar(termo, origem, ['amazon']); } catch { r = null; }
+      const sit = (r?.lojas || []).find((l) => l.loja === 'amazon');
+      const ofertas = soDoItem((r?.ofertas || []).filter((o) => o.loja === 'amazon' && o.url && Number.isFinite(o.preco) && o.preco > 0 && o.disponivel !== false), termo).sort(porFreteGratis);
+      saida.push({ termo, ofertas, motivo: sit && sit.situacao !== 'consultada' ? (sit.motivo || sit.situacao) : (r?.motivo || null) });
+    }
+    return saida;
+  }
+  const fretePorExtenso = (o) => (o.frete === 0 ? 'frete grátis' : Number.isFinite(o.frete) ? 'frete ' + dinheiro(o.frete) + ' (total ' + dinheiro(o.preco + o.frete) + ')' : 'frete a confirmar no anúncio')
+    + (o.entrega ? ', ' + o.entrega : '') + (o.freteCondicao ? ' — ' + o.freteCondicao : '');
+  const semOfertaAmazon = (a) => 'não achei na Amazon' + (a.motivo ? ' (' + String(a.motivo).replaceAll('_', ' ') + ')' : ' um produto que seja exatamente isso');
+
+  async function amazonBarato(itens, origem) {
+    const achados = await amazonPorItem(itens, origem);
+    const linhas = achados.map((a) => {
+      const o = a.ofertas[0];
+      if (!o) return '• *' + a.termo + '*: ' + semOfertaAmazon(a) + '.';
+      const outras = a.ofertas.slice(1, 3).map((x) => '   ou ' + dinheiro(x.preco) + ' — ' + x.nome + ' — ' + fretePorExtenso(x) + '\n   ' + x.url);
+      return ['• *' + a.termo + '*', '   ' + o.nome + ' — ' + dinheiro(o.preco) + ' — ' + fretePorExtenso(o), '   ' + o.url, ...outras].join('\n');
+    });
+    return ['*Amazon — o mais barato (frete grátis primeiro)*', ...linhas, 'Para pôr no carrinho: *põe ' + itens.join(' e ') + ' no carrinho*. Nada foi comprado.'].join('\n');
+  }
+
+  async function amazonCarrinho(itens, origem) {
+    if (typeof nav?.adicionarAoCarrinho !== 'function') return 'O carrinho da Amazon não está disponível agora. Nada foi alterado.';
+    const achados = await amazonPorItem(itens, origem);
+    const contar = async () => { try { const r = await nav.lerCarrinho('amazon'); return r?.bloqueio ? null : (Number.isFinite(r?.itens) ? r.itens : null); } catch { return null; } };
+    const antes = await contar();
+    const linhas = []; let enviados = 0;
+    for (const a of achados) {
+      const o = a.ofertas[0];
+      if (!o) { linhas.push('⚠️ *' + a.termo + '*: ' + semOfertaAmazon(a) + '. Não pus nada.'); continue; }
+      let r = null, falha = null;
+      try { r = await nav.adicionarAoCarrinho('amazon', o.url, 1); } catch (e) { falha = String(e.message || e).slice(0, 80); }
+      const ok = r && r.ok && !r.bloqueio;
+      if (ok) enviados++;
+      const motivo = falha || (r && r.bloqueio ? 'a Amazon pediu verificação (' + (r.bloqueio.tipo || 'bloqueio') + ')' : r && !r.ok ? (r.motivo || 'não consegui clicar em adicionar') : '');
+      linhas.push((ok ? '✅ ' : '⚠️ ') + '*' + a.termo + '*: ' + o.nome + ' — ' + dinheiro(o.preco) + ' — ' + fretePorExtenso(o) + (ok ? '' : '\n   Não pus: ' + motivo) + '\n   ' + o.url);
+    }
+    const depois = await contar();
+    const conferido = antes !== null && depois !== null && depois - antes >= enviados && enviados > 0
+      ? 'Conferi no carrinho: ' + antes + ' → ' + depois + ' itens.' : enviados ? 'Cliquei em adicionar, mas não consegui conferir a contagem do carrinho; abra o link e veja.' : '';
+    return ['*Amazon — carrinho*', ...linhas, conferido, 'Carrinho: ' + (LOJAS.amazon?.carrinho || 'https://www.amazon.com.br/gp/cart/view.html'), 'Não finalizei nem comprei nada: o pagamento é com você.'].filter(Boolean).join('\n');
+  }
+
+  /** Foto de um produto + legenda ("procura esse produto na Amazon", "parecidos com esse", "adiciona este, o mais barato"). Lê a foto e usa o mesmo fluxo do áudio. */
+  async function amazonDaFoto(m, legenda, origem, autorizado = () => true) {
+    if (!mercado?.lerFoto || !nav) return 'A leitura de foto de produto não está disponível agora.';
+    const info = await mercado.lerFoto(m, legenda);
+    if (!autorizado()) return null;
+    if (!info || info.ehProduto === false || !String(info.produto || '').trim()) return '🛒 Não consegui reconhecer o produto nessa foto. Tente de perto, mostrando a embalagem inteira.';
+    const l = normalizar(legenda);
+    const semMarca = /parecid|semelhante|similar|qualquer marca|sem marca|outras? marcas?/.test(l);
+    const medida = Number(info.quantidade) > 0 && info.unidade ? String(info.quantidade).replace('.', ',') + String(info.unidade).toLowerCase().replace(/^litros?$/, 'l') : '';
+    const termo = limpar([info.produto, semMarca ? '' : info.marca, medida].filter(Boolean).join(' '), 80);
+    const vi = '👁️ Vi na foto: *' + termo + '*' + (semMarca ? ' (qualquer marca)' : '') + '.\n';
+    const carrinho = /carrinho|\b(?:poe|pon|coloca|bota|adiciona|inclui|joga)\b/.test(l);
+    const r = await (carrinho ? amazonCarrinho([termo], origem) : amazonBarato([termo], origem));
+    return vi + r;
+  }
+
   function comandoAoVivo(t, bruto = t, origem = null) {
     const texto=normalizar(bruto);
     if(origem&&/^(?:cashback das compras|meu cashback|cashback pendente)$/.test(texto)){
@@ -911,6 +1002,8 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       return Promise.resolve(r.totalEstimado===null?'Não há custos completos e equivalentes para todos os itens. Confira as ofertas e o frete no painel.':
         ['*Estimativa do carrinho*',...r.escolhas.slice(0,10).map(i=>'• Item '+i.id+' · '+LOJAS[i.loja].nome+' · '+dinheiro(i.total)),'Total estimado '+dinheiro(r.totalEstimado),r.nota].join('\n'));
     }
+    const amazon = interpretarAmazon(bruto);
+    if (amazon && origem && nav) return (amazon.tipo === 'carrinho' ? amazonCarrinho(amazon.itens, origem) : amazonBarato(amazon.itens, origem)).catch(() => 'Não consegui falar com a Amazon agora. Nada foi alterado.');
     const termo = interpretarBuscaAoVivo(bruto);
     if (!termo || termo.length < 2 || !origem || !nav) return null;
     const nomeLoja = (k) => LOJAS[k]?.nome || k;
@@ -933,7 +1026,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
+  return { amazonDaFoto, amazonBarato, amazonCarrinho, carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
 }
 
-module.exports = { criarCompras, interpretarBuscaAoVivo };
+module.exports = { criarCompras, interpretarBuscaAoVivo, interpretarAmazon, itensDoPedido, unificarMedidas };

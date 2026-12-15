@@ -9,7 +9,7 @@
 const TEXTO = `DINHEIRO: balanço | saldo | extrato | assinaturas | mês a mês | livre (quanto dá para gastar) | energia (medidor de luz) | boletos | gastos | gastei VALOR CATEGORIA | abasteci VALOR | me pagaram VALOR do combustível | combustível | limite CATEGORIA VALOR | categoria N CATEGORIA | explico N CATEGORIA | sem explicação | apaga gasto N | contas | a pagar | paguei N | recebi N | nova conta NOME VALOR dia DIA | nova entrada NOME VALOR dia DIA | apagar conta N | contas copiar mês | pedir conta de água | relatório | uso
 AGENDA: agenda | resumo do dia | o que vence hoje | agendar CONTATO QUANDO MENSAGEM (manda na hora marcada) | apaga N (tira da agenda) | local N ENDEREÇO | aniversário NOME DD/MM | prazo NOME DD/MM anual | manutenção NOME a cada N meses | reclamação EMPRESA em N dias | protocolos | protocolos EMPRESA | não perturbe 22-7 | não perturbe desligar
 SAÚDE: tomei | não tomei | remédio | teve hoje | bebi VALOR | água | água ligar | água pausar | água das 8 às 20 | água a cada 60 min | meta água VALOR | calorias | calorias ontem | refeições | desfaz refeição | meta calorias VALOR
-COMPRAS: estoque | estoque ITEM N | usei ITEM | acabou ITEM | mínimo ITEM N | produtos | produto N NOME | busca produto N | tira produto N | carrinho | compara PRODUTO | ofertas PRODUTO | histórico BUSCA | vigia LINK PREÇO | vigias | tira vigia N | rastreia CÓDIGO NOME | encomendas | entregue N
+COMPRAS: estoque | estoque ITEM N | usei ITEM | acabou ITEM | mínimo ITEM N | produtos | produto N NOME | busca produto N | tira produto N | carrinho | mais barato amazon ITEM; ITEM (acha o mais barato, frete grátis primeiro, e traz o link) | carrinho amazon ITEM; ITEM (põe de verdade no carrinho da Amazon e traz o link do carrinho; nunca compra; use medidas como 1kg, 500g, 2l) | compara PRODUTO | ofertas PRODUTO | histórico BUSCA | vigia LINK PREÇO | vigias | tira vigia N | rastreia CÓDIGO NOME | encomendas | entregue N
 EMPRESAS E CONVERSAS: contatos | pedidos ativos | cobra EMPRESA | reabre EMPRESA | grupos
 CORTE: corte | corte horários | corte barbeiro NOME | corte serviço NOME
 PESQUISAS: pesquisas | pesquisa N cancelar | pesquisa N retomar | pesquisa N reenviar
@@ -38,7 +38,7 @@ const LIVRE = rx([
   'tomei|nao tomei|remedio|teve (?:hoje|ontem|\\d{1,2}/\\d{1,2})', `bebi(?: ${N})?`, 'agua(?: ligar| pausar| das \\d{1,2} as \\d{1,2}| a cada \\d{1,3} min)?',
   `meta (?:agua|calorias) ${N}`, 'calorias(?: ontem)?|refeicoes|desfaz (?:refeicao|copo)',
   `estoque(?: [a-z0-9 ]{2,40} ${N})?`, '(?:usei|acabou) [a-z0-9 ]{2,40}', `minimo [a-z0-9 ]{2,40} ${N}`,
-  `produtos|produto ${N} .{2,80}|busca produto ${N}|carrinho|vigias|encomendas`, '(?:compara|comparar lojas|ofertas|historico) .{2,80}', 'ofertas',
+  `produtos|produto ${N} .{2,80}|busca produto ${N}|carrinho|vigias|encomendas`, '(?:mais barato|carrinho) amazon:? .{2,300}', '(?:compara|comparar lojas|ofertas|historico) .{2,80}', 'ofertas',
   `vigia https://\\S{4,300} ${V}`, 'rastreia [a-z0-9]{8,30}(?: .{1,60})?', `entregue ${N}`,
   'contatos|pedidos ativos|grupos', 'corte(?: horarios| barbeiro [a-z ]{2,30}| servico [a-z+ ]{2,30})?',
   `pesquisas|pesquisa ${N} (?:cancelar|retomar|reenviar)`, 'emails',
