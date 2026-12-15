@@ -117,6 +117,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       contar: (sel) => p.contar(sel),
       lerInventario: p.lerInventario ? (spec,loja) => p.lerInventario(spec,loja) : null,
       mapearInventario: p.mapearInventario ? (sel) => p.mapearInventario(sel) : null,
+      alterarLinha: p.alterarLinha ? async (args) => {sinal.throwIfAborted();if(await conferir()||!args.autorizado())return false;return p.alterarLinha({...args,autorizado:()=>!sinal.aborted&&args.autorizado()});} : null,
     };
   }
 
@@ -284,6 +285,38 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     });
   }
 
+  // Alteração explícita de uma linha, nunca parte da sincronização aditiva.
+  // O chamador deve persistir a barreira de operação antes de autorizar o clique.
+  async function editarCarrinhoVerificado(loja,{antes,alvo,qtd,autorizado=()=>false}={}){
+    const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null, ed=cfg?.edicaoCarrinho;
+    const assinatura=assinaturaLinhas(antes);
+    if(!cfg?.homologado||!cfg.inventario||!ed||assinatura===null||!alvo||!Number.isInteger(qtd)||qtd<0||qtd>99||!autorizado())return {ok:false,situacao:'nao_executado'};
+    const igual=i=>i.id===alvo.id&&i.vendedor===alvo.vendedor&&i.variante===alvo.variante;
+    const linha=antes.find(igual);
+    if(!linha||linha.preco!==alvo.preco||linha.qtd!==alvo.qtd)return {ok:false,situacao:'nao_executado'};
+    if(linha.qtd===qtd)return {ok:true,situacao:'ja_corresponde'};
+    const esperado=antes.flatMap(i=>igual(i)?qtd?[{...i,qtd}]:[]:[i]);
+    const regra=qtd===0?ed.remover:ed.quantidade;
+    if(!regra||typeof regra.seletor!=='string'||(qtd===0&&!/^(Excluir|Remover|Apagar|Delete|Remove)(?: item| produto)?$/i.test(regra.rotulo||'')))return {ok:false,situacao:'nao_executado'};
+    let tentou=false;
+    try{
+      const r=await comPagina(loja,{exigeSessao:true},async p=>{
+        const bloqueio=await p.ir(cfg.carrinho);if(bloqueio)return {ok:false,bloqueio,situacao:'nao_executado'};
+        if(!p.alterarLinha||!p.lerInventario)return {ok:false,situacao:'nao_executado'};
+        const atual=await p.lerInventario(cfg.inventario,loja);
+        if(assinaturaLinhas(atual)!==assinatura||!autorizado())return {ok:false,situacao:'nao_executado'};
+        tentou=true;
+        if(await p.alterarLinha({loja,spec:cfg.inventario,linha,qtd,regra,autorizado})!==true)return {ok:false,situacao:'indeterminado'};
+        const depois=await p.conferir();if(depois)return {ok:false,bloqueio:depois,situacao:'indeterminado'};
+        return {ok:true,situacao:'verificacao_posterior_obrigatoria'};
+      });
+      if(!r?.ok)return {...r,ok:false,situacao:r?.situacao||(tentou?'indeterminado':'nao_executado')};
+      const final=await lerCarrinho(loja);
+      if(final.inventarioConfirmado&&assinaturaLinhas(final.linhas)===assinaturaLinhas(esperado))return {ok:true,situacao:'conferido'};
+      return {ok:false,situacao:'indeterminado'};
+    }catch{return {ok:false,situacao:tentou?'indeterminado':'nao_executado'};}
+  }
+
   // Contrato adicional para o fluxo integrado. A configuração permanece desligada
   // até a homologação dos seletores e da identidade da variante por loja.
   async function adicionarVerificado(loja,item,{autorizado=()=>false}={}) {
@@ -345,7 +378,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     }
   }
 
-  return { pesquisar, lerAnuncio, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, verificarSessao };
+  return { pesquisar, lerAnuncio, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
 }
 
 /** UA do próprio Chrome (não HeadlessChrome): o ML bloqueia o UA padrão do headless; CAPTCHA continua sendo bloqueio. */
@@ -386,6 +419,43 @@ function interfaceDaPagina(pagina) {
           }
           return {linhasAmostradas:Math.min(rows.length,8),candidatos:[...grupos.values()].sort((a,b)=>b.linhas-a.linhas||a.ocorrencias-b.ocorrencias||a.seletor.localeCompare(b.seletor)).slice(0,100)};
         },sel).catch(()=>null),
+        alterarLinha: async ({loja,spec,linha,qtd,regra,autorizado})=>{
+          if(!validarContrato(spec)||!autorizado())return false;
+          const rows=await pagina.$(spec.linha);if(rows.length>50)return false;
+          const matches=[];
+          try{
+            for(const row of rows){
+              const bruto=await row.evaluate((e,s)=>{
+                const campo=(r,link=false)=>{
+                  const sel=typeof r==='string'?r:r.seletor;
+                  const ns=sel===':self'?[e]:e.querySelectorAll(sel);if(ns.length!==1)return null;
+                  const n=ns[0],a=typeof r==='object'?r.atributo:null;
+                  return String(a?n.getAttribute(a)??'':link?n.href??'':n.value??n.textContent??'').trim();
+                };
+                return {link:campo(s.link,true),vendedor:campo(s.vendedor),variante:campo(s.variante),quantidade:campo(s.quantidade),preco:campo(s.preco)};
+              },spec);
+              const l=normalizarLinhas(loja,[bruto],{base:LOJAS[loja].carrinho,precoFormato:spec.precoFormato})?.[0];
+              if(l&&assinaturaLinhas([l])===assinaturaLinhas([linha]))matches.push(row);
+            }
+            if(matches.length!==1||!autorizado())return false;
+            const controles=await matches[0].$(regra.seletor);
+            try{
+              if(controles.length!==1||!autorizado())return false;
+              const e=controles[0];
+              const info=await e.evaluate(n=>({tag:n.tagName.toLowerCase(),tipo:n.type,rotulo:(n.innerText||n.getAttribute('aria-label')||n.value||'').trim(),desabilitado:n.disabled||n.getAttribute('aria-disabled')==='true'}));
+              if(info.desabilitado||ACAO_FINAL.test(info.rotulo)||!autorizado())return false;
+              if(qtd===0){
+                if(info.rotulo!==regra.rotulo)return false;
+                await e.click();
+              }else if(info.tag==='select'){
+                if(!(await e.select(String(qtd))).includes(String(qtd)))return false;
+              }else if(info.tag==='input'&&['number','text'].includes(info.tipo)){
+                if(!await e.evaluate((n,v)=>{const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;if(!set)return false;set.call(n,String(v));n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));return n.value===String(v);},qtd))return false;
+              }else return false;
+              await new Promise(ok=>setTimeout(ok,1000));return true;
+            }finally{for(const c of controles)await c.dispose().catch(()=>{});}
+          }finally{for(const row of rows)await row.dispose().catch(()=>{});}
+        },
         lerInventario: async (spec,loja) => {
           if(!validarContrato(spec))return null;
           const bruto=await pagina.evaluate(s=>{
