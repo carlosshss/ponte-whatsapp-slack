@@ -178,6 +178,14 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       const bloqueio = await p.ir(link);
       if (bloqueio) return { loja, ok: false, bloqueio };
       const passos = LOJAS[loja].passos;
+      // Página de produto dinâmica (Shopee): espera o botão existir e estabilizar.
+      for (let i=0;i<20;i++) {
+        let achou=false; for (const sel of passos.adicionar) { if (await p.contar(sel)>0) { achou=true; break; } }
+        if (achou) break;
+        await new Promise((ok)=>setTimeout(ok, 500));
+        const b=await p.conferir(); if (b) return {loja, ok:false, bloqueio:b};
+      }
+      await new Promise((ok)=>setTimeout(ok, 800));
       if (qtd > 1 && await p.definirQuantidade(passos.qtd, qtd)!==true) return {loja,ok:false,bloqueio:null,motivo:'Quantidade não confirmada antes do clique.'};
       const clicou = await p.clicar(passos.adicionar);
       if (!clicou) return { loja, ok: false, bloqueio: null, motivo: 'botão de adicionar não encontrado (seletor a homologar)' };
