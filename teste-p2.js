@@ -1305,6 +1305,11 @@ test('Amazon por voz/texto: "ketchup 1 kg mais barato" e "põe arroz 1 quilo e f
   assert.deepEqual(interpretarAmazon('coloca no carrinho da amazon: sabão de máquina de lavar louça meio quilo').itens, ['sabao de maquina de lavar louca 500g']);
   assert.deepEqual(interpretarAmazon('busca o café mais barato de 3 marcas diferentes'), { tipo: 'barato', itens: ['cafe'], marcas: 3 });
   assert.deepEqual(interpretarAmazon('busca sabão de máquina de lavar louça mais barato de 1 quilo, meio quilo, umas coisas assim'), { tipo: 'barato', itens: ['sabao de maquina de lavar louca 1kg', 'sabao de maquina de lavar louca 500g'] });
+  // jeitos de falar do dia a dia (áudio): "de um quilo", "me traz o link", "por favor", "na amazon" no fim
+  for (const [x, itens] of [['ketchup de um quilo mais barato', ['ketchup 1kg']], ['ketchup mais barato de 1 kg na amazon', ['ketchup 1kg']], ['qual o ketchup mais barato de 1 quilo', ['ketchup 1kg']],
+    ['põe arroz de um quilo e feijão de um quilo e molho de tomate no carrinho e me traz o link', ['arroz 1kg', 'feijao 1kg', 'molho de tomate']], ['por favor põe sabão em pó no carrinho', ['sabao em po']],
+    ['joga leite 1 litro no carrinho', ['leite 1l']], ['busca sabão em pó mais barato de um quilo, meio quilo, umas coisas assim', ['sabao em po 1kg', 'sabao em po 500g']]]) assert.deepEqual(interpretarAmazon(x).itens, itens, x);
+  for (const x of ['põe esse produto no carrinho', 'quanto gastei no mercado', 'me lembra de comprar arroz', 'mais barato']) assert.equal(interpretarAmazon(x), null, x);
   for (const x of ['carrinho', 'saldo', 'buscar café na amazon', 'o mais barato é o heinz']) assert.equal(interpretarAmazon(x), null, x);
   const lojasVistas = [], adicionados = [];
   let noCarrinho = 2;

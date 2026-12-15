@@ -73,18 +73,21 @@ function unificarMedidas(texto) {
 }
 /** "café pilão 500g, café melitta 500g e arroz 1kg" → itens separados (no máximo 8). */
 function itensDoPedido(texto) {
-  return unificarMedidas(texto).replace(/\s+(?:na|da|no)\s+amazon\b/g, '').split(/\s*(?:;|,|\s+e\s+)\s*/)
-    .map((x) => x.replace(/^(?:um|uma|o|a|os|as)\s+/, '').replace(/\s+/g, ' ').trim()).filter((x) => x.length >= 2 && x.length <= 80).slice(0, 8);
+  return unificarMedidas(String(texto || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase())
+    .replace(/\s+e\s+(?:me\s+)?(?:traz|manda|passa|envia|da)\s+(?:o\s+)?link\b.*$/, '').replace(/\s+e\s+o\s+link\b.*$/, '').replace(/\s+(?:no|ao|pro)\s+carrinho(?:\s+(?:da|na)\s+amazon)?/g, '')
+    .replace(/\s+(?:na|da|no)\s+amazon\b/g, '').replace(/\s+de\s+(?=\d)/g, ' ').split(/\s*(?:;|,|\s+e\s+)\s*/)
+    .map((x) => x.replace(/^(?:um|uma|o|a|os|as)\s+/, '').replace(/\s+/g, ' ').trim()).filter((x) => x.length >= 2 && x.length <= 80 && !/^(?:esse|essa|este|esta|isso|aquele|aquela|aqui)\b/.test(x)).slice(0, 8);
 }
 /** Pedido da Amazon por texto ou voz: { tipo: 'carrinho' | 'barato', itens } ou null. Nunca compra. */
 function interpretarAmazon(texto) {
-  const s = String(texto || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[?!.]+$/, '').replace(/\s+/g, ' ').trim();
+  let s = String(texto || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[?!.]+$/, '').replace(/\s+/g, ' ').trim();
+  s = s.replace(/^(?:(?:por favor|pf|pfv|ai|entao|agora|ei|oi|ola)[,]?\s+)+/, '').replace(/^(?:(?:voce\s+)?(?:pode|consegue)|(?:eu\s+)?quero\s+que\s+(?:voce\s+)?)\s+/, '');
   const pedido = (tipo, itens) => { const l = itensDoPedido(itens); return l.length ? { tipo, itens: l } : null; };
   let m;
   if ((m = s.match(/^(?:carrinho amazon|amazon carrinho)\s*:?\s+(.+)$/))) return pedido('carrinho', m[1]);
   if (/\bcarrinho\b/.test(s) && (m = s.match(/^(?:(?:pode|vai)\s+)?(?:poe|pon|poem|coloca|colocar|bota|botar|adiciona|adicionar|inclui|incluir|joga|por)\s+(?:no\s+carrinho(?:\s+da\s+amazon)?\s*:?\s*)?(.+?)(?:\s+(?:no|ao|pro)\s+carrinho(?:\s+da\s+amazon)?)?$/))) return pedido('carrinho', m[1]);
   if ((m = s.match(/^mais barato amazon\s*:?\s+(.+)$/))) return pedido('barato', m[1]);
-  const VERBO = '(?:(?:me\\s+)?(?:busca|buscar|procura|procurar|pesquisa|pesquisar|acha|achar|ve|mostra|mostrar|traz|trazer)\\s+)?(?:(?:o|a|os|as|um|uma)\\s+)?';
+  const VERBO = '(?:(?:me\\s+)?(?:busca|buscar|procura|procurar|pesquisa|pesquisar|acha|achar|ve|mostra|mostrar|traz|trazer|qual\\s+(?:e\\s+)?)\\s*)?(?:(?:o|a|os|as|um|uma)\\s+)?';
   const NUMM = { duas: 2, dois: 2, tres: 3, quatro: 4, cinco: 5 };
   // "café mais barato de 3 marcas diferentes" → o mais barato de cada uma das N marcas
   if ((m = s.match(new RegExp('^' + VERBO + '(.+?)(?:\\s+(?:na|da|no)\\s+amazon)?\\s+mais\\s+barat[oa]s?\\s+(?:de|entre|em)\\s+(\\d+|duas|dois|tres|quatro|cinco)\\s+marcas?(?:\\s+diferentes?)?(?:\\s+(?:na|da|no)\\s+amazon)?$')))) {
@@ -93,7 +96,7 @@ function interpretarAmazon(texto) {
   }
   // "sabão de máquina de lavar louça mais barato de 1 quilo, meio quilo, umas coisas assim" → um item por tamanho
   if ((m = s.match(new RegExp('^' + VERBO + '(.+?)(?:\\s+(?:na|da|no)\\s+amazon)?\\s+mais\\s+barat[oa]s?\\s+(?:de|em|nos\\s+tamanhos\\s+de|nas\\s+medidas\\s+de)\\s+(.+)$')))) {
-    const lista = unificarMedidas(m[2].replace(/\b(?:umas?\s+coisas?\s+assim|e\s+por\s+ai|e\s+assim\s+por\s+diante|etc)\b/g, '')).split(/\s*(?:,|;|\s+e\s+|\s+ou\s+)\s*/).map((x) => x.trim()).filter(Boolean);
+    const lista = unificarMedidas(m[2].replace(/\s+(?:na|da|no)\s+amazon$/, '').replace(/\b(?:umas?\s+coisas?\s+assim|e\s+por\s+ai|e\s+assim\s+por\s+diante|etc)\b/g, '')).split(/\s*(?:,|;|\s+e\s+|\s+ou\s+)\s*/).map((x) => x.trim()).filter(Boolean);
     const medidas = lista.filter((x) => /^\d+(?:[.,]\d+)?(?:kg|g|l|ml)$/.test(x));
     const t = itensDoPedido(m[1])[0];
     if (t && medidas.length && medidas.length === lista.length) return { tipo: 'barato', itens: [...new Set(medidas)].slice(0, 6).map((x) => t + ' ' + x) };
