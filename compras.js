@@ -45,6 +45,19 @@ const normalizar = (v) => limpar(v).normalize('NFD').replace(/\p{M}/gu, '').toLo
 const chave = (valor) => createHash('sha256').update(JSON.stringify(valor)).digest('hex').slice(0, 16);
 const centavos = (valor) => typeof valor === 'number' && Number.isFinite(valor) && valor >= 0 && valor < 10000000 ? Math.round(valor * 100) : null;
 const dinheiro = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+/** Conteúdo do anúncio pelo título ("500g", "1 Kg", "2x250g", "900ml") → { q: kg ou litros, un } ou null. */
+function baseDe(nome) {
+  const t = String(nome || '').toLowerCase().replace(/,(\d)/g, '.$1');
+  const m = t.match(/(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(kg|g|ml|l)\b/);
+  if (!m) return null;
+  const n = Number(m[1] || 1), v = Number(m[2]);
+  const q = (m[3] === 'kg' || m[3] === 'l' ? v : v / 1000) * n;
+  return q > 0 && n >= 1 && n <= 50 ? { q, un: m[3] === 'l' || m[3] === 'ml' ? 'L' : 'kg' } : null;
+}
+const valorPorBase = (o) => { const b = baseDe(o.nome); return b ? (o.preco + (Number.isFinite(o.frete) ? o.frete : 0)) / b.q : null; };
+/** Frete grátis primeiro; depois o mais barato POR KG/LITRO quando todos têm a medida no título (500 g não ganha de 1 kg só por ser menor). */
+const ordenarOfertas = (lista) => lista.slice().sort(lista.length && lista.every((o) => baseDe(o.nome)) ? ((a, b) => (a.frete === 0 ? 0 : 1) - (b.frete === 0 ? 0 : 1) || valorPorBase(a) - valorPorBase(b)) : porFreteGratis);
+const precoComBase = (o) => { const b = baseDe(o.nome); return dinheiro(o.preco) + (b ? ' (' + dinheiro(Math.round(o.preco / b.q)) + '/' + b.un + ')' : ''); };
 const quantidadeValida = (n) => Number.isInteger(n) && n >= 1 && n <= 99;
 /** Regra do dono: oferta com frete grátis vem sempre antes; dentro de cada grupo, a mais barata (preço + frete conhecido). */
 const porFreteGratis = (a, b) => (a.frete === 0 ? 0 : 1) - (b.frete === 0 ? 0 : 1) || (a.preco + (Number.isFinite(a.frete) ? a.frete : 0)) - (b.preco + (Number.isFinite(b.frete) ? b.frete : 0));
@@ -938,8 +951,9 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       let r = null;
       try { r = await pesquisaLojas.pesquisar(termo, origem, ['amazon']); } catch { r = null; }
       const sit = (r?.lojas || []).find((l) => l.loja === 'amazon');
-      const ofertas = soDoItem((r?.ofertas || []).filter((o) => o.loja === 'amazon' && o.url && Number.isFinite(o.preco) && o.preco > 0 && o.disponivel !== false), termo).sort(porFreteGratis);
-      saida.push({ termo, ofertas, motivo: sit && sit.situacao !== 'consultada' ? (sit.motivo || sit.situacao) : (r?.motivo || null) });
+      const ofertas = soDoItem((r?.ofertas || []).filter((o) => o.loja === 'amazon' && o.url && Number.isFinite(o.preco) && o.preco > 0 && o.disponivel !== false), termo);
+      const ordenadas = ordenarOfertas(ofertas);
+      saida.push({ termo, ofertas: ordenadas, motivo: sit && sit.situacao !== 'consultada' ? (sit.motivo || sit.situacao) : (r?.motivo || null) });
     }
     return saida;
   }
@@ -955,17 +969,17 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       const chave = (o) => { const m = normalizar(o.marca || ''); if (m) return m; return normalizar(o.nome).split(/[^a-z0-9]+/).find((p) => p.length > 1 && !GENERICAS.has(p) && !/^\d/.test(p)) || ''; };
       const a = achados[0], vistas = new Map();
       for (const o of a.ofertas) { const k = chave(o); if (k && !vistas.has(k)) vistas.set(k, o); }
-      const escolhidas = [...vistas.values()].sort(porFreteGratis).slice(0, marcas);
+      const escolhidas = ordenarOfertas([...vistas.values()]).slice(0, marcas);
       if (!escolhidas.length) return ['*Amazon — ' + a.termo + ' por marca*', '• ' + semOfertaAmazon(a) + '.'].join('\n');
-      const linhasM = escolhidas.map((o, i) => (i + 1) + '. ' + o.nome + ' — ' + dinheiro(o.preco) + ' — ' + fretePorExtenso(o) + '\n   ' + o.url);
+      const linhasM = escolhidas.map((o, i) => (i + 1) + '. ' + o.nome + ' — ' + precoComBase(o) + ' — ' + fretePorExtenso(o) + '\n   ' + o.url);
       return ['*Amazon — ' + a.termo + ': o mais barato de ' + escolhidas.length + ' marca(s) diferente(s)*' + (escolhidas.length < marcas ? ' (só achei ' + escolhidas.length + ')' : ''), ...linhasM,
         'Para pôr um no carrinho, peça pelo nome. Nada foi comprado.'].join('\n');
     }
     const linhas = achados.map((a) => {
       const o = a.ofertas[0];
       if (!o) return '• *' + a.termo + '*: ' + semOfertaAmazon(a) + '.';
-      const outras = a.ofertas.slice(1, 3).map((x) => '   ou ' + dinheiro(x.preco) + ' — ' + x.nome + ' — ' + fretePorExtenso(x) + '\n   ' + x.url);
-      return ['• *' + a.termo + '*', '   ' + o.nome + ' — ' + dinheiro(o.preco) + ' — ' + fretePorExtenso(o), '   ' + o.url, ...outras].join('\n');
+      const outras = a.ofertas.slice(1, 3).map((x) => '   ou ' + precoComBase(x) + ' — ' + x.nome + ' — ' + fretePorExtenso(x) + '\n   ' + x.url);
+      return ['• *' + a.termo + '*', '   ' + o.nome + ' — ' + precoComBase(o) + ' — ' + fretePorExtenso(o), '   ' + o.url, ...outras].join('\n');
     });
     return ['*Amazon — o mais barato (frete grátis primeiro)*', ...linhas, 'Para pôr no carrinho: *põe ' + itens.join(' e ') + ' no carrinho*. Nada foi comprado.'].join('\n');
   }
@@ -975,20 +989,28 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const achados = await amazonPorItem(itens, origem);
     const contar = async () => { try { const r = await nav.lerCarrinho('amazon'); return r?.bloqueio ? null : (Number.isFinite(r?.itens) ? r.itens : null); } catch { return null; } };
     const antes = await contar();
-    const linhas = []; let enviados = 0;
+    const linhas = []; let enviados = 0; const asinsEnviados = [];
     for (const a of achados) {
       const o = a.ofertas[0];
       if (!o) { linhas.push('⚠️ *' + a.termo + '*: ' + semOfertaAmazon(a) + '. Não pus nada.'); continue; }
       let r = null, falha = null;
       try { r = await nav.adicionarAoCarrinho('amazon', o.url, 1); } catch (e) { falha = String(e.message || e).slice(0, 80); }
       const ok = r && r.ok && !r.bloqueio;
-      if (ok) enviados++;
+      if (ok) { enviados++; const asin = (String(o.url).match(/\/dp\/([A-Z0-9]{10})/) || [])[1]; if (asin) asinsEnviados.push(asin); }
       const motivo = falha || (r && r.bloqueio ? 'a Amazon pediu verificação (' + (r.bloqueio.tipo || 'bloqueio') + ')' : r && !r.ok ? (r.motivo || 'não consegui clicar em adicionar') : '');
-      linhas.push((ok ? '✅ ' : '⚠️ ') + '*' + a.termo + '*: ' + o.nome + ' — ' + dinheiro(o.preco) + ' — ' + fretePorExtenso(o) + (ok ? '' : '\n   Não pus: ' + motivo) + '\n   ' + o.url);
+      linhas.push((ok ? '✅ ' : '⚠️ ') + '*' + a.termo + '*: ' + o.nome + ' — ' + precoComBase(o) + ' — ' + fretePorExtenso(o) + (ok ? '' : '\n   Não pus: ' + motivo) + '\n   ' + o.url);
     }
     const depois = await contar();
-    const conferido = antes !== null && depois !== null && depois - antes >= enviados && enviados > 0
-      ? 'Conferi no carrinho: ' + antes + ' → ' + depois + ' itens.' : enviados ? 'Cliquei em adicionar, mas não consegui conferir a contagem do carrinho; abra o link e veja.' : '';
+    let conferido = '';
+    if (enviados) {
+      let lido = null;
+      try { lido = typeof nav.conferirNoCarrinho === 'function' ? await nav.conferirNoCarrinho('amazon', asinsEnviados) : null; } catch { lido = null; }
+      if (lido && lido.lido) {
+        const faltam = asinsEnviados.filter((id) => !lido.presentes.includes(id));
+        conferido = faltam.length ? 'Conferi o carrinho: ' + lido.presentes.length + ' de ' + asinsEnviados.length + ' apareceram. Não vi: ' + faltam.map((id) => 'https://www.amazon.com.br/dp/' + id).join(' ') + ' — confira no link.'
+          : 'Conferi o carrinho da Amazon: todos os ' + asinsEnviados.length + ' apareceram lá.';
+      } else conferido = antes !== null && depois !== null && depois - antes >= enviados ? 'Conferi no carrinho: ' + antes + ' → ' + depois + ' itens.' : 'Cliquei em adicionar, mas não consegui conferir o carrinho agora; abra o link e veja.';
+    }
     return ['*Amazon — carrinho*', ...linhas, conferido, 'Carrinho: ' + (LOJAS.amazon?.carrinho || 'https://www.amazon.com.br/gp/cart/view.html'), 'Não finalizei nem comprei nada: o pagamento é com você.'].filter(Boolean).join('\n');
   }
 

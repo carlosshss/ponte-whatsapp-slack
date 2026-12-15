@@ -301,6 +301,25 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     });
   }
 
+  /** Amazon: quais destes produtos (ASIN) aparecem no carrinho agora. Só lê; não clica em nada. */
+  function conferirNoCarrinho(loja, ids) {
+    const lista = (Array.isArray(ids) ? ids : []).filter((x) => /^[A-Z0-9]{10}$/.test(String(x))).slice(0, 12);
+    if (loja !== 'amazon' || !lista.length) return Promise.resolve({ loja, presentes: [], lido: false });
+    return comPagina(loja, { exigeSessao: true }, async (p) => {
+      const bloqueio = await p.ir(LOJAS[loja].carrinho);
+      if (bloqueio) return { loja, bloqueio, presentes: [], lido: false };
+      let presentes = [];
+      for (let i = 0; i < 12; i++) {
+        await new Promise((ok) => setTimeout(ok, 500));
+        const b = await p.conferir(); if (b) return { loja, bloqueio: b, presentes: [], lido: false };
+        presentes = [];
+        for (const id of lista) if (await p.contar('[data-asin="' + id + '"]') > 0) presentes.push(id);
+        if (presentes.length === lista.length) break;
+      }
+      return { loja, presentes, lido: true };
+    });
+  }
+
   function lerCarrinho(loja, { sinal = null } = {}) {
     return comPagina(loja, { exigeSessao: true, sinal }, async (p) => {
       const bloqueio = await p.ir(LOJAS[loja].carrinho);
@@ -569,7 +588,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     }
   }
 
-  return { pesquisar, lerAnuncio, diagnosticarAnuncio, diagnosticarControles, diagnosticarEstrutura, cotarFrete, consultarPedido, consultarCupons, aplicarCupomVerificado, lerCondicoesCarrinho, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
+  return { conferirNoCarrinho, pesquisar, lerAnuncio, diagnosticarAnuncio, diagnosticarControles, diagnosticarEstrutura, cotarFrete, consultarPedido, consultarCupons, aplicarCupomVerificado, lerCondicoesCarrinho, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
 }
 
 /** UA do próprio Chrome (não HeadlessChrome): o ML bloqueia o UA padrão do headless; CAPTCHA continua sendo bloqueio. */
