@@ -590,7 +590,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       if(item.confirmarRecebimento||r.situacao==='devolucao_pendente'||r.falhouLoja)pendencias.push({pedido:p.id,registro:r.id,loja:r.loja,
         motivo:item.confirmarRecebimento?'confirmar_recebimento':r.situacao==='devolucao_pendente'?'acompanhar_devolucao':'consulta_indisponivel'});
     }
-    return {entregas:entregas.slice(0,100),pendencias:pendencias.slice(0,100),
+    return {entregas:entregas.slice(0,100),pendencias:pendencias.slice(0,100),cashback:require('./compras-cashback').resumo(c.pedidos,agora()),
       reposicao:(extras?.listaEstoque()||[]).filter(i=>['acabou','acabando'].includes(i.estado)).map(i=>({nome:i.nome,estado:i.estado})).slice(0,50)};
   }
   // Avisos privados e opt-in pelo acompanhamento do pedido. Uma reserva durável
@@ -636,6 +636,15 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const erro = (texto) => ({ ok: false, texto });
     if (!c || typeof c.acao !== 'string') return erro('Ação de compras indisponível.');
     const atual = dados();
+    if(c.acao==='pedidoCashback'){
+      if(!origem?.startsWith('painel:'))return erro('Registre cashback no painel autenticado.');
+      const r=pedidoRegistrado(c.pedido,c.registro);
+      if(!r)return erro('Pedido indisponível.');
+      const novo=require('./compras-cashback').atualizar(r,c,agora());
+      if(!novo)return erro('Valor, data ou transição de cashback inválidos.');
+      if(!alterarRegistro(c.pedido,c.registro,atual=>atual===r?novo:null))return erro('O pedido mudou.');
+      return {ok:true,texto:'Cashback registrado para acompanhamento; nenhum lançamento bancário criado.'};
+    }
     if (c.acao === 'acompanharPedidoLoja') {
       if (!origem?.startsWith('painel:') || typeof c.ligado !== 'boolean') return erro('Configure o acompanhamento no painel.');
       const r = pedidoRegistrado(c.pedido, c.registro);
