@@ -41,7 +41,7 @@ h2[tabindex] { scroll-margin-top: 12px; }
 .marca-icone { width: 35px; height: 35px; display: grid; place-items: center; border-radius: 11px; font-size: 1.4rem; color: #fff; background: #17624c; }
 .nav-principal { display: grid; gap: 5px; }
 .nav-principal a { display: flex; align-items: center; gap: 11px; position: relative; min-height: 48px; padding: 6px 10px; border-radius: 11px; color: var(--suave); text-decoration: none; font-weight: 530; }
-.nav-principal a:hover, .atalho:hover { background: var(--fundo); }
+@media (hover: hover) { .nav-principal a:hover, .atalho:hover { background: var(--fundo); } }
 .nav-principal a[aria-current="page"] { color: var(--ok); background: var(--realce); font-weight: 720; }
 .nav-principal b { margin-left: auto; min-width: 22px; padding: 2px 5px; border-radius: 20px; text-align: center; font-size: .71rem; background: var(--cartao); color: var(--ok); }
 .simbolo { display: grid; place-items: center; flex: 0 0 auto; width: 28px; height: 28px; font-size: 1.35rem; line-height: 1; }
@@ -790,7 +790,9 @@ button.total-extrato.ativo { border-color: var(--ok); box-shadow: inset 0 0 0 1p
 
 /* celular: quatro áreas e "Mais"; cabeçalho curto; subabas sempre visíveis */
 .nav-mais { display: none; }
-@media (max-width: 590px) {
+@media (max-width: 700px) {
+  .grade-hoje { grid-template-columns: minmax(0, 1fr); }
+  .area, .pagina, .grade-hoje > * { min-width: 0; }
   .nav-principal { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .nav-principal a[data-aba="melhorias"], .nav-principal a[data-aba="arvore"], .nav-principal a[data-aba="robo"] { display: none; }
   .nav-principal.mais-aberto a[data-aba] { display: flex; }
@@ -806,3 +808,5 @@ button.total-extrato.ativo { border-color: var(--ok); box-shadow: inset 0 0 0 1p
 .bloco-pergunta .cartao > .bt, .bloco-pergunta .cartao > a { margin-top: 10px; }
 
 @media (max-width: 590px) { .hoje-atalhos .atalho { gap: 6px; padding: 8px; font-size: .8rem; } .hoje-atalhos .atalho > span:nth-child(2) { overflow-wrap: anywhere; } .hoje-atalhos .atalho .simbolo { width: 28px; height: 28px; } }
+
+html, body { overflow-x: clip; }

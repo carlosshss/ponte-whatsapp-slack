@@ -602,3 +602,10 @@ test('homologação: acertar a senha zera a contagem do bloqueio', async () => {
     assert.equal(await tentar('senha-de-teste-123', '7'), true, 'um erro depois do acerto não bloqueia');
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
+
+test('extrato: pagamento da fatura do cartão fica fora; estorno continua', () => {
+  const fc = require('./financeiro-consolidado');
+  const linha = (description, amount) => fc.doBanco([{ id: description, date: '2026-12-10T12:00:00Z', description, amount, type: amount < 0 ? 'CREDIT' : 'DEBIT', contaTipo: 'CREDIT', conta: 'Cartão' }])[0];
+  for (const [d, v] of [['PGTO.BOLETO REGISTRADO', -500], ['PAGTO.BOLETO', -50], ['Pagamento recebido via Saldo', -80], ['TOTAL DA FATURA ANTERIOR', 900]]) assert.equal(linha(d, v).fora, 'fatura', d);
+  for (const d of ['Pagamento recebido via Estorno', 'Loja X']) assert.equal(linha(d, -30).fora, null, d);
+});

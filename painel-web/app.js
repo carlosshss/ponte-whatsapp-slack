@@ -736,6 +736,7 @@ function abaDinheiro(d) {
       el('p', {class:'suave'}, 'A fatura vinculada já está incluída no total de faturas. Não desconte novamente. O cálculo usa o saldo e as reservas registrados, não confirma resgate imediato.'),
       v.antigas?.qtd ? el('p',{class:'suave'}, 'Contas de meses anteriores em aberto, fora desta estimativa: ' + mostrar(v.antigas.total)) : null,
       el('p',{class:'suave'}, 'Receitas futuras não entram nesta estimativa.'));
+    const devido = v.detalheCompromissos?.total, semReserva = numeroDisponivel(v.conta) && numeroDisponivel(devido) ? Math.round((v.conta - devido) * 100) / 100 : null;
     o.push(el('div', { class: 'cartao dinheiro-agora' },
       el('div', { class: 'suave' }, 'Saldo em conta agora'),
       el('span', {class:'g livre' + (v.conta > 0 ? ' entra' : v.conta < 0 ? ' sai' : '')}, mostrar(v.conta)),
@@ -746,18 +747,20 @@ function abaDinheiro(d) {
         ln('Total em contas e reservas', bruto),
         ln('Compromissos considerados', compromissos)),
       el('div',{class:'dinheiro-sobra'},
-        el('div',{class:'suave'}, numeroDisponivel(v.livre) && v.livre < 0 ? 'Falta estimada após compromissos' : 'Sobra estimada após compromissos'),
-        el('strong',{class:'g' + (v.livre > 0 ? ' entra' : v.livre < 0 ? ' sai' : '')}, mostrar(v.livre)),
-        el('p',{class:'suave'},'Inclui reservas no cálculo; não é dinheiro liberado para saque agora.')),
+        el('div',{class:'suave'}, semReserva !== null && semReserva < 0 ? 'Falta em conta para os compromissos' : 'Sobra em conta, sem tocar nas reservas'),
+        el('strong',{class:'g' + (semReserva > 0 ? ' entra' : semReserva < 0 ? ' sai' : '')}, mostrar(semReserva)),
+        numeroDisponivel(v.livre) && v.livre !== semReserva ? el('p',{class:'suave'},'Contando as reservas: ' + reais(v.livre) + ' (não é dinheiro liberado para saque).') : null),
       dobra('dinheiro-composicao','Ver contas, faturas e parcelas descontadas',composicao)));
   }
   if (v) o.push(el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'Quanto posso gastar agora'), o.pop()));
   if (c && Array.isArray(c.aPagar)) {
-    const itens = c.aPagar, total = totalConhecido(itens);
+    const partes = v?.detalheCompromissos?.itens || [], soma = (tipos) => Math.round(partes.filter((x) => tipos.includes(x.tipo)).reduce((s, x) => s + (x.valor || 0), 0) * 100) / 100;
+    const itens = c.aPagar, total = v?.detalheCompromissos ? v.detalheCompromissos.total : totalConhecido(itens);
     o.push(el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'O que falta pagar'), el('div', { class: 'cartao' },
-      el('div', { class: 'linha' }, el('strong', {}, quantidade(itens.length, 'conta', 'contas') + ' em aberto'), el('strong', {}, total === null ? 'Não disponível' : reais(total))),
+      el('div', { class: 'linha' }, el('strong', {}, 'Total a pagar'), el('strong', {}, total === null ? 'Não disponível' : reais(total))),
+      v?.detalheCompromissos ? [[quantidade(itens.length, 'conta do mês', 'contas do mês'), ['conta']], ['Prestação da casa', ['casa']], ['Faturas do cartão', ['fatura_aberta', 'fatura_fechada']], ['Parcelas', ['parcela']]].map(([nome, tipos]) => el('div', { class: 'linha' }, el('span', { class: 'suave' }, nome), el('span', {}, reais(soma(tipos))))) : null,
       c.atrasadas?.length ? el('p', { class: 'suave' }, quantidade(c.atrasadas.length, 'conta antiga', 'contas antigas') + ' sem marcação, fora desta soma.') : null,
-      el('p', { class: 'suave' }, 'Faturas do cartão e parcelas aparecem separadas, logo abaixo.'), atalho('dinheiro/contas', 'Ver e marcar como pagas'))));
+      atalho('dinheiro/contas', 'Ver e marcar como pagas'))));
   }
   if (blocoMes) o.push(el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'Como o mês fecha'), blocoMes));
   if (d.banco.conectado) o.push(...blocoBanco(d.banco));
@@ -2971,7 +2974,7 @@ function telaFinanciamentos(d) {
 function visaoDinheiro(d, conteudo) {
   const agora = conteudo.find((no) => no.matches('.cartao.dinheiro-agora'));
   const previsao = conteudo.find((no) => no.matches('.cartao.numeros, .cartao.resumo-mes'));
-  if (previsao) previsao.prepend(el('h3', { class: 'dinheiro-previsao' }, 'Previsão do mês'));
+  if (previsao && !previsao.matches('.resumo-mes')) previsao.prepend(el('h3', { class: 'dinheiro-previsao' }, 'Previsão do mês'));
   const contas = d.dia?.contas?.aPagar?.length || 0, gastos = d.dia?.aExplicar?.length || 0;
   const pendencias = [
     ['contas', contas, quantidade(contas, 'conta a pagar', 'contas a pagar')],
@@ -2992,7 +2995,7 @@ function visaoDinheiro(d, conteudo) {
 function dinheiroComAtalhos(d, parte, id) {
   if (parte === 'gastos' && id) return gastoSelecionado(id);
   if (parte === 'contas' && id) return contaSelecionada(d, id);
-  if (parte === 'extrato') return [cabecalho('Dinheiro', 'Extrato consolidado em centavos, sem contar a mesma saída duas vezes'), el('div', { class: 'dinheiro-painel' }, subsecoes('dinheiro', 'extrato', SECOES_DINHEIRO), secao('extrato', 'Extrato consolidado', abaExtrato()))];
+  if (parte === 'extrato') return [cabecalho('Dinheiro', 'Tudo o que entrou e saiu'), el('div', { class: 'dinheiro-painel' }, subsecoes('dinheiro', 'extrato', SECOES_DINHEIRO), secao('extrato', 'Extrato consolidado', abaExtrato()))];
   // Reusa os valores, listas e ações que a aba já gera. Aqui só muda a apresentação.
   const [titulo, mes, ...corpo] = abaDinheiro(d);
   const atual = parte || 'resumo', tituloSecao = SECOES_DINHEIRO.find(([id]) => id === atual)[1];
@@ -3010,7 +3013,8 @@ function dinheiroComAtalhos(d, parte, id) {
   const secoesAtivas = secoes.get(atual);
   const conteudo = atual === 'projecao' ? [telaProjecao(d.dia && d.dia.projecao),fontesFinanceiras(d)] : atual === 'resumo' ? visaoDinheiro(d, secoesAtivas)
     : atual === 'financiamentos' ? telaFinanciamentos(d) : [...(secoesAtivas.length ? secoesAtivas : [el('p', { class: 'estado-vazio' }, 'Nenhum dado disponível nesta seção.')]), ...(['banco','cartoes'].includes(atual) ? [fontesFinanceiras(d)] : [])];
-  return [cabecalho(titulo.textContent, mes.textContent + ' de ' + d.resumo.mes.slice(0, 4)),
+  const seguinte = new Date(Number(d.resumo.mes.slice(0, 4)), Number(d.resumo.mes.slice(5, 7)), 15);
+  return [cabecalho(titulo.textContent, atual === 'projecao' ? maiuscula(MES[seguinte.getMonth()]) + ' de ' + seguinte.getFullYear() : mes.textContent + ' de ' + d.resumo.mes.slice(0, 4)),
     el('div', { class: 'dinheiro-painel' }, subsecoes('dinheiro', atual, SECOES_DINHEIRO), secao(atual, tituloSecao, conteudo))];
 }
 

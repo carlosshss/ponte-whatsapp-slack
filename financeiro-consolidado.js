@@ -52,7 +52,7 @@ function doBanco(trs, { meus = [], nossos = [] } = {}) {
       if (classe === 'entre') fora = 'entre-contas';
       else if (classe === 'aplicacao') fora = 'aplicacao';
       else if (classe === 'fatura') fora = 'fatura';
-    } else if (texto === 'fatura') fora = 'fatura';
+    } else if (texto === 'fatura' || /pagamento recebido(?! via estorno)|\b(pgto|pagto|pagamento)\.? ?(de |via )?boleto|total da fatura anterior/.test(norm(t.description))) fora = 'fatura';
     if (base === null) fora = 'sem-valor';
     return {
       id: 'b:' + (t.id || t.pluggyId || i), fonte: cartao ? 'cartao' : 'banco', pluggyId: t.id || t.pluggyId || null,
@@ -67,7 +67,7 @@ function doBanco(trs, { meus = [], nossos = [] } = {}) {
 
 const CATEGORIAS_PT = { shopping: 'Compras', 'online shopping': 'Compras online', groceries: 'Mercado', 'food and drinks': 'Alimentação', 'eating out': 'Restaurantes', 'food delivery': 'Entrega de comida', transportation: 'Transporte', 'taxi and ride-hailing': 'Aplicativo de transporte', 'gas stations': 'Combustível', services: 'Serviços', 'digital services': 'Serviços digitais', 'video streaming': 'Streaming', 'music streaming': 'Streaming', healthcare: 'Saúde', pharmacy: 'Farmácia', utilities: 'Contas de casa', electricity: 'Energia', water: 'Água', telecommunications: 'Telefone e internet', internet: 'Internet', mobile: 'Celular', housing: 'Moradia', rent: 'Aluguel', education: 'Educação', travel: 'Viagem', leisure: 'Lazer', entertainment: 'Lazer', clothing: 'Vestuário', transfers: 'Transferências', 'transfer - pix': 'Pix', 'same person transfer': 'Entre contas', 'credit card payment': 'Pagamento de fatura', investments: 'Investimentos', income: 'Renda', salary: 'Salário', taxes: 'Impostos', 'bank fees': 'Tarifas bancárias', insurance: 'Seguro', 'loans and financing': 'Empréstimos e financiamentos', other: 'Outros' };
 const categoriaPt = (c) => CATEGORIAS_PT[String(c || '').trim().toLowerCase()] || String(c || '');
-const encurtar = (s) => String(s || '').replace(/Nu Pagamentos( S\.?\s?A\.?)?(\s*-\s*Institui[cç][^|]*?(?=$|\s-\s))?/gi, 'Nubank').replace(/\s*-\s*Institui[cç][^-|]*$/i, '');
+const encurtar = (s) => String(s || '').replace(/nu pagamentos.*institui.*$/i, 'Nubank').replace(/Nu Pagamentos( S\.?\s?A\.?)?(\s*-\s*Institui[cç][^|]*?(?=$|\s-\s))?/gi, 'Nubank').replace(/\s*-\s*Institui[cç][^-|]*$/i, '');
 
 /** Gastos anotados (estado.extras.gastos): do banco, de nota ou à mão. Valor positivo = saída, como a tela de Gastos mostra. */
 function doGastos(gastos) {
