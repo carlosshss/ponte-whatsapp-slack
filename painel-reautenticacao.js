@@ -10,6 +10,7 @@ function sensivel(rota, corpo) {
     (rota === '/api/compras' && corpo?.acao === 'autorizar') ||
     (rota === '/api/compras/sincronizar' && ['executar','reconciliar'].includes(corpo?.acao)) ||
     (rota === '/api/compras/editar-externo' && corpo?.acao === 'executar') ||
+    (rota === '/api/compras/cupom-externo' && corpo?.acao === 'executar') ||
     (rota === '/api/conversas' && corpo?.acao === 'continuar');
 }
 
