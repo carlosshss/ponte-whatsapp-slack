@@ -457,6 +457,27 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   const sugestoes = google ? require('./compras-gmail').criarSugestoesPedidos({ google, jaRegistrado, agora }) : null;
   async function sugerirPedidos() { return sugestoes ? sugestoes.listar() : []; }
 
+  // Vista unificada para Casa e Financeiro. Entrega informada pela loja não é
+  // confirmação física de recebimento; não muda estoque nem lança despesas.
+  function resumoPosCompra(){
+    const c=dados(), entregas=[], pendencias=[];
+    for(const p of c.pedidos||[])for(const r of p.registros||[]){
+      if(!['anotado','devolucao_pendente'].includes(r.situacao))continue;
+      const leitura=r.leituraLoja;
+      const entregaInformada=leitura?.envio==='delivered';
+      const atual=Number.isFinite(leitura?.em)&&leitura.em<=agora()&&agora()-leitura.em<=DIA;
+      const item={pedido:p.id,registro:r.id,loja:r.loja,situacao:r.situacao,
+        envio:atual?leitura.envio:null,rastreio:r.rastreio||(atual?leitura.rastreio:null)||null,
+        prazo:r.entregaPrevista||null,leitura:leitura?.em||null,confirmarRecebimento:r.situacao==='anotado'&&atual&&entregaInformada,
+        reposicaoPossivel:r.situacao==='anotado'&&itensParaEstoque(p,r).length>0,
+        conciliacao:financeiro.conciliacao(r,financeiro.fontesFinanceiras(estado),c.pedidos||[])};
+      entregas.push(item);
+      if(item.confirmarRecebimento||r.situacao==='devolucao_pendente'||r.falhouLoja)pendencias.push({pedido:p.id,registro:r.id,loja:r.loja,
+        motivo:item.confirmarRecebimento?'confirmar_recebimento':r.situacao==='devolucao_pendente'?'acompanhar_devolucao':'consulta_indisponivel'});
+    }
+    return {entregas:entregas.slice(0,100),pendencias:pendencias.slice(0,100),
+      reposicao:(extras?.listaEstoque()||[]).filter(i=>['acabou','acabando'].includes(i.estado)).map(i=>({nome:i.nome,estado:i.estado})).slice(0,50)};
+  }
   function reconciliar() {
     const atual = dados();
     if (!atual.pedidos?.some((p) => p.registros.some((r) => r.comprovantes))) return;
@@ -516,7 +537,12 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     if (c.acao === 'importar') {
       const nomes = new Set(proximo.itens.map((i) => normalizar(i.nome)));
       const faltando = (extras?.listaEstoque() || []).filter((i) => ['acabou', 'acabando'].includes(i.estado));
-      const novos = faltando.filter((i) => !nomes.has(normalizar(i.nome))).slice(0, LIMITE_ITENS - proximo.itens.length);
+      const novos = [];
+      for(const i of faltando){
+        const nome=normalizar(i.nome);
+        if(!nome||nomes.has(nome)||novos.length>=LIMITE_ITENS-proximo.itens.length)continue;
+        nomes.add(nome);novos.push(i);
+      }
       if (!novos.length) return { ok: true, texto: 'A lista de reposição não trouxe itens novos para o carrinho.' };
       for (const i of novos) proximo.itens.push({ id: ++proximo.seq, nome: limpar(i.nome), qtd: 1, oferta: null });
       texto = novos.length + (novos.length === 1 ? ' item importado da reposição.' : ' itens importados da reposição.');
@@ -688,7 +714,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, prepararCheckoutConferido, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
+  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, prepararCheckoutConferido, resumoPosCompra, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
 }
 
 module.exports = { criarCompras, interpretarBuscaAoVivo };
