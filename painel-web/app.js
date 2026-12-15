@@ -3512,6 +3512,7 @@ function abaDocumentos(d, id) {
       id && i.resumo ? el('p', { class: 'quebra' }, i.resumo) : null,
       i.nota ? el('p', { class: 'suave' }, i.nota) : null,
       el('div', { class: 'botoes' },
+        i.original ? el('a', { class: 'bt', href: '/api/documentos/original?id=' + encodeURIComponent(i.id) }, 'Abrir arquivo') : null,
         (i.arquivos || []).map((f) => el('a', { class: 'bt', href: '/api/documentos/relatorio?n=' + encodeURIComponent(i.n) + '&formato=' + f }, 'Baixar ' + f.toUpperCase())),
         (i.gastos || []).map((g) => atalho('dinheiro/gastos/' + g.id, 'Abrir gasto · ' + (g.categoria || g.id))),
         i.pedido ? atalho('casa/carrinho/' + i.pedido.id, 'Abrir pedido ' + i.pedido.numero) : null,

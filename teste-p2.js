@@ -1244,6 +1244,19 @@ test('contas: editar valor e data de um mês antigo', () => {
   assert.deepEqual([estado.contas.lanc[0].valor, estado.contas.lanc[0].data], [75.5, '2026-09-15']);
 });
 
+test('documentos: o painel só entrega o original guardado, por identificador conhecido', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'orig-')), hash = 'a'.repeat(64);
+  fs.mkdirSync(path.join(base, 'documentos-arquivos'));
+  fs.writeFileSync(path.join(base, 'documentos-arquivos', hash + '.pdf'), 'x');
+  fs.writeFileSync(path.join(base, 'documentos.json'), JSON.stringify({ m1: { arquivo: 'a.pdf', tipo: 'application/pdf', hash, original: hash + '.pdf', lidoEm: '2026-12-14T10:00:00Z' }, m2: { arquivo: 'b.pdf', hash: 'b'.repeat(64), original: '../../segredo.pdf', lidoEm: '2026-12-13T10:00:00Z' } }));
+  const cat = require('./painel-documentos').criarCatalogo({ base, estado: {} }), itens = cat.listar().itens.filter((i) => i.tipo === 'leitura');
+  assert.equal(cat.abrirOriginal(itens[0].id).tamanho, 1);
+  assert.equal(cat.abrirOriginal(itens[1].id), null);
+  assert.equal(cat.abrirOriginal('x'), null);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
 test('P3 R11: busca ao vivo pelo WhatsApp entende o pedido em linguagem natural e consulta as três lojas', async () => {
   const { criarCompras, interpretarBuscaAoVivo } = require('./compras');
   assert.equal(interpretarBuscaAoVivo('Pesquisa ketchup Heinz nas três lojas e me diz onde compensa comprar.'), 'ketchup Heinz');
