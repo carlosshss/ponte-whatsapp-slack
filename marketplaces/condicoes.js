@@ -72,4 +72,20 @@ function normalizarResumo(bruto,linhas=null){
     desconhecidos:CAMPOS_RESUMO.filter(k=>r[k]===null),
     aviso:'Cashback é um benefício posterior e não garante crédito ou redução do pagamento.'};
 }
-module.exports={cepValido,extrairFrete,validarContratoResumo,normalizarResumo,moedaBrl};
+// Cotação dinâmica: apenas formulário local ao anúncio, nunca alteração
+// de endereço cadastrado ou seleção de pagamento.
+function validarContratoFrete(s){
+  const campo=k=>typeof s?.[k]==='string'&&s[k].trim()&&s[k].length<=300;
+  return !!(s&&['formulario','cep','botao','destino','resultado','valor'].every(campo)&&
+    (s.prazo===undefined||campo('prazo'))&&['Calcular frete','Consultar frete','Calcular entrega','Consultar entrega'].includes(s.rotulo));
+}
+function normalizarFreteDinamico(r,cep){
+  if(!r||!cepValido(cep)||cepValido(r.destino)!==cepValido(cep))return null;
+  const frete=moedaBrl(r.valor);
+  if(frete===null)return null;
+  const p=typeof r.prazo==='string'?r.prazo.trim().match(/^(\d{1,3})(?:\s*(?:a|–|-)\s*(\d{1,3}))?\s+dias?(?: úteis)?$/i):null;
+  const min=p?Number(p[1]):null,max=p?Number(p[2]||p[1]):null;
+  return {frete,prazo:min!==null&&max>=min&&max<=365?{min,max,uteis:/úteis/i.test(r.prazo)}:null,
+    fonte:'formulario_anuncio',situacao:'cotado_no_anuncio',quantidade:1, aviso:'Frete de uma unidade; confira as condições no checkout.'};
+}
+module.exports={cepValido,extrairFrete,validarContratoResumo,normalizarResumo,moedaBrl,validarContratoFrete,normalizarFreteDinamico};

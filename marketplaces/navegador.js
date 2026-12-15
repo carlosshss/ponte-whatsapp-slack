@@ -456,7 +456,7 @@ function interfaceDaPagina(pagina) {
         html: () => pagina.content(),
         textoDe: (sel) => pagina.$eval(sel, (e) => (e.innerText || e.value || '').trim()).catch(() => null),
         clicar: async (sel,{rotulo,autorizado=()=>false}={}) => {
-          const es=await pagina.$(sel).catch(()=>[]);
+          const es=await pagina.$$(sel).catch(()=>[]);
           try{
             if(es.length!==1||!autorizado())return false;
             const e=es[0],info=await e.evaluate(n=>({rotulo:(n.innerText||n.value||'').trim(),desabilitado:n.disabled||n.getAttribute('aria-disabled')==='true',visivel:n.getClientRects().length>0}));
@@ -517,7 +517,7 @@ function interfaceDaPagina(pagina) {
         },sel).catch(()=>null),
         alterarLinha: async ({loja,spec,linha,qtd,regra,autorizado})=>{
           if(!validarContrato(spec)||!autorizado())return false;
-          const rows=await pagina.$(spec.linha);if(rows.length>50)return false;
+          const rows=await pagina.$$(spec.linha);if(rows.length>50)return false;
           const matches=[];
           try{
             for(const row of rows){
@@ -534,7 +534,7 @@ function interfaceDaPagina(pagina) {
               if(l&&assinaturaLinhas([l])===assinaturaLinhas([linha]))matches.push(row);
             }
             if(matches.length!==1||!autorizado())return false;
-            const controles=await matches[0].$(regra.seletor);
+            const controles=await matches[0].$$(regra.seletor);
             try{
               if(controles.length!==1||!autorizado())return false;
               const e=controles[0];
