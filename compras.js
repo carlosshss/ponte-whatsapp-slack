@@ -982,13 +982,21 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const bons = achados.filter((a) => a.ofertas[0] && !a.somenteKit && a.ofertas[0].url);
     if (!bons.length) return;
     for (const [k, v] of escolhas) if (Date.now() - v.criado > 3 * 3600000) escolhas.delete(k);
-    const partes = []; for (let i = 0; i < bons.length; i += 11) partes.push(bons.slice(i, i + 11));
+    // por item: até 3 ofertas de marcas diferentes (a marca está no nome do anúncio); se só achou uma, só ela. As do mesmo item ficam juntas na mesma enquete.
+    const marcaDe = (o) => normalizar(String(o.nome || '')).split(/\s+/).slice(0, 2).join(' ');
+    const alternativas = (a) => { const vistas = new Set(), r = []; for (const o of a.ofertas) { if (!o.url) continue; const m = marcaDe(o); if (vistas.has(m)) continue; vistas.add(m); r.push(o); if (r.length >= 3) break; } return r; };
+    const partes = []; let atual = [], usadas = 0;
+    for (const a of bons) { const alts = alternativas(a); if (usadas + alts.length > 11 && atual.length) { partes.push(atual); atual = []; usadas = 0; } atual.push({ a, alts }); usadas += alts.length; }
+    if (atual.length) partes.push(atual);
     const polls = partes.map((parte, c) => {
       const id = (++seqEscolha).toString(36), itens = new Map();
-      for (const a of parte) {
-        let rot = (a.termo.slice(0, 46) + ' — ' + dinheiro(a.ofertas[0].preco)).slice(0, 80);
-        if (itens.has(rot)) rot += ' (' + (itens.size + 1) + ')';
-        itens.set(rot, { termo: a.termo, qtd: a.qtd || 1, o: a.ofertas[0] });
+      for (const { a, alts } of parte) {
+        for (const o of alts) {
+          const preco = ' — ' + dinheiro(o.preco), cab = a.termo.slice(0, 22) + ': ';
+          let rot = (cab + String(o.nome || a.termo).replace(/\s+/g, ' ').trim().slice(0, 98 - cab.length - preco.length)).trim() + preco;
+          if (itens.has(rot)) rot += ' (' + (itens.size + 1) + ')';
+          itens.set(rot, { termo: a.termo, qtd: a.qtd || 1, o });
+        }
       }
       const confirmar = ROTULO_PORTA + ' (#' + id + ')';
       escolhas.set(id, { itens, confirmar, criado: Date.now(), usado: false });
@@ -1006,13 +1014,15 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       const porta = [...marcadas].find((l) => l.startsWith(ROTULO_PORTA));
       return porta ? 'Essa escolha de itens expirou (a ponte reiniciou ou passou muito tempo). Peça a pesquisa de novo. Nada foi alterado.' : undefined;
     }
-    const lista = [...confirmada.itens.entries()].filter(([l]) => marcadas.has(l)).map(([, v]) => v);
+    const todasMarcadas = [...confirmada.itens.entries()].filter(([l]) => marcadas.has(l)).map(([, v]) => v);
+    const lista = [], ignorados = [], jaTem = new Set();
+    for (const v of todasMarcadas) { if (jaTem.has(v.termo)) { ignorados.push(v); continue; } jaTem.add(v.termo); lista.push(v); }
     if (!lista.length) return 'Você tocou em "Pôr os marcados", mas não marcou nenhum item. Marque os itens e toque de novo. Nada foi alterado.';
     if (confirmada.usado) return '👍 Esses itens já foram tratados. Peça a pesquisa de novo se quiser outra rodada.';
     confirmada.usado = true;
-    return adicionarEscolhidos(lista.slice(0, 8), lista.length - Math.min(8, lista.length));
+    return adicionarEscolhidos(lista.slice(0, 8), lista.length - Math.min(8, lista.length), ignorados);
   }
-  async function adicionarEscolhidos(lista, sobraram) {
+  async function adicionarEscolhidos(lista, sobraram, ignorados = []) {
     const contar = async () => { try { const r = await nav.lerCarrinho('amazon'); return r?.bloqueio ? null : (Number.isFinite(r?.itens) ? r.itens : null); } catch { return null; } };
     const antes = await contar(); const linhas = [], asins = []; let enviados = 0;
     for (const { termo, qtd, o } of lista) {
@@ -1029,7 +1039,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       if (lido && lido.lido) { const faltam = asins.filter((id) => !lido.presentes.includes(id)); conferido = faltam.length ? 'Conferi o carrinho: ' + lido.presentes.length + ' de ' + asins.length + ' apareceram. Não vi: ' + faltam.map((id) => 'https://www.amazon.com.br/dp/' + id).join(' ') : 'Conferi o carrinho da Amazon: todos os ' + asins.length + ' apareceram lá.'; }
       else conferido = antes !== null && depois !== null && depois - antes >= enviados ? 'Conferi no carrinho: ' + antes + ' → ' + depois + ' itens.' : 'Cliquei em adicionar, mas não consegui conferir o carrinho agora; abra o link e veja.';
     }
-    return ['*Amazon — carrinho (itens que você marcou)*', ...linhas, sobraram > 0 ? 'Ficaram ' + sobraram + ' item(ns) de fora (máximo 8 por vez). Marque-os numa nova pesquisa.' : '', conferido, 'Carrinho: ' + (LOJAS.amazon?.carrinho || 'https://www.amazon.com.br/gp/cart/view.html'), 'Não finalizei nem comprei nada: o pagamento é com você.'].filter(Boolean).join('\n');
+    return ['*Amazon — carrinho (itens que você marcou)*', ...linhas, ignorados.length ? 'Você marcou mais de uma marca para o mesmo item; pus só a primeira de cada. Não pus: ' + ignorados.map((v) => v.termo + ' (' + String(v.o.nome || '').slice(0, 40) + ')').join('; ') + '.' : '', sobraram > 0 ? 'Ficaram ' + sobraram + ' item(ns) de fora (máximo 8 por vez). Marque-os numa nova pesquisa.' : '', conferido, 'Carrinho: ' + (LOJAS.amazon?.carrinho || 'https://www.amazon.com.br/gp/cart/view.html'), 'Não finalizei nem comprei nada: o pagamento é com você.'].filter(Boolean).join('\n');
   }
   /** Avisa o dono (só no número de avisos) que a pesquisa começou, com o tempo aproximado. */
   const avisarInicio = (origem, texto) => { if (typeof avisar === 'function' && String(origem || '').startsWith('avisos:')) Promise.resolve().then(() => avisar(origem, texto)).catch(() => {}); };

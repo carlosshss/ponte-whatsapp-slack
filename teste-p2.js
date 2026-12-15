@@ -1562,7 +1562,7 @@ test('Amazon: depois do "mais barato", enquete de seleção múltipla; marcar n�
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(enquetes.length, 1); assert.equal(enquetes[0].opts.multipla, true);
   const [arroz, feijao, porta] = enquetes[0].o;
-  assert.match(arroz, /arroz 1kg — R\$/); assert.match(porta, /^🛒 Pôr os marcados no carrinho \(#/);
+  assert.match(arroz, /arroz 1kg: Arroz Tio João 1kg — R\$/); assert.match(porta, /^🛒 Pôr os marcados no carrinho \(#/);
   assert.equal(await c.tocarEscolha([arroz]), null, 'só marcar não responde');
   assert.equal(await c.tocarEscolha(['outra coisa']), undefined, 'enquete de outra coisa passa adiante');
   assert.match(await c.tocarEscolha([porta]), /não marcou nenhum item/);
@@ -1586,4 +1586,26 @@ test('Amazon pelo número de avisos: avisa que começou a pesquisar (com tempo) 
   assert.match(avisos[1][1], /pondo no carrinho/);
   await c.comandoAoVivo('x', 'mais barato amazon arroz 1kg', 'meu:t');
   assert.equal(avisos.length, 2, 'fora do número de avisos não avisa por aqui');
+});
+
+test('Amazon: a enquete de seleção traz a marca/nome do produto e até 3 marcas por item quando achou mais de uma; marcar duas do mesmo item põe só a primeira', async () => {
+  const { criarCompras } = require('./compras');
+  const adicionados = []; const enquetes = [];
+  const nav = {
+    async pesquisar(loja, q) { const ok = (n, p, id) => ({ loja, titulo: n, preco: p, frete: 0, link: 'https://www.amazon.com.br/dp/B0' + id });
+      if (/arroz/.test(q)) return { loja, bloqueio: null, ofertas: [ok('Arroz Tio João Tipo 1 1kg', 600, 'ARROZ001'), ok('Arroz Camil Tipo 1 1kg', 650, 'ARROZ002'), ok('Arroz Prato Fino 1kg', 700, 'ARROZ003'), ok('Arroz Namorado 1kg', 800, 'ARROZ004')] };
+      return { loja, bloqueio: null, ofertas: [ok('Feijão Camil Carioca 1kg', 900, 'FEIJAO01')] }; },
+    async adicionarAoCarrinho(l, link) { adicionados.push(link); return { ok: true, bloqueio: null }; },
+    async lerCarrinho() { return { itens: adicionados.length, bloqueio: null }; }, async conferirNoCarrinho(l, ids) { return { lido: true, presentes: ids }; },
+  };
+  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav, atrasoEnquete: 5, enquete: async (t, o, opts) => { enquetes.push(o); return true; } });
+  const txt = await c.comandoAoVivo('x', 'mais barato amazon arroz 1kg; feijão 1kg', 'avisos:abc');
+  await new Promise((r) => setTimeout(r, 60));
+  const o = enquetes[0];
+
+  assert.equal(o.length, 5, '3 marcas de arroz + 1 de feijão + botão'); assert.ok(o.every((x) => x.length <= 100));
+  assert.match(o[0], /Tio João/); assert.match(o[1], /Camil/); assert.match(o[2], /Prato Fino/); assert.doesNotMatch(o.join(), /Namorado/); assert.match(o[3], /Feijão Camil/);
+  const r = await c.tocarEscolha([o[1], o[2], o[3], o[4]]);
+  assert.deepEqual(adicionados, ['https://www.amazon.com.br/dp/B0ARROZ002', 'https://www.amazon.com.br/dp/B0FEIJAO01']);
+  assert.match(r, /só a primeira de cada/); assert.match(r, /Prato Fino/);
 });
