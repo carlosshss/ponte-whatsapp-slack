@@ -8,10 +8,13 @@ const MAX=25*1024*1024;
 /** Categoria pelo nome e formato do arquivo (P1/M24). Só olha metadados: o conteúdo do documento nunca passa por aqui. */
 const CATEGORIAS_DOC=[['boleto',/\bboleto/i],['fatura',/\bfatura|\binvoice/i],['comprovante',/comprovante|\brecibo|\bpix\b|transfer[eê]ncia/i],
   ['nota-fiscal',/nota fiscal|\bnf-?e\b|danfe|cupom fiscal|\bnfc-?e\b/i],['contrato',/contrato|\btermo\b/i],['relatorio',/relat[oó]rio/i],
+  ['projeto',/briefing|especifica[cç][aã]o|viabilidade/i],['atendimento',/\bsac\b|protocolo|atendimento/i],
   ['pagamento',/pagamento|cobran[cç]a|d[eé]bito|vencimento/i],['saude',/exame|receita m[eé]dica|consulta|laudo|atestado/i],['pessoal',/\bcpf\b|\brg\b|\bcnh\b|certid[aã]o|identidade/i],
-  ['casa',/energia|[aá]gua|internet|im[oó]vel|matr[ií]cula|obra|financiamento/i],['orcamento',/or[cç]amento|proposta|cota[cç][aã]o/i],['conversa',/conversa|mensagem|print|captura de tela/i]];
+  ['casa',/energia|[aá]gua|internet|im[oó]vel|matr[ií]cula|\bobra\b|financiamento|closet|arm[aá]rio|m[oó]veis|reforma/i],['orcamento',/or[cç]amento|proposta|cota[cç][aã]o/i],['conversa',/conversa|mensagem|print|captura de tela/i]];
 function categorizarDocumento(titulo,formato,tipo,resumo=''){
   const texto=String(titulo||'')+' '+String(formato||'');
+  // foto de mercadoria não é documento de casa nem contrato, mesmo que a descrição tenha essas palavras
+  if(/^\s*((é|e)\s+)?((uma|a)\s+)?foto\b[^.]{0,80}\b(embalagem|pacote|frasco|produto|r[oó]tulo)/i.test(resumo))return 'produto';
   for(const [c,re] of CATEGORIAS_DOC)if(re.test(texto))return c;
   if(resumo)for(const [c,re] of CATEGORIAS_DOC)if(re.test(resumo))return c;
   return tipo==='nota'?'nota-fiscal':tipo==='relatorio'?'relatorio':'outros';
@@ -20,7 +23,10 @@ function categorizarDocumento(titulo,formato,tipo,resumo=''){
 function nomeDoLido(resumo,formato,quando){
   const dia=Number.isFinite(quando)?', '+new Date(quando).toLocaleDateString('pt-BR').slice(0,5):'';
   let t=semNumeros(curto(resumo,300)).replace(/^(este |esse |trata-se de |é |e )?(um |uma |o |a )?/i,'').split(/(?<=[.;])\s|:\s/)[0].replace(/[.;,]+$/,'');
-  if(t.length>60)t=t.slice(0,60).replace(/\s+\S*$/,'')+'…';
+  t=t.replace(/^foto (mostra |de )?(um |uma |o |a )?/i,'Foto: ').replace(/^print de /i,'Print de ').replace(/\s*\([^)]*\)/g,'');
+  const corte=/,| com | em nome | no valor | datad| sobre | que | de compra em | para /.exec(t.slice(16));
+  if(corte)t=t.slice(0,16+corte.index);
+  if(t.length>48)t=t.slice(0,48).replace(/\s+\S*$/,'')+'…';
   if(!t)return (String(formato).startsWith('image/')?'Imagem':'Documento')+' sem nome'+dia;
   return t.charAt(0).toUpperCase()+t.slice(1)+dia;
 }
@@ -37,7 +43,7 @@ function criarCatalogo({base,estado}){
       const vistos=new Map(),itens=[],originais=new Map();
       for(const i of Object.values(dados).sort((a,b)=>String(b?.lidoEm||'').localeCompare(String(a?.lidoEm||'')))){
         if(!i||typeof i!=='object')continue;
-        const data=curto(i.lidoEm,40),formato=curto(i.tipo,60),quando=Date.parse(data),nome=curto(i.arquivo)||nomeDoLido(i.resumo,formato,quando);
+        const data=curto(i.lidoEm,40),formato=curto(i.tipo,60),quando=Date.parse(data),generico=/^(fatura|boleto|documento|document|arquivo|image|img|foto|scan)[-_ ()\d]*\.\w{2,4}$/i.test(curto(i.arquivo)),nome=(generico&&i.resumo?'':curto(i.arquivo))||nomeDoLido(i.resumo,formato,quando);
         const porHash=/^[a-f0-9]{64}$/.test(i.hash);
         // o mesmo nome de arquivo (fora os genéricos) conta como o mesmo documento, mesmo regravado
         const nomeProprio=curto(i.arquivo),repetePeloNome=nomeProprio.length>=12&&!/^(documento|document|image|img|foto|scan|arquivo|file|whatsapp)[-_ .\d(]/i.test(nomeProprio);
