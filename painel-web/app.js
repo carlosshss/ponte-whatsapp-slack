@@ -1321,17 +1321,46 @@ async function consultarCarrinhoExterno(loja) {
   if (csrf === token) recarregarTelaCompras();
 }
 
+let leituraCondicoesP3=null, leituraPosCompraP3=null, checkoutP3=null;
+async function consultarP3(tipo,loja,pedido){
+  const token=csrf, r={token,loja,pedido,carregando:true};
+  const atual=()=>tipo==='condicoes'?leituraCondicoesP3:tipo==='pos'?leituraPosCompraP3:checkoutP3;
+  const set=v=>{if(tipo==='condicoes')leituraCondicoesP3=v;else if(tipo==='pos')leituraPosCompraP3=v;else checkoutP3=v;};
+  if(atual()?.token===token&&atual()?.carregando)return;
+  set(r);recarregarTelaCompras();
+  try{
+    const v=await api('/api/compras/'+({condicoes:'condicoes-externas',pos:'pos-compra',checkout:'checkout-assistido'}[tipo]),tipo==='pos'?null:{loja,...(pedido?{pedido}:{})},105000);
+    if(csrf===token&&atual()===r)set({...r,...v,carregando:false});
+  }catch(e){if(csrf===token&&atual()===r){if(e.status===401)abrirLogin('Sua sessão expirou.');else set({...r,carregando:false,erro:e.message});}}
+  if(csrf===token)recarregarTelaCompras();
+}
+function painelPosCompraP3(c){
+  const r=leituraPosCompraP3?.token===csrf?leituraPosCompraP3:null;
+  return dobra('p3-pos-compra','Entregas e reposição',
+    el('button',{type:'button',disabled:r?.carregando||null,onclick:()=>consultarP3('pos')},'Atualizar acompanhamento'),
+    r?.carregando?vazio('Consultando…'):null,r?.erro?vazio(r.erro):null,
+    r?.entregas?lista(r.entregas.map(i=>el('article',{class:'item'},el('strong',{},c.capacidade.find(l=>l.id===i.loja)?.nome||i.loja),
+      vazio([i.situacao.replaceAll('_',' '),i.envio,i.prazo?'Prazo '+i.prazo:null,i.rastreio?'Rastreio '+i.rastreio:null].filter(Boolean).join(' · ')),
+      i.confirmarRecebimento?vazio('A loja informa entrega; confirme o recebimento físico antes de repor estoque.'):null,
+      atalho('casa/carrinho/'+i.pedido,'Ver pedido')))):null,
+    r?.reposicao?.length?vazio('Reposição: '+r.reposicao.map(i=>i.nome).join(', ')):null);
+}
 function carrinhosExternos(c) {
   const r = leituraCarrinhoExterno?.token === csrf ? leituraCarrinhoExterno : null;
   const lojas = c.capacidade.filter(l => ['mercadoLivre','amazon','shopee'].includes(l.id));
+  const cond=leituraCondicoesP3?.token===csrf?leituraCondicoesP3:null;
   return dobra('carrinhos-externos', 'Carrinhos nas lojas',
     vazio('Consulta somente leitura. A sincronização de produtos depende da homologação de cada loja.'),
     el('div', { class: 'botoes' }, lojas.map(l => el('button', { type: 'button', disabled: r?.carregando || null, onclick: () => consultarCarrinhoExterno(l.id) }, 'Consultar ' + l.nome))),
     r?.carregando ? el('p', {role:'status'}, 'Consultando carrinho externo…') : null,
     r?.erro ? vazio(r.erro) : null,
     r?.situacao ? el('article',{class:'item'},el('strong',{},lojas.find(l=>l.id===r.loja)?.nome||r.loja),
-      vazio(r.texto), r.contagem!=null ? vazio('Elementos identificados: '+r.contagem+' (não é quantidade confirmada)') : null,
-      r.link ? linkExterno(r.link,'Abrir carrinho na loja','bt') : null) : null);
+      vazio(r.texto), r.contagem!=null ? vazio(r.inventarioConfirmado?'Linhas confirmadas: '+r.contagem:'Elementos identificados: '+r.contagem+' (não é quantidade confirmada)') : null,
+      r.inventarioConfirmado?lista((r.linhas||[]).map(i=>el('p',{},i.id+' · '+i.vendedor+' · '+i.variante+' · '+i.qtd+' × '+reais(i.preco/100)))):null,
+      r.link ? linkExterno(r.link,'Abrir carrinho na loja','bt') : null) : null,
+    el('div',{class:'botoes'},lojas.map(l=>el('button',{type:'button',disabled:cond?.carregando||null,onclick:()=>consultarP3('condicoes',l.id)},'Condições '+l.nome))),
+    cond?.carregando?vazio('Consultando condições…'):null,cond?.erro?vazio(cond.erro):null,cond?.texto?vazio(cond.texto):null,
+    cond?.resumo?el('div',{},...Object.entries({subtotal:'Subtotal',frete:'Frete',taxas:'Taxas',desconto:'Desconto',total:'Total exibido',cashback:'Cashback posterior'}).map(([k,n])=>vazio(n+': '+(cond.resumo[k]==null?'Não confirmado':reais(cond.resumo[k]/100))))):null);
 }
 
 function sugestoesDoGmail(loja, fazer) {
@@ -1464,6 +1493,7 @@ function painelSincronizacao(p,c){
   if(p.situacao!=='checkout_assistido')return null;
   const lojas=[...new Set(p.itens.map(i=>i.oferta.loja))];
   const r=planoSincronizacao?.pedido===p.id&&planoSincronizacao?.token===csrf?planoSincronizacao:null;
+  const ck=checkoutP3?.pedido===p.id&&checkoutP3?.token===csrf?checkoutP3:null;
   return dobra('sincronizar-'+p.id,'Sincronizar carrinho na loja',
     vazio('Somente adições verificadas, sem finalizar compra ou pagamento.'),
     el('div',{class:'botoes'},lojas.map(id=>{
@@ -1473,6 +1503,8 @@ function painelSincronizacao(p,c){
     })),
     r?.carregando?vazio('Consultando a loja…'):null,r?.erro?vazio(r.erro):null,
     r?.texto?vazio(r.texto):null,
+    el('div',{class:'botoes'},lojas.filter(id=>c.capacidade.find(l=>l.id===id)?.sincronizacaoHomologada).map(id=>el('button',{type:'button',disabled:ck?.carregando||null,onclick:()=>consultarP3('checkout',id,p.id)},'Conferir checkout '+id))),
+    ck?.carregando?vazio('Conferindo checkout…'):null,ck?.erro?vazio(ck.erro):null,ck?.texto?vazio(ck.texto):null,ck?.ok&&ck.link?linkExterno(ck.link,'Abrir loja para pagar manualmente','bt'):null,
     r?.acao==='planejar'&&r.faltantes?.length?el('div',{},lista(r.faltantes.map(i=>el('p',{},i.qtd+' × '+i.nome+' · '+i.vendedor+' · variante '+i.variante+' · '+reais(i.preco/100)))),
       el('button',{type:'button',onclick:()=>{if(confirm('Adicionar somente os itens acima? Nenhum pagamento será feito.'))consultarPlanoCompra(p.id,r.loja,'executar',r.escopo);}},'Autorizar adições')):null);
 }
@@ -1689,6 +1721,7 @@ function abaCarrinho(id) {
         lista(c.grupos.map((g) => valoresPorLoja(g, loja.get(g.loja), c.revisao)))) : null),
     compararPagamentoCarrinho(c),
     carrinhosExternos(c),
+    painelPosCompraP3(c),
     dobra('compras-capacidades', 'O que cada loja permite pela Ponte',
       el('p', { class: 'suave' }, 'Capacidades implementadas e limitações. Uma API configurada ainda precisa de validação com a conta real.'),
       lista(c.capacidade.map((l) => el('article', { class: 'item' },
