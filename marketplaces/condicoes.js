@@ -44,4 +44,32 @@ function extrairFrete(html,{loja,link,cep,quantidade=1}={}){
   if(encontrados.length!==1)return vazio;
   return {...vazio,...encontrados[0],situacao:'declarado_no_anuncio',aviso:'Condição declarada para uma unidade e CEP exato; confirme no checkout.'};
 }
-module.exports={cepValido,extrairFrete};
+// O desconto informado aqui é o já aplicado pela loja; cashback é posterior,
+// nunca reduz o valor a pagar no checkout. Ausência de campo não equivale a zero.
+const CAMPOS_RESUMO=['subtotal','frete','taxas','desconto','cashback','total'];
+function moedaBrl(v){
+  if(typeof v!=='string')return null;
+  const m=v.trim().match(/^R\$\s*(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})$/);
+  if(!m)return null;
+  const n=Number(m[1].replace(/\./g,''))*100+Number(m[2]);
+  return Number.isSafeInteger(n)&&n>=0?n:null;
+}
+function validarContratoResumo(spec){
+  return !!spec&&CAMPOS_RESUMO.every(k=>spec[k]===undefined||(typeof spec[k]==='string'&&spec[k].trim()&&spec[k].length<=300))&&
+    typeof spec.subtotal==='string'&&!!spec.subtotal.trim()&&typeof spec.total==='string'&&!!spec.total.trim()&&
+    (spec.cupom===undefined||(typeof spec.cupom==='string'&&spec.cupom.trim()&&spec.cupom.length<=300));
+}
+function normalizarResumo(bruto,linhas=null){
+  const r=Object.fromEntries(CAMPOS_RESUMO.map(k=>[k,moedaBrl(bruto?.[k])]));
+  const cupom=typeof bruto?.cupom==='string'&&/^[A-Za-z0-9_-]{1,40}$/.test(bruto.cupom.trim())?bruto.cupom.trim():null;
+  const soma=Array.isArray(linhas)?linhas.reduce((n,l)=>n+l.preco*l.qtd,0):null;
+  const inventarioConfere=Number.isSafeInteger(soma)&&soma===r.subtotal;
+  const completo=['subtotal','frete','taxas','desconto','total'].every(k=>r[k]!==null);
+  const calculado=completo?r.subtotal+r.frete+r.taxas-r.desconto:null;
+  const conciliado=inventarioConfere&&completo&&Number.isSafeInteger(calculado)&&calculado>=0&&calculado===r.total;
+  return {...r,cupom,inventarioConfere,conciliado,valorAPagar:conciliado?r.total:null,
+    custoAposCashback:conciliado&&r.cashback!==null&&r.cashback<=r.total?r.total-r.cashback:null,
+    desconhecidos:CAMPOS_RESUMO.filter(k=>r[k]===null),
+    aviso:'Cashback é um benefício posterior e não garante crédito ou redução do pagamento.'};
+}
+module.exports={cepValido,extrairFrete,validarContratoResumo,normalizarResumo,moedaBrl};
