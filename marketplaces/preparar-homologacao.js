@@ -1,0 +1,39 @@
+'use strict';
+// Preparação da homologação: nenhuma escrita externa, nenhum cookie ou HTML no relatório.
+const fs=require('node:fs'),path=require('node:path');
+const {LOJAS}=require('./lojas');
+const {auditar}=require('./contratos-p3');
+const {criarNavegador,lancarPuppeteer}=require('./navegador');
+const {numeroValido}=require('./pedidos');
+const {cepValido}=require('./condicoes');
+async function diagnosticar(nav,loja,perfil,{numero=null,cep=null}={}){
+  const auditoria=auditar(loja,perfil),etapas={};
+  if(!auditoria)throw Error('Loja inválida');
+  const sessao=await nav.verificarSessao(loja);
+  if(sessao.estado!=='autenticado_verificado')return {loja,homologado:false,auditoria,sessao:sessao.estado,etapas};
+  const consultar=async(nome,fn,resumir)=>{
+    try{const r=await fn();etapas[nome]=r?.bloqueio?{situacao:'bloqueio',tipo:r.bloqueio.tipo}:resumir(r);return !r?.bloqueio;}
+    catch{etapas[nome]={situacao:'indisponivel'};return false;}
+  };
+  const a=auditoria.contratos;
+  if(!await consultar('inventario',()=>nav.diagnosticarInventario(loja,{spec:a.inventario?perfil.inventario:null}),r=>({situacao:r.situacao,contagem:r.contagem,mapa:r.mapa,estavel:r.situacao==='candidato_estavel'})))return {loja,homologado:false,auditoria,etapas};
+  if(a.condicoes&&!await consultar('condicoes',()=>nav.lerCondicoesCarrinho(loja,{spec:perfil.condicoesCarrinho,inventarioCandidato:a.inventario?perfil.inventario:null,cep}),r=>({situacao:r.situacao,conciliado:r.resumo?.conciliado===true,desconhecidos:r.resumo?.desconhecidos??null})))return {loja,homologado:false,auditoria,etapas};
+  if(a.cupons&&!await consultar('cupons',()=>nav.consultarCupons(loja,{spec:perfil.cuponsCarrinho}),r=>({situacao:r.situacao,quantidade:Array.isArray(r.cupons)?r.cupons.length:null})))return {loja,homologado:false,auditoria,etapas};
+  if(a.pedidos&&numeroValido(numero))await consultar('pedidos',()=>nav.consultarPedido(loja,numero,{spec:perfil.contratoPedidos}),r=>({situacao:r.situacao,encontrado:!!r.pedido}));
+  else etapas.pedidos={situacao:'contrato_ou_numero_pendente'};
+  return {loja,homologado:false,auditoria,etapas,escritas:'nao_executadas'};
+}
+async function main(args=process.argv.slice(2)){
+  const [base,loja,arquivo]=args;
+  if(!base||!Object.hasOwn(LOJAS,loja)||!arquivo)throw Error('Uso: BASE LOJA PERFIL.json');
+  const perfil=JSON.parse(fs.readFileSync(arquivo,'utf8'));
+  if(!perfil||typeof perfil!=='object'||Array.isArray(perfil))throw Error('Perfil inválido');
+  // Entradas opcionais locais; não são reproduzidas no relatório.
+  const numero=process.env.P3_PEDIDO_DIAGNOSTICO||null,cep=cepValido(process.env.P3_CEP_DIAGNOSTICO);
+  const nav=criarNavegador({base:path.resolve(base),lancar:lancarPuppeteer()});
+  const r=await diagnosticar(nav,loja,perfil,{numero,cep});
+  console.log(JSON.stringify(r,null,2));
+  return r.sessao||r.auditoria.faltam.length||r.etapas.inventario?.estavel!==true?2:0;
+}
+if(require.main===module)main().then(c=>{process.exitCode=c}).catch(()=>{console.error('Diagnóstico indisponível; confira parâmetros e sessão local.');process.exitCode=1;});
+module.exports={diagnosticar,main};
