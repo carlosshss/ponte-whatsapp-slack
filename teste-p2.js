@@ -1432,3 +1432,18 @@ test('P3 R06: adição parcial conferida não admite preço diferente, remoção
   assert.equal(S.classificarRecuperacao('amazon',leitura([a,{...b,id:'B987654321'}]),pendente),'divergente');
   assert.equal(S.classificarRecuperacao('amazon',leitura([{...a,qtd:2}]),{...pendente,operacao:'edicao'}),'divergente');
 });
+
+test('P3 R09: inventário e leitura de cupons não autorizam mutações',()=>{
+  const {configurarRevisado}=require('./marketplaces/perfis-p3');
+  const {LOJAS}=require('./marketplaces/lojas');
+  const perfil={inventario:{linha:'.linha',vazio:'.vazio',link:'a',vendedor:'.vendedor',variante:'.variante',quantidade:'input',preco:'.preco'},cuponsCarrinho:{linha:'.cupom',codigo:'.codigo',descricao:'.descricao'}};
+  const registro={perfil,habilitar:{inventario:true,cupons:true},evidencias:{inventario:'evidencia-inventario-teste',cupons:'evidencia-cupons-teste'}};
+  const cfg=configurarRevisado('amazon',LOJAS.amazon,registro);
+  assert.equal(cfg.homologado,true);
+  assert.equal(cfg.cuponsHomologados,true);
+  assert.equal(cfg.adicaoHomologada,false);
+  assert.equal(cfg.edicaoHomologada,false);
+  assert.equal(cfg.aplicarCupomHomologado,false);
+  assert.throws(()=>configurarRevisado('amazon',LOJAS.amazon,{...registro,habilitar:{...registro.habilitar,adicao:true}}),/Perfil revisado incompleto/);
+  assert.throws(()=>configurarRevisado('amazon',LOJAS.amazon,{...registro,habilitar:{...registro.habilitar,aplicarCupom:true}}),/Perfil revisado incompleto/);
+});
