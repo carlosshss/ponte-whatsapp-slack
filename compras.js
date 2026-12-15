@@ -442,15 +442,19 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       const r=await nav.lerCondicoesCarrinho(loja,{cep:codigo,paraComparacao:true});
       const novo=dados();
       if(novo.revisao!==atual.revisao||cesta.escopoCesta(novo.itens,codigo)!==escopo)return {ok:false,texto:'O carrinho mudou durante a consulta.'};
-      const equivalente=r?.homologado===true&&r.destinoConfirmado===true&&cesta.equivale(atual.itens,r.linhas,loja,ofertasDaOrigem(origem));
+      const itensCotados=r?.homologado===true&&r.destinoConfirmado===true?cesta.subconjunto(atual.itens,r.linhas,loja,ofertasDaOrigem(origem).filter(o=>recente(o))):null;
+      const equivalente=!!itensCotados&&itensCotados.length===atual.itens.length;
       for(const [k,v] of cestasP3)if(v.expira<=agora())cestasP3.delete(k);
       let sessao=cestasP3.get(origem);
       if(!sessao||sessao.escopo!==escopo||sessao.revisao!==atual.revisao)sessao={escopo,revisao:atual.revisao,cotacoes:new Map(),expira:agora()+15*60000};
       if(!cestasP3.has(origem)&&cestasP3.size>=20)cestasP3.delete(cestasP3.keys().next().value);
-      sessao.cotacoes.set(loja,{id:loja,loja,escopo,em:r?.em||agora(),homologado:equivalente,resumo:r?.resumo});
+      // Só a última cesta observada por loja é válida; não mistura fotografias incompatíveis.
+      sessao.cotacoes.set(loja,{id:loja,loja,escopo,em:r?.em||agora(),homologado:!!itensCotados,itens:itensCotados,resumo:r?.resumo});
       cestasP3.set(origem,sessao);
-      const resultado=inteligencia.compararCestas([...sessao.cotacoes.values()],{escopo,agora:agora()});
-      return {ok:true,loja,equivalente:!!equivalente,...resultado,texto:equivalente?'Cesta e destino conferidos.':'A loja não confirmou uma cesta equivalente para este destino.'};
+      const cotacoes=[...sessao.cotacoes.values()];
+      const resultado=inteligencia.compararCestas(cotacoes.map(c=>({...c,homologado:c.homologado&&c.itens.length===atual.itens.length})),{escopo,agora:agora()});
+      const distribuicao=cesta.otimizarCestas(atual.itens,cotacoes,{escopo,agora:agora()});
+      return {ok:true,loja,equivalente,...resultado,distribuicao,texto:equivalente?'Cesta e destino conferidos.':itensCotados?'Subconjunto cotado; será combinado com as outras lojas.':'A loja não confirmou produtos equivalentes para este destino.'};
     }catch{return {ok:false,texto:'Não consegui comparar a cesta.'};}
     finally{inspecoes.delete(origem);}
   }
