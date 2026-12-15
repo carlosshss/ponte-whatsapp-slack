@@ -54,6 +54,8 @@ function baseDe(nome) {
   const q = (m[3] === 'kg' || m[3] === 'l' ? v : v / 1000) * n;
   return q > 0 && n >= 1 && n <= 50 ? { q, un: m[3] === 'l' || m[3] === 'ml' ? 'L' : 'kg' } : null;
 }
+/** Kit/fardo ("12 UNI", "Kit 2x1kg", "Pack"): não é o item avulso que ele pediu. */
+const ehMultipack = (nome) => { const t = String(nome || '').toLowerCase(); const u = t.match(/\b(\d{1,3})\s*(?:uni\w*|un|pcs|pecas|peças)\b/); return !!(u && Number(u[1]) > 1) || /\b(?:kit|pack|fardo)\b|\bcaixa (?:com|c\/)\b|\b\d+\s*[x×]\s*\d/.test(t); };
 const valorPorBase = (o) => { const b = baseDe(o.nome); return b ? (o.preco + (Number.isFinite(o.frete) ? o.frete : 0)) / b.q : null; };
 /** Frete grátis primeiro; depois o mais barato POR KG/LITRO quando todos têm a medida no título (500 g não ganha de 1 kg só por ser menor). */
 const ordenarOfertas = (lista) => lista.slice().sort(lista.length && lista.every((o) => baseDe(o.nome)) ? ((a, b) => (a.frete === 0 ? 0 : 1) - (b.frete === 0 ? 0 : 1) || valorPorBase(a) - valorPorBase(b)) : porFreteGratis);
@@ -960,7 +962,9 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       try { r = await pesquisaLojas.pesquisar(termo, origem, ['amazon']); } catch { r = null; }
       const sit = (r?.lojas || []).find((l) => l.loja === 'amazon');
       const ofertas = soDoItem((r?.ofertas || []).filter((o) => o.loja === 'amazon' && o.url && Number.isFinite(o.preco) && o.preco > 0 && o.disponivel !== false), termo);
-      const ordenadas = ordenarOfertas(ofertas);
+      const querMedida = /\d\s*(?:kg|g|ml|l)\b/i.test(termo) && !/\b(?:kit|pack|fardo|caixa|unidades|c\/)\b/i.test(termo);
+      const avulsas = querMedida ? ofertas.filter((o) => !ehMultipack(o.nome)) : ofertas;
+      const ordenadas = ordenarOfertas(avulsas.length ? avulsas : ofertas);
       saida.push({ termo, qtd, ofertas: ordenadas, motivo: sit && sit.situacao !== 'consultada' ? (sit.motivo || sit.situacao) : (r?.motivo || null) });
     }
     return saida;

@@ -1344,6 +1344,9 @@ test('Amazon por voz/texto: "ketchup 1 kg mais barato" e "põe arroz 1 quilo e f
   const ket = soDoItem([{ nome: 'Heinz Ketchup Tradicional 1,033KG' }, { nome: 'Heinz Ketchup Tradicional 743g' }, { nome: 'Arrifana Ketchup 1 Kg' }, { nome: 'Ketchup Heinz 500 g' }], 'ketchup heinz 1kg');
   assert.deepEqual(ket.map((o) => o.nome), ['Heinz Ketchup Tradicional 1,033KG']);
   assert.equal(soDoItem([{ nome: 'Suco 900ml' }, { nome: 'Suco 1l' }, { nome: 'Suco 2l' }], 'suco 1l').length, 1, '900 ml e 2 l ficam de fora; só 1 l confere');
+  const kit = await criarCompras({ estado: {}, salvarEstado() {}, navegador: { async pesquisar(loja) { const o = (n, p, f, id) => ({ loja, titulo: n, preco: p, frete: f, link: 'https://www.amazon.com.br/dp/B0' + id });
+    return { loja, bloqueio: null, ofertas: [o('Heinz Ketchup Tradicional 1,033KG - 12 UNI', 20925, 5706, 'KIT00001'), o('Heinz Ketchup Tradicional 1,033KG', 2090, 0, 'KIT00002')] }; } } }).comandoAoVivo('x', 'ketchup heinz 1kg mais barato', 'meu:t');
+  assert.match(kit, /KIT00002/); assert.doesNotMatch(kit, /12 UNI/, 'o fardo de 12 não entra quando ele pediu 1 kg');
   // "2 caixas de leite": a quantidade vai ao carrinho; "3 corações" segue sendo nome
   const qs = require('./compras');
   assert.deepEqual(interpretarAmazon('adiciona 2 caixas de leite 1 litro no carrinho').itens, ['2 caixas de leite 1l']);
