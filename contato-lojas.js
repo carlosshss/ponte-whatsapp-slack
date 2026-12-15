@@ -37,11 +37,17 @@ function numeroValido(n) {
   if (!d) return null;
   d = d.replace(/^0+/, '');
   if (d.length === 10 || d.length === 11) d = '55' + d; // só DDD + número (o DDD 55 também cai aqui)
+  // 0800/0300 (ex.: "+55 800 642 4242"): empresas também atendem WhatsApp por esses números; quem decide é a conferência no WhatsApp
+  if (/^55(?:800|300)\d{6,7}$/.test(d)) return d;
   return /^55[1-9]\d(?:9\d{8}|[2-8]\d{7})$/.test(d) ? d : null;
 }
+/** Nome que na verdade é uma ordem ("Adiciona ela na lista de lojas"): não é loja. */
+const pareceInstrucao = (nome) => /^(?:adiciona|adicionar|inclui|incluir|p[õo]e|coloca|manda|entra|pesquisa|procura|contata|chama|fala|envia|salva|anota)\b/i.test(String(nome || '').trim()) || /\b(?:na|da|de) lista\b|\blista de lojas\b/i.test(String(nome || ''));
+const nomesParecidos = (a, b) => { const x = String(a || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim(), y = String(b || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim(); return !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 4 && (x.includes(y) || y.includes(x)))); };
 const ehFixo = (n) => /^55\d{2}[2-5]\d{7}$/.test(String(n || ''));
 function formatar(n) {
   const s = String(n || ''); const r = s.slice(4);
+  if (/^55[38]00\d{6,7}$/.test(s)) return `0${s.slice(2, 5)} ${s.slice(5, 8)} ${s.slice(8)}`;
   return `(${s.slice(2, 4)}) ${r.length === 9 ? r.slice(0, 5) + '-' + r.slice(5) : r.slice(0, 4) + '-' + r.slice(4)}`;
 }
 
@@ -186,6 +192,7 @@ function criarContatoLojas({
       if (wa === false) { l.fonte = r.fonte; l.motivo = `só achei ${ehFixo(r.numero) ? 'telefone fixo' : 'o telefone'} ${formatar(r.numero)}, sem WhatsApp`; continue; }
       l.numero = r.numero; l.fonte = r.fonte || ''; l.motivo = ''; l.pesquisado = true;
     }
+    for (const l of pesquisar) if (!l.numero && l.semWa && !String(l.motivo || '').includes(formatar(l.semWa))) l.motivo = `${l.motivo || 'não achei WhatsApp'} (o número ${formatar(l.semWa)} que tentei também não tem WhatsApp)`;
     salvar();
   }
 
@@ -224,9 +231,10 @@ function criarContatoLojas({
   /** Começa: lojas da IA (ou dos "conversar" agrupados), mensagem exata ou objetivo. */
   async function iniciar({ lojas, mensagem, objetivo, cidade } = {}) {
     limpar();
-    const vistos = new Set(), lista = [];
+    const vistos = new Set(), lista = [], ignoradas = [];
     for (const l of Array.isArray(lojas) ? lojas : []) {
       const nome = String((l && (l.nome || l.apelido)) || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      if (pareceInstrucao(nome) && !numeroValido(l && l.numero)) { ignoradas.push(nome); continue; }
       const numero = numeroValido(l && l.numero);
       const chave = numero || normalizar(nome);
       if (!nome && !numero) continue;
@@ -249,7 +257,10 @@ function criarContatoLojas({
     log(`lojas: seleção ${id} com ${sel.lojas.length} loja(s)`);
     await conferir(sel, sel.lojas);
     const fora = lista.slice(MAX_LOJAS).map((l) => l.nome);
-    return mostrar(sel, fora.length ? `ℹ️ Fiquei com as ${MAX_LOJAS} primeiras (limite da enquete). De fora: ${fora.join(', ')}.` : '');
+    const notas = [];
+    if (fora.length) notas.push(`ℹ️ Fiquei com as ${MAX_LOJAS} primeiras (limite da enquete). De fora: ${fora.join(', ')}.`);
+    if (ignoradas.length) notas.push(`ℹ️ Ignorei “${ignoradas.join('”, “')}”: parece uma ordem, não o nome de uma loja. Para incluir outra, toque em *➕ Incluir outra loja* e diga só o nome.`);
+    return mostrar(sel, notas.join('\n'));
   }
 
   async function pedirConfirmacao(sel, marcadas) {
@@ -357,8 +368,16 @@ function criarContatoLojas({
     const numero = numeroValido(bruto);
     const [nome, cidade] = t.replace(bruto, '').split(/[,;]/).map((x) => x.replace(/\s+/g, ' ').trim());
     if (!nome && !numero) return 'Não entendi o nome da loja. Toque em *➕ Incluir outra loja* de novo.';
+    if (nome && !numero && pareceInstrucao(nome)) return 'Isso parece uma ordem, não o nome de uma loja. Toque em *➕ Incluir outra loja* de novo e responda só com o nome (ex.: Lojas Colombo).';
+    const existente = sel.lojas.find((x) => (numero && x.numero === numero) || (nome && nomesParecidos(x.nome, nome)));
+    if (existente && numero && existente.numero !== numero && existente.situacao !== 'enviada') {
+      existente.numero = numero; existente.motivo = ''; existente.semWa = null; existente.pesquisado = false;
+      await conferir(sel, [existente]);
+      await mostrar(sel, existente.numero ? `➕ Atualizei *${existente.nome}* com o número ${formatar(numero)}.` : `⚠️ O número ${formatar(numero)} que você mandou para *${existente.nome}* não tem WhatsApp. ${existente.motivo ? existente.motivo[0].toUpperCase() + existente.motivo.slice(1) + '.' : ''}`);
+      return null;
+    }
     if (sel.lojas.length >= MAX_LOJAS) return `Esta seleção já tem ${MAX_LOJAS} lojas (limite da enquete). Peça uma seleção nova para outras lojas.`;
-    if (sel.lojas.some((l) => (nome && normalizar(l.nome) === normalizar(nome)) || (numero && l.numero === numero))) return `*${nome || formatar(numero)}* já está na lista. Use a última enquete.`;
+    if (existente) return `*${nome || formatar(numero)}* já está na lista. Use a última enquete.`;
     const l = { nome: (nome || formatar(numero)).slice(0, 60), cidade: (cidade || '').slice(0, 40), numero, fonte: '', motivo: '' };
     sel.lojas.push(l);
     await conferir(sel, [l]);

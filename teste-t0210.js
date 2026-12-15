@@ -292,3 +292,37 @@ test('T-0210 pedido sem nada a enviar diz o motivo e pergunta (não para em sil�
     assert.ok(!t.estado.missoes.loja.aguardando, 'só avisa e pergunta; a conversa não trava');
   } finally { t.fim(); }
 });
+
+test('T-0210 número 0800 que o dono passa é usado (e conferido); loja parecida é atualizada, não duplicada; instrução não vira loja', async () => {
+  assert.equal(CL.numeroValido('+55 800 642 4242'), '558006424242');
+  assert.equal(CL.numeroValido('0800 642 4242'), '558006424242');
+  const pesquisa = { 'Lojas Colombo': { achou_loja: true, numero: '', motivo: 'sem site' } };
+  const t = montar({ pesquisa, comWa: (n) => n === '558006424242' });
+  await t.lojas.iniciar({ lojas: [{ nome: 'Lojas Colombo' }, { nome: 'Adiciona ela na lista de lojas' }], mensagem: 'Olá, tem cômoda clara?' });
+  const texto1 = t.ditos.join('\n');
+  assert.match(texto1, /Ignorei .*Adiciona ela na lista de lojas.*parece uma ordem/);
+  assert.doesNotMatch(texto1, /• Adiciona ela/, 'a ordem não aparece como loja');
+  const e = t.enquetes[t.enquetes.length - 1];
+  assert.match(await t.lojas.tocar([acao(e, '➕ Incluir')]), /Qual loja eu incluo/);
+  assert.match(await t.lojas.receberNome('Adiciona ela na lista'), /parece uma ordem/);
+});
+
+test('T-0210 "+55 800 642 4242 Colombo": o número dado vale para a loja parecida; se não tem WhatsApp, diz isso', async () => {
+  const pesquisa = { 'Lojas Colombo': { achou_loja: true, numero: '', motivo: 'sem site' } };
+  const t = montar({ pesquisa, comWa: (n) => n === '558006424242' });
+  await t.lojas.iniciar({ lojas: [{ nome: 'Lojas Colombo' }], mensagem: 'Olá, tem cômoda clara?' });
+  let e = t.enquetes[t.enquetes.length - 1];
+  await t.lojas.tocar([acao(e, '➕ Incluir')]);
+  assert.equal(await t.lojas.receberNome('+55 800 642 4242 Colombo'), null);
+  const ult = t.ditos[t.ditos.length - 1];
+  assert.match(ult, /Atualizei \*Lojas Colombo\* com o número 0800 642 4242/);
+  e = t.enquetes[t.enquetes.length - 1];
+  assert.ok(e.opcoes.some((o) => o.startsWith('Lojas Colombo — 0800 642 4242')), 'enquete traz a loja com o 0800');
+  assert.equal(e.opcoes.filter((o) => /Colombo/.test(o)).length, 1, 'sem duplicar');
+  // número sem WhatsApp: avisa que o número dele foi tentado
+  const t2 = montar({ pesquisa, comWa: () => false });
+  await t2.lojas.iniciar({ lojas: [{ nome: 'Lojas Colombo' }], mensagem: 'Olá, tem cômoda clara?' });
+  await t2.lojas.tocar([acao(t2.enquetes[t2.enquetes.length - 1], '➕ Incluir')]);
+  await t2.lojas.receberNome('+55 800 642 4242 Colombo');
+  assert.match(t2.ditos[t2.ditos.length - 1], /0800 642 4242.*não tem WhatsApp/);
+});
