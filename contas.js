@@ -196,6 +196,10 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       + (k.parcelas.length ? `\n\n🧾 Compras parceladas: ${brl(k.totalParcelas)} por mês\n` + k.parcelas.map((p) => `• ${p.nome}: ${brl(p.valor)} (${p.numero} de ${p.total})`).join('\n') : '');
   }
 
+  const semVencimento = (x) => {
+    if (x.tipo !== 'despesa' || x.vencInformado || x.daFatura || x.integracao || !x.diaConta || !C.importadoEm) return false;
+    return x.diaConta === Number(diaISO(new Date(C.importadoEm)).slice(8)) && Number(x.data.slice(8)) === x.diaConta;
+  };
   const doMes = (mes) => C.lanc.filter((l) => l.data.slice(0, 7) === mes && !noCartao(l));
   const linha = (l) => `${l.n}. ${l.nome} — ${brl(l.valor)} (dia ${l.data.slice(8)})${l.pago ? ' ✅' : ''}`;
 
@@ -598,7 +602,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   function doPainel(hoje = new Date()) {
     gerarFixos(hoje);
     const mes = diaISO(hoje).slice(0, 7), ant = dataNoMes(hoje.getFullYear(), hoje.getMonth() - 1, 1).slice(0, 7), l = doMes(mes);
-    const curto = (x) => ({ n: x.n, nome: x.nome, valor: x.valor, data: x.data, fixo: !!x.fixo, doBanco: !!x.conciliado, previsto: x.previsto || null, origem: origemDe(x), recorrencia: regraDe(x), pago: !!x.pago }), ord = (a, b) => a.data.localeCompare(b.data);
+    const curto = (x) => ({ ...(semVencimento(x) ? { semVenc: true } : {}), n: x.n, nome: x.nome, valor: x.valor, data: x.data, fixo: !!x.fixo, doBanco: !!x.conciliado, previsto: x.previsto || null, origem: origemDe(x), recorrencia: regraDe(x), pago: !!x.pago }), ord = (a, b) => a.data.localeCompare(b.data);
     const soma = (t) => Math.round(l.filter((x) => x.tipo === t).reduce((s, x) => s + x.valor, 0) * 100) / 100;
     const prox = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && x.data.slice(0, 7) > mes && x.data <= diaISO(new Date(hoje.getTime() + 15 * 86400000)));
     const f = Object.values(C.fin || {})[0], k = cartoes();
@@ -680,7 +684,16 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const v = Number(String(valor ?? '').replace(',', '.'));
     if (!(v > 0 && v < 1e7)) return { ok: false, texto: 'Informe um valor maior que zero.' };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(data)) || !Number.isFinite(Date.parse(data))) return { ok: false, texto: 'Data inválida.' };
-    l.valor = Math.round(v * 100) / 100; l.data = data; salvarEstado();
+    l.valor = Math.round(v * 100) / 100;
+    const dia = Number(data.slice(8));
+    // o dia que o dono confirmar vale também para os próximos meses da mesma conta que ainda não tinham vencimento
+    for (const o of C.lanc) {
+      if (o === l || o.tipo !== l.tipo || o.nome !== l.nome || o.pago || o.data.slice(0, 7) <= data.slice(0, 7) || !semVencimento(o)) continue;
+      const [a, m] = o.data.split('-').map(Number);
+      o.data = dataNoMes(a, m - 1, dia); o.diaConta = dia; o.vencInformado = true; if (o.diaFixo) o.diaFixo = dia;
+    }
+    l.data = data; l.vencInformado = true; if (l.diaConta) l.diaConta = dia; if (l.diaFixo) l.diaFixo = dia;
+    salvarEstado();
     return { ok: true, texto: l.nome + ' atualizada.' };
   }
   function apagarLancamento(n) {

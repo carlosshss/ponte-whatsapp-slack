@@ -412,7 +412,7 @@ function blocoCartoes(k) {
   const parcelasMes = Number(ciclos.parcelas && ciclos.parcelas.valor) || Number(k.totalParcelas) || 0;
   o.push(el('div', { class: 'cartao cartoes-totais' }, el('div', { class: 'suave' }, 'Cartões até agora (fatura aberta mais a fechada em aberto)'), mov(-total, 'g livre'),
     el('div', { class: 'linha suave cartoes-ciclos' }, el('span', {}, 'Fatura aberta ' + reais(aberta)), el('span', {}, 'Fechada em aberto ' + reais(fechada)),
-      el('span', {}, 'Parcelas por mês ' + reais(parcelasMes)))));
+      el('span', {}, 'Parcelas deste ciclo ' + reais(parcelasMes)))));
   const cartoes = (k.lista || []).map((c) => {
     const valor = Number(c.aVista) || 0, datas = [c.fecha ? 'fecha ' + dm(c.fecha) : '', c.vence ? 'vence ' + dm(c.vence) : ''].filter(Boolean).join(' · ');
     const f = c.fechada;
@@ -426,8 +426,7 @@ function blocoCartoes(k) {
   });
   o.push(cartoes.length ? lista(cartoes) : vazio('Nenhum cartão lido do banco agora.'));
   const itens = (k.parcelas || []).map((p) => linha(p.nome, p.valor, suave('Parcela ' + (p.numero || '?') + ' de ' + (p.total || '?') + ' · ' + (p.cartao || 'Cartão')), suave('Faltam ' + reais(p.resta || 0) + (p.fim ? ', termina em ' + mesAno(p.fim) : ''))));
-  if (k.casa) itens.unshift(linha('Casa (financiamento)', k.casa.valor, suave(k.casa.pagas + ' de ' + k.casa.total + ' parcelas pagas' + (k.casa.paga ? ' · a deste mês já foi paga' : ' · a deste mês está em aberto')), k.casa.n ? el('div', { class: 'botoes' }, botao('Paguei', { acao: 'pagar', id: k.casa.n }, { classe: 'on', rotuloLongo: 'Paguei: Casa' })) : null));
-  o.push(el('h2', {}, 'Compras parceladas'), el('p', { class: 'suave' }, itens.length ? 'Parcelas deste ciclo: ' + reais(k.parceladas || 0) + '. Compra parcelada nova entra aqui sozinha.' : 'Nenhuma agora. Compra parcelada nova entra aqui sozinha.'));
+  o.push(el('h2', {}, 'Compras parceladas'), el('p', { class: 'suave' }, itens.length ? 'Parcelas deste ciclo: ' + reais(parcelasMes) + '. Compra parcelada nova entra aqui sozinha. O financiamento da casa fica em Financiamentos.' : 'Nenhuma agora. Compra parcelada nova entra aqui sozinha.'));
   if (itens.length) o.push(lista(itens));
   // Contas anotadas que caem no cartão: a lista de nomes continua, mas o detalhe mostra valor, dia e origem.
   const detalhes = Array.isArray(k.foraDaListaDetalhe) && k.foraDaListaDetalhe.length ? k.foraDaListaDetalhe : (k.foraDaLista || []).map((nome) => ({ nome }));
@@ -495,6 +494,7 @@ function blocoBanco(b) {
       : ln(g.nome, sinal * g.valor), el('div', { class: 'barra ' + (sinal < 0 ? 'saida' : 'entrada'), 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(1, g.valor / max * 100).toFixed(1) + '%' })))));
   };
   det.push(barras('Para onde foi', x.paraOnde, 'saiu' + x.mes, -1), barras('De onde veio', x.deOnde, 'veio' + x.mes, 1));
+  if (x.voltou) det.push(el('p', { class: 'suave' }, 'Trouxe de outras contas suas (não é ganho): ' + reais(x.voltou) + '.'));
   if (x.entreContas) det.push(el('p', { class: 'suave' }, 'Passou entre as suas contas e não contei: ' + reais(x.entreContas) + '.'));
   o.push(el('div', { class: 'cartao detalhe-mes', 'aria-live': 'polite' }, det));
   if (b.assinaturas.length) o.push(dobra('assin', 'Assinaturas (' + b.assinaturas.length + ')', lista(b.assinaturas.map((a) => el('div', { class: 'item linha' }, el('span', {}, a.nome), mov(-a.valor))))));
@@ -531,7 +531,7 @@ function telaProjecao(p) {
     el('h3', { class: 'dinheiro-subtitulo' }, 'Entra em ' + m),
     p.entra.length ? lista([...p.entra.map((x) => item(x.nome, x.valor, 'dia ' + diaMes(x.data))), total('Total', t.entra)]) : vazio('Nenhuma entrada prevista.'),
     el('h3', { class: 'dinheiro-subtitulo' }, 'Contas a pagar'),
-    p.contas.length ? lista([...p.contas.map((x) => linkConta(x, -x.valor, 'dia ' + diaMes(x.data) + (ORIGEM[x.origem] ? ' · ' + ORIGEM[x.origem] : ''))), total('Total', -t.contas)]) : vazio('Nenhuma conta prevista.'),
+    p.contas.length ? lista([...p.contas.map((x) => linkConta(x, -x.valor, quandoVence(x) + (ORIGEM[x.origem] ? ' · ' + ORIGEM[x.origem] : ''))), total('Total', -t.contas)]) : vazio('Nenhuma conta prevista.'),
     el('h3', { class: 'dinheiro-subtitulo' }, 'Faturas dos cartões'),
     q ? el('p', { class: 'suave' }, 'Mudam sozinhas quando o banco mostra uma compra. Última leitura ' + (q.toDateString() === new Date().toDateString() ? 'hoje' : 'em ' + q.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })) + ' às ' + q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + '.') : null,
     p.faturas.length ? lista([...p.faturas.map((x) => item(x.nome, -x.valor, [x.vence ? 'vence ' + diaMes(x.vence) : '', x.fecha ? 'fecha ' + diaMes(x.fecha) : '', x.parcelas ? reais(x.parcelas) + ' de parceladas' : ''].filter(Boolean).join(' · '))), total('Total até agora', -t.cartoes)]) : vazio('Nenhum cartão lido do banco.'),
@@ -541,6 +541,7 @@ function telaProjecao(p) {
 // ---------- Gastos: lista completa, filtros, totais e as pendências do WhatsApp ----------
 const GASTOS_POR_PAGINA = 10;
 const PAGINAS_GASTOS = [10, 25, 50, 100];
+const quandoVence = (x) => (x.semVenc ? 'vencimento não informado' : 'dia ' + diaMes(x.data));
 const ORIGEM_CONTA = { anterior: 'valor do mês passado até a conta chegar', chegou: 'a conta já chegou', fixa: 'valor fixo', semBanco: 'marcada à mão, ainda não vi no banco', banco: 'visto no banco', anotada: 'anotada à mão', previsto: 'previsto' };
 const rotuloGasto = (c) => (c ? maiuscula(String(c)) : 'Sem categoria');
 const porPaginaGastos = () => { const n = Number(rascunhos.get('gastos-por-pagina')); return PAGINAS_GASTOS.includes(n) ? n : GASTOS_POR_PAGINA; };
@@ -769,17 +770,17 @@ function abaDinheiro(d) {
   if (c) {
     const ORIGEM = ORIGEM_CONTA;
     const conta = (l, rot) => el('div',{class:'conta-com-acoes'},
-      linkConta(l,rot==='Recebi'?l.valor:-l.valor,'dia '+diaMes(l.data)+(ORIGEM[l.origem]?' · '+ORIGEM[l.origem]:'')),
+      linkConta(l,rot==='Recebi'?l.valor:-l.valor,quandoVence(l)+(ORIGEM[l.origem]?' · '+ORIGEM[l.origem]:'')),
       botao(rot,{acao:'pagar',id:l.n},{classe:'on',rotuloLongo:rot+': '+l.nome}));
     if (c.cartoes) o.push(...blocoCartoes(c.cartoes));
     o.push(el('h2', {}, 'Contas a pagar'));
     if (c.aPagar.length) {
       const hoje = new Date(), iso = hoje.getFullYear()+'-'+doisDigitos(hoje.getMonth()+1)+'-'+doisDigitos(hoje.getDate());
       const linhas=c.aPagar.map(l=>({termo:[l.nome,l.data,ORIGEM[l.origem]].filter(Boolean).join(' '),
-        tipo:l.data<iso?'atrasada':l.data===iso?'hoje':'futura',no:conta(l,'Paguei')}));
+        tipo:l.semVenc?'semdata':l.data<iso?'atrasada':l.data===iso?'hoje':'futura',no:conta(l,'Paguei')}));
       o.push(el('div',{class:'cartao'},el('div',{class:'linha'},el('strong',{},'Total listado em aberto'),el('strong',{},numeroDisponivel(totalConhecido(c.aPagar))?reais(totalConhecido(c.aPagar)):'Não disponível')),
         el('p',{class:'suave'},'Inclui vencimentos próximos; faturas e financiamento podem estar em seções próprias.')),
-        ...filtravel('contas-pagar','Buscar conta',[['','Todos os vencimentos'],['atrasada','Atrasadas'],['hoje','Vencem hoje'],['futura','A vencer']],linhas,'lista','Nenhuma conta em aberto.','Nenhuma conta corresponde aos filtros.'));
+        ...filtravel('contas-pagar','Buscar conta',[['','Todos os vencimentos'],['atrasada','Atrasadas'],['hoje','Vencem hoje'],['futura','A vencer'],['semdata','Sem vencimento informado']],linhas,'lista','Nenhuma conta em aberto.','Nenhuma conta corresponde aos filtros.'));
     }
     else o.push(vazio(c.podeCopiar ? 'Este mês ainda está sem contas.' : 'Nenhuma conta em aberto.'));
     if (c.podeCopiar) o.push(botao('Repetir as contas do mês passado (' + c.podeCopiar + ')', { acao: 'copiarMes' }, { classe: 'on' }));
