@@ -141,7 +141,7 @@ const rotuloPedido = (s) => ({
   expirado: 'Revisão vencida', cancelado: 'Revisão cancelada',
 })[s] || s;
 
-function criarCompras({ base = null, estado, salvarEstado, mercado, extras, contas, google = null, sessaoLoja = () => null, agora = Date.now, navegador = undefined, enquete = null, atrasoEnquete = 6000 }) {
+function criarCompras({ base = null, estado, salvarEstado, mercado, extras, contas, google = null, sessaoLoja = () => null, agora = Date.now, navegador = undefined, enquete = null, atrasoEnquete = 6000, avisar = null }) {
   const catalogo = base ? require('./compras-mercado-livre').criarCatalogoMercadoLivre({ base, agora }) : null;
   const comparacoes = new Map();
   // O serviço de compras é o único dono deste pool; Chromium só abre por pedido explícito.
@@ -1031,7 +1031,10 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     }
     return ['*Amazon — carrinho (itens que você marcou)*', ...linhas, sobraram > 0 ? 'Ficaram ' + sobraram + ' item(ns) de fora (máximo 8 por vez). Marque-os numa nova pesquisa.' : '', conferido, 'Carrinho: ' + (LOJAS.amazon?.carrinho || 'https://www.amazon.com.br/gp/cart/view.html'), 'Não finalizei nem comprei nada: o pagamento é com você.'].filter(Boolean).join('\n');
   }
+  /** Avisa o dono (só no número de avisos) que a pesquisa começou, com o tempo aproximado. */
+  const avisarInicio = (origem, texto) => { if (typeof avisar === 'function' && String(origem || '').startsWith('avisos:')) Promise.resolve().then(() => avisar(origem, texto)).catch(() => {}); };
   async function amazonBarato(itens, origem, marcas = null) {
+    avisarInicio(origem, '🔎 Pesquisando na Amazon: ' + (marcas ? itens[0] + ' (' + marcas + ' marcas)' : itens.length + ' item(ns)') + '.' + (itens.length > 3 ? ' Levo uns ' + Math.ceil(itens.length * 14 / 60) + ' min; mando o resultado e as opções para marcar.' : ' Já volto com o resultado.'));
     if (marcas) return amazonBaratoTexto(itens, origem, marcas);
     const ctx = {}; const texto = await amazonBaratoTexto(itens, origem, null, ctx);
     if (ctx.achados) oferecerEscolha(ctx.achados, origem);
@@ -1068,6 +1071,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   async function amazonCarrinho(itens, origem) {
     if (typeof nav?.adicionarAoCarrinho !== 'function') return 'O carrinho da Amazon não está disponível agora. Nada foi alterado.';
     if (itens.length > 8) return 'São ' + itens.length + ' itens; ponho no máximo 8 por vez no carrinho. Peça em partes (os primeiros 8: ' + itens.slice(0, 8).join('; ') + '). Nada foi alterado.';
+    avisarInicio(origem, '🛒 Procurando e pondo no carrinho da Amazon: ' + itens.join(', ') + '. Aviso quando terminar (nada será comprado).');
     const achados = await amazonPorItem(itens, origem);
     const contar = async () => { try { const r = await nav.lerCarrinho('amazon'); return r?.bloqueio ? null : (Number.isFinite(r?.itens) ? r.itens : null); } catch { return null; } };
     const antes = await contar();
