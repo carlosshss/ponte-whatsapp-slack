@@ -1284,3 +1284,16 @@ test('documentos sem nome ganham nome pelo que foi lido, sem números longos', (
   assert.equal(item.categoria, 'comprovante');
   fs.rmSync(base, { recursive: true, force: true });
 });
+
+test('P3 R5: extração dos cartões da busca Shopee (HTML do Chrome normal) com preço da vista e link -i.', () => {
+  const { extrairOfertas } = require('./marketplaces/extrair');
+  const html = '<div><a href="/Café-Pilão-Trad-500g-i.123.456?x=1"><div><span>R$</span><span>24,80</span><span>R$ 28,00</span></div></a></div>'
+    + '<div><a aria-label="View product: Pilão Extra Forte 250g" href="/x-i.123.789"><span>R$ 19,49</span></a></div>';
+  const o = extrairOfertas(html, 'https://shopee.com.br/search?keyword=cafe');
+  assert.equal(o.length, 2);
+  assert.equal(o[0].titulo, 'Café Pilão Trad 500g');
+  assert.equal(o[0].preco, 2480);
+  assert.match(o[0].link, /^https:\/\/shopee\.com\.br\/.*-i\.123\.456/);
+  assert.equal(o[1].titulo, 'Pilão Extra Forte 250g');
+  assert.equal(o[1].preco, 1949);
+});

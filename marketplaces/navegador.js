@@ -264,31 +264,8 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
 
 /** UA do próprio Chrome (não HeadlessChrome): o ML bloqueia o UA padrão do headless; CAPTCHA continua sendo bloqueio. */
 const UA_NAVEGADOR = process.env.PONTE_UA_NAVEGADOR || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
-/** Driver real: Chromium pelo puppeteer-core, um contexto novo por operação, só recursos da própria loja, sem imagens. */
-function lancarPuppeteer({ executavel = process.env.NAVEGADOR || (process.env.PREFIX ? process.env.PREFIX + '/bin/chromium-browser' : 'chromium-browser'), argumentos = [] } = {}) {
-  return async ({ loja, cookies, permitir, sinal }) => {
-    const puppeteer = require('puppeteer-core');
-    sinal?.throwIfAborted();
-    const navegador = await puppeteer.launch({ executablePath: executavel, headless: 'new', timeout: 20000,
-      ignoreDefaultArgs: ['--enable-automation'],
-      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--hide-scrollbars', '--user-agent=' + UA_NAVEGADOR, ...argumentos] });
-    let fechando;
-    const fechar = () => (fechando ||= navegador.close().catch(() => {}));
-    const aoAbortar = () => { void fechar(); };
-    sinal?.addEventListener('abort', aoAbortar, { once: true });
-    try {
-    sinal?.throwIfAborted();
-    const pagina = await navegador.newPage();
-    await pagina.setViewport({ width: 1280, height: 900 });
-    await pagina.setRequestInterception(true);
-    pagina.on('request', (r) => {
-      if (!permitir(r.url()) || ['image', 'font', 'media'].includes(r.resourceType())) return r.abort().catch(() => {});
-      return r.continue().catch(() => {});
-    });
-    if (cookies.length) await pagina.setCookie(...cookies.map((c) => ({ ...c, expires: c.expires > 0 ? c.expires : undefined })));
-    return {
-      fechar: () => { sinal?.removeEventListener('abort', aoAbortar); return fechar(); },
-      pagina: {
+function interfaceDaPagina(pagina) {
+  return {
         ir: (url) => pagina.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 }),
         url: async () => pagina.url(),
         html: () => pagina.content(),
@@ -313,10 +290,72 @@ function lancarPuppeteer({ executavel = process.env.NAVEGADOR || (process.env.PR
           });
           return linhas.every(Boolean)?linhas:null;
         },
-      },
+  };
+}
+
+
+/** Driver real: Chromium pelo puppeteer-core, um contexto novo por operação, só recursos da própria loja, sem imagens. */
+function lancarPuppeteer({ executavel = process.env.NAVEGADOR || (process.env.PREFIX ? process.env.PREFIX + '/bin/chromium-browser' : 'chromium-browser'), argumentos = [] } = {}) {
+  return async ({ loja, cookies, permitir, sinal }) => {
+    const puppeteer = require('puppeteer-core');
+    sinal?.throwIfAborted();
+    // Shopee: se o Chrome normal do dono estiver exposto por um túnel CDP local (9333), usa-o.
+    // Foi o único caminho que passou da busca sem CAPTCHA depois do relogin (T-P3-R5).
+    if (loja === 'shopee') {
+      const remoto = (process.env.PONTE_CDP_SHOPEE || 'http://127.0.0.1:9333').replace(/\/+$/, '');
+      try {
+        const v = await fetch(remoto + '/json/version', { signal: AbortSignal.timeout(700) });
+        if (v.ok) return await lancarCDPShopee(remoto)({ loja, cookies, permitir, sinal });
+      } catch { /* sem o Chrome remoto: segue o Chromium local */ }
+    }
+    const navegador = await puppeteer.launch({ executablePath: executavel, headless: 'new', timeout: 20000,
+      ignoreDefaultArgs: ['--enable-automation'],
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--hide-scrollbars', '--user-agent=' + UA_NAVEGADOR, ...argumentos] });
+    let fechando;
+    const fechar = () => (fechando ||= navegador.close().catch(() => {}));
+    const aoAbortar = () => { void fechar(); };
+    sinal?.addEventListener('abort', aoAbortar, { once: true });
+    try {
+    sinal?.throwIfAborted();
+    const pagina = await navegador.newPage();
+    await pagina.setViewport({ width: 1280, height: 900 });
+    await pagina.setRequestInterception(true);
+    pagina.on('request', (r) => {
+      if (!permitir(r.url()) || ['image', 'font', 'media'].includes(r.resourceType())) return r.abort().catch(() => {});
+      return r.continue().catch(() => {});
+    });
+    if (cookies.length) await pagina.setCookie(...cookies.map((c) => ({ ...c, expires: c.expires > 0 ? c.expires : undefined })));
+    return {
+      fechar: () => { sinal?.removeEventListener('abort', aoAbortar); return fechar(); },
+      pagina: interfaceDaPagina(pagina)
     };
     } catch (e) { sinal?.removeEventListener('abort', aoAbortar); await fechar(); throw e; }
   };
 }
 
-module.exports = { criarNavegador, lancarPuppeteer, ACAO_FINAL };
+/** Usa o Chrome normal do dono (por túnel SSH/CDP) — caminho que passou da busca Shopee. */
+function lancarCDPShopee(browserURL = process.env.PONTE_CDP_SHOPEE || 'http://127.0.0.1:9333') {
+  return async ({ loja, sinal }) => {
+    if (loja !== 'shopee') throw new Error('O Chrome remoto só atende a Shopee.');
+    const puppeteer = require('puppeteer-core');
+    sinal?.throwIfAborted();
+    const base = String(browserURL).replace(/\/+$/, '');
+    const v = await (await fetch(base + '/json/version', { signal: AbortSignal.timeout(1500) })).json();
+    let ws = v.webSocketDebuggerUrl;
+    try { const porta = new URL(base).port; if (porta) ws = ws.replace(/:\d+\//, ':' + porta + '/'); } catch { /* usa o ws como veio */ }
+    const navegador = await puppeteer.connect({ browserWSEndpoint: ws, defaultViewport: null });
+    let pagina = null, fechando;
+    const fechar = () => (fechando ||= (async () => { try { await pagina?.close(); } catch {} try { await navegador.disconnect(); } catch {} })());
+    const aoAbortar = () => { void fechar(); };
+    sinal?.addEventListener('abort', aoAbortar, { once: true });
+    try {
+      sinal?.throwIfAborted();
+      pagina = await navegador.newPage();
+      await pagina.setViewport({ width: 1280, height: 900 });
+      // Não mexe nos cookies do Chrome normal: a sessão dele já é a válida (o login foi feito ali).
+      return { fechar: () => { sinal?.removeEventListener('abort', aoAbortar); return fechar(); }, pagina: interfaceDaPagina(pagina) };
+    } catch (e) { sinal?.removeEventListener('abort', aoAbortar); await fechar(); throw e; }
+  };
+}
+
+module.exports = { criarNavegador, lancarPuppeteer, lancarCDPShopee, ACAO_FINAL };

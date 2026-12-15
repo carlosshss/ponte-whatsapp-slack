@@ -111,6 +111,36 @@ function amazonProdutoDom(html, urlPagina) {
     link: urlPagina || null, reputacao: nota ? Number(nota.replace(',', '.')) : null }];
 }
 
+/** Cartões de resultado da Shopee (HTML do Chrome normal): o JSON-LD da busca é só ItemList sem preço. */
+function shopeeBuscaDom(html, urlPagina) {
+  const s = String(html || '');
+  const aberturas = [...s.matchAll(/<a\b[^>]*href="[^"]*-i\.\d+\.\d+[^"]*"[^>]*>/gi)].slice(0, 120);
+  const vistos = new Set(), saida = [];
+  for (let i = 0; i < aberturas.length; i++) {
+    const tag = aberturas[i][0], inicio = aberturas[i].index;
+    const fim = Math.min(s.length, i + 1 < aberturas.length ? aberturas[i + 1].index : inicio + 6000);
+    const bloco = s.slice(inicio, fim);
+    const brutoHref = (tag.match(/\bhref="([^"]+)"/i) || [])[1];
+    if (!brutoHref) continue;
+    let link;
+    try { link = new URL(entidadesHtml(brutoHref), urlPagina || 'https://shopee.com.br').href; } catch { continue; }
+    if (!/-i\.\d+\.\d+/.test(link)) continue;
+    const chave = link.split('?')[0];
+    if (vistos.has(chave)) continue;
+    let titulo = semTags((tag.match(/\baria-label="(?:View product:\s*)?([^"]*)"/i) || [])[1] || '');
+    if (!titulo) {
+      try { const p = new URL(link).pathname.split('/').filter(Boolean).pop() || ''; titulo = semTags(decodeURIComponent(p).replace(/-i\.\d+\.\d+.*$/i, '').replace(/-/g, ' ')).slice(0, 200); } catch { /* sem titulo */ }
+    }
+    if (!titulo) continue;
+    const visivel = semTags(bloco);
+    const pm = visivel.match(/R\$\s*(\d{1,3}(?:\.\d{3})*|\d+),\s*(\d{2})/);
+    const preco = pm ? Number(pm[1].replace(/\./g, '')) * 100 + Number(pm[2]) : null;
+    vistos.add(chave);
+    saida.push({ titulo, marca: null, gtin: null, sku: null, preco, vendedor: null, disponivel: null, link, reputacao: null });
+  }
+  return saida;
+}
+
 function extrairOfertas(html, urlPagina = null) {
   const doJsonLd = blocosJsonLd(html).flatMap((b) => produtos(b)).map((p) => ofertaDe(p, urlPagina)).filter((o) => o.titulo);
   if (doJsonLd.length) return doJsonLd.slice(0, 40);
@@ -118,6 +148,8 @@ function extrairOfertas(html, urlPagina = null) {
   const preco = moeda&&moeda.toUpperCase()!=='BRL'?null:centavos(meta(html, 'product:price:amount') || meta(html, 'og:price:amount'));
   const titulo = texto(meta(html, 'og:title') || '');
   if (titulo && preco) return [{ titulo, marca: null, gtin: null, sku: null, preco, vendedor: null, disponivel: null, link: urlPagina, reputacao: null }];
+  const shopee = shopeeBuscaDom(html, urlPagina);
+  if (shopee.length) return shopee.slice(0, 40);
   const busca = amazonBuscaDom(html, urlPagina);
   if (busca.length) return busca.slice(0, 40);
   return amazonProdutoDom(html, urlPagina);

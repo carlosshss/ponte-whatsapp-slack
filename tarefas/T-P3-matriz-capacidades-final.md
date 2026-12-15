@@ -8,7 +8,7 @@ Atualiza a matriz estática de T-P2-R14 e a auditoria T-P3-R1 com o que foi exec
 | Sessão guardada e cifrada | 16 cookies (20:02) | 23 válidos (20:53) | 20 válidos (20:54) | `~/ponte/navegador-lojas/*.cookies.enc`, permissão 600; chave local; valores nunca logados. |
 | Verificação de sessão | `autenticado_verificado` | `autenticado_verificado` | `autenticado_verificado` | Página autenticada: “Sua conta” / “Minha conta” / “Carrinho” sem “Entrar”. Ver R2/R3. |
 | Login | já existia | Login concluído no Chrome normal (usuário digitou); `ssid` | Login Google+2FA do dono no Chrome normal; `SPC_U` | Puppeteer headful no ML deu “limite de tentativas”. O caminho normal (sem automação) funcionou. |
-| Pesquisa real | **38 ofertas** “café pilão” (~7,8 s) | **29 ofertas** (~7,2 s) | **BLOQUEADA** (`bloqueio:{tipo:'captcha'}`) | Após remover `--enable-automation`, UA normal e esperar render dinâmico (R3). Shopee: `/verify/traffic` → `/verify/captcha`. |
+| Pesquisa real | **38 ofertas** “café pilão” (~7,8 s) | **29 ofertas** (~7,2 s) | **18 ofertas via Chrome normal remoto** | R3: Amazon/ML. R5: Shopee só funciona pelo Chrome normal do dono via túnel CDP (9333→9224); no Chromium local do S20 ainda `/verify/captcha`. |
 | Leitura de anúncio | ok (R1) | preço 2399, disponível, reputação 4,9 | não testado (sem link) | `lerAnuncio` ML conferido após a correção. |
 | Comparação/equivalência, cupom, frete | implementado e testado em teste-p2 | idem | idem | Não re-homologado com dados reais nesta rodada; herda limitações de T-P2-R14 (frete confiável, cupom real não confirmado). |
 | Carrinho/otimização e sincronização externa | leitura existe; **escrita não homologada** | idem | idem | Seletores `homologado:false`; checkout nunca finaliza/paga; não foi alterado. |
