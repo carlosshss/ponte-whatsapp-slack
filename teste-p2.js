@@ -1573,3 +1573,17 @@ test('Amazon: depois do "mais barato", enquete de seleção múltipla; marcar n�
   assert.equal(adicionados.length, 1, 'não repete');
   assert.match(await c.tocarEscolha(['🛒 Pôr os marcados no carrinho (#zz)']), /expirou/);
 });
+
+test('Amazon pelo número de avisos: avisa que começou a pesquisar (com tempo) e que está pondo no carrinho', async () => {
+  const { criarCompras } = require('./compras');
+  const avisos = [];
+  const nav = { async pesquisar(loja) { return { loja, bloqueio: null, ofertas: [{ loja, titulo: 'Arroz 1kg', preco: 700, frete: 0, link: 'https://www.amazon.com.br/dp/B0ARROZ001' }] }; },
+    async adicionarAoCarrinho() { return { ok: true, bloqueio: null }; }, async lerCarrinho() { return { itens: 1, bloqueio: null }; }, async conferirNoCarrinho(l, ids) { return { lido: true, presentes: ids }; } };
+  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav, avisar: async (o, t) => { avisos.push([o, t]); } });
+  await c.comandoAoVivo('x', 'mais barato amazon arroz 1kg; feijão 1kg; leite; café; açúcar', 'avisos:abc');
+  assert.match(avisos[0][1], /Pesquisando na Amazon: 5 item.*Levo uns 2 min/);
+  await c.comandoAoVivo('x', 'põe arroz 1kg no carrinho', 'avisos:abc');
+  assert.match(avisos[1][1], /pondo no carrinho/);
+  await c.comandoAoVivo('x', 'mais barato amazon arroz 1kg', 'meu:t');
+  assert.equal(avisos.length, 2, 'fora do número de avisos não avisa por aqui');
+});
