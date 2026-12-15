@@ -364,11 +364,21 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     sincronizando.add(loja);
     try {
       const leitura=await nav.lerCarrinho(loja);
-      if(anterior.operacao==='cupom'){const r=await nav.lerCondicoesCarrinho(loja);if(r?.homologado!==true||r.resumo?.cupom?.toUpperCase()!==anterior.codigo?.toUpperCase())return {ok:false,texto:'Cupom ainda não confirmado. Confira na loja.'};}
+      let situacao=sincronizacao.classificarRecuperacao(loja,leitura,anterior);
+      if(anterior.operacao==='cupom'){
+        const r=await nav.lerCondicoesCarrinho(loja,{incluirInventario:true});
+        const I=require('./marketplaces/inventario'),C=require('./marketplaces/cupons');
+        if(r?.homologado!==true||I.assinaturaLinhas(r.linhas)!==I.assinaturaLinhas(leitura.linhas))return {ok:false,texto:'Condições ainda não confirmadas.'};
+        if(situacao==='conferido'){
+          if(C.conferirAplicacao(anterior.codigo,anterior.resumoAntes,r.resumo))situacao='conferido';
+          else if(anterior.resumoAntes&&JSON.stringify(anterior.resumoAntes)===JSON.stringify(r.resumo))situacao='sem_alteracao';
+          else situacao='divergente';
+        }
+      }
       if(!origemValida()||dados().sincronizacoesExternas?.[loja]!==anterior)return {ok:false,texto:'Consulta mudou.'};
-      if(!sincronizacao.corresponde(loja,leitura,anterior.alvo))return {ok:false,texto:'Inventário ainda não corresponde. Não repita a operação; confira a loja.'};
-      const atual=dados();salvar({...atual,sincronizacoesExternas:{...atual.sincronizacoesExternas,[loja]:{...anterior,situacao:'conferido',reconciliadoEm:agora()}}});
-      return {ok:true,texto:'Inventário conferido sem repetir nenhuma operação externa.'};
+      if(!['conferido','sem_alteracao'].includes(situacao))return {ok:false,texto:'Inventário ou condições divergentes. Não repita a operação; confira a loja.'};
+      const atual=dados();salvar({...atual,sincronizacoesExternas:{...atual.sincronizacoesExternas,[loja]:{...anterior,situacao,reconciliadoEm:agora()}}});
+      return {ok:true,situacao,texto:situacao==='sem_alteracao'?'Estado inicial confirmado. É possível preparar um novo plano.':'Operação conferida sem repetir cliques.'};
     }catch{return {ok:false,texto:'Não foi possível reconciliar o carrinho.'};}
     finally{sincronizando.delete(loja);}
   }
@@ -415,7 +425,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     if(!p||p.escopo!==escopo||p.expira<=agora()||!origemValida()||!cfg?.homologado||cfg.cuponsHomologados!==true||sincronizando.has(loja)||['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))return {ok:false,texto:'Plano vencido ou operação pendente.'};
     planosCupom.delete(k);sincronizando.add(loja);
     const alvo=p.linhas.map(i=>[JSON.stringify([i.id,i.vendedor,i.variante]),i]).sort(([a],[b])=>a.localeCompare(b));
-    const persistir=(situacao,extra={})=>{const a=dados();salvar({...a,sincronizacoesExternas:{...a.sincronizacoesExternas,[loja]:{operacao:'cupom',escopo,alvo,codigo:p.codigo,situacao,em:agora(),...extra}}});};
+    const persistir=(situacao,extra={})=>{const a=dados();salvar({...a,sincronizacoesExternas:{...a.sincronizacoesExternas,[loja]:{operacao:'cupom',escopo,antes:alvo,alvo,codigo:p.codigo,resumoAntes:p.antes,situacao,em:agora(),...extra}}});};
     try{
       persistir('executando');
       const r=await nav.aplicarCupomVerificado(loja,{...p,autorizado:()=>origemValida()&&p.expira>agora()});
