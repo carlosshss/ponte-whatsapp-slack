@@ -9,6 +9,7 @@
 const TEXTO = `DINHEIRO: balanço | saldo | extrato | assinaturas | mês a mês | livre (quanto dá para gastar) | energia (medidor de luz) | boletos | gastos | gastei VALOR CATEGORIA | abasteci VALOR | me pagaram VALOR do combustível | combustível | limite CATEGORIA VALOR | categoria N CATEGORIA | explico N CATEGORIA | sem explicação | apaga gasto N | contas | a pagar | paguei N | recebi N | nova conta NOME VALOR dia DIA | nova entrada NOME VALOR dia DIA | apagar conta N | contas copiar mês | pedir conta de água | relatório | uso
 AGENDA: agenda | resumo do dia | o que vence hoje | agendar CONTATO QUANDO MENSAGEM (manda na hora marcada) | apaga N (tira da agenda) | local N ENDEREÇO | aniversário NOME DD/MM | prazo NOME DD/MM anual | prazo NOME DD/MM mensal (repete todo mês e avisa antes: use para "todo dia 10 pagar a luz", ex.: prazo pagar a luz 10/01 mensal) | manutenção NOME a cada N meses | reclamação EMPRESA em N dias | protocolos | protocolos EMPRESA | não perturbe 22-7 | não perturbe desligar
 SAÚDE: tomei | não tomei | remédio | teve hoje | bebi VALOR | água | água ligar | água pausar | água das 8 às 20 | água a cada 60 min | meta água VALOR | calorias | calorias ontem | refeições | desfaz refeição | meta calorias VALOR
+MEMÓRIA: memorizar TEXTO (guarda um fato duradouro: preferência, correção, regra da casa; use quando o dono corrigir você ou disser "sempre/nunca/na verdade") | memória (lista o que já guardou)
 COMPRAS (carrinho da Amazon: NÃO existe comando para tirar item nem finalizar compra por mensagem; se ele pedir, diga isso com franqueza e mande o link https://www.amazon.com.br/gp/cart/view.html para ele mexer lá; nunca use o comando "carrinho" para isso): estoque | estoque ITEM N | usei ITEM | acabou ITEM | mínimo ITEM N | produtos | produto N NOME | busca produto N | tira produto N | carrinho | mais barato amazon ITEM; ITEM (acha o mais barato, frete grátis primeiro, e traz o link) | carrinho amazon ITEM; ITEM (põe de verdade no carrinho da Amazon e traz o link do carrinho; nunca compra; use medidas como 1kg, 500g, 2l) | compara PRODUTO | ofertas PRODUTO | histórico BUSCA | vigia LINK PREÇO | vigias | tira vigia N | rastreia CÓDIGO NOME | encomendas | entregue N
 EMPRESAS E CONVERSAS: contatos | pedidos ativos | cobra EMPRESA | reabre EMPRESA | grupos
 CORTE: corte | corte horários | corte barbeiro NOME | corte serviço NOME
@@ -28,6 +29,7 @@ const CONFIRMAR = rx([
 ]);
 
 const LIVRE = rx([
+  'memoriza(?:r)? .{6,400}|memoria',
   'balanco|saldo|extrato|assinaturas|mes a mes|livre|energia|boletos|gastos(?: hoje| ontem)?|combustivel|sem explicacao|contas|a pagar|contas copiar mes|relatorio|uso',
   `gastei ${V} [a-z0-9 ]{2,40}`, `abasteci ${V}(?: [\\d,]+ ?l)?`, `me pagaram ${V} do combustivel`, `limite [a-z ]{2,30} ${V}`,
   `(?:categoria|explico) ${N} [a-z ]{2,30}`, `(?:paguei|recebi) ${N}`, `nova (?:conta|entrada) [a-z0-9 ]{2,40} ${V} dia \\d{1,2}`, 'pedir conta d[eao] [a-z ]{2,20}',

@@ -8944,3 +8944,18 @@ test('barbeiro.sincronizarAgenda: marcado entra uma vez, cancelado sai', async (
     assert.deepEqual(chamadas[1], ['-', 'barbearia:ag1']);
   } finally { global.fetch = fetchReal; }
 });
+
+test('memória: o robô anota fatos duráveis, sem duplicar nem guardar dado sensível, e usa nas respostas', () => {
+  const fs = require('fs'), path = require('path'), os = require('os');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-mem-'));
+  const estado = {}; let salvou = 0;
+  const m = require('./memoria-preferencias').criarMemoriaPreferencias({ estado, salvarEstado: () => { salvou += 1; }, base });
+  const r = m.anotar('O dono prefere ketchup Heinz de 1 kg quando for comprar na Amazon');
+  assert.equal(r.ok, true, r.texto);
+  assert.equal(m.anotar('O dono prefere ketchup Heinz de 1 kg quando for comprar na Amazon').repetido, true);
+  assert.equal(m.anotar('a senha do banco é 12345678 guardar').ok, false);
+  assert.match(m.selecionar('compra ketchup heinz amazon', { canal: 'avisos' })[0], /ketchup Heinz/);
+  assert.match(m.resumo()[0], /ketchup/);
+  assert.equal(m.listar().itens[0].origem, 'robo');
+  assert.equal(require('./catalogo-comandos').permitido('memorizar o dono prefere cafe em po de 500g'), 'livre');
+});

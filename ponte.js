@@ -404,6 +404,11 @@ async function comandoGrupoReal(t, bruto, origemPesquisa = null) {
   // t vem de normalizarOpcao, que troca / , - : por espaço; datas ("15/03"), preços ("89,90") e links precisam da pontuação.
   // "suave" tira só acentos e maiúsculas (mesmo tamanho do original, para recortar o texto) e o ponto final.
   const orig = String(bruto || t);
+  if (memoriaRobo) { // memória: "memorizar X" guarda um fato durável; "memória" lista o que já guardou
+    const mm = /^\s*(?:memoriz\w*|guard\w* na mem[óo]ria|anot\w* na mem[óo]ria|salv\w* na mem[óo]ria|mem[óo]ria:)[\s:,-]+(.{6,400})$/i.exec(orig);
+    if (mm) { const r = memoriaRobo.anotar(mm[1]); return r.ok ? (r.repetido ? '🧠 ' + r.texto : '🧠 Guardei na memória: ' + mm[1].trim() + '\nVocê vê e edita na aba Memória do painel.') : '🧠 Não guardei: ' + r.texto; }
+    if (/^\s*mem[óo]ria\s*$/i.test(orig)) { const l = memoriaRobo.resumo(10); return l.length ? '🧠 *Memória* (mais recentes)\n' + l.join('\n') : '🧠 A memória está vazia. Diga *memorizar ...* para guardar algo.'; }
+  }
   const doEmail = email ? await email.comando(orig, origemPesquisa) : null; // e-mail: procurar, escrever, responder, acompanhar
   if (doEmail) return doEmail;
   const consultaPeriodo = consultaWhatsApp(orig, origemPesquisa);
@@ -1017,6 +1022,7 @@ let statusIA = null;    // status dos agentes de IA e tomada de controle pelo De
 let iaRemota = null;    // estação de IA (ia.js), quando a IA roda em processo próprio
 let iaExterna = null;   // ChatGPT (Codex) + DeepSeek da ponte: reserva, foto e internet quando o DeepSeek assume
 let barbeiro = null;    // Black Barber: horários, marcação e rotina do corte
+let memoriaRobo = null; // memória cifrada do painel; o robô também anota nela (comando "memorizar ...")
 let faturas = null;     // faturas que chegam pelo WhatsApp (além das que chegam por e-mail)
 let agentes = null;     // status/reinício/log das estações, para o painel
 let opcoes = null;      // o que a ponte escreve no chat (OCR, andamento...)
@@ -1842,7 +1848,7 @@ async function iniciarSlack() {
   const transcritor = require('./transcricao').criarTranscritor({ cfg, log });
   log(`transcritor: disponibilidade inicial ${transcritor.diagnostico().motivo}`);
   const opcaoChat = (k) => (opcoes ? opcoes.ligado(k) : false);
-  const memoria = require('./memoria-preferencias').criarMemoriaPreferencias({ estado, salvarEstado, base: BASE });
+  const memoria = require('./memoria-preferencias').criarMemoriaPreferencias({ estado, salvarEstado, base: BASE }); memoriaRobo = memoria;
   const arquivosDePedidos = require('./pedidos-arquivos').criarArquivosDePedidos(path.join(BASE, 'documentos-recebidos', '.fila'));
   const canalDoDono = require('./canal-dono').criarCanalDono({ avisos: () => avisos, silencio: () => compromissos?.naoPerturbe() || false, estado, salvarEstado, log });
   require('./canal-dono').desativarGrupo({ estado, salvarEstado });
@@ -2119,6 +2125,21 @@ async function iniciarSlack() {
       if (operacoesAtivas && agente) {
         const confirmacao = agente.confirmacaoDireta(texto, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado, { enviarArquivo: responderDireto.arquivo });
         if (confirmacao) return confirmacao;
+        // Claude primeiro (pedido do dono, 15/12): tudo que não é confirmação/controle vai direto ao Claude, que olha as funções do robô e decide.
+        // "comi ..." continua exato; o menu só responde quando espera uma resposta dele. cfg.avisosClaudePrimeiro=false volta ao modo antigo.
+        if (cfg.avisosClaudePrimeiro !== false && !/^comi\s/i.test(texto)) {
+          if (menu) { const rt = await menu.texto(texto, responderDireto.origemPesquisa); if (rt) return anotar(rt); }
+          if (msg.deAudio && msg.tarefaAudio) return agente.interpretarAudioNaTarefa(texto, responderDireto, msg.tarefaAudio, !operacoesAtivas);
+          agente.pedidoLivre(texto, async (t, opcoes) => {
+            const entregue = await responderDireto(anotar(t), opcoes);
+            if (!entregue) log('! avisos: resposta direta não confirmada; não mudei de canal');
+            return entregue;
+          }, responderDireto.origemPesquisa, responderDireto.arquivo, responderDireto.origemPesquisa, responderDireto.autorizado, null, id).catch(async () => {
+            log('! avisos: falha no pedido livre');
+            await responderDireto('⚠️ Não consegui concluir seu pedido. Confira o status antes de repetir, para evitar ações duplicadas.').catch(() => {});
+          });
+          return null;
+        }
         const pesquisa = await agente.comandoPesquisaDireta(require('./intencoes').traduzir(texto) || texto, responderDireto.origemPesquisa);
         if (pesquisa) return pesquisa;
       }

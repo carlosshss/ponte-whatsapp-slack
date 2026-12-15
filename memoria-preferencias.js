@@ -62,7 +62,7 @@ function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now, base
         return { ok: false, texto: 'Informe uma nota com palavras de busca. Retire senhas, chaves e identificadores pessoais.' };
       }
       const mantidos = itens.filter((i) => i === atual || !vencida(i));
-      if (!atual && mantidos.length >= 50) return { ok: false, texto: 'A memória já tem 50 registros ativos.' };
+      if (!atual && mantidos.length >= 150) return { ok: false, texto: 'A memória já tem 150 registros ativos. Apague os que não servem mais no painel.' };
       const tipo = c.tipo === undefined ? atual?.tipo || 'preferencia' : c.tipo;
       const confianca = c.confianca === undefined ? atual?.confianca || 'confirmada' : c.confianca;
       const projeto = String(c.projeto === undefined ? atual?.projeto || '' : c.projeto).trim().replace(/\s+/g, ' ');
@@ -85,7 +85,7 @@ function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now, base
         return { ok: false, texto: 'Escolha os canais e um perfil disponível.' };
       }
       const nota = { id: atual?.id || randomUUID(), revisao: randomUUID(), texto, tags, canais: [...new Set(canais)], perfil, em: agora(),
-        tipo, projeto, confianca, expira, origem: 'painel' };
+        tipo, projeto, confianca, expira, origem: c.origem === 'robo' ? 'robo' : 'painel' };
       proximo = atual ? mantidos.map((i) => i === atual ? nota : i) : [...mantidos, nota];
     } else return { ok: false, texto: 'Ação de memória indisponível.' };
     const anterior = estado[CAMPO];
@@ -97,6 +97,17 @@ function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now, base
     }
     return { ok: true, texto: c.acao === 'apagar' ? 'Registro removido da memória.' : 'Registro salvo na memória.' };
   }
+
+  const PARADAS = new Set(['para', 'com', 'que', 'uma', 'uns', 'umas', 'dos', 'das', 'nos', 'nas', 'por', 'mais', 'muito', 'sempre', 'quando', 'sobre', 'entre', 'esta', 'este', 'isso', 'esse', 'essa', 'meu', 'minha', 'dono', 'robo', 'tambem', 'como', 'foi', 'sao', 'ele', 'ela']);
+  /** O próprio robô guarda um fato duradouro (preferência, correção, regra da casa). Sem duplicar; recusa dados sensíveis. */
+  function anotar(texto, { tipo = 'preferencia' } = {}) {
+    const t = String(texto || '').trim().replace(/\s+/g, ' ');
+    const chave = normalizar(t).replace(/[^a-z0-9]+/g, ' ').trim();
+    if (ler().itens.some((i) => normalizar(i.texto).replace(/[^a-z0-9]+/g, ' ').trim() === chave)) return { ok: true, texto: 'Isso já estava na memória.', repetido: true };
+    const tags = [...new Set(palavras(t).filter((p) => p.length >= 4 && !PARADAS.has(p)))].sort((a, b) => b.length - a.length).slice(0, 6);
+    return atualizar({ acao: 'salvar', texto: t, tags: tags.join(' '), tipo, canais: ['painel', 'avisos', 'meu'], origem: 'robo' });
+  }
+  const resumo = (n = 10) => ler().itens.filter((i) => !vencida(i)).slice(-n).reverse().map((i) => '• ' + i.texto);
 
   const perfis = () => Object.keys(estado.perfis || {}).filter((k) => /^[a-z0-9_-]{1,40}$/i.test(k));
 
@@ -115,14 +126,14 @@ function criarMemoriaPreferencias({ estado, salvarEstado, agora = Date.now, base
       .filter((i) => !vencida(i) && citaProjeto(i))
       .filter((i) => (Array.isArray(i.canais) ? i.canais : ['painel']).includes(canal) && (!i.perfil || i.perfil === perfil))
       .map((i) => ({ i, peso: i.tags.filter((t) => termos.has(t)).length }))
-      .filter((x) => x.peso).sort((a, b) => b.peso - a.peso || b.i.em - a.i.em).slice(0, 3).map(({ i }) => {
+      .filter((x) => x.peso).sort((a, b) => b.peso - a.peso || b.i.em - a.i.em).slice(0, 5).map(({ i }) => {
         if (!i.projeto && (!i.tipo || i.tipo === 'preferencia') && i.confianca !== 'hipotese') return i.texto;
         return [i.projeto, TIPOS[i.tipo], i.confianca === 'hipotese' ? 'hipótese informada no painel' : 'registrado no painel', i.texto]
           .filter(Boolean).join(' · ');
       });
   }
 
-  return { listar: () => { const r = ler(); return { ...r, itens: r.itens.map((i) => ({ ...i, tags: [...i.tags], canais: [...(i.canais||['painel'])], vencida: vencida(i) })), perfis: perfis(), tipos: TIPOS }; }, atualizar, selecionar };
+  return { anotar, resumo, listar: () => { const r = ler(); return { ...r, itens: r.itens.map((i) => ({ ...i, tags: [...i.tags], canais: [...(i.canais||['painel'])], vencida: vencida(i) })), perfis: perfis(), tipos: TIPOS }; }, atualizar, selecionar };
 }
 
 module.exports = { criarMemoriaPreferencias };
