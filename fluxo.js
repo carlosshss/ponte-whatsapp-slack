@@ -73,25 +73,29 @@ function grupoDe(t) {
 
 /** Soma por mês. meses = ['2026-11', ...]. */
 function porMes(trs, meses, nomes = {}) {
-  const l = classificar(trs, nomes);
+  const l = classificar(trs, nomes), saques = saquesDoCartao(trs), proprios = (nomes.meus || []).map(norm).filter((n) => n.length >= 5);
   return meses.map((mes) => {
     const m = l.filter((x) => mesLocal(x.t.date) === mes), entradas = new Map(), saidas = new Map();
-    let aplicou = 0, entre = 0, minha = 0; const minhas = new Map();
+    let aplicou = 0, entre = 0, minha = 0, propria = 0; const minhas = new Map();
     const por = (mapa, grupo, nome, v) => { const g = mapa.get(grupo) || { nome: grupo, valor: 0, itens: new Map() }; g.valor += v; g.itens.set(nome, (g.itens.get(nome) || 0) + v); mapa.set(grupo, g); };
     for (const x of m) {
       const s = x.entra ? 1 : -1;
       if (x.classe === 'aplicacao') aplicou -= s * x.v;
-      else if (x.classe === 'entre') { if (x.entra) entre += x.v; } else if (x.classe === 'minha') { minha += s * x.v; const n = bonito(quem(x.t)).toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase()); minhas.set(n, (minhas.get(n) || 0) + s * x.v); }
+      else if (x.classe === 'entre') { if (x.entra) entre += x.v; } else if (x.classe === 'minha' && doProprio(x, proprios)) {
+        const tipo = x.entra && entradaPropria(x, saques), n = tipo === 'salario' ? 'Salário' : 'Vale-refeição';
+        if (tipo) por(entradas, n, n, x.v); else propria += s * x.v;
+      } else if (x.classe === 'minha') { minha += s * x.v; const n = bonito(quem(x.t)).toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase()); minhas.set(n, (minhas.get(n) || 0) + s * x.v); }
       else if (x.classe === 'fatura') por(saidas, 'Faturas de cartão', /cartoes caixa/.test(norm(x.t.description)) ? 'Caixa' : bonito(x.t.conta), -s * x.v);
       else if (x.classe === 'estorno') por(saidas, 'Compras no débito', 'Estorno', -s * x.v);
       else if (x.entra) { const n = /^vendas$/i.test(quem(x.t)) ? 'Vendas na maquininha' : /pix parcelado/i.test(x.t.description) ? 'Pix parcelado (empréstimo)' : bonito(quem(x.t)); por(entradas, n, n, x.v); } else por(saidas, grupoDe(x.t), bonito(quem(x.t)), x.v);
     }
     // com as contas suas que não estão ligadas, só a diferença importa: o que veio a mais entrou (é por aí que chega o salário)
-    if (minha > 0.005) for (const [n, v] of minhas) por(entradas, 'Das suas outras contas e da casa', n, v);
-    const guardou = cent(aplicou + (minha < 0 ? -minha : 0));
+    if (minha > 0.005) for (const [n, v] of minhas) por(entradas, 'Da casa', n, v);
+    const guardou = cent(aplicou + (minha < 0 ? -minha : 0) + (propria < 0 ? -propria : 0));
+    const voltou = cent(propria > 0 ? propria : 0); // veio das suas outras contas: não é ganho
     const lista = (mapa) => [...mapa.values()].map((g) => ({ nome: g.nome, valor: cent(g.valor), itens: [...g.itens].map(([nome, valor]) => ({ nome, valor: cent(valor) })).sort((a, b) => b.valor - a.valor).slice(0, 8) })).filter((g) => Math.abs(g.valor) >= 0.01).sort((a, b) => b.valor - a.valor);
     const E = lista(entradas), S = lista(saidas), soma = (a) => cent(a.reduce((s, g) => s + g.valor, 0)), entrou = soma(E), saiu = soma(S);
-    return { mes, entradas: entrou, saidas: saiu, guardou, mudou: cent(entrou - saiu - guardou), entreContas: cent(entre), deOnde: E, paraOnde: S };
+    return { mes, entradas: entrou, saidas: saiu, guardou, voltou, mudou: cent(entrou + voltou - saiu - guardou), entreContas: cent(entre), deOnde: E, paraOnde: S };
   });
 }
 
@@ -100,17 +104,27 @@ function porMes(trs, meses, nomes = {}) {
  * RecargaPay com a mensagem "VR" ou, se o banco não passar a mensagem, no dia 1. Saque de cartão também vem do RecargaPay e NÃO é VR.
  */
 const ISPB = { ailos: ['82639451', '05463212'], recargapay: ['11275560'] };
+const saquesDoCartao = (trs) => trs.filter((t) => t.contaTipo === 'CREDIT' && /recarga ?pay/.test(norm(t.description))).map((t) => ({ v: Math.abs(Number(t.amount)), em: new Date(t.date).getTime() }));
+/** Entrada vinda dele mesmo: 'salario' (Ailos/Viacredi), 'vr' (RecargaPay) ou null (só trocou de conta). */
+function entradaPropria(x, saques) {
+  const t = x.t, pd = t.paymentData || {}, p = pd.payer || {}, banco = String(p.routingNumberISPB || ''), msg = norm(pd.reason), texto = norm(t.description + ' ' + (p.name || ''));
+  if (ISPB.ailos.includes(banco) || /\b(ailos|viacredi)\b/.test(texto)) return 'salario';
+  const saque = saques.some((s) => Math.abs(s.em - x.em) <= 2 * 86400000 && s.v >= x.v - 0.01 && s.v <= x.v * 1.08);
+  if ((ISPB.recargapay.includes(banco) || /recarga ?pay/.test(texto)) && (/\bvr\b/.test(msg + ' ' + norm(t.description)) || (!msg && diaLocal(t.date).endsWith('-01') && !saque))) return 'vr';
+  return null;
+}
+const doProprio = (x, nomes) => { const pd = x.t.paymentData || {}, d = norm(x.t.description + ' ' + (x.entra ? (pd.payer || {}).name || '' : (pd.receiver || {}).name || '')); return nomes.some((n) => d.includes(n)); };
+
 function renda(trs, mes, { meus = [], nossos = [] } = {}) {
   const nomes = meus.map(norm).filter((n) => n.length >= 5), r = { mes, salario: [], vr: [] };
-  const saques = trs.filter((t) => t.contaTipo === 'CREDIT' && /recarga ?pay/.test(norm(t.description))).map((t) => ({ v: Math.abs(Number(t.amount)), em: new Date(t.date).getTime() }));
+  const saques = saquesDoCartao(trs);
   for (const x of classificar(trs, { meus, nossos })) {
     const t = x.t; if (!x.entra || mesLocal(t.date) !== mes || ['aplicacao', 'fatura', 'estorno'].includes(x.classe)) continue;
-    const pd = t.paymentData || {}, p = pd.payer || {}, banco = String(p.routingNumberISPB || ''), msg = norm(pd.reason), texto = norm(t.description + ' ' + (p.name || ''));
+    const texto = norm(t.description + ' ' + ((t.paymentData || {}).payer || {}).name);
     if (!nomes.some((n) => texto.includes(n))) continue;
     const item = { id: t.id, data: diaLocal(t.date), valor: x.v };
-    if (ISPB.ailos.includes(banco) || /\b(ailos|viacredi)\b/.test(texto)) { r.salario.push(item); continue; }
-    const saque = saques.some((s) => Math.abs(s.em - x.em) <= 2 * 86400000 && s.v >= x.v - 0.01 && s.v <= x.v * 1.08);
-    if ((ISPB.recargapay.includes(banco) || /recarga ?pay/.test(texto)) && (/\bvr\b/.test(msg + ' ' + norm(t.description)) || (!msg && item.data.endsWith('-01') && !saque))) r.vr.push(item);
+    const tipo = entradaPropria(x, saques);
+    if (tipo === 'salario') r.salario.push(item); else if (tipo === 'vr') r.vr.push(item);
   }
   return r;
 }

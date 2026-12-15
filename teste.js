@@ -3376,7 +3376,8 @@ test('fluxo: Pix entre as próprias contas, aplicação e fatura não inflam o m
   const F = require('./fluxo'); let n = 0;
   const t = (d, conta, v, description, extra = {}) => ({ id: 'f' + ++n, date: '2026-11-' + d + 'T15:00:00.000Z', amount: v, type: v > 0 ? 'CREDIT' : 'DEBIT', description, conta, accountId: conta, contaTipo: 'BANK', operationType: 'PIX', ...extra });
   const trs = [
-    t('05', 'Nubank', 5000, 'Transferência Recebida|JOAO DA SILVA SAURO'), // salário, de uma conta minha que não está ligada
+    t('05', 'Nubank', 5000, 'Transferência Recebida|JOAO DA SILVA SAURO', { paymentData: { payer: { routingNumberISPB: '82639451' } } }), // salário (Ailos), de conta que não está ligada
+    t('04', 'Nubank', 800, 'Transferência Recebida|JOAO DA SILVA SAURO'), // só trouxe de outra conta minha: não é ganho
     t('06', 'Nubank', -1000, 'Transferência enviada|Maria de Tal'), t('06', 'InfinitePay', 1000, 'Pix Joao da Silva Sauro'), // passou por outra conta
     t('07', 'InfinitePay', -700, 'Fatura de cartão de crédito - Pagamento de fatura', { operationType: 'OUTROS' }),
     t('07', 'InfinitePay', -300, 'Outros', { operationType: 'OUTROS' }),
@@ -3386,7 +3387,7 @@ test('fluxo: Pix entre as próprias contas, aplicação e fatura não inflam o m
     { ...t('15', 'Visa', 400, 'LOJA Y'), type: 'DEBIT', contaTipo: 'CREDIT' }, // compra no cartão: conta quando a fatura é paga
   ];
   const [m, vazio] = F.porMes(trs, ['2026-11', '2026-10'], { meus: ['joao da silva sauro'] });
-  assert.equal(m.entradas, 5300); assert.equal(m.saidas, 1080); assert.equal(m.guardou, 2300); assert.equal(m.entreContas, 1000);
+  assert.equal(m.entradas, 5300); assert.equal(m.saidas, 1080); assert.equal(m.guardou, 2300); assert.equal(m.entreContas, 1000); assert.equal(m.voltou, 800);
   const cru = trs.filter((x) => x.contaTipo === 'BANK').reduce((s, x) => s + x.amount, 0);
   assert.equal(m.mudou, cru, 'entrou - saiu - guardou = variação do extrato'); assert.equal(vazio.entradas, 0);
   assert.ok(m.paraOnde.some((g) => g.nome === 'Combustível' && g.valor === 80)); assert.ok(!m.paraOnde.some((g) => g.nome === 'Compras no débito'));
