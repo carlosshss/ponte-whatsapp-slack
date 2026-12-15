@@ -14,7 +14,7 @@ function preparar() {
   if (global.__fatiasPreparadas) return; global.__fatiasPreparadas = true;
   const env = process.env;
   if (process.execArgv.some((a) => /^--test-(?:name|skip)-pattern/.test(a)) || env.TESTE_PROCESSOS === '1') return; // rodando só alguns testes (filtro por nome): sem fatias
-  const total = env.TESTE_FATIA ? Number(env.TESTE_FATIA.split('/')[1]) : Math.max(1, Math.min(6, Number(env.TESTE_PROCESSOS) || Math.min(4, (typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length) || 4)));
+  const total = env.TESTE_FATIA ? Number(env.TESTE_FATIA.split('/')[1]) : Math.max(1, Math.min(8, Number(env.TESTE_PROCESSOS) || Math.min(8, (typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length) || 8)));
   const minha = env.TESTE_FATIA ? Number(env.TESTE_FATIA.split('/')[0]) : 0;
   if (!(total > 1)) return;
   let pesados = [];
