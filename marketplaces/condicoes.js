@@ -57,7 +57,7 @@ function moedaBrl(v){
 function validarContratoResumo(spec){
   return !!spec&&CAMPOS_RESUMO.every(k=>spec[k]===undefined||(typeof spec[k]==='string'&&spec[k].trim()&&spec[k].length<=300))&&
     typeof spec.subtotal==='string'&&!!spec.subtotal.trim()&&typeof spec.total==='string'&&!!spec.total.trim()&&
-    (spec.cupom===undefined||(typeof spec.cupom==='string'&&spec.cupom.trim()&&spec.cupom.length<=300));
+    ['cupom','cepDestino'].every(k=>spec[k]===undefined||(typeof spec[k]==='string'&&spec[k].trim()&&spec[k].length<=300));
 }
 function normalizarResumo(bruto,linhas=null){
   const r=Object.fromEntries(CAMPOS_RESUMO.map(k=>[k,moedaBrl(bruto?.[k])]));
