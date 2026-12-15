@@ -127,7 +127,7 @@ function buscar({ contasTodas = [], q, dia, gastos, transacoes = [], melhorias =
   }
   // extrato do banco e do cartão (P1/M17): só o que o livro consolidado já expõe; gastos anotados entram acima
   for (const x of transacoes) incluir('dinheiro', x.fonte === 'cartao' ? 'Compra no cartão' : 'Lançamento do banco', limparBanco(x.descricao),
-    [x.data, x.centavos == null ? 'Valor indisponível' : moeda(x.centavos / 100), contaCurta(x.conta)].filter(Boolean).join(' · '), 'dinheiro/extrato', x.descricao, x.data, '', x.id ? { lancamento: String(x.id).slice(0, 120) } : null);
+    [x.data, x.centavos == null ? 'Valor indisponível' : moeda(x.centavos / 100), contaCurta(x.conta)].filter(Boolean).join(' · '), /^[bg]:[A-Za-z0-9_-]{1,100}$/.test(String(x.id || '')) ? 'dinheiro/extrato/' + x.id : 'dinheiro/extrato', x.descricao, x.data, '', x.id ? { lancamento: String(x.id).slice(0, 120) } : null);
   // conta já paga aparece como paga, com o dia do pagamento (e "conforme o banco" quando veio do extrato)
   const pagamento = (i) => { const em = i.pagaEm || i.pagoEm; return em ? (i.tipo === 'entrada' ? 'recebida em ' : 'paga em ') + em + (i.doBanco || i.conciliado ? ', conforme o banco' : '') : ''; };
   for (const [lista, tipo] of [[dia?.contas?.aPagar, 'Conta a pagar'], [dia?.contas?.aReceber, 'Entrada prevista'], [dia?.contas?.feitas, '']]) {
@@ -136,10 +136,13 @@ function buscar({ contasTodas = [], q, dia, gastos, transacoes = [], melhorias =
   }
   // as contas dos outros meses também (as do mês já entraram acima)
   const jaEntrou = new Set([dia?.contas?.aPagar, dia?.contas?.aReceber, dia?.contas?.feitas].flatMap((l) => (l || []).map((i) => i.n)));
-  for (const i of contasTodas) {
+  // a mesma data e o mesmo pagamento que a tela Contas mostra (dia usual da conta antiga, pagamento visto no banco)
+  const comoNoPainel = new Map((dia?.contas?.anteriores || []).flatMap((a) => a.itens || []).filter((x) => x && x.n != null).map((x) => [x.n, x]));
+  for (const c of contasTodas) {
+    const i = c && comoNoPainel.has(c.n) ? { ...c, ...comoNoPainel.get(c.n) } : c;
     if (!i || jaEntrou.has(i.n)) continue;
     incluir('dinheiro', i.tipo === 'entrada' ? 'Entrada' : i.pago ? 'Conta paga' : 'Conta', i.nome,
-      [i.data, moeda(i.valor), i.pago ? pagamento(i) : ''].filter(Boolean).join(' · '), 'dinheiro/contas/' + i.n, '', i.data, i.n);
+      [i.vencUsual || i.data, moeda(i.valorBanco ?? i.valor), i.pago ? pagamento(i) : ''].filter(Boolean).join(' · '), 'dinheiro/contas/' + i.n, '', i.vencUsual || i.data, i.n);
   }
   for (const i of dia?.estoque || []) incluir('casa', 'Produto', i.nome, [i.marca, i.estado].filter(Boolean).join(' · '), 'casa/estoque', i.nome);
   for (const i of dia?.precos || []) incluir('casa', 'Preço monitorado', i.nome, i.texto || i.tipo, 'casa/precos', i.nome, i.ultimaBusca || null);

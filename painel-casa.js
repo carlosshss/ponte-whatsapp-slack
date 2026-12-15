@@ -36,11 +36,11 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     return [...a, ...b].sort((x, y) => String(y.dia).localeCompare(String(x.dia))).slice(0, 40);
   }
 
-  function dados() {
+  function dados(opcoes = {}) {
     const estoque = extras ? extras.listaEstoque() : [];
     return {
       categorias: CATEGORIAS, aExplicar: aExplicar(),
-      contas: contas ? contas.doPainel() : null, contasCasa: busca ? busca.painel() : null, livre: contas && contas.livre ? contas.livre() : null, projecao: contas && contas.projecao ? contas.projecao() : null,
+      contas: contas ? contas.doPainel(undefined, { trs: opcoes.trs }) : null, contasCasa: busca ? busca.painel() : null, livre: contas && contas.livre ? contas.livre() : null, projecao: contas && contas.projecao ? contas.projecao() : null,
       estoque, ofertasLocais: ofertasParaCasa(estado, estoque),
       precos: [...(mercado ? mercado.listaPainel() : []), ...(extras ? extras.vigiasPainel() : [])],
     };

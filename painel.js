@@ -301,6 +301,8 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     return require('./tarefas-central').enriquecer(require('./painel-trabalho').tarefasDoEstado(estado, melhoriasLista(), { dia, conversas: conversasPainel(), encomendas: encomendasPainel() }));
   }
   /** Lançamentos do banco e do cartão que já estão em memória (nunca dispara leitura nova só por causa da busca). */
+  /** Extrato já em memória, para a tela Contas ligar conta antiga paga ao pagamento visto no banco (só mostra). */
+  const trsDoBanco = () => (cacheBanco.dados && Array.isArray(cacheBanco.dados.trs) ? cacheBanco.dados.trs : null);
   function transacoesParaBusca() {
     const c = cacheBanco.dados;
     if (!c || !Array.isArray(c.trs)) return [];
@@ -312,7 +314,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     const avisos = (entregaAvisos()?.historico || []).filter((i) => !require('./notificacoes-agrupar').ehAvisoDeTeste(i)).map((i) => ({
       ...i, tipos: (i.tipos || []).map((chave) => tiposAvisos[chave] || chave),
     }));
-    const dia = casa?.dados();
+    const dia = casa?.dados({ trs: trsDoBanco() });
     if (financas && financas.pluggyOk && financas.pluggyOk()) banco(); // o extrato entra assim que a leitura chegar
     return require('./painel-trabalho').buscar({
       q, dominio: p.dominio, pagina: p.pagina, ordem: p.ordem, dia,
@@ -382,7 +384,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       metaAguaMl: Number((B.agua && B.agua.metaMl) || 0),
     };
     const medicao = diagnostico();
-    const servidor = await dadosServidor(), melhorias = melhoriasLista(), dia = casa ? casa.dados() : null, doBanco = banco();
+    const servidor = await dadosServidor(), melhorias = melhoriasLista(), dia = casa ? casa.dados({ trs: trsDoBanco() }) : null, doBanco = banco();
     const bateria = aparelho ? await Promise.resolve().then(() => aparelho()).then((x) => x?.bateria || null).catch(() => null) : null;
     return {
       estadoDisco: statusEstado(), rotinas: rotinas(), integracoes: integracoes(), auditoria: auditoria.listar(),

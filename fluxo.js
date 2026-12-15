@@ -135,13 +135,18 @@ function renda(trs, mes, { meus = [], nossos = [] } = {}) {
  */
 function saldosPorMes(trs, meses, saldos, nomes = {}) {
   const l = classificar(trs, nomes), cs = (saldos && saldos.contas) || []; if (!cs.length || cs.some((c) => !c.id)) return null;
+  // em vez de "R$ 0,00" a tela diz o motivo: mês antes do primeiro lançamento lido do banco (sem dado), rendimento que o banco
+  // não informa (InfinitePay: o dinheiro vai e volta como "Outros" e a Pluggy não traz o saldo dele) e quantos lançamentos houve no mês
+  const RENDIMENTO_NAO_INFORMADO = /infinite ?pay/i;
+  const desde = new Map(); for (const x of l) { const m = mesLocal(x.t.date); if (!desde.has(x.conta) || m < desde.get(x.conta)) desde.set(x.conta, m); }
+  const marcas = (c, mes) => ({ ...(desde.has(c.id) && mes < desde.get(c.id) ? { semDados: true } : {}), ...(RENDIMENTO_NAO_INFORMADO.test(String(c.nome || '')) ? { guardadoSemDado: true } : {}), movimentos: l.filter((x) => x.conta === c.id && mesLocal(x.t.date) === mes).length });
   return meses.map((mes, i) => {
     const atual = i === meses.length - 1;
     const bancos = cs.map((c) => {
       const dep = l.filter((x) => x.conta === c.id && mesLocal(x.t.date) > mes), soma = (a) => a.reduce((s, x) => s + (x.entra ? x.v : -x.v), 0);
       const g0 = (saldos.guardado || []).filter((g) => g.id === c.id).reduce((s, g) => s + g.valor, 0), g = g0 + soma(dep.filter((x) => x.classe === 'aplicacao'));
       const conta = cent(c.valor - soma(dep));
-      return { nome: c.nome, conta: Math.abs(conta) < 1 && !atual ? 0 : conta, guardado: atual ? cent(g) : g < 20 ? 0 : cent(g) }; // menos de R$ 20 é resto de rendimento
+      return { nome: c.nome, conta: Math.abs(conta) < 1 && !atual ? 0 : conta, guardado: atual ? cent(g) : g < 20 ? 0 : cent(g), ...marcas(c, mes) }; // menos de R$ 20 é resto de rendimento
     });
     return { mes, bancos: bancos.map((b) => ({ ...b, total: cent(b.conta + b.guardado) })), conta: cent(bancos.reduce((s, b) => s + b.conta, 0)), guardado: cent(bancos.reduce((s, b) => s + b.guardado, 0)), total: cent(bancos.reduce((s, b) => s + b.conta + b.guardado, 0)), aproximado: !atual };
   });

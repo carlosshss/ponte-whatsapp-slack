@@ -636,7 +636,30 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     return { vencUsual: dataNoMes(a, m - 1, Number(dia)) };
   }
   /** O mês em números e as listas. Contas em aberto de meses anteriores não entram (mesma regra do "a pagar"). */
-  function doPainel(hoje = new Date()) {
+  /**
+   * Conta paga de mês anterior sem o dia do pagamento: procura a saída do banco que a sustenta, pela mesma regra da baixa
+   * automática (quem recebe ou a referência da conta, valor dentro da tolerância), no mês da conta. Só mostra: o registro
+   * não muda. Com mais de uma saída possível, ou a mesma saída servindo a duas contas, não liga nada.
+   */
+  function pagamentosVistos(trs, mes) {
+    const r = new Map(); if (!Array.isArray(trs) || !trs.length) return r;
+    const qr = C.quemRecebe || {}, sust = (id, s) => !!((id.r && id.r[1].test(s.d)) || (qr[id.k] && s.quem === qr[id.k]) || id.refs.some((re) => re.test(s.d)));
+    const usadas = new Set(C.lanc.map((l) => l.conciliado).filter(Boolean));
+    const saidas = trs.filter((t) => t && t.id && t.contaTipo !== 'CREDIT' && (t.type === 'DEBIT' || (t.type !== 'CREDIT' && Number(t.amount) < 0)) && !usadas.has(t.id) && mesLocal(t.date) < mes).map((t) => ({ ...saidaDe(t), mes: mesLocal(t.date) }));
+    const cands = new Map(), porSaida = new Map();
+    for (const l of C.lanc.filter((x) => x.tipo === 'despesa' && x.pago && !x.conciliado && !x.pagoEm && x.data.slice(0, 7) < mes && !noCartao(x) && !ehPrestacaoCasa(x))) {
+      const id = identidade(l), tol = (id.r && id.r[2]) || 0.6;
+      const c = saidas.filter((s) => s.mes === l.data.slice(0, 7) && Math.abs(s.v - l.valor) <= l.valor * tol && sust(id, s));
+      cands.set(l, c); for (const s of c) porSaida.set(s.id, (porSaida.get(s.id) || 0) + 1);
+    }
+    for (const [l, c] of cands) {
+      if (c.length !== 1 || porSaida.get(c[0].id) > 1) continue;
+      const s = c[0];
+      r.set(l, { pagaEm: s.data, doBanco: true, origem: 'banco', extratoId: 'b:' + s.id, valorBanco: s.v, ...(Math.abs(s.v - l.valor) >= 0.005 ? { previsto: l.valor } : {}) });
+    }
+    return r;
+  }
+  function doPainel(hoje = new Date(), { trs = null } = {}) {
     gerarFixos(hoje);
     const mes = diaISO(hoje).slice(0, 7), ant = dataNoMes(hoje.getFullYear(), hoje.getMonth() - 1, 1).slice(0, 7), l = doMes(mes);
     const curto = (x) => ({ ...(x.vencPadrao && !x.vencDaFatura && !x.daFatura && !x.vencInformado ? { vencPadrao: true } : {}), ...(x.pago && x.pagoEm ? { pagaEm: x.pagoEm } : {}), n: x.n, nome: x.nome, valor: x.valor, data: x.data, fixo: !!x.fixo, doBanco: !!x.conciliado, previsto: x.previsto || null, origem: origemDe(x), recorrencia: regraDe(x), pago: !!x.pago }), ord = (a, b) => a.data.localeCompare(b.data);
@@ -650,6 +673,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const ehCasa = (x) => !!casaMes && ehPrestacaoCasa(x), despesas = cent(l.filter((x) => x.tipo === 'despesa' && !ehCasa(x)).reduce((s, x) => s + x.valor, 0));
     const doCartao = k ? k.totalAVista + k.totalFechadas : 0, parceladas = cent((k ? k.totalParcelas : 0) + (casaMes ? casaMes.valor : 0));
     const renda = rendaDoMes(hoje);
+    const noBanco = pagamentosVistos(trs, mes);
     // a conta que saiu da lista continua no painel com valor, data e de onde veio o valor
     const foraDoCartao = C.lanc.filter((x) => noCartao(x) && x.data.slice(0, 7) >= ant).sort((a, b) => b.data.localeCompare(a.data));
     return {
@@ -663,7 +687,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       } : null,
       aPagar: [...l.filter((x) => x.tipo === 'despesa' && !x.pago && !ehCasa(x)), ...prox.filter((x) => !ehCasa(x))].sort(ord).map(curto),
       atrasadas: C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && !ehPrestacaoCasa(x) && x.data.slice(0, 7) < mes).sort(ord).map(curto),
-      anteriores: [...new Set(C.lanc.map((x) => x.data.slice(0, 7)).filter((m) => m < mes))].sort().reverse().slice(0, 12).map((m) => ({ mes: m, itens: C.lanc.filter((x) => x.data.slice(0, 7) === m && !noCartao(x) && !ehPrestacaoCasa(x)).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo, ...vencUsual(x) })) })).filter((a) => a.itens.length),
+      anteriores: [...new Set(C.lanc.map((x) => x.data.slice(0, 7)).filter((m) => m < mes))].sort().reverse().slice(0, 12).map((m) => ({ mes: m, itens: C.lanc.filter((x) => x.data.slice(0, 7) === m && !noCartao(x) && !ehPrestacaoCasa(x)).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo, ...vencUsual(x), ...noBanco.get(x) })) })).filter((a) => a.itens.length),
       aReceber: l.filter((x) => x.tipo === 'entrada' && !x.pago).sort(ord).map(curto),
       feitas: l.filter((x) => x.pago).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo })),
       podeCopiar: l.some((x) => x.tipo === 'despesa') ? 0 : doMes(ant).filter((x) => x.tipo === 'despesa').length,

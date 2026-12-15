@@ -853,3 +853,7 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 .texto-aviso{white-space:pre-line;overflow-wrap:anywhere;margin:6px 0}
 
 .subnav.casa-nav{gap:2px}.subnav.casa-nav a:not(.bt){padding:7px 7px}
+
+/* T-0150: lançamento aberto pela busca e nome que o banco mandou cortado */
+.lancamento-aberto{outline:2px solid var(--aviso);outline-offset:2px;border-radius:10px}
+.nota-cortado code{white-space:normal;overflow-wrap:anywhere}

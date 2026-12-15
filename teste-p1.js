@@ -494,7 +494,7 @@ test('busca: exige sessão, acha lançamentos do banco e do cartão, leva ao Ext
     const tipos = j.resultados.map((r) => r.tipo).sort();
     assert.deepEqual(tipos, ['Compra no cartão', 'Documento', 'Gasto', 'Lançamento do banco', 'Lançamento do banco'].sort());
     const banco = j.resultados.find((r) => r.tipo === 'Lançamento do banco' && /Pet Shop/.test(r.titulo));
-    assert.equal(banco.destino, 'dinheiro/extrato');
+    assert.equal(banco.destino, 'dinheiro/extrato/b:b1', 'abre o lançamento, não o extrato geral');
     assert.match(banco.detalhe, /77,70/);
     assert.match(j.resultados.find((r) => /sem valor/.test(r.titulo)).detalhe, /Valor indisponível/, 'sem valor não vira zero');
     assert.equal(j.grupos.find((g) => g.chave === 'dinheiro').total, 4);
