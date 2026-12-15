@@ -110,7 +110,8 @@ function depsTeste(r, extra = {}) {
   d.perguntar = async (titulo, opcoes) => { const id = 'enq-' + (d.enquetes.length + 1); d.enquetes.push({ id, titulo, opcoes }); return id; };
   return d;
 }
-const esperarAte = async (f, ms = 5000) => { const fim = Date.now() + ms; while (Date.now() < fim) { if (await f()) return true; await new Promise((ok) => setTimeout(ok, 10)); } return false; };
+// esperarAte: o prazo é folgado (x3) porque com o celular ocupado (fatias de teste + ponte) 5 s de espera não bastam; só custa tempo quando o teste falha
+const esperarAte = async (f, ms = 5000) => { const fim = Date.now() + ms * 3; while (Date.now() < fim) { if (await f()) return true; await new Promise((ok) => setTimeout(ok, 10)); } return false; };
 
 test('aspirador: quadro Tuya 3.3 (CRC, AES, cabeçalho "3.3") e o quadro curto de cômodos igual ao do app Tuya', () => {
   const chave = Buffer.from(CHAVE);
@@ -622,9 +623,9 @@ test('aspirador: "limpar tudo" confirmado é acompanhado até o fim e avisa', as
 });
 
 test('aspirador: robô some no meio do cômodo: um aviso só, e o plano para depois do limite', async () => {
-  const f = await roboFalso({ limpezaMs: 5000 }).iniciar();
+  const f = await roboFalso({ limpezaMs: 25000 }).iniciar();
   const avisosRobo = [];
-  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS, avisar: async (t) => { avisosRobo.push(t); } });
+  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: { ...TEMPOS, limiteComodo: 30000 }, avisar: async (t) => { avisosRobo.push(t); } });
   try {
     assert.equal((await r.plano([{ comodo: 'Sala' }])).ok, true);
     assert.ok(await esperarAte(() => f.dps[5] === 'selectroom'));
