@@ -948,12 +948,12 @@ test('P2 R1: pesquisa integra as três lojas, mantém dados parciais e isola ofe
   assert.deepEqual(compras.buscar('cafe').ofertas, []);
   assert.equal(chamadas.length, 0, 'pesquisa existente não abre navegador');
   const r = await compras.buscarAoVivo('cafe', origem);
-  assert.deepEqual(chamadas.map(x => x[0]), ['mercadoLivre','amazon','shopee']);
+  assert.deepEqual(chamadas.map(x => x[0]), ['mercadoLivre','amazon'], 'Shopee fora da pesquisa padrão');
   assert.equal(r.ofertasAoVivo.length, 1);
   const [o] = r.ofertasAoVivo;
   assert.equal(o.frete, null);
   assert.equal(o.similar, true);
-  assert.deepEqual(r.lojasConsultadas.map(x => x.situacao), ['indisponivel','consultada','bloqueio']);
+  assert.deepEqual(r.lojasConsultadas.map(x => x.situacao), ['indisponivel','consultada']);
   assert.equal(compras.acao({ acao:'adicionar', oferta:o.id, qtd:1, revisao:0 }, 'painel:b').ok,false);
   assert.equal(compras.acao({ acao:'adicionar', oferta:o.id, qtd:1, revisao:0 }, origem).ok,true);
   assert.equal(estado.compras.itens[0].oferta.preco,1500);
@@ -987,7 +987,7 @@ test('P2 R1: prazo global preserva primeira loja e não inicia a terceira após 
   const r=await p.pesquisar('café','painel:a');
   assert.deepEqual(chamadas,['mercadoLivre','amazon']);
   assert.equal(r.ofertas.length,1);
-  assert.deepEqual(r.lojas.map(x=>x.situacao),['consultada','prazo_excedido','prazo_excedido']);
+  assert.deepEqual(r.lojas.map(x=>x.situacao),['consultada','prazo_excedido']);
 });
 
 test('P2 R1/R6: cancelamento durante inicialização não libera vaga até fechar navegador tardio', async t=>{
@@ -1271,7 +1271,7 @@ test('P3 R11: busca ao vivo pelo WhatsApp entende o pedido em linguagem natural 
   assert.match(texto, /Pesquisa ao vivo — ketchup Heinz/);
   assert.match(texto, /Ketchup Heinz 397g/);
   assert.match(texto, /12,90/);
-  assert.equal(chamadas.sort().join(','), 'amazon,mercadoLivre,shopee');
+  assert.equal(chamadas.sort().join(','), 'amazon,mercadoLivre');
   assert.equal(await c.comandoAoVivo('x', 'Pesquisa ketchup Heinz nas três lojas', null), null, 'sem origem não abre navegador');
 });
 

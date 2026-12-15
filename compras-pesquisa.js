@@ -5,6 +5,8 @@
 const { createHash } = require('node:crypto');
 const { idExterno } = require('./compras-normalizacao');
 const LOJAS = ['mercadoLivre', 'amazon', 'shopee'];
+// Shopee desligada por enquanto (pedido do dono, 15/12): a pesquisa de rotina não abre mais aba dela no notebook. Só uma consulta explícita pede a Shopee.
+const LOJAS_PADRAO = ['mercadoLivre', 'amazon'];
 const VALIDADE = 10 * 60000;
 const LIMITE_ORIGENS = 20;
 const LIMITE_OFERTAS = 10;
@@ -61,7 +63,7 @@ function criarPesquisaLojas({ navegador, agora = Date.now, prazoMs = 120000 }) {
     if (!r || r.expira <= agora()) { cache.delete(origem); return []; }
     return r.ofertas.map(o => ({ ...o, idExterno: { ...o.idExterno } }));
   }
-  async function pesquisar(termo, origem, lojas = LOJAS) {
+  async function pesquisar(termo, origem, lojas = LOJAS_PADRAO) {
     const q = limpar(termo);
     if (q.length < 2 || typeof origem !== 'string' || !origem.trim()) return { termo: q, ofertas: [], lojas: [], motivo: 'Consulta ou origem inválida.' };
     const selecionadas = [...new Set(Array.isArray(lojas) ? lojas : [])].filter(l => LOJAS.includes(l));
