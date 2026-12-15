@@ -146,6 +146,12 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
   const orfas = M.itens.filter((i) => i.estado === 'fazendo');
   for (const i of orfas) { i.estado = 'falhou'; i.resumo = 'interrompida pelo reinício da ponte'; }
   if (orfas.length) salvarEstado();
+  // 15/12, pedido do dono: "resolver ou retirar os 2 falhados" (31 e 39). Roda uma vez só.
+  if (!M.retirados1512) {
+    const motivo = { 31: 'retirado a seu pedido: os comandos já são entendidos no número de avisos', 39: 'retirado a seu pedido: não chegou a ser feito' };
+    for (const i of M.itens) if (i.estado === 'falhou' && motivo[i.id]) { i.estado = 'descartada'; i.resumo = motivo[i.id]; }
+    M.retirados1512 = true; salvarEstado();
+  }
   const dirCopia = (id) => path.join(pastas.copia, String(id));
   const dirBackup = (id) => path.join(pastas.backup, String(id));
   const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
@@ -480,7 +486,8 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
       await avisar(`${nomeDe(item)}: começo a usar?`, `✅ ${cabeca(item)}\nFicou pronta${/^\d+ passam/.test(testes) ? ' e testada' : ', mas ⚠️ não consegui testar'}. ${item.proposta || oQue}${aviso ? '\n' + aviso : ''}\n\nComeço a usar? Depois do seu ok eu reinicio e fico uns 2 minutos fora do ar. ${COMO}`,
         { opcoes: [`${usar} ${item.id}`, `Mudar ${item.id}`, `Descartar ${item.id}`], sim: `${usar.toLowerCase()} ${item.id}`, nao: `descartar ${item.id}` });
     } catch (e) {
-      item.estado = 'falhou'; item.resumo = String(e.message).slice(0, 200); salvarEstado();
+      // aqui ninguém tenta de novo sozinho: a mensagem não pode prometer isso
+      item.estado = 'falhou'; item.resumo = String(e.message).replace(/; volto sozinho às (\d{2}:\d{2})/, '; dá para tentar de novo depois das $1').slice(0, 200); salvarEstado();
       log(`! melhoria ${item.id}: ${e.message}`);
       await falhou(item, motivoSimples(e)).catch(() => {});
     } finally { rodando = false; setImmediate(proximo); }

@@ -334,7 +334,7 @@ function abaHoje(d, parte, id) {
   const grupos = new Map(['Prioridade', 'Dinheiro', 'Casa', 'Pedidos', 'Outros avisos'].map((titulo) => [titulo, []]));
   for (const p of d.hoje) grupos.get(grupoPendencia(p)).push(p);
   const pendencias = secao('pendencias', 'Precisa de você', n ? [...grupos].filter(([, itens]) => itens.length).map(([titulo, itens]) =>
-    el('div', { class: 'grupo-hoje' }, el('h3', {}, titulo, el('span', { class: 'suave' }, itens.reduce((t, p) => t + (Number((/^(\d+)\s/.exec(p.titulo || '') || [])[1]) || 1), 0))),
+    el('div', { class: 'grupo-hoje' }, el('h3', {}, titulo, el('span', { class: 'suave' }, itens.reduce((t, p) => t + (p.quantidade || Number((/^(\d+)\s/.exec(p.titulo || '') || [])[1]) || 1), 0))),
       lista(itens.map((p) => el('article', { class: 'item pend' }, el('span', { class: 'ic', 'aria-hidden': 'true' }, p.icone),
         el('div', { class: 'corpo' }, el('h4', { class: 'nome' }, acentuar(p.titulo)), p.texto ? el('p', { class: 'suave' }, acentuar(p.texto)) : null,
           p.acoes.length ? el('div', { class: 'botoes' }, p.acoes.map(acaoDe)) : null)))))) : el('p', { class: 'estado-vazio' }, 'Nenhuma pendência agora.'));
