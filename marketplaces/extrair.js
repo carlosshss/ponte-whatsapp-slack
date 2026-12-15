@@ -73,6 +73,19 @@ function primeiroPreco(html) {
   }
   return null;
 }
+/** Entrega mostrada no cartão da busca da Amazon (para o endereço da conta): valor, prazo e condição. Sem certeza, não inventa. */
+function amazonEntrega(bloco) {
+  const i = bloco.indexOf('udm-primary-delivery-message');
+  if (i < 0) return { frete: null, entrega: null, freteCondicao: null };
+  const texto = semTags(bloco.slice(bloco.indexOf('>', i) + 1, i + 900)).replace(/&nbsp;|\u00a0/g, ' ').replace(/\s+/g, ' ');
+  const m = texto.match(/Entrega\s+(GR[ÁA]TIS|R\$\s*[\d.]+(?:,\d{2})?)\s*:?\s*([^<]{0,60}?de\s+[a-zç]{3}\.(?:,?\s*\d{4})?(?:\s*-\s*\d{1,2}\s+de\s+[a-zç]{3}\.(?:,?\s*\d{4})?)?)?/i);
+  if (!m) return { frete: null, entrega: null, freteCondicao: null };
+  const condicao = (texto.match(/no seu primeiro pedido|em pedidos acima de R\$\s*[\d.,]+/i) || [])[0] || null;
+  const valor = /^gr/i.test(m[1]) ? 0 : Math.round(Number(m[1].replace(/[^\d,]/g, '').replace(',', '.')) * 100);
+  // "grátis acima de X" depende do total do pedido: mostra a condição, mas não conta como frete zero
+  const depende = condicao && /acima/i.test(condicao);
+  return { frete: depende || !Number.isSafeInteger(valor) ? null : valor, entrega: m[2] ? m[2].trim() : null, freteCondicao: condicao };
+}
 /** Blocos s-search-result da busca da Amazon: título, preço e ASIN viram oferta padrão. */
 function amazonBuscaDom(html, urlPagina) {
   const aberturas = [...String(html).matchAll(/<div\b[^>]*\bdata-component-type=["']s-search-result["'][^>]*>/gi)];
@@ -88,6 +101,7 @@ function amazonBuscaDom(html, urlPagina) {
       titulo, marca: null, gtin: null, sku: null, preco: primeiroPreco(bloco), vendedor: null,
       disponivel: null, link: 'https://www.amazon.com.br/dp/' + asin.toUpperCase(),
       reputacao: nota ? Number(nota[1].replace(',', '.')) : null,
+      ...amazonEntrega(bloco),
     });
   }
   return saida;

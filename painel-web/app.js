@@ -1852,6 +1852,7 @@ function abaCarrinho(id) {
       el('p', { class: 'suave' }, [loja.get(o.loja), o.fonte === 'navegador' ? 'Ao vivo · variante a conferir' : o.similar ? 'Produto similar' : '', o.leitura ? 'Conferido ' + quandoLeitura(o.leitura) : 'Preço sem conferência recente',
         o.unitario === null ? '' : reais(o.unitario / 100) + ' por ' + o.unidade].filter(Boolean).join(' · ')),
       o.fonte === 'navegador' ? el('p', { class: 'suave' }, ['Vendedor: '+(o.vendedor||'a conferir'),'Variante: '+(o.variante||'a conferir'),o.disponivel===true?'Estoque indicado':o.disponivel===false?'Indisponível':'Estoque não confirmado'].join(' · ')) : null,
+      o.fonte === 'navegador' ? el('p', { class: 'suave' }, [o.frete === 0 ? 'Frete grátis' : o.frete != null ? 'Frete ' + reais(o.frete / 100) + ' · total ' + reais((o.preco + o.frete) / 100) : 'Frete a confirmar no anúncio', o.entrega, o.freteCondicao].filter(Boolean).join(' · ')) : null,
       consultaDaOferta(o),
       o.historico?.length > 1 ? el('p', { class: 'suave' }, 'Últimas leituras: ' + o.historico.slice(-3).map(h=>reais(h.preco/100)).join(' · ')) : null,
       el('div', { class: 'botoes' }, linkExterno(o.url, 'Ver anúncio', 'bt'), seletor, botao('Escolher esta oferta', () => {

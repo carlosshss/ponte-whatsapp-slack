@@ -56,6 +56,8 @@ function interpretarBuscaAoVivo(texto) {
   if (m) return limpar(m[1], 120);
   m = s.match(/^(?:pesquisa|pesquisar|procura|procurar|compara|comparar|busca|buscar)\s+nas\s+(?:3|tres)\s+lojas\s+(.+)$/i);
   if (m) return limpar(m[1], 120);
+  m = s.match(/^(?:pesquisa|pesquisar|procura|procurar|compara|comparar|busca|buscar)\s+(?:o\s+preco\s+de\s+|preco\s+de\s+)?(.+?)\s+(?:na\s+amazon|no\s+mercado\s+livre)(?:\s+e\s+(?:na\s+amazon|no\s+mercado\s+livre))?$/i);
+  if (m) return limpar(m[1], 120);
   return null;
 }
 
@@ -914,12 +916,15 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       if (!r) return null;
       const rotulo = { consultada: 'consultada', sem_resultado: 'sem resultado', bloqueio: 'bloqueio', indisponivel: 'indisponível', prazo_excedido: 'prazo excedido' };
       const lojas = (r.lojasConsultadas || []).map((s) => nomeLoja(s.loja) + ': ' + (rotulo[s.situacao] || s.situacao) + (s.motivo ? ' (' + s.motivo + ')' : '') + (s.quantidade ? ' — ' + s.quantidade + ' oferta(s)' : '')).join('\n');
-      const ofertas = (r.ofertasAoVivo || []).slice().sort((a, b) => a.preco - b.preco).slice(0, 8);
+      const total = (o) => o.preco + (Number.isFinite(o.frete) ? o.frete : 0);
+      const ofertas = (r.ofertasAoVivo || []).slice().sort((a, b) => total(a) - total(b)).slice(0, 8);
+      const comFrete = (o) => (o.frete === 0 ? 'frete grátis' : Number.isFinite(o.frete) ? 'frete ' + dinheiro(o.frete) + ' (total ' + dinheiro(total(o)) + ')' : 'frete a confirmar no anúncio')
+        + (o.entrega ? ', ' + o.entrega : '') + (o.freteCondicao ? ' — ' + o.freteCondicao : '');
       const linhas = ofertas.map((o, i) => (i + 1) + '. ' + o.nome + ' — ' + nomeLoja(o.loja) + ' — ' + dinheiro(o.preco)
         + (Number.isFinite(o.unitario) ? ' (' + dinheiro(o.unitario) + '/' + (o.unidade || 'un') + ')' : '')
-        + (o.disponivel === false ? ' — indisponível' : '') + '\n' + o.url);
+        + (o.disponivel === false ? ' — indisponível' : '') + '\n   ' + comFrete(o) + '\n' + o.url);
       return ['*Pesquisa ao vivo — ' + r.termo + '*', lojas || 'Nenhuma loja consultada.',
-        linhas.length ? 'Ofertas ao vivo (preço do anúncio; frete não confirmado):\n' + linhas.join('\n') : 'Nenhuma oferta ao vivo confirmada.',
+        linhas.length ? 'Do mais barato para o mais caro (preço + frete, quando a loja mostra):\n' + linhas.join('\n') : 'Nenhuma oferta ao vivo confirmada.',
         r.motivo ? '_' + r.motivo + '_' : '', 'Nada foi comprado.'].filter(Boolean).join('\n');
     }).catch(() => 'Não consegui consultar as lojas ao vivo agora. Tente novamente mais tarde.');
   }

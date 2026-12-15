@@ -102,6 +102,7 @@ function normalizarOferta(bruta, agora = Date.now()) {
     vendedor: bruta.vendedor ? String(bruta.vendedor).slice(0, 80) : null,
     reputacao: Number.isFinite(bruta.reputacao) ? bruta.reputacao : null,
     link: bruta.link || bruta.url || null, preco, frete,
+    entrega: bruta.entrega ? String(bruta.entrega).slice(0, 60) : null, freteCondicao: bruta.freteCondicao ? String(bruta.freteCondicao).slice(0, 60) : null,
     prazoDias: Number.isInteger(bruta.prazoDias) && bruta.prazoDias >= 0 ? bruta.prazoDias : null,
     quantidade: q?.quantidade ?? null, base: q?.base ?? null,
     precoUnitario: precoPorUnidade(preco, q), similar: !!bruta.similar,

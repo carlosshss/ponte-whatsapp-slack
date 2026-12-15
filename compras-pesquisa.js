@@ -26,7 +26,15 @@ function ofertaDaLoja(loja, o, termo, em, lote) {
     quantidade: Number.isFinite(o.quantidade) && o.quantidade > 0 ? o.quantidade : null,
     variante: limpar(o.variante) || null, vendedor: limpar(o.vendedor) || null, marca: limpar(o.marca) || null, gtin: o.gtin || null,
     frete: Number.isSafeInteger(o.frete) && o.frete >= 0 ? o.frete : null, taxas: null, disponivel: o.disponivel ?? null,
+    entrega: limpar(o.entrega) || null, freteCondicao: limpar(o.freteCondicao) || null,
     idExterno: id, podeConferir: false };
+}
+
+const paraComparar = (t) => String(t).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/(\d)\s+(g|kg|mg|ml|l|un)\b/g, '$1$2');
+function doItem(ofertas, termo) {
+  const palavras = paraComparar(termo).split(/[^a-z0-9,.]+/).filter((p) => p.length > 1 && !['de', 'da', 'do', 'com', 'para', 'em'].includes(p));
+  const certas = ofertas.filter((o) => { const nome = paraComparar(o.nome); return palavras.every((p) => /\d/.test(p) ? new RegExp('(^|[^0-9,.])' + p.replace(/[.]/g, '\\.') + '(?![a-z0-9])').test(nome) : nome.includes(p)); });
+  return certas.length ? certas : ofertas;
 }
 
 function criarPesquisaLojas({ navegador, agora = Date.now, prazoMs = 120000 }) {
@@ -61,16 +69,17 @@ function criarPesquisaLojas({ navegador, agora = Date.now, prazoMs = 120000 }) {
             situacoes.push({ loja, situacao: 'bloqueio', motivo: tipo });
             continue;
           }
-          const em = agora(), vistas = new Set();
+          const em = agora(), vistas = new Set(), daLoja = [];
           for (const bruta of (Array.isArray(r?.ofertas) ? r.ofertas : []).slice(0,40)) {
             const o = ofertaDaLoja(loja, bruta, q, em, lote);
             if (!o) continue;
             const identidade=JSON.stringify([o.url,o.vendedor,o.variante,o.preco]);
             if(vistas.has(identidade))continue;
-            vistas.add(identidade); ofertas.push(o);
-            if (vistas.size >= LIMITE_OFERTAS) break;
+            vistas.add(identidade); daLoja.push(o);
           }
-          situacoes.push({ loja, situacao: vistas.size ? 'consultada' : 'sem_resultado', quantidade: vistas.size });
+          const escolhidas = doItem(daLoja, q).slice(0, LIMITE_OFERTAS);
+          ofertas.push(...escolhidas);
+          situacoes.push({ loja, situacao: escolhidas.length ? 'consultada' : 'sem_resultado', quantidade: escolhidas.length });
         } catch { situacoes.push({ loja, situacao: controle.signal.aborted ? 'prazo_excedido' : 'indisponivel' }); }
         finally { controle.signal.removeEventListener('abort', aoAbortar); }
       }
