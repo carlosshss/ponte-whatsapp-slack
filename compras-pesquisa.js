@@ -64,8 +64,10 @@ function criarPesquisaLojas({ navegador, agora = Date.now, prazoMs = 120000 }) {
           const em = agora(), vistas = new Set();
           for (const bruta of (Array.isArray(r?.ofertas) ? r.ofertas : []).slice(0,40)) {
             const o = ofertaDaLoja(loja, bruta, q, em, lote);
-            if (!o || vistas.has(o.url)) continue;
-            vistas.add(o.url); ofertas.push(o);
+            if (!o) continue;
+            const identidade=JSON.stringify([o.url,o.vendedor,o.variante,o.preco]);
+            if(vistas.has(identidade))continue;
+            vistas.add(identidade); ofertas.push(o);
             if (vistas.size >= LIMITE_OFERTAS) break;
           }
           situacoes.push({ loja, situacao: vistas.size ? 'consultada' : 'sem_resultado', quantidade: vistas.size });
@@ -77,6 +79,22 @@ function criarPesquisaLojas({ navegador, agora = Date.now, prazoMs = 120000 }) {
       return { termo: q, ofertas: vigentes(origem), lojas: situacoes };
     } finally { clearTimeout(timer); emCurso.delete(origem); }
   }
-  return { pesquisar, vigentes };
+  async function conferirOferta(origem,id){
+    const registro=cache.get(origem);
+    const anterior=vigentes(origem).find(o=>o.id===id);
+    if(!anterior||!navegador?.lerAnuncio||emCurso.has(origem)||emCurso.size>=3)return {ok:false,texto:'Oferta indisponível. Pesquise novamente.'};
+    emCurso.set(origem,'conferencia:'+id);
+    try{
+      const r=await navegador.lerAnuncio(anterior.loja,anterior.url),a=r?.anuncio;
+      if(cache.get(origem)!==registro||registro.expira<=agora())return {ok:false,texto:'A pesquisa venceu ou mudou.'};
+      if(!a||a.disponivel!==true||!a.vendedor||!a.variante||!Number.isSafeInteger(a.preco)||a.preco<=0||a.idExterno?.id!==anterior.idExterno.id||a.loja!==anterior.loja)return {ok:false,texto:'Vendedor, variante, disponibilidade ou preço não confirmados.'};
+      const identidade=hash([id,a.preco,a.vendedor,a.variante]);
+      const oferta={...anterior,id:identidade,preco:a.preco,leitura:agora(),vendedor:a.vendedor,variante:a.variante,disponivel:true,gtin:a.gtin||anterior.gtin,frete:null,unitario:a.precoUnitario??null};
+      registro.ofertas=registro.ofertas.filter(o=>o.id!==id&&o.id!==identidade).concat(oferta);
+      return {ok:true,oferta,texto:'Oferta atualizada. Confira vendedor, variante e preço antes de selecioná-la.'};
+    }catch{return {ok:false,texto:'Não consegui conferir o anúncio.'};}
+    finally{emCurso.delete(origem);}
+  }
+  return { pesquisar, vigentes, conferirOferta };
 }
 module.exports = { criarPesquisaLojas, ofertaDaLoja };

@@ -12,7 +12,10 @@
  */
 const { LOJAS, urlPermitida, detectarBloqueio } = require('./lojas');
 const { extrairOfertas } = require('./extrair');
-const { validarContrato, normalizarLinhas, assinaturaLinhas } = require('./inventario');
+const pedidosLoja=require('./pedidos');
+const cuponsLoja=require('./cupons');
+const {cepValido,extrairFrete,validarContratoResumo,normalizarResumo,validarContratoFrete,normalizarFreteDinamico,normalizarPagamento}=require('./condicoes');
+const { validarContrato, normalizarLinhas, assinaturaLinhas, validarContratoAnuncio, normalizarAnuncio } = require('./inventario');
 const sessao = require('./sessao');
 const { normalizarOferta, idExterno } = require('../compras-normalizacao');
 
@@ -104,19 +107,28 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       async clicar(seletores, { autorizado = ()=>true, rotuloExato = null } = {}) {
         for (const sel of [].concat(seletores)) {
           sinal.throwIfAborted();
+          if (await p.contar(sel)!==1) continue;
           const rotulo = String(await p.textoDe(sel) ?? '');
           if (ACAO_FINAL.test(rotulo)) throw erro('ACAO_FINAL', 'A Ponte não confirma pagamento: essa etapa é sua.');
           if (!rotulo.trim() || (rotuloExato && rotulo.trim()!==rotuloExato)) continue;
           sinal.throwIfAborted();
           if (!autorizado()) return false;
-          if (await p.clicar(sel)) return true;
+          if (await p.clicar(sel,{rotulo,autorizado:()=>!sinal.aborted&&autorizado()})) return true;
         }
         return false;
       },
       definirQuantidade: (sel, qtd) => { sinal.throwIfAborted(); return p.definirQuantidade(sel, qtd); },
       contar: (sel) => p.contar(sel),
       lerInventario: p.lerInventario ? (spec,loja) => p.lerInventario(spec,loja) : null,
+      lerIdentidadeAnuncio: p.lerIdentidadeAnuncio ? spec=>p.lerIdentidadeAnuncio(spec) : null,
       mapearInventario: p.mapearInventario ? (sel) => p.mapearInventario(sel) : null,
+      lerResumo: p.lerResumo ? (spec) => p.lerResumo(spec) : null,
+      lerCupons: p.lerCupons ? spec=>p.lerCupons(spec) : null,
+      aplicarCupom: p.aplicarCupom ? async (spec,codigo,autorizado)=>{sinal.throwIfAborted();if(await conferir()||!autorizado())return false;return p.aplicarCupom(spec,codigo,()=>!sinal.aborted&&autorizado());} : null,
+      lerPedidos: p.lerPedidos ? (spec) => p.lerPedidos(spec) : null,
+      consultarFreteDinamico: p.consultarFreteDinamico ? async (spec,cep)=>{sinal.throwIfAborted();if(await conferir())return false;return p.consultarFreteDinamico(spec,cep,()=>!sinal.aborted);} : null,
+      lerFreteDinamico: p.lerFreteDinamico ? spec=>p.lerFreteDinamico(spec) : null,
+      alterarLinha: p.alterarLinha ? async (args) => {sinal.throwIfAborted();if(await conferir()||!args.autorizado())return false;return p.alterarLinha({...args,autorizado:()=>!sinal.aborted&&args.autorizado()});} : null,
     };
   }
 
@@ -167,8 +179,77 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       const o = extrairOfertas(await p.html(), link).find(v => {
         try { const i = idExterno(new URL(v.link, link).href); return i?.loja === loja && i.id === id.id; } catch { return false; }
       });
-      if (!o) return { loja, bloqueio: null, anuncio: null };
+      const cfg=LOJAS[loja];
+      if(cfg.homologado===true&&validarContratoAnuncio(cfg.anuncioExato)&&p.lerIdentidadeAnuncio){
+        const a=normalizarAnuncio(loja,await p.url(),await p.lerIdentidadeAnuncio(cfg.anuncioExato),cfg.anuncioExato);
+        if(!a||a.id!==id.id)return {loja,bloqueio:null,anuncio:null,motivo:'identidade_nao_confirmada'};
+        const titulo=o?.titulo||(await p.contar('h1')===1?String(await p.textoDe('h1')??'').trim():null);
+        if(!titulo)return {loja,bloqueio:null,anuncio:null,motivo:'titulo_nao_confirmado'};
+        const b=await p.conferir();if(b)return {loja,bloqueio:b,anuncio:null};
+        return {loja,bloqueio:null,anuncio:{...normalizar(loja)({...o,titulo,link,sku:a.variante,vendedor:a.vendedor,preco:a.preco,disponivel:true}),disponivel:true}};
+      }
+      if(!o)return {loja,bloqueio:null,anuncio:null};
       return { loja, bloqueio: null, anuncio: { ...normalizar(loja)({ ...o, link }), disponivel: o.disponivel } };
+    });
+  }
+
+  // Inspeciona apenas a presença e o rótulo dos controles candidatos.
+  // Não preenche CEP, não aplica cupom, não altera quantidade nem clica.
+  async function diagnosticarControles(loja,link,controles,{sinal=null}={}){
+    const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
+    if(!cfg||(link!==cfg.carrinho&&idExterno(link)?.loja!==loja)||!Array.isArray(controles)||controles.length>20||
+       !controles.every(c=>c&&typeof c.nome==='string'&&c.nome.length<=60&&typeof c.seletor==='string'&&c.seletor.trim()&&c.seletor.length<=300&&(c.rotulo==null||typeof c.rotulo==='string'&&c.rotulo.length<=100)))throw erro('CONTRATO','Controles candidatos inválidos.');
+    return comPagina(loja,{exigeSessao:true,sinal},async p=>{
+      const bloqueio=await p.ir(link);if(bloqueio)return {loja,bloqueio,homologado:false};
+      const resultados=[];
+      for(const c of controles){
+        const quantidade=await p.contar(c.seletor);
+        const rotulo=quantidade===1&&c.rotulo!=null?String(await p.textoDe(c.seletor)??'').trim():null;
+        resultados.push({nome:c.nome,quantidade,rotuloConfere:c.rotulo==null?null:rotulo===c.rotulo&&!ACAO_FINAL.test(rotulo||'')});
+      }
+      const b=await p.conferir();if(b)return {loja,bloqueio:b,homologado:false};
+      return {loja,homologado:false,resultados};
+    });
+  }
+
+  async function diagnosticarAnuncio(loja,link,spec,{sinal=null}={}){
+    const id=idExterno(link);
+    if(id?.loja!==loja||!validarContratoAnuncio(spec))throw erro('CONTRATO','Anúncio ou contrato candidato inválido.');
+    return comPagina(loja,{sinal,exigeSessao:true},async p=>{
+      const bloqueio=await p.ir(link);if(bloqueio)return {loja,bloqueio,homologado:false};
+      if(!p.lerIdentidadeAnuncio)return {loja,situacao:'driver_indisponivel',homologado:false};
+      const ler=async()=>normalizarAnuncio(loja,await p.url(),await p.lerIdentidadeAnuncio(spec),spec);
+      const a=await ler();await new Promise(ok=>setTimeout(ok,700));
+      const b=await p.conferir();if(b)return {loja,bloqueio:b,homologado:false};
+      const c=await ler(),estavel=!!a&&a.id===id.id&&JSON.stringify(a)===JSON.stringify(c);
+      return {loja,situacao:estavel?'candidato_estavel':'candidato_incompleto',homologado:false,identidade:estavel?c:null};
+    });
+  }
+
+  async function cotarFrete(loja,link,cep,{quantidade=1,sinal=null}={}){
+    const id=idExterno(link);
+    if(id?.loja!==loja||!cepValido(cep)||!Number.isInteger(quantidade)||quantidade<1||quantidade>99)throw erro('COTACAO','Anúncio, CEP ou quantidade inválida.');
+    return comPagina(loja,{sinal},async p=>{
+      const bloqueio=await p.ir(link);
+      if(bloqueio)return {loja,bloqueio,frete:null,prazo:null};
+      const atual=idExterno(await p.url());
+      if(atual?.loja!==loja||atual.id!==id.id)return {loja,frete:null,prazo:null,situacao:'anuncio_alterado'};
+      const r=extrairFrete(await p.html(),{loja,link,cep,quantidade});
+      const b=await p.conferir();if(b)return {loja,bloqueio:b,frete:null,prazo:null};
+      const cfg=LOJAS[loja],spec=cfg.freteAnuncio;
+      if(r.frete!==null||quantidade!==1||cfg.freteHomologado!==true||!validarContratoFrete(spec)||!p.consultarFreteDinamico||!p.lerFreteDinamico)
+        return {loja,...r,em:agora()};
+      if(!await p.consultarFreteDinamico(spec,cepValido(cep)))return {loja,...r,em:agora()};
+      let anterior=null;
+      for(let i=0;i<12;i++){
+        await new Promise(ok=>setTimeout(ok,500));
+        const bloqueio=await p.conferir();if(bloqueio)return {loja,bloqueio,frete:null,prazo:null};
+        const atual=idExterno(await p.url());if(atual?.loja!==loja||atual.id!==id.id)return {loja,frete:null,prazo:null,situacao:'anuncio_alterado'};
+        const leitura=normalizarFreteDinamico(await p.lerFreteDinamico(spec),cep);
+        if(leitura&&anterior&&JSON.stringify(leitura)===JSON.stringify(anterior))return {loja,...leitura,em:agora()};
+        anterior=leitura;
+      }
+      return {loja,...r,em:agora()};
     });
   }
 
@@ -231,6 +312,95 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     });
   }
 
+  // Consulta somente leitura, com número de pedido exato, sem gravar dados de outros pedidos.
+  async function consultarPedido(loja,numero,{sinal=null,spec=null}={}){
+    const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
+    const contrato=spec||cfg?.contratoPedidos;
+    if(!cfg||!pedidosLoja.numeroValido(numero))throw erro('PEDIDO','Pedido inválido.');
+    if(!cfg.pedidos||!pedidosLoja.validarContrato(contrato)||(!spec&&cfg.pedidosHomologados!==true))return {loja,situacao:'contrato_pendente',pedido:null,homologado:false};
+    return comPagina(loja,{exigeSessao:true,sinal},async p=>{
+      const bloqueio=await p.ir(cfg.pedidos);if(bloqueio)return {loja,bloqueio,pedido:null};
+      if(!p.lerPedidos)return {loja,situacao:'driver_indisponivel',pedido:null};
+      let a=null,b=null;
+      for(let i=0;i<12;i++){
+        a=pedidosLoja.normalizarPedido(await p.lerPedidos(contrato),numero,0);
+        await new Promise(ok=>setTimeout(ok,500));
+        const bloqueio=await p.conferir();if(bloqueio)return {loja,bloqueio,pedido:null};
+        b=pedidosLoja.normalizarPedido(await p.lerPedidos(contrato),numero,0);
+        if(a&&b&&JSON.stringify(a)===JSON.stringify(b))return {loja,situacao:'encontrado',pedido:{...b,em:agora()},homologado:!spec&&cfg.pedidosHomologados===true};
+      }
+      return {loja,situacao:'nao_confirmado',pedido:null,homologado:false};
+    });
+  }
+
+  async function aplicarCupomVerificado(loja,{codigo,linhas,antes,autorizado=()=>false}={}){
+    const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
+    const assinatura=assinaturaLinhas(linhas);
+    if(!cfg?.homologado||cfg.cuponsHomologados!==true||cfg.condicoesHomologadas!==true||!cuponsLoja.validarAplicacao(cfg.aplicarCupom)||!cuponsLoja.codigoValido(codigo)||assinatura===null||!linhas.length||!antes?.conciliado||!autorizado())
+      return {ok:false,situacao:'nao_executado'};
+    let tentou=false;
+    try{
+      const r=await comPagina(loja,{exigeSessao:true},async p=>{
+        if(await p.ir(cfg.carrinho)||!p.lerResumo||!p.lerInventario||!p.aplicarCupom)return {ok:false};
+        const atual=await p.lerInventario(cfg.inventario,loja),resumo=normalizarResumo(await p.lerResumo(cfg.condicoesCarrinho),atual);
+        if(assinaturaLinhas(atual)!==assinatura||JSON.stringify(resumo)!==JSON.stringify(antes)||!autorizado())return {ok:false};
+        if(resumo.cupom?.toUpperCase()===codigo.toUpperCase())return {ok:true,jaAplicado:true};
+        tentou=true;
+        if(!await p.aplicarCupom(cfg.aplicarCupom,codigo,autorizado))return {ok:false};
+        return {ok:true};
+      });
+      if(!r?.ok)return {ok:false,situacao:tentou?'indeterminado':'nao_executado'};
+      const leitura=await lerCondicoesCarrinho(loja,{incluirInventario:true});
+      const confirmado=leitura?.homologado===true&&assinaturaLinhas(leitura.linhas)===assinatura&&cuponsLoja.conferirAplicacao(codigo,antes,leitura.resumo);
+      return confirmado?{ok:true,situacao:'conferido',...confirmado}:{ok:false,situacao:'indeterminado'};
+    }catch{return {ok:false,situacao:tentou?'indeterminado':'nao_executado'};}
+  }
+
+  async function consultarCupons(loja,{sinal=null,spec=null}={}){
+    const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
+    if(!cfg)throw erro('LOJA','Loja desconhecida.');
+    const contrato=spec||cfg.cuponsCarrinho;
+    if(!cuponsLoja.validarContrato(contrato)||(!spec&&cfg.cuponsHomologados!==true))return {loja,situacao:'contrato_pendente',cupons:null,homologado:false};
+    return comPagina(loja,{exigeSessao:true,sinal},async p=>{
+      const bloqueio=await p.ir(cfg.carrinho);if(bloqueio)return {loja,bloqueio,cupons:null};
+      if(!p.lerCupons)return {loja,situacao:'driver_indisponivel',cupons:null};
+      const a=cuponsLoja.normalizarCupons(await p.lerCupons(contrato));
+      await new Promise(ok=>setTimeout(ok,700));
+      const b=await p.conferir();if(b)return {loja,bloqueio:b,cupons:null};
+      const c=cuponsLoja.normalizarCupons(await p.lerCupons(contrato));
+      if(!a||!c||JSON.stringify(a)!==JSON.stringify(c))return {loja,situacao:'leitura_instavel',cupons:null};
+      return {loja,situacao:'consultado',cupons:c,homologado:!spec&&cfg.cuponsHomologados===true,em:agora(),aviso:'Cupons exibidos pela loja; disponibilidade e aplicação a confirmar.'};
+    });
+  }
+
+  // Resumo de condições comerciais do carrinho, exclusivamente leitura.
+  async function lerCondicoesCarrinho(loja,{sinal=null,spec=null,cep=null,paraComparacao=false,incluirInventario=false,inventarioCandidato=null}={}){
+    const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
+    if(!cfg)throw erro('LOJA','Loja desconhecida.');
+    const contrato=spec||cfg.condicoesCarrinho;
+    if(!validarContratoResumo(contrato))return {loja,situacao:'contrato_pendente',resumo:null,homologado:false};
+    return comPagina(loja,{exigeSessao:true,sinal},async p=>{
+      const bloqueio=await p.ir(cfg.carrinho);if(bloqueio)return {loja,bloqueio,resumo:null,homologado:false};
+      if(!p.lerResumo)return {loja,situacao:'driver_indisponivel',resumo:null,homologado:false};
+      const contratoInventario=spec&&validarContrato(inventarioCandidato)?inventarioCandidato:cfg.homologado?cfg.inventario:null;
+      const inventario=contratoInventario&&p.lerInventario;
+      const antes=inventario?await p.lerInventario(contratoInventario,loja):null;
+      const r1=await p.lerResumo(contrato);
+      await new Promise(ok=>setTimeout(ok,700));
+      const b=await p.conferir();if(b)return {loja,bloqueio:b,resumo:null,homologado:false};
+      const r2=await p.lerResumo(contrato),depois=inventario?await p.lerInventario(contratoInventario,loja):null;
+      if(!r1||!r2||JSON.stringify(r1)!==JSON.stringify(r2))return {loja,situacao:'resumo_instavel',resumo:null,homologado:false};
+      const chave=assinaturaLinhas(antes),linhas=chave!==null&&chave===assinaturaLinhas(depois)?depois:null;
+      const resumo=normalizarResumo(r2,linhas);
+      // Mesmo um resumo conciliado não é homologação dos seletores comerciais.
+      const homologado=!spec&&!inventarioCandidato&&cfg.condicoesHomologadas===true&&resumo.conciliado;
+      const destinoConfirmado=!!cepValido(cep)&&cepValido(r2.cepDestino)===cepValido(cep);
+      return {loja,situacao:homologado?'conciliado':'candidato',homologado,resumo,em:agora(),
+        ...(paraComparacao||incluirInventario?{destinoConfirmado,linhas:homologado&&(incluirInventario||destinoConfirmado)?linhas:null}:{}),
+        pagamentos:homologado?normalizarPagamento(r2):null};
+    });
+  }
+
   // P3: diagnóstico somente leitura, separado da sincronização. Nunca concede homologação.
   async function diagnosticarInventario(loja, { spec = null, sinal = null } = {}) {
     const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
@@ -284,11 +454,43 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     });
   }
 
+  // Alteração explícita de uma linha, nunca parte da sincronização aditiva.
+  // O chamador deve persistir a barreira de operação antes de autorizar o clique.
+  async function editarCarrinhoVerificado(loja,{antes,alvo,qtd,autorizado=()=>false}={}){
+    const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null, ed=cfg?.edicaoCarrinho;
+    const assinatura=assinaturaLinhas(antes);
+    if(!cfg?.homologado||!cfg.inventario||!ed||assinatura===null||!alvo||!Number.isInteger(qtd)||qtd<0||qtd>99||!autorizado())return {ok:false,situacao:'nao_executado'};
+    const igual=i=>i.id===alvo.id&&i.vendedor===alvo.vendedor&&i.variante===alvo.variante;
+    const linha=antes.find(igual);
+    if(!linha||linha.preco!==alvo.preco||linha.qtd!==alvo.qtd)return {ok:false,situacao:'nao_executado'};
+    if(linha.qtd===qtd)return {ok:true,situacao:'ja_corresponde'};
+    const esperado=antes.flatMap(i=>igual(i)?qtd?[{...i,qtd}]:[]:[i]);
+    const regra=qtd===0?ed.remover:ed.quantidade;
+    if(!regra||typeof regra.seletor!=='string'||(qtd===0&&!/^(Excluir|Remover|Apagar|Delete|Remove)(?: item| produto)?$/i.test(regra.rotulo||'')))return {ok:false,situacao:'nao_executado'};
+    let tentou=false;
+    try{
+      const r=await comPagina(loja,{exigeSessao:true},async p=>{
+        const bloqueio=await p.ir(cfg.carrinho);if(bloqueio)return {ok:false,bloqueio,situacao:'nao_executado'};
+        if(!p.alterarLinha||!p.lerInventario)return {ok:false,situacao:'nao_executado'};
+        const atual=await p.lerInventario(cfg.inventario,loja);
+        if(assinaturaLinhas(atual)!==assinatura||!autorizado())return {ok:false,situacao:'nao_executado'};
+        tentou=true;
+        if(await p.alterarLinha({loja,spec:cfg.inventario,linha,qtd,regra,autorizado})!==true)return {ok:false,situacao:'indeterminado'};
+        const depois=await p.conferir();if(depois)return {ok:false,bloqueio:depois,situacao:'indeterminado'};
+        return {ok:true,situacao:'verificacao_posterior_obrigatoria'};
+      });
+      if(!r?.ok)return {...r,ok:false,situacao:r?.situacao||(tentou?'indeterminado':'nao_executado')};
+      const final=await lerCarrinho(loja);
+      if(final.inventarioConfirmado&&assinaturaLinhas(final.linhas)===assinaturaLinhas(esperado))return {ok:true,situacao:'conferido'};
+      return {ok:false,situacao:'indeterminado'};
+    }catch{return {ok:false,situacao:tentou?'indeterminado':'nao_executado'};}
+  }
+
   // Contrato adicional para o fluxo integrado. A configuração permanece desligada
   // até a homologação dos seletores e da identidade da variante por loja.
   async function adicionarVerificado(loja,item,{autorizado=()=>false}={}) {
     const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
-    if(!cfg?.homologado||!cfg.inventario||!cfg.varianteAnuncio||typeof cfg.adicionarExato?.seletor!=='string'||!['Adicionar ao carrinho','Adicionar ao Carrinho','Add to Cart'].includes(cfg.adicionarExato.rotulo)||!autorizado())
+    if(!cfg?.homologado||!cfg.inventario||(!cfg.varianteAnuncio&&!validarContratoAnuncio(cfg.anuncioExato))||typeof cfg.adicionarExato?.seletor!=='string'||!['Adicionar ao carrinho','Adicionar ao Carrinho','Add to Cart'].includes(cfg.adicionarExato.rotulo)||!autorizado())
       return {ok:false,situacao:'nao_executado'};
     const id=idExterno(item?.url);
     if(id?.loja!==loja||id.id!==item.id||!Number.isInteger(item.qtd)||item.qtd<1||item.qtd>99||!Number.isSafeInteger(item.preco)||item.preco<=0||typeof item.variante!=='string'||!item.variante.trim()||typeof item.vendedor!=='string'||!item.vendedor.trim())return {ok:false,situacao:'nao_executado'};
@@ -299,15 +501,21 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       const confereOferta=async()=>{
         const atual=idExterno(await p.url());
         if(atual?.loja!==loja||atual.id!==item.id)return false;
+        if(validarContratoAnuncio(cfg.anuncioExato)){
+          if(!p.lerIdentidadeAnuncio)return false;
+          const a=normalizarAnuncio(loja,await p.url(),await p.lerIdentidadeAnuncio(cfg.anuncioExato),cfg.anuncioExato);
+          return !!a&&a.id===item.id&&a.variante===item.variante&&a.vendedor===item.vendedor&&a.preco===item.preco;
+        }
         const ofertas=extrairOfertas(await p.html(),item.url).filter(o=>{const i=idExterno(o.link);return i?.loja===loja&&i.id===item.id;});
         // Não escolher arbitrariamente entre ofertas do mesmo anúncio.
         return ofertas.length===1&&ofertas.every(a=>a.sku===item.variante&&a.vendedor===item.vendedor&&a.preco===item.preco&&a.disponivel===true);
       };
-      if(!await confereOferta()||!autorizado())return {ok:false,situacao:'nao_executado'};
+      const varianteVisivel=async()=>validarContratoAnuncio(cfg.anuncioExato)||await p.contar(cfg.varianteAnuncio)===1&&String(await p.textoDe(cfg.varianteAnuncio)??'').trim()===item.variante;
+      if(!await confereOferta()||!await varianteVisivel()||!autorizado())return {ok:false,situacao:'nao_executado'};
       if(await p.definirQuantidade(cfg.passos.qtd,item.qtd)!==true||!autorizado())return {ok:false,situacao:'nao_executado'};
       const bloqueioAntes=await p.conferir();
       if(bloqueioAntes)return {ok:false,bloqueio:bloqueioAntes,situacao:'nao_executado'};
-      if(!await confereOferta()||!autorizado())return {ok:false,situacao:'nao_executado'};
+      if(!await confereOferta()||!await varianteVisivel()||!autorizado())return {ok:false,situacao:'nao_executado'};
       const clicou=await p.clicar(cfg.adicionarExato.seletor,{autorizado,rotuloExato:cfg.adicionarExato.rotulo});
       return {ok:clicou===true&&!(await p.conferir()),situacao:'verificacao_posterior_obrigatoria'};
     });
@@ -345,7 +553,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     }
   }
 
-  return { pesquisar, lerAnuncio, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, verificarSessao };
+  return { pesquisar, lerAnuncio, diagnosticarAnuncio, diagnosticarControles, cotarFrete, consultarPedido, consultarCupons, aplicarCupomVerificado, lerCondicoesCarrinho, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
 }
 
 /** UA do próprio Chrome (não HeadlessChrome): o ML bloqueia o UA padrão do headless; CAPTCHA continua sendo bloqueio. */
@@ -356,10 +564,131 @@ function interfaceDaPagina(pagina) {
         url: async () => pagina.url(),
         html: () => pagina.content(),
         textoDe: (sel) => pagina.$eval(sel, (e) => (e.innerText || e.value || '').trim()).catch(() => null),
-        clicar: async (sel) => { const e = await pagina.$(sel).catch(() => null); if (!e) return false; await e.click(); await new Promise((ok) => setTimeout(ok, 1500)); return true; },
-        definirQuantidade: async (sel, qtd) => pagina.$eval(sel, (e, v) => { e.value = String(v); e.dispatchEvent(new Event('change', { bubbles: true })); return e.value===String(v); }, qtd).catch(() => false),
+        clicar: async (sel,{rotulo,autorizado=()=>false}={}) => {
+          const es=await pagina.$$(sel).catch(()=>[]);
+          try{
+            if(es.length!==1||!autorizado())return false;
+            const e=es[0],info=await e.evaluate(n=>({rotulo:(n.innerText||n.value||'').trim(),desabilitado:n.disabled||n.getAttribute('aria-disabled')==='true',visivel:n.getClientRects().length>0}));
+            if(!info.visivel||info.desabilitado||!info.rotulo||ACAO_FINAL.test(info.rotulo)||info.rotulo!==rotulo||!autorizado())return false;
+            await e.click();await new Promise(ok=>setTimeout(ok,1500));return true;
+          }finally{for(const e of es)await e.dispose().catch(()=>{});}
+        },
+        definirQuantidade: async (sel,qtd)=>{
+          if(!Number.isInteger(qtd)||qtd<1||qtd>99)return false;
+          const es=await pagina.$$(sel).catch(()=>[]);
+          try{
+            if(es.length!==1)return false;
+            const e=es[0],tipo=await e.evaluate(n=>n.disabled||n.readOnly||!n.getClientRects().length?null:n.tagName.toLowerCase());
+            if(tipo==='select')return (await e.select(String(qtd))).includes(String(qtd));
+            if(tipo!=='input')return false;
+            return await e.evaluate((n,v)=>{
+              if(!['number','text','tel'].includes(n.type))return false;
+              const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;if(!set)return false;
+              set.call(n,String(v));n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));return n.value===String(v);
+            },qtd);
+          }finally{for(const e of es)await e.dispose().catch(()=>{});}
+        },
         contar: async (sel) => (await pagina.$$(sel).catch(() => [])).length,
         // Mapa estrutural local: não exporta HTML, valores de inputs, tokens, URLs ou texto da conta.
+        lerIdentidadeAnuncio: async spec=>pagina.evaluate(s=>{
+          const resultado={};
+          for(const k of ['vendedor','variante','preco','disponibilidade']){
+            const r=s[k],sel=typeof r==='string'?r:r.seletor;
+            const ns=[...document.querySelectorAll(sel)].filter(n=>n.getClientRects().length>0);
+            if(ns.length!==1)return null;
+            const n=ns[0],a=typeof r==='object'?r.atributo:null;
+            resultado[k]=String(a?n.getAttribute(a)??'':n.value??n.innerText??n.textContent??'').trim();
+          }
+          return resultado;
+        },spec).catch(()=>null),
+        lerPedidos: async spec=>pagina.evaluate(s=>{
+          const rows=[...document.querySelectorAll(s.linha)].filter(n=>n.getClientRects().length>0);
+          if(rows.length>100)return null;
+          return rows.map(row=>{
+            const r={};
+            for(const k of ['numero','situacao','envio','rastreio','pagamento']){
+              if(typeof s[k]!=='string'){r[k]=null;continue;}
+              const ns=[...row.querySelectorAll(s[k])].filter(n=>n.getClientRects().length>0);
+              r[k]=ns.length===1?(ns[0].innerText||'').trim().slice(0,120):null;
+            }
+            return r;
+          });
+        },spec).catch(()=>null),
+        consultarFreteDinamico: async (spec,cep,autorizado)=>{
+          if(!validarContratoFrete(spec)||!cepValido(cep)||!autorizado())return false;
+          const formularios=await pagina.$$(spec.formulario);
+          try{
+            if(formularios.length!==1||!autorizado())return false;
+            const form=formularios[0],inputs=await form.$$(spec.cep),botoes=await form.$$(spec.botao);
+            try{
+              if(inputs.length!==1||botoes.length!==1||!autorizado())return false;
+              const campo=inputs[0],botao=botoes[0];
+              const info=await botao.evaluate(n=>({rotulo:(n.innerText||n.value||'').trim(),visivel:n.getClientRects().length>0,desabilitado:n.disabled||n.getAttribute('aria-disabled')==='true'}));
+              if(!info.visivel||info.desabilitado||info.rotulo!==spec.rotulo||ACAO_FINAL.test(info.rotulo)||!autorizado())return false;
+              const preenchido=await campo.evaluate((n,v)=>{
+                if(n.tagName!=='INPUT'||!['text','tel','search'].includes(n.type)||n.disabled||n.readOnly||!n.getClientRects().length)return false;
+                const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;if(!set)return false;
+                set.call(n,v);n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));return n.value.replace(/[^0-9]/g,'')===v;
+              },cep);
+              if(!preenchido||!autorizado())return false;
+              const rotulo=await botao.evaluate(n=>(n.innerText||n.value||'').trim());
+              if(rotulo!==spec.rotulo||ACAO_FINAL.test(rotulo)||!autorizado())return false;
+              await botao.click();return true;
+            }finally{for(const e of [...inputs,...botoes])await e.dispose().catch(()=>{});}
+          }finally{for(const e of formularios)await e.dispose().catch(()=>{});}
+        },
+        lerFreteDinamico: async spec=>pagina.evaluate(s=>{
+          const raiz=[...document.querySelectorAll(s.resultado)].filter(n=>n.getClientRects().length>0);
+          if(raiz.length!==1)return null;
+          const campo=sel=>{
+            if(!sel)return null;
+            const ns=[...raiz[0].querySelectorAll(sel)].filter(n=>n.getClientRects().length>0);
+            return ns.length===1?(ns[0].innerText||ns[0].value||'').trim():null;
+          };
+          return {destino:campo(s.destino),valor:campo(s.valor),prazo:campo(s.prazo)};
+        },spec).catch(()=>null),
+        aplicarCupom: async (spec,codigo,autorizado)=>{
+          if(!cuponsLoja.validarAplicacao(spec)||!cuponsLoja.codigoValido(codigo)||!autorizado())return false;
+          const forms=await pagina.$$(spec.formulario);
+          try{
+            if(forms.length!==1)return false;
+            const campos=await forms[0].$$(spec.campo),botoes=await forms[0].$$(spec.botao);
+            try{
+              if(campos.length!==1||botoes.length!==1||!autorizado())return false;
+              const botao=botoes[0],campo=campos[0];
+              const rotulo=()=>botao.evaluate(n=>n.disabled||!n.getClientRects().length?'':(n.innerText||n.value||'').trim());
+              if(await rotulo()!==spec.rotulo||ACAO_FINAL.test(spec.rotulo)||!autorizado())return false;
+              const ok=await campo.evaluate((n,v)=>{
+                if(n.tagName!=='INPUT'||!['text','search'].includes(n.type)||n.disabled||n.readOnly||!n.getClientRects().length)return false;
+                const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;if(!set)return false;
+                set.call(n,v);n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));return n.value===v;
+              },codigo);
+              if(!ok||await rotulo()!==spec.rotulo||!autorizado())return false;
+              await botao.click();await new Promise(ok=>setTimeout(ok,1000));return true;
+            }finally{for(const e of [...campos,...botoes])await e.dispose().catch(()=>{});}
+          }finally{for(const e of forms)await e.dispose().catch(()=>{});}
+        },
+        lerCupons: async spec=>pagina.evaluate(s=>{
+          const rows=[...document.querySelectorAll(s.linha)].filter(n=>n.getClientRects().length>0);
+          if(rows.length>50)return null;
+          return rows.map(row=>{
+            const r={};
+            for(const k of ['codigo','descricao','validade','condicoes']){
+              if(!s[k]){r[k]=null;continue;}
+              const ns=[...row.querySelectorAll(s[k])].filter(n=>n.getClientRects().length>0);
+              r[k]=ns.length===1?(ns[0].innerText||'').trim():null;
+            }return r;
+          });
+        },spec).catch(()=>null),
+        lerResumo: async spec=>pagina.evaluate(s=>{
+          const r={};
+          for(const k of ['subtotal','frete','taxas','desconto','cashback','total','cupom','cepDestino','pixTotal','cartaoTotal','parceladoTotal','parcelas']){
+            if(typeof s[k]!=='string'){r[k]=null;continue;}
+            const ns=[...document.querySelectorAll(s[k])].filter(n=>n.getClientRects().length>0);
+            r[k]=ns.length===1?(ns[0].innerText||'').trim():null;
+          }
+          return r;
+        },spec).catch(()=>null),
         mapearInventario: async (sel) => pagina.evaluate(seletor=>{
           const rows=[...document.querySelectorAll(seletor)];
           if(rows.length>50)return {motivo:'mais_de_50_linhas'};
@@ -386,6 +715,43 @@ function interfaceDaPagina(pagina) {
           }
           return {linhasAmostradas:Math.min(rows.length,8),candidatos:[...grupos.values()].sort((a,b)=>b.linhas-a.linhas||a.ocorrencias-b.ocorrencias||a.seletor.localeCompare(b.seletor)).slice(0,100)};
         },sel).catch(()=>null),
+        alterarLinha: async ({loja,spec,linha,qtd,regra,autorizado})=>{
+          if(!validarContrato(spec)||!autorizado())return false;
+          const rows=await pagina.$$(spec.linha);if(rows.length>50)return false;
+          const matches=[];
+          try{
+            for(const row of rows){
+              const bruto=await row.evaluate((e,s)=>{
+                const campo=(r,link=false)=>{
+                  const sel=typeof r==='string'?r:r.seletor;
+                  const ns=sel===':self'?[e]:e.querySelectorAll(sel);if(ns.length!==1)return null;
+                  const n=ns[0],a=typeof r==='object'?r.atributo:null;
+                  return String(a?n.getAttribute(a)??'':link?n.href??'':n.value??n.textContent??'').trim();
+                };
+                return {link:campo(s.link,true),vendedor:campo(s.vendedor),variante:campo(s.variante),quantidade:campo(s.quantidade),preco:campo(s.preco)};
+              },spec);
+              const l=normalizarLinhas(loja,[bruto],{base:LOJAS[loja].carrinho,precoFormato:spec.precoFormato})?.[0];
+              if(l&&assinaturaLinhas([l])===assinaturaLinhas([linha]))matches.push(row);
+            }
+            if(matches.length!==1||!autorizado())return false;
+            const controles=await matches[0].$$(regra.seletor);
+            try{
+              if(controles.length!==1||!autorizado())return false;
+              const e=controles[0];
+              const info=await e.evaluate(n=>({tag:n.tagName.toLowerCase(),tipo:n.type,rotulo:(n.innerText||n.getAttribute('aria-label')||n.value||'').trim(),desabilitado:n.disabled||n.getAttribute('aria-disabled')==='true'}));
+              if(info.desabilitado||ACAO_FINAL.test(info.rotulo)||!autorizado())return false;
+              if(qtd===0){
+                if(info.rotulo!==regra.rotulo)return false;
+                await e.click();
+              }else if(info.tag==='select'){
+                if(!(await e.select(String(qtd))).includes(String(qtd)))return false;
+              }else if(info.tag==='input'&&['number','text'].includes(info.tipo)){
+                if(!await e.evaluate((n,v)=>{const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;if(!set)return false;set.call(n,String(v));n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));return n.value===String(v);},qtd))return false;
+              }else return false;
+              await new Promise(ok=>setTimeout(ok,1000));return true;
+            }finally{for(const c of controles)await c.dispose().catch(()=>{});}
+          }finally{for(const row of rows)await row.dispose().catch(()=>{});}
+        },
         lerInventario: async (spec,loja) => {
           if(!validarContrato(spec))return null;
           const bruto=await pagina.evaluate(s=>{

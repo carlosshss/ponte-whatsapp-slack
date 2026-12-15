@@ -68,4 +68,22 @@ function otimizar(itens, ofertas, agora=Date.now()){
   return {escolhas,faltam,totalEstimado:faltam.length||!escolhas.length||!Number.isSafeInteger(total)?null:total,
     nota:'Estimativa por envios individuais com custos informados; não comprova frete combinado, estoque para toda a quantidade, nem valor final.'};
 }
-module.exports={avaliar,registrarPrecos,historico,otimizar};
+// Compara alternativas já cotadas para o mesmo conjunto de itens e destino.
+// O total a pagar exclui cashback futuro; valores incompletos não elegem vencedor.
+function compararCestas(cestas,{escopo,agora=Date.now(),validadeMs=15*60000}={}){
+  if(typeof escopo!=='string'||!escopo||!Array.isArray(cestas)||cestas.length>100)return {alternativas:[],melhor:null};
+  const alternativas=cestas.filter(c=>c&&typeof c.id==='string'&&c.escopo===escopo).map(c=>{
+    const r=c.resumo||{};
+    const atual=Number.isFinite(c.em)&&c.em<=agora&&agora-c.em<=validadeMs;
+    const valores=['subtotal','frete','taxas','desconto','total'];
+    const numerico=valores.every(k=>centavos(r[k])!==null);
+    const soma=numerico?r.subtotal+r.frete+r.taxas-r.desconto:null;
+    const completo=atual&&c.homologado===true&&r.conciliado===true&&numerico&&Number.isSafeInteger(soma)&&soma>=0&&soma===r.total;
+    return {id:c.id,loja:c.loja,atual,completo,totalAPagar:completo?r.total:null,
+      cashback:completo&&centavos(r.cashback)!==null&&r.cashback<=r.total?r.cashback:null,
+      subtotal:centavos(r.subtotal),motivo:completo?null:!atual?'cotacao_expirada':'condicoes_nao_confirmadas'};
+  }).sort((a,b)=>Number(b.completo)-Number(a.completo)||(a.totalAPagar??Infinity)-(b.totalAPagar??Infinity));
+  return {alternativas,melhor:alternativas.find(c=>c.completo)?.id??null,
+    nota:'Somente cotações completas e atuais da mesma cesta/destino; cashback não reduz o pagamento.'};
+}
+module.exports={avaliar,registrarPrecos,historico,otimizar,compararCestas};

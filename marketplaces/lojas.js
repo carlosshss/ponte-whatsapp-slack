@@ -10,6 +10,12 @@
 
 const LOJAS = {
   mercadoLivre: {
+    pedidos: 'https://www.mercadolivre.com.br/compras/lista',
+    pedidosHomologados: false,
+    freteHomologado: false,
+    cuponsHomologados: false,
+    condicoesHomologadas: false,
+    // Preencher somente com seletores confirmados e evidência da loja correspondente.
     nome: 'Mercado Livre',
     hosts: [/(^|\.)mercadolivre\.com\.br$/, /(^|\.)mercadolibre\.com$/, /(^|\.)mlstatic\.com$/],
     busca: (q) => 'https://lista.mercadolivre.com.br/' + encodeURIComponent(q.trim().replace(/\s+/g, '-')),
@@ -25,6 +31,12 @@ const LOJAS = {
     homologado: false,
   },
   amazon: {
+    pedidos: 'https://www.amazon.com.br/gp/your-account/order-history',
+    pedidosHomologados: false,
+    freteHomologado: false,
+    cuponsHomologados: false,
+    condicoesHomologadas: false,
+    // Preencher somente com seletores confirmados e evidência da loja correspondente.
     nome: 'Amazon Brasil',
     hosts: [/(^|\.)amazon\.com\.br$/, /(^|\.)media-amazon\.com$/, /(^|\.)ssl-images-amazon\.com$/],
     busca: (q) => 'https://www.amazon.com.br/s?k=' + encodeURIComponent(q.trim()),
@@ -40,6 +52,12 @@ const LOJAS = {
     homologado: false,
   },
   shopee: {
+    pedidos: 'https://shopee.com.br/user/purchase/',
+    pedidosHomologados: false,
+    freteHomologado: false,
+    cuponsHomologados: false,
+    condicoesHomologadas: false,
+    // Preencher somente com seletores confirmados e evidência da loja correspondente.
     nome: 'Shopee',
     hosts: [/(^|\.)shopee\.com\.br$/, /(^|\.)shopeemobile\.com$/, /(^|\.)susercontent\.com$/],
     busca: (q) => 'https://shopee.com.br/search?keyword=' + encodeURIComponent(q.trim()),

@@ -199,7 +199,6 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const lojas = [...grupos.values()].map((g) => ({ ...g, total: custoTotal(g) }));
     const total = !semPreco && lojas.length && lojas.every((g) => Number.isSafeInteger(g.total)) ?
       lojas.reduce((soma, g) => soma + g.total, 0) : null;
-    const consultaML = catalogo?.pedidosHabilitados();
     const livre = contas?.livre();
     return {
       itens, revisao: c.revisao, subtotal, semPreco, desatualizados,
@@ -207,14 +206,14 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         const dadosPedido = revisar(p, origem, agora());
         return { ...dadosPedido, registros: p.registros.map((r) => ({
           ...r, linkLoja: LOJAS[r.loja]?.pedidos || null,
-          podeConsultarLoja: !!consultaML && r.loja === 'mercadoLivre' && catalogo.aceitaPedido(r.numero),
+          podeConsultarLoja: consultaPermitida(r),
           conciliacao: financeiro.conciliacao(r, fontes, c.pedidos || []),
           reposicao: r.situacao === 'anotado' ? itensParaEstoque(p, r) : [],
         })) };
       }),
       grupos: lojas, total, cenarios: semPreco ? [] : cenariosDePagamento(lojas), disponivel: Number.isFinite(livre?.livre) ? Math.round(livre.livre * 100) : null,
       leituraSaldo: livre?.leituras?.saldo?.validaEm || null,
-      capacidade: capacidades().map(l=>({...l,sincronizacaoHomologada:!!require('./marketplaces/lojas').LOJAS[l.id]?.homologado,sincronizacaoPendente:['executando','indeterminado'].includes(c.sincronizacoesExternas?.[l.id]?.situacao)})),
+      capacidade: capacidades().map(l=>({...l,sincronizacaoHomologada:!!require('./marketplaces/lojas').LOJAS[l.id]?.homologado,edicaoHomologada:edicaoDisponivel(l.id),cupomHomologado:!!(require('./marketplaces/lojas').LOJAS[l.id]?.homologado&&require('./marketplaces/lojas').LOJAS[l.id]?.cuponsHomologados&&require('./marketplaces/lojas').LOJAS[l.id]?.condicoesHomologadas&&require('./marketplaces/cupons').validarAplicacao(require('./marketplaces/lojas').LOJAS[l.id]?.aplicarCupom)),sincronizacaoPendente:['executando','indeterminado'].includes(c.sincronizacoesExternas?.[l.id]?.situacao)})),
     };
   }
 
@@ -279,6 +278,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       const r=await nav.lerCarrinho(loja);
       if(r?.bloqueio) return {ok:true,loja,situacao:'bloqueio',motivo:['login','mfa','captcha'].includes(r.bloqueio.tipo)?r.bloqueio.tipo:'outro',texto:'Abra a loja para concluir a verificação da conta.',link:require('./marketplaces/lojas').LOJAS[loja].carrinho};
       const contagem=Number.isSafeInteger(r?.itens)&&r.itens>=0?r.itens:null;
+      if(r?.homologado===true&&r.inventarioConfirmado===true&&Array.isArray(r.linhas))return {ok:true,loja,situacao:'inventario_conferido',contagem:r.linhas.length,inventarioConfirmado:true,linhas:r.linhas,em:agora(),link:require('./marketplaces/lojas').LOJAS[loja].carrinho,texto:'Inventário externo confirmado nesta consulta; nenhuma alteração realizada.'};
       return {ok:true,loja,situacao:'leitura_parcial',contagem,inventarioConfirmado:false,em:agora(),link:require('./marketplaces/lojas').LOJAS[loja].carrinho,
         texto:'Leitura parcial dos elementos da página. Não confirma produtos, quantidades, total ou carrinho vazio. Nenhuma alteração externa foi feita.'};
     } catch {return {ok:false,texto:'Não consegui consultar o carrinho externo. Abra a loja diretamente.'};}
@@ -318,7 +318,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
        !require('./marketplaces/lojas').LOJAS[loja].homologado||sincronizando.has(loja)||
        ['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))
        return {ok:false,texto:'Sincronização indisponível. Refaça a conferência ou verifique o resultado anterior na loja.'};
-    planosExternos.delete(chave);sincronizando.add(loja);
+    planosExternos.delete(chave);sincronizando.add(loja);invalidarCestasLoja(loja);
     try {
       return await sincronizacao.executar({pedido:p,loja,escopo,nav,
         autorizado:()=>origemValida()&&revisaoParaSincronizar(id,origem,loja)===p,
@@ -327,6 +327,36 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     }finally{sincronizando.delete(loja);}
   }
 
+  const planosEdicao=new Map();
+  const edicaoDisponivel=loja=>{
+    const cfg=require('./marketplaces/lojas').LOJAS[loja];
+    return !!(cfg?.homologado&&cfg.edicaoCarrinho&&nav?.editarCarrinhoVerificado);
+  };
+  async function planejarEdicaoExterna(loja,origem,alvo,qtd){
+    if(!['amazon','mercadoLivre','shopee'].includes(loja)||!origem?.startsWith('painel:')||!edicaoDisponivel(loja)||sincronizando.has(loja)||
+       ['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))return {ok:false,texto:'Edição indisponível ou ainda não homologada.'};
+    sincronizando.add(loja);
+    try{
+      const p=sincronizacao.planejarEdicao(loja,await nav.lerCarrinho(loja),alvo,qtd);
+      if(!p.ok)return p;
+      for(const [k,v] of planosEdicao)if(v.expira<=agora())planosEdicao.delete(k);
+      if(planosEdicao.size>=20)planosEdicao.delete(planosEdicao.keys().next().value);
+      const expira=agora()+60000;
+      planosEdicao.set(origem+':'+loja,{plano:p,expira});
+      return {ok:true,escopo:p.escopo,linha:p.linha,qtd:p.qtd,expira,texto:p.qtd===0?'Remover exclusivamente este produto.':'Alterar exclusivamente a quantidade deste produto.'};
+    }catch{return {ok:false,texto:'Não consegui preparar a edição.'};}
+    finally{sincronizando.delete(loja);}
+  }
+  async function executarEdicaoExterna(loja,origem,escopo,origemValida=()=>false){
+    const chave=origem+':'+loja,p=planosEdicao.get(chave);
+    if(!origem?.startsWith('painel:')||!p||p.expira<=agora()||p.plano.escopo!==escopo||!origemValida()||!edicaoDisponivel(loja)||sincronizando.has(loja)||
+       ['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))return {ok:false,texto:'Plano vencido ou operação pendente. Consulte novamente.'};
+    planosEdicao.delete(chave);sincronizando.add(loja);invalidarCestasLoja(loja);
+    try{
+      return await sincronizacao.executarEdicao({loja,plano:p.plano,nav,autorizado:()=>origemValida()&&p.expira>agora(),
+        persistir:r=>{const atual=dados();salvar({...atual,sincronizacoesExternas:{...atual.sincronizacoesExternas,[loja]:{...r,em:agora()}}});}});
+    }finally{sincronizando.delete(loja);}
+  }
   async function reconciliarCarrinhoExterno(loja,origem,origemValida=()=>false) {
     if(!['amazon','mercadoLivre','shopee'].includes(loja)||!origem?.startsWith('painel:')||!origemValida()||sincronizando.has(loja))return {ok:false,texto:'Consulta indisponível.'};
     const anterior=dados().sincronizacoesExternas?.[loja];
@@ -334,11 +364,136 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     sincronizando.add(loja);
     try {
       const leitura=await nav.lerCarrinho(loja);
+      let situacao=sincronizacao.classificarRecuperacao(loja,leitura,anterior);
+      if(anterior.operacao==='cupom'){
+        const r=await nav.lerCondicoesCarrinho(loja,{incluirInventario:true});
+        const I=require('./marketplaces/inventario'),C=require('./marketplaces/cupons');
+        if(r?.homologado!==true||I.assinaturaLinhas(r.linhas)!==I.assinaturaLinhas(leitura.linhas))return {ok:false,texto:'Condições ainda não confirmadas.'};
+        if(situacao==='conferido'){
+          if(C.conferirAplicacao(anterior.codigo,anterior.resumoAntes,r.resumo))situacao='conferido';
+          else if(anterior.resumoAntes&&JSON.stringify(anterior.resumoAntes)===JSON.stringify(r.resumo))situacao='sem_alteracao';
+          else situacao='divergente';
+        }
+      }
       if(!origemValida()||dados().sincronizacoesExternas?.[loja]!==anterior)return {ok:false,texto:'Consulta mudou.'};
-      if(!sincronizacao.corresponde(loja,leitura,anterior.alvo))return {ok:false,texto:'Inventário ainda não corresponde. Não repita a operação; confira a loja.'};
-      const atual=dados();salvar({...atual,sincronizacoesExternas:{...atual.sincronizacoesExternas,[loja]:{...anterior,situacao:'conferido',reconciliadoEm:agora()}}});
-      return {ok:true,texto:'Inventário conferido sem repetir nenhuma adição.'};
+      if(!['conferido','sem_alteracao'].includes(situacao))return {ok:false,texto:'Inventário ou condições divergentes. Não repita a operação; confira a loja.'};
+      const atual=dados();salvar({...atual,sincronizacoesExternas:{...atual.sincronizacoesExternas,[loja]:{...anterior,situacao,reconciliadoEm:agora()}}});
+      return {ok:true,situacao,texto:situacao==='sem_alteracao'?'Estado inicial confirmado. É possível preparar um novo plano.':'Operação conferida sem repetir cliques.'};
     }catch{return {ok:false,texto:'Não foi possível reconciliar o carrinho.'};}
+    finally{sincronizando.delete(loja);}
+  }
+  async function consultarCondicoesExternas(loja,origem){
+    if(!origem?.startsWith('painel:')||!['amazon','mercadoLivre','shopee'].includes(loja)||!nav?.lerCondicoesCarrinho||inspecoes.has(origem)||inspecoes.size>=3)return {ok:false,texto:'Consulta indisponível.'};
+    inspecoes.add(origem);
+    try{
+      const r=await nav.lerCondicoesCarrinho(loja);
+      return {ok:true,loja,situacao:r?.situacao||(r?.bloqueio?'bloqueio':'nao_confirmado'),homologado:r?.homologado===true,
+        resumo:r?.resumo||null,em:r?.em||agora(),texto:r?.homologado?'Condições conciliadas nesta consulta.':'Condições ainda não confirmadas; confira no site.'};
+    }catch{return {ok:false,texto:'Não consegui ler as condições comerciais.'};}
+    finally{inspecoes.delete(origem);}
+  }
+
+  async function consultarCuponsExternos(loja,origem){
+    if(!origem?.startsWith('painel:')||!['amazon','mercadoLivre','shopee'].includes(loja)||!nav?.consultarCupons||inspecoes.has(origem)||inspecoes.size>=3)return {ok:false,texto:'Consulta indisponível.'};
+    inspecoes.add(origem);
+    try{
+      const r=await nav.consultarCupons(loja);
+      return {ok:true,loja,situacao:r?.situacao||(r?.bloqueio?'bloqueio':'nao_confirmado'),cupons:r?.homologado===true?r.cupons:null,
+        texto:r?.homologado===true?'Cupons exibidos; elegibilidade e desconto dependem da loja.':'A consulta de cupons ainda não foi confirmada.'};
+    }catch{return {ok:false,texto:'Não consegui consultar cupons.'};}
+    finally{inspecoes.delete(origem);}
+  }
+
+  const planosCupom=new Map(),resultadosCupom=new Map();
+  async function planejarCupom(loja,origem,codigo){
+    const C=require('./marketplaces/cupons'),I=require('./marketplaces/inventario');
+    const cfg=require('./marketplaces/lojas').LOJAS[loja];
+    if(!['amazon','mercadoLivre','shopee'].includes(loja)||!origem?.startsWith('painel:')||!C.codigoValido(codigo)||!cfg?.homologado||cfg.cuponsHomologados!==true||cfg.condicoesHomologadas!==true||!C.validarAplicacao(cfg.aplicarCupom)||!nav?.aplicarCupomVerificado||sincronizando.has(loja)||['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))return {ok:false,texto:'Aplicação de cupom indisponível ou ainda não homologada.'};
+    sincronizando.add(loja);
+    try{
+      const r=await nav.lerCondicoesCarrinho(loja,{incluirInventario:true}),assinatura=I.assinaturaLinhas(r?.linhas);
+      if(r?.homologado!==true||assinatura===null||!r.linhas.length||!r.resumo?.conciliado)return {ok:false,texto:'Condições do carrinho não confirmadas.'};
+      const escopo=createHash('sha256').update(JSON.stringify([loja,assinatura,r.resumo,codigo])).digest('hex');
+      for(const [k,v] of planosCupom)if(v.expira<=agora())planosCupom.delete(k);
+      if(planosCupom.size>=20)planosCupom.delete(planosCupom.keys().next().value);
+      planosCupom.set(origem+':'+loja,{codigo,linhas:r.linhas,antes:r.resumo,escopo,expira:agora()+120000});
+      return {ok:true,escopo,codigo,totalAntes:r.resumo.total,cupomAnterior:r.resumo.cupom,expira:agora()+120000,texto:'Aplique somente este cupom; a loja pode substituir o desconto atual.'};
+    }catch{return {ok:false,texto:'Não consegui preparar a aplicação.'};}finally{sincronizando.delete(loja);}
+  }
+  async function executarCupom(loja,origem,escopo,origemValida=()=>false){
+    const k=origem+':'+loja,p=planosCupom.get(k),cfg=require('./marketplaces/lojas').LOJAS[loja];
+    if(!p||p.escopo!==escopo||p.expira<=agora()||!origemValida()||!cfg?.homologado||cfg.cuponsHomologados!==true||sincronizando.has(loja)||['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))return {ok:false,texto:'Plano vencido ou operação pendente.'};
+    planosCupom.delete(k);sincronizando.add(loja);invalidarCestasLoja(loja);
+    const alvo=p.linhas.map(i=>[JSON.stringify([i.id,i.vendedor,i.variante]),i]).sort(([a],[b])=>a.localeCompare(b));
+    const persistir=(situacao,extra={})=>{const a=dados();salvar({...a,sincronizacoesExternas:{...a.sincronizacoesExternas,[loja]:{operacao:'cupom',escopo,antes:alvo,alvo,codigo:p.codigo,resumoAntes:p.antes,situacao,em:agora(),...extra}}});};
+    try{
+      persistir('executando');
+      const r=await nav.aplicarCupomVerificado(loja,{...p,autorizado:()=>origemValida()&&p.expira>agora()});
+      if(r?.ok!==true){persistir(r?.situacao==='nao_executado'?'nao_executado':'indeterminado');return {ok:false,texto:'Cupom não confirmado. Confira na loja antes de repetir.'};}
+      persistir('conferido',{total:r.total});
+      const chaveCesta=createHash('sha256').update(JSON.stringify([loja,alvo,p.antes.frete,p.antes.taxas])).digest('hex');
+      const anteriores=(resultadosCupom.get(k)||[]).filter(i=>agora()-i.em<=900000&&i.escopo===chaveCesta);
+      if(!resultadosCupom.has(k)&&resultadosCupom.size>=20)resultadosCupom.delete(resultadosCupom.keys().next().value);
+      const resultados=[...anteriores.filter(i=>i.codigo!==r.codigo),{codigo:r.codigo,total:r.total,confirmado:true,escopo:chaveCesta,em:agora()}].slice(-20);
+      resultadosCupom.set(k,resultados);
+      return {ok:true,...r,comparacao:require('./marketplaces/cupons').compararCupons(resultados,{escopo:chaveCesta,agora:agora()}),texto:'Cupom conferido. Nenhum pagamento realizado.'};
+    }catch{try{persistir('indeterminado');}catch{}return {ok:false,texto:'Resultado indeterminado. Confira na loja.'};}finally{sincronizando.delete(loja);}
+  }
+
+  // Cotações de cestas reais, sem modificar carrinhos de nenhuma loja.
+  const cestasP3=new Map();
+  function invalidarCestasLoja(loja){for(const sessao of cestasP3.values())sessao.cotacoes.delete(loja);}
+  async function compararCestaExterna(loja,origem,cep){
+    const cesta=require('./compras-cestas'),codigo=require('./marketplaces/condicoes').cepValido(cep);
+    const atual=dados(),escopo=cesta.escopoCesta(atual.itens,codigo);
+    if(!origem?.startsWith('painel:')||!['amazon','mercadoLivre','shopee'].includes(loja)||!escopo||!nav?.lerCondicoesCarrinho||sincronizando.has(loja)||['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao)||inspecoes.has(origem)||inspecoes.size>=3)
+      return {ok:false,texto:'Informe o CEP e selecione ofertas no carrinho antes de comparar.'};
+    inspecoes.add(origem);sincronizando.add(loja);
+    try{
+      const r=await nav.lerCondicoesCarrinho(loja,{cep:codigo,paraComparacao:true});
+      const novo=dados();
+      if(['executando','indeterminado'].includes(novo.sincronizacoesExternas?.[loja]?.situacao)||novo.revisao!==atual.revisao||cesta.escopoCesta(novo.itens,codigo)!==escopo)return {ok:false,texto:'O carrinho mudou durante a consulta.'};
+      const itensCotados=r?.homologado===true&&r.destinoConfirmado===true?cesta.subconjunto(atual.itens,r.linhas,loja,ofertasDaOrigem(origem).filter(o=>recente(o))):null;
+      const equivalente=!!itensCotados&&itensCotados.length===atual.itens.length;
+      for(const [k,v] of cestasP3)if(v.expira<=agora())cestasP3.delete(k);
+      let sessao=cestasP3.get(origem);
+      if(!sessao||sessao.escopo!==escopo||sessao.revisao!==atual.revisao)sessao={escopo,revisao:atual.revisao,cotacoes:new Map(),expira:agora()+15*60000};
+      if(!cestasP3.has(origem)&&cestasP3.size>=20)cestasP3.delete(cestasP3.keys().next().value);
+      // Só a última cesta observada por loja é válida; não mistura fotografias incompatíveis.
+      sessao.cotacoes.set(loja,{id:loja,loja,escopo,em:r?.em||agora(),homologado:!!itensCotados,itens:itensCotados,resumo:r?.resumo});
+      cestasP3.set(origem,sessao);
+      const cotacoes=[...sessao.cotacoes.values()];
+      const resultado=inteligencia.compararCestas(cotacoes.map(c=>({...c,homologado:c.homologado&&c.itens.length===atual.itens.length})),{escopo,agora:agora()});
+      const distribuicao=cesta.otimizarCestas(atual.itens,cotacoes,{escopo,agora:agora()});
+      return {ok:true,loja,equivalente,...resultado,distribuicao,texto:equivalente?'Cesta e destino conferidos.':itensCotados?'Subconjunto cotado; será combinado com as outras lojas.':'A loja não confirmou produtos equivalentes para este destino.'};
+    }catch{return {ok:false,texto:'Não consegui comparar a cesta.'};}
+    finally{inspecoes.delete(origem);sincronizando.delete(loja);}
+  }
+
+  // Checkout assistido: nenhuma ação de pagamento; revalidação imediatamente antes de entregar o link.
+  async function prepararCheckoutConferido(id,loja,origem,origemValida=()=>false,cep=null) {
+    const p=revisaoParaSincronizar(id,origem,loja);
+    const cfg=require('./marketplaces/lojas').LOJAS[loja];
+    if(!p||!cfg?.homologado||!nav?.lerCarrinho||!origemValida()||sincronizando.has(loja)||
+       ['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))
+      return {ok:false,texto:'Checkout indisponível. Confira e autorize novamente a revisão.'};
+    sincronizando.add(loja);
+    try{
+      const leitura=await nav.lerCarrinho(loja);
+      const plano=sincronizacao.planejar(p,loja,leitura);
+      if(!plano.ok||plano.faltantes.length)return {ok:false,texto:'O carrinho externo não corresponde à revisão.'};
+      let condicoes=null,pagamentos=null,destinoConfirmado=false;
+      if(nav.lerCondicoesCarrinho){
+        const r=await nav.lerCondicoesCarrinho(loja,{cep,incluirInventario:true});
+        const I=require('./marketplaces/inventario');
+        if(r?.homologado===true&&I.assinaturaLinhas(r.linhas)===I.assinaturaLinhas(leitura.linhas)){
+          condicoes=r.resumo;pagamentos=r.pagamentos||null;destinoConfirmado=r.destinoConfirmado===true;
+        }
+      }
+      if(!origemValida()||revisaoParaSincronizar(id,origem,loja)!==p)return {ok:false,texto:'A autorização mudou.'};
+      return {ok:true,situacao:'checkout_assistido',loja,link:cfg.carrinho,condicoes,pagamentos,destinoConfirmado,
+        texto:'Carrinho conferido. Confira endereço completo, frete, descontos, parcelas e pagamento no site. Nenhuma compra foi efetuada.'};
+    }catch{return {ok:false,texto:'Não foi possível conferir o carrinho externo.'};}
     finally{sincronizando.delete(loja);}
   }
   function registrarHistoricoMonitorado() {
@@ -347,16 +502,29 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const historico=inteligencia.registrarPrecos(anteriores,novas,agora());
     if(JSON.stringify(historico)!==JSON.stringify(anteriores))salvar({...atual,historicoPrecos:historico});
   }
+  async function conferirOfertaAoVivo(id,origem){
+    if(!origem?.startsWith('painel:'))return {ok:false,texto:'Consulta indisponível.'};
+    return pesquisaLojas.conferirOferta(origem,id);
+  }
   async function conferirOferta(id) {
     const oferta = acharOferta(id);
     if (!oferta || !catalogo?.aceita(oferta)) throw new Error('Anúncio indisponível.');
     return catalogo.conferir(oferta);
   }
 
-  async function cotarFrete(id, cep) {
-    const oferta = acharOferta(id);
-    if (!oferta || !catalogo?.aceita(oferta)) throw new Error('Anúncio indisponível.');
-    return catalogo.frete(oferta, cep);
+  async function cotarFrete(id, cep, origem = null) {
+    const oferta = acharOferta(id, origem);
+    if (!oferta || !/^\d{5}-?\d{3}$/.test(String(cep||'').trim())) throw new Error('Anúncio ou CEP inválido.');
+    if (catalogo?.aceita(oferta)) {
+      try { const r=await catalogo.frete(oferta,cep); if(r.opcoes?.length)return r; }
+      catch { /* alternativa somente leitura abaixo */ }
+    }
+    if(!nav?.cotarFrete)throw new Error('Cotação indisponível.');
+    const r=await nav.cotarFrete(oferta.loja,oferta.url,String(cep).trim());
+    if(r?.bloqueio)return {opcoes:[],fonte:'navegador',situacao:'bloqueio',bloqueio:r.bloqueio.tipo,leitura:agora()};
+    const opcoes=Number.isSafeInteger(r?.frete)&&r.frete>=0?[{nome:r.situacao==='cotado_no_anuncio'?'Entrega cotada no anúncio':'Entrega declarada no anúncio',custo:r.frete,data:null,prazo:r.prazo}]:[];
+    return {opcoes,fonte:'navegador',situacao:r?.situacao||'nao_confirmado',leitura:r?.em||agora(),
+      aviso:'Cotação de uma unidade; confirme vendedor, variante e valor no checkout.'};
   }
 
   function pedidoRegistrado(pedidoId, registroId) {
@@ -378,22 +546,41 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   }
 
   function consultaPermitida(registro) {
-    return registro?.loja === 'mercadoLivre' && !!catalogo?.aceitaPedido(registro.numero);
+    if(!registro)return false;
+    if(registro.loja==='mercadoLivre'&&catalogo?.pedidosHabilitados()&&catalogo.aceitaPedido(registro.numero))return true;
+    const cfg=require('./marketplaces/lojas').LOJAS[registro.loja];
+    const pedidos=require('./marketplaces/pedidos');
+    return !!(nav?.consultarPedido&&cfg?.pedidosHomologados===true&&pedidos.validarContrato(cfg.contratoPedidos)&&pedidos.numeroValido(registro.numero));
   }
+  const consultasPedidos=new Set();
 
   async function consultarPedidoNaLoja(pedidoId, registroId, emRotina = false) {
     const registro = pedidoRegistrado(pedidoId, registroId);
     if (!consultaPermitida(registro) || (emRotina && !registro.acompanharLoja)) {
       throw Object.assign(new Error('Pedido indisponível'), { codigo: 'ausente' });
     }
+    const chaveConsulta=pedidoId+':'+registroId;
+    if(consultasPedidos.has(chaveConsulta)||consultasPedidos.size>=3)throw Object.assign(new Error('Consulta em andamento'),{codigo:'ocupado'});
+    consultasPedidos.add(chaveConsulta);
     try {
-      const retorno = await catalogo.consultarPedido(registro.numero);
+      let retorno;
+      if(registro.loja==='mercadoLivre'&&catalogo?.pedidosHabilitados()&&catalogo.aceitaPedido(registro.numero))retorno=await catalogo.consultarPedido(registro.numero);
+      else{
+        const r=await nav.consultarPedido(registro.loja,registro.numero);
+        if(r?.homologado!==true||!r.pedido||r.bloqueio)throw Object.assign(new Error('Pedido não confirmado'),{codigo:'ausente'});
+        retorno=r.pedido;
+      }
       const salvo = alterarRegistro(pedidoId, registroId, (r) => {
         if (r.numero !== registro.numero || r.loja !== registro.loja) return null;
         const reembolsado = retorno.pagamentos.length > 0 && retorno.pagamentos.every((pagamento) => pagamento === 'refunded');
         const terminado = retorno.situacao === 'cancelled' || reembolsado ||
           (retorno.envio === 'delivered' && r.situacao !== 'devolucao_pendente');
-        return { ...r, leituraLoja: retorno, acompanharLoja: !!r.acompanharLoja && !terminado, falhouLoja: false,
+        const evento={situacao:retorno.situacao||null,envio:retorno.envio||null,devolucao:retorno.devolucao||null,pagamentos:retorno.pagamentos||[],em:retorno.em};
+        const historico=Array.isArray(r.historicoLojaP3)?r.historicoLojaP3:[];
+        const assinatura=e=>JSON.stringify([e.situacao,e.envio,e.devolucao,e.pagamentos]);
+        const anterior=historico.at(-1);
+        return { ...r, leituraLoja: retorno, historicoLojaP3:anterior&&assinatura(anterior)===assinatura(evento)?historico:[...historico,evento].slice(-30),
+          avisarEntregaP3: !!r.acompanharLoja || !!r.avisarEntregaP3, acompanharLoja: !!r.acompanharLoja && !terminado, falhouLoja: false,
           tentativaLoja: retorno.em };
       });
       if (!salvo) throw Object.assign(new Error('Pedido alterado durante a consulta'), { codigo: 'ausente' });
@@ -402,11 +589,10 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       if (registro.acompanharLoja) alterarRegistro(pedidoId, registroId, (r) =>
         r.acompanharLoja ? { ...r, falhouLoja: true, tentativaLoja: agora() } : r);
       throw e;
-    }
+    } finally {consultasPedidos.delete(chaveConsulta);}
   }
 
   async function acompanharPedidosNaLoja() {
-    if (!catalogo?.pedidosHabilitados()) return;
     const venceram = (dados().pedidos || []).flatMap((p) => p.registros.map((r) => ({ p, r })))
       .filter(({ r }) => r.acompanharLoja && consultaPermitida(r) && agora() - (r.tentativaLoja || 0) >= INTERVALO_LOJA)
       .sort((a, b) => (a.r.tentativaLoja || 0) - (b.r.tentativaLoja || 0)).slice(0, 3);
@@ -418,6 +604,61 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   const sugestoes = google ? require('./compras-gmail').criarSugestoesPedidos({ google, jaRegistrado, agora }) : null;
   async function sugerirPedidos() { return sugestoes ? sugestoes.listar() : []; }
 
+  // Vista unificada para Casa e Financeiro. Entrega informada pela loja não é
+  // confirmação física de recebimento; não muda estoque nem lança despesas.
+  function resumoPosCompra(){
+    const c=dados(), entregas=[], pendencias=[];
+    for(const p of c.pedidos||[])for(const r of p.registros||[]){
+      if(!['anotado','devolucao_pendente'].includes(r.situacao))continue;
+      const leitura=r.leituraLoja;
+      const entregaInformada=leitura?.envio==='delivered';
+      const atual=Number.isFinite(leitura?.em)&&leitura.em<=agora()&&agora()-leitura.em<=DIA;
+      const item={pedido:p.id,registro:r.id,loja:r.loja,situacao:r.situacao,
+        envio:atual?leitura.envio:null,situacaoLoja:atual?leitura.situacao:null,devolucaoLoja:atual?leitura.devolucao||null:null,
+        reembolsoInformado:atual&&Array.isArray(leitura.pagamentos)&&leitura.pagamentos.length>0&&leitura.pagamentos.every(x=>x==='refunded'),
+        rastreio:r.rastreio||(atual?leitura.rastreio:null)||null,
+        prazo:r.entregaPrevista||null,leitura:leitura?.em||null,confirmarRecebimento:r.situacao==='anotado'&&atual&&entregaInformada,
+        reposicaoPossivel:r.situacao==='anotado'&&itensParaEstoque(p,r).length>0,
+        conciliacao:financeiro.conciliacao(r,financeiro.fontesFinanceiras(estado),c.pedidos||[])};
+      entregas.push(item);
+      if(item.confirmarRecebimento||item.reembolsoInformado||r.situacao==='devolucao_pendente'||r.falhouLoja)pendencias.push({pedido:p.id,registro:r.id,loja:r.loja,
+        motivo:item.reembolsoInformado?'conferir_credito':item.confirmarRecebimento?'confirmar_recebimento':r.situacao==='devolucao_pendente'?'acompanhar_devolucao':'consulta_indisponivel'});
+    }
+    return {entregas:entregas.slice(0,100),pendencias:pendencias.slice(0,100),cashback:require('./compras-cashback').resumo(c.pedidos,agora()),
+      reposicao:(extras?.listaEstoque()||[]).filter(i=>['acabou','acabando'].includes(i.estado)).map(i=>({nome:i.nome,estado:i.estado})).slice(0,50)};
+  }
+  // Avisos privados e opt-in pelo acompanhamento do pedido. Uma reserva durável
+  // evita repetir uma mensagem cujo envio possa ter ocorrido antes de uma queda.
+  let avisandoCompras=false;
+  async function avisarEntregas(enviar){
+    if(avisandoCompras||typeof enviar!=='function')return;
+    avisandoCompras=true;
+    try{
+      const candidatos=(dados().pedidos||[]).flatMap(p=>(p.registros||[]).flatMap(r=>{
+        const l=r.leituraLoja;
+        // A consulta pode desligar acompanhamento ao informar entrega; preservar
+        // intenção de acompanhar via marca gravada durante a consulta.
+        if(!(r.acompanharLoja||r.avisarEntregaP3)||!['anotado','devolucao_pendente'].includes(r.situacao)||!Number.isFinite(l?.em)||l.em>agora()||agora()-l.em>DIA)return [];
+        const evento=l.pagamentos?.length&&l.pagamentos.every(x=>x==='refunded')?'reembolso':l.situacao==='cancelled'?'cancelado':l.devolucao==='returned'?'devolvido':r.situacao==='anotado'?(l.envio==='delivered'?'entregue':l.envio==='shipped'?'enviado':null):null;
+        if(!evento||r.avisosP3?.[evento])return [];
+        return [{pedido:p.id,registro:r.id,loja:r.loja,evento,em:l.em}];
+      })).slice(0,3);
+      for(const c of candidatos){
+        const reservado=alterarRegistro(c.pedido,c.registro,r=>{
+          if(r.avisosP3?.[c.evento]||!['anotado','devolucao_pendente'].includes(r.situacao)||r.leituraLoja?.em!==c.em||!(r.acompanharLoja||r.avisarEntregaP3))return null;
+          return {...r,avisosP3:{...r.avisosP3,[c.evento]:{situacao:'reservado',em:agora()}}};
+        });
+        if(!reservado)continue;
+        let via='indeterminado';
+        try{
+          const frase=c.evento==='entregue'?'A loja informa entrega. Confirme o recebimento físico antes de atualizar o estoque.':c.evento==='enviado'?'A loja informa que o pedido foi enviado.':c.evento==='reembolso'?'A loja informa reembolso. Confira o crédito no extrato antes de registrá-lo.':c.evento==='devolvido'?'A loja informa devolução. Confira o pedido.':'A loja informa cancelamento. Confira o pedido.';
+          const r=await enviar('📦 '+LOJAS[c.loja].nome+' — '+frase+'\nConsulte Casa › Carrinho no painel.');
+          via=['avisos','em espera','mudo'].includes(r)?r:r===false?'falhou':'indeterminado';
+        }catch{}
+        alterarRegistro(c.pedido,c.registro,r=>({...r,avisosP3:{...r.avisosP3,[c.evento]:{situacao:via,em:agora()}}}));
+      }
+    }finally{avisandoCompras=false;}
+  }
   function reconciliar() {
     const atual = dados();
     if (!atual.pedidos?.some((p) => p.registros.some((r) => r.comprovantes))) return;
@@ -429,14 +670,23 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const erro = (texto) => ({ ok: false, texto });
     if (!c || typeof c.acao !== 'string') return erro('Ação de compras indisponível.');
     const atual = dados();
+    if(c.acao==='pedidoCashback'){
+      if(!origem?.startsWith('painel:'))return erro('Registre cashback no painel autenticado.');
+      const r=pedidoRegistrado(c.pedido,c.registro);
+      if(!r)return erro('Pedido indisponível.');
+      const novo=require('./compras-cashback').atualizar(r,c,agora());
+      if(!novo)return erro('Valor, data ou transição de cashback inválidos.');
+      if(!alterarRegistro(c.pedido,c.registro,atual=>atual===r?novo:null))return erro('O pedido mudou.');
+      return {ok:true,texto:'Cashback registrado para acompanhamento; nenhum lançamento bancário criado.'};
+    }
     if (c.acao === 'acompanharPedidoLoja') {
       if (!origem?.startsWith('painel:') || typeof c.ligado !== 'boolean') return erro('Configure o acompanhamento no painel.');
       const r = pedidoRegistrado(c.pedido, c.registro);
       if (!consultaPermitida(r)) return erro('Pedido indisponível.');
-      if (c.ligado && (!r.leituraLoja || !catalogo.pedidosHabilitados())) {
+      if (c.ligado && !r.leituraLoja) {
         return erro('Consulte o pedido com a credencial da conta compradora antes de ativar.');
       }
-      if (!alterarRegistro(c.pedido, c.registro, (registro) => ({ ...registro, acompanharLoja: c.ligado, falhouLoja: false }))) {
+      if (!alterarRegistro(c.pedido, c.registro, (registro) => ({ ...registro, acompanharLoja: c.ligado, avisarEntregaP3: c.ligado, falhouLoja: false }))) {
         return erro('Pedido indisponível.');
       }
       return { ok: true, texto: c.ligado ? 'Acompanhamento periódico ativado.' : 'Acompanhamento periódico desligado.' };
@@ -477,7 +727,12 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     if (c.acao === 'importar') {
       const nomes = new Set(proximo.itens.map((i) => normalizar(i.nome)));
       const faltando = (extras?.listaEstoque() || []).filter((i) => ['acabou', 'acabando'].includes(i.estado));
-      const novos = faltando.filter((i) => !nomes.has(normalizar(i.nome))).slice(0, LIMITE_ITENS - proximo.itens.length);
+      const novos = [];
+      for(const i of faltando){
+        const nome=normalizar(i.nome);
+        if(!nome||nomes.has(nome)||novos.length>=LIMITE_ITENS-proximo.itens.length)continue;
+        nomes.add(nome);novos.push(i);
+      }
       if (!novos.length) return { ok: true, texto: 'A lista de reposição não trouxe itens novos para o carrinho.' };
       for (const i of novos) proximo.itens.push({ id: ++proximo.seq, nome: limpar(i.nome), qtd: 1, oferta: null });
       texto = novos.length + (novos.length === 1 ? ' item importado da reposição.' : ' itens importados da reposição.');
@@ -630,6 +885,28 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   }
 
   function comandoAoVivo(t, bruto = t, origem = null) {
+    const texto=normalizar(bruto);
+    if(origem&&/^(?:cashback das compras|meu cashback|cashback pendente)$/.test(texto)){
+      const r=require('./compras-cashback').resumo(dados().pedidos,agora());
+      const linhas=r.slice(-8).map(i=>'• '+LOJAS[i.loja].nome+' · '+dinheiro(i.creditado??i.valor)+' · '+(i.vencido?'prazo vencido; conferir':i.situacao.replaceAll('_',' ')));
+      return Promise.resolve(linhas.length?['*Cashback das compras*',...linhas,'Valores registrados para acompanhamento; não são saldo bancário.'].join('\n'):'Nenhum cashback registrado. Confira Casa › Carrinho no painel.');
+    }
+    if(origem&&/^(?:ajuda compras|comandos de compras)$/.test(texto))return Promise.resolve([
+      '*Compras — comandos*','Pesquisar ketchup nas três lojas','Carrinho','Otimizar carrinho','Entregas pendentes','Cashback das compras','Pedidos de compra','Pagamentos do carrinho',
+      'Cupons, alterações externas e checkout: use o painel autenticado. Nenhum pagamento automático.'
+    ].join('\n'));
+    if(origem&&/^(?:entregas das compras|entregas pendentes|acompanhar minhas compras)$/.test(texto)){
+      const r=resumoPosCompra(), linhas=r.entregas.slice(0,8).map(i=>{
+        const estado=i.reembolsoInformado?'reembolso informado; confira o extrato':i.situacaoLoja==='cancelled'?'cancelado pela loja':({shipped:'enviado',delivered:'entregue pela loja',returned:'devolvido'})[i.envio]||i.situacao.replaceAll('_',' ');
+        return '• '+LOJAS[i.loja].nome+' · '+estado+(i.confirmarRecebimento?' — confirme o recebimento no painel':'')+(i.prazo?' · prazo '+i.prazo:'');
+      });
+      return Promise.resolve(linhas.length?['*Entregas pendentes*',...linhas,'Casa › Carrinho: detalhes, recebimento e estoque.'].join('\n'):'Nenhuma entrega pendente registrada.');
+    }
+    if(origem&&/^(?:otimizar carrinho|economizar no carrinho)$/.test(texto)){
+      const r=otimizarCarrinho(origem);
+      return Promise.resolve(r.totalEstimado===null?'Não há custos completos e equivalentes para todos os itens. Confira as ofertas e o frete no painel.':
+        ['*Estimativa do carrinho*',...r.escolhas.slice(0,10).map(i=>'• Item '+i.id+' · '+LOJAS[i.loja].nome+' · '+dinheiro(i.total)),'Total estimado '+dinheiro(r.totalEstimado),r.nota].join('\n'));
+    }
     const termo = interpretarBuscaAoVivo(bruto);
     if (!termo || termo.length < 2 || !origem || !nav) return null;
     const nomeLoja = (k) => LOJAS[k]?.nome || k;
@@ -649,7 +926,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
+  return { carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
 }
 
 module.exports = { criarCompras, interpretarBuscaAoVivo };
