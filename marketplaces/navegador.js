@@ -12,6 +12,7 @@
  */
 const { LOJAS, urlPermitida, detectarBloqueio } = require('./lojas');
 const { extrairOfertas } = require('./extrair');
+const { validarContrato, normalizarLinhas, assinaturaLinhas } = require('./inventario');
 const sessao = require('./sessao');
 const { normalizarOferta, idExterno } = require('../compras-normalizacao');
 
@@ -222,8 +223,8 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
         await new Promise(ok=>setTimeout(ok,400));
         const b=await p.conferir(); if(b) return {loja,bloqueio:b,itens:null};
         const segunda=await p.lerInventario(cfg.inventario,loja);
-        const chave=l=>Array.isArray(l)?JSON.stringify(l.map(x=>JSON.stringify(x)).sort()):null;
-        if(Array.isArray(primeira)&&Array.isArray(segunda)&&chave(primeira)===chave(segunda)) linhas=segunda;
+        const assinatura=assinaturaLinhas(primeira);
+        if(assinatura!==null&&assinatura===assinaturaLinhas(segunda)&&segunda.length===await p.contar(cfg.inventario.linha)) linhas=segunda;
       }
       // Contagem de seletores não é inventário: não concluir que o carrinho está vazio.
       return { loja, bloqueio: null, itens, homologado: cfg.homologado, inventarioConfirmado:Array.isArray(linhas), linhas, link:cfg.carrinho };
@@ -234,8 +235,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
   async function diagnosticarInventario(loja, { spec = null, sinal = null } = {}) {
     const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
     if(!cfg)throw erro('LOJA','Loja desconhecida.');
-    const campos=['linha','vazio','link','vendedor','variante','quantidade','preco'];
-    if(spec!==null&&(!campos.every(k=>typeof spec[k]==='string'&&spec[k].trim()&&spec[k].length<=300)))
+    if(spec!==null&&!validarContrato(spec))
       throw erro('CONTRATO','Contrato candidato incompleto.');
     const resumir=linhas=>{
       if(!Array.isArray(linhas)||linhas.length>50)return null;
@@ -387,25 +387,17 @@ function interfaceDaPagina(pagina) {
           return {linhasAmostradas:Math.min(rows.length,8),candidatos:[...grupos.values()].sort((a,b)=>b.linhas-a.linhas||a.ocorrencias-b.ocorrencias||a.seletor.localeCompare(b.seletor)).slice(0,100)};
         },sel).catch(()=>null),
         lerInventario: async (spec,loja) => {
-          if(!['linha','vazio','link','vendedor','variante','quantidade','preco'].every(k=>typeof spec[k]==='string'&&spec[k]))return null;
+          if(!validarContrato(spec))return null;
           const bruto=await pagina.evaluate(s=>{
             const linhas=[...document.querySelectorAll(s.linha)];
             const vazios=document.querySelectorAll(s.vazio);
             if(!linhas.length)return vazios.length===1?[]:null;
             if(vazios.length||linhas.length>50||linhas.some(e=>linhas.some(o=>o!==e&&e.contains(o))))return null;
-            const unico=(e,sel)=>{const ns=e.querySelectorAll(sel);return ns.length===1?ns[0]:null;};
-            const campo=(e,sel)=>{const n=unico(e,sel);return n?String(n.value??n.textContent??'').trim():null;};
-            return linhas.map(e=>({link:unico(e,s.link)?.href,vendedor:campo(e,s.vendedor),variante:campo(e,s.variante),quantidade:campo(e,s.quantidade),preco:campo(e,s.preco)}));
+            const unico=(e,regra)=>{const sel=typeof regra==='string'?regra:regra.seletor;if(sel===':self')return e;const ns=e.querySelectorAll(sel);return ns.length===1?ns[0]:null;};
+            const campo=(e,regra,link=false)=>{const n=unico(e,regra);if(!n)return null;const atributo=typeof regra==='object'?regra.atributo:null;const v=atributo?n.getAttribute(atributo):link?n.href:(n.value??n.textContent);return typeof v==='string'?v.trim():null;};
+            return linhas.map(e=>({link:campo(e,s.link,true),vendedor:campo(e,s.vendedor),variante:campo(e,s.variante),quantidade:campo(e,s.quantidade),preco:campo(e,s.preco)}));
           },spec).catch(()=>null);
-          if(!Array.isArray(bruto))return null;
-          const linhas=bruto.map(i=>{
-            const id=idExterno(i.link);const qtd=/^\d{1,2}$/.test(i.quantidade||'')?Number(i.quantidade):null;
-            const preco=/^R\$\s*\d{1,3}(?:\.\d{3})*,\d{2}$|^R\$\s*\d+,\d{2}$/.test(i.preco||'')?Math.round(Number(i.preco.replace(/[^\d,]/g,'').replace(',','.'))*100):null;
-            return id?.loja===loja&&i.vendedor&&i.variante&&qtd>0&&preco>0?{id:id.id,vendedor:i.vendedor,variante:i.variante,qtd,preco}:null;
-          });
-          if(!linhas.every(Boolean))return null;
-          const chaves=new Set(linhas.map(i=>JSON.stringify([i.id,i.vendedor,i.variante])));
-          return chaves.size===linhas.length?linhas:null;
+          return normalizarLinhas(loja,bruto,{base:LOJAS[loja].carrinho,precoFormato:spec.precoFormato});
         },
   };
 }
