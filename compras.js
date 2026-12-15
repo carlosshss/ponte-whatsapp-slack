@@ -172,7 +172,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const sessao = id==='google'?null:sessaoLoja(id);
     const temSessao=!!sessao?.ativa;
     const verificacao = (dados().sessoes || {})[id] || null;
-    const est = verificacao?.estado === 'autenticado_verificado' ? 'Sessão verificada' : verificacao ? 'Sessão: ' + String(verificacao.estado).replaceAll('_', ' ') : temSessao ? 'Sessão guardada; login a validar' : api ? 'API configurada' : 'Pesquisa assistida';
+    const est = verificacao?.estado === 'autenticado_verificado' ? 'Sessão verificada' : verificacao ? 'Sessão: ' + String(verificacao.estado).replaceAll('_', ' ') : temSessao ? 'Entrada salva; ainda não conferi se vale' : api ? 'API configurada' : 'Pesquisa assistida';
     return { id, nome: l.nome, estado: est,
       capacidade: id === 'google' ? 'Pesquisa' : pedidos ? 'Catálogo, frete e acompanhamento da conta compradora' :
         api ? 'Catálogo e frete por API' : 'Compra no site da loja', matriz: matrizDaLoja(id, !!api, !!pedidos, temSessao, !!nav), sessaoNavegador: sessao?{ativa:temSessao,salvoEm:sessao.salvoEm||null,motivo:sessao.motivo||null}:null, verificacao };
