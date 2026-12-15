@@ -93,7 +93,7 @@ function lerPedidoNatural(texto, agora = new Date(), nomes = []) {
   return { acao, data, hora: hh, servico, barbeiro, parte: pt ? pt[1] : null };
 }
 
-function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado = () => {}, whatsapp = null, log = () => {}, perguntar = null }) {
+function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado = () => {}, whatsapp = null, log = () => {}, perguntar = null, agenda = null }) {
   const canal = new AsyncLocalStorage(); // pedido feito no grupo Meu: as enquetes saem lá, e não no número de avisos
   const perguntaAqui = () => canal.getStore() || perguntar;
   const ARQ = path.join(base, 'barbeiro-sessao.json');
@@ -332,6 +332,7 @@ function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado =
     const x = await valorFinal(livre, servico.id);
     if (p.precoCentavos === undefined ? x.bloqueio : x.precoCentavos !== p.precoCentavos) return fluxo(p); // o preço mudou (ou o plano não cobre): pergunta de novo
     const r = await marcar({ ...x, servicoId: servico.id });
+    sincronizarAgenda().catch((e) => log('! corte → agenda: ' + e.message)); // o que o robô marcou entra na agenda sozinho
     return '✅ Marcado: ' + servico.nome + ', ' + diaCurto(p.data) + ' às ' + x.hora + ' com ' + x.barbeiro + ' (' + valorEscrito(x) + ').' + (x.precoCentavos ? '\nVocê paga na barbearia ou, se quiser adiantar, aqui: ' + BASE + '/c/pagar-horario/' + r.id : '');
   }
 
@@ -438,11 +439,38 @@ function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado =
     return marcarConferindo({ data, hora, servicoId: servico.id, barbeiroId: x.barbeiroId });
   }
 
+  /**
+   * Todo horário futuro do site entra uma vez só na agenda do painel e no Google Agenda (com aviso 2 h antes);
+   * se foi cancelado, sai de lá. Roda ao marcar, ao cancelar, de hora em hora e ao ligar.
+   */
+  async function sincronizarAgenda() {
+    if (!agenda) return { novos: 0, removidos: 0 };
+    const ag = await agendamentos();
+    const futuros = (ag.proximos || []).filter((a) => a && a.id && new Date(a.inicio) > new Date());
+    const C = corteDe(); C.naAgenda = C.naAgenda || {};
+    let novos = 0, removidos = 0;
+    for (const a of futuros) {
+      const chave = 'barbearia:' + a.id;
+      if (C.naAgenda[chave]) continue;
+      const quem = a.barbeiro && a.barbeiro.nome ? primeiroNome(a.barbeiro.nome) : '';
+      const nomeServico = (a.servico && (a.servico.nome || (typeof a.servico === 'string' ? a.servico : ''))) || 'Corte de cabelo';
+      const r = await agenda.agendar({ chave, texto: nomeServico + ' na Black Barber' + (quem ? ' com ' + quem : ''), inicio: a.inicio, antes: 120 });
+      if (r) { C.naAgenda[chave] = { inicio: new Date(a.inicio).toISOString(), em: Date.now() }; novos += 1; salvarEstado(); }
+    }
+    const vivos = new Set(futuros.map((a) => 'barbearia:' + a.id));
+    for (const [chave, v] of Object.entries(C.naAgenda)) {
+      if (vivos.has(chave) || !v.inicio || new Date(v.inicio) <= new Date()) continue; // já passou: fica no histórico
+      await agenda.remover(chave); delete C.naAgenda[chave]; removidos += 1; salvarEstado();
+    }
+    return { novos, removidos };
+  }
+
   async function cancelarProximo() {
     const ag = await agendamentos();
     const prox = (ag.proximos || []).filter((a) => new Date(a.inicio) > new Date())[0];
     if (!prox) return 'Não há agendamento futuro para cancelar.';
     await cancelar(prox.id);
+    sincronizarAgenda().catch((e) => log('! corte → agenda: ' + e.message));
     return '🗑️ Cancelei ' + quando(prox.inicio) + '.';
   }
 
@@ -586,7 +614,7 @@ function criarBarbeiro({ base = __dirname, cfg = {}, estado = {}, salvarEstado =
     return null;
   }
 
-  return { entrar, servicos, agendamentos, disponibilidade, marcar, cancelar, telefone, CHAT_BLACK, comando, tocar: tocarEm, pedirDoGrupo, pedir: fluxo, resumo, rotinaDiaria, lembrete, rotina };
+  return { entrar, servicos, agendamentos, disponibilidade, marcar, cancelar, telefone, CHAT_BLACK, comando, tocar: tocarEm, pedirDoGrupo, pedir: fluxo, resumo, rotinaDiaria, sincronizarAgenda, lembrete, rotina };
 }
 
 

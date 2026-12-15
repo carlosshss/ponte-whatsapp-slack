@@ -532,6 +532,25 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     return criarLembrete(assunto, q);
   }
 
+  /** Compromisso que nasce fora (ex.: corte marcado no Black Barber): entra na agenda do painel e no Google Agenda, com aviso antes. Idempotente pela chave. */
+  async function agendarExterno({ chave, texto, inicio, antes = 120 }) {
+    const ja = C.itens.find((it) => it.chaveExterna === chave);
+    if (ja) return { id: ja.id, novo: false };
+    const d = new Date(inicio);
+    if (!chave || !texto || !Number.isFinite(d.getTime()) || d.getTime() <= relogio()) return null;
+    const antes0 = new Set(C.itens.map((it) => it.id));
+    const msg = await criarLembrete(String(texto).slice(0, 120), { data: d, temHora: true, relativo: false, antes });
+    const it = C.itens.find((x) => !antes0.has(x.id));
+    if (!it) return null;
+    it.chaveExterna = chave; salvarEstado();
+    return { id: it.id, novo: true, msg };
+  }
+  /** Cancelou lá fora: tira da agenda do painel e do Google. */
+  async function removerExterno(chave) {
+    const it = C.itens.find((x) => x.chaveExterna === chave);
+    return it ? comando('apaga ' + it.id) : null;
+  }
+
   function agendaPainel() {
     return C.itens.filter((it) => Number.isFinite(new Date(it.quando).getTime()))
       .map((it) => {
@@ -684,7 +703,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     if (C.itens.some((x) => x.chave === chave)) return null;
     return novo({ tipo: 'prazo', quando: quandoISO, texto: nome, chave });
   }
-  return { tique, tiqueResumo, comando, resumo, naoPerturbe, adicionarPrazo, tocar, aberto, pedido, marcados, lembreteNatural, agendaPainel, silencioPainel, acaoPainel, agendamento,
+  return { agendarExterno, removerExterno, tique, tiqueResumo, comando, resumo, naoPerturbe, adicionarPrazo, tocar, aberto, pedido, marcados, lembreteNatural, agendaPainel, silencioPainel, acaoPainel, agendamento,
     vigente: (id, versao) => { const it = lembretePorId(id); return !!it && revisao(it) === versao; } };
 }
 

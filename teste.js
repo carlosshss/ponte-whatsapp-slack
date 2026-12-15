@@ -8912,3 +8912,35 @@ test('painel T-0130: acentos na exibição, nome cortado do banco, categoria "re
   assert.match(app, /Nem todo banco aparece como barra/);
   assert.match(fs.readFileSync(path.join(__dirname, 'melhorias.js'), 'utf8'), /item\.resumo = 'Não mudou nenhum arquivo'/);
 });
+
+test('corte marcado no site entra sozinho na agenda e no Google, sem duplicar, e sai se cancelado', async () => {
+  const eventos = [], apagados = [];
+  const x = lembretesDeTeste(new Date(2027, 2, 9, 9, 0), { criarEvento: async (e) => { eventos.push(e); return { id: 'g' + eventos.length, link: 'l' }; }, apagarEvento: async (id) => { apagados.push(id); } });
+  const inicio = new Date(2027, 2, 12, 12, 40).toISOString();
+  const r1 = await x.c.agendarExterno({ chave: 'barbearia:a1', texto: 'Corte de cabelo na Black Barber com Fauli', inicio, antes: 120 });
+  assert.equal(r1.novo, true); assert.equal(eventos.length, 1); assert.match(eventos[0].titulo, /Corte de cabelo/);
+  const r2 = await x.c.agendarExterno({ chave: 'barbearia:a1', texto: 'Corte', inicio });
+  assert.equal(r2.novo, false); assert.equal(eventos.length, 1, 'não duplica');
+  assert.equal(x.itens().filter((i) => i.chaveExterna === 'barbearia:a1').length, 1);
+  assert.match(await x.c.removerExterno('barbearia:a1'), /Removido/); assert.deepEqual(apagados, ['g1']);
+  assert.equal(await x.c.agendarExterno({ chave: 'b', texto: 'x', inicio: new Date(2027, 2, 1).toISOString() }), null, 'passado não entra');
+});
+
+test('barbeiro.sincronizarAgenda: marcado entra uma vez, cancelado sai', async () => {
+  const { criarBarbeiro } = require('./barbeiro'); const fs = require('fs'), path = require('path'), os = require('os');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-barb4-'));
+  fs.writeFileSync(path.join(base, 'barbeiro-sessao.json'), JSON.stringify({ cookie: 'x', em: Date.now() }));
+  const chamadas = []; const estado = {};
+  let proximos = [{ id: 'ag1', inicio: new Date(Date.now() + 3 * 86400000).toISOString(), barbeiro: { nome: 'Fauli Silva' }, servico: { nome: 'Corte de cabelo' } }];
+  const b = criarBarbeiro({ base, cfg: {}, estado, salvarEstado() {}, log() {}, agenda: { agendar: async (a) => { chamadas.push(['+', a]); return { novo: true }; }, remover: async (c) => { chamadas.push(['-', c]); } } });
+  const fetchReal = global.fetch;
+  global.fetch = async (url) => ({ ok: true, status: 200, text: async () => JSON.stringify({ proximos }) });
+  try {
+    assert.deepEqual(await b.sincronizarAgenda(), { novos: 1, removidos: 0 });
+    assert.equal(chamadas[0][1].chave, 'barbearia:ag1'); assert.match(chamadas[0][1].texto, /Corte de cabelo.*Fauli/);
+    assert.deepEqual(await b.sincronizarAgenda(), { novos: 0, removidos: 0 }, 'segunda vez não repete');
+    proximos = [];
+    assert.deepEqual(await b.sincronizarAgenda(), { novos: 0, removidos: 1 });
+    assert.deepEqual(chamadas[1], ['-', 'barbearia:ag1']);
+  } finally { global.fetch = fetchReal; }
+});

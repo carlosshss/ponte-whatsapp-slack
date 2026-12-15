@@ -2776,6 +2776,7 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
     },
   });
   barbeiro = require('./barbeiro').criarBarbeiro({
+    agenda: { agendar: (a) => (compromissos ? compromissos.agendarExterno(a) : null), remover: (c) => (compromissos ? compromissos.removerExterno(c) : null) },
     base: BASE, cfg, estado, salvarEstado, log,
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), // toque em vez de digitar
     whatsapp: {
@@ -2786,9 +2787,12 @@ process.on('unhandledRejection', (e) => log(`! ${e && e.message ? e.message : e}
       },
     },
   });
+  // O que está marcado no site do corte entra na agenda (painel + Google) ao ligar e de hora em hora.
+  setTimeout(() => { if (barbeiro) barbeiro.sincronizarAgenda().catch((e) => log('! corte → agenda: ' + e.message)); }, 120000);
   // Rotina do corte: de hora em hora confere se venceu e tenta marcar.
   setInterval(() => {
     if (!waPronto || !barbeiro) return;
+    barbeiro.sincronizarAgenda().catch((e) => log('! corte → agenda: ' + e.message));
     barbeiro.rotinaDiaria()
       .then((t) => { if (t) return avisos.enviar(t, 'prazos'); return barbeiro.lembrete().then((l) => (l ? avisos.enviar(l, 'prazos') : null)); })
       .catch((e) => log('! corte rotina: ' + e.message));
