@@ -318,7 +318,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
        !require('./marketplaces/lojas').LOJAS[loja].homologado||sincronizando.has(loja)||
        ['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))
        return {ok:false,texto:'Sincronização indisponível. Refaça a conferência ou verifique o resultado anterior na loja.'};
-    planosExternos.delete(chave);sincronizando.add(loja);
+    planosExternos.delete(chave);sincronizando.add(loja);invalidarCestasLoja(loja);
     try {
       return await sincronizacao.executar({pedido:p,loja,escopo,nav,
         autorizado:()=>origemValida()&&revisaoParaSincronizar(id,origem,loja)===p,
@@ -351,7 +351,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const chave=origem+':'+loja,p=planosEdicao.get(chave);
     if(!origem?.startsWith('painel:')||!p||p.expira<=agora()||p.plano.escopo!==escopo||!origemValida()||!edicaoDisponivel(loja)||sincronizando.has(loja)||
        ['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))return {ok:false,texto:'Plano vencido ou operação pendente. Consulte novamente.'};
-    planosEdicao.delete(chave);sincronizando.add(loja);
+    planosEdicao.delete(chave);sincronizando.add(loja);invalidarCestasLoja(loja);
     try{
       return await sincronizacao.executarEdicao({loja,plano:p.plano,nav,autorizado:()=>origemValida()&&p.expira>agora(),
         persistir:r=>{const atual=dados();salvar({...atual,sincronizacoesExternas:{...atual.sincronizacoesExternas,[loja]:{...r,em:agora()}}});}});
@@ -423,7 +423,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   async function executarCupom(loja,origem,escopo,origemValida=()=>false){
     const k=origem+':'+loja,p=planosCupom.get(k),cfg=require('./marketplaces/lojas').LOJAS[loja];
     if(!p||p.escopo!==escopo||p.expira<=agora()||!origemValida()||!cfg?.homologado||cfg.cuponsHomologados!==true||sincronizando.has(loja)||['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao))return {ok:false,texto:'Plano vencido ou operação pendente.'};
-    planosCupom.delete(k);sincronizando.add(loja);
+    planosCupom.delete(k);sincronizando.add(loja);invalidarCestasLoja(loja);
     const alvo=p.linhas.map(i=>[JSON.stringify([i.id,i.vendedor,i.variante]),i]).sort(([a],[b])=>a.localeCompare(b));
     const persistir=(situacao,extra={})=>{const a=dados();salvar({...a,sincronizacoesExternas:{...a.sincronizacoesExternas,[loja]:{operacao:'cupom',escopo,antes:alvo,alvo,codigo:p.codigo,resumoAntes:p.antes,situacao,em:agora(),...extra}}});};
     try{
@@ -442,16 +442,17 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   // Cotações de cestas reais, sem modificar carrinhos de nenhuma loja.
   const cestasP3=new Map();
+  function invalidarCestasLoja(loja){for(const sessao of cestasP3.values())sessao.cotacoes.delete(loja);}
   async function compararCestaExterna(loja,origem,cep){
     const cesta=require('./compras-cestas'),codigo=require('./marketplaces/condicoes').cepValido(cep);
     const atual=dados(),escopo=cesta.escopoCesta(atual.itens,codigo);
-    if(!origem?.startsWith('painel:')||!['amazon','mercadoLivre','shopee'].includes(loja)||!escopo||!nav?.lerCondicoesCarrinho||inspecoes.has(origem)||inspecoes.size>=3)
+    if(!origem?.startsWith('painel:')||!['amazon','mercadoLivre','shopee'].includes(loja)||!escopo||!nav?.lerCondicoesCarrinho||sincronizando.has(loja)||['executando','indeterminado'].includes(dados().sincronizacoesExternas?.[loja]?.situacao)||inspecoes.has(origem)||inspecoes.size>=3)
       return {ok:false,texto:'Informe o CEP e selecione ofertas no carrinho antes de comparar.'};
     inspecoes.add(origem);
     try{
       const r=await nav.lerCondicoesCarrinho(loja,{cep:codigo,paraComparacao:true});
       const novo=dados();
-      if(novo.revisao!==atual.revisao||cesta.escopoCesta(novo.itens,codigo)!==escopo)return {ok:false,texto:'O carrinho mudou durante a consulta.'};
+      if(sincronizando.has(loja)||['executando','indeterminado'].includes(novo.sincronizacoesExternas?.[loja]?.situacao)||novo.revisao!==atual.revisao||cesta.escopoCesta(novo.itens,codigo)!==escopo)return {ok:false,texto:'O carrinho mudou durante a consulta.'};
       const itensCotados=r?.homologado===true&&r.destinoConfirmado===true?cesta.subconjunto(atual.itens,r.linhas,loja,ofertasDaOrigem(origem).filter(o=>recente(o))):null;
       const equivalente=!!itensCotados&&itensCotados.length===atual.itens.length;
       for(const [k,v] of cestasP3)if(v.expira<=agora())cestasP3.delete(k);
