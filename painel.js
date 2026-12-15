@@ -627,6 +627,17 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       const r = conexao.atualizar(c);
       return json(res, r.ok ? 200 : r.status, r.ok ? r : { erro: r.texto });
     }
+    if(url.pathname==='/api/compras/oferta-viva'&&req.method==='POST'){
+      if(!compras?.conferirOfertaAoVivo)return json(res,503,{erro:'Compras indisponíveis.'});
+      if(req.headers['x-csrf']!==s.csrf)return json(res,403,{erro:'token inválido'});
+      let c;try{c=await lerCorpo(req,1024);}catch{return json(res,400,{erro:'Consulta inválida.'});}
+      if(!/^[a-f0-9]{24}$/.test(c?.id||''))return json(res,400,{erro:'Oferta inválida.'});
+      try{
+        const r=await compras.conferirOfertaAoVivo(c.id,'painel:'+s.id);
+        if(sessaoDe(req,lerSenha())?.id!==s.id)return json(res,401,{erro:'Sua sessão expirou.'});
+        return json(res,r.ok?200:409,r.ok?r:{erro:r.texto});
+      }catch{return json(res,503,{erro:'Não consegui conferir a oferta.'});}
+    }
     if (url.pathname === '/api/compras/oferta' && req.method === 'GET') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
       const id = url.searchParams.get('id');
