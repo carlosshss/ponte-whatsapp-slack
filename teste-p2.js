@@ -1228,3 +1228,11 @@ test('contas: conferência de meses anteriores marca só o mês pedido e dá par
   c.marcar(1, false);
   assert.equal(estado.contas.lanc[0].pago, false);
 });
+
+test('contas: editar valor e data de um mês antigo', () => {
+  const estado = { contas: { seq: 1, lanc: [{ n: 1, tipo: 'despesa', nome: 'Lixo', valor: 60, data: '2026-09-11', pago: false }], fin: {}, noCartao: [] } };
+  const c = require('./contas').criarContas({ estado, salvarEstado() {} });
+  assert.equal(c.editar(1, { valor: '0', data: '2026-09-11' }).ok, false);
+  assert.equal(c.editar(1, { valor: '75,5', data: '2026-09-15' }).ok, true);
+  assert.deepEqual([estado.contas.lanc[0].valor, estado.contas.lanc[0].data], [75.5, '2026-09-15']);
+});

@@ -681,9 +681,9 @@ function conferirMeses(c) {
     el('div', { class: 'botoes' }, meses.map((m) => el('button', { type: 'button', class: m === mes ? 'on' : 'bt', 'aria-pressed': String(m === mes), 'data-foco': 'conf-' + m, onclick: () => { rascunhos.set('conf-mes', m); desenhar(); } }, maiuscula(nomeMes(m))))),
     el('p', { class: 'suave' }, abertas.length ? quantidade(abertas.length, 'conta sem marcar como paga.', 'contas sem marcar como pagas.') : 'Tudo marcado neste mês.'),
     abertas.length > 1 ? el('div', { class: 'botoes' }, botao('Marcar todas como pagas', { acao: 'quitarMes', mes }, { pergunta: 'Marcar as ' + abertas.length + ' contas de ' + nomeMes(mes) + ' como pagas?' })) : null,
-    lista(itens.map((l) => el('div', { class: 'conta-com-acoes' },
+    [['Contas', 'despesa'], ['Entradas (dinheiro que você recebe)', 'entrada']].map(([nome, tipo]) => !itens.some((l) => l.tipo === tipo) ? null : el('div', {}, el('h3', {}, nome), lista(itens.filter((l) => l.tipo === tipo).map((l) => el('div', { class: 'conta-com-acoes' },
       linkConta(l, l.tipo === 'entrada' ? l.valor : -l.valor, 'dia ' + diaMes(l.data) + ' · ' + (l.pago ? (l.tipo === 'entrada' ? 'recebida' : 'paga') : 'em aberto')),
-      botao(l.pago ? 'Desfazer' : l.tipo === 'entrada' ? 'Recebi' : 'Paguei', { acao: l.pago ? 'naoPagar' : 'pagar', id: l.n }, { classe: l.pago ? 'leve' : 'on', rotuloLongo: (l.pago ? 'Desfazer ' : 'Marcar ') + l.nome })))));
+      botao(l.pago ? 'Desfazer' : l.tipo === 'entrada' ? 'Recebi' : 'Paguei', { acao: l.pago ? 'naoPagar' : 'pagar', id: l.n }, { classe: l.pago ? 'leve' : 'on', rotuloLongo: (l.pago ? 'Desfazer ' : 'Marcar ') + l.nome })))))));
 }
 function abaDinheiro(d) {
   const c = d.dia && d.dia.contas, o = [el('h1', {}, 'Dinheiro'), el('p', { class: 'suave' }, maiuscula(nomeMes(d.resumo.mes)))];
@@ -3169,10 +3169,20 @@ function gastoSelecionado(id) {
     secao('gastos', 'Lançamento', corpo)];
 }
 
+function editarConta(i) {
+  const valor = campo('conta-valor-' + i.n, 'input', { type: 'number', min: '0.01', step: '0.01', 'aria-label': 'Valor' });
+  const data = campo('conta-data-' + i.n, 'input', { type: 'date', 'aria-label': 'Vencimento' });
+  if (!rascunhos.has('conta-valor-' + i.n)) valor.value = String(i.valor ?? '');
+  if (!rascunhos.has('conta-data-' + i.n)) data.value = i.data || '';
+  return el('div', { class: 'cartao' }, el('h3', {}, 'Corrigir'), el('div', { class: 'campos' }, el('label', {}, 'Valor (R$)', valor), el('label', {}, 'Vencimento', data)),
+    el('div', { class: 'botoes' }, botao('Salvar', () => ({ acao: 'editarConta', id: i.n, valor: valor.value, data: data.value }), { classe: 'on', chave: 'conta-salvar-' + i.n }),
+      botao('Apagar', { acao: 'apagarConta', id: i.n }, { classe: 'leve', chave: 'conta-apagar-' + i.n, pergunta: 'Apagar ' + i.nome + '? Só esta ocorrência, se ainda não estiver paga.' })));
+}
 function contaSelecionada(d, id) {
   const c = d.dia?.contas;
   const conjuntos = [[c?.aPagar, 'Em aberto', 'Paguei', 'pagar'], [c?.aReceber, 'A receber', 'Recebi', 'pagar'],
-    [c?.feitas, 'Registrada', 'Desfazer baixa', 'naoPagar'], [c?.proximo?.contas, 'Próximo mês'], [d.dia?.projecao?.contas, 'Prevista']];
+    [c?.feitas, 'Registrada', 'Desfazer baixa', 'naoPagar'], [(c?.anteriores || []).flatMap((a) => a.itens).filter((x) => !x.pago), 'Em aberto', 'Paguei', 'pagar'],
+    [(c?.anteriores || []).flatMap((a) => a.itens).filter((x) => x.pago), 'Paga', 'Desfazer baixa', 'naoPagar'], [c?.proximo?.contas, 'Próximo mês'], [d.dia?.projecao?.contas, 'Prevista']];
   const corpo = [];
   for (const [itens, situacao, rotulo, acao] of conjuntos) {
     const i = itens?.find((l) => String(l.n) === id);
@@ -3186,6 +3196,7 @@ function contaSelecionada(d, id) {
       el('p',{class:'suave'},'Origem do valor: '+(ORIGEM_CONTA[i.origem]||'Não identificada')),
       el('p',{},'Recorrência: '+rotuloRecorrencia(r)+(r?.modo==='parcelada'?' · '+r.parcelaNumero+' de '+r.parcelaTotal:'')),
       acao ? botao(rotulo, { acao, id: i.n }, { classe: 'on' }) : null));
+    if ((!integrada || String(i.data).slice(0, 7) < d.resumo.mes) && situacao !== 'Prevista' && situacao !== 'Próximo mês') corpo.push(editarConta(i));
     if (!entrada && r) {
       if (integrada) corpo.push(el('div',{class:'cartao'},el('h3',{},'Conta integrada'),el('p',{class:'suave'},'A recorrência é automática. O valor pode ser estimado até a fatura chegar. Não pode ser excluída nem desativada manualmente.')));
       else {

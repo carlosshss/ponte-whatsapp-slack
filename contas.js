@@ -673,6 +673,16 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     gerarFixos(hoje); salvarEstado();
     return {ok:true,texto:ativo ? (modo==='parcelada' ? 'Parcelamento configurado.' : 'Conta repetirá todo mês até você encerrar.') : 'Recorrência encerrada. Histórico e a conta selecionada preservados; previsões futuras retiradas.'};
   }
+  /** Corrige valor e vencimento de um lançamento manual pelo painel (inclusive de mês que já passou). */
+  function editar(n, { valor, data } = {}) {
+    const l = achar(n); if (!l) return { ok: false, texto: 'Conta não encontrada.' };
+    if (integracaoDe(l) && l.data.slice(0, 7) >= diaISO(new Date()).slice(0, 7)) return { ok: false, texto: 'Conta integrada: o valor e a data vêm da fatura.' };
+    const v = Number(String(valor ?? '').replace(',', '.'));
+    if (!(v > 0 && v < 1e7)) return { ok: false, texto: 'Informe um valor maior que zero.' };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(data)) || !Number.isFinite(Date.parse(data))) return { ok: false, texto: 'Data inválida.' };
+    l.valor = Math.round(v * 100) / 100; l.data = data; salvarEstado();
+    return { ok: true, texto: l.nome + ' atualizada.' };
+  }
   function apagarLancamento(n) {
     const l=achar(n); if (!l) return {ok:false,texto:'Conta não encontrada.'};
     if (integracaoDe(l)) return {ok:false,texto:'Conta integrada: não pode ser apagada manualmente.'};
@@ -766,7 +776,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     return null;
   }
 
-  return { quitarMes, configurarRecorrencia, apagarLancamento, registrarIntegrada, doPainel, contasEmAberto, projecao, textoProjecao, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
+  return { editar, quitarMes, configurarRecorrencia, apagarLancamento, registrarIntegrada, doPainel, contasEmAberto, projecao, textoProjecao, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
 }
 
 module.exports = { criarContas, lerFaturaCelesc };

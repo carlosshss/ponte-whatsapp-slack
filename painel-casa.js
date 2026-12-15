@@ -180,6 +180,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       case 'quitarMes': { const k = contas ? contas.quitarMes(c.mes) : 0; return { ok: true, texto: k ? `Marquei ${k} conta(s) como paga(s).` : 'Não havia conta em aberto nesse mês.' }; }
       case 'novaConta': return contas ? contas.nova({ tipo: c.tipo, nome, valor: c.valor, dia: c.dia, repete: c.repete === true }) : r('');
       case 'apagarConta': return contas ? contas.apagarLancamento(id) : r('');
+      case 'editarConta': return contas ? contas.editar(id, c) : r('');
       case 'recorrenciaConta': return contas ? contas.configurarRecorrencia(id, c.modo, c.numero, c.total) : r('');
       case 'pedirConta': {
         if (!busca) return r('');
