@@ -1256,3 +1256,21 @@ test('documentos: o painel só entrega o original guardado, por identificador co
   assert.equal(cat.abrirOriginal('x'), null);
   fs.rmSync(base, { recursive: true, force: true });
 });
+
+test('P3 R11: busca ao vivo pelo WhatsApp entende o pedido em linguagem natural e consulta as três lojas', async () => {
+  const { criarCompras, interpretarBuscaAoVivo } = require('./compras');
+  assert.equal(interpretarBuscaAoVivo('Pesquisa ketchup Heinz nas três lojas e me diz onde compensa comprar.'), 'ketchup Heinz');
+  assert.equal(interpretarBuscaAoVivo('pesquisar ao vivo café'), 'cafe');
+  assert.equal(interpretarBuscaAoVivo('pesquisar nas lojas café'), null);
+  const chamadas = [];
+  const nav = { async pesquisar(loja) { chamadas.push(loja); return loja === 'amazon'
+    ? { loja, bloqueio: null, ofertas: [{ loja, titulo: 'Ketchup Heinz 397g', preco: 1290, link: 'https://www.amazon.com.br/dp/B0TESTE123', disponivel: true }] }
+    : { loja, bloqueio: null, ofertas: [] }; } };
+  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav });
+  const texto = await c.comandoAoVivo('x', 'Pesquisa ketchup Heinz nas três lojas e me diz onde compensa comprar.', 'meu:teste');
+  assert.match(texto, /Pesquisa ao vivo — ketchup Heinz/);
+  assert.match(texto, /Ketchup Heinz 397g/);
+  assert.match(texto, /12,90/);
+  assert.equal(chamadas.sort().join(','), 'amazon,mercadoLivre,shopee');
+  assert.equal(await c.comandoAoVivo('x', 'Pesquisa ketchup Heinz nas três lojas', null), null, 'sem origem não abre navegador');
+});

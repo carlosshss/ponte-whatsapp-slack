@@ -408,6 +408,8 @@ async function comandoGrupoReal(t, bruto, origemPesquisa = null) {
   if (doEmail) return doEmail;
   const consultaPeriodo = consultaWhatsApp(orig, origemPesquisa);
   if (consultaPeriodo) return consultaPeriodo;
+  const compraViva = compras ? compras.comandoAoVivo(t, bruto, origemPesquisa) : null;
+  if (compraViva) return await compraViva;
   // frase do dia a dia ("quanto gastei esse mês?", "como estão as melhorias?") vira o comando de verdade (intencoes.js)
   const via = require('./intencoes').traduzir(orig);
   const guias = require('./guias-whatsapp');
@@ -1852,6 +1854,7 @@ async function iniciarSlack() {
     agendamento: (texto, origem) => compromissos?.agendamento(texto, origem),
     lembreteNatural: (texto) => compromissos?.lembreteNatural(texto),
     comandoCompras: (texto, origem) => compras?.comando(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), texto, origem),
+    comandoComprasAoVivo: (texto, origem) => compras?.comandoAoVivo(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), texto, origem),
     melhoriasAbertas: () => (melhorias ? melhorias.abertas() : []),
     aoVotarNoGrupo: async (opcao, perguntarNoGrupo, {revisaoId = null} = {}) => {
       if (revisaoId) return melhorias ? melhorias.tocar(opcao, {revisaoId}) : null;
