@@ -495,7 +495,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
       recibos.vincular(registrarEntrega(situacao, tipos, ePrivado, n, extra), id, alvo);
       if (r === 'desconhecido') log('! avisos: resultado do envio desconhecido; confira a conversa');
       return r === 'desconhecido' ? false : r;
-    } catch (e) { entregas.falhas++; registrarEntrega('falhas', tipos, ePrivado, n); throw e; }
+    } catch (e) { entregas.falhas++; registrarEntrega('falhas', tipos, ePrivado, n, textoDoCartao(t)); throw e; }
   }
 
   const filaSilencio = require('./avisos-adiados').criarAvisosAdiados({
@@ -522,7 +522,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     const entregarAgora = (t, l, n) => {
       if (tipo && A.tipos[tipo] === false) {
         entregas.mudo++;
-        registrarEntrega('mudo', [tipo], ePrivado, n);
+        registrarEntrega('mudo', [tipo], ePrivado, n, textoDoCartao(t));
         return 'mudo';
       }
       if (adiavel && silencio()) {

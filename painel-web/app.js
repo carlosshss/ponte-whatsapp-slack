@@ -30,9 +30,9 @@ const DESTINOS = {
 const NOMES_SECOES = {
   atalhos:'Atalhos', pendencias:'Pendências', agenda:'Agenda', tarefas:'Central de tarefas', documentos:'Documentos', conversas:'Atendimentos',
   resumo:'Visão geral', projecao:'Próximo mês', contas:'Contas', cartoes:'Cartões', gastos:'Gastos', extrato:'Extrato consolidado', banco:'Banco', financiamentos:'Financiamentos',
-  lista:'Lista de compras', faturas:'Faturas da casa', estoque:'Estoque', precos:'Preços online', ofertas:'Ofertas locais', compras:'Histórico de compras',
+  lista:'Lista de compras', faturas:'Faturas da casa', estoque:'Estoque', precos:'Preços online', ofertas:'Ofertas locais', compras:'Compras',
   carrinho:'Carrinho', encomendas:'Encomendas', 'bem-estar':'Bem-estar', 'em-andamento':'Em andamento', historico:'Histórico', 'novo-pedido':'Novo pedido',
-  claude:'Claude', codex:'Codex', deepseek:'DeepSeek', geral:'Visão geral', conexao:'Visão geral', preferencias:'Preferências', diagnostico:'Diagnóstico',
+  claude:'Claude', codex:'Codex', deepseek:'DeepSeek', geral:'Visão geral', conexao:'Visão geral', preferencias:'Avisos', diagnostico:'Diagnóstico',
   desempenho:'Desempenho', notificacoes:'Notificações', integracoes:'Integrações', auditoria:'Auditoria', memoria:'Memória', autorizacoes:'Autorizações',
 };
 function caminhoPainel(aba, parte, id) {
@@ -1130,7 +1130,7 @@ function abaCasa(d, parte, id) {
   const grupo = ['ofertas', 'precos'].includes(pagina) ? 'ofertas' : ['compras', 'carrinho', 'encomendas'].includes(pagina) ? 'compras' : 'estoque';
   const nav = subsecoes('casa', grupo, [['estoque', 'Lista e estoque', estoque.filter(estoqueEmFalta).length], ['ofertas', 'Ofertas'], ['compras', 'Compras']]);
   nav.classList.add('casa-nav');
-  const o = [cabecalho('Casa','Estoque, reposição, contas domésticas e compras.'), nav];
+  const o = [cabecalho('Casa','Lista, estoque, ofertas e compras da casa.'), nav];
   const encomendas = () => {
     const itens = (d.encomendas || []).filter((i) => !id || pagina !== 'encomendas' || String(i.id) === id);
     return secao('encomendas', 'Encomendas', id && pagina === 'encomendas' ? atalho('casa/encomendas', 'Todas as encomendas') : null,
@@ -1146,8 +1146,10 @@ function abaCasa(d, parte, id) {
     return [...o, abaCarrinho(id), encomendas(), comprasRegistradas(d.maisCompra || [])];
   }
   if (!d.dia) return [...o,vazio('Os dados domésticos não estão disponíveis nesta leitura. Não interprete isso como estoque vazio ou ausência de contas.')];
-  if (pagina === 'ofertas') return [...o, el('div', { class: 'botoes' }, atalho('casa/precos', 'Preços online', 'bt')), ofertasDaCasa(local, avisosDeCasa(d))];
-  if (pagina === 'precos') return [...o, precosDaCasa(estoque, precos, avisosDeCasa(d))];
+  if (grupo === 'ofertas') {
+    const blocos = [ofertasDaCasa(local, avisosDeCasa(d)), precosDaCasa(estoque, precos, null)];
+    return [...o, ...(pagina === 'precos' ? blocos.reverse() : blocos)];
+  }
   if (pagina === 'faturas') return [...o, faturasDaCasa(casa)];
   // #casa/lista abre já filtrada para repor; #casa/estoque mostra tudo
   if (rascunhos.get('casa-pagina') !== pagina) {
@@ -1269,8 +1271,9 @@ let cotacaoCompras = null, requisicaoCompras = null, sugestoesCompras = null;
 let leituraCarrinhoExterno = null;
 let planoSincronizacao = null;
 
+const telaDoCarrinho = () => { const [aba, parte] = destinoAtual(); return aba === 'casa' && (parte === 'compras' || parte === 'carrinho'); };
 function recarregarTelaCompras() {
-  if (D && csrf && destinoAtual().slice(0, 2).join('/') === 'casa/carrinho') desenhar();
+  if (D && csrf && telaDoCarrinho()) desenhar();
 }
 function carregarCompras() {
   const id = destinoAtual()[2];
@@ -2098,7 +2101,7 @@ function preferenciasRobo(d) {
   const grupo = (titulo, opcoes, texto, rota, nomes, rodape) => opcoes.length ? el('div', { class: 'robo-preferencias-grupo' },
     el('div', { class: 'linha' }, el('h3', {}, titulo), el('span', { class: 'suave' }, opcoes.filter((a) => a.ligado).length + ' de ' + opcoes.length + ' ativados')),
     el('p', { class: 'suave' }, texto), lista(opcoes.map((a) => preferencia(a, rota, nomes?.[a.chave]))), rodape) : null;
-  return secao('preferencias', 'Preferências', el('div', { class: 'robo-preferencias-grade' },
+  return secao('preferencias', 'Avisos', el('div', { class: 'robo-preferencias-grade' },
     grupo('Mensagens no chat', d.opcoes, 'Escolha quais detalhes aparecem nas respostas e nos avisos de andamento.', '/api/opcoes', NOMES_CHAT),
     grupo('Avisos que você recebe', d.avisos, 'Os lembretes que você pede sempre chegam.', '/api/avisos', null,
       dobra('avisos-em-lote', 'Alterar todos os tipos de aviso', el('div', { class: 'botoes' },
@@ -2348,7 +2351,7 @@ function centralNotificacoes(d) {
       termo: [tipo, situacao, i.situacao, nome, i.privado ? 'privado' : 'comum'].join(' '), tipo: i.caixa || 'nova', tipos: i.tipos?.length ? i.tipos : ['outros'],
       no: el('article', { class: 'item aviso-historico' },
         el('div', { class: 'linha' }, el('strong', { class: 'nome' }, tipo), etiqueta(nome, i.caixa === 'nova' ? 'info' : 'neutro')),
-        (i.textos || (i.texto ? [i.texto] : [])).map((t) => el('p', { class: 'texto-aviso' }, t)),
+        (i.textos?.length || i.texto) ? (i.textos?.length ? i.textos : [i.texto]).map((t) => el('p', { class: 'texto-aviso' }, t)) : el('p', { class: 'suave' }, 'O texto deste aviso não foi guardado (registro antigo).'),
         el('p', { class: 'suave' }, [situacao, i.repeticoes > 1 ? quantidade(i.repeticoes, 'evento igual', 'eventos iguais') + ' de ' + quandoLeitura(i.primeiraEm) + ' a ' + quandoLeitura(i.ultimaEm) : quandoLeitura(i.em), i.privado ? 'Privada' : 'Comum', quantidade(i.quantidade || 1, 'mensagem', 'mensagens')].filter(Boolean).join(' · ')),
         i.adiadoAte ? el('p', { class: 'suave' }, 'Volta à caixa em ' + quandoLeitura(i.adiadoAte)) : null,
         i.ids?.length && i.ids.every(Boolean) ? el('div', { class: 'botoes' },
@@ -2360,7 +2363,7 @@ function centralNotificacoes(d) {
   });
   return [secao('notificacoes', 'Central de notificações',
     !a ? vazio('Transporte de avisos indisponível nesta leitura.') : el('div', { class: 'resumo-areas' },
-      ...[[itens.filter((i) => i.caixa === 'nova').length, 'Na caixa'], [a.pendentes, 'Reenvios privados'], [a.adiadosSilencio, 'Avisos comuns em silêncio'], [a.falhas, 'Não enviados desde que ligou']]
+      ...[[grupos.filter((i) => i.caixa === 'nova').length, 'Na caixa'], [a.pendentes, 'Reenvios privados'], [a.adiadosSilencio, 'Avisos comuns em silêncio'], [grupos.filter((i) => i.situacao === 'falhas').length, 'Não enviados']]
         .map(([v, t]) => el('div', { class: 'cartao' }, el('p', { class: 'suave' }, t), el('strong', { class: 'g' }, numeroDisponivel(v) ? v : 'Indisponível')))),
     el('p', { class: 'suave' }, 'Histórico operacional dos últimos 120 eventos. As ações organizam a caixa do painel.'),
     el('div', { class: 'botoes' }, atalho('robo/preferencias', 'Preferências de avisos'), atalho('robo/desempenho', 'Ver desempenho')),
@@ -2559,6 +2562,21 @@ function abaAutorizacoes(d) {
 }
 
 const ROTINA_COM_PROBLEMA = new Set(['falhou', 'tempo excedido', 'interrompida', 'dependência indisponível']);
+// o "armado" fica fora do botão: a tela pode ser redesenhada entre o primeiro e o segundo toque
+let desligarArmadoEm = 0;
+function cartaoAcessoExterno() {
+  const armado = () => Date.now() - desligarArmadoEm < 8000;
+  return el('div',{class:'cartao'},el('h3',{},'Acesso externo'),
+    el('p',{class:'suave'},acessoRemotoAtivo?'Ligado por HTTPS. Para desligar são dois toques; depois só dá para religar no celular do robô.':'Desligado no painel local. A ativação só pode ser feita no S20.'),
+    acessoRemotoAtivo ? el('button',{type:'button',class:'leve','data-foco':'desligar-externo',onclick:async(ev)=>{
+      const b=ev.currentTarget;
+      if(!armado()){desligarArmadoEm=Date.now();b.textContent='Confirmar: desligar agora';avisar('Toque de novo para desligar.',true);setTimeout(()=>{if(!armado()&&b.isConnected)b.textContent='Desligar acesso externo';},8100);return;}
+      if(Date.now()-desligarArmadoEm<600) return;
+      desligarArmadoEm=0;
+      try { await api('/api/acesso-remoto/desligar',{}); acessoRemotoAtivo=false; abrirLogin(); raiz.replaceChildren(el('main',{class:'entrada'},el('div',{class:'cartao'},el('h1',{},'Acesso externo desligado'),el('p',{},'O robô continua funcionando. Para reativar, use o painel local no S20.')))); }
+      catch(e){avisar('Não consegui confirmar o desligamento. Pare o túnel no S20.',true);}
+    }},armado() ? 'Confirmar: desligar agora' : 'Desligar acesso externo') : null);
+}
 function abaRobo(d, parte) {
   const grupo = !parte || ['diagnostico', 'desempenho'].includes(parte) ? 'conexao' : parte === 'notificacoes' ? 'preferencias' : ['auditoria', 'autorizacoes', 'memoria'].includes(parte) ? 'historico' : parte;
   const NOMES = { conexao: '‹ Visão geral', preferencias: '‹ Avisos', historico: '‹ Histórico' };
@@ -2575,7 +2593,7 @@ function abaRobo(d, parte) {
   if (parte === 'diagnostico') return [...o, diagnosticoRobo(d)];
   if (parte === 'desempenho') return [...o, ...[].concat(desempenhoRobo(d))];
   if (parte === 'notificacoes') return [...o, ...[].concat(centralNotificacoes(d))];
-  if (parte === 'integracoes') return [...o, abaIntegracoes(d)];
+  if (parte === 'integracoes') return [...o, abaIntegracoes(d), cartaoAcessoExterno()];
   if (parte === 'auditoria') return [...o, abaAuditoria(d)];
   if (parte === 'autorizacoes') return [...o, abaAutorizacoes(d)];
   if (parte === 'memoria') return [...o, abaMemoria()];
@@ -2597,9 +2615,6 @@ function abaRobo(d, parte) {
   }
   if (s.disco) linhas.push(st('Armazenamento livre', (s.disco.livre / 1073741824).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' GB'));
   o.push(secao('conexao', 'Conexão e servidor', el('dl', { class: 'indicadores' }, linhas),
-    el('div', { class: 'lista robo-atalhos' },
-      atalho('robo/preferencias', [icone('⚙︎'), el('span', {}, el('strong', {}, 'Preferências'), el('span', { class: 'suave' }, 'Mensagens no chat e tipos de aviso')), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho'),
-      atalho('robo/diagnostico', [icone('↻'), el('span', {}, el('strong', {}, 'Diagnóstico'), el('span', { class: 'suave' }, 'Estado dos processos e registros')), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho')),
     dobra('manutencao', 'Manutenção', el('div', { class: 'botoes' }, botaoReiniciar(), ia ? botao(ia.modo === 'deepseek' ? 'Voltar para o Claude' : 'Usar só o DeepSeek', { modo: ia.modo === 'deepseek' ? 'auto' : 'deepseek' }, { rota: '/api/ia' }) : null))));
   if (d.rotinas?.length) {
     const linha = (r) => el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, r.nome), etiqueta(({ 'aguarda dependência': 'Esperando outro serviço', 'dependência indisponível': 'Um serviço está fora do ar' })[r.situacao] || r.situacao || 'Programada', ROTINA_COM_PROBLEMA.has(r.situacao) ? 'aviso' : 'neutro')),
@@ -2613,14 +2628,6 @@ function abaRobo(d, parte) {
     mais('robo/diagnostico', 'Diagnóstico', 'O que está ligado agora e os últimos erros'),
     mais('robo/desempenho', 'Desempenho', 'Quanto tempo o robô leva para responder'))));
   o.push(cartaoSenha());
-  o.push(el('div',{class:'cartao'},el('h3',{},'Acesso externo'),
-    el('p',{class:'suave'},acessoRemotoAtivo?'Ligado por HTTPS. Você pode interromper novas solicitações externas agora.':'Desligado no painel local. A ativação só pode ser feita no S20.'),
-    acessoRemotoAtivo ? el('button',{type:'button',class:'leve',onclick:async(ev)=>{
-      const b=ev.currentTarget;
-      if(b.dataset.confirmar!=='sim'){b.dataset.confirmar='sim';b.textContent='Confirmar: desligar agora';avisar('Toque de novo para desligar. Para religar, só no celular do robô.',true);setTimeout(()=>{b.dataset.confirmar='';b.textContent='Desligar acesso externo';},8000);return;}
-      try { await api('/api/acesso-remoto/desligar',{}); acessoRemotoAtivo=false; abrirLogin(); raiz.replaceChildren(el('main',{class:'entrada'},el('div',{class:'cartao'},el('h1',{},'Acesso externo desligado'),el('p',{},'O robô continua funcionando. Para reativar ou voltar ao painel local, use o S20.')))); }
-      catch(e){avisar('Não consegui confirmar o desligamento. Pare o túnel no S20.',true);}
-    }},'Desligar acesso externo') : null));
   o.push(el('button', { type: 'button', class: 'leve', 'data-foco': 'sair', onclick: async () => {
     try { await api('/api/sair', {}); abrirLogin(); }
     catch (e) {
@@ -3750,10 +3757,10 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia];
   if (aba === 'dinheiro' && parte === 'extrato') return extratoPainel;
   if (aba === 'dinheiro') return [parte === 'gastos' && destinoAtual()[2] ? gastoAberto : null, d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
-  if (aba === 'casa' && parte === 'carrinho') return [painelCompras, cotacaoCompras, sugestoesCompras];
+  if (aba === 'casa' && (parte === 'carrinho' || parte === 'compras')) return [painelCompras, cotacaoCompras, sugestoesCompras, d.encomendas, d.maisCompra];
   if (aba === 'casa' && parte === 'encomendas') return d.encomendas;
-  if (aba === 'casa') return [!!d.dia,d.dia?.estoque, d.dia?.contasCasa, ['', 'resumo','compras'].includes(parte) ? d.maisCompra : null, ['', 'resumo','lista', 'estoque', 'precos'].includes(parte) ? d.dia?.precos : null,
-    ['', 'resumo','lista', 'ofertas'].includes(parte) ? d.dia?.ofertasLocais : null, ['', 'resumo','bem-estar'].includes(parte) ? d.bemEstar : null, d.avisos];
+  if (aba === 'casa') return [!!d.dia,d.dia?.estoque, d.dia?.contasCasa, ['', 'resumo','compras'].includes(parte) ? d.maisCompra : null, ['', 'resumo','lista', 'estoque', 'precos', 'ofertas'].includes(parte) ? d.dia?.precos : null,
+    ['', 'resumo','lista', 'ofertas', 'precos'].includes(parte) ? d.dia?.ofertasLocais : null, ['', 'resumo','bem-estar'].includes(parte) ? d.bemEstar : null, d.avisos];
   if (aba === 'melhorias') return d.melhorias;
   if (aba === 'arvore') return [d.melhorias, pubVivo.dados || d.acompanhamento, pubVivo.falha >= 2];
   if (aba === 'chat') return [conversas.get(chatEmTela)];
@@ -3932,7 +3939,7 @@ function carregar({ emFundo = false } = {}) {
     desenhar({ navegar: primeira && !!destinoAtual()[1] });
     if (destinoAtual().slice(0, 2).join('/') === 'hoje/agenda') carregarAgenda();
     const [aba, parte, id] = destinoAtual();
-    if (aba === 'casa' && parte === 'carrinho') carregarCompras();
+    if (telaDoCarrinho()) carregarCompras();
     if (aba === 'robo' && parte === 'memoria') carregarMemoria();
     if (aba === 'robo' && parte === 'integracoes' && !conexaoMercadoLivre) carregarConexaoMercadoLivre();
     if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);
@@ -3971,7 +3978,7 @@ addEventListener('hashchange', () => {
   const [aba, parte, id] = destinoAtual();
   if (aba === 'hoje' && parte === 'agenda') carregarAgenda();
   if (aba === 'hoje' && parte === 'documentos') carregar({ emFundo: !id });
-  if (aba === 'casa' && parte === 'carrinho') carregarCompras();
+  if (telaDoCarrinho()) carregarCompras();
   if (aba === 'robo' && parte === 'memoria') carregarMemoria();
   if (aba === 'robo' && parte === 'integracoes') carregarConexaoMercadoLivre();
   else formConexaoMercadoLivre = null;
