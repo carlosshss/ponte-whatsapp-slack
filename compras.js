@@ -353,10 +353,19 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     return catalogo.conferir(oferta);
   }
 
-  async function cotarFrete(id, cep) {
-    const oferta = acharOferta(id);
-    if (!oferta || !catalogo?.aceita(oferta)) throw new Error('Anúncio indisponível.');
-    return catalogo.frete(oferta, cep);
+  async function cotarFrete(id, cep, origem = null) {
+    const oferta = acharOferta(id, origem);
+    if (!oferta || !/^\d{5}-?\d{3}$/.test(String(cep||'').trim())) throw new Error('Anúncio ou CEP inválido.');
+    if (catalogo?.aceita(oferta)) {
+      try { const r=await catalogo.frete(oferta,cep); if(r.opcoes?.length)return r; }
+      catch { /* alternativa somente leitura abaixo */ }
+    }
+    if(!nav?.cotarFrete)throw new Error('Cotação indisponível.');
+    const r=await nav.cotarFrete(oferta.loja,oferta.url,String(cep).trim());
+    if(r?.bloqueio)return {opcoes:[],fonte:'navegador',situacao:'bloqueio',bloqueio:r.bloqueio.tipo,leitura:agora()};
+    const opcoes=Number.isSafeInteger(r?.frete)&&r.frete>=0?[{nome:'Entrega declarada no anúncio',custo:r.frete,data:null,prazo:r.prazo}]:[];
+    return {opcoes,fonte:'navegador',situacao:r?.situacao||'nao_confirmado',leitura:r?.em||agora(),
+      aviso:'Cotação de uma unidade; confirme vendedor, variante e valor no checkout.'};
   }
 
   function pedidoRegistrado(pedidoId, registroId) {
