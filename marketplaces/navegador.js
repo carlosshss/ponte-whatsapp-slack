@@ -12,6 +12,7 @@
  */
 const { LOJAS, urlPermitida, detectarBloqueio } = require('./lojas');
 const { extrairOfertas } = require('./extrair');
+const pedidosLoja=require('./pedidos');
 const {cepValido,extrairFrete,validarContratoResumo,normalizarResumo}=require('./condicoes');
 const { validarContrato, normalizarLinhas, assinaturaLinhas } = require('./inventario');
 const sessao = require('./sessao');
@@ -119,6 +120,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       lerInventario: p.lerInventario ? (spec,loja) => p.lerInventario(spec,loja) : null,
       mapearInventario: p.mapearInventario ? (sel) => p.mapearInventario(sel) : null,
       lerResumo: p.lerResumo ? (spec) => p.lerResumo(spec) : null,
+      lerPedidos: p.lerPedidos ? (spec) => p.lerPedidos(spec) : null,
       alterarLinha: p.alterarLinha ? async (args) => {sinal.throwIfAborted();if(await conferir()||!args.autorizado())return false;return p.alterarLinha({...args,autorizado:()=>!sinal.aborted&&args.autorizado()});} : null,
     };
   }
@@ -245,6 +247,27 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       }
       // Contagem de seletores não é inventário: não concluir que o carrinho está vazio.
       return { loja, bloqueio: null, itens, homologado: cfg.homologado, inventarioConfirmado:Array.isArray(linhas), linhas, link:cfg.carrinho };
+    });
+  }
+
+  // Consulta somente leitura, com número de pedido exato, sem gravar dados de outros pedidos.
+  async function consultarPedido(loja,numero,{sinal=null,spec=null}={}){
+    const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
+    const contrato=spec||cfg?.contratoPedidos;
+    if(!cfg||!pedidosLoja.numeroValido(numero))throw erro('PEDIDO','Pedido inválido.');
+    if(!cfg.pedidos||!pedidosLoja.validarContrato(contrato)||(!spec&&cfg.pedidosHomologados!==true))return {loja,situacao:'contrato_pendente',pedido:null,homologado:false};
+    return comPagina(loja,{exigeSessao:true,sinal},async p=>{
+      const bloqueio=await p.ir(cfg.pedidos);if(bloqueio)return {loja,bloqueio,pedido:null};
+      if(!p.lerPedidos)return {loja,situacao:'driver_indisponivel',pedido:null};
+      let a=null,b=null;
+      for(let i=0;i<12;i++){
+        a=pedidosLoja.normalizarPedido(await p.lerPedidos(contrato),numero,0);
+        await new Promise(ok=>setTimeout(ok,500));
+        const bloqueio=await p.conferir();if(bloqueio)return {loja,bloqueio,pedido:null};
+        b=pedidosLoja.normalizarPedido(await p.lerPedidos(contrato),numero,0);
+        if(a&&b&&JSON.stringify(a)===JSON.stringify(b))return {loja,situacao:'encontrado',pedido:{...b,em:agora()},homologado:!spec&&cfg.pedidosHomologados===true};
+      }
+      return {loja,situacao:'nao_confirmado',pedido:null,homologado:false};
     });
   }
 
@@ -418,7 +441,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     }
   }
 
-  return { pesquisar, lerAnuncio, cotarFrete, lerCondicoesCarrinho, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
+  return { pesquisar, lerAnuncio, cotarFrete, consultarPedido, lerCondicoesCarrinho, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
 }
 
 /** UA do próprio Chrome (não HeadlessChrome): o ML bloqueia o UA padrão do headless; CAPTCHA continua sendo bloqueio. */
@@ -433,6 +456,19 @@ function interfaceDaPagina(pagina) {
         definirQuantidade: async (sel, qtd) => pagina.$eval(sel, (e, v) => { e.value = String(v); e.dispatchEvent(new Event('change', { bubbles: true })); return e.value===String(v); }, qtd).catch(() => false),
         contar: async (sel) => (await pagina.$$(sel).catch(() => [])).length,
         // Mapa estrutural local: não exporta HTML, valores de inputs, tokens, URLs ou texto da conta.
+        lerPedidos: async spec=>pagina.evaluate(s=>{
+          const rows=[...document.querySelectorAll(s.linha)].filter(n=>n.getClientRects().length>0);
+          if(rows.length>100)return null;
+          return rows.map(row=>{
+            const r={};
+            for(const k of ['numero','situacao','envio','rastreio','pagamento']){
+              if(typeof s[k]!=='string'){r[k]=null;continue;}
+              const ns=[...row.querySelectorAll(s[k])].filter(n=>n.getClientRects().length>0);
+              r[k]=ns.length===1?(ns[0].innerText||'').trim().slice(0,120):null;
+            }
+            return r;
+          });
+        },spec).catch(()=>null),
         lerResumo: async spec=>pagina.evaluate(s=>{
           const r={};
           for(const k of ['subtotal','frete','taxas','desconto','cashback','total','cupom']){
