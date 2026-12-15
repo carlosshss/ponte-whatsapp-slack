@@ -297,8 +297,10 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       ...i, tipos: (i.tipos || []).map((chave) => tiposAvisos[chave] || chave),
     }));
     const dia = casa?.dados();
+    if (financas && financas.pluggyOk && financas.pluggyOk()) banco(); // o extrato entra assim que a leitura chegar
     return require('./painel-trabalho').buscar({
       q, dominio: p.dominio, pagina: p.pagina, ordem: p.ordem, dia,
+      contasTodas: (estado.contas?.lanc || []).filter((l) => l && l.nome && l.data),
       gastos: { itens: (estado.extras?.gastos || []).filter((g) => g && typeof g === 'object').map(exposicaoGasto) },
       transacoes: transacoesParaBusca(),
       melhorias: melhoriasLista(), compromissos: estado.compromissos?.itens || [], tarefas: tarefasPainel(dia),
