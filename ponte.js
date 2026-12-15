@@ -2265,6 +2265,8 @@ async function iniciarSlack() {
     intervalo: 15 * 60000, atraso: 4 * 60000, executar: () => compras.reconciliar() });
   rotinas.incluir('acompanhar-pedidos-loja', { nome: 'Acompanhamento nas lojas', intervalo: 30 * 60000,
     executar: () => compras.acompanharPedidosNaLoja() });
+  rotinas.incluir('avisos-entregas-compras', { nome: 'Avisos privados de entregas', intervalo: 15 * 60000, atraso: 360000,
+    disponivel: () => waPronto && avisos.pronto() && avisos.ligado('mercado'), executar: () => compras.avisarEntregas(texto => avisos.enviar(texto, 'mercado', { imediato: true, privado: true })) });
   rotinas.incluir('historico-compras', { nome: 'Histórico de preços de compras', intervalo: 3600000, atraso: 300000, executar: () => compras.registrarHistoricoMonitorado() });
   rotinas.iniciar();
   agentes = require('./agentes').criarAgentes({ base: BASE, log });
