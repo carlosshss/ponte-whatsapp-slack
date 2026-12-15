@@ -18,4 +18,22 @@ function limparPerfil(v){
   if(!v||typeof v!=='object')return v;
   return Object.fromEntries(Object.entries(v).filter(([k,x])=>!['__proto__','constructor','prototype'].includes(k)&&x!==null&&x!==undefined).map(([k,x])=>[k,limparPerfil(x)]));
 }
-module.exports={candidatos,limparPerfil};
+// A configuração revisada é versionada no repositório, separada dos modelos
+// de diagnóstico. Habilitações exigem contrato válido e referência de evidência.
+function configurarRevisado(loja,cfg,registro){
+  if(!candidatos(loja)||!registro)return cfg;
+  const I=require('./inventario'),C=require('./condicoes'),U=require('./cupons'),P=require('./pedidos');
+  const perfil=limparPerfil(registro.perfil||{}),h=registro.habilitar||{},ev=registro.evidencias||{};
+  const sel=v=>typeof v==='string'&&v.trim().length>0&&v.length<=300;
+  const evidencia=k=>typeof ev[k]==='string'&&ev[k].trim().length>=8&&ev[k].length<=300;
+  const flags=['inventario','frete','condicoes','cupons','pedidos'];
+  if(Object.keys(h).some(k=>!flags.includes(k)||typeof h[k]!=='boolean'))throw Error('Habilitação desconhecida em '+loja);
+  const inventario=I.validarContrato(perfil.inventario)&&I.validarContratoAnuncio(perfil.anuncioExato)&&sel(perfil.quantidadeAnuncio)&&sel(perfil.adicionarExato?.seletor)&&['Adicionar ao carrinho','Adicionar ao Carrinho','Add to Cart'].includes(perfil.adicionarExato?.rotulo)&&sel(perfil.edicaoCarrinho?.quantidade?.seletor)&&sel(perfil.edicaoCarrinho?.remover?.seletor)&&/^(Excluir|Remover|Apagar|Delete|Remove)(?: item| produto)?$/i.test(perfil.edicaoCarrinho?.remover?.rotulo||'');
+  const validos={inventario,frete:C.validarContratoFrete(perfil.freteAnuncio),condicoes:h.inventario===true&&inventario&&C.validarContratoResumo(perfil.condicoesCarrinho),
+    cupons:h.condicoes===true&&U.validarContrato(perfil.cuponsCarrinho)&&U.validarAplicacao(perfil.aplicarCupom),pedidos:P.validarContrato(perfil.contratoPedidos)};
+  for(const k of flags)if(h[k]===true&&(!validos[k]||!evidencia(k)))throw Error('Perfil revisado incompleto: '+loja+'/'+k);
+  const campos=['inventario','anuncioExato','quantidadeAnuncio','adicionarExato','edicaoCarrinho','condicoesCarrinho','freteAnuncio','cuponsCarrinho','aplicarCupom','contratoPedidos'];
+  const dados=Object.fromEntries(campos.filter(k=>Object.hasOwn(perfil,k)).map(k=>[k,perfil[k]]));
+  return {...cfg,...dados,homologado:h.inventario===true,freteHomologado:h.frete===true,condicoesHomologadas:h.condicoes===true,cuponsHomologados:h.cupons===true,pedidosHomologados:h.pedidos===true};
+}
+module.exports={candidatos,limparPerfil,configurarRevisado};
