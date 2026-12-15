@@ -1339,6 +1339,13 @@ test('Amazon por voz/texto: "ketchup 1 kg mais barato" e "põe arroz 1 quilo e f
   assert.match(tres, /R\$\s*48,00\/kg/, 'mostra o preço por kg');
   assert.match(tres, /o mais barato de 3 marca/); assert.equal((tres.match(/amazon\.com\.br\/dp\//g) || []).length, 3, 'três ofertas');
   assert.equal((tres.match(/Pilão/g) || []).length, 1, 'não repete a mesma marca');
+  // "2 caixas de leite": a quantidade vai ao carrinho; "3 corações" segue sendo nome
+  const qs = require('./compras');
+  assert.deepEqual(interpretarAmazon('adiciona 2 caixas de leite 1 litro no carrinho').itens, ['2 caixas de leite 1l']);
+  const antesQ = adicionados.length;
+  await c.comandoAoVivo('x', 'põe 2 pacotes de arroz 1kg no carrinho', 'meu:t');
+  assert.equal(adicionados.at(-1)[2], 2, 'quantidade 2 chega ao navegador'); assert.equal(adicionados.length, antesQ + 1);
+  assert.deepEqual(interpretarAmazon('põe café 3 corações no carrinho').itens, ['cafe 3 coracoes']);
   // foto do produto + legenda: mesmo fluxo; "parecidos" ignora a marca; "adiciona" põe no carrinho
   const termos = [];
   const nav2 = { ...nav, async pesquisar(loja, q) { termos.push(q); return nav.pesquisar(loja, 'arroz'); } };

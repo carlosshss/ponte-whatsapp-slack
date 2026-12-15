@@ -58,6 +58,13 @@ const valorPorBase = (o) => { const b = baseDe(o.nome); return b ? (o.preco + (N
 /** Frete grátis primeiro; depois o mais barato POR KG/LITRO quando todos têm a medida no título (500 g não ganha de 1 kg só por ser menor). */
 const ordenarOfertas = (lista) => lista.slice().sort(lista.length && lista.every((o) => baseDe(o.nome)) ? ((a, b) => (a.frete === 0 ? 0 : 1) - (b.frete === 0 ? 0 : 1) || valorPorBase(a) - valorPorBase(b)) : porFreteGratis);
 const precoComBase = (o) => { const b = baseDe(o.nome); return dinheiro(o.preco) + (b ? ' (' + dinheiro(Math.round(o.preco / b.q)) + '/' + b.un + ')' : ''); };
+/** "2 caixas de leite 1l" → { termo: 'leite 1l', qtd: 2 } (só quando há palavra de embalagem; "3 corações" continua sendo nome). */
+function separarQtd(texto) {
+  const NUM = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6 };
+  const m = String(texto || '').match(/^(\d{1,2}|um|uma|dois|duas|tres|quatro|cinco|seis)\s+(?:caixas?|pacotes?|unidades?|latas?|garrafas?|potes?|sacos?|kits?|vidros?|frascos?)\s+(?:de\s+)?(.+)$/);
+  const qtd = m ? (Number(m[1]) || NUM[m[1]]) : 0;
+  return m && qtd >= 1 && qtd <= 20 ? { termo: m[2].trim(), qtd } : { termo: String(texto || ''), qtd: 1 };
+}
 const quantidadeValida = (n) => Number.isInteger(n) && n >= 1 && n <= 99;
 /** Regra do dono: oferta com frete grátis vem sempre antes; dentro de cada grupo, a mais barata (preço + frete conhecido). */
 const porFreteGratis = (a, b) => (a.frete === 0 ? 0 : 1) - (b.frete === 0 ? 0 : 1) || (a.preco + (Number.isFinite(a.frete) ? a.frete : 0)) - (b.preco + (Number.isFinite(b.frete) ? b.frete : 0));
@@ -947,13 +954,14 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   async function amazonPorItem(itens, origem) {
     const { soDoItem } = require('./compras-pesquisa');
     const saida = [];
-    for (const termo of itens) {
+    for (const original of itens) {
+      const { termo, qtd } = separarQtd(original);
       let r = null;
       try { r = await pesquisaLojas.pesquisar(termo, origem, ['amazon']); } catch { r = null; }
       const sit = (r?.lojas || []).find((l) => l.loja === 'amazon');
       const ofertas = soDoItem((r?.ofertas || []).filter((o) => o.loja === 'amazon' && o.url && Number.isFinite(o.preco) && o.preco > 0 && o.disponivel !== false), termo);
       const ordenadas = ordenarOfertas(ofertas);
-      saida.push({ termo, ofertas: ordenadas, motivo: sit && sit.situacao !== 'consultada' ? (sit.motivo || sit.situacao) : (r?.motivo || null) });
+      saida.push({ termo, qtd, ofertas: ordenadas, motivo: sit && sit.situacao !== 'consultada' ? (sit.motivo || sit.situacao) : (r?.motivo || null) });
     }
     return saida;
   }
@@ -994,11 +1002,11 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       const o = a.ofertas[0];
       if (!o) { linhas.push('⚠️ *' + a.termo + '*: ' + semOfertaAmazon(a) + '. Não pus nada.'); continue; }
       let r = null, falha = null;
-      try { r = await nav.adicionarAoCarrinho('amazon', o.url, 1); } catch (e) { falha = String(e.message || e).slice(0, 80); }
+      try { r = await nav.adicionarAoCarrinho('amazon', o.url, a.qtd || 1); } catch (e) { falha = String(e.message || e).slice(0, 80); }
       const ok = r && r.ok && !r.bloqueio;
       if (ok) { enviados++; const asin = (String(o.url).match(/\/dp\/([A-Z0-9]{10})/) || [])[1]; if (asin) asinsEnviados.push(asin); }
       const motivo = falha || (r && r.bloqueio ? 'a Amazon pediu verificação (' + (r.bloqueio.tipo || 'bloqueio') + ')' : r && !r.ok ? (r.motivo || 'não consegui clicar em adicionar') : '');
-      linhas.push((ok ? '✅ ' : '⚠️ ') + '*' + a.termo + '*: ' + o.nome + ' — ' + precoComBase(o) + ' — ' + fretePorExtenso(o) + (ok ? '' : '\n   Não pus: ' + motivo) + '\n   ' + o.url);
+      linhas.push((ok ? '✅ ' : '⚠️ ') + (a.qtd > 1 ? a.qtd + ' × ' : '') + '*' + a.termo + '*: ' + o.nome + ' — ' + precoComBase(o) + ' — ' + fretePorExtenso(o) + (ok ? '' : '\n   Não pus: ' + motivo) + '\n   ' + o.url);
     }
     const depois = await contar();
     let conferido = '';
