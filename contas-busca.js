@@ -136,7 +136,7 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
   function motivoTexto(k, motivo) {
     const E = EMPRESAS[k], t = String(motivo || '');
     if (!t) return '';
-    if (t === 'sem-contato') return `Ainda não sei o WhatsApp da ${E.empresa}. Compartilhe o contato no grupo *Meu* e escreva: *contato da ${norm(E.conta)} <nome>*.`;
+    if (t === 'sem-contato') return `Ainda não sei o WhatsApp da ${E.empresa}. Compartilhe o contato aqui e escreva: *contato da ${norm(E.conta)} <nome>*.`;
     if (t === 'sem-whatsapp') return 'O WhatsApp não está pronto agora.';
     if (t === 'falha') return 'O WhatsApp não aceitou o pedido.';
     if (t === 'sem_fatura') return `A ${E.empresa} informou que não há conta em aberto.`;

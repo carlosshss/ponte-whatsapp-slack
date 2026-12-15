@@ -607,7 +607,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
 
     if ((m = t.match(/^(?:feito|feita|ja fiz)\s+(?:o\s+)?lembrete\s+(\d+)$/))) return feito(m[1]);
     if ((m = t.match(/^(?:muda|mudar|adia|adiar)\s+(?:o\s+)?lembrete\s+(\d+)\s+(?:para\s+|pra\s+|pro\s+)?(.+)$/))) return mudarLembrete(m[1], m[2]);
-    if ((m = t.match(/^(?:lembra|lembrar|me lembra|lembrete)\s+(?:de\s+)?(.+)$/))) {
+    if (!/\b(\d+|um|uma|duas|meia)\s*(h|hrs?|horas?|min|minutos?|dias?)\b.{0,12}\bantes\b/.test(t) && (m = t.match(/^(?:lembra|lembrar|me lembra|lembrete)\s+(?:de\s+)?(.+)$/))) {
       const q = lerQuando(m[1], new Date(relogio()));
       if (!q || !q.resto) return null;
       return criarLembrete(original.slice(t.length - q.resto.length), q);

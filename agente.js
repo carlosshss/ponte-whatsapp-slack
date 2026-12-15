@@ -71,6 +71,8 @@ Cada ação é uma destas:
 - {"acao":"refeicao","descricao":"<o que o dono comeu, com quantidades se disser>"} quando o dono contar o que comeu ou bebeu para contar calorias ("comi arroz, feijão e bife", "no almoço foi lasanha", áudio descrevendo a refeição). A ponte estima calorias e soma no dia. NÃO use para pergunta de receita ou de pedido de comida num restaurante.
 - {"acao":"escalar","motivo":"..."} se o pedido for complexo ou ambíguo demais para você decidir com segurança: um modelo mais forte vai refazer a análise.
 - {"acao":"buscar_fatura","conta":"agua|energia|internet"} quando o dono pedir para pegar, buscar ou consultar a conta/fatura de água (Casan), energia (Celesc) ou internet (Unifique) da casa dele. Você TEM acesso: a ponte busca no e-mail, no WhatsApp da empresa ou no chat do site. Nunca diga que não consegue. A ponte responde sozinha o resultado: não acrescente "responder".
+- {"acao":"comando","comando":"<um comando do catálogo, preenchido>"} para usar qualquer função que a ponte já tem. Catálogo (troque o que está em MAIÚSCULAS pelo que o dono disse):
+${require('./catalogo-comandos').TEXTO}
 - {"acao":"email","tipo":"acompanhar|procurar|ler|verificar|listar|parar","de":"<só o nome da empresa, pessoa ou domínio, ex.: nubank>","sobre":"<o assunto em poucas palavras, ex.: portabilidade de salário; vazio se não houver>","numero":<para ler e parar>} sempre que o dono falar de e-mail que NÃO seja escrever um: acompanhar, vigiar, ficar de olho ou avisar quando responderem (acompanhar); ver se chegou, se responderam ou procurar (procurar); ler um da lista (ler); o que está sendo acompanhado (listar). A ponte faz e responde sozinha. Nunca responda só que entendeu ou que vai verificar: sem esta ação nada acontece.
 - {"acao":"email_rascunho","empresa":"<nome ou domínio de quem recebe, ex.: unifamma>","assunto":"<o assunto que o dono definiu, em poucas palavras, ex.: colação de grau>","pedido":"<o que o e-mail deve dizer ou perguntar, com os detalhes e correções do dono>"} quando o dono pedir para escrever, responder ou cobrar algo por E-MAIL. O assunto é o que ele disser (não presuma que é pagamento). A ponte procura a última conversa no e-mail dele e mostra aqui um texto pronto: não acrescente "responder" e não use "conversar". Para mudar o texto mostrado, use de novo com a mesma empresa e o mesmo assunto. A ponte mostra o texto com botões e só envia quando o dono tocar em enviar: nunca diga que já enviou.
 - {"acao":"corte","tipo":"proximo|horarios|marcar|cancelar","data":"<AAAA-MM-DD ou vazio>","hora":"<HH:MM ou vazio>","barbeiro":"<nome ou vazio>","servico":"corte|barba|corte+barba ou vazio","parte":"manha|tarde|noite ou vazio"} para tudo do corte de cabelo e barba do dono na Black Barber: ver horários, marcar, cancelar ou saber o que está marcado ("marca meu corte sexta com Fauli", "tem horário dia 18 à tarde?", "o corte foi marcado?"). Você TEM acesso ao site deles. "marcar" não marca sozinho: a ponte mostra os horários e o dono confirma com um toque. Se ele reclamar que não marcou, use "marcar" com o que ele pediu nas mensagens do grupo, ou "proximo" para conferir. Calcule a data a partir de "Agora". A ponte responde sozinha: não acrescente "responder" e nunca use "conversar" com a Black Barber.
@@ -90,7 +92,8 @@ Regras:
 - Títulos do cofre: use o padrão "<tipo> <instituição ou assunto> <detalhe>", em minúsculas, ex.: "senha caixa cartão", "senha caixa aplicativo", "senha cresol cartão", "número cartão sus", "ingresso show coldplay 12/12". Uma mensagem como "salva senha caixa cartão 1234" é salvar (titulo "senha caixa cartão", conteudo "1234").
 - Uma mensagem curta como "senha caixa" ou "senhas da cresol" (sem conteúdo novo) é um pedido para ENTREGAR: entregue TODOS os itens cujo título bate com o que foi pedido (ex.: "senha caixa" → "senha caixa cartão" e "senha caixa aplicativo"). Se o pedido for específico ("senha caixa cartão"), entregue só esse. Se nada servir, diga com "responder".
 - As mensagens antigas do grupo (anotações, arquivos, números soltos) não fazem parte do pedido, a não ser que o dono se refira a elas.
-- Só pergunte ao dono se faltar algo essencial (para quem mandar, ou o que salvar).`;
+- Só pergunte ao dono se faltar algo essencial (para quem mandar, o que salvar, o valor, o dia).
+- O dono fala do jeito dele: ligue o pedido à ação ou ao comando do catálogo pelo SENTIDO, não pelas palavras. Nunca responda que não sabe, não consegue ou que ele deve usar o menu quando há ação ou comando que faz o pedido. Se faltar um dado, use "responder" perguntando só o que falta. Pedido com várias partes: uma ação para cada. Se precisar de um número de registro (N) que você não sabe, use primeiro o comando que lista.`;
 
 const INSTRUCOES_CONVERSA = `Você conversa no WhatsApp em nome do dono do número, com empresas e pessoas, para cumprir os pedidos dele.
 O que você escrever em RESPOSTA é enviado na hora, sem revisão.
@@ -507,6 +510,41 @@ function criarAgente(d) {
     return r;
   }
 
+  /** Cartão de contato (ou .vcf/.csv) mandado no número de avisos: guarda na agenda e diz o que dá para fazer. */
+  async function receberContatos(msg) {
+    if (!d.agenda) return null;
+    let dados, nome = msg._data?.filename || '', tipo = msg._data?.mimetype || '';
+    if (msg.type === 'vcard' || msg.type === 'multi_vcard') {
+      dados = Buffer.from((msg.vCards?.length ? msg.vCards : [msg.body]).join('\n')); nome = 'contato.vcf'; tipo = 'text/vcard';
+    } else {
+      if (!/\.(vcf|csv)$/i.test(nome) && !/vcard|csv/i.test(tipo)) return null;
+      const m = await msg.downloadMedia().catch(() => null);
+      if (!m?.data) return null;
+      dados = Buffer.from(m.data, 'base64'); nome = m.filename || nome; tipo = m.mimetype || tipo;
+    }
+    const r = u.contatosDeArquivo(dados, nome, tipo);
+    if (!r || !r.contatos.length) return null;
+    const s = d.agenda.importar(r.contatos), lista = r.contatos.slice(0, 5).map((c) => `${c.nome} (${c.numeros.join(', ')})`).join('; ');
+    lembrarDito(`O dono compartilhou o(s) contato(s): ${lista}`); d.salvarEstado();
+    return `📇 Guardei na agenda: ${lista}${r.contatos.length > 5 ? ` e mais ${r.contatos.length - 5}` : ''}${s.total ? ` (agora são ${s.total})` : ''}.\nAgora é só dizer o que fazer, ex.: "manda mensagem para ${r.contatos[0].nome} perguntando o preço" ou "contato da água ${r.contatos[0].nome}".`;
+  }
+
+  /** Depois do primeiro pedido atendido no número de avisos, o grupo deixa de receber pedidos (dá para reativar por lá). */
+  function grupoFechado(msg) {
+    if ((msg.timestamp || 0) * 1000 <= estado.grupoAposentado) return;
+    estado.grupoVistoAte = Math.max(estado.grupoVistoAte || 0, msg.timestamp || 0);
+    if (u.normalizarOpcao(msg.body || '') === 'reativar grupo') {
+      delete estado.grupoAposentado; d.salvarEstado();
+      noGrupo('✅ O grupo voltou a receber pedidos.', { soGrupo: true, grupoEsperado: grupoId }).catch(() => {});
+      return;
+    }
+    if (Date.now() - (estado.grupoFechadoAvisou || 0) > 3600000) {
+      estado.grupoFechadoAvisou = Date.now();
+      noGrupo('📍 Os pedidos agora são no número de avisos. Para voltar a usar este grupo, escreva *reativar grupo*.', { soGrupo: true, grupoEsperado: grupoId }).catch(() => {});
+    }
+    d.salvarEstado();
+  }
+
   // ------------------------------------------------------------- grupo
   async function iniciar() {
     const alvo = u.normalizarOpcao(cfg.grupoComando);
@@ -533,6 +571,7 @@ function criarAgente(d) {
     if (!grupoId || remoto(msg) !== grupoId) return false;
     if (!msg.fromMe || TIPOS_IGNORADOS.has(msg.type) || /^poll/.test(msg.type || '')) return true; // só você faz pedidos (enquete não é pedido)
     if (minhas.has(idDe(msg)) || ehDoAgente(msg)) return true;
+    if (estado.grupoAposentado) { grupoFechado(msg); return true; }
     if (msg.type === 'chat' && !msg.isForwarded && !msg._data?.isForwarded && !msg.hasQuotedMsg) {
       const id = idDe(msg), grupo = grupoId;
       if (id && (estado.consultasGrupo || []).includes(id)) return true;
@@ -765,7 +804,7 @@ function criarAgente(d) {
   let vistoAntes = 0;
   function processarGrupo(op) { return pedidoDoGrupo.run(true, () => processarPedidosDoGrupo(op)); }
   async function processarPedidosDoGrupo({ atrasado = false } = {}) {
-    if (!grupoId) return;
+    if (!grupoId || estado.grupoAposentado) return;
     const chat = await wa.getChatById(grupoId);
     const visto = estado.grupoVistoAte || 0;
     vistoAntes = visto;
@@ -1176,6 +1215,7 @@ function criarAgente(d) {
   const memoriaDireta = require('./contexto-direto').criarContextoDireto({ armazenamento: d.armazenamentoContexto || null });
   const autorizacoesDiretas = require('./autorizacoes-diretas').criarAutorizacoesDiretas({ estado, salvarEstado: d.salvarEstado });
   function alvoSensivel(a) {
+    if (a.acao === 'comando') return { descricao: 'Executar: ' + String(a.comando).slice(0, 120), revisao: JSON.stringify(a.comando) };
     if (a.acao === 'entregar') {
       const ids = [...new Set(a.itens || [])].map(String).sort();
       const itens = (d.cofre?.resumo() || []).filter((i) => ids.includes(String(i.id)))
@@ -1393,7 +1433,7 @@ function criarAgente(d) {
           if (!autorizado()) return { situacao: 'interrompido' };
           tarefa.iniciarAcao(); // a partir daqui pode haver efeito externo; não simular cancelamento
           tarefa.registrar('acao', { acao: a.acao });
-          if (acoesComConfirmacao.has(a.acao)) {
+          if (acoesComConfirmacao.has(a.acao) || (a.acao === 'comando' && require('./catalogo-comandos').permitido(a.comando) === 'confirmar')) {
             if (await pedirConfirmacaoAcao(origemPesquisa, a, contexto.responder, tarefa.id)) pendentes++;
             else falhas++;
             continue;
@@ -1932,6 +1972,14 @@ ${descreverPerfis()}`);
     }
     if (a.acao === 'buscar_fatura') return noGrupo(d.buscarFatura ? await d.buscarFatura(String(a.conta || '')) : 'A busca de faturas não está ligada.');
     if (a.acao === 'email_rascunho') return rascunharEmail(a);
+    if (a.acao === 'comando') {
+      const origem = contextoResposta.getStore()?.origemPesquisa || null;
+      const r = d.comandoGrupo ? await d.comandoGrupo(u.normalizarOpcao(a.comando).replace(/[?!.]+$/, '').trim(), a.comando, origem) : null;
+      if (r === true) return true;
+      if (r) return noGrupo(r);
+      await noGrupo(`⚠️ Não consegui fazer "${a.comando}". Me diga de outro jeito, com o nome ou o número certo.`);
+      return false;
+    }
     if (a.acao === 'email') {
       if (!d.email || !d.email.acao) return noGrupo('📧 O e-mail ainda está ligando. Tente de novo em um minuto.');
       const r = await d.email.acao(a);
@@ -2451,7 +2499,7 @@ ${descreverPerfis()}`);
     iniciar,
     grupoDeAvisos: () => grupoId,
     avisarNoGrupo: (texto, op) => noGrupo(texto, op),
-    enqueteNoGrupo, votoNoGrupo, reiniciarPeloDono, respostaDoNumero,
+    enqueteNoGrupo, votoNoGrupo, reiniciarPeloDono, respostaDoNumero, receberContatos,
     /** O limite de uso do Claude voltou: relê pedidos guardados e retoma conversas paradas. */
     retomarDepoisDoLimite() {
       try { if (investigador) investigador.retomarTudo({ avisarRetomada: false }); } catch (e) { log(`! pesquisas: ${e.message}`); }

@@ -3675,7 +3675,7 @@ test('faturas: cada fatura tem seu lembrete; reenvio, outra unidade e data velha
 
 test('grupo Meu: toda ação que as instruções ensinam à IA passa pelo filtro e chega em quem executa', async () => {
   const u = require('./util'), fonte = require('fs').readFileSync(require('path').join(__dirname, 'agente.js'), 'utf8'), ins = fonte.slice(fonte.indexOf('INSTRUCOES_PEDIDO = `'), fonte.indexOf('const INSTRUCOES_CONVERSA'));
-  const cheio = { texto: 'x', apelido: 'ana', instrucao: 'x', titulo: 'x', conteudo: 'x', itens: ['1'], perfil: 'ana', falarComo: 'Ana', dados: { cpf: '1' }, consulta: 'x', tema: 'x', descricao: 'x', motivo: 'x', conta: 'agua', tipo: 'marcar', empresa: 'x', assunto: 'x' };
+  const cheio = { comando: 'saldo', texto: 'x', apelido: 'ana', instrucao: 'x', titulo: 'x', conteudo: 'x', itens: ['1'], perfil: 'ana', falarComo: 'Ana', dados: { cpf: '1' }, consulta: 'x', tema: 'x', descricao: 'x', motivo: 'x', conta: 'agua', tipo: 'marcar', empresa: 'x', assunto: 'x' };
   const ensinadas = [...new Set([...ins.matchAll(/"acao":"([a-z_]+)"/g)].map((m) => m[1]))].filter((x) => x !== 'nada'); assert.ok(ensinadas.includes('corte') && ensinadas.includes('buscar_fatura'));
   for (const acao of ensinadas) assert.equal((u.interpretarPedidoAgente(JSON.stringify({ acoes: [{ ...cheio, acao }] }))[0] || {}).acao, acao, 'o filtro descarta ' + acao);
   const [c] = u.interpretarPedidoAgente('{"acoes":[{"acao":"corte","tipo":"marcar","data":"2026-12-18","hora":"12:40","barbeiro":"Fauli","servico":"corte + barba"}]}'); assert.deepEqual([c.tipo, c.data, c.hora, c.servico], ['marcar', '2026-12-18', '12:40', 'corte+barba']);
@@ -8676,4 +8676,68 @@ test('lembrete com aviso antes: avisa na antecedência pedida, uma vez, sem cobr
   assert.equal(textos.length, 1); assert.match(textos[0], /Daqui a .*médico, às 15:00/);
   em = new Date(2026, 11, 15, 15, 0).getTime(); await c.tique(); assert.equal(textos.length, 2);
   assert.equal(await c.lembreteNatural('me lembre amanhã às 15h do médico, 2 horas antes'), null);
+});
+
+test('catálogo: qualquer pedido vira comando permitido; o que é perigoso pede confirmação ou é recusado', () => {
+  const { permitido } = require('./catalogo-comandos'), u = require('./util');
+  for (const c of ['saldo', 'Gastei 45,90 mercado', 'a pagar', 'paguei 3', 'nova conta luz 150 dia 10', 'agenda amanhã', 'não perturbe 22-7', 'aniversário Ana 15/03', 'bebi 500', 'estoque leite 3', 'acabou arroz', 'vigia https://exemplo.com/x 89,90', 'corte horários', 'status', 'melhorias', 'agendar caixa amanhã 9h bom dia'])
+    assert.equal(permitido(c), 'livre', c);
+  for (const c of ['apaga 3', 'apaga gasto 4', 'apagar conta 3', 'cobra closet', 'avisos desligar', 'aplicar 3']) assert.equal(permitido(c), 'confirmar', c);
+  for (const c of ['reinicia', 'desliga', 'enviar email 1', 'confirmar operação abc', 'saldo\nreinicia', 'qualquer coisa', '']) assert.equal(permitido(c), null, c);
+  assert.deepEqual(u.interpretarPedidoAgente('{"acoes":[{"acao":"comando","comando":"gastei 30 mercado"}]}'), [{ acao: 'comando', comando: 'gastei 30 mercado' }]);
+  assert.deepEqual(u.interpretarPedidoAgente('{"acoes":[{"acao":"comando","comando":"reinicia"}]}'), []);
+});
+
+test('ação comando: executa a função que já existe e responde', async () => {
+  const feitos = [], saiu = [];
+  const ag = require('./agente').criarAgente({ cfg: {}, estado: {}, salvarEstado() {}, log() {}, avisarSlack: async (x) => { saiu.push(x); }, comandoGrupo: async (t, bruto) => { feitos.push([t, bruto]); return 'Anotado.'; } });
+  await ag.executarAcao({ acao: 'comando', comando: 'gastei 45,90 mercado' });
+  assert.equal(feitos[0][1], 'gastei 45,90 mercado'); assert.deepEqual(saiu, ['Anotado.']);
+});
+
+test('lembrete digitado com aviso antes não vira texto do lembrete: vai para a IA', async () => {
+  const estado = {};
+  const c = require('./compromissos').criarCompromissos({ cfg: {}, estado, salvarEstado() {}, log() {}, enviar: async () => {}, enviarContato: async () => {} });
+  const t = 'me lembra amanha as 15h de ir ao medico e me avisa 2 horas antes';
+  assert.ok(!(await c.comando(t, t)));
+  assert.equal((estado.compromissos.itens || []).length, 0);
+});
+
+test('canal dono: no não perturbe o recado fica guardado e sai depois, sem ir ao grupo', async () => {
+  const saiu = [], estado = {};
+  let quieto = true, ligado = true;
+  const canal = require('./canal-dono').criarCanalDono({ estado, silencio: () => quieto, avisos: () => ({ pronto: () => ligado, direto: async (t) => !!saiu.push(t), enquete: async (t) => !!saiu.push(t) }) });
+  assert.equal(await canal.enviar('um'), true); assert.equal(await canal.enquete('dois?', ['A', 'B']), true);
+  assert.equal(saiu.length, 0); assert.equal(await canal.soltar(), 0);
+  quieto = false; assert.equal(await canal.soltar(), 2); assert.deepEqual(saiu, ['um', 'dois?']); assert.equal(estado.paraDepois.length, 0);
+  ligado = false; assert.equal(await canal.enviar('três'), false);
+});
+
+test('grupo aposentado: não recebe pedido, avisa uma vez e volta com "reativar grupo"', async () => {
+  const grupo = [], fila = [], estado = { grupoAposentado: 1000 };
+  const ag = require('./agente').criarAgente({ cfg: { grupoComando: 'Meu' }, estado, salvarEstado() {}, log() {}, enfileirar: (k, f) => fila.push(k),
+    wa: { getChats: async () => [{ isGroup: true, name: 'Meu', id: { _serialized: 'g@g.us' } }], sendMessage: async (a, t) => { grupo.push(t); return { id: { _serialized: 'm' + grupo.length } }; } } });
+  await ag.iniciar(); fila.length = 0;
+  const msg = (body, n) => ({ from: 'g@g.us', to: 'g@g.us', fromMe: true, type: 'chat', body, timestamp: n, id: { _serialized: 'x' + n, remote: 'g@g.us' } });
+  assert.equal(ag.aoMensagem(msg('quanto gastei', 100)), true);
+  assert.equal(ag.aoMensagem(msg('e hoje', 101)), true);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(fila.length, 0); assert.equal(grupo.length, 1); assert.match(grupo[0], /número de avisos/);
+  ag.aoMensagem(msg('Reativar grupo', 102)); await new Promise((r) => setImmediate(r));
+  assert.equal(estado.grupoAposentado, undefined); assert.match(grupo[1], /voltou a receber/);
+});
+
+test('número de avisos entende cartão de contato e guarda na agenda', async () => {
+  const guardados = [];
+  const ag = require('./agente').criarAgente({ cfg: {}, estado: {}, salvarEstado() {}, log() {}, agenda: { importar: (c) => { guardados.push(...c); return { total: c.length, novos: c.length, atualizados: 0 }; } } });
+  const r = await ag.receberContatos({ type: 'vcard', body: '', vCards: ['BEGIN:VCARD\nVERSION:3.0\nFN:Padaria Teste\nTEL;type=CELL:+55 47 99999-0000\nEND:VCARD'] });
+  assert.match(r, /Padaria Teste/); assert.equal(guardados.length, 1);
+});
+
+test('canal único: o grupo é desativado uma vez só; reativado, não volta a fechar sozinho', () => {
+  const { desativarGrupo } = require('./canal-dono'), estado = {};
+  assert.equal(desativarGrupo({ estado }), true);
+  assert.ok(estado.grupoAposentado); assert.match(estado.paraDepois[0].texto, /desativado/);
+  delete estado.grupoAposentado;
+  assert.equal(desativarGrupo({ estado }), false); assert.equal(estado.grupoAposentado, undefined);
 });
