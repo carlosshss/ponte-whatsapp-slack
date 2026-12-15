@@ -2385,7 +2385,7 @@ async function iniciarSlack() {
     nome: 'Expiração de leituras privadas', intervalo: 3600000, atraso: 15000, executar: () => arquivosDePedidos.limparVencidos(),
   });
   compras = require('./compras').criarCompras({ base: BASE, estado, salvarEstado, extras, mercado, contas, google,
-    enquete: (t, o, opts) => (avisos && avisos.pronto() ? avisos.enquete(t, o, null, opts) : Promise.resolve(false)),
+    enquete: (t, o, opts) => (avisos && avisos.pronto() ? avisos.enquete(t, o, null, opts || {}) : Promise.resolve(false)),
     avisar: (origem, texto) => avisos?.entregarPesquisaDireta(origem, texto) ?? false,
     sessaoLoja: (loja) => { try { return require('./marketplaces/sessao').situacao(BASE, loja); } catch { return null; } } });
   const medidor = require('./medidor-aparelho').criarMedidor({

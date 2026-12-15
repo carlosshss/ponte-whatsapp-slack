@@ -1002,7 +1002,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     }
     setTimeout(async () => {
       for (const p of passos) {
-        try { if (p.cartao) { if (typeof avisar === 'function') await avisar(origem, p.cartao); } else await enquete(p.titulo, p.opcoes, null); } catch { /* sem enquete: o texto já tem tudo */ }
+        try { if (p.cartao) { if (typeof avisar === 'function') await avisar(origem, p.cartao); } else await enquete(p.titulo, p.opcoes, {}); } catch (e) { if (typeof avisar === 'function') { try { await avisar(origem, '⚠️ Não consegui mandar a enquete de *' + String(p.titulo).replace(/^Amazon — /, '').split(':')[0] + '* (' + String(e && e.message || e).slice(0, 60) + '). Peça "põe ITEM no carrinho" se quiser esse item.'); } catch { /* ignora */ } } }
         await new Promise((r) => setTimeout(r, intervaloEnquete));
       }
     }, atrasoEnquete);

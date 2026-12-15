@@ -1578,7 +1578,7 @@ test('Amazon: uma enquete por item com até 3 ofertas + "Pedir alteração"; toc
   await c.comandoAoVivo('x', 'mais barato amazon arroz 1kg; feijão 1kg; ketchup 1kg', 'avisos:abc');
   await new Promise((r) => setTimeout(r, 120));
   assert.equal(enquetes.length, 2, 'uma enquete por item achado');
-  assert.ok(!enquetes[0].opts, 'seleção única: tocar já age');
+  assert.ok(enquetes[0].opts && typeof enquetes[0].opts === 'object' && !enquetes[0].opts.multipla, 'seleção única; 3º argumento nunca nulo (nulo quebrava a enquete de verdade)');
   const [arroz, feijao] = [enquetes[0].o, enquetes[1].o];
   assert.equal(arroz.length, 4, '3 ofertas + alterar'); assert.match(arroz[0], /^1.{1,6}Arroz Tio João.*R\$\s6,00/); assert.match(arroz[1], /^2.{1,6}Arroz Camil/); assert.match(arroz[2], /^3.{1,6}Arroz Prato Fino/);
   assert.doesNotMatch(arroz.join(), /Namorado/); assert.match(arroz[3], /Pedir alteração/); assert.ok(arroz.every((x) => x.length <= 100));
