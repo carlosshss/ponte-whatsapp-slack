@@ -188,3 +188,20 @@ test('casan: "Não encontrei nenhuma fatura pendente" é sem conta em aberto, n�
   for (const f of ['Não encontrei nenhuma fatura pendente no nosso sistema. A CASAN agradece o seu contato. Como deseja prosseguir?', 'Nenhuma fatura pendente para esta matrícula.', 'Não localizei nenhum débito em aberto.']) assert.equal(semContaEmAberto(f), true, f);
   for (const f of ['Encontrei uma fatura pendente de R$ 90,00. Como deseja prosseguir?', 'Informe o CPF do titular:']) assert.equal(semContaEmAberto(f), false, f);
 });
+
+test('água por e-mail: só entra a fatura com a matrícula dele; a de outra casa (mesmo remetente) é ignorada', async () => {
+  const { criarBusca } = require('./contas-busca');
+  const h = new Date(), mes = h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0'), dia = String(h.getDate()).padStart(2, '0');
+  const venc = `${dia}/${mes.slice(5)}/${mes.slice(0, 4)}`;
+  const estado = { contas: { lanc: [{ id: 'b1', n: 1, tipo: 'despesa', nome: 'Agua', valor: 92, data: `${mes}-${dia}`, pago: false }], dadosCasa: { agua: { matricula: '2161417-2' } } } };
+  const consultas = [], avisos = [];
+  const emails = async (q) => { consultas.push(q); return /casandigital/.test(q) ? [
+    { id: 'outra', texto: `ELIZA, sua fatura da CASAN chegou! Vencimento: ${venc} Valor: R$ 80,00` },
+    { id: 'outra2', texto: `Matrícula 9999999-9 Vencimento: ${venc} Valor: R$ 70,00` },
+    { id: 'dele', texto: `Matrícula 2161417-2 Vencimento: ${venc} Valor: R$ 91,50` }] : []; };
+  const b = criarBusca({ estado, salvarEstado() {}, contas: null, emails, enviar: async (x) => avisos.push(x) });
+  await b.lerEmails();
+  assert.ok(consultas.some((q) => /suafatura@casandigital\.com\.br/.test(q)));
+  assert.equal(estado.contas.lanc[0].valor, 91.5, 'só a fatura com a matrícula dele entrou');
+  assert.equal(avisos.length, 1);
+});

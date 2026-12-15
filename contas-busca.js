@@ -4,7 +4,7 @@
  *
  * Energia, água e internet: o dono mandou buscar sempre (12/12), no dia da leitura ou emissão; se ainda não saiu, avisa e tenta no dia seguinte.
  * As outras só depois do toque dele ("Pedir ..." / "Sempre pedir ..."). Nunca paga nada.
- * Água: só a da casa dele, pelo chat do site da Casan (casan-chat.js). A fatura da Casan que chega por e-mail é de outra casa: ignorar.
+ * Água: só a da casa dele, pelo chat do site da Casan (casan-chat.js) e, de reserva, pelo e-mail da Casan (suafatura@casandigital.com.br) quando o texto ou o PDF traz a matrícula dele. A fatura da Casan que chegava por e-mail antes de 15/12 era de outra casa: ignorar.
  * Energia por e-mail: só a unidade dele.
  * A conta que chega por WhatsApp só vale se veio da conversa da própria empresa, e o código de barras tem de conferir
  * (dígitos verificadores e valor): boleto trocado é o golpe mais comum.
@@ -29,7 +29,7 @@ const matriculasNoTexto = (t) => [...String(t || '').matchAll(/matr[íi]cula[^0-
 
 const EMPRESAS = {
   energia: { empresa: 'Celesc', conta: 'energia', nome: /^(energia|luz|celesc)/, quem: /celesc/, emails: 'from:celesc-fatura@celesc.com.br newer_than:45d', numero: '554898600067', apelido: 'celesc', site: /^https:\/\/([a-z0-9-]+\.)*celesc\.com\.br\//i }, // número conferido com a conversa que o dono já tinha (PDF de 06/2026); o e-mail também é lido em contas.js (só a unidade dele)
-  agua: { empresa: 'Casan', conta: 'água', nome: /^(agua|casan)/, quem: /casan/, emails: null, chat: true, site: /^https:\/\/([a-z0-9-]+\.)*casan\.com\.br\//i },
+  agua: { empresa: 'Casan', conta: 'água', nome: /^(agua|casan)/, quem: /casan/, emails: null, chat: true, emails: 'from:suafatura@casandigital.com.br newer_than:45d', site: /^https:\/\/([a-z0-9-]+\.)*casan\.com\.br\//i }, // e-mail: reserva do chat (15/12 o dono cadastrou o e-mail na Casan); o mesmo remetente mandava a fatura de OUTRA casa, então só vale com a matrícula dele no texto
   internet: { empresa: 'Unifique', conta: 'internet', nome: /^(net|internet|unifique)/, quem: /unifique/, emails: 'from:unifique.com.br newer_than:40d', site: /^https:\/\/([a-z0-9-]+\.)*unifique\.com\.br\//i, dica: 'A resposta automática costuma ser só um botão "Canal exclusivo", que não serve. Nesse caso peça para falar com um atendente e peça o código de barras ou o Pix por escrito. ' },
   lixo: { empresa: 'coleta de lixo', conta: 'lixo', nome: /^(lixo|coleta)/, quem: /lixo|coleta|residuo/, emails: null },
 };
@@ -333,6 +333,7 @@ function criarBusca({ estado, salvarEstado, contas, pedir = null, pedirNoChat = 
         for (const p of e.pdfs || []) tudo += '\n' + require('./pdf-texto').textoPdf(await p.ler());
         C.buscaLidos = [...C.buscaLidos, e.id].slice(-100); salvarEstado();
         if (k === 'energia' && !unidades().some((u) => tudo.includes(u))) continue; // só a unidade dele
+        if (k === 'agua') { const mat = String(reg('agua').matricula || dadosDe('agua').matricula || '').replace(/\D/g, ''); if (!mat || !tudo.replace(/\D/g, '').includes(mat)) continue; } // só a matrícula dele (a Casan já mandou por e-mail a fatura de outra casa)
         const f = lerFatura(tudo); if (!f || new Date(f.venc + 'T23:59:59') < Date.now() - 10 * DIA) continue;
         const aviso = registrar(k, f, 'e-mail', tudo); if (aviso) await enviar(aviso);
       }
