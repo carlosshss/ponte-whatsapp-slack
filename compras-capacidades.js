@@ -34,7 +34,11 @@ function matrizDaLoja(id, api = false, pedidos = false, navegador = false, pesqu
     dados.busca = 'Pesquisa e leitura de anúncios pelo navegador' + nota;
     dados.conta = 'Sessão guardada cifrada; login, MFA e CAPTCHA são seus';
     dados.carrinho = 'Carrinho externo: consulta e protocolo de sincronização integrados; escrita bloqueada até homologação' + nota;
-    dados.pedido = 'Conferência de anúncios e checkout assistido; pagamento exclusivamente no site';
+    const cfg=require('./marketplaces/lojas').LOJAS[id];
+    dados.frete = 'Consulta por navegador quando o anúncio declara frete para o CEP; confirmar no checkout';
+    dados.cupons = cfg.condicoesHomologadas===true?'Leitura de condições comerciais do carrinho; cashback posterior':'Leitura de condições comerciais desenvolvida; seletores ainda não homologados';
+    dados.pedido = 'Checkout assistido; '+(cfg.pedidosHomologados===true?'consulta de pedidos pelo navegador':'consulta pelo navegador depende de homologação dos seletores')+'; pagamento no site';
+    dados.rastreio = cfg.pedidosHomologados===true?'Consulta de rastreio da conta compradora':ml&&pedidos?condicionado:'Leitura de rastreio desenvolvida; validação da loja pendente';
     dados.pagamento = 'Você confirma no site, no seu aparelho';
   }
   if(pesquisaAoVivo&&loja)dados.busca='Pesquisa ao vivo por navegador, com fallback para links; conta e disponibilidade a validar';

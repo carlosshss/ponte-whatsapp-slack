@@ -522,7 +522,7 @@ function navegadorDeMentira({ paginas = {}, textos = {}, clicaveis = new Set() }
         textoDe: async (sel) => textos[sel] ?? 'Adicionar ao carrinho',
         clicar: async (sel) => { if (!clicaveis.has(sel)) return false; registro.cliques.push(sel); return true; },
         definirQuantidade: async (sel, q) => { registro.cliques.push('qtd:' + q); return true; },
-        contar: async () => 2,
+        contar: async (sel) => clicaveis.has(sel) ? 1 : 2,
       },
     };
   };
@@ -1326,4 +1326,29 @@ test('P3 inventário: diagnóstico só lê, não homologa e rejeita candidatos i
   await assert.rejects(nav.diagnosticarInventario(loja,{spec:{linha:'.linha'}}),e=>e.codigo==='CONTRATO');
   bloqueio=true;
   assert.equal((await nav.diagnosticarInventario(loja,{spec})).bloqueio.tipo,'captcha');
+});
+
+test('P3: contratos de inventário e condições não transformam dados ambíguos em valores confirmados',()=>{
+  const I=require('./marketplaces/inventario'),C=require('./marketplaces/condicoes');
+  const l={link:'https://www.amazon.com.br/dp/B08N5WRWNW',vendedor:'Loja X',variante:'A',quantidade:'2',preco:'R$ 20,00'};
+  assert.equal(I.normalizarLinhas('amazon',[l])[0].preco,2000);
+  assert.equal(I.normalizarLinhas('amazon',[l,l]),null);
+  assert.equal(I.normalizarLinhas('shopee',[l]),null);
+  const linhas=I.normalizarLinhas('amazon',[l]);
+  const r=C.normalizarResumo({subtotal:'R$ 40,00',frete:'R$ 5,00',taxas:'R$ 0,00',desconto:'R$ 2,00',total:'R$ 43,00',cashback:'R$ 3,00'},linhas);
+  assert.equal(r.valorAPagar,4300);assert.equal(r.custoAposCashback,4000);
+  assert.equal(C.normalizarResumo({subtotal:'R$ 40,00',total:'R$ 40,00'},linhas).conciliado,false);
+});
+test('P3: pedido requer identidade exata e estado explícito',()=>{
+  const P=require('./marketplaces/pedidos'),l={numero:'123-ABC',situacao:'Entregue',rastreio:'AB123456789BR'};
+  assert.equal(P.normalizarPedido([l],'123-ABC',7).envio,'delivered');
+  assert.equal(P.normalizarPedido([l],'123',7),null);
+  assert.equal(P.normalizarPedido([l,l],'123-ABC',7),null);
+  assert.equal(P.normalizarPedido([{numero:'123-ABC',situacao:'desconhecido'}],'123-ABC',7),null);
+});
+test('P3: cashback não decide o menor desembolso e cotação expirada não vence',()=>{
+  const I=require('./compras-inteligencia'),em=1700000000000,escopo='cesta';
+  const c=(id,total,cashback,t=em)=>({id,escopo,em:t,homologado:true,resumo:{subtotal:total,frete:0,taxas:0,desconto:0,total,cashback,conciliado:true}});
+  const r=I.compararCestas([c('a',2000,1000),c('b',1500,0),c('vencido',500,0,em-3600000)],{escopo,agora:em});
+  assert.equal(r.melhor,'b');
 });
