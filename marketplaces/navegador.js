@@ -193,6 +193,25 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     });
   }
 
+  // Inspeciona apenas a presença e o rótulo dos controles candidatos.
+  // Não preenche CEP, não aplica cupom, não altera quantidade nem clica.
+  async function diagnosticarControles(loja,link,controles,{sinal=null}={}){
+    const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
+    if(!cfg||(link!==cfg.carrinho&&idExterno(link)?.loja!==loja)||!Array.isArray(controles)||controles.length>20||
+       !controles.every(c=>c&&typeof c.nome==='string'&&c.nome.length<=60&&typeof c.seletor==='string'&&c.seletor.trim()&&c.seletor.length<=300&&(c.rotulo==null||typeof c.rotulo==='string'&&c.rotulo.length<=100)))throw erro('CONTRATO','Controles candidatos inválidos.');
+    return comPagina(loja,{exigeSessao:true,sinal},async p=>{
+      const bloqueio=await p.ir(link);if(bloqueio)return {loja,bloqueio,homologado:false};
+      const resultados=[];
+      for(const c of controles){
+        const quantidade=await p.contar(c.seletor);
+        const rotulo=quantidade===1&&c.rotulo!=null?String(await p.textoDe(c.seletor)??'').trim():null;
+        resultados.push({nome:c.nome,quantidade,rotuloConfere:c.rotulo==null?null:rotulo===c.rotulo&&!ACAO_FINAL.test(rotulo||'')});
+      }
+      const b=await p.conferir();if(b)return {loja,bloqueio:b,homologado:false};
+      return {loja,homologado:false,resultados};
+    });
+  }
+
   async function diagnosticarAnuncio(loja,link,spec,{sinal=null}={}){
     const id=idExterno(link);
     if(id?.loja!==loja||!validarContratoAnuncio(spec))throw erro('CONTRATO','Anúncio ou contrato candidato inválido.');
@@ -534,7 +553,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     }
   }
 
-  return { pesquisar, lerAnuncio, diagnosticarAnuncio, cotarFrete, consultarPedido, consultarCupons, aplicarCupomVerificado, lerCondicoesCarrinho, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
+  return { pesquisar, lerAnuncio, diagnosticarAnuncio, diagnosticarControles, cotarFrete, consultarPedido, consultarCupons, aplicarCupomVerificado, lerCondicoesCarrinho, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, editarCarrinhoVerificado, verificarSessao };
 }
 
 /** UA do próprio Chrome (não HeadlessChrome): o ML bloqueia o UA padrão do headless; CAPTCHA continua sendo bloqueio. */
