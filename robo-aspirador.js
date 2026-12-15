@@ -19,7 +19,7 @@
  *                                   ajustar: {succao:'baixa'|'normal'|'alta', agua:'desligada'|'baixa'|'media'|'alta',
  *                                             volume:0-100, naoPerturbe:bool, retomar:bool, panoY:bool}
  *   robo.comodos()               → [{nome, id, passadas, incluido}]   (do mapa salvo)
- *   robo.mapa()                  → {imagemPng, comodos:[{nome,id,limites}], geometria} | null
+ *   robo.mapa()                  → {imagemPng, comodos:[{nome,id,limites}], geometria, padroes:{panoACada, terminarNaBase}} | null
  *   await robo.plano(itens, op)  → {ok, texto}   itens: [{comodo:'Sala', passadas:3}, ...] na ordem
  *                                   op: {panoACada:N (0 = sem troca), terminarNaBase:true, succao, agua}
  *                                   confere o robô e devolve; a limpeza segue em segundo plano e avisa o andamento.
@@ -486,7 +486,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
 
   // ---------------- cômodos e mapa
   function mapa() {
-    try { const m = lerJson(arquivoMapa); return { imagemPng: m.imagemPng || null, geometria: m.geometria || null, comodos: (m.comodos || []).map((c) => ({ nome: c.nome, id: c.id, limites: c.limites || null })) }; } catch { return null; }
+    try { const m = lerJson(arquivoMapa); return { imagemPng: m.imagemPng || null, geometria: m.geometria || null, padroes: { panoACada: Number.isInteger(m.trocaPanoACada) ? m.trocaPanoACada : 0, terminarNaBase: m.terminarNaBase !== false }, comodos: (m.comodos || []).map((c) => ({ nome: c.nome, id: c.id, limites: c.limites || null })) }; } catch { return null; }
   }
   function comodos() {
     let m; try { m = lerJson(arquivoMapa); } catch { return []; }

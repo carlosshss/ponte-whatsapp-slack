@@ -857,3 +857,62 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 /* T-0150: lançamento aberto pela busca e nome que o banco mandou cortado */
 .lancamento-aberto{outline:2px solid var(--aviso);outline-offset:2px;border-radius:10px}
 .nota-cortado code{white-space:normal;overflow-wrap:anywhere}
+
+/* Aspirador: no computador os cartões correm em duas colunas que se equilibram sozinhas (sem buraco); uma coluna no celular */
+.aspirador-coluna { display: contents; }
+.aspirador-grade .cartao { margin: 0 0 15px; break-inside: avoid; }
+@media (min-width: 1020px) { .aspirador-grade { columns: 2; column-gap: 15px; } }
+.aspirador-grade h2 { margin: 0 0 10px; }
+.aspirador-grade .linha > h2 { margin: 0; }
+.aspirador-grade .cartao > .linha:first-child { margin-bottom: 10px; }
+.aspirador-bateria { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.aspirador-bateria .g { font-size: clamp(1.8rem, 4vw, 2.3rem); font-weight: 720; letter-spacing: -.04em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.aspirador-bateria meter, .aspirador-plano meter { flex: 1 1 100%; width: 100%; height: 10px; margin-top: 6px; }
+.aspirador-dados { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 14px 0 0; }
+.aspirador-dados dt { color: var(--suave); font-size: .8rem; font-weight: 600; }
+.aspirador-dados dd { margin: 2px 0 0; font-weight: 650; overflow-wrap: anywhere; }
+.aspirador-botoes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 8px; }
+.aspirador-confirma, .aspirador-pano { margin: 12px 0 0; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--aviso); background: var(--fundoaviso); }
+.aspirador-confirma > .nome, .aspirador-pano > .nome { color: var(--aviso); }
+.aspirador-confirma .botoes, .aspirador-pano .botoes { margin-top: 8px; }
+.aspirador-agora { margin-top: 10px; color: var(--ok); }
+.aspirador-itens, .aspirador-comodos, .aspirador-mensagens { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 5px; }
+.aspirador-itens li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px; background: var(--fundo); }
+.aspirador-itens li.agora { background: var(--realce); }
+.aspirador-itens .etiqueta { justify-self: end; }
+.aspirador-mensagens { font-size: .88rem; margin-top: 2px; }
+.aspirador-mensagens li { overflow-wrap: anywhere; }
+.aspirador-comodo { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; border-radius: 10px; background: var(--fundo); border: 1px solid transparent; }
+.aspirador-comodo.marcado { border-color: var(--ok); background: var(--realce); }
+.aspirador-comodo .marca { margin: 0; color: var(--tinta); font-size: .95rem; }
+.aspirador-comodo select { min-height: 40px; padding-block: 4px; }
+.aspirador-mover { display: inline-flex; }
+.aspirador-mover button { min-width: 40px; min-height: 40px; padding: 4px; font-size: 1.05rem; }
+.aspirador-opcoes-plano { align-items: end; margin-top: 6px; }
+.aspirador-opcoes-plano select { width: 100%; margin-top: 4px; }
+.aspirador-opcoes-plano .marca { color: var(--tinta); }
+.aspirador-resumo { margin-top: 12px; padding: 9px 12px; border-radius: 10px; background: var(--fundo); font-weight: 620; overflow-wrap: anywhere; }
+.aspirador-lista .item { padding-inline: 0; }
+.aspirador-ajustes .preferencia.escolha { flex-wrap: wrap; }
+@media (max-width: 600px) { .aspirador-ajustes .preferencia { flex-wrap: wrap; } }
+.aspirador-opcoes { display: flex; flex-wrap: wrap; gap: 5px; }
+.aspirador-opcoes button { min-height: 40px; padding: 6px 11px; }
+.aspirador-opcoes button[aria-pressed="true"] { background: var(--realce); border-color: var(--ok); color: var(--ok); font-weight: 720; }
+.aspirador-volume { display: flex; align-items: center; gap: 8px; }
+.aspirador-volume input { width: 6.5rem; margin: 0; }
+.aspirador-planta { position: relative; margin-top: 4px; border: 1px solid var(--linha); border-radius: 10px; overflow: hidden; background: #f3f6f9; }
+.aspirador-planta img { display: block; width: 100%; height: auto; }
+.aspirador-area { position: absolute; display: grid; place-items: center; border: 1px dashed #3d4b5580; border-radius: 3px; }
+.aspirador-area > span { max-width: 100%; padding: 0 3px; border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(.55rem, 1.5vw, .74rem); font-weight: 700; line-height: 1.3; color: #172823; background: #ffffffd9; }
+.aspirador-area.marcado { border: 2px solid #17624c; background: #17624c26; }
+.aspirador-area.agora { border: 2px solid #b0600a; background: #f0900040; }
+.aspirador-rodape { margin-top: 16px; }
+@media (max-width: 480px) {
+  .aspirador-dados { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .aspirador-comodo { grid-template-columns: minmax(0, 1fr) auto; padding: 4px 4px 4px 10px; }
+  .aspirador-comodo select { grid-column: 1; grid-row: 2; justify-self: start; margin: 0 0 4px; }
+  .aspirador-mover { grid-column: 2; grid-row: 1 / span 2; flex-direction: column; }
+  .aspirador-opcoes-plano { grid-template-columns: minmax(0, 1fr); }
+}
+/* celular: com a aba Aspirador são seis áreas no menu de baixo */
+@media (max-width: 780px) { .nav-principal { grid-template-columns: repeat(6, minmax(0, 1fr)); } }

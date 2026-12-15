@@ -46,6 +46,9 @@ const MATRIZ = [
   M('Carrinho, pedidos e entregas (compras.js)', 'encomendas', D, 'casa/encomendas'),
   M('Mercado Livre (compras-mercado-livre.js)', 'conexão, oferta, frete e pedido da loja', '/api/compras/conexao', 'robo/integracoes', 'resumo', 'sem os tokens'),
   M('Gmail autorizado (compras-gmail.js)', 'compras externas sugeridas', '/api/compras/gmail', 'casa/carrinho', 'resumo', 'só cabeçalhos autenticados'),
+  // Aspirador
+  M('Robô aspirador (robo-aspirador.js)', 'cômodos, plano em andamento e planta', '/api/aspirador', 'aspirador', 'resumo', 'sem chave, IP ou id do robô'),
+  M('Robô aspirador (robo-aspirador.js)', 'estado lido no robô (bateria, estado, erro, ajustes)', '/api/aspirador/estado', 'aspirador', 'resumo', 'sem chave, IP ou id do robô'),
   // Desenvolvimento
   M('Melhorias (melhorias.js)', 'melhorias', D, 'melhorias/em-andamento'),
   M('Fila de publicação e edições do Chat', 'acompanhamento', D, 'arvore/geral'),

@@ -36,6 +36,8 @@ Gerada por `node painel-matriz.js --md` a partir de `painel-matriz.js`. O teste 
 | Carrinho, pedidos e entregas (compras.js) | `encomendas` | `/api/dados` | `casa/encomendas` | completa |  |
 | Mercado Livre (compras-mercado-livre.js) | `conexão, oferta, frete e pedido da loja` | `/api/compras/conexao` | `robo/integracoes` | resumo | sem os tokens |
 | Gmail autorizado (compras-gmail.js) | `compras externas sugeridas` | `/api/compras/gmail` | `casa/carrinho` | resumo | só cabeçalhos autenticados |
+| Robô aspirador (robo-aspirador.js) | `cômodos, plano em andamento e planta` | `/api/aspirador` | `aspirador` | resumo | sem chave, IP ou id do robô |
+| Robô aspirador (robo-aspirador.js) | `estado lido no robô (bateria, estado, erro, ajustes)` | `/api/aspirador/estado` | `aspirador` | resumo | sem chave, IP ou id do robô |
 | Melhorias (melhorias.js) | `melhorias` | `/api/dados` | `melhorias/em-andamento` | completa |  |
 | Fila de publicação e edições do Chat | `acompanhamento` | `/api/dados` | `arvore/geral` | completa |  |
 | Fila de publicação e edições do Chat | `publicações ao vivo` | `/api/publicacoes` | `arvore/geral` | completa |  |
