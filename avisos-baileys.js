@@ -185,7 +185,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
             if (votosVistos.has(idVoto)) continue;
             votosVistos.add(idVoto); if (votosVistos.size > 500) votosVistos.delete(votosVistos.values().next().value);
             log(`avisos: toque na enquete: "${escolhidas[0]}".`);
-            await onVoto(escolhidas[0], original.jid, { enquete: up.key.id, ...infoDaEnquete(original.message), votante: pu?.pollUpdateMessageKey?.participant || pu?.pollUpdateMessageKey?.remoteJid || null, responder: (jid, texto, autorizado) => enviarTexto(jid, texto, null, undefined, true, autorizado) });
+            await onVoto(escolhidas[0], original.jid, { enquete: up.key.id, escolhidas, ...infoDaEnquete(original.message), votante: pu?.pollUpdateMessageKey?.participant || pu?.pollUpdateMessageKey?.remoteJid || null, responder: (jid, texto, autorizado) => enviarTexto(jid, texto, null, undefined, true, autorizado) });
           }
         } catch (e) { log(`! avisos: voto: ${e.message}`); }
       }
@@ -299,8 +299,8 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
       caption: legenda,
     }), { jid, tamanho: String(legenda || '').length, chaveLida, resposta: true, autorizado });
   }
-  async function enviarEnquete(jid, titulo, opcoes, { resposta = false } = {}) {
-    const r = await enfileirar((s) => s.sendMessage(jid, { poll: { name: titulo, values: opcoes, selectableCount: 1 } }), { jid, tamanho: 20, resposta });
+  async function enviarEnquete(jid, titulo, opcoes, { resposta = false, multipla = false } = {}) {
+    const r = await enfileirar((s) => s.sendMessage(jid, { poll: { name: titulo, values: opcoes, selectableCount: multipla ? opcoes.length : 1 } }), { jid, tamanho: 20, resposta });
     if (r && r.key) { enquetes.set(r.key.id, { message: r.message, jid }); if (enquetes.size > 160) enquetes.delete(enquetes.keys().next().value); guardarEnquetes(); }
     return r;
   }

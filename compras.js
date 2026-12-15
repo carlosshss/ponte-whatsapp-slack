@@ -141,7 +141,7 @@ const rotuloPedido = (s) => ({
   expirado: 'Revisão vencida', cancelado: 'Revisão cancelada',
 })[s] || s;
 
-function criarCompras({ base = null, estado, salvarEstado, mercado, extras, contas, google = null, sessaoLoja = () => null, agora = Date.now, navegador = undefined }) {
+function criarCompras({ base = null, estado, salvarEstado, mercado, extras, contas, google = null, sessaoLoja = () => null, agora = Date.now, navegador = undefined, enquete = null, atrasoEnquete = 6000 }) {
   const catalogo = base ? require('./compras-mercado-livre').criarCatalogoMercadoLivre({ base, agora }) : null;
   const comparacoes = new Map();
   // O serviço de compras é o único dono deste pool; Chromium só abre por pedido explícito.
@@ -974,8 +974,71 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     + (o.entrega ? ', ' + o.entrega : '') + (o.freteCondicao ? ' — ' + o.freteCondicao : '');
   const semOfertaAmazon = (a) => 'não achei na Amazon' + (a.motivo ? ' (' + String(a.motivo).replaceAll('_', ' ') + ')' : ' um produto que seja exatamente isso');
 
+  /** Depois do resultado, uma enquete de seleção múltipla: o dono marca o que quer e toca em "🛒 Pôr os marcados no carrinho". */
+  const escolhas = new Map(); let seqEscolha = 0;
+  const ROTULO_PORTA = '🛒 Pôr os marcados no carrinho';
+  function oferecerEscolha(achados, origem) {
+    if (typeof enquete !== 'function' || !String(origem || '').startsWith('avisos:') || typeof nav?.adicionarAoCarrinho !== 'function') return;
+    const bons = achados.filter((a) => a.ofertas[0] && !a.somenteKit && a.ofertas[0].url);
+    if (!bons.length) return;
+    for (const [k, v] of escolhas) if (Date.now() - v.criado > 3 * 3600000) escolhas.delete(k);
+    const partes = []; for (let i = 0; i < bons.length; i += 11) partes.push(bons.slice(i, i + 11));
+    const polls = partes.map((parte, c) => {
+      const id = (++seqEscolha).toString(36), itens = new Map();
+      for (const a of parte) {
+        let rot = (a.termo.slice(0, 46) + ' — ' + dinheiro(a.ofertas[0].preco)).slice(0, 80);
+        if (itens.has(rot)) rot += ' (' + (itens.size + 1) + ')';
+        itens.set(rot, { termo: a.termo, qtd: a.qtd || 1, o: a.ofertas[0] });
+      }
+      const confirmar = ROTULO_PORTA + ' (#' + id + ')';
+      escolhas.set(id, { itens, confirmar, criado: Date.now(), usado: false });
+      return { titulo: 'Amazon' + (partes.length > 1 ? ' ' + (c + 1) + '/' + partes.length : '') + ': marque o que ponho no carrinho e toque em "Pôr os marcados"', opcoes: [...itens.keys(), confirmar] };
+    });
+    setTimeout(async () => { for (const p of polls) { try { await enquete(p.titulo, p.opcoes, { multipla: true }); } catch { /* sem enquete: o texto já tem tudo */ } } }, atrasoEnquete);
+  }
+  /** Voto numa enquete de seleção: undefined = não é daqui; null = marcação sem resposta; texto = executou. */
+  async function tocarEscolha(escolhidas) {
+    const marcadas = new Set(escolhidas || []);
+    const todas = [...escolhas.values()];
+    const confirmada = todas.reverse().find((p) => marcadas.has(p.confirmar));
+    if (!confirmada) {
+      if ([...escolhas.values()].some((p) => [...marcadas].some((l) => p.itens.has(l)))) return null;
+      const porta = [...marcadas].find((l) => l.startsWith(ROTULO_PORTA));
+      return porta ? 'Essa escolha de itens expirou (a ponte reiniciou ou passou muito tempo). Peça a pesquisa de novo. Nada foi alterado.' : undefined;
+    }
+    const lista = [...confirmada.itens.entries()].filter(([l]) => marcadas.has(l)).map(([, v]) => v);
+    if (!lista.length) return 'Você tocou em "Pôr os marcados", mas não marcou nenhum item. Marque os itens e toque de novo. Nada foi alterado.';
+    if (confirmada.usado) return '👍 Esses itens já foram tratados. Peça a pesquisa de novo se quiser outra rodada.';
+    confirmada.usado = true;
+    return adicionarEscolhidos(lista.slice(0, 8), lista.length - Math.min(8, lista.length));
+  }
+  async function adicionarEscolhidos(lista, sobraram) {
+    const contar = async () => { try { const r = await nav.lerCarrinho('amazon'); return r?.bloqueio ? null : (Number.isFinite(r?.itens) ? r.itens : null); } catch { return null; } };
+    const antes = await contar(); const linhas = [], asins = []; let enviados = 0;
+    for (const { termo, qtd, o } of lista) {
+      let r = null, falha = null;
+      try { r = await nav.adicionarAoCarrinho('amazon', o.url, qtd || 1); } catch (e) { falha = String(e.message || e).slice(0, 80); }
+      const ok = r && r.ok && !r.bloqueio;
+      if (ok) { enviados++; const asin = (String(o.url).match(/\/dp\/([A-Z0-9]{10})/) || [])[1]; if (asin) asins.push(asin); }
+      const motivo = falha || (r && r.bloqueio ? 'a Amazon pediu verificação (' + (r.bloqueio.tipo || 'bloqueio') + ')' : r && !r.ok ? (r.motivo || 'não consegui clicar em adicionar') : '');
+      linhas.push((ok ? '✅ ' : '⚠️ ') + '*' + termo + '*: ' + o.nome + ' — ' + precoComBase(o) + (ok ? '' : '\n   Não pus: ' + motivo));
+    }
+    const depois = await contar(); let conferido = '';
+    if (enviados) {
+      let lido = null; try { lido = typeof nav.conferirNoCarrinho === 'function' ? await nav.conferirNoCarrinho('amazon', asins) : null; } catch { lido = null; }
+      if (lido && lido.lido) { const faltam = asins.filter((id) => !lido.presentes.includes(id)); conferido = faltam.length ? 'Conferi o carrinho: ' + lido.presentes.length + ' de ' + asins.length + ' apareceram. Não vi: ' + faltam.map((id) => 'https://www.amazon.com.br/dp/' + id).join(' ') : 'Conferi o carrinho da Amazon: todos os ' + asins.length + ' apareceram lá.'; }
+      else conferido = antes !== null && depois !== null && depois - antes >= enviados ? 'Conferi no carrinho: ' + antes + ' → ' + depois + ' itens.' : 'Cliquei em adicionar, mas não consegui conferir o carrinho agora; abra o link e veja.';
+    }
+    return ['*Amazon — carrinho (itens que você marcou)*', ...linhas, sobraram > 0 ? 'Ficaram ' + sobraram + ' item(ns) de fora (máximo 8 por vez). Marque-os numa nova pesquisa.' : '', conferido, 'Carrinho: ' + (LOJAS.amazon?.carrinho || 'https://www.amazon.com.br/gp/cart/view.html'), 'Não finalizei nem comprei nada: o pagamento é com você.'].filter(Boolean).join('\n');
+  }
   async function amazonBarato(itens, origem, marcas = null) {
-    const achados = await amazonPorItem(itens, origem);
+    if (marcas) return amazonBaratoTexto(itens, origem, marcas);
+    const ctx = {}; const texto = await amazonBaratoTexto(itens, origem, null, ctx);
+    if (ctx.achados) oferecerEscolha(ctx.achados, origem);
+    return texto;
+  }
+  async function amazonBaratoTexto(itens, origem, marcas = null, ctx = {}) {
+    const achados = await amazonPorItem(itens, origem); ctx.achados = achados;
     if (marcas) {
       // uma oferta (a mais barata, frete grátis primeiro) por marca; a marca vem da loja ou da primeira palavra "de verdade" do título
       const GENERICAS = new Set(['cafe', 'torrado', 'torrados', 'moido', 'moida', 'em', 'po', 'graos', 'grao', 'capsulas', 'pacote', 'kit', 'extra', 'forte', 'tradicional', 'almofada', 'vacuo', 'a', 'gourmet', 'especial', 'de', 'do', 'da', 'e', 'com', 'para', 'caixa', 'sabao', 'arroz', 'feijao', 'molho', 'ketchup', 'oleo', 'leite', 'agua']);
@@ -1097,7 +1160,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { amazonDaFoto, amazonBarato, amazonCarrinho, carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
+  return { tocarEscolha, amazonDaFoto, amazonBarato, amazonCarrinho, carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
 }
 
 module.exports = { criarCompras, interpretarBuscaAoVivo, interpretarAmazon, itensDoPedido, unificarMedidas };

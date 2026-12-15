@@ -1993,6 +1993,8 @@ async function iniciarSlack() {
     },
     // voto numa enquete de aviso: vira o mesmo comando digitado
     aoVotar: async (opcao, idEnquete, quem, info) => {
+      // enquete de seleção múltipla da Amazon ("quais itens ponho no carrinho"): marcar não responde; o item "🛒 Pôr os marcados" executa
+      if (compras?.tocarEscolha && info?.escolhidas) { const re = await compras.tocarEscolha(info.escolhidas); if (re !== undefined) return re; }
       // Toques nos menus também passam pelo Claude (pedido do dono, 15/12: "Os toques nos menus o claude roteia também").
       // O toque é ordem explícita do dono: a função executada é a mesma do caminho exato; sem IA, só o caminho exato.
       const exato = () => toqueExato(opcao, idEnquete, quem);
@@ -2376,6 +2378,7 @@ async function iniciarSlack() {
     nome: 'Expiração de leituras privadas', intervalo: 3600000, atraso: 15000, executar: () => arquivosDePedidos.limparVencidos(),
   });
   compras = require('./compras').criarCompras({ base: BASE, estado, salvarEstado, extras, mercado, contas, google,
+    enquete: (t, o, opts) => (avisos && avisos.pronto() ? avisos.enquete(t, o, null, opts) : Promise.resolve(false)),
     sessaoLoja: (loja) => { try { return require('./marketplaces/sessao').situacao(BASE, loja); } catch { return null; } } });
   const medidor = require('./medidor-aparelho').criarMedidor({
     arquivo: path.join(BASE, 'registros', 'aparelho.json'), log,

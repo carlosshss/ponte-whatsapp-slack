@@ -161,7 +161,7 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
         const dono = destino();
         if (!A.ativo || !aoVotar || !dono || !ehDono({ key: { remoteJid: jid } })) return;
         if (ctx.votante && !ehDono({ key: { remoteJid: ctx.votante } })) return;
-        try { await entregarResposta(await aoVotar(opcao, ctx.enquete, origemPesquisa(), { titulo: ctx.titulo, opcoes: ctx.opcoes }), (x) => destino() === dono ? ctx.responder(jid, x) : false); }
+        try { await entregarResposta(await aoVotar(opcao, ctx.enquete, origemPesquisa(), { titulo: ctx.titulo, opcoes: ctx.opcoes, escolhidas: ctx.escolhidas }), (x) => destino() === dono ? ctx.responder(jid, x) : false); }
         catch (e) { log('! avisos: falha ao tratar voto'); if (destino() === dono) await ctx.responder(jid, '⚠️ Não consegui confirmar o resultado. Confira o status antes de repetir.').catch(() => {}); }
       },
       onGrupo: aoGrupo,
@@ -564,12 +564,12 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
 
   const lista = () => `🔔 Avisos:\n${Object.entries(TIPOS).map(([k, v]) => `• ${A.tipos[k] === false ? '🔕 desligado' : '🔔 ligado'} — ${k}: ${v}`).join('\n')}\nPara mudar: *desligar aviso agua*, *ligar aviso agua*, *avisos todos desligar* ou *avisos todos ligar*. Seus lembretes ("lembra ...") sempre saem.`;
   /** Manda uma enquete (botões de toque) pelo número de avisos. Devolve false se não deu (quem chamou manda texto). */
-  async function enquete(titulo, opcoes, tipo) {
+  async function enquete(titulo, opcoes, tipo, { multipla = false } = {}) {
     if (tipo && A.tipos[tipo] === false) return true;
     const alvo = destino();
     if (!(A.ativo && estaPronto() && alvo && cli)) return false;
     try {
-      if (mb) { await mb.enviarEnquete(jidDono(), `🔔 ${titulo}`, opcoes); return true; }
+      if (mb) { await mb.enviarEnquete(jidDono(), `🔔 ${titulo}`, opcoes, { multipla }); return true; }
       const { Poll } = require('whatsapp-web.js');
       await cli.sendMessage(alvo, new Poll(`🔔 ${titulo}`, opcoes, { allowMultipleAnswers: false }));
       return true;
