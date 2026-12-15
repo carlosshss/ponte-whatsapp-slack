@@ -31,9 +31,23 @@ function ofertaDaLoja(loja, o, termo, em, lote) {
 }
 
 const paraComparar = (t) => String(t).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/(\d)\s+(g|kg|mg|ml|l|un)\b/g, '$1$2');
+/** "1kg" também vale para "1,033 kg" (Heinz) e "980g": mesma grandeza, até 8% de diferença; "743g" ou "500g" não valem. */
+function medidaConfere(p, nome) {
+  const pedida = p.match(/^(\d+(?:[.,]\d+)?)(kg|g|ml|l)$/);
+  if (!pedida) return false;
+  const base = (v, u) => Number(String(v).replace(',', '.')) * (u === 'kg' || u === 'l' ? 1000 : 1);
+  const grandeza = (u) => (u === 'kg' || u === 'g' ? 'm' : 'v');
+  const alvo = base(pedida[1], pedida[2]);
+  for (const m of nome.matchAll(/(\d+(?:[.,]\d+)?)(kg|g|ml|l)\b/g)) {
+    if (grandeza(m[2]) !== grandeza(pedida[2])) continue;
+    const v = base(m[1], m[2]);
+    if (alvo > 0 && Math.abs(v - alvo) / alvo <= 0.08) return true;
+  }
+  return false;
+}
 function soDoItem(ofertas, termo) {
   const palavras = paraComparar(termo).split(/[^a-z0-9,.]+/).filter((p) => p.length > 1 && !['de', 'da', 'do', 'com', 'para', 'em'].includes(p));
-  const certas = ofertas.filter((o) => { const nome = paraComparar(o.nome); return palavras.every((p) => /\d/.test(p) ? new RegExp('(^|[^0-9,.])' + p.replace(/[.]/g, '\\.') + '(?![a-z0-9])').test(nome) : nome.includes(p)); });
+  const certas = ofertas.filter((o) => { const nome = paraComparar(o.nome); return palavras.every((p) => /\d/.test(p) ? (new RegExp('(^|[^0-9,.])' + p.replace(/[.]/g, '\\.') + '(?![a-z0-9])').test(nome) || medidaConfere(p, nome)) : nome.includes(p)); });
   return certas;
 }
 function doItem(ofertas, termo) { const c = soDoItem(ofertas, termo); return c.length ? c : ofertas; }

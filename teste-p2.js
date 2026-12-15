@@ -1339,6 +1339,11 @@ test('Amazon por voz/texto: "ketchup 1 kg mais barato" e "põe arroz 1 quilo e f
   assert.match(tres, /R\$\s*48,00\/kg/, 'mostra o preço por kg');
   assert.match(tres, /o mais barato de 3 marca/); assert.equal((tres.match(/amazon\.com\.br\/dp\//g) || []).length, 3, 'três ofertas');
   assert.equal((tres.match(/Pilão/g) || []).length, 1, 'não repete a mesma marca');
+  // "ketchup heinz 1kg" acha o "Heinz Ketchup Tradicional 1,033KG" (Amazon), mas não o de 743 g
+  const { soDoItem } = require('./compras-pesquisa');
+  const ket = soDoItem([{ nome: 'Heinz Ketchup Tradicional 1,033KG' }, { nome: 'Heinz Ketchup Tradicional 743g' }, { nome: 'Arrifana Ketchup 1 Kg' }, { nome: 'Ketchup Heinz 500 g' }], 'ketchup heinz 1kg');
+  assert.deepEqual(ket.map((o) => o.nome), ['Heinz Ketchup Tradicional 1,033KG']);
+  assert.equal(soDoItem([{ nome: 'Suco 900ml' }, { nome: 'Suco 1l' }, { nome: 'Suco 2l' }], 'suco 1l').length, 1, '900 ml e 2 l ficam de fora; só 1 l confere');
   // "2 caixas de leite": a quantidade vai ao carrinho; "3 corações" segue sendo nome
   const qs = require('./compras');
   assert.deepEqual(interpretarAmazon('adiciona 2 caixas de leite 1 litro no carrinho').itens, ['2 caixas de leite 1l']);
