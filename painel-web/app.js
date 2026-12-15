@@ -1345,10 +1345,25 @@ function painelPosCompraP3(c){
       atalho('casa/carrinho/'+i.pedido,'Ver pedido')))):null,
     r?.reposicao?.length?vazio('Reposição: '+r.reposicao.map(i=>i.nome).join(', ')):null);
 }
+let planoEdicaoP3=null;
+async function editarExternoP3(loja,alvo,qtd,escopo=null){
+  const token=csrf;
+  if(planoEdicaoP3?.token===token&&planoEdicaoP3.carregando)return;
+  const req={token,loja,carregando:true};planoEdicaoP3=req;recarregarTelaCompras();
+  try{
+    const r=await api('/api/compras/editar-externo',escopo?{acao:'executar',loja,escopo}:{acao:'planejar',loja,alvo,qtd},180000);
+    if(csrf!==token||planoEdicaoP3!==req)return;
+    planoEdicaoP3={...req,...r,carregando:false,executado:!!escopo};
+    if(escopo){leituraCarrinhoExterno=null;await carregarCompras();await consultarCarrinhoExterno(loja);}
+  }catch(e){if(csrf===token&&planoEdicaoP3===req){if(e.status===401)abrirLogin('Sua sessão expirou.');else planoEdicaoP3={...req,carregando:false,erro:e.message};}}
+  if(csrf===token)recarregarTelaCompras();
+}
 function carrinhosExternos(c) {
   const r = leituraCarrinhoExterno?.token === csrf ? leituraCarrinhoExterno : null;
   const lojas = c.capacidade.filter(l => ['mercadoLivre','amazon','shopee'].includes(l.id));
   const cond=leituraCondicoesP3?.token===csrf?leituraCondicoesP3:null;
+  const ed=planoEdicaoP3?.token===csrf?planoEdicaoP3:null;
+  const podeEditar=lojas.find(l=>l.id===r?.loja)?.edicaoHomologada&&!lojas.find(l=>l.id===r?.loja)?.sincronizacaoPendente;
   return dobra('carrinhos-externos', 'Carrinhos nas lojas',
     vazio('Consulta somente leitura. A sincronização de produtos depende da homologação de cada loja.'),
     el('div', { class: 'botoes' }, lojas.map(l => el('button', { type: 'button', disabled: r?.carregando || null, onclick: () => consultarCarrinhoExterno(l.id) }, 'Consultar ' + l.nome))),
@@ -1356,7 +1371,17 @@ function carrinhosExternos(c) {
     r?.erro ? vazio(r.erro) : null,
     r?.situacao ? el('article',{class:'item'},el('strong',{},lojas.find(l=>l.id===r.loja)?.nome||r.loja),
       vazio(r.texto), r.contagem!=null ? vazio(r.inventarioConfirmado?'Linhas confirmadas: '+r.contagem:'Elementos identificados: '+r.contagem+' (não é quantidade confirmada)') : null,
-      r.inventarioConfirmado?lista((r.linhas||[]).map(i=>el('p',{},i.id+' · '+i.vendedor+' · '+i.variante+' · '+i.qtd+' × '+reais(i.preco/100)))):null,
+      r.inventarioConfirmado?lista((r.linhas||[]).map((i,n)=>{
+        const qtd=campo('externo-'+r.loja+'-'+n,'input',{type:'number',min:1,max:99,step:1,required:true});
+        if(!rascunhos.has('externo-'+r.loja+'-'+n))qtd.value=i.qtd;
+        return el('article',{class:'item'},el('p',{},i.id+' · '+i.vendedor+' · '+i.variante+' · '+i.qtd+' × '+reais(i.preco/100)),
+          podeEditar?el('div',{class:'botoes'},el('label',{},'Nova quantidade',qtd),
+            el('button',{type:'button',disabled:ed?.carregando||null,onclick:()=>{if(qtd.reportValidity())editarExternoP3(r.loja,i,Number(qtd.value));}},'Planejar alteração'),
+            el('button',{type:'button',disabled:ed?.carregando||null,onclick:()=>editarExternoP3(r.loja,i,0)},'Planejar remoção')):null);
+      })):null,
+      ed?.loja===r.loja?el('div',{},ed.carregando?vazio('Preparando operação…'):null,ed.erro?vazio(ed.erro):null,ed.texto?vazio(ed.texto):null,
+        ed.escopo&&!ed.executado&&!ed.carregando?el('div',{},vazio(ed.linha.id+' · '+ed.linha.variante+' · '+ed.linha.qtd+' → '+ed.qtd),
+          el('button',{type:'button',onclick:()=>{if(confirm('Confirma esta alteração no carrinho externo?'))editarExternoP3(ed.loja,null,null,ed.escopo);}},'Confirmar alteração')):null):null,
       r.link ? linkExterno(r.link,'Abrir carrinho na loja','bt') : null) : null,
     el('div',{class:'botoes'},lojas.map(l=>el('button',{type:'button',disabled:cond?.carregando||null,onclick:()=>consultarP3('condicoes',l.id)},'Condições '+l.nome))),
     cond?.carregando?vazio('Consultando condições…'):null,cond?.erro?vazio(cond.erro):null,cond?.texto?vazio(cond.texto):null,
