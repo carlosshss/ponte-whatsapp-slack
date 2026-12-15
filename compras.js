@@ -367,7 +367,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       if(!origemValida()||dados().sincronizacoesExternas?.[loja]!==anterior)return {ok:false,texto:'Consulta mudou.'};
       if(!sincronizacao.corresponde(loja,leitura,anterior.alvo))return {ok:false,texto:'Inventário ainda não corresponde. Não repita a operação; confira a loja.'};
       const atual=dados();salvar({...atual,sincronizacoesExternas:{...atual.sincronizacoesExternas,[loja]:{...anterior,situacao:'conferido',reconciliadoEm:agora()}}});
-      return {ok:true,texto:'Inventário conferido sem repetir nenhuma adição.'};
+      return {ok:true,texto:'Inventário conferido sem repetir nenhuma operação externa.'};
     }catch{return {ok:false,texto:'Não foi possível reconciliar o carrinho.'};}
     finally{sincronizando.delete(loja);}
   }
@@ -447,7 +447,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     if(!nav?.cotarFrete)throw new Error('Cotação indisponível.');
     const r=await nav.cotarFrete(oferta.loja,oferta.url,String(cep).trim());
     if(r?.bloqueio)return {opcoes:[],fonte:'navegador',situacao:'bloqueio',bloqueio:r.bloqueio.tipo,leitura:agora()};
-    const opcoes=Number.isSafeInteger(r?.frete)&&r.frete>=0?[{nome:'Entrega declarada no anúncio',custo:r.frete,data:null,prazo:r.prazo}]:[];
+    const opcoes=Number.isSafeInteger(r?.frete)&&r.frete>=0?[{nome:r.situacao==='cotado_no_anuncio'?'Entrega cotada no anúncio':'Entrega declarada no anúncio',custo:r.frete,data:null,prazo:r.prazo}]:[];
     return {opcoes,fonte:'navegador',situacao:r?.situacao||'nao_confirmado',leitura:r?.em||agora(),
       aviso:'Cotação de uma unidade; confirme vendedor, variante e valor no checkout.'};
   }
