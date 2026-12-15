@@ -106,12 +106,13 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       async clicar(seletores, { autorizado = ()=>true, rotuloExato = null } = {}) {
         for (const sel of [].concat(seletores)) {
           sinal.throwIfAborted();
+          if (await p.contar(sel)!==1) continue;
           const rotulo = String(await p.textoDe(sel) ?? '');
           if (ACAO_FINAL.test(rotulo)) throw erro('ACAO_FINAL', 'A Ponte não confirma pagamento: essa etapa é sua.');
           if (!rotulo.trim() || (rotuloExato && rotulo.trim()!==rotuloExato)) continue;
           sinal.throwIfAborted();
           if (!autorizado()) return false;
-          if (await p.clicar(sel)) return true;
+          if (await p.clicar(sel,{rotulo,autorizado:()=>!sinal.aborted&&autorizado()})) return true;
         }
         return false;
       },
@@ -452,7 +453,15 @@ function interfaceDaPagina(pagina) {
         url: async () => pagina.url(),
         html: () => pagina.content(),
         textoDe: (sel) => pagina.$eval(sel, (e) => (e.innerText || e.value || '').trim()).catch(() => null),
-        clicar: async (sel) => { const e = await pagina.$(sel).catch(() => null); if (!e) return false; await e.click(); await new Promise((ok) => setTimeout(ok, 1500)); return true; },
+        clicar: async (sel,{rotulo,autorizado=()=>false}={}) => {
+          const es=await pagina.$(sel).catch(()=>[]);
+          try{
+            if(es.length!==1||!autorizado())return false;
+            const e=es[0],info=await e.evaluate(n=>({rotulo:(n.innerText||n.value||'').trim(),desabilitado:n.disabled||n.getAttribute('aria-disabled')==='true',visivel:n.getClientRects().length>0}));
+            if(!info.visivel||info.desabilitado||!info.rotulo||ACAO_FINAL.test(info.rotulo)||info.rotulo!==rotulo||!autorizado())return false;
+            await e.click();await new Promise(ok=>setTimeout(ok,1500));return true;
+          }finally{for(const e of es)await e.dispose().catch(()=>{});}
+        },
         definirQuantidade: async (sel, qtd) => pagina.$eval(sel, (e, v) => { e.value = String(v); e.dispatchEvent(new Event('change', { bubbles: true })); return e.value===String(v); }, qtd).catch(() => false),
         contar: async (sel) => (await pagina.$$(sel).catch(() => [])).length,
         // Mapa estrutural local: não exporta HTML, valores de inputs, tokens, URLs ou texto da conta.
