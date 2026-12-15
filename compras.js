@@ -695,6 +695,19 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   }
 
   function comandoAoVivo(t, bruto = t, origem = null) {
+    const texto=normalizar(bruto);
+    if(origem&&/^(?:entregas das compras|entregas pendentes|acompanhar minhas compras)$/.test(texto)){
+      const r=resumoPosCompra(), linhas=r.entregas.slice(0,8).map(i=>{
+        const estado=({shipped:'enviado',delivered:'entregue pela loja',returned:'devolvido'})[i.envio]||i.situacao.replaceAll('_',' ');
+        return '• '+LOJAS[i.loja].nome+' · '+estado+(i.confirmarRecebimento?' — confirme o recebimento no painel':'')+(i.prazo?' · prazo '+i.prazo:'');
+      });
+      return Promise.resolve(linhas.length?['*Entregas pendentes*',...linhas,'Casa › Carrinho: detalhes, recebimento e estoque.'].join('\n'):'Nenhuma entrega pendente registrada.');
+    }
+    if(origem&&/^(?:otimizar carrinho|economizar no carrinho)$/.test(texto)){
+      const r=otimizarCarrinho(origem);
+      return Promise.resolve(r.totalEstimado===null?'Não há custos completos e equivalentes para todos os itens. Confira as ofertas e o frete no painel.':
+        ['*Estimativa do carrinho*',...r.escolhas.slice(0,10).map(i=>'• Item '+i.id+' · '+LOJAS[i.loja].nome+' · '+dinheiro(i.total)),'Total estimado '+dinheiro(r.totalEstimado),r.nota].join('\n'));
+    }
     const termo = interpretarBuscaAoVivo(bruto);
     if (!termo || termo.length < 2 || !origem || !nav) return null;
     const nomeLoja = (k) => LOJAS[k]?.nome || k;
