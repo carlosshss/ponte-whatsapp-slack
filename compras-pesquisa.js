@@ -64,8 +64,10 @@ function criarPesquisaLojas({ navegador, agora = Date.now, prazoMs = 120000 }) {
           const em = agora(), vistas = new Set();
           for (const bruta of (Array.isArray(r?.ofertas) ? r.ofertas : []).slice(0,40)) {
             const o = ofertaDaLoja(loja, bruta, q, em, lote);
-            if (!o || vistas.has(o.url)) continue;
-            vistas.add(o.url); ofertas.push(o);
+            if (!o) continue;
+            const identidade=JSON.stringify([o.url,o.vendedor,o.variante,o.preco]);
+            if(vistas.has(identidade))continue;
+            vistas.add(identidade); ofertas.push(o);
             if (vistas.size >= LIMITE_OFERTAS) break;
           }
           situacoes.push({ loja, situacao: vistas.size ? 'consultada' : 'sem_resultado', quantidade: vistas.size });
