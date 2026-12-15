@@ -115,6 +115,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
       definirQuantidade: (sel, qtd) => { sinal.throwIfAborted(); return p.definirQuantidade(sel, qtd); },
       contar: (sel) => p.contar(sel),
       lerInventario: p.lerInventario ? (spec,loja) => p.lerInventario(spec,loja) : null,
+      mapearInventario: p.mapearInventario ? (sel) => p.mapearInventario(sel) : null,
     };
   }
 
@@ -229,6 +230,48 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     });
   }
 
+  // P3: diagnóstico somente leitura, separado da sincronização. Nunca concede homologação.
+  async function diagnosticarInventario(loja, { spec = null, sinal = null } = {}) {
+    const cfg=Object.hasOwn(LOJAS,loja)?LOJAS[loja]:null;
+    if(!cfg)throw erro('LOJA','Loja desconhecida.');
+    const campos=['linha','vazio','link','vendedor','variante','quantidade','preco'];
+    if(spec!==null&&(!campos.every(k=>typeof spec[k]==='string'&&spec[k].trim()&&spec[k].length<=300)))
+      throw erro('CONTRATO','Contrato candidato incompleto.');
+    const resumir=linhas=>{
+      if(!Array.isArray(linhas)||linhas.length>50)return null;
+      const chaves=new Set();
+      for(const i of linhas){
+        if(!i?.id||!i.vendedor||!i.variante||!Number.isSafeInteger(i.qtd)||i.qtd<1||i.qtd>99||!Number.isSafeInteger(i.preco)||i.preco<1)return null;
+        const k=JSON.stringify([i.id,i.vendedor,i.variante]);if(chaves.has(k))return null;chaves.add(k);
+      }
+      return JSON.stringify(linhas.map(i=>JSON.stringify([i.id,i.vendedor,i.variante,i.qtd,i.preco])).sort());
+    };
+    return comPagina(loja,{exigeSessao:true,sinal},async p=>{
+      const bloqueio=await p.ir(cfg.carrinho);
+      if(bloqueio)return {loja,bloqueio,homologado:false};
+      const seletor=spec?.linha||cfg.passos.itensCarrinho;
+      let contagem=await p.contar(seletor);
+      for(let i=0;i<15&&contagem===0;i++){
+        await new Promise(ok=>setTimeout(ok,400));
+        const b=await p.conferir();if(b)return {loja,bloqueio:b,homologado:false};
+        contagem=await p.contar(seletor);
+      }
+      const mapa=p.mapearInventario?await p.mapearInventario(seletor):null;
+      const primeira=spec&&p.lerInventario?await p.lerInventario(spec,loja):null;
+      await new Promise(ok=>setTimeout(ok,700));
+      const b=await p.conferir();if(b)return {loja,bloqueio:b,homologado:false};
+      const segunda=spec&&p.lerInventario?await p.lerInventario(spec,loja):null;
+      const final=await p.contar(seletor);
+      const a=resumir(primeira),c=resumir(segunda);
+      const estavel=a!==null&&a===c&&contagem===final&&segunda.length===final;
+      // Mesmo um candidato estável ainda precisa de conferência visual de preço unitário,
+      // variante selecionada, vendedor, carrinho vazio e identidade no anúncio.
+      return {loja,bloqueio:null,homologado:false,contagem:final,mapa,
+        situacao:!spec?'mapa_estrutural':estavel?'candidato_estavel':'candidato_incompleto_ou_instavel',
+        linhasCandidatas:estavel?segunda:null};
+    });
+  }
+
   /** Leva ao ponto de conferência do checkout e PARA. O link serve para o dono concluir no aparelho dele. */
   function prepararCheckout(loja) {
     return comPagina(loja, { exigeSessao: true }, async (p) => {
@@ -302,7 +345,7 @@ function criarNavegador({ base, lancar, limitador = null, log = () => {}, prazoM
     }
   }
 
-  return { pesquisar, lerAnuncio, adicionarAoCarrinho, lerCarrinho, prepararCheckout, adicionarVerificado, verificarSessao };
+  return { pesquisar, lerAnuncio, adicionarAoCarrinho, lerCarrinho, diagnosticarInventario, prepararCheckout, adicionarVerificado, verificarSessao };
 }
 
 /** UA do próprio Chrome (não HeadlessChrome): o ML bloqueia o UA padrão do headless; CAPTCHA continua sendo bloqueio. */
@@ -316,6 +359,33 @@ function interfaceDaPagina(pagina) {
         clicar: async (sel) => { const e = await pagina.$(sel).catch(() => null); if (!e) return false; await e.click(); await new Promise((ok) => setTimeout(ok, 1500)); return true; },
         definirQuantidade: async (sel, qtd) => pagina.$eval(sel, (e, v) => { e.value = String(v); e.dispatchEvent(new Event('change', { bubbles: true })); return e.value===String(v); }, qtd).catch(() => false),
         contar: async (sel) => (await pagina.$$(sel).catch(() => [])).length,
+        // Mapa estrutural local: não exporta HTML, valores de inputs, tokens, URLs ou texto da conta.
+        mapearInventario: async (sel) => pagina.evaluate(seletor=>{
+          const rows=[...document.querySelectorAll(seletor)];
+          if(rows.length>50)return {motivo:'mais_de_50_linhas'};
+          const grupos=new Map();
+          const token=v=>typeof v==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,79}$/.test(v)&&!/[0-9]{5,}/.test(v);
+          for(const row of rows.slice(0,8)){
+            const vistos=new Set();
+            for(const e of [...row.querySelectorAll('*')].slice(0,400)){
+              const tag=e.tagName.toLowerCase();
+              if(!/^(a|div|span|p|label|select|input|button|li|strong|small)$/.test(tag))continue;
+              const seletores=[];
+              const teste=e.getAttribute('data-testid'),role=e.getAttribute('role');
+              if(token(teste))seletores.push(tag+'[data-testid="'+teste+'"]');
+              if(token(role))seletores.push(tag+'[role="'+role+'"]');
+              for(const classe of [...e.classList].filter(token).slice(0,4))seletores.push(tag+'.'+classe);
+              if(tag==='a')seletores.push('a[href]');
+              if(tag==='select'||tag==='input')seletores.push(tag);
+              for(const s of seletores){
+                if(!grupos.has(s))grupos.set(s,{seletor:s,linhas:0,ocorrencias:0});
+                const g=grupos.get(s);g.ocorrencias++;
+                if(!vistos.has(s)){g.linhas++;vistos.add(s);}
+              }
+            }
+          }
+          return {linhasAmostradas:Math.min(rows.length,8),candidatos:[...grupos.values()].sort((a,b)=>b.linhas-a.linhas||a.ocorrencias-b.ocorrencias||a.seletor.localeCompare(b.seletor)).slice(0,100)};
+        },sel).catch(()=>null),
         lerInventario: async (spec,loja) => {
           if(!['linha','vazio','link','vendedor','variante','quantidade','preco'].every(k=>typeof spec[k]==='string'&&spec[k]))return null;
           const bruto=await pagina.evaluate(s=>{
