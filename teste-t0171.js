@@ -138,10 +138,13 @@ test('T-0171 confirmação de dados de perfil não repete documento inteiro', ()
 });
 
 test('T-0171 ponte: citação de arquivo na conversa direta vai ao fluxo de arquivo do Claude (com cópia guardada de reserva)', () => {
+  // A rota da citação vive no roteador do balcão desde a T-0232/R2; a ligação com a cópia guardada
+  // continua no ponte.js (deps.midiaGuardada) e o download da citada segue no roteador.
+  const rt = fs.readFileSync(path.join(__dirname, 'roteador-avisos.js'), 'utf8');
+  assert.match(rt, /conversaDireta && r\.midia && c\.claudePrimeiro/);
+  assert.match(rt, /msg\.baixarCitada/);
   const src = fs.readFileSync(path.join(__dirname, 'ponte.js'), 'utf8');
-  assert.match(src, /referencia\?\.conversaDireta && referencia\.midia && claudePrimeiro/);
-  assert.match(src, /msg\.baixarCitada/);
-  assert.match(src, /agente\.midiaGuardada\(md\.id\)/);
+  assert.match(src, /agente\.midiaGuardada\(/);
   const bl = fs.readFileSync(path.join(__dirname, 'avisos-baileys.js'), 'utf8');
   assert.match(bl, /async baixarCitada\(\)/);
 });
