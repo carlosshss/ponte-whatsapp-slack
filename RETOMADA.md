@@ -25,7 +25,10 @@
 | R17 | Informações novas visíveis na Casa (economia, validade, recorrência) | Concluída | 3e8b3b2 |
 | R18 | Estoque real e previsão de consumo (roteiro R18–R30) | Concluída | 9faf7fd |
 | R19 | Economia e histórico confiável de preços | Concluída | 75b6748 |
-| R20 | Validade, lotes e compras recorrentes | Concluída | (ver git log) |
+| R20 | Validade, lotes e compras recorrentes | Concluída | d63e2c7 |
+| R21 | Orçamento doméstico e planejamento mensal | Concluída | c3c0866 |
+| R22 | Comparador e otimizador de cesta | Concluída | 997c5fd |
+| R23 | Amazon, Mercado Livre e Shopee (contrato de conectores) | Concluída | (ver git log) |
 
 ## R9 — o que foi entregue (16/12/2026)
 

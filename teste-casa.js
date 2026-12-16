@@ -880,3 +880,52 @@ test('Casa R22: frete de pedido múltiplo conta uma vez e variante incompatível
   assert.equal(r.opcoes.umaLoja.indisponivel, undefined);
   assert.ok(r.explicacao.length > 10, 'a escolha vem explicada');
 });
+
+test('Casa R23: pesquisa normalizada nas três lojas e falha de uma não inutiliza as outras', async () => {
+  const { criarConectores } = require('./conectores-lojas');
+  const nav = {
+    pesquisar: async (loja, termo) => {
+      if (loja === 'mercadoLivre') throw new Error('bloqueio temporario');
+      return { produtos: loja === 'amazon'
+        ? [ { nome: 'Café torrado 500 g', preco: 1290, vendedor: 'Loja A', variante: 'Original', url: 'https://www.amazon.com.br/dp/B012345678', frete: 0 } ]
+        : [ { nome: 'Fone bluetooth', preco: 8990, vendedor: 'Loja S', variante: '2un', url: 'https://shopee.com.br/prod/11.22' } ] };
+    },
+  };
+  const C = criarConectores({ nav, agora: () => Date.now() });
+  const r = await C.pesquisar('cafe', ['amazon', 'mercadoLivre', 'shopee']);
+  assert.equal(r.length, 3, 'cada loja responde por si');
+  assert.equal(r.find((l) => l.loja === 'amazon').situacao, 'consultada');
+  assert.equal(r.find((l) => l.loja === 'mercadoLivre').situacao, 'falhou', 'a falha fica isolada');
+  assert.equal(r.find((l) => l.loja === 'shopee').situacao, 'consultada');
+  const amz = r.find((l) => l.loja === 'amazon').ofertas[0];
+  assert.equal(amz.preco, 1290, 'preço em centavos');
+  assert.equal(amz.idExterno, 'B012345678', 'identidade rastreável');
+  assert.equal(amz.vendedor, 'Loja A');
+  assert.equal(amz.variante, 'Original');
+  assert.ok(amz.em > 0, 'momento da coleta registrado');
+  assert.equal(C.situacao('amazon').homologado, true, 'só com leitura confirmada');
+  assert.equal(C.situacao('amazon').ultimaLeitura > 0, true);
+  assert.equal(C.situacao('mercadoLivre').homologado, false, 'não é homologado só por estar no array');
+  assert.equal(C.situacao('mercadoLivre').ultimoErro, 'bloqueio temporario');
+  const cacheado = await C.pesquisar('cafe', ['amazon']);
+  assert.equal(cacheado[0].situacao, 'cache', 'cache com validade evita chamada repetida');
+  const forcado = await C.pesquisar('cafe', ['amazon'], { forcar: true });
+  assert.equal(forcado[0].situacao, 'consultada', 'atualização sob demanda');
+  const vazio = await C.pesquisar('inexistente', ['amazon']);
+  assert.ok(vazio, 'resposta existe mesmo sem oferta');
+});
+
+test('Casa R23: indisponível é distinto de zero resultados e o contrato não aceita preço lixo', async () => {
+  const { criarConectores } = require('./conectores-lojas');
+  const nav = { pesquisar: async () => ({ produtos: [] }) };
+  const C = criarConectores({ nav, agora: () => Date.now() });
+  const r = await C.pesquisar('nada', ['shopee']);
+  assert.equal(r[0].situacao, 'sem_resultado', 'zero resultados é diferente de indisponível');
+  const s = await criarConectores({ nav: null, agora: () => Date.now() }).pesquisar('x', ['amazon']);
+  assert.equal(s[0].situacao, 'indisponivel', 'sem fonte é indisponível');
+  assert.equal(s[0].motivo, 'sem_fonte_disponivel');
+  const C2 = criarConectores({ nav, agora: () => Date.now() });
+  assert.equal(C2.normalizarOferta('amazon', { nome: 'X', preco: 0 }), null, 'preço zero não vira oferta');
+  assert.equal(C2.normalizarOferta('amazon', { preco: 100 }), null, 'sem nome não vira oferta');
+  assert.equal(C2.normalizarOferta('amazon', { nome: 'Y', preco: 1500 }).preco, 1500);
+});
