@@ -44,13 +44,13 @@ test('app do Catarinão: inclui o que está fora da parte visível e separa de e
 test('app do Brasil Atacadista: ofertas exclusivas com a validade do cartão', () => {
   const r = L.lerOfertas('brasilAtacadista', tela('brasilAtacadista-ofertas'), { agora: AGORA });
   assert.deepEqual(r.map((p) => [p.produto, p.preco, p.de, p.validade]), [
-    ['Lava Roupas Girando Sol 4Kg Pó', 22.99, 24.99, '20/12'],
-    ['Linguiça Sadia 700g Churrasco', 12.99, 15.99, '20/12'],
+    ['Lava Roupas Girando Sol 4Kg Pó', 22.99, 24.99, '2026-12-20'],
+    ['Linguiça Sadia 700g Churrasco', 12.99, 15.99, '2026-12-20'],
     ['Maionese Hellmanns 750gr Squeeze', 13.99, 14.99, null],
     ['BEB LACTEA VENEZA 510G BDJA', 2.99, 3.69, null],
   ]);
   assert.ok(r.every((p) => p.exclusiva));
-  assert.equal(achar(L.lerOfertas('brasilAtacadista', tela('brasilAtacadista-ofertas-2'), { agora: AGORA }), /Barra Nuts/).validade, '24/12');
+  assert.equal(achar(L.lerOfertas('brasilAtacadista', tela('brasilAtacadista-ofertas-2'), { agora: AGORA }), /Barra Nuts/).validade, '2026-12-24');
 });
 
 test('app da Amazon: busca com preço, preço de, kit e frete', () => {
@@ -133,4 +133,83 @@ test('medida no nome: kg, litro, pacote e kit', () => {
   assert.deepEqual(M.lerMedida('Kit com 3 café 500g'), { qtd: 1500, base: 'g', pacote: 3, kit: true });
   assert.deepEqual(M.lerMedida('Água de coco 1,5 L'), { qtd: 1500, base: 'ml', pacote: null, kit: false });
   assert.equal(M.lerMedida('Maçã Pink Lady').base, null);
+});
+
+// Celular de mentira: guarda os comandos e devolve a tela gravada da vez.
+function celularFalso(telas, { pacote } = {}) {
+  const comandos = [];
+  let i = 0;
+  const xml = (nome) => fs.readFileSync(path.join(__dirname, 'testes', 'telas-apps', nome + '.xml'), 'utf8').replace(/package="[^"]*"/g, `package="${pacote}"`);
+  const rodar = async (args) => {
+    const c = args.join(' ');
+    comandos.push(c);
+    if (/screen_brightness_mode$/.test(c) && /get/.test(c)) return '1\n';
+    if (/screen_brightness$/.test(c) && /get/.test(c)) return '77\n';
+    if (/uiautomator dump/.test(c)) { const t = telas[Math.min(i++, telas.length - 1)]; return t.startsWith('<') ? t : xml(t); }
+    return '';
+  };
+  return { comandos, rodar };
+}
+const { criarAppsCelular, LOJAS_APP } = require('./marketplaces/apps-celular');
+const semEspera = () => Promise.resolve();
+
+test('leitura acende no brilho mínimo e termina na tela inicial, apagada, com o brilho de antes', async () => {
+  const c = celularFalso(['amazon-busca'], { pacote: LOJAS_APP.amazon.pacote });
+  const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera }).buscarNaLoja('amazon', 'café 500g');
+  assert.equal(r.motivo, null);
+  assert.equal(r.produtos.length, 7);
+  const onde = (re) => c.comandos.findIndex((x) => re.test(x));
+  assert.ok(onde(/screen_brightness 1$/) < onde(/KEYCODE_WAKEUP/), 'o brilho baixa antes de acender');
+  assert.deepEqual(c.comandos.slice(-4).map((x) => x.replace(/^shell /, '')), ['input keyevent HOME', 'input keyevent SLEEP', 'settings put system screen_brightness 77', 'settings put system screen_brightness_mode 1']);
+  assert.ok(c.comandos.some((x) => x.includes("https://www.amazon.com.br/s?k=caf%C3%A9%20500g")));
+  assert.ok(!c.comandos.some((x) => /input (tap|text)/.test(x)), 'nas lojas não há toque nem digitação');
+});
+
+test('erro no meio da leitura também apaga a tela', async () => {
+  const comandos = [];
+  const rodar = async (args) => {
+    const x = args.join(' '); comandos.push(x);
+    if (/am start/.test(x)) throw new Error('caiu');
+    if (/get system screen_brightness_mode/.test(x)) return '1';
+    if (/get system screen_brightness/.test(x)) return '77';
+    return '';
+  };
+  const r = await criarAppsCelular({ rodar, esperar: semEspera }).buscarNaLoja('shopee', 'café');
+  assert.equal(r.motivo, 'O celular não respondeu');
+  assert.ok(comandos.includes('shell input keyevent SLEEP'));
+});
+
+test('Fort: escolhe a loja de Rio do Sul, abre Promoções e rola sem repetir ofertas', async () => {
+  const c = celularFalso(['fort-abertura', 'fort-escolher-loja', 'fort-inicio', 'fort-ofertas', 'fort-ofertas', 'fort-ofertas-2', 'fort-ofertas-2'], { pacote: LOJAS_APP.fort.pacote });
+  const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera, agora: () => AGORA }).lerMercado('fort');
+  assert.equal(r.motivo, null);
+  assert.deepEqual(c.comandos.filter((x) => /input tap/.test(x)), ['shell input tap 540 1283', 'shell input tap 540 1126', 'shell input tap 370 2134']);
+  assert.equal(new Set(r.produtos.map((p) => p.produto)).size, r.produtos.length);
+  assert.ok(r.produtos.some((p) => /Sococo/.test(p.produto)));
+});
+
+test('a rolagem do mercado para em 15 telas mesmo com ofertas novas a cada tela', async () => {
+  let n = 0;
+  const comandos = [];
+  const rodar = async (args) => {
+    const x = args.join(' '); comandos.push(x);
+    if (/uiautomator dump/.test(x)) { n++; return `<hierarchy><node text="" content-desc="Guia 1 de 3" package="${LOJAS_APP.brasilAtacadista.pacote}" bounds="[0,100][500,200]" /><node text="" content-desc="Produto numero ${n} 500g&#10;R$ 9,99&#10;R$ 7,99" package="${LOJAS_APP.brasilAtacadista.pacote}" bounds="[0,600][500,900]" /></hierarchy>`; }
+    return /get system/.test(x) ? '1' : '';
+  };
+  const r = await criarAppsCelular({ rodar, esperar: semEspera }).lerMercado('brasilAtacadista');
+  assert.equal(r.produtos.length, 15);
+});
+
+test('aviso do Android por cima do app: não toca em nada e diz o motivo', async () => {
+  const c = celularFalso(['<hierarchy><node text="Instalar agora" content-desc="" package="com.wssyncmldm" clickable="true" bounds="[500,1900][1000,2050]" /></hierarchy>']);
+  const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera }).lerMercado('catarinao');
+  assert.equal(r.motivo, 'Apareceu um aviso do celular por cima do app do Catarinão');
+  assert.ok(!c.comandos.some((x) => /input (tap|swipe|text)|keyevent BACK/.test(x)));
+});
+
+test('app pedindo para entrar na conta: nenhum toque, motivo em português', async () => {
+  const c = celularFalso([`<hierarchy><node text="Entrar" content-desc="" package="${LOJAS_APP.brasilAtacadista.pacote}" clickable="true" bounds="[100,900][900,1000]" /></hierarchy>`]);
+  const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera }).lerMercado('brasilAtacadista');
+  assert.deepEqual([r.produtos.length, r.motivo], [0, 'O app do Brasil Atacadista pediu para entrar na conta']);
+  assert.ok(!c.comandos.some((x) => /input tap/.test(x)));
 });

@@ -79,8 +79,7 @@ function ofertasFort(nos) {
 }
 
 function dataEm(agora, dias) {
-  const p = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }).format(new Date(agora + dias * 86400000));
-  return p;
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(agora + dias * 86400000));
 }
 function ofertasBrasil(nos, agora) {
   const validades = [];
