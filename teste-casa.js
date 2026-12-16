@@ -1014,3 +1014,140 @@ test('Casa R25: múltiplos pacotes com rastreio e recebimento parcial idempotent
   X.estoque.cafe.qtd = repetido.saldoAlvo;
   assert.equal(X.estoque.cafe.qtd, 2, 'repetição do evento não altera o total');
 });
+
+test('Casa R26: garantia desconhecida não vira zero e fim de mês fecha certo', () => {
+  const { criarEquipamentos, somarMeses } = require('./equipamentos');
+  assert.equal(somarMeses('2026-01-31', 1), '2026-02-28', '31/01 + 1 mês fecha em 28/02');
+  assert.equal(somarMeses('2024-01-31', 1), '2024-02-29', 'ano bissexto fecha em 29/02');
+  assert.equal(somarMeses('2026-05-31', 3), '2026-08-31', 'três meses mantém o dia quando existe');
+  assert.equal(somarMeses('2026-06-30', 1), '2026-07-30', 'dia comum segue o dia');
+  const estado = {};
+  const eq = criarEquipamentos({ estado, salvarEstado() {}, agora: () => Date.parse('2026-06-15T21:00:00-03:00') });
+  eq.adicionar({ nome: 'Geladeira', compradoEm: '2026-01-31', garantiaMeses: 1 });
+  eq.adicionar({ nome: 'TV', compradoEm: '2026-06-10', garantiaMeses: null });
+  eq.adicionar({ nome: 'Fogao', compradoEm: '2026-06-10', garantiaMeses: 0 });
+  const lista = eq.listar();
+  assert.equal(lista.find((i) => i.nome === 'Geladeira').garantiaAte, '2026-02-28', 'garantia do fim de mês fecha no fim do mês alvo');
+  const tv = lista.find((i) => i.nome === 'TV');
+  assert.equal(tv.garantiaAte, null, 'duração desconhecida não vira zero');
+  assert.match(tv.garantia, /desconhecida/);
+  assert.doesNotMatch(tv.garantia, /vencid/, 'garantia desconhecida não aparece expirada');
+  assert.match(lista.find((i) => i.nome === 'Fogao').garantia, /sem garantia/);
+  assert.deepEqual(eq.vencimentos().garantiasVencidas.map((g) => g.nome), ['Geladeira'], 'só a garantia realmente vencida aparece vencida');
+});
+
+test('Casa R26: manutenção repetida com o mesmo evento não duplica gasto nem histórico', async () => {
+  const { criarEquipamentos } = require('./equipamentos');
+  const estado = {};
+  const gastos = [];
+  const extras = { adicionarGasto: (valor, cat, desc) => { gastos.push({ valor, cat, desc }); return gastos[gastos.length - 1]; } };
+  const eq = criarEquipamentos({ estado, salvarEstado() {}, extras, agora: () => Date.parse('2026-06-15T12:00:00-03:00') });
+  eq.adicionar({ nome: 'Ar-condicionado', compradoEm: '2025-12-31', garantiaMeses: 3 });
+  const a = eq.registrarManutencao(1, { tipo: 'limpeza', em: '2026-06-10', custo: 150, eventoId: 'man-2026-06-10' });
+  const b = eq.registrarManutencao(1, { tipo: 'limpeza', em: '2026-06-10', custo: 150, eventoId: 'man-2026-06-10' });
+  assert.equal(a.repetido, false);
+  assert.equal(b.repetido, true, 'a repetição do evento é reconhecida');
+  assert.equal(gastos.length, 1, 'manutenção repetida não anota despesa duas vezes');
+  assert.equal(estado.equipamentos.itens[0].manutencoes.length, 1, 'o histórico também não duplica');
+  assert.equal(estado.equipamentos.itens[0].manutencoes[0].eventoId, 'man-2026-06-10');
+  const nova = eq.registrarManutencao(1, { tipo: 'limpeza', em: '2026-06-11', custo: 80 });
+  assert.equal(nova.repetido, false, 'manutenção nova continua contando');
+  assert.equal(gastos.length, 2);
+  const id = estado.equipamentos.itens[0].id;
+  eq.configurarPreventiva(id, { tipo: 'limpeza', aCadaMeses: 6, ultimaEm: '2026-06-10' });
+  const r1 = await eq.alertas({ enviar: async () => {}, agora: () => Date.parse('2026-12-15T12:00:00-03:00') });
+  assert.ok(r1.novos >= 1, 'a preventiva vencida gera alerta');
+  const enviados = [];
+  const r2 = await eq.alertas({ enviar: async (t) => enviados.push(t), agora: () => Date.parse('2026-12-15T12:00:00-03:00') });
+  assert.equal(r2.novos, 0, 'reexecutar não reenvia o mesmo alerta');
+  assert.equal(enviados.length, 0, 'outbox simulado fica em silêncio no segundo ciclo');
+});
+
+test('Casa R26: tarefas recorrentes não duplicam alerta nem ciclo após reinício', async () => {
+  const { criarTarefasCasa } = require('./tarefas-casa');
+  const estado = {};
+  const avisos = [];
+  const fixo = Date.parse('2026-06-15T12:00:00-03:00');
+  const avisar = async (t) => { avisos.push(t); };
+  const t1 = criarTarefasCasa({ estado, salvarEstado() {}, agora: () => fixo, avisar });
+  const criada = t1.criar({ titulo: 'Trocar filtro do ar', intervaloDias: 7, vencimento: '2026-06-17', checklist: ['desligar', 'trocar filtro', 'ligar'] });
+  assert.equal(criada.ok, true);
+  assert.equal((await t1.processar()).novos, 1, 'o alerta do vencimento nasce uma vez');
+  assert.equal((await t1.processar()).novos, 0, 'reprocessar não duplica o alerta');
+  const t2 = criarTarefasCasa({ estado, salvarEstado() {}, agora: () => fixo, avisar });
+  assert.equal((await t2.processar()).novos, 0, 'após reinício o alerta persistido não reenvia');
+  assert.equal(avisos.length, 1, 'só uma entrega simulada no outbox');
+  const c1 = t2.concluir(criada.id, { em: '2026-06-17', eventoId: 'ciclo-2026-06-17' });
+  const c2 = t1.concluir(criada.id, { em: '2026-06-17', eventoId: 'ciclo-2026-06-17' });
+  assert.equal(c1.repetido, false);
+  assert.equal(c2.repetido, true, 'a mesma conclusão não registra duas vezes');
+  assert.equal(estado.tarefasCasa.itens[0].historico.length, 1);
+  assert.equal(estado.tarefasCasa.itens[0].vencimento, '2026-06-24', 'a recorrência avança um ciclo só');
+  assert.equal(estado.tarefasCasa.itens[0].checklist.filter((c) => c.feito).length, 0, 'checklist do próximo ciclo nasce limpo');
+  const r = await t2.processar();
+  assert.equal(r.novos, 0, 'o novo ciclo com vencimento distante não gera alerta duplicado');
+});
+
+test('Casa R26: leitura de energia ausente não é zero e aparece como indisponível', () => {
+  const U = require('./utilidades');
+  const estado = {};
+  const util = U.criarUtilidades({ estado, salvarEstado() {} });
+  util.registrarLeitura({ fonte: 'celesc', ref: '2026-08', consumo: 210, valor: 189.9, medicao: 'real' });
+  util.registrarLeitura({ fonte: 'celesc', ref: '2026-10', consumo: 190, valor: 175, medicao: 'real' });
+  const meses = U.consumoPorMes(estado.utilidades, { tipo: 'energia', desde: '2026-08', ate: '2026-10' });
+  assert.equal(meses.length, 3);
+  const setembro = meses.find((m) => m.mes === '2026-09');
+  assert.equal(setembro.consumo, null, 'o mês sem leitura não vira 0');
+  assert.equal(setembro.disponivel, false);
+  assert.match(setembro.causa, /sem leitura/);
+  const imp = U.importarDeContas(estado.utilidades, { historicoEnergia: () => [{ ref: '11/2026', venc: '2026-12-10', valor: 160, kwh: null }] });
+  assert.equal(imp.importadas, 1);
+  const novembro = U.consumoPorMes(estado.utilidades, { tipo: 'energia', desde: '2026-11', ate: '2026-11' })[0];
+  assert.equal(novembro.consumo, null, 'fatura sem kWh parseado também não vira 0');
+  assert.equal(novembro.disponivel, false);
+  assert.equal(novembro.valor, 160, 'o valor real da fatura continua visível');
+  const texto = U.textoConsumo(estado.utilidades, { tipo: 'energia' });
+  assert.match(texto, /indispon[ií]vel/, 'o relatório mostra o mês indisponível, não zero');
+});
+
+test('Casa R26: consumo por mês, tendência, tarifa real x estimada e cenários de economia', () => {
+  const U = require('./utilidades');
+  const estado = {};
+  const util = U.criarUtilidades({ estado, salvarEstado() {} });
+  util.registrarLeitura({ fonte: 'celesc', ref: '2026-03', consumo: 200, valor: 200, medicao: 'real', componentes: [{ nome: 'energia', valor: 150 }, { nome: 'impostos', valor: 50 }] });
+  util.registrarLeitura({ fonte: 'celesc', ref: '2026-04', consumo: 220, valor: 220, medicao: 'real' });
+  util.registrarLeitura({ fonte: 'celesc', ref: '2026-05', consumo: 190, valor: 190, medicao: 'estimado' });
+  const m03 = U.consumoPorMes(estado.utilidades, { tipo: 'energia', desde: '2026-03', ate: '2026-03' })[0];
+  assert.equal(m03.tarifa, 1, 'tarifa = valor / consumo');
+  assert.equal(m03.componentesConhecidos, true);
+  assert.deepEqual(m03.componentes.map((c) => c.nome), ['energia', 'impostos']);
+  const m05 = U.consumoPorMes(estado.utilidades, { tipo: 'energia', desde: '2026-05', ate: '2026-05' })[0];
+  assert.equal(m05.medicao, 'estimado', 'a medição estimada fica marcada, sem virar real');
+  const t = U.tendencia(estado.utilidades, { tipo: 'energia' });
+  assert.equal(t.disponivel, true);
+  assert.equal(t.ultimo.mes, '2026-04', 'o estimado não entra na tendência');
+  assert.equal(t.direcao, 'subindo');
+  const base = U.mediaConsumo(estado.utilidades, { tipo: 'energia' });
+  assert.equal(base.amostra, 2, 'a média usa só as medições reais');
+  assert.equal(base.custoMedioMes, 210);
+  const c = U.cenariosEconomia(estado.utilidades, { tipo: 'energia' });
+  assert.equal(c.marcado, 'estimativa');
+  assert.equal(c.cenarios[0].economiaMes, 21, '10% de 210 por mês');
+  assert.equal(c.cenarios[0].economiaAno, 252);
+  const rateio = U.ratearPorEquipamento(estado.utilidades, {
+    tipo: 'energia', mes: '2026-04',
+    equipamentos: [{ id: 1, nome: 'Chuveiro', consumoMes: 100 }, { id: 2, nome: 'Geladeira', potenciaW: 150, horasDia: 24 }],
+  });
+  assert.equal(rateio.disponivel, true);
+  const chuveiro = rateio.linhas.find((l) => l.nome === 'Chuveiro');
+  assert.equal(chuveiro.consumoEstimado, 100);
+  assert.equal(chuveiro.estimativa, false);
+  assert.ok(Math.abs(chuveiro.custoEstimado - 105.77) < 0.02, 'custo por equipamento quando os dados permitem');
+  const geladeira = rateio.linhas.find((l) => l.nome === 'Geladeira');
+  assert.equal(geladeira.consumoEstimado, 108, 'estimativa por potência x horas x 30 dias');
+  assert.equal(geladeira.estimativa, true);
+  const semLeitura = U.ratearPorEquipamento(estado.utilidades, { tipo: 'energia', mes: '2026-06', equipamentos: [{ id: 1, nome: 'Chuveiro', consumoMes: 100 }] });
+  assert.equal(semLeitura.disponivel, false);
+  assert.equal(semLeitura.linhas[0].custoEstimado, null, 'sem leitura no mês não há custo a ratear');
+  assert.match(semLeitura.causa, /sem leitura/);
+});
