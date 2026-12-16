@@ -29,7 +29,8 @@
 | R21 | Orçamento doméstico e planejamento mensal | Concluída | c3c0866 |
 | R22 | Comparador e otimizador de cesta | Concluída | 997c5fd |
 | R23 | Amazon, Mercado Livre e Shopee (contrato de conectores) | Concluída | 5cd3ef6 |
-| R24 | Mercados locais de Rio do Sul (promoções e filiais) | Concluída | (ver git log) |
+| R24 | Mercados locais de Rio do Sul (promoções e filiais) | Concluída | a515bf3 |
+| R25 | Carrinhos, pedidos e entregas (consolidação do ciclo) | Concluída | (ver git log) |
 
 ## R9 — o que foi entregue (16/12/2026)
 
