@@ -126,7 +126,6 @@ function criarVigia({ base = __dirname, url = null, healthchecksUrl = null, inte
         log('! vigia: estaÃƒÂ§ÃƒÂ£o fora (' + e.message + '); tentando subir de novo');
         try {
           subirProcesso('zap.js');
-          p.unref();
         } catch (err) { log('! vigia: nÃƒÂ£o consegui subir a estaÃƒÂ§ÃƒÂ£o: ' + err.message); }
       }
       return { ok: false, motivo: 'estaÃƒÂ§ÃƒÂ£o do WhatsApp fora' };
@@ -151,7 +150,6 @@ function criarVigia({ base = __dirname, url = null, healthchecksUrl = null, inte
         log('! vigia: estaÃƒÂ§ÃƒÂ£o de IA fora (' + e.message + '); tentando subir de novo');
         try {
           subirProcesso('ia.js');
-          p.unref();
         } catch (err) { log('! vigia: nÃƒÂ£o consegui subir a IA: ' + err.message); }
       }
     }
@@ -211,7 +209,6 @@ function criarVigia({ base = __dirname, url = null, healthchecksUrl = null, inte
         log(`! vigia: ponte fora hÃƒÂ¡ ${Math.round((Date.now() - ponteForaDesde) / 1000)} s; tentando subir de novo`);
         try {
           subirProcesso('ponte.js');
-          p.unref();
         } catch (err) { log('! vigia: nÃƒÂ£o consegui subir a ponte: ' + err.message); }
       }
       if (ultimoOk !== false) {
