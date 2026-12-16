@@ -8,7 +8,7 @@ Atualiza a matriz estática de T-P2-R14 e a auditoria T-P3-R1 com o que foi exec
 | Sessão guardada e cifrada | 16 cookies (20:02) | 23 válidos (20:53) | 20 válidos (20:54) | `~/ponte/navegador-lojas/*.cookies.enc`, permissão 600; chave local; valores nunca logados. |
 | Verificação de sessão | `autenticado_verificado` | `autenticado_verificado` | `autenticado_verificado` | Página autenticada: “Sua conta” / “Minha conta” / “Carrinho” sem “Entrar”. Ver R2/R3. |
 | Login | já existia | Login concluído no Chrome normal (usuário digitou); `ssid` | Login Google+2FA do dono no Chrome normal; `SPC_U` | Puppeteer headful no ML deu “limite de tentativas”. O caminho normal (sem automação) funcionou. |
-| Pesquisa real | **38 ofertas** “café pilão” (~7,8 s) | **29 ofertas** (~7,2 s) | **18 ofertas via Chrome normal remoto** | R3: Amazon/ML. R5: Shopee só funciona pelo Chrome normal do dono via túnel CDP (9333→9224); no Chromium local do S20 ainda `/verify/captcha`. |
+| Pesquisa real | **38 ofertas** “café pilão” (~7,8 s) | **29 ofertas** (~7,2 s) | **18 ofertas via Chrome normal remoto** | R3: Amazon/ML. Shopee: caminho remoto (CDP) removido por decisão do dono em 16/12/2026 — a solução precisa ser local no S20 (pendente na T-0235 R3). |
 | Leitura de anúncio | ok (R1) | preço 2399, disponível, reputação 4,9 | botão “Adicionar ao carrinho” localizado (img alt icon-add-to-cart) | Shopee mudou para o botão “comprar agora” no mesmo seletor antigo: a trava ACAO_FINAL impediu o clique. |
 | Comparação/equivalência, cupom, frete | implementado e testado em teste-p2 | idem | idem | Não re-homologado com dados reais nesta rodada; herda limitações de T-P2-R14 (frete confiável, cupom real não confirmado). |
 | Carrinho — leitura | 4 itens | 5 itens (`.cl-item-card`, `/gz/cart/v2`) | 5 itens → 6 após teste | `lerCarrinho` espera o SPA. `homologado:false` ainda. |
@@ -21,7 +21,7 @@ Atualiza a matriz estática de T-P2-R14 e a auditoria T-P3-R1 com o que foi exec
 
 ## Limitações que continuam abertas
 
-1. **Shopee local no S20 ainda bloqueada** por `/verify/captcha` (headless e headful Xvfb, pós-relogin); a busca funciona pelo Chrome normal do Windows via túnel CDP. Sem túnel, cai no bloqueio.
+1. **Shopee local no S20 bloqueada** por `/verify/captcha` (headless e headful Xvfb, pós-relogin). Caminho remoto removido em 16/12/2026: a solução tem que ser local no S20 (T-0235 R3).
 2. **Homologação completa do carrinho não foi fechada**: conta e adição Shopee funcionam ao vivo (5→6), mas faltam inventário (vendedor/variante), `adicionarVerificado` e `homologado:true`; sincronização externa continua parada. Checkout é sempre assistido, sem pagamento automático.
 3. **Frete/cupom/cashback reais** não são confirmados; contas só comparam componentes conhecidos e marcam parcial. Otimização não considera frete compartilhado.
 4. **OAuth/API oficial**: descartados pelo dono para comprar; não são pendência.

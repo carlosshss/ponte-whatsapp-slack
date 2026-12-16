@@ -19,7 +19,7 @@ Os três arquivos estão em `~/ponte/navegador-lojas/` com permissão 600: `amaz
 1. `marketplaces/login.js` via **Chrome com automação (Puppeteer, headful)** no ML: a página fica sob banner de software de teste e o ML respondeu **“Você alcançou o limite de tentativas / no_feasible_authenticators”** para qualquer conta. Abortado sem insistir.
 2. **Chrome normal**: perfil novo em `C:\Users\Public\ponte-login-normal`, aberto diretamente pelo executável com `--remote-debugging-port=9223`, sem `--enable-automation` e sem Puppeteer.launch. Confirmado `navigator.webdriver === false`. O dono digitou usuário e senha na própria janela; a senha não passou pelo código.
 3. O monitor conectou por CDP só para observar cookies: `ssid` (ML) → salvou cookie JSON local → enviado ao S20 via SSH e cifrado com `marketplaces/sessao.guardar`; depois abriu `https://shopee.com.br/buyer/login`; o dono concluiu o login com **Google 2FA**; `SPC_U` → mesma transferência e cifragem.
-4. No S20 (headless), `verificarSessao('mercadoLivre')`: sem user-agent alternativo veio a página `Hubo un error accediendo a esta pagina…`; com UA normal veio `/captcha/wall/web-risk-verification` (verificação de segurança). `verificarSessao('shopee')`: bloqueio `captcha`. Não foi tentado contornar.
+4. No S20 (headless), `verificarSessao('mercadoLivre')`: sem user-agent alternativo veio a página `Hubo un error accediendo a esta pagina…`; com UA normal veio `/captcha/wall/web-risk-verification` (verificação de segurança). `verificarSessao('shopee')`: bloqueio `captcha`. Bypass autorizado pelo dono depois (16/12/2026): a solução precisa ser local no S20.
 
 O código de verificação agora classifica `Hubo un error…`, `web-risk-verification` e “verificação de segurança” como `verificacao_humana_necessaria` (teste novo).
 
@@ -28,7 +28,7 @@ O código de verificação agora classifica `Hubo un error…`, `web-risk-verifi
 - **Amazon**: pesquisa/leitura reais funcionam no S20 (ver R1).
 - **Mercado Livre e Shopee**: o login e o armazenamento da sessão funcionaram, mas o Chromium headless do S20 **não consegue passar da página de risco/CAPTCHA**. Portanto, a Sear h ao vivo pelo S20 nessas duas lojas ainda não é funcional (bloqueio da plataforma; não é erro de credencial).
 - O site do ML em headless também responde erro sem UA de browser normal — a limitação é do acesso automatizado, não da sessão.
-- Pendente: decidir se há fluxo autorizado (perfil persistente do Chrome normal? API oficial?) ou manter login assistido; registrar a decisão. Não usar CAPTCHA-bypass.
+- Pendente: resolver no S20 (perfil persistente local, API ou bypass local). Caminho remoto (Chrome do notebook) foi removido por decisão do dono em 16/12/2026.
 
 ## Próximos passos
 
