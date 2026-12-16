@@ -237,7 +237,7 @@ Confira o frete no anúncio.`);
     const resumir = (p) => ({ titulo: p.titulo, valor: p.preco_unit, unidade: p.unidade, loja: p.loja, total: p.preco_total, similar: p.similar, conferido: recente(p) ? p.conferido : 0,
       link: typeof p.link === 'string' && /^https:\/\//i.test(p.link) ? p.link : '' });
     const resultado = o ? resumir(o) : null;
-    return { origem: 'produto', id: i.id, nome: i.nome, marca: i.marca, qtd: i.qtd, un: i.un, alvo: i.alvo || null,
+    return { origem: 'produto', id: i.id, nome: i.nome, marca: i.marca, qtd: i.qtd, un: i.un, alvo: i.alvo || null, pausado: !!i.pausado,
       pago: i.pago > 0 ? `Você pagou ${brl(i.pago)}${i.base !== 'un' || i.qtd > 1 ? ` (${brl(i.pagoUnit)} por ${i.base})` : ''}` : '',
       link: resultado?.link || '', resultado,
       alternativas: publicadas(i).filter((p) => p !== o && valida(i, p)).slice(0, 3).map(resumir), outrasEmbalagens: outrasEmbalagens(i).slice(0, 3).map((p) => ({ ...resumir(p), quantidade: p.quantidade_total })),
@@ -268,8 +268,8 @@ Confira o frete no anúncio.`);
   function acompanhar(nome, { alvo, marca = '', qtd = null, un = null } = {}) {
     const n = norm(nome);
     if (!n) return null;
+    // Sem teto de produtos acompanhados (pedido do dono, 16/12): o que controla o ritmo é a fila de busca.
     let item = M.itens.find((i) => norm(i.nome) === n);
-    if (!item && M.itens.length >= 20) return null;
     const limite = lerAlvo(alvo);
     if (limite !== null && !(limite > 0 && limite <= 100000)) return null;
     const t = String(nome).match(/(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|un(?:idades?)?)\b/i);
@@ -280,6 +280,17 @@ Confira o frete no anúncio.`);
     if (alvo != null && alvo !== '') definirAlvo(item.id, alvo);
     procurarAgora([item.id]);
     return item;
+  }
+  /** Pausar/retomar a busca de preço de um produto acompanhado (o produto continua na lista). */
+  function pausarProduto(id) {
+    const i = M.itens.find((x) => x.id === Number(id));
+    if (!i) return false;
+    i.pausado = true; salvarEstado(); return true;
+  }
+  function retomarProduto(id) {
+    const i = M.itens.find((x) => x.id === Number(id));
+    if (!i) return false;
+    delete i.pausado; i.proxima = 0; salvarEstado(); return true;
   }
   function editarProduto(id, entrada) {
     const i = M.itens.findIndex((x) => x.id === Number(id)), atual = M.itens[i];
@@ -332,14 +343,10 @@ Confira o frete no anúncio.`);
     });
     return `${cab}${resumo}\n${linhas.join('\n')}\n_Preços de páginas da internet, confira o frete e o prazo antes de decidir. Eu não compro nada._`;
   }
-  // Quem saiu da lista quando ela estourou o limite de 20: aviso para o dono, sem poluir o estado.
-  let substituidoPor = null;
   function criar(info, preco) {
     const b = paraBase(Number(info.quantidade) || 1, info.unidade);
     const item = { id: ++M.seq, nome: String(info.produto).slice(0, 80), marca: String(info.marca || '').slice(0, 40), qtd: Number(info.quantidade) || 1, un: info.unidade || 'un', base: b.un, pago: preco, pagoUnit: preco / (b.q || 1), criado: Date.now(), ultimoCheck: 0, ofertas: [] };
-    // Chegou no limite: o mais antigo sai, mas o dono precisa saber — antes era descarte silencioso.
-    substituidoPor = M.itens.length >= 20 ? M.itens[0].nome : null;
-    M.itens.push(item); M.itens = M.itens.slice(-20); salvarEstado();
+    M.itens.push(item); salvarEstado(); // nada é descartado para caber (pedido do dono, 16/12)
     return item;
   }
 
@@ -369,9 +376,7 @@ Confira o frete no anúncio.`);
     return seguir(criar(info, preco));
   }
   async function seguir(item, emLote = false) {
-    const substituido = substituidoPor ? `\n⚠️ A lista de produtos acompanhados está cheia (20): *${substituidoPor}* saiu para este entrar.` : '';
-    substituidoPor = null;
-    const salvo = `🛒 Salvei: *${item.nome}*${item.marca ? ` (${item.marca})` : ''}, ${item.qtd} ${item.un} por ${brl(item.pago)} (${brl(item.pagoUnit)}/${item.base}).${substituido}`;
+    const salvo = `🛒 Salvei: *${item.nome}*${item.marca ? ` (${item.marca})` : ''}, ${item.qtd} ${item.un} por ${brl(item.pago)} (${brl(item.pagoUnit)}/${item.base}).`;
     const cab = opcaoChat('detalhes') ? `${salvo} Pesquisando na internet...\n` : `${salvo}\n`;
     try {
       const of = await procurar(item);
@@ -387,14 +392,15 @@ Confira o frete no anúncio.`);
     const h = new Date().getHours();
     if (h < 9 || h >= 21) return;
 
-    const item = M.itens.find((i) => Date.now() >= proximaDe(i) && !buscas.has(i));
-    if (item) {
+    // Até 3 produtos por rodada: o S20 não pode ficar com o navegador ocupado o tempo todo.
+    const fila = M.itens.filter((i) => !i.pausado && Date.now() >= proximaDe(i) && !buscas.has(i)).slice(0, 3);
+    for (const item of fila) {
       try { await procurar(item); await avisarPreco(item); }
       catch (e) { log(`! mercado ${item.id}: ${e.message}`); }
     }
     // Uma entrega que falhou pode ser repetida enquanto a conferência do anúncio estiver recente.
     for (const i of M.itens) {
-      if (i === item || buscas.has(i)) continue;
+      if (i.pausado || fila.includes(i) || buscas.has(i)) continue;
       try { await avisarPreco(i); } catch (e) { log(`! aviso mercado ${i.id}: ${e.message}`); }
     }
   }
@@ -537,7 +543,13 @@ Confira o frete no anúncio.`);
     }
     if (/^(produtos|meus produtos|mercado)$/.test(t)) {
       if (!M.itens.length) return '🛒 Nenhum produto vigiado. Tire uma foto do produto no mercado e mande com a legenda "mercado".';
-      return `🛒 Produtos vigiados (pesquiso 1x por dia):\n${M.itens.map((i) => `${i.id}. ${i.nome} ${i.pago > 0 ? `— viu ${brl(i.pago)} (${brl(i.pagoUnit)}/${i.base})` : ''}${i.ofertas && i.ofertas[0] ? `; melhor achado ${brl(i.ofertas[0].preco_unit)}/${i.ofertas[0].unidade} em ${i.ofertas[0].loja}` : ''}`).join('\n')}\nPara parar: *tira produto N*`;
+      return `🛒 Produtos vigiados (pesquiso 1x por dia):\n${M.itens.map((i) => `${i.pausado ? '⏸ ' : ''}${i.id}. ${i.nome} ${i.pago > 0 ? `— viu ${brl(i.pago)} (${brl(i.pagoUnit)}/${i.base})` : ''}${i.ofertas && i.ofertas[0] ? `; melhor achado ${brl(i.ofertas[0].preco_unit)}/${i.ofertas[0].unidade} em ${i.ofertas[0].loja}` : ''}${i.pausado ? ' (busca pausada)' : ''}`).join('\n')}\nPausar: *pausar produto N* · Retomar: *retomar produto N* · Parar: *tira produto N*`;
+    }
+    if ((m = t.match(/^pausar\s+(?:a\s+busca\s+(?:de|do)\s+)?produto\s+(\d+)$/))) {
+      return pausarProduto(m[1]) ? `⏸️ Pausou a busca do produto ${m[1]}. Ele continua na lista.` : null;
+    }
+    if ((m = t.match(/^retomar\s+(?:a\s+busca\s+(?:de|do)\s+)?produto\s+(\d+)$/))) {
+      return retomarProduto(m[1]) ? `▶️ Retomou a busca do produto ${m[1]}.` : null;
     }
     if ((m = t.match(/^(?:tira|remove|apaga)\s+produto\s+(\d+)$/))) {
       const i = M.itens.find((x) => x.id === Number(m[1]));
@@ -551,6 +563,6 @@ Confira o frete no anúncio.`);
     }
     return null;
   }
-  return { comando, lerFoto, registrarFoto, registrarNota, relatorioMercado, tique, listaPainel, procurarAgora, acompanhar, definirAlvo, editarProduto, parar, pararPorNome };
+  return { comando, lerFoto, registrarFoto, registrarNota, relatorioMercado, tique, listaPainel, procurarAgora, acompanhar, definirAlvo, editarProduto, parar, pararPorNome, pausarProduto, retomarProduto };
 }
 module.exports = { criarMercado };

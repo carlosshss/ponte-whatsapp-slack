@@ -315,6 +315,8 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       case 'precoAlvo': return mercado && mercado.definirAlvo(id, c.alvo)
         ? r(c.alvo === '' ? 'Preço-alvo removido.' : 'Preço-alvo salvo.') : { ok: false, texto: 'Informe um preço-alvo maior que zero.' };
       case 'pararProduto': return r(mercado && mercado.parar(id) && 'Parei de acompanhar.');
+      case 'pausarProduto': return r(mercado && mercado.pausarProduto(id) && 'Busca de preço pausada. O produto continua na lista.');
+      case 'retomarProduto': return r(mercado && mercado.retomarProduto(id) && 'Busca de preço retomada.');
       case 'conferirVigia': return r(extras && extras.conferirVigia(id) && 'Conferindo o preço do anúncio.');
       case 'pararVigia': return r(extras && extras.tirarVigia(id) && 'Parei de acompanhar.');
       default: return { ok: false, texto: 'ação desconhecida' };

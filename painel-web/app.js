@@ -1384,7 +1384,10 @@ function cartaoPreco(p) {
       p.alternativas?.length ? el('ul', { class: 'casa-fontes' }, p.alternativas.map((a) => el('li', {}, a.loja + ' · ' + reais(a.valor) + ' por ' + a.unidade + (a.similar ? ' · Similar' : ''), ' ', a.link ? linkExterno(a.link, 'Anúncio') : null))) : null,
       p.outrasEmbalagens?.length ? el('div', {}, el('p', { class: 'suave' }, 'Embalagem de outro tamanho, fora da comparação com o seu pacote de ' + String(p.qtd).replace('.', ',') + ' ' + p.un + ':'),
         el('ul', { class: 'casa-fontes' }, p.outrasEmbalagens.map((a) => el('li', {}, a.loja + ' · ' + (a.quantidade ? String(a.quantidade).replace('.', ',') + ' ' + a.unidade + ' · ' : '') + reais(a.total || 0) + ' (' + reais(a.valor) + ' por ' + a.unidade + ')', ' ', a.link ? linkExterno(a.link, 'Anúncio') : null)))) : null,
-      alvoForm, el('div', { class: 'botoes' }, conferir, botao('Parar de acompanhar', { acao: produto ? 'pararProduto' : 'pararVigia', id: p.id },
+      alvoForm, el('div', { class: 'botoes' }, conferir,
+        produto ? botao(p.pausado ? 'Retomar busca' : 'Pausar busca', { acao: p.pausado ? 'retomarProduto' : 'pausarProduto', id: p.id },
+          { classe: 'leve', rotuloLongo: (p.pausado ? 'Retomar a busca de preço de ' : 'Pausar a busca de preço de ') + p.nome }) : null,
+        botao('Parar de acompanhar', { acao: produto ? 'pararProduto' : 'pararVigia', id: p.id },
         { classe: 'leve', pergunta: 'Parar de acompanhar ' + p.nome + '?', rotuloLongo: 'Parar de acompanhar ' + p.nome })))));
 }
 

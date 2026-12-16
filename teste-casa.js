@@ -131,16 +131,21 @@ test('Casa R1: encomenda repetida não duplica e "usei cafe" acha o item sem ace
   assert.equal(await extras.comando('usei coisa que nao existe'), null);
 });
 
-test('Casa R1: lista de produtos acompanhados no limite avisa quem saiu', async () => {
+test('Casa R4: produtos acompanhados sem teto, com pausa e retomada da busca', async () => {
   const estado = { mercadoProd: { itens: [], seq: 0 } };
   const mercado = criarMercado({ estado, salvarEstado() {}, log() {},
     claude: async () => JSON.stringify({ ofertas: [] }),
     consultarPagina: async () => '<html><body></body></html>' });
-  for (let i = 1; i <= 20; i++) assert.ok(mercado.acompanhar('produto ' + i), 'produto ' + i);
-  const r = await mercado.comando('produto novo 1kg 5,00');
-  assert.match(r, /saiu para este entrar/, 'o descarte do mais antigo é dito em vez de silencioso');
-  assert.equal(estado.mercadoProd.itens.length, 20, 'o limite continua valendo');
-  assert.equal(estado.mercadoProd.itens[19].nome, 'novo');
+  for (let i = 1; i <= 25; i++) assert.ok(mercado.acompanhar('produto ' + i), 'produto ' + i);
+  assert.equal(estado.mercadoProd.itens.length, 25, 'não existe mais teto de 20 e nada é descartado');
+  const alvo = estado.mercadoProd.itens[0];
+  assert.ok(mercado.pausarProduto(alvo.id), 'pausa');
+  assert.match(await mercado.comando('produtos'), /pausada/);
+  assert.equal(estado.mercadoProd.itens[0].pausado, true);
+  assert.ok(mercado.retomarProduto(alvo.id), 'retoma');
+  assert.equal(estado.mercadoProd.itens[0].pausado, undefined);
+  await mercado.tique(); // não pode estourar com a fila grande
+  assert.equal(estado.mercadoProd.itens.length, 25);
 });
 
 test('Casa R2: "usei arroz integral 5kg" não cai no item errado e a marca conta como palavra', async () => {

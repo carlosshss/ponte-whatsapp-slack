@@ -102,7 +102,9 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     const produtos = [], usados = new Set();
     const titulo = (t) => t.length >= 20 && !RE_PRECO.test(t) && !/^R\$/.test(t)
       && !/^(ver loja|anúncio|mais lojas|filtro|relevância|cupom|com cupom|frete|ofertas?|enviado|entrega|-?\d+ ?%$|\d+\s*vendid)/i.test(t)
-      && !/^\W*!|avali|avaliação|\d+[.,]?\d*\s*mil\s*avali/i.test(t);
+      && !/^\W*!|avali|avaliação|\d+[.,]?\d*\s*mil\s*avali/i.test(t)
+      // rótulos de botão do app da Amazon não são título de produto
+      && !/salvar um produto|patrocinad|feedback|ver informa|adicionar ao carrinho|comprar agora|lista de desejos|compartilhar|compartilhe|avalia[çc][õo]es do produto/i.test(t);
     // Cada título pega o preço mais próximo abaixo dele na mesma coluna (os cartões são uma grade).
     for (const t of itens) {
       if (!titulo(t.texto)) continue;
