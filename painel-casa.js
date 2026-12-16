@@ -205,6 +205,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       case 'noCartao': return r(contas && contas.irNoCartao(nome, c.vai !== false));
       case 'copiarMes': { const k = contas ? contas.copiarMes() : 0; return { ok: true, texto: k ? `Repeti ${k} lançamento(s) do mês passado.` : 'Este mês já tem tudo do mês passado.' }; }
       case 'categoria': {
+        if (!extras) return r('');
         const g = cat && gastosSemCategoria().find((x) => x.id === id); if (!g) return r('');
         const novo = extras.categoriaDe(cat[0]);
         for (const x of gastosSemCategoria().filter((y) => chaveLoja(y) === chaveLoja(g))) { x.cat = novo; x.confirmado = true; }
