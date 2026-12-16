@@ -219,8 +219,8 @@ function criarFontes({ estado, ferramentasCasa = null, contas = () => null, extr
       else if (ordenacao === 'preco') ofertasLocais.sort((a, b) => a.preco - b.preco);
       if (!pe && !ofertasLocais.length) return null;
       return { lista, ofertasLocais, ...(filtros.produto ? { produto: filtros.produto, achado: lista.length > 0 || ofertasLocais.length > 0 } : {}), ...(releitura ? { releitura } : {}),
-        escopoReleitura: atualizar ? 'somente Amazon, até três produtos. Os folhetos locais são consultados sem atualização externa' : null,
-        nota: 'lista = preços dos itens da Casa; ofertasLocais = preços anunciados pelos mercados. "antigo" = lido há mais de 3 dias' };
+        escopoReleitura: atualizar ? 'apps da Amazon, do Mercado Livre e da Shopee, até três produtos. As ofertas dos mercados são as da última leitura dos apps deles, sem ler de novo agora' : null,
+        nota: 'lista = preços dos itens da Casa; ofertasLocais = ofertas lidas nos apps dos mercados. "antigo" = lido há mais de 3 dias' };
     },
     // Gmail direto, só leitura, recebidos E enviados ("já foi o e-mail da Unifamma?"). Antes chamava
     // email.comando('emails'), que o módulo de escrever e-mail não responde: a fonte vinha sempre vazia.

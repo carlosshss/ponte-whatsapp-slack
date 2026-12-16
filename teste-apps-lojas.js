@@ -419,3 +419,10 @@ test('preço buscado pelos preços do estoque é guardado uma vez só', async ()
   await casa.buscarItem(item);
   assert.equal(gravacoes, 1);
 });
+
+test('balcão: pedido de atualizar preços descreve a leitura pelos três apps de loja', async () => {
+  const f = require('./fontes-balcao').criarFontes({ estado: {}, precosEstoque: () => ({ painel: () => [], atualizarAgora: async () => ({ relidos: [] }) }) });
+  const r = await f.precos({ atualizar: true });
+  assert.match(r.escopoReleitura, /Amazon, do Mercado Livre e da Shopee/);
+  assert.doesNotMatch(r.escopoReleitura, /somente Amazon/);
+});
