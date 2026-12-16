@@ -98,3 +98,13 @@ test('Casa: produto em litro recebe o preço por litro lido no app', async () =>
   assert.equal(item.ofertas[0].unidade, 'L');
   assert.equal(item.ofertas[0].preco_unit, 5);
 });
+test('Casa: uma nota com três itens conta como uma compra e diz por que não há economia', () => {
+  const estado = { mercadoProd: { notas: ['luciane jumes coelho cia ltda|2026-12-11|16.97'], compras: [
+    { dia: '2026-12-11', loja: 'Luciane Jumes Coelho & Cia Ltda', total: 8.99 }, { dia: '2026-12-11', loja: 'Luciane Jumes Coelho & Cia Ltda', total: 4.99 },
+    { dia: '2026-12-11', loja: 'Luciane Jumes Coelho & Cia Ltda', total: 2.99 },
+  ] } };
+  const r = require('./compras-economia').resumoDaCasa(estado, Date.parse('2026-12-16T12:00:00-03:00'));
+  assert.equal(r.comprasMes, 1);
+  assert.equal(r.itensMes, 3);
+  assert.equal(r.quantidade, 0);
+});

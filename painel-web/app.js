@@ -1116,6 +1116,15 @@ function orcamentoDaCasa(d) {
     filtravel('orcamento', 'Buscar categoria', [['', 'Todas'], ['ok', 'Dentro do previsto'], ['estourou', 'Acima do previsto'], ['sem', 'Sem orçamento']], linhas, 'lista', 'Nenhum orçamento definido para este mês.', 'Nenhuma categoria neste filtro.'));
 }
 
+// "Este mês R$ 0,00 · 0 compras" com compras no Histórico confundia: diz quantas foram e por que não há economia.
+function textoDaEconomia(e) {
+  const n = e.comprasMes || 0, itens = e.itensMes || 0;
+  if (!n) return 'Nenhuma compra registrada este mês.';
+  const quantas = quantidade(n, 'compra', 'compras') + ' este mês' + (itens > n ? ', com ' + itens + ' itens' : '');
+  if (!e.quantidade) return quantas + '; nenhum item tinha preço anterior para comparar.';
+  return quantas + '. Economia calculada para os itens com preço anterior registrado.';
+}
+
 function economiaDaCasa(d) {
   const x = d.dia || {}, e = x.economia || { eventos: [], total: 0, quantidade: 0 };
   const linhas = (e.eventos || []).map((ev) => ({
@@ -1127,7 +1136,7 @@ function economiaDaCasa(d) {
     fonteLeitura('histórico de preços do mesmo anúncio (mediana de 90 dias)', x.lidoEm),
     el('div', { class: 'resumo-areas' },
       el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Este mês'), el('strong', { class: 'indicador-valor' }, reais((e.total || 0) / 100)), el('span', { class: 'suave' }, quantidade(e.comprasMes ?? e.quantidade ?? 0, 'compra', 'compras')))),
-    el('p', { class: 'suave' }, e.comprasMes && !e.quantidade ? 'As compras deste mês não tinham preço anterior para comparar.' : 'Economia calculada para os itens com preço anterior registrado.'),
+    el('p', { class: 'suave' }, textoDaEconomia(e)),
     filtravel('economia', 'Buscar item economizado', [['', 'Todos']], linhas, 'lista', 'Nenhum evento de economia registrado.', 'Nenhum resultado.'));
 }
 

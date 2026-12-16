@@ -56,16 +56,22 @@ function resumoDaCasa(estado, agora = Date.now()) {
   const H = require('./hora-sp'), mes = H.dia(agora).slice(0, 7);
   const inicio = Date.parse(mes + '-01T00:00:00-03:00');
   const r = resumo(estado.compras?.economia || [], inicio, agora);
+  // Uma nota lançada é uma compra, mesmo com vários itens. A chave da nota é "loja|dia|total"
+  // (mercado.js); itens antigos sem nota conhecida contam por dia e loja.
+  const norm = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const hoje = H.dia(agora), doMes = (dia) => dia?.slice(0, 7) === mes && dia <= hoje;
+  const itensMes = (estado.mercadoProd?.compras || []).filter((c) => doMes(c.dia));
+  const notas = (estado.mercadoProd?.notas || []).map((n) => String(n).split('|')).filter(([, dia]) => doMes(dia));
   const compras = new Set();
-  for (const c of estado.mercadoProd?.compras || []) {
-    if (c.dia?.slice(0, 7) === mes && c.dia <= H.dia(agora))
-      compras.add(c.dia + '|' + c.loja);
+  for (const c of itensMes) {
+    const nota = notas.filter(([loja, dia]) => dia === c.dia && loja === norm(c.loja));
+    compras.add(nota.length === 1 ? 'nota|' + nota[0].join('|') : c.dia + '|' + norm(c.loja));
   }
   for (const p of estado.compras?.pedidos || []) {
     for (const registro of p.registros || []) {
       if (registro.em >= inicio && registro.em <= agora) compras.add(p.id);
     }
   }
-  return { ...r, comprasMes: compras.size };
+  return { ...r, comprasMes: compras.size, itensMes: itensMes.length };
 }
 module.exports = { avaliarCompra, resumo, resumoDaCasa, estornar };
