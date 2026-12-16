@@ -1632,7 +1632,7 @@ test('Amazon: mais barato de verdade (frete "a confirmar" não vai para o fim), 
   const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav, atrasoEnquete: 5, intervaloEnquete: 1, enquete: async (t, o) => { enquetes.push({ t, o }); return true; }, avisar: async () => true });
   await c.comandoAoVivo('x', 'mais barato amazon suco em po; alho triturado; mix de temperos', 'avisos:abc');
   await new Promise((r) => setTimeout(r, 150));
-  const suco = enquetes.find((e) => /suco/.test(e.t)).o; assert.match(suco[0], /Fresh/); assert.match(suco[1], /Tang/); assert.match(suco[2], /Detox/);
+  const suco = enquetes.find((e) => /suco/.test(e.t)).o; assert.match(suco[0], /Fresh/); assert.match(suco[1], /Tang/); assert.doesNotMatch(suco.join(), /Detox/); // suplemento detox não é suco em pó (relatório da Casa, 16/12)
   const alho = enquetes.find((e) => /alho/.test(e.t)).o; assert.match(alho[0], /Alho Triturado/); assert.doesNotMatch(alho.join(), /Triturador/);
   const tempero = enquetes.find((e) => /tempero/.test(e.t)); assert.ok(tempero && /Tempero Baiano/.test(tempero.o[0]), 'mix de temperos acha "Mix de Tempero"');
   assert.match(alho[0], /\/kg\)/, 'mostra o preço por kg quando o anúncio tem a medida'); assert.ok(alho.every((x) => x.length <= 100));
