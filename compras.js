@@ -37,6 +37,8 @@ const LOJAS = {
   },
 };
 const DIA = 86400000;
+// Mercados locais (compra com retirada): sem frete por natureza — a comparação não pode tratá-los como 'custo incompleto'.
+const LOCAIS = new Set(['Brasil Atacadista', 'Fort Atacadista', 'Catarinão']);
 const LIMITE_ITENS = 50;
 const INTERVALO_LOJA = 6 * 3600000;
 const VALIDADE_COMPARACAO = 10 * 60000;
@@ -210,7 +212,9 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         const unitario = centavos(o.valor);
         os.push({
           id: chave([destino.url, preco, unidade, similar, p.id, leitura]), produto: p.id, nome, referencia: p.nome,
-          ...destino, preco, unidade, unitario, similar, leitura, frete: null, taxas: null,
+          ...destino, preco, unidade, unitario, similar, leitura,
+          // Mercado local é retirada: não existe frete — por isso o custo é completo com frete 0.
+          frete: LOCAIS.has(destino.loja) ? 0 : null, taxas: null,
         });
       }
     }
