@@ -1,0 +1,23 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="" clickable="true" bounds="[0,0][1080,1]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="" clickable="true" bounds="[426,15][654,44]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Rio do Sul - Centro" clickable="true" bounds="[0,81][1080,292]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Guia 1 de 3&#10;Minhas Ofertas Exclusivas" clickable="true" bounds="[28,330][777,462]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Guia 2 de 3&#10;Banana Brasil &#127820;" clickable="true" bounds="[777,329][1080,464]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Minhas Ofertas Exclusivas" clickable="false" bounds="[28,492][728,565]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Economize R$ 2,00&#10;Desconto ativado&#10;Limite de 24 unidades&#10;Economize R$ 3,00&#10;Desconto ativado&#10;Limite de 24 unidades" clickable="false" bounds="[0,565][1080,1935]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Lava Roupas Girando Sol 4Kg Pó&#10;R$ 24,99&#10;R$ 22,99" clickable="true" bounds="[14,652][520,1516]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Linguiça Sadia 700g Churrasco&#10;R$ 15,99&#10;R$ 12,99" clickable="true" bounds="[560,652][1066,1516]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Expira em 4 dias" clickable="true" bounds="[77,1584][457,1719]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Expira em 4 dias" clickable="true" bounds="[623,1584][1003,1719]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Confira os detalhes" clickable="true" bounds="[121,1839][413,1879]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Confira os detalhes" clickable="true" bounds="[667,1839][959,1879]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Economize R$ 1,00&#10;Desconto ativado&#10;Limite de 24 unidades&#10;Economize R$ 0,70&#10;Desconto ativado&#10;Limite de 24 unidades" clickable="false" bounds="[0,1935][1080,2265]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Maionese Hellmanns 750gr Squeeze&#10;R$ 14,99&#10;R$ 13,99" clickable="true" bounds="[14,2022][520,2265]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="BEB LACTEA VENEZA 510G BDJA &#10;R$ 3,69&#10;R$ 2,99" clickable="true" bounds="[560,2022][1066,2265]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="" clickable="true" bounds="[878,1894][1035,2051]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Descontos" clickable="true" bounds="[207,1998][361,2167]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Jornal" clickable="true" bounds="[526,1998][618,2167]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Conta" clickable="true" bounds="[783,1998][873,2167]" />
+</hierarchy>

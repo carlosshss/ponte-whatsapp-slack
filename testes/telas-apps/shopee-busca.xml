@@ -1,0 +1,75 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[23,103][113,204]" />
+<node text="" resource-id="inputSearchBar" package="com.shopee.br" content-desc="" clickable="true" bounds="[136,103][889,204]" />
+<node text="café 500g" resource-id="labelSearchBarKeyword" package="com.shopee.br" content-desc="" clickable="false" bounds="[159,103][753,204]" />
+<node text="" resource-id="buttonSearchBarImageSearch" package="com.shopee.br" content-desc="" clickable="true" bounds="[776,103][889,199]" />
+<node text="" resource-id="SearchResultPageFilter" package="com.shopee.br" content-desc="" clickable="true" bounds="[912,120][1057,188]" />
+<node text="Filtro" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[980,148][1057,188]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[23,259][372,349]" />
+<node text="Entrega Rápida" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[116,276][346,332]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[395,259][656,349]" />
+<node text=" Nacional" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[488,276][630,332]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[679,259][859,349]" />
+<node text="Full" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[775,276][829,332]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[882,259][1057,349]" />
+<node text="Oficial" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[975,276][1057,332]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[23,233][529,540]" />
+<node text="!!Café Torrado E Moído Tradicional Café Italle Cafe e…" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[46,245][506,325]" />
+<node text="R$28,90" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[46,337][200,390]" />
+<node text="R$45,90" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[206,344][330,384]" />
+<node text="-37%" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[349,347][410,380]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[46,415][148,460]" />
+<node text="4.9" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[97,421][136,454]" />
+<node text="4mil+ Vendido(s)" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[173,423][388,456]" />
+<node text="São Paulo" resource-id="itemCardLocation_42582166740" package="com.shopee.br" content-desc="" clickable="false" bounds="[75,484][201,517]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[551,233][1057,512]" />
+<node text="Café torrado e moído 100% arabica, kit de 5 pacotes de …" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[574,233][1034,297]" />
+<node text="R$80,75" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[574,309][728,362]" />
+<node text="no Pix" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[734,309][811,362]" />
+<node text="-46%" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[830,319][891,352]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[574,387][676,432]" />
+<node text="4.6" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[625,393][664,426]" />
+<node text="56 Vendido(s)" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[701,395][877,428]" />
+<node text="Minas Gerais" resource-id="itemCardLocation_58216505329" package="com.shopee.br" content-desc="" clickable="false" bounds="[603,456][764,489]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[23,563][529,1387]" />
+<node text="Ad" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[461,1022][495,1055]" />
+<node text="!!Café Tradicional Torrado e Moído 100% Arábi…" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[46,1092][506,1172]" />
+<node text="R$26,28" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[46,1184][200,1237]" />
+<node text="R$32,99" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[206,1191][330,1231]" />
+<node text="-20%" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[349,1194][410,1227]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[46,1262][148,1307]" />
+<node text="4.8" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[97,1268][136,1301]" />
+<node text="729 Vendido(s)" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[173,1270][365,1303]" />
+<node text="Minas Gerais" resource-id="itemCardLocation_58210417361" package="com.shopee.br" content-desc="" clickable="false" bounds="[75,1331][236,1364]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[551,535][1057,1359]" />
+<node text="Açaí Torrado e Moído 500g Blend de Café – Riqueza do …" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[574,1064][1034,1144]" />
+<node text="R$28,40" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[574,1156][728,1209]" />
+<node text="R$29,89" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[734,1163][858,1203]" />
+<node text="-5%" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[885,1166][930,1199]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[574,1234][676,1279]" />
+<node text="5.0" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[625,1240][664,1273]" />
+<node text="27 Vendido(s)" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[701,1242][877,1275]" />
+<node text="São Paulo" resource-id="itemCardLocation_58272732974" package="com.shopee.br" content-desc="" clickable="false" bounds="[603,1303][729,1336]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[23,1410][529,2234]" />
+<node text="!!Café Alfari Gourmet Torra Escura Moído - 1 Pacote de …" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[46,1939][506,2019]" />
+<node text="R$22,98" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[46,2031][200,2084]" />
+<node text="com cupom" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[206,2031][356,2084]" />
+<node text="-34%" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[375,2041][436,2074]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[46,2109][148,2154]" />
+<node text="4.8" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[97,2115][136,2148]" />
+<node text="175 Vendido(s)" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[173,2117][365,2150]" />
+<node text="São Paulo" resource-id="itemCardLocation_58221275405" package="com.shopee.br" content-desc="" clickable="false" bounds="[75,2178][201,2211]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[551,1382][1057,2206]" />
+<node text="!!!!Café Especial Grãos ou Moído Torrefação …" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[574,1911][1034,1991]" />
+<node text="R$24,99" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[574,2003][728,2056]" />
+<node text="R$49,90" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[734,2010][858,2050]" />
+<node text="-50%" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[877,2013][938,2046]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[574,2081][676,2126]" />
+<node text="4.8" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[625,2087][664,2120]" />
+<node text="1mil+ Vendido(s)" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[701,2089][916,2122]" />
+<node text="Rio Grande do Sul" resource-id="itemCardLocation_52068216599" package="com.shopee.br" content-desc="" clickable="false" bounds="[603,2150][824,2183]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[23,2257][529,2264]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[551,2229][1057,2264]" />
+<node text="" resource-id="com.shopee.br:id/tangram_scroll_to_top" package="com.shopee.br" content-desc="" clickable="true" bounds="[928,2038][1041,2151]" />
+</hierarchy>

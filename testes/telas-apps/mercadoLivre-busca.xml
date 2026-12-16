@@ -1,0 +1,58 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+<node text="Confira" resource-id="" package="com.mercadolibre" content-desc="Confira mais vendedores" clickable="false" bounds="[45,84][207,141]" />
+<node text="" resource-id="polycard_component" package="com.mercadolibre" content-desc="" clickable="true" bounds="[0,175][539,1121]" />
+<node text="Ad" resource-id="" package="com.mercadolibre" content-desc="Patrocinado" clickable="false" bounds="[460,215][494,249]" />
+<node text="Café Caldense 500g - Torrado E Moído - Especial Gourmet" resource-id="" package="com.mercadolibre" content-desc="" clickable="false" bounds="[33,727][505,817]" />
+<node text="R$[gap_currency]71,70" resource-id="AndesMoneyAmount" package="com.mercadolibre" content-desc="Antes: 71 Reais e 70 Centavos" clickable="false" bounds="[33,840][158,883]" />
+<node text="R$[space]42[decimals]10" resource-id="current amount" package="com.mercadolibre" content-desc="42 Reais e 10 Centavos" clickable="false" bounds="[33,883][206,954]" />
+<node text="41%" resource-id="" package="com.mercadolibre" content-desc="41% OFF" clickable="false" bounds="[223,894][280,937]" />
+<node text="R$[gap_currency]10" resource-id="AndesMoneyAmount" package="com.mercadolibre" content-desc="10 Reais" clickable="false" bounds="[44,983][132,1026]" />
+<node text="OFF" resource-id="" package="com.mercadolibre" content-desc="OFF com Cupom" clickable="false" bounds="[140,983][203,1026]" />
+<node text="Sábado" resource-id="" package="com.mercadolibre" content-desc="Sábado" clickable="false" bounds="[92,1055][205,1098]" />
+<node text="" resource-id="" package="com.mercadolibre" content-desc="Full Super" clickable="false" bounds="[233,1059][451,1093]" />
+<node text="" resource-id="polycard_component" package="com.mercadolibre" content-desc="" clickable="true" bounds="[540,175][1080,1121]" />
+<node text="Ad" resource-id="" package="com.mercadolibre" content-desc="Patrocinado" clickable="false" bounds="[1001,215][1035,249]" />
+<node text=" ﻿ OFERTA IMPERDÍVEL" resource-id="" package="com.mercadolibre" content-desc="  OFERTA IMPERDÍVEL" clickable="false" bounds="[585,639][894,673]" />
+<node text="Café Pilão Torrado E Moído Extra Forte Vácuo 500g" resource-id="" package="com.mercadolibre" content-desc="" clickable="false" bounds="[574,727][1046,817]" />
+<node text="R$[gap_currency]39,99" resource-id="AndesMoneyAmount" package="com.mercadolibre" content-desc="Antes: 39 Reais e 99 Centavos" clickable="false" bounds="[574,840][713,883]" />
+<node text="R$[space]24[decimals]99" resource-id="current amount" package="com.mercadolibre" content-desc="24 Reais e 99 Centavos" clickable="false" bounds="[574,883][755,954]" />
+<node text="37%" resource-id="" package="com.mercadolibre" content-desc="37% OFF" clickable="false" bounds="[772,894][834,937]" />
+<node text="R$[gap_currency]10" resource-id="AndesMoneyAmount" package="com.mercadolibre" content-desc="10 Reais" clickable="false" bounds="[585,983][673,1026]" />
+<node text="OFF" resource-id="" package="com.mercadolibre" content-desc="OFF com Cupom" clickable="false" bounds="[681,983][744,1026]" />
+<node text="Sábado" resource-id="" package="com.mercadolibre" content-desc="Sábado" clickable="false" bounds="[633,1055][746,1098]" />
+<node text="" resource-id="" package="com.mercadolibre" content-desc="Full Super" clickable="false" bounds="[774,1059][992,1093]" />
+<node text="" resource-id="polycard_component" package="com.mercadolibre" content-desc="" clickable="true" bounds="[0,1124][539,1992]" />
+<node text="MAIS VENDIDO" resource-id="" package="com.mercadolibre" content-desc="" clickable="false" bounds="[44,1588][240,1622]" />
+<node text="Café Torrado E Moído Pilão Tradicional 500 G TS" resource-id="" package="com.mercadolibre" content-desc="" clickable="false" bounds="[33,1676][505,1766]" />
+<node text="R$[gap_currency]36,22" resource-id="AndesMoneyAmount" package="com.mercadolibre" content-desc="Antes: 36 Reais e 22 Centavos" clickable="false" bounds="[33,1789][171,1832]" />
+<node text="R$[space]23[decimals]90" resource-id="current amount" package="com.mercadolibre" content-desc="23 Reais e 90 Centavos" clickable="false" bounds="[33,1832][214,1903]" />
+<node text="34%" resource-id="" package="com.mercadolibre" content-desc="34% OFF" clickable="false" bounds="[231,1843][294,1886]" />
+<node text="Sábado" resource-id="" package="com.mercadolibre" content-desc="Sábado" clickable="false" bounds="[92,1926][205,1969]" />
+<node text="" resource-id="" package="com.mercadolibre" content-desc="Full Super" clickable="false" bounds="[233,1930][451,1964]" />
+<node text="" resource-id="polycard_component" package="com.mercadolibre" content-desc="" clickable="true" bounds="[540,1124][1080,1992]" />
+<node text="Café Torrado e Moído a Vácuo Tradicional Pilão Pacote 500g" resource-id="" package="com.mercadolibre" content-desc="" clickable="false" bounds="[574,1676][1046,1766]" />
+<node text="R$[gap_currency]30,79" resource-id="AndesMoneyAmount" package="com.mercadolibre" content-desc="Antes: 30 Reais e 79 Centavos" clickable="false" bounds="[574,1789][708,1832]" />
+<node text="R$[space]24[decimals]63" resource-id="current amount" package="com.mercadolibre" content-desc="24 Reais e 63 Centavos" clickable="false" bounds="[574,1832][754,1903]" />
+<node text="20%" resource-id="" package="com.mercadolibre" content-desc="20% OFF" clickable="false" bounds="[771,1843][836,1886]" />
+<node text="Sábado" resource-id="" package="com.mercadolibre" content-desc="Sábado" clickable="false" bounds="[633,1926][746,1969]" />
+<node text="" resource-id="" package="com.mercadolibre" content-desc="Full Super" clickable="false" bounds="[774,1930][992,1964]" />
+<node text="" resource-id="polycard_component" package="com.mercadolibre" content-desc="" clickable="true" bounds="[0,1995][539,2104]" />
+<node text="Ad" resource-id="" package="com.mercadolibre" content-desc="Patrocinado" clickable="false" bounds="[460,2035][494,2069]" />
+<node text="" resource-id="" package="com.mercadolibre" content-desc="" clickable="true" bounds="[552,2006][1068,2104]" />
+<node text="" resource-id="" package="com.mercadolibre" content-desc="" clickable="true" bounds="[563,1993][1057,2104]" />
+<node text="OFERTAÇOS" resource-id="" package="com.mercadolibre" content-desc="OFERTAÇOS" clickable="false" bounds="[580,2043][809,2083]" />
+<node text="" resource-id="" package="com.mercadolibre" content-desc="Ofertas" clickable="false" bounds="[972,2029][1040,2097]" />
+<node text="" resource-id="com.mercadolibre:id/tab_item_container_default" package="com.mercadolibre" content-desc="Início" clickable="true" bounds="[0,2105][216,2265]" />
+<node text="Início" resource-id="com.mercadolibre:id/tab_title" package="com.mercadolibre" content-desc="" clickable="false" bounds="[0,2209][216,2265]" />
+<node text="" resource-id="com.mercadolibre:id/tab_item_container_default" package="com.mercadolibre" content-desc="Lives e Vídeos" clickable="true" bounds="[216,2105][432,2265]" />
+<node text="Lives e Vídeos" resource-id="com.mercadolibre:id/tab_title" package="com.mercadolibre" content-desc="" clickable="false" bounds="[216,2209][432,2265]" />
+<node text="" resource-id="com.mercadolibre:id/tab_item_container_default" package="com.mercadolibre" content-desc="Carrinho 1 no seu carrinho" clickable="true" bounds="[432,2105][648,2265]" />
+<node text="" resource-id="com.mercadolibre:id/tab_badge_cart" package="com.mercadolibre" content-desc="1." clickable="false" bounds="[533,2113][580,2158]" />
+<node text="1" resource-id="com.mercadolibre:id/andes_badge_text" package="com.mercadolibre" content-desc="" clickable="false" bounds="[551,2119][562,2152]" />
+<node text="Carrinho" resource-id="com.mercadolibre:id/tab_title" package="com.mercadolibre" content-desc="" clickable="false" bounds="[432,2209][648,2265]" />
+<node text="" resource-id="com.mercadolibre:id/tab_item_container_default" package="com.mercadolibre" content-desc="Meli" clickable="true" bounds="[648,2105][864,2265]" />
+<node text="Meli" resource-id="com.mercadolibre:id/tab_title" package="com.mercadolibre" content-desc="" clickable="false" bounds="[648,2209][864,2265]" />
+<node text="" resource-id="com.mercadolibre:id/tab_item_container_default" package="com.mercadolibre" content-desc="Mais" clickable="false" bounds="[864,2105][1080,2265]" />
+<node text="Mais" resource-id="com.mercadolibre:id/tab_title" package="com.mercadolibre" content-desc="" clickable="false" bounds="[864,2209][1080,2265]" />
+</hierarchy>

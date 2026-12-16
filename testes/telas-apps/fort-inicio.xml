@@ -1,0 +1,25 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="" clickable="true" bounds="[56,103][214,261]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="O que você está buscando?" clickable="true" bounds="[270,117][1024,247]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="" clickable="true" bounds="[911,126][1024,238]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Você está na loja:&#10;Rio do Sul - 255&#10;ROD. BR 470, 6380 - CANTA GALO, Rio do Sul - SC, 89163-244" clickable="true" bounds="[0,306][1080,401]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="" clickable="true" bounds="[0,429][1080,892]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Folheto de Ofertas" clickable="true" bounds="[56,948][281,1280]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Hortifruti" clickable="true" bounds="[338,948][563,1233]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Carnes e Aves" clickable="true" bounds="[619,948][844,1233]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Peixes e Frutos Do Mar" clickable="true" bounds="[900,948][1080,1280]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Mercearia" clickable="true" bounds="[56,1337][281,1621]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Laticínios e Frios" clickable="true" bounds="[338,1337][563,1668]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Bebidas Alcoólicas" clickable="true" bounds="[619,1337][844,1668]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Bebidas Não Alcoólicas" clickable="true" bounds="[900,1337][1080,1668]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Ofertas do Clube Mais" clickable="true" bounds="[0,1792][1080,2400]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Clube +&#10;Oferta&#10;R$ 9,98&#10;-10%&#10;R$ 8,98&#10;Maçã Pink Lady" clickable="true" bounds="[56,1998][518,2400]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Clube +&#10;Oferta&#10;R$ 27,90&#10;-11%&#10;R$ 24,90&#10;Aguardente 51 Ouro 965ml" clickable="true" bounds="[534,1998][996,2400]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Clube +&#10;Oferta&#10;Produto Exclusivo&#10;R$ 29,90&#10;-17%&#10;R$ 24,90&#10;Vinho Chileno Paso Grande Cab Sauvignon 750ml." clickable="true" bounds="[1013,1998][1080,2400]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Início" clickable="true" bounds="[107,2054][236,2214]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="+99&#10;Promoções" clickable="true" bounds="[259,2054][481,2214]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Clube" clickable="true" bounds="[504,2054][641,2214]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Cartão" clickable="true" bounds="[664,2054][817,2214]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="C&#10;Menu" clickable="true" bounds="[840,2054][973,2214]" />
+</hierarchy>

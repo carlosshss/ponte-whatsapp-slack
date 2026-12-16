@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="" clickable="true" bounds="[56,131][191,233]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Selecione uma loja" clickable="false" bounds="[56,289][1024,362]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Ver lojas perto de:" clickable="false" bounds="[56,418][1024,466]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Casa&#10;Rua Exemplo 1, Rio do Sul - SC, 00000-000, Brasil" clickable="true" bounds="[56,488][1024,674]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Alterar" clickable="true" bounds="[830,522][979,607]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="" clickable="true" bounds="[56,730][1024,879]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Rio do Sul - 255&#10;5,5km&#10;ROD. BR 470, 6380 - CANTA GALO, Rio do Sul - SC, 89163-244" clickable="true" bounds="[56,981][1024,1270]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Indaial - 270&#10;47,2km&#10;RUA AUGUSTO HASSE, S/N - BENEDITO, Indaial - SC, 89084-508" clickable="true" bounds="[56,1298][1024,1588]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Blumenau - 480&#10;60,1km&#10;V EXPRESSA PAUL FRITZ KUEHNRICH, 1400 - ITOUPAVA NORTE, Blumenau - SC, 89052-381" clickable="true" bounds="[56,1616][1024,1906]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Blumenau - 195&#10;60,8km&#10;RUA DR. PEDRO ZIMMERMANN, 1511 - ITOUPAVAZINHA, Blumenau - SC, 89066-003&#10;Compre online&#10;Não há entregas disponíveis para o seu endereço. Apenas opção de retirada em loja." clickable="true" bounds="[56,1934][1024,2400]" />
+</hierarchy>

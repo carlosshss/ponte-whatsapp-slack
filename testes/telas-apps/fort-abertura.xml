@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Muito mais economia!" clickable="false" bounds="[188,692][892,788]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Selecione sua loja preferida e aproveite todas as vantagens!" clickable="false" bounds="[56,816][1024,928]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="" clickable="true" bounds="[56,1097][1024,1468]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="" clickable="true" bounds="[56,1508][1024,1879]" />
+</hierarchy>
