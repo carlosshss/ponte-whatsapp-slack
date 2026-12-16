@@ -237,15 +237,8 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
       let aCaminho = [];
       try { const c = compras(); aCaminho = c && typeof c.itensACaminho === 'function' ? c.itensACaminho() : []; } catch (e) { log('! balcão: cesta/a caminho: ' + e.message); }
       const caminho = new Map(aCaminho.map((i) => [U.chaveProduto(i.nome), i]));
-      const hoje = H.dia(agora()), chegadasPorNome = new Map();
-      for (const [k, c] of caminho) {
-        const partes = c.de || [];
-        const chegadas = partes.map((d) => ({ qtd: d.qtd ?? (partes.length === 1 ? c.qtd : 0), eta: d.prazo }))
-          .filter((d) => Number.isFinite(d.qtd) && d.qtd > 0 && d.eta >= hoje && d.eta <= H.somarDias(hoje, 30));
-        chegadasPorNome.set(k, chegadas);
-      }
       let previsao = [];
-      try { previsao = require('./consumo-previsao').prever(est, { agora: agora(), chegadasPorNome }); }
+      try { previsao = require('./consumo-previsao').prever(est, { agora: agora(), aCaminhoPorNome: caminho }); }
       catch (e) { log('! balcão: previsão da cesta: ' + e.message); }
       const prev = new Map(previsao.map((x) => [U.chaveProduto(x.nome), x]));
       const PESO = { acabou: 0, acabando: 1, pouco: 2 };
@@ -253,12 +246,9 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
       const chegando = [], faltando = [];
       for (const i of baixos) {
         const k = U.chaveProduto(i.nome), px = prev.get(k), c = caminho.get(k);
-        const emTransito = (chegadasPorNome.get(k) || []).reduce((n, d) => n + d.qtd, 0);
-        const falta = Math.max(1, Math.ceil((i.minimo ?? 1) - (i.qtd || 0)));
-        const qtd = px?.estimativaDisponivel
-          ? Math.max(Math.ceil(px.necessario), px.ruptura?.riscoAntesDaEntrega ? Math.max(1, Math.ceil(px.ruptura.faltante)) : 0)
-          : Math.max(0, falta - emTransito);
-        if (c) chegando.push({ nome: i.nome, estado: i.estado, qtd: c.qtd, cobertura: emTransito, de: c.de, suficiente: qtd === 0 });
+        const emTransito = px?.cobertura || 0;
+        const qtd = px?.comprar ?? Math.max(1, (i.minimo || 1) - (i.qtd || 0));
+        if (c) chegando.push({ nome: i.nome, estado: i.estado, qtd: c.qtd, cobertura: emTransito, prazoIncerto: !!px?.prazoIncerto, de: c.de, suficiente: qtd === 0 });
         if (qtd > 0 || !c) faltando.push({ ...i, comprar: Math.max(1, qtd) });
       }
       const cobertos = chegando.filter((i) => i.suficiente);

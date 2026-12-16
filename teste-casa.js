@@ -356,7 +356,7 @@ test('Casa R9: lista de compras sinaliza o que já está a caminho e tira da est
   const P = criarPrecosEstoque({ estado, salvarEstado() {}, listar: () => [
     { nome: 'cafe', estado: 'acabou', qtd: 0, minimo: 3 },
     { nome: 'arroz', estado: 'acabou', qtd: 0, minimo: 1 },
-  ], buscar: async () => null, aCaminho: () => [{ nome: 'cafe', qtd: 3 }] });
+  ], buscar: async () => null, aCaminho: () => [{ nome: 'cafe', qtd: 3, de: [{ prazo: require('./hora-sp').dia(Date.now()) }] }] });
   const t = P.textoLista();
   assert.match(t, /cafe.*já comprado, a caminho/i);
   assert.match(t, /Estimativa do que já tem preço \(1 de 2\): \*R\$ 24,90\*/, 'o que está a caminho não entra na estimativa');
@@ -382,8 +382,8 @@ test('Casa R10: previsão usa o histórico de uso, conta o que está a caminho e
   assert.ok(Math.abs(cafe.taxaDia - 4 / 15) < 0.001, 'taxa diária vem dos usos');
   assert.ok(Math.abs(cafe.duracaoDias - 22.5) < 0.1, '6 unidades na taxa diária');
   const arroz = prev[1];
-  assert.equal(arroz.aCaminho, 2, 'o que está a caminho conta no disponível');
-  assert.ok(Math.abs(arroz.duracaoDias - 6) < 0.1, '3 unidades (1 + 2 a caminho) a 0,5/dia');
+  assert.equal(arroz.aCaminho, 2, 'em trânsito separado do físico');
+  assert.ok(Math.abs(arroz.duracaoDias - 2) < 0.1, '1 unidade física a 0,5/dia');
   assert.equal(arroz.confianca, 'media');
   assert.ok(arroz.sugerido >= 1, 'sempre sugere pelo menos 1');
   assert.ok(arroz.reposicaoEm <= arroz.terminaEm, 'a reposição vem antes de acabar');
@@ -1520,4 +1520,12 @@ test('Casa R32: quantidade, base, frete e opção de loja única independente', 
   assert.equal(r.opcoes.menorCusto.total, 1500);
   assert.equal(r.escolhas[0].loja, 'A');
   assert.equal(C.otimizarCesta([{ nome: 'Arroz' }], [{ ...o, frete: null }]).opcoes.menorCusto.parcial, true);
+});
+
+test('Casa R33: chegada parcial abate somente quantidades com prazo válido', () => {
+  const { prever } = require('./consumo-previsao');
+  const aCaminhoPorNome = new Map([['arroz', { qtd: 5, de: [{ qtd: 2, prazo: '2026-12-18' }, { qtd: 3 }] }]]);
+  const [p] = prever([{ nome: 'arroz', minimo: 5, qtd: 0 }], { agora: Date.parse('2026-12-16T15:00Z'), aCaminhoPorNome });
+  assert.equal(p.comprar, 3);
+  assert.equal(p.prazoIncerto, true);
 });

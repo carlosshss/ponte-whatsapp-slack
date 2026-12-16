@@ -21,14 +21,14 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
     if (compras && typeof compras.preverConsumo === 'function') { try { return compras.preverConsumo(null); } catch { /* segue abaixo */ } }
     try {
       const { prever } = require('./consumo-previsao');
-      return prever(estoque(), { agora: agora(), aCaminhoPorNome: new Map([...aCaminho()].map(([k, v]) => [k, v.qtd])) });
+      return prever(estoque(), { agora: agora(), aCaminhoPorNome: aCaminho() });
     } catch { return []; }
   };
 
   /** O que está faltando em casa, já contando o que está a caminho. */
   function faltando() {
     const caminho = aCaminho();
-    return estoque().filter((i) => ['acabou', 'acabando'].includes(i.estado)).map((i) => ({
+    return estoque().filter((i) => ['acabou', 'acabando', 'pouco'].includes(i.estado)).map((i) => ({
       nome: i.nome, estado: i.estado, qtd: i.qtd ?? null, minimo: i.minimo ?? 1,
       aCaminho: caminho.get(chaveProduto(i.nome))?.qtd || 0,
     }));
@@ -40,11 +40,15 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
     const caminho = aCaminho();
     const itens = [];
     for (const i of faltando()) itens.push({ ...i, motivo: 'em falta', sugerido: prev.get(chaveProduto(i.nome))?.sugerido || 1 });
-    for (const p of previsao()) {
+    for (const p of prev.values()) {
       if (p.estado !== 'tem' || !p.estimativaDisponivel || p.duracaoDias > 7 || itens.some((i) => chaveProduto(i.nome) === chaveProduto(p.nome))) continue;
       itens.push({ nome: p.nome, estado: p.estado, motivo: 'acaba em ~' + Math.round(p.duracaoDias) + ' dias', sugerido: p.sugerido, aCaminho: p.aCaminho });
     }
-    return itens.filter((i) => !i.aCaminho);
+    return itens.flatMap((i) => {
+      const p = prev.get(chaveProduto(i.nome));
+      if (p?.cobertura && !p.comprar) return [];
+      return [{ ...i, sugerido: p?.comprar || 1, prazoIncerto: !!p?.prazoIncerto }];
+    });
   }
 
   /** Quanto custa repor o estoque: itens em falta com preço conhecido (sem frete afirmado). */
@@ -120,7 +124,7 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
     if (i.motivo) detalhes.push(String(i.motivo));
     const valor = i.preco ?? i.precoUnitario ?? i.valor;
     if (Number.isFinite(valor)) detalhes.push('R$ ' + Number(valor).toFixed(2).replace('.', ','));
-    if (i.aCaminho) detalhes.push(i.aCaminho + ' a caminho');
+    if (i.aCaminho) detalhes.push(i.aCaminho + ' a caminho' + (i.prazoIncerto ? ' — confirme o prazo antes de comprar' : ''));
     return 'O ' + pos + ' da última resposta é *' + i.nome + '*' + (detalhes.length ? ' — ' + detalhes.join(' · ') : '') + '.';
   }
 

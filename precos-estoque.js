@@ -116,20 +116,18 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
   function textoLista() {
     const itens = listar(), comprar = itens.filter(repor), tem = itens.filter((i) => !repor(i));
     if (!itens.length) return '🛒 A lista da Casa está vazia.';
-    // Quanto comprar: o que falta para chegar no mínimo do item (pelo menos 1).
-    const sugestao = (i) => {
-      const falta = Number.isFinite(i.qtd) && Number.isFinite(i.minimo) ? Math.max(1, (i.minimo || 1) - i.qtd) : 1;
-      return falta > 1 ? ` — sugerido ${falta}` : '';
-    };
     const caminho = new Map(aCaminho().map((i) => [norm(i.nome), i]));
     const prev = new Map(previsao().map((p) => [norm(p.nome), p]));
+    const qtd = (i) => prev.get(norm(i.nome))?.comprar ?? 1;
+    const sugestao = (i) => qtd(i) > 1 ? ' — sugerido ' + qtd(i) : '';
     const precoDe = (i) => P.itens[norm(i.nome)] && P.itens[norm(i.nome)].atual && P.itens[norm(i.nome)].atual.preco;
-    const estimado = comprar.filter((i) => !caminho.has(norm(i.nome))).reduce((s, i) => s + (Number.isFinite(precoDe(i)) ? precoDe(i) * (Number.isFinite(i.qtd) && Number.isFinite(i.minimo) ? Math.max(1, (i.minimo || 1) - i.qtd) : 1) : 0), 0);
-    const comPreco = comprar.filter((i) => !caminho.has(norm(i.nome)) && Number.isFinite(precoDe(i))).length;
+    const cotados = comprar.filter((i) => qtd(i) > 0 && Number.isFinite(precoDe(i)));
+    const estimado = cotados.reduce((s,i) => s + precoDe(i) * qtd(i), 0);
+    const comPreco = cotados.length;
     const l = [];
     if (comprar.length) {
       l.push(`🛒 *Lista de compras* (${comprar.length} ${comprar.length === 1 ? 'item' : 'itens'}, preços da Amazon)`);
-      for (const i of comprar) l.push(linhaAmazon(i) + sugestao(i) + (caminho.has(norm(i.nome)) ? ' — já comprado, a caminho' : '') + (prev.get(norm(i.nome)) && prev.get(norm(i.nome)).estimativaDisponivel ? ' — deve durar ~' + prev.get(norm(i.nome)).duracaoDias + ' dias' : ''));
+      for (const i of comprar) l.push(linhaAmazon(i) + sugestao(i) + (caminho.has(norm(i.nome)) ? (qtd(i) ? ' — a caminho, conferir quantidade e prazo' : ' — já comprado, a caminho') : '') + (prev.get(norm(i.nome)) && prev.get(norm(i.nome)).estimativaDisponivel ? ' — deve durar ~' + prev.get(norm(i.nome)).duracaoDias + ' dias' : ''));
       if (comPreco) l.push('', `Estimativa do que já tem preço (${comPreco} de ${comprar.length}): *${brl(estimado)}*. Sem frete.`);
     } else l.push('🛒 Nada faltando na lista agora.');
     if (tem.length) l.push('', '*Em casa por enquanto:*', ...tem.map(linhaAmazon));
@@ -188,8 +186,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
     const { prever } = require('./consumo-previsao');
     const emTransito = aCaminho();
     return prever(listar(), { agora: agora(),
-      aCaminhoPorNome: new Map(emTransito.map((i) => [norm(i.nome), { qtd: i.qtd, de: i.de || [] }])),
-      chegadasPorNome: new Map(emTransito.map((i) => [norm(i.nome), (i.de || []).map((d) => ({ qtd: Math.round(i.qtd / Math.max(1, (i.de || []).length)), eta: d.prazo || null }))])) });
+      aCaminhoPorNome: new Map(emTransito.map((i) => [require('./util').chaveProduto(i.nome), i])) });
   }
 
   /** Plano de compras do mês: o que vai precisar de reposição em dias dias, com estimativa de custo. */
@@ -201,8 +198,8 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
     for (const i of listar()) {
       const p = prev.find((x) => norm(x.nome) === norm(i.nome)) || null;
       const entra = !!i.recorrente || !!(p && p.estimativaDisponivel && p.reposicaoEm <= limite) || !!(p && !p.estimativaDisponivel && ['acabou', 'acabando'].includes(i.estado));
-      if (!entra || caminho.has(norm(i.nome))) continue;
-      const sugerido = p ? p.sugerido : 1;
+      if (!entra || (p?.cobertura && !p.comprar)) continue;
+      const sugerido = p?.comprar || 1;
       const r = P.itens[norm(i.nome)];
       const preco = r && r.atual && !r.atual.kit ? r.atual.preco : null;
       itens.push({ nome: i.nome, motivo: i.recorrente ? 'recorrente' : 'reposição prevista', sugerido, preco,

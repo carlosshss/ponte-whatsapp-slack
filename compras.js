@@ -270,7 +270,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         if (iguais.length !== 1) continue;
         const atual = porNome.get(iguais[0].nome) || { nome: iguais[0].nome, qtd: 0, de: [] };
         atual.qtd += i.qtd;
-        atual.de.push({ loja: r.loja, numero: r.numero, etapa: e.etapa, prazo: r.entregaPrevista || null });
+        atual.de.push({ qtd: i.qtd, loja: r.loja, numero: r.numero, etapa: e.etapa, prazo: r.entregaPrevista || null });
         porNome.set(iguais[0].nome, atual);
       }
     }
@@ -904,19 +904,20 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     let texto;
     if (c.acao === 'importar') {
       const nomes = new Set(proximo.itens.map((i) => normalizar(i.nome)));
-      const caminho = new Map(itensACaminho().map((i) => [normalizar(i.nome), i]));
+      const caminho = new Map(preverConsumo().map((i) => [normalizar(i.nome), i]));
       const faltando = (extras?.listaEstoque() || []).filter((i) => ['acabou', 'acabando'].includes(i.estado));
       const novos = [], jaACaminho = [];
       for(const i of faltando){
         const nome=normalizar(i.nome);
         if(!nome||nomes.has(nome)||novos.length>=LIMITE_ITENS-proximo.itens.length)continue;
-        if(caminho.has(nome)){jaACaminho.push(i.nome);continue;}
-        nomes.add(nome);novos.push(i);
+        const p = caminho.get(nome);
+        if(p?.aCaminho && (!p.comprar || p.prazoIncerto)){jaACaminho.push(i.nome);continue;}
+        nomes.add(nome);novos.push({ ...i, comprar: p?.comprar || 1 });
       }
       if (!novos.length) return { ok: true, texto: jaACaminho.length
         ? 'Nada novo no carrinho: ' + jaACaminho.join(', ') + (jaACaminho.length === 1 ? ' já está a caminho.' : ' já estão a caminho.')
         : 'A lista de reposição não trouxe itens novos para o carrinho.' };
-      for (const i of novos) proximo.itens.push({ id: ++proximo.seq, nome: limpar(i.nome), qtd: 1, oferta: null });
+      for (const i of novos) proximo.itens.push({ id: ++proximo.seq, nome: limpar(i.nome), qtd: i.comprar, oferta: null });
       texto = novos.length + (novos.length === 1 ? ' item importado da reposição.' : ' itens importados da reposição.')
         + (jaACaminho.length ? ' Não importei ' + jaACaminho.join(', ') + ' — ' + (jaACaminho.length === 1 ? 'já está a caminho.' : 'já estão a caminho.') : '');
     } else if (c.acao === 'adicionar') {
@@ -990,7 +991,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   function preverConsumo(termo = null) {
     const { prever } = require('./consumo-previsao');
     const itens = (extras?.listaEstoque() || []).filter((i) => !termo || normalizar(i.nome).includes(normalizar(termo)));
-    return prever(itens, { agora: agora(), aCaminhoPorNome: new Map(itensACaminho().map((i) => [require('./util').chaveProduto(i.nome), i.qtd])) });
+    return prever(itens, { agora: agora(), aCaminhoPorNome: new Map(itensACaminho().map((i) => [require('./util').chaveProduto(i.nome), i])) });
   }
 
   function textoDuracao(termo) {
