@@ -32,7 +32,7 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
     if (P.off[categoria]) return 'descartado';
     if (P.doDia.dia !== hoje()) P.doDia = { dia: hoje(), n: {} };
     const teto = tetoDe(importancia);
-    const chave = createHash('sha256').update(String(categoria) + '|' + String(texto).slice(0, 120)).digest('hex');
+    const chave = createHash('sha256').update(String(categoria) + '|' + String(texto)).digest('hex');
     if (P.vistos[chave] && agora() - P.vistos[chave] < 8 * 3600000) return 'duplicado';
     if (importancia !== 'urgente') {
       if (!naJanela()) {
@@ -65,12 +65,13 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
 
   /** Fila de adiados sem duplicação; lotada, registra e preserva o mais antigo relevante. */
   function adiar(item) {
-    const h = createHash('sha256').update(String(item.categoria) + '|' + String(item.texto).slice(0, 120)).digest('hex');
-    if (P.adiados.some((p) => p.h === h)) return;
+    const h = createHash('sha256').update(String(item.categoria) + '|' + String(item.texto)).digest('hex');
+    if (P.adiados.some((p) => p.h === h || (p.categoria === item.categoria && p.texto === item.texto))) { salvarEstado(); return; }
     if (P.adiados.length >= 50) {
       const i = P.adiados.findIndex((p) => p.importancia === 'informativo');
-      const tirado = i >= 0 ? P.adiados.splice(i, 1)[0] : P.adiados.shift();
-      log('! proatividade: fila de adiados cheia; ' + (tirado ? 'o menos importante saiu com registro' : 'registro mantido'));
+      if (i >= 0) P.adiados.splice(i, 1);
+      else if (item.importancia === 'informativo') return;
+      else if (P.adiados.length === 50) log('! proatividade: mais de 50 avisos relevantes pendentes');
     }
     P.adiados.push({ ...item, h, em: agora() });
     salvarEstado();
@@ -174,10 +175,21 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
   }
 
   const SEM_FONTE = /n[aã]o (?:est[aá] )?(?:conectad|ligad|configurad)|sem acesso|n[aã]o h[aá] verifica/i;
+  async function entregarPendente(p) {
+    if (!p || !P.adiados.includes(p)) return 'ignorado';
+    const resultado = await alertar(p).catch(() => 'erro');
+    if (['enviado', 'duplicado', 'descartado'].includes(resultado)) {
+      const i = P.adiados.indexOf(p);
+      if (i >= 0) P.adiados.splice(i, 1);
+      salvarEstado();
+    }
+    return resultado;
+  }
   let emTique = false;
   async function tique() {
     if (emTique) return; // R15: reentrância não duplica follow-ups nem avisos
     emTique = true;
+    const fila = P.adiados.slice();
     try {
     for (const a of P.assuntos) {
       if (a.estado === 'pausado' || a.estado === 'encerrado') continue;
@@ -206,9 +218,10 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
         guardar(a.verificacoes, { em: agora(), ok: true, resumo: String(r.resumo || (r.mudou ? 'mudou' : 'sem mudança')).slice(0, 160) });
         const jaAvisado = r.chaveNovidade && a.notificados.includes(r.chaveNovidade);
         if (r.atingido) {
+          const aviso = { categoria: 'follow-up', texto: `✅ ${a.assunto}: ${r.resumo || 'objetivo atingido — acompanhamento encerrado'}`, comDescarte: false, importancia: 'relevante' };
           a.estado = 'encerrado';
-          salvarEstado();
-          const res = await alertar({ categoria: 'follow-up', texto: `✅ ${a.assunto}: ${r.resumo || 'objetivo atingido — acompanhamento encerrado'}`, comDescarte: false, importancia: 'relevante' }).catch(() => 'erro');
+          adiar(aviso); // persiste encerramento e aviso juntos antes de aguardar a entrega
+          const res = await entregarPendente(P.adiados.find((p) => p.categoria === aviso.categoria && p.texto === aviso.texto));
           guardar(a.notificacoes, { em: agora(), texto: String(r.resumo || '').slice(0, 160), resultado: res });
           continue;
         }
@@ -233,9 +246,7 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
     }
     // libera o que foi adiado quando a janela abre (sem duplicar: passa pelo dedupe)
     if (naJanela() && P.adiados.length) {
-      const fila = P.adiados.splice(0, P.adiados.length);
-      salvarEstado();
-      for (const p of fila) await alertar(p).catch(() => {});
+      for (const p of fila) await entregarPendente(p);
     }
     P.assuntos = P.assuntos.filter((a) => a.estado !== 'encerrado' || agora() - (a.verificadoEm || a.criado || 0) < 30 * 86400000);
     salvarEstado();

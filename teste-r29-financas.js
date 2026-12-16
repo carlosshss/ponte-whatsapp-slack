@@ -81,3 +81,12 @@ test('R29: lançamento importado repetido conta uma vez; zero lido é zero, ause
   const s0 = FA.situacaoFinanceira({ contas: zero.contas, agora });
   assert.deepEqual([s0.metricas.saldo_conta_corrente.status, s0.metricas.saldo_conta_corrente.valor], ['ok', 0]);
 });
+
+test('R29: mês inicial sem dados invalida saldo acumulado mesmo fora da janela', () => {
+  const contas = { projecao: () => ({ mes: '2027-01', semDados: true, saldo: 900, totais: { entra: 0, contas: 0, cartoes: 0 } }),
+    doPainel: () => ({ aReceber: [{ data: '2027-02-12', valor: 20 }] }) };
+  const p = FA.projecaoDoPeriodo({ contas, periodo: { de: '2027-02-01', ate: '2027-02-28' } });
+  assert.equal(p.status, 'parcial');
+  assert.equal(p.meses[0].saldoPrevistoFim, null);
+  assert.equal(FA.metricas({}, { painel: { cartoes: { lista: [] } } }).fatura_atual.valor, null);
+});

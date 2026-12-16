@@ -40,11 +40,13 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
   }
 
   /** Busca UM item agora e atualiza o histórico (usado pela rotina e pelo "atualiza os preços"). */
-  async function buscarItem(alvo, t = agora()) {
+  async function buscarItem(alvo, t = agora(), sinal) {
+    sinal?.throwIfAborted();
     const k = norm(alvo.nome), r = (P.itens[k] = P.itens[k] || { hist: [] });
     r.nome = alvo.nome; r.tentou = t; rodando = true;
     try {
       const a = await buscar([alvo.nome, alvo.marca].filter(Boolean).join(' '));
+      sinal?.throwIfAborted();
       if (a && a.motivo) {
         r.erro = String(a.motivo).slice(0, 100); r.proxima = t + 6 * HORA;
         if (/captcha|bloque|verifica|desafio|login|robo/i.test(r.erro)) { P.pausaAte = t + 12 * HORA; log('preços do estoque: a Amazon não deixou pesquisar (' + r.erro + '); paro por 12 h'); }
@@ -66,6 +68,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
       }
       return r;
     } catch (e) {
+      sinal?.throwIfAborted();
       r.erro = String((e && e.message) || e).slice(0, 100); r.proxima = t + 6 * HORA;
       log('! preços do estoque: ' + r.erro);
       return r;
@@ -77,7 +80,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
    * repor e há mais tempo sem leitura. Respeita a pausa por bloqueio da loja (nada é contornado) e
    * não roda junto com a rotina. Devolve o que foi relido e o motivo do que não foi.
    */
-  async function atualizarAgora({ produto = null, max = 3 } = {}) {
+  async function atualizarAgora({ produto = null, max = 3, sinal } = {}) {
     const t = agora();
     if (rodando) return { relidos: [], motivo: 'já há uma busca de preço em andamento; tente em um minuto' };
     if (t < (P.pausaAte || 0)) return { relidos: [], motivo: `a Amazon bloqueou a busca; volto a tentar depois de ${require('./hora-sp').legivel(P.pausaAte)}` };
@@ -90,7 +93,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
     const relidos = [];
     for (const a of alvos) {
       if (rodando) break;
-      const r = await buscarItem(a, agora());
+      const r = await buscarItem(a, agora(), sinal);
       relidos.push({ nome: a.nome, ok: !r.erro, preco: r.atual && !r.erro ? r.atual.preco : null, ...(r.erro ? { erro: r.erro } : {}), ...(r.semOferta ? { semOferta: true } : {}) });
       if (t < (P.pausaAte || 0) || agora() < (P.pausaAte || 0)) break; // bloqueio no meio: para aqui
     }

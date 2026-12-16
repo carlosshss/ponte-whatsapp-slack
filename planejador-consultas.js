@@ -119,6 +119,10 @@ function filtrosDoTexto(pedido, fontes = []) {
  */
 function planejarPorRegrasBruto(pedido, { anterior = null, temAnterior = false, agora = Date.now() } = {}) {
   const t = norm(pedido);
+  if (anterior?.fontes?.includes('emails') && /^(?:(?:mostra|ver|traz) )?(?:mais emails|proximos emails|proxima pagina(?: de emails)?)$/.test(t)) {
+    return { tipo: 'consultar', fontes: ['emails'], filtros: anterior.filtros || {}, periodo: anterior.periodo || null,
+      pagina: anterior.proximaPagina || null, fimEmails: !anterior.proximaPagina, via: 'regras', confianca: 1, herdado: true };
+  }
   const palavras = t.split(' ').filter(Boolean).length;
   // "agora só do Itaú" é refino, não "hoje"
   const periodo = H.periodoDoTexto(String(pedido).replace(/^\s*agora\s+(?=s[oó]\s|somente\b|apenas\b)/i, ''), agora);
@@ -131,7 +135,7 @@ function planejarPorRegrasBruto(pedido, { anterior = null, temAnterior = false, 
   const analise = ANALISE.test(t);
   const complemento = !!temAnterior && palavras <= 12 && (COMPLEMENTO.test(t) || (atualizar && palavras <= 6));
   const filtros = filtrosDoTexto(pedido, [...Object.keys(pontos), ...(anterior && anterior.fontes ? anterior.fontes : [])]);
-  if (/\b(?:vencid[oa]s?|atrasad[oa]s?|em atraso)\b/.test(t) && /^(?:(?:agora |e )?(?:so|somente|apenas)\b)/.test(t)) filtros.situacao = 'vencido';
+  if (/\b(?:vencid[oa]s?|atrasad[oa]s?|em atraso)\b/.test(t)) filtros.situacao = 'vencido';
   const ordenacao = /\bmais barat[oa]s? (?:por|no|pelo) (?:quilo|kg|litro|unidade|grama)\b|\bpor (?:quilo|kg|litro)\b|\bpreco por (?:quilo|kg|litro|unidade)\b/.test(t) ? 'unitario' : /\bmais barat[oa]s?\b|\bmenor preco\b/.test(t) ? 'preco' : /\bmais urgentes?\b|\bprioridade\b/.test(t) ? 'prioridade' : null;
   const intencao = ACAO.test(t) ? 'acao' : /\b(?:compara|comparar|compensa|vale mais|qual (?:e )?melhor|mais barat)/.test(t) ? 'comparacao' : EXPLICAR.test(t) ? 'explicacao' : ANALISE.test(t) ? 'analise' : 'consulta';
   const base = { periodo, atualizar, filtros, ordenacao, intencao, via: 'regras' };
@@ -155,7 +159,7 @@ function planejarPorRegrasBruto(pedido, { anterior = null, temAnterior = false, 
     const refino = /^(?:(?:agora |e )?(?:so|somente|apenas)\b)/.test(t);
     if (mudou || refino || !EXPLICAR.test(t)) {
       // período herdado que já passou (conversa de outro dia) não vale: "e as contas?" na quarta não responde a terça
-      const herdavel = anterior.periodo && anterior.periodo.ate && anterior.periodo.ate >= H.dia(agora) ? anterior.periodo : null;
+      const herdavel = anterior.periodo && anterior.periodo.ate && (refino || anterior.periodo.ate >= H.dia(agora)) ? anterior.periodo : null;
       // R30: "só do Nubank" depois de e-mails é remetente; depois de outra fonte vira o termo do filtro
       const so = t.match(/^(?:agora |e )?(?:so|somente|apenas)\s+(?:d[oa]s?|n[oa]s?|com|o que|os|as|a|o)\s+([a-z0-9]+)/);
       if (so && !periodo && !filtros.situacao && !Object.keys(filtros).length && !/^(?:que|esta|ta|vence|venc)/.test(so[1]) && !H.periodoDoTexto(so[1], agora)) {

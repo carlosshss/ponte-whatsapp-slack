@@ -98,7 +98,7 @@ function estimar(item, { agora = Date.now(), aCaminho = 0, chegadas = [], janela
     terminaEm: new Date(agora + duracaoDias * DIA).toISOString().slice(0, 10),
     reposicaoEm: new Date(agora + ateMinimo * DIA).toISOString().slice(0, 10),
     ruptura: projetarRuptura({ disponivel, taxa, chegadas: chegadasValidas, horizonte, agora }),
-    sugerido: Math.max(1, Math.ceil(necessario)), sugeridoPacotes: pacotesPara(necessario, 1),
+    necessario, sugerido: Math.max(1, Math.ceil(necessario)), sugeridoPacotes: pacotesPara(necessario, 1),
   };
 }
 

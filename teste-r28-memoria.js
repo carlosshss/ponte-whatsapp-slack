@@ -91,3 +91,13 @@ test('R28: lista longa inteira na memória; referência por número e limite dit
   assert.equal(conv.referencia('por que essa?').texto, 'Item número 7');
   assert.match(conv.referencia('e a segunda?').texto, /^Item número 2/);
 });
+
+test('R28: além de vinte itens e numeração reiniciada em outra seção', () => {
+  const c = C.criarConversaAvisos().para('avisos');
+  const lista = Array.from({ length: 25 }, (_, i) => (i + 1) + '. Compra ' + (i + 1)).join('\n');
+  c.guardarAnalise('dados', lista);
+  assert.equal(c.referencia('item 25').texto, 'Compra 25');
+  c.guardarAnalise('dados', '*Compras*\n' + lista + '\n*Contas*\n1. Luz\n2. Água');
+  assert.equal(c.referencia('a segunda').texto, null);
+  assert.equal(c.referencia('a segunda das contas').texto, 'Água');
+});
