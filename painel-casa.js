@@ -36,6 +36,40 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     return [...a, ...b].sort((x, y) => String(y.dia).localeCompare(String(x.dia))).slice(0, 40);
   }
 
+  // R28: dados das telas novas (orçamento, lotes e recorrência), sempre com fonte e horário.
+  const orcamentoDoMes = () => {
+    try {
+      const O = require('./orcamento');
+      const mes = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 7);
+      const r = O.resumo(estado.extras || {}, mes, { gastos: (estado.extras && estado.extras.gastos) || [], comprometidos: [] });
+      return { ...r, fonte: 'orcamento.js + gastos da casa', atualizadoEm: Date.now() };
+    } catch { return null; }
+  };
+  const recorrenciaDaCasaDados = () => {
+    try {
+      const R = require('./recorrencias');
+      const X = estado.extras || {};
+      const nomeDe = (item) => { const e = (extras && extras.listaEstoque ? extras.listaEstoque() : []).find((i) => chaveProduto(i.nome) === chaveProduto(item)); return e ? e.nome : item; };
+      return {
+        configuradas: Object.entries(X.estoque || {}).filter(([, e]) => e && e.recorrencia).map(([item, e]) => ({ item, nome: nomeDe(item), ...e.recorrencia })),
+        sugestoes: R.sugestoes(X, Date.now()), fonte: 'recorrencias.js', atualizadoEm: Date.now(),
+      };
+    } catch { return null; }
+  };
+  const lotesDaCasaDados = () => {
+    try {
+      const L = require('./lotes');
+      const X = estado.extras || {};
+      return {
+        itens: (extras && extras.listaEstoque ? extras.listaEstoque() : []).map((i) => {
+          const chave = Object.keys(X.estoque || {}).find((k) => chaveProduto(k) === chaveProduto(i.nome));
+          const s = chave ? L.saldos(X, chave) : null;
+          return { nome: i.nome, chave, qtd: i.qtd ?? null, validade: i.validade ?? null, lotes: s ? s.lotes : [], fisico: s ? s.fisico : null, vencido: s ? s.vencido : null, apto: s ? s.apto : null };
+        }),
+        fonte: 'lotes.js + estoque', atualizadoEm: Date.now(),
+      };
+    } catch { return null; }
+  };
   function dados(opcoes = {}) {
     const estoque = extras ? extras.listaEstoque() : [];
     return {
@@ -46,6 +80,9 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       energia: contas && contas.historicoEnergia ? contas.historicoEnergia() : [],
       utilidades: require('./utilidades').painel(estado.utilidades || null, { agora: Date.now() }),
       tarefasCasa: require('./tarefas-casa').listarDe(estado, { agora: Date.now() }),
+      orcamento: orcamentoDoMes(), recorrencia: recorrenciaDaCasaDados(), lotes: lotesDaCasaDados(),
+      monitoramento: (estado.casaMonitoramentos && estado.casaMonitoramentos.itens) || [],
+      lidoEm: Date.now(),
       economia: require('./compras-economia').resumo(estado.compras?.economia || [], 0, Date.now()),
       contas: contas ? contas.doPainel(undefined, { trs: opcoes.trs }) : null, contasCasa: busca ? busca.painel() : null, livre: contas && contas.livre ? contas.livre() : null, projecao: contas && contas.projecao ? contas.projecao() : null,
       estoque, ofertasLocais: ofertasParaCasa(estado, estoque),
@@ -375,6 +412,18 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         const L = require('./lotes');
         const res = k ? L.baixa(estado.extras, k, { loteId: c.lote || null, qtd: Number(c.qtd), motivo: c.motivo, em: Date.now() }) : { ok: false };
         return r(res.ok ? 'Baixa de ' + nome + ' registrada (' + res.motivo + ').' : '');
+      }
+      case 'orcamentoDefinir': {
+        const O = require('./orcamento');
+        const mes = /^\d{4}-\d{2}$/.test(String(c.mes || '')) ? String(c.mes) : new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 7);
+        const res = O.definir(estado.extras || (estado.extras = {}), mes, String(c.categoria || ''), Number(c.valor));
+        return r(res.ok ? 'Orçamento de ' + res.categoria + ' para ' + mes + ': ' + Number(c.valor).toFixed(2).replace('.', ',') + ' reais.' : '');
+      }
+      case 'recorrenciaPausar': {
+        const R = require('./recorrencias');
+        const k = Object.keys(estado.extras?.estoque || {}).find((x) => chaveProduto(x) === chaveProduto(nome));
+        const res = k ? R.pausar(estado.extras, k, c.ativo !== false) : { ok: false };
+        return r(res.ok ? (c.ativo !== false ? 'Recorrência de ' + nome + ' retomada.' : 'Recorrência de ' + nome + ' pausada.') : '');
       }
       case 'recorrenciaConfigurar': {
         const k = Object.keys(estado.extras?.estoque || {}).find((x) => chaveProduto(x) === chaveProduto(nome));

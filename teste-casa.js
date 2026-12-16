@@ -1279,3 +1279,91 @@ test('Casa R27: acompanhamento único sem duplicar, com alteração, pausa e ret
   assert.equal(mon.listar({ dono: 'dono' }).length, 0);
   assert.equal(envios.length, 0, 'nenhuma mensagem real: nada sai do registro');
 });
+
+test('Casa R28: telas novas trazem fonte e horário e formulários salvam e aparecem na releitura', () => {
+  const { criarPainelCasa } = require('./painel-casa');
+  const itens = { cafe: { nome: 'café', qtd: 2, validade: null, estado: 'tem', minimo: 1 } };
+  const estado = { extras: { estoque: itens, gastos: [] } };
+  const extras = {
+    listaEstoque: () => Object.values(itens).map((i) => ({ ...i })),
+    definirValidade: (nome, val) => { const k = Object.keys(itens).find((x) => itens[x].nome === nome || x === nome); if (!k) return false; itens[k].validade = val || null; return true; },
+    marcarRecorrente: () => true, vigiasPainel: () => [],
+  };
+  const casa = criarPainelCasa({ estado, salvarEstado() {}, extras });
+  const a1 = casa.acao({ acao: 'orcamentoDefinir', mes: '2026-12', categoria: 'alimentacao', valor: 300 });
+  assert.equal(a1.ok, true);
+  const relido = casa.dados();
+  assert.equal(relido.orcamento.linhas.find((l) => l.categoria === 'alimentacao').previsto, 300, 'a releitura mostra o orçamento salvo');
+  assert.ok(relido.orcamento.fonte && relido.orcamento.atualizadoEm, 'orçamento com origem e horário visíveis');
+  assert.ok(casa.acao({ acao: 'recorrenciaConfigurar', nome: 'café', qtd: 2, aCadaDias: 15, proximaEm: '2026-12-20' }).ok);
+  assert.ok(casa.acao({ acao: 'recorrenciaConfigurar', nome: 'café', qtd: 2, aCadaDias: 15, proximaEm: '2026-12-20' }).ok, 'reconfigurar o mesmo produto não duplica');
+  const rec = casa.dados().recorrencia;
+  assert.equal(rec.configuradas.length, 1, 'uma recorrência só por produto');
+  assert.equal(rec.configuradas[0].nome, 'café', 'o nome vem do estoque, não da chave interna');
+  assert.equal(rec.configuradas[0].qtd, 2);
+  casa.acao({ acao: 'recorrenciaPausar', nome: 'café', ativo: false });
+  assert.equal(casa.dados().recorrencia.configuradas[0].ativo, false, 'a pausa aparece na releitura');
+  casa.acao({ acao: 'estoqueValidade', nome: 'café', validade: '2027-03-31' });
+  assert.equal(casa.dados().lotes.itens.find((i) => i.nome === 'café').validade, '2027-03-31', 'validade editada aparece após atualizar');
+  const l1 = casa.acao({ acao: 'loteNovo', nome: 'café', qtd: 3, entrada: '2026-12-10', validade: '2027-06-30' });
+  assert.equal(l1.ok, true);
+  const lido = casa.dados().lotes.itens.find((i) => i.nome === 'café');
+  assert.ok(lido.lotes.some((l) => l.validade === '2027-06-30'), 'o lote novo aparece na releitura');
+  assert.ok(lido.lotes.every((l) => l.estado), 'cada lote traz o estado (vencido/perto/ok)');
+  assert.ok(casa.dados().lidoEm, 'a visão da casa registra o horário da leitura');
+});
+
+test('Casa R28: lista grande mantém busca e paginação e não esconde itens', () => {
+  const { criarPainelCasa } = require('./painel-casa');
+  const fs2 = require('node:fs');
+  const path2 = require('node:path');
+  const itens = {};
+  for (let n = 1; n <= 50; n++) itens['item' + n] = { nome: 'produto ' + n, qtd: n, estado: 'tem', minimo: 1 };
+  const estado = { extras: { estoque: itens, gastos: [] } };
+  const extras = { listaEstoque: () => Object.values(itens).map((i) => ({ ...i })), vigiasPainel: () => [] };
+  const casa = criarPainelCasa({ estado, salvarEstado() {}, extras });
+  assert.equal(casa.dados().estoque.length, 50, 'o servidor envia a lista inteira, sem truncar');
+  assert.equal(casa.dados().lotes.itens.length, 50, 'os lotes também vêm completos');
+  const app = fs2.readFileSync(path2.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  for (const tela of ['lotes', 'recorrencia', 'orcamento', 'economia']) {
+    assert.ok(app.includes(tela + ':'), tela + ' registrado no mapa de seções');
+  }
+  assert.ok(/casa: \[[^\]]*'lotes'/.test(app) && /casa: \[[^\]]*'economia'/.test(app), 'as telas novas entram nos destinos da Casa');
+  assert.ok(app.includes("filtravel('lotes'") && app.includes("filtravel('recorrencia'"), 'as telas novas usam o componente de busca/filtro/paginação');
+  assert.ok(app.includes('-pagina') && /Página /.test(app), 'a paginação existe e mostra em que página está');
+});
+
+test('Casa R28: formulários confirmam por releitura e o DOM não usa innerHTML', () => {
+  const fs2 = require('node:fs');
+  const path2 = require('node:path');
+  const app = fs2.readFileSync(path2.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  assert.ok(app.includes('CONFERENCIAS'), 'existe veredito de releitura por ação');
+  assert.ok(app.includes('Salvo e conferido na releitura'), 'o veredito aparece em texto');
+  for (const acao of ['estoqueValidade', 'recorrenciaConfigurar', 'loteNovo', 'orcamentoDefinir']) {
+    assert.ok(app.includes(acao + ':'), 'a ação ' + acao + ' é conferida na releitura');
+  }
+  assert.ok(app.includes('conferencia-releitura'));
+  assert.ok(!/\.innerHTML\s*=/.test(app), 'nada entra por innerHTML');
+  assert.ok(app.includes('formularioCasa') && app.includes('enviar'), 'os formulários da Casa passam pelo caminho com confirmação');
+});
+
+test('Casa R28: economia, preços, entregas e orçamento trazem origem e estado de atualização', () => {
+  const { criarPainelCasa } = require('./painel-casa');
+  const fs2 = require('node:fs');
+  const path2 = require('node:path');
+  const estado = { extras: { estoque: {}, gastos: [] }, compras: { economia: [], pedidos: [] } };
+  const extras = { listaEstoque: () => [], vigiasPainel: () => [] };
+  const casa = criarPainelCasa({ estado, salvarEstado() {}, extras });
+  const d = casa.dados();
+  assert.ok(d.lidoEm, 'a visão registra o horário da leitura');
+  assert.ok(d.orcamento && d.orcamento.fonte && d.orcamento.atualizadoEm, 'orçamento com fonte e horário');
+  assert.ok(d.recorrencia && d.recorrencia.fonte, 'recorrência com fonte');
+  assert.ok(d.lotes && d.lotes.fonte, 'lotes com fonte');
+  assert.ok(d.economia, 'economia segue visível');
+  assert.ok(d.entregas, 'entregas presentes na visão');
+  assert.ok(Array.isArray(d.monitoramento), 'monitoramento de preços presente');
+  assert.ok(d.utilidades && d.tarefasCasa, 'utilidades e tarefas da casa seguem na visão');
+  const app = fs2.readFileSync(path2.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  assert.ok(app.includes('fonteLeitura'), 'as telas novas mostram fonte e horário da leitura');
+  assert.ok(/Origem: dados da casa lidos/.test(app), 'o cabeçalho da Casa mostra a origem dos dados');
+});

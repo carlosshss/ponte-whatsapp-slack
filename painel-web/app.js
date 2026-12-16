@@ -23,7 +23,7 @@ function botaoTema() {
     el('span', { class: 'simbolo', 'aria-hidden': 'true' }, simbolo), el('span', {}, nome));
 }
 const DESTINOS = {
-  hoje: ['bem-estar', 'atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'encomendas', 'equipamentos', 'gestao', 'bem-estar'],
+  hoje: ['bem-estar', 'atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'lotes', 'recorrencia', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'encomendas', 'equipamentos', 'gestao', 'orcamento', 'economia', 'bem-estar'],
   aspirador: [], melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'historico', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria', 'autorizacoes'],
 };
 // Os nomes são os mesmos das seções; o caminho não depende de dados financeiros ou de conteúdo privado.
@@ -31,7 +31,7 @@ const NOMES_SECOES = {
   atalhos:'Atalhos', pendencias:'Pendências', agenda:'Agenda', tarefas:'Central de tarefas', documentos:'Documentos', conversas:'Atendimentos',
   resumo:'Visão geral', projecao:'Próximo mês', contas:'Contas', cartoes:'Cartões', gastos:'Gastos', extrato:'Extrato consolidado', banco:'Banco', financiamentos:'Financiamentos',
   lista:'Lista de compras', faturas:'Faturas da casa', estoque:'Estoque', precos:'Preços online', ofertas:'Ofertas locais', compras:'Compras',
-  carrinho:'Carrinho', encomendas:'Encomendas', equipamentos:'Casa e manutenção', gestao:'Gestão da casa', 'bem-estar':'Bem-estar', 'em-andamento':'Em andamento', historico:'Histórico', 'novo-pedido':'Novo pedido',
+  carrinho:'Carrinho', encomendas:'Encomendas', equipamentos:'Casa e manutenção', gestao:'Gestão da casa', lotes:'Lotes e validade', recorrencia:'Compras recorrentes', orcamento:'Orçamento', economia:'Economia', 'bem-estar':'Bem-estar', 'em-andamento':'Em andamento', historico:'Histórico', 'novo-pedido':'Novo pedido',
   claude:'Claude', codex:'Codex', deepseek:'DeepSeek', geral:'Visão geral', conexao:'Visão geral', preferencias:'Avisos', diagnostico:'Diagnóstico',
   desempenho:'Desempenho', notificacoes:'Notificações', integracoes:'Integrações', auditoria:'Auditoria', memoria:'Memória', autorizacoes:'Autorizações',
 };
@@ -971,11 +971,156 @@ function filtravel(id, dica, opcoes, linhas, classe, vazioOriginal, vazioFiltro,
     el('div', { class: 'resumo-filtro' }, resultado, limpar)) : null, grupo, semItens, paginacao];
 }
 
+// ---------- R28: confirmação por releitura dos formulários da Casa ----------
+// O corpo salvo fica guardado; ao desenhar de novo (com os dados frescos do backend) o veredito
+// compara o que foi pedido com o que VEIO na releitura. Só então aparece "Salvo e conferido".
+const CONFERENCIAS = {
+  estoqueValidade: (corpo, D2) => {
+    const itens = (D2 && D2.dia && D2.dia.estoque) || [];
+    const e = itens.find((i) => normalizarBusca(i.nome) === normalizarBusca(corpo.nome));
+    return !!e && String(e.validade || '') === String(corpo.validade || '');
+  },
+  recorrenciaConfigurar: (corpo, D2) => {
+    const r = (D2 && D2.dia && D2.dia.recorrencia && D2.dia.recorrencia.configuradas) || [];
+    const e = r.find((i) => normalizarBusca(i.nome) === normalizarBusca(corpo.nome));
+    return !!e && Number(e.qtd) === Number(corpo.qtd) && Number(e.aCadaDias) === Number(corpo.aCadaDias);
+  },
+  loteNovo: (corpo, D2) => {
+    const l = (D2 && D2.dia && D2.dia.lotes && D2.dia.lotes.itens) || [];
+    const e = l.find((i) => normalizarBusca(i.nome) === normalizarBusca(corpo.nome));
+    return !!e && (e.lotes || []).some((x) => (corpo.validade ? x.validade === corpo.validade : true));
+  },
+  orcamentoDefinir: (corpo, D2) => {
+    const o = D2 && D2.dia && D2.dia.orcamento;
+    const linha = o && (o.linhas || []).find((l) => l.categoria === corpo.categoria);
+    return !!linha && Number(linha.previsto) === Math.round(Number(corpo.valor));
+  },
+};
+function conferenciaDeReleitura(chave) {
+  const salvo = rascunhos.get(chave + '-enviado');
+  if (!salvo) return null;
+  let corpo = null;
+  try { corpo = JSON.parse(salvo); } catch { return null; }
+  const confere = CONFERENCIAS[corpo && corpo.acao];
+  if (!confere) return null;
+  const veredito = D ? confere(corpo, D) : null;
+  const texto = veredito === true ? 'Salvo e conferido na releitura' : veredito === false ? 'Salvo, mas ainda não apareceu na releitura — atualize de novo' : 'Salvo; aguardando a releitura';
+  return el('div', { class: 'conferencia-releitura', role: 'status' },
+    etiqueta(texto, veredito === true ? 'bom' : veredito === false ? 'atencao' : 'neutro'),
+    el('button', { type: 'button', class: 'leve', onclick: () => { rascunhos.delete(chave + '-enviado'); desenhar(); } }, 'Fechar'));
+}
+
 function formularioCasa(chave, rotulo, montar, ...campos) {
-  const b = botao(rotulo, montar, { classe: 'on', chave: chave + '-enviar', aoDar: () => limparCampos(...campos.map(([_, c]) => c)) });
+  const enviar = () => {
+    const corpo = montar();
+    if (corpo) rascunhos.set(chave + '-enviado', JSON.stringify(corpo));
+    return corpo;
+  };
+  const b = botao(rotulo, enviar, { classe: 'on', chave: chave + '-enviar', aoDar: () => limparCampos(...campos.map(([_, c]) => c)) });
   b.type = 'submit';
   return el('form', { class: 'formulario-casa', onsubmit: (e) => e.preventDefault() },
-    campos.map(([r, c]) => el('label', {}, r, c)), b);
+    campos.map(([r, c]) => el('label', {}, r, c)), b, conferenciaDeReleitura(chave));
+}
+
+// ---------- R28: telas novas da Casa — lotes, orçamento, economia e recorrência ----------
+const fonteLeitura = (fonte, em) => el('p', { class: 'suave', role: 'status' },
+  'Fonte: ' + (fonte || 'casa') + (em ? ' · leitura ' + quandoLeitura(em) : ' · sem horário da leitura'));
+const rotuloLote = (estado) => ({ vencido: ['Vencido', 'atencao'], perto: ['Vence em breve', 'atencao'], ok: ['Em dia', 'bom'], sem_validade: ['Sem validade', 'neutro'], desconhecida: ['Validade desconhecida', 'neutro'] })[estado] || ['Sem informação', 'neutro'];
+
+function lotesDaCasa(d) {
+  const x = d.dia || {}, base = x.lotes || { itens: [] };
+  const linhas = [];
+  for (const i of base.itens || []) {
+    const lotes = (i.lotes || []).length ? i.lotes : [{ id: null, qtd: i.qtd, validade: i.validade || null, estado: i.validade ? 'desconhecida' : 'sem_validade' }];
+    for (const l of lotes) {
+      const chave = 'lote-' + normalizarBusca(i.nome).replace(/\s+/g, '-') + '-' + (l.id || 'x');
+      const [selo, tom] = rotuloLote(l.estado);
+      const qtd = campoCasa(chave + '-qtd', { type: 'number', min: '0', step: 'any' });
+      const motivo = campo(chave + '-motivo', 'select', {});
+      for (const [v, n] of [['vencimento', 'Vencimento'], ['perda', 'Perda'], ['descarte', 'Descarte']]) motivo.append(el('option', { value: v }, n));
+      motivo.value = 'vencimento';
+      const validade = campoCasa(chave + '-val', { type: 'date' });
+      linhas.push({
+        termo: i.nome + ' ' + (l.validade || ''), tipo: l.estado || 'desconhecida',
+        no: el('article', { class: 'item casa-lote' },
+          el('strong', {}, i.nome), etiqueta(selo, tom),
+          el('p', { class: 'suave' }, (l.id ? 'Lote ' + l.id + ' · ' : '') + quantidade(l.qtd ?? 0, 'unidade', 'unidades') + (l.validade ? ' · vence ' + diaMes(l.validade) : ' · sem validade cadastrada')),
+          dobra(chave, 'Mover validade ou registrar baixa',
+            formularioCasa(chave + '-val', 'Salvar validade', () => ({ acao: 'estoqueValidade', nome: i.nome, validade: validade.value }), ['Validade', validade]),
+            formularioCasa(chave + '-baixa', 'Registrar baixa', () => ({ acao: 'loteBaixa', nome: i.nome, lote: l.id, qtd: Number(qtd.value) || l.qtd, motivo: motivo.value }), ['Quantidade', qtd], ['Motivo', motivo]))),
+      });
+    }
+  }
+  const opcoes = [['', 'Todos os estados'], ['vencido', 'Vencidos'], ['perto', 'Vencendo'], ['ok', 'Em dia'], ['sem_validade', 'Sem validade'], ['desconhecida', 'Desconhecida']];
+  return secao('lotes', 'Lotes e validade', fonteLeitura(base.fonte, base.atualizadoEm),
+    filtravel('lotes', 'Buscar produto ou validade', opcoes, linhas, 'grade-estoque', 'Nenhum lote registrado no estoque.', 'Nenhum lote neste filtro.'));
+}
+
+function orcamentoDaCasa(d) {
+  const x = d.dia || {}, o = x.orcamento || null;
+  const mes = campoCasa('orc-mes', { type: 'month' });
+  const cat = campo('orc-cat', 'select', {});
+  for (const [k, n] of [['alimentacao', 'Alimentação'], ['higiene', 'Higiene'], ['limpeza', 'Limpeza'], ['pet', 'Pet'], ['manutencao', 'Manutenção'], ['utilidades', 'Utilidades'], ['outros', 'Outros']]) cat.append(el('option', { value: k }, n));
+  const valor = campoCasa('orc-valor', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal' });
+  const form = formularioCasa('orc-def', 'Definir orçamento', () => (valor.value ? { acao: 'orcamentoDefinir', mes: mes.value, categoria: cat.value, valor: Number(valor.value) } : null),
+    ['Mês', mes], ['Categoria', cat], ['Valor previsto (R$)', valor]);
+  const linhas = ((o && o.linhas) || []).map((l) => ({
+    termo: l.categoria, tipo: l.restante < 0 ? 'estourou' : 'ok',
+    no: el('article', { class: 'item' }, el('strong', {}, String(l.categoria).replace(/^./, (c) => c.toUpperCase())),
+      el('p', { class: 'suave' }, 'Previsto ' + reais(l.previsto) + ' · comprometido ' + reais(l.comprometido) + ' · realizado ' + reais(l.realizado) + ' · restante ' + reais(l.restante)),
+      l.restante < 0 ? etiqueta('Acima do previsto', 'atencao') : null),
+  }));
+  return secao('orcamento', 'Orçamento da casa',
+    fonteLeitura(o && o.fonte, o && o.atualizadoEm),
+    o && o.total ? el('div', { class: 'resumo-areas' },
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Previsto'), el('strong', { class: 'indicador-valor' }, reais(o.total.previsto)), el('span', { class: 'suave' }, 'no mês')),
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Restante'), el('strong', { class: 'indicador-valor' }, reais(o.total.restante)), el('span', { class: 'suave' }, 'após o que já saiu'))) : null,
+    dobra('orc-novo', 'Definir orçamento do mês', form),
+    filtravel('orcamento', 'Buscar categoria', [['', 'Todas'], ['ok', 'Dentro do previsto'], ['estourou', 'Acima do previsto']], linhas, 'lista', 'Nenhum orçamento definido para este mês.', 'Nenhuma categoria neste filtro.'));
+}
+
+function economiaDaCasa(d) {
+  const x = d.dia || {}, e = x.economia || { eventos: [], total: 0, quantidade: 0 };
+  const linhas = (e.eventos || []).map((ev) => ({
+    termo: String(ev.item || ''), tipo: 'evento',
+    no: el('article', { class: 'item' }, el('strong', {}, ev.item || 'Item'),
+      el('p', { class: 'suave' }, 'Economia de ' + reais((ev.economia || 0) / 100) + ' — pagou ' + reais((ev.preco || 0) / 100) + ' em vez de ' + reais((ev.usual || 0) / 100) + (ev.loja ? ' · ' + ev.loja : ''))),
+  }));
+  return secao('economia', 'Economia das compras',
+    fonteLeitura('histórico de preços do mesmo anúncio (mediana de 90 dias)', x.lidoEm),
+    el('div', { class: 'resumo-areas' },
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Este mês'), el('strong', { class: 'indicador-valor' }, reais((e.total || 0) / 100)), el('span', { class: 'suave' }, quantidade(e.quantidade || 0, 'compra', 'compras')))),
+    el('p', { class: 'suave' }, 'Só conta economia com histórico do anúncio; sem preço usual registrado, o item não vira economia.'),
+    filtravel('economia', 'Buscar item economizado', [['', 'Todos']], linhas, 'lista', 'Nenhum evento de economia registrado.', 'Nenhum resultado.'));
+}
+
+function recorrenciaDaCasa(d) {
+  const x = d.dia || {}, r = x.recorrencia || { configuradas: [], sugestoes: [] };
+  const nome = campoCasa('rec-nome', { type: 'text', maxlength: 60 });
+  const qtd = campoCasa('rec-qtd', { type: 'number', min: '1', step: '1' });
+  const dias = campoCasa('rec-dias', { type: 'number', min: '1', step: '1' });
+  const proxima = campoCasa('rec-prox', { type: 'date' });
+  const loja = campoCasa('rec-loja', { type: 'text', maxlength: 30 });
+  const form = formularioCasa('rec-config', 'Salvar recorrência',
+    () => (nome.value.trim() ? { acao: 'recorrenciaConfigurar', nome: nome.value.trim(), qtd: Number(qtd.value) || 1, aCadaDias: Number(dias.value) || 15, proximaEm: proxima.value || null, loja: loja.value.trim() } : null),
+    ['Produto (nome do estoque)', nome], ['Quantidade', qtd], ['A cada quantos dias', dias], ['Próxima reposição', proxima], ['Loja preferencial', loja]);
+  const configuradas = (r.configuradas || []).map((c) => ({
+    termo: c.nome, tipo: c.ativo === false ? 'pausada' : 'ativa',
+    no: el('article', { class: 'item' }, el('strong', {}, c.nome), etiqueta(c.ativo === false ? 'Pausada' : 'Ativa', c.ativo === false ? 'neutro' : 'bom'),
+      el('p', { class: 'suave' }, (c.qtd || 1) + ' a cada ' + (c.aCadaDias || '?') + ' dias' + (c.proximaEm ? ' · próxima ' + diaMes(c.proximaEm) : '') + (c.loja ? ' · ' + c.loja : '') + (c.minimo != null ? ' · mínimo ' + c.minimo : '')),
+      el('div', { class: 'botoes' },
+        botao(c.ativo === false ? 'Retomar' : 'Pausar', { acao: 'recorrenciaPausar', nome: c.nome, ativo: c.ativo === false }, { classe: 'leve', rotuloLongo: (c.ativo === false ? 'Retomar' : 'Pausar') + ' a recorrência de ' + c.nome }))),
+  }));
+  const sugestoes = (r.sugestoes || []).map((s) => ({
+    termo: s.item, tipo: 'sugestao',
+    no: el('article', { class: 'item' }, el('strong', {}, s.item),
+      el('p', { class: 'suave' }, 'Repor ' + (s.qtd || 1) + (s.loja ? ' · ' + s.loja : '') + (s.proximaEm ? ' · previsto para ' + diaMes(s.proximaEm) : ''))),
+  }));
+  return secao('recorrencia', 'Compras recorrentes',
+    fonteLeitura(r.fonte, r.atualizadoEm),
+    el('p', { class: 'suave' }, 'Recalcular não duplica sugestões: cada uma tem identificador por item e data.'),
+    dobra('rec-nova', 'Configurar recorrência', form),
+    filtravel('recorrencia', 'Buscar produto', [['', 'Todas'], ['ativa', 'Ativas'], ['pausada', 'Pausadas'], ['sugestao', 'Sugestões de reposição']], [...configuradas, ...sugestoes], 'lista', 'Nenhuma compra recorrente configurada.', 'Nenhum item neste filtro.'));
 }
 const campoCasa = (chave, atributos) => campo(chave, 'input', { autocomplete: 'off', ...atributos });
 const estoqueEmFalta = (e) => e.estado === 'acabou' || e.estado === 'acabando' || e.estado === 'pouco';
@@ -1219,13 +1364,15 @@ function abaCasa(d, parte, id) {
   const grupo = pagina === 'assistente' ? 'assistente'
     : ['ofertas', 'precos'].includes(pagina) ? 'ofertas'
     : ['compras', 'carrinho', 'encomendas'].includes(pagina) ? 'compras'
-    : ['faturas', 'bem-estar', 'gestao'].includes(pagina) ? 'gestao'
+    : ['faturas', 'bem-estar', 'gestao', 'orcamento', 'economia'].includes(pagina) ? 'gestao'
+    : ['lotes', 'recorrencia'].includes(pagina) ? 'estoque'
     : pagina === 'equipamentos' ? 'equipamentos' : pagina === 'resumo' ? null : 'estoque';
   const vencCasa = x.vencimentosCasa || null;
   const alertasCasa = vencCasa ? vencCasa.garantiasVencendo.length + vencCasa.garantiasVencidas.length + vencCasa.preventivasVencidas.length : 0;
   const nav = subsecoes('casa', grupo, [['resumo', 'Visão geral'], ['estoque', 'Lista e estoque', estoque.filter(estoqueEmFalta).length], ['ofertas', 'Ofertas e preços'], ['compras', 'Compras e entregas'], ['equipamentos', 'Casa e manutenção', alertasCasa], ['gestao', 'Gestão da casa'], ['assistente', 'Assistente']]);
   nav.classList.add('casa-nav');
-  const o = [cabecalho('Casa','Lista, estoque, ofertas, compras e manutenção da casa.'), nav];
+  const o = [cabecalho('Casa','Lista, estoque, ofertas, compras e manutenção da casa.'), nav,
+    x.lidoEm ? el('p', { class: 'suave', role: 'status' }, 'Origem: dados da casa lidos ' + quandoLeitura(x.lidoEm) + '. Cada tela mostra a fonte e o horário da leitura.') : null];
   const encomendas = () => {
     const itens = (d.encomendas || []).filter((i) => !id || pagina !== 'encomendas' || String(i.id) === id);
     return secao('encomendas', 'Encomendas', id && pagina === 'encomendas' ? atalho('casa/encomendas', 'Todas as encomendas') : null,
@@ -1236,8 +1383,10 @@ function abaCasa(d, parte, id) {
   };
   // Gestão da casa: faturas e bem-estar juntos, com a subnavegação do grupo.
   if (grupo === 'gestao') {
-    const sub = subsecoes('casa', pagina === 'gestao' ? 'faturas' : pagina, [['faturas', 'Faturas e contas'], ['bem-estar', 'Bem-estar']]);
+    const sub = subsecoes('casa', pagina === 'gestao' ? 'faturas' : pagina, [['faturas', 'Faturas e contas'], ['bem-estar', 'Bem-estar'], ['orcamento', 'Orçamento'], ['economia', 'Economia']]);
     sub.classList.add('casa-subnav'); sub.setAttribute('aria-label', 'Dentro de Gestão da casa');
+    if (pagina === 'economia') return [...o, sub, economiaDaCasa(d)];
+    if (pagina === 'orcamento') return [...o, sub, orcamentoDaCasa(d)];
     return [...o, sub, pagina === 'bem-estar' ? painelBemEstar(d) : (d.dia ? faturasDaCasa(casa) : vazio('Os dados domésticos não estão disponíveis nesta leitura.'))];
   }
   if (grupo === 'equipamentos') return [...o, equipamentosDaCasa(d)];
@@ -1261,7 +1410,11 @@ function abaCasa(d, parte, id) {
     rascunhos.set('casa-pagina', pagina);
     rascunhos.set('estoque-filtro', pagina === 'lista' ? 'repor' : '');
   }
-  o.push(estoqueDaCasa(estoque, precos, local.ofertas));
+  const subEstoque = subsecoes('casa', pagina, [['lista', 'Para repor'], ['estoque', 'Estoque'], ['lotes', 'Lotes e validade'], ['recorrencia', 'Compras recorrentes']]);
+  subEstoque.classList.add('casa-subnav'); subEstoque.setAttribute('aria-label', 'Dentro de Lista e estoque');
+  if (pagina === 'lotes') return [...o, subEstoque, lotesDaCasa(d)];
+  if (pagina === 'recorrencia') return [...o, subEstoque, recorrenciaDaCasa(d)];
+  o.push(subEstoque, estoqueDaCasa(estoque, precos, local.ofertas));
   return o;
 }
 
