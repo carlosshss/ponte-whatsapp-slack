@@ -1202,8 +1202,9 @@ function abaCasa(d, parte, id) {
   }
   if (!d.dia) return [...o,vazio('Os dados domésticos não estão disponíveis nesta leitura. Não interprete isso como estoque vazio ou ausência de contas.')];
   if (grupo === 'ofertas') {
-    // Preços online é uma aba dentro de Ofertas (pedido do dono): uma tela por vez, sem repetir a outra embaixo
-    const sub = subsecoes('casa', pagina, [['ofertas', 'Ofertas locais', (local.ofertas || []).length], ['precos', 'Preços online', precos.length]]);
+    // Preços online é uma aba dentro de Ofertas (pedido do dono): uma tela por vez, sem repetir a outra embaixo.
+    // O marcador conta os produtos do estoque em scraping na Amazon (preços da lista); sem eles, os acompanhados.
+    const sub = subsecoes('casa', pagina, [['ofertas', 'Ofertas locais', (local.ofertas || []).length], ['precos', 'Preços online', (x.precosDaLista || []).length || precos.length]]);
     sub.classList.add('casa-subnav'); sub.setAttribute('aria-label', 'Dentro de Ofertas');
     return [...o, sub, pagina === 'precos' ? precosDaCasa(estoque, precos, null, x.precosDaLista || []) : ofertasDaCasa(local, avisosDeCasa(d))];
   }

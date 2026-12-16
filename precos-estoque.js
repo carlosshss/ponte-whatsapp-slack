@@ -48,12 +48,14 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, l
       const o = a && a.ofertas && a.ofertas[0];
       if (!o || !(o.preco > 0)) { r.semOferta = true; delete r.atual; return r; }
       delete r.semOferta;
-      const frete = Number.isFinite(o.frete) ? o.frete : null;
-      r.atual = { titulo: String(o.nome || '').slice(0, 140), preco: o.preco, frete, url: String(o.url || ''), em: t, kit: !!a.somenteKit };
+      // o fluxo de compras devolve preços em centavos (compras.js: dinheiro = c/100); aqui vira reais de vez
+      const preco = o.preco / 100;
+      const frete = Number.isFinite(o.frete) ? o.frete / 100 : null;
+      r.atual = { titulo: String(o.nome || '').slice(0, 140), preco, frete, url: String(o.url || ''), em: t, kit: !!a.somenteKit };
       if (!a.somenteKit) { // kit com várias unidades não entra na conta do preço de uma
         const d = dia(new Date(t));
         r.hist = (r.hist || []).filter((x) => x.dia !== d && t - x.em < 365 * DIA);
-        r.hist.push({ dia: d, em: t, preco: o.preco, frete, titulo: r.atual.titulo });
+        r.hist.push({ dia: d, em: t, preco, frete, titulo: r.atual.titulo });
         r.hist = r.hist.slice(-400);
       }
       return r;

@@ -519,6 +519,63 @@ function claudeFundo(modelo, entrada, sistema, op) {
   return r.perguntarAoClaude(r.acharClaude(cfg), modelo === 'fundo' ? (cfg.modeloFundo || 'haiku') : modelo, entrada, sistema, op);
 }
 
+// Registra ofertas de mensagens e imagens com a data de validade quando a fonte informa.
+// No escopo do módulo de propósito (15/12): o endpoint /ofertas-historico e os avisos dos
+// mercados (aoGrupo/aoDireto) usam a mesma função.
+async function gravarOfertaDeMercado(msg, nome) {
+  try {
+    let texto = String(msg.body || '');
+    let periodo = require('./ofertas').periodoOfertas(texto);
+    if (msg.hasMedia && msg.type === 'image') {
+      const mid = await msg.downloadMedia();
+      if (!mid || !mid.data) return;
+      fs.mkdirSync(path.join(BASE, 'encartes'), { recursive: true });
+      const ext = /png/i.test(mid.mimetype || '') ? 'png' : 'jpg';
+      const arq = path.join(BASE, 'encartes', `aviso-${Date.now()}.${ext}`);
+      fs.writeFileSync(arq, Buffer.from(mid.data, 'base64'));
+      const limpa = arq;
+      // Claude (visão) primeiro — entende o layout da promoção. Se falhar, o OCR local assume.
+      const leitura = await require('./ofertas').lerOfertasDaImagem(BASE, limpa, { log, periodo, lerValidade: true });
+      const { itens, fonte } = leitura;
+      if (leitura.periodo?.validade) periodo = leitura.periodo;
+      log(`ofertas: imagem de ${nome} (${fonte}) -> ${itens.length} item(ns)`);
+      if (itens.length) texto = `${texto}\n${itens.map((i) => `${i.produto} R$ ${i.preco.toFixed(2).replace('.', ',')}`).join('\n')}`.trim();
+    }
+    if (msg.hasMedia && msg.type === 'document') { // encarte em PDF
+      const mid = await msg.downloadMedia();
+      if (mid && mid.data && /pdf/i.test(mid.mimetype || '')) {
+        const lido = require('./pdf-texto').textoPdf(Buffer.from(mid.data, 'base64'));
+        if (!periodo.validade) periodo = require('./ofertas').periodoOfertas(lido);
+        const itens = require('./ofertas').extrairOfertasDeEncarte(lido);
+        log(`ofertas: PDF de ${nome} -> ${itens.length} item(ns)`);
+        if (itens.length) texto = `${texto}\n${itens.map((i) => `${i.produto} R$ ${i.preco.toFixed(2).replace('.', ',')}`).join('\n')}`.trim();
+      }
+    }
+    if (!texto.trim()) return;
+    fs.mkdirSync(path.join(BASE, 'grupos'), { recursive: true });
+    fs.appendFileSync(path.join(BASE, 'grupos', saude.dia(new Date()) + '.jsonl'),
+      JSON.stringify({ g: msg.from, n: nome, de: nome, t: Date.now(), x: texto.slice(0, 4000), periodo }) + '\n');
+  } catch (e) { log(`! ofertas: gravar ${nome}: ${e.message}`); }
+}
+
+// Última leitura de histórico de cada contato de mercado (uma a cada 6 h; só em memória).
+const historicoContatos = new Map();
+
+/**
+ * Pede ao celular do número de avisos as últimas mensagens dos contatos de mercado e passa cada
+ * uma pelo leitor de ofertas. Só local; não envia nada a ninguém. Pedido do dono, 15/12: quando o
+ * contato de mercado (ex.: Brasil Atacadista) for localizado, ler todas as últimas mensagens dele
+ * para atualizar as ofertas e depois seguir o fluxo normal.
+ */
+async function atualizarOfertasDoHistorico(contatos) {
+  const r = await avisos.historicoDe(contatos);
+  let lidas = 0;
+  for (const x of r.mensagens || []) { const loja = ofertas.lojaDoContato(x.m); if (loja) { await gravarOfertaDeMercado(x.msg, loja); lidas++; } }
+  if (lidas) await ofertas.tique();
+  log(`ofertas: histórico dos contatos de mercado: ${r.ok ? lidas + ' mensagem(ns)' : r.motivo}`);
+  return { ok: !!r.ok, motivo: r.motivo || null, lidas };
+}
+
 function iniciarServidorLocal() {
   const servidor = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -644,14 +701,8 @@ function iniciarServidorLocal() {
     }
     if (url.pathname === '/ofertas-historico') {
       // Pede ao celular do número de avisos as últimas mensagens dos contatos de mercado e passa cada uma pelo leitor de ofertas. Só local; não envia nada a ninguém.
-      Promise.resolve().then(async () => {
-        const r = await avisos.historicoDe(ofertas.contatosDeMercado().map((c) => c.id));
-        let lidas = 0;
-        for (const x of r.mensagens || []) { const loja = ofertas.lojaDoContato(x.m); if (loja) { await gravarOfertaDeMercado(x.msg, loja); lidas++; } }
-        if (lidas) await ofertas.tique();
-        log(`ofertas: histórico dos contatos de mercado: ${r.ok ? lidas + ' mensagem(ns)' : r.motivo}`);
-        return { ok: !!r.ok, motivo: r.motivo || null, lidas };
-      }).then((r) => responder(200, r)).catch((e) => responder(500, { erro: e.message }));
+      Promise.resolve(atualizarOfertasDoHistorico(ofertas.contatosDeMercado().map((c) => c.id)))
+        .then((r) => responder(200, r)).catch((e) => responder(500, { erro: e.message }));
       return;
     }
     if (url.pathname === '/teste-amazon') {
@@ -1956,42 +2007,6 @@ async function iniciarSlack() {
   setInterval(() => agente.verificarPrazos(), 60000);
 
   opcoes = require('./opcoes').criarOpcoes({ estado, salvarEstado });
-  // Registra ofertas de mensagens e imagens com a data de validade quando a fonte informa.
-  async function gravarOfertaDeMercado(msg, nome) {
-    try {
-      let texto = String(msg.body || '');
-      let periodo = require('./ofertas').periodoOfertas(texto);
-      if (msg.hasMedia && msg.type === 'image') {
-        const mid = await msg.downloadMedia();
-        if (!mid || !mid.data) return;
-        fs.mkdirSync(path.join(BASE, 'encartes'), { recursive: true });
-        const ext = /png/i.test(mid.mimetype || '') ? 'png' : 'jpg';
-        const arq = path.join(BASE, 'encartes', `aviso-${Date.now()}.${ext}`);
-        fs.writeFileSync(arq, Buffer.from(mid.data, 'base64'));
-        const limpa = arq;
-        // Claude (visão) primeiro — entende o layout da promoção. Se falhar, o OCR local assume.
-        const leitura = await require('./ofertas').lerOfertasDaImagem(BASE, limpa, { log, periodo, lerValidade: true });
-        const { itens, fonte } = leitura;
-        if (leitura.periodo?.validade) periodo = leitura.periodo;
-        log(`ofertas: imagem de ${nome} (${fonte}) -> ${itens.length} item(ns)`);
-        if (itens.length) texto = `${texto}\n${itens.map((i) => `${i.produto} R$ ${i.preco.toFixed(2).replace('.', ',')}`).join('\n')}`.trim();
-      }
-      if (msg.hasMedia && msg.type === 'document') { // encarte em PDF
-        const mid = await msg.downloadMedia();
-        if (mid && mid.data && /pdf/i.test(mid.mimetype || '')) {
-          const lido = require('./pdf-texto').textoPdf(Buffer.from(mid.data, 'base64'));
-          if (!periodo.validade) periodo = require('./ofertas').periodoOfertas(lido);
-          const itens = require('./ofertas').extrairOfertasDeEncarte(lido);
-          log(`ofertas: PDF de ${nome} -> ${itens.length} item(ns)`);
-          if (itens.length) texto = `${texto}\n${itens.map((i) => `${i.produto} R$ ${i.preco.toFixed(2).replace('.', ',')}`).join('\n')}`.trim();
-        }
-      }
-      if (!texto.trim()) return;
-      fs.mkdirSync(path.join(BASE, 'grupos'), { recursive: true });
-      fs.appendFileSync(path.join(BASE, 'grupos', saude.dia(new Date()) + '.jsonl'),
-        JSON.stringify({ g: msg.from, n: nome, de: nome, t: Date.now(), x: texto.slice(0, 4000), periodo }) + '\n');
-    } catch (e) { log(`! ofertas: gravar ${nome}: ${e.message}`); }
-  }
 
   avisos = require('./avisos').criarAvisos({
     base: BASE, estado, salvarEstado, log, acharNavegador, argsNavegador: ARGS_NAVEGADOR, abrirQr: abrirNoWindows, paginaQr,
@@ -2015,6 +2030,19 @@ async function iniciarSlack() {
       try {
         const nome = ofertas && (ofertas.lojaDoContato(m) || [m.verifiedBizName, m.pushName].map((s) => String(s || '').trim()).find((s) => s && ofertas.ehMercado(s)));
         if (nome) log(`ofertas: mensagem direta de ${nome} (${msg.type || 'texto'})`);
+        // Localizou o contato pelo número (pedido do dono, 15/12): lê todas as últimas mensagens
+        // dele para atualizar as ofertas antigas (uma vez a cada 6 h por contato) e DEPOIS segue o fluxo normal.
+        const contato = ofertas && ofertas.lojaDoContato(m);
+        if (contato) {
+          const ids = [m.key && m.key.remoteJid, m.key && m.key.remoteJidAlt, m.key && m.key.senderPn, m.key && m.key.senderLid].filter(Boolean)
+            .map((j) => String(j).split('@')[0].split(':')[0]);
+          const chave = ids[0] || contato;
+          const ultima = historicoContatos.get(chave) || 0;
+          if (Date.now() - ultima > 6 * 3600000) {
+            historicoContatos.set(chave, Date.now());
+            await atualizarOfertasDoHistorico(ids).catch((e) => log(`! ofertas histórico: ${e.message}`));
+          }
+        }
         if (nome) await gravarOfertaDeMercado(msg, nome);
       } catch (e) { log(`! avisos direto: ${e.message}`); }
     },

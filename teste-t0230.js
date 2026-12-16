@@ -13,7 +13,7 @@ test('preços do estoque: um item por vez, uma vez por dia, com histórico por d
   let t = meioDia();
   const estado = {}, buscas = [];
   const p = criarPrecosEstoque({ estado, listar: () => itens, agora: () => t,
-    buscar: async (termo) => { buscas.push(termo); return { ofertas: [{ nome: termo + ' marca X', preco: 9.9, frete: 0, url: 'https://www.amazon.com.br/dp/B0TESTE' }] }; } });
+    buscar: async (termo) => { buscas.push(termo); return { ofertas: [{ nome: termo + ' marca X', preco: 990, frete: 500, url: 'https://www.amazon.com.br/dp/B0TESTE' }] }; } });
   for (let i = 0; i < 5; i++) { await p.tique(); t += 60000; }
   assert.deepEqual([...buscas].sort(), ['arroz 1kg', 'café', 'ovo']);
   assert.equal(buscas[2], 'ovo', 'o que falta em casa vem antes');
@@ -22,7 +22,8 @@ test('preços do estoque: um item por vez, uma vez por dia, com histórico por d
   assert.equal(buscas.length, 4);
   assert.equal(Object.values(estado.precosEstoque.itens).reduce((s, r) => s + r.hist.length, 0), 4);
   const linha = p.painel().find((x) => x.nome === 'arroz 1kg');
-  assert.equal(linha.preco, 9.9);
+  assert.equal(linha.preco, 9.9, 'a Amazon devolve centavos (990) e o preço fica em reais');
+  assert.equal(linha.frete, 5);
   assert.match(linha.link, /amazon\.com\.br/);
 });
 
@@ -41,7 +42,7 @@ test('preços do estoque: fora do horário não pesquisa; verificação da Amazo
 test('preços do estoque: kit não entra no histórico; erro e "não achei" aparecem na lista', async () => {
   let t = meioDia();
   const estado = {};
-  const respostas = { 'arroz 1kg': { somenteKit: true, ofertas: [{ nome: 'kit 6 arroz', preco: 40, url: 'https://www.amazon.com.br/dp/B0KIT' }] }, 'café': { ofertas: [] } };
+  const respostas = { 'arroz 1kg': { somenteKit: true, ofertas: [{ nome: 'kit 6 arroz', preco: 4000, url: 'https://www.amazon.com.br/dp/B0KIT' }] }, 'café': { ofertas: [] } };
   const p = criarPrecosEstoque({ estado, listar: () => itens, agora: () => t, buscar: async (q) => { if (!respostas[q]) throw new Error('navegador fechou'); return respostas[q]; } });
   for (let i = 0; i < 3; i++) { await p.tique(); t += 60000; }
   assert.equal(estado.precosEstoque.itens['arroz 1kg'].hist.length, 0);
@@ -96,9 +97,10 @@ test('lista de compras: o comando do WhatsApp usa os preços; "estoque" continua
 
 test('Brasil Atacadista: reconhecido pelo número do contato (telefone ou lid), mesmo sem nome de exibição', () => {
   const o = require('./ofertas').criarOfertas({ estado: {} });
-  assert.equal(o.lojaDoContato({ key: { remoteJid: '554792482241@s.whatsapp.net' } }), 'Brasil Atacadista');
+  assert.equal(o.lojaDoContato({ key: { remoteJid: '5548991316757@s.whatsapp.net' } }), 'Brasil Atacadista');
+  assert.equal(o.lojaDoContato({ key: { remoteJid: '554891316757@s.whatsapp.net' } }), 'Brasil Atacadista', 'sem o nono dígito');
   assert.equal(o.lojaDoContato({ key: { remoteJid: '272086312456269@lid' } }), 'Brasil Atacadista');
-  assert.equal(o.lojaDoContato({ key: { remoteJid: '999@lid', remoteJidAlt: '5547992482241:3@s.whatsapp.net' } }), 'Brasil Atacadista');
+  assert.equal(o.lojaDoContato({ key: { remoteJid: '999@lid', remoteJidAlt: '5548991316757:3@s.whatsapp.net' } }), 'Brasil Atacadista');
   assert.equal(o.lojaDoContato({ key: { remoteJid: '5547988887777@s.whatsapp.net' }, pushName: 'Brasil' }), null);
   assert.equal(o.lojaDoContato({ key: {} }), null);
 });

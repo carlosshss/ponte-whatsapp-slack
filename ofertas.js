@@ -45,8 +45,9 @@ function lerOcr(caminho, timeoutMs = 120000, psm = null) {
 
 const MERCADOS_PADRAO = [
   { loja: 'Fort Atacadista', nomes: ['fort atacadista', 'fort'] },
-  // contato salvo como "Brasil" no número de avisos (15/12): telefone com e sem o nono dígito e o lid do WhatsApp
-  { loja: 'Brasil Atacadista', nomes: ['brasil atacadista', 'brasil'], contatos: ['554792482241', '5547992482241', '272086312456269'] },
+  // contato salvo como "Brasil" no número de avisos (número do dono, 15/12: +55 48 99131-6757):
+  // telefone com e sem o nono dígito e o lid do WhatsApp
+  { loja: 'Brasil Atacadista', nomes: ['brasil atacadista', 'brasil'], contatos: ['5548991316757', '554891316757', '272086312456269'] },
   { loja: 'Catarinão', nomes: ['catarinão', 'catarinao'] },
 ];
 
