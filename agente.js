@@ -1427,13 +1427,19 @@ function criarAgente(d) {
     const acom = prog && pedido.match(/^(?:acompanha(?:r)?|me avisa quando)\s+([\s\S]{3,200})$/i);
     if (acom) {
       tarefa.iniciarAcao();
-      // R17: só promete acompanhamento quando EXISTE verificação real para o assunto.
-      if (!prog.verificadorPara(acom[1])) {
-        await responder(`Ainda não sei verificar "${acom[1].slice(0, 50)}" automaticamente. Posso te lembrar: *me lembra amanhã de ${acom[1].slice(0, 40)}* — ou diga o que devo observar (preço de produto, encomenda, conta).`);
+      // R19: separa assunto × condição e reaproveita acompanhamento equivalente (dedupe semântico).
+      const bruto = acom[1].replace(/\s*(?:e\s+)?me\s+avisa.*$/i, '').replace(/\s+e\s+(?:quero|preciso|pode)\b.*$/i, '').trim();
+      const condicao = (pedido.match(/(?:me\s+)?avisa quando\s+([\s\S]{2,60})$/i) || [])[1] || '';
+      const nome = curto(bruto || acom[1], 60);
+      if (!prog.verificadorPara(bruto || acom[1])) {
+        await responder(`Ainda não sei verificar "${nome}" automaticamente. Posso te lembrar: *me lembra amanhã de ${curto(bruto || acom[1], 40)}* — ou diga o que devo observar (preço de produto, encomenda, conta, e-mail).`);
         return;
       }
-      prog.assunto({ id: 'ac' + Date.now().toString(36), assunto: curto(acom[1], 80), objetivo: curto(acom[1], 200), pergunta: curto(acom[1], 200), prazo: Date.now() + 30 * 86400000, soNovidade: /so me avisa quando|somente quando/i.test(pedido) });
-      await responder(`📌 Vou acompanhar ${curto(acom[1], 60)} e te aviso quando houver novidade. É só me pedir para interromper quando quiser.`);
+      const existente = prog.assunto({ id: 'ac' + require('node:crypto').createHash('sha256').update(u.normalizarOpcao(bruto)).digest('hex').slice(0, 10), assunto: nome, objetivo: curto(condicao ? `${nome} — quando ${condicao}` : bruto || acom[1], 200), pergunta: curto(condicao ? `houve novidade (${condicao})?` : 'houve novidade?', 120), prazo: Date.now() + 30 * 86400000, soNovidade: /so me avisa quando|somente quando/i.test(pedido) });
+      const S2 = require('./sintese-avisos');
+      await responder(S2.cortesia(existente && existente.reaproveitado
+        ? `Já acompanho ${nome} — mantive o acompanhamento e atualizei o objetivo. Te aviso quando houver novidade.`
+        : `Vou acompanhar ${nome}${condicao ? ' e te aviso quando ' + curto(condicao, 40) : ' e te aviso quando houver novidade'}. É só me pedir para interromper quando quiser.`));
       return;
     }
     const pararAcom = prog && pedido.match(/^(?:para de acompanhar|encerra(?:r)? acompanhamento|para de me avisar)\s+([\s\S]{2,120})$/i);
@@ -1490,10 +1496,23 @@ function criarAgente(d) {
     const fontes = typeof d.fontes === 'function' ? d.fontes() : null;
     const pedidoAnalitico = !!fontes && !anexo && /(analisa|an[aá]lise|analisar|situa[çc][aã]o|como estou|o que preciso (?:fazer|resolver)|resumo (?:geral|do dia|completo)|onde estou)/i.test(pedido)
       && /(financ|dinheiro|conta|fatura|agenda|compromisso|estoque|encomenda|email|e-mail|pend[eê]ncia|acompanhamento|geral|hoje)/i.test(pedido);
-    const seguido = !!fontes && !anexo && /^(?:e (?:quanto|o que|como)|qual d[ea]ss|quais d[ea]ss|por que|porqu[eê]|compara com|detalha(?:r)?|e o resto|sobrou|continua acompanhando)/i.test(pedido);
+    const explicativo = pedido.split(/\s+/).length <= 12 && /^(?:por ?que|porqu[eê]|e por que|isso|essa|esse|ela|ele|o primeiro|o segundo|o anterior|e quanto|e o resto|sobrou)/i.test(pedido);
+    const seguido = !!fontes && !anexo && (/^(?:e (?:quanto|o que|como)|qual d[ea]ss|quais d[ea]ss|por que|porqu[eê]|compara com|detalha(?:r)?|e o resto|sobrou|continua acompanhando)/i.test(pedido) || explicativo);
     if (pedidoAnalitico || seguido) {
       tarefa.iniciarAcao();
       const S = require('./sintese-avisos');
+      const anterior = conversaDoPedido.lerAnalise();
+      // R19: continuidade explicativa responde pelo contexto SALVO (dados, conclusões e resposta
+      // dada) — sem reconstruir o relatório nem repetir consultas.
+      if (explicativo && anterior) {
+        const resp = await claude(`PERGUNTA ATUAL: ${pedido}\n\nANÁLISE ANTERIOR (dados e conclusões):\n${anterior.resumo}\n\nRESPOSTA QUE EU JÁ DEI AO DONO:\n${anterior.resposta}`,
+          `${require('./catalogo-comandos').GUIA_RESPOSTA}\nResponda SOMENTE a pergunta atual, em linguagem natural, apoiando-se na análise anterior (não refaça o relatório; não repita dados; seja curto). Se a conclusão tiver mudado por dados novos, explique objetivamente por quê.`,
+          (estado.assistenteCfg || {}).modeloEconomico || cfg.modeloEconomico || cfg.agenteModeloPedido || cfg.agenteModelo,
+          { sinal: tarefa.sinal, origem: canal === 'avisos' ? 'balcao' : canal });
+        tarefa.iniciarEntrega();
+        await responder(S.cortesia(resp, pedido));
+        return { situacao: 'encerrado' };
+      }
       const alvo = {};
       const t = u.normalizarOpcao(pedido);
       const pegar = (chave, rx) => { if ((seguido || pedidoAnalitico && rx.test(t)) && fontes[chave]) alvo[chave] = fontes[chave]; };
@@ -1504,16 +1523,20 @@ function criarAgente(d) {
       pegar('encomendas', /encomenda|entrega|correio|geral/);
       pegar('emails', /email|e-mail|caixa|nubank|geral|analisa/);
       pegar('acompanhamentos', /acompanhamento|portabilidade|geral|analisa/);
+      const tAn = Date.now();
       const { dados, indisponiveis } = await S.consultarFontes(alvo);
-      const anterior = seguido ? ((ultimaAnalise.get(canal) || {}).resumo || '') : '';
-      const contextoS = S.consolidar(pedido, { dados, indisponiveis }, { anterior, periodo: 'hoje' });
-      ultimaAnalise.set(canal, { resumo: contextoS.slice(0, 2500), em: Date.now() });
-      const modeloA = (estado.assistenteCfg || {}).modeloAvancado || cfg.agenteModeloPedido || cfg.agenteModelo;
+      const contextoS = S.consolidar(pedido, { dados, indisponiveis }, { anterior: anterior ? anterior.resumo + '\n\nRESPOSTA JÁ DADA: ' + anterior.resposta : '', periodo: 'hoje' });
+      orcamentoIa.registrar(canal);
+      const modelos = [...new Set([(estado.assistenteCfg || {}).modeloAvancado, cfg.agenteModeloPedido, (estado.assistenteCfg || {}).modeloEconomico, cfg.modeloEconomico, cfg.agenteModelo].filter(Boolean))];
+      const modeloA = modelos.find((n) => orcamentoIa.disponivel(n)) || cfg.agenteModelo;
       const resposta = await claude(contextoS,
-        `${require('./catalogo-comandos').GUIA_RESPOSTA}\nVocê é o analista do dono: responda UMA mensagem única e natural, interpretando, cruzando e priorizando os dados acima, que vêm de sistemas reais — NUNCA invente número nem resultado. Diferencie dado de ausência de informação; se uma fonte estiver indisponível, diga isso na resposta (não trate como zero). Responda também a perguntas de continuidade ('por quê', 'qual é mais urgente') usando a análise anterior.`,
+        `${require('./catalogo-comandos').GUIA_RESPOSTA}\nVocê é o analista do dono: UMA resposta única e natural, interpretando, cruzando e PRIORIZANDO os dados acima, que vêm de sistemas reais — NUNCA invente número nem resultado. Regras: proximidade temporal NÃO é urgência — pondere consequências, prazo, dependências e gravidade; separe o que EXIGE AÇÃO do que só precisa de lembrete; comece pela conclusão principal; detalhe só o relevante; horários em America/Sao_Paulo; 'não informado' não é zero; fonte indisponível é dita na resposta; se a conclusão anterior mudar, diga por quê.`,
         modeloA, { sinal: tarefa.sinal, origem: canal === 'avisos' ? 'balcao' : canal });
+      orcamentoIa.registrarLatencia('analise', Date.now() - tAn);
       tarefa.iniciarEntrega();
-      await responder(S.cortesia(resposta, pedido));
+      const respostaF = S.cortesia(resposta, pedido);
+      conversaDoPedido.guardarAnalise(contextoS.slice(0, 2500), respostaF);
+      await responder(respostaF);
       return { situacao: 'encerrado' };
     }
     const entrada = `Agora: ${agora()}\n\nCanal: mensagem DIRETA do dono em ${canais.portaDe(canalPreferencias)}.\n` +
