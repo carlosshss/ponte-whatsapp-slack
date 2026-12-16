@@ -12,7 +12,7 @@ const SEGREDO = /\b(?:senhas?|password|passcode|token|secret|api.?key|credencia\
 const MAX_TURNO = 1500;
 // R28: a resposta da ponte guarda bem mais (a lista inteira que "a segunda" vai citar); o corte, se
 // houver, é anunciado — antes 1500 caracteres e "…" faziam o item 6 de uma lista sumir em silêncio.
-const MAX_RESPOSTA = 8000;
+const MAX_RESPOSTA = 16000;
 function redigir(texto, limite = MAX_TURNO) {
   const t = String(texto || '').trim();
   if (!t || SEGREDO.test(t)) return null;
@@ -29,14 +29,22 @@ function redigir(texto, limite = MAX_TURNO) {
  */
 function referentes(texto) {
   const linhas = String(texto || '').split('\n');
-  const itens = [];
+  const itens = [], grupos = [];
+  let titulo = '', grupo;
   for (const l of linhas) {
-    const m = l.match(/^\s*(?:(\d{1,2})[.)º°]|[•\-–*▪◦])\s+(.{2,300})$/);
-    if (m && !/^\*[^*]+\*:?$/.test(m[2].trim())) itens.push(m[2].replace(/\s+/g, ' ').trim());
+    const m = l.match(/^\s*(?:(\d{1,4})[.)º°]|[•\-–*▪◦])\s+(.+)$/);
+    if (!m) {
+      if (/^\s*(?:\*.+\*:?|.{1,80}:)\s*$/.test(l)) { titulo = l.replace(/[*:]/g, '').trim(); grupo = null; }
+      continue;
+    }
+    if (!grupo || Number(m[1]) === 1) { grupo = { titulo, itens: [] }; grupos.push(grupo); }
+    const item = m[2].replace(/\s+/g, ' ').trim();
+    itens.push(item);
+    grupo.itens.push(item);
   }
   const negritos = [...String(texto || '').matchAll(/\*([^*\n]{2,120})\*/g)].map((x) => x[1].trim()).filter((x) => !/:$/.test(x));
   const destaque = negritos.find((n) => itens.some((i) => i.includes(n))) || negritos[0] || itens[0] || null;
-  return { itens: itens.slice(0, 20), destaque };
+  return { itens, destaque, grupos: grupos.length > 1 ? grupos : [] };
 }
 
 const ORDINAIS = { primeir: 1, '1': 1, segund: 2, '2': 2, terceir: 3, '3': 3, quart: 4, '4': 4, quint: 5, '5': 5, sext: 6, '6': 6, setim: 7, '7': 7, oitav: 8, '8': 8 };
@@ -45,9 +53,14 @@ const ORDINAIS = { primeir: 1, '1': 1, segund: 2, '2': 2, terceir: 3, '3': 3, qu
  * "a segunda" → item 2 da última lista; "a última" → o último item; "essa/esse/isso/por que ela" →
  * o destaque da última resposta. Só aponta: a IA continua respondendo com os dados.
  */
-function resolverReferencia(pedido, { itens = [], destaque = null } = {}) {
+function resolverReferencia(pedido, { itens = [], grupos = [], destaque = null } = {}) {
   const t = norm(pedido);
-  let m = t.match(/\b(?:a|o|na|no|da|do|pela|pelo)\s+(primeir|segund|terceir|quart|quint|sext|setim|oitav)[oa]\b/) || t.match(/\b(?:item|opcao|numero|n)\s*(\d{1,2})\b/) || t.match(/^(?:e )?(?:a |o )?(\d{1,2})[oaº°]?\s*\??$/);
+  let m = t.match(/\b(?:a|o|na|no|da|do|pela|pelo)\s+(primeir|segund|terceir|quart|quint|sext|setim|oitav)[oa]\b/) || t.match(/\b(?:item|opcao|numero|n)\s*(\d{1,4})\b/) || t.match(/^(?:e )?(?:a |o )?(\d{1,4})[oaº°]?\s*\??$/);
+  if (grupos.length > 1 && (m || /\b(?:a|o)\s+ultim[oa]\b/.test(t))) {
+    const candidatos = grupos.filter((g) => norm(g.titulo).split(/\W+/).some((w) => w.length > 3 && t.split(/\W+/).includes(w)));
+    if (candidatos.length !== 1) return { tipo: 'ordinal', texto: null, motivo: 'Há várias listas. De qual delas você está falando?' };
+    itens = candidatos[0].itens;
+  }
   if (m && itens.length) {
     const n = /^\d+$/.test(m[1]) ? Number(m[1]) : ORDINAIS[m[1]];
     if (n && itens[n - 1]) return { tipo: 'ordinal', n, texto: itens[n - 1] };
@@ -296,7 +309,7 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
         if (!r) return;
         conversas.set(canalId, { ...c, analise: { em: agora(), resumo: guardavel(resumo), resposta: r, ...referentes(r), conclusoes: (conclusoes || []).slice(0, 8).map((x) => String(x).slice(0, 200)), seguimentos: [],
           // R25b: o plano que gerou esta análise (fontes, período) — a pergunta complementar herda dele
-          plano: plano && plano.tipo ? { tipo: plano.tipo, fontes: (plano.fontes || []).map(String).slice(0, 12), periodo: plano.periodo || null, filtros: plano.filtros && typeof plano.filtros === 'object' ? plano.filtros : {}, via: plano.via || null } : null } });
+          plano: plano && plano.tipo ? { tipo: plano.tipo, fontes: (plano.fontes || []).map(String).slice(0, 12), periodo: plano.periodo || null, filtros: plano.filtros && typeof plano.filtros === 'object' ? plano.filtros : {}, proximaPagina: plano.proximaPagina || null, via: plano.via || null } : null } });
         persistir();
       },
       /** R20: pergunta complementar respondida ("por quê?") entra na MESMA análise — a cadeia não se perde. */
@@ -307,7 +320,7 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
         // a resposta do seguimento vira o novo destaque ("qual a mais urgente?" → "por que essa?");
         // a lista só muda se o seguimento trouxe uma lista nova
         const ref = referentes(r);
-        conversas.set(canalId, { ...c, analise: { ...c.analise, em: agora(), ...(ref.itens.length ? { itens: ref.itens } : {}), destaque: ref.destaque || c.analise.destaque || null, seguimentos: [...(c.analise.seguimentos || []), { em: agora(), p: p.slice(0, 1000), r: r.slice(0, 6000) }].slice(-6) } });
+        conversas.set(canalId, { ...c, analise: { ...c.analise, em: agora(), ...(ref.itens.length ? { itens: ref.itens, grupos: ref.grupos } : {}), destaque: ref.destaque || c.analise.destaque || null, seguimentos: [...(c.analise.seguimentos || []), { em: agora(), p: p.slice(0, 1000), r: r.slice(0, 6000) }].slice(-6) } });
         persistir();
       },
       /** R20: contexto ÚNICO de continuidade para qualquer caminho (analítico, explicativo ou normal):

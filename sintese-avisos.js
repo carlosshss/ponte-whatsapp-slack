@@ -58,7 +58,7 @@ async function consultarFontes(fontes, timeoutMs = 20000, opcoes = {}) {
     const ctl = new AbortController(), t0 = Date.now();
     let timer;
     const prazo = new Promise((_, falha) => { timer = setTimeout(() => { const e = new Error('não respondeu em ' + Math.round(timeoutMs / 1000) + ' s'); e.tempoEsgotado = true; ctl.abort(e); falha(e); }, timeoutMs); timer.unref && timer.unref(); });
-    return Promise.race([Promise.resolve().then(() => fontes[n]({ ...opcoes, sinal: ctl.signal })), prazo])
+    return Promise.race([Promise.resolve().then(() => fontes[n]({ ...opcoes, sinal: opcoes.sinal ? AbortSignal.any([ctl.signal, opcoes.sinal]) : ctl.signal })), prazo])
       .then((v) => ({ v, ms: Date.now() - t0 }), (e) => Promise.reject(Object.assign(e instanceof Error ? e : new Error(String(e)), { ms: Date.now() - t0 })))
       .finally(() => clearTimeout(timer));
   });
@@ -138,6 +138,7 @@ function resumoEstoque(itens) {
  * e só quando a fonte inteira passa do orçamento (bem maior que antes).
  */
 function compactar(valor, orcamento = 16000) {
+  if (valor?.proximaPagina) { valor = { ...valor }; delete valor.proximaPagina; }
   const v = datasBR(valor);
   let txt = typeof v === 'string' ? v : JSON.stringify(v);
   if (txt.length <= orcamento) return txt;

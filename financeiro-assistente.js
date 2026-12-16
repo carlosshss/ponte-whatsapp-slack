@@ -89,7 +89,7 @@ function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
   const leituras = (v && v.leituras) || null;
   const atualizacao = leituras ? {
     saldo: leituras.saldo.validaEm ? { lidoEm: quando(leituras.saldo.validaEm), ha: idade(leituras.saldo.validaEm, agora), em: leituras.saldo.validaEm } : { status: 'sem leitura' },
-    faturas: leituras.faturas.validaEm ? { lidoEm: quando(leituras.faturas.validaEm), ha: idade(leituras.faturas.validaEm, agora) } : { status: 'sem leitura' },
+    faturas: leituras.faturas.validaEm ? { em: leituras.faturas.validaEm, lidoEm: quando(leituras.faturas.validaEm), ha: idade(leituras.faturas.validaEm, agora) } : { status: 'sem leitura' },
     falhas: [leituras.saldo.motivo && `saldo: ${leituras.saldo.motivo}`, leituras.faturas.motivo && `faturas: ${leituras.faturas.motivo}`].filter(Boolean),
   } : null;
 
@@ -121,7 +121,7 @@ function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
   const previsoes = {
     aReceberEsteMes: (p.aReceber || []).map((x) => ({ nome: x.nome, valor: x.valor, data: x.data })),
     totalAReceber: reais(somaC(p.aReceber || [])),
-    proximoMes: proj ? { mes: proj.mes, saldoPrevistoFim: proj.saldo, entra: proj.totais.entra, contas: proj.totais.contas, faturas: proj.totais.cartoes, seGastarNoRitmo: proj.noRitmo ? proj.noRitmo.saldo : null } : { status: 'indisponivel' },
+    proximoMes: proj && !proj.semDados ? { mes: proj.mes, saldoPrevistoFim: proj.saldo, entra: proj.totais.entra, contas: proj.totais.contas, faturas: proj.totais.cartoes, seGastarNoRitmo: proj.noRitmo ? proj.noRitmo.saldo : null } : { status: 'indisponivel' },
   };
 
   const mes = { mes: p.mes, entradasLancadas: p.entradas, despesasLancadas: p.despesas, nota: 'lançamentos do controle de contas; NÃO são saldo do banco' };
@@ -164,7 +164,7 @@ function metricas(s, { painel = null, livreDoPainel = null } = {}) {
   const snap = s.atualizacao && s.atualizacao.saldo && s.atualizacao.saldo.em ? s.atualizacao.saldo.em : null;
   const ok = (valor, fonte) => ({ status: 'ok', valor: reais(centavos(valor)), fonte, snapshot: snap });
   const fora = (motivo) => ({ status: 'indisponivel', valor: null, motivo });
-  const v = livreDoPainel, k = painel && painel.cartoes;
+  const v = livreDoPainel, k = Array.isArray(painel?.cartoes?.lista) && painel.cartoes.lista.length ? painel.cartoes : null;
   const semSaldo = 'saldo do banco não lido' + (s.disponivel && s.disponivel.motivo ? ` (${s.disponivel.motivo})` : '');
   const somaFat = (estados) => reais((s.faturas || []).filter((f) => estados.includes(f.estado)).reduce((a, f) => a + centavos(f.valor) + (f.estado === 'aberta' ? centavos(f.parcelasNoCiclo || 0) : 0), 0));
   const m = {
@@ -181,6 +181,9 @@ function metricas(s, { painel = null, livreDoPainel = null } = {}) {
     contas_previstas: painel ? ok((s.compromissos && s.compromissos.contasEmAberto ? s.compromissos.contasEmAberto : (painel.aPagar || []).filter((x) => x.data.slice(0, 7) === painel.mes)).reduce((a, x) => a + (Number(x.valor) || 0), 0), 'contas.doPainel().aPagar do mês') : fora('painel de contas sem dados'),
     a_receber_no_mes: painel ? ok((painel.aReceber || []).reduce((a, x) => a + (Number(x.valor) || 0), 0), 'contas.doPainel().aReceber') : fora('painel de contas sem dados'),
   };
+  for (const nome of ['fatura_atual', 'faturas_fechadas_a_pagar', 'parcelas_futuras']) {
+    if (m[nome].status === 'ok') m[nome].snapshot = s.atualizacao?.faturas?.em || null;
+  }
   for (const [k2, x] of Object.entries(m)) x.definicao = DEFINICOES[k2];
   return m;
 }
@@ -209,8 +212,8 @@ function projecaoDoPeriodo({ contas, periodo, agora = Date.now(), maxMeses = 24 
   for (let mm = proj.mes; mm <= (meses[meses.length - 1] || proj.mes); mm = HSP.somarMeses(mm, 1)) {
     let linha;
     if (mm === proj.mes) {
-      linha = { mes: mm, entra: proj.totais.entra, sai: reais(centavos(proj.totais.contas) + centavos(proj.totais.cartoes)), contas: proj.totais.contas, faturas: proj.totais.cartoes, saldoPrevistoFim: proj.saldo, origem: 'projeção do painel (aba Próximo mês)', coberto: !proj.semDados };
-      if (proj.semDados) { naoCobertos.push(mm); }
+      linha = { mes: mm, entra: proj.totais.entra, sai: reais(centavos(proj.totais.contas) + centavos(proj.totais.cartoes)), contas: proj.totais.contas, faturas: proj.totais.cartoes, saldoPrevistoFim: proj.semDados ? null : proj.saldo, origem: 'projeção do painel (aba Próximo mês)', coberto: !proj.semDados };
+      if (proj.semDados) { confiavel = false; naoCobertos.push(mm); }
     } else {
       let p = null;
       try { p = contas.doPainel(new Date(HSP.inicioDoDia(`${mm}-15`))); } catch { p = null; }
@@ -225,7 +228,7 @@ function projecaoDoPeriodo({ contas, periodo, agora = Date.now(), maxMeses = 24 
     }
     if (meses.includes(mm)) saida.push(linha);
   }
-  return { ...base, status: naoCobertos.length === meses.length ? 'indisponivel' : naoCobertos.length ? 'parcial' : 'ok', meses: saida, naoCobertos,
+  return { ...base, status: saida.every((x) => !x.coberto) ? 'indisponivel' : naoCobertos.length || foraDoLimite ? 'parcial' : 'ok', meses: saida, naoCobertos,
     hipoteses: ['parte do saldo de hoje e da projeção do painel para o próximo mês', 'soma só o que está lançado como previsto (salário, contas fixas, parcelas lançadas)', 'faturas de cartão além do próximo mês só se lançadas como conta', 'gasto variável não lançado não entra'],
     ...(foraDoLimite ? { foraDoLimite } : {}) };
 }
@@ -234,7 +237,7 @@ function projecaoDoPeriodo({ contas, periodo, agora = Date.now(), maxMeses = 24 
 function textoCurto(s) {
   if (!s || !s.livre || s.livre.status !== 'ok' || !s.disponivel || !s.compromissos) return `Não consigo dizer quanto sobra agora: ${(s && ((s.livre && s.livre.motivo) || s.motivo)) || 'sem dados do banco'}.`;
   const at = s.atualizacao && s.atualizacao.saldo.lidoEm ? ` (saldo lido em ${s.atualizacao.saldo.lidoEm})` : '';
-  return `Sobram *${brl(s.livre.valor)}* depois das contas e faturas deste mês${at}. Em conta: ${brl(s.disponivel.emConta)}; compromissos: ${brl(s.compromissos.total)}.`;
+  return `Sobram *${brl(s.livre.valor)}* incluindo reservas livres e descontando contas e faturas deste mês${at}. Em conta: ${brl(s.disponivel.emConta)}; compromissos: ${brl(s.compromissos.total)}.`;
 }
 
 module.exports = { situacaoFinanceira, projecaoDoPeriodo, metricas, DEFINICOES, indisponivel, estadosDasFaturas, textoCurto, hojeSP, quando, brl };

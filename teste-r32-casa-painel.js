@@ -76,3 +76,19 @@ test('R32: a central do painel mostra os acompanhamentos do balcão e as consult
     assert.equal(prog.listar()[0].estado, 'pausado');
   } finally { definirRemoto(null); fs.rmSync(pasta, { recursive: true, force: true }); }
 });
+
+test('R32: cobertura parcial, prazo ausente, quantidade e frete por oferta', async () => {
+  const agora = Date.now(), nome = 'Arroz 1kg';
+  const item = { nome, minimo: 3, qtd: 0, estado: 'acabou' };
+  const entrega = { nome, qtd: 1, de: [{ prazo: H.somarDias(H.dia(agora), 1) }] };
+  const a = { nome, preco: 5, frete: 2, quando: agora };
+  const f = F.criarFontes({ estado: {}, agora: () => agora, extras: () => ({ listaEstoque: () => [item] }),
+    compras: () => ({ itensACaminho: () => [entrega] }), precosEstoque: () => ({ painel: () => [a] }) });
+  const c = await f.cesta();
+  assert.equal(c.itens[0].quantidade, 2);
+  assert.equal(c.totalMaisBarato, 12);
+  entrega.de[0].prazo = null;
+  assert.equal((await f.cesta()).totalMaisBarato, 17);
+  a.preco = null;
+  assert.equal((await f.cesta()).totalMaisBarato, null);
+});

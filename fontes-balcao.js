@@ -15,6 +15,11 @@ const F = require('./financeiro-assistente');
 
 const comPrazo = (p, ms, motivo) => Promise.race([p, new Promise((_, falha) => { const t = setTimeout(() => falha(new Error(motivo)), ms); t.unref && t.unref(); })]);
 const cent = (v) => Math.round((Number(v) || 0) * 100);
+function corresponde(item, termo) {
+  if (!termo) return true;
+  const normal = (v) => String(v || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  return ['nome', 'banco', 'conta', 'cartao', 'descricao', 'cat', 'origem', 'loja'].some((k) => normal(item[k]).includes(normal(termo)));
+}
 const MAX_MESES_CONTAS = 24;
 /** Totais em centavos inteiros do que está NA lista (já filtrada pela janela). */
 function totaisContas(aPagar = [], aReceber = []) {
@@ -77,7 +82,7 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
   return {
     cruzamentos: async () => cruzamentosAgora(),
     // a MESMA conta do painel (contas.livre/projecao); saldo lido do banco em estado.banco.saldos
-    financas: async ({ periodo = null, atualizar = false } = {}) => {
+    financas: async ({ periodo = null, filtros = {}, atualizar = false } = {}) => {
       let releitura = null;
       if (atualizar && typeof lerBanco === 'function') {
         const antes = estado.banco && estado.banco.saldos && estado.banco.saldos.em;
@@ -85,6 +90,15 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
         catch (e) { releitura = 'não consegui reler o banco agora: ' + e.message; log('! balcão: releitura do banco: ' + e.message); }
       }
       const s = situacao();
+      if (filtros.termo) {
+        const porConta = (s.disponivel?.porConta || []).filter((x) => corresponde(x, filtros.termo));
+        const faturas = (s.faturas || []).filter((x) => corresponde(x, filtros.termo));
+        const fora = { status: 'indisponivel', valor: null, motivo: 'sem composição individual para esse filtro' };
+        const saldo = porConta.length ? { status: 'ok', valor: porConta.reduce((n, x) => n + cent(x.valor), 0) / 100, fonte: 'saldo atual por conta' } : fora;
+        return { status: 'parcial', filtro: filtros.termo, foco: 'Apenas posição atual das contas e cartões correspondentes. Sem projeção individual.',
+          disponivel: { ...saldo, emConta: saldo.valor, porConta }, livre: fora, compromissos: fora, faturas,
+          metricas: { saldo_conta_corrente: saldo, saldo_livre: fora } };
+      }
       // R27: período futuro → projeção DO PERÍODO PEDIDO ("e em março?"), não sempre do próximo mês
       const pedida = periodoFuturo(periodo) ? F.projecaoDoPeriodo({ contas: contas(), periodo, agora: agora() }) : null;
       const passado = periodo && periodo.ate < H.dia(agora());
@@ -92,22 +106,26 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
         ...(pedida ? { projecaoPedida: pedida, foco: `o dono perguntou sobre ${periodo.rotulo}: responda com projecaoPedida (mês a mês, com hipóteses e meses sem dados em naoCobertos); previsoes.proximoMes é só ${s.previsoes && s.previsoes.proximoMes && s.previsoes.proximoMes.mes || 'o mês que vem'}` } : {}),
         ...(passado ? { foco: `o dono perguntou sobre ${periodo.rotulo} (passado): o saldo daqui é o de HOJE; o que aconteceu no período está em gastos/contas` } : {}) };
     },
-    gastos: async ({ periodo = null } = {}) => {
+    gastos: async ({ filtros = {}, periodo = null } = {}) => {
       const g = (estado.extras && estado.extras.gastos) || null;
-      return g ? gastosDoPeriodo(g, periodo, agora()) : null;
+      return g ? gastosDoPeriodo(g.filter((x) => x && corresponde(x, filtros.termo)), periodo, agora()) : null;
     },
     contas: async ({ periodo = null, filtros = {} } = {}) => {
       const c = contas();
       if (!c || !c.doPainel) return null;
-      // R30: "só o que está vencido" refiltra a mesma fonte
-      if (filtros.situacao === 'vencido') {
-        const p = c.doPainel(new Date(agora())), hoje = H.dia(agora());
-        const venc = [...(p.atrasadas || []), ...(p.aPagar || []).filter((x) => x.data < hoje && !x.pago)];
-        const vistos = new Set(), lista = venc.filter((x) => { const k = [x.n, x.nome, x.data, x.valor].join('|'); if (vistos.has(k)) return false; vistos.add(k); return true; });
-        return { ...p, aPagar: lista, aReceber: [], totais: totaisContas(lista, []), filtro: 'só contas vencidas e não pagas' };
-      }
+      const vencido = filtros.situacao === 'vencido', hoje = H.dia(agora());
+      const aceita = (x) => x && corresponde(x, filtros.termo) && (!vencido || (!x.pago && x.data < hoje));
+      const chave = (x) => [x.n != null ? 'n' + x.n : '', x.nome, x.data, x.valor].join('|');
       const doMes = (d) => c.doPainel(new Date(H.inicioDoDia(d) + 12 * 3600000));
-      if (!periodo) { const p = c.doPainel(new Date(agora())); return p ? { ...p, totais: totaisContas(p.aPagar, p.aReceber) } : p; }
+      if (!periodo) {
+        const p = c.doPainel(new Date(agora()));
+        if (!p) return null;
+        if (!vencido && !filtros.termo) return { ...p, totais: totaisContas(p.aPagar, p.aReceber) };
+        const lista = [...(p.aPagar || []), ...(vencido ? p.atrasadas || [] : [])].filter(aceita);
+        const aPagar = [...new Map(lista.map((x) => [chave(x), x])).values()];
+        const aReceber = vencido ? [] : (p.aReceber || []).filter(aceita);
+        return { mes: p.mes, aPagar, aReceber, totais: totaisContas(aPagar, aReceber), filtros };
+      }
       // R27: lê TODOS os meses da janela (antes: no máximo três a mais, sem aviso) e filtra pela janela
       // também quando o período é um mês inteiro (antes vinha o painel inteiro, com atrasadas de outros meses)
       const meses = [];
@@ -115,24 +133,23 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
       for (; m <= periodo.ate.slice(0, 7) && meses.length < MAX_MESES_CONTAS; m = H.somarMeses(m, 1)) meses.push(m);
       const naoLidos = m <= periodo.ate.slice(0, 7) ? `${m} a ${periodo.ate.slice(0, 7)} (limite de ${MAX_MESES_CONTAS} meses por pergunta)` : null;
       let base = null; const vistos = new Set(), aPagar = [], aReceber = [], mesesSemDados = [], falhas = [];
-      const chave = (x) => [x.n != null ? 'n' + x.n : '', x.nome, x.data, x.valor].join('|');
-      const dentro = (x) => x && typeof x.data === 'string' && x.data >= periodo.de && x.data <= periodo.ate;
+      const dentro = (x) => aceita(x) && typeof x.data === 'string' && x.data >= periodo.de && x.data <= periodo.ate;
       for (const mm of meses) {
         let q = null;
         try { q = doMes(mm === periodo.de.slice(0, 7) ? periodo.de : `${mm}-01`); } catch (e) { falhas.push(`${mm}: ${e.message}`); log('! balcão: contas de ' + mm + ': ' + e.message); continue; }
         if (!q) { mesesSemDados.push(mm); continue; }
         base = base || q;
         let achou = 0;
-        for (const [orig, dest] of [[q.aPagar, aPagar], [q.aReceber, aReceber]]) for (const x of orig || []) {
+        for (const [orig, dest] of [[q.aPagar, aPagar], [vencido ? q.atrasadas : [], aPagar], [vencido ? [] : q.aReceber, aReceber]]) for (const x of orig || []) {
           if (!dentro(x)) continue;
-          const k = chave(x); if (vistos.has(k)) continue; // a mesma conta lida por dois meses conta uma vez
+          const k = (dest === aPagar ? "p" : "r") + chave(x); if (vistos.has(k)) continue; // a mesma conta lida por dois meses conta uma vez
           vistos.add(k); dest.push(x); achou++;
         }
         if (!achou) mesesSemDados.push(mm);
       }
       if (!base) return falhas.length ? Promise.reject(new Error('contas: ' + falhas.join('; '))) : null;
       const ord = (a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0);
-      return { ...base, aPagar: aPagar.sort(ord), aReceber: aReceber.sort(ord), totais: totaisContas(aPagar, aReceber), meses, mesesSemDados,
+      return { mes: base.mes, filtros, aPagar: aPagar.sort(ord), aReceber: aReceber.sort(ord), totais: totaisContas(aPagar, aReceber), meses, mesesSemDados,
         ...(naoLidos ? { naoLidos } : {}), ...(falhas.length ? { falhas } : {}),
         filtro: `vencimentos de ${periodo.rotulo} (${periodo.de} a ${periodo.ate}); totais só do que cai na janela${mesesSemDados.length ? '; sem lançamentos em ' + mesesSemDados.join(', ') : ''}` };
     },
@@ -163,12 +180,12 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
     },
     // R27: respeita "atualiza" (relê na Amazon pelo precos-estoque) e o produto/variante pedido; cada item
     // diz se o dado é atualizado, antigo, inexistente (não achado) ou indisponível (busca falhou)
-    precos: async ({ atualizar = false, filtros = {}, ordenacao = null } = {}) => {
+    precos: async ({ atualizar = false, filtros = {}, ordenacao = null, sinal } = {}) => {
       const pe = precosEstoque();
       let releitura = null;
       if (atualizar) {
         if (pe && typeof pe.atualizarAgora === 'function') {
-          try { releitura = await comPrazo(pe.atualizarAgora({ produto: filtros.produto || null, max: 3 }), 120000, 'a busca de preços não terminou em 2 min'); }
+          try { releitura = await comPrazo(pe.atualizarAgora({ produto: filtros.produto || null, max: 3, sinal: sinal ? AbortSignal.any([sinal, AbortSignal.timeout(120000)]) : AbortSignal.timeout(120000) }), 120000, 'a busca de preços não terminou em 2 min'); }
           catch (e) { releitura = { relidos: [], motivo: e.message }; log('! balcão: releitura de preços: ' + e.message); }
         } else releitura = { relidos: [], motivo: 'a busca de preços da Casa não está ligada' };
       }
@@ -185,21 +202,23 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
       else if (ordenacao === 'preco') ofertasLocais.sort((a, b) => a.preco - b.preco);
       if (!pe && !ofertasLocais.length) return null;
       return { lista, ofertasLocais, ...(filtros.produto ? { produto: filtros.produto, achado: lista.length > 0 || ofertasLocais.length > 0 } : {}), ...(releitura ? { releitura } : {}),
+        escopoReleitura: atualizar ? 'somente Amazon, até três produtos. Os folhetos locais são consultados sem atualização externa' : null,
         nota: 'lista = preços da Amazon dos itens da Casa; ofertasLocais = folhetos dos mercados. "antigo" = lido há mais de 3 dias' };
     },
     // Gmail direto, só leitura, recebidos E enviados ("já foi o e-mail da Unifamma?"). Antes chamava
     // email.comando('emails'), que o módulo de escrever e-mail não responde: a fonte vinha sempre vazia.
     // R27: período, remetente, destinatário, assunto e tipo viram a busca do Gmail; o retorno é paginável
     // e, sem conector, a falha diz o motivo e quando foi a última consulta que funcionou.
-    emails: async ({ periodo = null, filtros = {}, pagina = null } = {}) => {
+    emails: async ({ periodo = null, filtros = {}, pagina = null, sinal } = {}) => {
       const reg = (estado.balcaoEmails = estado.balcaoEmails || {});
       const ultima = () => (reg.ultimaConsulta ? `; última consulta que funcionou: ${H.legivel(reg.ultimaConsulta)}` : '; nenhuma consulta funcionou ainda');
       const g = google();
       if (!g || typeof g.configurado !== 'function' || !g.configurado()) { const e = new Error('o Google não está ligado (sem acesso ao Gmail)' + ultima()); e.naoConfigurada = true; throw e; }
       const consulta = consultaGmail({ periodo, filtros });
       let lista;
-      try { lista = await g.emails(consulta, 10, pagina ? { pagina } : {}); }
-      catch (e) { reg.ultimoErro = { em: agora(), motivo: String(e.message || e).slice(0, 160) }; throw new Error('o Gmail não respondeu: ' + reg.ultimoErro.motivo + ultima()); }
+      try { lista = await g.emails(consulta, 10, { ...(pagina ? { pagina } : {}), ...(sinal ? { sinal } : {}) }); }
+      catch (e) { sinal?.throwIfAborted(); reg.ultimoErro = { em: agora(), motivo: String(e.message || e).slice(0, 160) }; throw new Error('o Gmail não respondeu: ' + reg.ultimoErro.motivo + ultima()); }
+      sinal?.throwIfAborted();
       reg.ultimaConsulta = agora(); delete reg.ultimoErro;
       const itens = (lista || []).map((m) => ({ id: m.id, enviado: !!m.enviado, de: m.de, para: m.para, assunto: m.assunto, data: m.data,
         trecho: String(m.texto || '').replace(/\s+/g, ' ').trim().slice(0, 700), anexos: (m.pdfs || []).map((x) => x.nome) }));
@@ -218,16 +237,35 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
       let aCaminho = [];
       try { const c = compras(); aCaminho = c && typeof c.itensACaminho === 'function' ? c.itensACaminho() : []; } catch (e) { log('! balcão: cesta/a caminho: ' + e.message); }
       const caminho = new Map(aCaminho.map((i) => [U.chaveProduto(i.nome), i]));
+      const hoje = H.dia(agora()), chegadasPorNome = new Map();
+      for (const [k, c] of caminho) {
+        const partes = c.de || [];
+        const chegadas = partes.map((d) => ({ qtd: d.qtd ?? (partes.length === 1 ? c.qtd : 0), eta: d.prazo }))
+          .filter((d) => Number.isFinite(d.qtd) && d.qtd > 0 && d.eta >= hoje && d.eta <= H.somarDias(hoje, 30));
+        chegadasPorNome.set(k, chegadas);
+      }
       let previsao = [];
-      try { previsao = require('./consumo-previsao').prever(est, { agora: agora(), aCaminhoPorNome: new Map(aCaminho.map((i) => [U.chaveProduto(i.nome), i.qtd])) }); } catch { previsao = []; }
+      try { previsao = require('./consumo-previsao').prever(est, { agora: agora(), chegadasPorNome }); }
+      catch (e) { log('! balcão: previsão da cesta: ' + e.message); }
       const prev = new Map(previsao.map((x) => [U.chaveProduto(x.nome), x]));
       const PESO = { acabou: 0, acabando: 1, pouco: 2 };
       const baixos = (est || []).filter((i) => i.estado in PESO);
-      // a caminho NÃO é disponível, mas também não é para comprar de novo: vai para a lista "chegando"
-      const chegando = baixos.filter((i) => caminho.has(U.chaveProduto(i.nome))).map((i) => { const c = caminho.get(U.chaveProduto(i.nome)); return { nome: i.nome, estado: i.estado, qtd: c.qtd, de: (c.de || []).map((x) => ({ loja: x.loja, etapa: x.etapa, prazo: x.prazo || null })) }; });
-      const faltando = baixos.filter((i) => !caminho.has(U.chaveProduto(i.nome)))
+      const chegando = [], faltando = [];
+      for (const i of baixos) {
+        const k = U.chaveProduto(i.nome), px = prev.get(k), c = caminho.get(k);
+        const emTransito = (chegadasPorNome.get(k) || []).reduce((n, d) => n + d.qtd, 0);
+        const falta = Math.max(1, Math.ceil((i.minimo ?? 1) - (i.qtd || 0)));
+        const qtd = px?.estimativaDisponivel
+          ? Math.max(Math.ceil(px.necessario), px.ruptura?.riscoAntesDaEntrega ? Math.max(1, Math.ceil(px.ruptura.faltante)) : 0)
+          : Math.max(0, falta - emTransito);
+        if (c) chegando.push({ nome: i.nome, estado: i.estado, qtd: c.qtd, cobertura: emTransito, de: c.de, suficiente: qtd === 0 });
+        if (qtd > 0 || !c) faltando.push({ ...i, comprar: Math.max(1, qtd) });
+      }
+      const cobertos = chegando.filter((i) => i.suficiente);
+      faltando
         .sort((a, b) => Number(!!b.essencial) - Number(!!a.essencial) || PESO[a.estado] - PESO[b.estado] || String((prev.get(U.chaveProduto(a.nome)) || {}).reposicaoEm || '9').localeCompare(String((prev.get(U.chaveProduto(b.nome)) || {}).reposicaoEm || '9')));
-      etapas.push({ etapa: 'o que falta', status: est.length ? 'ok' : 'sem_dados', resultado: faltando.length ? `${faltando.length} item(ns), do mais urgente: ${faltando.map((i) => i.nome).join(', ')}${chegando.length ? `; a caminho (não comprar de novo): ${chegando.map((i) => i.nome).join(', ')}` : ''}` : est.length ? (chegando.length ? `nada para comprar; a caminho: ${chegando.map((i) => i.nome).join(', ')}` : 'nada faltando') : 'estoque vazio ou não lido' });
+      const resumo = faltando.length ? faltando.length + ' item(ns), do mais urgente: ' + faltando.map((i) => i.nome).join(', ') : est.length ? 'nada para comprar' : 'estoque vazio ou não lido';
+      etapas.push({ etapa: 'o que falta', status: est.length ? 'ok' : 'sem_dados', resultado: resumo + (cobertos.length ? '; a caminho (não comprar de novo): ' + cobertos.map((i) => i.nome).join(', ') : '') });
       if (!faltando.length) return { etapas, itens: [], chegando, mercados: [], nota: 'sem itens para comprar agora' };
       const pe = precosEstoque();
       const amazon = new Map((pe ? pe.painel() : []).map((i) => [require('./util').chaveProduto(i.nome), i]));
@@ -240,22 +278,41 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
       const mesmaVariante = (oferta, item) => { const vo = variantes(oferta), vi = variantes(item); return [...vo].every((v) => vi.has(v)) && [...vi].every((v) => vo.has(v)); };
       const itens = faltando.map((i, ordem) => {
         const k = U.chaveProduto(i.nome), a = amazon.get(k), px = prev.get(k);
-        const locais = ofertas.filter((o) => o.itens.includes(i.nome) && mesmaVariante(o.produto, i.nome)).map((o) => ({ loja: o.loja, produto: o.produto, preco: o.preco, unitario: o.unitario ?? null, un: o.un ?? null, validade: o.validade || null }))
-          .sort((x, y) => (x.unitario != null && y.unitario != null && x.un === y.un ? x.unitario - y.unitario : x.preco - y.preco));
-        return { nome: i.nome, estado: i.estado, prioridade: ordem + 1, ...(i.essencial ? { essencial: true } : {}), ...(px && px.reposicaoEm ? { reposicaoEm: px.reposicaoEm } : {}), amazon: a && a.preco != null ? { preco: a.preco, lidoEm: a.quando ? H.legivel(a.quando) : null } : null, ofertasLocais: locais, melhor: locais[0] || (a && a.preco != null ? { loja: 'Amazon', preco: a.preco } : null) };
+        const medida = (nome) => {
+          const m = String(nome).match(/(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l)\b/i);
+          return m && require('./unidades').paraCanonico(Number(m[1].replace(',', '.')), m[2]);
+        };
+        const alvo = medida(i.nome);
+        const cotar = (o) => {
+          if (!Number.isFinite(o.preco) || o.preco <= 0) return null;
+          const pacote = medida(o.produto);
+          if (alvo && pacote && (alvo.un !== pacote.un || !pacote.qtd)) return null;
+          const qtd = alvo && pacote ? Math.ceil(i.comprar * alvo.qtd / pacote.qtd) : i.comprar;
+          return { ...o, qtd, subtotal: (cent(o.preco) * qtd + cent(o.frete)) / 100 };
+        };
+        const locais = ofertas.filter((o) => o.itens.includes(i.nome) && mesmaVariante(o.produto, i.nome))
+          .map((o) => cotar({ loja: o.loja, produto: o.produto, preco: o.preco, frete: 0, unitario: o.unitario, un: o.un, validade: o.validade }))
+          .filter(Boolean).sort((x, y) => x.subtotal - y.subtotal);
+        const online = a && !a.kit && (!a.titulo || mesmaVariante(a.titulo, i.nome)) ? cotar({ loja: 'Amazon', produto: a.titulo || i.nome, preco: a.preco, frete: a.frete ?? null, lidoEm: a.quando ? H.legivel(a.quando) : null }) : null;
+        const melhor = [locais[0], online].filter(Boolean).sort((x, y) => x.subtotal - y.subtotal)[0] || null;
+        return { nome: i.nome, estado: i.estado, quantidade: i.comprar, prioridade: ordem + 1, essencial: !!i.essencial, reposicaoEm: px?.reposicaoEm, amazon: online, ofertasLocais: locais, melhor };
       });
       const comPreco = itens.filter((i) => i.melhor);
       etapas.push({ etapa: 'quanto custa', status: comPreco.length ? (comPreco.length === itens.length ? 'ok' : 'parcial') : 'sem_dados', resultado: `${comPreco.length} de ${itens.length} com preço${comPreco.length < itens.length ? '; sem preço: ' + itens.filter((i) => !i.melhor).map((i) => i.nome).join(', ') : ''}` });
       const porLoja = new Map();
-      for (const i of itens) for (const o of i.ofertasLocais) { const l = porLoja.get(o.loja) || { loja: o.loja, itens: [], total: 0 }; if (!l.itens.some((x) => x.nome === i.nome)) { l.itens.push({ nome: i.nome, preco: o.preco }); l.total = Math.round((l.total + o.preco) * 100) / 100; } porLoja.set(o.loja, l); }
+      for (const i of itens) for (const o of i.ofertasLocais) { const l = porLoja.get(o.loja) || { loja: o.loja, itens: [], total: 0 }; if (!l.itens.some((x) => x.nome === i.nome)) { l.itens.push({ nome: i.nome, preco: o.preco, qtd: o.qtd, subtotal: o.subtotal }); l.total = Math.round((l.total + o.subtotal) * 100) / 100; } porLoja.set(o.loja, l); }
       const mercados = [...porLoja.values()].map((l) => ({ ...l, cobre: `${l.itens.length} de ${itens.length}`, faltam: itens.filter((i) => !l.itens.some((x) => x.nome === i.nome)).map((i) => i.nome) }))
         .sort((a, b) => b.itens.length - a.itens.length || a.total - b.total);
-      const melhorTotal = Math.round(comPreco.reduce((a, i) => a + i.melhor.preco, 0) * 100) / 100;
-      etapas.push({ etapa: 'qual mercado compensa', status: mercados.length ? 'ok' : 'sem_dados', resultado: mercados.length ? `${mercados[0].loja} cobre ${mercados[0].cobre} por R$ ${mercados[0].total.toFixed(2)}; comprando cada item onde é mais barato: R$ ${melhorTotal.toFixed(2)}` : 'nenhum folheto vigente cobre esses itens' });
+      const melhorTotal = comPreco.length ? comPreco.reduce((a, i) => a + cent(i.melhor.subtotal), 0) / 100 : null;
+      const parcial = comPreco.length < itens.length || comPreco.some((i) => i.melhor.frete == null);
+      const custo = melhorTotal == null ? 'sem cotação' : (parcial ? 'subtotal parcial (faltam preços ou frete)' : 'total estimado') + ' R$ ' + melhorTotal.toFixed(2);
+      etapas.push({ etapa: 'qual mercado compensa', status: !comPreco.length ? 'sem_dados' : parcial ? 'parcial' : 'ok', resultado: (mercados.length ? mercados[0].loja + ' cobre ' + mercados[0].cobre + '; ' : '') + custo });
       const fin = situacao();
       const livreM = fin.metricas && fin.metricas.saldo_livre;
-      etapas.push({ etapa: 'cabe no mês', status: livreM && livreM.status === 'ok' ? 'ok' : 'sem_dados', resultado: livreM && livreM.status === 'ok' ? `sobra R$ ${livreM.valor.toFixed(2)} no mês; a cesta mais barata custa R$ ${melhorTotal.toFixed(2)}${comPreco.length < itens.length ? ' (sem os itens sem preço)' : ''}` : 'saldo livre indisponível: ' + ((livreM && livreM.motivo) || 'sem dados') });
-      return { etapas, itens, chegando, mercados, totalMaisBarato: melhorTotal, nota: 'preço de folheto vale na validade dele; Amazon é preço lido, sem frete garantido. Nada foi comprado.' };
+      const temSaldo = livreM?.status === 'ok';
+      etapas.push({ etapa: 'cabe no mês', status: !temSaldo || melhorTotal == null ? 'sem_dados' : parcial ? 'parcial' : 'ok',
+        resultado: temSaldo ? 'saldo livre R$ ' + livreM.valor.toFixed(2) + '; ' + custo + (parcial ? ', sem confirmar se cabe' : melhorTotal <= livreM.valor ? ', cabe' : ', excede o saldo') : 'saldo livre indisponível: ' + (livreM?.motivo || 'sem dados') });
+      return { etapas, itens, chegando, mercados, parcial, totalMaisBarato: melhorTotal, nota: 'preço de folheto vale na validade dele; Amazon é preço lido, sem frete garantido. Nada foi comprado.' };
     },
     /** R30: "até o próximo pagamento" → até a véspera da próxima entrada de salário/pagamento prevista. */
     resolverPeriodo: (periodo) => {

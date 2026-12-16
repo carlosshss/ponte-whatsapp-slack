@@ -89,3 +89,17 @@ test('R31: "Acompanha o preço do café do meu estoque" → "Para de acompanhar 
   assert.match(await t.pedir('Para de acompanhar ele.'), /Parei de acompanhar o preço de Café Melitta 500g/);
   assert.equal(t.prog.listar().length, 0);
 });
+
+test('R31: falha durante reenvio mantém a fila persistida até confirmação', async () => {
+  const estado = {};
+  let ok = false;
+  const criar = () => require('./proatividade').criarProatividade({ estado, cfg: { janelaProativa: '0-24' },
+    avisar: async () => { if (ok) assert.ok(estado.proatividade.adiados.length); return ok; } });
+  const a = criar();
+  for (const fim of ['a', 'b']) await a.alertar({ categoria: 'teste', texto: 'x'.repeat(130) + fim, comDescarte: false });
+  await a.tique();
+  assert.equal(estado.proatividade.adiados.length, 2);
+  ok = true;
+  await criar().tique();
+  assert.equal(estado.proatividade.adiados.length, 0);
+});

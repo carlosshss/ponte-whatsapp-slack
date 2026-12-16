@@ -50,7 +50,7 @@ test('R30: "Só de janeiro" refiltra o assunto anterior sem repetir (e-mails do 
   // "agora só do Itaú" troca o remetente, mantém o resto; não vira "hoje"
   const p3 = P.planejarPorRegras('agora só do itau', { anterior: p2, temAnterior: true, agora: ag });
   assert.equal(p3.filtros.remetente, 'itau');
-  assert.equal(p3.periodo, null, 'janeiro passou: período herdado vencido não vale');
+  assert.deepEqual(p3.periodo, p2.periodo, 'refino explícito conserva janeiro mesmo no passado');
   // "só o que está vencido" nas contas
   const pc = P.planejarPorRegras('só o que está vencido', { anterior: { tipo: 'consultar', fontes: ['contas'] }, temAnterior: true, agora: ag });
   assert.deepEqual([pc.fontes, pc.filtros.situacao], [['contas'], 'vencido']);
@@ -112,4 +112,17 @@ test('R30: fontes parciais → o contexto diz exatamente o que faltou e o que ve
   assert.match(txt, /FONTE ESTOQUE/);
   assert.match(txt, /INDISPONÍVEIS.*precos \(a Amazon pediu verificação\).*cesta \(sem dados\)/);
   assert.equal(r.estados.precos.estado, 'erro');
+});
+
+test('R30: contas vencidas combinam período, banco, pagamento e duplicatas', async () => {
+  const x = { nome: 'Itaú', data: '2025-11-10', valor: 5 };
+  const contas = () => ({ doPainel: () => ({ mes: '2025-11', atrasadas: [x, { ...x, data: '2025-10-31' }],
+    aPagar: [x, { ...x, nome: 'Outro' }, { ...x, pago: true, valor: 8 }], aReceber: [x] }) });
+  const agora = () => Date.parse('2025-12-15T15:00:00Z');
+  const p = P.planejarPorRegras('Quais contas vencidas de novembro?', { agora: agora() });
+  assert.equal(p.filtros.situacao, 'vencido');
+  const r = await F.criarFontes({ estado: {}, contas, agora }).contas({ periodo: { de: '2025-11-01', ate: '2025-11-30' }, filtros: { ...p.filtros, termo: 'itau' } });
+  assert.deepEqual(r.aPagar, [x]);
+  assert.deepEqual(r.aReceber, []);
+  assert.equal(r.totais.aPagar, 5);
 });

@@ -1644,6 +1644,11 @@ function criarAgente(d) {
       // R28: "a segunda", "essa", "por que ela?" resolvidos contra a resposta ENTREGUE, sem depender da IA adivinhar
       const ref = conversaDoPedido.referencia(pedido);
       if (ref) tarefa.registrar('referencia', { tipo: ref.tipo, n: ref.n || null });
+      if (ref?.tipo === 'ordinal' && !ref.n && ref.motivo) {
+        tarefa.iniciarEntrega();
+        await responder(ref.motivo);
+        return { situacao: 'encerrado' };
+      }
       const linhaRef = ref ? (ref.texto ? `\nREFERÊNCIA RESOLVIDA: "${pedido}" se refere a ${ref.tipo === 'ordinal' ? `o item ${ref.n} da sua última lista` : 'o item que você destacou na última resposta'}: ${ref.texto}\nResponda sobre ESTE item.` : `\nREFERÊNCIA: o dono citou o item ${ref.n}, mas ${ref.motivo}. Diga isso e mostre as opções que existem.`) : '';
       try { resp = await iaRoteada('explicar', `PERGUNTA ATUAL DO DONO: ${pedido}${linhaRef}\n\n${continuidade}`,
         `${require('./catalogo-comandos').GUIA_RESPOSTA}\nVocê é o assistente pessoal do dono continuando a MESMA conversa. A pergunta atual se refere ao que foi dito acima (pronomes como "isso", "essa", "a primeira", "a outra" apontam para itens da sua última resposta). Responda SOMENTE a pergunta atual, de forma natural e curta, explicando o raciocínio com os dados já apresentados. Não refaça o relatório, não repita a lista inteira e não diga que não tem a resposta anterior: ela está acima. Se faltar um dado que não está acima, diga qual falta. Nunca invente números. Se o dono pergunta por que você decidiu algo, explique o critério com os dados que sustentaram aquela decisão (a análise vigente e a hora em que foi lida); se sabe que algo mudou depois, diga o que mudou em vez de trocar a conclusão em silêncio.${personalizacao()}`,
@@ -1657,7 +1662,10 @@ function criarAgente(d) {
       // R20: pergunta direta de saldo livre → cálculo determinístico do painel, sem IA
       tarefa.iniciarAcao(); tarefa.iniciarEntrega();
       const sF = d.situacaoFinanceira();
-      const texto = require('./financeiro-assistente').textoCurto(sF);
+      const FA = require('./financeiro-assistente');
+      const texto = /\bem conta(?: corrente)?\b/i.test(pedido) && Number.isFinite(sF.disponivel?.emConta)
+        ? 'Saldo em conta corrente, sem reservas: ' + FA.brl(sF.disponivel.emConta) + '.'
+        : FA.textoCurto(sF);
       lembrarTroca(await responder(texto), { analise: { resumo: 'FINANÇAS (painel): ' + JSON.stringify(sF), resposta: texto, plano: { tipo: 'consultar', fontes: ['financas'], periodo: null, via: plano.via } } });
       return { situacao: 'encerrado' };
     }
@@ -1670,10 +1678,20 @@ function criarAgente(d) {
       const tAn = Date.now();
       // R30: período que depende de dado ("até o próximo pagamento") é resolvido antes de ler as fontes
       if (plano.periodo && plano.periodo.ateEvento && typeof fontes.resolverPeriodo === 'function') { try { plano.periodo = fontes.resolverPeriodo(plano.periodo); } catch { /* fica a janela padrão */ } }
-      const consulta = await S.consultarFontes(alvo, plano.atualizar ? 130000 : 20000, { periodo: plano.periodo || null, atualizar: !!plano.atualizar, filtros: plano.filtros || {}, ordenacao: plano.ordenacao || null });
+      if (plano.fimEmails) {
+        tarefa.iniciarEntrega();
+        await responder('Não tenho outra página dessa consulta de e-mails. Peça uma nova busca para atualizar.');
+        return { situacao: 'encerrado' };
+      }
+      const consulta = await S.consultarFontes(alvo, plano.atualizar ? 130000 : 20000, { periodo: plano.periodo || null, atualizar: !!plano.atualizar, filtros: plano.filtros || {}, ordenacao: plano.ordenacao || null, pagina: plano.pagina, sinal: tarefa.sinal });
       tarefa.registrar('fontes', consulta.estados || {});
       registrarConsultaCentral(plano, consulta.estados || {}, Date.now() - tAn);
       const refC = plano.herdado || COMPLEMENTO_REF.test(pedido) ? conversaDoPedido.referencia(pedido) : null;
+      if (refC?.tipo === 'ordinal' && !refC.n && refC.motivo) {
+        tarefa.iniciarEntrega();
+        await responder(refC.motivo);
+        return { situacao: 'encerrado' };
+      }
       const contextoS = S.consolidar(pedido + (refC && refC.texto ? `\n(REFERÊNCIA RESOLVIDA: "${pedido}" aponta para ${refC.tipo === 'ordinal' ? 'o item ' + refC.n + ' da última lista' : 'o item destacado na última resposta'}: ${refC.texto})` : ''), consulta, {
         naoAcionadas: Object.keys(fontes).filter((f) => !alvo[f] && PC.FONTES.includes(f)),
         anterior: conversaDoPedido.continuidade(6, { semDados: true }), periodo: plano.periodo || 'hoje',
@@ -1686,7 +1704,7 @@ function criarAgente(d) {
       orcamentoIa.registrarLatencia('analise', Date.now() - tAn);
       tarefa.iniciarEntrega();
       const respostaF = S.cortesia(resposta, pedido);
-      lembrarTroca(await responder(respostaF), { analise: { resumo: contextoS, resposta: respostaF, plano: { tipo: 'consultar', fontes: Object.keys(alvo), periodo: plano.periodo || null, filtros: plano.filtros || {}, via: plano.via } } });
+      lembrarTroca(await responder(respostaF), { analise: { resumo: contextoS, resposta: respostaF, plano: { tipo: 'consultar', fontes: Object.keys(alvo), periodo: plano.periodo || null, filtros: plano.filtros || {}, proximaPagina: consulta.dados.emails?.proximaPagina || (!consulta.dados.emails && plano.pagina) || null, via: plano.via } } });
       return { situacao: 'encerrado' };
     }
     const entrada = `Agora: ${agora()}\n\nCanal: mensagem DIRETA do dono em ${canais.portaDe(canalPreferencias)}.\n` +

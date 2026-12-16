@@ -91,11 +91,15 @@ function criarGoogle({ base, log = () => {} }) {
   }
 
   // ---------- Gmail (leitura) ----------
-  async function emails(consulta, max = 10, { pagina = '' } = {}) {
-    const lista = await api(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=${max}&q=${encodeURIComponent(consulta)}${pagina ? '&pageToken=' + encodeURIComponent(pagina) : ''}`);
+  async function emails(consulta, max = 10, { pagina = '', sinal } = {}) {
+    const ler = (url) => {
+      sinal?.throwIfAborted();
+      return api(url, sinal ? { signal: AbortSignal.any([sinal, AbortSignal.timeout(30000)]) } : {});
+    };
+    const lista = await ler(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=${max}&q=${encodeURIComponent(consulta)}${pagina ? '&pageToken=' + encodeURIComponent(pagina) : ''}`);
     const saida = [];
     for (const m of lista.messages || []) {
-      const d = await api(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${m.id}?format=full`);
+      const d = await ler(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${m.id}?format=full`);
       const h = (n) => ((d.payload.headers || []).find((x) => x.name.toLowerCase() === n) || {}).value || '';
       const corpo = [], html = [], pdfs = [];
       const ir = (p) => { if (!p) return; if (/\.pdf$/i.test(p.filename || '') && p.body && p.body.attachmentId && p.body.size < 10e6) pdfs.push({ nome: p.filename, ler: async () => Buffer.from((await api(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${m.id}/attachments/${p.body.attachmentId}`)).data, 'base64url') }); else if (p.mimeType === 'text/plain' && p.body && p.body.data) corpo.push(Buffer.from(p.body.data, 'base64url').toString('utf8')); else if (p.mimeType === 'text/html' && p.body && p.body.data) html.push(Buffer.from(p.body.data, 'base64url').toString('utf8')); (p.parts || []).forEach(ir); };

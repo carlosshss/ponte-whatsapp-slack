@@ -220,3 +220,18 @@ test('R27: atalho do saldo e planejador dão o MESMO número; atalho não respon
     assert.match(ditas.at(-1), /Sobram/);
   } finally { fs.rmSync(pasta, { recursive: true, force: true }); }
 });
+
+test('R27: mais e-mails mantém a busca entregue e não envia cursor ao modelo', async () => {
+  const c = require('./conversa-avisos').criarConversaAvisos().para('avisos');
+  const periodo = { de: '2025-11-01', ate: '2025-11-30' };
+  c.guardarAnalise('resultado', 'Dez mensagens', [], { tipo: 'consultar', fontes: ['emails'], filtros: { remetente: 'nubank' }, periodo, proximaPagina: 'CURSOR_B' });
+  const p = P.planejarPorRegras('mais e-mails', { anterior: c.lerAnalise().plano, temAnterior: true });
+  assert.equal(p.pagina, 'CURSOR_B');
+  assert.deepEqual(p.periodo, periodo);
+  let pagina;
+  const google = () => ({ configurado: () => true, emails: async (q, n, op) => { assert.match(q, /from:nubank/); pagina = op.pagina; return []; } });
+  await F.criarFontes({ estado: {}, google }).emails(p);
+  assert.equal(pagina, 'CURSOR_B');
+  assert.doesNotMatch(S.compactar({ itens: [], proximaPagina: 'CURSOR_B' }), /CURSOR_B/);
+  assert.equal(P.planejarPorRegras('próxima página', { anterior: p, temAnterior: true }).fimEmails, true);
+});
