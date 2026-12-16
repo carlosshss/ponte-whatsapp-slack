@@ -610,7 +610,11 @@ Limitações que continuam:
   segunda a domingo (a agenda olha de hoje em diante). O atalho do saldo só vale sem período passado,
   sem filtro e sem outro assunto. `consultarFontes` cancela a fonte no prazo (`sinal`) e devolve o
   estado de cada uma (ok, vazio, nao_configurada, tempo_esgotado, erro…). Ver `tarefas/T-0262.md`.
+- **R28 (memória da conversa)**: a resposta entregue guarda a lista e o item em destaque;
+  `conversa.referencia()` resolve "a segunda", "o último", "item 13" e "essa" antes da IA, e o prompt
+  leva a "REFERÊNCIA RESOLVIDA". Resposta não entregue fica em `falhas` (a IA é avisada de que o dono
+  não a viu). Resposta da ponte guardada até 8.000 caracteres. Ver `tarefas/T-0263.md`.
 
-Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`, `teste-r26-matriz.js`, `teste-r27-regressoes.js`.
+Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`, `teste-r26-matriz.js`, `teste-r27-regressoes.js`, `teste-r28-memoria.js`.
 Fora do Termux, rode a suíte com `TZ=America/Sao_Paulo` (os testes antigos da proatividade usam o
 horário local).
