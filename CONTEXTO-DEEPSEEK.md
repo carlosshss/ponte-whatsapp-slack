@@ -618,7 +618,11 @@ Limitações que continuam:
   reservas, livre, compromissos, fatura atual, fechadas, próxima fatura, parcelas futuras, contas
   previstas, a receber), cada uma com definição, fonte no contas.js e snapshot; o balcão responde com
   ele. A fatura vale o total do banco (compras listadas são detalhe). Ver `tarefas/T-0264.md`.
+- **R30 (pedidos complexos)**: fonte `cesta` em etapas (falta → custa → mercado → cabe no mês); plano
+  com `intencao`, `ordenacao` e `refino` ("só de janeiro", "só o que está vencido", "agora só do
+  Itaú"); "até sexta" é intervalo; "até o próximo pagamento" resolve pela próxima entrada de salário
+  (`fontes.resolverPeriodo`). Ver `tarefas/T-0265.md`.
 
-Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`, `teste-r26-matriz.js`, `teste-r27-regressoes.js`, `teste-r28-memoria.js`, `teste-r29-financas.js`.
+Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`, `teste-r26-matriz.js`, `teste-r27-regressoes.js`, `teste-r28-memoria.js`, `teste-r29-financas.js`, `teste-r30-complexos.js`.
 Fora do Termux, rode a suíte com `TZ=America/Sao_Paulo` (os testes antigos da proatividade usam o
 horário local).

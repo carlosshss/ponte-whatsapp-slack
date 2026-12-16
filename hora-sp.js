@@ -94,6 +94,8 @@ function periodoDoTexto(texto, agora = Date.now()) {
   const t = norm(texto), hoje = dia(agora), m = mes(agora), sem = partes(agora).semana;
   const P = (de, ate, rotulo, tipo) => ({ de, ate, rotulo, tipo });
   let r;
+  // R30: "até o próximo pagamento/salário": o fim depende das contas (fontes.resolverPeriodo)
+  if (/\b(?:ate|antes)\s+(?:o |do )?(?:proximo )?(?:pagamento|salario)\b|\bno proximo pagamento\b/.test(t)) return { ...P(hoje, somarDias(hoje, 30), 'até o próximo pagamento', 'intervalo'), ateEvento: 'pagamento' };
   if (/\bdepois de amanha\b/.test(t)) { const d = somarDias(hoje, 2); return P(d, d, 'depois de amanhã', 'dia'); }
   if (/\bamanha\b/.test(t)) { const d = somarDias(hoje, 1); return P(d, d, 'amanhã', 'dia'); }
   if (/\bontem\b/.test(t)) { const d = somarDias(hoje, -1); return P(d, d, 'ontem', 'dia'); }
@@ -107,14 +109,19 @@ function periodoDoTexto(texto, agora = Date.now()) {
   // "Marco" (nome, com maiúscula e sem ç) não é março: "mensagem do Marco?"
   if ((r = t.match(new RegExp(`\\b(?:em |de |no mes de )?(${NOMES_MES.join('|')})\\b`))) && !(r[1] === 'marco' && /\bMarco\b/.test(String(texto)))) {
     const i = NOMES_MES.indexOf(r[1]) + 1, ano = +m.slice(0, 4), alvo = `${i <= +m.slice(5) - 6 ? ano + 1 : ano}-${z(i)}`;
-    return P(`${alvo}-01`, ultimoDiaDoMes(alvo), NOMES_MES[i - 1].replace('marco', 'março'), 'mes');
+    // R30: o mês dito pelo nome escolhe o PRÓXIMO; `anterior` é o mesmo mês no passado (para fonte que só olha para trás: e-mails, gastos)
+    const ant = alvo > m ? `${+alvo.slice(0, 4) - 1}-${alvo.slice(5)}` : alvo;
+    return { ...P(`${alvo}-01`, ultimoDiaDoMes(alvo), NOMES_MES[i - 1].replace('marco', 'março'), 'mes'), nomeMes: true, anterior: { de: `${ant}-01`, ate: ultimoDiaDoMes(ant) } };
   }
   if (/\b(?:este|esse|neste|nesse) mes\b|\bdo mes\b|\bno mes\b/.test(t)) return P(`${m}-01`, ultimoDiaDoMes(m), 'este mês', 'mes');
   // "a segunda" sozinho é ordinal ("e a segunda?"), não dia da semana: exige "na/no/até…" ou "-feira".
   if ((r = t.match(new RegExp(`\\b(?:(?:na|no|nesta|neste|ate|proxima|proximo)\\s+(${NOMES_SEMANA.join('|')})|(segunda|terca|quarta|quinta|sexta)[- ]feira|(domingo|sabado))\\b`)))) {
     r[1] = r[1] || r[2] || r[3];
     const alvo = NOMES_SEMANA.indexOf(r[1]); const d = somarDias(hoje, ((alvo - sem + 7) % 7) || 7);
-    return P(d, d, r[1].replace('terca', 'terça').replace('sabado', 'sábado'), 'dia');
+    const nome = r[1].replace('terca', 'terça').replace('sabado', 'sábado');
+    // R30: "até sexta" é de hoje até sexta, não só a sexta
+    if (new RegExp(`\\bate\\s+(?:a |o )?${r[1]}`).test(t)) return P(hoje, d, 'até ' + nome, 'intervalo');
+    return P(d, d, nome, 'dia');
   }
   if ((r = t.match(/\b(?:dia )?(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/))) {
     let ano = r[3] ? +r[3] : +m.slice(0, 4); let d = `${ano}-${z(+r[2])}-${z(+r[1])}`;

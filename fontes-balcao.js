@@ -96,9 +96,16 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
       const g = (estado.extras && estado.extras.gastos) || null;
       return g ? gastosDoPeriodo(g, periodo, agora()) : null;
     },
-    contas: async ({ periodo = null } = {}) => {
+    contas: async ({ periodo = null, filtros = {} } = {}) => {
       const c = contas();
       if (!c || !c.doPainel) return null;
+      // R30: "só o que está vencido" refiltra a mesma fonte
+      if (filtros.situacao === 'vencido') {
+        const p = c.doPainel(new Date(agora())), hoje = H.dia(agora());
+        const venc = [...(p.atrasadas || []), ...(p.aPagar || []).filter((x) => x.data < hoje && !x.pago)];
+        const vistos = new Set(), lista = venc.filter((x) => { const k = [x.n, x.nome, x.data, x.valor].join('|'); if (vistos.has(k)) return false; vistos.add(k); return true; });
+        return { ...p, aPagar: lista, aReceber: [], totais: totaisContas(lista, []), filtro: 'só contas vencidas e não pagas' };
+      }
       const doMes = (d) => c.doPainel(new Date(H.inicioDoDia(d) + 12 * 3600000));
       if (!periodo) { const p = c.doPainel(new Date(agora())); return p ? { ...p, totais: totaisContas(p.aPagar, p.aReceber) } : p; }
       // R27: lê TODOS os meses da janela (antes: no máximo três a mais, sem aviso) e filtra pela janela
@@ -156,7 +163,7 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
     },
     // R27: respeita "atualiza" (relê na Amazon pelo precos-estoque) e o produto/variante pedido; cada item
     // diz se o dado é atualizado, antigo, inexistente (não achado) ou indisponível (busca falhou)
-    precos: async ({ atualizar = false, filtros = {} } = {}) => {
+    precos: async ({ atualizar = false, filtros = {}, ordenacao = null } = {}) => {
       const pe = precosEstoque();
       let releitura = null;
       if (atualizar) {
@@ -173,6 +180,9 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
       let ofertasLocais = [];
       try { ofertasLocais = require('./ofertas').ofertasParaCasa(estado, estoqueAtual(), agora()).ofertas.filter((o) => casa(o.produto || '')).map((o) => ({ loja: o.loja, produto: o.produto, preco: o.preco, unitario: o.unitario, un: o.un, validade: o.validade || null, paraEstoque: o.itens })); }
       catch (e) { log('! balcão: ofertas locais: ' + e.message); }
+      // R30: "mais barata por quilo/litro" ordena pelo preço por unidade (só compara a mesma unidade)
+      if (ordenacao === 'unitario') ofertasLocais.sort((a, b) => (a.unitario == null) - (b.unitario == null) || String(a.un).localeCompare(String(b.un)) || (a.unitario || 0) - (b.unitario || 0));
+      else if (ordenacao === 'preco') ofertasLocais.sort((a, b) => a.preco - b.preco);
       if (!pe && !ofertasLocais.length) return null;
       return { lista, ofertasLocais, ...(filtros.produto ? { produto: filtros.produto, achado: lista.length > 0 || ofertasLocais.length > 0 } : {}), ...(releitura ? { releitura } : {}),
         nota: 'lista = preços da Amazon dos itens da Casa; ofertasLocais = folhetos dos mercados. "antigo" = lido há mais de 3 dias' };
@@ -195,6 +205,55 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
         trecho: String(m.texto || '').replace(/\s+/g, ' ').trim().slice(0, 700), anexos: (m.pdfs || []).map((x) => x.nome) }));
       return { consulta, filtros, periodo: periodo ? periodo.rotulo : 'últimos 14 dias', itens, quantidade: itens.length,
         maisPaginas: !!(lista && lista.proximaPagina), ...(lista && lista.proximaPagina ? { proximaPagina: lista.proximaPagina } : {}), lidoEm: H.legivel(agora()) };
+    },
+    // R30: pedido encadeado "veja o que falta, quanto custaria e qual mercado compensa" — etapas
+    // dependentes, cada uma com o próprio estado: 1) o que falta (estoque), 2) quanto custa (Amazon +
+    // folhetos), 3) cesta por mercado (cobertura e total), 4) comparação com o que sobra no mês.
+    // Etapa sem dado diz o motivo e as seguintes seguem com o que houver. Nada é comprado.
+    cesta: async () => {
+      const etapas = [];
+      const est = estoqueAtual();
+      const faltando = (est || []).filter((i) => ['acabou', 'acabando', 'pouco'].includes(i.estado));
+      etapas.push({ etapa: 'o que falta', status: est.length ? 'ok' : 'sem_dados', resultado: faltando.length ? `${faltando.length} item(ns): ${faltando.map((i) => i.nome).join(', ')}` : est.length ? 'nada faltando' : 'estoque vazio ou não lido' });
+      if (!faltando.length) return { etapas, itens: [], mercados: [], nota: 'sem itens faltando, não há cesta para montar' };
+      const pe = precosEstoque();
+      const amazon = new Map((pe ? pe.painel() : []).map((i) => [require('./util').chaveProduto(i.nome), i]));
+      let ofertas = [];
+      try { ofertas = require('./ofertas').ofertasParaCasa(estado, est, agora()).ofertas.filter((o) => o.itens && o.itens.length); }
+      catch (e) { log('! balcão: cesta/ofertas: ' + e.message); }
+      const itens = faltando.map((i) => {
+        const k = require('./util').chaveProduto(i.nome), a = amazon.get(k);
+        const locais = ofertas.filter((o) => o.itens.includes(i.nome)).map((o) => ({ loja: o.loja, produto: o.produto, preco: o.preco, unitario: o.unitario ?? null, un: o.un ?? null, validade: o.validade || null }))
+          .sort((x, y) => (x.unitario != null && y.unitario != null && x.un === y.un ? x.unitario - y.unitario : x.preco - y.preco));
+        return { nome: i.nome, estado: i.estado, amazon: a && a.preco != null ? { preco: a.preco, lidoEm: a.quando ? H.legivel(a.quando) : null } : null, ofertasLocais: locais, melhor: locais[0] || (a && a.preco != null ? { loja: 'Amazon', preco: a.preco } : null) };
+      });
+      const comPreco = itens.filter((i) => i.melhor);
+      etapas.push({ etapa: 'quanto custa', status: comPreco.length ? (comPreco.length === itens.length ? 'ok' : 'parcial') : 'sem_dados', resultado: `${comPreco.length} de ${itens.length} com preço${comPreco.length < itens.length ? '; sem preço: ' + itens.filter((i) => !i.melhor).map((i) => i.nome).join(', ') : ''}` });
+      const porLoja = new Map();
+      for (const i of itens) for (const o of i.ofertasLocais) { const l = porLoja.get(o.loja) || { loja: o.loja, itens: [], total: 0 }; if (!l.itens.some((x) => x.nome === i.nome)) { l.itens.push({ nome: i.nome, preco: o.preco }); l.total = Math.round((l.total + o.preco) * 100) / 100; } porLoja.set(o.loja, l); }
+      const mercados = [...porLoja.values()].map((l) => ({ ...l, cobre: `${l.itens.length} de ${itens.length}`, faltam: itens.filter((i) => !l.itens.some((x) => x.nome === i.nome)).map((i) => i.nome) }))
+        .sort((a, b) => b.itens.length - a.itens.length || a.total - b.total);
+      const melhorTotal = Math.round(comPreco.reduce((a, i) => a + i.melhor.preco, 0) * 100) / 100;
+      etapas.push({ etapa: 'qual mercado compensa', status: mercados.length ? 'ok' : 'sem_dados', resultado: mercados.length ? `${mercados[0].loja} cobre ${mercados[0].cobre} por R$ ${mercados[0].total.toFixed(2)}; comprando cada item onde é mais barato: R$ ${melhorTotal.toFixed(2)}` : 'nenhum folheto vigente cobre esses itens' });
+      const fin = situacao();
+      const livreM = fin.metricas && fin.metricas.saldo_livre;
+      etapas.push({ etapa: 'cabe no mês', status: livreM && livreM.status === 'ok' ? 'ok' : 'sem_dados', resultado: livreM && livreM.status === 'ok' ? `sobra R$ ${livreM.valor.toFixed(2)} no mês; a cesta mais barata custa R$ ${melhorTotal.toFixed(2)}${comPreco.length < itens.length ? ' (sem os itens sem preço)' : ''}` : 'saldo livre indisponível: ' + ((livreM && livreM.motivo) || 'sem dados') });
+      return { etapas, itens, mercados, totalMaisBarato: melhorTotal, nota: 'preço de folheto vale na validade dele; Amazon é preço lido, sem frete garantido. Nada foi comprado.' };
+    },
+    /** R30: "até o próximo pagamento" → até a véspera da próxima entrada de salário/pagamento prevista. */
+    resolverPeriodo: (periodo) => {
+      if (!periodo || periodo.ateEvento !== 'pagamento') return periodo;
+      const c = contas(), hoje = H.dia(agora());
+      let data = null;
+      try {
+        for (let m = H.mes(agora()), i = 0; i < 3 && !data; i += 1, m = H.somarMeses(m, 1)) {
+          const p = c && c.doPainel ? c.doPainel(new Date(H.inicioDoDia(`${m}-15`))) : null;
+          const x = ((p && p.aReceber) || []).filter((r) => r.data > hoje && /sal[aá]rio|pagamento|pro.?labore|holerite/i.test(r.nome || '')).sort((a, b) => (a.data < b.data ? -1 : 1))[0];
+          if (x) data = x.data;
+        }
+      } catch { data = null; }
+      return data ? { ...periodo, ate: H.somarDias(data, -1), rotulo: `até o próximo pagamento (${H.diaBR(data)})` }
+        : { ...periodo, ate: H.somarDias(hoje, 30), rotulo: 'próximos 30 dias (não achei o próximo pagamento previsto)' };
     },
     acompanhamentos: async () => { const p = proatividade(); return p ? p.listar() : null; },
     // pendências de todos os módulos numa lista única, já priorizada por consequência
