@@ -2637,6 +2637,8 @@ async function iniciarSlack() {
     gruposAvisos: () => (avisos && avisos.grupos ? avisos.grupos() : []),
   });
   rotinas.incluir('ofertas', { nome: 'Ofertas', intervalo: 600000, disponivel: () => waPronto, executar: () => ofertas.tique() });
+  rotinas.incluir('ofertas-apps', { nome: 'Ofertas dos apps de mercado', intervalo: 6 * 3600000, atraso: 20 * 60000,
+    executar: () => ofertas.lerDosApps(require('./marketplaces/apps-celular').criarAppsCelular({ log })) });
   setTimeout(() => { if (waPronto) ofertas.tique().catch(() => {}); }, 120000);
   // Fort: o encarte é link (não tem grupo). Abre no Chromium, tira print e o OCR lê os preços.
   lerFort = async () => {

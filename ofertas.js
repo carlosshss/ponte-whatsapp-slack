@@ -329,7 +329,22 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
   /** Grupo de mercado pelo nome do grupo ou pelo nome da comunidade a que ele pertence. */
   const ehMercado = (nome, comunidade = '') => !!lojaDoGrupo(nome) || (!!comunidade && !!lojaDoGrupo(comunidade));
 
-  return { tique, comando, historico, lista, extrairOfertas, ehMercado, lojaDoContato, contatosDeMercado, aprenderContato, lerOcr, registrarLote };
+  /** Lê ofertas nos APPS dos mercados (encarte/jornal + exclusivas) e joga no mesmo histórico. */
+  async function lerDosApps(apps) {
+    if (!apps) return { novos: 0, lojas: [] };
+    const nomes = { brasilAtacadista: 'Brasil Atacadista', fort: 'Fort Atacadista', catarinao: 'Catarinão' };
+    let novos = 0; const lojas = [];
+    for (const [chave, nome] of Object.entries(nomes)) {
+      try {
+        const r = await apps.ofertasDoApp(chave);
+        const itens = (r.ofertas || []).map((o) => ({ produto: o.produto, preco: o.preco, exclusiva: !!o.exclusiva }));
+        if (itens.length) novos += registrarLote(nome, itens) || 0;
+        lojas.push({ loja: nome, itens: itens.length });
+      } catch (e) { log('! ofertas app: ' + nome + ': ' + e.message); lojas.push({ loja: nome, itens: 0, motivo: e.message }); }
+    }
+    return { novos, lojas };
+  }
+  return { tique, comando, historico, lista, extrairOfertas, ehMercado, lojaDoContato, contatosDeMercado, aprenderContato, lerDosApps, lerOcr, registrarLote };
 }
 
 /**

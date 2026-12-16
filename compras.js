@@ -1225,8 +1225,11 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     }
     if(origem&&/^(?:otimizar carrinho|economizar no carrinho)$/.test(texto)){
       const r=otimizarCarrinho(origem);
-      return Promise.resolve(r.totalEstimado===null?'Não há custos completos e equivalentes para todos os itens. Confira as ofertas e o frete no painel.':
-        ['*Estimativa do carrinho*',...r.escolhas.slice(0,10).map(i=>'• Item '+i.id+' · '+LOJAS[i.loja].nome+' · '+dinheiro(i.total)),'Total estimado '+dinheiro(r.totalEstimado),r.nota].join('\n'));
+      return Promise.resolve(r.totalEstimado===null?'Não há ofertas equivalentes para comparar agora. Confira as ofertas e o frete no painel.':
+        ['*Estimativa do carrinho*'+(r.parcial?' (sem frete em parte das ofertas)':''),
+          ...r.escolhas.slice(0,10).map(i=>'• Item '+i.id+' · '+LOJAS[i.loja].nome+' · '+dinheiro(i.total)+(i.parcial?' (sem frete)':'')),
+          'Total estimado '+dinheiro(r.totalEstimado)+(r.faltam.length?' · itens sem oferta equivalente: '+r.faltam.length:''),
+          r.nota].join('\n'));
     }
     const amazon = interpretarAmazon(bruto);
     if (amazon && origem && nav) return (amazon.tipo === 'carrinho' ? amazonCarrinho(amazon.itens, origem) : amazonBarato(amazon.itens, origem, amazon.marcas || null)).catch(() => 'Não consegui falar com a Amazon agora. Nada foi alterado.');
