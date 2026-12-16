@@ -78,7 +78,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
       if (buscarNosApps) {
         const resultado = await buscarNosApps(alvo);
         sinal?.throwIfAborted();
-        return r;
+        return registrar(alvo, resultado, t);
       }
       const a = await buscar([alvo.nome, alvo.marca].filter(Boolean).join(' '));
       sinal?.throwIfAborted();
