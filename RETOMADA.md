@@ -22,7 +22,8 @@
 | R14 | Novas funcionalidades | Concluída | (ver git log) |
 | R15 | Revisão e consolidação | Concluída | (ver git log) |
 | R16 | Complementos (Amazon pelo app) + pendências de homologação registradas | Concluída (o que é código) | (ver git log) |
-| R17 | Informações novas visíveis na Casa (economia, validade, recorrência) | Concluída | (ver git log) |
+| R17 | Informações novas visíveis na Casa (economia, validade, recorrência) | Concluída | 3e8b3b2 |
+| R18 | Estoque real e previsão de consumo (roteiro R18–R30) | Concluída | (ver git log) |
 
 ## R9 — o que foi entregue (16/12/2026)
 
@@ -106,14 +107,40 @@
 - Brasil Atacadista, Fort e Catarinão: homologação dos apps e parsers das telas (R6/R16).
 - Contratos DOM por loja para sincronização/edição de carrinho (seletores) — dependem de acesso real.
 
+## Fase atual: roteiro R18–R30 (PDF do dono, 16/12/2026)
+
+Mandante: tarefas/T-0235-roteiro-R18-R30.md (extraído do PDF Roteiro_MiMo_Casa_R18_R30).
+Limites: NUNCA compra em conta real; NUNCA mensagem real a alguém. Regressão ampla nos marcos
+R22, R27 e R30. Contrato de evidência por rodada: commit, módulos, testes, totais, exemplos e
+status na fila. Roteiro em ~/roteiro-r18-r30.txt no S20 (cópia extraída do PDF).
+
 ## Próxima tarefa
 
-R17 (autonomia, quando houver nova sessão): mostrar validade, economia, plano do mês e
-recorrências nas telas da Casa (os dados já existem em dados()/hoje()); orçamento doméstico por
-categoria ligado às contas; sugestão de substituição quando o item está caro; lista por
-estabelecimento com histórico de preços. Depende de homologação (registrar e seguir em frente):
-app da Amazon para pedidos, parsers dos mercados locais, seletores de carrinho por loja e
-conferência do kWh numa fatura Celesc real — ver tarefas/T-0235-consolidacao.md.
+R19 — Economia e histórico confiável de preços: evento imutável de preço (produto, variante,
+qtd, unidade, loja, preço, tipo, data, origem, pedido/item, componentes de custo) com ID
+idempotente e migração; custo unitário pela quantidade líquida; frete/taxa/cupom/desconto/
+cashback/estorno separados; janelas reais de 7/30/90 dias; mediana correta (par) com tamanho de
+amostra; anunciado x pago; economia/sobrecusto contra referência rastreável; histórico
+consultável sem cortes arbitrários. Aceite: mediana de 10,20,30,40 = 25; pedido repetido não
+aumenta totais; R$/kg e R$/L na comparação.
+
+## R18 — o que foi entregue (16/12/2026)
+
+- unidades.js: unidades canônicas (g/ml/un; kg/l/cx/pacote normalizam), conversão e
+  arredondamento de embalagem.
+- estoque-ledger.js: livro de eventos do estoque (recebimento, consumo, ajuste, perda,
+  vencimento, reserva) com recebimento idempotente por entrega+item e correção de quantidade;
+  saldos por item (física, reservada, perdida, vencida, em trânsito, disponível).
+- consumo-previsao.js: taxa por eventos datados/quantificados com janela configurável, amostra
+  e intervalo (metades da janela); projeção de ruptura dia a dia considerando chegadas só na
+  ETA (dias sem estoque, faltante, incerto quando sem ETA); sugestão com arredondamento de
+  embalagem e itens zerados sem histórico entram com estimativa indisponível + motivo.
+- compras.js: pedidoRecebido passa pelo ledger (idempotente); textoDuracao mostra itens sem
+  estimativa com o motivo. precos-estoque: previsao com chegadas/ETA; plano mensal inclui
+  zerados sem estimativa. extras.js: consumo vira evento no ledger.
+- Aceites verificados em teste-casa.js: ruptura antes da entrega sinalizada (2 un, 1/dia,
+  5 chegando em 4 dias); entrega repetida não duplica e correção aplica diferença; itens sem
+  consumo/ETA continuam na lista com causa.
 
 ## Comandos para retomar
 
