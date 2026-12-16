@@ -2375,8 +2375,8 @@ function equipamentosDaCasa(d) {
   });
   return secao('equipamentos', 'Equipamentos e manutenção',
     el('p', { class: 'suave' }, 'Cadastro dos equipamentos da casa: garantia, manutenção preventiva e histórico. Nada é comprado nem pago aqui.'),
-    alertas.length ? el('div', { class: 'lista' }, alertas.map((a) => el('p', { class: 'item' }, etiqueta(a.tom === 'atencao' ? 'Atenção' : 'Em dia', a.tom), ' ', a.texto))) : null,
-    eq.length ? el('div', { class: 'grade-precos casa-equipamentos' }, cartoes) : el('p', { class: 'suave' }, 'Nenhum equipamento cadastrado ainda.'),
+    alertas.length ? el('div', { class: 'lista' }, alertas.map((a) => el('p', { class: 'item' }, etiqueta(a.tom === 'atencao' ? 'Atenção' : 'Em breve', a.tom), ' ', a.texto))) : null,
+    eq.length ? el('div', { class: 'grade-precos casa-equipamentos' }, cartoes) : el('p', { class: 'suave' }, 'Nenhum equipamento cadastrado.'),
     dobra('equip-novo-dobra', 'Cadastrar equipamento', novo));
 }
 
