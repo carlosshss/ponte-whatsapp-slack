@@ -1,0 +1,185 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+<node text="" resource-id="com.amazon.mShop.android.shopping:id/chrome_action_bar_back_icon" package="com.amazon.mShop.android.shopping" content-desc="Voltar" clickable="true" bounds="[0,75][124,244]" />
+<node text="" resource-id="com.amazon.mShop.android.shopping:id/chrome_search_box" package="com.amazon.mShop.android.shopping" content-desc="Pesquisar" clickable="true" bounds="[124,75][1080,244]" />
+<node text="" resource-id="com.amazon.mShop.android.shopping:id/chrome_action_bar_search_disabled" package="com.amazon.mShop.android.shopping" content-desc="Pesquisar" clickable="false" bounds="[186,131][254,199]" />
+<node text="café 500g" resource-id="com.amazon.mShop.android.shopping:id/chrome_search_hint_view" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[277,103][922,227]" />
+<node text="" resource-id="com.amazon.mShop.android.shopping:id/chrome_camera_icon_cxi_inside" package="com.amazon.mShop.android.shopping" content-desc="scan it" clickable="true" bounds="[922,103][1046,227]" />
+<node text="" resource-id="s-all-filters-announce" package="com.amazon.mShop.android.shopping" content-desc="Ícone de todos os filtros" clickable="true" bounds="[90,398][163,472]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Filtro Prime, Não selecionado" clickable="true" bounds="[244,387][483,474]" />
+<node text="Resultados" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[0,525][261,598]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Mais semelhantes" clickable="true" bounds="[45,1253][137,1349]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Coração para salvar um produto em sua lista" clickable="true" bounds="[11,539][455,1366]" />
+<node text="Coração para salvar um produto em sua lista" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[326,1253][424,1349]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Ver informações patrocinadas ou deixar feedback sobre o anúncio" clickable="true" bounds="[464,562][1037,646]" />
+<node text="Ver informações patrocinadas ou deixar feedback sobre o anúncio" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[464,576][635,618]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Anúncio patrocinado – 3 Corações café estrada real Torrado e Moído Premium 500g vácuo kit com 03 unidades" clickable="true" bounds="[464,643][1037,761]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Anúncio patrocinado – 3 Corações café estrada real Torrado e Moído Premium 500g vácuo kit com 03 unidades" clickable="true" bounds="[464,643][1037,761]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Anúncio patrocinado – 3 Corações café estrada real Torrado e Moído Premium 500g vácuo kit com 03 unidades" clickable="false" bounds="[464,643][1037,761]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Pacote" clickable="true" bounds="[464,756][1037,820]" />
+<node text="Pacote" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,756][579,820]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="4,7 de 5 estrelas 40 classificações" clickable="true" bounds="[464,826][1037,877]" />
+<node text="4,7 de 5 estrelas" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[517,832][689,868]" />
+<node text="(40)" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[694,829][759,874]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="R$ 121,50 R$ 127,90" clickable="true" bounds="[464,882][855,961]" />
+<node text="R$ 121,50" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,885][753,964]" />
+<node text="R$ 127,90" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[666,908][866,961]" />
+<node text="&#10;" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[852,910][852,955]" />
+<node text="à vista no Pix e NuPay [Débito ou Limite Adicional] " resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,958][970,1048]" />
+<node text="ou " resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[728,1003][781,1048]" />
+<node text="em até 4x de " resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[776,1003][978,1048]" />
+<node text="R$ 31,97" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,1051][604,1096]" />
+<node text=" sem juros" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[590,1048][748,1093]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Entrega GRÁTIS: qui., 24 de dez. no seu primeiro pedido" clickable="true" bounds="[464,1104][1037,1211]" />
+<node text="Entrega GRÁTIS: " resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,1121][725,1166]" />
+<node text="qui., 24 de dez." resource-id="WVCRIAFWG" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[720,1121][964,1166]" />
+<node text=" no seu primeiro pedido" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,1121][1012,1211]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Adicionar ao carrinho" clickable="true" bounds="[466,1256][1035,1343]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Mais semelhantes" clickable="true" bounds="[45,2151][137,2243]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Coração para salvar um produto em sua lista" clickable="true" bounds="[11,1391][455,2255]" />
+<node text="Coração para salvar um produto em sua lista" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[326,2148][424,2246]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Ver informações patrocinadas ou deixar feedback sobre o anúncio" clickable="true" bounds="[464,1414][1037,1498]" />
+<node text="Ver informações patrocinadas ou deixar feedback sobre o anúncio" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[464,1428][635,1467]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Anúncio patrocinado – Café Em Grãos Gourmet Torrado 500g REI DO CAFE 100% Arábica Alta Mogiana Cafeteria Tradicional de Santos" clickable="true" bounds="[464,1495][1037,1611]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Anúncio patrocinado – Café Em Grãos Gourmet Torrado 500g REI DO CAFE 100% Arábica Alta Mogiana Cafeteria Tradicional de Santos" clickable="true" bounds="[464,1495][1037,1611]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Anúncio patrocinado – Café Em Grãos Gourmet Torrado 500g REI DO CAFE 100% Arábica Alta Mogiana Cafeteria Tradicional de Santos" clickable="false" bounds="[464,1495][1037,1611]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Grão inteiro" clickable="true" bounds="[464,1608][1037,1670]" />
+<node text="Grão inteiro" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,1608][646,1670]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="4,4 de 5 estrelas 105 classificações" clickable="true" bounds="[464,1678][1037,1726]" />
+<node text="4,4 de 5 estrelas" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[517,1681][689,1718]" />
+<node text="(105)" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[694,1681][779,1726]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="R$ 62,59 R$ 65,88" clickable="true" bounds="[464,1734][795,1813]" />
+<node text="R$ 62,59" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,1737][717,1816]" />
+<node text="R$ 65,88" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[632,1757][807,1810]" />
+<node text="&#10;" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[790,1763][790,1805]" />
+<node text="à vista no Pix e NuPay [Débito ou Limite Adicional] " resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,1810][970,1900]" />
+<node text="ou " resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[728,1855][781,1900]" />
+<node text="em até 2x de " resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[776,1855][978,1900]" />
+<node text="R$ 32,94" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,1900][604,1945]" />
+<node text=" sem juros" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[590,1900][748,1945]" />
+<node text="Você paga R$ 49,41" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[480,1945][787,1990]" />
+<node text="com o cupom" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[810,1945][1015,1990]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Entrega GRÁTIS: qua., 23 de dez. no seu primeiro pedido" clickable="true" bounds="[464,1999][1037,2108]" />
+<node text="Entrega GRÁTIS: " resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,2016][725,2061]" />
+<node text="qua., 23 de dez." resource-id="WVCRIAFWG" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[720,2016][973,2061]" />
+<node text=" no seu primeiro pedido" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,2016][1020,2106]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Adicionar ao carrinho" clickable="true" bounds="[466,2151][1035,2238]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Mais semelhantes" clickable="true" bounds="[45,2255][137,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Coração para salvar um produto em sua lista" clickable="true" bounds="[11,2255][455,2255]" />
+<node text="Coração para salvar um produto em sua lista" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[326,2255][424,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="3 Corações Café Torrado e Moído Tradicional, 500g vácuo" clickable="true" bounds="[464,2255][1037,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="3 Corações Café Torrado e Moído Tradicional, 500g vácuo" clickable="true" bounds="[464,2255][1037,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="3 Corações Café Torrado e Moído Tradicional, 500g vácuo" clickable="false" bounds="[464,2255][1037,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Moído" clickable="true" bounds="[464,2255][1037,2255]" />
+<node text="Moído" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,2255][573,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="4,8 de 5 estrelas 2.029 classificações Mais de 1 mil compras no mês passado" clickable="true" bounds="[464,2255][1037,2255]" />
+<node text="4,8 de 5 estrelas" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[517,2255][689,2255]" />
+<node text="(2 mil)" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[694,2255][795,2255]" />
+<node text="Mais de 1 mil compras no mês passado" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,2255][928,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="R$ 22,90 ( R$ 45,80 /kg) De: R$ 24,79" clickable="true" bounds="[464,2255][1037,2255]" />
+<node text="R$ 22,90" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,2255][717,2255]" />
+<node text="(" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[635,2255][649,2255]" />
+<node text="R$ 45,80" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[646,2255][784,2255]" />
+<node text="/kg)" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[770,2255][835,2255]" />
+<node text="De: R$ 24,79" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,2255][663,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Entrega R$ 5,93: 6 - 8 de jan." clickable="true" bounds="[464,2255][1037,2255]" />
+<node text="Entrega R$ 5,93: " resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,2255][728,2255]" />
+<node text="6 - 8 de jan." resource-id="WVCRIAFWG" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[725,2255][914,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Adicionar ao carrinho" clickable="true" bounds="[466,2255][1035,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Mais semelhantes" clickable="true" bounds="[45,2255][137,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Coração para salvar um produto em sua lista" clickable="true" bounds="[11,2255][455,2255]" />
+<node text="Coração para salvar um produto em sua lista" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[326,2255][424,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Café Tradicional Melitta Vácuo 500g" clickable="true" bounds="[464,2255][1037,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Café Tradicional Melitta Vácuo 500g" clickable="true" bounds="[464,2255][1037,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Café Tradicional Melitta Vácuo 500g" clickable="false" bounds="[464,2255][1037,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Moído" clickable="true" bounds="[464,2255][1037,2255]" />
+<node text="Moído" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,2255][573,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Opções: 2 tamanhos" clickable="true" bounds="[464,2255][829,2255]" />
+<node text="Opções:" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,2255][607,2255]" />
+<node text=" 2 tamanhos" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[604,2255][829,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="N.º 1 entre os melhores avaliados 4,9 de 5 estrelas 3.327 classificações Mais de 5 mil compras no mês passado" clickable="true" bounds="[464,2255][1037,2255]" />
+<node text="N.º 1 entre os melhores avaliados" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,2255][995,2255]" />
+<node text="4,9 de 5 estrelas" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[517,2255][689,2255]" />
+<node text="(3,3 mil)" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[694,2255][824,2255]" />
+<node text="Mais de 5 mil compras no mês passado" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,2255][928,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Nenhuma opção de compra em destaque R$ 38,50(10 ofertas de novos)" clickable="true" bounds="[464,2255][1037,2255]" />
+<node text="Nenhuma opção de compra em destaque" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,2255][945,2255]" />
+<node text="&#10;" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[604,2255][604,2255]" />
+<node text="R$ 38,50" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,2255][604,2255]" />
+<node text="(10 ofertas de novos)" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[613,2255][942,2255]" />
+<node text="" resource-id="a-autoid-6-announce" package="com.amazon.mShop.android.shopping" content-desc="Ver opções" clickable="true" bounds="[466,2255][1035,2255]" />
+<node text="Ver opções" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[652,2255][849,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Mais semelhantes" clickable="true" bounds="[45,2255][137,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Coração para salvar um produto em sua lista" clickable="true" bounds="[11,2255][455,2255]" />
+<node text="Coração para salvar um produto em sua lista" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[326,2255][424,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Café Tradicional Bom Jesus, 500g" clickable="true" bounds="[464,2255][1037,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Café Tradicional Bom Jesus, 500g" clickable="true" bounds="[464,2255][1037,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Café Tradicional Bom Jesus, 500g" clickable="false" bounds="[464,2255][1037,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Moído" clickable="true" bounds="[464,2255][1037,2255]" />
+<node text="Moído" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,2255][573,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="4,6 de 5 estrelas 20 classificações" clickable="true" bounds="[464,2255][1037,2255]" />
+<node text="4,6 de 5 estrelas" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[517,2255][689,2255]" />
+<node text="(20)" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[694,2255][759,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Nenhuma opção de compra em destaque R$ 63,50(1 nova oferta)" clickable="true" bounds="[464,2255][1037,2255]" />
+<node text="Nenhuma opção de compra em destaque" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,2255][945,2255]" />
+<node text="&#10;" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[604,2255][604,2255]" />
+<node text="R$ 63,50" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[464,2255][604,2255]" />
+<node text="(1 nova oferta)" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[613,2255][843,2255]" />
+<node text="" resource-id="a-autoid-8-announce" package="com.amazon.mShop.android.shopping" content-desc="Ver opções" clickable="true" bounds="[466,2255][1035,2255]" />
+<node text="Ver opções" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[652,2255][849,2255]" />
+<node text="Ofertas do dia" resource-id="loom-mobile-inline-slot_featuredasins-heading" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[19,2255][1060,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Ver as informações patrocinadas ou deixar comentários sobre o anúncio" clickable="true" bounds="[19,2255][241,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Coração para salvar um produto em sua lista" clickable="true" bounds="[22,2255][615,2255]" />
+<node text="Coração para salvar um produto em sua lista" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[497,2255][596,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Mais semelhantes" clickable="true" bounds="[45,2255][137,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Anúncio patrocinado – Café Moido Gourmet Torrado 250g REI DO CAFE 100% Arábica Alta Mogiana Cafeteria Tradicional de Santos" clickable="true" bounds="[45,2255][593,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Anúncio patrocinado – Café Moido Gourmet Torrado 250g REI DO CAFE 100% Arábica Alta Mogiana Cafeteria Tradicional de Santos" clickable="false" bounds="[45,2255][593,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Moído" clickable="true" bounds="[45,2255][593,2255]" />
+<node text="Moído" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[45,2255][157,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="4,5 de 5 estrelas 245 classificações Mais de 50 compras no mês passado" clickable="true" bounds="[45,2255][593,2255]" />
+<node text="4,5 de 5 estrelas" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[98,2255][270,2255]" />
+<node text="(245)" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[275,2255][360,2255]" />
+<node text="Mais de 50 compras no mês passado" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[45,2255][472,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Oferta R$ 24,89 De: R$ 29,99 Mais por Menos 5% off em 5+ itens" clickable="true" bounds="[45,2255][593,2255]" />
+<node text="Oferta" resource-id="DEAL_B0DCWTQPPW-label" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[45,2255][188,2255]" />
+<node text="R$ 24,89" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[45,2255][298,2255]" />
+<node text="De: R$ 29,99" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[45,2255][244,2255]" />
+<node text="Mais por Menos" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[61,2255][306,2255]" />
+<node text=" 5% off em 5+ itens" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[45,2255][537,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Entrega GRÁTIS: ter., 22 de dez. no seu primeiro pedido" clickable="true" bounds="[45,2255][593,2255]" />
+<node text="Entrega GRÁTIS: " resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[45,2255][306,2255]" />
+<node text="ter., 22 de dez." resource-id="WVCRIAFWG" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[303,2255][540,2255]" />
+<node text=" no seu primeiro pedido" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[45,2255][587,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Adicionar ao carrinho" clickable="true" bounds="[47,2255][593,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Coração para salvar um produto em sua lista" clickable="true" bounds="[638,2255][1080,2255]" />
+<node text="Coração para salvar um produto em sua lista" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Mais semelhantes" clickable="true" bounds="[660,2255][756,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Anúncio patrocinado – Torra Fresca 06/12/2026 - Exotico - Nanolote Especial Fermentado - Clube do Garimpo - Café Especial em Grãos 1kg 84.5 Pontos - Sitio Tijuco Preto – 100% Arábica - Sul de Minas - Torra Média – Tamanduá Bandeira" clickable="true" bounds="[660,2255][1080,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Anúncio patrocinado – Torra Fresca 06/12/2026 - Exotico - Nanolote Especial Fermentado - Clube do Garimpo - Café Especial em Grãos 1kg 84.5 Pontos - Sitio Tijuco Preto – 100% Arábica - Sul de Minas - Torra Média – Tamanduá Bandeira" clickable="false" bounds="[660,2255][1080,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Grão inteiro" clickable="true" bounds="[660,2255][1080,2255]" />
+<node text="Grão inteiro" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[660,2255][846,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="4,8 de 5 estrelas 50 classificações Mais de 100 compras no mês passado" clickable="true" bounds="[660,2255][1080,2255]" />
+<node text="4,8 de 5 estrelas" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[714,2255][888,2255]" />
+<node text="(50)" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[894,2255][956,2255]" />
+<node text="Mais de 100 compras no mês passado" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[660,2255][1080,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Oferta R$ 119,05 ( R$ 0,12 /Gramas) De: R$ 135,15 em até 3x de R$ 39,68 sem juros" clickable="true" bounds="[660,2255][1080,2255]" />
+<node text="Oferta" resource-id="DEAL_B0FT2KYQFT-label" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[660,2255][804,2255]" />
+<node text="R$ 119,05" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[660,2255][953,2255]" />
+<node text="(" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[871,2255][883,2255]" />
+<node text="R$ 0,12" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[880,2255][998,2255]" />
+<node text="/Gramas)" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[987,2255][1080,2255]" />
+<node text="De: R$ 135,15" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[660,2255][880,2255]" />
+<node text="em até 3x de " resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[660,2255][871,2255]" />
+<node text="R$ 39,68" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[866,2255][1009,2255]" />
+<node text=" sem juros" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[995,2255][1080,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Entrega GRÁTIS: dom., 27 de dez. no seu primeiro pedido" clickable="true" bounds="[660,2255][1080,2255]" />
+<node text="Entrega GRÁTIS: " resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[660,2255][922,2255]" />
+<node text="dom., 27 de dez." resource-id="WVCRIAFWG" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[919,2255][1080,2255]" />
+<node text=" no seu primeiro pedido" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[660,2255][1018,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Adicionar ao carrinho" clickable="true" bounds="[663,2255][1080,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[19,2255][1060,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="CAFÉ ORFEU" clickable="true" bounds="[19,2255][109,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="CAFÉ ORFEU" clickable="false" bounds="[19,2255][109,2255]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Torrado e Moído de cara nova" clickable="true" bounds="[177,2255][1060,2255]" />
+<node text="Torrado e Moído de cara nova" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[177,2255][807,2255]" />
+</hierarchy>

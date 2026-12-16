@@ -1,0 +1,368 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="true" bounds="[2,22][143,154]" />
+<node text="Promoções" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[143,64][360,115]" />
+<node text="" resource-id="ion-input-0" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="true" bounds="[47,132][722,258]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="true" bounds="[810,123][911,267]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="true" bounds="[916,123][1026,267]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[75,368][129,416]" />
+<node text="CATARINÃO SUPERMERCADO CENTRO" resource-id="selecao-empresa-nome" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[157,365][905,416]" />
+<node text="" resource-id="selecao-empresa-icone" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[953,368][1004,416]" />
+<node text="Em Promoção" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Indicados" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Categoria" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Etiquetas" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Favoritos" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Indicados pra você" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="32abda31a2c2314a41fd14ec69f0b9e7" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Pipoca Ki-pipoca Doce Pc 30g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,29" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="1e56c2f028f0380e8fd70f71e3fb8423" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Gelatina Neilar Framboesa Cx 20g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,29" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="1c2770d5648f6c55e18e3c2f8ecc2399" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Gelatina Neilar Abacaxi Cx 20g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,29" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="a180b1428b6b1011d7fd659ad6822f19" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Gelatina Neilar Limao Cx 20g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,29" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="c3ca322e62dba8690b89d267083afcfa" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Gelatina Neilar Cereja Cx 20g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,29" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="073d207553ff858df2b06a3dcf31f0db" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Gelatina Neilar Pessego Cx 20g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,29" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="1a2ed939c2b98870a5e1a82f69a1dcde" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Gelatina Neilar Uva Cx 20g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,29" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="eec5cf91561c5a13d1e719a05e1944f5" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Gelatina Neilar Morango Cx 30g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,29" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="63891b1e9a5f931aa01c8ab15e84da76" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Achoc. Pirakids Tp200ml" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,59" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,29" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="ef2c88b920e3c05162a611f09fe77050" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Refrig. Fruki Guarana Gf 200ml" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,69" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,49" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Destaques" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="c1d100bf6d8749a0cd8a93992c5a8828" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Refrig. Fruki Guarana Zero Gf 200ml" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,69" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,49" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="dff4a26177e57ef3d2cff76d768981ba" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Sab. Flor De Ype Suave Coco/alec. Br 85g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,59" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="85dcb7db23c904cbc291da6af8e31898" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Sab. Flor De Ype Suave Flor/dam. Br 85g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,59" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="c047cc41864a83d9c08f2fda6350a626" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Sab. Flor De Ype Suave Flor/framb Br 85g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,59" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="d1b50cdd5dbffad4263c591948a96f0f" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Sab. Flor De Ype Suave Fr/pessego Br 85g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,59" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="a91082c87807629a12fa9c7e049c8711" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Sab. Flor De Ype Suave Rosas/avel.br 85g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,59" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="a477004ac7eecae22ae378f04b32687a" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Sal Ref. Zizo Pc 1kg" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,79" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="7c9e34620deed5a44b3d84060d9c92ed" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Steak Nobre Pc 100g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,79" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="b92ad51f2c004e70fe0fd2bca96e6bbc" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Sab. Albany Hidratacao Int. Fc 85g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,89" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="1a46aa4fffd9d23a26466df16af6fee4" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Sab. Albany Hidratacao Suav. Fc 85g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,89" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="08809d6f0f36bc88e6cdb1cf2b394b1b" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Sab. Albany Homem Pc 85g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,89" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="9e3866146f7b99916b1da5272bd62524" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Sab. Albany Homem Barba Cabelo Fc 85g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,89" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="2e2ef9fe1699ec0e378e3067ab8e4f9d" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Ana Maria Gotas Chocolate Pc 35gr" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="ff685f6ce8543d1b34b459eb7d2ac568" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Bebida De Fruta Vigor Laranja Tp200ml" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="10478988a2a5eb1f2d51877a8ae560f5" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Bebida De Fruta Vigor Maca Tp 200ml" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 3,69" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="f7902ebd16bc3390d88bfacb3c1142c4" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Bebida De Fruta Vigor Maracuja Tp200ml" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 3,69" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="ec2ade6b9ff61d443e011f5ae911f3de" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Bebida De Fruta Vigor Morango Tp200ml" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 3,69" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="44a305fa6275c61300d2314cfeac5d2d" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Bebida De Fruta Vigor Uva Tp200ml" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 3,69" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="imagem_padrao" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Bisc. Ninfa Wafer Choc. Branco Pc 84g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="imagem_padrao" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Bisc. Ninfa Wafer Chocolate Pc 84g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="imagem_padrao" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Bisc. Ninfa Wafer Doce De Leite Pc 84g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="imagem_padrao" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Bisc. Ninfa Wafer Limao Pc 84g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="imagem_padrao" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Bisc. Ninfa Wafer Morango Pc 84g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="30ef1f435cf1bea08459febf0ef8533d" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Creme De Leite Terra Viva Tp 200g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 3,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="03ad68f2d72078e7d16d6cb03159960d" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Guardanapo Sorella 22x23 Av 50un" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="ca4468541f816d79a85f34156135e4ca" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Molho Predilecta Trad. Refog. Sc 300g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="a2346a4da92cf49c56520e246c40e6f5" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Molho Tomate Bonare Tradic. Sc 340g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="a8efb4bb4c2ec72c935e66f1a6c09515" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Steak Seara Frango Pc 100g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="d5bada0546f345e73711fe09fc089a76" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Steak Seara Frango Queijo Pc 100g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 1,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[106,0][272,39]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[106,81][168,137]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[382,56][486,163]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="761c851264baa6b722c54a70f03e5da2" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Caldo Sazon Bacon/cebola Cx 32,5g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 3,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,49" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[593,0][770,39]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[593,81][655,137]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[866,56][973,163]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[191,261][402,306]" />
+<node text="feecd59b09a34f7f25091e56d9b301f7" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[126,340][466,683]" />
+<node text="Caldo Sazon Camarao Cx32.5g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[112,708][472,793]" />
+<node text="R$ 3,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[106,826][236,871]" />
+<node text="R$ 2,49" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[106,877][281,936]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[106,981][168,1035]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[382,956][486,1060]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[677,261][888,306]" />
+<node text="2bf03788c84a9070b352a2941f9ae38c" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[613,340][953,683]" />
+<node text="Caldo Sazon Carne Cx32.5g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[599,708][911,793]" />
+<node text="R$ 3,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[593,826][725,871]" />
+<node text="R$ 2,49" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[593,877][770,936]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[593,981][655,1035]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[866,956][973,1060]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[191,1161][402,1206]" />
+<node text="b8b53c6e66951d5740400e8b678293e9" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[126,1240][466,1583]" />
+<node text="Caldo Sazon Galinha Cx32.5g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[112,1605][447,1693]" />
+<node text="R$ 3,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[106,1726][236,1769]" />
+<node text="R$ 2,49" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[106,1777][281,1836]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[106,1881][168,1935]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[382,1853][486,1960]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[677,1161][888,1206]" />
+<node text="3acda1689e17150ba5e4112f8035c30b" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[613,1240][953,1583]" />
+<node text="Caldo Sazon Legumes Cx32.5g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[599,1605][961,1693]" />
+<node text="R$ 3,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[593,1726][725,1769]" />
+<node text="R$ 2,49" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[593,1777][770,1836]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[593,1881][655,1935]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[866,1853][973,1960]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[191,2061][402,2106]" />
+<node text="fabb39c48787c194e8bfa6d7a077980e" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[126,2140][466,2400]" />
+<node text="Caldo Sazon Picanha Cx32.5g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 3,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,49" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[677,2061][888,2106]" />
+<node text="a83079c239471b6bd6879a67f8e3a305" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[613,2140][953,2400]" />
+<node text="Bisc. Nestle Passatempo Ch/choc Pc 130g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 4,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,59" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="9a2d0eae40ac59aac420bc5fb039e317" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Bisc. Nestle Passatempo Ch/mor Pc 130g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 4,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,59" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="7cdb1b12a57ebf1e7b9d0df4bee190a2" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Bisc. Nestle Passatempo Rech.lte Pc 130g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 4,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,59" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="3ecff7caef3b083ab3238c75675b2e83" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Bisc. Nestle Passatempo Rech.mgo 130g" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 4,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,59" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="OFERTA APP" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="cce86a1efd84b873ab9129c69d704856" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Det. Liq. Ype Capim Limao Fc500ml" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,99" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="R$ 2,59" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="true" bounds="[945,2129][1060,2244]" />
+</hierarchy>

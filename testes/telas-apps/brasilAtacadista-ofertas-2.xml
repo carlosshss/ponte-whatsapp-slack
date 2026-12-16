@@ -1,0 +1,32 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Guia 1 de 3&#10;Minhas Ofertas Exclusivas" clickable="true" bounds="[0,113][273,245]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Guia 2 de 3&#10;Banana Brasil &#127820;" clickable="true" bounds="[273,112][807,247]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Guia 3 de 3&#10;Pra Você" clickable="true" bounds="[807,113][1080,245]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Economize R$ 0,30&#10;Desconto ativado&#10;Limite de 12 unidades&#10;Economize R$ 2,00&#10;Desconto ativado&#10;Limite de 24 unidades" clickable="false" bounds="[0,275][1080,338]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Confira os detalhes" clickable="true" bounds="[121,275][413,281]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Confira os detalhes" clickable="true" bounds="[667,275][959,281]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Banana Brasil &#127820;" clickable="false" bounds="[28,422][472,495]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Economize R$ 1,20&#10;Desconto ativado&#10;Limite de 24 unidades&#10;Economize R$ 0,90&#10;Desconto ativado&#10;Limite de 24 unidades" clickable="false" bounds="[0,495][1080,1865]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="" clickable="true" bounds="[14,509][113,593]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="" clickable="true" bounds="[14,509][113,593]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="" clickable="true" bounds="[560,509][658,593]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="" clickable="true" bounds="[560,509][658,593]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Barra Prot Banana Brasil 30g Supino&#10;R$ 7,99&#10;R$ 6,79" clickable="true" bounds="[14,593][520,1446]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Barra Nuts Banana Brasil 25g&#10;R$ 5,69&#10;R$ 4,79" clickable="true" bounds="[560,593][1066,1446]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Expira em 8 dias" clickable="true" bounds="[77,1514][457,1649]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Expira em 8 dias" clickable="true" bounds="[623,1514][1003,1649]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Confira os detalhes" clickable="true" bounds="[121,1770][413,1809]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Confira os detalhes" clickable="true" bounds="[667,1770][959,1809]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Economize R$ 1,20&#10;Desconto ativado&#10;Limite de 24 unidades&#10;Economize R$ 0,56&#10;Desconto ativado&#10;Limite de 24 unidades" clickable="false" bounds="[0,1865][1080,2265]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="" clickable="true" bounds="[14,1879][113,1964]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="" clickable="true" bounds="[14,1879][113,1964]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="" clickable="true" bounds="[560,1879][658,1964]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="" clickable="true" bounds="[560,1879][658,1964]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Barra Fruta Banana Brasil 22g&#10;R$ 3,99&#10;R$ 2,79" clickable="true" bounds="[14,1964][520,2265]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Barra Frut Banana Brasil 24g Supino&#10;R$ 3,35&#10;R$ 2,79" clickable="true" bounds="[560,1964][1066,2265]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="" clickable="true" bounds="[878,1894][1035,2051]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Descontos" clickable="true" bounds="[207,1998][361,2167]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Jornal" clickable="true" bounds="[526,1998][618,2167]" />
+<node text="" resource-id="" package="com.valedesconto.clubebrasilatacadista" content-desc="Conta" clickable="true" bounds="[783,1998][873,2167]" />
+</hierarchy>
