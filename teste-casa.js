@@ -373,7 +373,9 @@ test('Casa R10: previsão usa o histórico de uso, conta o que está a caminho e
     { nome: 'sabao', estado: 'tem', qtd: 3, minimo: 1, compras: 2, ultimoComprado: agora },
   ];
   const prev = prever(itens, { agora, aCaminhoPorNome: new Map([['arroz', 2]]) });
-  assert.deepEqual(prev.map((p) => p.nome), ['cafe', 'arroz'], 'essencial primeiro; sem histórico não existe previsão');
+  assert.deepEqual(prev.filter((p) => p.estimativaDisponivel).map((p) => p.nome), ['cafe', 'arroz'], 'essencial primeiro entre os estimados');
+  assert.equal(prev[prev.length - 1].nome, 'sabao', 'sem histórico o item continua na lista, por último');
+  assert.equal(prev[prev.length - 1].estimativaDisponivel, false);
   const cafe = prev[0];
   assert.equal(cafe.essencial, true);
   assert.equal(cafe.confianca, 'alta', '4 usos em 15 dias dão confiança alta');
@@ -385,7 +387,9 @@ test('Casa R10: previsão usa o histórico de uso, conta o que está a caminho e
   assert.equal(arroz.confianca, 'media');
   assert.ok(arroz.sugerido >= 1, 'sempre sugere pelo menos 1');
   assert.ok(arroz.reposicaoEm <= arroz.terminaEm, 'a reposição vem antes de acabar');
-  assert.equal(estimar({ nome: 'x', qtd: 1 }, { agora }), null, 'sem histórico não se inventa duração');
+  const semHistorico = estimar({ nome: 'x', qtd: 1 }, { agora });
+  assert.equal(semHistorico.estimativaDisponivel, false, 'sem histórico não se inventa duração');
+  assert.equal(semHistorico.motivo, 'sem_historico');
 });
 
 test('Casa R10: padrão de reposição pelas compras vira duração estimada com confiança menor', () => {
@@ -658,4 +662,60 @@ test('Casa R17: o painel expõe a economia e o estoque mostra validade e recorr�
   assert.equal(d.economia.quantidade, 1);
   assert.equal(d.estoque[0].validade, '2026-12-20');
   assert.equal(d.estoque[0].recorrente, true);
+});
+
+test('Casa R18: ruptura antes da entrega sinaliza dias sem estoque e quantidade faltante', () => {
+  const { estimar, projetarRuptura } = require('./consumo-previsao');
+  const dia = 86400000, agora = Date.now();
+  const eta = new Date(agora + 4 * dia).toISOString().slice(0, 10);
+  const e = estimar({ nome: 'cafe', estado: 'tem', qtd: 2, minimo: 0,
+    usos: [ { em: agora - 3 * dia, qtd: 1 }, { em: agora - 1 * dia, qtd: 1 } ] },
+    { agora, chegadas: [ { qtd: 5, eta } ] });
+  assert.equal(e.estimativaDisponivel, true);
+  assert.equal(e.taxaDia, 1, '2 unidades em 2 dias: 1 por dia');
+  assert.equal(e.ruptura.riscoAntesDaEntrega, true, 'acaba antes de a entrega chegar');
+  assert.equal(e.ruptura.semEstoqueDias, 2, '2 dias entre a ruptura e a chegada');
+  assert.equal(e.ruptura.faltante, 2, 'faltam 2 unidades nesse intervalo');
+  assert.ok(e.ruptura.rupturaEm < eta, 'a ruptura vem antes da ETA');
+  const incerto = projetarRuptura({ disponivel: 2, taxa: 1, chegadas: [ { qtd: 5, eta: null } ], horizonte: 10, agora });
+  assert.equal(incerto.incerto, true, 'chegada sem ETA não conta como salvação garantida');
+  assert.equal(incerto.rupturaEm, new Date(agora + 2 * dia).toISOString().slice(0, 10));
+});
+
+test('Casa R18: dois eventos iguais de entrega não duplicam e a correção ajusta a diferença', () => {
+  const { receberEntrega, saldos } = require('./estoque-ledger');
+  const { converter, pacotesPara } = require('./unidades');
+  const X = { estoque: { arroz: { qtd: 3 } }, estoqueEventos: [] };
+  const ev1 = receberEntrega(X, { entrega: 'reg1', item: 'arroz', delta: 2 });
+  assert.equal(ev1.aplicar, true);
+  assert.equal(ev1.saldoAlvo, 5, 'entrega parcial de 2 atualiza somente o recebido');
+  X.estoque.arroz.qtd = ev1.saldoAlvo;
+  const ev2 = receberEntrega(X, { entrega: 'reg1', item: 'arroz', delta: 2 });
+  assert.equal(ev2.aplicar, false, 'o mesmo evento não aplica de novo');
+  X.estoque.arroz.qtd = ev2.saldoAlvo;
+  assert.equal(X.estoque.arroz.qtd, 5, 'estoque não duplicou');
+  const ev3 = receberEntrega(X, { entrega: 'reg1', item: 'arroz', delta: 5 });
+  assert.equal(ev3.correcao, true, 'a conferência depois da entrega parcial aplica só a diferença');
+  assert.equal(ev3.deltaAplicado, 3);
+  assert.equal(ev3.saldoAlvo, 8);
+  X.estoque.arroz.qtd = ev3.saldoAlvo;
+  const s = saldos(X, 'arroz', { aCaminho: 4 });
+  assert.equal(s.fisica, 8);
+  assert.equal(s.aCaminho, 4);
+  assert.equal(s.disponivel, 8, 'em trânsito não conta no disponível');
+  assert.equal(converter(1, 'kg', 'g'), 1000, 'unidades canônicas convertem');
+  assert.equal(pacotesPara(7, 5), 2, 'arredondamento de embalagem: 2 pacotes de 5 cobrem 7');
+});
+
+test('Casa R18: item sem consumo ou sem ETA continua na lista com estimativa indisponível', () => {
+  const { prever } = require('./consumo-previsao');
+  const agora = Date.now();
+  const prev = prever([
+    { nome: 'arroz', estado: 'acabou', qtd: 0, minimo: 1 },
+    { nome: 'sabao', estado: 'tem', qtd: 5, minimo: 1 },
+  ], { agora });
+  assert.deepEqual(prev.map((p) => p.nome), ['arroz', 'sabao'], 'zerado primeiro entre os sem estimativa');
+  for (const p of prev) assert.equal(p.estimativaDisponivel, false);
+  assert.equal(prev[0].motivo, 'sem_historico');
+  assert.ok(prev[0].sugerido >= 1, 'zerado sem histórico recebe sugestão mesmo assim');
 });

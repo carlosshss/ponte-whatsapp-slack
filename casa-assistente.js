@@ -36,7 +36,7 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
     const itens = [];
     for (const i of faltando()) itens.push({ ...i, motivo: 'em falta', sugerido: prev.get(chaveProduto(i.nome))?.sugerido || 1 });
     for (const p of previsao()) {
-      if (p.estado !== 'tem' || p.duracaoDias > 7 || itens.some((i) => chaveProduto(i.nome) === chaveProduto(p.nome))) continue;
+      if (p.estado !== 'tem' || !p.estimativaDisponivel || p.duracaoDias > 7 || itens.some((i) => chaveProduto(i.nome) === chaveProduto(p.nome))) continue;
       itens.push({ nome: p.nome, estado: p.estado, motivo: 'acaba em ~' + Math.round(p.duracaoDias) + ' dias', sugerido: p.sugerido, aCaminho: p.aCaminho });
     }
     return itens.filter((i) => !i.aCaminho);
