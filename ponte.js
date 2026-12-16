@@ -1958,7 +1958,18 @@ async function iniciarSlack() {
     proatividade: () => proatividade, // T-0244/R13: acompanhamentos por linguagem natural
     // T-0249/R18: fontes REAIS para o fluxo analítico (null = indisponível, nunca "vazio").
     fontes: () => ({
-      financas: async () => require('./sintese-avisos').resumoFinanceiro({ gastos: (estado.extras && estado.extras.gastos) || [], contas: contas && contas.doPainel ? contas.doPainel() : null, saldoCorrente: null, reservas: null, sincronizadoEm: (estado.banco && estado.banco.sincronizadoEm) || null }),
+      financas: async () => {
+        // R19: fonte canônica — os MESMOS saldos do painel (financas.saldos()); nunca gastos como saldo.
+        let saldos = null, sincronizadoEm = null;
+        try { saldos = await financas.saldos(); sincronizadoEm = saldos && saldos.em; } catch { saldos = null; }
+        return require('./sintese-avisos').resumoFinanceiro({
+          saldos,
+          contas: contas && contas.doPainel ? contas.doPainel() : null,
+          comprometido: (banco && banco.pendentes ? banco.pendentes() : []).reduce((s, p) => s + Math.abs(Number(p.valor) || 0), 0) || null,
+          gastos: (estado.extras && estado.extras.gastos) || [],
+          sincronizadoEm,
+        });
+      },
       contas: async () => (contas && contas.doPainel ? contas.doPainel() : null),
       agenda: async () => (estado.compromissos && estado.compromissos.itens) || null,
       estoque: async () => require('./sintese-avisos').resumoEstoque(extras && extras.listaEstoque ? extras.listaEstoque() : []),
@@ -2444,12 +2455,14 @@ async function iniciarSlack() {
       const alvo = String(a.assunto || '').toLowerCase();
       const palavras = alvo.split(' ').filter((p) => p.length > 3);
       const linhas = txt.split('\n').filter((l) => { const n = l.toLowerCase(); return (alvo && n.includes(alvo.slice(0, 12))) || palavras.some((p) => n.includes(p)); });
-      const h = linhas.slice(0, 5).join('|').slice(0, 400);
-      const antes = a.dados && a.dados.h;
-      a.dados = { h };
-      if (!linhas.length) return { mudou: false };
-      if (antes == null) return { mudou: true, resumo: `${linhas.length} mensagem(ns) sobre ${curto2(a.assunto, 40)}` };
-      if (h !== antes) return { mudou: true, resumo: `novidade: ${linhas[0].slice(0, 80)}` };
+      // R19: identificador único por mensagem (hash da linha) — novidade real, sem alerta repetido.
+      const ids = linhas.slice(0, 20).map((l) => require('node:crypto').createHash('sha256').update(l).digest('hex').slice(0, 12));
+      const antes = (a.dados && a.dados.vistos) || [];
+      a.dados = { vistos: [...new Set([...antes, ...ids])].slice(-100) };
+      const novos = ids.filter((h) => !antes.includes(h));
+      if (!ids.length) return { mudou: false };
+      if (antes.length === 0) return { mudou: true, resumo: `${linhas.length} mensagem(ns) sobre ${curto2(a.assunto, 40)}` };
+      if (novos.length) return { mudou: true, resumo: `${novos.length} mensagem(ns) nova(s): ${linhas[0].slice(0, 70)}` };
       return { mudou: false };
     } });
   // T-0249/R18: contas/faturas, protocolos e compromissos acompanhados pelo estado real.

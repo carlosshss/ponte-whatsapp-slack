@@ -22,12 +22,12 @@ test('análise consolidada: fontes em paralelo, ausentes ditas como ausentes, re
 });
 
 test('financeiro: dado ausente é "não informado", nunca zero; categorias separadas', () => {
-  const r = S.resumoFinanceiro({ gastos: [{ dia: new Date().toISOString().slice(0, 10), valor: 50, cat: 'mercado' }, { dia: new Date().toISOString().slice(0, 10), valor: 30, cat: 'mercado' }], contas: { emAberto: 2 } });
-  assert.equal(r['saldo corrente'], 'não informado');
-  assert.equal(r['reservas'], 'não informado');
+  const r = S.resumoFinanceiro({ gastos: [{ dia: new Date().toISOString().slice(0, 10), valor: 50, cat: 'mercado' }, { dia: new Date().toISOString().slice(0, 10), valor: 30, cat: 'mercado' }], comprometido: 2 });
+  assert.equal(r['saldo em conta corrente'], 'não informado');
+  assert.equal(r['reservas (não é dinheiro livre)'], 'não informado');
   assert.equal(r['comprometido (contas em aberto)'], 2);
-  assert.equal(r['por categoria'].mercado, 80);
-  assert.notEqual(r['saldo corrente'], 0);
+  assert.equal(r['gastos por categoria'].mercado, 80);
+  assert.notEqual(r['saldo em conta corrente'], 0);
 });
 
 test('estoque: agrupado por categoria, falta × acabando separados, sem repetir "acabou"', () => {

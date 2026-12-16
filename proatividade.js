@@ -5,6 +5,8 @@
 // concluir). Freios e persistência da R7 preservados.
 const { createHash } = require('node:crypto');
 const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+/** Entidades de um assunto para dedupe semântico (produto, instituição, condição). */
+const tokens2 = (s) => norm(s).replace(/[^a-z0-9]+/g, ' ').split(' ').filter((p) => p.length > 3 && !['quando', 'para', 'com', 'sem', 'mais', 'isso', 'avisa', 'avisar', 'acompanhar', 'acompanha', 'novidade', 'quero', 'preciso'].includes(p));
 
 function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, perguntar, log = () => {}, agora = Date.now }) {
   const P = (estado.proatividade = estado.proatividade || {});
@@ -71,13 +73,17 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
     salvarEstado();
   }
 
-  /** Assunto acompanhado: objetivo, prazo, estado, última verificação, próxima ação e frequência. */
+  /** Assunto acompanhado: objetivo, prazo, estado, última verificação, próxima ação e frequência.
+   *  T-0252/R19: dedupe SEMÂNTICO — assunto equivalente (mesmas entidades/condição) é reaproveitado
+   *  e atualizado, nunca duplicado. */
   function assunto({ id, assunto: nome, objetivo = '', prazo = 0, pergunta = '', frequenciaH = 24, soNovidade = false }) {
-    const a = P.assuntos.find((x) => x.id === id) || { id, criado: agora(), perguntadoEm: 0, mudouEm: 0 };
-    Object.assign(a, { assunto: nome, objetivo: objetivo || a.objetivo, prazo: Number(prazo) || a.prazo || 0, pergunta: pergunta || a.pergunta, frequenciaH: Number(frequenciaH) || a.frequenciaH || 24, soNovidade: soNovidade || a.soNovidade, estado: a.estado && a.estado !== 'encerrado' ? a.estado : 'ativo', verificadoEm: a.verificadoEm || 0 });
+    const chave = [...new Set([...tokens2(nome), ...tokens2(objetivo), ...tokens2(pergunta)])].sort().join('|');
+    const existente = chave && P.assuntos.find((x) => x.estado !== 'encerrado' && x.chave === chave);
+    const a = existente || P.assuntos.find((x) => x.id === id) || { id, criado: agora(), perguntadoEm: 0, mudouEm: 0 };
+    Object.assign(a, { chave: a.chave || chave, assunto: nome || a.assunto, objetivo: objetivo || a.objetivo, prazo: Number(prazo) || a.prazo || 0, pergunta: pergunta || a.pergunta, frequenciaH: Number(frequenciaH) || a.frequenciaH || 24, soNovidade: soNovidade || a.soNovidade, estado: a.estado && a.estado !== 'encerrado' && a.estado !== 'com erro' ? a.estado : 'ativo', verificadoEm: a.verificadoEm || 0 });
     if (!P.assuntos.includes(a)) P.assuntos.push(a);
     salvarEstado();
-    return a;
+    return existente ? { ...a, reaproveitado: true } : a;
   }
   const achar = (trecho) => {
     const n = String(trecho || '').toLowerCase();
@@ -118,7 +124,7 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
       const ver = verificadorPara((a.assunto || '') + ' ' + (a.objetivo || ''));
       if (ver) {
         let r = null;
-        try { r = await ver.verificar(a); } catch { r = null; }
+        try { r = await ver.verificar(a); } catch { r = null; a.estado = 'com erro'; salvarEstado(); }
         if (!r) continue; // verificação indisponível agora: não finge, tenta depois
         a.verificadoEm = agora();
         if (r.atingido) {

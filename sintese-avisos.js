@@ -1,9 +1,33 @@
 'use strict';
-// T-0249/R18 — Orquestração de consultas e síntese de respostas.
-// Um pedido analítico consulta TODAS as fontes reais (em paralelo), consolida num contexto
-// estruturado (com as fontes ausentes ditas como ausentes, nunca como zero) e entrega UMA
-// resposta — a interpretação é da IA, os dados são sempre dos módulos.
+// T-0252/R19 — Orquestração de consultas e síntese de respostas (v2).
+// - dados financeiros pela fonte CANÔNICA (financas.saldos(), a do painel): conta corrente,
+//   contábil, reservas e comprometido são verbas DIFERENTES; ausência de dado ≠ zero.
+// - datas sempre em America/Sao_Paulo, sem conversão dupla (datasBR reescreve ISO no contexto).
+// - renderWhatsapp: camada final de formatação (tabelas viram listas, ** vira *, cabeçalhos viram
+//   negrito, perspectiva dos pronomes corrigida, corte só em limite de palavra).
+const FUSO = -3 * HORA_DO_DIA();
+function HORA_DO_DIA() { return 3600000; }
 const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/** Data/hora em São Paulo, sem conversão dupla (recebe ISO, epoch ou Date). */
+function fmtDataHora(em, comHora = true) {
+  if (em == null || em === '') return 'não informado';
+  const t = typeof em === 'number' ? em : Date.parse(em);
+  if (!Number.isFinite(t)) return String(em);
+  const d = new Date(t + FUSO);
+  const z = (n) => String(n).padStart(2, '0');
+  const data = z(d.getUTCDate()) + '/' + z(d.getUTCMonth() + 1) + '/' + d.getUTCFullYear();
+  return comHora ? data + ' ' + z(d.getUTCHours()) + ':' + z(d.getUTCMinutes()) : data;
+}
+
+/** Reescreve datas ISO dentro dos dados para o horário de São Paulo (uma única conversão). */
+function datasBR(valor) {
+  if (typeof valor === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(valor)) return fmtDataHora(valor);
+  if (Array.isArray(valor)) return valor.map(datasBR);
+  if (valor && typeof valor === 'object') { const o = {}; for (const [k, v] of Object.entries(valor)) o[k] = datasBR(v); return o; }
+  return valor;
+}
+
 const CATEGORIAS_ESTOQUE = [
   ['animais', /racao|areia|pet|gato|cachorro/],
   ['limpeza', /sabao|detergente|desinfetante|amaciante|agua sanitaria|esponja|luva|saco de lixo|lustra/],
@@ -13,10 +37,13 @@ const CATEGORIAS_ESTOQUE = [
   ['casa', /pilha|lampada|bateria|filtro|saco|plastico|papel toalha|guardanapo/],
 ];
 
-/** Consulta as fontes em paralelo; fonte null/erro entra como INDISPONÍVEL (nunca como vazio). */
-async function consultarFontes(fontes) {
+async function consultarFontes(fontes, timeoutMs = 20000) {
   const nomes = Object.keys(fontes || {});
-  const resultados = await Promise.allSettled(nomes.map((n) => Promise.resolve().then(() => fontes[n]())));
+  const comPrazo = nomes.map((n) => Promise.race([
+    Promise.resolve().then(() => fontes[n]()),
+    new Promise((_, falha) => { const t = setTimeout(() => falha(new Error('timeout')), timeoutMs); t.unref && t.unref(); }),
+  ]));
+  const resultados = await Promise.allSettled(comPrazo);
   const dados = {}, indisponiveis = [];
   nomes.forEach((n, i) => {
     const r = resultados[i];
@@ -26,27 +53,29 @@ async function consultarFontes(fontes) {
   return { dados, indisponiveis };
 }
 
-/** Resumo financeiro determinístico: cada verba é uma; falta de dado ≠ zero. */
+/** Financeiro determinístico pela fonte canônica (financas.saldos — o mesmo do painel). */
 function resumoFinanceiro(dados) {
+  const sd = (dados && dados.saldos) || {};
+  const conta = sd.emConta ?? sd.conta ?? null;
   const g = (dados && dados.gastos) || [];
   const mes = new Date().toISOString().slice(0, 7);
   const doMes = g.filter((x) => String(x.dia || '').startsWith(mes));
   const porCategoria = {};
   for (const x of doMes) porCategoria[x.cat || 'outros'] = (porCategoria[x.cat || 'outros'] || 0) + Math.abs(Number(x.valor) || 0);
-  const contas = (dados && dados.contas) || {};
   const v = (x) => (x == null ? 'não informado' : x);
   return {
-    'saldo corrente': v(dados && dados.saldoCorrente),
-    'reservas': v(dados && dados.reservas),
-    'comprometido (contas em aberto)': v(contas.emAberto),
+    'saldo em conta corrente': v(conta), // fonte: financas.saldos() — a mesma do painel
+    'saldo contábil': v(sd.contabil ?? sd.saldoContabil ?? null), // NUNCA substitui o da conta
+    'reservas (não é dinheiro livre)': v(sd.reservas ?? null),
+    'comprometido (contas em aberto)': v(dados && dados.comprometido),
+    'entradas do mês': v(dados && dados.entradas),
     'faturas atuais': v(dados && dados.faturasAtuais),
-    'gasto do mês': doMes.length ? Math.round(doMes.reduce((s, x) => s + Math.abs(Number(x.valor) || 0), 0) * 100) / 100 : 'sem lançamentos no mês',
-    'por categoria': Object.keys(porCategoria).length ? porCategoria : 'sem dados',
-    'última sincronização': v(dados && dados.sincronizadoEm),
+    'gasto lançado no mês': doMes.length ? Math.round(doMes.reduce((s, x) => s + Math.abs(Number(x.valor) || 0), 0) * 100) / 100 : 'sem lançamentos no mês',
+    'gastos por categoria': Object.keys(porCategoria).length ? porCategoria : 'sem dados',
+    'origem e última atualização': (dados && dados.sincronizadoEm) ? 'financas.saldos() em ' + fmtDataHora(dados.sincronizadoEm) : 'sem sincronização registrada',
   };
 }
 
-/** Estoque agrupado por categoria; falta × acabando separados; sem repetir "acabou" por item. */
 function resumoEstoque(itens) {
   const grupos = {};
   for (const i of itens || []) {
@@ -61,32 +90,59 @@ function resumoEstoque(itens) {
     const linhas = [];
     if (emFalta.length) linhas.push('em falta: ' + emFalta.join(', '));
     if (acabando.length) linhas.push('acabando: ' + acabando.join(', '));
-    const outros = lista.filter((i) => !i.estado || !['acabou', 'acabando', 'pouco'].includes(i.estado));
+    const outros = lista.filter((i) => !['acabou', 'acabando', 'pouco'].includes(i.estado));
     if (outros.length) linhas.push('ok: ' + outros.map((i) => i.nome).join(', '));
     saida.push({ categoria: cat, linhas });
   }
   return saida;
 }
 
-/** Contexto estruturado para a IA analisar: dados reais + o que faltou. */
 function consolidar(pedido, { dados, indisponiveis }, extras = {}) {
   const partes = [`PEDIDO DO DONO: ${pedido}`];
-  if (extras.anterior) partes.push(`ANÁLISE ANTERIOR DO MESMO ASSUNTO (contexto): ${extras.anterior}`);
-  if (extras.periodo) partes.push(`PERÍODO DE REFERÊNCIA: ${extras.periodo}`);
+  if (extras.anterior) partes.push(`ANÁLISE ANTERIOR DO MESMO ASSUNTO (dados, conclusões e prioridades — contexto): ${extras.anterior}`);
+  if (extras.periodo) partes.push(`PERÍODO DE REFERÊNCIA: ${extras.periodo} (horários em America/Sao_Paulo)`);
   for (const [nome, valor] of Object.entries(dados)) {
-    partes.push(`FONTE ${nome.toUpperCase()}:\n${typeof valor === 'string' ? valor : JSON.stringify(valor).slice(0, 3000)}`);
+    partes.push(`FONTE ${nome.toUpperCase()}:\n${typeof valor === 'string' ? valor : JSON.stringify(datasBR(valor)).slice(0, 3500)}`);
   }
   if (indisponiveis.length) partes.push(`FONTES INDISPONÍVEIS (diga isso na resposta; NÃO trate como zero nem como vazio): ${indisponiveis.join(', ')}`);
   return partes.join('\n\n');
 }
 
-/** Garante que a resposta final não trunque palavra no meio nem ecos do pedido inteiro. */
-function cortesia(texto, pedido = '') {
+/** Camada final de formatação para o WhatsApp: sem tabelas, sem ** solto, sem corte de palavra. */
+function renderWhatsapp(texto) {
   let t = String(texto || '').trim();
+  t = t.replace(/```[\s\S]*?```/g, (m) => m.replace(/```[a-z]*\n?/gi, '').replace(/```/g, '')); // blocos de código viram texto
+  t = t.replace(/^#{1,6}\s*(.+)$/gm, '*$1*'); // cabeçalhos markdown → negrito
+  // tabelas markdown → listas organizadas
+  t = t.replace(/^(\|[^\n]*\|)\n\|[-\s|:]+\|\n((?:\|[^\n]*\|\n?)+)/gm, (m, cab, linhas) => {
+    const cols = cab.split('|').map((s) => s.trim()).filter(Boolean);
+    return linhas.trim().split('\n').map((l) => {
+      const vals = l.split('|').map((s) => s.trim()).filter((s) => s !== '');
+      return '• ' + cols.map((c, i) => (vals[i] != null ? c + ': ' + vals[i] : '')).filter(Boolean).join(' · ');
+    }).join('\n');
+  });
+  t = t.replace(/\*\*([^*\n]+)\*\*/g, '*$1*').replace(/__([^_\n]+)__/g, '*$1*');
+  t = t.replace(/^\s*\|[-\s|:]+\|\s*$/gm, '').replace(/\n{3,}/g, '\n\n');
+  return t.trim();
+}
+
+/** Perspectiva do assistente: fala do lado do dono sem virar "meus... me avisa". */
+function perspectiva(texto) {
+  return String(texto || '')
+    .replace(/\bacompanhar meus?\b/gi, 'acompanhar seus')
+    .replace(/\bacompanhar minhas?\b/gi, 'acompanhar suas')
+    .replace(/\bseus e-mails e me avisa\b/gi, 'seus e-mails e te aviso')
+    .replace(/\be me avisa\b/gi, ' e te aviso')
+    .replace(/\bme (?:avisas?|avise)\b/gi, 'te aviso');
+}
+
+/** Cortesia final: formata para WhatsApp, sem ecoar o pedido e sem cortar palavra. */
+function cortesia(texto, pedido = '') {
+  let t = renderWhatsapp(perspectiva(texto));
   if (t.length > 4000) { t = t.slice(0, 4000); const esp = t.lastIndexOf(' '); if (esp > 3000) t = t.slice(0, esp) + '…'; }
   const eco = String(pedido || '').trim();
   if (eco.length > 40 && t.includes(eco)) t = t.replace(eco, 'isso');
   return t;
 }
 
-module.exports = { consultarFontes, consolidar, resumoFinanceiro, resumoEstoque, cortesia, CATEGORIAS_ESTOQUE };
+module.exports = { consultarFontes, consolidar, resumoFinanceiro, resumoEstoque, cortesia, renderWhatsapp, perspectiva, fmtDataHora, datasBR, CATEGORIAS_ESTOQUE };

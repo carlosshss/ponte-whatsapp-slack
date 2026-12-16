@@ -75,7 +75,7 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
       c.longo = (c.longo || []).filter((r) => resumoValido(r, em));
       // R17: a conversa só some quando também não guarda esquecidos/correções (senão o
       // "esquecer" se perderia e o conteúdo voltaria pelo histórico).
-      if (!c.turnos.length && !c.longo.length && !(c.esquecidos || []).length && !(c.correcoes || []).length) conversas.delete(id);
+      if (!c.turnos.length && !c.longo.length && !(c.esquecidos || []).length && !(c.correcoes || []).length && !c.analise) conversas.delete(id);
       else condensar(id);
     }
     while (conversas.size > limiteConversas) conversas.delete(conversas.keys().next().value);
@@ -108,14 +108,15 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
       const longo = (Array.isArray(par[1].longo) ? par[1].longo : []).filter((r) => resumoValido(r, agora()));
       const esquecidos = (Array.isArray(par[1].esquecidos) ? par[1].esquecidos : []).slice(-50);
       const correcoes = (Array.isArray(par[1].correcoes) ? par[1].correcoes : []).slice(-50);
-      if (turnos.length || longo.length || esquecidos.length || correcoes.length) conversas.set(par[0], { turnos, longo, esquecidos, correcoes });
+      const analise = par[1].analise && typeof par[1].analise === 'object' ? par[1].analise : null;
+      if (turnos.length || longo.length || esquecidos.length || correcoes.length || analise) conversas.set(par[0], { turnos, longo, esquecidos, correcoes, analise });
     }
     podar();
   } catch { /* conteúdo inválido nunca entra no prompt */ }
 
   function para(canal) {
     const canalId = typeof canal === 'string' && canal ? hash(canal) : null;
-    const meu = () => (canalId ? (conversas.get(canalId) || { turnos: [], longo: [], esquecidos: [], correcoes: [] }) : { turnos: [], longo: [], esquecidos: [], correcoes: [] });
+    const meu = () => (canalId ? (conversas.get(canalId) || { turnos: [], longo: [], esquecidos: [], correcoes: [], analise: null }) : { turnos: [], longo: [], esquecidos: [], correcoes: [], analise: null });
     return Object.freeze({
       registrar(quem, texto) {
         if (!canalId || !['dono', 'ponte'].includes(quem)) return;
@@ -123,7 +124,7 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
         if (!t || t.length > 1200 || SENSIVEL.test(t)) return;
         const c = meu();
         if (bloqueado(c, t)) return; // informação esquecida não volta
-        conversas.set(canalId, { turnos: [...(c.turnos || []), { em: agora(), quem, texto: aplicarCorrecoes(c, t) }].slice(-janela), longo: c.longo || [], esquecidos: c.esquecidos || [], correcoes: c.correcoes || [] });
+        conversas.set(canalId, { ...c, turnos: [...(c.turnos || []), { em: agora(), quem, texto: aplicarCorrecoes(c, t) }].slice(-janela), longo: c.longo || [], esquecidos: c.esquecidos || [], correcoes: c.correcoes || [] });
         persistir();
       },
       /** Prompt curto: últimos turnos (compactos) + o que já foi condensado do longo prazo. */
@@ -175,7 +176,7 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
           const chaves = r.chaves.filter((k) => !alvo.includes(k));
           return { ...r, linhas, chaves };
         }).filter((r) => r.linhas.length || r.chaves.length);
-        conversas.set(canalId, { turnos, longo, esquecidos: [...(c.esquecidos || []), String(termo).trim().slice(0, 80)].slice(-50), correcoes: c.correcoes || [] });
+        conversas.set(canalId, { ...c, turnos, longo, esquecidos: [...(c.esquecidos || []), String(termo).trim().slice(0, 80)].slice(-50), correcoes: c.correcoes || [] });
         persistir();
         return n;
       },
@@ -192,6 +193,7 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
           return { ...r, linhas, chaves };
         });
         conversas.set(canalId, {
+          ...c,
           turnos: (c.turnos || []).map((t) => ({ ...t, texto: trocar(t.texto) })),
           longo,
           esquecidos: c.esquecidos || [],
@@ -201,6 +203,18 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
         return n;
       },
       limpar() { if (canalId) conversas.delete(canalId); persistir(); },
+      /** T-0252/R19: análise persistente do canal — dados, conclusões e a RESPOSTA efetivamente
+       *  enviada; sobrevive a reinício/publicação e sustenta "por quê?", "isso", "o primeiro". */
+      guardarAnalise(resumo, resposta, conclusoes = []) {
+        if (!canalId) return;
+        const c = meu();
+        conversas.set(canalId, { ...c, analise: { em: agora(), resumo: String(resumo || '').slice(0, 2500), resposta: String(resposta || '').slice(0, 1500), conclusoes: (conclusoes || []).slice(0, 8).map((x) => String(x).slice(0, 200)) } });
+        persistir();
+      },
+      lerAnalise() {
+        const a = meu().analise;
+        return a && agora() - (a.em || 0) < 7 * DIA ? a : null;
+      },
       metadados() {
         const c = meu();
         return { turnos: (c.turnos || []).length, longo: (c.longo || []).length, desde: (c.turnos[0] || c.longo[0] || {}).em || 0, atualizadoEm: (c.turnos.at(-1) || {}).em || 0 };
