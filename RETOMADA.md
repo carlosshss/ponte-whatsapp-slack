@@ -19,7 +19,7 @@
 | R11 | Gestão doméstica | Concluída | (ver git log) |
 | R12 | Integração com WhatsApp | Concluída | d1571a2 |
 | R13 | Refatoração visual completa | Concluída | (ver git log) |
-| R14 | Novas funcionalidades | Pendente | — |
+| R14 | Novas funcionalidades | Concluída | (ver git log) |
 | R15 | Revisão e consolidação | Pendente | — |
 | R16 | Entregas e alertas de login pelos apps | 60% (ad3bfc7, cba852c; restam parsers) | ad3bfc7, cba852c |
 
@@ -85,6 +85,20 @@
 - Consistência: mesma linguagem de cartões, listas, dobras e formulários em todas as telas;
   rotas e rótulos das seções novas registrados em DESTINOS/NOMES_SECOES.
 
+## R14 — o que foi entregue (16/12/2026)
+
+- Histórico de economia (compras-economia.js): pedido recebido abaixo do preço usual do anúncio
+  (mediana de 90 dias) vira evento de economia; resumo do mês e total; sem histórico, não conta.
+- Controle de validade: validade por item no estoque (definirValidade), alerta em Hoje para o que
+  vence em até 7 dias ou já venceu e comando validade ITEM DD/MM/AAAA.
+- Compras recorrentes: item marcado como recorrente entra sempre no plano do mês (marcarRecorrente).
+- Plano de compras do mês (precos-estoque.planoMensal): o que vai precisar de reposição em 30 dias,
+  quantidades sugeridas, estimativa de custo e o que já está a caminho fora do plano.
+- Promoções vantajosas: oferta bem abaixo da mediana histórica do mesmo produto nos mercados vira
+  promocao (ofertasParaCasa) e aparece em promoções pelo assistente.
+- Tudo exposto ao assistente: validades, validade ITEM, plano de compras do mês, promoções e
+  quanto economizei (casa-assistente + catálogo de comandos).
+
 ## Pendências de homologação (NÃO bloqueiam desenvolvimento)
 
 - Amazon: integração pelo aplicativo / sessão.
@@ -93,11 +107,10 @@
 
 ## Próxima tarefa
 
-R14 — Novas funcionalidades: histórico de economia, planejamento mensal de compras, orçamento
-doméstico, comparação da cesta completa entre fornecedores, histórico de preços por
-estabelecimento, promoções vantajosas, substituição de produtos, controle de validade, notas
-fiscais, lista por estabelecimento, compras recorrentes e preferências de marcas. Autonomia
-para criar o que agregar valor real.
+R15 — Revisão, otimização e consolidação: revisar R1–R14, corrigir inconsistências, verificar
+contratos entre módulos, garantir que funcionalidades anunciadas estão integradas de verdade,
+otimizar consultas, reduzir duplicação, melhorar erros e recuperação, verificar persistência,
+consolidar integração WhatsApp, documentar e preparar a matriz de homologação.
 
 ## Comandos para retomar
 
@@ -133,7 +146,7 @@ para criar o que agregar valor real.
 
 ## Testes realizados
 
-- 26/26 teste-casa.js (5 da R9, 4 da R10, 4 da R11, 2 da R12) — 16/12/2026.
+- 30/30 teste-casa.js (11 originais + 5 da R9, 4 da R10, 4 da R11, 2 da R12, 4 da R14) — 16/12/2026.
 - Suíte completa em 4 fatias paralelas: 722 testes, 0 falhas, após a R12 — 16/12/2026.
 - 96 verdes em teste-p2.js (1 skip pré-existente) e 10/10 em teste-apps + teste-t0234 — 16/12/2026.
 

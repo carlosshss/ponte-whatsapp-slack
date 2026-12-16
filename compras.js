@@ -289,6 +289,20 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     return novos;
   }
 
+  /** Pedido recebido: anota a economia quando o preço pago ficou abaixo do usual do anúncio. */
+  function registrarEconomia(atual, c) {
+    try {
+      const p = (atual.pedidos || []).find((i) => i.id === c.pedido);
+      const r = p && p.registros.find((i) => i.id === c.registro);
+      const eventos = require('./compras-economia').avaliarCompra(p ? p.itens : [], r ? r.loja : null, atual.historicoPrecos || [], agora());
+      if (!eventos.length) return;
+      const est = dados();
+      salvar({ ...est, economia: [...(est.economia || []), ...eventos].slice(-500) });
+    } catch { /* economia é bônus: nunca derruba o recebimento */ }
+  }
+
+  const economia = (desde = 0) => require('./compras-economia').resumo(dados().economia || [], desde, agora());
+
   function carrinhosUnidos() {
     const atual = dados();
     const plano = {};
@@ -858,6 +872,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         candidatos: (r) => financeiro.conciliacao(r, financeiro.fontesFinanceiras(estado), atual.pedidos || []).candidatos,
       });
       if (proximo) salvar(proximo, reposicao);
+      if (proximo && resultado.ok && c.acao === 'pedidoRecebido') registrarEconomia(atual, c);
       if (reposicao.length && resultado.ok) resultado.texto += ' Estoque atualizado para ' + reposicao.map((i) => i.nome).join(', ') + '.';
       return resultado;
     }
@@ -1348,7 +1363,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { amazonPrecos, tocarEscolha, amazonDaFoto, amazonBarato, amazonCarrinho, carrinho, carrinhosUnidos, itensACaminho, sincronizarRastreios, unificarEntregas, preverConsumo, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao, rotinaSessoes };
+  return { amazonPrecos, tocarEscolha, amazonDaFoto, amazonBarato, amazonCarrinho, carrinho, carrinhosUnidos, itensACaminho, sincronizarRastreios, unificarEntregas, preverConsumo, economia, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao, rotinaSessoes };
 }
 
 module.exports = { criarCompras, interpretarBuscaAoVivo, lojasDoPedido, interpretarAmazon, itensDoPedido, unificarMedidas };

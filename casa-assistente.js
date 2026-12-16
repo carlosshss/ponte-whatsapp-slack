@@ -6,7 +6,7 @@
 const { chaveProduto } = require('./util');
 const DIA = 86400000;
 
-function criarCasaAssistente({ extras = null, compras = null, precosEstoque = null, mercado = null, contas = null, equipamentos = null, agora = Date.now } = {}) {
+function criarCasaAssistente({ estado = null, extras = null, compras = null, precosEstoque = null, mercado = null, contas = null, equipamentos = null, agora = Date.now } = {}) {
   const estoque = () => (extras && extras.listaEstoque ? extras.listaEstoque() : []);
   const aCaminho = () => {
     const lista = compras && compras.itensACaminho ? compras.itensACaminho() : [];
@@ -142,10 +142,58 @@ function criarCasaAssistente({ extras = null, compras = null, precosEstoque = nu
     if (/^o que (?:eu )?preciso comprar (?:nesta|nessa|esta|essa|na) semana$/.test(s)) return textoSemana();
     if (/^(?:quanto (?:eu )?(?:vou|irei) gastar(?: para| pra) repor(?: o| a)?(?: meu| minha)? estoque|quanto custa repor(?: o| a)?(?: meu| minha)? estoque|custo de reposicao)$/.test(s)) return textoCusto();
     if (/^(?:(?:quais|quais sao) (?:as |os |minhas |meus )?(?:tarefas|afazeres|coisas) (?:domesticas|de casa)(?: (?:que )?(?:estao|ficam|estao) )?(?:pendentes|em aberto|para fazer|abertas)?|o que (?:eu )?tenho (?:que )?fazer em casa)$/.test(s)) return textoTarefas();
+    if (/^(?:validades|o que (?:esta|ta) perto de vencer|o que vence (?:em breve|logo|proximamente)|o que (?:esta|ta) vencendo)$/.test(s)) return textoValidades();
+    const val = s.match(/^validade ([a-z0-9 ]{2,40}) (\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/);
+    if (val) {
+      if (!extras || !extras.definirValidade) return 'Não consigo registrar validade agora.';
+      const ano = val[4] ? (val[4].length === 2 ? '20' + val[4] : val[4]) : String(new Date(agora()).getFullYear());
+      const iso = ano + '-' + String(val[3]).padStart(2, '0') + '-' + String(val[2]).padStart(2, '0');
+      return extras.definirValidade(val[1].trim(), iso) ? 'Validade de ' + val[1].trim() + ' registrada: ' + val[2] + '/' + val[3] + '/' + ano + '.' : 'Não achei ' + val[1].trim() + ' no estoque ou a data é inválida.';
+    }
+    if (/^(?:plano (?:de compras|mensal)(?: (?:do|desse|deste|neste|nesse) mes)?|plano do mes|planejamento (?:mensal|do mes)|o que vou comprar (?:esse|este|neste) mes)$/.test(s)) return precosEstoque && precosEstoque.textoPlanoMensal ? precosEstoque.textoPlanoMensal() : 'Ainda não tenho previsões para montar o plano do mês.';
+    if (/^(?:o que (?:esta|ta) em promocao|promocoes|o que vale a pena comprar)$/.test(s)) return textoPromocoes();
+    if (/^(?:quanto (?:eu )?economizei|economia|minhas economias)(?: (?:esse|este|neste) mes)?$/.test(s)) return textoEconomia();
     return null;
   }
 
-  return { responder, faltando, semana, custoReposicao, previsao, acompanharPreco, textoFaltando, textoEncomendas, textoSemana, textoCusto, textoTarefas };
+  const brl = (v) => 'R$ ' + Number(v).toFixed(2).replace('.', ',');
+
+  /** Itens com validade perto (ou vencida): controle de validade da despensa. */
+  function validades({ dias = 30 } = {}) {
+    return estoque().filter((i) => i.validade).map((i) => ({ nome: i.nome, validade: i.validade, dias: Math.round((Date.parse(i.validade + 'T23:59:59') - agora()) / DIA) }))
+      .filter((i) => i.dias <= dias).sort((a, b) => a.dias - b.dias);
+  }
+
+  function textoValidades() {
+    const v = validades({ dias: 30 });
+    if (!v.length) return '🗓️ Nenhum produto com validade cadastrada perto de vencer. Use *validade ITEM DD/MM/AAAA* para cadastrar.';
+    return ['🗓️ *Validades*', ...v.slice(0, 10).map((i) => '• ' + i.nome + ': ' + (i.dias < 0 ? 'vencido em ' : 'vence em ') + i.validade.split('-').reverse().join('/') + (i.dias >= 0 ? ' (' + i.dias + ' dias)' : ''))].join('\n');
+  }
+
+  /** Ofertas bem abaixo do preço usual do produto (mediana do histórico do mercado). */
+  function textoPromocoes() {
+    try {
+      const { ofertasParaCasa } = require('./ofertas');
+      const promo = ofertasParaCasa(estado || {}, estoque()).ofertas.filter((o) => o.promocao);
+      if (!promo.length) return '🏷️ Nenhuma promoção vantajosa entre as ofertas lidas agora.';
+      return ['🏷️ *Promoções que valem a pena* (abaixo do preço usual)', ...promo.slice(0, 10).map((o) => '• ' + o.produto + ' — ' + o.loja + ' — ' + brl(o.preco) + (o.itens.length ? ' · na sua lista: ' + o.itens.join(', ') : ''))].join('\n');
+    } catch { return '🏷️ Não consegui ler as ofertas agora.'; }
+  }
+
+  /** Economia real: preço pago contra o preço usual do mesmo anúncio, quando há histórico. */
+  function textoEconomia() {
+    if (!compras || !compras.economia) return '💰 Ainda sem histórico de economia.';
+    const inicioDoMes = new Date(agora()); inicioDoMes.setDate(1); inicioDoMes.setHours(0, 0, 0, 0);
+    const doMes = compras.economia(inicioDoMes.getTime());
+    const total = compras.economia(0);
+    const centavos = (v) => 'R$ ' + (v / 100).toFixed(2).replace('.', ',');
+    const linhas = doMes.eventos.slice(0, 6).map((e) => '• ' + e.item + ' · economia ' + centavos(e.economia) + ' (pagou ' + centavos(e.preco) + ' em vez de ' + centavos(e.usual) + ')');
+    return ['💰 *Economia nas compras*', 'Este mês: ' + centavos(doMes.total) + ' em ' + doMes.quantidade + ' compra(s).', 'Desde o começo: ' + centavos(total.total) + '.', ...linhas,
+      'Comparo o preço pago com o preço usual do mesmo anúncio; sem histórico, não conto economia.'].join('\n');
+  }
+
+  return { responder, faltando, semana, custoReposicao, previsao, acompanharPreco, validades, textoFaltando, textoEncomendas, textoSemana, textoCusto, textoTarefas, textoValidades, textoPromocoes, textoEconomia,
+    planoMensal: () => (precosEstoque && precosEstoque.planoMensal ? precosEstoque.planoMensal() : { itens: [], total: null }) };
 }
 
 module.exports = { criarCasaAssistente };

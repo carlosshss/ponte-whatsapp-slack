@@ -158,6 +158,8 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     if (e.usos) item.usos = e.usos;
     if (e.histCompras) item.histCompras = e.histCompras;
     if (e.essencial) item.essencial = true;
+    if (e.recorrente) item.recorrente = true;
+    if (e.validade) item.validade = e.validade;
     return item;
   }).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   function marcarEstoque(nome, est, { criar = false } = {}) {
@@ -174,6 +176,19 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     const k = Object.keys(X.estoque).find((x) => chaveProduto(x) === chaveProduto(nome));
     if (!k) return false;
     if (sim) X.estoque[k].essencial = true; else delete X.estoque[k].essencial;
+    salvarEstado(); return true;
+  }
+  function marcarRecorrente(nome, sim) {
+    const k = Object.keys(X.estoque).find((x) => chaveProduto(x) === chaveProduto(nome));
+    if (!k) return false;
+    if (sim) X.estoque[k].recorrente = true; else delete X.estoque[k].recorrente;
+    salvarEstado(); return true;
+  }
+  function definirValidade(nome, data) {
+    const k = Object.keys(X.estoque).find((x) => chaveProduto(x) === chaveProduto(nome));
+    if (!k) return false;
+    if (data && !/^\d{4}-\d{2}-\d{2}$/.test(String(data))) return false;
+    if (data) X.estoque[k].validade = String(data); else delete X.estoque[k].validade;
     salvarEstado(); return true;
   }
   function quantidadeEstoque(nome, quantidade) {
@@ -483,6 +498,6 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   }
 
   const lojaConhecida = (estab) => (X.estabCats || {})[norm1(estab)] || null;
-  return { definirListaDeCompras: (f) => { listaDeCompras = f; }, lojaConhecida, listaEstoque, marcarEstoque, marcarEssencial, quantidadeEstoque, tirarEstoque, editarEstoque, comprou, vigiasPainel, conferirVigia, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
+  return { definirListaDeCompras: (f) => { listaDeCompras = f; }, lojaConhecida, listaEstoque, marcarEstoque, marcarEssencial, marcarRecorrente, definirValidade, quantidadeEstoque, tirarEstoque, editarEstoque, comprou, vigiasPainel, conferirVigia, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
 }
 module.exports = { criarExtras, extrairPreco, buscarPagina };
