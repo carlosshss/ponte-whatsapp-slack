@@ -2655,6 +2655,7 @@ async function iniciarSlack() {
       { nome: 'DeepSeek', estado: m.deepseek.disponivel ? 'Configurado' : 'Aguardando configuração',
         capacidade: 'Texto por API', em: m.deepseek.ultimoOk || null, falhou: m.deepseek.pausaAte > Date.now() },
       ...compras.capacidades(),
+      ...(appsCasa ? appsCasa.conexoes() : []),
     ];
     for (const i of itens) { if (TESTES[i.nome]) { i.testavel = true; i.teste = estado.testesIntegracao?.[i.nome] || null; } }
     ultimaConexao = { em: Date.now(), itens };

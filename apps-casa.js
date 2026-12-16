@@ -449,7 +449,16 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     return Object.entries(A.apps).flatMap(([id, a]) => a.motivo && L.NOMES[id] ? [{ app: L.NOMES[id].nome, motivo: a.motivo }] : []);
   }
 
-  return { atualizar, procurar, buscarItem, comando, tique, painel, problemas, configurar, horarios, itens, avaliar, avisarAchados, ocioso: () => !atual && !fila.length };
+  /** Uma linha por app na lista de conexões do painel (saúde): última leitura e o motivo quando falhou. */
+  function conexoes() {
+    return [...MERCADOS, ...LOJAS].map((id) => {
+      const a = A.apps[id] || {}, n = L.NOMES[id];
+      return { nome: 'App ' + n.de, capacidade: n.mercado ? 'Ofertas do mercado, só leitura' : 'Busca e preço, só leitura',
+        estado: a.motivo ? a.motivo : a.em ? 'Leitura feita' : 'Ainda não lido', em: a.em || null, falhou: !!a.motivo };
+    });
+  }
+
+  return { atualizar, procurar, buscarItem, comando, tique, painel, problemas, conexoes, configurar, horarios, itens, avaliar, avisarAchados, ocioso: () => !atual && !fila.length };
 }
 
 module.exports = { criarAppsCasa, pareceProduto, casaProduto, melhorPara, lerHorarios, linhaDoMelhor, PADRAO };

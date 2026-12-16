@@ -471,3 +471,16 @@ test('quadro das lojas diz que busca e preço são pelos apps, e carrinho e paga
   }
   assert.equal(celula(matrizDaLoja('google', false, false, false, false, true), 'busca'), 'Link oficial de pesquisa');
 });
+
+test('lista de conexões mostra cada app com o motivo quando a leitura falhou', async () => {
+  const casa = criarAppsCasa({ estado: {}, apps: { lerMercado: async (loja) => (loja === 'catarinao'
+    ? { loja, produtos: [], codigo: 'naoAbriu', motivo: 'O app do Catarinão não abriu' }
+    : { loja, produtos: [{ loja, produto: 'Arroz 5kg', preco: 20 }], codigo: null }) } });
+  await casa.atualizar('mercados').fim;
+  const c = casa.conexoes();
+  assert.equal(c.length, 6);
+  const cat = c.find((x) => /Catarinão/.test(x.nome));
+  assert.deepEqual([cat.estado, cat.falhou], ['O app do Catarinão não abriu', true]);
+  assert.equal(c.find((x) => /Fort/.test(x.nome)).estado, 'Leitura feita');
+  assert.equal(c.find((x) => /Shopee/.test(x.nome)).estado, 'Ainda não lido');
+});
