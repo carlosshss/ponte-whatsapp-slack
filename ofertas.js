@@ -134,7 +134,9 @@ function ofertasParaCasa(estado, estoque = [], agora = Date.now()) {
     const chave = chaveOferta(o);
     if (vistas.has(chave)) continue;
     vistas.add(chave);
-    ofertas.push({ loja: o.loja, produto: o.produto, preco: o.preco, quando: o.quando, inicio: o.inicio, validade: o.validade, semValidade: !o.validade, origem: o.origem === 'encarte' || o.grupo === 'link' ? 'Encarte' : 'WhatsApp',
+    // Oferta antiga (sem medida guardada) ganha o preço por unidade aqui: o tamanho está no nome do produto.
+    const med = precoUnitario(o.produto, o.preco);
+    ofertas.push({ loja: o.loja, produto: o.produto, preco: o.preco, qtd: o.qtd ?? med.qtd, un: o.un ?? med.un, unitario: o.unitario ?? med.unitario, quando: o.quando, inicio: o.inicio, validade: o.validade, semValidade: !o.validade, origem: o.origem === 'encarte' || o.grupo === 'link' ? 'Encarte' : 'WhatsApp',
       itens: baixos.filter((e) => encaixaOferta(o.produto, e.nome)).map((e) => e.nome) });
   }
   ofertas.sort((a, b) => Number(!!b.itens.length) - Number(!!a.itens.length) || b.quando - a.quando);

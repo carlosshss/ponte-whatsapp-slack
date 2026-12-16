@@ -95,9 +95,11 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, l
     if (!itens.length) return '🛒 Nada faltando na lista agora.';
     const ofertas = ofertasParaCasa(estado, itens, agora()).ofertas.filter((o) => o.itens.length);
     const porItem = new Map(); // item -> loja -> oferta mais barata
+    // Quem tem medida é comparado por unidade (R$/kg, R$/L): pacote maior não parece mais barato só por ser maior.
+    const maisBarata = (a, b) => (a.unitario && b.unitario ? a.unitario - b.unitario : a.preco - b.preco);
     for (const o of ofertas) for (const nome of o.itens) {
       const m = porItem.get(nome) || porItem.set(nome, new Map()).get(nome);
-      if (!m.has(o.loja) || m.get(o.loja).preco > o.preco) m.set(o.loja, o);
+      if (!m.has(o.loja) || maisBarata(o, m.get(o.loja)) < 0) m.set(o.loja, o);
     }
     const semOferta = itens.filter((i) => !porItem.has(i.nome)).map((i) => i.nome);
     const rodape = semOferta.length ? ['', `*Sem oferta nos mercados agora (${semOferta.length}):* ${semOferta.join(', ')}`] : [];
@@ -106,7 +108,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, l
     const plano = new Map(), lojas = new Map(); // loja -> [{nome, o}]
     let totalDividido = 0;
     for (const [nome, m] of porItem) {
-      const melhor = [...m.values()].sort((a, b) => a.preco - b.preco)[0];
+      const melhor = [...m.values()].sort((a, b) => (a.unitario && b.unitario ? a.unitario - b.unitario : a.preco - b.preco))[0];
       (plano.get(melhor.loja) || plano.set(melhor.loja, []).get(melhor.loja)).push({ nome, o: melhor });
       totalDividido += melhor.preco;
       for (const [loja, o] of m) (lojas.get(loja) || lojas.set(loja, []).get(loja)).push({ nome, o });
@@ -115,7 +117,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, l
     const linhas = ['🛒 *Onde comprar cada coisa*'];
     for (const [loja, l] of [...plano].sort((a, b) => b[1].length - a[1].length)) {
       linhas.push('', `*${loja}* (${l.length} ${l.length === 1 ? 'item' : 'itens'}, ${brl(soma(l))})`);
-      for (const { nome, o } of l) linhas.push(`• ${maiuscula(nome)}: ${brl(o.preco)} (${o.produto}${o.validade ? ', até ' + dm(o.validade) : ''})`);
+      for (const { nome, o } of l) linhas.push(`• ${maiuscula(nome)}: ${brl(o.preco)}${o.unitario ? ` (${brl(o.unitario)}/${o.un})` : ''} (${o.produto}${o.validade ? ', até ' + dm(o.validade) : ''})`);
     }
     const n = porItem.size;
     if (lojas.size === 1) linhas.push('', `👉 Tudo o que tem oferta está no *${[...lojas.keys()][0]}*. Vá só lá.`);
@@ -130,7 +132,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, l
       else if (economia < 10) linhas.push(`👉 Se quer uma viagem só, vá no *${s.loja}*. Lá não tem oferta de: ${faltam.join(', ')}.`);
       else linhas.push(`👉 Vale dividir: indo só no ${s.loja} você paga ${brl(economia)} a mais nos mesmos itens.`);
     }
-    linhas.push(...rodape, '', 'Conta 1 unidade de cada. Confira marca e tamanho.');
+    linhas.push(...rodape, '', 'Quando a oferta traz o tamanho, comparo por unidade (R$/kg, R$/L). Confira marca e embalagem.');
     return linhas.join('\n');
   }
 
