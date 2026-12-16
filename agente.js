@@ -1504,6 +1504,7 @@ function criarAgente(d) {
       try {
         retorno = await claude(entrada, sistemaComPreferencias, nome, { sinal: tarefa.sinal, origem: canal === 'avisos' ? 'balcao' : String(canal).startsWith('meu:') ? 'grupo' : canal });
         orcamentoIa.registrarLatencia('ia:' + nome, Date.now() - tIa);
+        orcamentoIa.registrarLatencia('ia', Date.now() - tIa);
       } catch (e) {
         if (e && (e.limiteUso || /ban|bloque|indispon|timeout|timed out|429|5\d\d/i.test(String(e.message || e)))) orcamentoIa.sairDeServico(nome);
         throw e;
@@ -2933,6 +2934,8 @@ ${descreverPerfis()}`);
     idDoGrupo: () => grupoId,
     // T-0232/R3: continuidade da conversa do balcão — o painel só recebe metadados e a limpeza.
     conversaBalcao: { metadados: () => conversaAvisos.resumoGeral(), limpar: () => conversaAvisos.limparTudo() },
+    // T-0245/R14: consumo de IA para a central do assistente (metadados).
+    consumoIa: () => ({ chamadasHoje: orcamentoIa.contaDoDia('avisos') + orcamentoIa.contaDoDia('grupo'), erros: orcamentoIa.errosPorModelo(), latencia: orcamentoIa.percentis('ia') }),
     executarAcao: (a, refs = []) => executar(a, refs),
     pedidoLivre,
     tarefaDireta,
