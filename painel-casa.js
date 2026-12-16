@@ -162,6 +162,13 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         texto: [...venc.preventivasVencidas, ...venc.preventivasProximas].slice(0, 4).map((x) => x.nome + ' — ' + x.tipo + ' (' + x.proximaEm.split('-').reverse().join('/') + ')').join(', ') + '.',
         acoes: [{ rotulo: 'Registrar manutenção', corpo: { acao: 'manutencaoRegistrar', id: m.id }, depois: 'casa/estoque' }] });
     }
+    const validades = (d.estoque || []).filter((e) => e.validade).map((e) => ({ nome: e.nome, validade: e.validade, dias: Math.round((Date.parse(e.validade + 'T23:59:59') - Date.now()) / 86400000) })).filter((e) => e.dias <= 7).sort((a, b) => a.dias - b.dias);
+    if (validades.length) {
+      const v0 = validades[0];
+      o.push({ icone: '⏳', titulo: v0.dias < 0 ? maiuscula(v0.nome) + ' venceu em ' + v0.validade.split('-').reverse().join('/') : maiuscula(v0.nome) + ' vence em ' + v0.dias + (v0.dias === 1 ? ' dia' : ' dias'),
+        texto: validades.slice(0, 4).map((v) => maiuscula(v.nome) + ' (' + v.validade.split('-').reverse().join('/') + ')').join(', ') + '.',
+        acoes: [{ rotulo: 'Ver a lista', aba: 'casa', destino: 'casa/estoque' }] });
+    }
     for (const p of d.precos.filter((x) => ['barato', 'alvo'].includes(x.tipo) && (x.origem === 'link' || Date.now() - x.resultado?.conferido < 86400000))) {
       o.push({ icone: '🏷️', titulo: `${p.tipo === 'alvo' ? 'Atingiu o preço-alvo' : 'Mais barato'}: ${p.nome}`, texto: p.texto, acoes: [p.link ? { rotulo: 'Abrir oferta', link: p.link } : { rotulo: 'Ver preços', aba: 'casa/precos' }] });
     }
@@ -350,6 +357,8 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       case 'retomarProduto': return r(mercado && mercado.retomarProduto(id) && 'Busca de preço retomada.');
       case 'conferirVigia': return r(extras && extras.conferirVigia(id) && 'Conferindo o preço do anúncio.');
       case 'pararVigia': return r(extras && extras.tirarVigia(id) && 'Parei de acompanhar.');
+      case 'estoqueValidade': return r(extras && extras.definirValidade(nome, c.validade) ? (c.validade ? 'Validade de ' + nome + ' registrada.' : 'Validade removida.') : '');
+      case 'estoqueRecorrente': return r(extras && extras.marcarRecorrente(nome, c.ligado !== false) ? (c.ligado !== false ? maiuscula(nome) + ' marcado como compra recorrente.' : maiuscula(nome) + ' saiu das compras recorrentes.') : '');
       case 'equipamentoNovo': return equipamentos ? equipamentos.adicionar(c) : r('');
       case 'equipamentoEditar': return equipamentos ? equipamentos.editar(id, c) : r('');
       case 'equipamentoRemover': return equipamentos ? equipamentos.remover(id) : r('');

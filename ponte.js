@@ -2547,7 +2547,7 @@ async function iniciarSlack() {
     sessaoLoja: (loja) => { try { return require('./marketplaces/sessao').situacao(BASE, loja); } catch { return null; } },
     // APPS do celular (Shopee/ML): fonte que funciona onde o navegador é bloqueado. Só leitura.
     appsCelular: require('./marketplaces/apps-celular').criarAppsCelular({ log }) });
-  casaAssistente = require('./casa-assistente').criarCasaAssistente({ extras, compras, precosEstoque, mercado, contas, equipamentos });
+  casaAssistente = require('./casa-assistente').criarCasaAssistente({ estado, extras, compras, precosEstoque, mercado, contas, equipamentos });
   const medidor = require('./medidor-aparelho').criarMedidor({
     arquivo: path.join(BASE, 'registros', 'aparelho.json'), log,
     avisar: (texto) => avisar(texto, 'aparelho'),

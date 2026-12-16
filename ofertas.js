@@ -129,6 +129,19 @@ function ofertasParaCasa(estado, estoque = [], agora = Date.now()) {
   const recentes = (O.hist || []).filter((o) => o && Number.isFinite(o.preco) && o.preco > 0 && o.quando <= agora
     && (o.validade ? dentroDaValidade(o, hoje) : o.quando >= agora - JANELA_SEM_DATA_MS))
     .sort((a, b) => Number(!!b.validade) - Number(!!a.validade) || b.quando - a.quando);
+  // Preço usual de cada produto (mediana do histórico do mercado): oferta bem abaixo vira promoção.
+  const precosUsuais = new Map();
+  for (const h of (O.hist || [])) {
+    if (!h || !Number.isFinite(h.preco) || !(h.preco > 0) || !h.produto) continue;
+    const k = chaveProduto(h.produto);
+    if (!precosUsuais.has(k)) precosUsuais.set(k, []);
+    precosUsuais.get(k).push(h.preco);
+  }
+  const medianaDe = (produto) => {
+    const ps = precosUsuais.get(chaveProduto(produto)) || [];
+    if (ps.length < 3) return null;
+    return [...ps].sort((a, b) => a - b)[Math.floor(ps.length / 2)];
+  };
   const vistas = new Set(), ofertas = [];
   for (const o of recentes) {
     const chave = chaveOferta(o);
@@ -136,7 +149,8 @@ function ofertasParaCasa(estado, estoque = [], agora = Date.now()) {
     vistas.add(chave);
     // Oferta antiga (sem medida guardada) ganha o preço por unidade aqui: o tamanho está no nome do produto.
     const med = precoUnitario(o.produto, o.preco);
-    ofertas.push({ loja: o.loja, produto: o.produto, preco: o.preco, qtd: o.qtd ?? med.qtd, un: o.un ?? med.un, unitario: o.unitario ?? med.unitario, quando: o.quando, inicio: o.inicio, validade: o.validade, semValidade: !o.validade, origem: o.origem === 'encarte' || o.grupo === 'link' ? 'Encarte' : 'WhatsApp',
+    const usual = medianaDe(o.produto);
+    ofertas.push({ loja: o.loja, produto: o.produto, preco: o.preco, qtd: o.qtd ?? med.qtd, un: o.un ?? med.un, unitario: o.unitario ?? med.unitario, quando: o.quando, inicio: o.inicio, validade: o.validade, semValidade: !o.validade, origem: o.origem === 'encarte' || o.grupo === 'link' ? 'Encarte' : 'WhatsApp', promocao: usual !== null && o.preco <= usual * 0.85, usual,
       itens: baixos.filter((e) => encaixaOferta(o.produto, e.nome)).map((e) => e.nome) });
   }
   ofertas.sort((a, b) => Number(!!b.itens.length) - Number(!!a.itens.length) || b.quando - a.quando);

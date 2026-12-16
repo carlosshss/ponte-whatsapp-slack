@@ -155,6 +155,34 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
     return prever(listar(), { agora: agora(), aCaminhoPorNome: new Map(aCaminho().map((i) => [norm(i.nome), i.qtd])) });
   }
 
+  /** Plano de compras do mês: o que vai precisar de reposição em dias dias, com estimativa de custo. */
+  function planoMensal({ dias = 30 } = {}) {
+    const prev = previsao();
+    const caminho = new Map(aCaminho().map((i) => [norm(i.nome), i.qtd]));
+    const limite = new Date(agora() + dias * 86400000).toISOString().slice(0, 10);
+    const itens = [];
+    for (const i of listar()) {
+      const p = prev.find((x) => norm(x.nome) === norm(i.nome)) || null;
+      const entra = !!i.recorrente || !!(p && p.reposicaoEm <= limite);
+      if (!entra || caminho.has(norm(i.nome))) continue;
+      const sugerido = p ? p.sugerido : 1;
+      const r = P.itens[norm(i.nome)];
+      const preco = r && r.atual && !r.atual.kit ? r.atual.preco : null;
+      itens.push({ nome: i.nome, motivo: i.recorrente ? 'recorrente' : 'reposição prevista', sugerido, preco,
+        custo: preco !== null ? Math.round(preco * sugerido * 100) / 100 : null });
+    }
+    return { itens, comPreco: itens.filter((i) => i.custo !== null).length,
+      total: itens.some((i) => i.custo !== null) ? Math.round(itens.reduce((s, i) => s + (i.custo || 0), 0) * 100) / 100 : null };
+  }
+
+  function textoPlanoMensal() {
+    const plano = planoMensal();
+    if (!plano.itens.length) return '🛒 Nada previsto para comprar no próximo mês.';
+    const linhas = plano.itens.slice(0, 12).map((i) => '• ' + i.nome + ' · ' + i.motivo + ' · sugerido ' + i.sugerido + (i.preco !== null ? ' · ' + brl(i.preco * i.sugerido) : ''));
+    return ['🛒 *Plano de compras do mês*', ...linhas,
+      plano.total !== null ? 'Estimativa do que já tem preço (' + plano.comPreco + ' de ' + plano.itens.length + '): *' + brl(plano.total) + '*.' : 'Ainda sem preço para estimar o total.'].join('\n');
+  }
+
   const painel = () => listar().map((i) => {
     const r = P.itens[norm(i.nome)] || {}, v = r.atual && !r.atual.kit ? avaliar(r) : null;
     return { nome: i.nome, estado: i.estado || '', preco: r.atual?.preco ?? null, frete: r.atual?.frete ?? null, titulo: r.atual?.titulo || '',
@@ -163,7 +191,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
       tom: v?.tom || '', historico: (r.hist || []).slice(-15).reverse().map((x) => ({ dia: x.dia, preco: x.preco, titulo: x.titulo })) };
   });
 
-  return { tique, textoLista, textoLocal, previsao, painel, texto: (local) => (local ? textoLocal() : textoLista()) };
+  return { tique, textoLista, textoLocal, previsao, planoMensal, textoPlanoMensal, painel, texto: (local) => (local ? textoLocal() : textoLista()) };
 }
 
 module.exports = { criarPrecosEstoque, avaliar };

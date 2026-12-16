@@ -560,3 +560,89 @@ test('Casa R12: visão estruturada da semana e do custo de reposição', () => {
   assert.equal(c.total, 12.5, 'uma unidade sugerida de cafe');
   assert.deepEqual(casa.faltando().map((i) => i.nome), ['cafe']);
 });
+
+test('Casa R14: economia real é anotada quando o pedido chega mais barato que o usual', () => {
+  const { avaliarCompra, resumo } = require('./compras-economia');
+  const { idExterno } = require('./compras-normalizacao');
+  const agora = Date.now(), dia = 86400000;
+  const url = 'https://www.amazon.com.br/dp/B012345678';
+  const id = idExterno(url);
+  const historico = [
+    { chave: 'amazon:' + id.id, preco: 1000, em: agora - 30 * dia },
+    { chave: 'amazon:' + id.id, preco: 1200, em: agora - 20 * dia },
+    { chave: 'amazon:' + id.id, preco: 1100, em: agora - 10 * dia },
+  ];
+  const itens = [
+    { nome: 'cafe', qtd: 2, oferta: { loja: 'amazon', url, preco: 800 } },
+    { nome: 'sem historico', qtd: 1, oferta: { loja: 'amazon', url: 'https://www.amazon.com.br/dp/B099999999', preco: 500 } },
+    { nome: 'de outra loja', qtd: 1, oferta: { loja: 'shopee', url: 'https://shopee.com.br/prod/11.22', preco: 2000 } },
+  ];
+  const eventos = avaliarCompra(itens, 'amazon', historico, agora);
+  assert.equal(eventos.length, 1, 'só o anúncio com histórico e preço abaixo do usual');
+  assert.equal(eventos[0].item, 'cafe');
+  assert.equal(eventos[0].usual, 1100, 'mediana do histórico');
+  assert.equal(eventos[0].economia, 600, '(1100 - 800) × 2');
+  const r = resumo(eventos, 0, agora);
+  assert.equal(r.total, 600);
+  assert.equal(resumo(eventos, agora + 1, agora).total, 0, 'fora do período não conta');
+});
+
+test('Casa R14: validade e compra recorrente entram no estoque e a validade avisa em Hoje', () => {
+  const estado = { extras: { estoque: { cafe: { qtd: 3, min: 1 }, arroz: { qtd: 3, min: 1 } } } };
+  const extras = criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => 'avisos', vigiasPainel: () => [] });
+  assert.equal(extras.definirValidade('cafe', '2026-12-18'), true);
+  assert.equal(extras.definirValidade('cafe', 'data errada'), false);
+  assert.equal(extras.definirValidade('inexistente', '2026-12-18'), false);
+  assert.equal(extras.marcarRecorrente('arroz', true), true);
+  const lista = extras.listaEstoque();
+  assert.equal(lista.find((i) => i.nome === 'cafe').validade, '2026-12-18');
+  assert.equal(lista.find((i) => i.nome === 'arroz').recorrente, true);
+  const casa = criarPainelCasa({ estado, salvarEstado() {}, extras });
+  const cartoes = casa.hoje(casa.dados());
+  assert.ok(cartoes.some((c) => /cafe/i.test(c.titulo) && /venc/i.test(c.titulo)), 'validade perto do vencimento avisa em Hoje');
+});
+
+test('Casa R14: plano do mês prevê a reposição e a promoção compara com o preço usual', () => {
+  const { criarPrecosEstoque } = require('./precos-estoque');
+  const { ofertasParaCasa } = require('./ofertas');
+  const dia = 86400000, agora = Date.now();
+  const estado = { precosEstoque: { itens: { cafe: { nome: 'cafe', atual: { preco: 10, em: agora }, hist: [] } } },
+    ofertasMercado: { hist: [
+      { loja: 'Fort Atacadista', produto: 'Café 500 g', preco: 8, quando: agora - 10 * dia },
+      { loja: 'Fort Atacadista', produto: 'Café 500 g', preco: 9, quando: agora - 20 * dia },
+      { loja: 'Catarinão', produto: 'Café 500 g', preco: 10, quando: agora - 30 * dia },
+      { loja: 'Catarinão', produto: 'Café 500 g', preco: 5, quando: agora, grupo: 'link' },
+    ] } };
+  const itens = [
+    { nome: 'cafe', estado: 'acabando', qtd: 1, minimo: 3,
+      usos: [ { em: agora - 4 * dia, qtd: 1 }, { em: agora - 1 * dia, qtd: 1 } ] },
+    { nome: 'arroz', estado: 'tem', qtd: 5, minimo: 1, recorrente: true },
+  ];
+  const P = criarPrecosEstoque({ estado, salvarEstado() {}, listar: () => itens, buscar: async () => null, aCaminho: () => [], agora: () => agora });
+  const plano = P.planoMensal({ dias: 30 });
+  assert.deepEqual(plano.itens.map((i) => i.nome).sort(), ['arroz', 'cafe'], 'recorrente entra sempre; cafe tem reposição prevista');
+  assert.equal(plano.itens.find((i) => i.nome === 'arroz').motivo, 'recorrente');
+  assert.equal(plano.itens.find((i) => i.nome === 'cafe').preco, 10);
+  assert.match(P.textoPlanoMensal(), /Plano de compras do mês/);
+  const v = ofertasParaCasa(estado, itens, agora);
+  const promo = v.ofertas.find((o) => o.preco === 5);
+  assert.equal(promo.promocao, true, 'R$ 5 contra mediana de R$ 9 é promoção');
+  assert.equal(v.ofertas.filter((o) => o.promocao).length, 1, 'só a oferta bem abaixo do usual é promoção');
+});
+
+test('Casa R14: o assistente responde validades, promoções, economia e plano do mês', async () => {
+  const { criarCasaAssistente } = require('./casa-assistente');
+  const agora = Date.now();
+  const extras = { listaEstoque: () => [
+    { nome: 'cafe', estado: 'tem', qtd: 3, minimo: 1, validade: '2026-12-19' },
+    { nome: 'arroz', estado: 'acabou', qtd: 0, minimo: 1, recorrente: true },
+  ], definirValidade: (nome, data) => nome === 'cafe' && data === '2027-01-10' };
+  const compras = { economia: () => ({ total: 1200, quantidade: 2, eventos: [{ item: 'cafe', economia: 600, preco: 800, usual: 1100, em: agora }] }) };
+  const casa = criarCasaAssistente({ estado: {}, extras, compras, agora: () => agora });
+  assert.match(await casa.responder('o que está perto de vencer?'), /cafe.*19\/12\/2026/);
+  assert.match(await casa.responder('validade cafe 10/01/2027'), /registrada/);
+  assert.match(await casa.responder('quanto eu economizei esse mês?'), /Economia nas compras/);
+  assert.match(await casa.responder('o que está em promoção?'), /promoção/i);
+  assert.match(await casa.responder('plano de compras do mês'), /previsões|Plano de compras/i);
+  assert.equal(await casa.responder('qual é a capital da França'), null);
+});
