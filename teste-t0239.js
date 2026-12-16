@@ -21,14 +21,14 @@ function montar({ hora = 10, cfg = {}, } = {}) {
 
 test('proatividade: janela do dono, teto diário e dedupe de assunto', async () => {
   const fora = montar({ hora: 3 });
-  assert.equal(await fora.p.alertar({ categoria: 'resumos', texto: 'nada' }), 'fora da janela');
+  assert.equal(await fora.p.alertar({ categoria: 'resumos', texto: 'nada' }), 'adiado', 'relevante fora da janela adia, nunca some');
   assert.deepEqual(fora.enviados, []);
 
   const m = montar({ hora: 10, cfg: { maxProativosDia: 2 } });
   assert.equal(await m.p.alertar({ categoria: 'resumos', texto: 'um' }), 'enviado');
   assert.equal(await m.p.alertar({ categoria: 'resumos', texto: 'um' }), 'duplicado', 'mesmo assunto não repete');
   assert.equal(await m.p.alertar({ categoria: 'resumos', texto: 'dois' }), 'enviado');
-  assert.equal(await m.p.alertar({ categoria: 'resumos', texto: 'tres' }), 'teto do dia');
+  assert.equal(await m.p.alertar({ categoria: 'resumos', texto: 'tres' }), 'adiado', 'teto bloqueia e adia o relevante');
   assert.equal(await m.p.alertar({ categoria: 'outra', texto: 'tres' }), 'enviado', 'o teto é por categoria');
   assert.equal(m.enviados.length, 3);
 });
