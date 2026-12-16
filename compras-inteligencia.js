@@ -67,9 +67,12 @@ function otimizar(itens, ofertas, agora=Date.now()){
   }
   const total=escolhas.reduce((s,x)=>s+x.total,0);
   const parcial=escolhas.some((x)=>x.parcial);
-  return {escolhas,faltam,parcial,totalEstimado:!escolhas.length||!Number.isSafeInteger(total)?null:total,
+  // Regra do projeto: sem frete (ou sem todos os itens) NÃO se anuncia "melhor custo"/total.
+  // O que dá para fazer é comparar preço, marcando que o valor não é de checkout.
+  return {escolhas,faltam,parcial,somaComparacao:(!escolhas.length||!Number.isSafeInteger(total))?null:total,
+    totalEstimado:faltam.length||parcial||!escolhas.length||!Number.isSafeInteger(total)?null:total,
     nota:parcial||faltam.length
-      ? 'Estimativa SEM frete em algumas ofertas e sem todos os itens: serve para comparar, não é valor de checkout.'
+      ? 'Comparação de preço SEM frete em algumas ofertas e/ou sem todos os itens: não é valor de checkout nem melhor custo confirmado.'
       : 'Estimativa por envios individuais com custos informados; não comprova frete combinado, estoque para toda a quantidade, nem valor final.'};
 }
 // Compara alternativas já cotadas para o mesmo conjunto de itens e destino.

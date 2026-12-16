@@ -1225,11 +1225,13 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     }
     if(origem&&/^(?:otimizar carrinho|economizar no carrinho)$/.test(texto)){
       const r=otimizarCarrinho(origem);
-      return Promise.resolve(r.totalEstimado===null?'Não há ofertas equivalentes para comparar agora. Confira as ofertas e o frete no painel.':
-        ['*Estimativa do carrinho*'+(r.parcial?' (sem frete em parte das ofertas)':''),
+      const comTotal = r.totalEstimado !== null && r.totalEstimado !== undefined;
+      return Promise.resolve((!comTotal && !r.somaComparacao) ? 'Não há ofertas equivalentes para comparar agora. Confira as ofertas e o frete no painel.' :
+        [(comTotal ? '*Estimativa do carrinho*' : '*Comparação de preço do carrinho* (sem frete em parte)'),
           ...r.escolhas.slice(0,10).map(i=>'• Item '+i.id+' · '+LOJAS[i.loja].nome+' · '+dinheiro(i.total)+(i.parcial?' (sem frete)':'')),
-          'Total estimado '+dinheiro(r.totalEstimado)+(r.faltam.length?' · itens sem oferta equivalente: '+r.faltam.length:''),
-          r.nota].join('\n'));
+          comTotal ? 'Total estimado '+dinheiro(r.totalEstimado) : 'Soma dos preços achados: '+dinheiro(r.somaComparacao)+' — sem frete, não é o valor do checkout',
+          r.faltam.length ? 'Itens sem oferta equivalente: '+r.faltam.length : '',
+          r.nota].filter(Boolean).join('\n'));
     }
     const amazon = interpretarAmazon(bruto);
     if (amazon && origem && nav) return (amazon.tipo === 'carrinho' ? amazonCarrinho(amazon.itens, origem) : amazonBarato(amazon.itens, origem, amazon.marcas || null)).catch(() => 'Não consegui falar com a Amazon agora. Nada foi alterado.');
