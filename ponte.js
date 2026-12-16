@@ -583,6 +583,13 @@ function iniciarServidorLocal() {
       res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(corpo));
     };
+    // T-0232/R9 (P10): com PONTE_TOKEN_LOCAL definido, as rotas internas exigem o token
+    // (comparação em tempo constante). Sem a variável, segue como sempre (só localhost).
+    if (process.env.PONTE_TOKEN_LOCAL && ['/avisar', '/reiniciar', '/parar', '/enviar-arquivo', '/decidir'].includes(url.pathname)) {
+      const { timingSafeEqual } = require('node:crypto');
+      const dado = Buffer.from(String(req.headers['x-ponte-token'] || '')), esperado = Buffer.from(process.env.PONTE_TOKEN_LOCAL);
+      if (dado.length !== esperado.length || !timingSafeEqual(dado, esperado)) return responder(401, { erro: 'token inválido' });
+    }
     if (url.pathname === '/status') {
       return responder(200, {
         dados: statusEstado(),
@@ -2625,7 +2632,7 @@ async function iniciarSlack() {
         perguntar: (nomeIA, entrada, sistema) => chatIA(nomeIA, entrada, undefined, sistema),
       }),
       publicacoesChat: require('./publicacoes-chat').criarPublicacoesChat(),
-      host: remotoPainel ? '127.0.0.1' : (cfg.painel && cfg.painel.host) || '0.0.0.0', porta: (cfg.painel && cfg.painel.porta) || 3998,
+      host: remotoPainel ? '127.0.0.1' : (cfg.painel && cfg.painel.host) || '127.0.0.1', porta: (cfg.painel && cfg.painel.porta) || 3998,
       https: !!process.env.PAINEL_HTTPS, hostsPermitidos: ((cfg.painel && cfg.painel.hosts) || []).map(String),
     }).iniciar();
   } catch (e) { log(`! painel: ${e.message}`); }

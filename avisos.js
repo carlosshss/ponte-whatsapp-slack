@@ -48,7 +48,12 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     const s = String(t ?? '').replace(/\n_Para responder[^\n]*_$/, '').trim();
     if (!s) return {};
     if (/senha|c[óo]digo de|\btoken\b|\bpin\b|\bcvv\b/i.test(s)) return { texto: 'Conteúdo protegido (senha ou código).', inteiro: false };
-    const limpo = s.replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b|\d{8,}/g, '•••');
+    // T-0232/R9 (P9): e-mails, protocolos/matrículas e endereços também saem mascarados.
+    const limpo = s
+      .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, '•••')
+      .replace(/\b(protocolo|matr[íi]cula|contrato|inscri[çc][ãa]o)\b[\s:]*[\d./-]{4,}/gi, '$1 •••')
+      .replace(/\b(rua|av\.?|avenida|travessa|alameda|estrada)\s+[^,;\n]{3,40}(?:,?\s*(?:n[ºo°.]*\s*)?\d{1,5})?/gi, '$1 •••')
+      .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b|\d{8,}/g, '•••');
     return { texto: limpo.slice(0, 1200), inteiro: limpo === s && s.length <= 1200 };
   };
   const categoriaAviso = t => typeof t === 'string' && Object.hasOwn(TIPOS,t) ? t : 'outros';
