@@ -65,7 +65,7 @@ function consultaGmail({ periodo = null, filtros = {} } = {}) {
   return q.join(' ');
 }
 
-function criarFontes({ estado, contas = () => null, extras = () => null, compras = () => null, email = () => null, google = () => null, proatividade = () => null, precosEstoque = () => null, lerBanco = null, log = () => {}, agora = Date.now } = {}) {
+function criarFontes({ estado, ferramentasCasa = null, contas = () => null, extras = () => null, compras = () => null, email = () => null, google = () => null, proatividade = () => null, precosEstoque = () => null, lerBanco = null, log = () => {}, agora = Date.now } = {}) {
   const estoqueAtual = () => { const x = extras(); return x && x.listaEstoque ? x.listaEstoque() : []; };
   const situacao = () => F.situacaoFinanceira({ contas: contas(), agora: agora() });
   const periodoFuturo = (p) => p && p.de > H.ultimoDiaDoMes(H.mes(agora()));
@@ -163,7 +163,24 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
         .map((i) => ({ ...i, diaSP: H.dia(i.quando || i.data || i.em), horaSP: H.legivel(i.quando || i.data || i.em) }))
         .sort((a, b) => (a.diaSP < b.diaSP ? -1 : 1));
     },
-    estoque: async () => require('./sintese-avisos').resumoEstoque(estoqueAtual()),
+    estoque: async ({ sinal } = {}) => {
+      const resumir = require('./sintese-avisos').resumoEstoque;
+      const api = ferramentasCasa?.();
+      if (!api) return resumir(estoqueAtual());
+      const itens = [];
+      for (let pagina = 1; ; pagina++) {
+        sinal?.throwIfAborted();
+        const env = await api.executar('estoque', { pagina, porPagina: 100 });
+        if (!require('./casa-ferramentas').validarEnvelope(env).ok || !['ok','vazio'].includes(env.status) ||
+            !Array.isArray(env.dados) || env.paginacao.pagina !== pagina) {
+          log('! estoque da Casa sem resposta completa, usando leitura direta');
+          return resumir(estoqueAtual());
+        }
+        itens.push(...env.dados);
+        if (!env.paginacao.temProxima) return resumir(itens);
+        if (!env.dados.length || pagina >= env.paginacao.paginas) return resumir(estoqueAtual());
+      }
+    },
     encomendas: async ({ atualizar = false } = {}) => {
       const correios = ((estado.extras && estado.extras.encomendas) || []).map((e) => ({ codigo: e.cod, nome: e.nome || '', desde: e.desde || null }));
       let lojas = [], apps = null, motivoApps = null;
@@ -288,12 +305,17 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
         return { nome: i.nome, estado: i.estado, quantidade: i.comprar, prioridade: ordem + 1, essencial: !!i.essencial, reposicaoEm: px?.reposicaoEm, amazon: online, ofertasLocais: locais, melhor };
       });
       const comPreco = itens.filter((i) => i.melhor);
+      const grupos = comPreco.map((i) => ({ candidatas: [...i.ofertasLocais, i.amazon].filter(Boolean)
+        .map((o) => ({ oferta: o, custo: cent(o.preco) * o.qtd, frete: o.frete == null ? null : cent(o.frete) })) }));
+      const { estados, limitado } = require('./cesta-comparador').combinar(grupos);
+      const plano = estados[0];
+      plano.escolhas.forEach((c, i) => { comPreco[i].melhor = c.oferta; });
       etapas.push({ etapa: 'quanto custa', status: comPreco.length ? (comPreco.length === itens.length ? 'ok' : 'parcial') : 'sem_dados', resultado: `${comPreco.length} de ${itens.length} com preço${comPreco.length < itens.length ? '; sem preço: ' + itens.filter((i) => !i.melhor).map((i) => i.nome).join(', ') : ''}` });
       const porLoja = new Map();
       for (const i of itens) for (const o of i.ofertasLocais) { const l = porLoja.get(o.loja) || { loja: o.loja, itens: [], total: 0 }; if (!l.itens.some((x) => x.nome === i.nome)) { l.itens.push({ nome: i.nome, preco: o.preco, qtd: o.qtd, subtotal: o.subtotal }); l.total = Math.round((l.total + o.subtotal) * 100) / 100; } porLoja.set(o.loja, l); }
       const mercados = [...porLoja.values()].map((l) => ({ ...l, cobre: `${l.itens.length} de ${itens.length}`, faltam: itens.filter((i) => !l.itens.some((x) => x.nome === i.nome)).map((i) => i.nome) }))
         .sort((a, b) => b.itens.length - a.itens.length || a.total - b.total);
-      const melhorTotal = comPreco.length ? comPreco.reduce((a, i) => a + cent(i.melhor.subtotal), 0) / 100 : null;
+      const melhorTotal = comPreco.length ? plano.total / 100 : null;
       const parcial = comPreco.length < itens.length || comPreco.some((i) => i.melhor.frete == null);
       const custo = melhorTotal == null ? 'sem cotação' : (parcial ? 'subtotal parcial (faltam preços ou frete)' : 'total estimado') + ' R$ ' + melhorTotal.toFixed(2);
       etapas.push({ etapa: 'qual mercado compensa', status: !comPreco.length ? 'sem_dados' : parcial ? 'parcial' : 'ok', resultado: (mercados.length ? mercados[0].loja + ' cobre ' + mercados[0].cobre + '; ' : '') + custo });
@@ -302,7 +324,7 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
       const temSaldo = livreM?.status === 'ok';
       etapas.push({ etapa: 'cabe no mês', status: !temSaldo || melhorTotal == null ? 'sem_dados' : parcial ? 'parcial' : 'ok',
         resultado: temSaldo ? 'saldo livre R$ ' + livreM.valor.toFixed(2) + '; ' + custo + (parcial ? ', sem confirmar se cabe' : melhorTotal <= livreM.valor ? ', cabe' : ', excede o saldo') : 'saldo livre indisponível: ' + (livreM?.motivo || 'sem dados') });
-      return { etapas, itens, chegando, mercados, parcial, totalMaisBarato: melhorTotal, nota: 'preço de folheto vale na validade dele; Amazon é preço lido, sem frete garantido. Nada foi comprado.' };
+      return { etapas, itens, chegando, mercados, parcial, limitado, fretePorLoja: Object.fromEntries([...plano.lojas].map(([l,f]) => [l, plano.escolhas.some((c) => c.oferta.loja === l && c.frete == null) ? null : f / 100])), totalMaisBarato: melhorTotal, nota: 'preço de folheto vale na validade dele; Amazon é preço lido, sem frete garantido. Nada foi comprado.' };
     },
     /** R30: "até o próximo pagamento" → até a véspera da próxima entrada de salário/pagamento prevista. */
     resolverPeriodo: (periodo) => {

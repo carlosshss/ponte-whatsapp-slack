@@ -131,27 +131,19 @@ function criarCasaAssistente({ estado = null, salvarEstado = () => {}, extras = 
   }
 
   /** R27: "monta a lista e vê onde fica mais barato" — o que falta + preço conhecido + melhor oferta. */
-  function montarListaComPrecos() {
-    const itens = semana();
-    const precos = new Map((precosEstoque && precosEstoque.painel ? precosEstoque.painel() : []).map((p) => [chaveProduto(p.nome), p]));
-    let ofertas = [];
-    try { ofertas = require('./ofertas').ofertasParaCasa(estado || {}, estoque(), agora()).ofertas; } catch { /* sem ofertas lidas agora */ }
-    const linhas = itens.map((i) => {
-      const p = precos.get(chaveProduto(i.nome));
-      const candidatas = ofertas.filter((o) => Number.isFinite(o.preco) && (chaveProduto(o.produto).includes(chaveProduto(i.nome)) || (o.itens || []).some((x) => chaveProduto(x) === chaveProduto(i.nome)))).sort((a, b) => a.preco - b.preco);
-      const melhor = candidatas[0] || null;
-      return { nome: i.nome, sugerido: i.sugerido || 1, preco: p && Number.isFinite(p.preco) ? p.preco : null, melhorPreco: melhor ? melhor.preco : null, melhorLoja: melhor ? melhor.loja : null };
-    });
-    return { itens: linhas, total: Math.round(linhas.reduce((s, i) => s + ((i.melhorPreco ?? i.preco) || 0) * (i.sugerido || 1), 0) * 100) / 100 };
-  }
-
-  function textoListaComPrecos() {
-    const m = montarListaComPrecos();
-    if (!m.itens.length) return '🛒 Nada urgente para comprar nesta semana.';
-    const linhas = m.itens.map((i) => '• ' + i.nome + ' · sugerido ' + i.sugerido +
-      (i.melhorPreco !== null ? ' · mais barato R$ ' + i.melhorPreco.toFixed(2).replace('.', ',') + (i.melhorLoja ? ' em ' + i.melhorLoja : '') : i.preco !== null ? ' · preço conhecido R$ ' + i.preco.toFixed(2).replace('.', ',') : ' · sem preço ainda'));
-    return ['🛒 *Lista com preços* — o que falta e onde está mais barato', ...linhas, '',
-      'Estimativa do que já tem preço: *R$ ' + m.total.toFixed(2).replace('.', ',') + '*. Sem frete.'].join('\n');
+  async function textoListaComPrecos() {
+    const fontes = require('./fontes-balcao').criarFontes({ estado: E, extras: () => extras, compras: () => compras,
+      precosEstoque: () => precosEstoque, contas: () => contas, agora });
+    const cesta = await fontes.cesta();
+    if (!cesta.itens.length) return cesta.etapas[0].resultado;
+    const brl = (n) => 'R$ ' + n.toFixed(2).replace('.', ',');
+    const linhas = cesta.itens.map((i) => '• ' + i.nome + (i.melhor
+      ? ' · ' + i.melhor.qtd + ' × ' + brl(i.melhor.preco) + ' em ' + i.melhor.loja : ' · sem preço'));
+    const total = cesta.totalMaisBarato == null ? 'Sem preços confirmados.' :
+      (cesta.parcial ? 'Subtotal parcial (faltam preços ou frete)' : 'Estimativa com frete por loja') + ' · ' + brl(cesta.totalMaisBarato);
+    if (cesta.chegando.some((i) => i.prazoIncerto)) linhas.push('Confira os pedidos sem prazo confirmado antes de repor.');
+    return lembrada('lista-precos', cesta.itens.map((i) => ({ nome: i.nome, preco: i.melhor?.preco ?? null })),
+      ['🛒 *Lista com preços*', ...linhas, total].join('\n'));
   }
 
   function textoFaltando() {
@@ -229,7 +221,7 @@ function criarCasaAssistente({ estado = null, salvarEstado = () => {}, extras = 
         }
       }
     }
-    if (/^monta(?:r)? (?:a |minha )?lista(?: de compras)?\b.*\b(?:mais barato|mais barata|onde|precos|preco|confere|ve|veja|olha)\b/.test(s)) return lembrada('lista-precos', montarListaComPrecos().itens, textoListaComPrecos());
+    if (/^monta(?:r)? (?:a |minha )?lista(?: de compras)?\b.*\b(?:mais barato|mais barata|onde|precos|preco|confere|ve|veja|olha)\b/.test(s)) return textoListaComPrecos();
     const parar = s.match(/^(?:para|pare|deixa de|cancela|cancelar|tira|desliga) (?:de )?(?:acompanhar|vigiar|monitorar) (.+)$/);
     if (parar) return textoPararAcompanhar(parar[1]);
     const pausa = s.match(/^(?:pausa|pausar|retoma|retomar) (?:o |a )?(?:preco|acompanhamento|busca)(?: d[eoa])? (.+)$/);

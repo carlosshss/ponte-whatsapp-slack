@@ -1554,3 +1554,9 @@ test('Casa R35: falha não confirma acompanhamento ou entrega', async () => {
   assert.equal(r[0].novos + r[1].novos, 1);
   assert.match(r[0].texto, /leite/);
 });
+
+test('Casa R37: duas linhas da mesma loja usam o frete uma vez no balcão', async () => {
+  const lista = ['Café', 'Arroz'].map((nome) => ({ nome, estado: 'acabou', preco: 10, frete: 5 }));
+  const f = require('./fontes-balcao').criarFontes({ estado: {}, extras: () => ({ listaEstoque: () => lista }), precosEstoque: () => ({ painel: () => lista }) });
+  assert.equal((await f.cesta()).totalMaisBarato, 25);
+});

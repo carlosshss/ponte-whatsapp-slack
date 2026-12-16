@@ -65,25 +65,7 @@ function otimizarCesta(lista = [], ofertas = [], { agora = Date.now() } = {}) {
     candidatas.sort((a,b) => a.custo - b.custo);
     grupos.push({ item: item.nome, candidatas });
   }
-  // Para o mesmo conjunto de lojas e fretes basta manter a soma mais barata.
-  const ordem = (a,b) => Number(a.incerto) - Number(b.incerto) || a.total - b.total || a.lojas.size - b.lojas.size;
-  let estados = [{ lojas: new Map(), total: 0, incerto: false, escolhas: [] }], limitado = false;
-  for (const grupo of grupos) {
-    const proximos = new Map();
-    for (const e of estados) for (const c of grupo.candidatas) {
-      const loja = c.oferta.loja, lojas = new Map(e.lojas), anterior = lojas.get(loja) || 0;
-      const frete = Math.max(anterior, c.frete ?? 0);
-      lojas.set(loja, frete);
-      const novo = { lojas, total: e.total + c.custo + frete - anterior, incerto: e.incerto || c.frete == null, escolhas: [...e.escolhas, c] };
-      const chave = JSON.stringify([[...lojas].sort(), novo.incerto]);
-      if (!proximos.has(chave) || ordem(novo, proximos.get(chave)) < 0) proximos.set(chave, novo);
-    }
-    estados = [...proximos.values()].sort(ordem);
-    if (estados.length > 512) {
-      limitado = true;
-      estados = estados.filter((e,i) => i < 512 || e.lojas.size === 1);
-    }
-  }
+  const { estados, limitado } = combinar(grupos);
   const melhor = estados[0];
   const escolhas = melhor.escolhas.map((c,i) => ({ item: grupos[i].item, qtd: c.qtd, melhor: c,
     alternativas: grupos[i].candidatas.filter((x) => x !== c).slice(0,2) }));
@@ -111,4 +93,27 @@ function otimizarCesta(lista = [], ofertas = [], { agora = Date.now() } = {}) {
   };
 }
 
-module.exports = { unitario, equivalencia, otimizarCesta };
+function combinar(grupos) {
+  // Para o mesmo conjunto de lojas e fretes basta manter a soma mais barata.
+  const ordem = (a,b) => Number(a.incerto) - Number(b.incerto) || a.total - b.total || a.lojas.size - b.lojas.size;
+  let estados = [{ lojas: new Map(), total: 0, incerto: false, escolhas: [] }], limitado = false;
+  for (const grupo of grupos) {
+    const proximos = new Map();
+    for (const e of estados) for (const c of grupo.candidatas) {
+      const loja = c.oferta.loja, lojas = new Map(e.lojas), anterior = lojas.get(loja) || 0;
+      const frete = Math.max(anterior, c.frete ?? 0);
+      lojas.set(loja, frete);
+      const novo = { lojas, total: e.total + c.custo + frete - anterior, incerto: e.incerto || c.frete == null, escolhas: [...e.escolhas, c] };
+      const chave = JSON.stringify([[...lojas].sort(), novo.incerto]);
+      if (!proximos.has(chave) || ordem(novo, proximos.get(chave)) < 0) proximos.set(chave, novo);
+    }
+    estados = [...proximos.values()].sort(ordem);
+    if (estados.length > 512) {
+      limitado = true;
+      estados = estados.filter((e,i) => i < 512 || e.lojas.size === 1);
+    }
+  }
+  return { estados, limitado };
+}
+
+module.exports = { combinar, unitario, equivalencia, otimizarCesta };
