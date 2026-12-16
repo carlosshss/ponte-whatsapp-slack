@@ -77,7 +77,11 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
   }
   function listar() { return P.assuntos.filter((a) => a.estado !== 'encerrado').map((a) => ({ id: a.id, assunto: a.assunto, estado: a.estado, prazo: a.prazo, verificadoEm: a.verificadoEm })); }
 
+  let emTique = false;
   async function tique() {
+    if (emTique) return; // R15: reentrância não duplica follow-ups nem avisos
+    emTique = true;
+    try {
     for (const a of P.assuntos) {
       if (a.estado === 'pausado' || a.estado === 'encerrado') continue;
       if (a.prazo && a.prazo < agora() - 7 * 86400000) { a.estado = 'encerrado'; salvarEstado(); continue; } // sem atividade: encerra
@@ -95,6 +99,7 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
     }
     P.assuntos = P.assuntos.filter((a) => a.estado !== 'encerrado' || agora() - (a.verificadoEm || a.criado || 0) < 30 * 86400000);
     salvarEstado();
+    } finally { emTique = false; }
   }
 
   async function sugerir(chave, texto) {
