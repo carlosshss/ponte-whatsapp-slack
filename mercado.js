@@ -500,12 +500,13 @@ Confira o frete no anúncio.`);
     const dia = parseData(j.data) || new Date().toISOString().slice(0, 10);
     const total = Number(j.total) || itens.reduce((a, x) => a + Number(x.preco_total), 0);
     const chave = `${norm(j.loja)}|${dia}|${total.toFixed(2)}`;
-    if (M.notas.includes(chave)) return `🧾 Essa nota (${j.loja || 'sem nome'}, ${brl(total)}) já foi lançada antes. Não somei de novo.`;
+    const nomeLoja = j.loja ? require('./casa-produtos').apelidoLoja(estado, j.loja) : ''; // A9: só na mensagem; a nota guarda o nome lido
+    if (M.notas.includes(chave)) return `🧾 Essa nota (${nomeLoja || 'sem nome'}, ${brl(total)}) já foi lançada antes. Não somei de novo.`;
     // A compra pode já ter chegado pelo banco: a nota é o documento dela, não um gasto novo.
     const compra = compraDoBanco(j.loja, dia, total);
     if (!compra && compraCancelada(j.loja, dia, total)) {
       M.notas.push(chave); M.notas = M.notas.slice(-300); salvarEstado();
-      return `🧾 *${j.loja || 'Nota'}* (${dia.split('-').reverse().join('/')}): ${brl(total)}. O banco já mostrou essa compra estornada; não somei de novo.`;
+      return `🧾 *${nomeLoja || 'Nota'}* (${dia.split('-').reverse().join('/')}): ${brl(total)}. O banco já mostrou essa compra estornada; não somei de novo.`;
     }
     M.notas.push(chave); M.notas = M.notas.slice(-300);
     const porCat = {};
@@ -518,7 +519,7 @@ Confira o frete no anúncio.`);
     M.notaPend = itens.slice().sort((a, b) => b.preco_total - a.preco_total).slice(0, 12);
     aoComprar(itens.map((x) => String(x.nome)));
     salvarEstado();
-    const resumo = `🧾 *${j.loja || 'Nota'}* (${dia.split('-').reverse().join('/')}): ${brl(total)}, ${itens.length} itens.`;
+    const resumo = `🧾 *${nomeLoja || 'Nota'}* (${dia.split('-').reverse().join('/')}): ${brl(total)}, ${itens.length} itens.`;
     const feito = amarrada ? 'Essa compra já estava lançada pelo banco; liguei a nota a ela e não somei de novo.' : 'Lancei nos gastos do mês.';
     const lista = M.notaPend.map((x, i) => `${i + 1}. ${x.nome} — ${brl(x.preco_total)}`);
     if (M.notaPend.length) perguntar(`Vigiar preço na internet? ${M.notaPend.slice(0, 3).map((x, i) => `${i + 1} ${String(x.nome).slice(0, 25)}`).join(', ')}`, [...M.notaPend.slice(0, 3).map((_, i) => `Vigiar item ${i + 1}`), 'Não vigiar']).catch(() => false);

@@ -108,3 +108,13 @@ test('Casa: uma nota com três itens conta como uma compra e diz por que não h�
   assert.equal(r.itensMes, 3);
   assert.equal(r.quantidade, 0);
 });
+test('Casa: apelido da loja aparece nos gastos e na Economia sem mudar o que foi salvo', () => {
+  const { comApelido } = require('./casa-produtos');
+  const loja = 'Luciane Jumes Coelho & Cia Ltda', estado = {};
+  assert.equal(comApelido(estado, 'nota ' + loja, loja), 'nota Mercado perto de casa');
+  assert.equal(comApelido(estado, 'nota Outra Loja', 'Outra Loja'), 'nota Outra Loja');
+  estado.compras = { economia: [{ id: 'e1', em: Date.parse('2026-12-11T12:00:00-03:00'), economia: 100, loja, item: 'Café' }] };
+  const r = require('./compras-economia').resumoDaCasa(estado, Date.parse('2026-12-16T12:00:00-03:00'));
+  assert.equal(r.eventos[0].loja, 'Mercado perto de casa');
+  assert.equal(estado.compras.economia[0].loja, loja);
+});

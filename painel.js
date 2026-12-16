@@ -163,10 +163,12 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     const nota = (estado.extras?.gastos || []).find((x) => x.nota && duasPalavras(x.desc) === duasPalavras(cortado));
     return nota ? String(nota.desc).replace(/^nota /i, '') : null;
   };
+  // A9: só na tela; o gasto salvo continua com o nome da nota
+  const apelidado = (g, texto) => require('./casa-produtos').comApelido(estado, texto, g.loja);
   const exposicaoGasto = (g, completo = nomeCompleto(g)) => ({
       notaId: g.nota && typeof g.documento === 'string' && g.documento ? chaveNotaPainel(g.documento) : null,
-      id: g.id, dia: g.dia, valor: valorGasto(g.valor), cat: g.cat, desc: String(completo || g.desc || '').slice(0, 80),
-      estab: String(completo ? '' : g.estab || g.loja || '').slice(0, 80), cartao: String(g.cartao || '').slice(0, 30), empresa: String(g.empresa || '').slice(0, 60), ramo: String(g.ramo || '').slice(0, 60), detalhe: String(g.detalhe || '').slice(0, 160),
+      id: g.id, dia: g.dia, valor: valorGasto(g.valor), cat: g.cat, desc: apelidado(g, String(completo || g.desc || '')).slice(0, 80),
+      estab: apelidado(g, String(completo ? '' : g.estab || g.loja || '')).slice(0, 80), cartao: String(g.cartao || '').slice(0, 30), empresa: String(g.empresa || '').slice(0, 60), ramo: String(g.ramo || '').slice(0, 60), detalhe: String(g.detalhe || '').slice(0, 160),
       banco: !!g.banco, nota: !!g.nota, manual: !g.banco && !g.nota, confirmado: !!g.confirmado,
       pluggyId: g.pluggyId || null, documento: g.documento || null, vinculo: g.vinculo || null,
   });

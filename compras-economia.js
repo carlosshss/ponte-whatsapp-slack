@@ -72,6 +72,8 @@ function resumoDaCasa(estado, agora = Date.now()) {
       if (registro.em >= inicio && registro.em <= agora) compras.add(p.id);
     }
   }
-  return { ...r, comprasMes: compras.size, itensMes: itensMes.length };
+  const { apelidoLoja } = require('./casa-produtos');
+  const eventos = r.eventos.map((e) => (e.loja ? { ...e, loja: apelidoLoja(estado, e.loja) } : e));
+  return { ...r, eventos, comprasMes: compras.size, itensMes: itensMes.length };
 }
 module.exports = { avaliarCompra, resumo, resumoDaCasa, estornar };

@@ -26,6 +26,13 @@ function apelidoLoja(estado, nome) {
   const k = chaveLoja(nome);
   return estado.apelidosLojas?.[k] || (k === LOJA_PADRAO ? 'Mercado perto de casa' : String(nome || ''));
 }
+/** Troca a razão social pelo apelido dentro de um texto já pronto ("nota Luciane ..." vira "nota Mercado perto de casa"). */
+function comApelido(estado, texto, loja) {
+  const t = String(texto || ''), l = String(loja || '').trim();
+  if (!l) return t;
+  const apelido = apelidoLoja(estado, l);
+  return apelido && apelido !== l ? t.split(l).join(apelido) : t;
+}
 function definirApelido(estado, nome, apelido) {
   const k = chaveLoja(nome), valor = String(apelido || '').replace(/[\u0000-\u001f*]/g, ' ').trim().slice(0, 60);
   if (!k || !valor || ['__proto__', 'constructor', 'prototype'].includes(k)) return false;
@@ -58,4 +65,4 @@ function confirmarNome(estado, texto, canal, agora = Date.now()) {
   pendencias[chave] = { nome: pedido[2], original: texto, corrigido: pedido[1] + ' ' + sugestao, em: agora };
   return { pergunta: 'Você quis dizer “' + sugestao + '”? Responda sim ou não.' };
 }
-module.exports = { confirmarNome, pareceMesmo, sugerirNome, apelidoLoja, definirApelido };
+module.exports = { confirmarNome, pareceMesmo, sugerirNome, apelidoLoja, comApelido, definirApelido };
