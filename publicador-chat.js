@@ -155,6 +155,18 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
   }
 
   const contem = (dentroDe, commit) => git(base, 'merge-base', '--is-ancestor', commit, dentroDe).then(() => true, () => false);
+  /**
+   * Cartão que falhou (ou ficou em conflito) mas cujo commit já entrou no ar por outra publicação
+   * deixa de dizer "não subiu": vira publicada, com o nome de quem o levou. Antes ficava "falhou"
+   * para sempre, mesmo com o código rodando no S20 (16/12: Casa R12, R13 e R14).
+   */
+  async function resolverAntigos(versao, levou) {
+    for (const i of comum.todos().filter((x) => ['falhou', 'conflito'].includes(x.situacao) && x.commit)) {
+      try {
+        if (await contem(versao, i.commit)) comum.atualizar(i.id, { situacao: 'publicada', versao, texto: 'Já está no ar: entrou junto com ' + levou + '.' });
+      } catch (e) { console.error(new Date().toISOString(), 'não conferi o cartão ' + i.id + ': ' + e.message); }
+    }
+  }
   /** Worktree solto em `ponta`, apagado no fim. */
   async function naArvore(ponta, f) {
     const onde = path.join(pasta, 'junta-' + ponta.slice(0, 10) + '-' + Math.random().toString(36).slice(2, 8));
@@ -324,7 +336,7 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
     const { candidato, dentro } = montado;
     if (!dentro.length) return;
     const noAr = async (versao) => !!versao && (candidato.startsWith(versao) || await contem(versao, candidato));
-    if (await noAr(atual)) { for (const t of dentro) await t.publicada('Essa edição já está integrada no Git e no S20.', candidato); return; }
+    if (await noAr(atual)) { for (const t of dentro) await t.publicada('Essa edição já está integrada no Git e no S20.', candidato); await resolverAntigos(candidato, dentro.map((t) => t.titulo).join('; ')); return; }
     try {
       const podem = new Set(dentro.flatMap((t) => t.reinicios));
       const afetados = await reiniciosPara(atual, candidato), reinicios = afetados.filter((s) => podem.has(s)), faltou = afetados.filter((s) => !podem.has(s));
@@ -334,6 +346,7 @@ function criarPublicador({ base = __dirname, pasta = path.resolve(base, '..', 'p
         '--ok-do-dono', [...new Set(dentro.map((t) => t.ok))].join(' | ').slice(0, 600), '--reiniciar-servicos', reinicios.join(','));
       if (!(await noAr(JSON.parse(await noS20('versao')).commit))) throw new Error('O S20 não confirmou a versão publicada.');
       for (const t of dentro) await t.publicada('Edição salva no Git, publicada e conferida no S20.' + (reinicios.length ? ' Serviços também reiniciados: ' + reinicios.join(', ') + '.' : ''), candidato);
+      await resolverAntigos(candidato, dentro.map((t) => t.titulo).join('; '));
       const doGit = dentro.filter((t) => !t.chat);
       if (doGit.length) comum.avisar('✅ No ar: ' + doGit.map((t) => t.titulo).join('; ') + '.' + (faltou.length ? ' Parte só vale depois de reiniciar: ' + faltou.join(', ') + '.' : ''));
     } catch (e) {

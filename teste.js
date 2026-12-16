@@ -6780,6 +6780,26 @@ test('fila: um lote junta vários agentes, testa uma vez e publica uma vez; sem 
   } finally { r.fim(); }
 });
 
+test('fila: cartão que falhou some do "não subiu" quando o commit dele entra no ar por outra publicação', async () => {
+  const r = repoDeEnsaio();
+  try {
+    // A falhou na instalação, mas o commit dele já estava no master; B vem por cima e leva A junto
+    const a = r.ramo('t/a', { 'a.js': '2;\n' });
+    const ia = r.fila.enfileirar({ commit: a, quem: 'casa', titulo: 'Casa A', ok: 'sim' });
+    r.git('merge', '-q', '--ff-only', a);
+    r.fila.atualizar(ia.id, { situacao: 'falhou', texto: 'o serviço zap não parou a tempo' });
+    const fora = r.fila.enfileirar({ commit: r.ramo('t/x', { 'x.js': '9;\n' }, r.inicial), quem: 'codex', titulo: 'Fora', ok: 'sim' });
+    r.fila.atualizar(fora.id, { situacao: 'falhou', texto: 'quebrou' });
+    const ib = r.fila.enfileirar({ commit: r.ramo('t/b', { 'b.js': '2;\n' }), quem: 'claude', titulo: 'Casa B', ok: 'sim' });
+    const e = publicadorDeEnsaio(r);
+    await e.p.ciclo();
+    assert.equal(r.fila.pegar(ib.id).situacao, 'publicada');
+    assert.equal(r.fila.pegar(ia.id).situacao, 'publicada', 'A já está no ar');
+    assert.match(r.fila.pegar(ia.id).texto, /entrou junto com Casa B/);
+    assert.equal(r.fila.pegar(fora.id).situacao, 'falhou', 'o que não entrou continua como falhou');
+  } finally { r.fim(); }
+});
+
 test('fila: master que anda no meio dos testes entra no trabalho feito, sem descartar o lote', async () => {
   const r = repoDeEnsaio();
   try {
