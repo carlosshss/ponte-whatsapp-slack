@@ -41,7 +41,7 @@ const ACAES_SENSIVEIS = ['apagar', 'apagar_perfil', 'entregar', 'parar'];
 const GUIA_RESPOSTA = 'GUIA DE RESPOSTA: o tamanho acompanha a complexidade do pedido — respostas simples são curtas e diretas; relatórios, listas completas e análises devem sair completos quando o pedido pedir isso. Nada de emoji obrigatório nem fórmula pronta; termine com um próximo passo só quando ele ajudar o dono a continuar. Três contextos, três tons: (1) CONVERSA COM O DONO — natural e direto, *negrito* no essencial; (2) MENSAGEM PARA TERCEIROS (empresa, loja, contato) — escreva como uma pessoa, educada e clara, sem revelar que é robô e sem expor dados do dono; (3) SAÍDA ESTRUTURADA EM JSON — siga exatamente o schema pedido, sem texto solto junto. Em erro, diga o que aconteceu e o que fazer agora; nunca confirme uma ação antes de executá-la.';
 
 const LIVRE = rx([
-  'lista(?: de compras)?(?: add| adiciona| adicionar|\\+|:) .{2,800}|lista de compras(?: local)?|lista local',
+  'lista(?: de compras)?(?: add| adiciona| adicionar|\\+|:) .{2,800}|lista de compras(?: local)?|lista local|esquece(?:r)? .{3,120}|corrigir (?:a )?memoria.{3,200} para .{2,400}',
   'memoriza(?:r)? .{6,400}|memoria',
   'lojas(?: lista| salvas| contatar| contato)?|minhas lojas|lista de lojas', 'lojas (?:add|adiciona|adicionar|salva|salvar|inclui|incluir)(?: .{1,200})?', 'lojas (?:remover|remove|tira|tirar) .{1,80}',
   'balanco|saldo|extrato|assinaturas|mes a mes|livre|energia|boletos|gastos(?: hoje| ontem)?|combustivel|sem explicacao|contas|a pagar|contas copiar mes|relatorio|uso',
