@@ -667,7 +667,7 @@ test('Casa R17: o painel expõe a economia e o estoque mostra validade e recorr�
 test('Casa R18: ruptura antes da entrega sinaliza dias sem estoque e quantidade faltante', () => {
   const { estimar, projetarRuptura } = require('./consumo-previsao');
   const dia = 86400000, agora = Date.now();
-  const eta = new Date(agora + 4 * dia).toISOString().slice(0, 10);
+  const H = require('./hora-sp'), eta = H.somarDias(H.dia(agora), 4);
   const e = estimar({ nome: 'cafe', estado: 'tem', qtd: 2, minimo: 0,
     usos: [ { em: agora - 3 * dia, qtd: 1 }, { em: agora - 1 * dia, qtd: 1 } ] },
     { agora, chegadas: [ { qtd: 5, eta } ] });
@@ -679,7 +679,7 @@ test('Casa R18: ruptura antes da entrega sinaliza dias sem estoque e quantidade 
   assert.ok(e.ruptura.rupturaEm < eta, 'a ruptura vem antes da ETA');
   const incerto = projetarRuptura({ disponivel: 2, taxa: 1, chegadas: [ { qtd: 5, eta: null } ], horizonte: 10, agora });
   assert.equal(incerto.incerto, true, 'chegada sem ETA não conta como salvação garantida');
-  assert.equal(incerto.rupturaEm, new Date(agora + 2 * dia).toISOString().slice(0, 10));
+  assert.equal(incerto.rupturaEm, H.somarDias(H.dia(agora), 2));
 });
 
 test('Casa R18: dois eventos iguais de entrega não duplicam e a correção ajusta a diferença', () => {
@@ -1570,4 +1570,28 @@ test('Casa R38: login exigido não é busca vazia nem leitura homologada', async
   assert.equal(r.situacao, 'falhou');
   assert.equal(c.situacao('amazon').homologado, false);
   assert.equal((await c.pesquisar('arroz', ['amazon']))[0].situacao, 'falhou');
+});
+
+test('Casa R40: aviso entregue ao transporte em espera não sai duas vezes', async () => {
+  const estado = {};
+  let n = 0;
+  const a = require('./automacao-casa').criarAutomacaoCasa({ estado, avisar: async () => { n++; return 'em espera'; } });
+  a.evento({ tipo: 'validade', chave: 'café' });
+  await a.digest();
+  await a.digest();
+  assert.equal(n, 1);
+  assert.equal(estado.automacaoCasa.eventos[0].entregue, false);
+});
+
+test('Casa R40: o balcão lê duas páginas da ferramenta de estoque', async () => {
+  const paginas = [];
+  const api = require('./casa-ferramentas').criarCasaFerramentas({
+    extras: { listaEstoque: () => Array.from({ length: 101 }, (_, i) => ({ nome: 'arroz ' + i, estado: 'acabou' })) },
+  });
+  const fontes = require('./fontes-balcao').criarFontes({ estado: {}, ferramentasCasa: () => ({
+    executar: (nome, op) => { paginas.push(op.pagina); return api.executar(nome, op); },
+  }) });
+  const r = await fontes.estoque();
+  assert.deepEqual(paginas, [1, 2]);
+  assert.match(JSON.stringify(r), /arroz 100/);
 });

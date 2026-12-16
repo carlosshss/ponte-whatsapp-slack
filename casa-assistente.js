@@ -110,7 +110,7 @@ function criarCasaAssistente({ estado = null, salvarEstado = () => {}, extras = 
     const achado = mon.porReferencia(termo, 'dono');
     if (!achado) return 'Não achei acompanhamento para ' + String(termo || '').trim() + '.';
     const r = pausar ? mon.pausar(achado.id, 'dono') : mon.retomar(achado.id, 'dono');
-    return r.ok ? (pausar ? '⏸ Paussei a busca de ' + r.registro.produto + '. Ele continua na lista.' : '▶️ Retomei a busca de ' + r.registro.produto + '.') : 'Não consegui mudar o acompanhamento agora.';
+    return r.ok ? (pausar ? '⏸ Pausei a busca de ' + r.registro.produto + '. Ele continua na lista.' : '▶️ Retomei a busca de ' + r.registro.produto + '.') : 'Não consegui mudar o acompanhamento agora.';
   }
 
   /** Resposta a uma referência ("e o segundo?", "esse café", "a mais barata"): o item e seus dados. */
@@ -182,8 +182,8 @@ function criarCasaAssistente({ estado = null, salvarEstado = () => {}, extras = 
   function textoResumoCasa() {
     const evs = ((E.automacaoCasa && E.automacaoCasa.eventos) || []).filter((e) => !e.entregue).slice(-8);
     const linhas = [];
-    for (const e of evs) linhas.push('• ' + e.assunto + ': ' + String(e.tipo).replace(/_/g, ' ') + (e.chave ? ' (' + e.chave + ')' : ''));
-    for (const i of faltando().slice(0, 5)) linhas.push('• estoque: repor ' + i.nome);
+    for (const e of evs) linhas.push('• ' + e.assunto + ': ' + (e.tipo === 'ruptura_prevista' ? 'reposição prevista' : String(e.tipo).replace(/_/g, ' ')) + ' (' + (e.dados?.nome || e.chave) + ')' + (e.emEspera ? ' · na fila de envio' : ''));
+    for (const i of semana().filter((i) => !evs.some((e) => e.chave === i.nome)).slice(0, 5)) linhas.push('• estoque: repor ' + i.nome + (i.prazoIncerto ? ' (conferir entrega)' : ''));
     if (!linhas.length) return '🏠 Nada pendente na casa agora.';
     return ['🏠 *Resumo da casa*', ...linhas, 'Este resumo é local: diga *resumo da casa* quando quiser.'].join('\n');
   }

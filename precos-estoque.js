@@ -192,7 +192,6 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
   /** Plano de compras do mês: o que vai precisar de reposição em dias dias, com estimativa de custo. */
   function planoMensal({ dias = 30 } = {}) {
     const prev = previsao();
-    const caminho = new Map(aCaminho().map((i) => [norm(i.nome), i.qtd]));
     const limite = new Date(agora() + dias * 86400000).toISOString().slice(0, 10);
     const itens = [];
     for (const i of listar()) {

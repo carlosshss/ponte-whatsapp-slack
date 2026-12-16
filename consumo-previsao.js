@@ -9,6 +9,7 @@
 const { chaveProduto } = require('./util');
 const { pacotesPara } = require('./unidades');
 const DIA = 86400000;
+const H = require('./hora-sp');
 
 /**
  * Taxa de consumo em unidades por dia, só com dados de verdade. Janela configurável;
@@ -51,7 +52,7 @@ function taxaDe(item, { agora = Date.now(), janelaDias = 90 } = {}) {
  */
 function projetarRuptura({ disponivel = 0, taxa = 0, chegadas = [], horizonte = 30, agora = Date.now() }) {
   const eventos = (chegadas || []).filter((c) => Number.isFinite(c.qtd) && c.qtd > 0).map((c) => ({
-    qtd: c.qtd, dia: /^\d{4}-\d{2}-\d{2}$/.test(String(c.eta || '')) ? Math.max(1, require('./hora-sp').diasEntre(require('./hora-sp').dia(agora), c.eta)) : null,
+    qtd: c.qtd, dia: /^\d{4}-\d{2}-\d{2}$/.test(String(c.eta || '')) ? Math.max(1, H.diasEntre(H.dia(agora), c.eta)) : null,
   }));
   const incerto = eventos.some((e) => e.dia === null);
   let saldo = Math.max(0, disponivel), rupturaDia = null;
@@ -65,7 +66,7 @@ function projetarRuptura({ disponivel = 0, taxa = 0, chegadas = [], horizonte = 
   const chegadaDepois = eventos.filter((e) => e.dia !== null && e.dia > rupturaDia).sort((a, b) => a.dia - b.dia)[0] || null;
   const semEstoqueDias = chegadaDepois ? chegadaDepois.dia - rupturaDia : Math.min(horizonte, Math.max(1, horizonte - rupturaDia + 1));
   return {
-    rupturaEm: new Date(agora + rupturaDia * DIA).toISOString().slice(0, 10),
+    rupturaEm: H.somarDias(H.dia(agora), rupturaDia),
     riscoAntesDaEntrega: !!chegadaDepois, semEstoqueDias,
     faltante: Math.max(0, Math.ceil(taxa * semEstoqueDias - (chegadaDepois ? 0 : 0))), incerto,
   };
@@ -79,13 +80,13 @@ function estimar(item, { agora = Date.now(), aCaminho = 0, chegadas = [], janela
   const t = taxaDe(item, { agora, janelaDias });
   const disponivel = (Number.isFinite(item.qtd) ? Math.max(0, item.qtd) : 0);
   const minimo = Number.isFinite(item.minimo) ? item.minimo : 1;
-  const H = require('./hora-sp'), hoje = H.dia(agora);
+  const hoje = H.dia(agora);
   const confirmadas = chegadas.filter((c) => Number.isFinite(c.qtd) && c.qtd > 0 && /^\d{4}-\d{2}-\d{2}$/.test(c.eta) && c.eta >= hoje && c.eta <= H.somarDias(hoje, horizonte));
   const cobertura = confirmadas.reduce((n, c) => n + c.qtd, 0);
   const base = { cobertura, prazoIncerto: aCaminho > cobertura, nome: item.nome, estado: item.estado || null, essencial: !!item.essencial, aCaminho: Math.max(0, aCaminho) };
   if (!t.ok) {
     return { ...base, estimativaDisponivel: false, motivo: t.motivo, amostra: t.amostra || 0,
-      comprar: Math.max(0, Math.max(1, Math.ceil(minimo - disponivel)) - cobertura), sugerido: Math.max(1, minimo), sugeridoPacotes: pacotesPara(Math.max(1, minimo), 1) };
+      comprar: Math.max(0, Math.ceil(Math.max(1, minimo - disponivel) - cobertura)), sugerido: Math.max(1, minimo), sugeridoPacotes: pacotesPara(Math.max(1, minimo), 1) };
   }
   const taxa = t.taxa;
   const duracaoDias = disponivel / taxa;

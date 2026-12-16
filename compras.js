@@ -260,7 +260,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const estoque = extras?.listaEstoque() || [];
     const porNome = new Map();
     for (const p of dados().pedidos || []) for (const r of p.registros || []) {
-      if (!['anotado', 'devolucao_pendente'].includes(r.situacao)) continue;
+      if (r.situacao !== 'anotado') continue;
       if (p.registros.filter((x) => x.loja === r.loja).length !== 1) continue; // mesmo criterio de itensParaEstoque
       const e = entregasUnificadas.etapaDe(r, agora());
       if (!['pago', 'separando', 'enviado'].includes(e.etapa)) continue;
@@ -912,7 +912,9 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         if(!nome||nomes.has(nome)||novos.length>=LIMITE_ITENS-proximo.itens.length)continue;
         const p = caminho.get(nome);
         if(p?.aCaminho && (!p.comprar || p.prazoIncerto)){jaACaminho.push(i.nome);continue;}
-        nomes.add(nome);novos.push({ ...i, comprar: p?.comprar || 1 });
+        const comprar = Math.ceil(p?.comprar || 1);
+        if (!quantidadeValida(comprar)) return erro('Confira a quantidade sugerida para ' + i.nome + ' antes de importar (1 a 99).');
+        nomes.add(nome);novos.push({ ...i, comprar });
       }
       if (!novos.length) return { ok: true, texto: jaACaminho.length
         ? 'Nada novo no carrinho: ' + jaACaminho.join(', ') + (jaACaminho.length === 1 ? ' já está a caminho.' : ' já estão a caminho.')

@@ -138,7 +138,7 @@ function criarAutomacaoCasa({ estado = {}, salvarEstado = () => {}, agora = Date
     const usados = pendentes.slice(0, limite);
     const porAssunto = new Map();
     for (const e of usados) porAssunto.set(e.assunto, [...(porAssunto.get(e.assunto) || []), e]);
-    const linhas = [...porAssunto.entries()].map(([assunto, evs]) => '• ' + assunto + ': ' + evs.length + ' (' + evs.map((e) => (e.dados?.nome || e.chave) + ' — ' + e.tipo.replace(/_/g, ' ')).join(', ') + ')');
+    const linhas = [...porAssunto.entries()].map(([assunto, evs]) => '• ' + assunto + ': ' + evs.length + ' (' + evs.map((e) => (e.dados?.nome || e.chave) + ' — ' + (e.tipo === 'ruptura_prevista' ? 'reposição prevista' : e.tipo.replace(/_/g, ' '))).join(', ') + ')');
     const texto = ['📋 *Resumo da casa* (' + usados.length + ' aviso(s))', ...linhas].join('\n');
     let via;
     try { via = await avisar?.(texto); } catch { via = false; }
@@ -189,7 +189,7 @@ function eventosDaCasa({ estoque = [], previsao = [], equipamentos = null, agora
   for (const p of Array.isArray(previsao) ? previsao : []) {
     if (!p || !p.nome) continue;
     const risco = p.estado === 'acabou' || p.estado === 'acabando' || (Number.isFinite(p.duracaoDias) && p.duracaoDias <= 3);
-    if (risco) evs.push({ tipo: 'ruptura_prevista', chave: p.nome, assunto: 'estoque', prioridade: p.estado === 'acabou' ? 'alta' : 'normal', dados: { estado: p.estado ?? null, duracaoDias: p.duracaoDias ?? null } });
+    if (risco && !(p.cobertura && p.comprar === 0)) evs.push({ tipo: 'ruptura_prevista', chave: p.nome, assunto: 'estoque', prioridade: p.estado === 'acabou' ? 'alta' : 'normal', dados: { estado: p.estado ?? null, duracaoDias: p.duracaoDias ?? null } });
   }
   for (const i of Array.isArray(estoque) ? estoque : []) {
     if (!i || !i.nome || !i.validade) continue;
