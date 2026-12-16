@@ -1262,6 +1262,9 @@ function criarAgente(d) {
   const conversaAvisos = require('./conversa-avisos').criarConversaAvisos({ armazenamento: d.armazenamentoConversa || null, historico: require('./conversa-avisos').buscaHistorico(__dirname), janela: Number(cfg.memoriaJanelaTurnos) || 40, ttl: (Number(cfg.memoriaTtlDias) || 7) * 86400000, resumoApos: Number(cfg.memoriaResumoApos) || 40 });
   // T-0232/R6: orçamento de IA por canal (teto diário) e cache de intenção (planos de leitura).
   const orcamentoIa = require('./ia-orcamento').criarOrcamentoIa({ tetoPorCanal: () => Number((estado.assistenteCfg || {}).orcamentoIaPorCanal ?? cfg.orcamentoIaPorCanal) || 0, estado, salvarEstado: d.salvarEstado || (() => {}) });
+  // T-0249/R18: última análise por canal (perguntas de continuidade) e corte de texto em palavra.
+  const ultimaAnalise = new Map();
+  const curto = (texto, n) => { const t = String(texto || '').trim(); if (t.length <= n) return t; const c = t.slice(0, n); const e = c.lastIndexOf(' '); return (e > n * 0.6 ? c.slice(0, e) : c) + '…'; };
   const autorizacoesDiretas = require('./autorizacoes-diretas').criarAutorizacoesDiretas({ estado, salvarEstado: d.salvarEstado });
   function alvoSensivel(a) {
     if (a.acao === 'comando') return { descricao: 'Executar: ' + String(a.comando).slice(0, 120), revisao: JSON.stringify(a.comando) };
@@ -1429,8 +1432,8 @@ function criarAgente(d) {
         await responder(`Ainda não sei verificar "${acom[1].slice(0, 50)}" automaticamente. Posso te lembrar: *me lembra amanhã de ${acom[1].slice(0, 40)}* — ou diga o que devo observar (preço de produto, encomenda, conta).`);
         return;
       }
-      prog.assunto({ id: 'ac' + Date.now().toString(36), assunto: acom[1].slice(0, 80), objetivo: acom[1].slice(0, 200), pergunta: acom[1].slice(0, 200), prazo: Date.now() + 30 * 86400000, soNovidade: /so me avisa quando|somente quando/i.test(pedido) });
-      await responder(`📌 Acompanhando: "${acom[1].slice(0, 60)}". Aviso quando houver novidade; para parar: *para de acompanhar ${acom[1].slice(0, 20)}*.`);
+      prog.assunto({ id: 'ac' + Date.now().toString(36), assunto: curto(acom[1], 80), objetivo: curto(acom[1], 200), pergunta: curto(acom[1], 200), prazo: Date.now() + 30 * 86400000, soNovidade: /so me avisa quando|somente quando/i.test(pedido) });
+      await responder(`📌 Vou acompanhar ${curto(acom[1], 60)} e te aviso quando houver novidade. É só me pedir para interromper quando quiser.`);
       return;
     }
     const pararAcom = prog && pedido.match(/^(?:para de acompanhar|encerra(?:r)? acompanhamento|para de me avisar)\s+([\s\S]{2,120})$/i);
@@ -1482,6 +1485,37 @@ function criarAgente(d) {
     let acoes = usavel ? orcamentoIa.relembrar(chaveIntencao) : null;
     const veioDoCache = !!acoes;
     let ackIa = null;
+    // T-0249/R18: pedido analítico ou de continuidade → consulta as fontes REAIS em paralelo e
+    // entrega UMA análise consolidada (o identificador de tarefa sai junto na mensagem única).
+    const fontes = typeof d.fontes === 'function' ? d.fontes() : null;
+    const pedidoAnalitico = !!fontes && !anexo && /(analisa|an[aá]lise|analisar|situa[çc][aã]o|como estou|o que preciso (?:fazer|resolver)|resumo (?:geral|do dia|completo)|onde estou)/i.test(pedido)
+      && /(financ|dinheiro|conta|fatura|agenda|compromisso|estoque|encomenda|email|e-mail|pend[eê]ncia|acompanhamento|geral|hoje)/i.test(pedido);
+    const seguido = !!fontes && !anexo && /^(?:e (?:quanto|o que|como)|qual d[ea]ss|quais d[ea]ss|por que|porqu[eê]|compara com|detalha(?:r)?|e o resto|sobrou|continua acompanhando)/i.test(pedido);
+    if (pedidoAnalitico || seguido) {
+      tarefa.iniciarAcao();
+      const S = require('./sintese-avisos');
+      const alvo = {};
+      const t = u.normalizarOpcao(pedido);
+      const pegar = (chave, rx) => { if ((seguido || pedidoAnalitico && rx.test(t)) && fontes[chave]) alvo[chave] = fontes[chave]; };
+      pegar('financas', /financ|dinheiro|saldo|gasto|situacao|geral|hoje|analisa/);
+      pegar('contas', /conta|fatura|vencimento|pagar|pendente|geral|hoje|analisa/);
+      pegar('agenda', /agenda|compromisso|prazo|hoje|geral|analisa/);
+      pegar('estoque', /estoque|compra|mercado|lista|geral|analisa/);
+      pegar('encomendas', /encomenda|entrega|correio|geral/);
+      pegar('emails', /email|e-mail|caixa|nubank|geral|analisa/);
+      pegar('acompanhamentos', /acompanhamento|portabilidade|geral|analisa/);
+      const { dados, indisponiveis } = await S.consultarFontes(alvo);
+      const anterior = seguido ? ((ultimaAnalise.get(canal) || {}).resumo || '') : '';
+      const contextoS = S.consolidar(pedido, { dados, indisponiveis }, { anterior, periodo: 'hoje' });
+      ultimaAnalise.set(canal, { resumo: contextoS.slice(0, 2500), em: Date.now() });
+      const modeloA = (estado.assistenteCfg || {}).modeloAvancado || cfg.agenteModeloPedido || cfg.agenteModelo;
+      const resposta = await claude(contextoS,
+        `${require('./catalogo-comandos').GUIA_RESPOSTA}\nVocê é o analista do dono: responda UMA mensagem única e natural, interpretando, cruzando e priorizando os dados acima, que vêm de sistemas reais — NUNCA invente número nem resultado. Diferencie dado de ausência de informação; se uma fonte estiver indisponível, diga isso na resposta (não trate como zero). Responda também a perguntas de continuidade ('por quê', 'qual é mais urgente') usando a análise anterior.`,
+        modeloA, { sinal: tarefa.sinal, origem: canal === 'avisos' ? 'balcao' : canal });
+      tarefa.iniciarEntrega();
+      await responder(S.cortesia(resposta, pedido));
+      return { situacao: 'encerrado' };
+    }
     const entrada = `Agora: ${agora()}\n\nCanal: mensagem DIRETA do dono em ${canais.portaDe(canalPreferencias)}.\n` +
       `Contatos que você já conhece (apelido — número — situação):\n${descreverContatos()}\n\n` +
       `Itens salvos no cofre do PC (id — tipo — título):\n${descreverCofre()}\n\n` +
@@ -1518,9 +1552,6 @@ function criarAgente(d) {
       return u.interpretarPedidoAgente(retorno);
     };
     if (!acoes) {
-      // T-0232/R6: se a IA demorar mais de 1,5 s, avisa que está analisando (nunca substitui a resposta).
-      ackIa = setTimeout(() => { if (!tarefa.sinal.aborted) Promise.resolve(responder('🔎 Entendi, analisando…')).catch(() => {}); }, 1500);
-      ackIa.unref?.();
     try {
       try {
         acoes = await interpretar(modelo);
