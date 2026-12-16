@@ -459,3 +459,15 @@ test('app de mercado que demora a abrir ganha uma segunda tentativa, e só uma',
   assert.equal(d.comandos.filter((x) => /monkey/.test(x)).length, 2);
   assert.equal(d.comandos.at(-3), 'shell input keyevent SLEEP');
 });
+
+test('quadro das lojas diz que busca e preço são pelos apps, e carrinho e pagamento nunca', () => {
+  const { matrizDaLoja } = require('./compras-capacidades');
+  const celula = (m, id) => m.find((e) => e.id === id).estado;
+  for (const loja of ['amazon', 'mercadoLivre', 'shopee']) {
+    const m = matrizDaLoja(loja, false, false, false, false, true);
+    assert.match(celula(m, 'busca'), /app da loja no celular, só leitura/);
+    assert.match(celula(m, 'carrinho'), /^Nunca pelo app/);
+    assert.match(celula(m, 'pagamento'), /^Nunca pelo app/);
+  }
+  assert.equal(celula(matrizDaLoja('google', false, false, false, false, true), 'busca'), 'Link oficial de pesquisa');
+});

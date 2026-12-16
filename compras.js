@@ -328,7 +328,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const est = verificacao?.estado === 'autenticado_verificado' ? 'Sessão verificada' : verificacao ? 'Sessão: ' + String(verificacao.estado).replaceAll('_', ' ') : temSessao ? 'Login guardado · ainda não testado' : api ? 'API configurada' : 'Pesquisa assistida';
     return { id, nome: l.nome, estado: est,
       capacidade: id === 'google' ? 'Pesquisa' : pedidos ? 'Catálogo, frete e acompanhamento da conta compradora' :
-        api ? 'Catálogo e frete por API' : 'Compra no site da loja', matriz: matrizDaLoja(id, !!api, !!pedidos, temSessao, !!nav), sessaoNavegador: sessao?{ativa:temSessao,salvoEm:sessao.salvoEm||null,motivo:sessao.motivo||null}:null, verificacao };
+        api ? 'Catálogo e frete por API' : 'Compra no site da loja', matriz: matrizDaLoja(id, !!api, !!pedidos, temSessao, !!nav, !!appsCelular), sessaoNavegador: sessao?{ativa:temSessao,salvoEm:sessao.salvoEm||null,motivo:sessao.motivo||null}:null, verificacao };
   });
   function carrinho(origem = null, pedido = null) {
     const c = dados();

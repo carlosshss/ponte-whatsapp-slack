@@ -10,7 +10,7 @@ function cfgParaCarrinho(id){
   const cfg=require('./marketplaces/lojas').LOJAS[id],I=require('./marketplaces/inventario');
   return cfg?.homologado===true&&I.validarContrato(cfg.inventario);
 }
-function matrizDaLoja(id, api = false, pedidos = false, navegador = false, pesquisaAoVivo = false) {
+function matrizDaLoja(id, api = false, pedidos = false, navegador = false, pesquisaAoVivo = false, appsDoCelular = false) {
   const pesquisa = id === 'google';
   const ml = id === 'mercadoLivre';
   const loja = ['mercadoLivre', 'amazon', 'shopee'].includes(id);
@@ -45,7 +45,14 @@ function matrizDaLoja(id, api = false, pedidos = false, navegador = false, pesqu
     dados.rastreio = cfg.pedidosHomologados===true?'Consulta de rastreio da conta compradora':ml&&pedidos?condicionado:'Leitura de rastreio desenvolvida; validação da loja pendente';
     dados.pagamento = 'Você confirma no site, no seu aparelho';
   }
-  if (pesquisaAoVivo && loja) dados.busca = 'Pesquisa por app do celular quando disponível; conta e disponibilidade a validar';
+  if (pesquisaAoVivo && loja) dados.busca = 'Pesquisa ao vivo pelo navegador quando você pede; conta e disponibilidade ainda não testadas';
+  // Apps instalados no celular: só leitura de busca, preço e promoções. Carrinho, pedido e pagamento nunca são feitos neles.
+  if (appsDoCelular && loja) {
+    dados.busca = 'Busca e preço pelo app da loja no celular, só leitura: nos horários automáticos e quando você pede';
+    dados.catalogo = 'Promoções lidas no app da loja, cruzadas com a sua lista';
+    dados.carrinho = pesquisa ? fora : 'Nunca pelo app do celular; ' + dados.carrinho.charAt(0).toLowerCase() + dados.carrinho.slice(1);
+    dados.pagamento = 'Nunca pelo app do celular; ' + dados.pagamento.charAt(0).toLowerCase() + dados.pagamento.slice(1);
+  }
   return Object.entries(ETAPAS).map(([chave, nome]) => ({ id: chave, nome, estado: dados[chave] }));
 }
 module.exports = { matrizDaLoja };
