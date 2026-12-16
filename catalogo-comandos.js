@@ -15,6 +15,7 @@ COMPRAS (carrinho da Amazon: NÃO existe comando para tirar item nem finalizar c
 LISTA DE LOJAS (permanente; o dono guarda lojas para contatar depois): lojas add NOME, CIDADE NÚMERO (SÓ salva na lista, não manda nada; cidade e número são opcionais: sem número a ponte pesquisa o WhatsApp. Use SEMPRE que o dono disser "adiciona/põe/salva/inclui X na lista de lojas", também citando um cartão de contato ou logo depois de mandar um: pegue o nome e o número do cartão em "Mensagens que você mandou ao dono há pouco" ou na mensagem citada; "põe ela/esse na lista de lojas" logo depois do cartão = lojas add sem nome. Adicionar na lista NUNCA pergunta o que fazer com a loja e NUNCA usa contatar_lojas nem conversar) | lojas (mostra a lista e manda a enquete para marcar quais contatar; use para "minhas lojas", "lista de lojas", "mostra as lojas") | lojas contatar (use para "entra em contato com as lojas da lista" SEM assunto definido: ele marca na enquete e a ponte pergunta o que dizer depois; COM assunto e nomes, use contatar_lojas, que já usa o número salvo) | lojas remover NOME (pede o toque de confirmação antes de tirar)
 EMPRESAS E CONVERSAS: contatos | pedidos ativos | cobra EMPRESA | reabre EMPRESA | grupos
 CORTE: corte | corte horários | corte barbeiro NOME | corte serviço NOME
+CASA (previsão, equipamentos e entregas): o que está faltando em casa | monta minha lista de compras | onde consigo comprar mais barato | acompanha o preço do café | quanto tempo X vai durar | previsão de consumo | o que vai acabar | o que preciso comprar nesta semana | quanto vou gastar para repor meu estoque | quais encomendas ainda não chegaram | o que está a caminho | entregas pendentes | quais tarefas domésticas estão pendentes | garantias | equipamentos | manutenções | histórico de manutenção X | cadastra equipamento X garantia N meses
 PESQUISAS: pesquisas | pesquisa N cancelar | pesquisa N retomar | pesquisa N reenviar
 E-MAIL: emails (lê a caixa: contas, encomendas, assinaturas)
 ROBÔ: status | ajuda | ajuda TEMA | pedidos whatsapp | autorizações pendentes | desempenho whatsapp | avisos lista | avisos status | desligar aviso TIPO | ligar aviso TIPO | opções | ligar OPÇÃO | desligar OPÇÃO | ia status | ia assumir | ia voltar
@@ -50,6 +51,10 @@ const LIVRE = rx([
   'contatos|pedidos ativos|grupos', 'corte(?: horarios| barbeiro [a-z ]{2,30}| servico [a-z+ ]{2,30})?',
   `pesquisas|pesquisa ${N} (?:cancelar|retomar|reenviar)`, 'emails',
   'status|ajuda(?: [a-z ]{2,30})?|pedidos whatsapp|autorizacoes pendentes|desempenho (?:whatsapp|consultas)',
+  'garantias?|equipamentos?|manutencoes|manutencao pendente|manutencoes pendentes|historico de manutencao [a-z0-9 ]{2,40}',
+  'quanto tempo [a-z0-9 ]{2,40} vai durar|previsao (?:de consumo|de reposicao)|o que vai acabar',
+  'entregas pendentes|entregas das compras|acompanhar minhas compras|o que (?:esta|ta) a caminho|encomendas a caminho|o que (?:ainda )?nao chegou|minhas encomendas',
+  'cadastr[a]? equipamento [a-z0-9 ]{2,60}(?: garantia [0-9]{1,3} meses)?',
   'avisos (?:lista|status|ligar|teste|todos ligar)', '(?:ligar|desligar) aviso [a-z ]{2,30}', 'opcoes|(?:ligar|desligar) (?:ocr|status|detalhes)',
   '(?:robo )?aspirador(?: [^\\n]{1,300})?|robo (?:plano|limpa|limpar|aspira|aspirar|base|pausa|pausar|para|parar|localiza|localizar|comodos|bateria)(?: [^\\n]{1,300})?',
   'ia (?:status|assumir|voltar)|melhorias(?: todas)?',

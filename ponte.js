@@ -422,6 +422,8 @@ async function comandoGrupoReal(t, bruto, origemPesquisa = null) {
   // frase do dia a dia ("quanto gastei esse mês?", "como estão as melhorias?") vira o comando de verdade (intencoes.js)
   const via = require('./intencoes').traduzir(orig);
   if (via && via !== t) return comandoGrupoReal(via, via, origemPesquisa);
+  const doCasa = casaAssistente ? await casaAssistente.responder(orig) : null; // perguntas naturais da Casa (T-0235 R12)
+  if (doCasa) return doCasa;
   const suave = orig.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[?!.]+\s*$/, '').trim();
   const semEmoji = suave.replace(/\p{Extended_Pictographic}|\u200d|\ufe0f/gu, '').replace(/\s+/g, ' ').trim();
   if (/^(balanco|balanco (financeiro|geral)|resumo financeiro|situacao financeira|minha situacao|como (estao|esta) (as |minhas |a minha )?financas|minhas financas|financas)$/.test(t)) return balancoFinanceiro();
@@ -1078,6 +1080,7 @@ let lerFort = null; // leitor do link do encarte do Fort (Chromium + OCR)
 let extras = null; // histórico, gastos, estoque, vigias
 let contas = null; // contas de casa (entradas, despesas fixas, vencimentos)
 let equipamentos = null; // equipamentos da casa, garantias e manutenções (T-0235 R11)
+let casaAssistente = null; // fachada da Casa para o assistente pessoal (T-0235 R12)
 let menu = null; // menus por toque do número de avisos (menu.js)
 let identifica = null; // de quem foi a compra: razão social, CNPJ e ramo (identifica.js)
 let busca = null; // busca das contas de casa por e-mail e WhatsApp (contas-busca.js)
@@ -2478,6 +2481,7 @@ async function iniciarSlack() {
     sessaoLoja: (loja) => { try { return require('./marketplaces/sessao').situacao(BASE, loja); } catch { return null; } },
     // APPS do celular (Shopee/ML): fonte que funciona onde o navegador é bloqueado. Só leitura.
     appsCelular: require('./marketplaces/apps-celular').criarAppsCelular({ log }) });
+  casaAssistente = require('./casa-assistente').criarCasaAssistente({ extras, compras, precosEstoque, mercado, contas, equipamentos });
   const medidor = require('./medidor-aparelho').criarMedidor({
     arquivo: path.join(BASE, 'registros', 'aparelho.json'), log,
     avisar: (texto) => avisar(texto, 'aparelho'),
