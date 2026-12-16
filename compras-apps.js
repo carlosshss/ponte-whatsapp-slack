@@ -22,7 +22,7 @@ function criarAppsCompras({ apps, log = () => {} } = {}) {
     return saida;
   }
   /** Situação das entregas em cada app (o dono vê "a caminho", "entregue"…). */
-  async function entregas(lojas = ['shopee', 'mercadoLivre']) {
+  async function entregas(lojas = ['shopee', 'mercadoLivre', 'amazon']) {
     const saida = [];
     for (const loja of lojas) {
       try {
