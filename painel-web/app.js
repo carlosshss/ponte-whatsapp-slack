@@ -1513,6 +1513,14 @@ function assistenteDaCasa(a) {
       ? el('ul', { class: 'casa-fontes' }, s.consultas.map((c) => el('li', {}, horaSP(c.em) + ' · ' + (c.fontes || []).join(', ') + (c.periodo ? ' · ' + c.periodo : '') + ' · via ' + c.via + ' · ' + c.ms + ' ms'
         + (Object.values(c.estados || {}).some((e) => !['ok', 'vazio'].includes(e)) ? ' · ⚠️ ' + Object.entries(c.estados).filter(([, e]) => !['ok', 'vazio'].includes(e)).map(([n, e]) => n + ' ' + e).join(', ') : ''))))
       : el('p', { class: 'suave' }, 'Sem consultas registradas.'),
+    // R35: cada pedido do WhatsApp por ID — estado explícito, entrega, tempos e motivo (sem conteúdo)
+    el('h3', { class: 'casa-titulo' }, 'Pedidos do WhatsApp', el('span', { class: 'suave' }, (s.pedidos || []).length)),
+    (s.pedidos || []).length
+      ? el('ul', { class: 'casa-fontes' }, s.pedidos.map((p) => el('li', {}, ({ concluido: '🟢 ', recebido: '⏳ ', planejado: '⏳ ', processando: '⏳ ', falhou: '🔴 ', interrompido: '🟠 ', cancelado: '⚪ ' }[p.estado] || '• ') + p.id + ' · ' + horaSP(p.criadoEm) + ' · ' + p.estado + ' · entrega ' + p.entrega.replace('_', ' ')
+        + (p.primeiraRespostaMs != null ? ' · 1ª resposta ' + Math.round(p.primeiraRespostaMs / 100) / 10 + ' s' : '') + (p.totalMs != null ? ' · total ' + Math.round(p.totalMs / 100) / 10 + ' s' : '')
+        + (p.motivo ? ' · ' + p.motivo : '') + (p.etapas && p.etapas.length ? ' · etapas: ' + p.etapas.map((e) => e.etapa).filter((e, i, a) => a.indexOf(e) === i).join(' → ') : ''))))
+      : el('p', { class: 'suave' }, 'Nenhum pedido recente.'),
+    s.versao ? el('p', { class: 'suave' }, 'Versão no ar: ' + s.versao.commit + (s.versao.quem ? ' · publicada por ' + s.versao.quem : '') + (s.versao.em ? ' · ' + horaSP(s.versao.em) : '')) : null,
     el('h3', { class: 'casa-titulo' }, 'Notificações'),
     el('p', { class: 'suave' }, (s.tipos || []).map((t) => (t.ligado ? '🔔 ' : '🔕 ') + t.chave).join(' · ') || 'sem tipos'),
     el('div', { class: 'acao-secao' }, botao('Desligar todos os avisos', { acao: 'avisosDesligar' }), botao('Ligar todos os avisos', { acao: 'avisosLigar' })));

@@ -4,9 +4,29 @@ const ROTULO_TIPO = Object.freeze({ pedido: 'Pedido', audio: 'Áudio', nota: 'No
 const ROTULO = { fila: 'na fila', rodando: 'processando', encerrado: 'processamento encerrado; confira a resposta', falhou: 'erro; confira antes de repetir', cancelado: 'cancelado', interrompido: 'interrompido; confira antes de repetir', parcial: 'parcial; confira o resultado de cada etapa', nao_executado: 'nenhuma ação executada', aguardando_autorizacao: 'aguarda autorização; consulte autorizações pendentes', retomavel: 'arquivo disponível para retomar', expirado: 'prazo de recuperação vencido; envie o pedido original novamente' };
 const ETAPAS = new Set(['fila', 'rodando', 'cancelado', 'interrompido', 'retomavel', 'expirado', 'encerrado', 'parcial', 'falhou',
   'nao_executado', 'aguardando_autorizacao', 'interpretacao', 'acao', 'entrega', 'leitura_banco', 'transcricao',
-  'leitura_documento', 'cancelamento_solicitado', 'autorizacao']);
+  'leitura_documento', 'cancelamento_solicitado', 'autorizacao', 'fontes', 'tempo_esgotado', 'entrega_tardia_descartada']);
 const canalDe = (canal) => String(canal).startsWith('meu:') ? 'Meu' : 'Avisos';
 const { VALIDADE } = require('./pedidos-arquivos');
+/**
+ * R35: estado explícito do pedido para o dono e o painel — recebido, planejado, processando,
+ * concluído, parcial, falhou, cancelado, interrompido, aguardando, recuperável — e, separado, a
+ * entrega (entregue, pendente, falhou, sem resposta). Só metadados.
+ */
+function estadoExplicito(i, em = Date.now()) {
+  const sit = situacaoPedido(i, em), ev = (i.eventos || []).map((e) => e.etapa);
+  const estado = { fila: 'recebido', rodando: ev.some((e) => ['interpretacao', 'fontes', 'acao', 'leitura_banco', 'transcricao', 'leitura_documento'].includes(e)) ? 'processando' : 'planejado',
+    encerrado: 'concluido', parcial: 'parcial', falhou: 'falhou', cancelado: 'cancelado', interrompido: 'interrompido', nao_executado: 'concluido',
+    aguardando_autorizacao: 'aguardando', retomavel: 'recuperavel', expirado: 'expirado' }[sit] || sit;
+  const entrega = i.respostasAceitas ? 'entregue' : i.respostasSemConfirmacao ? 'falhou' : ['fila', 'rodando', 'aguardando_autorizacao'].includes(sit) ? 'pendente' : 'sem_resposta';
+  return { estado, entrega };
+}
+/** R35: diagnóstico por ID — o que aconteceu, quando e quanto tempo levou (sem conteúdo). */
+function diagnostico(i, em = Date.now()) {
+  const { estado, entrega } = estadoExplicito(i, em);
+  return { id: i.id, tipo: i.tipo, canal: i.canal, estado, entrega, situacao: situacaoPedido(i, em), criadoEm: i.criadoEm, iniciouEm: i.iniciouEm || null, terminouEm: i.terminouEm || null,
+    primeiraRespostaMs: i.primeiraRespostaEm != null ? i.primeiraRespostaEm - i.criadoEm : null, totalMs: i.terminouEm ? i.terminouEm - i.criadoEm : null,
+    motivo: i.motivo || null, etapas: (i.eventos || []).map((e) => ({ etapa: e.etapa, em: e.em, ...(e.modelo ? { modelo: e.modelo } : {}) })) };
+}
 function situacaoPedido(i, em = Date.now()) {
   return i.situacao === 'retomavel' && Number.isFinite(i.arquivoAte) && i.arquivoAte <= em ? 'expirado' : i.situacao;
 }
@@ -17,7 +37,13 @@ function avisoEspera(item) {
   return '⏳ ' + (oque ? oque + '; estou cuidando disso' : 'Estou cuidando disso') + ' e te respondo aqui assim que terminar.' + fila + ' (' + item.id + ')';
 }
 
-function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, agora = Date.now, apagarArquivo = () => {}, prazoArquivo = null, esperaAviso = 3000, limiteFila = 12, limiteHistorico = 40 } = {}) {
+/** R35: prazo do pedido no número de avisos. No grupo Meu não há prazo (melhorias e tarefas longas). */
+function PRAZO_PADRAO(item) {
+  if (item.canal === 'Meu') return Infinity;
+  return item.tipo === 'consulta_bancaria' ? 20 * 60000 : 15 * 60000;
+}
+
+function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, agora = Date.now, apagarArquivo = () => {}, prazoArquivo = null, esperaAviso = 3000, limiteFila = 12, limiteHistorico = 40, prazoPedido = PRAZO_PADRAO } = {}) {
   const E = estado.pedidosDiretos ||= { seq: 0, itens: [] };
   E.itens ||= [];
   // Deduplicação independente da retenção de detalhes; contém somente hashes.
@@ -123,7 +149,13 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
               barreiraConfirmada = true;
             }
           };
-          const r = await j.executar(j.responder, {
+          // R35: prazo por pedido. Um pedido travado não segura a fila: passado o prazo, ele é
+          // interrompido com erro rastreável (ID e etapa) e o próximo pedido segue.
+          const PRAZO = Symbol('prazo');
+          let timerPrazo;
+          const limite = typeof prazoPedido === 'function' ? prazoPedido(j.item) : prazoPedido;
+          const prazo = new Promise((res) => { if (Number.isFinite(limite) && limite > 0) timerPrazo = setTimeout(() => res(PRAZO), limite); });
+          const execucao = (async () => j.executar(j.responder, {
             id: j.item.id, sinal: j.controle.signal,
             podeCancelar: () => {
               j.controle.signal.throwIfAborted();
@@ -141,7 +173,23 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
               else delete j.item.arquivoAte;
               if (!salvar(true)) throw new Error('Metadados do pedido indisponíveis.');
             },
-          });
+          }))(); // começa já, no mesmo passo (a barreira vai ao disco antes de qualquer espera)
+          execucao.catch(() => {}); // se o prazo vencer antes, o erro tardio não fica solto
+          const r = await Promise.race([execucao, prazo]).finally(() => clearTimeout(timerPrazo));
+          if (r === PRAZO) {
+            j.encerrado = true;
+            j.controle.abort(Object.assign(new Error('tempo esgotado'), { tempoEsgotado: true }));
+            const ultima = (j.item.eventos || []).filter((e) => !['rodando', 'fila'].includes(e.etapa)).at(-1);
+            j.item.motivo = 'tempo esgotado após ' + (limite < 60000 ? Math.max(1, Math.round(limite / 1000)) + ' s' : Math.round(limite / 6000) / 10 + ' min') + (ultima ? ' (última etapa: ' + ultima.etapa + ')' : '');
+            registrar(j.item, 'tempo_esgotado');
+            marcar(j.item, j.item.efeitoIniciado ? 'interrompido' : 'falhou');
+            apagarPendente(j.item);
+            log('! pedidos diretos: ' + j.item.id + ' ' + j.item.motivo);
+            await j.avisar('⚠️ O pedido *' + j.item.id + '* passou do tempo e parei de esperar por ele (' + j.item.motivo + ').' +
+              (j.item.efeitoIniciado ? ' Uma ação pode ter começado: confira antes de repetir.' : ' Nada foi feito; pode pedir de novo.') + ' Detalhes: *pedido ' + j.item.id + '*.').catch(() => {});
+            j.ok(null);
+            continue;
+          }
           let situacao = j.controle.signal.aborted ? 'cancelado' : ['retomavel','interrompido', 'parcial', 'falhou', 'nao_executado', 'aguardando_autorizacao'].includes(r?.situacao) ? r.situacao : 'encerrado';
           if (situacao === 'retomavel' && j.item.efeitoIniciado) situacao = 'interrompido';
           if (situacao === 'cancelado') apagarPendente(j.item);
@@ -208,9 +256,10 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
         } finally {salvar();}
       };
       let avisoEmCurso;
-      const j = { item, executar, ok, falha, controle: new AbortController(), cancelavel,
+      const j = { item, executar, ok, falha, controle: new AbortController(), cancelavel, avisar: responderMedido,
         responder: async texto => {
           clearTimeout(j.timer);
+          if (j.encerrado) { registrar(item, 'entrega_tardia_descartada'); return false; } // R35: já avisado do prazo
           if (avisoEmCurso) await avisoEmCurso;
           return responderMedido(texto);
         },
@@ -313,6 +362,10 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
       return partes.join('; ')+(pendentes?'; consulte autorizações pendentes':'')+'; aprovação não comprova conclusão da tarefa';
     }
     const linha = (i) => '• *' + i.id + '* · ' + (ROTULO_TIPO[i.tipo] || 'Pedido') + ' · ' + rotuloPedido(i);
+    const seg = (ms) => (ms == null ? null : ms < 60000 ? Math.max(1, Math.round(ms / 1000)) + ' s' : Math.round(ms / 6000) / 10 + ' min');
+    const detalhe = (i) => { const g = diagnostico(i, agora()); const partes = ['entrega: ' + { entregue: 'entregue', pendente: 'pendente', falhou: 'não confirmada', sem_resposta: 'sem resposta' }[g.entrega]];
+      if (g.primeiraRespostaMs != null) partes.push('1ª resposta em ' + seg(g.primeiraRespostaMs)); if (g.totalMs != null) partes.push('total ' + seg(g.totalMs));
+      return '\n' + partes.join(' · ') + (g.motivo ? '\nMotivo: ' + g.motivo : ''); };
     if (/^(?:pedidos ativos|tarefas ativas|o que esta rodando|o que estou aguardando)$/.test(t)) {
       const ativos=meus.filter(i=>{
         if (['fila','rodando','retomavel'].includes(i.situacao)) return true;
@@ -330,7 +383,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
     if (!m) return null;
     const item = meus.find((i) => i.id.toLowerCase() === m[2]);
     if (!item) return 'Não encontrei esse pedido nesta conversa.';
-    if (m[1] === 'pedido' || m[1].startsWith('status')) return linha(item) + (item.situacao === 'retomavel' ?
+    if (m[1] === 'pedido' || m[1].startsWith('status')) return linha(item) + detalhe(item) + (item.situacao === 'retomavel' ?
       '\nEscreva *retomar pedido ' + item.id + '*.' + (Number.isFinite(item.arquivoAte) ? '\nDisponível até ' + new Date(item.arquivoAte).toLocaleString('pt-BR') + '.' : '') : '');
     if (item.cancelamentoPendente) return linha(item);
     if (!cancelarItem(item)) return linha(item) + '\nEsta etapa já começou e não aceita cancelamento.';
@@ -348,4 +401,4 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
   }
   return { adicionar, comando, retomar, cancelarPeloPainel: (id) => cancelarItem(E.itens.find((i) => i.id === id)) };
 }
-module.exports = { avisoEspera, criarPedidosDiretos, ROTULO_TIPO, ETAPAS, situacaoPedido };
+module.exports = { avisoEspera, estadoExplicito, diagnostico, criarPedidosDiretos, ROTULO_TIPO, ETAPAS, situacaoPedido };

@@ -105,6 +105,10 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
           // R32: as consultas do balcão e a saúde das fontes, da mesma persistência que o WhatsApp usa
           consultas: (estado.assistenteConsultas || []).slice(-15).reverse(),
           saudeFontes: estado.assistenteSaudeFontes || {},
+          // R35: pedidos do WhatsApp por ID, com estado explícito, entrega e tempos (sem conteúdo)
+          pedidos: (() => { try { const PD = require('./pedidos-diretos'); return ((estado.pedidosDiretos || {}).itens || []).slice(-15).reverse().map((i) => PD.diagnostico(i)); } catch { return []; } })(),
+          // R35: qual versão está no ar (escrita pela instalação da fila de publicação)
+          versao: (() => { try { const v = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, 'VERSAO.json'), 'utf8')); return { commit: String(v.commit || '').slice(0, 10), quem: v.quem || null, em: v.em || null }; } catch { return null; } })(),
           ia: pr.consumo ? pr.consumo() : null,
           config: estado.assistenteCfg || {},
         };
