@@ -24,13 +24,13 @@ function botaoTema() {
 }
 const DESTINOS = {
   hoje: ['bem-estar', 'atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos'], casa: ['resumo', 'assistente', 'lista', 'lotes', 'recorrencia', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'encomendas', 'equipamentos', 'gestao', 'orcamento', 'economia', 'bem-estar'],
-  aspirador: [], melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'historico', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria', 'autorizacoes'],
+  aspirador: [], melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'assistente', 'historico', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria', 'autorizacoes'],
 };
 // Os nomes são os mesmos das seções; o caminho não depende de dados financeiros ou de conteúdo privado.
 const NOMES_SECOES = {
   atalhos:'Atalhos', pendencias:'Pendências', agenda:'Agenda', tarefas:'Central de tarefas', documentos:'Documentos', conversas:'Atendimentos',
   resumo:'Visão geral', projecao:'Próximo mês', contas:'Contas', cartoes:'Cartões', gastos:'Gastos', extrato:'Extrato consolidado', banco:'Banco', financiamentos:'Financiamentos',
-  assistente:'Assistente', lista:'Lista de compras', faturas:'Faturas da casa', estoque:'Estoque', precos:'Preços online', ofertas:'Ofertas locais', compras:'Compras',
+  assistente:'Assistente', lista:'Lista e estoque', faturas:'Faturas da casa', estoque:'Lista e estoque', precos:'Preços online', ofertas:'Ofertas locais', compras:'Compras',
   carrinho:'Carrinho', encomendas:'Encomendas', equipamentos:'Casa e manutenção', gestao:'Gestão da casa', lotes:'Lotes e validade', recorrencia:'Compras recorrentes', orcamento:'Orçamento', economia:'Economia', 'bem-estar':'Bem-estar', 'em-andamento':'Em andamento', historico:'Histórico', 'novo-pedido':'Novo pedido',
   claude:'Claude', codex:'Codex', deepseek:'DeepSeek', geral:'Visão geral', conexao:'Visão geral', preferencias:'Avisos', diagnostico:'Diagnóstico',
   desempenho:'Desempenho', notificacoes:'Notificações', integracoes:'Integrações', auditoria:'Auditoria', memoria:'Memória', autorizacoes:'Autorizações',
@@ -1034,14 +1034,20 @@ function formularioCasa(chave, rotulo, montar, ...campos) {
 }
 
 // ---------- R28: telas novas da Casa — lotes, orçamento, economia e recorrência ----------
+// Nome de arquivo (lotes.js, recorrencias.js) não diz nada ao dono: vira o nome do que foi lido.
+const FONTE_SIMPLES = { 'lotes.js': 'estoque da casa', estoque: 'estoque da casa', 'recorrencias.js': 'compras recorrentes', 'tarefas-casa': 'tarefas da casa' };
+const fonteSimples = (fonte) => [...new Set((Array.isArray(fonte) ? fonte : String(fonte || 'casa').split(/\s*\+\s*/))
+  .map((f) => FONTE_SIMPLES[String(f).trim()] || String(f).trim().replace(/\.js$/, '')))].join(' e ');
 const fonteLeitura = (fonte, em) => el('p', { class: 'suave', role: 'status' },
-  'Fonte: ' + (fonte || 'casa') + (em ? ' · leitura ' + quandoLeitura(em) : ' · sem horário da leitura'));
+  'Fonte: ' + fonteSimples(fonte) + (em ? ' · leitura ' + quandoLeitura(em) : ' · sem horário da leitura'));
 const rotuloLote = (estado) => ({ vencido: ['Vencido', 'atencao'], perto: ['Vence em breve', 'atencao'], ok: ['Em dia', 'bom'], sem_validade: ['Sem validade', 'neutro'], desconhecida: ['Validade desconhecida', 'neutro'] })[estado] || ['Sem informação', 'neutro'];
 
 function lotesDaCasa(d) {
   const x = d.dia || {}, base = x.lotes || { itens: [] };
   const linhas = [];
   for (const i of base.itens || []) {
+    // Item sem lote e sem nenhuma unidade não tem validade a acompanhar: não vira cartão "0 unidades".
+    if (!(i.lotes || []).length && !(Number(i.qtd) > 0)) continue;
     const lotes = (i.lotes || []).length ? i.lotes : [{ id: null, qtd: i.qtd, validade: i.validade || null, estado: i.validade ? 'desconhecida' : 'sem_validade' }];
     for (const l of lotes) {
       const chave = 'lote-' + normalizarBusca(i.nome).replace(/\s+/g, '-') + '-' + (l.id || 'x');
@@ -1081,20 +1087,33 @@ function orcamentoDaCasa(d) {
   const valor = campoCasa('orc-valor', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal' });
   const form = formularioCasa('orc-def', 'Definir orçamento', () => (valor.value ? { acao: 'orcamentoDefinir', mes: mes.value, categoria: cat.value, valor: Number(valor.value) } : null),
     ['Mês', mes], ['Categoria', cat], ['Valor previsto (R$)', valor]);
-  const linhas = ((o && o.linhas) || []).map((l) => ({
-    termo: l.categoria, tipo: l.restante < 0 ? 'estourou' : 'ok',
-    no: el('article', { class: 'item' }, el('strong', {}, String(l.categoria).replace(/^./, (c) => c.toUpperCase())),
-      el('p', { class: 'suave' }, 'Previsto ' + reais(l.previsto) + ' · comprometido ' + reais(l.comprometido) + ' · realizado ' + reais(l.realizado) + ' · restante ' + reais(l.restante)),
-      l.restante < 0 ? etiqueta('Acima do previsto', 'atencao') : null),
-  }));
-  return secao('orcamento', 'Orçamento da casa' + (o?.mes ? ' · ' + o.mes : ''),
+  // Sem valor previsto não existe "restante": mostra só o que já foi gasto, sem saldo negativo.
+  const linhas = ((o && o.linhas) || []).map((l) => {
+    const semPrevisto = !(l.previsto > 0);
+    return {
+      termo: l.categoria, tipo: semPrevisto ? 'sem' : l.restante < 0 ? 'estourou' : 'ok',
+      no: el('article', { class: 'item' }, el('strong', {}, String(l.categoria).replace(/^./, (c) => c.toUpperCase())),
+        el('p', { class: 'suave' }, semPrevisto
+          ? 'Sem orçamento definido · gasto ' + reais(l.realizado || 0) + ((l.comprometido || 0) > 0 ? ' · a pagar ' + reais(l.comprometido) : '')
+          : 'Previsto ' + reais(l.previsto) + ' · gasto ' + reais(l.realizado || 0) + ((l.comprometido || 0) > 0 ? ' · a pagar ' + reais(l.comprometido) : '') + ' · sobra ' + reais(l.restante)),
+        semPrevisto ? null : l.restante < 0 ? etiqueta('Acima do previsto', 'atencao') : null),
+    };
+  });
+  const mesTitulo = o?.mes && /^\d{4}-\d{2}$/.test(o.mes) ? nomeMes(o.mes) + ' de ' + o.mes.slice(0, 4) : (o?.mes || '');
+  const temPrevisto = !!(o && o.total && o.total.previsto > 0);
+  const conferir = o ? (o.aConferir || 0) + ((o.divergencias || []).length) : 0;
+  return secao('orcamento', 'Orçamento da casa' + (mesTitulo ? ' · ' + mesTitulo : ''),
     fonteLeitura(o && o.fonte, o && o.atualizadoEm),
-    o?.parcial ? el('p', { role: 'status' }, 'Saldo parcial. Pedidos sem valor ou data: ' + o.semValor + '. Conferir possíveis duplicidades ou diferenças: ' + (o.aConferir + o.divergencias.length) + '.') : null,
+    o?.parcial && (o.semValor || conferir) ? el('p', { role: 'status' }, [
+      o.semValor ? quantidade(o.semValor, 'compra ficou', 'compras ficaram') + ' fora da conta porque veio sem valor ou sem data' : '',
+      conferir ? quantidade(conferir, 'compra parece', 'compras parecem') + ' repetida ou com valor diferente: vale conferir' : ''].filter(Boolean).join('. ') + '.') : null,
     o && o.total ? el('div', { class: 'resumo-areas' },
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Previsto'), el('strong', { class: 'indicador-valor' }, reais(o.total.previsto)), el('span', { class: 'suave' }, 'no mês')),
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Restante'), el('strong', { class: 'indicador-valor' }, reais(o.total.restante)), el('span', { class: 'suave' }, 'após gastos e pedidos'))) : null,
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Previsto'), el('strong', { class: 'indicador-valor' }, temPrevisto ? reais(o.total.previsto) : 'Não definido'), el('span', { class: 'suave' }, 'no mês')),
+      temPrevisto
+        ? el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Sobra'), el('strong', { class: 'indicador-valor' }, reais(o.total.restante)), el('span', { class: 'suave' }, 'depois dos gastos e do que falta pagar'))
+        : el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Gasto'), el('strong', { class: 'indicador-valor' }, reais((o.total.realizado || 0) + (o.total.comprometido || 0))), el('span', { class: 'suave' }, 'até agora'))) : null,
     dobra('orc-novo', 'Definir orçamento do mês', form),
-    filtravel('orcamento', 'Buscar categoria', [['', 'Todas'], ['ok', 'Dentro do previsto'], ['estourou', 'Acima do previsto']], linhas, 'lista', 'Nenhum orçamento definido para este mês.', 'Nenhuma categoria neste filtro.'));
+    filtravel('orcamento', 'Buscar categoria', [['', 'Todas'], ['ok', 'Dentro do previsto'], ['estourou', 'Acima do previsto'], ['sem', 'Sem orçamento']], linhas, 'lista', 'Nenhum orçamento definido para este mês.', 'Nenhuma categoria neste filtro.'));
 }
 
 function economiaDaCasa(d) {
@@ -1136,7 +1155,6 @@ function recorrenciaDaCasa(d) {
   }));
   return secao('recorrencia', 'Compras recorrentes',
     fonteLeitura(r.fonte, r.atualizadoEm),
-    el('p', { class: 'suave' }, 'Recalcular não duplica sugestões: cada uma tem identificador por item e data.'),
     dobra('rec-nova', 'Configurar recorrência', form),
     filtravel('recorrencia', 'Buscar produto', [['', 'Todas'], ['ativa', 'Ativas'], ['pausada', 'Pausadas'], ['sugestao', 'Sugestões de reposição']], [...configuradas, ...sugestoes], 'lista', 'Nenhuma compra recorrente configurada.', 'Nenhum item neste filtro.'));
 }
@@ -1228,7 +1246,7 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
 /** Estoque e lista de compras na mesma tela: os cartões de cima filtram. */
 function estoqueDaCasa(estoque, precos = [], locais = []) {
   const novo = novaEntradaEstoque();
-  const opcoes = [['', 'Todas as situações'], ['repor', 'Para repor (lista do mercado)'], ['acabou', 'Em falta'], ['acabando', 'Acabando'], ['tem', 'Em estoque'], ['sem', 'Sem situação']];
+  const opcoes = [['', 'Todas as situações'], ['repor', 'Para repor'], ['acabou', 'Em falta'], ['acabando', 'Acabando'], ['tem', 'Em estoque'], ['sem', 'Sem situação']];
   const linhas = [...estoque].sort(ordemDaCasa).map((e) => ({ termo: [e.nome, e.marca].filter(Boolean).join(' '),
     tipo: [e.estado === 'pouco' ? 'acabando' : e.estado || 'sem', estoqueEmFalta(e) ? 'repor' : ''],
     no: itemDoEstoque(e, 'estoque-' + e.nome, { precos, jaComprei: estoqueEmFalta(e),
@@ -1236,9 +1254,15 @@ function estoqueDaCasa(estoque, precos = [], locais = []) {
   const faltam = estoque.filter((e) => e.estado === 'acabou').length, acabando = estoque.filter(estoqueEmFalta).length - faltam;
   const cartao = (filtro, titulo, n, detalhe) => el('button', { type: 'button', class: 'resumo-area', 'data-foco': 'estoque-cartao-' + (filtro || 'todos'),
     'aria-pressed': String((rascunhos.get('estoque-filtro') || '') === filtro),
-    onclick: () => { rascunhos.set('estoque-filtro', filtro); rascunhos.set('estoque-pagina', '1'); desenhar(); } },
+    // a tela só se redesenha quando os dados mudam: o cartão aplica o filtro direto no seletor da lista
+    onclick: (ev) => {
+      rascunhos.set('estoque-filtro', filtro); rascunhos.set('estoque-pagina', '1');
+      const sel = document.querySelector('[data-foco="estoque-filtro"]');
+      if (sel) { sel.value = filtro; sel.dispatchEvent(new Event('input')); }
+      for (const b of ev.currentTarget.parentNode.querySelectorAll('button.resumo-area')) b.setAttribute('aria-pressed', String(b === ev.currentTarget));
+    } },
     el('span', { class: 'suave' }, titulo), el('strong', { class: 'indicador-valor' }, quantidade(n, 'item', 'itens')), el('span', { class: 'suave' }, detalhe));
-  return secao('estoque', 'Estoque e lista de compras',
+  return secao('estoque', 'Lista e estoque',
     el('div', { class: 'resumo-areas resumo-reposicao' },
       cartao('acabou', 'Em falta', faltam, 'Comprar primeiro'),
       cartao('acabando', 'Acabando', acabando, 'Próxima compra'),
@@ -1342,64 +1366,28 @@ function painelBemEstar(d) {
         el('p',{class:'suave'},mostra(b.refeicoes)+' refeições registradas'))),
     el('p',{class:'suave'},'Mostra somente os registros feitos pelo assistente; não é uma medição completa da ingestão do dia. Registre refeições e água no WhatsApp.'));
 }
-/** Visão geral da Casa (#casa/resumo): o que pede atenção agora e um atalho para cada tela da aba. */
-function resumoDaCasa(d, { estoque, precos, local, casa }) {
-  const emFalta = estoque.filter(estoqueEmFalta).length;
-  const semPreco = estoque.filter((e) => !precos.some((p) => p.nome === e.nome)).length;
-  const faltando = casa ? (casa.faltando || []).length : null;
-  const recebidas = casa ? (casa.recebidas || []).length : null;
-  const ofertas = (local.ofertas || []).length;
-  const encomendas = (d.encomendas || []).length;
-  const casaDados = d.dia || {};
-  const entregasAtivas = casaDados.entregas && Array.isArray(casaDados.entregas.entregas) ? casaDados.entregas.entregas.length : encomendas;
-  const atrasadas = casaDados.entregas && Array.isArray(casaDados.entregas.atrasados) ? casaDados.entregas.atrasados.length : 0;
-  const equipamentosN = (casaDados.equipamentos || []).length;
-  const venc = casaDados.vencimentosCasa || null;
-  const alertasCasa = venc ? venc.garantiasVencendo.length + venc.garantiasVencidas.length + venc.preventivasVencidas.length : 0;
-  const acabamSemana = (casaDados.previsao || []).filter((p) => p.estado === 'tem' && p.duracaoDias <= 7).length;
-  const b = d.bemEstar;
-  return secao('resumo', 'Visão geral da casa',
-    (casaDados.filaCasa || 0) > 0 ? el('p', { role: 'status' }, 'Avisos pendentes ou em espera: ' + casaDados.filaCasa) : null,
-    casaDados.filaCasa ? el('ul', { class: 'casa-pendencias' }, (casaDados.eventosCasa || []).filter((e) => !e.entregue).slice(0, 4).map((e) =>
-      el('li', {}, el('strong', {}, e.dados?.nome || e.chave), ' · ' + (e.tipo === 'ruptura_prevista' ? 'reposição prevista' : e.tipo.replace(/_/g, ' ')) + (e.emEspera ? ' · na fila de envio' : '')))) : null,
-    (casaDados.monitoramento || []).length ? dobra('casa-vigias', 'Acompanhamentos de preço',
-      lista(casaDados.monitoramento.map((m) => el('p', {}, m.produto + ' · ' + (m.mercadoId == null ? 'sem confirmação' : m.estado) + (m.alvo ? ' · alvo ' + reais(m.alvo) : ''))))) : null,
-    el('div', { class: 'resumo-areas casa-visao', 'aria-label': 'Visão da casa' },
-      resumoArea('casa/orcamento', 'Orçamento do mês', casaDados.orcamento?.total ? reais(casaDados.orcamento.total.restante) : 'Sem leitura',
-        casaDados.orcamento?.parcial ? 'Saldo parcial · confira os pedidos' : 'Restante após gastos e pedidos'),
-      resumoArea('casa/lotes', 'Lotes e validade', casaDados.lotes ? quantidade((casaDados.lotes.itens || []).length, 'item', 'itens') : 'Sem leitura', 'Conferir vencimentos'),
-      resumoArea('casa/recorrencia', 'Compras recorrentes', casaDados.recorrencia ? quantidade(casaDados.recorrencia.configuradas.length, 'regra', 'regras') : 'Sem leitura', 'Ver próximas reposições'),
-      resumoArea('casa/lista', 'Lista de reposição', quantidade(emFalta, 'item', 'itens'), acabamSemana ? quantidade(acabamSemana, 'item deve', 'itens devem') + ' acabar em até 7 dias' : 'Produtos acabando ou em falta'),
-      resumoArea('casa/precos', 'Preços acompanhados', quantidade(precos.length, 'produto', 'produtos'),
-        semPreco ? quantidade(semPreco, 'item', 'itens') + ' ainda sem preço da lista' : 'Todos com preço da lista'),
-      resumoArea('casa/ofertas', 'Ofertas locais', quantidade(ofertas, 'oferta', 'ofertas'), 'Promoções dos mercados lidas'),
-      resumoArea('casa/faturas', 'Faturas da casa', faltando === null ? 'Não disponível' : quantidade(faltando + recebidas, 'conta', 'contas'),
-        faltando === null ? 'Sem leitura das contas de casa' : quantidade(faltando, 'pedido', 'pedidos') + ' em andamento · ' + quantidade(recebidas, 'chegada', 'chegadas') + ' sem pagar'),
-      resumoArea('casa/compras', 'Carrinho e entregas', quantidade(entregasAtivas, 'entrega em andamento', 'entregas em andamento'), atrasadas ? quantidade(atrasadas, 'entrega com atraso', 'entregas com atraso') : 'Carrinho, pedidos e rastreio'),
-      resumoArea('casa/equipamentos', 'Equipamentos e manutenção', quantidade(equipamentosN, 'equipamento', 'equipamentos'), alertasCasa ? quantidade(alertasCasa, 'alerta', 'alertas') + ' de garantia ou manutenção' : 'Garantias e manutenções em dia'),
-      resumoArea('casa/economia', 'Economia nas compras', reais((casaDados.economia ? casaDados.economia.total : 0) / 100), casaDados.economia && casaDados.economia.quantidade ? quantidade(casaDados.economia.quantidade, 'compra abaixo do usual', 'compras abaixo do usual') + ' desde o começo' : 'Comparo o preço pago com o usual do anúncio'),
-      resumoArea('casa/bem-estar', 'Bem-estar hoje', b ? quantidade(b.refeicoes || 0, 'refeição', 'refeições') : 'Não disponível', 'Água e calorias do dia')));
-}
 function abaCasa(d, parte, id) {
   const x = d.dia || {}, estoque = x.estoque || [], precos = x.precos || [];
   const local = x.ofertasLocais || { ofertas: [], fontes: [] };
   const casa = x.contasCasa || null;
-  const pagina = !parte ? 'resumo' : parte;
+  // Três abas (combinado com o dono): Lista e estoque, Ofertas e preços, Compras e entregas.
+  // Links antigos continuam abrindo: resumo vira a lista; faturas, bem-estar e assistente moram em outra aba.
+  const pagina = !parte || parte === 'resumo' ? 'lista' : parte === 'gestao' ? 'orcamento' : parte;
   // resumo, bem-estar e faturas são telas próprias: nenhuma das três abas é a dona delas
   // (antes eram desenhadas como "estoque", com navegação apontando para o lugar errado).
-  const grupo = pagina === 'assistente' ? 'assistente'
-    : ['ofertas', 'precos'].includes(pagina) ? 'ofertas'
-    : ['compras', 'carrinho', 'encomendas'].includes(pagina) ? 'compras'
-    : ['faturas', 'bem-estar', 'gestao', 'orcamento', 'economia'].includes(pagina) ? 'gestao'
-    : ['lotes', 'recorrencia'].includes(pagina) ? 'estoque'
-    : pagina === 'equipamentos' ? 'equipamentos' : pagina === 'resumo' ? 'resumo' : 'estoque';
+  const grupo = ['ofertas', 'precos'].includes(pagina) ? 'ofertas'
+    : ['compras', 'carrinho', 'encomendas', 'orcamento', 'economia', 'equipamentos'].includes(pagina) ? 'compras'
+    : ['faturas', 'bem-estar', 'assistente'].includes(pagina) ? 'fora' : 'estoque';
   const vencCasa = x.vencimentosCasa || null;
   const alertasCasa = vencCasa ? vencCasa.garantiasVencendo.length + vencCasa.garantiasVencidas.length + vencCasa.preventivasVencidas.length : 0;
-  const nav = subsecoes('casa', grupo, [['resumo', 'Visão geral'], ['estoque', 'Lista e estoque', estoque.filter(estoqueEmFalta).length], ['ofertas', 'Ofertas e preços'], ['compras', 'Compras e entregas'], ['equipamentos', 'Casa e manutenção', alertasCasa], ['gestao', 'Gestão da casa'], ['assistente', 'Assistente']]);
+  const nav = subsecoes('casa', grupo === 'fora' ? '' : grupo, [['estoque', 'Lista e estoque', estoque.filter(estoqueEmFalta).length], ['ofertas', 'Ofertas e preços'], ['compras', 'Compras e entregas']]);
   nav.classList.add('casa-nav');
-  const o = [cabecalho('Casa','Lista, estoque, ofertas, compras e manutenção da casa.'), nav,
-    x.lidoEm ? el('p', { class: 'suave', role: 'status' }, 'Origem: dados da casa lidos ' + quandoLeitura(x.lidoEm) + '. Cada tela mostra a fonte e o horário da leitura.') : null];
-  if (pagina === 'resumo') return [...o, d.dia ? resumoDaCasa(d, { estoque, precos, local, casa }) : vazio('A leitura da Casa está indisponível.')];
+  const o = [cabecalho('Casa','Lista, estoque, ofertas e compras da casa.'), nav,
+    x.lidoEm ? el('p', { class: 'suave', role: 'status' }, 'Dados da casa lidos ' + quandoLeitura(x.lidoEm) + '.') : null];
+  if (grupo === 'fora') {
+    const para = { faturas: ['dinheiro/contas', 'As contas da casa ficam em Dinheiro › Contas.'], 'bem-estar': ['hoje/bem-estar', 'Água e refeições ficam em Hoje › Bem-estar.'], assistente: ['robo/assistente', 'O assistente do WhatsApp fica em Robô › Assistente.'] }[pagina];
+    return [...o, secao(pagina, NOMES_SECOES[pagina] || pagina, el('p', {}, para[1]), el('div', { class: 'botoes' }, atalho(para[0], 'Abrir', 'bt')))];
+  }
   const encomendas = () => {
     const itens = (d.encomendas || []).filter((i) => !id || pagina !== 'encomendas' || String(i.id) === id);
     return secao('encomendas', 'Encomendas', id && pagina === 'encomendas' ? atalho('casa/encomendas', 'Todas as encomendas') : null,
@@ -1408,20 +1396,17 @@ function abaCasa(d, parte, id) {
         linkExterno('https://rastreamento.correios.com.br/app/index.php?objetos=' + encodeURIComponent(i.cod), 'Rastrear nos Correios', 'bt')))) :
         vazio(id ? 'Esta encomenda saiu da lista.' : 'Nenhuma encomenda em acompanhamento.'));
   };
-  // Gestão da casa: faturas e bem-estar juntos, com a subnavegação do grupo.
-  if (grupo === 'gestao') {
-    const sub = subsecoes('casa', pagina === 'gestao' ? 'faturas' : pagina, [['faturas', 'Faturas e contas'], ['bem-estar', 'Bem-estar'], ['orcamento', 'Orçamento'], ['economia', 'Economia']]);
-    sub.classList.add('casa-subnav'); sub.setAttribute('aria-label', 'Dentro de Gestão da casa');
-    if (pagina === 'economia') return [...o, sub, economiaDaCasa(d)];
-    if (pagina === 'orcamento') return [...o, sub, orcamentoDaCasa(d)];
-    return [...o, sub, pagina === 'bem-estar' ? painelBemEstar(d) : (d.dia ? faturasDaCasa(casa) : vazio('Os dados domésticos não estão disponíveis nesta leitura.'))];
-  }
-  if (grupo === 'equipamentos') return [...o, equipamentosDaCasa(d)];
-  // Compras junta carrinho, encomendas e o histórico
+  // Compras e entregas: carrinho, entregas e histórico; orçamento, economia e manutenção como sub-abas.
   if (grupo === 'compras') {
-    if (pagina === 'encomendas' && id) return [...o, encomendas()];
-    if (id) return [...o, abaCarrinho(id)];
-    return [...o, abaCarrinho(id), encomendas(), comprasRegistradas(d.maisCompra || [])];
+    const temEquip = ((x.equipamentos || []).length > 0) || pagina === 'equipamentos';
+    const sub = subsecoes('casa', ['carrinho', 'encomendas'].includes(pagina) ? 'compras' : pagina, [['compras', 'Carrinho e entregas'], ['orcamento', 'Orçamento'], ['economia', 'Economia'], ...(temEquip ? [['equipamentos', 'Manutenção', alertasCasa]] : [])]);
+    sub.classList.add('casa-subnav'); sub.setAttribute('aria-label', 'Dentro de Compras e entregas');
+    if (pagina === 'orcamento') return [...o, sub, orcamentoDaCasa(d)];
+    if (pagina === 'economia') return [...o, sub, economiaDaCasa(d)];
+    if (pagina === 'equipamentos') return [...o, sub, equipamentosDaCasa(d)];
+    if (pagina === 'encomendas' && id) return [...o, sub, encomendas()];
+    if (id) return [...o, sub, abaCarrinho(id)];
+    return [...o, sub, abaCarrinho(id), encomendas(), comprasRegistradas(d.maisCompra || [])];
   }
   if (!d.dia) return [...o,vazio('Os dados domésticos não estão disponíveis nesta leitura. Não interprete isso como estoque vazio ou ausência de contas.')];
   if (grupo === 'ofertas') {
@@ -1431,13 +1416,13 @@ function abaCasa(d, parte, id) {
     sub.classList.add('casa-subnav'); sub.setAttribute('aria-label', 'Dentro de Ofertas');
     return [...o, sub, pagina === 'precos' ? precosDaCasa(estoque, precos, null, x.precosDaLista || []) : ofertasDaCasa(local, avisosDeCasa(d))];
   }
-  if (pagina === 'assistente') return [...o, assistenteDaCasa(x.assistente)];
   // #casa/lista abre já filtrada para repor; #casa/estoque mostra tudo
   if (rascunhos.get('casa-pagina') !== pagina) {
     rascunhos.set('casa-pagina', pagina);
     rascunhos.set('estoque-filtro', pagina === 'lista' ? 'repor' : '');
   }
-  const subEstoque = subsecoes('casa', pagina, [['lista', 'Para repor'], ['estoque', 'Estoque'], ['lotes', 'Lotes e validade'], ['recorrencia', 'Compras recorrentes']]);
+  // "Para repor" e "Estoque" eram a mesma lista: agora é uma tela só, com os filtros em cima
+  const subEstoque = subsecoes('casa', pagina === 'lista' ? 'estoque' : pagina, [['estoque', 'Itens'], ['lotes', 'Lotes e validade'], ['recorrencia', 'Compras recorrentes']]);
   subEstoque.classList.add('casa-subnav'); subEstoque.setAttribute('aria-label', 'Dentro de Lista e estoque');
   if (pagina === 'lotes') return [...o, subEstoque, lotesDaCasa(d)];
   if (pagina === 'recorrencia') return [...o, subEstoque, recorrenciaDaCasa(d)];
@@ -1554,7 +1539,11 @@ function precosDaCasa(estoque, precos, avisos, daLista = []) {
   const novo = formularioCasa('novo-produto', 'Acompanhar e buscar', () => nome.value.trim() && { acao: 'estoqueNovo', nome: nome.value.trim(), estado: 'tem', buscar: true, alvo: alvo.value.trim() },
     ['Produto, marca e tamanho', nome], ['Preço máximo do pacote (opcional)', alvo]);
   const filtros = [['', 'Todas as situações'], ['oferta', 'Com preço'], ['conferir', 'Conferir'], ['sem', 'Sem oferta melhor'], ['busca', 'Na fila ou buscando'], ['falhou', 'Falha na busca']];
-  const itens = [...precos].sort((a, b) => estadoPreco(a).ordem - estadoPreco(b).ordem).map((p) => ({
+  // item juntado ("Molho de tomates, sabão de lava-loça.") some quando a lista já tem as partes separadas
+  const semAc = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const primeiras = new Set(estoque.map((e) => semAc(e.nome).split(' ')[0]));
+  const juntadoResolvido = (p) => { const partes = String(p.nome || '').split(/\s*[,;]\s*|\s+e\s+/).map(semAc).filter(Boolean); return partes.length > 1 && partes.every((pt) => primeiras.has(pt.split(' ')[0])); };
+  const itens = [...precos].filter((p) => !juntadoResolvido(p)).sort((a, b) => estadoPreco(a).ordem - estadoPreco(b).ordem).map((p) => ({
     termo: [p.nome, p.marca, p.resultado?.loja].filter(Boolean).join(' '), tipo: estadoPreco(p).filtro, no: cartaoPreco(p),
   }));
   const atualizaveis = precos.some((p) => p.origem !== 'link' && !['fila', 'buscando'].includes(p.tipo));
@@ -1563,9 +1552,9 @@ function precosDaCasa(estoque, precos, avisos, daLista = []) {
     el('div', { class: 'casa-precos-acoes' }, precos.length ? el('div', { class: 'acao-secao' }, dobra('adicionar-preco', 'Acompanhar produto', novo)) : novo,
       atualizaveis ? botao('Atualizar todos os produtos', { acao: 'procurarTudo' }) : null),
     precosDaListaDeCompras(daLista),
-    el('h3', { class: 'casa-titulo' }, 'Produtos do estoque', el('span', { class: 'suave' }, produtos.length)),
-    produtos.length ? el('div', { class: 'lista' }, produtos.map((e) => itemDoEstoque(e, 'precos-' + e.nome, { compacto: true, precos })))
-      : el('p', { class: 'suave' }, 'Nenhum produto no estoque ainda. Adicione um acima: ele entra no estoque e a busca de preço começa.'),
+    // a lista do estoque (Tem/Acabando/Acabou, quantidade) fica só em Lista e estoque; aqui só preço
+    produtos.length ? null : el('p', { class: 'suave' }, 'Nenhum produto no estoque ainda. Adicione um acima: ele entra no estoque e a busca de preço começa.'),
+    el('h3', { class: 'casa-titulo' }, 'Outros produtos acompanhados', el('span', { class: 'suave' }, itens.length)),
     filtravel('precos', 'Buscar produto, marca ou loja', filtros, itens, 'grade-precos', 'Adicione um produto para iniciar uma busca.', 'Nenhum produto corresponde a esses filtros.'));
 }
 
@@ -2010,6 +1999,24 @@ function cashbackPedidoP3(p,r){
       c?botao('Confirmar crédito',()=>valor.reportValidity()&&dia.value?{...corpo,etapa:'creditado',valor:valor.value,dia:dia.value}:null,{rota:'/api/compras',chave:k+'-cred',pergunta:'Você conferiu o crédito efetivamente recebido?'}):null,
       c?botao('Registrar não creditado',{...corpo,etapa:'nao_creditado'},{rota:'/api/compras',pergunta:'Confirma que o benefício não foi creditado?'}):null):null);
 }
+/** Troca termos técnicos por palavras do dia a dia (telas de compras e lojas). */
+function textoSimples(t) {
+  return String(t || '')
+    .replace(/\bfallback\b/gi, 'alternativa').replace(/\bAPIs?\b/g, 'integração oficial').replace(/\bMFA\b/g, 'código de verificação')
+    .replace(/\bCAPTCHA\b/gi, 'verificação "não sou robô"').replace(/homologa[çc][ãa]o dos seletores/gi, 'teste da leitura do site')
+    .replace(/contratos? n[ãa]o homologados?/gi, 'ainda não testado').replace(/\bn[ãa]o homologad[oa]s?\b/gi, 'ainda não testado')
+    .replace(/\bhomologad[oa]s?\b/gi, 'testado').replace(/\bhomologa[çc][ãa]o\b/gi, 'teste').replace(/\(?a validar no S20\)?/gi, '(ainda não testado)')
+    .replace(/\bscraping\b/gi, 'leitura do site').replace(/\bseletores\b/gi, 'leitura do site').replace(/\s{2,}/g, ' ').trim();
+}
+/** Nome legível de uma compra: o produto principal (ou a loja) e a data, nunca o código interno. */
+function tituloDaCompra(p, loja) {
+  const r0 = (p.registros || [])[0];
+  const nomeLoja = r0 ? loja.get(r0.loja) || r0.loja : p.itens[0] ? loja.get(p.itens[0].oferta.loja) : null;
+  const prod = p.itens.length ? (p.itens[0].oferta.nome || p.itens[0].nome) + (p.itens.length > 1 ? ' e mais ' + (p.itens.length - 1) : '') : null;
+  const quando = (r0 && r0.em) || p.preparadoEm || p.criadoEm;
+  const data = quando ? new Date(quando).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : null;
+  return [prod || (p.origem === 'gmail' ? 'Compra' : 'Revisão de compra') + (nomeLoja ? ' na ' + nomeLoja : ''), prod && nomeLoja ? nomeLoja : null, data].filter(Boolean).join(' · ');
+}
 function revisoesDeCompra(c, loja, fazer, id) {
   const rotulos = { aguardando_autorizacao: 'Para revisar', checkout_assistido: 'Checkout assistido', expirado: 'Revisão vencida',
     pedido_anotado: 'Compra anotada', cancelado: 'Revisão cancelada', anotado: 'Pedido anotado', recebido: 'Recebido',
@@ -2025,7 +2032,7 @@ function revisoesDeCompra(c, loja, fazer, id) {
     const registros = (p.registros || []).map((r) => {
       const corpo = { pedido: p.id, registro: r.id };
       return el('article', { class: 'item' },
-        el('div', { class: 'linha' }, el('strong', {}, loja.get(r.loja) + ' · ' + r.numero), etiqueta(rotulos[r.situacao] || r.situacao, 'neutro')),
+        el('div', { class: 'linha' }, el('strong', {}, loja.get(r.loja) + ' · pedido ' + r.numero + (r.em ? ' · ' + new Date(r.em).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '')), etiqueta(rotulos[r.situacao] || r.situacao, 'neutro')),
         el('div', { class: 'botoes' },
           r.rastreio ? linkExterno('https://rastreamento.correios.com.br/app/index.php?objetos=' + encodeURIComponent(r.rastreio), 'Rastrear nos Correios', 'bt') : null,
           r.linkLoja ? linkExterno(r.linkLoja, 'Abrir pedidos na loja', 'bt') : null,
@@ -2039,7 +2046,8 @@ function revisoesDeCompra(c, loja, fazer, id) {
         conciliarPedido(p, r, fazer));
     });
     return el('article', { class: 'item' },
-      el('div', { class: 'linha' }, el('strong', {}, (p.origem === 'gmail' ? 'Compra importada ' : 'Revisão ') + p.id), etiqueta(rotulos[p.situacao] || p.situacao, 'neutro')),
+      el('div', { class: 'linha' }, el('strong', {}, tituloDaCompra(p, loja)), etiqueta(rotulos[p.situacao] || p.situacao, 'neutro')),
+      p.origem === 'gmail' && !p.itens.length ? el('p', { class: 'suave' }, 'Veio do e-mail de confirmação da loja, que não traz os itens nem o valor. Para ver, abra o pedido na loja.') : null,
       (id ? el.bind(null, 'div', {}) : dobra.bind(null, 'revisao-' + p.id, 'Ver itens e etapas'))(
         lista(p.itens.map((i) => el('div', { class: 'item' },
           el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.qtd + ' × ' + (i.oferta.nome || i.nome)),
@@ -2224,8 +2232,8 @@ function abaCarrinho(id) {
     secao('carrinho', 'Carrinho',
       erro ? el('div', { class: 'cartao' }, vazio('Exibindo a última leitura do carrinho.'), consultarNovamente) : null,
       el('div', { class: 'resumo-areas' },
-        el('div', { class: 'cartao' }, el('strong', {}, 'Subtotal conhecido'),
-          el('p', { class: 'g' }, c.itens.length > c.semPreco ? reais(c.subtotal / 100) : 'A definir'),
+        el('div', { class: 'cartao' }, el('strong', {}, c.semPreco ? 'Subtotal conhecido' : 'Subtotal'),
+          el('p', { class: 'g' }, !c.itens.length ? reais(0) : c.itens.length > c.semPreco ? reais(c.subtotal / 100) : 'A definir'),
           el('p', { class: 'suave' }, [c.semPreco ? quantidade(c.semPreco, 'item sem preço', 'itens sem preço') : '', c.desatualizados ? quantidade(c.desatualizados, 'preço a conferir', 'preços a conferir') : '',
             c.total === null ? 'Total com frete, taxas e descontos a confirmar' : 'Total com os valores informados: ' + reais(c.total / 100)].filter(Boolean).join(' · '))),
         ),
@@ -2238,12 +2246,12 @@ function abaCarrinho(id) {
     carrinhosExternos(c),
     painelCestasP3(c),
     painelPosCompraP3(c),
-    dobra('compras-capacidades', 'O que cada loja permite pela Ponte',
-      el('p', { class: 'suave' }, 'Capacidades implementadas e limitações. Uma API configurada ainda precisa de validação com a conta real.'),
+    dobra('compras-capacidades', 'O que cada loja permite',
+      el('p', { class: 'suave' }, 'O que o robô já consegue fazer em cada loja e o que ainda depende de você.'),
       lista(c.capacidade.map((l) => el('article', { class: 'item' },
-        el('div', { class: 'linha' }, el('strong', {}, l.nome), etiqueta(l.estado, 'neutro')),
-        l.verificacao ? el('p', { class: 'suave' }, 'Sessão: ' + String(l.verificacao.estado || '').replaceAll('_', ' ') + (l.verificacao.verificadoEm ? ' · ' + quandoLeitura(l.verificacao.verificadoEm) : '')) : null,
-        el('ul', {}, (l.matriz || []).map((m) => el('li', {}, el('strong', {}, m.nome + ': '), m.estado))))))),
+        el('div', { class: 'linha' }, el('strong', {}, l.nome), etiqueta(textoSimples(l.estado), 'neutro')),
+        l.verificacao ? el('p', { class: 'suave' }, 'Login na loja: ' + textoSimples(String(l.verificacao.estado || '').replaceAll('_', ' ')) + (l.verificacao.verificadoEm ? ' · conferido ' + quandoLeitura(l.verificacao.verificadoEm) : '')) : null,
+        el('ul', {}, (l.matriz || []).map((m) => el('li', {}, el('strong', {}, m.nome + ': '), textoSimples(String(m.estado || '').replace(new RegExp('^\\s*' + String(m.nome).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*:\\s*', 'i'), ''))))))))),
     secao('pesquisar-lojas', 'Comparar lojas',
       el('form', { class: 'busca-form', onsubmit: (ev) => { ev.preventDefault(); buscarCompras(q.value); } },
         q, el('button', { type: 'submit', class: 'on' }, 'Pesquisar acompanhados'),
@@ -3183,7 +3191,7 @@ function abaRobo(d, parte) {
   const grupo = !parte || ['diagnostico', 'desempenho'].includes(parte) ? 'conexao' : parte === 'notificacoes' ? 'preferencias' : ['auditoria', 'autorizacoes', 'memoria'].includes(parte) ? 'historico' : parte;
   const NOMES = { conexao: '‹ Visão geral', preferencias: '‹ Avisos', historico: '‹ Histórico' };
   const voltar = parte && parte !== grupo ? el('div', { class: 'botoes' }, atalho('robo/' + grupo, NOMES[grupo], 'bt')) : null;
-  const nav = subsecoes('robo', grupo, [['conexao', 'Visão geral'], ['preferencias', 'Avisos'], ['integracoes', 'Conexões'], ['historico', 'Histórico']]);
+  const nav = subsecoes('robo', grupo, [['conexao', 'Visão geral'], ['assistente', 'Assistente'], ['preferencias', 'Avisos'], ['integracoes', 'Conexões'], ['historico', 'Histórico']]);
   nav.classList.add('casa-nav');
   const o = [cabecalho('Robô'), nav, voltar];
   const mais = (destino, nome, explica) => atalho(destino, [icone('•'), el('span', {}, el('strong', {}, nome), el('span', { class: 'suave' }, explica)), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho');
@@ -3192,6 +3200,8 @@ function abaRobo(d, parte) {
     mais('robo/autorizacoes', 'Autorizações', 'O que ainda espera o seu "sim" e o que você já autorizou'),
     mais('robo/memoria', 'Memória', 'Preferências suas que o robô guarda para lembrar nas próximas conversas')))];
   if (parte === 'preferencias') return [...o, el('div', { class: 'botoes' }, atalho('robo/notificacoes', 'Ver os avisos já enviados', 'bt')), secao('tema', 'Aparência', botaoTema()), preferenciasRobo(d)];
+  // O assistente do WhatsApp é do robô inteiro (custo de IA, modelos, e-mails): mora aqui, não na Casa.
+  if (parte === 'assistente') return [...o, d.dia ? assistenteDaCasa(d.dia.assistente) : vazio('A leitura do assistente está indisponível.')];
   if (parte === 'diagnostico') return [...o, diagnosticoRobo(d)];
   if (parte === 'desempenho') return [...o, ...[].concat(desempenhoRobo(d))];
   if (parte === 'notificacoes') return [...o, ...[].concat(centralNotificacoes(d))];

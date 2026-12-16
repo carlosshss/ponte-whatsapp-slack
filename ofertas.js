@@ -83,8 +83,17 @@ const encaixaOferta = (produto, item) => {
   // Equivalência pela chave canônica do projeto (util): "leite integral" casa com "Leite Integral",
   // "arroz 5 kg" não casa com "arroz integral" e o tamanho sempre é conferido.
   const alvo = tokensProduto(semMedida(item)), p = tokensProduto(semMedida(produto)), tamanho = medida(item);
-  return alvo.length > 0 && alvo.every((t) => p.includes(t)) && (!tamanho || tamanho === medida(produto));
+  if (!(alvo.length > 0 && alvo.every((t) => p.includes(t)) && (!tamanho || tamanho === medida(produto)))) return false;
+  // o item é o PRODUTO da oferta, não um ingrediente dela: "Macarrão com ovos" não é "Ovo"
+  if (!p.slice(0, 2).includes(alvo[0])) return false;
+  const i = norm(item), o = norm(produto);
+  if (/\bem po\b/.test(i) && !/\bpo\b/.test(o)) return false; // "suco em pó" não é suco de uva nem concentrado
+  for (const q of ['codorna', 'risoto', 'arboreo', 'conserva', 'concentrado']) if (new RegExp('\\b' + q).test(o) && !new RegExp('\\b' + q).test(i)) return false;
+  return !require('./tipo-produto').outroTipo(item, produto);
 };
+/** Mesma oferta escrita de dois jeitos ("Ovos vermelhos bdj 20 un (clube)" × "Ovos Vermelhos bandeja c/ 20 un."). */
+const RUIDO_OFERTA = new Set(['tradicional', 'clube', 'bdj', 'bandeja', 'c', 'com', 'un', 'und', 'unid', 'g', 'kg', 'ml', 'l', 'de', 'do', 'da', 'pct', 'pacote']);
+const chaveParecida = (o) => [norm(o.loja), o.preco, o.validade || '', norm(o.produto).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w && !RUIDO_OFERTA.has(w)).sort().join(' ')].join('|');
 const diaMs = 86400000;
 /** Sem data publicada, a oferta fica 48 h (a validade informada sempre manda). */
 const JANELA_SEM_DATA_MS = 2 * diaMs;
@@ -145,9 +154,9 @@ function ofertasParaCasa(estado, estoque = [], agora = Date.now()) {
   };
   const vistas = new Set(), ofertas = [];
   for (const o of recentes) {
-    const chave = chaveOferta(o);
-    if (vistas.has(chave)) continue;
-    vistas.add(chave);
+    const chave = chaveOferta(o), parecida = chaveParecida(o);
+    if (vistas.has(chave) || vistas.has(parecida)) continue;
+    vistas.add(chave); vistas.add(parecida);
     // Oferta antiga (sem medida guardada) ganha o preço por unidade aqui: o tamanho está no nome do produto.
     const med = precoUnitario(o.produto, o.preco);
     const usual = medianaDe(o.produto);

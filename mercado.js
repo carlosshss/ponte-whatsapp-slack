@@ -117,7 +117,10 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
   const limiteDeAviso = (i) => alvoUnitario(i) || (i.pagoUnit > 0 ? i.pagoUnit * 0.95 : 0);
   const noAlvo = (i, o) => i.alvo > 0 && o.preco_total <= i.alvo && o.preco_unit <= alvoUnitario(i);
   const recente = (o) => o.conferido > 0 && Date.now() - o.conferido < diaMs;
-  const estranha = (i, o) => i.pagoUnit > 0 && o.preco_unit < i.pagoUnit * 0.4;
+  // kit de várias embalagens (ex.: "kit 24 pacotes") contra um pacote só não é "X% mais barato": vai para conferir
+  const KIT = /\bkit\b|\bc\/\s*\d+|\b\d+\s*(?:pacotes?|pcts?|fardos?|caixas?)\b|\bcom \d+ (?:pacotes?|unidades|embalagens)\b/i;
+  const ehKit = (i, o) => KIT.test(String(o.titulo || '')) && !KIT.test(String(i.nome || ''));
+  const estranha = (i, o) => (i.pagoUnit > 0 && o.preco_unit < i.pagoUnit * 0.4) || ehKit(i, o);
   const valida = (i, o) => Number.isFinite(o.preco_unit) && o.preco_unit > 0 && !o.expirada && !o.divergiu && !estranha(i, o);
   const mesmaEmbalagem = (i, o) => { const ref = paraBase(Number(i.qtd) || 1, i.un); if (ref.un === 'un' && !(Number(i.qtd) > 1)) return true; return Number(o.quantidade_total) > 0 && Math.abs(Number(o.quantidade_total) - ref.q) <= ref.q * 0.02; }; /* embalagem de outro tamanho fica à parte, fora da comparação */ const publicadas = (i) => (i.ofertas || []).filter((o) => !o.expirada && mesmaEmbalagem(i, o)).sort((a, b) => a.preco_unit - b.preco_unit); const outrasEmbalagens = (i) => (i.ofertas || []).filter((o) => !o.expirada && !mesmaEmbalagem(i, o)).sort((a, b) => a.preco_unit - b.preco_unit);
   const preferida = (i) => {
@@ -225,6 +228,7 @@ Confira o frete no anúncio.`);
     if (!o && outrasEmbalagens(i).length) return { tipo: 'nada', texto: `${ultima}. Não achei a embalagem de ${String(i.qtd).replace('.', ',')} ${i.un}; ${outrasEmbalagens(i).length === 1 ? 'a oferta de outro tamanho fica' : 'as ofertas de outro tamanho ficam'} à parte, sem comparar.` }; if (!o || !(o.preco_unit > 0)) return { tipo: 'nada', texto: `${ultima} e não achei oferta confiável.` };
 
     const achei = `${brl(o.preco_unit)} por ${o.unidade} em ${o.loja}`;
+    if (ehKit(i, o)) return { tipo: 'conferir', texto: `${ultima}. Achei ${achei}, mas o anúncio é um kit com várias embalagens (${String(o.titulo || '').slice(0, 60)}): não dá para comparar com o pacote que você comprou.` };
     if (o.divergiu || estranha(i, o)) return { tipo: 'conferir', texto: `${ultima}. Achei ${achei}. Confira o preço e a embalagem no anúncio.` };
     if (noAlvo(i, o)) return { tipo: 'alvo', texto: `${ultima}. ${achei}. Atingiu o preço-alvo por ${i.base}.` };
     if (i.alvo > 0) return { tipo: 'acima', texto: `${ultima}. Achei ${achei}. O total do anúncio está acima do seu alvo ou equivale a uma embalagem mais cara.` };

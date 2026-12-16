@@ -1365,7 +1365,7 @@ test('Casa R28: economia, preços, entregas e orçamento trazem origem e estado 
   assert.ok(d.utilidades && d.tarefasCasa, 'utilidades e tarefas da casa seguem na visão');
   const app = fs2.readFileSync(path2.join(__dirname, 'painel-web', 'app.js'), 'utf8');
   assert.ok(app.includes('fonteLeitura'), 'as telas novas mostram fonte e horário da leitura');
-  assert.ok(/Origem: dados da casa lidos/.test(app), 'o cabeçalho da Casa mostra a origem dos dados');
+  assert.ok(/[Dd]ados da casa lidos/.test(app), 'o cabeçalho da Casa mostra a origem dos dados');
 });
 
 test('Casa R29: falha em uma fonte não bloqueia as demais e a próxima execução retoma', async () => {
