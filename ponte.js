@@ -2101,7 +2101,12 @@ async function iniciarSlack() {
       }
     },
     // mensagens do dono para o número de avisos: calorias (foto, áudio, texto), produto no mercado e comandos
-    aoReceber: async function receberAviso(msg, responderDireto) {
+    aoReceber: (msg, responderDireto) => receberAvisoComLog(msg, responderDireto),
+  });
+
+  // Balão de atendimento do número de avisos (implementação). Fica fora do literal de opções para a
+  // instrumentação da R1 (e a delegação ao roteador na R2) envolvê-la sem tocar no corpo.
+  async function receberAviso(msg, responderDireto) {
       if (!responderDireto.autorizado()) return null;
       if (!statusEstado().gravavel) return 'Os pedidos estão pausados porque o armazenamento está indisponível. Confira o painel.';
       const corpo = String(msg.body || '').trim();
@@ -2318,8 +2323,22 @@ async function iniciarSlack() {
         return anotar(menu ? await menu.naoEntendi(texto) : '🤔 Não entendi. Tente de novo em um minuto, o robô ainda está ligando.');
       }
       return midia('refeicao', (r) => bemestar.registrarTexto(texto.replace(/^(comi|calorias?)\s+/i, ''), r.autorizado));
-    },
-  });
+  }
+
+  // T-0232/R1: log estruturado do balcão — rota, ms, origem (tokens chegam na R6). Sem mudança de
+  // comportamento: a classificação é pura e não executa ações; o corpo continua o mesmo.
+  async function receberAvisoComLog(msg, responderDireto) {
+    const t0 = Date.now();
+    const rota = await require('./roteador-avisos').classificar(msg, {
+      autorizado: responderDireto.autorizado(), gravavel: statusEstado().gravavel,
+      claudePrimeiro: cfg.avisosClaudePrimeiro !== false && cfg.avisosOperacoes !== false && !!agente?.receberAnexoLivre,
+      operacoesAtivas: cfg.avisosOperacoes !== false, temAgente: !!agente, temMenu: !!menu, temEmail: !!email,
+    }).catch(() => '?');
+    try { return await receberAviso(msg, responderDireto); }
+    finally {
+      log(`aviso: rota=${rota} ms=${Date.now() - t0} origem=${responderDireto.origemPesquisa || 'balcão'} tokens=0`);
+    }
+  }
   const rotinas = require('./agendador').criarAgendador({ estado, salvarEstado, log, gravavel: () => statusEstado().gravavel });
   rotinas.incluir('recados', { nome: 'Recados guardados no não perturbe', intervalo: 60000, disponivel: () => waPronto, executar: () => canalDoDono.soltar() });
   rotinas.incluir('robo-aspirador', { nome: 'Robô aspirador (confirmações e reinício)', intervalo: 60000, atraso: 45000, disponivel: () => !!(avisos && avisos.pronto()), executar: () => require('./robo-comandos').tique(depsRobo()) });
