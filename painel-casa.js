@@ -77,6 +77,12 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       catch { /* sugestão é opcional: nunca derruba a tela Hoje */ }
     }
     for (const p of problemas()) o.push({ icone: '🟠', titulo: p.titulo, texto: p.texto, acoes: [] });
+    // Apps das lojas pedindo login: quem digita a senha é o dono, no celular — aqui é só o aviso.
+    for (const [loja, s] of Object.entries(estado.compras?.sessoes || {})) {
+      if (!s || !['sessao_expirada', 'verificacao_humana_necessaria', 'aguardando_autenticacao', 'acesso_restrito'].includes(s.estado)) continue;
+      const nome = ({ shopee: 'Shopee', mercadoLivre: 'Mercado Livre', amazon: 'Amazon' })[loja] || loja;
+      o.push({ icone: '🟠', titulo: nome + ' pediu login', texto: 'Abra o app da loja no celular e entre na conta para as leituras voltarem (preços, pedidos e entregas). A ponte nunca digita sua senha.', acoes: [{ rotulo: 'Ver compras', aba: 'casa', destino: 'casa/compras' }] });
+    }
     if (d.livre && d.livre.livre < 0) o.push({ icone: '🔴', titulo: `Faltam ${brl(-d.livre.livre)} para cobrir tudo`, texto: 'O que está em conta e guardado hoje não paga todas as contas em aberto e as próximas faturas. Não contei o que ainda vai entrar.', acoes: [{ rotulo: 'Ver', aba: 'dinheiro' }] });
     for (const q of d.duvidas || []) o.push({ icone: '❓', titulo: `O dinheiro com ${q.nome} é da casa?`, texto: `Nos últimos meses você recebeu ${brl(q.entrou)} e mandou ${brl(q.saiu)}. Se for da casa, conto só a diferença.`, acoes: [{ rotulo: 'Sim, é da casa', corpo: { acao: 'contaNossa', nome: q.nome, sim: true } }, { rotulo: 'Não', corpo: { acao: 'contaNossa', nome: q.nome, sim: false } }] });
     const quandoPrazo = (ms) => new Date(ms).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });

@@ -1205,7 +1205,23 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         const estado=i.reembolsoInformado?'reembolso informado; confira o extrato':i.situacaoLoja==='cancelled'?'cancelado pela loja':({shipped:'enviado',delivered:'entregue pela loja',returned:'devolvido'})[i.envio]||i.situacao.replaceAll('_',' ');
         return '• '+LOJAS[i.loja].nome+' · '+estado+(i.confirmarRecebimento?' — confirme o recebimento no painel':'')+(i.prazo?' · prazo '+i.prazo:'');
       });
-      return Promise.resolve(linhas.length?['*Entregas pendentes*',...linhas,'Casa › Carrinho: detalhes, recebimento e estoque.'].join('\n'):'Nenhuma entrega pendente registrada.');
+      // Entregas lidas nos APPS do celular (Shopee/ML): o que a conta não mostra, a tela do app mostra.
+      const mostrar = (linhasApps) => {
+        const cab = linhas.length ? ['*Entregas pendentes*', ...linhas] : [];
+        const seApps = (linhasApps || []).length ? ['*Nos apps do celular*', ...linhasApps] : [];
+        return linhas.length || (linhasApps || []).length
+          ? [...cab, ...seApps, 'Casa › Carrinho: detalhes, recebimento e estoque.'].join('\n')
+          : 'Nenhuma entrega pendente registrada.';
+      };
+      if (!appsCompras) return Promise.resolve(mostrar([]));
+      return appsCompras.entregas(['shopee', 'mercadoLivre']).then((ls) => {
+        const linhasApps = [];
+        for (const l of ls) {
+          if (l.motivo === 'login') { linhasApps.push('• ' + LOJAS[l.loja].nome + ': o app pediu login — abra o app e entre na conta.'); continue; }
+          for (const i of (l.itens || []).slice(0, 5)) linhasApps.push('• ' + LOJAS[l.loja].nome + ' (app) · ' + String(i.nome || '').slice(0, 60) + ' · ' + i.situacao);
+        }
+        return mostrar(linhasApps);
+      }).catch(() => mostrar([]));
     }
     if(origem&&/^(?:otimizar carrinho|economizar no carrinho)$/.test(texto)){
       const r=otimizarCarrinho(origem);

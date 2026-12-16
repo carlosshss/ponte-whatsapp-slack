@@ -2515,7 +2515,9 @@ async function iniciarSlack() {
   compras = require('./compras').criarCompras({ base: BASE, estado, salvarEstado, extras, mercado, contas, google,
     enquete: (t, o, opts) => (avisos && avisos.pronto() ? avisos.enquete(t, o, null, opts || {}) : Promise.resolve(false)),
     avisar: (origem, texto) => avisos?.entregarPesquisaDireta(origem, texto) ?? false,
-    sessaoLoja: (loja) => { try { return require('./marketplaces/sessao').situacao(BASE, loja); } catch { return null; } } });
+    sessaoLoja: (loja) => { try { return require('./marketplaces/sessao').situacao(BASE, loja); } catch { return null; } },
+    // APPS do celular (Shopee/ML): fonte que funciona onde o navegador é bloqueado. Só leitura.
+    appsCelular: require('./marketplaces/apps-celular').criarAppsCelular({ log }) });
   const medidor = require('./medidor-aparelho').criarMedidor({
     arquivo: path.join(BASE, 'registros', 'aparelho.json'), log,
     avisar: (texto) => avisar(texto, 'aparelho'),
