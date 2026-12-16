@@ -10,6 +10,14 @@ const path = require('path');
 const http = require('http');
 const { randomBytes } = require('node:crypto');
 const { lerSegredos, gravarSegredos } = require('./cripto');
+const { gravarAtomico } = require('./gravacao-atomica');
+
+/** Grava no formato que já está em uso: segredos.json continua aberto; segredos.enc (ou nenhum dos dois) exige PONTE_SENHA. */
+const emTextoPuro = (base) => !fs.existsSync(path.join(base, 'segredos.enc')) && fs.existsSync(path.join(base, 'segredos.json'));
+function guardar(base, segredos) {
+  if (emTextoPuro(base)) gravarAtomico(path.join(base, 'segredos.json'), JSON.stringify(segredos, null, 2));
+  else gravarSegredos(base, segredos);
+}
 
 const ESCOPOS = ['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/drive.file'];
 
@@ -137,11 +145,11 @@ function criarGoogle({ base, log = () => {} }) {
 }
 
 /** `node google.js autorizar`: abre o navegador para você entrar na sua conta e guarda o refreshToken. */
-async function autorizar(base) {
-  if (!process.env.PONTE_SENHA) throw new Error('Defina PONTE_SENHA antes de autorizar o Google.');
+async function autorizar(base, { porta = 8765 } = {}) {
+  if (!emTextoPuro(base) && !process.env.PONTE_SENHA) throw new Error('Defina PONTE_SENHA antes de autorizar o Google.');
   const segredos = lerSegredos(base), g = segredos.google || {};
   if (!g.clientId || !g.clientSecret) { console.error('Preencha google.clientId e google.clientSecret em segredos.json (veja o LEIAME, seção 5p).'); process.exit(1); }
-  const porta = 8765, redirect = `http://127.0.0.1:${porta}/`;
+  const redirect = `http://127.0.0.1:${porta}/`;
   const state = randomBytes(32).toString('hex');
   const url = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
     client_id: g.clientId, redirect_uri: redirect, response_type: 'code', scope: ESCOPOS.join(' '),
@@ -152,7 +160,7 @@ async function autorizar(base) {
       let c;
       try { c = new URL(req.url, redirect); } catch { res.writeHead(400); return res.end(); }
       res.setHeader('Cache-Control', 'no-store');
-      if (req.method !== 'GET' || c.origin !== redirect || c.pathname !== '/') {
+      if (req.method !== 'GET' || c.origin + '/' !== redirect || c.pathname !== '/') {
         res.writeHead(404);
         return res.end();
       }
@@ -177,12 +185,12 @@ async function autorizar(base) {
   const j = await r.json();
   if (!j.refresh_token) { console.error('O Google não devolveu uma autorização renovável.'); process.exit(1); }
   segredos.google = { ...g, refreshToken: j.refresh_token };
-  gravarSegredos(base, segredos);
+  guardar(base, segredos);
   console.log('Google autorizado. Reinicie a ponte (comando "reinicia" no grupo).');
 }
 
 async function revogar(base) {
-  if (!process.env.PONTE_SENHA) throw new Error('Defina PONTE_SENHA antes de revogar o Google.');
+  if (!emTextoPuro(base) && !process.env.PONTE_SENHA) throw new Error('Defina PONTE_SENHA antes de revogar o Google.');
   const segredos = lerSegredos(base);
   const g = segredos.google;
   if (!g?.refreshToken) return console.log('A ponte está sem autorização Google salva.');
@@ -192,11 +200,11 @@ async function revogar(base) {
   });
   if (!r.ok) throw new Error('O Google não confirmou a revogação. HTTP ' + r.status);
   delete g.refreshToken;
-  gravarSegredos(base, segredos);
+  guardar(base, segredos);
   console.log('Autorização Google revogada.');
 }
 
-module.exports = { criarGoogle, ESCOPOS };
+module.exports = { criarGoogle, ESCOPOS, autorizar, revogar };
 if (require.main === module) {
   const acao = { autorizar, revogar }[process.argv[2]];
   if (acao) acao(__dirname).catch((e) => { console.error(e.message); process.exitCode = 1; });

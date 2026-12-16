@@ -9140,3 +9140,4 @@ require('./teste-r29-financas');
 require('./teste-r30-complexos');
 require('./teste-r31-acompanhamentos');
 require('./teste-r32-casa-painel');
+require('./teste-t0268');
