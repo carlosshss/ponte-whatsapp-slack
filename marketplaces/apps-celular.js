@@ -173,12 +173,14 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
       for (let i = 0; i < 5; i++) { await sh('input swipe 540 700 540 2000 130'); await esperar(700); }
       await esperar(2500);
       const achados = new Map();
+      // o Catarinão já lista muito do que está abaixo da tela e só busca mais depois de algumas rolagens
+      const paciencia = loja === 'catarinao' ? 5 : 2;
       let paradas = 0;
-      for (let t = 0; t < MAX_TELAS && paradas < 2; t++) {
+      for (let t = 0; t < MAX_TELAS && paradas < paciencia; t++) {
         const v = await olhar(loja);
         if (v.codigo) { if (achados.size) break; return falhou(loja, v.codigo); }
         paradas = juntar(achados, L.lerOfertas(loja, v.nos, { agora: agora() })) ? 0 : paradas + 1;
-        if (t + 1 < MAX_TELAS && paradas < 2) { await sh('input swipe 540 1800 540 700 500'); await esperar(2500); }
+        if (t + 1 < MAX_TELAS && paradas < paciencia) { await sh('input swipe 540 1800 540 700 500'); await esperar(2500); }
       }
       if (!achados.size) return falhou(loja, 'semProduto');
       return { loja, produtos: [...achados.values()], codigo: null, motivo: null };

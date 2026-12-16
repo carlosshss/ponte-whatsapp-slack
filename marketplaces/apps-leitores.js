@@ -144,7 +144,7 @@ function buscaAmazon(nos) {
   for (const n of nos) {
     const d = n.desc, t = n.texto;
     if (/^(Adicionar ao carrinho|Ver opções)$/.test(d)) { fechar(); continue; }
-    if (d && vezes.get(d) >= 2 && d.length >= 15 && !/^(Coração|Ver |Mais semelhantes|R\$|Entrega|Oferta R\$|Nenhuma opção)/.test(d) && !/estrelas/.test(d)) {
+    if (d && vezes.get(d) >= 2 && d.length >= 15 && !/^ref=|[?&][\w-]+=|^\S{40,}$/.test(d) && !/^(Coração|Ver |Mais semelhantes|R\$|Entrega|Oferta R\$|Nenhuma opção)/.test(d) && !/estrelas/.test(d)) {
       const nome = d.replace(/^Anúncio patrocinado\s*[–-]\s*/, '');
       if (nome !== titulo) { titulo = nome; preco = de = frete = condicao = null; }
       continue;
@@ -201,7 +201,7 @@ function buscaShopee(nos) {
   let cartao = [];
   for (const n of nos) {
     if (/^itemCardLocation_/.test(n.id)) {
-      const titulo = cartao.map((o) => o.texto.replace(/^[!\s]+/, '')).find((t) => t.length >= 15 && !/R\$|Vendido|^-\d+%$/.test(t)) || '';
+      const titulo = cartao.map((o) => o.texto.replace(/^[!\s]+/, '')).find((t) => t.length >= 15 && !/R\$|Vendido|Aval|^-\d+%$|^\d[.,]\d/.test(t)) || '';
       const precos = cartao.map((o) => o.texto).filter(soPreco).map(valor);
       const condicao = cartao.some((o) => /^no Pix$/i.test(o.texto)) ? 'no Pix' : cartao.some((o) => /^com cupom$/i.test(o.texto)) ? 'com cupom' : null;
       const frete = cartao.some((o) => /frete gr[áa]tis/i.test(o.texto)) ? 0 : null;

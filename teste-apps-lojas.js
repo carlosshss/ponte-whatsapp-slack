@@ -213,3 +213,12 @@ test('app pedindo para entrar na conta: nenhum toque, motivo em português', asy
   assert.deepEqual([r.produtos.length, r.motivo], [0, 'O app do Brasil Atacadista pediu para entrar na conta']);
   assert.ok(!c.comandos.some((x) => /input tap/.test(x)));
 });
+
+test('endereço do anúncio e nota de avaliações não viram nome de produto', () => {
+  const no = (texto, desc, id = '') => `<node text="${texto}" resource-id="${id}" content-desc="${desc}" bounds="[0,0][100,100]" />`;
+  const link = 'ref=sr_1_1_sspa?ie=UTF8&amp;psc=1&amp;spc=MToyODk4';
+  const amazon = L.nosDoXml([no('', 'Café Pilão Tradicional 500g'), no('', 'Café Pilão Tradicional 500g'), no('', link), no('', link), no('', 'R$ 19,90'), no('', 'Adicionar ao carrinho')].join(''));
+  assert.deepEqual(L.lerBusca('amazon', amazon).map((p) => p.produto), ['Café Pilão Tradicional 500g']);
+  const shopee = L.nosDoXml([no('4.8!287,9mil Aval…', ''), no('Café Extraforte Melitta 500g', ''), no('R$28,90', ''), no('São Paulo', '', 'itemCardLocation_1')].join(''));
+  assert.deepEqual(L.lerBusca('shopee', shopee).map((p) => p.produto), ['Café Extraforte Melitta 500g']);
+});
