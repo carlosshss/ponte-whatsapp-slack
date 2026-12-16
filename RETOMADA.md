@@ -31,6 +31,7 @@
 | R23 | Amazon, Mercado Livre e Shopee (contrato de conectores) | Concluída | 5cd3ef6 |
 | R24 | Mercados locais de Rio do Sul (promoções e filiais) | Concluída | a515bf3 |
 | R25 | Carrinhos, pedidos e entregas (consolidação do ciclo) | Concluída | (ver git log) |
+| R26 | Equipamentos, garantias e energia (utilidades e tarefas da casa) | Concluída | (ver git log) |
 
 ## R9 — o que foi entregue (16/12/2026)
 
@@ -166,6 +167,27 @@ marcos R27 e R30 (a do R22 foi disparada em ~/suite-r22.log).
   5 chegando em 4 dias); entrega repetida não duplica e correção aplica diferença; itens sem
   consumo/ETA continuam na lista com causa.
 
+## R26 — o que foi entregue (16/12/2026)
+
+- equipamentos.js: série, comprovante e vínculo com pedido; garantia desconhecida (duração nula)
+  não vira zero nem aparece expirada (0 = sem garantia); somarMeses com regra de fim de mês no
+  calendário local (31/01 + 1 mês = 28/02, 29/02 em bissexto); manutenção idempotente por eventoId
+  (repetição não duplica registro nem gasto nos gastos da casa); alertas de garantia e manutenção
+  com ID persistente e envio injetado — nos testes, outbox simulado.
+- utilidades.js (novo): leituras de energia (Celesc) e água (Casan) com data de leitura, período,
+  kWh/m³, valor, tarifa e componentes; medição real x estimada x projeção; consumo por mês em que
+  mês sem leitura aparece como indisponível com a causa (nunca zero); média só de medições reais;
+  tendência com amostra; cenários de economia marcados como estimativa; custo por equipamento
+  quando os dados permitem (potência x horas vira estimativa marcada); importação do histórico de
+  faturas de energia que o contas.js já lê por e-mail.
+- tarefas-casa.js (novo): tarefas domésticas recorrentes com checklist, vencimento, conclusão
+  idempotente por eventoId, reagendamento, pausa e histórico; alertas com ID por tarefa +
+  vencimento — reexecutar (inclusive após reinício) não duplica alerta, tarefa nem ciclo.
+- painel-casa.js: dados() ganha utilidades e tarefasCasa (2 linhas aditivas).
+- Aceites verificados em teste-casa.js (5 novos, 53 no total): garantia desconhecida não expira e
+  fim de mês fecha certo; manutenção repetida não duplica gasto; tarefa recorrente não duplica
+  alerta/ciclo após reinício; energia ausente é indisponível; relatórios com real x estimado.
+
 ## Comandos para retomar
 
     ssh s20
@@ -200,6 +222,7 @@ marcos R27 e R30 (a do R22 foi disparada em ~/suite-r22.log).
 
 ## Testes realizados
 
+- 53/53 teste-casa.js (48 pré-existentes + 5 da R26) — 16/12/2026.
 - 30/30 teste-casa.js (11 originais + 5 da R9, 4 da R10, 4 da R11, 2 da R12, 4 da R14) — 16/12/2026.
 - Suíte completa em 4 fatias paralelas: 726 testes, 0 falhas, na consolidação da R15 — 16/12/2026.
 - Suíte completa em 4 fatias paralelas: 722 testes, 0 falhas, após a R12 — 16/12/2026.
