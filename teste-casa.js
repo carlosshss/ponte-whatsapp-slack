@@ -1459,3 +1459,55 @@ test('Casa R29: cache evita chamadas repetidas e as métricas mostram antes/depo
   assert.equal(m.agora.coleta.execucoes, 2, 'o depois mostra o avanço');
   assert.equal(m.rotinas.find((r) => r.id === 'coleta').taxaSucesso, 100);
 });
+
+test('Casa R31: eventos estruturados cobrem ruptura, validade, garantia e manutenção sem duplicar', () => {
+  const { criarAutomacaoCasa, eventosDaCasa } = require('./automacao-casa');
+  const AG = Date.parse('2026-12-15T12:00:00-03:00');
+  const estado = {};
+  const A = criarAutomacaoCasa({ estado, salvarEstado() {}, agora: () => AG });
+  const equipamentos = {
+    vencimentos: () => ({
+      garantiasVencendo: [{ id: 1, nome: 'TV', garantiaAte: '2026-12-20', dias: 5 }],
+      garantiasVencidas: [], preventivasVencidas: [{ id: 2, nome: 'Ar', tipo: 'limpeza', proximaEm: '2026-12-01' }],
+      preventivasProximas: [],
+    }),
+  };
+  const evs = eventosDaCasa({
+    estoque: [{ nome: 'leite', validade: '2026-12-18' }, { nome: 'arroz', validade: '2027-06-01' }],
+    previsao: [{ nome: 'café', estado: 'acabou' }, { nome: 'feijão', estado: 'tem', duracaoDias: 30 }],
+    equipamentos, agora: () => AG,
+  });
+  assert.deepEqual(evs.map((e) => e.tipo).sort(), ['garantia', 'manutencao', 'ruptura_prevista', 'validade']);
+  assert.equal(evs.find((e) => e.tipo === 'ruptura_prevista').prioridade, 'alta');
+  assert.equal(evs.find((e) => e.tipo === 'validade').chave, 'leite:2026-12-18');
+  assert.ok(evs.every((e) => e.assunto && e.prioridade && e.chave), 'todo evento tem assunto, prioridade e chave estável');
+  for (const ev of evs) A.evento({ ...ev, em: AG });
+  for (const ev of evs) A.evento({ ...ev, em: AG });
+  assert.equal(estado.automacaoCasa.eventos.length, evs.length, 'reprocessar não duplica eventos');
+});
+
+test('Casa R31: resumo da casa mostra o que está pendente sem enviar mensagem', async () => {
+  const { criarCasaAssistente } = require('./casa-assistente');
+  const estado = {};
+  const envios = [];
+  const extras = { listaEstoque: () => [{ nome: 'café', estado: 'acabou', qtd: 0, minimo: 1 }], vigiasPainel: () => [] };
+  const casa = criarCasaAssistente({ estado, extras, avisar: async (t) => { envios.push(t); }, agora: () => Date.now() });
+  const r = await casa.responder('resumo da casa');
+  assert.match(r, /Resumo da casa/);
+  assert.match(r, /repor café/);
+  assert.equal(envios.length, 0, 'o resumo é local: nenhuma mensagem sai');
+  const outro = await casa.responder('o que aconteceu em casa');
+  assert.match(outro, /Resumo da casa/);
+});
+
+test('Casa R31: automação ligada às rotinas do ponte.js sem quebrar o arquivo compartilhado', () => {
+  const fs2 = require('node:fs');
+  const path2 = require('node:path');
+  const ponte = fs2.readFileSync(path2.join(__dirname, 'ponte.js'), 'utf8');
+  assert.ok(ponte.includes('casa-eventos') && ponte.includes('casa-digest'), 'as rotinas da casa entram no agendador');
+  assert.ok(ponte.includes('automacao-casa'), 'o modelo comum de automação é reutilizado');
+  assert.ok(/disponivel: \(\) => waPronto && avisos && avisos\.pronto\(\) && avisos\.ligado\('mercado'\)/.test(ponte), 'o digest respeita o opt-in dos avisos');
+  assert.ok(ponte.split('casaAssistente').length - 1 >= 2, 'a ligação é aditiva sobre a construção existente');
+  const { eventosDaCasa } = require('./automacao-casa');
+  assert.equal(typeof eventosDaCasa, 'function');
+});

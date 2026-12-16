@@ -36,6 +36,7 @@
 | R28 | Interface completa da aba Casa (lotes, orçamento, economia, recorrência) | Concluída | (ver git log) |
 | R29 | Automação confiável (rotinas, eventos, digest, métricas) | Concluída | (ver git log) |
 | R30 | Consolidação e homologação final (matriz, auditoria, relatório) | Concluída | (ver git log) |
+| R31 | Automação ligada às rotinas reais + resumo local da casa | Concluída | (ver git log) |
 
 ## R9 — o que foi entregue (16/12/2026)
 
@@ -277,6 +278,22 @@ marcos R27 e R30 (a do R22 foi disparada em ~/suite-r22.log).
 - Regressão ampla do marco R30: 762 testes, 0 falhas em 4 fatias (~/suite-r30.log).
 - Conferência visual da R28: 342 telas (390/768/1440 px, claro/escuro) com 0 problema.
 
+## R31 — o que foi entregue (16/12/2026)
+
+- automacao-casa.js: eventosDaCasa() — gerador de eventos estruturados a partir do estado real
+  (ruptura prevista, validade, garantia, manutenção), com tipo, chave estável, assunto e
+  prioridade; a idempotência (tipo + chave + dia) fica no evento().
+- ponte.js (edição ADITIVA mínima, arquivo compartilhado): rotina 'casa-eventos' (30 min) gera e
+  registra os eventos; rotina 'casa-digest' (6 h) compõe o resumo e entrega pelo canal de avisos
+  do projeto, com o MESMO opt-in das demais rotinas da casa (waPronto + avisos.pronto() +
+  avisos.ligado('mercado')). Testes seguem com outbox simulado; nenhum envio real disparado.
+- casa-assistente.js: comando "resumo da casa" / "o que aconteceu em casa" — resumo LOCAL (eventos
+  pendentes + o que falta), sem envio.
+- Aceites verificados em teste-casa.js (3 novos, 69 no total): eventos cobrem ruptura/validade/
+  garantia/manutenção e reprocessar não duplica; resumo local sem mensagem; ligação aditiva no
+  ponte.js com opt-in conferido por teste. Regressão ampla por mudança transversal (ponte.js):
+  ~/suite-r31.log.
+
 ## Comandos para retomar
 
     ssh s20
@@ -311,6 +328,7 @@ marcos R27 e R30 (a do R22 foi disparada em ~/suite-r22.log).
 
 ## Testes realizados
 
+- 69/69 teste-casa.js (fase R26–R31 acrescentou 21) — 16/12/2026.
 - 66/66 teste-casa.js (fase R26–R30 acrescentou 18) — 16/12/2026.
 - Regressão ampla marco R30: 762 testes, 0 falhas (4 fatias, ~/suite-r30.log) — 16/12/2026.
 - 66/66 teste-casa.js (62 pré-existentes + 4 da R29) — 16/12/2026.
