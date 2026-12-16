@@ -24,7 +24,8 @@
 | R16 | Complementos (Amazon pelo app) + pendências de homologação registradas | Concluída (o que é código) | (ver git log) |
 | R17 | Informações novas visíveis na Casa (economia, validade, recorrência) | Concluída | 3e8b3b2 |
 | R18 | Estoque real e previsão de consumo (roteiro R18–R30) | Concluída | 9faf7fd |
-| R19 | Economia e histórico confiável de preços | Concluída | (ver git log) |
+| R19 | Economia e histórico confiável de preços | Concluída | 75b6748 |
+| R20 | Validade, lotes e compras recorrentes | Concluída | (ver git log) |
 
 ## R9 — o que foi entregue (16/12/2026)
 

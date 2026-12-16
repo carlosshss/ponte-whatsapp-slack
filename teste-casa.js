@@ -765,3 +765,50 @@ test('Casa R19: pedido repetido não aumenta a economia e o preço pago compara 
   assert.equal(resumo(comEstorno, 0, agora).total, 0, 'estorno zera o total uma única vez');
   assert.equal(resumo(estornar(comEstorno, r.eventos[0].id, agora), 0, agora).total, 0, 'estorno repetido não muda o total');
 });
+
+test('Casa R20: 31/02 é inválido e lote vencido não apaga o lote válido', () => {
+  const L = require('./lotes');
+  assert.equal(L.dataValida('2026-02-31'), false, '31/02 é data impossível');
+  assert.equal(L.dataValida('2026-02-28'), true);
+  assert.equal(L.dataValida('2026-13-01'), false);
+  const agora = Date.now();
+  const X = { estoque: { cafe: { qtd: 5 } } };
+  assert.equal(L.adicionarLote(X, 'cafe', { qtd: 2, entrada: '2026-12-01', validade: '2026-12-10' }).ok, true);
+  assert.equal(L.adicionarLote(X, 'cafe', { qtd: 3, entrada: '2026-12-01', validade: '2027-06-01' }).ok, true);
+  assert.equal(L.adicionarLote(X, 'cafe', { qtd: 2, entrada: '2026-02-31', validade: '2027-06-01' }).ok, false, 'entrada com data inválida é recusada');
+  const s = L.saldos(X, 'cafe', agora);
+  assert.equal(s.fisico, 5);
+  assert.equal(s.vencido, 2, 'o lote de 10/12 já venceu');
+  assert.equal(s.apto, 3, 'estoque apto para uso não conta o vencido');
+  const b = L.baixa(X, 'cafe', { motivo: 'vencimento', em: agora });
+  assert.equal(b.baixados, 2);
+  assert.equal(X.estoque.cafe.lotes.length, 1, 'a baixa do vencido não apaga o lote válido');
+  assert.equal(L.saldos(X, 'cafe', agora).apto, 3);
+  const fe = L.consumirFEFO(X, 'cafe', 1, agora);
+  assert.equal(fe.ok, true, 'FEFO consome do lote que vence primeiro');
+  assert.equal(L.saldos(X, 'cafe', agora).apto, 2);
+});
+
+test('Casa R20: recorrente de 2 a cada 15 dias sugere na data certa e nada duplica ao recalcular', () => {
+  const R = require('./recorrencias');
+  const dia = 86400000, agora = Date.now();
+  const X = { estoque: { arroz: { qtd: 5 } } };
+  const proxima = new Date(agora + 2 * dia).toISOString().slice(0, 10);
+  assert.equal(R.configurar(X, 'arroz', { qtd: 2, aCadaDias: 15, proximaEm: proxima, diasAntecedencia: 0 }).ok, true);
+  assert.deepEqual(R.sugestoes(X, agora), [], 'antes da data não sugere');
+  const naData = Date.parse(proxima + 'T12:00:00');
+  const s1 = R.sugestoes(X, naData);
+  assert.equal(s1.length, 1);
+  assert.equal(s1[0].qtd, 2, 'sugere os 2 pacotes');
+  const s2 = R.sugestoes(X, naData);
+  assert.deepEqual(s2.map((s) => s.id), s1.map((s) => s.id), 'recalcular não duplica sugestão nem alerta');
+  const c = R.consumirSugestao(X, 'arroz', s1[0].id);
+  assert.equal(c.ok, true);
+  assert.deepEqual(R.sugestoes(X, naData), [], 'consumida, a sugestão some');
+  assert.equal(R.consumirSugestao(X, 'arroz', s1[0].id).ok, false, 'o mesmo id não avança duas vezes');
+  const editada = R.configurar(X, 'arroz', { qtd: 3, aCadaDias: 20 });
+  assert.equal(editada.recorrencia.proximaEm, c.proximaEm, 'preferências preservadas ao editar');
+  assert.equal(editada.recorrencia.qtd, 3);
+  assert.equal(R.pausar(X, 'arroz', false).ok, true);
+  assert.deepEqual(R.sugestoes(X, naData), [], 'pausado não sugere');
+});
