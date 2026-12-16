@@ -35,8 +35,10 @@ const CONFIRMAR = rx([
  *  agente e pelo catálogo — ação sensível nova entra AQUI e vale para os dois de uma vez. */
 const ACAES_SENSIVEIS = ['apagar', 'apagar_perfil', 'entregar', 'parar'];
 
-/** T-0232/R5: guia de tom das respostas — padrão único em qualquer módulo. */
-const GUIA_RESPOSTA = 'GUIA DE RESPOSTA (toda resposta segue): no máximo ~600 caracteres; um emoji de status no começo; comece pela resposta ou resultado, sem repetir a pergunta; termine sempre com o próximo passo ("mande *X*" ou "para continuar..."); mensagem de erro sempre traz o comando de recuperação; *negrito* com um asterisco, parágrafos curtos, sem tabelas.';
+/** T-0232/R5/R6: guia de tom das respostas — padrão único em qualquer módulo. O tamanho acompanha
+ *  a complexidade: respostas simples são curtas; relatórios e análises completas são preservados
+ *  quando o pedido pede. Sem emoji obrigatório nem próximo passo desnecessário. */
+const GUIA_RESPOSTA = 'GUIA DE RESPOSTA: o tamanho acompanha a complexidade do pedido — respostas simples são curtas e diretas; relatórios, listas completas e análises devem sair completos quando o pedido pedir isso. Nada de emoji obrigatório nem fórmula pronta; termine com um próximo passo só quando ele ajudar o dono a continuar. Três contextos, três tons: (1) CONVERSA COM O DONO — natural e direto, *negrito* no essencial; (2) MENSAGEM PARA TERCEIROS (empresa, loja, contato) — escreva como uma pessoa, educada e clara, sem revelar que é robô e sem expor dados do dono; (3) SAÍDA ESTRUTURADA EM JSON — siga exatamente o schema pedido, sem texto solto junto. Em erro, diga o que aconteceu e o que fazer agora; nunca confirme uma ação antes de executá-la.';
 
 const LIVRE = rx([
   'lista(?: de compras)?(?: add| adiciona| adicionar|\\+|:) .{2,800}|lista de compras(?: local)?|lista local',
