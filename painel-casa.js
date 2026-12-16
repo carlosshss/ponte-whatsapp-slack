@@ -41,8 +41,8 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     try {
       const O = require('./orcamento');
       const mes = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 7);
-      const r = O.resumo(estado.extras || {}, mes, { gastos: (estado.extras && estado.extras.gastos) || [], comprometidos: [] });
-      return { ...r, fonte: 'orcamento.js + gastos da casa', atualizadoEm: Date.now() };
+      const r = O.doPainel(estado, mes);
+      return { ...r, fonte: 'Gastos registrados e pedidos em aberto', atualizadoEm: Date.now() };
     } catch { return null; }
   };
   const recorrenciaDaCasaDados = () => {
