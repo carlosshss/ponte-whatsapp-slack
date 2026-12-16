@@ -1417,7 +1417,7 @@ test('Casa R29: digest agrupa por assunto, respeita pausa e usa outbox simulado'
   const { criarAutomacaoCasa } = require('./automacao-casa');
   const estado = {};
   const envios = [];
-  const A = criarAutomacaoCasa({ estado, salvarEstado() {}, agora: () => 5000, avisar: async (t) => { envios.push(t); } });
+  const A = criarAutomacaoCasa({ estado, salvarEstado() {}, agora: () => 5000, avisar: async (t) => { envios.push(t); return 'avisos'; } });
   A.evento({ tipo: 'ruptura_prevista', chave: 'cafe', assunto: 'estoque', prioridade: 'alta', em: 5000 });
   A.evento({ tipo: 'validade', chave: 'leite', assunto: 'estoque', em: 5000 });
   A.evento({ tipo: 'garantia', chave: 'tv', assunto: 'manutencao', prioridade: 'baixa', em: 5000 });
@@ -1539,4 +1539,18 @@ test('Casa R34: comprovante em centavos, orçamento em reais e pendência sem va
   assert.equal(r.total.restante, 11.09);
   assert.equal(r.semValor, 1);
   assert.equal(r.parcial, true);
+});
+
+test('Casa R35: falha não confirma acompanhamento ou entrega', async () => {
+  const m = require('./casa-monitoramento').criarMonitoramentoPrecos({ mercado: { acompanhar: () => null } });
+  assert.equal(m.acompanhar({ produto: 'Café' }).ok, false);
+  assert.equal(m.listar().length, 0);
+  let via = false;
+  const A = require('./automacao-casa').criarAutomacaoCasa({ avisar: async () => via });
+  A.evento({ tipo: 'validade', chave: 'leite' });
+  assert.equal((await A.digest()).falha, true);
+  via = 'avisos';
+  const r = await Promise.all([A.digest(), A.digest()]);
+  assert.equal(r[0].novos + r[1].novos, 1);
+  assert.match(r[0].texto, /leite/);
 });

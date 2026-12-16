@@ -6,10 +6,10 @@
 const { chaveProduto } = require('./util');
 const DIA = 86400000;
 
-function criarCasaAssistente({ estado = null, extras = null, compras = null, precosEstoque = null, mercado = null, contas = null, equipamentos = null, monitoramento = null, conversa = null, ferramentas = null, agora = Date.now } = {}) {
+function criarCasaAssistente({ estado = null, salvarEstado = () => {}, extras = null, compras = null, precosEstoque = null, mercado = null, contas = null, equipamentos = null, monitoramento = null, conversa = null, ferramentas = null, agora = Date.now } = {}) {
   // R27: acompanhamento único de preços, referências da conversa e ferramentas estruturadas.
   const E = estado || {};
-  const mon = monitoramento || require('./casa-monitoramento').criarMonitoramentoPrecos({ estado: E, mercado, agora });
+  const mon = monitoramento || require('./casa-monitoramento').criarMonitoramentoPrecos({ estado: E, mercado, agora, salvarEstado });
   const conv = conversa || require('./casa-conversa').criarConversaCasa({ estado: E, agora });
   const lembrada = (tipo, itens, texto) => { try { conv.lembrar('dono', { tipo, itens }); } catch { /* contexto é auxílio, nunca trava */ } return texto; };
   const estoque = () => (extras && extras.listaEstoque ? extras.listaEstoque() : []);
@@ -68,6 +68,7 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
   /** "preço do café do meu estoque abaixo de 12,50" → produto resolvido no estoque + condição. */
   function interpretarAcompanhar(bruto) {
     let resto = String(bruto || '').trim().toLowerCase();
+    resto = resto.replace(/\s+e (?:me )?avis(?:a|e) (?:quando|se) (?:o preco )?(?:baixar|cair|diminuir)[.!?]*$/, '').trim();
     let condicao = null;
     const c = resto.match(/(?:abaixo de|menos (?:de|que)|ate|embaixo de|por menos de|por ate|mais barato (?:de|que)) (?:r\$ ?)?(\d+(?:[.,]\d{1,2})?)/);
     if (c) {
@@ -89,9 +90,10 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
     if (!alvo || alvo.produto.length < 2) return 'Diga o produto para acompanhar o preço (ex.: acompanha o preço do café).';
     const e = estoque().find((i) => chaveProduto(i.nome) === chaveProduto(alvo.produto));
     const r = mon.acompanhar({ produto: alvo.produto, condicao: alvo.condicao, dono: 'dono', marca: e && e.marca, qtd: e && e.qtdPacote, un: e && e.unPacote });
-    if (!r.ok) return 'Não consegui acompanhar ' + alvo.produto + '. Confira o nome do produto.';
+    if (!r.ok) return 'A busca de preços não confirmou o acompanhamento de ' + alvo.produto + '. Tente novamente mais tarde.';
     const cond = alvo.condicao ? ' com aviso ' + alvo.condicao : '';
     const origem = alvo.noEstoque ? ' É o produto do seu estoque.' : '';
+    if (r.registro?.estado === 'pausado') return 'O acompanhamento de ' + alvo.produto + ' continua pausado.';
     if (r.novo) return 'Passando a acompanhar o preço de ' + alvo.produto + cond + '.' + origem + ' Aviso quando encontrar preço bom ou quando você perguntar.';
     return (r.alterado ? 'Atualizei o acompanhamento de ' + alvo.produto + cond + '.' : 'Já acompanho o preço de ' + alvo.produto + cond + '.') + origem + ' Para parar: *para de acompanhar ' + alvo.produto + '*.';
   }

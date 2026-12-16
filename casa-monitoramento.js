@@ -17,7 +17,7 @@ function lerCondicao(condicao) {
   return { texto: String(condicao || '').slice(0, 60), alvo: Number.isFinite(alvo) && alvo > 0 && alvo <= 100000 ? alvo : null };
 }
 
-function criarMonitoramentoPrecos({ estado = {}, mercado = null, agora = Date.now, avisar = null, log = () => {} } = {}) {
+function criarMonitoramentoPrecos({ estado = {}, salvarEstado = () => {}, mercado = null, agora = Date.now, avisar = null, log = () => {} } = {}) {
   const M = (estado.casaMonitoramentos = estado.casaMonitoramentos && typeof estado.casaMonitoramentos === 'object' ? estado.casaMonitoramentos : {});
   M.itens = Array.isArray(M.itens) ? M.itens : [];
   M.seq = Number.isFinite(M.seq) ? M.seq : 0;
@@ -27,7 +27,7 @@ function criarMonitoramentoPrecos({ estado = {}, mercado = null, agora = Date.no
   const chaveCompleta = (r) => r.identidade + '|c:' + norm(r.condicao || '');
   const achar = (ref, dono = null) => {
     const s = String(ref ?? '');
-    return M.itens.find((r) => String(r.id) === s || r.chave === s || r.identidade === s)
+    return M.itens.find((r) => (!dono || norm(r.dono) === norm(dono)) && (String(r.id) === s || r.chave === s || r.identidade === s))
       || M.itens.find((r) => (!dono || norm(r.dono) === norm(dono)) && norm(r.produto) === norm(ref))
       || null;
   };
@@ -36,18 +36,25 @@ function criarMonitoramentoPrecos({ estado = {}, mercado = null, agora = Date.no
    * Começa (ou reusa) o acompanhamento do produto. Mesmo produto + dono = MESMO registro:
    * pedir de novo com condição diferente só atualiza a condição (alteração visível).
    */
+  const falha = () => ({ ok: false, motivo: 'mercado_indisponivel' });
+  function confirmado(acao, ...args) {
+    try { return mercado?.[acao]?.(...args) === true; }
+    catch (e) { log('! monitoramento ' + acao + ': ' + e.message); return false; }
+  }
   function acompanhar({ termo = '', produto = null, variante = '', condicao = null, dono = 'dono', marca = '', qtd = null, un = null } = {}) {
     const nome = String(produto || termo || '').trim().slice(0, 80);
     if (!nome) return { ok: false, motivo: 'sem_produto', registro: null };
     const id = identidade({ produto: nome, variante, dono });
     const existente = M.itens.find((r) => r.identidade === id);
     const cond = lerCondicao(condicao);
-    if (existente) {
+    if (existente && existente.mercadoId != null) {
+      if (condicao != null && existente.alvo !== cond.alvo && !confirmado('definirAlvo', existente.mercadoId, cond.alvo)) return falha();
       let alterado = false;
       if (condicao !== null && condicao !== undefined && (existente.condicao || '') !== cond.texto) { existente.condicao = cond.texto; existente.alvo = cond.alvo; alterado = true; }
       if (variante && norm(existente.variante) !== norm(variante)) { existente.variante = String(variante).slice(0, 40); alterado = true; }
       if (alterado) { existente.chave = chaveCompleta(existente); existente.atualizadoEm = agora(); }
       if (existente.estado === 'cancelado') { existente.estado = 'ativo'; alterado = true; }
+      if (alterado) salvarEstado();
       return { ok: true, novo: false, alterado, registro: { ...existente } };
     }
     const registro = {
@@ -63,7 +70,10 @@ function criarMonitoramentoPrecos({ estado = {}, mercado = null, agora = Date.no
         registro.mercadoId = item && item.id != null ? item.id : null;
       } catch (e) { log('! monitoramento mercado: ' + e.message); }
     }
+    if (registro.mercadoId == null) return falha();
+    if (existente) M.itens.splice(M.itens.indexOf(existente), 1);
     M.itens.push(registro);
+    salvarEstado();
     return { ok: true, novo: true, alterado: false, registro: { ...registro } };
   }
 
@@ -78,10 +88,8 @@ function criarMonitoramentoPrecos({ estado = {}, mercado = null, agora = Date.no
     if (!r) return { ok: false, motivo: 'nao_encontrado' };
     if (mudancas.condicao !== undefined) {
       const cond = lerCondicao(mudancas.condicao);
+      if (!confirmado('definirAlvo', r.mercadoId, cond.alvo)) return falha();
       r.condicao = cond.texto; r.alvo = cond.alvo;
-      if (mercado && r.mercadoId != null && typeof mercado.definirAlvo === 'function') {
-        try { mercado.definirAlvo(r.mercadoId, cond.alvo); } catch (e) { log('! monitoramento alvo: ' + e.message); }
-      }
     }
     if (mudancas.variante !== undefined) r.variante = String(mudancas.variante || '').slice(0, 40);
     if (mudancas.produto !== undefined) {
@@ -91,43 +99,31 @@ function criarMonitoramentoPrecos({ estado = {}, mercado = null, agora = Date.no
     r.identidade = identidade(r);
     r.chave = chaveCompleta(r);
     r.atualizadoEm = agora();
+    salvarEstado();
     return { ok: true, registro: { ...r } };
   }
 
   const mudarEstado = (ref, estado, acaoMercado, dono = null) => {
     const r = achar(ref, dono);
     if (!r) return { ok: false, motivo: 'nao_encontrado' };
-    if (acaoMercado && mercado && r.mercadoId != null && typeof mercado[acaoMercado] === 'function') {
-      try { mercado[acaoMercado](r.mercadoId); } catch (e) { log('! monitoramento ' + acaoMercado + ': ' + e.message); }
-    }
+    if (!confirmado(acaoMercado, r.mercadoId)) return falha();
     r.estado = estado;
     r.atualizadoEm = agora();
+    salvarEstado();
     return { ok: true, registro: { ...r } };
   };
 
   const pausar = (ref, dono = null) => mudarEstado(ref, 'pausado', 'pausarProduto', dono);
 
-  function retomar(ref, dono = null) {
-    const r = achar(ref, dono);
-    if (!r) return { ok: false, motivo: 'nao_encontrado' };
-    if (mercado && r.mercadoId != null && typeof mercado.retomarProduto === 'function') {
-      try { mercado.retomarProduto(r.mercadoId); } catch (e) { log('! monitoramento retomar: ' + e.message); }
-    }
-    r.estado = 'ativo'; r.atualizadoEm = agora();
-    return { ok: true, registro: { ...r } };
-  }
+  const retomar = (ref, dono = null) => mudarEstado(ref, 'ativo', 'retomarProduto', dono);
 
   /** Cancelar TIRA o registro e a vigia do produto (mesma regra da lista da Casa). */
   function cancelar(ref, dono = null) {
     const r = achar(ref, dono);
     if (!r) return { ok: false, motivo: 'nao_encontrado' };
-    if (mercado) {
-      try {
-        if (r.mercadoId != null && typeof mercado.parar === 'function') mercado.parar(r.mercadoId);
-        else if (typeof mercado.pararPorNome === 'function') mercado.pararPorNome(r.produto);
-      } catch (e) { log('! monitoramento cancelar: ' + e.message); }
-    }
+    if (r.mercadoId != null && !confirmado('parar', r.mercadoId)) return falha();
     M.itens = M.itens.filter((x) => x !== r);
+    salvarEstado();
     return { ok: true, registro: { ...r }, cancelado: true };
   }
 

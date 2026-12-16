@@ -2547,7 +2547,7 @@ async function iniciarSlack() {
     sessaoLoja: (loja) => { try { return require('./marketplaces/sessao').situacao(BASE, loja); } catch { return null; } },
     // APPS do celular (Shopee/ML): fonte que funciona onde o navegador é bloqueado. Só leitura.
     appsCelular: require('./marketplaces/apps-celular').criarAppsCelular({ log }) });
-  casaAssistente = require('./casa-assistente').criarCasaAssistente({ estado, extras, compras, precosEstoque, mercado, contas, equipamentos });
+  casaAssistente = require('./casa-assistente').criarCasaAssistente({ estado, salvarEstado, extras, compras, precosEstoque, mercado, contas, equipamentos });
   // T-0235 R31: automação da Casa no modelo comum (trava, retomada, eventos idempotentes e
   // digest). Aditivo e com opt-in dos avisos, como as demais rotinas da casa.
   const automacaoCasa = require('./automacao-casa').criarAutomacaoCasa({ estado, salvarEstado, log,
