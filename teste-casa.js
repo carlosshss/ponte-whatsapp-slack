@@ -1560,3 +1560,14 @@ test('Casa R37: duas linhas da mesma loja usam o frete uma vez no balcão', asyn
   const f = require('./fontes-balcao').criarFontes({ estado: {}, extras: () => ({ listaEstoque: () => lista }), precosEstoque: () => ({ painel: () => lista }) });
   assert.equal((await f.cesta()).totalMaisBarato, 25);
 });
+
+test('Casa R38: login exigido não é busca vazia nem leitura homologada', async () => {
+  let resposta = [{ nome: 'Arroz', preco: 1000 }];
+  const c = require('./conectores-lojas').criarConectores({ nav: { pesquisar: async () => resposta } });
+  await c.pesquisar('arroz', ['amazon']);
+  resposta = { loginNecessario: true, produtos: [] };
+  const [r] = await c.pesquisar('arroz', ['amazon'], { forcar: true });
+  assert.equal(r.situacao, 'falhou');
+  assert.equal(c.situacao('amazon').homologado, false);
+  assert.equal((await c.pesquisar('arroz', ['amazon']))[0].situacao, 'falhou');
+});

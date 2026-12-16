@@ -19,7 +19,7 @@ function criarConectores({ nav = null, apps = null, agora = Date.now, cacheValid
     if (ok) { e.ultimaLeitura = agora(); e.ultimoErro = null; e.fonte = fonte; e.itens = itens; }
     else e.ultimoErro = String(erro || 'leitura_falhou').slice(0, 120);
     estado.set(loja, e);
-    return { ...e, homologado: !!e.ultimaLeitura };
+    return { ...e, homologado: e.ultimaLeitura != null && !e.ultimoErro && e.itens > 0 && agora() - e.ultimaLeitura < cacheValidade };
   }
 
   const contratado = (loja) => ['amazon', 'mercadoLivre', 'shopee'].includes(loja);
@@ -39,12 +39,16 @@ function criarConectores({ nav = null, apps = null, agora = Date.now, cacheValid
           saida.push({ loja, situacao: 'indisponivel', ofertas: [], motivo: 'sem_fonte_disponivel' }); continue;
         }
         const bruto = await fonte.pesquisar(loja, termo);
+        if (!bruto || bruto.ok === false || bruto.erro || bruto.loginNecessario ||
+            (!Array.isArray(bruto) && !Array.isArray(bruto.produtos))) throw new Error('leitura_da_loja_nao_confirmada');
         const linhas = Array.isArray(bruto && bruto.produtos) ? bruto.produtos : Array.isArray(bruto) ? bruto : [];
         const ofertas = linhas.map((p) => normalizarOferta(loja, p)).filter(Boolean);
+        if (linhas.length && !ofertas.length) throw new Error('ofertas_invalidas');
         registrarLeitura(loja, { ok: true, fonte: apps && loja === 'shopee' ? 'app' : 'navegador', itens: ofertas.length });
         cache.set(chave, { em: agora(), ofertas, motivo: null });
         saida.push({ loja, situacao: ofertas.length ? 'consultada' : 'sem_resultado', ofertas, motivo: null });
       } catch (e) {
+        cache.delete(chave);
         registrarLeitura(loja, { ok: false, erro: e && e.message });
         saida.push({ loja, situacao: 'falhou', ofertas: [], motivo: String((e && e.message) || 'erro').slice(0, 120) });
       }
@@ -54,7 +58,7 @@ function criarConectores({ nav = null, apps = null, agora = Date.now, cacheValid
 
   /** Oferta no contrato comum: preço em centavos, identidade rastreável e momento da coleta. */
   function normalizarOferta(loja, p) {
-    const precoCentavos = Number.isFinite(p.preco) ? (p.preco < 100000 ? Math.round(p.preco) : null) : null;
+    const precoCentavos = Number.isSafeInteger(p?.preco) ? p.preco : null;
     if (!p || !p.nome || !(precoCentavos > 0)) return null;
     const id = p.url ? idExterno(p.url) : null;
     return { loja, produto: String(p.nome).slice(0, 140), variante: String(p.variante || '').slice(0, 60) || null,
@@ -67,9 +71,9 @@ function criarConectores({ nav = null, apps = null, agora = Date.now, cacheValid
 
   function situacao(loja) {
     const e = estado.get(loja) || {};
-    return { loja, homologado: !!e.ultimaLeitura, ultimaLeitura: e.ultimaLeitura || null,
+    return { loja, homologado: e.ultimaLeitura != null && !e.ultimoErro && e.itens > 0 && agora() - e.ultimaLeitura < cacheValidade, ultimaLeitura: e.ultimaLeitura || null,
       ultimoErro: e.ultimoErro || null, tentativas: e.tentativas || 0, fonte: e.fonte || null,
-      avisos: !e.ultimaLeitura ? ['sem_leitura_confirmada'] : [] };
+      avisos: e.ultimoErro || !e.itens || agora() - e.ultimaLeitura >= cacheValidade ? ['sem_leitura_confirmada'] : [] };
   }
 
   return { pesquisar, normalizarOferta, registrarLeitura, situacao, limparCache: () => cache.clear(), estado: () => [...estado.keys()].map(situacao) };
