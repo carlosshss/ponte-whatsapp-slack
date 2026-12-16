@@ -187,7 +187,21 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
     const achado = mercados.find((x) => (x.contatos || []).some((c) => ids.includes(String(c))));
     return achado ? achado.loja : null;
   };
-  const contatosDeMercado = () => mercados.flatMap((x) => (x.contatos || []).map((id) => ({ loja: x.loja, id: String(id) })));
+  /** Aprende o número/LID de um contato de mercado quando ele manda mensagem: se o número mudar,
+   *  a lista se atualiza sozinha e a leitura do histórico continua funcionando. */
+  const aprenderContato = (loja, id) => {
+    const alvo = String(id || '').split('@')[0].split(':')[0];
+    if (!loja || !/^\d{6,20}$/.test(alvo)) return false;
+    O.contatos = O.contatos || {};
+    const lista = (O.contatos[loja] = O.contatos[loja] || []);
+    const m = mercados.find((x) => x.loja === loja);
+    if (m) m.contatos = [...new Set([...(m.contatos || []), alvo])];
+    if (lista.includes(alvo)) return false;
+    lista.push(alvo);
+    try { salvarEstado(); } catch { /* o aprendizado vale mesmo sem conseguir gravar */ }
+    return true;
+  };
+  const contatosDeMercado = () => mercados.flatMap((x) => [...new Set([...(x.contatos || []), ...((O.contatos || {})[x.loja] || [])])].map((id) => ({ loja: x.loja, id: String(id) })));
   const listaEstoque = () => extras ? extras.listaEstoque() : [];
   let lendo = false;
 
@@ -315,7 +329,7 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
   /** Grupo de mercado pelo nome do grupo ou pelo nome da comunidade a que ele pertence. */
   const ehMercado = (nome, comunidade = '') => !!lojaDoGrupo(nome) || (!!comunidade && !!lojaDoGrupo(comunidade));
 
-  return { tique, comando, historico, lista, extrairOfertas, ehMercado, lojaDoContato, contatosDeMercado, lerOcr, registrarLote };
+  return { tique, comando, historico, lista, extrairOfertas, ehMercado, lojaDoContato, contatosDeMercado, aprenderContato, lerOcr, registrarLote };
 }
 
 /**
