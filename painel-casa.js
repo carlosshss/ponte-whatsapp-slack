@@ -2,13 +2,12 @@
 // O que o painel mostra e faz no dia a dia: pendências de hoje, contas, gastos sem categoria, estoque e preços.
 // Só números e nomes de itens: nada de conversas nem do cofre. Nunca compra nem paga: "Paguei" só marca.
 const { ofertasParaCasa } = require('./ofertas');
+const { chaveProduto } = require('./util');
 const brl = (n) => 'R$ ' + Number(n || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const p2 = (n) => String(n).padStart(2, '0');
 const diaISO = (d = new Date()) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 const CATEGORIAS = [['mercado', 'Mercado'], ['combustivel', 'Combustível'], ['comida', 'Comida fora'], ['lazer', 'Lazer'], ['estudo', 'Estudo/Trabalho'], ['carro', 'Carro'], ['saude', 'Saúde'], ['gatos', 'Gatos'], ['casa', 'Casa e contas'], ['construcao', 'Construção'], ['roupas', 'Roupas'], ['lojas', 'Lojas'], ['outros', 'Outros']];
 const maiuscula = (s) => { const t = String(s || ''); return t.charAt(0).toUpperCase() + t.slice(1); };
-/** Mesma chave de comparação do mercado: sem acento, sem pontuação e sem caixa. */
-const chaveProduto = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const limparProduto = (x, max) => String(x ?? '').replace(/[\u0000-\u001f*_~\x60]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 /** "Molho de tomates, sabão de lava-loça." junta dois produtos: devolve as partes (lista vazia se for um produto só). Mesmo critério de partesDoProduto no app.js. */
 function dividirProduto(nome) {
@@ -217,7 +216,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       case 'estoque': return r(extras && extras.marcarEstoque(nome, c.estado) && `${maiuscula(nome)}: ${c.estado}.`);
       case 'estoqueNovo': {
         if (!extras || !nome) return { ok: false, texto: 'Escreva o nome do item.' };
-        const chave = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+        const chave = chaveProduto;
         if (extras.listaEstoque().some((e) => chave(e.nome) === chave(nome))) return { ok: false, texto: 'Esse item já está no estoque. Busque pelo nome para alterar a situação.' };
         if (!extras.marcarEstoque(nome, c.estado || 'tem', { criar: true })) return { ok: false, texto: 'Não consegui cadastrar. Confira o nome, a situação e o limite de 80 itens.' };
         if (c.buscar !== true) return r(`${maiuscula(nome)} entrou no estoque.`);

@@ -6,7 +6,8 @@ const { dia } = require('./saude');
 const { ofertasParaCasa } = require('./ofertas');
 
 const HORA = 3600000, DIA = 24 * HORA;
-const norm = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// A chave canônica de produto mora em util.chaveProduto — o mesmo "cafe torrado 500 g" em estoque, preços e painel.
+const { chaveProduto: norm } = require('./util');
 const brl = (v) => 'R$ ' + Number(v).toFixed(2).replace('.', ',');
 const maiuscula = (s) => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
 const dm = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);

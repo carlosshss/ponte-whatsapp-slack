@@ -142,3 +142,45 @@ test('Casa R1: lista de produtos acompanhados no limite avisa quem saiu', async 
   assert.equal(estado.mercadoProd.itens.length, 20, 'o limite continua valendo');
   assert.equal(estado.mercadoProd.itens[19].nome, 'novo');
 });
+
+test('Casa R2: "usei arroz integral 5kg" não cai no item errado e a marca conta como palavra', async () => {
+  const estado = { extras: { estoque: {}, encomendas: [] } };
+  const extras = criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => 'avisos' });
+  extras.marcarEstoque('arroz', 'tem', { criar: true });
+  extras.marcarEstoque('arroz integral', 'tem', { criar: true });
+  extras.marcarEstoque('café', 'tem', { criar: true });
+  extras.editarEstoque('café', { nome: 'café', marca: 'Melitta' });
+  assert.match(await extras.comando('usei arroz integral 5kg'), /arroz integral/, 'o item mais específico ganha');
+  assert.match(await extras.comando('usei cafe melitta'), /café/, 'a marca do item entra na comparação');
+  assert.match(await extras.comando('usei arroz'), /^🧺 arroz:/, 'genérico acha o item genérico');
+  assert.equal(await extras.comando('usei produto inexistente'), null);
+});
+
+test('Casa R2: nota marca o item certo, preserva a quantidade e anota a compra', () => {
+  const estado = { extras: { estoque: { leite: { qtd: 0, min: 1 }, 'leite condensado': { qtd: null, min: 1 } } } };
+  const extras = criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => 'avisos' });
+  extras.comprou(['Leite Condensado Moça 395g']);
+  const e = Object.fromEntries(extras.listaEstoque().map((i) => [i.nome, i]));
+  assert.equal(e['leite condensado'].estado, 'tem', 'o item da nota foi marcado');
+  assert.equal(e.leite.estado, 'acabou', 'o item genérico não foi marcado por acidente');
+  assert.equal(e.leite.qtd, 0, 'a quantidade contada não é apagada');
+  assert.ok(e['leite condensado'].ultimoComprado, 'anota quando ele entrou');
+  assert.equal(e['leite condensado'].compras, 1);
+});
+
+test('Casa R2: uso e compra ficam no histórico do item e o item novo tem data de criação', async () => {
+  const estado = { extras: { estoque: { cafe: { qtd: 5, min: 1 } } } };
+  const extras = criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => 'avisos' });
+  await extras.comando('usei cafe');
+  const [antes] = extras.listaEstoque();
+  assert.ok(antes.ultimoUso, 'usei grava o último uso');
+  assert.equal(antes.qtd, 4);
+  assert.equal(antes.criado, undefined, 'item antigo não ganha data de criação inventada');
+  extras.comprou(['Cafe Melitta 500g']);
+  const [depois] = extras.listaEstoque();
+  assert.ok(depois.ultimoComprado, 'nota grava a compra');
+  assert.equal(depois.compras, 1);
+  extras.marcarEstoque('arroz', 'tem', { criar: true });
+  const novo = extras.listaEstoque().find((i) => i.nome === 'arroz');
+  assert.ok(novo.criado, 'item novo guarda quando nasceu');
+});
