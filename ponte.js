@@ -438,6 +438,7 @@ async function comandoGrupoReal(t, bruto, origemPesquisa = null) {
     || (compromissos ? await compromissos.comando(suave, bruto) : null)
     || (empresas ? empresas.comando(t) : null)
     || (busca ? await busca.comando(suave) : null)
+    || (equipamentos ? equipamentos.comando(suave, bruto) : null)
     || (contas ? contas.comando(suave) : null)
     || (compras ? compras.comando(suave, bruto, origemPesquisa) : null)
     || (extras ? await extras.comando(suave, bruto) : null)
@@ -1083,6 +1084,7 @@ let ofertas = null; // ofertas de mercado nos grupos (Fort, Brasil, Catarinão..
 let lerFort = null; // leitor do link do encarte do Fort (Chromium + OCR)
 let extras = null; // histórico, gastos, estoque, vigias
 let contas = null; // contas de casa (entradas, despesas fixas, vencimentos)
+let equipamentos = null; // equipamentos da casa, garantias e manutenções (T-0235 R11)
 let menu = null; // menus por toque do número de avisos (menu.js)
 let identifica = null; // de quem foi a compra: razão social, CNPJ e ramo (identifica.js)
 let busca = null; // busca das contas de casa por e-mail e WhatsApp (contas-busca.js)
@@ -2499,6 +2501,7 @@ async function iniciarSlack() {
     aoMudarModo: (modo) => (iaRemota ? iaRemota.modo(modo) : null),
   });
   contas = require('./contas').criarContas({ estado, salvarEstado, log, emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.resolve([])), financiamentos: () => (financas.pluggyOk() ? financas.financiamentos() : Promise.resolve([])), enviar: (texto) => avisarIntegracao(texto, 'banco') });
+  equipamentos = require('./equipamentos').criarEquipamentos({ estado, salvarEstado, extras, log });
   identifica = require('./identifica').criarIdentifica({ estado, salvarEstado, log, claude: claudeFundo });
   banco = require('./banco').criarBanco({ estado, salvarEstado, financas, extras, contas, identifica, nomesProprios: cfg.bancoNomesProprios || [], perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), log, enviar: (texto) => avisarIntegracao(texto, 'banco') });
   busca = require('./contas-busca').criarBusca({
@@ -2654,7 +2657,7 @@ async function iniciarSlack() {
       aoMelhoria: (acao, id, texto) => (melhorias ? melhorias.peloPainel(acao, id, texto) : null),
       aoReiniciar: () => { log('Reinício pedido no painel'); return reiniciarSeguro('pedido no painel', (t) => agente.avisarNoGrupo(t)); },
       casa: require('./painel-casa').criarPainelCasa({ precosDaLista: () => (precosEstoque ? precosEstoque.painel() : []), aCaminho: () => (compras ? compras.itensACaminho() : []), conversaBalcao: () => (agente && agente.conversaBalcao ? agente.conversaBalcao : null), avisosDoBalc: () => avisos, assistenteDoBalc: () => ({ proatividade, consumo: agente && agente.consumoIa }),
-        estado, salvarEstado, extras, mercado, contas, banco, financas, busca,
+        estado, salvarEstado, extras, mercado, contas, banco, financas, busca, equipamentos,
         mostrarGastosParecidos: () => opcaoChat('gastosParecidos'),
         mostrarAlertasProativos: () => opcaoChat('alertasProativos'),
         problemas: () => (google && google.recusado() ? [{ titulo: 'O Google cancelou a autorização', texto: 'Sem ela não leio os e-mails da Caixa nem as faturas, e não uso a agenda.' }] : []),

@@ -436,3 +436,75 @@ test('Casa R10: o comando responde quanto tempo o produto vai durar e o que vai 
   assert.match(compras.comando('quanto tempo coisa inexistente vai durar'), /Não achei/);
   assert.deepEqual(compras.preverConsumo('cafe').map((p) => p.nome), ['cafe'], 'visão estruturada para o assistente');
 });
+
+test('Casa R11: equipamento tem garantia, preventiva e histórico de manutenção com custo nos gastos', () => {
+  const { criarEquipamentos } = require('./equipamentos');
+  const estado = {}, gastos = [];
+  const extras = { adicionarGasto: (valor, cat, desc, extra) => gastos.push({ valor, cat, desc, extra }) };
+  const eq = criarEquipamentos({ estado, salvarEstado() {}, extras, agora: () => Date.parse('2026-12-16T12:00:00') });
+  const r = eq.adicionar({ nome: 'Geladeira', marca: 'Consul', compradoEm: '2026-01-10', garantiaMeses: 12, valor: 2500 });
+  assert.equal(r.ok, true);
+  assert.match(r.texto, /Garantia até 10\/01\/2027/);
+  assert.equal(eq.adicionar({ nome: 'geladeira' }).ok, false, 'não duplica pelo nome');
+  assert.equal(eq.configurarPreventiva(r.id, { tipo: 'limpeza de traseira', aCadaMeses: 6, ultimaEm: '2026-12-01' }).ok, true);
+  const lista = eq.listar();
+  assert.equal(lista[0].garantia, 'até 10/01/2027');
+  assert.equal(lista[0].preventivas[0].proximaEm, '2027-06-01');
+  assert.equal(eq.registrarManutencao(r.id, { tipo: 'limpeza de traseira', em: '2026-12-15', custo: 80, quem: 'Carlos' }).ok, true);
+  assert.equal(gastos.length, 1, 'o custo da manutenção vira gasto anotado');
+  assert.equal(gastos[0].valor, 80);
+  assert.equal(gastos[0].cat, 'casa');
+  const depois = eq.listar()[0];
+  assert.equal(depois.manutencoes.length, 1, 'a manutenção entra no histórico');
+  assert.equal(depois.preventivas[0].proximaEm, '2027-06-15', 'a preventiva avança a partir da manutenção feita');
+  assert.match(eq.comando('historico de manutencao geladeira'), /limpeza de traseira/);
+});
+
+test('Casa R11: garantias e preventivas vencidas chamam atenção', () => {
+  const { criarEquipamentos } = require('./equipamentos');
+  const eq = criarEquipamentos({ estado: {}, salvarEstado() {}, agora: () => Date.parse('2026-12-16T12:00:00') });
+  eq.adicionar({ nome: 'TV', compradoEm: '2025-01-01', garantiaMeses: 24 });
+  eq.adicionar({ nome: 'Fogão', compradoEm: '2024-01-01', garantiaMeses: 24 });
+  eq.adicionar({ nome: 'Máquina de lavar', compradoEm: '2026-10-01', garantiaMeses: 12 });
+  const v = eq.vencimentos();
+  assert.deepEqual(v.garantiasVencendo.map((g) => g.nome), ['TV'], 'vence em 16 dias');
+  assert.deepEqual(v.garantiasVencidas.map((g) => g.nome), ['Fogão']);
+  eq.configurarPreventiva(v.garantiasVencidas[0].id, { tipo: 'revisão', aCadaMeses: 3, ultimaEm: '2026-09-01' });
+  const v2 = eq.vencimentos();
+  assert.deepEqual(v2.preventivasVencidas.map((m) => m.tipo), ['revisão'], 'preventiva vencida chama atenção');
+  assert.match(eq.comando('manutencoes'), /revisão vencida/);
+  assert.match(eq.comando('garantias'), /Garantias/);
+  assert.match(eq.comando('equipamentos'), /Equipamentos da casa/);
+  assert.equal(eq.comando('coisa qualquer'), null);
+});
+
+test('Casa R11: fatura de energia guarda o consumo para ver a tendência', async () => {
+  const { criarContas, lerFaturaCelesc } = require('./contas');
+  const texto = 'Unidade Consumidora: 4.227.202.011-77 Data de vencimento: 10/01/2027 Valor da fatura: R$ 189,90 Consumo de energia: 245 kWh Mes de referencia: 12/2026 Endereco: Rua das Flores, 100 - Bela Alianca Confira aqui';
+  const f = lerFaturaCelesc(texto);
+  assert.equal(f.valor, 189.9);
+  assert.equal(f.consumo, 245, 'o consumo em kWh sai da fatura');
+  const estado = {};
+  const contas = criarContas({ estado, salvarEstado() {}, emails: async () => [{ id: 'e1', texto }] });
+  const feitas = await contas.lerFaturas();
+  assert.equal(feitas.length, 1);
+  const h = contas.historicoEnergia();
+  assert.equal(h.length, 1);
+  assert.equal(h[0].kwh, 245);
+  assert.equal(h[0].ref, '12/2026');
+  assert.equal(h[0].valor, 189.9);
+});
+
+test('Casa R11: painel mostra equipamentos e avisa garantia vencendo em Hoje', () => {
+  const { criarEquipamentos } = require('./equipamentos');
+  const eq = criarEquipamentos({ estado: {}, salvarEstado() {}, agora: () => Date.parse('2026-12-16T12:00:00') });
+  eq.adicionar({ nome: 'TV', compradoEm: '2025-01-01', garantiaMeses: 24 });
+  const estado = { extras: { estoque: {}, gastos: [] } };
+  const extras = { listaEstoque: () => [], vigiasPainel: () => [] };
+  const casa = criarPainelCasa({ estado, salvarEstado() {}, extras, equipamentos: eq });
+  const d = casa.dados();
+  assert.equal(d.equipamentos.length, 1);
+  assert.equal(d.vencimentosCasa.garantiasVencendo.length, 1);
+  const cartoes = casa.hoje(d);
+  assert.ok(cartoes.some((c) => /Garantia de TV/.test(c.titulo)), 'o vencimento aparece em Hoje');
+});

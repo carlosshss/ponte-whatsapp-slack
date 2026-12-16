@@ -44,7 +44,8 @@ function lerFaturaCelesc(texto) {
   if (!un || !ve || !va) return null;
   const end = (t.match(/Endere[cç]o:?\s*(.+?)\s*(?:Confira|Resumo da sua conta)/i) || [])[1] || '';
   const ref = (t.match(/M[eê]s de refer[eê]ncia:?\s*(\d{2}\/\d{4})/i) || [])[1] || '';
-  return { unidade: un[1].replace(/[.\-]+$/, ''), endereco: end.trim(), ref, venc: `${ve[3]}-${ve[2]}-${ve[1]}`, valor: Number(va[1].replace(/\./g, '').replace(',', '.')) };
+  const kwh = (t.match(/[Cc]onsumo[^0-9]{0,80}(\d{1,6})/) || [])[1] || (t.match(/(\d{1,6})\s*kWh/i) || [])[1] || null;
+  return { unidade: un[1].replace(/[.\-]+$/, ''), endereco: end.trim(), ref, venc: `${ve[3]}-${ve[2]}-${ve[1]}`, valor: Number(va[1].replace(/\./g, '').replace(',', '.')), consumo: kwh ? Number(kwh) : null };
 }
 
 function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = null, emails = null, enviar = async () => {}, pastaBackups = path.join(os.homedir(), 'Downloads') }) {
@@ -548,6 +549,16 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const l = { id: 'c' + Date.now().toString(36) + (C.seq + 1), n: ++C.seq, tipo: 'despesa', nome, valor: f.valor, data: f.venc, categoria: 'Contas fixas', pago: false, daFatura: true, serieId: null, diaFixo: null, fixo: false };
     C.lanc.push(l); salvarEstado(); return { nome, atualizou: false, n: l.n };
   }
+  /** Consumo de energia por fatura: histórico curto para ver a tendência; fatura sem kWh entra só com o valor. */
+  function registrarEnergia(f) {
+    const ref = f.ref || f.venc.slice(0, 7);
+    const lista = (Array.isArray(C.energia) ? C.energia : []).filter((x) => x && x.ref !== ref);
+    lista.push({ ref, venc: f.venc, valor: f.valor, kwh: Number.isFinite(f.consumo) ? f.consumo : null });
+    C.energia = lista.sort((a, b) => String(a.ref).localeCompare(String(b.ref))).slice(-24);
+  }
+  function historicoEnergia() {
+    return (Array.isArray(C.energia) ? C.energia : []).map((x) => ({ ...x }));
+  }
   async function lerFaturas() {
     if (!emails) return [];
     C.faturasVistas = C.faturasVistas || [];
@@ -559,6 +570,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       const f = lerFaturaCelesc(e.texto);
       if (!f || !(C.faturasUnidades || ['4.227.202.011-77']).includes(f.unidade)) continue; // só a sua unidade (Bela Aliança); as outras ficam de fora
       if (f.venc < new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 10)) continue; // vencida há muito tempo
+      registrarEnergia(f);
       feitas.push({ f, r: lancarFatura(f) });
     }
     C.faturasVistas = C.faturasVistas.slice(-100); salvarEstado();
@@ -854,7 +866,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     return null;
   }
 
-  return { editar, quitarMes, configurarRecorrencia, apagarLancamento, registrarIntegrada, doPainel, contasEmAberto, projecao, textoProjecao, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
+  return { editar, quitarMes, configurarRecorrencia, apagarLancamento, registrarIntegrada, doPainel, contasEmAberto, projecao, textoProjecao, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, historicoEnergia, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
 }
 
 module.exports = { criarContas, lerFaturaCelesc };

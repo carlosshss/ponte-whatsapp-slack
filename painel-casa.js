@@ -20,7 +20,7 @@ function dividirProduto(nome) {
 /** Quando o pedido saiu: "às 09:12" se foi hoje, senão "em 12/12/2026". */
 const quandoPedido = (ts) => { if (!ts) return ''; const d = new Date(ts); return diaISO(d) === diaISO() ? 'às ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'em ' + d.toLocaleDateString('pt-BR'); };
 
-function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, contas = null, banco = null, financas = null, busca = null, problemas = () => [], mostrarGastosParecidos = () => false, mostrarAlertasProativos = () => false, precosDaLista = null, aCaminho = () => [], conversaBalcao = () => null, avisosDoBalc = () => null, assistenteDoBalc = () => null }) {
+function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, contas = null, banco = null, financas = null, busca = null, problemas = () => [], mostrarGastosParecidos = () => false, mostrarAlertasProativos = () => false, precosDaLista = null, aCaminho = () => [], equipamentos = null, conversaBalcao = () => null, avisosDoBalc = () => null, assistenteDoBalc = () => null }) {
   const gastosSemCategoria = () => ((estado.extras && estado.extras.gastos) || []).filter((g) => g.banco && g.valor > 0 && g.cat === 'outros' && !g.confirmado && g.dia >= diaISO(new Date(Date.now() - 35 * 86400000)));
 
   const chaveLoja = (g) => String(g.estab || '#' + g.id).toLowerCase();
@@ -42,6 +42,8 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       categorias: CATEGORIAS, aExplicar: aExplicar(),
       entregas: require('./compras-entregas').unificar({ pedidos: estado.compras?.pedidos || [], encomendas: estado.extras?.encomendas || [], agora: Date.now() }),
       previsao: require('./consumo-previsao').prever(extras ? extras.listaEstoque() : [], { agora: Date.now(), aCaminhoPorNome: new Map(aCaminho().map((i) => [chaveProduto(i.nome), i.qtd])) }),
+      equipamentos: equipamentos ? equipamentos.listar() : [], vencimentosCasa: equipamentos ? equipamentos.vencimentos() : null,
+      energia: contas && contas.historicoEnergia ? contas.historicoEnergia() : [],
       contas: contas ? contas.doPainel(undefined, { trs: opcoes.trs }) : null, contasCasa: busca ? busca.painel() : null, livre: contas && contas.livre ? contas.livre() : null, projecao: contas && contas.projecao ? contas.projecao() : null,
       estoque, ofertasLocais: ofertasParaCasa(estado, estoque),
       precos: [...(mercado ? mercado.listaPainel() : []), ...(extras ? extras.vigiasPainel() : [])],
@@ -145,6 +147,20 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       o.push({ icone: '⏳', titulo: acabam.length === 1 ? maiuscula(melhor.nome) + ' deve acabar em ' + dias + (dias === 1 ? ' dia' : ' dias') : acabam.length + ' produtos devem acabar em até 7 dias',
         texto: acabam.slice(0, 4).map((p) => maiuscula(p.nome) + ' (~' + Math.round(p.duracaoDias) + ' dias' + (p.aCaminho ? ', ' + p.aCaminho + ' a caminho' : '') + ')').join(', ') + (precoBom ? '. O preço de ' + melhor.nome + ' está bom para comprar agora.' : '.'),
         acoes: [{ rotulo: 'Ver a lista', aba: 'casa', destino: 'casa/lista' }, { rotulo: 'Procurar preço', corpo: { acao: 'procurarNome', nome: melhor.nome }, depois: 'casa/precos' }] });
+    }
+    const venc = d.vencimentosCasa;
+    if (venc && (venc.garantiasVencendo.length || venc.garantiasVencidas.length)) {
+      const g = (venc.garantiasVencendo[0] || venc.garantiasVencidas[0]);
+      const dias = venc.garantiasVencendo.length ? venc.garantiasVencendo[0].dias : null;
+      o.push({ icone: '🛡️', titulo: venc.garantiasVencendo.length === 1 ? 'Garantia de ' + g.nome + ' vence em ' + dias + (dias === 1 ? ' dia' : ' dias') : (venc.garantiasVencendo.length || venc.garantiasVencidas.length) + ' garantias pedem atenção',
+        texto: [...venc.garantiasVencendo, ...venc.garantiasVencidas].slice(0, 4).map((x) => x.nome + ' (até ' + x.garantiaAte.split('-').reverse().join('/') + ')').join(', ') + '.',
+        acoes: [{ rotulo: 'Ver equipamentos', aba: 'casa', destino: 'casa/estoque' }] });
+    }
+    if (venc && (venc.preventivasVencidas.length || venc.preventivasProximas.length)) {
+      const m = venc.preventivasVencidas[0] || venc.preventivasProximas[0];
+      o.push({ icone: '🛠️', titulo: (venc.preventivasVencidas.length ? m.nome + ': ' + m.tipo + ' vencida' : m.nome + ': ' + m.tipo + ' em ' + m.proximaEm.split('-').reverse().join('/')),
+        texto: [...venc.preventivasVencidas, ...venc.preventivasProximas].slice(0, 4).map((x) => x.nome + ' — ' + x.tipo + ' (' + x.proximaEm.split('-').reverse().join('/') + ')').join(', ') + '.',
+        acoes: [{ rotulo: 'Registrar manutenção', corpo: { acao: 'manutencaoRegistrar', id: m.id }, depois: 'casa/estoque' }] });
     }
     for (const p of d.precos.filter((x) => ['barato', 'alvo'].includes(x.tipo) && (x.origem === 'link' || Date.now() - x.resultado?.conferido < 86400000))) {
       o.push({ icone: '🏷️', titulo: `${p.tipo === 'alvo' ? 'Atingiu o preço-alvo' : 'Mais barato'}: ${p.nome}`, texto: p.texto, acoes: [p.link ? { rotulo: 'Abrir oferta', link: p.link } : { rotulo: 'Ver preços', aba: 'casa/precos' }] });
@@ -334,6 +350,12 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       case 'retomarProduto': return r(mercado && mercado.retomarProduto(id) && 'Busca de preço retomada.');
       case 'conferirVigia': return r(extras && extras.conferirVigia(id) && 'Conferindo o preço do anúncio.');
       case 'pararVigia': return r(extras && extras.tirarVigia(id) && 'Parei de acompanhar.');
+      case 'equipamentoNovo': return equipamentos ? equipamentos.adicionar(c) : r('');
+      case 'equipamentoEditar': return equipamentos ? equipamentos.editar(id, c) : r('');
+      case 'equipamentoRemover': return equipamentos ? equipamentos.remover(id) : r('');
+      case 'manutencaoRegistrar': return equipamentos ? equipamentos.registrarManutencao(id, c) : r('');
+      case 'preventivaConfigurar': return equipamentos ? equipamentos.configurarPreventiva(id, c) : r('');
+      case 'preventivaRemover': return equipamentos ? equipamentos.removerPreventiva(id, c.tipo) : r('');
       default: return { ok: false, texto: 'ação desconhecida' };
     }
   }
