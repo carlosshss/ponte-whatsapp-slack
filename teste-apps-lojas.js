@@ -445,3 +445,17 @@ test('leitura automática das lojas atualiza o produto acompanhado e confere o p
   assert.doesNotMatch(enviados[0], /— $/m);
   assert.equal(mercado.receberDosApps('Outro produto', { responderam: 3 }), 0);
 });
+
+test('app de mercado que demora a abrir ganha uma segunda tentativa, e só uma', async () => {
+  const inicio = '<hierarchy><node text="" content-desc="" package="com.sec.android.app.launcher" bounds="[0,0][1080,2400]" /></hierarchy>';
+  const c = celularFalso([inicio, 'catarinao-inicio', 'catarinao-ofertas'], { pacote: LOJAS_APP.catarinao.pacote });
+  const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera, agora: () => AGORA }).lerMercado('catarinao');
+  assert.equal(c.comandos.filter((x) => /monkey/.test(x)).length, 2);
+  assert.equal(r.motivo, null);
+  assert.ok(r.produtos.length > 0);
+  const d = celularFalso([inicio]);
+  const r2 = await criarAppsCelular({ rodar: d.rodar, esperar: semEspera }).lerMercado('catarinao');
+  assert.equal(r2.codigo, 'naoAbriu');
+  assert.equal(d.comandos.filter((x) => /monkey/.test(x)).length, 2);
+  assert.equal(d.comandos.at(-3), 'shell input keyevent SLEEP');
+});

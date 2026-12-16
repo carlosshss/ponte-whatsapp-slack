@@ -165,9 +165,16 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     return protegido(loja, async () => {
       await sh(`monkey -p ${l.pacote} -c android.intent.category.LAUNCHER 1`);
       await esperar(10000);
-      let chegou = false, semPasso = 0, motivoDoPasso = 'semCaminho';
+      let chegou = false, semPasso = 0, motivoDoPasso = 'semCaminho', abriuDeNovo = false;
       for (let i = 0; i < 10 && !chegou; i++) {
         const v = await olhar(loja);
+        // app que demora a abrir (visto no Catarinão logo depois de outra leitura): uma segunda chance
+        if (v.codigo === 'naoAbriu' && !abriuDeNovo) {
+          abriuDeNovo = true;
+          await sh(`monkey -p ${l.pacote} -c android.intent.category.LAUNCHER 1`);
+          await esperar(15000);
+          continue;
+        }
         if (v.codigo) return falhou(loja, v.codigo);
         const pedido = L.pedidoDaTela(v.nos);
         if (pedido) return falhou(loja, pedido);
