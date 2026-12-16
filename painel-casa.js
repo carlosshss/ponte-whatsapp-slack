@@ -20,7 +20,7 @@ function dividirProduto(nome) {
 /** Quando o pedido saiu: "às 09:12" se foi hoje, senão "em 12/12/2026". */
 const quandoPedido = (ts) => { if (!ts) return ''; const d = new Date(ts); return diaISO(d) === diaISO() ? 'às ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'em ' + d.toLocaleDateString('pt-BR'); };
 
-function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, contas = null, banco = null, financas = null, busca = null, problemas = () => [], mostrarGastosParecidos = () => false, mostrarAlertasProativos = () => false, precosDaLista = null, conversaBalcao = () => null }) {
+function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, contas = null, banco = null, financas = null, busca = null, problemas = () => [], mostrarGastosParecidos = () => false, mostrarAlertasProativos = () => false, precosDaLista = null, conversaBalcao = () => null, avisosDoBalc = () => null }) {
   const gastosSemCategoria = () => ((estado.extras && estado.extras.gastos) || []).filter((g) => g.banco && g.valor > 0 && g.cat === 'outros' && !g.confirmado && g.dia >= diaISO(new Date(Date.now() - 35 * 86400000)));
 
   const chaveLoja = (g) => String(g.estab || '#' + g.id).toLowerCase();
@@ -46,6 +46,8 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       precosDaLista: precosDaLista ? precosDaLista() : [],
       // T-0232/R3: continuidade da conversa do balcão — só metadados, nunca conteúdo.
       conversaBalcao: (() => { const cb = conversaBalcao(); return cb && cb.metadados ? cb.metadados() : null; })(),
+      // T-0232/R8: controle do assistente — estado dos avisos (sem conteúdo de conversa).
+      avisosBalcao: (() => { const av = avisosDoBalc(); return av && av.tipos ? { ligado: av.ligado ? av.ligado() !== false : true, tipos: av.tipos().map((t) => ({ chave: t.chave, ligado: t.ligado })) } : null; })(),
     };
   }
 
@@ -188,6 +190,19 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     const cat = CATEGORIAS.find(([k]) => k === c.cat);
     switch (c.acao) {
       case 'limparConversaBalcao': { const cb = conversaBalcao(); return cb && cb.limpar() !== false ? r('Continuidade da conversa do balcão limpa.') : r(''); }
+      // T-0232/R8: controle do assistente pelo painel — as preferências usam os mesmos comandos
+      // do WhatsApp (avisos.comando), então nada de comportamento duplicado.
+      case 'avisosLigar': case 'avisosDesligar': {
+        const av = avisosDoBalc();
+        return av ? Promise.resolve(av.comando(c.acao === 'avisosLigar' ? 'avisos ligar' : 'avisos desligar')).then((t) => r(t || 'Feito.')) : r('');
+      }
+      case 'avisoSilencio': case 'avisoLimite': {
+        const av = avisosDoBalc();
+        const tipo = String(c.tipo || '').slice(0, 20), valor = String(c.valor || '').slice(0, 5);
+        if (!av || !tipo || !valor) return r('');
+        const cmd = c.acao === 'avisoSilencio' ? `aviso silencio ${tipo} ${valor}` : `aviso limite ${tipo} ${valor}`;
+        return Promise.resolve(av.comando(cmd)).then((t) => r(t || 'Feito.'));
+      }
       case 'pagar': return r(contas && contas.marcar(id, true));
       case 'naoPagar': return r(contas && contas.marcar(id, false));
       case 'quitarMes': { const k = contas ? contas.quitarMes(c.mes) : 0; return { ok: true, texto: k ? `Marquei ${k} conta(s) como paga(s).` : 'Não havia conta em aberto nesse mês.' }; }

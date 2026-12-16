@@ -1270,7 +1270,8 @@ function precosDaCasa(estoque, precos, avisos, daLista = []) {
   const produtos = [...estoque].sort(ordemDaCasa);
   return secao('precos', 'Preços online', avisos,
     el('div', { class: 'casa-precos-acoes' }, precos.length ? el('div', { class: 'acao-secao' }, dobra('adicionar-preco', 'Acompanhar produto', novo)) : novo,
-      atualizaveis ? botao('Atualizar todos os produtos', { acao: 'procurarTudo' }) : null),
+      atualizaveis ? botao('Atualizar todos os produtos', { acao: 'procurarTudo' }) : null,
+      el('div', { class: 'acao-secao' }, botao('Desligar avisos', { acao: 'avisosDesligar' }), botao('Ligar avisos', { acao: 'avisosLigar' }), botao('Limpar conversa do balcão', { acao: 'limparConversaBalcao' }))),
     precosDaListaDeCompras(daLista),
     el('h3', { class: 'casa-titulo' }, 'Produtos do estoque', el('span', { class: 'suave' }, produtos.length)),
     produtos.length ? el('div', { class: 'lista' }, produtos.map((e) => itemDoEstoque(e, 'precos-' + e.nome, { compacto: true, precos })))

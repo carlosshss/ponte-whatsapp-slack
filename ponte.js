@@ -1097,6 +1097,7 @@ let opcoes = null;      // o que a ponte escreve no chat (OCR, andamento...)
 let lembretes = null;   // "remédio da manhã"
 const vivoAntes = Number(estado.slackVistoAte || 0) * 1000; // última vez que a ponte estava viva
 let acompanhamento = null;
+let proatividade = null; // T-0232/R7: alertas proativos com freio e follow-ups
 const publicacao = require('./fila-publicacao').criarFila(); // tudo o que muda o código entra por aqui
 const perguntaPublicacao = require('./fila-publicacao').criarPergunta({ fila: publicacao, log,
   avisar: (texto) => agente.avisarNoGrupo(texto, { soGrupo: true }), perguntar: (titulo, opcoes) => agente.enqueteNoGrupo(titulo, opcoes) });
@@ -2378,6 +2379,24 @@ async function iniciarSlack() {
   });
   rotinas.incluir('mercado', { nome: 'Preços online', intervalo: 30 * 60000, executar: () => mercado.tique() });
   rotinas.incluir('precos-estoque', { nome: 'Preços da lista de compras', intervalo: 10 * 60000, executar: () => precosEstoque?.tique() });
+  // T-0232/R7: proatividade com freio — detectores (alertas-proativos) passam por janela do dono,
+  // teto diário por categoria, dedupe e enquete de descarte; follow-ups não repetem pergunta.
+  proatividade = require('./proatividade').criarProatividade({ estado, salvarEstado, cfg, log,
+    avisar: (texto, tipo) => avisarIntegracao(texto, tipo || 'resumos'),
+    perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)) });
+  rotinas.incluir('proatividade', { nome: 'Proatividade (alertas com freio e follow-ups)', intervalo: 10 * 60000, disponivel: () => !!(avisos && avisos.pronto()), executar: async () => {
+    try {
+      const gerados = require('./alertas-proativos').gerar({
+        gastos: (estado.extras && estado.extras.gastos) || [], pedidos: [],
+        historicoPrecos: (precosEstoque ? precosEstoque.painel() : []), hoje: saude.dia(new Date()),
+      }) || [];
+      for (const a of gerados) {
+        const texto = typeof a === 'string' ? a : String(a.texto || a.resumo || JSON.stringify(a)).slice(0, 500);
+        await proatividade.alertar({ categoria: String(a.categoria || a.tipo || 'alertas'), texto });
+      }
+      await proatividade.tique();
+    } catch (e) { log('! proatividade: ' + e.message); }
+  } });
   if (financas.pluggyOk()) log('Pluggy configurado.');
   const ia = require('./ia-externa').criarIAExterna({ base: BASE, cfg, estado, salvarEstado, log });
   iaExterna = ia;
@@ -2575,7 +2594,7 @@ async function iniciarSlack() {
       base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista: () => (melhorias ? melhorias.lista() : []),
       aoMelhoria: (acao, id, texto) => (melhorias ? melhorias.peloPainel(acao, id, texto) : null),
       aoReiniciar: () => { log('Reinício pedido no painel'); return reiniciarSeguro('pedido no painel', (t) => agente.avisarNoGrupo(t)); },
-      casa: require('./painel-casa').criarPainelCasa({ precosDaLista: () => (precosEstoque ? precosEstoque.painel() : []), conversaBalcao: () => (agente && agente.conversaBalcao ? agente.conversaBalcao : null), 
+      casa: require('./painel-casa').criarPainelCasa({ precosDaLista: () => (precosEstoque ? precosEstoque.painel() : []), conversaBalcao: () => (agente && agente.conversaBalcao ? agente.conversaBalcao : null), avisosDoBalc: () => avisos, 
         estado, salvarEstado, extras, mercado, contas, banco, financas, busca,
         mostrarGastosParecidos: () => opcaoChat('gastosParecidos'),
         mostrarAlertasProativos: () => opcaoChat('alertasProativos'),
