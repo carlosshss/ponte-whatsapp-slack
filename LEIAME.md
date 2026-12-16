@@ -431,7 +431,7 @@ Tudo abaixo já está programado e fica desligado até você preencher `segredos
 1. console.cloud.google.com → novo projeto → "APIs e serviços" → ative Google Calendar API, Gmail API e Google Drive API.
 2. Tela de consentimento OAuth: tipo "Externo", adicione seu e-mail como usuário de teste.
 3. Credenciais → "ID do cliente OAuth" → tipo "App para computador". Copie o ID e o segredo para `google.clientId` / `google.clientSecret`.
-4. No PowerShell, na pasta da ponte: `node google.js autorizar` (abre o navegador; você entra na sua conta e aceita). O token fica em `segredos.json`.
+4. No PowerShell, na pasta da ponte: `node google.js autorizar` (abre o navegador; você entra na sua conta e aceita). O token fica em `segredos.json`, no formato que já estava (aberto continua aberto; com `segredos.enc`, defina `PONTE_SENHA`). O navegador precisa ser o do mesmo aparelho, porque o Google responde em `127.0.0.1:8765`.
 Depois disso: `lembra amanhã 14h dentista` cria o evento no Google Agenda sozinho; PDFs recebidos sobem para a pasta "Ponte WhatsApp" no Drive (só os que a ponte cria); `ler emails` (e a cada 2 h sozinho) acha contas a pagar (viram prazo), códigos de rastreio e assinaturas. A ponte só LÊ o Gmail.
 
 **Pluggy + Nubank**
