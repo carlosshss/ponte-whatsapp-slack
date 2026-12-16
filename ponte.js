@@ -1953,6 +1953,16 @@ async function iniciarSlack() {
     armazenamentoContexto: require('./contexto-direto-disco').criarArmazenamento(),
     armazenamentoConversa: require('./contexto-direto-disco').criarArmazenamento({ nome: 'conversa.enc' }),
     proatividade: () => proatividade, // T-0244/R13: acompanhamentos por linguagem natural
+    // T-0249/R18: fontes REAIS para o fluxo analítico (null = indisponível, nunca "vazio").
+    fontes: () => ({
+      financas: async () => require('./sintese-avisos').resumoFinanceiro({ gastos: (estado.extras && estado.extras.gastos) || [], contas: contas && contas.doPainel ? contas.doPainel() : null, saldoCorrente: null, reservas: null, sincronizadoEm: (estado.banco && estado.banco.sincronizadoEm) || null }),
+      contas: async () => (contas && contas.doPainel ? contas.doPainel() : null),
+      agenda: async () => (estado.compromissos && estado.compromissos.itens) || null,
+      estoque: async () => require('./sintese-avisos').resumoEstoque(extras && extras.listaEstoque ? extras.listaEstoque() : []),
+      encomendas: async () => (estado.extras && estado.extras.encomendas) || null,
+      emails: async () => (email ? await email.comando('emails') : null),
+      acompanhamentos: async () => (proatividade ? proatividade.listar() : null),
+    }),
     pastaRelatorios: path.join(BASE, 'relatorios'), // pesquisa longa: relatório em PDF a partir de um briefing
     entregarPesquisaDireta: (origem, texto, arquivo) => avisos?.entregarPesquisaDireta(origem, texto, arquivo) ?? false,
     agenda: require('./agenda').criarAgenda({ arquivo: path.join(BASE, 'agenda.json'), log }),
@@ -2417,6 +2427,61 @@ async function iniciarSlack() {
       if (lista.length > antes) return { mudou: true, resumo: `${lista.length - antes} encomenda(s) a mais na lista` };
       return { mudou: false };
     } });
+  // T-0249/R18: acompanhamento de e-mails por remetente/assunto/palavra-chave (fonte real).
+  proatividade.registrarVerificador({ nome: 'emails', palavras: ['email', 'e-mail', 'caixa', 'remetente', 'nubank', 'banco'],
+    verificar: async (a) => {
+      if (!email || !email.comando) return null;
+      const txt = String((await email.comando('emails')) || '');
+      const alvo = String(a.assunto || '').toLowerCase();
+      const palavras = alvo.split(' ').filter((p) => p.length > 3);
+      const linhas = txt.split('\n').filter((l) => { const n = l.toLowerCase(); return (alvo && n.includes(alvo.slice(0, 12))) || palavras.some((p) => n.includes(p)); });
+      const h = linhas.slice(0, 5).join('|').slice(0, 400);
+      const antes = a.dados && a.dados.h;
+      a.dados = { h };
+      if (!linhas.length) return { mudou: false };
+      if (antes == null) return { mudou: true, resumo: `${linhas.length} mensagem(ns) sobre ${curto2(a.assunto, 40)}` };
+      if (h !== antes) return { mudou: true, resumo: `novidade: ${linhas[0].slice(0, 80)}` };
+      return { mudou: false };
+    } });
+  // T-0249/R18: contas/faturas, protocolos e compromissos acompanhados pelo estado real.
+  proatividade.registrarVerificador({ nome: 'contas', palavras: ['conta', 'fatura', 'boleto', 'vencimento', 'pagar'],
+    verificar: async (a) => {
+      const pend = (estado.banco && estado.banco.pend) || [];
+      const h = pend.slice(0, 10).map((p) => [p.desc, p.valor, p.data].join('~')).join('|');
+      const antes = a.dados && a.dados.h;
+      a.dados = { h };
+      if (antes == null) return { mudou: false };
+      if (h !== antes) return { mudou: true, resumo: `a lista de contas mudou (${pend.length} em aberto)` };
+      return { mudou: false };
+    } });
+  proatividade.registrarVerificador({ nome: 'compromissos', palavras: ['compromisso', 'agenda', 'reuniao', 'consulta', 'prazo', 'aniversario'],
+    verificar: async (a) => {
+      const itens = (estado.compromissos && estado.compromissos.itens) || [];
+      const alvo = String(a.assunto || '').toLowerCase();
+      const rel = itens.filter((i) => alvo.split(' ').some((p) => p.length > 3 && String(i.texto || '').toLowerCase().includes(p)));
+      const h = rel.map((i) => [i.quando, i.texto].join('~')).join('|');
+      const antes = a.dados && a.dados.h;
+      a.dados = { h };
+      const proximo = rel.find((i) => i.quando && new Date(i.quando).getTime() - Date.now() < 24 * 3600000);
+      if (proximo) return { atingido: true, resumo: `chegou a hora: ${String(proximo.texto).slice(0, 60)}` };
+      if (antes == null) return { mudou: false };
+      return h !== antes ? { mudou: true, resumo: 'os compromissos desse assunto mudaram' } : { mudou: false };
+    } });
+  proatividade.registrarVerificador({ nome: 'estoque', palavras: ['estoque', 'falta de', 'acabar', 'produto do estoque'],
+    verificar: async (a) => {
+      const itens = (extras && extras.listaEstoque ? extras.listaEstoque() : []);
+      const alvo = String(a.assunto || '').toLowerCase();
+      const i = itens.find((x) => alvo.includes(String(x.nome).toLowerCase().slice(0, 10)) || String(x.nome).toLowerCase().includes(alvo.slice(0, 10)));
+      if (!i) return { mudou: false };
+      const antes = a.dados && a.dados.estado;
+      a.dados = { estado: i.estado };
+      if (antes != null && antes !== i.estado) {
+        if (i.estado === 'acabou') return { mudou: true, resumo: `${i.nome} acabou` };
+        return { mudou: true, resumo: `${i.nome} mudou para ${i.estado}` };
+      }
+      return { mudou: false };
+    } });
+  const curto2 = (t, n) => { const s = String(t || ''); return s.length <= n ? s : s.slice(0, s.lastIndexOf(' ', n) > n * 0.6 ? s.lastIndexOf(' ', n) : n) + '…'; };
   rotinas.incluir('proatividade', { nome: 'Proatividade (alertas com freio e follow-ups)', intervalo: 10 * 60000, disponivel: () => !!(avisos && avisos.pronto()), executar: async () => {
     try {
       const gerados = require('./alertas-proativos').gerar({
