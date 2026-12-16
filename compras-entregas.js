@@ -78,7 +78,7 @@ function unificar({ pedidos = [], encomendas = [], appPedidos = null, agora = Da
       const e = etapaDe(r, agora);
       const prazo = /^\d{4}-\d{2}-\d{2}$/.test(r.entregaPrevista || '') ? r.entregaPrevista : null;
       const item = {
-        id: r.id, pedido: p.id, loja: r.loja, numero: r.numero, nome: nomeDoPedido(p), pedidoEm: Number.isFinite(r.em) ? r.em : null,
+        id: r.id, pedido: p.id, loja: r.loja, numero: r.numero, lojaNome: NOME_LOJA[r.loja] || String(r.loja || ''), nome: nomeDoPedido(p), pedidoEm: Number.isFinite(r.em) ? r.em : null,
         rastreio: r.rastreio || (e.leituraAtual ? r.leituraLoja?.rastreio : null) || null,
         etapa: e.etapa, pagamento: e.pagamento, confirmado: !!e.confirmado,
         envio: e.envio || null, situacaoLoja: e.situacaoLoja || null,
@@ -100,7 +100,7 @@ function unificar({ pedidos = [], encomendas = [], appPedidos = null, agora = Da
     const cod = String(en.cod || '').toUpperCase();
     if (!/^[A-Z]{2}\d{9}[A-Z]{2}$/.test(cod)) continue;
     if (comRastreio.has(cod)) continue;
-    correios.push({ id: 'correios-' + (en.id ?? cod), pedido: null, loja: 'correios', numero: cod,
+    correios.push({ id: 'correios-' + (en.id ?? cod), pedido: null, loja: 'correios', lojaNome: 'Correios', numero: cod,
       nome: String(en.nome || '').slice(0, 60), rastreio: cod, etapa: 'enviado', pagamento: null,
       confirmado: false, em: null, prazo: null, atrasoDias: 0, desde: en.desde || null, alteracoes: [] });
   }

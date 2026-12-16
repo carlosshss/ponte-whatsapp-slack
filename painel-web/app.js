@@ -1404,7 +1404,7 @@ function abaCasa(d, parte, id) {
     const itens = [...avulsas];
     const acompanhadas = pedidos.filter((p) => !p.rastreio || !avulsas.some((e) => e.cod === p.rastreio));
     return secao('encomendas', 'Encomendas', acompanhadas.map((e) => el('article', { class: 'item' },
-      el('strong', {}, [({ amazon: 'Amazon', mercadoLivre: 'Mercado Livre', shopee: 'Shopee', correios: 'Correios' })[e.loja] || e.loja, e.nome || 'Compra'].filter(Boolean).join(' · ')),
+      el('strong', {}, [e.lojaNome || e.loja, e.nome || 'Compra'].filter(Boolean).join(' · ')), // o servidor manda o nome da loja pronto (compras-entregas)
       el('p', { class: 'suave' }, e.etapa.replace(/_/g, ' ') + (e.prazo ? ' · previsão ' + diaMes(e.prazo) : '')))), id && pagina === 'encomendas' ? atalho('casa/encomendas', 'Todas as encomendas') : null,
       itens.length ? lista(itens.map((i) => el('article', { class: 'item' },
         el('strong', {}, i.nome || i.cod), i.nome ? el('p', { class: 'suave' }, i.cod) : null,

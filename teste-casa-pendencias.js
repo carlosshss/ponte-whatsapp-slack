@@ -198,3 +198,20 @@ test('Casa: apelido vale com o nome da loja em maiúsculas, com pontos ou espaç
   assert.equal(comApelido(estado, 'Compra no Solar Center', 'Sol'), 'Compra no Solar Center', 'pedaço de palavra não troca');
   assert.equal(comApelido(estado, 'nota SÓL.', 'Sol'), 'nota Padaria da esquina.');
 });
+test('Casa: dicionário do corretor sem palavra repetida nem erro que aponta para si mesmo', () => {
+  const { GRAFIA, ERROS, sugerirNome } = require('./casa-produtos');
+  const repetidas = GRAFIA.filter((p, i) => GRAFIA.indexOf(p) !== i);
+  assert.deepEqual(repetidas, []);
+  assert.deepEqual(Object.entries(ERROS).filter(([errado, certo]) => errado === certo), []);
+  assert.equal(sugerirNome('Água sanitária 1L'), null);
+  assert.equal(sugerirNome('pão integral'), null);
+  assert.equal(sugerirNome('Salsinha desidratada'), null, 'palavra fora do dicionário: sem sugestão');
+  assert.equal(sugerirNome('tempero salsinha'), null);
+});
+test('Casa: encomenda chega ao painel com o nome da loja pronto', () => {
+  const { unificar } = require('./compras-entregas');
+  const { entregas } = unificar({ pedidos: [{ id: 'p', itens: [], registros: [{ id: 'r', loja: 'mercadoLivre', numero: 'N1', situacao: 'anotado', em: Date.now() }] }] });
+  assert.equal(entregas[0].lojaNome, 'Mercado Livre');
+  const app = require('node:fs').readFileSync(require('node:path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  assert.doesNotMatch(app, /mercadoLivre: 'Mercado Livre'/, 'o painel não repete o mapa de nomes das lojas');
+});

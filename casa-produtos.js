@@ -11,9 +11,9 @@ const GRAFIA = [
   'tempero', 'alho', 'cebola', 'salsa', 'cebolinha', 'orégano', 'pimenta', 'colorau', 'maionese', 'ketchup', 'mostarda',
   'molho', 'tomate', 'extrato', 'frango', 'carne', 'moída', 'peito', 'filé', 'linguiça', 'salsicha', 'batata', 'cenoura',
   'banana', 'limão', 'laranja', 'fermento', 'gelatina', 'chocolate', 'mel', 'integral', 'branco', 'preto', 'carioca',
-  'refinado', 'cristal', 'tradicional', 'extraforte', 'desnatado', 'integral', 'light', 'zero',
+  'refinado', 'cristal', 'tradicional', 'extraforte', 'desnatado', 'light', 'zero', 'salsinha',
   // limpeza
-  'detergente', 'sabão', 'líquido', 'amaciante', 'desinfetante', 'água', 'sanitária', 'álcool', 'esponja', 'lã', 'aço',
+  'detergente', 'sabão', 'líquido', 'amaciante', 'desinfetante', 'sanitária', 'álcool', 'esponja', 'lã', 'aço',
   'limpador', 'multiuso', 'saco', 'lixo', 'papel', 'toalha', 'guardanapo', 'alumínio', 'filme', 'vassoura', 'pano', 'neutro',
   'lava', 'louças', 'roupas',
   // higiene
@@ -28,7 +28,7 @@ const GRAFIA = [
 const MARCAS = ['Heinz', 'Omo', 'Ypê', 'Nestlé', 'Bombril', 'Assolan', 'Colgate', 'Dove', 'Nescau', 'Pilão', 'Melitta', 'Sadia', 'Seara',
   'Qualy', 'Pampers', 'Huggies', 'Neve', 'Veja', 'Camil', 'Hellmann’s', 'Elefante',
   'Whiskas', 'Pedigree', 'Friskies', 'Kitekat', 'Scott', 'Johnson’s', 'Protex', 'Rexona', 'Oral-B', 'Kisabor'];
-const ERROS = { cebole: 'cebola', salca: 'salsa', salsinha: 'salsinha', oregono: 'orégano', detergene: 'detergente', amaciamte: 'amaciante',
+const ERROS = { cebole: 'cebola', salca: 'salsa', oregono: 'orégano', detergene: 'detergente', amaciamte: 'amaciante',
   higienco: 'higiênico', umidecido: 'umedecido', umidecidos: 'umedecidos', shampo: 'shampoo', xampu: 'shampoo', sabonte: 'sabonete',
   feijao: 'feijão', macarao: 'macarrão', acucar: 'açúcar' };
 const PALAVRAS = new Map([...GRAFIA.map((p) => [chaveProduto(p), { grafia: p }]), ...MARCAS.map((m) => [chaveProduto(m).replace(/\s+/g, ''), { grafia: m, marca: true }]),
@@ -137,4 +137,4 @@ function confirmarNome(estado, texto, canal, agora = Date.now()) {
   pendencias[chave] = { nome: pedido[2], original: texto, corrigido: pedido[1] + ' ' + sugestao, em: agora };
   return { pergunta: 'Você quis dizer “' + sugestao + '”? Responda sim ou não.' };
 }
-module.exports = { confirmarNome, pareceMesmo, sugerirNome, apelidoLoja, comApelido, definirApelido };
+module.exports = { GRAFIA, ERROS, confirmarNome, pareceMesmo, sugerirNome, apelidoLoja, comApelido, definirApelido };
