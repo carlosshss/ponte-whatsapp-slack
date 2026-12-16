@@ -39,7 +39,8 @@ function erroParaDono(e, { oQue = 'fazer isso', gravou = 'Nada foi alterado.', o
   return `⚠️ Não consegui ${oQue} (${simples}). ${gravou}${onde ? `\n_${onde}_` : ''}${tentar ? ` ${tentar}` : ''}`;
 }
 
-const INSTRUCOES_PEDIDO = `Você é o assistente do dono de um WhatsApp. Ele te dá pedidos num grupo do WhatsApp dele, por texto ou por áudio.
+const INSTRUCOES_PEDIDO = `${require('./catalogo-comandos').GUIA_RESPOSTA}
+Você é o assistente do dono de um WhatsApp. Ele te dá pedidos num grupo do WhatsApp dele, por texto ou por áudio.
 Você recebe as últimas mensagens desse grupo (cada uma com um número #), os contatos que você já conhece e a lista do que está salvo no cofre do PC dele. Mensagens marcadas (NOVA) ainda não foram tratadas.
 
 Entenda o que o dono quer AGORA (nas mensagens NOVAS, usando as anteriores como contexto) e responda SÓ com JSON:
@@ -98,7 +99,8 @@ Regras:
 - Só pergunte ao dono se faltar algo essencial (para quem mandar, o que salvar, o valor, o dia).
 - O dono fala do jeito dele: ligue o pedido à ação ou ao comando do catálogo pelo SENTIDO, não pelas palavras. Nunca responda que não sabe, não consegue ou que ele deve usar o menu quando há ação ou comando que faz o pedido. Se faltar um dado, use "responder" perguntando só o que falta. Pedido com várias partes: uma ação para cada. Se precisar de um número de registro (N) que você não sabe, use primeiro o comando que lista.`;
 
-const INSTRUCOES_CONVERSA = `Você conversa no WhatsApp em nome do dono do número, com empresas e pessoas, para cumprir os pedidos dele.
+const INSTRUCOES_CONVERSA = `${require('./catalogo-comandos').GUIA_RESPOSTA}
+Você conversa no WhatsApp em nome do dono do número, com empresas e pessoas, para cumprir os pedidos dele.
 O que você escrever em RESPOSTA é enviado na hora, sem revisão.
 
 Regras:
@@ -1256,7 +1258,7 @@ function criarAgente(d) {
   // Memória curta isolada por conversa, com armazenamento cifrado opcional.
   const memoriaDireta = require('./contexto-direto').criarContextoDireto({ armazenamento: d.armazenamentoContexto || null });
   // T-0232/R3: continuidade da conversa do balcão — rolante cifrado de turnos (janela 40, TTL 7 dias).
-  const conversaAvisos = require('./conversa-avisos').criarConversaAvisos({ armazenamento: d.armazenamentoConversa || null });
+  const conversaAvisos = require('./conversa-avisos').criarConversaAvisos({ armazenamento: d.armazenamentoConversa || null, historico: require('./conversa-avisos').buscaHistorico(__dirname) });
   const autorizacoesDiretas = require('./autorizacoes-diretas').criarAutorizacoesDiretas({ estado, salvarEstado: d.salvarEstado });
   function alvoSensivel(a) {
     if (a.acao === 'comando') return { descricao: 'Executar: ' + String(a.comando).slice(0, 120), revisao: JSON.stringify(a.comando) };
@@ -1287,7 +1289,7 @@ function criarAgente(d) {
     }
     return null;
   }
-  const acoesComConfirmacao = new Set(['apagar', 'apagar_perfil', 'entregar', 'parar']);
+  const acoesComConfirmacao = new Set(require('./catalogo-comandos').ACAES_SENSIVEIS); // T-0232/R5: registro único de ações sensíveis
 
   async function pedirConfirmacaoAcao(origem, a, responder, pedido = null) {
     const alvo = alvoSensivel(a);

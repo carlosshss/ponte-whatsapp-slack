@@ -31,8 +31,15 @@ const CONFIRMAR = rx([
   '(?:cobra|reabre) [a-z0-9 -]{2,40}', 'avisos (?:desligar|todos desligar)', `(?:fazer|aplicar|descartar) ${N}`,
 ]);
 
+/** T-0232/R5: registro ÚNICO de ações sensíveis (exigem toque/confirmação humana). Consumido pelo
+ *  agente e pelo catálogo — ação sensível nova entra AQUI e vale para os dois de uma vez. */
+const ACAES_SENSIVEIS = ['apagar', 'apagar_perfil', 'entregar', 'parar'];
+
+/** T-0232/R5: guia de tom das respostas — padrão único em qualquer módulo. */
+const GUIA_RESPOSTA = 'GUIA DE RESPOSTA (toda resposta segue): no máximo ~600 caracteres; um emoji de status no começo; comece pela resposta ou resultado, sem repetir a pergunta; termine sempre com o próximo passo ("mande *X*" ou "para continuar..."); mensagem de erro sempre traz o comando de recuperação; *negrito* com um asterisco, parágrafos curtos, sem tabelas.';
+
 const LIVRE = rx([
-  'lista(?: de compras)?(?: add| adiciona| adicionar|\\+|:) .{2,800}',
+  'lista(?: de compras)?(?: add| adiciona| adicionar|\\+|:) .{2,800}|lista de compras(?: local)?|lista local',
   'memoriza(?:r)? .{6,400}|memoria',
   'lojas(?: lista| salvas| contatar| contato)?|minhas lojas|lista de lojas', 'lojas (?:add|adiciona|adicionar|salva|salvar|inclui|incluir)(?: .{1,200})?', 'lojas (?:remover|remove|tira|tirar) .{1,80}',
   'balanco|saldo|extrato|assinaturas|mes a mes|livre|energia|boletos|gastos(?: hoje| ontem)?|combustivel|sem explicacao|contas|a pagar|contas copiar mes|relatorio|uso',
@@ -64,4 +71,4 @@ function permitido(comando) {
   return LIVRE.test(s) ? 'livre' : null;
 }
 
-module.exports = { TEXTO, permitido };
+module.exports = { TEXTO, permitido, ACAES_SENSIVEIS, GUIA_RESPOSTA };
