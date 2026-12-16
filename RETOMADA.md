@@ -34,6 +34,7 @@
 | R26 | Equipamentos, garantias e energia (utilidades e tarefas da casa) | Concluída | (ver git log) |
 | R27 | Casa integrada ao assistente do balcão (ferramentas, referências, monitoramento único) | Concluída | (ver git log) |
 | R28 | Interface completa da aba Casa (lotes, orçamento, economia, recorrência) | Concluída | (ver git log) |
+| R29 | Automação confiável (rotinas, eventos, digest, métricas) | Concluída | (ver git log) |
 
 ## R9 — o que foi entregue (16/12/2026)
 
@@ -242,6 +243,25 @@ marcos R27 e R30 (a do R22 foi disparada em ~/suite-r22.log).
   Chromium local: 342 telas conferidas, 0 com problema — capturas em ~/capturas-r28 e log em
   ~/visual-r28.log.
 
+## R29 — o que foi entregue (16/12/2026)
+
+- automacao-casa.js (novo): modelo comum de execução para as rotinas da Casa — trava de
+  reentrância por rotina (e trava perdida vira tarefa presa visível, com execução parcial
+  marcada e liberação para retomar), timeout por etapa, backoff exponencial com teto de 1 h,
+  retomada após falha/reinício, cache por identidade + fonte + validade com atualização forçada,
+  eventos estruturados idempotentes (tipo + chave + dia = um evento; duplicação evitada fica
+  contada) e digest de avisos agrupado por assunto com prioridade e pausa/retomada.
+- O envio de avisos é INJETADO (outbox simulado nos testes); nenhum caminho aqui manda mensagem
+  real. Falha em uma fonte não bloqueia as demais e a próxima execução retoma o trabalho.
+- Métricas: duração, falhas por fonte, tentativas, última execução, fila (backoff), taxa de
+  sucesso, volume de eventos e comparação antes/depois (marcarAntes).
+- painel-casa.js: dados() expõe eventosCasa (últimos 20 eventos estruturados) ligando as rotinas
+  ao painel.
+- Aceites verificados em teste-casa.js (4 novos, 66 no total): falha em uma loja não bloqueia as
+  demais e a próxima execução retoma; reinício não duplica evento, pedido nem estoque (evento
+  idempotente + recebimento pelo estoque-ledger); digest no outbox simulado com agrupamento,
+  pausa e sem reenvio; cache reduz chamadas repetidas e as métricas mostram antes/depois.
+
 ## Comandos para retomar
 
     ssh s20
@@ -276,6 +296,7 @@ marcos R27 e R30 (a do R22 foi disparada em ~/suite-r22.log).
 
 ## Testes realizados
 
+- 66/66 teste-casa.js (62 pré-existentes + 4 da R29) — 16/12/2026.
 - 62/62 teste-casa.js (58 pré-existentes + 4 da R28) — 16/12/2026.
 - 58/58 teste-casa.js (53 pré-existentes + 5 da R27) — 16/12/2026.
 - 53/53 teste-casa.js (48 pré-existentes + 5 da R26) — 16/12/2026.

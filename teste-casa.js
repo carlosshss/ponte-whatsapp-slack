@@ -1367,3 +1367,95 @@ test('Casa R28: economia, preços, entregas e orçamento trazem origem e estado 
   assert.ok(app.includes('fonteLeitura'), 'as telas novas mostram fonte e horário da leitura');
   assert.ok(/Origem: dados da casa lidos/.test(app), 'o cabeçalho da Casa mostra a origem dos dados');
 });
+
+test('Casa R29: falha em uma fonte não bloqueia as demais e a próxima execução retoma', async () => {
+  const { criarAutomacaoCasa } = require('./automacao-casa');
+  const estado = {};
+  const A = criarAutomacaoCasa({ estado, salvarEstado() {}, agora: () => 1000000, log: () => {} });
+  const falha = await A.executarRotina({ id: 'loja-a', fonte: 'loja-a', executar: () => { throw new Error('loja fora do ar'); }, timeoutMs: 500 });
+  const ok = await A.executarRotina({ id: 'loja-b', fonte: 'loja-b', executar: async () => ({ lidos: 3 }), timeoutMs: 500 });
+  assert.equal(falha.ok, false);
+  assert.equal(ok.ok, true, 'a falha da loja-a não bloqueou a coleta da loja-b');
+  const m = A.metricas();
+  assert.equal(m.rotinas.find((r) => r.id === 'loja-b').execucoes, 1);
+  assert.ok(m.rotinas.find((r) => r.id === 'loja-a').fila > 0, 'a loja-a entrou em backoff com retomada marcada');
+  const cedo = await A.executarRotina({ id: 'loja-a', fonte: 'loja-a', executar: async () => ({ lidos: 1 }) });
+  assert.equal(cedo.motivo, 'aguardando_backoff', 'o backoff segura a repetição imediata');
+  const depois = criarAutomacaoCasa({ estado, salvarEstado() {}, agora: () => 1000000 + 600000, log: () => {} });
+  const retomou = await depois.executarRotina({ id: 'loja-a', fonte: 'loja-a', executar: async () => ({ lidos: 1 }) });
+  assert.equal(retomou.ok, true, 'a próxima execução retoma o trabalho da fonte que falhou');
+  assert.equal(depois.metricas().agora['loja-a'].falhas, 1, 'o histórico de falhas continua visível');
+});
+
+test('Casa R29: reinício durante rotina não duplica evento, pedido nem estoque', async () => {
+  const { criarAutomacaoCasa } = require('./automacao-casa');
+  const { receberEntrega } = require('./estoque-ledger');
+  const estado = {};
+  const X = { estoque: { cafe: { qtd: 0 } }, estoqueEventos: [] };
+  const A1 = criarAutomacaoCasa({ estado, salvarEstado() {}, agora: () => 1000 });
+  const e1 = A1.evento({ tipo: 'pedido_alterado', chave: 'ML1', em: 1000 });
+  const e2 = A1.evento({ tipo: 'pedido_alterado', chave: 'ML1', em: 1000 });
+  assert.equal(e1.novo, true);
+  assert.equal(e2.novo, false, 'mesmo dia e mesma chave: UM evento');
+  const A2 = criarAutomacaoCasa({ estado, salvarEstado() {}, agora: () => 2000 });
+  const e3 = A2.evento({ tipo: 'pedido_alterado', chave: 'ML1', em: 2000 });
+  assert.equal(e3.novo, false, 'após reinício o mesmo evento não é recriado');
+  assert.equal(estado.automacaoCasa.eventos.length, 1);
+  const r1 = receberEntrega(X, { entrega: 'ent1', item: 'cafe', delta: 2 });
+  const r2 = receberEntrega(X, { entrega: 'ent1', item: 'cafe', delta: 2 });
+  assert.equal(r1.aplicar, true);
+  assert.equal(r2.aplicar, false, 'recebimento idempotente: o estoque não muda duas vezes');
+  assert.ok(A2.metricas().duplicadosEvitados >= 1, 'a duplicação evitada fica contada');
+  A2.estadoDe('coleta').emAndamento = 1;
+  assert.ok(A2.tarefasPresa(0).length === 1, 'a trava perdida vira tarefa presa visível');
+  A2.liberarPresas();
+  assert.equal(A2.tarefasPresa(0).length, 0, 'liberar a trava marca execução parcial e permite retomar');
+  assert.equal(A2.estadoDe('coleta').parcial, true);
+});
+
+test('Casa R29: digest agrupa por assunto, respeita pausa e usa outbox simulado', async () => {
+  const { criarAutomacaoCasa } = require('./automacao-casa');
+  const estado = {};
+  const envios = [];
+  const A = criarAutomacaoCasa({ estado, salvarEstado() {}, agora: () => 5000, avisar: async (t) => { envios.push(t); } });
+  A.evento({ tipo: 'ruptura_prevista', chave: 'cafe', assunto: 'estoque', prioridade: 'alta', em: 5000 });
+  A.evento({ tipo: 'validade', chave: 'leite', assunto: 'estoque', em: 5000 });
+  A.evento({ tipo: 'garantia', chave: 'tv', assunto: 'manutencao', prioridade: 'baixa', em: 5000 });
+  A.evento({ tipo: 'oferta_abaixo', chave: 'arroz', assunto: 'precos', em: 5000 });
+  A.pausarAssunto('precos');
+  const d1 = await A.digest();
+  assert.equal(d1.novos, 3, 'o assunto pausado fica de fora');
+  assert.equal(envios.length, 1, 'um único envio no outbox simulado');
+  assert.match(envios[0], /estoque: 2/);
+  assert.doesNotMatch(envios[0], /arroz/);
+  const d2 = await A.digest();
+  assert.equal(d2.novos, 0, 'reexecutar não reenvia o que já foi entregue');
+  A.pausarAssunto('precos', false);
+  const d3 = await A.digest();
+  assert.equal(d3.novos, 1);
+  assert.equal(envios.length, 2);
+  assert.match(envios[1], /precos/);
+});
+
+test('Casa R29: cache evita chamadas repetidas e as métricas mostram antes/depois', async () => {
+  const { criarAutomacaoCasa } = require('./automacao-casa');
+  const estado = {};
+  const A = criarAutomacaoCasa({ estado, salvarEstado() {}, agora: () => 10000 });
+  let chamadas = 0;
+  const ler = async () => { chamadas++; return { ofertas: ['oferta-' + chamadas] }; };
+  const a = await A.comCache('ofertas:fort', 60000, ler);
+  const b = await A.comCache('ofertas:fort', 60000, ler);
+  const c = await A.comCache('ofertas:fort', 60000, ler, { forcar: true });
+  assert.equal(chamadas, 2, 'a segunda leitura vem do cache; só a forçada consulta de novo');
+  assert.equal(b.cache, true);
+  assert.equal(c.cache, false);
+  assert.deepEqual(a.ofertas, ['oferta-1'], 'os dados do cache vêm completos');
+  await A.executarRotina({ id: 'coleta', fonte: 'fort', executar: async () => ({ lidos: 2 }) });
+  const antes = A.marcarAntes();
+  assert.ok(antes.coleta, 'a linha de base fica guardada');
+  await A.executarRotina({ id: 'coleta', fonte: 'fort', executar: async () => ({ lidos: 1 }) });
+  const m = A.metricas();
+  assert.equal(m.antes.coleta.execucoes, 1, 'comparação antes/depois disponível');
+  assert.equal(m.agora.coleta.execucoes, 2, 'o depois mostra o avanço');
+  assert.equal(m.rotinas.find((r) => r.id === 'coleta').taxaSucesso, 100);
+});
