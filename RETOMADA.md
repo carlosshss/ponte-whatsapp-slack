@@ -33,6 +33,7 @@
 | R25 | Carrinhos, pedidos e entregas (consolidação do ciclo) | Concluída | (ver git log) |
 | R26 | Equipamentos, garantias e energia (utilidades e tarefas da casa) | Concluída | (ver git log) |
 | R27 | Casa integrada ao assistente do balcão (ferramentas, referências, monitoramento único) | Concluída | (ver git log) |
+| R28 | Interface completa da aba Casa (lotes, orçamento, economia, recorrência) | Concluída | (ver git log) |
 
 ## R9 — o que foi entregue (16/12/2026)
 
@@ -217,6 +218,30 @@ marcos R27 e R30 (a do R22 foi disparada em ~/suite-r22.log).
 - Marco R27: regressão ampla em 4 fatias (TESTE_PROCESSOS=4 node --test teste.js) — ver
   ~/suite-r27.log.
 
+## R28 — o que foi entregue (16/12/2026)
+
+- painel-web/app.js: telas novas da Casa — Lotes e validade (casa/lotes), Compras recorrentes
+  (casa/recorrencia), Orçamento (casa/orcamento) e Economia (casa/economia) — registradas em
+  DESTINOS/NOMES_SECOES, com subnavegação em "Lista e estoque" e "Gestão da casa". Cada tela tem
+  busca, filtro e paginação pelo componente filtravel (a página corta a exibição, nunca o dado).
+- Formulários reais para editar validade, registrar baixa de lote (vencimento/perda/descarte),
+  definir orçamento por mês/categoria e configurar/pausar recorrência. Todos com CONFIRMAÇÃO POR
+  RELEITURA: o corpo salvo fica guardado e, na releitura do backend, o veredito compara o que foi
+  pedido com o que voltou ("Salvo e conferido na releitura"; divergência aparece como aviso).
+- Origem e estado de atualização visíveis: cabeçalho da Casa mostra "dados da casa lidos <quando>"
+  e as telas novas mostram fonte + horário da leitura (fonteLeitura).
+- painel-casa.js: dados() ganha orcamento (orcamento.js), recorrencia (recorrencias.js), lotes
+  (lotes.js, com estado por lote), monitoramento e lidoEm; ações novas orcamentoDefinir e
+  recorrenciaPausar (recorrenciaConfigurar/loteNovo/loteBaixa/estoqueValidade já existiam e agora
+  são confirmadas por releitura).
+- Segurança de DOM mantida: nada entra por innerHTML (testado por fonte); textContent nas mensagens.
+- Aceites verificados em teste-casa.js (4 novos, 62 no total): formulário edita validade e
+  recorrência e aparece após atualização; lista com 50 produtos mantém busca e paginação sem
+  esconder itens; confirmação por releitura nas 4 ações; economia, preços, entregas e orçamento
+  com origem e horário visíveis. Conferência visual (390/768/1440 px, temas claro/escuro) com
+  Chromium local: 342 telas conferidas, 0 com problema — capturas em ~/capturas-r28 e log em
+  ~/visual-r28.log.
+
 ## Comandos para retomar
 
     ssh s20
@@ -251,6 +276,7 @@ marcos R27 e R30 (a do R22 foi disparada em ~/suite-r22.log).
 
 ## Testes realizados
 
+- 62/62 teste-casa.js (58 pré-existentes + 4 da R28) — 16/12/2026.
 - 58/58 teste-casa.js (53 pré-existentes + 5 da R27) — 16/12/2026.
 - 53/53 teste-casa.js (48 pré-existentes + 5 da R26) — 16/12/2026.
 - 30/30 teste-casa.js (11 originais + 5 da R9, 4 da R10, 4 da R11, 2 da R12, 4 da R14) — 16/12/2026.
