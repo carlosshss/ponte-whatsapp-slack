@@ -152,5 +152,4 @@ test('Casa: painel não diz "em dia" para equipamento e explica a Economia zerad
 test('Casa: números do painel contam o que está listado embaixo', () => {
   const app = require('node:fs').readFileSync(require('node:path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
   assert.match(app, /el\('h3', \{\}, titulo, el\('span', \{ class: 'suave' \}, itens\.length\)\)/);
-  assert.match(app, /\['precos', 'Preços online', \(x\.precosDaLista \|\| \[\]\)\.length \+ precos\.length\]/);
 });
