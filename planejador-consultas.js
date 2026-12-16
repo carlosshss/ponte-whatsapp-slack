@@ -177,7 +177,10 @@ function planejarPorRegrasBruto(pedido, { anterior = null, temAnterior = false, 
   if (complemento && (periodo || atualizar) && !fortes.length) return { ...base, tipo: 'explicar', fontes: [], confianca: 0.5, motivo: 'complemento sem assunto identificável' };
 
   if (fortes.length && (pergunta || analise || atualizar)) {
-    const geral = /\b(?:geral|tudo|completo|como estou|pendencias|o que preciso|o que devo|organiza)\b/.test(t);
+    // R32: "o que preciso comprar (primeiro)?" é a cesta + o que está chegando, não o panorama geral
+    const compra = /\b(?:comprar|compra|repor|reposicao)\b/.test(t) && (fortes.includes('cesta') || fortes.includes('estoque'));
+    const geral = !compra && /\b(?:geral|tudo|completo|como estou|pendencias|o que preciso|o que devo|organiza)\b/.test(t);
+    if (compra) { const fontes = [...new Set(['cesta', 'encomendas', ...fortes.filter((f) => f !== 'estoque')])]; return { ...base, tipo: 'consultar', fontes, confianca: 0.85, motivo: 'o que comprar: cesta (estoque → preço → mercado) + o que já está chegando' }; }
     const fontes = geral ? [...new Set(['pendencias', 'financas', 'cruzamentos', ...fortes])] : fortes;
     return { ...base, tipo: 'consultar', fontes, confianca: ordenadas[0][1] >= 3 ? 0.85 : 0.65, motivo: 'consulta sobre ' + fontes.join(', ') };
   }

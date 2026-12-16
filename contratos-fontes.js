@@ -8,6 +8,8 @@
 // O teste teste-r25-contratos.js confere os contratos contra os módulos REAIS (contas.js, extras.js,
 // compras.js, prioridades.js, ofertas.js…).
 
+// R32: versão dos contratos — muda quando o formato de uma fonte muda (a Casa e o balcão conferem a mesma)
+const VERSAO = '2026-12-16.r32';
 const ehObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
 const ehLista = Array.isArray;
 const num = (x) => typeof x === 'number' && Number.isFinite(x);
@@ -58,7 +60,7 @@ const CONTRATOS = {
     for (const m of v.itens) if (!ehObj(m) || typeof m.assunto !== 'string' || typeof m.enviado !== 'boolean') return 'e-mail sem assunto/enviado';
     return null;
   },
-  cesta: (v) => (ehObj(v) && ehLista(v.etapas) && v.etapas.every((e) => typeof e.etapa === 'string' && typeof e.status === 'string') && ehLista(v.itens) && ehLista(v.mercados) ? null : 'cesta sem etapas/itens/mercados'),
+  cesta: (v) => (ehObj(v) && ehLista(v.etapas) && v.etapas.every((e) => typeof e.etapa === 'string' && typeof e.status === 'string') && ehLista(v.itens) && ehLista(v.mercados) && (v.chegando === undefined || ehLista(v.chegando)) ? null : 'cesta sem etapas/itens/mercados'),
   acompanhamentos: (v) => (ehLista(v) && v.every((a) => ehObj(a) && typeof a.assunto === 'string' && typeof a.estado === 'string') ? null : 'acompanhamento sem assunto/estado'),
   cruzamentos: (v) => (ehLista(v) && v.every((c) => ehObj(c) && typeof c.tipo === 'string' && typeof c.titulo === 'string' && typeof c.porque === 'string') ? null : 'cruzamento sem tipo/título/motivo'),
   pendencias: (v) => (ehLista(v) && v.every((g) => ehObj(g) && typeof g.faixa === 'string' && ehLista(g.itens) && g.itens.every((i) => typeof i.titulo === 'string')) ? null : 'grupos de pendência inválidos'),
@@ -71,4 +73,4 @@ function conferir(nome, valor) {
   try { return c(valor); } catch (e) { return 'contrato falhou: ' + e.message; }
 }
 
-module.exports = { CONTRATOS, conferir };
+module.exports = { CONTRATOS, conferir, VERSAO };

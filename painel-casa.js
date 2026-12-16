@@ -61,6 +61,9 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
           tipos: av && av.tipos ? av.tipos().map((t) => ({ chave: t.chave, ligado: t.ligado })) : [],
           conversa: cb && cb.metadados ? cb.metadados() : null,
           acompanhamentos: pr.proatividade ? pr.proatividade.listar() : [],
+          // R32: as consultas do balcão e a saúde das fontes, da mesma persistência que o WhatsApp usa
+          consultas: (estado.assistenteConsultas || []).slice(-15).reverse(),
+          saudeFontes: estado.assistenteSaudeFontes || {},
           ia: pr.consumo ? pr.consumo() : null,
           config: estado.assistenteCfg || {},
         };

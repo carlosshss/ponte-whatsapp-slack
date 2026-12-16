@@ -626,7 +626,11 @@ Limitações que continuam:
   é `pendente` (falhou agora) ou `sem_fonte` (integração desligada), dito ao dono, e ativa sozinho com
   aviso único. "Para de acompanhar ele" usa o último citado (`proatividade.mencionar`). Ver
   `tarefas/T-0266.md`.
+- **R32 (Casa e painel)**: a cesta usa `compras.itensACaminho()` e `consumo-previsao.prever()` (os
+  mesmos da aba Casa), separa o que está chegando e não mistura variantes (moído × solúvel). A
+  central mostra consultas recentes e saúde das fontes (`estado.assistenteConsultas` /
+  `assistenteSaudeFontes`, só metadados). `contratos-fontes.VERSAO`. Ver `tarefas/T-0267.md`.
 
-Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`, `teste-r26-matriz.js`, `teste-r27-regressoes.js`, `teste-r28-memoria.js`, `teste-r29-financas.js`, `teste-r30-complexos.js`, `teste-r31-acompanhamentos.js`.
+Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`, `teste-r26-matriz.js`, `teste-r27-regressoes.js`, `teste-r28-memoria.js`, `teste-r29-financas.js`, `teste-r30-complexos.js`, `teste-r31-acompanhamentos.js`, `teste-r32-casa-painel.js`.
 Fora do Termux, rode a suíte com `TZ=America/Sao_Paulo` (os testes antigos da proatividade usam o
 horário local).

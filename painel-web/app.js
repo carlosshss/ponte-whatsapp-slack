@@ -1303,6 +1303,8 @@ function precosDaListaDeCompras(itens) {
         i.historico.map((h) => el('li', {}, diaMes(h.dia) + ' · ' + reais(h.preco))))) : null))));
 }
 
+const horaSP = (em) => (em ? new Date(em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
+
 /** T-0245/R14 — central de controle do assistente: estado real, IA, memória, notificações e
  *  acompanhamentos. Só metadados e ações reais; conteúdo de conversa nunca aparece. */
 function assistenteDaCasa(a) {
@@ -1332,9 +1334,22 @@ function assistenteDaCasa(a) {
     el('h3', { class: 'casa-titulo' }, 'Acompanhamentos', el('span', { class: 'suave' }, (s.acompanhamentos || []).length)),
     (s.acompanhamentos || []).length
       ? el('div', { class: 'lista' }, s.acompanhamentos.map((x) => el('article', { class: 'item' }, el('strong', {}, x.assunto),
-        el('p', { class: 'suave' }, x.estado + (x.prazo ? ' · prazo ' + new Date(x.prazo).toLocaleDateString('pt-BR') : '')),
-        botao('Encerrar', { acao: 'acompanhamentoEncerrar', id: x.id }))))
+        // R32: o mesmo estado que o balcão diz (pendente/sem fonte/ativo…), última leitura e próximo ciclo
+        el('p', { class: 'suave' }, ({ pendente: 'ainda não ativo', sem_fonte: 'sem fonte', indisponivel: 'fonte fora do ar' }[x.estado] || x.estado) + (x.motivo ? ' (' + x.motivo + ')' : '')
+          + (x.ultimaVerificacao ? ' · última leitura ' + horaSP(x.ultimaVerificacao.em) : '') + (x.proximaEm ? ' · próxima ' + horaSP(x.proximaEm) : '') + (x.novidade ? ' · ' + x.novidade : '')),
+        el('div', { class: 'acao-secao' }, x.estado === 'pausado' ? botao('Retomar', { acao: 'acompanhamentoRetomar', id: x.id }) : botao('Pausar', { acao: 'acompanhamentoPausar', id: x.id }),
+          botao('Encerrar', { acao: 'acompanhamentoEncerrar', id: x.id })))))
       : el('p', { class: 'suave' }, 'Nenhum assunto em acompanhamento. Por mensagem: *acompanha X*.'),
+    el('h3', { class: 'casa-titulo' }, 'Saúde das fontes'),
+    Object.keys(s.saudeFontes || {}).length
+      ? el('ul', { class: 'casa-fontes' }, Object.entries(s.saudeFontes).map(([n, f]) => el('li', {}, (['ok', 'vazio'].includes(f.estado) ? '🟢 ' : '🔴 ') + n + ': ' + f.estado.replace('_', ' ')
+        + (f.ms != null ? ' · ' + f.ms + ' ms' : '') + ' · ' + horaSP(f.em) + (f.motivo ? ' · ' + f.motivo : '') + (f.falhasSeguidas > 1 ? ' · ' + f.falhasSeguidas + ' falhas seguidas' : ''))))
+      : el('p', { class: 'suave' }, 'Nenhuma consulta feita ainda.'),
+    el('h3', { class: 'casa-titulo' }, 'Consultas recentes', el('span', { class: 'suave' }, (s.consultas || []).length)),
+    (s.consultas || []).length
+      ? el('ul', { class: 'casa-fontes' }, s.consultas.map((c) => el('li', {}, horaSP(c.em) + ' · ' + (c.fontes || []).join(', ') + (c.periodo ? ' · ' + c.periodo : '') + ' · via ' + c.via + ' · ' + c.ms + ' ms'
+        + (Object.values(c.estados || {}).some((e) => !['ok', 'vazio'].includes(e)) ? ' · ⚠️ ' + Object.entries(c.estados).filter(([, e]) => !['ok', 'vazio'].includes(e)).map(([n, e]) => n + ' ' + e).join(', ') : ''))))
+      : el('p', { class: 'suave' }, 'Sem consultas registradas.'),
     el('h3', { class: 'casa-titulo' }, 'Notificações'),
     el('p', { class: 'suave' }, (s.tipos || []).map((t) => (t.ligado ? '🔔 ' : '🔕 ') + t.chave).join(' · ') || 'sem tipos'),
     el('div', { class: 'acao-secao' }, botao('Desligar todos os avisos', { acao: 'avisosDesligar' }), botao('Ligar todos os avisos', { acao: 'avisosLigar' })));
