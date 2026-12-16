@@ -52,7 +52,7 @@ function migrarCentavos1512(P, log = () => {}) {
   return true;
 }
 
-function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, aCaminho = () => [], log = () => {}, agora = Date.now }) {
+function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, buscarNosApps = null, aCaminho = () => [], log = () => {}, agora = Date.now }) {
   const P = (estado.precosEstoque = estado.precosEstoque || {});
   P.itens = P.itens || {};
   migrarCentavos1512(P, log) && salvarEstado();
@@ -75,6 +75,11 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
     const k = norm(alvo.nome), r = (P.itens[k] = P.itens[k] || { hist: [] });
     r.nome = alvo.nome; r.tentou = t; rodando = true;
     try {
+      if (buscarNosApps) {
+        const resultado = await buscarNosApps(alvo);
+        sinal?.throwIfAborted();
+        return registrar(alvo, resultado, t);
+      }
       const a = await buscar([alvo.nome, alvo.marca].filter(Boolean).join(' '));
       sinal?.throwIfAborted();
       if (a && a.motivo) {
@@ -103,6 +108,35 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
       log('! preços do estoque: ' + r.erro);
       return r;
     } finally { rodando = false; salvarEstado(); }
+  }
+
+  function registrar(item, resultado, t = agora()) {
+    const k = norm(item.nome), r = (P.itens[k] = P.itens[k] || { hist: [] });
+    r.nome = item.nome; r.tentou = t;
+    const p = resultado?.melhor;
+    if (!p && !resultado?.responderam) {
+      r.erro = resultado?.falharam?.join('. ') || 'Os apps das lojas não responderam';
+      r.proxima = t + 6 * HORA;
+      salvarEstado();
+      return r;
+    }
+    delete r.erro;
+    r.proxima = t + 22 * HORA;
+    if (!p) {
+      r.semOferta = true;
+      delete r.atual;
+    } else {
+      delete r.semOferta;
+      r.atual = { titulo: p.produto, preco: p.preco, frete: p.frete ?? null, loja: p.loja, em: t, kit: !!p.kit };
+      if (!p.kit) {
+        const d = dia(new Date(t));
+        r.hist = (r.hist || []).filter((x) => x.dia !== d && t - x.em < 365 * DIA);
+        r.hist.push({ dia: d, em: t, preco: p.preco, frete: p.frete ?? null, titulo: p.produto });
+        r.hist = r.hist.slice(-400);
+      }
+    }
+    salvarEstado();
+    return r;
   }
 
   /**
@@ -139,7 +173,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
       const v = r.atual.kit ? { texto: '📦 só achei kit, confira a quantidade' } : avaliar(r);
       return `• *${maiuscula(i.nome)}*: ${brl(r.atual.preco)}${freteTexto(r.atual)} ${v ? v.texto : ''}`.trim();
     }
-    if (r.semOferta) return `• *${maiuscula(i.nome)}*: não achei na Amazon`;
+    if (r.semOferta) return `• *${maiuscula(i.nome)}*: não achei ${buscarNosApps ? 'nos apps das lojas' : 'na Amazon'}`;
     return `• *${maiuscula(i.nome)}*: a busca falhou, tento de novo`;
   }
 
@@ -156,7 +190,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
     const comPreco = cotados.length;
     const l = [];
     if (comprar.length) {
-      l.push(`🛒 *Lista de compras* (${comprar.length} ${comprar.length === 1 ? 'item' : 'itens'}, preços da Amazon)`);
+      l.push(`🛒 *Lista de compras* (${comprar.length} ${comprar.length === 1 ? 'item' : 'itens'}, preços ${buscarNosApps ? 'dos apps das lojas' : 'da Amazon'})`);
       for (const i of comprar) l.push(linhaAmazon(i) + sugestao(i) + (caminho.has(norm(i.nome)) ? (qtd(i) ? ' — a caminho, conferir quantidade e prazo' : ' — já comprado, a caminho') : '') + (prev.get(norm(i.nome)) && prev.get(norm(i.nome)).estimativaDisponivel ? ' — deve durar ~' + prev.get(norm(i.nome)).duracaoDias + ' dias' : ''));
       if (comPreco) l.push('', `Estimativa do que já tem preço (${comPreco} de ${comprar.length}): *${brl(estimado)}*. Sem frete.`);
     } else l.push('🛒 Nada faltando na lista agora.');
@@ -248,14 +282,14 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
 
   const painel = () => listar().map((i) => {
     const r = P.itens[norm(i.nome)] || {}, v = r.atual && !r.atual.kit ? avaliar(r) : null;
-    return { nome: i.nome, estado: i.estado || '', preco: r.atual?.preco ?? null, frete: r.atual?.frete ?? null, titulo: r.atual?.titulo || '',
+    return { nome: i.nome, estado: i.estado || '', preco: r.atual?.preco ?? null, frete: r.atual?.frete ?? null, titulo: r.atual?.titulo || '', loja: r.atual?.loja || null,
       link: /^https:\/\/(www\.)?amazon\.com\.br\//i.test(r.atual?.url || '') ? r.atual.url : '', quando: r.atual?.em || r.tentou || 0, kit: !!r.atual?.kit,
-      situacao: r.atual ? (v ? v.texto : '📦 só achei kit, confira a quantidade') : r.semOferta ? 'Não achei na Amazon.' : r.erro ? 'A busca falhou. Tento de novo mais tarde.' : 'Ainda não pesquisei.',
+      situacao: r.atual ? (v ? v.texto : '📦 só achei kit, confira a quantidade') : r.semOferta ? (buscarNosApps ? 'Não achei nos apps das lojas.' : 'Não achei na Amazon.') : r.erro ? 'A busca falhou. Tento de novo mais tarde.' : 'Ainda não pesquisei.',
       dado: r.atual ? 'lido' : r.semOferta ? 'inexistente' : r.erro ? 'indisponivel' : 'nao_pesquisado', erro: r.erro || null,
       tom: v?.tom || '', historico: (r.hist || []).slice(-15).reverse().map((x) => ({ dia: x.dia, preco: x.preco, titulo: x.titulo })) };
   });
 
-  return { tique, atualizarAgora, textoLista, textoLocal, previsao, planoMensal, textoPlanoMensal, painel, texto: (local) => (local ? textoLocal() : textoLista()) };
+  return { tique, registrar, atualizarAgora, textoLista, textoLocal, previsao, planoMensal, textoPlanoMensal, painel, texto: (local) => (local ? textoLocal() : textoLista()) };
 }
 
 module.exports = { migrarCentavos1512, criarPrecosEstoque, avaliar };

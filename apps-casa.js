@@ -256,7 +256,8 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     } });
   }
   function jobItem(item, lojas, dono, lote) {
-    const termo = [item.nome, item.marca && !chaveProduto(item.nome).includes(chaveProduto(item.marca)) ? item.marca : ''].filter(Boolean).join(' ');
+    const nomeComMedida = item.qtd && item.un && !M.lerMedida(item.nome).base && !/^un$/i.test(item.un) ? item.nome + ' ' + item.qtd + ' ' + item.un : item.nome;
+    const termo = [nomeComMedida, item.marca && !chaveProduto(item.nome).includes(chaveProduto(item.marca)) ? item.marca : ''].filter(Boolean).join(' ');
     return pedir({ chave: `item:${chaveProduto(termo)}:${lojas.join('+')}`, dono, rotulo: `Procurando ${item.nome} nos apps…`, rodar: async () => {
       const respostas = [];
       const todas = async () => {
@@ -269,7 +270,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       for (const loja of lojas) if (!respostas.some((r) => r.loja === loja)) respostas.push({ loja, produtos: [], codigo: 'celular', motivo: L.fraseDoMotivo(loja, 'celular') });
       for (const r of respostas) anotarApp(r.loja, r, lote.id);
       const produtos = respostas.flatMap((r) => r.produtos);
-      const melhor = melhorPara(item.nome, produtos);
+      const melhor = melhorPara(nomeComMedida, produtos);
       const falharam = respostas.filter((r) => r.codigo && r.codigo !== 'semProduto').map((r) => r.codigo === 'celular' ? L.NOMES[r.loja].nome + ': ' + L.fraseDoMotivo(r.loja, 'celular') : (r.motivo || L.fraseDoMotivo(r.loja, r.codigo)));
       const resultado = { termo: item.nome, melhor, falharam, responderam: respostas.filter((r) => !r.codigo || r.codigo === 'semProduto').length };
       resultado.achados = avaliar(produtos);
@@ -342,6 +343,10 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     return { ok: true, mensagem: ocupado ? 'Na fila. Começo assim que terminar a leitura de agora.' : 'Começando a leitura dos apps.', fim: lote.fim };
   }
 
+  function buscarItem(item, { dono = true } = {}) {
+    return jobItem(item, LOJAS, dono, { id: 'item:' + agora() }).promessa;
+  }
+
   /** Procura termos nos três apps de loja e devolve o texto da resposta. Sempre na frente do automático. */
   async function procurar(termos) {
     const lote = { id: 'procura:' + agora() };
@@ -357,6 +362,19 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     });
     if (falhas.size) linhas.push('Não responderam: ' + [...falhas].join('. ') + '.');
     return linhas.join('\n');
+  }
+
+  function comando(texto) {
+    const original = String(texto || '').trim().replace(/[?.!]+$/, '');
+    const normal = original.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    const atualiza = normal.match(/^atualiz[ae] (?:os |as )?(precos|mercados|lojas)$/);
+    if (atualiza) return atualizar(atualiza[1] === 'precos' ? 'tudo' : atualiza[1]).mensagem;
+    if (/^pesquis[ae] a lista (?:do mercado|de compras)$/.test(normal)) {
+      const nomes = listar().filter((i) => ['acabou', 'acabando', 'pouco'].includes(i.estado)).map((i) => i.nome);
+      return nomes.length ? procurar(nomes) : 'Não há itens para repor na lista.';
+    }
+    const pedido = original.match(/^(?:procur[ae]|pesquis[ae]|quanto est[aá]|acha promo[cç][aã]o d[eo])\s+(.+)$/i);
+    return pedido ? procurar([pedido[1]]) : null;
   }
 
   function horarios() {
@@ -410,10 +428,10 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
   }
   /** Apps que pediram algo que só o dono resolve, para o aviso de saúde. */
   function problemas() {
-    return Object.values(A.apps).map((a) => a.motivo).filter((m) => m && /pediu|aviso do celular|bloqueada/.test(m));
+    return Object.entries(A.apps).flatMap(([id, a]) => a.motivo && L.NOMES[id] ? [{ app: L.NOMES[id].nome, motivo: a.motivo }] : []);
   }
 
-  return { atualizar, procurar, tique, painel, problemas, configurar, horarios, itens, avaliar, avisarAchados, ocioso: () => !atual && !fila.length };
+  return { atualizar, procurar, buscarItem, comando, tique, painel, problemas, configurar, horarios, itens, avaliar, avisarAchados, ocioso: () => !atual && !fila.length };
 }
 
 module.exports = { criarAppsCasa, casaProduto, melhorPara, lerHorarios, linhaDoMelhor, PADRAO };

@@ -135,7 +135,7 @@ function ofertasParaCasa(estado, estoque = [], agora = Date.now()) {
   const O = estado.ofertasMercado || {};
   const baixos = estoqueBaixo(estoque);
   const hoje = dia(new Date(agora));
-  const recentes = (O.hist || []).filter((o) => o && Number.isFinite(o.preco) && o.preco > 0 && o.quando <= agora
+  const recentes = (O.hist || []).filter((o) => o && (!O.somenteApps || o.origem === 'app') && Number.isFinite(o.preco) && o.preco > 0 && o.quando <= agora
     && (o.validade ? dentroDaValidade(o, hoje) : o.quando >= agora - JANELA_SEM_DATA_MS))
     .sort((a, b) => Number(!!b.validade) - Number(!!a.validade) || b.quando - a.quando);
   // Preço usual de cada produto (mediana do histórico do mercado): oferta bem abaixo vira promoção.
@@ -160,12 +160,12 @@ function ofertasParaCasa(estado, estoque = [], agora = Date.now()) {
     // Oferta antiga (sem medida guardada) ganha o preço por unidade aqui: o tamanho está no nome do produto.
     const med = precoUnitario(o.produto, o.preco);
     const usual = medianaDe(o.produto);
-    ofertas.push({ loja: o.loja, produto: o.produto, preco: o.preco, qtd: o.qtd ?? med.qtd, un: o.un ?? med.un, unitario: o.unitario ?? med.unitario, quando: o.quando, inicio: o.inicio, validade: o.validade, semValidade: !o.validade, origem: o.origem === 'encarte' || o.grupo === 'link' ? 'Encarte' : 'WhatsApp', promocao: usual !== null && o.preco <= usual * 0.85, usual,
+    ofertas.push({ loja: o.loja, produto: o.produto, preco: o.preco, qtd: o.qtd ?? med.qtd, un: o.un ?? med.un, unitario: o.unitario ?? med.unitario, quando: o.quando, inicio: o.inicio, validade: o.validade, semValidade: !o.validade, origem: o.origem === 'app' ? 'app do ' + o.loja.replace(' Atacadista', o.loja === 'Fort Atacadista' ? '' : ' Atacadista') : o.origem === 'encarte' || o.grupo === 'link' ? 'Encarte' : 'WhatsApp', promocao: usual !== null && o.preco <= usual * 0.85, usual,
       itens: baixos.filter((e) => encaixaOferta(o.produto, e.nome)).map((e) => e.nome) });
   }
   ofertas.sort((a, b) => Number(!!b.itens.length) - Number(!!a.itens.length) || b.quando - a.quando);
   const fontes = new Map();
-  for (const g of Object.values(O.grupos || {})) if (g?.loja) fontes.set(g.loja, Math.max(fontes.get(g.loja) || 0, Number(g.ultimo) || 0));
+  for (const g of Object.values(O.somenteApps ? {} : O.grupos || {})) if (g?.loja) fontes.set(g.loja, Math.max(fontes.get(g.loja) || 0, Number(g.ultimo) || 0));
   for (const o of ofertas) fontes.set(o.loja, Math.max(fontes.get(o.loja) || 0, o.quando));
   return { ofertas: ofertas.slice(0, 120), fontes: [...fontes].map(([loja, ultima]) => ({ loja, ultima })), ultimaLeitura: O.ultimaLeitura || 0 };
 }
@@ -332,13 +332,15 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
   }
 
   /** Ofertas lidas de um link/encarte (ex.: Fort): entram no mesmo histórico e geram alerta. */
-  function registrarLote(loja, lista, origem = 'link') {
-    const quando = Date.now(), conhecidos = new Set(O.hist.slice(-4000).filter(Boolean).map(chaveOferta));
+  function registrarLote(loja, lista, origem = 'link', { app = false } = {}) {
+    const quando = Date.now();
+    const tipo = app ? 'app' : 'encarte';
+    const conhecidos = new Set(O.hist.slice(-4000).filter((o) => o && (o.origem === 'app') === app).map(chaveOferta));
     const novos = [];
     for (const o of lista || []) {
       const preco = Number(o?.preco), produto = String(o?.produto || '').trim();
       if (!produto || !Number.isFinite(preco) || preco <= 0) continue;
-      const oferta = { loja, produto: produto.slice(0, 70), preco, grupo: origem, quando, origem: 'encarte', ...(o.validade ? { inicio: o.inicio, validade: o.validade } : {}), ...(o.encarteId ? { encarteId: o.encarteId } : {}) };
+      const oferta = { loja, produto: produto.slice(0, 70), preco, grupo: origem, quando, origem: tipo, ...(app && o.exclusiva ? { exclusiva: true } : {}), ...(o.validade ? { inicio: o.inicio, validade: o.validade } : {}), ...(o.encarteId ? { encarteId: o.encarteId } : {}) };
       const chave = chaveOferta(oferta);
       if (conhecidos.has(chave)) continue;
       conhecidos.add(chave);
@@ -348,6 +350,11 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
     O.hist = [...O.hist, ...novos].slice(-4000);
     salvarEstado();
     return novos.length;
+  }
+
+  function registrarDoApp(id, itens) {
+    const fonte = require('./marketplaces/apps-leitores').NOMES[id];
+    return fonte?.mercado ? registrarLote(fonte.loja, itens, id, { app: true }) : 0;
   }
 
   /** Grupo de mercado pelo nome do grupo ou pelo nome da comunidade a que ele pertence. */
@@ -368,7 +375,7 @@ function criarOfertas({ base = __dirname, cfg = {}, estado, salvarEstado = () =>
     }
     return { novos, lojas };
   }
-  return { tique, comando, historico, lista, extrairOfertas, ehMercado, lojaDoContato, contatosDeMercado, aprenderContato, lerDosApps, lerOcr, registrarLote };
+  return { tique, comando, historico, lista, extrairOfertas, ehMercado, lojaDoContato, contatosDeMercado, aprenderContato, lerDosApps, lerOcr, registrarLote, registrarDoApp };
 }
 
 /**

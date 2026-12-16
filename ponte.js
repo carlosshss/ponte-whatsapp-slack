@@ -417,6 +417,8 @@ async function comandoGrupoReal(t, bruto, origemPesquisa = null) {
   if (doEmail) return doEmail;
   const consultaPeriodo = consultaWhatsApp(orig, origemPesquisa);
   if (consultaPeriodo) return consultaPeriodo;
+  const dosApps = appsCasa?.comando(orig);
+  if (dosApps) return await dosApps;
   const compraViva = compras ? compras.comandoAoVivo(t, bruto, origemPesquisa) : null;
   if (compraViva) return await compraViva;
   // frase do dia a dia ("quanto gastei esse mês?", "como estão as melhorias?") vira o comando de verdade (intencoes.js)
@@ -445,7 +447,7 @@ async function comandoGrupoReal(t, bruto, origemPesquisa = null) {
     || (compras ? compras.comando(suave, bruto, origemPesquisa) : null)
     || (extras ? await extras.comando(suave, bruto) : null)
     || (ofertas ? await ofertas.comando(t) : null)
-    || (t === 'encarte fort' && lerFort ? (lerFort(), '🛒 Lendo o encarte do Fort pelo link (print + OCR). Aviso quando terminar.') : null)
+    || (t === 'encarte fort' && appsCasa ? appsCasa.atualizar('fort').mensagem : null)
     || (bemestar ? await bemestar.comando(suave, bruto) : null)
     || (mercado ? await mercado.comando(suave, bruto) : null)
     || (grupos ? await grupos.comando(t) : null)
@@ -526,6 +528,7 @@ function claudeFundo(modelo, entrada, sistema, op) {
 // No escopo do módulo de propósito (15/12): o endpoint /ofertas-historico e os avisos dos
 // mercados (aoGrupo/aoDireto) usam a mesma função.
 async function gravarOfertaDeMercado(msg, nome) {
+  if (appsCasa) return;
   try {
     let texto = String(msg.body || '');
     let periodo = require('./ofertas').periodoOfertas(texto);
@@ -571,6 +574,7 @@ const historicoContatos = new Map();
  * para atualizar as ofertas e depois seguir o fluxo normal.
  */
 async function atualizarOfertasDoHistorico(contatos) {
+  if (appsCasa) return { ok: false, motivo: 'As ofertas agora vêm dos apps dos mercados.', lidas: 0 };
   const r = await avisos.historicoDe(contatos);
   let lidas = 0;
   for (const x of r.mensagens || []) { const loja = ofertas.lojaDoContato(x.m); if (loja) { await gravarOfertaDeMercado(x.msg, loja); lidas++; } }
@@ -1083,7 +1087,6 @@ let email = null;
 let google = null, financas = null, caixa = null; // integrações com chave (ligam quando você preencher segredos.json)
 let grupos = null; // resumo de grupos e menções
 let ofertas = null; // ofertas de mercado nos grupos (Fort, Brasil, Catarinão...)
-let lerFort = null; // leitor do link do encarte do Fort (Chromium + OCR)
 let extras = null; // histórico, gastos, estoque, vigias
 let contas = null; // contas de casa (entradas, despesas fixas, vencimentos)
 let equipamentos = null; // equipamentos da casa, garantias e manutenções (T-0235 R11)
@@ -1096,6 +1099,7 @@ let compromissos = null; // agenda, prazos, aniversários
 
 let mercado = null;     // foto de produto + preço
 let precosEstoque = null;
+let appsCasa = null;
 let compras = null;
 let bemestar = null;    // calorias e água
 let avisos = null;      // segundo número só de avisos
@@ -1995,7 +1999,7 @@ async function iniciarSlack() {
     agendamento: (texto, origem) => compromissos?.agendamento(texto, origem),
     lembreteNatural: (texto) => compromissos?.lembreteNatural(texto),
     comandoCompras: (texto, origem) => compras?.comando(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), texto, origem),
-    comandoComprasAoVivo: (texto, origem) => compras?.comandoAoVivo(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), texto, origem),
+    comandoComprasAoVivo: (texto, origem) => appsCasa?.comando(texto) ?? compras?.comandoAoVivo(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), texto, origem),
     melhoriasAbertas: () => (melhorias ? melhorias.abertas() : []),
     aoVotarNoGrupo: async (opcao, perguntarNoGrupo, {revisaoId = null} = {}) => {
       if (revisaoId) return melhorias ? melhorias.tocar(opcao, {revisaoId}) : null;
@@ -2051,6 +2055,7 @@ async function iniciarSlack() {
     // Grupos de mercado no número de avisos (Fort, Brasil, Catarinão): grava o texto no mesmo
     // arquivo que o grupos.js usa, e o ofertas.js lê dali. Sem isso, grupo era ignorado.
     aoGrupo: async (msg, m, ctx) => {
+      if (appsCasa) return;
       try {
         const origem = ofertas && [ctx?.comunidade, ctx?.nome].find((nome) => nome && ofertas.ehMercado(nome));
         if (origem) await gravarOfertaDeMercado(msg, origem);
@@ -2058,6 +2063,7 @@ async function iniciarSlack() {
     },
     // Contato de mercado (ex.: Brasil Atacadista) manda oferta direto no número de avisos.
     aoDireto: async (msg, m, ctx) => {
+      if (appsCasa) return;
       try {
         const nome = ofertas && (ofertas.lojaDoContato(m) || [m.verifiedBizName, m.pushName].map((s) => String(s || '').trim()).find((s) => s && ofertas.ehMercado(s)));
         if (nome) {
@@ -2410,10 +2416,8 @@ async function iniciarSlack() {
     estado, salvarEstado, log, opcaoChat,
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), enviar: (texto) => avisarIntegracao(texto, 'mercado'),
     adicionarGasto: (v, c, d, e) => extras.adicionarGasto(v, c, d, e), aoComprar: (nomes) => extras.comprou(nomes),
-    claude: claudeFundo,
+    claude: claudeFundo, buscarNosApps: (item) => appsCasa?.buscarItem(item),
   });
-  rotinas.incluir('mercado', { nome: 'Preços online', intervalo: 30 * 60000, executar: () => mercado.tique() });
-  rotinas.incluir('precos-estoque', { nome: 'Preços da lista de compras', intervalo: 10 * 60000, executar: () => precosEstoque?.tique() });
   // T-0232/R7: proatividade com freio — detectores (alertas-proativos) passam por janela do dono,
   // teto diário por categoria, dedupe e enquete de descarte; follow-ups não repetem pergunta.
   proatividade = require('./proatividade').criarProatividade({ estado, salvarEstado, cfg, log,
@@ -2540,14 +2544,15 @@ async function iniciarSlack() {
   if (arquivosDePedidos) rotinas.incluir('limpeza-leituras', {
     nome: 'Expiração de leituras privadas', intervalo: 3600000, atraso: 15000, executar: () => arquivosDePedidos.limparVencidos(),
   });
-  precosEstoque = require('./precos-estoque').criarPrecosEstoque({ estado, salvarEstado, log, listar: () => extras.listaEstoque(), buscar: (termo) => compras.amazonPrecos(termo), aCaminho: () => compras.itensACaminho() });
+  const appsCelular = require('./marketplaces/apps-celular').criarAppsCelular({ log });
+  precosEstoque = require('./precos-estoque').criarPrecosEstoque({ estado, salvarEstado, log, listar: () => extras.listaEstoque(), buscarNosApps: (item) => appsCasa?.buscarItem(item), aCaminho: () => compras.itensACaminho() });
   extras.definirListaDeCompras((local) => precosEstoque.texto(local));
   compras = require('./compras').criarCompras({ base: BASE, estado, salvarEstado, extras, mercado, contas, google,
     enquete: (t, o, opts) => (avisos && avisos.pronto() ? avisos.enquete(t, o, null, opts || {}) : Promise.resolve(false)),
     avisar: (origem, texto) => avisos?.entregarPesquisaDireta(origem, texto) ?? false,
     sessaoLoja: (loja) => { try { return require('./marketplaces/sessao').situacao(BASE, loja); } catch { return null; } },
     // APPS do celular (Shopee/ML): fonte que funciona onde o navegador é bloqueado. Só leitura.
-    appsCelular: require('./marketplaces/apps-celular').criarAppsCelular({ log }) });
+    appsCelular });
   casaAssistente = require('./casa-assistente').criarCasaAssistente({ estado, salvarEstado, extras, compras, precosEstoque, mercado, contas, equipamentos });
   // T-0235 R31: automação da Casa no modelo comum (trava, retomada, eventos idempotentes e
   // digest). Aditivo e com opt-in dos avisos, como as demais rotinas da casa.
@@ -2674,7 +2679,7 @@ async function iniciarSlack() {
       base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista: () => (melhorias ? melhorias.lista() : []),
       aoMelhoria: (acao, id, texto) => (melhorias ? melhorias.peloPainel(acao, id, texto) : null),
       aoReiniciar: () => { log('Reinício pedido no painel'); return reiniciarSeguro('pedido no painel', (t) => agente.avisarNoGrupo(t)); },
-      casa: require('./painel-casa').criarPainelCasa({ precosDaLista: () => (precosEstoque ? precosEstoque.painel() : []), aCaminho: () => (compras ? compras.itensACaminho() : []), conversaBalcao: () => (agente && agente.conversaBalcao ? agente.conversaBalcao : null), avisosDoBalc: () => avisos, assistenteDoBalc: () => ({ proatividade, consumo: agente && agente.consumoIa }),
+      casa: require('./painel-casa').criarPainelCasa({ appsCasa: () => appsCasa, precosDaLista: () => (precosEstoque ? precosEstoque.painel() : []), aCaminho: () => (compras ? compras.itensACaminho() : []), conversaBalcao: () => (agente && agente.conversaBalcao ? agente.conversaBalcao : null), avisosDoBalc: () => avisos, assistenteDoBalc: () => ({ proatividade, consumo: agente && agente.consumoIa }),
         estado, salvarEstado, extras, mercado, contas, banco, financas, busca, equipamentos,
         mostrarGastosParecidos: () => opcaoChat('gastosParecidos'),
         mostrarAlertasProativos: () => opcaoChat('alertasProativos'),
@@ -2723,27 +2728,12 @@ async function iniciarSlack() {
     avisar: (texto) => avisar(texto, 'mercado'),
     gruposAvisos: () => (avisos && avisos.grupos ? avisos.grupos() : []),
   });
-  rotinas.incluir('ofertas', { nome: 'Ofertas', intervalo: 600000, disponivel: () => waPronto, executar: () => ofertas.tique() });
-  rotinas.incluir('ofertas-apps', { nome: 'Ofertas dos apps de mercado', intervalo: 6 * 3600000, atraso: 20 * 60000,
-    executar: () => ofertas.lerDosApps(require('./marketplaces/apps-celular').criarAppsCelular({ log })) });
-  setTimeout(() => { if (waPronto) ofertas.tique().catch(() => {}); }, 120000);
-  // Fort: o encarte é link (não tem grupo). Abre no Chromium, tira print e o OCR lê os preços.
-  lerFort = async () => {
-    try {
-      const hoje = saude.dia(new Date());
-      const lidos = [...new Set((estado.ofertasMercado?.hist || []).filter((o) => o.loja === 'Fort Atacadista' && o.encarteId && o.validade && o.validade >= hoje).map((o) => o.encarteId))];
-      const r = await require('./fort').lerEncarte({ base: BASE, log, lidos });
-      const n = ofertas.registrarLote('Fort Atacadista', r.ofertas, 'link');
-      log(`fort: ${n} oferta(s) gravada(s) do link`);
-      const O = estado.ofertasMercado || {};
-      if (r.ids.length && !r.ofertas.length && (!O.fortAviso || Date.now() - O.fortAviso > 7 * 86400000)) {
-        O.fortAviso = Date.now(); salvarEstado();
-        await avisar('🛒 Fort: abri o link do encarte, mas o folheto de hoje não abriu para leitura automática. Se quiser, manda o print ou o PDF do encarte aqui que eu leio por OCR.', 'mercado').catch(() => {});
-      }
-    } catch (e) { log(`! fort: ${e.message}`); }
-  };
-  setTimeout(() => { if (waPronto) lerFort(); }, 5 * 60000);
-  setInterval(() => { if (waPronto) lerFort(); }, 24 * 3600000);
+  appsCasa = require('./apps-casa').criarAppsCasa({ estado, salvarEstado, log, apps: appsCelular, ofertas,
+    precos: () => precosEstoque, listar: () => extras.listaEstoque(), interesses: () => mercado.listaPainel().filter((i) => i.origem !== 'link'),
+    compras: () => estado.mercadoProd?.compras || [], tetoDoDia: () => proatividade.tetoDe('relevante'),
+    avisar: (texto) => avisos?.pronto() ? avisos.enviar(texto, 'mercado', { privado: true, imediato: true, urgente: true }) : false,
+  });
+  rotinas.incluir('apps-casa', { nome: 'Ofertas e preços dos apps', intervalo: 60000, executar: () => appsCasa.tique() });
   empresas = require('./empresas').criarEmpresas({
     estado, salvarEstado, log, horasCobranca: cfg.cobrarRespostaHoras || 24,
     conversa: (apelido) => { const m = estado.missoes?.[apelido]; return m && m.ate > Date.now() ? m : null; },

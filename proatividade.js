@@ -315,7 +315,7 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
     return { ok: true, resumo: r.resumo || null, valor: Number.isFinite(Number(r.valor)) ? Number(r.valor) : null };
   }
 
-  return { alertar, assunto, tique, mencionar, acharComPronome, sugerir, registrarMudanca, listar, achar, registrarVerificador, verificadorPara, alterar, migrar, testar,
+  return { alertar, tetoDe, assunto, tique, mencionar, acharComPronome, sugerir, registrarMudanca, listar, achar, registrarVerificador, verificadorPara, alterar, migrar, testar,
     pausar: (t) => mudar(t, 'pausado'), retomar: (t) => mudar(t, 'ativo'), encerrar: (t) => mudar(t, 'encerrado'),
     desligar: (c) => { P.off[c] = true; salvarEstado(); } };
 }

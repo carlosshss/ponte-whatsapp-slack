@@ -28,7 +28,7 @@ const SIS_NOTA = `Você lê notas fiscais e cupons de compras (supermercado, pet
 {"loja":"nome","data":"dd/mm/aaaa ou null","total":0,"itens":[{"nome":"nome legível do produto","qtd":1,"un":"un|kg|g|L|ml","preco_total":0,"categoria":"mercado|gatos|carro|construção|saúde|combustível|casa e contas|outros","pacote_qtd":0,"pacote_un":"kg|g|L|ml|un"}]}
 "preco_total" é o valor pago pelo item (quantidade x preço). "categoria": mercado = alimentos, bebidas, limpeza e higiene; gatos = ração, areia e produtos de pet; carro = peças, óleo, pneus; construção = material de obra. "pacote_qtd"/"pacote_un" = o tamanho da embalagem se estiver no nome (ex.: ÓLEO SOYA 900ML → 900 e ml); senão 0. Não invente itens nem valores: o que não for legível, omita. "total" é o valor total da nota.`;
 
-function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async () => false, adicionarGasto = () => {}, aoComprar = () => {}, log = () => {}, opcaoChat = () => false, consultarPagina = buscarPagina }) {
+function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async () => false, adicionarGasto = () => {}, aoComprar = () => {}, log = () => {}, opcaoChat = () => false, consultarPagina = buscarPagina, buscarNosApps = null }) {
   const M = (estado.mercadoProd = estado.mercadoProd || {});
   M.itens = M.itens || []; M.seq = M.seq || 0; M.compras = M.compras || []; M.notas = M.notas || [];
   M.fotosPend = M.fotosPend || []; M.fotoSeq = M.fotoSeq || 0; M.fotosRespondidas = M.fotosRespondidas || [];
@@ -75,6 +75,22 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
   }
 
   async function buscar(item) {
+    if (buscarNosApps) {
+      const resultado = await buscarNosApps(item);
+      if (!resultado?.responderam && !resultado?.melhor) throw new Error('Os apps das lojas não responderam');
+      const p = resultado.melhor;
+      const ref = paraBase(item.qtd, item.un);
+      const m = p && require('./medida-preco').lerMedida(p.produto);
+      const q = m?.base === 'g' && ref.un === 'kg' || m?.base === 'ml' && ref.un === 'l' ? m.qtd / 1000
+        : ref.un === 'un' ? (m?.pacote || 1) : 0;
+      item.ultimoCheck = Date.now();
+      item.ofertas = p && q > 0 ? [{
+        loja: require('./marketplaces/apps-leitores').NOMES[p.loja]?.nome || p.loja,
+        titulo: p.produto, preco_total: p.preco, preco_unit: p.preco / q, quantidade_total: q, unidade: ref.un,
+        similar: Math.abs(q - ref.q) > 0.001, lojaApp: p.loja, obs: 'Preço lido no app', link: '',
+      }] : [];
+      return item.ofertas;
+    }
     const alvo = `${item.nome}${item.marca ? ` ${item.marca}` : ''} ${item.qtd} ${item.un}`;
     const r = lerJson(await claude('fundo', `Produto: ${alvo}. ${item.pago > 0 ? `Preço visto no mercado: ${brl(item.pago)} (${brl(item.pagoUnit)} por ${item.base}).` : 'Ele ainda não disse quanto paga.'} Ache ofertas online, inclusive em quantidade. Informe "preco_unit" SEMPRE em R$ por ${item.base} e "unidade":"${item.base}" (converta embalagens: ex. 900 ml = 0,9 L). O "link" deve ser a página do ANÚNCIO/produto, nunca página de busca ou lista.`, SIS_BUSCA, { ferramentas: 'WebSearch,WebFetch', timeoutMs: 6 * 60000 }));
     const vieram = (Array.isArray(r.ofertas) ? r.ofertas : []).filter(Boolean);
@@ -127,7 +143,7 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     const of = publicadas(i), validas = of.filter((o) => valida(i, o));
     return validas.find((o) => recente(o) && noAlvo(i, o)) || validas[0] || of[0];
   };
-  const motivo = (e) => { const t = String((e && e.message) || e); return (e && e.limiteUso) || /limit/i.test(t) ? 'o Claude chegou no limite de uso' : /authenticat|oauth|login/i.test(t) ? 'o Claude precisa de novo login' : /tempo|timeout|demor/i.test(t) ? 'a pesquisa demorou demais' : /JSON/i.test(t) ? 'a resposta veio incompleta' : 'deu um erro na pesquisa'; };
+  const motivo = (e) => { const t = String((e && e.message) || e); if (buscarNosApps) return 'os apps das lojas não responderam'; return (e && e.limiteUso) || /limit/i.test(t) ? 'o Claude chegou no limite de uso' : /authenticat|oauth|login/i.test(t) ? 'o Claude precisa de novo login' : /tempo|timeout|demor/i.test(t) ? 'a pesquisa demorou demais' : /JSON/i.test(t) ? 'a resposta veio incompleta' : 'deu um erro na pesquisa'; };
 
   function registrarPrecos(item, ofertas) {
     const corte = Date.now() - 90 * diaMs;
@@ -181,12 +197,12 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
         const of = await buscar(item);
         if (!M.itens.includes(item)) return [];
         b.sucesso = Date.now(); b.erro = ''; b.proxima = Date.now() + diaMs;
-        conferirLinks(item).catch((e) => log(`! conferir mercado ${item.id}: ${e.message}`));
+        if (!buscarNosApps) conferirLinks(item).catch((e) => log(`! conferir mercado ${item.id}: ${e.message}`));
         return of.sort((a, b) => Number(valida(item, b)) - Number(valida(item, a)) || a.preco_unit - b.preco_unit);
       } catch (e) {
         b.erro = motivo(e);
         b.proxima = e && e.limiteUso && Number(e.voltaEm) > Date.now() ? Number(e.voltaEm) : Date.now() + 4 * 3600000;
-        if (e?.limiteUso && item.ofertas?.length) conferirLinks(item).catch(() => {});
+        if (!buscarNosApps && e?.limiteUso && item.ofertas?.length) conferirLinks(item).catch(() => {});
         throw e;
       } finally {
         buscando.delete(item);

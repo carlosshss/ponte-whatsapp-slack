@@ -313,3 +313,64 @@ test('a tela do celular aceita uma leitura externa de cada vez, mesmo com chamad
   await Promise.all([primeiro, segundo]);
   assert.deepEqual(ordem, ['interno', 'primeiro', 'segundo']);
 });
+
+test('Casa enfileira os seis alvos do painel e não repete um toque duplo', async () => {
+  const chamadas = [];
+  const casa = criarAppsCasa({ estado: {}, apps: {
+    lerMercado: async (id) => (chamadas.push(id), semProdutos(id)),
+    promocoesDaLoja: async (id) => (chamadas.push(id), semProdutos(id)),
+  } });
+  const { acao } = require('./painel-casa').criarPainelCasa({ estado: {}, salvarEstado() {}, appsCasa: () => casa });
+  assert.equal((await acao({ acao: 'appsAtualizar', alvo: 'tudo' })).ok, true);
+  assert.match((await acao({ acao: 'appsAtualizar', alvo: 'tudo' })).texto, /Na fila/);
+  const fim = casa.atualizar('tudo').fim;
+  await fim;
+  assert.deepEqual(chamadas, ['fort', 'catarinao', 'brasilAtacadista', 'amazon', 'mercadoLivre', 'shopee']);
+  assert.equal((await acao({ acao: 'appsHorarios', grupo: 'lojas', horarios: '8, 13 e 19' })).ok, true);
+  assert.deepEqual(casa.horarios().lojas, ['08:00', '13:00', '19:00']);
+  assert.equal((await acao({ acao: 'appsAtualizar', alvo: 'outro' })).ok, false);
+});
+
+test('ofertas da Casa usam app sem apagar a mesma oferta antiga nem listar grupos', () => {
+  const { criarOfertas, ofertasParaCasa } = require('./ofertas');
+  const estado = { ofertasMercado: { hist: [], somenteApps: true, grupos: { g: { loja: 'Loja antiga', ultimo: Date.now() } } } };
+  const ofertas = criarOfertas({ estado });
+  const produto = { produto: 'Café fictício 500g', preco: 19 };
+  assert.equal(ofertas.registrarLote('Fort Atacadista', [produto]), 1);
+  assert.equal(ofertas.registrarDoApp('fort', [produto, produto]), 1);
+  assert.equal(estado.ofertasMercado.hist.length, 2);
+  const painel = ofertasParaCasa(estado);
+  assert.equal(painel.ofertas.length, 1);
+  assert.equal(painel.ofertas[0].origem, 'app do Fort');
+  assert.deepEqual(painel.fontes.map((f) => f.loja), ['Fort Atacadista']);
+});
+
+test('preço lido nos apps é guardado em reais e mantém seu histórico mesmo se uma loja falhar', async () => {
+  const estado = {}, item = { nome: 'Café 500g', estado: 'acabou' };
+  const pe = require('./precos-estoque').criarPrecosEstoque({
+    estado, listar: () => [item],
+    buscarNosApps: () => ({ melhor: { produto: 'Café 500g', preco: 19.9, loja: 'shopee', frete: null }, falharam: ['Amazon'], responderam: 2 }),
+  });
+  await pe.atualizarAgora();
+  const [r] = pe.painel();
+  assert.equal(r.preco, 19.9);
+  assert.equal(r.frete, null);
+  assert.equal(r.loja, 'shopee');
+  assert.equal(r.historico.length, 1);
+});
+
+test('aviso de preço compara a medida e avisa uma vez pelo mesmo produto e preço', async () => {
+  const avisos = [], item = 'Café 500g';
+  const casa = criarAppsCasa({
+    estado: {}, apps: {}, listar: () => [{ nome: item }],
+    compras: () => [{ nome: item, qtd: 1, total: 30 }],
+    avisar: async (texto) => (avisos.push(texto), true),
+  });
+  const p = (loja, produto, preco) => ({ loja, produto, preco });
+  assert.equal(casa.avaliar([p('fort', 'Café 500ml', 19)]).length, 0);
+  const achou = casa.avaliar([p('fort', item, 19), p('catarinao', item, 19)]);
+  assert.equal(await casa.avisarAchados(achou), 1);
+  assert.equal(await casa.avisarAchados(achou), 0);
+  assert.equal(avisos.length, 1);
+  assert.doesNotMatch(avisos[0], /\*/);
+});

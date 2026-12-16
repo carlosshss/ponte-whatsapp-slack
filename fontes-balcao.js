@@ -195,14 +195,14 @@ function criarFontes({ estado, ferramentasCasa = null, contas = () => null, extr
       }
       return { correios, lojas, apps, ...(motivoApps ? { motivoApps } : {}), nota: 'situação informada pela loja não é confirmação de recebimento' };
     },
-    // R27: respeita "atualiza" (relê na Amazon pelo precos-estoque) e o produto/variante pedido; cada item
+    // R27: respeita "atualiza" (relê nos apps das lojas pelo precos-estoque) e o produto/variante pedido; cada item
     // diz se o dado é atualizado, antigo, inexistente (não achado) ou indisponível (busca falhou)
     precos: async ({ atualizar = false, filtros = {}, ordenacao = null, sinal } = {}) => {
       const pe = precosEstoque();
       let releitura = null;
       if (atualizar) {
         if (pe && typeof pe.atualizarAgora === 'function') {
-          try { releitura = await comPrazo(pe.atualizarAgora({ produto: filtros.produto || null, max: 3, sinal: sinal ? AbortSignal.any([sinal, AbortSignal.timeout(120000)]) : AbortSignal.timeout(120000) }), 120000, 'a busca de preços não terminou em 2 min'); }
+          try { releitura = await comPrazo(pe.atualizarAgora({ produto: filtros.produto || null, max: 3, sinal: sinal ? AbortSignal.any([sinal, AbortSignal.timeout(480000)]) : AbortSignal.timeout(120000) }), 480000, 'a busca de preços não terminou em 8 min'); }
           catch (e) { releitura = { relidos: [], motivo: e.message }; log('! balcão: releitura de preços: ' + e.message); }
         } else releitura = { relidos: [], motivo: 'a busca de preços da Casa não está ligada' };
       }
@@ -220,7 +220,7 @@ function criarFontes({ estado, ferramentasCasa = null, contas = () => null, extr
       if (!pe && !ofertasLocais.length) return null;
       return { lista, ofertasLocais, ...(filtros.produto ? { produto: filtros.produto, achado: lista.length > 0 || ofertasLocais.length > 0 } : {}), ...(releitura ? { releitura } : {}),
         escopoReleitura: atualizar ? 'somente Amazon, até três produtos. Os folhetos locais são consultados sem atualização externa' : null,
-        nota: 'lista = preços da Amazon dos itens da Casa; ofertasLocais = folhetos dos mercados. "antigo" = lido há mais de 3 dias' };
+        nota: 'lista = preços dos itens da Casa; ofertasLocais = preços anunciados pelos mercados. "antigo" = lido há mais de 3 dias' };
     },
     // Gmail direto, só leitura, recebidos E enviados ("já foi o e-mail da Unifamma?"). Antes chamava
     // email.comando('emails'), que o módulo de escrever e-mail não responde: a fonte vinha sempre vazia.
