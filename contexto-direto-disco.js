@@ -3,9 +3,10 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),cryp
 const {cifrar,decifrar}=require('./cripto');
 // Fora do Git e dos arquivos de configuração sincronizados. Nunca grava texto puro.
 // Sem PONTE_SENHA, continua em RAM; não cria segredo nem reduz a proteção existente.
-function criarArmazenamento({pasta=path.join(os.homedir(),'.ponte-contexto'),senha=process.env.PONTE_SENHA}={}){
+// `nome` troca o arquivo (padrão consultas.enc; conversa.enc é a memória da conversa do balcão, T-0232/R3).
+function criarArmazenamento({pasta=path.join(os.homedir(),'.ponte-contexto'),senha=process.env.PONTE_SENHA,nome='consultas.enc'}={}){
   if(!senha)return null;
-  const arquivo=path.join(pasta,'consultas.enc');
+  const arquivo=path.join(pasta,nome);
   return {
     ler(){
       try {const s=fs.statSync(arquivo);if(!s.isFile()||s.size>100000)return null;

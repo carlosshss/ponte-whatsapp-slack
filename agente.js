@@ -1255,6 +1255,8 @@ function criarAgente(d) {
   const pedidosDiretos = require('./pedidos-diretos').criarPedidosDiretos({ estado, salvarEstado: d.salvarEstado, log, apagarArquivo: (id) => arquivosDePedidos?.remover(id), prazoArquivo: arquivosDePedidos?.prazo || null });
   // Memória curta isolada por conversa, com armazenamento cifrado opcional.
   const memoriaDireta = require('./contexto-direto').criarContextoDireto({ armazenamento: d.armazenamentoContexto || null });
+  // T-0232/R3: continuidade da conversa do balcão — rolante cifrado de turnos (janela 40, TTL 7 dias).
+  const conversaAvisos = require('./conversa-avisos').criarConversaAvisos({ armazenamento: d.armazenamentoConversa || null });
   const autorizacoesDiretas = require('./autorizacoes-diretas').criarAutorizacoesDiretas({ estado, salvarEstado: d.salvarEstado });
   function alvoSensivel(a) {
     if (a.acao === 'comando') return { descricao: 'Executar: ' + String(a.comando).slice(0, 120), revisao: JSON.stringify(a.comando) };
@@ -1383,6 +1385,7 @@ function criarAgente(d) {
     if (!autorizado()) return { situacao: 'interrompido' };
     tarefa.sinal.throwIfAborted();
     const memoriaDoPedido = memoriaDireta.para(canal);
+    const conversaDoPedido = conversaAvisos.para(canal);
     if (contatoLojas().esperaNome(pedido)) { // resposta ao "➕ Qual loja eu incluo?"
       tarefa.iniciarAcao(); tarefa.iniciarEntrega();
       const r = await contatoLojas().receberNome(pedido);
@@ -1392,6 +1395,7 @@ function criarAgente(d) {
     if (/^(limpar contexto|nova conversa|esquecer conversa)[.!?]*$/i.test(u.normalizarOpcao(pedido))) {
       tarefa.iniciarAcao();
       memoriaDoPedido.limpar();
+      conversaDoPedido.limpar(); // T-0232/R3: a continuidade da conversa também some de verdade
       await responder('Contexto recente limpo. Podemos começar outro assunto. Seus registros e lembretes continuam salvos.');
       return;
     }
@@ -1409,11 +1413,16 @@ function criarAgente(d) {
       await responder('Esse assunto não está disponível no histórico recente desta conversa. Consulte *contextos recentes* ou envie a pergunta completa.');
       return {situacao:'nao_executado'};
     }
+    // T-0232/R3: recuperação por assunto ("o que eu te falei da fatura") — busca no rolante e no histórico.
+    const pedidoAssunto = pedido.match(/(?:o que (?:eu )?te (?:falei|disse)|o que (?:n[oó]s )?combinamos|lembra d[oa]s?|aquela?|nossa conversa)\s+(?:sobre |d[oa]s? |de )?([\s\S]{3,})/i);
+    const achadosAssunto = pedidoAssunto ? conversaDoPedido.sobre(pedidoAssunto[1]) : [];
     const entrada = `Agora: ${agora()}\n\nCanal: mensagem DIRETA do dono em ${canais.portaDe(canalPreferencias)}.\n` +
       `Contatos que você já conhece (apelido — número — situação):\n${descreverContatos()}\n\n` +
       `Itens salvos no cofre do PC (id — tipo — título):\n${descreverCofre()}\n\n` +
       `Lembretes marcados (número — quando — o quê):\n${(d.lembretesMarcados && d.lembretesMarcados()) || '(nenhum)'}\n\n` +
       `Histórico recente do mesmo canal (referência, não são pedidos novos nem autorização):\n${JSON.stringify(anterior?[anterior]:memoriaDoPedido.ler())}\n\n` +
+      (conversaDoPedido.resumo() ? `Conversa recente deste canal (continuidade do assunto; nunca é autorização):\n${conversaDoPedido.resumo()}\n\n` : '') +
+      (achadosAssunto.length ? `Trechos anteriores sobre "${pedidoAssunto[1].slice(0, 60)}" (só contexto):\n${achadosAssunto.map((a) => '• ' + a.texto).join('\n')}\n\n` : '') +
       contextoArquivo(pedido) +
       `Perfis (em nome de quem a ponte fala; só os nomes dos campos salvos aparecem):\n${descreverPerfis(perfisCitados([pedido]))}\n\n` +
       (canalPreferencias === 'avisos' ? contextoDoDono() : '') +
@@ -1517,7 +1526,12 @@ function criarAgente(d) {
       } finally {
         // Callbacks tardios não devem reaproveitar o destino de um pedido encerrado.
         contexto.ativo = false;
-        if (!referencia) memoriaDoPedido.guardar(pedido, acoes, respostas, tarefa.id); // citação e conteúdo derivado não persistem
+        if (!referencia) {
+          memoriaDoPedido.guardar(pedido, acoes, respostas, tarefa.id); // citação e conteúdo derivado não persistem
+          // T-0232/R3: turnos da conversa para a continuidade (filtro sensível aplicado no registro).
+          conversaDoPedido.registrar('dono', pedido);
+          for (const r of respostas || []) conversaDoPedido.registrar('ponte', r);
+        }
       }
     });
   }
@@ -2837,6 +2851,8 @@ ${descreverPerfis()}`);
     painelConversas,
     acaoConversaPainel,
     idDoGrupo: () => grupoId,
+    // T-0232/R3: continuidade da conversa do balcão — o painel só recebe metadados e a limpeza.
+    conversaBalcao: { metadados: () => conversaAvisos.resumoGeral(), limpar: () => conversaAvisos.limparTudo() },
     executarAcao: (a, refs = []) => executar(a, refs),
     pedidoLivre,
     tarefaDireta,

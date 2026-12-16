@@ -108,4 +108,4 @@ function criarContextoDireto({ agora = Date.now, ttl = 30 * 60000, limite = 6, a
   }
   return { selecionar, ler, guardar, limpar, lerPedido, listarPedidos, para };
 }
-module.exports = { criarContextoDireto };
+module.exports = { criarContextoDireto, SENSIVEL };

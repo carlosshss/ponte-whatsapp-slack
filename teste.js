@@ -9087,3 +9087,4 @@ test('lista de compras por mensagem: "põe X, Y na lista de compras" entra na li
 
 require('./teste-t0230');
 require('./teste-t0232');
+require('./teste-t0234');

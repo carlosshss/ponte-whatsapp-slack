@@ -1943,6 +1943,7 @@ async function iniciarSlack() {
     midiaCitavel: require('./midia-citavel').criarMidiaCitavel(path.join(BASE, 'documentos-recebidos', '.citaveis')),
     arquivosDePedidos,
     armazenamentoContexto: require('./contexto-direto-disco').criarArmazenamento(),
+    armazenamentoConversa: require('./contexto-direto-disco').criarArmazenamento({ nome: 'conversa.enc' }),
     pastaRelatorios: path.join(BASE, 'relatorios'), // pesquisa longa: relatório em PDF a partir de um briefing
     entregarPesquisaDireta: (origem, texto, arquivo) => avisos?.entregarPesquisaDireta(origem, texto, arquivo) ?? false,
     agenda: require('./agenda').criarAgenda({ arquivo: path.join(BASE, 'agenda.json'), log }),
@@ -2104,65 +2105,237 @@ async function iniciarSlack() {
     aoReceber: (msg, responderDireto) => receberAvisoComLog(msg, responderDireto),
   });
 
-  // T-0232/R2 — Balão de atendimento do número de avisos: montagem das dependências + chamada ao
-  // roteador. As rotas, sua ordem e seus efeitos vivem em roteador-avisos.js; aqui só o acoplamento
-  // com agente, menu, módulos e funções do ponte.js. Comportamento idêntico ao funil antigo.
-  async function receberAviso(msg, responderDireto, aoEscolher = null) {
-    const operacoesAtivas = cfg.avisosOperacoes !== false;
-    return require('./roteador-avisos').executar(msg, {
-      responderDireto, gravavel: statusEstado().gravavel,
-      temAgente: !!agente, temMenu: !!menu, temEmail: !!email,
-      claudePrimeiro: cfg.avisosClaudePrimeiro !== false && operacoesAtivas && !!agente?.receberAnexoLivre,
-      operacoesAtivas,
-      log, aoEscolher,
-      acompanhar: (r) => acompanhamento?.registrar(r),
-      tarefaDireta: (r, tipo, id, fn) => agente.tarefaDireta(r, tipo, id, fn),
-      receberAnexoLivre: (m, r, usar, op) => agente.receberAnexoLivre(m, r, usar, op),
-      pedidoLivre: (...a) => agente.pedidoLivre(...a),
-      receberArquivoDireto: (...a) => agente.receberArquivoDireto(...a),
-      receberAudioDireto: (m, r, cb) => agente.receberAudioDireto(m, r, cb),
-      interpretarAudioNaTarefa: (t, r, ta, b) => agente.interpretarAudioNaTarefa(t, r, ta, b),
-      receberConsultaBancaria: (...a) => agente.receberConsultaBancaria(...a),
-      midiaGuardada: (id) => agente.midiaGuardada(id),
-      reiniciarPeloDono: () => agente.reiniciarPeloDono(),
-      registrarNota: (m, t, a) => mercado.registrarNota(m, t, a),
-      registrarFoto: (m, t, a) => mercado.registrarFoto(m, t, a),
-      registrarFotoRefeicao: (m, t, a) => bemestar.registrarFoto(m, t, a),
-      registrarTextoRefeicao: (t, a) => bemestar.registrarTexto(t, a),
-      amazonDaFoto: (m, corpo, origem, a) => (compras && compras.amazonDaFoto ? compras.amazonDaFoto(m, corpo, origem, a) : null),
-      menuFoto: (m) => menu.foto(m),
-      menuNaoEntendi: (t) => menu.naoEntendi(t),
-      reexecutar: (m, r) => receberAviso(m, r),
-      comandoGrupoTeste: (t, origem) => comandoGrupoTeste(t, origem),
-      confirmacaoDigitada: (t) => require('./robo-comandos').confirmacaoDigitada(t, depsRobo()).catch(() => null),
-      sondas: {
-        receberContatos: (m) => agente.receberContatos(m),
-        temAmazonDaFoto: () => !!(compras && compras.amazonDaFoto),
-        referencia: (m) => (operacoesAtivas && agente ? require('./referencia-direta').daMensagem(m) : null),
-        retomarAnexoDireto: (t) => agente.retomarAnexoDireto(t, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado, !operacoesAtivas),
-        comandoPedidoDireto: (t) => agente.comandoPedidoDireto(t, responderDireto.origemPesquisa, !operacoesAtivas),
-        respostaDoNumero: (t) => agente.respostaDoNumero(t, { voz: !!msg.deAudio }),
-        confirmacaoDigitada: (t) => require('./robo-comandos').confirmacaoDigitada(t, depsRobo()).catch(() => null),
-        confirmacaoDireta: (t) => agente.confirmacaoDireta(t, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado, { enviarArquivo: responderDireto.arquivo }),
-        menuTexto: (t) => (menu ? menu.texto(t, responderDireto.origemPesquisa) : null),
-        pesquisa: (t) => agente.comandoPesquisaDireta(require('./intencoes').traduzir(t) || t, responderDireto.origemPesquisa),
-        agendamento: (t) => (compromissos ? compromissos.agendamento(t, responderDireto.origemPesquisa) : null),
-        consultaPeriodo: (t) => consultaWhatsApp(t, responderDireto.origemPesquisa),
-        consultaBanco: (t) => tipoDaConsultaBancaria(t),
-        emailAviso: (t) => email.comando(t, responderDireto.origemPesquisa),
-        lembreteNatural: (t) => (compromissos ? compromissos.lembreteNatural(t) : null),
-        compra: (t) => (compras ? compras.comando(u.normalizarOpcao(t).replace(/[?!.]+$/, ''), t, responderDireto.origemPesquisa) : null),
-        cadeia: (t) => comandoGrupoTeste(t, responderDireto.origemPesquisa),
-      },
-    });
+  // Balão de atendimento do número de avisos (implementação). Fica fora do literal de opções para a
+  // instrumentação da R1 (e a delegação ao roteador na R2) envolvê-la sem tocar no corpo.
+  async function receberAviso(msg, responderDireto) {
+      if (!responderDireto.autorizado()) return null;
+      if (!statusEstado().gravavel) return 'Os pedidos estão pausados porque o armazenamento está indisponível. Confira o painel.';
+      const corpo = String(msg.body || '').trim();
+      if (['vcard', 'multi_vcard', 'document'].includes(msg.type) && agente?.receberContatos) {
+        const contatos = await agente.receberContatos(msg);
+        if (contatos && contatos.jaRespondido) return null; // já respondido (ex.: cartão de loja incluído na seleção)
+        if (contatos) return contatos;
+        if (msg.type !== 'document') return '📇 Não consegui ler o número desse contato.';
+      }
+      if (msg.isForwarded || msg._data?.isForwarded) {
+        return 'Recebi o encaminhamento. Para pedir uma ação, escreva o pedido em uma nova mensagem e cite o encaminhamento como referência.';
+      }
+      // Claude primeiro também para arquivos e tipos sem texto (pedido do dono, 15/12): foto, documento, vídeo,
+      // figurinha, localização... O Claude lê o conteúdo e escolhe a função do robô; a legenda antiga vira reserva.
+      const claudePrimeiro = cfg.avisosClaudePrimeiro !== false && cfg.avisosOperacoes !== false && !!agente?.receberAnexoLivre;
+      {
+        // funções do robô que o Claude pode usar com o arquivo (as mesmas das legendas nota/produto/comi/amazon)
+      }
+      const usarAnexo = (uso, texto, m, autorizado) => uso === 'nota' ? mercado.registrarNota(m, texto, autorizado)
+          : uso === 'produto' ? mercado.registrarFoto(m, texto, autorizado)
+          : uso === 'refeicao' ? bemestar.registrarFoto(m, texto, autorizado)
+          // Amazon: vale a legenda do dono (só ela decide "carrinho"); nunca finaliza compra
+          : uso === 'amazon' && compras?.amazonDaFoto ? compras.amazonDaFoto(m, corpo, responderDireto.origemPesquisa || 'meu:foto', autorizado)
+          : 'Essa função não está disponível agora. Nada foi feito com o arquivo.';
+      if (claudePrimeiro && require('./anexo-livre').COM_ARQUIVO.has(msg.type)) {
+        agente.receberAnexoLivre(msg, responderDireto, usarAnexo).catch(async () => {
+          await responderDireto('Não consegui concluir o tratamento do arquivo. Confira *pedidos whatsapp* antes de repetir.').catch(() => {});
+        });
+        return null;
+      }
+      if (claudePrimeiro && !['chat', 'ptt', 'audio', 'vcard', 'multi_vcard'].includes(msg.type)) {
+        const AL = require('./anexo-livre');
+        agente.pedidoLivre(AL.pedidoSemArquivo(msg), responderDireto, responderDireto.origemPesquisa, responderDireto.arquivo, responderDireto.origemPesquisa, responderDireto.autorizado, null, msg.id?._serialized || null).catch(async () => {
+          await responderDireto('⚠️ Recebi sua ' + AL.nomeDoTipo(msg.type) + ', mas não consegui processar. Tente de novo ou escreva o pedido.').catch(() => {});
+        });
+        return null;
+      }
+      if (cfg.avisosOperacoes !== false && agente && ['image','document'].includes(msg.type)) {
+        const pedido = require('./anexos-diretos').interpretarLegenda(corpo);
+        if (pedido) {
+          agente.receberArquivoDireto(msg,pedido,responderDireto,responderDireto.origemPesquisa,responderDireto.autorizado).catch(async()=>{
+            await responderDireto('Não consegui concluir o tratamento do arquivo. Confira *pedidos whatsapp* antes de repetir.').catch(()=>{});
+          });
+          return null;
+        }
+      }
+      const id = msg.id?._serialized || null;
+      const midia = (tipo, executar) => {
+        if (!agente) return 'Ainda estou iniciando. Reenvie o arquivo daqui a pouco.';
+        agente.tarefaDireta(responderDireto, tipo, id, async (responder) => {
+          const r = await executar(responder);
+          if (!responder.autorizado()) return { situacao: 'interrompido' };
+          const retorno = typeof r === 'object' ? r?.texto : r;
+          if (typeof retorno === 'string' && !await responder(retorno)) return { situacao: 'parcial' };
+          if (r?.depois) await r.depois();
+          return r;
+        }).catch(async () => {
+          await responderDireto('Não consegui confirmar o processamento. Consulte *pedidos whatsapp* antes de repetir.').catch(() => {});
+        });
+        return null;
+      };
+      const leg = u.normalizarOpcao(corpo);
+      if (['image', 'document'].includes(msg.type) && /^(nota|cupom|nf|nfce|recibo)\b/.test(leg)) {
+        const legenda = corpo.replace(/^(nota|cupom|nf|nfce|recibo)\s*/i, '').trim();
+        return midia('nota', (r) => mercado.registrarNota(msg, legenda, r.autorizado));
+      }
+      if (msg.type === 'image') {
+        if (!/^(comi|calorias?|kcal)\b/.test(leg) && /\bamazon\b|\bcarrinho\b|parecid|semelhante|similar/.test(leg) && compras?.amazonDaFoto) {
+          return midia('produto', (r) => compras.amazonDaFoto(msg, corpo, responderDireto.origemPesquisa || 'meu:foto', r.autorizado));
+        }
+        if (/^(mercado|produto|mais barato|vigia|achei)\b/.test(leg)) {
+          const legenda = corpo.replace(/^(mercado|produto|mais barato|vigia|achei)\s*/i, '').trim();
+          return midia('produto', (r) => mercado.registrarFoto(msg, legenda, r.autorizado));
+        }
+        if (/^(comi|calorias?|kcal)\b/.test(leg)) {
+          const legenda = corpo.replace(/^(comi|calorias?|kcal)\s*/i, '').trim();
+          return midia('refeicao', (r) => bemestar.registrarFoto(msg, legenda, r.autorizado));
+        }
+        return menu ? menu.foto(msg) : 'Envie a foto com a legenda *nota*, *produto* ou *comi*.';
+      }
+      if (msg.type === 'document') {
+        return cfg.avisosOperacoes !== false
+          ? '📎 Arquivo recebido. Reenvie com a legenda *ler*, *resumir*, *investigar [assunto]*, *guardar [título]* ou *nota*.'
+          : '📎 Arquivo recebido. Envie no grupo *Meu* para leitura ou reenvie aqui com a legenda *nota* para lançar uma nota fiscal.';
+      }
+      if (msg.type === 'ptt' || msg.type === 'audio') {
+        // A fila de áudio guarda o pedido recuperável quando o transcritor está indisponível.
+        agente.receberAudioDireto(msg, responderDireto, async (texto, r, tarefaAudio) => {
+          const retorno = await receberAviso({ type: 'chat', body: texto, id: msg.id, deAudio: true, tarefaAudio }, r);
+          if (typeof retorno === 'string' && !await r(retorno)) return { situacao: 'parcial' };
+          return retorno;
+        }).catch(async () => {
+          await responderDireto('Não consegui processar o áudio. Consulte *pedidos whatsapp* antes de repetir.').catch(() => {});
+        });
+        return null;
+      }
+      const texto = corpo;
+      if (msg.deAudio && /^(?:confirmar|autorizar|(?:retomar|cancelar) pedido|cancelar operacao|cancelar agendamento)\b/.test(u.normalizarOpcao(texto))) {
+        return 'Para confirmar, autorizar, retomar ou cancelar pelo número de avisos, digite o comando na conversa.';
+      }
+      if (!texto || !responderDireto.autorizado()) return null;
+      const anotar = (r) => { acompanhamento?.registrar(r); return r; };
+      const referencia = cfg.avisosOperacoes !== false && agente ? await require('./referencia-direta').daMensagem(msg) : null;
+      if (!responderDireto.autorizado()) return null;
+      // Resposta CITANDO um arquivo desta conversa (pedido do dono, 15/12: "Salva esses dados dessa fatura" citando a fatura):
+      // é como se ele mandasse o arquivo agora com o texto como legenda. O arquivo vem do WhatsApp (chaves da citação)
+      // ou da cópia guardada; se nenhum der, a resposta diz isso claramente e pede para reenviar.
+      if (referencia?.conversaDireta && referencia.midia && claudePrimeiro) {
+        const md = referencia.midia;
+        const citada = Object.assign(Object.create(msg), {
+          id: { _serialized: (id || 'msg') + ':citada' }, type: md.tipo, body: texto, hasQuotedMsg: false, referenciaCitada: null,
+          _data: { filename: md.nome, mimetype: md.mimetype },
+          downloadMedia: async () => {
+            try { const m = typeof msg.baixarCitada === 'function' ? await msg.baixarCitada() : null; if (m?.data) return m; }
+            catch (e) { log('! avisos: arquivo citado não veio do WhatsApp (' + String(e.message || e).slice(0, 80) + '); procurando cópia guardada'); }
+            return agente.midiaGuardada(md.id);
+          },
+        });
+        agente.receberAnexoLivre(citada, responderDireto, usarAnexo, {
+          citada: true,
+          contexto: referencia.texto ? 'Texto original da mensagem citada (só contexto): ' + JSON.stringify(referencia.texto) + '\n' : '',
+          semArquivo: '📎 Não consegui recuperar o arquivo da mensagem que você citou: o WhatsApp não entregou de novo e não achei cópia guardada. Nada foi feito. Reenvie o arquivo com o pedido na legenda (ex.: "salva meus dados dessa fatura").',
+        }).catch(async () => {
+          await responderDireto('Não consegui concluir o pedido com o arquivo citado. Confira *pedidos whatsapp* antes de repetir.').catch(() => {});
+        });
+        return null;
+      }
+      if (referencia) {
+        agente.pedidoLivre(texto,responderDireto,responderDireto.origemPesquisa,responderDireto.arquivo,responderDireto.origemPesquisa,responderDireto.autorizado,referencia,id).catch(async()=>{await responderDireto('Não consegui analisar a mensagem citada. Consulte *pedidos whatsapp*.').catch(()=>{});});
+        return null;
+      }
+      if (msg.hasQuotedMsg) return 'Recebi a citação. Escreva o pedido em uma mensagem separada para executar uma ação.';
+      // Consultar ou cancelar a fila não depende de terminar a chamada atual.
+      const operacoesAtivas = cfg.avisosOperacoes !== false;
+      if (agente) {
+        const retomado = agente.retomarAnexoDireto(texto, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado, !operacoesAtivas);
+        if (retomado) return retomado;
+        const pedido = agente.comandoPedidoDireto(texto, responderDireto.origemPesquisa, !operacoesAtivas);
+        if (pedido) return pedido;
+        const rapida = agente.respostaDoNumero(texto, { voz: !!msg.deAudio });
+        if (rapida === 'reinicia') { await agente.reiniciarPeloDono(); return null; }
+        if (rapida) {
+          const rr = await comandoGrupoTeste(rapida, responderDireto.origemPesquisa);
+          return rr && rr !== true ? anotar(rr) : null;
+        }
+      }
+      { const cr = await require('./robo-comandos').confirmacaoDigitada(texto, depsRobo()).catch(() => null); if (cr) return cr; } // "confirmar aspirador CÓDIGO" digitado pelo dono, antes do Claude
+      if (operacoesAtivas && agente) {
+        const confirmacao = agente.confirmacaoDireta(texto, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado, { enviarArquivo: responderDireto.arquivo });
+        if (confirmacao) return confirmacao;
+        // Claude primeiro (pedido do dono, 15/12): tudo que não é confirmação/controle vai direto ao Claude, que olha as funções do robô e decide.
+        // "comi ..." continua exato; o menu só responde quando espera uma resposta dele. cfg.avisosClaudePrimeiro=false volta ao modo antigo.
+        if (cfg.avisosClaudePrimeiro !== false && !/^comi\s/i.test(texto)) {
+          if (menu) { const rt = await menu.texto(texto, responderDireto.origemPesquisa); if (rt) return anotar(rt); }
+          if (msg.deAudio && msg.tarefaAudio) return agente.interpretarAudioNaTarefa(texto, responderDireto, msg.tarefaAudio, !operacoesAtivas);
+          agente.pedidoLivre(texto, async (t, opcoes) => {
+            const entregue = await responderDireto(anotar(t), opcoes);
+            if (!entregue) log('! avisos: resposta direta não confirmada; não mudei de canal');
+            return entregue;
+          }, responderDireto.origemPesquisa, responderDireto.arquivo, responderDireto.origemPesquisa, responderDireto.autorizado, null, id).catch(async () => {
+            log('! avisos: falha no pedido livre');
+            await responderDireto('⚠️ Não consegui concluir seu pedido. Confira o status antes de repetir, para evitar ações duplicadas.').catch(() => {});
+          });
+          return null;
+        }
+        const pesquisa = await agente.comandoPesquisaDireta(require('./intencoes').traduzir(texto) || texto, responderDireto.origemPesquisa);
+        if (pesquisa) return pesquisa;
+      }
+      const agendaMensagem = compromissos?.agendamento(texto, responderDireto.origemPesquisa);
+      if (agendaMensagem) return agendaMensagem;
+      const consultaPeriodo = consultaWhatsApp(texto, responderDireto.origemPesquisa);
+      if (consultaPeriodo) {
+        await responderDireto(consultaPeriodo, { breve: true });
+        return null;
+      }
+      const consultaBanco = tipoDaConsultaBancaria(texto);
+      if (consultaBanco && agente) {
+        agente.receberConsultaBancaria(consultaBanco, id, responderDireto, responderDireto.origemPesquisa, responderDireto.autorizado);
+        return null;
+      }
+      if (email && /^\s*me avis.*\be[- ]?mail/i.test(texto)) { const r = await email.comando(texto, responderDireto.origemPesquisa); if (r) return r; }
+      const lembrete = await compromissos?.lembreteNatural(texto);
+      if (lembrete) return lembrete;
+      if (menu) { const rt = await menu.texto(texto, responderDireto.origemPesquisa); if (rt) return anotar(rt); } // "oi" abre o menu; ou é a resposta que um passo do menu espera
+      if (/^comi\s+.{3,}/i.test(texto)) {
+        return midia('refeicao', (r) => bemestar.registrarTexto(texto.replace(/^comi\s+/i, ''), r.autorizado));
+      }
+      const compra = compras?.comando(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), texto, responderDireto.origemPesquisa);
+      if (compra) return compra;
+      const cmd = await comandoGrupoTeste(texto, responderDireto.origemPesquisa);
+      if (cmd === true) return null; // o comando já respondeu por conta própria
+      if (cmd) return anotar(cmd);
+      // só vira refeição o que parece refeição; texto solto (ex.: resposta a um aviso do banco) NÃO vai para o contador de calorias
+      if (!/^(comi|calorias?|kcal|almocei|jantei|lanchei|bebi|tomei (um |uma )?(cafe|suco|leite|vitamina)|(no |de )?(almoco|jantar|janta|cafe da manha|lanche)\b)/.test(u.normalizarOpcao(texto))) {
+        // Voz livre: depois das rotas determinísticas, usar a IA na mesma tarefa,
+        // inclusive no balcão básico, sem liberar funções restritas.
+        if (msg.deAudio && msg.tarefaAudio && agente) {
+          return agente.interpretarAudioNaTarefa(texto, responderDireto, msg.tarefaAudio, !operacoesAtivas);
+        }
+        // Balcão (avisosOperacoes): pedido livre vai para a IA e a resposta sai por aqui mesmo.
+        if (cfg.avisosOperacoes !== false && agente) {
+          // Resposta solicitada não é notificação: não entra no lote do minuto,
+          // não depende da preferência "resumos" e nunca é desviada ao grupo.
+          agente.pedidoLivre(texto, async (t, opcoes) => {
+            const entregue = await responderDireto(anotar(t), opcoes);
+            if (!entregue) log('! avisos: resposta direta não confirmada; não mudei de canal');
+            return entregue;
+          }, responderDireto.origemPesquisa, responderDireto.arquivo, responderDireto.origemPesquisa, responderDireto.autorizado, null, id).catch(async () => {
+            log('! avisos: falha no pedido livre');
+            await responderDireto('⚠️ Não consegui concluir seu pedido. Confira o status antes de repetir, para evitar ações duplicadas.').catch(() => {});
+          });
+          return null;
+        }
+        return anotar(menu ? await menu.naoEntendi(texto) : '🤔 Não entendi. Tente de novo em um minuto, o robô ainda está ligando.');
+      }
+      return midia('refeicao', (r) => bemestar.registrarTexto(texto.replace(/^(comi|calorias?)\s+/i, ''), r.autorizado));
   }
 
-  // T-0232/R1: log estruturado do balcão — rota, ms, origem (tokens chegam na R6). A rota é a que o
-  // roteador executou de verdade; sem mudança de comportamento.
+  // T-0232/R1: log estruturado do balcão — rota, ms, origem (tokens chegam na R6). Sem mudança de
+  // comportamento: a classificação é pura e não executa ações; o corpo continua o mesmo.
   async function receberAvisoComLog(msg, responderDireto) {
     const t0 = Date.now();
-    let rota = '?';
-    try { return await receberAviso(msg, responderDireto, (r) => { rota = r; }); }
+    const rota = await require('./roteador-avisos').classificar(msg, {
+      autorizado: responderDireto.autorizado(), gravavel: statusEstado().gravavel,
+      claudePrimeiro: cfg.avisosClaudePrimeiro !== false && cfg.avisosOperacoes !== false && !!agente?.receberAnexoLivre,
+      operacoesAtivas: cfg.avisosOperacoes !== false, temAgente: !!agente, temMenu: !!menu, temEmail: !!email,
+    }).catch(() => '?');
+    try { return await receberAviso(msg, responderDireto); }
     finally {
       log(`aviso: rota=${rota} ms=${Date.now() - t0} origem=${responderDireto.origemPesquisa || 'balcão'} tokens=0`);
     }
@@ -2402,7 +2575,7 @@ async function iniciarSlack() {
       base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista: () => (melhorias ? melhorias.lista() : []),
       aoMelhoria: (acao, id, texto) => (melhorias ? melhorias.peloPainel(acao, id, texto) : null),
       aoReiniciar: () => { log('Reinício pedido no painel'); return reiniciarSeguro('pedido no painel', (t) => agente.avisarNoGrupo(t)); },
-      casa: require('./painel-casa').criarPainelCasa({ precosDaLista: () => (precosEstoque ? precosEstoque.painel() : []), 
+      casa: require('./painel-casa').criarPainelCasa({ precosDaLista: () => (precosEstoque ? precosEstoque.painel() : []), conversaBalcao: () => (agente && agente.conversaBalcao ? agente.conversaBalcao : null), 
         estado, salvarEstado, extras, mercado, contas, banco, financas, busca,
         mostrarGastosParecidos: () => opcaoChat('gastosParecidos'),
         mostrarAlertasProativos: () => opcaoChat('alertasProativos'),
