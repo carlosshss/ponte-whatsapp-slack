@@ -866,7 +866,7 @@ test('Casa R22: frete de pedido múltiplo conta uma vez e variante incompatível
     { produto: 'Café solúvel 100 g', loja: 'shopee', preco: 300, qtdLiquida: 100, unidade: 'g', frete: 0, disponivel: true },
     { produto: 'Açúcar 1 kg', loja: 'amazon', preco: 500, qtdLiquida: 1000, unidade: 'g', frete: 1500, disponivel: true },
   ];
-  const r = C.otimizarCesta([ { nome: 'café torrado', qtd: 1 }, { nome: 'açúcar', qtd: 1 } ], ofertas);
+  const r = C.otimizarCesta([ { nome: 'café torrado', qtd: 4, qtdLiquida: 500, unidade: 'g' }, { nome: 'açúcar', qtd: 1 } ], ofertas);
   assert.ok(r.rejeitadas.some((x) => /sol[uú]vel/.test(x.oferta)), 'café solúvel é linha diferente e não entra');
   assert.ok(!r.escolhas.some((e) => /sol[uú]vel/.test(e.produto)), 'a variante incompatível não vence só por ser mais barata');
   const cafe = r.escolhas.find((e) => e.item === 'café torrado');
@@ -1510,4 +1510,14 @@ test('Casa R31: automação ligada às rotinas do ponte.js sem quebrar o arquivo
   assert.ok(ponte.split('casaAssistente').length - 1 >= 2, 'a ligação é aditiva sobre a construção existente');
   const { eventosDaCasa } = require('./automacao-casa');
   assert.equal(typeof eventosDaCasa, 'function');
+});
+
+test('Casa R32: quantidade, base, frete e opção de loja única independente', () => {
+  const C = require('./cesta-comparador');
+  const o = { produto: 'Arroz', loja: 'A', qtdLiquida: 1, unidade: 'kg', preco: 500, frete: 0 };
+  const r = C.otimizarCesta([{ nome: 'Arroz', qtd: 3, unidade: 'kg' }], [o,
+    { ...o, loja: 'B', preco: 400, frete: 700 }, { ...o, unidade: 'l', preco: 1 }]);
+  assert.equal(r.opcoes.menorCusto.total, 1500);
+  assert.equal(r.escolhas[0].loja, 'A');
+  assert.equal(C.otimizarCesta([{ nome: 'Arroz' }], [{ ...o, frete: null }]).opcoes.menorCusto.parcial, true);
 });

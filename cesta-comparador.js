@@ -45,40 +45,61 @@ function equivalencia(ref, oferta) {
  */
 function otimizarCesta(lista = [], ofertas = [], { agora = Date.now() } = {}) {
   const vivas = (ofertas || []).filter((o) => o && o.disponivel !== false && Number.isFinite(o.preco) && o.preco > 0);
-  const escolhas = [], naoEncontrados = [], rejeitadas = [];
+  const grupos = [], naoEncontrados = [], rejeitadas = [];
   for (const item of lista) {
     const candidatas = [];
+    const alvo = item.unidade ? paraCanonico(item.qtdLiquida ?? 1, item.unidade) : null;
     for (const o of vivas) {
-      const eq = equivalencia({ nome: item.nome, qtdLiquida: o.qtdLiquida, unidade: o.unidade }, o);
-      if (eq.nivel === 'incompativel') { rejeitadas.push({ item: item.nome, oferta: o.produto, motivos: eq.motivos }); continue; }
-      const u = unitario(o.preco, o.qtdLiquida, o.unidade);
-      if (!u) continue;
-      candidatas.push({ oferta: o, unitario: u, nivel: eq.nivel });
+      if (!o.loja || (o.validade && o.validade < require('./hora-sp').dia(agora))) continue;
+      const eq = equivalencia({ ...item, unidade: item.unidade || o.unidade }, o);
+      const pacote = paraCanonico(o.qtdLiquida ?? 1, o.unidade || 'un');
+      const u = unitario(o.preco, o.qtdLiquida ?? 1, o.unidade || 'un');
+      if (eq.nivel === 'incompativel' || !u || (alvo && alvo.un !== pacote.un)) {
+        rejeitadas.push({ item: item.nome, oferta: o.produto, motivos: eq.motivos }); continue;
+      }
+      const qtd = Math.max(1, Math.ceil((item.qtd || 1) * (alvo ? alvo.qtd / pacote.qtd : 1)));
+      candidatas.push({ oferta: o, qtd, unitario: u, nivel: eq.nivel, custo: qtd * o.preco,
+        frete: o.local ? 0 : Number.isFinite(o.frete) && o.frete >= 0 ? o.frete : null });
     }
     if (!candidatas.length) { naoEncontrados.push(item.nome); continue; }
-    candidatas.sort((a, b) => a.unitario.porUnidadeCanonica - b.unitario.porUnidadeCanonica || a.oferta.preco - b.oferta.preco || String(a.oferta.loja).localeCompare(String(b.oferta.loja)));
-    escolhas.push({ item: item.nome, qtd: item.qtd || 1, melhor: candidatas[0], alternativas: candidatas.slice(1, 3) });
+    candidatas.sort((a,b) => a.custo - b.custo);
+    grupos.push({ item: item.nome, candidatas });
   }
-  const porLoja = new Map();
-  for (const e of escolhas) {
-    const l = e.melhor.oferta.loja;
-    const g = porLoja.get(l) || { loja: l, itens: [], subtotal: 0, frete: 0, freteDesconhecido: false, local: !!e.melhor.oferta.local };
-    g.itens.push(e.item); g.subtotal += e.melhor.oferta.preco;
-    const f = e.melhor.oferta.frete;
-    if (g.local) g.frete = 0;
-    else if (Number.isFinite(f)) g.frete = Math.max(g.frete, f);
-    else if (f === null) g.freteDesconhecido = true;
-    porLoja.set(l, g);
+  // Para o mesmo conjunto de lojas e fretes basta manter a soma mais barata.
+  const ordem = (a,b) => Number(a.incerto) - Number(b.incerto) || a.total - b.total || a.lojas.size - b.lojas.size;
+  let estados = [{ lojas: new Map(), total: 0, incerto: false, escolhas: [] }], limitado = false;
+  for (const grupo of grupos) {
+    const proximos = new Map();
+    for (const e of estados) for (const c of grupo.candidatas) {
+      const loja = c.oferta.loja, lojas = new Map(e.lojas), anterior = lojas.get(loja) || 0;
+      const frete = Math.max(anterior, c.frete ?? 0);
+      lojas.set(loja, frete);
+      const novo = { lojas, total: e.total + c.custo + frete - anterior, incerto: e.incerto || c.frete == null, escolhas: [...e.escolhas, c] };
+      const chave = JSON.stringify([[...lojas].sort(), novo.incerto]);
+      if (!proximos.has(chave) || ordem(novo, proximos.get(chave)) < 0) proximos.set(chave, novo);
+    }
+    estados = [...proximos.values()].sort(ordem);
+    if (estados.length > 512) {
+      limitado = true;
+      estados = estados.filter((e,i) => i < 512 || e.lojas.size === 1);
+    }
   }
-  const lojas = [...porLoja.values()].map((g) => ({ ...g, total: g.subtotal + g.frete, completo: g.itens.length === escolhas.length }));
-  const misto = { lojas: lojas.length, subtotal: lojas.reduce((s, g) => s + g.subtotal, 0), frete: lojas.reduce((s, g) => s + g.frete, 0) };
-  misto.total = misto.subtotal + misto.frete;
-  const ordenadas = [...lojas].sort((a, b) => (a.total - b.total) || a.loja.localeCompare(b.loja, 'pt-BR'));
-  const umaLoja = ordenadas.filter((g) => g.completo)[0] || null;
-  const locais = ordenadas.filter((g) => g.local && g.completo);
+  const melhor = estados[0];
+  const escolhas = melhor.escolhas.map((c,i) => ({ item: grupos[i].item, qtd: c.qtd, melhor: c,
+    alternativas: grupos[i].candidatas.filter((x) => x !== c).slice(0,2) }));
+  const frete = [...melhor.lojas.values()].reduce((a,b) => a+b,0);
+  const misto = { lojas: melhor.lojas.size, subtotal: melhor.total - frete, frete,
+    total: grupos.length ? melhor.total : null, parcial: melhor.incerto || !!naoEncontrados.length, limitado };
+  const unica = (local) => {
+    const e = estados.find((x) => x.lojas.size === 1 && !x.incerto && (!local || x.escolhas.every((c) => c.oferta.local)));
+    if (!e || naoEncontrados.length) return null;
+    const [loja, frete] = [...e.lojas][0];
+    return { loja, frete, total: e.total };
+  };
+  const umaLoja = unica(false), locais = [unica(true)].filter(Boolean);
   return {
     escolhas: escolhas.map((e) => ({ item: e.item, qtd: e.qtd, loja: e.melhor.oferta.loja, produto: e.melhor.oferta.produto,
-      preco: e.melhor.oferta.preco, unitario: e.melhor.unitario, nivel: e.melhor.nivel,
+      preco: e.melhor.oferta.preco, subtotal: e.melhor.custo, unitario: e.melhor.unitario, nivel: e.melhor.nivel,
       alternativas: e.alternativas.map((a) => ({ loja: a.oferta.loja, produto: a.oferta.produto, preco: a.oferta.preco, unitario: a.unitario })) })),
     naoEncontrados, rejeitadas: rejeitadas.slice(0, 20),
     opcoes: {
@@ -86,7 +107,7 @@ function otimizarCesta(lista = [], ofertas = [], { agora = Date.now() } = {}) {
       umaLoja: umaLoja ? { tipo: 'uma loja', loja: umaLoja.loja, total: umaLoja.total, frete: umaLoja.frete } : { tipo: 'uma loja', indisponivel: true },
       local: locais.length ? { tipo: 'compra local', loja: locais[0].loja, total: locais[0].total, frete: 0 } : { tipo: 'compra local', indisponivel: true },
     },
-    explicacao: 'Escolha pelo menor custo unitário equivalente; frete contado uma vez por loja; variante incompatível jamais entra; sem frete cotado, o total da loja é marcado como incompleto.',
+    explicacao: 'Escolha pelo total das embalagens necessárias com preferência por frete conhecido; frete contado uma vez por loja; variante incompatível jamais entra; sem frete cotado, o total da loja é marcado como incompleto.',
   };
 }
 
