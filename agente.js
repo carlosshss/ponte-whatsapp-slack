@@ -1422,37 +1422,59 @@ function criarAgente(d) {
       await responder(n ? `✅ Corrigi ${n} registro(s): agora diz "${corr[2].slice(0, 80)}".` : 'Nada encontrado para corrigir nessa memória.');
       return;
     }
-    // T-0244/R13: acompanhamentos por linguagem natural ("acompanha X", "para de acompanhar X").
+    // R20: acompanhamentos por linguagem natural — entidade/condição separadas, dedupe semântico,
+    // confirmação SÓ depois de uma verificação real da fonte (ou o estado real, se a fonte está fora).
     const prog = typeof d.proatividade === 'function' ? d.proatividade() : null;
-    const acom = prog && pedido.match(/^(?:acompanha(?:r)?|me avisa quando)\s+([\s\S]{3,200})$/i);
-    if (acom) {
-      tarefa.iniciarAcao();
-      // R19: separa assunto × condição e reaproveita acompanhamento equivalente (dedupe semântico).
-      const bruto = acom[1].replace(/\s*(?:e\s+)?me\s+avisa.*$/i, '').replace(/\s+e\s+(?:quero|preciso|pode)\b.*$/i, '').trim();
-      const condicao = (pedido.match(/(?:me\s+)?avisa quando\s+([\s\S]{2,60})$/i) || [])[1] || '';
-      const nome = curto(bruto || acom[1], 60);
-      if (!prog.verificadorPara(bruto || acom[1])) {
-        await responder(`Ainda não sei verificar "${nome}" automaticamente. Posso te lembrar: *me lembra amanhã de ${curto(bruto || acom[1], 40)}* — ou diga o que devo observar (preço de produto, encomenda, conta, e-mail).`);
-        return;
-      }
-      const existente = prog.assunto({ id: 'ac' + require('node:crypto').createHash('sha256').update(u.normalizarOpcao(bruto)).digest('hex').slice(0, 10), assunto: nome, objetivo: curto(condicao ? `${nome} — quando ${condicao}` : bruto || acom[1], 200), pergunta: curto(condicao ? `houve novidade (${condicao})?` : 'houve novidade?', 120), prazo: Date.now() + 30 * 86400000, soNovidade: /so me avisa quando|somente quando/i.test(pedido) });
-      const S2 = require('./sintese-avisos');
-      await responder(S2.cortesia(existente && existente.reaproveitado
-        ? `Já acompanho ${nome} — mantive o acompanhamento e atualizei o objetivo. Te aviso quando houver novidade.`
-        : `Vou acompanhar ${nome}${condicao ? ' e te aviso quando ' + curto(condicao, 40) : ' e te aviso quando houver novidade'}. É só me pedir para interromper quando quiser.`));
+    const AP = require('./acompanhamento-pedido');
+    const estoqueAtual = () => (typeof d.listaEstoque === 'function' ? d.listaEstoque() : []);
+    const pn = u.normalizarOpcao(pedido).replace(/[?!.]+$/, '').trim();
+    const fala = async (texto) => { const r = await responder(texto); if (respostaAceita(r)) { conversaDoPedido.registrar('dono', pedido); conversaDoPedido.registrar('ponte', texto); } return r; };
+    const estadoLegivel = (x) => ({ ativo: 'ativo', pausado: 'pausado', indisponivel: 'fonte fora do ar' + (x.motivo ? ` (${x.motivo})` : ''), 'com erro': 'com erro' })[x.estado] || x.estado;
+    const quandoBR = (em) => (em ? new Date(em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'ainda não');
+    if (prog && /^(?:acompanhamentos|o que (?:voce )?(?:esta|ta) acompanhando(?: para mim| pra mim)?|o que (?:esta|ta) (?:sendo acompanhado|em acompanhamento)|quais acompanhamentos|lista (?:os )?acompanhamentos)$/.test(pn)) {
+      tarefa.iniciarEntrega();
+      const l = prog.listar();
+      await fala(l.length ? `Estou acompanhando ${l.length === 1 ? 'uma coisa' : l.length + ' coisas'}:\n` + l.map((x) => `• *${x.assunto}* — ${estadoLegivel(x)}; última verificação: ${quandoBR(x.ultimaVerificacao && x.ultimaVerificacao.em)}${x.novidade ? `; última novidade: ${x.novidade}` : ''}${x.temVerificador ? '' : ' ⚠️ sem verificação automática'}`).join('\n') : 'No momento não estou acompanhando nada para você.');
       return;
     }
-    const pararAcom = prog && pedido.match(/^(?:para de acompanhar|encerra(?:r)? acompanhamento|para de me avisar)\s+([\s\S]{2,120})$/i);
+    const pausa = prog && pn.match(/^(?:pausa|suspende|segura)\s+(?:o\s+)?(?:acompanhamento\s+)?(?:d[oa]s?\s+)?(.{2,80})$/);
+    if (pausa) { tarefa.iniciarAcao(); const a = prog.pausar(pausa[1]); await fala(a ? `Pausei ${a.assunto}. É só pedir para retomar.` : 'Não achei esse acompanhamento.'); return; }
+    const retoma = prog && pn.match(/^(?:retoma|volta a acompanhar|reativa)\s+(?:o\s+)?(?:acompanhamento\s+)?(?:d[oa]s?\s+)?(.{2,80})$/);
+    if (retoma) { tarefa.iniciarAcao(); const a = prog.retomar(retoma[1]); await fala(a ? `Voltei a acompanhar ${a.assunto}.` : 'Não achei esse acompanhamento.'); return; }
+    const pararAcom = prog && pn.match(/^(?:para de acompanhar|nao precisa mais acompanhar|encerra(?:r)? (?:o )?acompanhamento(?: d[oa]s?)?|para de me avisar(?: d[oa]s?| sobre)?|cancela (?:o )?acompanhamento(?: d[oa]s?)?)\s+(.{2,120})$/);
     if (pararAcom) {
       tarefa.iniciarAcao();
       const a = prog.encerrar(pararAcom[1]);
-      await responder(a ? `✅ Parei de acompanhar "${String(a.assunto).slice(0, 60)}".` : 'Não achei esse acompanhamento. Veja a lista com *acompanhamentos*.');
+      await fala(a ? `Parei de acompanhar ${a.assunto}.` : 'Não achei esse acompanhamento. Pergunte "o que você está acompanhando?" para ver a lista.');
       return;
     }
-    if (prog && /^(acompanhamentos|o que (?:esta|está) sendo acompanhado|o que (?:esta|está) em acompanhamento)$/i.test(pedido)) {
-      tarefa.iniciarEntrega();
-      const l = prog.listar();
-      await responder(l.length ? '*Acompanhamentos ativos*\n' + l.map((x) => `• ${x.assunto} (${x.estado})`).join('\n') + '\nPara parar: *para de acompanhar X*.' : 'Nenhum assunto em acompanhamento. Use *acompanha X* para começar.');
+    const altera = prog && pn.match(/^(?:altera|muda|ajusta|troca)\s+(?:o\s+)?acompanhamento(?:\s+d[oa]s?\s+(.+?))?\s+para\s+(?:me avisar\s+)?(.{3,120})$/);
+    if (altera) {
+      tarefa.iniciarAcao();
+      const alvoTxt = altera[1] || (prog.listar().at(-1) || {}).assunto || '';
+      const a = prog.achar(alvoTxt);
+      const condTxt = pedido.slice(pedido.toLowerCase().lastIndexOf(' para ') + 6); // texto original: a normalização tira o "%"
+      const i = a ? AP.interpretar(`${(a.entidade && a.entidade.ref) || a.assunto} ${condTxt}`, { estoque: estoqueAtual() }) : null;
+      const mudou = a && i ? prog.alterar(a.id, i.condicao) : null;
+      await fala(mudou ? AP.confirmacao({ entidade: mudou.entidade || i.entidade, condicao: mudou.condicao }, { alterado: true }) : 'Não achei qual acompanhamento alterar. Diga, por exemplo: "altera o acompanhamento do café para me avisar quando baixar 10%".');
+      return;
+    }
+    const acom = prog && pedido.match(/^(?:acompanha(?:r)?|monitora(?:r)?|fica de olho (?:n[oa]s?|em)|me avisa (?:quando|se)|me avise (?:quando|se))\s+([\s\S]{3,200})$/i);
+    const interp = acom ? AP.interpretar(pedido, { estoque: estoqueAtual() }) : null;
+    if (acom && interp) {
+      tarefa.iniciarAcao();
+      if (!prog.verificadorPara({ entidade: interp.entidade })) {
+        await fala(`Ainda não tenho como verificar ${interp.entidade.nome} sozinho, então não vou prometer um acompanhamento que não roda. Posso criar um lembrete se quiser.`);
+        return;
+      }
+      const id = 'ac' + require('node:crypto').createHash('sha256').update(interp.chave).digest('hex').slice(0, 10);
+      const a = prog.assunto({ id, assunto: interp.rotulo, objetivo: interp.chave, pergunta: '', prazo: Date.now() + 90 * 86400000, soNovidade: true, entidade: interp.entidade, condicao: interp.condicao, chave: interp.chave });
+      const teste = await prog.testar(a.id);
+      const base = AP.confirmacao(interp, { reaproveitado: !!a.reaproveitado });
+      const S2 = require('./sintese-avisos');
+      await fala(S2.cortesia(teste.ok
+        ? base + (teste.valor != null ? ` Hoje está em R$ ${teste.valor.toFixed(2).replace('.', ',')}.` : '')
+        : `Registrei o acompanhamento de ${interp.entidade.nome}, mas agora não consigo verificar: ${teste.motivo}. Vou tentando sozinho e te aviso quando conseguir.`, pedido));
       return;
     }
     const canalPreferencias = String(canal).startsWith('meu:') ? 'grupo' : 'avisos';

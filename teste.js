@@ -9107,3 +9107,4 @@ require('./teste-t0250');
 require('./teste-t0252');
 require('./teste-r20-financas');
 require('./teste-r20-continuidade');
+require('./teste-r20-acompanhamentos');
