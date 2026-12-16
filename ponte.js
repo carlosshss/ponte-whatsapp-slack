@@ -2445,6 +2445,21 @@ async function iniciarSlack() {
         const texto = typeof a === 'string' ? a : String(a.texto || a.resumo || JSON.stringify(a)).slice(0, 500);
         await proatividade.alertar({ categoria: String(a.categoria || a.tipo || 'alertas'), texto });
       }
+      // R23: emergências reais (fatura vencida, saldo que não cobre o mês, animal sem comida) numa
+      // mensagem AGRUPADA, só com o que é novo no dia; fora da janela fica adiada, não some.
+      try {
+        const P = require('./prioridades');
+        const sF = require('./financeiro-assistente').situacaoFinanceira({ contas });
+        const urg = P.classificar(P.coletar({ financas: sF, estoque: extras && extras.listaEstoque ? extras.listaEstoque() : [] })).filter((i) => i.faixa === 'emergencia');
+        const E = (estado.proatividade.emergencias = estado.proatividade.emergencias || {}), dia = saude.dia(new Date());
+        for (const k of Object.keys(E)) if (E[k] !== dia) delete E[k];
+        const novas = urg.filter((i) => !E[i.tipo + '|' + i.titulo]);
+        if (novas.length) {
+          const texto = '🚨 *Precisa da sua atenção*\n' + novas.map((i) => `• ${i.titulo} — ${i.porque}`).join('\n');
+          const r = await proatividade.alertar({ categoria: 'emergencias', texto, comDescarte: false, importancia: 'relevante' });
+          if (r === 'enviado' || r === 'adiado') { for (const i of novas) E[i.tipo + '|' + i.titulo] = dia; salvarEstado(); }
+        }
+      } catch (e) { log('! proatividade: emergências: ' + e.message); }
       await proatividade.tique();
     } catch (e) { log('! proatividade: ' + e.message); }
   } });

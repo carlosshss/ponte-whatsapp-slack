@@ -62,7 +62,7 @@ function resumoFinanceiro(dados) {
   const sd = (dados && dados.saldos) || {};
   const conta = Number.isFinite(sd.total) ? sd.total : null;
   const g = (dados && dados.gastos) || [];
-  const mes = new Date().toISOString().slice(0, 7);
+  const mes = new Date(Date.now() + FUSO).toISOString().slice(0, 7); // R24: mês de São Paulo, não de UTC
   const doMes = g.filter((x) => String(x.dia || '').startsWith(mes));
   const porCategoria = {};
   for (const x of doMes) porCategoria[x.cat || 'outros'] = (porCategoria[x.cat || 'outros'] || 0) + Math.abs(Number(x.valor) || 0);
@@ -143,7 +143,9 @@ function perspectiva(texto) {
 /** Cortesia final: formata para WhatsApp, sem ecoar o pedido e sem cortar palavra. */
 function cortesia(texto, pedido = '') {
   let t = renderWhatsapp(perspectiva(texto));
-  if (t.length > 4000) { t = t.slice(0, 4000); const esp = t.lastIndexOf(' '); if (esp > 3000) t = t.slice(0, esp) + '…'; }
+  // R22: sem corte arbitrário em 4000 (cortava dados no meio). Só uma trava de segurança bem acima,
+  // sempre no fim de um parágrafo, avisando que há mais.
+  if (t.length > 12000) { const p = t.lastIndexOf('\n\n', 12000); t = t.slice(0, p > 6000 ? p : 12000).trim() + '\n\n(continua — peça "continua" para o resto)'; }
   const eco = String(pedido || '').trim();
   if (eco.length > 40 && t.includes(eco)) t = t.replace(eco, 'isso');
   return t;

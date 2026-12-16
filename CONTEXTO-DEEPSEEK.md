@@ -537,3 +537,21 @@ do planejamento estão em [docs/](docs/)). O que mudou, em ordem de rodada:
 
 Como testar no WhatsApp: mande `ajuda`; peça algo e em seguida "e sobre aquilo?"; mande um
 comando desconhecido (responde com próximo passo); `aviso limite resumos 2`; `lista de compras`.
+
+## Revisão da R19 e rodadas R20–R24 (16/12/2026, Claude)
+
+O que estava quebrado na R19 e como ficou:
+- **Finanças**: `sintese-avisos.resumoFinanceiro` lia campos que `financas.saldos()` não tem (`emConta`, `conta`, `contabil`, `reservas`), e o saldo lido aparecia como "não informado". Além disso, `ponte.js` somava `banco.pendentes()` (transações a classificar) como "contas em aberto". Agora o assistente usa `financeiro-assistente.situacaoFinanceira({ contas })`, que reaproveita `contas.livre()`, `contas.projecao()` e `contas.doPainel()`, a mesma conta da aba Dinheiro. Cada fatura tem um estado (aberta, fechada, vencida, paga ou futura) e entra uma vez só. Dado indisponível não vira zero. "Quanto sobra?" é respondido sem IA.
+- **Continuidade**: havia três causas. (1) `conversa-avisos.registrar()` descartava respostas com mais de 1200 caracteres e qualquer turno com "cartão", "pix", "código" ou "documento". (2) Sem `PONTE_SENHA` (o caso do S20), o armazenamento era `null` e a memória morria a cada publicação; agora existe uma chave local em `~/.ponte-contexto/.chave`. (3) O caminho analítico gravava antes da entrega e não registrava os turnos. Hoje todos os caminhos usam `continuidade()` e gravam só depois da entrega confirmada. Perguntas de continuação ("por quê?", "e a outra?") têm precedência sobre refazer o relatório.
+- **Acompanhamentos**: `acompanhamento-pedido.js` separa entidade e condição e gera uma chave semântica. Os verificadores ficam em `acompanhamento-verificadores.js`: e-mail pelo id do Gmail, fatura pelo painel, encomenda, estoque e preço. O motor (`proatividade.js`) ganhou backoff, estado "indisponível" com motivo, histórico, deduplicação de novidade e migração de duplicados. A confirmação só sai depois da primeira verificação real.
+- **Prioridades** (`prioridades.js`): ordena por gravidade, prazo e valor, e cada item traz um "porque". Emergências viram um alerta agrupado por dia.
+- **Formatação e fuso**: acabou o corte em 4000 caracteres. A proatividade usa o dia e a hora de São Paulo.
+
+Testes comportamentais: `teste-r20-financas.js` (com o `contas.js` real), `teste-r20-continuidade.js` (agente de produção, disco cifrado, nova instância), `teste-r20-acompanhamentos.js` (agente, motor e verificadores reais) e `teste-r21-prioridades.js`.
+
+Limitações que continuam:
+- A IA ainda é chamada por caminhos fixos (analítico, continuação, JSON de ações). Não existe um planejador genérico de ferramentas; a seleção de fontes é por palavras (R21 itens 5 e 6, parcial).
+- O acompanhamento de encomendas de loja (Amazon, Mercado Livre, Shopee) depende de e-mails da loja no Gmail; não há rastreio pela API das lojas.
+- O preço só é acompanhado para itens que já estão na lista de preços do estoque (`precos-estoque.js`, Amazon).
+- O orçamento e o roteamento de modelos (R24) não foram revistos.
+- O teste "coordenador: mantém os dois commits quando o Opus cai" falha fora do S20 por causa da versão do git (`unknown option 'quiet'`). Isso já acontecia antes destas rodadas.

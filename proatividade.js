@@ -17,11 +17,13 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
   P.assuntos = P.assuntos || [];
   P.sugestoes = P.sugestoes || {};
   P.adiados = P.adiados || [];
-  const hoje = () => new Date(agora()).toISOString().slice(0, 10);
+  // R24: dia e hora de São Paulo (antes UTC: o "dia" virava às 21h e a janela 8-22 deslocava 3h no S20 em UTC)
+  const SP = (em) => new Date(em - 3 * 3600000);
+  const hoje = () => SP(agora()).toISOString().slice(0, 10);
   const naJanela = () => {
     const m = String(cfg.janelaProativa || '8-22').match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
     if (!m) return true;
-    const h = new Date(agora()).getHours(), a = Number(m[1]), b = Number(m[2]);
+    const h = SP(agora()).getUTCHours(), a = Number(m[1]), b = Number(m[2]);
     return a === b ? true : (a < b ? h >= a && h < b : h >= a || h < b);
   };
   const tetoDe = (importancia) => (importancia === 'urgente' ? Infinity : importancia === 'informativo' ? 1 : (Number(cfg.maxProativosDia) || 3));
