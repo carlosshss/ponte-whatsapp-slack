@@ -233,3 +233,131 @@ test('Casa R2: uso e compra ficam no histórico do item e o item novo tem data d
   const novo = extras.listaEstoque().find((i) => i.nome === 'arroz');
   assert.ok(novo.criado, 'item novo guarda quando nasceu');
 });
+
+test('Casa R9: pedidos das três lojas viram uma lista só, com etapa, atraso e duplicata', () => {
+  const { unificar, etapaDe, diasDeAtraso } = require('./compras-entregas');
+  const agora = Date.now(), dia = 86400000;
+  const pedido = {
+    id: 'aaaaaa', itens: [{ id: 1, nome: 'Café', qtd: 2, oferta: { loja: 'amazon' } }],
+    registros: [
+      { id: 'r1', loja: 'amazon', numero: 'AMZ1', rastreio: null, situacao: 'anotado', em: agora - dia,
+        entregaPrevista: new Date(agora - 2 * dia).toISOString().slice(0, 10),
+        leituraLoja: { situacao: 'processing', envio: null, pagamentos: ['approved'], em: agora - 3600000 } },
+      { id: 'r2', loja: 'mercadoLivre', numero: 'MLB1', rastreio: 'AA123456789BR', situacao: 'anotado', em: agora - dia,
+        entregaPrevista: new Date(agora + 3 * dia).toISOString().slice(0, 10),
+        leituraLoja: { situacao: 'confirmed', envio: 'shipped', pagamentos: ['approved'], em: agora - 3600000 } },
+      { id: 'r3', loja: 'shopee', numero: 'SH1', rastreio: null, situacao: 'anotado', em: agora - dia },
+      { id: 'r4', loja: 'amazon', numero: 'AMZ1', rastreio: null, situacao: 'anotado', em: agora },
+    ],
+  };
+  const u = unificar({ pedidos: [pedido], encomendas: [{ id: 1, cod: 'BB987654321BR', nome: 'fone', desde: '2026-12-15' }], agora });
+  assert.equal(u.entregas.length, 3, 'pedido anotado duas vezes vira uma entrada só');
+  assert.equal(u.duplicados.length, 1);
+  assert.equal(u.duplicados[0].numero, 'AMZ1');
+  const amz = u.entregas.find((e) => e.numero === 'AMZ1');
+  assert.equal(amz.etapa, 'separando');
+  assert.ok(amz.atrasoDias >= 1, 'prazo vencido conta os dias de atraso');
+  const ml = u.entregas.find((e) => e.numero === 'MLB1');
+  assert.equal(ml.etapa, 'enviado');
+  assert.equal(ml.atrasoDias, 0);
+  assert.equal(ml.rastreio, 'AA123456789BR');
+  const sh = u.entregas.find((e) => e.numero === 'SH1');
+  assert.equal(sh.etapa, 'pago', 'compra anotada sem leitura da loja já é considerada paga');
+  assert.equal(u.correios.length, 1, 'encomenda avulsa dos Correios entra na mesma visão');
+  assert.equal(u.correios[0].numero, 'BB987654321BR');
+  assert.equal(u.atrasados.length, 1);
+  assert.equal(diasDeAtraso(new Date(agora + 3 * dia).toISOString().slice(0, 10), agora), 0);
+  assert.equal(etapaDe({ situacao: 'recebido' }, agora).confirmado, true);
+});
+
+test('Casa R9: atraso e pagamento recusado avisam uma vez só e o histórico mostra o que mudou', () => {
+  const { unificar, eventos } = require('./compras-entregas');
+  const agora = Date.now(), dia = 86400000;
+  const pedido = { id: 'p1', itens: [{ id: 1, nome: 'Ração', qtd: 1, oferta: { loja: 'shopee' } }], registros: [
+    { id: 'r1', loja: 'shopee', numero: 'S1', rastreio: null, situacao: 'anotado', em: agora - 10 * dia,
+      entregaPrevista: new Date(agora - 3 * dia).toISOString().slice(0, 10),
+      leituraLoja: { situacao: 'confirmed', envio: null, pagamentos: ['rejected'], em: agora - 3600000 },
+      historicoLojaP3: [
+        { situacao: 'confirmed', envio: null, pagamentos: ['pending'], em: agora - 2 * dia },
+        { situacao: 'confirmed', envio: null, pagamentos: ['rejected'], em: agora - 3600000 },
+      ] },
+  ] };
+  const u = unificar({ pedidos: [pedido], agora });
+  const e = u.entregas[0];
+  assert.equal(e.etapa, 'aguardando_pagamento');
+  assert.equal(e.pagamento, 'recusado');
+  assert.deepEqual(e.alteracoes.at(-1).mudancas, ['pagamento recusado'], 'a mudança aparece no histórico');
+  const avisados = {};
+  const avisado = (ev, tipo) => !!avisados[ev.id + ':' + tipo];
+  const primeira = eventos(u.entregas, { avisado });
+  assert.deepEqual(primeira.map((x) => x.tipo).sort(), ['atraso', 'pagamento_recusado']);
+  for (const x of primeira) avisados[x.id + ':' + x.tipo] = true;
+  assert.deepEqual(eventos(u.entregas, { avisado }), [], 'nada é avisado duas vezes');
+});
+
+test('Casa R9: carrinhos das lojas e o plano da casa mostram o que falta, sobra e duplica', () => {
+  const { unirCarrinhos } = require('./compras-entregas');
+  const r = unirCarrinhos({
+    plano: {
+      amazon: [
+        { id: 'B01', vendedor: 'A', variante: '', qtd: 2, preco: 1000, nome: 'Café 500 g' },
+        { id: 'B02', vendedor: 'A', variante: '', qtd: 1, preco: 500, nome: 'Açúcar 1 kg' },
+      ],
+      shopee: [{ id: '11.22', vendedor: 'S', variante: '2un', qtd: 1, preco: 3000, nome: 'Fone bluetooth' }],
+    },
+    leituras: {
+      amazon: { em: Date.now(), linhas: [
+        { id: 'B01', vendedor: 'A', variante: '', qtd: 2, preco: 1000 },
+        { id: 'B01', vendedor: 'A', variante: '', qtd: 2, preco: 1000 },
+        { id: 'B03', vendedor: 'A', variante: '', qtd: 1, preco: 2000 },
+      ] },
+    },
+  });
+  const amz = r.lojas.find((l) => l.loja === 'amazon');
+  assert.equal(amz.situacao, 'falta');
+  assert.deepEqual(amz.faltando.map((i) => i.id), ['B02'], 'o açúcar não está no carrinho externo');
+  assert.equal(amz.duplicados.length, 1, 'linha repetida no carrinho é apontada');
+  assert.deepEqual(amz.foraDoPlano.map((i) => i.id), ['B03'], 'item do carrinho fora do plano aparece');
+  assert.equal(amz.conferidos.length, 1, 'produto, quantidade, preço e variante conferidos');
+  const shp = r.lojas.find((l) => l.loja === 'shopee');
+  assert.equal(shp.situacao, 'sem_leitura');
+  assert.deepEqual(r.entreLojas, [], 'produto diferente em loja diferente não é duplicata');
+});
+
+test('Casa R9: importar reposição não põe no carrinho o que já está a caminho', () => {
+  const { criarCompras } = require('./compras');
+  const extras = { listaEstoque: () => [
+    { nome: 'cafe', estado: 'acabou', qtd: 0, minimo: 1 },
+    { nome: 'arroz', estado: 'acabou', qtd: 0, minimo: 1 },
+  ] };
+  const estado = { extras: { estoque: {} }, compras: { seq: 0, revisao: 0, itens: [], pedidos: [
+    { id: 'p1', itens: [{ id: 1, nome: 'cafe', qtd: 2, oferta: { loja: 'amazon', referencia: 'cafe', preco: 1000, url: 'https://www.amazon.com.br/dp/B012345678' } }],
+      registros: [{ id: 'r1', loja: 'amazon', numero: 'AMZ1', situacao: 'anotado', em: Date.now() }] },
+  ] } };
+  const compras = criarCompras({ estado, salvarEstado() {}, extras, mercado: null, contas: null, navegador: null });
+  const r = compras.acao({ acao: 'importar', revisao: 0 });
+  assert.equal(r.ok, true);
+  assert.match(r.texto, /1 item importado/);
+  assert.match(r.texto, /cafe.*está a caminho/, 'o texto explica o que não foi importado');
+  assert.equal(estado.compras.itens.length, 1);
+  assert.equal(estado.compras.itens[0].nome, 'arroz');
+  const lista = compras.itensACaminho();
+  assert.equal(lista.length, 1);
+  assert.equal(lista[0].nome, 'cafe');
+  assert.equal(lista[0].qtd, 2);
+});
+
+test('Casa R9: lista de compras sinaliza o que já está a caminho e tira da estimativa', () => {
+  const { criarPrecosEstoque } = require('./precos-estoque');
+  const estado = { precosEstoque: { itens: {
+    cafe: { nome: 'cafe', atual: { preco: 12.5, em: Date.now() }, hist: [] },
+    arroz: { nome: 'arroz', atual: { preco: 24.9, em: Date.now() }, hist: [] },
+  } } };
+  const P = criarPrecosEstoque({ estado, salvarEstado() {}, listar: () => [
+    { nome: 'cafe', estado: 'acabou', qtd: 0, minimo: 3 },
+    { nome: 'arroz', estado: 'acabou', qtd: 0, minimo: 1 },
+  ], buscar: async () => null, aCaminho: () => [{ nome: 'cafe', qtd: 3 }] });
+  const t = P.textoLista();
+  assert.match(t, /cafe.*já comprado, a caminho/i);
+  assert.match(t, /Estimativa do que já tem preço \(1 de 2\): \*R\$ 24,90\*/, 'o que está a caminho não entra na estimativa');
+});

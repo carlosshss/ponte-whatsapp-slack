@@ -39,6 +39,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     const estoque = extras ? extras.listaEstoque() : [];
     return {
       categorias: CATEGORIAS, aExplicar: aExplicar(),
+      entregas: require('./compras-entregas').unificar({ pedidos: estado.compras?.pedidos || [], encomendas: estado.extras?.encomendas || [], agora: Date.now() }),
       contas: contas ? contas.doPainel(undefined, { trs: opcoes.trs }) : null, contasCasa: busca ? busca.painel() : null, livre: contas && contas.livre ? contas.livre() : null, projecao: contas && contas.projecao ? contas.projecao() : null,
       estoque, ofertasLocais: ofertasParaCasa(estado, estoque),
       precos: [...(mercado ? mercado.listaPainel() : []), ...(extras ? extras.vigiasPainel() : [])],
@@ -123,20 +124,24 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     for (const p of d.precos.filter((x) => ['barato', 'alvo'].includes(x.tipo) && (x.origem === 'link' || Date.now() - x.resultado?.conferido < 86400000))) {
       o.push({ icone: '🏷️', titulo: `${p.tipo === 'alvo' ? 'Atingiu o preço-alvo' : 'Mais barato'}: ${p.nome}`, texto: p.texto, acoes: [p.link ? { rotulo: 'Abrir oferta', link: p.link } : { rotulo: 'Ver preços', aba: 'casa/precos' }] });
     }
-    for (const compra of estado.compras?.pedidos || []) {
-      for (const r of compra.registros || []) {
-        if (r.situacao !== 'anotado') continue;
-        if (r.leituraLoja?.envio === 'delivered') {
-          o.push({ icone: '📦', titulo: 'A loja informou a entrega · ' + r.numero,
-            texto: 'Confira o recebimento antes de atualizar o estoque.',
-            acoes: [{ rotulo: 'Abrir pedido', aba: 'casa', destino: 'casa/carrinho/' + compra.id }] });
-          continue;
-        }
-        if (r.leituraLoja?.situacao === 'cancelled' || !r.entregaPrevista || r.entregaPrevista >= h) continue;
-        o.push({ icone: '📦', titulo: 'Entrega a conferir · ' + r.numero,
-          texto: 'A data informada pela loja era ' + r.entregaPrevista.split('-').reverse().join('/') + '.',
-          acoes: [{ rotulo: 'Abrir pedido', aba: 'casa', destino: 'casa/carrinho/' + compra.id }] });
+    const unificadas = require('./compras-entregas').unificar({ pedidos: estado.compras?.pedidos || [], encomendas: estado.extras?.encomendas || [], agora: Date.now() });
+    for (const e of unificadas.entregas) {
+      if (e.etapa === 'entregue' && !e.confirmado && e.leituraAtual) {
+        o.push({ icone: '📦', titulo: 'A loja informou a entrega · ' + e.numero,
+          texto: 'Confira o recebimento antes de atualizar o estoque.',
+          acoes: [{ rotulo: 'Abrir pedido', aba: 'casa', destino: 'casa/carrinho/' + e.pedido }] });
+        continue;
       }
+      if (e.pagamento === 'recusado' && e.leituraAtual) {
+        o.push({ icone: '🟠', titulo: 'Pagamento recusado · ' + e.numero,
+          texto: 'A loja informou problema no pagamento. Confira o pedido.',
+          acoes: [{ rotulo: 'Abrir pedido', aba: 'casa', destino: 'casa/carrinho/' + e.pedido }] });
+        continue;
+      }
+      if (!['pago', 'separando', 'enviado'].includes(e.etapa) || !e.atrasoDias) continue;
+      o.push({ icone: '📦', titulo: 'Entrega atrasada · ' + e.numero + ' (' + e.atrasoDias + (e.atrasoDias === 1 ? ' dia' : ' dias') + ')',
+        texto: 'O prazo informado era ' + (e.prazo ? e.prazo.split('-').reverse().join('/') : 'sem data') + '. Confira o pedido na loja.',
+        acoes: [{ rotulo: 'Abrir pedido', aba: 'casa', destino: 'casa/carrinho/' + e.pedido }] });
     }
     const falhas = d.precos.filter((x) => x.tipo === 'falhou');
     if (falhas.length) o.push({ icone: '🟠', titulo: 'A busca de preços falhou', texto: falhas[0].texto, acoes: [{ rotulo: 'Procurar agora', corpo: { acao: 'procurarTudo' }, depois: 'casa/precos' }] });
