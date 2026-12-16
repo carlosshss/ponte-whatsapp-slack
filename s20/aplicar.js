@@ -125,6 +125,15 @@ async function principal({ pacote, quem, instalar }) {
         if (!pid) continue;
         process.kill(pid, 'SIGTERM');
         for (let i = 0; i < 40 && vivo(pid); i += 1) await dorme(250);
+        // 16/12: a estação do WhatsApp às vezes não sai com SIGTERM (Chromium preso) e a publicação
+        // inteira falhava. Depois de 10 s, força — como o vigia já faz com a estação travada — e fecha
+        // o Chromium dela, senão o perfil da sessão fica preso e a estação nova não abre.
+        if (vivo(pid)) {
+          diz('o serviço ' + nome + ' não saiu em 10 s; forçando a parada');
+          try { process.kill(pid, 'SIGKILL'); } catch { /* saiu agora */ }
+          if (nome === 'zap') spawnSync('pkill', ['-f', 'chromium'], { stdio: 'ignore', timeout: 10000 });
+          for (let i = 0; i < 40 && vivo(pid); i += 1) await dorme(250);
+        }
         if (vivo(pid)) throw new Error('o serviço ' + nome + ' não parou a tempo');
       }
     }
