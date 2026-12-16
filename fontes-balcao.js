@@ -202,7 +202,7 @@ function criarFontes({ estado, ferramentasCasa = null, contas = () => null, extr
       let releitura = null;
       if (atualizar) {
         if (pe && typeof pe.atualizarAgora === 'function') {
-          try { releitura = await comPrazo(pe.atualizarAgora({ produto: filtros.produto || null, max: 3, sinal: sinal ? AbortSignal.any([sinal, AbortSignal.timeout(480000)]) : AbortSignal.timeout(120000) }), 480000, 'a busca de preços não terminou em 8 min'); }
+          try { releitura = await comPrazo(pe.atualizarAgora({ produto: filtros.produto || null, max: 3, sinal: sinal ? AbortSignal.any([sinal, AbortSignal.timeout(480000)]) : AbortSignal.timeout(480000) }), 480000, 'a busca de preços não terminou em 8 min'); }
           catch (e) { releitura = { relidos: [], motivo: e.message }; log('! balcão: releitura de preços: ' + e.message); }
         } else releitura = { relidos: [], motivo: 'a busca de preços da Casa não está ligada' };
       }
