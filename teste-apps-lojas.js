@@ -222,3 +222,94 @@ test('endereço do anúncio e nota de avaliações não viram nome de produto', 
   const shopee = L.nosDoXml([no('4.8!287,9mil Aval…', ''), no('Café Extraforte Melitta 500g', ''), no('R$28,90', ''), no('São Paulo', '', 'itemCardLocation_1')].join(''));
   assert.deepEqual(L.lerBusca('shopee', shopee).map((p) => p.produto), ['Café Extraforte Melitta 500g']);
 });
+
+const { criarAppsCasa, lerHorarios } = require('./apps-casa');
+const aguardarFila = () => new Promise((ok) => setImmediate(ok));
+const semProdutos = (loja) => ({ loja, produtos: [], codigo: null });
+
+test('repetir um lote em andamento não refaz o mercado que já terminou', async () => {
+  const lidos = [];
+  let soltar;
+  const travado = new Promise((ok) => { soltar = ok; });
+  const casa = criarAppsCasa({ estado: {}, apps: {
+    lerMercado: async (loja) => {
+      lidos.push(loja);
+      if (loja === 'catarinao') await travado;
+      return semProdutos(loja);
+    },
+  } });
+  const automatico = casa.atualizar('mercados', { dono: false });
+  await aguardarFila();
+  assert.deepEqual(lidos, ['fort', 'catarinao']);
+  const manual = casa.atualizar('mercados');
+  assert.equal(manual.repetido, true);
+  assert.equal(manual.fim, automatico.fim);
+  soltar();
+  await manual.fim;
+  assert.deepEqual(lidos, ['fort', 'catarinao', 'brasilAtacadista']);
+  assert.equal(casa.ocioso(), true);
+});
+
+test('pedido da Casa passa na frente das próximas leituras automáticas', async () => {
+  const chamadas = [];
+  let soltar;
+  const travado = new Promise((ok) => { soltar = ok; });
+  const casa = criarAppsCasa({ estado: {}, apps: {
+    lerMercado: async (loja) => {
+      chamadas.push(loja);
+      if (loja === 'fort') await travado;
+      return semProdutos(loja);
+    },
+    buscarNaLoja: async (loja) => {
+      chamadas.push(loja);
+      if (loja === 'amazon') throw new Error('app fechado');
+      if (loja === 'mercadoLivre') return { loja, produtos: [{ loja, produto: 'Café 500g', preco: 24, frete: null }] };
+      return semProdutos(loja);
+    },
+  } });
+  const auto = casa.atualizar('mercados', { dono: false });
+  await aguardarFila();
+  const manual = casa.procurar(['Café 500g']);
+  soltar();
+  const [texto] = await Promise.all([manual, auto.fim]);
+  assert.deepEqual(chamadas, ['fort', 'amazon', 'mercadoLivre', 'shopee', 'catarinao', 'brasilAtacadista']);
+  assert.match(texto, /Mercado Livre/);
+  assert.match(texto, /frete não informado/);
+  assert.match(texto, /Não responderam:.*Amazon/);
+});
+
+test('horários dos apps seguem Brasília e só disparam uma vez por horário', async () => {
+  let t = Date.parse('2026-12-16T10:00:00Z');
+  const casa = criarAppsCasa({
+    agora: () => t, estado: {}, apps: { lerMercado: async (loja) => semProdutos(loja) },
+  });
+  assert.deepEqual(lerHorarios('20, 7 e 12:30'), ['07:00', '12:30', '20:00']);
+  assert.equal(lerHorarios('24'), null);
+  assert.deepEqual(casa.tique(), ['mercados']);
+  assert.deepEqual(casa.tique(), []);
+  await casa.atualizar('mercados').fim;
+  assert.equal(casa.configurar('mercados', '8, 12 e 18').ok, true);
+  t = Date.parse('2026-12-16T11:00:00Z');
+  assert.deepEqual(casa.tique(), ['mercados']);
+  await casa.atualizar('mercados').fim;
+});
+
+test('a tela do celular aceita uma leitura externa de cada vez, mesmo com chamadas internas', async () => {
+  const { rodar } = celularFalso(['fort-inicio'], { pacote: LOJAS_APP.fort.pacote });
+  const apps = criarAppsCelular({ rodar, esperar: async () => {} });
+  const ordem = [];
+  let soltar;
+  const travado = new Promise((ok) => { soltar = ok; });
+  const primeiro = apps.comTela(async () => {
+    await apps.comTela(() => ordem.push('interno'));
+    await travado;
+    ordem.push('primeiro');
+  });
+  await aguardarFila();
+  const segundo = apps.comTela(() => ordem.push('segundo'));
+  await aguardarFila();
+  assert.deepEqual(ordem, ['interno']);
+  soltar();
+  await Promise.all([primeiro, segundo]);
+  assert.deepEqual(ordem, ['interno', 'primeiro', 'segundo']);
+});

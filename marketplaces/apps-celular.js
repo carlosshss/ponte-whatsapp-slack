@@ -1,4 +1,5 @@
 'use strict';
+const { AsyncLocalStorage } = require('node:async_hooks');
 /**
  * Leitura dos apps de mercado e de loja INSTALADOS no celular, pelo ADB do próprio S20.
  * O que este módulo faz: abre o app, rola, lê o texto da tela e, nas lojas, abre a busca por link.
@@ -83,14 +84,25 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
   }
   async function tocar(x, y) { await sh(`input tap ${Math.round(x)} ${Math.round(y)}`); }
 
-  let dentro = 0;
+  const contextoTela = new AsyncLocalStorage();
+  let donoDaTela = null;
+  let depoisDaTela = Promise.resolve();
   /**
    * Acende a tela no brilho mínimo, roda fn e, aconteça o que acontecer, volta à tela inicial,
    * apaga a tela e devolve o brilho ao que era. Nenhuma outra configuração do Android é tocada.
    */
   async function comTela(fn) {
-    if (dentro) return fn();
-    dentro++;
+    if (donoDaTela && contextoTela.getStore() === donoDaTela) return fn();
+    const anterior = depoisDaTela;
+    let liberar;
+    depoisDaTela = new Promise((resolve) => { liberar = resolve; });
+    await anterior;
+    donoDaTela = {};
+    try { return await contextoTela.run(donoDaTela, () => lerComTela(fn)); }
+    finally { donoDaTela = null; liberar(); }
+  }
+
+  async function lerComTela(fn) {
     let modo = '', brilho = '';
     try {
       try {
@@ -115,7 +127,6 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
         if (/^\d{1,3}$/.test(brilho)) await sh('settings put system screen_brightness ' + brilho);
         if (/^[01]$/.test(modo)) await sh('settings put system screen_brightness_mode ' + modo);
       } catch (e) { log('! apps: não devolvi o brilho: ' + e.message); }
-      dentro--;
     }
   }
 
