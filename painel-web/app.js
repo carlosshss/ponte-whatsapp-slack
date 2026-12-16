@@ -1343,11 +1343,11 @@ function resumoDaCasa(d, { estoque, precos, local, casa }) {
   const b = d.bemEstar;
   return secao('resumo', 'Visão geral da casa',
     (casaDados.filaCasa || 0) > 0 ? el('p', { role: 'status' }, 'Avisos pendentes ou em espera: ' + casaDados.filaCasa) : null,
-    ...(casaDados.eventosCasa || []).filter((e) => !e.entregue).slice(0, 4).map((e) =>
-      el('p', {}, el('strong', {}, e.dados?.nome || e.chave), ' · ' + e.tipo.replace(/_/g, ' ') + (e.emEspera ? ' · na fila de envio' : ''))),
+    casaDados.filaCasa ? el('ul', { class: 'casa-pendencias' }, (casaDados.eventosCasa || []).filter((e) => !e.entregue).slice(0, 4).map((e) =>
+      el('li', {}, el('strong', {}, e.dados?.nome || e.chave), ' · ' + (e.tipo === 'ruptura_prevista' ? 'reposição prevista' : e.tipo.replace(/_/g, ' ')) + (e.emEspera ? ' · na fila de envio' : '')))) : null,
     (casaDados.monitoramento || []).length ? dobra('casa-vigias', 'Acompanhamentos de preço',
       lista(casaDados.monitoramento.map((m) => el('p', {}, m.produto + ' · ' + (m.mercadoId == null ? 'sem confirmação' : m.estado) + (m.alvo ? ' · alvo ' + reais(m.alvo) : ''))))) : null,
-    el('div', { class: 'resumo-areas', 'aria-label': 'Visão da casa' },
+    el('div', { class: 'resumo-areas casa-visao', 'aria-label': 'Visão da casa' },
       resumoArea('casa/orcamento', 'Orçamento do mês', casaDados.orcamento?.total ? reais(casaDados.orcamento.total.restante) : 'Sem leitura',
         casaDados.orcamento?.parcial ? 'Saldo parcial · confira os pedidos' : 'Restante após gastos e pedidos'),
       resumoArea('casa/lotes', 'Lotes e validade', casaDados.lotes ? quantidade((casaDados.lotes.itens || []).length, 'item', 'itens') : 'Sem leitura', 'Conferir vencimentos'),
@@ -1367,7 +1367,7 @@ function abaCasa(d, parte, id) {
   const x = d.dia || {}, estoque = x.estoque || [], precos = x.precos || [];
   const local = x.ofertasLocais || { ofertas: [], fontes: [] };
   const casa = x.contasCasa || null;
-  const pagina = !parte ? 'estoque' : parte;
+  const pagina = !parte ? 'resumo' : parte;
   // resumo, bem-estar e faturas são telas próprias: nenhuma das três abas é a dona delas
   // (antes eram desenhadas como "estoque", com navegação apontando para o lugar errado).
   const grupo = pagina === 'assistente' ? 'assistente'
@@ -1375,7 +1375,7 @@ function abaCasa(d, parte, id) {
     : ['compras', 'carrinho', 'encomendas'].includes(pagina) ? 'compras'
     : ['faturas', 'bem-estar', 'gestao', 'orcamento', 'economia'].includes(pagina) ? 'gestao'
     : ['lotes', 'recorrencia'].includes(pagina) ? 'estoque'
-    : pagina === 'equipamentos' ? 'equipamentos' : pagina === 'resumo' ? null : 'estoque';
+    : pagina === 'equipamentos' ? 'equipamentos' : pagina === 'resumo' ? 'resumo' : 'estoque';
   const vencCasa = x.vencimentosCasa || null;
   const alertasCasa = vencCasa ? vencCasa.garantiasVencendo.length + vencCasa.garantiasVencidas.length + vencCasa.preventivasVencidas.length : 0;
   const nav = subsecoes('casa', grupo, [['resumo', 'Visão geral'], ['estoque', 'Lista e estoque', estoque.filter(estoqueEmFalta).length], ['ofertas', 'Ofertas e preços'], ['compras', 'Compras e entregas'], ['equipamentos', 'Casa e manutenção', alertasCasa], ['gestao', 'Gestão da casa'], ['assistente', 'Assistente']]);
@@ -4670,7 +4670,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'dinheiro') return [parte === 'gastos' && destinoAtual()[2] ? gastoAberto : null, d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
   if (aba === 'casa' && (parte === 'carrinho' || parte === 'compras')) return [painelCompras, cotacaoCompras, sugestoesCompras, d.encomendas, d.maisCompra];
   if (aba === 'casa' && parte === 'encomendas') return d.encomendas;
-  if (aba === 'casa') return [!!d.dia, d.dia?.orcamento?.linhas, d.dia?.orcamento?.semValor, d.dia?.orcamento?.aConferir,
+  if (aba === 'casa') return [!!d.dia, d.dia?.orcamento?.mes, d.dia?.orcamento?.linhas, d.dia?.orcamento?.semValor, d.dia?.orcamento?.aConferir,
     d.dia?.recorrencia?.configuradas, d.dia?.recorrencia?.sugestoes, d.dia?.lotes?.itens, d.dia?.eventosCasa, d.dia?.monitoramento,
     d.dia?.equipamentos, d.dia?.vencimentosCasa, d.dia?.entregas, d.dia?.economia, d.dia?.precosDaLista, d.dia?.estoque, d.dia?.contasCasa, ['', 'resumo','compras'].includes(parte) ? d.maisCompra : null, ['', 'resumo','lista', 'estoque', 'precos', 'ofertas'].includes(parte) ? d.dia?.precos : null,
     ['', 'resumo','lista', 'ofertas', 'precos'].includes(parte) ? d.dia?.ofertasLocais : null, ['', 'resumo','bem-estar'].includes(parte) ? d.bemEstar : null, d.avisos];
