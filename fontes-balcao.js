@@ -15,6 +15,12 @@ const F = require('./financeiro-assistente');
 
 const comPrazo = (p, ms, motivo) => Promise.race([p, new Promise((_, falha) => { const t = setTimeout(() => falha(new Error(motivo)), ms); t.unref && t.unref(); })]);
 const cent = (v) => Math.round((Number(v) || 0) * 100);
+const MAX_MESES_CONTAS = 24;
+/** Totais em centavos inteiros do que está NA lista (já filtrada pela janela). */
+function totaisContas(aPagar = [], aReceber = []) {
+  const s = (l, f = () => true) => (l || []).filter(f).reduce((a, x) => a + cent(x.valor), 0) / 100;
+  return { aPagar: s(aPagar), pagas: s(aPagar, (x) => x.pago), emAberto: s(aPagar, (x) => !x.pago), aReceber: s(aReceber), contasAPagar: (aPagar || []).length, contasAReceber: (aReceber || []).length };
+}
 
 /** Gastos lançados num período, por categoria, comparados com o período anterior de mesmo tamanho. */
 function gastosDoPeriodo(gastos, periodo, agora = Date.now()) {
@@ -36,6 +42,19 @@ function gastosDoPeriodo(gastos, periodo, agora = Date.now()) {
     comparacao: { periodo: `${H.diaBR(ant.de)} a ${H.diaBR(ant.ate)}`, total: totalAntes / 100, porCategoria: reais(antes), nota: 'mesmo número de dias, logo antes' },
     nota: 'gastos LANÇADOS no controle (nota fiscal, banco classificado, digitados); não é o extrato bancário',
   };
+}
+
+const palavrasProduto = (s) => require('./util').chaveProduto(String(s || '')).replace(/(\d)([a-z])/g, '$1 $2').split(' ').filter((w) => w && !/^(?:de|da|do|com|e)$/.test(w));
+const termoGmail = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w@.-]+/g, ' ').trim().slice(0, 60);
+/** A busca do Gmail para o pedido: período, remetente, destinatário, assunto e tipo. */
+function consultaGmail({ periodo = null, filtros = {} } = {}) {
+  const q = [periodo ? `after:${periodo.de.replace(/-/g, '/')} before:${H.somarDias(periodo.ate, 1).replace(/-/g, '/')}` : 'newer_than:14d'];
+  if (filtros.remetente) q.push(`from:${termoGmail(filtros.remetente).replace(/ /g, '')}`);
+  if (filtros.destinatario) q.push(`to:${termoGmail(filtros.destinatario).replace(/ /g, '')}`);
+  if (filtros.assunto) q.push(`subject:(${termoGmail(filtros.assunto)})`);
+  if (filtros.tipo === 'enviados') q.push('in:sent'); else if (filtros.tipo === 'recebidos') q.push('-in:sent');
+  q.push('-in:spam -in:trash');
+  return q.join(' ');
 }
 
 function criarFontes({ estado, contas = () => null, extras = () => null, compras = () => null, email = () => null, google = () => null, proatividade = () => null, precosEstoque = () => null, lerBanco = null, log = () => {}, agora = Date.now } = {}) {
@@ -63,7 +82,12 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
         catch (e) { releitura = 'não consegui reler o banco agora: ' + e.message; log('! balcão: releitura do banco: ' + e.message); }
       }
       const s = situacao();
-      return { ...s, ...(releitura ? { releitura } : {}), ...(periodoFuturo(periodo) ? { foco: `o dono perguntou sobre ${periodo.rotulo}: use previsoes.proximoMes (projeção), não o saldo de hoje` } : {}) };
+      // R27: período futuro → projeção DO PERÍODO PEDIDO ("e em março?"), não sempre do próximo mês
+      const pedida = periodoFuturo(periodo) ? F.projecaoDoPeriodo({ contas: contas(), periodo, agora: agora() }) : null;
+      const passado = periodo && periodo.ate < H.dia(agora());
+      return { ...s, ...(releitura ? { releitura } : {}),
+        ...(pedida ? { projecaoPedida: pedida, foco: `o dono perguntou sobre ${periodo.rotulo}: responda com projecaoPedida (mês a mês, com hipóteses e meses sem dados em naoCobertos); previsoes.proximoMes é só ${s.previsoes && s.previsoes.proximoMes && s.previsoes.proximoMes.mes || 'o mês que vem'}` } : {}),
+        ...(passado ? { foco: `o dono perguntou sobre ${periodo.rotulo} (passado): o saldo daqui é o de HOJE; o que aconteceu no período está em gastos/contas` } : {}) };
     },
     gastos: async ({ periodo = null } = {}) => {
       const g = (estado.extras && estado.extras.gastos) || null;
@@ -73,25 +97,41 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
       const c = contas();
       if (!c || !c.doPainel) return null;
       const doMes = (d) => c.doPainel(new Date(H.inicioDoDia(d) + 12 * 3600000));
-      const p = periodo ? doMes(periodo.de) : c.doPainel(new Date(agora()));
-      if (!p || !periodo || periodo.tipo === 'mes') return p;
-      // período que atravessa a virada do mês ("próximos 15 dias" no dia 20) lê os meses seguintes
-      // também: antes os vencimentos do mês seguinte sumiam sem aviso
-      let aPagar = [...(p.aPagar || [])], aReceber = [...(p.aReceber || [])];
+      if (!periodo) { const p = c.doPainel(new Date(agora())); return p ? { ...p, totais: totaisContas(p.aPagar, p.aReceber) } : p; }
+      // R27: lê TODOS os meses da janela (antes: no máximo três a mais, sem aviso) e filtra pela janela
+      // também quando o período é um mês inteiro (antes vinha o painel inteiro, com atrasadas de outros meses)
       const meses = [];
-      for (let m = H.somarMeses(periodo.de.slice(0, 7), 1); m <= periodo.ate.slice(0, 7) && meses.length < 3; m = H.somarMeses(m, 1)) meses.push(m);
-      for (const m of meses) {
-        try { const q = doMes(`${m}-01`); if (q) { aPagar = aPagar.concat(q.aPagar || []); aReceber = aReceber.concat(q.aReceber || []); } }
-        catch (e) { log('! balcão: contas de ' + m + ': ' + e.message); }
-      }
+      let m = periodo.de.slice(0, 7);
+      for (; m <= periodo.ate.slice(0, 7) && meses.length < MAX_MESES_CONTAS; m = H.somarMeses(m, 1)) meses.push(m);
+      const naoLidos = m <= periodo.ate.slice(0, 7) ? `${m} a ${periodo.ate.slice(0, 7)} (limite de ${MAX_MESES_CONTAS} meses por pergunta)` : null;
+      let base = null; const vistos = new Set(), aPagar = [], aReceber = [], mesesSemDados = [], falhas = [];
+      const chave = (x) => [x.n != null ? 'n' + x.n : '', x.nome, x.data, x.valor].join('|');
       const dentro = (x) => x && typeof x.data === 'string' && x.data >= periodo.de && x.data <= periodo.ate;
-      return { ...p, aPagar: aPagar.filter(dentro), aReceber: aReceber.filter(dentro), filtro: `vencimentos de ${periodo.rotulo} (${periodo.de} a ${periodo.ate})${meses.length ? '; inclui ' + meses.join(', ') : ''}` };
+      for (const mm of meses) {
+        let q = null;
+        try { q = doMes(mm === periodo.de.slice(0, 7) ? periodo.de : `${mm}-01`); } catch (e) { falhas.push(`${mm}: ${e.message}`); log('! balcão: contas de ' + mm + ': ' + e.message); continue; }
+        if (!q) { mesesSemDados.push(mm); continue; }
+        base = base || q;
+        let achou = 0;
+        for (const [orig, dest] of [[q.aPagar, aPagar], [q.aReceber, aReceber]]) for (const x of orig || []) {
+          if (!dentro(x)) continue;
+          const k = chave(x); if (vistos.has(k)) continue; // a mesma conta lida por dois meses conta uma vez
+          vistos.add(k); dest.push(x); achou++;
+        }
+        if (!achou) mesesSemDados.push(mm);
+      }
+      if (!base) return falhas.length ? Promise.reject(new Error('contas: ' + falhas.join('; '))) : null;
+      const ord = (a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0);
+      return { ...base, aPagar: aPagar.sort(ord), aReceber: aReceber.sort(ord), totais: totaisContas(aPagar, aReceber), meses, mesesSemDados,
+        ...(naoLidos ? { naoLidos } : {}), ...(falhas.length ? { falhas } : {}),
+        filtro: `vencimentos de ${periodo.rotulo} (${periodo.de} a ${periodo.ate}); totais só do que cai na janela${mesesSemDados.length ? '; sem lançamentos em ' + mesesSemDados.join(', ') : ''}` };
     },
     agenda: async ({ periodo = null } = {}) => {
       const itens = estado.compromissos && estado.compromissos.itens;
       if (!Array.isArray(itens)) return null;
       const hoje = H.dia(agora());
-      const janela = periodo || { de: hoje, ate: H.somarDias(hoje, 30) };
+      // "o que tenho essa semana?" olha de hoje em diante (a semana começa na segunda, mas o que já passou não é compromisso)
+      const janela = !periodo ? { de: hoje, ate: H.somarDias(hoje, 30) } : periodo.de < hoje && periodo.ate >= hoje ? { ...periodo, de: hoje } : periodo;
       return itens.filter((i) => i && (i.quando || i.data || i.em) && H.noPeriodo(i.quando || i.data || i.em, janela))
         .map((i) => ({ ...i, diaSP: H.dia(i.quando || i.data || i.em), horaSP: H.legivel(i.quando || i.data || i.em) }))
         .sort((a, b) => (a.diaSP < b.diaSP ? -1 : 1));
@@ -111,24 +151,47 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
       }
       return { correios, lojas, apps, ...(motivoApps ? { motivoApps } : {}), nota: 'situação informada pela loja não é confirmação de recebimento' };
     },
-    precos: async () => {
+    // R27: respeita "atualiza" (relê na Amazon pelo precos-estoque) e o produto/variante pedido; cada item
+    // diz se o dado é atualizado, antigo, inexistente (não achado) ou indisponível (busca falhou)
+    precos: async ({ atualizar = false, filtros = {} } = {}) => {
       const pe = precosEstoque();
-      const lista = pe ? pe.painel().map((i) => ({ nome: i.nome, preco: i.preco, situacao: i.situacao, lidoEm: i.quando ? H.legivel(i.quando) : null })) : [];
+      let releitura = null;
+      if (atualizar) {
+        if (pe && typeof pe.atualizarAgora === 'function') {
+          try { releitura = await comPrazo(pe.atualizarAgora({ produto: filtros.produto || null, max: 3 }), 120000, 'a busca de preços não terminou em 2 min'); }
+          catch (e) { releitura = { relidos: [], motivo: e.message }; log('! balcão: releitura de preços: ' + e.message); }
+        } else releitura = { relidos: [], motivo: 'a busca de preços da Casa não está ligada' };
+      }
+      const alvo = filtros.produto ? palavrasProduto(filtros.produto) : null;
+      const casa = (nome) => !alvo || alvo.every((w) => palavrasProduto(nome).some((x) => x === w || (w.length >= 4 && x.startsWith(w) && x.length - w.length <= 2)));
+      const t = agora();
+      const lista = pe ? pe.painel().filter((i) => casa(i.nome)).map((i) => ({ nome: i.nome, preco: i.preco, situacao: i.situacao, lidoEm: i.quando ? H.legivel(i.quando) : null,
+        dado: i.preco == null ? (i.dado || (/n[aã]o achei/i.test(i.situacao) ? 'inexistente' : /falhou/i.test(i.situacao) ? 'indisponivel' : 'nao_pesquisado')) : (t - (i.quando || 0) > 3 * 86400000 ? 'antigo' : 'atualizado') })) : [];
       let ofertasLocais = [];
-      try { ofertasLocais = require('./ofertas').ofertasParaCasa(estado, estoqueAtual(), agora()).ofertas.map((o) => ({ loja: o.loja, produto: o.produto, preco: o.preco, unitario: o.unitario, un: o.un, validade: o.validade || null, paraEstoque: o.itens })); }
+      try { ofertasLocais = require('./ofertas').ofertasParaCasa(estado, estoqueAtual(), agora()).ofertas.filter((o) => casa(o.produto || '')).map((o) => ({ loja: o.loja, produto: o.produto, preco: o.preco, unitario: o.unitario, un: o.un, validade: o.validade || null, paraEstoque: o.itens })); }
       catch (e) { log('! balcão: ofertas locais: ' + e.message); }
       if (!pe && !ofertasLocais.length) return null;
-      return { lista, ofertasLocais };
+      return { lista, ofertasLocais, ...(filtros.produto ? { produto: filtros.produto, achado: lista.length > 0 || ofertasLocais.length > 0 } : {}), ...(releitura ? { releitura } : {}),
+        nota: 'lista = preços da Amazon dos itens da Casa; ofertasLocais = folhetos dos mercados. "antigo" = lido há mais de 3 dias' };
     },
     // Gmail direto, só leitura, recebidos E enviados ("já foi o e-mail da Unifamma?"). Antes chamava
     // email.comando('emails'), que o módulo de escrever e-mail não responde: a fonte vinha sempre vazia.
-    emails: async ({ periodo = null } = {}) => {
+    // R27: período, remetente, destinatário, assunto e tipo viram a busca do Gmail; o retorno é paginável
+    // e, sem conector, a falha diz o motivo e quando foi a última consulta que funcionou.
+    emails: async ({ periodo = null, filtros = {}, pagina = null } = {}) => {
+      const reg = (estado.balcaoEmails = estado.balcaoEmails || {});
+      const ultima = () => (reg.ultimaConsulta ? `; última consulta que funcionou: ${H.legivel(reg.ultimaConsulta)}` : '; nenhuma consulta funcionou ainda');
       const g = google();
-      if (!g || typeof g.configurado !== 'function' || !g.configurado()) throw new Error('o Google não está ligado (sem acesso ao Gmail)');
-      const q = periodo ? `after:${periodo.de.replace(/-/g, '/')} before:${H.somarDias(periodo.ate, 1).replace(/-/g, '/')}` : 'newer_than:14d';
-      const lista = await g.emails(q + ' -in:spam -in:trash', 10);
-      return (lista || []).map((m) => ({ id: m.id, enviado: !!m.enviado, de: m.de, para: m.para, assunto: m.assunto, data: m.data,
+      if (!g || typeof g.configurado !== 'function' || !g.configurado()) { const e = new Error('o Google não está ligado (sem acesso ao Gmail)' + ultima()); e.naoConfigurada = true; throw e; }
+      const consulta = consultaGmail({ periodo, filtros });
+      let lista;
+      try { lista = await g.emails(consulta, 10, pagina ? { pagina } : {}); }
+      catch (e) { reg.ultimoErro = { em: agora(), motivo: String(e.message || e).slice(0, 160) }; throw new Error('o Gmail não respondeu: ' + reg.ultimoErro.motivo + ultima()); }
+      reg.ultimaConsulta = agora(); delete reg.ultimoErro;
+      const itens = (lista || []).map((m) => ({ id: m.id, enviado: !!m.enviado, de: m.de, para: m.para, assunto: m.assunto, data: m.data,
         trecho: String(m.texto || '').replace(/\s+/g, ' ').trim().slice(0, 700), anexos: (m.pdfs || []).map((x) => x.nome) }));
+      return { consulta, filtros, periodo: periodo ? periodo.rotulo : 'últimos 14 dias', itens, quantidade: itens.length,
+        maisPaginas: !!(lista && lista.proximaPagina), ...(lista && lista.proximaPagina ? { proximaPagina: lista.proximaPagina } : {}), lidoEm: H.legivel(agora()) };
     },
     acompanhamentos: async () => { const p = proatividade(); return p ? p.listar() : null; },
     // pendências de todos os módulos numa lista única, já priorizada por consequência
@@ -155,4 +218,4 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
   };
 }
 
-module.exports = { criarFontes, gastosDoPeriodo };
+module.exports = { criarFontes, gastosDoPeriodo, consultaGmail, totaisContas };

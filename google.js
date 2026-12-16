@@ -83,8 +83,8 @@ function criarGoogle({ base, log = () => {} }) {
   }
 
   // ---------- Gmail (leitura) ----------
-  async function emails(consulta, max = 10) {
-    const lista = await api(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=${max}&q=${encodeURIComponent(consulta)}`);
+  async function emails(consulta, max = 10, { pagina = '' } = {}) {
+    const lista = await api(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=${max}&q=${encodeURIComponent(consulta)}${pagina ? '&pageToken=' + encodeURIComponent(pagina) : ''}`);
     const saida = [];
     for (const m of lista.messages || []) {
       const d = await api(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${m.id}?format=full`);
@@ -95,6 +95,7 @@ function criarGoogle({ base, log = () => {} }) {
       if (!corpo.length && html.length) corpo.push(html.join('\n').replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/[ \t\r\n]+/g, ' ')); // e-mail só em HTML (ex.: faturas)
       saida.push({ id: m.id, pdfs, de: h('from'), para: h('to'), responder: h('reply-to'), thread: d.threadId || '', msgId: h('message-id'), enviado: (d.labelIds || []).includes('SENT'), assunto: h('subject'), data: h('date'), texto: (corpo.join('\n') || d.snippet || '').slice(0, 6000) });
     }
+    if (lista.nextPageToken) saida.proximaPagina = lista.nextPageToken; // R27: o balcão pagina ("mais e-mails")
     return saida;
   }
 

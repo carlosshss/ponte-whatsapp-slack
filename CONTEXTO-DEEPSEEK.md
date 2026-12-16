@@ -600,7 +600,17 @@ Limitações que continuam:
   livres e ignora saldo lido há mais de 48 h; as contas de um período que atravessa o mês leem os dois
   meses; planejar e explicar contam no teto por canal. Detalhes em `tarefas/T-0255.md`; matriz de
   frases em `teste-r26-matriz.js`.
+- **R27 (regressões da R25/R26)**: o plano leva `filtros` até a fonte — e-mails por remetente,
+  destinatário, assunto e tipo (busca real no Gmail, paginada; sem conector diz o motivo e a última
+  consulta que funcionou) e preços por produto/variante; "atualiza os preços" relê na Amazon
+  (`precosEstoque.atualizarAgora`, até 3 itens, respeitando bloqueio) e cada preço diz se o dado é
+  atualizado, antigo, inexistente ou indisponível. Contas leem todos os meses da janela (até 24, com
+  aviso), filtram também o mês inteiro e trazem totais da janela. Período futuro em finanças projeta
+  o período pedido (`projecaoDoPeriodo`, mês sem lançamento fica em `naoCobertos`). "Esta semana" vai de
+  segunda a domingo (a agenda olha de hoje em diante). O atalho do saldo só vale sem período passado,
+  sem filtro e sem outro assunto. `consultarFontes` cancela a fonte no prazo (`sinal`) e devolve o
+  estado de cada uma (ok, vazio, nao_configurada, tempo_esgotado, erro…). Ver `tarefas/T-0262.md`.
 
-Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`.
+Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`, `teste-r26-matriz.js`, `teste-r27-regressoes.js`.
 Fora do Termux, rode a suíte com `TZ=America/Sao_Paulo` (os testes antigos da proatividade usam o
 horário local).

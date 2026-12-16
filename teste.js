@@ -9134,3 +9134,4 @@ require('./teste-r25-planejador');
 require('./teste-r25-contratos');
 require('./teste-r25-personalizacao');
 require('./teste-r26-matriz');
+require('./teste-r27-regressoes');

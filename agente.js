@@ -1586,7 +1586,10 @@ function criarAgente(d) {
     tarefa.registrar('plano', { tipo: plano.tipo, fontes: plano.fontes, periodo: plano.periodo && plano.periodo.rotulo, via: plano.via });
     log(`balcão: plano ${PC.descrever(plano)}`);
     // atalho determinístico do saldo: vale mesmo quando o planejador não achou fonte ("quanto eu tenho?")
-    const ehPedidoFinanceiroCurto = typeof d.situacaoFinanceira === 'function' && plano.tipo !== 'explicar' && (!plano.fontes.length || plano.fontes.includes('financas')) && !plano.atualizar && !(plano.periodo && plano.periodo.de > require('./hora-sp').ultimoDiaDoMes(require('./hora-sp').mes()))
+    // R27: só quando a pergunta é SÓ do saldo de agora — sem outro assunto, sem período que não seja
+    // hoje/este mês ("quanto tenho na semana passada?" não é o balanço de hoje), sem filtro e sem "atualiza"
+    const periodoAtual = !plano.periodo || (plano.periodo.de <= require('./hora-sp').dia() && plano.periodo.ate >= require('./hora-sp').dia() && ['dia', 'mes'].includes(plano.periodo.tipo));
+    const ehPedidoFinanceiroCurto = typeof d.situacaoFinanceira === 'function' && plano.tipo !== 'explicar' && (!plano.fontes.length || (plano.fontes.includes('financas') && plano.fontes.every((f) => f === 'financas' || f === 'contas'))) && !plano.atualizar && periodoAtual && !(plano.filtros && Object.keys(plano.filtros).length)
       && /^(?:quanto (?:dinheiro )?(?:eu )?(?:realmente )?(?:tenho|sobra|t[aá] livre|posso gastar)|quanto sobra depois)/i.test(u.normalizarOpcao(pedido));
     if (plano.tipo === 'consultar' && !fontes && !ehPedidoFinanceiroCurto) plano.tipo = 'outro'; // sem fontes ligadas: só o atalho determinístico
     /** Grava a troca SÓ depois da entrega confirmada. */
@@ -1634,8 +1637,10 @@ function criarAgente(d) {
       for (const f of plano.fontes) if (fontes[f]) alvo[f] = fontes[f];
       if (!Object.keys(alvo).length) for (const f of ['pendencias', 'financas']) if (fontes[f]) alvo[f] = fontes[f];
       const tAn = Date.now();
-      const consulta = await S.consultarFontes(alvo, plano.atualizar ? 70000 : 20000, { periodo: plano.periodo || null, atualizar: !!plano.atualizar });
+      const consulta = await S.consultarFontes(alvo, plano.atualizar ? 130000 : 20000, { periodo: plano.periodo || null, atualizar: !!plano.atualizar, filtros: plano.filtros || {} });
+      tarefa.registrar('fontes', consulta.estados || {});
       const contextoS = S.consolidar(pedido, consulta, {
+        naoAcionadas: Object.keys(fontes).filter((f) => !alvo[f] && PC.FONTES.includes(f)),
         anterior: conversaDoPedido.continuidade(6, { semDados: true }), periodo: plano.periodo || 'hoje',
         plano: PC.descrever(plano) + (plano.atualizar ? ' — diga quando cada dado foi lido' : ''),
       });
@@ -1646,7 +1651,7 @@ function criarAgente(d) {
       orcamentoIa.registrarLatencia('analise', Date.now() - tAn);
       tarefa.iniciarEntrega();
       const respostaF = S.cortesia(resposta, pedido);
-      lembrarTroca(await responder(respostaF), { analise: { resumo: contextoS, resposta: respostaF, plano: { tipo: 'consultar', fontes: Object.keys(alvo), periodo: plano.periodo || null, via: plano.via } } });
+      lembrarTroca(await responder(respostaF), { analise: { resumo: contextoS, resposta: respostaF, plano: { tipo: 'consultar', fontes: Object.keys(alvo), periodo: plano.periodo || null, filtros: plano.filtros || {}, via: plano.via } } });
       return { situacao: 'encerrado' };
     }
     const entrada = `Agora: ${agora()}\n\nCanal: mensagem DIRETA do dono em ${canais.portaDe(canalPreferencias)}.\n` +

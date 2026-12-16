@@ -101,7 +101,7 @@ function periodoDoTexto(texto, agora = Date.now()) {
   if (/\bultim[oa]s?\s+(\d{1,2})\s+dias\b/.test(t)) { const n = +t.match(/(\d{1,2})\s+dias/)[1]; return P(somarDias(hoje, -n), hoje, `últimos ${n} dias`, 'intervalo'); }
   if (/\b(?:semana que vem|proxima semana)\b/.test(t)) { const seg = somarDias(hoje, ((8 - sem) % 7) || 7); return P(seg, somarDias(seg, 6), 'semana que vem', 'semana'); }
   if (/\bsemana passada\b/.test(t)) { const seg = somarDias(hoje, -(((sem + 6) % 7) + 7)); return P(seg, somarDias(seg, 6), 'semana passada', 'semana'); }
-  if (/\b(?:esta|essa|nesta|nessa) semana\b|\bda semana\b|\bna semana\b|\bsemana\b/.test(t)) { const seg = somarDias(hoje, -((sem + 6) % 7)); return P(hoje, somarDias(seg, 6), 'esta semana', 'semana'); }
+  if (/\b(?:esta|essa|nesta|nessa) semana\b|\bda semana\b|\bna semana\b|\bsemana\b/.test(t)) { const seg = somarDias(hoje, -((sem + 6) % 7)); return P(seg, somarDias(seg, 6), 'esta semana', 'semana'); } // R27: segunda a domingo ("quanto gastei essa semana" conta desde segunda)
   if (/\b(?:mes que vem|proximo mes)\b/.test(t)) { const n = somarMeses(m, 1); return P(`${n}-01`, ultimoDiaDoMes(n), 'próximo mês', 'mes'); }
   if (/\b(?:mes passado|ultimo mes|mes anterior)\b/.test(t)) { const n = somarMeses(m, -1); return P(`${n}-01`, ultimoDiaDoMes(n), 'mês passado', 'mes'); }
   // "Marco" (nome, com maiúscula e sem ç) não é março: "mensagem do Marco?"

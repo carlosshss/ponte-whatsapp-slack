@@ -48,8 +48,16 @@ const CONTRATOS = {
     for (const e of v.lojas) if (!e.loja || !e.pedido) return 'entrega de loja sem loja/pedido';
     return null;
   },
-  precos: (v) => (ehObj(v) && ehLista(v.lista) && ehLista(v.ofertasLocais) ? null : 'faltam lista/ofertasLocais'),
-  emails: (v) => (typeof v === 'string' || ehLista(v) ? null : 'não é texto nem lista'),
+  precos: (v) => {
+    if (!ehObj(v) || !ehLista(v.lista) || !ehLista(v.ofertasLocais)) return 'faltam lista/ofertasLocais';
+    for (const i of v.lista) if (!['atualizado', 'antigo', 'inexistente', 'indisponivel', 'nao_pesquisado'].includes(i.dado)) return 'preço sem estado do dado';
+    return null;
+  },
+  emails: (v) => {
+    if (!ehObj(v) || !ehLista(v.itens) || typeof v.consulta !== 'string') return 'faltam itens/consulta';
+    for (const m of v.itens) if (!ehObj(m) || typeof m.assunto !== 'string' || typeof m.enviado !== 'boolean') return 'e-mail sem assunto/enviado';
+    return null;
+  },
   acompanhamentos: (v) => (ehLista(v) && v.every((a) => ehObj(a) && typeof a.assunto === 'string' && typeof a.estado === 'string') ? null : 'acompanhamento sem assunto/estado'),
   cruzamentos: (v) => (ehLista(v) && v.every((c) => ehObj(c) && typeof c.tipo === 'string' && typeof c.titulo === 'string' && typeof c.porque === 'string') ? null : 'cruzamento sem tipo/título/motivo'),
   pendencias: (v) => (ehLista(v) && v.every((g) => ehObj(g) && typeof g.faixa === 'string' && ehLista(g.itens) && g.itens.every((i) => typeof i.titulo === 'string')) ? null : 'grupos de pendência inválidos'),

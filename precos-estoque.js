@@ -36,6 +36,11 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
       .sort((a, b) => Number(repor(b)) - Number(repor(a)) || (P.itens[norm(a.nome)]?.tentou || 0) - (P.itens[norm(b.nome)]?.tentou || 0));
     const alvo = fila[0];
     if (!alvo) return null;
+    return buscarItem(alvo, t);
+  }
+
+  /** Busca UM item agora e atualiza o histórico (usado pela rotina e pelo "atualiza os preços"). */
+  async function buscarItem(alvo, t = agora()) {
     const k = norm(alvo.nome), r = (P.itens[k] = P.itens[k] || { hist: [] });
     r.nome = alvo.nome; r.tentou = t; rodando = true;
     try {
@@ -65,6 +70,32 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
       log('! preços do estoque: ' + r.erro);
       return r;
     } finally { rodando = false; salvarEstado(); }
+  }
+
+  /**
+   * R27: "atualiza os preços" (balcão) relê AGORA até `max` itens — o pedido, ou os que estão para
+   * repor e há mais tempo sem leitura. Respeita a pausa por bloqueio da loja (nada é contornado) e
+   * não roda junto com a rotina. Devolve o que foi relido e o motivo do que não foi.
+   */
+  async function atualizarAgora({ produto = null, max = 3 } = {}) {
+    const t = agora();
+    if (rodando) return { relidos: [], motivo: 'já há uma busca de preço em andamento; tente em um minuto' };
+    if (t < (P.pausaAte || 0)) return { relidos: [], motivo: `a Amazon bloqueou a busca; volto a tentar depois de ${require('./hora-sp').legivel(P.pausaAte)}` };
+    const quer = produto ? norm(produto).replace(/(\d)([a-z])/g, '$1 $2').split(' ').filter((w) => w && !/^(?:de|da|do|com)$/.test(w)) : null;
+    const palavras = (n) => norm(n).replace(/(\d)([a-z])/g, '$1 $2').split(' ');
+    const casa = (n) => !quer || quer.every((w) => palavras(n).some((x) => x === w || (w.length >= 4 && x.startsWith(w) && x.length - w.length <= 2)));
+    const alvos = listar().filter((i) => norm(i.nome) && casa(i.nome))
+      .sort((a, b) => Number(repor(b)) - Number(repor(a)) || (P.itens[norm(a.nome)]?.atual?.em || 0) - (P.itens[norm(b.nome)]?.atual?.em || 0)).slice(0, max);
+    if (!alvos.length) return { relidos: [], motivo: produto ? `"${produto}" não está na lista da Casa` : 'a lista da Casa está vazia' };
+    const relidos = [];
+    for (const a of alvos) {
+      if (rodando) break;
+      const r = await buscarItem(a, agora());
+      relidos.push({ nome: a.nome, ok: !r.erro, preco: r.atual && !r.erro ? r.atual.preco : null, ...(r.erro ? { erro: r.erro } : {}), ...(r.semOferta ? { semOferta: true } : {}) });
+      if (t < (P.pausaAte || 0) || agora() < (P.pausaAte || 0)) break; // bloqueio no meio: para aqui
+    }
+    const faltaram = alvos.length - relidos.length;
+    return { relidos, em: agora(), ...(faltaram ? { motivo: `${faltaram} item(ns) não foram relidos (busca interrompida)` } : {}), ...(listar().length > max && !produto ? { nota: `reli os ${max} mais urgentes; a rotina segue com os outros` } : {}) };
   }
 
   const freteTexto = (a) => (a.frete === 0 ? ', frete grátis' : Number.isFinite(a.frete) ? ` + ${brl(a.frete)} de frete` : '');
@@ -188,10 +219,11 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
     return { nome: i.nome, estado: i.estado || '', preco: r.atual?.preco ?? null, frete: r.atual?.frete ?? null, titulo: r.atual?.titulo || '',
       link: /^https:\/\/(www\.)?amazon\.com\.br\//i.test(r.atual?.url || '') ? r.atual.url : '', quando: r.atual?.em || r.tentou || 0, kit: !!r.atual?.kit,
       situacao: r.atual ? (v ? v.texto : '📦 só achei kit, confira a quantidade') : r.semOferta ? 'Não achei na Amazon.' : r.erro ? 'A busca falhou. Tento de novo mais tarde.' : 'Ainda não pesquisei.',
+      dado: r.atual ? 'lido' : r.semOferta ? 'inexistente' : r.erro ? 'indisponivel' : 'nao_pesquisado', erro: r.erro || null,
       tom: v?.tom || '', historico: (r.hist || []).slice(-15).reverse().map((x) => ({ dia: x.dia, preco: x.preco, titulo: x.titulo })) };
   });
 
-  return { tique, textoLista, textoLocal, previsao, planoMensal, textoPlanoMensal, painel, texto: (local) => (local ? textoLocal() : textoLista()) };
+  return { tique, atualizarAgora, textoLista, textoLocal, previsao, planoMensal, textoPlanoMensal, painel, texto: (local) => (local ? textoLocal() : textoLista()) };
 }
 
 module.exports = { criarPrecosEstoque, avaliar };

@@ -43,24 +43,44 @@ const CATEGORIAS_ESTOQUE = [
  * ({ periodo, atualizar }) e o resultado passa pelo contrato (contratos-fontes.js); formato
  * inesperado vira indisponível COM o motivo, nunca dado errado. `motivos` diz por que cada uma caiu.
  */
+/**
+ * Lê as fontes em paralelo, cada uma com prazo. R27: cada fonte recebe um `sinal` (AbortSignal) que
+ * é abortado no fim do prazo — a fonte que sabe parar (Gmail, apps) para de verdade —, e o resultado
+ * traz o ESTADO de cada uma: ok, vazio, nao_configurada, tempo_esgotado, erro, sem_dados ou
+ * formato_invalido, com o tempo gasto e a origem. Resultados parciais ficam: uma fonte lenta não
+ * derruba as outras.
+ */
 async function consultarFontes(fontes, timeoutMs = 20000, opcoes = {}) {
   const { conferir } = require('./contratos-fontes');
   const nomes = Object.keys(fontes || {});
-  const comPrazo = nomes.map((n) => Promise.race([
-    Promise.resolve().then(() => fontes[n](opcoes)),
-    new Promise((_, falha) => { const t = setTimeout(() => falha(new Error('não respondeu em ' + Math.round(timeoutMs / 1000) + ' s')), timeoutMs); t.unref && t.unref(); }),
-  ]));
+  const estados = {};
+  const comPrazo = nomes.map((n) => {
+    const ctl = new AbortController(), t0 = Date.now();
+    let timer;
+    const prazo = new Promise((_, falha) => { timer = setTimeout(() => { const e = new Error('não respondeu em ' + Math.round(timeoutMs / 1000) + ' s'); e.tempoEsgotado = true; ctl.abort(e); falha(e); }, timeoutMs); timer.unref && timer.unref(); });
+    return Promise.race([Promise.resolve().then(() => fontes[n]({ ...opcoes, sinal: ctl.signal })), prazo])
+      .then((v) => ({ v, ms: Date.now() - t0 }), (e) => Promise.reject(Object.assign(e instanceof Error ? e : new Error(String(e)), { ms: Date.now() - t0 })))
+      .finally(() => clearTimeout(timer));
+  });
   const resultados = await Promise.allSettled(comPrazo);
   const dados = {}, indisponiveis = [], motivos = {};
+  const vazio = (v) => (Array.isArray(v) ? !v.length : v && typeof v === 'object' && Array.isArray(v.itens) ? !v.itens.length : false);
   nomes.forEach((n, i) => {
     const r = resultados[i];
-    if (r.status !== 'fulfilled') { indisponiveis.push(n); motivos[n] = String((r.reason && r.reason.message) || r.reason || 'falhou').slice(0, 160); return; }
-    if (r.value == null) { indisponiveis.push(n); motivos[n] = 'sem dados'; return; }
-    const ruim = conferir(n, r.value);
-    if (ruim) { indisponiveis.push(n); motivos[n] = 'formato inesperado: ' + ruim; return; }
-    dados[n] = r.value;
+    if (r.status !== 'fulfilled') {
+      const e = r.reason || {};
+      indisponiveis.push(n); motivos[n] = String(e.message || e || 'falhou').slice(0, 200);
+      estados[n] = { estado: e.naoConfigurada ? 'nao_configurada' : e.tempoEsgotado ? 'tempo_esgotado' : 'erro', ms: e.ms || null, motivo: motivos[n] };
+      return;
+    }
+    const { v, ms } = r.value;
+    if (v == null) { indisponiveis.push(n); motivos[n] = 'sem dados'; estados[n] = { estado: 'sem_dados', ms, motivo: 'a fonte não tem dado para isso' }; return; }
+    const ruim = conferir(n, v);
+    if (ruim) { indisponiveis.push(n); motivos[n] = 'formato inesperado: ' + ruim; estados[n] = { estado: 'formato_invalido', ms, motivo: motivos[n] }; return; }
+    dados[n] = v;
+    estados[n] = { estado: vazio(v) ? 'vazio' : 'ok', ms, origem: (v && typeof v === 'object' && !Array.isArray(v) && (v.fonte || v.consulta)) || n };
   });
-  return { dados, indisponiveis, motivos };
+  return { dados, indisponiveis, motivos, estados };
 }
 
 /** Financeiro determinístico pela fonte canônica (financas.saldos — o mesmo do painel). */
@@ -139,7 +159,7 @@ function compactar(valor, orcamento = 16000) {
   return txt; // inteiro mesmo acima do orçamento: melhor sobrar que perder dado em silêncio
 }
 
-function consolidar(pedido, { dados, indisponiveis, motivos = {} }, extras = {}) {
+function consolidar(pedido, { dados, indisponiveis, motivos = {}, estados = {} }, extras = {}) {
   const partes = [`PEDIDO DO DONO: ${pedido}`];
   if (extras.anterior) partes.push(`CONVERSA ANTERIOR (contexto; os DADOS válidos são só as fontes abaixo): ${extras.anterior}`);
   if (extras.periodo) partes.push(`PERÍODO DE REFERÊNCIA: ${typeof extras.periodo === 'string' ? extras.periodo : `${extras.periodo.rotulo} (${extras.periodo.de} a ${extras.periodo.ate})`} (horários em America/Sao_Paulo)`);
@@ -147,6 +167,9 @@ function consolidar(pedido, { dados, indisponiveis, motivos = {} }, extras = {})
   for (const [nome, valor] of Object.entries(dados)) {
     partes.push(`FONTE ${nome.toUpperCase()}:\n${compactar(valor)}`);
   }
+  const vazias = Object.entries(estados).filter(([, e]) => e.estado === 'vazio').map(([n]) => n);
+  if (vazias.length) partes.push(`FONTES CONSULTADAS SEM NENHUM ITEM (diga "não achei nada" para o filtro/período pedido; é diferente de indisponível): ${vazias.join(', ')}`);
+  if (extras.naoAcionadas && extras.naoAcionadas.length) partes.push(`FONTES NÃO CONSULTADAS NESTA PERGUNTA (não diga que estão vazias): ${extras.naoAcionadas.join(', ')}`);
   if (indisponiveis.length) partes.push(`FONTES INDISPONÍVEIS (diga isso na resposta, com o motivo; NÃO trate como zero nem como vazio): ${indisponiveis.map((n) => motivos[n] ? `${n} (${motivos[n]})` : n).join(', ')}`);
   return partes.join('\n\n');
 }
