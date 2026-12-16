@@ -567,3 +567,16 @@ O robô aspirador KaBuM! Smart 700 é comandado pela rede de casa, direto do S20
 **Chave.** `robo.json` pode vir com BOM. Erro de leitura nunca repete o conteúdo (o Node 24 põe um pedaço do texto na mensagem do `JSON.parse`); tudo que sai do módulo (log, aviso, resposta, erro) passa por `redigir()`.
 
 Os dados ficam fora do git, em `~/ponte-work/robo/`: `robo.json` (IP, id, chave local; modo 600) e `mapa.json` (cômodos e planta, copiados do programa do notebook). O IP muda por DHCP: a ponte escuta o anúncio do robô (UDP 6667) e grava o IP novo. O robô aceita uma conexão por vez: com o programa "Robô Aspirador" do notebook aberto e conectado, a resposta é "ocupado" (sem tentar em laço).
+
+
+## Novidades do balcão (16/12/2026)
+
+- **Conversa com continuidade**: a ponte lembra do que você falou nos últimos dias e responde
+  "o que eu te falei da fatura?". *limpar contexto* apaga essa memória.
+- **Avisos mais calmos**: o que é do mesmo assunto sai junto; no horário de silêncio tudo chega
+  em um resumo só. Preferências novas: *aviso silencio TIPO 22-7* e *aviso limite TIPO N*.
+- **Assistente proativo com freio**: alertas só na sua janela, com limite por dia e enquete
+  para descartar; follow-ups de assuntos abertos não repetem a mesma pergunta.
+- **Painel (Preços online)**: botões para ligar/desligar os avisos e limpar a conversa do balcão.
+- Respostas seguem um guia de tom: tamanho proporcional ao pedido, relatórios completos quando
+  precisar, e sempre o próximo passo quando ajudar.

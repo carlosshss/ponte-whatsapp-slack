@@ -501,3 +501,39 @@ Documento de origem: `Documents\Codex\2026-12-12\...\outputs\Financeiro-e-WhatsA
 - Continua perguntando: o que não veio de pedido dele, melhoria com risco apontado ou sem teste, e reinício da estação de IA, do WhatsApp ou do vigia.
 
 O [registro P0 das rodadas R05 a R15](tarefas/T-P0-R05-R15-codex.md) descreve os ajustes de latência, o acompanhamento no Meu e a verificação do candidato no S20.
+
+
+---
+
+## Refatoração do número de avisos (balcão) — R1 a R10, 15–16/12/2026
+
+Transformação do balcão em assistente pessoal conversacional (plano do MiMo Flash; os documentos
+do planejamento estão em [docs/](docs/)). O que mudou, em ordem de rodada:
+
+- **R1/R2 — Roteador**: o funil `receberAviso` virou uma tabela de rotas declarativa
+  (`roteador-avisos.js`), com testes golden cobrindo cada ramificação e log estruturado
+  (`aviso: rota=... ms=... origem=...`).
+- **R3 — Memória**: o balcão lembra do que foi falado (`conversa-avisos.js`, rolante cifrado,
+  40 turnos, 7 dias) e recupera por assunto ("o que eu te falei da fatura"). `limpar contexto`
+  apaga de verdade. Painel só vê metadados.
+- **R4 — Notificações**: agrupamento por assunto (janela de 15 min), ordem de prioridade
+  (prazos/remédio primeiro), digest do horário de silêncio (1 mensagem, 0 perda), preferências
+  `aviso silencio TIPO 22-7` e `aviso limite TIPO N`.
+- **R5 — Respostas**: catálogo único de ações sensíveis, `GUIA_RESPOSTA` nos prompts
+  (tamanho pela complexidade, três contextos: dono, terceiros, JSON) e "não entendi" sempre
+  com próximo passo.
+- **R6 — IA com orçamento**: teto configurável por canal (ilimitado por padrão), cache de
+  intenção isolado por canal/contexto (só reexecução fresca; nada de resposta pronta com dado
+  velho; anexos/citações ficam fora), ack quando a IA demora, custo por canal em
+  `registros/uso.jsonl` (campo `o`), métricas persistentes e roteamento de modelo por
+  complexidade.
+- **R7 — Proatividade**: alertas com freio (`proatividade.js`): janela do dono, teto diário por
+  categoria, dedupe, enquete de descarte; follow-up de assunto aberto sem repetir pergunta.
+- **R8 — Painel**: controle do assistente (ligar/desligar avisos, preferências, limpar conversa)
+  delegando aos mesmos comandos do WhatsApp.
+- **R9 — Segurança**: reautenticação ampliada (`/api/acao`, `/api/chat/limpar`), `.chave-memoria`
+  fora do git, redação ampliada de cartões (e-mail/protocolo/endereço), token opcional
+  `PONTE_TOKEN_LOCAL` no servidor 3999 (timingSafeEqual), painel só em 127.0.0.1 por padrão.
+
+Como testar no WhatsApp: mande `ajuda`; peça algo e em seguida "e sobre aquilo?"; mande um
+comando desconhecido (responde com próximo passo); `aviso limite resumos 2`; `lista de compras`.
