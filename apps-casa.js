@@ -1,0 +1,409 @@
+'use strict';
+/**
+ * Ofertas e preços da Casa pelos apps do celular (pedido do dono, 16/12/2026).
+ *
+ * - Uma fila só para o celular: um app por vez. O que o dono pede passa na frente do automático,
+ *   e o mesmo pedido não entra duas vezes.
+ * - Mercados: lê as ofertas dos apps do Fort, do Catarinão e do Brasil Atacadista.
+ * - Lojas: procura os itens da Casa nos apps da Amazon, do Mercado Livre e da Shopee e cruza as
+ *   páginas de promoção com esses itens.
+ * - Preço bom (menor dos últimos 90 dias ou 15% abaixo do que o dono costuma pagar) vira aviso.
+ * Só leitura: nada de carrinho, pedido ou pagamento.
+ */
+const horaSp = require('./hora-sp');
+const { chaveProduto, tokensProduto } = require('./util');
+const { outroTipo } = require('./tipo-produto');
+const M = require('./medida-preco');
+const L = require('./marketplaces/apps-leitores');
+const { MERCADOS, LOJAS } = require('./marketplaces/apps-celular');
+
+const DIA = 86400000, HORA = 3600000;
+const PADRAO = { mercados: ['07:00', '12:00', '18:00'], lojas: ['09:00', '14:00', '20:00'] };
+const ROTULO_GRUPO = { mercados: 'Ofertas dos mercados', lojas: 'Preços das lojas' };
+const emApp = (loja) => ({ fort: 'no Fort (app)', catarinao: 'no Catarinão (app)', brasilAtacadista: 'no Brasil Atacadista (app)', amazon: 'na Amazon (app)', mercadoLivre: 'no Mercado Livre (app)', shopee: 'na Shopee (app)' })[loja] || 'no app';
+
+const semMedida = (s) => String(s || '').replace(/\d+(?:[.,]\d+)?\s*(?:kg|g|gr|ml|l|lt|litros?|un|unidades?|rolos?|metros?|m)\b/gi, ' ');
+/** O produto anunciado é o item procurado? Todas as palavras do item no anúncio, e o mesmo tipo de produto. */
+function casaProduto(item, titulo) {
+  const alvo = tokensProduto(semMedida(item)), p = tokensProduto(semMedida(titulo));
+  if (!alvo.length || !alvo.every((t) => p.includes(t))) return false;
+  // o item é o produto, não um ingrediente dele: "Macarrão com ovos" não é "Ovo"
+  if (!p.slice(0, 3).includes(alvo[0])) return false;
+  return !outroTipo(item, titulo);
+}
+/** Tamanho da embalagem de uma unidade (kit de 3 pacotes de 500 g → 500 g). */
+const porEmbalagem = (m) => (m.kit && m.pacote > 1 && m.qtd ? m.qtd / m.pacote : m.qtd);
+function tamanhoServe(item, titulo) {
+  const a = M.lerMedida(item);
+  if (!a.base) return true;
+  const b = M.lerMedida(titulo);
+  if (b.base !== a.base) return false;
+  const q = porEmbalagem(b), r = porEmbalagem(a);
+  return q >= r * 0.85 && q <= r * 1.15;
+}
+
+/**
+ * O melhor preço para um termo entre os produtos lidos. Com medida, vence o menor preço por kg,
+ * litro ou unidade; sem medida em nenhum anúncio, o menor preço cheio (e sem dizer que é mais barato).
+ */
+function melhorPara(termo, produtos) {
+  const serve = produtos.filter((p) => casaProduto(termo, p.produto) && tamanhoServe(termo, p.produto));
+  const medidos = serve.map((p) => ({ p, u: M.precoPorMedida(p.preco, p.produto) })).filter((x) => x.u);
+  if (medidos.length) {
+    const vezes = {};
+    for (const x of medidos) vezes[x.u.base] = (vezes[x.u.base] || 0) + 1;
+    const base = M.lerMedida(termo).base || Object.keys(vezes).sort((a, b) => vezes[b] - vezes[a])[0];
+    const mesma = medidos.filter((x) => x.u.base === base).sort((a, b) => a.u.valor - b.u.valor);
+    if (mesma.length) return mesma[0].p;
+  }
+  return serve.sort((a, b) => Number(a.kit) - Number(b.kit) || a.preco - b.preco)[0] || null;
+}
+
+function freteEmTexto(p) {
+  if (p.frete === 0) return p.condicao && /primeiro pedido/.test(p.condicao) ? 'frete grátis no primeiro pedido' : 'frete grátis';
+  if (p.frete > 0) return `mais ${M.reais(p.frete)} de frete`;
+  return 'frete não informado';
+}
+function linhaDoMelhor(termo, p) {
+  const partes = [`${termo}: ${M.precoComMedida(p.preco, p.produto)} ${emApp(p.loja)}`, p.produto, freteEmTexto(p), p.kit ? 'é kit' : 'não é kit'];
+  if (p.condicao && !/primeiro pedido/.test(p.condicao)) partes.push('preço ' + p.condicao);
+  return partes.join('. ') + '.';
+}
+
+/** "7, 12, 18" ou "07:00 12:30" → ['07:00', '12:30']. null se não der para entender. */
+function lerHorarios(texto) {
+  const partes = String(texto ?? '').toLowerCase().replace(/\be\b/g, ' ').split(/[\s,;]+/).filter(Boolean);
+  if (!partes.length || partes.length > 8) return null;
+  const saida = [];
+  for (const p of partes) {
+    const m = p.match(/^(\d{1,2})(?:(?::|h)(\d{2})?)?$/);
+    if (!m || Number(m[1]) > 23 || Number(m[2] || 0) > 59) return null;
+    saida.push(m[1].padStart(2, '0') + ':' + (m[2] || '00'));
+  }
+  return [...new Set(saida)].sort();
+}
+
+function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos = () => null, listar = () => [], interesses = () => [], compras = () => [], avisar = async () => false, tetoDoDia = () => 3, log = () => {}, agora = Date.now }) {
+  const A = (estado.appsLojas = estado.appsLojas || {});
+  for (const k of ['apps', 'horarios', 'feitos', 'historico', 'avisados', 'promocoes']) A[k] = A[k] || {};
+  if (estado.ofertasMercado) estado.ofertasMercado.somenteApps = true;
+  else estado.ofertasMercado = { somenteApps: true };
+
+  /** O que o dono acompanha: estoque e lista da Casa mais os produtos de interesse, sem repetir. */
+  function itens() {
+    const vistos = new Map();
+    for (const i of [...listar(), ...interesses()]) {
+      const nome = String(i?.nome || '').trim(), k = chaveProduto(nome);
+      if (k && !vistos.has(k)) vistos.set(k, { nome, marca: i.marca || '' });
+    }
+    return [...vistos.values()];
+  }
+
+  // ---------- a fila do celular ----------
+  const fila = [];
+  let atual = null, rodando = false;
+  const lotes = [];
+
+  function pedir(job) {
+    const igual = (atual && atual.chave === job.chave) ? atual : fila.find((j) => j.chave === job.chave);
+    if (igual) {
+      if (job.dono && !igual.dono && igual !== atual) { // o dono pediu algo que já esperava no automático: sobe
+        fila.splice(fila.indexOf(igual), 1); igual.dono = true; inserir(igual);
+      }
+      return igual;
+    }
+    let pronto;
+    const novo = { ...job, promessa: new Promise((ok) => { pronto = ok; }) };
+    novo.pronto = pronto;
+    inserir(novo);
+    setImmediate(trabalhar);
+    return novo;
+  }
+  function inserir(job) {
+    if (!job.dono) { fila.push(job); return; }
+    const i = fila.findIndex((j) => !j.dono);
+    if (i < 0) fila.push(job); else fila.splice(i, 0, job);
+  }
+  async function trabalhar() {
+    if (rodando) return;
+    rodando = true;
+    try {
+      while (fila.length) {
+        atual = fila.shift();
+        let r = null;
+        try { r = await atual.rodar(); }
+        catch (e) { log(`! apps: ${atual.chave}: ${e.message}`); }
+        const feito = atual;
+        atual = null;
+        feito.pronto(r);
+      }
+    } finally { rodando = false; }
+  }
+
+  function anotarApp(loja, r, somar) {
+    const antes = A.apps[loja] || {};
+    if (r.produtos.length) A.apps[loja] = { em: agora(), tentou: agora(), n: (somar && antes.lote === somar ? antes.n : 0) + r.produtos.length, motivo: null, lote: somar || null };
+    else if (r.codigo === 'semProduto' && somar && antes.lote === somar && antes.n) A.apps[loja] = { ...antes, tentou: agora() };
+    else A.apps[loja] = { ...antes, tentou: agora(), motivo: r.motivo || L.fraseDoMotivo(loja, 'semProduto') };
+  }
+
+  // ---------- preço bom ----------
+  function usualDoDono(item, base) {
+    const valores = [];
+    for (const c of compras()) {
+      if (!c || !(c.total > 0) || !casaProduto(item, c.nome || '')) continue;
+      const n = Number(c.qtd) > 0 ? Number(c.qtd) : 1;
+      let m = M.medidaDoItem('', c.pacote_qtd, c.pacote_un);
+      if (m.base) m = { ...m, qtd: m.qtd * n };
+      else {
+        m = M.medidaDoItem('', c.qtd, c.un);
+        if (!m.base) { const doNome = M.lerMedida(c.nome); if (doNome.base) m = { ...doNome, qtd: doNome.qtd * n }; else if (doNome.pacote) m = { ...doNome, pacote: doNome.pacote * n }; }
+      }
+      const u = M.precoPorMedida(c.total, m);
+      if (u && u.base === base) valores.push(u.valor);
+    }
+    if (!valores.length) return null;
+    valores.sort((a, b) => a - b);
+    const meio = Math.floor(valores.length / 2);
+    return valores.length % 2 ? valores[meio] : (valores[meio - 1] + valores[meio]) / 2;
+  }
+
+  /** Procura preços bons entre os produtos lidos e guarda o menor de cada dia. Devolve os achados. */
+  function avaliar(produtos) {
+    const hoje = horaSp.dia(agora()), corte = horaSp.somarDias(hoje, -90);
+    const achados = [], menoresDeHoje = new Map();
+    for (const item of itens()) {
+      for (const p of produtos) {
+        if (!casaProduto(item.nome, p.produto)) continue;
+        const u = M.precoPorMedida(p.preco, p.produto);
+        if (!u || (u.base !== 'un' && !tamanhoComparavel(item.nome, p.produto))) continue;
+        const k = chaveProduto(item.nome) + '|' + u.base;
+        const antes = (A.historico[k] || []).filter((x) => x.dia >= corte && x.dia < hoje);
+        const menor = antes.length ? Math.min(...antes.map((x) => x.valor)) : null;
+        const usual = usualDoDono(item.nome, u.base);
+        const valor = Math.round(u.valor * 100) / 100;
+        const absurdo = usual && valor < usual * 0.3; // queda assim é quase sempre produto ou medida errada
+        if (!absurdo) {
+          if (!menoresDeHoje.has(k) || menoresDeHoje.get(k) > valor) menoresDeHoje.set(k, valor);
+          let porque = null;
+          if (usual && valor <= usual * 0.85) porque = `${Math.round((1 - valor / usual) * 100)}% abaixo do que você costuma pagar`;
+          else if (menor && valor < menor - 0.005) porque = 'o menor preço dos últimos 90 dias';
+          if (porque) achados.push({ item: item.nome, p, porque });
+        }
+      }
+    }
+    for (const [k, valor] of menoresDeHoje) {
+      const lista = (A.historico[k] || []).filter((x) => x.dia >= corte);
+      const deHoje = lista.find((x) => x.dia === hoje);
+      if (deHoje) deHoje.valor = Math.min(deHoje.valor, valor); else lista.push({ dia: hoje, valor });
+      A.historico[k] = lista;
+    }
+    return achados;
+  }
+  function tamanhoComparavel(item, titulo) {
+    const a = M.lerMedida(item);
+    if (!a.base) return true;
+    const b = M.lerMedida(titulo), q = porEmbalagem(b), r = porEmbalagem(a);
+    return b.base === a.base && q >= r / 3 && q <= r * 3;
+  }
+
+  function linhaDoAviso({ p, porque }) {
+    let t = `${p.produto} por ${M.precoComMedida(p.preco, p.produto)} ${emApp(p.loja)}, ${porque}.`;
+    if (p.validade) t += ` Válido até ${p.validade.slice(8, 10)}/${p.validade.slice(5, 7)}.`;
+    if (!L.NOMES[p.loja]?.mercado) t += ` ${freteEmTexto(p).replace(/^./, (c) => c.toUpperCase())}.`;
+    return t.replace(/\*/g, '');
+  }
+  const chaveDoAviso = (x) => [chaveProduto(x.p.produto), x.p.loja, x.p.preco].join('|');
+  let avisando = Promise.resolve();
+  /** Manda os achados numa mensagem só, a qualquer hora, dentro do limite de avisos do dia. */
+  function avisarAchados(achados) {
+    avisando = avisando.then(async () => {
+      const t = agora(), hoje = horaSp.dia(t);
+      for (const [k, em] of Object.entries(A.avisados)) if (t - em > 90 * DIA) delete A.avisados[k];
+      const novos = new Map();
+      for (const x of achados) { const k = chaveDoAviso(x); if (!A.avisados[k] && !novos.has(k)) novos.set(k, x); }
+      if (!novos.size) return 0;
+      if (!A.avisosDia || A.avisosDia.dia !== hoje) A.avisosDia = { dia: hoje, n: 0 };
+      if (A.avisosDia.n >= tetoDoDia()) return 0;
+      const lista = [...novos.entries()].slice(0, 8);
+      let entrega = false;
+      try { entrega = await avisar(lista.map(([, x]) => linhaDoAviso(x)).join('\n')); }
+      catch (e) { log('! apps: aviso de preço não saiu: ' + e.message); }
+      if (entrega === false || entrega === null || entrega === 'mudo') return 0;
+      for (const [k] of lista) A.avisados[k] = t;
+      A.avisosDia.n++;
+      salvarEstado();
+      return lista.length;
+    }).catch((e) => { log('! apps: aviso de preço: ' + e.message); return 0; });
+    return avisando;
+  }
+
+  // ---------- trabalhos ----------
+  function jobMercado(loja, dono, lote) {
+    return pedir({ chave: 'mercado:' + loja, dono, rotulo: `Lendo app ${L.NOMES[loja].de}…`, rodar: async () => {
+      const r = await apps.lerMercado(loja);
+      anotarApp(loja, r);
+      if (r.produtos.length) ofertas.registrarDoApp(loja, r.produtos);
+      const achados = avaliar(r.produtos);
+      lote.achados.push(...achados);
+      salvarEstado();
+      return r;
+    } });
+  }
+  function jobItem(item, lojas, dono, lote) {
+    const termo = [item.nome, item.marca && !chaveProduto(item.nome).includes(chaveProduto(item.marca)) ? item.marca : ''].filter(Boolean).join(' ');
+    return pedir({ chave: `item:${chaveProduto(termo)}:${lojas.join('+')}`, dono, rotulo: `Procurando ${item.nome} nos apps…`, rodar: async () => {
+      const respostas = [];
+      const todas = async () => { for (const loja of lojas) respostas.push(await apps.buscarNaLoja(loja, termo)); };
+      if (apps.comTela) await apps.comTela(todas).catch((e) => log('! apps: ' + e.message)); else await todas();
+      for (const loja of lojas) if (!respostas.some((r) => r.loja === loja)) respostas.push({ loja, produtos: [], codigo: 'celular', motivo: L.fraseDoMotivo(loja, 'celular') });
+      for (const r of respostas) anotarApp(r.loja, r, lote.id);
+      const produtos = respostas.flatMap((r) => r.produtos);
+      const melhor = melhorPara(item.nome, produtos);
+      const falharam = respostas.filter((r) => r.codigo && r.codigo !== 'semProduto').map((r) => r.motivo);
+      const resultado = { termo: item.nome, melhor, falharam, responderam: respostas.filter((r) => !r.codigo || r.codigo === 'semProduto').length };
+      lote.achados.push(...avaliar(produtos));
+      if (lojas.length === LOJAS.length) precos()?.registrar?.(item, resultado);
+      salvarEstado();
+      return resultado;
+    } });
+  }
+  function jobPromocoes(loja, dono, lote) {
+    return pedir({ chave: 'promocoes:' + loja, dono, rotulo: `Lendo as promoções do app ${L.NOMES[loja].de}…`, rodar: async () => {
+      const r = await apps.promocoesDaLoja(loja);
+      if (r.produtos.length || r.codigo !== 'semProduto') anotarApp(loja, r, lote.id);
+      const lista = itens();
+      const daCasa = r.produtos.filter((p) => lista.some((i) => casaProduto(i.nome, p.produto)));
+      if (!r.codigo) A.promocoes[loja] = { em: agora(), itens: daCasa.slice(0, 40) };
+      lote.achados.push(...avaliar(daCasa));
+      salvarEstado();
+      return r;
+    } });
+  }
+
+  function alvosDe(alvo) {
+    if (alvo === 'mercados') return { mercados: MERCADOS, lojas: [] };
+    if (alvo === 'lojas') return { mercados: [], lojas: LOJAS };
+    if (alvo === 'tudo') return { mercados: MERCADOS, lojas: LOJAS };
+    if (MERCADOS.includes(alvo)) return { mercados: [alvo], lojas: [] };
+    if (LOJAS.includes(alvo)) return { mercados: [], lojas: [alvo] };
+    return null;
+  }
+
+  /**
+   * Põe na fila a leitura de um alvo: 'mercados', 'lojas', 'tudo' ou um app. Devolve na hora
+   * { ok, mensagem, fim }, onde fim é a promessa do resumo da leitura.
+   */
+  function atualizar(alvo, { dono = true } = {}) {
+    const quais = alvosDe(alvo);
+    if (!quais) return { ok: false, mensagem: 'Não conheço esse app.', fim: Promise.resolve(null) };
+    const aberto = lotes.find((l) => l.alvo === alvo);
+    if (aberto) {
+      if (dono) for (const j of aberto.jobs) pedir({ chave: j.chave, dono: true });
+      return { ok: true, repetido: true, mensagem: 'Na fila. Essa leitura já foi pedida.', fim: aberto.fim };
+    }
+    const lote = { id: `${alvo}:${agora()}:${lotes.length}`, alvo, achados: [], jobs: [], inicio: agora() };
+    const ocupado = !!atual || fila.length > 0;
+    for (const loja of quais.mercados) lote.jobs.push(jobMercado(loja, dono, lote));
+    if (quais.lojas.length) {
+      for (const item of itens()) lote.jobs.push(jobItem(item, quais.lojas, dono, lote));
+      for (const loja of quais.lojas) lote.jobs.push(jobPromocoes(loja, dono, lote));
+    }
+    lotes.push(lote);
+    lote.fim = Promise.all(lote.jobs.map((j) => j.promessa)).then(async (rs) => {
+      lotes.splice(lotes.indexOf(lote), 1);
+      let produtos = 0, precosAchados = 0, procurados = 0;
+      const falhas = new Set();
+      for (const r of rs) {
+        if (!r) continue;
+        if (r.produtos) { produtos += r.produtos.length; if (r.motivo && r.codigo !== 'semProduto') falhas.add(r.motivo); }
+        if ('melhor' in r) { procurados++; if (r.melhor) precosAchados++; for (const f of r.falharam) falhas.add(f); }
+      }
+      const partes = [];
+      if (quais.mercados.length) partes.push(`${produtos} ${produtos === 1 ? 'oferta lida' : 'ofertas lidas'}`);
+      if (quais.lojas.length && procurados) partes.push(`${precosAchados} de ${procurados} ${procurados === 1 ? 'produto com preço' : 'produtos com preço'}`);
+      let texto = `Atualizado às ${horaSp.legivel(agora()).slice(-5)}: ${partes.join(' e ') || 'nada para procurar'}.`;
+      if (falhas.size) texto += ' ' + [...falhas].join('. ') + '.';
+      A.ultima = { em: agora(), alvo, texto };
+      salvarEstado();
+      await avisarAchados(lote.achados);
+      return texto;
+    });
+    return { ok: true, mensagem: ocupado ? 'Na fila. Começo assim que terminar a leitura de agora.' : 'Começando a leitura dos apps.', fim: lote.fim };
+  }
+
+  /** Procura termos nos três apps de loja e devolve o texto da resposta. Sempre na frente do automático. */
+  async function procurar(termos) {
+    const lote = { id: 'procura:' + agora(), achados: [] };
+    const jobs = termos.map((t) => jobItem({ nome: String(t).trim() }, LOJAS, true, lote));
+    const rs = await Promise.all(jobs.map((j) => j.promessa));
+    avisarAchados(lote.achados);
+    const linhas = [], falhas = new Set();
+    rs.forEach((r, i) => {
+      if (!r) { linhas.push(`${termos[i]}: não consegui procurar agora.`); return; }
+      for (const f of r.falharam) falhas.add(f);
+      if (r.melhor) linhas.push(linhaDoMelhor(r.termo, r.melhor));
+      else linhas.push(r.responderam ? `${r.termo}: não achei nos apps.` : `${r.termo}: nenhum app respondeu.`);
+    });
+    if (falhas.size) linhas.push('Não responderam: ' + [...falhas].join('. ') + '.');
+    return linhas.join('\n');
+  }
+
+  function horarios() {
+    return { mercados: A.horarios.mercados || PADRAO.mercados, lojas: A.horarios.lojas || PADRAO.lojas };
+  }
+  function configurar(grupo, texto) {
+    if (!PADRAO[grupo]) return { ok: false, mensagem: 'Não conheço esse horário.' };
+    const lidos = lerHorarios(texto);
+    if (!lidos) return { ok: false, mensagem: 'Não entendi os horários. Escreva assim: 7, 12, 18.' };
+    A.horarios[grupo] = lidos;
+    // horário novo que já passou hoje não dispara leitura na hora em que foi salvo
+    const slot = slotDe(lidos);
+    if (slot) A.feitos[grupo] = slot.id;
+    salvarEstado();
+    return { ok: true, mensagem: `${ROTULO_GRUPO[grupo]}: ${lidos.join(', ')}.` };
+  }
+  function slotDe(lista) {
+    const t = agora(), min = horaSp.minutoDoDia(t), dia = horaSp.dia(t);
+    let achou = null;
+    for (const h of lista) { const [a, b] = h.split(':').map(Number); if (a * 60 + b <= min && (!achou || a * 60 + b > achou.min)) achou = { min: a * 60 + b, id: dia + ' ' + h }; }
+    return achou ? { id: achou.id, atraso: min - achou.min } : null;
+  }
+  /** Chamado de minuto em minuto: dispara a leitura do horário que chegou (uma vez, até 3 horas depois). */
+  function tique() {
+    const disparados = [];
+    for (const grupo of ['mercados', 'lojas']) {
+      const slot = slotDe(horarios()[grupo]);
+      if (!slot || A.feitos[grupo] === slot.id || slot.atraso * 60000 > 3 * HORA) continue;
+      A.feitos[grupo] = slot.id;
+      salvarEstado();
+      atualizar(grupo, { dono: false });
+      disparados.push(grupo);
+    }
+    return disparados;
+  }
+
+  function painel() {
+    const emFila = (loja) => fila.some((j) => j.chave === 'mercado:' + loja || j.chave === 'promocoes:' + loja || (j.chave.startsWith('item:') && j.chave.split(':')[2].split('+').includes(loja)));
+    let progresso = null;
+    if (atual) {
+      const lote = lotes.find((l) => l.jobs.includes(atual));
+      progresso = atual.rotulo + (lote && lote.jobs.length > 1 ? ` ${lote.jobs.indexOf(atual) + 1} de ${lote.jobs.length}` : '');
+    }
+    return {
+      progresso, naFila: fila.length, ultima: A.ultima || null, horarios: horarios(),
+      apps: [...MERCADOS, ...LOJAS].map((id) => {
+        const a = A.apps[id] || {};
+        return { id, nome: L.NOMES[id].nome, origem: 'app ' + L.NOMES[id].de, mercado: L.NOMES[id].mercado, ultima: a.em || 0, produtos: a.em ? a.n || 0 : 0, motivo: a.motivo || (a.em ? null : 'Ainda não li este app'), naFila: emFila(id) };
+      }),
+    };
+  }
+  /** Apps que pediram algo que só o dono resolve, para o aviso de saúde. */
+  function problemas() {
+    return Object.values(A.apps).map((a) => a.motivo).filter((m) => m && /pediu|aviso do celular|bloqueada/.test(m));
+  }
+
+  return { atualizar, procurar, tique, painel, problemas, configurar, horarios, itens, avaliar, avisarAchados, ocioso: () => !atual && !fila.length };
+}
+
+module.exports = { criarAppsCasa, casaProduto, melhorPara, lerHorarios, linhaDoMelhor, PADRAO };
