@@ -1488,27 +1488,31 @@ const horaSP = (em) => (em ? new Date(em).toLocaleString('pt-BR', { timeZone: 'A
 /** T-0245/R14 — central de controle do assistente: estado real, IA, memória, notificações e
  *  acompanhamentos. Só metadados e ações reais; conteúdo de conversa nunca aparece. */
 function assistenteDaCasa(a) {
-  const s = a || {}, ia = s.ia || {};
+  const s = a || {}, ia = s.ia || {}, cfgA = s.config || {};
+  const seg = (ms) => (ms == null ? '—' : ms < 1000 ? 'menos de 1 s' : (Math.round(ms / 100) / 10).toLocaleString('pt-BR') + ' s');
+  const usd = (v) => 'US$ ' + Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const janela = String(cfgA.janelaProativa || '8-22').split('-');
+  const janelaTexto = janela[0] === '0' && janela[1] === '24' ? 'a qualquer hora' : 'só entre ' + janela[0] + 'h e ' + janela[1] + 'h';
+  const vezes = (n, um, varios) => n + ' ' + (n === 1 ? um : varios);
   return secao('assistente', 'Assistente', null,
-    el('p', { class: 'suave' }, 'Estado real do assistente. Preferências detalhadas também valem por mensagem: *aviso silencio*, *aviso limite*, *acompanha X*.'),
+    el('p', { class: 'suave' }, 'Como o assistente do WhatsApp está agora. Também dá para ajustar por mensagem: "aviso silêncio", "aviso limite", "acompanha X".'),
     el('ul', { class: 'casa-fontes' },
-      el('li', {}, 'WhatsApp do balcão: ' + (s.whatsapp ? 'ligado' : 'desligado')),
-      el('li', {}, 'Conversa: ' + (s.conversa ? s.conversa.turnos + ' turnos recentes + ' + (s.conversa.longo || 0) + ' resumos' : 'vazia')),
-      el('li', {}, 'IA hoje: ' + (ia.chamadasHoje || 0) + ' chamada(s); modelos fora do ar: ' + (ia.erros && Object.keys(ia.erros).length ? Object.keys(ia.erros).join(', ') : 'nenhum')),
-      el('li', {}, 'Latência da IA: ' + (ia.latencia ? 'p50 ' + ia.latencia.p50 + ' ms · p95 ' + ia.latencia.p95 + ' ms · p99 ' + ia.latencia.p99 + ' ms' : 'sem dados ainda')),
-      // R25: custo do dia contra o teto e cada modelo com acertos, erros, vezes que entrou como reserva e latência
-      el('li', {}, 'Custo de IA hoje: ' + (ia.custoDoDia == null ? 'sem registro' : 'US$ ' + Number(ia.custoDoDia).toFixed(2)) + (ia.tetoCustoDia ? ' de US$ ' + Number(ia.tetoCustoDia).toFixed(2) + (ia.custoDoDia >= ia.tetoCustoDia ? ' — no teto: usando só o modelo econômico' : '') : ' · sem teto de custo')),
-      ...Object.entries(ia.modelos || {}).map(([nome, m]) => el('li', {}, 'Modelo ' + nome + ': ' + m.ok + ' ok · ' + m.erro + ' erro(s) (' + m.taxaErro + '%) · ' + (m.fallback || 0) + 'x como reserva' + (m.latencia ? ' · p50 ' + m.latencia.p50 + ' ms' : '') + (m.foraAte ? ' · fora do ar até ' + new Date(m.foraAte).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }) : '')))),
+      el('li', {}, 'Respostas no WhatsApp (número de avisos): ' + (s.whatsapp ? 'ligadas' : 'desligadas')),
+      el('li', {}, 'Conversa guardada: ' + (s.conversa && s.conversa.turnos ? vezes(s.conversa.turnos, 'mensagem recente', 'mensagens recentes') + (s.conversa.longo ? ' e ' + vezes(s.conversa.longo, 'resumo', 'resumos') + ' antigos' : '') : 'vazia')),
+      el('li', {}, 'Uso de IA hoje: ' + vezes(ia.chamadasHoje || 0, 'pedido', 'pedidos') + (ia.custoDoDia == null ? '' : ' · custo ' + usd(ia.custoDoDia)) + (ia.tetoCustoDia ? ' de ' + usd(ia.tetoCustoDia) + ' por dia' + (ia.custoDoDia >= ia.tetoCustoDia ? ' (teto atingido: usando só o modelo econômico)' : '') : '')),
+      el('li', {}, 'Tempo de resposta da IA: ' + (ia.latencia ? 'metade em até ' + seg(ia.latencia.p50) + ', quase todas em até ' + seg(ia.latencia.p95) : 'sem dados ainda')),
+      ...Object.entries(ia.modelos || {}).map(([nome, m]) => el('li', {}, 'Modelo ' + nome + ': ' + vezes(m.ok, 'resposta', 'respostas') + (m.erro ? ', ' + vezes(m.erro, 'falha', 'falhas') : '') + (m.fallback ? ', ' + vezes(m.fallback, 'vez', 'vezes') + ' no lugar de outro que falhou' : '')
+        + (m.latencia ? ' · tempo típico ' + seg(m.latencia.p50) : '') + (m.foraAte ? ' · em pausa até ' + new Date(m.foraAte).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }) : '')))),
     el('div', { class: 'acao-secao' }, botao(s.whatsapp ? 'Desligar avisos' : 'Ligar avisos', { acao: s.whatsapp ? 'avisosDesligar' : 'avisosLigar' }), botao('Limpar conversa do balcão', { acao: 'limparConversaBalcao' })),
     el('h3', { class: 'casa-titulo' }, 'Configurações'),
     el('ul', { class: 'casa-fontes' },
-      el('li', {}, 'Modelo econômico: ' + ((s.config || {}).modeloEconomico || 'padrão') + ' · Modelo avançado: ' + ((s.config || {}).modeloAvancado || 'padrão')),
-      el('li', {}, 'Teto de IA por canal: ' + ((s.config || {}).orcamentoIaPorCanal || 'ilimitado') + ' · alertas/dia: ' + ((s.config || {}).maxProativosDia || 3)),
-      el('li', {}, 'Janela de silêncio de alertas: ' + ((s.config || {}).janelaProativa || '8-22') + ' · memória: ' + ((s.config || {}).memoriaTtlDias || 7) + ' d recente / ' + ((s.config || {}).memoriaTtlLongoDias || 30) + ' d longo prazo')),
+      el('li', {}, 'Modelo econômico: ' + (cfgA.modeloEconomico || 'padrão') + ' · modelo avançado: ' + (cfgA.modeloAvancado || 'padrão')),
+      el('li', {}, 'Limite de IA por conversa: ' + (cfgA.orcamentoIaPorCanal ? cfgA.orcamentoIaPorCanal + ' pedidos por dia' : 'sem limite') + ' · alertas por dia: ' + (cfgA.maxProativosDia || 3)),
+      el('li', {}, 'Alertas automáticos: ' + janelaTexto + ' · memória: ' + (cfgA.memoriaTtlDias || 7) + ' dias (recente) / ' + (cfgA.memoriaTtlLongoDias || 30) + ' dias (longo prazo)')),
     el('div', { class: 'acao-secao' },
-      botao('IA: sem teto', { acao: 'assistenteConfig', campo: 'orcamentoIaPorCanal', valor: '0' }), botao('IA: teto 20/dia', { acao: 'assistenteConfig', campo: 'orcamentoIaPorCanal', valor: '20' }),
+      botao('IA: sem limite', { acao: 'assistenteConfig', campo: 'orcamentoIaPorCanal', valor: '0' }), botao('IA: até 20 por dia', { acao: 'assistenteConfig', campo: 'orcamentoIaPorCanal', valor: '20' }),
       botao('Alertas: 3/dia', { acao: 'assistenteConfig', campo: 'maxProativosDia', valor: '3' }), botao('Alertas: 10/dia', { acao: 'assistenteConfig', campo: 'maxProativosDia', valor: '10' }),
-      botao('Silêncio 22-7', { acao: 'assistenteConfig', campo: 'janelaProativa', valor: '22-7' }), botao('Silêncio 8-22', { acao: 'assistenteConfig', campo: 'janelaProativa', valor: '8-22' }),
+      botao('Alertas só das 8h às 22h', { acao: 'assistenteConfig', campo: 'janelaProativa', valor: '8-22' }), botao('Alertas a qualquer hora', { acao: 'assistenteConfig', campo: 'janelaProativa', valor: '0-24' }),
       botao('Modelo econômico haiku', { acao: 'assistenteConfig', campo: 'modeloEconomico', valor: 'haiku' }), botao('Modelo econômico sonnet', { acao: 'assistenteConfig', campo: 'modeloEconomico', valor: 'sonnet' }),
       botao('Custo: sem teto', { acao: 'assistenteConfig', campo: 'tetoCustoDiaUsd', valor: '0' }), botao('Custo: US$ 2/dia', { acao: 'assistenteConfig', campo: 'tetoCustoDiaUsd', valor: '2' }), botao('Custo: US$ 5/dia', { acao: 'assistenteConfig', campo: 'tetoCustoDiaUsd', valor: '5' })),
     el('h3', { class: 'casa-titulo' }, 'Acompanhamentos', el('span', { class: 'suave' }, (s.acompanhamentos || []).length)),
@@ -1519,7 +1523,7 @@ function assistenteDaCasa(a) {
           + (x.ultimaVerificacao ? ' · última leitura ' + horaSP(x.ultimaVerificacao.em) : '') + (x.proximaEm ? ' · próxima ' + horaSP(x.proximaEm) : '') + (x.novidade ? ' · ' + x.novidade : '')),
         el('div', { class: 'acao-secao' }, x.estado === 'pausado' ? botao('Retomar', { acao: 'acompanhamentoRetomar', id: x.id }) : botao('Pausar', { acao: 'acompanhamentoPausar', id: x.id }),
           botao('Encerrar', { acao: 'acompanhamentoEncerrar', id: x.id })))))
-      : el('p', { class: 'suave' }, 'Nenhum assunto em acompanhamento. Por mensagem: *acompanha X*.'),
+      : el('p', { class: 'suave' }, 'Nenhum assunto em acompanhamento. Por mensagem: "acompanha X".'),
     el('h3', { class: 'casa-titulo' }, 'Saúde das fontes'),
     Object.keys(s.saudeFontes || {}).length
       ? el('ul', { class: 'casa-fontes' }, Object.entries(s.saudeFontes).map(([n, f]) => el('li', {}, (['ok', 'vazio'].includes(f.estado) ? '🟢 ' : '🔴 ') + n + ': ' + f.estado.replace('_', ' ')

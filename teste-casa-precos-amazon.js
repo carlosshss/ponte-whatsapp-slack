@@ -47,3 +47,17 @@ test('Casa: queda de mais de 95% é dado errado — corrige a referência sem av
   valor = 15.49; estado.proatividade.assuntos[0].proximaEm = 0; await prog.tique();
   assert.ok(enviados.some((t) => /15,49.*era R\$\s?16,99/.test(t)), enviados.join(' | '));
 });
+
+test('Casa/Assistente: janela e limite de alertas do painel valem para a proatividade; uso do dia soma todas as conversas', async () => {
+  const { criarProatividade } = require('./proatividade');
+  const estado = { assistenteCfg: { janelaProativa: '0-0', maxProativosDia: 1 } }; // painel: "a qualquer hora" (a===b) e 1 por dia
+  const env = [];
+  const prog = criarProatividade({ estado, salvarEstado() {}, cfg: { janelaProativa: '3-4' }, avisar: async (t) => { env.push(t); return 'avisos'; }, perguntar: async () => true });
+  await prog.alertar({ categoria: 'x', texto: 'primeiro' });
+  await prog.alertar({ categoria: 'x', texto: 'segundo' });
+  assert.deepEqual(env.map((t) => /primeiro|segundo/.exec(t)[0]), ['primeiro'], 'janela do painel liberou e o teto 1/dia do painel valeu');
+  const { criarOrcamentoIa } = require('./ia-orcamento');
+  const o = criarOrcamentoIa({ estado: {} });
+  o.registrar('avisos:5511'); o.registrar('avisos:5511'); o.registrar('meu:grupo');
+  assert.equal(o.totalDoDia(), 3);
+});

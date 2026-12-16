@@ -21,12 +21,13 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
   const H = require('./hora-sp');
   const hoje = () => H.dia(agora());
   const naJanela = () => {
-    const m = String(cfg.janelaProativa || '8-22').match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
+    // o painel (Assistente > Configurações) grava em estado.assistenteCfg; vale por cima do config.json
+    const m = String(((estado && estado.assistenteCfg) || {}).janelaProativa || cfg.janelaProativa || '8-22').match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
     if (!m) return true;
     const h = H.partes(agora()).hora, a = Number(m[1]), b = Number(m[2]);
     return a === b ? true : (a < b ? h >= a && h < b : h >= a || h < b);
   };
-  const tetoDe = (importancia) => (importancia === 'urgente' ? Infinity : importancia === 'informativo' ? 1 : (Number(cfg.maxProativosDia) || 3));
+  const tetoDe = (importancia) => (importancia === 'urgente' ? Infinity : importancia === 'informativo' ? 1 : (Number(((estado && estado.assistenteCfg) || {}).maxProativosDia) || Number(cfg.maxProativosDia) || 3));
 
   async function alertar({ categoria, texto, tipo = 'resumos', comDescarte = true, importancia = 'relevante' }) {
     if (P.off[categoria]) return 'descartado';

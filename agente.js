@@ -3200,7 +3200,7 @@ ${descreverPerfis()}`);
     conversaBalcao: { metadados: () => conversaAvisos.resumoGeral(), limpar: () => conversaAvisos.limparTudo() },
     // T-0245/R14: consumo de IA para a central do assistente (metadados).
     // R25: + métricas por modelo (sucesso, erro, reserva, p50/p95) e por rota, custo do dia e teto
-    consumoIa: () => ({ chamadasHoje: orcamentoIa.contaDoDia('avisos') + orcamentoIa.contaDoDia('grupo'), erros: orcamentoIa.errosPorModelo(), latencia: orcamentoIa.percentis('ia'), ...orcamentoIa.metricas() }),
+    consumoIa: () => ({ chamadasHoje: orcamentoIa.totalDoDia(), erros: orcamentoIa.errosPorModelo(), latencia: orcamentoIa.percentis('ia'), ...orcamentoIa.metricas() }),
     executarAcao: (a, refs = []) => executar(a, refs),
     pedidoLivre,
     tarefaDireta,

@@ -73,6 +73,8 @@ function criarOrcamentoIa({ tetoPorCanal = 0, janelaCache = 5 * 60000, maxEntrad
       e.porCanal[canal] = (e.porCanal[canal] || 0) + 1;
       if (estado) salvarEstado();
     },
+    /** Todas as chamadas de IA do dia (todas as conversas e canais). */
+    totalDoDia() { const e = dados(); return e.dia === hoje() ? Object.values(e.porCanal || {}).reduce((a, b) => a + (Number(b) || 0), 0) : 0; },
     contaDoDia(canal) { const e = dados(); return e.dia === hoje() ? (e.porCanal[canal] || 0) : 0; },
     teto: tetoPorCanal,
     lembrar(chave, acoes) {
