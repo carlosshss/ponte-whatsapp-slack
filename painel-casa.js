@@ -244,8 +244,8 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         continue;
       }
       if (!['pago', 'separando', 'enviado'].includes(e.etapa) || !e.atrasoDias) continue;
-      o.push({ icone: '📦', titulo: 'Entrega atrasada · ' + rotuloEntrega(e) + ' (' + e.atrasoDias + (e.atrasoDias === 1 ? ' dia' : ' dias') + ')',
-        texto: 'O prazo informado era ' + (e.prazo ? e.prazo.split('-').reverse().join('/') : 'sem data') + '. Confira o pedido na loja.',
+      o.push({ icone: '📦', titulo: 'Entrega atrasada · ' + rotuloEntrega(e) + ' (' + e.atrasoDias + (e.atrasoDias === 1 ? ' dia' : ' dias') + ' de atraso)',
+        texto: (e.prazo ? 'A previsão de entrega informada pela loja era ' + require('./compras-entregas').dataCurta(Date.parse(e.prazo + 'T12:00:00-03:00')) : 'A loja não informou a previsão de entrega') + '. Confira o pedido na loja.',
         acoes: [{ rotulo: 'Abrir pedido', aba: 'casa', destino: 'casa/carrinho/' + e.pedido }] });
     }
     const falhas = d.precos.filter((x) => x.tipo === 'falhou');

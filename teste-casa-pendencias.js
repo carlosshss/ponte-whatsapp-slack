@@ -125,8 +125,10 @@ test('Casa: compra aparece com produto, loja e data, sem o número interno do pe
   const { rotuloEntrega, unificar } = require('./compras-entregas');
   const em = Date.parse('2026-12-08T15:00:00-03:00');
   const { entregas } = unificar({ pedidos: [{ id: 'db188a2cb0', itens: [{ nome: 'Fralda G' }], registros: [{ id: 'r1', loja: 'shopee', numero: '261209D35P4D20', situacao: 'anotado', em }] }] });
-  assert.equal(rotuloEntrega(entregas[0]), 'Fralda G na Shopee, 08/12');
-  assert.equal(rotuloEntrega({ loja: 'mercadoLivre', em }), 'Compra no Mercado Livre, 08/12');
+  assert.equal(rotuloEntrega(entregas[0], em), 'Fralda G na Shopee, pedido em 08/12');
+  assert.equal(rotuloEntrega({ loja: 'mercadoLivre', pedidoEm: em }, em), 'Compra no Mercado Livre, pedido em 08/12');
+  assert.equal(rotuloEntrega({ loja: 'shopee', pedidoEm: Date.parse('2025-12-08T15:00:00-03:00') }, em), 'Compra na Shopee, pedido em 08/12/2025');
+  assert.equal(rotuloEntrega({ loja: 'shopee', nome: 'Fralda G' }, em), 'Fralda G na Shopee', 'sem data conhecida, nada de data');
   assert.doesNotMatch(rotuloEntrega(entregas[0]), /261209|db188/);
 });
 test('Casa: corretor acerta acento, medida e marca, e não mexe no que não conhece', () => {
@@ -173,4 +175,15 @@ test('Casa: nota lida grava em cada item a chave da nota', async () => {
   const foto = { downloadMedia: async () => ({ data: Buffer.from('x').toString('base64'), mimetype: 'image/jpeg' }) };
   await mercado.registrarNota(foto, '');
   assert.deepEqual(estado.mercadoProd.compras.map((c) => c.nota), ['mercado x|2026-12-11|10.00', 'mercado x|2026-12-11|10.00']);
+});
+test('Casa: reembolso parado diz a data do pedido e a da devolução, cada uma com o nome', () => {
+  const { reembolsosParados } = require('./alertas-proativos');
+  const agora = Date.parse('2026-12-14T12:00:00-03:00');
+  const [r] = reembolsosParados([{ itens: [{ nome: 'Fralda G' }], registros: [{ loja: 'shopee', numero: 'X1', situacao: 'devolucao_pendente',
+    em: Date.parse('2026-11-28T10:00:00-03:00'), atualizadoEm: Date.parse('2026-12-02T10:00:00-03:00') }] }], agora);
+  assert.equal(r.titulo, 'Reembolso ainda não apareceu: Fralda G na Shopee, pedido em 28/11');
+  assert.match(r.texto, /^A devolução foi anotada em 02\/12, há 12 dias, e o reembolso não foi registrado\./);
+  const [s] = reembolsosParados([{ itens: [], registros: [{ loja: 'amazon', numero: 'A1', situacao: 'devolucao_pendente', atualizadoEm: Date.parse('2026-12-02T10:00:00-03:00') }] }], agora);
+  assert.equal(s.titulo, 'Reembolso ainda não apareceu: Compra na Amazon');
+  assert.match(s.texto, /anotada em 02\/12/);
 });

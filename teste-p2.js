@@ -691,6 +691,8 @@ test('M18 anomalia e reembolso parado: só avisam com base suficiente e nunca ag
   assert.equal(r.length, 1);
   assert.match(r[0].titulo, /Compra na Amazon/); // A7: sem o número interno do pedido
   assert.doesNotMatch(r[0].titulo, /A1/);
+  assert.doesNotMatch(r[0].titulo, /\d{2}\/\d{2}/, "sem a data do pedido, o título não traz data solta");
+  assert.match(r[0].texto, /A devolução foi anotada em \d{2}\/\d{2}, há 12 dias/);
   assert.equal(r[0].dados.dias, 12);
   assert.deepEqual(gerar({ gastos: [], pedidos: [], agora }), []);
   assert.ok(gerar({ gastos: hist.concat(gastoDe(9, 'Padaria Sol', hoje, 450)), pedidos, hoje, agora }).length >= 2);

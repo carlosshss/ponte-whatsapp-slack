@@ -78,7 +78,7 @@ function unificar({ pedidos = [], encomendas = [], appPedidos = null, agora = Da
       const e = etapaDe(r, agora);
       const prazo = /^\d{4}-\d{2}-\d{2}$/.test(r.entregaPrevista || '') ? r.entregaPrevista : null;
       const item = {
-        id: r.id, pedido: p.id, loja: r.loja, numero: r.numero, nome: nomeDoPedido(p),
+        id: r.id, pedido: p.id, loja: r.loja, numero: r.numero, nome: nomeDoPedido(p), pedidoEm: Number.isFinite(r.em) ? r.em : null,
         rastreio: r.rastreio || (e.leituraAtual ? r.leituraLoja?.rastreio : null) || null,
         etapa: e.etapa, pagamento: e.pagamento, confirmado: !!e.confirmado,
         envio: e.envio || null, situacaoLoja: e.situacaoLoja || null,
@@ -191,14 +191,27 @@ function unirCarrinhos({ plano = {}, leituras = {} } = {}) {
 }
 
 const NOME_LOJA = { amazon: 'Amazon', mercadoLivre: 'Mercado Livre', mercadolivre: 'Mercado Livre', shopee: 'Shopee', correios: 'Correios' };
+/** "08/12", ou "08/12/2025" quando não é o ano de agora (horário de Brasília). Sem data: ''. */
+function dataCurta(ms, agora = Date.now()) {
+  if (!Number.isFinite(ms)) return '';
+  const H = require('./hora-sp'), d = H.dia(ms);
+  return d.slice(8, 10) + '/' + d.slice(5, 7) + (d.slice(0, 4) !== H.dia(agora).slice(0, 4) ? '/' + d.slice(0, 4) : '');
+}
 /**
- * Como a compra aparece para o dono: produto, loja e data ("Fralda G na Shopee, 08/12"), nunca o
- * número interno do pedido. Sem produto conhecido: "Compra na Shopee, 08/12".
+ * Como a compra aparece para o dono: produto, loja e "pedido em <data>", nunca o número interno do
+ * pedido nem uma data solta. De onde vem cada data:
+ * - pedidoEm: registro.em, gravado quando a compra é anotada (data do e-mail da loja ou do registro
+ *   no painel); é a data do pedido. unificar() a põe em pedidoEm.
+ * - preparadoEm (do pedido): quando a revisão do carrinho foi montada, antes de comprar; não é a
+ *   data da compra e não aparece aqui.
+ * - atualizadoEm (do registro): quando a situação mudou (ex.: devolução anotada).
+ * - prazo: entrega prevista informada pela loja.
+ * Data desconhecida não aparece. Sem produto conhecido: "Compra na Shopee, pedido em 08/12".
  */
-function rotuloEntrega(e) {
+function rotuloEntrega(e, agora = Date.now()) {
   const loja = NOME_LOJA[e?.loja] || (e?.loja ? String(e.loja) : '');
-  const quando = Number.isFinite(e?.em) ? new Date(e.em).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }) : '';
-  return [(e?.nome || 'Compra') + (loja ? (loja === 'Mercado Livre' ? ' no ' : ' na ') + loja : ''), quando].filter(Boolean).join(', ');
+  const quando = dataCurta(e?.pedidoEm, agora);
+  return [(e?.nome || 'Compra') + (loja ? (loja === 'Mercado Livre' ? ' no ' : ' na ') + loja : ''), quando && 'pedido em ' + quando].filter(Boolean).join(', ');
 }
 
-module.exports = { rotuloEntrega, etapaDe, alteracoesDe, unificar, eventos, unirCarrinhos, diasDeAtraso, TERMINOU };
+module.exports = { rotuloEntrega, dataCurta, etapaDe, alteracoesDe, unificar, eventos, unirCarrinhos, diasDeAtraso, TERMINOU };

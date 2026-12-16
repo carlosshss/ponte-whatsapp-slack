@@ -79,9 +79,15 @@ function reembolsosParados(pedidos, agora = Date.now(), dias = 10) {
       const desde = r.atualizadoEm || r.em;
       if (!Number.isFinite(desde) || agora - desde < dias * DIA) continue;
       const parados = Math.floor((agora - desde) / DIA);
+      const E = require('./compras-entregas');
+      // data da compra: a do registro do pedido (r.em); a da devolução: quando a situação mudou (atualizadoEm)
+      const compra = { loja: r.loja, nome: (p.itens || []).map((i) => i.nome).filter(Boolean)[0] || '', pedidoEm: Number.isFinite(r.em) ? r.em : null };
+      const devolucao = Number.isFinite(r.atualizadoEm)
+        ? `A devolução foi anotada em ${E.dataCurta(r.atualizadoEm, agora)}, há ${parados} dias,`
+        : `A devolução está pendente desde o pedido, há ${parados} dias,`;
       saida.push({
-        icone: '💸', titulo: 'Reembolso ainda não apareceu: ' + require('./compras-entregas').rotuloEntrega({ loja: r.loja, nome: (p.itens || []).map((i) => i.nome).filter(Boolean)[0] || '', em: r.em }),
-        texto: `A devolução foi anotada há ${parados} dias e o reembolso não foi registrado. Confira o extrato e, se não chegou, fale com a loja.`,
+        icone: '💸', titulo: 'Reembolso ainda não apareceu: ' + E.rotuloEntrega(compra, agora),
+        texto: `${devolucao} e o reembolso não foi registrado. Confira o extrato e, se não chegou, fale com a loja.`,
         motivo: `devolução pendente há mais de ${dias} dias sem reembolso anotado`,
         dados: { loja: r.loja, pedido: r.numero, dias: parados },
         acoes: [{ rotulo: 'Abrir compras', aba: 'casa', destino: 'casa/carrinho' }],
