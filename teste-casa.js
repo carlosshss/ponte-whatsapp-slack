@@ -812,3 +812,71 @@ test('Casa R20: recorrente de 2 a cada 15 dias sugere na data certa e nada dupli
   assert.equal(R.pausar(X, 'arroz', false).ok, true);
   assert.deepEqual(R.sugestoes(X, naData), [], 'pausado não sugere');
 });
+
+test('Casa R21: orçamento de 300 com cesta de 250 mostra 50 restantes e não duplica despesa', () => {
+  const O = require('./orcamento');
+  const X = {};
+  assert.equal(O.definir(X, '2026-12', 'alimentacao', 30000).ok, true);
+  assert.equal(O.definir(X, 'mes-invalido', 'alimentacao', 1).ok, false);
+  const r = O.resumo(X, '2026-12', { gastos: [ { dia: '2026-12-05', valor: 25000, cat: 'alimentacao', estab: 'Mercado', pluggyId: 'p1' } ],
+    comprometidos: [ { dia: '2026-12-10', valor: 25000, cat: 'alimentacao', estab: 'Mercado', pluggyId: 'p1' } ] });
+  const linha = r.linhas.find((l) => l.categoria === 'alimentacao');
+  assert.equal(linha.previsto, 30000);
+  assert.equal(linha.realizado + linha.comprometido, 25000, 'a mesma despesa em duas fontes conta uma vez');
+  assert.equal(linha.restante, 5000, '300 previsto menos 250 = 50 restantes');
+  assert.equal(r.duplicadosIgnorados, 1, 'a duplicata fica registrada como ignorada');
+  const c = O.conciliarLancamentos({ a: [ { valor: 100, dia: '2026-12-01', estab: 'X', pluggyId: 'z' } ], b: [ { valor: 120, dia: '2026-12-01', estab: 'X', pluggyId: 'z' } ] });
+  assert.equal(c.divergencias.length, 1, 'valores diferentes do mesmo fato ficam visíveis');
+});
+
+test('Casa R21: essencial zerado e sem preço aparece no plano com valor pendente', () => {
+  const O = require('./orcamento');
+  const plano = O.planoDoMes({
+    faltantes: [ { nome: 'papel', sugerido: 2 } ],
+    previsao: [ { nome: 'cafe', estado: 'acabou', sugerido: 3, essencial: true, estimativaDisponivel: false, motivo: 'sem_historico' },
+      { nome: 'arroz', estado: 'tem', sugerido: 1, duracaoDias: 5, estimativaDisponivel: true } ],
+    recorrentes: [ { nome: 'agua', qtd: 2 } ],
+    contas: [ { nome: 'Energia', valor: 18000 } ],
+    precos: new Map([['papel', 1000]]),
+  });
+  const cafe = plano.itens.find((i) => i.nome === 'cafe');
+  assert.ok(cafe, 'o essencial zerado entra no plano');
+  assert.equal(cafe.valorPendente, true, 'sem preço, o valor fica pendente — não some');
+  assert.equal(plano.cenarios.essencial.itens.some((i) => i.nome === 'cafe'), true, 'cenário essencial o inclui');
+  assert.ok(plano.itens.findIndex((i) => i.nome === 'cafe') < plano.itens.findIndex((i) => i.nome === 'arroz'), 'essencial vem antes');
+  assert.equal(plano.cenarios.essencial.itens.some((i) => i.nome === 'Energia'), true);
+});
+
+test('Casa R22: 500 g por 12 equivale a 24/kg e não vence 1 kg por 20', () => {
+  const C = require('./cesta-comparador');
+  const u1 = C.unitario(1200, 500, 'g');
+  assert.equal(u1.valor, 2400, 'R$ 24,00/kg em centavos');
+  assert.equal(u1.unidade, 'R$/kg');
+  const u2 = C.unitario(2000, 1000, 'g');
+  assert.equal(u2.valor, 2000, 'R$ 20,00/kg');
+  assert.ok(u2.porUnidadeCanonica < u1.porUnidadeCanonica, 'o quilo por 20 vence o meio quilo por 12');
+  assert.equal(C.unitario(1000, 2, 'L').valor, 500, 'R$ 0,50/L comparável por litro');
+});
+
+test('Casa R22: frete de pedido múltiplo conta uma vez e variante incompatível não vence', () => {
+  const C = require('./cesta-comparador');
+  const ofertas = [
+    { produto: 'Café torrado 500 g', loja: 'amazon', preco: 1200, qtdLiquida: 500, unidade: 'g', frete: 1500, disponivel: true },
+    { produto: 'Café torrado 2 kg', loja: 'amazon', preco: 3800, qtdLiquida: 2000, unidade: 'g', frete: 1500, disponivel: true },
+    { produto: 'Café solúvel 100 g', loja: 'shopee', preco: 300, qtdLiquida: 100, unidade: 'g', frete: 0, disponivel: true },
+    { produto: 'Açúcar 1 kg', loja: 'amazon', preco: 500, qtdLiquida: 1000, unidade: 'g', frete: 1500, disponivel: true },
+  ];
+  const r = C.otimizarCesta([ { nome: 'café torrado', qtd: 1 }, { nome: 'açúcar', qtd: 1 } ], ofertas);
+  assert.ok(r.rejeitadas.some((x) => /sol[uú]vel/.test(x.oferta)), 'café solúvel é linha diferente e não entra');
+  assert.ok(!r.escolhas.some((e) => /sol[uú]vel/.test(e.produto)), 'a variante incompatível não vence só por ser mais barata');
+  const cafe = r.escolhas.find((e) => e.item === 'café torrado');
+  assert.equal(cafe.produto, 'Café torrado 2 kg', 'melhor custo unitário equivalente');
+  assert.equal(cafe.unitario.valor, 1900, 'R$ 19,00/kg');
+  assert.ok(cafe.alternativas.length >= 1, 'alternativas ficam à vista');
+  const misto = r.opcoes.menorCusto;
+  assert.equal(misto.subtotal, 4300);
+  assert.equal(misto.frete, 1500, 'frete de 15 da Amazon conta UMA vez para os dois itens');
+  assert.equal(misto.total, 5800);
+  assert.equal(r.opcoes.umaLoja.indisponivel, undefined);
+  assert.ok(r.explicacao.length > 10, 'a escolha vem explicada');
+});

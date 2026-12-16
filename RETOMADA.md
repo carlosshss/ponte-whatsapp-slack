@@ -116,15 +116,32 @@ Limites: NUNCA compra em conta real; NUNCA mensagem real a alguém. Regressão a
 R22, R27 e R30. Contrato de evidência por rodada: commit, módulos, testes, totais, exemplos e
 status na fila. Roteiro em ~/roteiro-r18-r30.txt no S20 (cópia extraída do PDF).
 
-## Próxima tarefa
+## Próxima tarefa — execução contínua R23→R30 (detalhes em tarefas/T-0235-roteiro-R18-R30.md)
 
-R19 — Economia e histórico confiável de preços: evento imutável de preço (produto, variante,
-qtd, unidade, loja, preço, tipo, data, origem, pedido/item, componentes de custo) com ID
-idempotente e migração; custo unitário pela quantidade líquida; frete/taxa/cupom/desconto/
-cashback/estorno separados; janelas reais de 7/30/90 dias; mediana correta (par) com tamanho de
-amostra; anunciado x pago; economia/sobrecusto contra referência rastreável; histórico
-consultável sem cortes arbitrários. Aceite: mediana de 10,20,30,40 = 25; pedido repetido não
-aumenta totais; R$/kg e R$/L na comparação.
+- R23 conectores Amazon/ML/Shopee: padronizar pesquisa, normalizar resposta, cache/timeout/
+  retomada, unificar leitura de carrinho das três lojas com reconciliação, checkout assistido
+  completo em simulação, estado dos conectores visível. Aceite: falha de uma loja não inutiliza
+  as outras; reler comprova quantidade/variante; checkout até o fim SEM compra real.
+- R24 mercados locais (Brasil/Fort/Catarinão): validar parsers com fixtures reais, preço de
+  clube x comum, promoção 3 por X, histórico por filial, oferta vencida, integração ao
+  comparador de cesta e ao orçamento.
+- R25 pedidos/entregas: apps entram no pipeline de unificação (lista de apps não fica vazia),
+  chave por loja/externo/pedido/item, histórico de transições sem rebaixar etapa confirmada,
+  múltiplos pacotes, recebimento parcial idempotente, reconciliação manual.
+- R26 equipamentos/garantias/energia: série, comprovante, vínculo com pedidos, garantia
+  desconhecida não vira zero, fim de mês no fuso local, manutenção com ID de evento sem
+  despesa duplicada, tarefas recorrentes, Celesc/água com kWh/m³/tarifa real x estimado.
+- R27 Casa no assistente do balcão: ferramentas estruturadas (status/dados/fonte/horário/erros/
+  paginação), resolução de referências na conversa, acompanhamento único de preços, ações
+  compostas, contratos e testes com o código do Opus; respostas de WhatsApp sem tabela quebrada.
+- R28 interface completa: telas de lotes, orçamento, economia, recorrência; formulários com
+  confirmação por releitura; busca/filtro/paginação; iPhone + desktop; testes DOM além de payload.
+- R29 automação: modelo comum de rotinas, deduplicação e trava de reentrância, retomada pós-
+  reinício, backoff, eventos estruturados, digest de avisos com outbox simulado, métricas.
+- R30 consolidação: auditoria do diff desde a R17, matriz de testes, regressão ampla (marco),
+  contratos validados, relatório final com homologados x não homologados. Lacunas → R31+.
+Limites permanentes: nenhuma compra real; nenhuma mensagem real. Regressão ampla também nos
+marcos R27 e R30 (a do R22 foi disparada em ~/suite-r22.log).
 
 ## R18 — o que foi entregue (16/12/2026)
 
