@@ -708,7 +708,10 @@ function iniciarServidorLocal() {
     }
     if (url.pathname === '/ofertas-historico') {
       // Pede ao celular do número de avisos as últimas mensagens dos contatos de mercado e passa cada uma pelo leitor de ofertas. Só local; não envia nada a ninguém.
-      Promise.resolve(atualizarOfertasDoHistorico(ofertas.contatosDeMercado().map((c) => c.id)))
+      // ?numero=... força a leitura de um contato novo (o número da loja pode ter mudado).
+      const extra = String(url.searchParams.get('numero') || '').replace(/\D/g, '');
+      const ids = [...ofertas.contatosDeMercado().map((c) => c.id), ...(extra ? [extra] : [])];
+      Promise.resolve(atualizarOfertasDoHistorico(ids))
         .then((r) => responder(200, r)).catch((e) => responder(500, { erro: e.message }));
       return;
     }
@@ -2049,7 +2052,13 @@ async function iniciarSlack() {
     aoDireto: async (msg, m, ctx) => {
       try {
         const nome = ofertas && (ofertas.lojaDoContato(m) || [m.verifiedBizName, m.pushName].map((s) => String(s || '').trim()).find((s) => s && ofertas.ehMercado(s)));
-        if (nome) log(`ofertas: mensagem direta de ${nome} (${msg.type || 'texto'})`);
+        if (nome) {
+          log(`ofertas: mensagem direta de ${nome} (${msg.type || 'texto'})`);
+          // Aprende o contato pelo número que apareceu agora (o dono pode ter mudado o número da loja).
+          for (const j of [m.key && m.key.remoteJid, m.key && m.key.remoteJidAlt, m.key && m.key.senderPn, m.key && m.key.senderLid]) {
+            if (j && ofertas.aprenderContato) ofertas.aprenderContato(nome, j);
+          }
+        }
         // Localizou o contato pelo número (pedido do dono, 15/12): lê todas as últimas mensagens
         // dele para atualizar as ofertas antigas (uma vez a cada 6 h por contato) e DEPOIS segue o fluxo normal.
         const contato = ofertas && ofertas.lojaDoContato(m);

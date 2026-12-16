@@ -82,9 +82,20 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, l
   function textoLista() {
     const itens = listar(), comprar = itens.filter(repor), tem = itens.filter((i) => !repor(i));
     if (!itens.length) return '🛒 A lista da Casa está vazia.';
-    const l = comprar.length
-      ? [`🛒 *Lista de compras* (${comprar.length} ${comprar.length === 1 ? 'item' : 'itens'}, preços da Amazon)`, ...comprar.map(linhaAmazon)]
-      : ['🛒 Nada faltando na lista agora.'];
+    // Quanto comprar: o que falta para chegar no mínimo do item (pelo menos 1).
+    const sugestao = (i) => {
+      const falta = Number.isFinite(i.qtd) && Number.isFinite(i.minimo) ? Math.max(1, (i.minimo || 1) - i.qtd) : 1;
+      return falta > 1 ? ` — sugerido ${falta}` : '';
+    };
+    const precoDe = (i) => P.itens[norm(i.nome)] && P.itens[norm(i.nome)].atual && P.itens[norm(i.nome)].atual.preco;
+    const estimado = comprar.reduce((s, i) => s + (Number.isFinite(precoDe(i)) ? precoDe(i) * (Number.isFinite(i.qtd) && Number.isFinite(i.minimo) ? Math.max(1, (i.minimo || 1) - i.qtd) : 1) : 0), 0);
+    const comPreco = comprar.filter((i) => Number.isFinite(precoDe(i))).length;
+    const l = [];
+    if (comprar.length) {
+      l.push(`🛒 *Lista de compras* (${comprar.length} ${comprar.length === 1 ? 'item' : 'itens'}, preços da Amazon)`);
+      for (const i of comprar) l.push(linhaAmazon(i) + sugestao(i));
+      if (comPreco) l.push('', `Estimativa do que já tem preço (${comPreco} de ${comprar.length}): *${brl(estimado)}*. Sem frete.`);
+    } else l.push('🛒 Nada faltando na lista agora.');
     if (tem.length) l.push('', '*Em casa por enquanto:*', ...tem.map(linhaAmazon));
     l.push('', 'O produto e o link de cada um estão no painel, em Casa → Ofertas → Preços online.', 'Para saber em qual mercado comprar: *lista de compras local*');
     return l.join('\n');
