@@ -508,3 +508,55 @@ test('Casa R11: painel mostra equipamentos e avisa garantia vencendo em Hoje', (
   const cartoes = casa.hoje(d);
   assert.ok(cartoes.some((c) => /Garantia de TV/.test(c.titulo)), 'o vencimento aparece em Hoje');
 });
+
+test('Casa R12: o assistente responde as perguntas naturais da Casa', async () => {
+  const { criarCasaAssistente } = require('./casa-assistente');
+  const { criarPrecosEstoque } = require('./precos-estoque');
+  const dia = 86400000, agora = Date.now();
+  const extras = { listaEstoque: () => [
+    { nome: 'cafe', estado: 'acabou', qtd: 0, minimo: 1 },
+    { nome: 'arroz', estado: 'acabando', qtd: 1, minimo: 2 },
+    { nome: 'sabao', estado: 'tem', qtd: 3, minimo: 1, usos: [ { em: agora - 4 * dia, qtd: 1 }, { em: agora - 1 * dia, qtd: 1 } ] },
+  ], comando: async () => null };
+  const compras = {
+    itensACaminho: () => [{ nome: 'cafe', qtd: 2, de: [] }],
+    comando: () => 'cafe: deve durar ~5 dias',
+    resumoPosCompra: () => ({ entregas: [ { loja: 'shopee', etapa: 'enviado', atrasoDias: 0, prazo: '2026-12-20', situacao: 'anotado' } ], correios: [], atrasados: [] }),
+  };
+  const precosEstoque = criarPrecosEstoque({ estado: { precosEstoque: { itens: {} } }, salvarEstado() {}, listar: () => extras.listaEstoque(), buscar: async () => null, aCaminho: () => compras.itensACaminho() });
+  const eq = require('./equipamentos').criarEquipamentos({ estado: {}, salvarEstado() {}, agora: () => agora });
+  eq.adicionar({ nome: 'TV', compradoEm: '2025-01-01', garantiaMeses: 24 });
+  const casa = criarCasaAssistente({ extras, compras, precosEstoque, equipamentos: eq, agora: () => agora });
+  assert.match(await casa.responder('o que está faltando em casa?'), /cafe.*2 a caminho/);
+  assert.match(await casa.responder('quanto tempo minha ração vai durar?'), /deve durar/);
+  assert.match(await casa.responder('quais encomendas ainda não chegaram?'), /shopee.*enviado/);
+  assert.match(await casa.responder('o que preciso comprar nesta semana?'), /Para comprar nesta semana/);
+  assert.match(await casa.responder('quanto vou gastar para repor meu estoque?'), /Custo de reposição/);
+  assert.match(await casa.responder('quais tarefas domésticas estão pendentes?'), /Garantia de TV/);
+  assert.equal(await casa.responder('manda uma mensagem para a minha mãe'), null, 'o que não é da Casa segue para o assistente');
+  const vazio = criarCasaAssistente({ extras: { listaEstoque: () => [] }, agora: () => agora });
+  assert.match(await vazio.responder('o que está faltando em casa?'), /Nada em falta/);
+  assert.match(await vazio.responder('quais encomendas ainda não chegaram?'), /Não tenho pedidos/);
+});
+
+test('Casa R12: visão estruturada da semana e do custo de reposição', () => {
+  const { criarCasaAssistente } = require('./casa-assistente');
+  const { criarPrecosEstoque } = require('./precos-estoque');
+  const dia = 86400000, agora = Date.now();
+  const extras = { listaEstoque: () => [
+    { nome: 'cafe', estado: 'acabou', qtd: 0, minimo: 1 },
+    { nome: 'papel', estado: 'tem', qtd: 1, minimo: 1, usos: [ { em: agora - 6 * dia, qtd: 1 }, { em: agora - 2 * dia, qtd: 1 } ] },
+  ] };
+  const precosEstoque = criarPrecosEstoque({ estado: { precosEstoque: { itens: {
+    cafe: { nome: 'cafe', atual: { preco: 12.5, em: agora }, hist: [] },
+  } } }, salvarEstado() {}, listar: () => extras.listaEstoque(), buscar: async () => null, aCaminho: () => [] });
+  const casa = criarCasaAssistente({ extras, precosEstoque, agora: () => agora });
+  const sem = casa.semana();
+  assert.deepEqual(sem.map((i) => i.nome).sort(), ['cafe', 'papel'], 'o que falta e o que acaba na semana');
+  const c = casa.custoReposicao();
+  assert.equal(c.total_itens, 2);
+  assert.equal(c.comPreco, 1, 'só o cafe tem preço');
+  assert.equal(c.itens.find((i) => i.nome === 'cafe').preco, 12.5);
+  assert.equal(c.total, 12.5, 'uma unidade sugerida de cafe');
+  assert.deepEqual(casa.faltando().map((i) => i.nome), ['cafe']);
+});
