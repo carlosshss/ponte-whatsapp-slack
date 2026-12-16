@@ -916,3 +916,18 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 }
 /* celular: com a aba Aspirador são seis áreas no menu de baixo */
 @media (max-width: 780px) { .nav-principal { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+
+/* R13 (T-0235): Casa — equipamentos, toque confortável e telas pequenas */
+.casa-equipamentos { align-items: start; }
+.casa-equipamento h4 { margin: 12px 0 4px; font-size: .95rem; }
+.casa-equipamento .etiqueta { margin: 6px 0; }
+.formulario-casa input[type='date'] { min-height: 40px; }
+@media (max-width: 590px) {
+  .formulario-casa { flex-direction: column; align-items: stretch; }
+  .formulario-casa label { width: 100%; }
+  .secao button, .secao .bt { min-height: 44px; }
+  .casa-equipamento .linha { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}
