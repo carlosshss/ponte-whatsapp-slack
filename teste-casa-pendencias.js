@@ -187,3 +187,14 @@ test('Casa: reembolso parado diz a data do pedido e a da devolução, cada uma c
   assert.equal(s.titulo, 'Reembolso ainda não apareceu: Compra na Amazon');
   assert.match(s.texto, /anotada em 02\/12/);
 });
+test('Casa: apelido vale com o nome da loja em maiúsculas, com pontos ou espaços diferentes', () => {
+  const { comApelido, definirApelido } = require('./casa-produtos');
+  const estado = {}, loja = 'Luciane Jumes Coelho & Cia Ltda';
+  assert.equal(comApelido(estado, 'nota LUCIANE JUMES COELHO CIA LTDA', loja), 'nota Mercado perto de casa');
+  assert.equal(comApelido(estado, 'nota Luciane Jumes Coelho Cia. Ltda', loja), 'nota Mercado perto de casa');
+  assert.equal(comApelido(estado, 'nota Luciane  Jumes, Coelho e Cia. Ltda. de 11/12', loja), 'nota Mercado perto de casa de 11/12');
+  assert.equal(comApelido(estado, 'nota LUCIANE JUMES COELHO CIA LTDA', 'LUCIANE JUMES COELHO CIA LTDA'), 'nota Mercado perto de casa');
+  definirApelido(estado, 'Sol', 'Padaria da esquina');
+  assert.equal(comApelido(estado, 'Compra no Solar Center', 'Sol'), 'Compra no Solar Center', 'pedaço de palavra não troca');
+  assert.equal(comApelido(estado, 'nota SÓL.', 'Sol'), 'nota Padaria da esquina.');
+});

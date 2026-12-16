@@ -77,12 +77,31 @@ function apelidoLoja(estado, nome) {
   const k = chaveLoja(nome);
   return estado.apelidosLojas?.[k] || (k === LOJA_PADRAO ? 'Mercado perto de casa' : String(nome || ''));
 }
-/** Troca a razão social pelo apelido dentro de um texto já pronto ("nota Luciane ..." vira "nota Mercado perto de casa"). */
+/**
+ * Troca a razão social pelo apelido dentro de um texto já pronto ("nota LUCIANE JUMES COELHO CIA.
+ * LTDA" vira "nota Mercado perto de casa"). Compara como chaveLoja: sem maiúscula, acento,
+ * pontuação nem o "e"/"&" entre palavras; só troca o nome inteiro, nunca pedaço de palavra.
+ */
 function comApelido(estado, texto, loja) {
   const t = String(texto || ''), l = String(loja || '').trim();
   if (!l) return t;
   const apelido = apelidoLoja(estado, l);
-  return apelido && apelido !== l ? t.split(l).join(apelido) : t;
+  const palavras = chaveLoja(l).split(' ').filter(Boolean);
+  if (!apelido || apelido === l || !palavras.length) return t;
+  const escapar = (p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const entre = '(?:[^a-z0-9]+|e(?=[^a-z0-9]))+';
+  // o ponto de abreviação ("Ltda.", "Cia.") faz parte do nome; o ponto final da frase, não
+  const ponto = /^(?:ltda|cia|me|sa|eireli|epp)$/.test(palavras.at(-1)) ? '\\.?' : '';
+  const re = new RegExp('(?<![a-z0-9])' + palavras.map(escapar).join(entre) + '(?![a-z0-9])' + ponto, 'g');
+  // uma letra do texto vira uma letra comparada: as posições valem no texto original
+  const plano = [...t].map((c) => (c.normalize('NFD').replace(/\p{M}/gu, '') || c).slice(0, 1).toLowerCase()).join('');
+  const letras = [...t];
+  let saida = '', ultimo = 0;
+  for (const m of plano.matchAll(re)) {
+    saida += letras.slice(ultimo, m.index).join('') + apelido;
+    ultimo = m.index + m[0].length;
+  }
+  return ultimo ? saida + letras.slice(ultimo).join('') : t;
 }
 function definirApelido(estado, nome, apelido) {
   const k = chaveLoja(nome), valor = String(apelido || '').replace(/[\u0000-\u001f*]/g, ' ').trim().slice(0, 60);
