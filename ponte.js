@@ -1955,20 +1955,25 @@ async function iniciarSlack() {
     arquivosDePedidos,
     armazenamentoContexto: require('./contexto-direto-disco').criarArmazenamento(),
     armazenamentoConversa: require('./contexto-direto-disco').criarArmazenamento({ nome: 'conversa.enc' }),
+    situacaoFinanceira: () => require('./financeiro-assistente').situacaoFinanceira({ contas }), // R20: saldo livre determinístico
     proatividade: () => proatividade, // T-0244/R13: acompanhamentos por linguagem natural
     // T-0249/R18: fontes REAIS para o fluxo analítico (null = indisponível, nunca "vazio").
     fontes: () => ({
-      financas: async () => {
-        // R19: fonte canônica — os MESMOS saldos do painel (financas.saldos()); nunca gastos como saldo.
-        let saldos = null, sincronizadoEm = null;
-        try { saldos = await financas.saldos(); sincronizadoEm = saldos && saldos.em; } catch { saldos = null; }
-        return require('./sintese-avisos').resumoFinanceiro({
-          saldos,
-          contas: contas && contas.doPainel ? contas.doPainel() : null,
-          comprometido: (banco && banco.pendentes ? banco.pendentes() : []).reduce((s, p) => s + Math.abs(Number(p.valor) || 0), 0) || null,
-          gastos: (estado.extras && estado.extras.gastos) || [],
-          sincronizadoEm,
+      // R20: a MESMA conta do painel (contas.livre/projecao); saldo lido do banco em estado.banco.saldos.
+      // A R19 lia campos que financas.saldos() não tem e somava banco.pendentes() (transações a
+      // classificar) como "contas em aberto".
+      financas: async () => require('./financeiro-assistente').situacaoFinanceira({ contas }),
+      // R21: pendências de todos os módulos numa lista única, já priorizada por consequência.
+      pendencias: async () => {
+        const P = require('./prioridades');
+        const itens = P.coletar({
+          financas: require('./financeiro-assistente').situacaoFinanceira({ contas }),
+          agenda: (estado.compromissos && estado.compromissos.itens) || [],
+          estoque: extras && extras.listaEstoque ? extras.listaEstoque() : [],
+          encomendas: (estado.extras && estado.extras.encomendas) || [],
+          acompanhamentos: proatividade && proatividade.listar ? proatividade.listar() : [],
         });
+        return P.agrupar(P.classificar(itens));
       },
       contas: async () => (contas && contas.doPainel ? contas.doPainel() : null),
       agenda: async () => (estado.compromissos && estado.compromissos.itens) || null,

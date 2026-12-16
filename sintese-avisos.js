@@ -55,8 +55,12 @@ async function consultarFontes(fontes, timeoutMs = 20000) {
 
 /** Financeiro determinístico pela fonte canônica (financas.saldos — o mesmo do painel). */
 function resumoFinanceiro(dados) {
+  // R20: campos REAIS de financas.saldos() — { em, contas, total, guardado, totalGuardado }.
+  // (A R19 procurava emConta/conta/contabil/reservas, que não existem, e dizia "não informado".)
+  // A produção usa financeiro-assistente.situacaoFinanceira (a conta do painel); isto fica como
+  // leitura bruta para quem só tem o retorno de financas.saldos().
   const sd = (dados && dados.saldos) || {};
-  const conta = sd.emConta ?? sd.conta ?? null;
+  const conta = Number.isFinite(sd.total) ? sd.total : null;
   const g = (dados && dados.gastos) || [];
   const mes = new Date().toISOString().slice(0, 7);
   const doMes = g.filter((x) => String(x.dia || '').startsWith(mes));
@@ -65,14 +69,14 @@ function resumoFinanceiro(dados) {
   const v = (x) => (x == null ? 'não informado' : x);
   return {
     'saldo em conta corrente': v(conta), // fonte: financas.saldos() — a mesma do painel
-    'saldo contábil': v(sd.contabil ?? sd.saldoContabil ?? null), // NUNCA substitui o da conta
-    'reservas (não é dinheiro livre)': v(sd.reservas ?? null),
+    'saldo por conta': Array.isArray(sd.contas) ? sd.contas.map((c) => ({ conta: c.nome, valor: c.valor })) : 'não informado',
+    'reservas (não é dinheiro livre)': v(Number.isFinite(sd.totalGuardado) ? sd.totalGuardado : null),
     'comprometido (contas em aberto)': v(dados && dados.comprometido),
     'entradas do mês': v(dados && dados.entradas),
     'faturas atuais': v(dados && dados.faturasAtuais),
     'gasto lançado no mês': doMes.length ? Math.round(doMes.reduce((s, x) => s + Math.abs(Number(x.valor) || 0), 0) * 100) / 100 : 'sem lançamentos no mês',
     'gastos por categoria': Object.keys(porCategoria).length ? porCategoria : 'sem dados',
-    'origem e última atualização': (dados && dados.sincronizadoEm) ? 'financas.saldos() em ' + fmtDataHora(dados.sincronizadoEm) : 'sem sincronização registrada',
+    'origem e última atualização': (dados && (dados.sincronizadoEm || sd.em)) ? 'financas.saldos() em ' + fmtDataHora(dados.sincronizadoEm || sd.em) : 'sem sincronização registrada',
   };
 }
 
