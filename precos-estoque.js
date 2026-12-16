@@ -95,7 +95,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
     const l = [];
     if (comprar.length) {
       l.push(`🛒 *Lista de compras* (${comprar.length} ${comprar.length === 1 ? 'item' : 'itens'}, preços da Amazon)`);
-      for (const i of comprar) l.push(linhaAmazon(i) + sugestao(i) + (caminho.has(norm(i.nome)) ? ' — já comprado, a caminho' : '') + (prev.has(norm(i.nome)) ? ' — deve durar ~' + prev.get(norm(i.nome)).duracaoDias + ' dias' : ''));
+      for (const i of comprar) l.push(linhaAmazon(i) + sugestao(i) + (caminho.has(norm(i.nome)) ? ' — já comprado, a caminho' : '') + (prev.get(norm(i.nome)) && prev.get(norm(i.nome)).estimativaDisponivel ? ' — deve durar ~' + prev.get(norm(i.nome)).duracaoDias + ' dias' : ''));
       if (comPreco) l.push('', `Estimativa do que já tem preço (${comPreco} de ${comprar.length}): *${brl(estimado)}*. Sem frete.`);
     } else l.push('🛒 Nada faltando na lista agora.');
     if (tem.length) l.push('', '*Em casa por enquanto:*', ...tem.map(linhaAmazon));
@@ -152,7 +152,10 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
   /** Previsão de consumo e reposição dos itens da lista, já contando o que está a caminho. */
   function previsao() {
     const { prever } = require('./consumo-previsao');
-    return prever(listar(), { agora: agora(), aCaminhoPorNome: new Map(aCaminho().map((i) => [norm(i.nome), i.qtd])) });
+    const emTransito = aCaminho();
+    return prever(listar(), { agora: agora(),
+      aCaminhoPorNome: new Map(emTransito.map((i) => [norm(i.nome), { qtd: i.qtd, de: i.de || [] }])),
+      chegadasPorNome: new Map(emTransito.map((i) => [norm(i.nome), (i.de || []).map((d) => ({ qtd: Math.round(i.qtd / Math.max(1, (i.de || []).length)), eta: d.prazo || null }))])) });
   }
 
   /** Plano de compras do mês: o que vai precisar de reposição em dias dias, com estimativa de custo. */
@@ -163,7 +166,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
     const itens = [];
     for (const i of listar()) {
       const p = prev.find((x) => norm(x.nome) === norm(i.nome)) || null;
-      const entra = !!i.recorrente || !!(p && p.reposicaoEm <= limite);
+      const entra = !!i.recorrente || !!(p && p.estimativaDisponivel && p.reposicaoEm <= limite) || !!(p && !p.estimativaDisponivel && ['acabou', 'acabando'].includes(i.estado));
       if (!entra || caminho.has(norm(i.nome))) continue;
       const sugerido = p ? p.sugerido : 1;
       const r = P.itens[norm(i.nome)];

@@ -251,7 +251,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     for (const v of c.repor) {
       const i = itens.find((produto) => produto.id === v?.id);
       if (!i || unicos.has(i.nome) || v.atual !== i.qtd || !Number.isInteger(v.qtd) || v.qtd < 1 || v.qtd > i.limite) return null;
-      unicos.set(i.nome, { nome: i.nome, qtd: i.qtd + v.qtd });
+      unicos.set(i.nome, { nome: i.nome, qtd: i.qtd + v.qtd, delta: v.qtd });
     }
     return [...unicos.values()];
   }
@@ -871,7 +871,18 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         atualizarComprovante: financeiro.atualizarComprovante,
         candidatos: (r) => financeiro.conciliacao(r, financeiro.fontesFinanceiras(estado), atual.pedidos || []).candidatos,
       });
-      if (proximo) salvar(proximo, reposicao);
+      let aplicar = reposicao;
+      if (proximo && resultado.ok && c.acao === 'pedidoRecebido' && reposicao.length) {
+        // R18: recebimento idempotente por evento de entrega (entrega + item). Repetir não
+        // duplica; correção de quantidade aplica só a diferença. Quem grava o saldo é salvar().
+        const X = estado.extras = estado.extras || {};
+        aplicar = [];
+        for (const r of reposicao) {
+          const ev = require('./estoque-ledger').receberEntrega(X, { entrega: c.registro, item: r.nome, delta: r.delta, em: agora(), origem: 'pedido:' + c.pedido });
+          if (ev.ok && ev.aplicar) aplicar.push({ nome: r.nome, qtd: ev.saldoAlvo });
+        }
+      }
+      if (proximo) salvar(proximo, aplicar);
       if (proximo && resultado.ok && c.acao === 'pedidoRecebido') registrarEconomia(atual, c);
       if (reposicao.length && resultado.ok) resultado.texto += ' Estoque atualizado para ' + reposicao.map((i) => i.nome).join(', ') + '.';
       return resultado;
@@ -987,8 +998,10 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const prev = preverConsumo(termo);
     if (!prev.length) return 'Ainda não tenho histórico de consumo de ' + (termo || 'itens') + ' para estimar. Continue registrando *usei ITEM* que eu aprendo.';
     const dm = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
-    const linhas = prev.slice(0, 8).map((p) => '• ' + p.nome + ': deve durar ~' + p.duracaoDias + ' dias (termina por volta de ' + dm(p.terminaEm) + ')'
-      + (p.aCaminho ? ', ' + p.aCaminho + ' a caminho' : '') + (p.sugerido ? ', sugestão de reposição: ' + p.sugerido : '') + (p.essencial ? ', essencial' : '') + ' · confiança ' + p.confianca);
+    const linhas = prev.slice(0, 8).map((p) => p.estimativaDisponivel
+      ? '• ' + p.nome + ': deve durar ~' + p.duracaoDias + ' dias (termina por volta de ' + dm(p.terminaEm) + ')'
+        + (p.aCaminho ? ', ' + p.aCaminho + ' a caminho' : '') + (p.sugerido ? ', sugestão de reposição: ' + p.sugerido : '') + (p.essencial ? ', essencial' : '') + ' · confiança ' + p.confianca
+      : '• ' + p.nome + ': estimativa indisponível (sem histórico de consumo)' + (p.sugerido ? ', sugestão de reposição: ' + p.sugerido : ''));
     return ['*Previsão de consumo*', ...linhas, 'Estimativa pelo seu histórico de uso e de compras; o que está a caminho já entra na conta.'].join('\n');
   }
 
