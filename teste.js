@@ -8232,7 +8232,7 @@ test('P0 W09: resultado aguarda aviso já iniciado mesmo se o aviso falhar', asy
   ler('Resultado');
   await Promise.resolve();
   assert.equal(envios.length, 1);
-  assert.match(envios[0], /processando/);
+  assert.match(envios[0], /cuidando disso/);
   falharAviso(new Error('transporte fictício indisponível'));
   assert.equal(await pedido, true);
   assert.equal(envios[1], 'Resultado');
@@ -9140,4 +9140,5 @@ require('./teste-r29-financas');
 require('./teste-r30-complexos');
 require('./teste-r31-acompanhamentos');
 require('./teste-r32-casa-painel');
+require('./teste-r33-whatsapp');
 require('./teste-t0268');

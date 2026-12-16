@@ -10,7 +10,14 @@ const { VALIDADE } = require('./pedidos-arquivos');
 function situacaoPedido(i, em = Date.now()) {
   return i.situacao === 'retomavel' && Number.isFinite(i.arquivoAte) && i.arquivoAte <= em ? 'expirado' : i.situacao;
 }
-function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, agora = Date.now, apagarArquivo = () => {}, prazoArquivo = null, esperaAviso = 1300, limiteFila = 12, limiteHistorico = 40 } = {}) {
+/** R33: aviso único de espera — diz o que está acontecendo e que a resposta vem sozinha. */
+function avisoEspera(item) {
+  const oque = { audio: 'Recebi seu áudio', nota: 'Recebi a nota', produto: 'Recebi a foto', refeicao: 'Recebi a foto', documento: 'Recebi o documento' }[item.tipo];
+  const fila = item.situacao === 'fila' ? ' Tem outro pedido na frente; este vem logo depois.' : '';
+  return '⏳ ' + (oque ? oque + '; estou cuidando disso' : 'Estou cuidando disso') + ' e te respondo aqui assim que terminar.' + fila + ' (' + item.id + ')';
+}
+
+function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, agora = Date.now, apagarArquivo = () => {}, prazoArquivo = null, esperaAviso = 3000, limiteFila = 12, limiteHistorico = 40 } = {}) {
   const E = estado.pedidosDiretos ||= { seq: 0, itens: [] };
   E.itens ||= [];
   // Deduplicação independente da retenção de detalhes; contém somente hashes.
@@ -210,7 +217,11 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
       };
       j.timer = setTimeout(() => {
         if (!['fila', 'rodando'].includes(item.situacao) || item.cancelamentoPendente) return;
-        const texto = '⏳ ' + ROTULO_TIPO[item.tipo] + ' *' + item.id + '* ' + ROTULO[item.situacao] + '. Consulte *pedido ' + item.id + '*.';
+        // R33: um só aviso por pedido, e nenhum se algo já foi dito ao dono. O número fica para
+        // consulta; não é tarefa do dono acompanhar.
+        if (item.avisado || item.tentativasResposta) return;
+        item.avisado = true;
+        const texto = avisoEspera(item);
         avisoEmCurso = responderMedido(texto, { breve: true }).catch(() => {});
       }, esperaAviso);
       j.timer.unref?.();
@@ -337,4 +348,4 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
   }
   return { adicionar, comando, retomar, cancelarPeloPainel: (id) => cancelarItem(E.itens.find((i) => i.id === id)) };
 }
-module.exports = { criarPedidosDiretos, ROTULO_TIPO, ETAPAS, situacaoPedido };
+module.exports = { avisoEspera, criarPedidosDiretos, ROTULO_TIPO, ETAPAS, situacaoPedido };
