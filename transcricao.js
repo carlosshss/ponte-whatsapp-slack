@@ -30,6 +30,31 @@ Devolva SÓ o texto revisado, sem comentários nem aspas.`;
 
 // Se a opção não foi informada, usa a instalação local existente.
 // Um false explícito continua respeitado (memória limitada no S20).
+// R33: a fala chega ao planejador igual ao texto. Corrige nomes de banco/serviço que o ASR erra,
+// tira hesitações e descarta as "alucinações" típicas do Whisper em áudio sem fala (devolve '').
+const TERMOS_FALA = [
+  [/\bnu\s*-?\s*(?:bank|banque|banco|benk)\b|\bnubanque\b|\bnobank\b/gi, 'Nubank'],
+  [/\bita[uú]\b/gi, 'Itaú'],
+  [/\b(?:i[- ]?meios?|i[- ]?meils?|imeius?|e\s+mails?)\b/gi, (m) => (/s$/i.test(m) ? 'e-mails' : 'e-mail')],
+  [/\bpics\b|\bpi[xs]\b/gi, 'Pix'],
+  [/\bmercado\s+livre\b/gi, 'Mercado Livre'],
+  [/\bwhats\s*app\b|\bzap\s*zap\b/gi, 'WhatsApp'],
+  [/\bgmail\b|\bg[eê]\s*mail\b/gi, 'Gmail'],
+];
+const ALUCINACOES = /^(?:legendas? (?:pela|por) comunidade[\s\S]*|obrigad[oa] por assistir[\s\S]*|inscreva-se[\s\S]*|\[(?:m[úu]sica|risos|sil[êe]ncio|inaud[íi]vel|ru[íi]do)\]|♪+|\.+|…+)$/i;
+function normalizarTranscricao(bruto) {
+  let t = String(bruto || '').replace(/\s+/g, ' ').trim();
+  if (!t || ALUCINACOES.test(t.replace(/[.!?]+$/, '').trim()) || !/[\p{L}\p{N}]{2,}/u.test(t)) return '';
+  t = t.replace(/\[(?:m[úu]sica|risos|sil[êe]ncio|inaud[íi]vel|ru[íi]do)\]/gi, ' ');
+  t = t.replace(/^(?:[ée]\s*(?:\.{2,}|…|,)\s*)+/i, ''); // "é..." de hesitação no começo ("isso é caro" fica)
+  t = t.replace(/(^|[\s,])(?:[ée]{2,}h*|[ãa]+h+|h[ãa]+|hum+|hm+|uhm+|ahn+)(?=[\s,.!?…]|$)[,.…]*/gi, '$1');
+  t = t.replace(/^(?:\.{2,}|…)\s*/, '');
+  for (const [re, por] of TERMOS_FALA) t = t.replace(re, por);
+  t = t.replace(/\b(\p{L}+)(\s+\1\b)+/giu, '$1'); // "quanto quanto eu gastei" → "quanto eu gastei"
+  t = t.replace(/\s+([,.!?])/g, '$1').replace(/^[,\s]+/, '').replace(/\s{2,}/g, ' ').trim();
+  return t; // sem mudar maiúsculas: comandos exatos ("saldo") continuam iguais
+}
+
 function diagnosticarDisponibilidade({ cfg = {}, plataforma = process.platform, existe = fs.existsSync, prefixo = PREFIXO } = {}) {
   if (!existe(SCRIPT)) return { ok: false, motivo: 'script_ausente' };
   if (plataforma !== 'android') return existe(PYTHON)
@@ -218,4 +243,4 @@ function criarTranscritor({ cfg, log, spawnWhisper = spawn }) {
   return { disponivel, diagnostico, transcrever, bruto, revisar, iniciar, parar: () => { if (proc) proc.kill(); } };
 }
 
-module.exports = { criarTranscritor, diagnosticarDisponibilidade, INSTRUCOES_REVISAO, DICA_WHISPER };
+module.exports = { normalizarTranscricao, criarTranscritor, diagnosticarDisponibilidade, INSTRUCOES_REVISAO, DICA_WHISPER };

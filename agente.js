@@ -1887,7 +1887,7 @@ function criarAgente(d) {
       const r = await d.transcritor.transcrever({ downloadMedia: async () => dados.media }, { revisar: false, sinal });
       sinal.throwIfAborted();
       if (!autorizado()) return { situacao: arquivosDePedidos ? 'retomavel' : 'interrompido' };
-      const texto = String(r.texto || '').trim();
+      const texto = require('./transcricao').normalizarTranscricao(r.texto); // R33: mesmo texto que o dono digitaria
       // A leitura bancária tem de terminar no próprio pedido de voz, sem
       // enfileirar outro trabalho nem liberar o pedido antes da resposta.
       if (aoTexto && !dados.citado && !dados.encaminhado && typeof d.leituraBancaria === 'function') {

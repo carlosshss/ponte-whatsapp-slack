@@ -175,21 +175,44 @@ function consolidar(pedido, { dados, indisponiveis, motivos = {}, estados = {} }
   return partes.join('\n\n');
 }
 
-/** Camada final de formatação para o WhatsApp: sem tabelas, sem ** solto, sem corte de palavra. */
+/** Camada final de formatação para o WhatsApp: sem tabelas, sem ** solto, sem corte de palavra.
+ *  R33: tabela sem linha separadora ou com colunas desalinhadas também vira lista; ***x*** e ~~x~~
+ *  viram a marcação do WhatsApp; marcadores "-"/"*" viram "•"; [texto](link) vira "texto: link". */
+function tabelaParaLista(linhas) {
+  const celulas = (l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((x) => x.trim());
+  const separador = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
+  const uteis = linhas.filter((l) => !separador(l));
+  if (uteis.length < 2) return uteis.map((l) => '• ' + celulas(l).filter(Boolean).join(' · ')).join('\n');
+  const cols = celulas(uteis[0]);
+  return uteis.slice(1).map((l) => {
+    const vals = celulas(l);
+    const pares = vals.map((v, k) => (v === '' ? '' : (cols[k] && cols[k] !== v ? cols[k] + ': ' + v : v))).filter(Boolean);
+    return '• ' + pares.join(' · ');
+  }).join('\n');
+}
+
 function renderWhatsapp(texto) {
-  let t = String(texto || '').trim();
+  let t = String(texto || '').replace(/\r\n?/g, '\n').trim();
   t = t.replace(/```[\s\S]*?```/g, (m) => m.replace(/```[a-z]*\n?/gi, '').replace(/```/g, '')); // blocos de código viram texto
-  t = t.replace(/^#{1,6}\s*(.+)$/gm, '*$1*'); // cabeçalhos markdown → negrito
-  // tabelas markdown → listas organizadas
-  t = t.replace(/^(\|[^\n]*\|)\n\|[-\s|:]+\|\n((?:\|[^\n]*\|\n?)+)/gm, (m, cab, linhas) => {
-    const cols = cab.split('|').map((s) => s.trim()).filter(Boolean);
-    return linhas.trim().split('\n').map((l) => {
-      const vals = l.split('|').map((s) => s.trim()).filter((s) => s !== '');
-      return '• ' + cols.map((c, i) => (vals[i] != null ? c + ': ' + vals[i] : '')).filter(Boolean).join(' · ');
-    }).join('\n');
-  });
-  t = t.replace(/\*\*([^*\n]+)\*\*/g, '*$1*').replace(/__([^_\n]+)__/g, '*$1*');
-  t = t.replace(/^\s*\|[-\s|:]+\|\s*$/gm, '').replace(/\n{3,}/g, '\n\n');
+  t = t.replace(/^#{1,6}\s*(.+?)\s*#*\s*$/gm, (m, x) => '*' + x.replace(/\*+/g, '') + '*'); // cabeçalhos markdown → negrito
+  // tabelas markdown (2+ linhas seguidas com "|") → listas organizadas
+  const ls = t.split('\n'); const saida = [];
+  for (let k = 0; k < ls.length;) {
+    if (/^\s*\|.*\|\s*$/.test(ls[k]) || (/\|/.test(ls[k]) && k + 1 < ls.length && /^\s*\|?\s*:?-{2,}/.test(ls[k + 1]))) {
+      const bloco = []; while (k < ls.length && /\|/.test(ls[k]) && ls[k].trim()) bloco.push(ls[k++]);
+      if (bloco.length >= 2) { saida.push(tabelaParaLista(bloco)); continue; }
+      saida.push(bloco[0]); continue;
+    }
+    saida.push(ls[k++]);
+  }
+  t = saida.join('\n');
+  t = t.replace(/\*{3}([^*\n]+)\*{3}/g, '*$1*').replace(/\*\*([^*\n]+)\*\*/g, '*$1*').replace(/__([^_\n]+)__/g, '*$1*');
+  t = t.replace(/~~([^~\n]+)~~/g, '~$1~');
+  t = t.replace(/!?\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, (m, txt, url) => (txt === url ? url : txt + ': ' + url));
+  t = t.replace(/^(\s*)[-*+]\s+(?=\S)/gm, '$1• ');
+  t = t.replace(/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/gm, ''); // linhas horizontais
+  t = t.replace(/\*\*+/g, '*').replace(/(^|\s)\*(\s|$)/g, '$1$2'); // asterisco órfão
+  t = t.replace(/^\s*\|[-\s|:]+\|\s*$/gm, '').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n');
   return t.trim();
 }
 
@@ -216,4 +239,4 @@ function cortesia(texto, pedido = '') {
   return t;
 }
 
-module.exports = { consultarFontes, consolidar, compactar, LIMITE_WHATSAPP, resumoFinanceiro, resumoEstoque, cortesia, renderWhatsapp, perspectiva, fmtDataHora, datasBR, CATEGORIAS_ESTOQUE };
+module.exports = { consultarFontes, consolidar, compactar, LIMITE_WHATSAPP, resumoFinanceiro, resumoEstoque, cortesia, renderWhatsapp, tabelaParaLista, perspectiva, fmtDataHora, datasBR, CATEGORIAS_ESTOQUE };
