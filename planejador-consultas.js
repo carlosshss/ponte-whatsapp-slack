@@ -43,6 +43,8 @@ const CATALOGO = {
     termos: { preco: 3, precos: 3, oferta: 3, 'promoc*': 3, barato: 2, baratear: 2, caro: 1, custa: 2, valor_produto: 1 } },
   emails: { descricao: 'e-mails recentes e importantes da caixa de entrada', periodo: true, atualizavel: true,
     termos: { email: 3, 'e mail': 3, emails: 3, caixa: 1, mensagem: 1, respondeu: 1, inbox: 3 } },
+  cesta: { descricao: 'pedido encadeado de compras: o que falta em casa → quanto custa → qual mercado compensa → cabe no mês (sem comprar nada)', periodo: false,
+    termos: { 'quanto custaria': 3, 'quanto vai custar': 3, 'quanto fica': 2, compensa: 3, 'qual mercado': 3, 'melhor mercado': 3, 'compara os mercados': 3, 'compara mercados': 3, cesta: 3, 'monta a lista': 3, 'montar a lista': 3, 'o que comprar primeiro': 3, 'comprar primeiro': 3 } },
   acompanhamentos: { descricao: 'o que o assistente está acompanhando para o dono e as novidades de cada um', periodo: false,
     termos: { acompanhamento: 3, acompanhando: 3, acompanhar: 1, monitorando: 3, 'de olho': 2, portabilidade: 2, protocolo: 2 } },
   cruzamentos: { descricao: 'conclusões que só aparecem cruzando fontes: oferta para o que está faltando, contas antes do salário maiores que o saldo, reposição que não cabe no mês, gasto acima do normal', periodo: false,
@@ -54,7 +56,7 @@ const FONTES = Object.keys(CATALOGO);
 
 // Sinais de pedido (não de assunto): o que distingue "quanto gastei?" de "manda mensagem dizendo que gastei".
 const PERGUNTA = /^(?:e |mas |entao |agora |ok |certo |tá |ta )?(?:quanto|quantos|quantas|qual|quais|quando|onde|como|o que|oque|que |tenho|tem |ha |existe|ja |devo|preciso|posso|vai |vou |estou|to |sobra|falta|chegou|venceu|vence|paguei|gastei)|\?$/;
-const ANALISE = /\b(?:analisa|analise|analisar|resumo|resume|resumir|economia|economizar|onde (?:posso )?(?:cortar|economizar)|dicas?|mostra|lista|listar|compara|comparar|verifica|verificar|confere|conferir|ve |ver |veja|olha|checa|checar|situacao|panorama|balanco|relatorio|como estou|como esta|como tao|onde estou|organiza)\b/;
+const ANALISE = /\b(?:analisa|analise|analisar|resumo|resume|resumir|economia|economizar|onde (?:posso )?(?:cortar|economizar)|dicas?|mostra|lista|listar|compara|comparar|verifica|verificar|confere|conferir|ve |ver |veja|olha|checa|checar|situacao|panorama|balanco|relatorio|como estou|como esta|como tao|onde estou|organiza|monta|montar)\b/;
 const ATUALIZAR = /(?:^| )(?:atualiz\w*|de novo|novamente|agora mesmo|recarreg\w*|releia|rele|le de novo|busca de novo|consulta de novo|confere de novo|mudou algo|alguma novidade|ainda esta|ainda ta|e agora)(?= |$)/;
 // Ações: vão para o interpretador de sempre (escrever, enviar, comprar, marcar…). Pergunta sobre a
 // ação ("já paguei a luz?") continua consulta.
@@ -62,7 +64,8 @@ const ACAO = /^(?:por favor |pf |pfv )?(?:me lembra|me lembre|me manda|me envia|
 // Continuação que só pede explicação do que já foi dito (sem dado novo).
 const EXPLICAR = /^(?:e |mas )?(?:por ?que|porque|pq|como assim|me explica|explica|explique|detalha|detalhe|o que (?:voce )?quis dizer|qual o motivo|isso (?:e|significa)|faz sentido|tem certeza|de onde (?:veio|saiu|tirou)|como (?:voce )?chegou|qual delas|qual deles|a primeira|o primeiro|a segunda|o segundo|a ultima|o ultimo|a outra|o outro|essa|esse|isso)\b/;
 // Pergunta complementar curta: "e amanhã?", "e as contas?", "e no Nubank?", "e o resto?".
-const COMPLEMENTO = /^(?:e|e quanto|e o|e a|e os|e as|e no|e na|e nos|e nas|e de|e do|e da|e pra|e para|e se|mas e|tambem|e sobre|e quanto a|compara com|e comparado)\b/;
+// R30: refino ("só de janeiro", "apenas o que está vencido", "agora só do Nubank") também é complemento.
+const COMPLEMENTO = /^(?:(?:agora |e )?(?:so|somente|apenas)\b|(?:nao |na verdade |eu )?(?:eu )?quis dizer\b|na verdade\b|nao era\b|e|e quanto|e o|e a|e os|e as|e no|e na|e nos|e nas|e de|e do|e da|e pra|e para|e se|mas e|tambem|e sobre|e quanto a|compara com|e comparado)\b/;
 
 /**
  * Pontua as fontes pelo vocabulário do catálogo (não é uma regex por caminho). Termo comum casa a
@@ -104,7 +107,7 @@ function filtrosDoTexto(pedido, fontes = []) {
     if ((m = t.match(new RegExp('\\b(?:sobre|assunto|com o assunto)\\s+(?:o |a |de |do |da )?([a-z0-9 ]{3,40}?)' + FIM_FILTRO)))) f.assunto = m[1].trim();
   }
   if (fontes.includes('precos')) {
-    const m = t.match(new RegExp('\\bprecos?\\s+(?:do|da|de|dos|das)\\s+(?:meu |minha |meus |minhas )?([a-z0-9 ]{2,40}?)' + FIM_FILTRO));
+    const m = t.match(new RegExp('\\b(?:precos?|ofertas?|promocao|promocoes)\\s+(?:do|da|de|dos|das)\\s+(?:meu |minha |meus |minhas )?([a-z0-9 ]{2,40}?)' + '(?:\\s+mais\\s+barat\\w*.*|\\s+por\\s+(?:quilo|kg|litro).*|' + FIM_FILTRO.slice(3)));
     if (m) { const prod = m[1].replace(/\b(?:do estoque|da casa|da lista)\b/g, '').replace(/\b(?:de|com) (\d)/g, '$1').replace(/\s+/g, ' ').trim(); if (prod && !PARADA.test(prod)) f.produto = prod; }
   }
   return f;
@@ -114,11 +117,12 @@ function filtrosDoTexto(pedido, fontes = []) {
  * Plano por regras. `anterior`: o plano que gerou a última resposta (para perguntas complementares).
  * Devolve também `confianca` (0–1): abaixo de 0.6 o agente pode pedir à IA.
  */
-function planejarPorRegras(pedido, { anterior = null, temAnterior = false, agora = Date.now() } = {}) {
+function planejarPorRegrasBruto(pedido, { anterior = null, temAnterior = false, agora = Date.now() } = {}) {
   const t = norm(pedido);
   const palavras = t.split(' ').filter(Boolean).length;
-  const periodo = H.periodoDoTexto(pedido, agora);
-  const atualizar = ATUALIZAR.test(t);
+  // "agora só do Itaú" é refino, não "hoje"
+  const periodo = H.periodoDoTexto(String(pedido).replace(/^\s*agora\s+(?=s[oó]\s|somente\b|apenas\b)/i, ''), agora);
+  const atualizar = ATUALIZAR.test(t) && !/^agora (?:so|somente|apenas)\b/.test(t);
   const pontos = pontuar(pedido);
   const ordenadas = Object.entries(pontos).sort((a, b) => b[1] - a[1]);
   // fonte entra se tem peso próprio (≥ 2) e não é só ruído perto da principal (≥ um terço dela): na dúvida, ler a mais é melhor que faltar dado
@@ -126,8 +130,11 @@ function planejarPorRegras(pedido, { anterior = null, temAnterior = false, agora
   const pergunta = PERGUNTA.test(t) || /\?\s*$/.test(String(pedido));
   const analise = ANALISE.test(t);
   const complemento = !!temAnterior && palavras <= 12 && (COMPLEMENTO.test(t) || (atualizar && palavras <= 6));
-  const filtros = filtrosDoTexto(pedido, Object.keys(pontos));
-  const base = { periodo, atualizar, filtros, via: 'regras' };
+  const filtros = filtrosDoTexto(pedido, [...Object.keys(pontos), ...(anterior && anterior.fontes ? anterior.fontes : [])]);
+  if (/\b(?:vencid[oa]s?|atrasad[oa]s?|em atraso)\b/.test(t) && /^(?:(?:agora |e )?(?:so|somente|apenas)\b)/.test(t)) filtros.situacao = 'vencido';
+  const ordenacao = /\bmais barat[oa]s? (?:por|no|pelo) (?:quilo|kg|litro|unidade|grama)\b|\bpor (?:quilo|kg|litro)\b|\bpreco por (?:quilo|kg|litro|unidade)\b/.test(t) ? 'unitario' : /\bmais barat[oa]s?\b|\bmenor preco\b/.test(t) ? 'preco' : /\bmais urgentes?\b|\bprioridade\b/.test(t) ? 'prioridade' : null;
+  const intencao = ACAO.test(t) ? 'acao' : /\b(?:compara|comparar|compensa|vale mais|qual (?:e )?melhor|mais barat)/.test(t) ? 'comparacao' : EXPLICAR.test(t) ? 'explicacao' : ANALISE.test(t) ? 'analise' : 'consulta';
+  const base = { periodo, atualizar, filtros, ordenacao, intencao, via: 'regras' };
 
   // Ação explícita (manda, salva, compra…) não é consulta — a menos que seja pergunta sobre ela.
   if (ACAO.test(t) && !/^(?:ja |sera que |)?(?:paguei|comprei|mandei|enviei)/.test(t)) return { ...base, tipo: 'outro', fontes: [], confianca: 0.9, motivo: 'pedido de ação' };
@@ -145,13 +152,20 @@ function planejarPorRegras(pedido, { anterior = null, temAnterior = false, agora
   if (complemento && anterior && anterior.tipo === 'consultar') {
     const novas = fortes.length ? fortes : anterior.fontes;
     const mudou = !!periodo || atualizar || fortes.some((f) => !anterior.fontes.includes(f));
-    if (mudou || !EXPLICAR.test(t)) {
+    const refino = /^(?:(?:agora |e )?(?:so|somente|apenas)\b)/.test(t);
+    if (mudou || refino || !EXPLICAR.test(t)) {
       // período herdado que já passou (conversa de outro dia) não vale: "e as contas?" na quarta não responde a terça
       const herdavel = anterior.periodo && anterior.periodo.ate && anterior.periodo.ate >= H.dia(agora) ? anterior.periodo : null;
+      // R30: "só do Nubank" depois de e-mails é remetente; depois de outra fonte vira o termo do filtro
+      const so = t.match(/^(?:agora |e )?(?:so|somente|apenas)\s+(?:d[oa]s?|n[oa]s?|com|o que|os|as|a|o)\s+([a-z0-9]+)/);
+      if (so && !periodo && !filtros.situacao && !Object.keys(filtros).length && !/^(?:que|esta|ta|vence|venc)/.test(so[1]) && !H.periodoDoTexto(so[1], agora)) {
+        if (novas.includes('emails')) filtros.remetente = so[1]; else if (novas.includes('precos')) filtros.produto = so[1]; else filtros.termo = so[1];
+      }
       // filtros ("do Nubank", "do café") seguem enquanto o assunto é o mesmo: "e do mês passado?" ainda é do Nubank
-      const filtrosH = Object.keys(filtros).length ? filtros : (novas.every((f) => anterior.fontes.includes(f)) && anterior.filtros) || {};
+      const filtrosH = { ...((novas.every((f) => anterior.fontes.includes(f)) && anterior.filtros) || {}), ...filtros }; // o novo filtro soma ao anterior
       return { ...base, filtros: filtrosH, tipo: 'consultar', fontes: novas, periodo: periodo || herdavel || null, herdado: !fortes.length, confianca: 0.85,
-        motivo: [periodo ? `período agora é ${periodo.rotulo}` : null, atualizar ? 'pediu dados atualizados' : null, fortes.length && !fortes.every((f) => anterior.fontes.includes(f)) ? 'assunto novo: ' + fortes.join(', ') : null].filter(Boolean).join('; ') || 'complemento do assunto anterior' };
+        ...(refino ? { refino: true } : {}),
+        motivo: [refino ? 'refina a consulta anterior' : null, periodo ? `período agora é ${periodo.rotulo}` : null, atualizar ? 'pediu dados atualizados' : null, fortes.length && !fortes.every((f) => anterior.fontes.includes(f)) ? 'assunto novo: ' + fortes.join(', ') : null].filter(Boolean).join('; ') || 'complemento do assunto anterior' };
     }
   }
   // "por quê?", "detalha", "a primeira": a resposta está no que já foi dito.
@@ -176,6 +190,20 @@ function planejarPorRegras(pedido, { anterior = null, temAnterior = false, agora
   }
   // Fraco: algum assunto, mas sem sinal claro de pergunta → a IA decide (ou segue como "outro").
   return { ...base, tipo: 'outro', fontes: [], confianca: fortes.length ? 0.4 : 0.75, motivo: fortes.length ? 'assunto sem pedido claro' : 'nenhuma fonte citada' };
+}
+
+const SO_PASSADO = new Set(['emails', 'gastos']);
+/** R30: mês dito pelo nome ("só de janeiro") em fonte que só olha para trás é o janeiro que passou. */
+function ajustarPeriodo(plano, agora = Date.now()) {
+  const p = plano && plano.periodo;
+  if (p && p.nomeMes && p.anterior && p.de > H.dia(agora) && plano.fontes && plano.fontes.length && plano.fontes.every((f) => SO_PASSADO.has(f))) {
+    plano.periodo = { ...p, de: p.anterior.de, ate: p.anterior.ate, rotulo: `${p.rotulo} de ${p.anterior.de.slice(0, 4)}` };
+  }
+  return plano;
+}
+
+function planejarPorRegras(pedido, opcoes = {}) {
+  return ajustarPeriodo(planejarPorRegrasBruto(pedido, opcoes), opcoes.agora || Date.now());
 }
 
 /** Texto do catálogo para a IA planejadora. */
@@ -234,6 +262,8 @@ async function planejar(pedido, { anterior = null, temAnterior = false, agora = 
     if (!v.periodo && r.periodo) v.periodo = r.periodo;
     if (r.atualizar) v.atualizar = true;
     v.filtros = { ...(v.filtros || {}), ...filtrosDoTexto(pedido, v.fontes) }; // o que as regras leram do texto vale mais
+    v.ordenacao = r.ordenacao; v.intencao = r.intencao;
+    ajustarPeriodo(v, agora);
     // explicar e plano herdado da conversa do momento ("e no Nubank?" depois de e-mails) não viram vocabulário
     if (vocabulario && typeof vocabulario.gravar === 'function' && v.tipo !== 'explicar' && !(anterior && COMPLEMENTO.test(norm(pedido)))) vocabulario.gravar(chave, { tipo: v.tipo, fontes: v.fontes, motivo: v.motivo });
     return v;
@@ -266,7 +296,7 @@ function criarVocabulario(estado, salvar = () => {}, max = 200) {
 /** Resumo legível do plano (vai para o prompt e para o log). */
 function descrever(plano) {
   if (!plano) return '';
-  return `${plano.tipo}${plano.fontes && plano.fontes.length ? ' em ' + plano.fontes.join(', ') : ''}${plano.periodo ? ` · período: ${plano.periodo.rotulo} (${plano.periodo.de} a ${plano.periodo.ate})` : ''}${plano.filtros && Object.keys(plano.filtros).length ? ' · filtros: ' + Object.entries(plano.filtros).map(([k, v]) => k + '=' + v).join(', ') : ''}${plano.atualizar ? ' · relendo as origens' : ''}${plano.herdado ? ' · assunto herdado da pergunta anterior' : ''} · via ${plano.via}${plano.motivo ? ' — ' + plano.motivo : ''}`;
+  return `${plano.tipo}${plano.fontes && plano.fontes.length ? ' em ' + plano.fontes.join(', ') : ''}${plano.periodo ? ` · período: ${plano.periodo.rotulo} (${plano.periodo.de} a ${plano.periodo.ate})` : ''}${plano.filtros && Object.keys(plano.filtros).length ? ' · filtros: ' + Object.entries(plano.filtros).map(([k, v]) => k + '=' + v).join(', ') : ''}${plano.ordenacao ? ' · ordem: ' + plano.ordenacao : ''}${plano.atualizar ? ' · relendo as origens' : ''}${plano.herdado ? ' · assunto herdado da pergunta anterior' : ''} · via ${plano.via}${plano.motivo ? ' — ' + plano.motivo : ''}`;
 }
 
 module.exports = { CATALOGO, FONTES, filtrosDoTexto, chaveVocabulario, criarVocabulario, pontuar, planejarPorRegras, planejar, validarPlanoIa, catalogoParaIa, descrever, SISTEMA_PLANEJADOR };

@@ -58,6 +58,7 @@ const CONTRATOS = {
     for (const m of v.itens) if (!ehObj(m) || typeof m.assunto !== 'string' || typeof m.enviado !== 'boolean') return 'e-mail sem assunto/enviado';
     return null;
   },
+  cesta: (v) => (ehObj(v) && ehLista(v.etapas) && v.etapas.every((e) => typeof e.etapa === 'string' && typeof e.status === 'string') && ehLista(v.itens) && ehLista(v.mercados) ? null : 'cesta sem etapas/itens/mercados'),
   acompanhamentos: (v) => (ehLista(v) && v.every((a) => ehObj(a) && typeof a.assunto === 'string' && typeof a.estado === 'string') ? null : 'acompanhamento sem assunto/estado'),
   cruzamentos: (v) => (ehLista(v) && v.every((c) => ehObj(c) && typeof c.tipo === 'string' && typeof c.titulo === 'string' && typeof c.porque === 'string') ? null : 'cruzamento sem tipo/título/motivo'),
   pendencias: (v) => (ehLista(v) && v.every((g) => ehObj(g) && typeof g.faixa === 'string' && ehLista(g.itens) && g.itens.every((i) => typeof i.titulo === 'string')) ? null : 'grupos de pendência inválidos'),
