@@ -2422,6 +2422,7 @@ async function iniciarSlack() {
     estado, salvarEstado, log, opcaoChat,
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), enviar: (texto) => avisarIntegracao(texto, 'mercado'),
     adicionarGasto: (v, c, d, e) => extras.adicionarGasto(v, c, d, e), aoComprar: (nomes) => extras.comprou(nomes),
+    // de propósito sem registrar: produto acompanhado só entra nos preços do estoque quando o dono manda pôr no estoque
     claude: claudeFundo, buscarNosApps: (item) => appsCasa?.buscarItem(item, { registrar: false }),
   });
   // T-0232/R7: proatividade com freio — detectores (alertas-proativos) passam por janela do dono,

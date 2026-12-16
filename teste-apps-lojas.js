@@ -484,3 +484,19 @@ test('lista de conexões mostra cada app com o motivo quando a leitura falhou', 
   assert.equal(c.find((x) => /Fort/.test(x.nome)).estado, 'Leitura feita');
   assert.equal(c.find((x) => /Shopee/.test(x.nome)).estado, 'Ainda não lido');
 });
+
+test('procurar agora um produto acompanhado não o põe nos preços do estoque; a leitura das lojas continua gravando', async () => {
+  const estado = {};
+  let casa = null;
+  const pe = require('./precos-estoque').criarPrecosEstoque({ estado, listar: () => [] });
+  const mercado = require('./mercado').criarMercado({ estado, salvarEstado() {}, claude: async () => '{"ofertas":[]}', enviar: async () => true,
+    buscarNosApps: (i) => casa.buscarItem(i, { registrar: false }) });
+  casa = criarAppsCasa({ estado, precos: () => pe, interesses: () => [{ nome: 'Café 500g' }],
+    apps: { buscarNaLoja: async (loja) => (loja === 'shopee' ? { loja, produtos: [{ loja, produto: 'Café 500g', preco: 15, frete: null }] } : semProdutos(loja)) } });
+  const item = mercado.acompanhar('Café 500g', { qtd: 500, un: 'g' });
+  for (let i = 0; i < 100 && !item.busca?.sucesso; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(item.busca.sucesso, 'a busca pelo mercado terminou');
+  assert.equal(Object.keys(estado.precosEstoque.itens).length, 0);
+  await casa.atualizar('lojas').fim;
+  assert.equal(estado.precosEstoque.itens[require('./util').chaveProduto('Café 500g')]?.atual?.preco, 15);
+});
