@@ -23,14 +23,14 @@ function botaoTema() {
     el('span', { class: 'simbolo', 'aria-hidden': 'true' }, simbolo), el('span', {}, nome));
 }
 const DESTINOS = {
-  hoje: ['bem-estar', 'atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'lotes', 'recorrencia', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'encomendas', 'equipamentos', 'gestao', 'orcamento', 'economia', 'bem-estar'],
+  hoje: ['bem-estar', 'atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos'], casa: ['resumo', 'assistente', 'lista', 'lotes', 'recorrencia', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'encomendas', 'equipamentos', 'gestao', 'orcamento', 'economia', 'bem-estar'],
   aspirador: [], melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'historico', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria', 'autorizacoes'],
 };
 // Os nomes são os mesmos das seções; o caminho não depende de dados financeiros ou de conteúdo privado.
 const NOMES_SECOES = {
   atalhos:'Atalhos', pendencias:'Pendências', agenda:'Agenda', tarefas:'Central de tarefas', documentos:'Documentos', conversas:'Atendimentos',
   resumo:'Visão geral', projecao:'Próximo mês', contas:'Contas', cartoes:'Cartões', gastos:'Gastos', extrato:'Extrato consolidado', banco:'Banco', financiamentos:'Financiamentos',
-  lista:'Lista de compras', faturas:'Faturas da casa', estoque:'Estoque', precos:'Preços online', ofertas:'Ofertas locais', compras:'Compras',
+  assistente:'Assistente', lista:'Lista de compras', faturas:'Faturas da casa', estoque:'Estoque', precos:'Preços online', ofertas:'Ofertas locais', compras:'Compras',
   carrinho:'Carrinho', encomendas:'Encomendas', equipamentos:'Casa e manutenção', gestao:'Gestão da casa', lotes:'Lotes e validade', recorrencia:'Compras recorrentes', orcamento:'Orçamento', economia:'Economia', 'bem-estar':'Bem-estar', 'em-andamento':'Em andamento', historico:'Histórico', 'novo-pedido':'Novo pedido',
   claude:'Claude', codex:'Codex', deepseek:'DeepSeek', geral:'Visão geral', conexao:'Visão geral', preferencias:'Avisos', diagnostico:'Diagnóstico',
   desempenho:'Desempenho', notificacoes:'Notificações', integracoes:'Integrações', auditoria:'Auditoria', memoria:'Memória', autorizacoes:'Autorizações',
@@ -976,6 +976,11 @@ function filtravel(id, dica, opcoes, linhas, classe, vazioOriginal, vazioFiltro,
 // compara o que foi pedido com o que VEIO na releitura. Só então aparece "Salvo e conferido".
 const CONFERENCIAS = {
   estoqueValidade: (corpo, D2) => {
+    if (corpo.lote) {
+      const item = D2?.dia?.lotes?.itens?.find((i) => normalizarBusca(i.nome) === normalizarBusca(corpo.nome));
+      const lote = item?.lotes?.find((l) => l.id === corpo.lote);
+      return !!lote && (lote.validade || '') === corpo.validade;
+    }
     const itens = (D2 && D2.dia && D2.dia.estoque) || [];
     const e = itens.find((i) => normalizarBusca(i.nome) === normalizarBusca(corpo.nome));
     return !!e && String(e.validade || '') === String(corpo.validade || '');
@@ -992,6 +997,7 @@ const CONFERENCIAS = {
   },
   orcamentoDefinir: (corpo, D2) => {
     const o = D2 && D2.dia && D2.dia.orcamento;
+    if (corpo.mes && corpo.mes !== o?.mes) return o?.previstosPorMes?.[corpo.mes]?.[corpo.categoria] === Number(corpo.valor);
     const linha = o && (o.linhas || []).find((l) => l.categoria === corpo.categoria);
     return !!linha && Number(linha.previsto) === Math.round(Number(corpo.valor) * 100) / 100;
   },
@@ -1012,11 +1018,16 @@ function conferenciaDeReleitura(chave) {
 
 function formularioCasa(chave, rotulo, montar, ...campos) {
   const enviar = () => {
+    if (!b.form.reportValidity()) return null;
     const corpo = montar();
-    if (corpo) rascunhos.set(chave + '-enviado', JSON.stringify(corpo));
+    if (corpo) enviado = JSON.stringify(corpo);
     return corpo;
   };
-  const b = botao(rotulo, enviar, { classe: 'on', chave: chave + '-enviar', aoDar: () => limparCampos(...campos.map(([_, c]) => c)) });
+  let enviado;
+  const b = botao(rotulo, enviar, { classe: 'on', chave: chave + '-enviar', aoDar: () => {
+    rascunhos.set(chave + '-enviado', enviado);
+    limparCampos(...campos.map(([_, c]) => c));
+  } });
   b.type = 'submit';
   return el('form', { class: 'formulario-casa', onsubmit: (e) => e.preventDefault() },
     campos.map(([r, c]) => el('label', {}, r, c)), b, conferenciaDeReleitura(chave));
@@ -1038,16 +1049,20 @@ function lotesDaCasa(d) {
       const qtd = campoCasa(chave + '-qtd', { type: 'number', min: '0', step: 'any' });
       const motivo = campo(chave + '-motivo', 'select', {});
       for (const [v, n] of [['vencimento', 'Vencimento'], ['perda', 'Perda'], ['descarte', 'Descarte']]) motivo.append(el('option', { value: v }, n));
-      motivo.value = 'vencimento';
+      motivo.value = rascunhos.get(chave + '-motivo') || 'vencimento';
       const validade = campoCasa(chave + '-val', { type: 'date' });
+      validade.value = rascunhos.get(chave + '-val') ?? l.validade ?? '';
+      qtd.required = true;
+      qtd.max = String(l.qtd);
+      qtd.setAttribute('min', '0.000001');
       linhas.push({
         termo: i.nome + ' ' + (l.validade || ''), tipo: l.estado || 'desconhecida',
         no: el('article', { class: 'item casa-lote' },
           el('strong', {}, i.nome), etiqueta(selo, tom),
           el('p', { class: 'suave' }, (l.id ? 'Lote ' + l.id + ' · ' : '') + quantidade(l.qtd ?? 0, 'unidade', 'unidades') + (l.validade ? ' · vence ' + diaMes(l.validade) : ' · sem validade cadastrada')),
-          dobra(chave, 'Mover validade ou registrar baixa',
-            formularioCasa(chave + '-val', 'Salvar validade', () => ({ acao: 'estoqueValidade', nome: i.nome, validade: validade.value }), ['Validade', validade]),
-            formularioCasa(chave + '-baixa', 'Registrar baixa', () => ({ acao: 'loteBaixa', nome: i.nome, lote: l.id, qtd: Number(qtd.value) || l.qtd, motivo: motivo.value }), ['Quantidade', qtd], ['Motivo', motivo]))),
+          dobra(chave, l.id ? 'Editar validade ou registrar baixa' : 'Editar validade',
+            formularioCasa(chave + '-val', 'Salvar validade', () => ({ acao: 'estoqueValidade', nome: i.nome, lote: l.id, validade: validade.value }), ['Validade', validade]),
+            l.id && formularioCasa(chave + '-baixa', 'Registrar baixa', () => ({ acao: 'loteBaixa', nome: i.nome, lote: l.id, qtd: Number(qtd.value), motivo: motivo.value }), ['Quantidade', qtd], ['Motivo', motivo]))),
       });
     }
   }
@@ -1061,6 +1076,8 @@ function orcamentoDaCasa(d) {
   const mes = campoCasa('orc-mes', { type: 'month' });
   const cat = campo('orc-cat', 'select', {});
   for (const [k, n] of [['alimentacao', 'Alimentação'], ['higiene', 'Higiene'], ['limpeza', 'Limpeza'], ['pet', 'Pet'], ['manutencao', 'Manutenção'], ['utilidades', 'Utilidades'], ['outros', 'Outros']]) cat.append(el('option', { value: k }, n));
+  mes.value = rascunhos.get('orc-mes') || o?.mes || '';
+  cat.value = rascunhos.get('orc-cat') || 'alimentacao';
   const valor = campoCasa('orc-valor', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal' });
   const form = formularioCasa('orc-def', 'Definir orçamento', () => (valor.value ? { acao: 'orcamentoDefinir', mes: mes.value, categoria: cat.value, valor: Number(valor.value) } : null),
     ['Mês', mes], ['Categoria', cat], ['Valor previsto (R$)', valor]);
@@ -1070,7 +1087,7 @@ function orcamentoDaCasa(d) {
       el('p', { class: 'suave' }, 'Previsto ' + reais(l.previsto) + ' · comprometido ' + reais(l.comprometido) + ' · realizado ' + reais(l.realizado) + ' · restante ' + reais(l.restante)),
       l.restante < 0 ? etiqueta('Acima do previsto', 'atencao') : null),
   }));
-  return secao('orcamento', 'Orçamento da casa',
+  return secao('orcamento', 'Orçamento da casa' + (o?.mes ? ' · ' + o.mes : ''),
     fonteLeitura(o && o.fonte, o && o.atualizadoEm),
     o?.parcial ? el('p', { role: 'status' }, 'Saldo parcial. Pedidos sem valor ou data: ' + o.semValor + '. Conferir possíveis duplicidades ou diferenças: ' + (o.aConferir + o.divergencias.length) + '.') : null,
     o && o.total ? el('div', { class: 'resumo-areas' },
@@ -4678,7 +4695,8 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'dinheiro') return [parte === 'gastos' && destinoAtual()[2] ? gastoAberto : null, d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
   if (aba === 'casa' && (parte === 'carrinho' || parte === 'compras')) return [painelCompras, cotacaoCompras, sugestoesCompras, d.encomendas, d.maisCompra];
   if (aba === 'casa' && parte === 'encomendas') return d.encomendas;
-  if (aba === 'casa') return [!!d.dia, d.dia?.orcamento?.mes, d.dia?.orcamento?.linhas, d.dia?.orcamento?.semValor, d.dia?.orcamento?.aConferir,
+  if (aba === 'casa') return [!!d.dia, parte === 'assistente' ? d.dia?.assistente : null,
+    d.dia?.previsao, d.dia?.filaCasa, d.encomendas, d.dia?.orcamento?.previstosPorMes, d.dia?.orcamento?.divergencias, d.dia?.orcamento?.mes, d.dia?.orcamento?.linhas, d.dia?.orcamento?.semValor, d.dia?.orcamento?.aConferir,
     d.dia?.recorrencia?.configuradas, d.dia?.recorrencia?.sugestoes, d.dia?.lotes?.itens, d.dia?.eventosCasa, d.dia?.monitoramento,
     d.dia?.equipamentos, d.dia?.vencimentosCasa, d.dia?.entregas, d.dia?.economia, d.dia?.precosDaLista, d.dia?.estoque, d.dia?.contasCasa, ['', 'resumo','compras'].includes(parte) ? d.maisCompra : null, ['', 'resumo','lista', 'estoque', 'precos', 'ofertas'].includes(parte) ? d.dia?.precos : null,
     ['', 'resumo','lista', 'ofertas', 'precos'].includes(parte) ? d.dia?.ofertasLocais : null, ['', 'resumo','bem-estar'].includes(parte) ? d.bemEstar : null, d.avisos];

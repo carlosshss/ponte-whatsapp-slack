@@ -1595,3 +1595,28 @@ test('Casa R40: o balcão lê duas páginas da ferramenta de estoque', async () 
   assert.deepEqual(paginas, [1, 2]);
   assert.match(JSON.stringify(r), /arroz 100/);
 });
+
+test('Casa: salvar, reler por mês e alterar só o lote escolhido', () => {
+  const estado = { extras: { estoque: { cafe: { nome: 'café', qtd: 4 } }, gastos: [] } };
+  let gravacoes = 0, salvo;
+  const casa = require('./painel-casa').criarPainelCasa({
+    estado, salvarEstado(imediato) { assert.equal(imediato, true); gravacoes++; salvo = JSON.parse(JSON.stringify(estado.extras)); },
+    extras: { listaEstoque: () => Object.values(estado.extras.estoque), vigiasPainel: () => [] },
+  });
+  const agir = (acao, dados) => casa.acao({ acao, nome: 'café', ...dados }).ok;
+  assert.ok(agir('orcamentoDefinir', { mes: '2030-02', categoria: 'pet', valor: 23.45 }));
+  assert.equal(casa.dados().orcamento.previstosPorMes['2030-02'].pet, 23.45);
+  assert.ok(agir('recorrenciaConfigurar', { qtd: 1, aCadaDias: 10 }));
+  assert.ok(agir('recorrenciaPausar', { ativo: false }));
+  assert.equal(salvo.estoque.cafe.recorrencia.ativo, false);
+  const entrada = { qtd: 2, entrada: '2026-12-16', validade: '2027-04-01' };
+  assert.ok(agir('loteNovo', entrada));
+  const lote = salvo.estoque.cafe.lotes[0].id;
+  assert.ok(agir('estoqueValidade', { lote, validade: '2027-05-01' }));
+  assert.ok(agir('loteNovo', entrada));
+  assert.notEqual(salvo.estoque.cafe.lotes[1].id, lote);
+  for (const qtd of [0, '', -1, 3]) assert.equal(agir('loteBaixa', { lote, qtd, motivo: 'perda' }), false);
+  assert.ok(agir('loteBaixa', { lote, qtd: 1, motivo: 'perda' }));
+  assert.equal(gravacoes, 7);
+  assert.deepEqual(salvo.estoque.cafe.lotes.map(l => [l.validade, l.qtd]), [['2027-05-01', 1], ['2027-04-01', 2]]);
+});

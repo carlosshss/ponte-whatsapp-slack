@@ -43,6 +43,10 @@ function adicionarLote(X, item, dados) {
   e.lotes = Array.isArray(e.lotes) ? e.lotes : [];
   const igual = e.lotes.find((l) => l.validade === lote.validade && l.entrada === lote.entrada);
   if (igual) { igual.qtd += lote.qtd; return { ok: true, lote: igual, somou: true }; }
+  // A edição da validade preserva o ID anterior. Uma nova entrada pode reutilizar a data original.
+  const baseId = lote.id;
+  let sufixo = 1;
+  while (e.lotes.some((l) => l.id === lote.id)) lote.id = baseId + "-" + sufixo++;
   e.lotes.push(lote);
   return { ok: true, lote, somou: false };
 }
