@@ -15,24 +15,29 @@ const GRAVIDADE = {
   saldo_negativo: 60,      // não há dinheiro para os compromissos: juros, cheque especial, conta recusada
   fatura_vencida: 55,      // juros rotativos e multa correndo
   conta_vencida: 50,       // multa/juros, risco de corte (energia, água, internet)
+  risco_caixa: 45,         // R25c: contas antes da próxima entrada passam do saldo em conta
   animal_sem_comida: 50,   // bem-estar de um animal da casa
   essencial_em_falta: 35,  // rotina da casa afetada
   fatura_a_vencer: 30,
   conta_a_vencer: 28,
+  reposicao_acima_do_livre: 24, // R25c: repor o que falta custa mais do que sobra no mês
   encomenda_atrasada: 22,
   integracao_parada: 20,   // dados ficam velhos e alertas deixam de chegar
   compromisso: 15,         // agenda pessoal (corte de cabelo etc.)
   acompanhamento_novidade: 12,
   acabando: 10,
   conferir: 8,
+  gasto_acima_do_normal: 8, // R25c: categoria bem acima do período anterior
   oportunidade: 4,
 };
 const ESSENCIAL = /arroz|feijao|cafe|leite|papel higienico|sabonete|pasta de dente|agua|gas|oleo|acucar|sabao/;
 const ANIMAL = /racao|areia|pet|gato|cachorro|petisco/;
 
 /** Normaliza as fontes reais em itens {tipo, titulo, prazo?, valor?, fonte}. */
-function coletar({ financas = null, agenda = null, estoque = null, encomendas = null, acompanhamentos = null, integracoes = null } = {}, agora = Date.now()) {
+function coletar({ financas = null, agenda = null, estoque = null, encomendas = null, acompanhamentos = null, integracoes = null, cruzamentos = null } = {}, agora = Date.now()) {
   const itens = [];
+  // R25c: conclusões que só aparecem cruzando fontes (cruzamentos.js) já vêm com tipo, motivo e fontes
+  for (const c of Array.isArray(cruzamentos) ? cruzamentos : []) if (c && c.tipo && c.titulo) itens.push({ ...c, fonte: (c.fontes || []).join(' × ') || 'cruzamento' });
   if (financas && financas.status !== 'indisponivel') {
     if (financas.livre && financas.livre.status === 'ok' && financas.livre.valor < 0) itens.push({ tipo: 'saldo_negativo', titulo: `Faltam R$ ${(-financas.livre.valor).toFixed(2)} para cobrir os compromissos do mês`, valor: -financas.livre.valor, fonte: 'finanças' });
     for (const f of financas.faturas || []) {
@@ -72,16 +77,19 @@ function classificar(itens, agora = Date.now()) {
     const pontos = g + prazo + (i.valor ? Math.min(10, Math.log10(1 + i.valor) * 3) : 0);
     let faixa;
     if (['saldo_negativo', 'fatura_vencida', 'animal_sem_comida'].includes(i.tipo) || (i.tipo === 'conta_vencida' && i.valor)) faixa = 'emergencia';
+    else if (i.tipo === 'risco_caixa') faixa = d != null && d > 7 ? 'semana' : 'hoje'; // aperto de caixa nos próximos dias pede ação já
     else if (d != null && d <= 0) faixa = 'hoje';
     else if (['essencial_em_falta', 'integracao_parada'].includes(i.tipo)) faixa = 'hoje';
     else if (d != null && d <= 7) faixa = 'semana';
-    else if (i.tipo === 'conferir' || i.tipo === 'acompanhamento_novidade') faixa = 'conferir';
+    else if (i.tipo === 'conferir' || i.tipo === 'acompanhamento_novidade' || i.tipo === 'gasto_acima_do_normal') faixa = 'conferir';
+    else if (i.tipo === 'reposicao_acima_do_livre') faixa = 'semana';
     else if (i.tipo === 'oportunidade') faixa = 'oportunidade';
     else if (i.tipo === 'acabando') faixa = 'semana';
     else faixa = d != null ? 'futuro' : 'lembrete';
     const porque = [
-      ({ saldo_negativo: 'falta dinheiro para os compromissos (risco de juros e conta recusada)', fatura_vencida: 'fatura vencida acumula juros e multa todo dia', conta_vencida: 'conta vencida gera multa e pode levar a corte', animal_sem_comida: 'um animal da casa fica sem comida', essencial_em_falta: 'item essencial da rotina em falta', fatura_a_vencer: 'fatura fechada com vencimento marcado', conta_a_vencer: 'conta com vencimento marcado', encomenda_atrasada: 'entrega passou da previsão', integracao_parada: 'os dados deixam de ser atualizados', compromisso: 'compromisso pessoal na agenda; perder tem consequência baixa', acompanhamento_novidade: 'há novidade em algo que você pediu para acompanhar', acabando: 'vai acabar em breve' })[i.tipo] || 'pendência',
+      ({ saldo_negativo: 'falta dinheiro para os compromissos (risco de juros e conta recusada)', fatura_vencida: 'fatura vencida acumula juros e multa todo dia', conta_vencida: 'conta vencida gera multa e pode levar a corte', animal_sem_comida: 'um animal da casa fica sem comida', essencial_em_falta: 'item essencial da rotina em falta', fatura_a_vencer: 'fatura fechada com vencimento marcado', conta_a_vencer: 'conta com vencimento marcado', encomenda_atrasada: 'entrega passou da previsão', risco_caixa: 'o dinheiro em conta não cobre o que vence antes da próxima entrada', integracao_parada: 'os dados deixam de ser atualizados', compromisso: 'compromisso pessoal na agenda; perder tem consequência baixa', acompanhamento_novidade: 'há novidade em algo que você pediu para acompanhar', acabando: 'vai acabar em breve', oportunidade: 'dá para economizar', reposicao_acima_do_livre: 'a reposição não cabe no que sobra do mês', gasto_acima_do_normal: 'gasto fora do padrão' })[i.tipo] || 'pendência',
       d == null ? null : d < 0 ? `venceu há ${-d} dia(s)` : d === 0 ? 'é hoje' : `daqui a ${d} dia(s)`,
+      i.porque || null, // R25c: o motivo do cruzamento (quais fontes e quanto) vai junto
     ].filter(Boolean).join('; ');
     return { ...i, faixa, pontos: Math.round(pontos), diasAtePrazo: d, porque };
   }).sort((a, b) => b.pontos - a.pontos);

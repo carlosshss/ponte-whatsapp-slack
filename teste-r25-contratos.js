@@ -73,7 +73,10 @@ test('R25 Casa: encomendas juntam Correios e pedidos das lojas; preços juntam l
   const p = await c.fontes.precos({});
   assert.equal(p.lista[0].preco, 24.5);
   assert.equal(p.ofertasLocais[0].loja, 'Fort Atacadista'); assert.deepEqual(p.ofertasLocais[0].paraEstoque, ['Café Melitta 500g']);
+  const cz = await c.fontes.cruzamentos({});
+  assert.ok(cz.some((x) => x.tipo === 'oportunidade' && /Fort Atacadista/.test(x.titulo)), 'café acabando × oferta do Fort');
   const pend = await c.fontes.pendencias({});
+  assert.ok(pend.some((g) => g.itens.some((i) => i.tipo === 'oportunidade')), 'o cruzamento entra nas pendências');
   assert.equal(pend[0].faixa, 'emergencia', 'ração dos gatos acabou: emergência');
 });
 

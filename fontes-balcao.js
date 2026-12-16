@@ -43,7 +43,17 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
   const situacao = () => F.situacaoFinanceira({ contas: contas(), agora: agora() });
   const periodoFuturo = (p) => p && p.de > H.ultimoDiaDoMes(H.mes(agora()));
 
+  /** R25c: o que só aparece cruzando finanças, estoque, preços, ofertas e gastos (cruzamentos.js). */
+  function cruzamentosAgora(fin = situacao()) {
+    const pe = precosEstoque();
+    let ofertas = [];
+    try { ofertas = require('./ofertas').ofertasParaCasa(estado, estoqueAtual(), agora()).ofertas; } catch { /* sem ofertas */ }
+    const g = estado.extras && estado.extras.gastos;
+    return require('./cruzamentos').cruzar({ financas: fin, estoque: estoqueAtual(), precos: pe ? pe.painel() : [], ofertas, gastos: g ? gastosDoPeriodo(g, null, agora()) : null }, agora());
+  }
+
   return {
+    cruzamentos: async () => cruzamentosAgora(),
     // a MESMA conta do painel (contas.livre/projecao); saldo lido do banco em estado.banco.saldos
     financas: async ({ periodo = null, atualizar = false } = {}) => {
       let releitura = null;
@@ -109,8 +119,10 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
       let lojas = [];
       try { lojas = c && c.resumoPosCompra ? (c.resumoPosCompra().entregas || []).map((e) => ({ nome: `pedido ${e.pedido} (${e.loja})`, previsao: e.prazo, entregue: e.envio === 'delivered' })) : []; } catch { /* sem lojas */ }
       const p = proatividade();
+      const fin = situacao();
       const itens = P.coletar({
-        financas: situacao(),
+        financas: fin,
+        cruzamentos: cruzamentosAgora(fin),
         agenda: (estado.compromissos && estado.compromissos.itens) || [],
         estoque: estoqueAtual(),
         encomendas: [...((estado.extras && estado.extras.encomendas) || []), ...lojas],

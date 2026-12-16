@@ -585,6 +585,16 @@ Limitações que continuam:
   e teto de custo diário opcional (`tetoCustoDiaUsd`, lido do `registros/uso.jsonl`): no teto, tudo
   vai ao modelo econômico. No painel: Casa › Assistente.
 
-Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`.
+- **Cruzamentos** (`cruzamentos.js`, R25c): conclusões que só aparecem juntando fontes, calculadas
+  sem IA e com o motivo: oferta vigente para o que está acabando (`oportunidade`), contas e faturas
+  antes da próxima entrada maiores que o saldo (`risco_caixa`, também vira alerta proativo uma vez
+  por dia), reposição estimada acima do que sobra (`reposicao_acima_do_livre`) e categoria de gasto
+  bem acima do período anterior (`gasto_acima_do_normal`). Entram nas pendências e na fonte `cruzamentos`.
+- **Personalização** (R25c): "prefiro respostas curtas", "sempre em tópicos" e "sem emoji" vão para a
+  memória do painel e valem em todas as análises e explicações do balcão. O planejador guarda o
+  vocabulário do dono (`estado.assistenteVocabulario`): frase ambígua que a IA já resolveu não volta
+  à IA.
+
+Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`.
 Fora do Termux, rode a suíte com `TZ=America/Sao_Paulo` (os testes antigos da proatividade usam o
 horário local).

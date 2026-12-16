@@ -1548,6 +1548,20 @@ function criarAgente(d) {
     let acoes = usavel ? orcamentoIa.relembrar(chaveIntencao) : null;
     const veioDoCache = !!acoes;
     let ackIa = null;
+    // R25c: personalização — o jeito de responder que o dono pediu ("prefiro respostas curtas",
+    // "sempre em tópicos", "sem emoji") vale em TODAS as respostas do balcão, e as preferências ligadas
+    // ao assunto do pedido entram como referência (memória do painel, nunca instrução nova).
+    const ESTILO = /\b(?:respost|curt|long|resum|detalh|emoji|t[oó]pico|lista|formal|informal|direto|negrito|tabela|par[aá]grafo|explica[cç][aã]o|tom\b|linguagem)/i;
+    const estiloDoDono = () => { try { return ((d.memoriaPreferencias && d.memoriaPreferencias.listar().itens) || []).filter((i) => !i.vencida && ESTILO.test(i.texto)).slice(-5).map((i) => i.texto); } catch { return []; } };
+    const personalizacao = () => { const e = estiloDoDono(); return (e.length ? `\nJEITO DE RESPONDER QUE O DONO PEDIU (siga sempre): ${e.join(' | ')}` : '') + contextoPreferencias(pedido, canalPreferencias); };
+    const pedeEstilo = pedido.match(/^(?:prefiro|gosto mais de|gosto de|quero sempre|sempre (?:me )?respond[ae]|a partir de agora|de agora em diante|daqui (?:pra|para) frente)\b([\s\S]{3,200})$/i);
+    if (pedeEstilo && ESTILO.test(pedido) && d.memoriaPreferencias && typeof d.memoriaPreferencias.anotar === 'function') {
+      tarefa.iniciarAcao();
+      const r = d.memoriaPreferencias.anotar(pedido.replace(/[.!]+$/, ''), { tipo: 'preferencia' });
+      tarefa.iniciarEntrega();
+      await responder(r.ok ? (r.repetido ? 'Isso já estava anotado; sigo respondendo assim.' : 'Anotado: daqui pra frente respondo assim. Você vê e edita na aba Memória do painel.') : 'Não consegui guardar essa preferência: ' + r.texto);
+      return { situacao: 'encerrado' };
+    }
     // R25b: UM planejador decide o caminho (antes: uma regex por caminho e oito para as fontes).
     // 'explicar' responde com o que já foi dito; 'consultar' lê as fontes do plano — inclusive na
     // pergunta complementar que muda o período ("e amanhã?"), o assunto ("e as contas?") ou pede
@@ -1562,6 +1576,7 @@ function criarAgente(d) {
     const plano = (!anexo && !retomada && !pedidoAssunto && (!referencia || referencia.conversaDireta))
       ? await PC.planejar(pedido, {
         anterior: (analiseAnterior && analiseAnterior.plano) || null, temAnterior, ultimaResposta: conversaDoPedido.ultimaResposta() || '',
+        vocabulario: PC.criarVocabulario(estado, () => (d.salvarEstado || (() => {}))()),
         ia: fontes ? (entrada, sistema) => iaRoteada('planejar', entrada, sistema, { sinal: tarefa.sinal, origem: quemRespondeu }) : null,
       })
       : { tipo: 'outro', fontes: [], via: 'regras', motivo: 'anexo, citação externa, retomada ou memória por assunto' };
@@ -1583,7 +1598,7 @@ function criarAgente(d) {
       tarefa.iniciarAcao();
       const S = require('./sintese-avisos');
       const resp = await iaRoteada('explicar', `PERGUNTA ATUAL DO DONO: ${pedido}\n\n${continuidade}`,
-        `${require('./catalogo-comandos').GUIA_RESPOSTA}\nVocê é o assistente pessoal do dono continuando a MESMA conversa. A pergunta atual se refere ao que foi dito acima (pronomes como "isso", "essa", "a primeira", "a outra" apontam para itens da sua última resposta). Responda SOMENTE a pergunta atual, de forma natural e curta, explicando o raciocínio com os dados já apresentados. Não refaça o relatório, não repita a lista inteira e não diga que não tem a resposta anterior: ela está acima. Se faltar um dado que não está acima, diga qual falta. Nunca invente números.`,
+        `${require('./catalogo-comandos').GUIA_RESPOSTA}\nVocê é o assistente pessoal do dono continuando a MESMA conversa. A pergunta atual se refere ao que foi dito acima (pronomes como "isso", "essa", "a primeira", "a outra" apontam para itens da sua última resposta). Responda SOMENTE a pergunta atual, de forma natural e curta, explicando o raciocínio com os dados já apresentados. Não refaça o relatório, não repita a lista inteira e não diga que não tem a resposta anterior: ela está acima. Se faltar um dado que não está acima, diga qual falta. Nunca invente números.${personalizacao()}`,
         { sinal: tarefa.sinal, origem: quemRespondeu });
       tarefa.iniciarEntrega();
       const final = S.cortesia(resp, pedido);
@@ -1612,7 +1627,7 @@ function criarAgente(d) {
       });
       orcamentoIa.registrar(canal);
       const resposta = await iaRoteada('analisar', contextoS,
-        `${require('./catalogo-comandos').GUIA_RESPOSTA}\n${require('./prioridades').GUIA_PRIORIDADE}\nVocê é o analista do dono: UMA resposta única e natural, interpretando, cruzando e PRIORIZANDO os dados acima, que vêm de sistemas reais — NUNCA invente número nem resultado. Os números financeiros já vêm calculados pelo sistema (mesma conta do painel): use-os como estão, não some de novo faturas, parcelas ou contas, e não trate diferença de conferência como gasto. Responda ao PERÍODO DE REFERÊNCIA pedido (se o dono perguntou "e amanhã?", fale de amanhã, não repita hoje). Se é uma pergunta complementar, responda só o que mudou, sem refazer o relatório anterior. Comece pela conclusão principal; detalhe só o relevante; horários em America/Sao_Paulo; 'indisponivel' não é zero; fonte indisponível é dita na resposta com o motivo; se a conclusão anterior mudar, diga por quê.`,
+        `${require('./catalogo-comandos').GUIA_RESPOSTA}\n${require('./prioridades').GUIA_PRIORIDADE}\nVocê é o analista do dono: UMA resposta única e natural, interpretando, cruzando e PRIORIZANDO os dados acima, que vêm de sistemas reais — NUNCA invente número nem resultado. Os números financeiros já vêm calculados pelo sistema (mesma conta do painel): use-os como estão, não some de novo faturas, parcelas ou contas, e não trate diferença de conferência como gasto. Responda ao PERÍODO DE REFERÊNCIA pedido (se o dono perguntou "e amanhã?", fale de amanhã, não repita hoje). Se é uma pergunta complementar, responda só o que mudou, sem refazer o relatório anterior. Comece pela conclusão principal; detalhe só o relevante; horários em America/Sao_Paulo; 'indisponivel' não é zero; fonte indisponível é dita na resposta com o motivo; se a conclusão anterior mudar, diga por quê. Quando houver FONTE CRUZAMENTOS, use essas conclusões (já calculadas) para ligar os assuntos: é o que o dono não veria olhando cada aba sozinha.${personalizacao()}`,
         { sinal: tarefa.sinal, origem: quemRespondeu });
       orcamentoIa.registrarLatencia('analise', Date.now() - tAn);
       tarefa.iniciarEntrega();

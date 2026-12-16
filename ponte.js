@@ -2437,14 +2437,17 @@ async function iniciarSlack() {
       try {
         const P = require('./prioridades');
         const sF = require('./financeiro-assistente').situacaoFinanceira({ contas });
-        const urg = P.classificar(P.coletar({ financas: sF, estoque: extras && extras.listaEstoque ? extras.listaEstoque() : [] })).filter((i) => i.faixa === 'emergencia');
+        // R25c: + aperto de caixa (contas antes do salário maiores que o saldo), que só aparece cruzando fontes
+        const cz = require('./cruzamentos').cruzar({ financas: sF }).filter((c) => c.tipo === 'risco_caixa');
+        const urg = P.classificar(P.coletar({ financas: sF, estoque: extras && extras.listaEstoque ? extras.listaEstoque() : [], cruzamentos: cz })).filter((i) => i.faixa === 'emergencia' || i.tipo === 'risco_caixa');
         const E = (estado.proatividade.emergencias = estado.proatividade.emergencias || {}), dia = saude.dia(new Date());
         for (const k of Object.keys(E)) if (E[k] !== dia) delete E[k];
-        const novas = urg.filter((i) => !E[i.tipo + '|' + i.titulo]);
+        const chaveE = (i) => i.tipo + '|' + (i.tipo === 'risco_caixa' ? '' : i.titulo); // o valor do aperto muda ao longo do dia: um aviso por dia
+        const novas = urg.filter((i) => !E[chaveE(i)]);
         if (novas.length) {
           const texto = '🚨 *Precisa da sua atenção*\n' + novas.map((i) => `• ${i.titulo} — ${i.porque}`).join('\n');
           const r = await proatividade.alertar({ categoria: 'emergencias', texto, comDescarte: false, importancia: 'relevante' });
-          if (r === 'enviado' || r === 'adiado') { for (const i of novas) E[i.tipo + '|' + i.titulo] = dia; salvarEstado(); }
+          if (r === 'enviado' || r === 'adiado') { for (const i of novas) E[chaveE(i)] = dia; salvarEstado(); }
         }
       } catch (e) { log('! proatividade: emergências: ' + e.message); }
       await proatividade.tique();

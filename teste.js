@@ -9112,3 +9112,4 @@ require('./teste-r21-prioridades');
 require('./teste-r25-correcoes');
 require('./teste-r25-planejador');
 require('./teste-r25-contratos');
+require('./teste-r25-personalizacao');

@@ -44,6 +44,8 @@ const CATALOGO = {
     termos: { email: 3, 'e mail': 3, emails: 3, caixa: 1, mensagem: 1, respondeu: 1, inbox: 3 } },
   acompanhamentos: { descricao: 'o que o assistente está acompanhando para o dono e as novidades de cada um', periodo: false,
     termos: { acompanhamento: 3, acompanhando: 3, acompanhar: 1, monitorando: 3, 'de olho': 2, portabilidade: 2, protocolo: 2 } },
+  cruzamentos: { descricao: 'conclusões que só aparecem cruzando fontes: oferta para o que está faltando, contas antes do salário maiores que o saldo, reposição que não cabe no mês, gasto acima do normal', periodo: false,
+    termos: { 'vale a pena': 3, aproveitar: 3, 'da pra': 2, 'da para': 2, consigo: 2, cabe: 2, 'antes do salario': 3, aperto: 3, 'fim do mes': 1, oportunidade: 3, economizar: 1, economia: 1, 'fora do normal': 3, 'acima do normal': 3, subiu: 2 } },
   pendencias: { descricao: 'tudo o que exige atenção, já priorizado por consequência (emergência, hoje, semana)', periodo: true,
     termos: { pendencia: 3, pendencias: 3, urgente: 3, importante: 1, prioridade: 3, atencao: 2, resolver: 2, organiza: 2, 'o que preciso': 3, 'o que devo': 3, semana: 1, hoje: 1, geral: 2, situacao: 1 } },
 };
@@ -116,11 +118,11 @@ function planejarPorRegras(pedido, { anterior = null, temAnterior = false, agora
 
   if (fortes.length && (pergunta || analise || atualizar)) {
     const geral = /\b(?:geral|tudo|completo|como estou|pendencias|o que preciso|o que devo|organiza)\b/.test(t);
-    const fontes = geral ? [...new Set(['pendencias', 'financas', ...fortes])] : fortes;
+    const fontes = geral ? [...new Set(['pendencias', 'financas', 'cruzamentos', ...fortes])] : fortes;
     return { ...base, tipo: 'consultar', fontes, confianca: ordenadas[0][1] >= 3 ? 0.85 : 0.65, motivo: 'consulta sobre ' + fontes.join(', ') };
   }
   if (analise && /\b(?:geral|tudo|situacao|como estou|onde estou|meu dia|minha semana)\b/.test(t)) {
-    return { ...base, tipo: 'consultar', fontes: ['pendencias', 'financas', 'agenda', 'estoque', 'encomendas'], confianca: 0.7, motivo: 'panorama geral' };
+    return { ...base, tipo: 'consultar', fontes: ['pendencias', 'financas', 'agenda', 'estoque', 'encomendas', 'cruzamentos'], confianca: 0.7, motivo: 'panorama geral' };
   }
   // Fraco: algum assunto, mas sem sinal claro de pergunta → a IA decide (ou segue como "outro").
   return { ...base, tipo: 'outro', fontes: [], confianca: fortes.length ? 0.4 : 0.75, motivo: fortes.length ? 'assunto sem pedido claro' : 'nenhuma fonte citada' };
@@ -158,9 +160,17 @@ function validarPlanoIa(texto, { agora = Date.now(), anterior = null } = {}) {
  * Planeja. `ia(entrada, sistema)` é opcional e só é chamada quando as regras não têm confiança.
  * Nunca lança: falha da IA mantém o plano por regras.
  */
-async function planejar(pedido, { anterior = null, temAnterior = false, agora = Date.now(), ia = null, ultimaResposta = '' } = {}) {
+async function planejar(pedido, { anterior = null, temAnterior = false, agora = Date.now(), ia = null, ultimaResposta = '', vocabulario = null } = {}) {
   const r = planejarPorRegras(pedido, { anterior, temAnterior, agora });
-  if (r.confianca >= 0.6 || typeof ia !== 'function') return r;
+  if (r.confianca >= 0.6) return r;
+  // R25c: frase do dono que a IA já resolveu antes vira vocabulário dele — sem gastar IA de novo
+  const chave = chaveVocabulario(pedido);
+  const visto = vocabulario && typeof vocabulario.ler === 'function' ? vocabulario.ler(chave) : null;
+  if (visto && ['consultar', 'outro'].includes(visto.tipo)) {
+    const fontes = (visto.fontes || []).filter((f) => FONTES.includes(f));
+    if (visto.tipo === 'outro' || fontes.length) return { ...r, tipo: visto.tipo, fontes: visto.tipo === 'consultar' ? fontes : [], via: 'vocabulário do dono', confianca: 0.8, motivo: 'já entendido antes: ' + (visto.motivo || visto.tipo) };
+  }
+  if (typeof ia !== 'function') return r;
   try {
     const entrada = `PLANO ANTERIOR: ${anterior ? JSON.stringify({ tipo: anterior.tipo, fontes: anterior.fontes, periodo: anterior.periodo && anterior.periodo.rotulo }) : 'nenhum'}\n` +
       (ultimaResposta ? `ÚLTIMA RESPOSTA DADA (resumo): ${String(ultimaResposta).slice(0, 600)}\n` : '') +
@@ -169,10 +179,33 @@ async function planejar(pedido, { anterior = null, temAnterior = false, agora = 
     if (!v) return { ...r, motivo: r.motivo + ' (IA sem plano válido)' };
     if (!v.periodo && r.periodo) v.periodo = r.periodo;
     if (r.atualizar) v.atualizar = true;
+    // explicar depende da conversa do momento: não vira vocabulário
+    if (vocabulario && typeof vocabulario.gravar === 'function' && v.tipo !== 'explicar') vocabulario.gravar(chave, { tipo: v.tipo, fontes: v.fontes, motivo: v.motivo });
     return v;
   } catch (e) {
     return { ...r, motivo: r.motivo + ' (IA do planejador falhou: ' + String(e && e.message || e).slice(0, 60) + ')' };
   }
+}
+
+/** Chave do vocabulário: a frase sem período nem pontuação ("gastos com mercado mês passado" = "gastos com mercado"). */
+function chaveVocabulario(pedido) {
+  return norm(pedido).replace(/\b(?:hoje|amanha|ontem|agora|semana que vem|proxima semana|semana passada|esta semana|essa semana|mes que vem|proximo mes|mes passado|este mes|esse mes|depois de amanha|\d{1,2}\/\d{1,2}(?:\/\d{4})?)\b/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+}
+
+/** Vocabulário persistente (estado.assistenteVocabulario), com teto e o mais antigo saindo primeiro. */
+function criarVocabulario(estado, salvar = () => {}, max = 200) {
+  const V = () => (estado.assistenteVocabulario = estado.assistenteVocabulario || {});
+  return {
+    ler: (k) => (k && V()[k]) || null,
+    gravar(k, plano) {
+      if (!k || k.length < 3) return;
+      const v = V(); v[k] = { ...plano, em: Date.now() };
+      const ks = Object.keys(v); if (ks.length > max) for (const x of ks.sort((a, b) => v[a].em - v[b].em).slice(0, ks.length - max)) delete v[x];
+      salvar();
+    },
+    esquecer(k) { const v = V(); const n = Object.keys(v).filter((x) => !k || x.includes(k)); for (const x of n) delete v[x]; salvar(); return n.length; },
+    listar: () => Object.entries(V()).map(([frase, p]) => ({ frase, ...p })),
+  };
 }
 
 /** Resumo legível do plano (vai para o prompt e para o log). */
@@ -181,4 +214,4 @@ function descrever(plano) {
   return `${plano.tipo}${plano.fontes && plano.fontes.length ? ' em ' + plano.fontes.join(', ') : ''}${plano.periodo ? ` · período: ${plano.periodo.rotulo} (${plano.periodo.de} a ${plano.periodo.ate})` : ''}${plano.atualizar ? ' · relendo as origens' : ''}${plano.herdado ? ' · assunto herdado da pergunta anterior' : ''} · via ${plano.via}${plano.motivo ? ' — ' + plano.motivo : ''}`;
 }
 
-module.exports = { CATALOGO, FONTES, pontuar, planejarPorRegras, planejar, validarPlanoIa, catalogoParaIa, descrever, SISTEMA_PLANEJADOR };
+module.exports = { CATALOGO, FONTES, chaveVocabulario, criarVocabulario, pontuar, planejarPorRegras, planejar, validarPlanoIa, catalogoParaIa, descrever, SISTEMA_PLANEJADOR };
