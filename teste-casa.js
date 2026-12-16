@@ -812,3 +812,37 @@ test('Casa R20: recorrente de 2 a cada 15 dias sugere na data certa e nada dupli
   assert.equal(R.pausar(X, 'arroz', false).ok, true);
   assert.deepEqual(R.sugestoes(X, naData), [], 'pausado não sugere');
 });
+
+test('Casa R21: orçamento de 300 com cesta de 250 mostra 50 restantes e não duplica despesa', () => {
+  const O = require('./orcamento');
+  const X = {};
+  assert.equal(O.definir(X, '2026-12', 'alimentacao', 30000).ok, true);
+  assert.equal(O.definir(X, 'mes-invalido', 'alimentacao', 1).ok, false);
+  const r = O.resumo(X, '2026-12', { gastos: [ { dia: '2026-12-05', valor: 25000, cat: 'alimentacao', estab: 'Mercado', pluggyId: 'p1' } ],
+    comprometidos: [ { dia: '2026-12-10', valor: 25000, cat: 'alimentacao', estab: 'Mercado', pluggyId: 'p1' } ] });
+  const linha = r.linhas.find((l) => l.categoria === 'alimentacao');
+  assert.equal(linha.previsto, 30000);
+  assert.equal(linha.realizado + linha.comprometido, 25000, 'a mesma despesa em duas fontes conta uma vez');
+  assert.equal(linha.restante, 5000, '300 previsto menos 250 = 50 restantes');
+  assert.equal(r.duplicadosIgnorados, 1, 'a duplicata fica registrada como ignorada');
+  const c = O.conciliarLancamentos({ a: [ { valor: 100, dia: '2026-12-01', estab: 'X', pluggyId: 'z' } ], b: [ { valor: 120, dia: '2026-12-01', estab: 'X', pluggyId: 'z' } ] });
+  assert.equal(c.divergencias.length, 1, 'valores diferentes do mesmo fato ficam visíveis');
+});
+
+test('Casa R21: essencial zerado e sem preço aparece no plano com valor pendente', () => {
+  const O = require('./orcamento');
+  const plano = O.planoDoMes({
+    faltantes: [ { nome: 'papel', sugerido: 2 } ],
+    previsao: [ { nome: 'cafe', estado: 'acabou', sugerido: 3, essencial: true, estimativaDisponivel: false, motivo: 'sem_historico' },
+      { nome: 'arroz', estado: 'tem', sugerido: 1, duracaoDias: 5, estimativaDisponivel: true } ],
+    recorrentes: [ { nome: 'agua', qtd: 2 } ],
+    contas: [ { nome: 'Energia', valor: 18000 } ],
+    precos: new Map([['papel', 1000]]),
+  });
+  const cafe = plano.itens.find((i) => i.nome === 'cafe');
+  assert.ok(cafe, 'o essencial zerado entra no plano');
+  assert.equal(cafe.valorPendente, true, 'sem preço, o valor fica pendente — não some');
+  assert.equal(plano.cenarios.essencial.itens.some((i) => i.nome === 'cafe'), true, 'cenário essencial o inclui');
+  assert.ok(plano.itens.findIndex((i) => i.nome === 'cafe') < plano.itens.findIndex((i) => i.nome === 'arroz'), 'essencial vem antes');
+  assert.equal(plano.cenarios.essencial.itens.some((i) => i.nome === 'Energia'), true);
+});
