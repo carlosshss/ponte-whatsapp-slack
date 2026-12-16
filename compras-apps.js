@@ -42,6 +42,10 @@ function criarAppsCompras({ apps, log = () => {} } = {}) {
     for (const l of r) {
       if (l.motivo === 'login') { linhas.push('*' + nomeLoja(l.loja) + '*: o app pediu login — abra o app e entre na conta.'); continue; }
       if (l.motivo === 'bloqueado') { linhas.push('*' + nomeLoja(l.loja) + '*: o celular está com a tela bloqueada.'); continue; }
+      if (['naoAbriu', 'aviso', 'atualizar', 'verificacao', 'indisponivel'].includes(l.motivo)) {
+        linhas.push(require('./marketplaces/apps-leitores').fraseDoMotivo(l.loja, l.motivo === 'indisponivel' ? 'celular' : l.motivo) + '.');
+        continue;
+      }
       if (!l.produtos.length) { linhas.push('*' + nomeLoja(l.loja) + '*: nada encontrado no app.'); continue; }
       linhas.push('*' + nomeLoja(l.loja) + '* (no app):');
       for (const p of l.produtos.slice(0, 5)) linhas.push('• ' + p.nome + ' — ' + brl(p.preco));

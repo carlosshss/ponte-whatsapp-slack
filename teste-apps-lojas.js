@@ -374,3 +374,22 @@ test('aviso de preço compara a medida e avisa uma vez pelo mesmo produto e pre�
   assert.equal(avisos.length, 1);
   assert.doesNotMatch(avisos[0], /\*/);
 });
+
+test('horário automático e pedido manual compartilham achados sem perder o aviso do segundo lote', async () => {
+  let soltar;
+  const espera = new Promise((ok) => { soltar = ok; });
+  const enviados = [];
+  const casa = criarAppsCasa({ estado: {}, listar: () => [{ nome: 'Café 500g' }],
+    compras: () => [{ nome: 'Café 500g', total: 30, qtd: 1 }],
+    avisar: async (t) => (enviados.push(t), true),
+    ofertas: { registrarDoApp() {} }, apps: {
+      lerMercado: async (loja) => { await espera; return { loja, produtos: [{ loja, produto: 'Café 500g', preco: 19 }], codigo: null }; },
+    } });
+  const grupo = casa.atualizar('mercados', { dono: false });
+  await aguardarFila();
+  const um = casa.atualizar('fort');
+  soltar();
+  await Promise.all([grupo.fim, um.fim]);
+  assert.equal(enviados.length, 1);
+  assert.equal(casa.ocioso(), true);
+});

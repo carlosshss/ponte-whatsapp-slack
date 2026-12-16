@@ -45,7 +45,7 @@ function matrizDaLoja(id, api = false, pedidos = false, navegador = false, pesqu
     dados.rastreio = cfg.pedidosHomologados===true?'Consulta de rastreio da conta compradora':ml&&pedidos?condicionado:'Leitura de rastreio desenvolvida; validação da loja pendente';
     dados.pagamento = 'Você confirma no site, no seu aparelho';
   }
-  if(pesquisaAoVivo&&loja)dados.busca='Pesquisa ao vivo por navegador, com fallback para links; conta e disponibilidade a validar';
+  if (pesquisaAoVivo && loja) dados.busca = 'Pesquisa por app do celular quando disponível; conta e disponibilidade a validar';
   return Object.entries(ETAPAS).map(([chave, nome]) => ({ id: chave, nome, estado: dados[chave] }));
 }
 module.exports = { matrizDaLoja };

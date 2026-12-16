@@ -94,7 +94,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     const vistos = new Map();
     for (const i of [...listar(), ...interesses()]) {
       const nome = String(i?.nome || '').trim(), k = chaveProduto(nome);
-      if (k && !vistos.has(k)) vistos.set(k, { nome, marca: i.marca || '' });
+      if (k && !vistos.has(k)) vistos.set(k, { nome, marca: i.marca || '', qtd: i.qtdPacote || i.qtd || null, un: i.unPacote || i.un || '' });
     }
     return [...vistos.values()];
   }
