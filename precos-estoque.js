@@ -23,7 +23,7 @@ function avaliar(r) {
   return { tom: 'normal', texto: `🟡 preço normal (costuma ${brl(meio)}, já vi por ${brl(min)})` };
 }
 
-function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, log = () => {}, agora = Date.now }) {
+function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, aCaminho = () => [], log = () => {}, agora = Date.now }) {
   const P = (estado.precosEstoque = estado.precosEstoque || {});
   P.itens = P.itens || {};
   let rodando = false;
@@ -87,13 +87,14 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, l
       const falta = Number.isFinite(i.qtd) && Number.isFinite(i.minimo) ? Math.max(1, (i.minimo || 1) - i.qtd) : 1;
       return falta > 1 ? ` — sugerido ${falta}` : '';
     };
+    const caminho = new Map(aCaminho().map((i) => [norm(i.nome), i]));
     const precoDe = (i) => P.itens[norm(i.nome)] && P.itens[norm(i.nome)].atual && P.itens[norm(i.nome)].atual.preco;
-    const estimado = comprar.reduce((s, i) => s + (Number.isFinite(precoDe(i)) ? precoDe(i) * (Number.isFinite(i.qtd) && Number.isFinite(i.minimo) ? Math.max(1, (i.minimo || 1) - i.qtd) : 1) : 0), 0);
-    const comPreco = comprar.filter((i) => Number.isFinite(precoDe(i))).length;
+    const estimado = comprar.filter((i) => !caminho.has(norm(i.nome))).reduce((s, i) => s + (Number.isFinite(precoDe(i)) ? precoDe(i) * (Number.isFinite(i.qtd) && Number.isFinite(i.minimo) ? Math.max(1, (i.minimo || 1) - i.qtd) : 1) : 0), 0);
+    const comPreco = comprar.filter((i) => !caminho.has(norm(i.nome)) && Number.isFinite(precoDe(i))).length;
     const l = [];
     if (comprar.length) {
       l.push(`🛒 *Lista de compras* (${comprar.length} ${comprar.length === 1 ? 'item' : 'itens'}, preços da Amazon)`);
-      for (const i of comprar) l.push(linhaAmazon(i) + sugestao(i));
+      for (const i of comprar) l.push(linhaAmazon(i) + sugestao(i) + (caminho.has(norm(i.nome)) ? ' — já comprado, a caminho' : ''));
       if (comPreco) l.push('', `Estimativa do que já tem preço (${comPreco} de ${comprar.length}): *${brl(estimado)}*. Sem frete.`);
     } else l.push('🛒 Nada faltando na lista agora.');
     if (tem.length) l.push('', '*Em casa por enquanto:*', ...tem.map(linhaAmazon));

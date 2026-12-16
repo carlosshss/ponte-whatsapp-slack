@@ -2533,7 +2533,7 @@ async function iniciarSlack() {
   if (arquivosDePedidos) rotinas.incluir('limpeza-leituras', {
     nome: 'Expiração de leituras privadas', intervalo: 3600000, atraso: 15000, executar: () => arquivosDePedidos.limparVencidos(),
   });
-  precosEstoque = require('./precos-estoque').criarPrecosEstoque({ estado, salvarEstado, log, listar: () => extras.listaEstoque(), buscar: (termo) => compras.amazonPrecos(termo) });
+  precosEstoque = require('./precos-estoque').criarPrecosEstoque({ estado, salvarEstado, log, listar: () => extras.listaEstoque(), buscar: (termo) => compras.amazonPrecos(termo), aCaminho: () => compras.itensACaminho() });
   extras.definirListaDeCompras((local) => precosEstoque.texto(local));
   compras = require('./compras').criarCompras({ base: BASE, estado, salvarEstado, extras, mercado, contas, google,
     enquete: (t, o, opts) => (avisos && avisos.pronto() ? avisos.enquete(t, o, null, opts || {}) : Promise.resolve(false)),
