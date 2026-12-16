@@ -170,6 +170,11 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
     if (fs.existsSync(lojas)) for (const nome of fs.readdirSync(lojas)) {
       if (CODIGO.test(nome) && fs.lstatSync(path.join(lojas, nome)).isFile()) out.push(`marketplaces/${nome}`);
     }
+    // Telas gravadas dos apps: os testes de leitura precisam delas na cópia de teste.
+    const telas = path.join(raiz, 'testes', 'telas-apps');
+    if (fs.existsSync(telas)) for (const nome of fs.readdirSync(telas)) {
+      if (/\.xml$/.test(nome) && fs.lstatSync(path.join(telas, nome)).isFile()) out.push(`testes/telas-apps/${nome}`);
+    }
     // teste.js importa o aplicador para testar o deploy sem alcançar a ponte real.
     if (fs.existsSync(path.join(raiz, 's20', 'aplicar.js'))) out.push('s20/aplicar.js');
     return out;

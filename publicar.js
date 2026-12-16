@@ -18,7 +18,7 @@ const { criarFila, guardarNaBranch, marca } = require('./fila-publicacao');
 const arg = (n) => { const i = process.argv.indexOf('--' + n); return i > 0 ? String(process.argv[i + 1] || '') : ''; };
 const git = (a, op = {}) => execFileSync('git', a, { cwd: __dirname, maxBuffer: 5e8, ...op });
 /** O que vai para o celular: código e scripts. Tarefas, arquivo morto e .bat do Windows ficam. */
-const vai = (f) => /^(?:[^/]+\.(?:js|md|json)|painel-web\/.+|marketplaces\/[^/]+\.js|s20\/[^/]+|transcritor\/[^/]+\.py)$/.test(f) && !/^(?:fort-|s20-atualiza|config\.json|segredos\.json|slack-manifest)/.test(f);
+const vai = (f) => /^(?:[^/]+\.(?:js|md|json)|painel-web\/.+|marketplaces\/[^/]+\.js|s20\/[^/]+|transcritor\/[^/]+\.py|testes\/telas-apps\/[^/]+\.xml)$/.test(f) && !/^(?:fort-|s20-atualiza|config\.json|segredos\.json|slack-manifest)/.test(f);
 const sair = (x) => { console.log('RECUSADO: ' + x); process.exit(1); };
 // No celular (Termux) o git e o ~/ponte são desta máquina: nada precisa sair por ssh.
 const LOCAL = process.platform === 'android';
@@ -109,7 +109,7 @@ async function principal() {
       if (!digitais[f].includes(d)) { perdidos.push(f); digitais[f].push(d); } // guardado na branch: pode ser trocado
     }
     // Arquivo de código que nem nome tem no Git não seria trocado, mas também precisa ficar guardado.
-    for (const sub of ['', 'painel-web/', 's20/', 'marketplaces/']) {
+    for (const sub of ['', 'painel-web/', 's20/', 'marketplaces/', 'testes/telas-apps/']) {
       let nomes = []; try { nomes = fs.readdirSync(path.join(producao, sub), { withFileTypes: true }); } catch { /* sem a pasta */ }
       for (const e of nomes) {
         const f = sub + e.name;
