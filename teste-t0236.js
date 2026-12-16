@@ -14,13 +14,14 @@ test('catálogo único: registro de ações sensíveis é um só e o agente o co
   assert.ok(!ag.includes("new Set(['apagar'"), 'a lista duplicada foi embora');
 });
 
-test('guia de resposta está nos dois prompts da IA (padrão único de tom)', () => {
-  assert.ok(GUIA_RESPOSTA.includes('600 caracteres'), 'limite de tamanho no guia');
-  assert.ok(GUIA_RESPOSTA.includes('próximo passo'), 'toda resposta termina com o próximo passo');
-  assert.ok(GUIA_RESPOSTA.includes('emoji de status'), 'um emoji de status');
+test('guia de resposta está nos dois prompts da IA e se adapta à complexidade', () => {
+  assert.ok(GUIA_RESPOSTA.includes('complexidade'), 'tamanho acompanha o pedido');
+  assert.ok(GUIA_RESPOSTA.includes('JSON'), 'contexto de saída estruturada');
+  assert.ok(GUIA_RESPOSTA.includes('TERCEIROS'), 'contexto de mensagem para terceiros');
+  assert.ok(!GUIA_RESPOSTA.includes('600'), 'sem limite rígido de caracteres');
+  assert.ok(!GUIA_RESPOSTA.includes('emoji de status'), 'sem emoji obrigatório');
   const ag = require('./agente');
   assert.ok(ag.INSTRUCOES_PEDIDO.includes('GUIA DE RESPOSTA'), 'pedido tem o guia');
-  assert.ok(ag.INSTRUCOES_PEDIDO.includes('próximo passo'), 'pedido tem a regra do próximo passo');
   assert.ok(ag.INSTRUCOES_CONVERSA.includes('GUIA DE RESPOSTA'), 'conversa tem o guia');
 });
 
