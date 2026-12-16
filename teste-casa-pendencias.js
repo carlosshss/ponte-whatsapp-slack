@@ -153,3 +153,24 @@ test('Casa: números do painel contam o que está listado embaixo', () => {
   const app = require('node:fs').readFileSync(require('node:path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
   assert.match(app, /el\('h3', \{\}, titulo, el\('span', \{ class: 'suave' \}, itens\.length\)\)/);
 });
+test('Casa: duas notas da mesma loja no mesmo dia são duas compras; nota estornada não conta', () => {
+  const quando = Date.parse('2026-12-16T12:00:00-03:00'), loja = 'Mercado X';
+  const estado = { mercadoProd: { notas: ['mercado x|2026-12-11|10.00', 'mercado x|2026-12-11|20.00', 'mercado x|2026-12-12|5.00'], compras: [
+    { dia: '2026-12-11', loja, nota: 'mercado x|2026-12-11|10.00', total: 4 }, { dia: '2026-12-11', loja, nota: 'mercado x|2026-12-11|10.00', total: 6 },
+    { dia: '2026-12-11', loja, nota: 'mercado x|2026-12-11|20.00', total: 20 },
+  ] } };
+  const r = require('./compras-economia').resumoDaCasa(estado, quando);
+  assert.equal(r.comprasMes, 2, 'a nota de 12/12 foi estornada: está nas notas mas não lançou itens');
+  assert.equal(r.itensMes, 3);
+  // itens antigos, sem a chave da nota: igual a antes (duas notas no mesmo dia e loja contam por dia e loja)
+  for (const c of estado.mercadoProd.compras) delete c.nota;
+  assert.equal(require('./compras-economia').resumoDaCasa(estado, quando).comprasMes, 1);
+});
+test('Casa: nota lida grava em cada item a chave da nota', async () => {
+  const estado = {};
+  const mercado = require('./mercado').criarMercado({ estado, salvarEstado() {}, enviar: async () => true,
+    claude: async () => JSON.stringify({ loja: 'Mercado X', data: '11/12/2026', total: 10, itens: [{ nome: 'Arroz', preco_total: 4 }, { nome: 'Feijão', preco_total: 6 }] }) });
+  const foto = { downloadMedia: async () => ({ data: Buffer.from('x').toString('base64'), mimetype: 'image/jpeg' }) };
+  await mercado.registrarNota(foto, '');
+  assert.deepEqual(estado.mercadoProd.compras.map((c) => c.nota), ['mercado x|2026-12-11|10.00', 'mercado x|2026-12-11|10.00']);
+});

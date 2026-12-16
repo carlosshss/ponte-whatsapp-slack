@@ -514,7 +514,7 @@ Confira o frete no anúncio.`);
     if (compra) vincularNotaACompra(compra, porCat, chave, j.loja, total);
     const amarrada = !!compra;
     if (!compra) for (const [c, v] of Object.entries(porCat)) adicionarGasto(Math.round(v * 100) / 100, c, `nota ${j.loja || ''}`.trim(), { dia, nota: true, documento: chave, documentoTotal: Math.round(total * 100) / 100, loja: String(j.loja || '').slice(0, 60) });
-    for (const x of itens) M.compras.push({ dia, loja: j.loja || '', nome: String(x.nome).slice(0, 80), qtd: Number(x.qtd) || 1, un: x.un || 'un', total: Number(x.preco_total), cat: x.categoria || 'mercado', pacote_qtd: Number(x.pacote_qtd) || 0, pacote_un: x.pacote_un || '' });
+    for (const x of itens) M.compras.push({ dia, loja: j.loja || '', nota: chave, nome: String(x.nome).slice(0, 80), qtd: Number(x.qtd) || 1, un: x.un || 'un', total: Number(x.preco_total), cat: x.categoria || 'mercado', pacote_qtd: Number(x.pacote_qtd) || 0, pacote_un: x.pacote_un || '' });
     M.compras = M.compras.slice(-2500);
     M.notaPend = itens.slice().sort((a, b) => b.preco_total - a.preco_total).slice(0, 12);
     aoComprar(itens.map((x) => String(x.nome)));
