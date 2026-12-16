@@ -6,34 +6,42 @@
 const { SENSIVEL } = require('./contexto-direto');
 
 const HORA = 3600000, DIA = 24 * HORA;
+const FUSO = -3 * HORA; // America/Sao_Paulo (sem horário de verão desde 2019)
+/** Dia do calendário em São Paulo — nunca desloca com UTC. */
+const diaSP = (em) => new Date(em + FUSO).toISOString().slice(0, 10);
+const inicioDiaSP = (em) => { const d = new Date(em + FUSO); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - FUSO; };
 const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const tokensDe = (s) => norm(s).replace(/[^a-z0-9]+/g, ' ').split(' ').filter((p) => p.length > 2 && !['com', 'para', 'dos', 'das', 'que', 'uma', 'the', 'sobre', 'aquilo', 'aquela', 'aquele', 'isso', 'conversamos', 'falamos', 'combinamos'].includes(p));
 const diaDe = (em) => new Date(em).toISOString().slice(0, 10);
 
-/** Expressões de data na pergunta → janela de tempo (para recuperar "ontem", "semana passada"...). */
+/** Expressões de data na pergunta → janela de tempo no calendário de São Paulo. */
 function janelaDeDatas(texto, agora) {
-  const t = norm(texto), hj = new Date(agora);
-  const inicioDoDia = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  if (/\bhoje\b/.test(t)) return [inicioDoDia(hj), agora];
-  if (/\bontem\b/.test(t)) return [inicioDoDia(hj) - DIA, inicioDoDia(hj)];
-  if (/semana passada/.test(t)) return [inicioDoDia(hj) - 7 * DIA, inicioDoDia(hj) - DIA];
-  if (/mes passado|ultimo mes/.test(t)) return [inicioDoDia(hj) - 30 * DIA, inicioDoDia(hj) - 7 * DIA];
+  const t = norm(texto), em = Number(agora) || Date.now();
+  if (/\bhoje\b/.test(t)) return [inicioDiaSP(em), em];
+  if (/\bontem\b/.test(t)) return [inicioDiaSP(em) - DIA, inicioDiaSP(em)];
+  if (/semana passada/.test(t)) return [inicioDiaSP(em) - 7 * DIA, inicioDiaSP(em) - DIA];
+  if (/mes passado|ultimo mes/.test(t)) return [inicioDiaSP(em) - 30 * DIA, inicioDiaSP(em) - 7 * DIA];
   const dm = t.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
   if (dm) {
-    const ano = dm[3] ? (Number(dm[3]) < 100 ? 2000 + Number(dm[3]) : Number(dm[3])) : hj.getFullYear();
-    const d = new Date(ano, Number(dm[2]) - 1, Number(dm[1]));
-    if (d.getTime() === d.getTime()) return [d.getTime(), d.getTime() + DIA];
+    const hj = new Date(em + FUSO);
+    const ano = dm[3] ? (Number(dm[3]) < 100 ? 2000 + Number(dm[3]) : Number(dm[3])) : hj.getUTCFullYear();
+    const ini = Date.UTC(ano, Number(dm[2]) - 1, Number(dm[1])) - FUSO;
+    if (Number.isFinite(ini)) return [ini, ini + DIA];
   }
   return null;
 }
 
-function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 40, ttl = 7 * DIA, limiteConversas = 4, resumoApos = 40, idadeResumo = 2 * DIA, historico = null, preferencias = null } = {}) {
+function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 40, ttl = 7 * DIA, ttlLongo = 30 * DIA, limiteConversas = 4, resumoApos = 40, idadeResumo = 2 * DIA, historico = null, preferencias = null } = {}) {
   const conversas = new Map(); // canalHash -> { turnos: [{em,quem,texto}], longo: [{em,chaves,linhas}] }
   const hash = (v) => require('node:crypto').createHash('sha256').update(String(v)).digest('hex');
   const idValido = (v) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
   const turnoValido = (t, em) => t && Number.isFinite(t.em) && t.em <= em && t.em > em - ttl
     && (t.quem === 'dono' || t.quem === 'ponte') && typeof t.texto === 'string' && t.texto.trim() && !SENSIVEL.test(t.texto);
-  const resumoValido = (r, em) => r && Number.isFinite(r.em) && r.em <= em && r.em > em - ttl && Array.isArray(r.chaves);
+  const resumoValido = (r, em) => r && Number.isFinite(r.em) && r.em <= em && r.em > em - ttlLongo && Array.isArray(r.chaves);
+  const diaDe = diaSP;
+  /** O que foi esquecido/corrigido NÃO volta — nem pelo histórico original em disco. */
+  const bloqueado = (c, texto) => (c.esquecidos || []).some((p) => norm(texto).includes(norm(p)));
+  const aplicarCorrecoes = (c, texto) => (c.correcoes || []).reduce((s, [v, nv]) => s.split(v).join(nv), String(texto || ''));
 
   /** Resumo progressivo: turnos antigos (por idade ou excesso) viram UMA entrada condensada por
    *  dia (palavras-chave + linhas curtas) — sem IA, determinístico, e o rolante não cresce sem fim. */
@@ -55,7 +63,7 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
       e.linhas.push((t.quem === 'dono' ? 'dono: ' : 'ponte: ') + t.texto.slice(0, 90));
       porDia.set(d, e);
     }
-    const longo = [...porDia.values()].map((e) => ({ em: e.em, chaves: [...e.chaves].slice(0, 12), linhas: e.linhas.slice(0, 6) }));
+    const longo = [...porDia.values()].map((e) => ({ em: e.em, chaves: [...e.chaves].slice(0, 30), linhas: e.linhas.slice(0, 10) }));
     c.longo = [...(c.longo || []), ...longo].slice(-24);
     for (const r of c.longo) r.linhas = r.linhas.filter((l) => !SENSIVEL.test(l));
   }
@@ -65,7 +73,10 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
     for (const [id, c] of conversas) {
       c.turnos = (c.turnos || []).filter((t) => turnoValido(t, em));
       c.longo = (c.longo || []).filter((r) => resumoValido(r, em));
-      if (!c.turnos.length && !c.longo.length) conversas.delete(id); else condensar(id);
+      // R17: a conversa só some quando também não guarda esquecidos/correções (senão o
+      // "esquecer" se perderia e o conteúdo voltaria pelo histórico).
+      if (!c.turnos.length && !c.longo.length && !(c.esquecidos || []).length && !(c.correcoes || []).length) conversas.delete(id);
+      else condensar(id);
     }
     while (conversas.size > limiteConversas) conversas.delete(conversas.keys().next().value);
     while (conversas.size && Buffer.byteLength(JSON.stringify([...conversas])) > 60000) {
@@ -95,21 +106,24 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
       const turnos = (Array.isArray(par[1].turnos) ? par[1].turnos : Array.isArray(par[1]) ? par[1] : [])
         .filter((t) => turnoValido(t, agora())).map((t) => ({ em: t.em, quem: t.quem, texto: String(t.texto).slice(0, 1200) }));
       const longo = (Array.isArray(par[1].longo) ? par[1].longo : []).filter((r) => resumoValido(r, agora()));
-      if (turnos.length || longo.length) conversas.set(par[0], { turnos, longo });
+      const esquecidos = (Array.isArray(par[1].esquecidos) ? par[1].esquecidos : []).slice(-50);
+      const correcoes = (Array.isArray(par[1].correcoes) ? par[1].correcoes : []).slice(-50);
+      if (turnos.length || longo.length || esquecidos.length || correcoes.length) conversas.set(par[0], { turnos, longo, esquecidos, correcoes });
     }
     podar();
   } catch { /* conteúdo inválido nunca entra no prompt */ }
 
   function para(canal) {
     const canalId = typeof canal === 'string' && canal ? hash(canal) : null;
-    const meu = () => (canalId ? (conversas.get(canalId) || { turnos: [], longo: [] }) : { turnos: [], longo: [] });
+    const meu = () => (canalId ? (conversas.get(canalId) || { turnos: [], longo: [], esquecidos: [], correcoes: [] }) : { turnos: [], longo: [], esquecidos: [], correcoes: [] });
     return Object.freeze({
       registrar(quem, texto) {
         if (!canalId || !['dono', 'ponte'].includes(quem)) return;
         const t = String(texto || '').trim();
         if (!t || t.length > 1200 || SENSIVEL.test(t)) return;
         const c = meu();
-        conversas.set(canalId, { turnos: [...(c.turnos || []), { em: agora(), quem, texto: t }].slice(-janela), longo: c.longo || [] });
+        if (bloqueado(c, t)) return; // informação esquecida não volta
+        conversas.set(canalId, { turnos: [...(c.turnos || []), { em: agora(), quem, texto: aplicarCorrecoes(c, t) }].slice(-janela), longo: c.longo || [], esquecidos: c.esquecidos || [], correcoes: c.correcoes || [] });
         persistir();
       },
       /** Prompt curto: últimos turnos (compactos) + o que já foi condensado do longo prazo. */
@@ -119,7 +133,8 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
         const longos = (c.longo || []).slice(-4).map((r) => '• ' + diaDe(r.em) + ': ' + r.chaves.join(', '));
         return [...longos, ...recentes].join('\n');
       },
-      /** Recupera por assunto/palavra-chave e, se a pergunta trouxer data, recorta o período. */
+      /** Recupera por assunto/palavra-chave e, se a pergunta trouxer data, recorta o período.
+       *  O que foi esquecido/corrigido não reaparece — nem vindo do histórico em disco. */
       sobre(termo) {
         const alvo = tokensDe(termo);
         if (!alvo.length) return [];
@@ -128,23 +143,27 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
         const achados = [];
         for (const t of c.turnos || []) {
           if (janela2 && (t.em < janela2[0] || t.em > janela2[1])) continue;
-          if (alvo.some((p) => norm(t.texto).includes(p))) achados.push({ fonte: 'conversa', em: t.em, quem: t.quem, texto: t.texto.slice(0, 400) });
+          if (bloqueado(c, t.texto)) continue;
+          if (alvo.some((p) => norm(t.texto).includes(p))) achados.push({ fonte: 'conversa', em: t.em, quem: t.quem, texto: aplicarCorrecoes(c, t.texto).slice(0, 400) });
         }
         for (const r of c.longo || []) {
           if (janela2 && (r.em < janela2[0] || r.em > janela2[1])) continue;
-          if (alvo.some((p) => r.chaves.includes(p) || r.linhas.some((l) => norm(l).includes(p)))) {
-            achados.push({ fonte: 'resumo', em: r.em, quem: 'dono', texto: (r.linhas[0] || r.chaves.join(', ')).slice(0, 400) });
+          const linhas = (r.linhas || []).filter((l) => !bloqueado(c, l));
+          if (alvo.some((p) => (r.chaves || []).includes(p) || linhas.some((l) => norm(l).includes(p)))) {
+            achados.push({ fonte: 'resumo', em: r.em, quem: 'dono', texto: aplicarCorrecoes(c, linhas[0] || (r.chaves || []).join(', ')).slice(0, 400) });
           }
         }
         if (achados.length) return achados.slice(-6);
         if (typeof historico === 'function') {
           try {
-            return (historico(alvo) || []).slice(0, 6).map((x) => ({ fonte: 'historico', em: x.em || 0, quem: x.quem || 'dono', texto: String(x.texto || '').slice(0, 400) }));
+            return (historico(alvo, janela2) || [])
+              .filter((x) => !bloqueado(c, x.texto) && (!janela2 || ((x.em || 0) >= janela2[0] && (x.em || 0) <= janela2[1])))
+              .slice(0, 6).map((x) => ({ fonte: 'historico', em: x.em || 0, quem: x.quem || 'dono', texto: aplicarCorrecoes(c, x.texto).slice(0, 400) }));
           } catch { /* histórico indisponível não derruba a busca */ }
         }
         return [];
       },
-      /** O dono manda esquecer: remove o que casar com o termo (recente e longo prazo). */
+      /** O dono manda esquecer: remove do rolante E registra para nunca mais voltar (nem pelo disco). */
       esquecer(termo) {
         const alvo = tokensDe(termo);
         if (!canalId || !alvo.length) return 0;
@@ -156,20 +175,27 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
           const chaves = r.chaves.filter((k) => !alvo.includes(k));
           return { ...r, linhas, chaves };
         }).filter((r) => r.linhas.length || r.chaves.length);
-        conversas.set(canalId, { turnos, longo });
+        conversas.set(canalId, { turnos, longo, esquecidos: [...(c.esquecidos || []), String(termo).trim().slice(0, 80)].slice(-50), correcoes: c.correcoes || [] });
         persistir();
         return n;
       },
-      /** O dono corrige: substitui o texto antigo pelo novo onde aparecer. */
+      /** O dono corrige: troca o texto e atualiza as palavras-chave dos resumos. */
       corrigir(velho, novo) {
         const v = String(velho || '').trim(), nv = String(novo || '').trim().slice(0, 400);
         if (!canalId || !v || !nv || SENSIVEL.test(nv)) return 0;
         const c = meu();
         let n = 0;
         const trocar = (s) => { if (norm(s).includes(norm(v))) { n++; return s.split(v).join(nv); } return s; };
+        const longo = (c.longo || []).map((r) => {
+          const linhas = r.linhas.map(trocar);
+          const chaves = [...new Set(linhas.flatMap((l) => tokensDe(l)))].slice(0, 30); // índices atualizados
+          return { ...r, linhas, chaves };
+        });
         conversas.set(canalId, {
           turnos: (c.turnos || []).map((t) => ({ ...t, texto: trocar(t.texto) })),
-          longo: (c.longo || []).map((r) => ({ ...r, linhas: r.linhas.map(trocar) })),
+          longo,
+          esquecidos: c.esquecidos || [],
+          correcoes: [...(c.correcoes || []), [v, nv]].slice(-50),
         });
         persistir();
         return n;
@@ -197,7 +223,7 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
  *  falei sobre X". Filtro sensível também na leitura — nada delicado volta para o prompt. */
 function buscaHistorico(base, limiteArquivos = 3, limiteLinhas = 4000) {
   const fs = require('node:fs'), path = require('node:path');
-  return (alvos) => {
+  return (alvos, janela = null) => {
     const pasta = path.join(base, 'historico');
     let arquivos = [];
     try { arquivos = fs.readdirSync(pasta).filter((f) => /^\d{4}-\d{2}\.jsonl$/.test(f)).sort().reverse().slice(0, limiteArquivos); } catch { return []; }
@@ -208,6 +234,7 @@ function buscaHistorico(base, limiteArquivos = 3, limiteLinhas = 4000) {
       for (const l of linhas.reverse()) {
         if (!l.trim()) continue;
         let m; try { m = JSON.parse(l); } catch { continue; }
+        if (janela && ((m.t || 0) < janela[0] || (m.t || 0) > janela[1])) continue; // filtro temporal também no disco
         const texto = String(m.x || '');
         if (!texto || texto.length > 1200 || SENSIVEL.test(texto)) continue;
         if (alvos.some((p) => norm(texto).includes(p))) achados.push({ em: m.t || 0, quem: String(m.de || '').slice(0, 24), texto });

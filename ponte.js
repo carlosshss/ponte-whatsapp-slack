@@ -2392,6 +2392,31 @@ async function iniciarSlack() {
   proatividade = require('./proatividade').criarProatividade({ estado, salvarEstado, cfg, log,
     avisar: (texto, tipo) => avisarIntegracao(texto, tipo || 'resumos'),
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)) });
+  // T-0247/R17: verificações REAIS dos acompanhamentos (comparam estado anterior × atual).
+  proatividade.registrarVerificador({ nome: 'precos', palavras: ['preco', 'produto', 'amazon', 'barateou', 'caiu'],
+    verificar: async (a) => {
+      const itens = (precosEstoque ? precosEstoque.painel() : []);
+      const n = String(a.assunto || '').toLowerCase().slice(0, 12);
+      const alvo = itens.find((i) => n && String(i.nome).toLowerCase().includes(n)) || itens.find((i) => String(a.assunto || '').toLowerCase().includes(String(i.nome).toLowerCase().slice(0, 12)));
+      if (!alvo) return { mudou: false, resumo: 'produto ainda não encontrado para observar' };
+      const antes = a.dados && Number(a.dados.preco);
+      const atual = Number(alvo.preco);
+      a.dados = { preco: Number.isFinite(atual) ? atual : antes };
+      if (!Number.isFinite(atual)) return { mudou: false };
+      const alvoPreco = Number((String(a.objetivo || '').match(/(\d+[.,]?\d*)/) || [])[1]);
+      if (Number.isFinite(alvoPreco) && atual <= alvoPreco) return { atingido: true, resumo: `chegou em ${atual} (alvo ${alvoPreco})` };
+      if (!Number.isFinite(antes)) return { mudou: true, resumo: `primeiro preço: ${atual}` };
+      if (atual < antes) return { mudou: true, resumo: `caiu para ${atual} (era ${antes})` };
+      return { mudou: false, resumo: `segue em ${atual}` };
+    } });
+  proatividade.registrarVerificador({ nome: 'encomendas', palavras: ['encomenda', 'entrega', 'correio', 'rastreio', 'chegar'],
+    verificar: async (a) => {
+      const lista = (estado.extras && estado.extras.encomendas) || [];
+      const antes = (a.dados && Number(a.dados.n)) || 0;
+      a.dados = { n: lista.length };
+      if (lista.length > antes) return { mudou: true, resumo: `${lista.length - antes} encomenda(s) a mais na lista` };
+      return { mudou: false };
+    } });
   rotinas.incluir('proatividade', { nome: 'Proatividade (alertas com freio e follow-ups)', intervalo: 10 * 60000, disponivel: () => !!(avisos && avisos.pronto()), executar: async () => {
     try {
       const gerados = require('./alertas-proativos').gerar({

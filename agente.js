@@ -1261,7 +1261,7 @@ function criarAgente(d) {
   // T-0242/R11: limites configuráveis e camadas recente × longo prazo com resumo progressivo.
   const conversaAvisos = require('./conversa-avisos').criarConversaAvisos({ armazenamento: d.armazenamentoConversa || null, historico: require('./conversa-avisos').buscaHistorico(__dirname), janela: Number(cfg.memoriaJanelaTurnos) || 40, ttl: (Number(cfg.memoriaTtlDias) || 7) * 86400000, resumoApos: Number(cfg.memoriaResumoApos) || 40 });
   // T-0232/R6: orçamento de IA por canal (teto diário) e cache de intenção (planos de leitura).
-  const orcamentoIa = require('./ia-orcamento').criarOrcamentoIa({ tetoPorCanal: Number(cfg.orcamentoIaPorCanal) || 0, estado, salvarEstado: d.salvarEstado || (() => {}) });
+  const orcamentoIa = require('./ia-orcamento').criarOrcamentoIa({ tetoPorCanal: () => Number((estado.assistenteCfg || {}).orcamentoIaPorCanal ?? cfg.orcamentoIaPorCanal) || 0, estado, salvarEstado: d.salvarEstado || (() => {}) });
   const autorizacoesDiretas = require('./autorizacoes-diretas').criarAutorizacoesDiretas({ estado, salvarEstado: d.salvarEstado });
   function alvoSensivel(a) {
     if (a.acao === 'comando') return { descricao: 'Executar: ' + String(a.comando).slice(0, 120), revisao: JSON.stringify(a.comando) };
@@ -1424,6 +1424,11 @@ function criarAgente(d) {
     const acom = prog && pedido.match(/^(?:acompanha(?:r)?|me avisa quando)\s+([\s\S]{3,200})$/i);
     if (acom) {
       tarefa.iniciarAcao();
+      // R17: só promete acompanhamento quando EXISTE verificação real para o assunto.
+      if (!prog.verificadorPara(acom[1])) {
+        await responder(`Ainda não sei verificar "${acom[1].slice(0, 50)}" automaticamente. Posso te lembrar: *me lembra amanhã de ${acom[1].slice(0, 40)}* — ou diga o que devo observar (preço de produto, encomenda, conta).`);
+        return;
+      }
       prog.assunto({ id: 'ac' + Date.now().toString(36), assunto: acom[1].slice(0, 80), objetivo: acom[1].slice(0, 200), pergunta: acom[1].slice(0, 200), prazo: Date.now() + 30 * 86400000, soNovidade: /so me avisa quando|somente quando/i.test(pedido) });
       await responder(`📌 Acompanhando: "${acom[1].slice(0, 60)}". Aviso quando houver novidade; para parar: *para de acompanhar ${acom[1].slice(0, 20)}*.`);
       return;
