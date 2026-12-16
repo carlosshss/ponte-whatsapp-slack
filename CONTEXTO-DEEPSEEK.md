@@ -622,7 +622,11 @@ Limitações que continuam:
   com `intencao`, `ordenacao` e `refino` ("só de janeiro", "só o que está vencido", "agora só do
   Itaú"); "até sexta" é intervalo; "até o próximo pagamento" resolve pela próxima entrada de salário
   (`fontes.resolverPeriodo`). Ver `tarefas/T-0265.md`.
+- **R31 (acompanhamentos)**: novo acompanhamento só fica `ativo` depois de uma leitura real; antes
+  é `pendente` (falhou agora) ou `sem_fonte` (integração desligada), dito ao dono, e ativa sozinho com
+  aviso único. "Para de acompanhar ele" usa o último citado (`proatividade.mencionar`). Ver
+  `tarefas/T-0266.md`.
 
-Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`, `teste-r26-matriz.js`, `teste-r27-regressoes.js`, `teste-r28-memoria.js`, `teste-r29-financas.js`, `teste-r30-complexos.js`.
+Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`, `teste-r26-matriz.js`, `teste-r27-regressoes.js`, `teste-r28-memoria.js`, `teste-r29-financas.js`, `teste-r30-complexos.js`, `teste-r31-acompanhamentos.js`.
 Fora do Termux, rode a suíte com `TZ=America/Sao_Paulo` (os testes antigos da proatividade usam o
 horário local).

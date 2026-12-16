@@ -71,8 +71,8 @@ test('R20 acompanhamentos: e-mails por id real do Gmail; Gmail fora = estado rea
 
   const semGmail = montar({ estoque: [], precos: [] });
   const r2 = await semGmail.pedir('Me avisa quando chegar alguma resposta do Banco do Brasil');
-  assert.match(r2, /não consigo verificar: Gmail não conectado/, 'nunca confirma algo que não roda');
-  assert.equal(semGmail.prog.listar()[0].estado, 'indisponivel');
+  assert.match(r2, /não ativei.*Gmail não conectado/, 'nunca confirma algo que não roda (R31: diz que não está ativo)');
+  assert.equal(semGmail.prog.listar()[0].estado, 'sem_fonte');
 });
 
 test('R20 acompanhamentos: migração funde duplicados antigos e pedido sem fonte não é prometido', async () => {

@@ -88,8 +88,10 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
     if (condicao) a.condicao = condicao;
     if (chaveSem) a.chave = chaveSem;
     a.verificacoes = a.verificacoes || []; a.notificacoes = a.notificacoes || []; a.notificados = a.notificados || [];
-    Object.assign(a, { chave: a.chave || chave, assunto: nome || a.assunto, objetivo: objetivo || a.objetivo, prazo: Number(prazo) || a.prazo || 0, pergunta: pergunta || a.pergunta, frequenciaH: Number(frequenciaH) || a.frequenciaH || 24, soNovidade: soNovidade || a.soNovidade, estado: a.estado && a.estado !== 'encerrado' && a.estado !== 'com erro' ? a.estado : 'ativo', verificadoEm: a.verificadoEm || 0 });
+    Object.assign(a, { chave: a.chave || chave, assunto: nome || a.assunto, objetivo: objetivo || a.objetivo, prazo: Number(prazo) || a.prazo || 0, pergunta: pergunta || a.pergunta, frequenciaH: Number(frequenciaH) || a.frequenciaH || 24, soNovidade: soNovidade || a.soNovidade, estado: a.estado && a.estado !== 'encerrado' && a.estado !== 'com erro' ? a.estado : 'pendente', verificadoEm: a.verificadoEm || 0 });
+    // R31: novo começa 'pendente'; só vira 'ativo' depois da 1ª leitura real (testar/tique)
     if (!P.assuntos.includes(a)) P.assuntos.push(a);
+    P.mencionado = { id: a.id, em: agora() };
     salvarEstado();
     return existente ? { ...a, reaproveitado: true } : a;
   }
@@ -108,8 +110,19 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
     }
     return melhor;
   };
+  /** R31: "para de acompanhar ele/isso" → o acompanhamento citado por último (criado, confirmado ou listado). */
+  const PRONOME = /^(?:ele|ela|isso|esse|essa|este|esta|dele|dela|disso|o ultimo|a ultima|esse acompanhamento|este acompanhamento)$/;
+  function mencionar(id) { P.mencionado = { id, em: agora() }; salvarEstado(); }
+  const acharComPronome = (trecho) => {
+    const n = norm(trecho).trim();
+    if (!n || PRONOME.test(n)) {
+      const m = P.mencionado && P.assuntos.find((a) => a.id === P.mencionado.id && a.estado !== 'encerrado');
+      return m || null;
+    }
+    return achar(trecho);
+  };
   function mudar(trecho, estado2) {
-    const a = achar(trecho);
+    const a = acharComPronome(trecho);
     if (!a) return null;
     a.estado = estado2;
     salvarEstado();
@@ -160,6 +173,7 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
     return { ...r, mudou: false, relevante: false };
   }
 
+  const SEM_FONTE = /n[aã]o (?:est[aá] )?(?:conectad|ligad|configurad)|sem acesso|n[aã]o h[aá] verifica/i;
   let emTique = false;
   async function tique() {
     if (emTique) return; // R15: reentrância não duplica follow-ups nem avisos
@@ -176,13 +190,17 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
         try { r = await ver.verificar(a); } catch (e) { erro = String((e && e.message) || e).slice(0, 120); }
         a.verificacoes = a.verificacoes || []; a.notificacoes = a.notificacoes || []; a.notificados = a.notificados || [];
         if (!r || r.disponivel === false) { // fonte fora: diz a verdade e tenta de novo sozinho
-          a.falhas = (a.falhas || 0) + 1; a.estado = 'indisponivel'; a.motivo = (r && r.motivo) || erro || 'fonte sem resposta';
+          a.falhas = (a.falhas || 0) + 1; a.motivo = (r && r.motivo) || erro || 'fonte sem resposta';
+          a.estado = ['pendente', 'sem_fonte'].includes(a.estado) ? (SEM_FONTE.test(a.motivo) ? 'sem_fonte' : 'pendente') : 'indisponivel';
           a.proximaEm = agora() + Math.min(6 * 3600000, 10 * 60000 * 2 ** Math.min(6, a.falhas - 1));
           guardar(a.verificacoes, { em: agora(), ok: false, resumo: a.motivo });
           if (a.falhas === 3) await alertar({ categoria: 'integracoes', texto: `⚠️ Não consigo verificar ${a.assunto} desde ${new Date(a.verificacoes.at(-3).em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}: ${a.motivo}. Sigo tentando sozinho.`, comDescarte: false, importancia: 'informativo' }).catch(() => {});
           salvarEstado(); continue;
         }
-        if (a.estado === 'indisponivel' || a.estado === 'com erro') { a.estado = 'ativo'; a.motivo = null; }
+        const ativouAgora = ['pendente', 'sem_fonte'].includes(a.estado) && a.avisarAtivacao;
+        delete a.avisarAtivacao;
+        if (['indisponivel', 'com erro', 'pendente', 'sem_fonte'].includes(a.estado)) { a.estado = 'ativo'; a.motivo = null; }
+        if (ativouAgora) await alertar({ categoria: 'follow-up', texto: `✅ Agora consigo verificar ${a.assunto}: o acompanhamento está ativo.`, comDescarte: false, importancia: 'informativo' }).catch(() => {});
         a.falhas = 0; a.verificadoEm = agora(); a.proximaEm = ver.intervaloMin ? agora() + ver.intervaloMin * 60000 : 0;
         r = avaliarValor(a, r);
         guardar(a.verificacoes, { em: agora(), ok: true, resumo: String(r.resumo || (r.mudou ? 'mudou' : 'sem mudança')).slice(0, 160) });
@@ -265,9 +283,15 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
     try { r = await ver.verificar(a); } catch (e) { erro = String((e && e.message) || e).slice(0, 120); }
     a.verificacoes = a.verificacoes || [];
     if (!r || r.disponivel === false) {
-      a.estado = 'indisponivel'; a.motivo = (r && r.motivo) || erro || 'fonte sem resposta'; a.falhas = 1; a.proximaEm = agora() + 10 * 60000;
+      // R31: a primeira leitura falhou → o acompanhamento NÃO está ativo. 'sem_fonte' quando a
+      // integração nem está ligada; 'pendente' quando só falhou agora. O motor tenta sozinho e avisa
+      // quando ativar de verdade.
+      a.motivo = (r && r.motivo) || erro || 'fonte sem resposta';
+      a.estado = a.estado === 'ativo' && a.verificadoEm ? 'indisponivel' : SEM_FONTE.test(a.motivo) ? 'sem_fonte' : 'pendente';
+      a.falhas = 1; a.proximaEm = agora() + 10 * 60000;
+      if (a.estado !== 'indisponivel') a.avisarAtivacao = true; // o dono ouviu "não está ativo": avisar quando ativar
       guardar(a.verificacoes, { em: agora(), ok: false, resumo: a.motivo }); salvarEstado();
-      return { ok: false, motivo: a.motivo };
+      return { ok: false, motivo: a.motivo, estado: a.estado };
     }
     r = avaliarValor(a, r);
     a.estado = 'ativo'; a.motivo = null; a.falhas = 0; a.verificadoEm = agora(); a.proximaEm = ver.intervaloMin ? agora() + ver.intervaloMin * 60000 : 0;
@@ -275,7 +299,7 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
     return { ok: true, resumo: r.resumo || null, valor: Number.isFinite(Number(r.valor)) ? Number(r.valor) : null };
   }
 
-  return { alertar, assunto, tique, sugerir, registrarMudanca, listar, achar, registrarVerificador, verificadorPara, alterar, migrar, testar,
+  return { alertar, assunto, tique, mencionar, acharComPronome, sugerir, registrarMudanca, listar, achar, registrarVerificador, verificadorPara, alterar, migrar, testar,
     pausar: (t) => mudar(t, 'pausado'), retomar: (t) => mudar(t, 'ativo'), encerrar: (t) => mudar(t, 'encerrado'),
     desligar: (c) => { P.off[c] = true; salvarEstado(); } };
 }
