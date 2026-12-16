@@ -51,6 +51,23 @@ const MERCADOS_PADRAO = [
   { loja: 'Catarinão', nomes: ['catarinão', 'catarinao'] },
 ];
 
+const { chaveProduto, tokensProduto } = require('./util');
+// Medida fora das palavras: "arroz 5 kg" e "arroz" são o mesmo produto para equivalência.
+const semMedida = (s) => String(s || '').replace(/\b\d+(?:[.,]\d+)?\s*(?:ml|kg|g|l|litros?|unidades?|un)\b/g, ' ');
+/** Preço por unidade de medida (R$/kg, R$/L): é o que torna "arroz 5 kg" comparável com "arroz 1 kg". */
+const precoUnitario = (nome, preco) => {
+  const m = norm(nome).match(/\b(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|litros?|unidades?|un)\b/);
+  if (!m) return {};
+  const q = Number(m[1].replace(',', '.'));
+  let un = m[2], base = q;
+  if (un === 'g') { base = q / 1000; un = 'kg'; }
+  else if (un === 'ml') { base = q / 1000; un = 'L'; }
+  else if (un === 'kg') { /* já está em kg */ }
+  else if (un.startsWith('l')) { un = 'L'; }
+  else un = 'un';
+  if (!(base > 0) || !(preco > 0)) return {};
+  return { qtd: q, un, unitario: Math.round((preco / base) * 100) / 100 };
+};
 const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const tokens = (s) => norm(s).replace(/\b\d+(?:[.,]\d+)?\s*(?:ml|kg|g|l|un(?:idades?)?|litros?)\b/g, ' ').split(/[^a-z0-9]+/)
   .filter((p) => p.length > 2 && !/^\d/.test(p) && !['dos', 'das', 'com', 'para'].includes(p)).map((p) => p.replace(/s$/, ''));
@@ -63,7 +80,9 @@ const medida = (s) => {
   return qtd + 'un';
 };
 const encaixaOferta = (produto, item) => {
-  const alvo = tokens(item), p = tokens(produto), tamanho = medida(item);
+  // Equivalência pela chave canônica do projeto (util): "leite integral" casa com "Leite Integral",
+  // "arroz 5 kg" não casa com "arroz integral" e o tamanho sempre é conferido.
+  const alvo = tokensProduto(semMedida(item)), p = tokensProduto(semMedida(produto)), tamanho = medida(item);
   return alvo.length > 0 && alvo.every((t) => p.includes(t)) && (!tamanho || tamanho === medida(produto));
 };
 const diaMs = 86400000;
@@ -137,7 +156,7 @@ function extrairOfertas(texto) {
     let produto = linha.slice(0, precos[0].index).replace(/r\$\s*$/i, '').replace(/[•*\-–—:]+$/g, '').trim();
     produto = produto.replace(/^(de|por|oferta|promo[çc][ãa]o|imperd[íi]vel)\s+/i, '').trim();
     if (produto.length < 3) continue;
-    out.push({ produto: produto.slice(0, 70), preco });
+    out.push({ produto: produto.slice(0, 70), preco, ...precoUnitario(produto, preco) });
   }
   return out;
 }
@@ -319,7 +338,7 @@ function extrairOfertasDeEncarte(texto) {
     let produto = linha.slice(0, m.index).replace(/R\$\s*$/i, '').replace(/["“”'*•\-–—]+/g, ' ').trim();
     if (produto.length < 3) produto = pendente;
     if (produto.length < 3) continue;
-    out.push({ produto: produto.slice(0, 70), preco });
+    out.push({ produto: produto.slice(0, 70), preco, ...precoUnitario(produto, preco) });
     pendente = '';
   }
   return out;
