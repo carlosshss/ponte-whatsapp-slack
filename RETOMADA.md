@@ -32,6 +32,7 @@
 | R24 | Mercados locais de Rio do Sul (promoções e filiais) | Concluída | a515bf3 |
 | R25 | Carrinhos, pedidos e entregas (consolidação do ciclo) | Concluída | (ver git log) |
 | R26 | Equipamentos, garantias e energia (utilidades e tarefas da casa) | Concluída | (ver git log) |
+| R27 | Casa integrada ao assistente do balcão (ferramentas, referências, monitoramento único) | Concluída | (ver git log) |
 
 ## R9 — o que foi entregue (16/12/2026)
 
@@ -188,6 +189,34 @@ marcos R27 e R30 (a do R22 foi disparada em ~/suite-r22.log).
   fim de mês fecha certo; manutenção repetida não duplica gasto; tarefa recorrente não duplica
   alerta/ciclo após reinício; energia ausente é indisponível; relatórios com real x estimado.
 
+## R27 — o que foi entregue (16/12/2026)
+
+- casa-ferramentas.js (novo): 12 ferramentas estruturadas para o planejador do balcão (estoque,
+  preços, comparação, planejamento, orçamento, entregas, equipamentos, recorrência, validade,
+  utilidades, monitoramento, ajuda) com o MESMO envelope — { status, dados, fonte, horario,
+  erros, paginacao } — mais validarEnvelope (contrato de integração com o Opus) e paginação que
+  corta a exibição, nunca o dado. Ferramenta desconhecida ou exceção vira status 'erro'
+  estruturado. Nada compra, paga nem envia mensagem.
+- casa-conversa.js (novo): referências por dono — "esse café", "a mais barata", "o primeiro
+  item", "e o segundo?" — resolvem contra a última resposta (tipo + itens completos, sem
+  truncar nomes); sem contexto, pede esclarecimento em vez de adivinhar.
+- casa-monitoramento.js (novo): acompanhamento ÚNICO de preços entre mercado/Casa e a
+  proatividade do balcão, com chave por intenção + produto/variante + condição + dono; listar,
+  alterar, pausar, retomar e cancelar SEM duplicar (mesmo produto + dono = mesmo registro;
+  condição nova vira alteração). A busca continua no mercado.js; daqui não sai mensagem.
+- casa-assistente.js: fim do limite arbitrário de 16 palavras; "acompanha o preço do café do
+  meu estoque abaixo de R$ 12,50" resolve produto (pelo estoque) e condição e NÃO nomeia o
+  acompanhamento pela frase recebida; "para de acompanhar esse café" cancela o MESMO registro;
+  ação composta "monta a lista e vê onde fica mais barato" junta o que falta + preço conhecido +
+  melhor oferta por item (não devolve só a lista de estoque); listas longas continuam com "mais";
+  referência difusa só quando nenhuma rota explícita casa.
+- Aceites verificados em teste-casa.js (5 novos, 58 no total): produto + condição resolvidos e
+  parar afeta o mesmo registro; lista + preços juntos; "e o segundo?" mantém a referência (e sem
+  contexto pede esclarecimento); contrato do envelope + paginação em todas as ferramentas;
+  monitoramento único sem duplicar, com pausa/retomada e 0 mensagens reais nos testes.
+- Marco R27: regressão ampla em 4 fatias (TESTE_PROCESSOS=4 node --test teste.js) — ver
+  ~/suite-r27.log.
+
 ## Comandos para retomar
 
     ssh s20
@@ -222,6 +251,7 @@ marcos R27 e R30 (a do R22 foi disparada em ~/suite-r22.log).
 
 ## Testes realizados
 
+- 58/58 teste-casa.js (53 pré-existentes + 5 da R27) — 16/12/2026.
 - 53/53 teste-casa.js (48 pré-existentes + 5 da R26) — 16/12/2026.
 - 30/30 teste-casa.js (11 originais + 5 da R9, 4 da R10, 4 da R11, 2 da R12, 4 da R14) — 16/12/2026.
 - Suíte completa em 4 fatias paralelas: 726 testes, 0 falhas, na consolidação da R15 — 16/12/2026.

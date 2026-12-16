@@ -1151,3 +1151,131 @@ test('Casa R26: consumo por mês, tendência, tarifa real x estimada e cenários
   assert.equal(semLeitura.linhas[0].custoEstimado, null, 'sem leitura no mês não há custo a ratear');
   assert.match(semLeitura.causa, /sem leitura/);
 });
+
+test('Casa R27: acompanhar preço resolve produto e condição e "para de acompanhar" afeta o mesmo registro', async () => {
+  const { criarCasaAssistente } = require('./casa-assistente');
+  const estado = {};
+  const envios = [];
+  const chamadas = [];
+  const mercado = {
+    itens: [],
+    acompanhar(nome, opcoes) { chamadas.push({ nome, opcoes }); const item = { id: this.itens.length + 1, nome, ...opcoes }; this.itens.push(item); return item; },
+    listaPainel: () => [], procurarAgora: () => true, definirAlvo: () => true,
+    pausarProduto: (id) => { chamadas.push({ pausar: id }); return true; }, retomarProduto: () => true,
+    parar(id) { this.itens = this.itens.filter((i) => i.id !== id); chamadas.push({ parar: id }); return true; },
+    pararPorNome() { return 0; },
+  };
+  const extras = { listaEstoque: () => [{ nome: 'café', estado: 'tem', qtd: 2, minimo: 1 }] };
+  const casa = criarCasaAssistente({ estado, extras, mercado, avisar: async (t) => envios.push(t), agora: () => Date.parse('2026-06-15T12:00:00-03:00') });
+  const r1 = await casa.responder('acompanha o preço do café do meu estoque abaixo de R$ 12,50');
+  assert.match(r1, /café/);
+  assert.doesNotMatch(r1, /café do meu estoque/, 'o acompanhamento não é nomeado pela frase recebida');
+  assert.equal(chamadas[0].nome, 'café', 'produto resolvido pelo estoque');
+  const reg = casa.monitoramento.listar({ dono: 'dono' });
+  assert.equal(reg.length, 1);
+  assert.equal(reg[0].condicao, 'abaixo de R$ 12,50', 'a condição foi entendida');
+  assert.equal(reg[0].alvo, 12.5);
+  const r2 = await casa.responder('para de acompanhar esse café');
+  assert.match(r2, /Parei de acompanhar café/);
+  assert.equal(casa.monitoramento.listar({ dono: 'dono' }).length, 0, 'o MESMO registro foi cancelado');
+  assert.equal(envios.length, 0, 'nenhuma mensagem real foi disparada');
+});
+
+test('Casa R27: montar a lista e ver onde fica mais barato junta estoque e preços', async () => {
+  const { criarCasaAssistente } = require('./casa-assistente');
+  const estado = {};
+  const extras = { listaEstoque: () => [
+    { nome: 'café', estado: 'acabou', qtd: 0, minimo: 1 },
+    { nome: 'arroz 5kg', estado: 'acabando', qtd: 1, minimo: 2 },
+    { nome: 'feijão', estado: 'tem', qtd: 3, minimo: 1 },
+  ] };
+  const precosEstoque = { painel: () => [{ nome: 'café', preco: 12.9 }, { nome: 'arroz 5kg', preco: 24.5 }], textoLista: () => 'lista sem preço' };
+  const casa = criarCasaAssistente({ estado, extras, precosEstoque, agora: () => Date.now() });
+  const r = await casa.responder('monta a lista e vê onde fica mais barato');
+  assert.match(r, /café/, 'traz o que falta do estoque');
+  assert.match(r, /arroz/);
+  assert.match(r, /12,90/, 'traz preço junto, não só a lista de estoque');
+  assert.match(r, /mais barato|em /, 'indica onde comprar');
+  assert.doesNotMatch(r, /feijão/, 'o que não falta não entra');
+  const soLista = await casa.responder('monta minha lista de compras');
+  assert.ok(soLista !== r, 'a lista simples continua existindo como rota própria');
+});
+
+test('Casa R27: "e o segundo?" mantém a referência à última resposta e sem contexto pede esclarecimento', async () => {
+  const { criarCasaAssistente } = require('./casa-assistente');
+  const estado = {};
+  const extras = { listaEstoque: () => [
+    { nome: 'café', estado: 'acabou', qtd: 0, minimo: 1 },
+    { nome: 'açúcar', estado: 'acabando', qtd: 1, minimo: 2 },
+    { nome: 'arroz', estado: 'acabou', qtd: 0, minimo: 1 },
+  ] };
+  const casa = criarCasaAssistente({ estado, extras, agora: () => Date.now() });
+  const antes = await casa.responder('e o segundo?');
+  assert.match(antes, /não/i, 'sem contexto não adivinha: pede esclarecimento');
+  await casa.responder('o que está faltando em casa');
+  const r = await casa.responder('e o segundo?');
+  assert.match(r, /açúcar/, 'a referência aponta o segundo item da lista anterior');
+  const r2 = await casa.responder('e o primeiro?');
+  assert.match(r2, /café/);
+  const r3 = await casa.responder('esse café');
+  assert.match(r3, /café/, 'referência por nome resolve contra o mesmo contexto');
+});
+
+test('Casa R27: ferramentas estruturadas seguem o contrato comum e paginam sem esconder itens', async () => {
+  const { criarCasaAssistente } = require('./casa-assistente');
+  const { validarEnvelope } = require('./casa-ferramentas');
+  const estado = { extras: { estoque: { cafe: { qtd: 2 } }, gastos: [] } };
+  const extras = { listaEstoque: () => [
+    { nome: 'café', estado: 'tem', qtd: 2, minimo: 1 },
+    { nome: 'arroz', estado: 'tem', qtd: 5, minimo: 1 },
+    { nome: 'feijão', estado: 'acabando', qtd: 1, minimo: 2 },
+  ] };
+  const casa = criarCasaAssistente({ estado, extras, agora: () => 1770000000000 });
+  const ferr = casa.ferramentas;
+  for (const { nome } of ferr.catalogo()) {
+    const env = await ferr.executar(nome, { porPagina: 2 });
+    assert.ok(validarEnvelope(env).ok, nome + ' devolve o envelope do contrato');
+    assert.equal(env.horario, 1770000000000, nome + ' traz o horário da leitura');
+    assert.ok(Array.isArray(env.erros));
+    assert.ok(env.paginacao && Number.isFinite(env.paginacao.total));
+    assert.ok(['ok', 'vazio', 'parcial', 'erro'].includes(env.status), nome + ' tem status conhecido');
+  }
+  const est = await ferr.executar('estoque', { porPagina: 2 });
+  assert.equal(est.paginacao.total, 3);
+  assert.equal(est.dados.length, 2, 'pagina corta a exibição, nunca o dado');
+  assert.equal(est.paginacao.temProxima, true);
+  const p2 = await ferr.executar('estoque', { porPagina: 2, pagina: 2 });
+  assert.equal(p2.dados.length, 1, 'a página seguinte entrega o resto');
+  const desconhecida = await ferr.executar('naoexiste', {});
+  assert.equal(desconhecida.status, 'erro', 'ferramenta desconhecida vira erro estruturado, nunca exceção solta');
+});
+
+test('Casa R27: acompanhamento único sem duplicar, com alteração, pausa e retomada', async () => {
+  const { criarMonitoramentoPrecos } = require('./casa-monitoramento');
+  const estado = {};
+  const envios = [];
+  const mercado = {
+    itens: [],
+    acompanhar(nome) { const i = { id: this.itens.length + 1, nome }; this.itens.push(i); return i; },
+    pausarProduto: () => true, retomarProduto: () => true, definirAlvo: () => true,
+    parar(id) { this.itens = this.itens.filter((x) => x.id !== id); return true; },
+  };
+  const mon = criarMonitoramentoPrecos({ estado, mercado, avisar: async (t) => envios.push(t), agora: () => 1000 });
+  const a = mon.acompanhar({ produto: 'Café', condicao: 'abaixo de R$ 12,50', dono: 'dono' });
+  const b = mon.acompanhar({ produto: 'cafe', condicao: 'abaixo de R$ 11', dono: 'dono' });
+  assert.equal(a.novo, true);
+  assert.equal(b.novo, false, 'mesmo produto + dono é o MESMO registro');
+  assert.equal(b.alterado, true, 'condição nova vira alteração, não registro novo');
+  assert.equal(mon.listar({ dono: 'dono' }).length, 1);
+  assert.equal(mon.listar({ dono: 'dono' })[0].alvo, 11);
+  assert.equal(mon.pausar(a.registro.id, 'dono').ok, true);
+  assert.equal(mon.listar({ dono: 'dono' })[0].estado, 'pausado');
+  assert.equal(mon.retomar(a.registro.id, 'dono').ok, true);
+  assert.equal(mon.listar({ dono: 'dono' })[0].estado, 'ativo');
+  const c = mon.acompanhar({ produto: 'arroz', dono: 'outra-pessoa' });
+  assert.equal(mon.listar({ dono: 'dono' }).length, 1, 'o acompanhamento de outro dono não entra na lista');
+  assert.equal(c.novo, true, 'dono diferente é registro próprio');
+  assert.equal(mon.cancelar(a.registro.id, 'dono').ok, true);
+  assert.equal(mon.listar({ dono: 'dono' }).length, 0);
+  assert.equal(envios.length, 0, 'nenhuma mensagem real: nada sai do registro');
+});
