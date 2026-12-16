@@ -1259,6 +1259,8 @@ function criarAgente(d) {
   const memoriaDireta = require('./contexto-direto').criarContextoDireto({ armazenamento: d.armazenamentoContexto || null });
   // T-0232/R3: continuidade da conversa do balcão — rolante cifrado de turnos (janela 40, TTL 7 dias).
   const conversaAvisos = require('./conversa-avisos').criarConversaAvisos({ armazenamento: d.armazenamentoConversa || null, historico: require('./conversa-avisos').buscaHistorico(__dirname) });
+  // T-0232/R6: orçamento de IA por canal (teto diário) e cache de intenção (planos de leitura).
+  const orcamentoIa = require('./ia-orcamento').criarOrcamentoIa({ tetoPorCanal: Number(cfg.orcamentoIaPorCanal) || 120 });
   const autorizacoesDiretas = require('./autorizacoes-diretas').criarAutorizacoesDiretas({ estado, salvarEstado: d.salvarEstado });
   function alvoSensivel(a) {
     if (a.acao === 'comando') return { descricao: 'Executar: ' + String(a.comando).slice(0, 120), revisao: JSON.stringify(a.comando) };
@@ -1418,6 +1420,18 @@ function criarAgente(d) {
     // T-0232/R3: recuperação por assunto ("o que eu te falei da fatura") — busca no rolante e no histórico.
     const pedidoAssunto = pedido.match(/(?:o que (?:eu )?te (?:falei|disse)|o que (?:n[oó]s )?combinamos|lembra d[oa]s?|aquela?|nossa conversa)\s+(?:sobre |d[oa]s? |de )?([\s\S]{3,})/i);
     const achadosAssunto = pedidoAssunto ? conversaDoPedido.sobre(pedidoAssunto[1]) : [];
+    // T-0232/R6: sem orçamento de IA o pedido não vai à IA (comandos diretos continuam).
+    if (!orcamentoIa.podeUsar(canal)) {
+      tarefa.iniciarEntrega();
+      await responder(`⏸️ O orçamento de IA deste canal chegou ao teto de ${orcamentoIa.teto} pedidos hoje. Amanhã volta ao normal; os comandos diretos continuam funcionando.`);
+      return { situacao: 'nao_executado' };
+    }
+    // T-0232/R6: cache de intenção — o MESMO pedido em 5 min com plano de leitura reaproveita a
+    // interpretação (a consulta roda de novo, com dado atual); plano com escrita nunca entra.
+    const chaveIntencao = u.normalizarOpcao(pedido).slice(0, 300);
+    let acoes = (!anexo && !referencia) ? orcamentoIa.relembrar(chaveIntencao) : null;
+    const veioDoCache = !!acoes;
+    let ackIa = null;
     const entrada = `Agora: ${agora()}\n\nCanal: mensagem DIRETA do dono em ${canais.portaDe(canalPreferencias)}.\n` +
       `Contatos que você já conhece (apelido — número — situação):\n${descreverContatos()}\n\n` +
       `Itens salvos no cofre do PC (id — tipo — título):\n${descreverCofre()}\n\n` +
@@ -1436,11 +1450,14 @@ function criarAgente(d) {
     const interpretar = async (nome) => {
       tarefa.sinal.throwIfAborted();
       tarefa.registrar('interpretacao', { modelo: nome });
-      const retorno = await claude(entrada, sistemaComPreferencias, nome, { sinal: tarefa.sinal });
+      const retorno = await claude(entrada, sistemaComPreferencias, nome, { sinal: tarefa.sinal, origem: canal === 'avisos' ? 'balcao' : String(canal).startsWith('meu:') ? 'grupo' : canal });
       tarefa.sinal.throwIfAborted();
       return u.interpretarPedidoAgente(retorno);
     };
-    let acoes;
+    if (!acoes) {
+      // T-0232/R6: se a IA demorar mais de 1,5 s, avisa que está analisando (nunca substitui a resposta).
+      ackIa = setTimeout(() => { Promise.resolve(responder('🔎 Entendi, analisando…')).catch(() => {}); }, 1500);
+      ackIa.unref?.();
     try {
       try {
         acoes = await interpretar(modelo);
@@ -1458,6 +1475,7 @@ function criarAgente(d) {
     } catch (e) {
       tarefa.sinal.throwIfAborted();
       tarefa.iniciarEntrega();
+      clearTimeout(ackIa);
       log('! avisos: interpretação do pedido: ' + (motivoSimples(e) || 'falha da IA'));
       // IA fora do ar: ainda tenta o comando direto do robô, em vez de só dizer que falhou
       // arquivo sem IA: a legenda antiga (nota, comi, ler, guardar...) ainda chama a função do robô
@@ -1468,6 +1486,9 @@ function criarAgente(d) {
         ? '⏸️ O limite de uso da IA foi atingido. Não executei nenhuma ação. Quando o serviço voltar, envie o pedido novamente.'
         : '⚠️ A IA não conseguiu interpretar seu pedido agora. Nenhuma ação foi executada. Tente novamente daqui a pouco.');
       return { situacao: 'nao_executado' };
+    }
+    clearTimeout(ackIa);
+    if (!veioDoCache) { orcamentoIa.registrar(canal); orcamentoIa.lembrar(chaveIntencao, acoes); }
     }
     tarefa.sinal.throwIfAborted();
     if (!acoes.length) {
