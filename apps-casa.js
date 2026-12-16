@@ -86,12 +86,86 @@ function lerHorarios(texto) {
 // "procura o e-mail do banco", "pesquisa 3", "quanto está o dólar", "procura contato do João",
 // "pesquisa café nas 3 lojas": nada disso é pedido de preço pelos apps; fica com os outros comandos.
 const NAO_PRODUTO = new RegExp([
-  '^\\d+\\b', '^(?:o que|como|quem|onde|quando|por ?que|qual|se|sobre)\\b',
+  '^\\d+\\b', '^(?:o que|que|como|quem|onde|quando|por ?que|qual|se|sobre)\\b',
   '\\b(?:e-?mails?|contatos?|mensage(?:m|ns)|arquivos?|conversas?|fotos?|videos?|noticias?|telefones?|enderecos?|horarios?|agendas?|lembretes?|pesquisas?)\\b',
-  '\\b(?:dolar|euro|bitcoin|cotacao|tempo|clima|previsao|temperatura|chuva|transito|placar)\\b',
+  '\\b(?:dolar|euro|bitcoin|cotacao|tempo|clima|previsao|temperatura|chuva|transito|placar|jogo d[oa]s?|horas?)\\b',
+  // dinheiro e contas da casa ("quanto tá a fatura", "quanto custa a conta de luz") e combustível ficam com os comandos deles
+  '\\b(?:saldo|fatura|faturas|conta de|contas|cartao|boleto|pix|salario|gastos?|gastei|divida|parcelas?|aluguel|imposto|ipva|gasolina|etanol|diesel|combustivel)\\b',
+  // horário marcado: "busca a Maria às 18h" é buscar alguém, não preço
+  '\\b(?:as \\d|\\d{1,2} ?h\\b|\\d{1,2}:\\d{2}|amanha|hoje|depois|ontem)',
   '\\b(?:google|internet|web|site|youtube)\\b',
   '\\b(?:amazon|mercado livre|shopee|lojas?|ao vivo|mais barat[oa]s?|mais em conta|menor preco)\\b',
 ].join('|'));
+// ---------- pedido de preço em frase natural ----------
+// Compara sem maiúscula nem acento, mas devolve o termo com a grafia do dono: cada letra do
+// texto vira exatamente uma letra no texto comparado, então as posições batem nos dois.
+function semMarcas(s) { return [...String(s)].map((c) => (c.normalize('NFD').replace(/\p{M}/gu, '') || c).slice(0, 1).toLowerCase()).join(''); }
+function cortar(texto, re) {
+  // remove de texto (original) os trechos que re acha na versão sem acento
+  let orig = texto, norm = semMarcas(texto);
+  for (;;) {
+    const m = re.exec(norm);
+    if (!m || !m[0]) break;
+    orig = orig.slice(0, m.index) + ' ' + orig.slice(m.index + m[0].length);
+    norm = norm.slice(0, m.index) + ' ' + norm.slice(m.index + m[0].length);
+    if (!re.global) break;
+    re.lastIndex = 0;
+  }
+  return orig.replace(/\s+/g, ' ').trim();
+}
+const PEDIDOS = [
+  /^(?:(?:me\s+)?acha|tem|ha)\s+promocao\s+(?:d[eoa]s?)\s+/,
+  // "procura", "me acha", "pesquisa pra mim", "busca aí"
+  /^(?:me\s+)?(?:procura|procure|procurar|pesquisa|pesquise|pesquisar|busca|busque|buscar|acha|ache|achar)\b(?:\s+(?:pra|para)\s+mim)?(?:\s+ai)?\s+/,
+  // "quanto está", "quanto tá", "quanto custa", "quanto sai", "quanto tá custando"
+  /^quanto\s+(?:(?:esta|ta)(?:\s+custando)?|custa|custam|sai|saem|anda)\s+/,
+  /^qual\s+(?:e\s+)?(?:o\s+)?preco\s+(?:d[eoa]s?)\s+/,
+  /^(?:ve|veja|ver|olha|olhe)(?:\s+(?:pra|para)\s+mim)?\s+(?:o\s+|qual\s+(?:e\s+)?o\s+)?preco\s+(?:d[eoa]s?)\s+/,
+  /^onde\s+(?:esta|ta|tem)\s+(?:mais\s+barat[oa]s?|mais\s+em\s+conta)\s+/,
+];
+const CORTESIA = /\b(?:por favor|pfv|pf|por gentileza|pra mim|para mim|rapidinho|de novo|novamente|ai)\b/g;
+const ENCHIMENTO_INICIO = /^(?:(?:oi|ola|ei|e ai)[, ]+)?(?:por favor|pfv|por gentileza)?[, ]*/;
+const MAIS_BARATO = /\b(?:mais barat[oa]s?|mais em conta|(?:de |pelo )?menor preco|em promocao|na promocao)\b/g;
+const NUMEROS = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, dez: 10, doze: 12, meio: 0.5, meia: 0.5 };
+const MEDIDAS = { l: 'L', litro: 'L', litros: 'L', lt: 'L', ml: 'ml', kg: 'kg', quilo: 'kg', quilos: 'kg', kilo: 'kg', kilos: 'kg', g: 'g', grama: 'g', gramas: 'g' };
+const EMBALAGENS = 'pacotes?|pct|caixas?|latas?|garrafas?|fardos?|unidades?|un|sacos?|potes?|vidros?|rolos?|duzias?';
+/**
+ * Frase do dono → termo da busca pelos apps, ou null quando não é pedido de preço.
+ * "procura 2 litros de leite pra mim por favor" → "leite 2 L"; "quanto custa o café?" → "café";
+ * "pesquisa fralda mais barata" → "fralda"; "pesquisa 3", "quanto está o dólar" → null.
+ */
+function pedidoDePreco(frase) {
+  let texto = String(frase || '').trim().replace(/[?!.…]+$/, '').replace(/\s+/g, ' ');
+  texto = cortar(texto, new RegExp(ENCHIMENTO_INICIO.source));
+  const norm = semMarcas(texto);
+  const verbo = PEDIDOS.map((re) => re.exec(norm)).find(Boolean);
+  if (!verbo) return null;
+  let termo = texto.slice(verbo[0].length);
+  // loja, modo ou "nas 3 lojas" citados: é dos comandos de compras (navegador, comparação nas lojas)
+  if (/\b(?:amazon|mercado livre|shopee|lojas?|ao vivo|google)\b/.test(semMarcas(termo))) return null;
+  // "X mais barato de 1kg, 2kg e 5kg" (vários tamanhos) também é dos comandos de compras
+  if (/mais\s+barat[oa]s?\s+(?:de|em|nos\s+tamanhos\s+de|nas\s+medidas\s+de)\s+\d/.test(semMarcas(termo))) return null;
+  termo = cortar(termo, new RegExp(CORTESIA.source, 'g'));
+  termo = cortar(termo, new RegExp(MAIS_BARATO.source, 'g'));
+  termo = cortar(termo, /^(?:me\s+)?(?:o\s+)?preco\s+(?:d[eoa]s?)\s+/);
+  termo = cortar(termo, /^(?:o|a|os|as)\s+/);
+  // quantidade no começo: "2 litros de leite", "5kg arroz", "meio quilo de carne", "duas caixas de leite"
+  const n = semMarcas(termo);
+  const qtd = new RegExp('^(\\d+(?:[.,]\\d+)?|' + Object.keys(NUMEROS).join('|') + ')\\s*(?:(' + Object.keys(MEDIDAS).join('|') + ')|(' + EMBALAGENS + '))\\b\\s*(?:de\\s+)?').exec(n);
+  if (qtd) {
+    let valor = NUMEROS[qtd[1]] ?? Number(qtd[1].replace(',', '.'));
+    let resto = termo.slice(qtd[0].length).trim();
+    if (qtd[2]) {
+      let un = MEDIDAS[qtd[2]];
+      if (valor < 1 && (un === 'kg' || un === 'L')) { valor *= 1000; un = un === 'kg' ? 'g' : 'ml'; }
+      resto = resto && resto + ' ' + String(valor).replace('.', ',') + ' ' + un;
+    }
+    termo = resto; // embalagem ("2 caixas de") fica fora da busca: o app procura o produto
+  }
+  termo = termo.replace(/\s+/g, ' ').replace(/^[,;\s]+|[,;\s]+$/g, '');
+  return pareceProduto(termo) ? termo : null;
+}
+
 function pareceProduto(termo) {
   const t = String(termo || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/^(?:o|a|os|as|um|uma|pelo|pela|por)\s+/, '').trim();
   return t.length >= 2 && t.split(/\s+/).length <= 8 && !NAO_PRODUTO.test(t);
@@ -391,8 +465,8 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       const nomes = listar().filter((i) => ['acabou', 'acabando', 'pouco'].includes(i.estado)).map((i) => i.nome);
       return nomes.length ? procurar(nomes) : 'Não há itens para repor na lista.';
     }
-    const pedido = original.match(/^(?:procur[ae]|pesquis[ae]|quanto est[aá]|acha promo[cç][aã]o d[eo])\s+(.+)$/i);
-    return pedido && pareceProduto(pedido[1]) ? procurar([pedido[1]]) : null;
+    const termo = pedidoDePreco(original);
+    return termo ? procurar([termo]) : null;
   }
 
   function horarios() {
@@ -461,4 +535,4 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
   return { atualizar, procurar, buscarItem, comando, tique, painel, problemas, conexoes, configurar, horarios, itens, avaliar, avisarAchados, ocioso: () => !atual && !fila.length };
 }
 
-module.exports = { criarAppsCasa, pareceProduto, casaProduto, melhorPara, lerHorarios, linhaDoMelhor, PADRAO };
+module.exports = { criarAppsCasa, pedidoDePreco, pareceProduto, casaProduto, melhorPara, lerHorarios, linhaDoMelhor, PADRAO };

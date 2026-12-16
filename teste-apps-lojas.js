@@ -405,6 +405,28 @@ test('pedido de preço pelos apps não pega frases que são de outros comandos',
   assert.match(await casa.comando('procura café 500g'), /café 500g/);
 });
 
+test('pedido de preço em frase natural vira busca com o termo limpo', async () => {
+  const { pedidoDePreco } = require('./apps-casa');
+  const viram = {
+    'procura 2 litros de leite': 'leite 2 L', 'pesquisa fralda mais barata': 'fralda', 'quanto custa o café?': 'café',
+    'Quanto tá o sabão em pó?': 'sabão em pó', 'qual o preço do arroz 5kg': 'arroz 5kg', 'vê o preço de detergente pra mim': 'detergente',
+    'me acha café 500g por favor': 'café 500g', 'procura pra mim 1 kg de arroz': 'arroz 1 kg', 'busca 5kg arroz': 'arroz 5 kg',
+    'pesquisa um pacote de café': 'café', 'procura duas caixas de leite': 'leite', 'tem promoção de fralda G?': 'fralda G',
+    'onde tá mais barato o feijão': 'feijão', 'acha promoção de fralda': 'fralda', 'procura café 500g': 'café 500g',
+    'quanto está o sabão': 'sabão', 'procura meio quilo de carne moída': 'carne moída 500 g', 'pesquisa ração gato rapidinho': 'ração gato',
+    'Por favor, procura papel higiênico': 'papel higiênico', 'PROCURA DETERGENTE!': 'DETERGENTE',
+  };
+  for (const [frase, termo] of Object.entries(viram)) assert.equal(pedidoDePreco(frase), termo, frase);
+  for (const frase of ['quanto está o dólar?', 'procura o e-mail do banco', 'pesquisa 3', 'procura contato do João', 'pesquisa café nas 3 lojas',
+    'pesquisa café na amazon', 'pesquisa ao vivo café', 'procura arroz mais barato de 1kg, 2kg e 5kg', 'quanto tá a fatura', 'quanto custa a conta de luz',
+    'busca a Maria às 18h', 'acha que vai chover?', 'quanto está o tempo', 'qual é o meu saldo', 'procura sobre vacinas', 'quanto tá o jogo do Inter',
+    'pesquisa a pesquisa 2', 'pesquisa a foto do recibo', 'procura a notícia do dia']) assert.equal(pedidoDePreco(frase), null, frase);
+  const termos = [];
+  const casa = criarAppsCasa({ estado: {}, apps: { buscarNaLoja: async (loja, termo) => { termos.push(termo); return semProdutos(loja); } } });
+  assert.match(await casa.comando('procura 2 litros de leite pra mim por favor'), /leite 2 L/);
+  assert.deepEqual([...new Set(termos)], ['leite 2 L']);
+});
+
 test('preço buscado pelos preços do estoque é guardado uma vez só', async () => {
   const estado = {}, item = { nome: 'Café 500g', estado: 'acabou' };
   let gravacoes = 0, casa = null;
