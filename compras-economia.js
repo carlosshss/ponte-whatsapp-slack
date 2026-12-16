@@ -1,32 +1,55 @@
 'use strict';
-// R14 (T-0235): histórico de economia. Quando um pedido é recebido, compara o preço pago com o
-// preço usual do mesmo anúncio (histórico de 90 dias) e anota a diferença. Só registra quando há
-// histórico de verdade — nunca inventa economia — e nada aqui move dinheiro.
+// R14/R19 (T-0235): economia real das compras. O preço pago é comparado com a referência
+// explícita do histórico (mediana real por janela de dias, nunca registros contados).
+// Evento idempotente por pedido + item: pedido repetido não aumenta gasto nem economia;
+// estorno ajusta o total uma única vez. Sem histórico de verdade, nada é contado.
 
+const PH = require('./precos-historico');
 const inteligencia = require('./compras-inteligencia');
 const { idExterno } = require('./compras-normalizacao');
+const DIA = 86400000;
 
-/** Eventos de economia dos itens recebidos: mediana do histórico menos o preço pago, por quantidade. */
-function avaliarCompra(itens, loja, historicoPrecos, agora = Date.now()) {
+/** Eventos de economia dos itens recebidos: referência menos preço pago, por quantidade. */
+function avaliarCompra(itens, loja, historicoPrecos, agora = Date.now(), entrega = '') {
   const saida = [];
   for (const i of itens || []) {
     const o = i && i.oferta;
     if (!o || o.loja !== loja || !Number.isSafeInteger(o.preco) || !(o.preco > 0) || !Number.isSafeInteger(i.qtd) || !(i.qtd > 0)) continue;
     const oferta = { ...o, idExterno: idExterno(o.url) };
-    const h = (inteligencia.historico(historicoPrecos, oferta) || []).map((x) => x.preco).filter((p) => Number.isSafeInteger(p) && p > 0);
-    if (h.length < 3) continue;
-    const ordenados = [...h].sort((a, b) => a - b);
-    const usual = ordenados[Math.floor(ordenados.length / 2)];
-    if (!(usual > o.preco)) continue;
-    saida.push({ em: agora, item: String(i.nome || '').slice(0, 60), loja: o.loja, qtd: i.qtd, preco: o.preco, usual, economia: (usual - o.preco) * i.qtd });
+    // Janela REAL de 90 dias do mesmo anúncio (o registro antigo guardava os últimos 30).
+    const h = (inteligencia.historico(historicoPrecos, oferta) || []).filter((x) => Number.isFinite(x.em) && x.em >= agora - 90 * DIA);
+    const m = PH.mediana(h.map((x) => x.preco));
+    if (m.amostra < 3 || !(m.mediana > o.preco)) continue;
+    const ev = PH.eventoDePreco({ produto: String(i.nome || '').slice(0, 60), qtdLiquida: i.qtd, unidade: 'un', loja: o.loja,
+      preco: (m.mediana - o.preco) * i.qtd, tipo: 'pago', em: agora, origem: 'recebimento', pedido: entrega, item: String(i.nome || '').slice(0, 40), faltandoDados: false });
+    if (!ev) continue;
+    saida.push({ id: PH.idEvento({ origem: 'recebimento', pedido: entrega, item: i.nome, preco: ev.preco, em: agora, tipo: 'economia' }),
+      em: agora, item: ev.produto, loja: o.loja, qtd: i.qtd, preco: o.preco, usual: m.mediana, economia: ev.preco, amostra: m.amostra });
   }
   return saida;
 }
 
-/** Resumo do período: total economizado (em centavos) e os eventos mais recentes. */
+/** Resumo do período: total economizado (centavos), eventos únicos por ID e estornos já líquidos. */
 function resumo(economia = [], desde = 0, agora = Date.now()) {
-  const eventos = (Array.isArray(economia) ? economia : []).filter((e) => e && Number.isSafeInteger(e.economia) && e.em >= desde && e.em <= agora);
+  const vistos = new Set(), eventos = [];
+  for (const e of (Array.isArray(economia) ? economia : [])) {
+    if (!e || !Number.isSafeInteger(e.economia) || e.em < desde || e.em > agora) continue;
+    const id = e.id || PH.idEvento(e);
+    if (vistos.has(id)) continue;
+    vistos.add(id);
+    eventos.push({ ...e, id });
+  }
   return { total: eventos.reduce((s, e) => s + e.economia, 0), quantidade: eventos.length, eventos: eventos.slice(-20).reverse() };
 }
 
-module.exports = { avaliarCompra, resumo };
+/** Estorno idempotente de um evento de economia (pedido cancelado/devolvido): ajusta uma vez. */
+function estornar(economia = [], eventoId, em = Date.now()) {
+  const lista = Array.isArray(economia) ? economia : [];
+  const alvo = lista.find((e) => e && e.id === eventoId);
+  if (!alvo || alvo.estornoDe) return lista;
+  const id = 'estorno-' + eventoId;
+  if (lista.some((e) => e && e.id === id)) return lista;
+  return [...lista, { ...alvo, id, estornoDe: eventoId, em, economia: -alvo.economia }];
+}
+
+module.exports = { avaliarCompra, resumo, estornar };

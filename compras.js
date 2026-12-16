@@ -294,10 +294,11 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     try {
       const p = (atual.pedidos || []).find((i) => i.id === c.pedido);
       const r = p && p.registros.find((i) => i.id === c.registro);
-      const eventos = require('./compras-economia').avaliarCompra(p ? p.itens : [], r ? r.loja : null, atual.historicoPrecos || [], agora());
+      const eventos = require('./compras-economia').avaliarCompra(p ? p.itens : [], r ? r.loja : null, atual.historicoPrecos || [], agora(), String(c.registro || ''));
       if (!eventos.length) return;
       const est = dados();
-      salvar({ ...est, economia: [...(est.economia || []), ...eventos].slice(-500) });
+      const PH = require('./precos-historico');
+      salvar({ ...est, economia: eventos.reduce((acc, ev) => PH.registrar(acc, ev), est.economia || []).slice(-500) });
     } catch { /* economia é bônus: nunca derruba o recebimento */ }
   }
 
