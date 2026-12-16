@@ -190,4 +190,15 @@ function unirCarrinhos({ plano = {}, leituras = {} } = {}) {
   return { lojas, entreLojas };
 }
 
-module.exports = { etapaDe, alteracoesDe, unificar, eventos, unirCarrinhos, diasDeAtraso, TERMINOU };
+const NOME_LOJA = { amazon: 'Amazon', mercadoLivre: 'Mercado Livre', mercadolivre: 'Mercado Livre', shopee: 'Shopee', correios: 'Correios' };
+/**
+ * Como a compra aparece para o dono: produto, loja e data ("Fralda G na Shopee, 08/12"), nunca o
+ * número interno do pedido. Sem produto conhecido: "Compra na Shopee, 08/12".
+ */
+function rotuloEntrega(e) {
+  const loja = NOME_LOJA[e?.loja] || (e?.loja ? String(e.loja) : '');
+  const quando = Number.isFinite(e?.em) ? new Date(e.em).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }) : '';
+  return [(e?.nome || 'Compra') + (loja ? (loja === 'Mercado Livre' ? ' no ' : ' na ') + loja : ''), quando].filter(Boolean).join(', ');
+}
+
+module.exports = { rotuloEntrega, etapaDe, alteracoesDe, unificar, eventos, unirCarrinhos, diasDeAtraso, TERMINOU };

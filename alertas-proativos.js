@@ -80,7 +80,7 @@ function reembolsosParados(pedidos, agora = Date.now(), dias = 10) {
       if (!Number.isFinite(desde) || agora - desde < dias * DIA) continue;
       const parados = Math.floor((agora - desde) / DIA);
       saida.push({
-        icone: '💸', titulo: 'Reembolso ainda não apareceu: pedido ' + r.numero,
+        icone: '💸', titulo: 'Reembolso ainda não apareceu: ' + require('./compras-entregas').rotuloEntrega({ loja: r.loja, nome: (p.itens || []).map((i) => i.nome).filter(Boolean)[0] || '', em: r.em }),
         texto: `A devolução foi anotada há ${parados} dias e o reembolso não foi registrado. Confira o extrato e, se não chegou, fale com a loja.`,
         motivo: `devolução pendente há mais de ${dias} dias sem reembolso anotado`,
         dados: { loja: r.loja, pedido: r.numero, dias: parados },

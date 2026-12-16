@@ -228,22 +228,23 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     for (const p of d.precos.filter((x) => ['barato', 'alvo'].includes(x.tipo) && (x.origem === 'link' || Date.now() - x.resultado?.conferido < 86400000))) {
       o.push({ icone: '🏷️', titulo: `${p.tipo === 'alvo' ? 'Atingiu o preço-alvo' : 'Mais barato'}: ${p.nome}`, texto: p.texto, acoes: [p.link ? { rotulo: 'Abrir oferta', link: p.link } : { rotulo: 'Ver preços', aba: 'casa/precos' }] });
     }
+    const { rotuloEntrega } = require('./compras-entregas');
     const unificadas = require('./compras-entregas').unificar({ pedidos: estado.compras?.pedidos || [], encomendas: estado.extras?.encomendas || [], agora: Date.now() });
     for (const e of unificadas.entregas) {
       if (e.etapa === 'entregue' && !e.confirmado && e.leituraAtual) {
-        o.push({ icone: '📦', titulo: 'A loja informou a entrega · ' + e.numero,
+        o.push({ icone: '📦', titulo: 'A loja informou a entrega · ' + rotuloEntrega(e),
           texto: 'Confira o recebimento antes de atualizar o estoque.',
           acoes: [{ rotulo: 'Abrir pedido', aba: 'casa', destino: 'casa/carrinho/' + e.pedido }] });
         continue;
       }
       if (e.pagamento === 'recusado' && e.leituraAtual) {
-        o.push({ icone: '🟠', titulo: 'Pagamento recusado · ' + e.numero,
+        o.push({ icone: '🟠', titulo: 'Pagamento recusado · ' + rotuloEntrega(e),
           texto: 'A loja informou problema no pagamento. Confira o pedido.',
           acoes: [{ rotulo: 'Abrir pedido', aba: 'casa', destino: 'casa/carrinho/' + e.pedido }] });
         continue;
       }
       if (!['pago', 'separando', 'enviado'].includes(e.etapa) || !e.atrasoDias) continue;
-      o.push({ icone: '📦', titulo: 'Entrega atrasada · ' + e.numero + ' (' + e.atrasoDias + (e.atrasoDias === 1 ? ' dia' : ' dias') + ')',
+      o.push({ icone: '📦', titulo: 'Entrega atrasada · ' + rotuloEntrega(e) + ' (' + e.atrasoDias + (e.atrasoDias === 1 ? ' dia' : ' dias') + ')',
         texto: 'O prazo informado era ' + (e.prazo ? e.prazo.split('-').reverse().join('/') : 'sem data') + '. Confira o pedido na loja.',
         acoes: [{ rotulo: 'Abrir pedido', aba: 'casa', destino: 'casa/carrinho/' + e.pedido }] });
     }

@@ -118,3 +118,11 @@ test('Casa: apelido da loja aparece nos gastos e na Economia sem mudar o que foi
   assert.equal(r.eventos[0].loja, 'Mercado perto de casa');
   assert.equal(estado.compras.economia[0].loja, loja);
 });
+test('Casa: compra aparece com produto, loja e data, sem o número interno do pedido', () => {
+  const { rotuloEntrega, unificar } = require('./compras-entregas');
+  const em = Date.parse('2026-12-08T15:00:00-03:00');
+  const { entregas } = unificar({ pedidos: [{ id: 'db188a2cb0', itens: [{ nome: 'Fralda G' }], registros: [{ id: 'r1', loja: 'shopee', numero: '261209D35P4D20', situacao: 'anotado', em }] }] });
+  assert.equal(rotuloEntrega(entregas[0]), 'Fralda G na Shopee, 08/12');
+  assert.equal(rotuloEntrega({ loja: 'mercadoLivre', em }), 'Compra no Mercado Livre, 08/12');
+  assert.doesNotMatch(rotuloEntrega(entregas[0]), /261209|db188/);
+});
