@@ -2587,7 +2587,7 @@ async function iniciarSlack() {
       base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista: () => (melhorias ? melhorias.lista() : []),
       aoMelhoria: (acao, id, texto) => (melhorias ? melhorias.peloPainel(acao, id, texto) : null),
       aoReiniciar: () => { log('Reinício pedido no painel'); return reiniciarSeguro('pedido no painel', (t) => agente.avisarNoGrupo(t)); },
-      casa: require('./painel-casa').criarPainelCasa({ precosDaLista: () => (precosEstoque ? precosEstoque.painel() : []), conversaBalcao: () => (agente && agente.conversaBalcao ? agente.conversaBalcao : null), 
+      casa: require('./painel-casa').criarPainelCasa({ precosDaLista: () => (precosEstoque ? precosEstoque.painel() : []), aCaminho: () => (compras ? compras.itensACaminho() : []), conversaBalcao: () => (agente && agente.conversaBalcao ? agente.conversaBalcao : null), 
         estado, salvarEstado, extras, mercado, contas, banco, financas, busca,
         mostrarGastosParecidos: () => opcaoChat('gastosParecidos'),
         mostrarAlertasProativos: () => opcaoChat('alertasProativos'),
