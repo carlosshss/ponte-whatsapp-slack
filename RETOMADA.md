@@ -35,6 +35,7 @@
 | R27 | Casa integrada ao assistente do balcão (ferramentas, referências, monitoramento único) | Concluída | (ver git log) |
 | R28 | Interface completa da aba Casa (lotes, orçamento, economia, recorrência) | Concluída | (ver git log) |
 | R29 | Automação confiável (rotinas, eventos, digest, métricas) | Concluída | (ver git log) |
+| R30 | Consolidação e homologação final (matriz, auditoria, relatório) | Concluída | (ver git log) |
 
 ## R9 — o que foi entregue (16/12/2026)
 
@@ -262,6 +263,20 @@ marcos R27 e R30 (a do R22 foi disparada em ~/suite-r22.log).
   idempotente + recebimento pelo estoque-ledger); digest no outbox simulado com agrupamento,
   pausa e sem reenvio; cache reduz chamadas repetidas e as métricas mostram antes/depois.
 
+## R30 — o que foi entregue (16/12/2026)
+
+- Auditoria do diff da fase (12 arquivos, +2.116/−46 desde a R25): sintaxe conferida em todos os
+  módulos novos, rota morta de acompanhamento removida do casa-assistente.js, duplicação menor
+  de helpers de data registrada (hojeSP/mesAtual em módulos distintos — decisão de não tocar
+  util.js compartilhado nesta fase).
+- Relatório final com o modelo do roteiro em tarefas/T-0235-relatorio-final.md: tabela de
+  rodadas x fila x situação no S20 (Git x produção), implementado por rodada, evidências,
+  aceites por rodada, MATRIZ DE TESTES (caso, entradas, fonte, esperado, observado, evidência,
+  estado, pendência — cobrindo positivo, erro, dados antigos, ausência, reinício e repetição),
+  módulos homologados x não homologados com causa/próxima ação/prioridade e o plano da R31.
+- Regressão ampla do marco R30: 762 testes, 0 falhas em 4 fatias (~/suite-r30.log).
+- Conferência visual da R28: 342 telas (390/768/1440 px, claro/escuro) com 0 problema.
+
 ## Comandos para retomar
 
     ssh s20
@@ -296,6 +311,8 @@ marcos R27 e R30 (a do R22 foi disparada em ~/suite-r22.log).
 
 ## Testes realizados
 
+- 66/66 teste-casa.js (fase R26–R30 acrescentou 18) — 16/12/2026.
+- Regressão ampla marco R30: 762 testes, 0 falhas (4 fatias, ~/suite-r30.log) — 16/12/2026.
 - 66/66 teste-casa.js (62 pré-existentes + 4 da R29) — 16/12/2026.
 - 62/62 teste-casa.js (58 pré-existentes + 4 da R28) — 16/12/2026.
 - 58/58 teste-casa.js (53 pré-existentes + 5 da R27) — 16/12/2026.

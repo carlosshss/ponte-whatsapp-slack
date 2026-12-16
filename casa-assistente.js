@@ -232,7 +232,6 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
       }
       return precosEstoque && precosEstoque.textoLocal ? precosEstoque.textoLocal() : 'Ainda não tenho ofertas dos mercados para comparar.';
     }
-    if (/^(?:acompanh[ae]|acompanhar|vigia|vigiar|monitora|monitorar) (?:o |a )?preco(?: d[eoa])? ([a-z0-9 ]{2,40})$/.test(s)) return acompanharPreco((s.match(/preco(?: d[eoa])? ([a-z0-9 ]{2,40})$/) || [])[1] || '');
     if (/^quanto tempo (?:minha |meu |o |a )?([a-z0-9 ]{2,40}) vai durar$/.test(s)) {
       const termo = (s.match(/^quanto tempo (?:minha |meu |o |a )?([a-z0-9 ]{2,40}) vai durar$/) || [])[1];
       return compras && compras.comando ? compras.comando('quanto tempo ' + termo + ' vai durar') : 'Ainda não tenho histórico de consumo para estimar.';
