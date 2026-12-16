@@ -404,3 +404,18 @@ test('pedido de preço pelos apps não pega frases que são de outros comandos',
     assert.equal(casa.comando(frase), null, frase);
   assert.match(await casa.comando('procura café 500g'), /café 500g/);
 });
+
+test('preço buscado pelos preços do estoque é guardado uma vez só', async () => {
+  const estado = {}, item = { nome: 'Café 500g', estado: 'acabou' };
+  let gravacoes = 0, casa = null;
+  const pe = require('./precos-estoque').criarPrecosEstoque({ estado, listar: () => [item],
+    buscarNosApps: (i) => casa.buscarItem(i, { registrar: false }) });
+  const contado = { ...pe, registrar: (...a) => { gravacoes++; return pe.registrar(...a); } };
+  casa = criarAppsCasa({ estado, precos: () => contado, apps: { buscarNaLoja: async (loja) => (loja === 'shopee'
+    ? { loja, produtos: [{ loja, produto: 'Café 500g', preco: 19.9, frete: null }] } : semProdutos(loja)) } });
+  await pe.atualizarAgora();
+  assert.equal(gravacoes, 0);
+  assert.equal(pe.painel()[0].historico.length, 1);
+  await casa.buscarItem(item);
+  assert.equal(gravacoes, 1);
+});

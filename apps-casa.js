@@ -269,7 +269,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       return { ...r, achados };
     } });
   }
-  function jobItem(item, lojas, dono, lote) {
+  function jobItem(item, lojas, dono, lote, { registrar = true } = {}) {
     const nomeComMedida = item.qtd && item.un && !M.lerMedida(item.nome).base && !/^un$/i.test(item.un) ? item.nome + ' ' + item.qtd + ' ' + item.un : item.nome;
     const termo = [nomeComMedida, item.marca && !chaveProduto(item.nome).includes(chaveProduto(item.marca)) ? item.marca : ''].filter(Boolean).join(' ');
     return pedir({ chave: `item:${chaveProduto(termo)}:${lojas.join('+')}`, dono, rotulo: `Procurando ${item.nome} nos apps…`, rodar: async () => {
@@ -288,7 +288,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       const falharam = respostas.filter((r) => r.codigo && r.codigo !== 'semProduto').map((r) => r.codigo === 'celular' ? L.NOMES[r.loja].nome + ': ' + L.fraseDoMotivo(r.loja, 'celular') : (r.motivo || L.fraseDoMotivo(r.loja, r.codigo)));
       const resultado = { termo: item.nome, melhor, falharam, responderam: respostas.filter((r) => !r.codigo || r.codigo === 'semProduto').length };
       resultado.achados = avaliar(produtos);
-      if (lojas.length === LOJAS.length) precos()?.registrar?.(item, resultado);
+      if (registrar && lojas.length === LOJAS.length) precos()?.registrar?.(item, resultado);
       salvarEstado();
       return resultado;
     } });
@@ -357,8 +357,9 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     return { ok: true, mensagem: ocupado ? 'Na fila. Começo assim que terminar a leitura de agora.' : 'Começando a leitura dos apps.', fim: lote.fim };
   }
 
-  function buscarItem(item, { dono = true } = {}) {
-    return jobItem(item, LOJAS, dono, { id: 'item:' + agora() }).promessa;
+  /** registrar: false quando quem pediu (preços do estoque) já guarda o resultado; assim ele não entra duas vezes. */
+  function buscarItem(item, { dono = true, registrar = true } = {}) {
+    return jobItem(item, LOJAS, dono, { id: 'item:' + agora() }, { registrar }).promessa;
   }
 
   /** Procura termos nos três apps de loja e devolve o texto da resposta. Sempre na frente do automático. */
