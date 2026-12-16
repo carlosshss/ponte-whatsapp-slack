@@ -1467,19 +1467,21 @@ function criarAgente(d) {
     const estoqueAtual = () => (typeof d.listaEstoque === 'function' ? d.listaEstoque() : []);
     const pn = u.normalizarOpcao(pedido).replace(/[?!.]+$/, '').trim();
     const fala = async (texto) => { const r = await responder(texto); if (respostaAceita(r)) { conversaDoPedido.registrar('dono', pedido); conversaDoPedido.registrar('ponte', texto); } else conversaDoPedido.registrarFalhaEntrega(texto, 'entrega não confirmada'); return r; };
-    const estadoLegivel = (x) => ({ ativo: 'ativo', pausado: 'pausado', indisponivel: 'fonte fora do ar' + (x.motivo ? ` (${x.motivo})` : ''), 'com erro': 'com erro' })[x.estado] || x.estado;
+    const estadoLegivel = (x) => ({ ativo: 'ativo', pausado: 'pausado', indisponivel: 'fonte fora do ar' + (x.motivo ? ` (${x.motivo})` : ''), 'com erro': 'com erro', pendente: 'ainda não ativo: a primeira leitura falhou' + (x.motivo ? ` (${x.motivo})` : ''), sem_fonte: 'sem fonte: ' + (x.motivo || 'integração desligada') })[x.estado] || x.estado;
     const quandoBR = (em) => (em ? new Date(em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'ainda não');
     if (prog && /^(?:acompanhamentos|o que (?:voce )?(?:esta|ta) acompanhando(?: para mim| pra mim)?|o que (?:esta|ta) (?:sendo acompanhado|em acompanhamento)|quais acompanhamentos|lista (?:os )?acompanhamentos)$/.test(pn)) {
       tarefa.iniciarEntrega();
       const l = prog.listar();
+      if (l.length === 1 && prog.mencionar) prog.mencionar(l[0].id); // "para de acompanhar ele" depois da lista de um só
       await fala(l.length ? `Estou acompanhando ${l.length === 1 ? 'uma coisa' : l.length + ' coisas'}:\n` + l.map((x) => `• *${x.assunto}* — ${estadoLegivel(x)}; última verificação: ${quandoBR(x.ultimaVerificacao && x.ultimaVerificacao.em)}${x.novidade ? `; última novidade: ${x.novidade}` : ''}${x.temVerificador ? '' : ' ⚠️ sem verificação automática'}`).join('\n') : 'No momento não estou acompanhando nada para você.');
       return;
     }
+    // R31: "para de acompanhar ele", "pausa isso", "para de acompanhar" (sozinho) apontam o último citado
     const pausa = prog && pn.match(/^(?:pausa|suspende|segura)\s+(?:o\s+)?(?:acompanhamento\s+)?(?:d[oa]s?\s+)?(.{2,80})$/);
     if (pausa) { tarefa.iniciarAcao(); const a = prog.pausar(pausa[1]); await fala(a ? `Pausei ${a.assunto}. É só pedir para retomar.` : 'Não achei esse acompanhamento.'); return; }
     const retoma = prog && pn.match(/^(?:retoma|volta a acompanhar|reativa)\s+(?:o\s+)?(?:acompanhamento\s+)?(?:d[oa]s?\s+)?(.{2,80})$/);
     if (retoma) { tarefa.iniciarAcao(); const a = prog.retomar(retoma[1]); await fala(a ? `Voltei a acompanhar ${a.assunto}.` : 'Não achei esse acompanhamento.'); return; }
-    const pararAcom = prog && pn.match(/^(?:para de acompanhar|nao precisa mais acompanhar|encerra(?:r)? (?:o )?acompanhamento(?: d[oa]s?)?|para de me avisar(?: d[oa]s?| sobre)?|cancela (?:o )?acompanhamento(?: d[oa]s?)?)\s+(.{2,120})$/);
+    const pararAcom = prog && (pn.match(/^(?:para de acompanhar|nao precisa mais acompanhar|encerra(?:r)? (?:o )?acompanhamento(?: d[oa]s?)?|para de me avisar(?: d[oa]s?| sobre)?|cancela (?:o )?acompanhamento(?: d[oa]s?)?)\s+(.{2,120})$/) || (pn.match(/^(?:para de acompanhar|nao precisa mais acompanhar|cancela (?:o )?acompanhamento|para de me avisar)$/) && [pn, '']));
     if (pararAcom) {
       tarefa.iniciarAcao();
       const a = prog.encerrar(pararAcom[1]);
@@ -1512,7 +1514,9 @@ function criarAgente(d) {
       const S2 = require('./sintese-avisos');
       await fala(S2.cortesia(teste.ok
         ? base + (teste.valor != null ? ` Hoje está em R$ ${teste.valor.toFixed(2).replace('.', ',')}.` : '')
-        : `Registrei o acompanhamento de ${interp.entidade.nome}, mas agora não consigo verificar: ${teste.motivo}. Vou tentando sozinho e te aviso quando conseguir.`, pedido));
+        : teste.estado === 'sem_fonte'
+          ? `Ainda *não ativei* o acompanhamento de ${interp.entidade.nome}: ${teste.motivo}. Deixei guardado como pendente; ele ativa sozinho quando a integração voltar, e eu te aviso.`
+          : `Ainda *não está ativo*: não consegui ler ${interp.entidade.nome} agora (${teste.motivo}). Fica pendente; tento de novo sozinho e te aviso quando ativar.`, pedido));
       return;
     }
     const canalPreferencias = String(canal).startsWith('meu:') ? 'grupo' : 'avisos';
