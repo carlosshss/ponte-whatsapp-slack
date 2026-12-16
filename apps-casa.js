@@ -83,6 +83,20 @@ function lerHorarios(texto) {
   return [...new Set(saida)].sort();
 }
 
+// "procura o e-mail do banco", "pesquisa 3", "quanto está o dólar", "procura contato do João",
+// "pesquisa café nas 3 lojas": nada disso é pedido de preço pelos apps; fica com os outros comandos.
+const NAO_PRODUTO = new RegExp([
+  '^\\d+\\b', '^(?:o que|como|quem|onde|quando|por ?que|qual|se|sobre)\\b',
+  '\\b(?:e-?mails?|contatos?|mensage(?:m|ns)|arquivos?|conversas?|fotos?|videos?|noticias?|telefones?|enderecos?|horarios?|agendas?|lembretes?|pesquisas?)\\b',
+  '\\b(?:dolar|euro|bitcoin|cotacao|tempo|clima|previsao|temperatura|chuva|transito|placar)\\b',
+  '\\b(?:google|internet|web|site|youtube)\\b',
+  '\\b(?:amazon|mercado livre|shopee|lojas?|ao vivo|mais barat[oa]s?|mais em conta|menor preco)\\b',
+].join('|'));
+function pareceProduto(termo) {
+  const t = String(termo || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/^(?:o|a|os|as|um|uma|pelo|pela|por)\s+/, '').trim();
+  return t.length >= 2 && t.split(/\s+/).length <= 8 && !NAO_PRODUTO.test(t);
+}
+
 function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos = () => null, listar = () => [], interesses = () => [], compras = () => [], avisar = async () => false, tetoDoDia = () => 3, log = () => {}, agora = Date.now }) {
   const A = (estado.appsLojas = estado.appsLojas || {});
   for (const k of ['apps', 'horarios', 'feitos', 'historico', 'avisados', 'promocoes']) A[k] = A[k] || {};
@@ -374,7 +388,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       return nomes.length ? procurar(nomes) : 'Não há itens para repor na lista.';
     }
     const pedido = original.match(/^(?:procur[ae]|pesquis[ae]|quanto est[aá]|acha promo[cç][aã]o d[eo])\s+(.+)$/i);
-    return pedido ? procurar([pedido[1]]) : null;
+    return pedido && pareceProduto(pedido[1]) ? procurar([pedido[1]]) : null;
   }
 
   function horarios() {
@@ -434,4 +448,4 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
   return { atualizar, procurar, buscarItem, comando, tique, painel, problemas, configurar, horarios, itens, avaliar, avisarAchados, ocioso: () => !atual && !fila.length };
 }
 
-module.exports = { criarAppsCasa, casaProduto, melhorPara, lerHorarios, linhaDoMelhor, PADRAO };
+module.exports = { criarAppsCasa, pareceProduto, casaProduto, melhorPara, lerHorarios, linhaDoMelhor, PADRAO };

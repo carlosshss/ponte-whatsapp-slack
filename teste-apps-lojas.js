@@ -393,3 +393,14 @@ test('horário automático e pedido manual compartilham achados sem perder o avi
   assert.equal(enviados.length, 1);
   assert.equal(casa.ocioso(), true);
 });
+
+test('pedido de preço pelos apps não pega frases que são de outros comandos', async () => {
+  const { pareceProduto } = require('./apps-casa');
+  for (const t of ['café 500g', 'o sabão em pó', 'fralda G', 'Detergente Ypê 500 ml', 'jogo de panelas', 'tempero alho']) assert.equal(pareceProduto(t), true, t);
+  for (const t of ['o dólar', 'o e-mail do banco', 'contato do João', '3', 'sobre vacinas', 'café nas 3 lojas', 'café na amazon',
+    'ao vivo café', 'o tempo amanhã', 'no google receita de bolo', 'a pesquisa 2']) assert.equal(pareceProduto(t), false, t);
+  const casa = criarAppsCasa({ estado: {}, apps: { buscarNaLoja: async (loja) => semProdutos(loja) } });
+  for (const frase of ['quanto está o dólar?', 'procura o e-mail do banco', 'pesquisa 3', 'procura contato do João', 'pesquisa café nas 3 lojas'])
+    assert.equal(casa.comando(frase), null, frase);
+  assert.match(await casa.comando('procura café 500g'), /café 500g/);
+});
