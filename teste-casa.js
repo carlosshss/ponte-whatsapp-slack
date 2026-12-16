@@ -162,6 +162,20 @@ test('Casa R5: oferta traz preço por unidade e só casa com o item equivalente'
   assert.deepEqual(achou.itens, ['arroz 5kg'], 'só o item do mesmo produto; arroz integral não rouba a oferta');
 });
 
+test('Casa R6: no mercado local o pacote maior só ganha se sair mais barato por unidade', () => {
+  const { criarPrecosEstoque } = require('./precos-estoque');
+  const estado = { ofertasMercado: { hist: [
+    { loja: 'Fort Atacadista', produto: 'Arroz Tio João 1 kg', preco: 6.5, quando: Date.now(), grupo: 'link' },
+    { loja: 'Fort Atacadista', produto: 'Arroz Tio João 5 kg', preco: 30, quando: Date.now(), grupo: 'link' },
+    { loja: 'Catarinão', produto: 'Arroz Tio João 5 kg', preco: 26, quando: Date.now(), grupo: 'link' },
+  ] } };
+  const P = criarPrecosEstoque({ estado, salvarEstado() {}, listar: () => [{ nome: 'arroz 5kg', estado: 'acabou' }], buscar: async () => null });
+  const t = P.textoLocal();
+  assert.match(t, /Catarinão/, 'o de 5 kg por R$ 26 (5,20/kg) vence o de 30 (6,00/kg) e o de 1 kg (6,50/kg)');
+  assert.match(t, /R\$ 5,20\/kg/, 'mostra o preço por unidade');
+  assert.doesNotMatch(t, /Vale dividir/, 'não tem o que dividir: só um item');
+});
+
 test('Casa R2: "usei arroz integral 5kg" não cai no item errado e a marca conta como palavra', async () => {
   const estado = { extras: { estoque: {}, encomendas: [] } };
   const extras = criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => 'avisos' });
