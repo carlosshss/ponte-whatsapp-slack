@@ -9141,4 +9141,5 @@ require('./teste-r30-complexos');
 require('./teste-r31-acompanhamentos');
 require('./teste-r32-casa-painel');
 require('./teste-r33-whatsapp');
+require('./teste-r34-desempenho');
 require('./teste-t0268');

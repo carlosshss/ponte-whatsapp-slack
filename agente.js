@@ -409,7 +409,7 @@ function criarAgente(d) {
     try {
       const em = Date.now();
       const c = (estado.assistenteConsultas = Array.isArray(estado.assistenteConsultas) ? estado.assistenteConsultas : []);
-      c.push({ em, contratos: require('./contratos-fontes').VERSAO, tipo: plano.tipo, fontes: plano.fontes || [], periodo: plano.periodo ? plano.periodo.rotulo : null, via: plano.via, filtros: Object.keys(plano.filtros || {}), ms,
+      c.push({ em, contratos: require('./contratos-fontes').VERSAO, tipo: plano.tipo, fontes: plano.fontes || [], periodo: plano.periodo ? plano.periodo.rotulo : null, via: plano.via, filtros: Object.keys(plano.filtros || {}), ms, doCache: !!plano.doCache,
         estados: Object.fromEntries(Object.entries(estados).map(([n, e]) => [n, e.estado])) });
       while (c.length > 30) c.shift();
       const sf = (estado.assistenteSaudeFontes = estado.assistenteSaudeFontes && typeof estado.assistenteSaudeFontes === 'object' ? estado.assistenteSaudeFontes : {});
@@ -1288,6 +1288,7 @@ function criarAgente(d) {
     // R25: teto de custo do dia (US$, opcional): acima dele as rotas usam só o modelo econômico
     custoDoDia: d.custoDoDia || IO.criarLeitorDeCusto(require('node:path').join(__dirname, 'registros', 'uso.jsonl')),
     tetoCustoDia: () => Number((estado.assistenteCfg || {}).tetoCustoDiaUsd ?? cfg.tetoCustoDiaUsd) || 0 });
+  const cacheConsultas = require('./cache-consultas').criarCacheConsultas();
   const modelosDoBalcao = () => {
     const ac = estado.assistenteCfg || {};
     return { economico: ac.modeloEconomico || cfg.modeloEconomico || null, avancado: ac.modeloAvancado || cfg.agenteModeloPedido || null, padrao: cfg.agenteModelo || null, forte: FORTE() };
@@ -1303,17 +1304,24 @@ function criarAgente(d) {
     if (origemCanal) orcamentoIa.registrar(origemCanal);
     if (r.economia) log(`agente: custo do dia US$ ${r.custo} passou do teto US$ ${r.teto}; rota ${rota} no modelo econômico`);
     let erro = null;
+    const IO = require('./ia-orcamento');
+    const chamada = rota + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const modelos = modelosDoBalcao();
+    const nivelDe = (m) => IO.NIVEL[Object.keys(modelos).find((k) => modelos[k] && modelos[k] === m) || 'padrao'];
     for (const [i, m] of r.modelos.entries()) {
       if (sinal && sinal.aborted) throw sinal.reason || new Error('cancelado');
       const t0 = Date.now();
       try {
-        const resp = await claude(entrada, sistema, m || undefined, { sinal, origem });
+        // R34: prazo por rota; passou dele, a tentativa falha e o próximo modelo assume
+        const resp = await claude(entrada, sistema, m || undefined, { sinal, origem, timeoutMs: IO.TIMEOUT_ROTA[rota] });
         orcamentoIa.sucesso(m, rota, Date.now() - t0);
+        orcamentoIa.tentativa({ chamada, rota, modelo: m, nivel: nivelDe(m), ordem: i + 1, ok: true, final: true, ms: Date.now() - t0 });
         if (i > 0) { orcamentoIa.usouFallback(m); log(`agente: rota ${rota} respondida pelo reserva ${m || 'padrão'} (${r.modelos[0] || 'padrão'} falhou)`); }
         return resp;
       } catch (e) {
         if (sinal && sinal.aborted) throw e;
         orcamentoIa.falha(m, rota, e);
+        orcamentoIa.tentativa({ chamada, rota, modelo: m, nivel: nivelDe(m), ordem: i + 1, ok: false, final: !!(e && e.limiteUso) || i === r.modelos.length - 1, ms: Date.now() - t0, motivo: e && e.message });
         if (e && e.limiteUso) throw e; // limite da conta vale para todos os modelos: a reserva externa (rascunho) cuida
         log(`! agente: rota ${rota}: ${m || 'padrão'} falhou: ${String(e.message || e).slice(0, 80)}`);
         erro = e;
@@ -1661,7 +1669,9 @@ function criarAgente(d) {
     if (ehPedidoFinanceiroCurto && typeof d.situacaoFinanceira === 'function') {
       // R20: pergunta direta de saldo livre → cálculo determinístico do painel, sem IA
       tarefa.iniciarAcao(); tarefa.iniciarEntrega();
+      const tLocal = Date.now();
       const sF = d.situacaoFinanceira();
+      orcamentoIa.registrarLatencia('local', Date.now() - tLocal); // R34: nível local (sem IA)
       const FA = require('./financeiro-assistente');
       const texto = /\bem conta(?: corrente)?\b/i.test(pedido) && Number.isFinite(sF.disponivel?.emConta)
         ? 'Saldo em conta corrente, sem reservas: ' + FA.brl(sF.disponivel.emConta) + '.'
@@ -1683,9 +1693,19 @@ function criarAgente(d) {
         await responder('Não tenho outra página dessa consulta de e-mails. Peça uma nova busca para atualizar.');
         return { situacao: 'encerrado' };
       }
-      const consulta = await S.consultarFontes(alvo, plano.atualizar ? 130000 : 20000, { periodo: plano.periodo || null, atualizar: !!plano.atualizar, filtros: plano.filtros || {}, ordenacao: plano.ordenacao || null, pagina: plano.pagina, sinal: tarefa.sinal });
+      // R34: leitura repetida logo em seguida (mesma conversa, fontes, período e filtros) vem do cache
+      // curto; "atualiza"/"agora" apaga o cache desta conversa e relê tudo.
+      const opcoesLeitura = { periodo: plano.periodo || null, atualizar: !!plano.atualizar, filtros: plano.filtros || {}, ordenacao: plano.ordenacao || null, pagina: plano.pagina };
+      const kCache = cacheConsultas.chave(canal, Object.keys(alvo), opcoesLeitura);
+      if (plano.atualizar) cacheConsultas.invalidar(canal);
+      let consulta = plano.atualizar ? null : cacheConsultas.obter(kCache);
+      if (!consulta) {
+        consulta = await S.consultarFontes(alvo, plano.atualizar ? 130000 : 20000, { ...opcoesLeitura, sinal: tarefa.sinal });
+        cacheConsultas.guardar(kCache, consulta);
+      }
+      orcamentoIa.registrarLatencia(consulta.doCache ? 'fontes:cache' : 'fontes', Date.now() - tAn);
       tarefa.registrar('fontes', consulta.estados || {});
-      registrarConsultaCentral(plano, consulta.estados || {}, Date.now() - tAn);
+      registrarConsultaCentral(Object.assign({}, plano, { doCache: !!consulta.doCache }), consulta.estados || {}, Date.now() - tAn);
       const refC = plano.herdado || COMPLEMENTO_REF.test(pedido) ? conversaDoPedido.referencia(pedido) : null;
       if (refC?.tipo === 'ordinal' && !refC.n && refC.motivo) {
         tarefa.iniciarEntrega();

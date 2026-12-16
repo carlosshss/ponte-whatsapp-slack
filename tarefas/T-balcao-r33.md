@@ -1,4 +1,4 @@
-# T-0270 — Balcão R33: experiência no WhatsApp, voz e formatação
+# T-balcao-r33 — Balcão R33: experiência no WhatsApp, voz e formatação
 
 Roteiro do dono R27–R36, rodada R33.
 

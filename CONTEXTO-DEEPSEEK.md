@@ -633,8 +633,11 @@ Limitações que continuam:
 - **R33 (WhatsApp, voz e formatação)**: no máximo um aviso ⏳ por pedido, só após 3 s de silêncio
   (`pedidos-diretos.avisoEspera`); `renderWhatsapp` desmonta qualquer tabela e normaliza a marcação;
   `transcricao.normalizarTranscricao` faz a fala chegar ao planejador igual ao texto e descarta
-  alucinações do ASR. Ver `tarefas/T-0270.md`.
+  alucinações do ASR. Ver `tarefas/T-balcao-r33.md`.
+- **R34 (desempenho e resiliência)**: métrica por tentativa (`ia-orcamento.tentativa`), níveis
+  local/rápido/capaz, prazo por rota, disjuntor de 3 falhas seguidas e cache de 90 s das leituras
+  (`cache-consultas.js`, apagado por "atualiza"). Ver `tarefas/T-balcao-r34.md`.
 
-Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`, `teste-r26-matriz.js`, `teste-r27-regressoes.js`, `teste-r28-memoria.js`, `teste-r29-financas.js`, `teste-r30-complexos.js`, `teste-r31-acompanhamentos.js`, `teste-r32-casa-painel.js`, `teste-r33-whatsapp.js`.
+Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`, `teste-r26-matriz.js`, `teste-r27-regressoes.js`, `teste-r28-memoria.js`, `teste-r29-financas.js`, `teste-r30-complexos.js`, `teste-r31-acompanhamentos.js`, `teste-r32-casa-painel.js`, `teste-r33-whatsapp.js`, `teste-r34-desempenho.js`.
 Fora do Termux, rode a suíte com `TZ=America/Sao_Paulo` (os testes antigos da proatividade usam o
 horário local).
