@@ -14,6 +14,10 @@ const LOJAS_APP = {
   shopee: { pacote: 'com.shopee.br', nome: 'Shopee', busca: /^search_bar|pre_search_label|busca/i },
   mercadoLivre: { pacote: 'com.mercadolibre', nome: 'Mercado Livre', busca: /search|busca/i },
   amazon: { pacote: 'com.amazon.mShop.android.shopping', nome: 'Amazon', busca: /search|busca/i },
+  // Mercados locais pelos apps oficiais (pedido do dono, 16/12): encarte/jornal + ofertas exclusivas do app.
+  brasilAtacadista: { pacote: 'com.valedesconto.clubebrasilatacadista', nome: 'Brasil Atacadista', mercado: true },
+  fort: { pacote: 'br.com.clubemaiscomperfort', nome: 'Fort (Clube Mais)', mercado: true, lojaInicial: 'Rio do Sul' },
+  catarinao: { pacote: 'br.com.sysmo.b2c.nardelli', nome: 'Catarinão', mercado: true },
 };
 const RE_PRECO = /^R\$\s*(\d{1,3}(?:\.\d{3})*|\d+),\d{2}$/;
 const FALAR_LOGIN = /entrar|fazer login|continuar com|acessar minha conta|e-?mail,?\s*(telefone|senha)/i;
@@ -68,6 +72,30 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     const tela = await capturarTela();
     const bloqueada = tela.some((n) => /toque para|deslize|digite a senha|padr[ãa]o|PIN|bateria em \d+ por cento/i.test(n.texto || n.desc || ''));
     return { desbloqueado: !bloqueada };
+  }
+  /** Ofertas de mercado no app (encarte/jornal + exclusivas): abre, trata a primeira tela e rola a lista. */
+  async function ofertasDoApp(loja) {
+    const l = LOJAS_APP[loja];
+    if (!l || !l.mercado) throw new Error('não é app de mercado: ' + loja);
+    await despertar();
+    await sh(`monkey -p ${l.pacote} -c android.intent.category.LAUNCHER 1`);
+    await esperar(11000);
+    let tela = await capturarTela();
+    if (loja === 'fort') {
+      // Abertura do zero (pedido do dono): clica na logo e escolhe a primeira loja (Rio do Sul).
+      const logo = tela.find((n) => /fort|clube mais|selecione sua loja/i.test((n.desc || '') + (n.texto || '')));
+      if (logo && logo.x != null) { await tocar(logo.x, logo.y); await esperar(6000); tela = await capturarTela(); }
+      const loja1 = tela.find((n) => /rio do sul/i.test((n.desc || '') + (n.texto || '')));
+      if (loja1 && loja1.x != null) { await tocar(loja1.x, loja1.y); await esperar(8000); tela = await capturarTela(); }
+    }
+    const { ofertasDaTela } = require('../apps-ofertas');
+    let ofertas = ofertasDaTela(tela);
+    for (let i = 0; i < 2; i++) {
+      await sh('input swipe 540 1500 540 700 450'); await esperar(4500);
+      tela = await capturarTela(); ofertas = ofertas.concat(ofertasDaTela(tela));
+    }
+    const vistas = new Set();
+    return { loja, ofertas: ofertas.filter((o) => { const k = o.produto + '|' + o.preco; if (vistas.has(k)) return false; vistas.add(k); return true; }) };
   }
   /** Uma busca no app: toca na barra, digita e confirma. Devolve os produtos que aparecem na tela. */
   async function pesquisar(loja, termo) {
@@ -151,6 +179,6 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     }
     return itens.slice(0, 20);
   }
-  return { disponivel, capturarTela, despertar, abrirApp, pesquisar, pedidos, produtosDaTela, itensDeEntrega, exigeLogin, tocar, digitar, sh, agora };
+  return { disponivel, capturarTela, despertar, abrirApp, ofertasDoApp, pesquisar, pedidos, produtosDaTela, itensDeEntrega, exigeLogin, tocar, digitar, sh, agora };
 }
 module.exports = { criarAppsCelular, LOJAS_APP };
