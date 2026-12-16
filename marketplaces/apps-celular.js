@@ -1,139 +1,245 @@
 'use strict';
 /**
- * Controle dos apps de loja INSTALADOS no celular, pelo ADB do próprio S20 (127.0.0.1:5555).
- * - Leitura de tela: `uiautomator dump` (texto + content-desc + bounds) — sem navegador e sem PC.
- * - Toques e digitação: `input tap/swipe/text`.
- * - NUNCA digita senha, NUNCA confirma compra/pagamento. Login é feito pelo dono.
- * Pedido do dono (16/12/2026): Shopee e Mercado Livre pelos apps; tela do PC não fica aberta.
+ * Leitura dos apps de mercado e de loja INSTALADOS no celular, pelo ADB do próprio S20.
+ * O que este módulo faz: abre o app, rola, lê o texto da tela e, nas lojas, abre a busca por link.
+ * O que ele nunca faz: login, senha, carrinho, compra ou pagamento. Os únicos toques são os de
+ * chegar às ofertas do mercado (escolher a loja do Fort e a aba de ofertas), e só com o app
+ * em primeiro plano. A tela fica acesa no brilho mínimo durante a leitura e é apagada no fim.
  */
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const execFileP = promisify(execFile);
+const L = require('./apps-leitores');
 
 const LOJAS_APP = {
-  shopee: { pacote: 'com.shopee.br', nome: 'Shopee', busca: /^search_bar|pre_search_label|busca/i },
-  mercadoLivre: { pacote: 'com.mercadolibre', nome: 'Mercado Livre', busca: /search|busca/i },
-  amazon: { pacote: 'com.amazon.mShop.android.shopping', nome: 'Amazon', busca: /search|busca/i },
-  // Mercados locais pelos apps oficiais (pedido do dono, 16/12): encarte/jornal + ofertas exclusivas do app.
+  shopee: { pacote: 'com.shopee.br', nome: 'Shopee', busca: (q) => `https://shopee.com.br/search?keyword=${q}`, promocoes: 'https://shopee.com.br/flash_sale' },
+  mercadoLivre: { pacote: 'com.mercadolibre', nome: 'Mercado Livre', busca: (q) => `https://lista.mercadolivre.com.br/${q}`, promocoes: 'https://www.mercadolivre.com.br/ofertas/supermercado' },
+  amazon: { pacote: 'com.amazon.mShop.android.shopping', nome: 'Amazon', busca: (q) => `https://www.amazon.com.br/s?k=${q}`, promocoes: 'https://www.amazon.com.br/deals?bubble-id=deals-collection-grocery' },
   brasilAtacadista: { pacote: 'com.valedesconto.clubebrasilatacadista', nome: 'Brasil Atacadista', mercado: true },
   fort: { pacote: 'br.com.clubemaiscomperfort', nome: 'Fort (Clube Mais)', mercado: true, lojaInicial: 'Rio do Sul' },
   catarinao: { pacote: 'br.com.sysmo.b2c.nardelli', nome: 'Catarinão', mercado: true },
 };
+const MERCADOS = ['fort', 'catarinao', 'brasilAtacadista'];
+const LOJAS = ['amazon', 'mercadoLivre', 'shopee'];
 const RE_PRECO = /^R\$\s*(\d{1,3}(?:\.\d{3})*|\d+),\d{2}$/;
 const FALAR_LOGIN = /entrar|fazer login|continuar com|acessar minha conta|e-?mail,?\s*(telefone|senha)/i;
+const MAX_TELAS = 15;
 
-function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || '127.0.0.1:5555', log = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), agora = Date.now } = {}) {
-  const sh = async (comando) => {
-    const partes = comando.split(' ').filter(Boolean);
-    const { stdout } = await execFileP(adb, ['-s', serial, 'shell', ...partes], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+const temTexto = (n, re) => re.test(n.desc) || re.test(n.texto);
+/** Onde tocar em cada mercado para chegar às ofertas. Devolve o passo seguinte, ou null. */
+const CAMINHOS = {
+  fort: {
+    chegou: (nos) => nos.some((n) => n.desc === 'Promoções' && n.y1 < 300),
+    passo: (nos) => {
+      if (nos.some((n) => /^Selecione sua loja preferida/.test(n.desc))) {
+        const cartao = nos.filter((n) => n.clicavel && !n.desc && !n.texto && n.x2 - n.x1 > 800 && n.y2 - n.y1 > 250).sort((a, b) => a.y1 - b.y1)[0];
+        return cartao ? { tocar: cartao } : null;
+      }
+      if (nos.some((n) => n.desc === 'Selecione uma loja')) {
+        const loja = nos.find((n) => n.clicavel && /^Rio do Sul\b/.test(n.desc));
+        return loja ? { tocar: loja } : { rolar: true, motivo: 'semLoja' };
+      }
+      const aba = nos.find((n) => n.clicavel && n.y1 > 1800 && /(^|\n)Promoções$/.test(n.desc));
+      return aba ? { tocar: aba } : null;
+    },
+  },
+  catarinao: {
+    chegou: (nos) => nos.some((n) => n.texto === 'Promoções' && n.y2 > 0 && n.y1 < 300),
+    passo: (nos) => {
+      const atalho = nos.find((n) => n.texto === 'Promoções' && n.y1 >= 300 && n.y2 > n.y1);
+      return atalho ? { tocar: atalho } : null;
+    },
+  },
+  brasilAtacadista: {
+    chegou: (nos) => nos.some((n) => /^Guia \d de \d/.test(n.desc)),
+    passo: (nos) => {
+      const aba = nos.find((n) => n.clicavel && n.y1 > 1800 && n.desc === 'Descontos');
+      return aba ? { tocar: aba } : null;
+    },
+  },
+};
+
+const codificar = (termo) => encodeURIComponent(String(termo || '').trim()).replace(/[!'()*~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+
+function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || '127.0.0.1:5555', log = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), agora = Date.now, rodar = null } = {}) {
+  const executar = rodar || (async (args) => {
+    const { stdout } = await execFileP(adb, ['-s', serial, ...args], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 45000 });
     return String(stdout || '');
-  };
+  });
+  const sh = (comando) => executar(['shell', comando]);
   const arquivoTela = '/sdcard/ponte-ui.xml';
   async function disponivel() {
-    try {
-      const { stdout } = await execFileP(adb, ['-s', serial, 'get-state'], { encoding: 'utf8' });
-      return String(stdout).trim() === 'device';
-    } catch { return false; }
+    try { return String(await executar(['get-state'])).trim() === 'device'; } catch { return false; }
   }
-  /** Árvore da tela: [{ texto, desc, x, y }] na ordem de leitura. */
+  /** Árvore da tela: nós com texto, descrição, id, pacote e posição, na ordem de leitura. */
   async function capturarTela() {
-    await sh('uiautomator dump ' + arquivoTela);
-    const xml = await sh('cat ' + arquivoTela);
-    return [...xml.matchAll(/<node([^>]+)>/g)].map((m) => {
-      const a = m[1];
-      const pega = (nome) => ((a.match(new RegExp(nome + '="([^"]*)"')) || [])[1] || '').trim();
-      const b = pega('bounds').match(/\[(\d+),(\d+)\]\[(\d+),(\d+)\]/);
-      return { texto: pega('text'), desc: pega('content-desc'), clicavel: /clickable="true"/.test(a),
-        x: b ? Math.round((Number(b[1]) + Number(b[3])) / 2) : null, y: b ? Math.round((Number(b[2]) + Number(b[4])) / 2) : null };
-    }).filter((n) => n.texto || n.desc);
+    for (let tentativa = 0; ; tentativa++) {
+      // o arquivo antigo sai antes: se a leitura falhar, não devolvemos a tela anterior como se fosse esta
+      const xml = await sh(`rm -f ${arquivoTela}; uiautomator dump ${arquivoTela} >/dev/null 2>&1; cat ${arquivoTela} 2>/dev/null; true`);
+      if (/<hierarchy/.test(xml)) return L.nosDoXml(xml);
+      if (tentativa >= 2) throw Object.assign(new Error('a tela não pôde ser lida'), { codigo: 'celular' });
+      await esperar(2500);
+    }
   }
-  async function tocar(x, y) { await sh(`input tap ${x} ${y}`); }
-  async function digitar(texto) {
-    // `input text` aceita %s no lugar do espaço; o resto tem que escapar
-    const esc = String(texto).replace(/([\\'"()&;|<>~*?`$])/g, '\\$1').replace(/\s+/g, '%s');
-    await sh('input text ' + esc);
+  async function tocar(x, y) { await sh(`input tap ${Math.round(x)} ${Math.round(y)}`); }
+
+  let dentro = 0;
+  /**
+   * Acende a tela no brilho mínimo, roda fn e, aconteça o que acontecer, volta à tela inicial,
+   * apaga a tela e devolve o brilho ao que era. Nenhuma outra configuração do Android é tocada.
+   */
+  async function comTela(fn) {
+    if (dentro) return fn();
+    dentro++;
+    let modo = '', brilho = '';
+    try {
+      try {
+        modo = (await sh('settings get system screen_brightness_mode')).trim();
+        brilho = (await sh('settings get system screen_brightness')).trim();
+      } catch { throw Object.assign(new Error('sem resposta do celular'), { codigo: 'celular' }); }
+      // brilho 1 no modo manual é resto de uma leitura interrompida: o normal é o automático
+      if (modo === '0' && brilho === '1') modo = '1';
+      await sh('settings put system screen_brightness_mode 0; settings put system screen_brightness 1');
+      await sh('input keyevent KEYCODE_WAKEUP');
+      await esperar(1200);
+      await sh('wm dismiss-keyguard');
+      await esperar(1500);
+      return await fn();
+    } finally {
+      try {
+        await sh('input keyevent HOME');
+        await esperar(800);
+      } catch (e) { log('! apps: não voltei à tela inicial: ' + e.message); }
+      try { await sh('input keyevent SLEEP'); } catch (e) { log('! apps: não apaguei a tela: ' + e.message); }
+      try {
+        if (/^\d{1,3}$/.test(brilho)) await sh('settings put system screen_brightness ' + brilho);
+        if (/^[01]$/.test(modo)) await sh('settings put system screen_brightness_mode ' + modo);
+      } catch (e) { log('! apps: não devolvi o brilho: ' + e.message); }
+      dentro--;
+    }
   }
-  const centro = (no) => (no && Number.isFinite(no.x) ? tocar(no.x, no.y) : null);
-  async function abrirApp(loja) {
-    const l = LOJAS_APP[loja];
-    if (!l) throw new Error('loja desconhecida: ' + loja);
-    await despertar();
-    await sh(`monkey -p ${l.pacote} -c android.intent.category.LAUNCHER 1`);
-    await esperar(9000);
-    return true;
+
+  /** Lê a tela e confere que ela é do app esperado. Devolve { nos } ou { codigo } com o motivo. */
+  async function olhar(loja) {
+    const nos = await capturarTela();
+    const pacote = LOJAS_APP[loja].pacote;
+    if (nos.some((n) => n.pacote === pacote)) return { nos };
+    if (nos.some((n) => /keyguard|systemui/i.test(n.pacote)) && nos.every((n) => !n.pacote || /keyguard|systemui/i.test(n.pacote))) return { codigo: 'bloqueado' };
+    if (nos.some((n) => /launcher/i.test(n.pacote))) return { codigo: 'naoAbriu' };
+    return { codigo: 'aviso' };
   }
-  /** Tela de bloqueio trava tudo: acorda e desliza; se pedir senha/padrão, avisa (o dono desbloqueia). */
-  async function despertar() {
-    await sh('input keyevent KEYCODE_WAKEUP');
-    await esperar(1500);
-    await sh('input keyevent 82');
-    await sh('input swipe 540 1700 540 500 250');
-    await esperar(3000);
-    const tela = await capturarTela();
-    const bloqueada = tela.some((n) => /toque para|deslize|digite a senha|padr[ãa]o|PIN|bateria em \d+ por cento/i.test(n.texto || n.desc || ''));
-    return { desbloqueado: !bloqueada };
+  const falhou = (loja, codigo) => ({ loja, produtos: [], codigo, motivo: L.fraseDoMotivo(loja, codigo) });
+  async function protegido(loja, fn) {
+    try { return await comTela(fn); }
+    catch (e) {
+      log(`! apps: ${loja}: ${e.message}`);
+      return falhou(loja, e.codigo || 'celular');
+    }
   }
-  /** Ofertas de mercado no app (encarte/jornal + exclusivas): abre, trata a primeira tela e rola a lista. */
-  async function ofertasDoApp(loja) {
+  const juntar = (mapa, lista) => {
+    let novos = 0;
+    for (const p of lista) {
+      const k = p.produto.toLowerCase() + '|' + p.preco;
+      const antes = mapa.get(k);
+      if (!antes) { mapa.set(k, p); novos++; } else if (!antes.validade && p.validade) antes.validade = p.validade;
+    }
+    return novos;
+  };
+
+  /** Ofertas do app de um mercado: chega à lista de ofertas e rola até o fim (ou 15 telas). */
+  function lerMercado(loja) {
     const l = LOJAS_APP[loja];
     if (!l || !l.mercado) throw new Error('não é app de mercado: ' + loja);
-    await despertar();
-    await sh(`monkey -p ${l.pacote} -c android.intent.category.LAUNCHER 1`);
-    await esperar(11000);
-    let tela = await capturarTela();
-    if (loja === 'fort') {
-      // Abertura do zero (pedido do dono): clica na logo e escolhe a primeira loja (Rio do Sul).
-      const logo = tela.find((n) => /fort|clube mais|selecione sua loja/i.test((n.desc || '') + (n.texto || '')));
-      if (logo && logo.x != null) { await tocar(logo.x, logo.y); await esperar(6000); tela = await capturarTela(); }
-      const loja1 = tela.find((n) => /rio do sul/i.test((n.desc || '') + (n.texto || '')));
-      if (loja1 && loja1.x != null) { await tocar(loja1.x, loja1.y); await esperar(8000); tela = await capturarTela(); }
-    }
-    const { ofertasDaTela } = require('../apps-ofertas');
-    let ofertas = ofertasDaTela(tela);
-    for (let i = 0; i < 2; i++) {
-      await sh('input swipe 540 1500 540 700 450'); await esperar(4500);
-      tela = await capturarTela(); ofertas = ofertas.concat(ofertasDaTela(tela));
-    }
-    const vistas = new Set();
-    return { loja, ofertas: ofertas.filter((o) => { const k = o.produto + '|' + o.preco; if (vistas.has(k)) return false; vistas.add(k); return true; }) };
+    const caminho = CAMINHOS[loja];
+    return protegido(loja, async () => {
+      await sh(`monkey -p ${l.pacote} -c android.intent.category.LAUNCHER 1`);
+      await esperar(10000);
+      let chegou = false, semPasso = 0, motivoDoPasso = 'semCaminho';
+      for (let i = 0; i < 10 && !chegou; i++) {
+        const v = await olhar(loja);
+        if (v.codigo) return falhou(loja, v.codigo);
+        const pedido = L.pedidoDaTela(v.nos);
+        if (pedido) return falhou(loja, pedido);
+        if (caminho.chegou(v.nos)) { chegou = true; break; }
+        const passo = caminho.passo(v.nos);
+        if (passo && passo.tocar) { await tocar(passo.tocar.x, passo.tocar.y); await esperar(6500); continue; }
+        if (passo && passo.rolar) { motivoDoPasso = passo.motivo; await sh('input swipe 540 1800 540 900 450'); await esperar(2500); continue; }
+        if (++semPasso > 3) break;
+        await sh('input keyevent BACK');
+        await esperar(3000);
+      }
+      if (!chegou) return falhou(loja, motivoDoPasso);
+      // o app lembra onde parou da última vez
+      for (let i = 0; i < 5; i++) { await sh('input swipe 540 700 540 2000 130'); await esperar(700); }
+      await esperar(2500);
+      const achados = new Map();
+      let paradas = 0;
+      for (let t = 0; t < MAX_TELAS && paradas < 2; t++) {
+        const v = await olhar(loja);
+        if (v.codigo) { if (achados.size) break; return falhou(loja, v.codigo); }
+        paradas = juntar(achados, L.lerOfertas(loja, v.nos, { agora: agora() })) ? 0 : paradas + 1;
+        if (t + 1 < MAX_TELAS && paradas < 2) { await sh('input swipe 540 1800 540 700 500'); await esperar(2500); }
+      }
+      if (!achados.size) return falhou(loja, 'semProduto');
+      return { loja, produtos: [...achados.values()], codigo: null, motivo: null };
+    });
   }
-  /** Uma busca no app: toca na barra, digita e confirma. Devolve os produtos que aparecem na tela. */
-  async function pesquisar(loja, termo) {
+
+  async function paginaDaLoja(loja, url, ler, telas) {
     const l = LOJAS_APP[loja];
-    if (!l) throw new Error('loja desconhecida: ' + loja);
-    await abrirApp(loja);
-    let tela = await capturarTela();
-    if (travada(tela)) return { loja, produtos: [], motivo: 'bloqueado', tela: resumo(tela) };
-    const barra = tela.find((n) => (n.desc && l.busca.test(n.desc)) || /buscar|pesquis/i.test(n.texto));
-    if (!barra) {
-      // já está numa tela de resultado (app aberto de antes): lê direto
-      const jaTem = produtosDaTela(tela);
-      return { loja, produtos: jaTem, motivo: jaTem.length ? null : (exigeLogin(tela) ? 'login' : 'sem-campo-de-busca'), tela: resumo(tela) };
-    }
-    await centro(barra); await esperar(3500);
-    await digitar(termo); await esperar(1200);
-    await sh('input keyevent 66'); await esperar(12000);
-    await sh('input swipe 540 1500 540 700 400'); await esperar(3500);
-    tela = await capturarTela();
-    let produtos = produtosDaTela(tela);
-    if (!produtos.length) { await sh('input swipe 540 1600 540 800 400'); await esperar(3500); tela = await capturarTela(); produtos = produtosDaTela(tela); }
-    return { loja, produtos, motivo: exigeLogin(tela) ? 'login' : null, tela: resumo(tela) };
+    return protegido(loja, async () => {
+      await sh(`am start -a android.intent.action.VIEW -d '${url}' -p ${l.pacote}`);
+      await esperar(11000);
+      const achados = new Map();
+      for (let t = 0; t < telas; t++) {
+        const v = await olhar(loja);
+        if (v.codigo) { if (achados.size) break; return falhou(loja, v.codigo); }
+        if (!achados.size) { const pedido = L.pedidoDaTela(v.nos); if (pedido) return falhou(loja, pedido); }
+        juntar(achados, ler(loja, v.nos));
+        if (t + 1 < telas) { await sh('input swipe 540 1800 540 800 450'); await esperar(3000); }
+      }
+      if (!achados.size) return falhou(loja, 'semProduto');
+      return { loja, produtos: [...achados.values()], codigo: null, motivo: null };
+    });
   }
-  /** Preço na tela ("R$ 22,96") junto com o texto de produto mais próximo acima dele.
-   *  O app do Mercado Livre expõe preço no formato de acessibilidade (`R$[space]53[decimals]19`):
-   *  o texto é decodificado antes de comparar. */
-  function produtosDaTela(tela) {
+  /** Produtos com preço que o app de uma loja mostra para o termo. */
+  function buscarNaLoja(loja, termo) {
+    const l = LOJAS_APP[loja];
+    if (!l || l.mercado) throw new Error('não é app de loja: ' + loja);
+    return paginaDaLoja(loja, l.busca(codificar(termo)), L.lerBusca, 3);
+  }
+  /** Página de promoções do app de uma loja. */
+  function promocoesDaLoja(loja) {
+    const l = LOJAS_APP[loja];
+    if (!l || l.mercado) throw new Error('não é app de loja: ' + loja);
+    return paginaDaLoja(loja, l.promocoes, L.lerPromocoes, 3);
+  }
+
+  // Formatos antigos, ainda usados pelas compras (compras-apps.js).
+  async function ofertasDoApp(loja) {
+    const r = await lerMercado(loja);
+    return { loja, ofertas: r.produtos, motivo: r.motivo };
+  }
+  async function pesquisar(loja, termo) {
+    const r = await buscarNaLoja(loja, termo);
+    const motivo = { semProduto: null, celular: 'indisponivel' };
+    return { loja, produtos: r.produtos.slice(0, 20).map((p) => ({ nome: p.produto, preco: Math.round(p.preco * 100) })), motivo: r.codigo && r.codigo in motivo ? motivo[r.codigo] : r.codigo };
+  }
+  /**
+   * Preço na tela ("R$ 22,96") junto com o texto de produto mais próximo acima dele. Com a loja
+   * informada, usa o leitor próprio do app; sem ela, o casamento genérico por posição.
+   */
+  function produtosDaTela(tela, loja = null) {
+    if (loja) return L.lerBusca(loja, tela);
     const decodificar = (t) => String(t || '')
       .replace(/\[space\]|\[gap_currency\]/gi, ' ').replace(/\[decimals\]/gi, ',')
       .replace(/\[thousands\]/gi, '.').replace(/\[currency\]/gi, 'R$').replace(/\s+/g, ' ').trim();
     const itens = tela.map((n) => ({ ...n, texto: decodificar(n.texto) }));
     const produtos = [], usados = new Set();
-    const titulo = (t) => t.length >= 20 && !RE_PRECO.test(t) && !/^R\$/.test(t)
+    const titulo = (t) => t.length >= 20 && !/^R\$/.test(t)
       && !/^(ver loja|anúncio|mais lojas|filtro|relevância|cupom|com cupom|frete|ofertas?|enviado|entrega|-?\d+ ?%$|\d+\s*vendid)/i.test(t)
       && !/^\W*!|avali|avaliação|\d+[.,]?\d*\s*mil\s*avali/i.test(t)
-      // rótulos de botão do app da Amazon não são título de produto
       && !/salvar um produto|patrocinad|feedback|ver informa|adicionar ao carrinho|comprar agora|lista de desejos|compartilhar|compartilhe|avalia[çc][õo]es do produto/i.test(t);
-    // Cada título pega o preço mais próximo abaixo dele na mesma coluna (os cartões são uma grade).
     for (const t of itens) {
       if (!titulo(t.texto)) continue;
       let melhor = null, dy = 1e9;
@@ -152,20 +258,26 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
   }
   /** O app está pedindo login? (nunca respondemos: só avisamos o dono) */
   const exigeLogin = (tela) => tela.some((n) => FALAR_LOGIN.test(n.texto || '') && (n.texto || '').length < 60) && !tela.some((n) => RE_PRECO.test(n.texto));
-  const travada = (tela) => tela.some((n) => /toque para|deslize|digite a senha|padr[ãa]o|bateria em \d+ por cento/i.test(n.texto || n.desc || ''));
-  const resumo = (tela) => tela.slice(0, 25).map((n) => n.texto || n.desc);
   /** Tela de pedidos/entregas do app: linhas com nome do pedido e situação. */
   async function pedidos(loja) {
     const l = LOJAS_APP[loja];
     if (!l) throw new Error('loja desconhecida: ' + loja);
-    await abrirApp(loja);
-    let tela = await capturarTela();
-    const alvo = tela.find((n) => /meus pedidos|compras|minhas compras|pedidos/i.test(n.texto || n.desc || ''));
-    if (!alvo) return { loja, itens: [], motivo: exigeLogin(tela) ? 'login' : 'sem-entrada-de-pedidos' };
-    await centro(alvo); await esperar(8000);
-    tela = await capturarTela();
-    if (exigeLogin(tela)) return { loja, itens: [], motivo: 'login' };
-    return { loja, itens: itensDeEntrega(tela), motivo: null };
+    try {
+      return await comTela(async () => {
+        await sh(`monkey -p ${l.pacote} -c android.intent.category.LAUNCHER 1`);
+        await esperar(9000);
+        let v = await olhar(loja);
+        if (v.codigo) return { loja, itens: [], motivo: v.codigo };
+        const alvo = v.nos.find((n) => temTexto(n, /^(meus pedidos|minhas compras|compras|pedidos)$/i) && n.y2 > n.y1);
+        if (!alvo) return { loja, itens: [], motivo: exigeLogin(v.nos) ? 'login' : 'sem-entrada-de-pedidos' };
+        await tocar(alvo.x, alvo.y);
+        await esperar(8000);
+        v = await olhar(loja);
+        if (v.codigo) return { loja, itens: [], motivo: v.codigo };
+        if (exigeLogin(v.nos)) return { loja, itens: [], motivo: 'login' };
+        return { loja, itens: itensDeEntrega(v.nos), motivo: null };
+      });
+    } catch (e) { log(`! apps: ${loja}: ${e.message}`); return { loja, itens: [], motivo: 'indisponivel' }; }
   }
   function itensDeEntrega(tela) {
     const situacoes = /entregue|a caminho|em tr[âa]nsito|enviado|saiu para entrega|aguardando|preparando|cancelad|devolvido|pagamento/i;
@@ -179,6 +291,6 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     }
     return itens.slice(0, 20);
   }
-  return { disponivel, capturarTela, despertar, abrirApp, ofertasDoApp, pesquisar, pedidos, produtosDaTela, itensDeEntrega, exigeLogin, tocar, digitar, sh, agora };
+  return { disponivel, capturarTela, comTela, lerMercado, buscarNaLoja, promocoesDaLoja, ofertasDoApp, pesquisar, pedidos, produtosDaTela, itensDeEntrega, exigeLogin, tocar, sh, agora };
 }
-module.exports = { criarAppsCelular, LOJAS_APP };
+module.exports = { criarAppsCelular, LOJAS_APP, MERCADOS, LOJAS, CAMINHOS, codificar };
