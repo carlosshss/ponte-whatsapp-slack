@@ -22,6 +22,7 @@
 | R14 | Novas funcionalidades | Concluída | (ver git log) |
 | R15 | Revisão e consolidação | Concluída | (ver git log) |
 | R16 | Complementos (Amazon pelo app) + pendências de homologação registradas | Concluída (o que é código) | (ver git log) |
+| R17 | Informações novas visíveis na Casa (economia, validade, recorrência) | Concluída | (ver git log) |
 
 ## R9 — o que foi entregue (16/12/2026)
 
