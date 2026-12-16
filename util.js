@@ -1015,8 +1015,21 @@ async function buscarMensagensRecentes(chat, maximo, precisaDeMais) {
   }
 }
 
+/** Chave canônica de produto da Casa: sem acento, caixa baixa e pontuação vira espaço.
+ *  É a MESMA regra em estoque, preços da lista e painel — "Café Torrado 500g" e "cafe torrado 500 g" são o mesmo item. */
+function chaveProduto(s) {
+  return String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+/** Palavras do produto SEM a medida ("arroz 5 kg" e "arroz 1 kg" → ["arroz"]); é o que decide equivalência. */
+function tokensProduto(s) {
+  return chaveProduto(s).split(/[^a-z0-9]+/).filter((p) => p.length > 2 && !/^\d/.test(p)).map((p) => p.replace(/s$/, ''));
+}
+
 module.exports = {
   PERMISSOES,
+  chaveProduto,
+  tokensProduto,
   normalizarNumero,
   normalizarApelido,
   nomeDeCanal,
