@@ -34,7 +34,7 @@ test('cache: só reexecução fresca; resposta com dado pronto não entra; chave
   o.lembrar('balcao|num', [{ acao: 'responder', texto: 'seu saldo é 1200 reais' }]);
   assert.equal(o.relembrar('balcao|num'), null, 'resposta com número pode estar desatualizada');
   o.lembrar('balcao|est', [{ acao: 'responder', texto: 'claro, posso ajudar com isso' }]);
-  assert.ok(o.relembrar('balcao|est'), 'resposta sem dado numérico pode ser reaproveitada');
+  assert.equal(o.relembrar('balcao|est'), null, 'resposta pronta nunca é reaproveitada, mesmo sem números');
   o.lembrar('balcao|esc', [{ acao: 'comando', comando: 'apaga 3' }]);
   assert.equal(o.relembrar('balcao|esc'), null, 'escrita nunca entra');
   t += 6 * 60000;
