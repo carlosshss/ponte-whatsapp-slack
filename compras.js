@@ -1315,7 +1315,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
           : 'Nenhuma entrega pendente registrada.';
       };
       if (!appsCompras) return Promise.resolve(mostrar([]));
-      return appsCompras.entregas(['shopee', 'mercadoLivre']).then((ls) => {
+      return appsCompras.entregas(['shopee', 'mercadoLivre', 'amazon']).then((ls) => {
         const linhasApps = [];
         for (const l of ls) {
           if (l.motivo === 'login') { linhasApps.push('• ' + LOJAS[l.loja].nome + ': o app pediu login — abra o app e entre na conta.'); continue; }

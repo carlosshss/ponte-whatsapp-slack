@@ -1047,11 +1047,13 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
   if (compacto) return el('article', { class: 'item' },
     el('div', { class: 'linha' }, el('h3', { class: 'nome' }, nome), estadoDoEstoque(e)),
     tamanho ? el('p', { class: 'suave' }, tamanho) : null,
+    (e.validade || e.recorrente || e.essencial) ? el('p', { class: 'suave' }, [e.validade ? 'Validade ' + diaMes(e.validade) + '/' + e.validade.slice(0, 4) : '', e.recorrente ? 'compra recorrente' : '', e.essencial ? 'essencial' : ''].filter(Boolean).join(' · ')) : null,
     e.qtd != null ? el('p', { class: 'suave' }, 'Quantidade ' + e.qtd + ' · mínimo ' + e.minimo) : null,
     botoesSituacao(e), quantidade, el('div', { class: 'botoes' }, remover, buscar), editar);
   return el('article', { class: 'cartao casa-estoque-item' },
     el('div', { class: 'linha' }, el('h3', { class: 'nome' }, nome), estadoDoEstoque(e)),
     tamanho ? el('p', { class: 'suave' }, tamanho) : null,
+    (e.validade || e.recorrente || e.essencial) ? el('p', { class: 'suave' }, [e.validade ? 'Validade ' + diaMes(e.validade) + '/' + e.validade.slice(0, 4) : '', e.recorrente ? 'compra recorrente' : '', e.essencial ? 'essencial' : ''].filter(Boolean).join(' · ')) : null,
     e.qtd != null ? el('p', { class: 'suave' }, 'Quantidade ' + e.qtd + ' · mínimo ' + e.minimo) : null,
     botoesSituacao(e),
     el('div', { class: 'botoes' },
@@ -1185,12 +1187,13 @@ function resumoDaCasa(d, { estoque, precos, local, casa }) {
   const recebidas = casa ? (casa.recebidas || []).length : null;
   const ofertas = (local.ofertas || []).length;
   const encomendas = (d.encomendas || []).length;
-  const entregasAtivas = d.entregas && Array.isArray(d.entregas.entregas) ? d.entregas.entregas.length : encomendas;
-  const atrasadas = d.entregas && Array.isArray(d.entregas.atrasados) ? d.entregas.atrasados.length : 0;
-  const equipamentosN = (d.equipamentos || []).length;
-  const venc = d.vencimentosCasa || null;
+  const casaDados = d.dia || {};
+  const entregasAtivas = casaDados.entregas && Array.isArray(casaDados.entregas.entregas) ? casaDados.entregas.entregas.length : encomendas;
+  const atrasadas = casaDados.entregas && Array.isArray(casaDados.entregas.atrasados) ? casaDados.entregas.atrasados.length : 0;
+  const equipamentosN = (casaDados.equipamentos || []).length;
+  const venc = casaDados.vencimentosCasa || null;
   const alertasCasa = venc ? venc.garantiasVencendo.length + venc.garantiasVencidas.length + venc.preventivasVencidas.length : 0;
-  const acabamSemana = (d.previsao || []).filter((p) => p.estado === 'tem' && p.duracaoDias <= 7).length;
+  const acabamSemana = (casaDados.previsao || []).filter((p) => p.estado === 'tem' && p.duracaoDias <= 7).length;
   const b = d.bemEstar;
   return secao('resumo', 'Visão geral da casa',
     el('p', { class: 'suave' }, 'O que está em falta, o que está em acompanhamento e para onde ir em cada assunto da casa.'),
@@ -1203,6 +1206,7 @@ function resumoDaCasa(d, { estoque, precos, local, casa }) {
         faltando === null ? 'Sem leitura das contas de casa' : quantidade(faltando, 'pedido', 'pedidos') + ' em andamento · ' + quantidade(recebidas, 'chegada', 'chegadas') + ' sem pagar'),
       resumoArea('casa/compras', 'Carrinho e entregas', quantidade(entregasAtivas, 'entrega em andamento', 'entregas em andamento'), atrasadas ? quantidade(atrasadas, 'entrega com atraso', 'entregas com atraso') : 'Carrinho, pedidos e rastreio'),
       resumoArea('casa/equipamentos', 'Equipamentos e manutenção', quantidade(equipamentosN, 'equipamento', 'equipamentos'), alertasCasa ? quantidade(alertasCasa, 'alerta', 'alertas') + ' de garantia ou manutenção' : 'Garantias e manutenções em dia'),
+      resumoArea('casa/compras', 'Economia nas compras', reais((casaDados.economia ? casaDados.economia.total : 0) / 100), casaDados.economia && casaDados.economia.quantidade ? quantidade(casaDados.economia.quantidade, 'compra abaixo do usual', 'compras abaixo do usual') + ' desde o começo' : 'Comparo o preço pago com o usual do anúncio'),
       resumoArea('casa/bem-estar', 'Bem-estar hoje', b ? quantidade(b.refeicoes || 0, 'refeição', 'refeições') : 'Não disponível', 'Água e calorias do dia')));
 }
 function abaCasa(d, parte, id) {

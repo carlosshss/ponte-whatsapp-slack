@@ -20,8 +20,9 @@
 | R12 | Integração com WhatsApp | Concluída | d1571a2 |
 | R13 | Refatoração visual completa | Concluída | (ver git log) |
 | R14 | Novas funcionalidades | Concluída | (ver git log) |
-| R15 | Revisão e consolidação | Pendente | — |
-| R16 | Entregas e alertas de login pelos apps | 60% (ad3bfc7, cba852c; restam parsers) | ad3bfc7, cba852c |
+| R15 | Revisão e consolidação | Concluída | (ver git log) |
+| R16 | Complementos (Amazon pelo app) + pendências de homologação registradas | Concluída (o que é código) | (ver git log) |
+| R17 | Informações novas visíveis na Casa (economia, validade, recorrência) | Concluída | (ver git log) |
 
 ## R9 — o que foi entregue (16/12/2026)
 
@@ -107,10 +108,12 @@
 
 ## Próxima tarefa
 
-R15 — Revisão, otimização e consolidação: revisar R1–R14, corrigir inconsistências, verificar
-contratos entre módulos, garantir que funcionalidades anunciadas estão integradas de verdade,
-otimizar consultas, reduzir duplicação, melhorar erros e recuperação, verificar persistência,
-consolidar integração WhatsApp, documentar e preparar a matriz de homologação.
+R17 (autonomia, quando houver nova sessão): mostrar validade, economia, plano do mês e
+recorrências nas telas da Casa (os dados já existem em dados()/hoje()); orçamento doméstico por
+categoria ligado às contas; sugestão de substituição quando o item está caro; lista por
+estabelecimento com histórico de preços. Depende de homologação (registrar e seguir em frente):
+app da Amazon para pedidos, parsers dos mercados locais, seletores de carrinho por loja e
+conferência do kWh numa fatura Celesc real — ver tarefas/T-0235-consolidacao.md.
 
 ## Comandos para retomar
 
@@ -147,6 +150,7 @@ consolidar integração WhatsApp, documentar e preparar a matriz de homologaçã
 ## Testes realizados
 
 - 30/30 teste-casa.js (11 originais + 5 da R9, 4 da R10, 4 da R11, 2 da R12, 4 da R14) — 16/12/2026.
+- Suíte completa em 4 fatias paralelas: 726 testes, 0 falhas, na consolidação da R15 — 16/12/2026.
 - Suíte completa em 4 fatias paralelas: 722 testes, 0 falhas, após a R12 — 16/12/2026.
 - 96 verdes em teste-p2.js (1 skip pré-existente) e 10/10 em teste-apps + teste-t0234 — 16/12/2026.
 

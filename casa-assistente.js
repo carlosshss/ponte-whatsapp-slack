@@ -13,6 +13,7 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
     return new Map(lista.map((i) => [chaveProduto(i.nome), i]));
   };
   const previsao = () => {
+    if (compras && typeof compras.preverConsumo === 'function') { try { return compras.preverConsumo(null); } catch { /* segue abaixo */ } }
     try {
       const { prever } = require('./consumo-previsao');
       return prever(estoque(), { agora: agora(), aCaminhoPorNome: new Map([...aCaminho()].map(([k, v]) => [k, v.qtd])) });
