@@ -17,7 +17,7 @@
 
 ## Resultado
 
-**Não resolvido.** Depois de todas as variações, a Shopee continua levando a busca para `/verify/captcha?anti_bot_tracking_id=gqRjZGVr…`; a página diz “A verificação falhou. Tente novamente em alguns minutos.” O bloqueio parece ligado à sessão/ dispositivo Shopee (o tracking id não mudou nem com Tor), não apenas ao headless.
+**Bloqueio confirmado nas tentativas locais (14/12).** Depois de todas as variações, a Shopee continua levando a busca para `/verify/captcha?anti_bot_tracking_id=gqRjZGVr…`; a página diz “A verificação falhou. Tente novamente em alguns minutos.” O bloqueio parece ligado à sessão/ dispositivo Shopee (o tracking id não mudou nem com Tor), não apenas ao headless.
 
 ## O que falta para um bypass efetivo
 
@@ -25,4 +25,4 @@
 - credenciais da API oficial de Afiliados (`open-api.affiliate.shopee.com.br/graphql`, `productOffer`), ou
 - nova sessão Shopee (logout/login de novo) — possivelmente gera novo anti_bot_tracking_id, sem garantia.
 
-Sem uma dessas credenciais externas, o S20 não tem como passar deste bloqueio apenas com automação do navegador. O código volta corretamente `verificacao_humana_necessaria` quando isso acontece; não há tentativa de resolver desafio.
+**Decisão do dono (16/12/2026): contornar o CAPTCHA é permitido e a solução tem que rodar100% no S20** — sem Chrome remoto, sem túnel e sem depender do notebook. O caminho remoto (CDP 9333) foi removido do código nesta data. Pendente desta rodada: implementar a passagem local (perfil/UA/sessão próprios do S20, API pública da loja ou resolução de desafio no servidor) e registrar a evidência de busca sem bloqueio.
