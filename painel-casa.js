@@ -359,6 +359,24 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       case 'conferirVigia': return r(extras && extras.conferirVigia(id) && 'Conferindo o preço do anúncio.');
       case 'pararVigia': return r(extras && extras.tirarVigia(id) && 'Parei de acompanhar.');
       case 'estoqueValidade': return r(extras && extras.definirValidade(nome, c.validade) ? (c.validade ? 'Validade de ' + nome + ' registrada.' : 'Validade removida.') : '');
+      case 'loteNovo': {
+        const k = Object.keys(estado.extras?.estoque || {}).find((x) => chaveProduto(x) === chaveProduto(nome));
+        const L = require('./lotes');
+        const res = k ? L.adicionarLote(estado.extras, k, { qtd: Number(c.qtd), entrada: c.entrada || undefined, validade: c.validade || null }) : { ok: false };
+        return r(res.ok ? 'Lote de ' + nome + ' registrado.' : '');
+      }
+      case 'loteBaixa': {
+        const k = Object.keys(estado.extras?.estoque || {}).find((x) => chaveProduto(x) === chaveProduto(nome));
+        const L = require('./lotes');
+        const res = k ? L.baixa(estado.extras, k, { loteId: c.lote || null, qtd: Number(c.qtd), motivo: c.motivo, em: Date.now() }) : { ok: false };
+        return r(res.ok ? 'Baixa de ' + nome + ' registrada (' + res.motivo + ').' : '');
+      }
+      case 'recorrenciaConfigurar': {
+        const k = Object.keys(estado.extras?.estoque || {}).find((x) => chaveProduto(x) === chaveProduto(nome));
+        const R = require('./recorrencias');
+        const res = k ? R.configurar(estado.extras, k, { qtd: c.qtd, aCadaDias: c.aCadaDias, proximaEm: c.proximaEm, minimo: c.minimo, diasAntecedencia: c.diasAntecedencia, loja: c.loja, ativo: c.ativo }) : { ok: false };
+        return r(res.ok ? 'Recorrência de ' + nome + ' salva.' : '');
+      }
       case 'estoqueRecorrente': return r(extras && extras.marcarRecorrente(nome, c.ligado !== false) ? (c.ligado !== false ? maiuscula(nome) + ' marcado como compra recorrente.' : maiuscula(nome) + ' saiu das compras recorrentes.') : '');
       case 'equipamentoNovo': return equipamentos ? equipamentos.adicionar(c) : r('');
       case 'equipamentoEditar': return equipamentos ? equipamentos.editar(id, c) : r('');
