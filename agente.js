@@ -1422,37 +1422,59 @@ function criarAgente(d) {
       await responder(n ? `✅ Corrigi ${n} registro(s): agora diz "${corr[2].slice(0, 80)}".` : 'Nada encontrado para corrigir nessa memória.');
       return;
     }
-    // T-0244/R13: acompanhamentos por linguagem natural ("acompanha X", "para de acompanhar X").
+    // R20: acompanhamentos por linguagem natural — entidade/condição separadas, dedupe semântico,
+    // confirmação SÓ depois de uma verificação real da fonte (ou o estado real, se a fonte está fora).
     const prog = typeof d.proatividade === 'function' ? d.proatividade() : null;
-    const acom = prog && pedido.match(/^(?:acompanha(?:r)?|me avisa quando)\s+([\s\S]{3,200})$/i);
-    if (acom) {
-      tarefa.iniciarAcao();
-      // R19: separa assunto × condição e reaproveita acompanhamento equivalente (dedupe semântico).
-      const bruto = acom[1].replace(/\s*(?:e\s+)?me\s+avisa.*$/i, '').replace(/\s+e\s+(?:quero|preciso|pode)\b.*$/i, '').trim();
-      const condicao = (pedido.match(/(?:me\s+)?avisa quando\s+([\s\S]{2,60})$/i) || [])[1] || '';
-      const nome = curto(bruto || acom[1], 60);
-      if (!prog.verificadorPara(bruto || acom[1])) {
-        await responder(`Ainda não sei verificar "${nome}" automaticamente. Posso te lembrar: *me lembra amanhã de ${curto(bruto || acom[1], 40)}* — ou diga o que devo observar (preço de produto, encomenda, conta, e-mail).`);
-        return;
-      }
-      const existente = prog.assunto({ id: 'ac' + require('node:crypto').createHash('sha256').update(u.normalizarOpcao(bruto)).digest('hex').slice(0, 10), assunto: nome, objetivo: curto(condicao ? `${nome} — quando ${condicao}` : bruto || acom[1], 200), pergunta: curto(condicao ? `houve novidade (${condicao})?` : 'houve novidade?', 120), prazo: Date.now() + 30 * 86400000, soNovidade: /so me avisa quando|somente quando/i.test(pedido) });
-      const S2 = require('./sintese-avisos');
-      await responder(S2.cortesia(existente && existente.reaproveitado
-        ? `Já acompanho ${nome} — mantive o acompanhamento e atualizei o objetivo. Te aviso quando houver novidade.`
-        : `Vou acompanhar ${nome}${condicao ? ' e te aviso quando ' + curto(condicao, 40) : ' e te aviso quando houver novidade'}. É só me pedir para interromper quando quiser.`));
+    const AP = require('./acompanhamento-pedido');
+    const estoqueAtual = () => (typeof d.listaEstoque === 'function' ? d.listaEstoque() : []);
+    const pn = u.normalizarOpcao(pedido).replace(/[?!.]+$/, '').trim();
+    const fala = async (texto) => { const r = await responder(texto); if (respostaAceita(r)) { conversaDoPedido.registrar('dono', pedido); conversaDoPedido.registrar('ponte', texto); } return r; };
+    const estadoLegivel = (x) => ({ ativo: 'ativo', pausado: 'pausado', indisponivel: 'fonte fora do ar' + (x.motivo ? ` (${x.motivo})` : ''), 'com erro': 'com erro' })[x.estado] || x.estado;
+    const quandoBR = (em) => (em ? new Date(em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'ainda não');
+    if (prog && /^(?:acompanhamentos|o que (?:voce )?(?:esta|ta) acompanhando(?: para mim| pra mim)?|o que (?:esta|ta) (?:sendo acompanhado|em acompanhamento)|quais acompanhamentos|lista (?:os )?acompanhamentos)$/.test(pn)) {
+      tarefa.iniciarEntrega();
+      const l = prog.listar();
+      await fala(l.length ? `Estou acompanhando ${l.length === 1 ? 'uma coisa' : l.length + ' coisas'}:\n` + l.map((x) => `• *${x.assunto}* — ${estadoLegivel(x)}; última verificação: ${quandoBR(x.ultimaVerificacao && x.ultimaVerificacao.em)}${x.novidade ? `; última novidade: ${x.novidade}` : ''}${x.temVerificador ? '' : ' ⚠️ sem verificação automática'}`).join('\n') : 'No momento não estou acompanhando nada para você.');
       return;
     }
-    const pararAcom = prog && pedido.match(/^(?:para de acompanhar|encerra(?:r)? acompanhamento|para de me avisar)\s+([\s\S]{2,120})$/i);
+    const pausa = prog && pn.match(/^(?:pausa|suspende|segura)\s+(?:o\s+)?(?:acompanhamento\s+)?(?:d[oa]s?\s+)?(.{2,80})$/);
+    if (pausa) { tarefa.iniciarAcao(); const a = prog.pausar(pausa[1]); await fala(a ? `Pausei ${a.assunto}. É só pedir para retomar.` : 'Não achei esse acompanhamento.'); return; }
+    const retoma = prog && pn.match(/^(?:retoma|volta a acompanhar|reativa)\s+(?:o\s+)?(?:acompanhamento\s+)?(?:d[oa]s?\s+)?(.{2,80})$/);
+    if (retoma) { tarefa.iniciarAcao(); const a = prog.retomar(retoma[1]); await fala(a ? `Voltei a acompanhar ${a.assunto}.` : 'Não achei esse acompanhamento.'); return; }
+    const pararAcom = prog && pn.match(/^(?:para de acompanhar|nao precisa mais acompanhar|encerra(?:r)? (?:o )?acompanhamento(?: d[oa]s?)?|para de me avisar(?: d[oa]s?| sobre)?|cancela (?:o )?acompanhamento(?: d[oa]s?)?)\s+(.{2,120})$/);
     if (pararAcom) {
       tarefa.iniciarAcao();
       const a = prog.encerrar(pararAcom[1]);
-      await responder(a ? `✅ Parei de acompanhar "${String(a.assunto).slice(0, 60)}".` : 'Não achei esse acompanhamento. Veja a lista com *acompanhamentos*.');
+      await fala(a ? `Parei de acompanhar ${a.assunto}.` : 'Não achei esse acompanhamento. Pergunte "o que você está acompanhando?" para ver a lista.');
       return;
     }
-    if (prog && /^(acompanhamentos|o que (?:esta|está) sendo acompanhado|o que (?:esta|está) em acompanhamento)$/i.test(pedido)) {
-      tarefa.iniciarEntrega();
-      const l = prog.listar();
-      await responder(l.length ? '*Acompanhamentos ativos*\n' + l.map((x) => `• ${x.assunto} (${x.estado})`).join('\n') + '\nPara parar: *para de acompanhar X*.' : 'Nenhum assunto em acompanhamento. Use *acompanha X* para começar.');
+    const altera = prog && pn.match(/^(?:altera|muda|ajusta|troca)\s+(?:o\s+)?acompanhamento(?:\s+d[oa]s?\s+(.+?))?\s+para\s+(?:me avisar\s+)?(.{3,120})$/);
+    if (altera) {
+      tarefa.iniciarAcao();
+      const alvoTxt = altera[1] || (prog.listar().at(-1) || {}).assunto || '';
+      const a = prog.achar(alvoTxt);
+      const condTxt = pedido.slice(pedido.toLowerCase().lastIndexOf(' para ') + 6); // texto original: a normalização tira o "%"
+      const i = a ? AP.interpretar(`${(a.entidade && a.entidade.ref) || a.assunto} ${condTxt}`, { estoque: estoqueAtual() }) : null;
+      const mudou = a && i ? prog.alterar(a.id, i.condicao) : null;
+      await fala(mudou ? AP.confirmacao({ entidade: mudou.entidade || i.entidade, condicao: mudou.condicao }, { alterado: true }) : 'Não achei qual acompanhamento alterar. Diga, por exemplo: "altera o acompanhamento do café para me avisar quando baixar 10%".');
+      return;
+    }
+    const acom = prog && pedido.match(/^(?:acompanha(?:r)?|monitora(?:r)?|fica de olho (?:n[oa]s?|em)|me avisa (?:quando|se)|me avise (?:quando|se))\s+([\s\S]{3,200})$/i);
+    const interp = acom ? AP.interpretar(pedido, { estoque: estoqueAtual() }) : null;
+    if (acom && interp) {
+      tarefa.iniciarAcao();
+      if (!prog.verificadorPara({ entidade: interp.entidade })) {
+        await fala(`Ainda não tenho como verificar ${interp.entidade.nome} sozinho, então não vou prometer um acompanhamento que não roda. Posso criar um lembrete se quiser.`);
+        return;
+      }
+      const id = 'ac' + require('node:crypto').createHash('sha256').update(interp.chave).digest('hex').slice(0, 10);
+      const a = prog.assunto({ id, assunto: interp.rotulo, objetivo: interp.chave, pergunta: '', prazo: Date.now() + 90 * 86400000, soNovidade: true, entidade: interp.entidade, condicao: interp.condicao, chave: interp.chave });
+      const teste = await prog.testar(a.id);
+      const base = AP.confirmacao(interp, { reaproveitado: !!a.reaproveitado });
+      const S2 = require('./sintese-avisos');
+      await fala(S2.cortesia(teste.ok
+        ? base + (teste.valor != null ? ` Hoje está em R$ ${teste.valor.toFixed(2).replace('.', ',')}.` : '')
+        : `Registrei o acompanhamento de ${interp.entidade.nome}, mas agora não consigo verificar: ${teste.motivo}. Vou tentando sozinho e te aviso quando conseguir.`, pedido));
       return;
     }
     const canalPreferencias = String(canal).startsWith('meu:') ? 'grupo' : 'avisos';
@@ -1495,48 +1517,75 @@ function criarAgente(d) {
     // entrega UMA análise consolidada (o identificador de tarefa sai junto na mensagem única).
     const fontes = typeof d.fontes === 'function' ? d.fontes() : null;
     const pedidoAnalitico = !!fontes && !anexo && /(analisa|an[aá]lise|analisar|situa[çc][aã]o|como estou|o que preciso (?:fazer|resolver)|resumo (?:geral|do dia|completo)|onde estou)/i.test(pedido)
-      && /(financ|dinheiro|conta|fatura|agenda|compromisso|estoque|encomenda|email|e-mail|pend[eê]ncia|acompanhamento|geral|hoje)/i.test(pedido);
-    const explicativo = pedido.split(/\s+/).length <= 12 && /^(?:por ?que|porqu[eê]|e por que|isso|essa|esse|ela|ele|o primeiro|o segundo|o anterior|e quanto|e o resto|sobrou)/i.test(pedido);
-    const seguido = !!fontes && !anexo && (/^(?:e (?:quanto|o que|como)|qual d[ea]ss|quais d[ea]ss|por que|porqu[eê]|compara com|detalha(?:r)?|e o resto|sobrou|continua acompanhando)/i.test(pedido) || explicativo);
+      && /(financ|dinheiro|conta|fatura|agenda|compromisso|estoque|encomenda|email|e-mail|pend[eê]ncia|acompanhamento|geral|hoje)/i.test(pedido)
+      || !!fontes && !anexo && /(pend[eê]ncias|precisa da minha aten[çc][aã]o|organiza minha semana|o que (?:eu )?(?:devo|preciso) resolver|resolver primeiro|mais urgente|mais importantes?|compar[ae] minha situa|economia nos meus gastos|est[aá] faltando em casa|o que voc[eê] est[aá] acompanhando|encomendas? atrasad|novidade nos meus e-?mails|quanto sobra depois)/i.test(pedido);
+    // R20: continuidade real. "Por quê?", "isso", "a primeira", "e amanhã?", "continua de onde
+    // paramos" se apoiam no contexto ÚNICO da conversa (análise vigente + turnos entregues), venha a
+    // resposta anterior do caminho analítico ou do normal. Antes, só a análise contava e a resposta
+    // longa nem era gravada — daí o "não tenho a resposta anterior aqui".
+    const continuidade = conversaDoPedido.continuidade();
+    const temAnterior = !!conversaDoPedido.lerAnalise() || !!conversaDoPedido.ultimaResposta();
+    const explicativo = temAnterior && !anexo && pedido.split(/\s+/).length <= 14 && /^(?:e\s+)?(?:por ?que|porqu[eê]|como assim|me explica melhor|explica melhor|explica isso|detalha|isso\b|essa\b|esse\b|ela\b|ele\b|a primeira|o primeiro|a segunda|o segundo|a outra|o outro|a [uú]ltima|o anterior|e quanto|e o resto|sobrou|quanto sobra|e amanh[aã]|e no pr[oó]ximo m[eê]s|e semana que vem|faz o mesmo|continua(?:r)? de onde paramos|continua|volta (?:n)?aquele assunto|qual delas|qual deles|e a[ií]\??$)/i.test(pedido.trim());
+    const seguido = !!fontes && !anexo && (/^(?:e (?:quanto|o que|como)|qual d[ea]ss|quais d[ea]ss|compara com|e o resto|continua acompanhando)/i.test(pedido));
+    const ehPedidoFinanceiroCurto = /^(?:quanto (?:dinheiro )?(?:eu )?(?:realmente )?(?:tenho|sobra|t[aá] livre|posso gastar)|quanto sobra depois)/i.test(u.normalizarOpcao(pedido));
+    const quemRespondeu = canal === 'avisos' ? 'balcao' : canal;
+    /** Grava a troca SÓ depois da entrega confirmada. */
+    const lembrarTroca = (r, { analise = null, complemento = false } = {}) => {
+      if (!respostaAceita(r)) return;
+      conversaDoPedido.registrar('dono', pedido);
+      conversaDoPedido.registrar('ponte', analise ? analise.resposta : complemento);
+      if (analise) conversaDoPedido.guardarAnalise(analise.resumo, analise.resposta);
+      else if (typeof complemento === 'string') conversaDoPedido.complementarAnalise(pedido, complemento);
+    };
+    if (explicativo) { // continuação tem precedência: "por que você considera essa mais urgente?" não refaz o relatório
+      tarefa.iniciarAcao();
+      const S = require('./sintese-avisos');
+      const resp = await claude(`PERGUNTA ATUAL DO DONO: ${pedido}\n\n${continuidade}`,
+        `${require('./catalogo-comandos').GUIA_RESPOSTA}\nVocê é o assistente pessoal do dono continuando a MESMA conversa. A pergunta atual se refere ao que foi dito acima (pronomes como "isso", "essa", "a primeira", "a outra" apontam para itens da sua última resposta). Responda SOMENTE a pergunta atual, de forma natural e curta, explicando o raciocínio com os dados já apresentados. Não refaça o relatório, não repita a lista inteira e não diga que não tem a resposta anterior: ela está acima. Se faltar um dado que não está acima, diga qual falta. Nunca invente números.`,
+        (estado.assistenteCfg || {}).modeloEconomico || cfg.modeloEconomico || cfg.agenteModeloPedido || cfg.agenteModelo,
+        { sinal: tarefa.sinal, origem: quemRespondeu });
+      tarefa.iniciarEntrega();
+      const final = S.cortesia(resp, pedido);
+      lembrarTroca(await responder(final), { complemento: final });
+      return { situacao: 'encerrado' };
+    }
+    if (ehPedidoFinanceiroCurto && typeof d.situacaoFinanceira === 'function') {
+      // R20: pergunta direta de saldo livre → cálculo determinístico do painel, sem IA
+      tarefa.iniciarAcao(); tarefa.iniciarEntrega();
+      const sF = d.situacaoFinanceira();
+      const texto = require('./financeiro-assistente').textoCurto(sF);
+      lembrarTroca(await responder(texto), { analise: { resumo: 'FINANÇAS (painel): ' + JSON.stringify(sF).slice(0, 2200), resposta: texto } });
+      return { situacao: 'encerrado' };
+    }
     if (pedidoAnalitico || seguido) {
       tarefa.iniciarAcao();
       const S = require('./sintese-avisos');
       const anterior = conversaDoPedido.lerAnalise();
-      // R19: continuidade explicativa responde pelo contexto SALVO (dados, conclusões e resposta
-      // dada) — sem reconstruir o relatório nem repetir consultas.
-      if (explicativo && anterior) {
-        const resp = await claude(`PERGUNTA ATUAL: ${pedido}\n\nANÁLISE ANTERIOR (dados e conclusões):\n${anterior.resumo}\n\nRESPOSTA QUE EU JÁ DEI AO DONO:\n${anterior.resposta}`,
-          `${require('./catalogo-comandos').GUIA_RESPOSTA}\nResponda SOMENTE a pergunta atual, em linguagem natural, apoiando-se na análise anterior (não refaça o relatório; não repita dados; seja curto). Se a conclusão tiver mudado por dados novos, explique objetivamente por quê.`,
-          (estado.assistenteCfg || {}).modeloEconomico || cfg.modeloEconomico || cfg.agenteModeloPedido || cfg.agenteModelo,
-          { sinal: tarefa.sinal, origem: canal === 'avisos' ? 'balcao' : canal });
-        tarefa.iniciarEntrega();
-        await responder(S.cortesia(resp, pedido));
-        return { situacao: 'encerrado' };
-      }
       const alvo = {};
       const t = u.normalizarOpcao(pedido);
       const pegar = (chave, rx) => { if ((seguido || pedidoAnalitico && rx.test(t)) && fontes[chave]) alvo[chave] = fontes[chave]; };
-      pegar('financas', /financ|dinheiro|saldo|gasto|situacao|geral|hoje|analisa/);
-      pegar('contas', /conta|fatura|vencimento|pagar|pendente|geral|hoje|analisa/);
-      pegar('agenda', /agenda|compromisso|prazo|hoje|geral|analisa/);
-      pegar('estoque', /estoque|compra|mercado|lista|geral|analisa/);
-      pegar('encomendas', /encomenda|entrega|correio|geral/);
+      pegar('financas', /financ|dinheiro|saldo|gasto|situacao|geral|hoje|analisa|sobra|livre/);
+      pegar('contas', /conta|fatura|vencimento|pagar|pendente|pendencia|geral|hoje|analisa/);
+      pegar('agenda', /agenda|compromisso|prazo|hoje|semana|geral|analisa|pendencia/);
+      pegar('estoque', /estoque|compra|mercado|lista|casa|faltando|geral|analisa|pendencia/);
+      pegar('encomendas', /encomenda|entrega|correio|pedido|geral/);
       pegar('emails', /email|e-mail|caixa|nubank|geral|analisa/);
-      pegar('acompanhamentos', /acompanhamento|portabilidade|geral|analisa/);
+      pegar('acompanhamentos', /acompanhamento|acompanhando|portabilidade|geral|analisa/);
+      pegar('pendencias', /pendencia|urgente|importante|atencao|primeiro|semana|hoje|resolver|geral|analisa/);
       const tAn = Date.now();
       const { dados, indisponiveis } = await S.consultarFontes(alvo);
-      const contextoS = S.consolidar(pedido, { dados, indisponiveis }, { anterior: anterior ? anterior.resumo + '\n\nRESPOSTA JÁ DADA: ' + anterior.resposta : '', periodo: 'hoje' });
+      const contextoS = S.consolidar(pedido, { dados, indisponiveis }, { anterior: continuidade, periodo: 'hoje' });
       orcamentoIa.registrar(canal);
       const modelos = [...new Set([(estado.assistenteCfg || {}).modeloAvancado, cfg.agenteModeloPedido, (estado.assistenteCfg || {}).modeloEconomico, cfg.modeloEconomico, cfg.agenteModelo].filter(Boolean))];
       const modeloA = modelos.find((n) => orcamentoIa.disponivel(n)) || cfg.agenteModelo;
       const resposta = await claude(contextoS,
-        `${require('./catalogo-comandos').GUIA_RESPOSTA}\nVocê é o analista do dono: UMA resposta única e natural, interpretando, cruzando e PRIORIZANDO os dados acima, que vêm de sistemas reais — NUNCA invente número nem resultado. Regras: proximidade temporal NÃO é urgência — pondere consequências, prazo, dependências e gravidade; separe o que EXIGE AÇÃO do que só precisa de lembrete; comece pela conclusão principal; detalhe só o relevante; horários em America/Sao_Paulo; 'não informado' não é zero; fonte indisponível é dita na resposta; se a conclusão anterior mudar, diga por quê.`,
-        modeloA, { sinal: tarefa.sinal, origem: canal === 'avisos' ? 'balcao' : canal });
+        `${require('./catalogo-comandos').GUIA_RESPOSTA}\n${require('./prioridades').GUIA_PRIORIDADE}\nVocê é o analista do dono: UMA resposta única e natural, interpretando, cruzando e PRIORIZANDO os dados acima, que vêm de sistemas reais — NUNCA invente número nem resultado. Os números financeiros já vêm calculados pelo sistema (mesma conta do painel): use-os como estão, não some de novo faturas, parcelas ou contas, e não trate diferença de conferência como gasto. Comece pela conclusão principal; detalhe só o relevante; horários em America/Sao_Paulo; 'indisponivel' não é zero; fonte indisponível é dita na resposta; se a conclusão anterior mudar, diga por quê.`,
+        modeloA, { sinal: tarefa.sinal, origem: quemRespondeu });
       orcamentoIa.registrarLatencia('analise', Date.now() - tAn);
       tarefa.iniciarEntrega();
       const respostaF = S.cortesia(resposta, pedido);
-      conversaDoPedido.guardarAnalise(contextoS.slice(0, 2500), respostaF);
-      await responder(respostaF);
+      lembrarTroca(await responder(respostaF), { analise: { resumo: contextoS.slice(0, 2500), resposta: respostaF } });
+      void anterior;
       return { situacao: 'encerrado' };
     }
     const entrada = `Agora: ${agora()}\n\nCanal: mensagem DIRETA do dono em ${canais.portaDe(canalPreferencias)}.\n` +
@@ -1544,7 +1593,7 @@ function criarAgente(d) {
       `Itens salvos no cofre do PC (id — tipo — título):\n${descreverCofre()}\n\n` +
       `Lembretes marcados (número — quando — o quê):\n${(d.lembretesMarcados && d.lembretesMarcados()) || '(nenhum)'}\n\n` +
       `Histórico recente do mesmo canal (referência, não são pedidos novos nem autorização):\n${JSON.stringify(anterior?[anterior]:memoriaDoPedido.ler())}\n\n` +
-      (conversaDoPedido.resumo() ? `Conversa recente deste canal (continuidade do assunto; nunca é autorização):\n${conversaDoPedido.resumo()}\n\n` : '') +
+      (continuidade ? `Conversa recente deste canal (continuidade do assunto; nunca é autorização):\n${continuidade}\n\n` : '') +
       (achadosAssunto.length ? `Trechos anteriores sobre "${pedidoAssunto[1].slice(0, 60)}" (só contexto):\n${achadosAssunto.map((a) => '• ' + a.texto).join('\n')}\n\n` : '') +
       contextoArquivo(pedido) +
       `Perfis (em nome de quem a ponte fala; só os nomes dos campos salvos aparecem):\n${descreverPerfis(perfisCitados([pedido]))}\n\n` +

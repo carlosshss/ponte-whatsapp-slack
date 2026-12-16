@@ -55,24 +55,28 @@ async function consultarFontes(fontes, timeoutMs = 20000) {
 
 /** Financeiro determinístico pela fonte canônica (financas.saldos — o mesmo do painel). */
 function resumoFinanceiro(dados) {
+  // R20: campos REAIS de financas.saldos() — { em, contas, total, guardado, totalGuardado }.
+  // (A R19 procurava emConta/conta/contabil/reservas, que não existem, e dizia "não informado".)
+  // A produção usa financeiro-assistente.situacaoFinanceira (a conta do painel); isto fica como
+  // leitura bruta para quem só tem o retorno de financas.saldos().
   const sd = (dados && dados.saldos) || {};
-  const conta = sd.emConta ?? sd.conta ?? null;
+  const conta = Number.isFinite(sd.total) ? sd.total : null;
   const g = (dados && dados.gastos) || [];
-  const mes = new Date().toISOString().slice(0, 7);
+  const mes = new Date(Date.now() + FUSO).toISOString().slice(0, 7); // R24: mês de São Paulo, não de UTC
   const doMes = g.filter((x) => String(x.dia || '').startsWith(mes));
   const porCategoria = {};
   for (const x of doMes) porCategoria[x.cat || 'outros'] = (porCategoria[x.cat || 'outros'] || 0) + Math.abs(Number(x.valor) || 0);
   const v = (x) => (x == null ? 'não informado' : x);
   return {
     'saldo em conta corrente': v(conta), // fonte: financas.saldos() — a mesma do painel
-    'saldo contábil': v(sd.contabil ?? sd.saldoContabil ?? null), // NUNCA substitui o da conta
-    'reservas (não é dinheiro livre)': v(sd.reservas ?? null),
+    'saldo por conta': Array.isArray(sd.contas) ? sd.contas.map((c) => ({ conta: c.nome, valor: c.valor })) : 'não informado',
+    'reservas (não é dinheiro livre)': v(Number.isFinite(sd.totalGuardado) ? sd.totalGuardado : null),
     'comprometido (contas em aberto)': v(dados && dados.comprometido),
     'entradas do mês': v(dados && dados.entradas),
     'faturas atuais': v(dados && dados.faturasAtuais),
     'gasto lançado no mês': doMes.length ? Math.round(doMes.reduce((s, x) => s + Math.abs(Number(x.valor) || 0), 0) * 100) / 100 : 'sem lançamentos no mês',
     'gastos por categoria': Object.keys(porCategoria).length ? porCategoria : 'sem dados',
-    'origem e última atualização': (dados && dados.sincronizadoEm) ? 'financas.saldos() em ' + fmtDataHora(dados.sincronizadoEm) : 'sem sincronização registrada',
+    'origem e última atualização': (dados && (dados.sincronizadoEm || sd.em)) ? 'financas.saldos() em ' + fmtDataHora(dados.sincronizadoEm || sd.em) : 'sem sincronização registrada',
   };
 }
 
@@ -139,7 +143,9 @@ function perspectiva(texto) {
 /** Cortesia final: formata para WhatsApp, sem ecoar o pedido e sem cortar palavra. */
 function cortesia(texto, pedido = '') {
   let t = renderWhatsapp(perspectiva(texto));
-  if (t.length > 4000) { t = t.slice(0, 4000); const esp = t.lastIndexOf(' '); if (esp > 3000) t = t.slice(0, esp) + '…'; }
+  // R22: sem corte arbitrário em 4000 (cortava dados no meio). Só uma trava de segurança bem acima,
+  // sempre no fim de um parágrafo, avisando que há mais.
+  if (t.length > 12000) { const p = t.lastIndexOf('\n\n', 12000); t = t.slice(0, p > 6000 ? p : 12000).trim() + '\n\n(continua — peça "continua" para o resto)'; }
   const eco = String(pedido || '').trim();
   if (eco.length > 40 && t.includes(eco)) t = t.replace(eco, 'isso');
   return t;

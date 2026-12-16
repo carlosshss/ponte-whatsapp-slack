@@ -6696,7 +6696,8 @@ test('P0 W02: contexto cifrado sobrevive reinício e limpeza remove arquivo',()=
  try{const armazenamento=criarArmazenamento({pasta,senha:'senha de teste'});const a=criarContextoDireto({armazenamento});a.selecionar('dono');a.guardar('compare maçã e pera',[{acao:'responder'}],['frutas diferentes']);
  assert.doesNotMatch(fs.readFileSync(path.join(pasta,'consultas.enc')).toString(),/frutas diferentes/);
  const b=criarContextoDireto({armazenamento});b.selecionar('dono');assert.equal(b.ler()[0].resposta,'frutas diferentes');b.limpar();assert.equal(fs.existsSync(path.join(pasta,'consultas.enc')),false);
- assert.equal(criarArmazenamento({pasta,senha:''}),null);a.limpar();}finally{fs.rmSync(pasta,{recursive:true,force:true});}
+ assert.equal(criarArmazenamento({pasta,senha:'',chaveLocalSemSenha:false}),null);
+ assert.ok(criarArmazenamento({pasta,senha:''}),'R20: sem PONTE_SENHA usa chave local (no S20 a memória sumia a cada reinício)');a.limpar();}finally{fs.rmSync(pasta,{recursive:true,force:true});}
 });
 
 
@@ -9104,3 +9105,7 @@ require('./teste-t0246');
 require('./teste-t0247');
 require('./teste-t0250');
 require('./teste-t0252');
+require('./teste-r20-financas');
+require('./teste-r20-continuidade');
+require('./teste-r20-acompanhamentos');
+require('./teste-r21-prioridades');

@@ -4,6 +4,20 @@
 // Rolante cifrado (armazenamento injetado), filtro sensível na entrada e na saída, isolamento por
 // canal. Limites configuráveis (janela de turnos, TTL, conversas, tamanho do resumo).
 const { SENSIVEL } = require('./contexto-direto');
+// R20: o filtro antigo (SENSIVEL) descartava o turno INTEIRO quando aparecia "cartão", "pix",
+// "código" ou "documento" — conversa sobre fatura nunca entrava na memória e o assistente "perdia"
+// o que tinha acabado de responder. Agora: segredo (senha, token, cvv...) descarta; dado
+// identificável (e-mail, número longo) é mascarado; o resto do turno fica.
+const SEGREDO = /\b(?:senhas?|password|passcode|token|secret|api.?key|credencia\w*|cvv|pin)\b/i;
+const MAX_TURNO = 1500;
+function redigir(texto) {
+  const t = String(texto || '').trim();
+  if (!t || SEGREDO.test(t)) return null;
+  const r = t.replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, '[e-mail]')
+    .replace(/(?:\d[ .\/-]?){11,}/g, '[número]')
+    .replace(/\d{7,}/g, '[número]');
+  return r.length > MAX_TURNO ? r.slice(0, MAX_TURNO - 1) + '…' : r;
+}
 
 const HORA = 3600000, DIA = 24 * HORA;
 const FUSO = -3 * HORA; // America/Sao_Paulo (sem horário de verão desde 2019)
@@ -36,7 +50,7 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
   const hash = (v) => require('node:crypto').createHash('sha256').update(String(v)).digest('hex');
   const idValido = (v) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
   const turnoValido = (t, em) => t && Number.isFinite(t.em) && t.em <= em && t.em > em - ttl
-    && (t.quem === 'dono' || t.quem === 'ponte') && typeof t.texto === 'string' && t.texto.trim() && !SENSIVEL.test(t.texto);
+    && (t.quem === 'dono' || t.quem === 'ponte') && typeof t.texto === 'string' && t.texto.trim() && !SEGREDO.test(t.texto);
   const resumoValido = (r, em) => r && Number.isFinite(r.em) && r.em <= em && r.em > em - ttlLongo && Array.isArray(r.chaves);
   const diaDe = diaSP;
   /** O que foi esquecido/corrigido NÃO volta — nem pelo histórico original em disco. */
@@ -65,7 +79,7 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
     }
     const longo = [...porDia.values()].map((e) => ({ em: e.em, chaves: [...e.chaves].slice(0, 30), linhas: e.linhas.slice(0, 10) }));
     c.longo = [...(c.longo || []), ...longo].slice(-24);
-    for (const r of c.longo) r.linhas = r.linhas.filter((l) => !SENSIVEL.test(l));
+    for (const r of c.longo) r.linhas = r.linhas.filter((l) => !SEGREDO.test(l));
   }
 
   function podar() {
@@ -104,7 +118,7 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
     for (const par of regs.slice(-limiteConversas)) {
       if (!Array.isArray(par) || !idValido(par[0]) || !par[1] || typeof par[1] !== 'object') continue;
       const turnos = (Array.isArray(par[1].turnos) ? par[1].turnos : Array.isArray(par[1]) ? par[1] : [])
-        .filter((t) => turnoValido(t, agora())).map((t) => ({ em: t.em, quem: t.quem, texto: String(t.texto).slice(0, 1200) }));
+        .filter((t) => turnoValido(t, agora())).map((t) => ({ em: t.em, quem: t.quem, texto: String(t.texto).slice(0, MAX_TURNO) }));
       const longo = (Array.isArray(par[1].longo) ? par[1].longo : []).filter((r) => resumoValido(r, agora()));
       const esquecidos = (Array.isArray(par[1].esquecidos) ? par[1].esquecidos : []).slice(-50);
       const correcoes = (Array.isArray(par[1].correcoes) ? par[1].correcoes : []).slice(-50);
@@ -120,8 +134,8 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
     return Object.freeze({
       registrar(quem, texto) {
         if (!canalId || !['dono', 'ponte'].includes(quem)) return;
-        const t = String(texto || '').trim();
-        if (!t || t.length > 1200 || SENSIVEL.test(t)) return;
+        const t = redigir(texto);
+        if (!t) return;
         const c = meu();
         if (bloqueado(c, t)) return; // informação esquecida não volta
         conversas.set(canalId, { ...c, turnos: [...(c.turnos || []), { em: agora(), quem, texto: aplicarCorrecoes(c, t) }].slice(-janela), longo: c.longo || [], esquecidos: c.esquecidos || [], correcoes: c.correcoes || [] });
@@ -176,7 +190,10 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
           const chaves = r.chaves.filter((k) => !alvo.includes(k));
           return { ...r, linhas, chaves };
         }).filter((r) => r.linhas.length || r.chaves.length);
-        conversas.set(canalId, { ...c, turnos, longo, esquecidos: [...(c.esquecidos || []), String(termo).trim().slice(0, 80)].slice(-50), correcoes: c.correcoes || [] });
+        // R20: a análise salva também esquece — senão o "esquece isso" voltava na próxima pergunta
+        let analise = c.analise || null;
+        if (analise && alvo.some((p) => norm([analise.resumo, analise.resposta, ...(analise.seguimentos || []).map((x) => x.p + ' ' + x.r)].join(' ')).includes(p))) { analise = null; n++; }
+        conversas.set(canalId, { ...c, turnos, longo, analise, esquecidos: [...(c.esquecidos || []), String(termo).trim().slice(0, 80)].slice(-50), correcoes: c.correcoes || [] });
         persistir();
         return n;
       },
@@ -192,10 +209,12 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
           const chaves = [...new Set(linhas.flatMap((l) => tokensDe(l)))].slice(0, 30); // índices atualizados
           return { ...r, linhas, chaves };
         });
+        const a = c.analise;
         conversas.set(canalId, {
           ...c,
           turnos: (c.turnos || []).map((t) => ({ ...t, texto: trocar(t.texto) })),
           longo,
+          analise: a ? { ...a, resumo: trocar(a.resumo), resposta: trocar(a.resposta), seguimentos: (a.seguimentos || []).map((x) => ({ ...x, p: trocar(x.p), r: trocar(x.r) })) } : null,
           esquecidos: c.esquecidos || [],
           correcoes: [...(c.correcoes || []), [v, nv]].slice(-50),
         });
@@ -206,10 +225,43 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
       /** T-0252/R19: análise persistente do canal — dados, conclusões e a RESPOSTA efetivamente
        *  enviada; sobrevive a reinício/publicação e sustenta "por quê?", "isso", "o primeiro". */
       guardarAnalise(resumo, resposta, conclusoes = []) {
+        // R20: chamar SÓ depois da entrega confirmada (o agente garante); resposta redigida como os turnos
         if (!canalId) return;
         const c = meu();
-        conversas.set(canalId, { ...c, analise: { em: agora(), resumo: String(resumo || '').slice(0, 2500), resposta: String(resposta || '').slice(0, 1500), conclusoes: (conclusoes || []).slice(0, 8).map((x) => String(x).slice(0, 200)) } });
+        const r = redigir(resposta);
+        if (!r) return;
+        conversas.set(canalId, { ...c, analise: { em: agora(), resumo: String(resumo || '').slice(0, 2500), resposta: r, conclusoes: (conclusoes || []).slice(0, 8).map((x) => String(x).slice(0, 200)), seguimentos: [] } });
         persistir();
+      },
+      /** R20: pergunta complementar respondida ("por quê?") entra na MESMA análise — a cadeia não se perde. */
+      complementarAnalise(pergunta, resposta) {
+        if (!canalId) return;
+        const c = meu(); if (!c.analise) return;
+        const p = redigir(pergunta), r = redigir(resposta); if (!p || !r) return;
+        conversas.set(canalId, { ...c, analise: { ...c.analise, em: agora(), seguimentos: [...(c.analise.seguimentos || []), { em: agora(), p: p.slice(0, 300), r: r.slice(0, 900) }].slice(-6) } });
+        persistir();
+      },
+      /** R20: contexto ÚNICO de continuidade para qualquer caminho (analítico, explicativo ou normal):
+       *  análise vigente + seguimentos + últimos turnos, com a última resposta da ponte inteira. */
+      continuidade(ultimos = 8) {
+        const c = meu(), partes = [];
+        const a = c.analise && agora() - (c.analise.em || 0) < 7 * DIA ? c.analise : null;
+        if (a) {
+          partes.push(`ANÁLISE VIGENTE (${diaDe(a.em)}):\n${a.resumo.slice(0, 1800)}\nRESPOSTA DADA: ${a.resposta}`);
+          for (const s of a.seguimentos || []) partes.push(`dono perguntou: ${s.p}\nponte respondeu: ${s.r}`);
+        }
+        const ts = (c.turnos || []).slice(-ultimos);
+        const ultimaPonte = ts.map((t) => t.quem).lastIndexOf('ponte');
+        const linhas = ts.map((t, i) => (t.quem === 'dono' ? 'dono: ' : 'ponte: ') + (i === ultimaPonte ? t.texto : t.texto.slice(0, 300)));
+        if (linhas.length) partes.push('CONVERSA RECENTE:\n' + linhas.join('\n'));
+        const longos = (c.longo || []).slice(-4).map((r) => '• ' + diaDe(r.em) + ': ' + r.chaves.join(', '));
+        if (longos.length) partes.push('ASSUNTOS DE DIAS ANTERIORES:\n' + longos.join('\n'));
+        return partes.join('\n\n');
+      },
+      /** Última resposta efetivamente entregue pela ponte (para "por quê?", "isso", "a primeira"). */
+      ultimaResposta() {
+        const t = [...(meu().turnos || [])].reverse().find((x) => x.quem === 'ponte');
+        return t ? t.texto : null;
       },
       lerAnalise() {
         const a = meu().analise;
@@ -249,8 +301,8 @@ function buscaHistorico(base, limiteArquivos = 3, limiteLinhas = 4000) {
         if (!l.trim()) continue;
         let m; try { m = JSON.parse(l); } catch { continue; }
         if (janela && ((m.t || 0) < janela[0] || (m.t || 0) > janela[1])) continue; // filtro temporal também no disco
-        const texto = String(m.x || '');
-        if (!texto || texto.length > 1200 || SENSIVEL.test(texto)) continue;
+        const texto = redigir(m.x);
+        if (!texto) continue;
         if (alvos.some((p) => norm(texto).includes(p))) achados.push({ em: m.t || 0, quem: String(m.de || '').slice(0, 24), texto });
         if (achados.length >= 6) return achados;
       }
@@ -259,4 +311,4 @@ function buscaHistorico(base, limiteArquivos = 3, limiteLinhas = 4000) {
   };
 }
 
-module.exports = { criarConversaAvisos, buscaHistorico };
+module.exports = { criarConversaAvisos, buscaHistorico, redigir };
