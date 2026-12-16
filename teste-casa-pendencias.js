@@ -49,11 +49,14 @@ test('Casa: correção recusada some do painel e mantém o nome no estoque', () 
 test('Casa: pedido com erro espera confirmação antes de mudar o nome', () => {
   const { confirmarNome } = require('./casa-produtos');
   const estado = {};
-  assert.match(confirmarNome(estado, 'acabou heinz', 'dono').pergunta, /Heinz/);
+  assert.match(confirmarNome(estado, 'acabou o tempero alho cebole', 'dono').pergunta, /Tempero alho cebola/);
   assert.equal(confirmarNome(estado, 'sim', 'outro'), null);
-  assert.equal(confirmarNome(estado, 'sim', 'dono').comando, 'acabou Heinz');
-  confirmarNome(estado, 'acabou heinz', 'dono');
-  assert.equal(confirmarNome(estado, 'não', 'dono').comando, 'acabou heinz');
+  assert.equal(confirmarNome(estado, 'sim', 'dono').comando, 'acabou Tempero alho cebola');
+  confirmarNome(estado, 'acabou lenço umedecidos', 'dono');
+  assert.equal(confirmarNome(estado, 'não', 'dono').comando, 'acabou lenço umedecidos');
+  assert.equal(confirmarNome(estado, 'acabou lenço umedecidos', 'dono'), null);
+  // sem acento ou sem maiúscula não é erro de digitação: não pergunta
+  assert.equal(confirmarNome(estado, 'acabou cafe', 'dono'), null);
   assert.equal(confirmarNome(estado, 'acabou heinz', 'dono'), null);
 });
 test('Casa: nomes próximos só são unidos depois de um toque do dono', () => {
@@ -125,4 +128,14 @@ test('Casa: compra aparece com produto, loja e data, sem o número interno do pe
   assert.equal(rotuloEntrega(entregas[0]), 'Fralda G na Shopee, 08/12');
   assert.equal(rotuloEntrega({ loja: 'mercadoLivre', em }), 'Compra no Mercado Livre, 08/12');
   assert.doesNotMatch(rotuloEntrega(entregas[0]), /261209|db188/);
+});
+test('Casa: corretor acerta acento, medida e marca, e não mexe no que não conhece', () => {
+  assert.equal(sugerirNome('Papel higienico folha simples 60 metros 4un'), 'Papel higiênico folha simples 60 metros 4un');
+  assert.equal(sugerirNome('Detergente ype 500 ml'), 'Detergente Ypê 500 ml');
+  assert.equal(sugerirNome('cafe 500g'), 'Café 500g');
+  assert.equal(sugerirNome('arroz'), null);
+  assert.equal(sugerirNome('Café 500g'), null);
+  assert.equal(sugerirNome('Lã de aço Assolan 60 g com 8'), null);
+  assert.equal(sugerirNome('Pão de queijo congelado'), null);
+  assert.equal(sugerirNome('cafe 500g', { soErros: true }), null);
 });

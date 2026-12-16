@@ -1,22 +1,73 @@
 'use strict';
 const { chaveProduto } = require('./util');
-const PALAVRAS = new Map(Object.entries({
-  tempero: 'Tempero', alho: 'alho', cebole: 'cebola', cebola: 'cebola', salca: 'salsa', salsa: 'salsa',
-  lenco: 'Lenço', lencos: 'Lenços', umedecido: 'umedecido', umedecidos: 'umedecidos',
-  heinz: 'Heinz', e: 'e', com: 'com', de: 'de', para: 'para', sem: 'sem',
-}));
-function sugerirNome(nome) {
+// A8: corretor de nome de produto, sem IA. Dicionário curto de mercado (comida, limpeza, higiene,
+// pet e marcas) com a grafia certa; erros comuns de digitação vão em ERROS. Palavra fora do
+// dicionário: não sugere nada. Medidas ("500g", "4un", "1") passam como estão.
+const GRAFIA = [
+  // comida
+  'arroz', 'feijão', 'café', 'açúcar', 'sal', 'óleo', 'azeite', 'vinagre', 'macarrão', 'massa', 'farinha', 'trigo', 'milho',
+  'fubá', 'aveia', 'granola', 'tapioca', 'leite', 'pó', 'condensado', 'creme', 'manteiga', 'margarina', 'queijo', 'presunto',
+  'iogurte', 'ovos', 'pão', 'biscoito', 'bolacha', 'chá', 'achocolatado', 'suco', 'refrigerante', 'água', 'mineral',
+  'tempero', 'alho', 'cebola', 'salsa', 'cebolinha', 'orégano', 'pimenta', 'colorau', 'maionese', 'ketchup', 'mostarda',
+  'molho', 'tomate', 'extrato', 'frango', 'carne', 'moída', 'peito', 'filé', 'linguiça', 'salsicha', 'batata', 'cenoura',
+  'banana', 'limão', 'laranja', 'fermento', 'gelatina', 'chocolate', 'mel', 'integral', 'branco', 'preto', 'carioca',
+  'refinado', 'cristal', 'tradicional', 'extraforte', 'desnatado', 'integral', 'light', 'zero',
+  // limpeza
+  'detergente', 'sabão', 'líquido', 'amaciante', 'desinfetante', 'água', 'sanitária', 'álcool', 'esponja', 'lã', 'aço',
+  'limpador', 'multiuso', 'saco', 'lixo', 'papel', 'toalha', 'guardanapo', 'alumínio', 'filme', 'vassoura', 'pano', 'neutro',
+  'lava', 'louças', 'roupas',
+  // higiene
+  'higiênico', 'folha', 'simples', 'dupla', 'rolos', 'lenço', 'lenços', 'umedecido', 'umedecidos', 'fralda', 'fraldas',
+  'shampoo', 'condicionador', 'sabonete', 'dental', 'escova', 'dentes', 'fio', 'desodorante', 'absorvente', 'cotonete',
+  'algodão', 'barbear',
+  // pet
+  'ração', 'gato', 'gatos', 'cachorro', 'cães', 'areia', 'petisco', 'sachê', 'filhote', 'adulto',
+  // ligações
+  'e', 'de', 'do', 'da', 'com', 'para', 'sem', 'em',
+];
+const MARCAS = ['Heinz', 'Omo', 'Ypê', 'Nestlé', 'Bombril', 'Assolan', 'Colgate', 'Dove', 'Nescau', 'Pilão', 'Melitta', 'Sadia', 'Seara',
+  'Qualy', 'Pampers', 'Huggies', 'Neve', 'Veja', 'Camil', 'Hellmann’s', 'Elefante',
+  'Whiskas', 'Pedigree', 'Friskies', 'Kitekat', 'Scott', 'Johnson’s', 'Protex', 'Rexona', 'Oral-B', 'Kisabor'];
+const ERROS = { cebole: 'cebola', salca: 'salsa', salsinha: 'salsinha', oregono: 'orégano', detergene: 'detergente', amaciamte: 'amaciante',
+  higienco: 'higiênico', umidecido: 'umedecido', umidecidos: 'umedecidos', shampo: 'shampoo', xampu: 'shampoo', sabonte: 'sabonete',
+  feijao: 'feijão', macarao: 'macarrão', acucar: 'açúcar' };
+const PALAVRAS = new Map([...GRAFIA.map((p) => [chaveProduto(p), { grafia: p }]), ...MARCAS.map((m) => [chaveProduto(m).replace(/\s+/g, ''), { grafia: m, marca: true }]),
+  ...Object.entries(ERROS).map(([k, v]) => [k, { grafia: v }])]);
+const MEDIDA = /^(?:g|kg|mg|ml|l|lt|un|und|unid|unidades?|m|metros?|cm|rolos?|pct|pacotes?|caixas?|x)$/i;
+const semAcento = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '');
+
+/**
+ * Nome corrigido ou null. Corrige acento, erro conhecido, plural de "lenço umedecidos", maiúscula da
+ * marca e espaço depois da vírgula. soErros: ignora diferença só de acento ou de maiúscula (usado na
+ * conversa, para não perguntar toda vez que alguém digita sem acento).
+ */
+function sugerirNome(nome, { soErros = false } = {}) {
   const original = String(nome || '').trim();
-  const palavras = original.split(/\s*,\s*|\s+/).filter(Boolean);
-  const chaves = palavras.map(chaveProduto);
-  if (!chaves.length || chaves.some((p) => !PALAVRAS.has(p))) return null;
-  let novo = palavras.map((p, i) => {
-    const correto = PALAVRAS.get(chaves[i]);
-    return i === 0 || chaves[i] === 'heinz' ? correto : correto.toLowerCase();
-  }).join(' ');
-  novo = novo.replace(/^Tempero alho cebola e salsa$/, 'Tempero alho, cebola e salsa')
-    .replace(/^Lenço umedecidos$/, 'Lenços umedecidos');
-  return novo !== original ? novo : null;
+  const partes = original.split(/(\s*,\s*|\s+)/).filter((p) => p !== '');
+  const saida = [];
+  let palavras = 0;
+  for (const p of partes) {
+    if (/^\s*,\s*$/.test(p)) { saida.push(', '); continue; }
+    if (/^\s+$/.test(p)) { saida.push(' '); continue; }
+    if (/^\d/.test(p) || MEDIDA.test(p)) { saida.push(p); palavras++; continue; }
+    const k = chaveProduto(p).replace(/\s+/g, '');
+    const certo = PALAVRAS.get(k);
+    if (!certo) return null;
+    const primeira = palavras === 0;
+    saida.push(certo.marca ? certo.grafia : primeira ? certo.grafia[0].toUpperCase() + certo.grafia.slice(1) : certo.grafia);
+    palavras++;
+  }
+  if (!palavras) return null;
+  let novo = saida.join('').replace(/\s+/g, ' ').replace(/ ,/g, ',').trim();
+  // concordância: "Lenço umedecidos" → "Lenços umedecidos"
+  novo = novo.replace(/^Lenço (umedecidos)\b/, 'Lenços $1');
+  // a primeira letra do nome como o dono escreveu não é erro, salvo marca
+  const mesmaSemPrimeira = (a, b) => a.slice(1) === b.slice(1) && a[0].toLowerCase() === b[0].toLowerCase();
+  if (novo === original) return null;
+  const primeiraEhMarca = PALAVRAS.get(chaveProduto(partes[0]).replace(/\s+/g, ''))?.marca;
+  if (mesmaSemPrimeira(novo, original) && !primeiraEhMarca) return null;
+  if (soErros && semAcento(novo).toLowerCase() === semAcento(original).toLowerCase()) return null;
+  return novo;
 }
 const LOJA_PADRAO = 'luciane jumes coelho cia ltda';
 function chaveLoja(nome) {
@@ -57,9 +108,11 @@ function confirmarNome(estado, texto, canal, agora = Date.now()) {
     estado.nomesRecusados = [...new Set([...recusados, anterior.nome])];
     return { comando: anterior.original };
   }
-  const pedido = String(texto || '').match(/^(acabou|usei|comprar|adicionar)\s+(.+)$/i);
-  if (!pedido || recusados.includes(pedido[2])) return null;
-  const sugestao = sugerirNome(pedido[2]);
+  const pedido = String(texto || '').match(/^(acabou|usei|comprar|adicionar)\s+(?:(o|a|os|as)\s+)?(.+)$/i);
+  if (!pedido) return null;
+  pedido.splice(2, 1);
+  if (recusados.includes(pedido[2])) return null;
+  const sugestao = sugerirNome(pedido[2], { soErros: true });
   if (!sugestao) return null;
   estado.correcaoNomesPendentes = pendencias;
   pendencias[chave] = { nome: pedido[2], original: texto, corrigido: pedido[1] + ' ' + sugestao, em: agora };
