@@ -167,6 +167,10 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
     // R25: o verificador diz ONDE está o preço (Amazon, Fort, Brasil Atacadista…); o aviso leva a loja
     const onde = r.loja ? ` em ${r.loja}` : '';
     if (!Number.isFinite(a.referencia)) { a.referencia = v; return { ...r, mudou: false, relevante: false, resumo: r.resumo || `preço de referência: ${brl(v)}${onde}` }; }
+    // Queda de mais de 95% não é promoção: é dado errado guardado antes (ex.: centavos lidos como reais).
+    // A referência passa a ser o valor atual, sem aviso.
+    const absurdo = (x) => v > 0 && Number.isFinite(x) && x > v * 20;
+    if (absurdo(a.referencia) || absurdo(a.ultimoAvisado)) { a.referencia = v; delete a.ultimoAvisado; return { ...r, mudou: false, relevante: false, resumo: `preço de referência corrigido: ${brl(v)}${onde}` }; }
     const c = a.condicao || { tipo: 'queda' }, base = Number.isFinite(a.ultimoAvisado) ? a.ultimoAvisado : a.referencia;
     if (c.tipo === 'abaixo' && v <= c.valor) return { ...r, atingido: true, resumo: `chegou a ${brl(v)}${onde} (alvo ${brl(c.valor)})` };
     if (c.tipo === 'queda_pct' && v <= a.referencia * (1 - c.pct / 100)) return { ...r, mudou: true, relevante: true, chaveNovidade: 'v' + v, resumo: `baixou ${Math.round((1 - v / a.referencia) * 100)}%: ${brl(v)}${onde} (era ${brl(a.referencia)})` };

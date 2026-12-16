@@ -1,0 +1,40 @@
+'use strict';
+// Um anúncio só vale para o item da lista se for o MESMO tipo de produto. Acessório, utensílio, item
+// de pet, suplemento, sabão de máquina no lugar do de pia ou tamanho muito diferente do pedido viram
+// "não achei" em vez de um produto errado. A palavra que o próprio pedido usa nunca é excluída
+// ("ração", "suporte", "pet" pedidos de propósito continuam valendo).
+const sem = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+const GRUPOS = [
+  ['acessorio', /\b(?:suporte\w*|porta[- ]\w+|organizador\w*|forma\w* (?:de|para)|pote\w* (?:de|para)|recipiente\w*|bandeja\w* (?:de|para)|cesto\w*|prateleira\w*|dispens[ae]r\w*|cuscuzeira|chaleira|panela\w*|triturador\w*|amassador\w*|espremedor\w*|descascador\w*|processador\w*|moedor\w*|ralador\w*|cortador\w*|prensa\w*|saleiro\w*|abridor\w*|escorredor\w*|fatiador\w*|batedor\w*|capa\w* (?:de|para))\b/],
+  ['pet', /\b(?:petisco\w*|pets?|cachorr\w*|caes|cao|canin\w*|gat[oa]s?|felin\w*|racao|ra[cç][aã]o|filhote\w*)\b/],
+  ['suplemento', /\b(?:detox|suplemento\w*|whey|colageno|termogenic\w*|emagrec\w*|capsulas?|polivitaminic\w*|creatina)\b/],
+];
+const MAQUINA = /\b(?:para maquina|de maquina|maquina de lavar loucas|lava[- ]?loucas em po|em po para lava|pastilha\w*|tablete\w*)\b/;
+
+/** Medida do texto em unidade base (g ou ml): "4l" → 4000 ml, "1kg" → 1000 g, "400g" → 400 g. */
+function medida(t) {
+  const m = sem(t).match(/(\d+(?:[.,]\d+)?)\s*(kg|g|gr|gramas?|l|lt|litros?|ml)\b/);
+  if (!m) return null;
+  const n = Number(m[1].replace(',', '.')), u = m[2];
+  if (!(n > 0)) return null;
+  if (/^kg$/.test(u)) return { tipo: 'massa', v: n * 1000 };
+  if (/^(?:g|gr|gramas?)$/.test(u)) return { tipo: 'massa', v: n };
+  if (/^(?:l|lt|litros?)$/.test(u)) return { tipo: 'volume', v: n * 1000 };
+  return { tipo: 'volume', v: n };
+}
+
+/** Motivo para descartar o anúncio para este item, ou null se ele serve. */
+function outroTipo(item, titulo) {
+  const a = sem(item), b = sem(titulo);
+  if (!b) return null;
+  for (const [nome, re] of GRUPOS) if (re.test(b) && !re.test(a)) return nome;
+  if (/\blava[- ]?loucas?\b/.test(a) && !MAQUINA.test(a) && MAQUINA.test(b)) return 'lava-louças de máquina';
+  if (/\bliquid/.test(a) && !/\bem po\b/.test(a) && /\bem po\b/.test(b)) return 'pó no lugar de líquido';
+  const ma = medida(a), mb = medida(b);
+  if (ma && mb && ma.tipo !== mb.tipo && /\bliquid|\bem po\b/.test(a)) return 'tamanho muito diferente';
+  if (ma && mb && ma.tipo === mb.tipo && (mb.v > ma.v * 3 || mb.v * 3 < ma.v)) return 'tamanho muito diferente';
+  return null;
+}
+
+module.exports = { outroTipo, medida };

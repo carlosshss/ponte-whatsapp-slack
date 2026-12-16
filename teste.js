@@ -9145,3 +9145,4 @@ require('./teste-r34-desempenho');
 require('./teste-r35-confiabilidade');
 require('./teste-r36-homologacao');
 require('./teste-t0268');
+require('./teste-casa-precos-amazon');

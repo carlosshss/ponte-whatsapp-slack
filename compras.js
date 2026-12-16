@@ -1134,8 +1134,11 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         const semAcento = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
         const ehUtensilio = (n) => UTENSILIO.test(semAcento(n)) && !UTENSILIO.test(semAcento(alt));
         const semKit = querKit ? ofertas : ofertas.filter((o) => !ehKit(o.nome));
-        const avulsas = semKit.filter((o) => !ehUtensilio(o.nome));
-        if (!querKit && !semKit.length && ofertas.length) { kitSo = true; for (const o of ofertas) if (!ehUtensilio(o.nome)) soKits.push(o); }
+        // outro tipo de produto (acessório, pet, suplemento, sabão de máquina, tamanho muito diferente) vira "não achei"
+        const { outroTipo } = require('./tipo-produto');
+        const naoServe = (n) => ehUtensilio(n) || !!outroTipo(alt, n);
+        const avulsas = semKit.filter((o) => !naoServe(o.nome));
+        if (!querKit && !semKit.length && ofertas.length) { kitSo = true; for (const o of ofertas) if (!naoServe(o.nome)) soKits.push(o); }
         if (avulsas.length) avulsaAchada = true;
         for (const o of avulsas) if (!vistas.has(o.url)) { vistas.add(o.url); juntas.push(o); }
       }

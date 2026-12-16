@@ -23,9 +23,39 @@ function avaliar(r) {
   return { tom: 'normal', texto: `🟡 preço normal (costuma ${brl(meio)}, já vi por ${brl(min)})` };
 }
 
+/**
+ * Migração única: a versão de 15/12 19:44 (4b3b6e6) gravou o preço da Amazon em centavos como se
+ * fosse real (café R$ 2.257,00 em vez de R$ 22,57) até a correção de 21:15 (600b284). Só o que foi
+ * gravado nessa janela é dividido por 100; o resto não muda. Devolve true se mexeu.
+ */
+const JANELA_CENTAVOS = [Date.parse('2026-12-15T22:40:00Z'), Date.parse('2026-12-16T00:20:00Z')];
+function migrarCentavos1512(P, log = () => {}) {
+  if (P.migracaoCentavos1512) return false;
+  const naJanela = (x) => x && Number.isFinite(x.em) && x.em >= JANELA_CENTAVOS[0] && x.em < JANELA_CENTAVOS[1];
+  const corrigir = (x) => { if (Number.isFinite(x.preco)) x.preco = Math.round(x.preco) / 100; if (Number.isFinite(x.frete)) x.frete = Math.round(x.frete) / 100; };
+  let n = 0;
+  for (const r of Object.values(P.itens || {})) {
+    for (const h of r.hist || []) if (naJanela(h)) { corrigir(h); n++; }
+    if (naJanela(r.atual)) corrigir(r.atual);
+  }
+  // o que a busca antiga guardou e não é o mesmo tipo de produto sai (volta a ser pesquisado)
+  const { outroTipo } = require('./tipo-produto');
+  for (const r of Object.values(P.itens || {})) {
+    if (!r.nome) continue;
+    const antes = (r.hist || []).length;
+    r.hist = (r.hist || []).filter((h) => !outroTipo(r.nome, h.titulo));
+    if (r.atual && outroTipo(r.nome, r.atual.titulo)) { delete r.atual; r.proxima = 0; n++; }
+    n += antes - r.hist.length;
+  }
+  P.migracaoCentavos1512 = true;
+  if (n) log(`preços do estoque: ${n} preço(s) da Amazon corrigido(s) (centavos de 15/12 e produtos de outro tipo)`);
+  return true;
+}
+
 function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, aCaminho = () => [], log = () => {}, agora = Date.now }) {
   const P = (estado.precosEstoque = estado.precosEstoque || {});
   P.itens = P.itens || {};
+  migrarCentavos1512(P, log) && salvarEstado();
   let rodando = false;
 
   /** Procura UM item: o que está há mais tempo sem busca. Cada item volta à fila uma vez por dia. */
@@ -228,4 +258,4 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
   return { tique, atualizarAgora, textoLista, textoLocal, previsao, planoMensal, textoPlanoMensal, painel, texto: (local) => (local ? textoLocal() : textoLista()) };
 }
 
-module.exports = { criarPrecosEstoque, avaliar };
+module.exports = { migrarCentavos1512, criarPrecosEstoque, avaliar };
