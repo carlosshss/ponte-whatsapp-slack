@@ -29,6 +29,9 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
   const fs = require('fs');
   const A = (estado.avisos = estado.avisos || { ativo: false });
   A.tipos = A.tipos || {};
+  // T-0232/R4: preferências por assunto — janela de silêncio ('22-7') e teto diário por tipo.
+  A.silencioPorTipo = A.silencioPorTipo || {};
+  A.limiteDiarioPorTipo = A.limiteDiarioPorTipo || {};
   const recibos = require('./recibos-avisos').criarRecibosAvisos(A, salvarEstado);
   const adiaveis = new Set(['mercado', 'resumos', 'grupos', 'agua', 'emails', 'banco']);
   const caixaAvisos = require('./caixa-avisos').criarCaixaAvisos(A, salvarEstado);
@@ -259,6 +262,17 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
   // 'em espera' → falha transitória no canal do dono; reenvio idempotente agendado
   // false       → não entregue e sem reenvio (erro definitivo); nunca é "grupo" por engano
   const PRIVADOS = new Set(['banco', 'prazos', 'emails', 'empresas', 'resumos']);
+  // T-0232/R4: ordem de entrega explícita quando várias coisas saem juntas (menos ruído, nada perdido)
+  const PRIORIDADE = ['prazos', 'remedio', 'banco', 'empresas', 'agenda', 'emails', 'mercado', 'grupos', 'resumos', 'aparelho', 'outros'];
+  const ordemDeEntrega = (tipos) => Math.min(...((tipos && tipos.length ? tipos : ['outros']).map((t) => { const i = PRIORIDADE.indexOf(t); return i < 0 ? PRIORIDADE.length - 1 : i; })));
+  const JANELA_ASSUNTO = 15 * 60000;
+  const horaNaJanela = (j, d = new Date()) => {
+    const m2 = String(j || '').match(/^(\d{1,2})\s*(?:-|a?s?)\s*(\d{1,2})$/i);
+    if (!m2) return false;
+    const h = d.getHours(), a = Number(m2[1]), b = Number(m2[2]);
+    return a === b ? false : (a < b ? h >= a && h < b : h >= a || h < b);
+  };
+  const silencioDoTipo = (tipo) => horaNaJanela((A.silencioPorTipo || {})[tipo]);
   // Aviso sem tipo definido conta como privado: na dúvida, não muda de destino sozinho.
   const ehPrivado = (tipo) => !tipo || PRIVADOS.has(tipo);
   const pendentes = new Map(); // id -> { id, texto, tentativas, timer, enviando }
@@ -500,6 +514,14 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
 
   const filaSilencio = require('./avisos-adiados').criarAvisosAdiados({
     estado: A, salvarEstado, log, silencio,
+    ordem: (p) => ordemDeEntrega([p.tipo]),
+    // T-0232/R4: o que se acumulou no silêncio sai como UM digest por destino (0 perda: cada item
+    // continua registrado); com um item só, segue o envio normal.
+    entregarLote: (ps) => {
+      const tipos = [...new Set(ps.map((p) => p.tipo))];
+      const texto = '📋 O que se acumulou no horário de silêncio:\n' + ps.map((p) => '• ' + p.texto).join('\n');
+      return enviarLote(texto, Math.min(...ps.map((p) => p.ate), Date.now() + MINUTO), tipos, ps.reduce((s, p) => s + (p.quantidade || 1), 0), false, ps[0].origem.numero, ps[0].origem.grupo);
+    },
     origem: () => ({ numero: destino() || destinoPersistido(), grupo: destinoGrupo() }),
     decidir: (p) => {
       if (A.tipos[p.tipo] === false) return 'mudo';
@@ -513,6 +535,22 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     registrar: (situacao, p) => registrarEntrega(situacao, [p.tipo], false, p.quantidade),
   });
 
+  // T-0232/R4: janelas de assunto abertas — as novidades seguintes acumulam até a janela fechar.
+  const assuntos = new Map();
+  function fecharAssunto(chave) {
+    const a = assuntos.get(chave);
+    if (!a) return;
+    assuntos.delete(chave);
+    if (a.timer) clearTimeout(a.timer);
+    if (!a.textos.length) return; // janela sem novidade: nada a juntar
+    const n = a.textos.length;
+    a.entregarTexto(a.textos.join('\n'), n).then((r) => { for (const ok of a.oks) ok(r); }, (e) => { for (const f of a.falhas) f(e); });
+  }
+  /** Fecha tudo o que está acumulado (uso em testes e ao encerrar). */
+  const fecharAssuntos = () => { for (const chave of [...assuntos.keys()]) fecharAssunto(chave); };
+  /** Entrega imediata dos lotes do minuto em andamento (uso em testes e ao encerrar). */
+  const fecharLotes = () => { for (const l of [...lotes.values()]) l.entregar(); };
+
   async function enviar(texto, tipo, { imediato = false, privado = null, urgente = false } = {}) {
     const ePrivado = privado == null ? ehPrivado(tipo) : !!privado;
     const alvo = destino() || (ePrivado ? destinoPersistido() : null);
@@ -525,20 +563,45 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
         registrarEntrega('mudo', [tipo], ePrivado, n, textoDoCartao(t));
         return 'mudo';
       }
-      if (adiavel && silencio()) {
+      // T-0232/R4: teto diário por assunto ("máx. N por dia"); o excedente fica de fora, registrado.
+      const teto = Number((A.limiteDiarioPorTipo || {})[tipo]) || 0;
+      if (teto > 0) {
+        const hoje = new Date().toISOString().slice(0, 10);
+        if (!A.contagemDiaria || A.contagemDiaria.dia !== hoje) A.contagemDiaria = { dia: hoje, tipos: {} };
+        const usados = (A.contagemDiaria.tipos[tipo] || 0) + n;
+        if (usados > teto) {
+          entregas.mudo++;
+          registrarEntrega('mudo', [tipo], ePrivado, n, { ...textoDoCartao(t), motivo: 'teto diário do assunto' });
+          return 'mudo';
+        }
+        A.contagemDiaria.tipos[tipo] = usados;
+        salvarEstado();
+      }
+      if (adiavel && (silencio() || silencioDoTipo(tipo))) {
         const r = ePrivado ? emEspera(textoDoNumero(t), 'horário de silêncio', alvo, [tipo]) : filaSilencio.adiar(t, tipo, n, origemSilencio);
         registrarEntrega(r ? 'silencio' : 'falhas', [tipo], ePrivado, n, { ...textoDoCartao(t), ...(ePrivado ? { ref: identificador(alvo + '\n' + textoDoNumero(t)) } : {}) });
         return r ? 'em espera' : false;
       }
       return enviarLote(t, l, [tipo], n, ePrivado, alvo, ePrivado ? undefined : grupoOriginal);
     };
-    if (imediato || (adiavel && silencio()) || (tipo && A.tipos[tipo] === false)) {
+    if (imediato || (adiavel && (silencio() || silencioDoTipo(tipo))) || (tipo && A.tipos[tipo] === false)) {
       const chave = identificador(JSON.stringify([alvo,grupoOriginal,ePrivado,tipo,adiavel,urgente,texto]));
       if (imediatos.has(chave)) return imediatos.get(chave);
       const promessa = Promise.resolve().then(()=>entregarAgora(texto,undefined,1));
       imediatos.set(chave,promessa);
       try { return await promessa; }
       finally { if(imediatos.get(chave)===promessa) imediatos.delete(chave); }
+    }
+
+    // T-0232/R4: agrupamento por assunto (chave: destino + tipo; janela de 15 min) além do lote do
+    // minuto: a janela abre quando a primeira novidade é ENTREGUE; as seguintes da janela se
+    // acumulam e saem juntas numa mensagem só. Enquanto a primeira ainda não saiu (mesmo lote do
+    // minuto), o comportamento é exatamente o de antes. Urgente/imediato nunca entra aqui.
+    const chaveAssunto = JSON.stringify([alvo, grupoOriginal, ePrivado, tipo, adiavel]);
+    const emCurso = assuntos.get(chaveAssunto);
+    if (emCurso && emCurso.entregue) {
+      if (!emCurso.textos.includes(texto)) emCurso.textos.push(texto);
+      return new Promise((ok, falha) => { emCurso.oks.push(ok); emCurso.falhas.push(falha); });
     }
 
     const agora = Date.now(), fim = (Math.floor(agora / MINUTO) + 1) * MINUTO;
@@ -559,6 +622,16 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
       lotes.set(chave,atual);lote=atual;
     }
     if(!lote.textos.includes(texto))lote.textos.push(texto);
+    // T-0232/R4: quando a primeira novidade é de fato entregue, abre a janela do assunto para
+    // agrupar as seguintes (as promessas delas só se resolvem quando o grupo sai).
+    lote.resultado.then(() => {
+      if (!assuntos.has(chaveAssunto)) {
+        const janela = { entregue: true, textos: [], oks: [], falhas: [], timer: null, entregarTexto: (t2, n) => entregarAgora(t2, undefined, n) };
+        janela.timer = setTimeout(() => fecharAssunto(chaveAssunto), JANELA_ASSUNTO);
+        janela.timer.unref?.();
+        assuntos.set(chaveAssunto, janela);
+      }
+    }, () => {});
     return lote.resultado;
   }
 
@@ -619,6 +692,21 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
       if (/^lig/.test(acao)) delete A.tipos[k]; else A.tipos[k] = false;
       salvarEstado(); return `${/^lig/.test(acao) ? '🔔 Ligado' : '🔕 Desligado'}: ${k} — ${TIPOS[k]}.`;
     }
+    // T-0232/R4: preferências por assunto — janela de silêncio própria e teto diário.
+    if ((m = t.match(/^aviso silencio (\w+) (desligar|\d{1,2}\s*-\s*\d{1,2})$/))) {
+      const k = ALIAS[m[1]];
+      if (!k) return `🔔 Não conheço o aviso "${m[1]}". Tipos: ${Object.keys(TIPOS).join(', ')}.`;
+      if (/^desligar$/i.test(m[2])) delete A.silencioPorTipo[k]; else A.silencioPorTipo[k] = m[2].replace(/\s+/g, '');
+      salvarEstado();
+      return A.silencioPorTipo[k] ? `🔕 ${k}: em silêncio das ${A.silencioPorTipo[k].replace('-', ' às ')} — o que chegar nesse horário fica para depois.` : `🔔 ${k}: sem janela de silêncio própria (vale o horário geral).`;
+    }
+    if ((m = t.match(/^aviso limite (\w+) (desligar|\d+)$/))) {
+      const k = ALIAS[m[1]];
+      if (!k) return `🔔 Não conheço o aviso "${m[1]}". Tipos: ${Object.keys(TIPOS).join(', ')}.`;
+      if (/^desligar$/i.test(m[2])) delete A.limiteDiarioPorTipo[k]; else A.limiteDiarioPorTipo[k] = Math.max(1, Number(m[2]));
+      salvarEstado();
+      return A.limiteDiarioPorTipo[k] ? `📏 ${k}: no máximo ${A.limiteDiarioPorTipo[k]} por dia; o que passar disso fica de fora.` : `📏 ${k}: sem teto diário.`;
+    }
     if (/^avisos? (ligar|liga|ativar|ativa)$/.test(t)) {
       A.ativo = true; salvarEstado(); iniciar();
       if (estaPronto()) retomarPendentes();
@@ -674,6 +762,6 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     } catch (e) { log(`! avisos: arquivo não saiu (${e.message})`); return false; }
   }
 
-  return { historicoDe: (ids) => (mb && mb.historicoDe ? mb.historicoDe(ids) : Promise.resolve({ ok: false, motivo: 'número de avisos desconectado', mensagens: [] })), direto, arquivoDireto, numeroAvisos: () => numero, resumoEntrega: () => ({...entregas,lotes:lotes.size,pendentes:pendentes.size,adiadosSilencio:filaSilencio.total(),conectado:estaPronto(),historico: caixaAvisos.listar() }), moverNotificacao: caixaAvisos.mover, origemPesquisa, entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []) };
+  return { historicoDe: (ids) => (mb && mb.historicoDe ? mb.historicoDe(ids) : Promise.resolve({ ok: false, motivo: 'número de avisos desconectado', mensagens: [] })), direto, arquivoDireto, numeroAvisos: () => numero, resumoEntrega: () => ({...entregas,lotes:lotes.size,pendentes:pendentes.size,adiadosSilencio:filaSilencio.total(),conectado:estaPronto(),historico: caixaAvisos.listar() }), moverNotificacao: caixaAvisos.mover, origemPesquisa, entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []), fecharAssuntos, fecharLotes, ordemDeEntrega };
 }
 module.exports = { criarAvisos, TIPOS };

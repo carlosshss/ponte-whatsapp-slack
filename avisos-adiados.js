@@ -9,7 +9,7 @@ const VALIDADE = 24 * 3600000;
 const PRAZO_ENTRE_AVISOS = 5000;
 const REVISAR_EM = 60000;
 
-function criarAvisosAdiados({ estado, salvarEstado, log, silencio, origem, decidir, entregar, registrar }) {
+function criarAvisosAdiados({ estado, salvarEstado, log, silencio, origem, decidir, entregar, registrar, ordem = null, entregarLote = null }) {
   const itens = new Map();
   let timer = null, processando = false, processamentoBloqueado = false;
   const senha = () => process.env.PONTE_SENHA;
@@ -70,6 +70,9 @@ function criarAvisosAdiados({ estado, salvarEstado, log, silencio, origem, decid
     processando = true;
     let aguardar = REVISAR_EM;
     try {
+      // T-0232/R4: o que sai do silêncio sai em ordem de prioridade e, quando vários itens se
+      // liberam juntos para o mesmo destino, viram UM digest (0 perda: cada item é registrado).
+      const liberados = [];
       for (const p of [...itens.values()]) {
         const situacao = p.emEnvio ? 'desconhecido' : p.ate <= Date.now() ? 'expirado' : decidir(p);
         if (situacao === 'esperar') continue;
@@ -79,15 +82,29 @@ function criarAvisosAdiados({ estado, salvarEstado, log, silencio, origem, decid
           continue;
         }
         if (silencio()) continue;
-        if (!alterar(p.id, { ...p, emEnvio: true })) break;
-        try {
-          await entregar(p);
-        } catch {
-          registrar('desconhecido', p);
+        liberados.push(p);
+      }
+      if (liberados.length) {
+        if (typeof ordem === 'function') liberados.sort((a, b) => ordem(a) - ordem(b));
+        const porDestino = new Map();
+        for (const p of liberados) {
+          const k = JSON.stringify(p.origem);
+          if (!porDestino.has(k)) porDestino.set(k, []);
+          porDestino.get(k).push(p);
         }
-        alterar(p.id, null);
-        aguardar = PRAZO_ENTRE_AVISOS;
-        break;
+        const grupo = porDestino.values().next().value; // um destino por passo, mesmo ritmo de antes
+        let travou = false;
+        for (const p of grupo) if (!alterar(p.id, { ...p, emEnvio: true })) { travou = true; break; }
+        if (!travou) {
+          try {
+            if (grupo.length === 1 || typeof entregarLote !== 'function') await entregar(grupo[0]);
+            else await entregarLote(grupo);
+          } catch {
+            for (const p of grupo) registrar('desconhecido', p);
+          }
+          for (const p of grupo) alterar(p.id, null);
+          aguardar = PRAZO_ENTRE_AVISOS;
+        }
       }
     } finally {
       processando = false;
@@ -107,7 +124,7 @@ function criarAvisosAdiados({ estado, salvarEstado, log, silencio, origem, decid
 
   restaurar();
   programar();
-  return { adiar, total: () => itens.size };
+  return { adiar, total: () => itens.size, processar };
 }
 
 module.exports = { criarAvisosAdiados };
