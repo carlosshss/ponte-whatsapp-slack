@@ -23,7 +23,7 @@ function botaoTema() {
     el('span', { class: 'simbolo', 'aria-hidden': 'true' }, simbolo), el('span', {}, nome));
 }
 const DESTINOS = {
-  hoje: ['bem-estar', 'atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'encomendas', 'bem-estar'],
+  hoje: ['bem-estar', 'atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos'], casa: ['resumo', 'lista', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'encomendas', 'equipamentos', 'gestao', 'bem-estar'],
   aspirador: [], melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'historico', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria', 'autorizacoes'],
 };
 // Os nomes são os mesmos das seções; o caminho não depende de dados financeiros ou de conteúdo privado.
@@ -31,7 +31,7 @@ const NOMES_SECOES = {
   atalhos:'Atalhos', pendencias:'Pendências', agenda:'Agenda', tarefas:'Central de tarefas', documentos:'Documentos', conversas:'Atendimentos',
   resumo:'Visão geral', projecao:'Próximo mês', contas:'Contas', cartoes:'Cartões', gastos:'Gastos', extrato:'Extrato consolidado', banco:'Banco', financiamentos:'Financiamentos',
   lista:'Lista de compras', faturas:'Faturas da casa', estoque:'Estoque', precos:'Preços online', ofertas:'Ofertas locais', compras:'Compras',
-  carrinho:'Carrinho', encomendas:'Encomendas', 'bem-estar':'Bem-estar', 'em-andamento':'Em andamento', historico:'Histórico', 'novo-pedido':'Novo pedido',
+  carrinho:'Carrinho', encomendas:'Encomendas', equipamentos:'Casa e manutenção', gestao:'Gestão da casa', 'bem-estar':'Bem-estar', 'em-andamento':'Em andamento', historico:'Histórico', 'novo-pedido':'Novo pedido',
   claude:'Claude', codex:'Codex', deepseek:'DeepSeek', geral:'Visão geral', conexao:'Visão geral', preferencias:'Avisos', diagnostico:'Diagnóstico',
   desempenho:'Desempenho', notificacoes:'Notificações', integracoes:'Integrações', auditoria:'Auditoria', memoria:'Memória', autorizacoes:'Autorizações',
 };
@@ -1177,15 +1177,51 @@ function painelBemEstar(d) {
         el('p',{class:'suave'},mostra(b.refeicoes)+' refeições registradas'))),
     el('p',{class:'suave'},'Mostra somente os registros feitos pelo assistente; não é uma medição completa da ingestão do dia. Registre refeições e água no WhatsApp.'));
 }
+/** Visão geral da Casa (#casa/resumo): o que pede atenção agora e um atalho para cada tela da aba. */
+function resumoDaCasa(d, { estoque, precos, local, casa }) {
+  const emFalta = estoque.filter(estoqueEmFalta).length;
+  const semPreco = estoque.filter((e) => !precos.some((p) => p.nome === e.nome)).length;
+  const faltando = casa ? (casa.faltando || []).length : null;
+  const recebidas = casa ? (casa.recebidas || []).length : null;
+  const ofertas = (local.ofertas || []).length;
+  const encomendas = (d.encomendas || []).length;
+  const entregasAtivas = d.entregas && Array.isArray(d.entregas.entregas) ? d.entregas.entregas.length : encomendas;
+  const atrasadas = d.entregas && Array.isArray(d.entregas.atrasados) ? d.entregas.atrasados.length : 0;
+  const equipamentosN = (d.equipamentos || []).length;
+  const venc = d.vencimentosCasa || null;
+  const alertasCasa = venc ? venc.garantiasVencendo.length + venc.garantiasVencidas.length + venc.preventivasVencidas.length : 0;
+  const acabamSemana = (d.previsao || []).filter((p) => p.estado === 'tem' && p.duracaoDias <= 7).length;
+  const b = d.bemEstar;
+  return secao('resumo', 'Visão geral da casa',
+    el('p', { class: 'suave' }, 'O que está em falta, o que está em acompanhamento e para onde ir em cada assunto da casa.'),
+    el('div', { class: 'resumo-areas', 'aria-label': 'Visão da casa' },
+      resumoArea('casa/lista', 'Lista de reposição', quantidade(emFalta, 'item', 'itens'), acabamSemana ? quantidade(acabamSemana, 'item deve', 'itens devem') + ' acabar em até 7 dias' : 'Produtos acabando ou em falta'),
+      resumoArea('casa/precos', 'Preços acompanhados', quantidade(precos.length, 'produto', 'produtos'),
+        semPreco ? quantidade(semPreco, 'item', 'itens') + ' ainda sem preço da lista' : 'Todos com preço da lista'),
+      resumoArea('casa/ofertas', 'Ofertas locais', quantidade(ofertas, 'oferta', 'ofertas'), 'Promoções dos mercados lidas'),
+      resumoArea('casa/faturas', 'Faturas da casa', faltando === null ? 'Não disponível' : quantidade(faltando + recebidas, 'conta', 'contas'),
+        faltando === null ? 'Sem leitura das contas de casa' : quantidade(faltando, 'pedido', 'pedidos') + ' em andamento · ' + quantidade(recebidas, 'chegada', 'chegadas') + ' sem pagar'),
+      resumoArea('casa/compras', 'Carrinho e entregas', quantidade(entregasAtivas, 'entrega em andamento', 'entregas em andamento'), atrasadas ? quantidade(atrasadas, 'entrega com atraso', 'entregas com atraso') : 'Carrinho, pedidos e rastreio'),
+      resumoArea('casa/equipamentos', 'Equipamentos e manutenção', quantidade(equipamentosN, 'equipamento', 'equipamentos'), alertasCasa ? quantidade(alertasCasa, 'alerta', 'alertas') + ' de garantia ou manutenção' : 'Garantias e manutenções em dia'),
+      resumoArea('casa/bem-estar', 'Bem-estar hoje', b ? quantidade(b.refeicoes || 0, 'refeição', 'refeições') : 'Não disponível', 'Água e calorias do dia')));
+}
 function abaCasa(d, parte, id) {
   const x = d.dia || {}, estoque = x.estoque || [], precos = x.precos || [];
   const local = x.ofertasLocais || { ofertas: [], fontes: [] };
   const casa = x.contasCasa || null;
-  const pagina = !parte || parte === 'resumo' || parte === 'bem-estar' ? 'estoque' : parte;
-  const grupo = pagina === 'assistente' ? 'assistente' : ['ofertas', 'precos'].includes(pagina) ? 'ofertas' : ['compras', 'carrinho', 'encomendas'].includes(pagina) ? 'compras' : 'estoque';
-  const nav = subsecoes('casa', grupo, [['estoque', 'Lista e estoque', estoque.filter(estoqueEmFalta).length], ['ofertas', 'Ofertas'], ['compras', 'Compras'], ['assistente', 'Assistente']]);
+  const pagina = !parte ? 'estoque' : parte;
+  // resumo, bem-estar e faturas são telas próprias: nenhuma das três abas é a dona delas
+  // (antes eram desenhadas como "estoque", com navegação apontando para o lugar errado).
+  const grupo = pagina === 'assistente' ? 'assistente'
+    : ['ofertas', 'precos'].includes(pagina) ? 'ofertas'
+    : ['compras', 'carrinho', 'encomendas'].includes(pagina) ? 'compras'
+    : ['faturas', 'bem-estar', 'gestao'].includes(pagina) ? 'gestao'
+    : pagina === 'equipamentos' ? 'equipamentos' : pagina === 'resumo' ? null : 'estoque';
+  const vencCasa = x.vencimentosCasa || null;
+  const alertasCasa = vencCasa ? vencCasa.garantiasVencendo.length + vencCasa.garantiasVencidas.length + vencCasa.preventivasVencidas.length : 0;
+  const nav = subsecoes('casa', grupo, [['resumo', 'Visão geral'], ['estoque', 'Lista e estoque', estoque.filter(estoqueEmFalta).length], ['ofertas', 'Ofertas e preços'], ['compras', 'Compras e entregas'], ['equipamentos', 'Casa e manutenção', alertasCasa], ['gestao', 'Gestão da casa'], ['assistente', 'Assistente']]);
   nav.classList.add('casa-nav');
-  const o = [cabecalho('Casa','Lista, estoque, ofertas e compras da casa.'), nav];
+  const o = [cabecalho('Casa','Lista, estoque, ofertas, compras e manutenção da casa.'), nav];
   const encomendas = () => {
     const itens = (d.encomendas || []).filter((i) => !id || pagina !== 'encomendas' || String(i.id) === id);
     return secao('encomendas', 'Encomendas', id && pagina === 'encomendas' ? atalho('casa/encomendas', 'Todas as encomendas') : null,
@@ -1194,6 +1230,13 @@ function abaCasa(d, parte, id) {
         linkExterno('https://rastreamento.correios.com.br/app/index.php?objetos=' + encodeURIComponent(i.cod), 'Rastrear nos Correios', 'bt')))) :
         vazio(id ? 'Esta encomenda saiu da lista.' : 'Nenhuma encomenda em acompanhamento.'));
   };
+  // Gestão da casa: faturas e bem-estar juntos, com a subnavegação do grupo.
+  if (grupo === 'gestao') {
+    const sub = subsecoes('casa', pagina === 'gestao' ? 'faturas' : pagina, [['faturas', 'Faturas e contas'], ['bem-estar', 'Bem-estar']]);
+    sub.classList.add('casa-subnav'); sub.setAttribute('aria-label', 'Dentro de Gestão da casa');
+    return [...o, sub, pagina === 'bem-estar' ? painelBemEstar(d) : (d.dia ? faturasDaCasa(casa) : vazio('Os dados domésticos não estão disponíveis nesta leitura.'))];
+  }
+  if (grupo === 'equipamentos') return [...o, equipamentosDaCasa(d)];
   // Compras junta carrinho, encomendas e o histórico
   if (grupo === 'compras') {
     if (pagina === 'encomendas' && id) return [...o, encomendas()];
@@ -1209,7 +1252,6 @@ function abaCasa(d, parte, id) {
     return [...o, sub, pagina === 'precos' ? precosDaCasa(estoque, precos, null, x.precosDaLista || []) : ofertasDaCasa(local, avisosDeCasa(d))];
   }
   if (pagina === 'assistente') return [...o, assistenteDaCasa(x.assistente)];
-  if (pagina === 'faturas') return [...o, faturasDaCasa(casa)];
   // #casa/lista abre já filtrada para repor; #casa/estoque mostra tudo
   if (rascunhos.get('casa-pagina') !== pagina) {
     rascunhos.set('casa-pagina', pagina);
@@ -2007,6 +2049,60 @@ function abaCarrinho(id) {
         el('div', { class: 'botoes' }, (r.links || []).map((l) => linkExterno(l.url, l.nome, 'bt')))) : null),
     revisoesDeCompra(c, loja, fazer),
   ];
+}
+
+/** Equipamentos da casa: garantias, manutenções preventivas e histórico (T-0235 R11/R13). */
+function equipamentosDaCasa(d) {
+  const eq = (d.dia && d.dia.equipamentos) || [];
+  const venc = (d.dia && d.dia.vencimentosCasa) || { garantiasVencidas: [], garantiasVencendo: [], preventivasVencidas: [], preventivasProximas: [] };
+  const dataBR = (iso) => iso ? diaMes(iso) + '/' + iso.slice(0, 4) : '';
+  const alertas = [
+    ...venc.garantiasVencendo.map((g) => ({ tom: 'atencao', texto: 'Garantia de ' + g.nome + ' vence em ' + g.dias + (g.dias === 1 ? ' dia' : ' dias') + ' (' + dataBR(g.garantiaAte) + ')' })),
+    ...venc.garantiasVencidas.map((g) => ({ tom: 'atencao', texto: 'Garantia de ' + g.nome + ' vencida em ' + dataBR(g.garantiaAte) })),
+    ...venc.preventivasVencidas.map((m) => ({ tom: 'atencao', texto: m.nome + ': ' + m.tipo + ' vencida (' + dataBR(m.proximaEm) + ')' })),
+    ...venc.preventivasProximas.map((m) => ({ tom: 'info', texto: m.nome + ': ' + m.tipo + ' até ' + dataBR(m.proximaEm) })),
+  ];
+  const nome = campoCasa('equip-nome', { required: true, maxlength: 60, placeholder: 'Ex.: Geladeira' });
+  const marca = campoCasa('equip-marca', { maxlength: 40, placeholder: 'Marca' });
+  const modelo = campoCasa('equip-modelo', { maxlength: 40, placeholder: 'Modelo' });
+  const local = campoCasa('equip-local', { maxlength: 40, placeholder: 'Onde fica' });
+  const compra = campoCasa('equip-compra', { type: 'date' });
+  const garantia = campoCasa('equip-garantia', { type: 'number', min: 0, max: 120, placeholder: 'Meses' });
+  const valor = campoCasa('equip-valor', { inputmode: 'decimal', placeholder: 'Valor pago' });
+  const numero = (v) => { const s = String(v || '').trim().replace(',', '.'); return s && Number.isFinite(Number(s)) ? Number(s) : null; };
+  const novo = formularioCasa('equip-novo', 'Cadastrar equipamento',
+    () => nome.value.trim() && { acao: 'equipamentoNovo', nome: nome.value.trim(), marca: marca.value.trim(), modelo: modelo.value.trim(), local: local.value.trim(), compradoEm: compra.value || null, garantiaMeses: garantia.value === '' ? null : Number(garantia.value), valor: numero(valor.value) },
+    ['Nome', nome], ['Marca', marca], ['Modelo', modelo], ['Onde fica', local], ['Data da compra', compra], ['Garantia (meses)', garantia], ['Valor pago (R$)', valor]);
+  const cartoes = eq.map((e) => {
+    const chave = 'equip-' + e.id;
+    const manut = (e.manutencoes || []).map((m) => el('li', {}, dataBR(m.em) + ' — ' + m.tipo + (m.custo ? ' · ' + reais(m.custo) : '') + (m.quem ? ' · ' + m.quem : '')));
+    const prev = (e.preventivas || []).map((p) => el('li', {}, p.tipo + ' a cada ' + p.aCadaMeses + ' meses · próxima ' + (p.proximaEm ? dataBR(p.proximaEm) : 'a definir')));
+    const iTipo = campoCasa(chave + '-mtipo', { maxlength: 40, placeholder: 'Tipo (ex.: limpeza)' });
+    const iData = campoCasa(chave + '-mdata', { type: 'date' });
+    const iCusto = campoCasa(chave + '-mcusto', { inputmode: 'decimal', placeholder: 'Custo (R$)' });
+    const registrar = formularioCasa(chave + '-manut', 'Registrar manutenção',
+      () => ({ acao: 'manutencaoRegistrar', id: e.id, tipo: iTipo.value.trim(), em: iData.value || null, custo: numero(iCusto.value) }),
+      ['Tipo', iTipo], ['Data', iData], ['Custo', iCusto]);
+    const pTipo = campoCasa(chave + '-ptipo', { maxlength: 40, placeholder: 'Tipo (ex.: revisão)' });
+    const pMeses = campoCasa(chave + '-pmeses', { type: 'number', min: 1, max: 60, placeholder: 'Meses' });
+    const pUltima = campoCasa(chave + '-pultima', { type: 'date' });
+    const preventiva = formularioCasa(chave + '-prev', 'Preventiva',
+      () => pTipo.value.trim() && pMeses.value && { acao: 'preventivaConfigurar', id: e.id, tipo: pTipo.value.trim(), aCadaMeses: Number(pMeses.value), ultimaEm: pUltima.value || null },
+      ['Tipo', pTipo], ['A cada (meses)', pMeses], ['Última feita em', pUltima]);
+    return el('article', { class: 'cartao casa-equipamento' },
+      el('div', { class: 'linha' }, el('h3', { class: 'nome' }, e.nome + (e.marca ? ' · ' + e.marca : '')), e.valor ? el('strong', {}, reais(e.valor)) : null),
+      el('p', { class: 'suave' }, [e.modelo, e.local, e.compradoEm ? 'comprado em ' + dataBR(e.compradoEm) : ''].filter(Boolean).join(' · ') || 'Sem detalhes cadastrados.'),
+      el('p', {}, etiqueta(e.garantia, e.garantia.indexOf('vencida') >= 0 ? 'atencao' : e.garantia.indexOf('até') >= 0 ? 'info' : 'neutro')),
+      prev.length ? el('div', {}, el('h4', {}, 'Preventivas'), el('ul', { class: 'casa-fontes' }, prev)) : null,
+      manut.length ? dobra(chave + '-hist', 'Manutenções (' + e.totalManutencoes + ')', el('ul', { class: 'casa-fontes' }, manut)) : null,
+      dobra(chave + '-acoes', 'Registrar e prevenir', registrar, preventiva,
+        botao('Remover', { acao: 'equipamentoRemover', id: e.id }, { classe: 'leve', pergunta: 'Remover ' + e.nome + ' do cadastro?', rotuloLongo: 'Remover ' + e.nome + ' do cadastro' })));
+  });
+  return secao('equipamentos', 'Equipamentos e manutenção',
+    el('p', { class: 'suave' }, 'Cadastro dos equipamentos da casa: garantia, manutenção preventiva e histórico. Nada é comprado nem pago aqui.'),
+    alertas.length ? el('div', { class: 'lista' }, alertas.map((a) => el('p', { class: 'item' }, etiqueta(a.tom === 'atencao' ? 'Atenção' : 'Em dia', a.tom), ' ', a.texto))) : null,
+    eq.length ? el('div', { class: 'grade-precos casa-equipamentos' }, cartoes) : el('p', { class: 'suave' }, 'Nenhum equipamento cadastrado ainda.'),
+    dobra('equip-novo-dobra', 'Cadastrar equipamento', novo));
 }
 
 function comprasRegistradas(compras) {

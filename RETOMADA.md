@@ -17,8 +17,8 @@
 | R9 | Carrinhos, pedidos e entregas | Concluída | dad1312 |
 | R10 | Previsão de consumo e reposição | Concluída | f83e33e |
 | R11 | Gestão doméstica | Concluída | (ver git log) |
-| R12 | Integração com WhatsApp | Pendente | — |
-| R13 | Refatoração visual completa | Pendente | — |
+| R12 | Integração com WhatsApp | Concluída | d1571a2 |
+| R13 | Refatoração visual completa | Concluída | (ver git log) |
 | R14 | Novas funcionalidades | Pendente | — |
 | R15 | Revisão e consolidação | Pendente | — |
 | R16 | Entregas e alertas de login pelos apps | 60% (ad3bfc7, cba852c; restam parsers) | ad3bfc7, cba852c |
@@ -72,6 +72,19 @@
 - Sem duplicar fontes: contas, agenda, tarefas e documentos existentes continuam sendo a verdade
   do seu domínio; o cadastro novo cobre só o que não existia.
 
+## R13 — o que foi entregue (16/12/2026)
+
+- Navegação da Casa reorganizada em seis áreas: Visão geral, Lista e estoque, Ofertas e preços,
+  Compras e entregas, Casa e manutenção e Gestão da casa (faturas + bem-estar com subnavegação).
+- Nova tela Equipamentos e manutenção (fecha a lacuna de UI da R11): cadastro, garantia,
+  preventivas, histórico de manutenção, registro com custo e remoção, com alertas no topo.
+- Visão geral útil: entregas em andamento (com atrasos), equipamentos com alertas de garantia/
+  manutenção e o que deve acabar em até 7 dias, além dos acessos rápidos que já existiam.
+- iPhone e acessibilidade: alvos de toque de 44px nas ações da Casa, formulários empilhados em
+  telas de até 590px, prefers-reduced-motion respeitado, foco visível (já existente) mantido.
+- Consistência: mesma linguagem de cartões, listas, dobras e formulários em todas as telas;
+  rotas e rótulos das seções novas registrados em DESTINOS/NOMES_SECOES.
+
 ## Pendências de homologação (NÃO bloqueiam desenvolvimento)
 
 - Amazon: integração pelo aplicativo / sessão.
@@ -80,10 +93,11 @@
 
 ## Próxima tarefa
 
-R12 — Integração com WhatsApp: expor as funcionalidades da Casa ao assistente pessoal como
-funções estruturadas e respostas naturais (o que está faltando, montar lista, onde comprar mais
-barato, acompanhar preço, duração de item, encomendas a caminho, o que comprar na semana, quanto
-custa repor, tarefas pendentes). Não refatorar o motor central do balcão (Claude Opus atua nele).
+R14 — Novas funcionalidades: histórico de economia, planejamento mensal de compras, orçamento
+doméstico, comparação da cesta completa entre fornecedores, histórico de preços por
+estabelecimento, promoções vantajosas, substituição de produtos, controle de validade, notas
+fiscais, lista por estabelecimento, compras recorrentes e preferências de marcas. Autonomia
+para criar o que agregar valor real.
 
 ## Comandos para retomar
 
@@ -119,8 +133,9 @@ custa repor, tarefas pendentes). Não refatorar o motor central do balcão (Clau
 
 ## Testes realizados
 
-- 24/24 teste-casa.js (5 da R9, 4 da R10, 4 da R11) — 16/12/2026.
-- 96 verdes em teste-p2.js (1 skip pré-existente) e 10/10 em teste-apps + teste-t0234, após R11 — 16/12/2026.
+- 26/26 teste-casa.js (5 da R9, 4 da R10, 4 da R11, 2 da R12) — 16/12/2026.
+- Suíte completa em 4 fatias paralelas: 722 testes, 0 falhas, após a R12 — 16/12/2026.
+- 96 verdes em teste-p2.js (1 skip pré-existente) e 10/10 em teste-apps + teste-t0234 — 16/12/2026.
 
 ## Bloqueios
 
