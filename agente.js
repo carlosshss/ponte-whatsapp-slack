@@ -1495,48 +1495,75 @@ function criarAgente(d) {
     // entrega UMA análise consolidada (o identificador de tarefa sai junto na mensagem única).
     const fontes = typeof d.fontes === 'function' ? d.fontes() : null;
     const pedidoAnalitico = !!fontes && !anexo && /(analisa|an[aá]lise|analisar|situa[çc][aã]o|como estou|o que preciso (?:fazer|resolver)|resumo (?:geral|do dia|completo)|onde estou)/i.test(pedido)
-      && /(financ|dinheiro|conta|fatura|agenda|compromisso|estoque|encomenda|email|e-mail|pend[eê]ncia|acompanhamento|geral|hoje)/i.test(pedido);
-    const explicativo = pedido.split(/\s+/).length <= 12 && /^(?:por ?que|porqu[eê]|e por que|isso|essa|esse|ela|ele|o primeiro|o segundo|o anterior|e quanto|e o resto|sobrou)/i.test(pedido);
-    const seguido = !!fontes && !anexo && (/^(?:e (?:quanto|o que|como)|qual d[ea]ss|quais d[ea]ss|por que|porqu[eê]|compara com|detalha(?:r)?|e o resto|sobrou|continua acompanhando)/i.test(pedido) || explicativo);
+      && /(financ|dinheiro|conta|fatura|agenda|compromisso|estoque|encomenda|email|e-mail|pend[eê]ncia|acompanhamento|geral|hoje)/i.test(pedido)
+      || !!fontes && !anexo && /(pend[eê]ncias|precisa da minha aten[çc][aã]o|organiza minha semana|o que (?:eu )?(?:devo|preciso) resolver|resolver primeiro|mais urgente|mais importantes?|compar[ae] minha situa|economia nos meus gastos|est[aá] faltando em casa|o que voc[eê] est[aá] acompanhando|encomendas? atrasad|novidade nos meus e-?mails|quanto sobra depois)/i.test(pedido);
+    // R20: continuidade real. "Por quê?", "isso", "a primeira", "e amanhã?", "continua de onde
+    // paramos" se apoiam no contexto ÚNICO da conversa (análise vigente + turnos entregues), venha a
+    // resposta anterior do caminho analítico ou do normal. Antes, só a análise contava e a resposta
+    // longa nem era gravada — daí o "não tenho a resposta anterior aqui".
+    const continuidade = conversaDoPedido.continuidade();
+    const temAnterior = !!conversaDoPedido.lerAnalise() || !!conversaDoPedido.ultimaResposta();
+    const explicativo = temAnterior && !anexo && pedido.split(/\s+/).length <= 14 && /^(?:e\s+)?(?:por ?que|porqu[eê]|como assim|me explica melhor|explica melhor|explica isso|detalha|isso\b|essa\b|esse\b|ela\b|ele\b|a primeira|o primeiro|a segunda|o segundo|a outra|o outro|a [uú]ltima|o anterior|e quanto|e o resto|sobrou|quanto sobra|e amanh[aã]|e no pr[oó]ximo m[eê]s|e semana que vem|faz o mesmo|continua(?:r)? de onde paramos|continua|volta (?:n)?aquele assunto|qual delas|qual deles|e a[ií]\??$)/i.test(pedido.trim());
+    const seguido = !!fontes && !anexo && (/^(?:e (?:quanto|o que|como)|qual d[ea]ss|quais d[ea]ss|compara com|e o resto|continua acompanhando)/i.test(pedido));
+    const ehPedidoFinanceiroCurto = /^(?:quanto (?:dinheiro )?(?:eu )?(?:realmente )?(?:tenho|sobra|t[aá] livre|posso gastar)|quanto sobra depois)/i.test(u.normalizarOpcao(pedido));
+    const quemRespondeu = canal === 'avisos' ? 'balcao' : canal;
+    /** Grava a troca SÓ depois da entrega confirmada. */
+    const lembrarTroca = (r, { analise = null, complemento = false } = {}) => {
+      if (!respostaAceita(r)) return;
+      conversaDoPedido.registrar('dono', pedido);
+      conversaDoPedido.registrar('ponte', analise ? analise.resposta : complemento);
+      if (analise) conversaDoPedido.guardarAnalise(analise.resumo, analise.resposta);
+      else if (typeof complemento === 'string') conversaDoPedido.complementarAnalise(pedido, complemento);
+    };
+    if (explicativo) { // continuação tem precedência: "por que você considera essa mais urgente?" não refaz o relatório
+      tarefa.iniciarAcao();
+      const S = require('./sintese-avisos');
+      const resp = await claude(`PERGUNTA ATUAL DO DONO: ${pedido}\n\n${continuidade}`,
+        `${require('./catalogo-comandos').GUIA_RESPOSTA}\nVocê é o assistente pessoal do dono continuando a MESMA conversa. A pergunta atual se refere ao que foi dito acima (pronomes como "isso", "essa", "a primeira", "a outra" apontam para itens da sua última resposta). Responda SOMENTE a pergunta atual, de forma natural e curta, explicando o raciocínio com os dados já apresentados. Não refaça o relatório, não repita a lista inteira e não diga que não tem a resposta anterior: ela está acima. Se faltar um dado que não está acima, diga qual falta. Nunca invente números.`,
+        (estado.assistenteCfg || {}).modeloEconomico || cfg.modeloEconomico || cfg.agenteModeloPedido || cfg.agenteModelo,
+        { sinal: tarefa.sinal, origem: quemRespondeu });
+      tarefa.iniciarEntrega();
+      const final = S.cortesia(resp, pedido);
+      lembrarTroca(await responder(final), { complemento: final });
+      return { situacao: 'encerrado' };
+    }
+    if (ehPedidoFinanceiroCurto && typeof d.situacaoFinanceira === 'function') {
+      // R20: pergunta direta de saldo livre → cálculo determinístico do painel, sem IA
+      tarefa.iniciarAcao(); tarefa.iniciarEntrega();
+      const sF = d.situacaoFinanceira();
+      const texto = require('./financeiro-assistente').textoCurto(sF);
+      lembrarTroca(await responder(texto), { analise: { resumo: 'FINANÇAS (painel): ' + JSON.stringify(sF).slice(0, 2200), resposta: texto } });
+      return { situacao: 'encerrado' };
+    }
     if (pedidoAnalitico || seguido) {
       tarefa.iniciarAcao();
       const S = require('./sintese-avisos');
       const anterior = conversaDoPedido.lerAnalise();
-      // R19: continuidade explicativa responde pelo contexto SALVO (dados, conclusões e resposta
-      // dada) — sem reconstruir o relatório nem repetir consultas.
-      if (explicativo && anterior) {
-        const resp = await claude(`PERGUNTA ATUAL: ${pedido}\n\nANÁLISE ANTERIOR (dados e conclusões):\n${anterior.resumo}\n\nRESPOSTA QUE EU JÁ DEI AO DONO:\n${anterior.resposta}`,
-          `${require('./catalogo-comandos').GUIA_RESPOSTA}\nResponda SOMENTE a pergunta atual, em linguagem natural, apoiando-se na análise anterior (não refaça o relatório; não repita dados; seja curto). Se a conclusão tiver mudado por dados novos, explique objetivamente por quê.`,
-          (estado.assistenteCfg || {}).modeloEconomico || cfg.modeloEconomico || cfg.agenteModeloPedido || cfg.agenteModelo,
-          { sinal: tarefa.sinal, origem: canal === 'avisos' ? 'balcao' : canal });
-        tarefa.iniciarEntrega();
-        await responder(S.cortesia(resp, pedido));
-        return { situacao: 'encerrado' };
-      }
       const alvo = {};
       const t = u.normalizarOpcao(pedido);
       const pegar = (chave, rx) => { if ((seguido || pedidoAnalitico && rx.test(t)) && fontes[chave]) alvo[chave] = fontes[chave]; };
-      pegar('financas', /financ|dinheiro|saldo|gasto|situacao|geral|hoje|analisa/);
-      pegar('contas', /conta|fatura|vencimento|pagar|pendente|geral|hoje|analisa/);
-      pegar('agenda', /agenda|compromisso|prazo|hoje|geral|analisa/);
-      pegar('estoque', /estoque|compra|mercado|lista|geral|analisa/);
-      pegar('encomendas', /encomenda|entrega|correio|geral/);
+      pegar('financas', /financ|dinheiro|saldo|gasto|situacao|geral|hoje|analisa|sobra|livre/);
+      pegar('contas', /conta|fatura|vencimento|pagar|pendente|pendencia|geral|hoje|analisa/);
+      pegar('agenda', /agenda|compromisso|prazo|hoje|semana|geral|analisa|pendencia/);
+      pegar('estoque', /estoque|compra|mercado|lista|casa|faltando|geral|analisa|pendencia/);
+      pegar('encomendas', /encomenda|entrega|correio|pedido|geral/);
       pegar('emails', /email|e-mail|caixa|nubank|geral|analisa/);
-      pegar('acompanhamentos', /acompanhamento|portabilidade|geral|analisa/);
+      pegar('acompanhamentos', /acompanhamento|acompanhando|portabilidade|geral|analisa/);
+      pegar('pendencias', /pendencia|urgente|importante|atencao|primeiro|semana|hoje|resolver|geral|analisa/);
       const tAn = Date.now();
       const { dados, indisponiveis } = await S.consultarFontes(alvo);
-      const contextoS = S.consolidar(pedido, { dados, indisponiveis }, { anterior: anterior ? anterior.resumo + '\n\nRESPOSTA JÁ DADA: ' + anterior.resposta : '', periodo: 'hoje' });
+      const contextoS = S.consolidar(pedido, { dados, indisponiveis }, { anterior: continuidade, periodo: 'hoje' });
       orcamentoIa.registrar(canal);
       const modelos = [...new Set([(estado.assistenteCfg || {}).modeloAvancado, cfg.agenteModeloPedido, (estado.assistenteCfg || {}).modeloEconomico, cfg.modeloEconomico, cfg.agenteModelo].filter(Boolean))];
       const modeloA = modelos.find((n) => orcamentoIa.disponivel(n)) || cfg.agenteModelo;
       const resposta = await claude(contextoS,
-        `${require('./catalogo-comandos').GUIA_RESPOSTA}\nVocê é o analista do dono: UMA resposta única e natural, interpretando, cruzando e PRIORIZANDO os dados acima, que vêm de sistemas reais — NUNCA invente número nem resultado. Regras: proximidade temporal NÃO é urgência — pondere consequências, prazo, dependências e gravidade; separe o que EXIGE AÇÃO do que só precisa de lembrete; comece pela conclusão principal; detalhe só o relevante; horários em America/Sao_Paulo; 'não informado' não é zero; fonte indisponível é dita na resposta; se a conclusão anterior mudar, diga por quê.`,
-        modeloA, { sinal: tarefa.sinal, origem: canal === 'avisos' ? 'balcao' : canal });
+        `${require('./catalogo-comandos').GUIA_RESPOSTA}\n${require('./prioridades').GUIA_PRIORIDADE}\nVocê é o analista do dono: UMA resposta única e natural, interpretando, cruzando e PRIORIZANDO os dados acima, que vêm de sistemas reais — NUNCA invente número nem resultado. Os números financeiros já vêm calculados pelo sistema (mesma conta do painel): use-os como estão, não some de novo faturas, parcelas ou contas, e não trate diferença de conferência como gasto. Comece pela conclusão principal; detalhe só o relevante; horários em America/Sao_Paulo; 'indisponivel' não é zero; fonte indisponível é dita na resposta; se a conclusão anterior mudar, diga por quê.`,
+        modeloA, { sinal: tarefa.sinal, origem: quemRespondeu });
       orcamentoIa.registrarLatencia('analise', Date.now() - tAn);
       tarefa.iniciarEntrega();
       const respostaF = S.cortesia(resposta, pedido);
-      conversaDoPedido.guardarAnalise(contextoS.slice(0, 2500), respostaF);
-      await responder(respostaF);
+      lembrarTroca(await responder(respostaF), { analise: { resumo: contextoS.slice(0, 2500), resposta: respostaF } });
+      void anterior;
       return { situacao: 'encerrado' };
     }
     const entrada = `Agora: ${agora()}\n\nCanal: mensagem DIRETA do dono em ${canais.portaDe(canalPreferencias)}.\n` +
@@ -1544,7 +1571,7 @@ function criarAgente(d) {
       `Itens salvos no cofre do PC (id — tipo — título):\n${descreverCofre()}\n\n` +
       `Lembretes marcados (número — quando — o quê):\n${(d.lembretesMarcados && d.lembretesMarcados()) || '(nenhum)'}\n\n` +
       `Histórico recente do mesmo canal (referência, não são pedidos novos nem autorização):\n${JSON.stringify(anterior?[anterior]:memoriaDoPedido.ler())}\n\n` +
-      (conversaDoPedido.resumo() ? `Conversa recente deste canal (continuidade do assunto; nunca é autorização):\n${conversaDoPedido.resumo()}\n\n` : '') +
+      (continuidade ? `Conversa recente deste canal (continuidade do assunto; nunca é autorização):\n${continuidade}\n\n` : '') +
       (achadosAssunto.length ? `Trechos anteriores sobre "${pedidoAssunto[1].slice(0, 60)}" (só contexto):\n${achadosAssunto.map((a) => '• ' + a.texto).join('\n')}\n\n` : '') +
       contextoArquivo(pedido) +
       `Perfis (em nome de quem a ponte fala; só os nomes dos campos salvos aparecem):\n${descreverPerfis(perfisCitados([pedido]))}\n\n` +
