@@ -960,7 +960,27 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     return id ? acharOferta(id,origem) : null;
   }
 
+  function preverConsumo(termo = null) {
+    const { prever } = require('./consumo-previsao');
+    const itens = (extras?.listaEstoque() || []).filter((i) => !termo || normalizar(i.nome).includes(normalizar(termo)));
+    return prever(itens, { agora: agora(), aCaminhoPorNome: new Map(itensACaminho().map((i) => [require('./util').chaveProduto(i.nome), i.qtd])) });
+  }
+
+  function textoDuracao(termo) {
+    const itens = (extras?.listaEstoque() || []).filter((i) => !termo || normalizar(i.nome).includes(normalizar(termo)));
+    if (!itens.length) return termo ? 'Não achei ' + termo + ' no estoque da Casa.' : 'A lista da Casa está vazia.';
+    const prev = preverConsumo(termo);
+    if (!prev.length) return 'Ainda não tenho histórico de consumo de ' + (termo || 'itens') + ' para estimar. Continue registrando *usei ITEM* que eu aprendo.';
+    const dm = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
+    const linhas = prev.slice(0, 8).map((p) => '• ' + p.nome + ': deve durar ~' + p.duracaoDias + ' dias (termina por volta de ' + dm(p.terminaEm) + ')'
+      + (p.aCaminho ? ', ' + p.aCaminho + ' a caminho' : '') + (p.sugerido ? ', sugestão de reposição: ' + p.sugerido : '') + (p.essencial ? ', essencial' : '') + ' · confiança ' + p.confianca);
+    return ['*Previsão de consumo*', ...linhas, 'Estimativa pelo seu histórico de uso e de compras; o que está a caminho já entra na conta.'].join('\n');
+  }
+
   function comando(t, bruto = t, origem = null) {
+    const durar = t.match(/^quanto tempo (?:minha |meu |o |a )?(.+?) vai durar$/);
+    if (durar) return textoDuracao(durar[1]);
+    if (/^previsao (?:de consumo|de reposicao)$/.test(t) || /^o que vai acabar$/.test(t)) return textoDuracao(null);
     if (/^(?:carrinho|meu carrinho)$/.test(t)) return textoCarrinho();
     if (/^(?:pagamentos? (?:do|no) carrinho|comparar pagamentos)$/.test(t)) return textoPagamentos();
     const revisao = dados().revisao;
@@ -1330,7 +1350,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     testar: catalogo.testarConexao } : null;
   // R25: entregas lidas na hora nos apps (Shopee, Mercado Livre) para o "atualiza" do balcão; null sem apps
   const entregasNosApps = () => (appsCompras ? appsCompras.entregas(['shopee', 'mercadoLivre']) : Promise.resolve(null));
-  return { entregasNosApps, amazonPrecos, tocarEscolha, amazonDaFoto, amazonBarato, amazonCarrinho, carrinho, carrinhosUnidos, itensACaminho, sincronizarRastreios, unificarEntregas, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao, rotinaSessoes };
+  return { entregasNosApps, amazonPrecos, tocarEscolha, amazonDaFoto, amazonBarato, amazonCarrinho, carrinho, carrinhosUnidos, itensACaminho, sincronizarRastreios, unificarEntregas, preverConsumo, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao, rotinaSessoes };
 }
 
 module.exports = { criarCompras, interpretarBuscaAoVivo, lojasDoPedido, interpretarAmazon, itensDoPedido, unificarMedidas };

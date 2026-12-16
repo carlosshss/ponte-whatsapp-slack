@@ -155,6 +155,9 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     if (e.ultimoUso) item.ultimoUso = e.ultimoUso;
     if (e.ultimoComprado) item.ultimoComprado = e.ultimoComprado;
     if (e.compras) item.compras = e.compras;
+    if (e.usos) item.usos = e.usos;
+    if (e.histCompras) item.histCompras = e.histCompras;
+    if (e.essencial) item.essencial = true;
     return item;
   }).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   function marcarEstoque(nome, est, { criar = false } = {}) {
@@ -166,6 +169,12 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
       X.estoque[k] = { qtd: null, min: 1, criado: Date.now() };
     }
     X.estoque[k].estado = est; X.estoque[k].qtd = null; salvarEstado(); return true;
+  }
+  function marcarEssencial(nome, sim) {
+    const k = Object.keys(X.estoque).find((x) => chaveProduto(x) === chaveProduto(nome));
+    if (!k) return false;
+    if (sim) X.estoque[k].essencial = true; else delete X.estoque[k].essencial;
+    salvarEstado(); return true;
   }
   function quantidadeEstoque(nome, quantidade) {
     const k = Object.keys(X.estoque).find((x) => chaveProduto(x) === chaveProduto(nome));
@@ -223,6 +232,7 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
         c.e.estado = 'tem';
         c.e.ultimoComprado = Date.now();
         c.e.compras = (c.e.compras || 0) + 1;
+        c.e.histCompras = [...(c.e.histCompras || []), c.e.ultimoComprado].slice(-24);
       }
     }
     salvarEstado();
@@ -447,7 +457,7 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     if (listaDeCompras && /^(lista de compras( local)?|lista local)$/.test(t)) return listaDeCompras(/local/.test(t));
     if (/^(estoque|lista de compras)$/.test(t)) return textoEstoque();
     if ((m = t.match(/^estoque\s+(.+?)\s+(\d+)$/))) { const k = achaItem(m[1]) || m[1]; X.estoque[k] = X.estoque[k] || { qtd: null, min: 1 }; X.estoque[k].qtd = Number(m[2]); delete X.estoque[k].estado; salvarEstado(); return `🧺 ${k}: ${m[2]}.` + (X.estoque[k].qtd <= X.estoque[k].min ? ' ⚠️ no mínimo, vou lembrar de repor.' : ''); }
-    if ((m = t.match(/^(?:usei|acabou)\s+(.+?)(?:\s+(\d+))?$/))) { const k = achaItem(m[1]); if (!k) return null; const e = X.estoque[k]; e.ultimoUso = Date.now(); e.qtd = Math.max(0, (e.qtd == null ? 1 : e.qtd) - (m[2] ? Number(m[2]) : (t.startsWith('acabou') ? (e.qtd || 1) : 1))); delete e.estado; salvarEstado(); return `🧺 ${k}: ${e.qtd}.` + (e.qtd <= e.min ? ' ⚠️ hora de repor.' : ''); }
+    if ((m = t.match(/^(?:usei|acabou)\s+(.+?)(?:\s+(\d+))?$/))) { const k = achaItem(m[1]); if (!k) return null; const e = X.estoque[k]; const usada = m[2] ? Number(m[2]) : (t.startsWith('acabou') ? (e.qtd || 1) : 1); e.ultimoUso = Date.now(); e.qtd = Math.max(0, (e.qtd == null ? 1 : e.qtd) - usada); e.usos = [...(e.usos || []), { em: Date.now(), qtd: usada }].slice(-40); delete e.estado; salvarEstado(); return `🧺 ${k}: ${e.qtd}.` + (e.qtd <= e.min ? ' ⚠️ hora de repor.' : ''); }
     if ((m = t.match(/^minimo\s+(.+?)\s+(\d+)$/))) { const k = achaItem(m[1]); if (!k) return null; X.estoque[k].min = Number(m[2]); salvarEstado(); return `🧺 Aviso de ${k} com ${m[2]} ou menos.`; }
     if ((m = t.match(/^vigia\s+(https:\/\/\S+)\s+([\d.,]+)$/))) { const v = { id: ++X.seq, url: orig.match(/https:\/\/\S+/)[0], alvo: num(m[2]) }; X.vigias.push(v); salvarEstado(); return `🏷️ Vigiando (nº ${v.id}) até ficar em ${brl(v.alvo)} ou menos. Confiro a cada 6 h e só aviso; compra é sua.`; }
     if (/^vigias$/.test(t)) return X.vigias.length ? '🏷️ Vigias:\n' + X.vigias.map((v) => `${v.id}. alvo ${brl(v.alvo)}${v.ultimo ? `, último ${brl(v.ultimo)}` : ''} — ${v.url}`).join('\n') : '🏷️ Nenhum vigia. Use: *vigia https://... 89,90*';
@@ -473,6 +483,6 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   }
 
   const lojaConhecida = (estab) => (X.estabCats || {})[norm1(estab)] || null;
-  return { definirListaDeCompras: (f) => { listaDeCompras = f; }, lojaConhecida, listaEstoque, marcarEstoque, quantidadeEstoque, tirarEstoque, editarEstoque, comprou, vigiasPainel, conferirVigia, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
+  return { definirListaDeCompras: (f) => { listaDeCompras = f; }, lojaConhecida, listaEstoque, marcarEstoque, marcarEssencial, quantidadeEstoque, tirarEstoque, editarEstoque, comprou, vigiasPainel, conferirVigia, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
 }
 module.exports = { criarExtras, extrairPreco, buscarPagina };

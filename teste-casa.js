@@ -361,3 +361,78 @@ test('Casa R9: lista de compras sinaliza o que já está a caminho e tira da est
   assert.match(t, /cafe.*já comprado, a caminho/i);
   assert.match(t, /Estimativa do que já tem preço \(1 de 2\): \*R\$ 24,90\*/, 'o que está a caminho não entra na estimativa');
 });
+
+test('Casa R10: previsão usa o histórico de uso, conta o que está a caminho e sugere a reposição', () => {
+  const { prever, estimar } = require('./consumo-previsao');
+  const dia = 86400000, agora = Date.now();
+  const itens = [
+    { nome: 'cafe', estado: 'tem', qtd: 6, minimo: 2, essencial: true,
+      usos: [ { em: agora - 20 * dia, qtd: 1 }, { em: agora - 15 * dia, qtd: 1 }, { em: agora - 10 * dia, qtd: 1 }, { em: agora - 5 * dia, qtd: 1 } ] },
+    { nome: 'arroz', estado: 'tem', qtd: 1, minimo: 1,
+      usos: [ { em: agora - 6 * dia, qtd: 1 }, { em: agora - 2 * dia, qtd: 1 } ] },
+    { nome: 'sabao', estado: 'tem', qtd: 3, minimo: 1, compras: 2, ultimoComprado: agora },
+  ];
+  const prev = prever(itens, { agora, aCaminhoPorNome: new Map([['arroz', 2]]) });
+  assert.deepEqual(prev.map((p) => p.nome), ['cafe', 'arroz'], 'essencial primeiro; sem histórico não existe previsão');
+  const cafe = prev[0];
+  assert.equal(cafe.essencial, true);
+  assert.equal(cafe.confianca, 'alta', '4 usos em 15 dias dão confiança alta');
+  assert.ok(Math.abs(cafe.taxaDia - 4 / 15) < 0.001, 'taxa diária vem dos usos');
+  assert.ok(Math.abs(cafe.duracaoDias - 22.5) < 0.1, '6 unidades na taxa diária');
+  const arroz = prev[1];
+  assert.equal(arroz.aCaminho, 2, 'o que está a caminho conta no disponível');
+  assert.ok(Math.abs(arroz.duracaoDias - 6) < 0.1, '3 unidades (1 + 2 a caminho) a 0,5/dia');
+  assert.equal(arroz.confianca, 'media');
+  assert.ok(arroz.sugerido >= 1, 'sempre sugere pelo menos 1');
+  assert.ok(arroz.reposicaoEm <= arroz.terminaEm, 'a reposição vem antes de acabar');
+  assert.equal(estimar({ nome: 'x', qtd: 1 }, { agora }), null, 'sem histórico não se inventa duração');
+});
+
+test('Casa R10: padrão de reposição pelas compras vira duração estimada com confiança menor', () => {
+  const { prever } = require('./consumo-previsao');
+  const dia = 86400000, agora = Date.now();
+  const duas = prever([{ nome: 'papel', estado: 'tem', qtd: 2, minimo: 1, histCompras: [agora - 60 * dia, agora - 30 * dia] }], { agora });
+  assert.equal(duas.length, 1);
+  assert.equal(duas[0].fonte, 'compras');
+  assert.equal(duas[0].confianca, 'baixa', 'duas compras ainda é estimativa fraca');
+  assert.equal(duas[0].duracaoDias, 60, 'ciclo de 30 dias por unidade: 2 unidades duram 60 dias');
+  const tres = prever([{ nome: 'papel', estado: 'tem', qtd: 2, minimo: 1, histCompras: [agora - 60 * dia, agora - 40 * dia, agora - 20 * dia] }], { agora });
+  assert.equal(tres[0].confianca, 'media', 'três compras no histórico aumentam a confiança');
+  assert.equal(tres[0].duracaoDias, 40, 'ciclo médio de 20 dias por unidade');
+});
+
+test('Casa R10: estoque guarda histórico de uso e de compra e marca item essencial', async () => {
+  const estado = { extras: { estoque: { cafe: { qtd: 3, min: 1 } } } };
+  const extras = criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => 'avisos' });
+  assert.equal(extras.marcarEssencial('cafe', true), true);
+  assert.equal(extras.marcarEssencial('inexistente', true), false);
+  assert.equal(extras.listaEstoque()[0].essencial, true);
+  await extras.comando('usei cafe');
+  const depois = extras.listaEstoque()[0];
+  assert.equal(depois.usos.length, 1, 'cada uso entra no histórico de consumo');
+  assert.equal(depois.usos[0].qtd, 1);
+  assert.equal(depois.qtd, 2);
+  extras.comprou(['Cafe Melitta 500g']);
+  const e = extras.listaEstoque()[0];
+  assert.equal(e.histCompras.length, 1, 'a compra entra no histórico de reposição');
+  assert.equal(e.compras, 1);
+  extras.marcarEssencial('cafe', false);
+  assert.equal(extras.listaEstoque()[0].essencial, undefined);
+});
+
+test('Casa R10: o comando responde quanto tempo o produto vai durar e o que vai acabar', () => {
+  const { criarCompras } = require('./compras');
+  const dia = 86400000, agora = Date.now();
+  const extras = { listaEstoque: () => [
+    { nome: 'cafe', estado: 'tem', qtd: 3, minimo: 1,
+      usos: [ { em: agora - 6 * dia, qtd: 1 }, { em: agora - 2 * dia, qtd: 1 } ] },
+    { nome: 'arroz', estado: 'tem', qtd: 5, minimo: 1 },
+  ] };
+  const estado = { extras: { estoque: {} }, compras: { seq: 0, revisao: 0, itens: [] } };
+  const compras = criarCompras({ estado, salvarEstado() {}, extras, mercado: null, contas: null, navegador: null });
+  assert.match(compras.comando('quanto tempo cafe vai durar'), /cafe: deve durar ~\d+ dias/);
+  assert.match(compras.comando('quanto tempo minha arroz vai durar'), /histórico de consumo/);
+  assert.match(compras.comando('previsao de consumo'), /Previsão de consumo/);
+  assert.match(compras.comando('quanto tempo coisa inexistente vai durar'), /Não achei/);
+  assert.deepEqual(compras.preverConsumo('cafe').map((p) => p.nome), ['cafe'], 'visão estruturada para o assistente');
+});

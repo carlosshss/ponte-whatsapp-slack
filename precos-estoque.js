@@ -88,13 +88,14 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
       return falta > 1 ? ` — sugerido ${falta}` : '';
     };
     const caminho = new Map(aCaminho().map((i) => [norm(i.nome), i]));
+    const prev = new Map(previsao().map((p) => [norm(p.nome), p]));
     const precoDe = (i) => P.itens[norm(i.nome)] && P.itens[norm(i.nome)].atual && P.itens[norm(i.nome)].atual.preco;
     const estimado = comprar.filter((i) => !caminho.has(norm(i.nome))).reduce((s, i) => s + (Number.isFinite(precoDe(i)) ? precoDe(i) * (Number.isFinite(i.qtd) && Number.isFinite(i.minimo) ? Math.max(1, (i.minimo || 1) - i.qtd) : 1) : 0), 0);
     const comPreco = comprar.filter((i) => !caminho.has(norm(i.nome)) && Number.isFinite(precoDe(i))).length;
     const l = [];
     if (comprar.length) {
       l.push(`🛒 *Lista de compras* (${comprar.length} ${comprar.length === 1 ? 'item' : 'itens'}, preços da Amazon)`);
-      for (const i of comprar) l.push(linhaAmazon(i) + sugestao(i) + (caminho.has(norm(i.nome)) ? ' — já comprado, a caminho' : ''));
+      for (const i of comprar) l.push(linhaAmazon(i) + sugestao(i) + (caminho.has(norm(i.nome)) ? ' — já comprado, a caminho' : '') + (prev.has(norm(i.nome)) ? ' — deve durar ~' + prev.get(norm(i.nome)).duracaoDias + ' dias' : ''));
       if (comPreco) l.push('', `Estimativa do que já tem preço (${comPreco} de ${comprar.length}): *${brl(estimado)}*. Sem frete.`);
     } else l.push('🛒 Nada faltando na lista agora.');
     if (tem.length) l.push('', '*Em casa por enquanto:*', ...tem.map(linhaAmazon));
@@ -148,6 +149,12 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
     return linhas.join('\n');
   }
 
+  /** Previsão de consumo e reposição dos itens da lista, já contando o que está a caminho. */
+  function previsao() {
+    const { prever } = require('./consumo-previsao');
+    return prever(listar(), { agora: agora(), aCaminhoPorNome: new Map(aCaminho().map((i) => [norm(i.nome), i.qtd])) });
+  }
+
   const painel = () => listar().map((i) => {
     const r = P.itens[norm(i.nome)] || {}, v = r.atual && !r.atual.kit ? avaliar(r) : null;
     return { nome: i.nome, estado: i.estado || '', preco: r.atual?.preco ?? null, frete: r.atual?.frete ?? null, titulo: r.atual?.titulo || '',
@@ -156,7 +163,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, a
       tom: v?.tom || '', historico: (r.hist || []).slice(-15).reverse().map((x) => ({ dia: x.dia, preco: x.preco, titulo: x.titulo })) };
   });
 
-  return { tique, textoLista, textoLocal, painel, texto: (local) => (local ? textoLocal() : textoLista()) };
+  return { tique, textoLista, textoLocal, previsao, painel, texto: (local) => (local ? textoLocal() : textoLista()) };
 }
 
 module.exports = { criarPrecosEstoque, avaliar };

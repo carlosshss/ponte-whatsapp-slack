@@ -14,8 +14,8 @@
 | R6 | Mercados locais | 70% (restam parsers/homologação) | 6f93ddb, 0333707, ad3bfc7 |
 | R7 | Lista de compras inteligente | Concluída | 125e103 |
 | R8 | Otimização online versus local | Concluída | c2cd629, e5dcc81 |
-| R9 | Carrinhos, pedidos e entregas | Concluída | (ver git log) |
-| R10 | Previsão de consumo e reposição | EM ANDAMENTO | — |
+| R9 | Carrinhos, pedidos e entregas | Concluída | dad1312 |
+| R10 | Previsão de consumo e reposição | Concluída | (ver git log) |
 | R11 | Gestão doméstica | Pendente | — |
 | R12 | Integração com WhatsApp | Pendente | — |
 | R13 | Refatoração visual completa | Pendente | — |
@@ -40,6 +40,21 @@
   pagamento recusado. Leitura do carrinho externo persistida (leiturasCarrinho) + carrinhosUnidos().
 - Checkout assistido intacto; nenhuma compra real nem pagamento (regra permanente).
 
+## R10 — o que foi entregue (16/12/2026)
+
+- Novo módulo consumo-previsao.js: taxa de consumo pelo histórico real (usos do estoque com
+  quantidades; ciclos de compra como fallback), confiança alta/media/baixa, duração estimada,
+  datas de término e de reposição e sugestão de quantidade. Sem histórico, não existe previsão.
+- extras.js: cada uso (usei/acabou) entra no anel usos (últimos 40) e cada nota fiscal no anel
+  histCompras; marcarEssencial(nome, sim) para priorizar produtos essenciais.
+- Precos-estoque.previsao() integrada à lista: textoLista mostra deve durar ~X dias por item e
+  continua não sugerindo o que já está a caminho (R9).
+- Painel Casa: dados().previsao e cartão em Hoje quando produto com estoque normal deve acabar em
+  até 7 dias (com preço bom destacado e atalho para procurar preço).
+- WhatsApp: quanto tempo X vai durar, previsao de consumo e o que vai acabar; visão estruturada
+  compras.preverConsumo(termo) para o assistente (R12).
+- Essenciais primeiro na ordenação; sugestão de reposição cobre ~30 dias de consumo.
+
 ## Pendências de homologação (NÃO bloqueiam desenvolvimento)
 
 - Amazon: integração pelo aplicativo / sessão.
@@ -48,10 +63,10 @@
 
 ## Próxima tarefa
 
-R10 — Previsão de consumo e reposição: usar o histórico real de consumo (criado/ultimoUso/
-ultimoComprado/compras no estoque), estimar duração dos produtos, prever datas de término, sugerir
-quantidades de reposição, priorizar essenciais, considerar produtos a caminho (itensACaminho) e
-integrar com estoque, lista de compras e monitoramento de preços.
+R11 — Gestão doméstica: completar o que falta sem duplicar fontes de verdade — cadastro de
+equipamentos com garantia (não existe), manutenções preventivas e histórico de manutenção por
+equipamento, lembretes domésticos, consumo de energia e integração com contas, agenda e
+documentos já existentes (contas.js, compromissos.js, documentos.js, tarefas-central.js).
 
 ## Comandos para retomar
 
@@ -87,8 +102,8 @@ integrar com estoque, lista de compras e monitoramento de preços.
 
 ## Testes realizados
 
-- 16/16 teste-casa.js (5 novos da R9) — 16/12/2026.
-- 96 verdes em teste-p2.js (1 skip pré-existente) — 16/12/2026.
+- 20/20 teste-casa.js (5 novos da R9, 4 novos da R10) — 16/12/2026.
+- 96 verdes em teste-p2.js (1 skip pré-existente), após R9 e R10 — 16/12/2026.
 
 ## Bloqueios
 
