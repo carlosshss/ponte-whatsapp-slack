@@ -1185,12 +1185,13 @@ function resumoDaCasa(d, { estoque, precos, local, casa }) {
   const recebidas = casa ? (casa.recebidas || []).length : null;
   const ofertas = (local.ofertas || []).length;
   const encomendas = (d.encomendas || []).length;
-  const entregasAtivas = d.entregas && Array.isArray(d.entregas.entregas) ? d.entregas.entregas.length : encomendas;
-  const atrasadas = d.entregas && Array.isArray(d.entregas.atrasados) ? d.entregas.atrasados.length : 0;
-  const equipamentosN = (d.equipamentos || []).length;
-  const venc = d.vencimentosCasa || null;
+  const casaDados = d.dia || {};
+  const entregasAtivas = casaDados.entregas && Array.isArray(casaDados.entregas.entregas) ? casaDados.entregas.entregas.length : encomendas;
+  const atrasadas = casaDados.entregas && Array.isArray(casaDados.entregas.atrasados) ? casaDados.entregas.atrasados.length : 0;
+  const equipamentosN = (casaDados.equipamentos || []).length;
+  const venc = casaDados.vencimentosCasa || null;
   const alertasCasa = venc ? venc.garantiasVencendo.length + venc.garantiasVencidas.length + venc.preventivasVencidas.length : 0;
-  const acabamSemana = (d.previsao || []).filter((p) => p.estado === 'tem' && p.duracaoDias <= 7).length;
+  const acabamSemana = (casaDados.previsao || []).filter((p) => p.estado === 'tem' && p.duracaoDias <= 7).length;
   const b = d.bemEstar;
   return secao('resumo', 'Visão geral da casa',
     el('p', { class: 'suave' }, 'O que está em falta, o que está em acompanhamento e para onde ir em cada assunto da casa.'),
