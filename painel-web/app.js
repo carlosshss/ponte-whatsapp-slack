@@ -1047,11 +1047,13 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
   if (compacto) return el('article', { class: 'item' },
     el('div', { class: 'linha' }, el('h3', { class: 'nome' }, nome), estadoDoEstoque(e)),
     tamanho ? el('p', { class: 'suave' }, tamanho) : null,
+    (e.validade || e.recorrente || e.essencial) ? el('p', { class: 'suave' }, [e.validade ? 'Validade ' + diaMes(e.validade) + '/' + e.validade.slice(0, 4) : '', e.recorrente ? 'compra recorrente' : '', e.essencial ? 'essencial' : ''].filter(Boolean).join(' · ')) : null,
     e.qtd != null ? el('p', { class: 'suave' }, 'Quantidade ' + e.qtd + ' · mínimo ' + e.minimo) : null,
     botoesSituacao(e), quantidade, el('div', { class: 'botoes' }, remover, buscar), editar);
   return el('article', { class: 'cartao casa-estoque-item' },
     el('div', { class: 'linha' }, el('h3', { class: 'nome' }, nome), estadoDoEstoque(e)),
     tamanho ? el('p', { class: 'suave' }, tamanho) : null,
+    (e.validade || e.recorrente || e.essencial) ? el('p', { class: 'suave' }, [e.validade ? 'Validade ' + diaMes(e.validade) + '/' + e.validade.slice(0, 4) : '', e.recorrente ? 'compra recorrente' : '', e.essencial ? 'essencial' : ''].filter(Boolean).join(' · ')) : null,
     e.qtd != null ? el('p', { class: 'suave' }, 'Quantidade ' + e.qtd + ' · mínimo ' + e.minimo) : null,
     botoesSituacao(e),
     el('div', { class: 'botoes' },
@@ -1204,6 +1206,7 @@ function resumoDaCasa(d, { estoque, precos, local, casa }) {
         faltando === null ? 'Sem leitura das contas de casa' : quantidade(faltando, 'pedido', 'pedidos') + ' em andamento · ' + quantidade(recebidas, 'chegada', 'chegadas') + ' sem pagar'),
       resumoArea('casa/compras', 'Carrinho e entregas', quantidade(entregasAtivas, 'entrega em andamento', 'entregas em andamento'), atrasadas ? quantidade(atrasadas, 'entrega com atraso', 'entregas com atraso') : 'Carrinho, pedidos e rastreio'),
       resumoArea('casa/equipamentos', 'Equipamentos e manutenção', quantidade(equipamentosN, 'equipamento', 'equipamentos'), alertasCasa ? quantidade(alertasCasa, 'alerta', 'alertas') + ' de garantia ou manutenção' : 'Garantias e manutenções em dia'),
+      resumoArea('casa/compras', 'Economia nas compras', reais((casaDados.economia ? casaDados.economia.total : 0) / 100), casaDados.economia && casaDados.economia.quantidade ? quantidade(casaDados.economia.quantidade, 'compra abaixo do usual', 'compras abaixo do usual') + ' desde o começo' : 'Comparo o preço pago com o usual do anúncio'),
       resumoArea('casa/bem-estar', 'Bem-estar hoje', b ? quantidade(b.refeicoes || 0, 'refeição', 'refeições') : 'Não disponível', 'Água e calorias do dia')));
 }
 function abaCasa(d, parte, id) {

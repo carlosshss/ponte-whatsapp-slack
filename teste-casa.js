@@ -646,3 +646,16 @@ test('Casa R14: o assistente responde validades, promoções, economia e plano d
   assert.match(await casa.responder('plano de compras do mês'), /previsões|Plano de compras/i);
   assert.equal(await casa.responder('qual é a capital da França'), null);
 });
+
+test('Casa R17: o painel expõe a economia e o estoque mostra validade e recorrência', () => {
+  const agora = Date.now();
+  const estado = { extras: { estoque: {}, gastos: [] },
+    compras: { economia: [ { em: agora, item: 'cafe', loja: 'amazon', qtd: 2, preco: 800, usual: 1100, economia: 600 } ] } };
+  const extras = { listaEstoque: () => [ { nome: 'cafe', estado: 'tem', qtd: 3, minimo: 1, validade: '2026-12-20', recorrente: true } ], vigiasPainel: () => [] };
+  const casa = criarPainelCasa({ estado, salvarEstado() {}, extras });
+  const d = casa.dados();
+  assert.equal(d.economia.total, 600);
+  assert.equal(d.economia.quantidade, 1);
+  assert.equal(d.estoque[0].validade, '2026-12-20');
+  assert.equal(d.estoque[0].recorrente, true);
+});
