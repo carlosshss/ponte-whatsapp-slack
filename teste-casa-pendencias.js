@@ -88,3 +88,13 @@ test('Casa: juntar nomes parecidos mantém estoque e pede uma ação explícita'
   assert.equal(estado.mercadoProd.itens[0].nome, 'Tapioca 1kg');
   assert.equal(extras.listaEstoque()[0].qtd, 2);
 });
+test('Casa: produto em litro recebe o preço por litro lido no app', async () => {
+  const estado = {};
+  const mercado = require('./mercado').criarMercado({ estado, salvarEstado() {}, claude: async () => '{"ofertas":[]}', enviar: async () => true,
+    buscarNosApps: async () => ({ responderam: 3, melhor: { loja: 'amazon', produto: 'Detergente neutro 500 ml', preco: 2.5 } }) });
+  const item = mercado.acompanhar('Detergente neutro', { qtd: 500, un: 'ml' });
+  for (let i = 0; i < 100 && !item.ofertas?.length; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(item.ofertas.length, 1);
+  assert.equal(item.ofertas[0].unidade, 'L');
+  assert.equal(item.ofertas[0].preco_unit, 5);
+});

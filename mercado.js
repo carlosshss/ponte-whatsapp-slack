@@ -81,7 +81,7 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
       const p = resultado.melhor;
       const ref = paraBase(item.qtd, item.un);
       const m = p && require('./medida-preco').lerMedida(p.produto);
-      const q = m?.base === 'g' && ref.un === 'kg' || m?.base === 'ml' && ref.un === 'l' ? m.qtd / 1000
+      const q = m?.base === 'g' && ref.un === 'kg' || m?.base === 'ml' && ref.un === 'L' ? m.qtd / 1000
         : ref.un === 'un' ? (m?.pacote || 1) : 0;
       item.ultimoCheck = Date.now();
       item.ofertas = p && q > 0 ? [{
