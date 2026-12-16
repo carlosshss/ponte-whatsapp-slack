@@ -148,6 +148,20 @@ test('Casa R4: produtos acompanhados sem teto, com pausa e retomada da busca', a
   assert.equal(estado.mercadoProd.itens.length, 25);
 });
 
+test('Casa R5: oferta traz preço por unidade e só casa com o item equivalente', () => {
+  const { extrairOfertas, ofertasParaCasa } = require('./ofertas');
+  const ofertas = extrairOfertas('Arroz Tio João 5 kg R$ 24,90\nLeite integral 1 L R$ 4,99\nFeijão carioca 1kg R$ 8,50');
+  assert.equal(ofertas[0].unitario, 4.98, 'R$ 4,98 por kg (24,90 / 5)');
+  assert.equal(ofertas[0].un, 'kg');
+  assert.equal(ofertas[1].unitario, 4.99, 'R$ 4,99 por litro');
+  assert.equal(ofertas[2].unitario, 8.5);
+  const estado = { ofertasMercado: { hist: ofertas.map((o) => ({ ...o, loja: 'Fort Atacadista', quando: Date.now(), grupo: 'link' })) } };
+  const estoque = [{ nome: 'arroz 5kg', estado: 'acabou' }, { nome: 'arroz integral', estado: 'acabou' }];
+  const v = ofertasParaCasa(estado, estoque);
+  const achou = v.ofertas.find((o) => o.produto.startsWith('Arroz Tio'));
+  assert.deepEqual(achou.itens, ['arroz 5kg'], 'só o item do mesmo produto; arroz integral não rouba a oferta');
+});
+
 test('Casa R2: "usei arroz integral 5kg" não cai no item errado e a marca conta como palavra', async () => {
   const estado = { extras: { estoque: {}, encomendas: [] } };
   const extras = criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => 'avisos' });
