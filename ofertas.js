@@ -140,7 +140,8 @@ function ofertasParaCasa(estado, estoque = [], agora = Date.now()) {
   const medianaDe = (produto) => {
     const ps = precosUsuais.get(chaveProduto(produto)) || [];
     if (ps.length < 3) return null;
-    return [...ps].sort((a, b) => a - b)[Math.floor(ps.length / 2)];
+    const ord = [...ps].sort((a, b) => a - b), meio = Math.floor(ord.length / 2);
+    return ord.length % 2 ? ord[meio] : (ord[meio - 1] + ord[meio]) / 2;
   };
   const vistas = new Set(), ofertas = [];
   for (const o of recentes) {
