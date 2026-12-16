@@ -846,3 +846,37 @@ test('Casa R21: essencial zerado e sem preço aparece no plano com valor pendent
   assert.ok(plano.itens.findIndex((i) => i.nome === 'cafe') < plano.itens.findIndex((i) => i.nome === 'arroz'), 'essencial vem antes');
   assert.equal(plano.cenarios.essencial.itens.some((i) => i.nome === 'Energia'), true);
 });
+
+test('Casa R22: 500 g por 12 equivale a 24/kg e não vence 1 kg por 20', () => {
+  const C = require('./cesta-comparador');
+  const u1 = C.unitario(1200, 500, 'g');
+  assert.equal(u1.valor, 2400, 'R$ 24,00/kg em centavos');
+  assert.equal(u1.unidade, 'R$/kg');
+  const u2 = C.unitario(2000, 1000, 'g');
+  assert.equal(u2.valor, 2000, 'R$ 20,00/kg');
+  assert.ok(u2.porUnidadeCanonica < u1.porUnidadeCanonica, 'o quilo por 20 vence o meio quilo por 12');
+  assert.equal(C.unitario(1000, 2, 'L').valor, 500, 'R$ 0,50/L comparável por litro');
+});
+
+test('Casa R22: frete de pedido múltiplo conta uma vez e variante incompatível não vence', () => {
+  const C = require('./cesta-comparador');
+  const ofertas = [
+    { produto: 'Café torrado 500 g', loja: 'amazon', preco: 1200, qtdLiquida: 500, unidade: 'g', frete: 1500, disponivel: true },
+    { produto: 'Café torrado 2 kg', loja: 'amazon', preco: 3800, qtdLiquida: 2000, unidade: 'g', frete: 1500, disponivel: true },
+    { produto: 'Café solúvel 100 g', loja: 'shopee', preco: 300, qtdLiquida: 100, unidade: 'g', frete: 0, disponivel: true },
+    { produto: 'Açúcar 1 kg', loja: 'amazon', preco: 500, qtdLiquida: 1000, unidade: 'g', frete: 1500, disponivel: true },
+  ];
+  const r = C.otimizarCesta([ { nome: 'café torrado', qtd: 1 }, { nome: 'açúcar', qtd: 1 } ], ofertas);
+  assert.ok(r.rejeitadas.some((x) => /sol[uú]vel/.test(x.oferta)), 'café solúvel é linha diferente e não entra');
+  assert.ok(!r.escolhas.some((e) => /sol[uú]vel/.test(e.produto)), 'a variante incompatível não vence só por ser mais barata');
+  const cafe = r.escolhas.find((e) => e.item === 'café torrado');
+  assert.equal(cafe.produto, 'Café torrado 2 kg', 'melhor custo unitário equivalente');
+  assert.equal(cafe.unitario.valor, 1900, 'R$ 19,00/kg');
+  assert.ok(cafe.alternativas.length >= 1, 'alternativas ficam à vista');
+  const misto = r.opcoes.menorCusto;
+  assert.equal(misto.subtotal, 4300);
+  assert.equal(misto.frete, 1500, 'frete de 15 da Amazon conta UMA vez para os dois itens');
+  assert.equal(misto.total, 5800);
+  assert.equal(r.opcoes.umaLoja.indisponivel, undefined);
+  assert.ok(r.explicacao.length > 10, 'a escolha vem explicada');
+});
