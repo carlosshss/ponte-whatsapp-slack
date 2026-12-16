@@ -162,6 +162,22 @@ test('Casa R5: oferta traz preço por unidade e só casa com o item equivalente'
   assert.deepEqual(achou.itens, ['arroz 5kg'], 'só o item do mesmo produto; arroz integral não rouba a oferta');
 });
 
+test('Casa R7: lista de compras sugere quanto comprar e estima o total', () => {
+  const { criarPrecosEstoque } = require('./precos-estoque');
+  const estado = { precosEstoque: { itens: {
+    cafe: { nome: 'cafe', atual: { preco: 12.5, em: Date.now() }, hist: [] },
+    arroz: { nome: 'arroz', atual: { preco: 24.9, em: Date.now() }, hist: [] },
+  } } };
+  const P = criarPrecosEstoque({ estado, salvarEstado() {}, listar: () => [
+    { nome: 'cafe', estado: 'acabou', qtd: 0, minimo: 3 },
+    { nome: 'arroz', estado: 'acabando', qtd: 1, minimo: 2 },
+    { nome: 'feijao', estado: 'acabou', qtd: null, minimo: 1 },
+  ], buscar: async () => null });
+  const t = P.textoLista();
+  assert.match(t, /sugerido 3/, 'falta 3 para chegar no mínimo');
+  assert.match(t, /Estimativa do que já tem preço \(2 de 3\): \*R\$ 62,40\*/, '3 cafés (37,50) + 1 arroz (24,90) = falta do arroz é 1');
+});
+
 test('Casa R6: no mercado local o pacote maior só ganha se sair mais barato por unidade', () => {
   const { criarPrecosEstoque } = require('./precos-estoque');
   const estado = { ofertasMercado: { hist: [
