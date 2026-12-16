@@ -6,7 +6,38 @@
 const AP = require('./acompanhamento-pedido');
 const curto2 = (t, n) => { const s = String(t || ''); return s.length <= n ? s : s.slice(0, s.lastIndexOf(' ', n) > n * 0.6 ? s.lastIndexOf(' ', n) : n) + '…'; };
 
-function registrarVerificadores({ proatividade, estado, google = () => null, precosEstoque = () => null, extras = () => null, contas = () => null, dia = () => new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10) }) {
+const brl = (v) => 'R$ ' + Number(v).toFixed(2).replace('.', ',');
+const CHAVE_LOJA = { 'mercado livre': 'mercadoLivre', shopee: 'shopee', amazon: 'amazon' };
+const NOME_LOJA = { mercadoLivre: 'Mercado Livre', shopee: 'Shopee', amazon: 'Amazon' };
+const SITUACAO_ENVIO = { delivered: 'entregue', shipped: 'a caminho', ready_to_ship: 'pronto para envio', pending: 'aguardando envio', cancelled: 'cancelado', not_delivered: 'não entregue' };
+
+/**
+ * R25: preço de um produto em TODAS as fontes que a Casa já lê — a lista de preços (Amazon) e as
+ * ofertas vigentes dos mercados locais (WhatsApp, encarte e apps: Brasil Atacadista, Fort,
+ * Catarinão). Devolve o menor, com a loja. Antes só a lista da Amazon contava: café que só aparece
+ * no encarte do Fort não podia ser acompanhado.
+ */
+function precoNaCasa(ref, { precosEstoque = null, ofertasCasa = null } = {}) {
+  const achados = [];
+  const alvo = AP.norm(ref);
+  if (precosEstoque) {
+    const itens = precosEstoque.painel();
+    const i = itens.find((x) => AP.norm(x.nome) === alvo) || AP.itemDoEstoque(alvo, itens);
+    if (i && Number.isFinite(Number(i.preco)) && i.preco != null) achados.push({ preco: Number(i.preco), loja: 'Amazon (lista de preços)', produto: i.titulo || i.nome });
+  }
+  const of = ofertasCasa && ofertasCasa();
+  for (const o of (of && of.ofertas) || []) {
+    if (!Number.isFinite(Number(o.preco)) || !AP.itemDoEstoque(alvo, [{ nome: o.produto }])) continue;
+    // todas as palavras do alvo precisam aparecer na oferta (café ≠ café com leite em pó? aceita; "arroz" não casa com "farinha")
+    const pa = AP.norm(o.produto);
+    if (!alvo.split(' ').filter((w) => w.length > 2).every((w) => pa.includes(w.slice(0, Math.max(3, w.length - 1))))) continue;
+    achados.push({ preco: Number(o.preco), loja: o.loja, produto: o.produto, validade: o.validade || null, unitario: o.unitario || null, un: o.un || null });
+  }
+  achados.sort((a, b) => a.preco - b.preco);
+  return achados;
+}
+
+function registrarVerificadores({ proatividade, estado, google = () => null, precosEstoque = () => null, extras = () => null, contas = () => null, ofertasCasa = () => null, compras = () => null, dia = () => require('./hora-sp').dia() }) {
   // R20: verificadores por TIPO de entidade (acompanhamento-pedido.js), com identificadores estáveis
   // (id do e-mail no Gmail, código da encomenda, cartão+vencimento, nome do item do estoque) e
   // {disponivel:false, motivo} quando a fonte não responde — o motor faz backoff e retoma sozinho.
@@ -27,32 +58,70 @@ function registrarVerificadores({ proatividade, estado, google = () => null, pre
     const m = novas[0];
     return { mudou: true, relevante: true, chaveNovidade: 'm' + m.id, resumo: `${novas.length > 1 ? novas.length + ' mensagens novas; a mais recente' : 'mensagem nova'}: "${curto2(m.assunto || '(sem assunto)', 70)}"` };
   }
-  proatividade.registrarVerificador({ nome: 'precos', tipo: 'preco', intervaloMin: 180, palavras: ['preco', 'produto', 'amazon', 'barateou', 'caiu'],
+  /** Entregas que a Casa já registrou (compras.resumoPosCompra): pedido, loja, situação do envio. */
+  function entregasDaCasa(chave = null) {
+    const c = compras();
+    if (!c || typeof c.resumoPosCompra !== 'function') return [];
+    let r; try { r = c.resumoPosCompra(); } catch { return []; }
+    return ((r && r.entregas) || []).filter((e) => !chave || e.loja === chave);
+  }
+  /** Mudou a situação de algum pedido das lojas desde a última verificação? (a 1ª só marca a base) */
+  function mudancaNasLojas(a, chave) {
+    const es = entregasDaCasa(chave);
+    if (!es.length) return null;
+    const base = a.dados && a.dados.lojas;
+    // leitura vencida (mais de um dia) não traz envio: mantém o último valor conhecido em vez de
+    // "mudar" para 'anotado' — senão cada leitura velha virava um aviso falso
+    const agora = Object.fromEntries(es.map((e) => { const k = e.pedido + '|' + e.registro; return [k, e.envio || e.situacaoLoja || (e.situacao !== 'anotado' ? e.situacao : null) || (base && base[k]) || '?']; }));
+    a.dados = { ...(a.dados || {}), lojas: agora };
+    if (!base) return null;
+    const mud = Object.entries(agora).filter(([k, v]) => base[k] !== v);
+    if (!mud.length) return null;
+    const [k, v] = mud[0], e = es.find((x) => x.pedido + '|' + x.registro === k);
+    return { mudou: true, relevante: true, chaveNovidade: 'l' + k + v, resumo: `pedido ${e.pedido} da ${NOME_LOJA[e.loja] || e.loja}: ${SITUACAO_ENVIO[v] || v}${e.prazo ? ` (previsão ${String(e.prazo).slice(8, 10)}/${String(e.prazo).slice(5, 7)})` : ''}${mud.length > 1 ? `; mais ${mud.length - 1} pedido(s) mudaram` : ''}` };
+  }
+  proatividade.registrarVerificador({ nome: 'precos', tipo: 'preco', intervaloMin: 180, palavras: ['preco', 'produto', 'amazon', 'barateou', 'caiu', 'oferta'],
     verificar: async (a) => {
-      if (!precosEstoque()) return semFonte('vigia de preços desligado');
-      const itens = precosEstoque().painel();
-      const ref = AP.norm((a.entidade && (a.entidade.estoque || a.entidade.ref)) || a.assunto);
-      const alvo = itens.find((i) => AP.norm(i.nome) === ref) || AP.itemDoEstoque(ref, itens);
-      if (!alvo) return semFonte('o produto não está na lista de preços do estoque');
-      const atual = Number(alvo.preco);
-      if (!Number.isFinite(atual) || alvo.preco == null) return semFonte(alvo.situacao || 'preço ainda não coletado');
-      if (!a.entidade) { // legado: comportamento da R17
+      if (!a.entidade) { // legado: comportamento da R17 (só a lista de preços)
+        if (!precosEstoque()) return semFonte('vigia de preços desligado');
+        const itens = precosEstoque().painel();
+        const ref = AP.norm(a.assunto);
+        const alvo = itens.find((i) => AP.norm(i.nome) === ref) || AP.itemDoEstoque(ref, itens);
+        if (!alvo) return semFonte('o produto não está na lista de preços do estoque');
+        const atual = Number(alvo.preco);
+        if (!Number.isFinite(atual) || alvo.preco == null) return semFonte(alvo.situacao || 'preço ainda não coletado');
         const antes = a.dados && Number(a.dados.preco); a.dados = { preco: atual };
         if (!Number.isFinite(antes)) return { mudou: true, resumo: `primeiro preço: ${atual}` };
         return atual < antes ? { mudou: true, resumo: `caiu para ${atual} (era ${antes})` } : { mudou: false, resumo: `segue em ${atual}` };
       }
-      return { valor: atual, mudou: false };
+      if (!precosEstoque() && !ofertasCasa()) return semFonte('nem a lista de preços nem as ofertas dos mercados estão ligadas');
+      const ref = (a.entidade.estoque || a.entidade.ref);
+      const achados = precoNaCasa(ref, { precosEstoque: precosEstoque(), ofertasCasa });
+      if (!achados.length) {
+        // já houve preço antes: oferta que venceu não é "fonte fora", é só "sem oferta agora"
+        if (a.dados && a.dados.viu) return { mudou: false, resumo: 'nenhuma oferta vigente agora' };
+        return semFonte('o produto não aparece na lista de preços nem nas ofertas vigentes dos mercados');
+      }
+      const m = achados[0];
+      a.dados = { ...(a.dados || {}), viu: true, loja: m.loja };
+      return { valor: m.preco, mudou: false, loja: m.loja === 'Amazon (lista de preços)' && achados.length === 1 ? null : m.loja + (m.validade ? ` (oferta até ${String(m.validade).slice(8, 10)}/${String(m.validade).slice(5, 7)})` : '') };
     } });
   proatividade.registrarVerificador({ nome: 'encomendas', tipo: 'encomenda', intervaloMin: 120, palavras: ['encomenda', 'entrega', 'correio', 'rastreio', 'chegar'],
     verificar: async (a) => {
       const loja = a.entidade ? a.entidade.ref : 'todas';
       if (loja !== 'todas' && loja !== 'correios') {
+        // R25: primeiro o que a Casa já lê da loja (pedido registrado, leitura do app/site); o e-mail
+        // da loja fica como reserva para quando não há pedido registrado.
+        const chave = CHAVE_LOJA[loja];
+        if (chave && entregasDaCasa(chave).length) return mudancaNasLojas(a, chave) || { mudou: false, resumo: 'sem mudança nas entregas registradas' };
         const dom = DOMINIOS[loja];
         return novasMensagens(a, `from:${dom} newer_than:30d`, (m) => /envi|entreg|cheg|saiu|rastre|atras|pedido|cancel/i.test(m.assunto || ''));
       }
       const lista = (estado.extras && estado.extras.encomendas) || [];
       const antes = new Set((a.dados && a.dados.cods) || []), base = !!(a.dados && a.dados.cods);
-      a.dados = { cods: lista.map((e) => e.cod) };
+      a.dados = { ...(a.dados || {}), cods: lista.map((e) => e.cod) };
+      const daLoja = mudancaNasLojas(a, null);
+      if (daLoja) return daLoja;
       const novas = base ? lista.filter((e) => !antes.has(e.cod)) : [];
       const saiu = base ? [...antes].filter((c) => !lista.some((e) => e.cod === c)) : [];
       if (novas.length) return { mudou: true, relevante: true, chaveNovidade: 'n' + novas[0].cod, resumo: `encomenda nova na lista: ${novas[0].nome || novas[0].cod}` };
@@ -114,4 +183,4 @@ function registrarVerificadores({ proatividade, estado, google = () => null, pre
     } });
 }
 
-module.exports = { registrarVerificadores };
+module.exports = { registrarVerificadores, precoNaCasa };

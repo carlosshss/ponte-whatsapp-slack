@@ -227,13 +227,15 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
       limpar() { if (canalId) conversas.delete(canalId); persistir(); },
       /** T-0252/R19: análise persistente do canal — dados, conclusões e a RESPOSTA efetivamente
        *  enviada; sobrevive a reinício/publicação e sustenta "por quê?", "isso", "o primeiro". */
-      guardarAnalise(resumo, resposta, conclusoes = []) {
+      guardarAnalise(resumo, resposta, conclusoes = [], plano = null) {
         // R20: chamar SÓ depois da entrega confirmada (o agente garante); resposta redigida como os turnos
         if (!canalId) return;
         const c = meu();
         const r = redigir(resposta);
         if (!r) return;
-        conversas.set(canalId, { ...c, analise: { em: agora(), resumo: String(resumo || '').slice(0, LIMITE_ANALISE), resposta: r, conclusoes: (conclusoes || []).slice(0, 8).map((x) => String(x).slice(0, 200)), seguimentos: [] } });
+        conversas.set(canalId, { ...c, analise: { em: agora(), resumo: String(resumo || '').slice(0, LIMITE_ANALISE), resposta: r, conclusoes: (conclusoes || []).slice(0, 8).map((x) => String(x).slice(0, 200)), seguimentos: [],
+          // R25b: o plano que gerou esta análise (fontes, período) — a pergunta complementar herda dele
+          plano: plano && plano.tipo ? { tipo: plano.tipo, fontes: (plano.fontes || []).map(String).slice(0, 12), periodo: plano.periodo || null, via: plano.via || null } : null } });
         persistir();
       },
       /** R20: pergunta complementar respondida ("por quê?") entra na MESMA análise — a cadeia não se perde. */
@@ -246,11 +248,14 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
       },
       /** R20: contexto ÚNICO de continuidade para qualquer caminho (analítico, explicativo ou normal):
        *  análise vigente + seguimentos + últimos turnos, com a última resposta da ponte inteira. */
-      continuidade(ultimos = 8) {
+      continuidade(ultimos = 8, { semDados = false } = {}) {
         const c = meu(), partes = [];
         const a = c.analise && agora() - (c.analise.em || 0) < 7 * DIA ? c.analise : null;
         if (a) {
-          partes.push(`ANÁLISE VIGENTE (${diaDe(a.em)}):\n${a.resumo}\nRESPOSTA DADA: ${a.resposta}`);
+          // R25b: numa consulta NOVA (outro período, outro assunto, releitura) os dados brutos da
+          // análise anterior ficam de fora — só a resposta dada — para a IA não misturar o dado velho
+          // ("hoje") com o novo ("amanhã"). O "por quê?" continua recebendo tudo.
+          partes.push(semDados ? `RESPOSTA ANTERIOR (${diaDe(a.em)}; dados antigos, já substituídos pelas fontes abaixo): ${a.resposta}` : `ANÁLISE VIGENTE (${diaDe(a.em)}):\n${a.resumo}\nRESPOSTA DADA: ${a.resposta}`);
           for (const s of a.seguimentos || []) partes.push(`dono perguntou: ${s.p}\nponte respondeu: ${s.r}`);
         }
         const ts = (c.turnos || []).slice(-ultimos);

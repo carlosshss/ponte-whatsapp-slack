@@ -230,7 +230,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       }
       // T-0247/R17: configurações reais do assistente (lidas pelo agente/orçamento em tempo real).
       case 'assistenteConfig': {
-        const campos = new Set(['modeloEconomico', 'modeloAvancado', 'orcamentoIaPorCanal', 'janelaProativa', 'maxProativosDia', 'memoriaTtlDias', 'memoriaTtlLongoDias']);
+        const campos = new Set(['modeloEconomico', 'modeloAvancado', 'orcamentoIaPorCanal', 'tetoCustoDiaUsd', 'janelaProativa', 'maxProativosDia', 'memoriaTtlDias', 'memoriaTtlLongoDias']);
         const campo = String(c.campo || ''), valor = String(c.valor ?? '').slice(0, 30);
         if (!campos.has(campo) || !valor) return r('');
         estado.assistenteCfg = { ...(estado.assistenteCfg || {}), [campo]: /^\d+$/.test(valor) ? Number(valor) : valor };

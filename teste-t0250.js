@@ -7,16 +7,19 @@ const S = require('./sintese-avisos');
 
 test('análise consolidada: fontes em paralelo, ausentes ditas como ausentes, resposta única', async () => {
   let chamadas = 0;
-  const { dados, indisponiveis } = await S.consultarFontes({
-    financas: async () => { chamadas++; return { gasto: 100 }; },
+  const { dados, indisponiveis, motivos } = await S.consultarFontes({
+    financas: async () => { chamadas++; return { status: 'ok', livre: { status: 'ok', valor: 100 }, disponivel: { status: 'ok' }, compromissos: { status: 'ok' }, faturas: [] }; },
+    contas: async () => { chamadas++; return { gasto: 100 }; }, // R25: formato fora do contrato vira indisponível com motivo
     emails: async () => { chamadas++; return null; }, // fonte fora do ar
     estoque: async () => { chamadas++; return [{ categoria: 'alimentos', linhas: ['em falta: arroz'] }] },
     quebrada: async () => { throw new Error('sem conexão'); },
   });
-  assert.equal(chamadas, 3, 'consultas independentes rodam');
+  assert.equal(chamadas, 4, 'consultas independentes rodam');
   assert.deepEqual(Object.keys(dados).sort(), ['estoque', 'financas']);
-  assert.deepEqual(indisponiveis.sort(), ['emails', 'quebrada'], 'null e erro viram INDISPONÍVEL');
-  const ctx = S.consolidar('analisa minha situação', { dados, indisponiveis });
+  assert.deepEqual(indisponiveis.sort(), ['contas', 'emails', 'quebrada'], 'null, erro e formato errado viram INDISPONÍVEL');
+  assert.match(motivos.contas, /formato inesperado: falta mes/); assert.match(motivos.quebrada, /sem conexão/);
+  const ctx = S.consolidar('analisa minha situação', { dados, indisponiveis, motivos });
+  assert.match(ctx, /quebrada \(sem conexão\)/, 'o motivo vai junto');
   assert.ok(ctx.includes('FONTES INDISPONÍVEIS'), 'a resposta final vai saber o que faltou');
   assert.ok(!/indisponível.*= 0/.test(ctx), 'nunca converte indisponível em zero');
 });

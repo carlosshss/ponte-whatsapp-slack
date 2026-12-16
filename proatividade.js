@@ -150,11 +150,13 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
   /** Condição do dono aplicada sobre o VALOR observado (preço): queda, queda ≥ N%, abaixo de X. */
   function avaliarValor(a, r) {
     const v = Number(r.valor); if (!Number.isFinite(v)) return r;
-    if (!Number.isFinite(a.referencia)) { a.referencia = v; return { ...r, mudou: false, relevante: false, resumo: r.resumo || `preço de referência: ${brl(v)}` }; }
+    // R25: o verificador diz ONDE está o preço (Amazon, Fort, Brasil Atacadista…); o aviso leva a loja
+    const onde = r.loja ? ` em ${r.loja}` : '';
+    if (!Number.isFinite(a.referencia)) { a.referencia = v; return { ...r, mudou: false, relevante: false, resumo: r.resumo || `preço de referência: ${brl(v)}${onde}` }; }
     const c = a.condicao || { tipo: 'queda' }, base = Number.isFinite(a.ultimoAvisado) ? a.ultimoAvisado : a.referencia;
-    if (c.tipo === 'abaixo' && v <= c.valor) return { ...r, atingido: true, resumo: r.resumo || `chegou a ${brl(v)} (alvo ${brl(c.valor)})` };
-    if (c.tipo === 'queda_pct' && v <= a.referencia * (1 - c.pct / 100)) return { ...r, mudou: true, relevante: true, chaveNovidade: 'v' + v, resumo: r.resumo || `baixou ${Math.round((1 - v / a.referencia) * 100)}%: ${brl(v)} (era ${brl(a.referencia)})` };
-    if (c.tipo === 'queda' && v < base - 0.004) return { ...r, mudou: true, relevante: true, chaveNovidade: 'v' + v, resumo: r.resumo || `baixou para ${brl(v)} (era ${brl(base)})` };
+    if (c.tipo === 'abaixo' && v <= c.valor) return { ...r, atingido: true, resumo: `chegou a ${brl(v)}${onde} (alvo ${brl(c.valor)})` };
+    if (c.tipo === 'queda_pct' && v <= a.referencia * (1 - c.pct / 100)) return { ...r, mudou: true, relevante: true, chaveNovidade: 'v' + v, resumo: `baixou ${Math.round((1 - v / a.referencia) * 100)}%: ${brl(v)}${onde} (era ${brl(a.referencia)})` };
+    if (c.tipo === 'queda' && v < base - 0.004) return { ...r, mudou: true, relevante: true, chaveNovidade: 'v' + v, resumo: `baixou para ${brl(v)}${onde} (era ${brl(base)})` };
     return { ...r, mudou: false, relevante: false };
   }
 

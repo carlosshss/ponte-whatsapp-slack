@@ -1,0 +1,184 @@
+'use strict';
+// R25b — Planejador genérico de consultas do balcão.
+//
+// Antes, cada caminho tinha a sua regex: uma decidia se era "analítico", outra se era "explicativo"
+// (e "e amanhã?" caía no explicativo, que só reaproveitava o dado velho), e oito regex escolhiam as
+// fontes. Agora há UM catálogo de ferramentas (fontes) com descrição, parâmetros e vocabulário, e um
+// planejador que devolve um plano explícito:
+//
+//   { tipo: 'consultar' | 'explicar' | 'outro', fontes: [...], periodo, atualizar, herdado, via, motivo }
+//
+// - 'explicar'  → a resposta está no que já foi dito (por quê? detalha, a primeira…). Sem dado novo.
+// - 'consultar' → precisa ler fontes (novas, de outro período ou atualizadas). Pergunta complementar
+//                 herda as fontes do plano anterior e troca só o que mudou ("e amanhã?" muda o período;
+//                 "e as contas?" troca a fonte; "atualiza" relê).
+// - 'outro'     → não é consulta: segue para o interpretador de ações (JSON) de sempre.
+//
+// O plano por regras é rápido e determinístico; quando ele não tem confiança, a IA escolhe sobre o
+// MESMO catálogo (JSON validado contra o catálogo: fonte inexistente é descartada). Se a IA falhar,
+// fica o plano por regras. Nada aqui executa ação.
+
+const H = require('./hora-sp');
+const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9%/ ]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+/**
+ * Catálogo de ferramentas de consulta. `termos`: radicais com peso (a soma decide); `periodo`: a
+ * fonte filtra por período; `atualizavel`: dá para reler a origem na hora.
+ */
+const CATALOGO = {
+  financas: { descricao: 'saldo em conta, reservas, quanto sobra depois dos compromissos do mês, faturas por estado, previsão do próximo mês', periodo: true, atualizavel: true,
+    termos: { saldo: 3, sobra: 3, livre: 2, dinheiro: 3, financ: 3, 'na conta': 3, 'em conta': 3, banco: 2, reserva: 2, investido: 2, guardado: 2, fatura: 2, cartao: 2, gastar: 2, orcamento: 2, previsao: 2, 'fim do mes': 2, 'proximo mes': 1, caixa: 1 } },
+  gastos: { descricao: 'gastos lançados por categoria e período (mercado, farmácia, combustível…), comparação com o mês anterior', periodo: true,
+    termos: { gasto: 3, gastei: 3, despesa: 2, categoria: 2, economi: 3, economizar: 3, mercado: 1, farmacia: 1, combustivel: 1, gasolina: 1, ifood: 1, delivery: 1, 'quanto foi': 2 } },
+  contas: { descricao: 'contas a pagar e a receber do mês (luz, água, internet, aluguel), vencimentos, pagas e em atraso', periodo: true,
+    termos: { conta: 2, contas: 3, boleto: 3, vencimento: 3, vence: 2, pagar: 2, paguei: 2, atrasad: 2, luz: 2, agua: 2, internet: 2, aluguel: 2, receber: 1 } },
+  agenda: { descricao: 'compromissos, consultas, prazos, aniversários e lembretes marcados', periodo: true,
+    termos: { agenda: 3, compromisso: 3, consulta: 2, reuniao: 3, prazo: 2, aniversario: 3, marcado: 2, horario: 1, evento: 2, 'tenho algo': 3, ocupado: 2, livre_agenda: 1 } },
+  estoque: { descricao: 'o que acabou ou está acabando em casa (estoque e lista de compras)', periodo: false,
+    termos: { estoque: 3, acabou: 3, acabando: 3, faltando: 3, falta: 1, 'lista de compras': 3, comprar: 1, casa: 1, racao: 2, despensa: 3 } },
+  encomendas: { descricao: 'entregas e pedidos de lojas (Correios, Shopee, Mercado Livre, Amazon) e a situação de cada um', periodo: false, atualizavel: true,
+    termos: { encomenda: 3, entrega: 3, rastreio: 3, rastrear: 3, correio: 3, pedido: 2, chegou: 1, chegar: 1, shopee: 2, 'mercado livre': 2, amazon: 2, pacote: 3 } },
+  precos: { descricao: 'preços acompanhados dos produtos da casa e ofertas dos mercados locais', periodo: false, atualizavel: true,
+    termos: { preco: 3, precos: 3, oferta: 3, promocao: 3, barato: 2, baratear: 2, caro: 1, custa: 2, valor_produto: 1 } },
+  emails: { descricao: 'e-mails recentes e importantes da caixa de entrada', periodo: true, atualizavel: true,
+    termos: { email: 3, 'e mail': 3, emails: 3, caixa: 1, mensagem: 1, respondeu: 1, inbox: 3 } },
+  acompanhamentos: { descricao: 'o que o assistente está acompanhando para o dono e as novidades de cada um', periodo: false,
+    termos: { acompanhamento: 3, acompanhando: 3, acompanhar: 1, monitorando: 3, 'de olho': 2, portabilidade: 2, protocolo: 2 } },
+  pendencias: { descricao: 'tudo o que exige atenção, já priorizado por consequência (emergência, hoje, semana)', periodo: true,
+    termos: { pendencia: 3, pendencias: 3, urgente: 3, importante: 1, prioridade: 3, atencao: 2, resolver: 2, organiza: 2, 'o que preciso': 3, 'o que devo': 3, semana: 1, hoje: 1, geral: 2, situacao: 1 } },
+};
+const FONTES = Object.keys(CATALOGO);
+
+// Sinais de pedido (não de assunto): o que distingue "quanto gastei?" de "manda mensagem dizendo que gastei".
+const PERGUNTA = /^(?:e |mas |entao |agora |ok |certo |tá |ta )?(?:quanto|quantos|quantas|qual|quais|quando|onde|como|o que|oque|que |tenho|tem |ha |existe|ja |devo|preciso|posso|vai |vou |estou|to |sobra|falta|chegou|venceu|vence|paguei|gastei)|\?$/;
+const ANALISE = /\b(?:analisa|analise|analisar|resumo|resume|resumir|economia|economizar|onde (?:posso )?(?:cortar|economizar)|dicas?|mostra|lista|listar|compara|comparar|verifica|verificar|confere|conferir|ve |ver |veja|olha|checa|checar|situacao|panorama|balanco|relatorio|como estou|como esta|como tao|onde estou|organiza)\b/;
+const ATUALIZAR = /(?:^| )(?:atualiz\w*|de novo|novamente|agora mesmo|recarreg\w*|releia|rele|le de novo|busca de novo|consulta de novo|confere de novo|mudou algo|alguma novidade|ainda esta|ainda ta|e agora)(?= |$)/;
+// Ações: vão para o interpretador de sempre (escrever, enviar, comprar, marcar…). Pergunta sobre a
+// ação ("já paguei a luz?") continua consulta.
+const ACAO = /^(?:por favor |pf |pfv )?(?:me lembra|me lembre|me manda|me envia|manda|mande|envia|envie|enviar|mandar|fala|fale|diz|diga|responde|responda|escreve|escreva|salva|salve|guarda|guarde|anota|anote|registra|registre|lanca|lance|cria|crie|agende|marca|marque|lembra|lembre|lembrete|apaga|apague|remove|remova|tira|tire|exclui|compra|compre|adiciona|adicione|coloca|coloque|poe|ponha|pesquisa|pesquise|procura|procure|busca|busque|acompanha|acompanhe|monitora|me avisa|me avise|pausa|retoma|cancela|para de|paga|pague|transfere|faz um pix|abre|abra|liga|ligue|desliga|toca|cancele)\b/;
+// Continuação que só pede explicação do que já foi dito (sem dado novo).
+const EXPLICAR = /^(?:e |mas )?(?:por ?que|porque|pq|como assim|me explica|explica|explique|detalha|detalhe|o que (?:voce )?quis dizer|qual o motivo|isso (?:e|significa)|faz sentido|tem certeza|de onde (?:veio|saiu|tirou)|como (?:voce )?chegou|qual delas|qual deles|a primeira|o primeiro|a segunda|o segundo|a ultima|o ultimo|a outra|o outro|essa|esse|isso)\b/;
+// Pergunta complementar curta: "e amanhã?", "e as contas?", "e no Nubank?", "e o resto?".
+const COMPLEMENTO = /^(?:e|e quanto|e o|e a|e os|e as|e no|e na|e nos|e nas|e de|e do|e da|e pra|e para|e se|mas e|tambem|e sobre|e quanto a|compara com|e comparado)\b/;
+
+/** Pontua as fontes pelo vocabulário do catálogo (radicais com peso; não é uma regex por caminho). */
+function pontuar(texto) {
+  const t = ' ' + norm(texto) + ' ';
+  const pontos = {};
+  for (const [nome, f] of Object.entries(CATALOGO)) {
+    let p = 0;
+    for (const [termo, peso] of Object.entries(f.termos)) {
+      const k = termo.replace(/_.*/, '');
+      if (k.includes(' ') ? t.includes(' ' + k + ' ') || t.includes(' ' + k) : new RegExp(`\\b${k}`).test(t)) p += peso;
+    }
+    if (p) pontos[nome] = p;
+  }
+  return pontos;
+}
+
+/**
+ * Plano por regras. `anterior`: o plano que gerou a última resposta (para perguntas complementares).
+ * Devolve também `confianca` (0–1): abaixo de 0.6 o agente pode pedir à IA.
+ */
+function planejarPorRegras(pedido, { anterior = null, temAnterior = false, agora = Date.now() } = {}) {
+  const t = norm(pedido);
+  const palavras = t.split(' ').filter(Boolean).length;
+  const periodo = H.periodoDoTexto(pedido, agora);
+  const atualizar = ATUALIZAR.test(t);
+  const pontos = pontuar(pedido);
+  const ordenadas = Object.entries(pontos).sort((a, b) => b[1] - a[1]);
+  // fonte entra se tem peso próprio (≥ 2) e não é só ruído perto da principal (≥ um terço dela): na dúvida, ler a mais é melhor que faltar dado
+  const fortes = ordenadas.filter(([, p]) => p >= 2 && p >= ordenadas[0][1] / 3).map(([n]) => n);
+  const pergunta = PERGUNTA.test(t) || /\?\s*$/.test(String(pedido));
+  const analise = ANALISE.test(t);
+  const complemento = !!temAnterior && palavras <= 12 && (COMPLEMENTO.test(t) || (atualizar && palavras <= 6));
+  const base = { periodo, atualizar, via: 'regras' };
+
+  // Ação explícita (manda, salva, compra…) não é consulta — a menos que seja pergunta sobre ela.
+  if (ACAO.test(t) && !/^(?:ja |sera que |)?(?:paguei|comprei|mandei|enviei)/.test(t)) return { ...base, tipo: 'outro', fontes: [], confianca: 0.9, motivo: 'pedido de ação' };
+
+  // Pergunta complementar: herda do plano anterior e troca só o que mudou.
+  if (complemento && anterior && anterior.tipo === 'consultar') {
+    const novas = fortes.length ? fortes : anterior.fontes;
+    const mudou = !!periodo || atualizar || fortes.some((f) => !anterior.fontes.includes(f));
+    if (mudou || !EXPLICAR.test(t)) {
+      return { ...base, tipo: 'consultar', fontes: novas, periodo: periodo || anterior.periodo || null, herdado: !fortes.length, confianca: 0.85,
+        motivo: [periodo ? `período agora é ${periodo.rotulo}` : null, atualizar ? 'pediu dados atualizados' : null, fortes.length && !fortes.every((f) => anterior.fontes.includes(f)) ? 'assunto novo: ' + fortes.join(', ') : null].filter(Boolean).join('; ') || 'complemento do assunto anterior' };
+    }
+  }
+  // "por quê?", "detalha", "a primeira": a resposta está no que já foi dito.
+  if (temAnterior && EXPLICAR.test(t) && palavras <= 16 && !periodo && !atualizar && !fortes.some((f) => !(anterior && anterior.fontes || []).includes(f))) {
+    return { ...base, tipo: 'explicar', fontes: [], confianca: 0.85, motivo: 'explicação do que já foi respondido' };
+  }
+  // Complemento sem plano anterior de consulta (a última resposta veio do caminho normal):
+  // com período ou atualização, consulta o assunto citado agora; sem assunto, é explicação.
+  if (complemento && (periodo || atualizar) && !fortes.length) return { ...base, tipo: 'explicar', fontes: [], confianca: 0.5, motivo: 'complemento sem assunto identificável' };
+
+  if (fortes.length && (pergunta || analise || atualizar)) {
+    const geral = /\b(?:geral|tudo|completo|como estou|pendencias|o que preciso|o que devo|organiza)\b/.test(t);
+    const fontes = geral ? [...new Set(['pendencias', 'financas', ...fortes])] : fortes;
+    return { ...base, tipo: 'consultar', fontes, confianca: ordenadas[0][1] >= 3 ? 0.85 : 0.65, motivo: 'consulta sobre ' + fontes.join(', ') };
+  }
+  if (analise && /\b(?:geral|tudo|situacao|como estou|onde estou|meu dia|minha semana)\b/.test(t)) {
+    return { ...base, tipo: 'consultar', fontes: ['pendencias', 'financas', 'agenda', 'estoque', 'encomendas'], confianca: 0.7, motivo: 'panorama geral' };
+  }
+  // Fraco: algum assunto, mas sem sinal claro de pergunta → a IA decide (ou segue como "outro").
+  return { ...base, tipo: 'outro', fontes: [], confianca: fortes.length ? 0.4 : 0.75, motivo: fortes.length ? 'assunto sem pedido claro' : 'nenhuma fonte citada' };
+}
+
+/** Texto do catálogo para a IA planejadora. */
+function catalogoParaIa() {
+  return FONTES.map((n) => `- ${n}: ${CATALOGO[n].descricao}${CATALOGO[n].periodo ? ' [aceita período]' : ''}${CATALOGO[n].atualizavel ? ' [pode reler a origem]' : ''}`).join('\n');
+}
+
+const SISTEMA_PLANEJADOR = `Você é o planejador de consultas de um assistente pessoal. NÃO responda ao dono: só escolha o que consultar.
+Devolva SOMENTE um JSON: {"tipo":"consultar"|"explicar"|"outro","fontes":[...],"periodo":"texto do período ou null","atualizar":true|false,"motivo":"curto"}
+- "consultar": a resposta precisa de dados das fontes (inclusive pergunta complementar que muda o período, o assunto ou pede dado atualizado).
+- "explicar": a resposta já está no que foi dito antes (por quê, detalhe, qual delas) e NÃO precisa de dado novo.
+- "outro": é pedido de ação (enviar, salvar, comprar, marcar, lembrar, pesquisar na internet) ou conversa — não consulta.
+- "fontes": só nomes do catálogo. Em pergunta complementar, mantenha as fontes do plano anterior se o assunto não mudou.
+- "atualizar": true só se o dono pede dado novo/atualizado ("atualiza", "de novo", "e agora?", "mudou algo?").
+Catálogo:
+`;
+
+/** Valida a resposta da IA contra o catálogo. JSON ruim ou tipo inválido → null. */
+function validarPlanoIa(texto, { agora = Date.now(), anterior = null } = {}) {
+  const s = String(texto || ''); const i = s.indexOf('{'), f = s.lastIndexOf('}');
+  if (i < 0 || f <= i) return null;
+  let j; try { j = JSON.parse(s.slice(i, f + 1)); } catch { return null; }
+  if (!j || !['consultar', 'explicar', 'outro'].includes(j.tipo)) return null;
+  const fontes = [...new Set((Array.isArray(j.fontes) ? j.fontes : []).map(String).filter((x) => FONTES.includes(x)))];
+  if (j.tipo === 'consultar' && !fontes.length) return null;
+  const periodo = j.periodo ? H.periodoDoTexto(String(j.periodo), agora) : null;
+  return { tipo: j.tipo, fontes: j.tipo === 'consultar' ? fontes : [], periodo: periodo || (j.tipo === 'consultar' && anterior && anterior.periodo) || null, atualizar: !!j.atualizar,
+    via: 'ia', confianca: 0.8, motivo: String(j.motivo || '').slice(0, 200), herdado: !!(anterior && anterior.fontes && fontes.every((x) => anterior.fontes.includes(x))) };
+}
+
+/**
+ * Planeja. `ia(entrada, sistema)` é opcional e só é chamada quando as regras não têm confiança.
+ * Nunca lança: falha da IA mantém o plano por regras.
+ */
+async function planejar(pedido, { anterior = null, temAnterior = false, agora = Date.now(), ia = null, ultimaResposta = '' } = {}) {
+  const r = planejarPorRegras(pedido, { anterior, temAnterior, agora });
+  if (r.confianca >= 0.6 || typeof ia !== 'function') return r;
+  try {
+    const entrada = `PLANO ANTERIOR: ${anterior ? JSON.stringify({ tipo: anterior.tipo, fontes: anterior.fontes, periodo: anterior.periodo && anterior.periodo.rotulo }) : 'nenhum'}\n` +
+      (ultimaResposta ? `ÚLTIMA RESPOSTA DADA (resumo): ${String(ultimaResposta).slice(0, 600)}\n` : '') +
+      `HOJE: ${H.dia(agora)} (America/Sao_Paulo)\nPEDIDO ATUAL: ${pedido}`;
+    const v = validarPlanoIa(await ia(entrada, SISTEMA_PLANEJADOR + catalogoParaIa()), { agora, anterior });
+    if (!v) return { ...r, motivo: r.motivo + ' (IA sem plano válido)' };
+    if (!v.periodo && r.periodo) v.periodo = r.periodo;
+    if (r.atualizar) v.atualizar = true;
+    return v;
+  } catch (e) {
+    return { ...r, motivo: r.motivo + ' (IA do planejador falhou: ' + String(e && e.message || e).slice(0, 60) + ')' };
+  }
+}
+
+/** Resumo legível do plano (vai para o prompt e para o log). */
+function descrever(plano) {
+  if (!plano) return '';
+  return `${plano.tipo}${plano.fontes && plano.fontes.length ? ' em ' + plano.fontes.join(', ') : ''}${plano.periodo ? ` · período: ${plano.periodo.rotulo} (${plano.periodo.de} a ${plano.periodo.ate})` : ''}${plano.atualizar ? ' · relendo as origens' : ''}${plano.herdado ? ' · assunto herdado da pergunta anterior' : ''} · via ${plano.via}${plano.motivo ? ' — ' + plano.motivo : ''}`;
+}
+
+module.exports = { CATALOGO, FONTES, pontuar, planejarPorRegras, planejar, validarPlanoIa, catalogoParaIa, descrever, SISTEMA_PLANEJADOR };

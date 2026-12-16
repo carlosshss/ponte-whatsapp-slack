@@ -38,20 +38,29 @@ const CATEGORIAS_ESTOQUE = [
   ['casa', /pilha|lampada|bateria|filtro|saco|plastico|papel toalha|guardanapo/],
 ];
 
-async function consultarFontes(fontes, timeoutMs = 20000) {
+/**
+ * Consulta as fontes em paralelo, cada uma com prazo. R25: cada fonte recebe as opções do plano
+ * ({ periodo, atualizar }) e o resultado passa pelo contrato (contratos-fontes.js); formato
+ * inesperado vira indisponível COM o motivo, nunca dado errado. `motivos` diz por que cada uma caiu.
+ */
+async function consultarFontes(fontes, timeoutMs = 20000, opcoes = {}) {
+  const { conferir } = require('./contratos-fontes');
   const nomes = Object.keys(fontes || {});
   const comPrazo = nomes.map((n) => Promise.race([
-    Promise.resolve().then(() => fontes[n]()),
-    new Promise((_, falha) => { const t = setTimeout(() => falha(new Error('timeout')), timeoutMs); t.unref && t.unref(); }),
+    Promise.resolve().then(() => fontes[n](opcoes)),
+    new Promise((_, falha) => { const t = setTimeout(() => falha(new Error('não respondeu em ' + Math.round(timeoutMs / 1000) + ' s')), timeoutMs); t.unref && t.unref(); }),
   ]));
   const resultados = await Promise.allSettled(comPrazo);
-  const dados = {}, indisponiveis = [];
+  const dados = {}, indisponiveis = [], motivos = {};
   nomes.forEach((n, i) => {
     const r = resultados[i];
-    if (r.status === 'fulfilled' && r.value != null) dados[n] = r.value;
-    else indisponiveis.push(n);
+    if (r.status !== 'fulfilled') { indisponiveis.push(n); motivos[n] = String((r.reason && r.reason.message) || r.reason || 'falhou').slice(0, 160); return; }
+    if (r.value == null) { indisponiveis.push(n); motivos[n] = 'sem dados'; return; }
+    const ruim = conferir(n, r.value);
+    if (ruim) { indisponiveis.push(n); motivos[n] = 'formato inesperado: ' + ruim; return; }
+    dados[n] = r.value;
   });
-  return { dados, indisponiveis };
+  return { dados, indisponiveis, motivos };
 }
 
 /** Financeiro determinístico pela fonte canônica (financas.saldos — o mesmo do painel). */
@@ -130,15 +139,15 @@ function compactar(valor, orcamento = 16000) {
   return txt; // inteiro mesmo acima do orçamento: melhor sobrar que perder dado em silêncio
 }
 
-function consolidar(pedido, { dados, indisponiveis }, extras = {}) {
+function consolidar(pedido, { dados, indisponiveis, motivos = {} }, extras = {}) {
   const partes = [`PEDIDO DO DONO: ${pedido}`];
-  if (extras.anterior) partes.push(`ANÁLISE ANTERIOR DO MESMO ASSUNTO (dados, conclusões e prioridades — contexto): ${extras.anterior}`);
+  if (extras.anterior) partes.push(`CONVERSA ANTERIOR (contexto; os DADOS válidos são só as fontes abaixo): ${extras.anterior}`);
   if (extras.periodo) partes.push(`PERÍODO DE REFERÊNCIA: ${typeof extras.periodo === 'string' ? extras.periodo : `${extras.periodo.rotulo} (${extras.periodo.de} a ${extras.periodo.ate})`} (horários em America/Sao_Paulo)`);
   if (extras.plano) partes.push(`PLANO DA CONSULTA: ${extras.plano}`);
   for (const [nome, valor] of Object.entries(dados)) {
     partes.push(`FONTE ${nome.toUpperCase()}:\n${compactar(valor)}`);
   }
-  if (indisponiveis.length) partes.push(`FONTES INDISPONÍVEIS (diga isso na resposta; NÃO trate como zero nem como vazio): ${indisponiveis.join(', ')}`);
+  if (indisponiveis.length) partes.push(`FONTES INDISPONÍVEIS (diga isso na resposta, com o motivo; NÃO trate como zero nem como vazio): ${indisponiveis.map((n) => motivos[n] ? `${n} (${motivos[n]})` : n).join(', ')}`);
   return partes.join('\n\n');
 }
 

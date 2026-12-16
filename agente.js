@@ -1261,7 +1261,42 @@ function criarAgente(d) {
   // T-0242/R11: limites configuráveis e camadas recente × longo prazo com resumo progressivo.
   const conversaAvisos = require('./conversa-avisos').criarConversaAvisos({ armazenamento: d.armazenamentoConversa || null, historico: require('./conversa-avisos').buscaHistorico(__dirname), janela: Number(cfg.memoriaJanelaTurnos) || 40, ttl: (Number(cfg.memoriaTtlDias) || 7) * 86400000, resumoApos: Number(cfg.memoriaResumoApos) || 40 });
   // T-0232/R6: orçamento de IA por canal (teto diário) e cache de intenção (planos de leitura).
-  const orcamentoIa = require('./ia-orcamento').criarOrcamentoIa({ tetoPorCanal: () => Number((estado.assistenteCfg || {}).orcamentoIaPorCanal ?? cfg.orcamentoIaPorCanal) || 0, estado, salvarEstado: d.salvarEstado || (() => {}) });
+  const IO = require('./ia-orcamento');
+  const orcamentoIa = IO.criarOrcamentoIa({ tetoPorCanal: () => Number((estado.assistenteCfg || {}).orcamentoIaPorCanal ?? cfg.orcamentoIaPorCanal) || 0, estado, salvarEstado: d.salvarEstado || (() => {}),
+    // R25: teto de custo do dia (US$, opcional): acima dele as rotas usam só o modelo econômico
+    custoDoDia: d.custoDoDia || IO.criarLeitorDeCusto(require('node:path').join(__dirname, 'registros', 'uso.jsonl')),
+    tetoCustoDia: () => Number((estado.assistenteCfg || {}).tetoCustoDiaUsd ?? cfg.tetoCustoDiaUsd) || 0 });
+  const modelosDoBalcao = () => {
+    const ac = estado.assistenteCfg || {};
+    return { economico: ac.modeloEconomico || cfg.modeloEconomico || null, avancado: ac.modeloAvancado || cfg.agenteModeloPedido || null, padrao: cfg.agenteModelo || null, forte: FORTE() };
+  };
+  /**
+   * R25: chamada de IA por ROTA (planejar, explicar, analisar, interpretar…): escolhe o modelo pela
+   * rota, custo do dia e saúde; se ele falha, tenta o próximo da lista (fallback) e registra métrica
+   * por modelo e rota. Cancelamento do dono não vira fallback.
+   */
+  async function iaRoteada(rota, entrada, sistema, { sinal = null, origem = null } = {}) {
+    const r = orcamentoIa.rota(rota, modelosDoBalcao());
+    if (r.economia) log(`agente: custo do dia US$ ${r.custo} passou do teto US$ ${r.teto}; rota ${rota} no modelo econômico`);
+    let erro = null;
+    for (const [i, m] of r.modelos.entries()) {
+      if (sinal && sinal.aborted) throw sinal.reason || new Error('cancelado');
+      const t0 = Date.now();
+      try {
+        const resp = await claude(entrada, sistema, m || undefined, { sinal, origem });
+        orcamentoIa.sucesso(m, rota, Date.now() - t0);
+        if (i > 0) { orcamentoIa.usouFallback(m); log(`agente: rota ${rota} respondida pelo reserva ${m || 'padrão'} (${r.modelos[0] || 'padrão'} falhou)`); }
+        return resp;
+      } catch (e) {
+        if (sinal && sinal.aborted) throw e;
+        orcamentoIa.falha(m, rota, e);
+        if (e && e.limiteUso) throw e; // limite da conta vale para todos os modelos: a reserva externa (rascunho) cuida
+        log(`! agente: rota ${rota}: ${m || 'padrão'} falhou: ${String(e.message || e).slice(0, 80)}`);
+        erro = e;
+      }
+    }
+    throw erro || new Error('nenhum modelo disponível');
+  }
   // T-0249/R18: última análise por canal (perguntas de continuidade) e corte de texto em palavra.
   const ultimaAnalise = new Map();
   const curto = (texto, n) => { const t = String(texto || '').trim(); if (t.length <= n) return t; const c = t.slice(0, n); const e = c.lastIndexOf(' '); return (e > n * 0.6 ? c.slice(0, e) : c) + '…'; };
@@ -1513,36 +1548,42 @@ function criarAgente(d) {
     let acoes = usavel ? orcamentoIa.relembrar(chaveIntencao) : null;
     const veioDoCache = !!acoes;
     let ackIa = null;
-    // T-0249/R18: pedido analítico ou de continuidade → consulta as fontes REAIS em paralelo e
-    // entrega UMA análise consolidada (o identificador de tarefa sai junto na mensagem única).
+    // R25b: UM planejador decide o caminho (antes: uma regex por caminho e oito para as fontes).
+    // 'explicar' responde com o que já foi dito; 'consultar' lê as fontes do plano — inclusive na
+    // pergunta complementar que muda o período ("e amanhã?"), o assunto ("e as contas?") ou pede
+    // dado novo ("atualiza"), que antes caía no explicativo e repetia o dado velho; 'outro' segue
+    // para o interpretador de ações (JSON) de sempre.
     const fontes = typeof d.fontes === 'function' ? d.fontes() : null;
-    const pedidoAnalitico = !!fontes && !anexo && /(analisa|an[aá]lise|analisar|situa[çc][aã]o|como estou|o que preciso (?:fazer|resolver)|resumo (?:geral|do dia|completo)|onde estou)/i.test(pedido)
-      && /(financ|dinheiro|conta|fatura|agenda|compromisso|estoque|encomenda|email|e-mail|pend[eê]ncia|acompanhamento|geral|hoje)/i.test(pedido)
-      || !!fontes && !anexo && /(pend[eê]ncias|precisa da minha aten[çc][aã]o|organiza minha semana|o que (?:eu )?(?:devo|preciso) resolver|resolver primeiro|mais urgente|mais importantes?|compar[ae] minha situa|economia nos meus gastos|est[aá] faltando em casa|o que voc[eê] est[aá] acompanhando|encomendas? atrasad|novidade nos meus e-?mails|quanto sobra depois)/i.test(pedido);
-    // R20: continuidade real. "Por quê?", "isso", "a primeira", "e amanhã?", "continua de onde
-    // paramos" se apoiam no contexto ÚNICO da conversa (análise vigente + turnos entregues), venha a
-    // resposta anterior do caminho analítico ou do normal. Antes, só a análise contava e a resposta
-    // longa nem era gravada — daí o "não tenho a resposta anterior aqui".
+    const PC = require('./planejador-consultas');
     const continuidade = conversaDoPedido.continuidade();
-    const temAnterior = !!conversaDoPedido.lerAnalise() || !!conversaDoPedido.ultimaResposta();
-    const explicativo = temAnterior && !anexo && pedido.split(/\s+/).length <= 14 && /^(?:e\s+)?(?:por ?que|porqu[eê]|como assim|me explica melhor|explica melhor|explica isso|detalha|isso\b|essa\b|esse\b|ela\b|ele\b|a primeira|o primeiro|a segunda|o segundo|a outra|o outro|a [uú]ltima|o anterior|e quanto|e o resto|sobrou|quanto sobra|e amanh[aã]|e no pr[oó]ximo m[eê]s|e semana que vem|faz o mesmo|continua(?:r)? de onde paramos|continua|volta (?:n)?aquele assunto|qual delas|qual deles|e a[ií]\??$)/i.test(pedido.trim());
-    const seguido = !!fontes && !anexo && (/^(?:e (?:quanto|o que|como)|qual d[ea]ss|quais d[ea]ss|compara com|e o resto|continua acompanhando)/i.test(pedido));
-    const ehPedidoFinanceiroCurto = /^(?:quanto (?:dinheiro )?(?:eu )?(?:realmente )?(?:tenho|sobra|t[aá] livre|posso gastar)|quanto sobra depois)/i.test(u.normalizarOpcao(pedido));
+    const analiseAnterior = conversaDoPedido.lerAnalise();
+    const temAnterior = !!analiseAnterior || !!conversaDoPedido.ultimaResposta();
     const quemRespondeu = canal === 'avisos' ? 'balcao' : canal;
+    const plano = (!anexo && !retomada && !pedidoAssunto && (!referencia || referencia.conversaDireta))
+      ? await PC.planejar(pedido, {
+        anterior: (analiseAnterior && analiseAnterior.plano) || null, temAnterior, ultimaResposta: conversaDoPedido.ultimaResposta() || '',
+        ia: fontes ? (entrada, sistema) => iaRoteada('planejar', entrada, sistema, { sinal: tarefa.sinal, origem: quemRespondeu }) : null,
+      })
+      : { tipo: 'outro', fontes: [], via: 'regras', motivo: 'anexo, citação externa, retomada ou memória por assunto' };
+    if (plano.tipo === 'explicar' && !temAnterior) plano.tipo = 'outro';
+    tarefa.registrar('plano', { tipo: plano.tipo, fontes: plano.fontes, periodo: plano.periodo && plano.periodo.rotulo, via: plano.via });
+    log(`balcão: plano ${PC.descrever(plano)}`);
+    const ehPedidoFinanceiroCurto = plano.tipo === 'consultar' && !plano.atualizar && !(plano.periodo && plano.periodo.de > require('./hora-sp').ultimoDiaDoMes(require('./hora-sp').mes()))
+      && /^(?:quanto (?:dinheiro )?(?:eu )?(?:realmente )?(?:tenho|sobra|t[aá] livre|posso gastar)|quanto sobra depois)/i.test(u.normalizarOpcao(pedido));
+    if (plano.tipo === 'consultar' && !fontes && !ehPedidoFinanceiroCurto) plano.tipo = 'outro'; // sem fontes ligadas: só o atalho determinístico
     /** Grava a troca SÓ depois da entrega confirmada. */
     const lembrarTroca = (r, { analise = null, complemento = false } = {}) => {
       if (!respostaAceita(r)) return;
       conversaDoPedido.registrar('dono', pedido);
       conversaDoPedido.registrar('ponte', analise ? analise.resposta : complemento);
-      if (analise) conversaDoPedido.guardarAnalise(analise.resumo, analise.resposta);
+      if (analise) conversaDoPedido.guardarAnalise(analise.resumo, analise.resposta, [], analise.plano || null);
       else if (typeof complemento === 'string') conversaDoPedido.complementarAnalise(pedido, complemento);
     };
-    if (explicativo) { // continuação tem precedência: "por que você considera essa mais urgente?" não refaz o relatório
+    if (plano.tipo === 'explicar') { // "por que você considera essa mais urgente?" não refaz o relatório
       tarefa.iniciarAcao();
       const S = require('./sintese-avisos');
-      const resp = await claude(`PERGUNTA ATUAL DO DONO: ${pedido}\n\n${continuidade}`,
+      const resp = await iaRoteada('explicar', `PERGUNTA ATUAL DO DONO: ${pedido}\n\n${continuidade}`,
         `${require('./catalogo-comandos').GUIA_RESPOSTA}\nVocê é o assistente pessoal do dono continuando a MESMA conversa. A pergunta atual se refere ao que foi dito acima (pronomes como "isso", "essa", "a primeira", "a outra" apontam para itens da sua última resposta). Responda SOMENTE a pergunta atual, de forma natural e curta, explicando o raciocínio com os dados já apresentados. Não refaça o relatório, não repita a lista inteira e não diga que não tem a resposta anterior: ela está acima. Se faltar um dado que não está acima, diga qual falta. Nunca invente números.`,
-        (estado.assistenteCfg || {}).modeloEconomico || cfg.modeloEconomico || cfg.agenteModeloPedido || cfg.agenteModelo,
         { sinal: tarefa.sinal, origem: quemRespondeu });
       tarefa.iniciarEntrega();
       const final = S.cortesia(resp, pedido);
@@ -1554,38 +1595,29 @@ function criarAgente(d) {
       tarefa.iniciarAcao(); tarefa.iniciarEntrega();
       const sF = d.situacaoFinanceira();
       const texto = require('./financeiro-assistente').textoCurto(sF);
-      lembrarTroca(await responder(texto), { analise: { resumo: 'FINANÇAS (painel): ' + JSON.stringify(sF), resposta: texto } });
+      lembrarTroca(await responder(texto), { analise: { resumo: 'FINANÇAS (painel): ' + JSON.stringify(sF), resposta: texto, plano: { tipo: 'consultar', fontes: ['financas'], periodo: null, via: plano.via } } });
       return { situacao: 'encerrado' };
     }
-    if (pedidoAnalitico || seguido) {
+    if (plano.tipo === 'consultar') {
       tarefa.iniciarAcao();
       const S = require('./sintese-avisos');
-      const anterior = conversaDoPedido.lerAnalise();
       const alvo = {};
-      const t = u.normalizarOpcao(pedido);
-      const pegar = (chave, rx) => { if ((seguido || pedidoAnalitico && rx.test(t)) && fontes[chave]) alvo[chave] = fontes[chave]; };
-      pegar('financas', /financ|dinheiro|saldo|gasto|situacao|geral|hoje|analisa|sobra|livre/);
-      pegar('contas', /conta|fatura|vencimento|pagar|pendente|pendencia|geral|hoje|analisa/);
-      pegar('agenda', /agenda|compromisso|prazo|hoje|semana|geral|analisa|pendencia/);
-      pegar('estoque', /estoque|compra|mercado|lista|casa|faltando|geral|analisa|pendencia/);
-      pegar('encomendas', /encomenda|entrega|correio|pedido|geral/);
-      pegar('emails', /email|e-mail|caixa|nubank|geral|analisa/);
-      pegar('acompanhamentos', /acompanhamento|acompanhando|portabilidade|geral|analisa/);
-      pegar('pendencias', /pendencia|urgente|importante|atencao|primeiro|semana|hoje|resolver|geral|analisa/);
+      for (const f of plano.fontes) if (fontes[f]) alvo[f] = fontes[f];
+      if (!Object.keys(alvo).length) for (const f of ['pendencias', 'financas']) if (fontes[f]) alvo[f] = fontes[f];
       const tAn = Date.now();
-      const { dados, indisponiveis } = await S.consultarFontes(alvo);
-      const contextoS = S.consolidar(pedido, { dados, indisponiveis }, { anterior: continuidade, periodo: 'hoje' });
+      const consulta = await S.consultarFontes(alvo, plano.atualizar ? 70000 : 20000, { periodo: plano.periodo || null, atualizar: !!plano.atualizar });
+      const contextoS = S.consolidar(pedido, consulta, {
+        anterior: conversaDoPedido.continuidade(6, { semDados: true }), periodo: plano.periodo || 'hoje',
+        plano: PC.descrever(plano) + (plano.atualizar ? ' — diga quando cada dado foi lido' : ''),
+      });
       orcamentoIa.registrar(canal);
-      const modelos = [...new Set([(estado.assistenteCfg || {}).modeloAvancado, cfg.agenteModeloPedido, (estado.assistenteCfg || {}).modeloEconomico, cfg.modeloEconomico, cfg.agenteModelo].filter(Boolean))];
-      const modeloA = modelos.find((n) => orcamentoIa.disponivel(n)) || cfg.agenteModelo;
-      const resposta = await claude(contextoS,
-        `${require('./catalogo-comandos').GUIA_RESPOSTA}\n${require('./prioridades').GUIA_PRIORIDADE}\nVocê é o analista do dono: UMA resposta única e natural, interpretando, cruzando e PRIORIZANDO os dados acima, que vêm de sistemas reais — NUNCA invente número nem resultado. Os números financeiros já vêm calculados pelo sistema (mesma conta do painel): use-os como estão, não some de novo faturas, parcelas ou contas, e não trate diferença de conferência como gasto. Comece pela conclusão principal; detalhe só o relevante; horários em America/Sao_Paulo; 'indisponivel' não é zero; fonte indisponível é dita na resposta; se a conclusão anterior mudar, diga por quê.`,
-        modeloA, { sinal: tarefa.sinal, origem: quemRespondeu });
+      const resposta = await iaRoteada('analisar', contextoS,
+        `${require('./catalogo-comandos').GUIA_RESPOSTA}\n${require('./prioridades').GUIA_PRIORIDADE}\nVocê é o analista do dono: UMA resposta única e natural, interpretando, cruzando e PRIORIZANDO os dados acima, que vêm de sistemas reais — NUNCA invente número nem resultado. Os números financeiros já vêm calculados pelo sistema (mesma conta do painel): use-os como estão, não some de novo faturas, parcelas ou contas, e não trate diferença de conferência como gasto. Responda ao PERÍODO DE REFERÊNCIA pedido (se o dono perguntou "e amanhã?", fale de amanhã, não repita hoje). Se é uma pergunta complementar, responda só o que mudou, sem refazer o relatório anterior. Comece pela conclusão principal; detalhe só o relevante; horários em America/Sao_Paulo; 'indisponivel' não é zero; fonte indisponível é dita na resposta com o motivo; se a conclusão anterior mudar, diga por quê.`,
+        { sinal: tarefa.sinal, origem: quemRespondeu });
       orcamentoIa.registrarLatencia('analise', Date.now() - tAn);
       tarefa.iniciarEntrega();
       const respostaF = S.cortesia(resposta, pedido);
-      lembrarTroca(await responder(respostaF), { analise: { resumo: contextoS, resposta: respostaF } });
-      void anterior;
+      lembrarTroca(await responder(respostaF), { analise: { resumo: contextoS, resposta: respostaF, plano: { tipo: 'consultar', fontes: Object.keys(alvo), periodo: plano.periodo || null, via: plano.via } } });
       return { situacao: 'encerrado' };
     }
     const entrada = `Agora: ${agora()}\n\nCanal: mensagem DIRETA do dono em ${canais.portaDe(canalPreferencias)}.\n` +
@@ -1604,8 +1636,9 @@ function criarAgente(d) {
     // T-0232/R6+/T-0243/R12: roteamento por complexidade × custo × disponibilidade × histórico de
     // erros; latência medida por modelo. O que está fora do ar (backoff) não é escolhido.
     const complexo = !!anexo || !!referencia || pedido.length > 400 || /\b(relatorio|analise|compare|planeje|detalh|resumo completo)/i.test(u.normalizarOpcao(pedido));
-    const candidatos = [...new Set((complexo ? [cfg.agenteModeloPedido, cfg.modeloEconomico, cfg.agenteModelo] : [cfg.modeloEconomico, cfg.agenteModeloPedido, cfg.agenteModelo]).filter(Boolean))];
-    const modelo = candidatos.find((n) => orcamentoIa.disponivel(n)) || cfg.agenteModelo;
+    // R25: mesma rota/fallback das outras chamadas (assistenteCfg do painel também vale aqui)
+    const rotaI = orcamentoIa.rota(complexo ? 'interpretar_complexo' : 'interpretar', modelosDoBalcao());
+    const modelo = rotaI.modelos[0];
     const sistemaComPreferencias = sistema + (voz ? '\nO pedido atual é uma transcrição de voz do dono; interprete a intenção mesmo com linguagem coloquial e pequenos erros. Não peça que use menu ou comando exato. Para consultas reais use consultar; para falar ou resolver com alguém use conversar. Se faltar informação essencial pergunte apenas o que falta. Não trate fala como confirmação de autorização.' : '') + (balcaoBasico ? '\nNeste balcão básico só use consultar, responder e conversar sem arquivos; outras operações devem ser solicitadas no Meu ou pelo menu próprio.' : '') + (retomada ? '\nRetomada explícita de uma consulta anterior: apenas responder ou pesquisar; não execute operações de escrita.' : '') + (anexo ? require('./anexo-livre').instrucoesAnexo(anexo.tipo, anexo.usos) : '') + contextoPreferencias(pedido, canalPreferencias);
     const interpretar = async (nome) => {
       tarefa.sinal.throwIfAborted();
@@ -1613,11 +1646,11 @@ function criarAgente(d) {
       const tIa = Date.now();
       let retorno;
       try {
-        retorno = await claude(entrada, sistemaComPreferencias, nome, { sinal: tarefa.sinal, origem: canal === 'avisos' ? 'balcao' : String(canal).startsWith('meu:') ? 'grupo' : canal });
-        orcamentoIa.registrarLatencia('ia:' + nome, Date.now() - tIa);
+        retorno = await claude(entrada, sistemaComPreferencias, nome || undefined, { sinal: tarefa.sinal, origem: canal === 'avisos' ? 'balcao' : String(canal).startsWith('meu:') ? 'grupo' : canal });
+        orcamentoIa.sucesso(nome, 'interpretar', Date.now() - tIa);
         orcamentoIa.registrarLatencia('ia', Date.now() - tIa);
       } catch (e) {
-        if (e && (e.limiteUso || /ban|bloque|indispon|timeout|timed out|429|5\d\d/i.test(String(e.message || e)))) orcamentoIa.sairDeServico(nome);
+        if (!tarefa.sinal.aborted) orcamentoIa.falha(nome, 'interpretar', e);
         throw e;
       }
       tarefa.sinal.throwIfAborted();
@@ -1625,14 +1658,13 @@ function criarAgente(d) {
     };
     if (!acoes) {
     try {
-      try {
-        acoes = await interpretar(modelo);
-      } catch (e) {
-        tarefa.sinal.throwIfAborted();
-        if (e.limiteUso || modelo === cfg.agenteModelo) throw e;
-        log('agente: modelo de pedidos indisponível no balcão; usando modelo padrão');
-        acoes = await interpretar(cfg.agenteModelo);
+      // R25: fallback pela rota inteira (antes só um salto para o padrão)
+      let ultimoErro = null;
+      for (const [i, m] of rotaI.modelos.entries()) {
+        try { acoes = await interpretar(m); if (i > 0) { orcamentoIa.usouFallback(m); log(`agente: pedido interpretado pelo reserva ${m || 'padrão'}`); } ultimoErro = null; break; }
+        catch (e) { tarefa.sinal.throwIfAborted(); if (e && e.limiteUso) throw e; ultimoErro = e; log(`agente: modelo ${m || 'padrão'} indisponível no balcão${i + 1 < rotaI.modelos.length ? '; tentando o próximo' : ''}`); }
       }
+      if (ultimoErro) throw ultimoErro;
       // Uma interpretação vazia ou complexa recebe uma segunda análise antes de agir.
       if (!acoes.length || acoes.some((a) => a.acao === 'escalar')) {
         acoes = await interpretar(FORTE());
@@ -3043,7 +3075,8 @@ ${descreverPerfis()}`);
     // T-0232/R3: continuidade da conversa do balcão — o painel só recebe metadados e a limpeza.
     conversaBalcao: { metadados: () => conversaAvisos.resumoGeral(), limpar: () => conversaAvisos.limparTudo() },
     // T-0245/R14: consumo de IA para a central do assistente (metadados).
-    consumoIa: () => ({ chamadasHoje: orcamentoIa.contaDoDia('avisos') + orcamentoIa.contaDoDia('grupo'), erros: orcamentoIa.errosPorModelo(), latencia: orcamentoIa.percentis('ia') }),
+    // R25: + métricas por modelo (sucesso, erro, reserva, p50/p95) e por rota, custo do dia e teto
+    consumoIa: () => ({ chamadasHoje: orcamentoIa.contaDoDia('avisos') + orcamentoIa.contaDoDia('grupo'), erros: orcamentoIa.errosPorModelo(), latencia: orcamentoIa.percentis('ia'), ...orcamentoIa.metricas() }),
     executarAcao: (a, refs = []) => executar(a, refs),
     pedidoLivre,
     tarefaDireta,

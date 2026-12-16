@@ -79,3 +79,6 @@ navegador-lojas/
 
 # Sessões privadas do painel
 .painel-sessoes/
+
+# worktrees de agentes criados dentro da cópia de trabalho (Claude Code)
+/.claude/worktrees/

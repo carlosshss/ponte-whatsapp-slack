@@ -555,3 +555,36 @@ Limitações que continuam:
 - O preço só é acompanhado para itens que já estão na lista de preços do estoque (`precos-estoque.js`, Amazon).
 - O orçamento e o roteamento de modelos (R24) não foram revistos.
 - O teste "coordenador: mantém os dois commits quando o Opus cai" falha fora do S20 por causa da versão do git (`unknown option 'quiet'`). Isso já acontecia antes destas rodadas.
+
+## R25 do balcão (16/12/2026, Claude) — T-0255
+
+- **Hora única** (`hora-sp.js`): dia, mês, períodos ("e amanhã?", "mês passado", "semana que vem",
+  "na sexta", "dia 20/12") e datas legíveis pelo fuso real (Intl, America/Sao_Paulo). Prazo em ISO
+  com hora é lido no dia de SP; o orçamento de IA vira o dia à meia-noite de SP (antes às 21h).
+- **Finanças fora do ar** devolvem a forma completa com cada parte `indisponivel` e o motivo;
+  `textoCurto` e prioridades não quebram mais em `s.livre.status`.
+- **Sem corte silencioso**: fonte grande perde itens inteiros com a contagem anunciada
+  (`sintese-avisos.compactar`); resposta só é cortada acima de 65000 caracteres; a análise vigente é
+  guardada inteira; transcrição e leitura de documento sem o corte de 3000.
+- **Planejador** (`planejador-consultas.js`): um catálogo de fontes (descrição, período, releitura,
+  vocabulário com peso) e um plano explícito `consultar | explicar | outro` com fontes, período e
+  `atualizar`. Pergunta complementar herda o plano anterior (guardado na análise, sobrevive a
+  reinício) e troca só o que mudou. Quando as regras não têm confiança, a IA escolhe sobre o mesmo
+  catálogo (JSON validado); se falhar, fica o plano por regras.
+- **Fontes** (`fontes-balcao.js`, antes dentro do ponte.js): recebem `{ periodo, atualizar }`.
+  Novas: `gastos` (por período, comparado com o período anterior) e `precos` (lista + ofertas dos
+  mercados locais). `encomendas` junta Correios + pedidos registrados nas lojas + apps (na releitura).
+  `financas` com "atualiza" relê o banco pela leitura única (`lerBancoUmaVez`, a mesma da rotina).
+- **Contratos** (`contratos-fontes.js`): cada fonte é conferida na hora; formato inesperado vira
+  indisponível com o motivo. `teste-r25-contratos.js` confere contra os módulos reais.
+- **Casa nos acompanhamentos**: preço vem também das ofertas vigentes dos mercados locais (o aviso diz
+  a loja); encomenda de loja usa os pedidos que a Casa registrou antes do e-mail; leitura velha da
+  loja não gera aviso falso.
+- **Modelos** (`ia-orcamento.js`): rotas `planejar`, `explicar`, `analisar`, `interpretar` com ordem
+  de preferência, fallback pela lista inteira, métrica por modelo e rota (ok, erro, reserva, p50/p95)
+  e teto de custo diário opcional (`tetoCustoDiaUsd`, lido do `registros/uso.jsonl`): no teto, tudo
+  vai ao modelo econômico. No painel: Casa › Assistente.
+
+Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`.
+Fora do Termux, rode a suíte com `TZ=America/Sao_Paulo` (os testes antigos da proatividade usam o
+horário local).

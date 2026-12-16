@@ -1095,6 +1095,9 @@ let compras = null;
 let bemestar = null;    // calorias e água
 let avisos = null;      // segundo número só de avisos
 let banco = null;       // saídas sem explicação (Pluggy)
+// R25: leitura do banco uma de cada vez — a rotina e o "atualiza" do balcão dividem a mesma leitura em vez de correrem juntas
+let bancoLendo = null;
+const lerBancoUmaVez = () => (banco ? bancoLendo || (bancoLendo = Promise.resolve().then(() => banco.tique()).finally(() => { bancoLendo = null; })) : Promise.resolve());
 let melhorias = null;   // pedidos de melhoria pelo grupo (Claude Code numa cópia)
 let statusIA = null;    // status dos agentes de IA e tomada de controle pelo DeepSeek
 let iaRemota = null;    // estação de IA (ia.js), quando a IA roda em processo próprio
@@ -1959,29 +1962,11 @@ async function iniciarSlack() {
     proatividade: () => proatividade, // T-0244/R13: acompanhamentos por linguagem natural
     listaEstoque: () => (extras && extras.listaEstoque ? extras.listaEstoque() : []), // R20: acompanhamento ligado ao item real do estoque
     // T-0249/R18: fontes REAIS para o fluxo analítico (null = indisponível, nunca "vazio").
-    fontes: () => ({
-      // R20: a MESMA conta do painel (contas.livre/projecao); saldo lido do banco em estado.banco.saldos.
-      // A R19 lia campos que financas.saldos() não tem e somava banco.pendentes() (transações a
-      // classificar) como "contas em aberto".
-      financas: async () => require('./financeiro-assistente').situacaoFinanceira({ contas }),
-      // R21: pendências de todos os módulos numa lista única, já priorizada por consequência.
-      pendencias: async () => {
-        const P = require('./prioridades');
-        const itens = P.coletar({
-          financas: require('./financeiro-assistente').situacaoFinanceira({ contas }),
-          agenda: (estado.compromissos && estado.compromissos.itens) || [],
-          estoque: extras && extras.listaEstoque ? extras.listaEstoque() : [],
-          encomendas: (estado.extras && estado.extras.encomendas) || [],
-          acompanhamentos: proatividade && proatividade.listar ? proatividade.listar() : [],
-        });
-        return P.agrupar(P.classificar(itens));
-      },
-      contas: async () => (contas && contas.doPainel ? contas.doPainel() : null),
-      agenda: async () => (estado.compromissos && estado.compromissos.itens) || null,
-      estoque: async () => require('./sintese-avisos').resumoEstoque(extras && extras.listaEstoque ? extras.listaEstoque() : []),
-      encomendas: async () => (estado.extras && estado.extras.encomendas) || null,
-      emails: async () => (email ? await email.comando('emails') : null),
-      acompanhamentos: async () => (proatividade ? proatividade.listar() : null),
+    // T-0249/R18 → R25: fontes REAIS do balcão. Cada uma recebe o plano ({ periodo, atualizar }) do
+    // planejador-consultas.js e devolve o formato de contratos-fontes.js (null = indisponível).
+    fontes: () => require('./fontes-balcao').criarFontes({
+      estado, contas: () => contas, extras: () => extras, compras: () => compras, email: () => email, proatividade: () => proatividade,
+      precosEstoque: () => precosEstoque, lerBanco: () => lerBancoUmaVez(), log,
     }),
     pastaRelatorios: path.join(BASE, 'relatorios'), // pesquisa longa: relatório em PDF a partir de um briefing
     entregarPesquisaDireta: (origem, texto, arquivo) => avisos?.entregarPesquisaDireta(origem, texto, arquivo) ?? false,
@@ -2431,7 +2416,9 @@ async function iniciarSlack() {
   // R20: verificadores reais por tipo de entidade (acompanhamento-verificadores.js)
   const AP = require('./acompanhamento-pedido');
   require('./acompanhamento-verificadores').registrarVerificadores({ proatividade, estado,
-    google: () => google, precosEstoque: () => precosEstoque, extras: () => extras, contas: () => contas, dia: () => saude.dia(new Date()) });
+    google: () => google, precosEstoque: () => precosEstoque, extras: () => extras, contas: () => contas, dia: () => saude.dia(new Date()),
+    // R25: preço também pelas ofertas dos mercados locais (WhatsApp, encarte, apps) e encomenda pelos pedidos que a Casa registrou
+    ofertasCasa: () => require('./ofertas').ofertasParaCasa(estado, extras && extras.listaEstoque ? extras.listaEstoque() : []), compras: () => compras });
   // R20: acompanhamentos antigos ganham entidade/condição e duplicados são fundidos (uma vez por início)
   try { proatividade.migrar((texto) => AP.interpretar(texto, { estoque: extras && extras.listaEstoque ? extras.listaEstoque() : [] })); } catch (e) { log('! proatividade: migração: ' + e.message); }
   const curto2 = (t, n) => { const s = String(t || ''); return s.length <= n ? s : s.slice(0, s.lastIndexOf(' ', n) > n * 0.6 ? s.lastIndexOf(' ', n) : n) + '…'; };
@@ -2518,7 +2505,7 @@ async function iniciarSlack() {
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)),
     emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.resolve([])), enviar: (texto) => avisarIntegracao(texto, 'banco'),
   });
-  rotinas.incluir('banco', { nome: 'Banco', fila: 'finanças', intervalo: 30 * 60000, atraso: 90000, disponivel: () => financas.pluggyOk() && require('./banco').janelaDeLeitura(), executar: () => banco.tique() });
+  rotinas.incluir('banco', { nome: 'Banco', fila: 'finanças', intervalo: 30 * 60000, atraso: 90000, disponivel: () => financas.pluggyOk() && require('./banco').janelaDeLeitura(), executar: () => lerBancoUmaVez() });
   rotinas.incluir('contas', { nome: 'Contas e faturas', fila: 'finanças', intervalo: 3600000, atraso: 120000, executar: () => contas.tique() });
   rotinas.incluir('busca-contas', { nome: 'Busca de contas', fila: 'finanças', intervalo: 3600000, atraso: 180000, disponivel: () => waPronto, executar: () => busca.tique() });
   const segredoPluggy = process.env.PONTE_PLUGGY_WEBHOOK_SECRET;

@@ -10,7 +10,21 @@
 // - latências por rota com p50/p95/p99; consumo e erros persistem entre reinícios.
 const REEXECUCAO = new Set(['consultar', 'pesquisar']);
 
-function criarOrcamentoIa({ tetoPorCanal = 0, janelaCache = 5 * 60000, maxEntradas = 200, maxBytes = 200000, janelaIndisponivel = 10 * 60000, estado = null, salvarEstado = () => {}, agora = Date.now } = {}) {
+// R25 — rotas: cada tipo de chamada tem uma ordem de preferência de modelos. Planejar e explicar
+// são baratos (econômico primeiro); analisar pede o avançado; interpretar (JSON de ações) segue a
+// complexidade. Acima do teto de custo do dia, tudo vai para o econômico. Modelo fora do ar (janela
+// de backoff) sai da lista; o padrão é sempre o último recurso.
+const ROTAS = {
+  planejar: ['economico', 'padrao'],
+  explicar: ['economico', 'avancado', 'padrao'],
+  analisar: ['avancado', 'economico', 'padrao'],
+  interpretar: ['economico', 'avancado', 'padrao'],
+  interpretar_complexo: ['avancado', 'economico', 'padrao'],
+  revisar: ['forte', 'avancado', 'padrao'],
+};
+const TRANSITORIO = /ban|bloque|indispon|timeout|timed out|429|overload|sobrecarg|5\d\d|ECONNRESET|ECONNREFUSED|socket hang up|n[aã]o respondeu/i;
+
+function criarOrcamentoIa({ tetoPorCanal = 0, janelaCache = 5 * 60000, maxEntradas = 200, maxBytes = 200000, janelaIndisponivel = 10 * 60000, estado = null, salvarEstado = () => {}, agora = Date.now, custoDoDia = () => null, tetoCustoDia = () => 0 } = {}) {
   const interno = { dia: '', porCanal: {}, erros: {}, lat: {} };
   const cache = new Map();
   const indisponiveis = new Map(); // modelo -> até quando fica de fora
@@ -88,7 +102,68 @@ function criarOrcamentoIa({ tetoPorCanal = 0, janelaCache = 5 * 60000, maxEntrad
       return { n: l.length, p50: p(0.5), p95: p(0.95), p99: p(0.99) };
     },
     errosPorModelo() { return { ...(dados().erros || {}) }; },
+    /**
+     * Ordem de modelos para um tipo de chamada. `modelos`: { economico, avancado, padrao, forte }
+     * (nomes; vazio = não configurado). Sem nenhum disponível, devolve o padrão (melhor tentar que parar).
+     */
+    rota(tipo, modelos = {}) {
+      const bruto = custoDoDia(), custo = bruto == null ? NaN : Number(bruto), teto = Number(typeof tetoCustoDia === 'function' ? tetoCustoDia() : tetoCustoDia) || 0;
+      const estourou = teto > 0 && Number.isFinite(custo) && custo >= teto;
+      const ordem = estourou ? ['economico', 'padrao'] : (ROTAS[tipo] || ROTAS.interpretar);
+      const nomes = [...new Set(ordem.map((k) => modelos[k]).filter(Boolean))];
+      const vivos = nomes.filter((n) => this.disponivel(n));
+      const lista = vivos.length ? vivos : [modelos.padrao || nomes[0] || null];
+      return { modelos: lista.length ? lista : [null], economia: estourou, custo: Number.isFinite(custo) ? custo : null, teto };
+    },
+    /** Resultado de uma chamada: métrica por modelo e rota; erro transitório tira o modelo por uma janela. */
+    sucesso(modelo, rota, ms) {
+      const e = dados(), k = String(modelo || 'padrao');
+      const m = ((e.modelos = e.modelos || {})[k] = e.modelos[k] || { ok: 0, erro: 0, fallback: 0, rotas: {} });
+      m.ok++; m.ultimoOk = agora(); m.rotas[rota] = (m.rotas[rota] || 0) + 1;
+      this.registrarLatencia('ia:' + k, ms); this.registrarLatencia('rota:' + rota, ms);
+    },
+    falha(modelo, rota, erro) {
+      const e = dados(), k = String(modelo || 'padrao'), msg = String((erro && erro.message) || erro || '');
+      const m = ((e.modelos = e.modelos || {})[k] = e.modelos[k] || { ok: 0, erro: 0, fallback: 0, rotas: {} });
+      m.erro++; m.ultimoErro = { em: agora(), rota, motivo: msg.slice(0, 120) };
+      if ((erro && erro.limiteUso) || TRANSITORIO.test(msg)) this.sairDeServico(k, msg.slice(0, 60));
+      else if (estado) salvarEstado();
+      return !!((erro && erro.limiteUso) || TRANSITORIO.test(msg));
+    },
+    usouFallback(modelo) { const e = dados(), k = String(modelo || 'padrao'); const m = ((e.modelos = e.modelos || {})[k] = e.modelos[k] || { ok: 0, erro: 0, fallback: 0, rotas: {} }); m.fallback++; },
+    /** Painel/diagnóstico: por modelo (sucessos, erros, fallbacks, p50/p95) e por rota, custo do dia e teto. */
+    metricas() {
+      const e = dados(), bruto = custoDoDia(), custo = bruto == null ? NaN : Number(bruto);
+      const modelos = Object.fromEntries(Object.entries(e.modelos || {}).map(([k, m]) => [k, { ...m, taxaErro: m.ok + m.erro ? Math.round((m.erro / (m.ok + m.erro)) * 100) : 0, latencia: this.percentis('ia:' + k), foraAte: indisponiveis.get(k) > agora() ? indisponiveis.get(k) : null }]));
+      const rotas = Object.fromEntries(Object.keys(ROTAS).map((r) => [r, this.percentis('rota:' + r)]).filter(([, v]) => v));
+      return { modelos, rotas, custoDoDia: Number.isFinite(custo) ? custo : null, tetoCustoDia: Number(typeof tetoCustoDia === 'function' ? tetoCustoDia() : tetoCustoDia) || 0 };
+    },
   };
 }
 
-module.exports = { criarOrcamentoIa };
+/**
+ * Custo do dia (US$) somado do registros/uso.jsonl, no dia de São Paulo. Lê só o fim do arquivo e
+ * guarda por 60 s (o celular não relê o histórico inteiro a cada pergunta).
+ */
+function criarLeitorDeCusto(arquivo, { agora = Date.now } = {}) {
+  let cache = { em: 0, dia: '', usd: null };
+  return () => {
+    const fs = require('node:fs'), H = require('./hora-sp');
+    if (agora() - cache.em < 60000 && cache.dia === H.dia(agora())) return cache.usd;
+    let usd = 0;
+    try {
+      const st = fs.statSync(arquivo), ini = Math.max(0, st.size - 2 * 1024 * 1024);
+      const fd = fs.openSync(arquivo, 'r'), buf = Buffer.alloc(st.size - ini);
+      try { fs.readSync(fd, buf, 0, buf.length, ini); } finally { fs.closeSync(fd); }
+      const hoje = H.dia(agora());
+      for (const l of buf.toString('utf8').split('\n')) {
+        if (!l.startsWith('{')) continue;
+        try { const j = JSON.parse(l); if (j && j.t && H.dia(j.t) === hoje) usd += Number(j.usd) || 0; } catch { /* linha cortada */ }
+      }
+    } catch { usd = null; }
+    cache = { em: agora(), dia: H.dia(agora()), usd: usd == null ? null : Math.round(usd * 10000) / 10000 };
+    return cache.usd;
+  };
+}
+
+module.exports = { criarOrcamentoIa, criarLeitorDeCusto, ROTAS };

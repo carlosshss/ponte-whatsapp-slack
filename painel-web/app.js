@@ -1267,7 +1267,10 @@ function assistenteDaCasa(a) {
       el('li', {}, 'WhatsApp do balcão: ' + (s.whatsapp ? 'ligado' : 'desligado')),
       el('li', {}, 'Conversa: ' + (s.conversa ? s.conversa.turnos + ' turnos recentes + ' + (s.conversa.longo || 0) + ' resumos' : 'vazia')),
       el('li', {}, 'IA hoje: ' + (ia.chamadasHoje || 0) + ' chamada(s); modelos fora do ar: ' + (ia.erros && Object.keys(ia.erros).length ? Object.keys(ia.erros).join(', ') : 'nenhum')),
-      el('li', {}, 'Latência da IA: ' + (ia.latencia ? 'p50 ' + ia.latencia.p50 + ' ms · p95 ' + ia.latencia.p95 + ' ms · p99 ' + ia.latencia.p99 + ' ms' : 'sem dados ainda'))),
+      el('li', {}, 'Latência da IA: ' + (ia.latencia ? 'p50 ' + ia.latencia.p50 + ' ms · p95 ' + ia.latencia.p95 + ' ms · p99 ' + ia.latencia.p99 + ' ms' : 'sem dados ainda')),
+      // R25: custo do dia contra o teto e cada modelo com acertos, erros, vezes que entrou como reserva e latência
+      el('li', {}, 'Custo de IA hoje: ' + (ia.custoDoDia == null ? 'sem registro' : 'US$ ' + Number(ia.custoDoDia).toFixed(2)) + (ia.tetoCustoDia ? ' de US$ ' + Number(ia.tetoCustoDia).toFixed(2) + (ia.custoDoDia >= ia.tetoCustoDia ? ' — no teto: usando só o modelo econômico' : '') : ' · sem teto de custo')),
+      ...Object.entries(ia.modelos || {}).map(([nome, m]) => el('li', {}, 'Modelo ' + nome + ': ' + m.ok + ' ok · ' + m.erro + ' erro(s) (' + m.taxaErro + '%) · ' + (m.fallback || 0) + 'x como reserva' + (m.latencia ? ' · p50 ' + m.latencia.p50 + ' ms' : '') + (m.foraAte ? ' · fora do ar até ' + new Date(m.foraAte).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }) : '')))),
     el('div', { class: 'acao-secao' }, botao(s.whatsapp ? 'Desligar avisos' : 'Ligar avisos', { acao: s.whatsapp ? 'avisosDesligar' : 'avisosLigar' }), botao('Limpar conversa do balcão', { acao: 'limparConversaBalcao' })),
     el('h3', { class: 'casa-titulo' }, 'Configurações'),
     el('ul', { class: 'casa-fontes' },
@@ -1278,7 +1281,8 @@ function assistenteDaCasa(a) {
       botao('IA: sem teto', { acao: 'assistenteConfig', campo: 'orcamentoIaPorCanal', valor: '0' }), botao('IA: teto 20/dia', { acao: 'assistenteConfig', campo: 'orcamentoIaPorCanal', valor: '20' }),
       botao('Alertas: 3/dia', { acao: 'assistenteConfig', campo: 'maxProativosDia', valor: '3' }), botao('Alertas: 10/dia', { acao: 'assistenteConfig', campo: 'maxProativosDia', valor: '10' }),
       botao('Silêncio 22-7', { acao: 'assistenteConfig', campo: 'janelaProativa', valor: '22-7' }), botao('Silêncio 8-22', { acao: 'assistenteConfig', campo: 'janelaProativa', valor: '8-22' }),
-      botao('Modelo econômico haiku', { acao: 'assistenteConfig', campo: 'modeloEconomico', valor: 'haiku' }), botao('Modelo econômico sonnet', { acao: 'assistenteConfig', campo: 'modeloEconomico', valor: 'sonnet' })),
+      botao('Modelo econômico haiku', { acao: 'assistenteConfig', campo: 'modeloEconomico', valor: 'haiku' }), botao('Modelo econômico sonnet', { acao: 'assistenteConfig', campo: 'modeloEconomico', valor: 'sonnet' }),
+      botao('Custo: sem teto', { acao: 'assistenteConfig', campo: 'tetoCustoDiaUsd', valor: '0' }), botao('Custo: US$ 2/dia', { acao: 'assistenteConfig', campo: 'tetoCustoDiaUsd', valor: '2' }), botao('Custo: US$ 5/dia', { acao: 'assistenteConfig', campo: 'tetoCustoDiaUsd', valor: '5' })),
     el('h3', { class: 'casa-titulo' }, 'Acompanhamentos', el('span', { class: 'suave' }, (s.acompanhamentos || []).length)),
     (s.acompanhamentos || []).length
       ? el('div', { class: 'lista' }, s.acompanhamentos.map((x) => el('article', { class: 'item' }, el('strong', {}, x.assunto),
