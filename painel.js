@@ -367,7 +367,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       const e = porItem.get(k) || { nome, vezes: 0, total: 0, ultima: '', loja: '' };
       e.vezes++;
       e.total += total;
-      if (c.dia >= e.ultima) { e.ultima = c.dia; e.loja = c.loja || ''; }
+      if (c.dia >= e.ultima) { e.ultima = c.dia; e.loja = require('./casa-produtos').apelidoLoja(estado, c.loja || ''); e.lojaOriginal = c.loja || ''; }
       porItem.set(k, e);
     }
     const maisCompra = [...porItem.values()].sort((a, b) => b.total - a.total).map((e) => ({ ...e, total: brl(e.total) }));

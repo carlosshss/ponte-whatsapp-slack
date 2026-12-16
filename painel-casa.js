@@ -85,10 +85,15 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       filaCasa: (estado.automacaoCasa?.eventos || []).filter((e) => !e.entregue).length,
       eventosCasa: (estado.automacaoCasa?.eventos || []).filter((e) => !e.entregue).slice(-20).reverse(),
       lidoEm: Date.now(),
-      economia: require('./compras-economia').resumo(estado.compras?.economia || [], 0, Date.now()),
+      economia: require('./compras-economia').resumoDaCasa(estado, Date.now()),
       contas: contas ? contas.doPainel(undefined, { trs: opcoes.trs }) : null, contasCasa: busca ? busca.painel() : null, livre: contas && contas.livre ? contas.livre() : null, projecao: contas && contas.projecao ? contas.projecao() : null,
+      problemasApps: appsCasa()?.problemas() || [],
+      sugestoesNomes: [...new Set([...estoque.map((i) => i.nome), ...(estado.mercadoProd?.itens || []).map((i) => i.nome)])].flatMap((nome) => {
+        const sugestao = require('./casa-produtos').sugerirNome(nome);
+        return sugestao && !estado.nomesRecusados?.includes(nome) ? [{ nome, sugestao }] : [];
+      }),
       estoque, ofertasLocais: ofertasParaCasa(estado, estoque), appsLojas: appsCasa()?.painel() || null,
-      precos: [...(mercado ? mercado.listaPainel() : []), ...(extras ? extras.vigiasPainel() : [])],
+      precos: [...(mercado ? mercado.listaPainel().map((p) => ({ ...p, pareceMesmo: estoque.find((e) => chaveProduto(e.nome) !== chaveProduto(p.nome) && require('./casa-produtos').pareceMesmo(p.nome, e.nome))?.nome || null })) : []), ...(extras ? extras.vigiasPainel() : [])],
       precosDaLista: precosDaLista ? precosDaLista() : [],
       // T-0232/R3: continuidade da conversa do balcão — só metadados, nunca conteúdo.
       conversaBalcao: (() => { const cb = conversaBalcao(); return cb && cb.metadados ? cb.metadados() : null; })(),
@@ -197,6 +202,8 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         texto: acabam.slice(0, 4).map((p) => maiuscula(p.nome) + ' (~' + Math.round(p.duracaoDias) + ' dias' + (p.aCaminho ? ', ' + p.aCaminho + ' a caminho' : '') + ')').join(', ') + (precoBom ? '. O preço de ' + melhor.nome + ' está bom para comprar agora.' : '.'),
         acoes: [{ rotulo: 'Ver a lista', aba: 'casa', destino: 'casa/lista' }, { rotulo: 'Procurar preço', corpo: { acao: 'procurarNome', nome: melhor.nome }, depois: 'casa/precos' }] });
     }
+    for (const p of d.problemasApps || []) o.push({ icone: '🟠', titulo: 'Leitura do app ' + p.app, texto: p.motivo,
+      acoes: [{ rotulo: 'Ver apps', aba: 'casa', destino: 'casa/ofertas' }] });
     const venc = d.vencimentosCasa;
     if (venc && (venc.garantiasVencendo.length || venc.garantiasVencidas.length)) {
       const g = (venc.garantiasVencendo[0] || venc.garantiasVencidas[0]);
@@ -274,6 +281,9 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       return { ok: false, texto: 'Já existe outro produto acompanhado com esse nome. Use um nome diferente.' };
     if (noEstoque && estoque.some((e) => chaveProduto(e.nome) !== chaveProduto(nomeAtual) && chaveProduto(e.nome) === chaveProduto(nome)))
       return { ok: false, texto: 'Já existe um produto com esse nome na lista. Use um nome diferente.' };
+    const historicos = estado.precosEstoque?.itens || {};
+    const chaveAntiga = require('./util').chaveProduto(nomeAtual), chaveNova = require('./util').chaveProduto(nome);
+    if (chaveNova !== chaveAntiga && historicos[chaveNova]) return { ok: false, texto: 'Já existe um histórico com esse nome. Confira os dois produtos antes de juntar.' };
     let salvo = nome;
     if (vigia) {
       if (!mercado.editarProduto(vigia.id, { nome, marca, qtd: numero, un }))
@@ -285,6 +295,14 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       const r = extras.editarEstoque(nomeAtual, { nome: salvo, marca, qtdPacote: numero, unPacote: un });
       if (!r) return { ok: false, texto: 'Não consegui salvar a lista. Confira o nome e o tamanho do pacote.' };
     }
+    const registros = estado.precosEstoque?.itens;
+    const anterior = require('./util').chaveProduto(nomeAtual), posterior = require('./util').chaveProduto(salvo);
+    if (registros?.[anterior]) registros[anterior].nome = salvo;
+    if (registros && anterior !== posterior && registros[anterior]) {
+      registros[posterior] = { ...registros[anterior], nome: salvo };
+      delete registros[anterior];
+      salvarEstado();
+    }
     return { ok: true, texto: vigia ? 'Produto salvo. A busca antiga foi descartada e o preço será procurado de novo.' : 'Produto salvo.' };
   }
 
@@ -294,6 +312,37 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     const r = (texto) => ({ ok: !!texto, texto: texto || 'Não achei esse item. Atualize a página.' });
     const cat = CATEGORIAS.find(([k]) => k === c.cat);
     switch (c.acao) {
+      case 'juntarProduto': {
+        if (!extras || !mercado) return r('');
+        const destino = extras.listaEstoque().find((i) => chaveProduto(i.nome) === chaveProduto(c.destino));
+        const origem = mercado.listaPainel().find((i) => i.id === id);
+        if (!destino || !origem || !require('./casa-produtos').pareceMesmo(origem.nome, destino.nome)) return r('');
+        return editarProdutoDoCasa({ id, nomeAtual: origem.nome, nome: destino.nome,
+          marca: origem.marca || '', qtd: origem.qtd || 1, un: origem.un || 'un' });
+      }
+      case 'nomeRecusar': {
+        const proposta = require('./casa-produtos').sugerirNome(nome);
+        if (!proposta) return r('');
+        estado.nomesRecusados = [...new Set([...(estado.nomesRecusados || []), nome])];
+        salvarEstado();
+        return r('Vou manter esse nome.');
+      }
+      case 'nomeCorrigir': {
+        const proposta = require('./casa-produtos').sugerirNome(nome);
+        if (!proposta) return r('');
+        const estoque = extras?.listaEstoque().find((i) => chaveProduto(i.nome) === chaveProduto(nome));
+        const vigia = mercado?.listaPainel().find((i) => chaveProduto(i.nome) === chaveProduto(nome));
+        return editarProdutoDoCasa({
+          nomeAtual: nome, nome: proposta, id: vigia?.id,
+          marca: vigia?.marca || estoque?.marca || '', qtd: vigia?.qtd || estoque?.qtdPacote || 1,
+          un: vigia?.un || estoque?.unPacote || 'un',
+        });
+      }
+      case 'lojaApelido': {
+        const salvo = require('./casa-produtos').definirApelido(estado, c.loja, c.apelido);
+        if (salvo) salvarEstado();
+        return r(salvo ? 'Nome da loja atualizado em todas as compras.' : '');
+      }
       case 'limparConversaBalcao': { const cb = conversaBalcao(); return cb && cb.limpar() !== false ? r('Continuidade da conversa do balcão limpa.') : r(''); }
       // T-0232/R8: controle do assistente pelo painel — as preferências usam os mesmos comandos
       // do WhatsApp (avisos.comando), então nada de comportamento duplicado.

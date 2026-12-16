@@ -1,0 +1,90 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { sugerirNome, apelidoLoja, definirApelido } = require('./casa-produtos');
+
+test('Casa: corretor local só sugere nomes conhecidos e aceita nomes já escritos corretamente', () => {
+  assert.equal(sugerirNome('Tempero alho,cebole e salça'), 'Tempero alho, cebola e salsa');
+  assert.equal(sugerirNome('Lenço umedecidos'), 'Lenços umedecidos');
+  assert.equal(sugerirNome('heinz'), 'Heinz');
+  assert.equal(sugerirNome('Heinz'), null);
+  assert.equal(sugerirNome('Tempero alho, cebola e salsa'), null);
+  assert.equal(sugerirNome('Zodrix especial'), null);
+});
+test('Casa: apelido da loja vale para notas antigas e novas sem alterar a origem', () => {
+  const estado = {};
+  const loja = 'Luciane Jumes Coelho & Cia Ltda';
+  assert.equal(apelidoLoja(estado, loja), 'Mercado perto de casa');
+  assert.equal(apelidoLoja(estado, 'Outra loja'), 'Outra loja');
+  assert.equal(definirApelido(estado, loja, 'Mercado do bairro'), true);
+  assert.equal(apelidoLoja(estado, loja), 'Mercado do bairro');
+});
+test('Casa: resumo mensal conta compras com notas sem inventar economia', () => {
+  const estado = { mercadoProd: { compras: [
+    { dia: '2026-12-11', loja: 'Loja A' }, { dia: '2026-12-11', loja: 'Loja A' },
+    { dia: '2026-12-12', loja: 'Loja A' }, { dia: '2026-12-13', loja: 'Loja B' },
+    { dia: '2026-11-01', loja: 'Loja A' },
+  ] } };
+  const r = require('./compras-economia').resumoDaCasa(estado, Date.parse('2026-12-16T12:00:00-03:00'));
+  assert.equal(r.comprasMes, 3);
+  assert.equal(r.quantidade, 0);
+  assert.equal(r.total, 0);
+});
+test('Casa: medida compara 1 kg e 743 g, e pacote de oito mostra preço por peça', () => {
+  const m = require('./medida-preco');
+  assert.equal(m.comparar(15, 'Ketchup 1kg', 13.69, 'Ketchup 743g').pct, 19);
+  assert.equal(m.comparar(15, 'Ketchup', 13.69, 'Ketchup 743g'), null);
+  assert.match(m.precoComMedida(1.99, 'Lã de aço Assolan 60 g com 8'), /o pacote com 8 \(R\$ 0,25 cada\)/);
+});
+test('Casa: correção recusada some do painel e mantém o nome no estoque', () => {
+  const estado = {};
+  const estoque = [{ nome: 'heinz', estado: 'tem', qtd: 3 }];
+  const p = require('./painel-casa').criarPainelCasa({ estado, salvarEstado() {}, extras: {
+    listaEstoque: () => estoque, previsao: () => [], vigiasPainel: () => [],
+  } });
+  assert.equal(p.acao({ acao: 'nomeRecusar', nome: 'heinz' }).ok, true);
+  assert.deepEqual(estado.nomesRecusados, ['heinz']);
+  assert.equal(estoque[0].nome, 'heinz');
+});
+test('Casa: pedido com erro espera confirmação antes de mudar o nome', () => {
+  const { confirmarNome } = require('./casa-produtos');
+  const estado = {};
+  assert.match(confirmarNome(estado, 'acabou heinz', 'dono').pergunta, /Heinz/);
+  assert.equal(confirmarNome(estado, 'sim', 'outro'), null);
+  assert.equal(confirmarNome(estado, 'sim', 'dono').comando, 'acabou Heinz');
+  confirmarNome(estado, 'acabou heinz', 'dono');
+  assert.equal(confirmarNome(estado, 'não', 'dono').comando, 'acabou heinz');
+  assert.equal(confirmarNome(estado, 'acabou heinz', 'dono'), null);
+});
+test('Casa: nomes próximos só são unidos depois de um toque do dono', () => {
+  const { pareceMesmo } = require('./casa-produtos');
+  assert.equal(pareceMesmo('Massa tapioca 1kg', 'Tapioca 1kg'), true);
+  assert.equal(pareceMesmo('Papel higiênico folha simples 60 metros 4un', 'Papel higiênico 4 rolos'), true);
+  assert.equal(pareceMesmo('Café 500g', 'Café 1kg'), false);
+});
+test('Casa: renomear conserva os preços anteriores e a quantidade do estoque', () => {
+  const estado = { mercadoProd: { itens: [{ id: 1, nome: 'heinz', marca: '', qtd: 1, un: 'un',
+    ofertas: [], historicoPrecos: [{ em: 1, centavos: 500 }], ultimoCheck: Date.now() }], seq: 1 },
+    precosEstoque: { itens: { heinz: { nome: 'heinz', hist: [{ preco: 5 }] } } },
+    extras: { estoque: { heinz: { qtd: 3, min: 1, estado: 'tem' } } } };
+  const mercado = require('./mercado').criarMercado({ estado, salvarEstado() {}, claude: async () => '{"ofertas":[]}' });
+  const extras = require('./extras').criarExtras({ base: __dirname, cfg: {}, estado, salvarEstado() {} });
+  const painel = require('./painel-casa').criarPainelCasa({ estado, extras, mercado, salvarEstado() {} });
+  assert.equal(painel.acao({ acao: 'nomeCorrigir', nome: 'heinz' }).ok, true);
+  assert.equal(estado.mercadoProd.itens[0].nome, 'Heinz');
+  assert.equal(estado.mercadoProd.itens[0].historicoPrecos.length, 1);
+  assert.equal(extras.listaEstoque()[0].qtd, 3);
+  assert.equal(estado.precosEstoque.itens.heinz.hist.length, 1);
+});
+test('Casa: juntar nomes parecidos mantém estoque e pede uma ação explícita', () => {
+  const estado = { mercadoProd: { itens: [{ id: 1, nome: 'Massa tapioca 1kg', marca: '', qtd: 1, un: 'kg',
+    ofertas: [], historicoPrecos: [{ em: 1 }], ultimoCheck: Date.now() }], seq: 1 },
+    extras: { estoque: { 'Tapioca 1kg': { qtd: 2, min: 1, estado: 'tem' } } } };
+  const mercado = require('./mercado').criarMercado({ estado, salvarEstado() {}, claude: async () => '{"ofertas":[]}' });
+  const extras = require('./extras').criarExtras({ base: __dirname, cfg: {}, estado, salvarEstado() {} });
+  const painel = require('./painel-casa').criarPainelCasa({ estado, extras, mercado, salvarEstado() {} });
+  assert.equal(estado.mercadoProd.itens[0].nome, 'Massa tapioca 1kg');
+  assert.equal(painel.acao({ acao: 'juntarProduto', id: 1, destino: 'Tapioca 1kg' }).ok, true);
+  assert.equal(estado.mercadoProd.itens[0].nome, 'Tapioca 1kg');
+  assert.equal(extras.listaEstoque()[0].qtd, 2);
+});

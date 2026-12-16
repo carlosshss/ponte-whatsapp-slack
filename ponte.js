@@ -417,6 +417,12 @@ async function comandoGrupoReal(t, bruto, origemPesquisa = null) {
   if (doEmail) return doEmail;
   const consultaPeriodo = consultaWhatsApp(orig, origemPesquisa);
   if (consultaPeriodo) return consultaPeriodo;
+  const correcao = require('./casa-produtos').confirmarNome(estado, orig, origemPesquisa);
+  if (correcao) {
+    salvarEstado();
+    if (correcao.pergunta) return correcao.pergunta;
+    return comandoGrupoReal(u.normalizarOpcao(correcao.comando), correcao.comando, origemPesquisa);
+  }
   const dosApps = appsCasa?.comando(orig);
   if (dosApps) return await dosApps;
   const compraViva = compras ? compras.comandoAoVivo(t, bruto, origemPesquisa) : null;
@@ -2729,7 +2735,7 @@ async function iniciarSlack() {
     gruposAvisos: () => (avisos && avisos.grupos ? avisos.grupos() : []),
   });
   appsCasa = require('./apps-casa').criarAppsCasa({ estado, salvarEstado, log, apps: appsCelular, ofertas,
-    precos: () => precosEstoque, listar: () => extras.listaEstoque(), interesses: () => mercado.listaPainel().filter((i) => i.origem !== 'link'),
+    precos: () => precosEstoque, listar: () => extras.listaEstoque(), interesses: () => mercado.listaPainel().filter((i) => i.origem !== 'link' && !i.pausado),
     compras: () => estado.mercadoProd?.compras || [], tetoDoDia: () => proatividade.tetoDe('relevante'),
     avisar: (texto) => avisos?.pronto() ? avisos.enviar(texto, 'mercado', { privado: true, imediato: true, urgente: true }) : false,
   });

@@ -282,7 +282,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
 
   const painel = () => listar().map((i) => {
     const r = P.itens[norm(i.nome)] || {}, v = r.atual && !r.atual.kit ? avaliar(r) : null;
-    return { nome: i.nome, estado: i.estado || '', preco: r.atual?.preco ?? null, frete: r.atual?.frete ?? null, titulo: r.atual?.titulo || '', loja: r.atual?.loja || null,
+    return { precoTexto: r.atual ? require('./medida-preco').precoComMedida(r.atual.preco, r.atual.titulo) : '', nome: i.nome, estado: i.estado || '', preco: r.atual?.preco ?? null, frete: r.atual?.frete ?? null, titulo: r.atual?.titulo || '', loja: r.atual?.loja || null,
       link: /^https:\/\/(www\.)?amazon\.com\.br\//i.test(r.atual?.url || '') ? r.atual.url : '', quando: r.atual?.em || r.tentou || 0, kit: !!r.atual?.kit,
       situacao: r.atual ? (v ? v.texto : '📦 só achei kit, confira a quantidade') : r.semOferta ? (buscarNosApps ? 'Não achei nos apps das lojas.' : 'Não achei na Amazon.') : r.erro ? 'A busca falhou. Tento de novo mais tarde.' : 'Ainda não pesquisei.',
       dado: r.atual ? 'lido' : r.semOferta ? 'inexistente' : r.erro ? 'indisponivel' : 'nao_pesquisado', erro: r.erro || null,

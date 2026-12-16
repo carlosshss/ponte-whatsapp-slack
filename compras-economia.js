@@ -52,4 +52,20 @@ function estornar(economia = [], eventoId, em = Date.now()) {
   return [...lista, { ...alvo, id, estornoDe: eventoId, em, economia: -alvo.economia }];
 }
 
-module.exports = { avaliarCompra, resumo, estornar };
+function resumoDaCasa(estado, agora = Date.now()) {
+  const H = require('./hora-sp'), mes = H.dia(agora).slice(0, 7);
+  const inicio = Date.parse(mes + '-01T00:00:00-03:00');
+  const r = resumo(estado.compras?.economia || [], inicio, agora);
+  const compras = new Set();
+  for (const c of estado.mercadoProd?.compras || []) {
+    if (c.dia?.slice(0, 7) === mes && c.dia <= H.dia(agora))
+      compras.add(c.dia + '|' + c.loja);
+  }
+  for (const p of estado.compras?.pedidos || []) {
+    for (const registro of p.registros || []) {
+      if (registro.em >= inicio && registro.em <= agora) compras.add(p.id);
+    }
+  }
+  return { ...r, comprasMes: compras.size };
+}
+module.exports = { avaliarCompra, resumo, resumoDaCasa, estornar };

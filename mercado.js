@@ -243,13 +243,14 @@ Confira o frete no anúncio.`);
     if (!certo) return { tipo: 'nunca', texto: 'Ainda não procurei.' };
     if (!o && outrasEmbalagens(i).length) return { tipo: 'nada', texto: `${ultima}. Não achei a embalagem de ${String(i.qtd).replace('.', ',')} ${i.un}; ${outrasEmbalagens(i).length === 1 ? 'a oferta de outro tamanho fica' : 'as ofertas de outro tamanho ficam'} à parte, sem comparar.` }; if (!o || !(o.preco_unit > 0)) return { tipo: 'nada', texto: `${ultima} e não achei oferta confiável.` };
 
+    const comparacao = require('./medida-preco').comparar(o.preco_total, o.titulo, i.pago, require('./medida-preco').medidaDoItem(i.nome, i.qtd, i.un));
     const achei = `${brl(o.preco_unit)} por ${o.unidade} em ${o.loja}`;
     if (ehKit(i, o)) return { tipo: 'conferir', texto: `${ultima}. Achei ${achei}, mas o anúncio é um kit com várias embalagens (${String(o.titulo || '').slice(0, 60)}): não dá para comparar com o pacote que você comprou.` };
     if (o.divergiu || estranha(i, o)) return { tipo: 'conferir', texto: `${ultima}. Achei ${achei}. Confira o preço e a embalagem no anúncio.` };
     if (noAlvo(i, o)) return { tipo: 'alvo', texto: `${ultima}. ${achei}. Atingiu o preço-alvo por ${i.base}.` };
     if (i.alvo > 0) return { tipo: 'acima', texto: `${ultima}. Achei ${achei}. O total do anúncio está acima do seu alvo ou equivale a uma embalagem mais cara.` };
-    if (!(i.pagoUnit > 0)) return { tipo: 'achou', texto: `${ultima}. Melhor preço: ${achei}.` };
-    const eco = Math.round((1 - o.preco_unit / i.pagoUnit) * 100);
+    if (!(i.pagoUnit > 0) || !comparacao) return { tipo: 'achou', texto: `${ultima}. Melhor preço: ${achei}.` };
+    const eco = comparacao.pct;
     return eco >= 5 ? { tipo: 'barato', texto: `${achei}, ${eco}% mais barato do que você pagou. ${ultima}.` } : { tipo: 'nada', texto: `${ultima}. Nada melhor do que você pagou (o mais perto foi ${achei}).` };
   }
   const listaPainel = () => M.itens.map((i) => {
@@ -327,7 +328,8 @@ Confira o frete no anúncio.`);
     // O objeto é trocado de propósito: qualquer busca em andamento terminou no item antigo e não
     // pode ressuscitar ofertas antigas na vigia renomeada. A busca nova começa do zero.
     const novo = { ...atual, nome, marca, qtd, un, base: medida.un, pagoUnit: (atual.pago || 0) / medida.q, ultimoCheck: 0, ofertas: [] };
-    delete novo.busca; delete novo.avisado; delete novo.filtro; delete novo.historicoPrecos;
+    if (qtd === atual.qtd && un === atual.un && marca === (atual.marca || '')) novo.ofertas = atual.ofertas || [];
+    delete novo.busca; delete novo.avisado; delete novo.filtro;
     M.itens[i] = novo;
     salvarEstado();
     procurarAgora([novo.id]);
