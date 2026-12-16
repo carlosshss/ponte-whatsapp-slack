@@ -640,7 +640,10 @@ Limitações que continuam:
 - **R35 (confiabilidade)**: prazo por pedido no número de avisos (15/20 min) com erro rastreável e
   fila andando; `pedidos-diretos.estadoExplicito`/`diagnostico`; central mostra pedidos por ID e a
   versão no ar. Ver `tarefas/T-balcao-r35.md`.
+- **R36 (homologação)**: matriz com as mensagens do roteiro (`teste-r36-homologacao.js`); "vale
+  mais" compara preço unitário, "resolver amanhã" lê também agenda e contas, "lembra que prefiro…"
+  vira preferência. Relatório e pendências (R37+) em `tarefas/T-balcao-r36.md`.
 
-Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`, `teste-r26-matriz.js`, `teste-r27-regressoes.js`, `teste-r28-memoria.js`, `teste-r29-financas.js`, `teste-r30-complexos.js`, `teste-r31-acompanhamentos.js`, `teste-r32-casa-painel.js`, `teste-r33-whatsapp.js`, `teste-r34-desempenho.js`, `teste-r35-confiabilidade.js`.
+Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`, `teste-r26-matriz.js`, `teste-r27-regressoes.js`, `teste-r28-memoria.js`, `teste-r29-financas.js`, `teste-r30-complexos.js`, `teste-r31-acompanhamentos.js`, `teste-r32-casa-painel.js`, `teste-r33-whatsapp.js`, `teste-r34-desempenho.js`, `teste-r35-confiabilidade.js`, `teste-r36-homologacao.js`.
 Fora do Termux, rode a suíte com `TZ=America/Sao_Paulo` (os testes antigos da proatividade usam o
 horário local).

@@ -1590,6 +1590,15 @@ function criarAgente(d) {
     const ESTILO = /\b(?:respost|curt|long|resum|detalh|emoji|t[oó]pico|lista|formal|informal|direto|negrito|tabela|par[aá]grafo|explica[cç][aã]o|tom\b|linguagem)/i;
     const estiloDoDono = () => { try { return ((d.memoriaPreferencias && d.memoriaPreferencias.listar().itens) || []).filter((i) => !i.vencida && ESTILO.test(i.texto)).slice(-5).map((i) => i.texto); } catch { return []; } };
     const personalizacao = () => { const e = estiloDoDono(); return (e.length ? `\nJEITO DE RESPONDER QUE O DONO PEDIU (siga sempre): ${e.join(' | ')}` : '') + contextoPreferencias(pedido, canalPreferencias); };
+    // R36: "lembra que prefiro café de 500g" é PREFERÊNCIA (memória do painel), não lembrete com data
+    const pedePreferencia = pedido.match(/^(?:lembr[ae](?:-se)?(?: de)? que|anota(?:r)? que|guarda(?:r)? que|saiba que|fica sabendo que)\s+(?:eu\s+)?((?:prefiro|gosto mais d[eoa]s?|sempre compro|n[aã]o compro|n[aã]o gosto d[eoa]s?)\s+[\s\S]{2,160}?)[.!]*$/i);
+    if (pedePreferencia && d.memoriaPreferencias && typeof d.memoriaPreferencias.anotar === 'function') {
+      tarefa.iniciarAcao();
+      const r = d.memoriaPreferencias.anotar(pedePreferencia[1].replace(/^./, (c) => c.toUpperCase()), { tipo: 'preferencia' });
+      tarefa.iniciarEntrega();
+      await fala(r.ok ? (r.repetido ? 'Isso já estava anotado: ' + pedePreferencia[1] + '.' : 'Anotado: ' + pedePreferencia[1].replace(/^prefiro/i, 'você prefere') + '. Uso isso quando comparar preços e montar a lista. Você vê e edita na aba Memória do painel.') : 'Não consegui guardar essa preferência: ' + r.texto);
+      return { situacao: 'encerrado' };
+    }
     const pedeEstilo = pedido.match(/^(?:prefiro|gosto mais de|gosto de|quero sempre|sempre (?:me )?respond[ae]|a partir de agora|de agora em diante|daqui (?:pra|para) frente)\b([\s\S]{3,200})$/i);
     if (pedeEstilo && ESTILO.test(pedido) && d.memoriaPreferencias && typeof d.memoriaPreferencias.anotar === 'function') {
       tarefa.iniciarAcao();
@@ -1686,6 +1695,14 @@ function criarAgente(d) {
       for (const f of plano.fontes) if (fontes[f]) alvo[f] = fontes[f];
       if (!Object.keys(alvo).length) for (const f of ['pendencias', 'financas']) if (fontes[f]) alvo[f] = fontes[f];
       const tAn = Date.now();
+      // R36: "qual opção vale mais?" sem produto: usa o produto da preferência anotada mais recente
+      if (plano.fontes.includes('precos') && !(plano.filtros && plano.filtros.produto) && plano.intencao === 'comparar' && d.memoriaPreferencias) {
+        try {
+          const pref = (d.memoriaPreferencias.listar().itens || []).filter((i) => !i.vencida && /\b(?:prefiro|gosto mais|sempre compro)\b/i.test(i.texto)).at(-1);
+          const prod = pref && pref.texto.match(/\b(?:prefiro|gosto mais d[eoa]s?|sempre compro)\s+(?:o |a |os |as )?([\p{L}\s]{3,40}?(?:\s+(?:de\s+)?\d+\s?(?:g|kg|ml|l))?)\s*[.,;!]?$/iu);
+          if (prod) { plano.filtros = { ...(plano.filtros || {}), produto: prod[1].replace(/\s+de\s+(\d)/i, ' $1').trim() }; plano.preferencia = pref.texto; }
+        } catch { /* sem preferência: compara tudo */ }
+      }
       // R30: período que depende de dado ("até o próximo pagamento") é resolvido antes de ler as fontes
       if (plano.periodo && plano.periodo.ateEvento && typeof fontes.resolverPeriodo === 'function') { try { plano.periodo = fontes.resolverPeriodo(plano.periodo); } catch { /* fica a janela padrão */ } }
       if (plano.fimEmails) {
@@ -1715,7 +1732,7 @@ function criarAgente(d) {
       const contextoS = S.consolidar(pedido + (refC && refC.texto ? `\n(REFERÊNCIA RESOLVIDA: "${pedido}" aponta para ${refC.tipo === 'ordinal' ? 'o item ' + refC.n + ' da última lista' : 'o item destacado na última resposta'}: ${refC.texto})` : ''), consulta, {
         naoAcionadas: Object.keys(fontes).filter((f) => !alvo[f] && PC.FONTES.includes(f)),
         anterior: conversaDoPedido.continuidade(6, { semDados: true }), periodo: plano.periodo || 'hoje',
-        plano: PC.descrever(plano) + (plano.atualizar ? ' — diga quando cada dado foi lido' : ''),
+        plano: PC.descrever(plano) + (plano.atualizar ? ' — diga quando cada dado foi lido' : '') + (plano.preferencia ? ` — PREFERÊNCIA ANOTADA DO DONO (use na escolha e diga que usou): "${plano.preferencia}"` : ''),
       });
       let resposta;
       try { resposta = await iaRoteada('analisar', contextoS,

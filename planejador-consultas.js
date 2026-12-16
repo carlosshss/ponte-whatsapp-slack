@@ -180,12 +180,24 @@ function planejarPorRegrasBruto(pedido, { anterior = null, temAnterior = false, 
   // com período ou atualização, consulta o assunto citado agora; sem assunto, é explicação.
   if (complemento && (periodo || atualizar) && !fortes.length) return { ...base, tipo: 'explicar', fontes: [], confianca: 0.5, motivo: 'complemento sem assunto identificável' };
 
+  // R36: "qual opção vale mais?", "qual compensa mais?" → comparação de preços pelo valor unitário;
+  // o produto vem do texto, da consulta anterior de preços ou (no agente) da preferência anotada.
+  const VALE_MAIS = /\b(?:vale mais|compensa mais|vale (?:mais )?a pena|mais em conta|melhor (?:custo|preco|opcao|compra|negocio)|custo[- ]?beneficio|qual (?:e )?(?:a )?(?:opcao )?mais barat[oa])\b/;
+  if (pergunta && VALE_MAIS.test(t) && fortes.every((f) => ['precos', 'cesta', 'estoque'].includes(f))) {
+    const herdaProduto = anterior && anterior.tipo === 'consultar' && (anterior.fontes || []).some((f) => ['precos', 'cesta'].includes(f)) && anterior.filtros && anterior.filtros.produto;
+    const qual = t.match(/^qual (?:o |a )?([a-z]{3,}(?: (?:de )?\d+ ?(?:g|kg|ml|l))?)\s+(?:vale|compensa|e mais|sai mais)/);
+    if (qual && !filtros.produto && !/^(?:opcao|mercado|loja|deles|delas|desses|dessas)$/.test(qual[1])) filtros.produto = qual[1].replace(/ de (\d)/, ' $1');
+    return { ...base, tipo: 'consultar', fontes: ['precos'], ordenacao: 'unitario', intencao: 'comparar', filtros: { ...(herdaProduto ? { produto: anterior.filtros.produto } : {}), ...filtros }, confianca: 0.75, motivo: 'qual opção compensa: preço por unidade de medida' };
+  }
+
   if (fortes.length && (pergunta || analise || atualizar)) {
     // R32: "o que preciso comprar (primeiro)?" é a cesta + o que está chegando, não o panorama geral
     const compra = /\b(?:comprar|compra|repor|reposicao)\b/.test(t) && (fortes.includes('cesta') || fortes.includes('estoque'));
     const geral = !compra && /\b(?:geral|tudo|completo|como estou|pendencias|o que preciso|o que devo|organiza)\b/.test(t);
     if (compra) { const fontes = [...new Set(['cesta', 'encomendas', ...fortes.filter((f) => f !== 'estoque')])]; return { ...base, tipo: 'consultar', fontes, confianca: 0.85, motivo: 'o que comprar: cesta (estoque → preço → mercado) + o que já está chegando' }; }
-    const fontes = geral ? [...new Set(['pendencias', 'financas', 'cruzamentos', ...fortes])] : fortes;
+    let fontes = geral ? [...new Set(['pendencias', 'financas', 'cruzamentos', ...fortes])] : fortes;
+    // R36: "o que tenho para resolver amanhã?" = pendências + agenda + contas daquele dia
+    if (periodo && fontes.length === 1 && fontes[0] === 'pendencias') fontes = ['pendencias', 'agenda', 'contas'];
     return { ...base, tipo: 'consultar', fontes, confianca: ordenadas[0][1] >= 3 ? 0.85 : 0.65, motivo: 'consulta sobre ' + fontes.join(', ') };
   }
   // "o que tenho amanhã?", "tem algo na sexta?": pergunta com data e sem assunto = agenda + pendências do dia
