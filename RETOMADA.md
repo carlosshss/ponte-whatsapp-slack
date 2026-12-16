@@ -15,8 +15,8 @@
 | R7 | Lista de compras inteligente | Concluída | 125e103 |
 | R8 | Otimização online versus local | Concluída | c2cd629, e5dcc81 |
 | R9 | Carrinhos, pedidos e entregas | Concluída | dad1312 |
-| R10 | Previsão de consumo e reposição | Concluída | (ver git log) |
-| R11 | Gestão doméstica | Pendente | — |
+| R10 | Previsão de consumo e reposição | Concluída | f83e33e |
+| R11 | Gestão doméstica | Concluída | (ver git log) |
 | R12 | Integração com WhatsApp | Pendente | — |
 | R13 | Refatoração visual completa | Pendente | — |
 | R14 | Novas funcionalidades | Pendente | — |
@@ -55,6 +55,23 @@
   compras.preverConsumo(termo) para o assistente (R12).
 - Essenciais primeiro na ordenação; sugestão de reposição cobre ~30 dias de consumo.
 
+## R11 — o que foi entregue (16/12/2026)
+
+- Novo módulo equipamentos.js: cadastro de equipamentos da casa (marca, modelo, local, compra,
+  valor), garantia calculada pela compra + meses, manutenções preventivas a cada N meses com data
+  próxima calculada e histórico de manutenção com custo, quem fez e observações.
+- Custo de manutenção vira gasto anotado nos gastos da casa (extras.adicionarGasto), integrando
+  com o módulo financeiro sem duplicar lançamento de conta.
+- contas.js: fatura Celesc passa a extrair o consumo em kWh; historicoEnergia guarda as últimas
+  24 faturas (mês, valor, kWh) para ver a tendência de consumo de energia.
+- Painel Casa: dados() com equipamentos, vencimentosCasa e energia; Hoje avisa garantia vencendo/
+  vencida e preventiva vencida/próxima com atalho para registrar manutenção; ações de cadastro,
+  edição, remoção, manutenção e preventivas.
+- WhatsApp: equipamentos, garantias, manutencoes, historico de manutencao X e
+  cadastra equipamento X garantia N meses.
+- Sem duplicar fontes: contas, agenda, tarefas e documentos existentes continuam sendo a verdade
+  do seu domínio; o cadastro novo cobre só o que não existia.
+
 ## Pendências de homologação (NÃO bloqueiam desenvolvimento)
 
 - Amazon: integração pelo aplicativo / sessão.
@@ -63,10 +80,10 @@
 
 ## Próxima tarefa
 
-R11 — Gestão doméstica: completar o que falta sem duplicar fontes de verdade — cadastro de
-equipamentos com garantia (não existe), manutenções preventivas e histórico de manutenção por
-equipamento, lembretes domésticos, consumo de energia e integração com contas, agenda e
-documentos já existentes (contas.js, compromissos.js, documentos.js, tarefas-central.js).
+R12 — Integração com WhatsApp: expor as funcionalidades da Casa ao assistente pessoal como
+funções estruturadas e respostas naturais (o que está faltando, montar lista, onde comprar mais
+barato, acompanhar preço, duração de item, encomendas a caminho, o que comprar na semana, quanto
+custa repor, tarefas pendentes). Não refatorar o motor central do balcão (Claude Opus atua nele).
 
 ## Comandos para retomar
 
@@ -102,8 +119,8 @@ documentos já existentes (contas.js, compromissos.js, documentos.js, tarefas-ce
 
 ## Testes realizados
 
-- 20/20 teste-casa.js (5 novos da R9, 4 novos da R10) — 16/12/2026.
-- 96 verdes em teste-p2.js (1 skip pré-existente), após R9 e R10 — 16/12/2026.
+- 24/24 teste-casa.js (5 da R9, 4 da R10, 4 da R11) — 16/12/2026.
+- 96 verdes em teste-p2.js (1 skip pré-existente) e 10/10 em teste-apps + teste-t0234, após R11 — 16/12/2026.
 
 ## Bloqueios
 
