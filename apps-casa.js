@@ -97,7 +97,7 @@ function pareceProduto(termo) {
   return t.length >= 2 && t.split(/\s+/).length <= 8 && !NAO_PRODUTO.test(t);
 }
 
-function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos = () => null, listar = () => [], interesses = () => [], compras = () => [], avisar = async () => false, tetoDoDia = () => 3, log = () => {}, agora = Date.now }) {
+function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos = () => null, listar = () => [], interesses = () => [], compras = () => [], avisar = async () => false, tetoDoDia = () => 3, aoLerItem = () => {}, log = () => {}, agora = Date.now }) {
   const A = (estado.appsLojas = estado.appsLojas || {});
   for (const k of ['apps', 'horarios', 'feitos', 'historico', 'avisados', 'promocoes']) A[k] = A[k] || {};
   if (estado.ofertasMercado) estado.ofertasMercado.somenteApps = true;
@@ -288,7 +288,10 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       const falharam = respostas.filter((r) => r.codigo && r.codigo !== 'semProduto').map((r) => r.codigo === 'celular' ? L.NOMES[r.loja].nome + ': ' + L.fraseDoMotivo(r.loja, 'celular') : (r.motivo || L.fraseDoMotivo(r.loja, r.codigo)));
       const resultado = { termo: item.nome, melhor, falharam, responderam: respostas.filter((r) => !r.codigo || r.codigo === 'semProduto').length };
       resultado.achados = avaliar(produtos);
-      if (registrar && lojas.length === LOJAS.length) precos()?.registrar?.(item, resultado);
+      if (registrar && lojas.length === LOJAS.length) {
+        precos()?.registrar?.(item, resultado);
+        try { aoLerItem(item, resultado); } catch (e) { log('! apps: ' + e.message); }
+      }
       salvarEstado();
       return resultado;
     } });

@@ -426,3 +426,22 @@ test('balcão: pedido de atualizar preços descreve a leitura pelos três apps d
   assert.match(r.escopoReleitura, /Amazon, do Mercado Livre e da Shopee/);
   assert.doesNotMatch(r.escopoReleitura, /somente Amazon/);
 });
+
+test('leitura automática das lojas atualiza o produto acompanhado e confere o preço-alvo', async () => {
+  const enviados = [], estado = {};
+  const mercado = require('./mercado').criarMercado({ estado, salvarEstado() {}, claude: async () => '{"ofertas":[]}',
+    enviar: async (t) => { enviados.push(t); return true; }, buscarNosApps: async () => ({ responderam: 0 }) });
+  const item = mercado.acompanhar('Café 500g', { alvo: '20', qtd: 500, un: 'g' });
+  for (let i = 0; i < 50 && !item.busca?.erro; i++) await new Promise((r) => setTimeout(r, 5));
+  const casa = criarAppsCasa({ estado, interesses: () => [{ nome: 'Café 500g' }],
+    aoLerItem: (i, r) => mercado.receberDosApps(i.nome, r),
+    apps: { buscarNaLoja: async (loja) => (loja === 'shopee' ? { loja, produtos: [{ loja, produto: 'Café 500g', preco: 15, frete: null }] } : semProdutos(loja)) } });
+  await casa.atualizar('lojas').fim;
+  for (let i = 0; i < 50 && !enviados.length; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(item.ofertas[0].preco_total, 15);
+  assert.equal(item.busca.erro, '');
+  assert.equal(enviados.length, 1);
+  assert.match(enviados[0], /no app/);
+  assert.doesNotMatch(enviados[0], /— $/m);
+  assert.equal(mercado.receberDosApps('Outro produto', { responderam: 3 }), 0);
+});

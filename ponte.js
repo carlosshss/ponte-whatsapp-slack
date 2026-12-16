@@ -2422,7 +2422,7 @@ async function iniciarSlack() {
     estado, salvarEstado, log, opcaoChat,
     perguntar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.enquete(titulo, opcoes, null) : Promise.resolve(false)), enviar: (texto) => avisarIntegracao(texto, 'mercado'),
     adicionarGasto: (v, c, d, e) => extras.adicionarGasto(v, c, d, e), aoComprar: (nomes) => extras.comprou(nomes),
-    claude: claudeFundo, buscarNosApps: (item) => appsCasa?.buscarItem(item),
+    claude: claudeFundo, buscarNosApps: (item) => appsCasa?.buscarItem(item, { registrar: false }),
   });
   // T-0232/R7: proatividade com freio — detectores (alertas-proativos) passam por janela do dono,
   // teto diário por categoria, dedupe e enquete de descarte; follow-ups não repetem pergunta.
@@ -2737,6 +2737,7 @@ async function iniciarSlack() {
   appsCasa = require('./apps-casa').criarAppsCasa({ estado, salvarEstado, log, apps: appsCelular, ofertas,
     precos: () => precosEstoque, listar: () => extras.listaEstoque(), interesses: () => mercado.listaPainel().filter((i) => i.origem !== 'link' && !i.pausado),
     compras: () => estado.mercadoProd?.compras || [], tetoDoDia: () => proatividade.tetoDe('relevante'),
+    aoLerItem: (item, resultado) => mercado?.receberDosApps(item.nome, resultado),
     avisar: (texto) => avisos?.pronto() ? avisos.enviar(texto, 'mercado', { privado: true, imediato: true, urgente: true }) : false,
   });
   rotinas.incluir('apps-casa', { nome: 'Ofertas e preços dos apps', intervalo: 60000, executar: () => appsCasa.tique() });

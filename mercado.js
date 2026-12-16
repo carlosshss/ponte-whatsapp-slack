@@ -47,7 +47,8 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     return Number(milhar ? t.replace(/\./g, '') : t);
   };
   const textoCurto = (linhas) => [...linhas.map((linha) => linha.replace(/\s*[\r\n]+\s*/g, ' ').trim()), 'Detalhes completos no painel.'].join('\n');
-  const ofertaCurta = (o) => `${o.loja}${o.similar ? ' (similar)' : ''}: *${brl(o.preco_unit)}/${o.unidade}* — ${o.link}`;
+  const ofertaCurta = (o) => o.lojaApp && !o.link ? `${o.loja}${o.similar ? ' (similar)' : ''}: ${brl(o.preco_unit)}/${o.unidade}, no app (${String(o.titulo || '').slice(0, 60)})`
+    : `${o.loja}${o.similar ? ' (similar)' : ''}: *${brl(o.preco_unit)}/${o.unidade}* — ${o.link}`;
 
   const paraBase = (qtd, un) => {
     const u = String(un || '').toLowerCase();
@@ -74,22 +75,43 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     } finally { fs.rmSync(pasta, { recursive: true, force: true }); }
   }
 
+  /** Melhor preço lido nos apps das lojas vira a oferta do item (lida agora, então já conferida). */
+  function guardarDoApp(item, resultado) {
+    const p = resultado?.melhor;
+    const ref = paraBase(item.qtd, item.un);
+    const m = p && require('./medida-preco').lerMedida(p.produto);
+    const q = m?.base === 'g' && ref.un === 'kg' || m?.base === 'ml' && ref.un === 'L' ? m.qtd / 1000
+      : ref.un === 'un' ? (m?.pacote || 1) : 0;
+    item.ultimoCheck = Date.now();
+    item.ofertas = p && q > 0 ? [{
+      loja: require('./marketplaces/apps-leitores').NOMES[p.loja]?.nome || p.loja,
+      titulo: p.produto, preco_total: p.preco, preco_unit: p.preco / q, quantidade_total: q, unidade: ref.un,
+      similar: Math.abs(q - ref.q) > 0.001, lojaApp: p.loja, obs: 'Preço lido no app', link: '', conferido: Date.now(),
+    }] : [];
+    return item.ofertas;
+  }
+  /**
+   * A leitura automática das lojas (apps-casa) já procurou este produto: guarda o preço no item
+   * acompanhado e confere o preço-alvo, sem abrir os apps de novo. Antes isso vinha da rotina de 30 min.
+   */
+  function receberDosApps(nome, resultado) {
+    const k = norm(nome);
+    const alvos = M.itens.filter((i) => !i.pausado && norm(i.nome) === k && !buscas.has(i));
+    if (!alvos.length || (!resultado?.responderam && !resultado?.melhor)) return 0;
+    for (const i of alvos) {
+      guardarDoApp(i, resultado);
+      i.busca = { ...(i.busca || {}), sucesso: Date.now(), erro: '', proxima: Date.now() + diaMs };
+      if (i.alvo > 0) avisarPreco(i).catch((e) => log(`! aviso mercado ${i.id}: ${e.message}`));
+    }
+    salvarEstado();
+    return alvos.length;
+  }
+
   async function buscar(item) {
     if (buscarNosApps) {
       const resultado = await buscarNosApps(item);
       if (!resultado?.responderam && !resultado?.melhor) throw new Error('Os apps das lojas não responderam');
-      const p = resultado.melhor;
-      const ref = paraBase(item.qtd, item.un);
-      const m = p && require('./medida-preco').lerMedida(p.produto);
-      const q = m?.base === 'g' && ref.un === 'kg' || m?.base === 'ml' && ref.un === 'L' ? m.qtd / 1000
-        : ref.un === 'un' ? (m?.pacote || 1) : 0;
-      item.ultimoCheck = Date.now();
-      item.ofertas = p && q > 0 ? [{
-        loja: require('./marketplaces/apps-leitores').NOMES[p.loja]?.nome || p.loja,
-        titulo: p.produto, preco_total: p.preco, preco_unit: p.preco / q, quantidade_total: q, unidade: ref.un,
-        similar: Math.abs(q - ref.q) > 0.001, lojaApp: p.loja, obs: 'Preço lido no app', link: '',
-      }] : [];
-      return item.ofertas;
+      return guardarDoApp(item, resultado);
     }
     const alvo = `${item.nome}${item.marca ? ` ${item.marca}` : ''} ${item.qtd} ${item.un}`;
     const r = lerJson(await claude('fundo', `Produto: ${alvo}. ${item.pago > 0 ? `Preço visto no mercado: ${brl(item.pago)} (${brl(item.pagoUnit)} por ${item.base}).` : 'Ele ainda não disse quanto paga.'} Ache ofertas online, inclusive em quantidade. Informe "preco_unit" SEMPRE em R$ por ${item.base} e "unidade":"${item.base}" (converta embalagens: ex. 900 ml = 0,9 L). O "link" deve ser a página do ANÚNCIO/produto, nunca página de busca ou lista.`, SIS_BUSCA, { ferramentas: 'WebSearch,WebFetch', timeoutMs: 6 * 60000 }));
@@ -585,6 +607,6 @@ Confira o frete no anúncio.`);
     }
     return null;
   }
-  return { comando, lerFoto, registrarFoto, registrarNota, relatorioMercado, tique, listaPainel, procurarAgora, acompanhar, definirAlvo, editarProduto, parar, pararPorNome, pausarProduto, retomarProduto };
+  return { comando, lerFoto, registrarFoto, registrarNota, relatorioMercado, tique, receberDosApps, listaPainel, procurarAgora, acompanhar, definirAlvo, editarProduto, parar, pararPorNome, pausarProduto, retomarProduto };
 }
 module.exports = { criarMercado };
