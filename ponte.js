@@ -1952,6 +1952,7 @@ async function iniciarSlack() {
     arquivosDePedidos,
     armazenamentoContexto: require('./contexto-direto-disco').criarArmazenamento(),
     armazenamentoConversa: require('./contexto-direto-disco').criarArmazenamento({ nome: 'conversa.enc' }),
+    proatividade: () => proatividade, // T-0244/R13: acompanhamentos por linguagem natural
     pastaRelatorios: path.join(BASE, 'relatorios'), // pesquisa longa: relatório em PDF a partir de um briefing
     entregarPesquisaDireta: (origem, texto, arquivo) => avisos?.entregarPesquisaDireta(origem, texto, arquivo) ?? false,
     agenda: require('./agenda').criarAgenda({ arquivo: path.join(BASE, 'agenda.json'), log }),

@@ -1419,6 +1419,28 @@ function criarAgente(d) {
       await responder(n ? `✅ Corrigi ${n} registro(s): agora diz "${corr[2].slice(0, 80)}".` : 'Nada encontrado para corrigir nessa memória.');
       return;
     }
+    // T-0244/R13: acompanhamentos por linguagem natural ("acompanha X", "para de acompanhar X").
+    const prog = typeof d.proatividade === 'function' ? d.proatividade() : null;
+    const acom = prog && pedido.match(/^(?:acompanha(?:r)?|me avisa quando)\s+([\s\S]{3,200})$/i);
+    if (acom) {
+      tarefa.iniciarAcao();
+      prog.assunto({ id: 'ac' + Date.now().toString(36), assunto: acom[1].slice(0, 80), objetivo: acom[1].slice(0, 200), pergunta: acom[1].slice(0, 200), prazo: Date.now() + 30 * 86400000, soNovidade: /so me avisa quando|somente quando/i.test(pedido) });
+      await responder(`📌 Acompanhando: "${acom[1].slice(0, 60)}". Aviso quando houver novidade; para parar: *para de acompanhar ${acom[1].slice(0, 20)}*.`);
+      return;
+    }
+    const pararAcom = prog && pedido.match(/^(?:para de acompanhar|encerra(?:r)? acompanhamento|para de me avisar)\s+([\s\S]{2,120})$/i);
+    if (pararAcom) {
+      tarefa.iniciarAcao();
+      const a = prog.encerrar(pararAcom[1]);
+      await responder(a ? `✅ Parei de acompanhar "${String(a.assunto).slice(0, 60)}".` : 'Não achei esse acompanhamento. Veja a lista com *acompanhamentos*.');
+      return;
+    }
+    if (prog && /^(acompanhamentos|o que (?:esta|está) sendo acompanhado|o que (?:esta|está) em acompanhamento)$/i.test(pedido)) {
+      tarefa.iniciarEntrega();
+      const l = prog.listar();
+      await responder(l.length ? '*Acompanhamentos ativos*\n' + l.map((x) => `• ${x.assunto} (${x.estado})`).join('\n') + '\nPara parar: *para de acompanhar X*.' : 'Nenhum assunto em acompanhamento. Use *acompanha X* para começar.');
+      return;
+    }
     const canalPreferencias = String(canal).startsWith('meu:') ? 'grupo' : 'avisos';
     if (/^(contextos recentes|assuntos recentes|historico de consultas)$/.test(u.normalizarOpcao(pedido))) {
       const itens=memoriaDoPedido.listarPedidos();

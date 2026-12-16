@@ -1,9 +1,8 @@
 'use strict';
-// T-0232/R7 — Proatividade com freio: alertas, follow-ups e sugestões sem virar spam.
-// Freios: janela do dono (cfg.janelaProativa, padrão 8-22), teto diário por categoria
-// (cfg.maxProativosDia, padrão 3), dedupe de assunto (8 h) e sempre com opção de descarte
-// (a opção de parar vira comando pelo fluxo normal de enquetes). Follow-up nunca repete a mesma
-// pergunta em 24 h. Sugestão igual não volta em 7 dias. Tudo persistido em estado.proatividade.
+// T-0244/R13 — Proatividade v2: gerenciador de assuntos acompanhados, importância (urgente ×
+// relevante × informativo) e correções do motor (follow-up bloqueado não conta como enviado;
+// alerta relevante bloqueado é adiado, nunca eliminado em silêncio; entrega efetiva antes de
+// concluir). Freios e persistência da R7 preservados.
 const { createHash } = require('node:crypto');
 
 function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, perguntar, log = () => {}, agora = Date.now }) {
@@ -13,6 +12,7 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
   P.vistos = P.vistos || {};
   P.assuntos = P.assuntos || [];
   P.sugestoes = P.sugestoes || {};
+  P.adiados = P.adiados || [];
   const hoje = () => new Date(agora()).toISOString().slice(0, 10);
   const naJanela = () => {
     const m = String(cfg.janelaProativa || '8-22').match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
@@ -20,53 +20,94 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
     const h = new Date(agora()).getHours(), a = Number(m[1]), b = Number(m[2]);
     return a === b ? true : (a < b ? h >= a && h < b : h >= a || h < b);
   };
-  const teto = () => Number(cfg.maxProativosDia) || 3;
+  const tetoDe = (importancia) => (importancia === 'urgente' ? Infinity : importancia === 'informativo' ? 1 : (Number(cfg.maxProativosDia) || 3));
 
-  async function alertar({ categoria, texto, tipo = 'resumos', comDescarte = true }) {
+  async function alertar({ categoria, texto, tipo = 'resumos', comDescarte = true, importancia = 'relevante' }) {
     if (P.off[categoria]) return 'descartado';
-    if (!naJanela()) return 'fora da janela';
     if (P.doDia.dia !== hoje()) P.doDia = { dia: hoje(), n: {} };
-    if ((P.doDia.n[categoria] || 0) >= teto()) return 'teto do dia';
+    const teto = tetoDe(importancia);
+    if (importancia !== 'urgente') {
+      if (!naJanela()) {
+        // relevante adia (nunca some em silêncio); informativo deixa registrado e segue
+        if (importancia === 'relevante' && P.adiados.length < 50) { P.adiados.push({ categoria, texto, tipo, comDescarte, em: agora() }); salvarEstado(); }
+        return importancia === 'relevante' ? 'adiado' : 'fora da janela';
+      }
+      if ((P.doDia.n[categoria] || 0) >= teto) {
+        if (importancia === 'relevante' && P.adiados.length < 50) { P.adiados.push({ categoria, texto, tipo, comDescarte, em: agora() }); salvarEstado(); return 'adiado'; }
+        return 'teto do dia';
+      }
+    }
     const hash = createHash('sha256').update(String(categoria) + '|' + String(texto).slice(0, 120)).digest('hex');
     if (P.vistos[hash] && agora() - P.vistos[hash] < 8 * 3600000) return 'duplicado';
     P.vistos[hash] = agora();
-    for (const [k, v] of Object.entries(P.vistos)) if (agora() - v > 48 * 3600000) delete P.vistos[k]; // memória finita
+    for (const [k, v] of Object.entries(P.vistos)) if (agora() - v > 48 * 3600000) delete P.vistos[k];
     P.doDia.n[categoria] = (P.doDia.n[categoria] || 0) + 1;
     salvarEstado();
-    await avisar(texto, tipo);
+    await avisar(texto, tipo); // entrega efetiva antes de concluir
     if (comDescarte) await Promise.resolve(perguntar(`Avisos de ${categoria}`, ['Manter', `desligar aviso ${tipo}`])).catch(() => false);
     return 'enviado';
   }
 
-  /** Assunto aberto vira follow-up: a ponte retoma com a pergunta quando o prazo chega. */
-  function assunto({ id, assunto: nome, prazo, pergunta }) {
-    P.assuntos = P.assuntos.filter((a) => a.id !== id && agora() - (a.criado || 0) < 30 * 86400000);
-    P.assuntos.push({ id, assunto: nome, prazo: Number(prazo) || 0, pergunta, criado: agora(), perguntadoEm: 0 });
+  /** Assunto acompanhado: objetivo, prazo, estado, última verificação, próxima ação e frequência. */
+  function assunto({ id, assunto: nome, objetivo = '', prazo = 0, pergunta = '', frequenciaH = 24, soNovidade = false }) {
+    const a = P.assuntos.find((x) => x.id === id) || { id, criado: agora(), perguntadoEm: 0, mudouEm: 0 };
+    Object.assign(a, { assunto: nome, objetivo: objetivo || a.objetivo, prazo: Number(prazo) || a.prazo || 0, pergunta: pergunta || a.pergunta, frequenciaH: Number(frequenciaH) || a.frequenciaH || 24, soNovidade: soNovidade || a.soNovidade, estado: a.estado && a.estado !== 'encerrado' ? a.estado : 'ativo', verificadoEm: a.verificadoEm || 0 });
+    if (!P.assuntos.includes(a)) P.assuntos.push(a);
     salvarEstado();
+    return a;
   }
+  const achar = (trecho) => {
+    const n = String(trecho || '').toLowerCase();
+    return P.assuntos.find((a) => a.estado !== 'encerrado' && (String(a.id).toLowerCase().includes(n) || String(a.assunto).toLowerCase().includes(n) || String(a.objetivo).toLowerCase().includes(n)));
+  };
+  function mudar(trecho, estado2) {
+    const a = achar(trecho);
+    if (!a) return null;
+    a.estado = estado2;
+    salvarEstado();
+    return a;
+  }
+  /** Integrações avisam mudança relevante; "só me avisa quando houver novidade" depende disso. */
+  function registrarMudanca(id) {
+    const a = P.assuntos.find((x) => x.id === id);
+    if (!a) return false;
+    a.mudouEm = agora();
+    salvarEstado();
+    return true;
+  }
+  function listar() { return P.assuntos.filter((a) => a.estado !== 'encerrado').map((a) => ({ id: a.id, assunto: a.assunto, estado: a.estado, prazo: a.prazo, verificadoEm: a.verificadoEm })); }
 
   async function tique() {
     for (const a of P.assuntos) {
-      if (!a.prazo || a.prazo > agora()) continue;
-      if (a.perguntadoEm && agora() - a.perguntadoEm < 23 * 3600000) continue; // nunca repete a mesma pergunta
-      a.perguntadoEm = agora();
-      salvarEstado();
-      await alertar({ categoria: 'follow-up', texto: `📌 ${a.assunto}: ${a.pergunta}`, comDescarte: false }).catch(() => {});
+      if (a.estado === 'pausado' || a.estado === 'encerrado') continue;
+      if (a.prazo && a.prazo < agora() - 7 * 86400000) { a.estado = 'encerrado'; salvarEstado(); continue; } // sem atividade: encerra
+      if (a.perguntadoEm && agora() - a.perguntadoEm < (a.frequenciaH || 24) * 3600000) continue;
+      if (a.soNovidade && !a.mudouEm) continue; // "só me avisa quando houver novidade"
+      const r = await alertar({ categoria: 'follow-up', texto: `📌 ${a.assunto}: ${a.pergunta || 'segue em acompanhamento'}`, comDescarte: false, importancia: a.soNovidade ? 'relevante' : 'informativo' }).catch(() => 'erro');
+      // ENTREGA efetiva é o que marca; bloqueado volta a tentar na próxima (R13)
+      if (r === 'enviado') { a.perguntadoEm = agora(); a.verificadoEm = agora(); salvarEstado(); }
     }
-    P.assuntos = P.assuntos.filter((a) => !a.prazo || a.prazo > agora() - 7 * 86400000);
+    // libera o que foi adiado quando a janela abre (sem duplicar: passa pelo dedupe)
+    if (naJanela() && P.adiados.length) {
+      const fila = P.adiados.splice(0, P.adiados.length);
+      salvarEstado();
+      for (const p of fila) await alertar(p).catch(() => {});
+    }
+    P.assuntos = P.assuntos.filter((a) => a.estado !== 'encerrado' || agora() - (a.verificadoEm || a.criado || 0) < 30 * 86400000);
     salvarEstado();
   }
 
-  /** Sugestão (financeira, orçamento…) só quando muda: a mesma não volta em 7 dias. */
   async function sugerir(chave, texto) {
     if (P.sugestoes[chave] && agora() - P.sugestoes[chave] < 7 * 86400000) return false;
     P.sugestoes[chave] = agora();
     salvarEstado();
-    await alertar({ categoria: 'sugestao', texto, comDescarte: false });
+    await alertar({ categoria: 'sugestao', texto, comDescarte: false, importancia: 'informativo' });
     return true;
   }
 
-  return { alertar, assunto, tique, sugerir, desligar: (c) => { P.off[c] = true; salvarEstado(); } };
+  return { alertar, assunto, tique, sugerir, registrarMudanca, listar, achar,
+    pausar: (t) => mudar(t, 'pausado'), retomar: (t) => mudar(t, 'ativo'), encerrar: (t) => mudar(t, 'encerrado'),
+    desligar: (c) => { P.off[c] = true; salvarEstado(); } };
 }
 
 module.exports = { criarProatividade };
