@@ -37,6 +37,18 @@ test('R25c cruzamentos: oferta para o que falta, aperto antes do salário, repos
   assert.equal(rc.faixa, 'hoje'); assert.match(rc.porque, /não cobre o que vence antes da próxima entrada.*faltam R\$ 150,00/);
   assert.ok(cl.indexOf(rc) < cl.findIndex((i) => i.tipo === 'oportunidade'), 'risco antes de oportunidade');
   assert.deepEqual(cruzar({}, AGORA), [], 'sem dados, sem conclusão inventada');
+  // R26 (auditoria): embalagem diferente não vira "economia"; reserva livre cobre as contas; saldo velho não alarma
+  const outra = cruzar({ estoque: [{ nome: 'Café', estado: 'acabando' }], precos: [{ nome: 'Café', preco: 25 }], ofertas: [{ loja: 'Fort', produto: 'Café 250g', preco: 12, itens: ['Café'] }] }, AGORA);
+  assert.doesNotMatch(outra[0].porque, /abaixo/);
+  const comReserva = cruzar({ financas: { ...financas, disponivel: { status: 'ok', emConta: 400, reservasLivres: 20000 } } }, AGORA);
+  assert.equal(comReserva.filter((x) => x.tipo === 'risco_caixa').length, 0);
+  const velho = cruzar({ financas: { ...financas, atualizacao: { saldo: { em: AGORA - 3 * 86400000 } } } }, AGORA);
+  assert.equal(velho.filter((x) => x.tipo === 'risco_caixa').length, 0);
+  // muitas ofertas: um item só, com a lista inteira no motivo (dados reais tinham 7 linhas soltas)
+  const muitos = ['Ovo', 'Arroz', 'Café', 'Leite', 'Frango'].map((n) => ({ nome: n, estado: 'acabou' }));
+  const g = cruzar({ estoque: muitos, ofertas: muitos.map((m, i) => ({ loja: i % 2 ? 'Fort' : 'Catarinão', produto: m.nome, preco: 5 + i, validade: '2026-12-2' + i, itens: [m.nome] })) }, AGORA).filter((x) => x.tipo === 'oportunidade');
+  assert.equal(g.length, 1); assert.match(g[0].titulo, /^5 itens que estão faltando em casa estão em oferta \(Catarinão, Fort\); a primeira oferta acaba 20\/12/);
+  assert.equal(g[0].itens.length, 5); assert.match(g[0].porque, /Frango acabou e está em oferta no Catarinão por R\$ 9,00/);
   assert.deepEqual(cruzar({ financas: { status: 'indisponivel', livre: { status: 'indisponivel' } }, estoque }, AGORA), [], 'finanças fora do ar: nada sobre caixa');
 });
 

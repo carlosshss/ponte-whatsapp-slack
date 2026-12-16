@@ -1275,8 +1275,10 @@ function criarAgente(d) {
    * rota, custo do dia e saúde; se ele falha, tenta o próximo da lista (fallback) e registra métrica
    * por modelo e rota. Cancelamento do dono não vira fallback.
    */
-  async function iaRoteada(rota, entrada, sistema, { sinal = null, origem = null } = {}) {
+  async function iaRoteada(rota, entrada, sistema, { sinal = null, origem = null, origemCanal = null } = {}) {
     const r = orcamentoIa.rota(rota, modelosDoBalcao());
+    // toda chamada roteada conta no teto do canal (planejar e explicar também: "por quê?" repetido não fura o teto)
+    if (origemCanal) orcamentoIa.registrar(origemCanal);
     if (r.economia) log(`agente: custo do dia US$ ${r.custo} passou do teto US$ ${r.teto}; rota ${rota} no modelo econômico`);
     let erro = null;
     for (const [i, m] of r.modelos.entries()) {
@@ -1577,13 +1579,14 @@ function criarAgente(d) {
       ? await PC.planejar(pedido, {
         anterior: (analiseAnterior && analiseAnterior.plano) || null, temAnterior, ultimaResposta: conversaDoPedido.ultimaResposta() || '',
         vocabulario: PC.criarVocabulario(estado, () => (d.salvarEstado || (() => {}))()),
-        ia: fontes ? (entrada, sistema) => iaRoteada('planejar', entrada, sistema, { sinal: tarefa.sinal, origem: quemRespondeu }) : null,
+        ia: fontes ? (entrada, sistema) => iaRoteada('planejar', entrada, sistema, { sinal: tarefa.sinal, origem: quemRespondeu, origemCanal: canal }) : null,
       })
       : { tipo: 'outro', fontes: [], via: 'regras', motivo: 'anexo, citação externa, retomada ou memória por assunto' };
     if (plano.tipo === 'explicar' && !temAnterior) plano.tipo = 'outro';
     tarefa.registrar('plano', { tipo: plano.tipo, fontes: plano.fontes, periodo: plano.periodo && plano.periodo.rotulo, via: plano.via });
     log(`balcão: plano ${PC.descrever(plano)}`);
-    const ehPedidoFinanceiroCurto = plano.tipo === 'consultar' && !plano.atualizar && !(plano.periodo && plano.periodo.de > require('./hora-sp').ultimoDiaDoMes(require('./hora-sp').mes()))
+    // atalho determinístico do saldo: vale mesmo quando o planejador não achou fonte ("quanto eu tenho?")
+    const ehPedidoFinanceiroCurto = typeof d.situacaoFinanceira === 'function' && plano.tipo !== 'explicar' && (!plano.fontes.length || plano.fontes.includes('financas')) && !plano.atualizar && !(plano.periodo && plano.periodo.de > require('./hora-sp').ultimoDiaDoMes(require('./hora-sp').mes()))
       && /^(?:quanto (?:dinheiro )?(?:eu )?(?:realmente )?(?:tenho|sobra|t[aá] livre|posso gastar)|quanto sobra depois)/i.test(u.normalizarOpcao(pedido));
     if (plano.tipo === 'consultar' && !fontes && !ehPedidoFinanceiroCurto) plano.tipo = 'outro'; // sem fontes ligadas: só o atalho determinístico
     /** Grava a troca SÓ depois da entrega confirmada. */
@@ -1594,12 +1597,23 @@ function criarAgente(d) {
       if (analise) conversaDoPedido.guardarAnalise(analise.resumo, analise.resposta, [], analise.plano || null);
       else if (typeof complemento === 'string') conversaDoPedido.complementarAnalise(pedido, complemento);
     };
+    /** IA da análise/explicação fora do ar: diz a verdade em vez de deixar a exceção subir sem resposta. */
+    const falhaNaAnalise = async (e) => {
+      tarefa.sinal.throwIfAborted();
+      tarefa.iniciarEntrega();
+      log('! avisos: análise do pedido: ' + (motivoSimples(e) || 'falha da IA'));
+      await responder(e && e.limiteUso
+        ? '⏸️ O limite de uso da IA foi atingido. Não consegui montar a resposta agora; envie a pergunta de novo quando o serviço voltar.'
+        : '⚠️ A IA não conseguiu montar a resposta agora (os dados foram lidos, mas a análise falhou). Tente de novo daqui a pouco.');
+      return { situacao: 'nao_executado' };
+    };
     if (plano.tipo === 'explicar') { // "por que você considera essa mais urgente?" não refaz o relatório
       tarefa.iniciarAcao();
       const S = require('./sintese-avisos');
-      const resp = await iaRoteada('explicar', `PERGUNTA ATUAL DO DONO: ${pedido}\n\n${continuidade}`,
+      let resp;
+      try { resp = await iaRoteada('explicar', `PERGUNTA ATUAL DO DONO: ${pedido}\n\n${continuidade}`,
         `${require('./catalogo-comandos').GUIA_RESPOSTA}\nVocê é o assistente pessoal do dono continuando a MESMA conversa. A pergunta atual se refere ao que foi dito acima (pronomes como "isso", "essa", "a primeira", "a outra" apontam para itens da sua última resposta). Responda SOMENTE a pergunta atual, de forma natural e curta, explicando o raciocínio com os dados já apresentados. Não refaça o relatório, não repita a lista inteira e não diga que não tem a resposta anterior: ela está acima. Se faltar um dado que não está acima, diga qual falta. Nunca invente números.${personalizacao()}`,
-        { sinal: tarefa.sinal, origem: quemRespondeu });
+        { sinal: tarefa.sinal, origem: quemRespondeu, origemCanal: canal }); } catch (e) { return falhaNaAnalise(e); }
       tarefa.iniciarEntrega();
       const final = S.cortesia(resp, pedido);
       lembrarTroca(await responder(final), { complemento: final });
@@ -1625,10 +1639,10 @@ function criarAgente(d) {
         anterior: conversaDoPedido.continuidade(6, { semDados: true }), periodo: plano.periodo || 'hoje',
         plano: PC.descrever(plano) + (plano.atualizar ? ' — diga quando cada dado foi lido' : ''),
       });
-      orcamentoIa.registrar(canal);
-      const resposta = await iaRoteada('analisar', contextoS,
+      let resposta;
+      try { resposta = await iaRoteada('analisar', contextoS,
         `${require('./catalogo-comandos').GUIA_RESPOSTA}\n${require('./prioridades').GUIA_PRIORIDADE}\nVocê é o analista do dono: UMA resposta única e natural, interpretando, cruzando e PRIORIZANDO os dados acima, que vêm de sistemas reais — NUNCA invente número nem resultado. Os números financeiros já vêm calculados pelo sistema (mesma conta do painel): use-os como estão, não some de novo faturas, parcelas ou contas, e não trate diferença de conferência como gasto. Responda ao PERÍODO DE REFERÊNCIA pedido (se o dono perguntou "e amanhã?", fale de amanhã, não repita hoje). Se é uma pergunta complementar, responda só o que mudou, sem refazer o relatório anterior. Comece pela conclusão principal; detalhe só o relevante; horários em America/Sao_Paulo; 'indisponivel' não é zero; fonte indisponível é dita na resposta com o motivo; se a conclusão anterior mudar, diga por quê. Quando houver FONTE CRUZAMENTOS, use essas conclusões (já calculadas) para ligar os assuntos: é o que o dono não veria olhando cada aba sozinha.${personalizacao()}`,
-        { sinal: tarefa.sinal, origem: quemRespondeu });
+        { sinal: tarefa.sinal, origem: quemRespondeu, origemCanal: canal }); } catch (e) { return falhaNaAnalise(e); }
       orcamentoIa.registrarLatencia('analise', Date.now() - tAn);
       tarefa.iniciarEntrega();
       const respostaF = S.cortesia(resposta, pedido);
@@ -2371,7 +2385,7 @@ function criarAgente(d) {
           const linhas = r.trim().slice(0, 3500).split(/\r\n?|\n/).map((linha) => linha.trim()).filter(Boolean).slice(0, 3);
           return noGrupo([`🌐 *${titulo}*`, ...linhas, 'Lista completa: responda *ligar detalhes* e pesquise de novo.'].join('\n'));
         }
-        return noGrupo(`🌐 *${a.consulta}*\n\n${r.trim().slice(0, 3500)}`);
+        return noGrupo(`🌐 *${a.consulta}*\n\n${r.trim().length > 60000 ? r.trim().slice(0, 60000) + '\n[resposta longa cortada no limite do WhatsApp]' : r.trim()}`);
       } catch (e) {
         if (e.limiteUso) {
           if (destinoDoPedido() || a.origem !== canais.portaDe('grupo')) return noGrupo('⏸️ O limite de pesquisa da IA foi atingido. A pesquisa não foi concluída; tente novamente quando o serviço voltar.');

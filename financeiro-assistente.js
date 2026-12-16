@@ -13,7 +13,7 @@
 // - fatura: aberta / fechada (a pagar) / vencida / paga / futura, cada uma contada uma única vez;
 // - toda soma em centavos inteiros; a conferência com o total do painel vai junto.
 
-const FUSO_MS = -3 * 3600000; // America/Sao_Paulo (sem horário de verão desde 2019)
+const HSP = require('./hora-sp'); // fuso único do projeto
 
 const centavos = (v) => Math.round((Number(v) || 0) * 100);
 const reais = (c) => c / 100;
@@ -21,14 +21,11 @@ const somaC = (lista, campo = 'valor') => (lista || []).reduce((s, x) => s + cen
 const brl = (v) => (v < 0 ? '-' : '') + 'R$ ' + Math.abs(v).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
 /** Dia de hoje em São Paulo, AAAA-MM-DD. */
-function hojeSP(agora = Date.now()) { return new Date(agora + FUSO_MS).toISOString().slice(0, 10); }
+function hojeSP(agora = Date.now()) { return HSP.dia(agora); }
 
 /** "16/12 07:40" em São Paulo, a partir de epoch/ISO. */
 function quando(em) {
-  const t = typeof em === 'number' ? em : Date.parse(em);
-  if (!Number.isFinite(t)) return null;
-  const d = new Date(t + FUSO_MS), z = (n) => String(n).padStart(2, '0');
-  return `${z(d.getUTCDate())}/${z(d.getUTCMonth() + 1)} ${z(d.getUTCHours())}:${z(d.getUTCMinutes())}`;
+  return HSP.legivel(em);
 }
 const diaBR = (iso) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : null);
 
@@ -89,7 +86,7 @@ function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
 
   const leituras = (v && v.leituras) || null;
   const atualizacao = leituras ? {
-    saldo: leituras.saldo.validaEm ? { lidoEm: quando(leituras.saldo.validaEm), ha: idade(leituras.saldo.validaEm, agora) } : { status: 'sem leitura' },
+    saldo: leituras.saldo.validaEm ? { lidoEm: quando(leituras.saldo.validaEm), ha: idade(leituras.saldo.validaEm, agora), em: leituras.saldo.validaEm } : { status: 'sem leitura' },
     faturas: leituras.faturas.validaEm ? { lidoEm: quando(leituras.faturas.validaEm), ha: idade(leituras.faturas.validaEm, agora) } : { status: 'sem leitura' },
     falhas: [leituras.saldo.motivo && `saldo: ${leituras.saldo.motivo}`, leituras.faturas.motivo && `faturas: ${leituras.faturas.motivo}`].filter(Boolean),
   } : null;

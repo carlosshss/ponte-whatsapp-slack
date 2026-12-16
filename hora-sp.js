@@ -18,7 +18,21 @@ function instante(em) {
   if (typeof em === 'number') return em;
   const s = String(em).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return meioDia(s); // dia puro é dia de São Paulo, não meia-noite UTC
+  // data e hora sem fuso ("2026-12-16T22:00") é hora de São Paulo, não a do processo (o proot roda em UTC)
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(s)) {
+    const comoUtc = Date.parse(s.replace(' ', 'T') + 'Z');
+    if (!Number.isFinite(comoUtc)) return NaN;
+    const p = partesBrutas(comoUtc);
+    const desvio = Date.UTC(p.ano, p.mes - 1, p.dia, p.hora, p.minuto, p.segundo) - Math.floor(comoUtc / 1000) * 1000;
+    return comoUtc - desvio;
+  }
   return Date.parse(s);
+}
+
+function partesBrutas(t) {
+  const o = {};
+  for (const p of fmt.formatToParts(new Date(t))) o[p.type] = p.value;
+  return { ano: +o.year, mes: +o.month, dia: +o.day, hora: +o.hour, minuto: +o.minute, segundo: +o.second, semana: SEMANA[o.weekday] };
 }
 
 /** Partes da data/hora em São Paulo. */
@@ -90,7 +104,8 @@ function periodoDoTexto(texto, agora = Date.now()) {
   if (/\b(?:esta|essa|nesta|nessa) semana\b|\bda semana\b|\bna semana\b|\bsemana\b/.test(t)) { const seg = somarDias(hoje, -((sem + 6) % 7)); return P(hoje, somarDias(seg, 6), 'esta semana', 'semana'); }
   if (/\b(?:mes que vem|proximo mes)\b/.test(t)) { const n = somarMeses(m, 1); return P(`${n}-01`, ultimoDiaDoMes(n), 'próximo mês', 'mes'); }
   if (/\b(?:mes passado|ultimo mes|mes anterior)\b/.test(t)) { const n = somarMeses(m, -1); return P(`${n}-01`, ultimoDiaDoMes(n), 'mês passado', 'mes'); }
-  if ((r = t.match(new RegExp(`\\b(?:em |de |no mes de )?(${NOMES_MES.join('|')})\\b`)))) {
+  // "Marco" (nome, com maiúscula e sem ç) não é março: "mensagem do Marco?"
+  if ((r = t.match(new RegExp(`\\b(?:em |de |no mes de )?(${NOMES_MES.join('|')})\\b`))) && !(r[1] === 'marco' && /\bMarco\b/.test(String(texto)))) {
     const i = NOMES_MES.indexOf(r[1]) + 1, ano = +m.slice(0, 4), alvo = `${i <= +m.slice(5) - 6 ? ano + 1 : ano}-${z(i)}`;
     return P(`${alvo}-01`, ultimoDiaDoMes(alvo), NOMES_MES[i - 1].replace('marco', 'março'), 'mes');
   }
@@ -102,8 +117,11 @@ function periodoDoTexto(texto, agora = Date.now()) {
     return P(d, d, r[1].replace('terca', 'terça').replace('sabado', 'sábado'), 'dia');
   }
   if ((r = t.match(/\b(?:dia )?(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/))) {
-    const ano = r[3] ? +r[3] : +m.slice(0, 4); const d = `${ano}-${z(+r[2])}-${z(+r[1])}`;
-    if (!Number.isNaN(Date.parse(d))) return P(d, d, diaBR(d), 'dia');
+    let ano = r[3] ? +r[3] : +m.slice(0, 4); let d = `${ano}-${z(+r[2])}-${z(+r[1])}`;
+    // sem ano, data mais de 2 meses no passado é do ano que vem ("5/1" dito em dezembro)
+    if (!r[3] && d < somarDias(hoje, -60)) { ano += 1; d = `${ano}-${z(+r[2])}-${z(+r[1])}`; }
+    const ok = +r[2] >= 1 && +r[2] <= 12 && +r[1] >= 1 && +r[1] <= +ultimoDiaDoMes(`${ano}-${z(+r[2])}`).slice(8);
+    if (ok) return P(d, d, diaBR(d), 'dia');
   }
   if (/\bhoje\b|\bagora\b/.test(t)) return P(hoje, hoje, 'hoje', 'dia');
   return null;

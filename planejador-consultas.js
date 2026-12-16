@@ -27,19 +27,19 @@ const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toL
  */
 const CATALOGO = {
   financas: { descricao: 'saldo em conta, reservas, quanto sobra depois dos compromissos do mês, faturas por estado, previsão do próximo mês', periodo: true, atualizavel: true,
-    termos: { saldo: 3, sobra: 3, livre: 2, dinheiro: 3, financ: 3, 'na conta': 3, 'em conta': 3, banco: 2, reserva: 2, investido: 2, guardado: 2, fatura: 2, cartao: 2, gastar: 2, orcamento: 2, previsao: 2, 'fim do mes': 2, 'proximo mes': 1, caixa: 1 } },
+    termos: { saldo: 3, sobra: 3, livre: 2, dinheiro: 3, 'financ*': 3, 'na conta': 3, 'em conta': 3, banco: 2, reserva: 2, investido: 2, guardado: 2, fatura: 2, cartao: 2, cartoes: 2, gastar: 2, orcamento: 2, previsao: 2, 'fim do mes': 2, 'proximo mes': 1, caixa: 1, vermelho: 3, 'negativ*': 2, 'cheque especial': 3, 'apertad*': 2, 'no azul': 3 } },
   gastos: { descricao: 'gastos lançados por categoria e período (mercado, farmácia, combustível…), comparação com o mês anterior', periodo: true,
-    termos: { gasto: 3, gastei: 3, despesa: 2, categoria: 2, economi: 3, economizar: 3, mercado: 1, farmacia: 1, combustivel: 1, gasolina: 1, ifood: 1, delivery: 1, 'quanto foi': 2 } },
+    termos: { gasto: 3, gastei: 3, despesa: 2, categoria: 2, 'economi*': 3, economizar: 3, mercado: 1, farmacia: 1, combustivel: 1, gasolina: 1, ifood: 1, delivery: 1, 'quanto foi': 2 } },
   contas: { descricao: 'contas a pagar e a receber do mês (luz, água, internet, aluguel), vencimentos, pagas e em atraso', periodo: true,
-    termos: { conta: 2, contas: 3, boleto: 3, vencimento: 3, vence: 2, pagar: 2, paguei: 2, atrasad: 2, luz: 2, agua: 2, internet: 2, aluguel: 2, receber: 1 } },
+    termos: { conta: 2, contas: 3, boleto: 3, vencimento: 3, 'vence*': 2, pagar: 2, paguei: 2, 'atrasad*': 2, luz: 2, agua: 2, internet: 2, aluguel: 2, receber: 1 } },
   agenda: { descricao: 'compromissos, consultas, prazos, aniversários e lembretes marcados', periodo: true,
-    termos: { agenda: 3, compromisso: 3, consulta: 2, reuniao: 3, prazo: 2, aniversario: 3, marcado: 2, horario: 1, evento: 2, 'tenho algo': 3, ocupado: 2, livre_agenda: 1 } },
+    termos: { agenda: 3, compromisso: 3, consulta: 2, 'reuni*': 3, prazo: 2, aniversario: 3, marcado: 2, horario: 1, evento: 2, 'tenho algo': 3, ocupado: 2, livrehorario: 4 } },
   estoque: { descricao: 'o que acabou ou está acabando em casa (estoque e lista de compras)', periodo: false,
     termos: { estoque: 3, acabou: 3, acabando: 3, faltando: 3, falta: 1, 'lista de compras': 3, comprar: 1, casa: 1, racao: 2, despensa: 3 } },
   encomendas: { descricao: 'entregas e pedidos de lojas (Correios, Shopee, Mercado Livre, Amazon) e a situação de cada um', periodo: false, atualizavel: true,
     termos: { encomenda: 3, entrega: 3, rastreio: 3, rastrear: 3, correio: 3, pedido: 2, chegou: 1, chegar: 1, shopee: 2, 'mercado livre': 2, amazon: 2, pacote: 3 } },
   precos: { descricao: 'preços acompanhados dos produtos da casa e ofertas dos mercados locais', periodo: false, atualizavel: true,
-    termos: { preco: 3, precos: 3, oferta: 3, promocao: 3, barato: 2, baratear: 2, caro: 1, custa: 2, valor_produto: 1 } },
+    termos: { preco: 3, precos: 3, oferta: 3, 'promoc*': 3, barato: 2, baratear: 2, caro: 1, custa: 2, valor_produto: 1 } },
   emails: { descricao: 'e-mails recentes e importantes da caixa de entrada', periodo: true, atualizavel: true,
     termos: { email: 3, 'e mail': 3, emails: 3, caixa: 1, mensagem: 1, respondeu: 1, inbox: 3 } },
   acompanhamentos: { descricao: 'o que o assistente está acompanhando para o dono e as novidades de cada um', periodo: false,
@@ -47,7 +47,7 @@ const CATALOGO = {
   cruzamentos: { descricao: 'conclusões que só aparecem cruzando fontes: oferta para o que está faltando, contas antes do salário maiores que o saldo, reposição que não cabe no mês, gasto acima do normal', periodo: false,
     termos: { 'vale a pena': 3, aproveitar: 3, 'da pra': 2, 'da para': 2, consigo: 2, cabe: 2, 'antes do salario': 3, aperto: 3, 'fim do mes': 1, oportunidade: 3, economizar: 1, economia: 1, 'fora do normal': 3, 'acima do normal': 3, subiu: 2 } },
   pendencias: { descricao: 'tudo o que exige atenção, já priorizado por consequência (emergência, hoje, semana)', periodo: true,
-    termos: { pendencia: 3, pendencias: 3, urgente: 3, importante: 1, prioridade: 3, atencao: 2, resolver: 2, organiza: 2, 'o que preciso': 3, 'o que devo': 3, semana: 1, hoje: 1, geral: 2, situacao: 1 } },
+    termos: { pendencia: 3, urgente: 3, importante: 1, prioridade: 3, atencao: 2, resolver: 2, 'organiz*': 2, 'o que preciso': 3, 'o que devo': 3, semana: 1, hoje: 1, geral: 2, situacao: 1 } },
 };
 const FONTES = Object.keys(CATALOGO);
 
@@ -63,15 +63,20 @@ const EXPLICAR = /^(?:e |mas )?(?:por ?que|porque|pq|como assim|me explica|expli
 // Pergunta complementar curta: "e amanhã?", "e as contas?", "e no Nubank?", "e o resto?".
 const COMPLEMENTO = /^(?:e|e quanto|e o|e a|e os|e as|e no|e na|e nos|e nas|e de|e do|e da|e pra|e para|e se|mas e|tambem|e sobre|e quanto a|compara com|e comparado)\b/;
 
-/** Pontua as fontes pelo vocabulário do catálogo (radicais com peso; não é uma regex por caminho). */
+/**
+ * Pontua as fontes pelo vocabulário do catálogo (não é uma regex por caminho). Termo comum casa a
+ * palavra inteira (com plural): "conta" não pega "contato", "casa" não pega "casamento". Termo com
+ * `*` é radical ("financ*" pega financeiro, finanças).
+ */
 function pontuar(texto) {
-  const t = ' ' + norm(texto) + ' ';
+  // "estou livre amanhã?" é agenda, não dinheiro livre
+  const t = ' ' + norm(texto).replace(/\b(?:estou|to|fico|ficar|estarei|estaria|tou) livre\b/g, 'livrehorario') + ' ';
   const pontos = {};
   for (const [nome, f] of Object.entries(CATALOGO)) {
     let p = 0;
     for (const [termo, peso] of Object.entries(f.termos)) {
-      const k = termo.replace(/_.*/, '');
-      if (k.includes(' ') ? t.includes(' ' + k + ' ') || t.includes(' ' + k) : new RegExp(`\\b${k}`).test(t)) p += peso;
+      const radical = termo.endsWith('*'), k = termo.replace(/[_*].*/, '');
+      if (k.includes(' ') ? t.includes(' ' + k + ' ') || t.includes(' ' + k) : new RegExp(radical ? `\\b${k}` : `\\b${k}(?:s|es)?\\b`).test(t)) p += peso;
     }
     if (p) pontos[nome] = p;
   }
@@ -99,12 +104,23 @@ function planejarPorRegras(pedido, { anterior = null, temAnterior = false, agora
   // Ação explícita (manda, salva, compra…) não é consulta — a menos que seja pergunta sobre ela.
   if (ACAO.test(t) && !/^(?:ja |sera que |)?(?:paguei|comprei|mandei|enviei)/.test(t)) return { ...base, tipo: 'outro', fontes: [], confianca: 0.9, motivo: 'pedido de ação' };
 
+  // Afirmação não é consulta: "gastei 50 no mercado", "paguei a luz", "tenho consulta amanhã às 10"
+  // são lançamento/registro e seguem para o interpretador de ações. Pergunta continua consulta
+  // ("já paguei a luz?", "quanto gastei?").
+  const interrogativo = /\?\s*$/.test(String(pedido)) || /\b(?:quanto|quantos|quantas|qual|quais|quando|onde|como|o que|oque|sera|sera que|se ja)\b/.test(t);
+  if (!interrogativo && (/^(?:hoje |ontem |ja )?(?:paguei|gastei|comprei|recebi|transferi|depositei|recebemos|pagamos|gastamos)\b/.test(t) ||
+      (/^(?:eu )?(?:tenho|vou|estou|to|preciso|devo)\b/.test(t) && /\d/.test(t)))) {
+    return { ...base, tipo: 'outro', fontes: [], confianca: 0.85, motivo: 'afirmação/lançamento, não pergunta' };
+  }
+
   // Pergunta complementar: herda do plano anterior e troca só o que mudou.
   if (complemento && anterior && anterior.tipo === 'consultar') {
     const novas = fortes.length ? fortes : anterior.fontes;
     const mudou = !!periodo || atualizar || fortes.some((f) => !anterior.fontes.includes(f));
     if (mudou || !EXPLICAR.test(t)) {
-      return { ...base, tipo: 'consultar', fontes: novas, periodo: periodo || anterior.periodo || null, herdado: !fortes.length, confianca: 0.85,
+      // período herdado que já passou (conversa de outro dia) não vale: "e as contas?" na quarta não responde a terça
+      const herdavel = anterior.periodo && anterior.periodo.ate && anterior.periodo.ate >= H.dia(agora) ? anterior.periodo : null;
+      return { ...base, tipo: 'consultar', fontes: novas, periodo: periodo || herdavel || null, herdado: !fortes.length, confianca: 0.85,
         motivo: [periodo ? `período agora é ${periodo.rotulo}` : null, atualizar ? 'pediu dados atualizados' : null, fortes.length && !fortes.every((f) => anterior.fontes.includes(f)) ? 'assunto novo: ' + fortes.join(', ') : null].filter(Boolean).join('; ') || 'complemento do assunto anterior' };
     }
   }
@@ -120,6 +136,10 @@ function planejarPorRegras(pedido, { anterior = null, temAnterior = false, agora
     const geral = /\b(?:geral|tudo|completo|como estou|pendencias|o que preciso|o que devo|organiza)\b/.test(t);
     const fontes = geral ? [...new Set(['pendencias', 'financas', 'cruzamentos', ...fortes])] : fortes;
     return { ...base, tipo: 'consultar', fontes, confianca: ordenadas[0][1] >= 3 ? 0.85 : 0.65, motivo: 'consulta sobre ' + fontes.join(', ') };
+  }
+  // "o que tenho amanhã?", "tem algo na sexta?": pergunta com data e sem assunto = agenda + pendências do dia
+  if (periodo && !fortes.length && pergunta && /\b(?:tenho|tem|ha|preciso|devo|vou ter|rola)\b/.test(t)) {
+    return { ...base, tipo: 'consultar', fontes: ['agenda', 'pendencias'], confianca: 0.7, motivo: `o que há em ${periodo.rotulo}` };
   }
   if (analise && /\b(?:geral|tudo|situacao|como estou|onde estou|meu dia|minha semana)\b/.test(t)) {
     return { ...base, tipo: 'consultar', fontes: ['pendencias', 'financas', 'agenda', 'estoque', 'encomendas', 'cruzamentos'], confianca: 0.7, motivo: 'panorama geral' };
@@ -152,7 +172,7 @@ function validarPlanoIa(texto, { agora = Date.now(), anterior = null } = {}) {
   const fontes = [...new Set((Array.isArray(j.fontes) ? j.fontes : []).map(String).filter((x) => FONTES.includes(x)))];
   if (j.tipo === 'consultar' && !fontes.length) return null;
   const periodo = j.periodo ? H.periodoDoTexto(String(j.periodo), agora) : null;
-  return { tipo: j.tipo, fontes: j.tipo === 'consultar' ? fontes : [], periodo: periodo || (j.tipo === 'consultar' && anterior && anterior.periodo) || null, atualizar: !!j.atualizar,
+  return { tipo: j.tipo, fontes: j.tipo === 'consultar' ? fontes : [], periodo: periodo || (j.tipo === 'consultar' && anterior && anterior.periodo && anterior.periodo.ate >= H.dia(agora) && anterior.periodo) || null, atualizar: !!j.atualizar,
     via: 'ia', confianca: 0.8, motivo: String(j.motivo || '').slice(0, 200), herdado: !!(anterior && anterior.fontes && fontes.every((x) => anterior.fontes.includes(x))) };
 }
 
@@ -179,8 +199,8 @@ async function planejar(pedido, { anterior = null, temAnterior = false, agora = 
     if (!v) return { ...r, motivo: r.motivo + ' (IA sem plano válido)' };
     if (!v.periodo && r.periodo) v.periodo = r.periodo;
     if (r.atualizar) v.atualizar = true;
-    // explicar depende da conversa do momento: não vira vocabulário
-    if (vocabulario && typeof vocabulario.gravar === 'function' && v.tipo !== 'explicar') vocabulario.gravar(chave, { tipo: v.tipo, fontes: v.fontes, motivo: v.motivo });
+    // explicar e plano herdado da conversa do momento ("e no Nubank?" depois de e-mails) não viram vocabulário
+    if (vocabulario && typeof vocabulario.gravar === 'function' && v.tipo !== 'explicar' && !(anterior && COMPLEMENTO.test(norm(pedido)))) vocabulario.gravar(chave, { tipo: v.tipo, fontes: v.fontes, motivo: v.motivo });
     return v;
   } catch (e) {
     return { ...r, motivo: r.motivo + ' (IA do planejador falhou: ' + String(e && e.message || e).slice(0, 60) + ')' };

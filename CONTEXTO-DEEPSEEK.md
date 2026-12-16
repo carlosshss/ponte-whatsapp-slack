@@ -594,6 +594,12 @@ Limitações que continuam:
   memória do painel e valem em todas as análises e explicações do balcão. O planejador guarda o
   vocabulário do dono (`estado.assistenteVocabulario`): frase ambígua que a IA já resolveu não volta
   à IA.
+- **R26 (auditoria da R25)**: afirmação ("gastei 50 no mercado", "paguei a luz") não é consulta; os
+  termos do planejador casam a palavra inteira (radical só com `*`); um período herdado que já acabou
+  não vale; o acompanhamento de preço compara a mesma embalagem; o risco de caixa conta as reservas
+  livres e ignora saldo lido há mais de 48 h; as contas de um período que atravessa o mês leem os dois
+  meses; planejar e explicar contam no teto por canal. Detalhes em `tarefas/T-0255.md`; matriz de
+  frases em `teste-r26-matriz.js`.
 
 Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`.
 Fora do Termux, rode a suíte com `TZ=America/Sao_Paulo` (os testes antigos da proatividade usam o

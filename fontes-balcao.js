@@ -59,7 +59,7 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
       let releitura = null;
       if (atualizar && typeof lerBanco === 'function') {
         const antes = estado.banco && estado.banco.saldos && estado.banco.saldos.em;
-        try { await comPrazo(lerBanco(), 45000, 'o banco não respondeu em 45 s'); releitura = estado.banco && estado.banco.saldos && estado.banco.saldos.em !== antes ? 'saldo relido agora' : 'releitura pedida; o banco não trouxe saldo novo (fora da janela de leitura das 8h às 22h ou sem mudança)'; }
+        try { await comPrazo(lerBanco(), 45000, 'o banco não respondeu em 45 s'); releitura = estado.banco && estado.banco.saldos && estado.banco.saldos.em !== antes ? 'saldo relido agora' : 'releitura pedida; o banco não trouxe saldo novo (leitor do banco desligado, fora da janela das 8h às 22h ou sem mudança)'; }
         catch (e) { releitura = 'não consegui reler o banco agora: ' + e.message; log('! balcão: releitura do banco: ' + e.message); }
       }
       const s = situacao();
@@ -72,10 +72,20 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
     contas: async ({ periodo = null } = {}) => {
       const c = contas();
       if (!c || !c.doPainel) return null;
-      const p = c.doPainel(periodo ? new Date(H.inicioDoDia(periodo.de) + 12 * 3600000) : new Date(agora()));
+      const doMes = (d) => c.doPainel(new Date(H.inicioDoDia(d) + 12 * 3600000));
+      const p = periodo ? doMes(periodo.de) : c.doPainel(new Date(agora()));
       if (!p || !periodo || periodo.tipo === 'mes') return p;
+      // período que atravessa a virada do mês ("próximos 15 dias" no dia 20) lê os meses seguintes
+      // também: antes os vencimentos do mês seguinte sumiam sem aviso
+      let aPagar = [...(p.aPagar || [])], aReceber = [...(p.aReceber || [])];
+      const meses = [];
+      for (let m = H.somarMeses(periodo.de.slice(0, 7), 1); m <= periodo.ate.slice(0, 7) && meses.length < 3; m = H.somarMeses(m, 1)) meses.push(m);
+      for (const m of meses) {
+        try { const q = doMes(`${m}-01`); if (q) { aPagar = aPagar.concat(q.aPagar || []); aReceber = aReceber.concat(q.aReceber || []); } }
+        catch (e) { log('! balcão: contas de ' + m + ': ' + e.message); }
+      }
       const dentro = (x) => x && typeof x.data === 'string' && x.data >= periodo.de && x.data <= periodo.ate;
-      return { ...p, aPagar: (p.aPagar || []).filter(dentro), aReceber: (p.aReceber || []).filter(dentro), filtro: `vencimentos de ${periodo.rotulo} (${periodo.de} a ${periodo.ate})` };
+      return { ...p, aPagar: aPagar.filter(dentro), aReceber: aReceber.filter(dentro), filtro: `vencimentos de ${periodo.rotulo} (${periodo.de} a ${periodo.ate})${meses.length ? '; inclui ' + meses.join(', ') : ''}` };
     },
     agenda: async ({ periodo = null } = {}) => {
       const itens = estado.compromissos && estado.compromissos.itens;

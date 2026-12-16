@@ -30,7 +30,9 @@ function precoNaCasa(ref, { precosEstoque = null, ofertasCasa = null } = {}) {
     if (!Number.isFinite(Number(o.preco)) || !AP.itemDoEstoque(alvo, [{ nome: o.produto }])) continue;
     // todas as palavras do alvo precisam aparecer na oferta (café ≠ café com leite em pó? aceita; "arroz" não casa com "farinha")
     const pa = AP.norm(o.produto);
-    if (!alvo.split(' ').filter((w) => w.length > 2).every((w) => pa.includes(w.slice(0, Math.max(3, w.length - 1))))) continue;
+    // palavra por palavra, com folga só de flexão: "cafe" casa "café"/"cafés", não "cafeteira"
+    const pw = pa.split(' ');
+    if (!alvo.split(' ').filter((w) => w.length > 2).every((w) => pw.some((x) => x.startsWith(w.slice(0, Math.max(3, w.length - 1))) && x.length - w.length <= 2))) continue;
     achados.push({ preco: Number(o.preco), loja: o.loja, produto: o.produto, validade: o.validade || null, unitario: o.unitario || null, un: o.un || null });
   }
   achados.sort((a, b) => a.preco - b.preco);
@@ -75,7 +77,8 @@ function registrarVerificadores({ proatividade, estado, google = () => null, pre
     const agora = Object.fromEntries(es.map((e) => { const k = e.pedido + '|' + e.registro; return [k, e.envio || e.situacaoLoja || (e.situacao !== 'anotado' ? e.situacao : null) || (base && base[k]) || '?']; }));
     a.dados = { ...(a.dados || {}), lojas: agora };
     if (!base) return null;
-    const mud = Object.entries(agora).filter(([k, v]) => base[k] !== v);
+    // pedido que ainda não estava na base, ou sem situação conhecida ('?'), só entra na base: não é mudança
+    const mud = Object.entries(agora).filter(([k, v]) => k in base && v !== '?' && base[k] !== v);
     if (!mud.length) return null;
     const [k, v] = mud[0], e = es.find((x) => x.pedido + '|' + x.registro === k);
     return { mudou: true, relevante: true, chaveNovidade: 'l' + k + v, resumo: `pedido ${e.pedido} da ${NOME_LOJA[e.loja] || e.loja}: ${SITUACAO_ENVIO[v] || v}${e.prazo ? ` (previsão ${String(e.prazo).slice(8, 10)}/${String(e.prazo).slice(5, 7)})` : ''}${mud.length > 1 ? `; mais ${mud.length - 1} pedido(s) mudaram` : ''}` };
@@ -102,9 +105,25 @@ function registrarVerificadores({ proatividade, estado, google = () => null, pre
         if (a.dados && a.dados.viu) return { mudou: false, resumo: 'nenhuma oferta vigente agora' };
         return semFonte('o produto não aparece na lista de preços nem nas ofertas vigentes dos mercados');
       }
-      const m = achados[0];
+      // mesma embalagem sempre: a referência é o primeiro produto visto; outro produto só entra se
+      // tiver preço por unidade na mesma unidade (convertido para a embalagem de referência). Oferta
+      // de 250 g não é "queda de preço" do pacote de 1 kg.
+      const chaveP = (x) => AP.norm(x.produto || '');
+      const ref0 = a.dados && a.dados.produtoRef;
+      let m = achados[0], valor = m.preco;
+      if (ref0) {
+        const comp = achados.map((x) => {
+          if (chaveP(x) === ref0.produto) return { x, v: x.preco };
+          if (ref0.unitario && ref0.un && x.unitario && x.un === ref0.un) return { x, v: Math.round(x.unitario * (ref0.preco / ref0.unitario) * 100) / 100 };
+          return null;
+        }).filter(Boolean).sort((p, q) => p.v - q.v);
+        if (!comp.length) return { mudou: false, resumo: `só há outras embalagens agora (${m.produto} a ${brl(m.preco)} em ${m.loja})` };
+        m = comp[0].x; valor = comp[0].v;
+      } else {
+        a.dados = { ...(a.dados || {}), produtoRef: { produto: chaveP(m), preco: m.preco, unitario: m.unitario || null, un: m.un || null } };
+      }
       a.dados = { ...(a.dados || {}), viu: true, loja: m.loja };
-      return { valor: m.preco, mudou: false, loja: m.loja === 'Amazon (lista de preços)' && achados.length === 1 ? null : m.loja + (m.validade ? ` (oferta até ${String(m.validade).slice(8, 10)}/${String(m.validade).slice(5, 7)})` : '') };
+      return { valor, mudou: false, loja: m.loja === 'Amazon (lista de preços)' && achados.length === 1 ? null : m.loja + (m.validade ? ` (oferta até ${String(m.validade).slice(8, 10)}/${String(m.validade).slice(5, 7)})` : '') };
     } });
   proatividade.registrarVerificador({ nome: 'encomendas', tipo: 'encomenda', intervaloMin: 120, palavras: ['encomenda', 'entrega', 'correio', 'rastreio', 'chegar'],
     verificar: async (a) => {

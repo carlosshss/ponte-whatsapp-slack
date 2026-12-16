@@ -30,18 +30,36 @@ function cruzar({ financas = null, estoque = [], precos = [], ofertas = [], gast
     if (o.validade && o.validade < hoje) continue;
     for (const nome of o.itens || []) if (!melhorPorItem[nome] || o.preco < melhorPorItem[nome].preco) melhorPorItem[nome] = o;
   }
+  const ops = [];
   for (const i of baixos) {
     const o = melhorPorItem[i.nome];
     if (!o) continue;
     const ref = (precos || []).find((p) => norm(p.nome) === norm(i.nome) && Number.isFinite(Number(p.preco)) && p.preco != null);
-    const economia = ref && ref.preco > o.preco ? ref.preco - o.preco : 0;
-    out.push({ tipo: 'oportunidade', titulo: `${i.nome} ${i.estado === 'acabou' ? 'acabou' : 'está acabando'} e está em oferta no ${o.loja} por ${brl(o.preco)}${o.validade ? ` até ${H.diaBR(o.validade)}` : ''}`,
-      porque: `estoque × ofertas dos mercados${economia ? `; ${brl(economia)} abaixo do preço acompanhado (${brl(ref.preco)})` : ''}`, fontes: ['estoque', 'precos'], valor: o.preco, prazo: o.validade || null });
+    // economia só entre embalagens comparáveis: 250 g a R$ 12 não é "mais barato" que 1 kg a R$ 25.
+    // Com preço por unidade dos dois lados (mesma unidade), compara o unitário; sem isso, não afirma economia.
+    const mesmoProduto = ref && norm(o.produto) === norm(ref.nome);
+    const porUnidade = ref && !mesmoProduto && Number.isFinite(Number(ref.unitario)) && Number.isFinite(Number(o.unitario)) && ref.un && ref.un === o.un;
+    const economia = mesmoProduto ? Math.max(0, ref.preco - o.preco) : porUnidade && ref.unitario > o.unitario ? ref.unitario - o.unitario : 0;
+    const unidade = Number.isFinite(Number(o.unitario)) && o.un ? ` (${brl(o.unitario)}/${o.un})` : '';
+    ops.push({ tipo: 'oportunidade', item: i.nome, loja: o.loja, titulo: `${i.nome} ${i.estado === 'acabou' ? 'acabou' : 'está acabando'} e está em oferta no ${o.loja} por ${brl(o.preco)}${unidade}${o.validade ? ` até ${H.diaBR(o.validade)}` : ''}`,
+      porque: `estoque × ofertas dos mercados${!economia ? '' : mesmoProduto ? `; ${brl(economia)} abaixo do preço acompanhado (${brl(ref.preco)})` : `; ${brl(economia)}/${o.un} abaixo do preço acompanhado (${brl(ref.unitario)}/${o.un})`}`, fontes: ['estoque', 'precos'], valor: o.preco, prazo: o.validade || null });
   }
+  // muitas ofertas viram UM item (com a lista inteira): sete linhas de "oportunidade" afogavam as pendências de verdade
+  if (ops.length > 3) {
+    const lojas = [...new Set(ops.map((o) => o.loja))];
+    const prazo = ops.map((o) => o.prazo).filter(Boolean).sort()[0] || null;
+    out.push({ tipo: 'oportunidade', titulo: `${ops.length} itens que estão faltando em casa estão em oferta (${lojas.join(', ')})${prazo ? `; a primeira oferta acaba ${H.diaBR(prazo)}` : ''}`,
+      porque: 'estoque × ofertas dos mercados: ' + ops.map((o) => o.titulo).join('; '), fontes: ['estoque', 'precos'], prazo, itens: ops.map(({ tipo, ...o }) => o) });
+  } else out.push(...ops.map(({ item, loja, ...o }) => o));
 
   const fin = financas && financas.status !== 'indisponivel' ? financas : null;
   const livre = fin && fin.livre && fin.livre.status === 'ok' ? fin.livre.valor : null;
+  // dinheiro que cobre as contas = conta + reservas livres (o mesmo critério do "livre" do painel);
+  // só a conta deixava quem tem reserva grande recebendo "precisa da sua atenção" à toa
   const emConta = fin && fin.disponivel && fin.disponivel.status === 'ok' ? fin.disponivel.emConta : null;
+  const reservasLivres = fin && fin.disponivel && Number.isFinite(Number(fin.disponivel.reservasLivres)) ? Number(fin.disponivel.reservasLivres) : 0;
+  const lidoEm = fin && fin.atualizacao && fin.atualizacao.saldo && fin.atualizacao.saldo.em ? H.instante(fin.atualizacao.saldo.em) : null;
+  const horasDaLeitura = Number.isFinite(lidoEm) ? (agora - lidoEm) / 3600000 : null;
 
   // 2) reposição estimada × o que sobra no mês
   if (livre != null && baixos.length) {
@@ -58,7 +76,9 @@ function cruzar({ financas = null, estoque = [], precos = [], ofertas = [], gast
   }
 
   // 3) contas que vencem ANTES da próxima entrada × dinheiro em conta hoje
-  if (fin && emConta != null) {
+  // saldo lido há mais de 2 dias não sustenta um alerta de emergência (pode já ter entrado dinheiro)
+  if (fin && emConta != null && !(horasDaLeitura != null && horasDaLeitura > 48)) {
+    const cobre = emConta + reservasLivres;
     const entradas = ((fin.previsoes && fin.previsoes.aReceberEsteMes) || []).filter((e) => e.data >= hoje).sort((a, b) => (a.data < b.data ? -1 : 1));
     const proxima = entradas[0] || null;
     const ate = proxima ? proxima.data : H.ultimoDiaDoMes(H.mes(agora));
@@ -67,11 +87,11 @@ function cruzar({ financas = null, estoque = [], precos = [], ofertas = [], gast
       ...(fin.faturas || []).filter((f) => (f.estado === 'fechada' || f.estado === 'vencida') && f.vence && f.vence < ate).map((f) => ({ nome: 'fatura ' + f.cartao, valor: f.valor, vence: f.vence })),
     ];
     const soma = antes.reduce((s, c) => s + cent(c.valor), 0) / 100;
-    if (antes.length && soma > emConta) {
+    if (antes.length && soma > cobre) {
       const primeiro = antes.map((c) => c.vence).sort()[0];
-      out.push({ tipo: 'risco_caixa', titulo: `Até ${proxima ? H.diaBR(proxima.data) + ` (${proxima.nome})` : 'o fim do mês'} vencem ${brl(soma)} e há ${brl(emConta)} em conta`,
-        porque: `contas e faturas × saldo × próxima entrada: faltam ${brl(soma - emConta)}; a primeira vence ${H.diaBR(primeiro)} (${antes.map((c) => c.nome).join(', ')})`,
-        fontes: ['financas', 'contas'], valor: soma - emConta, prazo: primeiro });
+      out.push({ tipo: 'risco_caixa', titulo: `Até ${proxima ? H.diaBR(proxima.data) + ` (${proxima.nome})` : 'o fim do mês'} vencem ${brl(soma)} e há ${brl(cobre)} em conta${reservasLivres ? ' e reservas livres' : ''}`,
+        porque: `contas e faturas × saldo × próxima entrada: faltam ${brl(soma - cobre)}; a primeira vence ${H.diaBR(primeiro)} (${antes.map((c) => c.nome).join(', ')})${horasDaLeitura != null && horasDaLeitura > 12 ? `; saldo lido há ${Math.round(horasDaLeitura)} h` : ''}`,
+        fontes: ['financas', 'contas'], valor: soma - cobre, prazo: primeiro });
     }
   }
 

@@ -23,6 +23,8 @@ const HORA = 3600000, DIA = 24 * HORA;
 // R25: a análise vigente guarda os dados que a sustentaram INTEIROS (antes 2500 caracteres e 1800 na
 // leitura: o "por quê?" seguinte perdia justamente os itens do fim). Teto só contra abuso.
 const LIMITE_ANALISE = 24000;
+/** Análise guardada acima do limite perde o fim, mas com aviso explícito (o "por quê?" lê isto). */
+const guardavel = (resumo) => { const t = String(resumo || ''); return t.length <= LIMITE_ANALISE ? t : t.slice(0, LIMITE_ANALISE - 120) + `\n[análise guardada cortada: ${t.length - LIMITE_ANALISE + 120} caracteres do fim não couberam; para o detalhe, peça a consulta de novo]`; };
 const FUSO = -3 * HORA; // America/Sao_Paulo (sem horário de verão desde 2019)
 /** Dia do calendário em São Paulo — nunca desloca com UTC. */
 const diaSP = (em) => new Date(em + FUSO).toISOString().slice(0, 10);
@@ -233,7 +235,7 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
         const c = meu();
         const r = redigir(resposta);
         if (!r) return;
-        conversas.set(canalId, { ...c, analise: { em: agora(), resumo: String(resumo || '').slice(0, LIMITE_ANALISE), resposta: r, conclusoes: (conclusoes || []).slice(0, 8).map((x) => String(x).slice(0, 200)), seguimentos: [],
+        conversas.set(canalId, { ...c, analise: { em: agora(), resumo: guardavel(resumo), resposta: r, conclusoes: (conclusoes || []).slice(0, 8).map((x) => String(x).slice(0, 200)), seguimentos: [],
           // R25b: o plano que gerou esta análise (fontes, período) — a pergunta complementar herda dele
           plano: plano && plano.tipo ? { tipo: plano.tipo, fontes: (plano.fontes || []).map(String).slice(0, 12), periodo: plano.periodo || null, via: plano.via || null } : null } });
         persistir();
