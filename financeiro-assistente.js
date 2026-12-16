@@ -49,8 +49,9 @@ function estadosDasFaturas(cartoes, hoje) {
     }
     const parcelasDoCiclo = ((cartoes && cartoes.parcelas) || []).filter((p) => p.cartao === c.nome);
     if (c.aVista || parcelasDoCiclo.length) {
-      out.push({ cartao: c.nome, estado: 'aberta', valor: c.aVista || 0, parcelasNoCiclo: reais(somaC(parcelasDoCiclo)), fecha: c.fecha || null, vence: c.vence || null,
-        conferencia: c.conferencia && !c.conferencia.bate ? { diferenca: c.conferencia.diferenca, nota: 'diferença entre o que o banco mostra e as compras listadas; não é gasto a mais' } : undefined });
+      out.push({ cartao: c.nome, estado: 'aberta', valor: c.aVista || 0, parcelasNoCiclo: reais(somaC(parcelasDoCiclo)), totalDoCiclo: reais(centavos(c.aVista || 0) + somaC(parcelasDoCiclo)), fecha: c.fecha || null, vence: c.vence || null,
+        // R29: o total é o do banco; a lista de compras é parcial e NÃO se soma a ele (800 com 300 listados = 800)
+        conferencia: c.conferencia && !c.conferencia.bate ? { totalDoBanco: c.conferencia.faturaAberta, comprasListadas: c.conferencia.somaCompras, diferenca: c.conferencia.diferenca, nota: 'o total da fatura é o do banco; as compras listadas são só parte do detalhe. Não some as duas coisas e não trate a diferença como gasto a mais nem como fraude' } : undefined });
     }
     for (const p of parcelasDoCiclo.filter((x) => x.faltam > 1)) {
       out.push({ cartao: c.nome, estado: 'futura', valor: p.valor, descricao: p.nome, parcela: `${p.numero + 1}/${p.total} em diante`, restante: reais(centavos(p.resta) - centavos(p.valor)), termina: p.fim || null, contaNoCompromisso: false });
@@ -67,7 +68,8 @@ function estadosDasFaturas(cartoes, hoje) {
 function indisponivel(base, motivo) {
   const fora = { status: 'indisponivel', motivo };
   return { ...base, status: 'indisponivel', motivo, atualizacao: null, disponivel: fora, compromissos: fora, livre: fora, faturas: [], atrasadas: [],
-    previsoes: { aReceberEsteMes: [], totalAReceber: null, proximoMes: fora }, mes: fora, alertas: ['finanças fora do ar: ' + motivo] };
+    previsoes: { aReceberEsteMes: [], totalAReceber: null, proximoMes: fora }, mes: fora, alertas: ['finanças fora do ar: ' + motivo],
+    metricas: Object.fromEntries(Object.keys(DEFINICOES).map((k) => [k, { status: 'indisponivel', valor: null, motivo, definicao: DEFINICOES[k] }])) };
 }
 
 /**
@@ -132,7 +134,55 @@ function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
   if (compromissos.conferencia && !compromissos.conferencia.confere) alertas.push(`os itens do compromisso diferem do total em ${brl(compromissos.conferencia.diferenca)} (conferir no painel)`);
   if (atualizacao && atualizacao.falhas.length) alertas.push('última leitura falhou — ' + atualizacao.falhas.join('; '));
 
-  return { ...base, status: v ? 'ok' : 'parcial', atualizacao, disponivel, compromissos, livre, faturas, atrasadas, previsoes, mes, alertas };
+  if (!v) alertas.push('sem saldo do banco verificado: lançamentos do controle (entradas/despesas) NÃO substituem o saldo em conta');
+  const saida = { ...base, status: v ? 'ok' : 'parcial', atualizacao, disponivel, compromissos, livre, faturas, atrasadas, previsoes, mes: v ? mes : { ...mes, nota: mes.nota + '; sem saldo lido, não use estes números como saldo' }, alertas };
+  saida.metricas = metricas(saida, { painel: p, livreDoPainel: v });
+  return saida;
+}
+
+/**
+ * R29 — Dicionário ÚNICO das métricas financeiras. Painel e WhatsApp leem o mesmo número para a
+ * mesma métrica, período e leitura (snapshot): cada uma vem dos cálculos do contas.js (livre,
+ * doPainel, projecao) já feitos acima — nada é somado de novo aqui com outra regra. Métrica sem
+ * fonte é 'indisponivel' com o motivo, nunca 0.
+ */
+const DEFINICOES = {
+  saldo_conta_corrente: 'dinheiro nas contas correntes, lido do banco (não inclui reservas nem limite)',
+  reservas: 'guardado/investido no banco; não é dinheiro livre',
+  reservas_livres: 'parte das reservas que sobra depois da fatura do cartão do mesmo banco',
+  limite_credito: 'limite do cartão ou cheque especial; nunca é saldo livre',
+  compromissos_do_mes: 'contas em aberto do mês + prestação da casa + faturas e parcelas do ciclo, já descontadas as cobertas pelas reservas',
+  saldo_livre: 'saldo em conta + reservas livres − compromissos do mês (o que ainda vai entrar NÃO conta)',
+  fatura_atual: 'faturas abertas (total informado pelo banco) + parcelas do ciclo; a lista de compras é só detalhe',
+  faturas_fechadas_a_pagar: 'faturas já fechadas que faltam pagar (inclui vencidas)',
+  proxima_fatura: 'faturas previstas para o mês que vem (parcelas que continuam + compras do ciclo atual)',
+  parcelas_futuras: 'o que ainda falta pagar de compras parceladas depois do ciclo atual',
+  contas_previstas: 'contas do mês ainda não pagas (lançadas ou recorrentes previstas)',
+  a_receber_no_mes: 'entradas previstas para o mês (não entram no saldo livre)',
+};
+function metricas(s, { painel = null, livreDoPainel = null } = {}) {
+  const snap = s.atualizacao && s.atualizacao.saldo && s.atualizacao.saldo.em ? s.atualizacao.saldo.em : null;
+  const ok = (valor, fonte) => ({ status: 'ok', valor: reais(centavos(valor)), fonte, snapshot: snap });
+  const fora = (motivo) => ({ status: 'indisponivel', valor: null, motivo });
+  const v = livreDoPainel, k = painel && painel.cartoes;
+  const semSaldo = 'saldo do banco não lido' + (s.disponivel && s.disponivel.motivo ? ` (${s.disponivel.motivo})` : '');
+  const somaFat = (estados) => reais((s.faturas || []).filter((f) => estados.includes(f.estado)).reduce((a, f) => a + centavos(f.valor) + (f.estado === 'aberta' ? centavos(f.parcelasNoCiclo || 0) : 0), 0));
+  const m = {
+    saldo_conta_corrente: v ? ok(v.conta, 'contas.livre().conta') : fora(semSaldo),
+    reservas: v ? ok(v.guardado, 'contas.livre().guardado') : fora(semSaldo),
+    reservas_livres: v ? ok(v.composicao.saldo.guardadoLivre, 'contas.livre().composicao.saldo.guardadoLivre') : fora(semSaldo),
+    limite_credito: fora('o banco não informa limite para a ponte'),
+    compromissos_do_mes: v ? ok(v.composicao.compromisso.total, 'contas.livre().composicao.compromisso.total') : fora('sem saldo lido, o painel não fecha o compromisso'),
+    saldo_livre: v ? ok(v.livre, 'contas.livre().livre') : fora(semSaldo),
+    fatura_atual: k ? ok(somaFat(['aberta']), 'cartões lidos do banco (aVista + parcelas do ciclo)') : fora('faturas do cartão ainda não lidas'),
+    faturas_fechadas_a_pagar: k ? ok(somaFat(['fechada', 'vencida']), 'cartões lidos do banco (fechada.falta)') : fora('faturas do cartão ainda não lidas'),
+    proxima_fatura: s.previsoes && s.previsoes.proximoMes && s.previsoes.proximoMes.faturas != null ? ok(s.previsoes.proximoMes.faturas, 'contas.projecao().totais.cartoes') : fora('sem projeção do próximo mês (falta saldo lido)'),
+    parcelas_futuras: k ? ok((s.faturas || []).filter((f) => f.estado === 'futura').reduce((a, f) => a + (Number(f.restante) || 0), 0), 'parcelas lidas do banco') : fora('faturas do cartão ainda não lidas'),
+    contas_previstas: painel ? ok((s.compromissos && s.compromissos.contasEmAberto ? s.compromissos.contasEmAberto : (painel.aPagar || []).filter((x) => x.data.slice(0, 7) === painel.mes)).reduce((a, x) => a + (Number(x.valor) || 0), 0), 'contas.doPainel().aPagar do mês') : fora('painel de contas sem dados'),
+    a_receber_no_mes: painel ? ok((painel.aReceber || []).reduce((a, x) => a + (Number(x.valor) || 0), 0), 'contas.doPainel().aReceber') : fora('painel de contas sem dados'),
+  };
+  for (const [k2, x] of Object.entries(m)) x.definicao = DEFINICOES[k2];
+  return m;
 }
 
 /**
@@ -187,4 +237,4 @@ function textoCurto(s) {
   return `Sobram *${brl(s.livre.valor)}* depois das contas e faturas deste mês${at}. Em conta: ${brl(s.disponivel.emConta)}; compromissos: ${brl(s.compromissos.total)}.`;
 }
 
-module.exports = { situacaoFinanceira, projecaoDoPeriodo, indisponivel, estadosDasFaturas, textoCurto, hojeSP, quando, brl };
+module.exports = { situacaoFinanceira, projecaoDoPeriodo, metricas, DEFINICOES, indisponivel, estadosDasFaturas, textoCurto, hojeSP, quando, brl };

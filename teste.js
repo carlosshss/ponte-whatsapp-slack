@@ -9136,3 +9136,4 @@ require('./teste-r25-personalizacao');
 require('./teste-r26-matriz');
 require('./teste-r27-regressoes');
 require('./teste-r28-memoria');
+require('./teste-r29-financas');

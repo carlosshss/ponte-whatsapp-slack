@@ -28,6 +28,9 @@ function gastosDoPeriodo(gastos, periodo, agora = Date.now()) {
   const dias = H.diasEntre(p.de, p.ate) + 1;
   const ant = { de: H.somarDias(p.de, -dias), ate: H.somarDias(p.de, -1) };
   const no = (g, q) => g && typeof g.dia === 'string' && g.dia >= q.de && g.dia <= q.ate;
+  // R29: lançamento importado duas vezes (mesmo pluggyId, ou mesmo id) conta uma vez
+  const unicos = (l) => { const vistos = new Set(); return (l || []).filter((g) => { const k = g && (g.pluggyId ? 'p' + g.pluggyId : g.id != null ? 'i' + g.id : null); if (!k) return true; if (vistos.has(k)) return false; vistos.add(k); return true; }); };
+  gastos = unicos(gastos);
   const itens = (gastos || []).filter((g) => no(g, p));
   const porCategoria = {}, antes = {};
   for (const g of itens) porCategoria[g.cat || 'outros'] = (porCategoria[g.cat || 'outros'] || 0) + cent(g.valor);

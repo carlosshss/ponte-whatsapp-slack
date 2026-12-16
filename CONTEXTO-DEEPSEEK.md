@@ -614,7 +614,11 @@ Limitações que continuam:
   `conversa.referencia()` resolve "a segunda", "o último", "item 13" e "essa" antes da IA, e o prompt
   leva a "REFERÊNCIA RESOLVIDA". Resposta não entregue fica em `falhas` (a IA é avisada de que o dono
   não a viu). Resposta da ponte guardada até 8.000 caracteres. Ver `tarefas/T-0263.md`.
+- **R29 (finanças canônicas)**: `situacaoFinanceira().metricas` é o dicionário único (saldo em conta,
+  reservas, livre, compromissos, fatura atual, fechadas, próxima fatura, parcelas futuras, contas
+  previstas, a receber), cada uma com definição, fonte no contas.js e snapshot; o balcão responde com
+  ele. A fatura vale o total do banco (compras listadas são detalhe). Ver `tarefas/T-0264.md`.
 
-Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`, `teste-r26-matriz.js`, `teste-r27-regressoes.js`, `teste-r28-memoria.js`.
+Testes: `teste-r25-correcoes.js`, `teste-r25-planejador.js`, `teste-r25-contratos.js`, `teste-r25-personalizacao.js`, `teste-r26-matriz.js`, `teste-r27-regressoes.js`, `teste-r28-memoria.js`, `teste-r29-financas.js`.
 Fora do Termux, rode a suíte com `TZ=America/Sao_Paulo` (os testes antigos da proatividade usam o
 horário local).
