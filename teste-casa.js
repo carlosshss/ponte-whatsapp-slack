@@ -719,3 +719,96 @@ test('Casa R18: item sem consumo ou sem ETA continua na lista com estimativa ind
   assert.equal(prev[0].motivo, 'sem_historico');
   assert.ok(prev[0].sugerido >= 1, 'zerado sem histórico recebe sugestão mesmo assim');
 });
+
+test('Casa R19: mediana correta, janela real, evento idempotente e estorno uma única vez', () => {
+  const PH = require('./precos-historico');
+  assert.equal(PH.mediana([10, 20, 30, 40]).mediana, 25, 'par: média dos dois do meio');
+  assert.equal(PH.mediana([10, 20, 30]).mediana, 20);
+  assert.equal(PH.mediana([40, 10, 30, 20]).amostra, 4);
+  const dia = 86400000, agora = Date.now();
+  const evento = PH.eventoDePreco({ produto: 'Café 500 g', variante: 'Original', qtdLiquida: 500, unidade: 'g', loja: 'amazon',
+    preco: 1200, tipo: 'pago', em: agora - 3 * dia, origem: 'recebimento', pedido: 'reg1', item: 'cafe',
+    custos: { subtotal: 1100, frete: 150, cupom: 50 } });
+  assert.equal(evento.precoUnitario, 2.4, 'custo unitário pela quantidade líquida (1200/500 g)');
+  assert.equal(evento.custos.frete, 150, 'frete identificável');
+  assert.equal(evento.custos.cupom, 50, 'cupom identificável');
+  let h = PH.registrar([], evento);
+  h = PH.registrar(h, evento);
+  assert.equal(h.length, 1, 'evento repetido não duplica');
+  const antigo = PH.eventoDePreco({ produto: 'cafe', qtdLiquida: 1, unidade: 'un', loja: 'amazon', preco: 900, tipo: 'pago', em: agora - 40 * dia, pedido: 'p0', item: 'cafe' });
+  h = PH.registrar(h, antigo);
+  assert.equal(PH.janela(h, 30, agora).length, 1, 'janela real de 30 dias: evento de 40 dias fica de fora');
+  assert.equal(PH.janela(h, 90, agora).length, 2);
+  assert.equal(PH.referencia(h, { dias: 90, agora }).amostra, 2);
+  const e1 = PH.estornar(h, evento.id, agora);
+  const e2 = PH.estornar(e1, evento.id, agora);
+  assert.equal(e2.filter((x) => x.estornoDe === evento.id).length, 1, 'estorno ajusta uma única vez');
+});
+
+test('Casa R19: pedido repetido não aumenta a economia e o preço pago compara à referência', () => {
+  const { avaliarCompra, resumo, estornar } = require('./compras-economia');
+  const { idExterno } = require('./compras-normalizacao');
+  const agora = Date.now(), dia = 86400000;
+  const url = 'https://www.amazon.com.br/dp/B012345678';
+  const id = idExterno(url);
+  const historico = [2000, 1000, 3000, 4000].map((p, n) => ({ chave: 'amazon:' + id.id, preco: p, em: agora - (10 + n * 2) * dia }));
+  const itens = [ { nome: 'cafe', qtd: 2, oferta: { loja: 'amazon', url, preco: 1500 } } ];
+  const eventos = avaliarCompra(itens, 'amazon', historico, agora, 'reg9');
+  assert.equal(eventos.length, 1);
+  assert.equal(eventos[0].usual, 2500, 'mediana par de 1000/2000/3000/4000 = 2500');
+  assert.equal(eventos[0].economia, 2000, '(2500 - 1500) × 2');
+  const estado = [...eventos, ...avaliarCompra(itens, 'amazon', historico, agora, 'reg9')];
+  const r = resumo(estado, 0, agora);
+  assert.equal(r.total, 2000, 'pedido repetido não aumenta a economia');
+  assert.equal(r.quantidade, 1);
+  const comEstorno = estornar(r.eventos, r.eventos[0].id, agora);
+  assert.equal(resumo(comEstorno, 0, agora).total, 0, 'estorno zera o total uma única vez');
+  assert.equal(resumo(estornar(comEstorno, r.eventos[0].id, agora), 0, agora).total, 0, 'estorno repetido não muda o total');
+});
+
+test('Casa R20: 31/02 é inválido e lote vencido não apaga o lote válido', () => {
+  const L = require('./lotes');
+  assert.equal(L.dataValida('2026-02-31'), false, '31/02 é data impossível');
+  assert.equal(L.dataValida('2026-02-28'), true);
+  assert.equal(L.dataValida('2026-13-01'), false);
+  const agora = Date.now();
+  const X = { estoque: { cafe: { qtd: 5 } } };
+  assert.equal(L.adicionarLote(X, 'cafe', { qtd: 2, entrada: '2026-12-01', validade: '2026-12-10' }).ok, true);
+  assert.equal(L.adicionarLote(X, 'cafe', { qtd: 3, entrada: '2026-12-01', validade: '2027-06-01' }).ok, true);
+  assert.equal(L.adicionarLote(X, 'cafe', { qtd: 2, entrada: '2026-02-31', validade: '2027-06-01' }).ok, false, 'entrada com data inválida é recusada');
+  const s = L.saldos(X, 'cafe', agora);
+  assert.equal(s.fisico, 5);
+  assert.equal(s.vencido, 2, 'o lote de 10/12 já venceu');
+  assert.equal(s.apto, 3, 'estoque apto para uso não conta o vencido');
+  const b = L.baixa(X, 'cafe', { motivo: 'vencimento', em: agora });
+  assert.equal(b.baixados, 2);
+  assert.equal(X.estoque.cafe.lotes.length, 1, 'a baixa do vencido não apaga o lote válido');
+  assert.equal(L.saldos(X, 'cafe', agora).apto, 3);
+  const fe = L.consumirFEFO(X, 'cafe', 1, agora);
+  assert.equal(fe.ok, true, 'FEFO consome do lote que vence primeiro');
+  assert.equal(L.saldos(X, 'cafe', agora).apto, 2);
+});
+
+test('Casa R20: recorrente de 2 a cada 15 dias sugere na data certa e nada duplica ao recalcular', () => {
+  const R = require('./recorrencias');
+  const dia = 86400000, agora = Date.now();
+  const X = { estoque: { arroz: { qtd: 5 } } };
+  const proxima = new Date(agora + 2 * dia).toISOString().slice(0, 10);
+  assert.equal(R.configurar(X, 'arroz', { qtd: 2, aCadaDias: 15, proximaEm: proxima, diasAntecedencia: 0 }).ok, true);
+  assert.deepEqual(R.sugestoes(X, agora), [], 'antes da data não sugere');
+  const naData = Date.parse(proxima + 'T12:00:00');
+  const s1 = R.sugestoes(X, naData);
+  assert.equal(s1.length, 1);
+  assert.equal(s1[0].qtd, 2, 'sugere os 2 pacotes');
+  const s2 = R.sugestoes(X, naData);
+  assert.deepEqual(s2.map((s) => s.id), s1.map((s) => s.id), 'recalcular não duplica sugestão nem alerta');
+  const c = R.consumirSugestao(X, 'arroz', s1[0].id);
+  assert.equal(c.ok, true);
+  assert.deepEqual(R.sugestoes(X, naData), [], 'consumida, a sugestão some');
+  assert.equal(R.consumirSugestao(X, 'arroz', s1[0].id).ok, false, 'o mesmo id não avança duas vezes');
+  const editada = R.configurar(X, 'arroz', { qtd: 3, aCadaDias: 20 });
+  assert.equal(editada.recorrencia.proximaEm, c.proximaEm, 'preferências preservadas ao editar');
+  assert.equal(editada.recorrencia.qtd, 3);
+  assert.equal(R.pausar(X, 'arroz', false).ok, true);
+  assert.deepEqual(R.sugestoes(X, naData), [], 'pausado não sugere');
+});
