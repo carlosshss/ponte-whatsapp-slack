@@ -161,7 +161,7 @@ function perguntarAoClaude(exe, modelo, entrada, sistema = INSTRUCOES, opcoes = 
       try {
         const j = JSON.parse(out);
         if (j.is_error) return reject(erroClaude(String(j.result || 'erro do Claude').slice(0, 300)));
-        try { const us = j.usage || {}; fs.mkdirSync(path.join(__dirname, 'registros'), { recursive: true }); fs.appendFileSync(path.join(__dirname, 'registros', 'uso.jsonl'), JSON.stringify({ t: Date.now(), m: modelo || 'sonnet', e: (us.input_tokens || 0) + (us.cache_creation_input_tokens || 0) + (us.cache_read_input_tokens || 0), s: us.output_tokens || 0, usd: j.total_cost_usd || 0 }) + '\n'); } catch { /* sem registro de uso */ }
+        try { const us = j.usage || {}; fs.mkdirSync(path.join(__dirname, 'registros'), { recursive: true }); fs.appendFileSync(path.join(__dirname, 'registros', 'uso.jsonl'), JSON.stringify({ t: Date.now(), o: (opcoes && opcoes.origem) || null, m: modelo || 'sonnet', e: (us.input_tokens || 0) + (us.cache_creation_input_tokens || 0) + (us.cache_read_input_tokens || 0), s: us.output_tokens || 0, usd: j.total_cost_usd || 0 }) + '\n'); } catch { /* sem registro de uso */ }
         resolve(String(j.result || ''));
       } catch {
         reject(erroClaude((err || out || 'resposta vazia do Claude').trim().slice(0, 300)));

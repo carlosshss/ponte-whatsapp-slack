@@ -9090,3 +9090,4 @@ require('./teste-t0232');
 require('./teste-t0234');
 require('./teste-t0235');
 require('./teste-t0236');
+require('./teste-t0237');
