@@ -2529,6 +2529,7 @@ async function iniciarSlack() {
   rotinas.incluir('avisos-entregas-compras', { nome: 'Avisos privados de entregas', intervalo: 15 * 60000, atraso: 360000,
     disponivel: () => waPronto && avisos.pronto() && avisos.ligado('mercado'), executar: () => compras.avisarEntregas(texto => avisos.enviar(texto, 'mercado', { imediato: true, privado: true })) });
   rotinas.incluir('historico-compras', { nome: 'Histórico de preços de compras', intervalo: 3600000, atraso: 300000, executar: () => compras.registrarHistoricoMonitorado() });
+  rotinas.incluir('sessoes-lojas', { nome: 'Sessões das lojas', intervalo: 6 * 3600000, atraso: 900000, executar: () => compras.rotinaSessoes() });
   rotinas.iniciar();
   agentes = require('./agentes').criarAgentes({ base: BASE, log });
   const diagnostico = require('./diagnostico-sistema').criarDiagnostico({

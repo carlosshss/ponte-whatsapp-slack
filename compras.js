@@ -156,7 +156,9 @@ const rotuloPedido = (s) => ({
   expirado: 'Revisão vencida', cancelado: 'Revisão cancelada',
 })[s] || s;
 
-function criarCompras({ base = null, estado, salvarEstado, mercado, extras, contas, google = null, sessaoLoja = () => null, agora = Date.now, navegador = undefined, enquete = null, atrasoEnquete = 6000, intervaloEnquete = 1500, avisar = null }) {
+function criarCompras({ base = null, estado, salvarEstado, mercado, extras, contas, google = null, sessaoLoja = () => null, agora = Date.now, navegador = undefined, enquete = null, atrasoEnquete = 6000, intervaloEnquete = 1500, avisar = null, appsCelular = null }) {
+  // Fonte extra de preços: os APPS do celular (Shopee/ML) pelo ADB — usada quando o navegador é bloqueado.
+  const appsCompras = appsCelular ? require('./compras-apps').criarAppsCompras({ apps: appsCelular }) : null;
   const catalogo = base ? require('./compras-mercado-livre').criarCatalogoMercadoLivre({ base, agora }) : null;
   const comparacoes = new Map();
   // O serviço de compras é o único dono deste pool; Chromium só abre por pedido explícito.
@@ -328,10 +330,17 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const saldo = contas?.livre();
     const livre = Number.isFinite(saldo?.livre) ? Math.round(saldo.livre*100) : null;
     const leituraSaldo = saldo?.leituras?.saldo?.validaEm || null;
+    // Loja bloqueada no navegador (Shopee) ou fora do padrão: completa pelo APP do celular, sem link.
+    let ofertasApps = [];
+    if (appsCompras) {
+      const falhas = (vivo.lojas || []).filter((s) => ['bloqueio', 'indisponivel', 'prazo_excedido'].includes(s.situacao)).map((s) => s.loja);
+      const pedidas = [...new Set([...(falhas || []), ...((lojas || []).filter((l) => l === 'shopee'))])].filter((l) => l !== 'amazon');
+      if (pedidas.length) ofertasApps = await appsCompras.precos(local.termo, pedidas);
+    }
     return { ...local, ofertasAoVivo: vivo.ofertas.map(o=>({...o,historico:inteligencia.historico(historico,o)})).sort(porFreteGratis),
       comparacao: inteligencia.avaliar(local.termo, vivo.ofertas, { livre, leituraSaldo }),
       historicoGravado, lojasConsultadas: vivo.lojas, motivo: vivo.motivo || null,
-      otimizacaoCarrinho: otimizarCarrinho(origem) };
+      ofertasApps, otimizacaoCarrinho: otimizarCarrinho(origem) };
   }
 
   const conferencias = new Set();
@@ -956,6 +965,17 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       ...dica, ...r.links.map((l) => l.nome + '\n' + l.url)].join('\n');
   }
 
+  /** Rotina: confere a sessão das lojas sem depender do painel, para o estado nunca mais nascer "não testado". */
+  async function rotinaSessoes({ renovarDepoisDe = 20 * 3600000 } = {}) {
+    const a = dados(), vistas = [];
+    for (const loja of ['mercadoLivre', 'amazon', 'shopee']) {
+      const s = (a.sessoes || {})[loja];
+      if (s && s.verificadoEm && agora() - s.verificadoEm < renovarDepoisDe) continue;
+      if (!sessaoLoja(loja) || !sessaoLoja(loja).ativa) continue;
+      try { vistas.push(await verificarSessao(loja)); } catch { vistas.push({ loja, estado: 'indisponibilidade_temporaria' }); }
+    }
+    return vistas;
+  }
   async function verificarSessao(loja) {
     if (!['mercadoLivre', 'amazon', 'shopee'].includes(loja)) return { loja, estado: 'nao_configurado' };
     if (!nav || typeof nav.verificarSessao !== 'function') return { loja, estado: 'indisponibilidade_temporaria', motivo: 'navegador_indisponivel' };
@@ -1212,7 +1232,8 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       const linhas = ofertas.map((o, i) => (i + 1) + '. ' + o.nome + ' — ' + nomeLoja(o.loja) + ' — ' + dinheiro(o.preco)
         + (Number.isFinite(o.unitario) ? ' (' + dinheiro(o.unitario) + '/' + (o.unidade || 'un') + ')' : '')
         + (o.disponivel === false ? ' — indisponível' : '') + '\n   ' + comFrete(o) + '\n' + o.url);
-      return ['*Pesquisa ao vivo — ' + r.termo + '*', lojas || 'Nenhuma loja consultada.',
+      const dosApps = (r.ofertasApps && r.ofertasApps.length && appsCompras) ? appsCompras.textoPrecos(r.ofertasApps) : '';
+      return ['*Pesquisa ao vivo — ' + r.termo + '*', lojas || 'Nenhuma loja consultada.', dosApps,
         linhas.length ? 'Frete grátis primeiro, depois o mais barato (preço + frete, quando a loja mostra):\n' + linhas.join('\n') : 'Nenhuma oferta ao vivo confirmada.',
         r.motivo ? '_' + r.motivo + '_' : '', 'Nada foi comprado.'].filter(Boolean).join('\n');
     }).catch(() => 'Não consegui consultar as lojas ao vivo agora. Tente novamente mais tarde.');
@@ -1220,7 +1241,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const mercadoLivre = catalogo ? { estado: catalogo.configLoja.estado, atualizar: catalogo.configLoja.atualizar,
     testar: catalogo.testarConexao } : null;
-  return { amazonPrecos, tocarEscolha, amazonDaFoto, amazonBarato, amazonCarrinho, carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
+  return { amazonPrecos, tocarEscolha, amazonDaFoto, amazonBarato, amazonCarrinho, carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao, rotinaSessoes };
 }
 
 module.exports = { criarCompras, interpretarBuscaAoVivo, lojasDoPedido, interpretarAmazon, itensDoPedido, unificarMedidas };
