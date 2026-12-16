@@ -63,17 +63,27 @@ function estadosDasFaturas(cartoes, hoje) {
 }
 
 /**
+ * R25: a fonte fora do ar devolve a MESMA forma da situação normal, com cada parte marcada
+ * 'indisponivel'. Antes vinha só { status, motivo } e quem lia s.livre.status quebrava
+ * ("Cannot read properties of undefined") justamente quando o banco ou o painel estavam fora.
+ */
+function indisponivel(base, motivo) {
+  const fora = { status: 'indisponivel', motivo };
+  return { ...base, status: 'indisponivel', motivo, atualizacao: null, disponivel: fora, compromissos: fora, livre: fora, faturas: [], atrasadas: [],
+    previsoes: { aReceberEsteMes: [], totalAReceber: null, proximoMes: fora }, mes: fora, alertas: ['finanças fora do ar: ' + motivo] };
+}
+
+/**
  * Situação financeira estruturada. `contas` é o módulo contas.js já criado (o do painel).
  * Nunca lança: ausência de fonte vira status 'indisponivel'.
  */
 function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
   const hoje = hojeSP(agora);
   const base = { fonte: 'contas.js (os mesmos cálculos da aba Dinheiro do painel)', hoje };
-  if (!contas || typeof contas.livre !== 'function' || typeof contas.doPainel !== 'function') {
-    return { ...base, status: 'indisponivel', motivo: 'módulo de contas não carregado' };
-  }
+  if (!contas || typeof contas.livre !== 'function' || typeof contas.doPainel !== 'function') return indisponivel(base, 'módulo de contas não carregado');
   let p, v, proj = null;
-  try { p = contas.doPainel(new Date(agora)); } catch (e) { return { ...base, status: 'indisponivel', motivo: 'painel de contas falhou: ' + e.message }; }
+  try { p = contas.doPainel(new Date(agora)); } catch (e) { return indisponivel(base, 'painel de contas falhou: ' + e.message); }
+  if (!p || typeof p !== 'object') return indisponivel(base, 'painel de contas sem dados');
   try { v = contas.livre(p); } catch (e) { v = null; base.erroLivre = e.message; }
   try { proj = contas.projecao ? contas.projecao(new Date(agora)) : null; } catch { proj = null; }
 
@@ -96,7 +106,7 @@ function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
 
   // ---- compromissos já conhecidos deste mês (contas em aberto + faturas + parcelas do ciclo)
   const faturas = estadosDasFaturas(p.cartoes, hoje);
-  const contasEmAberto = p.aPagar.filter((x) => x.data.slice(0, 7) === p.mes).map((x) => ({ nome: x.nome, valor: x.valor, vence: x.data, vencida: x.data < hoje, previsto: !!x.previsto }));
+  const contasEmAberto = (p.aPagar || []).filter((x) => x.data.slice(0, 7) === p.mes).map((x) => ({ nome: x.nome, valor: x.valor, vence: x.data, vencida: x.data < hoje, previsto: !!x.previsto }));
   const compromissos = v ? {
     status: 'ok',
     contasEmAberto,
@@ -110,8 +120,8 @@ function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
   const livre = v ? { status: 'ok', valor: v.livre, regra: 'saldo em conta + reservas livres − contas em aberto do mês − faturas e parcelas do ciclo; o que ainda vai entrar NÃO conta' } : { status: 'indisponivel', motivo: disponivel.motivo };
 
   const previsoes = {
-    aReceberEsteMes: p.aReceber.map((x) => ({ nome: x.nome, valor: x.valor, data: x.data })),
-    totalAReceber: reais(somaC(p.aReceber)),
+    aReceberEsteMes: (p.aReceber || []).map((x) => ({ nome: x.nome, valor: x.valor, data: x.data })),
+    totalAReceber: reais(somaC(p.aReceber || [])),
     proximoMes: proj ? { mes: proj.mes, saldoPrevistoFim: proj.saldo, entra: proj.totais.entra, contas: proj.totais.contas, faturas: proj.totais.cartoes, seGastarNoRitmo: proj.noRitmo ? proj.noRitmo.saldo : null } : { status: 'indisponivel' },
   };
 
@@ -130,9 +140,9 @@ function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
 
 /** Linha curta e determinística para perguntas diretas ("quanto tenho livre?"). */
 function textoCurto(s) {
-  if (!s || s.livre.status !== 'ok') return `Não consigo dizer quanto sobra agora: ${(s && (s.livre.motivo || s.motivo)) || 'sem dados do banco'}.`;
+  if (!s || !s.livre || s.livre.status !== 'ok' || !s.disponivel || !s.compromissos) return `Não consigo dizer quanto sobra agora: ${(s && ((s.livre && s.livre.motivo) || s.motivo)) || 'sem dados do banco'}.`;
   const at = s.atualizacao && s.atualizacao.saldo.lidoEm ? ` (saldo lido em ${s.atualizacao.saldo.lidoEm})` : '';
   return `Sobram *${brl(s.livre.valor)}* depois das contas e faturas deste mês${at}. Em conta: ${brl(s.disponivel.emConta)}; compromissos: ${brl(s.compromissos.total)}.`;
 }
 
-module.exports = { situacaoFinanceira, estadosDasFaturas, textoCurto, hojeSP, quando, brl };
+module.exports = { situacaoFinanceira, indisponivel, estadosDasFaturas, textoCurto, hojeSP, quando, brl };

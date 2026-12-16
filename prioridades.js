@@ -5,10 +5,10 @@
 // e explica o motivo de cada posição. A IA recebe a lista pronta e só redige — e o "por quê?"
 // seguinte tem a justificativa gravada na análise.
 
-const DIA = 86400000, FUSO = -3 * 3600000;
 const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-const hojeSP = (agora) => new Date(agora + FUSO).toISOString().slice(0, 10);
-const diasAte = (iso, agora) => (iso ? Math.round((Date.parse(String(iso).slice(0, 10) + 'T12:00:00Z') - Date.parse(hojeSP(agora) + 'T12:00:00Z')) / DIA) : null);
+const H = require('./hora-sp');
+// R25: prazo em ISO com hora ("2026-12-17T01:00:00Z" = 16/12 22h em SP) é lido no dia de São Paulo, não cortado em UTC.
+const diasAte = (iso, agora) => (iso ? H.diasAte(iso, agora) : null);
 
 // gravidade base por tipo de consequência (0–60); prazo soma até 35; ação exigida soma 5
 const GRAVIDADE = {
@@ -45,7 +45,8 @@ function coletar({ financas = null, agenda = null, estoque = null, encomendas = 
   for (const a of Array.isArray(agenda) ? agenda : []) {
     const quando = a.quando || a.data || a.em || null;
     if (!quando) continue;
-    const prazo = typeof quando === 'number' ? new Date(quando + FUSO).toISOString().slice(0, 10) : String(quando).slice(0, 10);
+    const prazo = H.dia(quando);
+    if (!prazo) continue;
     if (diasAte(prazo, agora) < 0) continue;
     itens.push({ tipo: 'compromisso', titulo: a.texto || a.titulo || a.nome || 'compromisso', prazo, fonte: 'agenda' });
   }

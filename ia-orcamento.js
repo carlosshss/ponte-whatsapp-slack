@@ -15,7 +15,7 @@ function criarOrcamentoIa({ tetoPorCanal = 0, janelaCache = 5 * 60000, maxEntrad
   const cache = new Map();
   const indisponiveis = new Map(); // modelo -> até quando fica de fora
   const dados = () => (estado ? (estado.iaUso = Object.assign({ dia: '', porCanal: {}, erros: {}, lat: {} }, estado.iaUso)) : interno);
-  const hoje = () => new Date(agora()).toISOString().slice(0, 10);
+  const hoje = () => require('./hora-sp').dia(agora()); // R25: o dia vira à meia-noite de São Paulo, não às 21h
   const aproveitavel = (acoes) => Array.isArray(acoes) && acoes.length > 0 && acoes.every((a) => REEXECUCAO.has(a && a.acao));
   function renovar() {
     const e = dados();

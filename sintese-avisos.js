@@ -7,6 +7,7 @@
 //   negrito, perspectiva dos pronomes corrigida, corte só em limite de palavra).
 const FUSO = -3 * HORA_DO_DIA();
 function HORA_DO_DIA() { return 3600000; }
+const LIMITE_WHATSAPP = 65000;
 const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 /** Data/hora em São Paulo, sem conversão dupla (recebe ISO, epoch ou Date). */
@@ -101,12 +102,41 @@ function resumoEstoque(itens) {
   return saida;
 }
 
+/**
+ * R25: compacta uma fonte SEM cortar no meio. Antes era JSON.stringify(...).slice(0, 3500): o JSON
+ * saía quebrado e os últimos itens (justamente faturas, contas do fim do mês) sumiam sem aviso.
+ * Agora listas longas perdem itens inteiros do fim, com a contagem explícita do que ficou de fora,
+ * e só quando a fonte inteira passa do orçamento (bem maior que antes).
+ */
+function compactar(valor, orcamento = 16000) {
+  const v = datasBR(valor);
+  let txt = typeof v === 'string' ? v : JSON.stringify(v);
+  if (txt.length <= orcamento) return txt;
+  if (typeof v === 'string') { const p = v.lastIndexOf('\n', orcamento); return v.slice(0, p > orcamento / 2 ? p : orcamento) + `\n[… mais ${v.length - (p > orcamento / 2 ? p : orcamento)} caracteres desta fonte não couberam; peça o detalhe se precisar]`; }
+  // reduz listas, da maior para a menor, até caber; cada corte é anunciado no próprio dado
+  const copia = JSON.parse(JSON.stringify(v));
+  const listas = [];
+  (function achar(o, caminho) {
+    if (Array.isArray(o)) { listas.push({ o, caminho }); o.forEach((x, i) => achar(x, caminho + '[' + i + ']')); }
+    else if (o && typeof o === 'object') for (const [k, x] of Object.entries(o)) achar(x, caminho ? caminho + '.' + k : k);
+  })(copia, '');
+  listas.sort((a, b) => JSON.stringify(b.o).length - JSON.stringify(a.o).length);
+  for (const l of listas) {
+    const total = l.o.length;
+    while (l.o.length > 3 && (txt = JSON.stringify(copia)).length > orcamento) l.o.splice(l.o.length - 1, 1);
+    if (l.o.length < total) l.o.push(`[+${total - l.o.length} item(ns) desta lista não couberam — peça o detalhe]`);
+    if ((txt = JSON.stringify(copia)).length <= orcamento) return txt;
+  }
+  return txt; // inteiro mesmo acima do orçamento: melhor sobrar que perder dado em silêncio
+}
+
 function consolidar(pedido, { dados, indisponiveis }, extras = {}) {
   const partes = [`PEDIDO DO DONO: ${pedido}`];
   if (extras.anterior) partes.push(`ANÁLISE ANTERIOR DO MESMO ASSUNTO (dados, conclusões e prioridades — contexto): ${extras.anterior}`);
-  if (extras.periodo) partes.push(`PERÍODO DE REFERÊNCIA: ${extras.periodo} (horários em America/Sao_Paulo)`);
+  if (extras.periodo) partes.push(`PERÍODO DE REFERÊNCIA: ${typeof extras.periodo === 'string' ? extras.periodo : `${extras.periodo.rotulo} (${extras.periodo.de} a ${extras.periodo.ate})`} (horários em America/Sao_Paulo)`);
+  if (extras.plano) partes.push(`PLANO DA CONSULTA: ${extras.plano}`);
   for (const [nome, valor] of Object.entries(dados)) {
-    partes.push(`FONTE ${nome.toUpperCase()}:\n${typeof valor === 'string' ? valor : JSON.stringify(datasBR(valor)).slice(0, 3500)}`);
+    partes.push(`FONTE ${nome.toUpperCase()}:\n${compactar(valor)}`);
   }
   if (indisponiveis.length) partes.push(`FONTES INDISPONÍVEIS (diga isso na resposta; NÃO trate como zero nem como vazio): ${indisponiveis.join(', ')}`);
   return partes.join('\n\n');
@@ -145,10 +175,12 @@ function cortesia(texto, pedido = '') {
   let t = renderWhatsapp(perspectiva(texto));
   // R22: sem corte arbitrário em 4000 (cortava dados no meio). Só uma trava de segurança bem acima,
   // sempre no fim de um parágrafo, avisando que há mais.
-  if (t.length > 12000) { const p = t.lastIndexOf('\n\n', 12000); t = t.slice(0, p > 6000 ? p : 12000).trim() + '\n\n(continua — peça "continua" para o resto)'; }
+  // R25: nem a trava de 12000 (o "peça continua" não tinha o resto guardado: era perda). O WhatsApp
+  // aceita até 65536 caracteres numa mensagem; só acima disso há corte, no fim de parágrafo.
+  if (t.length > LIMITE_WHATSAPP) { const p = t.lastIndexOf('\n\n', LIMITE_WHATSAPP - 200); t = t.slice(0, p > LIMITE_WHATSAPP / 2 ? p : LIMITE_WHATSAPP - 200).trim() + '\n\n(a resposta passou do limite do WhatsApp; peça a parte que faltou)'; }
   const eco = String(pedido || '').trim();
   if (eco.length > 40 && t.includes(eco)) t = t.replace(eco, 'isso');
   return t;
 }
 
-module.exports = { consultarFontes, consolidar, resumoFinanceiro, resumoEstoque, cortesia, renderWhatsapp, perspectiva, fmtDataHora, datasBR, CATEGORIAS_ESTOQUE };
+module.exports = { consultarFontes, consolidar, compactar, LIMITE_WHATSAPP, resumoFinanceiro, resumoEstoque, cortesia, renderWhatsapp, perspectiva, fmtDataHora, datasBR, CATEGORIAS_ESTOQUE };

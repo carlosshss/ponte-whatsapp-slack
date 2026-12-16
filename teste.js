@@ -9109,3 +9109,4 @@ require('./teste-r20-financas');
 require('./teste-r20-continuidade');
 require('./teste-r20-acompanhamentos');
 require('./teste-r21-prioridades');
+require('./teste-r25-correcoes');

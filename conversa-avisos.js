@@ -20,13 +20,16 @@ function redigir(texto) {
 }
 
 const HORA = 3600000, DIA = 24 * HORA;
+// R25: a análise vigente guarda os dados que a sustentaram INTEIROS (antes 2500 caracteres e 1800 na
+// leitura: o "por quê?" seguinte perdia justamente os itens do fim). Teto só contra abuso.
+const LIMITE_ANALISE = 24000;
 const FUSO = -3 * HORA; // America/Sao_Paulo (sem horário de verão desde 2019)
 /** Dia do calendário em São Paulo — nunca desloca com UTC. */
 const diaSP = (em) => new Date(em + FUSO).toISOString().slice(0, 10);
 const inicioDiaSP = (em) => { const d = new Date(em + FUSO); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - FUSO; };
 const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const tokensDe = (s) => norm(s).replace(/[^a-z0-9]+/g, ' ').split(' ').filter((p) => p.length > 2 && !['com', 'para', 'dos', 'das', 'que', 'uma', 'the', 'sobre', 'aquilo', 'aquela', 'aquele', 'isso', 'conversamos', 'falamos', 'combinamos'].includes(p));
-const diaDe = (em) => new Date(em).toISOString().slice(0, 10);
+const diaDe = (em) => require('./hora-sp').dia(em); // R25: dia de São Paulo (antes UTC)
 
 /** Expressões de data na pergunta → janela de tempo no calendário de São Paulo. */
 function janelaDeDatas(texto, agora) {
@@ -230,7 +233,7 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
         const c = meu();
         const r = redigir(resposta);
         if (!r) return;
-        conversas.set(canalId, { ...c, analise: { em: agora(), resumo: String(resumo || '').slice(0, 2500), resposta: r, conclusoes: (conclusoes || []).slice(0, 8).map((x) => String(x).slice(0, 200)), seguimentos: [] } });
+        conversas.set(canalId, { ...c, analise: { em: agora(), resumo: String(resumo || '').slice(0, LIMITE_ANALISE), resposta: r, conclusoes: (conclusoes || []).slice(0, 8).map((x) => String(x).slice(0, 200)), seguimentos: [] } });
         persistir();
       },
       /** R20: pergunta complementar respondida ("por quê?") entra na MESMA análise — a cadeia não se perde. */
@@ -238,7 +241,7 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
         if (!canalId) return;
         const c = meu(); if (!c.analise) return;
         const p = redigir(pergunta), r = redigir(resposta); if (!p || !r) return;
-        conversas.set(canalId, { ...c, analise: { ...c.analise, em: agora(), seguimentos: [...(c.analise.seguimentos || []), { em: agora(), p: p.slice(0, 300), r: r.slice(0, 900) }].slice(-6) } });
+        conversas.set(canalId, { ...c, analise: { ...c.analise, em: agora(), seguimentos: [...(c.analise.seguimentos || []), { em: agora(), p: p.slice(0, 1000), r: r.slice(0, 6000) }].slice(-6) } });
         persistir();
       },
       /** R20: contexto ÚNICO de continuidade para qualquer caminho (analítico, explicativo ou normal):
@@ -247,7 +250,7 @@ function criarConversaAvisos({ armazenamento = null, agora = Date.now, janela = 
         const c = meu(), partes = [];
         const a = c.analise && agora() - (c.analise.em || 0) < 7 * DIA ? c.analise : null;
         if (a) {
-          partes.push(`ANÁLISE VIGENTE (${diaDe(a.em)}):\n${a.resumo.slice(0, 1800)}\nRESPOSTA DADA: ${a.resposta}`);
+          partes.push(`ANÁLISE VIGENTE (${diaDe(a.em)}):\n${a.resumo}\nRESPOSTA DADA: ${a.resposta}`);
           for (const s of a.seguimentos || []) partes.push(`dono perguntou: ${s.p}\nponte respondeu: ${s.r}`);
         }
         const ts = (c.turnos || []).slice(-ultimos);
