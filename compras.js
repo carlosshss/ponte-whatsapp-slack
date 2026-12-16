@@ -82,9 +82,22 @@ function interpretarBuscaAoVivo(texto) {
   if (m) return limpar(m[1], 120);
   m = s.match(/^(?:pesquisa|pesquisar|procura|procurar|compara|comparar|busca|buscar)\s+nas\s+(?:3|tres)\s+lojas\s+(.+)$/i);
   if (m) return limpar(m[1], 120);
-  m = s.match(/^(?:pesquisa|pesquisar|procura|procurar|compara|comparar|busca|buscar)\s+(?:o\s+preco\s+de\s+|preco\s+de\s+)?(.+?)\s+(?:na\s+amazon|no\s+mercado\s+livre)(?:\s+e\s+(?:na\s+amazon|no\s+mercado\s+livre))?$/i);
+  m = s.match(/^(?:pesquisa|pesquisar|procura|procurar|compara|comparar|busca|buscar)\s+(?:o\s+preco\s+de\s+|preco\s+de\s+)?(.+?)\s+(?:na\s+amazon|no\s+mercado\s+livre|na\s+shopee)(?:\s+e\s+(?:na\s+amazon|no\s+mercado\s+livre|na\s+shopee))?$/i);
   if (m) return limpar(m[1], 120);
   return null;
+}
+
+/** Quais lojas o dono CITOU no pedido: "nas três lojas" → as três; "na shopee" / "na amazon e no mercado
+ *  livre" → só essas. null = não citou nenhuma e vale o padrão da pesquisa (Mercado Livre + Amazon).
+ *  A Shopee segue fora da rotina automática (pedido dele, 15/12) e só entra quando ele pede. */
+function lojasDoPedido(texto) {
+  const s = String(texto || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  if (/\b(?:3|tres)\s+lojas\b/.test(s)) return ['mercadoLivre', 'amazon', 'shopee'];
+  const pedidas = [];
+  if (/\bshopee\b/.test(s)) pedidas.push('shopee');
+  if (/\bamazon\b/.test(s)) pedidas.push('amazon');
+  if (/\bmercado\s+livre\b|\bml\b/.test(s)) pedidas.push('mercadoLivre');
+  return pedidas.length ? [...new Set(pedidas)] : null;
 }
 
 /** "1 quilo", "meio quilo", "500 gramas", "2 litros" → 1kg, 500g, 500g, 2l (como as lojas escrevem). */
@@ -300,10 +313,10 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   function otimizarCarrinho(origem) { return inteligencia.otimizar(dados().itens,ofertasDaOrigem(origem),agora()); }
 
-  async function buscarAoVivo(q, origem) {
+  async function buscarAoVivo(q, origem, lojas = null) {
     const local = buscar(q);
     if (!local) return null;
-    const vivo = await pesquisaLojas.pesquisar(local.termo, origem);
+    const vivo = await pesquisaLojas.pesquisar(local.termo, origem, lojas || undefined);
     // Não misturar resultados recém-lidos com ofertas monitoradas nem declará-los equivalentes.
     const atual = dados();
     let historico = atual.historicoPrecos || [], historicoGravado = null;
@@ -1184,10 +1197,14 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const termo = interpretarBuscaAoVivo(bruto);
     if (!termo || termo.length < 2 || !origem || !nav) return null;
     const nomeLoja = (k) => LOJAS[k]?.nome || k;
-    return buscarAoVivo(termo, origem).then((r) => {
+    const pedidas = lojasDoPedido(bruto);
+    return buscarAoVivo(termo, origem, pedidas).then((r) => {
       if (!r) return null;
       const rotulo = { consultada: 'consultada', sem_resultado: 'sem resultado', bloqueio: 'bloqueio', indisponivel: 'indisponível', prazo_excedido: 'prazo excedido' };
-      const lojas = (r.lojasConsultadas || []).map((s) => nomeLoja(s.loja) + ': ' + (rotulo[s.situacao] || s.situacao) + (s.motivo ? ' (' + s.motivo + ')' : '') + (s.quantidade ? ' — ' + s.quantidade + ' oferta(s)' : '')).join('\n');
+      const vistas = new Set((r.lojasConsultadas || []).map((s) => s.loja));
+      // Loja que ele pediu e a pesquisa não chegou: a resposta diz, em vez de deixar parecer que foi consultada.
+      const faltando = (pedidas || []).filter((k) => !vistas.has(k)).map((k) => nomeLoja(k) + ': não consultada');
+      const lojas = [...(r.lojasConsultadas || []).map((s) => nomeLoja(s.loja) + ': ' + (rotulo[s.situacao] || s.situacao) + (s.motivo ? ' (' + s.motivo + ')' : '') + (s.quantidade ? ' — ' + s.quantidade + ' oferta(s)' : '')), ...faltando].join('\n');
       const total = (o) => o.preco + (Number.isFinite(o.frete) ? o.frete : 0);
       const ofertas = (r.ofertasAoVivo || []).slice().sort(porFreteGratis).slice(0, 8);
       const comFrete = (o) => (o.frete === 0 ? 'frete grátis' : Number.isFinite(o.frete) ? 'frete ' + dinheiro(o.frete) + ' (total ' + dinheiro(total(o)) + ')' : 'frete a confirmar no anúncio')
@@ -1206,4 +1223,4 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   return { amazonPrecos, tocarEscolha, amazonDaFoto, amazonBarato, amazonCarrinho, carrinho, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao };
 }
 
-module.exports = { criarCompras, interpretarBuscaAoVivo, interpretarAmazon, itensDoPedido, unificarMedidas };
+module.exports = { criarCompras, interpretarBuscaAoVivo, lojasDoPedido, interpretarAmazon, itensDoPedido, unificarMedidas };

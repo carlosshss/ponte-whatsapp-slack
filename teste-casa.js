@@ -116,3 +116,71 @@ test('Casa: estoque em falta avisa só o que mudou e preserva a atualização po
   await extras.tique();
   assert.equal(envios.length, 3);
 });
+
+test('Casa R1: encomenda repetida não duplica e "usei cafe" acha o item sem acento', async () => {
+  const estado = { extras: { estoque: {}, encomendas: [] } };
+  const extras = criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => 'avisos' });
+  assert.match(await extras.comando('rastreia aa123456789br fone'), /Guardei AA123456789BR/);
+  assert.match(await extras.comando('rastreia aa123456789br fone novo'), /já está na lista/);
+  assert.equal(estado.extras.encomendas.length, 1, 'mesmo código não vira dois itens');
+  assert.equal(estado.extras.encomendas[0].nome, 'fone', 'a segunda tentativa completa o nome que faltava');
+  extras.marcarEstoque('Café torrado', 'tem', { criar: true });
+  extras.marcarEstoque('Café descafeinado', 'tem', { criar: true });
+  assert.match(await extras.comando('usei cafe torrado'), /café torrado/, 'sem acento acha o item com acento');
+  assert.match(await extras.comando('usei cafe descafeinado'), /café descafeinado/, 'não cai no item parecido');
+  assert.equal(await extras.comando('usei coisa que nao existe'), null);
+});
+
+test('Casa R1: lista de produtos acompanhados no limite avisa quem saiu', async () => {
+  const estado = { mercadoProd: { itens: [], seq: 0 } };
+  const mercado = criarMercado({ estado, salvarEstado() {}, log() {},
+    claude: async () => JSON.stringify({ ofertas: [] }),
+    consultarPagina: async () => '<html><body></body></html>' });
+  for (let i = 1; i <= 20; i++) assert.ok(mercado.acompanhar('produto ' + i), 'produto ' + i);
+  const r = await mercado.comando('produto novo 1kg 5,00');
+  assert.match(r, /saiu para este entrar/, 'o descarte do mais antigo é dito em vez de silencioso');
+  assert.equal(estado.mercadoProd.itens.length, 20, 'o limite continua valendo');
+  assert.equal(estado.mercadoProd.itens[19].nome, 'novo');
+});
+
+test('Casa R2: "usei arroz integral 5kg" não cai no item errado e a marca conta como palavra', async () => {
+  const estado = { extras: { estoque: {}, encomendas: [] } };
+  const extras = criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => 'avisos' });
+  extras.marcarEstoque('arroz', 'tem', { criar: true });
+  extras.marcarEstoque('arroz integral', 'tem', { criar: true });
+  extras.marcarEstoque('café', 'tem', { criar: true });
+  extras.editarEstoque('café', { nome: 'café', marca: 'Melitta' });
+  assert.match(await extras.comando('usei arroz integral 5kg'), /arroz integral/, 'o item mais específico ganha');
+  assert.match(await extras.comando('usei cafe melitta'), /café/, 'a marca do item entra na comparação');
+  assert.match(await extras.comando('usei arroz'), /^🧺 arroz:/, 'genérico acha o item genérico');
+  assert.equal(await extras.comando('usei produto inexistente'), null);
+});
+
+test('Casa R2: nota marca o item certo, preserva a quantidade e anota a compra', () => {
+  const estado = { extras: { estoque: { leite: { qtd: 0, min: 1 }, 'leite condensado': { qtd: null, min: 1 } } } };
+  const extras = criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => 'avisos' });
+  extras.comprou(['Leite Condensado Moça 395g']);
+  const e = Object.fromEntries(extras.listaEstoque().map((i) => [i.nome, i]));
+  assert.equal(e['leite condensado'].estado, 'tem', 'o item da nota foi marcado');
+  assert.equal(e.leite.estado, 'acabou', 'o item genérico não foi marcado por acidente');
+  assert.equal(e.leite.qtd, 0, 'a quantidade contada não é apagada');
+  assert.ok(e['leite condensado'].ultimoComprado, 'anota quando ele entrou');
+  assert.equal(e['leite condensado'].compras, 1);
+});
+
+test('Casa R2: uso e compra ficam no histórico do item e o item novo tem data de criação', async () => {
+  const estado = { extras: { estoque: { cafe: { qtd: 5, min: 1 } } } };
+  const extras = criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => 'avisos' });
+  await extras.comando('usei cafe');
+  const [antes] = extras.listaEstoque();
+  assert.ok(antes.ultimoUso, 'usei grava o último uso');
+  assert.equal(antes.qtd, 4);
+  assert.equal(antes.criado, undefined, 'item antigo não ganha data de criação inventada');
+  extras.comprou(['Cafe Melitta 500g']);
+  const [depois] = extras.listaEstoque();
+  assert.ok(depois.ultimoComprado, 'nota grava a compra');
+  assert.equal(depois.compras, 1);
+  extras.marcarEstoque('arroz', 'tem', { criar: true });
+  const novo = extras.listaEstoque().find((i) => i.nome === 'arroz');
+  assert.ok(novo.criado, 'item novo guarda quando nasceu');
+});

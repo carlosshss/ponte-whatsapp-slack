@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { buscarPagina } = require('./pagina-publica');
 const { dia } = require('./saude');
+const { chaveProduto, tokensProduto } = require('./util');
 const { pistaDoNome } = require('./identifica');
 
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
@@ -149,20 +150,25 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     const item = { nome, estado: estadoDe(e), qtd: e.qtd ?? null, minimo: e.min ?? 1 };
     if (e.marca) item.marca = e.marca;
     if (e.qtdPacote != null) { item.qtdPacote = e.qtdPacote; item.unPacote = e.unPacote || 'un'; }
+    // Histórico de consumo do item: quando nasceu, quando foi usado pela última vez e quando entrou por compra.
+    if (e.criado) item.criado = e.criado;
+    if (e.ultimoUso) item.ultimoUso = e.ultimoUso;
+    if (e.ultimoComprado) item.ultimoComprado = e.ultimoComprado;
+    if (e.compras) item.compras = e.compras;
     return item;
   }).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   function marcarEstoque(nome, est, { criar = false } = {}) {
     if (!['tem', 'acabando', 'acabou'].includes(est)) return false;
-    let k = Object.keys(X.estoque).find((x) => norm1(x) === norm1(nome));
+    let k = Object.keys(X.estoque).find((x) => chaveProduto(x) === chaveProduto(nome));
     if (!k) {
       k = String(nome).trim().toLowerCase();
       if (!criar || !k || ['__proto__', 'constructor', 'prototype'].includes(k) || Object.keys(X.estoque).length >= 80) return false;
-      X.estoque[k] = { qtd: null, min: 1 };
+      X.estoque[k] = { qtd: null, min: 1, criado: Date.now() };
     }
     X.estoque[k].estado = est; X.estoque[k].qtd = null; salvarEstado(); return true;
   }
   function quantidadeEstoque(nome, quantidade) {
-    const k = Object.keys(X.estoque).find((x) => norm1(x) === norm1(nome));
+    const k = Object.keys(X.estoque).find((x) => chaveProduto(x) === chaveProduto(nome));
     const qtd = String(quantidade ?? '').trim();
     if (!k || !/^\d{1,3}$/.test(qtd)) return false;
     X.estoque[k].qtd = Number(qtd);
@@ -170,14 +176,20 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     salvarEstado();
     return true;
   }
-  function tirarEstoque(nome) { if (!Object.prototype.hasOwnProperty.call(X.estoque, nome)) return false; delete X.estoque[nome]; salvarEstado(); return true; }
+  function tirarEstoque(nome) {
+    const alvo = chaveProduto(nome);
+    const k = Object.keys(X.estoque).find((x) => chaveProduto(x) === alvo)
+      || (Object.prototype.hasOwnProperty.call(X.estoque, nome) ? nome : null);
+    if (!k || ['__proto__', 'constructor', 'prototype'].includes(k)) return false;
+    delete X.estoque[k]; salvarEstado(); return true;
+  }
   /**
    * Corrige nome, marca e tamanho de um produto já cadastrado — a lista única da Casa.
    * Renomear move a chave preservando situação, quantidade e mínimo; a vigia de preço do
    * mesmo nome é renomeada junto pelo painel (mercado.js), nunca duplicada.
    */
   function editarEstoque(nomeAtual, { nome, marca = '', qtdPacote = null, unPacote = '' } = {}) {
-    const k = Object.keys(X.estoque).find((x) => norm1(x) === norm1(nomeAtual));
+    const k = Object.keys(X.estoque).find((x) => chaveProduto(x) === chaveProduto(nomeAtual));
     if (!k) return false;
     const limpar = (x, max) => String(x ?? '').replace(/[\u0000-\u001f*_~\x60]/g, ' ').trim().replace(/\s+/g, ' ').slice(0, max);
     const novo = limpar(nome, 60), novaMarca = limpar(marca, 40);
@@ -195,13 +207,25 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     salvarEstado();
     return { antes: k, nome: novo, marca: novaMarca, qtdPacote: qtd, unPacote: semTamanho ? '' : un };
   }
-  /** Nota fiscal lida: o que foi comprado volta a "tem". Só casa quando todas as palavras do item (sem o tamanho) estão no nome da nota. */
+  /** Nota fiscal lida: o que foi comprado volta a "tem" e anota a compra. Só casa quando todas as palavras
+   *  do item (sem a medida) estão no nome da nota, e o item mais específico ganha: "leite condensado" na nota
+   *  marca o item "leite condensado", nunca o "leite" genérico. A quantidade já contada não é apagada. */
   function comprou(nomes) {
-    const pal = (s) => norm1(s).split(/[^a-z0-9]+/).filter((p) => p.length > 2 && !/^\d/.test(p)).map((p) => p.replace(/s$/, ''));
-    for (const [nome, e] of Object.entries(X.estoque)) {
-      const p = pal(nome);
-      if (p.length && nomes.some((n) => { const q = pal(n); return p.every((x) => q.includes(x)); })) { e.estado = 'tem'; e.qtd = null; }
+    const notas = (Array.isArray(nomes) ? nomes : [nomes]).map((n) => tokensProduto(n)).filter((t) => t.length);
+    if (!notas.length) return;
+    for (const q of notas) {
+      const candidatos = Object.entries(X.estoque)
+        .map(([nome, e]) => ({ e, p: tokensProduto([nome, e.marca].filter(Boolean).join(' ')) }))
+        .filter((c) => c.p.length && c.p.every((x) => q.includes(x)));
+      if (!candidatos.length) continue;
+      const maior = Math.max(...candidatos.map((c) => c.p.length));
+      for (const c of candidatos.filter((c) => c.p.length === maior)) {
+        c.e.estado = 'tem';
+        c.e.ultimoComprado = Date.now();
+        c.e.compras = (c.e.compras || 0) + 1;
+      }
     }
+    salvarEstado();
   }
   function aprenderLoja(estab, cat) { X.estabCats = X.estabCats || {}; X.estabCats[norm1(estab)] = cat; }
   const duas = (t) => norm1(String(t || '').replace(/^nota /i, '')).split(/[^a-z0-9]+/).filter(Boolean).slice(0, 2).join(' ');
@@ -230,7 +254,24 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
       texto: tipo === 'buscando' ? 'Conferindo o anúncio…' : v.falhas ? 'Não consegui ler o preço. Confira o anúncio diretamente.' : v.ultimo ? `Último preço: ${brl(v.ultimo)}.` : 'Ainda não conferi.' };
   });
   function tirarVigia(id) { const n = X.vigias.length; X.vigias = X.vigias.filter((v) => v.id !== Number(id)); if (n === X.vigias.length) return false; salvarEstado(); return true; }
-  const achaItem = (nome) => Object.keys(X.estoque).find((k) => k === nome || k.includes(nome) || nome.includes(k));
+  // Acha pelo nome falado SEM acertar o item errado: igualdade canônica → mesmas palavras → o mais específico.
+  // A marca conta como palavra do item ("cafe melitta" acha o item "café" de marca Melitta) e a medida não
+  // ("arroz 5kg" e "arroz 1kg" são o mesmo item). Só cai no que contém quando não há melhor.
+  const achaItem = (nome) => {
+    const chaves = Object.keys(X.estoque);
+    const alvo = chaveProduto(nome), alvoT = tokensProduto(nome);
+    const igual = chaves.find((k) => chaveProduto(k) === alvo);
+    if (igual) return igual;
+    const com = chaves.map((k) => ({ k, p: tokensProduto([k, X.estoque[k] && X.estoque[k].marca].filter(Boolean).join(' ')) }));
+    const mesmo = com.find((c) => c.p.length && c.p.length === alvoT.length && c.p.every((x) => alvoT.includes(x)));
+    if (mesmo) return mesmo.k;
+    // falou mais do que o item ("arroz integral" → item "arroz integral")
+    const falouMais = com.filter((c) => c.p.length && c.p.every((x) => alvoT.includes(x))).sort((a, b) => b.p.length - a.p.length);
+    if (falouMais.length) return falouMais[0].k;
+    // falou menos ("cafe" com itens "cafe torrado" e "cafe descafeinado"): o mais genérico e, em empate, o primeiro
+    const falouMenos = com.filter((c) => c.p.length && alvoT.every((x) => c.p.includes(x))).sort((a, b) => a.p.length - b.p.length);
+    return falouMenos.length ? falouMenos[0].k : null;
+  };
 
   async function lerVigia(v) {
     if (conferindoVigias.has(v.id)) return;
@@ -406,12 +447,12 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     if (listaDeCompras && /^(lista de compras( local)?|lista local)$/.test(t)) return listaDeCompras(/local/.test(t));
     if (/^(estoque|lista de compras)$/.test(t)) return textoEstoque();
     if ((m = t.match(/^estoque\s+(.+?)\s+(\d+)$/))) { const k = achaItem(m[1]) || m[1]; X.estoque[k] = X.estoque[k] || { qtd: null, min: 1 }; X.estoque[k].qtd = Number(m[2]); delete X.estoque[k].estado; salvarEstado(); return `🧺 ${k}: ${m[2]}.` + (X.estoque[k].qtd <= X.estoque[k].min ? ' ⚠️ no mínimo, vou lembrar de repor.' : ''); }
-    if ((m = t.match(/^(?:usei|acabou)\s+(.+?)(?:\s+(\d+))?$/))) { const k = achaItem(m[1]); if (!k) return null; const e = X.estoque[k]; e.qtd = Math.max(0, (e.qtd == null ? 1 : e.qtd) - (m[2] ? Number(m[2]) : (t.startsWith('acabou') ? (e.qtd || 1) : 1))); delete e.estado; salvarEstado(); return `🧺 ${k}: ${e.qtd}.` + (e.qtd <= e.min ? ' ⚠️ hora de repor.' : ''); }
+    if ((m = t.match(/^(?:usei|acabou)\s+(.+?)(?:\s+(\d+))?$/))) { const k = achaItem(m[1]); if (!k) return null; const e = X.estoque[k]; e.ultimoUso = Date.now(); e.qtd = Math.max(0, (e.qtd == null ? 1 : e.qtd) - (m[2] ? Number(m[2]) : (t.startsWith('acabou') ? (e.qtd || 1) : 1))); delete e.estado; salvarEstado(); return `🧺 ${k}: ${e.qtd}.` + (e.qtd <= e.min ? ' ⚠️ hora de repor.' : ''); }
     if ((m = t.match(/^minimo\s+(.+?)\s+(\d+)$/))) { const k = achaItem(m[1]); if (!k) return null; X.estoque[k].min = Number(m[2]); salvarEstado(); return `🧺 Aviso de ${k} com ${m[2]} ou menos.`; }
     if ((m = t.match(/^vigia\s+(https:\/\/\S+)\s+([\d.,]+)$/))) { const v = { id: ++X.seq, url: orig.match(/https:\/\/\S+/)[0], alvo: num(m[2]) }; X.vigias.push(v); salvarEstado(); return `🏷️ Vigiando (nº ${v.id}) até ficar em ${brl(v.alvo)} ou menos. Confiro a cada 6 h e só aviso; compra é sua.`; }
     if (/^vigias$/.test(t)) return X.vigias.length ? '🏷️ Vigias:\n' + X.vigias.map((v) => `${v.id}. alvo ${brl(v.alvo)}${v.ultimo ? `, último ${brl(v.ultimo)}` : ''} — ${v.url}`).join('\n') : '🏷️ Nenhum vigia. Use: *vigia https://... 89,90*';
     if ((m = t.match(/^tira vigia\s+(\d+)$/))) { X.vigias = X.vigias.filter((v) => v.id !== Number(m[1])); salvarEstado(); return '🗑️ Vigia removido.'; }
-    if ((m = t.match(/^rastrei[ao]\s+([a-z]{2}\d{9}[a-z]{2})(?:\s+(.*))?$/))) { const cod = m[1].toUpperCase(); X.encomendas.push({ id: ++X.seq, cod, nome: m[2] || '', desde: dia() }); salvarEstado(); return `📦 Guardei ${cod}. Acompanhe: https://rastreamento.correios.com.br/app/index.php?objetos=${cod}`; }
+    if ((m = t.match(/^rastrei[ao]\s+([a-z]{2}\d{9}[a-z]{2})(?:\s+(.*))?$/))) { const cod = m[1].toUpperCase(); const ja = X.encomendas.find((e) => e.cod === cod); if (ja) { if (!ja.nome && m[2]) { ja.nome = m[2]; salvarEstado(); } return `📦 ${cod} já está na lista${ja.nome ? ` (${ja.nome})` : ''}. Acompanhe: https://rastreamento.correios.com.br/app/index.php?objetos=${cod}`; } X.encomendas.push({ id: ++X.seq, cod, nome: m[2] || '', desde: dia() }); salvarEstado(); return `📦 Guardei ${cod}. Acompanhe: https://rastreamento.correios.com.br/app/index.php?objetos=${cod}`; }
     if (/^encomendas$/.test(t)) return X.encomendas.length ? '📦 Encomendas:\n' + X.encomendas.map((e) => `${e.id}. ${e.cod} ${e.nome} — https://rastreamento.correios.com.br/app/index.php?objetos=${e.cod}`).join('\n') + '\nQuando chegar: *entregue <nº>*' : '📦 Nenhuma encomenda. Use: *rastreia AA123456789BR fone*';
     if ((m = t.match(/^entregue\s+(\d+)$/))) { X.encomendas = X.encomendas.filter((e) => e.id !== Number(m[1])); salvarEstado(); return '📦 Ok, tirei da lista.'; }
     if (/^(minha situacao|contas)$/.test(t)) return `📋 Situação\nSaldo: ainda não conectado ao banco (depende do Pluggy).\n${resumoCompromissos()}\n${textoGastos()}\n${X.encomendas.length ? '📦 ' + X.encomendas.length + ' encomenda(s) a caminho.' : ''}\n${textoEstoque()}`;
