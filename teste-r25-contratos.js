@@ -25,7 +25,7 @@ function cenario() {
   const contas = require('./contas').criarContas({ estado, salvarEstado() {} });
   const compras = require('./compras').criarCompras({ estado, salvarEstado: () => true, agora: () => agora });
   const proatividade = require('./proatividade').criarProatividade({ estado, salvarEstado() {}, cfg: { janelaProativa: '0-24' }, avisar: async () => 'avisos', perguntar: async () => true });
-  const fontes = criarFontes({ estado, contas: () => contas, extras: () => ({ listaEstoque: () => estoque }), compras: () => compras, email: () => ({ comando: async () => '📧 2 e-mails novos' }),
+  const fontes = criarFontes({ estado, contas: () => contas, extras: () => ({ listaEstoque: () => estoque }), compras: () => compras, email: () => ({ comando: async () => '📧 2 e-mails novos' }), google: () => ({ configurado: () => true, emails: async () => [{ id: 'm1', enviado: false, de: 'loja', para: 'eu', assunto: 'Pedido enviado', data: 'hoje', texto: 'seu pedido saiu', pdfs: [] }] }),
     proatividade: () => proatividade, precosEstoque: () => ({ painel: () => [{ nome: 'Café Melitta 500g', preco: 24.5, situacao: 'normal', quando: agora }] }) });
   return { estado, estoque, contas, compras, proatividade, fontes, agora, hoje, mes, prox };
 }

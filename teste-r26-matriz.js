@@ -116,3 +116,16 @@ test('R26 auditoria: preço segue a mesma embalagem; pedido novo sem situação 
   entregas = [{ ...entregas[0], envio: 'entregue' }, entregas[1]];
   assert.equal((await reg.encomendas.verificar(e)).mudou, true);
 });
+
+test('balcão: a fonte de e-mails lê o Gmail (recebidos e enviados) e diz por que não leu', async () => {
+  const F = require('./fontes-balcao'), S = require('./sintese-avisos');
+  const consultas = [];
+  const g = { configurado: () => true, emails: async (q, n) => { consultas.push([q, n]); return [{ id: 'm1', enviado: true, de: 'eu', para: 'secretaria@unifamma.edu.br', assunto: 'Colação de grau', data: 'Wed, 16 Dec 2026', texto: 'Bom   dia', pdfs: [] }]; } };
+  const r = await S.consultarFontes({ emails: F.criarFontes({ estado: {}, google: () => g }).emails }, 2000, { periodo: require('./hora-sp').periodoDoTexto('ontem', ag) });
+  assert.deepEqual(r.indisponiveis, []);
+  assert.equal(r.dados.emails[0].enviado, true, 'enviados também contam ("já foi o e-mail?")');
+  assert.equal(r.dados.emails[0].trecho, 'Bom dia');
+  assert.match(consultas[0][0], /^after:2026\/12\/15 before:2026\/12\/16 /, 'período vira a busca do Gmail');
+  const fora = await S.consultarFontes({ emails: F.criarFontes({ estado: {} }).emails }, 2000);
+  assert.match(fora.motivos.emails, /Google não está ligado/, 'sem Google o motivo é dito, não "sem dados"');
+});

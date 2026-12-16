@@ -1970,7 +1970,7 @@ async function iniciarSlack() {
     // T-0249/R18 → R25: fontes REAIS do balcão. Cada uma recebe o plano ({ periodo, atualizar }) do
     // planejador-consultas.js e devolve o formato de contratos-fontes.js (null = indisponível).
     fontes: () => require('./fontes-balcao').criarFontes({
-      estado, contas: () => contas, extras: () => extras, compras: () => compras, email: () => email, proatividade: () => proatividade,
+      estado, contas: () => contas, extras: () => extras, compras: () => compras, email: () => email, google: () => google, proatividade: () => proatividade,
       precosEstoque: () => precosEstoque, lerBanco: () => lerBancoUmaVez(), log,
     }),
     pastaRelatorios: path.join(BASE, 'relatorios'), // pesquisa longa: relatório em PDF a partir de um briefing

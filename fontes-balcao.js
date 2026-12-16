@@ -38,7 +38,7 @@ function gastosDoPeriodo(gastos, periodo, agora = Date.now()) {
   };
 }
 
-function criarFontes({ estado, contas = () => null, extras = () => null, compras = () => null, email = () => null, proatividade = () => null, precosEstoque = () => null, lerBanco = null, log = () => {}, agora = Date.now } = {}) {
+function criarFontes({ estado, contas = () => null, extras = () => null, compras = () => null, email = () => null, google = () => null, proatividade = () => null, precosEstoque = () => null, lerBanco = null, log = () => {}, agora = Date.now } = {}) {
   const estoqueAtual = () => { const x = extras(); return x && x.listaEstoque ? x.listaEstoque() : []; };
   const situacao = () => F.situacaoFinanceira({ contas: contas(), agora: agora() });
   const periodoFuturo = (p) => p && p.de > H.ultimoDiaDoMes(H.mes(agora()));
@@ -120,7 +120,16 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
       if (!pe && !ofertasLocais.length) return null;
       return { lista, ofertasLocais };
     },
-    emails: async () => { const e = email(); return e ? await e.comando('emails') : null; },
+    // Gmail direto, só leitura, recebidos E enviados ("já foi o e-mail da Unifamma?"). Antes chamava
+    // email.comando('emails'), que o módulo de escrever e-mail não responde: a fonte vinha sempre vazia.
+    emails: async ({ periodo = null } = {}) => {
+      const g = google();
+      if (!g || typeof g.configurado !== 'function' || !g.configurado()) throw new Error('o Google não está ligado (sem acesso ao Gmail)');
+      const q = periodo ? `after:${periodo.de.replace(/-/g, '/')} before:${H.somarDias(periodo.ate, 1).replace(/-/g, '/')}` : 'newer_than:14d';
+      const lista = await g.emails(q + ' -in:spam -in:trash', 10);
+      return (lista || []).map((m) => ({ id: m.id, enviado: !!m.enviado, de: m.de, para: m.para, assunto: m.assunto, data: m.data,
+        trecho: String(m.texto || '').replace(/\s+/g, ' ').trim().slice(0, 700), anexos: (m.pdfs || []).map((x) => x.nome) }));
+    },
     acompanhamentos: async () => { const p = proatividade(); return p ? p.listar() : null; },
     // pendências de todos os módulos numa lista única, já priorizada por consequência
     pendencias: async ({ periodo = null } = {}) => {
