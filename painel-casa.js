@@ -20,7 +20,7 @@ function dividirProduto(nome) {
 /** Quando o pedido saiu: "às 09:12" se foi hoje, senão "em 12/12/2026". */
 const quandoPedido = (ts) => { if (!ts) return ''; const d = new Date(ts); return diaISO(d) === diaISO() ? 'às ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'em ' + d.toLocaleDateString('pt-BR'); };
 
-function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, contas = null, banco = null, financas = null, busca = null, problemas = () => [], mostrarGastosParecidos = () => false, mostrarAlertasProativos = () => false, precosDaLista = null, aCaminho = () => [], equipamentos = null, conversaBalcao = () => null, avisosDoBalc = () => null, assistenteDoBalc = () => null }) {
+function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, contas = null, banco = null, financas = null, busca = null, problemas = () => [], mostrarGastosParecidos = () => false, mostrarAlertasProativos = () => false, precosDaLista = null, aCaminho = () => [], equipamentos = null, conversaBalcao = () => null, avisosDoBalc = () => null, assistenteDoBalc = () => null, appsCasa = () => null }) {
   const gastosSemCategoria = () => ((estado.extras && estado.extras.gastos) || []).filter((g) => g.banco && g.valor > 0 && g.cat === 'outros' && !g.confirmado && g.dia >= diaISO(new Date(Date.now() - 35 * 86400000)));
 
   const chaveLoja = (g) => String(g.estab || '#' + g.id).toLowerCase();
@@ -87,7 +87,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       lidoEm: Date.now(),
       economia: require('./compras-economia').resumo(estado.compras?.economia || [], 0, Date.now()),
       contas: contas ? contas.doPainel(undefined, { trs: opcoes.trs }) : null, contasCasa: busca ? busca.painel() : null, livre: contas && contas.livre ? contas.livre() : null, projecao: contas && contas.projecao ? contas.projecao() : null,
-      estoque, ofertasLocais: ofertasParaCasa(estado, estoque),
+      estoque, ofertasLocais: ofertasParaCasa(estado, estoque), appsLojas: appsCasa()?.painel() || null,
       precos: [...(mercado ? mercado.listaPainel() : []), ...(extras ? extras.vigiasPainel() : [])],
       precosDaLista: precosDaLista ? precosDaLista() : [],
       // T-0232/R3: continuidade da conversa do balcão — só metadados, nunca conteúdo.
@@ -110,7 +110,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
           // R35: qual versão está no ar (escrita pela instalação da fila de publicação)
           versao: (() => { try { const v = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, 'VERSAO.json'), 'utf8')); return { commit: String(v.commit || '').slice(0, 10), quem: v.quem || null, em: v.em || null }; } catch { return null; } })(),
           ia: pr.consumo ? pr.consumo() : null,
-          config: estado.assistenteCfg || {},
+          config: estado.assistenteCfg || {}, horariosApps: appsCasa()?.horarios() || null,
         };
       })(),
     };
@@ -368,6 +368,18 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         const parou = mercado ? mercado.pararPorNome(nome) : 0;
         return r(`${maiuscula(nome)} saiu da lista.${parou ? ' Também parei de vigiar o preço.' : ''}`);
       }
+      case 'appsAtualizar': {
+        const apps = appsCasa();
+        if (!apps) return r('');
+        const x = apps.atualizar(String(c.alvo || ''));
+        return { ok: x.ok, texto: x.mensagem };
+      }
+      case 'appsHorarios': {
+        const apps = appsCasa();
+        if (!apps) return r('');
+        const x = apps.configurar(String(c.grupo || ''), c.horarios);
+        return { ok: x.ok, texto: x.mensagem };
+      }
       case 'procurar': {
         if (!mercado) return r('');
         if (mercado.procurarAgora([id])) return r('Busca agendada. O andamento aparece em Preços online.');
@@ -378,6 +390,10 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         return r(n ? `${n} ${n === 1 ? 'busca agendada' : 'buscas agendadas'}. Veja o andamento em Preços online.` : 'Nenhuma nova busca entrou na fila.');
       }
       case 'procurarNome': {
+        if (appsCasa() && nome) {
+          appsCasa().procurar([nome]).catch(() => {});
+          return r('Busca nos apps agendada. O preço aparece na lista quando a leitura terminar.');
+        }
         if (!mercado || !nome) return { ok: false, texto: 'Escreva o nome do produto.' };
         const e = extras ? extras.listaEstoque().find((x) => chaveProduto(x.nome) === chaveProduto(nome)) : null;
         return mercado.acompanhar(nome, { alvo: c.alvo, marca: e && e.marca, qtd: e && e.qtdPacote, un: e && e.unPacote }) ? r(`Busca de ${nome} agendada.`) : { ok: false, texto: 'Confira o preço-alvo ou libere uma vaga entre os 20 produtos acompanhados.' };

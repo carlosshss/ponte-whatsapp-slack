@@ -1414,7 +1414,7 @@ function abaCasa(d, parte, id) {
     // O marcador conta os produtos do estoque em scraping na Amazon (preços da lista); sem eles, os acompanhados.
     const sub = subsecoes('casa', pagina, [['ofertas', 'Ofertas locais', (local.ofertas || []).length], ['precos', 'Preços online', (x.precosDaLista || []).length || precos.length]]);
     sub.classList.add('casa-subnav'); sub.setAttribute('aria-label', 'Dentro de Ofertas');
-    return [...o, sub, pagina === 'precos' ? precosDaCasa(estoque, precos, null, x.precosDaLista || []) : ofertasDaCasa(local, avisosDeCasa(d))];
+    return [...o, sub, quadroAppsLojas(x.appsLojas), pagina === 'precos' ? precosDaCasa(estoque, precos, null, x.precosDaLista || []) : ofertasDaCasa(local, avisosDeCasa(d))];
   }
   // #casa/lista abre já filtrada para repor; #casa/estoque mostra tudo
   if (rascunhos.get('casa-pagina') !== pagina) {
@@ -1430,6 +1430,36 @@ function abaCasa(d, parte, id) {
   return o;
 }
 
+function quadroAppsLojas(d) {
+  if (!d) return null;
+  return secao('apps-lojas', 'Apps das lojas',
+    d.progresso ? el('p', { class: 'suave', role: 'status' }, d.progresso) : null,
+    d.ultima ? el('p', { class: 'suave' }, d.ultima.texto) : null,
+    el('div', { class: 'acao-secao' },
+      botao('Atualizar mercados', { acao: 'appsAtualizar', alvo: 'mercados' }),
+      botao('Atualizar lojas', { acao: 'appsAtualizar', alvo: 'lojas' }),
+      botao('Atualizar tudo', { acao: 'appsAtualizar', alvo: 'tudo' })),
+    el('ul', { class: 'casa-fontes' }, d.apps.map((app) => el('li', {},
+      el('strong', {}, app.origem),
+      app.ultima ? ' · ' + horaSP(app.ultima) + ' · ' + quantidade(app.produtos, 'produto', 'produtos') : '',
+      app.motivo ? ' · ' + app.motivo : '',
+      app.naFila ? ' · Na fila' : '',
+      botao('Atualizar', { acao: 'appsAtualizar', alvo: app.id }, { rotuloLongo: 'Atualizar ' + app.origem })))));
+}
+function formularioHorariosApps(horarios) {
+  if (!horarios) return null;
+  return el('div', {},
+    el('h3', { class: 'casa-titulo' }, 'Horários de leitura dos apps'),
+    ['mercados', 'lojas'].map((grupo) => {
+      const id = 'horarios-apps-' + grupo;
+      const entrada = campoCasa(id, { type: 'text', placeholder: 'Ex.: 7, 12, 18' });
+      entrada.value = rascunhos.get(id) ?? (horarios[grupo] || []).join(', ');
+      const nome = grupo === 'mercados' ? 'Mercados' : 'Lojas';
+      return formularioCasa(id, 'Salvar horários de ' + nome.toLowerCase(), () => ({
+        acao: 'appsHorarios', grupo, horarios: entrada.value,
+      }), [nome + ' (horário de Brasília)', entrada]);
+    }));
+}
 function ofertasDaCasa(local, avisos) {
   const { ofertas = [], fontes = [], ultimaLeitura } = local;
   const data = (ms) => new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(ms);
@@ -1449,7 +1479,7 @@ function ofertasDaCasa(local, avisos) {
     filtravel('ofertas', 'Buscar produto ou loja', [['', 'Todas as lojas'], ...lojas.map((loja) => [loja, loja])], linhas,
       'grade-precos', 'Nenhuma oferta local disponível. Os encartes aparecem aqui pelo período de validade.', 'Nenhuma oferta corresponde à busca.', 'Filtrar por loja'),
     dobra('casa-fontes-ofertas', 'Fontes e avisos',
-      ultimaLeitura ? el('p', { class: 'suave' }, 'Última verificação dos grupos em ' + data(ultimaLeitura)) : null,
+      ultimaLeitura ? el('p', { class: 'suave' }, 'Última leitura em ' + data(ultimaLeitura)) : null,
       fontes.length ? el('ul', { class: 'casa-fontes' }, fontes.map((f) => el('li', {}, f.loja, f.ultima ? ' · ' + data(f.ultima) : ''))) : null, avisos));
 }
 
@@ -1457,11 +1487,11 @@ function ofertasDaCasa(local, avisos) {
 function precosDaListaDeCompras(itens) {
   if (!itens.length) return null;
   const tom = { bom: 'bom', normal: 'info', caro: 'atencao' };
-  return el('div', {}, el('h3', { class: 'casa-titulo' }, 'Lista de compras na Amazon', el('span', { class: 'suave' }, itens.filter((i) => i.preco).length + ' de ' + itens.length + ' com preço')),
-    el('p', { class: 'suave' }, 'Procuro cada item uma vez por dia e guardo o preço. Depois de alguns dias, digo se vale comprar agora ou esperar. Eu não compro nada.'),
+  return el('div', {}, el('h3', { class: 'casa-titulo' }, 'Preços da lista de compras', el('span', { class: 'suave' }, itens.filter((i) => i.preco).length + ' de ' + itens.length + ' com preço')),
+    el('p', { class: 'suave' }, 'Leio preços nos apps das lojas e guardo os valores encontrados.'),
     el('div', { class: 'grade-precos' }, itens.map((i) => el('article', { class: 'cartao casa-oferta' },
       el('div', { class: 'linha' }, el('h3', { class: 'nome' }, maiuscula(i.nome)), i.preco ? el('strong', {}, reais(i.preco)) : null),
-      i.titulo ? el('p', { class: 'suave' }, i.titulo + (i.frete === 0 ? ' · frete grátis' : i.frete > 0 ? ' · frete ' + reais(i.frete) : '')) : null,
+      i.titulo ? el('p', { class: 'suave' }, (i.loja ? i.loja + ' · ' : '') + i.titulo + (i.frete === 0 ? ' · frete grátis' : i.frete > 0 ? ' · frete ' + reais(i.frete) : '')) : null,
       tom[i.tom] ? etiqueta(i.situacao, tom[i.tom]) : el('p', { class: 'suave' }, i.situacao),
       i.link ? linkExterno(i.link, 'Ver na Amazon', 'bt') : null,
       i.historico.length > 1 ? dobra('preco-lista-' + i.nome, 'Histórico (' + i.historico.length + ')', el('ul', { class: 'casa-fontes' },
@@ -1509,6 +1539,7 @@ function assistenteDaCasa(a) {
         el('div', { class: 'acao-secao' }, x.estado === 'pausado' ? botao('Retomar', { acao: 'acompanhamentoRetomar', id: x.id }) : botao('Pausar', { acao: 'acompanhamentoPausar', id: x.id }),
           botao('Encerrar', { acao: 'acompanhamentoEncerrar', id: x.id })))))
       : el('p', { class: 'suave' }, 'Nenhum assunto em acompanhamento. Por mensagem: "acompanha X".'),
+    formularioHorariosApps(s.horariosApps),
     el('h3', { class: 'casa-titulo' }, 'Saúde das fontes'),
     Object.keys(s.saudeFontes || {}).length
       ? el('ul', { class: 'casa-fontes' }, Object.entries(s.saudeFontes).map(([n, f]) => el('li', {}, (['ok', 'vazio'].includes(f.estado) ? '🟢 ' : '🔴 ') + n + ': ' + f.estado.replace('_', ' ')
