@@ -132,10 +132,8 @@ function criarCasaFerramentas({ estado = {}, agora = Date.now, casa = null, extr
   const orcamento = async ({ mes = null } = {}) => {
     const O = require('./orcamento');
     const alvo = mes || new Date(agora() - 3 * 3600000).toISOString().slice(0, 7);
-    const gastos = (estado && estado.extras && estado.extras.gastos) || [];
-    const comprometidos = compras && compras.itensACaminho ? compras.itensACaminho().map((i) => ({ dia: alvo + '-01', valor: i.preco ?? i.valor ?? 0, cat: 'alimentacao', estab: i.loja || '' })) : [];
-    const resumo = O.resumo(X(), alvo, { gastos, comprometidos });
-    return envelope('orcamento', { dados: resumo, fonte: ['orcamento.js', 'extras.gastos', 'compras'], erros: resumo.divergencias && resumo.divergencias.length ? [{ fonte: 'conciliacao', mensagem: resumo.divergencias.length + ' divergência(s) entre fontes' }] : [] });
+    const resumo = O.doPainel(estado, alvo, agora());
+    return envelope('orcamento', { dados: resumo, status: resumo.parcial ? 'parcial' : null, fonte: ['orcamento.js', 'extras.gastos', 'compras'], erros: resumo.divergencias && resumo.divergencias.length ? [{ fonte: 'conciliacao', mensagem: resumo.divergencias.length + ' divergência(s) entre fontes' }] : [] });
   };
 
   const entregas = async ({ pagina = 1, porPagina = 20 } = {}) => {

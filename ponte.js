@@ -1970,6 +1970,7 @@ async function iniciarSlack() {
     // T-0249/R18 → R25: fontes REAIS do balcão. Cada uma recebe o plano ({ periodo, atualizar }) do
     // planejador-consultas.js e devolve o formato de contratos-fontes.js (null = indisponível).
     fontes: () => require('./fontes-balcao').criarFontes({
+      ferramentasCasa: () => casaAssistente?.ferramentas,
       estado, contas: () => contas, extras: () => extras, compras: () => compras, email: () => email, google: () => google, proatividade: () => proatividade,
       precosEstoque: () => precosEstoque, lerBanco: () => lerBancoUmaVez(), log,
     }),
@@ -2547,7 +2548,7 @@ async function iniciarSlack() {
     sessaoLoja: (loja) => { try { return require('./marketplaces/sessao').situacao(BASE, loja); } catch { return null; } },
     // APPS do celular (Shopee/ML): fonte que funciona onde o navegador é bloqueado. Só leitura.
     appsCelular: require('./marketplaces/apps-celular').criarAppsCelular({ log }) });
-  casaAssistente = require('./casa-assistente').criarCasaAssistente({ estado, extras, compras, precosEstoque, mercado, contas, equipamentos });
+  casaAssistente = require('./casa-assistente').criarCasaAssistente({ estado, salvarEstado, extras, compras, precosEstoque, mercado, contas, equipamentos });
   // T-0235 R31: automação da Casa no modelo comum (trava, retomada, eventos idempotentes e
   // digest). Aditivo e com opt-in dos avisos, como as demais rotinas da casa.
   const automacaoCasa = require('./automacao-casa').criarAutomacaoCasa({ estado, salvarEstado, log,

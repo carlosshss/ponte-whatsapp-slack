@@ -41,8 +41,8 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     try {
       const O = require('./orcamento');
       const mes = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 7);
-      const r = O.resumo(estado.extras || {}, mes, { gastos: (estado.extras && estado.extras.gastos) || [], comprometidos: [] });
-      return { ...r, fonte: 'orcamento.js + gastos da casa', atualizadoEm: Date.now() };
+      const r = O.doPainel(estado, mes);
+      return { ...r, fonte: 'Gastos registrados e pedidos em aberto', atualizadoEm: Date.now() };
     } catch { return null; }
   };
   const recorrenciaDaCasaDados = () => {
@@ -75,14 +75,15 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     return {
       categorias: CATEGORIAS, aExplicar: aExplicar(),
       entregas: require('./compras-entregas').unificar({ pedidos: estado.compras?.pedidos || [], encomendas: estado.extras?.encomendas || [], agora: Date.now() }),
-      previsao: require('./consumo-previsao').prever(extras ? extras.listaEstoque() : [], { agora: Date.now(), aCaminhoPorNome: new Map(aCaminho().map((i) => [chaveProduto(i.nome), i.qtd])) }),
+      previsao: require('./consumo-previsao').prever(extras ? extras.listaEstoque() : [], { agora: Date.now(), aCaminhoPorNome: new Map(aCaminho().map((i) => [chaveProduto(i.nome), i])) }),
       equipamentos: equipamentos ? equipamentos.listar() : [], vencimentosCasa: equipamentos ? equipamentos.vencimentos() : null,
       energia: contas && contas.historicoEnergia ? contas.historicoEnergia() : [],
       utilidades: require('./utilidades').painel(estado.utilidades || null, { agora: Date.now() }),
       tarefasCasa: require('./tarefas-casa').listarDe(estado, { agora: Date.now() }),
       orcamento: orcamentoDoMes(), recorrencia: recorrenciaDaCasaDados(), lotes: lotesDaCasaDados(),
       monitoramento: (estado.casaMonitoramentos && estado.casaMonitoramentos.itens) || [],
-      eventosCasa: ((estado.automacaoCasa && estado.automacaoCasa.eventos) || []).slice(-20).reverse(),
+      filaCasa: (estado.automacaoCasa?.eventos || []).filter((e) => !e.entregue).length,
+      eventosCasa: (estado.automacaoCasa?.eventos || []).filter((e) => !e.entregue).slice(-20).reverse(),
       lidoEm: Date.now(),
       economia: require('./compras-economia').resumo(estado.compras?.economia || [], 0, Date.now()),
       contas: contas ? contas.doPainel(undefined, { trs: opcoes.trs }) : null, contasCasa: busca ? busca.painel() : null, livre: contas && contas.livre ? contas.livre() : null, projecao: contas && contas.projecao ? contas.projecao() : null,

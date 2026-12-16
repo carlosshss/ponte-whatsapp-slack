@@ -28,7 +28,7 @@ function criarAutomacaoCasa({ estado = {}, salvarEstado = () => {}, agora = Date
   function evento({ tipo, chave, assunto = null, prioridade = 'normal', dados = {}, em = null } = {}) {
     const t = String(tipo || '').slice(0, 40);
     if (!t) return { ok: false, motivo: 'sem_tipo' };
-    const chaveDia = t + '|' + String(chave || '') + '|' + new Date(em ?? agora() - 3 * 3600000).toISOString().slice(0, 10);
+    const chaveDia = t + '|' + String(chave || '') + '|' + new Date((em ?? agora()) - 3 * 3600000).toISOString().slice(0, 10);
     const existente = A.eventos.find((e) => e.chaveDia === chaveDia);
     if (existente) { A.duplicados++; return { ok: true, novo: false, evento: { ...existente } }; }
     const ev = {
@@ -38,7 +38,10 @@ function criarAutomacaoCasa({ estado = {}, salvarEstado = () => {}, agora = Date
       dados, em: em ?? agora(), entregue: false,
     };
     A.eventos.push(ev);
-    if (A.eventos.length > 400) A.eventos.splice(0, A.eventos.length - 380);
+    if (A.eventos.length > 400) {
+      let retirar = A.eventos.length - 380;
+      A.eventos = A.eventos.filter((e) => !(e.entregue && retirar-- > 0));
+    }
     salvarEstado();
     return { ok: true, novo: true, evento: { ...ev } };
   }
@@ -121,20 +124,30 @@ function criarAutomacaoCasa({ estado = {}, salvarEstado = () => {}, agora = Date
    * UM resumo pelo outbox injetado. Pausar/retomar por assunto; reexecutar não reenvia o que já
    * foi entregue.
    */
-  async function digest({ assuntos = null, limite = 10 } = {}) {
-    const pendentes = A.eventos.filter((e) => !e.entregue && (!assuntos || assuntos.includes(e.assunto)) && !A.pausados['assunto:' + e.assunto]);
+  let emEnvio = false;
+  async function digest(opcoes) {
+    if (emEnvio) return { novos: 0, texto: null, ocupado: true };
+    emEnvio = true;
+    try { return await enviarResumo(opcoes); } finally { emEnvio = false; }
+  }
+  async function enviarResumo({ assuntos = null, limite = 10 } = {}) {
+    const pendentes = A.eventos.filter((e) => !e.entregue && !e.emEspera && (!assuntos || assuntos.includes(e.assunto)) && !A.pausados['assunto:' + e.assunto]);
     if (!pendentes.length) return { novos: 0, texto: null };
     const peso = { alta: 0, normal: 1, baixa: 2 };
     pendentes.sort((a, b) => (peso[a.prioridade] - peso[b.prioridade]) || (b.em - a.em));
     const usados = pendentes.slice(0, limite);
     const porAssunto = new Map();
     for (const e of usados) porAssunto.set(e.assunto, [...(porAssunto.get(e.assunto) || []), e]);
-    const linhas = [...porAssunto.entries()].map(([assunto, evs]) => '• ' + assunto + ': ' + evs.length + ' (' + evs.map((e) => e.tipo).join(', ') + ')');
+    const linhas = [...porAssunto.entries()].map(([assunto, evs]) => '• ' + assunto + ': ' + evs.length + ' (' + evs.map((e) => (e.dados?.nome || e.chave) + ' — ' + (e.tipo === 'ruptura_prevista' ? 'reposição prevista' : e.tipo.replace(/_/g, ' '))).join(', ') + ')');
     const texto = ['📋 *Resumo da casa* (' + usados.length + ' aviso(s))', ...linhas].join('\n');
-    if (typeof avisar === 'function') {
-      try { await avisar(texto); }
-      catch { /* outbox indisponível: os eventos continuam pendentes para a próxima */ return { novos: 0, texto: null, falha: true }; }
+    let via;
+    try { via = await avisar?.(texto); } catch { via = false; }
+    if (via === 'em espera') {
+      for (const e of usados) e.emEspera = true;
+      salvarEstado();
+      return { novos: 0, texto, emEspera: true };
     }
+    if (![true, 'avisos', 'grupo'].includes(via)) return { novos: 0, texto: null, falha: true };
     for (const e of usados) e.entregue = true;
     salvarEstado();
     return { novos: usados.length, texto };
@@ -176,7 +189,7 @@ function eventosDaCasa({ estoque = [], previsao = [], equipamentos = null, agora
   for (const p of Array.isArray(previsao) ? previsao : []) {
     if (!p || !p.nome) continue;
     const risco = p.estado === 'acabou' || p.estado === 'acabando' || (Number.isFinite(p.duracaoDias) && p.duracaoDias <= 3);
-    if (risco) evs.push({ tipo: 'ruptura_prevista', chave: p.nome, assunto: 'estoque', prioridade: p.estado === 'acabou' ? 'alta' : 'normal', dados: { estado: p.estado ?? null, duracaoDias: p.duracaoDias ?? null } });
+    if (risco && !(p.cobertura && p.comprar === 0)) evs.push({ tipo: 'ruptura_prevista', chave: p.nome, assunto: 'estoque', prioridade: p.estado === 'acabou' ? 'alta' : 'normal', dados: { estado: p.estado ?? null, duracaoDias: p.duracaoDias ?? null } });
   }
   for (const i of Array.isArray(estoque) ? estoque : []) {
     if (!i || !i.nome || !i.validade) continue;

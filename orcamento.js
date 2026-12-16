@@ -4,10 +4,11 @@
 // fontes conta uma vez (divergência fica visível); plano do mês ordena por urgência e marca
 // valor pendente quando não há preço. Nada aqui substitui dinheiro real em conta.
 
+const moeda = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 const CATEGORIAS = ['alimentacao', 'higiene', 'limpeza', 'pet', 'manutencao', 'utilidades', 'outros'];
-const chaveLanc = (l) => l.pluggyId ? 'p:' + String(l.pluggyId) : String(l.dia || '') + '|' + String(l.valor || 0) + '|' + String(l.estab || '').toLowerCase();
+const chaveLanc = (l) => l.pluggyId ? 'p:' + String(l.pluggyId) : l.id != null ? 'id:' + l.id : String(l.dia || '') + '|' + String(l.valor || 0) + '|' + String(l.estab || '').toLowerCase();
 
-/** Orçamento por mês (AAAA-MM) e categoria, em centavos. */
+/** Orçamento por mês (AAAA-MM) e categoria, em reais, com duas casas decimais. */
 function definir(X, mes, categoria, valor) {
   if (!/^\d{4}-\d{2}$/.test(String(mes || ''))) return { ok: false, motivo: 'mes_invalido' };
   const cat = CATEGORIAS.includes(categoria) ? categoria : 'outros';
@@ -15,8 +16,8 @@ function definir(X, mes, categoria, valor) {
   if (!Number.isFinite(v) || v < 0) return { ok: false, motivo: 'valor_invalido' };
   X.orcamentos = X.orcamentos || {};
   X.orcamentos[mes] = X.orcamentos[mes] || {};
-  X.orcamentos[mes][cat] = Math.round(v);
-  return { ok: true, mes, categoria: cat, previsto: Math.round(v) };
+  X.orcamentos[mes][cat] = moeda(v);
+  return { ok: true, mes, categoria: cat, previsto: moeda(v) };
 }
 
 /** Deduplica lançamentos vindos de fontes diferentes; divergências do mesmo fato ficam à vista. */
@@ -41,7 +42,7 @@ function conciliarLancamentos(listas = []) {
 function resumo(X, mes, { gastos = [], comprometidos = [] } = {}) {
   const previstos = (X.orcamentos && X.orcamentos[mes]) || {};
   const doMes = (l) => String(l.dia || '').slice(0, 7) === mes;
-  const conc = conciliarLancamentos({ banco: (gastos || []).filter(doMes), pedido: comprometidos || [] });
+  const conc = conciliarLancamentos({ banco: (gastos || []).filter(doMes), pedido: (comprometidos || []).filter(doMes) });
   const porCat = new Map();
   for (const l of conc.unicos) {
     const cat = CATEGORIAS.includes(l.cat) ? l.cat : 'outros';
@@ -52,11 +53,11 @@ function resumo(X, mes, { gastos = [], comprometidos = [] } = {}) {
   }
   const linhas = [...new Set([...Object.keys(previstos), ...porCat.keys()])].map((cat) => {
     const linha = porCat.get(cat) || { categoria: cat, comprometido: 0, realizado: 0 };
-    return { ...linha, previsto: previstos[cat] || 0, restante: (previstos[cat] || 0) - linha.comprometido - linha.realizado };
+    return { ...linha, previsto: previstos[cat] || 0, comprometido: moeda(linha.comprometido), realizado: moeda(linha.realizado), restante: moeda((previstos[cat] || 0) - linha.comprometido - linha.realizado) };
   }).sort((a, b) => a.categoria.localeCompare(b.categoria, 'pt-BR'));
   return { mes, linhas, total: {
-    previsto: linhas.reduce((s, l) => s + l.previsto, 0), comprometido: linhas.reduce((s, l) => s + l.comprometido, 0),
-    realizado: linhas.reduce((s, l) => s + l.realizado, 0), restante: linhas.reduce((s, l) => s + l.restante, 0) },
+    previsto: moeda(linhas.reduce((s, l) => s + l.previsto, 0)), comprometido: moeda(linhas.reduce((s, l) => s + l.comprometido, 0)),
+    realizado: moeda(linhas.reduce((s, l) => s + l.realizado, 0)), restante: moeda(linhas.reduce((s, l) => s + l.restante, 0)) },
     duplicadosIgnorados: conc.duplicados.length, divergencias: conc.divergencias };
 }
 
@@ -75,7 +76,7 @@ function planoDoMes({ faltantes = [], recorrentes = [], previsao = [], contas = 
   for (const c of contas) itens.push({ nome: c.nome, motivo: 'conta da casa', qtd: 1, essencial: true, urgencia: 3, preco: c.valor, conta: true });
   for (const i of itens) if (i.preco === undefined) i.preco = ver(i.nome);
   itens.sort((a, b) => b.urgencia - a.urgencia || (a.preco === null) - (b.preco === null) || (a.preco || 0) - (b.preco || 0));
-  const total = (sel) => Math.round(sel.reduce((s, i) => s + (i.preco || 0), 0));
+  const total = (sel) => moeda(sel.reduce((s, i) => s + (i.preco || 0) * (i.qtd || 1), 0));
   const essenciais = itens.filter((i) => i.essencial);
   return { itens, cenarios: {
     essencial: { itens: essenciais, total: total(essenciais), semPreco: essenciais.filter((i) => i.preco === null).length },
@@ -84,4 +85,32 @@ function planoDoMes({ faltantes = [], recorrentes = [], previsao = [], contas = 
   } };
 }
 
-module.exports = { CATEGORIAS, definir, conciliarLancamentos, resumo, planoDoMes };
+function doPainel(estado, mes, agora = Date.now()) {
+  const X = estado.extras || {}, comprometidos = [];
+  const fontes = new Map(require('./compras-financeiro').fontesFinanceiras(estado).map((f) => [f.id, f]));
+  let semValor = 0, aConferir = 0;
+  const gastos = (X.gastos || []).filter(Boolean);
+  const vistos = new Set();
+  for (const pedido of estado.compras?.pedidos || []) for (const r of pedido.registros || []) {
+    if (r.situacao !== 'anotado' || !['pago','separando','enviado'].includes(require('./compras-entregas').etapaDe(r, agora).etapa)) continue;
+    const chave = JSON.stringify([r.loja, r.numero || r.id || pedido.id]);
+    if (vistos.has(chave)) continue;
+    vistos.add(chave);
+    const c = r.comprovantes?.compra;
+    const dia = c?.dia || (Number.isFinite(r.em) ? require('./hora-sp').dia(r.em) : null);
+    if (dia && !dia.startsWith(mes + '-')) continue;
+    const vinculo = fontes.get(r.vinculos?.compra?.id) || fontes.get(r.vinculos?.nota?.id);
+    if (vinculo) {
+      if (c && c.centavos !== vinculo.centavos) aConferir++;
+      continue;
+    }
+    if (!dia || !Number.isFinite(c?.centavos) || c.centavos <= 0) { semValor++; continue; }
+    const valor = c.centavos / 100;
+    if (gastos.some((g) => g.dia === dia && g.valor === valor)) aConferir++;
+    comprometidos.push({ id: 'pedido:' + chave, dia, valor, cat: r.cat || 'outros', estab: r.loja });
+  }
+  const resumoMes = resumo(X, mes, { gastos, comprometidos });
+  return { ...resumoMes, semValor, aConferir, parcial: !!(semValor || aConferir || resumoMes.divergencias.length) };
+}
+
+module.exports = { doPainel, CATEGORIAS, definir, conciliarLancamentos, resumo, planoDoMes };

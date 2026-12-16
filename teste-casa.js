@@ -356,7 +356,7 @@ test('Casa R9: lista de compras sinaliza o que já está a caminho e tira da est
   const P = criarPrecosEstoque({ estado, salvarEstado() {}, listar: () => [
     { nome: 'cafe', estado: 'acabou', qtd: 0, minimo: 3 },
     { nome: 'arroz', estado: 'acabou', qtd: 0, minimo: 1 },
-  ], buscar: async () => null, aCaminho: () => [{ nome: 'cafe', qtd: 3 }] });
+  ], buscar: async () => null, aCaminho: () => [{ nome: 'cafe', qtd: 3, de: [{ prazo: require('./hora-sp').dia(Date.now()) }] }] });
   const t = P.textoLista();
   assert.match(t, /cafe.*já comprado, a caminho/i);
   assert.match(t, /Estimativa do que já tem preço \(1 de 2\): \*R\$ 24,90\*/, 'o que está a caminho não entra na estimativa');
@@ -382,8 +382,8 @@ test('Casa R10: previsão usa o histórico de uso, conta o que está a caminho e
   assert.ok(Math.abs(cafe.taxaDia - 4 / 15) < 0.001, 'taxa diária vem dos usos');
   assert.ok(Math.abs(cafe.duracaoDias - 22.5) < 0.1, '6 unidades na taxa diária');
   const arroz = prev[1];
-  assert.equal(arroz.aCaminho, 2, 'o que está a caminho conta no disponível');
-  assert.ok(Math.abs(arroz.duracaoDias - 6) < 0.1, '3 unidades (1 + 2 a caminho) a 0,5/dia');
+  assert.equal(arroz.aCaminho, 2, 'em trânsito separado do físico');
+  assert.ok(Math.abs(arroz.duracaoDias - 2) < 0.1, '1 unidade física a 0,5/dia');
   assert.equal(arroz.confianca, 'media');
   assert.ok(arroz.sugerido >= 1, 'sempre sugere pelo menos 1');
   assert.ok(arroz.reposicaoEm <= arroz.terminaEm, 'a reposição vem antes de acabar');
@@ -667,7 +667,7 @@ test('Casa R17: o painel expõe a economia e o estoque mostra validade e recorr�
 test('Casa R18: ruptura antes da entrega sinaliza dias sem estoque e quantidade faltante', () => {
   const { estimar, projetarRuptura } = require('./consumo-previsao');
   const dia = 86400000, agora = Date.now();
-  const eta = new Date(agora + 4 * dia).toISOString().slice(0, 10);
+  const H = require('./hora-sp'), eta = H.somarDias(H.dia(agora), 4);
   const e = estimar({ nome: 'cafe', estado: 'tem', qtd: 2, minimo: 0,
     usos: [ { em: agora - 3 * dia, qtd: 1 }, { em: agora - 1 * dia, qtd: 1 } ] },
     { agora, chegadas: [ { qtd: 5, eta } ] });
@@ -679,7 +679,7 @@ test('Casa R18: ruptura antes da entrega sinaliza dias sem estoque e quantidade 
   assert.ok(e.ruptura.rupturaEm < eta, 'a ruptura vem antes da ETA');
   const incerto = projetarRuptura({ disponivel: 2, taxa: 1, chegadas: [ { qtd: 5, eta: null } ], horizonte: 10, agora });
   assert.equal(incerto.incerto, true, 'chegada sem ETA não conta como salvação garantida');
-  assert.equal(incerto.rupturaEm, new Date(agora + 2 * dia).toISOString().slice(0, 10));
+  assert.equal(incerto.rupturaEm, H.somarDias(H.dia(agora), 2));
 });
 
 test('Casa R18: dois eventos iguais de entrega não duplicam e a correção ajusta a diferença', () => {
@@ -866,7 +866,7 @@ test('Casa R22: frete de pedido múltiplo conta uma vez e variante incompatível
     { produto: 'Café solúvel 100 g', loja: 'shopee', preco: 300, qtdLiquida: 100, unidade: 'g', frete: 0, disponivel: true },
     { produto: 'Açúcar 1 kg', loja: 'amazon', preco: 500, qtdLiquida: 1000, unidade: 'g', frete: 1500, disponivel: true },
   ];
-  const r = C.otimizarCesta([ { nome: 'café torrado', qtd: 1 }, { nome: 'açúcar', qtd: 1 } ], ofertas);
+  const r = C.otimizarCesta([ { nome: 'café torrado', qtd: 4, qtdLiquida: 500, unidade: 'g' }, { nome: 'açúcar', qtd: 1 } ], ofertas);
   assert.ok(r.rejeitadas.some((x) => /sol[uú]vel/.test(x.oferta)), 'café solúvel é linha diferente e não entra');
   assert.ok(!r.escolhas.some((e) => /sol[uú]vel/.test(e.produto)), 'a variante incompatível não vence só por ser mais barata');
   const cafe = r.escolhas.find((e) => e.item === 'café torrado');
@@ -1417,7 +1417,7 @@ test('Casa R29: digest agrupa por assunto, respeita pausa e usa outbox simulado'
   const { criarAutomacaoCasa } = require('./automacao-casa');
   const estado = {};
   const envios = [];
-  const A = criarAutomacaoCasa({ estado, salvarEstado() {}, agora: () => 5000, avisar: async (t) => { envios.push(t); } });
+  const A = criarAutomacaoCasa({ estado, salvarEstado() {}, agora: () => 5000, avisar: async (t) => { envios.push(t); return 'avisos'; } });
   A.evento({ tipo: 'ruptura_prevista', chave: 'cafe', assunto: 'estoque', prioridade: 'alta', em: 5000 });
   A.evento({ tipo: 'validade', chave: 'leite', assunto: 'estoque', em: 5000 });
   A.evento({ tipo: 'garantia', chave: 'tv', assunto: 'manutencao', prioridade: 'baixa', em: 5000 });
@@ -1510,4 +1510,88 @@ test('Casa R31: automação ligada às rotinas do ponte.js sem quebrar o arquivo
   assert.ok(ponte.split('casaAssistente').length - 1 >= 2, 'a ligação é aditiva sobre a construção existente');
   const { eventosDaCasa } = require('./automacao-casa');
   assert.equal(typeof eventosDaCasa, 'function');
+});
+
+test('Casa R32: quantidade, base, frete e opção de loja única independente', () => {
+  const C = require('./cesta-comparador');
+  const o = { produto: 'Arroz', loja: 'A', qtdLiquida: 1, unidade: 'kg', preco: 500, frete: 0 };
+  const r = C.otimizarCesta([{ nome: 'Arroz', qtd: 3, unidade: 'kg' }], [o,
+    { ...o, loja: 'B', preco: 400, frete: 700 }, { ...o, unidade: 'l', preco: 1 }]);
+  assert.equal(r.opcoes.menorCusto.total, 1500);
+  assert.equal(r.escolhas[0].loja, 'A');
+  assert.equal(C.otimizarCesta([{ nome: 'Arroz' }], [{ ...o, frete: null }]).opcoes.menorCusto.parcial, true);
+});
+
+test('Casa R33: chegada parcial abate somente quantidades com prazo válido', () => {
+  const { prever } = require('./consumo-previsao');
+  const aCaminhoPorNome = new Map([['arroz', { qtd: 5, de: [{ qtd: 2, prazo: '2026-12-18' }, { qtd: 3 }] }]]);
+  const [p] = prever([{ nome: 'arroz', minimo: 5, qtd: 0 }], { agora: Date.parse('2026-12-16T15:00Z'), aCaminhoPorNome });
+  assert.equal(p.comprar, 3);
+  assert.equal(p.prazoIncerto, true);
+});
+
+test('Casa R34: comprovante em centavos, orçamento em reais e pendência sem valor', () => {
+  const O = require('./orcamento'), extras = {};
+  O.definir(extras, '2026-12', 'outros', 30.99);
+  const registros = [{ id: 1, situacao: 'anotado', loja: 'amazon', comprovantes: { compra: { dia: '2026-12-04', centavos: 1990 } } },
+    { id: 2, situacao: 'anotado', loja: 'amazon' }];
+  const r = O.doPainel({ extras, compras: { pedidos: [{ registros }] } }, '2026-12');
+  assert.equal(r.total.restante, 11.09);
+  assert.equal(r.semValor, 1);
+  assert.equal(r.parcial, true);
+});
+
+test('Casa R35: falha não confirma acompanhamento ou entrega', async () => {
+  const m = require('./casa-monitoramento').criarMonitoramentoPrecos({ mercado: { acompanhar: () => null } });
+  assert.equal(m.acompanhar({ produto: 'Café' }).ok, false);
+  assert.equal(m.listar().length, 0);
+  let via = false;
+  const A = require('./automacao-casa').criarAutomacaoCasa({ avisar: async () => via });
+  A.evento({ tipo: 'validade', chave: 'leite' });
+  assert.equal((await A.digest()).falha, true);
+  via = 'avisos';
+  const r = await Promise.all([A.digest(), A.digest()]);
+  assert.equal(r[0].novos + r[1].novos, 1);
+  assert.match(r[0].texto, /leite/);
+});
+
+test('Casa R37: duas linhas da mesma loja usam o frete uma vez no balcão', async () => {
+  const lista = ['Café', 'Arroz'].map((nome) => ({ nome, estado: 'acabou', preco: 10, frete: 5 }));
+  const f = require('./fontes-balcao').criarFontes({ estado: {}, extras: () => ({ listaEstoque: () => lista }), precosEstoque: () => ({ painel: () => lista }) });
+  assert.equal((await f.cesta()).totalMaisBarato, 25);
+});
+
+test('Casa R38: login exigido não é busca vazia nem leitura homologada', async () => {
+  let resposta = [{ nome: 'Arroz', preco: 1000 }];
+  const c = require('./conectores-lojas').criarConectores({ nav: { pesquisar: async () => resposta } });
+  await c.pesquisar('arroz', ['amazon']);
+  resposta = { loginNecessario: true, produtos: [] };
+  const [r] = await c.pesquisar('arroz', ['amazon'], { forcar: true });
+  assert.equal(r.situacao, 'falhou');
+  assert.equal(c.situacao('amazon').homologado, false);
+  assert.equal((await c.pesquisar('arroz', ['amazon']))[0].situacao, 'falhou');
+});
+
+test('Casa R40: aviso entregue ao transporte em espera não sai duas vezes', async () => {
+  const estado = {};
+  let n = 0;
+  const a = require('./automacao-casa').criarAutomacaoCasa({ estado, avisar: async () => { n++; return 'em espera'; } });
+  a.evento({ tipo: 'validade', chave: 'café' });
+  await a.digest();
+  await a.digest();
+  assert.equal(n, 1);
+  assert.equal(estado.automacaoCasa.eventos[0].entregue, false);
+});
+
+test('Casa R40: o balcão lê duas páginas da ferramenta de estoque', async () => {
+  const paginas = [];
+  const api = require('./casa-ferramentas').criarCasaFerramentas({
+    extras: { listaEstoque: () => Array.from({ length: 101 }, (_, i) => ({ nome: 'arroz ' + i, estado: 'acabou' })) },
+  });
+  const fontes = require('./fontes-balcao').criarFontes({ estado: {}, ferramentasCasa: () => ({
+    executar: (nome, op) => { paginas.push(op.pagina); return api.executar(nome, op); },
+  }) });
+  const r = await fontes.estoque();
+  assert.deepEqual(paginas, [1, 2]);
+  assert.match(JSON.stringify(r), /arroz 100/);
 });

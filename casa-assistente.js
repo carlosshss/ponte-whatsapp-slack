@@ -6,10 +6,10 @@
 const { chaveProduto } = require('./util');
 const DIA = 86400000;
 
-function criarCasaAssistente({ estado = null, extras = null, compras = null, precosEstoque = null, mercado = null, contas = null, equipamentos = null, monitoramento = null, conversa = null, ferramentas = null, agora = Date.now } = {}) {
+function criarCasaAssistente({ estado = null, salvarEstado = () => {}, extras = null, compras = null, precosEstoque = null, mercado = null, contas = null, equipamentos = null, monitoramento = null, conversa = null, ferramentas = null, agora = Date.now } = {}) {
   // R27: acompanhamento único de preços, referências da conversa e ferramentas estruturadas.
   const E = estado || {};
-  const mon = monitoramento || require('./casa-monitoramento').criarMonitoramentoPrecos({ estado: E, mercado, agora });
+  const mon = monitoramento || require('./casa-monitoramento').criarMonitoramentoPrecos({ estado: E, mercado, agora, salvarEstado });
   const conv = conversa || require('./casa-conversa').criarConversaCasa({ estado: E, agora });
   const lembrada = (tipo, itens, texto) => { try { conv.lembrar('dono', { tipo, itens }); } catch { /* contexto é auxílio, nunca trava */ } return texto; };
   const estoque = () => (extras && extras.listaEstoque ? extras.listaEstoque() : []);
@@ -21,14 +21,14 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
     if (compras && typeof compras.preverConsumo === 'function') { try { return compras.preverConsumo(null); } catch { /* segue abaixo */ } }
     try {
       const { prever } = require('./consumo-previsao');
-      return prever(estoque(), { agora: agora(), aCaminhoPorNome: new Map([...aCaminho()].map(([k, v]) => [k, v.qtd])) });
+      return prever(estoque(), { agora: agora(), aCaminhoPorNome: aCaminho() });
     } catch { return []; }
   };
 
   /** O que está faltando em casa, já contando o que está a caminho. */
   function faltando() {
     const caminho = aCaminho();
-    return estoque().filter((i) => ['acabou', 'acabando'].includes(i.estado)).map((i) => ({
+    return estoque().filter((i) => ['acabou', 'acabando', 'pouco'].includes(i.estado)).map((i) => ({
       nome: i.nome, estado: i.estado, qtd: i.qtd ?? null, minimo: i.minimo ?? 1,
       aCaminho: caminho.get(chaveProduto(i.nome))?.qtd || 0,
     }));
@@ -40,11 +40,15 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
     const caminho = aCaminho();
     const itens = [];
     for (const i of faltando()) itens.push({ ...i, motivo: 'em falta', sugerido: prev.get(chaveProduto(i.nome))?.sugerido || 1 });
-    for (const p of previsao()) {
+    for (const p of prev.values()) {
       if (p.estado !== 'tem' || !p.estimativaDisponivel || p.duracaoDias > 7 || itens.some((i) => chaveProduto(i.nome) === chaveProduto(p.nome))) continue;
       itens.push({ nome: p.nome, estado: p.estado, motivo: 'acaba em ~' + Math.round(p.duracaoDias) + ' dias', sugerido: p.sugerido, aCaminho: p.aCaminho });
     }
-    return itens.filter((i) => !i.aCaminho);
+    return itens.flatMap((i) => {
+      const p = prev.get(chaveProduto(i.nome));
+      if (p?.cobertura && !p.comprar) return [];
+      return [{ ...i, sugerido: p?.comprar || 1, prazoIncerto: !!p?.prazoIncerto }];
+    });
   }
 
   /** Quanto custa repor o estoque: itens em falta com preço conhecido (sem frete afirmado). */
@@ -64,6 +68,7 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
   /** "preço do café do meu estoque abaixo de 12,50" → produto resolvido no estoque + condição. */
   function interpretarAcompanhar(bruto) {
     let resto = String(bruto || '').trim().toLowerCase();
+    resto = resto.replace(/\s+e (?:me )?avis(?:a|e) (?:quando|se) (?:o preco )?(?:baixar|cair|diminuir)[.!?]*$/, '').trim();
     let condicao = null;
     const c = resto.match(/(?:abaixo de|menos (?:de|que)|ate|embaixo de|por menos de|por ate|mais barato (?:de|que)) (?:r\$ ?)?(\d+(?:[.,]\d{1,2})?)/);
     if (c) {
@@ -85,9 +90,10 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
     if (!alvo || alvo.produto.length < 2) return 'Diga o produto para acompanhar o preço (ex.: acompanha o preço do café).';
     const e = estoque().find((i) => chaveProduto(i.nome) === chaveProduto(alvo.produto));
     const r = mon.acompanhar({ produto: alvo.produto, condicao: alvo.condicao, dono: 'dono', marca: e && e.marca, qtd: e && e.qtdPacote, un: e && e.unPacote });
-    if (!r.ok) return 'Não consegui acompanhar ' + alvo.produto + '. Confira o nome do produto.';
+    if (!r.ok) return 'A busca de preços não confirmou o acompanhamento de ' + alvo.produto + '. Tente novamente mais tarde.';
     const cond = alvo.condicao ? ' com aviso ' + alvo.condicao : '';
     const origem = alvo.noEstoque ? ' É o produto do seu estoque.' : '';
+    if (r.registro?.estado === 'pausado') return 'O acompanhamento de ' + alvo.produto + ' continua pausado.';
     if (r.novo) return 'Passando a acompanhar o preço de ' + alvo.produto + cond + '.' + origem + ' Aviso quando encontrar preço bom ou quando você perguntar.';
     return (r.alterado ? 'Atualizei o acompanhamento de ' + alvo.produto + cond + '.' : 'Já acompanho o preço de ' + alvo.produto + cond + '.') + origem + ' Para parar: *para de acompanhar ' + alvo.produto + '*.';
   }
@@ -104,7 +110,7 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
     const achado = mon.porReferencia(termo, 'dono');
     if (!achado) return 'Não achei acompanhamento para ' + String(termo || '').trim() + '.';
     const r = pausar ? mon.pausar(achado.id, 'dono') : mon.retomar(achado.id, 'dono');
-    return r.ok ? (pausar ? '⏸ Paussei a busca de ' + r.registro.produto + '. Ele continua na lista.' : '▶️ Retomei a busca de ' + r.registro.produto + '.') : 'Não consegui mudar o acompanhamento agora.';
+    return r.ok ? (pausar ? '⏸ Pausei a busca de ' + r.registro.produto + '. Ele continua na lista.' : '▶️ Retomei a busca de ' + r.registro.produto + '.') : 'Não consegui mudar o acompanhamento agora.';
   }
 
   /** Resposta a uma referência ("e o segundo?", "esse café", "a mais barata"): o item e seus dados. */
@@ -120,32 +126,24 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
     if (i.motivo) detalhes.push(String(i.motivo));
     const valor = i.preco ?? i.precoUnitario ?? i.valor;
     if (Number.isFinite(valor)) detalhes.push('R$ ' + Number(valor).toFixed(2).replace('.', ','));
-    if (i.aCaminho) detalhes.push(i.aCaminho + ' a caminho');
+    if (i.aCaminho) detalhes.push(i.aCaminho + ' a caminho' + (i.prazoIncerto ? ' — confirme o prazo antes de comprar' : ''));
     return 'O ' + pos + ' da última resposta é *' + i.nome + '*' + (detalhes.length ? ' — ' + detalhes.join(' · ') : '') + '.';
   }
 
   /** R27: "monta a lista e vê onde fica mais barato" — o que falta + preço conhecido + melhor oferta. */
-  function montarListaComPrecos() {
-    const itens = semana();
-    const precos = new Map((precosEstoque && precosEstoque.painel ? precosEstoque.painel() : []).map((p) => [chaveProduto(p.nome), p]));
-    let ofertas = [];
-    try { ofertas = require('./ofertas').ofertasParaCasa(estado || {}, estoque(), agora()).ofertas; } catch { /* sem ofertas lidas agora */ }
-    const linhas = itens.map((i) => {
-      const p = precos.get(chaveProduto(i.nome));
-      const candidatas = ofertas.filter((o) => Number.isFinite(o.preco) && (chaveProduto(o.produto).includes(chaveProduto(i.nome)) || (o.itens || []).some((x) => chaveProduto(x) === chaveProduto(i.nome)))).sort((a, b) => a.preco - b.preco);
-      const melhor = candidatas[0] || null;
-      return { nome: i.nome, sugerido: i.sugerido || 1, preco: p && Number.isFinite(p.preco) ? p.preco : null, melhorPreco: melhor ? melhor.preco : null, melhorLoja: melhor ? melhor.loja : null };
-    });
-    return { itens: linhas, total: Math.round(linhas.reduce((s, i) => s + ((i.melhorPreco ?? i.preco) || 0) * (i.sugerido || 1), 0) * 100) / 100 };
-  }
-
-  function textoListaComPrecos() {
-    const m = montarListaComPrecos();
-    if (!m.itens.length) return '🛒 Nada urgente para comprar nesta semana.';
-    const linhas = m.itens.map((i) => '• ' + i.nome + ' · sugerido ' + i.sugerido +
-      (i.melhorPreco !== null ? ' · mais barato R$ ' + i.melhorPreco.toFixed(2).replace('.', ',') + (i.melhorLoja ? ' em ' + i.melhorLoja : '') : i.preco !== null ? ' · preço conhecido R$ ' + i.preco.toFixed(2).replace('.', ',') : ' · sem preço ainda'));
-    return ['🛒 *Lista com preços* — o que falta e onde está mais barato', ...linhas, '',
-      'Estimativa do que já tem preço: *R$ ' + m.total.toFixed(2).replace('.', ',') + '*. Sem frete.'].join('\n');
+  async function textoListaComPrecos() {
+    const fontes = require('./fontes-balcao').criarFontes({ estado: E, extras: () => extras, compras: () => compras,
+      precosEstoque: () => precosEstoque, contas: () => contas, agora });
+    const cesta = await fontes.cesta();
+    if (!cesta.itens.length) return cesta.etapas[0].resultado;
+    const brl = (n) => 'R$ ' + n.toFixed(2).replace('.', ',');
+    const linhas = cesta.itens.map((i) => '• ' + i.nome + (i.melhor
+      ? ' · ' + i.melhor.qtd + ' × ' + brl(i.melhor.preco) + ' em ' + i.melhor.loja : ' · sem preço'));
+    const total = cesta.totalMaisBarato == null ? 'Sem preços confirmados.' :
+      (cesta.parcial ? 'Subtotal parcial (faltam preços ou frete)' : 'Estimativa com frete por loja') + ' · ' + brl(cesta.totalMaisBarato);
+    if (cesta.chegando.some((i) => i.prazoIncerto)) linhas.push('Confira os pedidos sem prazo confirmado antes de repor.');
+    return lembrada('lista-precos', cesta.itens.map((i) => ({ nome: i.nome, preco: i.melhor?.preco ?? null })),
+      ['🛒 *Lista com preços*', ...linhas, total].join('\n'));
   }
 
   function textoFaltando() {
@@ -184,8 +182,8 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
   function textoResumoCasa() {
     const evs = ((E.automacaoCasa && E.automacaoCasa.eventos) || []).filter((e) => !e.entregue).slice(-8);
     const linhas = [];
-    for (const e of evs) linhas.push('• ' + e.assunto + ': ' + String(e.tipo).replace(/_/g, ' ') + (e.chave ? ' (' + e.chave + ')' : ''));
-    for (const i of faltando().slice(0, 5)) linhas.push('• estoque: repor ' + i.nome);
+    for (const e of evs) linhas.push('• ' + e.assunto + ': ' + (e.tipo === 'ruptura_prevista' ? 'reposição prevista' : String(e.tipo).replace(/_/g, ' ')) + ' (' + (e.dados?.nome || e.chave) + ')' + (e.emEspera ? ' · na fila de envio' : ''));
+    for (const i of semana().filter((i) => !evs.some((e) => e.chave === i.nome)).slice(0, 5)) linhas.push('• estoque: repor ' + i.nome + (i.prazoIncerto ? ' (conferir entrega)' : ''));
     if (!linhas.length) return '🏠 Nada pendente na casa agora.';
     return ['🏠 *Resumo da casa*', ...linhas, 'Este resumo é local: diga *resumo da casa* quando quiser.'].join('\n');
   }
@@ -223,7 +221,7 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
         }
       }
     }
-    if (/^monta(?:r)? (?:a |minha )?lista(?: de compras)?\b.*\b(?:mais barato|mais barata|onde|precos|preco|confere|ve|veja|olha)\b/.test(s)) return lembrada('lista-precos', montarListaComPrecos().itens, textoListaComPrecos());
+    if (/^monta(?:r)? (?:a |minha )?lista(?: de compras)?\b.*\b(?:mais barato|mais barata|onde|precos|preco|confere|ve|veja|olha)\b/.test(s)) return textoListaComPrecos();
     const parar = s.match(/^(?:para|pare|deixa de|cancela|cancelar|tira|desliga) (?:de )?(?:acompanhar|vigiar|monitorar) (.+)$/);
     if (parar) return textoPararAcompanhar(parar[1]);
     const pausa = s.match(/^(?:pausa|pausar|retoma|retomar) (?:o |a )?(?:preco|acompanhamento|busca)(?: d[eoa])? (.+)$/);

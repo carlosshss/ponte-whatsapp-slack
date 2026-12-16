@@ -993,7 +993,7 @@ const CONFERENCIAS = {
   orcamentoDefinir: (corpo, D2) => {
     const o = D2 && D2.dia && D2.dia.orcamento;
     const linha = o && (o.linhas || []).find((l) => l.categoria === corpo.categoria);
-    return !!linha && Number(linha.previsto) === Math.round(Number(corpo.valor));
+    return !!linha && Number(linha.previsto) === Math.round(Number(corpo.valor) * 100) / 100;
   },
 };
 function conferenciaDeReleitura(chave) {
@@ -1072,9 +1072,10 @@ function orcamentoDaCasa(d) {
   }));
   return secao('orcamento', 'Orçamento da casa',
     fonteLeitura(o && o.fonte, o && o.atualizadoEm),
+    o?.parcial ? el('p', { role: 'status' }, 'Saldo parcial. Pedidos sem valor ou data: ' + o.semValor + '. Conferir possíveis duplicidades ou diferenças: ' + (o.aConferir + o.divergencias.length) + '.') : null,
     o && o.total ? el('div', { class: 'resumo-areas' },
       el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Previsto'), el('strong', { class: 'indicador-valor' }, reais(o.total.previsto)), el('span', { class: 'suave' }, 'no mês')),
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Restante'), el('strong', { class: 'indicador-valor' }, reais(o.total.restante)), el('span', { class: 'suave' }, 'após o que já saiu'))) : null,
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Restante'), el('strong', { class: 'indicador-valor' }, reais(o.total.restante)), el('span', { class: 'suave' }, 'após gastos e pedidos'))) : null,
     dobra('orc-novo', 'Definir orçamento do mês', form),
     filtravel('orcamento', 'Buscar categoria', [['', 'Todas'], ['ok', 'Dentro do previsto'], ['estourou', 'Acima do previsto']], linhas, 'lista', 'Nenhum orçamento definido para este mês.', 'Nenhuma categoria neste filtro.'));
 }
@@ -1341,8 +1342,16 @@ function resumoDaCasa(d, { estoque, precos, local, casa }) {
   const acabamSemana = (casaDados.previsao || []).filter((p) => p.estado === 'tem' && p.duracaoDias <= 7).length;
   const b = d.bemEstar;
   return secao('resumo', 'Visão geral da casa',
-    el('p', { class: 'suave' }, 'O que está em falta, o que está em acompanhamento e para onde ir em cada assunto da casa.'),
-    el('div', { class: 'resumo-areas', 'aria-label': 'Visão da casa' },
+    (casaDados.filaCasa || 0) > 0 ? el('p', { role: 'status' }, 'Avisos pendentes ou em espera: ' + casaDados.filaCasa) : null,
+    casaDados.filaCasa ? el('ul', { class: 'casa-pendencias' }, (casaDados.eventosCasa || []).filter((e) => !e.entregue).slice(0, 4).map((e) =>
+      el('li', {}, el('strong', {}, e.dados?.nome || e.chave), ' · ' + (e.tipo === 'ruptura_prevista' ? 'reposição prevista' : e.tipo.replace(/_/g, ' ')) + (e.emEspera ? ' · na fila de envio' : '')))) : null,
+    (casaDados.monitoramento || []).length ? dobra('casa-vigias', 'Acompanhamentos de preço',
+      lista(casaDados.monitoramento.map((m) => el('p', {}, m.produto + ' · ' + (m.mercadoId == null ? 'sem confirmação' : m.estado) + (m.alvo ? ' · alvo ' + reais(m.alvo) : ''))))) : null,
+    el('div', { class: 'resumo-areas casa-visao', 'aria-label': 'Visão da casa' },
+      resumoArea('casa/orcamento', 'Orçamento do mês', casaDados.orcamento?.total ? reais(casaDados.orcamento.total.restante) : 'Sem leitura',
+        casaDados.orcamento?.parcial ? 'Saldo parcial · confira os pedidos' : 'Restante após gastos e pedidos'),
+      resumoArea('casa/lotes', 'Lotes e validade', casaDados.lotes ? quantidade((casaDados.lotes.itens || []).length, 'item', 'itens') : 'Sem leitura', 'Conferir vencimentos'),
+      resumoArea('casa/recorrencia', 'Compras recorrentes', casaDados.recorrencia ? quantidade(casaDados.recorrencia.configuradas.length, 'regra', 'regras') : 'Sem leitura', 'Ver próximas reposições'),
       resumoArea('casa/lista', 'Lista de reposição', quantidade(emFalta, 'item', 'itens'), acabamSemana ? quantidade(acabamSemana, 'item deve', 'itens devem') + ' acabar em até 7 dias' : 'Produtos acabando ou em falta'),
       resumoArea('casa/precos', 'Preços acompanhados', quantidade(precos.length, 'produto', 'produtos'),
         semPreco ? quantidade(semPreco, 'item', 'itens') + ' ainda sem preço da lista' : 'Todos com preço da lista'),
@@ -1351,14 +1360,14 @@ function resumoDaCasa(d, { estoque, precos, local, casa }) {
         faltando === null ? 'Sem leitura das contas de casa' : quantidade(faltando, 'pedido', 'pedidos') + ' em andamento · ' + quantidade(recebidas, 'chegada', 'chegadas') + ' sem pagar'),
       resumoArea('casa/compras', 'Carrinho e entregas', quantidade(entregasAtivas, 'entrega em andamento', 'entregas em andamento'), atrasadas ? quantidade(atrasadas, 'entrega com atraso', 'entregas com atraso') : 'Carrinho, pedidos e rastreio'),
       resumoArea('casa/equipamentos', 'Equipamentos e manutenção', quantidade(equipamentosN, 'equipamento', 'equipamentos'), alertasCasa ? quantidade(alertasCasa, 'alerta', 'alertas') + ' de garantia ou manutenção' : 'Garantias e manutenções em dia'),
-      resumoArea('casa/compras', 'Economia nas compras', reais((casaDados.economia ? casaDados.economia.total : 0) / 100), casaDados.economia && casaDados.economia.quantidade ? quantidade(casaDados.economia.quantidade, 'compra abaixo do usual', 'compras abaixo do usual') + ' desde o começo' : 'Comparo o preço pago com o usual do anúncio'),
+      resumoArea('casa/economia', 'Economia nas compras', reais((casaDados.economia ? casaDados.economia.total : 0) / 100), casaDados.economia && casaDados.economia.quantidade ? quantidade(casaDados.economia.quantidade, 'compra abaixo do usual', 'compras abaixo do usual') + ' desde o começo' : 'Comparo o preço pago com o usual do anúncio'),
       resumoArea('casa/bem-estar', 'Bem-estar hoje', b ? quantidade(b.refeicoes || 0, 'refeição', 'refeições') : 'Não disponível', 'Água e calorias do dia')));
 }
 function abaCasa(d, parte, id) {
   const x = d.dia || {}, estoque = x.estoque || [], precos = x.precos || [];
   const local = x.ofertasLocais || { ofertas: [], fontes: [] };
   const casa = x.contasCasa || null;
-  const pagina = !parte ? 'estoque' : parte;
+  const pagina = !parte ? 'resumo' : parte;
   // resumo, bem-estar e faturas são telas próprias: nenhuma das três abas é a dona delas
   // (antes eram desenhadas como "estoque", com navegação apontando para o lugar errado).
   const grupo = pagina === 'assistente' ? 'assistente'
@@ -1366,13 +1375,14 @@ function abaCasa(d, parte, id) {
     : ['compras', 'carrinho', 'encomendas'].includes(pagina) ? 'compras'
     : ['faturas', 'bem-estar', 'gestao', 'orcamento', 'economia'].includes(pagina) ? 'gestao'
     : ['lotes', 'recorrencia'].includes(pagina) ? 'estoque'
-    : pagina === 'equipamentos' ? 'equipamentos' : pagina === 'resumo' ? null : 'estoque';
+    : pagina === 'equipamentos' ? 'equipamentos' : pagina === 'resumo' ? 'resumo' : 'estoque';
   const vencCasa = x.vencimentosCasa || null;
   const alertasCasa = vencCasa ? vencCasa.garantiasVencendo.length + vencCasa.garantiasVencidas.length + vencCasa.preventivasVencidas.length : 0;
   const nav = subsecoes('casa', grupo, [['resumo', 'Visão geral'], ['estoque', 'Lista e estoque', estoque.filter(estoqueEmFalta).length], ['ofertas', 'Ofertas e preços'], ['compras', 'Compras e entregas'], ['equipamentos', 'Casa e manutenção', alertasCasa], ['gestao', 'Gestão da casa'], ['assistente', 'Assistente']]);
   nav.classList.add('casa-nav');
   const o = [cabecalho('Casa','Lista, estoque, ofertas, compras e manutenção da casa.'), nav,
     x.lidoEm ? el('p', { class: 'suave', role: 'status' }, 'Origem: dados da casa lidos ' + quandoLeitura(x.lidoEm) + '. Cada tela mostra a fonte e o horário da leitura.') : null];
+  if (pagina === 'resumo') return [...o, d.dia ? resumoDaCasa(d, { estoque, precos, local, casa }) : vazio('A leitura da Casa está indisponível.')];
   const encomendas = () => {
     const itens = (d.encomendas || []).filter((i) => !id || pagina !== 'encomendas' || String(i.id) === id);
     return secao('encomendas', 'Encomendas', id && pagina === 'encomendas' ? atalho('casa/encomendas', 'Todas as encomendas') : null,
@@ -4660,7 +4670,9 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'dinheiro') return [parte === 'gastos' && destinoAtual()[2] ? gastoAberto : null, d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
   if (aba === 'casa' && (parte === 'carrinho' || parte === 'compras')) return [painelCompras, cotacaoCompras, sugestoesCompras, d.encomendas, d.maisCompra];
   if (aba === 'casa' && parte === 'encomendas') return d.encomendas;
-  if (aba === 'casa') return [!!d.dia,d.dia?.estoque, d.dia?.contasCasa, ['', 'resumo','compras'].includes(parte) ? d.maisCompra : null, ['', 'resumo','lista', 'estoque', 'precos', 'ofertas'].includes(parte) ? d.dia?.precos : null,
+  if (aba === 'casa') return [!!d.dia, d.dia?.orcamento?.mes, d.dia?.orcamento?.linhas, d.dia?.orcamento?.semValor, d.dia?.orcamento?.aConferir,
+    d.dia?.recorrencia?.configuradas, d.dia?.recorrencia?.sugestoes, d.dia?.lotes?.itens, d.dia?.eventosCasa, d.dia?.monitoramento,
+    d.dia?.equipamentos, d.dia?.vencimentosCasa, d.dia?.entregas, d.dia?.economia, d.dia?.precosDaLista, d.dia?.estoque, d.dia?.contasCasa, ['', 'resumo','compras'].includes(parte) ? d.maisCompra : null, ['', 'resumo','lista', 'estoque', 'precos', 'ofertas'].includes(parte) ? d.dia?.precos : null,
     ['', 'resumo','lista', 'ofertas', 'precos'].includes(parte) ? d.dia?.ofertasLocais : null, ['', 'resumo','bem-estar'].includes(parte) ? d.bemEstar : null, d.avisos];
   if (aba === 'aspirador') { const a = aspiradorPainel; return [a.dados, a.erro, a.lendoEstado, a.acao, confirmaAspirador && [confirmaAspirador.onde, confirmaAspirador.texto, confirmaAspirador.detalhe], versaoFormAspirador, emAcao]; }
   if (aba === 'melhorias') return d.melhorias;
