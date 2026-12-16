@@ -9100,3 +9100,4 @@ require('./teste-t0243');
 require('./teste-t0244');
 require('./teste-t0245');
 require('./teste-t0246');
+require('./teste-t0247');

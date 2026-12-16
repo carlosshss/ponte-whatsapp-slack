@@ -57,6 +57,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
           conversa: cb && cb.metadados ? cb.metadados() : null,
           acompanhamentos: pr.proatividade ? pr.proatividade.listar() : [],
           ia: pr.consumo ? pr.consumo() : null,
+          config: estado.assistenteCfg || {},
         };
       })(),
     };
@@ -220,6 +221,15 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         if (!prog) return r('');
         const a = c.acao === 'acompanhamentoEncerrar' ? prog.encerrar(String(c.id || '')) : c.acao === 'acompanhamentoPausar' ? prog.pausar(String(c.id || '')) : prog.retomar(String(c.id || ''));
         return r(a ? `Acompanhamento "${String(a.assunto).slice(0, 40)}" ${c.acao === 'acompanhamentoEncerrar' ? 'encerrado' : c.acao === 'acompanhamentoPausar' ? 'pausado' : 'retomado'}.` : '');
+      }
+      // T-0247/R17: configurações reais do assistente (lidas pelo agente/orçamento em tempo real).
+      case 'assistenteConfig': {
+        const campos = new Set(['modeloEconomico', 'modeloAvancado', 'orcamentoIaPorCanal', 'janelaProativa', 'maxProativosDia', 'memoriaTtlDias', 'memoriaTtlLongoDias']);
+        const campo = String(c.campo || ''), valor = String(c.valor ?? '').slice(0, 30);
+        if (!campos.has(campo) || !valor) return r('');
+        estado.assistenteCfg = { ...(estado.assistenteCfg || {}), [campo]: /^\d+$/.test(valor) ? Number(valor) : valor };
+        salvarEstado();
+        return r(`Configuração ${campo} = ${valor}.`);
       }
       case 'pagar': return r(contas && contas.marcar(id, true));
       case 'naoPagar': return r(contas && contas.marcar(id, false));

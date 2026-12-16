@@ -37,7 +37,8 @@ function criarOrcamentoIa({ tetoPorCanal = 0, janelaCache = 5 * 60000, maxEntrad
   return {
     podeUsar(canal) {
       const e = renovar();
-      return !tetoPorCanal || (e.porCanal[canal] || 0) < tetoPorCanal;
+      const teto = (typeof tetoPorCanal === 'function' ? Number(tetoPorCanal()) || 0 : tetoPorCanal);
+      return !teto || (e.porCanal[canal] || 0) < teto;
     },
     registrar(canal) {
       const e = renovar();

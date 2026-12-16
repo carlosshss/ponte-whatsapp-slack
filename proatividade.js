@@ -4,6 +4,7 @@
 // alerta relevante bloqueado é adiado, nunca eliminado em silêncio; entrega efetiva antes de
 // concluir). Freios e persistência da R7 preservados.
 const { createHash } = require('node:crypto');
+const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, perguntar, log = () => {}, agora = Date.now }) {
   const P = (estado.proatividade = estado.proatividade || {});
@@ -26,26 +27,48 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
     if (P.off[categoria]) return 'descartado';
     if (P.doDia.dia !== hoje()) P.doDia = { dia: hoje(), n: {} };
     const teto = tetoDe(importancia);
+    const chave = createHash('sha256').update(String(categoria) + '|' + String(texto).slice(0, 120)).digest('hex');
+    if (P.vistos[chave] && agora() - P.vistos[chave] < 8 * 3600000) return 'duplicado';
     if (importancia !== 'urgente') {
       if (!naJanela()) {
-        // relevante adia (nunca some em silêncio); informativo deixa registrado e segue
-        if (importancia === 'relevante' && P.adiados.length < 50) { P.adiados.push({ categoria, texto, tipo, comDescarte, em: agora() }); salvarEstado(); }
-        return importancia === 'relevante' ? 'adiado' : 'fora da janela';
+        if (importancia === 'relevante') { adiar({ categoria, texto, tipo, comDescarte, importancia }); return 'adiado'; }
+        return 'fora da janela';
       }
       if ((P.doDia.n[categoria] || 0) >= teto) {
-        if (importancia === 'relevante' && P.adiados.length < 50) { P.adiados.push({ categoria, texto, tipo, comDescarte, em: agora() }); salvarEstado(); return 'adiado'; }
+        if (importancia === 'relevante') { adiar({ categoria, texto, tipo, comDescarte, importancia }); return 'adiado'; }
         return 'teto do dia';
       }
     }
-    const hash = createHash('sha256').update(String(categoria) + '|' + String(texto).slice(0, 120)).digest('hex');
-    if (P.vistos[hash] && agora() - P.vistos[hash] < 8 * 3600000) return 'duplicado';
-    P.vistos[hash] = agora();
-    for (const [k, v] of Object.entries(P.vistos)) if (agora() - v > 48 * 3600000) delete P.vistos[k];
     P.doDia.n[categoria] = (P.doDia.n[categoria] || 0) + 1;
     salvarEstado();
-    await avisar(texto, tipo); // entrega efetiva antes de concluir
+    try {
+      const r = await avisar(texto, tipo);
+      if (r === false) throw new Error('entrega não confirmada');
+    } catch (e) {
+      // R17: entrega NÃO confirmada não conta como enviada; a notificação volta para a fila.
+      P.doDia.n[categoria] = Math.max(0, (P.doDia.n[categoria] || 1) - 1);
+      adiar({ categoria, texto, tipo, comDescarte, importancia });
+      log('! proatividade: entrega falhou, reagendado (' + String(e && e.message || e).slice(0, 60) + ')');
+      return 'adiado';
+    }
+    P.vistos[chave] = agora(); // dedupe só DEPOIS da entrega confirmada
+    for (const [k, v] of Object.entries(P.vistos)) if (agora() - v > 48 * 3600000) delete P.vistos[k];
+    salvarEstado();
     if (comDescarte) await Promise.resolve(perguntar(`Avisos de ${categoria}`, ['Manter', `desligar aviso ${tipo}`])).catch(() => false);
     return 'enviado';
+  }
+
+  /** Fila de adiados sem duplicação; lotada, registra e preserva o mais antigo relevante. */
+  function adiar(item) {
+    const h = createHash('sha256').update(String(item.categoria) + '|' + String(item.texto).slice(0, 120)).digest('hex');
+    if (P.adiados.some((p) => p.h === h)) return;
+    if (P.adiados.length >= 50) {
+      const i = P.adiados.findIndex((p) => p.importancia === 'informativo');
+      const tirado = i >= 0 ? P.adiados.splice(i, 1)[0] : P.adiados.shift();
+      log('! proatividade: fila de adiados cheia; ' + (tirado ? 'o menos importante saiu com registro' : 'registro mantido'));
+    }
+    P.adiados.push({ ...item, h, em: agora() });
+    salvarEstado();
   }
 
   /** Assunto acompanhado: objetivo, prazo, estado, última verificação, próxima ação e frequência. */
@@ -77,6 +100,12 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
   }
   function listar() { return P.assuntos.filter((a) => a.estado !== 'encerrado').map((a) => ({ id: a.id, assunto: a.assunto, estado: a.estado, prazo: a.prazo, verificadoEm: a.verificadoEm })); }
 
+  /** Verificadores reais: cada assunto é observado por um módulo (preços, encomendas...).
+   *  Sem verificador compatível, o agente NÃO diz que está acompanhando (só oferece lembrete). */
+  const verificadores = [];
+  function registrarVerificador({ nome, palavras, verificar }) { verificadores.push({ nome, palavras: palavras.map(norm), verificar }); }
+  const verificadorPara = (texto) => { const t = norm(String(texto || '')); return verificadores.find((v) => v.palavras.some((p) => t.includes(p))) || null; };
+
   let emTique = false;
   async function tique() {
     if (emTique) return; // R15: reentrância não duplica follow-ups nem avisos
@@ -85,7 +114,27 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
     for (const a of P.assuntos) {
       if (a.estado === 'pausado' || a.estado === 'encerrado') continue;
       if (a.prazo && a.prazo < agora() - 7 * 86400000) { a.estado = 'encerrado'; salvarEstado(); continue; } // sem atividade: encerra
-      if (a.perguntadoEm && agora() - a.perguntadoEm < (a.frequenciaH || 24) * 3600000) continue;
+      // R17: verificação real do assunto (compara estado anterior × atual; encerra se atingiu o objetivo)
+      const ver = verificadorPara((a.assunto || '') + ' ' + (a.objetivo || ''));
+      if (ver) {
+        let r = null;
+        try { r = await ver.verificar(a); } catch { r = null; }
+        if (!r) continue; // verificação indisponível agora: não finge, tenta depois
+        a.verificadoEm = agora();
+        if (r.atingido) {
+          a.estado = 'encerrado';
+          salvarEstado();
+          await alertar({ categoria: 'follow-up', texto: `✅ ${a.assunto}: ${r.resumo || 'objetivo atingido — acompanhamento encerrado'}`, comDescarte: false, importancia: 'relevante' }).catch(() => {});
+          continue;
+        }
+        if (r.mudou) { a.mudouEm = agora(); a.ultimaNovidade = String(r.resumo || '').slice(0, 300); }
+        else if (a.soNovidade) { salvarEstado(); continue; } // "só me avisa quando houver novidade"
+        else if (a.perguntadoEm && agora() - a.perguntadoEm < (a.frequenciaH || 24) * 3600000) { salvarEstado(); continue; } // status periódico
+        const r2 = await alertar({ categoria: 'follow-up', texto: `📌 ${a.assunto}: ${r.resumo || a.pergunta || 'novidade no assunto'}`, comDescarte: false, importancia: r.mudou ? 'relevante' : 'informativo' }).catch(() => 'erro');
+        if (r2 === 'enviado') { a.perguntadoEm = agora(); salvarEstado(); }
+        continue;
+      }
+      if (a.perguntadoEm && agora() - a.perguntadoEm < (a.frequenciaH || 24) * 3600000) continue; // genérico: respeita frequência
       if (a.soNovidade && !a.mudouEm) continue; // "só me avisa quando houver novidade"
       const r = await alertar({ categoria: 'follow-up', texto: `📌 ${a.assunto}: ${a.pergunta || 'segue em acompanhamento'}`, comDescarte: false, importancia: a.soNovidade ? 'relevante' : 'informativo' }).catch(() => 'erro');
       // ENTREGA efetiva é o que marca; bloqueado volta a tentar na próxima (R13)
@@ -110,7 +159,7 @@ function criarProatividade({ estado, salvarEstado = () => {}, cfg = {}, avisar, 
     return true;
   }
 
-  return { alertar, assunto, tique, sugerir, registrarMudanca, listar, achar,
+  return { alertar, assunto, tique, sugerir, registrarMudanca, listar, achar, registrarVerificador, verificadorPara,
     pausar: (t) => mudar(t, 'pausado'), retomar: (t) => mudar(t, 'ativo'), encerrar: (t) => mudar(t, 'encerrado'),
     desligar: (c) => { P.off[c] = true; salvarEstado(); } };
 }
