@@ -60,6 +60,10 @@ qr.html
 s20/logs/
 ponte.pid
 *.tmp
+# encartes recebidos (imagem/PDF do mercado): dado em disco, nunca entra no Git
+encartes/
+# chave da memória de preferências (memoria-preferencias.js)
+.chave-memoria
 
 # ------------------------------------------------------------------ arquivos de recuperação e credenciais cifradas
 segredos.enc

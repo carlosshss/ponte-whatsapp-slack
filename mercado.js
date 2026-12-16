@@ -332,9 +332,13 @@ Confira o frete no anúncio.`);
     });
     return `${cab}${resumo}\n${linhas.join('\n')}\n_Preços de páginas da internet, confira o frete e o prazo antes de decidir. Eu não compro nada._`;
   }
+  // Quem saiu da lista quando ela estourou o limite de 20: aviso para o dono, sem poluir o estado.
+  let substituidoPor = null;
   function criar(info, preco) {
     const b = paraBase(Number(info.quantidade) || 1, info.unidade);
     const item = { id: ++M.seq, nome: String(info.produto).slice(0, 80), marca: String(info.marca || '').slice(0, 40), qtd: Number(info.quantidade) || 1, un: info.unidade || 'un', base: b.un, pago: preco, pagoUnit: preco / (b.q || 1), criado: Date.now(), ultimoCheck: 0, ofertas: [] };
+    // Chegou no limite: o mais antigo sai, mas o dono precisa saber — antes era descarte silencioso.
+    substituidoPor = M.itens.length >= 20 ? M.itens[0].nome : null;
     M.itens.push(item); M.itens = M.itens.slice(-20); salvarEstado();
     return item;
   }
@@ -365,7 +369,9 @@ Confira o frete no anúncio.`);
     return seguir(criar(info, preco));
   }
   async function seguir(item, emLote = false) {
-    const salvo = `🛒 Salvei: *${item.nome}*${item.marca ? ` (${item.marca})` : ''}, ${item.qtd} ${item.un} por ${brl(item.pago)} (${brl(item.pagoUnit)}/${item.base}).`;
+    const substituido = substituidoPor ? `\n⚠️ A lista de produtos acompanhados está cheia (20): *${substituidoPor}* saiu para este entrar.` : '';
+    substituidoPor = null;
+    const salvo = `🛒 Salvei: *${item.nome}*${item.marca ? ` (${item.marca})` : ''}, ${item.qtd} ${item.un} por ${brl(item.pago)} (${brl(item.pagoUnit)}/${item.base}).${substituido}`;
     const cab = opcaoChat('detalhes') ? `${salvo} Pesquisando na internet...\n` : `${salvo}\n`;
     try {
       const of = await procurar(item);

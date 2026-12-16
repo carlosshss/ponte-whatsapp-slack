@@ -116,3 +116,29 @@ test('Casa: estoque em falta avisa só o que mudou e preserva a atualização po
   await extras.tique();
   assert.equal(envios.length, 3);
 });
+
+test('Casa R1: encomenda repetida não duplica e "usei cafe" acha o item sem acento', async () => {
+  const estado = { extras: { estoque: {}, encomendas: [] } };
+  const extras = criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => 'avisos' });
+  assert.match(await extras.comando('rastreia aa123456789br fone'), /Guardei AA123456789BR/);
+  assert.match(await extras.comando('rastreia aa123456789br fone novo'), /já está na lista/);
+  assert.equal(estado.extras.encomendas.length, 1, 'mesmo código não vira dois itens');
+  assert.equal(estado.extras.encomendas[0].nome, 'fone', 'a segunda tentativa completa o nome que faltava');
+  extras.marcarEstoque('Café torrado', 'tem', { criar: true });
+  extras.marcarEstoque('Café descafeinado', 'tem', { criar: true });
+  assert.match(await extras.comando('usei cafe torrado'), /café torrado/, 'sem acento acha o item com acento');
+  assert.match(await extras.comando('usei cafe descafeinado'), /café descafeinado/, 'não cai no item parecido');
+  assert.equal(await extras.comando('usei coisa que nao existe'), null);
+});
+
+test('Casa R1: lista de produtos acompanhados no limite avisa quem saiu', async () => {
+  const estado = { mercadoProd: { itens: [], seq: 0 } };
+  const mercado = criarMercado({ estado, salvarEstado() {}, log() {},
+    claude: async () => JSON.stringify({ ofertas: [] }),
+    consultarPagina: async () => '<html><body></body></html>' });
+  for (let i = 1; i <= 20; i++) assert.ok(mercado.acompanhar('produto ' + i), 'produto ' + i);
+  const r = await mercado.comando('produto novo 1kg 5,00');
+  assert.match(r, /saiu para este entrar/, 'o descarte do mais antigo é dito em vez de silencioso');
+  assert.equal(estado.mercadoProd.itens.length, 20, 'o limite continua valendo');
+  assert.equal(estado.mercadoProd.itens[19].nome, 'novo');
+});

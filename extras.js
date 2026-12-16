@@ -230,7 +230,14 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
       texto: tipo === 'buscando' ? 'Conferindo o anúncio…' : v.falhas ? 'Não consegui ler o preço. Confira o anúncio diretamente.' : v.ultimo ? `Último preço: ${brl(v.ultimo)}.` : 'Ainda não conferi.' };
   });
   function tirarVigia(id) { const n = X.vigias.length; X.vigias = X.vigias.filter((v) => v.id !== Number(id)); if (n === X.vigias.length) return false; salvarEstado(); return true; }
-  const achaItem = (nome) => Object.keys(X.estoque).find((k) => k === nome || k.includes(nome) || nome.includes(k));
+  // Acha pelo nome falado: compara sem acento/caixa e aceita o que contém o pedido — "usei arroz" não pode
+  // cair no "arroz integral" só por estar antes na lista, e "usei cafe" tem que achar "Café".
+  const achaItem = (nome) => {
+    const alvo = norm1(nome);
+    const chaves = Object.keys(X.estoque);
+    return chaves.find((k) => norm1(k) === alvo)
+      || chaves.find((k) => norm1(k).includes(alvo) || alvo.includes(norm1(k)));
+  };
 
   async function lerVigia(v) {
     if (conferindoVigias.has(v.id)) return;
@@ -411,7 +418,7 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     if ((m = t.match(/^vigia\s+(https:\/\/\S+)\s+([\d.,]+)$/))) { const v = { id: ++X.seq, url: orig.match(/https:\/\/\S+/)[0], alvo: num(m[2]) }; X.vigias.push(v); salvarEstado(); return `🏷️ Vigiando (nº ${v.id}) até ficar em ${brl(v.alvo)} ou menos. Confiro a cada 6 h e só aviso; compra é sua.`; }
     if (/^vigias$/.test(t)) return X.vigias.length ? '🏷️ Vigias:\n' + X.vigias.map((v) => `${v.id}. alvo ${brl(v.alvo)}${v.ultimo ? `, último ${brl(v.ultimo)}` : ''} — ${v.url}`).join('\n') : '🏷️ Nenhum vigia. Use: *vigia https://... 89,90*';
     if ((m = t.match(/^tira vigia\s+(\d+)$/))) { X.vigias = X.vigias.filter((v) => v.id !== Number(m[1])); salvarEstado(); return '🗑️ Vigia removido.'; }
-    if ((m = t.match(/^rastrei[ao]\s+([a-z]{2}\d{9}[a-z]{2})(?:\s+(.*))?$/))) { const cod = m[1].toUpperCase(); X.encomendas.push({ id: ++X.seq, cod, nome: m[2] || '', desde: dia() }); salvarEstado(); return `📦 Guardei ${cod}. Acompanhe: https://rastreamento.correios.com.br/app/index.php?objetos=${cod}`; }
+    if ((m = t.match(/^rastrei[ao]\s+([a-z]{2}\d{9}[a-z]{2})(?:\s+(.*))?$/))) { const cod = m[1].toUpperCase(); const ja = X.encomendas.find((e) => e.cod === cod); if (ja) { if (!ja.nome && m[2]) { ja.nome = m[2]; salvarEstado(); } return `📦 ${cod} já está na lista${ja.nome ? ` (${ja.nome})` : ''}. Acompanhe: https://rastreamento.correios.com.br/app/index.php?objetos=${cod}`; } X.encomendas.push({ id: ++X.seq, cod, nome: m[2] || '', desde: dia() }); salvarEstado(); return `📦 Guardei ${cod}. Acompanhe: https://rastreamento.correios.com.br/app/index.php?objetos=${cod}`; }
     if (/^encomendas$/.test(t)) return X.encomendas.length ? '📦 Encomendas:\n' + X.encomendas.map((e) => `${e.id}. ${e.cod} ${e.nome} — https://rastreamento.correios.com.br/app/index.php?objetos=${e.cod}`).join('\n') + '\nQuando chegar: *entregue <nº>*' : '📦 Nenhuma encomenda. Use: *rastreia AA123456789BR fone*';
     if ((m = t.match(/^entregue\s+(\d+)$/))) { X.encomendas = X.encomendas.filter((e) => e.id !== Number(m[1])); salvarEstado(); return '📦 Ok, tirei da lista.'; }
     if (/^(minha situacao|contas)$/.test(t)) return `📋 Situação\nSaldo: ainda não conectado ao banco (depende do Pluggy).\n${resumoCompromissos()}\n${textoGastos()}\n${X.encomendas.length ? '📦 ' + X.encomendas.length + ' encomenda(s) a caminho.' : ''}\n${textoEstoque()}`;
