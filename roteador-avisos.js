@@ -227,7 +227,7 @@ const EXECUTORES = {
     });
     return null;
   },
-  'nao-entendi': async (msg, c) => c.anotar(c.temMenu ? await c.deps.menuNaoEntendi(c.texto) : '🤔 Não entendi. Tente de novo em um minuto, o robô ainda está ligando.'),
+  'nao-entendi': async (msg, c) => c.anotar(c.temMenu ? await c.deps.menuNaoEntendi(c.texto) : '🤔 Não entendi. Mande *ajuda* para ver o que posso fazer, ou tente de novo em um minuto.'),
   'refeicao-final': async (msg, c) => c.midia('refeicao', (r) => c.deps.registrarTextoRefeicao(c.texto.replace(/^(comi|calorias?)\s+/i, ''), r.autorizado)),
 };
 
