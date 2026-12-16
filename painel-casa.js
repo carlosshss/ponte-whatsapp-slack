@@ -2,12 +2,13 @@
 // O que o painel mostra e faz no dia a dia: pendências de hoje, contas, gastos sem categoria, estoque e preços.
 // Só números e nomes de itens: nada de conversas nem do cofre. Nunca compra nem paga: "Paguei" só marca.
 const { ofertasParaCasa } = require('./ofertas');
-const { chaveProduto } = require('./util');
 const brl = (n) => 'R$ ' + Number(n || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const p2 = (n) => String(n).padStart(2, '0');
 const diaISO = (d = new Date()) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 const CATEGORIAS = [['mercado', 'Mercado'], ['combustivel', 'Combustível'], ['comida', 'Comida fora'], ['lazer', 'Lazer'], ['estudo', 'Estudo/Trabalho'], ['carro', 'Carro'], ['saude', 'Saúde'], ['gatos', 'Gatos'], ['casa', 'Casa e contas'], ['construcao', 'Construção'], ['roupas', 'Roupas'], ['lojas', 'Lojas'], ['outros', 'Outros']];
 const maiuscula = (s) => { const t = String(s || ''); return t.charAt(0).toUpperCase() + t.slice(1); };
+/** Mesma chave de comparação do mercado: sem acento, sem pontuação e sem caixa. */
+const chaveProduto = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const limparProduto = (x, max) => String(x ?? '').replace(/[\u0000-\u001f*_~\x60]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 /** "Molho de tomates, sabão de lava-loça." junta dois produtos: devolve as partes (lista vazia se for um produto só). Mesmo critério de partesDoProduto no app.js. */
 function dividirProduto(nome) {
@@ -19,7 +20,7 @@ function dividirProduto(nome) {
 /** Quando o pedido saiu: "às 09:12" se foi hoje, senão "em 12/12/2026". */
 const quandoPedido = (ts) => { if (!ts) return ''; const d = new Date(ts); return diaISO(d) === diaISO() ? 'às ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'em ' + d.toLocaleDateString('pt-BR'); };
 
-function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, contas = null, banco = null, financas = null, busca = null, problemas = () => [], mostrarGastosParecidos = () => false, mostrarAlertasProativos = () => false, precosDaLista = null, conversaBalcao = () => null, avisosDoBalc = () => null }) {
+function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, contas = null, banco = null, financas = null, busca = null, problemas = () => [], mostrarGastosParecidos = () => false, mostrarAlertasProativos = () => false, precosDaLista = null, conversaBalcao = () => null, avisosDoBalc = () => null, assistenteDoBalc = () => null }) {
   const gastosSemCategoria = () => ((estado.extras && estado.extras.gastos) || []).filter((g) => g.banco && g.valor > 0 && g.cat === 'outros' && !g.confirmado && g.dia >= diaISO(new Date(Date.now() - 35 * 86400000)));
 
   const chaveLoja = (g) => String(g.estab || '#' + g.id).toLowerCase();
@@ -47,6 +48,17 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       conversaBalcao: (() => { const cb = conversaBalcao(); return cb && cb.metadados ? cb.metadados() : null; })(),
       // T-0232/R8: controle do assistente — estado dos avisos (sem conteúdo de conversa).
       avisosBalcao: (() => { const av = avisosDoBalc(); return av && av.tipos ? { ligado: av.ligado ? av.ligado() !== false : true, tipos: av.tipos().map((t) => ({ chave: t.chave, ligado: t.ligado })) } : null; })(),
+      // T-0245/R14: central do assistente — estado real, IA, memória e acompanhamentos (metadados).
+      assistente: (() => {
+        const av = avisosDoBalc(), cb = conversaBalcao(), pr = assistenteDoBalc() || {};
+        return {
+          whatsapp: av ? av.ligado() !== false : false,
+          tipos: av && av.tipos ? av.tipos().map((t) => ({ chave: t.chave, ligado: t.ligado })) : [],
+          conversa: cb && cb.metadados ? cb.metadados() : null,
+          acompanhamentos: pr.proatividade ? pr.proatividade.listar() : [],
+          ia: pr.consumo ? pr.consumo() : null,
+        };
+      })(),
     };
   }
 
@@ -202,6 +214,13 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         const cmd = c.acao === 'avisoSilencio' ? `aviso silencio ${tipo} ${valor}` : `aviso limite ${tipo} ${valor}`;
         return Promise.resolve(av.comando(cmd)).then((t) => r(t || 'Feito.'));
       }
+      case 'acompanhamentoEncerrar': case 'acompanhamentoPausar': case 'acompanhamentoRetomar': {
+        const pr = assistenteDoBalc();
+        const prog = pr && pr.proatividade;
+        if (!prog) return r('');
+        const a = c.acao === 'acompanhamentoEncerrar' ? prog.encerrar(String(c.id || '')) : c.acao === 'acompanhamentoPausar' ? prog.pausar(String(c.id || '')) : prog.retomar(String(c.id || ''));
+        return r(a ? `Acompanhamento "${String(a.assunto).slice(0, 40)}" ${c.acao === 'acompanhamentoEncerrar' ? 'encerrado' : c.acao === 'acompanhamentoPausar' ? 'pausado' : 'retomado'}.` : '');
+      }
       case 'pagar': return r(contas && contas.marcar(id, true));
       case 'naoPagar': return r(contas && contas.marcar(id, false));
       case 'quitarMes': { const k = contas ? contas.quitarMes(c.mes) : 0; return { ok: true, texto: k ? `Marquei ${k} conta(s) como paga(s).` : 'Não havia conta em aberto nesse mês.' }; }
@@ -219,7 +238,6 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       case 'noCartao': return r(contas && contas.irNoCartao(nome, c.vai !== false));
       case 'copiarMes': { const k = contas ? contas.copiarMes() : 0; return { ok: true, texto: k ? `Repeti ${k} lançamento(s) do mês passado.` : 'Este mês já tem tudo do mês passado.' }; }
       case 'categoria': {
-        if (!extras) return r('');
         const g = cat && gastosSemCategoria().find((x) => x.id === id); if (!g) return r('');
         const novo = extras.categoriaDe(cat[0]);
         for (const x of gastosSemCategoria().filter((y) => chaveLoja(y) === chaveLoja(g))) { x.cat = novo; x.confirmado = true; }
@@ -231,7 +249,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       case 'estoque': return r(extras && extras.marcarEstoque(nome, c.estado) && `${maiuscula(nome)}: ${c.estado}.`);
       case 'estoqueNovo': {
         if (!extras || !nome) return { ok: false, texto: 'Escreva o nome do item.' };
-        const chave = chaveProduto;
+        const chave = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
         if (extras.listaEstoque().some((e) => chave(e.nome) === chave(nome))) return { ok: false, texto: 'Esse item já está no estoque. Busque pelo nome para alterar a situação.' };
         if (!extras.marcarEstoque(nome, c.estado || 'tem', { criar: true })) return { ok: false, texto: 'Não consegui cadastrar. Confira o nome, a situação e o limite de 80 itens.' };
         if (c.buscar !== true) return r(`${maiuscula(nome)} entrou no estoque.`);
