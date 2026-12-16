@@ -213,19 +213,36 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
     cesta: async () => {
       const etapas = [];
       const est = estoqueAtual();
-      const faltando = (est || []).filter((i) => ['acabou', 'acabando', 'pouco'].includes(i.estado));
-      etapas.push({ etapa: 'o que falta', status: est.length ? 'ok' : 'sem_dados', resultado: faltando.length ? `${faltando.length} item(ns): ${faltando.map((i) => i.nome).join(', ')}` : est.length ? 'nada faltando' : 'estoque vazio ou não lido' });
-      if (!faltando.length) return { etapas, itens: [], mercados: [], nota: 'sem itens faltando, não há cesta para montar' };
+      const U = require('./util');
+      // R32: o MESMO "a caminho" e a MESMA previsão de consumo que a aba Casa usa (nada duplicado aqui)
+      let aCaminho = [];
+      try { const c = compras(); aCaminho = c && typeof c.itensACaminho === 'function' ? c.itensACaminho() : []; } catch (e) { log('! balcão: cesta/a caminho: ' + e.message); }
+      const caminho = new Map(aCaminho.map((i) => [U.chaveProduto(i.nome), i]));
+      let previsao = [];
+      try { previsao = require('./consumo-previsao').prever(est, { agora: agora(), aCaminhoPorNome: new Map(aCaminho.map((i) => [U.chaveProduto(i.nome), i.qtd])) }); } catch { previsao = []; }
+      const prev = new Map(previsao.map((x) => [U.chaveProduto(x.nome), x]));
+      const PESO = { acabou: 0, acabando: 1, pouco: 2 };
+      const baixos = (est || []).filter((i) => i.estado in PESO);
+      // a caminho NÃO é disponível, mas também não é para comprar de novo: vai para a lista "chegando"
+      const chegando = baixos.filter((i) => caminho.has(U.chaveProduto(i.nome))).map((i) => { const c = caminho.get(U.chaveProduto(i.nome)); return { nome: i.nome, estado: i.estado, qtd: c.qtd, de: (c.de || []).map((x) => ({ loja: x.loja, etapa: x.etapa, prazo: x.prazo || null })) }; });
+      const faltando = baixos.filter((i) => !caminho.has(U.chaveProduto(i.nome)))
+        .sort((a, b) => Number(!!b.essencial) - Number(!!a.essencial) || PESO[a.estado] - PESO[b.estado] || String((prev.get(U.chaveProduto(a.nome)) || {}).reposicaoEm || '9').localeCompare(String((prev.get(U.chaveProduto(b.nome)) || {}).reposicaoEm || '9')));
+      etapas.push({ etapa: 'o que falta', status: est.length ? 'ok' : 'sem_dados', resultado: faltando.length ? `${faltando.length} item(ns), do mais urgente: ${faltando.map((i) => i.nome).join(', ')}${chegando.length ? `; a caminho (não comprar de novo): ${chegando.map((i) => i.nome).join(', ')}` : ''}` : est.length ? (chegando.length ? `nada para comprar; a caminho: ${chegando.map((i) => i.nome).join(', ')}` : 'nada faltando') : 'estoque vazio ou não lido' });
+      if (!faltando.length) return { etapas, itens: [], chegando, mercados: [], nota: 'sem itens para comprar agora' };
       const pe = precosEstoque();
       const amazon = new Map((pe ? pe.painel() : []).map((i) => [require('./util').chaveProduto(i.nome), i]));
       let ofertas = [];
       try { ofertas = require('./ofertas').ofertasParaCasa(estado, est, agora()).ofertas.filter((o) => o.itens && o.itens.length); }
       catch (e) { log('! balcão: cesta/ofertas: ' + e.message); }
-      const itens = faltando.map((i) => {
-        const k = require('./util').chaveProduto(i.nome), a = amazon.get(k);
-        const locais = ofertas.filter((o) => o.itens.includes(i.nome)).map((o) => ({ loja: o.loja, produto: o.produto, preco: o.preco, unitario: o.unitario ?? null, un: o.un ?? null, validade: o.validade || null }))
+      // variante exclusiva (solúvel, cápsula, grãos…) na oferta e não no item: produto diferente, não entra
+      const VARIANTE = /\b(?:soluvel|capsulas?|graos?|descafeinado|instantaneo|refil|diet|zero|light|integral|desnatado)\b/g;
+      const variantes = (n) => new Set((U.chaveProduto(n).match(VARIANTE) || []));
+      const mesmaVariante = (oferta, item) => { const vo = variantes(oferta), vi = variantes(item); return [...vo].every((v) => vi.has(v)) && [...vi].every((v) => vo.has(v)); };
+      const itens = faltando.map((i, ordem) => {
+        const k = U.chaveProduto(i.nome), a = amazon.get(k), px = prev.get(k);
+        const locais = ofertas.filter((o) => o.itens.includes(i.nome) && mesmaVariante(o.produto, i.nome)).map((o) => ({ loja: o.loja, produto: o.produto, preco: o.preco, unitario: o.unitario ?? null, un: o.un ?? null, validade: o.validade || null }))
           .sort((x, y) => (x.unitario != null && y.unitario != null && x.un === y.un ? x.unitario - y.unitario : x.preco - y.preco));
-        return { nome: i.nome, estado: i.estado, amazon: a && a.preco != null ? { preco: a.preco, lidoEm: a.quando ? H.legivel(a.quando) : null } : null, ofertasLocais: locais, melhor: locais[0] || (a && a.preco != null ? { loja: 'Amazon', preco: a.preco } : null) };
+        return { nome: i.nome, estado: i.estado, prioridade: ordem + 1, ...(i.essencial ? { essencial: true } : {}), ...(px && px.reposicaoEm ? { reposicaoEm: px.reposicaoEm } : {}), amazon: a && a.preco != null ? { preco: a.preco, lidoEm: a.quando ? H.legivel(a.quando) : null } : null, ofertasLocais: locais, melhor: locais[0] || (a && a.preco != null ? { loja: 'Amazon', preco: a.preco } : null) };
       });
       const comPreco = itens.filter((i) => i.melhor);
       etapas.push({ etapa: 'quanto custa', status: comPreco.length ? (comPreco.length === itens.length ? 'ok' : 'parcial') : 'sem_dados', resultado: `${comPreco.length} de ${itens.length} com preço${comPreco.length < itens.length ? '; sem preço: ' + itens.filter((i) => !i.melhor).map((i) => i.nome).join(', ') : ''}` });
@@ -238,7 +255,7 @@ function criarFontes({ estado, contas = () => null, extras = () => null, compras
       const fin = situacao();
       const livreM = fin.metricas && fin.metricas.saldo_livre;
       etapas.push({ etapa: 'cabe no mês', status: livreM && livreM.status === 'ok' ? 'ok' : 'sem_dados', resultado: livreM && livreM.status === 'ok' ? `sobra R$ ${livreM.valor.toFixed(2)} no mês; a cesta mais barata custa R$ ${melhorTotal.toFixed(2)}${comPreco.length < itens.length ? ' (sem os itens sem preço)' : ''}` : 'saldo livre indisponível: ' + ((livreM && livreM.motivo) || 'sem dados') });
-      return { etapas, itens, mercados, totalMaisBarato: melhorTotal, nota: 'preço de folheto vale na validade dele; Amazon é preço lido, sem frete garantido. Nada foi comprado.' };
+      return { etapas, itens, chegando, mercados, totalMaisBarato: melhorTotal, nota: 'preço de folheto vale na validade dele; Amazon é preço lido, sem frete garantido. Nada foi comprado.' };
     },
     /** R30: "até o próximo pagamento" → até a véspera da próxima entrada de salário/pagamento prevista. */
     resolverPeriodo: (periodo) => {
