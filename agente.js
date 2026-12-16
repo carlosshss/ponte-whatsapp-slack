@@ -1258,7 +1258,8 @@ function criarAgente(d) {
   // Memória curta isolada por conversa, com armazenamento cifrado opcional.
   const memoriaDireta = require('./contexto-direto').criarContextoDireto({ armazenamento: d.armazenamentoContexto || null });
   // T-0232/R3: continuidade da conversa do balcão — rolante cifrado de turnos (janela 40, TTL 7 dias).
-  const conversaAvisos = require('./conversa-avisos').criarConversaAvisos({ armazenamento: d.armazenamentoConversa || null, historico: require('./conversa-avisos').buscaHistorico(__dirname) });
+  // T-0242/R11: limites configuráveis e camadas recente × longo prazo com resumo progressivo.
+  const conversaAvisos = require('./conversa-avisos').criarConversaAvisos({ armazenamento: d.armazenamentoConversa || null, historico: require('./conversa-avisos').buscaHistorico(__dirname), janela: Number(cfg.memoriaJanelaTurnos) || 40, ttl: (Number(cfg.memoriaTtlDias) || 7) * 86400000, resumoApos: Number(cfg.memoriaResumoApos) || 40 });
   // T-0232/R6: orçamento de IA por canal (teto diário) e cache de intenção (planos de leitura).
   const orcamentoIa = require('./ia-orcamento').criarOrcamentoIa({ tetoPorCanal: Number(cfg.orcamentoIaPorCanal) || 0, estado, salvarEstado: d.salvarEstado || (() => {}) });
   const autorizacoesDiretas = require('./autorizacoes-diretas').criarAutorizacoesDiretas({ estado, salvarEstado: d.salvarEstado });
@@ -1403,6 +1404,21 @@ function criarAgente(d) {
       await responder('Contexto recente limpo. Podemos começar outro assunto. Seus registros e lembretes continuam salvos.');
       return;
     }
+    // T-0242/R11: o dono consulta, corrige e apaga o que a memória guardou.
+    const esq = pedido.match(/^esquece(?:r)?\s+(?:aquilo d[oa]s? |o que (?:eu )?te falei d[oa]s? |a informa[çc][ãa]o d[oa]s? )?([\s\S]{3,120})[.!?]*$/i);
+    if (esq) {
+      tarefa.iniciarAcao();
+      const n = conversaDoPedido.esquecer(esq[1]);
+      await responder(n ? `🗑️ Esqueci ${n} registro(s) sobre "${esq[1].slice(0, 40)}".` : `Nada na memória falava sobre "${esq[1].slice(0, 40)}".`);
+      return;
+    }
+    const corr = pedido.match(/^corrigir (?:a )?mem[óo]ria[:\s]+([\s\S]{3,200}?)\s+para\s+([\s\S]{2,400})$/i);
+    if (corr) {
+      tarefa.iniciarAcao();
+      const n = conversaDoPedido.corrigir(corr[1], corr[2]);
+      await responder(n ? `✅ Corrigi ${n} registro(s): agora diz "${corr[2].slice(0, 80)}".` : 'Nada encontrado para corrigir nessa memória.');
+      return;
+    }
     const canalPreferencias = String(canal).startsWith('meu:') ? 'grupo' : 'avisos';
     if (/^(contextos recentes|assuntos recentes|historico de consultas)$/.test(u.normalizarOpcao(pedido))) {
       const itens=memoriaDoPedido.listarPedidos();
@@ -1418,7 +1434,9 @@ function criarAgente(d) {
       return {situacao:'nao_executado'};
     }
     // T-0232/R3: recuperação por assunto ("o que eu te falei da fatura") — busca no rolante e no histórico.
-    const pedidoAssunto = pedido.match(/(?:o que (?:eu )?te (?:falei|disse)|o que (?:n[oó]s )?combinamos|lembra d[oa]s?|aquela?|nossa conversa)\s+(?:sobre |d[oa]s? |de )?([\s\S]{3,})/i);
+    // T-0242/R11: referências implícitas e sequenciais ampliadas ("aquele produto", "o que ficou
+    // pendente", "lembra do que conversamos", "continua acompanhando", "esquece aquela...").
+    const pedidoAssunto = pedido.match(/(?:o que (?:eu )?te (?:falei|disse)|o que (?:n[oó]s )?combinamos|o que ficou pendente|o que (?:n[oó]s )?(?:conversamos|falamos)|lembra (?:do que )?(?:n[oó]s )?(?:conversamos|falamos|combinamos)?|lembra d[oa]s?|aquela?|aquele|isso que (?:eu )?te falei|continua acompanhando|nossa conversa)\s*(?:sobre |d[oa]s? |de |com )?([\s\S]{3,})/i);
     const achadosAssunto = pedidoAssunto ? conversaDoPedido.sobre(pedidoAssunto[1]) : [];
     // T-0232/R6: sem orçamento de IA o pedido não vai à IA (comandos diretos continuam).
     if (!orcamentoIa.podeUsar(canal)) {
