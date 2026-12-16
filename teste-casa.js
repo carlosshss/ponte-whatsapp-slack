@@ -970,3 +970,47 @@ test('Casa R24: validade passada é identificada e fonte indisponível não trav
   assert.equal(s.find((x) => x.rede === 'catarinao').filial, 'Rio do Sul', 'filial padrão registrada');
   assert.equal(s.length, 3);
 });
+
+test('Casa R25: pedido entregue não volta a pago e pedidos sem número continuam distintos', () => {
+  const P = require('./pedidos-consolidar');
+  const agora = Date.now();
+  const entregue = P.fundirTransicoes({ etapa: 'entregue', em: agora - 86400000 * 3, fonte: 'app' },
+    { etapa: 'pago', em: agora - 86400000 * 2, fonte: 'navegador' });
+  assert.equal(entregue.etapa, 'entregue', 'leitura desatualizada não rebaixa etapa confirmada');
+  const avancou = P.fundirTransicoes({ etapa: 'enviado', em: agora - 3600000, fonte: 'app' },
+    { etapa: 'entregue', em: agora, fonte: 'app' });
+  assert.equal(avancou.etapa, 'entregue', 'etapa seguinte avança');
+  assert.equal(avancou.transicoes.length, 1, 'o histórico guarda a transição');
+  const k1 = P.chavePedido({ loja: 'shopee', numero: '', em: agora, nome: 'fone bluetooth' });
+  const k2 = P.chavePedido({ loja: 'shopee', numero: '', em: agora + 1000, nome: 'fone bluetooth' });
+  assert.notEqual(k1, k2, 'dois pedidos sem número continuam distintos');
+  const k3 = P.chavePedido({ loja: 'shopee', numero: 'BR123', externo: 'x1', item: 'i1' });
+  assert.equal(k3, P.chavePedido({ loja: 'shopee', numero: 'BR123', externo: 'x1', item: 'i1' }), 'mesmo pedido, mesma chave');
+  const rec = P.reconciliarApps(
+    [ { loja: 'shopee', numero: 'BR123', nome: 'fone', em: agora }, { loja: 'shopee', numero: '', nome: 'capa', em: agora + 5 } ],
+    [ { numero: 'BR123', item: 'i1' }, { numero: 'SEM-NUM', item: 'i2' } ]);
+  assert.equal(rec.pareados.length, 1, 'app e registro local do mesmo pedido se conciliam');
+  assert.equal(rec.soApp.length, 1, 'o app sem número vira entrada própria');
+  assert.equal(rec.soLocal.length, 1, 'o registro local sem app continua visível');
+});
+
+test('Casa R25: múltiplos pacotes com rastreio e recebimento parcial idempotente', () => {
+  const P = require('./pedidos-consolidar');
+  const { receberEntrega } = require('./estoque-ledger');
+  const agora = Date.now();
+  const pacotes = P.consolidarPacotes({ numero: 'ML1' }, [
+    { rastreio: 'AA123456789BR', etapa: 'enviado', em: agora - 3600000, previsao: '2026-12-20', itens: ['cafe'] },
+    { rastreio: 'BB987654321BR', etapa: 'em_transito', em: agora, previsao: '2026-12-22', itens: ['arroz'] },
+    { rastreio: 'AA123456789BR', etapa: 'entregue', em: agora, itens: ['cafe'] },
+  ]);
+  assert.equal(pacotes.length, 2, 'dois pacotes distintos pelo rastreio');
+  assert.equal(pacotes.find((p) => p.codigo === 'AA123456789BR').etapa, 'entregue', 'pacote avança sozinho');
+  assert.equal(pacotes.find((p) => p.codigo === 'BB987654321BR').previsao, '2026-12-22', 'previsão por pacote');
+  const X = { estoque: { cafe: { qtd: 0 } }, estoqueEventos: [] };
+  const parcial = receberEntrega(X, { entrega: 'reg1', item: 'cafe', delta: 2 });
+  X.estoque.cafe.qtd = parcial.saldoAlvo;
+  assert.equal(X.estoque.cafe.qtd, 2, 'recebimento parcial de 2 de 5 atualiza 2');
+  const repetido = receberEntrega(X, { entrega: 'reg1', item: 'cafe', delta: 2 });
+  X.estoque.cafe.qtd = repetido.saldoAlvo;
+  assert.equal(X.estoque.cafe.qtd, 2, 'repetição do evento não altera o total');
+});
