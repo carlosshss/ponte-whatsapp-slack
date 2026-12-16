@@ -929,3 +929,44 @@ test('Casa R23: indisponível é distinto de zero resultados e o contrato não a
   assert.equal(C2.normalizarOferta('amazon', { preco: 100 }), null, 'sem nome não vira oferta');
   assert.equal(C2.normalizarOferta('amazon', { nome: 'Y', preco: 1500 }).preco, 1500);
 });
+
+test('Casa R24: promoção 3 por X não vira preço unitário e filiais não se confundem', () => {
+  const M = require('./mercados-locais');
+  const promo = M.normalizarOferta('Arroz Tio João 5 kg, 3 un por R$ 24,00', { filial: 'Rio do Sul', quando: Date.now() });
+  assert.equal(promo.qtdMinima, 3, 'é promoção de 3 unidades');
+  assert.equal(promo.preco, 2400, 'preço do pacote promocional em centavos');
+  assert.equal(promo.precoUnitario, 800, 'unitário calculado: R$ 8,00 por unidade');
+  assert.equal(promo.promocao, true);
+  const comum = M.normalizarOferta('Feijão 1 kg R$ 8,50 a unidade', { filial: 'Rio do Sul' });
+  assert.equal(comum.qtdMinima, 1);
+  assert.equal(comum.precoUnitario, 850, 'preço comum já é unitário');
+  assert.equal(comum.promocao, false);
+  assert.equal(M.normalizarOferta('   '), null);
+  const h1 = M.registrarHistorico([], { ...promo, filial: 'Rio do Sul' });
+  const h2 = M.registrarHistorico(h1, { ...promo, filial: 'Ituporanga', preco: 2000, precoUnitario: 667 });
+  const filiais = [...new Set(h2.map((e) => e.filial))];
+  assert.equal(filiais.length, 2, 'filiais diferentes ficam separadas');
+  assert.ok(h2.every((e) => e.chave.startsWith(e.filial + '|')), 'a chave carrega a filial');
+});
+
+test('Casa R24: validade passada é identificada e fonte indisponível não trava a comparação', () => {
+  const M = require('./mercados-locais');
+  const agora = Date.now();
+  const vencida = { produto: 'Leite 1 L', preco: 499, precoUnitario: 499, validade: '2026-01-10', quando: agora, filial: 'Rio do Sul' };
+  assert.equal(M.ofertaVencida(vencida, agora), true, 'validade passada identificada');
+  assert.equal(M.ofertaVencida({ ...vencida, validade: '2027-12-10' }, agora), false);
+  assert.deepEqual(M.registrarHistorico([], vencida), [], 'oferta vencida não entra no histórico');
+  const r = M.compararEntreRedes([
+    vencida,
+    { produto: 'Café 500 g', preco: 1200, precoUnitario: 2400, quando: agora, filial: 'Rio do Sul' },
+    { produto: 'Café 500 g', preco: 1000, precoUnitario: 2000, clube: true, quando: agora, filial: 'Ituporanga' },
+  ], agora);
+  assert.equal(r.melhor.precoUnitario, 2000, 'a comparação prossegue com as ofertas vivas');
+  assert.deepEqual(r.vencidas, ['Leite 1 L'], 'a vencida fica visível, fora da comparação');
+  const s = M.statusFontes({ fort: { ok: false, erro: 'app fora do ar', filial: 'Rio do Sul', quando: agora } });
+  const fort = s.find((x) => x.rede === 'fort');
+  assert.equal(fort.disponivel, false, 'fonte indisponível aparece no status');
+  assert.equal(fort.comparaSemEsta, true);
+  assert.equal(s.find((x) => x.rede === 'catarinao').filial, 'Rio do Sul', 'filial padrão registrada');
+  assert.equal(s.length, 3);
+});
