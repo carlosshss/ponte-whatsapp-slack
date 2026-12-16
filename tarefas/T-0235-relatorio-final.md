@@ -149,8 +149,12 @@ releitura (R28), automacao-casa (R29).
 | automacao-casa ligada às rotinas reais | modelo pronto e testado; fio de produção | ponte.js (compartilhado) | R31: `rotinas.incluir` aditivo + digest na rotina | alta |
 | Compra assistida de verdade | por regra, NUNCA executada | checkout assistido | permanece em simulação (limite do dono) | — |
 
-## 7. Próxima rodada (R31) — objetivo e execução
+## 7. Próxima rodada (R31) — objetivo e execução JÁ INICIADA
 
-Ligar `automacao-casa` às rotinas do `ponte.js` (edição aditiva mínima), expor o resumo/digest da
-Casa no assistente e apoiar o Opus na assinatura do contrato `casa-ferramentas`. Depois disso,
-seguir com a homologação das pendências de acesso real na ordem de prioridade acima.
+R31 EXECUTADA nesta mesma sessão (commit seguinte): automacao-casa ligada às rotinas reais do
+ponte.js ('casa-eventos' e 'casa-digest', edição aditiva com opt-in dos avisos), eventosDaCasa()
+gerando ruptura prevista, validade, garantia e manutenção com idempotência, e comando "resumo da
+casa" local no assistente (69/69 verdes; regressão ampla por mudança transversal em ~/suite-r31.log).
+Restam as pendências de acesso real (seção 6) e a assinatura do contrato casa-ferramentas pelo
+planejador do Opus — próximas ações das duas pontas: homologação com sessão real (Amazon, apps
+locais, seletores DOM, fatura Celesc) e integração do fontes-balcao.js na rodada do balcão.

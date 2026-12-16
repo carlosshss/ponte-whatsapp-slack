@@ -2482,6 +2482,19 @@ async function iniciarSlack() {
     // APPS do celular (Shopee/ML): fonte que funciona onde o navegador é bloqueado. Só leitura.
     appsCelular: require('./marketplaces/apps-celular').criarAppsCelular({ log }) });
   casaAssistente = require('./casa-assistente').criarCasaAssistente({ estado, extras, compras, precosEstoque, mercado, contas, equipamentos });
+  // T-0235 R31: automação da Casa no modelo comum (trava, retomada, eventos idempotentes e
+  // digest). Aditivo e com opt-in dos avisos, como as demais rotinas da casa.
+  const automacaoCasa = require('./automacao-casa').criarAutomacaoCasa({ estado, salvarEstado, log,
+    avisar: (texto) => (avisos && avisos.pronto() ? avisos.enviar(texto, 'mercado', { privado: true }) : false) });
+  casaAssistente.automacao = automacaoCasa;
+  rotinas.incluir('casa-eventos', { nome: 'Eventos da casa', intervalo: 30 * 60000, atraso: 90000,
+    executar: () => {
+      const evs = require('./automacao-casa').eventosDaCasa({ estoque: extras.listaEstoque(), previsao: casaAssistente.previsao(), equipamentos, agora: Date.now });
+      for (const ev of evs) automacaoCasa.evento(ev);
+      return { parcial: false, gerados: evs.length };
+    } });
+  rotinas.incluir('casa-digest', { nome: 'Resumo da casa', intervalo: 6 * 3600000, atraso: 180000,
+    disponivel: () => waPronto && avisos && avisos.pronto() && avisos.ligado('mercado'), executar: () => automacaoCasa.digest() });
   const medidor = require('./medidor-aparelho').criarMedidor({
     arquivo: path.join(BASE, 'registros', 'aparelho.json'), log,
     avisar: (texto) => avisar(texto, 'aparelho'),

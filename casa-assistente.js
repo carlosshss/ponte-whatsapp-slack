@@ -180,6 +180,16 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
     return ['💸 *Custo de reposição do estoque*', ...linhas, '', total].join('\n');
   }
 
+  /** R31: resumo LOCAL da casa — eventos da automação + o que falta. Texto pronto, sem envio. */
+  function textoResumoCasa() {
+    const evs = ((E.automacaoCasa && E.automacaoCasa.eventos) || []).filter((e) => !e.entregue).slice(-8);
+    const linhas = [];
+    for (const e of evs) linhas.push('• ' + e.assunto + ': ' + String(e.tipo).replace(/_/g, ' ') + (e.chave ? ' (' + e.chave + ')' : ''));
+    for (const i of faltando().slice(0, 5)) linhas.push('• estoque: repor ' + i.nome);
+    if (!linhas.length) return '🏠 Nada pendente na casa agora.';
+    return ['🏠 *Resumo da casa*', ...linhas, 'Este resumo é local: diga *resumo da casa* quando quiser.'].join('\n');
+  }
+
   function textoTarefas() {
     const linhas = [];
     const v = equipamentos && equipamentos.vencimentos ? equipamentos.vencimentos() : null;
@@ -251,6 +261,7 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
     if (/^(?:plano (?:de compras|mensal)(?: (?:do|desse|deste|neste|nesse) mes)?|plano do mes|planejamento (?:mensal|do mes)|o que vou comprar (?:esse|este|neste) mes)$/.test(s)) return precosEstoque && precosEstoque.textoPlanoMensal ? precosEstoque.textoPlanoMensal() : 'Ainda não tenho previsões para montar o plano do mês.';
     if (/^(?:o que (?:esta|ta) em promocao|promocoes|o que vale a pena comprar)$/.test(s)) return textoPromocoes();
     if (/^(?:quanto (?:eu )?economizei|economia|minhas economias)(?: (?:esse|este|neste) mes)?$/.test(s)) return textoEconomia();
+    if (/^(?:resumo da casa|avisos da casa|o que aconteceu em casa)$/.test(s)) return textoResumoCasa();
     // R27: referência difusa ("e o segundo?", "esse café", "a mais barata") só DEPOIS das
     // rotas explícitas — intent claro nunca é engolido por uma leitura de contexto.
     const referenciaSimples = /^(?:e\s+)?(?:o |a |os |as )?(?:primeir[oa]|segund[oa]|terceir[oa]|quart[oa]|quint[oa]|\d{1,2})(?: (?:item|opcao|da lista|do resultado))?$|^(?:e\s+)?(?:o |a )?(?:mais|menos) (?:barat[oa]|economica?)?$|^(?:e\s+)?(?:esse|essa|este|esta|aquele|aquela) \S+$/.test(s);
@@ -297,7 +308,7 @@ function criarCasaAssistente({ estado = null, extras = null, compras = null, pre
       'Comparo o preço pago com o preço usual do mesmo anúncio; sem histórico, não conto economia.'].join('\n');
   }
 
-  const api = { responder, faltando, semana, custoReposicao, previsao, acompanharPreco, validades, textoFaltando, textoEncomendas, textoSemana, textoCusto, textoTarefas, textoValidades, textoPromocoes, textoEconomia, textoListaComPrecos, interpretarAcompanhar,
+  const api = { responder, faltando, semana, custoReposicao, previsao, acompanharPreco, validades, textoFaltando, textoEncomendas, textoSemana, textoCusto, textoTarefas, textoValidades, textoPromocoes, textoEconomia, textoListaComPrecos, interpretarAcompanhar, textoResumoCasa,
     monitoramento: mon, conversa: conv,
     planoMensal: () => (precosEstoque && precosEstoque.planoMensal ? precosEstoque.planoMensal() : { itens: [], total: null }) };
   // R27: ferramentas estruturadas para o planejador do balcão (Opus) — mesmo envelope em todas.

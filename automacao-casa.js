@@ -165,4 +165,32 @@ function criarAutomacaoCasa({ estado = {}, salvarEstado = () => {}, agora = Date
   return { evento, executarRotina, tarefasPresa, liberarPresas, comCache, digest, pausarAssunto, pausarRotina, metricas, marcarAntes, estadoDe };
 }
 
-module.exports = { criarAutomacaoCasa };
+/**
+ * Eventos estruturados da Casa a partir do estado atual: ruptura prevista, validade, garantia e
+ * manutenção. Cada um vem com tipo, chave estável, assunto e prioridade — a idempotência
+ * (tipo + chave + dia) fica por conta de evento().
+ */
+function eventosDaCasa({ estoque = [], previsao = [], equipamentos = null, agora = Date.now } = {}) {
+  const evs = [];
+  const faltam = (iso) => Math.round((Date.parse(String(iso) + 'T23:59:59') - agora()) / DIA);
+  for (const p of Array.isArray(previsao) ? previsao : []) {
+    if (!p || !p.nome) continue;
+    const risco = p.estado === 'acabou' || p.estado === 'acabando' || (Number.isFinite(p.duracaoDias) && p.duracaoDias <= 3);
+    if (risco) evs.push({ tipo: 'ruptura_prevista', chave: p.nome, assunto: 'estoque', prioridade: p.estado === 'acabou' ? 'alta' : 'normal', dados: { estado: p.estado ?? null, duracaoDias: p.duracaoDias ?? null } });
+  }
+  for (const i of Array.isArray(estoque) ? estoque : []) {
+    if (!i || !i.nome || !i.validade) continue;
+    const dias = faltam(i.validade);
+    if (dias <= 7) evs.push({ tipo: 'validade', chave: i.nome + ':' + i.validade, assunto: 'estoque', prioridade: dias < 0 ? 'alta' : 'normal', dados: { validade: i.validade, dias } });
+  }
+  const v = equipamentos && equipamentos.vencimentos ? equipamentos.vencimentos() : null;
+  if (v) {
+    for (const g of v.garantiasVencendo || []) evs.push({ tipo: 'garantia', chave: 'g:' + g.id, assunto: 'manutencao', prioridade: 'normal', dados: { ...g } });
+    for (const g of v.garantiasVencidas || []) evs.push({ tipo: 'garantia', chave: 'g:' + g.id, assunto: 'manutencao', prioridade: 'alta', dados: { ...g } });
+    for (const m of v.preventivasVencidas || []) evs.push({ tipo: 'manutencao', chave: 'm:' + m.id + ':' + m.tipo, assunto: 'manutencao', prioridade: 'alta', dados: { ...m } });
+    for (const m of v.preventivasProximas || []) evs.push({ tipo: 'manutencao', chave: 'm:' + m.id + ':' + m.tipo, assunto: 'manutencao', prioridade: 'baixa', dados: { ...m } });
+  }
+  return evs;
+}
+
+module.exports = { criarAutomacaoCasa, eventosDaCasa };
