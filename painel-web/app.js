@@ -352,7 +352,8 @@ function abaHoje(d, parte, id) {
   const grupos = new Map(['Prioridade', 'Dinheiro', 'Casa', 'Pedidos', 'Outros avisos'].map((titulo) => [titulo, []]));
   for (const p of d.hoje) grupos.get(grupoPendencia(p)).push(p);
   const pendencias = secao('pendencias', 'Precisa de você', n ? [...grupos].filter(([, itens]) => itens.length).map(([titulo, itens]) =>
-    el('div', { class: 'grupo-hoje' }, el('h3', {}, titulo, el('span', { class: 'suave' }, itens.reduce((t, p) => t + (p.quantidade || Number((/^(\d+)\s/.exec(p.titulo || '') || [])[1]) || 1), 0))),
+    el('div', { class: 'grupo-hoje' }, // A4: o número do grupo é o de avisos listados embaixo; a quantidade de cada um fica no próprio título
+    el('h3', {}, titulo, el('span', { class: 'suave' }, itens.length)),
       lista(itens.map((p) => el('article', { class: 'item pend' }, el('span', { class: 'ic', 'aria-hidden': 'true' }, p.icone),
         el('div', { class: 'corpo' }, el('h4', { class: 'nome' }, acentuar(p.titulo)), p.texto ? el('p', { class: 'suave' }, acentuar(p.texto)) : null,
           p.acoes.length ? el('div', { class: 'botoes' }, p.acoes.map(acaoDe)) : null)))))) : el('p', { class: 'estado-vazio' }, 'Nenhuma pendência agora.'));
@@ -1403,7 +1404,7 @@ function abaCasa(d, parte, id) {
     const itens = [...avulsas];
     const acompanhadas = pedidos.filter((p) => !p.rastreio || !avulsas.some((e) => e.cod === p.rastreio));
     return secao('encomendas', 'Encomendas', acompanhadas.map((e) => el('article', { class: 'item' },
-      el('strong', {}, [e.loja, e.nome || 'Compra'].filter(Boolean).join(' · ')),
+      el('strong', {}, [({ amazon: 'Amazon', mercadoLivre: 'Mercado Livre', shopee: 'Shopee', correios: 'Correios' })[e.loja] || e.loja, e.nome || 'Compra'].filter(Boolean).join(' · ')),
       el('p', { class: 'suave' }, e.etapa.replace(/_/g, ' ') + (e.prazo ? ' · previsão ' + diaMes(e.prazo) : '')))), id && pagina === 'encomendas' ? atalho('casa/encomendas', 'Todas as encomendas') : null,
       itens.length ? lista(itens.map((i) => el('article', { class: 'item' },
         el('strong', {}, i.nome || i.cod), i.nome ? el('p', { class: 'suave' }, i.cod) : null,
@@ -1425,8 +1426,8 @@ function abaCasa(d, parte, id) {
   if (!d.dia) return [...o,vazio('Os dados domésticos não estão disponíveis nesta leitura. Não interprete isso como estoque vazio ou ausência de contas.')];
   if (grupo === 'ofertas') {
     // Preços online é uma aba dentro de Ofertas (pedido do dono): uma tela por vez, sem repetir a outra embaixo.
-    // O marcador conta os produtos do estoque em scraping na Amazon (preços da lista); sem eles, os acompanhados.
-    const sub = subsecoes('casa', pagina, [['ofertas', 'Ofertas locais', (local.ofertas || []).length], ['precos', 'Preços online', (x.precosDaLista || []).length || precos.length]]);
+    // A4: o marcador soma o que a tela mostra: preços da lista de compras + acompanhamentos adicionais.
+    const sub = subsecoes('casa', pagina, [['ofertas', 'Ofertas locais', (local.ofertas || []).length], ['precos', 'Preços online', (x.precosDaLista || []).length + precos.length]]);
     sub.classList.add('casa-subnav'); sub.setAttribute('aria-label', 'Dentro de Ofertas');
     return [...o, sub, sugestoesDeNomes(x.sugestoesNomes), quadroAppsLojas(x.appsLojas), pagina === 'precos' ? precosDaCasa(estoque, precos, null, x.precosDaLista || []) : ofertasDaCasa(local, avisosDeCasa(d))];
   }
