@@ -143,6 +143,8 @@ test('UX44: gate estático rejeita regressões de falso vínculo, escopo e prome
   assert.match(a, /Você faz no aplicativo/);
   assert.match(a, /Gmail não consultado nesta sessão/);
   assert.match(a, /confirmado pela loja/);
-  // a suíte nova cobre composição e não altera produção; relatório/handoff existem
-  assert.ok(fs.existsSync(path.join(__dirname, 'tarefas', 'T-0235-ux-execucao-ux37-44.md')));
+  // a suíte nova cobre composição e não altera produção; relatório/handoff existem no repositório
+  // (o pacote instalado no celular não leva tarefas/, então a conferência só roda onde a pasta existe)
+  const tarefas = path.join(__dirname, 'tarefas');
+  if (fs.existsSync(tarefas)) assert.ok(fs.existsSync(path.join(tarefas, 'T-0235-ux-execucao-ux37-44.md')));
 });
