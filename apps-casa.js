@@ -29,7 +29,7 @@ const CONECTORES = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'ou', 'com', 's
 // (ex.: "sabão roupas líquido refil" x "Brilhante Sabão Líquido Limpeza Total Refil 900ml").
 const OPCIONAIS = new Set(['roupa', 'liquido', 'refil', 'integral', 'tradicional', 'extra', 'forte', 'suave', 'pacote', 'unidade', 'limpeza', 'total', 'brilhante']);
 function palavrasProduto(s) {
-  const t = semMedida(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const t = semMedida(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\bnescafe\b/g, 'cafe').replace(/[^a-z0-9]+/g, ' ').trim();
   return t.split(/\s+/).filter((w) => w && !/^\d+(?:[.,]\d+)?$/.test(w) && !CONECTORES.has(w))
     .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
 }
@@ -127,18 +127,27 @@ function tamanhoServe(item, titulo) {
 }
 /** Validação determinística de uma cotação contra o cadastro vigente. */
 function motivoIncompativel(item, titulo) {
-  // Sem título é registro antigo sem evidência: fica marcado como leitura antiga, mas não inventa compatibilidade.
-  if (!String(titulo || '').trim()) return null;
+  // Sem título não há evidência de leitura: não inventa compatibilidade nem selo de preço atual.
+  if (!String(titulo || '').trim()) return 'título ausente ou insuficiente';
   const d = dadosDoItem(item);
   if (d.marca && !marcaConfere(d.marca, titulo)) return 'marca diferente';
-  const b = semMedida(titulo);
+  // Título que só repete a consulta genérica com "ou" não é anúncio real verificado.
+  if (/\bou\b/i.test(d.nome) && semAcento(titulo) === semAcento(d.nome)) return 'produto diferente';
+  const motivos = [];
   for (const alt of d.nome.split(/\s+ou\s+/i)) {
-    const motivo = outroTipo(alt, titulo);
-    if (motivo) return 'produto diferente (' + motivo + ')';
+    const dAlt = { ...d, nome: alt };
+    let motivo = outroTipo(alt, titulo);
+    if (motivo) motivo = 'produto diferente (' + motivo + ')';
+    if (!motivo && !casaProduto(dAlt, titulo, d.marca)) motivo = 'produto diferente';
+    // Leite em pó só entra na consulta de leite líquido com equivalência de rendimento escrita no rótulo.
+    if (!motivo && /\bleite em po\b/i.test(semAcento(alt)) && /\bleite liquid/i.test(semAcento(d.nome)) && !/\b(?:rende|rendimento|equivale|equivalen)/i.test(semAcento(titulo))) {
+      motivo = 'leite em pó sem equivalência de rendimento';
+    }
+    if (!motivo && !tamanhoServe(dAlt, titulo)) motivo = 'medida ou kit diferente';
+    if (!motivo) return null;
+    motivos.push(motivo);
   }
-  if (!casaProduto(item, titulo, d.marca)) return 'produto diferente';
-  if (!tamanhoServe(item, titulo)) return 'medida ou kit diferente';
-  return null;
+  return motivos.length ? motivos[0].startsWith('produto diferente') ? motivos[0] : (motivos[0] === 'marca diferente' ? motivos[0] : motivos[0]) : 'produto diferente';
 }
 
 /**

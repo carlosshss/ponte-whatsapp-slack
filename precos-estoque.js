@@ -45,7 +45,7 @@ function cadastroDe(r, listar) {
 function classificarCotacao(item, r) {
   const atual = r && r.atual;
   if (!atual) {
-    if (r && r.semOferta) return { estado: r.motivoSemOferta === 'sem_resultado_adequado' ? 'sem_resultado' : 'sem_oferta', compativel: false, precoUsavel: false, anterior: false };
+    if (r && r.semOferta) return { estado: r.motivoSemOferta === 'sem_resultado_adequado' ? 'sem_resultado' : 'sem_oferta', compativel: false, precoUsavel: false, anterior: false, ...(r.motivoSemResultado ? { motivo: r.motivoSemResultado } : {}) };
     if (r && r.erro) return { estado: 'falha', compativel: false, precoUsavel: false, anterior: false, motivo: resumirErro(r.erro) };
     return { estado: r && r.proxima && r.proxima > 0 ? 'na_fila' : 'nao_pesquisado', compativel: false, precoUsavel: false, anterior: false };
   }
@@ -189,9 +189,11 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
     const cad = { ...cadastroDe({ nome: item.nome }, listar), ...item, nome: item.nome };
     let p = resultado?.melhor;
     let resultadoUsado = resultado;
+    let motivoRecusado = null;
     if (p) {
       const motivo = motivoIncompativel(cad, p.produto);
       if (motivo) {
+        motivoRecusado = motivo;
         p = null;
         resultadoUsado = { ...resultado, melhor: null, semOfertaAdequada: true };
       }
@@ -209,6 +211,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
       r.semOferta = true;
       delete r.atual;
       if (resultado?.semOfertaAdequada) r.motivoSemOferta = 'sem_resultado_adequado'; else delete r.motivoSemOferta;
+      if (motivoRecusado) r.motivoSemResultado = motivoRecusado; else delete r.motivoSemResultado;
     } else {
       delete r.semOferta; delete r.motivoSemOferta;
       const LC = require('./links-compra');
