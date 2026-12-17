@@ -1620,3 +1620,54 @@ test('Casa: salvar, reler por mês e alterar só o lote escolhido', () => {
   assert.equal(gravacoes, 7);
   assert.deepEqual(salvo.estoque.cafe.lotes.map(l => [l.validade, l.qtd]), [['2027-05-01', 1], ['2027-04-01', 2]]);
 });
+
+test('Casa UX05/UX10: preço guarda link e alternativas por loja; marca errada não vira cotação válida', async () => {
+  const { criarAppsCasa } = require('./apps-casa');
+  const { criarPrecosEstoque } = require('./precos-estoque');
+  const { criarLinksCompra } = require('./links-compra');
+  const estado = { linksCompra: [] };
+  const item = { nome: 'Café 500g', estado: 'acabou' };
+  const lojas = (loja) => (loja === 'shopee'
+    ? { loja, produtos: [{ loja, produto: 'Café 500g', preco: 19.9, frete: 0 }] }
+    : loja === 'amazon' ? { loja, produtos: [{ loja, produto: 'Café 500g', preco: 21, frete: null }] } : { loja, produtos: [] });
+  let casa = null;
+  const pe = criarPrecosEstoque({ estado, salvarEstado() {}, listar: () => [item], buscarNosApps: (i) => casa.buscarItem(i, { registrar: false }) });
+  casa = criarAppsCasa({ estado, precos: () => pe, links: criarLinksCompra({ estado, salvarEstado() {} }), listar: () => [item], apps: { buscarNaLoja: async (loja) => lojas(loja) } });
+  await pe.atualizarAgora();
+  const [r] = pe.painel();
+  assert.equal(r.loja, 'shopee');
+  assert.match(r.link, /^https:\/\/shopee\.com\.br\/search\?keyword=/);
+  assert.equal(r.linkTipo, 'busca');
+  assert.equal(r.frete, 0, 'frete grátis é 0, não desconhecido');
+  assert.equal(r.alternativas.length, 2, 'guarda o preço lido por loja');
+  assert.ok(r.alternativas.some((a) => a.loja === 'amazon' && a.frete === null));
+  assert.equal(r.legado, false);
+  // marca exigida: anúncio de outra marca é sem resultado adequado
+  const r2 = await casa.buscarItem({ nome: 'Ketchup 1kg', marca: 'Heinz' });
+  assert.equal(r2.melhor, null);
+  assert.equal(r2.semOfertaAdequada, true);
+  // histórico antigo sem loja fica marcado como legado, não como leitura nova confiável
+  const pe2 = criarPrecosEstoque({ estado: { precosEstoque: { itens: { 'ketchup 1kg': { nome: 'Ketchup 1kg',
+    atual: { preco: 12.5, titulo: 'Ketchup 1kg', url: 'https://www.amazon.com.br/dp/B0X', em: Date.now() }, hist: [] } } } },
+    salvarEstado() {}, listar: () => [{ nome: 'Ketchup 1kg', estado: 'tem' }], buscar: async () => null });
+  const [antigo] = pe2.painel();
+  assert.equal(antigo.legado, true);
+  assert.match(antigo.link, /amazon\.com\.br\/dp\/B0X/);
+});
+
+test('Casa UX11: busca nos apps devolve saída estruturada por produto e loja, com link', async () => {
+  const { criarAppsCasa } = require('./apps-casa');
+  const { criarLinksCompra } = require('./links-compra');
+  const estado = { linksCompra: [] };
+  const casa = criarAppsCasa({ estado, links: criarLinksCompra({ estado, salvarEstado() {} }), apps: {
+    buscarNaLoja: async (loja) => (loja === 'amazon'
+      ? { loja, produtos: [{ loja, produto: 'Café Pilão 500g', preco: 19.9, frete: 0 }] } : { loja, produtos: [] }),
+  } });
+  const r = await casa.procurar(['Café Pilão 500g'], { estruturado: true });
+  assert.match(r.texto, /link da busca na loja/);
+  assert.equal(r.itens.length, 1);
+  assert.equal(r.itens[0].porLoja[0].loja, 'amazon');
+  assert.match(r.itens[0].porLoja[0].link, /amazon\.com\.br\/s\?k=/);
+  assert.equal(r.itens[0].porLoja[0].linkTipo, 'busca');
+  assert.equal(r.salvos, 1);
+});

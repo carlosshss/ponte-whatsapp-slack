@@ -91,3 +91,26 @@ test('Casa G3: oferta vira alerta só para o item da lista que ela serve', () =>
   const risoto = ofertas.find((o) => /Risoto/.test(o.produto));
   assert.deepEqual(risoto.itens, [], 'risoto não serve o item frango');
 });
+
+test('Casa UX05/UX06: identidade, marca e capacidade não viram preço errado', () => {
+  const { casaProduto, melhorPara } = require('./apps-casa');
+  const { outroTipo } = require('./tipo-produto');
+  const M = require('./medida-preco');
+  // ingrediente não é o produto; processado não é cru; suplemento não é refresco em pó
+  assert.equal(casaProduto('Ovo', 'Macarrão Com Ovos Espaguete 500g'), false);
+  assert.equal(casaProduto('Ovo', 'Ovos vermelhos 20 un'), true);
+  assert.equal(outroTipo('peito de frango', 'Frango Desfiado Cozido 400g'), 'processado');
+  assert.equal(outroTipo('suco em pó', 'Suco Verde 30 Doses'), 'suplemento');
+  assert.equal(casaProduto('Papel higiênico 4 rolos', 'Papel Higiênico 96 rolos'), false);
+  // marca cadastrada é exigência: Arrifana não vale como Heinz
+  const produtos = [{ loja: 'shopee', produto: 'Arrifana Ketchup 1kg', preco: 12.5 },
+    { loja: 'amazon', produto: 'Heinz Ketchup 1kg', preco: 18.9 }];
+  assert.equal(melhorPara('Ketchup 1kg', produtos, { marca: 'Heinz' }).produto, 'Heinz Ketchup 1kg');
+  assert.equal(melhorPara('Ketchup 1kg', produtos.slice(0, 1), { marca: 'Heinz' }), null);
+  // saco de lixo 100 L é capacidade, não 100 litros de produto; kit 2x500 g tem total, pacote e kg
+  assert.deepEqual(M.lerMedida('Saco de lixo 100 L'), { qtd: null, base: null, pacote: null, kit: false });
+  assert.doesNotMatch(M.precoComMedida(124.10, 'Papel higiênico 96 rolos kit 96'), /litro|\/L/i);
+  assert.match(M.precoComMedida(28.72, 'Café kit 2 x 500 g'), /R\$ 14,36 cada/);
+  assert.match(M.precoComMedida(28.72, 'Café kit 2 x 500 g'), /R\$ 28,72 o kg/);
+  assert.match(M.precoComMedida(0.0001, 'Café 1kg'), /menos de R\$ 0,01/);
+});

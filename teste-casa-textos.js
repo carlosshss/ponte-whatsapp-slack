@@ -68,3 +68,18 @@ test('Casa G5: textos do painel da Casa dizem apps e link salvo, sem carrinho da
   assert.match(a, /Não ponho nada no carrinho|Não ponho no carrinho por enquanto|não põe nada no carrinho das lojas por enquanto/i);
   assert.match(a, /guarda o link aqui/);
 });
+
+test('Casa UX03/UX04/UX11/UX12: navegação enxuta, apps sob demanda, carrinho interno e entregas sem duplicar', () => {
+  const a = app();
+  assert.match(a, /Carrinho de planejamento \(interno\)/);
+  assert.match(a, /resultadoPesquisaApps\(r, loja\)/);
+  assert.match(a, /'links-tipo', 'select'/);
+  assert.match(a, /function entregasDaCasa/);
+  assert.doesNotMatch(a, /abaCarrinho\(id\), encomendas\(\)/, 'pedidos não aparecem em duas listas');
+  const apps = a.slice(a.indexOf('function quadroAppsLojas'), a.indexOf('function formularioHorariosApps'));
+  assert.match(apps, /casa-apps-resumo/);
+  assert.match(apps, /dobra\('casa-apps-detalhe'/);
+  assert.match(apps, /Atualizar mercados/); assert.match(apps, /Atualizar lojas/); assert.match(apps, /Atualizar tudo/);
+  assert.match(apps, /Mercados/); assert.match(apps, /Lojas online/);
+  assert.match(a, /O que falta, onde compensa e o que já foi comprado/);
+});

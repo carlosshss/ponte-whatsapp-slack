@@ -130,3 +130,27 @@ test('Casa G4: fonte que falha vira erro com "Tentar novamente", nunca zero sile
   assert.match(fonte, /'Tentar novamente'/);
   assert.match(fonte, /Não interprete isso como estoque vazio/);
 });
+
+test('Casa UX13/UX14: orçamento separa pago, comprometido e conhecido; telas explicam vazio e cobertura', () => {
+  const O = require('./orcamento');
+  const r = O.resumo({}, '2026-12', { gastos: [{ dia: '2026-12-05', valor: 120, cat: 'outros', estab: 'X' }],
+    comprometidos: [{ dia: '2026-12-06', valor: 80, cat: 'outros', estab: 'Y' }] });
+  assert.equal(r.total.pago, 120);
+  assert.equal(r.total.comprometido, 80);
+  assert.equal(r.total.conhecido, 200);
+  const linha = r.linhas.find((l) => l.categoria === 'outros');
+  assert.equal(linha.pago, 120); assert.equal(linha.conhecido, 200);
+  const fonte = app();
+  assert.match(fonte, /Economia ainda não calculável/);
+  assert.match(fonte, /Pago ou registrado/);
+  assert.match(fonte, /Total conhecido/);
+  assert.match(fonte, /Voltar para Lista e estoque/);
+  assert.match(fonte, /campo\('rec-nome', 'select'/);
+  assert.match(fonte, /Cobertura: /);
+  assert.match(fonte, /itens da lista com preço/);
+  // a busca de Preços vale para a lista principal e os acompanhamentos no mesmo filtro
+  const precos = fonte.slice(fonte.indexOf('function precosDaCasa'), fonte.indexOf('function estadoPreco'));
+  assert.match(precos, /precosDaListaDeCompras\(daLista\)/);
+  assert.match(precos, /filtravel\('precos'/);
+  assert.match(fonte, /casa-preco-lista/);
+});

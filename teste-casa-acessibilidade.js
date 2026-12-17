@@ -62,3 +62,16 @@ test('Casa G6: avisos são anunciados e o foco volta para onde o dono estava', (
   // navegação por teclado visível em tudo
   assert.match(css(), /:where\(button, a, summary, input, textarea, pre\):focus-visible \{ outline: 2px solid var\(--ok\)/);
 });
+
+test('Casa UX02/UX15: cartões de preço e oferta quebram em linhas próprias, sem clipping em 320px', () => {
+  const c = css();
+  assert.match(c, /\.preco-topo \{ display: grid; grid-template-columns: minmax\(0, 1fr\)/);
+  assert.match(c, /\.preco-topo \.preco-principal, \.casa-oferta strong, \.cartao-preco strong \{[^}]*white-space: normal/);
+  assert.match(c, /\.casa-oferta \.linha, \.cartao-preco \.linha \{ display: grid; grid-template-columns: minmax\(0, 1fr\)/);
+  assert.match(c, /\.casa-oferta \.nome, \.cartao-preco \.nome[^}]*overflow-wrap: break-word; word-break: normal/);
+  assert.match(c, /@media \(max-width: 340px\)/);
+  const a = app();
+  // ofertas e preços ficam antes do quadro técnico de fontes
+  const casa = a.slice(a.indexOf('function abaCasa'), a.indexOf('/** Data curta de Brasília'));
+  assert.ok(casa.indexOf('precosDaCasa(estoque') < casa.indexOf('quadroAppsLojas(x.appsLojas)'));
+});
