@@ -95,8 +95,9 @@ function porMes(trs, meses, nomes = {}) {
     const guardou = cent(aplicou + (minha < 0 ? -minha : 0) + (propria < 0 ? -propria : 0));
     const voltou = cent(propria > 0 ? propria : 0); // veio das suas outras contas: não é ganho
     const lista = (mapa) => [...mapa.values()].map((g) => ({ nome: g.nome, valor: cent(g.valor), itens: [...g.itens].map(([nome, valor]) => ({ nome, valor: cent(valor) })).sort((a, b) => b.valor - a.valor).slice(0, 8) })).filter((g) => Math.abs(g.valor) >= 0.01).sort((a, b) => b.valor - a.valor);
-    const E = lista(entradas), S = lista(saidas), soma = (a) => cent(a.reduce((s, g) => s + g.valor, 0)), entrou = soma(E), saiu = soma(S);
-    return { mes, entradas: entrou, saidas: saiu, guardou, voltou, mudou: cent(entrou + voltou - saiu - guardou), entreContas: cent(entre), deOnde: E, paraOnde: S };
+    const E = lista(entradas), S = lista(saidas), soma = (a) => cent(a.reduce((s, g) => s + Math.abs(g.valor), 0)), entrou = soma(E), saiu = soma(S);
+    const emprestimos = cent(E.reduce((s, g) => s + (g.itens || []).filter((x) => /pix parcelado|emprestimo|financiamento/i.test(String(x.nome || ''))).reduce((a, x) => a + Math.abs(x.valor), 0), 0));
+    return { mes, entradas: entrou, emprestimos, entradasRecorrentes: cent(entrou - emprestimos), saidas: saiu, guardou, voltou, mudou: cent(entrou + voltou - saiu - guardou), entreContas: cent(entre), deOnde: E, paraOnde: S };
   });
 }
 
@@ -140,16 +141,47 @@ function saldosPorMes(trs, meses, saldos, nomes = {}) {
   // não informa (InfinitePay: o dinheiro vai e volta como "Outros" e a Pluggy não traz o saldo dele) e quantos lançamentos houve no mês
   const RENDIMENTO_NAO_INFORMADO = /infinite ?pay/i;
   const desde = new Map(); for (const x of l) { const m = mesLocal(x.t.date); if (!desde.has(x.conta) || m < desde.get(x.conta)) desde.set(x.conta, m); }
-  const marcas = (c, mes) => ({ ...(desde.has(c.id) && mes < desde.get(c.id) ? { semDados: true } : {}), ...(RENDIMENTO_NAO_INFORMADO.test(String(c.nome || '')) ? { guardadoSemDado: true } : {}), movimentos: l.filter((x) => x.conta === c.id && mesLocal(x.t.date) === mes).length });
-  return meses.map((mes, i) => {
+  const marcas = (c, mes) => ({ ...(desde.has(c.id) && mes < desde.get(c.id) ? { semDados: true } : {}), ...(RENDIMENTO_NAO_INFORMADO.test(String(c.nome || '')) ? { guardadoSemDado: true } : {}), movimentos: l.filter((x) => x.conta === c.id && mesLocal(x.t.date) === mes).length, desde: desde.get(c.id) || null });
+  const fluxoMes = porMes(trs, meses, nomes);
+  const base = meses.map((mes, i) => {
     const atual = i === meses.length - 1;
     const bancos = cs.map((c) => {
       const dep = l.filter((x) => x.conta === c.id && mesLocal(x.t.date) > mes), soma = (a) => a.reduce((s, x) => s + (x.entra ? x.v : -x.v), 0);
       const g0 = (saldos.guardado || []).filter((g) => g.id === c.id).reduce((s, g) => s + g.valor, 0), g = g0 + soma(dep.filter((x) => x.classe === 'aplicacao'));
-      const conta = cent(c.valor - soma(dep));
-      return { nome: c.nome, conta: Math.abs(conta) < 1 && !atual ? 0 : conta, guardado: atual ? cent(g) : g < 20 ? 0 : cent(g), ...marcas(c, mes) }; // menos de R$ 20 é resto de rendimento
+      const contaRaw = Number(c.valor), contaConhecida = c.valor !== null && c.valor !== undefined && Number.isFinite(contaRaw);
+      const conta = contaConhecida ? cent(contaRaw - soma(dep)) : 0;
+      const guardado = atual ? (Number.isFinite(g) ? cent(g) : 0) : g < 0 ? cent(g) : Math.abs(g) < 20 ? 0 : cent(g);
+      const semDados = !contaConhecida || (desde.has(c.id) && mes < desde.get(c.id)) || (!atual && !desde.has(c.id));
+      const estado = !contaConhecida ? 'parcial' : semDados ? 'sem_dado' : atual ? (Math.abs(conta) < 0.005 ? 'zero_confirmado' : conta < 0 ? 'negativo' : 'real') : 'aproximado';
+      return {
+        nome: c.nome, conta: Math.abs(conta) < 1 && !atual ? (semDados ? 0 : conta) : conta,
+        guardado, ...marcas(c, mes), estado, contaConhecida,
+        contaEstado: !contaConhecida ? 'parcial' : semDados ? 'sem_dado' : atual ? (Math.abs(conta) < 0.005 ? 'zero_confirmado' : conta < 0 ? 'negativo' : 'real') : 'aproximado',
+        guardadoEstado: !contaConhecida ? 'parcial' : RENDIMENTO_NAO_INFORMADO.test(String(c.nome || '')) ? 'aproximado_rendimento_nao_informado' : atual ? 'real' : 'aproximado',
+      };
     });
-    return { mes, bancos: bancos.map((b) => ({ ...b, total: cent(b.conta + b.guardado) })), conta: cent(bancos.reduce((s, b) => s + b.conta, 0)), guardado: cent(bancos.reduce((s, b) => s + b.guardado, 0)), total: cent(bancos.reduce((s, b) => s + b.conta + b.guardado, 0)), aproximado: !atual };
+    return { mes, bancos: bancos.map((b) => ({ ...b, total: cent(b.conta + b.guardado), totalEstado: b.estado })), conta: cent(bancos.reduce((s, b) => s + b.conta, 0)), guardado: cent(bancos.reduce((s, b) => s + b.guardado, 0)), total: cent(bancos.reduce((s, b) => s + b.conta + b.guardado, 0)), aproximado: !atual, fluxo: fluxoMes[i] || null };
+  });
+  return base.map((m, i) => {
+    const anterior = i > 0 ? base[i - 1] : null;
+    const saldoInicial = anterior ? (anterior.bancos.some((b) => b.estado === 'sem_dado' || b.estado === 'parcial') ? null : anterior.total) : null;
+    const completo = m.bancos.every((b) => b.estado !== 'sem_dado' && b.estado !== 'parcial');
+    const esperado = m.fluxo ? cent(m.fluxo.entradas - m.fluxo.saidas - m.fluxo.guardou + (m.fluxo.voltou || 0) - (m.fluxo.entreContas ? 0 : 0)) : null;
+    const variacao = saldoInicial === null || !completo ? null : cent(m.total - saldoInicial);
+    const diferenca = saldoInicial === null || esperado === null || !completo ? null : cent(variacao - m.fluxo.mudou);
+    return {
+      ...m,
+      saldoInicial, saldoFinal: m.total, variacao, parcial: !completo,
+      ponte: {
+        saldoInicial, entradas: m.fluxo ? m.fluxo.entradas : null, saidas: m.fluxo ? m.fluxo.saidas : null,
+        aplicacoes: m.fluxo ? m.fluxo.guardou : null, transferencias: m.fluxo ? m.fluxo.entreContas : null,
+        emprestimos: m.fluxo ? (m.fluxo.emprestimos || 0) : null,
+        entradasRecorrentes: m.fluxo ? m.fluxo.entradasRecorrentes : null,
+        saldoFinal: m.total, parcial: !completo,
+        diferenca, diferencaDesconhecida: diferenca === null,
+        formula: 'saldo inicial + entradas − saídas − aplicações (+ resgates) = saldo final; diferença fica desconhecida quando falta dado',
+      },
+    };
   });
 }
 

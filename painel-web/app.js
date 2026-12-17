@@ -494,21 +494,24 @@ const corBanco = (nome) => COR_BANCO[nome.toLowerCase().replace(/[^a-z]/g, '')] 
 const curto = (v) => (Math.abs(v) >= 1000 ? (v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil' : Math.round(v).toLocaleString('pt-BR'));
 /** Colunas por mês. Tocar numa coluna escolhe o mês mostrado embaixo. series(m) = [{ nome, cor, valor }]. */
 function colunas({ titulo, nota, meses, series, empilha, topo, todos = false }) {
-  const ALT = 132, max = Math.max(1, ...meses.map((m) => (empilha ? series(m).reduce((s, x) => s + Math.max(0, x.valor), 0) : Math.max(...series(m).map((x) => x.valor)))));
-  const nomes = new Map(meses.flatMap((m) => series(m).filter((x) => todos || x.valor >= 1).map((x) => [x.nome, x.cor])));
+  const visivel = (x) => todos || Math.abs(x.valor) >= 0.005;
+  const ALT = 132, max = Math.max(1, ...meses.map((m) => (empilha ? series(m).reduce((s, x) => s + Math.max(0, x.valor), 0) : Math.max(...series(m).map((x) => Math.abs(x.valor))))));
+  const nomes = new Map(meses.flatMap((m) => series(m).filter(visivel).map((x) => [x.nome, x.cor])));
   return el('figure', { class: 'grafico' }, el('figcaption', {}, el('strong', {}, titulo), nota ? el('span', { class: 'suave' }, nota) : null),
     nomes.size > 1 ? el('div', { class: 'legenda' }, [...nomes].map(([n, cor]) => el('span', {}, el('i', { class: cor }), n))) : null,
     el('div', { class: 'colunas' }, meses.map((m) => {
-      const s = series(m), dica = maiuscula(nomeMes(m.mes)) + ': ' + s.filter((x) => todos || x.valor >= 1).map((x) => x.nome + ' ' + (x.texto || reais(x.valor))).join(', ');
+      const s = series(m), dica = maiuscula(nomeMes(m.mes)) + ': ' + s.filter(visivel).map((x) => x.nome + ' ' + (x.texto || reais(x.valor))).join(', ');
       return el('button', { type: 'button', class: 'coluna', title: dica, 'aria-label': dica, 'aria-pressed': String(m.mes === mesBanco), 'data-foco': titulo + m.mes, onclick: () => { mesBanco = m.mes; telaAtual = ''; desenhar(); } },
         topo ? el('span', { class: 'topo-coluna' }, topo(m)) : null,
-        el('span', { class: empilha ? 'pilha' : 'par', style: 'height:' + ALT + 'px' }, (empilha ? [...s].reverse() : s).filter((x) => x.valor >= 1).map((x) => el('i', { class: x.cor, style: 'height:' + Math.max(2, Math.round(x.valor / max * (ALT - 4))) + 'px' }))),
+        el('span', { class: empilha ? 'pilha' : 'par', style: 'height:' + ALT + 'px' }, (empilha ? [...s].reverse() : s).filter((x) => empilha ? x.valor >= 0.01 : visivel(x)).map((x) => el('i', { class: x.cor + (x.valor < -0.004 ? ' negativo' : ''), style: 'height:' + Math.max(2, Math.round(Math.abs(x.valor) / max * (ALT - 4))) + 'px' }))),
         el('span', { class: 'rotulo' }, nomeMes(m.mes).slice(0, 3)));
     })));
 }
 /** Por que o banco não virou barra no mês: sem dado, rendimento não informado, zerado ou negativo. Nunca "R$ 0,00" sem explicar. */
-const semBarraTexto = (k) => k.semDados ? k.nome + ' sem dado (nenhum lançamento lido deste banco até este mês)'
-  : k.guardadoSemDado && k.total < 1 ? k.nome + ' ' + reais(k.conta) + ' em conta; o rendimento o banco não informa'
+const semBarraTexto = (k) => k.semDados || k.estado === 'sem_dado' ? k.nome + ' sem dado (nenhum lançamento lido deste banco até este mês)'
+  : k.estado === 'parcial' || k.contaEstado === 'parcial' ? k.nome + ' com leitura parcial (saldo da conta não informado)'
+  : k.estado === 'negativo' || k.total < -0.004 ? k.nome + ' fechou o mês negativo: ' + reais(k.total) + (k.aproximado ? ' (aproximado)' : '')
+  : k.guardadoSemDado && Math.abs(k.total) < 1 ? k.nome + ' ' + reais(k.conta) + ' em conta; o rendimento o banco não informa'
   : Math.abs(k.total) < 0.01 ? k.nome + ' fechou o mês com R$ 0,00 em conta' + (k.movimentos ? ' (' + quantidade(k.movimentos, 'lançamento', 'lançamentos') + ' no mês)' : '')
   : k.nome + ' ' + reais(k.total);
 function blocoBanco(b) {
@@ -531,13 +534,22 @@ function blocoBanco(b) {
   graf.push(colunas({ titulo: 'Entrou e saiu', nota: 'Sem contar o que só passou entre as suas contas', meses: ms, series: (m) => [{ nome: 'Entrou', cor: 'entrou', valor: m.entradas }, { nome: 'Saiu', cor: 'saiu', valor: m.saidas }] }));
   o.push(el('div', { class: 'cartao graficos' }, graf, el('p', { class: 'suave dica-mes' }, 'Toque em um mês para ver os números dele.')));
   const nomeM = maiuscula(nomeMes(x.mes)), det = [el('h3', {}, nomeM + (atual ? ' (até agora)' : ''))];
-  if (s) det.push(el('div', { class: 'suave' }, atual ? 'Saldo hoje' : 'Saldo final do mês' + (s.guardado >= 1 ? ' (aproximado)' : '')), mov(s.total, 'g livre'),
-    ...s.bancos.filter((k) => k.total >= 0.01 || k.total < 0 || k.semDados || k.guardadoSemDado || k.movimentos).map((k) => el('div', { class: 'linha-banco' }, el('div', { class: 'linha' }, el('span', {}, el('i', { class: 'ponto-banco ' + corBanco(k.nome) }), k.nome), k.semDados ? el('span', { class: 'suave' }, 'sem dado') : mov(k.total)),
-      k.semDados ? el('div', { class: 'suave' }, 'Nenhum lançamento deste banco lido até este mês: o saldo não é conhecido.')
+  if (s) det.push(el('div', { class: 'suave' }, atual ? 'Saldo hoje' : 'Saldo final do mês' + (s.aproximado || s.guardado >= 1 ? ' (aproximado)' : '')), mov(s.total, 'g livre'),
+    ...s.bancos.filter((k) => k.total >= 0.01 || k.total < 0 || k.semDados || k.estado === 'parcial' || k.guardadoSemDado || k.movimentos).map((k) => el('div', { class: 'linha-banco', 'aria-label': k.nome + ': ' + (semBarraTexto(k)) }, el('div', { class: 'linha' }, el('span', {}, el('i', { class: 'ponto-banco ' + corBanco(k.nome) }), k.nome), k.semDados || k.estado === 'sem_dado' ? el('span', { class: 'suave' }, 'sem dado') : mov(k.total)),
+      k.semDados || k.estado === 'sem_dado' ? el('div', { class: 'suave' }, 'Nenhum lançamento deste banco lido até este mês: o saldo não é conhecido.')
+        : k.estado === 'parcial' || k.contaEstado === 'parcial' ? el('div', { class: 'aviso' }, 'Leitura parcial: o saldo desta conta não veio na leitura; não é zero.')
         : k.guardado >= 0.01 ? el('div', { class: 'suave' }, reais(k.conta) + ' em conta e ' + reais(k.guardado) + ' guardado' + (k.guardadoSemDado ? ' (refeito pelo extrato: o banco não informa o rendimento)' : ''))
         : k.guardadoSemDado ? el('div', { class: 'suave' }, reais(k.conta) + ' em conta; o rendimento o banco não informa.')
         : Math.abs(k.total) < 0.01 ? el('div', { class: 'suave' }, 'Fechou o mês com R$ 0,00 em conta' + (k.movimentos ? ', com ' + quantidade(k.movimentos, 'lançamento', 'lançamentos') + ' no mês' : '') + '.') : null)),
-    el('p', { class: 'suave' }, 'Bancos que entram nesta conta: ' + s.bancos.map((k) => k.nome).join(', ') + '.'));
+    el('p', { class: 'suave' }, 'Bancos que entram nesta conta: ' + s.bancos.map((k) => k.nome).join(', ') + '.'),
+    x.ponte ? dobra('banco-ponte-' + x.mes, 'Como o saldo mudou (ponte do mês)',
+      el('div', { class: 'linha' }, el('span', {}, 'Saldo inicial'), el('span', {}, x.ponte.saldoInicial == null ? 'desconhecido' : reais(x.ponte.saldoInicial))),
+      el('div', { class: 'linha' }, el('span', {}, 'Entradas de caixa'), el('span', {}, x.ponte.entradas == null ? 'desconhecido' : reais(x.ponte.entradas))),
+      el('div', { class: 'linha' }, el('span', {}, 'Saídas de caixa'), el('span', {}, x.ponte.saidas == null ? 'desconhecido' : reais(x.ponte.saidas))),
+      el('div', { class: 'linha' }, el('span', {}, 'Aplicações/resgates (líquido)'), el('span', {}, x.ponte.aplicacoes == null ? 'desconhecido' : reais(x.ponte.aplicacoes))),
+      el('div', { class: 'linha' }, el('span', {}, 'Saldo final'), el('span', {}, x.ponte.saldoFinal == null ? 'desconhecido' : reais(x.ponte.saldoFinal))),
+      el('p', { class: 'suave' }, x.ponte.diferencaDesconhecida ? 'Diferença desconhecida: falta dado de saldo inicial/final.' : 'Diferença entre a ponte e a variação do saldo: ' + reais(x.ponte.diferenca || 0) + '.'),
+      el('div', { class: 'botoes' }, atalho('dinheiro/extrato', 'Ver extrato do mês'))) : null);
   det.push(ln('Entrou', x.entradas, 'gasto'), ln('Saiu', -x.saidas, 'gasto'));
   if (Math.abs(x.guardou) >= 1) det.push(el('div', { class: 'linha gasto' }, el('span', {}, x.guardou > 0 ? 'Guardou (continua seu)' : 'Tirou do guardado'), el('span', { class: 'valor' }, reais(Math.abs(x.guardou)))));
   const barras = (t, l, chave, sinal) => {

@@ -91,9 +91,13 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     const nomes = financas.nomes ? financas.nomes() : {};
     const ms = mesesAtras(4), fim = fluxo.saldosPorMes(c.trs, ms, c.saldos, nomes);
     const primeiro = new Map();
-    for (const t of c.trs) { const dia = String(t.date).slice(0, 10); if (t.contaTipo !== 'CREDIT' && t.conta && (!primeiro.has(t.conta) || dia < primeiro.get(t.conta))) primeiro.set(t.conta, dia); }
+    for (const x of (c.trs || [])) { const b = String(x.conta || x.accountName || '').trim(); if (!b) continue; const m = fluxo.mesLocal(x.date); if (!primeiro.has(b) || m < primeiro.get(b)) primeiro.set(b, m); }
     const parcial = [...primeiro].filter(([, dia]) => dia > ms[0] + '-07').map(([banco, desde]) => ({ banco, desde }));
-    return { conectado: true, parcial, ...leitura, meses: fluxo.porMes(c.trs, ms, nomes).map((m, i) => ({ ...m, saldo: fim ? fim[i] : null })), assinaturas: fluxo.assinaturas(c.trs).slice(0, 12) };
+    const cobertura = fim && fim.length ? [...new Set(fim.flatMap((m) => m.bancos.map((b) => b.nome)))].map((nome) => {
+      const bs = fim.map((m) => m.bancos.find((b) => b.nome === nome)).filter(Boolean);
+      return { banco: nome, desde: primeiro.get(nome) || null, estados: [...new Set(bs.map((b) => b.estado))], semDadoAte: bs.some((b) => b.estado === 'sem_dado') ? ms.find((_, i) => bs[i] && bs[i].estado !== 'sem_dado') || null : null };
+    }) : [];
+    return { conectado: true, parcial, cobertura, ...leitura, meses: fluxo.porMes(c.trs, ms, nomes).map((m, i) => ({ ...m, saldo: fim ? fim[i] : null, ponte: fim && fim[i] ? fim[i].ponte : null })), assinaturas: fluxo.assinaturas(c.trs).slice(0, 12) };
   }
   async function lerBanco() {
     const tentativaEm = Date.now();

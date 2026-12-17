@@ -311,3 +311,33 @@ test('FIN05: rótulo Entre contas não vira salário só pelo nome próprio', ()
   assert.equal(x.natureza, 'transferencia_propria');
   assert.equal(fin.resumir(lancamentos).receitas.centavos, 0);
 });
+
+test('FIN06: histórico do banco distingue zero, ausência, negativo, parcial e positivo com ponte e cobertura', () => {
+  const F = require('./fluxo');
+  const t = (id, data, conta, v, desc = 'Pix', op = 'PIX') => ({ id, date: data + 'T15:00:00Z', amount: v, type: v > 0 ? 'CREDIT' : 'DEBIT', operationType: op, description: desc, conta, accountId: conta, contaTipo: 'BANK' });
+  const trs = [
+    t('a1', '2026-12-02', 'a', 500, 'Transferência Recebida|Fulano'),
+    t('a2', '2026-12-03', 'a', -100, 'Mercado'),
+    t('e1', '2026-12-04', 'a', 1000, 'Pix parcelado (empréstimo)'),
+    t('c1', '2026-12-05', 'c', -30, 'Compra'),
+    t('n1', '2026-11-20', 'a', -100, 'Aplicação RDB', 'APLIC'),
+  ];
+  const saldos = { contas: [{ id: 'a', nome: 'A', valor: 900 }, { id: 'b', nome: 'B', valor: 0 }, { id: 'c', nome: 'C', valor: -50 }, { id: 'd', nome: 'D', valor: null }], guardado: [{ id: 'a', nome: 'A', valor: 300 }] };
+  const r = F.saldosPorMes(trs, ['2026-10', '2026-11', '2026-12'], saldos);
+  const b = (i, nome) => r[i].bancos.find((x) => x.nome === nome);
+  assert.equal(b(2, 'A').estado, 'real');
+  assert.equal(b(2, 'B').estado, 'zero_confirmado');
+  assert.equal(b(2, 'C').estado, 'negativo'); assert.equal(b(2, 'C').conta, -50);
+  assert.equal(b(2, 'D').estado, 'parcial');
+  assert.equal(b(0, 'B').estado, 'sem_dado');
+  assert.equal(r[2].bancos.every((x) => x.estado), true);
+  assert.equal(r[2].saldoInicial, null, 'mês anterior incompleto deixa o inicial desconhecido em vez de inventar zero');
+  assert.equal(r[2].ponte.saldoFinal, r[2].total);
+  assert.equal(r[2].ponte.diferencaDesconhecida, true);
+  assert.ok(r[2].ponte.formula.includes('saldo inicial'));
+  const m = F.porMes(trs, ['2026-12'])[0];
+  assert.ok(m.deOnde.some((g) => /Pix parcelado/.test(g.nome)));
+  assert.equal(m.emprestimos, 1000);
+  assert.equal(m.entradasRecorrentes, m.entradas - 1000);
+  assert.equal(m.paraOnde.reduce((s, g) => s + g.valor, 0), m.saidas, 'categorias conciliam com o total do gráfico');
+});
