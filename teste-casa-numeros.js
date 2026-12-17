@@ -43,8 +43,8 @@ test('Casa G4: "Preços 9 de 23" — o selo conta o mesmo número que a lista mo
     estado, salvarEstado() {}, listar: () => [{ nome: 'café', estado: 'acabou' }, { nome: 'arroz', estado: 'acabou' }, { nome: 'feijão', estado: 'acabou' }],
     buscar: async () => [], buscarNosApps: null,
   });
-  estado.precosEstoque.itens.cafe = { atual: { preco: 22.57, frete: 0, titulo: 'CAFÉ MELITTA 500g', url: 'https://www.amazon.com.br/dp/B0X', em: Date.now() } };
-  estado.precosEstoque.itens.arroz = { atual: { preco: 24.9, frete: 0, titulo: 'Arroz 5kg', url: 'https://www.amazon.com.br/dp/B0Y', em: Date.now() } };
+  estado.precosEstoque.itens.cafe = { atual: { loja: 'amazon', preco: 22.57, frete: 0, titulo: 'CAFÉ MELITTA 500g', url: 'https://www.amazon.com.br/dp/B0X', em: Date.now() } };
+  estado.precosEstoque.itens.arroz = { atual: { loja: 'amazon', preco: 24.9, frete: 0, titulo: 'Arroz 5kg', url: 'https://www.amazon.com.br/dp/B0Y', em: Date.now() } };
   const lista = PE.painel();
   const comPreco = lista.filter((i) => i.preco != null).length;
   assert.equal(comPreco, 2);

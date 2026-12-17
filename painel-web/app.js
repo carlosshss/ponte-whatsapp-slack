@@ -1727,7 +1727,7 @@ function cartaoPrecoDaLista(i) {
     : i.preco != null ? (i.tom && i.tom !== 'juntando' ? i.situacao : (i.situacao || 'Preço encontrado')) : i.situacao;
   const chave = 'preco-lista-' + chaveProduto(i.nome).replace(/\s+/g, '-');
   const link = i.link ? linkExterno(i.link, i.linkTipo === 'busca' ? 'Ver busca na loja' : 'Ver anúncio', 'bt' + (i.preco != null ? ' on' : '')) : null;
-  const frete = i.frete === 0 ? 'frete grátis' : Number.isFinite(i.frete) ? 'frete ' + reais(i.frete) : 'frete não informado';
+  const frete = i.frete === 0 ? 'frete grátis' : Number.isFinite(i.frete) ? 'frete ' + reais(i.frete) + ' informado à parte' : 'frete não informado';
   const outras = (i.alternativas || []).filter((a) => a.loja !== i.loja && i.preco != null);
   const cabeca = el('div', { class: 'cabeca-preco' }, etiqueta(selo, tom), el('h3', { class: 'nome' }, maiuscula(i.nome)), i.acompanhamento ? etiqueta('Acompanhamento adicional', 'neutro') : null);
   const tituloDiferente = i.titulo && chaveProduto(i.titulo) !== chaveProduto(i.nome) ? i.titulo : null;
@@ -1735,13 +1735,25 @@ function cartaoPrecoDaLista(i) {
     i.preco != null ? el('div', { class: 'preco-topo' }, el('strong', { class: 'preco-principal' }, reais(i.preco)),
       i.precoReferencia ? el('span', { class: 'preco-referencia' }, i.precoReferencia) : null) : null,
     i.preco == null ? el('p', { class: 'suave' }, i.situacao) : null,
-    (nomeLoja(i.loja) !== 'Loja não identificada' || tituloDiferente || i.legado) ? el('p', { class: 'suave' }, [i.loja ? nomeLoja(i.loja) : null, tituloDiferente, i.loja ? frete : null, i.legado ? 'leitura antiga (histórico ainda não revalidado)' : null].filter(Boolean).join(' · ')) : null,
-    i.preco != null ? el('p', { class: 'suave' }, 'Leitura ' + (i.quando ? quandoLeitura(i.quando) : 'sem horário') + (i.dado === 'lido' ? ' · preço publicado' : '')) : null,
+    (nomeLoja(i.loja) !== 'Loja não identificada' || tituloDiferente || i.legado) ? el('p', { class: 'suave' }, [i.loja ? nomeLoja(i.loja) : null, tituloDiferente, i.loja ? frete : null, i.legado ? 'leitura antiga (histórico externo, não atualizado pelos apps)' : null].filter(Boolean).join(' · ')) : null,
+    i.preco != null ? el('p', { class: 'suave' }, [i.estadoCotacao === 'anterior' ? 'Preço anterior — ' + (i.situacao || '') : '', 'Leitura ' + (i.quando ? quandoLeitura(i.quando) : 'sem horário'), i.dado === 'lido' ? 'preço publicado' : i.estadoCotacao === 'anterior' ? 'não é preço atual' : ''].filter(Boolean).join(' · ')) : null,
     i.erro && !String(i.situacao || '').includes(i.erro) ? el('p', { class: 'suave erro' }, i.erro) : null,
-    outras.length ? el('p', { class: 'suave' }, 'Também encontrado: ' + outras.slice(0, 4).map((a) => nomeLoja(a.loja, a.lojaNome) + ' ' + reais(a.preco)).join(' · ')) : null);
-  const alt = outras.length ? dobra(chave + '-alt', 'Outras lojas (' + outras.length + ')', el('ul', { class: 'casa-fontes' }, outras.map((a) => el('li', {},
-    nomeLoja(a.loja, a.lojaNome) + ' · ' + reais(a.preco) + (a.frete === 0 ? ' · frete grátis' : Number.isFinite(a.frete) ? ' · frete ' + reais(a.frete) : '') + (a.unitario ? ' · ' + reais(a.unitario.valor) + ' por ' + a.unitario.rotulo : ''),
-    ' ', a.link ? linkExterno(a.link, 'Abrir') : null)))) : null;
+    outras.length ? el('p', { class: 'suave' }, quantidade(outras.length, 'outra loja com leitura', 'outras lojas com leitura') + ' — compare abaixo por preço, medida, frete e data') : null);
+  const relacao = (a) => {
+    if (!i.unitario || !a.unitario) return '';
+    if (baseDaMedida(i.unitario.valor, i.unitario.rotulo) === baseDaMedida(a.unitario.valor, a.unitario.rotulo)) {
+      return a.unitario.valor < i.unitario.valor ? 'menor preço por ' + a.unitario.rotulo : 'maior preço por ' + a.unitario.rotulo;
+    }
+    return '';
+  };
+  const rotuloDoLink = (a) => a.tipoLink === 'produto' ? 'Abrir anúncio' : 'Ver busca na loja';
+  const alt = outras.length ? dobra(chave + '-alt', 'Outras lojas (' + outras.length + ')',
+    el('div', { class: 'casa-outras-lojas' }, outras.map((a) => el('div', { class: 'casa-outra-loja' },
+      el('div', { class: 'linha' }, el('strong', {}, nomeLoja(a.loja, a.lojaNome)), el('span', { class: 'valor' }, reais(a.preco))),
+      el('p', { class: 'suave' }, [a.produto, a.unitario ? reais(a.unitario.valor) + ' por ' + a.unitario.rotulo : 'medida não comprovada',
+        a.frete === 0 ? 'frete grátis' : Number.isFinite(a.frete) ? 'frete ' + reais(a.frete) + ' (à parte)' : 'frete não informado',
+        a.em ? 'lido em ' + quandoLeitura(a.em) : 'horário não informado', relacao(a)].filter(Boolean).join(' · ')),
+      a.link ? linkExterno(a.link, rotuloDoLink(a), 'bt') : el('p', { class: 'suave' }, 'link do anúncio indisponível'))))) : null;
   const verEstoque = el('a', { href: '#casa/estoque', class: 'bt', onclick: (ev) => {
     if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
     rascunhos.set('estoque-busca', i.nome); rascunhos.delete('estoque-filtro'); rascunhos.set('estoque-pagina', '1');
@@ -1749,15 +1761,17 @@ function cartaoPrecoDaLista(i) {
   const acoes = el('div', { class: 'botoes' }, link,
     botao(i.preco != null ? 'Buscar de novo' : 'Buscar preço', { acao: 'procurarNome', nome: i.nome }, { rotuloLongo: 'Buscar preço de ' + i.nome,
       aoDar: () => { rascunhos.set('precos-busca', i.nome); rascunhos.delete('precos-filtro'); } }), verEstoque, alt);
-  const historico = (i.historico || []).length > 1 ? dobra(chave, 'Histórico (' + i.historico.length + ')', el('ul', { class: 'casa-fontes' },
-    i.historico.map((h) => el('li', {}, diaMes(h.dia) + ' · ' + reais(h.preco) + (h.titulo ? ' · ' + h.titulo : ''))))) : null;
+  const histOk = (i.historico || []).filter((h) => h.compativel !== false && Number.isFinite(h.preco));
+  const historico = histOk.length > 1 ? dobra(chave, 'Histórico compatível (' + histOk.length + ')', el('ul', { class: 'casa-fontes' },
+    histOk.map((h) => el('li', {}, [diaMes(h.dia) + (h.em ? ' ' + new Date(h.em).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }) : ''),
+      h.lojaNome || (h.loja ? nomeLoja(h.loja) : null), h.texto || reais(h.preco), h.titulo].filter(Boolean).join(' · '))))) : null;
   return el('article', { class: 'cartao cartao-preco casa-preco-lista' }, cabeca, leitura, el('div', { class: 'rodape-preco' }, acoes, historico));
 }
 /** Itens da lista de compras com o preço da Amazon/apps, o veredito e o histórico (precos-estoque.js). */
 function precosDaListaDeCompras(itens, { acompanhamento = false } = {}) {
   return itens.map((i) => {
     const tipo = i.estadoCotacao === 'incompativel' ? 'sem'
-      : i.estadoCotacao === 'anterior' ? 'conferir'
+      : i.estadoCotacao === 'anterior' ? 'conferir' : i.estadoCotacao === 'legado' ? 'conferir'
       : i.preco != null ? (i.tom === 'caro' || i.tom === 'conferir' ? 'conferir' : 'oferta')
       : ['falha', 'indisponivel'].includes(i.estadoCotacao || i.dado) ? 'falhou'
       : ['sem_oferta', 'sem_resultado'].includes(i.estadoCotacao) || i.dado === 'inexistente' ? 'sem' : 'busca';
@@ -1849,18 +1863,30 @@ function precosDaCasa(estoque, precos, avisos, daLista = []) {
   }));
   const linhasLista = precosDaListaDeCompras(daLista).map((l) => ({ ...l, origem: 'lista' }));
   const totalLista = daLista.length, comPreco = daLista.filter((i) => i.preco != null).length;
-  const compativeis = daLista.filter((i) => i.estadoCotacao === 'compativel').length;
-  const anteriores = daLista.filter((i) => i.estadoCotacao === 'anterior').length;
-  const incompativeis = daLista.filter((i) => i.estadoCotacao === 'incompativel').length;
-  const semLeitura = Math.max(0, totalLista - compativeis - anteriores - incompativeis);
+  const contar = (fn) => daLista.filter(fn).length;
+  const compativeis = contar((i) => i.estadoCotacao === 'compativel' && i.preco != null);
+  const anteriores = contar((i) => i.estadoCotacao === 'anterior');
+  const legados = contar((i) => i.estadoCotacao === 'legado');
+  const incompativeis = contar((i) => i.estadoCotacao === 'incompativel');
+  const falhas = contar((i) => i.estadoCotacao === 'falha');
+  const semResultado = contar((i) => ['sem_oferta', 'sem_resultado'].includes(i.estadoCotacao));
+  const pendentes = contar((i) => ['na_fila', 'nao_pesquisado'].includes(i.estadoCotacao));
+  const outrosEstados = Math.max(0, totalLista - compativeis - anteriores - legados - incompativeis - falhas - semResultado - pendentes);
+  const kits = contar((i) => !!i.kit);
   const atualizaveis = precos.some((p) => p.origem !== 'link' && !['fila', 'buscando'].includes(p.tipo));
   const linhas = [...linhasLista, ...itens];
   const vazioOriginal = linhas.length ? 'Nenhum produto corresponde a esses filtros.' : 'Adicione um produto para iniciar uma busca.';
   const cobertura = totalLista
     ? 'Cobertura: ' + compativeis + ' de ' + totalLista + ' itens da lista com preço compatível'
       + (anteriores ? ' · ' + anteriores + ' com preço anterior (conferir)' : '')
+      + (legados ? ' · ' + legados + ' de leitura antiga fora dos apps' : '')
       + (incompativeis ? ' · ' + incompativeis + ' com anúncio incompatível' : '')
-      + (semLeitura ? ' · ' + semLeitura + ' sem leitura ou sem oferta adequada' : '')
+      + (falhas ? ' · ' + falhas + ' com falha na busca' : '')
+      + (semResultado ? ' · ' + semResultado + ' sem resultado adequado' : '')
+      + (pendentes ? ' · ' + pendentes + ' na fila ou sem pesquisa' : '')
+      + (outrosEstados ? ' · ' + outrosEstados + ' em outro estado' : '')
+      + (kits ? ' · ' + kits + ' kit(s) a conferir fora da conta exata' : '')
+      + ' · soma: ' + totalLista + ' itens distintos'
     : (precos.length ? quantidade(precos.length, 'acompanhamento', 'acompanhamentos') + ' · preço por item e por loja quando disponível' : '');
   return secao('precos', 'Preços online', avisos,
     el('div', { class: 'casa-precos-acoes' }, precos.length || daLista.length ? el('div', { class: 'acao-secao' }, dobra('adicionar-preco', 'Acompanhar produto', novo)) : novo,
