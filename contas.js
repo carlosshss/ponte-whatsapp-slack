@@ -193,14 +193,26 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const k = lidos(); if (!k) return null;
     const parcelas = k.lista.flatMap((c) => c.parcelas).sort((a, b) => b.valor - a.valor);
     const tipo = new Map(((estado.extras && estado.extras.gastos) || []).filter((g) => g.pluggyId && g.cat !== 'outros').map((g) => [g.pluggyId, g.cat])); // o tipo que ele já deu à compra
+    const somaParcelasDo = (c) => cent((c.parcelas || []).reduce((s, p) => s + (Number(p.valor) || 0), 0));
+    const valorPagarDe = (c) => {
+      if (Number.isFinite(Number(c.valorPagar)) && c.valorPagar !== null && c.valorPagar !== undefined) return cent(Number(c.valorPagar));
+      if (c.valores && c.valores.valorPagar && c.valores.valorPagar.valor != null) return cent(Number(c.valores.valorPagar.valor));
+      const aberto = Math.max(0, Number(c.aVista) || 0) + somaParcelasDo(c);
+      return cent(aberto + (c.fechada ? Number(c.fechada.falta) || 0 : 0));
+    };
     const lista = k.lista.map((c) => ({
       nome: c.nome, aVista: c.aVista, vence: c.vence, fecha: c.fecha || null, fechada: c.fechada,
       compras: c.compras ? c.compras.map(({ id, ...x }) => ({ ...x, cat: tipo.get(String(id).slice(0, 40)) || '' })) : null,
       ajuste: c.ajuste || 0, conferencia: c.conferencia || null, ciclos: c.ciclos || null,
+      valores: c.valores || null, parcial: !!c.parcial, motivoParcial: c.motivoParcial || null,
+      creditoComprovado: Number(c.creditoComprovado) || 0,
+      valorPagar: valorPagarDe(c),
     }));
     return {
       em: k.em, lista, parcelas,
-      totalAVista: cent(lista.reduce((s, c) => s + c.aVista, 0)), totalParcelas: cent(parcelas.reduce((s, p) => s + p.valor, 0)), totalFechadas: cent(lista.reduce((s, c) => s + (c.fechada ? c.fechada.falta : 0), 0)),
+      totalAVista: cent(lista.reduce((s, c) => s + Math.max(0, Number(c.aVista) || 0), 0)), totalParcelas: cent(parcelas.reduce((s, p) => s + p.valor, 0)), totalFechadas: cent(lista.reduce((s, c) => s + (c.fechada ? c.fechada.falta : 0), 0)),
+      totalDevido: cent(lista.reduce((s, c) => s + valorPagarDe(c), 0)),
+      totalCreditos: cent(lista.reduce((s, c) => s + (Number(c.creditoComprovado) || (Number(c.aVista) < 0 ? -Number(c.aVista) : 0)), 0)),
       leituras: leiturasDoBanco(),
     };
   }
@@ -389,6 +401,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     });
     const cobertas = cent(guardados.reduce((a, g) => a + g.fatura, 0)), guardadoLivre = cent(guardados.reduce((a, g) => a + g.livre, 0));
     const disponivel = cent(s.total + guardadoLivre), compromisso = cent(abertas + casa + doCartao - cobertas), aReceber = cent(p.aReceber.reduce((a, x) => a + x.valor, 0));
+    // O total devido usa o valor normalizado por cartão (inclui parcelas do ciclo uma única vez e ignora crédito).
     return {
       em: s.em, conta: s.total, contas: s.contas.filter((c) => Math.abs(c.valor) >= 0.005), guardado: s.totalGuardado, guardados,
       abertas: cent(abertas + casa), cartoes: cent(doCartao - cobertas), livre: cent(disponivel - compromisso),

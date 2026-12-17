@@ -103,10 +103,34 @@ function extratoAberto(itens, aVista) {
   return { compras, ajuste: Math.abs(ajuste) < 0.005 ? 0 : ajuste };
 }
 
+const numero = (v) => (typeof v === 'number' ? (Number.isFinite(v) ? v : null) : typeof v === 'string' && /^\s*-?\d+(?:\.\d+)?\s*$/.test(v) ? Number(v) : null);
+const primeiroNumero = (lista) => { for (const x of lista) { const n = numero(x); if (n !== null) return n; } return null; };
+
+/** Valor da fatura aberta informado explicitamente pelo provedor (não inferido por proximidade). */
+function totalAbertoExplicito(conta, faturas, hoje) {
+  const cd = (conta && conta.creditData) || {};
+  const direto = primeiroNumero([conta && conta.faturaAberta, conta && conta.openBillAmount, conta && conta.totalFaturaAberta, conta && conta.balanceDue, cd.faturaAberta, cd.openBillAmount, cd.balanceDue]);
+  if (direto !== null) return { valor: cent(direto), origem: 'explicito', fonte: 'conta.faturaAberta/creditData', incluiParcelas: null, asOf: conta && conta.asOf || null };
+  // Uma fatura ainda aberta (vencimento e fechamento à frente do dia) traz o total do ciclo; diferente do extrato,
+  // ela já inclui as parcelas que entram nessa fatura. O total informado é preservado, sem somar de novo.
+  const aberta = (faturas || []).filter((f) => f && f.dueDate && f.totalAmount != null && String(f.status || '').toUpperCase() !== 'CLOSED')
+    .filter((f) => {
+      const venc = soDia(f.dueDate), fech = soDia(f.billClosingDate);
+      if (String(f.status || '').toUpperCase() === 'OPEN') return true;
+      return !f.payments && venc >= hoje && (!fech || fech >= hoje);
+    })
+    .sort((a, b) => soDia(a.dueDate).localeCompare(soDia(b.dueDate)))[0];
+  if (aberta) return { valor: cent(aberta.totalAmount), origem: 'explicito', fonte: 'fatura aberta ' + (aberta.id || soDia(aberta.dueDate)), incluiParcelas: true, asOf: aberta.updatedAt || null, fatura: aberta };
+  return null;
+}
+
 /** conta = conta CREDIT da Pluggy; faturas = /bills; trs = transações dela. */
 function montarCartao({ nome, conta, faturas = [], trs = [], hoje }) {
-  const ultima = [...faturas].filter((f) => f.dueDate).sort((a, b) => soDia(b.dueDate).localeCompare(soDia(a.dueDate)))[0] || null;
-  let vence = ultima ? soDia(ultima.dueDate) : soDia((conta.creditData || {}).balanceDueDate);
+  const contaSegura = conta && typeof conta === 'object' ? conta : {};
+  const explicito = totalAbertoExplicito(contaSegura, faturas, hoje);
+  const faturasFechadas = explicito && explicito.fatura ? faturas.filter((f) => f !== explicito.fatura) : faturas;
+  const ultima = [...faturasFechadas].filter((f) => f && f.dueDate).sort((a, b) => soDia(b.dueDate).localeCompare(soDia(a.dueDate)))[0] || null;
+  let vence = ultima ? soDia(ultima.dueDate) : soDia((contaSegura.creditData || {}).balanceDueDate);
   const fechou = ultima ? soDia(ultima.billClosingDate) || somaDias(soDia(ultima.dueDate), -10) : vence ? somaDias(vence, -10) : somaMeses(hoje, -1);
   const creditos = trs.filter((t) => ehCredito(t)).map((t) => ({ id: t.id, desc: t.description, valor: cent(Math.abs(Number(t.amount))), data: soDia(t.date) }));
   const fechada = lerFechada(ultima, fechou, creditos);
@@ -135,18 +159,63 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje }) {
   // ciclo aberto: compras e créditos depois do fechamento, descontando as compras que foram canceladas
   const abertos = itensAbertos(trs, fechou), cancelados = paresCancelados(abertos), restantes = abertos.filter((x) => !cancelados.has(x));
   const somaAberta = cent(restantes.reduce((s, x) => s + x.valor, 0));
-  const saldo = cent(conta.balance), restaTudo = cent(parcelas.reduce((s, p) => s + p.resta, 0)), somaParcelas = cent(parcelas.reduce((s, p) => s + p.valor, 0));
+  const saldoLido = numero(contaSegura.balance), saldo = saldoLido === null ? null : cent(saldoLido);
+  const restaTudo = cent(parcelas.reduce((s, p) => s + p.resta, 0)), somaParcelas = cent(parcelas.reduce((s, p) => s + p.valor, 0));
   const faltaFechada = fechada ? fechada.falta : 0;
-  // dois jeitos de o banco informar o saldo: com todas as parcelas futuras (Caixa) ou só com a fatura aberta. O que
-  // chega mais perto do que as transações mostram é o que vale; o resto vira ajuste, para a tela mostrar a diferença.
-  const comParcelas = cent(saldo - restaTudo - faltaFechada), semParcelas = cent(saldo - somaParcelas - faltaFechada);
-  const aVista = restaTudo > 0 && Math.abs(semParcelas - somaAberta) < Math.abs(comParcelas - somaAberta) ? semParcelas : comParcelas;
-  const { compras: lista, ajuste } = extratoAberto(restantes, aVista);
+  // Sem total explícito, o saldo do provedor é usado como DERIVADO só quando há um número positivo confiável.
+  // Saldo ausente, zero ambíguo (com parcelas/compras) ou leitura parcial nunca vira crédito fictício.
+  const ambiguo = saldo === null || (saldo === 0 && (restaTudo > 0 || somaAberta > 0 || somaParcelas > 0));
+  let aVista, ajuste, lista, origemFatura, parcial = false, motivoParcial = null, incluiParcelas = null;
+  if (explicito) {
+    const total = explicito.valor;
+    // Quando a fatura aberta explícita já inclui as parcelas do ciclo, elas ficam só informativas.
+    const baseCompras = explicito.incluiParcelas ? cent(total - somaParcelas - faltaFechada) : total;
+    const r = extratoAberto(restantes, baseCompras);
+    lista = r.compras; ajuste = r.ajuste; aVista = baseCompras;
+    origemFatura = 'explicito'; incluiParcelas = explicito.incluiParcelas;
+  } else if (ambiguo) {
+    lista = [...restantes].sort((x, y) => y.data.localeCompare(x.data) || y.valor - x.valor);
+    aVista = null; ajuste = null; origemFatura = 'desconhecido'; parcial = true;
+    motivoParcial = saldo === null ? 'saldo do cartão não informado' : (saldo === 0 ? 'saldo zero ambíguo com parcelas/compras' : 'saldo negativo sem crédito comprovado');
+  } else {
+    // dois jeitos de o banco informar o saldo: com todas as parcelas futuras (Caixa) ou só com a fatura aberta.
+    // O que chega mais perto do que as transações mostram é o que vale, mas fica marcado como derivado.
+    const comParcelas = cent(saldo - restaTudo - faltaFechada), semParcelas = cent(saldo - somaParcelas - faltaFechada);
+    const escolhido = restaTudo > 0 && Math.abs(semParcelas - somaAberta) < Math.abs(comParcelas - somaAberta) ? semParcelas : comParcelas;
+    origemFatura = 'derivado'; incluiParcelas = escolhido === comParcelas;
+    if (escolhido < 0 && saldo >= 0) {
+      // não fabricar crédito a partir de subtração: o valor fica desconhecido/parcial, com o subtotal conhecido
+      lista = [...restantes].sort((x, y) => y.data.localeCompare(x.data) || y.valor - x.valor);
+      aVista = null; ajuste = null; origemFatura = 'desconhecido'; parcial = true; motivoParcial = 'valor derivado negativo descartado';
+    } else {
+      const r = extratoAberto(restantes, escolhido);
+      lista = r.compras; ajuste = r.ajuste; aVista = escolhido;
+    }
+  }
   const somaCompras = cent(lista.reduce((s, x) => s + x.valor, 0));
   const fim = parcelas.map((p) => p.fim).filter(Boolean).sort().pop() || null;
+  const creditoComprovado = saldo !== null && saldo < 0 && origemFatura !== 'desconhecido' ? cent(-saldo) : 0;
+  // Quanto pagar deste ciclo. O total explícito que já inclui parcelas entra uma única vez; nos demais casos,
+  // a fatura aberta (à vista) + parcelas do ciclo são somadas só porque são verbas diferentes.
+  const abertaCiclo = explicito ? explicito.valor : (aVista === null ? null : cent(aVista + somaParcelas));
+  const valorPagar = cent(Math.max(0, abertaCiclo || 0) + faltaFechada);
+  const totalDevido = valorPagar;
+  const origem = explicito ? 'explicito' : parcial ? 'desconhecido' : origemFatura;
+  const valores = {
+    faturaAberta: { valor: aVista, origem, fonte: explicito ? explicito.fonte : 'conta.balance (derivado)', asOf: explicito ? explicito.asOf : (contaSegura.asOf || null), incluiParcelas: explicito ? explicito.incluiParcelas : incluiParcelas, parcial, motivo: motivoParcial },
+    totalDevido: { valor: totalDevido, origem, moeda: 'BRL', centavos: totalDevido === null ? null : Math.round(totalDevido * 100) },
+    valorPagar: { valor: valorPagar, origem, parcial },
+    comprasCiclo: { valor: somaAberta, quantidade: restantes.length },
+    parcelasCiclo: { valor: somaParcelas, quantidade: parcelas.length, informativo: true },
+    parcelasFuturas: { valor: cent(restaTudo - somaParcelas), quantidade: parcelas.reduce((s, p) => s + Math.max(0, p.faltam - 1), 0) },
+    faturaFechadaEmAberto: { valor: faltaFechada, total: fechada ? fechada.total : 0, pago: fechada ? fechada.pago : 0 },
+    creditoComprovado: { valor: creditoComprovado, abateDoDevido: false },
+    diferencaNaoConciliada: { valor: Math.abs(ajuste || 0), sinal: ajuste < 0 ? 'abatida_sem_prova' : ajuste > 0 ? 'nao_detalhada' : 'nenhuma', explicada: !ajuste },
+  };
 
   return {
     nome, aVista, vence: vence || null, fecha, fechada, parcelas, compras: lista, ajuste,
+    valores, totalDevido, valorPagar, parcial, motivoParcial, creditoComprovado: valores.creditoComprovado.valor,
     // a mesma leitura, separada por ciclo, para a tela não misturar fatura aberta, fechada e parceladas
     ciclos: {
       aberta: { valor: aVista, fecha: fecha || null, vence: vence || null, itens: lista.length, ajuste },
@@ -156,8 +225,9 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje }) {
     // de onde veio o valor da fatura aberta e quanto o banco ainda não detalhou
     conferencia: {
       saldoProvedor: saldo, parcelasFuturas: restaTudo, faturaFechadaEmAberto: faltaFechada,
-      faturaAberta: aVista, somaCompras, diferenca: ajuste, bate: Math.abs(ajuste) < 0.005,
-      saldoIncluiParcelas: aVista === comParcelas,
+      faturaAberta: aVista, somaCompras, diferenca: ajuste, bate: ajuste !== null && Math.abs(ajuste) < 0.005,
+      saldoIncluiParcelas: incluiParcelas === true, origem, parcial, motivo: motivoParcial,
+      creditoComprovado: valores.creditoComprovado.valor, diferencaNaoConciliada: valores.diferencaNaoConciliada.valor,
     },
   };
 }
