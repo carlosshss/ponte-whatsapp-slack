@@ -410,15 +410,32 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         if (!extras || !nome) return { ok: false, texto: 'Escreva o nome do item.' };
         const chave = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
         if (extras.listaEstoque().some((e) => chave(e.nome) === chave(nome))) return { ok: false, texto: 'Esse item já está no estoque. Busque pelo nome para alterar a situação.' };
+        const temExtras = ['marca', 'qtd', 'un', 'disponivel', 'minimo'].some((k) => c[k] !== undefined);
         if (!extras.marcarEstoque(nome, c.estado || 'tem', { criar: true })) return { ok: false, texto: 'Não consegui cadastrar. Confira o nome, a situação e o limite de 80 itens.' };
+        if (temExtras) {
+          const opcoes = { nome, marca: c.marca || '', qtdPacote: c.qtd !== undefined ? c.qtd : null, unPacote: c.un || '',
+            ...('disponivel' in c ? { disponivel: c.disponivel } : {}), ...('minimo' in c ? { minimo: c.minimo } : {}) };
+          if (c.qtd !== undefined && String(c.qtd).trim() === '') { opcoes.qtdPacote = null; opcoes.unPacote = ''; }
+          if (!extras.editarEstoque(nome, opcoes)) {
+            extras.tirarEstoque(nome);
+            return { ok: false, texto: 'Confira a marca, o tamanho do pacote, a quantidade disponível e o mínimo (números inteiros de 0 a 999; unidade inteira).' };
+          }
+        }
         if (c.buscar !== true) return r(`${maiuscula(nome)} entrou no estoque.`);
         // Na aba Preços o produto nasce no estoque e já entra na fila de busca uma única vez.
         const buscando = mercado ? mercado.acompanhar(nome, { alvo: c.alvo }) : null;
         return r(buscando ? `${maiuscula(nome)} entrou no estoque. Buscando preço de ${nome} online.`
           : `${maiuscula(nome)} entrou no estoque, mas não consegui agendar a busca. Confira o preço-alvo ou libere uma vaga entre os 20 produtos acompanhados.`);
       }
-      case 'estoqueQtd': return extras && extras.quantidadeEstoque(nome, c.qtd)
-        ? r(`Quantidade de ${nome} atualizada.`) : { ok: false, texto: 'Informe uma quantidade inteira de 0 a 999 para um item do estoque.' };
+      case 'estoqueQtd': {
+        if (!extras) return r('');
+        if ('disponivel' in c || 'minimo' in c) {
+          return extras.opcoesEstoque(nome, { disponivel: c.disponivel !== undefined ? c.disponivel : c.qtd, minimo: c.minimo })
+            ? r(`Quantidade de ${nome} atualizada.`) : { ok: false, texto: 'Informe uma quantidade inteira de 0 a 999 (vazio = não informada) e um mínimo inteiro.' };
+        }
+        return extras.quantidadeEstoque(nome, c.qtd)
+          ? r(`Quantidade de ${nome} atualizada.`) : { ok: false, texto: 'Informe uma quantidade inteira de 0 a 999 para um item do estoque.' };
+      }
       case 'estoqueTirar': {
         if (!extras || !extras.tirarEstoque(nome)) return r('');
         const parou = mercado ? mercado.pararPorNome(nome) : 0;

@@ -1233,11 +1233,23 @@ function estadoDoEstoque(e) {
 
 function novaEntradaEstoque(chave = 'novo-item', inicial = 'tem') {
   const nome = campoCasa(chave, { placeholder: 'Ex.: arroz', required: true, maxlength: 60 });
+  const marca = campoCasa(chave + '-marca', { placeholder: 'Ex.: Tio João (opcional)', maxlength: 40 });
+  const qtdPacote = campoCasa(chave + '-qtd-pacote', { placeholder: 'Ex.: 1 (deixe vazio se não souber)', inputmode: 'decimal', maxlength: 12 });
+  const un = campo(chave + '-un', 'select', { 'aria-label': 'Unidade do pacote' });
+  un.append(...[['un', 'Unidade'], ['g', 'Grama'], ['kg', 'Quilo'], ['ml', 'Mililitro'], ['l', 'Litro']].map(([k, r]) => el('option', { value: k }, r)));
   const estado = campo(chave + '-estado', 'select');
   estado.append(...[['tem', 'Em estoque'], ['acabando', 'Acabando'], ['acabou', 'Acabou']].map(([k, r]) => el('option', { value: k }, r)));
   estado.value = rascunhos.get(chave + '-estado') || inicial;
-  return formularioCasa(chave, 'Adicionar', () => nome.value.trim() && { acao: 'estoqueNovo', nome: nome.value.trim(), estado: estado.value },
-    ['Nome do item', nome], ['Situação inicial', estado]);
+  const disponivel = campoCasa(chave + '-disponivel', { placeholder: 'Vazio = não informada (diferente de 0)', inputmode: 'numeric', maxlength: 3, pattern: '[0-9]{0,3}' });
+  const minimo = campoCasa(chave + '-minimo', { placeholder: 'Ex.: 1', inputmode: 'numeric', maxlength: 3, pattern: '[0-9]{0,3}' });
+  return formularioCasa(chave, 'Adicionar', () => nome.value.trim() && {
+    acao: 'estoqueNovo', nome: nome.value.trim(), estado: estado.value,
+    ...(marca.value.trim() ? { marca: marca.value.trim() } : {}),
+    ...(qtdPacote.value.trim() ? { qtd: qtdPacote.value.trim(), un: un.value } : {}),
+    ...(disponivel.value.trim() !== '' ? { disponivel: disponivel.value.trim() } : { disponivel: '' }),
+    ...(minimo.value.trim() !== '' ? { minimo: minimo.value.trim() } : {}),
+  }, ['Nome do item', nome], ['Marca (opcional)', marca], ['Tamanho do pacote (opcional)', qtdPacote], ['Unidade do pacote', un],
+  ['Situação inicial', estado], ['Quantidade disponível (unidades; vazio = não informada)', disponivel], ['Mínimo desejado', minimo]);
 }
 function botaoBuscarCasa(nome) {
   return botao('Buscar preço online', { acao: 'procurarNome', nome }, { depois: '#casa/precos', rotuloLongo: 'Buscar preço de ' + nome,
@@ -1268,9 +1280,12 @@ function botoesSituacao(e) {
 /** Quantidade e remover: as mesmas ações mudam o mesmo estoque em qualquer aba. */
 function controlesDeEstoque(e, chave) {
   const nome = maiuscula(e.nome);
-  const qtd = campoCasa(chave + '-qtd', { placeholder: e.qtd ?? 'Ex.: 2', inputmode: 'numeric', maxlength: 3, pattern: '[0-9]{1,3}', required: true });
+  const qtd = campoCasa(chave + '-qtd', { value: e.qtd ?? '', placeholder: 'Vazio = não informada (diferente de 0)', inputmode: 'numeric', maxlength: 3, pattern: '[0-9]{0,3}' });
+  const minimo = campoCasa(chave + '-minimo', { value: e.minimo ?? 1, inputmode: 'numeric', maxlength: 3, pattern: '[0-9]{0,3}', placeholder: 'Ex.: 1' });
   return {
-    quantidade: formularioCasa(chave + '-qtd', 'Salvar', () => qtd.reportValidity() ? { acao: 'estoqueQtd', nome: e.nome, qtd: qtd.value } : null, ['Quantidade disponível', qtd]),
+    quantidade: formularioCasa(chave + '-qtd', 'Salvar', () => qtd.reportValidity() && minimo.reportValidity()
+      ? { acao: 'estoqueQtd', nome: e.nome, disponivel: qtd.value, minimo: minimo.value } : null,
+      ['Quantidade disponível (unidades; vazio = não informada)', qtd], ['Mínimo desejado (unidades)', minimo]),
     remover: botao('Remover item', { acao: 'estoqueTirar', nome: e.nome }, { classe: 'leve', pergunta: 'Remover ' + nome + ' do estoque?', rotuloLongo: 'Remover ' + nome }),
   };
 }
@@ -1290,38 +1305,42 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
   const editar = dobra(chave + '-editar', 'Editar produto', editarProdutoForm({
     id: vigia && vigia.id, nomeAtual: e.nome, nome: e.nome, marca, qtd: qtdPacote, un: unPacote,
   }, chave + '-editar'));
-  const tamanho = [marca, vigia || e.qtdPacote != null ? String(qtdPacote).replace('.', ',') + ' ' + unPacote : ''].filter(Boolean).join(' · ');
+  const embalagem = e.qtdPacote != null ? String(e.qtdPacote).replace('.', ',') + ' ' + (e.unPacote || 'un') : (vigia || cotacao ? String(qtdPacote).replace('.', ',') + ' ' + unPacote : 'não informada');
+  const tamanho = [marca, 'Embalagem: ' + embalagem].filter(Boolean).join(' · ');
   const precoConhecido = naLista ? el('p', { class: 'suave casa-item-preco' }, (naLista.estadoCotacao === 'anterior' ? 'Preço anterior: ' : 'Preço conhecido: '), el('strong', {}, reais(naLista.preco)),
     ' · ' + [nomeLoja(naLista.loja), naLista.precoReferencia, naLista.frete === 0 ? 'frete grátis' : null].filter(Boolean).join(' · '),
     naLista.quando ? ' · leitura ' + quandoLeitura(naLista.quando) : '', naLista.legado ? ' · leitura antiga, ainda sem nova conferência' : null) : vigia?.resultado
     ? el('p', { class: 'suave casa-item-preco' }, 'Preço conhecido: ', el('strong', {}, reais(vigia.resultado.valor)), ' · ' + nomeLoja(vigia.resultado.loja))
     : cotacao?.situacao ? el('p', { class: 'suave casa-item-preco' }, cotacao.situacao, cotacao.motivo ? ' (' + cotacao.motivo + ')' : '') : null;
   const falta = estoqueEmFalta(e);
-  const principal = falta ? botao('Já comprei', { acao: 'estoque', nome: e.nome, estado: 'tem' }, { classe: 'on', rotuloLongo: 'Já comprei ' + nome })
-    : botao('Buscar preço online', { acao: 'procurarNome', nome: e.nome }, { classe: 'on', depois: '#casa/precos', rotuloLongo: 'Buscar preço de ' + nome,
-      aoDar: () => { rascunhos.set('precos-busca', e.nome); rascunhos.delete('precos-filtro'); } });
-  const verPrecos = cotacao ? el('a', { href: '#casa/precos', class: 'bt', onclick: (ev) => {
+  const verPrecos = el('a', { href: '#casa/precos', class: 'bt', onclick: (ev) => {
     if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
-    rascunhos.set('precos-busca', e.nome); rascunhos.delete('precos-filtro');
-  } }, 'Ver preços') : null;
+    rascunhos.set('precos-busca', e.nome); rascunhos.delete('precos-filtro'); rascunhos.set('precos-pagina', '1');
+  } }, 'Ver preços');
+  const principal = falta
+    ? (ofertas ? (() => { const a = abrirOfertasDoItem(e.nome, ofertas); a.textContent = 'Ver onde comprar'; a.classList.add('on'); return a; })() : verPrecos)
+    : botao('Buscar preço online', { acao: 'procurarNome', nome: e.nome }, { classe: 'on', depois: '#casa/precos', rotuloLongo: 'Buscar preço de ' + nome,
+      aoDar: () => { rascunhos.set('precos-busca', e.nome); rascunhos.delete('precos-filtro'); rascunhos.set('precos-pagina', '1'); } });
   const secundarias = el('div', { class: 'botoes' },
-    falta ? buscar : null,
-    verPrecos,
-    ofertas ? abrirOfertasDoItem(e.nome, ofertas) : null,
+    !falta ? verPrecos : null,
     naLista?.link ? linkExterno(naLista.link, naLista.linkTipo === 'busca' ? 'Ver busca na loja' : 'Ver anúncio', 'bt') : null);
   const info = el('div', {},
     el('div', { class: 'linha casa-estoque-topo' }, el('h3', { class: 'nome' }, nome), estadoDoEstoque(e)),
     tamanho ? el('p', { class: 'suave' }, tamanho) : null,
     (e.validade || e.recorrente || e.essencial) ? el('p', { class: 'suave' }, [e.validade ? 'Validade ' + diaMes(e.validade) + '/' + e.validade.slice(0, 4) : '', e.recorrente ? 'compra recorrente' : '', e.essencial ? 'essencial' : ''].filter(Boolean).join(' · ')) : null,
-    e.qtd != null ? el('p', { class: 'suave' }, 'Quantidade ' + e.qtd + ' · mínimo ' + e.minimo)
-      : el('p', { class: 'suave' }, 'Quantidade não informada (diferente de zero) · mínimo ' + e.minimo),
+    el('p', { class: 'suave' }, e.qtd != null
+      ? 'Quantidade disponível: ' + e.qtd + ' unidade(s) · mínimo: ' + e.minimo + (e.qtd < e.minimo ? ' · comprar: ' + (e.minimo - e.qtd) : '')
+      : 'Quantidade disponível: não informada (diferente de zero) · mínimo: ' + e.minimo + ' · quantidade a comprar não calculável'),
     precoConhecido,
     botoesSituacao(e));
+  const marcarComprado = botao('Já comprei', { acao: 'estoque', nome: e.nome, estado: 'tem' }, { classe: 'leve', rotuloLongo: 'Já comprei ' + nome });
+  const buscarNoDetalhe = falta ? buscar : null;
   if (compacto) return el('article', { class: 'item' }, info, principal, secundarias, quantidade, el('div', { class: 'botoes' }, remover), editar);
   return el('article', { class: 'cartao casa-estoque-item' }, info,
     el('div', { class: 'botoes botoes-principais' }, principal),
     secundarias,
-    dobra('gerir-estoque-' + chave, 'Quantidade e opções', quantidade, el('div', { class: 'botoes' }, remover)), editar);
+    dobra('gerir-estoque-' + chave, 'Quantidade e opções', quantidade,
+      el('div', { class: 'botoes' }, ...(falta ? [marcarComprado, buscarNoDetalhe] : []), remover)), editar);
 }
 
 /** Estoque e lista de compras na mesma tela: os cartões de cima filtram. */
