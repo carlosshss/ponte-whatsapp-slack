@@ -24,7 +24,7 @@ function tokensAnuncio(texto) {
   return String(texto || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
     .replace(/\btorrado\s+e\s+moido\b/g, 'torrado')
     .replace(/\b\d+(?:[.,]\d+)?\s*(?:kg|g|gr|ml|l|lt|litros?|un|unidades?|rolos?|pacotes?|pct|kit|doses?)\b/g, ' ')
-    .replace(/\b(?:de|da|do|das|dos|com|sem|para|e|ou|tipo|sabor|pacote|unidade|integral|tradicional|extra|forte|suave|clube)\b/g, ' ')
+    .replace(/\b(?:de|da|do|das|dos|com|sem|para|e|ou|tipo|sabor|pacote|unidade|clube)\b/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/).filter((w) => w.length > 2)
     .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w)).sort().join(' ');
 }

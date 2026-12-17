@@ -143,3 +143,11 @@ test('UX47: anúncio alternativo sem horário não recebe estado OK', () => {
   const P = criarPrecosEstoque({ estado, salvarEstado() {}, listar: () => [{ nome: 'Arroz 1kg', estado: 'acabou' }], buscar: async () => null, agora: () => agora });
   assert.equal(P.painel()[0].alternativas[0].estadoAlternativa, 'leitura_nao_confirmada');
 });
+
+test('UX48: histórico de embalagem igual não mistura integral com outra variante', () => {
+  const { mesmoAnuncio } = require('./precos-estoque');
+  assert.equal(mesmoAnuncio('Arroz Branco X 1kg', 'Arroz Integral X 1kg'), false);
+  assert.equal(mesmoAnuncio('Arroz X 1kg', 'Arroz Integral X 1kg'), false);
+  assert.equal(mesmoAnuncio('Café Nescafé Solúvel Refil 40g', 'Café Nescafé Solúvel 40g'), false);
+  assert.equal(mesmoAnuncio('Arroz X 1kg', 'Arroz X 1000g'), true);
+});

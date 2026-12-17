@@ -87,3 +87,15 @@ test('UX42: breadcrumb do pedido individual e numeral/fonte no cartão principal
   assert.match(rev, /Origem:/);
   assert.match(rev, /nº /);
 });
+
+test('UX48: interface usa paginação sob demanda e leva produto selecionado à busca', () => {
+  const a = app();
+  const of = a.slice(a.indexOf('function ofertasDaCasa'), a.indexOf('function cartaoPrecoDaLista'));
+  assert.match(of, /no: \(\) => el\('article'/);
+  assert.match(of, /Sem oferta válida disponível na grade/);
+  assert.match(a, /sobDemanda\) grupo\.replaceChildren/);
+  assert.match(a, /q\.value = i\.nome; q\.scrollIntoView/);
+  assert.match(a, /fazDe\(lojas\[0\], comuns\)/);
+  assert.match(a, /fazDe\(l, diferentes\)/);
+  assert.match(a, /Sobra nas categorias com limite/);
+});
