@@ -187,7 +187,23 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   C.noCartao = C.noCartao || ['academia', 'cabelo', 'loovi', 'parcelas cartao', 'cartao mensal', 'cartao caixa parcelados'];
   const lidos = () => (estado.banco && estado.banco.cartoes && estado.banco.cartoes.lista.length ? estado.banco.cartoes : null);
   // C.voltaEm: { nome: 'AAAA-MM' } = a partir desse mês a conta volta a valer sozinha (cai num cartão que o banco não mostra)
-  const noCartao = (l) => l.tipo === 'despesa' && !!lidos() && C.noCartao.includes(norm(l.nome)) && !((C.voltaEm || {})[norm(l.nome)] <= l.data.slice(0, 7));
+  // C.coberturaCartao: vínculo por mês/cartão/ciclo; cobertura de dezembro não esconde janeiro sem prova.
+  const noCartao = (l) => {
+    if (l.tipo !== 'despesa' || !lidos()) return false;
+    const k = norm(l.nome), mes = String(l.data || '').slice(0, 7);
+    if (!C.noCartao.includes(k)) return false;
+    if ((C.voltaEm || {})[k] <= mes) return false;
+    const cob = (C.coberturaCartao || {})[k];
+    if (cob) {
+      if (cob.mes && cob.mes !== mes) return false;
+      if (cob.voltaEm && cob.voltaEm <= mes) return false;
+      return true;
+    }
+    // Compatibilidade com estados antigos sem registro de cobertura: só a primeira competência da conta
+    // (a que foi marcada como cartão) fica coberta; meses seguintes voltam a aparecer sem prova.
+    const meses = [...new Set(C.lanc.filter((x) => x.tipo === 'despesa' && norm(x.nome) === k).map((x) => String(x.data || '').slice(0, 7)))].sort();
+    return meses.length > 0 && meses[0] === mes;
+  };
   const cent = (n) => Math.round(n * 100) / 100;
   function cartoes() {
     const k = lidos(); if (!k) return null;
@@ -359,7 +375,9 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       const s = c[0];
       usadas.add(s.id); mudou = true;
       if (Math.abs(s.v - l.valor) >= 0.005) { l.previsto = l.valor; l.valor = s.v; }
-      l.conciliado = s.id; l.pagoEm = s.data; if (!l.pago) { l.pago = true; feitas.push(l); }
+      l.conciliado = s.id; l.pagoEm = s.data; l.valorBanco = s.v; l.origem = 'banco';
+      l.evidenciaBanco = { id: s.id, valor: s.v, data: s.data, desc: s.desc || null, em: Date.now() };
+      if (!l.pago) { l.pago = true; feitas.push(l); }
       delete (C.conciliacao || {})[chave];
       aprender(idents.get(l), s);
     }
@@ -855,10 +873,16 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     };
   }
   /** Conta que cai no cartão sai da lista (o valor já vem na fatura); com vai=false ela volta. */
-  function irNoCartao(nome, vai) {
+  function irNoCartao(nome, vai, ainda = new Date()) {
     const k = norm(nome); if (!k || !C.lanc.some((l) => l.tipo === 'despesa' && norm(l.nome) === k)) return '';
-    C.noCartao = C.noCartao.filter((x) => x !== k).concat(vai ? [k] : []); if (C.voltaEm) delete C.voltaEm[k]; salvarEstado();
-    return vai ? `${nome} saiu das contas: já vem na fatura do cartão.` : `${nome} voltou para as contas.`;
+    C.noCartao = C.noCartao.filter((x) => x !== k).concat(vai ? [k] : []); if (C.voltaEm) delete C.voltaEm[k];
+    C.coberturaCartao = C.coberturaCartao || {};
+    if (vai) {
+      const mes = diaISO(ainda).slice(0, 7);
+      C.coberturaCartao[k] = { nome, mes, origem: 'anotada', em: Date.now() };
+    } else delete C.coberturaCartao[k];
+    salvarEstado();
+    return vai ? `${nome} saiu das contas: já vem na fatura do cartão (${C.coberturaCartao[k]?.mes || 'mês atual'}).` : `${nome} voltou para as contas.`;
   }
   function configurarRecorrencia(n, modo, numero, total, hoje = new Date()) {
     const l = achar(n), falha = texto => ({ok:false,texto});
@@ -900,10 +924,12 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   /** Corrige valor e vencimento de um lançamento manual pelo painel (inclusive de mês que já passou). */
   function editar(n, { valor, data } = {}) {
     const l = achar(n); if (!l) return { ok: false, texto: 'Conta não encontrada.' };
-    if (integracaoDe(l) && l.data.slice(0, 7) >= diaISO(new Date()).slice(0, 7)) return { ok: false, texto: 'Conta integrada: o valor e a data vêm da fatura.' };
+    if (integracaoDe(l)) return { ok: false, texto: 'Conta integrada: o valor e a data vêm da fatura, inclusive no histórico.' };
+    if (l.conciliado) return { ok: false, texto: 'Pagamento conciliado no banco: preserve a evidência; corrija só um lançamento sem baixa bancária.' };
     const v = Number(String(valor ?? '').replace(',', '.'));
     if (!(v > 0 && v < 1e7)) return { ok: false, texto: 'Informe um valor maior que zero.' };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(data)) || !Number.isFinite(Date.parse(data))) return { ok: false, texto: 'Data inválida.' };
+    if (!l.original) l.original = { valor: l.valor, data: l.data, em: Date.now() };
     l.valor = Math.round(v * 100) / 100;
     const dia = Number(data.slice(8));
     // o dia que o dono confirmar vale também para os próximos meses da mesma conta que ainda não tinham vencimento
@@ -922,8 +948,8 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   }
   function apagarLancamento(n) {
     const l=achar(n); if (!l) return {ok:false,texto:'Conta não encontrada.'};
-    if (integracaoDe(l)) return {ok:false,texto:'Conta integrada: não pode ser apagada manualmente.'};
-    if (l.pago || l.conciliado) return {ok:false,texto:'Lançamento pago: preserve o histórico.'};
+    if (integracaoDe(l)) return {ok:false,texto:'Conta integrada: não pode ser apagada nem desativada manualmente (nem no histórico).'};
+    if (l.pago || l.conciliado) return {ok:false,texto:'Lançamento pago ou conciliado: preserve o histórico e a evidência.'};
     C.lanc=C.lanc.filter(x=>x!==l); salvarEstado();
     return {ok:true,texto:'Apaguei somente esta ocorrência de '+l.nome+'. Para parar os próximos meses, encerre a recorrência.'};
   }
@@ -947,8 +973,13 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   }
   function marcar(n, pago) {
     const l = achar(n); if (!l) return '';
-    l.pago = !!pago; salvarEstado();
-    return `${l.nome}: ${pago ? (l.tipo === 'despesa' ? 'paga' : 'recebida') : 'voltou para em aberto'}.`;
+    if (!pago && l.conciliado) return `${l.nome}: pagamento conciliado no banco (${l.conciliado}); não desfiz a baixa nem apaguei a evidência original.`;
+    if (pago && l.pago) return `${l.nome}: já estava ${l.tipo === 'despesa' ? 'paga' : 'recebida'}.`;
+    l.pago = !!pago;
+    if (pago) { l.pagoEm = l.pagoEm || diaISO(new Date()); l.origemMarcacao = 'manual'; }
+    else { delete l.pagoEm; }
+    salvarEstado();
+    return `${l.nome}: ${pago ? (l.tipo === 'despesa' ? 'paga' : 'recebida') + ' manualmente' : 'voltou para em aberto'}.`;
   }
   function nova({ tipo, nome, valor, dia, repete }, hoje = new Date()) {
     const v = num(String(valor || '').replace(/[^\d.,]/g, '')), d = Number(dia);

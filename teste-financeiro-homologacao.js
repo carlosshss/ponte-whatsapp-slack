@@ -178,3 +178,71 @@ test('FIN03: virada do dia no fuso de São Paulo e fim de mês 28/29/30/31', () 
   assert.equal(H.ultimoDiaDoMes('2026-04'), '2026-04-30');
   assert.equal(H.ultimoDiaDoMes('2026-07'), '2026-07-31');
 });
+
+test('FIN04: parcelamento 3/5 gera exatamente 4/5 e 5/5 e termina sem duplicar', () => {
+  const h = new Date('2026-12-12T12:00:00Z');
+  const estado = { contas: { seq: 1, lanc: [{ id: 'p', n: 1, tipo: 'despesa', nome: 'Notebook', valor: 100, data: '2026-12-10', pago: false, serieId: 's1', fixo: true, diaFixo: 10 }] } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  assert.equal(c.configurarRecorrencia(1, 'parcelada', 3, 5, h).ok, true);
+  const dez = c.doPainel(new Date('2026-12-12T12:00:00Z'));
+  const pJan = dez.proximo.contas.find((x) => x.nome === 'Notebook');
+  assert.equal(pJan.recorrencia.parcelaNumero, 4); assert.equal(pJan.recorrencia.parcelaTotal, 5);
+  const jan = c.doPainel(new Date('2027-01-12T12:00:00Z'));
+  const pFev = jan.proximo.contas.find((x) => x.nome === 'Notebook');
+  assert.equal(pFev.recorrencia.parcelaNumero, 5); assert.equal(pFev.recorrencia.parcelaTotal, 5);
+  const mar = c.doPainel(new Date('2027-02-12T12:00:00Z'));
+  assert.equal(mar.proximo.contas.find((x) => x.nome === 'Notebook'), undefined, 'depois de 5/5 não gera 6/5');
+  const todas = estado.contas.lanc.filter((x) => x.nome === 'Notebook');
+  assert.deepEqual(todas.map((x) => x.parcelaNumero).sort(), [3, 4, 5]);
+  // releitura/ reinício não duplica
+  criarContas({ estado, salvarEstado() {} }).doPainel(new Date('2027-01-12T12:00:00Z'));
+  assert.equal(estado.contas.lanc.filter((x) => x.nome === 'Notebook' && x.data.startsWith('2027-01')).length, 1);
+});
+
+test('FIN04: integrada não pode ser apagada, editada nem desativada, inclusive histórico', () => {
+  const estado = { contas: { seq: 2, lanc: [
+    { id: 'a', n: 1, tipo: 'despesa', nome: 'Internet', valor: 150, data: '2026-10-10', pago: true, integracao: 'internet' },
+    { id: 'b', n: 2, tipo: 'despesa', nome: 'Internet', valor: 150, data: '2026-12-10', pago: false, integracao: 'internet' },
+  ] } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  assert.equal(c.apagarLancamento(1).ok, false);
+  assert.equal(c.apagarLancamento(2).ok, false);
+  assert.equal(c.editar(1, { valor: '1', data: '2026-10-11' }).ok, false);
+  assert.equal(c.editar(2, { valor: '1', data: '2026-12-11' }).ok, false);
+  assert.equal(c.configurarRecorrencia(2, 'encerrada', null, null, new Date('2026-12-12T12:00:00Z')).ok, false);
+});
+
+test('FIN04: desligar série preserva pagos; conta coberta em dezembro volta em janeiro sem prova', () => {
+  const estado = { contas: { seq: 3, lanc: [
+    { id: 'd', n: 1, tipo: 'despesa', nome: 'Academia', valor: 100, data: '2026-12-10', pago: true, serieId: 's-ac', fixo: true, diaFixo: 10 },
+    { id: 'j', n: 2, tipo: 'despesa', nome: 'Academia', valor: 100, data: '2027-01-10', pago: false, serieId: 's-ac', fixo: true, diaFixo: 10 },
+  ] }, banco: { cartoes: { em: 1, lista: [{ nome: 'Cartao', aVista: 0, fechada: null, parcelas: [] }] } } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  c.irNoCartao('Academia', true, new Date('2026-12-12T12:00:00Z'));
+  const dez = c.doPainel(new Date('2026-12-12T12:00:00Z'));
+  assert.ok(!dez.aPagar.some((x) => x.nome === 'Academia'));
+  const jan = c.doPainel(new Date('2027-01-12T12:00:00Z'));
+  assert.ok(jan.aPagar.some((x) => x.nome === 'Academia'), 'cobertura de dezembro não esconde janeiro sem prova');
+  assert.equal(c.configurarRecorrencia(1, 'encerrada', null, null, new Date('2026-12-12T12:00:00Z')).ok, true);
+  assert.equal(c.doPainel(new Date('2027-02-12T12:00:00Z')).proximo.contas.some((x) => x.nome === 'Academia'), false);
+  assert.ok(estado.contas.lanc.find((x) => x.n === 1).pago, 'pagamento histórico preservado');
+});
+
+test('FIN04: desfazer pagamento conciliado preserva a evidência do banco e impede baixa duplicada', () => {
+  const h = new Date('2026-12-10T12:00:00Z');
+  const estado = { contas: { lanc: [{ id: 'luz', n: 1, tipo: 'despesa', nome: 'Energia', valor: 150, data: '2026-12-10', pago: false }] } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  const tr = { id: 'tx1', date: '2026-12-10', amount: -153.2, type: 'DEBIT', description: 'Pagamento efetuado|CELESC DISTRIBUICAO', contaTipo: 'BANK' };
+  c.conciliar([tr], h);
+  const l = estado.contas.lanc[0];
+  assert.equal(l.pago, true); assert.equal(l.conciliado, 'tx1'); assert.equal(l.evidenciaBanco.id, 'tx1');
+  const msg = c.marcar(1, false);
+  assert.match(msg, /conciliado no banco/);
+  assert.equal(l.pago, true); assert.equal(l.conciliado, 'tx1'); assert.equal(l.valorBanco, 153.2);
+  assert.deepEqual(c.conciliar([tr], h), [], 'não baixa de novo');
+  // manual continua podendo ser desfeito, sem tocar em campo de banco
+  const estadoManual = { contas: { lanc: [{ id: 'x', n: 1, tipo: 'despesa', nome: 'Cabelo', valor: 50, data: '2026-12-10', pago: false }] } };
+  const manual = criarContas({ estado: estadoManual, salvarEstado() {} });
+  manual.marcar(1, true); assert.equal(estadoManual.contas.lanc[0].pago, true);
+  assert.match(manual.marcar(1, false), /voltou para em aberto/); assert.equal(estadoManual.contas.lanc[0].pago, false);
+});
