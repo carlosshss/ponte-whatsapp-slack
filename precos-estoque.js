@@ -125,9 +125,20 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
     if (!p) {
       r.semOferta = true;
       delete r.atual;
+      if (resultado?.semOfertaAdequada) r.motivoSemOferta = 'sem_resultado_adequado'; else delete r.motivoSemOferta;
     } else {
-      delete r.semOferta;
-      r.atual = { titulo: p.produto, preco: p.preco, frete: p.frete ?? null, loja: p.loja, em: t, kit: !!p.kit };
+      delete r.semOferta; delete r.motivoSemOferta;
+      const LC = require('./links-compra');
+      const l = LC.linkDoProduto(p.loja, p);
+      const alternativas = (resultado.porLoja || []).map(({ loja, melhor: q }) => {
+        if (!q) return null;
+        const lq = LC.linkDoProduto(loja, q), u = require('./medida-preco').precoPorMedida(q.preco, q.produto);
+        return { loja, produto: q.produto, preco: q.preco, frete: q.frete ?? null, kit: !!q.kit,
+          link: lq?.link || null, tipoLink: lq?.tipo || null,
+          unitario: u ? { valor: Math.round(u.valor * 100) / 100, rotulo: u.rotulo } : null };
+      }).filter(Boolean).slice(0, 8);
+      r.atual = { titulo: p.produto, preco: p.preco, frete: p.frete ?? null, loja: p.loja, em: t, kit: !!p.kit,
+        link: l?.link || null, tipoLink: l?.tipo || null, alternativas };
       if (!p.kit) {
         const d = dia(new Date(t));
         r.hist = (r.hist || []).filter((x) => x.dia !== d && t - x.em < 365 * DIA);
@@ -282,9 +293,15 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
 
   const painel = () => listar().map((i) => {
     const r = P.itens[norm(i.nome)] || {}, v = r.atual && !r.atual.kit ? avaliar(r) : null;
-    return { precoTexto: r.atual ? require('./medida-preco').precoComMedida(r.atual.preco, r.atual.titulo) : '', nome: i.nome, estado: i.estado || '', preco: r.atual?.preco ?? null, frete: r.atual?.frete ?? null, titulo: r.atual?.titulo || '', loja: r.atual?.loja || null,
-      link: /^https:\/\/(www\.)?amazon\.com\.br\//i.test(r.atual?.url || '') ? r.atual.url : '', quando: r.atual?.em || r.tentou || 0, kit: !!r.atual?.kit,
-      situacao: r.atual ? (v ? v.texto : '📦 só achei kit, confira a quantidade') : r.semOferta ? (buscarNosApps ? 'Não achei nos apps das lojas.' : 'Não achei na Amazon.') : r.erro ? 'A busca falhou. Tento de novo mais tarde.' : 'Ainda não pesquisei.',
+    const M = require('./medida-preco'), LC = require('./links-compra');
+    let link = '', tipoLink = null;
+    const u = r.atual?.link ? LC.urlDaLoja(r.atual.link, r.atual.loja || undefined) : (r.atual?.url ? LC.urlDaLoja(r.atual.url, r.atual.loja || undefined) : null);
+    if (u) { link = u.url; tipoLink = r.atual.tipoLink || (LC.ehBusca(u.url) ? 'busca' : 'produto'); }
+    return { precoTexto: r.atual ? M.precoComMedida(r.atual.preco, r.atual.titulo) : '', precoReferencia: r.atual ? M.textoDaMedida(r.atual.preco, r.atual.titulo) : '', nome: i.nome, estado: i.estado || '', preco: r.atual?.preco ?? null, frete: r.atual?.frete ?? null, titulo: r.atual?.titulo || '', loja: r.atual?.loja || null,
+      link, linkTipo: tipoLink, linkRotulo: tipoLink ? LC.ROTULO_TIPO[tipoLink] : null, legado: !!(r.atual && !r.atual.loja && r.atual.url),
+      alternativas: Array.isArray(r.atual?.alternativas) ? r.atual.alternativas : [], motivoSemOferta: r.motivoSemOferta || null,
+      quando: r.atual?.em || r.tentou || 0, kit: !!r.atual?.kit,
+      situacao: r.atual ? (v ? v.texto : '📦 só achei kit, confira a quantidade') : r.semOferta ? (r.motivoSemOferta === 'sem_resultado_adequado' ? 'Sem resultado adequado: nenhum anúncio compatível com marca, tipo e medida.' : buscarNosApps ? 'Não achei nos apps das lojas.' : 'Não achei na Amazon.') : r.erro ? 'A busca falhou. Tento de novo mais tarde.' : 'Ainda não pesquisei.',
       dado: r.atual ? 'lido' : r.semOferta ? 'inexistente' : r.erro ? 'indisponivel' : 'nao_pesquisado', erro: r.erro || null,
       tom: v?.tom || '', historico: (r.hist || []).slice(-15).reverse().map((x) => ({ dia: x.dia, preco: x.preco, titulo: x.titulo })) };
   });

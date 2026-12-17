@@ -1390,9 +1390,9 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   const entregasNosApps = () => (appsCompras ? appsCompras.entregas(['shopee', 'mercadoLivre']) : Promise.resolve(null));
   // Sem o site: busca, preço e carrinho viram busca nos apps; o resto responde com uma frase simples.
   const origemDoLink = (origem) => (String(origem || '').startsWith('painel:') ? 'painel' : 'whatsapp');
-  async function nosApps(termos, { origem, carrinho = false, lojas = null, origemLink = null } = {}) {
+  async function nosApps(termos, { origem, carrinho = false, lojas = null, origemLink = null, estruturado = false } = {}) {
     if (typeof procurarNosApps !== 'function') return carrinho ? 'Não ponho no carrinho por enquanto, e a busca nos apps do celular não está disponível agora.' : 'A busca nos apps do celular não está disponível agora.';
-    const r = await procurarNosApps(termos, { origem: origemLink || origemDoLink(origem), carrinho, lojas: lojas || ['amazon', 'mercadoLivre', 'shopee'] });
+    const r = await procurarNosApps(termos, { origem: origemLink || origemDoLink(origem), carrinho, lojas: lojas || ['amazon', 'mercadoLivre', 'shopee'], ...(estruturado ? { estruturado: true } : {}) });
     return r || 'Não consegui procurar nos apps agora.';
   }
   // "2l de leite" → "leite 2 L": o mesmo jeito de escrever da busca de preço nos apps
@@ -1430,8 +1430,10 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     if (siteDasLojas) return buscarAoVivo(q, origem, lojas);
     const local = buscar(q);
     if (!local) return null;
-    const textoApps = await nosApps([local.termo], { origem, lojas }).catch(() => 'Não consegui procurar nos apps agora.');
-    return { ...local, ofertasAoVivo: [], lojasConsultadas: [], ofertasApps: [], textoApps, pelosApps: true, otimizacaoCarrinho: otimizarCarrinho(origem) };
+    const resultado = await nosApps([local.termo], { origem, lojas, estruturado: true }).catch(() => 'Não consegui procurar nos apps agora.');
+    const textoApps = typeof resultado === 'string' ? resultado : (resultado?.texto || 'Não consegui procurar nos apps agora.');
+    const appsResultado = resultado && typeof resultado === 'object' ? { itens: Array.isArray(resultado.itens) ? resultado.itens : [], salvos: resultado.salvos || 0 } : null;
+    return { ...local, ofertasAoVivo: [], lojasConsultadas: [], ofertasApps: [], textoApps, appsResultado, pelosApps: true, otimizacaoCarrinho: otimizarCarrinho(origem) };
   }
 
   return { siteDasLojas: () => !!siteDasLojas, FRASE_SEM_SITE, entregasNosApps, amazonPrecos: semSite(amazonPrecos, () => null), tocarEscolha, amazonDaFoto: amazonDaFotoApps, amazonBarato: semSite(amazonBarato, () => FRASE_SEM_SITE), amazonCarrinho: semSite(amazonCarrinho, () => FRASE_SEM_SITE), carrinho, carrinhosUnidos, itensACaminho, sincronizarRastreios, unificarEntregas, preverConsumo, economia, buscar, buscarAoVivo: buscarAoVivoApps, verificarRevisao: semSite(verificarRevisao), inspecionarCarrinho: semSite(inspecionarCarrinho), planejarSincronizacao: semSite(planejarSincronizacao), sincronizarCarrinho: semSite(sincronizarCarrinho), reconciliarCarrinhoExterno: semSite(reconciliarCarrinhoExterno), planejarEdicaoExterna: semSite(planejarEdicaoExterna), executarEdicaoExterna: semSite(executarEdicaoExterna), prepararCheckoutConferido: semSite(prepararCheckoutConferido), consultarCondicoesExternas: semSite(consultarCondicoesExternas), consultarCuponsExternos: semSite(consultarCuponsExternos), planejarCupom: semSite(planejarCupom), executarCupom: semSite(executarCupom), compararCestaExterna: semSite(compararCestaExterna), resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo: semSite(conferirOfertaAoVivo), cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja: semSite(acompanharPedidosNaLoja, () => []), reconciliar, acao, comando, comandoAoVivo: comandoAoVivoApps, capacidades, sugerirPedidos, verificarSessao: semSite(verificarSessao, (loja) => ({ loja, estado: 'desligado', texto: FRASE_SEM_SITE })), rotinaSessoes: semSite(rotinaSessoes, () => []) };

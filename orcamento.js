@@ -53,13 +53,17 @@ function resumo(X, mes, { gastos = [], comprometidos = [] } = {}) {
   }
   const linhas = [...new Set([...Object.keys(previstos), ...porCat.keys()])].map((cat) => {
     const linha = porCat.get(cat) || { categoria: cat, comprometido: 0, realizado: 0 };
-    return { ...linha, previsto: previstos[cat] || 0, comprometido: moeda(linha.comprometido), realizado: moeda(linha.realizado),
+    const pago = moeda(linha.realizado), comprometido = moeda(linha.comprometido);
+    return { ...linha, previsto: previstos[cat] || 0, comprometido, realizado: pago,
+      pago, conhecido: moeda(pago + comprometido),
       // sem previsto não existe "restante" (nem negativo): a tela mostra só o que foi gasto
       restante: previstos[cat] ? moeda((previstos[cat] || 0) - linha.comprometido - linha.realizado) : 0 };
   }).sort((a, b) => a.categoria.localeCompare(b.categoria, 'pt-BR'));
+  const previsto = moeda(linhas.reduce((s, l) => s + l.previsto, 0)), comprometido = moeda(linhas.reduce((s, l) => s + l.comprometido, 0));
+  const pago = moeda(linhas.reduce((s, l) => s + l.realizado, 0));
   return { mes, linhas, total: {
-    previsto: moeda(linhas.reduce((s, l) => s + l.previsto, 0)), comprometido: moeda(linhas.reduce((s, l) => s + l.comprometido, 0)),
-    realizado: moeda(linhas.reduce((s, l) => s + l.realizado, 0)), restante: moeda(linhas.reduce((s, l) => s + l.restante, 0)) },
+    previsto, comprometido, realizado: pago, pago, conhecido: moeda(pago + comprometido),
+    restante: moeda(linhas.reduce((s, l) => s + l.restante, 0)) },
     duplicadosIgnorados: conc.duplicados.length, divergencias: conc.divergencias };
 }
 
