@@ -10,6 +10,7 @@
  * - Preço bom (menor dos últimos 90 dias ou 15% abaixo do que o dono costuma pagar) vira aviso.
  * Só leitura: nada de carrinho, pedido ou pagamento.
  */
+const fs = require('node:fs');
 const horaSp = require('./hora-sp');
 const { chaveProduto, tokensProduto } = require('./util');
 const { outroTipo } = require('./tipo-produto');
@@ -23,13 +24,30 @@ const ROTULO_GRUPO = { mercados: 'Ofertas dos mercados', lojas: 'Preços das loj
 const emApp = (loja) => ({ fort: 'no Fort (app)', catarinao: 'no Catarinão (app)', brasilAtacadista: 'no Brasil Atacadista (app)', amazon: 'na Amazon (app)', mercadoLivre: 'no Mercado Livre (app)', shopee: 'na Shopee (app)' })[loja] || 'no app';
 
 const semMedida = (s) => String(s || '').replace(/\d+(?:[.,]\d+)?\s*(?:kg|g|gr|ml|l|lt|litros?|un|unidades?|rolos?|metros?|m)\b/gi, ' ');
-/** O produto anunciado é o item procurado? Todas as palavras do item no anúncio, e o mesmo tipo de produto. */
+const CONECTORES = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'ou', 'com', 'sem', 'para', 'por', 'em', 'no', 'na', 'nos', 'nas', 'um', 'uma', 'uns', 'umas', 'ao', 'aos', 'a', 'o', 'os', 'as', 'tipo', 'marca', 'sabor']);
+// Palavras de propósito geral que podem faltar no título do anúncio sem trocar o produto
+// (ex.: "sabão roupas líquido refil" x "Brilhante Sabão Líquido Limpeza Total Refil 900ml").
+const OPCIONAIS = new Set(['roupa', 'liquido', 'refil', 'integral', 'tradicional', 'extra', 'forte', 'suave', 'pacote', 'unidade', 'limpeza', 'total', 'brilhante']);
+function palavrasProduto(s) {
+  const t = semMedida(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return t.split(/\s+/).filter((w) => w && !/^\d+(?:[.,]\d+)?$/.test(w) && !CONECTORES.has(w))
+    .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
+}
+/** O produto anunciado é o item procurado? As palavras do item no anúncio (aceitando alternativas "X ou Y"), e o mesmo tipo de produto. */
 function casaProduto(item, titulo) {
-  const alvo = tokensProduto(semMedida(item)), p = tokensProduto(semMedida(titulo));
-  if (!alvo.length || !alvo.every((t) => p.includes(t))) return false;
-  // o item é o produto, não um ingrediente dele: "Macarrão com ovos" não é "Ovo"
-  if (!p.slice(0, 3).includes(alvo[0])) return false;
-  return !outroTipo(item, titulo);
+  const p = palavrasProduto(titulo);
+  if (!p.length) return false;
+  for (const alt of String(item || '').split(/\s+ou\s+/i)) {
+    const alvo = palavrasProduto(alt);
+    if (!alvo.length) continue;
+    const fortes = alvo.filter((t) => !OPCIONAIS.has(t));
+    const exigir = fortes.length ? fortes : alvo;
+    if (!exigir.every((t) => p.includes(t))) continue;
+    // o item é o produto, não um ingrediente ou acessório dele: "Macarrão com ovos" não é "Ovo"
+    if (!p.slice(0, 4).includes(exigir[0])) continue;
+    if (!outroTipo(alt, titulo)) return true;
+  }
+  return false;
 }
 /** Tamanho da embalagem de uma unidade (kit de 3 pacotes de 500 g → 500 g). */
 const porEmbalagem = (m) => (m.kit && m.pacote > 1 && m.qtd ? m.qtd / m.pacote : m.qtd);
@@ -223,7 +241,7 @@ function pareceProduto(termo) {
 }
 
 /** Assunto que é da internet e não de loja: pergunta aberta, notícia, receita, saúde, serviço, "na internet". */
-const DA_INTERNET = /^(?:o que|que|como|quem|onde|quando|por ?que|porque|qual|quais|quantos?|quantas?|existe|vale a pena|sobre|dicas?|ideias?|melhores? (?:forma|jeito|maneira)|historia|significado|noticias?)\b|\b(?:na internet|no google|na web|no site|sites?|receitas?|noticias?|remedios?|medicamentos?|sintomas?|doencas?|tratamentos?|tutorial|como fazer|passo a passo|letra da musica|horario|endereco|telefone|resultado)\b|\?$/;
+const DA_INTERNET = /^(?:o que|que|como|quem|onde|quando|por ?que|porque|qual|quais|quantos?|quantas?|existe|vale a pena|sobre|dicas?|ideias?|melhores? (?:forma|jeito|maneira)|historia|significado|noticias?)\b|\b(?:na internet|no google|na web|no site|sites?|receitas?|noticias?|remedios?|medicamentos?|sintomas?|doencas?|tratamentos?|tutorial|como fazer|passo a passo|letra da musica|horario|endereco|telefone|resultado)\b/;
 /**
  * A ação "pesquisar" do agente recebeu um produto para comprar? (complemento ao pedido "só apps", 17/12/2026)
  * - 'produto': sinal claro (medida, preço na frase, loja citada, palavra do dicionário ou item que ele já tem): vai para os apps;
@@ -233,16 +251,19 @@ const DA_INTERNET = /^(?:o que|que|como|quem|onde|quando|por ?que|porque|qual|qu
  */
 function pesquisaDeProduto(consulta, { conhecidos = [] } = {}) {
   const original = String(consulta || '').trim().replace(/\s+/g, ' ');
-  const n = semMarcas(original).replace(/[!.…]+$/, '');
-  if (!n || DA_INTERNET.test(n)) return { tipo: 'internet' };
+  const n = semMarcas(original).replace(/[?!.…]+$/, '');
+  if (!n) return { tipo: 'internet' };
+  // Preço de produto nunca vai para a internet, nem quando a frase termina em "?" (17/12/2026).
+  const pedePreco = PEDE_PRECO.test(n) || /^\s*(?:pesquis[ae]r?|procur[ae]r?|busc[ae]r?|ach[ae]r?)\s/.test(n);
+  if (DA_INTERNET.test(n) && !(pedePreco && !/\b(?:na internet|no google|na web|no site|sites?)\b/.test(n))) return { tipo: 'internet' };
   const lojas = [['amazon', /\bamazon\b/], ['mercadoLivre', /\bmercado ?livre\b|\bml\b/], ['shopee', /\bshopee\b/]].filter(([, re]) => re.test(n)).map(([l]) => l);
   // tira o pedido de preço e as lojas, para sobrar o produto
   let termo = original;
-  for (const re of [/^(?:pesquis[ae]r?|procur[ae]r?|busc[ae]r?|ach[ae]r?)\s+/, /^(?:o\s+)?(?:menor\s+)?prec(?:o|os)\s+(?:d[eoa]s?\s+)?/, /^quanto\s+(?:custa|custam|esta|ta|sai)\s+/, /^(?:o|a|os|as|um|uma)\s+/])
+  for (const re of [/^(?:(?:quero|queria|gostaria de|pode|posso|preciso)\s+)?(?:pesquis[ae]r?|procur[ae]r?|busc[ae]r?|ach[ae]r?)\s+/, /^(?:o\s+)?(?:menor\s+)?prec(?:o|os)\s+(?:d[eoa]s?\s+)?/, /^quanto\s+(?:custa|custam|esta|ta|sai)\s+/, /^(?:o|a|os|as|um|uma)\s+/])
     termo = cortar(termo, re);
   termo = cortar(termo, /\s+(?:n[ao]s?|d[ao]s?|em)\s+(?:amazon|mercado ?livre|shopee|lojas?|tres lojas|3 lojas|apps?)(?:\s+(?:e|,)\s+(?:n[ao]s?\s+)?(?:amazon|mercado ?livre|shopee))*\b/g);
   termo = cortar(termo, new RegExp(MAIS_BARATO.source, 'g'));
-  termo = cortar(termo, /\s+(?:pra|para)\s+comprar\b/g).replace(/^[,;\s]+|[,;\s]+$/g, '');
+  termo = cortar(termo, /\s+(?:pra|para)\s+comprar\b/g).replace(/[?!.…]+$/g, '').replace(/^[,;\s]+|[,;\s]+$/g, '');
   if (!pareceProduto(termo) && !(lojas.length && termo.length >= 2)) return { tipo: 'internet' };
   const t = semMarcas(termo).replace(/[^a-z0-9\s]+/g, ' ').trim();
   const primeira = chaveProduto(t.split(/\s+/)[0] || '').replace(/\s+/g, '');
@@ -253,7 +274,7 @@ function pesquisaDeProduto(consulta, { conhecidos = [] } = {}) {
   return t.split(/\s+/).length <= 4 ? { tipo: 'talvez', termo } : { tipo: 'internet' };
 }
 
-function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos = () => null, listar = () => [], interesses = () => [], compras = () => [], avisar = async () => false, tetoDoDia = () => 3, aoLerItem = () => {}, links = null, log = () => {}, agora = Date.now }) {
+function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos = () => null, listar = () => [], interesses = () => [], compras = () => [], avisar = async () => false, tetoDoDia = () => 3, aoLerItem = () => {}, links = null, log = () => {}, agora = Date.now, lerImagem = null }) {
   const A = (estado.appsLojas = estado.appsLojas || {});
   for (const k of ['apps', 'horarios', 'feitos', 'historico', 'avisados', 'promocoes']) A[k] = A[k] || {};
   if (estado.ofertasMercado) estado.ofertasMercado.somenteApps = true;
@@ -418,11 +439,26 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
   function jobMercado(loja, dono) {
     return pedir({ chave: 'mercado:' + loja, dono, rotulo: `Lendo app ${L.NOMES[loja].de}…`, rodar: async () => {
       const r = await apps.lerMercado(loja);
-      anotarApp(loja, r);
-      if (r.produtos.length) ofertas.registrarDoApp(loja, r.produtos);
-      const achados = avaliar(r.produtos);
+      const produtos = [...(r.produtos || [])];
+      // Jornal/encarte lidos por imagem (print da tela): viram ofertas no mesmo histórico do app.
+      for (const arq of r.capturas || []) {
+        if (typeof lerImagem !== 'function') break;
+        try {
+          const itens = await lerImagem(arq, loja);
+          for (const it of itens || []) {
+            const nome = String(it.produto || it.nome || '').trim().slice(0, 160), preco = Number(it.preco);
+            if (nome.length < 3 || !(preco > 0)) continue;
+            produtos.push({ loja, produto: nome, preco, de: null, quantidade: null, medida: null, pacote: null, kit: false, exclusiva: false, validade: it.validade || null, frete: null, condicao: null });
+          }
+        } catch (e) { log(`! apps: jornal ${loja}: ${e.message}`); }
+        finally { try { fs.unlinkSync(arq); } catch { /* sem print para limpar */ } }
+      }
+      const r2 = { ...r, produtos };
+      anotarApp(loja, r2);
+      if (produtos.length) ofertas.registrarDoApp(loja, produtos);
+      const achados = avaliar(produtos);
       salvarEstado();
-      return { ...r, achados };
+      return { ...r2, achados };
     } });
   }
   function jobItem(item, lojas, dono, lote, { registrar = true } = {}) {

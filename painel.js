@@ -930,7 +930,10 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     if (url.pathname === '/api/compras' && req.method === 'GET') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
       const termo = url.searchParams.get('q');
-      return json(res, 200, termo === null ? compras.carrinho('painel:' + s.id, url.searchParams.get('pedido')) : compras.buscar(termo) || { ofertas: [], links: [] });
+      if (termo === null) return json(res, 200, compras.carrinho('painel:' + s.id, url.searchParams.get('pedido')));
+      const r = compras.buscar(termo) || { ofertas: [], links: [] };
+      // Sem site, não devolve links de site/Google: o preço é pelos apps.
+      return json(res, 200, compras.siteDasLojas() ? r : { ...r, links: [] });
     }
     if (url.pathname === '/api/compras' && req.method === 'POST') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });

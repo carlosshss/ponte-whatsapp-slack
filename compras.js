@@ -320,7 +320,8 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
 
   const unificarEntregas = () => entregasUnificadas.unificar({ pedidos: dados().pedidos || [], encomendas: estado.extras?.encomendas || [], agora: agora() });
 
-  const capacidades = () => Object.entries(LOJAS).map(([id, l]) => {
+  // No modo apps só existem as três lojas de marketplace; Google Shopping não é fonte de preço.
+  const capacidades = () => Object.entries(LOJAS).filter(([id]) => siteDasLojas || id !== 'google').map(([id, l]) => {
     const api = id === 'mercadoLivre' && catalogo?.habilitado();
     const pedidos = api && catalogo.pedidosHabilitados();
     const sessao = id==='google'?null:sessaoLoja(id);
@@ -378,7 +379,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     return {
       termo,
       ofertas: ofertas(termo).slice(0, 20).map((o) => ({ ...o, podeConferir: !!habilitado && catalogo.aceita(o) })),
-      links: Object.values(LOJAS).map((l) => ({ nome: l.nome, url: l.busca(termo) })),
+      links: siteDasLojas ? Object.values(LOJAS).map((l) => ({ nome: l.nome, url: l.busca(termo) })) : [],
     };
   }
 

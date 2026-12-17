@@ -8,14 +8,18 @@ const { AsyncLocalStorage } = require('node:async_hooks');
  * em primeiro plano. A tela fica acesa no brilho mínimo durante a leitura e é apagada no fim.
  */
 const { execFile } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
 const { promisify } = require('node:util');
 const execFileP = promisify(execFile);
 const L = require('./apps-leitores');
 
 const LOJAS_APP = {
-  shopee: { pacote: 'com.shopee.br', nome: 'Shopee', busca: (q) => `https://shopee.com.br/search?keyword=${q}`, promocoes: 'https://shopee.com.br/flash_sale' },
-  mercadoLivre: { pacote: 'com.mercadolibre', nome: 'Mercado Livre', busca: (q) => `https://lista.mercadolivre.com.br/${q}`, promocoes: 'https://www.mercadolivre.com.br/ofertas/supermercado' },
-  amazon: { pacote: 'com.amazon.mShop.android.shopping', nome: 'Amazon', busca: (q) => `https://www.amazon.com.br/s?k=${q}`, promocoes: 'https://www.amazon.com.br/deals?bubble-id=deals-collection-grocery' },
+  shopee: { pacote: 'com.shopee.br', nome: 'Shopee', busca: (q) => `https://shopee.com.br/search?keyword=${q}&sortBy=price&order=asc`, promocoes: 'https://shopee.com.br/flash_sale' },
+  mercadoLivre: { pacote: 'com.mercadolibre', nome: 'Mercado Livre', busca: (q) => `https://lista.mercadolivre.com.br/${q}_OrderId_PRICE`, promocoes: 'https://www.mercadolivre.com.br/ofertas/supermercado' },
+  amazon: { pacote: 'com.amazon.mShop.android.shopping', nome: 'Amazon', busca: (q) => `https://www.amazon.com.br/s?k=${q}&s=price-asc-rank`, promocoes: 'https://www.amazon.com.br/deals?bubble-id=deals-collection-grocery' },
   brasilAtacadista: { pacote: 'com.valedesconto.clubebrasilatacadista', nome: 'Brasil Atacadista', mercado: true },
   fort: { pacote: 'br.com.clubemaiscomperfort', nome: 'Fort (Clube Mais)', mercado: true, lojaInicial: 'Rio do Sul' },
   catarinao: { pacote: 'br.com.sysmo.b2c.nardelli', nome: 'Catarinão', mercado: true },
@@ -25,6 +29,7 @@ const LOJAS = ['amazon', 'mercadoLivre', 'shopee'];
 const RE_PRECO = /^R\$\s*(\d{1,3}(?:\.\d{3})*|\d+),\d{2}$/;
 const FALAR_LOGIN = /entrar|fazer login|continuar com|acessar minha conta|e-?mail,?\s*(telefone|senha)/i;
 const MAX_TELAS = 15;
+const MAX_TELAS_MERCADO = 150;
 
 const temTexto = (n, re) => re.test(n.desc) || re.test(n.texto);
 /** Onde tocar em cada mercado para chegar às ofertas. Devolve o passo seguinte, ou null. */
@@ -62,7 +67,7 @@ const CAMINHOS = {
 
 const codificar = (termo) => encodeURIComponent(String(termo || '').trim()).replace(/[!'()*~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 
-function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || '127.0.0.1:5555', log = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), agora = Date.now, rodar = null } = {}) {
+function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || '127.0.0.1:5555', log = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), agora = Date.now, rodar = null, pastaCapturas = null, capturarPng = null } = {}) {
   let aparelho = serial, procurando = null;
   const chamar = rodar || (async (args, semAparelho = false) => {
     const { stdout } = await execFileP(adb, [...(semAparelho ? [] : ['-s', aparelho]), ...args], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 45000 });
@@ -108,6 +113,36 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     }
   }
   async function tocar(x, y) { await sh(`input tap ${Math.round(x)} ${Math.round(y)}`); }
+  const pastaImagens = pastaCapturas || path.join(os.tmpdir(), 'ponte-encartes');
+  const digest = (buf) => crypto.createHash('sha1').update(buf).digest('hex');
+  let seqImagem = 0;
+  const tirarPrint = capturarPng || (rodar ? async () => Buffer.from('captura-falsa') : () => new Promise((ok, falha) => {
+    execFile(adb, ['-s', aparelho, 'exec-out', 'screencap', '-p'], { encoding: 'buffer', maxBuffer: 32 * 1024 * 1024, timeout: 30000 }, (e, stdout) => e ? falha(e) : ok(Buffer.from(stdout || [])));
+  }));
+  async function salvarCaptura(loja, buf) {
+    fs.mkdirSync(pastaImagens, { recursive: true });
+    const arq = path.join(pastaImagens, `app-${loja}-${agora()}-${++seqImagem}.png`);
+    fs.writeFileSync(arq, buf);
+    return arq;
+  }
+  async function telaOuFalha(loja) {
+    const v = await olhar(loja);
+    if (v.codigo) throw Object.assign(new Error(v.codigo), { codigo: v.codigo });
+    const pedido = L.pedidoDaTela(v.nos);
+    if (pedido) throw Object.assign(new Error(pedido), { codigo: pedido });
+    return v.nos;
+  }
+  const acharBotao = (nos, re) => nos.find((n) => n.clicavel && n.y1 > 1900 && re.test(n.desc || ''));
+  async function tocarEm(n, ms = 3500) { await tocar(n.x, n.y); await esperar(ms); }
+  async function esperarTela(loja, pred, { tentativas = 5, ms = 1200 } = {}) {
+    let nos = [];
+    for (let i = 0; i < tentativas; i++) {
+      nos = await telaOuFalha(loja);
+      if (!pred || pred(nos)) return nos;
+      await esperar(ms);
+    }
+    return nos;
+  }
 
   const contextoTela = new AsyncLocalStorage();
   let donoDaTela = null;
@@ -182,51 +217,207 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     return novos;
   };
 
-  /** Ofertas do app de um mercado: chega à lista de ofertas e rola até o fim (ou 15 telas). */
+  async function voltarTopo() {
+    for (let i = 0; i < 5; i++) { await sh('input swipe 540 700 540 2000 130'); await esperar(450); }
+    await esperar(700);
+  }
+  async function lerLista(loja, { maxTelas = MAX_TELAS_MERCADO, paciencia = 3, topo = true } = {}) {
+    const achados = new Map();
+    const juntarAqui = (lista) => {
+      let novos = 0;
+      for (const p of lista) {
+        const k = p.produto.toLowerCase() + '|' + p.preco;
+        const antes = achados.get(k);
+        if (!antes) { achados.set(k, p); novos++; } else if (!antes.validade && p.validade) antes.validade = p.validade;
+      }
+      return novos;
+    };
+    if (topo) await voltarTopo();
+    let paradas = 0;
+    for (let t = 0; t < maxTelas && paradas < paciencia; t++) {
+      const v = await olhar(loja);
+      if (v.codigo) { if (achados.size) break; throw Object.assign(new Error(v.codigo), { codigo: v.codigo }); }
+      const pedido = L.pedidoDaTela(v.nos);
+      if (pedido) throw Object.assign(new Error(pedido), { codigo: pedido });
+      const lidos = L.lerOfertas(loja, v.nos, { agora: agora() });
+      paradas = juntarAqui(lidos) ? 0 : paradas + 1;
+      if (t + 1 < maxTelas && paradas < paciencia) {
+        await sh('input swipe 540 1800 540 700 450');
+        await esperar(1200);
+      }
+    }
+    return [...achados.values()];
+  }
+  async function abrirApp(loja) {
+    const l = LOJAS_APP[loja];
+    await sh(`monkey -p ${l.pacote} -c android.intent.category.LAUNCHER 1`);
+    await esperar(8000);
+    let abriuDeNovo = false;
+    for (let i = 0; i < 12; i++) {
+      const v = await olhar(loja);
+      if (v.codigo === 'naoAbriu' && !abriuDeNovo) {
+        abriuDeNovo = true;
+        await sh(`monkey -p ${l.pacote} -c android.intent.category.LAUNCHER 1`);
+        await esperar(10000);
+        continue;
+      }
+      if (v.codigo) throw Object.assign(new Error(v.codigo), { codigo: v.codigo });
+      const pedido = L.pedidoDaTela(v.nos);
+      if (pedido) throw Object.assign(new Error(pedido), { codigo: pedido });
+      const nos = v.nos;
+      if (loja === 'fort') {
+        if (nos.some((n) => /^Selecione sua loja preferida/.test(n.desc))) {
+          const cartao = nos.filter((n) => n.clicavel && !n.desc && !n.texto && n.x2 - n.x1 > 800 && n.y2 - n.y1 > 250).sort((a, b) => a.y1 - b.y1)[0];
+          if (cartao) { await tocarEm(cartao, 4000); continue; }
+        }
+        if (nos.some((n) => n.desc === 'Selecione uma loja')) {
+          const lojaNo = nos.find((n) => n.clicavel && /^Rio do Sul\b/.test(n.desc));
+          if (lojaNo) { await tocarEm(lojaNo, 4000); continue; }
+          await sh('input swipe 540 1800 540 900 450'); await esperar(2000); continue;
+        }
+      }
+      return nos;
+    }
+    return telaOuFalha(loja);
+  }
+  async function capturarPaginas(loja, { maxPaginas = 2 } = {}) {
+    const capturas = [], vistos = new Set();
+    const guardar = async () => {
+      const buf = await tirarPrint();
+      if (!buf || !buf.length) return false;
+      const d = digest(buf);
+      if (vistos.has(d)) return false;
+      vistos.add(d); capturas.push(await salvarCaptura(loja, buf)); return true;
+    };
+    if (!(await guardar())) return capturas;
+    for (let i = 1; i < maxPaginas; i++) {
+      await sh('input swipe 900 1200 180 1200 350'); await esperar(1800);
+      if (!(await guardar())) break;
+    }
+    return capturas;
+  }
+  async function lerFort() {
+    let nos = await abrirApp('fort');
+    let naPromo = nos.some((n) => n.desc === 'Promoções' && n.y1 < 300);
+    if (!naPromo) {
+      for (let i = 0; i < 4 && !naPromo; i++) {
+        const aba = acharBotao(nos, /(^|\n)Promoções$/);
+        if (aba) { await tocarEm(aba, 3500); nos = await esperarTela('fort', (ns) => ns.some((n) => n.desc === 'Promoções' && n.y1 < 300)); naPromo = nos.some((n) => n.desc === 'Promoções' && n.y1 < 300); }
+        else { await sh('input keyevent BACK'); await esperar(2000); nos = await telaOuFalha('fort'); naPromo = nos.some((n) => n.desc === 'Promoções' && n.y1 < 300); }
+      }
+    }
+    if (!naPromo) throw Object.assign(new Error('semCaminho'), { codigo: 'semCaminho' });
+    const produtos = [];
+    const todos = nos.find((n) => n.clicavel && n.desc === 'Todos');
+    if (todos) { await tocarEm(todos, 1800); }
+    produtos.push(...await lerLista('fort', { paciencia: 2 }));
+    // Clube Mais e Folhetos (Jornal/encarte)
+    let atual = await telaOuFalha('fort');
+    const clube = acharBotao(atual, /^Clube$/);
+    const capturas = [];
+    if (clube) {
+      await tocarEm(clube, 4000);
+      let cn = await esperarTela('fort', (ns) => ns.some((n) => /Clube Mais|Ofertas do Clube Mais/.test(n.desc || '')));
+      produtos.push(...await lerLista('fort', { paciencia: 2 }));
+      await voltarTopo();
+      cn = await telaOuFalha('fort');
+      const folhetos = cn.find((n) => n.clicavel && /^Folhetos\b/.test(n.desc || '')) || cn.find((n) => n.clicavel && /^Folhetos/.test(n.desc || ''));
+      if (folhetos) {
+        await tocarEm(folhetos, 4000);
+        const fnos = await esperarTela('fort', (ns) => ns.some((n) => /Encartes disponíveis/.test(n.desc || '')));
+        const cards = fnos.filter((n) => n.clicavel && n.y1 > 900 && n.x2 - n.x1 > 300 && n.y2 - n.y1 > 300).sort((a, b) => a.y1 - b.y1 || a.x1 - b.x1);
+        for (const card of cards.slice(0, 2)) {
+          await tocarEm(card, 4500);
+          capturas.push(...await capturarPaginas('fort', { maxPaginas: 2 }));
+          await sh('input keyevent BACK'); await esperar(2500);
+          const volta = await telaOuFalha('fort');
+          const aindaLista = volta.some((n) => /Encartes disponíveis/.test(n.desc || ''));
+          if (!aindaLista) { await sh('input keyevent BACK'); await esperar(1500); }
+        }
+      }
+    }
+    return { produtos, capturas };
+  }
+  async function lerCatarinao() {
+    let nos = await abrirApp('catarinao');
+    if (!nos.some((n) => /^Promoções$/.test(n.texto || '') && n.y1 < 300)) {
+      const p = nos.find((n) => /^Promoções$/.test(n.texto || '') && n.y1 > 300);
+      if (p) { await tocarEm(p, 4000); nos = await esperarTela('catarinao', (ns) => ns.some((n) => /^Promoções$/.test(n.texto || '') && n.y1 < 300)); }
+    }
+    const tab = nos.find((n) => /^Em Promoção$/i.test(n.texto || '') && n.y1 > 0);
+    if (tab) { await tocarEm(tab, 3000); nos = await esperarTela('catarinao', (ns) => ns.some((n) => /produtos encontrados/i.test(n.texto || '')) || ns.some((n) => /^Em Promoção$/i.test(n.texto || '')), { tentativas: 4, ms: 1200 }); }
+    const produtos = await lerLista('catarinao', { paciencia: 5 });
+    // Encartes (Jornal)
+    await sh('input keyevent BACK'); await esperar(2500);
+    nos = await telaOuFalha('catarinao');
+    for (let i = 0; i < 3 && !nos.some((n) => /^Encartes$/.test(n.texto || '') && n.y1 > 500 && n.y1 < 1300); i++) {
+      await sh('input keyevent BACK'); await esperar(1500); nos = await telaOuFalha('catarinao');
+    }
+    const capturas = [];
+    const tile = nos.find((n) => /^Encartes$/.test(n.texto || '') && n.y1 > 500 && n.y1 < 1300);
+    if (tile) {
+      await tocarEm(tile, 3500);
+      const en = await esperarTela('catarinao', (ns) => ns.some((n) => /OFERTAS DE DEZEMBRO|TABLÓIDE|PROMOÇÃO|FESTIVAL/i.test(n.texto || '')));
+      const linhas = en.filter((n) => n.texto && /^[A-ZÁÉÍÓÚÂÊÔÃÕÇ0-9][A-ZÁÉÍÓÚÂÊÔÃÕÇ0-9\s]{4,}$/.test(n.texto) && n.y1 > 400 && n.y1 < 2100 && !/^Novo$/.test(n.texto)).slice(0, 3);
+      for (const linha of linhas) {
+        await tocarEm({ x: 540, y: linha.y }, 4500);
+        for (let t = 0; t < 6; t++) {
+          let d = null; try { d = await telaOuFalha('catarinao'); } catch { /* ainda carregando */ }
+          if (d && !d.some((n) => /Carregando/.test(n.texto || ''))) break;
+          await esperar(3000);
+        }
+        capturas.push(...await capturarPaginas('catarinao', { maxPaginas: 1 }));
+        await sh('input keyevent BACK'); await esperar(3000);
+      }
+    }
+    return { produtos, capturas };
+  }
+  async function lerBrasil() {
+    let nos = await abrirApp('brasilAtacadista');
+    let naTela = nos.some((n) => /^Guia \d+ de \d+/i.test(n.desc || ''));
+    if (!naTela) {
+      const aba = acharBotao(nos, /^Descontos$/i);
+      if (aba) { await tocarEm(aba, 3500); nos = await esperarTela('brasilAtacadista', (ns) => ns.some((n) => /^Guia \d+ de \d+/i.test(n.desc || ''))); naTela = nos.some((n) => /^Guia \d+ de \d+/i.test(n.desc || '')); }
+    }
+    if (!naTela) throw Object.assign(new Error('semCaminho'), { codigo: 'semCaminho' });
+    const primeira = nos.find((n) => /^Guia \d+ de \d+/i.test(n.desc || ''));
+    const total = Number((primeira.desc.match(/^Guia \d+ de (\d+)/i) || [])[1]) || 1;
+    const produtos = [];
+    for (let gi = 1; gi <= total; gi++) {
+      const atual = await telaOuFalha('brasilAtacadista');
+      const g = atual.find((n) => new RegExp('^Guia ' + gi + ' de ' + total + '\\b').test(n.desc || ''));
+      if (!g && gi > 1) break;
+      if (g) await tocarEm(g, 3000);
+      produtos.push(...await lerLista('brasilAtacadista', { paciencia: 2 }));
+    }
+    // Jornal de ofertas (imagens)
+    nos = await telaOuFalha('brasilAtacadista');
+    let j = acharBotao(nos, /^Jornal$/i) || nos.find((n) => n.clicavel && /(^|\n)Jornal$/.test(n.desc || ''));
+    const capturas = [];
+    if (j) {
+      await tocarEm(j, 3500);
+      await esperar(1500);
+      const telas = [];
+      for (let i = 0; i < 3; i++) {
+        const buf = await tirarPrint();
+        if (buf && buf.length) { const d = digest(buf); if (!telas.includes(d)) { telas.push(d); capturas.push(await salvarCaptura('brasilAtacadista', buf)); } else break; }
+        await sh('input swipe 540 1800 540 500 500'); await esperar(2200);
+      }
+    }
+    return { produtos, capturas };
+  }
+  /** Ofertas do app de um mercado (Promoções, Clube, todas as abas e Jornal/encarte) e rola até o fim. */
   function lerMercado(loja) {
     const l = LOJAS_APP[loja];
     if (!l || !l.mercado) throw new Error('não é app de mercado: ' + loja);
-    const caminho = CAMINHOS[loja];
     return protegido(loja, async () => {
-      await sh(`monkey -p ${l.pacote} -c android.intent.category.LAUNCHER 1`);
-      await esperar(10000);
-      let chegou = false, semPasso = 0, motivoDoPasso = 'semCaminho', abriuDeNovo = false;
-      for (let i = 0; i < 10 && !chegou; i++) {
-        const v = await olhar(loja);
-        // app que demora a abrir (visto no Catarinão logo depois de outra leitura): uma segunda chance
-        if (v.codigo === 'naoAbriu' && !abriuDeNovo) {
-          abriuDeNovo = true;
-          await sh(`monkey -p ${l.pacote} -c android.intent.category.LAUNCHER 1`);
-          await esperar(15000);
-          continue;
-        }
-        if (v.codigo) return falhou(loja, v.codigo);
-        const pedido = L.pedidoDaTela(v.nos);
-        if (pedido) return falhou(loja, pedido);
-        if (caminho.chegou(v.nos)) { chegou = true; break; }
-        const passo = caminho.passo(v.nos);
-        if (passo && passo.tocar) { await tocar(passo.tocar.x, passo.tocar.y); await esperar(6500); continue; }
-        if (passo && passo.rolar) { motivoDoPasso = passo.motivo; await sh('input swipe 540 1800 540 900 450'); await esperar(2500); continue; }
-        if (++semPasso > 3) break;
-        await sh('input keyevent BACK');
-        await esperar(3000);
-      }
-      if (!chegou) return falhou(loja, motivoDoPasso);
-      // o app lembra onde parou da última vez
-      for (let i = 0; i < 5; i++) { await sh('input swipe 540 700 540 2000 130'); await esperar(700); }
-      await esperar(2500);
-      const achados = new Map();
-      // o Catarinão já lista muito do que está abaixo da tela e só busca mais depois de algumas rolagens
-      const paciencia = loja === 'catarinao' ? 5 : 2;
-      let paradas = 0;
-      for (let t = 0; t < MAX_TELAS && paradas < paciencia; t++) {
-        const v = await olhar(loja);
-        if (v.codigo) { if (achados.size) break; return falhou(loja, v.codigo); }
-        paradas = juntar(achados, L.lerOfertas(loja, v.nos, { agora: agora() })) ? 0 : paradas + 1;
-        if (t + 1 < MAX_TELAS && paradas < paciencia) { await sh('input swipe 540 1800 540 700 500'); await esperar(2500); }
-      }
-      if (!achados.size) return falhou(loja, 'semProduto');
-      return { loja, produtos: [...achados.values()], codigo: null, motivo: null };
+      const r = loja === 'fort' ? await lerFort() : loja === 'catarinao' ? await lerCatarinao() : await lerBrasil();
+      const uniq = new Map();
+      for (const p of r.produtos) { const k = p.produto.toLowerCase() + '|' + p.preco; if (!uniq.has(k)) uniq.set(k, p); }
+      const produtos = [...uniq.values()];
+      const capturas = r.capturas || [];
+      if (!produtos.length && !capturas.length) return falhou(loja, 'semProduto');
+      return { loja, produtos, capturas, codigo: null, motivo: null };
     });
   }
 
@@ -338,4 +529,4 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
   }
   return { disponivel, capturarTela, comTela, lerMercado, buscarNaLoja, promocoesDaLoja, ofertasDoApp, pesquisar, pedidos, produtosDaTela, itensDeEntrega, exigeLogin, tocar, sh, agora };
 }
-module.exports = { criarAppsCelular, LOJAS_APP, MERCADOS, LOJAS, CAMINHOS, codificar };
+module.exports = { criarAppsCelular, LOJAS_APP, MERCADOS, LOJAS, CAMINHOS, codificar, MAX_TELAS_MERCADO };

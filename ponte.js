@@ -2553,7 +2553,7 @@ async function iniciarSlack() {
   if (arquivosDePedidos) rotinas.incluir('limpeza-leituras', {
     nome: 'Expiração de leituras privadas', intervalo: 3600000, atraso: 15000, executar: () => arquivosDePedidos.limparVencidos(),
   });
-  const appsCelular = require('./marketplaces/apps-celular').criarAppsCelular({ log });
+  const appsCelular = require('./marketplaces/apps-celular').criarAppsCelular({ log, pastaCapturas: path.join(BASE, 'encartes') });
   precosEstoque = require('./precos-estoque').criarPrecosEstoque({ estado, salvarEstado, log, listar: () => extras.listaEstoque(), buscarNosApps: (item) => appsCasa?.buscarItem(item, { registrar: false }), aCaminho: () => compras.itensACaminho() });
   extras.definirListaDeCompras((local) => precosEstoque.texto(local));
   compras = require('./compras').criarCompras({ base: BASE, estado, salvarEstado, extras, mercado, contas, google,
@@ -2741,6 +2741,8 @@ async function iniciarSlack() {
     compras: () => estado.mercadoProd?.compras || [], tetoDoDia: () => proatividade.tetoDe('relevante'),
     aoLerItem: (item, resultado) => mercado?.receberDosApps(item.nome, resultado),
     links: require('./links-compra').criarLinksCompra({ estado, salvarEstado }),
+    // Jornal/encarte dos mercados são imagens: o print da tela é lido pela visão da estação de IA (OCR como reserva).
+    lerImagem: async (caminho) => (await require('./ofertas').lerOfertasDaImagem(BASE, caminho, { log })).itens || [],
     avisar: (texto) => avisos?.pronto() ? avisos.enviar(texto, 'mercado', { privado: true, imediato: true, urgente: true }) : false,
   });
   rotinas.incluir('apps-casa', { nome: 'Ofertas e preços dos apps', intervalo: 60000, executar: () => appsCasa.tique() });

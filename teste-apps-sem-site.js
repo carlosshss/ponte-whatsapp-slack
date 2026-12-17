@@ -124,6 +124,7 @@ test('compras sem site: carrinho, mais barato, três lojas, foto e rotinas não 
   const mercado = { listaPainel: () => [], lerFoto: async () => ({ ehProduto: true, produto: 'Leite integral', marca: 'Piracanjuba', quantidade: 1, unidade: 'L' }) };
   const { estado, compras, chamadas, termos } = comprasSemSite({ mercado });
   assert.equal(compras.siteDasLojas(), false);
+  assert.ok(!compras.capacidades().some((l) => l.id === 'google'), 'Google Shopping não é fonte de preço no modo apps');
   const carrinho = await compras.comandoAoVivo('poe no carrinho da amazon leite 1l', 'põe no carrinho da Amazon leite 1L', 'avisos:dono');
   assert.match(carrinho, new RegExp(LC.FRASE_CARRINHO.replace(/[.;]/g, '\\$&')));
   assert.match(carrinho, /link da busca na loja: https:\/\/www\.amazon\.com\.br\/s\?k=/);
@@ -299,6 +300,10 @@ test('pesquisar: produto vai para os apps (ou pergunta antes); receita, notícia
   assert.deepEqual(pesquisaDeProduto('preço da air fryer na Amazon'), { tipo: 'produto', termo: 'air fryer', lojas: ['amazon'] });
   assert.equal(tipo('arroz 5kg'), 'produto');
   assert.equal(tipo('preço de cerveja'), 'produto');
+  // preço de produto nunca vai para a internet, mesmo em pergunta ou com "quero" na frente
+  for (const c of ['pesquisa preço do pneu?', 'pesquisar preço de arroz?', 'preço da air fryer?', 'quanto custa o arroz?', 'quero pesquisar preço de sabão']) assert.equal(tipo(c), 'produto', c);
+  assert.deepEqual(pesquisaDeProduto('pesquisa preço do pneu?').termo, 'pneu');
+  assert.deepEqual(pesquisaDeProduto('preço da air fryer na Amazon?'), { tipo: 'produto', termo: 'air fryer', lojas: ['amazon'] });
   for (const c of ['procura a receita de bolo', 'receita de bolo', 'remédio pra dor de cabeça', 'closet modular na internet', 'notícias de hoje', 'o que é air fryer',
     'como trocar pneu', 'previsão do tempo', 'cotação do dólar']) assert.equal(tipo(c), 'internet', c);
   for (const frase of RECUSAS_ITEM3) assert.notEqual(tipo(frase), 'produto', frase);

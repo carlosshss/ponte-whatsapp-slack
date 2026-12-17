@@ -2366,9 +2366,9 @@ function abaCarrinho(id) {
         l.verificacao ? el('p', { class: 'suave' }, 'Login na loja: ' + textoSimples(String(l.verificacao.estado || '').replaceAll('_', ' ')) + (l.verificacao.verificadoEm ? ' · conferido ' + quandoLeitura(l.verificacao.verificadoEm) : '')) : null,
         el('ul', {}, (l.matriz || []).map((m) => el('li', {}, el('strong', {}, m.nome + ': '), textoSimples(String(m.estado || '').replace(new RegExp('^\\s*' + String(m.nome).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*:\\s*', 'i'), ''))))))))),
     secao('pesquisar-lojas', 'Comparar lojas',
-      el('form', { class: 'busca-form', onsubmit: (ev) => { ev.preventDefault(); buscarCompras(q.value); } },
-        q, el('button', { type: 'submit', class: 'on' }, 'Pesquisar acompanhados'),
-        el('button', { type: 'button', onclick: () => { if(q.reportValidity() && r?.situacao !== 'carregando') buscarCompras(q.value, true); } }, c.siteDasLojas ? 'Pesquisar nas lojas ao vivo' : 'Pesquisar nos apps')),
+      el('form', { class: 'busca-form', onsubmit: (ev) => { ev.preventDefault(); buscarCompras(q.value, !c.siteDasLojas); } },
+        q, el('button', { type: 'submit', class: 'on' }, c.siteDasLojas ? 'Pesquisar acompanhados' : 'Pesquisar nos apps'),
+        c.siteDasLojas ? el('button', { type: 'button', onclick: () => { if(q.reportValidity() && r?.situacao !== 'carregando') buscarCompras(q.value, true); } }, 'Pesquisar nas lojas ao vivo') : null),
       r?.situacao === 'carregando' ? el('p', { role: 'status' }, r.aoVivo ? (c.siteDasLojas ? 'Consultando as três lojas. Resultados podem ser parciais.' : 'Procurando nos apps do celular. Leva uns minutos.') : 'Consultando preços acompanhados…') : null,
       r?.situacao === 'erro' ? el('button', { type: 'button', onclick: () => buscarCompras(r.termo,r.aoVivo) }, 'Tentar novamente') : null,
       r?.situacao === 'pronta' ? el('div', {},
@@ -2379,7 +2379,7 @@ function abaCarrinho(id) {
           r.comparacao?.nota ? vazio(r.comparacao.nota) : null,
           r.otimizacaoCarrinho?.totalEstimado != null ? vazio('Estimativa de envios individuais: '+reais(r.otimizacaoCarrinho.totalEstimado/100)) : null) : null,
         el('h3', {}, 'Ofertas acompanhadas'), r.ofertas?.length ? lista(montarOfertas(r.ofertas)) : vazio('Nenhuma oferta acompanhada corresponde à busca.'),
-        el('div', { class: 'botoes' }, (r.links || []).map((l) => linkExterno(l.url, l.nome, 'bt')))) : null),
+        c.siteDasLojas ? el('div', { class: 'botoes' }, (r.links || []).map((l) => linkExterno(l.url, l.nome, 'bt'))) : null) : null),
     revisoesDeCompra(c, loja, fazer),
   ];
 }

@@ -135,6 +135,18 @@ test('medida no nome: kg, litro, pacote e kit', () => {
   assert.equal(M.lerMedida('Maçã Pink Lady').base, null);
 });
 
+test('casamento do item com o anúncio aceita alternativas e não confunde utensílio com alimento', () => {
+  const { casaProduto, melhorPara } = require('./apps-casa');
+  assert.equal(casaProduto('Ovo', 'Cozedor de Ovos Aquecedor Portátil para até 7 Ovos Elétrico 220V'), false);
+  assert.equal(casaProduto('Sabão roupas líquido refil', 'Brilhante Sabão Liquido Limpeza Total Refil 900 Ml'), true);
+  assert.equal(casaProduto('Leite em pó ou leite líquido 4l', 'Leite Integral Italac 4L'), true);
+  assert.equal(casaProduto('Leite em pó ou leite líquido 4l', 'Leite UHT Integral Italac 1L'), false);
+  const prods = [{ loja: 'amazon', produto: 'Leite em Pó Integral Piracanjuba 25kg', preco: 1089 },
+    { loja: 'shopee', produto: 'Leite em Pó Integral Piracanjuba 400g', preco: 18.9 },
+    { loja: 'mercadoLivre', produto: 'Leite Integral Italac 4L', preco: 19.9 }];
+  assert.equal(melhorPara('Leite em pó ou leite líquido 4l', prods).produto, 'Leite Integral Italac 4L');
+});
+
 // Celular de mentira: guarda os comandos e devolve a tela gravada da vez.
 function celularFalso(telas, { pacote } = {}) {
   const comandos = [];
@@ -163,6 +175,20 @@ test('leitura acende no brilho mínimo e termina na tela inicial, apagada, com o
   assert.deepEqual(c.comandos.slice(-4).map((x) => x.replace(/^shell /, '')), ['input keyevent HOME', 'input keyevent SLEEP', 'settings put system screen_brightness 77', 'settings put system screen_brightness_mode 1']);
   assert.ok(c.comandos.some((x) => x.includes("https://www.amazon.com.br/s?k=caf%C3%A9%20500g")));
   assert.ok(!c.comandos.some((x) => /input (tap|text)/.test(x)), 'nas lojas não há toque nem digitação');
+});
+
+test('busca nas lojas dos marketplace ordena pelo menor preço', async () => {
+  const casos = [
+    ['amazon', 'amazon-busca', 'https://www.amazon.com.br/s?k=caf%C3%A9%20500g&s=price-asc-rank'],
+    ['mercadoLivre', 'mercadoLivre-busca', 'https://lista.mercadolivre.com.br/caf%C3%A9%20500g_OrderId_PRICE'],
+    ['shopee', 'shopee-busca', 'https://shopee.com.br/search?keyword=caf%C3%A9%20500g&sortBy=price&order=asc'],
+  ];
+  for (const [loja, tela, url] of casos) {
+    const c = celularFalso([tela], { pacote: LOJAS_APP[loja].pacote });
+    const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera }).buscarNaLoja(loja, 'café 500g');
+    assert.equal(r.motivo, null, loja);
+    assert.ok(c.comandos.some((x) => x.includes(url)), loja + ': ' + url);
+  }
 });
 
 test('erro no meio da leitura também apaga a tela', async () => {
@@ -207,12 +233,12 @@ test('Fort: escolhe a loja de Rio do Sul, abre Promoções e rola sem repetir of
   const c = celularFalso(['fort-abertura', 'fort-escolher-loja', 'fort-inicio', 'fort-ofertas', 'fort-ofertas', 'fort-ofertas-2', 'fort-ofertas-2'], { pacote: LOJAS_APP.fort.pacote });
   const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera, agora: () => AGORA }).lerMercado('fort');
   assert.equal(r.motivo, null);
-  assert.deepEqual(c.comandos.filter((x) => /input tap/.test(x)), ['shell input tap 540 1283', 'shell input tap 540 1126', 'shell input tap 370 2134']);
+  assert.deepEqual(c.comandos.filter((x) => /input tap/.test(x)), ['shell input tap 540 1283', 'shell input tap 540 1126', 'shell input tap 370 2134', 'shell input tap 145 357', 'shell input tap 573 2134']);
   assert.equal(new Set(r.produtos.map((p) => p.produto)).size, r.produtos.length);
   assert.ok(r.produtos.some((p) => /Sococo/.test(p.produto)));
 });
 
-test('a rolagem do mercado para em 15 telas mesmo com ofertas novas a cada tela', async () => {
+test('a rolagem do mercado para no limite de segurança mesmo com ofertas novas a cada tela', async () => {
   let n = 0;
   const comandos = [];
   const rodar = async (args) => {
@@ -221,7 +247,7 @@ test('a rolagem do mercado para em 15 telas mesmo com ofertas novas a cada tela'
     return /get system/.test(x) ? '1' : '';
   };
   const r = await criarAppsCelular({ rodar, esperar: semEspera }).lerMercado('brasilAtacadista');
-  assert.equal(r.produtos.length, 15);
+  assert.equal(r.produtos.length, require('./marketplaces/apps-celular').MAX_TELAS_MERCADO);
 });
 
 test('aviso do Android por cima do app: não toca em nada e diz o motivo', async () => {
@@ -578,4 +604,131 @@ test('verbo "procura/busca/acha/pesquisa" só vira busca nos apps com sinal de p
 test('apelido da loja cai no lugar certo com emoji no texto', () => {
   const { comApelido } = require('./casa-produtos');
   assert.equal(comApelido({}, '🧾 nota 🛒 LUCIANE JUMES COELHO CIA LTDA 🥛 ok', 'Luciane Jumes Coelho & Cia Ltda'), '🧾 nota 🛒 Mercado perto de casa 🥛 ok');
+});
+
+// ---- abas de promoção e jornal/encarte dos mercados (28/12/2026) ----
+const escXml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '&#10;');
+const noXml = (pkg, { text = '', desc = '', clickable = false, b = [0, 0, 100, 100] }) =>
+  `<node text="${escXml(text)}" content-desc="${escXml(desc)}" package="${pkg}" clickable="${clickable}" bounds="[${b[0]},${b[1]}][${b[2]},${b[3]}]" />`;
+const telaXml = (pkg, nos) => `<hierarchy rotation="0">${nos.map((n) => noXml(pkg, n)).join('')}</hierarchy>`;
+
+function celularGuionado(pkg, inicial, telas, { tocar, back } = {}) {
+  let estado = inicial, prints = 0;
+  const comandos = [];
+  const rodar = async (args) => {
+    const c = args.join(' ');
+    comandos.push(c);
+    if (/get system screen_brightness_mode/.test(c)) return '1\n';
+    if (/get system screen_brightness$/.test(c)) return '77\n';
+    if (/uiautomator dump/.test(c)) return telaXml(pkg, typeof telas === 'function' ? telas(estado) : telas[estado]);
+    if (/input tap/.test(c)) { const m = c.match(/input tap (\d+) (\d+)/); if (tocar) { const n = tocar(estado, Number(m[1]), Number(m[2])); if (n) estado = n; } return ''; }
+    if (/input keyevent BACK/.test(c)) { if (back) { const n = back(estado); if (n) estado = n; } return ''; }
+    return '';
+  };
+  return { rodar, comandos, estado: () => estado, capturarPng: async () => Buffer.from('png-' + (++prints)) };
+}
+
+test('Brasil Atacadista lê todas as abas de desconto e o Jornal (imagens)', async () => {
+  const pkg = LOJAS_APP.brasilAtacadista.pacote;
+  const base = [
+    { desc: 'Guia 1 de 3\nMinhas Ofertas Exclusivas', clickable: true, b: [0, 100, 300, 200] },
+    { desc: 'Guia 2 de 3\nBanana Brasil 🍌', clickable: true, b: [300, 100, 600, 200] },
+    { desc: 'Guia 3 de 3\nPra Você', clickable: true, b: [600, 100, 900, 200] },
+  ];
+  const rodape = [{ desc: 'Descontos', clickable: true, b: [207, 1998, 361, 2167] }, { desc: 'Jornal', clickable: true, b: [526, 1998, 618, 2167] }];
+  const telas = {
+    d1: [...base, rodape[0], rodape[1], { desc: 'Café Um 500g\nR$ 10,00\nR$ 8,00', b: [0, 600, 500, 900] }],
+    d2: [...base, rodape[0], rodape[1], { desc: 'Arroz Dois 1kg\nR$ 12,00\nR$ 9,00', b: [0, 600, 500, 900] }],
+    d3: [...base, rodape[0], rodape[1], { desc: 'Feijão Três 1kg\nR$ 9,00\nR$ 7,00', b: [0, 600, 500, 900] }],
+    jornal: [{ desc: 'Jornal de ofertas', b: [45, 113, 578, 206] }, ...rodape],
+  };
+  const tocar = (est, x, y) => {
+    if (est.startsWith('d')) {
+      if (y > 1900 && x >= 526 && x <= 618) return 'jornal';
+      if (y >= 100 && y <= 200) return x < 300 ? 'd1' : x < 600 ? 'd2' : 'd3';
+    }
+    return null;
+  };
+  const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ponte-jornal-'));
+  try {
+    const c = celularGuionado(pkg, 'd1', telas, { tocar });
+    const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera, pastaCapturas: tmp, capturarPng: c.capturarPng }).lerMercado('brasilAtacadista');
+    assert.equal(r.motivo, null);
+    assert.deepEqual(new Set(r.produtos.map((p) => p.produto)), new Set(['Café Um 500g', 'Arroz Dois 1kg', 'Feijão Três 1kg']));
+    assert.equal(r.capturas.length, 3, 'as telas roladas do Jornal viram imagens para ler');
+    assert.ok(r.capturas.every((f) => fs.existsSync(f)));
+    assert.ok(c.comandos.filter((x) => /input tap/.test(x)).some((x) => /tap 450 150/.test(x)), 'toca a aba Guia 2');
+    assert.ok(c.comandos.filter((x) => /input tap/.test(x)).some((x) => /tap 750 150/.test(x)), 'toca a aba Guia 3');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('Catarinão lê a aba Em Promoção (não só Indicados) e as imagens dos Encartes', async () => {
+  const pkg = LOJAS_APP.catarinao.pacote;
+  const telas = {
+    home: [{ text: 'Promoções', b: [61, 779, 244, 824] }, { text: 'Encartes', b: [838, 779, 984, 824] }],
+    promo: [{ text: 'Promoções', b: [143, 126, 360, 180] }, { text: 'Em Promoção', b: [151, 652, 424, 753] }, { text: 'Indicados', b: [444, 652, 694, 753] }],
+    em: [{ text: 'Promoções', b: [143, 126, 360, 180] }, { text: 'Em Promoção', b: [151, 652, 424, 753] }, { text: '752 produtos encontrados', b: [0, 748, 1080, 860] },
+      { text: 'OFERTA APP', b: [191, 1065, 402, 1108] }, { text: 'Achoc. Pirakids Tp200ml', b: [112, 1510, 365, 1597] }, { text: 'R$ 1,59', b: [106, 1628, 230, 1673] }, { text: 'R$ 1,29', b: [106, 1681, 272, 1738] }],
+    encartes: [{ text: 'Encartes', b: [154, 126, 1080, 180] }, { text: 'OFERTAS DE DEZEMBRO', b: [225, 545, 663, 610] }, { text: 'TABLÓIDE', b: [225, 781, 405, 846] }],
+    viewer: [{ text: 'OFERTAS DE DEZEMBRO', b: [154, 112, 627, 165] }],
+  };
+  const tocar = (est, x, y) => {
+    if (est === 'home' && y > 700 && y < 900) return x < 500 ? 'promo' : 'encartes';
+    if (est === 'promo' && y >= 652 && y <= 753 && x >= 151 && x <= 424) return 'em';
+    if (est === 'encartes' && y > 400 && y < 900) return 'viewer';
+    return null;
+  };
+  const back = (est) => (est === 'em' || est === 'promo' || est === 'viewer' || est === 'encartes') ? (est === 'viewer' || est === 'encartes' ? 'home' : 'home') : null;
+  const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ponte-encartes-'));
+  try {
+    const c = celularGuionado(pkg, 'home', telas, { tocar, back: (est) => { if (est === 'viewer') return 'encartes'; if (est === 'em' || est === 'promo' || est === 'encartes') return 'home'; return null; } });
+    const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera, pastaCapturas: tmp, capturarPng: c.capturarPng }).lerMercado('catarinao');
+    assert.equal(r.motivo, null);
+    assert.equal(achar(r.produtos, /Pirakids/).preco, 1.29);
+    assert.equal(r.capturas.length, 2, 'uma imagem por encarte aberto');
+    assert.ok(c.comandos.filter((x) => /input tap/.test(x)).some((x) => /tap 288 703/.test(x)), 'toca Em Promoção');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('Fort lê Promoções, Clube Mais e os Folhetos (Jornal/encarte) do app', async () => {
+  const pkg = LOJAS_APP.fort.pacote;
+  const card = 'Clube +\nOferta\nR$ 9,98\n-10%\nR$ 8,98\nMaçã Pink Lady';
+  const rodape = [{ desc: 'Início', clickable: true, b: [107, 2054, 236, 2214] }, { desc: '+99\nPromoções', clickable: true, b: [259, 2054, 481, 2214] }, { desc: 'Clube', clickable: true, b: [504, 2054, 641, 2214] }];
+  const telas = {
+    home: [...rodape, { desc: 'Folheto de Ofertas', clickable: true, b: [56, 948, 281, 1280] }],
+    promo: [{ desc: 'Promoções', b: [248, 124, 872, 189] }, { desc: 'Todos', clickable: true, b: [56, 306, 234, 407] }, { desc: card, clickable: true, b: [56, 590, 523, 1540] }, ...rodape],
+    clube: [{ desc: 'Clube Mais', b: [248, 124, 1024, 189] }, { desc: 'Folhetos\nConfira as nossas ofertas', clickable: true, b: [56, 924, 595, 1262] }, { desc: card, clickable: true, b: [56, 1810, 518, 2400] }],
+    folhetos: [{ desc: 'Encartes disponíveis para a loja: Rio do Sul - 255', b: [56, 851, 1024, 981] }, { desc: '', clickable: true, b: [56, 1037, 523, 1867] }, { desc: '', clickable: true, b: [557, 1037, 1024, 1867] }],
+    viewer: [{ desc: '', b: [0, 0, 1080, 2400] }],
+  };
+  const tocar = (est, x, y) => {
+    if (est === 'home' && y > 1900) return x >= 259 && x <= 481 ? 'promo' : null;
+    if (est === 'promo' && y > 1900 && x >= 504 && x <= 641) return 'clube';
+    if (est === 'clube' && y >= 924 && y <= 1262) return 'folhetos';
+    if (est === 'folhetos' && y >= 1037) return 'viewer';
+    return null;
+  };
+  const back = (est) => est === 'viewer' ? 'folhetos' : null;
+  const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ponte-folhetos-'));
+  try {
+    const c = celularGuionado(pkg, 'home', telas, { tocar, back });
+    const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera, pastaCapturas: tmp, capturarPng: c.capturarPng }).lerMercado('fort');
+    assert.equal(r.motivo, null);
+    assert.equal(achar(r.produtos, /Maçã Pink Lady/).preco, 8.98);
+    assert.equal(r.capturas.length, 4, 'duas páginas de cada um dos dois folhetos');
+    assert.ok(c.comandos.filter((x) => /input tap/.test(x)).some((x) => /tap 573 2134/.test(x)), 'abre Clube');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('Casa usa a leitura por imagem do Jornal/encarte como oferta do app', async () => {
+  const salvas = [];
+  const casa = criarAppsCasa({
+    estado: {}, apps: { lerMercado: async (loja) => ({ loja, produtos: [], capturas: ['/tmp/jornal.png'], codigo: null, motivo: null }) },
+    ofertas: { registrarDoApp: (loja, itens) => { salvas.push([loja, itens]); return itens.length; } },
+    lerImagem: async () => [{ produto: 'Café 500g', preco: 19.9 }, { produto: 'Leite 1L', preco: 4.99 }],
+  });
+  await casa.atualizar('fort').fim;
+  assert.equal(salvas.length, 1);
+  assert.deepEqual(salvas[0][1].map((p) => [p.produto, p.preco]), [['Café 500g', 19.9], ['Leite 1L', 4.99]]);
+  assert.equal(casa.painel().apps.find((a) => a.id === 'fort').produtos, 2);
 });

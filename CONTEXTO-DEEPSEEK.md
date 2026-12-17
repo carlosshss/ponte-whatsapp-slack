@@ -676,3 +676,15 @@ Pedido do dono: "todo contexto agora precisa rodar nos aplicativos nao é para  
 - **`mercado.js`**: `guardarDoApp` monta o link; o aviso de preço-alvo salva e manda o link. Com `buscarNosApps` (sempre na ponte), o caminho do Claude com WebSearch/WebFetch e `conferirLinks` não rodam.
 - **Parado, não apagado**: `marketplaces/navegador.js`, `lojas.js`, `perfis-*.js`, sessões e cookies.
 - Testes: `teste-apps-sem-site.js`.
+
+
+## 32. 17/12/2026 — revisão dos apps: todas as promoções, Jornal/encarte e menor preço
+
+Pedido do dono: ler todas as promoções que não são dos jornais, ler a aba Jornal/encarte dos três mercados locais, pegar os menores preços nos três apps de marketplace e não pesquisar preço fora deles; se possível sem acender a tela.
+
+- **Mercados locais**: `marketplaces/apps-celular.js` deixou de ler só uma tela. Fort lê Promoções › Todos e Clube Mais; Catarinão entra em **Em Promoção** (não fica só nos Indicados); Brasil Atacadista percorre todas as **Guias** de Descontos. A rolagem vai até o fim (limite de segurança de 150 telas), sem repetir oferta.
+- **Jornal/encarte**: as três abas são imagens (Fort › Folhetos, Catarinão › Encartes, Brasil › Jornal). O leitor abre o encarte, tira print das páginas e `apps-casa.jobMercado` passa cada print por `lerOfertasDaImagem` (visão da estação de IA, OCR como reserva); as ofertas entram no mesmo histórico `origem: 'app'` e o print é apagado depois. `lerImagem` é injetável nos testes.
+- **Marketplace**: as buscas dos três apps vão ordenadas por menor preço (Amazon `s=price-asc-rank`, Mercado Livre `_OrderId_PRICE`, Shopee `sortBy=price&order=asc`). O casamento item × anúncio aceita alternativas ("leite em pó ou líquido"), ignora conectores e palavras genéricas, e bloqueia eletrodomésticos/utensílios (ex.: "cozedor de ovos" não é "ovo").
+- **Só os três marketplace**: o painel **Comparar lojas** sempre usa `/api/compras/pesquisa` (apps) no modo sem site; não mostra mais links de site/Google Shopping; `capacidades()` não lista Google no modo apps; `compras.buscar` não devolve links externos. No agente, pergunta com "?" não manda mais preço para a internet (`pesquisaDeProduto`) e o prompt de busca na web não pede preço.
+- **Tela**: testado com a tela apagada: `am start` não acorda o aparelho e o `uiautomator` só devolve a tela de bloqueio/notificações; portanto continua acendendo no brilho mínimo e apagando no fim. Não há tela virtual neste Android 15.
+- Testes: `teste-apps-lojas.js` cobre abas, Jornal/encarte e ordenação; `teste-apps-sem-site.js` cobre preço sem internet; `teste-casa-textos.js` cobre painel sem links de site.

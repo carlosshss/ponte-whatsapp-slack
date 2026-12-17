@@ -32,7 +32,9 @@ test('Casa G5: telas ativas da Casa não falam em site, navegador, checkout nem 
   // os restos de site continuam presos atrás da chave do site desligado
   assert.match(a, /c\.siteDasLojas \? carrinhosExternos\(c\) : null/);
   assert.match(a, /c\.siteDasLojas \? painelCestasP3\(c\) : null/);
-  assert.match(a, /c\.siteDasLojas \? 'Pesquisar nas lojas ao vivo' : 'Pesquisar nos apps'/);
+  assert.match(a, /c\.siteDasLojas \? 'Pesquisar acompanhados' : 'Pesquisar nos apps'/);
+  assert.match(a, /buscarCompras\(q\.value, !c\.siteDasLojas\)/);
+  assert.match(a, /c\.siteDasLojas \? el\('div', \{ class: 'botoes' \}, \(r\.links \|\| \[\]\)\.map/);
 });
 
 test('Casa G5: rótulos de situação e nomes de tela não se repetem nem usam jargão', () => {
