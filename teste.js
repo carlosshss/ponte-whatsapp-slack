@@ -9150,3 +9150,4 @@ require('./teste-apps-lojas');
 require('./teste-apps-sem-site');
 
 require('./teste-casa-pendencias');
+require('./teste-casa-acoes');
