@@ -29,26 +29,46 @@ function sugestaoDe(m) {
 
 function criarSugestoesPedidos({ google, jaRegistrado, agora = Date.now }) {
   let cache = { em: 0, itens: [] }, lendo = null;
+  const estado = { ultimaTentativa: 0, ultimoSucesso: 0, ultimoErro: null, mensagens: 0, novas: 0, jaConhecidas: 0, itens: 0 };
+  const filtrar = () => {
+    const novos = cache.itens.filter((i) => !jaRegistrado(i.loja, i.numero));
+    estado.mensagens = cache.itens.length;
+    estado.itens = cache.itens.length;
+    estado.novas = novos.length;
+    estado.jaConhecidas = Math.max(0, cache.itens.length - novos.length);
+    return novos;
+  };
   async function listar() {
-    if (!google.configurado()) { cache={em:0,itens:[]}; throw new Error('Gmail ainda não foi autorizado.'); }
-    if (cache.em + 60000 > agora()) return cache.itens.filter((i) => !jaRegistrado(i.loja, i.numero));
-    if (!lendo) lendo = google.metadadosPedidos(FONTES.map((f) => f.dominio)).then((mensagens) => {
-      if (!google.configurado()) { cache={em:0,itens:[]}; throw new Error('A autorização do Gmail foi removida.'); }
-      const unicos = new Map();
-      for (const m of mensagens) {
-        const i = sugestaoDe(m);
-        if (i && !unicos.has(i.id)) unicos.set(i.id, i);
-      }
-      cache = { em: agora(), itens: [...unicos.values()].sort((a, b) => (b.em || 0) - (a.em || 0)) };
-    }).finally(() => { lendo = null; });
-    await lendo;
-    return cache.itens.filter((i) => !jaRegistrado(i.loja, i.numero));
+    estado.ultimaTentativa = agora();
+    try {
+      if (!google.configurado()) { cache = { em: 0, itens: [] }; throw new Error('Gmail ainda não foi autorizado.'); }
+      if (cache.em + 60000 > agora()) { estado.ultimoSucesso = estado.ultimoSucesso || cache.em; estado.ultimoErro = null; return filtrar(); }
+      if (!lendo) lendo = google.metadadosPedidos(FONTES.map((f) => f.dominio)).then((mensagens) => {
+        if (!google.configurado()) { cache = { em: 0, itens: [] }; throw new Error('A autorização do Gmail foi removida.'); }
+        const unicos = new Map();
+        for (const m of mensagens) {
+          const i = sugestaoDe(m);
+          if (i && !unicos.has(i.id)) unicos.set(i.id, i);
+        }
+        cache = { em: agora(), itens: [...unicos.values()].sort((a, b) => (b.em || 0) - (a.em || 0)) };
+        estado.ultimoSucesso = cache.em; estado.ultimoErro = null;
+      }).finally(() => { lendo = null; });
+      await lendo;
+      return filtrar();
+    } catch (e) {
+      estado.ultimoErro = String((e && e.message) || e).slice(0, 160);
+      throw e;
+    }
   }
   function selecionar(id) {
     if (!google.configurado() || cache.em + 15 * 60000 <= agora()) return null;
     return cache.itens.find((i) => i.id === id && !jaRegistrado(i.loja, i.numero)) || null;
   }
-  return { listar, selecionar };
+  /** Metadados para a tela: última tentativa/sucesso/falha e quantas mensagens eram novas versus já conhecidas. */
+  function resumo() {
+    return { ...estado, itensSemValorNoEmail: true, cacheEm: cache.em || 0 };
+  }
+  return { listar, selecionar, resumo };
 }
 
 module.exports = { criarSugestoesPedidos };

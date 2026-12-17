@@ -166,7 +166,7 @@ function anotarSugestao(atual, i, agora) {
       id: randomBytes(5).toString('hex'), loja: i.loja, numero: i.numero, rastreio: null, situacao: 'anotado', em: i.em || agora,
     }],
   });
-  return gravar({ ...atual, registrosEncerrados, pedidos }, 'Compra registrada a partir do e-mail selecionado.');
+  return gravar({ ...atual, registrosEncerrados, pedidos }, 'Pedido registrado a partir do e-mail selecionado. Pagamento, itens, valor e trânsito ficam como situação desconhecida até você conferir.');
 }
 
 function revisar(p, origem, agora) {

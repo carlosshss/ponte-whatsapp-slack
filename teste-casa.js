@@ -262,7 +262,7 @@ test('Casa R9: pedidos das três lojas viram uma lista só, com etapa, atraso e 
   assert.equal(ml.atrasoDias, 0);
   assert.equal(ml.rastreio, 'AA123456789BR');
   const sh = u.entregas.find((e) => e.numero === 'SH1');
-  assert.equal(sh.etapa, 'pago', 'compra anotada sem leitura da loja já é considerada paga');
+  assert.equal(sh.etapa, 'desconhecida', 'compra anotada sem leitura da loja não é presumida paga');
   assert.equal(u.correios.length, 1, 'encomenda avulsa dos Correios entra na mesma visão');
   assert.equal(u.correios[0].numero, 'BB987654321BR');
   assert.equal(u.atrasados.length, 1);

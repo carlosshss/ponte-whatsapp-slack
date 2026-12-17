@@ -264,7 +264,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       if (r.situacao !== 'anotado') continue;
       if (p.registros.filter((x) => x.loja === r.loja).length !== 1) continue; // mesmo criterio de itensParaEstoque
       const e = entregasUnificadas.etapaDe(r, agora());
-      if (!['pago', 'separando', 'enviado'].includes(e.etapa)) continue;
+      if (!['pago', 'separando', 'enviado', 'desconhecida'].includes(e.etapa)) continue;
       for (const i of p.itens || []) {
         if (i.oferta?.loja !== r.loja || i.oferta.similar || normalizar(i.nome) !== normalizar(i.oferta.referencia)) continue;
         const iguais = estoque.filter((x) => normalizar(x.nome) === normalizar(i.nome));
@@ -780,6 +780,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   const jaRegistrado = (loja, numero) => registroExiste(dados(),loja,numero);
   const sugestoes = google ? require('./compras-gmail').criarSugestoesPedidos({ google, jaRegistrado, agora }) : null;
   async function sugerirPedidos() { return sugestoes ? sugestoes.listar() : []; }
+  const estadoSugestoes = () => sugestoes ? sugestoes.resumo() : null;
 
   // Vista unificada para Casa e Financeiro. Entrega informada pela loja não é
   // confirmação física de recebimento; não muda estoque nem lança despesas.
@@ -1338,7 +1339,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         : 'Preço pelos apps do celular. A Ponte não põe nada no carrinho das lojas por enquanto: manda o link e salva no painel, em Casa › Links para comprar.'
     ].join('\n'));
     if(origem&&/^(?:entregas das compras|entregas pendentes|acompanhar minhas compras|o que esta a caminho|encomendas a caminho|o que ainda nao chegou|minhas encomendas)$/.test(texto)){
-      const rotuloEtapa={pago:'compra feita, sem leitura de envio',separando:'em separação',enviado:'enviado',entregue:'entregue pela loja',devolucao:'em devolução',reembolsado:'reembolso',cancelado:'cancelado',aguardando_pagamento:'pagamento pendente'};
+      const rotuloEtapa={desconhecida:'situação desconhecida',pago:'pagamento confirmado, sem leitura de envio',separando:'em separação',enviado:'enviado',entregue:'entregue pela loja',devolucao:'em devolução',reembolsado:'reembolso',cancelado:'cancelado',aguardando_pagamento:'pagamento pendente'};
       const r=resumoPosCompra(), linhas=r.entregas.slice(0,8).map(i=>{
         const estado=i.reembolsoInformado?'reembolso informado; confira o extrato':i.situacaoLoja==='cancelled'?'cancelado pela loja':rotuloEtapa[i.etapa]||i.situacao.replaceAll('_',' ');
         return '• '+LOJAS[i.loja].nome+' · '+estado+(i.atrasoDias>0?' · '+i.atrasoDias+' dia(s) de atraso':'')+(i.confirmarRecebimento?' — confirme o recebimento no painel':'')+(i.prazo?' · prazo '+i.prazo.split('-').reverse().join('/'):'');

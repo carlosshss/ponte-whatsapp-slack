@@ -1497,19 +1497,25 @@ function entregasDaCasa(d, id = '') {
   }
   const filtradas = id ? todas.filter((e) => String(e.id) === String(id) || String(e.pedido) === String(id) || String(e.numero) === String(id)) : todas;
   const origem = { pedido: 'Pedido registrado', correios: 'Encomenda avulsa', apps: 'Leitura dos apps' };
+  const ETAPA_ENTREGA = { desconhecida: ['Situação desconhecida', 'neutro'], pago: ['Pagamento confirmado', 'info'],
+    separando: ['Em separação', 'info'], enviado: ['Enviado', 'info'], entregue: ['Entregue', 'bom'], devolucao: ['Em devolução', 'atencao'],
+    reembolsado: ['Reembolsado', 'bom'], cancelado: ['Cancelado', 'neutro'], aguardando_pagamento: ['Aguardando pagamento', 'atencao'] };
+  const PAGAMENTO_ENTREGA = { aprovado: 'confirmado', recusado: 'recusado', pendente: 'indefinido', reembolsado: 'reembolsado' };
   const cartao = (e) => {
-    const status = String(e.etapa || 'sem informação').replace(/_/g, ' ');
-    const tom = ['entregue', 'reembolsado'].includes(e.etapa) ? 'bom' : e.atrasoDias > 0 ? 'atencao' : 'neutro';
+    const [status, tomEtapa] = ETAPA_ENTREGA[e.etapa] || [String(e.etapa || 'sem informação').replace(/_/g, ' '), 'neutro'];
+    const tom = e.atrasoDias > 0 ? 'atencao' : tomEtapa;
     const quando = e.pedidoEm ? 'pedido em ' + diaMesDe(e.pedidoEm) : e.em ? 'lido em ' + quandoLeitura(e.em) : e.desde ? 'desde ' + diaMes(e.desde) : null;
     const itens = [origem[e.origem] || 'Entrega', e.numero ? 'nº ' + e.numero : null, e.rastreio ? 'rastreio ' + e.rastreio : null, quando].filter(Boolean).join(' · ');
-    const prazos = [e.prazo ? 'previsão ' + diaMes(e.prazo) : null, e.atrasoDias > 0 ? e.atrasoDias + (e.atrasoDias === 1 ? ' dia de atraso' : ' dias de atraso') : null,
-      e.pagamento ? 'pagamento ' + e.pagamento : null, e.situacao ? e.situacao : null].filter(Boolean).join(' · ');
-    return el('article', { class: 'item', 'data-entrega': e.id || e.numero || e.rastreio || '' },
+    const prazos = [e.prazo ? 'previsão ' + diaMes(e.prazo) : 'prazo não informado', e.atrasoDias > 0 ? e.atrasoDias + (e.atrasoDias === 1 ? ' dia de atraso' : ' dias de atraso') : null,
+      e.pagamento ? 'pagamento ' + (PAGAMENTO_ENTREGA[e.pagamento] || e.pagamento) : 'pagamento indefinido',
+      e.leituraAtual ? 'última leitura da loja ' + quandoLeitura(e.leitura) : 'sem leitura atual da loja',
+      e.situacao && !e.etapa ? 'situação ' + e.situacao : null].filter(Boolean).join(' · ');
+    const abrir = e.pedido ? el('a', { href: '#casa/carrinho/' + e.pedido, class: 'bt', onclick: () => rascunhos.set('voltar-pedido', 'casa/encomendas') }, 'Abrir pedido') : null;
+    return el('article', { class: 'item', 'data-entrega': e.id || e.numero || e.rastreio || '', 'data-etapa': e.etapa || '' },
       el('div', { class: 'linha' }, el('strong', { class: 'nome' }, [e.lojaNome || nomeLoja(e.loja), e.nome || 'Compra'].filter(Boolean).join(' · ')), etiqueta(status, tom)),
       el('p', { class: 'suave' }, itens),
-      el('p', { class: 'suave' }, prazos || 'Sem informação de prazo, pagamento ou situação.'),
-      el('div', { class: 'botoes' },
-        e.pedido ? atalho('casa/carrinho/' + e.pedido, 'Abrir pedido') : null,
+      el('p', { class: 'suave' }, prazos),
+      el('div', { class: 'botoes' }, abrir,
         e.rastreio ? linkExterno('https://rastreamento.correios.com.br/app/index.php?objetos=' + encodeURIComponent(e.rastreio), 'Rastrear nos Correios', 'bt') : null));
   };
   return secao('encomendas', 'Encomendas e entregas',
@@ -1523,9 +1529,12 @@ function resumoEntregas(d) {
   const u = d.dia?.entregas || {};
   const caminho = (u.aCaminho || []).length, atrasados = (u.atrasados || []).length;
   const avulsas = (u.correios || []).length + (u.apps || []).length;
-  if (!caminho && !atrasados && !avulsas) return null;
+  const semInfo = (u.entregas || []).filter((e) => e.etapa === 'desconhecida').length;
+  if (!caminho && !atrasados && !avulsas && !semInfo) return null;
   return el('div', { class: 'casa-lista-acoes' },
-    el('p', { class: 'suave' }, [quantidade(caminho, 'pedido a caminho', 'pedidos a caminho'), atrasados ? quantidade(atrasados, 'atrasado', 'atrasados') : null,
+    el('p', { class: 'suave' }, [caminho ? quantidade(caminho, 'pedido em separação ou enviado', 'pedidos em separação ou enviados') : null,
+      atrasados ? quantidade(atrasados, 'atrasado', 'atrasados') : null,
+      semInfo ? quantidade(semInfo, 'pedido registrado sem informação de trânsito', 'pedidos registrados sem informação de trânsito') : null,
       avulsas ? quantidade(avulsas, 'encomenda avulsa', 'encomendas avulsas') : null].filter(Boolean).join(' · ')),
     atalho('casa/encomendas', 'Ver entregas e encomendas', 'bt'));
 }
@@ -2156,13 +2165,13 @@ function painelPosCompraP3(c){
   const resumoPedidos=registros.length
     ? el('div',{class:'casa-lista-acoes'},el('p',{class:'suave'},[quantidade(registros.length,'pedido registrado','pedidos registrados'),
         semInfo.length?quantidade(semInfo.length,'sem informação de trânsito','sem informação de trânsito'):null].filter(Boolean).join(' · ')),
-      el('div',{class:'botoes'},atalho('casa/encomendas','Ver entregas','bt')))
+      el('div',{class:'botoes'},el('a',{href:'#casa/encomendas',class:'bt',onclick:()=>rascunhos.set('voltar-pedido','casa/compras')},'Ver entregas')))
     : el('p',{class:'suave'},'Nenhum pedido registrado ainda.');
   const listaPedidos=registros.length?lista(registros.slice(0,6).map((x)=>el('article',{class:'item'},
     el('div',{class:'linha'},el('strong',{},(c.capacidade.find((l)=>l.id===x.loja)?.nome||nomeLoja(x.loja))+(x.numero?' · nº '+x.numero:'')),
       etiqueta(x.situacao==='anotado'&&!x.leituraLoja?'Situação desconhecida':textoSimples(String(x.situacao||'').replaceAll('_',' ')),x.situacao==='anotado'&&!x.leituraLoja?'neutro':'info')),
     el('p',{class:'suave'},[x.em?'pedido em '+diaMesDe(x.em):null,x.leituraLoja?.em?'última leitura da loja '+quandoLeitura(x.leituraLoja.em):'sem leitura da loja',x.entregaPrevista?'prazo '+diaMes(x.entregaPrevista):'prazo não informado'].filter(Boolean).join(' · ')),
-    atalho('casa/carrinho/'+x.pedido,'Ver pedido')))):null;
+    el('a',{href:'#casa/carrinho/'+x.pedido,class:'bt',onclick:()=>rascunhos.set('voltar-pedido','casa/compras')},'Ver pedido')))):null;
   return dobra('p3-pos-compra','Entregas e reposição',resumoPedidos,listaPedidos,
     el('button',{type:'button',disabled:r?.carregando||null,onclick:()=>consultarP3('pos')},'Atualizar acompanhamento'),
     r?.atualizadoEm?el('p',{class:'suave'},'Última atualização: '+quandoLeitura(r.atualizadoEm)):null,
@@ -2294,7 +2303,7 @@ function sugestoesDoGmail(loja, fazer) {
     recarregarTelaCompras();
     try {
       const r = await api('/api/compras/gmail', null, 180000);
-      if (csrf === token && sugestoesCompras === consulta) sugestoesCompras = { itens: r.sugestoes || [] };
+      if (csrf === token && sugestoesCompras === consulta) sugestoesCompras = { itens: r.sugestoes || [], estado: r.estado || null };
     } catch (e) {
       if (csrf !== token || sugestoesCompras !== consulta) return;
       if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
@@ -2302,15 +2311,22 @@ function sugestoesDoGmail(loja, fazer) {
     }
     recarregarTelaCompras();
   };
-  return dobra('compras-gmail', 'Compras encontradas no Gmail',
-    el('p', { class: 'suave' }, 'A Ponte lê metadados de mensagens autenticadas de marketplaces e sugere pedidos para você registrar.'),
+  const est = listaAtual?.estado || null;
+  return dobra('compras-gmail', 'Pedidos encontrados no Gmail',
+    el('p', { class: 'suave' }, 'A Ponte lê só metadados autenticados de e-mails de marketplaces e sugere pedidos para você registrar. O e-mail não traz itens nem valor; registrar não marca como pago nem mexe no estoque.'),
+    est ? el('p', { class: 'suave', role: 'status' }, [
+      'Última tentativa: ' + (est.ultimaTentativa ? quandoLeitura(est.ultimaTentativa) : 'não informada'),
+      'último sucesso: ' + (est.ultimoSucesso ? quandoLeitura(est.ultimoSucesso) : 'nenhum'),
+      est.ultimoErro ? 'falha: ' + est.ultimoErro : null,
+      est.mensagens ? quantidade(est.mensagens, 'mensagem lida', 'mensagens lidas') + ' · ' + est.novas + ' nova(s) versus ' + est.jaConhecidas + ' já conhecida(s)' : null,
+    ].filter(Boolean).join(' · ')) : null,
     el('button', { type: 'button', disabled: !!listaAtual?.carregando, onclick: consultar }, listaAtual?.erro ? 'Tentar novamente' : 'Consultar Gmail'),
     listaAtual?.carregando ? el('p', { role: 'status' }, 'Consultando o Gmail autorizado…') : null,
     listaAtual?.erro ? el('p', { class: 'erro', role: 'status' }, listaAtual.erro) : null,
     listaAtual?.itens?.length ? lista(listaAtual.itens.map((i) => el('div', { class: 'item linha' },
-      el('div', {}, el('strong', {}, (loja.get(i.loja) || nomeLoja(i.loja)) + ' · ' + (i.nome || 'Compra')), i.em ? el('p', { class: 'suave' }, quandoLeitura(i.em)) : null),
-      fazer('Registrar compra', 'importarGmail', { id: i.id }, { aoDar: () => {
-        if (sugestoesCompras?.itens) sugestoesCompras = { itens: sugestoesCompras.itens.filter((x) => x.id !== i.id) };
+      el('div', {}, el('strong', {}, (loja.get(i.loja) || nomeLoja(i.loja)) + ' · ' + (i.nome || 'Pedido') + (i.numero ? ' · nº ' + i.numero : '')), i.em ? el('p', { class: 'suave' }, quandoLeitura(i.em)) : null),
+      fazer('Registrar pedido do e-mail', 'importarGmail', { id: i.id }, { aoDar: () => {
+        if (sugestoesCompras?.itens) sugestoesCompras = { ...sugestoesCompras, itens: sugestoesCompras.itens.filter((x) => x.id !== i.id) };
       } })))) : listaAtual?.itens ? vazio('Nenhuma sugestão nova nesta consulta.') : null);
 }
 function conciliarPedido(p, r, fazer) {
@@ -2325,8 +2341,9 @@ function conciliarPedido(p, r, fazer) {
     const salvo = r.comprovantes?.[tipo];
     if (!rascunhos.has(data.dataset.foco)) data.value = salvo?.dia || '';
     if (!rascunhos.has(valor.dataset.foco)) valor.value = salvo ? (salvo.centavos / 100).toFixed(2).replace('.', ',') : '';
+    const rotulos = tipo === 'compra' ? ['Data da cobrança', 'Valor cobrado'] : ['Data — ' + tipos[tipo], 'Valor — ' + tipos[tipo]];
     return el('div', { class: 'botoes' },
-      el('label', {}, 'Data — ' + tipos[tipo], data), el('label', {}, 'Valor — ' + tipos[tipo], valor),
+      el('label', {}, rotulos[0], data), el('label', {}, rotulos[1], valor),
       botao('Buscar ' + tipos[tipo].toLowerCase(), () => data.reportValidity() && valor.reportValidity() ?
         { ...corpo, acao: 'pedidoComprovante', tipo, dia: data.value, valor: valor.value } : null,
       { rota: '/api/compras', chave: chave + '-' + tipo + '-buscar', aoDar: () => limparCampos(data, valor) }));
@@ -2335,6 +2352,7 @@ function conciliarPedido(p, r, fazer) {
   const links = (f) => [f.nota ? atalho('hoje/documentos/' + f.nota, 'Abrir nota fiscal') : null,
     f.gasto ? atalho('dinheiro/gastos/' + f.gasto, 'Abrir gasto') : null];
   return dobra(chave, 'Comprovante e conciliação',
+    el('p', { class: 'suave' }, 'Busca lançamentos existentes com loja, data e valor; o vínculo é escolha humana e não cria nem altera transações.'),
     formularios,
     Object.values(ligado).map((f) => el('div', { class: 'item' }, detalhes(f),
       f.automatico ? el('p', { class: 'suave' }, 'Vinculado pelo número do pedido no lançamento.') : null,
@@ -2446,9 +2464,9 @@ function cashbackPedidoP3(p,r){
   const corpo={acao:'pedidoCashback',pedido:p.id,registro:r.id};
   const previsto=!c||c.situacao==='previsto';
   return dobra(k,'Cashback',
-    vazio('Benefício posterior. O registro não cria entrada bancária.'),
-    c?vazio(c.situacao.replaceAll('_',' ')+' · '+reais((c.creditado??c.valor)/100)+(c.validade?' · prazo '+c.validade:'')):null,
-    previsto?el('div',{class:'campos'},el('label',{},'Valor (R$)',valor),el('label',{},c?'Data do crédito ou validade':'Validade (opcional)',dia),el('label',{},'Condições',cond),
+    vazio('Benefício posterior: previsão não é valor efetivado nem entrada bancária, e não é subtraído da compra.'),
+    c?vazio(({previsto:'previsto (não efetivado)',creditado:'creditado',nao_creditado:'não creditado'}[c.situacao]||c.situacao.replaceAll('_',' '))+' · '+reais((c.creditado??c.valor)/100)+(c.validade?' · prazo/validade '+c.validade:'')+(c.condicoes?' · '+c.condicoes:'')):null,
+    previsto?el('div',{class:'campos'},el('label',{},'Valor do cashback (R$)',valor),el('label',{},c?'Data do crédito ou validade':'Validade (opcional)',dia),el('label',{},'Condições',cond),
       botao('Registrar previsão',()=>valor.reportValidity()?{...corpo,etapa:'previsto',valor:valor.value,validade:dia.value,condicoes:cond.value}:null,{rota:'/api/compras',chave:k+'-prev'}),
       c?botao('Confirmar crédito',()=>valor.reportValidity()&&dia.value?{...corpo,etapa:'creditado',valor:valor.value,dia:dia.value}:null,{rota:'/api/compras',chave:k+'-cred',pergunta:'Você conferiu o crédito efetivamente recebido?'}):null,
       c?botao('Registrar não creditado',{...corpo,etapa:'nao_creditado'},{rota:'/api/compras',pergunta:'Confirma que o benefício não foi creditado?'}):null):null);
@@ -2473,7 +2491,7 @@ function tituloDaCompra(p, loja) {
 }
 function revisoesDeCompra(c, loja, fazer, id) {
   const rotulos = { aguardando_autorizacao: 'Para revisar', checkout_assistido: 'Checkout assistido', expirado: 'Revisão vencida',
-    pedido_anotado: 'Compra anotada', cancelado: 'Revisão cancelada', anotado: 'Pedido anotado', recebido: 'Recebido',
+    pedido_anotado: 'Pedido anotado', cancelado: 'Revisão cancelada', anotado: 'Pedido anotado', recebido: 'Recebido',
     devolucao_pendente: 'Devolução pendente', reembolso_anotado: 'Reembolso anotado' };
   const estadosComLinks = new Set(['checkout_assistido', 'pedido_anotado']);
   const cards = (c.pedidos || []).filter((p) => !id || p.id === id).map((p) => {
@@ -2486,7 +2504,7 @@ function revisoesDeCompra(c, loja, fazer, id) {
     const registros = (p.registros || []).map((r) => {
       const corpo = { pedido: p.id, registro: r.id };
       return el('article', { class: 'item' },
-        el('div', { class: 'linha' }, el('strong', {}, (loja.get(r.loja) || nomeLoja(r.loja)) + ' · ' + (p.itens[0]?.nome || p.itens[0]?.oferta?.nome || 'Compra') + (r.em ? ' · ' + new Date(r.em).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '')), etiqueta(rotulos[r.situacao] || r.situacao, 'neutro')),
+        el('div', { class: 'linha' }, el('strong', {}, (loja.get(r.loja) || nomeLoja(r.loja)) + ' · ' + (p.itens[0]?.nome || p.itens[0]?.oferta?.nome || 'Pedido') + (r.numero ? ' · nº ' + r.numero : '') + (r.em ? ' · ' + new Date(r.em).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '')), etiqueta(rotulos[r.situacao] || r.situacao, 'neutro')),
         el('div', { class: 'botoes' },
           r.rastreio ? linkExterno('https://rastreamento.correios.com.br/app/index.php?objetos=' + encodeURIComponent(r.rastreio), 'Rastrear nos Correios', 'bt') : null,
           r.linkLoja ? linkExterno(r.linkLoja, 'Abrir pedidos na loja', 'bt') : null,
@@ -2526,8 +2544,11 @@ function revisoesDeCompra(c, loja, fazer, id) {
           ['aguardando_autorizacao', 'checkout_assistido', 'expirado'].includes(p.situacao) ?
             fazer('Cancelar revisão', 'cancelarRevisao', { pedido: p.id }, { pergunta: 'Cancelar esta revisão local?' }) : null)));
   });
-  if (id) return secao('revisoes-compra', 'Pedido', atalho('casa/carrinho', 'Voltar ao carrinho'),
-    cards.length ? lista(cards) : vazio('Esta revisão saiu do histórico de compras.'));
+  if (id) {
+    const voltar = rascunhos.get('voltar-pedido') || 'casa/compras';
+    return secao('revisoes-compra', 'Pedido', atalho(voltar, voltar === 'casa/encomendas' ? 'Voltar às encomendas' : 'Voltar para carrinho e compras'),
+      cards.length ? lista(cards) : vazio('Esta revisão saiu do histórico de compras.'));
+  }
   return secao('revisoes-compra', 'Revisão e pedidos',
     el('p', { class: 'suave' }, 'Você conclui a compra, o pagamento e a devolução no app da loja. Use esta seção para revisar itens e acompanhar o que registrar.'),
     c.itens.length ? fazer('Preparar revisão', 'preparar', {}, { classe: 'on' }) : null,

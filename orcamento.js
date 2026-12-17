@@ -159,11 +159,11 @@ function doPainel(estado, mes, agora = Date.now()) {
       continue;
     }
     if (dia && !dia.startsWith(mes + '-')) continue;
-    if (!['pago', 'separando', 'enviado'].includes(etapa)) continue;
+    if (!['pago', 'separando', 'enviado', 'desconhecida'].includes(etapa)) continue;
     vistos.add(chave);
     const valor = c.centavos / 100;
     if (gastos.some((g) => g.dia === dia && g.valor === valor)) aConferir++;
-    if (etapa === 'pago') pagosDoPedido.push({ id: 'pedido:' + chave, dia, valor, cat: r.cat || 'outros', estab: r.loja });
+    if (etapa === 'pago' || etapa === 'desconhecida') pagosDoPedido.push({ id: 'pedido:' + chave, dia, valor, cat: r.cat || 'outros', estab: r.loja });
     else comprometidos.push({ id: 'pedido:' + chave, dia, valor, cat: r.cat || 'outros', estab: r.loja });
   }
   const todosGastos = [...gastos, ...pagosDoPedido];

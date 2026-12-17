@@ -803,7 +803,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     }
     if (url.pathname === '/api/compras/gmail' && req.method === 'GET') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
-      try { return json(res, 200, { sugestoes: await compras.sugerirPedidos() }); }
+      try { return json(res, 200, { sugestoes: await compras.sugerirPedidos(), estado: compras.estadoSugestoes?.() || null }); }
       catch { return json(res, 503, { erro: 'Não consegui consultar o Gmail autorizado. Confira a integração e tente novamente.' }); }
     }
     // P2: pesquisa externa explícita, isolada da leitura síncrona do carrinho e das telas P1.
