@@ -3712,7 +3712,7 @@ test('projeção do próximo mês: saldo de hoje, contas, entradas e faturas abe
   const c = criarContas({ estado, salvarEstado() {} }), p = c.projecao(new Date(2026, 11, 12, 10));
   assert.equal(p.mes, '2027-01'); assert.deepEqual(p.contas.map((x) => [x.nome, x.valor]), [['Loovi', 150]]);
   assert.equal(p.totais.faltaMes, 350, 'Aula 80 + fatura B deste mês 270; a Loovi de dezembro não volta'); assert.equal(p.totais.cartoes, 180, 'A 150 e só a parcela que segue do B');
-  assert.equal(p.doMes, 3000 - 150 - 180); assert.equal(p.saldo, 6000 - 350 + 2670); assert.ok(p.noRitmo.saldo < p.saldo);
+  assert.equal(p.doMes, 3000 - 150 - 180); assert.equal(p.saldo, 5000 - 350 + 2670, 'projeta a partir do saldo em conta, sem as reservas'); assert.ok(p.noRitmo.saldo < p.saldo);
   estado.banco.cartoes.lista[0].aVista = 160; assert.equal(c.projecao(new Date(2026, 11, 12, 10)).saldo, p.saldo - 60, 'compra nova muda na hora');
 });
 
@@ -4089,14 +4089,14 @@ test('contas: saldo, compromisso e previsão com idade separada, e a mesma compo
   assert.deepEqual(p.faltaMes.map((x) => [x.nome, x.valor, x.origem]), [['Condominio', 300, 'compromisso'], ['Fatura Visa', 250, 'compromisso']]);
   assert.deepEqual(p.faturas.map((x) => [x.nome, x.valor, x.origem]), [['Visa', 500, 'compromisso']]);
   assert.deepEqual(p.entraMes.map((x) => [x.nome, x.origem]), [['Salario', 'previsao']]); assert.deepEqual(p.entra.map((x) => [x.nome, x.valor]), [['Bonus', 1000]]);
-  assert.deepEqual([p.totais.faltaMes, p.totais.cartoes, p.doMes, p.saldo], [550, 500, 300, 7250]);
-  assert.deepEqual([p.composicao.saldo.total, p.composicao.compromisso.total, p.composicao.previsao.saldo], [2500, 1050, 7250]);
+  assert.deepEqual([p.totais.faltaMes, p.totais.cartoes, p.doMes, p.saldo], [550, 500, 300, 6750]);
+  assert.deepEqual([p.composicao.saldo.total, p.composicao.compromisso.total, p.composicao.previsao.saldo], [2000, 1050, 6750]);
   assert.equal(p.semDados, false); assert.deepEqual(p.antigas, v.antigas);
   assert.match(proj, /Cartões até agora \(compromisso, faturas lidas em \d\d\/\d\d \d\d:\d\d, há 4 h/);
   assert.match(proj, /Disponível hoje \(saldo lido em \d\d\/\d\d \d\d:\d\d, há 2 h/);
   assert.match(proj, /Ainda falta pagar este mês \(compromisso\): 🔴 -R\$ 550,00/);
   assert.match(proj, /Ainda entra este mês \(previsão\): 🟢 \+R\$ 5\.000,00/);
-  assert.match(proj, /Saldo no fim do mês que vem \(previsão\): 🟢 \+R\$ 7\.250,00/);
+  assert.match(proj, /Saldo no fim do mês que vem \(previsão\): 🟢 \+R\$ 6\.750,00/);
   assert.match(proj, /Contas de meses anteriores em aberto: R\$ 120,00 \(1\) — não entram no disponível\./);
   // painel: a mesma composição e as mesmas idades que o WhatsApp mostrou
   const d = criarPainelCasa({ estado, salvarEstado() {}, contas: c }).dados();

@@ -131,3 +131,50 @@ test('FIN02: troca de nome não cria vínculo de garantia; dois cartões do mesm
   assert.equal(v.reservasLivres, 400);
   assert.equal(v.margemComGarantia, 3900);
 });
+
+const iso = (s) => new Date(s);
+test('FIN03: congelado 17/12 — janeiro entra uma vez, pagas não repetem e vencida fica visível', () => {
+  const estado = {
+    contas: { lanc: [
+      { id: 'paga', n: 1, tipo: 'despesa', nome: 'Paga em dez', valor: 100, data: '2026-12-10', pago: true, pagoEm: '2026-12-05' },
+      { id: 'atrasada', n: 2, tipo: 'despesa', nome: 'Vencida nov', valor: 70, data: '2026-11-29', pago: false },
+      { id: 'jan', n: 3, tipo: 'despesa', nome: 'Prevista jan', valor: 200, data: '2027-01-15', pago: false },
+      { id: 'entra', n: 4, tipo: 'entrada', nome: 'Entrada jan', valor: 3000, data: '2027-01-10', pago: false },
+    ] },
+    banco: {
+      saldos: { em: 1000, contas: [{ id: 'a', nome: 'A', valor: 3000 }], total: 3000, guardado: [{ id: 'r', nome: 'Reserva', valor: 500, bloqueado: true }], totalGuardado: 500 },
+      cartoes: { em: 1000, lista: [{ id: 'c1', nome: 'Cartao', aVista: 483.25, vence: '2027-01-07', fecha: '2026-12-30', fechada: null, parcelas: [] }] },
+    },
+  };
+  const c = criarContas({ estado, salvarEstado() {} });
+  const agora = iso('2026-12-17T12:00:00Z');
+  const p = c.doPainel(agora), v = c.livre(p), proj = c.projecao(agora);
+  assert.equal(p.hoje, '2026-12-17');
+  assert.deepEqual(p.aPagar.filter((x) => x.nome === 'Paga em dez'), [], 'conta paga não volta');
+  assert.ok(p.atrasadas.some((x) => x.nome === 'Vencida nov'));
+  assert.equal(v.abertas, 0, 'débito de dezembro já pago não deduz de novo');
+  assert.ok(!proj.faltaMes.some((x) => x.nome.includes('Cartao')), 'fatura de janeiro não é compromisso de dezembro');
+  const fatJan = proj.faturas.filter((x) => x.nome === 'Cartao');
+  assert.equal(fatJan.length, 1); assert.equal(fatJan[0].valor, 483.25); assert.equal(fatJan[0].vence, '2027-01-07');
+  assert.equal(proj.disponivel, 3000, 'projeção começa só pelo saldo em conta; reserva 500 fica separada');
+  assert.equal(proj.saldo, 3000 + 3000 - 200 - 483.25);
+  assert.ok(proj.vencidas.some((x) => x.nome === 'Vencida nov' && x.valor === 70));
+  assert.equal(proj.saldoConservador, proj.saldo - 70);
+  assert.equal(proj.agenda.hojeEfetivo.valor, 3000);
+  assert.ok(proj.agenda.ateFimMes.itens.every((x) => x.vence <= '2026-12-31'));
+  assert.ok(proj.agenda.vencidas.itens.some((x) => x.nome === 'Vencida nov'));
+  assert.deepEqual([proj.agenda.proximoMes.mes, proj.totais.contas, proj.totais.cartoes], ['2027-01', 200, 483.25]);
+});
+
+test('FIN03: virada do dia no fuso de São Paulo e fim de mês 28/29/30/31', () => {
+  const estado = { contas: { lanc: [{ id: 'x', n: 1, tipo: 'despesa', nome: 'Luz', valor: 10, data: '2026-12-17', pago: false, serieId: 's1', fixo: true, diaFixo: 31 }] } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  assert.equal(c.doPainel(iso('2026-12-17T02:30:00Z')).hoje, '2026-12-16', '23h30 de 16/12 em SP');
+  assert.equal(c.doPainel(iso('2026-12-17T03:30:00Z')).hoje, '2026-12-17', '00h30 de 17/12 em SP');
+  const H = require('./hora-sp');
+  assert.equal(H.somarMeses('2026-01-31', 1), '2026-02');
+  assert.equal(H.ultimoDiaDoMes('2026-02'), '2026-02-28');
+  assert.equal(H.ultimoDiaDoMes('2028-02'), '2028-02-29');
+  assert.equal(H.ultimoDiaDoMes('2026-04'), '2026-04-30');
+  assert.equal(H.ultimoDiaDoMes('2026-07'), '2026-07-31');
+});
