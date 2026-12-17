@@ -921,7 +921,7 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 .casa-equipamentos { align-items: start; }
 .casa-equipamento h4 { margin: 12px 0 4px; font-size: .95rem; }
 .casa-equipamento .etiqueta { margin: 6px 0; }
-.formulario-casa input[type='date'] { min-height: 40px; }
+.formulario-casa input[type='date'] { min-height: 44px; }
 @media (max-width: 590px) {
   .formulario-casa { flex-direction: column; align-items: stretch; }
   .formulario-casa label { width: 100%; }
