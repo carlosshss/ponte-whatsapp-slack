@@ -951,3 +951,37 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 @media (max-width: 380px) {
   .resumo-areas.casa-visao { grid-template-columns: minmax(0,1fr); }
 }
+
+/* T-0235 UX02/UX03/UX04/UX07/UX08/UX09/UX15: cartões da Casa legíveis em qualquer largura. */
+.casa-proposito { margin: -8px 0 12px; }
+.casa-apps-resumo { display: grid; gap: 6px; padding: 12px 14px; margin: 10px 0 16px; border: 1px solid var(--linha); border-radius: 12px; background: var(--fundo); }
+.casa-apps-resumo > p { margin: 0; }
+.grade-precos > *, .casa-oferta, .cartao-preco { min-width: 0; }
+.preco-topo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; align-items: start; min-width: 0; }
+.preco-topo .preco-principal, .casa-oferta strong, .cartao-preco strong { white-space: normal; overflow-wrap: normal; word-break: normal; justify-self: start; font-variant-numeric: tabular-nums; }
+.preco-principal { color: var(--tinta); font-size: clamp(1.25rem, 2.4vw, 1.5rem); line-height: 1.15; letter-spacing: -.035em; }
+.preco-referencia { display: block; color: var(--suave); font-size: .86rem; font-weight: 610; overflow-wrap: break-word; }
+.casa-oferta .nome, .cartao-preco .nome, .casa-estoque-topo .nome, .casa-pesquisa-apps .nome { overflow-wrap: break-word; word-break: normal; hyphens: auto; min-width: 0; }
+.casa-oferta .linha, .cartao-preco .linha { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 4px; }
+.casa-oferta .linha > :first-child, .cartao-preco .linha > :first-child { overflow-wrap: break-word; word-break: normal; }
+.casa-pesquisa-apps { display: grid; gap: 4px; margin-top: 10px; }
+.casa-pesquisa-apps h4 { margin: 6px 0 2px; }
+.casa-item-preco { color: var(--tinta); }
+.botoes-principais { margin-top: 10px; }
+.casa-item-preco strong { color: var(--tinta); }
+@media (max-width: 420px) {
+  .preco-principal { font-size: 1.25rem; }
+  .casa-apps-resumo { padding: 10px 12px; }
+  .casa-apps-resumo .botoes button { flex: 1 1 auto; }
+}
+@media (max-width: 340px) {
+  .grade-precos { grid-template-columns: minmax(0, 1fr); }
+  .cartao, .casa-oferta, .cartao-preco { padding: 12px; }
+  .preco-principal { font-size: 1.15rem; }
+  .casa-oferta .nome, .cartao-preco .nome { overflow-wrap: anywhere; }
+}
+
+/* cabeçalho da Casa mais compacto, sem repetir a descrição genérica em cada rota */
+.casa-cabecalho { margin-bottom: 12px; }
+.casa-cabecalho h1 { font-size: clamp(1.6rem, 3.6vw, 2.1rem); }
+.casa-cabecalho p { margin-top: 2px; }

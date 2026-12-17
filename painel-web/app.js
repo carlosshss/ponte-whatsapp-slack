@@ -942,7 +942,7 @@ function filtravel(id, dica, opcoes, linhas, classe, vazioOriginal, vazioFiltro,
   const seguinte=el('button',{type:'button',class:'leve','aria-label':'Próxima página',onclick:()=>{pagina++;filtrar();}},'Próxima');
   const paginaTexto=el('span',{class:'suave',role:'status'});
   const paginacao=el('div',{class:'paginacao-lista'},anterior,paginaTexto,seguinte);
-  const semItens = el('p', { class: 'estado-vazio' }, linhas.length ? vazioFiltro : vazioOriginal);
+  const semItens = el('div', { class: 'estado-vazio' }, linhas.length ? vazioFiltro : vazioOriginal);
   const limpar = el('button', { type: 'button', class: 'leve', 'data-foco': id + '-limpar', onclick: () => {
     limparCampos(busca, estado, ...extraCampos.map((e) => e.c));
     pagina=1;filtrar();
@@ -1079,8 +1079,11 @@ function lotesDaCasa(d) {
     }
   }
   const opcoes = [['', 'Todos os estados'], ['vencido', 'Vencidos'], ['perto', 'Vencendo'], ['ok', 'Em dia'], ['sem_validade', 'Sem validade'], ['desconhecida', 'Desconhecida']];
+  const vazioLotes = el('div', { class: 'casa-vazio' }, el('p', {}, 'Nenhum lote registrado no estoque. Quando houver quantidade ou lote de um item, a validade e a baixa aparecem aqui.'),
+    atalho('casa/estoque', 'Voltar para Lista e estoque', 'bt'));
   return secao('lotes', 'Lotes e validade', fonteLeitura(base.fonte, base.atualizadoEm),
-    filtravel('lotes', 'Buscar produto ou validade', opcoes, linhas, 'grade-estoque', 'Nenhum lote registrado no estoque.', 'Nenhum lote neste filtro.'));
+    el('div', { class: 'casa-lista-acoes' }, el('p', { class: 'suave' }, 'Validade e baixa por vencimento, perda ou descarte dos itens que já têm lote ou quantidade.'), atalho('casa/estoque', 'Ver Lista e estoque')),
+    filtravel('lotes', 'Buscar produto ou validade', opcoes, linhas, 'grade-estoque', vazioLotes, 'Nenhum lote neste filtro.'));
 }
 
 function orcamentoDaCasa(d) {
@@ -1094,35 +1097,40 @@ function orcamentoDaCasa(d) {
   const valor = campoCasa('orc-valor', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal' });
   const form = formularioCasa('orc-def', 'Definir orçamento', () => (valor.value ? { acao: 'orcamentoDefinir', mes: mes.value, categoria: cat.value, valor: Number(valor.value) } : null),
     ['Mês', mes], ['Categoria', cat], ['Valor previsto (R$)', valor]);
-  // Sem valor previsto não existe "restante": mostra só o que já foi gasto, sem saldo negativo.
+  // Sem valor previsto não existe "restante": mostra só o que já foi pago/registrado, sem saldo negativo.
   const linhas = ((o && o.linhas) || []).map((l) => {
     const semPrevisto = !(l.previsto > 0);
+    const pago = l.realizado || 0, aPagar = l.comprometido || 0, conhecido = Math.round((pago + aPagar) * 100) / 100;
     return {
       termo: l.categoria, tipo: semPrevisto ? 'sem' : l.restante < 0 ? 'estourou' : 'ok',
       no: el('article', { class: 'item' }, el('strong', {}, String(l.categoria).replace(/^./, (c) => c.toUpperCase())),
         el('p', { class: 'suave' }, semPrevisto
-          ? 'Sem orçamento definido · gasto ' + reais(l.realizado || 0) + ((l.comprometido || 0) > 0 ? ' · a pagar ' + reais(l.comprometido) : '')
-          : 'Previsto ' + reais(l.previsto) + ' · gasto ' + reais(l.realizado || 0) + ((l.comprometido || 0) > 0 ? ' · a pagar ' + reais(l.comprometido) : '') + ' · sobra ' + reais(l.restante)),
+          ? 'Sem orçamento definido · pago/registrado ' + reais(pago) + (aPagar > 0 ? ' · a pagar ' + reais(aPagar) : '') + ' · total conhecido ' + reais(conhecido)
+          : 'Previsto ' + reais(l.previsto) + ' · pago/registrado ' + reais(pago) + (aPagar > 0 ? ' · a pagar ' + reais(aPagar) : '') + ' · total conhecido ' + reais(conhecido) + ' · sobra ' + reais(l.restante)),
         semPrevisto ? null : l.restante < 0 ? etiqueta('Acima do previsto', 'atencao') : null),
     };
   });
   const mesTitulo = o?.mes && /^\d{4}-\d{2}$/.test(o.mes) ? nomeMes(o.mes) + ' de ' + o.mes.slice(0, 4) : (o?.mes || '');
   const temPrevisto = !!(o && o.total && o.total.previsto > 0);
+  const pago = Number(o?.total?.realizado || 0), aPagar = Number(o?.total?.comprometido || 0);
+  const conhecido = Math.round((pago + aPagar) * 100) / 100;
   const conferir = o ? (o.aConferir || 0) + ((o.divergencias || []).length) : 0;
+  const duplicados = Number(o?.duplicadosIgnorados || 0);
   return secao('orcamento', 'Orçamento da casa' + (mesTitulo ? ' · ' + mesTitulo : ''),
     fonteLeitura(o && o.fonte, o && o.atualizadoEm),
-    o?.parcial && (o.semValor || conferir) ? el('p', { role: 'status' }, [
-      o.semValor ? quantidade(o.semValor, 'compra ficou', 'compras ficaram') + ' fora da conta porque veio sem valor ou sem data' : '',
+    o?.parcial || duplicados || conferir ? el('p', { role: 'status' }, [
+      o?.semValor ? quantidade(o.semValor, 'compra ficou', 'compras ficaram') + ' fora da conta porque veio sem valor ou sem data' : '',
+      duplicados ? quantidade(duplicados, 'lançamento repetido foi ignorado', 'lançamentos repetidos foram ignorados') + ' para não contar duas vezes' : '',
       conferir ? quantidade(conferir, 'compra parece', 'compras parecem') + ' repetida ou com valor diferente: vale conferir' : ''].filter(Boolean).join('. ') + '.') : null,
     o && o.total ? el('div', { class: 'resumo-areas' },
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Previsto'), el('strong', { class: 'indicador-valor' }, temPrevisto ? reais(o.total.previsto) : 'Não definido'), el('span', { class: 'suave' }, 'no mês')),
-      temPrevisto
-        ? el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Sobra'), el('strong', { class: 'indicador-valor' }, reais(o.total.restante)), el('span', { class: 'suave' }, 'depois dos gastos e do que falta pagar'))
-        : el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Gasto'), el('strong', { class: 'indicador-valor' }, reais((o.total.realizado || 0) + (o.total.comprometido || 0))), el('span', { class: 'suave' }, 'até agora'))) : null,
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Previsto'), el('strong', { class: 'indicador-valor' }, temPrevisto ? reais(o.total.previsto) : 'Não definido'), el('span', { class: 'suave' }, temPrevisto ? 'no mês' : 'Sem orçamento definido')),
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Pago ou registrado'), el('strong', { class: 'indicador-valor' }, reais(pago)), el('span', { class: 'suave' }, 'gastos e lançamentos do mês')),
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'A pagar (comprometido)'), el('strong', { class: 'indicador-valor' }, reais(aPagar)), el('span', { class: 'suave' }, 'pedidos ainda não quitados')),
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Total conhecido'), el('strong', { class: 'indicador-valor' }, reais(conhecido)), el('span', { class: 'suave' }, 'pago mais comprometido')),
+      temPrevisto ? el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Sobra'), el('strong', { class: 'indicador-valor' }, reais(o.total.restante)), el('span', { class: 'suave' }, 'depois dos gastos e do que falta pagar')) : null) : null,
     dobra('orc-novo', 'Definir orçamento do mês', form),
     filtravel('orcamento', 'Buscar categoria', [['', 'Todas'], ['ok', 'Dentro do previsto'], ['estourou', 'Acima do previsto'], ['sem', 'Sem orçamento']], linhas, 'lista', 'Nenhum orçamento definido para este mês.', 'Nenhuma categoria neste filtro.'));
 }
-
 // "Este mês R$ 0,00 · 0 compras" com compras no Histórico confundia: diz quantas foram e por que não há economia.
 function textoDaEconomia(e) {
   const n = e.comprasMes || 0, itens = e.itensMes || 0;
@@ -1133,7 +1141,8 @@ function textoDaEconomia(e) {
 }
 
 function economiaDaCasa(d) {
-  const x = d.dia || {}, e = x.economia || { eventos: [], total: 0, quantidade: 0 };
+  const x = d.dia || {}, e = x.economia || { eventos: [], total: 0, quantidade: 0, comprasMes: 0 };
+  const temBase = (e.quantidade || 0) > 0;
   const linhas = (e.eventos || []).map((ev) => ({
     termo: String(ev.item || ''), tipo: 'evento',
     no: el('article', { class: 'item' }, el('strong', {}, ev.item || 'Item'),
@@ -1142,38 +1151,69 @@ function economiaDaCasa(d) {
   return secao('economia', 'Economia das compras',
     fonteLeitura('histórico de preços do mesmo anúncio (mediana de 90 dias)', x.lidoEm),
     el('div', { class: 'resumo-areas' },
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Este mês'), el('strong', { class: 'indicador-valor' }, reais((e.total || 0) / 100)), el('span', { class: 'suave' }, quantidade(e.comprasMes ?? e.quantidade ?? 0, 'compra', 'compras')))),
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Este mês'), el('strong', { class: 'indicador-valor' }, temBase ? reais((e.total || 0) / 100) : 'Economia ainda não calculável'), el('span', { class: 'suave' }, quantidade(e.comprasMes ?? e.quantidade ?? 0, 'compra', 'compras'))),
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Cobertura'), el('strong', { class: 'indicador-valor' }, (e.quantidade || 0) + ' de ' + (e.comprasMes || 0)), el('span', { class: 'suave' }, temBase ? 'compras com base anterior para comparar' : 'compras com base anterior para comparar'))),
+    temBase ? null : etiqueta('Sem base de comparação', 'neutro'),
     el('p', { class: 'suave' }, textoDaEconomia(e)),
     filtravel('economia', 'Buscar item economizado', [['', 'Todos']], linhas, 'lista', 'Nenhum evento de economia registrado.', 'Nenhum resultado.'));
 }
 
 function recorrenciaDaCasa(d) {
-  const x = d.dia || {}, r = x.recorrencia || { configuradas: [], sugestoes: [] };
+  const x = d.dia || {}, r = x.recorrencia || { configuradas: [], sugestoes: [] }, estoque = x.estoque || [];
   if (r.falhou) return secao('recorrencia', 'Compras recorrentes', falhaDaFonte('as recorrências', r.motivo));
-  const nome = campoCasa('rec-nome', { type: 'text', maxlength: 60 });
+  const nome = campo('rec-nome', 'select', { 'aria-label': 'Produto já cadastrado no estoque' });
+  nome.append(el('option', { value: '' }, 'Escolha um produto do estoque'));
+  const configuradas = r.configuradas || [];
+  const nomes = [...new Set([...estoque.map((e) => e.nome), ...configuradas.map((c) => c.nome)])].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  for (const n of nomes) {
+    const e = estoque.find((x2) => chaveProduto(x2.nome) === chaveProduto(n));
+    const medida = e && e.qtdPacote != null ? ' · ' + String(e.qtdPacote).replace('.', ',') + ' ' + (e.unPacote || 'un') : e && e.marca ? ' · ' + e.marca : '';
+    nome.append(el('option', { value: n }, n + medida));
+  }
+  nome.value = rascunhos.get('rec-nome') ?? (configuradas[0]?.nome || '');
   const qtd = campoCasa('rec-qtd', { type: 'number', min: '1', step: '1' });
+  const minimo = campoCasa('rec-minimo', { type: 'number', min: '0', step: '1', placeholder: 'Mínimo no estoque' });
   const dias = campoCasa('rec-dias', { type: 'number', min: '1', step: '1' });
   const proxima = campoCasa('rec-prox', { type: 'date' });
   const loja = campoCasa('rec-loja', { type: 'text', maxlength: 30 });
+  const preencher = () => {
+    const e = estoque.find((x2) => chaveProduto(x2.nome) === chaveProduto(nome.value));
+    const c = configuradas.find((x2) => chaveProduto(x2.nome) === chaveProduto(nome.value));
+    if (e) {
+      if (!rascunhos.has('rec-qtd')) qtd.value = String(c?.qtd ?? (Number(e.minimo) > 1 ? e.minimo : 1));
+      if (!rascunhos.has('rec-minimo')) minimo.value = String(c?.minimo ?? e.minimo ?? 1);
+      if (!rascunhos.has('rec-dias')) dias.value = String(c?.aCadaDias ?? 15);
+      if (!rascunhos.has('rec-prox')) proxima.value = c?.proximaEm || '';
+      if (!rascunhos.has('rec-loja')) loja.value = c?.loja || '';
+    }
+  };
+  nome.addEventListener('input', preencher);
+  if (nome.value) preencher();
   const form = formularioCasa('rec-config', 'Salvar recorrência',
-    () => (nome.value.trim() ? { acao: 'recorrenciaConfigurar', nome: nome.value.trim(), qtd: Number(qtd.value) || 1, aCadaDias: Number(dias.value) || 15, proximaEm: proxima.value || null, loja: loja.value.trim() } : null),
-    ['Produto (nome do estoque)', nome], ['Quantidade', qtd], ['A cada quantos dias', dias], ['Próxima reposição', proxima], ['Loja preferencial', loja]);
-  const configuradas = (r.configuradas || []).map((c) => ({
-    termo: c.nome, tipo: c.ativo === false ? 'pausada' : 'ativa',
-    no: el('article', { class: 'item' }, el('strong', {}, c.nome), etiqueta(c.ativo === false ? 'Pausada' : 'Ativa', c.ativo === false ? 'neutro' : 'bom'),
-      el('p', { class: 'suave' }, (c.qtd || 1) + ' a cada ' + (c.aCadaDias || '?') + ' dias' + (c.proximaEm ? ' · próxima ' + diaMes(c.proximaEm) : '') + (c.loja ? ' · ' + c.loja : '') + (c.minimo != null ? ' · mínimo ' + c.minimo : '')),
-      el('div', { class: 'botoes' },
-        botao(c.ativo === false ? 'Retomar' : 'Pausar', { acao: 'recorrenciaPausar', nome: c.nome, ativo: c.ativo === false }, { classe: 'leve', rotuloLongo: (c.ativo === false ? 'Retomar' : 'Pausar') + ' a recorrência de ' + c.nome }))),
-  }));
+    () => (nome.value.trim() ? { acao: 'recorrenciaConfigurar', nome: nome.value.trim(), qtd: Number(qtd.value) || 1, minimo: minimo.value === '' ? undefined : Number(minimo.value), aCadaDias: Number(dias.value) || 15, proximaEm: proxima.value || null, loja: loja.value.trim() } : null),
+    ['Produto do estoque', nome], ['Quantidade', qtd], ['Mínimo no estoque', minimo], ['A cada quantos dias', dias], ['Próxima reposição', proxima], ['Loja preferencial', loja]);
+  const hoje = new Date().toISOString().slice(0, 10);
+  const cardsConfig = configuradas.map((c) => {
+    const atrasada = c.ativo !== false && c.proximaEm && c.proximaEm <= hoje;
+    return {
+      termo: c.nome, tipo: c.ativo === false ? 'pausada' : 'ativa',
+      no: el('article', { class: 'item' }, el('strong', {}, c.nome), etiqueta(c.ativo === false ? 'Pausada' : 'Ativa', c.ativo === false ? 'neutro' : 'bom'),
+        atrasada ? etiqueta('Reposição sugerida para ' + diaMes(c.proximaEm), 'atencao') : null,
+        el('p', { class: 'suave' }, (c.qtd || 1) + ' a cada ' + (c.aCadaDias || '?') + ' dias' + (c.proximaEm ? ' · próxima ' + diaMes(c.proximaEm) + '/' + c.proximaEm.slice(0, 4) : ' · sem data definida') + (c.loja ? ' · ' + c.loja : '') + (c.minimo != null ? ' · mínimo ' + c.minimo : '')),
+        el('div', { class: 'botoes' },
+          botao(c.ativo === false ? 'Retomar' : 'Pausar', { acao: 'recorrenciaPausar', nome: c.nome, ativo: c.ativo === false }, { classe: 'leve', rotuloLongo: (c.ativo === false ? 'Retomar' : 'Pausar') + ' a recorrência de ' + c.nome }))),
+    };
+  });
   const sugestoes = (r.sugestoes || []).map((s) => ({
     termo: s.item, tipo: 'sugestao',
     no: el('article', { class: 'item' }, el('strong', {}, s.item),
-      el('p', { class: 'suave' }, 'Repor ' + (s.qtd || 1) + (s.loja ? ' · ' + s.loja : '') + (s.proximaEm ? ' · previsto para ' + diaMes(s.proximaEm) : ''))),
+      el('p', { class: 'suave' }, 'Repor ' + (s.qtd || 1) + (s.loja ? ' · ' + s.loja : '') + (s.proximaEm ? ' · previsto para ' + diaMes(s.proximaEm) : '') + (s.embalagem > 1 ? ' · ' + s.embalagem + ' embalagens' : ''))),
   }));
+  const vazioRec = el('div', { class: 'casa-vazio' }, el('p', {}, 'Nenhuma compra recorrente configurada.'), atalho('casa/estoque', 'Escolher produto na Lista e estoque', 'bt'));
   return secao('recorrencia', 'Compras recorrentes',
     fonteLeitura(r.fonte, r.atualizadoEm),
-    dobra('rec-nova', 'Configurar recorrência', form),
-    filtravel('recorrencia', 'Buscar produto', [['', 'Todas'], ['ativa', 'Ativas'], ['pausada', 'Pausadas'], ['sugestao', 'Sugestões de reposição']], [...configuradas, ...sugestoes], 'lista', 'Nenhuma compra recorrente configurada.', 'Nenhum item neste filtro.'));
+    nomes.length ? dobra('rec-nova', 'Configurar recorrência', form) : el('div', { class: 'casa-vazio' }, el('p', {}, 'Cadastre um produto na Lista e estoque para criar uma compra recorrente.'), atalho('casa/estoque', 'Ir para Lista e estoque', 'bt')),
+    filtravel('recorrencia', 'Buscar produto', [['', 'Todas'], ['ativa', 'Ativas'], ['pausada', 'Pausadas'], ['sugestao', 'Sugestões de reposição']], [...cardsConfig, ...sugestoes], 'lista', vazioRec, 'Nenhum item neste filtro.'));
 }
 const campoCasa = (chave, atributos) => campo(chave, 'input', { autocomplete: 'off', ...atributos });
 const estoqueEmFalta = (e) => e.estado === 'acabou' || e.estado === 'acabando' || e.estado === 'pouco';
@@ -1229,12 +1269,13 @@ function controlesDeEstoque(e, chave) {
 }
 
 /** O mesmo produto do estoque: cartão na Lista e no Estoque, linha compacta em Preços. */
-function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = false, precos = [] } = {}) {
+function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = false, precos = [], listaPrecos = [] } = {}) {
   const nome = maiuscula(e.nome);
   const { quantidade, remover } = controlesDeEstoque(e, chave);
   const buscar = botaoBuscarCasa(e.nome);
   const vigia = precos.find((p) => p.origem !== 'link' && chaveProduto(p.nome) === chaveProduto(e.nome));
-  const marca = (vigia && vigia.marca) || e.marca || '';
+  const naLista = listaPrecos.find((p) => chaveProduto(p.nome) === chaveProduto(e.nome) && p.preco != null);
+  const marca = (vigia && vigia.marca) || naLista?.marca || e.marca || '';
   const qtdPacote = (vigia && vigia.qtd) || e.qtdPacote || 1;
   const unPacote = (vigia && vigia.un) || e.unPacote || 'un';
   // Editar produto nas três telas grava na lista única; a vigia de preço do mesmo nome acompanha.
@@ -1242,31 +1283,40 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
     id: vigia && vigia.id, nomeAtual: e.nome, nome: e.nome, marca, qtd: qtdPacote, un: unPacote,
   }, chave + '-editar'));
   const tamanho = [marca, vigia || e.qtdPacote != null ? String(qtdPacote).replace('.', ',') + ' ' + unPacote : ''].filter(Boolean).join(' · ');
-  if (compacto) return el('article', { class: 'item' },
-    el('div', { class: 'linha' }, el('h3', { class: 'nome' }, nome), estadoDoEstoque(e)),
+  const precoConhecido = naLista ? el('p', { class: 'suave casa-item-preco' }, 'Preço conhecido: ', el('strong', {}, reais(naLista.preco)),
+    ' · ' + [naLista.loja, naLista.precoReferencia || naLista.precoTexto, naLista.frete === 0 ? 'frete grátis' : null].filter(Boolean).join(' · '),
+    naLista.legado ? ' · leitura antiga, ainda sem nova conferência' : null) : vigia?.resultado
+    ? el('p', { class: 'suave casa-item-preco' }, 'Preço conhecido: ', el('strong', {}, reais(vigia.resultado.valor)), ' · ' + vigia.resultado.loja) : null;
+  const falta = estoqueEmFalta(e);
+  const principal = falta ? botao('Já comprei', { acao: 'estoque', nome: e.nome, estado: 'tem' }, { classe: 'on', rotuloLongo: 'Já comprei ' + nome })
+    : botao('Buscar preço online', { acao: 'procurarNome', nome: e.nome }, { classe: 'on', depois: '#casa/precos', rotuloLongo: 'Buscar preço de ' + nome,
+      aoDar: () => { rascunhos.set('precos-busca', e.nome); rascunhos.delete('precos-filtro'); } });
+  const secundarias = el('div', { class: 'botoes' },
+    falta ? buscar : null,
+    ofertas ? abrirOfertasDoItem(e.nome, ofertas) : null,
+    naLista?.link ? linkExterno(naLista.link, naLista.linkTipo === 'busca' ? 'Ver busca na loja' : 'Ver anúncio', 'bt') : null);
+  const info = el('div', {},
+    el('div', { class: 'linha casa-estoque-topo' }, el('h3', { class: 'nome' }, nome), estadoDoEstoque(e)),
     tamanho ? el('p', { class: 'suave' }, tamanho) : null,
     (e.validade || e.recorrente || e.essencial) ? el('p', { class: 'suave' }, [e.validade ? 'Validade ' + diaMes(e.validade) + '/' + e.validade.slice(0, 4) : '', e.recorrente ? 'compra recorrente' : '', e.essencial ? 'essencial' : ''].filter(Boolean).join(' · ')) : null,
-    e.qtd != null ? el('p', { class: 'suave' }, 'Quantidade ' + e.qtd + ' · mínimo ' + e.minimo) : null,
-    botoesSituacao(e), quantidade, el('div', { class: 'botoes' }, remover, buscar), editar);
-  return el('article', { class: 'cartao casa-estoque-item' },
-    el('div', { class: 'linha' }, el('h3', { class: 'nome' }, nome), estadoDoEstoque(e)),
-    tamanho ? el('p', { class: 'suave' }, tamanho) : null,
-    (e.validade || e.recorrente || e.essencial) ? el('p', { class: 'suave' }, [e.validade ? 'Validade ' + diaMes(e.validade) + '/' + e.validade.slice(0, 4) : '', e.recorrente ? 'compra recorrente' : '', e.essencial ? 'essencial' : ''].filter(Boolean).join(' · ')) : null,
-    e.qtd != null ? el('p', { class: 'suave' }, 'Quantidade ' + e.qtd + ' · mínimo ' + e.minimo) : null,
-    botoesSituacao(e),
-    el('div', { class: 'botoes' },
-      jaComprei ? botao('Já comprei', { acao: 'estoque', nome: e.nome, estado: 'tem' }, { classe: 'on', rotuloLongo: 'Já comprei ' + nome }) : null,
-      ofertas ? abrirOfertasDoItem(e.nome, ofertas) : null, buscar),
+    e.qtd != null ? el('p', { class: 'suave' }, 'Quantidade ' + e.qtd + ' · mínimo ' + e.minimo)
+      : el('p', { class: 'suave' }, 'Quantidade não informada (diferente de zero) · mínimo ' + e.minimo),
+    precoConhecido,
+    botoesSituacao(e));
+  if (compacto) return el('article', { class: 'item' }, info, principal, secundarias, quantidade, el('div', { class: 'botoes' }, remover), editar);
+  return el('article', { class: 'cartao casa-estoque-item' }, info,
+    el('div', { class: 'botoes botoes-principais' }, principal),
+    secundarias,
     dobra('gerir-estoque-' + chave, 'Quantidade e opções', quantidade, el('div', { class: 'botoes' }, remover)), editar);
 }
 
 /** Estoque e lista de compras na mesma tela: os cartões de cima filtram. */
-function estoqueDaCasa(estoque, precos = [], locais = []) {
+function estoqueDaCasa(estoque, precos = [], locais = [], listaPrecos = []) {
   const novo = novaEntradaEstoque();
   const opcoes = [['', 'Todas as situações'], ['repor', 'Para repor'], ['acabou', 'Em falta'], ['acabando', 'Acabando'], ['tem', 'Em estoque'], ['sem', 'Sem situação']];
   const linhas = [...estoque].sort(ordemDaCasa).map((e) => ({ termo: [e.nome, e.marca].filter(Boolean).join(' '),
     tipo: [e.estado === 'pouco' ? 'acabando' : e.estado || 'sem', estoqueEmFalta(e) ? 'repor' : ''],
-    no: itemDoEstoque(e, 'estoque-' + e.nome, { precos, jaComprei: estoqueEmFalta(e),
+    no: itemDoEstoque(e, 'estoque-' + e.nome, { precos, listaPrecos, jaComprei: estoqueEmFalta(e),
       ofertas: estoqueEmFalta(e) ? locais.filter((o) => Array.isArray(o.itens) && o.itens.includes(e.nome)).length : 0 }) }));
   const faltam = estoque.filter((e) => e.estado === 'acabou').length, acabando = estoque.filter(estoqueEmFalta).length - faltam;
   const cartao = (filtro, titulo, n, detalhe) => el('button', { type: 'button', class: 'resumo-area', 'data-foco': 'estoque-cartao-' + (filtro || 'todos'),
@@ -1280,6 +1330,7 @@ function estoqueDaCasa(estoque, precos = [], locais = []) {
     } },
     el('span', { class: 'suave' }, titulo), el('strong', { class: 'indicador-valor' }, quantidade(n, 'item', 'itens')), el('span', { class: 'suave' }, detalhe));
   return secao('estoque', 'Lista e estoque',
+    el('p', { class: 'suave' }, 'O que falta repor, a situação de cada item, a medida cadastrada e o preço conhecido.'),
     el('div', { class: 'resumo-areas resumo-reposicao' },
       cartao('acabou', 'Em falta', faltam, 'Comprar primeiro'),
       cartao('acabando', 'Acabando', acabando, 'Próxima compra'),
@@ -1383,6 +1434,57 @@ function painelBemEstar(d) {
         el('p',{class:'suave'},mostra(b.refeicoes)+' refeições registradas'))),
     el('p',{class:'suave'},'Mostra somente os registros feitos pelo assistente; não é uma medição completa da ingestão do dia. Registre refeições e água no WhatsApp.'));
 }
+/** Entregas e encomendas numa visão só, pelo identificador (pedido, número ou rastreio), sem juntar só por loja/data. */
+function entregasDaCasa(d, id = '') {
+  const x = d.dia || {}, u = x.entregas || {};
+  const reg = (u.entregas || []).map((e) => ({ ...e, origem: 'pedido' }));
+  const correios = (u.correios || []).map((e) => ({ ...e, origem: 'correios' }));
+  const avulsas = (d.encomendas || []).map((e) => ({ id: 'encomenda-' + e.id, loja: 'correios', lojaNome: 'Correios', numero: e.cod,
+    rastreio: e.cod, nome: e.nome || '', etapa: 'enviado', origem: 'correios', desde: e.desde || null, alteracoes: [] }));
+  const apps = (u.apps || []).map((e, i) => ({ ...e, id: 'app-' + i, origem: 'apps', etapa: e.situacao || 'sem informação', alteracoes: [] }));
+  const vistos = new Set(), todas = [];
+  for (const e of [...reg, ...correios, ...avulsas, ...apps]) {
+    const chave = e.rastreio ? 'rastreio:' + String(e.rastreio).toUpperCase()
+      : e.numero ? 'numero:' + (e.loja || '') + ':' + String(e.numero).toUpperCase()
+      : 'id:' + (e.id ?? todas.length);
+    if (vistos.has(chave)) continue;
+    vistos.add(chave); todas.push(e);
+  }
+  const filtradas = id ? todas.filter((e) => String(e.id) === String(id) || String(e.pedido) === String(id) || String(e.numero) === String(id)) : todas;
+  const origem = { pedido: 'Pedido registrado', correios: 'Encomenda avulsa', apps: 'Leitura dos apps' };
+  const cartao = (e) => {
+    const status = String(e.etapa || 'sem informação').replace(/_/g, ' ');
+    const tom = ['entregue', 'reembolsado'].includes(e.etapa) ? 'bom' : e.atrasoDias > 0 ? 'atencao' : 'neutro';
+    const quando = e.pedidoEm ? 'pedido em ' + diaMesDe(e.pedidoEm) : e.em ? 'lido em ' + quandoLeitura(e.em) : e.desde ? 'desde ' + diaMes(e.desde) : null;
+    const itens = [origem[e.origem] || 'Entrega', e.numero ? 'nº ' + e.numero : null, e.rastreio ? 'rastreio ' + e.rastreio : null, quando].filter(Boolean).join(' · ');
+    const prazos = [e.prazo ? 'previsão ' + diaMes(e.prazo) : null, e.atrasoDias > 0 ? e.atrasoDias + (e.atrasoDias === 1 ? ' dia de atraso' : ' dias de atraso') : null,
+      e.pagamento ? 'pagamento ' + e.pagamento : null, e.situacao ? e.situacao : null].filter(Boolean).join(' · ');
+    return el('article', { class: 'item', 'data-entrega': e.id || e.numero || e.rastreio || '' },
+      el('div', { class: 'linha' }, el('strong', { class: 'nome' }, [e.lojaNome || e.loja, e.nome || 'Compra'].filter(Boolean).join(' · ')), etiqueta(status, tom)),
+      el('p', { class: 'suave' }, itens),
+      el('p', { class: 'suave' }, prazos || 'Sem informação de prazo, pagamento ou situação.'),
+      el('div', { class: 'botoes' },
+        e.pedido ? atalho('casa/carrinho/' + e.pedido, 'Abrir pedido') : null,
+        e.rastreio ? linkExterno('https://rastreamento.correios.com.br/app/index.php?objetos=' + encodeURIComponent(e.rastreio), 'Rastrear nos Correios', 'bt') : null));
+  };
+  return secao('encomendas', 'Encomendas e entregas',
+    el('p', { class: 'suave' }, 'Pedidos e encomendas numa lista só, pelo identificador ou rastreio. Sem item ou valor informado, a tela diz isso; não inventa etapa.'),
+    id ? atalho('casa/encomendas', 'Todas as encomendas') : null,
+    filtradas.length ? lista(filtradas.map(cartao)) : el('p', { class: 'estado-vazio' }, id ? 'Esta encomenda saiu da lista.' : 'Nenhuma encomenda em acompanhamento.'));
+}
+
+/** Resumo compacto de entregas na tela principal de Compras (os pedidos ficam em Revisão e pedidos). */
+function resumoEntregas(d) {
+  const u = d.dia?.entregas || {};
+  const caminho = (u.aCaminho || []).length, atrasados = (u.atrasados || []).length;
+  const avulsas = (u.correios || []).length + (u.apps || []).length;
+  if (!caminho && !atrasados && !avulsas) return null;
+  return el('div', { class: 'casa-lista-acoes' },
+    el('p', { class: 'suave' }, [quantidade(caminho, 'pedido a caminho', 'pedidos a caminho'), atrasados ? quantidade(atrasados, 'atrasado', 'atrasados') : null,
+      avulsas ? quantidade(avulsas, 'encomenda avulsa', 'encomendas avulsas') : null].filter(Boolean).join(' · ')),
+    atalho('casa/encomendas', 'Ver entregas e encomendas', 'bt'));
+}
+
 function abaCasa(d, parte, id) {
   const x = d.dia || {}, estoque = x.estoque || [], precos = x.precos || [];
   const local = x.ofertasLocais || { ofertas: [], fontes: [] };
@@ -1399,25 +1501,15 @@ function abaCasa(d, parte, id) {
   const alertasCasa = vencCasa ? vencCasa.garantiasVencendo.length + vencCasa.garantiasVencidas.length + vencCasa.preventivasVencidas.length : 0;
   const nav = subsecoes('casa', grupo === 'fora' ? '' : grupo, [['estoque', 'Lista e estoque', estoque.filter(estoqueEmFalta).length], ['ofertas', 'Ofertas e preços'], ['compras', 'Compras e entregas']]);
   nav.classList.add('casa-nav');
-  const o = [cabecalho('Casa','Lista, estoque, ofertas e compras da casa.'), nav,
+  const proposito = { estoque: 'Lista e estoque: o que falta repor, medida e preço conhecido.', ofertas: 'Ofertas e preços: onde compensa comprar, por loja e medida.', compras: 'Compras e entregas: carrinho de planejamento, links, pedidos, orçamento e economia.' }[grupo];
+  const cab = cabecalho('Casa', 'O que falta, onde compensa e o que já foi comprado.'); cab.classList.add('casa-cabecalho');
+  const o = [cab, nav,
+    proposito ? el('p', { class: 'suave casa-proposito' }, proposito) : null,
     x.lidoEm ? el('p', { class: 'suave', role: 'status' }, 'Dados da casa lidos ' + quandoLeitura(x.lidoEm) + '.') : null];
   if (grupo === 'fora') {
     const para = { faturas: ['dinheiro/contas', 'As contas da casa ficam em Dinheiro › Contas.'], 'bem-estar': ['hoje/bem-estar', 'Água e refeições ficam em Hoje › Bem-estar.'], assistente: ['robo/assistente', 'O assistente do WhatsApp fica em Robô › Assistente.'] }[pagina];
     return [...o, secao(pagina, NOMES_SECOES[pagina] || pagina, el('p', {}, para[1]), el('div', { class: 'botoes' }, atalho(para[0], 'Abrir', 'bt')))];
   }
-  const encomendas = () => {
-    const avulsas = (d.encomendas || []).filter((i) => !id || pagina !== 'encomendas' || String(i.id) === id);
-    const pedidos = (x.entregas?.entregas || []).filter((e) => !['entregue', 'cancelado', 'reembolsado'].includes(e.etapa));
-    const itens = [...avulsas];
-    const acompanhadas = pedidos.filter((p) => !p.rastreio || !avulsas.some((e) => e.cod === p.rastreio));
-    return secao('encomendas', 'Encomendas', acompanhadas.map((e) => el('article', { class: 'item' },
-      el('strong', {}, [e.lojaNome || e.loja, e.nome || 'Compra'].filter(Boolean).join(' · ')), // o servidor manda o nome da loja pronto (compras-entregas)
-      el('p', { class: 'suave' }, e.etapa.replace(/_/g, ' ') + (e.prazo ? ' · previsão ' + diaMes(e.prazo) : '')))), id && pagina === 'encomendas' ? atalho('casa/encomendas', 'Todas as encomendas') : null,
-      itens.length ? lista(itens.map((i) => el('article', { class: 'item' },
-        el('strong', {}, i.nome || i.cod), i.nome ? el('p', { class: 'suave' }, i.cod) : null,
-        linkExterno('https://rastreamento.correios.com.br/app/index.php?objetos=' + encodeURIComponent(i.cod), 'Rastrear nos Correios', 'bt')))) :
-        vazio(id ? 'Esta encomenda saiu da lista.' : acompanhadas.length ? 'Nenhuma outra encomenda avulsa.' : 'Nenhuma encomenda em acompanhamento.'));
-  };
   // Compras e entregas: carrinho, entregas e histórico; orçamento, economia e manutenção como sub-abas.
   if (grupo === 'compras') {
     const temEquip = ((x.equipamentos || []).length > 0) || pagina === 'equipamentos';
@@ -1426,10 +1518,10 @@ function abaCasa(d, parte, id) {
     if (pagina === 'orcamento') return [...o, sub, orcamentoDaCasa(d)];
     if (pagina === 'economia') return [...o, sub, economiaDaCasa(d)];
     if (pagina === 'equipamentos') return [...o, sub, equipamentosDaCasa(d)];
-    if (pagina === 'encomendas' && id) return [...o, sub, encomendas()];
+    if (pagina === 'encomendas') return [...o, sub, entregasDaCasa(d, id)];
     if (id) return [...o, sub, abaCarrinho(id)];
     if (pagina === 'links') return [...o, sub, linksParaComprar(x.linksCompra || [])];
-    return [...o, sub, abaCarrinho(id), encomendas(), comprasRegistradas(d.maisCompra || [])];
+    return [...o, sub, abaCarrinho(id), resumoEntregas(d), comprasRegistradas(d.maisCompra || [])];
   }
   if (!d.dia) return [...o, vazio('Os dados domésticos não estão disponíveis nesta leitura. Não interprete isso como estoque vazio ou ausência de contas.'),
     el('div', { class: 'botoes' }, el('button', { type: 'button', class: 'bt on', onclick: () => carregar() }, 'Tentar novamente'))];
@@ -1438,7 +1530,7 @@ function abaCasa(d, parte, id) {
     // O marcador conta os produtos da lista de compras (o "de N" de "Preços da lista de compras"); sem eles, os acompanhados.
     const sub = subsecoes('casa', pagina, [['ofertas', 'Ofertas locais', (local.ofertas || []).length], ['precos', 'Preços online', (x.precosDaLista || []).filter((i) => i.preco != null).length || precos.length]]);
     sub.classList.add('casa-subnav'); sub.setAttribute('aria-label', 'Dentro de Ofertas');
-    return [...o, sub, sugestoesDeNomes(x.sugestoesNomes), quadroAppsLojas(x.appsLojas), pagina === 'precos' ? precosDaCasa(estoque, precos, null, x.precosDaLista || []) : ofertasDaCasa(local, avisosDeCasa(d))];
+    return [...o, sub, sugestoesDeNomes(x.sugestoesNomes), pagina === 'precos' ? precosDaCasa(estoque, precos, null, x.precosDaLista || []) : ofertasDaCasa(local, avisosDeCasa(d), x.precosDaLista || []), quadroAppsLojas(x.appsLojas)];
   }
   // #casa/lista abre já filtrada para repor; #casa/estoque mostra tudo
   if (rascunhos.get('casa-pagina') !== pagina) {
@@ -1450,7 +1542,7 @@ function abaCasa(d, parte, id) {
   subEstoque.classList.add('casa-subnav'); subEstoque.setAttribute('aria-label', 'Dentro de Lista e estoque');
   if (pagina === 'lotes') return [...o, subEstoque, lotesDaCasa(d)];
   if (pagina === 'recorrencia') return [...o, subEstoque, recorrenciaDaCasa(d)];
-  o.push(subEstoque, estoqueDaCasa(estoque, precos, local.ofertas));
+  o.push(subEstoque, estoqueDaCasa(estoque, precos, local.ofertas, x.precosDaLista || []));
   return o;
 }
 
@@ -1467,9 +1559,11 @@ function linksParaComprar(links = []) {
   fLoja.append(el('option', { value: '' }, 'Todas as lojas'), ...lojas.map(([id, nome]) => el('option', { value: id }, nome)));
   const fSit = campo('links-situacao', 'select', { 'aria-label': 'Filtrar por situação' });
   fSit.append(el('option', { value: '' }, 'Todas as situações'), ...Object.entries(SIT).map(([id, nome]) => el('option', { value: id }, nome)));
-  fLoja.value = rascunhos.get('links-loja') ?? ''; fSit.value = rascunhos.get('links-situacao') ?? 'aberto';
+  const fTipo = campo('links-tipo', 'select', { 'aria-label': 'Filtrar por tipo de link' });
+  fTipo.append(el('option', { value: '' }, 'Link direto e busca'), el('option', { value: 'produto' }, 'Link direto do produto'), el('option', { value: 'busca' }, 'Busca na loja'), el('option', { value: 'colado' }, 'Colado'));
+  fLoja.value = rascunhos.get('links-loja') ?? ''; fSit.value = rascunhos.get('links-situacao') ?? 'aberto'; fTipo.value = rascunhos.get('links-tipo') ?? '';
   const reais2 = (v) => Number.isFinite(v) ? reais(v) : 'preço não lido';
-  const itens = links.map((l) => el('article', { class: 'item', 'data-loja': l.loja, 'data-situacao': l.situacao },
+  const itens = links.map((l) => el('article', { class: 'item', 'data-loja': l.loja, 'data-situacao': l.situacao, 'data-tipo': l.tipo },
     el('div', { class: 'linha' }, el('strong', {}, l.pedido || l.titulo), etiqueta(SIT[l.situacao] || l.situacao, l.situacao === 'aberto' ? 'atencao' : 'neutro')),
     el('p', {}, [l.lojaNome || l.loja, reais2(l.preco) + (l.unitario ? ' (' + reais(l.unitario.valor) + '/' + l.unitario.rotulo + ')' : ''),
       l.frete === 0 ? 'frete grátis' : Number.isFinite(l.frete) ? 'frete ' + reais(l.frete) : null].filter(Boolean).join(' · ')),
@@ -1481,16 +1575,16 @@ function linksParaComprar(links = []) {
       l.situacao !== 'aberto' ? botao('Reabrir', { acao: 'linkMarcar', id: l.id, situacao: 'aberto' }) : null)));
   const filtrar = () => {
     let n = 0;
-    for (const a of itens) { const v = (!fLoja.value || a.dataset.loja === fLoja.value) && (!fSit.value || a.dataset.situacao === fSit.value); a.hidden = !v; if (v) n++; }
+    for (const a of itens) { const v = (!fLoja.value || a.dataset.loja === fLoja.value) && (!fSit.value || a.dataset.situacao === fSit.value) && (!fTipo.value || a.dataset.tipo === fTipo.value); a.hidden = !v; if (v) n++; }
     vazioFiltro.hidden = n > 0;
   };
   const vazioFiltro = vazio(links.length ? 'Nenhum link com esse filtro.' : 'Nenhum link salvo ainda. Peça o preço de um produto no WhatsApp ou cole um link abaixo.');
-  fLoja.addEventListener('input', filtrar); fSit.addEventListener('input', filtrar);
+  fLoja.addEventListener('input', filtrar); fSit.addEventListener('input', filtrar); fTipo.addEventListener('input', filtrar);
   const link = campoCasa('links-colar', { type: 'url', placeholder: 'https://…', maxlength: 600, 'aria-label': 'Link da loja' });
   const produto = campoCasa('links-colar-produto', { maxlength: 80, placeholder: 'Ex.: fone de ouvido', 'aria-label': 'Produto' });
   const corpo = el('div', {},
     el('p', { class: 'suave' }, 'A Ponte não põe nada no carrinho das lojas por enquanto. Ela acha o preço nos apps e guarda o link aqui; a compra é sua, no app da loja.'),
-    el('div', { class: 'botoes' }, el('label', {}, 'Loja', fLoja), el('label', {}, 'Situação', fSit)),
+    el('div', { class: 'botoes' }, el('label', {}, 'Loja', fLoja), el('label', {}, 'Situação', fSit), el('label', {}, 'Tipo de link', fTipo)),
     lista(itens), vazioFiltro,
     dobra('links-colar', 'Colar um link',
       el('div', { class: 'campos' }, el('label', {}, 'Link', link), el('label', {}, 'Produto', produto)),
@@ -1508,19 +1602,32 @@ function sugestoesDeNomes(itens = []) {
 }
 function quadroAppsLojas(d) {
   if (!d) return null;
+  const apps = Array.isArray(d.apps) ? d.apps : [];
+  const mercados = apps.filter((a) => a.mercado), lojas = apps.filter((a) => !a.mercado);
+  const lidas = apps.filter((a) => a.ultima > 0);
+  const ultima = lidas.length ? Math.max(...lidas.map((a) => a.ultima)) : 0;
+  const linhaApp = (app) => el('li', {},
+    el('strong', {}, app.origem),
+    app.ultima ? ' · ' + horaSP(app.ultima) + ' · ' + quantidade(app.produtos, 'produto', 'produtos') : ' · ainda não lido',
+    app.motivo ? ' · ' + app.motivo : '', app.naFila ? ' · Na fila' : '',
+    ' ', botao('Atualizar', { acao: 'appsAtualizar', alvo: app.id }, { rotuloLongo: 'Atualizar ' + app.origem }));
   return secao('apps-lojas', 'Apps das lojas',
-    d.progresso ? el('p', { class: 'suave', role: 'status' }, d.progresso) : null,
-    d.ultima ? el('p', { class: 'suave' }, d.ultima.texto) : null,
-    el('div', { class: 'acao-secao' },
-      botao('Atualizar mercados', { acao: 'appsAtualizar', alvo: 'mercados' }),
-      botao('Atualizar lojas', { acao: 'appsAtualizar', alvo: 'lojas' }),
-      botao('Atualizar tudo', { acao: 'appsAtualizar', alvo: 'tudo' })),
-    el('ul', { class: 'casa-fontes' }, d.apps.map((app) => el('li', {},
-      el('strong', {}, app.origem),
-      app.ultima ? ' · ' + horaSP(app.ultima) + ' · ' + quantidade(app.produtos, 'produto', 'produtos') : '',
-      app.motivo ? ' · ' + app.motivo : '',
-      app.naFila ? ' · Na fila' : '',
-      botao('Atualizar', { acao: 'appsAtualizar', alvo: app.id }, { rotuloLongo: 'Atualizar ' + app.origem })))));
+    el('div', { class: 'casa-apps-resumo' },
+      el('p', { class: 'suave', role: 'status' }, [quantidade(apps.length, 'app', 'apps'), quantidade(mercados.length, 'mercado', 'mercados'), quantidade(lojas.length, 'loja online', 'lojas online'),
+        ultima ? 'última leitura ' + horaSP(ultima) : 'nenhuma leitura ainda'].join(' · ')),
+      d.progresso ? el('p', { class: 'suave', role: 'status' }, d.progresso) : null,
+      d.ultima ? el('p', { class: 'suave' }, d.ultima.texto) : null,
+      el('div', { class: 'botoes' },
+        botao('Atualizar mercados', { acao: 'appsAtualizar', alvo: 'mercados' }),
+        botao('Atualizar lojas', { acao: 'appsAtualizar', alvo: 'lojas' }),
+        botao('Atualizar tudo', { acao: 'appsAtualizar', alvo: 'tudo' }))),
+    dobra('casa-apps-detalhe', 'Fontes, horários e o que cada atualização faz',
+      el('ul', { class: 'casa-fontes' },
+        el('li', {}, 'Atualizar mercados: lê as ofertas nos apps do Fort, do Catarinão e do Brasil Atacadista.'),
+        el('li', {}, 'Atualizar lojas: procura o preço dos itens da lista nos apps da Amazon, do Mercado Livre e da Shopee.'),
+        el('li', {}, 'Atualizar tudo: faz as duas leituras, uma depois da outra.')),
+      el('h3', { class: 'casa-titulo' }, 'Mercados'), el('ul', { class: 'casa-fontes' }, mercados.map(linhaApp)),
+      el('h3', { class: 'casa-titulo' }, 'Lojas online'), el('ul', { class: 'casa-fontes' }, lojas.map(linhaApp))));
 }
 function formularioHorariosApps(horarios) {
   if (!horarios) return null;
@@ -1536,44 +1643,76 @@ function formularioHorariosApps(horarios) {
       }), [nome + ' (horário de Brasília)', entrada]);
     }));
 }
-function ofertasDaCasa(local, avisos) {
+function ofertasDaCasa(local, avisos, listaPrecos = []) {
   const { ofertas = [], fontes = [], ultimaLeitura } = local;
   const data = (ms) => new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(ms);
   const linhas = ofertas.map((o) => ({
-    termo: [o.produto, o.loja, ...(o.itens||[])].join(' '), tipo: o.loja,
-    no: el('article', { class: 'cartao casa-oferta' }, el('p', { class: 'suave' }, o.loja + ' · ' + o.origem),
-      el('div', { class: 'linha' }, el('h3', { class: 'nome' }, maiuscula(o.produto)), el('strong', {}, o.precoTexto || reais(o.preco))),
+    termo: [o.produto, o.loja, ...(o.itens || [])].join(' '), tipo: o.loja,
+    lista: o.itens?.length ? 1 : 0, promocao: o.promocao ? 1 : 0,
+    no: el('article', { class: 'cartao casa-oferta', 'data-na-lista': o.itens?.length ? '1' : null, 'data-promocao': o.promocao ? '1' : null },
+      el('p', { class: 'suave' }, o.loja + ' · ' + o.origem),
+      el('h3', { class: 'nome' }, maiuscula(o.produto)),
+      el('div', { class: 'preco-topo' }, el('strong', { class: 'preco-principal' }, reais(o.preco)),
+        o.precoReferencia ? el('span', { class: 'preco-referencia' }, o.precoReferencia) : null),
+      o.precoTexto && !o.precoReferencia ? el('p', { class: 'suave' }, o.precoTexto) : null,
       el('p', { class: 'suave' }, o.validade
         ? 'Vale até ' + diaMes(o.validade) + '/' + o.validade.slice(0, 4) + ', inclusive'
         : 'Sem data na origem: aparece por 48 h · recebida em ' + data(o.quando)),
-      o.itens?.length ? etiqueta('Na lista de compras', 'bom') : null),
+      el('p', { class: 'suave' }, o.frete === 0 ? 'Frete grátis informado na oferta' : Number.isFinite(o.frete) && o.frete > 0 ? 'Frete ' + reais(o.frete) + ' informado na oferta' : 'Frete não informado na oferta local'),
+      o.usual ? el('p', { class: 'suave' }, 'Preço usual dos mercados: ' + reais(o.usual)) : null,
+      (o.itens || []).length ? (() => {
+        const online = o.itens.map((nome) => listaPrecos.find((p) => chaveProduto(p.nome) === chaveProduto(nome) && p.preco != null)).filter(Boolean);
+        return online.length ? el('p', { class: 'suave' }, 'Online na mesma medida: ' + online.map((p) => maiuscula(p.nome) + ' ' + reais(p.preco) + (p.precoReferencia ? ' (' + p.precoReferencia + ')' : '')).join(' · ')) : null;
+      })() : null,
+      o.itens?.length ? etiqueta('Na lista de compras', 'bom') : null,
+      o.promocao ? etiqueta('Promoção', 'bom') : null),
   }));
   const lojas = [...new Set(ofertas.map((o) => o.loja))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const extras = [{ chave: 'necessidade', rotulo: 'Filtrar por necessidade', opcoes: [['', 'Todas as ofertas'], ['lista', 'Só itens em falta'], ['promocao', 'Promoções']],
+    combina: (l, v) => (v === 'lista' ? !!l.lista : v === 'promocao' ? !!l.promocao : true) }];
 
   return secao('ofertas', 'Ofertas locais',
-    el('p', { class: 'suave' }, 'As ofertas dos apps valem até a data informada. Sem data, aparecem por 48 horas.'),
+    el('p', { class: 'suave' }, 'Ofertas dos mercados nos apps. As que servem para itens em falta aparecem primeiro; o preço comparável e a validade ficam em cada cartão.'),
     filtravel('ofertas', 'Buscar produto ou loja', [['', 'Todas as lojas'], ...lojas.map((loja) => [loja, loja])], linhas,
-      'grade-precos', 'Nenhuma oferta local disponível. Atualize os mercados para ler os apps.', 'Nenhuma oferta corresponde à busca.', 'Filtrar por loja'),
+      'grade-precos', 'Nenhuma oferta local disponível. Atualize os mercados para ler os apps.', 'Nenhuma oferta corresponde à busca.', 'Filtrar por loja', extras),
     dobra('casa-fontes-ofertas', 'Fontes e avisos',
       ultimaLeitura ? el('p', { class: 'suave' }, 'Última leitura em ' + data(ultimaLeitura)) : null,
       fontes.length ? el('ul', { class: 'casa-fontes' }, fontes.map((f) => el('li', {}, f.loja, f.ultima ? ' · ' + data(f.ultima) : ''))) : null, avisos));
 }
-
-/** Itens da lista de compras com o preço da Amazon, o veredito e o histórico (precos-estoque.js). */
-function precosDaListaDeCompras(itens) {
-  if (!itens.length) return null;
-  const tom = { bom: 'bom', normal: 'info', caro: 'atencao' };
-  return el('div', {}, el('h3', { class: 'casa-titulo' }, 'Preços da lista de compras', el('span', { class: 'suave' }, itens.filter((i) => i.preco).length + ' de ' + itens.length + ' com preço')),
-    el('p', { class: 'suave' }, 'Leio preços nos apps das lojas e guardo os valores encontrados.'),
-    el('div', { class: 'grade-precos' }, itens.map((i) => el('article', { class: 'cartao casa-oferta' },
-      el('div', { class: 'linha' }, el('h3', { class: 'nome' }, maiuscula(i.nome)), i.preco ? el('strong', {}, i.precoTexto || reais(i.preco)) : null),
-      i.titulo ? el('p', { class: 'suave' }, (i.loja ? i.loja + ' · ' : '') + i.titulo + (i.frete === 0 ? ' · frete grátis' : i.frete > 0 ? ' · frete ' + reais(i.frete) : '')) : null,
-      tom[i.tom] ? etiqueta(i.situacao, tom[i.tom]) : el('p', { class: 'suave' }, i.situacao),
-      i.link ? linkExterno(i.link, 'Ver anúncio', 'bt') : null,
-      i.historico.length > 1 ? dobra('preco-lista-' + i.nome, 'Histórico (' + i.historico.length + ')', el('ul', { class: 'casa-fontes' },
-        i.historico.map((h) => el('li', {}, diaMes(h.dia) + ' · ' + reais(h.preco))))) : null))));
+function cartaoPrecoDaLista(i) {
+  const tom = { bom: 'bom', normal: 'info', caro: 'atencao' }[i.tom] || (i.preco != null ? 'info' : 'neutro');
+  const selo = i.preco != null ? (i.tom && i.tom !== 'juntando' ? i.situacao : 'Preço encontrado') : i.situacao;
+  const chave = 'preco-lista-' + chaveProduto(i.nome).replace(/\s+/g, '-');
+  const link = i.link ? linkExterno(i.link, i.linkTipo === 'busca' ? 'Ver busca na loja' : 'Ver anúncio', 'bt' + (i.preco != null ? ' on' : '')) : null;
+  const frete = i.frete === 0 ? 'frete grátis' : Number.isFinite(i.frete) ? 'frete ' + reais(i.frete) : 'frete não informado';
+  const outras = (i.alternativas || []).filter((a) => a.loja !== i.loja && i.preco != null);
+  const cabeca = el('div', { class: 'cabeca-preco' }, etiqueta(selo, tom), el('h3', { class: 'nome' }, maiuscula(i.nome)));
+  const leitura = el('div', { class: 'leitura-preco' },
+    i.preco != null ? el('div', { class: 'preco-topo' }, el('strong', { class: 'preco-principal' }, reais(i.preco)),
+      (i.precoReferencia || i.precoTexto) ? el('span', { class: 'preco-referencia' }, i.precoReferencia || i.precoTexto) : null) : null,
+    i.preco == null ? el('p', { class: 'suave' }, i.situacao) : null,
+    i.titulo ? el('p', { class: 'suave' }, [i.loja, i.titulo, frete, i.legado ? 'leitura antiga (histórico ainda não revalidado)' : null].filter(Boolean).join(' · ')) : null,
+    i.preco != null ? el('p', { class: 'suave' }, 'Leitura ' + (i.quando ? quandoLeitura(i.quando) : 'sem horário') + (i.dado === 'lido' ? ' · preço publicado' : '')) : null,
+    i.erro ? el('p', { class: 'suave erro' }, i.erro) : null,
+    outras.length ? el('p', { class: 'suave' }, 'Também encontrado: ' + outras.slice(0, 4).map((a) => (a.lojaNome || a.loja) + ' ' + reais(a.preco)).join(' · ')) : null);
+  const alt = outras.length ? dobra(chave + '-alt', 'Outras lojas (' + outras.length + ')', el('ul', { class: 'casa-fontes' }, outras.map((a) => el('li', {},
+    (a.lojaNome || a.loja) + ' · ' + reais(a.preco) + (a.frete === 0 ? ' · frete grátis' : Number.isFinite(a.frete) ? ' · frete ' + reais(a.frete) : '') + (a.unitario ? ' · ' + reais(a.unitario.valor) + ' por ' + a.unitario.rotulo : ''),
+    ' ', a.link ? linkExterno(a.link, 'Abrir') : null)))) : null;
+  const acoes = el('div', { class: 'botoes' }, link,
+    botao(i.preco != null ? 'Buscar de novo' : 'Buscar preço', { acao: 'procurarNome', nome: i.nome }, { rotuloLongo: 'Buscar preço de ' + i.nome,
+      aoDar: () => { rascunhos.set('precos-busca', i.nome); rascunhos.delete('precos-filtro'); } }), alt);
+  const historico = (i.historico || []).length > 1 ? dobra(chave, 'Histórico (' + i.historico.length + ')', el('ul', { class: 'casa-fontes' },
+    i.historico.map((h) => el('li', {}, diaMes(h.dia) + ' · ' + reais(h.preco) + (h.titulo ? ' · ' + h.titulo : ''))))) : null;
+  return el('article', { class: 'cartao cartao-preco casa-preco-lista' }, cabeca, leitura, el('div', { class: 'rodape-preco' }, acoes, historico));
 }
-
+/** Itens da lista de compras com o preço da Amazon/apps, o veredito e o histórico (precos-estoque.js). */
+function precosDaListaDeCompras(itens) {
+  return itens.map((i) => {
+    const tipo = i.preco != null ? (i.tom === 'caro' || i.tom === 'conferir' ? 'conferir' : 'oferta')
+      : i.dado === 'indisponivel' ? 'falhou' : i.dado === 'inexistente' ? 'sem' : 'busca';
+    return { termo: [i.nome, i.titulo, i.loja].filter(Boolean).join(' '), tipo, no: cartaoPrecoDaLista(i) };
+  });
+}
 const horaSP = (em) => (em ? new Date(em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
 
 /** T-0245/R14 — central de controle do assistente: estado real, IA, memória, notificações e
@@ -1657,18 +1796,26 @@ function precosDaCasa(estoque, precos, avisos, daLista = []) {
         botao('Juntar', { acao: 'juntarProduto', id: p.id, destino: p.pareceMesmo })) :
         botao('Pôr no estoque', { acao: 'estoqueNovo', nome: p.nome, estado: 'tem' })) : null),
   }));
+  const linhasLista = precosDaListaDeCompras(daLista);
+  const totalLista = daLista.length, comPreco = daLista.filter((i) => i.preco != null).length;
   const atualizaveis = precos.some((p) => p.origem !== 'link' && !['fila', 'buscando'].includes(p.tipo));
-  const produtos = [...estoque].sort(ordemDaCasa);
+  const linhas = [...linhasLista, ...itens];
+  const vazioOriginal = linhas.length ? 'Nenhum produto corresponde a esses filtros.' : 'Adicione um produto para iniciar uma busca.';
+  const cobertura = totalLista
+    ? 'Cobertura: ' + comPreco + ' de ' + totalLista + ' itens da lista com preço' + (comPreco < totalLista ? ' · ' + (totalLista - comPreco) + ' sem leitura ou sem oferta compatível' : '')
+    : (precos.length ? quantidade(precos.length, 'acompanhamento', 'acompanhamentos') + ' · preço por item e por loja quando disponível' : '');
   return secao('precos', 'Preços online', avisos,
-    el('div', { class: 'casa-precos-acoes' }, precos.length ? el('div', { class: 'acao-secao' }, dobra('adicionar-preco', 'Acompanhar produto', novo)) : novo,
+    el('div', { class: 'casa-precos-acoes' }, precos.length || daLista.length ? el('div', { class: 'acao-secao' }, dobra('adicionar-preco', 'Acompanhar produto', novo)) : novo,
       atualizaveis ? botao('Atualizar todos os produtos', { acao: 'procurarTudo' }) : null),
-    precosDaListaDeCompras(daLista),
-    // a lista do estoque (Tem/Acabando/Acabou, quantidade) fica só em Lista e estoque; aqui só preço
-    produtos.length ? null : el('p', { class: 'suave' }, 'Nenhum produto no estoque ainda. Adicione um acima: ele entra no estoque e a busca de preço começa.'),
+    totalLista ? el('h3', { class: 'casa-titulo' }, 'Preços da lista de compras', el('span', { class: 'suave' }, comPreco + ' de ' + totalLista + ' com preço')) : null,
+    cobertura ? el('p', { class: 'suave', role: 'status' }, cobertura) : null,
+    el('p', { class: 'suave' }, 'Preço de cada item por loja, data da leitura, histórico e link quando legitimamente disponível. Leitura antiga não é tratada como preço novo conferido.'),
+    // A lista única de estoque fica em Lista e estoque; aqui ficam os preços e os acompanhamentos.
+    (linhas.length ? filtravel('precos', 'Buscar produto, marca ou loja', filtros, linhas, 'grade-precos', vazioOriginal, 'Nenhum produto corresponde a esses filtros.')
+      : el('p', { class: 'suave' }, 'Adicione um produto para iniciar uma busca.')),
     el('h3', { class: 'casa-titulo' }, 'Acompanhamentos adicionais', el('span', { class: 'suave' }, itens.length)),
-    filtravel('precos', 'Buscar produto, marca ou loja', filtros, itens, 'grade-precos', 'Adicione um produto para iniciar uma busca.', 'Nenhum produto corresponde a esses filtros.'));
+    el('p', { class: 'suave' }, 'Produtos acompanhados que ainda não estão na lista de estoque; o mesmo filtro de busca vale para todos.'));
 }
-
 function estadoPreco(p) {
   if (p.tipo === 'alvo') return { filtro: 'oferta', selo: p.resultado?.conferido ? 'Preço-alvo atingido' : 'No alvo, a conferir', tom: p.resultado?.conferido ? 'bom' : 'info', ordem: 0 };
   if (p.tipo === 'barato') return { filtro: 'oferta', selo: p.origem === 'link' ? 'Preço-alvo atingido' : 'Abaixo do preço pago', tom: 'bom', ordem: 1 };
@@ -2295,6 +2442,24 @@ function valoresPorLoja(g, nome, revisao) {
       }) : null, { rota: '/api/compras', chave: chave + '-salvar', aoDar: () => limparCampos(...[...campos, ...pagamentos].map(({ c }) => c), parcelas) })));
 }
 
+/** Resultado da busca nos apps em cartões por produto e loja, em vez de um parágrafo único. */
+function resultadoPesquisaApps(r, loja = new Map()) {
+  const itens = r.appsResultado?.itens || [];
+  if (!itens.length) return el('p', { class: 'quebra' }, r.textoApps || '');
+  return el('div', {},
+    itens.map((it) => el('div', { class: 'casa-pesquisa-apps' },
+      el('h4', { class: 'nome' }, maiuscula(it.termo)),
+      (it.porLoja || []).length ? (it.porLoja || []).map((o) => el('article', { class: 'item' },
+        el('div', { class: 'preco-topo' }, el('strong', { class: 'preco-principal' }, reais(o.preco)),
+          o.unitario ? el('span', { class: 'preco-referencia' }, reais(o.unitario.valor) + ' por ' + o.unitario.rotulo) : null),
+        el('p', { class: 'suave' }, (loja.get(o.loja) || o.loja) + ' · ' + (o.produto || it.termo) + ' · ' + (o.frete === 0 ? 'frete grátis' : Number.isFinite(o.frete) ? 'frete ' + reais(o.frete) : 'frete não informado') + (o.kit ? ' · é kit' : '')),
+        el('div', { class: 'botoes' }, o.link ? linkExterno(o.link, o.linkTipo === 'busca' ? 'Ver busca na loja' : 'Ver anúncio', 'bt') : null)))
+        : it.melhor ? el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, it.melhor.produto), el('strong', {}, reais(it.melhor.preco))))
+        : el('p', { class: 'suave' }, it.semOfertaAdequada ? 'Sem anúncio compatível com a marca, o tipo e a medida do pedido.' : (it.texto || 'Sem oferta nos apps.'))),
+    ),
+    el('p', { class: 'suave' }, 'Links válidos ficam salvos em Casa › Links para comprar.'));
+}
+
 function abaCarrinho(id) {
   const { dados: c, erro } = painelCompras.id === id ? painelCompras : {};
   const consultarNovamente = el('button', { type: 'button', onclick: () => carregarCompras() }, 'Atualizar carrinho');
@@ -2341,17 +2506,20 @@ function abaCarrinho(id) {
       }, { rota: '/api/compras', chave: 'compras-oferta-' + o.id })));
   });
   return [
-    secao('carrinho', 'Carrinho',
+    secao('carrinho', 'Carrinho de planejamento (interno)',
+      el('p', { class: 'suave' }, 'Este é o carrinho interno de planejamento, não o carrinho da loja. O subtotal conhecido é uma referência; a compra, o frete final e o pagamento continuam no app da loja.'),
       erro ? el('div', { class: 'cartao' }, vazio('Exibindo a última leitura do carrinho.'), consultarNovamente) : null,
       el('div', { class: 'resumo-areas' },
-        el('div', { class: 'cartao' }, el('strong', {}, c.semPreco ? 'Subtotal conhecido' : 'Subtotal'),
+        el('div', { class: 'cartao' }, el('strong', {}, 'Subtotal conhecido'),
           el('p', { class: 'g' }, !c.itens.length ? reais(0) : c.itens.length > c.semPreco ? reais(c.subtotal / 100) : 'A definir'),
           el('p', { class: 'suave' }, [c.semPreco ? quantidade(c.semPreco, 'item sem preço', 'itens sem preço') : '', c.desatualizados ? quantidade(c.desatualizados, 'preço a conferir', 'preços a conferir') : '',
-            c.total === null ? 'Total com frete, taxas e descontos a confirmar' : 'Total com os valores informados: ' + reais(c.total / 100)].filter(Boolean).join(' · '))),
+            c.total === null ? 'Total com frete, taxas e descontos a confirmar' : 'Total com os valores informados: ' + reais(c.total / 100),
+            'O total final é o exibido no app da loja.'].filter(Boolean).join(' · '))),
         ),
       el('div', { class: 'botoes' }, fazer('Importar lista de reposição', 'importar'), atalho('casa/lista', 'Abrir reposição')),
+      el('p', { class: 'suave' }, 'Importar a reposição de novo não duplica itens; o que já está a caminho fica de fora.'),
       dobra('carrinho-novo', 'Adicionar item', el('div', { class: 'campos' }, el('label', {}, 'Produto', nome), el('label', {}, 'Quantidade', qtd)), adicionar),
-      itens.length ? lista(itens) : vazio('Nenhum item no carrinho.'),
+      itens.length ? lista(itens) : vazio('Nenhum item no carrinho de planejamento. Importe a lista de reposição ou adicione um produto para começar.'),
       c.grupos.length ? dobra('carrinho-subtotais', 'Valores por marketplace',
         lista(c.grupos.map((g) => valoresPorLoja(g, loja.get(g.loja), c.revisao)))) : null),
     compararPagamentoCarrinho(c),
@@ -2372,7 +2540,7 @@ function abaCarrinho(id) {
       r?.situacao === 'carregando' ? el('p', { role: 'status' }, r.aoVivo ? (c.siteDasLojas ? 'Consultando as três lojas. Resultados podem ser parciais.' : 'Procurando nos apps do celular. Leva uns minutos.') : 'Consultando preços acompanhados…') : null,
       r?.situacao === 'erro' ? el('button', { type: 'button', onclick: () => buscarCompras(r.termo,r.aoVivo) }, 'Tentar novamente') : null,
       r?.situacao === 'pronta' ? el('div', {},
-        r.aoVivo && r.pelosApps ? el('div', {}, el('h3', {}, 'Nos apps das lojas'), el('p', { class: 'quebra' }, r.textoApps || ''), atalho('casa/links', 'Ver links salvos')) :
+        r.aoVivo && r.pelosApps ? el('div', {}, el('h3', {}, 'Nos apps das lojas'), resultadoPesquisaApps(r, loja), atalho('casa/links', 'Ver links salvos')) :
         r.aoVivo ? el('div', {}, el('h3', {}, 'Ofertas ao vivo'), r.motivo ? vazio(r.motivo) : null,
           el('ul', {}, (r.lojasConsultadas||[]).map(l=>el('li', {}, (loja.get(l.loja)||l.loja)+': '+({consultada:'consultada',sem_resultado:'sem anúncios identificados',bloqueio:'login ou verificação necessária',indisponivel:'indisponível',prazo_excedido:'prazo excedido'}[l.situacao]||'não confirmada')))),
           r.ofertasAoVivo?.length ? lista(montarOfertas(r.ofertasAoVivo)) : vazio('Nenhuma oferta ao vivo confirmada. Use os links oficiais.'),
