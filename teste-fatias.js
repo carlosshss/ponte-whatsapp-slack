@@ -58,9 +58,9 @@ function diagnosticosFatias(ruins) {
   return ruins.flatMap((x) => {
     const nomes = [...new Set(String(x.saida || '').split(/\r?\n/).map((l) => {
       const m = l.match(/^\s*(?:✖\s+|not ok\s+\d+\s*-\s*)(.+?)\s*$/);
-      if (!m || /#\s*(?:SKIP|TODO)\b/i.test(m[1])) return '';
+      if (!m || /^failing tests:?$/i.test(m[1]) || /#\s*(?:SKIP|TODO)\b/i.test(m[1])) return '';
       return m[1].replace(/\s+\([\d.]+ms\)$/, '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 160);
-    }).filter(Boolean))].slice(0, 8);
+    }).filter(Boolean))].slice(0, 20);
     const estado = x.sinal ? 'sinal ' + x.sinal : 'código ' + (x.codigo == null ? 'desconhecido' : x.codigo);
     return nomes.length ? nomes.map((nome) => 'fatia ' + x.i + ': ' + nome)
       : ['fatia ' + x.i + ': processo terminou sem nomes de testes (' + estado + ')'];

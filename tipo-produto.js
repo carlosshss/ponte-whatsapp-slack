@@ -91,8 +91,8 @@ function outroTipo(item, titulo) {
       if (fb.tags.some((t) => estrito.includes(t))) return 'variante indefinida';
     }
     if (fa.tags.length && fb.tags.length && !fb.tags.some((t) => fa.tags.includes(t))) return 'variante diferente';
-    // Refil e descafeinado são requisitos de apresentação/tipo, não sinônimos de solúvel.
-    if (fa.familia === 'cafe' && ['refil', 'descafeinado'].some((t) => fa.tags.includes(t) && !fb.tags.includes(t))) return 'variante diferente';
+    // Refil não é lata/pote. Ausência do termo no título não prova outra embalagem (e não pode apagar histórico na migração).
+    if (fa.familia === 'cafe' && fa.tags.includes('refil') && !fb.tags.includes('refil') && /\b(?:latas?|potes?|vidros?)\b/.test(b)) return 'variante diferente';
   }
   // Sabão: uso (pia x máquina) e forma (líquido x pó x pastilha) precisam bater quando o cadastro pede.
   if (/\bsabao\b/.test(a) && /\blava[- ]?loucas?\b/.test(a)) {

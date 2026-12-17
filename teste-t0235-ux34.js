@@ -78,7 +78,7 @@ test('UX34: tela de orçamento tem mês que governa os dados, exclusões por mot
   const orc = a.slice(a.indexOf('function orcamentoDaCasa'), a.indexOf('// "Este mês R$ 0,00'));
   for (const texto of ["rascunhos.get('orc-mes') || baseO?.mes", 'baseO.porMes?.[selecionado]',
     "mes.addEventListener('change'", 'Composição por fonte:', 'excluidosPorMotivo', 'sem data', 'sem valor',
-    'Lançamentos em Outros', 'nenhum lançamento é reclassificado automaticamente', "atalho('dinheiro/gastos', 'Ver e classificar gastos no Dinheiro')",
+    'Lançamentos em Outros', 'nenhum lançamento é reclassificado automaticamente', "atalho('dinheiro/gastos', 'Consultar gastos no Dinheiro')",
     'Nenhum compromisso com valor conhecido', 'não afirma banco/quitado', 'Definir ou atualizar orçamento']) assert.ok(orc.includes(texto), texto);
   const nf = a.slice(a.indexOf('function comprasRegistradas'), a.indexOf('// ---------- Melhorias'));
   for (const texto of ['Origem: nota fiscal', 'Pacote/quantidade:', 'Preço por medida:', 'Notas não são somadas a gastos bancários sem conciliação',

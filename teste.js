@@ -4191,12 +4191,17 @@ test('ofertas: lê o grupo do mercado, casa com o que está acabando e guarda hi
   ];
   fs.writeFileSync(path.join(base, 'grupos', hoje + '.jsonl'), linhas.map((l) => JSON.stringify(l)).join('\n') + '\n');
   const estado = {}, avisos = [];
-  const extras = { listaEstoque: () => [{ nome: 'leite', estado: 'acabou' }, { nome: 'arroz', estado: 'pouco' }, { nome: 'cafe', estado: 'tem' }] };
+  const extras = { listaEstoque: () => [{ nome: 'leite 1 litro', estado: 'acabou' }, { nome: 'arroz 5kg', estado: 'pouco' }, { nome: 'cafe', estado: 'tem' }] };
   const o = require('./ofertas').criarOfertas({ base, cfg: {}, estado, salvarEstado() {}, extras, avisar: async (t) => avisos.push(t) });
   const r = await o.tique();
   assert.equal(r.novos, 2, 'só o grupo do mercado entra');
   assert.equal(estado.ofertasMercado.hist.length, 2);
   assert.match(avisos[0], /leite.*4,99/i);
+  assert.match(avisos[0], /arroz.*24,90/i);
+  const vista = require('./ofertas').ofertasParaCasa(estado, [{ nome: 'leite', estado: 'acabou' }]);
+  const leite = vista.ofertas.find((x) => /leite/i.test(x.produto));
+  assert.deepEqual(leite.itens, [], 'medida desejada ausente não vira aviso confirmado');
+  assert.ok(leite.alternativasConferir.some((x) => x.nome === 'leite'));
   assert.match(o.historico('leite'), /Fort Atacadista/);
   assert.equal((await o.tique()).novos, 0, 'não conta a mesma mensagem duas vezes');
 });

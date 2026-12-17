@@ -43,7 +43,8 @@ test('UX25 A03: café solúvel, torrado/moído, grão e cápsula não se mistura
   recusado({ nome: 'Café' }, 'Nescafé Dolca 40g', /variante indefinida/);
   recusado({ nome: 'Café solúvel em refil' }, 'Café Torrado e Moído 500g', /variante diferente/);
   recusado({ nome: 'Café torrado 500g' }, 'Café em Grãos 500g', /variante diferente/);
-  assert.equal(aceito({ nome: 'Café solúvel em refil' }, 'Nescafé Dolca Solúvel 40g'), true);
+  assert.equal(aceito({ nome: 'Café solúvel em refil' }, 'Nescafé Dolca Solúvel 40g'), true, 'título sem refil não prova outra embalagem');
+  recusado({ nome: 'Café solúvel em refil' }, 'Café Solúvel Iguaçu Lata 200g', /variante diferente/);
   assert.equal(aceito({ nome: 'Café' }, 'Café Torrado e Moído 500g'), true);
   assert.equal(aceito({ nome: 'Café solúvel em refil' }, 'Café Solúvel 40g Refil'), true);
 });

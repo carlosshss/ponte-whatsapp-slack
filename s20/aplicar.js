@@ -59,7 +59,7 @@ function testarPacote({ fila, info, pacote, teste, modulos, limpaTeste = () => {
   const nomesFatias = [...saida.matchAll(/^\s*FALHA_FATIA:\s*(fatia \d+: [^\r\n]+)$/gm)]
     .map((m) => '✖ ' + m[1].replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 180));
   const diretas = saida.split('\n').filter((l) => /^✖ .*\(/.test(l)).map((l) => l.replace(/ \([\d.]+ms\)$/, ''));
-  const falhas = [...new Set([...nomesFatias, ...diretas.filter((l) => !nomesFatias.length || !/^✖ suíte em \d+ fatias/.test(l))])].slice(0, 8);
+  const falhas = [...new Set([...nomesFatias, ...diretas.filter((l) => !nomesFatias.length || !/^✖ suíte em \d+ fatias/.test(l))])].slice(0, 24);
   const r = { ok: t.status === 0 && n('pass') > 0, passaram: n('pass'), falharam: n('fail'), desligados: n('skipped'), falhas: t.status === 0 || falhas.length ? falhas : ['a suíte não terminou'] };
   return hash ? fila.gravarTeste(hash, r) : r;
 }
