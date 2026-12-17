@@ -557,7 +557,13 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       };
       if (apps.comTela) await apps.comTela(todas).catch((e) => log('! apps: ' + e.message)); else await todas();
       for (const loja of lojas) if (!respostas.some((r) => r.loja === loja)) respostas.push({ loja, produtos: [], codigo: 'celular', motivo: L.fraseDoMotivo(loja, 'celular') });
-      for (const r of respostas) anotarApp(r.loja, r, lote.id);
+      // Um anúncio só entra na comparação com título real, preço positivo finito e frete válido ou desconhecido.
+      const valido = (p) => p && typeof p.produto === 'string' && p.produto.trim().length >= 3 && Number.isFinite(p.preco) && p.preco > 0
+        && (p.frete == null || (Number.isFinite(p.frete) && p.frete >= 0));
+      for (const r of respostas) {
+        r.produtos = (r.produtos || []).filter(valido);
+        anotarApp(r.loja, r, lote.id);
+      }
       const produtos = respostas.flatMap((r) => r.produtos);
       const opcoesMelhor = { marca: item.marca || '', item };
       const melhor = melhorPara(item, produtos, opcoesMelhor);
@@ -566,7 +572,16 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       // o melhor de cada loja, para mandar um link por loja (pedido do dono, 17/12)
       const porLoja = respostas.filter((r) => lojas.includes(r.loja) && r.produtos.length)
         .map((r) => ({ loja: r.loja, melhor: melhorPara(item, r.produtos.map((p) => ({ loja: r.loja, ...p })), opcoesMelhor) })).filter((x) => x.melhor);
-      const resultado = { termo: item.nome, melhor, porLoja, falharam, responderam: respostas.filter((r) => !r.codigo || r.codigo === 'semProduto').length, ...(semOfertaAdequada ? { semOfertaAdequada: true } : {}) };
+      const lojasResultado = lojas.map((loja) => {
+        const r = respostas.find((x) => x.loja === loja);
+        const qtd = r ? r.produtos.length : 0;
+        const escolhido = porLoja.find((x) => x.loja === loja) || null;
+        if (!r) return { loja, estado: 'falha', motivo: 'sem resposta', quantidade: 0 };
+        if (r.codigo && r.codigo !== 'semProduto') return { loja, estado: 'falha', motivo: r.codigo === 'celular' ? L.fraseDoMotivo(loja, 'celular') : (r.motivo || L.fraseDoMotivo(loja, r.codigo)), quantidade: qtd };
+        if (!escolhido) return { loja, estado: 'sem_resultado', motivo: qtd ? 'sem anúncio compatível' : 'sem resultado', quantidade: qtd };
+        return { loja, estado: 'ok', quantidade: qtd, melhor: escolhido.melhor };
+      });
+      const resultado = { termo: item.nome, melhor, porLoja, lojasResultado, falharam, responderam: respostas.filter((r) => !r.codigo || r.codigo === 'semProduto').length, ...(semOfertaAdequada ? { semOfertaAdequada: true } : {}) };
       resultado.achados = avaliar(produtos);
       if (registrar && lojas.length === LOJAS.length) {
         precos()?.registrar?.(item, resultado);
@@ -699,7 +714,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
         for (const e of guardados) linhas.push('• ' + linhaDoSalvo(e));
       } else if (r.melhor) linhas.push(linhaDoMelhor(r.termo, r.melhor));
       else linhas.push(r.responderam ? `${r.termo}: não achei nos apps.` : `${r.termo}: nenhum app respondeu.`);
-      itens.push({ termo: r.termo, melhor: r.melhor || null, porLoja, falharam: r.falharam || [], responderam: r.responderam || 0,
+      itens.push({ termo: r.termo, melhor: r.melhor || null, porLoja, lojasResultado: r.lojasResultado || [], falharam: r.falharam || [], responderam: r.responderam || 0,
         links: guardados.map((e) => ({ id: e.id, loja: e.loja, lojaNome: e.lojaNome || e.loja, titulo: e.titulo, preco: e.preco, frete: e.frete, link: e.link, tipo: e.tipo, tipoRotulo: e.tipoRotulo })),
         semOfertaAdequada: !!r.semOfertaAdequada,
         texto: guardados.length ? 'Melhor de cada loja com link salvo.' : r.melhor ? linhaDoMelhor(r.termo, r.melhor) : r.responderam ? 'Não achei nos apps.' : 'Nenhum app respondeu.' });

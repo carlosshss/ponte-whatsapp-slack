@@ -2495,6 +2495,7 @@ function resultadoPesquisaApps(r, loja = new Map()) {
         el('div', { class: 'botoes' }, o.link ? linkExterno(o.link, o.linkTipo === 'busca' ? 'Ver busca na loja' : 'Ver anúncio', 'bt') : null)))
         : it.melhor ? el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, it.melhor.produto), el('strong', {}, reais(it.melhor.preco))))
         : el('p', { class: 'suave' }, it.semOfertaAdequada ? 'Sem anúncio compatível com a marca, o tipo e a medida do pedido.' : (it.texto || 'Sem oferta nos apps.'))),
+      (it.lojasResultado || []).length ? el('p', { class: 'suave' }, it.lojasResultado.map((l) => (l.loja === 'mercadoLivre' ? 'Mercado Livre' : l.loja === 'amazon' ? 'Amazon' : l.loja === 'shopee' ? 'Shopee' : l.loja) + ': ' + (l.estado === 'ok' ? 'preço compatível' : l.estado === 'sem_resultado' ? (l.motivo || 'sem resultado') : 'falha (' + (l.motivo || 'sem resposta') + ')')).join(' · ')) : null,
     ),
     el('p', { class: 'suave' }, 'Links válidos ficam salvos em Casa › Links para comprar.'));
 }

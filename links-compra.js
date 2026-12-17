@@ -71,7 +71,11 @@ function criarLinksCompra({ estado, salvarEstado = () => {}, agora = Date.now } 
    * preço antigo no histórico. Devolve a entrada salva, ou null sem link.
    */
   function salvar({ pedido, titulo, loja, preco = null, unitario = null, frete = null, tipo, link, origem = 'whatsapp' } = {}) {
-    if (!LOJAS[loja] || !/^https:\/\//.test(String(link || ''))) return null;
+    if (!LOJAS[loja]) return null;
+    const valida = urlDaLoja(link, loja);
+    if (!valida) return null;
+    link = valida.url;
+    if (tipo === 'produto' && ehBusca(link)) tipo = 'busca';
     const ls = lista(), chave = chaveDe(pedido || titulo, loja, link);
     const agoraMs = agora();
     const valor = Number.isFinite(preco) && preco > 0 ? Math.round(preco * 100) / 100 : null;
