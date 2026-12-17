@@ -203,7 +203,7 @@ function pareceProduto(termo) {
   return t.length >= 2 && t.split(/\s+/).length <= 8 && !NAO_PRODUTO.test(t);
 }
 
-function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos = () => null, listar = () => [], interesses = () => [], compras = () => [], avisar = async () => false, tetoDoDia = () => 3, aoLerItem = () => {}, log = () => {}, agora = Date.now }) {
+function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos = () => null, listar = () => [], interesses = () => [], compras = () => [], avisar = async () => false, tetoDoDia = () => 3, aoLerItem = () => {}, links = null, log = () => {}, agora = Date.now }) {
   const A = (estado.appsLojas = estado.appsLojas || {});
   for (const k of ['apps', 'horarios', 'feitos', 'historico', 'avisados', 'promocoes']) A[k] = A[k] || {};
   if (estado.ofertasMercado) estado.ofertasMercado.somenteApps = true;
@@ -392,7 +392,10 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       const produtos = respostas.flatMap((r) => r.produtos);
       const melhor = melhorPara(nomeComMedida, produtos);
       const falharam = respostas.filter((r) => r.codigo && r.codigo !== 'semProduto').map((r) => r.codigo === 'celular' ? L.NOMES[r.loja].nome + ': ' + L.fraseDoMotivo(r.loja, 'celular') : (r.motivo || L.fraseDoMotivo(r.loja, r.codigo)));
-      const resultado = { termo: item.nome, melhor, falharam, responderam: respostas.filter((r) => !r.codigo || r.codigo === 'semProduto').length };
+      // o melhor de cada loja, para mandar um link por loja (pedido do dono, 17/12)
+      const porLoja = respostas.filter((r) => lojas.includes(r.loja) && r.produtos.length)
+        .map((r) => ({ loja: r.loja, melhor: melhorPara(nomeComMedida, r.produtos.map((p) => ({ loja: r.loja, ...p }))) })).filter((x) => x.melhor);
+      const resultado = { termo: item.nome, melhor, porLoja, falharam, responderam: respostas.filter((r) => !r.codigo || r.codigo === 'semProduto').length };
       resultado.achados = avaliar(produtos);
       if (registrar && lojas.length === LOJAS.length) {
         precos()?.registrar?.(item, resultado);
@@ -471,20 +474,55 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     return jobItem(item, LOJAS, dono, { id: 'item:' + agora() }, { registrar }).promessa;
   }
 
-  /** Procura termos nos três apps de loja e devolve o texto da resposta. Sempre na frente do automático. */
-  async function procurar(termos) {
+  /**
+   * Guarda no painel o link do melhor de cada loja (Casa › Links para comprar) e devolve as linhas
+   * da resposta. Sem `links` (testes antigos), nada é guardado.
+   */
+  function guardarLinks(r, { pedido, origem }) {
+    if (!links || !r?.porLoja?.length) return [];
+    const LC = require('./links-compra');
+    const salvos = [];
+    for (const { loja, melhor: p } of r.porLoja.slice().sort((a, b) => a.melhor.preco - b.melhor.preco)) {
+      const l = LC.linkDoProduto(loja, p);
+      if (!l) continue;
+      const u = M.precoPorMedida(p.preco, p.produto);
+      const e = links.salvar({ pedido: pedido || r.termo, titulo: p.produto, loja, preco: p.preco, unitario: u ? { valor: u.valor, rotulo: u.rotulo } : null,
+        frete: Number.isFinite(p.frete) ? p.frete : null, tipo: l.tipo, link: l.link, origem });
+      if (e) salvos.push(e);
+    }
+    return salvos;
+  }
+  /** "Amazon: R$ 5,49 (R$ 5,49/litro), frete grátis. Leite Integral 1L\n   link da busca na loja: https://…" */
+  const linhaDoSalvo = (e) => require('./links-compra').linhaDoLink(e, { reais: M.reais });
+
+  /**
+   * Procura termos nos apps de loja e devolve o texto da resposta. Sempre na frente do automático.
+   * Com `links`, responde com o melhor de cada loja e o link, que fica salvo no painel.
+   * carrinho: o dono pediu para pôr no carrinho; a Ponte não põe (pedido dele, 17/12) e avisa uma vez.
+   */
+  async function procurar(termos, { origem = 'whatsapp', carrinho = false, lojas = LOJAS } = {}) {
     const lote = { id: 'procura:' + agora() };
-    const jobs = termos.map((t) => jobItem({ nome: String(t).trim() }, LOJAS, true, lote));
+    const quais = LOJAS.filter((l) => lojas.includes(l));
+    const jobs = termos.map((t) => jobItem({ nome: String(t).trim() }, quais.length ? quais : LOJAS, true, lote));
     const rs = await Promise.all(jobs.map((j) => j.promessa));
     await avisarAchados(rs.flatMap((r) => r?.achados || []));
     const linhas = [], falhas = new Set();
+    let salvos = 0;
     rs.forEach((r, i) => {
       if (!r) { linhas.push(`${termos[i]}: não consegui procurar agora.`); return; }
       for (const f of r.falharam) falhas.add(f);
-      if (r.melhor) linhas.push(linhaDoMelhor(r.termo, r.melhor));
+      const guardados = guardarLinks(r, { pedido: termos[i], origem });
+      if (guardados.length) {
+        salvos += guardados.length;
+        linhas.push(`${r.termo}, o melhor de cada loja:`);
+        for (const e of guardados) linhas.push('• ' + linhaDoSalvo(e));
+      } else if (r.melhor) linhas.push(linhaDoMelhor(r.termo, r.melhor));
       else linhas.push(r.responderam ? `${r.termo}: não achei nos apps.` : `${r.termo}: nenhum app respondeu.`);
     });
     if (falhas.size) linhas.push('Não responderam: ' + [...falhas].join('. ') + '.');
+    const { FRASE_CARRINHO, FRASE_PAINEL } = require('./links-compra');
+    if (carrinho) linhas.push(salvos ? FRASE_CARRINHO + ' Fica em Casa › Links para comprar.' : 'Não ponho no carrinho por enquanto.');
+    else if (salvos) linhas.push(FRASE_PAINEL);
     return linhas.join('\n');
   }
 

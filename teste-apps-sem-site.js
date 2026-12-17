@@ -62,4 +62,45 @@ test('links: Comprei e Descartar só marcam; colar link à mão; filtros', () =>
   assert.match(LC.linhaDoLink(e), /^Mercado Livre: R\$ 19,90\. Café Pilão 500g\n {3}link da busca na loja: https:/);
 });
 
-module.exports = {};
+const { criarAppsCasa } = require('./apps-casa');
+/** Apps falsos: cada loja devolve o que a tabela manda; nada fala com o celular. */
+function appsFalsos(tabela) {
+  const termos = [];
+  return { termos, apps: { buscarNaLoja: async (loja, termo) => { termos.push([loja, termo]); return { loja, produtos: (tabela[loja] || []).map((p) => ({ loja, ...p })) }; } } };
+}
+const LEITE = {
+  amazon: [{ produto: 'Leite Integral Piracanjuba 1L', preco: 5.49, frete: 0 }],
+  mercadoLivre: [{ produto: 'Leite Integral Italac 1L', preco: 4.99, frete: null, link: 'https://produto.mercadolivre.com.br/MLB-123-leite' }],
+  shopee: [],
+};
+
+test('apps: o melhor de cada loja com o link, salvo no painel; o tipo do link é dito', async () => {
+  const estado = {};
+  const { apps } = appsFalsos(LEITE);
+  const links = LC.criarLinksCompra({ estado, agora: () => Date.parse('2026-12-17T12:00:00Z') });
+  const casa = criarAppsCasa({ estado, apps, links });
+  const texto = await casa.procurar(['leite 1L']);
+  assert.match(texto, /Mercado Livre: R\$ 4,99.*Italac.*\n {3}link do produto: https:\/\/produto\.mercadolivre\.com\.br\/MLB-123-leite/);
+  assert.match(texto, /Amazon: R\$ 5,49.*frete grátis\. Leite Integral Piracanjuba 1L\n {3}link da busca na loja: https:\/\/www\.amazon\.com\.br\/s\?k=Leite%20Integral%20Piracanjuba%201L/);
+  assert.ok(texto.indexOf('Mercado Livre') < texto.indexOf('Amazon'), 'o mais barato primeiro');
+  assert.match(texto, /Salvei no painel, em Casa › Links para comprar\.$/);
+  assert.doesNotMatch(texto, /carrinho/);
+  assert.deepEqual(estado.linksCompra.map((e) => [e.loja, e.tipo, e.origem, e.situacao]), [['mercadoLivre', 'produto', 'whatsapp', 'aberto'], ['amazon', 'busca', 'whatsapp', 'aberto']]);
+  // de novo: atualiza, não duplica
+  await casa.procurar(['leite 1L'], { origem: 'painel' });
+  assert.equal(estado.linksCompra.length, 2);
+});
+
+test('apps: pedido de carrinho não põe nada, manda o link e diz uma vez que não põe no carrinho', async () => {
+  const estado = {};
+  const { apps, termos } = appsFalsos(LEITE);
+  const links = LC.criarLinksCompra({ estado });
+  const casa = criarAppsCasa({ estado, apps: { ...apps, adicionarAoCarrinho: () => { throw new Error('não pode'); } }, links });
+  const texto = await casa.procurar(['leite 1L'], { carrinho: true, lojas: ['amazon'] });
+  assert.deepEqual(termos.map((t) => t[0]), ['amazon']);
+  assert.equal(texto.split(LC.FRASE_CARRINHO).length, 2, 'a frase aparece uma vez');
+  assert.match(texto, /link da busca na loja: https:\/\/www\.amazon\.com\.br\/s\?k=/);
+  assert.equal(estado.linksCompra.length, 1);
+});
+
+module.exports = { appsFalsos, LEITE };
