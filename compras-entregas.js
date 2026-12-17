@@ -39,7 +39,9 @@ function etapaDe(registro, agora = Date.now()) {
   if (leituraAtual && (l?.envio === 'shipped' || l?.situacao === 'shipped')) return { ...base, etapa: 'enviado' };
   if (leituraAtual && l?.situacao === 'processing') return { ...base, etapa: 'separando' };
   if (leituraAtual && (pagamento === 'recusado' || pagamento === 'pendente')) return { ...base, etapa: 'aguardando_pagamento' };
-  return { ...base, etapa: 'pago' };
+  if (leituraAtual && pagamento === 'aprovado') return { ...base, etapa: 'pago' };
+  // Anotado no painel ou vindo de e-mail não é prova de pagamento nem de envio.
+  return { ...base, etapa: 'desconhecida' };
 }
 
 /** O que mudou nas leituras da loja (histórico P3): só as mudanças reais entre um evento e outro. */
@@ -120,7 +122,7 @@ function unificar({ pedidos = [], encomendas = [], appPedidos = null, agora = Da
   return {
     entregas: entregas.slice(0, 100), historico: historico.slice(-50),
     atrasados: entregas.filter((e) => e.atrasoDias > 0),
-    aCaminho: entregas.filter((e) => ['pago', 'separando', 'enviado'].includes(e.etapa)),
+    aCaminho: entregas.filter((e) => ['separando', 'enviado'].includes(e.etapa)),
     esperandoConfirmacao: entregas.filter((e) => e.etapa === 'entregue' && !e.confirmado),
     correios, apps, duplicados,
   };

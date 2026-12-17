@@ -11,13 +11,16 @@ function configurar(X, item, cfg = {}) {
   const e = X && X.estoque ? X.estoque[item] : null;
   if (!e) return { ok: false, motivo: 'item_fora_do_estoque' };
   const qtd = Number(cfg.qtd), aCadaDias = Number(cfg.aCadaDias);
-  if (!Number.isFinite(qtd) || qtd < 1 || qtd > 99) return { ok: false, motivo: 'quantidade_invalida' };
-  if (!Number.isFinite(aCadaDias) || aCadaDias < 1 || aCadaDias > 365) return { ok: false, motivo: 'periodo_invalido' };
+  if (!Number.isFinite(qtd) || qtd <= 0 || qtd > 999) return { ok: false, motivo: 'quantidade_invalida' };
+  if (!Number.isFinite(aCadaDias) || !Number.isInteger(aCadaDias) || aCadaDias < 1 || aCadaDias > 365) return { ok: false, motivo: 'periodo_invalido' };
+  if (cfg.minimo !== undefined && cfg.minimo !== null && !(Number.isFinite(Number(cfg.minimo)) && Number(cfg.minimo) >= 0 && Number(cfg.minimo) <= 999)) return { ok: false, motivo: 'minimo_invalido' };
+  const valData = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '')); if (!m) return false; const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3]; };
+  if (cfg.proximaEm !== undefined && cfg.proximaEm !== null && cfg.proximaEm !== '' && !valData(cfg.proximaEm)) return { ok: false, motivo: 'data_invalida' };
   const atual = e.recorrencia || {};
   e.recorrencia = {
     qtd, aCadaDias,
     embalagem: Number(cfg.embalagem) || atual.embalagem || 1,
-    proximaEm: cfg.proximaEm || atual.proximaEm || null,
+    proximaEm: cfg.proximaEm ? String(cfg.proximaEm) : (atual.proximaEm || null),
     minimo: Number.isFinite(Number(cfg.minimo)) ? Number(cfg.minimo) : (atual.minimo ?? 1),
     diasAntecedencia: Number.isFinite(Number(cfg.diasAntecedencia)) ? Number(cfg.diasAntecedencia) : (atual.diasAntecedencia ?? 0),
     loja: cfg.loja !== undefined ? String(cfg.loja).slice(0, 30) : (atual.loja || ''),

@@ -98,6 +98,31 @@ const encaixaOferta = (produto, item) => {
   for (const q of ['codorna', 'risoto', 'arboreo', 'conserva', 'concentrado', 'triturado']) if (new RegExp('\\b' + q).test(o) && !new RegExp('\\b' + q).test(i)) return false;
   return !require('./tipo-produto').outroTipo(nomeItem, produto);
 };
+/** Distingue o que a oferta local é em relação ao item: mesma embalagem, mesma base, alternativa ou incompatível. */
+function classificarOferta(produto, item) {
+  const A = require('./apps-casa'), M = require('./medida-preco');
+  const obj = item && typeof item === 'object';
+  const motivo = obj ? A.motivoIncompativel(item, produto) : null;
+  const a = obj ? A.medidaDoItemCadastro(item) : M.lerMedida(String(item || ''));
+  const b = M.lerMedida(produto);
+  if (motivo) {
+    if (/^(?:medida|produto diferente \(tamanho)/.test(motivo) && a.base && b.base && a.base === b.base) {
+      const u = M.precoPorMedida(1, b);
+      return { grau: 'mesma_base', motivo, base: a.base, unidade: u?.rotulo || a.base };
+    }
+    return { grau: 'incompativel', motivo };
+  }
+  if (a.base && b.base) {
+    if (a.base !== b.base) return { grau: 'conferir', motivo: 'bases de medida diferentes' };
+    const qa = a.kit && a.pacote > 1 ? a.qtd / a.pacote : a.qtd, qb = b.kit && b.pacote > 1 ? b.qtd / b.pacote : b.qtd;
+    const mesmaEmbalagem = qa >= qb * 0.85 && qa <= qb * 1.15 && (Number(a.pacote) || 1) === (Number(b.pacote) || 1) && !!a.kit === !!b.kit;
+    return mesmaEmbalagem ? { grau: 'mesma_embalagem', base: a.base } : { grau: 'mesma_base', base: a.base, unidade: a.base === 'g' ? 'kg' : 'litro' };
+  }
+  if ((a.base && !b.base) || (!a.base && b.base)) return { grau: 'conferir', motivo: 'medida não confirmada no anúncio' };
+  if ((a.pacote > 1 || b.pacote > 1) && Number(a.pacote) !== Number(b.pacote)) return { grau: 'conferir', motivo: 'quantidade de embalagens diferente' };
+  return { grau: 'conferir', motivo: 'medida não informada nos dois lados' };
+}
+
 /** Mesma oferta escrita de dois jeitos ("Ovos vermelhos bdj 20 un (clube)" × "Ovos Vermelhos bandeja c/ 20 un."),
  *  "Temperada" × "Temperado", maiúsculas diferentes ("Clube Mais" × "Clube MAIS"). */
 const RUIDO_OFERTA = new Set(['tradicional', 'clube', 'bdj', 'bandeja', 'c', 'com', 'un', 'und', 'unid', 'g', 'kg', 'ml', 'l', 'de', 'do', 'da', 'pct', 'pacote']);
@@ -168,9 +193,16 @@ function ofertasParaCasa(estado, estoque = [], agora = Date.now()) {
     vistas.add(chave); vistas.add(parecida);
     // Oferta antiga (sem medida guardada) ganha o preço por unidade aqui: o tamanho está no nome do produto.
     const med = precoUnitario(o.produto, o.preco);
+    const medInfo = require('./medida-preco').lerMedida(o.produto);
     const usual = medianaDe(o.produto);
-    ofertas.push({ precoTexto: require('./medida-preco').precoComMedida(o.preco, o.produto), precoReferencia: require('./medida-preco').textoDaMedida(o.preco, o.produto), loja: o.loja, frete: o.frete ?? null, produto: o.produto, preco: o.preco, qtd: o.qtd ?? med.qtd, un: o.un ?? med.un, unitario: o.unitario ?? med.unitario, quando: o.quando, inicio: o.inicio, validade: o.validade, semValidade: !o.validade, origem: o.origem === 'app' ? 'app do ' + o.loja.replace(' Atacadista', o.loja === 'Fort Atacadista' ? '' : ' Atacadista') : o.origem === 'encarte' || o.grupo === 'link' ? 'Encarte' : 'WhatsApp', promocao: usual !== null && o.preco <= usual * 0.85, usual,
-      itens: baixos.filter((e) => encaixaOferta(o.produto, e)).map((e) => e.nome) });
+    const detalhes = baixos.map((e) => ({ nome: e.nome, ...classificarOferta(o.produto, e) })).filter((x) => x.grau !== 'incompativel');
+    const exatos = baixos.filter((e) => encaixaOferta(o.produto, e)).map((e) => ({ nome: e.nome }));
+    const ref = require('./medida-preco').textoDaMedida(o.preco, medInfo);
+    // Produto vendido por peso/volume de 1 kg/L: não repetir o mesmo R$ duas vezes no cartão.
+    const refFinal = medInfo.base && medInfo.qtd === 1000 && !medInfo.kit && !(medInfo.pacote > 1) ? '' : ref;
+    ofertas.push({ precoTexto: require('./medida-preco').precoComMedida(o.preco, o.produto), precoReferencia: refFinal, loja: o.loja, frete: o.frete ?? null, produto: o.produto, preco: o.preco, qtd: o.qtd ?? med.qtd, un: o.un ?? med.un, unitario: o.unitario ?? med.unitario, medida: medInfo, quando: o.quando, inicio: o.inicio, validade: o.validade, semValidade: !o.validade, origem: o.origem === 'app' ? 'app do ' + o.loja.replace(' Atacadista', o.loja === 'Fort Atacadista' ? '' : ' Atacadista') : o.origem === 'encarte' || o.grupo === 'link' ? 'Encarte' : 'WhatsApp', promocao: usual !== null && o.preco <= usual * 0.85, usual,
+      itens: exatos.map((x) => x.nome), itensDetalhe: detalhes,
+      alternativasConferir: detalhes.filter((x) => x.grau === 'conferir' || x.grau === 'mesma_base') });
   }
   ofertas.sort((a, b) => Number(!!b.itens.length) - Number(!!a.itens.length) || b.quando - a.quando);
   const fontes = new Map();
@@ -545,4 +577,4 @@ async function lerOfertasDaImagem(base, caminhoAbsoluto, { log = () => {}, model
   return { itens, fonte: 'ocr', periodo };
 }
 
-module.exports = { criarOfertas, ofertasParaCasa, periodoOfertas, extrairOfertas, extrairOfertasDeEncarte, extrairOfertasTsv, lerOcr, lerOcrTsv, prepararParaOcr, lerImagemComClaude, itensDaResposta, lerOfertasDaImagem, MERCADOS_PADRAO, encaixaOferta, chaveParecida };
+module.exports = { criarOfertas, ofertasParaCasa, periodoOfertas, extrairOfertas, extrairOfertasDeEncarte, extrairOfertasTsv, lerOcr, lerOcrTsv, prepararParaOcr, lerImagemComClaude, itensDaResposta, lerOfertasDaImagem, MERCADOS_PADRAO, encaixaOferta, classificarOferta, chaveParecida };

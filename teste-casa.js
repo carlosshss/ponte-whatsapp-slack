@@ -165,8 +165,8 @@ test('Casa R5: oferta traz preço por unidade e só casa com o item equivalente'
 test('Casa R7: lista de compras sugere quanto comprar e estima o total', () => {
   const { criarPrecosEstoque } = require('./precos-estoque');
   const estado = { precosEstoque: { itens: {
-    cafe: { nome: 'cafe', atual: { preco: 12.5, em: Date.now() }, hist: [] },
-    arroz: { nome: 'arroz', atual: { preco: 24.9, em: Date.now() }, hist: [] },
+    cafe: { nome: 'cafe', atual: { loja: 'amazon', titulo: 'Café Torrado 500g', preco: 12.5, em: Date.now() }, hist: [] },
+    arroz: { nome: 'arroz', atual: { loja: 'amazon', titulo: 'Arroz 1kg', preco: 24.9, em: Date.now() }, hist: [] },
   } } };
   const P = criarPrecosEstoque({ estado, salvarEstado() {}, listar: () => [
     { nome: 'cafe', estado: 'acabou', qtd: 0, minimo: 3 },
@@ -262,7 +262,7 @@ test('Casa R9: pedidos das três lojas viram uma lista só, com etapa, atraso e 
   assert.equal(ml.atrasoDias, 0);
   assert.equal(ml.rastreio, 'AA123456789BR');
   const sh = u.entregas.find((e) => e.numero === 'SH1');
-  assert.equal(sh.etapa, 'pago', 'compra anotada sem leitura da loja já é considerada paga');
+  assert.equal(sh.etapa, 'desconhecida', 'compra anotada sem leitura da loja não é presumida paga');
   assert.equal(u.correios.length, 1, 'encomenda avulsa dos Correios entra na mesma visão');
   assert.equal(u.correios[0].numero, 'BB987654321BR');
   assert.equal(u.atrasados.length, 1);
@@ -350,8 +350,8 @@ test('Casa R9: importar reposição não põe no carrinho o que já está a cami
 test('Casa R9: lista de compras sinaliza o que já está a caminho e tira da estimativa', () => {
   const { criarPrecosEstoque } = require('./precos-estoque');
   const estado = { precosEstoque: { itens: {
-    cafe: { nome: 'cafe', atual: { preco: 12.5, em: Date.now() }, hist: [] },
-    arroz: { nome: 'arroz', atual: { preco: 24.9, em: Date.now() }, hist: [] },
+    cafe: { nome: 'cafe', atual: { loja: 'amazon', titulo: 'Café Torrado 500g', preco: 12.5, em: Date.now() }, hist: [] },
+    arroz: { nome: 'arroz', atual: { loja: 'amazon', titulo: 'Arroz 1kg', preco: 24.9, em: Date.now() }, hist: [] },
   } } };
   const P = criarPrecosEstoque({ estado, salvarEstado() {}, listar: () => [
     { nome: 'cafe', estado: 'acabou', qtd: 0, minimo: 3 },
@@ -552,7 +552,7 @@ test('Casa R12: visão estruturada da semana e do custo de reposição', () => {
     { nome: 'papel', estado: 'tem', qtd: 1, minimo: 1, usos: [ { em: agora - 6 * dia, qtd: 1 }, { em: agora - 2 * dia, qtd: 1 } ] },
   ] };
   const precosEstoque = criarPrecosEstoque({ estado: { precosEstoque: { itens: {
-    cafe: { nome: 'cafe', atual: { preco: 12.5, em: agora }, hist: [] },
+    cafe: { nome: 'cafe', atual: { loja: 'amazon', titulo: 'Café Torrado 500g', preco: 12.5, em: agora }, hist: [] },
   } } }, salvarEstado() {}, listar: () => extras.listaEstoque(), buscar: async () => null, aCaminho: () => [] });
   const casa = criarCasaAssistente({ extras, precosEstoque, agora: () => agora });
   const sem = casa.semana();
@@ -610,7 +610,7 @@ test('Casa R14: plano do mês prevê a reposição e a promoção compara com o 
   const { criarPrecosEstoque } = require('./precos-estoque');
   const { ofertasParaCasa } = require('./ofertas');
   const dia = 86400000, agora = Date.now();
-  const estado = { precosEstoque: { itens: { cafe: { nome: 'cafe', atual: { preco: 10, em: agora }, hist: [] } } },
+  const estado = { precosEstoque: { itens: { cafe: { nome: 'cafe', atual: { loja: 'amazon', titulo: 'Café Torrado 500g', preco: 10, em: agora }, hist: [] } } },
     ofertasMercado: { hist: [
       { loja: 'Fort Atacadista', produto: 'Café 500 g', preco: 8, quando: agora - 10 * dia },
       { loja: 'Fort Atacadista', produto: 'Café 500 g', preco: 9, quando: agora - 20 * dia },

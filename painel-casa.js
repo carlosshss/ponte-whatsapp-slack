@@ -249,7 +249,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
           acoes: [{ rotulo: 'Abrir pedido', aba: 'casa', destino: 'casa/carrinho/' + e.pedido }] });
         continue;
       }
-      if (!['pago', 'separando', 'enviado'].includes(e.etapa) || !e.atrasoDias) continue;
+      if (['entregue', 'cancelado', 'reembolsado'].includes(e.etapa) || !e.atrasoDias) continue;
       o.push({ icone: '📦', titulo: 'Entrega atrasada · ' + rotuloEntrega(e) + ' (' + e.atrasoDias + (e.atrasoDias === 1 ? ' dia' : ' dias') + ' de atraso)',
         texto: (e.prazo ? 'A previsão de entrega informada pela loja era ' + require('./compras-entregas').dataCurta(Date.parse(e.prazo + 'T12:00:00-03:00')) : 'A loja não informou a previsão de entrega') + '. Confira o pedido na loja.',
         acoes: [{ rotulo: 'Abrir pedido', aba: 'casa', destino: 'casa/carrinho/' + e.pedido }] });
@@ -410,15 +410,32 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         if (!extras || !nome) return { ok: false, texto: 'Escreva o nome do item.' };
         const chave = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
         if (extras.listaEstoque().some((e) => chave(e.nome) === chave(nome))) return { ok: false, texto: 'Esse item já está no estoque. Busque pelo nome para alterar a situação.' };
+        const temExtras = ['marca', 'qtd', 'un', 'disponivel', 'minimo'].some((k) => c[k] !== undefined);
         if (!extras.marcarEstoque(nome, c.estado || 'tem', { criar: true })) return { ok: false, texto: 'Não consegui cadastrar. Confira o nome, a situação e o limite de 80 itens.' };
+        if (temExtras) {
+          const opcoes = { nome, marca: c.marca || '', qtdPacote: c.qtd !== undefined ? c.qtd : null, unPacote: c.un || '',
+            ...('disponivel' in c ? { disponivel: c.disponivel } : {}), ...('minimo' in c ? { minimo: c.minimo } : {}) };
+          if (c.qtd !== undefined && String(c.qtd).trim() === '') { opcoes.qtdPacote = null; opcoes.unPacote = ''; }
+          if (!extras.editarEstoque(nome, opcoes)) {
+            extras.tirarEstoque(nome);
+            return { ok: false, texto: 'Confira a marca, o tamanho do pacote, a quantidade disponível e o mínimo (números inteiros de 0 a 999; unidade inteira).' };
+          }
+        }
         if (c.buscar !== true) return r(`${maiuscula(nome)} entrou no estoque.`);
         // Na aba Preços o produto nasce no estoque e já entra na fila de busca uma única vez.
         const buscando = mercado ? mercado.acompanhar(nome, { alvo: c.alvo }) : null;
         return r(buscando ? `${maiuscula(nome)} entrou no estoque. Buscando preço de ${nome} online.`
           : `${maiuscula(nome)} entrou no estoque, mas não consegui agendar a busca. Confira o preço-alvo ou libere uma vaga entre os 20 produtos acompanhados.`);
       }
-      case 'estoqueQtd': return extras && extras.quantidadeEstoque(nome, c.qtd)
-        ? r(`Quantidade de ${nome} atualizada.`) : { ok: false, texto: 'Informe uma quantidade inteira de 0 a 999 para um item do estoque.' };
+      case 'estoqueQtd': {
+        if (!extras) return r('');
+        if ('disponivel' in c || 'minimo' in c) {
+          return extras.opcoesEstoque(nome, { disponivel: c.disponivel !== undefined ? c.disponivel : c.qtd, minimo: c.minimo })
+            ? r(`Quantidade de ${nome} atualizada.`) : { ok: false, texto: 'Informe uma quantidade inteira de 0 a 999 (vazio = não informada) e um mínimo inteiro.' };
+        }
+        return extras.quantidadeEstoque(nome, c.qtd)
+          ? r(`Quantidade de ${nome} atualizada.`) : { ok: false, texto: 'Informe uma quantidade inteira de 0 a 999 para um item do estoque.' };
+      }
       case 'estoqueTirar': {
         if (!extras || !extras.tirarEstoque(nome)) return r('');
         const parou = mercado ? mercado.pararPorNome(nome) : 0;
@@ -447,8 +464,33 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         return mercado.listaPainel().some((p) => p.id === id) ? r('Essa busca já está na fila.') : r('');
       }
       case 'procurarTudo': {
+        // Fila única: com os apps ligados, atualizar preços é a mesma leitura de lojas, não a vigia legada.
+        const apps = appsCasa();
+        if (apps) {
+          const x = apps.atualizar('lojas');
+          return { ok: x.ok, texto: x.mensagem };
+        }
         const n = mercado ? mercado.procurarAgora() : 0;
         return r(n ? `${n} ${n === 1 ? 'busca agendada' : 'buscas agendadas'}. Veja o andamento em Preços online.` : 'Nenhuma nova busca entrou na fila.');
+      }
+      case 'acompanharProduto': {
+        if (!mercado || !nome) return { ok: false, texto: 'Escreva o nome do produto.' };
+        const alvo = c.alvo ?? '';
+        const qtd = c.qtd ? Number(String(c.qtd).replace(',', '.')) : null;
+        const un = c.un || null;
+        if (qtd != null && !(qtd > 0)) return { ok: false, texto: 'Confira o tamanho do pacote.' };
+        if (c.destino && c.destino.startsWith('estoque')) {
+          const estado = { 'estoque-tem': 'tem', 'estoque-acabou': 'acabou', 'estoque-acabando': 'acabando' }[c.destino] || 'acabou';
+          const ja = extras && extras.listaEstoque().find((e) => chaveProduto(e.nome) === chaveProduto(nome));
+          if (!ja) {
+            const rr = acao({ acao: 'estoqueNovo', nome, estado, marca: c.marca || '', ...(c.qtd ? { qtd: c.qtd, un: c.un || 'un' } : {}), ...('disponivel' in c ? { disponivel: c.disponivel } : {}), ...('minimo' in c ? { minimo: c.minimo } : {}) });
+            if (!rr.ok) return rr;
+          }
+        }
+        const ok = mercado.acompanhar(nome, { alvo, marca: c.marca || '', qtd, un });
+        if (!ok) return { ok: false, texto: 'Confira o preço-alvo (maior que zero) e o nome do produto.' };
+        const criou = c.destino && c.destino.startsWith('estoque') ? ' Também criei na Lista e estoque.' : ' Não alterei a Lista e estoque.';
+        return r(`Acompanhando o preço de ${nome}.${criou}`);
       }
       case 'procurarNome': {
         if (appsCasa() && nome) {

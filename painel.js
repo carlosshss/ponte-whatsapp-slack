@@ -366,10 +366,18 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       const nome = String(c?.nome || '').trim(), total = Number(c?.total);
       if (!nome || !Number.isFinite(total) || total <= 0 || !(c.dia >= corte && c.dia <= diaHoje)) continue;
       const k = nome.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ');
-      const e = porItem.get(k) || { nome, vezes: 0, total: 0, ultima: '', loja: '' };
+      const e = porItem.get(k) || { nome, vezes: 0, total: 0, ultima: '', loja: '', lojas: [], origem: 'nota', pacote: null };
       e.vezes++;
       e.total += total;
-      if (c.dia >= e.ultima) { e.ultima = c.dia; e.loja = require('./casa-produtos').apelidoLoja(estado, c.loja || ''); e.lojaOriginal = c.loja || ''; }
+      const nomeLoja = require('./casa-produtos').apelidoLoja(estado, c.loja || '');
+      if (nomeLoja && !e.lojas.includes(nomeLoja)) e.lojas.push(nomeLoja);
+      if (c.dia >= e.ultima) {
+        e.ultima = c.dia; e.loja = nomeLoja; e.lojaOriginal = c.loja || '';
+        const medida = c.pacote_qtd > 0 ? require('./medida-preco').lerMedida(`${c.pacote_qtd} ${c.pacote_un}`) : require('./medida-preco').lerMedida(`${c.qtd || 1} ${c.un || 'un'}`);
+        const unit = require('./medida-preco').precoPorMedida(total, medida);
+        e.pacote = { qtd: c.pacote_qtd > 0 ? c.pacote_qtd : (c.qtd || null), un: c.pacote_qtd > 0 ? c.pacote_un : (c.un || null),
+          precoMedida: unit ? require('./medida-preco').reais(unit.valor) + '/' + unit.rotulo : null, nota: c.nota || null, dia: c.dia };
+      }
       porItem.set(k, e);
     }
     const maisCompra = [...porItem.values()].sort((a, b) => b.total - a.total).map((e) => ({ ...e, total: brl(e.total) }));
@@ -803,7 +811,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     }
     if (url.pathname === '/api/compras/gmail' && req.method === 'GET') {
       if (!compras) return json(res, 503, { erro: 'Compras indisponíveis.' });
-      try { return json(res, 200, { sugestoes: await compras.sugerirPedidos() }); }
+      try { return json(res, 200, { sugestoes: await compras.sugerirPedidos(), estado: compras.estadoSugestoes?.() || null }); }
       catch { return json(res, 503, { erro: 'Não consegui consultar o Gmail autorizado. Confira a integração e tente novamente.' }); }
     }
     // P2: pesquisa externa explícita, isolada da leitura síncrona do carrinho e das telas P1.

@@ -212,7 +212,24 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
    * Renomear move a chave preservando situação, quantidade e mínimo; a vigia de preço do
    * mesmo nome é renomeada junto pelo painel (mercado.js), nunca duplicada.
    */
-  function editarEstoque(nomeAtual, { nome, marca = '', qtdPacote = null, unPacote = '' } = {}) {
+  /** Quantidade disponível (vazio = desconhecida, diferente de 0) e mínimo; valida antes de gravar. */
+  function opcoesEstoque(nome, { disponivel, minimo } = {}) {
+    const k = Object.keys(X.estoque).find((x) => chaveProduto(x) === chaveProduto(nome));
+    if (!k) return false;
+    const disp = disponivel === undefined ? undefined : String(disponivel ?? '').trim();
+    const min = minimo === undefined ? undefined : String(minimo ?? '').trim();
+    if (disp !== undefined && disp !== '' && !/^\d{1,3}$/.test(disp)) return false;
+    if (min !== undefined && min !== '' && !/^\d{1,3}$/.test(min)) return false;
+    const e = X.estoque[k];
+    if (disp !== undefined) {
+      if (disp === '') { e.qtd = null; }
+      else { e.qtd = Number(disp); delete e.estado; }
+    }
+    if (min !== undefined) e.min = min === '' ? 1 : Number(min);
+    salvarEstado();
+    return true;
+  }
+  function editarEstoque(nomeAtual, { nome, marca = '', qtdPacote = null, unPacote = '', disponivel, minimo } = {}) {
     const k = Object.keys(X.estoque).find((x) => chaveProduto(x) === chaveProduto(nomeAtual));
     if (!k) return false;
     const limpar = (x, max) => String(x ?? '').replace(/[\u0000-\u001f*_~\x60]/g, ' ').trim().replace(/\s+/g, ' ').slice(0, max);
@@ -224,10 +241,16 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     if (!norm1(novo) || ['__proto__', 'constructor', 'prototype'].includes(novo.toLowerCase())) return false;
     if (!semTamanho && !(/^\d+(?:[.,]\d{1,3})?$/.test(numero) && qtd > 0 && qtd <= 100000 && ['kg', 'g', 'l', 'ml', 'un'].includes(un) && !(un === 'un' && !Number.isInteger(qtd)))) return false;
     if (Object.keys(X.estoque).some((x) => x !== k && norm1(x) === norm1(novo))) return false;
+    const disp = disponivel === undefined ? undefined : String(disponivel ?? '').trim();
+    const min = minimo === undefined ? undefined : String(minimo ?? '').trim();
+    if (disp !== undefined && disp !== '' && !/^\d{1,3}$/.test(disp)) return false;
+    if (min !== undefined && min !== '' && !/^\d{1,3}$/.test(min)) return false;
     const e = X.estoque[k];
     if (novo !== k) { delete X.estoque[k]; X.estoque[novo] = e; }
     if (novaMarca) e.marca = novaMarca; else delete e.marca;
     if (semTamanho) { delete e.qtdPacote; delete e.unPacote; } else { e.qtdPacote = qtd; e.unPacote = un; }
+    if (disp !== undefined) { if (disp === '') e.qtd = null; else { e.qtd = Number(disp); delete e.estado; } }
+    if (min !== undefined) e.min = min === '' ? 1 : Number(min);
     salvarEstado();
     return { antes: k, nome: novo, marca: novaMarca, qtdPacote: qtd, unPacote: semTamanho ? '' : un };
   }
@@ -504,6 +527,6 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   }
 
   const lojaConhecida = (estab) => (X.estabCats || {})[norm1(estab)] || null;
-  return { definirListaDeCompras: (f) => { listaDeCompras = f; }, lojaConhecida, listaEstoque, marcarEstoque, marcarEssencial, marcarRecorrente, definirValidade, quantidadeEstoque, tirarEstoque, editarEstoque, comprou, vigiasPainel, conferirVigia, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
+  return { definirListaDeCompras: (f) => { listaDeCompras = f; }, lojaConhecida, listaEstoque, marcarEstoque, marcarEssencial, marcarRecorrente, definirValidade, quantidadeEstoque, opcoesEstoque, tirarEstoque, editarEstoque, comprou, vigiasPainel, conferirVigia, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
 }
 module.exports = { criarExtras, extrairPreco, buscarPagina };

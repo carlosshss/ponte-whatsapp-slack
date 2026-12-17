@@ -29,7 +29,7 @@ const CONECTORES = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'ou', 'com', 's
 // (ex.: "sabão roupas líquido refil" x "Brilhante Sabão Líquido Limpeza Total Refil 900ml").
 const OPCIONAIS = new Set(['roupa', 'liquido', 'refil', 'integral', 'tradicional', 'extra', 'forte', 'suave', 'pacote', 'unidade', 'limpeza', 'total', 'brilhante']);
 function palavrasProduto(s) {
-  const t = semMedida(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const t = semMedida(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\bnescafe\b/g, 'cafe').replace(/[^a-z0-9]+/g, ' ').trim();
   return t.split(/\s+/).filter((w) => w && !/^\d+(?:[.,]\d+)?$/.test(w) && !CONECTORES.has(w))
     .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
 }
@@ -127,18 +127,27 @@ function tamanhoServe(item, titulo) {
 }
 /** Validação determinística de uma cotação contra o cadastro vigente. */
 function motivoIncompativel(item, titulo) {
-  // Sem título é registro antigo sem evidência: fica marcado como leitura antiga, mas não inventa compatibilidade.
-  if (!String(titulo || '').trim()) return null;
+  // Sem título não há evidência de leitura: não inventa compatibilidade nem selo de preço atual.
+  if (!String(titulo || '').trim()) return 'título ausente ou insuficiente';
   const d = dadosDoItem(item);
   if (d.marca && !marcaConfere(d.marca, titulo)) return 'marca diferente';
-  const b = semMedida(titulo);
+  // Título que só repete a consulta genérica com "ou" não é anúncio real verificado.
+  if (/\bou\b/i.test(d.nome) && semAcento(titulo) === semAcento(d.nome)) return 'produto diferente';
+  const motivos = [];
   for (const alt of d.nome.split(/\s+ou\s+/i)) {
-    const motivo = outroTipo(alt, titulo);
-    if (motivo) return 'produto diferente (' + motivo + ')';
+    const dAlt = { ...d, nome: alt };
+    let motivo = outroTipo(alt, titulo);
+    if (motivo) motivo = 'produto diferente (' + motivo + ')';
+    if (!motivo && !casaProduto(dAlt, titulo, d.marca)) motivo = 'produto diferente';
+    // Leite em pó só entra na consulta de leite líquido com equivalência de rendimento escrita no rótulo.
+    if (!motivo && /\bleite em po\b/i.test(semAcento(alt)) && /\bleite liquid/i.test(semAcento(d.nome)) && !/\b(?:rende|rendimento|equivale|equivalen)/i.test(semAcento(titulo))) {
+      motivo = 'leite em pó sem equivalência de rendimento';
+    }
+    if (!motivo && !tamanhoServe(dAlt, titulo)) motivo = 'medida ou kit diferente';
+    if (!motivo) return null;
+    motivos.push(motivo);
   }
-  if (!casaProduto(item, titulo, d.marca)) return 'produto diferente';
-  if (!tamanhoServe(item, titulo)) return 'medida ou kit diferente';
-  return null;
+  return motivos.length ? motivos[0].startsWith('produto diferente') ? motivos[0] : (motivos[0] === 'marca diferente' ? motivos[0] : motivos[0]) : 'produto diferente';
 }
 
 /**
@@ -756,6 +765,20 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     salvarEstado();
     return { ok: true, mensagem: `${ROTULO_GRUPO[grupo]}: ${lidos.join(', ')}.` };
   }
+  /** Próximo horário real (America/Sao_Paulo) de uma lista ['07:00', '12:00']. */
+  function proximoHorario(lista, em = agora()) {
+    const p = horaSp.partes(em);
+    if (!p || !Array.isArray(lista) || !lista.length) return null;
+    const minutos = lista.map((h) => { const m = String(h || '').match(/^(\d{1,2}):(\d{2})$/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; })
+      .filter((m) => m != null).sort((a, b) => a - b);
+    if (!minutos.length) return null;
+    const atual = p.hora * 60 + p.minuto;
+    const hoje = minutos.find((m) => m > atual);
+    const alvo = hoje ?? minutos[0];
+    const dia = horaSp.dia(em);
+    const base = horaSp.inicioDoDia(hoje !== undefined || alvo > atual ? dia : horaSp.somarDias(dia, 1));
+    return base + alvo * 60000;
+  }
   function slotDe(lista) {
     const t = agora(), min = horaSp.minutoDoDia(t), dia = horaSp.dia(t);
     let achou = null;
@@ -783,12 +806,26 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       const lote = lotes.find((l) => l.jobs.includes(atual));
       progresso = atual.rotulo + (lote && lote.jobs.length > 1 ? ` ${lote.jobs.indexOf(atual) + 1} de ${lote.jobs.length}` : '');
     }
+    const hs = horarios();
+    const apps = [...MERCADOS, ...LOJAS].map((id) => {
+      const a = A.apps[id] || {}, mercado = !!L.NOMES[id].mercado, grupo = mercado ? 'mercados' : 'lojas';
+      const naFila = emFila(id);
+      const lendo = !!atual && (atual.chave === 'mercado:' + id || atual.chave === 'promocoes:' + id || (atual.chave.startsWith('item:') && atual.chave.split(':')[2].split('+').includes(id)));
+      const motivo = a.motivo || null;
+      const status = lendo ? 'lendo' : naFila ? 'na_fila' : motivo ? (/bloquead|tela bloqueada|desbloqueie|celular.*bloqueado/i.test(motivo) ? 'bloqueado' : 'falhou')
+        : a.em ? 'atualizado' : a.tentou ? 'tentou' : 'nunca_lido';
+      return { id, nome: L.NOMES[id].nome, origem: 'app ' + L.NOMES[id].de, mercado, grupo,
+        ultima: a.em || 0, ultimoSucesso: a.em || 0, ultimaTentativa: a.tentou || a.em || 0,
+        produtos: a.n || 0, unidade: mercado ? 'ofertas lidas' : 'anuncios lidos', unidadeSingular: mercado ? 'oferta lida' : 'anuncio lido',
+        status, motivo, naFila, lendo,
+        proximoEm: proximoHorario(hs[grupo], agora()), horarios: hs[grupo],
+        compat: typeof a.compat === 'number' ? a.compat : null };
+    });
     return {
-      progresso, naFila: fila.length, ultima: A.ultima || null, horarios: horarios(),
-      apps: [...MERCADOS, ...LOJAS].map((id) => {
-        const a = A.apps[id] || {};
-        return { id, nome: L.NOMES[id].nome, origem: 'app ' + L.NOMES[id].de, mercado: L.NOMES[id].mercado, ultima: a.em || 0, produtos: a.em ? a.n || 0 : 0, motivo: a.motivo || (a.em ? null : 'Ainda não li este app'), naFila: emFila(id) };
-      }),
+      progresso, naFila: fila.length, lendo: !!atual, ultima: A.ultima || null, horarios: hs,
+      grupos: { mercados: { ultimoSucesso: Math.max(0, ...apps.filter((x) => x.grupo === 'mercados').map((x) => x.ultimoSucesso)), proximoEm: proximoHorario(hs.mercados, agora()) },
+        lojas: { ultimoSucesso: Math.max(0, ...apps.filter((x) => x.grupo === 'lojas').map((x) => x.ultimoSucesso)), proximoEm: proximoHorario(hs.lojas, agora()) } },
+      apps,
     };
   }
   /** Apps que pediram algo que só o dono resolve, para o aviso de saúde. */
