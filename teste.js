@@ -1,4 +1,6 @@
 // Testes das funções puras: npm test
+// a suíte não herda a configuração de quem a chamou (o publicador pode ter o acesso remoto e os tokens no ambiente)
+for (const k of Object.keys(process.env)) if (/^(?:PONTE_PAINEL_|SLACK_|VIGIA_|HEALTHCHECKS_URL$)/.test(k)) delete process.env[k];
 require("./teste-fatias").preparar();
 const test = require('node:test');
 const assert = require('node:assert/strict');
