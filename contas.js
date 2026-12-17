@@ -849,7 +849,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     gerarFixos(hoje);
     const HSP = require('./hora-sp'), hj = HSP.partes(hoje) || { ano: hoje.getFullYear(), mes: hoje.getMonth() + 1, dia: hoje.getDate() };
     const h = `${hj.ano}-${p2(hj.mes)}-${p2(hj.dia)}`, mes = h.slice(0, 7), ant = HSP.somarMeses(mes, -1), l = doMes(mes);
-    const curto = (x) => ({ ...(x.vencPadrao && !x.vencDaFatura && !x.daFatura && !x.vencInformado ? { vencPadrao: true } : {}), ...(x.pago && x.pagoEm ? { pagaEm: x.pagoEm } : {}), n: x.n, nome: x.nome, valor: x.valor, data: x.data, fixo: !!x.fixo, doBanco: !!x.conciliado, previsto: x.previsto || null, origem: origemDe(x), recorrencia: regraDe(x), pago: !!x.pago }), ord = (a, b) => a.data.localeCompare(b.data);
+    const curto = (x) => ({ ...(x.vencPadrao && !x.vencDaFatura && !x.daFatura && !x.vencInformado ? { vencPadrao: true } : {}), ...(x.pago && x.pagoEm ? { pagaEm: x.pagoEm } : {}), n: x.n, nome: x.nome, valor: x.valor, data: x.data, fixo: !!x.fixo, doBanco: !!x.conciliado, previsto: x.previsto || null, origem: origemDe(x), recorrencia: regraDe(x), pago: !!x.pago, ...(x.valorBanco != null ? { valorBanco: x.valorBanco } : {}) }), ord = (a, b) => a.data.localeCompare(b.data);
     const soma = (t) => Math.round(l.filter((x) => x.tipo === t).reduce((s, x) => s + x.valor, 0) * 100) / 100;
     const limite15 = HSP.somarDias(h, 15);
     const prox = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && x.data.slice(0, 7) > mes && x.data <= limite15);
@@ -867,12 +867,50 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const foraDoCartao = C.lanc.filter((x) => noCartao(x) && x.data.slice(0, 7) >= ant).sort((a, b) => b.data.localeCompare(a.data));
     const entradasLancadas = cent(l.filter((x) => x.tipo === 'entrada').reduce((s, x) => s + x.valor, 0));
     const entradasRecebidas = cent(l.filter((x) => x.tipo === 'entrada' && x.pago).reduce((s, x) => s + x.valor, 0));
+    // Faturas de cartão pagas vêm da API do banco (transações de pagamento de fatura), por mês de pagamento.
+    const fluxoContas = require('./fluxo');
+    const faturasPagasApi = new Map();
+    for (const t of Array.isArray(trs) ? trs : []) {
+      if (!t || t.contaTipo === 'CREDIT') continue;
+      const amount = Number(t.amount), saida = t.type === 'DEBIT' || (t.type !== 'CREDIT' && amount < 0);
+      if (!saida || !Number.isFinite(amount) || Math.abs(amount) <= 0) continue;
+      const desc = String(t.description || '');
+      const pareceFatura = fluxoContas.tipoPorTexto(t) === 'fatura' || /(pagamento|pgto\.?|pagto\.?)\s+(de\s+|da\s+)?fatura|fatura de cartao.*pagamento|total da fatura anterior/.test(norm(desc));
+      if (!pareceFatura) continue;
+      const dia = HSP.dia(t.date); if (!dia) continue;
+      const m = dia.slice(0, 7), valor = cent(Math.abs(amount));
+      const e = faturasPagasApi.get(m) || { total: 0, quantidade: 0, itens: [] };
+      e.total = cent(e.total + valor); e.quantidade += 1;
+      e.itens.push({ id: t.id || null, data: dia, valor, descricao: desc.slice(0, 120), conta: String(t.conta || t.accountName || '').slice(0, 60) });
+      faturasPagasApi.set(m, e);
+    }
+    const semFaturas = () => ({ total: 0, quantidade: 0, itens: [] });
+    const totalDoGrupo = (itens, tipo, faturas = semFaturas()) => {
+      const grupo = (itens || []).filter((x) => x.tipo === tipo);
+      const pagos = grupo.filter((x) => x.pago);
+      const validos = pagos.filter((x) => x.valor !== null && x.valor !== undefined && x.valor !== '' && Number.isFinite(Number(x.valor)));
+      const contasTotal = cent(validos.reduce((s, x) => s + Number(x.valorBanco ?? x.valor), 0));
+      const faturasUsar = tipo === 'despesa' ? (faturas || semFaturas()) : semFaturas();
+      const emAberto = grupo.filter((x) => !x.pago);
+      const abertosValidos = emAberto.filter((x) => x.valor !== null && x.valor !== undefined && x.valor !== '' && Number.isFinite(Number(x.valor)));
+      return {
+        quantidade: pagos.length, total: cent(contasTotal + (Number(faturasUsar.total) || 0)),
+        conhecido: validos.length, semValor: pagos.length - validos.length,
+        parcial: validos.length !== pagos.length,
+        contas: { quantidade: pagos.length, total: contasTotal, conhecido: validos.length, semValor: pagos.length - validos.length, parcial: validos.length !== pagos.length },
+        faturasPagas: { quantidade: Number(faturasUsar.quantidade) || 0, total: cent(Number(faturasUsar.total) || 0), itens: faturasUsar.itens || [] },
+        emAberto: { quantidade: emAberto.length, total: cent(abertosValidos.reduce((s, x) => s + Number(x.valor), 0)), parcial: abertosValidos.length !== emAberto.length },
+      };
+    };
+    const feitas = l.filter((x) => x.pago).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo }));
+    const totaisFeitas = { pagas: totalDoGrupo(feitas, 'despesa', faturasPagasApi.get(mes)), recebidas: totalDoGrupo(feitas, 'entrada') };
+    totaisFeitas.saldo = !totaisFeitas.pagas.parcial && !totaisFeitas.recebidas.parcial ? cent(totaisFeitas.recebidas.total - totaisFeitas.pagas.total) : null;
     const aPagar = [...l.filter((x) => x.tipo === 'despesa' && !x.pago && !ehCasa(x)), ...prox.filter((x) => !ehCasa(x))].sort(ord).map(curto);
     const atrasadas = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && !ehPrestacaoCasa(x) && x.data.slice(0, 7) < mes).sort(ord).map(curto);
     const pm = HSP.somarMeses(mes, 1), aProx = doMes(pm).filter((x) => x.tipo === 'despesa').sort(ord).map(curto);
     const entradasProx = doMes(pm).filter((x) => x.tipo === 'entrada').sort(ord).map(curto);
     return {
-      mes, hoje: h, entradas: renda.total, renda: renda.partes, entradasLancadas, entradasRecebidas, entradasPrevistas: cent(entradasLancadas - entradasRecebidas), despesas, saldo: cent(renda.total - despesas - doCartao - parceladas),
+      mes, hoje: h, faturasPagasApi: Object.fromEntries([...faturasPagasApi.entries()].map(([m, v]) => [m, { ...v, itens: v.itens.slice(0, 20) }])), entradas: renda.total, renda: renda.partes, entradasLancadas, entradasRecebidas, entradasPrevistas: cent(entradasLancadas - entradasRecebidas), despesas, saldo: cent(renda.total - despesas - doCartao - parceladas),
       cartoes: k ? {
         ...k, total: cent(doCartao), totalDevido: totalDevidoCartoes, parceladas, casa: casaMes,
         // os mesmos totais separados por ciclo, para a Visão geral não misturar fatura aberta e fechada
@@ -882,27 +920,16 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       } : null,
       aPagar,
       atrasadas,
-      anteriores: [...new Set(C.lanc.map((x) => x.data.slice(0, 7)).filter((m) => m < mes))].sort().reverse().slice(0, 12).map((m) => {
+      anteriores: [...new Set([...C.lanc.map((x) => x.data.slice(0, 7)), ...faturasPagasApi.keys()])].filter((m) => m < mes).sort().reverse().slice(0, 12).map((m) => {
         const itens = C.lanc.filter((x) => x.data.slice(0, 7) === m && !noCartao(x) && !ehPrestacaoCasa(x)).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo, ...vencUsual(x), ...noBanco.get(x) }));
-        const totalDoGrupo = (tipo) => {
-          const grupo = itens.filter((x) => x.tipo === tipo);
-          const pagos = grupo.filter((x) => x.pago);
-          const validos = pagos.filter((x) => x.valor !== null && x.valor !== undefined && x.valor !== '' && Number.isFinite(Number(x.valor)));
-          const total = cent(validos.reduce((s, x) => s + Number(x.valorBanco ?? x.valor), 0));
-          const emAberto = grupo.filter((x) => !x.pago);
-          const abertosValidos = emAberto.filter((x) => x.valor !== null && x.valor !== undefined && x.valor !== '' && Number.isFinite(Number(x.valor)));
-          return {
-            quantidade: pagos.length, total, conhecido: validos.length, semValor: pagos.length - validos.length,
-            parcial: validos.length !== pagos.length,
-            emAberto: { quantidade: emAberto.length, total: cent(abertosValidos.reduce((s, x) => s + Number(x.valor), 0)), parcial: abertosValidos.length !== emAberto.length },
-          };
-        };
-        return { mes: m, itens, totais: { pagas: totalDoGrupo('despesa'), recebidas: totalDoGrupo('entrada') } };
-      }).filter((a) => a.itens.length),
+        return { mes: m, itens, totais: { pagas: totalDoGrupo(itens, 'despesa', faturasPagasApi.get(m)), recebidas: totalDoGrupo(itens, 'entrada') } };
+      }).filter((a) => a.itens.length || faturasPagasApi.has(a.mes)),
       aReceber: l.filter((x) => x.tipo === 'entrada' && !x.pago).sort(ord).map(curto),
-      feitas: l.filter((x) => x.pago).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo })),
+      feitas,
+      totaisFeitas,
       podeCopiar: l.some((x) => x.tipo === 'despesa') ? 0 : doMes(ant).filter((x) => x.tipo === 'despesa').length,
-      proximo: { mes: pm, contas: aProx, entradas: entradasProx, total: cent(aProx.reduce((s, x) => s + (Number(x.valor) || 0), 0)) },
+      proximo: { mes: pm, contas: aProx, entradas: entradasProx, total: cent(aProx.reduce((s, x) => s + (Number(x.valor) || 0), 0)),
+        totais: { contas: { quantidade: aProx.length, total: cent(aProx.reduce((s, x) => s + (Number(x.valor) || 0), 0)) }, recebidas: { quantidade: entradasProx.length, total: cent(entradasProx.reduce((s, x) => s + (Number(x.valor) || 0), 0)) }, faturasPagas: faturasPagasApi.get(pm) || semFaturas() } },
       casa: f ? { id: f.id, nome: f.nome, contratoEm: f.contratoEm || null, atualizadoEm: f.atualizadoEm || f.ultimaLeituraEm || null, ultimaLeituraEm: f.ultimaLeituraEm || f.atualizadoEm || null, valorContrato: f.valorContrato == null ? null : f.valorContrato, fimEm: f.fimEm || null, saldoDevedor: f.saldoDevedor, pagas: f.pagas, total: f.total, aVencer: f.aVencer, atrasadas: f.atrasadas, valor: ultF ? ultF.valor : (casaMes ? casaMes.valor : null), paga: casaMes ? casaMes.paga : null, n: lancCasa ? lancCasa.n : null } : null,
       financiamentos: fins.map((x) => {
         const ult = (x.pagamentos || []).find((p) => !p.extra) || (x.pagamentos || [])[0];
