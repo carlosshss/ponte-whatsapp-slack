@@ -338,7 +338,12 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const fontes = financeiro.fontesFinanceiras(estado);
     let subtotal = 0, semPreco = 0, desatualizados = 0;
     const itens = c.itens.map((i) => {
-      const { oferta } = i, previsto = oferta ? oferta.preco * i.qtd : null;
+      const { oferta } = i;
+      // Cotação de anúncio incompatível com o produto do carrinho não vira custo (mesma regra de UX17).
+      const cad = (extras?.listaEstoque?.() || []).find((e) => normalizar(e.nome) === normalizar(i.nome)) || { nome: i.nome };
+      const motivo = oferta && typeof oferta.nome === 'string' && oferta.nome.trim() ? require('./apps-casa').motivoIncompativel(cad, oferta.nome) : null;
+      const precoPacote = oferta && !motivo && Number.isFinite(oferta.preco) && oferta.preco > 0 ? oferta.preco : null;
+      const previsto = precoPacote !== null ? precoPacote * i.qtd : null;
       if (previsto === null) semPreco++;
       else {
         subtotal += previsto;
@@ -349,7 +354,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         grupos.set(oferta.loja, g);
         if (!recente(oferta)) desatualizados++;
       }
-      return { ...i, previsto, atualizado: recente(oferta) };
+      return { ...i, previsto, precoPacote, quantidadePedida: i.qtd, totalParcial: previsto, ofertaIncompativel: motivo || null, atualizado: previsto !== null && recente(oferta) };
     });
     const lojas = [...grupos.values()].map((g) => ({ ...g, total: custoTotal(g) }));
     const total = !semPreco && lojas.length && lojas.every((g) => Number.isSafeInteger(g.total)) ?

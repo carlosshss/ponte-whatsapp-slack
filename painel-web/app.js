@@ -1274,7 +1274,8 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
   const { quantidade, remover } = controlesDeEstoque(e, chave);
   const buscar = botaoBuscarCasa(e.nome);
   const vigia = precos.find((p) => p.origem !== 'link' && chaveProduto(p.nome) === chaveProduto(e.nome));
-  const naLista = listaPrecos.find((p) => chaveProduto(p.nome) === chaveProduto(e.nome) && p.preco != null);
+  const cotacao = listaPrecos.find((p) => chaveProduto(p.nome) === chaveProduto(e.nome));
+  const naLista = cotacao && cotacao.preco != null ? cotacao : null;
   const marca = (vigia && vigia.marca) || naLista?.marca || e.marca || '';
   const qtdPacote = (vigia && vigia.qtd) || e.qtdPacote || 1;
   const unPacote = (vigia && vigia.un) || e.unPacote || 'un';
@@ -1283,16 +1284,22 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
     id: vigia && vigia.id, nomeAtual: e.nome, nome: e.nome, marca, qtd: qtdPacote, un: unPacote,
   }, chave + '-editar'));
   const tamanho = [marca, vigia || e.qtdPacote != null ? String(qtdPacote).replace('.', ',') + ' ' + unPacote : ''].filter(Boolean).join(' · ');
-  const precoConhecido = naLista ? el('p', { class: 'suave casa-item-preco' }, 'Preço conhecido: ', el('strong', {}, reais(naLista.preco)),
+  const precoConhecido = naLista ? el('p', { class: 'suave casa-item-preco' }, (naLista.estadoCotacao === 'anterior' ? 'Preço anterior: ' : 'Preço conhecido: '), el('strong', {}, reais(naLista.preco)),
     ' · ' + [naLista.loja, naLista.precoReferencia, naLista.frete === 0 ? 'frete grátis' : null].filter(Boolean).join(' · '),
-    naLista.legado ? ' · leitura antiga, ainda sem nova conferência' : null) : vigia?.resultado
-    ? el('p', { class: 'suave casa-item-preco' }, 'Preço conhecido: ', el('strong', {}, reais(vigia.resultado.valor)), ' · ' + vigia.resultado.loja) : null;
+    naLista.quando ? ' · leitura ' + quandoLeitura(naLista.quando) : '', naLista.legado ? ' · leitura antiga, ainda sem nova conferência' : null) : vigia?.resultado
+    ? el('p', { class: 'suave casa-item-preco' }, 'Preço conhecido: ', el('strong', {}, reais(vigia.resultado.valor)), ' · ' + vigia.resultado.loja)
+    : cotacao?.situacao ? el('p', { class: 'suave casa-item-preco' }, cotacao.situacao, cotacao.motivo ? ' (' + cotacao.motivo + ')' : '') : null;
   const falta = estoqueEmFalta(e);
   const principal = falta ? botao('Já comprei', { acao: 'estoque', nome: e.nome, estado: 'tem' }, { classe: 'on', rotuloLongo: 'Já comprei ' + nome })
     : botao('Buscar preço online', { acao: 'procurarNome', nome: e.nome }, { classe: 'on', depois: '#casa/precos', rotuloLongo: 'Buscar preço de ' + nome,
       aoDar: () => { rascunhos.set('precos-busca', e.nome); rascunhos.delete('precos-filtro'); } });
+  const verPrecos = cotacao ? el('a', { href: '#casa/precos', class: 'bt', onclick: (ev) => {
+    if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+    rascunhos.set('precos-busca', e.nome); rascunhos.delete('precos-filtro');
+  } }, 'Ver preços') : null;
   const secundarias = el('div', { class: 'botoes' },
     falta ? buscar : null,
+    verPrecos,
     ofertas ? abrirOfertasDoItem(e.nome, ofertas) : null,
     naLista?.link ? linkExterno(naLista.link, naLista.linkTipo === 'busca' ? 'Ver busca na loja' : 'Ver anúncio', 'bt') : null);
   const info = el('div', {},
@@ -1727,9 +1734,13 @@ function cartaoPrecoDaLista(i) {
   const alt = outras.length ? dobra(chave + '-alt', 'Outras lojas (' + outras.length + ')', el('ul', { class: 'casa-fontes' }, outras.map((a) => el('li', {},
     (a.lojaNome || a.loja) + ' · ' + reais(a.preco) + (a.frete === 0 ? ' · frete grátis' : Number.isFinite(a.frete) ? ' · frete ' + reais(a.frete) : '') + (a.unitario ? ' · ' + reais(a.unitario.valor) + ' por ' + a.unitario.rotulo : ''),
     ' ', a.link ? linkExterno(a.link, 'Abrir') : null)))) : null;
+  const verEstoque = el('a', { href: '#casa/estoque', class: 'bt', onclick: (ev) => {
+    if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+    rascunhos.set('estoque-busca', i.nome); rascunhos.delete('estoque-filtro'); rascunhos.set('estoque-pagina', '1');
+  } }, 'Voltar ao item');
   const acoes = el('div', { class: 'botoes' }, link,
     botao(i.preco != null ? 'Buscar de novo' : 'Buscar preço', { acao: 'procurarNome', nome: i.nome }, { rotuloLongo: 'Buscar preço de ' + i.nome,
-      aoDar: () => { rascunhos.set('precos-busca', i.nome); rascunhos.delete('precos-filtro'); } }), alt);
+      aoDar: () => { rascunhos.set('precos-busca', i.nome); rascunhos.delete('precos-filtro'); } }), verEstoque, alt);
   const historico = (i.historico || []).length > 1 ? dobra(chave, 'Histórico (' + i.historico.length + ')', el('ul', { class: 'casa-fontes' },
     i.historico.map((h) => el('li', {}, diaMes(h.dia) + ' · ' + reais(h.preco) + (h.titulo ? ' · ' + h.titulo : ''))))) : null;
   return el('article', { class: 'cartao cartao-preco casa-preco-lista' }, cabeca, leitura, el('div', { class: 'rodape-preco' }, acoes, historico));
@@ -2518,8 +2529,13 @@ function abaCarrinho(id) {
     if (!rascunhos.has(chave)) numero.value = i.qtd;
     return el('article', { class: 'item' }, el('div', { class: 'linha' },
       el('strong', { class: 'nome' }, i.nome), el('strong', {}, i.previsto === null ? 'Preço a definir' : reais(i.previsto / 100))),
-      i.oferta ? el('p', { class: 'suave' }, [loja.get(i.oferta.loja), i.oferta.nome !== i.nome ? i.oferta.nome : null,
-        i.oferta.similar ? 'Anúncio similar' : null, i.atualizado ? 'Conferido ' + quandoLeitura(i.oferta.leitura) : 'Preço sem conferência recente'].filter(Boolean).join(' · ')) : null,
+      el('p', { class: 'suave' }, 'Quantidade a comprar: ' + i.qtd + ' · ' + (i.oferta
+        ? 'pacote ' + reais(i.oferta.preco / 100) + ' · total parcial ' + reais(i.previsto / 100)
+        : 'preço do pacote a definir (não entra no subtotal)')),
+      i.ofertaIncompativel ? el('p', { class: 'suave erro' }, 'Anúncio incompatível com o item (' + i.ofertaIncompativel + '); o preço fica fora do subtotal.') : null,
+      i.oferta ? el('p', { class: 'suave' }, [loja.get(i.oferta.loja), i.oferta.nome !== i.nome ? 'anúncio: ' + i.oferta.nome : null,
+        i.oferta.similar ? 'Anúncio similar' : null, i.oferta.kit ? 'é kit, confira a quantidade' : null,
+        i.atualizado ? 'Conferido ' + quandoLeitura(i.oferta.leitura) : 'Preço sem conferência recente'].filter(Boolean).join(' · ')) : null,
       el('div', { class: 'botoes' }, el('label', {}, 'Quantidade', numero),
         botao('Salvar quantidade', () => numero.reportValidity() ? { acao: 'quantidade', revisao: c.revisao, id: i.id, qtd: numero.value } : null,
           { chave: 'carrinho-salvar-' + i.id, rota: '/api/compras', aoDar: () => limparCampos(numero) }),
