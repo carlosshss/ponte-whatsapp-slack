@@ -953,7 +953,6 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 }
 
 /* T-0235 UX02/UX03/UX04/UX07/UX08/UX09/UX15: cartões da Casa legíveis em qualquer largura. */
-.casa-proposito { margin: -8px 0 12px; }
 .casa-apps-resumo { display: grid; gap: 6px; padding: 12px 14px; margin: 10px 0 16px; border: 1px solid var(--linha); border-radius: 12px; background: var(--fundo); }
 .casa-apps-resumo > p { margin: 0; }
 .grade-precos > *, .casa-oferta, .cartao-preco { min-width: 0; }
@@ -1028,3 +1027,46 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 .casa-ofertas-reposicao strong { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .casa-ofertas-reposicao p { margin: 0; }
 .casa-oferta[data-grau] { border-inline-start: 3px solid var(--linha); }
+
+/* UX35: arquitetura visual global da Casa — escopo por aba, foco, toque, alinhamento e tabelas. */
+#conteudo[data-aba="casa"] { --casa-espaco: clamp(10px, 2.2vw, 18px); }
+#conteudo[data-aba="casa"] .secao { display: grid; gap: var(--casa-espaco); min-width: 0; }
+#conteudo[data-aba="casa"] .secao > h2 { margin: 0; font-size: clamp(1.05rem, 2vw, 1.32rem); }
+#conteudo[data-aba="casa"] .secao > p { margin: 0; }
+#conteudo[data-aba="casa"] .cartao,
+#conteudo[data-aba="casa"] .item { overflow-wrap: break-word; min-width: 0; }
+#conteudo[data-aba="casa"] .cartao { display: grid; gap: 8px; align-content: start; }
+#conteudo[data-aba="casa"] .linha { align-items: start; }
+#conteudo[data-aba="casa"] .valor,
+#conteudo[data-aba="casa"] .indicador-valor,
+#conteudo[data-aba="casa"] .preco-principal { font-variant-numeric: tabular-nums; }
+#conteudo[data-aba="casa"] :where(button, .bt, summary, input, select, textarea) { min-height: 44px; }
+#conteudo[data-aba="casa"] :where(button, .bt, summary, a, input, select, textarea):focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
+#conteudo[data-aba="casa"] summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
+#conteudo[data-aba="casa"] .botoes { align-items: center; }
+#conteudo[data-aba="casa"] .botoes > * { max-width: 100%; }
+#conteudo[data-aba="casa"] table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+#conteudo[data-aba="casa"] .casa-matriz-rolagem { overflow-x: auto; max-width: 100%; }
+#conteudo[data-aba="casa"] .casa-matriz th,
+#conteudo[data-aba="casa"] .casa-matriz td { text-align: start; vertical-align: top; padding: 8px 10px; border-top: 1px solid var(--linha); overflow-wrap: anywhere; }
+#conteudo[data-aba="casa"] .casa-matriz tbody th { font-weight: 670; }
+#conteudo[data-aba="casa"] [hidden],
+#conteudo[data-aba="casa"] details:not([open]) > :not(summary) { display: none !important; }
+#conteudo[data-aba="casa"] .etiqueta { white-space: normal; overflow-wrap: anywhere; }
+#conteudo[data-aba="casa"] .formulario-casa { display: grid; gap: 10px; align-items: end; }
+#conteudo[data-aba="casa"] .formulario-casa > label { display: grid; gap: 4px; min-width: 0; }
+@media (max-width: 360px) {
+  #conteudo[data-aba="casa"] { --casa-espaco: 8px; }
+  #conteudo[data-aba="casa"] .linha { flex-wrap: wrap; }
+  #conteudo[data-aba="casa"] .botoes { display: grid; grid-template-columns: minmax(0, 1fr); }
+  #conteudo[data-aba="casa"] .botoes > * { width: 100%; }
+}
+@media (min-width: 768px) and (max-width: 1024px) {
+  #conteudo[data-aba="casa"] .formulario-casa { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1024px) {
+  #conteudo[data-aba="casa"] .formulario-casa { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #conteudo[data-aba="casa"] * { scroll-behavior: auto !important; }
+}

@@ -1577,10 +1577,14 @@ function abaCasa(d, parte, id) {
   const alertasCasa = vencCasa ? vencCasa.garantiasVencendo.length + vencCasa.garantiasVencidas.length + vencCasa.preventivasVencidas.length : 0;
   const nav = subsecoes('casa', grupo === 'fora' ? '' : grupo, [['estoque', 'Lista e estoque', estoque.filter(estoqueEmFalta).length], ['ofertas', 'Ofertas e preços'], ['compras', 'Compras e entregas']]);
   nav.classList.add('casa-nav');
-  const proposito = { estoque: 'Lista e estoque: o que falta repor, medida e preço conhecido.', ofertas: 'Ofertas e preços: onde compensa comprar, por loja e medida.', compras: 'Compras e entregas: carrinho de planejamento, links, pedidos, orçamento e economia.' }[grupo];
-  const cab = cabecalho('Casa', 'O que falta, onde compensa e o que já foi comprado.'); cab.classList.add('casa-cabecalho');
+  const DESCRICAO_CASA = 'O que falta, onde compensa e o que já foi comprado.';
+  const faltamCasa = estoque.filter(estoqueEmFalta).length;
+  const precosAtuaisCasa = (x.precosDaLista || []).filter((i) => i.estadoCotacao === 'compativel' && i.preco != null).length;
+  const semInfoCasa = (x.entregas?.entregas || []).filter((e) => e.etapa === 'desconhecida').length;
+  const resumoCasa = [faltamCasa + ' em falta', precosAtuaisCasa + ' preço(s) atual(is)', semInfoCasa ? semInfoCasa + ' pedido(s) sem informação de trânsito' : null].filter(Boolean).join(' · ');
+  const cab = cabecalho('Casa', resumoCasa); cab.classList.add('casa-cabecalho');
+  cab.setAttribute('aria-description', DESCRICAO_CASA);
   const o = [cab, nav,
-    proposito ? el('p', { class: 'suave casa-proposito' }, proposito) : null,
     x.lidoEm ? el('p', { class: 'suave', role: 'status' }, 'Dados da casa lidos ' + quandoLeitura(x.lidoEm) + '.') : null];
   if (grupo === 'fora') {
     const para = { faturas: ['dinheiro/contas', 'As contas da casa ficam em Dinheiro › Contas.'], 'bem-estar': ['hoje/bem-estar', 'Água e refeições ficam em Hoje › Bem-estar.'], assistente: ['robo/assistente', 'O assistente do WhatsApp fica em Robô › Assistente.'] }[pagina];
@@ -5302,6 +5306,7 @@ function desenhar({ navegar = false } = {}) {
     const rolagemChat = chatAnterior ? { ia: chatAnterior.dataset.chatIa, topo: chatAnterior.scrollTop,
       pertoDoFim: chatAnterior.scrollHeight - chatAnterior.clientHeight - chatAnterior.scrollTop <= 72 } : null;
     // cada tela devolve uma lista que pode ter listas dentro e itens vazios (null): o navegador escreveria "null" e "[object HTMLElement]" na tela
+    principal.dataset.aba = aba;
     principal.replaceChildren(...[telas[aba](D, parte, id)].flat(Infinity).filter((no) => no instanceof Node));
     const nav = principal.querySelector('.subnav.paginas');
     if (nav) {
