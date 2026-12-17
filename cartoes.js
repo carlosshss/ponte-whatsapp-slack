@@ -13,7 +13,13 @@ const cent = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const soDia = (x) => String(x || '').slice(0, 10);
 const semAcento = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const p2 = (n) => String(n).padStart(2, '0');
-const ehPagamento = (d) => /pagamento|pagto|pgto/.test(semAcento(d));
+const ehEstorno = (t) => String((t || {}).operationType || '').toUpperCase() === 'ESTORNO' || /estorno/.test(semAcento((t || {}).description));
+const ehPagamentoDeFatura = (t) => {
+  if (!t || ehEstorno(t)) return false;
+  const d = semAcento(t.description), op = String(t.operationType || '').toUpperCase(), cat = semAcento(t.category);
+  if (op === 'PAGAMENTO_FATURA' || /credit card payment/.test(cat)) return true;
+  return /(pagamento|pgto\.?|pagto\.?)\s+(de\s+|da\s+)?fatura|fatura de cartao|^pagamento recebido|^pagamento efetuado|total da fatura anterior|pgto\.? ?boleto/.test(d);
+};
 const ehCredito = (t) => t.type === 'CREDIT' || Number(t.amount) < 0;
 const ehParcelada = (t) => Number((t.creditCardMetadata || {}).totalInstallments) > 1;
 const ehFaturaAnterior = (t) => /fatura anterior/.test(semAcento(t.description));
@@ -32,7 +38,10 @@ function somaDias(iso, n) {
 
 /** "MERCADOLIVRE*GRANDERIO" → "Mercado Livre · Granderio". */
 function nomeLoja(desc) {
-  const partes = String(desc || '').split(/\s{2,}/)[0].replace(/^\s*(pg|pdv|pag)\s*\*/i, '').split('*').map((x) => x.trim()).filter(Boolean);
+  const partes = String(desc || '').split(/\s{2,}/)[0]
+    .replace(/^\s*pagamento\s+recebido\s+via\s+estorno\s*[-–—:]?\s*/i, '')
+    .replace(/^\s*estorno\s*[-–—:]?\s*/i, '')
+    .replace(/^\s*(pg|pdv|pag)\s*\*/i, '').split('*').map((x) => x.trim()).filter(Boolean);
   const bonito = (s) => (/^mercado ?livre$/i.test(s) ? 'Mercado Livre' : s.toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase()));
   return [...new Set(partes.map(bonito))].join(' · ').slice(0, 50) || 'Compra parcelada';
 }
@@ -53,7 +62,7 @@ function compras(trs) {
 
 /** As compras e os créditos do ciclo aberto (depois do último fechamento), sem as parceladas e sem pagamento de fatura. */
 function itensAbertos(trs, fechou) {
-  return trs.filter((t) => soDia(t.date) > fechou && Number(t.amount) && !ehParcelada(t) && !ehPagamento(t.description) && !ehFaturaAnterior(t))
+  return trs.filter((t) => soDia(t.date) > fechou && Number(t.amount) && !ehParcelada(t) && !ehPagamentoDeFatura(t) && !ehFaturaAnterior(t))
     .map((t) => {
       const credito = ehCredito(t);
       return { id: t.id, nome: nomeLoja(String(t.description).replace(/\s+BR(\s+-.*)?$/, '')), data: soDia(t.date), valor: cent((credito ? -1 : 1) * Math.abs(Number(t.amount))) };
@@ -70,6 +79,13 @@ function paresCancelados(itens) {
   return fora;
 }
 
+/** Pagamentos de fatura que saíram do extrato do banco (ex.: "Fatura de cartão de crédito - Pagamento de fatura"). */
+function pagamentosDeFaturaNoExtrato(trs = []) {
+  return (trs || []).filter((t) => t && Number(t.amount) < 0 && !ehEstorno(t) && /fatura/.test(semAcento(t.description)) && ehPagamentoDeFatura(t))
+    .map((t) => ({ valor: cent(Math.abs(Number(t.amount))), data: soDia(t.date) }))
+    .sort((a, b) => a.data.localeCompare(b.data));
+}
+
 /**
  * Fatura fechada: total, pago e o que falta. O banco às vezes demora a ligar o pagamento à fatura (aí ele aparece
  * como crédito no extrato); o mesmo pagamento nos dois lugares não conta duas vezes. Estorno não é pagamento: fica
@@ -81,7 +97,7 @@ function lerFechada(ultima, fechou, creditos) {
   const naFatura = (ultima.payments || []).map((p) => cent(Number(p.amount) || 0)).filter((v) => v > 0);
   const repetidos = [...naFatura];
   let avulsos = 0;
-  for (const c of creditos.filter((c) => ehPagamento(c.desc) && c.data > fechou)) {
+  for (const c of creditos.filter((c) => c.pagamento && c.data > fechou)) {
     const i = repetidos.findIndex((v) => Math.abs(v - c.valor) < 0.005);
     if (i >= 0) repetidos.splice(i, 1); else avulsos += c.valor; // o mesmo pagamento nos dois lugares: não soma de novo
   }
@@ -125,15 +141,34 @@ function totalAbertoExplicito(conta, faturas, hoje) {
 }
 
 /** conta = conta CREDIT da Pluggy; faturas = /bills; trs = transações dela. */
-function montarCartao({ nome, conta, faturas = [], trs = [], hoje }) {
+function montarCartao({ nome, conta, faturas = [], trs = [], hoje, pagamentos = [] }) {
   const contaSegura = conta && typeof conta === 'object' ? conta : {};
   const explicito = totalAbertoExplicito(contaSegura, faturas, hoje);
   const faturasFechadas = explicito && explicito.fatura ? faturas.filter((f) => f !== explicito.fatura) : faturas;
   const ultima = [...faturasFechadas].filter((f) => f && f.dueDate).sort((a, b) => soDia(b.dueDate).localeCompare(soDia(a.dueDate)))[0] || null;
   let vence = ultima ? soDia(ultima.dueDate) : soDia((contaSegura.creditData || {}).balanceDueDate);
   const fechou = ultima ? soDia(ultima.billClosingDate) || somaDias(soDia(ultima.dueDate), -10) : vence ? somaDias(vence, -10) : somaMeses(hoje, -1);
-  const creditos = trs.filter((t) => ehCredito(t)).map((t) => ({ id: t.id, desc: t.description, valor: cent(Math.abs(Number(t.amount))), data: soDia(t.date) }));
+  const creditos = trs.filter((t) => ehCredito(t)).map((t) => ({ id: t.id, desc: t.description, valor: cent(Math.abs(Number(t.amount))), data: soDia(t.date), pagamento: ehPagamentoDeFatura(t) }));
   const fechada = lerFechada(ultima, fechou, creditos);
+  const pagamentosFechados = [];
+  for (const f of faturas) for (const pg of ((f && f.payments) || [])) {
+    const valor = cent(Number(pg.amount) || 0);
+    if (valor > 0) pagamentosFechados.push({ valor, data: soDia(pg.paymentDate || f.dueDate) });
+  }
+  const usadosFechados = new Set(), antecipados = [];
+  const pagamentosExtrato = (pagamentos || []).map((p) => ({ valor: cent(Number((p && (p.valor ?? p.amount)) || 0)), data: soDia((p && (p.data ?? p.date)) || '') }))
+    .filter((p) => p.valor > 0 && p.data).sort((a, b) => a.data.localeCompare(b.data));
+  for (const p of pagamentosExtrato) {
+    let melhor = -1, dist = Infinity;
+    pagamentosFechados.forEach((q, i) => {
+      if (usadosFechados.has(i) || Math.abs(q.valor - p.valor) > 0.005) return;
+      const d = Math.abs(new Date(q.data || p.data).getTime() - new Date(p.data).getTime());
+      if (d < dist) { dist = d; melhor = i; }
+    });
+    if (melhor >= 0 && dist <= 7 * 86400000) { usadosFechados.add(melhor); continue; }
+    if (fechou && p.data > fechou && (!fechada || fechada.falta === 0)) antecipados.push(p);
+  }
+  const pagamentoAntecipadoBruto = cent(antecipados.reduce((s, p) => s + p.valor, 0));
 
   // a próxima fatura é a que ainda vai fechar; se a última fatura lida é velha, anda junto com o vencimento
   let avancos = 0;
@@ -148,7 +183,7 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje }) {
     const vezes = Math.max(1, ...[...new Set(g.trs.map((t) => t.n))].map((n) => g.trs.filter((t) => t.n === n && t.certa).length)); // duas compras iguais no mesmo dia
     const faltam = g.total - cobradas, valor = cent(ult.valor * vezes), resta = cent(valor * faltam);
     if (ult.data <= fechou && somaDias(somaMeses(ult.data, 1), 10) < hoje) continue;        // o banco parou de cobrar
-    const voltou = creditos.some((c) => c.data >= g.compra && (ehPagamento(c.desc)
+    const voltou = creditos.some((c) => c.data >= g.compra && (c.pagamento
       ? c.data <= fechou && Math.abs(c.valor - resta) < 0.05 && faltam < g.total                          // pagou o que faltava antes da hora
       : c.valor >= resta - 1 && semAcento(c.desc).replace(/[^a-z0-9]/g, '').startsWith(g.loja.replace(/[^a-z0-9]/g, '').slice(0, 10)))); // compra cancelada
     if (voltou) continue;
@@ -199,6 +234,8 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje }) {
     }
   }
   const somaCompras = cent(lista.reduce((s, x) => s + x.valor, 0));
+  const pagamentoAntecipado = origemFatura === 'derivado' && !parcial && aVista !== null ? pagamentoAntecipadoBruto : 0;
+  const comprasNaoDetalhadas = aVista === null ? null : cent(aVista - somaCompras + pagamentoAntecipado);
   const fim = parcelas.map((p) => p.fim).filter(Boolean).sort().pop() || null;
   const creditoComprovado = saldo !== null && saldo < 0 && origemFatura !== 'desconhecido' ? cent(-saldo) : 0;
   // Quanto pagar deste ciclo. O total explícito que já inclui parcelas entra uma única vez; nos demais casos,
@@ -216,6 +253,8 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje }) {
     parcelasFuturas: { valor: cent(restaTudo - somaParcelas), quantidade: parcelas.reduce((s, p) => s + Math.max(0, p.faltam - 1), 0) },
     faturaFechadaEmAberto: { valor: faltaFechada, total: fechada ? fechada.total : 0, pago: fechada ? fechada.pago : 0 },
     creditoComprovado: { valor: creditoComprovado, abateDoDevido: false },
+    pagamentoAntecipado: { valor: pagamentoAntecipado, origem: 'extrato do banco', quantidade: antecipados.length },
+    comprasNaoDetalhadas: { valor: comprasNaoDetalhadas },
     diferencaNaoConciliada: { valor: Math.abs(ajuste || 0), sinal: ajuste < 0 ? 'abatida_sem_prova' : ajuste > 0 ? 'nao_detalhada' : 'nenhuma', explicada: !ajuste },
   };
 
@@ -234,8 +273,9 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje }) {
       faturaAberta: aVista, somaCompras, diferenca: ajuste, bate: ajuste !== null && Math.abs(ajuste) < 0.005,
       saldoIncluiParcelas: incluiParcelas === true, origem, parcial, motivo: motivoParcial,
       creditoComprovado: valores.creditoComprovado.valor, diferencaNaoConciliada: valores.diferencaNaoConciliada.valor,
+      pagamentoAntecipado, comprasNaoDetalhadas,
     },
   };
 }
 
-module.exports = { montarCartao, nomeLoja, somaMeses };
+module.exports = { montarCartao, nomeLoja, somaMeses, pagamentosDeFaturaNoExtrato, ehPagamentoDeFatura };

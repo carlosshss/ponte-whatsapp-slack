@@ -140,16 +140,22 @@ function criarFinancas({ base, estado, salvarEstado, claude, log = () => {}, meu
   }
   /** Cada cartão com a próxima fatura e as compras parceladas (ver cartoes.js). Só leitura. */
   async function cartoes() {
-    const { montarCartao } = require('./cartoes');
+    const { montarCartao, pagamentosDeFaturaNoExtrato } = require('./cartoes');
     const out = [], hoje = dia(), de = new Date(Date.now() - 130 * 86400000).toISOString().slice(0, 10), ate = new Date(Date.now() + 400 * 86400000).toISOString().slice(0, 10);
     for (const item of (seg().pluggy || {}).itemIds || []) {
       const cs = (await pluggy(`/accounts?itemId=${item}`)).results || [], banco = cs.find((c) => c.type === 'BANK');
-      for (const c of cs.filter((x) => x.type === 'CREDIT')) {
+      const cartoesDoItem = cs.filter((x) => x.type === 'CREDIT');
+      let pagamentos = [];
+      if (banco && cartoesDoItem.length === 1) {
+        try { pagamentos = pagamentosDeFaturaNoExtrato(await transacoesDe(banco, de, ate)); }
+        catch (e) { log(`! cartões: extrato do banco ${nomeCurto(banco.name)}: ${e.message}`); }
+      }
+      for (const c of cartoesDoItem) {
         const faturas = (await pluggy(`/bills?accountId=${c.id}`)).results || [];
         const trs = await transacoesDe(c, de, ate);
         let nome = nomeCurto(c.name); // "Visa Gold" sozinho não diz de que banco é
         if (banco && /^(visa|master|elo|gold|platinum|black|cart[aã]o)/i.test(nome)) nome = nomeCurto(banco.name) + ' ' + nome;
-        out.push(montarCartao({ nome, conta: c, faturas, trs, hoje }));
+        out.push(montarCartao({ nome, conta: c, faturas, trs, hoje, pagamentos: cartoesDoItem.length === 1 ? pagamentos : [] }));
       }
     }
     return out;

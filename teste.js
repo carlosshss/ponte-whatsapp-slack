@@ -9386,3 +9386,4 @@ test('aplicador: falha em fatia filha preserva nomes e continua recusando public
 });
 
 require('./teste-fin-totais');
+require('./teste-fin-cartoes');
