@@ -1763,10 +1763,24 @@ function baseDaMedida(valor, rotulo) {
   if (/^(un|und|unidade)/.test(r)) return 'un';
   return null;
 }
+/** Identidade das palavras do anúncio (sem medida genérica): marca/variante diferente não é o mesmo anúncio. */
+function tokensIdentidadeAnuncio(texto) {
+  return String(texto || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:kg|g|gr|ml|l|lt|litros?|un|unidades?|rolos?|pacotes?|pct|kit|doses?)\b/g, ' ')
+    .replace(/\b(?:de|da|do|das|dos|com|sem|para|e|ou|tipo|sabor|pacote|unidade|integral|tradicional|extra|forte|suave|clube|refil|liquido|em po)\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/).filter((w) => w.length > 2)
+    .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w)).sort().join(' ');
+}
+function mesmaIdentidadeAnuncios(a, b) {
+  const ta = tokensIdentidadeAnuncio(a), tb = tokensIdentidadeAnuncio(b);
+  return !!ta && ta === tb;
+}
 /** Compara oferta local e cotação online só com identidade compatível e diz o grau: mesma embalagem, mesma base ou conferir. */
 function comparacaoOnlineDaOferta(o, p) {
-  if (!p || p.preco == null || p.precoUsavel === false || p.estadoCotacao === 'incompativel') return null;
-  if (p.estadoCotacao === 'anterior' || p.estadoCotacao === 'legado') return { mesmaMedida: false, tipo: 'anterior' };
+  if (!p || p.preco == null || p.precoUsavel === false || ['incompativel', 'legado', 'conflito'].includes(p.estadoCotacao)) return null;
+  if (p.identidadeConfirmada === false || (Array.isArray(p.conflitos) && p.conflitos.length)) return null;
+  if (!mesmaIdentidadeAnuncios(o.produto, p.titulo || p.produto || '')) return { mesmaMedida: false, tipo: 'conferir' };
+  if (p.estadoCotacao === 'anterior') return { mesmaMedida: false, tipo: 'anterior' };
   const local = baseDaMedida(o.unitario, o.un);
   const online = baseDaMedida(p.unitario?.valor, p.unitario?.rotulo || p.unitario?.base);
   if (!local || !online || local !== online) return { mesmaMedida: false, tipo: 'conferir' };
@@ -1782,11 +1796,13 @@ function ofertasDaCasa(local, avisos, listaPrecos = []) {
   const data = (ms) => new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' }).format(ms);
   const faltando = (listaPrecos || []).filter((i) => ['acabou', 'acabando', 'pouco'].includes(i.estado));
   const temOferta = faltando.filter((i) => ofertas.some((o) => (o.itens || []).includes(i.nome)));
+  const comCandidata = faltando.filter((i) => ofertas.some((o) => (o.alternativasConferir || []).some((x) => x.nome === i.nome)));
   const mercadosDeReposicao = [...new Set(temOferta.flatMap((i) => ofertas.filter((o) => (o.itens || []).includes(i.nome)).map((o) => nomeLoja(o.loja))))];
   const resumoReposicao = faltando.length ? el('div', { class: 'casa-ofertas-reposicao' },
-    el('strong', {}, temOferta.length + ' de ' + faltando.length + ' itens em falta têm oferta local'),
+    el('strong', {}, temOferta.length + ' de ' + faltando.length + ' itens em falta têm oferta local confirmada' + (comCandidata.length ? ' · ' + comCandidata.length + ' com candidata para conferir' : '')),
     el('p', { class: 'suave' }, temOferta.length
-      ? 'Onde encontrar: ' + mercadosDeReposicao.join(', ') + '. As ofertas de reposição aparecem primeiro; as demais promoções ficam no filtro Promoções.'
+      ? 'Onde encontrar: ' + mercadosDeReposicao.join(', ') + '. As ofertas de reposição confirmadas aparecem primeiro; alternativas a conferir e demais promoções ficam separadas.'
+      : comCandidata.length ? 'Há ' + comCandidata.length + ' candidata(s) para conferir, mas nenhuma reposição confirmada agora.'
       : 'Nenhum mercado tem oferta compatível para os itens em falta agora.')) : null;
   const linhas = ofertas.map((o) => {
     const comps = (o.itens || []).map((nome) => {
