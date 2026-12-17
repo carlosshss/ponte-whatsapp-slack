@@ -73,5 +73,5 @@ test('Casa UX02/UX15: cartões de preço e oferta quebram em linhas próprias, s
   const a = app();
   // ofertas e preços ficam antes do quadro técnico de fontes
   const casa = a.slice(a.indexOf('function abaCasa'), a.indexOf('/** Data curta de Brasília'));
-  assert.ok(casa.indexOf('precosDaCasa(estoque') < casa.indexOf('quadroAppsLojas(x.appsLojas)'));
+  assert.ok(casa.indexOf('quadroAppsLojas(x.appsLojas)') < casa.indexOf('precosDaCasa(estoque'), 'estado dos apps antes da grade');
 });

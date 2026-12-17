@@ -343,7 +343,8 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       const cad = (extras?.listaEstoque?.() || []).find((e) => normalizar(e.nome) === normalizar(i.nome)) || { nome: i.nome };
       const motivo = oferta && typeof oferta.nome === 'string' && oferta.nome.trim() ? require('./apps-casa').motivoIncompativel(cad, oferta.nome) : null;
       const precoPacote = oferta && !motivo && Number.isFinite(oferta.preco) && oferta.preco > 0 ? oferta.preco : null;
-      const previsto = precoPacote !== null ? Math.round(precoPacote) * i.qtd : null;
+      const qtdConhecida = Number.isInteger(i.qtd) && i.qtd > 0;
+      const previsto = precoPacote !== null && qtdConhecida ? Math.round(precoPacote) * i.qtd : null;
       if (previsto === null) semPreco++;
       else {
         subtotal += previsto;
@@ -358,9 +359,9 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       const qtdPacote = i.qtdPacote ?? est.qtdPacote ?? null, unPacote = i.unPacote || est.unPacote || '';
       const conteudoPacote = Number(qtdPacote) > 0 ? Number(qtdPacote) : null;
       const unidade = i.un || (unPacote && unPacote !== 'un' ? unPacote : (conteudoPacote ? unPacote || 'un' : 'unidade'));
-      return { ...i, previsto, precoPacote, quantidadePedida: i.qtd, totalParcial: previsto,
-        qtdPacote, unPacote, un: unidade, conteudoPacote,
-        conteudoTotal: conteudoPacote !== null ? Math.round(conteudoPacote * i.qtd * 1000) / 1000 : null,
+      return { ...i, previsto, precoPacote, quantidadePedida: i.qtd, quantidadeAConfirmar: !!i.quantidadeAConfirmar || !qtdConhecida,
+        totalParcial: previsto, qtdPacote, unPacote, un: unidade, conteudoPacote,
+        conteudoTotal: conteudoPacote !== null && qtdConhecida ? Math.round(conteudoPacote * i.qtd * 1000) / 1000 : null,
         ofertaIncompativel: motivo || null, atualizado: previsto !== null && recente(oferta) };
     });
     const lojas = [...grupos.values()].map((g) => ({ ...g, total: custoTotal(g) }));
@@ -369,6 +370,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const livre = contas?.livre();
     return {
       itens, revisao: c.revisao, siteDasLojas: !!siteDasLojas, subtotal, semPreco, desatualizados,
+      catalogo: (extras?.listaEstoque?.() || []).map((e) => ({ nome: e.nome, marca: e.marca || '', qtdPacote: e.qtdPacote ?? null, unPacote: e.unPacote || '' })).slice(0, 80),
       pedidos: (pedido ? (c.pedidos || []).filter((p) => p.id === pedido) : (c.pedidos || []).slice(-30).reverse()).map((p) => {
         const dadosPedido = revisar(p, origem, agora());
         return { ...dadosPedido, registros: p.registros.map((r) => ({
@@ -927,15 +929,17 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         if(!nome||nomes.has(nome)||novos.length>=LIMITE_ITENS-proximo.itens.length)continue;
         const p = caminho.get(nome);
         if(p?.aCaminho && (!p.comprar || p.prazoIncerto)){jaACaminho.push(i.nome);continue;}
-        const comprar = Math.ceil(p?.comprar || 1);
-        if (!quantidadeValida(comprar)) return erro('Confira a quantidade sugerida para ' + i.nome + ' antes de importar (1 a 99).');
-        nomes.add(nome);novos.push({ ...i, comprar });
+        const sugerido = p && p.estimativaDisponivel !== false && Number.isFinite(Number(p.comprar)) && Number(p.comprar) > 0 ? Math.ceil(Number(p.comprar)) : null;
+        if (sugerido != null && !quantidadeValida(sugerido)) return erro('Confira a quantidade sugerida para ' + i.nome + ' antes de importar (1 a 99).');
+        nomes.add(nome);novos.push({ ...i, ...(sugerido != null ? { comprar: sugerido } : { quantidadeAConfirmar: true }) });
       }
       if (!novos.length) return { ok: true, texto: jaACaminho.length
         ? 'Nada novo no carrinho: ' + jaACaminho.join(', ') + (jaACaminho.length === 1 ? ' já está a caminho.' : ' já estão a caminho.')
         : 'A lista de reposição não trouxe itens novos para o carrinho.' };
-      for (const i of novos) proximo.itens.push({ id: ++proximo.seq, nome: limpar(i.nome), qtd: i.comprar, oferta: null });
+      for (const i of novos) proximo.itens.push({ id: ++proximo.seq, nome: limpar(i.nome), qtd: i.comprar ?? null, oferta: null, ...(i.quantidadeAConfirmar ? { quantidadeAConfirmar: true } : {}) });
+      const aConfirmar = novos.filter((i) => i.quantidadeAConfirmar).length;
       texto = novos.length + (novos.length === 1 ? ' item importado da reposição.' : ' itens importados da reposição.')
+        + (aConfirmar ? ' ' + aConfirmar + (aConfirmar === 1 ? ' item ficou' : ' itens ficaram') + ' com quantidade a confirmar (sem histórico de consumo).' : '')
         + (jaACaminho.length ? ' Não importei ' + jaACaminho.join(', ') + ' — ' + (jaACaminho.length === 1 ? 'já está a caminho.' : 'já estão a caminho.') : '');
     } else if (c.acao === 'adicionar') {
       if (proximo.itens.length >= LIMITE_ITENS) return erro('O carrinho já tem 50 itens.');

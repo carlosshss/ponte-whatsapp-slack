@@ -39,7 +39,12 @@ function caminhoPainel(aba, parte, id) {
   const nome = aba === 'busca' ? 'Busca global' : ABAS.find(([k]) => k === aba)?.[2] || 'Hoje';
   const caminho = [{ destino: aba, nome }];
   if (parte && DESTINOS[aba]?.includes(parte)) caminho.push({destino: aba+'/'+parte,nome:NOMES_SECOES[parte] || parte});
-  if (id && caminho.length > 1) caminho.push({destino:aba+'/'+parte+'/'+id,nome:'Registro'});
+  if (id && caminho.length > 1) {
+    if (aba === 'casa' && parte === 'carrinho') {
+      if (rascunhos.get('voltar-pedido') === 'casa/encomendas') return [{ destino: 'casa', nome: 'Casa' }, { destino: 'casa/encomendas', nome: 'Encomendas' }, { destino: 'casa/carrinho/' + id, nome: 'Pedido' }];
+      caminho.push({ destino: 'casa/carrinho/' + id, nome: 'Pedido' });
+    } else caminho.push({destino:aba+'/'+parte+'/'+id,nome:'Registro'});
+  }
   return caminho;
 }
 function destinoAtual() {
@@ -1092,9 +1097,19 @@ function lotesDaCasa(d) {
   linhas.sort((a, b) => a.urg - b.urg || a.termo.localeCompare(b.termo, 'pt-BR'));
   const opcoes = [['', 'Todos os estados'], ['vencido', 'Vencidos'], ['perto', 'Vencendo'], ['ok', 'Em dia'], ['sem_validade', 'Sem validade'], ['desconhecida', 'Desconhecida']];
   const cta = atalho('casa/estoque', 'Registrar/consultar quantidade no estoque', 'bt');
-  const vazioLotes = el('div', { class: 'casa-vazio' }, el('p', {}, 'Nenhum lote registrado no estoque. Quantidade sem lote ou validade não é registro de validade; cadastre a quantidade e o lote nos controles do estoque.'), cta);
+  const nomesEstoque = [...new Set((base.itens || []).map((i) => i.nome).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const itemLote = campo('lote-novo-nome', 'select', { 'aria-label': 'Produto do estoque para o lote' });
+  itemLote.append(el('option', { value: '' }, 'Escolha o produto do estoque'), ...nomesEstoque.map((n) => el('option', { value: n }, n)));
+  const qtdLote = campoCasa('lote-novo-qtd', { type: 'number', min: '0.000001', step: 'any', required: true });
+  const entradaLote = campoCasa('lote-novo-entrada', { type: 'date' });
+  const validadeLote = campoCasa('lote-novo-validade', { type: 'date' });
+  const formLote = nomesEstoque.length ? el('div', {}, formularioCasa('lote-novo', 'Cadastrar lote',
+    () => itemLote.value && qtdLote.reportValidity() ? { acao: 'loteNovo', nome: itemLote.value, qtd: Number(qtdLote.value), entrada: entradaLote.value || undefined, validade: validadeLote.value || null } : null,
+    ['Produto do estoque', itemLote], ['Quantidade do lote', qtdLote], ['Entrada', entradaLote], ['Validade', validadeLote])) : null;
+  const vazioLotes = el('div', { class: 'casa-vazio' }, el('p', {}, 'Nenhum lote registrado no estoque. Quantidade sem lote ou validade não é registro de validade; cadastre a quantidade e o lote no formulário abaixo ou nos controles do estoque.'), cta, formLote);
   return secao('lotes', 'Lotes e validade', fonteLeitura(base.fonte, base.atualizadoEm),
     el('div', { class: 'casa-lista-acoes' }, el('p', { class: 'suave' }, 'Ordenado por urgência: vencidos, vencendo, validade desconhecida, sem validade e em dia. Baixa por vencimento, perda ou descarte exige a quantidade.'), cta),
+    formLote ? dobra('lote-novo-dobra', 'Cadastrar lote e validade', formLote) : null,
     filtravel('lotes', 'Buscar produto ou validade', opcoes, linhas, 'grade-estoque', vazioLotes, 'Nenhum lote neste filtro.'));
 }
 
@@ -1223,12 +1238,17 @@ function recorrenciaDaCasa(d) {
   const proxima = campoCasa('rec-prox', { type: 'date' });
   const loja = campoCasa('rec-loja', { type: 'text', maxlength: 30, placeholder: 'Texto livre, opcional' });
   const rotuloQtd = el('span', {}, 'Quantidade'), rotuloMin = el('span', {}, 'Mínimo no estoque');
+  const ajudaRec = el('p', { class: 'suave' }, 'Quantidade e mínimo contados em unidades do estoque.');
   const preencher = () => {
     const e = estoque.find((x2) => chaveProduto(x2.nome) === chaveProduto(nome.value));
     const c = configuradas.find((x2) => chaveProduto(x2.nome) === chaveProduto(nome.value));
-    const unidade = e && e.qtdPacote != null ? String(e.qtdPacote).replace('.', ',') + ' ' + (e.unPacote || 'un') : (e?.unPacote || 'unidade');
-    rotuloQtd.textContent = 'Quantidade (' + (unidade === 'un' ? 'unidades' : unidade) + ')';
-    rotuloMin.textContent = 'Mínimo no estoque (' + (unidade === 'un' ? 'unidades' : unidade) + ')';
+    const temPacote = e && e.qtdPacote != null && Number(e.qtdPacote) > 0;
+    const pacoteTxt = temPacote ? String(e.qtdPacote).replace('.', ',') + ' ' + (e.unPacote || 'un') : '';
+    const emPacotes = temPacote && String(e.unPacote || 'un').toLowerCase() !== 'un';
+    const unidade = emPacotes ? 'pacotes de ' + pacoteTxt : (temPacote ? 'unidades do estoque' : ((e?.unPacote || 'un') === 'un' ? 'unidades do estoque' : (e?.unPacote || 'unidade')));
+    rotuloQtd.textContent = emPacotes ? 'Quantidade de pacotes de ' + pacoteTxt : 'Quantidade (' + (unidade === 'un' ? 'unidades' : unidade) + ')';
+    rotuloMin.textContent = 'Mínimo no estoque (' + (emPacotes ? 'pacotes de ' + pacoteTxt : (unidade === 'un' ? 'unidades' : unidade)) + ')';
+    ajudaRec.textContent = temPacote ? '1 pacote = ' + pacoteTxt + ' · quantidade e mínimo contados em ' + (emPacotes ? 'pacotes do estoque' : 'unidades do estoque') + '.' : 'Quantidade e mínimo contados em unidades do estoque.';
     if (e) {
       if (!rascunhos.has('rec-qtd')) qtd.value = String(c?.qtd ?? (Number(e.minimo) > 1 ? e.minimo : 1));
       if (!rascunhos.has('rec-minimo')) minimo.value = String(c?.minimo ?? e.minimo ?? 1);
@@ -1239,9 +1259,9 @@ function recorrenciaDaCasa(d) {
   };
   nome.addEventListener('input', preencher);
   if (nome.value) preencher();
-  const form = formularioCasa('rec-config', 'Salvar recorrência',
+  const form = el('div', {}, formularioCasa('rec-config', 'Salvar recorrência',
     () => (nome.value.trim() ? { acao: 'recorrenciaConfigurar', nome: nome.value.trim(), qtd: Number(qtd.value) || 1, minimo: minimo.value === '' ? undefined : Number(minimo.value), aCadaDias: Number(dias.value) || 15, proximaEm: proxima.value || null, loja: loja.value.trim() } : null),
-    ['Produto do estoque', nome], [rotuloQtd, qtd], [rotuloMin, minimo], ['A cada quantos dias (intervalo)', dias], ['Próxima reposição (primeira data)', proxima], ['Loja preferencial (texto livre; não garante disponibilidade nem vira fonte fora dos apps)', loja]);
+    ['Produto do estoque', nome], [rotuloQtd, qtd], [rotuloMin, minimo], ['A cada quantos dias (intervalo)', dias], ['Próxima reposição (primeira data)', proxima], ['Loja preferencial (texto livre; não garante disponibilidade nem vira fonte fora dos apps)', loja]), ajudaRec);
   const hoje = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
   const cardsConfig = configuradas.map((c) => {
     const atrasada = c.ativo !== false && c.proximaEm && c.proximaEm <= hoje;
@@ -1350,7 +1370,7 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
   const editar = dobra(chave + '-editar', 'Editar produto', editarProdutoForm({
     id: vigia && vigia.id, nomeAtual: e.nome, nome: e.nome, marca, qtd: temPacote ? qtdPacote : null, un: temPacote ? unPacote : '',
   }, chave + '-editar'));
-  const embalagem = temPacote ? String(qtdPacote).replace('.', ',') + ' ' + unPacote : 'não informada';
+  const embalagem = temPacote ? String(qtdPacote).replace('.', ',') + ' ' + unPacote : 'não informado';
   const tamanho = [marca, 'Embalagem: ' + embalagem].filter(Boolean).join(' · ');
   const conflitos = Array.isArray(e.conflitos) && e.conflitos.length
     ? el('p', { class: 'aviso', role: 'status' }, 'Conflito de cadastro: ' + e.conflitos.map((c) => c.campo === 'marca'
@@ -1375,13 +1395,16 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
   const secundarias = el('div', { class: 'botoes' },
     !falta ? verPrecos : null,
     naLista?.link ? linkExterno(naLista.link, naLista.linkTipo === 'busca' ? 'Ver busca na loja' : 'Ver anúncio', 'bt') : null);
+  const emPacotes = temPacote && String(unPacote).toLowerCase() !== 'un';
+  const unidadeContagem = emPacotes ? 'pacote(s) de ' + embalagem : 'unidade(s) do estoque';
+  const faltaSemContagem = e.estado === 'acabou' && e.qtd == null;
   const info = el('div', {},
     el('div', { class: 'linha casa-estoque-topo' }, el('h3', { class: 'nome' }, nome), estadoDoEstoque(e)),
     tamanho ? el('p', { class: 'suave' }, tamanho) : null,
     (e.validade || e.recorrente || e.essencial) ? el('p', { class: 'suave' }, [e.validade ? 'Validade ' + diaMes(e.validade) + '/' + e.validade.slice(0, 4) : '', e.recorrente ? 'compra recorrente' : '', e.essencial ? 'essencial' : ''].filter(Boolean).join(' · ')) : null,
     el('p', { class: 'suave' }, e.qtd != null
-      ? 'Quantidade disponível: ' + e.qtd + ' unidade(s) · mínimo: ' + e.minimo + (e.qtd < e.minimo ? ' · comprar: ' + (e.minimo - e.qtd) : '')
-      : 'Quantidade disponível: não informada (diferente de zero) · mínimo: ' + e.minimo + ' · quantidade a comprar não calculável'),
+      ? 'Quantidade disponível: ' + e.qtd + ' ' + unidadeContagem + ' · mínimo: ' + e.minimo + ' ' + unidadeContagem + (e.qtd < e.minimo ? ' · comprar: ' + (e.minimo - e.qtd) : '')
+      : 'Quantidade disponível: não informada (diferente de zero)' + (faltaSemContagem ? ' · marcado em falta, sem contagem' : '') + ' · mínimo: ' + e.minimo + ' · quantidade a comprar não calculável' + (temPacote ? '' : ' · edite quantidade e pacote para calcular')),
     precoConhecido,
     botoesSituacao(e));
   const marcarComprado = botao('Já comprei', { acao: 'estoque', nome: e.nome, estado: 'tem' }, { classe: 'leve', rotuloLongo: 'Já comprei ' + nome });
@@ -1620,7 +1643,7 @@ function abaCasa(d, parte, id) {
     if (pagina === 'encomendas') return [...o, sub, entregasDaCasa(d, id)];
     if (id) return [...o, sub, abaCarrinho(id)];
     if (pagina === 'links') return [...o, sub, linksParaComprar(x.linksCompra || [])];
-    return [...o, sub, abaCarrinho(id), resumoEntregas(d), comprasRegistradas(d.maisCompra || [])];
+    return [...o, sub, abaCarrinho(id), comprasRegistradas(d.maisCompra || [])];
   }
   if (!d.dia) return [...o, vazio('Os dados domésticos não estão disponíveis nesta leitura. Não interprete isso como estoque vazio ou ausência de contas.'),
     el('div', { class: 'botoes' }, el('button', { type: 'button', class: 'bt on', onclick: () => carregar() }, 'Tentar novamente'))];
@@ -1678,16 +1701,33 @@ function linksParaComprar(links = []) {
     for (const a of itens) { const v = (!fLoja.value || a.dataset.loja === fLoja.value) && (!fSit.value || a.dataset.situacao === fSit.value) && (!fTipo.value || a.dataset.tipo === fTipo.value); a.hidden = !v; if (v) n++; }
     vazioFiltro.hidden = n > 0;
   };
-  const vazioFiltro = vazio(links.length ? 'Nenhum link com esse filtro.' : 'Nenhum link salvo ainda. Peça o preço de um produto no WhatsApp ou cole um link abaixo.');
+  const vazioFiltro = el('div', { class: 'estado-vazio' }, el('p', {}, links.length ? 'Nenhum link com esse filtro.' : 'Nenhum link salvo ainda; ver preços e escolher/guardar um link.'),
+    links.length ? null : atalho('casa/precos', 'Ver preços e escolher um link', 'bt'));
   fLoja.addEventListener('input', filtrar); fSit.addEventListener('input', filtrar); fTipo.addEventListener('input', filtrar);
   const link = campoCasa('links-colar', { type: 'url', placeholder: 'https://…', maxlength: 600, 'aria-label': 'Link da loja' });
   const produto = campoCasa('links-colar-produto', { maxlength: 80, placeholder: 'Ex.: fone de ouvido', 'aria-label': 'Produto' });
+  const avisoLink = el('p', { class: 'suave', role: 'status' }, 'Cole um link da Amazon, do Mercado Livre ou da Shopee para ver a loja reconhecida, o tipo de link e o contexto.');
+  const analisarLink = () => {
+    const u = String(link.value || '').trim();
+    if (!u) { avisoLink.textContent = 'Cole um link da Amazon, do Mercado Livre ou da Shopee para ver a loja reconhecida, o tipo de link e o contexto.'; return; }
+    let loja = null, busca = false;
+    try {
+      const x = new URL(u);
+      const h = x.hostname.toLowerCase();
+      loja = /(^|\.)amazon\.com\.br$|(^|\.)amzn\.to$|^a\.co$/.test(h) ? 'Amazon' : /(^|\.)mercadolivre\.com(\.br)?$/.test(h) ? 'Mercado Livre' : /(^|\.)shopee\.com\.br$/.test(h) ? 'Shopee' : null;
+      busca = /\/s\?|[?&](?:k|keyword|q)=|lista\.mercadolivre|\/search\b/i.test(u);
+    } catch { /* link inválido */ }
+    if (!loja) avisoLink.textContent = 'Loja não reconhecida. Use um link da Amazon, do Mercado Livre ou da Shopee.';
+    else avisoLink.textContent = 'Link com loja reconhecida: ' + loja + ' · ' + (busca ? 'link de busca (não garante o anúncio específico)' : 'link direto') + ' · tipo e contexto serão guardados junto.';
+  };
+  link.addEventListener('input', analisarLink);
+  if (link.value) analisarLink();
   const corpo = el('div', {},
     el('p', { class: 'suave' }, 'A Ponte não põe nada no carrinho das lojas por enquanto. Ela acha o preço nos apps e guarda o link aqui; a compra é sua, no app da loja.'),
     el('div', { class: 'botoes' }, el('label', {}, 'Loja', fLoja), el('label', {}, 'Situação', fSit), el('label', {}, 'Tipo de link', fTipo)),
     lista(itens), vazioFiltro,
     dobra('links-colar', 'Colar um link',
-      el('div', { class: 'campos' }, el('label', {}, 'Link', link), el('label', {}, 'Produto', produto)),
+      el('div', { class: 'campos' }, el('label', {}, 'Link', link), el('label', {}, 'Produto', produto)), avisoLink,
       botao('Salvar link', () => (link.value ? { acao: 'linkColar', link: link.value, produto: produto.value } : null), { chave: 'links-colar-salvar', aoDar: () => limparCampos(link, produto) })));
   filtrar();
   return secao('links-compra', 'Links para comprar', corpo);
@@ -1929,6 +1969,7 @@ function cartaoPrecoDaLista(i) {
     rascunhos.set('estoque-busca', i.nome); rascunhos.delete('estoque-filtro'); rascunhos.set('estoque-pagina', '1');
   } }, 'Voltar ao item');
   const acoes = el('div', { class: 'botoes' }, link,
+    i.link && !i.legado ? botao('Guardar link', { acao: 'linkColar', link: i.link, produto: i.nome }, { rotuloLongo: 'Guardar o link de ' + i.nome }) : null,
     botao(i.preco != null ? 'Buscar de novo' : 'Buscar preço', { acao: 'procurarNome', nome: i.nome }, { rotuloLongo: 'Buscar preço de ' + i.nome,
       aoDar: () => { rascunhos.set('precos-busca', i.nome); rascunhos.delete('precos-filtro'); } }), verEstoque, alt);
   const histOk = (i.historico || []).filter((h) => h.compativel !== false && Number.isFinite(h.preco));
@@ -2039,10 +2080,7 @@ function precosDaCasa(estoque, precos, avisos, daLista = []) {
   const juntadoResolvido = (p) => { const partes = String(p.nome || '').split(/\s*[,;]\s*|\s+e\s+/).map(semAc).filter(Boolean); return partes.length > 1 && partes.every((pt) => primeiras.has(pt.split(' ')[0])); };
   const itens = [...precos].filter((p) => !estoque.some((e) => chaveProduto(e.nome) === chaveProduto(p.nome)) && !juntadoResolvido(p)).sort((a, b) => estadoPreco(a).ordem - estadoPreco(b).ordem).map((p) => ({
     termo: [p.nome, p.marca, p.resultado?.loja].filter(Boolean).join(' '), tipo: estadoPreco(p).filtro, origem: 'acompanhamento',
-    no: el('div', {}, cartaoPreco(p), p.origem !== 'link' ? el('div', { class: 'botoes' },
-      p.pareceMesmo ? el('div', {}, el('p', {}, 'Parece ser o mesmo que ' + p.pareceMesmo),
-        botao('Juntar', { acao: 'juntarProduto', id: p.id, destino: p.pareceMesmo })) :
-        botao('Pôr no estoque', { acao: 'estoqueNovo', nome: p.nome, estado: 'tem' })) : null),
+    no: cartaoPreco(p),
   }));
   const linhasLista = precosDaListaDeCompras(daLista).map((l) => ({ ...l, origem: 'lista' }));
   const totalLista = daLista.length, comPreco = daLista.filter((i) => i.preco != null).length;
@@ -2136,6 +2174,10 @@ function cartaoPreco(p) {
   if (!rascunhos.has(chave + '-alvo') && p.alvo != null) alvo.value = String(p.alvo).replace('.', ',');
   const alvoForm = produto ? formularioCasa(chave + '-alvo', 'Salvar preço-alvo', () => ({ acao: 'precoAlvo', id: p.id, alvo: alvo.value.trim() }),
     ['Preço máximo do pacote', alvo]) : null;
+  const acaoFicha = produto ? (p.pareceMesmo
+    ? botao('Juntar', { acao: 'juntarProduto', id: p.id, destino: p.pareceMesmo }, { pergunta: 'Juntar ' + p.nome + ' ao item ' + p.pareceMesmo + '? Confira a diferença de ficha (marca, tamanho/pacote) antes de confirmar.' })
+    : botao('Pôr no estoque', { acao: 'estoqueNovo', nome: p.nome, estado: 'tem' }, { rotuloLongo: 'Pôr ' + p.nome + ' no estoque' })) : null;
+  const guardar = produto && p.link ? botao('Guardar link', { acao: 'linkColar', link: p.link, produto: p.nome }, { rotuloLongo: 'Guardar o link de ' + p.nome }) : null;
   return el('article', { class: 'cartao cartao-preco' },
     el('div', { class: 'cabeca-preco' }, etiqueta(s.selo, s.tom), el('h3', { class: 'nome' }, maiuscula(p.nome))), produto ? avisoJunta(p) : null,
     el('div', { class: 'leitura-preco' },
@@ -2146,7 +2188,7 @@ function cartaoPreco(p) {
       p.pago ? el('p', { class: 'preco-referencia' }, p.pago) : null,
       p.alvo ? el('p', { class: 'preco-referencia' }, 'Seu preço-alvo ' + reais(p.alvo)) : null,
       !preco || ['buscando', 'fila', 'falhou', 'conferir'].includes(p.tipo) ? el('p', { class: 'suave' }, p.texto) : null),
-    el('div', { class: 'rodape-preco' }, el('div', { class: 'botoes' }, escolha, linkHistorico,
+    el('div', { class: 'rodape-preco' }, el('div', { class: 'botoes' }, escolha, linkHistorico, guardar, acaoFicha,
       legado ? null : botao(ocupado ? s.selo + '…' : produto ? 'Buscar de novo' : 'Conferir agora', { acao: produto ? 'procurar' : 'conferirVigia', id: p.id }, { extra: { disabled: ocupado }, rotuloLongo: 'Buscar preço de ' + p.nome })),
     produto ? dobra(chave + '-editar', 'Editar produto', editarProdutoForm({ ...p, nomeAtual: p.nome }, chave + '-editar')) : null,
     dobra(chave, legado ? 'Detalhes do histórico externo' : 'Detalhes da busca', legado ? el('p', { class: 'suave' }, 'Preço guardado de uma leitura antiga de site; os apps das lojas não atualizam esta fonte. Novo histórico não é buscado aqui.') : (preco && !['buscando', 'fila', 'falhou', 'conferir'].includes(p.tipo) ? el('p', { class: 'suave' }, p.texto) : null),
@@ -2245,12 +2287,15 @@ function painelPosCompraP3(c){
         semInfo.length?quantidade(semInfo.length,'sem informação de trânsito','sem informação de trânsito'):null].filter(Boolean).join(' · ')),
       el('div',{class:'botoes'},el('a',{href:'#casa/encomendas',class:'bt',onclick:()=>rascunhos.set('voltar-pedido','casa/compras')},'Ver entregas')))
     : el('p',{class:'suave'},'Nenhum pedido registrado ainda.');
-  const listaPedidos=registros.length?lista(registros.slice(0,6).map((x)=>el('article',{class:'item'},
-    el('div',{class:'linha'},el('strong',{},(c.capacidade.find((l)=>l.id===x.loja)?.nome||nomeLoja(x.loja))+(x.numero?' · nº '+x.numero:'')),
-      etiqueta(x.situacao==='anotado'&&!x.leituraLoja?'Situação desconhecida':textoSimples(String(x.situacao||'').replaceAll('_',' ')),x.situacao==='anotado'&&!x.leituraLoja?'neutro':'info')),
-    el('p',{class:'suave'},[x.em?'pedido em '+diaMesDe(x.em):null,x.leituraLoja?.em?'última leitura da loja '+quandoLeitura(x.leituraLoja.em):'sem leitura da loja',x.entregaPrevista?'prazo '+diaMes(x.entregaPrevista):'prazo não informado'].filter(Boolean).join(' · ')),
-    el('a',{href:'#casa/carrinho/'+x.pedido,class:'bt',onclick:()=>rascunhos.set('voltar-pedido','casa/compras')},'Ver pedido')))):null;
-  return dobra('p3-pos-compra','Entregas e reposição',resumoPedidos,listaPedidos,
+  const semLeitura = registros.filter((x) => x.situacao === 'anotado' && !x.leituraLoja).length;
+  const semPrazo = registros.filter((x) => !x.entregaPrevista).length;
+  const resumoDetalhes = registros.length ? el('p', { class: 'suave' }, [
+    quantidade(registros.length, 'pedido registrado', 'pedidos registrados'),
+    semLeitura ? quantidade(semLeitura, 'sem leitura da loja', 'sem leitura da loja') + ' (Situação desconhecida)' : null,
+    semPrazo ? quantidade(semPrazo, 'com prazo não informado', 'com prazo não informado') : null,
+    'A lista completa, com número do pedido, fica em Encomendas.',
+  ].filter(Boolean).join(' · ')) : null;
+  return dobra('p3-pos-compra','Entregas e reposição',resumoPedidos,resumoDetalhes,
     el('button',{type:'button',disabled:r?.carregando||null,onclick:()=>consultarP3('pos')},'Atualizar acompanhamento'),
     r?.atualizadoEm?el('p',{class:'suave'},'Última atualização: '+quandoLeitura(r.atualizadoEm)):null,
     r?.carregando?vazio('Consultando…'):null,r?.erro?vazio(r.erro):null,
@@ -2390,14 +2435,16 @@ function sugestoesDoGmail(loja, fazer) {
     recarregarTelaCompras();
   };
   const est = listaAtual?.estado || null;
+  const gmailNaoConsultado = !est || !est.ultimaTentativa;
   return dobra('compras-gmail', 'Pedidos encontrados no Gmail',
     el('p', { class: 'suave' }, 'A Ponte lê só metadados autenticados de e-mails de marketplaces e sugere pedidos para você registrar. O e-mail não traz itens nem valor; registrar não marca como pago nem mexe no estoque.'),
-    est ? el('p', { class: 'suave', role: 'status' }, [
-      'Última tentativa: ' + (est.ultimaTentativa ? quandoLeitura(est.ultimaTentativa) : 'não informada'),
-      'último sucesso: ' + (est.ultimoSucesso ? quandoLeitura(est.ultimoSucesso) : 'nenhum'),
-      est.ultimoErro ? 'falha: ' + est.ultimoErro : null,
-      est.mensagens ? quantidade(est.mensagens, 'mensagem lida', 'mensagens lidas') + ' · ' + est.novas + ' nova(s) versus ' + est.jaConhecidas + ' já conhecida(s)' : null,
-    ].filter(Boolean).join(' · ')) : null,
+    el('p', { class: 'suave', role: 'status' }, [
+      gmailNaoConsultado ? 'Gmail não consultado nesta sessão' : null,
+      est ? 'Última tentativa: ' + (est.ultimaTentativa ? quandoLeitura(est.ultimaTentativa) : 'não informada') : null,
+      est ? 'último sucesso: ' + (est.ultimoSucesso ? quandoLeitura(est.ultimoSucesso) : 'nenhum') : null,
+      est?.ultimoErro ? 'falha: ' + est.ultimoErro : null,
+      est?.mensagens ? quantidade(est.mensagens, 'mensagem lida', 'mensagens lidas') + ' · ' + est.novas + ' nova(s) versus ' + est.jaConhecidas + ' já conhecida(s)' : null,
+    ].filter(Boolean).join(' · ')),
     el('button', { type: 'button', disabled: !!listaAtual?.carregando, onclick: consultar }, listaAtual?.erro ? 'Tentar novamente' : 'Consultar Gmail'),
     listaAtual?.carregando ? el('p', { role: 'status' }, 'Consultando o Gmail autorizado…') : null,
     listaAtual?.erro ? el('p', { class: 'erro', role: 'status' }, listaAtual.erro) : null,
@@ -2474,7 +2521,11 @@ function prazoPedido(p, r) {
   const chave = 'entrega-' + r.id;
   const dia = campo(chave, 'input', { type: 'date' });
   if (!rascunhos.has(dia.dataset.foco)) dia.value = r.entregaPrevista || '';
-  return dobra(chave, 'Prazo de entrega', el('label', {}, 'Data informada pela loja', dia),
+  const daLoja = r.leituraLoja?.entregaPrevista || null;
+  return dobra(chave, 'Prazo de entrega',
+    el('p', { class: 'suave' }, 'Este prazo é registrado por você (anotação manual), não é confirmação da loja.'
+      + (daLoja ? ' A loja informou ' + daLoja.split('-').reverse().join('/') + ' na última leitura; o valor confirmado pela loja fica em Situação informada pela loja.' : ' Nenhum prazo confirmado pela loja foi lido ainda.')),
+    el('label', {}, 'Data registrada por você', dia),
     botao('Salvar prazo da entrega', () => ({ acao: 'pedidoPrazo', pedido: p.id, registro: r.id, dia: dia.value }), {
       rota: '/api/compras', chave: chave + '-salvar', aoDar: () => limparCampos(dia),
     }));
@@ -2585,7 +2636,7 @@ function revisoesDeCompra(c, loja, fazer, id) {
         el('div', { class: 'linha' }, el('strong', {}, (loja.get(r.loja) || nomeLoja(r.loja)) + ' · ' + (p.itens[0]?.nome || p.itens[0]?.oferta?.nome || 'Pedido') + (r.numero ? ' · nº ' + r.numero : '') + (r.em ? ' · ' + new Date(r.em).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '')), etiqueta(rotulos[r.situacao] || r.situacao, 'neutro')),
         el('div', { class: 'botoes' },
           r.rastreio ? linkExterno('https://rastreamento.correios.com.br/app/index.php?objetos=' + encodeURIComponent(r.rastreio), 'Rastrear nos Correios', 'bt') : null,
-          r.linkLoja ? linkExterno(r.linkLoja, 'Abrir pedidos na loja', 'bt') : null,
+          r.linkLoja ? linkExterno(r.linkLoja, 'Ver meus pedidos na ' + (loja.get(r.loja) || nomeLoja(r.loja)), 'bt') : null,
           ['anotado', 'recebido'].includes(r.situacao) ? fazer('Acompanhar devolução', 'pedidoDevolucao', corpo) : null,
           r.situacao === 'devolucao_pendente' ? fazer('Anotar reembolso', 'pedidoReembolso', corpo, { pergunta: 'Você confirmou o reembolso com a loja ou no extrato?' }) : null),
         r.entregaPrevista ? el('p', { class: 'suave' }, 'Entrega prevista: ' + r.entregaPrevista.split('-').reverse().join('/')) : null,
@@ -2595,8 +2646,10 @@ function revisoesDeCompra(c, loja, fazer, id) {
         cashbackPedidoP3(p,r),
         conciliarPedido(p, r, fazer));
     });
+    const numerosPedido = (p.registros || []).map((r) => r.numero).filter(Boolean);
     return el('article', { class: 'item' },
       el('div', { class: 'linha' }, el('strong', {}, tituloDaCompra(p, loja)), etiqueta(rotulos[p.situacao] || p.situacao, 'neutro')),
+      el('p', { class: 'suave' }, ['Origem: ' + (p.origem === 'gmail' ? 'e-mail de confirmação' : 'revisão/carrinho'), numerosPedido.length ? 'nº ' + numerosPedido.join(', ') : 'número do pedido não informado'].join(' · ')),
       p.origem === 'gmail' && !p.itens.length ? el('p', { class: 'suave' }, 'Veio do e-mail de confirmação da loja, que não traz os itens nem o valor. Para ver, abra o pedido na loja.') : null,
       (id ? el.bind(null, 'div', {}) : dobra.bind(null, 'revisao-' + p.id, 'Ver itens e etapas'))(
         lista(p.itens.map((i) => el('div', { class: 'item' },
@@ -2763,7 +2816,8 @@ function abaCarrinho(id) {
   const loja = new Map(c.capacidade.map((l) => [l.id, l.nome]));
   const fazer = (rotulo, acao, args = {}, opcoes = {}) => botao(rotulo, { acao, revisao: c.revisao, ...args }, { rota: '/api/compras', ...opcoes });
   if (id) return revisoesDeCompra(c, loja, fazer, id);
-  const nome = campo('carrinho-nome', 'input', { maxlength: 120, placeholder: 'Nome do produto' });
+  const nome = campo('carrinho-nome', 'input', { maxlength: 120, placeholder: 'Nome do produto', list: 'carrinho-produtos' });
+  const listaCatalogo = el('datalist', { id: 'carrinho-produtos' }, (c.catalogo || []).map((e) => el('option', { value: e.nome }, [e.marca, e.qtdPacote != null ? String(e.qtdPacote).replace('.', ',') + ' ' + (e.unPacote || 'un') : null].filter(Boolean).join(' · '))));
   const qtd = campo('carrinho-qtd', 'input', { type: 'number', min: 1, max: 99, step: 1, required: true });
   if (!rascunhos.has('carrinho-qtd')) qtd.value = '1';
   const un = campo('carrinho-un', 'select', { 'aria-label': 'Unidade escolhida' });
@@ -2776,7 +2830,7 @@ function abaCarrinho(id) {
     if (!rascunhos.has(chave)) numero.value = i.qtd;
     return el('article', { class: 'item' }, el('div', { class: 'linha' },
       el('strong', { class: 'nome' }, i.nome), el('strong', {}, i.previsto === null ? 'Preço a definir' : reais(i.previsto / 100))),
-      el('p', { class: 'suave' }, ['Quantidade a comprar: ' + i.qtd + ' × ' + i.nome + ' (' + (i.un || 'unidade') + ')',
+      el('p', { class: 'suave' }, [i.qtd == null ? 'Quantidade a comprar: quantidade a confirmar' : 'Quantidade a comprar: ' + i.qtd, ' × ' + i.nome + ' (' + (i.un || 'unidade') + ')',
         i.qtdPacote != null ? 'pacote do cadastro: ' + i.qtdPacote + ' ' + (i.unPacote || 'un') : null,
         i.conteudoTotal != null ? 'conteúdo total: ' + i.conteudoTotal + ' ' + (i.unPacote || 'un') : null].filter(Boolean).join(' · ')),
       el('p', { class: 'suave' }, i.oferta
@@ -2789,6 +2843,7 @@ function abaCarrinho(id) {
       el('div', { class: 'botoes' }, el('label', {}, 'Quantidade', numero),
         botao('Salvar quantidade', () => numero.reportValidity() ? { acao: 'quantidade', revisao: c.revisao, id: i.id, qtd: numero.value } : null,
           { chave: 'carrinho-salvar-' + i.id, rota: '/api/compras', aoDar: () => limparCampos(numero) }),
+        el('button', { type: 'button', class: 'bt', onclick: () => { rascunhos.set('compras-busca', i.nome); document.querySelector('[data-foco="compras-pesquisa"]')?.focus(); } }, 'Comparar lojas'),
         fazer('Tirar', 'remover', { id: i.id }, { pergunta: 'Tirar “' + i.nome + '” do carrinho?' })));
   });
   const q = campo('compras-pesquisa', 'input', { type: 'search', minlength: 2, maxlength: 120, required: true, 'aria-label': 'Produto para pesquisar' });
@@ -2825,9 +2880,9 @@ function abaCarrinho(id) {
               'O total final é o exibido no app da loja.'].filter(Boolean).join(' · '))),
         ),
       el('div', { class: 'botoes' }, fazer('Importar lista de reposição', 'importar'), atalho('casa/lista', 'Abrir reposição')),
-      el('p', { class: 'suave' }, 'Importar a reposição de novo não duplica itens; o que já está a caminho fica de fora.'),
-      dobra('carrinho-novo', 'Adicionar item', el('div', { class: 'campos' }, el('label', {}, 'Produto (se for do cadastro, a embalagem acompanha)', nome), el('label', {}, 'Quantidade', qtd), el('label', {}, 'Unidade', un)), adicionar),
-      itens.length ? lista(itens) : vazio('Nenhum item no carrinho de planejamento. Importe a lista de reposição ou adicione um produto para começar.'),
+      el('p', { class: 'suave' }, 'Importar a reposição de novo não duplica itens; o que já está a caminho fica de fora. Sem histórico de consumo, a quantidade fica a confirmar em vez de supor 1 pacote.'),
+      dobra('carrinho-novo', 'Adicionar item', el('div', { class: 'campos' }, el('label', {}, 'Produto (se for do cadastro, a embalagem acompanha)', nome), el('label', {}, 'Quantidade', qtd), el('label', {}, 'Unidade', un)), listaCatalogo, adicionar),
+      itens.length ? lista(itens) : null,
       c.grupos.length ? dobra('carrinho-subtotais', 'Valores por marketplace',
         lista(c.grupos.map((g) => valoresPorLoja(g, loja.get(g.loja), c.revisao)))) : null),
     compararPagamentoCarrinho(c),
@@ -2841,14 +2896,21 @@ function abaCarrinho(id) {
       const etapas = [...new Set(lojas.flatMap((l) => (l.matriz || []).map((m) => m.nome)))];
       const comuns = etapas.filter((nome) => lojas.every((l) => valorDe(l, nome) === valorDe(lojas[0], nome)));
       const diferentes = etapas.filter((nome) => !comuns.includes(nome));
+      const fazDe = (l) => (l.matriz || []).filter((m) => !/^(?:Você|No site|No app)/i.test(String(m.estado || '')));
+      const voceDe = (l) => (l.matriz || []).filter((m) => /^(?:Você|No site|No app)/i.test(String(m.estado || '')));
+      const listaCurta = (itens) => el('ul', { class: 'casa-fontes' }, itens.map((m) => el('li', {}, m.nome + ': ' + textoSimples(String(m.estado || '')))));
       return dobra('compras-capacidades', 'O que cada loja permite',
-        el('p', { class: 'suave' }, 'Regras comuns a todas as lojas e diferenças reais; o que depende de você ou do app fica escrito, sem prometer automação.'),
+        el('p', { class: 'suave' }, 'Regras comuns a todas as lojas e diferenças reais; o que depende de você ou do app fica escrito, sem prometer automação nem carrinho externo.'),
         lojas.some((l) => l.verificacao) ? lista(lojas.filter((l) => l.verificacao).map((l) => el('article', { class: 'item' },
           el('strong', {}, l.nome), el('p', { class: 'suave' }, 'Login na loja: ' + textoSimples(String(l.verificacao.estado || '').replaceAll('_', ' ')) + (l.verificacao.verificadoEm ? ' · conferido ' + quandoLeitura(l.verificacao.verificadoEm) : ''))))) : null,
         comuns.length ? el('p', { class: 'suave' }, 'Comum a todas: ' + comuns.map((nome) => nome + ': ' + valorDe(lojas[0], nome)).join(' · ')) : null,
-        diferentes.length ? el('div', { class: 'casa-matriz-rolagem' }, el('table', { class: 'casa-matriz' },
-          el('thead', {}, el('tr', {}, el('th', {}, 'Regra'), ...lojas.map((l) => el('th', {}, l.nome)))),
-          el('tbody', {}, diferentes.map((nome) => el('tr', {}, el('th', { scope: 'row' }, nome), ...lojas.map((l) => el('td', {}, valorDe(l, nome)))))))) : null);
+        el('div', { class: 'casa-matriz-rolagem' }, el('div', { class: 'casa-matriz casa-capacidades' },
+          el('p', { class: 'suave' }, 'Regra de cada loja: duas listas curtas, o que a Ponte faz e o que você faz no aplicativo.'),
+          lojas.map((l) => el('article', { class: 'item casa-capacidade-loja' },
+            el('strong', {}, l.nome),
+            el('div', { class: 'casa-capacidade-listas' },
+              el('div', {}, el('h4', {}, 'A Ponte faz'), listaCurta(fazDe(l))),
+              el('div', {}, el('h4', {}, 'Você faz no aplicativo'), listaCurta(voceDe(l)))))))));
     })(),
     secao('pesquisar-lojas', 'Comparar lojas',
       el('p', { class: 'suave' }, 'A mesma busca e a mesma medida para as três lojas; cada loja mostra seu estado (compatível, sem resultado, falhou ou pendente), preço, unidade, tamanho, link e data.'),

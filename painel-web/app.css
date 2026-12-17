@@ -1083,3 +1083,12 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 @media (prefers-reduced-motion: reduce) {
   #conteudo[data-aba="casa"] * { scroll-behavior: auto !important; }
 }
+
+/* UX42: detalhes por tarefa — cartões de acompanhamento, capacidades e listas curtas. */
+.grade-precos { align-items: stretch; }
+.cartao-preco { display: flex; flex-direction: column; }
+.cartao-preco .rodape-preco { margin-top: auto; }
+.casa-capacidade-listas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; margin-top: 8px; }
+.casa-capacidade-listas h4 { margin: 0 0 4px; font-size: .86rem; }
+.casa-capacidade-listas .casa-fontes { margin: 0; padding-left: 1.1em; font-size: .82rem; }
+@media (max-width: 430px) { .casa-capacidade-listas { grid-template-columns: minmax(0, 1fr); } }
