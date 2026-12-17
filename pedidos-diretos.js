@@ -255,6 +255,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
           throw e;
         } finally {salvar();}
       };
+      if (responder && typeof responder.enquete === 'function') responderMedido.enquete = (titulo, opcoes) => responder.enquete(titulo, opcoes);
       let avisoEmCurso;
       const j = { item, executar, ok, falha, controle: new AbortController(), cancelavel, avisar: responderMedido,
         responder: async texto => {
@@ -264,6 +265,7 @@ function criarPedidosDiretos({ estado, salvarEstado = () => {}, log = () => {}, 
           return responderMedido(texto);
         },
       };
+      if (responderMedido.enquete) j.responder.enquete = (titulo, opcoes) => responderMedido.enquete(titulo, opcoes);
       j.timer = setTimeout(() => {
         if (!['fila', 'rodando'].includes(item.situacao) || item.cancelamentoPendente) return;
         // R33: um só aviso por pedido, e nenhum se algo já foi dito ao dono. O número fica para

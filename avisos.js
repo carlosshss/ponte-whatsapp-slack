@@ -162,6 +162,11 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
           await motorAtual.enviarDocumento(jid, arquivo, legenda, m.key, podeResponder);
           return true;
         };
+        responderDireto.enquete = async (titulo, opcoes) => {
+          if (!podeResponder()) return null;
+          const r = await motorAtual.enviarEnquete(jid, String(titulo || '').slice(0, 250), (opcoes || []).map(String), { resposta: true });
+          return (r && ((r.key && r.key.id) || r.id)) || null;
+        };
         try { await entregarResposta(await aoReceber(msg, responderDireto), responderDireto); }
         catch (e) { log(`! avisos: ${e.message}`); try { await responderDireto(`⚠️ Não consegui confirmar o resultado (${motivoAviso(e)}). Confira o status antes de repetir o pedido.`); } catch { /* ignora */ } }
       },
@@ -229,6 +234,12 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
           if (arquivo.mimetype) media.mimetype = arquivo.mimetype;
           await clienteAtual.sendMessage(jid, media, { caption: legenda, sendMediaAsDocument: true });
           return true;
+        };
+        responderDireto.enquete = async (titulo, opcoes) => {
+          if (!podeResponder()) return null;
+          const { Poll } = require('whatsapp-web.js');
+          const r = await clienteAtual.sendMessage(jid, new Poll(String(titulo || '').slice(0, 250), (opcoes || []).map(String), { allowMultipleAnswers: false }));
+          return (r && r.id && (r.id._serialized || r.id.id)) || null;
         };
         await entregarResposta(await aoReceber(msg, responderDireto), responderDireto);
       } catch (e) {

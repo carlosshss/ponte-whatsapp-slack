@@ -6515,6 +6515,76 @@ test('P0 W06/W07: documento do cofre exige autorização e nunca desvia ao grupo
   } finally { definirRemoto(null); }
 });
 
+test('P0 W06: autorização vinculada à enquete só vale na origem e uma vez', () => {
+  const { criarAutorizacoesDiretas } = require('./autorizacoes-diretas');
+  const estado = {}; let agora = 1000;
+  const a = criarAutorizacoesDiretas({ estado, agora: () => agora, ttl: 100, salvarEstado: () => true });
+  const p = a.solicitar('avisos:a', { acao: 'apagar' }, { descricao: 'Apagar fictício', revisao: 'r' });
+  assert.equal(a.vincularEnquete('avisos:b', p.codigo, 'true_1_ENQ'), false);
+  assert.equal(a.vincularEnquete('avisos:a', p.codigo, 'true_1_ENQ'), true);
+  assert.equal(a.porEnquete('avisos:b', 'ENQ'), null);
+  assert.equal(a.porEnquete('avisos:a', 'ENQ').p.codigo, p.codigo);
+  assert.equal(a.porEnquete('avisos:a', 'true_1_ENQ').estado, 'pendente');
+  assert.equal(a.consumir('avisos:a', p.codigo).codigo, p.codigo);
+  assert.equal(a.porEnquete('avisos:a', 'ENQ').estado, 'encerrada');
+  const q = a.solicitar('avisos:a', { acao: 'apagar' }, { descricao: 'Outra', revisao: 'r2' });
+  a.vincularEnquete('avisos:a', q.codigo, 'true_1_ENQ2');
+  agora += 101;
+  assert.equal(a.porEnquete('avisos:a', 'ENQ2').estado, 'encerrada');
+});
+
+test('P0 W06: confirmação sensível sai como enquete e o toque confirma ou cancela', async () => {
+  const { criarAgente } = require('./agente');
+  const { definirRemoto } = require('./rascunho');
+  const arquivo = { nome: 'ficticio.pdf', caminho: '/ficticio.pdf', mimetype: 'application/pdf' };
+  const enviados = [], textos = [], enquetes = [], estado = {};
+  const origem = 'avisos:dono-teste';
+  const resumo = { id: '1', tipo: 'documento', titulo: 'arquivo fictício', criado: '2026-12-14', arquivos: 1 };
+  const agente = criarAgente({ cfg: {}, estado, salvarEstado() {}, log() {},
+    cofre: { resumo: () => [resumo], pegar: () => ({ id: '1', titulo: resumo.titulo, conteudo: '', arquivos: [arquivo] }) },
+    wa: { sendMessage: async () => { throw new Error('não deve sair no grupo'); } } });
+  definirRemoto(async () => JSON.stringify({ acoes: [{ acao: 'entregar', itens: ['1'] }] }));
+  const responder = async texto => { textos.push(texto); return true; };
+  responder.enquete = async (titulo, opcoes) => { enquetes.push({ titulo, opcoes }); return 'true_1_ENQ' + enquetes.length; };
+  const enviarArquivo = async f => { enviados.push(f); return true; };
+  try {
+    await agente.pedidoLivre('mande o documento 1', responder, origem, enviarArquivo, origem);
+    assert.equal(enviados.length, 0);
+    assert.equal(enquetes.length, 1);
+    assert.match(enquetes[0].titulo, /documento|arquivo fictício/i);
+    assert.deepEqual(enquetes[0].opcoes, ['✅ Confirmar', '❌ Cancelar']);
+    assert.ok(!textos.some(t => /confirmar operação/.test(t)), 'não pede código quando a enquete saiu');
+    assert.equal(agente.confirmacaoPorVoto('✅ Confirmar', 'true_1_ENQ1', 'avisos:outro', responder, () => true), undefined);
+    assert.match(agente.confirmacaoPorVoto('❌ Cancelar', 'ENQ1', origem, responder, () => true), /cancelada/i);
+    assert.match(agente.confirmacaoPorVoto('✅ Confirmar', 'true_1_ENQ1', origem, responder, () => true), /inválida|vencida|utilizada/i);
+    assert.deepEqual(enviados, []);
+
+    await agente.pedidoLivre('mande o documento 1', responder, origem, enviarArquivo, origem);
+    assert.equal(enquetes.length, 2);
+    assert.equal(agente.confirmacaoPorVoto('✅ Confirmar', 'true_1_ENQ2', origem, responder, () => true, { enviarArquivo }), true);
+    for (let i = 0; i < 100 && !enviados.length; i++) await new Promise(setImmediate);
+    assert.deepEqual(enviados, [arquivo]);
+    assert.match(agente.confirmacaoPorVoto('✅ Confirmar', 'true_1_ENQ2', origem, responder, () => true, { enviarArquivo }), /inválida|vencida|utilizada/i);
+    assert.equal(enviados.length, 1);
+  } finally { definirRemoto(null); }
+});
+
+test('P0 W06: agendamento de mensagem também confirma por enquete', async () => {
+  const { criarCompromissos } = require('./compromissos');
+  const agora = new Date(2026, 11, 17, 10, 0, 0).getTime();
+  const estado = {}, enquetes = [];
+  const c = criarCompromissos({ cfg: {}, estado, salvarEstado() {}, enviar: async () => {}, enviarContato: async () => {},
+    resolverAgendamento: (p) => p === 'loja' ? '5511999999999' : null, agora: () => agora });
+  const responder = async () => true;
+  responder.enquete = async (titulo, opcoes) => { enquetes.push({ titulo, opcoes }); return 'true_1_AG1'; };
+  assert.equal(await c.agendamento('agendar loja 18/12 15:00 Olá, tudo bem?', 'avisos:abc', responder), true);
+  assert.equal(enquetes.length, 1);
+  assert.deepEqual(enquetes[0].opcoes, ['✅ Confirmar', '❌ Cancelar']);
+  assert.match(enquetes[0].titulo, /Agendar para loja/);
+  assert.match(c.votarConfirmacaoAgendamento('✅ Confirmar', 'AG1', 'avisos:abc'), /Mensagem agendada/);
+  assert.match(c.votarConfirmacaoAgendamento('✅ Confirmar', 'true_1_AG1', 'avisos:abc'), /vencida|utilizada/);
+});
+
 test('P0 W06: investigação direta sem entrega por origem não é iniciada no grupo', async () => {
   const { criarAgente } = require('./agente');
   const { definirRemoto } = require('./rascunho');

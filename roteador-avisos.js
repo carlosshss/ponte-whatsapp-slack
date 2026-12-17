@@ -186,11 +186,13 @@ const EXECUTORES = {
   'menu-ia': async (msg, c) => c.anotar(await c.sondas.menuTexto(c.texto)),
   'audio-tarefa': async (msg, c) => c.deps.interpretarAudioNaTarefa(c.texto, c.deps.responderDireto, msg.tarefaAudio, !c.operacoesAtivas),
   'ia-primeiro': async (msg, c) => {
-    c.deps.pedidoLivre(c.texto, async (t, opcoes) => {
+    const responder = async (t, opcoes) => {
       const entregue = await c.deps.responderDireto(c.anotar(t), opcoes);
       if (!entregue) c.deps.log('! avisos: resposta direta não confirmada; não mudei de canal');
       return entregue;
-    }, c.deps.responderDireto.origemPesquisa, c.deps.responderDireto.arquivo, c.deps.responderDireto.origemPesquisa, c.deps.responderDireto.autorizado, null, c.id).catch(async () => {
+    };
+    if (typeof c.deps.responderDireto.enquete === 'function') responder.enquete = c.deps.responderDireto.enquete;
+    c.deps.pedidoLivre(c.texto, responder, c.deps.responderDireto.origemPesquisa, c.deps.responderDireto.arquivo, c.deps.responderDireto.origemPesquisa, c.deps.responderDireto.autorizado, null, c.id).catch(async () => {
       c.deps.log('! avisos: falha no pedido livre');
       await c.deps.responderDireto('⚠️ Não consegui concluir seu pedido. Confira o status antes de repetir, para evitar ações duplicadas.').catch(() => {});
     });
@@ -217,11 +219,13 @@ const EXECUTORES = {
   'balcao-ia': async (msg, c) => {
     // Resposta solicitada não é notificação: não entra no lote do minuto, não depende da
     // preferência "resumos" e nunca é desviada ao grupo.
-    c.deps.pedidoLivre(c.texto, async (t, opcoes) => {
+    const responder = async (t, opcoes) => {
       const entregue = await c.deps.responderDireto(c.anotar(t), opcoes);
       if (!entregue) c.deps.log('! avisos: resposta direta não confirmada; não mudei de canal');
       return entregue;
-    }, c.deps.responderDireto.origemPesquisa, c.deps.responderDireto.arquivo, c.deps.responderDireto.origemPesquisa, c.deps.responderDireto.autorizado, null, c.id).catch(async () => {
+    };
+    if (typeof c.deps.responderDireto.enquete === 'function') responder.enquete = c.deps.responderDireto.enquete;
+    c.deps.pedidoLivre(c.texto, responder, c.deps.responderDireto.origemPesquisa, c.deps.responderDireto.arquivo, c.deps.responderDireto.origemPesquisa, c.deps.responderDireto.autorizado, null, c.id).catch(async () => {
       c.deps.log('! avisos: falha no pedido livre');
       await c.deps.responderDireto('⚠️ Não consegui concluir seu pedido. Confira o status antes de repetir, para evitar ações duplicadas.').catch(() => {});
     });

@@ -4,6 +4,20 @@ const { randomBytes, randomUUID } = require('node:crypto');
 const { normalizarOpcao } = require('./util');
 const { cifrar, decifrar } = require('./cripto');
 
+function chavesDeEnquete(valor) {
+  const s = String(valor || '').trim();
+  if (!s) return [];
+  const chaves = new Set([s]);
+  const partes = s.split('_');
+  if (partes.length >= 3 && partes[2]) chaves.add(partes[2]);
+  return [...chaves];
+}
+
+function mesmaEnquete(a, b) {
+  const cb = new Set(chavesDeEnquete(b));
+  return chavesDeEnquete(a).some((x) => cb.has(x));
+}
+
 function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 20, estado = null, salvarEstado = () => {}, campo = 'autorizacoesDiretasCifradas' } = {}) {
   const senha = () => estado && process.env.PONTE_SENHA;
   let fila = new Map();
@@ -28,10 +42,11 @@ function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 
     const eventos = estado.historicoAutorizacoes || [];
     const anterior = eventos.find((i) => i.id === p.id);
     const registro = {
-      id: p.id, canal: p.origem.startsWith('meu:') ? 'grupo Meu' : 'WhatsApp privado',
+      id: p.id, origem: p.origem, canal: p.origem.startsWith('meu:') ? 'grupo Meu' : 'WhatsApp privado',
       tipo: p.acao.acao || p.acao.tipo,
       ...(pedidoValido(p.pedido) ? { pedido: p.pedido } : {}),
       ...(pedidoValido(p.confirmacao) ? { confirmacao: p.confirmacao } : {}),
+      ...(p.enquete ? { enquete: p.enquete, campo } : {}),
       em: anterior?.em || agora(), ate: p.ate, atualizada: agora(), situacao,
     };
     const atualizados = [...eventos.filter((i) => i.id !== p.id), registro];
@@ -89,6 +104,30 @@ function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 
     return { codigo, ate: p.ate };
   }
 
+  function vincularEnquete(origem, codigo, enquete) {
+    limpar();
+    const p = fila.get(codigo);
+    if (!p || p.origem !== origem) return false;
+    const id = String(enquete || '').trim();
+    if (!id) return false;
+    if (p.enquete === id) return true;
+    const proxima = new Map(fila);
+    const atualizado = { ...p, enquete: id };
+    proxima.set(codigo, atualizado);
+    trocar(proxima, atualizado, 'pendente');
+    return true;
+  }
+
+  function porEnquete(origem, enquete) {
+    if (bloqueada) return null;
+    try { limpar(); } catch { /* confere o que ainda está na memória */ }
+    const p = [...fila.values()].find((x) => x.origem === origem && mesmaEnquete(x.enquete, enquete));
+    if (p) return { estado: 'pendente', p };
+    const historico = Array.isArray(estado?.historicoAutorizacoes) ? estado.historicoAutorizacoes : [];
+    if (historico.some((i) => i && i.campo === campo && i.origem === origem && i.enquete && mesmaEnquete(i.enquete, enquete))) return { estado: 'encerrada' };
+    return null;
+  }
+
   function consumir(origem, codigo, situacao = 'consumida', confirmacao = null) {
     limpar();
     const p = fila.get(codigo);
@@ -129,7 +168,7 @@ function criarAutorizacoesDiretas({ agora = Date.now, ttl = 5 * 60000, limite = 
       }
     } catch { bloqueada=true; }
   }
-  return { solicitar, consumir, cancelar, concluir, lista, interpretar };
+  return { solicitar, vincularEnquete, porEnquete, consumir, cancelar, concluir, lista, interpretar };
 }
 
 module.exports = { criarAutorizacoesDiretas };

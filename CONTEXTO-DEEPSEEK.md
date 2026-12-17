@@ -688,3 +688,12 @@ Pedido do dono: ler todas as promoções que não são dos jornais, ler a aba Jo
 - **Só os três marketplace**: o painel **Comparar lojas** sempre usa `/api/compras/pesquisa` (apps) no modo sem site; não mostra mais links de site/Google Shopping; `capacidades()` não lista Google no modo apps; `compras.buscar` não devolve links externos. No agente, pergunta com "?" não manda mais preço para a internet (`pesquisaDeProduto`) e o prompt de busca na web não pede preço.
 - **Tela**: testado com a tela apagada: `am start` não acorda o aparelho e o `uiautomator` só devolve a tela de bloqueio/notificações; portanto continua acendendo no brilho mínimo e apagando no fim. Não há tela virtual neste Android 15.
 - Testes: `teste-apps-lojas.js` cobre abas, Jornal/encarte e ordenação; `teste-apps-sem-site.js` cobre preço sem internet; `teste-casa-textos.js` cobre painel sem links de site.
+
+## 33. 17/12/2026 — confirmações de toque (enquete) em vez de código digitado
+
+Pedido do dono: as confirmações precisam permitir reagir sem digitar o código.
+
+- **`agente.js`**: `pedirConfirmacaoAcao` manda uma enquete no mesmo canal (`✅ Confirmar` / `❌ Cancelar`) quando o responder oferece `.enquete`. O id da enquete fica ligado à autorização (`autorizacoes-diretas.vincularEnquete`); o voto passa por `confirmacaoPorVoto` e segue o mesmo consumo único, revalidação do registro e prazo de 5 min. Sem enquete disponível, cai no texto com *confirmar operação CÓDIGO*.
+- **`avisos.js` / `pedidos-diretos.js` / `ponte.js` / `roteador-avisos.js`**: o responder do número de avisos ganhou `.enquete` (Baileys e WhatsApp Web) e a propriedade atravessa os wrappers até o pedido; o voto é tratado em `aoVotar` antes do Claude. Um toque de origem diferente não encontra a autorização.
+- **`compromissos.js`**: `agendamento` também manda enquete (*Confirmar* / *Cancelar*) e `votarConfirmacaoAgendamento` resolve o toque, mantendo o comando digitado como reserva.
+- **Testes**: `teste.js` ganhou casos de vínculo da enquete à origem, confirmação/cancelamento por voto e agendamento por enquete; suíte em `TZ=America/Sao_Paulo` verde (2 falhas antigas de fuso horário sem o TZ).
