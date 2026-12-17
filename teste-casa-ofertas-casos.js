@@ -85,7 +85,8 @@ test('Casa G3: oferta vira alerta só para o item da lista que ela serve', () =>
   const estoque = [{ nome: 'toalha umedecida', estado: 'acabou' }, { nome: 'suco em pó', estado: 'acabou' }, { nome: 'frango', estado: 'acabou' }];
   const { ofertas } = ofertasParaCasa(estado, estoque);
   const toalha = ofertas.find((o) => /Toalha/.test(o.produto));
-  assert.deepEqual(toalha.itens, ['toalha umedecida']);
+  assert.deepEqual(toalha.itens, [], 'kit sem quantidade desejada não confirma reposição');
+  assert.ok(toalha.alternativasConferir.some((x) => x.nome === 'toalha umedecida'));
   const suco = ofertas.find((o) => /Suco de uva/.test(o.produto));
   assert.deepEqual(suco.itens, [], 'suco de uva não serve o item suco em pó');
   const risoto = ofertas.find((o) => /Risoto/.test(o.produto));

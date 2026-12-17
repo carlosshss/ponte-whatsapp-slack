@@ -480,7 +480,10 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
     const alternativas = valido && Array.isArray(r.atual.alternativas) ? r.atual.alternativas.map((a) => {
       const est = A.motivoEstruturado(i, a.produto);
       if (est && !['medida_diferente', 'medida_base_diferente', 'kit_diferente', 'medida_cadastro_indefinida', 'medida_anuncio_ausente'].includes(est.tipo)) return null;
-      return { ...a, estadoAlternativa: est ? 'conferir_tamanho' : (a.estadoAlternativa === 'ok' ? 'ok' : 'ok'), ...(est ? { motivo: est.texto } : {}) };
+      const dataOk = Number.isFinite(a.em) && a.em > 0 && a.em <= agora() + 5 * 60000 && agora() - a.em <= JANELA_ATUAL_MS;
+      const estadoAlternativa = est ? 'conferir_tamanho' : a.kit || require('./medida-preco').lerMedida(a.produto).kit ? 'conferir_kit'
+        : !dataOk ? 'leitura_nao_confirmada' : 'ok';
+      return { ...a, estadoAlternativa, ...(est ? { motivo: est.texto } : !dataOk ? { motivo: 'Leitura sem data válida ou anterior' } : {}) };
     }).filter(Boolean) : [];
     const semRes = r.motivoSemOferta === 'sem_resultado_adequado';
     const situacao = st.estado === 'incompativel' ? `Produto incompatível: ${st.motivo}.`

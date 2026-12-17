@@ -105,3 +105,15 @@ test('UX40: tela separa gasto doméstico, compromisso comprovado, a classificar 
   for (const texto of ['Gasto doméstico identificado', 'Compromissos comprovados', 'A classificar (fora do total)', 'Total conhecido da Casa', 'Pago ou registrado',
     'categoria bancária', 'classificação doméstica', 'filtravel(\'orc-outros\'', 'nenhum lançamento é reclassificado automaticamente']) assert.ok(orc.includes(texto), texto);
 });
+
+test('UX46: saúde genérica não vira higiene da casa nem some do diagnóstico', () => {
+  const r = O.doPainel({ extras: { gastos: [
+    { id: 1, dia: '2026-12-01', valor: 100, cat: 'Saúde', estab: 'Farmácia' },
+    { id: 2, dia: '2026-12-02', valor: 20, cat: 'higiene', estab: 'Mercado' },
+  ] } }, '2026-12', agora);
+  assert.equal(r.linhas.find((l) => l.categoria === 'higiene').realizado, 20);
+  assert.equal(r.total.realizado, 20);
+  assert.equal(r.aClassificar.quantidade, 1);
+  assert.equal(r.aClassificar.total, 100);
+  assert.equal(O.escopoDoGasto({ cat: 'saude', area: 'casa' }).cat, 'outros');
+});

@@ -76,8 +76,8 @@ const medida = (s) => {
 };
 const encaixaOferta = (produto, item) => {
   if (item && typeof item === 'object') {
-    if (item.marca && !require('./apps-casa').marcaConfere(item.marca, produto)) return false;
-    if (require('./apps-casa').motivoIncompativel(item, produto)) return false;
+    // Consulta textual histórica mantém busca ampla; item cadastrado exige o mesmo veredito da lista.
+    return classificarOferta(produto, item).grau === 'mesma_embalagem';
   }
   const nomeItem = item && typeof item === 'object' ? item.nome : item;
   // Equivalência pela chave canônica do projeto (util): "leite integral" casa com "Leite Integral",
@@ -122,7 +122,7 @@ function classificarOferta(produto, item) {
   if (a.base && b.base) {
     if (a.base !== b.base) return { grau: 'conferir', motivo: 'bases de medida diferentes' };
     const qa = a.kit && a.pacote > 1 ? a.qtd / a.pacote : a.qtd, qb = b.kit && b.pacote > 1 ? b.qtd / b.pacote : b.qtd;
-    const mesmaEmbalagem = qa >= qb * 0.85 && qa <= qb * 1.15 && (Number(a.pacote) || 1) === (Number(b.pacote) || 1) && !!a.kit === !!b.kit;
+    const mesmaEmbalagem = Math.abs(qa - qb) < 0.001 && (Number(a.pacote) || 1) === (Number(b.pacote) || 1) && !!a.kit === !!b.kit;
     return mesmaEmbalagem ? { grau: 'mesma_embalagem', base: a.base } : { grau: 'mesma_base', base: a.base, unidade: a.base === 'g' ? 'kg' : 'litro' };
   }
   if ((a.base && !b.base) || (!a.base && b.base)) {
@@ -131,6 +131,7 @@ function classificarOferta(produto, item) {
   if ((a.pacote > 1 || b.pacote > 1) && Number(a.pacote) !== Number(b.pacote)) {
     return { grau: 'conferir', motivo: !(a.pacote > 1) && b.pacote > 1 ? 'Tamanho desejado não definido no cadastro' : (a.pacote > 1 && !(b.pacote > 1) ? 'Medida do anúncio não informada' : 'quantidade de embalagens diferente') };
   }
+  if (a.pacote > 1 && a.pacote === b.pacote && !!a.kit === !!b.kit) return { grau: 'mesma_embalagem', base: 'un' };
   return { grau: 'conferir', motivo: 'medida não informada nos dois lados' };
 }
 
@@ -207,7 +208,7 @@ function ofertasParaCasa(estado, estoque = [], agora = Date.now()) {
     const medInfo = require('./medida-preco').lerMedida(o.produto);
     const usual = medianaDe(o.produto);
     const detalhes = baixos.map((e) => ({ nome: e.nome, ...classificarOferta(o.produto, e) })).filter((x) => x.grau !== 'incompativel');
-    const exatos = baixos.filter((e) => encaixaOferta(o.produto, e)).map((e) => ({ nome: e.nome }));
+    const exatos = detalhes.filter((x) => x.grau === 'mesma_embalagem');
     const ref = require('./medida-preco').textoDaMedida(o.preco, medInfo);
     // Produto vendido por peso/volume de 1 kg/L: não repetir o mesmo R$ duas vezes no cartão.
     const refFinal = medInfo.base && medInfo.qtd === 1000 && !medInfo.kit && !(medInfo.pacote > 1) ? '' : ref;
@@ -219,7 +220,7 @@ function ofertasParaCasa(estado, estoque = [], agora = Date.now()) {
   const fontes = new Map();
   for (const g of Object.values(O.somenteApps ? {} : O.grupos || {})) if (g?.loja) fontes.set(g.loja, Math.max(fontes.get(g.loja) || 0, Number(g.ultimo) || 0));
   for (const o of ofertas) fontes.set(o.loja, Math.max(fontes.get(o.loja) || 0, o.quando));
-  return { ofertas: ofertas.slice(0, 120), fontes: [...fontes].map(([loja, ultima]) => ({ loja, ultima })), ultimaLeitura: O.ultimaLeitura || 0 };
+  return { ofertas, fontes: [...fontes].map(([loja, ultima]) => ({ loja, ultima })), ultimaLeitura: O.ultimaLeitura || 0 };
 }
 
 /** Linhas com preço viram ofertas: "Leite 1L R$ 4,99", "DE R$ 8,99 POR R$ 5,49", "Arroz 5kg 24,90". */

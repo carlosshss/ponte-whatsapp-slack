@@ -9,7 +9,8 @@ const CATEGORIAS = ['alimentacao', 'higiene', 'limpeza', 'pet', 'manutencao', 'u
 const CAT_MAPA = {
   alimentacao: 'alimentacao', alimentação: 'alimentacao', mercado: 'alimentacao', supermercado: 'alimentacao',
   feira: 'alimentacao', padaria: 'alimentacao', acougue: 'alimentacao', hortifruti: 'alimentacao',
-  higiene: 'higiene', saude: 'higiene', saúde: 'higiene',
+  higiene: 'higiene',
+  // Saúde não prova despesa doméstica nem higiene; sem vínculo explícito fica a classificar.
   limpeza: 'limpeza', pet: 'pet', gatos: 'pet', racao: 'pet', ração: 'pet', petshop: 'pet',
   manutencao: 'manutencao', manutenção: 'manutencao', construcao: 'manutencao', construção: 'manutencao',
   material: 'manutencao', reforma: 'manutencao', ferragem: 'manutencao',
