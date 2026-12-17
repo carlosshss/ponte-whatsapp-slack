@@ -1,0 +1,56 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[75,64][129,115]" />
+<node text="CATARINÃO SUPERMERCADO CENTRO" resource-id="selecao-empresa-nome" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[157,64][905,115]" />
+<node text="" resource-id="selecao-empresa-icone" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[953,64][1004,115]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[101,270][174,357]" />
+<node text="Olá Cliente!" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[233,289][447,337]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[92,461][151,520]" />
+<node text="Acesso rápido" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[199,461][514,520]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[115,646][188,720]" />
+<node text="Promoções" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[61,779][244,824]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[376,652][433,711]" />
+<node text="NOVO" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[365,593][492,655]" />
+<node text="Extrato compras" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[334,779][475,866]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[618,646][697,720]" />
+<node text="Identificação no caixa" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[554,779][762,866]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[871,652][950,711]" />
+<node text="7" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[959,593][1023,655]" />
+<node text="Encartes" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[838,779][984,824]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Cupom desconto" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Raspadinhas" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[81,992][163,1054]" />
+<node text="Encartes" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[199,995][396,1054]" />
+<node text="7f8f5481168a7879ab2d944c91cc1e0c-mini" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[64,1144][509,1850]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[230,1746][289,1808]" />
+<node text="2 páginas" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[286,1755][469,1800]" />
+<node text="MESA VERDE" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[163,1901][421,1954]" />
+<node text="kK1alfnVKe5TFkA07g5uOuGnFYDw" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[568,1144][1012,1850]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[883,1718][1001,1836]" />
+<node text="PROMOÇÃO AURORA" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[587,1901][1004,1954]" />
+<node text="Xnmu6Nrhpm" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[1071,1144][1080,1850]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="2 páginas" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="FESTIVAL IMPORTADOS" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="TABLÓIDE" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="PROMOÇÃO SEARA" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="PROMOÇÃO HEINEKEN" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="PROMOÇÃO PAMPLONA" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="logo_interna_1" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[399,101][680,205]" />
+<node text="" resource-id="inicio-abrir-notificacoes" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[936,95][1015,210]" />
+<node text=" Início" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="true" bounds="[0,2061][360,2266]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[143,2100][216,2162]" />
+<node text="Início" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[123,2185][236,2238]" />
+<node text=" Opções" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="true" bounds="[360,2061][720,2266]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[503,2112][576,2151]" />
+<node text="Opções" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[464,2185][615,2238]" />
+<node text=" Minha conta" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="true" bounds="[720,2061][1080,2266]" />
+<node text="" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[863,2095][936,2168]" />
+<node text="Minha conta" resource-id="" package="br.com.sysmo.b2c.nardelli" content-desc="" clickable="false" bounds="[776,2185][1023,2238]" />
+</hierarchy>

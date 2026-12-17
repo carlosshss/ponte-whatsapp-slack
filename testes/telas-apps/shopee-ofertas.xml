@@ -1,0 +1,69 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+<node text="" resource-id="buttonActionBarIcon" package="com.shopee.br" content-desc="" clickable="true" bounds="[11,99][124,212]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[135,104][923,205]" />
+<node text="" resource-id="buttonActionBarIcon" package="com.shopee.br" content-desc="" clickable="true" bounds="[956,99][1069,212]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[0,587][1080,803]" />
+<node text="TERMINA EM" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[554,836][757,876]" />
+<node text="0" resource-id="com.shopee.br:id/ten_digits_top" package="com.shopee.br" content-desc="" clickable="false" bounds="[807,833][826,879]" />
+<node text="7" resource-id="com.shopee.br:id/single_digits_top" package="com.shopee.br" content-desc="" clickable="false" bounds="[826,833][845,879]" />
+<node text=":" resource-id="com.shopee.br:id/suffix_text" package="com.shopee.br" content-desc="" clickable="false" bounds="[867,833][876,880]" />
+<node text="4" resource-id="com.shopee.br:id/ten_digits_top" package="com.shopee.br" content-desc="" clickable="false" bounds="[898,833][917,879]" />
+<node text="2" resource-id="com.shopee.br:id/single_digits_top" package="com.shopee.br" content-desc="" clickable="false" bounds="[917,833][936,879]" />
+<node text=":" resource-id="com.shopee.br:id/suffix_text" package="com.shopee.br" content-desc="" clickable="false" bounds="[958,833][967,880]" />
+<node text="3" resource-id="com.shopee.br:id/ten_digits_top" package="com.shopee.br" content-desc="" clickable="false" bounds="[989,833][1008,879]" />
+<node text="4" resource-id="com.shopee.br:id/single_digits_bottom" package="com.shopee.br" content-desc="" clickable="false" bounds="[1008,833][1027,879]" />
+<node text="3" resource-id="com.shopee.br:id/single_digits_top" package="com.shopee.br" content-desc="" clickable="false" bounds="[1008,833][1027,879]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[0,910][1080,1309]" />
+<node text="0 Escova Elétrica a Vapor 3 em 1 para Cabelo com Nano Névoa, Luz Vermelha e Função Desembaraçante para Cuidados Capilares" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[417,938][1047,1078]" />
+<node text="R$ 69,99" resource-id="labelOriginalPrice" package="com.shopee.br" content-desc="" clickable="false" bounds="[417,1123][548,1163]" />
+<node text="-51%" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[611,1123][686,1163]" />
+<node text="R$" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[417,1182][457,1222]" />
+<node text=" " resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[457,1182][465,1222]" />
+<node text="34,59" resource-id="labelActualPrice" package="com.shopee.br" content-desc="" clickable="false" bounds="[465,1163][592,1222]" />
+<node text="55 VENDIDOS" resource-id="labelSoldOutCountBar" package="com.shopee.br" content-desc="" clickable="false" bounds="[522,1245][702,1279]" />
+<node text="" resource-id="buttonBuyNow" package="com.shopee.br" content-desc="" clickable="true" bounds="[818,1177][1047,1278]" />
+<node text="Comprar" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[855,1205][1011,1250]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[0,1310][1080,1709]" />
+<node text="0Escova de Limpeza 9 Em 1 Recarregavél Elétrica Giratória Com Cabo Alongador" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[417,1338][1047,1478]" />
+<node text="R$ 100,00" resource-id="labelOriginalPrice" package="com.shopee.br" content-desc="" clickable="false" bounds="[417,1523][567,1563]" />
+<node text="-30%" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[630,1523][705,1562]" />
+<node text="R$" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[417,1582][457,1622]" />
+<node text=" " resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[457,1582][465,1622]" />
+<node text="69,99" resource-id="labelActualPrice" package="com.shopee.br" content-desc="" clickable="false" bounds="[465,1563][592,1622]" />
+<node text="36 VENDIDOS" resource-id="labelSoldOutCountBar" package="com.shopee.br" content-desc="" clickable="false" bounds="[522,1645][702,1679]" />
+<node text="" resource-id="buttonBuyNow" package="com.shopee.br" content-desc="" clickable="true" bounds="[818,1577][1047,1679]" />
+<node text="Comprar" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[855,1605][1011,1650]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[0,1709][1080,2109]" />
+<node text="0 Panela De Arroz Elétrica Multi-Camadas/De Dupla Camada Dormitório Doméstico Funções 1.8L" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[417,1737][1047,1877]" />
+<node text="R$ 94,90" resource-id="labelOriginalPrice" package="com.shopee.br" content-desc="" clickable="false" bounds="[417,1922][548,1962]" />
+<node text="-31%" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[611,1922][686,1961]" />
+<node text="R$" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[417,1981][457,2021]" />
+<node text=" " resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[457,1981][465,2021]" />
+<node text="65,88" resource-id="labelActualPrice" package="com.shopee.br" content-desc="" clickable="false" bounds="[465,1962][592,2021]" />
+<node text="40 VENDIDOS" resource-id="labelSoldOutCountBar" package="com.shopee.br" content-desc="" clickable="false" bounds="[522,2044][702,2078]" />
+<node text="" resource-id="buttonBuyNow" package="com.shopee.br" content-desc="" clickable="true" bounds="[818,1976][1047,2077]" />
+<node text="Comprar" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[855,2004][1011,2049]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[0,2108][1080,2265]" />
+<node text="0Jogo de Panelas Antiaderentes Conjunto 05 Panelas (17 Peças) Gás Indução Fogo Cozinha Linha Premium" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[417,2136][1047,2265]" />
+<node text="" resource-id="categoryItem" package="com.shopee.br" content-desc="" clickable="true" bounds="[6,379][202,581]" />
+<node text="Mais Populares" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[15,509][194,577]" />
+<node text="" resource-id="categoryItem" package="com.shopee.br" content-desc="" clickable="true" bounds="[202,379][398,581]" />
+<node text="Moda Masculina" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[211,509][390,577]" />
+<node text="" resource-id="categoryItem" package="com.shopee.br" content-desc="" clickable="true" bounds="[398,379][595,581]" />
+<node text="Lojas Oficiais" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[407,509][586,577]" />
+<node text="" resource-id="categoryItem" package="com.shopee.br" content-desc="" clickable="true" bounds="[595,379][791,581]" />
+<node text="Moda Feminina" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[604,509][784,577]" />
+<node text="" resource-id="categoryItem" package="com.shopee.br" content-desc="" clickable="true" bounds="[791,379][956,581]" />
+<node text="Ofertas Internacionais" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[800,509][956,577]" />
+<node text="" resource-id="buttonExpandCategory" package="com.shopee.br" content-desc="" clickable="true" bounds="[928,368][1080,582]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[0,233][540,368]" />
+<node text="00:00" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[206,250][335,318]" />
+<node text="Em Andamento" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[172,318][369,352]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[540,233][1080,368]" />
+<node text="00:00" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[755,255][866,312]" />
+<node text="Amanhã" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[756,312][864,346]" />
+<node text="Pesquise aqui as melhores promoções das Ofertas Relâmpago!" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[180,306][934,420]" />
+<node text="" resource-id="" package="com.shopee.br" content-desc="" clickable="true" bounds="[731,454][934,561]" />
+<node text="FEITO" resource-id="" package="com.shopee.br" content-desc="" clickable="false" bounds="[779,485][886,530]" />
+</hierarchy>

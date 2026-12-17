@@ -1,0 +1,101 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+<node text="" resource-id="com.amazon.mShop.android.shopping:id/chrome_action_bar_back_icon" package="com.amazon.mShop.android.shopping" content-desc="Voltar" clickable="true" bounds="[0,75][124,244]" />
+<node text="" resource-id="com.amazon.mShop.android.shopping:id/chrome_search_box" package="com.amazon.mShop.android.shopping" content-desc="Pesquisar" clickable="true" bounds="[124,75][1080,244]" />
+<node text="" resource-id="com.amazon.mShop.android.shopping:id/chrome_action_bar_search_disabled" package="com.amazon.mShop.android.shopping" content-desc="Pesquisar" clickable="false" bounds="[186,131][254,199]" />
+<node text="Pesquisar em Ofertas" resource-id="com.amazon.mShop.android.shopping:id/chrome_search_hint_view" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[277,103][922,227]" />
+<node text="" resource-id="com.amazon.mShop.android.shopping:id/chrome_camera_icon_cxi_inside" package="com.amazon.mShop.android.shopping" content-desc="scan it" clickable="true" bounds="[922,103][1046,227]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,244][1080,415]" />
+<node text="Sponsored Ad" resource-id="clickthrough-label" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Sponsored Ad" clickable="false" bounds="[0,244][1080,415]" />
+<node text="" resource-id="af-label-primary-link-005e606663d1480a9fd9d5218418c583" package="com.amazon.mShop.android.shopping" content-desc="Deixe comentários sobre o anúncio patrocinado" clickable="true" bounds="[855,415][1068,454]" />
+<node text="Loaded new deals" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[0,0][0,0]" />
+<node text="Faixas de descontos" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[0,2041][511,2131]" />
+<node text="Tudo" resource-id="filter-bubble-all" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Para você" resource-id="filter-bubble-discounts-collection-for-you" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Exclusivo Prime" resource-id="filter-bubble-PrimeOnly" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Alimentos e Bebidas" resource-id="filter-bubble-deals-collection-grocery" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[11,494][452,575]" />
+<node text="Automotivo" resource-id="filter-bubble-deals-collection-automotive" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[475,494][745,575]" />
+<node text="Bebês" resource-id="filter-bubble-deals-collection-baby" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[767,494][928,575]" />
+<node text="Beleza" resource-id="filter-bubble-deals-collection-beauty" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[950,494][1080,575]" />
+<node text="Brinquedos e Jogos" resource-id="filter-bubble-deals-collection-toys-and-games" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Casa" resource-id="filter-bubble-deals-collection-home" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Cozinha" resource-id="filter-bubble-deals-collection-kitchen" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Cuidados Pessoais e Limpeza" resource-id="filter-bubble-deals-collection-health-and-personal-care" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Eletrodomésticos" resource-id="filter-bubble-deals-collection-eletro" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Eletrônicos e Celulares" resource-id="filter-bubble-deals-collection-electronics" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Esportes e Aventura" resource-id="filter-bubble-deals-collection-sports" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Ferramentas e Construção" resource-id="filter-bubble-deals-collection-tools" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Informática" resource-id="filter-bubble-deals-collection-computers" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Jardim e Piscina" resource-id="filter-bubble-deals-collection-lawn-and-garden" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Livros" resource-id="filter-bubble-deals-collection-books" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="eBooks" resource-id="filter-bubble-deals-collection-eBooks" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Moda" resource-id="filter-bubble-deals-collection-fashion" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Móveis" resource-id="filter-bubble-deals-collection-moveis" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Papelaria e Escritório" resource-id="filter-bubble-deals-collection-office-products" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Pet Shop" resource-id="filter-bubble-deals-collection-pet-products" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="TVs" resource-id="filter-bubble-deals-collection-tvs" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Video Games" resource-id="filter-bubble-deals-collection-video-games" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="Cupons" resource-id="filter-bubble-deals-collection-coupons" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,0][0,0]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Filtros" clickable="true" bounds="[19,604][118,699]" />
+<node text="Departamento" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[137,604][509,699]" />
+<node text="Marcas" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[514,604][748,699]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[756,604][1080,699]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Whisky Johnnie Walker Red Label, 1L" clickable="true" bounds="[30,753][520,1225]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Whisky Johnnie Walker Red Label, 1L" clickable="false" bounds="[61,775][489,1203]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Ver as opções" clickable="true" bounds="[405,1110][495,1203]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="35% off Oferta Preço da Oferta: R$ 74,20 De: R$ 115,90 Whisky Johnnie Walker Red Label, 1L" clickable="true" bounds="[30,1234][520,1453]" />
+<node text="35% offOferta" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[30,1234][520,1304]" />
+<node text="Preço da Oferta: R$ 74,20" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[30,1312][149,1383]" />
+<node text="De: R$ 115,90" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[210,1287][351,1377]" />
+<node text="Whisky Johnnie Walker Red Label, 1L" resource-id="title-B004Q47N5G" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[30,1391][520,1453]" />
+<node text="4,8 de 5 estrelas" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[81,1464][255,1504]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="8.922 avaliações" clickable="true" bounds="[258,1461][376,1509]" />
+<node text="(8,9 mil)" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[258,1464][376,1509]" />
+<node text="Ofertas de JOHNNIE WALKER" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[30,1518][497,1594]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Old Parr Whisky 12 Anos 1L" clickable="true" bounds="[559,753][1049,1225]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Old Parr Whisky 12 Anos 1L" clickable="false" bounds="[590,775][1018,1203]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Ver as opções" clickable="true" bounds="[930,1110][1026,1203]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="30% off Oferta Preço da Oferta: R$ 109,90 De: R$ 157,90 Old Parr Whisky 12 Anos 1L" clickable="true" bounds="[559,1234][1049,1453]" />
+<node text="30% offOferta" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[559,1234][1049,1304]" />
+<node text="Preço da Oferta: R$ 109,90" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[559,1312][708,1383]" />
+<node text="De: R$ 157,90" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[770,1287][911,1377]" />
+<node text="Old Parr Whisky 12 Anos 1L" resource-id="title-B002BSJLE0" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[559,1391][1049,1453]" />
+<node text="4,8 de 5 estrelas" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[610,1464][784,1504]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="7.451 avaliações" clickable="true" bounds="[784,1461][897,1509]" />
+<node text="(7,5 mil)" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[784,1464][897,1509]" />
+<node text="Ofertas de Old Parr" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[559,1518][942,1594]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Whisky Johnnie Walker 18 Anos - 750ml" clickable="true" bounds="[30,1633][520,2108]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Whisky Johnnie Walker 18 Anos - 750ml" clickable="false" bounds="[61,1658][489,2086]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Adicionar ao carrinho" clickable="true" bounds="[405,1990][495,2086]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="28% off Oferta Preço da Oferta: R$ 455,99 De: R$ 637,90 Whisky Johnnie Walker 18 Anos - 750ml" clickable="true" bounds="[30,2114][520,2131]" />
+<node text="28% offOferta" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[30,2114][520,2131]" />
+<node text="Preço da Oferta: R$ 455,99" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[30,2131][185,2131]" />
+<node text="De: R$ 637,90" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[247,2131][393,2131]" />
+<node text="Whisky Johnnie Walker 18 Anos - 750ml" resource-id="title-B07H6CF2P3" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[30,2131][520,2131]" />
+<node text="4,6 de 5 estrelas" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[81,2131][253,2131]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="406 avaliações" clickable="true" bounds="[255,2131][337,2131]" />
+<node text="(406)" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[255,2131][337,2131]" />
+<node text="Ofertas de JOHNNIE WALKER" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[30,2131][497,2131]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Whisky Johnnie Walker Double Black, 1L" clickable="true" bounds="[559,1633][1049,2108]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Whisky Johnnie Walker Double Black, 1L" clickable="false" bounds="[590,1658][1018,2086]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Adicionar ao carrinho" clickable="true" bounds="[930,1990][1026,2086]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="39% off Oferta Preço da Oferta: R$ 161,91 De: R$ 266,90 Whisky Johnnie Walker Double Black, 1L" clickable="true" bounds="[559,2114][1049,2131]" />
+<node text="39% offOferta" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[559,2114][1049,2131]" />
+<node text="Preço da Oferta: R$ 161,91" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[559,2131][691,2131]" />
+<node text="De: R$ 266,90" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[753,2131][905,2131]" />
+<node text="Whisky Johnnie Walker Double Black, 1L" resource-id="title-B008X6TB08" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[559,2131][1049,2131]" />
+<node text="4,8 de 5 estrelas" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[610,2131][784,2131]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="11.903 avaliações" clickable="true" bounds="[784,2131][911,2131]" />
+<node text="(11,9 mil)" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[784,2131][911,2131]" />
+<node text="Ofertas de JOHNNIE WALKER" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[559,2131][1026,2131]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[0,2130][270,2265]" />
+<node text="" resource-id="com.amazon.mShop.android.shopping:id/bottom_tab_button_icon" package="com.amazon.mShop.android.shopping" content-desc="Tela inicial Aba 1 de 4" clickable="false" bounds="[73,2130][197,2265]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[270,2130][540,2265]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Sua Amazon.com Aba 2 de 4" clickable="false" bounds="[343,2130][467,2265]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[540,2130][810,2265]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="Carrinho 0 produto Aba 3 de 4" clickable="false" bounds="[613,2130][737,2265]" />
+<node text="0" resource-id="com.amazon.mShop.android.shopping:id/cart_count" package="com.amazon.mShop.android.shopping" content-desc="" clickable="false" bounds="[670,2148][695,2205]" />
+<node text="" resource-id="" package="com.amazon.mShop.android.shopping" content-desc="" clickable="true" bounds="[810,2130][1080,2265]" />
+<node text="" resource-id="com.amazon.mShop.android.shopping:id/bottom_tab_button_icon" package="com.amazon.mShop.android.shopping" content-desc="Menu de navegação Aba 4 de 4" clickable="false" bounds="[883,2130][1007,2265]" />
+</hierarchy>

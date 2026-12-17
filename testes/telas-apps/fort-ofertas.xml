@@ -1,0 +1,23 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="" clickable="true" bounds="[56,109][191,204]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Promoções" clickable="false" bounds="[248,124][872,189]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="" clickable="true" bounds="[928,109][1024,204]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Todos" clickable="true" bounds="[56,306][234,407]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="12 DO 12" clickable="true" bounds="[256,306][480,407]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Aliatta" clickable="true" bounds="[503,306][687,407]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Azeitonas" clickable="true" bounds="[709,306][956,407]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Bazar e Utilidades" clickable="true" bounds="[978,306][1080,407]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Promoções" clickable="false" bounds="[56,473][299,538]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="• 526 produtos" clickable="false" bounds="[311,481][532,529]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="" clickable="true" bounds="[917,463][1024,548]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Clube +&#10;Oferta&#10;R$ 9,98&#10;-10%&#10;R$ 8,98&#10;Maçã Pink Lady" clickable="true" bounds="[56,590][523,1540]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Clube +&#10;Oferta&#10;R$ 27,90&#10;-11%&#10;R$ 24,90&#10;Aguardente 51 Ouro 965ml" clickable="true" bounds="[557,590][1024,1540]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Clube +&#10;Oferta&#10;Produto Exclusivo&#10;R$ 29,90&#10;-17%&#10;R$ 24,90&#10;Vinho Chileno Paso Grande Cab Sauvignon 750ml." clickable="true" bounds="[56,1574][523,2400]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Clube +&#10;Oferta&#10;R$ 39,89&#10;-55%&#10;R$ 17,90&#10;Absorvente Externo Always Noites Tranquilas Cobertura Seca Com Abas Com 32 Unidades" clickable="true" bounds="[557,1574][1024,2400]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Início" clickable="true" bounds="[107,2054][236,2214]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="+99&#10;Promoções" clickable="false" bounds="[259,2054][481,2214]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Clube" clickable="true" bounds="[504,2054][641,2214]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="Cartão" clickable="true" bounds="[664,2054][817,2214]" />
+<node text="" resource-id="" package="br.com.clubemaiscomperfort" content-desc="C&#10;Menu" clickable="true" bounds="[840,2054][973,2214]" />
+</hierarchy>
