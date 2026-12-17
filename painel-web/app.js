@@ -23,7 +23,7 @@ function botaoTema() {
     el('span', { class: 'simbolo', 'aria-hidden': 'true' }, simbolo), el('span', {}, nome));
 }
 const DESTINOS = {
-  hoje: ['bem-estar', 'atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos'], casa: ['resumo', 'assistente', 'lista', 'lotes', 'recorrencia', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'encomendas', 'equipamentos', 'gestao', 'orcamento', 'economia', 'bem-estar'],
+  hoje: ['bem-estar', 'atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos'], casa: ['resumo', 'assistente', 'lista', 'lotes', 'recorrencia', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'links', 'encomendas', 'equipamentos', 'gestao', 'orcamento', 'economia', 'bem-estar'],
   aspirador: [], melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'assistente', 'historico', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria', 'autorizacoes'],
 };
 // Os nomes são os mesmos das seções; o caminho não depende de dados financeiros ou de conteúdo privado.
@@ -31,7 +31,7 @@ const NOMES_SECOES = {
   atalhos:'Atalhos', pendencias:'Pendências', agenda:'Agenda', tarefas:'Central de tarefas', documentos:'Documentos', conversas:'Atendimentos',
   resumo:'Visão geral', projecao:'Próximo mês', contas:'Contas', cartoes:'Cartões', gastos:'Gastos', extrato:'Extrato consolidado', banco:'Banco', financiamentos:'Financiamentos',
   assistente:'Assistente', lista:'Lista e estoque', faturas:'Faturas da casa', estoque:'Lista e estoque', precos:'Preços online', ofertas:'Ofertas locais', compras:'Compras',
-  carrinho:'Carrinho', encomendas:'Encomendas', equipamentos:'Casa e manutenção', gestao:'Gestão da casa', lotes:'Lotes e validade', recorrencia:'Compras recorrentes', orcamento:'Orçamento', economia:'Economia', 'bem-estar':'Bem-estar', 'em-andamento':'Em andamento', historico:'Histórico', 'novo-pedido':'Novo pedido',
+  carrinho:'Carrinho', links:'Links para comprar', encomendas:'Encomendas', equipamentos:'Casa e manutenção', gestao:'Gestão da casa', lotes:'Lotes e validade', recorrencia:'Compras recorrentes', orcamento:'Orçamento', economia:'Economia', 'bem-estar':'Bem-estar', 'em-andamento':'Em andamento', historico:'Histórico', 'novo-pedido':'Novo pedido',
   claude:'Claude', codex:'Codex', deepseek:'DeepSeek', geral:'Visão geral', conexao:'Visão geral', preferencias:'Avisos', diagnostico:'Diagnóstico',
   desempenho:'Desempenho', notificacoes:'Notificações', integracoes:'Integrações', auditoria:'Auditoria', memoria:'Memória', autorizacoes:'Autorizações',
 };
@@ -1386,7 +1386,7 @@ function abaCasa(d, parte, id) {
   // resumo, bem-estar e faturas são telas próprias: nenhuma das três abas é a dona delas
   // (antes eram desenhadas como "estoque", com navegação apontando para o lugar errado).
   const grupo = ['ofertas', 'precos'].includes(pagina) ? 'ofertas'
-    : ['compras', 'carrinho', 'encomendas', 'orcamento', 'economia', 'equipamentos'].includes(pagina) ? 'compras'
+    : ['compras', 'carrinho', 'links', 'encomendas', 'orcamento', 'economia', 'equipamentos'].includes(pagina) ? 'compras'
     : ['faturas', 'bem-estar', 'assistente'].includes(pagina) ? 'fora' : 'estoque';
   const vencCasa = x.vencimentosCasa || null;
   const alertasCasa = vencCasa ? vencCasa.garantiasVencendo.length + vencCasa.garantiasVencidas.length + vencCasa.preventivasVencidas.length : 0;
@@ -1414,13 +1414,14 @@ function abaCasa(d, parte, id) {
   // Compras e entregas: carrinho, entregas e histórico; orçamento, economia e manutenção como sub-abas.
   if (grupo === 'compras') {
     const temEquip = ((x.equipamentos || []).length > 0) || pagina === 'equipamentos';
-    const sub = subsecoes('casa', ['carrinho', 'encomendas'].includes(pagina) ? 'compras' : pagina, [['compras', 'Carrinho e entregas'], ['orcamento', 'Orçamento'], ['economia', 'Economia'], ...(temEquip ? [['equipamentos', 'Manutenção', alertasCasa]] : [])]);
+    const sub = subsecoes('casa', ['carrinho', 'encomendas'].includes(pagina) ? 'compras' : pagina, [['compras', 'Carrinho e entregas'], ['links', 'Links para comprar', (x.linksCompra || []).filter((l) => l.situacao === 'aberto').length], ['orcamento', 'Orçamento'], ['economia', 'Economia'], ...(temEquip ? [['equipamentos', 'Manutenção', alertasCasa]] : [])]);
     sub.classList.add('casa-subnav'); sub.setAttribute('aria-label', 'Dentro de Compras e entregas');
     if (pagina === 'orcamento') return [...o, sub, orcamentoDaCasa(d)];
     if (pagina === 'economia') return [...o, sub, economiaDaCasa(d)];
     if (pagina === 'equipamentos') return [...o, sub, equipamentosDaCasa(d)];
     if (pagina === 'encomendas' && id) return [...o, sub, encomendas()];
     if (id) return [...o, sub, abaCarrinho(id)];
+    if (pagina === 'links') return [...o, sub, linksParaComprar(x.linksCompra || [])];
     return [...o, sub, abaCarrinho(id), encomendas(), comprasRegistradas(d.maisCompra || [])];
   }
   if (!d.dia) return [...o,vazio('Os dados domésticos não estão disponíveis nesta leitura. Não interprete isso como estoque vazio ou ausência de contas.')];
@@ -1443,6 +1444,51 @@ function abaCasa(d, parte, id) {
   if (pagina === 'recorrencia') return [...o, subEstoque, recorrenciaDaCasa(d)];
   o.push(subEstoque, estoqueDaCasa(estoque, precos, local.ofertas));
   return o;
+}
+
+/** Data curta de Brasília: "17/12". */
+const diaMesDe = (ms) => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }).format(new Date(ms));
+/**
+ * Links para comprar (pedido do dono, 17/12/2026): a Ponte não põe nada no carrinho das lojas;
+ * ela guarda aqui o link do que ele pediu. Comprei e Descartar só marcam (não mexem em estoque nem gasto).
+ */
+function linksParaComprar(links = []) {
+  const SIT = { aberto: 'Em aberto', comprei: 'Comprei', descartado: 'Descartado' };
+  const lojas = [...new Map(links.map((l) => [l.loja, l.lojaNome || l.loja])).entries()];
+  const fLoja = campo('links-loja', 'select', { 'aria-label': 'Filtrar por loja' });
+  fLoja.append(el('option', { value: '' }, 'Todas as lojas'), ...lojas.map(([id, nome]) => el('option', { value: id }, nome)));
+  const fSit = campo('links-situacao', 'select', { 'aria-label': 'Filtrar por situação' });
+  fSit.append(el('option', { value: '' }, 'Todas as situações'), ...Object.entries(SIT).map(([id, nome]) => el('option', { value: id }, nome)));
+  fLoja.value = rascunhos.get('links-loja') ?? ''; fSit.value = rascunhos.get('links-situacao') ?? 'aberto';
+  const reais2 = (v) => Number.isFinite(v) ? reais(v) : 'preço não lido';
+  const itens = links.map((l) => el('article', { class: 'item', 'data-loja': l.loja, 'data-situacao': l.situacao },
+    el('div', { class: 'linha' }, el('strong', {}, l.pedido || l.titulo), etiqueta(SIT[l.situacao] || l.situacao, l.situacao === 'aberto' ? 'atencao' : 'neutro')),
+    el('p', {}, [l.lojaNome || l.loja, reais2(l.preco) + (l.unitario ? ' (' + reais(l.unitario.valor) + '/' + l.unitario.rotulo + ')' : ''),
+      l.frete === 0 ? 'frete grátis' : Number.isFinite(l.frete) ? 'frete ' + reais(l.frete) : null].filter(Boolean).join(' · ')),
+    el('p', { class: 'suave' }, [l.titulo !== l.pedido ? l.titulo : null, 'salvo em ' + diaMesDe(l.atualizadoEm || l.salvoEm), l.tipoRotulo,
+      l.historico?.length ? 'antes ' + l.historico.slice(-2).map((h) => reais(h.preco)).join(', ') : null].filter(Boolean).join(' · ')),
+    el('div', { class: 'botoes' }, linkExterno(l.link, 'Abrir', 'bt on'),
+      l.situacao !== 'comprei' ? botao('Comprei', { acao: 'linkMarcar', id: l.id, situacao: 'comprei' }, { rotuloLongo: 'Marcar ' + (l.pedido || l.titulo) + ' como comprado' }) : null,
+      l.situacao !== 'descartado' ? botao('Descartar', { acao: 'linkMarcar', id: l.id, situacao: 'descartado' }, { rotuloLongo: 'Descartar o link de ' + (l.pedido || l.titulo) }) : null,
+      l.situacao !== 'aberto' ? botao('Reabrir', { acao: 'linkMarcar', id: l.id, situacao: 'aberto' }) : null)));
+  const filtrar = () => {
+    let n = 0;
+    for (const a of itens) { const v = (!fLoja.value || a.dataset.loja === fLoja.value) && (!fSit.value || a.dataset.situacao === fSit.value); a.hidden = !v; if (v) n++; }
+    vazioFiltro.hidden = n > 0;
+  };
+  const vazioFiltro = vazio(links.length ? 'Nenhum link com esse filtro.' : 'Nenhum link salvo ainda. Peça o preço de um produto no WhatsApp ou cole um link abaixo.');
+  fLoja.addEventListener('input', filtrar); fSit.addEventListener('input', filtrar);
+  const link = campoCasa('links-colar', { type: 'url', placeholder: 'https://…', maxlength: 600, 'aria-label': 'Link da loja' });
+  const produto = campoCasa('links-colar-produto', { maxlength: 80, placeholder: 'Ex.: fone de ouvido', 'aria-label': 'Produto' });
+  const corpo = el('div', {},
+    el('p', { class: 'suave' }, 'A Ponte não põe nada no carrinho das lojas por enquanto. Ela acha o preço nos apps e guarda o link aqui; a compra é sua, no app da loja.'),
+    el('div', { class: 'botoes' }, el('label', {}, 'Loja', fLoja), el('label', {}, 'Situação', fSit)),
+    lista(itens), vazioFiltro,
+    dobra('links-colar', 'Colar um link',
+      el('div', { class: 'campos' }, el('label', {}, 'Link', link), el('label', {}, 'Produto', produto)),
+      botao('Salvar link', () => (link.value ? { acao: 'linkColar', link: link.value, produto: produto.value } : null), { chave: 'links-colar-salvar', aoDar: () => limparCampos(link, produto) })));
+  filtrar();
+  return secao('links-compra', 'Links para comprar', corpo);
 }
 
 function sugestoesDeNomes(itens = []) {
@@ -2114,7 +2160,7 @@ function revisoesDeCompra(c, loja, fazer, id) {
         Object.entries(p.condicoes || {}).map(([k, g]) => el('div', { class: 'item' },
           el('strong', {}, loja.get(k)), Number.isSafeInteger(g.total) ?
             vazio('Total informado na revisão: ' + reais(g.total / 100)) : null, totaisPorPagamento(g))),
-        painelSincronizacao(p,c),
+        c.siteDasLojas ? painelSincronizacao(p,c) : null,
         registros.length ? lista(registros) : null,
         p.itens.length && estadosComLinks.has(p.situacao) ? dobra('anotar-' + p.id, 'Anotar uma compra feita na loja',
           el('div', { class: 'campos' }, el('label', {}, 'Loja', seletor), el('label', {}, 'Número do pedido', numero),
@@ -2122,7 +2168,7 @@ function revisoesDeCompra(c, loja, fazer, id) {
           botao('Registrar comprovante', () => ({ acao: 'pedidoAnotar', pedido: p.id, loja: seletor.value, numero: numero.value, rastreio: rastreio.value }),
             { rota: '/api/compras', chave: 'pedido-registrar-' + p.id, aoDar: () => limparCampos(numero, rastreio) })) : null,
         el('div', { class: 'botoes' },
-          p.podeAutorizar && p.exigeConferencia ? botao('Conferir anúncios ao vivo', { pedido: p.id }, { rota: '/api/compras/conferir-revisao', pergunta: 'Consultar preço, vendedor e disponibilidade nas lojas? Nenhuma compra será feita.' }) : null,
+          c.siteDasLojas && p.podeAutorizar && p.exigeConferencia ? botao('Conferir anúncios ao vivo', { pedido: p.id }, { rota: '/api/compras/conferir-revisao', pergunta: 'Consultar preço, vendedor e disponibilidade nas lojas? Nenhuma compra será feita.' }) : null,
           p.conferenciaViva ? el('p', { class: 'suave' }, 'Conferência: ' + quandoLeitura(p.conferenciaViva.em) + ' · não inclui total final, endereço ou pagamento.') : null,
           p.podeAutorizar ? fazer('Liberar anúncios para checkout', 'autorizar', { pedido: p.id },
             { classe: 'on', pergunta: 'Abrir os anúncios desta revisão? Confira frete, variante, estoque, prazo e valor final na loja.' }) : null,
@@ -2139,6 +2185,7 @@ function revisoesDeCompra(c, loja, fazer, id) {
 }
 
 function consultaDaOferta(oferta) {
+  if (!painelCompras?.dados?.siteDasLojas) return null; // sem o site das lojas: nem consulta ao vivo nem frete
   if (!oferta.podeConferir && !['amazon','mercadoLivre','shopee'].includes(oferta.loja)) return null;
   const resultado = el('p', { class: 'suave', role: 'status' });
   const consultar = el('button', { type: 'button', onclick: async () => {
@@ -2300,8 +2347,9 @@ function abaCarrinho(id) {
       c.grupos.length ? dobra('carrinho-subtotais', 'Valores por marketplace',
         lista(c.grupos.map((g) => valoresPorLoja(g, loja.get(g.loja), c.revisao)))) : null),
     compararPagamentoCarrinho(c),
-    carrinhosExternos(c),
-    painelCestasP3(c),
+    // Sem o site das lojas (pedido do dono, 17/12): carrinho externo, cestas, cupom e checkout ficam escondidos.
+    c.siteDasLojas ? carrinhosExternos(c) : null,
+    c.siteDasLojas ? painelCestasP3(c) : null,
     painelPosCompraP3(c),
     dobra('compras-capacidades', 'O que cada loja permite',
       el('p', { class: 'suave' }, 'O que o robô já consegue fazer em cada loja e o que ainda depende de você.'),
@@ -2312,10 +2360,11 @@ function abaCarrinho(id) {
     secao('pesquisar-lojas', 'Comparar lojas',
       el('form', { class: 'busca-form', onsubmit: (ev) => { ev.preventDefault(); buscarCompras(q.value); } },
         q, el('button', { type: 'submit', class: 'on' }, 'Pesquisar acompanhados'),
-        el('button', { type: 'button', onclick: () => { if(q.reportValidity() && r?.situacao !== 'carregando') buscarCompras(q.value, true); } }, 'Pesquisar nas lojas ao vivo')),
-      r?.situacao === 'carregando' ? el('p', { role: 'status' }, r.aoVivo ? 'Consultando as três lojas. Resultados podem ser parciais.' : 'Consultando preços acompanhados…') : null,
+        el('button', { type: 'button', onclick: () => { if(q.reportValidity() && r?.situacao !== 'carregando') buscarCompras(q.value, true); } }, c.siteDasLojas ? 'Pesquisar nas lojas ao vivo' : 'Pesquisar nos apps')),
+      r?.situacao === 'carregando' ? el('p', { role: 'status' }, r.aoVivo ? (c.siteDasLojas ? 'Consultando as três lojas. Resultados podem ser parciais.' : 'Procurando nos apps do celular. Leva uns minutos.') : 'Consultando preços acompanhados…') : null,
       r?.situacao === 'erro' ? el('button', { type: 'button', onclick: () => buscarCompras(r.termo,r.aoVivo) }, 'Tentar novamente') : null,
       r?.situacao === 'pronta' ? el('div', {},
+        r.aoVivo && r.pelosApps ? el('div', {}, el('h3', {}, 'Nos apps das lojas'), el('p', { class: 'quebra' }, r.textoApps || ''), atalho('casa/links', 'Ver links salvos')) :
         r.aoVivo ? el('div', {}, el('h3', {}, 'Ofertas ao vivo'), r.motivo ? vazio(r.motivo) : null,
           el('ul', {}, (r.lojasConsultadas||[]).map(l=>el('li', {}, (loja.get(l.loja)||l.loja)+': '+({consultada:'consultada',sem_resultado:'sem anúncios identificados',bloqueio:'login ou verificação necessária',indisponivel:'indisponível',prazo_excedido:'prazo excedido'}[l.situacao]||'não confirmada')))),
           r.ofertasAoVivo?.length ? lista(montarOfertas(r.ofertasAoVivo)) : vazio('Nenhuma oferta ao vivo confirmada. Use os links oficiais.'),

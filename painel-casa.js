@@ -21,6 +21,8 @@ function dividirProduto(nome) {
 const quandoPedido = (ts) => { if (!ts) return ''; const d = new Date(ts); return diaISO(d) === diaISO() ? 'às ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'em ' + d.toLocaleDateString('pt-BR'); };
 
 function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, contas = null, banco = null, financas = null, busca = null, problemas = () => [], mostrarGastosParecidos = () => false, mostrarAlertasProativos = () => false, precosDaLista = null, aCaminho = () => [], equipamentos = null, conversaBalcao = () => null, avisosDoBalc = () => null, assistenteDoBalc = () => null, appsCasa = () => null }) {
+  // Links para comprar (pedido do dono, 17/12/2026): Comprei e Descartar só marcam.
+  const links = require('./links-compra').criarLinksCompra({ estado, salvarEstado });
   const gastosSemCategoria = () => ((estado.extras && estado.extras.gastos) || []).filter((g) => g.banco && g.valor > 0 && g.cat === 'outros' && !g.confirmado && g.dia >= diaISO(new Date(Date.now() - 35 * 86400000)));
 
   const chaveLoja = (g) => String(g.estab || '#' + g.id).toLowerCase();
@@ -88,6 +90,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       economia: require('./compras-economia').resumoDaCasa(estado, Date.now()),
       contas: contas ? contas.doPainel(undefined, { trs: opcoes.trs }) : null, contasCasa: busca ? busca.painel() : null, livre: contas && contas.livre ? contas.livre() : null, projecao: contas && contas.projecao ? contas.projecao() : null,
       problemasApps: appsCasa()?.problemas() || [],
+      linksCompra: links.listar(),
       sugestoesNomes: [...new Set([...estoque.map((i) => i.nome), ...(estado.mercadoProd?.itens || []).map((i) => i.nome)])].flatMap((nome) => {
         const sugestao = require('./casa-produtos').sugerirNome(nome);
         return sugestao && !estado.nomesRecusados?.includes(nome) ? [{ nome, sugestao }] : [];
@@ -418,6 +421,11 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         const parou = mercado ? mercado.pararPorNome(nome) : 0;
         return r(`${maiuscula(nome)} saiu da lista.${parou ? ' Também parei de vigiar o preço.' : ''}`);
       }
+      case 'linkMarcar': {
+        const x = links.marcar(String(c.id || ''), String(c.situacao || ''));
+        return x.ok ? { ok: true, texto: { comprei: 'Marcado como comprado. Estoque e gastos não mudam: o lançamento vem pela nota ou pelo banco.', descartado: 'Link descartado.', aberto: 'Link reaberto.' }[c.situacao] } : x;
+      }
+      case 'linkColar': return links.colar(String(c.link || '').slice(0, 600), String(c.produto || '').slice(0, 80));
       case 'appsAtualizar': {
         const apps = appsCasa();
         if (!apps) return r('');

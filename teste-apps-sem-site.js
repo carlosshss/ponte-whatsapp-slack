@@ -184,4 +184,62 @@ test('ponte: sem as rotinas que abriam o site; compras procura nos apps e os app
   assert.doesNotMatch(fonte, /siteDasLojas: true/, 'o site continua desligado por padrão');
 });
 
+test('painel: Links para comprar (Abrir, Comprei, Descartar, colar) e operações de carrinho com a frase simples', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { once } = require('node:events');
+  const { criarPainel, hashSenha } = require('./painel');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-links-'));
+  fs.writeFileSync(path.join(base, 'painel-senha.json'), JSON.stringify(hashSenha('senha-de-teste-123')));
+  fs.cpSync(path.join(__dirname, 'painel-web'), path.join(base, 'painel-web'), { recursive: true });
+  const estado = { extras: { estoque: {}, gastos: [] } };
+  const { nav, chamadas } = navegadorProibido();
+  const compras = criarCompras({ estado, salvarEstado() {}, navegador: nav });
+  const casa = require('./painel-casa').criarPainelCasa({ estado, salvarEstado() {} });
+  LC.criarLinksCompra({ estado }).salvar({ pedido: 'leite', titulo: 'Leite Integral 1L', loja: 'amazon', preco: 5.49, tipo: 'busca', link: 'https://www.amazon.com.br/s?k=Leite%20Integral%201L', origem: 'whatsapp' });
+  const painel = criarPainel({ base, estado, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas: null, tiposAvisos: {}, host: '127.0.0.1', porta: 0, compras, casa });
+  const srv = painel.iniciar();
+  if (!srv.listening) await once(srv, 'listening');
+  const url = 'http://127.0.0.1:' + srv.address().port;
+  try {
+    const r0 = await fetch(url + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ senha: 'senha-de-teste-123' }) });
+    const cookie = String(r0.headers.get('set-cookie')).split(';')[0];
+    const { csrf } = await fetch(url + '/api/sessao', { headers: { cookie } }).then((x) => x.json());
+    const post = (rota, corpo) => fetch(url + rota, { method: 'POST', headers: { cookie, 'x-csrf': csrf, 'content-type': 'application/json' }, body: JSON.stringify(corpo) })
+      .then(async (x) => ({ status: x.status, corpo: await x.json() }));
+    const [l] = casa.dados().linksCompra;
+    assert.equal(l.link, 'https://www.amazon.com.br/s?k=Leite%20Integral%201L', 'Abrir leva ao link salvo');
+    assert.equal(l.tipoRotulo, 'link da busca na loja');
+    let r = await post('/api/acao', { acao: 'linkMarcar', id: l.id, situacao: 'comprei' });
+    assert.equal(r.status, 200, JSON.stringify(r.corpo));
+    assert.match(r.corpo.texto, /Estoque e gastos não mudam/);
+    assert.equal(estado.linksCompra[0].situacao, 'comprei');
+    assert.deepEqual(estado.extras, { estoque: {}, gastos: [] });
+    r = await post('/api/acao', { acao: 'linkMarcar', id: l.id, situacao: 'descartado' });
+    assert.equal(estado.linksCompra[0].situacao, 'descartado');
+    r = await post('/api/acao', { acao: 'linkColar', link: 'https://produto.mercadolivre.com.br/MLB-999-fone', produto: 'fone de ouvido' });
+    assert.equal(r.status, 200);
+    assert.equal(estado.linksCompra.at(-1).loja, 'mercadoLivre');
+    r = await post('/api/acao', { acao: 'linkColar', link: 'https://exemplo.com/x' });
+    assert.equal(r.status, 400);
+    for (const [rota, corpo] of [['/api/compras/carrinho-externo', { loja: 'amazon' }], ['/api/compras/checkout-assistido', { loja: 'amazon', pedido: 'aaaaaaaaaa' }],
+      ['/api/compras/cupom-externo', { acao: 'planejar', loja: 'amazon', codigo: 'CUPOM10' }], ['/api/compras/cupons-externos', { loja: 'amazon' }],
+      ['/api/compras/frete', { id: 'a'.repeat(16), cep: '89160-000' }], ['/api/compras/sessao', { loja: 'amazon' }], ['/api/compras/sincronizar', { acao: 'reconciliar', loja: 'amazon' }]]) {
+      r = await post(rota, corpo);
+      assert.equal(r.status, 409, rota);
+      assert.equal(r.corpo.erro, 'Por enquanto a Ponte não mexe no carrinho das lojas. Use o link salvo.', rota);
+    }
+    const carrinho = await fetch(url + '/api/compras', { headers: { cookie } }).then((x) => x.json());
+    assert.equal(carrinho.siteDasLojas, false, 'o painel esconde os botões do site');
+    assert.deepEqual(chamadas, []);
+  } finally { srv.close(); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('painel web: seção Links para comprar com Abrir, Comprei, Descartar, filtros e colar; botões do site só com o site ligado', () => {
+  const app = require('node:fs').readFileSync(require('node:path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  assert.match(app, /secao\('links-compra', 'Links para comprar'/);
+  for (const t of ["linkExterno(l.link, 'Abrir'", "botao('Comprei'", "botao('Descartar'", "'links-loja', 'select'", "'links-situacao', 'select'", "acao: 'linkColar'", "'salvo em ' + diaMesDe("])
+    assert.ok(app.includes(t), t);
+  for (const t of ['c.siteDasLojas ? carrinhosExternos(c)', 'c.siteDasLojas ? painelCestasP3(c)', 'c.siteDasLojas ? painelSincronizacao(p,c)', "c.siteDasLojas && p.podeAutorizar && p.exigeConferencia ? botao('Conferir anúncios ao vivo'",
+    'if (!painelCompras?.dados?.siteDasLojas) return null;']) assert.ok(app.includes(t), t);
+});
+
 module.exports = { appsFalsos, LEITE, navegadorProibido };
