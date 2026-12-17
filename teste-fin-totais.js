@@ -123,4 +123,5 @@ test('contas: Já pagas e recebidas e Próximo mês também recebem totalizador 
   assert.match(fonte, /faturasPagas\?\.total/);
   assert.match(fonte, /class: 'sai'/);
   assert.match(fonte, /class: 'entra'/);
+  assert.doesNotMatch(fonte, /mov\(l\.tipo === 'entrada' \? l\.valor : -l\.valor\) \+/, 'valor formatado não pode virar [object HTMLSpanElement] em string');
 });

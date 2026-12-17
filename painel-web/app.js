@@ -968,9 +968,9 @@ function abaDinheiro(d) {
         faturasFeitas.total ? el('p', { class: 'suave' }, 'Inclui ' + reais(faturasFeitas.total) + ' de ' + quantidade(faturasFeitas.quantidade, 'fatura paga', 'faturas pagas') + ' confirmadas pela API do banco.') : null,
         numeroDisponivel(tot.saldo) ? el('div', { class: 'linha sobra' }, el('span', {}, 'Recebidas menos pagas'), mov(tot.saldo, 'valor')) : null);
       const linhasFeitas = c.feitas.map((l) => {
-        const detalhe = mov(l.tipo === 'entrada' ? l.valor : -l.valor) + ' · ' + quandoFoi(l) + (ORIGEM[l.origem] ? ' · ' + ORIGEM[l.origem] : '') + (l.previsto && l.previsto !== l.valor ? ' (esperava ' + reais(l.previsto) + ')' : '');
+        const detalhe = quandoFoi(l) + (ORIGEM[l.origem] ? ' · ' + ORIGEM[l.origem] : '') + (l.previsto && l.previsto !== l.valor ? ' (esperava ' + reais(l.previsto) + ')' : '');
         const acao = l.doBanco && l.pago ? el('span', { class: 'suave' }, 'Conciliada no banco · evidência preservada') : botao('Desfazer', { acao: 'naoPagar', id: l.n }, { classe: 'leve', rotuloLongo: 'Desfazer: ' + l.nome });
-        return el('div', { class: 'item linha' }, el('div', {}, acentuar(l.nome), el('div', { class: 'suave' }, detalhe)), acao);
+        return el('div', { class: 'item linha' }, el('div', {}, acentuar(l.nome), el('div', { class: 'suave' }, mov(l.tipo === 'entrada' ? l.valor : -l.valor), ' · ' + detalhe)), acao);
       });
       o.push(dobra('feitas', tituloFeitas, lista(linhasFeitas), totalizador));
     }
