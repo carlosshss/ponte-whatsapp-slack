@@ -81,6 +81,23 @@ Referência do que já foi tratado: [MIGRACAO-S20.md](MIGRACAO-S20.md#3). Estrut
 - Documentação atualizada quando o comportamento muda: [LEIAME.md](LEIAME.md), [CONTEXTO-DEEPSEEK.md](CONTEXTO-DEEPSEEK.md), [MIGRACAO-S20.md](MIGRACAO-S20.md).
 - Se a mudança afeta um canal do WhatsApp/Slack, diga explicitamente **onde** ela aparece e **como testar**.
 
+## 5a. Gate obrigatório de qualidade funcional e semântica (pedido do dono, 17/12/2026)
+
+**Uma suíte verde comprova somente os contratos que ela realmente testa. Não comprova que a recomendação, o cálculo ou a informação apresentados ao dono sejam corretos com dados reais.** Não confundir publicação técnica ("No ar") com homologação funcional ("Aprovada") e não declarar uma área pronta só porque os testes passaram.
+
+Vale para todos os agentes (Claude, DeepSeek, Codex, ChatGPT, MiMo e demais), áreas e rodadas, especialmente Casa e Dinheiro:
+
+1. Antes de editar, ler os contratos existentes e reproduzir o problema com evidência (versão, rota, entrada, saída observada e saída esperada). Investigar a origem do dado, não apenas ajustar rótulo ou CSS. 
+2. Criar caso de regressão determinístico, com fixture anonimizada do formato real, que falhe pelo motivo certo antes da correção e passe depois; incluir positivos, negativos, valores ausentes, unidade incompatível, estados anteriores, erros de fonte, limites e reconciliação. Testar integração backend → payload → interface e demais consumidores (WhatsApp, histórico, planejamento, orçamento), não só substring de código ou objeto sintético isolado.
+3. Nunca enfraquecer assert, remover/ignorar teste, fazer skip por conveniência, inventar dados, modificar produção ou redefinir um resultado incorreto como esperado para liberar publicação. Mudança legítima de contrato exige justificativa explícita e regressões que preservem as garantias anteriores. A execução da suíte completa continua obrigatória no S20, pela fila; nenhum contorno ou instalação forçada.
+4. **Dados reais em homologação somente leitura:** usar painel e fontes já disponíveis, sem compra real, pagamento, checkout, envio de mensagens, alteração/exclusão de dados, atualização de apps disparada sem autorização ou contorno de segurança. Testar escrita com fakes/fixtures isoladas. Não commitar dados pessoais, tokens, ids de pedidos reais, registros bancários ou dumps reais.
+5. Verificar todos os fluxos/telas afetados, inclusive conteúdo de abas secundárias, expansões, filtros, paginação, links, estados vazio/preenchido/erro e a apresentação visual em desktop e mobile quando disponíveis. Conferir se cada número pode ser reconstituído a partir de seus dados, com período, unidade, origem, denominador, arredondamento e critérios iguais entre telas. Ausência ≠ zero, referência ≠ confirmação, previsão ≠ compromisso/pagamento.
+6. Em Casa: validar identidade do produto antes de preço; variante, marca quando exigida, embalagem e quantidade comparáveis; kit e medida desconhecida não são oferta exata; frete desconhecido não é grátis. O preço mais baixo só pode vencer dentro de alternativas comparáveis. Excluir incompatíveis de cobertura, melhor preço, planejamento, economia e avisos; preservar histórico sem promovê-lo a preço atual. Em Dinheiro: usar período correto, conciliar sem duplicar, separar valores identificados de não comprovados e classificação pendente.
+7. Critério de bloqueio de homologação: qualquer falso positivo material (ex.: chocolate sabor café anunciado como café), comparação enganosa, indicador/total irreconciliável, mês que exibe outro período sem aviso, recomendação sem evidência, perda funcional, problema crítico visual ou risco de segurança. Corrigir a causa e repetir o gate; não mascarar falha com texto. Se faltar acesso, dados ou aparelho, marcar o cenário como **não homologado/pendente** (não como aprovado), relatar a limitação e seguir apenas no escopo verificável.
+8. Entrega de cada rodada: SHA/versão candidata e em produção (quando observada), arquivos/funções alterados, evidência antes/depois, novos testes e resultados reais da suíte/fatias, verificações na interface, resultados de cálculo, falhas e pendências. Acompanhar a fila até resultado verificável e só declarar "No ar" quando o painel confirmar. Um teste verde nunca substitui a revisão real; quando candidato ainda não pode ser observado em produção, distinguir aprovação técnica em pré-publicação e validação funcional pós-publicação.
+
+A referência concreta da Casa e o roteiro de correções UX52–UX61 estão em [tarefas/T-0235-ux52-61-qualidade-real.md](tarefas/T-0235-ux52-61-qualidade-real.md). Estas regras complementam (não substituem) as seções 2c, 3, 4 e 5.
+
 ## 6. Mapa rápido
 
 | Arquivo | Papel |
