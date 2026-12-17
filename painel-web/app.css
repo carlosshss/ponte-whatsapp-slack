@@ -740,6 +740,18 @@ dialog[aria-labelledby="titulo-reautenticacao"] p:empty { display: none; }
 .pub-passos small { font-weight: 400; font-variant-numeric: tabular-nums; min-height: 1.2em; }
 .pub-ruim { border-color: var(--ruim); } .pub-motivo { margin: 10px 0 4px; }
 .pub-contas { grid-template-columns: repeat(auto-fit, minmax(min(45%, 140px), 1fr)); }
+.pub-pausada { border-color: var(--aviso); border-style: dashed; }
+.pub-retirada { border-color: var(--linha); background: var(--fundo); }
+.pub-retirada .pub-passos { opacity: .58; }
+.pub-acoes { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--linha); gap: 8px; }
+.pub-acoes button { min-height: 44px; padding: 8px 13px; font-size: .85rem; }
+.pub-acoes .pub-pausar { background: var(--fundoaviso); border-color: transparent; color: var(--aviso); }
+.pub-acoes .pub-pausar:hover { border-color: var(--aviso); }
+.pub-acoes .pub-retirar { background: var(--fundoruim); border-color: transparent; color: var(--ruim); }
+.pub-acoes .pub-retirar:hover { border-color: var(--ruim); }
+.pub-acoes .pub-retomar { background: var(--realce); border-color: transparent; color: var(--ok); }
+.pub-acoes .pub-retomar:hover { border-color: var(--ok); }
+@media (max-width: 480px) { .pub-acoes button { flex: 1 1 auto; } }
 
 /* M01/M20 — caminho navegável, foco de teclado e adaptação a telas estreitas. */
 .pular-conteudo { position:fixed; z-index:1000; top:8px; left:8px; padding:12px 16px; border:2px solid var(--ok); border-radius:8px; color:var(--tinta); background:var(--cartao); transform:translateY(-150%); }
