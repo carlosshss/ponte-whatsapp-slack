@@ -1037,6 +1037,17 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       return json(res, 200, area || await dados(p));
     }
     if (url.pathname === '/api/publicacoes' && req.method === 'GET') return json(res, 200, acompanhamento());
+    if (url.pathname === '/api/publicacoes/acao' && req.method === 'POST') {
+      if (req.headers['x-csrf'] !== s.csrf) return json(res, 403, { erro: 'token inválido' });
+      if (!filaPublicacao) return json(res, 503, { erro: 'Fila de publicação indisponível.' });
+      let c; try { c = await lerCorpo(req, 4096); } catch { return json(res, 400, { erro: 'pedido inválido' }); }
+      if (!confirmado(c)) return;
+      try {
+        const r = filaPublicacao.controlar(String(c?.id || ''), String(c?.acao || ''));
+        log(`painel: fila ${String(c?.acao || '').slice(0, 24)} ${String(c?.id || '').slice(0, 40)}`);
+        return json(res, 200, { ok: true, texto: r?.texto || 'Feito.' });
+      } catch (e) { return json(res, 409, { erro: e.message }); }
+    }
     if (url.pathname === '/api/aparelho' && req.method === 'GET') {
       if (!aparelho) return json(res, 404, { erro: 'Medidas do aparelho indisponíveis.' });
       return json(res, 200, await aparelho({ serie: url.searchParams.get('serie') === '1' }));

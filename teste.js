@@ -6858,6 +6858,42 @@ test('fila: um lote junta vários agentes, testa uma vez e publica uma vez; sem 
   } finally { r.fim(); }
 });
 
+test('fila: painel confirma OK e instalação, pausa, devolve e retira de vez sem travar as outras', () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { criarFila } = require('./fila-publicacao');
+  const raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-controle-')); let t = 1000;
+  const fila = criarFila({ raiz, agora: () => (t += 10) }), h = (c) => c.repeat(40), ver = (id) => fila.acompanhar().itens.find((i) => i.id === id);
+  try {
+    const a = fila.enfileirar({ commit: h('a'), quem: 'github', titulo: 'GitHub' });
+    assert.deepEqual(ver(a.id).acoes, ['confirmar-ok', 'pausar', 'retirar']);
+    assert.match(fila.controlar(a.id, 'confirmar-ok').texto, /OK confirmado/);
+    assert.match(fila.pegar(a.id).ok, /painel/); assert.equal(fila.pegar(a.id).situacao, 'fila');
+    const b = fila.enfileirar({ commit: h('b'), quem: 'claude', titulo: 'Claude' }), c = fila.enfileirar({ commit: h('c'), quem: 'codex', titulo: 'Codex' });
+    fila.guardarLote({ itens: [b.id, c.id], candidato: h('d'), base: h('e'), reinicios: [] }, null);
+    assert.equal(ver(b.id).situacao, 'aguardando'); assert.ok(ver(b.id).acoes.includes('confirmar-ok'));
+    assert.match(fila.controlar(b.id, 'confirmar-ok').texto, /lote 1/);
+    assert.equal(fila.lote(), null); assert.deepEqual([b, c].map((i) => fila.pegar(i.id).situacao), ['fila', 'fila']);
+    assert.ok([b, c].every((i) => fila.pegar(i.id).ok && fila.pegar(i.id).integrado === h('d')));
+    fila.atualizar(b.id, { tentarEm: Date.now() + 60000 });
+    assert.ok(ver(b.id).acoes.includes('confirmar-instalacao'));
+    assert.match(fila.controlar(b.id, 'confirmar-instalacao').texto, /Instalação confirmada/);
+    assert.equal(fila.pegar(b.id).tentarEm, 0); assert.equal(fila.pegar(b.id).situacao, 'fila');
+    const d = fila.enfileirar({ commit: h('f'), quem: 'codex', titulo: 'Codex 2' }), e = fila.enfileirar({ commit: h('1'), quem: 'codex', titulo: 'Codex 3' });
+    fila.guardarLote({ itens: [d.id, e.id], candidato: h('2'), base: h('3'), reinicios: [] }, null);
+    assert.match(fila.controlar(d.id, 'pausar').texto, /retirada temporariamente/);
+    assert.equal(fila.pegar(d.id).situacao, 'pausada'); assert.equal(fila.lote(), null); assert.equal(fila.pegar(e.id).situacao, 'fila');
+    assert.ok(!fila.pendentes().some((i) => i.id === d.id), 'pausada não segura a fila');
+    assert.deepEqual(ver(d.id).acoes, ['retomar', 'retirar']);
+    assert.throws(() => fila.controlar(d.id, 'confirmar-ok'), /Devolva/);
+    assert.match(fila.controlar(d.id, 'retomar').texto, /de volta à fila/i);
+    assert.equal(fila.pegar(d.id).situacao, 'fila'); assert.ok(fila.pendentes().some((i) => i.id === d.id));
+    fila.controlar(d.id, 'pausar'); assert.match(fila.controlar(d.id, 'retirar').texto, /de vez/);
+    assert.equal(fila.pegar(d.id).situacao, 'retirada'); assert.deepEqual(ver(d.id).acoes, []);
+    assert.ok(!fila.pendentes().some((i) => i.id === d.id), 'retirada de vez não volta'); assert.ok(fila.todos().some((i) => i.id === d.id));
+    const semOk = fila.enfileirar({ commit: h('4'), quem: 'github', titulo: 'Sem OK' });
+    assert.throws(() => fila.controlar(semOk.id, 'confirmar-instalacao'), /OK/);
+  } finally { fs.rmSync(raiz, { recursive: true, force: true }); }
+});
+
 test('fila: cartão que falhou some do "não subiu" quando o commit dele entra no ar por outra publicação', async () => {
   const r = repoDeEnsaio();
   try {
@@ -7303,6 +7339,33 @@ test('painel: a Árvore recebe a fila única e as edições do Chat, e não diz 
     assert.deepEqual(r.noAr, { commit: 'abcdef1234', em: '2026-12-14T11:42:58.190Z' }); assert.equal(r.publicador, true);
     trava.soltar(); assert.equal((await ler()).publicador, false);
   } finally { trava.soltar(); srv.closeAllConnections?.(); srv.close(); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('painel: ações da fila pelo painel pedem CSRF e reautenticação e mudam o item', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { once } = require('node:events');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-painel-fila-')), { criarPainel, hashSenha } = require('./painel');
+  fs.writeFileSync(path.join(base, 'painel-senha.json'), JSON.stringify(hashSenha('senha-de-teste-123')));
+  const fila = require('./fila-publicacao').criarFila({ raiz: base }), item = fila.enfileirar({ commit: '9'.repeat(40), quem: 'github', titulo: 'Mudança' });
+  const srv = criarPainel({ base, estado: {}, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas: null, tiposAvisos: {}, host: '127.0.0.1', porta: 0, filaPublicacao: fila }).iniciar();
+  try {
+    if (!srv.listening) await once(srv, 'listening');
+    const url = 'http://127.0.0.1:' + srv.address().port;
+    const login = await fetch(url + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ senha: 'senha-de-teste-123' }) });
+    const cookie = String(login.headers.get('set-cookie')).split(';')[0];
+    const csrf = (await (await fetch(url + '/api/sessao', { headers: { cookie } })).json()).csrf;
+    const ler = () => fetch(url + '/api/publicacoes', { headers: { cookie } }).then((r) => r.json());
+    const corpo = { id: item.id, acao: 'pausar' };
+    const post = (headers, body = corpo) => fetch(url + '/api/publicacoes/acao', { method: 'POST', headers: { cookie, 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    assert.equal((await post({})).status, 403, 'sem CSRF não age');
+    assert.equal((await post({ 'x-csrf': csrf })).status, 428, 'pede a senha de novo');
+    assert.equal(fila.pegar(item.id).situacao, 'fila');
+    const reauth = await fetch(url + '/api/reautenticar', { method: 'POST', headers: { cookie, 'content-type': 'application/json', 'x-csrf': csrf },
+      body: JSON.stringify({ rota: '/api/publicacoes/acao', corpo, senha: 'senha-de-teste-123' }) }).then((r) => r.json());
+    const r = await post({ 'x-csrf': csrf, 'x-ponte-reautenticacao': reauth.token });
+    assert.equal(r.status, 200); assert.match((await r.json()).texto, /retirada temporariamente/);
+    assert.equal(fila.pegar(item.id).situacao, 'pausada');
+    const dados = await ler(); assert.deepEqual(dados.itens.find((i) => i.id === item.id).acoes, ['retomar', 'retirar']);
+  } finally { srv.closeAllConnections?.(); srv.close(); fs.rmSync(base, { recursive: true, force: true }); }
 });
 
 test('pedido do dono publica direto: GitHub com a linha em todos os commits e melhoria testada sem risco', async () => {

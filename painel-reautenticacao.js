@@ -4,7 +4,7 @@ const { createHash, randomBytes } = require('node:crypto');
 
 const PRAZO = 90000;
 // T-0232/R9 (P5): /api/acao e /api/chat/limpar entram na lista de reautenticação.
-const ACESSOS = new Set(['/api/reiniciar', '/api/agentes/reiniciar', '/api/chat/publicacoes', '/api/compras/conexao', '/api/acao', '/api/chat/limpar']);
+const ACESSOS = new Set(['/api/reiniciar', '/api/agentes/reiniciar', '/api/chat/publicacoes', '/api/publicacoes/acao', '/api/compras/conexao', '/api/acao', '/api/chat/limpar']);
 
 function sensivel(rota, corpo) {
   return ACESSOS.has(rota) || (rota === '/api/chat' && corpo?.publicar === true) ||
