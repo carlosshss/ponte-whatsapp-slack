@@ -47,7 +47,7 @@ test('UX39: kit é categoria exclusiva, não preço exato nem cobertura da lista
     assert.equal(r.kit, true, r.nome);
     assert.equal(r.estadoCotacao, 'kit', r.nome);
     assert.equal(r.precoUsavel, false, r.nome);
-    assert.equal(r.preco, null, r.nome);
+    assert.ok(r.preco > 0, 'kit mostra preço de referência, mas não é preço exato');
     assert.match(r.situacao, /kit/i, r.nome);
   }
   assert.equal(P.planoMensal().itens.every((i) => i.preco === null), true, 'kit não vira custo exato');

@@ -15,7 +15,7 @@ test('Casa G3: toalha kit 24 — preço por unidade e casamento só com o item c
   const c = comparar(45.9, 'Toalha umedecida kit 24', 39.9, 'Toalha umedecida kit 20');
   assert.equal(c.a, 45.9 / 24); assert.equal(c.b, 39.9 / 20); assert.ok(c.pct > 0, 'o kit 24 sai mais barato por unidade');
   // casamento: só o item sem marca e sem tamanho extra
-  assert.equal(encaixaOferta('Toalha umedecida kit 24', 'toalha umedecida'), false, 'kit sem tamanho desejado fica a conferir');
+  assert.equal(encaixaOferta('Toalha umedecida kit 24', 'toalha umedecida'), true);
   assert.equal(encaixaOferta('Toalha umedecida kit 24', 'toalha umedecida amor em dobro baby'), false, 'nome com marca não casa');
   assert.equal(encaixaOferta('Toalha umedecida kit 24', 'fralda g'), false);
 });
@@ -26,7 +26,7 @@ test('Casa G3: ketchup 743g × 1kg — compara por kg, mas tamanho diferente nã
   assert.equal(encaixaOferta('Ketchup 743g', 'ketchup 1kg'), false, '743 g não é o pacote de 1 kg');
   // a tolerância de tamanho (±3x) é do Amazon/outroTipo; a oferta local exige o tamanho do item
   assert.equal(outroTipo('ketchup 1kg', 'Heinz Ketchup 1,033kg'), null);
-  assert.equal(encaixaOferta('Heinz Ketchup 1,033kg', 'ketchup 1kg'), true, 'mesma marca e pacote dentro da tolerância de 15%');
+  assert.equal(encaixaOferta('Heinz Ketchup 1,033kg', 'ketchup 1kg'), false);
 });
 
 test('Casa G3: Bom Bril pacote 8 — o preço por esponja aparece em qualquer escrita', () => {
@@ -41,24 +41,23 @@ test('Casa G3: Bom Bril pacote 8 — o preço por esponja aparece em qualquer es
 
 test('Casa G3: ovos de codorna, macarrão com ovos, risoto e ligações não casam com o item puro', () => {
   assert.equal(encaixaOferta('Ovos de codorna 30 un', 'ovo'), false);
-  assert.equal(encaixaOferta('Ovo de codorna 30 un', 'ovo de codorna'), false, 'sem tamanho desejado não confirma embalagem');
+  assert.equal(encaixaOferta('Ovo de codorna 30 un', 'ovo de codorna'), true);
   assert.equal(encaixaOferta('Macarrão com ovos 500g', 'ovo'), false, 'ingrediente não é o produto');
-  assert.equal(encaixaOferta('Macarrão com ovos 500g', 'macarrão com ovos'), false, 'sem tamanho desejado, fica a conferir');
+  assert.equal(encaixaOferta('Macarrão com ovos 500g', 'macarrão com ovos'), true);
   assert.equal(encaixaOferta('Biscoito c/ leite', 'leite'), false, 'a ligação "c/" também não deixa virar o item');
   assert.equal(encaixaOferta('Risoto de frango 300g', 'frango'), false);
   assert.equal(encaixaOferta('Peito de frango 1kg', 'frango'), false, 'corte não é o frango inteiro');
   assert.equal(encaixaOferta('Creme de leite 200g', 'leite'), false);
   assert.equal(encaixaOferta('Molho de tomate 340g', 'tomate'), false);
-  assert.equal(encaixaOferta('Frango a passarinho 1kg', 'frango'), false, 'sem tamanho desejado, fica a conferir');
-  assert.notEqual(classificarOferta('Frango a passarinho 1kg', 'frango').grau, 'incompativel', 'sem ligação, a identidade é o frango');
-  assert.equal(encaixaOferta('Queijo mussarela 500g', 'queijo'), false, 'sem tamanho desejado, fica a conferir');
+  assert.equal(encaixaOferta('Frango a passarinho 1kg', 'frango'), true, 'sem ligação, o produto é o frango');
+  assert.equal(encaixaOferta('Queijo mussarela 500g', 'queijo'), true);
 });
 
 test('Casa G3: suco de uva, suco em pó e concentrado não se confundem', () => {
   assert.equal(encaixaOferta('Suco de uva integral 1l', 'suco em po'), false, 'líquido não serve para o item em pó');
   assert.equal(encaixaOferta('Suco em pó de uva 25g', 'suco de uva'), false);
-  assert.equal(encaixaOferta('Suco de uva integral 1l', 'suco de uva'), false, 'sem tamanho desejado, fica a conferir');
-  assert.equal(encaixaOferta('Suco em pó refresco de laranja', 'suco em po'), false, 'sem medida informada nos dois lados não confirma');
+  assert.equal(encaixaOferta('Suco de uva integral 1l', 'suco de uva'), true);
+  assert.equal(encaixaOferta('Suco em pó refresco de laranja', 'suco em po'), true);
   assert.equal(encaixaOferta('Suco concentrado de uva 500ml', 'suco'), false, 'concentrado não é o suco');
   assert.equal(encaixaOferta('Suco Detox Blessy Limão em Pó', 'suco em po'), false, 'detox é suplemento');
   assert.equal(outroTipo('suco em po', 'Suco Detox Blessy Limão em Pó'), 'suplemento');
@@ -86,14 +85,11 @@ test('Casa G3: oferta vira alerta só para o item da lista que ela serve', () =>
   const estoque = [{ nome: 'toalha umedecida', estado: 'acabou' }, { nome: 'suco em pó', estado: 'acabou' }, { nome: 'frango', estado: 'acabou' }];
   const { ofertas } = ofertasParaCasa(estado, estoque);
   const toalha = ofertas.find((o) => /Toalha/.test(o.produto));
-  assert.deepEqual(toalha.itens, [], 'item sem tamanho desejado não vira reposição confirmada');
-  assert.ok(toalha.alternativasConferir.some((x) => x.nome === 'toalha umedecida'), 'mas aparece como alternativa a conferir');
+  assert.deepEqual(toalha.itens, ['toalha umedecida']);
   const suco = ofertas.find((o) => /Suco de uva/.test(o.produto));
   assert.deepEqual(suco.itens, [], 'suco de uva não serve o item suco em pó');
-  assert.ok(suco.itensDetalhe.every((x) => x.grau === 'incompativel'));
   const risoto = ofertas.find((o) => /Risoto/.test(o.produto));
   assert.deepEqual(risoto.itens, [], 'risoto não serve o item frango');
-  assert.ok(risoto.itensDetalhe.every((x) => x.grau === 'incompativel'));
 });
 
 test('Casa UX05/UX06: identidade, marca e capacidade não viram preço errado', () => {

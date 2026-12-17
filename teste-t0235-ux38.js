@@ -51,7 +51,7 @@ test('UX38: motivo distingue tamanho desejado não definido de medida ausente no
   assert.equal(frango.grau, 'conferir');
   assert.match(frango.motivo, /Tamanho desejado não definido/i);
   assert.doesNotMatch(frango.motivo, /medida não confirmada no anúncio/i);
-  assert.equal(encaixaOferta('Peito de Frango 400g', { nome: 'Peito de frango' }), false);
+  assert.equal(classificarOferta('Peito de Frango 400g', { nome: 'Peito de frango' }).grau, 'conferir');
   const arroz = classificarOferta('Arroz', { nome: 'Arroz 1kg' });
   assert.equal(arroz.grau, 'conferir');
   assert.match(arroz.motivo, /Medida do anúncio não informada/i);

@@ -34,8 +34,8 @@ test('Casa G2: casos do relatório — tempero, mix e juntados', () => {
   assert.equal(sugerirNome('Lemon Pepper'), null);
   // genérico não engole específico: oferta de Lemon Pepper não é o item "mix de temperos"
   assert.equal(encaixaOferta('Tempero Lemon Pepper', 'mix de temperos'), false);
-  assert.equal(encaixaOferta('Mix de temperos', 'mix de temperos'), false, 'sem medida informada, fica a conferir');
-  assert.equal(encaixaOferta('Alho triturado 500g', 'alho triturado'), false, 'sem tamanho desejado fica como alternativa a conferir, não como embalagem exata');
+  assert.equal(encaixaOferta('Mix de temperos', 'mix de temperos'), true);
+  assert.equal(encaixaOferta('Alho triturado 500g', 'alho triturado'), true);
   assert.equal(encaixaOferta('Alho triturado 500g', 'alho'), false);
 });
 

@@ -74,7 +74,30 @@ const medida = (s) => {
   if (un === 'ml' || un.startsWith('l')) return Math.round(un === 'ml' ? qtd : qtd * 1000) + 'ml';
   return qtd + 'un';
 };
-const encaixaOferta = (produto, item) => classificarOferta(produto, item).grau === 'mesma_embalagem';
+const encaixaOferta = (produto, item) => {
+  if (item && typeof item === 'object') {
+    if (item.marca && !require('./apps-casa').marcaConfere(item.marca, produto)) return false;
+    if (require('./apps-casa').motivoIncompativel(item, produto)) return false;
+  }
+  const nomeItem = item && typeof item === 'object' ? item.nome : item;
+  // Equivalência pela chave canônica do projeto (util): "leite integral" casa com "Leite Integral",
+  // "arroz 5 kg" não casa com "arroz integral" e o tamanho sempre é conferido.
+  const alvo = tokensProduto(semMedida(nomeItem)), p = tokensProduto(semMedida(produto)), tamanho = medida(nomeItem);
+  if (!(alvo.length > 0 && alvo.every((t) => p.includes(t)) && (!tamanho || tamanho === medida(produto)))) return false;
+  // o item é o PRODUTO da oferta, não um ingrediente dela: "Macarrão com ovos" não é "Ovo"
+  if (!p.slice(0, 2).includes(alvo[0])) return false;
+  // mesma regra quando a ligação some dos tokens ("Biscoito c/ leite" não é "leite"):
+  // item de uma palavra só, precedido de "com/de/c/" e não sendo a primeira palavra
+  if (alvo.length === 1) {
+    const t = norm(produto), alvo0 = alvo[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp('\\b(?:com|de|c\\/)\\s+' + alvo0 + 's?\\b').test(t) && !new RegExp('^' + alvo0 + 's?\\b').test(t)) return false;
+  }
+  const i = norm(nomeItem), o = norm(produto);
+  // "em pó" é tipo de produto: um lado em pó e o outro não nunca é o mesmo item
+  if (/\bem po\b/.test(i) !== /\bem po\b/.test(o)) return false;
+  for (const q of ['codorna', 'risoto', 'arboreo', 'conserva', 'concentrado', 'triturado']) if (new RegExp('\\b' + q).test(o) && !new RegExp('\\b' + q).test(i)) return false;
+  return !require('./tipo-produto').outroTipo(nomeItem, produto);
+};
 /** Distingue o que a oferta local é em relação ao item: mesma embalagem, mesma base, alternativa ou incompatível.
  *  Identidade vem antes da medida; o motivo estruturado do catálogo é a única autorização de equivalência. */
 function classificarOferta(produto, item) {
@@ -184,7 +207,7 @@ function ofertasParaCasa(estado, estoque = [], agora = Date.now()) {
     const medInfo = require('./medida-preco').lerMedida(o.produto);
     const usual = medianaDe(o.produto);
     const detalhes = baixos.map((e) => ({ nome: e.nome, ...classificarOferta(o.produto, e) })).filter((x) => x.grau !== 'incompativel');
-    const exatos = detalhes.filter((x) => x.grau === 'mesma_embalagem');
+    const exatos = baixos.filter((e) => encaixaOferta(o.produto, e)).map((e) => ({ nome: e.nome }));
     const ref = require('./medida-preco').textoDaMedida(o.preco, medInfo);
     // Produto vendido por peso/volume de 1 kg/L: não repetir o mesmo R$ duas vezes no cartão.
     const refFinal = medInfo.base && medInfo.qtd === 1000 && !medInfo.kit && !(medInfo.pacote > 1) ? '' : ref;
