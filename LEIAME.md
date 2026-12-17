@@ -529,14 +529,16 @@ Para encerrar de vez do lado de fora: no iPhone, app **Atalhos** → **Automaç�
 - **Reinício no meio**: a melhoria que estava "sendo feita" vira "não deu certo" (motivo: interrompida pelo reinício) e dá para tentar de novo com `fazer N`.
 - **Falhas em português**: o motivo vem simples ("o limite de uso da IA estourou", "demorou demais", "a conexão falhou", "a mudança quebrou testes que já funcionavam"...); código e erro técnico não aparecem no WhatsApp.
 - **Antes de reiniciar**, a ponte confere a sintaxe de **todos** os `.js` da pasta e roda os testes; se algo falhar, não reinicia e diz o motivo.
-## 5w. Lojas pelo navegador, limites e segurança da P2 (14/12/2026)
+## 5w. Lojas pelo site, limites e segurança da P2 (14/12/2026)
+
+> **Parado desde 17/12/2026** (seção 5z): a Ponte não abre mais o site das lojas nem mexe no carrinho delas. O código abaixo continua guardado, desligado, para quando você quiser de volta.
 
 **Mercado Livre, Amazon e Shopee pelo navegador** (`marketplaces/`). As APIs não servem a pessoa física que compra, então a Ponte usa um Chromium sem tela com a SUA sessão:
 - **Login uma vez só**, num computador com tela: `PONTE_SENHA=... NAVEGADOR=/caminho/do/chrome node marketplaces/login.js amazon` (ou `mercadoLivre`, `shopee`). Você entra na conta (senha, MFA e CAPTCHA são com você), aperta Enter, e só os cookies da loja são guardados, cifrados com a `PONTE_SENHA`, em `navegador-lojas/<loja>.cookies.enc`. Copie esse arquivo para a mesma pasta no S20. Sem a `PONTE_SENHA` ele não abre.
 - A Ponte pesquisa, lê o anúncio para conferir preço e estoque, mexe no carrinho da conta e leva o checkout até a conferência. **Ela nunca clica em finalizar, pagar ou comprar agora**: essa etapa é sua, no seu aparelho. Não guarda cartão, CVV nem códigos.
 - Pediu login, CAPTCHA ou verificação em duas etapas? A Ponte avisa e tenta resolver pelo próprio servidor. Sessão vencida: refaça o login.
 - O navegador só acessa os domínios da própria loja (também nos redirecionamentos), roda um por vez (limitador `navegador`) e fecha ao terminar.
-- **Os seletores de carrinho e checkout (`marketplaces/lojas.js`) não foram testados em conta real**: este ambiente de desenvolvimento não alcança as lojas. A tela Casa › Carrinho mostra "a validar no S20" até você testar. A leitura de preço usa os dados estruturados da página (JSON-LD), que mudam menos que o visual.
+- **Os seletores de carrinho e checkout (`marketplaces/lojas.js`) não foram testados em conta real**: este ambiente de desenvolvimento não alcança as lojas. A leitura de preço usa os dados estruturados da página (JSON-LD), que mudam menos que o visual.
 - `compras-normalizacao.js` (ASIN/MLB/Shopee, GTIN, quantidade e preço por unidade), `compras-comparacao.js` (custo efetivo, cupons, exata × similar, frete desconhecido ≠ zero) e `compras-transacao.js` (estados, autorização de uso único, revalidação e "estado desconhecido" que bloqueia repetição) são a base; a execução financeira automática continua desligada.
 
 **Outros itens da P2**
@@ -581,6 +583,26 @@ A ponte lê os apps instalados no próprio S20, um por vez, sem usar o WhatsApp 
 - **Quando um app falha** (não abriu, pediu para entrar na conta, pediu atualização, aviso do celular por cima): o motivo aparece no quadro Apps das lojas, no Hoje e na lista de Conexões do Robô.
 - **Tela**: a leitura acende a tela no brilho mínimo e, no fim, volta à tela inicial, apaga a tela e devolve o brilho. Nenhuma outra configuração do celular é mudada. Uma leitura em tela virtual (sem acender) não foi possível neste Android.
 - **O que a ponte nunca faz nos apps**: entrar na conta, digitar senha, pôr no carrinho, comprar ou pagar. Ela só abre o app, lê, rola, toca no caminho das ofertas e abre a busca por link. Se aparecer o aviso de atualização do Samsung ("Instalar agora"), ela não toca em nada.
+
+
+## 5z. Só pelos apps, sem site e sem carrinho das lojas (17/12/2026)
+
+Pedido do dono: "todo contexto agora precisa rodar nos aplicativos nao é para  usar mais site nem na amazon, por enquanto não vamos por nos carrinhos das lojas somente enviar link e salvar ele no painel".
+
+| | Amazon, Mercado Livre e Shopee |
+|---|---|
+| Busca e preço | pelos apps do celular |
+| Carrinho | não por enquanto; a Ponte salva o link |
+| Pedido e pagamento | você, no app da loja |
+| Rastreio | apps e Gmail |
+
+- **Pedido de preço ou de carrinho** ("quanto custa leite", "põe 2 litros de leite no carrinho", "o mais barato na Amazon X", "pesquisar X nas três lojas", foto com "carrinho" na legenda): a Ponte procura nos apps e responde com o melhor de cada loja e o link. No pedido de carrinho, ela diz uma vez: "Não ponho no carrinho por enquanto; deixei o link salvo no painel."
+- **O link**: o do próprio produto, quando o app mostra um; senão, o link da busca na loja com o título exato do produto achado. A resposta sempre diz qual dos dois é. Os leitores dos apps de hoje não trazem o endereço do anúncio, então na prática vem o link da busca; abrir no celular leva ao app da loja.
+- **Casa › Compras e entregas › Links para comprar**: produto, loja, preço, "salvo em 17/12", tipo de link, botões **Abrir**, **Comprei**, **Descartar** e **Reabrir**, filtro por loja e situação, e um campo para colar um link. O mesmo produto na mesma loja atualiza a entrada (o preço antigo fica no histórico). Guarda até 200 links. **Comprei só marca**: estoque e gastos continuam vindo da nota ou do banco.
+- **Produto acompanhado** que chega ao preço-alvo: o aviso leva o link, que fica salvo no painel.
+- **Desligado** (`compras.js`, opção `siteDasLojas`, falsa por padrão): o navegador das lojas, as rotinas "Acompanhamento nas lojas" (30 min) e "Sessões das lojas" (6 h), a pesquisa ao vivo pelo site, o carrinho externo, cupons, cesta, frete, checkout e conferência ao vivo. Essas telas somem do painel e as rotas respondem "Por enquanto a Ponte não mexe no carrinho das lojas. Use o link salvo."
+- **Guardado sem apagar**: `marketplaces/navegador.js`, `lojas.js`, `perfis-*.js`, sessões e cookies cifrados.
+- Testes: `teste-apps-sem-site.js` (um navegador falso que falha se for chamado passa por todos os caminhos de compras).
 
 ## Novidades do balcão (16/12/2026)
 

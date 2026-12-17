@@ -662,3 +662,17 @@ Pedidos do dono: "eu não quero mais que use o whats e sim os apps tanto para os
 - **Tela virtual**: `cmd display` deste Android 15 não cria tela virtual; ficou a tela física no brilho mínimo, apagada no fim.
 - **Parte A (Casa)**: preço por kg/litro e pacote (A1, A2); Economia conta cada nota como uma compra e explica o zero (A3); números do painel batem com o que está listado (A4); manutenção sem "em dia" falso (A5); "parece ser o mesmo" com botão de juntar e "Pôr no estoque" (A6); entregas com produto, loja e data em vez do código (A7); corretor de nome sem IA, com confirmação no WhatsApp só para erro de digitação (A8, `casa-produtos.js`); apelido de loja "Mercado perto de casa" no histórico, gastos, Economia e nota nova, só na exibição (A9).
 - **Testes**: `teste-apps-lojas.js` (Parte B) e `teste-casa-pendencias.js` (Parte A), sem depender do celular. Telas gravadas em `testes/telas-apps/` (sem dado pessoal).
+
+## 31. 17/12/2026 — tudo pelos apps, sem site e sem carrinho das lojas
+
+Pedido do dono: "todo contexto agora precisa rodar nos aplicativos nao é para  usar mais site nem na amazon, por enquanto não vamos por nos carrinhos das lojas somente enviar link e salvar ele no painel".
+
+- **Lojas**: busca e preço pelos apps; carrinho: não por enquanto, a Ponte salva o link; pedido e pagamento: o dono, no app da loja; rastreio: apps e Gmail.
+- **`compras.js`**: opção `siteDasLojas` (falsa por padrão). Sem ela o navegador das lojas não é criado nem usado, mesmo se for passado. `comandoAoVivo` (carrinho, "mais barato na Amazon", "nas três lojas"), `amazonDaFoto` e `buscarAoVivo` chamam `procurarNosApps` (= `appsCasa.procurar`). As operações de carrinho externo, checkout, cupom, cesta, edição, sessão e oferta ao vivo devolvem `FRASE_SEM_SITE`.
+- **`ponte.js`**: saíram as rotinas `acompanhar-pedidos-loja` e `sessoes-lojas`.
+- **`links-compra.js`**: `estado.linksCompra` (até 200; mesmo produto + loja atualiza e guarda o preço antigo). Link do produto se o app deu (`p.link`, `p.url` ou texto de compartilhar), senão a busca da loja com o título exato; o tipo vai na resposta.
+- **`apps-casa.procurar(termos, { origem, carrinho, lojas })`**: melhor de cada loja (`porLoja`), salva os links e responde "Salvei no painel, em Casa › Links para comprar."; com `carrinho`, diz uma vez "Não ponho no carrinho por enquanto; deixei o link salvo no painel."
+- **Painel**: aba Casa › Compras e entregas › Links para comprar (`painel-casa` ações `linkMarcar` e `linkColar`); as rotas do site respondem 409 com a frase; os botões do site só aparecem com `siteDasLojas`.
+- **`mercado.js`**: `guardarDoApp` monta o link; o aviso de preço-alvo salva e manda o link. Com `buscarNosApps` (sempre na ponte), o caminho do Claude com WebSearch/WebFetch e `conferirLinks` não rodam.
+- **Parado, não apagado**: `marketplaces/navegador.js`, `lojas.js`, `perfis-*.js`, sessões e cookies.
+- Testes: `teste-apps-sem-site.js`.
