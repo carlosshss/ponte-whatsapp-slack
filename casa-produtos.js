@@ -69,6 +69,16 @@ function sugerirNome(nome, { soErros = false } = {}) {
   if (soErros && semAcento(novo).toLowerCase() === semAcento(original).toLowerCase()) return null;
   return novo;
 }
+/**
+ * Texto para comparar sem maiúscula nem acento, com UMA unidade por letra do original ([...texto]):
+ * plano[i] corresponde a letras[i], inclusive com emoji (que vira '#', separador). Assim um índice
+ * achado em plano corta letras no mesmo lugar.
+ */
+function letrasComparaveis(texto) {
+  const letras = [...String(texto || '')];
+  const plano = letras.map((c) => { const n = c.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase(); return n.length === 1 ? n : '#'; }).join('');
+  return { letras, plano };
+}
 const LOJA_PADRAO = 'luciane jumes coelho cia ltda';
 function chaveLoja(nome) {
   return chaveProduto(nome).replace(/\be\b/g, '').replace(/\s+/g, ' ').trim();
@@ -94,8 +104,7 @@ function comApelido(estado, texto, loja) {
   const ponto = /^(?:ltda|cia|me|sa|eireli|epp)$/.test(palavras.at(-1)) ? '\\.?' : '';
   const re = new RegExp('(?<![a-z0-9])' + palavras.map(escapar).join(entre) + '(?![a-z0-9])' + ponto, 'g');
   // uma letra do texto vira uma letra comparada: as posições valem no texto original
-  const plano = [...t].map((c) => (c.normalize('NFD').replace(/\p{M}/gu, '') || c).slice(0, 1).toLowerCase()).join('');
-  const letras = [...t];
+  const { letras, plano } = letrasComparaveis(t);
   let saida = '', ultimo = 0;
   for (const m of plano.matchAll(re)) {
     saida += letras.slice(ultimo, m.index).join('') + apelido;
@@ -137,4 +146,4 @@ function confirmarNome(estado, texto, canal, agora = Date.now()) {
   pendencias[chave] = { nome: pedido[2], original: texto, corrigido: pedido[1] + ' ' + sugestao, em: agora };
   return { pergunta: 'Você quis dizer “' + sugestao + '”? Responda sim ou não.' };
 }
-module.exports = { GRAFIA, ERROS, confirmarNome, pareceMesmo, sugerirNome, apelidoLoja, comApelido, definirApelido };
+module.exports = { GRAFIA, MARCAS, ERROS, letrasComparaveis, confirmarNome, pareceMesmo, sugerirNome, apelidoLoja, comApelido, definirApelido };

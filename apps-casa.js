@@ -95,28 +95,50 @@ const NAO_PRODUTO = new RegExp([
   '\\b(?:as \\d|\\d{1,2} ?h\\b|\\d{1,2}:\\d{2}|amanha|hoje|depois|ontem)',
   '\\b(?:google|internet|web|site|youtube)\\b',
   '\\b(?:amazon|mercado livre|shopee|lojas?|ao vivo|mais barat[oa]s?|mais em conta|menor preco)\\b',
+  // pessoas: "busca minha mãe", "busca as crianças na escola"
+  '\\b(?:minhas? (?:mae|filhas?|esposa|mulher|namorada|avo|irmas?|tias?|amigas?)|meus? (?:pai|filhos?|marido|namorado|avo|irmaos?|tios?|amigos?)|(?:as|os) (?:criancas|meninos|meninas|guris|gurias))\\b',
+  '^(?:criancas|filhos?|filhas?|mae|pai|vo|vovo)\\b',
+  // documentos, pedidos e entregas: "acha a nota do mercado", "procura o comprovante", "procura o rastreio"
+  '\\b(?:notas?(?: fiscal| fiscais)?|cupom fiscal|comprovantes?|recibos?|documentos?|rastreios?|encomendas?|pedidos?|entregas?|receitas?)\\b',
+  // coisas dele e lugares: "acha meu celular", "busca o Pedro no aeroporto"
+  '\\b(?:meus? (?:celular|carro|oculos|documentos?|cartoes?)|minhas? (?:chaves?|carteira|bolsa|mochila))\\b',
+  '\\b(?:na|no) (?:escola|aeroporto|oficina|trabalho|rodoviaria|faculdade|creche|medico|hospital|academia|igreja|clinica)\\b',
+  // serviços não são produto de loja: "quanto custa o conserto", "quanto sai a passagem", "quanto custa o frete"
+  '\\b(?:conserto|consertar|frete|fretes|passage(?:m|ns)|consultas?|corridas?|servicos?|mao de obra|instalacao|reforma|viage(?:m|ns)|uber|taxi|hotel|pousada|mensalidade|matricula)\\b',
 ].join('|'));
 // ---------- pedido de preço em frase natural ----------
-// Compara sem maiúscula nem acento, mas devolve o termo com a grafia do dono: cada letra do
-// texto vira exatamente uma letra no texto comparado, então as posições batem nos dois.
-function semMarcas(s) { return [...String(s)].map((c) => (c.normalize('NFD').replace(/\p{M}/gu, '') || c).slice(0, 1).toLowerCase()).join(''); }
+// Compara sem maiúscula nem acento, mas devolve o termo com a grafia do dono. Os dois textos andam
+// por letra ([...texto], casa-produtos.letrasComparaveis): com emoji as posições continuam batendo.
+const { letrasComparaveis, GRAFIA, MARCAS, ERROS } = require('./casa-produtos');
+const semMarcas = (s) => letrasComparaveis(s).plano;
 function cortar(texto, re) {
-  // remove de texto (original) os trechos que re acha na versão sem acento
-  let orig = texto, norm = semMarcas(texto);
+  // remove do texto do dono os trechos que re acha na versão comparável
+  let { letras, plano } = letrasComparaveis(texto);
   for (;;) {
-    const m = re.exec(norm);
+    const m = re.exec(plano);
     if (!m || !m[0]) break;
-    orig = orig.slice(0, m.index) + ' ' + orig.slice(m.index + m[0].length);
-    norm = norm.slice(0, m.index) + ' ' + norm.slice(m.index + m[0].length);
+    const fim = m.index + m[0].length;
+    letras = [...letras.slice(0, m.index), ' ', ...letras.slice(fim)];
+    plano = plano.slice(0, m.index) + ' ' + plano.slice(fim);
     if (!re.global) break;
     re.lastIndex = 0;
   }
-  return orig.replace(/\s+/g, ' ').trim();
+  return letras.join('').replace(/\s+/g, ' ').trim();
 }
+const depoisDe = (texto, n) => [...texto].slice(n).join('');
+// Palavras que dizem "produto de mercado ou loja" (dicionário do corretor de nomes, sem as ligações
+// e os adjetivos, que não bastam sozinhos)
+const NAO_BASTAM = new Set(['e', 'de', 'do', 'da', 'com', 'para', 'sem', 'em', 'branco', 'preto', 'simples', 'dupla', 'integral', 'light',
+  'zero', 'adulto', 'filhote', 'neutro', 'tradicional', 'refinado', 'cristal', 'mineral', 'liquido', 'folha', 'filme', 'pano', 'lava', 'peito']);
+const DICIONARIO = new Set([...GRAFIA, ...MARCAS, ...Object.keys(ERROS)].map((p) => chaveProduto(p).replace(/\s+/g, '')).filter((p) => p && !NAO_BASTAM.has(p)));
+const TEM_MEDIDA = /\b\d+(?:[.,]\d+)?\s*(?:mg|g|kg|ml|l|lt|litros?|quilos?|kilos?|gramas?|un|unid|unidades?|m|metros?|rolos?|folhas?|caps|comprimidos?|capsulas?|pacotes?|caixas?|latas?|fardos?)\b|\b(?:kits?|pacotes?|fardos?|caixas?|latas?|garrafas?|refil|duzias?)\b/;
+const PEDE_PRECO = /\b(?:preco|precos|promocao|promocoes|mais barat[oa]s?|mais em conta|menor preco)\b|^quanto\s+(?:esta|ta|custa|custam|sai|saem|anda)\b/;
+// O verbo fraco ("procura", "busca", "acha", "pesquisa") também quer dizer buscar alguém, achar um
+// documento ou pesquisar na internet: só vale com sinal de produto (veja pedidoDePreco).
+const FRACO = /^(?:me\s+)?(?:procura|procure|procurar|pesquisa|pesquise|pesquisar|busca|busque|buscar|acha|ache|achar)\b(?:\s+(?:pra|para)\s+mim)?(?:\s+ai)?\s+/;
 const PEDIDOS = [
   /^(?:(?:me\s+)?acha|tem|ha)\s+promocao\s+(?:d[eoa]s?)\s+/,
-  // "procura", "me acha", "pesquisa pra mim", "busca aí"
-  /^(?:me\s+)?(?:procura|procure|procurar|pesquisa|pesquise|pesquisar|busca|busque|buscar|acha|ache|achar)\b(?:\s+(?:pra|para)\s+mim)?(?:\s+ai)?\s+/,
+  FRACO,
   // "quanto está", "quanto tá", "quanto custa", "quanto sai", "quanto tá custando"
   /^quanto\s+(?:(?:esta|ta)(?:\s+custando)?|custa|custam|sai|saem|anda)\s+/,
   /^qual\s+(?:e\s+)?(?:o\s+)?preco\s+(?:d[eoa]s?)\s+/,
@@ -134,13 +156,15 @@ const EMBALAGENS = 'pacotes?|pct|caixas?|latas?|garrafas?|fardos?|unidades?|un|s
  * "procura 2 litros de leite pra mim por favor" → "leite 2 L"; "quanto custa o café?" → "café";
  * "pesquisa fralda mais barata" → "fralda"; "pesquisa 3", "quanto está o dólar" → null.
  */
-function pedidoDePreco(frase) {
+function pedidoDePreco(frase, { conhecidos = [] } = {}) {
   let texto = String(frase || '').trim().replace(/[?!.…]+$/, '').replace(/\s+/g, ' ');
   texto = cortar(texto, new RegExp(ENCHIMENTO_INICIO.source));
   const norm = semMarcas(texto);
-  const verbo = PEDIDOS.map((re) => re.exec(norm)).find(Boolean);
-  if (!verbo) return null;
-  let termo = texto.slice(verbo[0].length);
+  const qual = PEDIDOS.findIndex((re) => re.test(norm));
+  if (qual < 0) return null;
+  const verbo = PEDIDOS[qual].exec(norm);
+  const fraco = PEDIDOS[qual] === FRACO;
+  let termo = depoisDe(texto, verbo[0].length);
   // loja, modo ou "nas 3 lojas" citados: é dos comandos de compras (navegador, comparação nas lojas)
   if (/\b(?:amazon|mercado livre|shopee|lojas?|ao vivo|google)\b/.test(semMarcas(termo))) return null;
   // "X mais barato de 1kg, 2kg e 5kg" (vários tamanhos) também é dos comandos de compras
@@ -150,11 +174,18 @@ function pedidoDePreco(frase) {
   termo = cortar(termo, /^(?:me\s+)?(?:o\s+)?preco\s+(?:d[eoa]s?)\s+/);
   termo = cortar(termo, /^(?:o|a|os|as)\s+/);
   // quantidade no começo: "2 litros de leite", "5kg arroz", "meio quilo de carne", "duas caixas de leite"
+  const semArtigo = semMarcas(termo).replace(/[^a-z0-9\s]+/g, ' ').trim().replace(/^(?:um|uma)\s+/, '');
   const n = semMarcas(termo);
+  // sinal de produto para o verbo fraco: medida ou embalagem, pedido de preço na frase, palavra
+  // de produto no começo (dicionário do corretor) ou algo que ele já tem no estoque ou acompanha
+  const primeira = chaveProduto(semArtigo.split(/\s+/)[0] || '').replace(/\s+/g, '');
+  const sinal = TEM_MEDIDA.test(n) || PEDE_PRECO.test(norm) || DICIONARIO.has(primeira)
+    || (primeira.length >= 3 && conhecidos.some((c) => chaveProduto(c).split(' ')[0] === primeira));
   const qtd = new RegExp('^(\\d+(?:[.,]\\d+)?|' + Object.keys(NUMEROS).join('|') + ')\\s*(?:(' + Object.keys(MEDIDAS).join('|') + ')|(' + EMBALAGENS + '))\\b\\s*(?:de\\s+)?').exec(n);
+  if (fraco && !sinal && !qtd) return null;
   if (qtd) {
     let valor = NUMEROS[qtd[1]] ?? Number(qtd[1].replace(',', '.'));
-    let resto = termo.slice(qtd[0].length).trim();
+    let resto = depoisDe(termo, qtd[0].length).trim();
     if (qtd[2]) {
       let un = MEDIDAS[qtd[2]];
       if (valor < 1 && (un === 'kg' || un === 'L')) { valor *= 1000; un = un === 'kg' ? 'g' : 'ml'; }
@@ -162,7 +193,8 @@ function pedidoDePreco(frase) {
     }
     termo = resto; // embalagem ("2 caixas de") fica fora da busca: o app procura o produto
   }
-  termo = termo.replace(/\s+/g, ' ').replace(/^[,;\s]+|[,;\s]+$/g, '');
+  // emoji não ajuda a busca no app
+  termo = termo.replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu, ' ').replace(/\s+/g, ' ').replace(/^[,;\s]+|[,;\s]+$/g, '');
   return pareceProduto(termo) ? termo : null;
 }
 
@@ -465,7 +497,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       const nomes = listar().filter((i) => ['acabou', 'acabando', 'pouco'].includes(i.estado)).map((i) => i.nome);
       return nomes.length ? procurar(nomes) : 'Não há itens para repor na lista.';
     }
-    const termo = pedidoDePreco(original);
+    const termo = pedidoDePreco(original, { conhecidos: itens().map((i) => i.nome) });
     return termo ? procurar([termo]) : null;
   }
 

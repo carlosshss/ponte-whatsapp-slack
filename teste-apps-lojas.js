@@ -522,3 +522,30 @@ test('procurar agora um produto acompanhado não o põe nos preços do estoque; 
   await casa.atualizar('lojas').fim;
   assert.equal(estado.precosEstoque.itens[require('./util').chaveProduto('Café 500g')]?.atual?.preco, 15);
 });
+
+test('verbo "procura/busca/acha/pesquisa" só vira busca nos apps com sinal de produto', async () => {
+  const { pedidoDePreco } = require('./apps-casa');
+  for (const frase of ['busca a Maria', 'busca as crianças na escola', 'busca o Pedro no aeroporto', 'busca minha mãe', 'procura o Carlos',
+    'acha meu celular', 'acha a nota do mercado', 'acha o documento do carro', 'procura o comprovante', 'procura a nota fiscal',
+    'procura o rastreio', 'busca a encomenda', 'procura a receita de bolo', 'pesquisa remédio pra dor de cabeça',
+    'quanto custa o conserto da geladeira', 'quanto sai a passagem pra SP', 'quanto custa o frete', 'procura Zodrix']) assert.equal(pedidoDePreco(frase), null, frase);
+  const viram = {
+    'procura 2 litros de leite pra mim por favor': 'leite 2 L', 'me acha fralda mais barata': 'fralda', 'quanto tá o café': 'café',
+    'quanto custa o sabão em pó': 'sabão em pó', 'pesquisa dipirona 500mg': 'dipirona 500mg', 'procura arroz': 'arroz',
+    'tem promoção de detergente Ypê': 'detergente Ypê',
+    // emoji antes e depois do produto: o corte cai no lugar certo e o emoji não vai para a busca
+    'procura 🥛 leite pra mim': 'leite', 'procura leite 🥛 mais barato por favor': 'leite', 'procura arroz 🍚 por favor': 'arroz',
+  };
+  for (const [frase, termo] of Object.entries(viram)) assert.equal(pedidoDePreco(frase), termo, frase);
+  // o que já está no estoque ou é acompanhado também conta como produto
+  assert.equal(pedidoDePreco('procura Zodrix', { conhecidos: ['Zodrix 1kg'] }), 'Zodrix');
+  const termos = [];
+  const casa = criarAppsCasa({ estado: {}, listar: () => [{ nome: 'Zodrix 1kg' }], apps: { buscarNaLoja: async (loja, t) => { termos.push(t); return semProdutos(loja); } } });
+  assert.equal(casa.comando('busca a Maria'), null);
+  assert.match(await casa.comando('procura Zodrix'), /Zodrix/);
+});
+
+test('apelido da loja cai no lugar certo com emoji no texto', () => {
+  const { comApelido } = require('./casa-produtos');
+  assert.equal(comApelido({}, '🧾 nota 🛒 LUCIANE JUMES COELHO CIA LTDA 🥛 ok', 'Luciane Jumes Coelho & Cia Ltda'), '🧾 nota 🛒 Mercado perto de casa 🥛 ok');
+});
