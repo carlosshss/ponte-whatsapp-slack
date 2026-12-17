@@ -70,3 +70,53 @@ Cada rodada tem commit próprio; o relatório é atualizado a cada rodada e cons
 - **Arquivos/funções:** `painel-web/app.js` (`abaCasa` com resumo real no topo — X em falta, Y preços atuais, Z pedidos sem informação — descrição acessível única e remoção do parágrafo repetido; `desenhar` grava `data-aba` no conteúdo); `painel-web/app.css` (bloco UX35 escopado `#conteudo[data-aba="casa"]`: min-height 44 px, foco visível, tabular, tabelas roláveis, `[hidden]`/details fechados não focáveis, formulários responsivos 360/768/1024, sem seletores globais); `teste-t0235-ux35.js`; `teste.js`.
 - **Teste/resultado:** `teste-t0235-ux35.js` **3 pass, 0 fail**; textos/acessibilidade/números da Casa **21 pass, 0 fail**.
 - **Pendência:** não houve screenshot real em 320/360/390/430/768/1024/1440 nem iPhone/tema light/dark em navegador; as regras estão estáticas e cobertas por contrato, não por captura de tela.
+
+### UX36 — Gate final obrigatório (consolidado)
+- **Base:** `t/0235-ux-deepseek-3`, partindo de `1a2ab79` (UX24) + `603e5e5` (auditoria `4b8b758`). Commits desta entrega: `6b4f5a5` UX25, `0d7bed3` UX26, `94c98e2` UX27, `77c3232` UX28, `88c5017` UX29, `bd42be8` UX30, `1f17b78` UX31, `2536bee` UX32, `41faf8e` UX33, `03826ec` UX34, `0bd0f2f` UX35, este UX36.
+- **Regra de aprovação:** **NÃO declarada 100%**. Os critérios automatizáveis e de contrato passam, mas homologação visual real (screenshots desktop/mobile/temas), iPhone real, cliques/rotas em browser autenticado, leitura real dos apps/Gmail e conferência da versão servida em produção não foram executadas nesta sessão. Portanto o gate final fica **parcial/pendente**, não aprovado por testes verdes apenas.
+- **Versão em produção:** não confundir commit com produção. Esta branch não foi verificada no ar nem o SHA servido foi comprovado. A fila de publicação deve ser consultada antes de qualquer declaração de “publicado”.
+- **Leitura somente leitura da produção (agregada, sem gravar):** `estado.json` tem 23 itens de estoque (todos `acabou`), 4 pedidos/4 registros (0 com itens, 0 com valor), 0 orçamentos definidos, 3 itens de nota fiscal, 1 nota, 0 links salvos. Simulação em cópia em memória com o código novo: os 4 registros viram `etapa: desconhecida`, `aCaminho: 0`; orçamento do mês mostra 54 lançamentos em Outros, 4 excluídos por `pedido_sem_data_ou_valor`, R$ 2.722,82 conhecidos (registro/nota), sem afirmar banco ou quitação.
+
+#### Matriz A01–A12 (UX25)
+| Caso | Resultado no código/teste | Evidência |
+|---|---|---|
+| A01 Ovo plástico/Páscoa/chocolate/molde | Rejeitado como brinquedo/produto diferente; ovo comestível aceito | `teste-t0235-ux25.js` |
+| A02 Ketchup Heinz x Cepera/Arrifana | Marca preservada no merge; ambas rejeitadas por marca; Heinz aceito | UX25 + integração `registrar` |
+| A03 Café solúvel x torrado/moído/grão/cápsula | Solúvel/cápsula/refil/descafeinado não equivalem a genérico/moído; torrado/moído compatível com café genérico | UX25 |
+| A04 Leite pó ou líquido 4 L | Cada alternativa avaliada; líquido aceito; pó sem rendimento rejeitado; consulta repetida rejeitada; vazio rejeitado | UX25 |
+| A05 Feijão kit 2×1 kg | Rejeitado como exato; não substitui pacote de 1 kg | UX17/UX25/UX28 |
+| A06 Frango cru x cozido/desfiado | Processado rejeitado; cru aceito; oferta local só com tipo compatível | UX19/UX25/UX28 |
+| A07 Suco x suplemento | Suplemento rejeitado | UX24/UX25 |
+| A08 Sabão pia x máquina e líquido/pó/tablete | Pó no lugar de líquido rejeitado; máquina/pastilha rejeitados para pia | UX25 |
+| A09 Papel folha/quantidade | 96 rolos rejeitado; folha simples x dupla rejeitada; histórico validado | UX25/UX26 |
+| A10 Ração 10 x 10,1 kg | Tolerância de embalagem aceita; espécie diferente rejeitada | UX25 |
+| A11 Saco 100 L / 25 un / 20 kg | 100 L, 75×105 cm e 20 kg não viram kg/L; R$ 0,95/saco mantido | UX18/UX24/UX25 |
+| A12 Arroz integral/branco/parboilizado | Genérico não autoriza variante; integral x branco rejeitado; variante visível como incompatibilidade | UX25 |
+
+#### Matriz UX25–UX36
+| Rodada | Entrega automatizada | Pendência real |
+|---|---|---|
+| UX25 identidade/variantes | A01–A12, título vazio, alternativas `ou`, marca no registro, variantes | leitura real dos apps |
+| UX26 preço/histórico/frete/cobertura | histórico validado, legado externo, situação datada, outras lojas com frete/data/link, cobertura reconciliada | frete por pedido e dados reais |
+| UX27 apps/fontes | painel 6 fontes com status/sucesso/tentativa/horário real, fila, bloqueio orientado, grade 1/2/3 | screenshots 1440/390/320 e iPhone |
+| UX28 ofertas locais | graus de equivalência, reposição primeiro, validade real/48 h, sem “mesma medida” falsa, sem R$ duplicado | dados/locais reais e mobile |
+| UX29 lista/estoque | desconhecido ≠ 0, cadastro completo validado, embalagem/mínimo/comprar, ação principal contextual | formulário real em iPhone |
+| UX30 lotes/recorrência | urgência, sem lote ≠ validade, baixa validada, unidade dinâmica, data real de Brasília | UI mutável em aparelho |
+| UX31 preços/links/legado | legado não atual, acompanhar sem presumir estoque, fila única, links rotulados/origem | links reais e browser |
+| UX32 carrinho/comparar | centavos, embalagem/unidade, vazio sem custo, entregas sem “a caminho” falso, matriz compacta | busca real nas lojas/mobile |
+| UX33 pedidos/Gmail/pós-compra | status desconhecido, pagamento x envio, Gmail com metadados/dedupe, número/volta com contexto, cashback/conciliação | Gmail/pedidos reais e telas em aparelho |
+| UX34 orçamento/NF/economia | por fonte/motivo/mês, Outros detalhado, zero conhecido ≠ R$ 0, NF com embalagem/origem, critério de economia | leitura de produção na versão servida |
+| UX35 arquitetura visual | título/resumo único, CSS escopado, foco/toque 44 px, tabular, tabelas roláveis, hidden/details fora do foco | screenshots 320–1440 light/dark e iPhone real |
+| UX36 gate | contratos e suítes verdes; bloqueios acima registrados; nenhuma compra/envio/alteração real | aprovação final depende do aparelho e da produção |
+
+#### Testes efetivos
+- `node teste.js` com deps do projeto (`NODE_PATH=/root/projetos/ponte/node_modules`, `TZ=America/Sao_Paulo`): **1133 testes, 192 pass, 0 fail, 941 skip** (skips são fatias/ambiente conforme o próprio runner; o worktree não tem node_modules próprio).
+- Suíte relevante (UX17–UX35, T0230, Casa, apps, P2) no S20/worktree: **402 testes, 401 pass, 0 fail, 1 skip**.
+- Sem `NODE_PATH`, os únicos erros são módulos ausentes na cópia do worktree (`whatsapp-web.js`, `emoji-datasource`), não regressões da Casa.
+- Testes antigos alinhados a contratos alterados pelo pedido: `teste-casa.js` (anotado sem leitura não é pago), `teste-casa-numeros.js` (preços com loja/título; CTA único de lotes), `teste-casa-pendencias.js` (texto de economia sem R$ 0), `teste-apps-sem-site.js` (rótulo contextual de link).
+
+#### Evidência visual redigida (limitada ao que foi verificado)
+- Não foi possível abrir browser autenticado nem capturar screenshots neste ambiente; portanto **não há screenshot redigida por seção/dobra** e nenhuma alegação de layout validado visualmente.
+- Verificação estática feita: CSS da Casa escopado em `#conteudo[data-aba="casa"]`; cartões sem `overflow` horizontal por `min-width: 0`/`overflow-wrap`; matriz com rolagem própria; alvos `min-height: 44px`; foco `:focus-visible`; números `tabular-nums`; `[hidden]` e conteúdo de `details` fechado com `display:none`; formulários com breakpoints 360/768/1024; nenhuma regra global nova fora do escopo.
+- Rotas conferidas por contrato/estático: `#casa`, `#casa/lista`, `#casa/estoque`, `#casa/ofertas`, `#casa/precos`, `#casa/compras`, `#casa/carrinho`, `#casa/links`, `#casa/lotes`, `#casa/recorrencia`, `#casa/orcamento`, `#casa/economia`, `#casa/encomendas`, `#casa/carrinho/:id`; fallback de hash inválido existente; estado de dobras por chave; retorno de foco a heading/campo preservado.
+- Para fechar o gate é obrigatório rodar no aparelho/navegador autenticado os cenários listados na auditoria UX36 (incluindo light/dark e iPhone real) e conferir a produção após deploy, sem escrita real.

@@ -148,8 +148,8 @@ test('Casa: painel não diz "em dia" para equipamento e explica a Economia zerad
   assert.match(equip, /Nenhum equipamento cadastrado\./);
   const fonte = app.slice(app.indexOf('function textoDaEconomia'), app.indexOf('function economiaDaCasa'));
   const textoDaEconomia = new Function('quantidade', fonte + '; return textoDaEconomia;')((n, s, p) => n + ' ' + (n === 1 ? s : p));
-  assert.equal(textoDaEconomia({ comprasMes: 1, itensMes: 3, quantidade: 0 }), '1 compra este mês, com 3 itens; nenhum item tinha preço anterior para comparar.');
-  assert.equal(textoDaEconomia({ comprasMes: 0 }), 'Nenhuma compra registrada este mês.');
+  assert.equal(textoDaEconomia({ comprasMes: 1, itensMes: 3, quantidade: 0 }), '1 compra este mês, com 3 itens; nenhuma tinha preço pago confirmado com base anterior comparável, então a economia continua não calculável (não é R$ 0 de resultado).');
+  assert.match(textoDaEconomia({ comprasMes: 0 }), /^Nenhuma compra registrada este mês\./);
 });
 test('Casa: números do painel contam o que está listado embaixo', () => {
   const app = require('node:fs').readFileSync(require('node:path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
