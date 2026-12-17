@@ -144,7 +144,7 @@ test('Casa UX13/UX14: orçamento separa pago, comprometido e conhecido; telas ex
   assert.match(fonte, /Economia ainda não calculável/);
   assert.match(fonte, /Pago ou registrado/);
   assert.match(fonte, /Total conhecido/);
-  assert.match(fonte, /Voltar para Lista e estoque/);
+  assert.match(fonte, /Registrar\/consultar quantidade no estoque/);
   assert.match(fonte, /campo\('rec-nome', 'select'/);
   assert.match(fonte, /Cobertura: /);
   assert.match(fonte, /itens da lista com preço/);

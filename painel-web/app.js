@@ -1057,10 +1057,12 @@ function lotesDaCasa(d) {
   const x = d.dia || {}, base = x.lotes || { itens: [] };
   if (base.falhou) return secao('lotes', 'Lotes e validade', falhaDaFonte('os lotes', base.motivo));
   const linhas = [];
+  const ordemUrgencia = { vencido: 0, perto: 1, desconhecida: 2, sem_validade: 3, ok: 4 };
   for (const i of base.itens || []) {
     // Item sem lote e sem nenhuma unidade não tem validade a acompanhar: não vira cartão "0 unidades".
     if (!(i.lotes || []).length && !(Number(i.qtd) > 0)) continue;
-    const lotes = (i.lotes || []).length ? i.lotes : [{ id: null, qtd: i.qtd, validade: i.validade || null, estado: i.validade ? 'desconhecida' : 'sem_validade' }];
+    const temLote = (i.lotes || []).length > 0;
+    const lotes = temLote ? i.lotes : [{ id: null, qtd: i.qtd, validade: i.validade || null, estado: i.validade ? 'desconhecida' : 'sem_validade' }];
     for (const l of lotes) {
       const chave = 'lote-' + normalizarBusca(i.nome).replace(/\s+/g, '-') + '-' + (l.id || 'x');
       const [selo, tom] = rotuloLote(l.estado);
@@ -1074,21 +1076,25 @@ function lotesDaCasa(d) {
       qtd.max = String(l.qtd);
       qtd.setAttribute('min', '0.000001');
       linhas.push({
-        termo: i.nome + ' ' + (l.validade || ''), tipo: l.estado || 'desconhecida',
-        no: el('article', { class: 'item casa-lote' },
-          el('strong', {}, i.nome), etiqueta(selo, tom),
-          el('p', { class: 'suave' }, (l.id ? 'Lote ' + l.id + ' · ' : '') + quantidade(l.qtd ?? 0, 'unidade', 'unidades') + (l.validade ? ' · vence ' + diaMes(l.validade) : ' · sem validade cadastrada')),
+        termo: i.nome + ' ' + (l.validade || ''), tipo: l.estado || 'desconhecida', urg: ordemUrgencia[l.estado] ?? 9,
+        no: el('article', { class: 'item casa-lote', 'data-lote-estado': l.estado || 'desconhecida' },
+          el('div', { class: 'linha' }, el('strong', {}, i.nome), etiqueta(selo, tom)),
+          el('p', { class: 'suave' }, (l.id ? 'Lote ' + l.id + ' · ' : 'Sem lote registrado · ') + 'Saldo: ' + quantidade(l.qtd ?? 0, 'unidade', 'unidades')
+            + (l.validade ? ' · vence ' + diaMes(l.validade) + '/' + l.validade.slice(0, 4) : ' · sem validade cadastrada')),
+          !temLote ? el('p', { class: 'suave' }, 'Quantidade sem lote/validade não é registro de validade. Use os controles do estoque para cadastrar o lote.') : null,
+          temLote && i.fisico != null ? el('p', { class: 'suave' }, 'Saldo físico ' + i.fisico + ' · vencido ' + (i.vencido ?? 0) + ' · apto ' + (i.apto ?? 0)) : null,
           dobra(chave, l.id ? 'Editar validade ou registrar baixa' : 'Editar validade',
             formularioCasa(chave + '-val', 'Salvar validade', () => ({ acao: 'estoqueValidade', nome: i.nome, lote: l.id, validade: validade.value }), ['Validade', validade]),
             l.id && formularioCasa(chave + '-baixa', 'Registrar baixa', () => ({ acao: 'loteBaixa', nome: i.nome, lote: l.id, qtd: Number(qtd.value), motivo: motivo.value }), ['Quantidade', qtd], ['Motivo', motivo]))),
       });
     }
   }
+  linhas.sort((a, b) => a.urg - b.urg || a.termo.localeCompare(b.termo, 'pt-BR'));
   const opcoes = [['', 'Todos os estados'], ['vencido', 'Vencidos'], ['perto', 'Vencendo'], ['ok', 'Em dia'], ['sem_validade', 'Sem validade'], ['desconhecida', 'Desconhecida']];
-  const vazioLotes = el('div', { class: 'casa-vazio' }, el('p', {}, 'Nenhum lote registrado no estoque. Quando houver quantidade ou lote de um item, a validade e a baixa aparecem aqui.'),
-    atalho('casa/estoque', 'Voltar para Lista e estoque', 'bt'));
+  const cta = atalho('casa/estoque', 'Registrar/consultar quantidade no estoque', 'bt');
+  const vazioLotes = el('div', { class: 'casa-vazio' }, el('p', {}, 'Nenhum lote registrado no estoque. Quantidade sem lote ou validade não é registro de validade; cadastre a quantidade e o lote nos controles do estoque.'), cta);
   return secao('lotes', 'Lotes e validade', fonteLeitura(base.fonte, base.atualizadoEm),
-    el('div', { class: 'casa-lista-acoes' }, el('p', { class: 'suave' }, 'Validade e baixa por vencimento, perda ou descarte dos itens que já têm lote ou quantidade.'), atalho('casa/estoque', 'Ver Lista e estoque')),
+    el('div', { class: 'casa-lista-acoes' }, el('p', { class: 'suave' }, 'Ordenado por urgência: vencidos, vencendo, validade desconhecida, sem validade e em dia. Baixa por vencimento, perda ou descarte exige a quantidade.'), cta),
     filtravel('lotes', 'Buscar produto ou validade', opcoes, linhas, 'grade-estoque', vazioLotes, 'Nenhum lote neste filtro.'));
 }
 
@@ -1178,14 +1184,18 @@ function recorrenciaDaCasa(d) {
     nome.append(el('option', { value: n }, n + medida));
   }
   nome.value = rascunhos.get('rec-nome') ?? (configuradas[0]?.nome || '');
-  const qtd = campoCasa('rec-qtd', { type: 'number', min: '1', step: '1' });
-  const minimo = campoCasa('rec-minimo', { type: 'number', min: '0', step: '1', placeholder: 'Mínimo no estoque' });
-  const dias = campoCasa('rec-dias', { type: 'number', min: '1', step: '1' });
+  const qtd = campoCasa('rec-qtd', { type: 'number', min: '0.001', step: 'any', placeholder: 'Ex.: 2' });
+  const minimo = campoCasa('rec-minimo', { type: 'number', min: '0', step: '1', placeholder: 'Ex.: 1' });
+  const dias = campoCasa('rec-dias', { type: 'number', min: '1', step: '1', placeholder: 'Ex.: 15' });
   const proxima = campoCasa('rec-prox', { type: 'date' });
-  const loja = campoCasa('rec-loja', { type: 'text', maxlength: 30 });
+  const loja = campoCasa('rec-loja', { type: 'text', maxlength: 30, placeholder: 'Texto livre, opcional' });
+  const rotuloQtd = el('span', {}, 'Quantidade'), rotuloMin = el('span', {}, 'Mínimo no estoque');
   const preencher = () => {
     const e = estoque.find((x2) => chaveProduto(x2.nome) === chaveProduto(nome.value));
     const c = configuradas.find((x2) => chaveProduto(x2.nome) === chaveProduto(nome.value));
+    const unidade = e && e.qtdPacote != null ? String(e.qtdPacote).replace('.', ',') + ' ' + (e.unPacote || 'un') : (e?.unPacote || 'unidade');
+    rotuloQtd.textContent = 'Quantidade (' + (unidade === 'un' ? 'unidades' : unidade) + ')';
+    rotuloMin.textContent = 'Mínimo no estoque (' + (unidade === 'un' ? 'unidades' : unidade) + ')';
     if (e) {
       if (!rascunhos.has('rec-qtd')) qtd.value = String(c?.qtd ?? (Number(e.minimo) > 1 ? e.minimo : 1));
       if (!rascunhos.has('rec-minimo')) minimo.value = String(c?.minimo ?? e.minimo ?? 1);
@@ -1198,15 +1208,15 @@ function recorrenciaDaCasa(d) {
   if (nome.value) preencher();
   const form = formularioCasa('rec-config', 'Salvar recorrência',
     () => (nome.value.trim() ? { acao: 'recorrenciaConfigurar', nome: nome.value.trim(), qtd: Number(qtd.value) || 1, minimo: minimo.value === '' ? undefined : Number(minimo.value), aCadaDias: Number(dias.value) || 15, proximaEm: proxima.value || null, loja: loja.value.trim() } : null),
-    ['Produto do estoque', nome], ['Quantidade', qtd], ['Mínimo no estoque', minimo], ['A cada quantos dias', dias], ['Próxima reposição', proxima], ['Loja preferencial', loja]);
-  const hoje = new Date().toISOString().slice(0, 10);
+    ['Produto do estoque', nome], [rotuloQtd, qtd], [rotuloMin, minimo], ['A cada quantos dias (intervalo)', dias], ['Próxima reposição (primeira data)', proxima], ['Loja preferencial (texto livre; não garante disponibilidade nem vira fonte fora dos apps)', loja]);
+  const hoje = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
   const cardsConfig = configuradas.map((c) => {
     const atrasada = c.ativo !== false && c.proximaEm && c.proximaEm <= hoje;
     return {
       termo: c.nome, tipo: c.ativo === false ? 'pausada' : 'ativa',
       no: el('article', { class: 'item' }, el('strong', {}, c.nome), etiqueta(c.ativo === false ? 'Pausada' : 'Ativa', c.ativo === false ? 'neutro' : 'bom'),
         atrasada ? etiqueta('Reposição sugerida para ' + diaMes(c.proximaEm), 'atencao') : null,
-        el('p', { class: 'suave' }, (c.qtd || 1) + ' a cada ' + (c.aCadaDias || '?') + ' dias' + (c.proximaEm ? ' · próxima ' + diaMes(c.proximaEm) + '/' + c.proximaEm.slice(0, 4) : ' · sem data definida') + (c.loja ? ' · ' + c.loja : '') + (c.minimo != null ? ' · mínimo ' + c.minimo : '')),
+        el('p', { class: 'suave' }, (c.qtd || 1) + ' a cada ' + (c.aCadaDias || '?') + ' dias' + (c.proximaEm ? ' · próxima compra prevista ' + diaMes(c.proximaEm) + '/' + c.proximaEm.slice(0, 4) : ' · sem data definida') + (c.loja ? ' · loja preferencial: ' + c.loja + ' (texto, sem garantia)' : '') + (c.minimo != null ? ' · mínimo ' + c.minimo : '')),
         el('div', { class: 'botoes' },
           botao(c.ativo === false ? 'Retomar' : 'Pausar', { acao: 'recorrenciaPausar', nome: c.nome, ativo: c.ativo === false }, { classe: 'leve', rotuloLongo: (c.ativo === false ? 'Retomar' : 'Pausar') + ' a recorrência de ' + c.nome }))),
     };

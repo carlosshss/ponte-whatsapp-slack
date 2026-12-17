@@ -9182,3 +9182,5 @@ require('./teste-t0235-ux27');
 require('./teste-t0235-ux28');
 
 require('./teste-t0235-ux29');
+
+require('./teste-t0235-ux30');
