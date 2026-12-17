@@ -882,7 +882,23 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       } : null,
       aPagar,
       atrasadas,
-      anteriores: [...new Set(C.lanc.map((x) => x.data.slice(0, 7)).filter((m) => m < mes))].sort().reverse().slice(0, 12).map((m) => ({ mes: m, itens: C.lanc.filter((x) => x.data.slice(0, 7) === m && !noCartao(x) && !ehPrestacaoCasa(x)).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo, ...vencUsual(x), ...noBanco.get(x) })) })).filter((a) => a.itens.length),
+      anteriores: [...new Set(C.lanc.map((x) => x.data.slice(0, 7)).filter((m) => m < mes))].sort().reverse().slice(0, 12).map((m) => {
+        const itens = C.lanc.filter((x) => x.data.slice(0, 7) === m && !noCartao(x) && !ehPrestacaoCasa(x)).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo, ...vencUsual(x), ...noBanco.get(x) }));
+        const totalDoGrupo = (tipo) => {
+          const grupo = itens.filter((x) => x.tipo === tipo);
+          const pagos = grupo.filter((x) => x.pago);
+          const validos = pagos.filter((x) => x.valor !== null && x.valor !== undefined && x.valor !== '' && Number.isFinite(Number(x.valor)));
+          const total = cent(validos.reduce((s, x) => s + Number(x.valorBanco ?? x.valor), 0));
+          const emAberto = grupo.filter((x) => !x.pago);
+          const abertosValidos = emAberto.filter((x) => x.valor !== null && x.valor !== undefined && x.valor !== '' && Number.isFinite(Number(x.valor)));
+          return {
+            quantidade: pagos.length, total, conhecido: validos.length, semValor: pagos.length - validos.length,
+            parcial: validos.length !== pagos.length,
+            emAberto: { quantidade: emAberto.length, total: cent(abertosValidos.reduce((s, x) => s + Number(x.valor), 0)), parcial: abertosValidos.length !== emAberto.length },
+          };
+        };
+        return { mes: m, itens, totais: { pagas: totalDoGrupo('despesa'), recebidas: totalDoGrupo('entrada') } };
+      }).filter((a) => a.itens.length),
       aReceber: l.filter((x) => x.tipo === 'entrada' && !x.pago).sort(ord).map(curto),
       feitas: l.filter((x) => x.pago).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo })),
       podeCopiar: l.some((x) => x.tipo === 'despesa') ? 0 : doMes(ant).filter((x) => x.tipo === 'despesa').length,

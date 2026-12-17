@@ -1119,3 +1119,6 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 @media (min-width: 768px) { .dinheiro-painel { max-width: 100%; } }
 @media (min-width: 1280px) { .dinheiro-visao.duas-colunas { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); } }
 @media (min-width: 1440px) { .dinheiro-painel { max-width: 1440px; margin-inline: auto; } }
+
+.totais-mes { margin-top: 6px; }
+.totais-mes .linha { padding: 4px 0; }

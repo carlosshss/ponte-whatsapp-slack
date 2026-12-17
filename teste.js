@@ -9384,3 +9384,5 @@ test('aplicador: falha em fatia filha preserva nomes e continua recusando public
     assert.equal(r.fila.passou(r.inicial), false);
   } finally { r.fim(); }
 });
+
+require('./teste-fin-totais');

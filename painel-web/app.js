@@ -789,14 +789,37 @@ function blocoGastos(d) {
 function conferirMeses(c) {
   const meses = c.anteriores.map((a) => a.mes), aberto = c.atrasadas?.length ? c.atrasadas[c.atrasadas.length - 1].data.slice(0, 7) : meses[0];
   const mes = meses.includes(rascunhos.get('conf-mes')) ? rascunhos.get('conf-mes') : meses.includes(aberto) ? aberto : meses[0];
-  const itens = c.anteriores.find((a) => a.mes === mes).itens, abertas = itens.filter((l) => !l.pago && l.tipo === 'despesa');
+  const selecionado = c.anteriores.find((a) => a.mes === mes), itens = selecionado.itens, abertas = itens.filter((l) => !l.pago && l.tipo === 'despesa');
   return el('section', {}, el('h2', {}, 'Conferir meses anteriores'),
     el('div', { class: 'botoes' }, meses.map((m) => el('button', { type: 'button', class: m === mes ? 'on' : 'bt', 'aria-pressed': String(m === mes), 'data-foco': 'conf-' + m, onclick: () => { rascunhos.set('conf-mes', m); desenhar(); } }, maiuscula(nomeMes(m))))),
     el('p', { class: 'suave' }, abertas.length ? quantidade(abertas.length, 'conta sem marcar como paga.', 'contas sem marcar como pagas.') : 'Tudo marcado neste mês.'),
     abertas.length > 1 ? el('div', { class: 'botoes' }, botao('Marcar todas como pagas', { acao: 'quitarMes', mes }, { pergunta: 'Marcar as ' + abertas.length + ' contas de ' + nomeMes(mes) + ' como pagas?' })) : null,
-    [['Contas', 'despesa'], ['Entradas (dinheiro que você recebe)', 'entrada']].map(([nome, tipo]) => !itens.some((l) => l.tipo === tipo) ? null : el('div', {}, el('h3', {}, nome), lista(itens.filter((l) => l.tipo === tipo).map((l) => el('div', { class: 'conta-com-acoes' },
-      linkConta(l, (l.tipo === 'entrada' ? 1 : -1) * (l.valorBanco ?? l.valor), l.pagaEm ? quandoFoi(l) + (l.doBanco ? ' · visto no banco' : '') + (l.doBanco && l.previsto ? ' · esperado ' + reais(l.previsto) : '') : (l.vencUsual ? 'vence ' + diaMes(l.vencUsual) + ' (dia usual desta conta)' : 'dia ' + diaMes(l.data)) + ' · ' + (l.pago ? (l.tipo === 'entrada' ? 'recebida' : 'paga') + (l.vencUsual ? ', dia do pagamento não registrado' : '') : 'em aberto')),
-      l.doBanco && l.pago ? el('span', { class: 'suave' }, 'Conciliada no banco · evidência preservada') : botao(l.pago ? 'Desfazer baixa' : l.tipo === 'entrada' ? 'Recebi' : 'Paguei', { acao: l.pago ? 'naoPagar' : 'pagar', id: l.n }, { classe: l.pago ? 'leve' : 'on', rotuloLongo: (l.pago ? 'Desfazer ' : 'Marcar ') + l.nome })))))));
+    [['Contas', 'despesa'], ['Entradas (dinheiro que você recebe)', 'entrada']].map(([nome, tipo]) => {
+      if (!itens.some((l) => l.tipo === tipo)) return null;
+      const grupo = itens.filter((l) => l.tipo === tipo);
+      const totais = selecionado.totais && selecionado.totais[tipo === 'despesa' ? 'pagas' : 'recebidas'];
+      const pagos = totais || (() => {
+        const listaPaga = grupo.filter((l) => l.pago), validos = listaPaga.filter((l) => numeroDisponivel(l.valor));
+        return { quantidade: listaPaga.length, total: validos.reduce((s, l) => s + (l.valorBanco ?? l.valor), 0), semValor: listaPaga.length - validos.length, parcial: validos.length !== listaPaga.length };
+      })();
+      const tituloTotal = tipo === 'despesa' ? 'Total pago' : 'Total recebido';
+      const textoTotal = pagos.parcial ? 'Parcial: ' + reais(pagos.total) + ' (' + quantidade(pagos.semValor, 'sem valor', 'sem valor') + ')' : reais(pagos.total);
+      const emAberto = grupo.filter((l) => !l.pago);
+      const totalizador = el('div', { class: 'cartao totais-mes', 'aria-label': tituloTotal },
+        el('div', { class: 'linha' }, el('strong', {}, tituloTotal + ' (' + quantidade(pagos.quantidade, tipo === 'despesa' ? 'conta paga' : 'entrada recebida', tipo === 'despesa' ? 'contas pagas' : 'entradas recebidas') + ')'), el('strong', { class: 'valor' }, textoTotal)),
+        emAberto.length ? el('p', { class: 'suave' }, quantidade(emAberto.length, 'lançamento em aberto', 'lançamentos em aberto') + ' fora deste total.') : null);
+      const linhas = grupo.map((l) => {
+        const valorEfetivo = l.valorBanco ?? l.valor;
+        const detalhe = l.pagaEm
+          ? quandoFoi(l) + (l.doBanco ? ' · visto no banco' : '') + (l.doBanco && l.previsto ? ' · esperado ' + reais(l.previsto) : '')
+          : (l.vencUsual ? 'vence ' + diaMes(l.vencUsual) + ' (dia usual desta conta)' : 'dia ' + diaMes(l.data)) + ' · ' + (l.pago ? (l.tipo === 'entrada' ? 'recebida' : 'paga') + (l.vencUsual ? ', dia do pagamento não registrado' : '') : 'em aberto');
+        const acao = l.doBanco && l.pago
+          ? el('span', { class: 'suave' }, 'Conciliada no banco · evidência preservada')
+          : botao(l.pago ? 'Desfazer baixa' : l.tipo === 'entrada' ? 'Recebi' : 'Paguei', { acao: l.pago ? 'naoPagar' : 'pagar', id: l.n }, { classe: l.pago ? 'leve' : 'on', rotuloLongo: (l.pago ? 'Desfazer ' : 'Marcar ') + l.nome });
+        return el('div', { class: 'conta-com-acoes' }, linkConta(l, (l.tipo === 'entrada' ? 1 : -1) * valorEfetivo, detalhe), acao);
+      });
+      return el('div', {}, el('h3', {}, nome), lista(linhas), totalizador);
+    }));
 }
 function abaDinheiro(d) {
   const c = d.dia && d.dia.contas, o = [el('h1', {}, 'Dinheiro'), el('p', { class: 'suave' }, maiuscula(nomeMes(d.resumo.mes)))];
