@@ -1284,7 +1284,7 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
   }, chave + '-editar'));
   const tamanho = [marca, vigia || e.qtdPacote != null ? String(qtdPacote).replace('.', ',') + ' ' + unPacote : ''].filter(Boolean).join(' · ');
   const precoConhecido = naLista ? el('p', { class: 'suave casa-item-preco' }, 'Preço conhecido: ', el('strong', {}, reais(naLista.preco)),
-    ' · ' + [naLista.loja, naLista.precoReferencia || naLista.precoTexto, naLista.frete === 0 ? 'frete grátis' : null].filter(Boolean).join(' · '),
+    ' · ' + [naLista.loja, naLista.precoReferencia, naLista.frete === 0 ? 'frete grátis' : null].filter(Boolean).join(' · '),
     naLista.legado ? ' · leitura antiga, ainda sem nova conferência' : null) : vigia?.resultado
     ? el('p', { class: 'suave casa-item-preco' }, 'Preço conhecido: ', el('strong', {}, reais(vigia.resultado.valor)), ' · ' + vigia.resultado.loja) : null;
   const falta = estoqueEmFalta(e);
@@ -1681,7 +1681,7 @@ function ofertasDaCasa(local, avisos, listaPrecos = []) {
 }
 function cartaoPrecoDaLista(i) {
   const tom = { bom: 'bom', normal: 'info', caro: 'atencao' }[i.tom] || (i.preco != null ? 'info' : 'neutro');
-  const selo = i.preco != null ? (i.tom && i.tom !== 'juntando' ? i.situacao : 'Preço encontrado') : i.situacao;
+  const selo = i.preco != null ? (i.tom && i.tom !== 'juntando' ? i.situacao : (i.situacao || 'Preço encontrado')) : i.situacao;
   const chave = 'preco-lista-' + chaveProduto(i.nome).replace(/\s+/g, '-');
   const link = i.link ? linkExterno(i.link, i.linkTipo === 'busca' ? 'Ver busca na loja' : 'Ver anúncio', 'bt' + (i.preco != null ? ' on' : '')) : null;
   const frete = i.frete === 0 ? 'frete grátis' : Number.isFinite(i.frete) ? 'frete ' + reais(i.frete) : 'frete não informado';
@@ -1689,7 +1689,7 @@ function cartaoPrecoDaLista(i) {
   const cabeca = el('div', { class: 'cabeca-preco' }, etiqueta(selo, tom), el('h3', { class: 'nome' }, maiuscula(i.nome)));
   const leitura = el('div', { class: 'leitura-preco' },
     i.preco != null ? el('div', { class: 'preco-topo' }, el('strong', { class: 'preco-principal' }, reais(i.preco)),
-      (i.precoReferencia || i.precoTexto) ? el('span', { class: 'preco-referencia' }, i.precoReferencia || i.precoTexto) : null) : null,
+      i.precoReferencia ? el('span', { class: 'preco-referencia' }, i.precoReferencia) : null) : null,
     i.preco == null ? el('p', { class: 'suave' }, i.situacao) : null,
     i.titulo ? el('p', { class: 'suave' }, [i.loja, i.titulo, frete, i.legado ? 'leitura antiga (histórico ainda não revalidado)' : null].filter(Boolean).join(' · ')) : null,
     i.preco != null ? el('p', { class: 'suave' }, 'Leitura ' + (i.quando ? quandoLeitura(i.quando) : 'sem horário') + (i.dado === 'lido' ? ' · preço publicado' : '')) : null,
