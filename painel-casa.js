@@ -383,10 +383,10 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       case 'pagar': return r(contas && contas.marcar(id, true));
       case 'naoPagar': return r(contas && contas.marcar(id, false));
       case 'quitarMes': { const k = contas ? contas.quitarMes(c.mes) : 0; return { ok: true, texto: k ? `Marquei ${k} conta(s) como paga(s).` : 'Não havia conta em aberto nesse mês.' }; }
-      case 'novaConta': return contas ? r(contas.nova({ tipo: c.tipo, nome, valor: c.valor, dia: c.dia, repete: c.repete === true })) : r('');
-      case 'apagarConta': return contas ? r(contas.apagarLancamento(id)) : r('');
-      case 'editarConta': return contas ? r(contas.editar(id, c)) : r('');
-      case 'recorrenciaConta': return contas ? r(contas.configurarRecorrencia(id, c.modo, c.numero, c.total)) : r('');
+      case 'novaConta': return contas ? contas.nova({ tipo: c.tipo, nome, valor: c.valor, dia: c.dia, repete: c.repete === true }) : r('');
+      case 'apagarConta': return contas ? contas.apagarLancamento(id) : r('');
+      case 'editarConta': return contas ? contas.editar(id, c) : r('');
+      case 'recorrenciaConta': return contas ? contas.configurarRecorrencia(id, c.modo, c.numero, c.total) : r('');
       case 'pedirConta': {
         if (!busca) return r('');
         const pedir = busca.pedirPeloPainel ? busca.pedirPeloPainel(nome) : busca.comando('pedir conta: ' + nome);

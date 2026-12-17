@@ -18,9 +18,9 @@ function montarCasa(estado = {}, { equipamentos = true, contas = false, banco = 
     equipamentos: equipamentos ? criarEquipamentos({ estado, salvarEstado() {} }) : null,
     contas: contas ? {
       marcar: (id, pago) => (pago ? `Conta ${id} marcada como paga.` : 'Desfeito.'),
-      quitarMes: (mes) => 2, nova: ({ nome }) => `Conta ${nome} criada.`,
-      apagarLancamento: (id) => `Lançamento ${id} apagado.`, editar: (id) => `Conta ${id} salva.`,
-      configurarRecorrencia: (id) => `Recorrência da conta ${id} salva.`, copiarMes: () => 2, irNoCartao: () => 'Anotado.',
+      quitarMes: (mes) => 2, nova: ({ nome }) => ({ ok: true, texto: `Conta ${nome} criada.` }),
+      apagarLancamento: (id) => ({ ok: true, texto: `Lançamento ${id} apagado.` }), editar: (id) => ({ ok: true, texto: `Conta ${id} salva.` }),
+      configurarRecorrencia: (id) => ({ ok: true, texto: `Recorrência da conta ${id} salva.` }), copiarMes: () => 2, irNoCartao: () => 'Anotado.',
       doPainel: () => ({ aPagar: [], cartoes: { lista: [] }, aReceber: [], atrasadas: [], podeCopiar: 0 }),
       historicoEnergia: () => [], livre: () => ({ livre: 100 }), projecao: () => null,
     } : null,
