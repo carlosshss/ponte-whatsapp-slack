@@ -48,10 +48,10 @@ test('Casa G4: "Preços 9 de 23" — o selo conta o mesmo número que a lista mo
   const lista = PE.painel();
   const comPreco = lista.filter((i) => i.preco != null).length;
   assert.equal(comPreco, 2);
-  // o selo da aba usa exatamente a mesma conta (com preço), com fallback para acompanhados
+  // O selo e a manchete contam somente as cotações confirmadas; zero não vira total de acompanhamentos.
   const fonte = app();
-  assert.match(fonte, /precos', 'Preços online', \(x\.precosDaLista \|\| \[\]\)\.filter\(\(i\) => i\.preco != null\)\.length \|\| precos\.length/);
-  assert.match(fonte, /com preço'\)/);
+  assert.match(fonte, /precos', 'Preços online', .*precosAtuaisCasa : precos\.length/);
+  assert.match(fonte, /compativeis \+ ' de ' \+ totalLista \+ ' confirmados'/);
   const daLista = painel.dados();
   assert.ok(Array.isArray(daLista.estoque));
 });

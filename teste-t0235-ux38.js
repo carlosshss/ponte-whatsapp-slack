@@ -89,3 +89,38 @@ test('UX38: texto local e plano não recomendam anúncio de identidade errada', 
   const of = app.slice(app.indexOf('function ofertasDaCasa'), app.indexOf('function cartaoPrecoDaLista'));
   assert.match(of, /candidat/i);
 });
+
+test('UX45: classificação e confirmação concordam inclusive com cadastro sem medida e cosmético', () => {
+  const estoque = [
+    { nome: 'Creme de leite', estado: 'acabou' },
+    { nome: 'Peito de frango', estado: 'acabou' },
+    { nome: 'Arroz 1kg', estado: 'acabou' },
+    { nome: 'Feijão', qtdPacote: 1, unPacote: 'kg', estado: 'acabou' },
+  ];
+  const hist = [
+    'Creme de Tratamento Skala Morango e Creme de Leite 1kg',
+    'Peito de Frango 400g', 'Arroz Arbóreo 1kg', 'Feijão 1kg',
+  ].map((produto, i) => ({ produto, loja: 'Fort Atacadista', preco: 10 + i, quando: agora }));
+  const { ofertas } = ofertasParaCasa({ ofertasMercado: { hist } }, estoque, agora);
+  for (const o of ofertas) {
+    assert.deepEqual(o.itens, o.itensDetalhe.filter((x) => x.grau === 'mesma_embalagem').map((x) => x.nome));
+    assert.ok(o.alternativasConferir.every((x) => !o.itens.includes(x.nome)));
+  }
+  assert.deepEqual(ofertas.find((o) => /Skala/.test(o.produto)).itensDetalhe, []);
+  assert.equal(classificarOferta(hist[0].produto, estoque[0]).grau, 'incompativel');
+  assert.equal(classificarOferta(hist[1].produto, estoque[1]).grau, 'conferir');
+  assert.equal(classificarOferta(hist[2].produto, estoque[2]).grau, 'conferir');
+  assert.deepEqual(ofertas.find((o) => o.produto === 'Feijão 1kg').itens, ['Feijão']);
+  assert.equal(classificarOferta('Ketchup 1,033kg', { nome: 'Ketchup 1kg' }).grau, 'mesma_base');
+});
+
+test('UX45: filtros e paginação podem acessar ofertas depois das primeiras 120', () => {
+  const hist = Array.from({ length: 130 }, (_, i) => ({
+    produto: 'Produto ' + i + ' 500g', preco: 10 + i, quando: agora - i,
+    loja: i === 129 ? 'Catarinão' : 'Fort Atacadista',
+  }));
+  const { ofertas, fontes } = ofertasParaCasa({ ofertasMercado: { hist } }, [], agora);
+  assert.equal(ofertas.length, 130);
+  assert.ok(ofertas.some((o) => o.loja === 'Catarinão'));
+  assert.equal(fontes.length, 2);
+});

@@ -6,6 +6,8 @@
 const sem = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 const GRUPOS = [
+  // Alimento mencionado como ingrediente de cosmético não é o alimento procurado.
+  ['cosmetico', /\b(?:creme de tratamento|creme de pentear|mascara capilar|capilar|shampoo|xampu|condicionador|hidratante|tratamento para cabelos|cabelos?|cosmeticos?)\b/],
   // Brinquedo/decoração/chocolate/plástico de enfeite não é alimento (Ovo de plástico, ovo de Páscoa).
   ['brinquedo', /\b(?:brinquedos?|decorativ\w*|enfeites?|pascoa|ovinhos?|chocolates?|ovos? de (?:plastico|pascoa|chocolate)|de plastico)\b/],
   ['acessorio', /\b(?:suporte\w*|porta[- ]\w+|organizador\w*|forma\w* (?:de|para)|pote\w* (?:de|para)|recipiente\w*|bandeja\w* (?:de|para)|cesto\w*|prateleira\w*|dispens[ae]r\w*|cuscuzeira|chaleira|panela\w*|triturador\w*|amassador\w*|espremedor\w*|descascador\w*|processador\w*|moedor\w*|ralador\w*|cortador\w*|prensa\w*|saleiro\w*|abridor\w*|escorredor\w*|fatiador\w*|batedor\w*|capa\w* (?:de|para)|cozedor\w*|aquecedor\w*|fritadeira\w*|air[- ]?fryer|cafeteira\w*|liquidificador\w*|batedeira\w*|micro[- ]ondas|forno\w*|churrasqueira\w*|geladeira\w*|freezer\w*)\b/],
@@ -25,7 +27,7 @@ const FAMILIAS = [
   ] },
   { nome: 'arroz', base: /\barroz\b/, variantes: [
     ['integral', /\bintegral\b/], ['parboilizado', /\bparboilizad[oa]\b/], ['branco', /\bbranco\b/],
-    ['arbóreo', /\barroreo?\b/], ['japonês', /\bjapones\b/],
+    ['arbóreo', /\barboreo\b/], ['japonês', /\bjapones\b/],
   ] },
   { nome: 'papel higienico', base: /\bpapel higienico\b/, variantes: [
     ['folha simples', /\bfolha (?:simples|unica)\b/], ['folha dupla', /\bfolha dupla\b/],
@@ -89,6 +91,8 @@ function outroTipo(item, titulo) {
       if (fb.tags.some((t) => estrito.includes(t))) return 'variante indefinida';
     }
     if (fa.tags.length && fb.tags.length && !fb.tags.some((t) => fa.tags.includes(t))) return 'variante diferente';
+    // Refil não é lata/pote. Ausência do termo no título não prova outra embalagem (e não pode apagar histórico na migração).
+    if (fa.familia === 'cafe' && fa.tags.includes('refil') && !fb.tags.includes('refil') && /\b(?:latas?|potes?|vidros?)\b/.test(b)) return 'variante diferente';
   }
   // Sabão: uso (pia x máquina) e forma (líquido x pó x pastilha) precisam bater quando o cadastro pede.
   if (/\bsabao\b/.test(a) && /\blava[- ]?loucas?\b/.test(a)) {

@@ -63,9 +63,30 @@ test('UX28: comparador online distingue mesma embalagem, mesma base, anterior e 
     'Cotação online anterior (referência, não é preço atual nem economia)', 'Há cotação online — confira',
     'Validade informada na origem', 'Observada na origem por 48 h — não é validade anunciada',
     'Alternativa a conferir', 'Ver preços de ']) assert.ok(of.includes(texto), texto);
-  assert.match(of, /rascunhos\.has\('ofertas-filtro'\)/);
-  assert.match(of, /rascunhos\.set\('ofertas-filtro', 'lista'\)/);
+  assert.match(of, /rascunhos\.has\('ofertas-necessidade'\)/);
+  assert.match(of, /chave: 'necessidade'/);
+  assert.match(of, /\['lista', 'Reposição confirmada'\]/);
+  assert.match(of, /rascunhos\.set\('ofertas-necessidade', 'lista'\)/);
+  assert.doesNotMatch(of, /rascunhos\.set\('ofertas-filtro', 'lista'\)/, 'filtro de loja não recebe valor de necessidade');
   assert.match(of, /comparacaoOnlineDaOferta\(o, p\)/);
   assert.match(of, /map\(\(x\) => x\.nome\)\.join/);
   assert.doesNotMatch(of, /Também encontrado/);
+});
+
+test('UX49: comparador real não confunde variantes, embalagens diferentes ou cotação anterior', () => {
+  const a = app();
+  const vm = require('node:vm');
+  const codigo = a.slice(a.indexOf('function baseDaMedida'), a.indexOf('function ofertasDaCasa'));
+  const ctx = {};
+  vm.runInNewContext(codigo + '; this.comparar = comparacaoOnlineDaOferta;', ctx);
+  const local = { produto: 'Ketchup Heinz 1kg', unitario: 15, un: 'kg', medida: { base: 'g', qtd: 1000 } };
+  const online = { titulo: 'Ketchup Heinz 1000g', preco: 17, estadoCotacao: 'compativel', precoUsavel: true,
+    unitario: { valor: 17, rotulo: 'kg' }, medida: { base: 'g', qtd: 1000 } };
+  assert.equal(ctx.comparar(local, online).tipo, 'mesma_embalagem');
+  assert.equal(ctx.comparar(local, { ...online, titulo: 'Ketchup Heinz 500g', medida: { base: 'g', qtd: 500 } }).tipo, 'mesma_base_embalagem_diferente');
+  assert.equal(ctx.comparar(local, { ...online, titulo: 'Ketchup Arrifana 1kg' }).tipo, 'conferir');
+  assert.equal(ctx.comparar(local, { ...online, estadoCotacao: 'anterior' }).tipo, 'anterior');
+  assert.equal(ctx.comparar(local, { ...online, precoUsavel: false }), null);
+  const arroz = { ...local, produto: 'Arroz integral 1kg' };
+  assert.equal(ctx.comparar(arroz, { ...online, titulo: 'Arroz branco 1kg' }).tipo, 'conferir');
 });

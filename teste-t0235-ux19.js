@@ -18,7 +18,10 @@ test('UX19/C02: cru/natural não é comparado com cozido/desfiado', () => {
   const cozido = ofertas.find((o) => /Desfiado/.test(o.produto));
   const cru = ofertas.find((o) => /Cru/.test(o.produto));
   assert.deepEqual(cozido.itens, [], 'cozido não serve para peito de frango');
-  assert.deepEqual(cru.itens, ['Peito de frango']);
+  assert.deepEqual(cru.itens, [], 'sem medida desejada não confirma reposição');
+  assert.ok(cru.alternativasConferir.some((x) => x.nome === 'Peito de frango' && x.grau === 'conferir'));
+  const comprovado = ofertasParaCasa({ ofertasMercado: { hist: [{ loja: 'Fort Atacadista', produto: 'Peito de Frango Cru 1 kg', preco: 10, quando: Date.now() }] } }, [{ nome: 'Peito de frango 1kg', estado: 'acabou' }]).ofertas[0];
+  assert.deepEqual(comprovado.itens, ['Peito de frango 1kg']);
 });
 
 test('UX19/C03/C05: marca exigida e kit maior fora da comparação útil', () => {
@@ -51,7 +54,8 @@ test('UX19: comparador online só usa base de medida comprovadamente igual', () 
   // filtros e cobertura usam estados da cotação, não só preco != null
   const precos = app.slice(app.indexOf('function precosDaCasa'), app.indexOf('function estadoPreco'));
   assert.match(precos, /estadoCotacao === 'compativel'/);
-  assert.match(precos, /estadoCotacao === 'incompativel'/);
+  assert.match(precos, /estadoCobertura\(i\) === 'incompativel'/);
+  assert.match(precos, /estadoCobertura\(i\) === 'kit'/);
   assert.match(app, /estadoCotacao === 'anterior' \? 'conferir'/);
   assert.match(app, /Produto incompatível/);
 });

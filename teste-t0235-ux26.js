@@ -83,7 +83,8 @@ test('UX26: alternativas guardam loja, link, frete, hora e medida; painel entreg
   assert.match(trecho, /Ver busca na loja/);
   assert.match(trecho, /relacao\(a\)/);
   assert.match(trecho, /h\.compativel !== false/);
-  assert.match(trecho, /Histórico compatível/);
+  assert.match(trecho, /Histórico de referências/);
+  assert.match(trecho, /origem não informada/);
   assert.doesNotMatch(trecho, /Também encontrado/);
 });
 

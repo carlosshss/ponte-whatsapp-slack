@@ -66,17 +66,22 @@ const oferta = (loja, produto, preco) => ({ loja, produto, preco, quando: Date.n
 test('lista de compras local: cada item no mercado mais barato, e diz quando vale dividir', () => {
   const estado = { ofertasMercado: { hist: [
     oferta('Fort Atacadista', 'Arroz Realengo 1kg', 4.5), oferta('Catarinão', 'Arroz Tio João 1kg', 20),
-    oferta('Catarinão', 'Café moído Ouro 500 g', 16.99), oferta('Fort Atacadista', 'Café Bom Jesus 500g', 18.98),
+    oferta('Catarinão', 'Café moído Ouro 500 g', 16.99), oferta('Fort Atacadista', 'Café moído Bom Jesus 500g', 18.98),
   ] } };
-  const p = criarPrecosEstoque({ estado, listar: () => [...itens, { nome: 'ketchup', estado: 'acabou' }], buscar: async () => null });
+  // A divisão entre mercados exige a mesma embalagem desejada, não apenas o nome do produto.
+  const listaLocal = itens.map((i) => i.nome === 'café' ? { ...i, nome: 'café 500g' } : i);
+  const p = criarPrecosEstoque({ estado, listar: () => [...listaLocal, { nome: 'ketchup', estado: 'acabou' }], buscar: async () => null });
   const txt = p.texto(true);
   assert.match(txt, /\*Fort Atacadista\* \(1 item, R\$ 4,50\)\n• Arroz 1kg: R\$ 4,50/);
-  assert.match(txt, /\*Catarinão\* \(1 item, R\$ 16,99\)\n• Café: R\$ 16,99/);
+  assert.match(txt, /\*Catarinão\* \(1 item, R\$ 16,99\)\n• Café 500g: R\$ 16,99/);
   assert.match(txt, /E se for em um mercado só/);
   assert.match(txt, /Sem oferta nos mercados agora \(1\):\* ketchup/);
   assert.doesNotMatch(txt, /Ovo/, 'o que tem em casa não entra');
+  const semMedida = criarPrecosEstoque({ estado, listar: () => itens, buscar: async () => null }).texto(true);
+  assert.match(semMedida, /Sem oferta nos mercados agora \(1\):\* café/, 'café sem tamanho não entra no plano confirmado');
+  assert.doesNotMatch(semMedida, /• Café: R\$/, 'não promete a melhor oferta sem tamanho cadastrado');
   // diferença pequena: um mercado só
-  estado.ofertasMercado.hist = [oferta('Fort Atacadista', 'Arroz Realengo 1kg', 4.5), oferta('Fort Atacadista', 'Café Bom Jesus 500g', 18.98), oferta('Catarinão', 'Café moído Ouro 500 g', 16.99)];
+  estado.ofertasMercado.hist = [oferta('Fort Atacadista', 'Arroz Realengo 1kg', 4.5), oferta('Fort Atacadista', 'Café moído Bom Jesus 500g', 18.98), oferta('Catarinão', 'Café moído Ouro 500 g', 16.99)];
   assert.match(p.texto(true), /Vale ir só no \*Fort Atacadista\*: dividir economizaria só R\$ 1,99/);
   // diferença grande: dividir
   estado.ofertasMercado.hist.push(oferta('Catarinão', 'Arroz Tio João 1kg', 4.4));

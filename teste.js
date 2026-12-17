@@ -4201,12 +4201,17 @@ test('ofertas: lê o grupo do mercado, casa com o que está acabando e guarda hi
   ];
   fs.writeFileSync(path.join(base, 'grupos', hoje + '.jsonl'), linhas.map((l) => JSON.stringify(l)).join('\n') + '\n');
   const estado = {}, avisos = [];
-  const extras = { listaEstoque: () => [{ nome: 'leite', estado: 'acabou' }, { nome: 'arroz', estado: 'pouco' }, { nome: 'cafe', estado: 'tem' }] };
+  const extras = { listaEstoque: () => [{ nome: 'leite 1 litro', estado: 'acabou' }, { nome: 'arroz 5kg', estado: 'pouco' }, { nome: 'cafe', estado: 'tem' }] };
   const o = require('./ofertas').criarOfertas({ base, cfg: {}, estado, salvarEstado() {}, extras, avisar: async (t) => avisos.push(t) });
   const r = await o.tique();
   assert.equal(r.novos, 2, 'só o grupo do mercado entra');
   assert.equal(estado.ofertasMercado.hist.length, 2);
   assert.match(avisos[0], /leite.*4,99/i);
+  assert.match(avisos[0], /arroz.*24,90/i);
+  const vista = require('./ofertas').ofertasParaCasa(estado, [{ nome: 'leite', estado: 'acabou' }]);
+  const leite = vista.ofertas.find((x) => /leite/i.test(x.produto));
+  assert.deepEqual(leite.itens, [], 'medida desejada ausente não vira aviso confirmado');
+  assert.ok(leite.alternativasConferir.some((x) => x.nome === 'leite'));
   assert.match(o.historico('leite'), /Fort Atacadista/);
   assert.equal((await o.tique()).novos, 0, 'não conta a mesma mensagem duas vezes');
 });
@@ -9068,7 +9073,8 @@ test('painel T-0130: preço de outra embalagem fica à parte e produto que junta
   assert.ok(nomes.some((n) => /^Sabão de lava-louça$/i.test(n)), nomes.join(' | '));
   assert.equal(casa.acao({ acao: 'separarProduto', id: p.id }).ok, false, 'produto único não se separa');
   const app = require('fs').readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
-  assert.match(app, /\['precos', 'Preços online', \(x\.precosDaLista \|\| \[\]\)\.filter\(\(i\) => i\.preco != null\)\.length \|\| precos\.length\]/);
+  assert.match(app, /const precosAtuaisCasa = \(x\.precosDaLista \|\| \[\]\)\.filter\(\(i\) => i\.estadoCotacao === 'compativel' && i\.preco != null && !i\.kit\)\.length/);
+  assert.match(app, /\['precos', 'Preços online', \(x\.precosDaLista \|\| \[\]\)\.length \? precosAtuaisCasa : precos\.length\]/);
   assert.doesNotMatch(app, /blocos\.reverse\(\)/);
 });
 
@@ -9356,3 +9362,25 @@ require('./teste-t0235-ux43');
 require('./teste-t0235-ux44');
 
 require('./teste-financeiro-homologacao');
+
+test('fatias: preserva causa da falha por filho sem publicar stack e sinaliza processo interrompido', () => {
+  const { diagnosticosFatias } = require('./teste-fatias');
+  const r = diagnosticosFatias([
+    { i: 2, codigo: 1, saida: '✖ Casa: exemplo (1.2ms)\nError: conteúdo privado\n  at arquivo' },
+    { i: 3, codigo: 1, saida: 'not ok 9 - outro exemplo\n  ---\n' },
+    { i: 4, codigo: null, sinal: 'SIGKILL', saida: '' },
+  ]);
+  assert.deepEqual(r, ['fatia 2: Casa: exemplo', 'fatia 3: outro exemplo', 'fatia 4: processo terminou sem nomes de testes (sinal SIGKILL)']);
+});
+test('aplicador: falha em fatia filha preserva nomes e continua recusando publicação', () => {
+  const r = repoDeEnsaio();
+  try {
+    const { testarPacote } = require('./s20/aplicar');
+    const res = testarPacote({ fila: r.fila, info: { hash: r.inicial, arquivos: { 'a.js': 'x' } }, pacote: r.repo,
+      teste: r.path.join(r.tmp, 'ensaio'), modulos: r.tmp,
+      rodar: () => ({ status: 1, stdout: '  FALHA_FATIA: fatia 2: falha real\n✖ suíte em 6 fatias paralelas: as outras 5 fatias também passam (1ms)\nℹ pass 3\nℹ fail 1\n' }) });
+    assert.equal(res.ok, false);
+    assert.deepEqual(res.falhas, ['✖ fatia 2: falha real']);
+    assert.equal(r.fila.passou(r.inicial), false);
+  } finally { r.fim(); }
+});

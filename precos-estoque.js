@@ -24,7 +24,7 @@ function tokensAnuncio(texto) {
   return String(texto || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
     .replace(/\btorrado\s+e\s+moido\b/g, 'torrado')
     .replace(/\b\d+(?:[.,]\d+)?\s*(?:kg|g|gr|ml|l|lt|litros?|un|unidades?|rolos?|pacotes?|pct|kit|doses?)\b/g, ' ')
-    .replace(/\b(?:de|da|do|das|dos|com|sem|para|e|ou|tipo|sabor|pacote|unidade|integral|tradicional|extra|forte|suave|clube)\b/g, ' ')
+    .replace(/\b(?:de|da|do|das|dos|com|sem|para|e|ou|tipo|sabor|pacote|unidade|clube)\b/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/).filter((w) => w.length > 2)
     .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w)).sort().join(' ');
 }
@@ -480,7 +480,10 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
     const alternativas = valido && Array.isArray(r.atual.alternativas) ? r.atual.alternativas.map((a) => {
       const est = A.motivoEstruturado(i, a.produto);
       if (est && !['medida_diferente', 'medida_base_diferente', 'kit_diferente', 'medida_cadastro_indefinida', 'medida_anuncio_ausente'].includes(est.tipo)) return null;
-      return { ...a, estadoAlternativa: est ? 'conferir_tamanho' : (a.estadoAlternativa === 'ok' ? 'ok' : 'ok'), ...(est ? { motivo: est.texto } : {}) };
+      const dataOk = Number.isFinite(a.em) && a.em > 0 && a.em <= agora() + 5 * 60000 && agora() - a.em <= JANELA_ATUAL_MS;
+      const estadoAlternativa = est ? 'conferir_tamanho' : a.kit || require('./medida-preco').lerMedida(a.produto).kit ? 'conferir_kit'
+        : !dataOk ? 'leitura_nao_confirmada' : 'ok';
+      return { ...a, estadoAlternativa, ...(est ? { motivo: est.texto } : !dataOk ? { motivo: 'Leitura sem data válida ou anterior' } : {}) };
     }).filter(Boolean) : [];
     const semRes = r.motivoSemOferta === 'sem_resultado_adequado';
     const situacao = st.estado === 'incompativel' ? `Produto incompatível: ${st.motivo}.`
