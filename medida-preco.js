@@ -12,6 +12,9 @@ const UNIDADES = {
   ml: ['ml', 1], l: ['ml', 1000], lt: ['ml', 1000], lts: ['ml', 1000], litro: ['ml', 1000], litros: ['ml', 1000],
 };
 const RE_TAMANHO = /(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(kg|quilos?|gramas?|grs?|g|ml|litros?|lts?|l)(?![a-z])/g;
+// Capacidade do recipiente (saco de lixo 100 L, caixa d'água 500 L) não é volume do conteúdo:
+// não vira preço por litro nem comparação de litros entre produtos.
+const EH_CAPACIDADE = /\b(?:sacos?|saco de lixo|capacidade|lixeira|tambor|caixa d ?agua|marmita|vasilha|pote|garrafa termica)\b/;
 const N = '(\\d{1,3})';
 // Kit: várias embalagens, cada uma do tamanho escrito. "com 8" solto é unidades dentro do peso total.
 const RE_KIT = [
@@ -38,7 +41,8 @@ function lerMedida(texto) {
     const m = t.match(/\bkit\b.*?\b(?:com|de|c\/)\s*(\d{1,3})\b(?!\s*(?:kg|g|ml|l)\b)/);
     if (m && Number(m[1]) > 1) pacote = Number(m[1]);
   }
-  const tamanhos = [...t.matchAll(RE_TAMANHO)].map((m) => { const u = UNIDADES[m[2]]; return { qtd: num(m[1]) * u[1], base: u[0] }; }).filter((x) => x.qtd > 0);
+  const tamanhos = [...t.matchAll(RE_TAMANHO)].filter((m) => !(EH_CAPACIDADE.test(t) && /^(?:l|lt|lts|litros?|litro)$/.test(m[2])))
+    .map((m) => { const u = UNIDADES[m[2]]; return { qtd: num(m[1]) * u[1], base: u[0] }; }).filter((x) => x.qtd > 0);
   if (!tamanhos.length) return { qtd: pacote, base: null, pacote, kit };
   const { base } = tamanhos[0];
   let qtd = tamanhos[0].qtd;
@@ -56,6 +60,7 @@ function medidaDoItem(nome, qtd, un) {
 }
 
 const reais = (v) => 'R$ ' + Number(v).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const reaisMedida = (v) => (v > 0 && v < 0.005 ? 'menos de R$ 0,01' : reais(v));
 
 /** Preço por kg ou litro, ou por unidade do pacote. null quando o nome não traz medida. */
 function precoPorMedida(preco, medida) {
@@ -71,8 +76,8 @@ function textoDaMedida(preco, titulo) {
   const m = typeof titulo === 'string' ? lerMedida(titulo) : titulo;
   if (!(preco > 0) || !m) return '';
   const partes = [];
-  if (m.pacote > 1) partes.push(`${m.kit ? 'o kit' : 'o pacote'} com ${m.pacote} (${reais(preco / m.pacote)} cada)`);
-  if (m.base && m.qtd > 0) partes.push(`${reais(preco / (m.qtd / 1000))} o ${m.base === 'g' ? 'kg' : 'litro'}`);
+  if (m.pacote > 1) partes.push(`${m.kit ? 'o kit' : 'o pacote'} com ${m.pacote} (${reaisMedida(preco / m.pacote)} cada)`);
+  if (m.base && m.qtd > 0) partes.push(`${reaisMedida(preco / (m.qtd / 1000))} o ${m.base === 'g' ? 'kg' : 'litro'}`);
   return partes.join(', ');
 }
 

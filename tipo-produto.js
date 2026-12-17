@@ -8,7 +8,8 @@ const sem = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLow
 const GRUPOS = [
   ['acessorio', /\b(?:suporte\w*|porta[- ]\w+|organizador\w*|forma\w* (?:de|para)|pote\w* (?:de|para)|recipiente\w*|bandeja\w* (?:de|para)|cesto\w*|prateleira\w*|dispens[ae]r\w*|cuscuzeira|chaleira|panela\w*|triturador\w*|amassador\w*|espremedor\w*|descascador\w*|processador\w*|moedor\w*|ralador\w*|cortador\w*|prensa\w*|saleiro\w*|abridor\w*|escorredor\w*|fatiador\w*|batedor\w*|capa\w* (?:de|para)|cozedor\w*|aquecedor\w*|fritadeira\w*|air[- ]?fryer|cafeteira\w*|liquidificador\w*|batedeira\w*|micro[- ]ondas|forno\w*|churrasqueira\w*|geladeira\w*|freezer\w*)\b/],
   ['pet', /\b(?:petisco\w*|pets?|cachorr\w*|caes|cao|canin\w*|gat[oa]s?|felin\w*|racao|ra[cç][aã]o|filhote\w*)\b/],
-  ['suplemento', /\b(?:detox|suplemento\w*|whey|colageno|termogenic\w*|emagrec\w*|capsulas?|polivitaminic\w*|creatina)\b/],
+  ['suplemento', /\b(?:detox|suplemento\w*|whey|colageno|termogenic\w*|emagrec\w*|capsulas?|polivitaminic\w*|creatina|suco verde|doses?)\b/],
+  ['processado', /\b(?:cozid[oa]s?|desfiad[oa]s?|assad[oa]s?|frit[oa]s?|defumad[oa]s?|refogad[oa]s?|em conserva)\b/],
 ];
 const MAQUINA = /\b(?:para maquina|de maquina|maquina de lavar loucas|lava[- ]?loucas em po|em po para lava|pastilha\w*|tablete\w*)\b/;
 
@@ -24,6 +25,12 @@ function medida(t) {
   return { tipo: 'volume', v: n };
 }
 
+/** Quantidade de embalagens/rolos/unidades escrita no título: "papel 4 rolos", "kit 24", "pacote 8". */
+function contagem(t) {
+  const m = String(t || '').match(/\b(?:(\d{1,4})\s*(?:rolos?|unidades?|un|pct|pacotes?|sach[eê]s?|fitas?|fraldas?)|pacotes?\s+(\d{1,4})|kit\s+(\d{1,4}))\b/i);
+  return m ? Number(m[1] || m[2] || m[3]) : null;
+}
+
 /** Motivo para descartar o anúncio para este item, ou null se ele serve. */
 function outroTipo(item, titulo) {
   const a = sem(item), b = sem(titulo);
@@ -34,7 +41,11 @@ function outroTipo(item, titulo) {
   const ma = medida(a), mb = medida(b);
   if (ma && mb && ma.tipo !== mb.tipo && /\bliquid|\bem po\b/.test(a)) return 'tamanho muito diferente';
   if (ma && mb && ma.tipo === mb.tipo && (mb.v > ma.v * 3 || mb.v * 3 < ma.v)) return 'tamanho muito diferente';
+  // Pacote, kit ou rolos: 96 rolos não vale como o pacote de 4 rolos pedido.
+  const ca = contagem(a), cb = contagem(b);
+  if (ca && cb && (cb > ca * 3 || cb * 3 < ca)) return 'tamanho muito diferente';
+  if (/\bcozid/.test(a) && !/\bcozid/.test(b) && /\bcru/.test(b)) return 'processado';
   return null;
 }
 
-module.exports = { outroTipo, medida };
+module.exports = { outroTipo, medida, contagem };

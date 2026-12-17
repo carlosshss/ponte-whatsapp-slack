@@ -33,10 +33,28 @@ function palavrasProduto(s) {
   return t.split(/\s+/).filter((w) => w && !/^\d+(?:[.,]\d+)?$/.test(w) && !CONECTORES.has(w))
     .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
 }
+const semAcento = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+/** A marca cadastrada é exigência: anúncio de Arrifana não vale para ketchup cadastrado como Heinz. */
+function marcaConfere(marca, titulo) {
+  const m = semAcento(marca);
+  if (!m) return true;
+  const t = semAcento(titulo);
+  return m.split(/\s+/).every((word) => t.includes(word));
+}
+/** Capacidade do recipiente (saco de lixo 100 L) é conferida à parte: não vira preço por litro. */
+function capacidadeDe(texto) {
+  const t = semAcento(texto);
+  if (!/\b(?:sacos?|capacidade|lixeira|tambor|caixa d agua|marmita|vasilha|pote|garrafa termica)\b/.test(t)) return null;
+  const m = t.match(/\b(\d+(?:[.,]\d+)?)\s*(l|litros?|ml)\b/);
+  if (!m) return null;
+  return Number(m[1].replace(',', '.')) * (m[2] === 'ml' ? 1 : 1000);
+}
 /** O produto anunciado é o item procurado? As palavras do item no anúncio (aceitando alternativas "X ou Y"), e o mesmo tipo de produto. */
-function casaProduto(item, titulo) {
+function casaProduto(item, titulo, marca = '') {
   const p = palavrasProduto(titulo);
   if (!p.length) return false;
+  if (!marcaConfere(marca, titulo)) return false;
+  const tituloPlano = semMedida(titulo).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9/]+/g, ' ').replace(/\s+/g, ' ').trim();
   for (const alt of String(item || '').split(/\s+ou\s+/i)) {
     const alvo = palavrasProduto(alt);
     if (!alvo.length) continue;
@@ -45,6 +63,9 @@ function casaProduto(item, titulo) {
     if (!exigir.every((t) => p.includes(t))) continue;
     // o item é o produto, não um ingrediente ou acessório dele: "Macarrão com ovos" não é "Ovo"
     if (!p.slice(0, 4).includes(exigir[0])) continue;
+    const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const depoisDeLigacao = new RegExp('(?:^|\\s)(?:com|de|da|do|das|dos|sabor|tipo|para|em|c\\/)\\s+' + esc(exigir[0]) + 's?\\b');
+    if (depoisDeLigacao.test(tituloPlano) && !new RegExp('^' + esc(exigir[0]) + 's?\\b').test(tituloPlano)) continue;
     if (!outroTipo(alt, titulo)) return true;
   }
   return false;
@@ -53,19 +74,31 @@ function casaProduto(item, titulo) {
 const porEmbalagem = (m) => (m.kit && m.pacote > 1 && m.qtd ? m.qtd / m.pacote : m.qtd);
 function tamanhoServe(item, titulo) {
   const a = M.lerMedida(item);
-  if (!a.base) return true;
-  const b = M.lerMedida(titulo);
-  if (b.base !== a.base) return false;
-  const q = porEmbalagem(b), r = porEmbalagem(a);
-  return q >= r * 0.85 && q <= r * 1.15;
+  if (a.base) {
+    const b = M.lerMedida(titulo);
+    if (b.base !== a.base) return false;
+    const q = porEmbalagem(b), r = porEmbalagem(a);
+    return q >= r * 0.85 && q <= r * 1.15;
+  }
+  const capA = capacidadeDe(item);
+  if (capA != null) {
+    const capB = capacidadeDe(titulo);
+    return capB != null && Math.abs(capA - capB) < 0.5;
+  }
+  // Pacote/rolos/kit sem peso: 96 rolos não equivale ao pacote de 4 rolos pedido.
+  if (a.pacote > 1) {
+    const b = M.lerMedida(titulo);
+    return !b.base && Number(b.pacote) === Number(a.pacote);
+  }
+  return true;
 }
 
 /**
  * O melhor preço para um termo entre os produtos lidos. Com medida, vence o menor preço por kg,
  * litro ou unidade; sem medida em nenhum anúncio, o menor preço cheio (e sem dizer que é mais barato).
  */
-function melhorPara(termo, produtos) {
-  const serve = produtos.filter((p) => casaProduto(termo, p.produto) && tamanhoServe(termo, p.produto));
+function melhorPara(termo, produtos, { marca = '' } = {}) {
+  const serve = produtos.filter((p) => casaProduto(termo, p.produto, marca) && tamanhoServe(termo, p.produto));
   const medidos = serve.map((p) => ({ p, u: M.precoPorMedida(p.preco, p.produto) })).filter((x) => x.u);
   if (medidos.length) {
     const vezes = {};
@@ -371,7 +404,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     const achados = [], menoresDeHoje = new Map();
     for (const item of itens()) {
       for (const p of produtos) {
-        if (!casaProduto(item.nome, p.produto)) continue;
+        if (!casaProduto(item.nome, p.produto, item.marca)) continue;
         const u = M.precoPorMedida(p.preco, p.produto);
         if (!u || (u.base !== 'un' && !tamanhoComparavel(item.nome, p.produto))) continue;
         const k = chaveProduto(item.nome) + '|' + u.base;
@@ -476,12 +509,14 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       for (const loja of lojas) if (!respostas.some((r) => r.loja === loja)) respostas.push({ loja, produtos: [], codigo: 'celular', motivo: L.fraseDoMotivo(loja, 'celular') });
       for (const r of respostas) anotarApp(r.loja, r, lote.id);
       const produtos = respostas.flatMap((r) => r.produtos);
-      const melhor = melhorPara(nomeComMedida, produtos);
+      const opcoesMelhor = { marca: item.marca || '' };
+      const melhor = melhorPara(nomeComMedida, produtos, opcoesMelhor);
+      const semOfertaAdequada = !!produtos.length && !melhor;
       const falharam = respostas.filter((r) => r.codigo && r.codigo !== 'semProduto').map((r) => r.codigo === 'celular' ? L.NOMES[r.loja].nome + ': ' + L.fraseDoMotivo(r.loja, 'celular') : (r.motivo || L.fraseDoMotivo(r.loja, r.codigo)));
       // o melhor de cada loja, para mandar um link por loja (pedido do dono, 17/12)
       const porLoja = respostas.filter((r) => lojas.includes(r.loja) && r.produtos.length)
-        .map((r) => ({ loja: r.loja, melhor: melhorPara(nomeComMedida, r.produtos.map((p) => ({ loja: r.loja, ...p }))) })).filter((x) => x.melhor);
-      const resultado = { termo: item.nome, melhor, porLoja, falharam, responderam: respostas.filter((r) => !r.codigo || r.codigo === 'semProduto').length };
+        .map((r) => ({ loja: r.loja, melhor: melhorPara(nomeComMedida, r.produtos.map((p) => ({ loja: r.loja, ...p })), opcoesMelhor) })).filter((x) => x.melhor);
+      const resultado = { termo: item.nome, melhor, porLoja, falharam, responderam: respostas.filter((r) => !r.codigo || r.codigo === 'semProduto').length, ...(semOfertaAdequada ? { semOfertaAdequada: true } : {}) };
       resultado.achados = avaliar(produtos);
       if (registrar && lojas.length === LOJAS.length) {
         precos()?.registrar?.(item, resultado);
@@ -586,30 +621,45 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
    * Com `links`, responde com o melhor de cada loja e o link, que fica salvo no painel.
    * carrinho: o dono pediu para pôr no carrinho; a Ponte não põe (pedido dele, 17/12) e avisa uma vez.
    */
-  async function procurar(termos, { origem = 'whatsapp', carrinho = false, lojas = LOJAS } = {}) {
+  async function procurar(termos, { origem = 'whatsapp', carrinho = false, lojas = LOJAS, estruturado = false } = {}) {
     const lote = { id: 'procura:' + agora() };
     const quais = LOJAS.filter((l) => lojas.includes(l));
     const jobs = termos.map((t) => jobItem({ nome: String(t).trim() }, quais.length ? quais : LOJAS, true, lote));
     const rs = await Promise.all(jobs.map((j) => j.promessa));
     await avisarAchados(rs.flatMap((r) => r?.achados || []));
-    const linhas = [], falhas = new Set();
+    const linhas = [], falhas = new Set(), itens = [];
     let salvos = 0;
     rs.forEach((r, i) => {
-      if (!r) { linhas.push(`${termos[i]}: não consegui procurar agora.`); return; }
+      if (!r) {
+        linhas.push(`${termos[i]}: não consegui procurar agora.`);
+        itens.push({ termo: String(termos[i] || ''), melhor: null, porLoja: [], falharam: [], responderam: 0, links: [], texto: 'Não consegui procurar agora.' });
+        return;
+      }
       for (const f of r.falharam) falhas.add(f);
       const guardados = guardarLinks(r, { pedido: termos[i], origem });
+      const LC = require('./links-compra');
+      const porLoja = (r.porLoja || []).map(({ loja, melhor }) => {
+        const l = LC.linkDoProduto(loja, melhor), u = M.precoPorMedida(melhor.preco, melhor.produto);
+        return { ...melhor, loja, unitario: u ? { valor: Math.round(u.valor * 100) / 100, rotulo: u.rotulo } : null,
+          link: l?.link || null, linkTipo: l?.tipo || null, linkRotulo: l ? LC.ROTULO_TIPO[l.tipo] : null };
+      });
       if (guardados.length) {
         salvos += guardados.length;
         linhas.push(`${r.termo}, o melhor de cada loja:`);
         for (const e of guardados) linhas.push('• ' + linhaDoSalvo(e));
       } else if (r.melhor) linhas.push(linhaDoMelhor(r.termo, r.melhor));
       else linhas.push(r.responderam ? `${r.termo}: não achei nos apps.` : `${r.termo}: nenhum app respondeu.`);
+      itens.push({ termo: r.termo, melhor: r.melhor || null, porLoja, falharam: r.falharam || [], responderam: r.responderam || 0,
+        links: guardados.map((e) => ({ id: e.id, loja: e.loja, lojaNome: e.lojaNome || e.loja, titulo: e.titulo, preco: e.preco, frete: e.frete, link: e.link, tipo: e.tipo, tipoRotulo: e.tipoRotulo })),
+        semOfertaAdequada: !!r.semOfertaAdequada,
+        texto: guardados.length ? 'Melhor de cada loja com link salvo.' : r.melhor ? linhaDoMelhor(r.termo, r.melhor) : r.responderam ? 'Não achei nos apps.' : 'Nenhum app respondeu.' });
     });
     if (falhas.size) linhas.push('Não responderam: ' + [...falhas].join('. ') + '.');
     const { FRASE_CARRINHO, FRASE_PAINEL } = require('./links-compra');
     if (carrinho) linhas.push(salvos ? FRASE_CARRINHO + ' Fica em Casa › Links para comprar.' : 'Não ponho no carrinho por enquanto.');
     else if (salvos) linhas.push(FRASE_PAINEL);
-    return linhas.join('\n');
+    const texto = linhas.join('\n');
+    return estruturado ? { texto, itens, salvos } : texto;
   }
 
   function comando(texto) {

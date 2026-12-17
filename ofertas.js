@@ -56,8 +56,11 @@ const { chaveProduto, tokensProduto } = require('./util');
 const semMedida = (s) => String(s || '').replace(/\b\d+(?:[.,]\d+)?\s*(?:ml|kg|g|l|litros?|unidades?|un)\b/g, ' ');
 /** Preço por unidade de medida (R$/kg, R$/L): é o que torna "arroz 5 kg" comparável com "arroz 1 kg". */
 const precoUnitario = (nome, preco) => {
-  const m = norm(nome).match(/\b(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|litros?|unidades?|un)\b/);
+  const texto = norm(nome);
+  const m = texto.match(/\b(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|litros?|unidades?|un)\b/);
   if (!m) return {};
+  // Capacidade do saco/recipiente (saco de lixo 100 L) não é volume de conteúdo: nunca R$/litro.
+  if (/^(?:l|litros?)$/.test(m[2]) && /\b(?:sacos?|capacidade|lixeira|tambor|caixa d ?agua|marmita|vasilha|pote|garrafa termica)\b/.test(texto)) return {};
   const q = Number(m[1].replace(',', '.'));
   let un = m[2], base = q;
   if (un === 'g') { base = q / 1000; un = 'kg'; }
@@ -169,7 +172,7 @@ function ofertasParaCasa(estado, estoque = [], agora = Date.now()) {
     // Oferta antiga (sem medida guardada) ganha o preço por unidade aqui: o tamanho está no nome do produto.
     const med = precoUnitario(o.produto, o.preco);
     const usual = medianaDe(o.produto);
-    ofertas.push({ precoTexto: require('./medida-preco').precoComMedida(o.preco, o.produto), loja: o.loja, produto: o.produto, preco: o.preco, qtd: o.qtd ?? med.qtd, un: o.un ?? med.un, unitario: o.unitario ?? med.unitario, quando: o.quando, inicio: o.inicio, validade: o.validade, semValidade: !o.validade, origem: o.origem === 'app' ? 'app do ' + o.loja.replace(' Atacadista', o.loja === 'Fort Atacadista' ? '' : ' Atacadista') : o.origem === 'encarte' || o.grupo === 'link' ? 'Encarte' : 'WhatsApp', promocao: usual !== null && o.preco <= usual * 0.85, usual,
+    ofertas.push({ precoTexto: require('./medida-preco').precoComMedida(o.preco, o.produto), precoReferencia: require('./medida-preco').textoDaMedida(o.preco, o.produto), loja: o.loja, frete: o.frete ?? null, produto: o.produto, preco: o.preco, qtd: o.qtd ?? med.qtd, un: o.un ?? med.un, unitario: o.unitario ?? med.unitario, quando: o.quando, inicio: o.inicio, validade: o.validade, semValidade: !o.validade, origem: o.origem === 'app' ? 'app do ' + o.loja.replace(' Atacadista', o.loja === 'Fort Atacadista' ? '' : ' Atacadista') : o.origem === 'encarte' || o.grupo === 'link' ? 'Encarte' : 'WhatsApp', promocao: usual !== null && o.preco <= usual * 0.85, usual,
       itens: baixos.filter((e) => encaixaOferta(o.produto, e.nome)).map((e) => e.nome) });
   }
   ofertas.sort((a, b) => Number(!!b.itens.length) - Number(!!a.itens.length) || b.quando - a.quando);
