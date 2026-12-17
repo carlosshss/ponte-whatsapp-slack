@@ -217,6 +217,18 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       ...lista,
     };
   }
+  const CATEGORIA_ALIAS = [
+    [/^(?:mercado|supermercado|groceries|supermarket)$/, 'mercado'], [/^(?:combustivel|posto|gas stations|gasolina)$/, 'combustivel'],
+    [/^(?:comida fora|restaurante|restaurants|eating out|alimentacao|food and drinks)$/, 'comida fora'],
+    [/^(?:saude|farmacia|pharmacy|healthcare)$/, 'saude'], [/^(?:casa|moradia|housing)$/, 'casa'],
+    [/^(?:carro|veiculo|transporte|transportation)$/, 'carro'], [/^(?:lazer|entretenimento|leisure|entertainment)$/, 'lazer'],
+    [/^(?:roupas|vestuario|clothing)$/, 'roupas'], [/^(?:estudo|educacao|education)$/, 'estudo'],
+    [/^(?:outros|other|sem categoria)$/, 'outros'],
+  ];
+  const categoriaNormalizada = (c) => {
+    const k = semAcento(String(c || '').trim()).replace(/\s+/g, ' ');
+    return (CATEGORIA_ALIAS.find(([re]) => re.test(k)) || [null, k])[1].slice(0, 40);
+  };
   /** Lista da aba Gastos. Os filtros vêm da URL (/api/dados?gastosMes=...&gastosCat=...). */
   function gastosDoPainel(p = {}) {
     const todos = ((estado.extras && estado.extras.gastos) || []).filter((g) => g && typeof g === 'object');
@@ -224,8 +236,8 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     const de = dataOk(p.gastosDe) ? String(p.gastosDe) : '';
     const ate = dataOk(p.gastosAte) ? String(p.gastosAte) : '';
     const mes = /^\d{4}-\d{2}$/.test(String(p.gastosMes || '')) ? String(p.gastosMes) : '';
-    const cat = String(p.gastosCat || '').slice(0, 40);
-    const cartao = String(p.gastosCartao || '').slice(0,80);
+    const cat = categoriaNormalizada(p.gastosCat || '');
+    const cartao = semAcento(String(p.gastosCartao || '')).trim().slice(0, 80);
     const tipo = TIPOS_GASTO.some((x) => x.chave === p.gastosTipo) ? String(p.gastosTipo) : '';
     const texto = semAcento(p.gastosTexto).trim().slice(0, 60);
     const temVinculo = (g) => !!(g.pluggyId || g.documento || g.vinculo);
@@ -234,23 +246,25 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       if (de && dia < de) return false;
       if (ate && dia > ate) return false;
       if (mes && !dia.startsWith(mes)) return false;
-      if (cat && g.cat !== cat) return false;
-      if (cartao && String(g.cartao || '') !== cartao) return false;
+      if (cat && categoriaNormalizada(g.cat) !== cat) return false;
+      if (cartao && semAcento(String(g.cartao || '')).trim().toLowerCase() !== cartao.toLowerCase()) return false;
       if (tipo === 'banco' && !g.banco) return false;
       if (tipo === 'nota' && !g.nota) return false;
       if (tipo === 'manual' && (g.banco || g.nota)) return false;
       if (tipo === 'vinculado' && !temVinculo(g)) return false;
       if (tipo === 'sem-vinculo' && temVinculo(g)) return false;
-      if (tipo === 'sem-categoria' && !(g.cat === 'outros' && !g.confirmado)) return false;
+      if (tipo === 'sem-categoria' && !(categoriaNormalizada(g.cat) === 'outros' && !g.confirmado)) return false;
       if (texto) return semAcento([g.desc, g.estab, g.loja, g.empresa, g.ramo, g.cat, g.detalhe].filter(Boolean).join(' ')).includes(texto);
       return true;
     }).sort((a, b) => String(b.dia || '').localeCompare(String(a.dia || '')) || (Number(b.id) || 0) - (Number(a.id) || 0));
     const porCat = new Map();
     for (const g of filtrados) {
-      const c = porCat.get(g.cat) || { cat: g.cat, valor: 0, itens: 0, semValor: 0 };
+      const chave = categoriaNormalizada(g.cat) || 'sem categoria';
+      const c = porCat.get(chave) || { cat: chave, valor: 0, itens: 0, semValor: 0, bruto: 0, estorno: 0 };
       const v = valorGasto(g.valor);
-      if (v === null) c.semValor++; else c.valor = brl(c.valor + v);
-      c.itens++; porCat.set(g.cat, c);
+      if (v === null) c.semValor++;
+      else { c.valor = brl(c.valor + v); if (v < 0) c.estorno = brl(c.estorno + v); else c.bruto = brl(c.bruto + v); }
+      c.itens++; porCat.set(chave, c);
     }
     const semValor = filtrados.filter(g=>valorGasto(g.valor)===null).length;
     const porPagina = Math.min(200, Math.max(1, Math.trunc(Number(p.gastosPorPagina)) || GASTOS_POR_PAGINA));
@@ -264,13 +278,20 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       empresa: String(x.empresa || '').slice(0, 60), ramo: String(x.ramo || '').slice(0, 60), detalhe: String(x.detalhe || '').slice(0, 160),
       texto: `${x.n}. ${real(x.valor)} — ${String(x.desc || '').slice(0, 60)} (${x.data})`,
     }));
+    const brutos = filtrados.reduce((s, g) => { const v = valorGasto(g.valor); return s + (v !== null && v > 0 ? v : 0); }, 0);
+    const estornos = filtrados.reduce((s, g) => { const v = valorGasto(g.valor); return s + (v !== null && v < 0 ? v : 0); }, 0);
     return {
-      itens: fatia.map((g) => exposicaoGasto(g)), total: filtrados.length, semValor,
+      itens: fatia.map((g) => ({ ...exposicaoGasto(g), categoria: categoriaNormalizada(g.cat) || g.cat || null, categoriaOriginal: g.cat || null })),
+      total: filtrados.length, semValor,
       totalValor: semValor && semValor === filtrados.length ? null : brl(filtrados.reduce((s, g) => s + (valorGasto(g.valor) ?? 0), 0)),
+      totalBruto: semValor && semValor === filtrados.length ? null : brl(brutos),
+      totalEstornos: semValor && semValor === filtrados.length ? null : brl(estornos),
+      totalLiquido: semValor && semValor === filtrados.length ? null : brl(brutos + estornos),
+      escopo: 'registros de gastos (não é o extrato bancário completo)',
       pagina, porPagina, paginas, todos: todosItens,
       filtros: { de, ate, mes, cat, tipo, texto, cartao },
       filtrosDisponiveis: {
-        categorias: [...new Set(todos.map((g) => g.cat).filter(Boolean))].sort(),
+        categorias: [...new Set(todos.map((g) => categoriaNormalizada(g.cat)).filter(Boolean))].sort(),
         meses: [...new Set(todos.map((g) => String(g.dia || '').slice(0, 7)).filter(Boolean))].sort().reverse(),
         tipos: TIPOS_GASTO,
         cartoes: [...new Set(todos.map(g=>String(g.cartao || '')).filter(Boolean))].sort(),

@@ -751,9 +751,9 @@ function blocoGastos(d) {
   const pend = Array.isArray(g.pendencias) ? g.pendencias : [];
   const pendTotal = Math.max(pend.length, Number(g.pendenciasTotal) || 0);
   if (pend.length) {
-    o.push(el('h3', { class: 'gastos-titulo' }, 'Saídas do banco para explicar', el('span', { class: 'suave' }, pendTotal)));
-    o.push(el('p', { class: 'suave' }, 'Classifique a saída ou ignore um lançamento que você já explicou. Para vincular a um gasto existente, use o comando de vínculo no WhatsApp.'));
-    o.push(lista(pend.slice(0, 50).map((p) => {
+    const pendItens = [];
+    pendItens.push(el('p', { class: 'suave' }, 'Classifique a saída ou ignore um lançamento que você já explicou. Para vincular a um gasto existente, use o comando de vínculo no WhatsApp.'));
+    pendItens.push(lista(pend.slice(0, 50).map((p) => {
       const n = p.n ?? 'N';
       return el('div', { class: 'item' },
         el('div', { class: 'linha' }, el('span', { class: 'nome' }, p.desc ? nomeLimpo(p.desc) : 'Saída do banco'), mov(-(Number(p.valor) || 0))),
@@ -761,16 +761,17 @@ function blocoGastos(d) {
         p.detalhe ? el('div', { class: 'suave' }, p.detalhe) : null,
         explicarSaida(p, n));
     })));
-    if (pend.length > 50) o.push(el('p', { class: 'suave' }, '+ ' + (pendTotal - 50) + ' pendências. Resolva algumas para ver o resto.'));
+    if (pend.length > 50) pendItens.push(el('p', { class: 'suave' }, '+ ' + (pendTotal - 50) + ' pendências. Resolva algumas para ver o resto.'));
+    o.push(dobra('gastos-pendencias', 'Saídas do banco para explicar (' + pendTotal + ')', ...pendItens));
   }
   const vinculos = Array.isArray(g.vinculos) ? g.vinculos : [];
   if (vinculos.length) {
-    o.push(el('h3', { class: 'gastos-titulo' }, 'Ligações feitas à mão', el('span', { class: 'suave' }, vinculos.length)));
-    o.push(el('p', { class: 'suave' }, 'Ligações feitas à mão entre uma saída do banco e um gasto. Para desfazer no WhatsApp: ', el('code', {}, 'desfaz vinculo N'), '.'));
-    o.push(lista(vinculos.map((v) => el('div', { class: 'item' },
-      el('div', { class: 'linha' }, el('span', { class: 'nome' }, 'Ligação ' + (v.id ?? 'N') + (v.tipo ? ' · ' + v.tipo : '')), el('span', { class: 'suave' }, v.em ? new Date(v.em).toLocaleDateString('pt-BR') : '')),
-      el('div', { class: 'suave' }, [v.n ? 'saída ' + v.n : '', (v.gastos || []).length ? 'gasto ' + v.gastos.join(', ') : 'gasto removido'].filter(Boolean).join(' · ')),
+    const vincItens = [el('p', { class: 'suave' }, 'Ligações feitas à mão entre uma saída do banco e um gasto. Para desfazer no WhatsApp: ', el('code', {}, 'desfaz vinculo N'), '.')];
+    vincItens.push(lista(vinculos.map((v) => el('div', { class: 'item' },
+      el('div', { class: 'linha' }, el('span', { class: 'nome' }, 'Ligação entre saída e gasto' + (v.tipo ? ' · ' + v.tipo : '')), el('span', { class: 'suave' }, v.em ? new Date(v.em).toLocaleDateString('pt-BR') : '')),
+      el('div', { class: 'suave' }, [(v.gastos || []).length ? 'gasto ' + v.gastos.join(', ') : 'gasto removido', v.n ? 'saída nº ' + v.n : ''].filter(Boolean).join(' · ')),
       el('p', { class: 'instrucao' }, 'No WhatsApp: ', el('code', {}, 'desfaz vinculo ' + (v.id ?? 'N')), '.')))));
+    o.push(dobra('gastos-vinculos', 'Ligações feitas à mão (' + vinculos.length + ')', ...vincItens));
   }
   o.push(itens.length ? lista(itens.map(g=>itemGasto(g))) : el('p', { class: 'estado-vazio' }, emFiltro ? 'Nenhum gasto com esses filtros.' : 'Nenhum gasto registrado ainda.'));
   if (total) {
@@ -915,7 +916,7 @@ function abaDinheiro(d) {
     if (ex.length > 1) o.push(vazio('Depois deste, ' + (ex.length === 2 ? 'falta 1.' : 'faltam ' + (ex.length - 1) + '.')));
   }
   const i = d.meses.length - 1, cats = d.porCategoria.map((s) => ({ n: s.cat, v: s.valores[i] })).filter((x) => x.v > 0).sort((a, b) => b.v - a.v), max = Math.max(1, ...cats.map((x) => x.v));
-  o.push(el('h2', {}, 'Compras por tipo'), el('p', { class: 'suave' }, 'Cartão, débito e registros de ' + nomeMes(d.resumo.mes) + ': ' + (numeroDisponivel(d.resumo.totalMes)?reais(d.resumo.totalMes):'Não disponível') +
+  o.push(el('h2', {}, 'Compras por tipo (mês inteiro, não acompanha o filtro da lista)'), el('p', { class: 'suave' }, 'Cartão, débito e registros de ' + nomeMes(d.resumo.mes) + ': ' + (numeroDisponivel(d.resumo.totalMes)?reais(d.resumo.totalMes):'Não disponível') +
     (d.resumo.semValorMes?' · '+d.resumo.semValorMes+' registros sem valor; subtotal conhecido.':'')));
   o.push(cats.length ? lista(cats.map((x) => el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, rotuloGasto(x.n)), mov(-x.v)),
     el('div', { class: 'barra saida' }, el('i', { style: 'width:' + Math.max(2, Math.round(x.v / max * 100)) + '%' }))))) : vazio('Nenhum gasto anotado neste mês.'));
@@ -4888,12 +4889,23 @@ function carregarGasto(id) {
 function gastoSelecionado(id) {
   const leitura = gastoAberto?.id === id ? gastoAberto : null;
   let corpo;
-  if (leitura?.gasto) corpo = itemGasto(leitura.gasto,false);
+  if (leitura?.gasto) {
+    const g = leitura.gasto;
+    corpo = [itemGasto(g, false),
+      el('div', { class: 'cartao' },
+        el('p', {}, 'Estabelecimento: ' + (g.desc || g.estab || 'Não informado')),
+        el('p', {}, 'Data: ' + (g.dia ? diaMes(g.dia) : 'Não informada') + (g.cartao ? ' · Cartão/conta: ' + contaOuCartao(g.cartao) : '')),
+        el('p', {}, 'Categoria: ' + rotuloGasto(g.cat)),
+        el('p', {}, 'Valor: ' + (numeroDisponivel(g.valor) ? reais(g.valor) : 'indisponível')),
+        el('p', {}, 'Origem: ' + (g.banco ? 'banco' : g.nota ? 'nota fiscal' : 'anotado à mão') + ' · Vínculo: ' + (g.vinculo ? 'ligado' : g.pluggyId || g.documento ? 'com identificador' : 'sem vínculo'))),
+      el('div', { class: 'botoes' }, atalho('dinheiro/extrato', 'Ver no extrato'), g.notaId ? atalho('hoje/documentos/' + g.notaId, 'Abrir nota fiscal') : null)];
+  }
   else if (leitura?.situacao === 'ausente') corpo = vazio('Este gasto saiu dos registros.');
   else if (leitura?.situacao === 'erro') corpo = el('div', {}, vazio('Não consegui carregar o gasto.'),
     el('button', { type: 'button', onclick: () => { gastoAberto = null; carregarGasto(id); desenhar(); } }, 'Tentar novamente'));
   else corpo = el('p', { class: 'suave', role: 'status' }, 'Carregando gasto…');
-  return [cabecalho('Gasto ' + id), el('div', { class: 'botoes' }, atalho('dinheiro/gastos', 'Todos os gastos'), atalho('busca', 'Voltar à busca')),
+  const nome = leitura?.gasto?.desc || leitura?.gasto?.estab || ('Gasto ' + id);
+  return [cabecalho(nome), el('div', { class: 'botoes' }, atalho('dinheiro/gastos', 'Voltar aos gastos'), atalho('busca', 'Voltar à busca')),
     secao('gastos', 'Lançamento', corpo)];
 }
 

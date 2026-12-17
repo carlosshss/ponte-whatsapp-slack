@@ -1,6 +1,7 @@
 'use strict';
 // Homologação financeira FIN01–FIN12 (fixtures sintéticas, sem dados reais).
 const test = require('node:test');
+const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const { montarCartao } = require('./cartoes');
 const { criarContas } = require('./contas');
@@ -340,4 +341,38 @@ test('FIN06: histórico do banco distingue zero, ausência, negativo, parcial e 
   assert.equal(m.emprestimos, 1000);
   assert.equal(m.entradasRecorrentes, m.entradas - 1000);
   assert.equal(m.paraOnde.reduce((s, g) => s + g.valor, 0), m.saidas, 'categorias conciliam com o total do gráfico');
+});
+
+test('FIN07: gastos normalizam categoria, filtram, paginam e distinguem bruto/estorno/sem valor', async () => {
+  const { criarPainel } = require('./painel');
+  const estado = { extras: { gastos: [
+    { id: 1, dia: '2026-12-01', valor: 10, cat: 'Mercado', desc: 'Feira', banco: true, pluggyId: 'a' },
+    { id: 2, dia: '2026-12-02', valor: -3, cat: 'mercado', desc: 'Estorno Feira', banco: true, pluggyId: 'b' },
+    { id: 3, dia: '2026-12-03', valor: 25, cat: 'supermercado', desc: 'Mercado do mês', manual: true },
+    { id: 4, dia: '2026-12-04', valor: 30, cat: 'lazer', desc: 'Cinema', manual: true },
+    { id: 5, dia: '2026-12-05', valor: null, cat: 'mercado', desc: 'Sem preço', manual: true },
+    { id: 6, dia: '2026-11-20', valor: 40, cat: 'mercado', desc: 'Mês passado', manual: true },
+  ] } };
+  const painel = criarPainel({ base: require('os').tmpdir(), estado, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas: null, tiposAvisos: {}, host: '127.0.0.1', porta: 0 });
+  const todos = (await painel.dados()).gastos;
+  assert.equal(todos.total, 6);
+  const mercado = (await painel.dados({ gastosCat: 'Mercado' })).gastos;
+  assert.equal(mercado.total, 5, 'Mercado + mercado + supermercado + sem preço + mês passado');
+  assert.equal(mercado.semValor, 1);
+  assert.equal(mercado.totalBruto, 75);
+  assert.equal(mercado.totalEstornos, -3);
+  assert.equal(mercado.totalLiquido, 72);
+  assert.equal(mercado.escopo.includes('não é o extrato'), true);
+  const semValor = (await painel.dados({ gastosCat: 'mercado', gastosTexto: 'sem preco' })).gastos;
+  assert.equal(semValor.totalValor, null, 'filtro só com sem valor não vira zero');
+  const pag = (await painel.dados({ gastosMes: '2026-12', gastosPorPagina: '2', gastosPagina: '99' })).gastos;
+  assert.equal(pag.pagina, pag.paginas); assert.equal(pag.itens.length, 1);
+  assert.equal((await painel.dados({ gastosDe: 'data-invalida' })).gastos.total, 6);
+  const cats = todos.categorias.map((c) => c.cat);
+  assert.ok(cats.includes('mercado') && cats.includes('lazer'));
+  assert.equal(cats.includes('supermercado'), false, 'alias foi normalizado para mercado');
+  const apre = fs.readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  assert.match(apre, /Compras por tipo \(mês inteiro, não acompanha o filtro da lista\)/);
+  assert.match(apre, /Voltar aos gastos/);
+  assert.match(apre, /gastos-pendencias/);
 });
