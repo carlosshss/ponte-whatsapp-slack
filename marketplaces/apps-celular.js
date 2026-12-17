@@ -63,10 +63,35 @@ const CAMINHOS = {
 const codificar = (termo) => encodeURIComponent(String(termo || '').trim()).replace(/[!'()*~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 
 function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || '127.0.0.1:5555', log = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), agora = Date.now, rodar = null } = {}) {
-  const executar = rodar || (async (args) => {
-    const { stdout } = await execFileP(adb, ['-s', serial, ...args], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 45000 });
+  let aparelho = serial, procurando = null;
+  const chamar = rodar || (async (args, semAparelho = false) => {
+    const { stdout } = await execFileP(adb, [...(semAparelho ? [] : ['-s', aparelho]), ...args], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 45000 });
     return String(stdout || '');
   });
+  /** Depois de reiniciar o celular o adb troca o nome do aparelho (127.0.0.1:5555 vira emulator-5554): procura o que está ligado. */
+  async function acharAparelho() {
+    if (procurando) return procurando;
+    procurando = (async () => {
+      try {
+        const saida = await chamar(['devices'], true);
+        const linha = String(saida).split(/\r?\n/).map((l) => l.trim()).find((l) => /^\S+\s+device\b/.test(l));
+        return linha ? linha.split(/\s+/)[0] : null;
+      } catch { return null; }
+    })().finally(() => { procurando = null; });
+    return procurando;
+  }
+  async function executar(args) {
+    try { return await chamar(args); }
+    catch (e) {
+      const motivo = String((e && (e.stderr || e.message)) || '');
+      if (!/device\b.*not found|no devices\/emulators found/i.test(motivo)) throw e;
+      const outro = await acharAparelho();
+      if (!outro || outro === aparelho) throw e;
+      aparelho = outro;
+      log('! apps: o celular está respondendo como ' + aparelho);
+      return await chamar(args);
+    }
+  }
   const sh = (comando) => executar(['shell', comando]);
   const arquivoTela = '/sdcard/ponte-ui.xml';
   async function disponivel() {

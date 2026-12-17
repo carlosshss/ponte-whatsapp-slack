@@ -179,6 +179,30 @@ test('erro no meio da leitura também apaga a tela', async () => {
   assert.ok(comandos.includes('shell input keyevent SLEEP'));
 });
 
+test('celular reiniciado: o adb muda o nome do aparelho e a leitura acha o que está ligado', async () => {
+  const comandos = [];
+  let falhou = false;
+  const rodar = async (args) => {
+    const x = args.join(' '); comandos.push(x);
+    if (args[0] === 'devices') return 'List of devices attached\nemulator-5554\tdevice product:t2sxxx model:SM_G996B\n\n';
+    if (!falhou) {
+      falhou = true;
+      const e = new Error("Command failed: adb -s 127.0.0.1:5555 shell settings get system screen_brightness_mode\nadb: device '127.0.0.1:5555' not found\n");
+      e.stderr = e.message; throw e;
+    }
+    if (/get system screen_brightness_mode/.test(x)) return '1\n';
+    if (/get system screen_brightness$/.test(x)) return '77\n';
+    if (/uiautomator dump/.test(x)) return fs.readFileSync(path.join(__dirname, 'testes', 'telas-apps', 'amazon-busca.xml'), 'utf8');
+    return '';
+  };
+  const logs = [];
+  const r = await criarAppsCelular({ rodar, esperar: semEspera, log: (m) => logs.push(m) }).buscarNaLoja('amazon', 'café');
+  assert.equal(r.motivo, null);
+  assert.ok(r.produtos.length > 0);
+  assert.ok(comandos.includes('devices'));
+  assert.ok(logs.some((m) => /emulator-5554/.test(m)));
+});
+
 test('Fort: escolhe a loja de Rio do Sul, abre Promoções e rola sem repetir ofertas', async () => {
   const c = celularFalso(['fort-abertura', 'fort-escolher-loja', 'fort-inicio', 'fort-ofertas', 'fort-ofertas', 'fort-ofertas-2', 'fort-ofertas-2'], { pacote: LOJAS_APP.fort.pacote });
   const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera, agora: () => AGORA }).lerMercado('fort');
