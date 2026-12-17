@@ -48,9 +48,23 @@ function preparar() {
     const e = { ...env, TESTE_FATIA: `${i}/${total}` }; delete e.NODE_TEST_CONTEXT;
     const p = spawn(process.execPath, [arquivo], { cwd: raiz, env: e, stdio: ['ignore', 'pipe', 'pipe'] });
     let saida = ''; p.stdout.on('data', (d) => { saida += d; }); p.stderr.on('data', (d) => { saida += d; });
-    filhos.push(new Promise((ok) => { p.on('close', (codigo) => ok({ i, codigo, saida })); p.on('error', (err) => ok({ i, codigo: -1, saida: String(err.message) })); }));
+    filhos.push(new Promise((ok) => { p.on('close', (codigo, sinal) => ok({ i, codigo, sinal, saida })); p.on('error', (err) => ok({ i, codigo: -1, saida: String(err.message) })); }));
   }
   global.__fatiasFilhas = filhos; global.__fatiasTotal = total;
+}
+
+/** Só nomes de testes e estado do processo: não publica mensagens de erro, fixture nem stack. */
+function diagnosticosFatias(ruins) {
+  return ruins.flatMap((x) => {
+    const nomes = [...new Set(String(x.saida || '').split(/\r?\n/).map((l) => {
+      const m = l.match(/^\s*(?:✖\s+|not ok\s+\d+\s*-\s*)(.+?)\s*$/);
+      if (!m || /#\s*(?:SKIP|TODO)\b/i.test(m[1])) return '';
+      return m[1].replace(/\s+\([\d.]+ms\)$/, '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 160);
+    }).filter(Boolean))].slice(0, 8);
+    const estado = x.sinal ? 'sinal ' + x.sinal : 'código ' + (x.codigo == null ? 'desconhecido' : x.codigo);
+    return nomes.length ? nomes.map((nome) => 'fatia ' + x.i + ': ' + nome)
+      : ['fatia ' + x.i + ': processo terminou sem nomes de testes (' + estado + ')'];
+  });
 }
 
 /** Registrar no fim do teste.js: o teste que espera as outras fatias. */
@@ -62,9 +76,10 @@ function esperarFilhas(test, assert) {
     const resumo = r.map((x) => { const m = (x.saida.match(/(?:ℹ|#) pass (\d+)/) || [])[1], f = (x.saida.match(/(?:ℹ|#) fail (\d+)/) || [])[1]; return `fatia ${x.i}: ${m ?? '?'} passam, ${f ?? '?'} falham`; }).join(' · ');
     console.log('   ' + resumo);
     if (ruins.length) {
-      const falhas = ruins.flatMap((x) => x.saida.split(/\r?\n/).filter((l) => /^\s*(✖|not ok) /.test(l) || /Error|Cannot find module/.test(l)).slice(0, 12)).join('\n');
-      assert.fail(`fatia(s) ${ruins.map((x) => x.i).join(', ')} falharam (código ${ruins.map((x) => x.codigo).join(', ')}):\n${falhas || ruins.map((x) => x.saida.slice(-1500)).join('\n')}`);
+      const falhas = diagnosticosFatias(ruins);
+      for (const l of falhas) console.log('FALHA_FATIA: ' + l);
+      assert.fail('Uma ou mais fatias falharam:\n' + falhas.join('\n'));
     }
   });
 }
-module.exports = { preparar, esperarFilhas };
+module.exports = { preparar, esperarFilhas, diagnosticosFatias };

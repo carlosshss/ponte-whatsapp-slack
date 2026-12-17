@@ -9344,3 +9344,25 @@ require('./teste-t0235-ux42');
 require('./teste-t0235-ux43');
 
 require('./teste-t0235-ux44');
+
+test('fatias: preserva causa da falha por filho sem publicar stack e sinaliza processo interrompido', () => {
+  const { diagnosticosFatias } = require('./teste-fatias');
+  const r = diagnosticosFatias([
+    { i: 2, codigo: 1, saida: '✖ Casa: exemplo (1.2ms)\nError: conteúdo privado\n  at arquivo' },
+    { i: 3, codigo: 1, saida: 'not ok 9 - outro exemplo\n  ---\n' },
+    { i: 4, codigo: null, sinal: 'SIGKILL', saida: '' },
+  ]);
+  assert.deepEqual(r, ['fatia 2: Casa: exemplo', 'fatia 3: outro exemplo', 'fatia 4: processo terminou sem nomes de testes (sinal SIGKILL)']);
+});
+test('aplicador: falha em fatia filha preserva nomes e continua recusando publicação', () => {
+  const r = repoDeEnsaio();
+  try {
+    const { testarPacote } = require('./s20/aplicar');
+    const res = testarPacote({ fila: r.fila, info: { hash: r.inicial, arquivos: { 'a.js': 'x' } }, pacote: r.repo,
+      teste: r.path.join(r.tmp, 'ensaio'), modulos: r.tmp,
+      rodar: () => ({ status: 1, stdout: '  FALHA_FATIA: fatia 2: falha real\n✖ suíte em 6 fatias paralelas: as outras 5 fatias também passam (1ms)\nℹ pass 3\nℹ fail 1\n' }) });
+    assert.equal(res.ok, false);
+    assert.deepEqual(res.falhas, ['✖ fatia 2: falha real']);
+    assert.equal(r.fila.passou(r.inicial), false);
+  } finally { r.fim(); }
+});
