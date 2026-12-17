@@ -1330,20 +1330,26 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
   const vigia = precos.find((p) => p.origem !== 'link' && chaveProduto(p.nome) === chaveProduto(e.nome));
   const cotacao = listaPrecos.find((p) => chaveProduto(p.nome) === chaveProduto(e.nome));
   const naLista = cotacao && cotacao.preco != null ? cotacao : null;
-  const marca = (vigia && vigia.marca) || naLista?.marca || e.marca || '';
-  const qtdPacote = (vigia && vigia.qtd) || e.qtdPacote || 1;
-  const unPacote = (vigia && vigia.un) || e.unPacote || 'un';
+  // A ficha canônica vem do servidor: estoque explícito primeiro, vigia só completa campo vazio.
+  const marca = e.marca || vigia?.marca || naLista?.marca || '';
+  const qtdPacote = e.qtdPacote ?? (vigia && vigia.qtd != null ? vigia.qtd : null);
+  const unPacote = e.unPacote || vigia?.un || '';
+  const temPacote = qtdPacote != null && Number(qtdPacote) > 0 && !!unPacote;
   // Editar produto nas três telas grava na lista única; a vigia de preço do mesmo nome acompanha.
   const editar = dobra(chave + '-editar', 'Editar produto', editarProdutoForm({
-    id: vigia && vigia.id, nomeAtual: e.nome, nome: e.nome, marca, qtd: qtdPacote, un: unPacote,
+    id: vigia && vigia.id, nomeAtual: e.nome, nome: e.nome, marca, qtd: temPacote ? qtdPacote : null, un: temPacote ? unPacote : '',
   }, chave + '-editar'));
-  const embalagem = e.qtdPacote != null ? String(e.qtdPacote).replace('.', ',') + ' ' + (e.unPacote || 'un') : (vigia || cotacao ? String(qtdPacote).replace('.', ',') + ' ' + unPacote : 'não informada');
+  const embalagem = temPacote ? String(qtdPacote).replace('.', ',') + ' ' + unPacote : 'não informada';
   const tamanho = [marca, 'Embalagem: ' + embalagem].filter(Boolean).join(' · ');
-  const precoConhecido = naLista ? el('p', { class: 'suave casa-item-preco' }, (naLista.estadoCotacao === 'anterior' ? 'Preço anterior: ' : 'Preço conhecido: '), el('strong', {}, reais(naLista.preco)),
+  const conflitos = Array.isArray(e.conflitos) && e.conflitos.length
+    ? el('p', { class: 'aviso', role: 'status' }, 'Conflito de cadastro: ' + e.conflitos.map((c) => c.campo === 'marca'
+      ? 'marca no estoque (' + c.estoque + ') difere da vigia (' + c.vigia + ')' : c.campo === 'pacote'
+        ? 'tamanho do pacote difere entre estoque e vigia' : 'há mais de um acompanhamento com este nome').join(' · ') + '. Corrija em Editar produto.')
+    : null;
+  const precoConhecido = conflitos || (naLista ? el('p', { class: 'suave casa-item-preco' }, (naLista.estadoCotacao === 'anterior' ? 'Preço anterior: ' : 'Preço conhecido: '), el('strong', {}, reais(naLista.preco)),
     ' · ' + [nomeLoja(naLista.loja), naLista.precoReferencia, naLista.frete === 0 ? 'frete grátis' : null].filter(Boolean).join(' · '),
-    naLista.quando ? ' · leitura ' + quandoLeitura(naLista.quando) : '', naLista.legado ? ' · leitura antiga, ainda sem nova conferência' : null) : vigia?.resultado
-    ? el('p', { class: 'suave casa-item-preco' }, 'Preço conhecido: ', el('strong', {}, reais(vigia.resultado.valor)), ' · ' + nomeLoja(vigia.resultado.loja))
-    : cotacao?.situacao ? el('p', { class: 'suave casa-item-preco' }, cotacao.situacao, cotacao.motivo ? ' (' + cotacao.motivo + ')' : '') : null;
+    naLista.quando ? ' · leitura ' + quandoLeitura(naLista.quando) : '', naLista.legado ? ' · leitura antiga, ainda sem nova conferência' : null)
+    : cotacao?.situacao ? el('p', { class: 'suave casa-item-preco' }, cotacao.situacao, cotacao.motivo ? ' (' + cotacao.motivo + ')' : '') : null);
   const falta = estoqueEmFalta(e);
   const abrirPrecos = (ev) => {
     if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
@@ -2052,7 +2058,7 @@ function editarProdutoForm(p, chave) {
   const iNome = chave + '-nome', iMarca = chave + '-marca', iQtd = chave + '-qtd', iUn = chave + '-un';
   const nome = inicial(iNome, campoCasa(iNome, { required: true, maxlength: 60 }), p.nome);
   const marca = inicial(iMarca, campoCasa(iMarca, { maxlength: 40 }), p.marca || '');
-  const qtd = inicial(iQtd, campoCasa(iQtd, { required: true, inputmode: 'decimal', maxlength: 12 }), String(p.qtd || 1).replace('.', ','));
+  const qtd = inicial(iQtd, campoCasa(iQtd, { required: true, inputmode: 'decimal', maxlength: 12, placeholder: 'Ex.: 1' }), p.qtd != null && p.qtd !== '' ? String(p.qtd).replace('.', ',') : '');
   const unidade = campo(iUn, 'select');
   unidade.append(...[['un', 'Unidade'], ['g', 'Grama'], ['kg', 'Quilo'], ['ml', 'Mililitro'], ['l', 'Litro']].map(([k, r]) => el('option', { value: k }, r)));
   inicial(iUn, unidade, String(p.un || 'un').toLowerCase());

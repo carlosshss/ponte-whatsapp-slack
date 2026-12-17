@@ -303,14 +303,19 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       if (!r) return { ok: false, texto: 'Não consegui salvar a lista. Confira o nome e o tamanho do pacote.' };
     }
     const registros = estado.precosEstoque?.itens;
-    const anterior = require('./util').chaveProduto(nomeAtual), posterior = require('./util').chaveProduto(salvo);
-    if (registros?.[anterior]) registros[anterior].nome = salvo;
-    if (registros && anterior !== posterior && registros[anterior]) {
-      registros[posterior] = { ...registros[anterior], nome: salvo };
-      delete registros[anterior];
+    const chaveDe = require('./util').chaveProduto;
+    const anterior = chaveDe(nomeAtual), posterior = chaveDe(salvo);
+    const chaveRegistro = registros && (registros[anterior] ? anterior : Object.keys(registros).find((k) => registros[k] && chaveDe(registros[k].nome) === anterior));
+    if (chaveRegistro) {
+      const reg = registros[chaveRegistro];
+      if (chaveRegistro !== posterior) { registros[posterior] = reg; delete registros[chaveRegistro]; }
+      reg.nome = salvo;
+      // Mudou a ficha: a cotação antiga deixa de valer, mas o histórico fica preservado.
+      delete reg.atual; delete reg.erro; delete reg.semOferta; delete reg.motivoSemOferta; delete reg.motivoSemResultado;
+      reg.proxima = 0; reg.revalidacaoPendente = true;
       salvarEstado();
     }
-    return { ok: true, texto: vigia ? 'Produto salvo. A busca antiga foi descartada e o preço será procurado de novo.' : 'Produto salvo.' };
+    return { ok: true, texto: vigia ? 'Produto salvo. A busca antiga foi descartada e o preço será procurado de novo.' : 'Produto salvo. A cotação antiga foi descartada; o histórico continua guardado.' };
   }
 
   /** Um toque no painel. Devolve { ok, texto }. Só aceita as ações desta lista. */

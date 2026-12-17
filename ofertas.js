@@ -98,19 +98,26 @@ const encaixaOferta = (produto, item) => {
   for (const q of ['codorna', 'risoto', 'arboreo', 'conserva', 'concentrado', 'triturado']) if (new RegExp('\\b' + q).test(o) && !new RegExp('\\b' + q).test(i)) return false;
   return !require('./tipo-produto').outroTipo(nomeItem, produto);
 };
-/** Distingue o que a oferta local é em relação ao item: mesma embalagem, mesma base, alternativa ou incompatível. */
+/** Distingue o que a oferta local é em relação ao item: mesma embalagem, mesma base, alternativa ou incompatível.
+ *  Identidade vem antes da medida; o motivo estruturado do catálogo é a única autorização de equivalência. */
 function classificarOferta(produto, item) {
   const A = require('./apps-casa'), M = require('./medida-preco');
   const obj = item && typeof item === 'object';
-  const motivo = obj ? A.motivoIncompativel(item, produto) : null;
-  const a = obj ? A.medidaDoItemCadastro(item) : M.lerMedida(String(item || ''));
+  const alvo = obj ? item : { nome: String(item || '') };
+  const estruturado = A.motivoEstruturado(alvo, produto);
+  const motivo = estruturado?.texto || null;
+  const a = obj ? A.medidaDoItemCadastro(alvo) : M.lerMedida(String(item || ''));
   const b = M.lerMedida(produto);
-  if (motivo) {
-    if (/^(?:medida|produto diferente \(tamanho)/.test(motivo) && a.base && b.base && a.base === b.base) {
-      const u = M.precoPorMedida(1, b);
-      return { grau: 'mesma_base', motivo, base: a.base, unidade: u?.rotulo || a.base };
+  if (estruturado) {
+    const t = estruturado.tipo;
+    if (['variante_indefinida', 'medida_cadastro_indefinida', 'medida_anuncio_ausente', 'kit_diferente', 'medida_base_diferente'].includes(t)) {
+      return { grau: 'conferir', motivo, tipo: t };
     }
-    return { grau: 'incompativel', motivo };
+    if (['medida_diferente', 'medida_ou_kit'].includes(t) && a.base && b.base && a.base === b.base) {
+      const u = M.precoPorMedida(1, b);
+      return { grau: 'mesma_base', motivo, base: a.base, unidade: u?.rotulo || a.base, tipo: t };
+    }
+    return { grau: 'incompativel', motivo, tipo: t };
   }
   if (a.base && b.base) {
     if (a.base !== b.base) return { grau: 'conferir', motivo: 'bases de medida diferentes' };

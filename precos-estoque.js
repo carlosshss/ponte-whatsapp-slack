@@ -202,7 +202,16 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
   function registrar(item, resultado, t = agora()) {
     const k = norm(item.nome), r = (P.itens[k] = P.itens[k] || { hist: [] });
     r.nome = item.nome; r.tentou = t;
-    const cad = { ...cadastroDe({ nome: item.nome }, listar), ...item, nome: item.nome };
+    const base = cadastroDe({ nome: item.nome }, listar) || {};
+    const conflitos = [...(Array.isArray(base.conflitos) ? base.conflitos : []), ...(Array.isArray(item.conflitos) ? item.conflitos : [])];
+    const normM = (x) => String(x || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const marcaBase = String(base.marca || '').trim(), marcaItem = String(item.marca || '').trim();
+    if (marcaBase && marcaItem && normM(marcaBase) !== normM(marcaItem) && !conflitos.some((c) => c.campo === 'marca')) {
+      conflitos.push({ campo: 'marca', estoque: marcaBase, vigia: marcaItem });
+    }
+    const cad = { ...base, ...item, nome: item.nome, marca: marcaItem || marcaBase,
+      qtdPacote: item.qtdPacote ?? base.qtdPacote ?? null, unPacote: item.unPacote || base.unPacote || '',
+      ...(conflitos.length ? { conflitos } : {}) };
     let p = resultado?.melhor;
     let resultadoUsado = resultado;
     let motivoRecusado = null;
@@ -423,7 +432,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
     const medida = valido ? M.lerMedida(r.atual.titulo) : null;
     const unitario = valido ? M.precoPorMedida(r.atual.preco, r.atual.titulo) : null;
     return { precoTexto: valido ? M.precoComMedida(r.atual.preco, r.atual.titulo) : '', precoReferencia: valido ? M.textoDaMedida(r.atual.preco, r.atual.titulo) : '',
-      nome: i.nome, estado: i.estado || '', preco: valido ? r.atual.preco : null, precoAnterior: r.atual ? r.atual.preco : null, frete: valido ? (r.atual.frete ?? null) : null,
+      nome: i.nome, marca: i.marca || '', qtdPacote: i.qtdPacote ?? null, unPacote: i.unPacote || '', conflitos: i.conflitos || [], estado: i.estado || '', preco: valido ? r.atual.preco : null, precoAnterior: r.atual ? r.atual.preco : null, frete: valido ? (r.atual.frete ?? null) : null,
       titulo: r.atual?.titulo || '', loja: r.atual?.loja || null, lojaNome: r.atual?.loja ? LC.nomeDaLoja(r.atual.loja) : null, link, linkTipo: tipoLink, linkRotulo: tipoLink ? LC.ROTULO_TIPO[tipoLink] : null,
       legado: !!(r.atual && !r.atual.loja && r.atual.url), alternativas, motivoSemOferta: r.motivoSemOferta || null,
       quando: r.atual?.em || r.tentou || 0, tentou: r.tentou || 0, kit: !!(valido && r.atual?.kit),

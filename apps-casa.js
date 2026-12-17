@@ -34,12 +34,46 @@ function palavrasProduto(s) {
     .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
 }
 const semAcento = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-/** Cadastro real do produto (nome, marca e tamanho do pacote) em todos os caminhos. */
+const normalizarMarca = (s) => semAcento(s).replace(/\s+/g, ' ').trim();
+const normalizarUnidade = (s) => String(s || '').toLowerCase().trim();
+
+/** Ficha canônica única: o dado explicitamente cadastrado no estoque vence; a vigia só completa campo vazio.
+ *  Se estoque e vigia discordam, a ficha devolve o conflito e nada é recomendado até o dono corrigir. */
+function fichaCanonica(estoque = {}, vigia = null) {
+  const e = estoque && typeof estoque === 'object' ? estoque : {};
+  const v = vigia && typeof vigia === 'object' ? vigia : null;
+  const nome = String(e.nome || v?.nome || '').trim();
+  const marcaEstoque = String(e.marca || '').trim();
+  const marcaVigia = String(v?.marca || '').trim();
+  const conflitos = [...(Array.isArray(e.conflitos) ? e.conflitos : [])];
+  if (marcaEstoque && marcaVigia && normalizarMarca(marcaEstoque) !== normalizarMarca(marcaVigia)) {
+    conflitos.push({ campo: 'marca', estoque: marcaEstoque, vigia: marcaVigia });
+  }
+  const qtdEstoque = e.qtdPacote != null && Number(e.qtdPacote) > 0 ? Number(e.qtdPacote) : null;
+  const unEstoque = qtdEstoque != null ? normalizarUnidade(e.unPacote) : '';
+  const qtdVigia = v && v.qtd != null && Number(v.qtd) > 0 ? Number(v.qtd) : null;
+  const unVigia = qtdVigia != null ? normalizarUnidade(v.un) : '';
+  if (qtdEstoque != null && qtdVigia != null && (Math.abs(qtdEstoque - qtdVigia) > 0.0001 || unEstoque !== unVigia)) {
+    conflitos.push({ campo: 'pacote', estoque: { qtd: qtdEstoque, un: unEstoque }, vigia: { qtd: qtdVigia, un: unVigia } });
+  }
+  const qtdPacote = qtdEstoque ?? qtdVigia;
+  const unPacote = qtdEstoque != null ? unEstoque : (qtdVigia != null ? unVigia : '');
+  return { nome, marca: marcaEstoque || marcaVigia, qtdPacote, unPacote, conflitos,
+    fonte: { marca: marcaEstoque ? 'estoque' : marcaVigia ? 'vigia' : null, pacote: qtdEstoque != null ? 'estoque' : qtdVigia != null ? 'vigia' : null } };
+}
+
+/** Cadastro real do produto (nome, marca e tamanho do pacote) em todos os caminhos.
+ *  Em item de estoque, qtd é quantidade disponível e nunca vira tamanho do pacote. */
 function dadosDoItem(item) {
-  if (item && typeof item === 'object') return {
-    nome: String(item.nome || ''), marca: String(item.marca || ''),
-    qtd: item.qtdPacote ?? item.qtd ?? null, un: item.unPacote ?? item.un ?? '',
-  };
+  if (item && typeof item === 'object') {
+    const doEstoque = Object.prototype.hasOwnProperty.call(item, 'minimo') || Object.prototype.hasOwnProperty.call(item, 'estado')
+      || Object.prototype.hasOwnProperty.call(item, 'qtdPacote') || Object.prototype.hasOwnProperty.call(item, 'unPacote');
+    return {
+      nome: String(item.nome || ''), marca: String(item.marca || ''),
+      qtd: doEstoque ? (item.qtdPacote ?? null) : (item.qtdPacote ?? item.qtd ?? null),
+      un: doEstoque ? (item.unPacote ?? '') : (item.unPacote ?? item.un ?? ''),
+    };
+  }
   return { nome: String(item || ''), marca: '', qtd: null, un: '' };
 }
 /** A marca cadastrada é exigência: anúncio de Arrifana não vale para ketchup cadastrado como Heinz. */
@@ -60,7 +94,7 @@ function capacidadeDe(texto) {
   return Number(m[1].replace(',', '.')) * (m[2] === 'ml' ? 1 : 1000);
 }
 /** O produto anunciado é o item procurado? As palavras do item no anúncio (aceitando alternativas "X ou Y"), e o mesmo tipo de produto. */
-function casaProduto(item, titulo, marca = '') {
+function produtoCombina(item, titulo, marca = '', { ignorarTamanho = false } = {}) {
   const d = dadosDoItem(item);
   const p = palavrasProduto(titulo);
   if (!p.length) return false;
@@ -80,10 +114,12 @@ function casaProduto(item, titulo, marca = '') {
     const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const depoisDeLigacao = new RegExp('(?:^|\\s)(?:com|de|da|do|das|dos|sabor|tipo|para|em|c\\/)\\s+' + esc(exigir[0]) + 's?\\b');
     if (depoisDeLigacao.test(tituloPlano) && !new RegExp('^' + esc(exigir[0]) + 's?\\b').test(tituloPlano)) continue;
-    if (!outroTipo(alt, titulo)) return true;
+    const tipo = outroTipo(alt, titulo);
+    if (!tipo || (ignorarTamanho && tipo === 'tamanho muito diferente')) return true;
   }
   return false;
 }
+function casaProduto(item, titulo, marca = '') { return produtoCombina(item, titulo, marca); }
 /** Tamanho da embalagem de uma unidade (kit de 3 pacotes de 500 g → 500 g). */
 const porEmbalagem = (m) => (m.kit && m.pacote > 1 && m.qtd ? m.qtd / m.pacote : m.qtd);
 function medidaDoItemCadastro(item) {
@@ -125,29 +161,65 @@ function tamanhoServe(item, titulo) {
   }
   return true;
 }
-/** Validação determinística de uma cotação contra o cadastro vigente. */
-function motivoIncompativel(item, titulo) {
+/** Motivo estruturado: separa conflito de cadastro, marca, identidade, variante e medida. */
+function motivoEstruturado(item, titulo) {
+  if (Array.isArray(item?.conflitos) && item.conflitos.length) {
+    const c = item.conflitos[0];
+    const texto = c.campo === 'marca'
+      ? 'conflito de cadastro: marca no estoque (' + c.estoque + ') difere da vigia (' + c.vigia + ')'
+      : c.campo === 'pacote'
+        ? 'conflito de cadastro: tamanho do pacote difere entre estoque e vigia'
+        : 'conflito de cadastro: mais de um acompanhamento com o mesmo nome';
+    return { tipo: 'conflito_cadastro', texto };
+  }
   // Sem título não há evidência de leitura: não inventa compatibilidade nem selo de preço atual.
-  if (!String(titulo || '').trim()) return 'título ausente ou insuficiente';
+  if (!String(titulo || '').trim()) return { tipo: 'titulo_ausente', texto: 'título ausente ou insuficiente' };
   const d = dadosDoItem(item);
-  if (d.marca && !marcaConfere(d.marca, titulo)) return 'marca diferente';
+  if (d.marca && !marcaConfere(d.marca, titulo)) return { tipo: 'marca_diferente', texto: 'marca diferente' };
   // Título que só repete a consulta genérica com "ou" não é anúncio real verificado.
-  if (/\bou\b/i.test(d.nome) && semAcento(titulo) === semAcento(d.nome)) return 'produto diferente';
-  const motivos = [];
+  if (/\bou\b/i.test(d.nome) && semAcento(titulo) === semAcento(d.nome)) return { tipo: 'produto_diferente', texto: 'produto diferente' };
+  let primeiraFalha = null;
   for (const alt of d.nome.split(/\s+ou\s+/i)) {
     const dAlt = { ...d, nome: alt };
-    let motivo = outroTipo(alt, titulo);
-    if (motivo) motivo = 'produto diferente (' + motivo + ')';
-    if (!motivo && !casaProduto(dAlt, titulo, d.marca)) motivo = 'produto diferente';
-    // Leite em pó só entra na consulta de leite líquido com equivalência de rendimento escrita no rótulo.
-    if (!motivo && /\bleite em po\b/i.test(semAcento(alt)) && /\bleite liquid/i.test(semAcento(d.nome)) && !/\b(?:rende|rendimento|equivale|equivalen)/i.test(semAcento(titulo))) {
-      motivo = 'leite em pó sem equivalência de rendimento';
+    const semAlt = semAcento(alt), semTitulo = semAcento(titulo);
+    let tipoId = outroTipo(alt, titulo);
+    if (tipoId === 'tamanho muito diferente') tipoId = null; // tamanho é decidido depois da identidade
+    if (tipoId) {
+      const falha = /^variante indefinida/.test(tipoId) ? { tipo: 'variante_indefinida', texto: 'variante indefinida no cadastro' }
+        : /^variante diferente/.test(tipoId) ? { tipo: 'variante_diferente', texto: 'variante diferente' }
+        : { tipo: 'produto_diferente', texto: 'produto diferente (' + tipoId + ')' };
+      if (!primeiraFalha) primeiraFalha = falha;
+      continue;
     }
-    if (!motivo && !tamanhoServe(dAlt, titulo)) motivo = 'medida ou kit diferente';
-    if (!motivo) return null;
-    motivos.push(motivo);
+    if (!produtoCombina(dAlt, titulo, d.marca, { ignorarTamanho: true })) {
+      if (!primeiraFalha) primeiraFalha = { tipo: 'produto_diferente', texto: 'produto diferente' };
+      continue;
+    }
+    // Leite em pó só entra na consulta de leite líquido com rendimento escrito com valor e unidade.
+    if (/\bleite em po\b/i.test(semAlt) && /\bleite liquid/i.test(semAcento(d.nome))
+      && !/\b(?:rende|rendimento|equivale|equivalen\w*)\b[^.;]{0,24}\d+(?:[.,]\d+)?\s*(?:l|litros?|ml)\b/i.test(semTitulo)) {
+      if (!primeiraFalha) primeiraFalha = { tipo: 'rendimento', texto: 'leite em pó sem equivalência de rendimento' };
+      continue;
+    }
+    if (!tamanhoServe(dAlt, titulo)) {
+      const a = medidaDoItemCadastro(dAlt), b = M.lerMedida(titulo);
+      const temCapacidade = capacidadeDe(dAlt.nome) != null;
+      const falha = (!a.base && !(a.pacote > 1) && !a.kit && !temCapacidade && b.base)
+        ? { tipo: 'medida_cadastro_indefinida', texto: 'Tamanho desejado não definido no cadastro' }
+        : (a.base && !b.base && !(b.pacote > 1)) ? { tipo: 'medida_anuncio_ausente', texto: 'Medida do anúncio não informada' }
+        : (b.kit && b.pacote > 1 && !(a.kit && Number(a.pacote) === Number(b.pacote))) ? { tipo: 'kit_diferente', texto: 'medida ou kit diferente (anúncio é kit)' }
+        : (a.base && b.base && a.base !== b.base) ? { tipo: 'medida_base_diferente', texto: 'medida ou kit diferente (base de medida diferente)' }
+        : { tipo: 'medida_diferente', texto: 'medida ou kit diferente' };
+      if (!primeiraFalha) primeiraFalha = falha;
+      continue;
+    }
+    return null;
   }
-  return motivos.length ? motivos[0].startsWith('produto diferente') ? motivos[0] : (motivos[0] === 'marca diferente' ? motivos[0] : motivos[0]) : 'produto diferente';
+  return primeiraFalha || { tipo: 'produto_diferente', texto: 'produto diferente' };
+}
+/** Validação determinística de uma cotação contra o cadastro vigente (texto, compatível com consumidores antigos). */
+function motivoIncompativel(item, titulo) {
+  return motivoEstruturado(item, titulo)?.texto || null;
 }
 
 /**
@@ -376,7 +448,11 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     const vistos = new Map();
     for (const i of [...listar(), ...interesses()]) {
       const nome = String(i?.nome || '').trim(), k = chaveProduto(nome);
-      if (k && !vistos.has(k)) vistos.set(k, { nome, marca: i.marca || '', qtd: i.qtdPacote || i.qtd || null, un: i.unPacote || i.un || '' });
+      if (!k || vistos.has(k)) continue;
+      const doEstoque = i && typeof i === 'object' && (Object.prototype.hasOwnProperty.call(i, 'minimo') || Object.prototype.hasOwnProperty.call(i, 'estado') || Object.prototype.hasOwnProperty.call(i, 'qtdPacote'));
+      const qtd = doEstoque ? (i.qtdPacote ?? null) : (i.qtdPacote ?? i.qtd ?? null);
+      const un = doEstoque ? (i.unPacote ?? '') : (i.unPacote ?? i.un ?? '');
+      vistos.set(k, { nome, marca: i.marca || '', qtd, un, ...(Array.isArray(i.conflitos) && i.conflitos.length ? { conflitos: i.conflitos } : {}) });
     }
     return [...vistos.values()];
   }
@@ -468,7 +544,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
         const k = chaveProduto(item.nome) + '|' + u.base;
         const antes = (A.historico[k] || []).filter((x) => x.dia >= corte && x.dia < hoje);
         const menor = antes.length ? Math.min(...antes.map((x) => x.valor)) : null;
-        const usual = usualDoDono(item.nome, u.base);
+        const usual = usualDoDono(item, u.base);
         const valor = Math.round(u.valor * 100) / 100;
         const absurdo = usual && valor < usual * 0.3; // queda assim é quase sempre produto ou medida errada
         if (!absurdo) {
@@ -554,7 +630,17 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
   }
   function jobItem(item, lojas, dono, lote, { registrar = true } = {}) {
     const original = listar().find((i) => chaveProduto(i.nome) === chaveProduto(item.nome));
-    const cadastro = original && !M.lerMedida(item.nome).base ? { ...original, ...item, marca: item.marca || original.marca || '', qtd: item.qtd ?? original.qtdPacote ?? original.qtd ?? null, un: item.un ?? original.unPacote ?? original.un ?? '' } : { ...item };
+    const base = original || item;
+    const doEstoque = original && (Object.prototype.hasOwnProperty.call(original, 'minimo') || Object.prototype.hasOwnProperty.call(original, 'estado') || Object.prototype.hasOwnProperty.call(original, 'qtdPacote'));
+    const itemQtd = item.qtdPacote ?? (doEstoque ? null : item.qtd);
+    const baseQtd = doEstoque ? (base.qtdPacote ?? null) : (base.qtdPacote ?? base.qtd ?? null);
+    const un = String(item.unPacote || item.un || base.unPacote || base.un || '').toLowerCase();
+    const qtd = itemQtd ?? baseQtd ?? null;
+    const conflitos = [...(Array.isArray(item.conflitos) ? item.conflitos : []), ...(Array.isArray(base.conflitos) ? base.conflitos : [])]
+      .filter((c, i, a) => a.findIndex((x) => JSON.stringify(x) === JSON.stringify(c)) === i);
+    const cadastro = { ...base, ...item, nome: item.nome || base.nome,
+      marca: String(item.marca || '').trim() || String(base.marca || '').trim(),
+      qtdPacote: qtd, unPacote: qtd != null ? un : '', qtd, un, ...(conflitos.length ? { conflitos } : {}) };
     item = cadastro;
     const nomeComMedida = item.qtd && item.un && !M.lerMedida(item.nome).base && !/^un$/i.test(item.un) ? item.nome + ' ' + item.qtd + ' ' + item.un : item.nome;
     const termo = [nomeComMedida, item.marca && !chaveProduto(item.nome).includes(chaveProduto(item.marca)) ? item.marca : ''].filter(Boolean).join(' ');
@@ -845,4 +931,4 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
   return { atualizar, procurar, buscarItem, comando, tique, painel, problemas, conexoes, configurar, horarios, itens, avaliar, avisarAchados, ocioso: () => !atual && !fila.length };
 }
 
-module.exports = { criarAppsCasa, pedidoDePreco, pesquisaDeProduto, pareceProduto, casaProduto, melhorPara, lerHorarios, linhaDoMelhor, PADRAO, marcaConfere, tamanhoServe, capacidadeDe, dadosDoItem, medidaDoItemCadastro, motivoIncompativel };
+module.exports = { criarAppsCasa, pedidoDePreco, pesquisaDeProduto, pareceProduto, casaProduto, melhorPara, lerHorarios, linhaDoMelhor, PADRAO, marcaConfere, tamanhoServe, capacidadeDe, dadosDoItem, medidaDoItemCadastro, motivoIncompativel, motivoEstruturado, fichaCanonica };

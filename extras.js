@@ -145,11 +145,21 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   /** Três estados marcados com um toque. Quem ainda usa quantidade continua valendo. */
   const estadoDe = (e) => e.estado || (e.qtd == null ? null : e.qtd <= 0 ? 'acabou' : e.qtd <= e.min ? 'acabando' : 'tem');
   const faltando = () => Object.entries(X.estoque).filter(([, e]) => ['acabou', 'acabando'].includes(estadoDe(e)));
-  /** A lista da Casa é esta: situação, quantidade e, quando corrigidos, marca e tamanho do pacote. */
+  /** A lista da Casa é esta: situação, quantidade e a ficha canônica (estoque explícito; vigia só completa vazio). */
   const listaEstoque = () => Object.entries(X.estoque).map(([nome, e]) => {
     const item = { nome, estado: estadoDe(e), qtd: e.qtd ?? null, minimo: e.min ?? 1 };
     if (e.marca) item.marca = e.marca;
     if (e.qtdPacote != null) { item.qtdPacote = e.qtdPacote; item.unPacote = e.unPacote || 'un'; }
+    // A vigia do mesmo produto completa campo vazio (marca/pacote); se houver conflito real, a ficha avisa.
+    const A = require('./apps-casa');
+    const doVigia = (estado.mercadoProd?.itens || []).filter((v) => v && chaveProduto(v.nome) === chaveProduto(nome));
+    const vigia = doVigia.length === 1 ? doVigia[0] : null;
+    const ficha = A.fichaCanonica({ nome, marca: e.marca || '', qtdPacote: e.qtdPacote ?? null, unPacote: e.unPacote || '' }, vigia);
+    if (doVigia.length > 1) ficha.conflitos.push({ campo: 'vinculo', estoque: nome, vigia: doVigia.map((v) => v.id ?? v.nome) });
+    if (ficha.marca) item.marca = ficha.marca;
+    if (ficha.qtdPacote != null) { item.qtdPacote = ficha.qtdPacote; item.unPacote = ficha.unPacote || 'un'; }
+    if (ficha.fonte.marca === 'vigia' || ficha.fonte.pacote === 'vigia') item.fichaFonte = ficha.fonte;
+    if (ficha.conflitos.length) item.conflitos = ficha.conflitos;
     // Histórico de consumo do item: quando nasceu, quando foi usado pela última vez e quando entrou por compra.
     if (e.criado) item.criado = e.criado;
     if (e.ultimoUso) item.ultimoUso = e.ultimoUso;
