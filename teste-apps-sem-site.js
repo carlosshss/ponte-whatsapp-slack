@@ -292,4 +292,73 @@ test('palavra de serviço ou documento só barra quando não há palavra de prod
     'busca as crianças na escola', 'procura minha mãe no aeroporto']) assert.equal(pedidoDePreco(frase), null, frase);
 });
 
+test('pesquisar: produto vai para os apps (ou pergunta antes); receita, notícia e "na internet" seguem para a internet', () => {
+  const { pesquisaDeProduto } = require('./apps-casa');
+  const tipo = (c) => pesquisaDeProduto(c).tipo;
+  for (const c of ['procura cerveja', 'procura pilha AA', 'pesquisa air fryer', 'cerveja', 'fone de ouvido', 'geladeira']) assert.ok(['produto', 'talvez'].includes(tipo(c)), c);
+  assert.deepEqual(pesquisaDeProduto('preço da air fryer na Amazon'), { tipo: 'produto', termo: 'air fryer', lojas: ['amazon'] });
+  assert.equal(tipo('arroz 5kg'), 'produto');
+  assert.equal(tipo('preço de cerveja'), 'produto');
+  for (const c of ['procura a receita de bolo', 'receita de bolo', 'remédio pra dor de cabeça', 'closet modular na internet', 'notícias de hoje', 'o que é air fryer',
+    'como trocar pneu', 'previsão do tempo', 'cotação do dólar']) assert.equal(tipo(c), 'internet', c);
+  for (const frase of RECUSAS_ITEM3) assert.notEqual(tipo(frase), 'produto', frase);
+});
+
+function agenteDeTeste(estado, buscas) {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-apps-agente-'));
+  const ditas = [], enquetes = [];
+  // Claude falso: anota a pesquisa na internet sem sair do aparelho
+  const falso = path.join(pasta, 'claude-falso'), marcas = path.join(pasta, 'pesquisas.txt');
+  fs.writeFileSync(falso, '#!/bin/sh\ncat >> "' + marcas + '"\necho \'{"result":"Resultado da web: https://exemplo.com.br"}\'\n', { mode: 0o755 });
+  const ag = require('./agente').criarAgente({
+    cfg: { claudeCaminho: falso, contatos: [], agenteEsperaSegundos: 1 }, estado, salvarEstado() {}, log() {}, avisarSlack: async () => {},
+    canalDoDono: { enviar: async (t) => { ditas.push(String(t)); return true; }, enquete: async (t, o) => { enquetes.push([t, o]); return true; } },
+    perguntar: async () => false, opcaoChat: () => false, contatoPorNumero: () => null, contatoPorApelido: () => null, enviar: async () => true,
+    armazenamentoConversa: require('./contexto-direto-disco').criarArmazenamento({ pasta, senha: undefined, nome: 'conversa.enc' }),
+    procurarNosApps: async (termos, opcoes) => { buscas.push([termos, opcoes]); return 'cerveja, o melhor de cada loja:\n• Amazon: R$ 3,99. Cerveja X 350ml\n   link da busca na loja: https://www.amazon.com.br/s?k=Cerveja%20X%20350ml\nSalvei no painel, em Casa › Links para comprar.'; },
+  });
+  const pesquisas = () => { try { return fs.readFileSync(marcas, 'utf8'); } catch { return ''; } };
+  return { ag, ditas, enquetes, pesquisas, fechar: () => fs.rmSync(pasta, { recursive: true, force: true }) };
+}
+
+test('agente: "pesquisar" um produto sem sinal pergunta Sim/Não; "sim" busca nos apps; com sinal busca direto', async () => {
+  const estado = {}, buscas = [];
+  const x = agenteDeTeste(estado, buscas);
+  try {
+    await x.ag.executarAcao({ acao: 'pesquisar', consulta: 'cerveja' });
+    assert.deepEqual(buscas, [], 'sem certeza, ainda não busca');
+    assert.equal(estado.perguntaPrecoApps.termo, 'cerveja');
+    const pergunta = [...x.enquetes.map((e) => e[0] + ' ' + e[1].join('/')), ...x.ditas].join('\n');
+    assert.match(pergunta, /Quer o preço de \*cerveja\* nos apps das lojas\?/);
+    const respostas = [];
+    await x.ag.pedidoLivre('sim', async (t) => { respostas.push(String(t)); return true; });
+    for (let i = 0; i < 100 && !respostas.length; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(buscas.map((b) => b[0]), [['cerveja']]);
+    assert.match(respostas.join('\n'), /Salvei no painel/);
+    assert.equal(estado.perguntaPrecoApps, undefined);
+    // com sinal (preço na frase, loja citada): direto nos apps, na loja que ele citou
+    await x.ag.executarAcao({ acao: 'pesquisar', consulta: 'preço da air fryer na Amazon' });
+    assert.deepEqual(buscas.at(-1), [['air fryer'], { origem: 'whatsapp', lojas: ['amazon'] }]);
+    assert.equal(x.pesquisas(), '', 'nada foi pesquisado na internet');
+  } finally { x.fechar(); }
+});
+
+test('agente: "não" à pergunta e "receita de bolo" seguem para a pesquisa na internet, sem os apps', async () => {
+  const estado = {}, buscas = [];
+  const x = agenteDeTeste(estado, buscas);
+  try {
+    await x.ag.executarAcao({ acao: 'pesquisar', consulta: 'pilha AA' });
+    assert.equal(estado.perguntaPrecoApps.termo, 'pilha AA');
+    const respostas = [];
+    await x.ag.pedidoLivre('não', async (t) => { respostas.push(String(t)); return true; });
+    for (let i = 0; i < 100 && !respostas.length; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(estado.perguntaPrecoApps, undefined);
+    assert.match(x.pesquisas(), /Pesquise na internet: pilha AA/);
+    await x.ag.executarAcao({ acao: 'pesquisar', consulta: 'receita de bolo' });
+    assert.match(x.pesquisas(), /Pesquise na internet: receita de bolo/);
+    assert.deepEqual(buscas, []);
+  } finally { x.fechar(); }
+});
+
 module.exports = { appsFalsos, LEITE, navegadorProibido, RECUSAS_ITEM3 };

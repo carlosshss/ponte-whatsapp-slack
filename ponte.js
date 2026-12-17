@@ -2005,6 +2005,8 @@ async function iniciarSlack() {
     agendamento: (texto, origem) => compromissos?.agendamento(texto, origem),
     lembreteNatural: (texto) => compromissos?.lembreteNatural(texto),
     comandoCompras: (texto, origem) => compras?.comando(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), texto, origem),
+    // produto pedido pela ação "pesquisar" vai para os apps, não para a internet (pedido do dono, 17/12/2026)
+    procurarNosApps: (termos, opcoes) => (appsCasa ? appsCasa.procurar(termos, opcoes) : null),
     comandoComprasAoVivo: (texto, origem) => appsCasa?.comando(texto) ?? compras?.comandoAoVivo(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), texto, origem),
     melhoriasAbertas: () => (melhorias ? melhorias.abertas() : []),
     aoVotarNoGrupo: async (opcao, perguntarNoGrupo, {revisaoId = null} = {}) => {

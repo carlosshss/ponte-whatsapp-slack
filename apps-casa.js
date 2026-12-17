@@ -222,6 +222,37 @@ function pareceProduto(termo) {
   return t.length >= 2 && t.split(/\s+/).length <= 8 && !NAO_PRODUTO.test(t) && !servicoNoComeco(t);
 }
 
+/** Assunto que é da internet e não de loja: pergunta aberta, notícia, receita, saúde, serviço, "na internet". */
+const DA_INTERNET = /^(?:o que|que|como|quem|onde|quando|por ?que|porque|qual|quais|quantos?|quantas?|existe|vale a pena|sobre|dicas?|ideias?|melhores? (?:forma|jeito|maneira)|historia|significado|noticias?)\b|\b(?:na internet|no google|na web|no site|sites?|receitas?|noticias?|remedios?|medicamentos?|sintomas?|doencas?|tratamentos?|tutorial|como fazer|passo a passo|letra da musica|horario|endereco|telefone|resultado)\b|\?$/;
+/**
+ * A ação "pesquisar" do agente recebeu um produto para comprar? (complemento ao pedido "só apps", 17/12/2026)
+ * - 'produto': sinal claro (medida, preço na frase, loja citada, palavra do dicionário ou item que ele já tem): vai para os apps;
+ * - 'talvez': parece um produto, mas sem sinal ("cerveja", "air fryer"): pergunta antes;
+ * - 'internet': pergunta aberta, receita, notícia, saúde, serviço, pessoa, lugar ou "na internet".
+ * Preço de produto nunca vai para site de loja: com loja citada, a busca é no app dela.
+ */
+function pesquisaDeProduto(consulta, { conhecidos = [] } = {}) {
+  const original = String(consulta || '').trim().replace(/\s+/g, ' ');
+  const n = semMarcas(original).replace(/[!.…]+$/, '');
+  if (!n || DA_INTERNET.test(n)) return { tipo: 'internet' };
+  const lojas = [['amazon', /\bamazon\b/], ['mercadoLivre', /\bmercado ?livre\b|\bml\b/], ['shopee', /\bshopee\b/]].filter(([, re]) => re.test(n)).map(([l]) => l);
+  // tira o pedido de preço e as lojas, para sobrar o produto
+  let termo = original;
+  for (const re of [/^(?:pesquis[ae]r?|procur[ae]r?|busc[ae]r?|ach[ae]r?)\s+/, /^(?:o\s+)?(?:menor\s+)?prec(?:o|os)\s+(?:d[eoa]s?\s+)?/, /^quanto\s+(?:custa|custam|esta|ta|sai)\s+/, /^(?:o|a|os|as|um|uma)\s+/])
+    termo = cortar(termo, re);
+  termo = cortar(termo, /\s+(?:n[ao]s?|d[ao]s?|em)\s+(?:amazon|mercado ?livre|shopee|lojas?|tres lojas|3 lojas|apps?)(?:\s+(?:e|,)\s+(?:n[ao]s?\s+)?(?:amazon|mercado ?livre|shopee))*\b/g);
+  termo = cortar(termo, new RegExp(MAIS_BARATO.source, 'g'));
+  termo = cortar(termo, /\s+(?:pra|para)\s+comprar\b/g).replace(/^[,;\s]+|[,;\s]+$/g, '');
+  if (!pareceProduto(termo) && !(lojas.length && termo.length >= 2)) return { tipo: 'internet' };
+  const t = semMarcas(termo).replace(/[^a-z0-9\s]+/g, ' ').trim();
+  const primeira = chaveProduto(t.split(/\s+/)[0] || '').replace(/\s+/g, '');
+  const forte = lojas.length > 0 || PEDE_PRECO.test(n) || /\b(?:comprar|compra)\b/.test(n) || TEM_MEDIDA.test(t) || DICIONARIO.has(primeira)
+    || (primeira.length >= 3 && conhecidos.some((c) => chaveProduto(c).split(' ')[0] === primeira));
+  if (forte) return { tipo: 'produto', termo, lojas: lojas.length ? lojas : null };
+  // sem sinal: nome curto, sem verbo de ação, ainda pode ser produto; pergunta antes
+  return t.split(/\s+/).length <= 4 ? { tipo: 'talvez', termo } : { tipo: 'internet' };
+}
+
 function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos = () => null, listar = () => [], interesses = () => [], compras = () => [], avisar = async () => false, tetoDoDia = () => 3, aoLerItem = () => {}, links = null, log = () => {}, agora = Date.now }) {
   const A = (estado.appsLojas = estado.appsLojas || {});
   for (const k of ['apps', 'horarios', 'feitos', 'historico', 'avisados', 'promocoes']) A[k] = A[k] || {};
@@ -624,4 +655,4 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
   return { atualizar, procurar, buscarItem, comando, tique, painel, problemas, conexoes, configurar, horarios, itens, avaliar, avisarAchados, ocioso: () => !atual && !fila.length };
 }
 
-module.exports = { criarAppsCasa, pedidoDePreco, pareceProduto, casaProduto, melhorPara, lerHorarios, linhaDoMelhor, PADRAO };
+module.exports = { criarAppsCasa, pedidoDePreco, pesquisaDeProduto, pareceProduto, casaProduto, melhorPara, lerHorarios, linhaDoMelhor, PADRAO };

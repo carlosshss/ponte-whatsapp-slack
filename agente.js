@@ -71,7 +71,7 @@ Cada ação é uma destas:
 - {"acao":"melhoria","texto":"<a ideia>","id":<opcional: número de uma melhoria da lista "Melhorias abertas">} quando o dono pedir para MUDAR, MELHORAR ou ACRESCENTAR algo na própria ponte/assistente (um recurso novo, um ajuste, trocar modelos de IA, mudar um aviso). A ponte abre uma conversa de melhoria com o desenvolvedor. NÃO use para pedidos comuns (lembretes, mensagens a contatos, pesquisas).
   Se o dono está respondendo, corrigindo ou completando uma melhoria da lista "Melhorias abertas" (ex.: "não é isso", "tira essa parte", "quero nos dois lugares"), mande o "id" dela: a mesma conversa continua. NUNCA abra outra melhoria sobre o mesmo assunto.
 - {"acao":"investigar","tema":"<assunto em poucas palavras>","texto":"<o pedido do dono com todos os detalhes: o que quer saber, restrições, o que quer receber>","ler":[<números # das mensagens do grupo com o briefing (PDF, foto ou texto) que o dono mandou, quando houver>]} quando o dono pedir uma INVESTIGAÇÃO ou pesquisa APROFUNDADA com relatório (viabilidade, comparação de alternativas, vários tópicos, fontes e datas), principalmente com um briefing em PDF ("investiga esse briefing", "faz o relatório disso", "pesquisa a fundo e me manda um PDF"). A ponte lê o arquivo inteiro, divide em tópicos, pesquisa cada um na internet e devolve o resumo e um relatório em PDF (leva de 30 a 60 minutos e roda sozinha). Só vale para arquivo que o próprio dono mandou. Pedido rápido (preço, loja, "procura X") NÃO é investigar: use "pesquisar".
-- {"acao":"pesquisar","consulta":"<o que pesquisar na internet>"} quando o dono pedir para procurar, pesquisar, pesquisar preço ou achar algo na internet ("procurar closet modular na internet", "pesquisa o preço do X", ou "sim" a uma oferta sua de pesquisar). A ponte pesquisa na web e responde com um resumo e links. É a pesquisa RÁPIDA (poucas linhas); para investigação aprofundada com relatório use "investigar". NÃO é conversa com contato.
+- {"acao":"pesquisar","consulta":"<o que pesquisar>"} quando o dono pedir para procurar, pesquisar ou achar algo ("procurar closet modular na internet", "procura a receita de bolo", ou "sim" a uma oferta sua de pesquisar). Preço de PRODUTO para comprar ("procura cerveja", "pesquisa o preço do X", "air fryer na Amazon") também vem aqui, com o produto na consulta: a ponte procura nos apps das lojas do celular (nunca no site da Amazon, do Mercado Livre ou da Shopee) e manda o link salvo no painel; o resto ela pesquisa na internet. A ponte pesquisa na web e responde com um resumo e links. É a pesquisa RÁPIDA (poucas linhas); para investigação aprofundada com relatório use "investigar". NÃO é conversa com contato.
 - {"acao":"refeicao","descricao":"<o que o dono comeu, com quantidades se disser>"} quando o dono contar o que comeu ou bebeu para contar calorias ("comi arroz, feijão e bife", "no almoço foi lasanha", áudio descrevendo a refeição). A ponte estima calorias e soma no dia. NÃO use para pergunta de receita ou de pedido de comida num restaurante.
 - {"acao":"escalar","motivo":"..."} se o pedido for complexo ou ambíguo demais para você decidir com segurança: um modelo mais forte vai refazer a análise.
 - {"acao":"buscar_fatura","conta":"agua|energia|internet"} quando o dono pedir para pegar, buscar ou consultar a conta/fatura de água (Casan), energia (Celesc) ou internet (Unifique) da casa dele. Você TEM acesso: a ponte busca no e-mail, no WhatsApp da empresa ou no chat do site. Nunca diga que não consegue. A ponte responde sozinha o resultado: não acrescente "responder".
@@ -964,6 +964,8 @@ function criarAgente(d) {
           if (autorizacao !== true) await noGrupo(autorizacao, { citar: idDe(m), soGrupo: true, grupoEsperado: grupoAtual });
           continue;
         }
+        const precoApps = respostaAoPrecoNosApps(m.body);
+        if (precoApps) { tratadas.add(idDe(m)); await atenderPrecoNosApps(precoApps, (t) => noGrupo(t, { citar: idDe(m), soGrupo: true, grupoEsperado: grupoAtual })); continue; }
         const r = d.agendamento?.(m.body, origem) || d.consultaLocal?.(m.body, origem) || await d.comandoComprasAoVivo?.(m.body, origem) || d.comandoCompras?.(m.body, origem) || await d.lembreteNatural?.(m.body);
         if (r) { tratadas.add(idDe(m)); await noGrupo(r, { citar: idDe(m) }); continue; }
         const responderPedido = (texto) => noGrupo(texto, { citar: idDe(m), soGrupo: true, grupoEsperado: grupoAtual });
@@ -1163,6 +1165,8 @@ function criarAgente(d) {
         if(resposta && resposta!==true) await responderPedido(resposta);
         continue;
       }
+      const precoApps = respostaAoPrecoNosApps(texto);
+      if (precoApps) { tratadas.add(idDe(m)); await atenderPrecoNosApps(precoApps, responderPedido); continue; }
       const r = d.agendamento?.(texto, origem) || d.consultaLocal?.(texto, origem) || await d.comandoComprasAoVivo?.(texto, origem) || d.comandoCompras?.(texto, origem) || await d.lembreteNatural?.(texto);
       if (r) { tratadas.add(idDe(m)); await responderPedido(r); continue; }
       // Consultas bancárias por voz usam a mesma fila e origem do texto.
@@ -1461,6 +1465,12 @@ function criarAgente(d) {
     tarefa.sinal.throwIfAborted();
     const memoriaDoPedido = memoriaDireta.para(canal);
     const conversaDoPedido = conversaAvisos.para(canal);
+    const precoApps = respostaAoPrecoNosApps(pedido);
+    if (precoApps) { // resposta ao "Quer o preço de X nos apps das lojas?"
+      tarefa.iniciarAcao(); tarefa.iniciarEntrega();
+      await atenderPrecoNosApps(precoApps, responder);
+      return { situacao: 'encerrado' };
+    }
     if (contatoLojas().esperaNome(pedido)) { // resposta ao "➕ Qual loja eu incluo?"
       tarefa.iniciarAcao(); tarefa.iniciarEntrega();
       const r = await contatoLojas().receberNome(pedido);
@@ -2202,7 +2212,25 @@ function criarAgente(d) {
   // Toque em enquete do número de avisos: o Claude vê título, opções e a escolha e roteia.
   // O toque é ordem explícita do dono: a função executada é sempre a do caminho exato da opção;
   // a resposta do Claude só vale quando a opção não tem função. Sem IA, vai direto ao caminho exato.
+  // Complemento ao pedido "só apps" (17/12/2026): resposta Sim/Não à pergunta "Quer o preço de X nos apps das lojas?".
+  // Sim: busca nos apps (link salvo no painel). Não: segue o que o agente faria, a pesquisa na internet.
+  function respostaAoPrecoNosApps(texto) {
+    const p = estado.perguntaPrecoApps;
+    if (!p || Date.now() - p.em > 30 * 60000 || typeof d.procurarNosApps !== 'function') return null;
+    const t = u.normalizarOpcao(String(texto || '')).replace(/[.!?]+$/, '').trim();
+    if (/^(?:sim|s|pode|pode ser|quero|isso|claro|bora)$/.test(t)) return { sim: true, ...p };
+    if (/^(?:nao|n|deixa|esquece|nao precisa)$/.test(t)) return { sim: false, ...p };
+    return null;
+  }
+  async function atenderPrecoNosApps(r, responder) {
+    delete estado.perguntaPrecoApps; d.salvarEstado();
+    if (r.sim) return responder((await d.procurarNosApps([r.termo], { origem: 'whatsapp' })) || 'Não consegui procurar nos apps agora.');
+    return contextoResposta.run({ ativo: true, responder }, () => executar({ acao: 'pesquisar', consulta: r.consulta, soInternet: true }));
+  }
+
   async function toqueLivre(info, exato) {
+    const doPreco = /nos apps das lojas\?$/.test(String(info?.titulo || '')) && respostaAoPrecoNosApps(info.opcao);
+    if (doPreco) { const saida = []; await atenderPrecoNosApps(doPreco, async (t) => { saida.push(t); return true; }); return saida.join('\n\n') || 'Feito.'; }
     const AL = require('./anexo-livre');
     let decisao = null;
     try {
@@ -2464,6 +2492,17 @@ function criarAgente(d) {
       return typeof r === 'string' ? noGrupo(r) : r;
     }
     if (a.acao === 'pesquisar') {
+      // Produto para comprar não vai para a internet nem para site de loja: vai para os apps (pedido do dono, 17/12/2026).
+      if (!a.soInternet && typeof d.procurarNosApps === 'function') {
+        const tipo = require('./apps-casa').pesquisaDeProduto(a.consulta);
+        if (tipo.tipo === 'produto') return noGrupo((await d.procurarNosApps([tipo.termo], { origem: 'whatsapp', lojas: tipo.lojas || undefined })) || 'Não consegui procurar nos apps agora.');
+        if (tipo.tipo === 'talvez') {
+          estado.perguntaPrecoApps = { termo: tipo.termo, consulta: a.consulta, em: Date.now() }; d.salvarEstado();
+          const pergunta = 'Quer o preço de *' + tipo.termo + '* nos apps das lojas?';
+          if (!destinoDoPedido() && await enqueteNoGrupo(pergunta, ['Sim', 'Não'])) return true;
+          return noGrupo(pergunta + ' Responda sim ou não.');
+        }
+      }
       const detalhes = d.opcaoChat('detalhes');
       if (detalhes || d.opcaoChat('status')) await noGrupo(`🔎 Pesquisando: ${a.consulta}...`);
       exe = exe || acharClaude(cfg);
