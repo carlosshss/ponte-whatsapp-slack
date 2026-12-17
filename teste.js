@@ -9151,3 +9151,4 @@ require('./teste-apps-sem-site');
 
 require('./teste-casa-pendencias');
 require('./teste-casa-acoes');
+require('./teste-casa-duplicidades');

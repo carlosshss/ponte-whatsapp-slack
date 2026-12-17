@@ -119,10 +119,24 @@ function definirApelido(estado, nome, apelido) {
   return true;
 }
 function pareceMesmo(a, b) {
+  if (chaveProduto(a) === chaveProduto(b)) return false;
   const simplificar = (s) => chaveProduto(s).replace(/^massa tapioca\b/, 'tapioca')
     .replace(/\bfolha simples\b/g, '').replace(/\b60 metros\b/g, '')
     .replace(/\b4un\b/g, '4 rolos').replace(/\s+/g, ' ').trim();
-  return chaveProduto(a) !== chaveProduto(b) && simplificar(a) === simplificar(b);
+  const s = simplificar(a), t = simplificar(b);
+  if (s === t) return true;
+  // Só a medida muda: iguais valem; um lado sem medida também vale (a medida do outro só
+  // acrescenta informação). Medidas diferentes ("café 500g" × "café 1kg") continuam diferentes.
+  const RE_MEDIDA = /\d+(?:[.,]\d+)?\s*(?:kg|g|ml|l|un(?:idades?)?)\b/;
+  const ms = s.match(RE_MEDIDA), mt = t.match(RE_MEDIDA);
+  const sem = (x) => x.replace(RE_MEDIDA, ' ').replace(/\s+/g, ' ').trim();
+  const sa = sem(s), sb = sem(t);
+  if (sa && sa === sb && (!ms || !mt || ms[0] === mt[0])) return true;
+  // As mesmas palavras em outra ordem/ligação: "sabão de lava-louça" × "sabão lava louças"
+  // (plural e "de" não separam). A medida continua respeitada como acima.
+  const tokens = (x) => require('./util').tokensProduto(x).sort().join(' ');
+  const ta = tokens(a), tb = tokens(b);
+  return !!ta && ta === tb && (!ms || !mt || ms[0] === mt[0]);
 }
 function confirmarNome(estado, texto, canal, agora = Date.now()) {
   const recusados = estado.nomesRecusados || [];

@@ -467,9 +467,14 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         const feito = editarProdutoDoCasa({ id: p.id, nomeAtual: p.nome, nome: partes[0], marca: p.marca || '', qtd: String(p.qtd || 1), un: p.un || 'un' });
         if (!feito.ok) return feito;
         const faltaram = [];
+        const tokensDe = (x) => require('./util').tokensProduto(x).sort().join(' ');
         for (const parte of partes.slice(1)) {
-          if (!extras.listaEstoque().some((e) => chaveProduto(e.nome) === chaveProduto(parte))) extras.marcarEstoque(parte, antes ? antes.estado : 'tem', { criar: true });
-          if (!mercado.listaPainel().some((x) => chaveProduto(x.nome) === chaveProduto(parte)) && !mercado.acompanhar(parte)) faltaram.push(parte);
+          // parte que já existe no estoque (mesmo nome ou as mesmas palavras) não vira item novo:
+          // a separação adota o nome que o dono já usa
+          const ja = extras.listaEstoque().find((e) => chaveProduto(e.nome) === chaveProduto(parte) || tokensDe(e.nome) === tokensDe(parte));
+          const nome = ja ? ja.nome : parte;
+          if (!ja) extras.marcarEstoque(nome, antes ? antes.estado : 'tem', { criar: true });
+          if (!mercado.listaPainel().some((x) => chaveProduto(x.nome) === chaveProduto(nome) || tokensDe(x.nome) === tokensDe(nome)) && !mercado.acompanhar(nome)) faltaram.push(nome);
         }
         return { ok: true, texto: `Separei em ${partes.length} produtos: ${partes.join(', ')}.` + (faltaram.length ? ` Não consegui agendar a busca de ${faltaram.join(', ')} (limite de 20 produtos).` : ' O preço de cada um será procurado de novo.') };
       }

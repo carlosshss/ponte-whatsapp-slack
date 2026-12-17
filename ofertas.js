@@ -88,12 +88,14 @@ const encaixaOferta = (produto, item) => {
   if (!p.slice(0, 2).includes(alvo[0])) return false;
   const i = norm(item), o = norm(produto);
   if (/\bem po\b/.test(i) && !/\bpo\b/.test(o)) return false; // "suco em pó" não é suco de uva nem concentrado
-  for (const q of ['codorna', 'risoto', 'arboreo', 'conserva', 'concentrado']) if (new RegExp('\\b' + q).test(o) && !new RegExp('\\b' + q).test(i)) return false;
+  for (const q of ['codorna', 'risoto', 'arboreo', 'conserva', 'concentrado', 'triturado']) if (new RegExp('\\b' + q).test(o) && !new RegExp('\\b' + q).test(i)) return false;
   return !require('./tipo-produto').outroTipo(item, produto);
 };
-/** Mesma oferta escrita de dois jeitos ("Ovos vermelhos bdj 20 un (clube)" × "Ovos Vermelhos bandeja c/ 20 un."). */
+/** Mesma oferta escrita de dois jeitos ("Ovos vermelhos bdj 20 un (clube)" × "Ovos Vermelhos bandeja c/ 20 un."),
+ *  "Temperada" × "Temperado", maiúsculas diferentes ("Clube Mais" × "Clube MAIS"). */
 const RUIDO_OFERTA = new Set(['tradicional', 'clube', 'bdj', 'bandeja', 'c', 'com', 'un', 'und', 'unid', 'g', 'kg', 'ml', 'l', 'de', 'do', 'da', 'pct', 'pacote']);
-const chaveParecida = (o) => [norm(o.loja), o.preco, o.validade || '', norm(o.produto).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w && !RUIDO_OFERTA.has(w)).sort().join(' ')].join('|');
+const palavraDaChave = (w) => w.length >= 5 ? w.replace(/([a-z]{4,})[ao]$/, '$1') : w;
+const chaveParecida = (o) => [norm(o.loja), o.preco, o.validade || '', norm(o.produto).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w && !RUIDO_OFERTA.has(w)).map(palavraDaChave).sort().join(' ')].join('|');
 const diaMs = 86400000;
 /** Sem data publicada, a oferta fica 48 h (a validade informada sempre manda). */
 const JANELA_SEM_DATA_MS = 2 * diaMs;
@@ -536,4 +538,4 @@ async function lerOfertasDaImagem(base, caminhoAbsoluto, { log = () => {}, model
   return { itens, fonte: 'ocr', periodo };
 }
 
-module.exports = { criarOfertas, ofertasParaCasa, periodoOfertas, extrairOfertas, extrairOfertasDeEncarte, extrairOfertasTsv, lerOcr, lerOcrTsv, prepararParaOcr, lerImagemComClaude, itensDaResposta, lerOfertasDaImagem, MERCADOS_PADRAO };
+module.exports = { criarOfertas, ofertasParaCasa, periodoOfertas, extrairOfertas, extrairOfertasDeEncarte, extrairOfertasTsv, lerOcr, lerOcrTsv, prepararParaOcr, lerImagemComClaude, itensDaResposta, lerOfertasDaImagem, MERCADOS_PADRAO, encaixaOferta, chaveParecida };
