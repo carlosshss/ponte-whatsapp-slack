@@ -494,7 +494,13 @@ function criarAgente(d) {
   async function tratarVotoNoGrupo({ enquete, opcoes = [], deMim } = {}) {
     const E = estado.enquetesGrupo || {};
     const opcao = opcoes[0];
-    if (!deMim || !opcao || !E[enquete]) return false;
+    if (!deMim || !opcao) return false;
+    const confirmacao = await confirmacaoPorVoto(opcao, enquete, 'meu:' + grupoId, (t) => noGrupo(t, { soGrupo: true }), () => !!grupoId, { grupo: true });
+    if (confirmacao !== undefined) {
+      if (confirmacao && confirmacao !== true) await noGrupo(confirmacao);
+      return true;
+    }
+    if (!E[enquete]) return false;
     const item = E[enquete];
     if (!Number.isFinite(item.em) || Date.now() - item.em > 7 * 86400000) {
       delete E[enquete]; d.salvarEstado(); return false;
@@ -1265,7 +1271,14 @@ function criarAgente(d) {
     for (const a of acoes) {
       try {
         if (d.aprovacaoNoGrupo && acoesComConfirmacao.has(a.acao)) {
-          await pedirConfirmacaoAcao('meu:' + grupoId, a, (t) => noGrupo(t, { soGrupo: true }));
+          const responderGrupo = (t) => noGrupo(t, { soGrupo: true });
+          responderGrupo.enquete = async (titulo, opcoes) => {
+            if (!grupoId || typeof wa.enviarEnquete !== 'function') return null;
+            const m = await wa.enviarEnquete(grupoId, `${P} ${titulo}`.slice(0, 250), opcoes);
+            if (m && m.id) minhas.add(m.id);
+            return (m && (m.idCurto || m.id)) || null;
+          };
+          await pedirConfirmacaoAcao('meu:' + grupoId, a, responderGrupo);
         } else await executar({ ...a, origem: canais.portaDe('grupo') }, janela);
       } catch (e) {
         log(`! agente: ${e.message}`);
@@ -1367,6 +1380,12 @@ function criarAgente(d) {
     return null;
   }
   const acoesComConfirmacao = new Set(require('./catalogo-comandos').ACAES_SENSIVEIS); // T-0232/R5: registro único de ações sensíveis
+  const CONFIRMA_OPCAO = '✅ Confirmar';
+  const CANCELA_OPCAO = '❌ Cancelar';
+  const acaoDaConfirmacao = (opcao) => {
+    const t = u.normalizarOpcao(String(opcao || ''));
+    return t === 'confirmar' ? 'confirmar' : t === 'cancelar' ? 'cancelar' : null;
+  };
 
   async function pedirConfirmacaoAcao(origem, a, responder, pedido = null) {
     const alvo = alvoSensivel(a);
@@ -1380,10 +1399,19 @@ function criarAgente(d) {
       await responder('Não registrei a autorização. Confira *autorizações pendentes* ou tente novamente quando o armazenamento estiver disponível. Nenhuma ação foi executada.');
       return false;
     }
-    let enviado;
-    try { enviado = await responder('⚠️ ' + alvo.descricao + '\nPara autorizar, escreva *confirmar operação ' + p.codigo +
-      '* em até 5 minutos. Para desistir, escreva *cancelar operação ' + p.codigo + '*.'); }
-    catch { enviado = false; }
+    let enviado = false;
+    if (typeof responder.enquete === 'function') {
+      try {
+        const resumo = String(alvo.descricao || '').replace(/\s+/g, ' ').trim();
+        const id = await responder.enquete(curto('⚠️ ' + resumo, 225) + ' — confirma?', [CONFIRMA_OPCAO, CANCELA_OPCAO]);
+        if (id && autorizacoesDiretas.vincularEnquete(origem, p.codigo, id)) enviado = true;
+      } catch (e) { log(`! agente: enquete de confirmação: ${e.message}`); }
+    }
+    if (!enviado) {
+      try { enviado = await responder('⚠️ ' + alvo.descricao + '\nPara autorizar, escreva *confirmar operação ' + p.codigo +
+        '* em até 5 minutos. Para desistir, escreva *cancelar operação ' + p.codigo + '*.'); }
+      catch { enviado = false; }
+    }
     if (!respostaAceita(enviado)) {
       autorizacoesDiretas.cancelar(origem,p.codigo);
       return false;
@@ -1391,19 +1419,10 @@ function criarAgente(d) {
     return true;
   }
 
-  function confirmacaoDireta(texto, responder, origem, autorizado, { enviarArquivo, grupo = false } = {}) {
-    const c = autorizacoesDiretas.interpretar(texto);
-    if (!c) return null;
-    if (!origem || !autorizado()) return true;
-    if (c.tipo === 'listar' || c.tipo === 'cancelar') {
-      try {
-        return c.tipo === 'listar' ? autorizacoesDiretas.lista(origem) : autorizacoesDiretas.cancelar(origem,c.codigo) ?
-          'Confirmação cancelada.' : 'Confirmação não encontrada ou vencida.';
-      } catch { return 'Registro de autorizações indisponível. Não confirmei nenhuma alteração.'; }
-    }
+  function agendarConfirmacao(origem, codigo, responder, autorizado, { enviarArquivo, grupo = false } = {}) {
     pedidosDiretos.adicionar(origem, async (r, tarefa) => {
       if (!autorizado()) return { situacao: 'interrompido' };
-      const p = autorizacoesDiretas.consumir(origem, c.codigo, 'consumida', tarefa.id);
+      const p = autorizacoesDiretas.consumir(origem, codigo, 'consumida', tarefa.id);
       if (!p) { await r('Confirmação inválida, vencida ou já utilizada.'); return {situacao:'nao_executado'}; }
       tarefa.registrar('autorizacao', { acao: p.acao.acao });
       const atual = alvoSensivel(p.acao);
@@ -1439,6 +1458,38 @@ function criarAgente(d) {
       } finally { contexto.ativo = false; }
     }, responder).catch(() => responder('Não consegui confirmar o resultado da operação. Consulte o registro antes de repetir.').catch(() => {}));
     return true;
+  }
+
+  function confirmacaoDireta(texto, responder, origem, autorizado, { enviarArquivo, grupo = false } = {}) {
+    const c = autorizacoesDiretas.interpretar(texto);
+    if (!c) return null;
+    if (!origem || !autorizado()) return true;
+    if (c.tipo === 'listar' || c.tipo === 'cancelar') {
+      try {
+        return c.tipo === 'listar' ? autorizacoesDiretas.lista(origem) : autorizacoesDiretas.cancelar(origem,c.codigo) ?
+          'Confirmação cancelada.' : 'Confirmação não encontrada ou vencida.';
+      } catch { return 'Registro de autorizações indisponível. Não confirmei nenhuma alteração.'; }
+    }
+    return agendarConfirmacao(origem, c.codigo, responder, autorizado, { enviarArquivo, grupo });
+  }
+
+  function confirmacaoPorVoto(opcao, idEnquete, origem, responder, autorizado, { enviarArquivo, grupo = false } = {}) {
+    if (!idEnquete) return undefined;
+    let achado;
+    try { achado = autorizacoesDiretas.porEnquete(origem, idEnquete); }
+    catch { return 'Registro de autorizações indisponível. Nenhuma alteração foi confirmada.'; }
+    if (!achado) return undefined;
+    if (!origem || !autorizado()) return true;
+    if (achado.estado === 'indisponivel') return 'Registro de autorizações indisponível. Nenhuma alteração foi confirmada.';
+    if (achado.estado === 'encerrada') return acaoDaConfirmacao(opcao) === 'cancelar' ? 'Confirmação não encontrada ou vencida.' : 'Confirmação inválida, vencida ou já utilizada.';
+    const acao = acaoDaConfirmacao(opcao);
+    if (!acao) return true;
+    if (acao === 'cancelar') {
+      try { return autorizacoesDiretas.cancelar(origem, achado.p.codigo) ? '❌ Autorização cancelada. Nada foi feito.' : 'Confirmação não encontrada ou vencida.'; }
+      catch { return 'Registro de autorizações indisponível. Nenhuma alteração foi confirmada.'; }
+    }
+    try { return agendarConfirmacao(origem, achado.p.codigo, responder, autorizado, { enviarArquivo, grupo }); }
+    catch { return 'Não consegui confirmar o resultado da operação. Consulte o registro antes de repetir.'; }
   }
 
   function tarefaDireta(responder, tipo, mensagemId, executar) {
@@ -1843,11 +1894,13 @@ function criarAgente(d) {
     acoes = require('./contato-lojas').agruparConversas(acoes); // vários contatos no mesmo pedido: cada um é tratado (W103, 15/12)
     const respostas = [];
     let falhas = 0, pendentes = 0, executadas = 0;
-    const contexto = { ativo: true, enviarArquivo, origemPesquisa, responder: async (texto) => {
+    const responderContexto = async (texto) => {
       const r = await responder(texto);
       if (respostaAceita(r)) respostas.push(String(texto));
       return r;
-    } };
+    };
+    if (typeof responder.enquete === 'function') responderContexto.enquete = (titulo, opcoes) => responder.enquete(titulo, opcoes);
+    const contexto = { ativo: true, enviarArquivo, origemPesquisa, responder: responderContexto };
     return contextoResposta.run(contexto, async () => {
       try {
         for (const a of acoes) {
@@ -3252,6 +3305,7 @@ ${descreverPerfis()}`);
     interpretarAudioNaTarefa,
     receberConsultaBancaria,
     confirmacaoDireta,
+    confirmacaoPorVoto,
     cancelarPedidoPeloPainel: pedidosDiretos.cancelarPeloPainel,
     comandoPedidoDireto: (texto, canal, balcaoBasico) => pedidosDiretos.comando(texto, canal, balcaoBasico ? tiposDoBalcaoBasico : null),
     comandoPesquisaDireta: (texto, origem) => origem ? pesquisas()?.comando(u.normalizarOpcao(texto).replace(/[?!.]+$/, ''), origem) : null,

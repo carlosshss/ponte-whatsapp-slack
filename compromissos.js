@@ -110,21 +110,44 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     estado, salvarEstado, campo: 'autorizacoesAgendaCifradas', agora: relogio,
   }) : null;
 
-  function agendamento(texto, origem) {
+  const OPCAO_CONFIRMA_AGENDA = '✅ Confirmar';
+  const OPCAO_CANCELA_AGENDA = '❌ Cancelar';
+  const acaoDoVotoAgenda = (opcao) => {
+    const t = require('./util').normalizarOpcao(String(opcao || ''));
+    return t === 'confirmar' ? 'confirmar' : t === 'cancelar' ? 'cancelar' : null;
+  };
+
+  function executarAgendamento(origem, codigo, acao) {
+    if (!origem) return 'Confirme o agendamento no mesmo WhatsApp em que ele foi preparado.';
+    if (acao === 'cancelar') return agendaAutorizada.cancelar(origem, codigo) ? 'Revisão cancelada.' : 'Revisão indisponível.';
+    const p = agendaAutorizada.consumir(origem, codigo);
+    if (!p || resolverAgendamento(p.acao.para) !== p.revisao || Date.parse(p.acao.quando) <= relogio()) {
+      if (p) agendaAutorizada.concluir(p, 'recusada');
+      return 'Revisão vencida, utilizada ou com destinatário alterado. Prepare outro agendamento.';
+    }
+    const it = novo({ ...p.acao, destinatario: p.revisao }, true);
+    agendaAutorizada.concluir(p, 'atendida');
+    return '📤 Mensagem agendada para ' + it.para + ' em ' + br(new Date(it.quando)) + ' às ' + hm(new Date(it.quando)) + '. Nº ' + it.id + '.';
+  }
+
+  function votarConfirmacaoAgendamento(opcao, idEnquete, origem) {
+    if (!agendaAutorizada || !idEnquete || !origem) return undefined;
+    let achado;
+    try { achado = agendaAutorizada.porEnquete(origem, idEnquete); } catch { return 'Registro de agendamentos indisponível. Nada foi alterado.'; }
+    if (!achado) return undefined;
+    const acao = acaoDoVotoAgenda(opcao);
+    if (achado.estado === 'indisponivel') return 'Registro de agendamentos indisponível. Nada foi alterado.';
+    if (achado.estado === 'encerrada') return acao === 'cancelar' ? 'Revisão indisponível.' : 'Revisão vencida, utilizada ou com destinatário alterado. Prepare outro agendamento.';
+    if (!acao) return true;
+    try { return executarAgendamento(origem, achado.p.codigo, acao); } catch { return 'Registro de agendamentos indisponível. Nada foi alterado.'; }
+  }
+
+  function agendamento(texto, origem, responder = null) {
     if (!agendaAutorizada) return null;
     const bruto = String(texto || '').normalize('NFC').trim();
     const confirmar = /^(confirmar|cancelar) agendamento ([a-f0-9]{8})[.!?]?$/i.exec(bruto);
     if (confirmar) {
-      if (!origem) return 'Confirme o agendamento no mesmo WhatsApp em que ele foi preparado.';
-      if (confirmar[1].toLowerCase() === 'cancelar') return agendaAutorizada.cancelar(origem, confirmar[2].toLowerCase()) ? 'Revisão cancelada.' : 'Revisão indisponível.';
-      const p = agendaAutorizada.consumir(origem, confirmar[2].toLowerCase());
-      if (!p || resolverAgendamento(p.acao.para) !== p.revisao || Date.parse(p.acao.quando) <= relogio()) {
-        if (p) agendaAutorizada.concluir(p, 'recusada');
-        return 'Revisão vencida, utilizada ou com destinatário alterado. Prepare outro agendamento.';
-      }
-      const it = novo({ ...p.acao, destinatario: p.revisao }, true);
-      agendaAutorizada.concluir(p, 'atendida');
-      return '📤 Mensagem agendada para ' + it.para + ' em ' + br(new Date(it.quando)) + ' às ' + hm(new Date(it.quando)) + '. Nº ' + it.id + '.';
+      return executarAgendamento(origem, confirmar[2].toLowerCase(), confirmar[1].toLowerCase());
     }
     const m = /^agendar\s+(?:para\s+)?(\S+)\s+(.+)$/i.exec(bruto);
     if (!m) return null;
@@ -138,8 +161,17 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     const mensagem = bruto.slice(bruto.length - quando.resto.length - (quando.cortaFim || 0), bruto.length - (quando.cortaFim || 0));
     const acao = { tipo: 'agendada', quando: quando.data.toISOString(), temHora: true, para, texto: mensagem };
     const p = agendaAutorizada.solicitar(origem, acao, { descricao: 'Agendar mensagem para ' + para, revisao });
-    return 'Agendamento para *' + para + '* em ' + br(quando.data) + ' às ' + hm(quando.data) + '.\n' + mensagem +
+    const textoConfirmacao = 'Agendamento para *' + para + '* em ' + br(quando.data) + ' às ' + hm(quando.data) + '.\n' + mensagem +
       '\nConfirme com *confirmar agendamento ' + p.codigo + '* em até 5 minutos.';
+    if (!responder || typeof responder.enquete !== 'function') return textoConfirmacao;
+    return (async () => {
+      try {
+        const titulo = ('📤 Agendar para ' + para + ' em ' + br(quando.data) + ' às ' + hm(quando.data) + ': ' + mensagem).slice(0, 250);
+        const id = await responder.enquete(titulo, [OPCAO_CONFIRMA_AGENDA, OPCAO_CANCELA_AGENDA]);
+        if (id && agendaAutorizada.vincularEnquete(origem, p.codigo, id)) return true;
+      } catch (e) { log(`! compromissos: enquete de agendamento: ${e.message}`); }
+      return textoConfirmacao;
+    })();
   }
 
   function minutosDoHorario(v) {
@@ -703,7 +735,7 @@ function criarCompromissos({ cfg, estado, salvarEstado, enviar, enviarContato, s
     if (C.itens.some((x) => x.chave === chave)) return null;
     return novo({ tipo: 'prazo', quando: quandoISO, texto: nome, chave });
   }
-  return { agendarExterno, removerExterno, tique, tiqueResumo, comando, resumo, naoPerturbe, adicionarPrazo, tocar, aberto, pedido, marcados, lembreteNatural, agendaPainel, silencioPainel, acaoPainel, agendamento,
+  return { agendarExterno, removerExterno, tique, tiqueResumo, comando, resumo, naoPerturbe, adicionarPrazo, tocar, aberto, pedido, marcados, lembreteNatural, agendaPainel, silencioPainel, acaoPainel, agendamento, votarConfirmacaoAgendamento,
     vigente: (id, versao) => { const it = lembretePorId(id); return !!it && revisao(it) === versao; } };
 }
 

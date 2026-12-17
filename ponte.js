@@ -2099,6 +2099,18 @@ async function iniciarSlack() {
     },
     // voto numa enquete de aviso: vira o mesmo comando digitado
     aoVotar: async (opcao, idEnquete, quem, info) => {
+      if (agente?.confirmacaoPorVoto) {
+        const origemVoto = quem;
+        const responderVoto = async (texto) => !!(avisos && await avisos.entregarPesquisaDireta(origemVoto, texto));
+        responderVoto.arquivo = async (arquivo, legenda) => !!(avisos && await avisos.entregarPesquisaDireta(origemVoto, legenda, arquivo));
+        const autorizadoVoto = () => origemVoto === avisos?.origemPesquisa() && !!avisos?.pronto();
+        const rc = await agente.confirmacaoPorVoto(opcao, idEnquete, origemVoto, responderVoto, autorizadoVoto, { enviarArquivo: responderVoto.arquivo });
+        if (rc !== undefined) return rc;
+      }
+      if (compromissos?.votarConfirmacaoAgendamento) {
+        const rc = compromissos.votarConfirmacaoAgendamento(opcao, idEnquete, quem);
+        if (rc !== undefined) return rc;
+      }
       // enquete de seleção múltipla da Amazon ("quais itens ponho no carrinho"): marcar não responde; o item "🛒 Pôr os marcados" executa
       if (compras?.tocarEscolha && info?.escolhidas) { const re = await compras.tocarEscolha(info.escolhidas); if (re !== undefined) return re; }
       if (agente?.tocarSelecaoLojas && info?.escolhidas) { const rl = await agente.tocarSelecaoLojas(info.escolhidas); if (rl !== undefined) return rl; } // contato com lojas: marcar não responde; as ações agem
@@ -2313,11 +2325,13 @@ async function iniciarSlack() {
         if (cfg.avisosClaudePrimeiro !== false && !/^comi\s/i.test(texto)) {
           if (menu) { const rt = await menu.texto(texto, responderDireto.origemPesquisa); if (rt) return anotar(rt); }
           if (msg.deAudio && msg.tarefaAudio) return agente.interpretarAudioNaTarefa(texto, responderDireto, msg.tarefaAudio, !operacoesAtivas);
-          agente.pedidoLivre(texto, async (t, opcoes) => {
+          const responderPedido = async (t, opcoes) => {
             const entregue = await responderDireto(anotar(t), opcoes);
             if (!entregue) log('! avisos: resposta direta não confirmada; não mudei de canal');
             return entregue;
-          }, responderDireto.origemPesquisa, responderDireto.arquivo, responderDireto.origemPesquisa, responderDireto.autorizado, null, id).catch(async () => {
+          };
+          if (typeof responderDireto.enquete === 'function') responderPedido.enquete = responderDireto.enquete;
+          agente.pedidoLivre(texto, responderPedido, responderDireto.origemPesquisa, responderDireto.arquivo, responderDireto.origemPesquisa, responderDireto.autorizado, null, id).catch(async () => {
             log('! avisos: falha no pedido livre');
             await responderDireto('⚠️ Não consegui concluir seu pedido. Confira o status antes de repetir, para evitar ações duplicadas.').catch(() => {});
           });
@@ -2326,7 +2340,7 @@ async function iniciarSlack() {
         const pesquisa = await agente.comandoPesquisaDireta(require('./intencoes').traduzir(texto) || texto, responderDireto.origemPesquisa);
         if (pesquisa) return pesquisa;
       }
-      const agendaMensagem = compromissos?.agendamento(texto, responderDireto.origemPesquisa);
+      const agendaMensagem = await compromissos?.agendamento(texto, responderDireto.origemPesquisa, responderDireto);
       if (agendaMensagem) return agendaMensagem;
       const consultaPeriodo = consultaWhatsApp(texto, responderDireto.origemPesquisa);
       if (consultaPeriodo) {
@@ -2361,11 +2375,13 @@ async function iniciarSlack() {
         if (cfg.avisosOperacoes !== false && agente) {
           // Resposta solicitada não é notificação: não entra no lote do minuto,
           // não depende da preferência "resumos" e nunca é desviada ao grupo.
-          agente.pedidoLivre(texto, async (t, opcoes) => {
+          const responderPedido = async (t, opcoes) => {
             const entregue = await responderDireto(anotar(t), opcoes);
             if (!entregue) log('! avisos: resposta direta não confirmada; não mudei de canal');
             return entregue;
-          }, responderDireto.origemPesquisa, responderDireto.arquivo, responderDireto.origemPesquisa, responderDireto.autorizado, null, id).catch(async () => {
+          };
+          if (typeof responderDireto.enquete === 'function') responderPedido.enquete = responderDireto.enquete;
+          agente.pedidoLivre(texto, responderPedido, responderDireto.origemPesquisa, responderDireto.arquivo, responderDireto.origemPesquisa, responderDireto.autorizado, null, id).catch(async () => {
             log('! avisos: falha no pedido livre');
             await responderDireto('⚠️ Não consegui concluir seu pedido. Confira o status antes de repetir, para evitar ações duplicadas.').catch(() => {});
           });
