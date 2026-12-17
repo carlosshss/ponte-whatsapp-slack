@@ -9164,3 +9164,4 @@ require('./teste-casa-ofertas-casos');
 require('./teste-casa-numeros');
 require('./teste-casa-textos');
 require('./teste-casa-acessibilidade');
+require('./teste-t0235-ux17');

@@ -34,12 +34,22 @@ function palavrasProduto(s) {
     .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
 }
 const semAcento = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+/** Cadastro real do produto (nome, marca e tamanho do pacote) em todos os caminhos. */
+function dadosDoItem(item) {
+  if (item && typeof item === 'object') return {
+    nome: String(item.nome || ''), marca: String(item.marca || ''),
+    qtd: item.qtdPacote ?? item.qtd ?? null, un: item.unPacote ?? item.un ?? '',
+  };
+  return { nome: String(item || ''), marca: '', qtd: null, un: '' };
+}
 /** A marca cadastrada é exigência: anúncio de Arrifana não vale para ketchup cadastrado como Heinz. */
 function marcaConfere(marca, titulo) {
   const m = semAcento(marca);
   if (!m) return true;
-  const t = semAcento(titulo);
-  return m.split(/\s+/).every((word) => t.includes(word));
+  const palavras = m.split(/\s+/).filter(Boolean);
+  const tituloTokens = semAcento(titulo).split(/\s+/).filter(Boolean);
+  const iguais = (a, b) => a === b || (a.length >= 4 && /s$/.test(a) && a.slice(0, -1) === b) || (b.length >= 4 && /s$/.test(b) && b.slice(0, -1) === a);
+  return palavras.every((word) => tituloTokens.some((t) => iguais(t, word)));
 }
 /** Capacidade do recipiente (saco de lixo 100 L) é conferida à parte: não vira preço por litro. */
 function capacidadeDe(texto) {
@@ -51,11 +61,15 @@ function capacidadeDe(texto) {
 }
 /** O produto anunciado é o item procurado? As palavras do item no anúncio (aceitando alternativas "X ou Y"), e o mesmo tipo de produto. */
 function casaProduto(item, titulo, marca = '') {
+  const d = dadosDoItem(item);
   const p = palavrasProduto(titulo);
   if (!p.length) return false;
-  if (!marcaConfere(marca, titulo)) return false;
+  if (!marcaConfere(marca || d.marca, titulo)) return false;
   const tituloPlano = semMedida(titulo).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9/]+/g, ' ').replace(/\s+/g, ' ').trim();
-  for (const alt of String(item || '').split(/\s+ou\s+/i)) {
+  const nome = d.nome;
+  // Um título que só repete o pedido com "ou" não é anúncio real lido da loja (C07).
+  if (/\bou\b/i.test(nome) && semAcento(titulo) === semAcento(nome)) return false;
+  for (const alt of nome.split(/\s+ou\s+/i)) {
     const alvo = palavrasProduto(alt);
     if (!alvo.length) continue;
     const fortes = alvo.filter((t) => !OPCIONAIS.has(t));
@@ -72,15 +86,27 @@ function casaProduto(item, titulo, marca = '') {
 }
 /** Tamanho da embalagem de uma unidade (kit de 3 pacotes de 500 g → 500 g). */
 const porEmbalagem = (m) => (m.kit && m.pacote > 1 && m.qtd ? m.qtd / m.pacote : m.qtd);
+function medidaDoItemCadastro(item) {
+  const d = dadosDoItem(item);
+  if (d.qtd != null && Number(d.qtd) > 0 && d.un) return M.medidaDoItem(d.nome, d.qtd, d.un);
+  return M.lerMedida(d.nome);
+}
 function tamanhoServe(item, titulo) {
-  const a = M.lerMedida(item);
+  const d = dadosDoItem(item);
+  const a = medidaDoItemCadastro(item);
   if (a.base) {
     const b = M.lerMedida(titulo);
     if (b.base !== a.base) return false;
     const q = porEmbalagem(b), r = porEmbalagem(a);
-    return q >= r * 0.85 && q <= r * 1.15;
+    if (!(q >= r * 0.85 && q <= r * 1.15)) return false;
+    // Kit maior que o pedido não vira correspondência exata só porque o unitário é baixo.
+    if (b.kit && b.pacote > 1 && !(a.kit && Number(a.pacote) === Number(b.pacote))) {
+      const totalB = Number(b.qtd) || 0, totalA = Number(a.qtd) || 0;
+      if (totalA > 0 && totalB > totalA * 1.15) return false;
+    }
+    return true;
   }
-  const capA = capacidadeDe(item);
+  const capA = capacidadeDe(d.nome);
   if (capA != null) {
     const capB = capacidadeDe(titulo);
     return capB != null && Math.abs(capA - capB) < 0.5;
@@ -90,24 +116,45 @@ function tamanhoServe(item, titulo) {
     const b = M.lerMedida(titulo);
     return !b.base && Number(b.pacote) === Number(a.pacote);
   }
+  // Título sem a medida exigida pelo cadastro não é confirmado pelo pedido.
+  if (d.qtd != null && d.un && !/^un$/i.test(String(d.un))) {
+    const b = M.lerMedida(titulo);
+    return !!b.base;
+  }
   return true;
+}
+/** Validação determinística de uma cotação contra o cadastro vigente. */
+function motivoIncompativel(item, titulo) {
+  // Sem título é registro antigo sem evidência: fica marcado como leitura antiga, mas não inventa compatibilidade.
+  if (!String(titulo || '').trim()) return null;
+  const d = dadosDoItem(item);
+  if (d.marca && !marcaConfere(d.marca, titulo)) return 'marca diferente';
+  const b = semMedida(titulo);
+  for (const alt of d.nome.split(/\s+ou\s+/i)) {
+    const motivo = outroTipo(alt, titulo);
+    if (motivo) return 'produto diferente (' + motivo + ')';
+  }
+  if (!casaProduto(item, titulo, d.marca)) return 'produto diferente';
+  if (!tamanhoServe(item, titulo)) return 'medida ou kit diferente';
+  return null;
 }
 
 /**
  * O melhor preço para um termo entre os produtos lidos. Com medida, vence o menor preço por kg,
  * litro ou unidade; sem medida em nenhum anúncio, o menor preço cheio (e sem dizer que é mais barato).
  */
-function melhorPara(termo, produtos, { marca = '' } = {}) {
-  const serve = produtos.filter((p) => casaProduto(termo, p.produto, marca) && tamanhoServe(termo, p.produto));
+function melhorPara(termo, produtos, { marca = '', item = null } = {}) {
+  const cadastro = item && typeof item === 'object' ? { ...item, marca: marca || item.marca || '' } : { nome: termo, marca };
+  const serve = produtos.filter((p) => casaProduto(cadastro, p.produto, cadastro.marca) && tamanhoServe(cadastro, p.produto) && !motivoIncompativel(cadastro, p.produto));
   const medidos = serve.map((p) => ({ p, u: M.precoPorMedida(p.preco, p.produto) })).filter((x) => x.u);
   if (medidos.length) {
     const vezes = {};
     for (const x of medidos) vezes[x.u.base] = (vezes[x.u.base] || 0) + 1;
-    const base = M.lerMedida(termo).base || Object.keys(vezes).sort((a, b) => vezes[b] - vezes[a])[0];
-    const mesma = medidos.filter((x) => x.u.base === base).sort((a, b) => a.u.valor - b.u.valor);
+    const base = medidaDoItemCadastro(cadastro).base || Object.keys(vezes).sort((a, b) => vezes[b] - vezes[a])[0];
+    const mesma = medidos.filter((x) => x.u.base === base).sort((a, b) => Number(!!a.p.kit) - Number(!!b.p.kit) || a.u.valor - b.u.valor);
     if (mesma.length) return mesma[0].p;
   }
-  return serve.sort((a, b) => Number(a.kit) - Number(b.kit) || a.preco - b.preco)[0] || null;
+  return serve.sort((a, b) => Number(!!a.kit) - Number(!!b.kit) || a.preco - b.preco)[0] || null;
 }
 
 function freteEmTexto(p) {
@@ -495,6 +542,9 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     } });
   }
   function jobItem(item, lojas, dono, lote, { registrar = true } = {}) {
+    const original = listar().find((i) => chaveProduto(i.nome) === chaveProduto(item.nome));
+    const cadastro = original && !M.lerMedida(item.nome).base ? { ...original, ...item, marca: item.marca || original.marca || '', qtd: item.qtd ?? original.qtdPacote ?? original.qtd ?? null, un: item.un ?? original.unPacote ?? original.un ?? '' } : { ...item };
+    item = cadastro;
     const nomeComMedida = item.qtd && item.un && !M.lerMedida(item.nome).base && !/^un$/i.test(item.un) ? item.nome + ' ' + item.qtd + ' ' + item.un : item.nome;
     const termo = [nomeComMedida, item.marca && !chaveProduto(item.nome).includes(chaveProduto(item.marca)) ? item.marca : ''].filter(Boolean).join(' ');
     return pedir({ chave: `item:${chaveProduto(termo)}:${lojas.join('+')}`, dono, rotulo: `Procurando ${item.nome} nos apps…`, rodar: async () => {
@@ -509,13 +559,13 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       for (const loja of lojas) if (!respostas.some((r) => r.loja === loja)) respostas.push({ loja, produtos: [], codigo: 'celular', motivo: L.fraseDoMotivo(loja, 'celular') });
       for (const r of respostas) anotarApp(r.loja, r, lote.id);
       const produtos = respostas.flatMap((r) => r.produtos);
-      const opcoesMelhor = { marca: item.marca || '' };
-      const melhor = melhorPara(nomeComMedida, produtos, opcoesMelhor);
+      const opcoesMelhor = { marca: item.marca || '', item };
+      const melhor = melhorPara(item, produtos, opcoesMelhor);
       const semOfertaAdequada = !!produtos.length && !melhor;
       const falharam = respostas.filter((r) => r.codigo && r.codigo !== 'semProduto').map((r) => r.codigo === 'celular' ? L.NOMES[r.loja].nome + ': ' + L.fraseDoMotivo(r.loja, 'celular') : (r.motivo || L.fraseDoMotivo(r.loja, r.codigo)));
       // o melhor de cada loja, para mandar um link por loja (pedido do dono, 17/12)
       const porLoja = respostas.filter((r) => lojas.includes(r.loja) && r.produtos.length)
-        .map((r) => ({ loja: r.loja, melhor: melhorPara(nomeComMedida, r.produtos.map((p) => ({ loja: r.loja, ...p })), opcoesMelhor) })).filter((x) => x.melhor);
+        .map((r) => ({ loja: r.loja, melhor: melhorPara(item, r.produtos.map((p) => ({ loja: r.loja, ...p })), opcoesMelhor) })).filter((x) => x.melhor);
       const resultado = { termo: item.nome, melhor, porLoja, falharam, responderam: respostas.filter((r) => !r.codigo || r.codigo === 'semProduto').length, ...(semOfertaAdequada ? { semOfertaAdequada: true } : {}) };
       resultado.achados = avaliar(produtos);
       if (registrar && lojas.length === LOJAS.length) {
@@ -741,4 +791,4 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
   return { atualizar, procurar, buscarItem, comando, tique, painel, problemas, conexoes, configurar, horarios, itens, avaliar, avisarAchados, ocioso: () => !atual && !fila.length };
 }
 
-module.exports = { criarAppsCasa, pedidoDePreco, pesquisaDeProduto, pareceProduto, casaProduto, melhorPara, lerHorarios, linhaDoMelhor, PADRAO };
+module.exports = { criarAppsCasa, pedidoDePreco, pesquisaDeProduto, pareceProduto, casaProduto, melhorPara, lerHorarios, linhaDoMelhor, PADRAO, marcaConfere, tamanhoServe, capacidadeDe, dadosDoItem, medidaDoItemCadastro, motivoIncompativel };
