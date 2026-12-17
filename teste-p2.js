@@ -946,7 +946,7 @@ test('P2 R1: pesquisa integra as três lojas, mantém dados parciais e isola ofe
   } };
   let em = 1700000000000;
   const estado = {};
-  const compras = require('./compras').criarCompras({ estado, salvarEstado: () => true, navegador, agora: () => em });
+  const compras = require('./compras').criarCompras({ estado, salvarEstado: () => true, siteDasLojas: true, navegador, agora: () => em });
   const origem = 'painel:a';
   assert.deepEqual(compras.buscar('cafe').ofertas, []);
   assert.equal(chamadas.length, 0, 'pesquisa existente não abre navegador');
@@ -1054,7 +1054,7 @@ test('P2 R3: revisão ao vivo é persistida, exige mesma sessão, libera só lin
   const em=1700000000000,origem='painel:a',estado={};
   const o={loja:'amazon',link:'https://www.amazon.com.br/dp/B08N5WRWNW',titulo:'Café 500g',preco:2000,vendedor:'Loja X',disponivel:true,idExterno:{id:'B08N5WRWNW'}};
   let consultas=0;
-  const compras=criarCompras({estado,salvarEstado:()=>true,agora:()=>em,navegador:{
+  const compras=criarCompras({estado,salvarEstado:()=>true,agora:()=>em,siteDasLojas: true, navegador:{
     pesquisar:async loja=>({ofertas:loja==='amazon'?[o]:[]}),
     lerAnuncio:async()=>{consultas++;return {anuncio:o};}
   }});
@@ -1166,7 +1166,7 @@ test('P2 R11: execução verifica estado final e não repete adições quando j�
 });
 test('P2 R11: conector não homologado impede planejamento e não acessa carrinho',async()=>{
   const {criarCompras}=require('./compras');let leituras=0;
-  const c=criarCompras({estado:{},salvarEstado:()=>{},navegador:{lerCarrinho:async()=>{leituras++;}}});
+  const c=criarCompras({estado:{},salvarEstado:()=>{},siteDasLojas: true, navegador:{lerCarrinho:async()=>{leituras++;}}});
   assert.equal((await c.planejarSincronizacao('r1','amazon','painel:a')).ok,false);assert.equal(leituras,0);
 });
 test('P2 R12: histórico usa instante original e não fabrica nova leitura periódica',()=>{
@@ -1276,7 +1276,7 @@ test('P3 R11: busca ao vivo pelo WhatsApp entende o pedido em linguagem natural 
   const nav = { async pesquisar(loja) { chamadas.push(loja); return loja === 'amazon'
     ? { loja, bloqueio: null, ofertas: [{ loja, titulo: 'Ketchup Heinz 397g', preco: 1290, link: 'https://www.amazon.com.br/dp/B0TESTE123', disponivel: true }] }
     : { loja, bloqueio: null, ofertas: [] }; } };
-  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav });
+  const c = criarCompras({ estado: {}, salvarEstado() {}, siteDasLojas: true, navegador: nav });
   const texto = await c.comandoAoVivo('x', 'Pesquisa ketchup Heinz nas três lojas e me diz onde compensa comprar.', 'meu:teste');
   assert.match(texto, /Pesquisa ao vivo — ketchup Heinz/);
   assert.match(texto, /Ketchup Heinz 397g/);
@@ -1296,7 +1296,7 @@ test('busca ao vivo: frete grátis vem primeiro, mostra o frete e só traz o ite
       { loja, titulo: 'Café Pilão 500g com frete grátis', preco: 2600, frete: 0, entrega: 'seg., 21 de dez.', freteCondicao: 'no seu primeiro pedido', link: 'https://www.amazon.com.br/dp/B0AAAAAAA2' },
       { loja, titulo: 'Cappuccino Pilão 200g', preco: 900, frete: 0, link: 'https://www.amazon.com.br/dp/B0AAAAAAA3' }] }
     : { loja, bloqueio: null, ofertas: [] }; } };
-  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav });
+  const c = criarCompras({ estado: {}, salvarEstado() {}, siteDasLojas: true, navegador: nav });
   const r = await c.buscarAoVivo('café pilão 500g', 'painel:t');
   assert.deepEqual(r.ofertasAoVivo.map((o) => o.url.slice(-1)), ['2', '1'], 'cappuccino de 200g não é o item pedido; grátis antes do mais barato');
   const texto = await c.comandoAoVivo('x', 'buscar café pilão 500g na amazon', 'meu:teste');
@@ -1331,7 +1331,7 @@ test('Amazon por voz/texto: "ketchup 1 kg mais barato" e "põe arroz 1 quilo e f
     async lerCarrinho() { return { loja: 'amazon', bloqueio: null, itens: noCarrinho }; },
     async conferirNoCarrinho(loja, ids) { return { loja, lido: true, presentes: ids.filter((x) => adicionados.some((a) => a[1].endsWith(x))) }; },
   };
-  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav });
+  const c = criarCompras({ estado: {}, salvarEstado() {}, siteDasLojas: true, navegador: nav });
   const barato = await c.comandoAoVivo('x', 'arroz 1 kg mais barato na amazon', 'meu:t');
   assert.match(barato, /Arroz Tio João 1kg/); assert.doesNotMatch(barato, /5kg/);
   assert.ok(barato.indexOf('Tio João') < barato.indexOf('Prato Fino'), 'frete grátis antes do mais barato com frete');
@@ -1344,7 +1344,7 @@ test('Amazon por voz/texto: "ketchup 1 kg mais barato" e "põe arroz 1 quilo e f
   // "café mais barato de 3 marcas diferentes": uma oferta por marca, a mais barata de cada
   const cafes = { async pesquisar(loja) { const o = (n, p, f, id) => ({ loja, titulo: n, preco: p, frete: f, link: 'https://www.amazon.com.br/dp/B0' + id });
     return { loja, bloqueio: null, ofertas: [o('Café Pilão Extra Forte 500g', 2400, 0, 'CAFE0001'), o('Café Pilão Tradicional 250g', 1300, 0, 'CAFE0002'), o('Café Melitta Tradicional 500g', 2200, 0, 'CAFE0003'), o('Café 3 Corações Gourmet 500g', 2600, 0, 'CAFE0004'), o('Café Santa Clara 500g', 2100, 0, 'CAFE0005')] }; } };
-  const cc = criarCompras({ estado: {}, salvarEstado() {}, navegador: cafes });
+  const cc = criarCompras({ estado: {}, salvarEstado() {}, siteDasLojas: true, navegador: cafes });
   const tres = await cc.comandoAoVivo('x', 'busca o café mais barato de 3 marcas diferentes', 'meu:t');
   assert.match(tres, /R\$\s*48,00\/kg/, 'mostra o preço por kg');
   assert.match(tres, /o mais barato de 3 marca/); assert.equal((tres.match(/amazon\.com\.br\/dp\//g) || []).length, 3, 'três ofertas');
@@ -1354,11 +1354,11 @@ test('Amazon por voz/texto: "ketchup 1 kg mais barato" e "põe arroz 1 quilo e f
   const ket = soDoItem([{ nome: 'Heinz Ketchup Tradicional 1,033KG' }, { nome: 'Heinz Ketchup Tradicional 743g' }, { nome: 'Arrifana Ketchup 1 Kg' }, { nome: 'Ketchup Heinz 500 g' }], 'ketchup heinz 1kg');
   assert.deepEqual(ket.map((o) => o.nome), ['Heinz Ketchup Tradicional 1,033KG']);
   assert.equal(soDoItem([{ nome: 'Suco 900ml' }, { nome: 'Suco 1l' }, { nome: 'Suco 2l' }], 'suco 1l').length, 1, '900 ml e 2 l ficam de fora; só 1 l confere');
-  const kit = await criarCompras({ estado: {}, salvarEstado() {}, navegador: { async pesquisar(loja) { const o = (n, p, f, id) => ({ loja, titulo: n, preco: p, frete: f, link: 'https://www.amazon.com.br/dp/B0' + id });
+  const kit = await criarCompras({ estado: {}, salvarEstado() {}, siteDasLojas: true, navegador: { async pesquisar(loja) { const o = (n, p, f, id) => ({ loja, titulo: n, preco: p, frete: f, link: 'https://www.amazon.com.br/dp/B0' + id });
     return { loja, bloqueio: null, ofertas: [o('Heinz Ketchup Tradicional 1,033KG - 12 UNI', 20925, 5706, 'KIT00001'), o('Heinz Ketchup Tradicional 1,033KG', 2090, 0, 'KIT00002')] }; } } }).comandoAoVivo('x', 'ketchup heinz 1kg mais barato', 'meu:t');
   assert.match(kit, /KIT00002/); assert.doesNotMatch(kit, /12 UNI/, 'o fardo de 12 não entra quando ele pediu 1 kg');
   const so = { async pesquisar(loja) { return { loja, bloqueio: null, ofertas: [{ loja, titulo: 'Kit 6 Detergente Líquido Coco frasco 500ml', preco: 3999, frete: 0, link: 'https://www.amazon.com.br/dp/B0KITSO001' }, { loja, titulo: 'Finish Detergente Lava Louças em Pó 500ml', preco: 2000, frete: 0, link: 'https://www.amazon.com.br/dp/B0LOUCA001' }] }; } };
-  const ck = criarCompras({ estado: {}, salvarEstado() {}, navegador: { ...so, adicionarAoCarrinho: async () => { throw new Error('não podia adicionar kit'); }, lerCarrinho: async () => ({ itens: 0 }) } });
+  const ck = criarCompras({ estado: {}, salvarEstado() {}, siteDasLojas: true, navegador: { ...so, adicionarAoCarrinho: async () => { throw new Error('não podia adicionar kit'); }, lerCarrinho: async () => ({ itens: 0 }) } });
   assert.match(await ck.comandoAoVivo('x', 'detergente liquido 500ml mais barato', 'meu:t'), /só achei kit\/pacote/);
   const pk = await ck.comandoAoVivo('x', 'põe detergente liquido 500ml no carrinho', 'meu:t');
   assert.match(pk, /não pus no carrinho/); assert.doesNotMatch(pk, /LOUCA001/, 'lava-louças não entra quando ele pediu detergente líquido');
@@ -1373,13 +1373,13 @@ test('Amazon por voz/texto: "ketchup 1 kg mais barato" e "põe arroz 1 quilo e f
   const termos = [];
   const nav2 = { ...nav, async pesquisar(loja, q) { termos.push(q); return nav.pesquisar(loja, 'arroz'); } };
   const mercado = { async lerFoto() { return { produto: 'Arroz', marca: 'Tio João', quantidade: 1, unidade: 'kg' }; } };
-  const f = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav2, mercado });
+  const f = criarCompras({ estado: {}, salvarEstado() {}, siteDasLojas: true, navegador: nav2, mercado });
   const a = await f.amazonDaFoto({}, 'procura produtos parecidos com esse aqui na Amazon', 'meu:t');
   assert.match(a, /Vi na foto: \*Arroz 1kg\* \(qualquer marca\)/); assert.doesNotMatch(a, /Tio João 1kg\*/); assert.equal(termos.at(-1), 'Arroz 1kg');
   const antes = adicionados.length;
   const b = await f.amazonDaFoto({}, 'adiciona este produto aqui, o mais barato que tiver na Amazon', 'meu:t');
   assert.match(b, /Vi na foto: \*Arroz Tio João 1kg\*/); assert.equal(adicionados.length, antes + 1, 'adicionar põe no carrinho'); assert.match(b, /Não finalizei nem comprei nada/);
-  const c2 = await criarCompras({ estado: {}, salvarEstado() {}, navegador: nav2, mercado: { async lerFoto() { return { ehProduto: false }; } } }).amazonDaFoto({}, 'procura na amazon', 'meu:t');
+  const c2 = await criarCompras({ estado: {}, salvarEstado() {}, siteDasLojas: true, navegador: nav2, mercado: { async lerFoto() { return { ehProduto: false }; } } }).amazonDaFoto({}, 'procura na amazon', 'meu:t');
   assert.match(c2, /Não consegui reconhecer o produto/);
 });
 
@@ -1561,7 +1561,7 @@ test('Amazon pelo número de avisos: avisa que começou a pesquisar (com tempo) 
   const avisos = [];
   const nav = { async pesquisar(loja) { return { loja, bloqueio: null, ofertas: [{ loja, titulo: 'Arroz 1kg', preco: 700, frete: 0, link: 'https://www.amazon.com.br/dp/B0ARROZ001' }] }; },
     async adicionarAoCarrinho() { return { ok: true, bloqueio: null }; }, async lerCarrinho() { return { itens: 1, bloqueio: null }; }, async conferirNoCarrinho(l, ids) { return { lido: true, presentes: ids }; } };
-  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav, avisar: async (o, t) => { avisos.push([o, t]); } });
+  const c = criarCompras({ estado: {}, salvarEstado() {}, siteDasLojas: true, navegador: nav, avisar: async (o, t) => { avisos.push([o, t]); } });
   await c.comandoAoVivo('x', 'mais barato amazon arroz 1kg; feijão 1kg; leite; café; açúcar', 'avisos:abc');
   assert.match(avisos[0][1], /Pesquisando na Amazon: 5 item.*Levo uns 2 min/);
   await c.comandoAoVivo('x', 'põe arroz 1kg no carrinho', 'avisos:abc');
@@ -1582,7 +1582,7 @@ test('Amazon: uma enquete por item com até 3 ofertas + "Pedir alteração"; toc
     async adicionarAoCarrinho(l, link) { adicionados.push(link); return { ok: true, bloqueio: null }; },
     async lerCarrinho() { return { itens: adicionados.length, bloqueio: null }; }, async conferirNoCarrinho(l, ids) { return { lido: true, presentes: ids }; },
   };
-  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav, atrasoEnquete: 5, intervaloEnquete: 1,
+  const c = criarCompras({ estado: {}, salvarEstado() {}, siteDasLojas: true, navegador: nav, atrasoEnquete: 5, intervaloEnquete: 1,
     enquete: async (t, o, opts) => { enquetes.push({ t, o, opts }); return true; }, avisar: async (orig, txt) => { cartoes.push(txt); return true; } });
   assert.equal(await c.comandoAoVivo('x', 'mais barato amazon arroz 1kg', 'meu:t').then(() => enquetes.length), 0, 'fora do número de avisos não manda enquete');
   await c.comandoAoVivo('x', 'mais barato amazon arroz 1kg; feijão 1kg; ketchup 1kg', 'avisos:abc');
@@ -1613,7 +1613,7 @@ test('Amazon: filtro tolerante (OMO sem a palavra "roupas" entra e fica à frent
       if (/leite liquido/.test(q)) return { loja, bloqueio: null, ofertas: [ok('Leite Líquido Integral Piracanjuba 4l', 3200, 'PIRA0001')] };
       return { loja, bloqueio: null, ofertas: [] }; },
     async adicionarAoCarrinho() { return { ok: true, bloqueio: null }; }, async lerCarrinho() { return { itens: 0, bloqueio: null }; }, async conferirNoCarrinho(l, ids) { return { lido: true, presentes: ids }; } };
-  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav, atrasoEnquete: 5, intervaloEnquete: 1, enquete: async (t, o) => { enquetes.push({ t, o }); return true; }, avisar: async () => true });
+  const c = criarCompras({ estado: {}, salvarEstado() {}, siteDasLojas: true, navegador: nav, atrasoEnquete: 5, intervaloEnquete: 1, enquete: async (t, o) => { enquetes.push({ t, o }); return true; }, avisar: async () => true });
   await c.comandoAoVivo('x', 'mais barato amazon sabao roupas liquido refil; lenco umedecido 100 folhas; leite em po ou leite liquido 4l', 'avisos:abc');
   await new Promise((r) => setTimeout(r, 150));
   const sabao = enquetes.find((e) => /sabao/.test(e.t)).o;
@@ -1632,7 +1632,7 @@ test('Amazon: mais barato de verdade (frete "a confirmar" não vai para o fim), 
       if (/tempero/.test(q)) return { loja, bloqueio: null, ofertas: [ok('Mix de Tempero Baiano Kitano 40g', 590, 'TEMP0001', 0)] };
       return { loja, bloqueio: null, ofertas: [] }; },
     async adicionarAoCarrinho() { return { ok: true, bloqueio: null }; }, async lerCarrinho() { return { itens: 0, bloqueio: null }; }, async conferirNoCarrinho(l, ids) { return { lido: true, presentes: ids }; } };
-  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav, atrasoEnquete: 5, intervaloEnquete: 1, enquete: async (t, o) => { enquetes.push({ t, o }); return true; }, avisar: async () => true });
+  const c = criarCompras({ estado: {}, salvarEstado() {}, siteDasLojas: true, navegador: nav, atrasoEnquete: 5, intervaloEnquete: 1, enquete: async (t, o) => { enquetes.push({ t, o }); return true; }, avisar: async () => true });
   await c.comandoAoVivo('x', 'mais barato amazon suco em po; alho triturado; mix de temperos', 'avisos:abc');
   await new Promise((r) => setTimeout(r, 150));
   const suco = enquetes.find((e) => /suco/.test(e.t)).o; assert.match(suco[0], /Fresh/); assert.match(suco[1], /Tang/); assert.doesNotMatch(suco.join(), /Detox/); // suplemento detox não é suco em pó (relatório da Casa, 16/12)
@@ -1650,7 +1650,7 @@ test('Amazon: só utensílio vira "não achei" (não "kit"); "suco em pó" tamb�
       if (/suco/.test(q)) return { loja, bloqueio: null, ofertas: [ok('Suco Detox Blessy Melancia em Pó 210g', 15381, 'DETOX001')] };
       return { loja, bloqueio: null, ofertas: [] }; },
     async adicionarAoCarrinho() { return { ok: true, bloqueio: null }; }, async lerCarrinho() { return { itens: 0, bloqueio: null }; }, async conferirNoCarrinho(l, ids) { return { lido: true, presentes: ids }; } };
-  const c = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav, atrasoEnquete: 5, intervaloEnquete: 1, enquete: async (t, o) => { enquetes.push({ t, o }); return true; }, avisar: async (o, t) => { cartoes.push(t); return true; } });
+  const c = criarCompras({ estado: {}, salvarEstado() {}, siteDasLojas: true, navegador: nav, atrasoEnquete: 5, intervaloEnquete: 1, enquete: async (t, o) => { enquetes.push({ t, o }); return true; }, avisar: async (o, t) => { cartoes.push(t); return true; } });
   const texto = await c.comandoAoVivo('x', 'mais barato amazon alho triturado; suco em po', 'avisos:abc');
   await new Promise((r) => setTimeout(r, 150));
   assert.match(texto, /\*alho triturado\*: não achei/); assert.doesNotMatch(texto, /kit\/pacote/);

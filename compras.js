@@ -126,7 +126,7 @@ function interpretarAmazon(texto) {
   let m;
   if ((m = s.match(/^(?:carrinho amazon|amazon carrinho)\s*:?\s+(.+)$/))) return pedido('carrinho', m[1]);
   if (/\bcarrinho\b/.test(s) && (m = s.match(/^(?:(?:pode|vai)\s+)?(?:poe|pon|poem|coloca|colocar|bota|botar|adiciona|adicionar|inclui|incluir|joga|por)\s+(?:no\s+carrinho(?:\s+da\s+amazon)?\s*:?\s*)?(.+?)(?:\s+(?:no|ao|pro)\s+carrinho(?:\s+da\s+amazon)?)?$/))) return pedido('carrinho', m[1]);
-  if ((m = s.match(/^mais barato amazon\s*:?\s+(.+)$/))) return pedido('barato', m[1]);
+  if ((m = s.match(/^(?:(?:o|a)\s+)?mais barat[oa] (?:(?:na|da)\s+)?amazon\s*:?\s+(.+)$/))) return pedido('barato', m[1]);
   const VERBO = '(?:(?:me\\s+)?(?:busca|buscar|procura|procurar|pesquisa|pesquisar|acha|achar|ve|mostra|mostrar|traz|trazer|qual\\s+(?:e\\s+)?)\\s*)?(?:(?:o|a|os|as|um|uma)\\s+)?';
   const NUMM = { duas: 2, dois: 2, tres: 3, quatro: 4, cinco: 5 };
   // "café mais barato de 3 marcas diferentes" → o mais barato de cada uma das N marcas
@@ -159,13 +159,14 @@ const rotuloPedido = (s) => ({
   expirado: 'Revisão vencida', cancelado: 'Revisão cancelada',
 })[s] || s;
 
-function criarCompras({ base = null, estado, salvarEstado, mercado, extras, contas, google = null, sessaoLoja = () => null, agora = Date.now, navegador = undefined, enquete = null, atrasoEnquete = 6000, intervaloEnquete = 1500, avisar = null, appsCelular = null }) {
+function criarCompras({ base = null, estado, salvarEstado, mercado, extras, contas, google = null, sessaoLoja = () => null, agora = Date.now, navegador = undefined, enquete = null, atrasoEnquete = 6000, intervaloEnquete = 1500, avisar = null, appsCelular = null, siteDasLojas = false, procurarNosApps = null }) {
   // Fonte extra de preços: os APPS do celular (Shopee/ML) pelo ADB — usada quando o navegador é bloqueado.
   const appsCompras = appsCelular ? require('./compras-apps').criarAppsCompras({ apps: appsCelular }) : null;
   const catalogo = base ? require('./compras-mercado-livre').criarCatalogoMercadoLivre({ base, agora }) : null;
   const comparacoes = new Map();
-  // O serviço de compras é o único dono deste pool; Chromium só abre por pedido explícito.
-  const nav = navegador !== undefined ? navegador : base ? (() => {
+  // Pedido do dono (17/12/2026): tudo pelos apps do celular, sem site e sem carrinho das lojas.
+  // O navegador das lojas fica parado (não apagado) e só volta com siteDasLojas: true.
+  const nav = !siteDasLojas ? null : navegador !== undefined ? navegador : base ? (() => {
     const { criarNavegador, lancarPuppeteer } = require('./marketplaces/navegador');
     const limitador = require('./limitador').criarLimitador({ limites: { navegador: 1 }, tamanhoFila: 3, esperaMaximaMs: 30000 });
     return criarNavegador({ base, lancar: lancarPuppeteer(), limitador, agora });
@@ -354,7 +355,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       lojas.reduce((soma, g) => soma + g.total, 0) : null;
     const livre = contas?.livre();
     return {
-      itens, revisao: c.revisao, subtotal, semPreco, desatualizados,
+      itens, revisao: c.revisao, siteDasLojas: !!siteDasLojas, subtotal, semPreco, desatualizados,
       pedidos: (pedido ? (c.pedidos || []).filter((p) => p.id === pedido) : (c.pedidos || []).slice(-30).reverse()).map((p) => {
         const dadosPedido = revisar(p, origem, agora());
         return { ...dadosPedido, registros: p.registros.map((r) => ({
@@ -1317,7 +1318,8 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     }
     if(origem&&/^(?:ajuda compras|comandos de compras)$/.test(texto))return Promise.resolve([
       '*Compras — comandos*','Pesquisar ketchup nas três lojas','Carrinho','Otimizar carrinho','Entregas pendentes','Cashback das compras','Pedidos de compra','Pagamentos do carrinho',
-      'Cupons, alterações externas e checkout: use o painel autenticado. Nenhum pagamento automático.'
+      siteDasLojas ? 'Cupons, alterações externas e checkout: use o painel autenticado. Nenhum pagamento automático.'
+        : 'Preço pelos apps do celular. A Ponte não põe nada no carrinho das lojas por enquanto: manda o link e salva no painel, em Casa › Links para comprar.'
     ].join('\n'));
     if(origem&&/^(?:entregas das compras|entregas pendentes|acompanhar minhas compras|o que esta a caminho|encomendas a caminho|o que ainda nao chegou|minhas encomendas)$/.test(texto)){
       const rotuloEtapa={pago:'compra feita, sem leitura de envio',separando:'em separação',enviado:'enviado',entregue:'entregue pela loja',devolucao:'em devolução',reembolsado:'reembolso',cancelado:'cancelado',aguardando_pagamento:'pagamento pendente'};
@@ -1385,7 +1387,52 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     testar: catalogo.testarConexao } : null;
   // R25: entregas lidas na hora nos apps (Shopee, Mercado Livre) para o "atualiza" do balcão; null sem apps
   const entregasNosApps = () => (appsCompras ? appsCompras.entregas(['shopee', 'mercadoLivre']) : Promise.resolve(null));
-  return { entregasNosApps, amazonPrecos, tocarEscolha, amazonDaFoto, amazonBarato, amazonCarrinho, carrinho, carrinhosUnidos, itensACaminho, sincronizarRastreios, unificarEntregas, preverConsumo, economia, buscar, buscarAoVivo, verificarRevisao, inspecionarCarrinho, planejarSincronizacao, sincronizarCarrinho, reconciliarCarrinhoExterno, planejarEdicaoExterna, executarEdicaoExterna, prepararCheckoutConferido, consultarCondicoesExternas, consultarCuponsExternos, planejarCupom, executarCupom, compararCestaExterna, resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo, cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja, reconciliar, acao, comando, comandoAoVivo, capacidades, sugerirPedidos, verificarSessao, rotinaSessoes };
+  // Sem o site: busca, preço e carrinho viram busca nos apps; o resto responde com uma frase simples.
+  const origemDoLink = (origem) => (String(origem || '').startsWith('painel:') ? 'painel' : 'whatsapp');
+  async function nosApps(termos, { origem, carrinho = false, lojas = null, origemLink = null } = {}) {
+    if (typeof procurarNosApps !== 'function') return carrinho ? 'Não ponho no carrinho por enquanto, e a busca nos apps do celular não está disponível agora.' : 'A busca nos apps do celular não está disponível agora.';
+    const r = await procurarNosApps(termos, { origem: origemLink || origemDoLink(origem), carrinho, lojas: lojas || ['amazon', 'mercadoLivre', 'shopee'] });
+    return r || 'Não consegui procurar nos apps agora.';
+  }
+  const termosDoPedido = (itens) => itens.map((i) => separarQtd(i).termo).filter(Boolean).slice(0, 8);
+  const FRASE_SEM_SITE = 'Por enquanto a Ponte não mexe no carrinho das lojas. Use o link salvo.';
+  const semSite = (fn, resposta = () => ({ ok: false, situacao: 'sem_site', texto: FRASE_SEM_SITE })) => (siteDasLojas ? fn : async (...a) => resposta(...a));
+  const comandoAoVivoSite = comandoAoVivo;
+  function comandoAoVivoApps(t, bruto = t, origem = null) {
+    if (siteDasLojas) return comandoAoVivoSite(t, bruto, origem);
+    const amazon = interpretarAmazon(bruto);
+    if (amazon && origem) {
+      const carrinho = amazon.tipo === 'carrinho';
+      return nosApps(termosDoPedido(amazon.itens), { origem, carrinho, lojas: lojasDoPedido(bruto) })
+        .catch(() => 'Não consegui procurar nos apps agora.' + (carrinho ? ' Não ponho no carrinho por enquanto.' : ''));
+    }
+    const termo = interpretarBuscaAoVivo(bruto);
+    if (termo && termo.length >= 2 && origem) return nosApps([termo], { origem, lojas: lojasDoPedido(bruto) }).catch(() => 'Não consegui procurar nos apps agora.');
+    return comandoAoVivoSite(t, bruto, origem);
+  }
+  async function amazonDaFotoApps(m, legenda, origem, autorizado = () => true) {
+    if (siteDasLojas) return amazonDaFoto(m, legenda, origem, autorizado);
+    if (!mercado?.lerFoto) return 'A leitura de foto de produto não está disponível agora.';
+    const info = await mercado.lerFoto(m, legenda);
+    if (!autorizado()) return null;
+    if (!info || info.ehProduto === false || !String(info.produto || '').trim()) return '🛒 Não consegui reconhecer o produto nessa foto. Tente de perto, mostrando a embalagem inteira.';
+    const l = normalizar(legenda);
+    const semMarca = /parecid|semelhante|similar|qualquer marca|sem marca|outras? marcas?/.test(l);
+    const medida = Number(info.quantidade) > 0 && info.unidade ? String(info.quantidade).replace('.', ',') + String(info.unidade).toLowerCase().replace(/^litros?$/, 'l') : '';
+    const termo = limpar([info.produto, semMarca ? '' : info.marca, medida].filter(Boolean).join(' '), 80);
+    const carrinho = /carrinho|\b(?:poe|pon|coloca|bota|adiciona|inclui|joga)\b/.test(l);
+    const r = await nosApps([termo], { origem, carrinho, lojas: lojasDoPedido(legenda), origemLink: 'foto' }).catch(() => 'Não consegui procurar nos apps agora.');
+    return 'Vi na foto: ' + termo + (semMarca ? ' (qualquer marca)' : '') + '.\n' + r;
+  }
+  async function buscarAoVivoApps(q, origem, lojas = null) {
+    if (siteDasLojas) return buscarAoVivo(q, origem, lojas);
+    const local = buscar(q);
+    if (!local) return null;
+    const textoApps = await nosApps([local.termo], { origem, lojas }).catch(() => 'Não consegui procurar nos apps agora.');
+    return { ...local, ofertasAoVivo: [], lojasConsultadas: [], ofertasApps: [], textoApps, pelosApps: true, otimizacaoCarrinho: otimizarCarrinho(origem) };
+  }
+
+  return { siteDasLojas: () => !!siteDasLojas, FRASE_SEM_SITE, entregasNosApps, amazonPrecos: semSite(amazonPrecos, () => null), tocarEscolha, amazonDaFoto: amazonDaFotoApps, amazonBarato: semSite(amazonBarato, () => FRASE_SEM_SITE), amazonCarrinho: semSite(amazonCarrinho, () => FRASE_SEM_SITE), carrinho, carrinhosUnidos, itensACaminho, sincronizarRastreios, unificarEntregas, preverConsumo, economia, buscar, buscarAoVivo: buscarAoVivoApps, verificarRevisao: semSite(verificarRevisao), inspecionarCarrinho: semSite(inspecionarCarrinho), planejarSincronizacao: semSite(planejarSincronizacao), sincronizarCarrinho: semSite(sincronizarCarrinho), reconciliarCarrinhoExterno: semSite(reconciliarCarrinhoExterno), planejarEdicaoExterna: semSite(planejarEdicaoExterna), executarEdicaoExterna: semSite(executarEdicaoExterna), prepararCheckoutConferido: semSite(prepararCheckoutConferido), consultarCondicoesExternas: semSite(consultarCondicoesExternas), consultarCuponsExternos: semSite(consultarCuponsExternos), planejarCupom: semSite(planejarCupom), executarCupom: semSite(executarCupom), compararCestaExterna: semSite(compararCestaExterna), resumoPosCompra, avisarEntregas, registrarHistoricoMonitorado, otimizarCarrinho, mercadoLivre, conferirOferta, conferirOfertaAoVivo: semSite(conferirOfertaAoVivo), cotarFrete, consultarPedidoNaLoja, acompanharPedidosNaLoja: semSite(acompanharPedidosNaLoja, () => []), reconciliar, acao, comando, comandoAoVivo: comandoAoVivoApps, capacidades, sugerirPedidos, verificarSessao: semSite(verificarSessao, (loja) => ({ loja, estado: 'desligado', texto: FRASE_SEM_SITE })), rotinaSessoes: semSite(rotinaSessoes, () => []) };
 }
 
 module.exports = { criarCompras, interpretarBuscaAoVivo, lojasDoPedido, interpretarAmazon, itensDoPedido, unificarMedidas };
