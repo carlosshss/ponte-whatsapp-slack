@@ -98,14 +98,31 @@ const NAO_PRODUTO = new RegExp([
   // pessoas: "busca minha mãe", "busca as crianças na escola"
   '\\b(?:minhas? (?:mae|filhas?|esposa|mulher|namorada|avo|irmas?|tias?|amigas?)|meus? (?:pai|filhos?|marido|namorado|avo|irmaos?|tios?|amigos?)|(?:as|os) (?:criancas|meninos|meninas|guris|gurias))\\b',
   '^(?:criancas|filhos?|filhas?|mae|pai|vo|vovo)\\b',
-  // documentos, pedidos e entregas: "acha a nota do mercado", "procura o comprovante", "procura o rastreio"
-  '\\b(?:notas?(?: fiscal| fiscais)?|cupom fiscal|comprovantes?|recibos?|documentos?|rastreios?|encomendas?|pedidos?|entregas?|receitas?)\\b',
   // coisas dele e lugares: "acha meu celular", "busca o Pedro no aeroporto"
   '\\b(?:meus? (?:celular|carro|oculos|documentos?|cartoes?)|minhas? (?:chaves?|carteira|bolsa|mochila))\\b',
   '\\b(?:na|no) (?:escola|aeroporto|oficina|trabalho|rodoviaria|faculdade|creche|medico|hospital|academia|igreja|clinica)\\b',
+].join('|'));
+/**
+ * Documentos e serviços só barram quando vêm primeiro: "acha a nota do mercado", "o conserto da
+ * geladeira", "a passagem pra SP" não são produto; "bloco de notas", "tênis de corrida", "escova de
+ * dente de viagem" e "livro de receitas" são, porque há uma palavra de produto antes.
+ */
+const SO_NO_COMECO = new RegExp([
+  // documentos, pedidos e entregas: "acha a nota do mercado", "procura o comprovante", "procura o rastreio"
+  '\\b(?:notas?(?: fiscal| fiscais)?|cupom fiscal|comprovantes?|recibos?|documentos?|rastreios?|encomendas?|pedidos?|entregas?|receitas?)\\b',
   // serviços não são produto de loja: "quanto custa o conserto", "quanto sai a passagem", "quanto custa o frete"
   '\\b(?:conserto|consertar|frete|fretes|passage(?:m|ns)|consultas?|corridas?|servicos?|mao de obra|instalacao|reforma|viage(?:m|ns)|uber|taxi|hotel|pousada|mensalidade|matricula)\\b',
-].join('|'));
+].join('|'), 'g');
+/** Artigos, ligações e possessivos: não contam como palavra de produto antes do serviço. */
+const LIGACAO = new Set(['o', 'a', 'os', 'as', 'um', 'uma', 'uns', 'umas', 'de', 'do', 'da', 'dos', 'das', 'pra', 'pro', 'para', 'por', 'pelo', 'pela', 'com', 'e', 'em', 'no', 'na',
+  'meu', 'minha', 'meus', 'minhas', 'seu', 'sua', 'esse', 'essa', 'este', 'esta', 'aquele', 'aquela', 'ultimo', 'ultima', 'proximo', 'proxima', 'segunda', 'via']);
+function servicoNoComeco(t) {
+  for (const m of t.matchAll(SO_NO_COMECO)) {
+    const antes = t.slice(0, m.index).split(/[^a-z0-9]+/).filter((w) => w && !LIGACAO.has(w));
+    if (!antes.length) return true;
+  }
+  return false;
+}
 // ---------- pedido de preço em frase natural ----------
 // Compara sem maiúscula nem acento, mas devolve o termo com a grafia do dono. Os dois textos andam
 // por letra ([...texto], casa-produtos.letrasComparaveis): com emoji as posições continuam batendo.
@@ -142,6 +159,8 @@ const PEDIDOS = [
   // "quanto está", "quanto tá", "quanto custa", "quanto sai", "quanto tá custando"
   /^quanto\s+(?:(?:esta|ta)(?:\s+custando)?|custa|custam|sai|saem|anda)\s+/,
   /^qual\s+(?:e\s+)?(?:o\s+)?preco\s+(?:d[eoa]s?)\s+/,
+  // "preço da escova de dente", "o preço do arroz"
+  /^(?:o\s+)?preco\s+(?:d[eoa]s?)\s+/,
   /^(?:ve|veja|ver|olha|olhe)(?:\s+(?:pra|para)\s+mim)?\s+(?:o\s+|qual\s+(?:e\s+)?o\s+)?preco\s+(?:d[eoa]s?)\s+/,
   /^onde\s+(?:esta|ta|tem)\s+(?:mais\s+barat[oa]s?|mais\s+em\s+conta)\s+/,
 ];
@@ -200,7 +219,7 @@ function pedidoDePreco(frase, { conhecidos = [] } = {}) {
 
 function pareceProduto(termo) {
   const t = String(termo || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/^(?:o|a|os|as|um|uma|pelo|pela|por)\s+/, '').trim();
-  return t.length >= 2 && t.split(/\s+/).length <= 8 && !NAO_PRODUTO.test(t);
+  return t.length >= 2 && t.split(/\s+/).length <= 8 && !NAO_PRODUTO.test(t) && !servicoNoComeco(t);
 }
 
 function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos = () => null, listar = () => [], interesses = () => [], compras = () => [], avisar = async () => false, tetoDoDia = () => 3, aoLerItem = () => {}, links = null, log = () => {}, agora = Date.now }) {

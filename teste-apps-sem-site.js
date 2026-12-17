@@ -276,4 +276,20 @@ test('vigia de link: página de loja não é lida; o link vai para o painel', as
   assert.deepEqual(lidas, []);
 });
 
-module.exports = { appsFalsos, LEITE, navegadorProibido };
+// As 17 recusas do item 3 (d4dc908): continuam sem ir para os apps.
+const RECUSAS_ITEM3 = ['busca a Maria', 'busca as crianças na escola', 'busca o Pedro no aeroporto', 'busca minha mãe', 'procura o Carlos',
+  'acha meu celular', 'acha a nota do mercado', 'acha o documento do carro', 'procura o comprovante', 'procura a nota fiscal',
+  'procura o rastreio', 'busca a encomenda', 'procura a receita de bolo', 'pesquisa remédio pra dor de cabeça',
+  'quanto custa o conserto da geladeira', 'quanto sai a passagem pra SP', 'quanto custa o frete'];
+
+test('palavra de serviço ou documento só barra quando não há palavra de produto antes', () => {
+  const { pedidoDePreco } = require('./apps-casa');
+  assert.equal(RECUSAS_ITEM3.length, 17);
+  const viram = { 'quanto custa tênis de corrida': 'tênis de corrida', 'preço da escova de dente de viagem': 'escova de dente de viagem',
+    'procura livro de receitas mais barato': 'livro de receitas', 'quanto custa bloco de notas': 'bloco de notas', 'quanto custa kit viagem': 'kit viagem' };
+  for (const [frase, termo] of Object.entries(viram)) assert.equal(pedidoDePreco(frase), termo, frase);
+  for (const frase of [...RECUSAS_ITEM3, 'quanto custa a corrida até o centro', 'quanto sai a passagem pra SP', 'quanto custa a consulta', 'acha meu pedido',
+    'busca as crianças na escola', 'procura minha mãe no aeroporto']) assert.equal(pedidoDePreco(frase), null, frase);
+});
+
+module.exports = { appsFalsos, LEITE, navegadorProibido, RECUSAS_ITEM3 };
