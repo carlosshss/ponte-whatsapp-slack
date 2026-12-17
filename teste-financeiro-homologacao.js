@@ -474,3 +474,49 @@ test('FIN10: interface neutraliza acusações, mostra disponível/negativo e pre
   assert.match(css, /\.negativo/);
   assert.match(app, /resultado previsto/i);
 });
+
+test('FIN11: snapshot e frescor das fontes são explícitos e faltas viram null', () => {
+  const agora = Date.now(), velho = agora - 3 * 3600000;
+  const estado = {
+    contas: { lanc: [] },
+    banco: {
+      saldos: { em: velho, contas: [{ id: 'a', nome: 'A', valor: 1000 }], total: 1000, guardado: [], totalGuardado: 0 },
+      leituras: { saldo: { validaEm: velho, tentativaEm: agora - 60000, motivo: 'Pluggy fora' }, faturas: { tentativaEm: agora - 120000, motivo: 'faturas fora' } },
+    },
+  };
+  const c = criarContas({ estado, salvarEstado() {} });
+  const v = c.livre();
+  assert.equal(v.leituras.saldo.estado, 'desatualizado');
+  assert.equal(v.leituras.saldo.tentativaEm, agora - 60000);
+  assert.equal(v.leituras.faturas.estado, 'erro');
+  assert.equal(v.snapshot.asOf.saldo, velho);
+  assert.equal(typeof v.snapshot.id, 'string');
+  assert.equal(v.snapshot.estado.saldo, 'desatualizado');
+  assert.equal(v.conta, 1000, 'a última leitura boa é preservada em vez de estimar por compras');
+  const FA = require('./financeiro-assistente');
+  const s = FA.situacaoFinanceira({ contas: c, agora });
+  assert.equal(s.disponivel.emConta, 1000);
+  assert.equal(s.metricas.saldo_conta_corrente.fonte, 'contas.livre().conta');
+  assert.equal(FA.textoCurto(s).includes('Disponível agora'), true);
+  assert.equal(FA.textoCurto(s).includes('Riscos:'), true);
+});
+
+test('FIN11: saldo ausente/parcial não vira zero em métrica nem no texto', () => {
+  const estado = { contas: { lanc: [] }, banco: { saldos: { em: 1, contas: [{ id: 'a', nome: 'A', valor: null }], total: null, guardado: [], totalGuardado: 0 } } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  const v = c.livre();
+  assert.equal(v.conta, null);
+  assert.equal(v.disponivelAgora, null);
+  assert.equal(v.livre, null);
+  assert.equal(v.metricas.saldo_conta_corrente.valor, null);
+  assert.equal(v.metricas.saldo_conta_corrente.status, 'indisponivel');
+  assert.equal(c.projecao(), null, 'sem saldo não inventa projeção');
+  const FA = require('./financeiro-assistente');
+  const s = FA.situacaoFinanceira({ contas: c });
+  assert.equal(s.disponivel.emConta, null);
+  assert.equal(s.livre.valor, null);
+  assert.equal(s.metricas.saldo_livre.status, 'indisponivel');
+  assert.match(FA.textoCurto(s), /Não consigo dizer quanto sobra/);
+  assert.ok(s.alertas.some((a) => /leitura parcial/.test(a)));
+  assert.match(c.comando('livre'), /leitura parcial/i);
+});

@@ -389,11 +389,12 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   /** Última leitura válida, última tentativa e motivo de uma fonte do banco — saldo e faturas envelhecem separados. */
   function leituraBanco(qual, em) {
     const L = (estado.banco && estado.banco.leituras) || {}, x = L[qual] || {}, validaEm = Number(em) || Number(x.validaEm) || null;
+    const tentativaEm = Number(x.tentativaEm) || validaEm, motivo = x.motivo ? String(x.motivo).replace(/\s+/g, ' ').slice(0, 120) : null;
+    const estadoLeitura = validaEm ? (motivo && tentativaEm > validaEm ? 'desatualizado' : 'atual') : (motivo ? 'erro' : 'nunca_lido');
     return {
-      validaEm,
-      tentativaEm: Number(x.tentativaEm) || validaEm,
-      motivo: x.motivo ? String(x.motivo).replace(/\s+/g, ' ').slice(0, 120) : null,
+      validaEm, tentativaEm, motivo,
       idadeMs: validaEm ? Math.max(0, Date.now() - validaEm) : null,
+      estado: estadoLeitura, status: estadoLeitura, ultimaTentativaEm: tentativaEm || null,
     };
   }
   const leiturasDoBanco = () => ({
@@ -433,10 +434,12 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
         ? cent((Number(k.total) || 0) + (Number(k.totalParcelas) || 0))
         : cent(cartoesLista.reduce((a, c) => a + dueCard(c), 0));
     const brutos = cent(abertas + casa + cartoesDue);
-    const contasLista = (Array.isArray(s.contas) ? s.contas : []).map((c) => ({ id: c.id || null, nome: String(c.nome || c.name || 'Conta'), valor: Number.isFinite(Number(c.valor)) ? cent(Number(c.valor)) : null }));
+    const contasLista = (Array.isArray(s.contas) ? s.contas : []).map((c) => ({ id: c.id || null, nome: String(c.nome || c.name || 'Conta'), valor: c && c.valor !== null && c.valor !== undefined && c.valor !== '' && Number.isFinite(Number(c.valor)) ? cent(Number(c.valor)) : null }));
     const totalInformado = s.total == null ? null : Number(s.total);
-    const conta = totalInformado !== null && Number.isFinite(totalInformado) ? cent(totalInformado) : cent(contasLista.reduce((a, c) => a + (c.valor || 0), 0));
-    const saldoParcial = contasLista.some((c) => c.valor === null) || totalInformado === null;
+    const contaInformada = totalInformado !== null && Number.isFinite(totalInformado);
+    const contasConhecidas = contasLista.filter((c) => c.valor !== null);
+    const conta = contaInformada ? cent(totalInformado) : contasConhecidas.length ? cent(contasConhecidas.reduce((a, c) => a + c.valor, 0)) : null;
+    const saldoParcial = contasLista.some((c) => c.valor === null) || (totalInformado === null && !contasConhecidas.length);
     const reservasLista = (Array.isArray(s.guardado) ? s.guardado : []).map((g) => ({ id: g.id == null ? null : String(g.id), nome: String(g.nome || 'Reserva'), valor: cent(Number(g.valor) || 0), bloqueado: !!(g.bloqueado || g.indisponivel || g.disponivel === false || /bloque|indispon/i.test(String(g.estado || g.status || ''))), ignorado: !!(g.ignorado || g.ignorar || /ignor/i.test(String(g.estado || g.status || ''))), cartaoId: g.cartaoId == null ? null : String(g.cartaoId) }));
     // Vínculo de garantia só por identificador estável, nunca por prefixo de nome.
     const cartaoIdsDoVinculo = (c) => [c.id, c.accountId, c.contaId, c.cartaoId].filter((x) => x != null).map(String);
@@ -456,15 +459,16 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
         restanteFatura: cent(Math.max(0, fatura - g.valor)),
       };
     });
-    const guardado = cent(reservasLista.reduce((a, g) => a + (g.ignorado ? 0 : g.valor), 0));
+    const guardadoInformado = s.totalGuardado == null ? null : Number(s.totalGuardado);
+    const guardado = Number.isFinite(guardadoInformado) ? cent(guardadoInformado) : cent(reservasLista.reduce((a, g) => a + (g.ignorado ? 0 : g.valor), 0));
     const reservasIgnoradas = cent(reservasLista.filter((g) => g.ignorado).reduce((a, g) => a + g.valor, 0));
     const reservasBloqueadas = cent(reservasLista.filter((g) => !g.ignorado && g.bloqueado).reduce((a, g) => a + g.valor, 0));
     const guardadoLivre = cent(garantidos.filter((g) => !g.bloqueado && !g.ignorado).reduce((a, g) => a + (g.fatura > 0 ? Math.max(0, g.valor - g.fatura) : g.valor), 0));
     const cobertas = cent(garantidos.reduce((a, g) => a + g.cobertura, 0));
-    const disponivel = cent(conta + guardado);
-    const margem = cent(conta - brutos); // E: não toca reservas
-    const margemComGarantia = cent(conta - (brutos - cobertas));
-    const compromissoLiquidoEmConta = cent(brutos - cobertas);
+    const disponivel = conta === null ? null : cent(conta + guardado);
+    const margem = conta === null ? null : cent(conta - brutos); // E: não toca reservas
+    const margemComGarantia = conta === null ? null : cent(conta - (brutos - cobertas));
+    const compromissoLiquidoEmConta = conta === null ? null : cent(brutos - cobertas);
     const aReceber = cent((p.aReceber || []).reduce((a, x) => a + (Number(x.valor) || 0), 0));
     const antigas = antigasEmAberto(p.mes);
     const vencidasMes = contasConsideradas.filter((x) => String(x.data || '') < diaISO(new Date()));
@@ -475,17 +479,18 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       abertas: cent(abertas + casa), cartoes: cartoesDue, compromissosBrutos: brutos,
       cobertosPorGarantia: cobertas, compromissoLiquidoEmConta,
       livre: margem, margemAposCompromissos: margem, margemComGarantia, disponivelAgora: conta,
-      principal: { rotulo: 'Disponível agora', valor: conta, definicao: 'saldo em conta corrente, sem reservas, limite ou cartão' },
+      principal: { rotulo: 'Disponível agora', valor: conta, definicao: 'saldo em conta corrente, sem reservas, limite ou cartão', status: conta === null ? 'indisponivel' : saldoParcial ? 'parcial' : 'ok' },
       metricas: {
-        saldo_conta_corrente: { valor: conta, status: saldoParcial ? 'parcial' : 'ok' },
+        saldo_conta_corrente: { valor: conta, status: conta === null ? 'indisponivel' : saldoParcial ? 'parcial' : 'ok' },
         reservas: { valor: guardado, status: 'ok' },
         reservas_livres: { valor: guardadoLivre, status: 'ok' },
-        patrimonio_caixa_reservas: { valor: disponivel, status: saldoParcial ? 'parcial' : 'ok' },
+        patrimonio_caixa_reservas: { valor: disponivel, status: disponivel === null ? 'indisponivel' : saldoParcial ? 'parcial' : 'ok' },
         compromissos_brutos: { valor: brutos, status: 'ok' },
         cobertos_por_garantia: { valor: cobertas, status: 'ok' },
-        margem_apos_compromissos: { valor: margem, status: saldoParcial ? 'parcial' : 'ok' },
-        margem_com_garantia: { valor: margemComGarantia, status: saldoParcial ? 'parcial' : 'ok' },
+        margem_apos_compromissos: { valor: margem, status: margem === null ? 'indisponivel' : saldoParcial ? 'parcial' : 'ok' },
+        margem_com_garantia: { valor: margemComGarantia, status: margemComGarantia === null ? 'indisponivel' : saldoParcial ? 'parcial' : 'ok' },
       },
+      snapshot: { id: [s.em || 'sem-saldo', conta, guardado, k ? k.em || 'sem-faturas' : 'sem-cartoes'].join('|'), asOf: { saldo: s.em || null, faturas: k ? k.em || null : null }, estado: { saldo: leiturasDoBanco().saldo.estado, faturas: leiturasDoBanco().faturas.estado }, versao: 1 },
       // A lista nasce dos mesmos registros usados nesta execução do cálculo.
       detalheCompromissos: (() => {
         const itens = contasConsideradas.map((x) => ({ tipo: 'conta', nome: x.nome, valor: x.valor, vence: x.data, origem: x.origem, n: x.n }));
@@ -526,7 +531,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
    * As faturas são as abertas agora, então mudam a cada leitura do banco. noRitmo = se ele seguir gastando no cartão como neste ciclo.
    */
   function projecao(hoje = new Date()) {
-    const HSP = require('./hora-sp'), h = HSP.dia(hoje), p = doPainel(hoje), v = livre(p), k = p.cartoes, mes = p.mes, pm = p.proximo.mes; if (!v) return null;
+    const HSP = require('./hora-sp'), h = HSP.dia(hoje), p = doPainel(hoje), v = livre(p), k = p.cartoes, mes = p.mes, pm = p.proximo.mes; if (!v || v.conta === null) return null;
     const { somaMeses } = require('./cartoes'), soma = (l) => cent(l.reduce((s, x) => s + (Number(x.valor) || 0), 0)), curto = (x) => ({ n: x.n, nome: x.nome, valor: x.valor, data: x.data, origem: origemDe(x), recorrencia: regraDe(x) }), ord = (a, b) => String(a.data).localeCompare(String(b.data));
     const doProx = doMes(pm).filter((x) => !x.pago).sort(ord), entra = doProx.filter((x) => x.tipo === 'entrada').map(curto), contas = doProx.filter((x) => x.tipo === 'despesa').map(curto);
     const faltaMes = (p.aPagar || []).filter((x) => String(x.data).slice(0, 7) === mes).map((x) => ({ nome: x.nome, valor: x.valor, data: x.data, vence: x.data, origem: 'compromisso' }));
@@ -621,10 +626,10 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   }
   function textoLivre() {
     const v = livre(); if (!v) return '🏦 Ainda não li o saldo do banco. Tente em alguns minutos.' + avisoSemSaldo();
-    const l = v.leituras;
+    const l = v.leituras, din = (n) => n === null || n === undefined ? 'não disponível (leitura parcial)' : brl(n);
     const reservas = v.guardados.map((g) => `\nReserva ${g.nome}${g.estadoReserva !== 'livre' ? ` (${g.estadoReserva})` : ''}${g.fatura ? `, fatura vinculada ${brl(g.fatura)}` : ''}: ${brl(g.valor)}`).join('');
-    const garantia = v.cobertosPorGarantia ? `\nGarantia vinculada por ID cobre ${brl(v.cobertosPorGarantia)}: margem alternativa ${brl(v.margemComGarantia)} (explicativa, sem assumir resgate).` : '';
-    return `💵 *Disponível agora: ${brl(v.disponivelAgora)}*\nEm conta corrente (saldo ${lidoEm(l.saldo)}): ${brl(v.conta)}\nCompromissos deste mês: -${brl(v.compromissosBrutos)} (contas ${brl(v.abertas)}, cartões ${brl(v.cartoes)}; faturas ${lidoEm(l.faturas, true)})\nMargem após compromissos, sem tocar nas reservas: ${brl(v.margemAposCompromissos)}${v.status === 'parcial' ? '\n⚠️ Leitura parcial: há saldo de conta não informado.' : ''}${v.guardado ? `\nReservas (separadas, não são saldo livre): ${brl(v.guardado)}${reservas}` : ''}${garantia}${v.composicao.previsao.aReceber ? `\nA receber (previsão, não entra no disponível): ${brl(v.composicao.previsao.aReceber)}` : ''}${v.antigas.qtd ? `\nContas de meses anteriores em aberto: ${brl(v.antigas.total)} (${v.antigas.qtd}) — não entram no disponível.` : ''}${leituraFalhou('do saldo', l.saldo)}${leituraFalhou('das faturas', l.faturas)}`;
+    const garantia = v.cobertosPorGarantia ? `\nGarantia vinculada por ID cobre ${brl(v.cobertosPorGarantia)}: margem alternativa ${din(v.margemComGarantia)} (explicativa, sem assumir resgate).` : '';
+    return `💵 *Disponível agora: ${din(v.disponivelAgora)}*\nEm conta corrente (saldo ${lidoEm(l.saldo)}): ${din(v.conta)}\nCompromissos deste mês: -${brl(v.compromissosBrutos)} (contas ${brl(v.abertas)}, cartões ${brl(v.cartoes)}; faturas ${lidoEm(l.faturas, true)})\nMargem após compromissos, sem tocar nas reservas: ${din(v.margemAposCompromissos)}${v.status === 'parcial' ? '\n⚠️ Leitura parcial: há saldo de conta não informado.' : ''}${v.guardado ? `\nReservas (separadas, não são saldo livre): ${brl(v.guardado)}${reservas}` : ''}${garantia}${v.composicao.previsao.aReceber ? `\nA receber (previsão, não entra no disponível): ${brl(v.composicao.previsao.aReceber)}` : ''}${v.antigas.qtd ? `\nContas de meses anteriores em aberto: ${brl(v.antigas.total)} (${v.antigas.qtd}) — não entram no disponível.` : ''}${leituraFalhou('do saldo', l.saldo)}${leituraFalhou('das faturas', l.faturas)}`;
   }
 
   /**

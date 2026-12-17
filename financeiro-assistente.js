@@ -89,22 +89,23 @@ function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
 
   const leituras = (v && v.leituras) || null;
   const atualizacao = leituras ? {
-    saldo: leituras.saldo.validaEm ? { lidoEm: quando(leituras.saldo.validaEm), ha: idade(leituras.saldo.validaEm, agora), em: leituras.saldo.validaEm } : { status: 'sem leitura' },
-    faturas: leituras.faturas.validaEm ? { em: leituras.faturas.validaEm, lidoEm: quando(leituras.faturas.validaEm), ha: idade(leituras.faturas.validaEm, agora) } : { status: 'sem leitura' },
+    saldo: leituras.saldo.validaEm ? { lidoEm: quando(leituras.saldo.validaEm), ha: idade(leituras.saldo.validaEm, agora), em: leituras.saldo.validaEm, estado: leituras.saldo.estado || 'atual', tentativaEm: leituras.saldo.tentativaEm || null, motivo: leituras.saldo.motivo || null } : { status: 'sem leitura', estado: leituras.saldo.estado || (leituras.saldo.motivo ? 'erro' : 'nunca_lido'), tentativaEm: leituras.saldo.tentativaEm || null, motivo: leituras.saldo.motivo || null },
+    faturas: leituras.faturas.validaEm ? { em: leituras.faturas.validaEm, lidoEm: quando(leituras.faturas.validaEm), ha: idade(leituras.faturas.validaEm, agora), estado: leituras.faturas.estado || 'atual', tentativaEm: leituras.faturas.tentativaEm || null, motivo: leituras.faturas.motivo || null } : { status: 'sem leitura', estado: leituras.faturas.estado || (leituras.faturas.motivo ? 'erro' : 'nunca_lido'), tentativaEm: leituras.faturas.tentativaEm || null, motivo: leituras.faturas.motivo || null },
     falhas: [leituras.saldo.motivo && `saldo: ${leituras.saldo.motivo}`, leituras.faturas.motivo && `faturas: ${leituras.faturas.motivo}`].filter(Boolean),
+    snapshot: v.snapshot || null,
   } : null;
 
   // ---- dinheiro que existe hoje (lido do banco)
   const disponivel = v ? {
-    status: v.status === 'parcial' ? 'parcial' : 'ok',
-    emConta: v.conta,
+    status: v.status === 'parcial' || v.conta === null ? 'parcial' : 'ok',
+    emConta: v.conta === null ? null : v.conta,
     disponivelAgora: v.disponivelAgora == null ? v.conta : v.disponivelAgora,
     porConta: v.contas.map((c) => ({ conta: c.nome, valor: c.valor })),
     reservas: v.guardado,
     reservasLivres: v.reservasLivres == null ? v.composicao.saldo.guardadoLivre : v.reservasLivres,
     reservasBloqueadas: v.reservasBloqueadas || 0,
-    patrimonio: v.patrimonio == null ? v.composicao.saldo.total : v.patrimonio,
-    total: v.composicao.saldo.total,
+    patrimonio: v.patrimonio == null ? null : v.patrimonio,
+    total: v.patrimonio == null ? null : v.composicao.saldo.total,
   } : { status: 'indisponivel', motivo: 'saldo do banco ainda não lido' + (atualizacao && atualizacao.falhas.length ? ` (${atualizacao.falhas.join('; ')})` : '') };
 
   // ---- compromissos já conhecidos deste mês (contas em aberto + faturas + parcelas do ciclo)
@@ -123,13 +124,14 @@ function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
 
   // ---- o que sobra em conta depois dos compromissos, sem tocar nas reservas
   const livre = v ? {
-    status: v.status === 'parcial' ? 'parcial' : 'ok',
-    valor: v.livre,
+    status: v.livre == null ? 'indisponivel' : v.status === 'parcial' ? 'parcial' : 'ok',
+    valor: v.livre == null ? null : v.livre,
     disponivelAgora: v.disponivelAgora == null ? v.conta : v.disponivelAgora,
     reservasSeparadas: v.guardado,
-    margemSemReservas: v.livre,
+    margemSemReservas: v.livre == null ? null : v.livre,
     margemComGarantia: v.margemComGarantia == null ? v.livre : v.margemComGarantia,
     regra: 'saldo em conta corrente − compromissos brutos do mês (contas + casa + cartões); reservas ficam separadas e garantia confirmada é explicada à parte; o que ainda vai entrar NÃO conta',
+    ...(v.livre == null ? { motivo: 'saldo em conta corrente indisponível/parcial' } : {}),
   } : { status: 'indisponivel', motivo: disponivel.motivo };
 
   const previsoes = {
@@ -149,6 +151,7 @@ function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
   if (atualizacao && atualizacao.falhas.length) alertas.push('última leitura falhou — ' + atualizacao.falhas.join('; '));
 
   if (!v) alertas.push('sem saldo do banco verificado: lançamentos do controle (entradas/despesas) NÃO substituem o saldo em conta');
+  else if (v.conta === null) alertas.push('leitura parcial: saldo em conta corrente ausente; não use zero como saldo');
   const saida = { ...base, status: v ? 'ok' : 'parcial', atualizacao, disponivel, compromissos, livre, faturas, atrasadas, previsoes, mes: v ? mes : { ...mes, nota: mes.nota + '; sem saldo lido, não use estes números como saldo' }, alertas };
   saida.metricas = metricas(saida, { painel: p, livreDoPainel: v });
   return saida;
@@ -181,8 +184,10 @@ const DEFINICOES = {
 };
 function metricas(s, { painel = null, livreDoPainel = null } = {}) {
   const snap = s.atualizacao && s.atualizacao.saldo && s.atualizacao.saldo.em ? s.atualizacao.saldo.em : null;
-  const ok = (valor, fonte) => ({ status: 'ok', valor: reais(centavos(valor)), fonte, snapshot: snap });
-  const fora = (motivo) => ({ status: 'indisponivel', valor: null, motivo });
+  const ok = (valor, fonte) => valor === null || valor === undefined || !Number.isFinite(Number(valor))
+    ? { status: 'indisponivel', valor: null, motivo: 'valor sem fonte confiável', fonte, snapshot: snap }
+    : { status: 'ok', valor: reais(centavos(valor)), fonte, snapshot: snap, estadoFonte: 'real' };
+  const fora = (motivo) => ({ status: 'indisponivel', valor: null, motivo, snapshot: null });
   const v = livreDoPainel, k = Array.isArray(painel?.cartoes?.lista) && painel.cartoes.lista.length ? painel.cartoes : null;
   const semSaldo = 'saldo do banco não lido' + (s.disponivel && s.disponivel.motivo ? ` (${s.disponivel.motivo})` : '');
   const somaFat = (estados) => reais((s.faturas || []).filter((f) => estados.includes(f.estado)).reduce((a, f) => a + centavos(f.valor) + (f.estado === 'aberta' ? centavos(f.parcelasNoCiclo || 0) : 0), 0));
@@ -259,9 +264,13 @@ function projecaoDoPeriodo({ contas, periodo, agora = Date.now(), maxMeses = 24 
 
 /** Linha curta e determinística para perguntas diretas ("quanto tenho livre?"). */
 function textoCurto(s) {
-  if (!s || !s.livre || (s.livre.status !== 'ok' && s.livre.status !== 'parcial') || !s.disponivel || !s.compromissos) return `Não consigo dizer quanto sobra agora: ${(s && ((s.livre && s.livre.motivo) || s.motivo)) || 'sem dados do banco'}.`;
+  if (!s || !s.livre || s.livre.status === 'indisponivel' || s.livre.valor == null || !s.disponivel || s.disponivel.emConta == null || !s.compromissos) return `Não consigo dizer quanto sobra agora: ${(s && ((s.livre && s.livre.motivo) || s.motivo)) || 'sem dados do banco'}.`;
   const at = s.atualizacao && s.atualizacao.saldo.lidoEm ? ` (saldo lido em ${s.atualizacao.saldo.lidoEm})` : '';
-  return `Sobram *${brl(s.livre.valor)}* em conta após os compromissos deste mês, sem tocar nas reservas${at}. Disponível agora: ${brl(s.disponivel.emConta)}; reservas: ${brl(s.disponivel.reservas || 0)}; compromissos: ${brl(s.compromissos.total)}.`;
+  const riscos = [];
+  if (s.livre.valor < 0) riscos.push('a margem está negativa');
+  if (s.livre.status === 'parcial' || s.disponivel.status === 'parcial') riscos.push('leitura parcial');
+  if ((s.atualizacao && s.atualizacao.falhas || []).length) riscos.push('a última leitura falhou');
+  return `Disponível agora: *${brl(s.disponivel.emConta)}* em conta corrente${at}. Sobram *${brl(s.livre.valor)}* em conta após os compromissos do mês, sem tocar nas reservas; compromissos: ${brl(s.compromissos.total)}${s.compromissos.cobertosPorGarantia ? `; garantia vinculada: ${brl(s.compromissos.cobertosPorGarantia)}` : ''}; reservas separadas: ${brl(s.disponivel.reservas || 0)}.${riscos.length ? ' Riscos: ' + riscos.join(', ') + '.' : ''}`;
 }
 
 module.exports = { situacaoFinanceira, projecaoDoPeriodo, metricas, DEFINICOES, indisponivel, estadosDasFaturas, textoCurto, hojeSP, quando, brl };
