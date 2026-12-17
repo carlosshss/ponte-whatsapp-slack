@@ -28,7 +28,7 @@ const SIS_NOTA = `Você lê notas fiscais e cupons de compras (supermercado, pet
 {"loja":"nome","data":"dd/mm/aaaa ou null","total":0,"itens":[{"nome":"nome legível do produto","qtd":1,"un":"un|kg|g|L|ml","preco_total":0,"categoria":"mercado|gatos|carro|construção|saúde|combustível|casa e contas|outros","pacote_qtd":0,"pacote_un":"kg|g|L|ml|un"}]}
 "preco_total" é o valor pago pelo item (quantidade x preço). "categoria": mercado = alimentos, bebidas, limpeza e higiene; gatos = ração, areia e produtos de pet; carro = peças, óleo, pneus; construção = material de obra. "pacote_qtd"/"pacote_un" = o tamanho da embalagem se estiver no nome (ex.: ÓLEO SOYA 900ML → 900 e ml); senão 0. Não invente itens nem valores: o que não for legível, omita. "total" é o valor total da nota.`;
 
-function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async () => false, adicionarGasto = () => {}, aoComprar = () => {}, log = () => {}, opcaoChat = () => false, consultarPagina = buscarPagina, buscarNosApps = null }) {
+function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async () => false, adicionarGasto = () => {}, aoComprar = () => {}, log = () => {}, opcaoChat = () => false, consultarPagina = buscarPagina, buscarNosApps = null, links = null }) {
   const M = (estado.mercadoProd = estado.mercadoProd || {});
   M.itens = M.itens || []; M.seq = M.seq || 0; M.compras = M.compras || []; M.notas = M.notas || [];
   M.fotosPend = M.fotosPend || []; M.fotoSeq = M.fotoSeq || 0; M.fotosRespondidas = M.fotosRespondidas || [];
@@ -48,6 +48,7 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
   };
   const textoCurto = (linhas) => [...linhas.map((linha) => linha.replace(/\s*[\r\n]+\s*/g, ' ').trim()), 'Detalhes completos no painel.'].join('\n');
   const ofertaCurta = (o) => o.lojaApp && !o.link ? `${o.loja}${o.similar ? ' (similar)' : ''}: ${brl(o.preco_unit)}/${o.unidade}, no app (${String(o.titulo || '').slice(0, 60)})`
+    : o.lojaApp ? `${o.loja}${o.similar ? ' (similar)' : ''}: *${brl(o.preco_unit)}/${o.unidade}* (${String(o.titulo || '').slice(0, 60)})\n${require('./links-compra').ROTULO_TIPO[o.tipoLink] || 'link da busca na loja'}: ${o.link}`
     : `${o.loja}${o.similar ? ' (similar)' : ''}: *${brl(o.preco_unit)}/${o.unidade}* — ${o.link}`;
 
   const paraBase = (qtd, un) => {
@@ -83,10 +84,12 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
     const q = m?.base === 'g' && ref.un === 'kg' || m?.base === 'ml' && ref.un === 'L' ? m.qtd / 1000
       : ref.un === 'un' ? (m?.pacote || 1) : 0;
     item.ultimoCheck = Date.now();
+    // o app não mostra a URL: o link é o do produto, se o app deu um, senão a busca da loja com o título exato
+    const l = p ? require('./links-compra').linkDoProduto(p.loja, p) : null;
     item.ofertas = p && q > 0 ? [{
       loja: require('./marketplaces/apps-leitores').NOMES[p.loja]?.nome || p.loja,
       titulo: p.produto, preco_total: p.preco, preco_unit: p.preco / q, quantidade_total: q, unidade: ref.un,
-      similar: Math.abs(q - ref.q) > 0.001, lojaApp: p.loja, obs: 'Preço lido no app', link: '', conferido: Date.now(),
+      similar: Math.abs(q - ref.q) > 0.001, lojaApp: p.loja, obs: 'Preço lido no app', link: l?.link || '', tipoLink: l?.tipo || null, conferido: Date.now(),
     }] : [];
     return item.ofertas;
   }
@@ -247,9 +250,12 @@ function criarMercado({ estado, salvarEstado, claude, enviar, perguntar = async 
       const chave = o.link + '|' + Math.round(o.preco_unit * 100);
       if (i.avisado === chave || i.avisado === o.link + o.preco_unit) return;
       const cab = i.alvo > 0 ? 'Atingiu o preço-alvo' : 'Achei mais barato';
+      // o link vai salvo no painel (Casa › Links para comprar); a compra é do dono, no app da loja
+      const salvo = links && o.lojaApp && o.link ? links.salvar({ pedido: i.nome, titulo: o.titulo, loja: o.lojaApp, preco: o.preco_total,
+        unitario: { valor: o.preco_unit, rotulo: o.unidade }, tipo: o.tipoLink, link: o.link, origem: 'leitura automática' }) : null;
       const entrega = await enviar(`🛒 *${cab}* — ${i.nome}
 • ${ofertaCurta(o)}
-Confira o frete no anúncio.`);
+Confira o frete no anúncio.${salvo ? '\n' + require('./links-compra').FRASE_PAINEL : ''}`);
       if (entrega !== false && entrega !== 'mudo') { i.avisado = chave; salvarEstado(); }
     } finally { avisando.delete(i); }
   }

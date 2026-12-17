@@ -463,7 +463,8 @@ test('leitura automática das lojas atualiza o produto acompanhado e confere o p
   assert.equal(item.ofertas[0].preco_total, 15);
   assert.equal(item.busca.erro, '');
   assert.equal(enviados.length, 1);
-  assert.match(enviados[0], /no app/);
+  // pedido do dono (17/12): o aviso leva o link da busca da loja com o título exato
+  assert.match(enviados[0], /link da busca na loja: https:\/\/shopee\.com\.br\/search\?keyword=Caf%C3%A9%20500g/);
   assert.doesNotMatch(enviados[0], /— $/m);
   assert.equal(mercado.receberDosApps('Outro produto', { responderam: 3 }), 0);
 });

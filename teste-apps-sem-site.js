@@ -242,4 +242,23 @@ test('painel web: seção Links para comprar com Abrir, Comprei, Descartar, filt
     'if (!painelCompras?.dados?.siteDasLojas) return null;']) assert.ok(app.includes(t), t);
 });
 
+test('produto acompanhado no preço-alvo: o aviso leva o link salvo; nem Claude nem página da loja são consultados', async () => {
+  const enviados = [], estado = {}, proibidas = [];
+  const links = LC.criarLinksCompra({ estado });
+  const mercado = require('./mercado').criarMercado({ estado, salvarEstado() {}, links,
+    claude: async () => { proibidas.push('claude'); return '{"ofertas":[]}'; },
+    consultarPagina: async (u) => { proibidas.push(u); return ''; },
+    enviar: async (t) => { enviados.push(t); return true; },
+    buscarNosApps: async () => ({ responderam: 3, melhor: { loja: 'amazon', produto: 'Café Pilão 500g', preco: 15, frete: 0 } }) });
+  const item = mercado.acompanhar('Café 500g', { alvo: '20', qtd: 500, un: 'g' });
+  for (let i = 0; i < 100 && !enviados.length; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(item.ofertas[0].link, 'https://www.amazon.com.br/s?k=Caf%C3%A9%20Pil%C3%A3o%20500g');
+  assert.equal(enviados.length, 1);
+  assert.match(enviados[0], /Atingiu o preço-alvo/);
+  assert.match(enviados[0], /link da busca na loja: https:\/\/www\.amazon\.com\.br\/s\?k=/);
+  assert.match(enviados[0], /Salvei no painel, em Casa › Links para comprar\./);
+  assert.deepEqual(estado.linksCompra.map((e) => [e.loja, e.origem, e.preco]), [['amazon', 'leitura automática', 15]]);
+  assert.deepEqual(proibidas, []);
+});
+
 module.exports = { appsFalsos, LEITE, navegadorProibido };
