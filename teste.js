@@ -9162,3 +9162,4 @@ require('./teste-casa-acoes');
 require('./teste-casa-duplicidades');
 require('./teste-casa-ofertas-casos');
 require('./teste-casa-numeros');
+require('./teste-casa-textos');

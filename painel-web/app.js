@@ -1569,7 +1569,7 @@ function precosDaListaDeCompras(itens) {
       el('div', { class: 'linha' }, el('h3', { class: 'nome' }, maiuscula(i.nome)), i.preco ? el('strong', {}, i.precoTexto || reais(i.preco)) : null),
       i.titulo ? el('p', { class: 'suave' }, (i.loja ? i.loja + ' · ' : '') + i.titulo + (i.frete === 0 ? ' · frete grátis' : i.frete > 0 ? ' · frete ' + reais(i.frete) : '')) : null,
       tom[i.tom] ? etiqueta(i.situacao, tom[i.tom]) : el('p', { class: 'suave' }, i.situacao),
-      i.link ? linkExterno(i.link, 'Ver na Amazon', 'bt') : null,
+      i.link ? linkExterno(i.link, 'Ver anúncio', 'bt') : null,
       i.historico.length > 1 ? dobra('preco-lista-' + i.nome, 'Histórico (' + i.historico.length + ')', el('ul', { class: 'casa-fontes' },
         i.historico.map((h) => el('li', {}, diaMes(h.dia) + ' · ' + reais(h.preco))))) : null))));
 }
@@ -2088,7 +2088,7 @@ function painelSincronizacao(p,c){
     r?.texto?vazio(r.texto):null,
     el('label',{},'CEP para conferir destino (opcional)',cep),
     el('div',{class:'botoes'},lojas.filter(id=>c.capacidade.find(l=>l.id===id)?.sincronizacaoHomologada).map(id=>el('button',{type:'button',disabled:ck?.carregando||null,onclick:()=>{if(cep.reportValidity())consultarP3('checkout',id,p.id,cep.value||null);}},'Conferir checkout '+id))),
-    ck?.carregando?vazio('Conferindo checkout…'):null,ck?.erro?vazio(ck.erro):null,ck?.texto?vazio(ck.texto):null,ck?.ok?vazio(ck.destinoConfirmado?'CEP confirmado na leitura.':'Destino não confirmado; confira endereço no site.'):null,
+    ck?.carregando?vazio('Conferindo…'):null,ck?.erro?vazio(ck.erro):null,ck?.texto?vazio(ck.texto):null,ck?.ok?vazio(ck.destinoConfirmado?'CEP confirmado na leitura.':'Destino não confirmado; confira o endereço na loja.'):null,
     ck?.condicoes?vazio('Total exibido: '+reais(ck.condicoes.total/100)):null,
     ck?.pagamentos?lista(Object.entries({pix:'Pix',aVista:'Cartão à vista',parcelado:'Total parcelado'}).filter(([k])=>ck.pagamentos[k]!=null).map(([k,n])=>el('p',{},n+' · '+reais(ck.pagamentos[k]/100)+(k==='parcelado'?' em '+ck.pagamentos.parcelas+' vezes':'')))):null,
     ck?.ok&&ck.link?linkExterno(ck.link,'Abrir loja para pagar manualmente','bt'):null,
@@ -2186,7 +2186,7 @@ function revisoesDeCompra(c, loja, fazer, id) {
   if (id) return secao('revisoes-compra', 'Pedido', atalho('casa/carrinho', 'Voltar ao carrinho'),
     cards.length ? lista(cards) : vazio('Esta revisão saiu do histórico de compras.'));
   return secao('revisoes-compra', 'Revisão e pedidos',
-    el('p', { class: 'suave' }, 'Você conclui a compra, o pagamento e a devolução no site da loja. Use esta seção para revisar itens e acompanhar o que registrar.'),
+    el('p', { class: 'suave' }, 'Você conclui a compra, o pagamento e a devolução no app da loja. Use esta seção para revisar itens e acompanhar o que registrar.'),
     c.itens.length ? fazer('Preparar revisão', 'preparar', {}, { classe: 'on' }) : null,
     sugestoesDoGmail(loja, fazer),
     cards.length ? lista(cards) : vazio('Nenhuma revisão registrada.'));
@@ -2287,7 +2287,7 @@ function valoresPorLoja(g, nome, revisao) {
     dobra(chave, 'Registrar valores da loja',
       el('p', { class: 'suave' }, 'Use zero quando a loja confirmar que não há cobrança ou desconto. Deixe o campo em branco enquanto faltar o valor.'),
       el('div', { class: 'campos' }, campos.map(({ no }) => no)),
-      el('p', { class: 'suave' }, 'Para comparar pagamentos, informe os totais do checkout já com frete, taxas e descontos.'),
+      el('p', { class: 'suave' }, 'Para comparar pagamentos, informe os valores finais da loja, já com frete, taxas e descontos.'),
       el('div', { class: 'campos' }, pagamentos.map(({ no }) => no), el('label', {}, 'Quantidade de parcelas', parcelas)),
       botao('Salvar valores', () => parcelas.reportValidity() ? ({
         acao: 'condicoes', loja: g.loja, revisao, ...Object.fromEntries(campos.map(({ k, c }) => [k, c.value])),
