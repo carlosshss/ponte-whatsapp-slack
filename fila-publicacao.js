@@ -16,7 +16,8 @@ const { randomBytes } = require('crypto');
 
 const SHA = /^[a-f0-9]{40,64}$/;
 const SERVICOS = ['ia', 'zap', 'vigia'];
-const FINAIS = new Set(['publicada', 'falhou', 'conflito', 'substituida']);
+const FINAIS = new Set(['publicada', 'falhou', 'conflito', 'substituida', 'retirada']);
+const EM_ANDAMENTO = new Set(['integrando', 'testando', 'publicando']);
 const RAIZ = path.join(os.homedir(), 'ponte-work');
 const REPO = path.join(os.homedir(), 'src', 'ponte');
 const NO_AR = path.join(os.homedir(), 'ponte');
@@ -137,7 +138,7 @@ function criarFila({ raiz = RAIZ, agora = Date.now } = {}) {
   }
   const atualizar = (id, dados) => comVez(() => { const i = pegar(id); if (!i) throw new Error('item não está na fila: ' + id); return gravar(arq(id), comPasso(i, { ...i, ...dados, em: agora() })); });
   /** O que o publicador tem para fazer agora. O que espera o dono fica de fora. */
-  const pendentes = () => todos().filter((i) => !FINAIS.has(i.situacao) && i.situacao !== 'aguardando' && !(i.tentarEm > agora()));
+  const pendentes = () => todos().filter((i) => !FINAIS.has(i.situacao) && !['aguardando', 'pausada'].includes(i.situacao) && !(i.tentarEm > agora()));
 
   // ---------------------------------------------------------------- o lote testado que espera o toque do dono
   const lote = () => { const l = ler(arqLote); return l && l.situacao === 'aguardando' ? l : null; };
@@ -154,19 +155,20 @@ function criarFila({ raiz = RAIZ, agora = Date.now } = {}) {
     });
   }
   /** O dono disse sim a ESTE lote: vale só para o que ele viu. */
+  function autorizarInterno(n, ok) {
+    const atual = lote();
+    if (!atual) return null;
+    const l = atual.n === Number(n) ? atual : (atual.anteriores || []).find((a) => a.n === Number(n) && a.itens.every((id) => pegar(id)?.situacao === 'aguardando'));
+    if (!l) return null;
+    // o que entrou depois da pergunta não vai junto: volta para a fila e ganha outra pergunta
+    for (const id of atual.itens.filter((x) => !l.itens.includes(x))) { const i = pegar(id); gravar(arq(id), comPasso(i, { ...i, situacao: 'fila', texto: 'Chegou depois da pergunta; vai no próximo lote.', tentarEm: 0, em: agora() })); }
+    for (const id of l.itens) { const i = pegar(id); gravar(arq(id), comPasso(i, { ...i, ok, reinicios: l.reinicios, integrado: l.candidato, situacao: 'fila', texto: 'Autorizada. A publicação já vai começar.', tentarEm: 0, em: agora() }, 'autorizada')); }
+    return gravar(arqLote, { ...atual, n: atual.n, itens: l.itens, candidato: l.candidato, reinicios: l.reinicios, anteriores: [], situacao: 'autorizado', ok });
+  }
   function autorizar(n, palavras) {
     const ok = String(palavras || '').trim();
     if (ok.length < 2) throw new Error('copie as palavras do dono');
-    return comVez(() => {
-      const atual = lote();
-      if (!atual) return null;
-      const l = atual.n === Number(n) ? atual : (atual.anteriores || []).find((a) => a.n === Number(n) && a.itens.every((id) => pegar(id)?.situacao === 'aguardando'));
-      if (!l) return null;
-      // o que entrou depois da pergunta não vai junto: volta para a fila e ganha outra pergunta
-      for (const id of atual.itens.filter((x) => !l.itens.includes(x))) { const i = pegar(id); gravar(arq(id), comPasso(i, { ...i, situacao: 'fila', texto: 'Chegou depois da pergunta; vai no próximo lote.', tentarEm: 0, em: agora() })); }
-      for (const id of l.itens) { const i = pegar(id); gravar(arq(id), comPasso(i, { ...i, ok, reinicios: l.reinicios, integrado: l.candidato, situacao: 'fila', texto: 'Autorizada. A publicação já vai começar.', tentarEm: 0, em: agora() }, 'autorizada')); }
-      return gravar(arqLote, { ...atual, n: atual.n, itens: l.itens, candidato: l.candidato, reinicios: l.reinicios, anteriores: [], situacao: 'autorizado', ok });
-    });
+    return comVez(() => autorizarInterno(n, ok));
   }
   const marcarPerguntado = (n) => comVez(() => { const l = lote(); if (l && l.n === n) gravar(arqLote, { ...l, perguntado: true, perguntadoEm: agora() }); });
   /** "Depois": a mesma pergunta volta daqui a 12 horas (cada enquete vale um toque só). */
@@ -176,10 +178,115 @@ function criarFila({ raiz = RAIZ, agora = Date.now } = {}) {
   const semPergunta = () => {
     const l = lote();
     if (!l || l.perguntado || l.perguntarEm > agora()) return null;
-    if (agora() - l.em >= 5 * 60000 && !todos().some((i) => !FINAIS.has(i.situacao) && i.situacao !== 'aguardando')) return l;
+    if (agora() - l.em >= 5 * 60000 && !todos().some((i) => !FINAIS.has(i.situacao) && !['aguardando', 'pausada'].includes(i.situacao))) return l;
     const desde = Math.min(...l.itens.map((id) => { const i = pegar(id); return (i?.passos || []).find((p) => p.s === 'aguardando')?.em ?? i?.em ?? agora(); }));
     return agora() - desde >= 10 * 60000 && agora() - (l.perguntadoEm || 0) >= 10 * 60000 ? l : null;
   };
+
+  // ---------------------------------------------------------------- controle pelo painel: confirmar, pausar, retomar e retirar
+  const PALAVRAS_PAINEL = 'Confirmar pelo painel (toque do dono)';
+  const achar = (id) => { const i = pegar(id); if (!i) throw new Error('item não está na fila: ' + id); return i; };
+  function tirarDoLote(id) {
+    const l = lote();
+    if (!l) return;
+    if (l.itens.includes(id)) {
+      for (const x of l.itens.filter((y) => y !== id)) {
+        const it = pegar(x); if (!it) continue;
+        gravar(arq(x), comPasso(it, { ...it, situacao: 'fila', texto: 'O lote foi refeito porque uma mudança saiu da fila.', tentarEm: 0, integrado: undefined, em: agora() }));
+      }
+      gravar(arqLote, { ...l, itens: [], situacao: 'refeito', perguntado: false, anteriores: [], em: agora() });
+    } else if ((l.anteriores || []).some((a) => a.itens.includes(id))) {
+      const anteriores = (l.anteriores || []).map((a) => a.itens.includes(id) ? { ...a, itens: a.itens.filter((x) => x !== id) } : a).filter((a) => a.itens.length);
+      gravar(arqLote, { ...l, anteriores, em: agora() });
+    }
+  }
+  function confirmarOk(id) {
+    return comVez(() => {
+      const i = achar(id);
+      if (FINAIS.has(i.situacao)) throw new Error('Essa mudança já saiu da fila.');
+      if (i.situacao === 'pausada') throw new Error('Devolva a mudança à fila antes de confirmar o OK.');
+      const atual = lote();
+      const alvo = atual && (atual.itens.includes(id) ? atual : (atual.anteriores || []).find((a) => a.itens.includes(id) && a.itens.every((x) => pegar(x)?.situacao === 'aguardando')));
+      if (alvo) {
+        const l = autorizarInterno(alvo.n, PALAVRAS_PAINEL);
+        if (!l) throw new Error('Esse lote já foi publicado ou mudou.');
+        return { texto: 'OK confirmado para o lote ' + l.n + '. A publicação já vai começar.' };
+      }
+      if (i.ok) return { texto: 'O OK dessa mudança já está confirmado.' };
+      if (EM_ANDAMENTO.has(i.situacao)) throw new Error('A publicação já está em andamento.');
+      if (i.situacao === 'aguardando') throw new Error('Esse lote está sendo refeito. Tente confirmar em instantes.');
+      if (i.situacao !== 'fila') throw new Error('Essa mudança não está esperando o OK.');
+      gravar(arq(id), comPasso(i, { ...i, ok: PALAVRAS_PAINEL, texto: 'OK confirmado pelo painel. Vai testar e publicar.', tentarEm: 0, em: agora() }));
+      return { texto: 'OK confirmado. A mudança vai ser testada e publicada.' };
+    });
+  }
+  function confirmarInstalacao(id) {
+    return comVez(() => {
+      const i = achar(id);
+      if (i.situacao === 'publicada') throw new Error('Essa mudança já está no ar.');
+      if (i.situacao === 'pausada') throw new Error('Devolva a mudança à fila antes de instalar.');
+      if (['substituida', 'retirada', 'conflito'].includes(i.situacao)) throw new Error('Essa mudança não está mais na fila.');
+      if (i.situacao === 'aguardando') throw new Error('Falta confirmar o OK dessa mudança antes de instalar.');
+      if (i.situacao === 'publicando') return { texto: 'A instalação já está em andamento.' };
+      if (EM_ANDAMENTO.has(i.situacao)) throw new Error('A publicação já está em andamento; espere esta etapa.');
+      if (!i.ok) throw new Error('Essa mudança ainda não tem o OK do dono.');
+      gravar(arq(id), comPasso(i, { ...i, situacao: 'fila', texto: 'Instalação confirmada pelo painel. Vou tentar de novo agora.', tentarEm: 0, em: agora() }));
+      return { texto: 'Instalação confirmada. O publicador vai tentar de novo agora.' };
+    });
+  }
+  function pausar(id) {
+    return comVez(() => {
+      const i = achar(id);
+      if (FINAIS.has(i.situacao)) throw new Error('Essa mudança já saiu da fila.');
+      if (i.situacao === 'pausada') return { texto: 'Essa mudança já está retirada temporariamente.' };
+      if (EM_ANDAMENTO.has(i.situacao)) throw new Error('A publicação está em andamento; tente retirar em instantes.');
+      tirarDoLote(id);
+      gravar(arq(id), comPasso(i, { ...i, situacao: 'pausada', texto: 'Retirada temporariamente da fila pelo painel. Pode devolver quando quiser.', tentarEm: 0, integrado: undefined, em: agora() }));
+      return { texto: 'Mudança retirada temporariamente. A fila segue sem esperar por ela.' };
+    });
+  }
+  function retomar(id) {
+    return comVez(() => {
+      const i = achar(id);
+      if (i.situacao !== 'pausada') throw new Error('Essa mudança não está retirada temporariamente.');
+      gravar(arq(id), comPasso(i, { ...i, situacao: 'fila', texto: 'De volta à fila pelo painel.', tentarEm: 0, em: agora() }));
+      return { texto: 'Mudança de volta à fila.' };
+    });
+  }
+  function retirar(id) {
+    return comVez(() => {
+      const i = achar(id);
+      if (FINAIS.has(i.situacao)) throw new Error('Essa mudança já saiu da fila.');
+      if (EM_ANDAMENTO.has(i.situacao)) throw new Error('A publicação está em andamento; tente retirar em instantes.');
+      tirarDoLote(id);
+      gravar(arq(id), comPasso(i, { ...i, situacao: 'retirada', texto: 'Retirada da fila pelo painel.', tentarEm: 0, integrado: undefined, em: agora() }));
+      return { texto: 'Mudança retirada da fila de vez.' };
+    });
+  }
+  function controlar(id, acao) {
+    if (acao === 'confirmar-ok') return confirmarOk(id);
+    if (acao === 'confirmar-instalacao') return confirmarInstalacao(id);
+    if (acao === 'pausar') return pausar(id);
+    if (acao === 'retomar') return retomar(id);
+    if (acao === 'retirar' || acao === 'remover') return retirar(id);
+    throw new Error('Ação de fila desconhecida.');
+  }
+  function acoesDe(i) {
+    const s = i.situacao;
+    if (s === 'pausada') return ['retomar', 'retirar'];
+    if (s === 'aguardando') return ['confirmar-ok', 'pausar', 'retirar'];
+    if (s === 'falhou') return i.ok ? ['confirmar-instalacao'] : [];
+    if (FINAIS.has(s)) return [];
+    if (EM_ANDAMENTO.has(s)) return [];
+    if (s === 'fila') {
+      const acoes = [];
+      if (!i.ok) acoes.push('confirmar-ok');
+      else acoes.push('confirmar-instalacao');
+      acoes.push('pausar', 'retirar');
+      return acoes;
+    }
+    return [];
+  }
 
   // ---------------------------------------------------------------- recados: quem fala com o WhatsApp é a ponte
   const recados = path.join(pasta, 'recados');
@@ -198,12 +305,12 @@ function criarFila({ raiz = RAIZ, agora = Date.now } = {}) {
     return {
       publicadasForaDaLista: itens.filter((i) => i.situacao === 'publicada').length - visiveis.filter((i) => i.situacao === 'publicada').length,
       rejeitadas: todos().filter((i) => i.situacao === 'substituida').sort((a, b) => b.em - a.em).slice(0, 30).map((i) => ({ id: i.id, quem: i.quem, titulo: i.titulo, commit: String(i.commit || '').slice(0, 10), texto: String(i.texto || '').slice(0, 300) })),
-      itens: visiveis.map((i) => ({ id: i.id, quem: i.quem, titulo: i.titulo, commit: i.commit.slice(0, 10), situacao: i.situacao, texto: String(i.texto || '').slice(0, 1400), ramo: i.ramo || null, em: i.em, levou: i.levou || [], ...etapas(i) })),
+      itens: visiveis.map((i) => ({ id: i.id, quem: i.quem, titulo: i.titulo, commit: i.commit.slice(0, 10), situacao: i.situacao, texto: String(i.texto || '').slice(0, 1400), ramo: i.ramo || null, em: i.em, levou: i.levou || [], acoes: acoesDe(i), ...etapas(i) })),
       lote: l ? { n: l.n, itens: l.itens.length, reinicios: l.reinicios, perguntado: !!l.perguntado } : null,
     };
   }
 
-  return { raiz, trabalhando, acompanhar, enfileirar, atualizar, pegar, todos, pendentes, lote, guardarLote, autorizar, marcarPerguntado, adiar, semPergunta, avisar, recadosPendentes,
+  return { raiz, trabalhando, acompanhar, enfileirar, atualizar, pegar, todos, pendentes, lote, guardarLote, autorizar, confirmarOk, confirmarInstalacao, pausar, retomar, retirar, controlar, marcarPerguntado, adiar, semPergunta, avisar, recadosPendentes,
     pegarTrava, donoDaTrava, teste, passou, gravarTeste };
 }
 
@@ -298,7 +405,9 @@ function cli() {
     const l = fila.autorizar(resto[0], arg('ok-do-dono'));
     if (!l) throw new Error('esse lote não está esperando o ok (veja: listar)');
     console.log(`lote ${l.n} autorizado`);
-  } else throw new Error('use: enfileirar, listar ou autorizar');
+  } else if (['confirmar-ok', 'confirmar-instalacao', 'pausar', 'retomar', 'retirar'].includes(acao)) {
+    console.log(fila.controlar(resto[0], acao).texto);
+  } else throw new Error('use: enfileirar, listar, autorizar, confirmar-ok, confirmar-instalacao, pausar, retomar ou retirar');
 }
 module.exports = { criarFila, etapas, criarPergunta, travaAbandonada, abrirArvore, guardarNaBranch, pedidoNosCommits, versaoNoAr, marca, vivo, RAIZ, REPO, NO_AR, SERVICOS, SHA };
 if (require.main === module) { try { cli(); } catch (e) { console.error('ERRO: ' + e.message); process.exit(1); } }
