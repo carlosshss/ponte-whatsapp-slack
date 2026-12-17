@@ -1609,10 +1609,10 @@ function linksParaComprar(links = []) {
   const itens = links.map((l) => el('article', { class: 'item', 'data-loja': l.loja, 'data-situacao': l.situacao, 'data-tipo': l.tipo },
     el('div', { class: 'linha' }, el('strong', {}, l.pedido || l.titulo), etiqueta(SIT[l.situacao] || l.situacao, l.situacao === 'aberto' ? 'atencao' : 'neutro')),
     el('p', {}, [l.lojaNome || nomeLoja(l.loja), reais2(l.preco) + (l.unitario ? ' (' + reais(l.unitario.valor) + '/' + l.unitario.rotulo + ')' : ''),
-      l.frete === 0 ? 'frete grátis' : Number.isFinite(l.frete) ? 'frete ' + reais(l.frete) : null].filter(Boolean).join(' · ')),
+      l.frete === 0 ? 'frete grátis' : Number.isFinite(l.frete) ? 'frete ' + reais(l.frete) : 'frete não informado'].filter(Boolean).join(' · ')),
     el('p', { class: 'suave' }, [l.titulo !== l.pedido ? l.titulo : null, 'salvo em ' + diaMesDe(l.atualizadoEm || l.salvoEm), l.tipoRotulo,
-      l.historico?.length ? 'antes ' + l.historico.slice(-2).map((h) => reais(h.preco)).join(', ') : null].filter(Boolean).join(' · ')),
-    el('div', { class: 'botoes' }, linkExterno(l.link, 'Abrir', 'bt on'),
+      'origem: ' + (l.origem || 'painel'), l.historico?.length ? 'antes ' + l.historico.slice(-2).map((h) => reais(h.preco)).join(', ') : null].filter(Boolean).join(' · ')),
+    el('div', { class: 'botoes' }, linkExterno(l.link, l.tipo === 'produto' ? 'Abrir anúncio' : l.tipo === 'colado' ? 'Abrir link colado' : 'Ver busca na loja', 'bt on'),
       l.situacao !== 'comprei' ? botao('Comprei', { acao: 'linkMarcar', id: l.id, situacao: 'comprei' }, { rotuloLongo: 'Marcar ' + (l.pedido || l.titulo) + ' como comprado' }) : null,
       l.situacao !== 'descartado' ? botao('Descartar', { acao: 'linkMarcar', id: l.id, situacao: 'descartado' }, { rotuloLongo: 'Descartar o link de ' + (l.pedido || l.titulo) }) : null,
       l.situacao !== 'aberto' ? botao('Reabrir', { acao: 'linkMarcar', id: l.id, situacao: 'aberto' }) : null)));
@@ -1810,7 +1810,7 @@ function cartaoPrecoDaLista(i) {
   const link = i.link ? linkExterno(i.link, i.linkTipo === 'busca' ? 'Ver busca na loja' : 'Ver anúncio', 'bt' + (i.preco != null ? ' on' : '')) : null;
   const frete = i.frete === 0 ? 'frete grátis' : Number.isFinite(i.frete) ? 'frete ' + reais(i.frete) + ' informado à parte' : 'frete não informado';
   const outras = (i.alternativas || []).filter((a) => a.loja !== i.loja && i.preco != null);
-  const cabeca = el('div', { class: 'cabeca-preco' }, etiqueta(selo, tom), el('h3', { class: 'nome' }, maiuscula(i.nome)), i.acompanhamento ? etiqueta('Acompanhamento adicional', 'neutro') : null);
+  const cabeca = el('div', { class: 'cabeca-preco' }, etiqueta(selo, tom), el('h3', { class: 'nome' }, maiuscula(i.nome)), i.acompanhamento ? etiqueta('Acompanhamento adicional', 'neutro') : etiqueta('Da lista de compras', 'info'));
   const tituloDiferente = i.titulo && chaveProduto(i.titulo) !== chaveProduto(i.nome) ? i.titulo : null;
   const leitura = el('div', { class: 'leitura-preco' },
     i.preco != null ? el('div', { class: 'preco-topo' }, el('strong', { class: 'preco-principal' }, reais(i.preco)),
@@ -1926,10 +1926,23 @@ function assistenteDaCasa(a) {
 
 function precosDaCasa(estoque, precos, avisos, daLista = []) {
   const nome = campoCasa('novo-produto', { placeholder: 'Ex.: café torrado 500 g', required: true, maxlength: 60 });
+  const marca = campoCasa('novo-produto-marca', { placeholder: 'Ex.: Melitta (opcional)', maxlength: 40 });
+  const qtd = campoCasa('novo-produto-qtd', { placeholder: 'Ex.: 500 (opcional)', inputmode: 'decimal', maxlength: 12 });
+  const un = campo('novo-produto-un', 'select', { 'aria-label': 'Unidade do pacote' });
+  un.append(...[['g', 'Grama'], ['kg', 'Quilo'], ['ml', 'Mililitro'], ['l', 'Litro'], ['un', 'Unidade']].map(([k, r]) => el('option', { value: k }, r)));
   const alvo = campoCasa('novo-produto-alvo', { placeholder: 'Ex.: 24,90', inputmode: 'decimal', maxlength: 12 });
-  // Criar em Preços cria no estoque (a lista é uma só) e já agenda a busca uma vez.
-  const novo = formularioCasa('novo-produto', 'Acompanhar e buscar', () => nome.value.trim() && { acao: 'estoqueNovo', nome: nome.value.trim(), estado: 'tem', buscar: true, alvo: alvo.value.trim() },
-    ['Produto, marca e tamanho', nome], ['Preço máximo do pacote (opcional)', alvo]);
+  const destino = campo('novo-produto-destino', 'select', { 'aria-label': 'Onde guardar o produto' });
+  destino.append(el('option', { value: 'acompanhar' }, 'Só acompanhar o preço (não altera Lista e estoque)'),
+    el('option', { value: 'estoque-acabou' }, 'Criar na Lista e estoque — acabou'),
+    el('option', { value: 'estoque-acabando' }, 'Criar na Lista e estoque — acabando'),
+    el('option', { value: 'estoque-tem' }, 'Criar na Lista e estoque — em estoque (só se você já tem)'));
+  destino.value = rascunhos.get('novo-produto-destino') || 'acompanhar';
+  // Criar em Preços não marca disponibilidade por padrão: só acompanha, ou cria na lista com situação escolhida.
+  const novo = formularioCasa('novo-produto', 'Acompanhar e buscar', () => nome.value.trim() && {
+    acao: 'acompanharProduto', nome: nome.value.trim(), marca: marca.value.trim(), ...(qtd.value.trim() ? { qtd: qtd.value.trim(), un: un.value } : {}),
+    alvo: alvo.value.trim(), destino: destino.value,
+  }, ['Produto, marca e tamanho', nome], ['Marca (opcional)', marca], ['Tamanho do pacote (opcional)', qtd], ['Unidade do pacote', un],
+  ['Preço máximo do pacote (opcional)', alvo], ['Onde guardar', destino]);
   const filtros = [['', 'Todas as situações'], ['oferta', 'Com preço'], ['conferir', 'Conferir'], ['sem', 'Sem resultado adequado'], ['busca', 'Na fila ou buscando'], ['falhou', 'Falha na busca']];
   // item juntado ("Molho de tomates, sabão de lava-loça.") some quando a lista já tem as partes separadas
   const semAc = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1970,8 +1983,7 @@ function precosDaCasa(estoque, precos, avisos, daLista = []) {
       + ' · soma: ' + totalLista + ' itens distintos'
     : (precos.length ? quantidade(precos.length, 'acompanhamento', 'acompanhamentos') + ' · preço por item e por loja quando disponível' : '');
   return secao('precos', 'Preços online', avisos,
-    el('div', { class: 'casa-precos-acoes' }, precos.length || daLista.length ? el('div', { class: 'acao-secao' }, dobra('adicionar-preco', 'Acompanhar produto', novo)) : novo,
-      atualizaveis ? botao('Atualizar todos os produtos', { acao: 'procurarTudo' }) : null),
+    el('div', { class: 'casa-precos-acoes' }, precos.length || daLista.length ? el('div', { class: 'acao-secao' }, dobra('adicionar-preco', 'Acompanhar produto', novo)) : novo),
     totalLista ? el('h3', { class: 'casa-titulo' }, 'Preços da lista de compras', el('span', { class: 'suave' }, comPreco + ' de ' + totalLista + ' com preço')) : null,
     cobertura ? el('p', { class: 'suave', role: 'status' }, cobertura) : null,
     el('p', { class: 'suave' }, 'Preço por loja, data da leitura, histórico e link quando disponível. Preço anterior não é preço novo conferido.'),
@@ -1982,6 +1994,7 @@ function precosDaCasa(estoque, precos, avisos, daLista = []) {
     totalLista && itens.length ? el('p', { class: 'suave' }, 'A grade reúne itens da lista e acompanhamentos adicionais; cada cartão diz a origem e o filtro de origem separa os dois.') : null);
 }
 function estadoPreco(p) {
+  if (p.origem === 'link') return { filtro: 'conferir', selo: 'Histórico externo (não atualizado pelos apps)', tom: 'neutro', ordem: 9 };
   if (p.tipo === 'alvo') return { filtro: 'oferta', selo: p.resultado?.conferido ? 'Preço-alvo atingido' : 'No alvo, a conferir', tom: p.resultado?.conferido ? 'bom' : 'info', ordem: 0 };
   if (p.tipo === 'barato') return { filtro: 'oferta', selo: p.origem === 'link' ? 'Preço-alvo atingido' : 'Abaixo do preço pago', tom: 'bom', ordem: 1 };
   if (p.tipo === 'acima') return { filtro: 'sem', selo: 'Acima do preço-alvo', tom: 'neutro', ordem: 8 };
@@ -2025,9 +2038,11 @@ function avisoJunta(p) {
 }
 function cartaoPreco(p) {
   const s = estadoPreco(p), produto = p.origem !== 'link', chave = 'preco-' + p.origem + '-' + p.id;
-  const preco = p.resultado, ocupado = ['fila', 'buscando'].includes(p.tipo);
-  const escolha = p.link && (!produto || s.filtro === 'oferta') ? linkExterno(p.link, 'Abrir anúncio', s.filtro === 'oferta' ? 'bt on' : 'bt') : null;
-  const conferir = produto && !escolha && p.link ? linkExterno(p.link, 'Conferir anúncio', 'bt') : null;
+  const preco = p.resultado, ocupado = ['fila', 'buscando'].includes(p.tipo), legado = p.origem === 'link';
+  const linkEhBusca = (u) => /\/s\?|lista\.mercadolivre|\/search\b|[?&](?:k|keyword|q)=/i.test(String(u || ''));
+  const escolha = !legado && p.link && (!produto || s.filtro === 'oferta') ? linkExterno(p.link, linkEhBusca(p.link) ? 'Ver busca na loja' : 'Abrir anúncio', s.filtro === 'oferta' ? 'bt on' : 'bt') : null;
+  const conferir = !legado && produto && !escolha && p.link ? linkExterno(p.link, linkEhBusca(p.link) ? 'Ver busca na loja' : 'Conferir anúncio', 'bt') : null;
+  const linkHistorico = legado && p.link ? linkExterno(p.link, 'Ver link histórico', 'leve') : null;
   const alvo = campoCasa(chave + '-alvo', { inputmode: 'decimal', placeholder: 'Sem preço-alvo', maxlength: 12 });
   if (!rascunhos.has(chave + '-alvo') && p.alvo != null) alvo.value = String(p.alvo).replace('.', ',');
   const alvoForm = produto ? formularioCasa(chave + '-alvo', 'Salvar preço-alvo', () => ({ acao: 'precoAlvo', id: p.id, alvo: alvo.value.trim() }),
@@ -2038,13 +2053,14 @@ function cartaoPreco(p) {
       preco ? el('p', { class: 'preco-medida' }, el('strong', {}, reais(preco.valor)), preco.unidade ? el('span', { class: 'suave' }, 'por ' + (preco.unidade === 'un' ? 'unidade' : preco.unidade)) : null) : null,
       preco ? el('p', { class: 'suave' }, nomeLoja(preco.loja) + (preco.similar ? ' · Similar' : '') + ' · ' + (p.tipo === 'falhou' || ocupado ? 'Resultado anterior' : preco.conferido ? 'Preço conferido' : p.verificando ? 'Conferindo anúncio' : 'Preço publicado')) : null,
       preco?.total && preco.total !== preco.valor ? el('p', { class: 'suave' }, 'Total do anúncio ' + reais(preco.total)) : null,
+      legado ? el('p', { class: 'suave' }, 'Origem: histórico externo de site fora dos seis apps; não é preço atual, comparação nem cobertura da lista.') : null,
       p.pago ? el('p', { class: 'preco-referencia' }, p.pago) : null,
       p.alvo ? el('p', { class: 'preco-referencia' }, 'Seu preço-alvo ' + reais(p.alvo)) : null,
       !preco || ['buscando', 'fila', 'falhou', 'conferir'].includes(p.tipo) ? el('p', { class: 'suave' }, p.texto) : null),
-    el('div', { class: 'rodape-preco' }, el('div', { class: 'botoes' }, escolha,
-      botao(ocupado ? s.selo + '…' : produto ? 'Buscar de novo' : 'Conferir agora', { acao: produto ? 'procurar' : 'conferirVigia', id: p.id }, { extra: { disabled: ocupado }, rotuloLongo: 'Buscar preço de ' + p.nome })),
+    el('div', { class: 'rodape-preco' }, el('div', { class: 'botoes' }, escolha, linkHistorico,
+      legado ? null : botao(ocupado ? s.selo + '…' : produto ? 'Buscar de novo' : 'Conferir agora', { acao: produto ? 'procurar' : 'conferirVigia', id: p.id }, { extra: { disabled: ocupado }, rotuloLongo: 'Buscar preço de ' + p.nome })),
     produto ? dobra(chave + '-editar', 'Editar produto', editarProdutoForm({ ...p, nomeAtual: p.nome }, chave + '-editar')) : null,
-    dobra(chave, 'Detalhes da busca', preco && !['buscando', 'fila', 'falhou', 'conferir'].includes(p.tipo) ? el('p', { class: 'suave' }, p.texto) : null,
+    dobra(chave, legado ? 'Detalhes do histórico externo' : 'Detalhes da busca', legado ? el('p', { class: 'suave' }, 'Preço guardado de uma leitura antiga de site; os apps das lojas não atualizam esta fonte. Novo histórico não é buscado aqui.') : (preco && !['buscando', 'fila', 'falhou', 'conferir'].includes(p.tipo) ? el('p', { class: 'suave' }, p.texto) : null),
       p.historicoPrecos?.length ? dobra(chave + '-historico', 'Preços conferidos',
         lista(p.historicoPrecos.map((h) => el('div', { class: 'item' },
           el('div', { class: 'linha' }, el('strong', {}, h.titulo || p.nome), el('span', {}, reais(h.centavos / 100))),

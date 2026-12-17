@@ -464,8 +464,33 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         return mercado.listaPainel().some((p) => p.id === id) ? r('Essa busca já está na fila.') : r('');
       }
       case 'procurarTudo': {
+        // Fila única: com os apps ligados, atualizar preços é a mesma leitura de lojas, não a vigia legada.
+        const apps = appsCasa();
+        if (apps) {
+          const x = apps.atualizar('lojas');
+          return { ok: x.ok, texto: x.mensagem };
+        }
         const n = mercado ? mercado.procurarAgora() : 0;
         return r(n ? `${n} ${n === 1 ? 'busca agendada' : 'buscas agendadas'}. Veja o andamento em Preços online.` : 'Nenhuma nova busca entrou na fila.');
+      }
+      case 'acompanharProduto': {
+        if (!mercado || !nome) return { ok: false, texto: 'Escreva o nome do produto.' };
+        const alvo = c.alvo ?? '';
+        const qtd = c.qtd ? Number(String(c.qtd).replace(',', '.')) : null;
+        const un = c.un || null;
+        if (qtd != null && !(qtd > 0)) return { ok: false, texto: 'Confira o tamanho do pacote.' };
+        if (c.destino && c.destino.startsWith('estoque')) {
+          const estado = { 'estoque-tem': 'tem', 'estoque-acabou': 'acabou', 'estoque-acabando': 'acabando' }[c.destino] || 'acabou';
+          const ja = extras && extras.listaEstoque().find((e) => chaveProduto(e.nome) === chaveProduto(nome));
+          if (!ja) {
+            const rr = acao({ acao: 'estoqueNovo', nome, estado, marca: c.marca || '', ...(c.qtd ? { qtd: c.qtd, un: c.un || 'un' } : {}), ...('disponivel' in c ? { disponivel: c.disponivel } : {}), ...('minimo' in c ? { minimo: c.minimo } : {}) });
+            if (!rr.ok) return rr;
+          }
+        }
+        const ok = mercado.acompanhar(nome, { alvo, marca: c.marca || '', qtd, un });
+        if (!ok) return { ok: false, texto: 'Confira o preço-alvo (maior que zero) e o nome do produto.' };
+        const criou = c.destino && c.destino.startsWith('estoque') ? ' Também criei na Lista e estoque.' : ' Não alterei a Lista e estoque.';
+        return r(`Acompanhando o preço de ${nome}.${criou}`);
       }
       case 'procurarNome': {
         if (appsCasa() && nome) {

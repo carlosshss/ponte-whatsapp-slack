@@ -237,7 +237,7 @@ test('painel: Links para comprar (Abrir, Comprei, Descartar, colar) e operaçõe
 test('painel web: seção Links para comprar com Abrir, Comprei, Descartar, filtros e colar; botões do site só com o site ligado', () => {
   const app = require('node:fs').readFileSync(require('node:path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
   assert.match(app, /secao\('links-compra', 'Links para comprar'/);
-  for (const t of ["linkExterno(l.link, 'Abrir'", "botao('Comprei'", "botao('Descartar'", "'links-loja', 'select'", "'links-situacao', 'select'", "acao: 'linkColar'", "'salvo em ' + diaMesDe("])
+  for (const t of ["linkExterno(l.link, l.tipo === 'produto' ? 'Abrir anúncio'", "botao('Comprei'", "botao('Descartar'", "'links-loja', 'select'", "'links-situacao', 'select'", "acao: 'linkColar'", "'salvo em ' + diaMesDe("])
     assert.ok(app.includes(t), t);
   for (const t of ['c.siteDasLojas ? carrinhosExternos(c)', 'c.siteDasLojas ? painelCestasP3(c)', 'c.siteDasLojas ? painelSincronizacao(p,c)', "c.siteDasLojas && p.podeAutorizar && p.exigeConferencia ? botao('Conferir anúncios ao vivo'",
     'if (!painelCompras?.dados?.siteDasLojas) return null;']) assert.ok(app.includes(t), t);
