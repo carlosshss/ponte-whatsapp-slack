@@ -21,7 +21,8 @@ const RE_KIT = [
   new RegExp(`\\d\\s*(?:kg|g|ml|l)\\s*x\\s*${N}\\b`),
 ];
 const RE_PACOTE = [
-  new RegExp(`\\b(?:com|c/)\\s*${N}(?!\\s*(?:kg|g|gr|ml|l|lt|%|m|metros?)\\b)(?![\\d.,])`),
+  new RegExp(`\\b(?:com|c\\/)\\s*${N}(?!\\s*(?:kg|g|gr|ml|l|lt|%|m|metros?)\\b)(?![\\d.,])`),
+  new RegExp(`\\bpacotes?\\s*(?:de|com|c\\/)?\\s*${N}(?!\\s*(?:kg|g|gr|ml|l|lt|%|m|metros?)\\b)(?![\\d.,])`),
   new RegExp(`(?<![\\d.,])${N}\\s*(?:unidades|unid|und|uns?|rolos|saches?|folhas duplas|fraldas)\\b`),
   new RegExp(`\\bleve\\s*${N}\\b`),
 ];
