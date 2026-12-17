@@ -9170,3 +9170,4 @@ require('./teste-t0235-ux19');
 require('./teste-t0235-ux20');
 require('./teste-t0235-ux21');
 require('./teste-t0235-ux22');
+require('./teste-t0235-ux23');

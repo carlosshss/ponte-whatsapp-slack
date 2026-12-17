@@ -190,7 +190,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
     }
     resultado = resultadoUsado;
     if (!p && !resultado?.responderam) {
-      r.erro = resultado?.falharam?.join('. ') || 'Os apps das lojas não responderam';
+      r.erro = [...new Set((resultado?.falharam || []).filter(Boolean))].join('. ') || 'Os apps das lojas não responderam';
       r.proxima = t + 6 * HORA;
       salvarEstado();
       return r;
@@ -208,7 +208,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
       const alternativas = (resultado.porLoja || []).map(({ loja, melhor: q }) => {
         if (!q || motivoIncompativel(cad, q.produto)) return null;
         const lq = LC.linkDoProduto(loja, q), u = require('./medida-preco').precoPorMedida(q.preco, q.produto);
-        return { loja, produto: q.produto, preco: q.preco, frete: q.frete ?? null, kit: !!q.kit,
+        return { loja, lojaNome: LC.nomeDaLoja(loja), produto: q.produto, preco: q.preco, frete: q.frete ?? null, kit: !!q.kit,
           link: lq?.link || null, tipoLink: lq?.tipo || null,
           unitario: u ? { valor: Math.round(u.valor * 100) / 100, rotulo: u.rotulo } : null };
       }).filter(Boolean).slice(0, 8);
@@ -395,7 +395,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
     const unitario = valido ? M.precoPorMedida(r.atual.preco, r.atual.titulo) : null;
     return { precoTexto: valido ? M.precoComMedida(r.atual.preco, r.atual.titulo) : '', precoReferencia: valido ? M.textoDaMedida(r.atual.preco, r.atual.titulo) : '',
       nome: i.nome, estado: i.estado || '', preco: valido ? r.atual.preco : null, precoAnterior: r.atual ? r.atual.preco : null, frete: valido ? (r.atual.frete ?? null) : null,
-      titulo: r.atual?.titulo || '', loja: r.atual?.loja || null, link, linkTipo: tipoLink, linkRotulo: tipoLink ? LC.ROTULO_TIPO[tipoLink] : null,
+      titulo: r.atual?.titulo || '', loja: r.atual?.loja || null, lojaNome: r.atual?.loja ? LC.nomeDaLoja(r.atual.loja) : null, link, linkTipo: tipoLink, linkRotulo: tipoLink ? LC.ROTULO_TIPO[tipoLink] : null,
       legado: !!(r.atual && !r.atual.loja && r.atual.url), alternativas, motivoSemOferta: r.motivoSemOferta || null,
       quando: r.atual?.em || r.tentou || 0, tentou: r.tentou || 0, kit: !!(valido && r.atual?.kit),
       estadoCotacao: st.estado, compativel: !!st.compativel, precoUsavel: !!st.precoUsavel, anterior: !!st.anterior, motivo: st.motivo || null,

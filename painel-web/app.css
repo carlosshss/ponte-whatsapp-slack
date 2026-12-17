@@ -985,3 +985,24 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 .casa-cabecalho { margin-bottom: 12px; }
 .casa-cabecalho h1 { font-size: clamp(1.6rem, 3.6vw, 2.1rem); }
 .casa-cabecalho p { margin-top: 2px; }
+/* UX23: acabamento da Casa — cartões flexíveis em 320–1440 px, sem rolagem horizontal e sem cortar palavra */
+.grade-precos, .grade-estoque, .grade-ofertas { min-width: 0; }
+.cartao-preco, .casa-oferta, .casa-estoque-item, .casa-pesquisa-apps { max-width: 100%; min-width: 0; }
+.cabeca-preco { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.cabeca-preco .nome { min-width: 0; flex: 1 1 11rem; }
+.cartao-preco .suave, .casa-oferta .suave, .casa-estoque-item .suave, .casa-preco-lista .suave { min-width: 0; overflow-wrap: break-word; word-break: normal; }
+.cartao-preco .botoes > *, .casa-oferta .botoes > *, .casa-estoque-item .botoes > * { max-width: 100%; }
+.cartao-preco .etiqueta { max-width: 100%; white-space: normal; }
+@media (max-width: 360px) {
+  .cartao-preco, .casa-oferta, .casa-estoque-item { padding: 12px; }
+  .cabeca-preco .nome { flex-basis: 100%; }
+  .cartao-preco .botoes, .casa-oferta .botoes, .casa-estoque-item .botoes { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .cartao-preco .botoes > *, .casa-oferta .botoes > *, .casa-estoque-item .botoes > * { width: 100%; }
+}
+@media (max-width: 320px) {
+  .cartao-preco, .casa-oferta, .casa-estoque-item { padding: 10px; gap: 8px; }
+  .preco-principal { font-size: 1.15rem; }
+}
+@media (min-width: 768px) { .grade-precos { grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); } }
+@media (min-width: 1024px) { .grade-precos { grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); } }
+@media (min-width: 1440px) { .grade-precos { grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); } }
