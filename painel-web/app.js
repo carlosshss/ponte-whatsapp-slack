@@ -1691,54 +1691,81 @@ function baseDaMedida(valor, rotulo) {
   if (/^(un|und|unidade)/.test(r)) return 'un';
   return null;
 }
-/** Compara oferta local e cotação online só quando a base de medida é comprovadamente a mesma. */
+/** Compara oferta local e cotação online só com identidade compatível e diz o grau: mesma embalagem, mesma base ou conferir. */
 function comparacaoOnlineDaOferta(o, p) {
   if (!p || p.preco == null || p.precoUsavel === false || p.estadoCotacao === 'incompativel') return null;
+  if (p.estadoCotacao === 'anterior' || p.estadoCotacao === 'legado') return { mesmaMedida: false, tipo: 'anterior' };
   const local = baseDaMedida(o.unitario, o.un);
   const online = baseDaMedida(p.unitario?.valor, p.unitario?.rotulo || p.unitario?.base);
-  if (local && online) return local === online ? { mesmaMedida: true, base: local } : { mesmaMedida: false };
-  return { mesmaMedida: false };
+  if (!local || !online || local !== online) return { mesmaMedida: false, tipo: 'conferir' };
+  const lm = o.medida || {}, pm = p.medida || {};
+  const qtdIgual = lm.base && pm.base && lm.base === pm.base && Math.abs(Number(lm.qtd) - Number(pm.qtd)) <= Math.max(Number(lm.qtd), Number(pm.qtd)) * 0.15;
+  const embalagemIgual = (Number(lm.pacote) || 1) === (Number(pm.pacote) || 1) && !!lm.kit === !!pm.kit;
+  if (qtdIgual && embalagemIgual) return { mesmaMedida: true, tipo: 'mesma_embalagem', base: local };
+  return { mesmaMedida: false, mesmaBase: true, tipo: 'mesma_base_embalagem_diferente', base: local,
+    comparavel: o.unitario && p.unitario ? { local: o.unitario, online: p.unitario.valor, rotulo: p.unitario.rotulo || local } : null };
 }
 function ofertasDaCasa(local, avisos, listaPrecos = []) {
   const { ofertas = [], fontes = [], ultimaLeitura } = local;
-  const data = (ms) => new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(ms);
-  const linhas = ofertas.map((o) => ({
-    termo: [o.produto, o.loja, ...(o.itens || [])].join(' '), tipo: o.loja,
-    lista: o.itens?.length ? 1 : 0, promocao: o.promocao ? 1 : 0,
-    no: el('article', { class: 'cartao casa-oferta', 'data-na-lista': o.itens?.length ? '1' : null, 'data-promocao': o.promocao ? '1' : null },
-      el('p', { class: 'suave' }, nomeLoja(o.loja) + ' · ' + o.origem),
-      el('h3', { class: 'nome' }, maiuscula(o.produto)),
-      el('div', { class: 'preco-topo' }, el('strong', { class: 'preco-principal' }, reais(o.preco)),
-        o.precoReferencia ? el('span', { class: 'preco-referencia' }, o.precoReferencia) : null),
-      o.precoTexto && !o.precoReferencia ? el('p', { class: 'suave' }, o.precoTexto) : null,
-      el('p', { class: 'suave' }, o.validade
-        ? 'Vale até ' + diaMes(o.validade) + '/' + o.validade.slice(0, 4) + ', inclusive'
-        : 'Sem data na origem: aparece por 48 h · recebida em ' + data(o.quando)),
-      el('p', { class: 'suave' }, o.frete === 0 ? 'Frete grátis informado na oferta' : Number.isFinite(o.frete) && o.frete > 0 ? 'Frete ' + reais(o.frete) + ' informado na oferta' : 'Frete não informado na oferta local'),
-      o.usual ? el('p', { class: 'suave' }, 'Preço usual dos mercados: ' + reais(o.usual)) : null,
-      (o.itens || []).length ? (() => {
-        const online = o.itens.map((nome) => {
-          const p = listaPrecos.find((x) => chaveProduto(x.nome) === chaveProduto(nome));
-          const cmp = comparacaoOnlineDaOferta(o, p);
-          return cmp && { ...p, cmp };
-        }).filter(Boolean);
-        if (!online.length) return null;
-        const iguais = online.filter((p) => p.cmp.mesmaMedida);
-        const conferir = online.filter((p) => !p.cmp.mesmaMedida);
-        return el('div', {},
-          iguais.length ? el('p', { class: 'suave' }, 'Online na mesma medida: ' + iguais.map((p) => maiuscula(p.nome) + ' ' + reais(p.preco) + (p.precoReferencia ? ' (' + p.precoReferencia + ')' : '') + (p.estadoCotacao === 'anterior' ? ' · preço anterior' : '')).join(' · ')) : null,
-          conferir.length ? el('p', { class: 'suave' }, 'Há cotação online — confira: ' + conferir.map((p) => maiuscula(p.nome) + ' ' + reais(p.preco) + (p.titulo ? ' · ' + p.titulo : '') + (p.estadoCotacao === 'anterior' ? ' · preço anterior' : '')).join(' · ')) : null);
-      })() : null,
-      o.itens?.length ? etiqueta('Na lista de compras', 'bom') : null,
-      o.promocao ? etiqueta('Promoção', 'bom') : null),
-  }));
+  const data = (ms) => new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' }).format(ms);
+  const faltando = (listaPrecos || []).filter((i) => ['acabou', 'acabando', 'pouco'].includes(i.estado));
+  const temOferta = faltando.filter((i) => ofertas.some((o) => (o.itens || []).includes(i.nome)));
+  const mercadosDeReposicao = [...new Set(temOferta.flatMap((i) => ofertas.filter((o) => (o.itens || []).includes(i.nome)).map((o) => nomeLoja(o.loja))))];
+  const resumoReposicao = faltando.length ? el('div', { class: 'casa-ofertas-reposicao' },
+    el('strong', {}, temOferta.length + ' de ' + faltando.length + ' itens em falta têm oferta local'),
+    el('p', { class: 'suave' }, temOferta.length
+      ? 'Onde encontrar: ' + mercadosDeReposicao.join(', ') + '. As ofertas de reposição aparecem primeiro; as demais promoções ficam no filtro Promoções.'
+      : 'Nenhum mercado tem oferta compatível para os itens em falta agora.')) : null;
+  const linhas = ofertas.map((o) => {
+    const comps = (o.itens || []).map((nome) => {
+      const p = (listaPrecos || []).find((x) => chaveProduto(x.nome) === chaveProduto(nome));
+      const cmp = comparacaoOnlineDaOferta(o, p);
+      return p && cmp ? { ...p, cmp } : null;
+    }).filter(Boolean);
+    const mesmoProduto = comps.filter((p) => p.cmp.mesmaMedida);
+    const mesmaBase = comps.filter((p) => p.cmp.mesmaBase);
+    const anteriores = comps.filter((p) => p.cmp.tipo === 'anterior');
+    const conferir = comps.filter((p) => p.cmp.tipo === 'conferir');
+    const linksContexto = (o.itens || []).slice(0, 3).map((nome) => el('a', { href: '#casa/precos', class: 'bt', onclick: (ev) => {
+      if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+      rascunhos.set('precos-busca', nome); rascunhos.delete('precos-filtro'); rascunhos.set('precos-pagina', '1');
+    } }, 'Ver preços de ' + nome));
+    const ref = o.precoReferencia && !(Number(o.medida?.qtd) === 1000 && o.medida?.base && !o.medida?.kit) ? o.precoReferencia : '';
+    return {
+      termo: [o.produto, o.loja, ...(o.itens || [])].join(' '), tipo: o.loja,
+      lista: o.itens?.length ? 1 : 0, promocao: o.promocao ? 1 : 0,
+      no: el('article', { class: 'cartao casa-oferta', 'data-na-lista': o.itens?.length ? '1' : null, 'data-promocao': o.promocao ? '1' : null, 'data-grau': (o.itensDetalhe || []).map((x) => x.grau).join(' ') || null },
+        el('p', { class: 'suave' }, nomeLoja(o.loja) + ' · ' + o.origem),
+        el('h3', { class: 'nome', title: o.produto }, maiuscula(o.produto)),
+        el('div', { class: 'preco-topo' }, el('strong', { class: 'preco-principal' }, reais(o.preco)),
+          ref ? el('span', { class: 'preco-referencia' }, ref) : null),
+        o.precoTexto && !ref ? el('p', { class: 'suave' }, o.precoTexto) : null,
+        el('p', { class: 'suave' }, o.validade
+          ? 'Validade informada na origem: vale até ' + diaMes(o.validade) + '/' + o.validade.slice(0, 4) + ', inclusive'
+          : 'Observada na origem por 48 h — não é validade anunciada · recebida em ' + data(o.quando)),
+        el('p', { class: 'suave' }, o.frete === 0 ? 'Frete grátis informado na oferta' : Number.isFinite(o.frete) && o.frete > 0 ? 'Frete ' + reais(o.frete) + ' informado na oferta (à parte)' : 'Frete não informado na oferta local'),
+        o.usual ? el('p', { class: 'suave' }, 'Preço usual dos mercados: ' + reais(o.usual)) : null,
+        ((o.itensDetalhe || []).some((x) => x.grau === 'conferir')) ? el('p', { class: 'suave' },
+          'Alternativa a conferir: ' + (o.itensDetalhe || []).filter((x) => x.grau === 'conferir').map((x) => x.nome + (x.motivo ? ' (' + x.motivo + ')' : '')).join(' · ')) : null,
+        ((o.itensDetalhe || []).some((x) => x.grau === 'mesma_base')) ? el('p', { class: 'suave' },
+          'Mesma base de medida, embalagem diferente: ' + (o.itensDetalhe || []).filter((x) => x.grau === 'mesma_base').map((x) => x.nome).join(' · ') + ' · compare desembolso e preço por ' + ((o.itensDetalhe || []).find((x) => x.grau === 'mesma_base')?.unidade || 'unidade')) : null,
+        mesmoProduto.length ? el('p', { class: 'suave' }, 'Online — mesmo produto e embalagem: ' + mesmoProduto.map((p) => maiuscula(p.nome) + ' ' + reais(p.preco) + (p.precoReferencia ? ' (' + p.precoReferencia + ')' : '') + (p.lojaNome ? ' · ' + p.lojaNome : '') + (p.quando ? ' · ' + quandoLeitura(p.quando) : '')).join(' · ')) : null,
+        mesmaBase.length ? el('p', { class: 'suave' }, 'Mesma base, embalagem diferente (não é a mesma embalagem; compare total e por unidade): ' + mesmaBase.map((p) => maiuscula(p.nome) + ' ' + reais(p.preco) + (p.unitario ? ' · ' + reais(p.unitario.valor) + '/' + p.unitario.rotulo : '') + (p.frete === 0 ? ' · frete grátis' : Number.isFinite(p.frete) ? ' · frete ' + reais(p.frete) : ' · frete não informado')).join(' · ')) : null,
+        anteriores.length ? el('p', { class: 'suave' }, 'Cotação online anterior (referência, não é preço atual nem economia): ' + anteriores.map((p) => maiuscula(p.nome) + ' ' + reais(p.preco)).join(' · ')) : null,
+        conferir.length ? el('p', { class: 'suave' }, 'Há cotação online — confira: ' + conferir.map((p) => maiuscula(p.nome) + ' ' + reais(p.preco) + (p.titulo ? ' · ' + p.titulo : '') + (p.estadoCotacao === 'anterior' ? ' · preço anterior' : '')).join(' · ')) : null,
+        o.itens?.length ? etiqueta('Na lista de compras', 'bom') : null,
+        o.promocao ? etiqueta('Promoção', 'bom') : null,
+        linksContexto.length ? el('div', { class: 'botoes' }, linksContexto) : null),
+    };
+  });
   const lojas = [...new Set(ofertas.map((o) => o.loja))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
   const extras = [{ chave: 'necessidade', rotulo: 'Filtrar por necessidade', opcoes: [['', 'Todas as ofertas'], ['lista', 'Só itens em falta'], ['promocao', 'Promoções']],
     combina: (l, v) => (v === 'lista' ? !!l.lista : v === 'promocao' ? !!l.promocao : true) }];
-
+  if (!rascunhos.has('ofertas-filtro') && ofertas.some((o) => o.itens?.length)) rascunhos.set('ofertas-filtro', 'lista');
   return secao('ofertas', 'Ofertas locais',
-    el('p', { class: 'suave' }, 'Ofertas dos mercados nos apps. As que servem para itens em falta aparecem primeiro; o preço comparável e a validade ficam em cada cartão.'),
-    filtravel('ofertas', 'Buscar produto ou loja', [['', 'Todas as lojas'], ...lojas.map((loja) => [loja, loja])], linhas,
+    el('p', { class: 'suave' }, 'Ofertas dos mercados nos apps. As que servem para itens em falta aparecem primeiro; o preço comparável, a origem e a validade ficam em cada cartão.'),
+    resumoReposicao,
+    filtravel('ofertas', 'Buscar produto ou loja', [['', 'Todas as lojas'], ...lojas.map((loja) => [loja, nomeLoja(loja)])], linhas,
       'grade-precos', 'Nenhuma oferta local disponível. Atualize os mercados para ler os apps.', 'Nenhuma oferta corresponde à busca.', 'Filtrar por loja', extras),
     dobra('casa-fontes-ofertas', 'Fontes e avisos',
       ultimaLeitura ? el('p', { class: 'suave' }, 'Última leitura em ' + data(ultimaLeitura)) : null,

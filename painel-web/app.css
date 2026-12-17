@@ -1022,3 +1022,9 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 .casa-app .botoes { margin-top: auto; }
 .casa-app .botoes > button { min-height: 44px; }
 .casa-app:focus-within { outline: 2px solid var(--azul, #338ced); outline-offset: 2px; }
+
+/* UX28: ofertas locais priorizam reposição e separam mesma embalagem, mesma base e anterior. */
+.casa-ofertas-reposicao { display: grid; gap: 4px; padding: 12px 14px; margin: 8px 0 14px; border: 1px solid var(--linha); border-radius: 12px; background: var(--fundo); }
+.casa-ofertas-reposicao strong { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.casa-ofertas-reposicao p { margin: 0; }
+.casa-oferta[data-grau] { border-inline-start: 3px solid var(--linha); }
