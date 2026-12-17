@@ -90,14 +90,26 @@ test('conferir meses: faturas pagas da API entram no total pago e o totalizador 
   assert.equal(nov.totais.pagas.total, 1904.07, 'contas pagas + faturas pagas da API');
   assert.equal(nov.totais.pagas.parcial, false);
   assert.equal(d.faturasPagasApi['2026-11'].quantidade, 2);
+  assert.deepEqual(d.faturasPagasApi['2026-11'].itens.map((x) => [x.conta, x.data, x.valor]), [['InfinitePay', '2026-11-05', 1729.94], ['InfinitePay', '2026-11-12', 23.63]]);
   const fonte = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
   const inicio = fonte.indexOf('function conferirMeses(c) {'), fim = fonte.indexOf('function abaDinheiro(', inicio);
   const bloco = fonte.slice(inicio, fim);
   assert.match(bloco, /Total pago/);
   assert.match(bloco, /Total recebido/);
   assert.match(bloco, /faturasPagas/);
-  assert.match(bloco, /Total pago/);
-  assert.match(bloco, /Total recebido/);
+  const ctx = {
+    el: (tag, attrs, ...kids) => ({ tag, attrs, kids: kids.flat(3).filter((x) => x != null) }),
+    rascunhos: new Map(), nomeMes: () => 'novembro', maiuscula: (s) => String(s), quantidade: (n, s, p) => n + ' ' + (n === 1 ? s : p),
+    reais: (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ','), numeroDisponivel: (n) => typeof n === 'number' && Number.isFinite(n),
+    linkConta: () => 'conta-linha', botao: (t) => 'botao:' + t, lista: (x) => x, quandoFoi: () => '', diaMes: (x) => x,
+    mov: (v, cl) => ({ valor: v, classe: cl }), desenhar: () => {},
+  };
+  vm.runInNewContext(bloco + '; this.render = conferirMeses;', ctx);
+  const texto = JSON.stringify(ctx.render(d));
+  assert.equal((texto.match(/Fatura paga · InfinitePay/g) || []).length, 2, 'as duas faturas da API entram na lista do mês');
+  assert.match(texto, /confirmada pela API do banco/);
+  assert.match(texto, /1729\.94/);
+  assert.match(texto, /23\.63/);
 });
 
 test('contas: Já pagas e recebidas e Próximo mês também recebem totalizador com cores e faturas da API', () => {
@@ -112,6 +124,7 @@ test('contas: Já pagas e recebidas e Próximo mês também recebem totalizador 
   const d = c.doPainel(new Date('2026-12-12T12:00:00Z'), { trs });
   assert.equal(d.totaisFeitas.pagas.contas.total, 100);
   assert.equal(d.totaisFeitas.pagas.faturasPagas.total, 289);
+  assert.deepEqual(d.totaisFeitas.pagas.faturasPagas.itens.map((x) => [x.conta, x.data, x.valor]), [['InfinitePay', '2026-12-08', 289]]);
   assert.equal(d.totaisFeitas.pagas.total, 389);
   assert.equal(d.totaisFeitas.recebidas.total, 800);
   assert.equal(d.proximo.totais.contas.total, 200);
@@ -123,4 +136,7 @@ test('contas: Já pagas e recebidas e Próximo mês também recebem totalizador 
   assert.match(fonte, /faturasPagas\?\.total/);
   assert.match(fonte, /class: 'sai'/);
   assert.match(fonte, /class: 'entra'/);
+  assert.match(fonte, /const linhaFaturaPaga = /);
+  assert.match(fonte, /linhasFaturasFeitas/);
+  assert.match(fonte, /linhasFaturasProx/);
 });

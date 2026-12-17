@@ -799,6 +799,11 @@ function conferirMeses(c) {
   const meses = c.anteriores.map((a) => a.mes), aberto = c.atrasadas?.length ? c.atrasadas[c.atrasadas.length - 1].data.slice(0, 7) : meses[0];
   const mes = meses.includes(rascunhos.get('conf-mes')) ? rascunhos.get('conf-mes') : meses.includes(aberto) ? aberto : meses[0];
   const selecionado = c.anteriores.find((a) => a.mes === mes), itens = selecionado.itens, abertas = itens.filter((l) => !l.pago && l.tipo === 'despesa');
+  const linhaFatura = (f) => {
+    const valor = Math.abs(Number(f && f.valor) || 0), conta = f && f.conta ? ' · ' + f.conta : '';
+    const detalhe = [f && f.data ? diaMes(f.data) : '', f && f.descricao ? f.descricao : 'pagamento de fatura', 'confirmada pela API do banco'].filter(Boolean).join(' · ');
+    return el('div', { class: 'item linha' }, el('div', {}, el('div', { class: 'nome' }, 'Fatura paga' + conta), el('div', { class: 'suave' }, detalhe)), mov(-valor));
+  };
   const totalColorido = (totais, tipo) => {
     if (!totais) return el('span', { class: 'valor suave' }, 'Não disponível');
     const valor = (tipo === 'despesa' ? -1 : 1) * (Number(totais.total) || 0);
@@ -830,11 +835,15 @@ function conferirMeses(c) {
         : botao(l.pago ? 'Desfazer baixa' : l.tipo === 'entrada' ? 'Recebi' : 'Paguei', { acao: l.pago ? 'naoPagar' : 'pagar', id: l.n }, { classe: l.pago ? 'leve' : 'on', rotuloLongo: (l.pago ? 'Desfazer ' : 'Marcar ') + l.nome });
       return el('div', { class: 'conta-com-acoes' }, linkConta(l, (l.tipo === 'entrada' ? 1 : -1) * valorEfetivo, detalhe), acao);
     });
+    const linhasFaturas = tipo === 'despesa'
+      ? [...(faturas.itens || [])].sort((a, b) => String(a.data).localeCompare(String(b.data))).map(linhaFatura)
+      : [];
+    const todasLinhas = [...linhas, ...linhasFaturas];
     const totalizador = el('div', { class: 'cartao totais-mes', 'aria-label': tituloTotal },
       el('div', { class: 'linha' }, el('strong', {}, tituloTotal + ' (' + qtdTexto + ')'), totalColorido(pagos, tipo)),
       faturas.total ? el('p', { class: 'suave' }, 'Inclui ' + reais(faturas.total) + ' de ' + quantidade(faturas.quantidade, 'fatura paga', 'faturas pagas') + ' confirmadas pela API do banco.') : null,
       emAberto.length ? el('p', { class: 'suave' }, quantidade(emAberto.length, 'lançamento em aberto', 'lançamentos em aberto') + ' fora deste total.') : null);
-    return el('div', {}, el('h3', {}, nome), linhas.length ? lista(linhas) : null, totalizador);
+    return el('div', {}, el('h3', {}, nome), todasLinhas.length ? lista(todasLinhas) : null, totalizador);
   }).filter(Boolean);
   return el('section', {}, el('h2', {}, 'Conferir meses anteriores'),
     el('div', { class: 'botoes' }, meses.map((m) => el('button', { type: 'button', class: m === mes ? 'on' : 'bt', 'aria-pressed': String(m === mes), 'data-foco': 'conf-' + m, onclick: () => { rascunhos.set('conf-mes', m); desenhar(); } }, maiuscula(nomeMes(m))))),
@@ -844,6 +853,11 @@ function conferirMeses(c) {
 }
 function abaDinheiro(d) {
   const c = d.dia && d.dia.contas, o = [el('h1', {}, 'Dinheiro'), el('p', { class: 'suave' }, maiuscula(nomeMes(d.resumo.mes)))];
+  const linhaFaturaPaga = (f) => {
+    const valor = Math.abs(Number(f && f.valor) || 0), conta = f && f.conta ? ' · ' + f.conta : '';
+    const detalhe = [f && f.data ? diaMes(f.data) : '', f && f.descricao ? f.descricao : 'pagamento de fatura', 'confirmada pela API do banco'].filter(Boolean).join(' · ');
+    return el('div', { class: 'item linha' }, el('div', {}, el('div', { class: 'nome' }, 'Fatura paga' + conta), el('div', { class: 'suave' }, detalhe)), mov(-valor));
+  };
   let blocoMes = null;
   if (c) {
     const k = c.cartoes, entra = c.renda && c.renda.length ? c.renda.map((x) => x.nome + ' ' + (x.nota || '')).join(' · ') : '';
@@ -950,13 +964,15 @@ function abaDinheiro(d) {
       const tp = c.proximo.totais || { contas: { quantidade: c.proximo.contas.length, total: c.proximo.total }, recebidas: { quantidade: c.proximo.entradas?.length || 0, total: (c.proximo.entradas || []).reduce((s, x) => s + (numeroDisponivel(x.valor) ? x.valor : 0), 0) }, faturasPagas: { quantidade: 0, total: 0 } };
       const totalContasProx = (Number(tp.contas?.total) || 0) + (Number(tp.faturasPagas?.total) || 0);
       const totalEntradasProx = Number(tp.recebidas?.total) || 0;
-      const tituloProx = el('span', {}, maiuscula(nomeMes(c.proximo.mes)) + ': ' + c.proximo.contas.length + ' contas, ', el('span', { class: 'sai' }, reais(totalContasProx)));
+      const linhasFaturasProx = [...(tp.faturasPagas?.itens || [])].sort((a, b) => String(a.data).localeCompare(String(b.data))).map(linhaFaturaPaga);
+      const qtdContasProx = c.proximo.contas.length + (Number(tp.faturasPagas?.quantidade) || 0);
+      const tituloProx = el('span', {}, maiuscula(nomeMes(c.proximo.mes)) + ': ' + qtdContasProx + ' contas, ', el('span', { class: 'sai' }, reais(totalContasProx)));
       const totalizadorProx = el('div', { class: 'cartao totais-mes', 'aria-label': 'Totais previstos de ' + nomeMes(c.proximo.mes) },
-        el('div', { class: 'linha' }, el('strong', {}, 'Contas previstas (' + quantidade(c.proximo.contas.length, 'conta', 'contas') + ')'), mov(-totalContasProx, 'valor')),
+        el('div', { class: 'linha' }, el('strong', {}, 'Contas previstas (' + quantidade(c.proximo.contas.length, 'conta', 'contas') + (tp.faturasPagas?.quantidade ? ' + ' + quantidade(tp.faturasPagas.quantidade, 'fatura paga', 'faturas pagas') : '') + ')'), mov(-totalContasProx, 'valor')),
         totalEntradasProx ? el('div', { class: 'linha' }, el('strong', {}, 'Entradas previstas (' + quantidade(tp.recebidas?.quantidade || 0, 'entrada', 'entradas') + ')'), mov(totalEntradasProx, 'valor')) : null,
         tp.faturasPagas?.total ? el('p', { class: 'suave' }, 'Inclui ' + reais(tp.faturasPagas.total) + ' de faturas pagas confirmadas pela API.') : null);
       o.push(dobra('proximo', tituloProx,
-        lista(c.proximo.contas.map((l) => linkConta(l,-l.valor,'dia '+diaMes(l.data)+(ORIGEM[l.origem]?' · '+ORIGEM[l.origem]:'')))), totalizadorProx));
+        lista([...c.proximo.contas.map((l) => linkConta(l,-l.valor,'dia '+diaMes(l.data)+(ORIGEM[l.origem]?' · '+ORIGEM[l.origem]:''))), ...linhasFaturasProx]), totalizadorProx));
     }
     o.push(dobra('nova', 'Adicionar conta ou entrada', formConta()));
     const abertas = [...c.aPagar, ...c.aReceber].filter(l=>l.recorrencia && !l.recorrencia.protegida && !l.pago);
@@ -969,7 +985,7 @@ function abaDinheiro(d) {
       })();
       const totalPago = Number(tot.pagas?.total) || 0, totalRecebido = Number(tot.recebidas?.total) || 0;
       const faturasFeitas = tot.pagas?.faturasPagas || { quantidade: 0, total: 0 };
-      const tituloFeitas = el('span', {}, 'Já pagas e recebidas (' + c.feitas.length + ') · ', el('span', { class: 'sai' }, 'pago ' + reais(totalPago)), ' · ', el('span', { class: 'entra' }, 'recebido ' + reais(totalRecebido)));
+      const tituloFeitas = el('span', {}, 'Já pagas e recebidas (' + (c.feitas.length + (Number(faturasFeitas.quantidade) || 0)) + ') · ', el('span', { class: 'sai' }, 'pago ' + reais(totalPago)), ' · ', el('span', { class: 'entra' }, 'recebido ' + reais(totalRecebido)));
       const textoParcial = (t) => t?.parcial ? 'Parcial: ' + reais(t.total) + ' (' + quantidade(t.semValor, 'sem valor', 'sem valor') + ')' : null;
       const totalizador = el('div', { class: 'cartao totais-mes', 'aria-label': 'Totais de contas pagas e recebidas' },
         el('div', { class: 'linha' }, el('strong', {}, 'Total pago (' + quantidade(tot.pagas?.contas?.quantidade ?? tot.pagas?.quantidade ?? 0, 'conta paga', 'contas pagas') + (faturasFeitas.quantidade ? ' + ' + quantidade(faturasFeitas.quantidade, 'fatura paga', 'faturas pagas') : '') + ')'), textoParcial(tot.pagas) ? el('span', { class: 'valor sai' }, textoParcial(tot.pagas)) : mov(-totalPago, 'valor')),
@@ -981,7 +997,8 @@ function abaDinheiro(d) {
         const acao = l.doBanco && l.pago ? el('span', { class: 'suave' }, 'Conciliada no banco · evidência preservada') : botao('Desfazer', { acao: 'naoPagar', id: l.n }, { classe: 'leve', rotuloLongo: 'Desfazer: ' + l.nome });
         return el('div', { class: 'item linha' }, el('div', {}, acentuar(l.nome), el('div', { class: 'suave' }, detalhe)), acao);
       });
-      o.push(dobra('feitas', tituloFeitas, lista(linhasFeitas), totalizador));
+      const linhasFaturasFeitas = [...(faturasFeitas.itens || [])].sort((a, b) => String(a.data).localeCompare(String(b.data))).map(linhaFaturaPaga);
+      o.push(dobra('feitas', tituloFeitas, lista([...linhasFeitas, ...linhasFaturasFeitas]), totalizador));
     }
   }
   o.push(el('h2', {}, 'Gastos'), ...blocoGastos(d));
