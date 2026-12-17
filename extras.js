@@ -299,6 +299,8 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   };
 
   async function lerVigia(v) {
+    // Pedido do dono (17/12/2026): o site das lojas não é mais lido; o link fica salvo no painel.
+    if (require('./links-compra').urlDaLoja(v.url)) return;
     if (conferindoVigias.has(v.id)) return;
     conferindoVigias.add(v.id);
     v.checado = Date.now();
@@ -474,6 +476,10 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     if ((m = t.match(/^estoque\s+(.+?)\s+(\d+)$/))) { const k = achaItem(m[1]) || m[1]; X.estoque[k] = X.estoque[k] || { qtd: null, min: 1 }; X.estoque[k].qtd = Number(m[2]); delete X.estoque[k].estado; salvarEstado(); return `🧺 ${k}: ${m[2]}.` + (X.estoque[k].qtd <= X.estoque[k].min ? ' ⚠️ no mínimo, vou lembrar de repor.' : ''); }
     if ((m = t.match(/^(?:usei|acabou)\s+(.+?)(?:\s+(\d+))?$/))) { const k = achaItem(m[1]); if (!k) return null; const e = X.estoque[k]; const usada = m[2] ? Number(m[2]) : (t.startsWith('acabou') ? (e.qtd || 1) : 1); e.ultimoUso = Date.now(); e.qtd = Math.max(0, (e.qtd == null ? 1 : e.qtd) - usada); e.usos = [...(e.usos || []), { em: Date.now(), qtd: usada }].slice(-40); try { require('./estoque-ledger').registrarEvento(X, { tipo: 'consumo', item: k, qtd: -usada, em: Date.now(), origem: 'comando' }); } catch { /* o anel de usos continua valendo */ } delete e.estado; salvarEstado(); return `🧺 ${k}: ${e.qtd}.` + (e.qtd <= e.min ? ' ⚠️ hora de repor.' : ''); }
     if ((m = t.match(/^minimo\s+(.+?)\s+(\d+)$/))) { const k = achaItem(m[1]); if (!k) return null; X.estoque[k].min = Number(m[2]); salvarEstado(); return `🧺 Aviso de ${k} com ${m[2]} ou menos.`; }
+    if ((m = t.match(/^vigia\s+(https:\/\/\S+)\s+([\d.,]+)$/)) && require('./links-compra').urlDaLoja(orig)) {
+      const r = require('./links-compra').criarLinksCompra({ estado, salvarEstado }).colar(orig.match(/https:\/\/\S+/)[0]);
+      return 'Por enquanto não leio o site das lojas.' + (r.ok ? ' Salvei o link no painel, em Casa › Links para comprar.' : '') + ' Para acompanhar o preço pelos apps, peça: quanto custa o produto.';
+    }
     if ((m = t.match(/^vigia\s+(https:\/\/\S+)\s+([\d.,]+)$/))) { const v = { id: ++X.seq, url: orig.match(/https:\/\/\S+/)[0], alvo: num(m[2]) }; X.vigias.push(v); salvarEstado(); return `🏷️ Vigiando (nº ${v.id}) até ficar em ${brl(v.alvo)} ou menos. Confiro a cada 6 h e só aviso; compra é sua.`; }
     if (/^vigias$/.test(t)) return X.vigias.length ? '🏷️ Vigias:\n' + X.vigias.map((v) => `${v.id}. alvo ${brl(v.alvo)}${v.ultimo ? `, último ${brl(v.ultimo)}` : ''} — ${v.url}`).join('\n') : '🏷️ Nenhum vigia. Use: *vigia https://... 89,90*';
     if ((m = t.match(/^tira vigia\s+(\d+)$/))) { X.vigias = X.vigias.filter((v) => v.id !== Number(m[1])); salvarEstado(); return '🗑️ Vigia removido.'; }

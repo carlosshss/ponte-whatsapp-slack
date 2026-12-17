@@ -261,4 +261,19 @@ test('produto acompanhado no preço-alvo: o aviso leva o link salvo; nem Claude 
   assert.deepEqual(proibidas, []);
 });
 
+test('vigia de link: página de loja não é lida; o link vai para o painel', async () => {
+  const os = require('node:os'), lidas = [];
+  const estado = {};
+  const extras = require('./extras').criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => true,
+    consultarPagina: async (u) => { lidas.push(u); return '<span>R$ 10,00</span>'; } });
+  const r = await extras.comando('vigia https://www.amazon.com.br/dp/b0abcdef12 50', 'vigia https://www.amazon.com.br/dp/B0ABCDEF12 50');
+  assert.match(r, /^Por enquanto não leio o site das lojas\. Salvei o link no painel, em Casa › Links para comprar\./);
+  assert.equal(estado.linksCompra[0].link, 'https://www.amazon.com.br/dp/B0ABCDEF12');
+  // vigia antigo de loja, de antes do pedido: a rotina não lê mais a página
+  estado.extras.vigias.push({ id: 99, url: 'https://produto.mercadolivre.com.br/MLB-1-x', alvo: 20 });
+  assert.equal(extras.conferirVigia(99), true);
+  await new Promise((ok) => setTimeout(ok, 20));
+  assert.deepEqual(lidas, []);
+});
+
 module.exports = { appsFalsos, LEITE, navegadorProibido };
