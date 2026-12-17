@@ -1006,3 +1006,19 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 @media (min-width: 768px) { .grade-precos { grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); } }
 @media (min-width: 1024px) { .grade-precos { grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); } }
 @media (min-width: 1440px) { .grade-precos { grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); } }
+
+/* UX27: atualização de preços e ofertas — cartões de fontes alinhados, status textual e toque confortável. */
+.casa-apps-acoes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.casa-apps-acoes > button { min-height: 44px; }
+.casa-apps-grade { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); margin: 8px 0 18px; }
+@media (min-width: 768px) { .casa-apps-grade { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1024px) { .casa-apps-grade { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.casa-app { display: grid; gap: 8px; align-content: space-between; min-width: 0; margin: 0; }
+.casa-app-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.casa-app-topo .nome { min-width: 0; overflow-wrap: anywhere; }
+.casa-app-dados { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 4px 10px; margin: 0; font-size: .86rem; }
+.casa-app-dados dt { color: var(--suave); }
+.casa-app-dados dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.casa-app .botoes { margin-top: auto; }
+.casa-app .botoes > button { min-height: 44px; }
+.casa-app:focus-within { outline: 2px solid var(--azul, #338ced); outline-offset: 2px; }

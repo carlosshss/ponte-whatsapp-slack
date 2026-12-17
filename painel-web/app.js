@@ -1544,7 +1544,7 @@ function abaCasa(d, parte, id) {
     // O marcador conta os produtos da lista de compras (o "de N" de "Preços da lista de compras"); sem eles, os acompanhados.
     const sub = subsecoes('casa', pagina, [['ofertas', 'Ofertas locais', (local.ofertas || []).length], ['precos', 'Preços online', (x.precosDaLista || []).filter((i) => i.preco != null).length || precos.length]]);
     sub.classList.add('casa-subnav'); sub.setAttribute('aria-label', 'Dentro de Ofertas');
-    return [...o, sub, sugestoesDeNomes(x.sugestoesNomes), pagina === 'precos' ? precosDaCasa(estoque, precos, null, x.precosDaLista || []) : ofertasDaCasa(local, avisosDeCasa(d), x.precosDaLista || []), quadroAppsLojas(x.appsLojas)];
+    return [...o, sub, sugestoesDeNomes(x.sugestoesNomes), pagina === 'precos' ? precosDaCasa(estoque, precos, avisosDeCasa(d), x.precosDaLista || []) : ofertasDaCasa(local, avisosDeCasa(d), x.precosDaLista || []), quadroAppsLojas(x.appsLojas)];
   }
   // #casa/lista abre já filtrada para repor; #casa/estoque mostra tudo
   if (rascunhos.get('casa-pagina') !== pagina) {
@@ -1618,30 +1618,55 @@ function quadroAppsLojas(d) {
   if (!d) return null;
   const apps = Array.isArray(d.apps) ? d.apps : [];
   const mercados = apps.filter((a) => a.mercado), lojas = apps.filter((a) => !a.mercado);
-  const lidas = apps.filter((a) => a.ultima > 0);
-  const ultima = lidas.length ? Math.max(...lidas.map((a) => a.ultima)) : 0;
-  const linhaApp = (app) => el('li', {},
-    el('strong', {}, app.origem),
-    app.ultima ? ' · ' + horaSP(app.ultima) + ' · ' + quantidade(app.produtos, 'produto', 'produtos') : ' · ainda não lido',
-    app.motivo ? ' · ' + app.motivo : '', app.naFila ? ' · Na fila' : '',
-    ' ', botao('Atualizar', { acao: 'appsAtualizar', alvo: app.id }, { rotuloLongo: 'Atualizar ' + app.origem }));
-  return secao('apps-lojas', 'Apps das lojas',
+  const STATUS = {
+    atualizado: ['Atualizado', 'bom'], na_fila: ['Na fila', 'info'], lendo: ['Lendo agora', 'info'],
+    falhou: ['Falhou', 'atencao'], bloqueado: ['Celular bloqueado', 'atencao'], sem_ofertas: ['Sem ofertas', 'neutro'],
+    tentou: ['Tentou, sem sucesso', 'atencao'], nunca_lido: ['Nunca lido', 'neutro'],
+  };
+  const statusDe = (app) => STATUS[app.status] || [app.status || 'Sem informação', 'neutro'];
+  const ultimoSucessoDe = (lista) => Math.max(0, ...lista.map((a) => Number(a.ultimoSucesso || a.ultima || 0)));
+  const ultimaMercado = d.grupos?.mercados?.ultimoSucesso ?? ultimoSucessoDe(mercados);
+  const ultimaLoja = d.grupos?.lojas?.ultimoSucesso ?? ultimoSucessoDe(lojas);
+  const fila = d.lendo || d.progresso ? (d.progresso || 'Lendo uma fonte') + (d.naFila ? ' · ' + quantidade(d.naFila, 'leitura na fila', 'leituras na fila') : '')
+    : d.naFila ? quantidade(d.naFila, 'leitura na fila', 'leituras na fila') : 'Fila vazia';
+  const dadosApp = (app) => {
+    const [selo, tom] = statusDe(app);
+    const n = Number(app.produtos || 0);
+    const contagem = app.mercado ? quantidade(n, 'oferta lida', 'ofertas lidas') : quantidade(n, 'anúncio lido', 'anúncios lidos');
+    const bloqueio = app.status === 'bloqueado' || /bloquead|desbloqueie|tela bloqueada/i.test(String(app.motivo || ''));
+    const motivo = bloqueio ? 'Celular bloqueado — desbloqueie e tente novamente.' : app.motivo || (app.status === 'nunca_lido' ? 'Ainda não li este app.' : '');
+    return el('article', { class: 'cartao casa-app', role: 'listitem', 'data-app': app.id, 'data-grupo': app.grupo || (app.mercado ? 'mercados' : 'lojas'), 'data-status': app.status || '' },
+      el('div', { class: 'linha casa-app-topo' }, el('strong', { class: 'nome' }, app.nome || app.origem || app.id), etiqueta(selo, tom)),
+      el('dl', { class: 'casa-app-dados' },
+        el('dt', {}, 'Última tentativa'), el('dd', {}, app.ultimaTentativa ? quandoLeitura(app.ultimaTentativa) : 'não informada'),
+        el('dt', {}, 'Último sucesso'), el('dd', {}, app.ultimoSucesso ? quandoLeitura(app.ultimoSucesso) : 'nenhum'),
+        el('dt', {}, 'Leitura'), el('dd', {}, app.ultimoSucesso ? contagem : 'nenhuma leitura concluída'),
+        el('dt', {}, 'Itens compatíveis'), el('dd', {}, Number.isFinite(app.compat) ? quantidade(app.compat, 'item compatível', 'itens compatíveis') : 'não informado'),
+        el('dt', {}, 'Próxima leitura'), el('dd', {}, app.proximoEm ? quandoLeitura(app.proximoEm) : 'horário não informado'),
+        el('dt', {}, 'Fila do celular'), el('dd', {}, app.lendo ? 'Lendo agora' : app.naFila ? 'Na fila (uma leitura por vez)' : 'Nada pendente')),
+      motivo ? el('p', { class: 'suave erro', role: 'status' }, motivo) : null,
+      app.ultimoSucesso && app.status !== 'atualizado' ? el('p', { class: 'suave' }, 'Último resultado anterior preservado: ' + quandoLeitura(app.ultimoSucesso)) : null,
+      el('div', { class: 'botoes' }, botao('Atualizar', { acao: 'appsAtualizar', alvo: app.id }, { rotuloLongo: 'Atualizar ' + (app.nome || app.origem || app.id), extra: { disabled: app.lendo || app.naFila || null } })));
+  };
+  const grade = (lista) => el('div', { class: 'casa-apps-grade', role: 'list' }, lista.map(dadosApp));
+  const horarios = d.horarios || {};
+  return secao('apps-lojas', 'Atualização de preços e ofertas',
     el('div', { class: 'casa-apps-resumo' },
-      el('p', { class: 'suave', role: 'status' }, [quantidade(apps.length, 'app', 'apps'), quantidade(mercados.length, 'mercado', 'mercados'), quantidade(lojas.length, 'loja online', 'lojas online'),
-        ultima ? 'última leitura ' + horaSP(ultima) : 'nenhuma leitura ainda'].join(' · ')),
-      d.progresso ? el('p', { class: 'suave', role: 'status' }, d.progresso) : null,
+      el('p', { class: 'suave', role: 'status' }, [quantidade(mercados.length, 'mercado', 'mercados'), quantidade(lojas.length, 'loja online', 'lojas online'),
+        'mercados: ' + (ultimaMercado ? 'último sucesso ' + quandoLeitura(ultimaMercado) : 'sem leitura concluída'),
+        'lojas: ' + (ultimaLoja ? 'último sucesso ' + quandoLeitura(ultimaLoja) : 'sem leitura concluída')].join(' · ')),
+      el('p', { class: 'suave', role: 'status' }, fila),
       d.ultima ? el('p', { class: 'suave' }, d.ultima.texto) : null,
-      el('div', { class: 'botoes' },
-        botao('Atualizar mercados', { acao: 'appsAtualizar', alvo: 'mercados' }),
-        botao('Atualizar lojas', { acao: 'appsAtualizar', alvo: 'lojas' }),
-        botao('Atualizar tudo', { acao: 'appsAtualizar', alvo: 'tudo' }))),
-    dobra('casa-apps-detalhe', 'Fontes, horários e o que cada atualização faz',
-      el('ul', { class: 'casa-fontes' },
-        el('li', {}, 'Atualizar mercados: lê as ofertas nos apps do Fort, do Catarinão e do Brasil Atacadista.'),
-        el('li', {}, 'Atualizar lojas: procura o preço dos itens da lista nos apps da Amazon, do Mercado Livre e da Shopee.'),
-        el('li', {}, 'Atualizar tudo: faz as duas leituras, uma depois da outra.')),
-      el('h3', { class: 'casa-titulo' }, 'Mercados'), el('ul', { class: 'casa-fontes' }, mercados.map(linhaApp)),
-      el('h3', { class: 'casa-titulo' }, 'Lojas online'), el('ul', { class: 'casa-fontes' }, lojas.map(linhaApp))));
+      el('div', { class: 'botoes casa-apps-acoes' },
+        botao('Atualizar tudo', { acao: 'appsAtualizar', alvo: 'tudo' }, { classe: 'on', rotuloLongo: 'Atualizar todas as fontes de preços uma por vez' }),
+        botao('Atualizar mercados', { acao: 'appsAtualizar', alvo: 'mercados' }, { rotuloLongo: 'Atualizar somente as ofertas dos mercados' }),
+        botao('Atualizar lojas', { acao: 'appsAtualizar', alvo: 'lojas' }, { rotuloLongo: 'Atualizar somente os preços das lojas online' }))),
+    dobra('casa-apps-detalhe', 'Detalhes das ' + apps.length + ' fontes',
+      el('p', { class: 'suave' }, 'Uma leitura por vez no celular; cada fonte guarda o último sucesso mesmo quando a tentativa seguinte falha. O horário é de Brasília.'),
+      (horarios.mercados || horarios.lojas) ? el('p', { class: 'suave' }, 'Horários configurados: mercados ' + (horarios.mercados || []).join(', ') + ' · lojas ' + (horarios.lojas || []).join(', ') + '.') : null,
+      el('div', { class: 'botoes' }, atalho('robo/preferencias', 'Ajustar horários dos avisos', 'bt')),
+      el('h3', { class: 'casa-titulo' }, 'Mercados'), grade(mercados),
+      el('h3', { class: 'casa-titulo' }, 'Lojas online'), grade(lojas)));
 }
 function formularioHorariosApps(horarios) {
   if (!horarios) return null;

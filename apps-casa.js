@@ -765,6 +765,20 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     salvarEstado();
     return { ok: true, mensagem: `${ROTULO_GRUPO[grupo]}: ${lidos.join(', ')}.` };
   }
+  /** Próximo horário real (America/Sao_Paulo) de uma lista ['07:00', '12:00']. */
+  function proximoHorario(lista, em = agora()) {
+    const p = horaSp.partes(em);
+    if (!p || !Array.isArray(lista) || !lista.length) return null;
+    const minutos = lista.map((h) => { const m = String(h || '').match(/^(\d{1,2}):(\d{2})$/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; })
+      .filter((m) => m != null).sort((a, b) => a - b);
+    if (!minutos.length) return null;
+    const atual = p.hora * 60 + p.minuto;
+    const hoje = minutos.find((m) => m > atual);
+    const alvo = hoje ?? minutos[0];
+    const dia = horaSp.dia(em);
+    const base = horaSp.inicioDoDia(hoje !== undefined || alvo > atual ? dia : horaSp.somarDias(dia, 1));
+    return base + alvo * 60000;
+  }
   function slotDe(lista) {
     const t = agora(), min = horaSp.minutoDoDia(t), dia = horaSp.dia(t);
     let achou = null;
@@ -792,12 +806,26 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       const lote = lotes.find((l) => l.jobs.includes(atual));
       progresso = atual.rotulo + (lote && lote.jobs.length > 1 ? ` ${lote.jobs.indexOf(atual) + 1} de ${lote.jobs.length}` : '');
     }
+    const hs = horarios();
+    const apps = [...MERCADOS, ...LOJAS].map((id) => {
+      const a = A.apps[id] || {}, mercado = !!L.NOMES[id].mercado, grupo = mercado ? 'mercados' : 'lojas';
+      const naFila = emFila(id);
+      const lendo = !!atual && (atual.chave === 'mercado:' + id || atual.chave === 'promocoes:' + id || (atual.chave.startsWith('item:') && atual.chave.split(':')[2].split('+').includes(id)));
+      const motivo = a.motivo || null;
+      const status = lendo ? 'lendo' : naFila ? 'na_fila' : motivo ? (/bloquead|tela bloqueada|desbloqueie|celular.*bloqueado/i.test(motivo) ? 'bloqueado' : 'falhou')
+        : a.em ? 'atualizado' : a.tentou ? 'tentou' : 'nunca_lido';
+      return { id, nome: L.NOMES[id].nome, origem: 'app ' + L.NOMES[id].de, mercado, grupo,
+        ultima: a.em || 0, ultimoSucesso: a.em || 0, ultimaTentativa: a.tentou || a.em || 0,
+        produtos: a.n || 0, unidade: mercado ? 'ofertas lidas' : 'anuncios lidos', unidadeSingular: mercado ? 'oferta lida' : 'anuncio lido',
+        status, motivo, naFila, lendo,
+        proximoEm: proximoHorario(hs[grupo], agora()), horarios: hs[grupo],
+        compat: typeof a.compat === 'number' ? a.compat : null };
+    });
     return {
-      progresso, naFila: fila.length, ultima: A.ultima || null, horarios: horarios(),
-      apps: [...MERCADOS, ...LOJAS].map((id) => {
-        const a = A.apps[id] || {};
-        return { id, nome: L.NOMES[id].nome, origem: 'app ' + L.NOMES[id].de, mercado: L.NOMES[id].mercado, ultima: a.em || 0, produtos: a.em ? a.n || 0 : 0, motivo: a.motivo || (a.em ? null : 'Ainda não li este app'), naFila: emFila(id) };
-      }),
+      progresso, naFila: fila.length, lendo: !!atual, ultima: A.ultima || null, horarios: hs,
+      grupos: { mercados: { ultimoSucesso: Math.max(0, ...apps.filter((x) => x.grupo === 'mercados').map((x) => x.ultimoSucesso)), proximoEm: proximoHorario(hs.mercados, agora()) },
+        lojas: { ultimoSucesso: Math.max(0, ...apps.filter((x) => x.grupo === 'lojas').map((x) => x.ultimoSucesso)), proximoEm: proximoHorario(hs.lojas, agora()) } },
+      apps,
     };
   }
   /** Apps que pediram algo que só o dono resolve, para o aviso de saúde. */
