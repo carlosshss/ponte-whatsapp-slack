@@ -743,6 +743,13 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       const r = conexao.atualizar(c);
       return json(res, r.ok ? 200 : r.status, r.ok ? r : { erro: r.texto });
     }
+    // Pedido do dono (17/12/2026): sem o site das lojas, carrinho externo, checkout, cupom, frete e sessão
+    // não abrem nada; respondem com uma frase simples e o painel esconde os botões.
+    if (req.method === 'POST' && compras && !compras.siteDasLojas?.() && ['/api/compras/oferta-viva', '/api/compras/frete', '/api/compras/pedido-loja', '/api/compras/sincronizar',
+      '/api/compras/cupom-externo', '/api/compras/comparar-cesta', '/api/compras/editar-externo', '/api/compras/condicoes-externas', '/api/compras/cupons-externos',
+      '/api/compras/checkout-assistido', '/api/compras/carrinho-externo', '/api/compras/conferir-revisao', '/api/compras/sessao'].includes(url.pathname)) {
+      return json(res, 409, { erro: compras.FRASE_SEM_SITE || 'Por enquanto a Ponte não mexe no carrinho das lojas. Use o link salvo.' });
+    }
     if(url.pathname==='/api/compras/oferta-viva'&&req.method==='POST'){
       if(!compras?.conferirOfertaAoVivo)return json(res,503,{erro:'Compras indisponíveis.'});
       if(req.headers['x-csrf']!==s.csrf)return json(res,403,{erro:'token inválido'});
