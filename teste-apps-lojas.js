@@ -483,14 +483,19 @@ test('app de mercado que demora a abrir ganha uma segunda tentativa, e só uma',
   assert.equal(d.comandos.at(-3), 'shell input keyevent SLEEP');
 });
 
-test('quadro das lojas diz que busca e preço são pelos apps, e carrinho e pagamento nunca', () => {
+test('quadro das lojas: busca e preço pelos apps, carrinho não por enquanto, pedido e pagamento com você, rastreio por apps e Gmail', () => {
   const { matrizDaLoja } = require('./compras-capacidades');
   const celula = (m, id) => m.find((e) => e.id === id).estado;
   for (const loja of ['amazon', 'mercadoLivre', 'shopee']) {
-    const m = matrizDaLoja(loja, false, false, false, false, true);
-    assert.match(celula(m, 'busca'), /app da loja no celular, só leitura/);
-    assert.match(celula(m, 'carrinho'), /^Nunca pelo app/);
-    assert.match(celula(m, 'pagamento'), /^Nunca pelo app/);
+    // com ou sem sessão guardada do navegador, o quadro é o dos apps (pedido do dono, 17/12)
+    for (const m of [matrizDaLoja(loja, false, false, false, false, true), matrizDaLoja(loja, false, false, true, false, true)]) {
+      assert.match(celula(m, 'busca'), /^Pelos apps do celular/);
+      assert.equal(celula(m, 'carrinho'), 'Não por enquanto; a Ponte salva o link');
+      assert.equal(celula(m, 'pedido'), 'Você, no app da loja');
+      assert.equal(celula(m, 'pagamento'), 'Você, no app da loja');
+      assert.equal(celula(m, 'rastreio'), 'Apps e Gmail');
+      assert.doesNotMatch(m.map((e) => e.estado).join(' '), /navegador|checkout assistido|a validar no S20/i);
+    }
   }
   assert.equal(celula(matrizDaLoja('google', false, false, false, false, true), 'busca'), 'Link oficial de pesquisa');
 });

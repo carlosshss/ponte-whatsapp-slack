@@ -23,7 +23,7 @@ const COM_ARQUIVO = new Set(['image', 'document', 'video', 'sticker', 'ptv']);
 const USOS = {
   nota: 'registrar a nota fiscal/cupom (gastos do mercado)',
   produto: 'produto no mercado: registrar e vigiar o preço',
-  amazon: 'procurar o produto da foto na Amazon (mais barato; com "carrinho" na legenda só coloca no carrinho, nunca finaliza compra)',
+  amazon: 'procurar o produto da foto nos apps das lojas (Amazon, Mercado Livre e Shopee) e mandar o melhor de cada uma com o link, que fica salvo no painel; com "carrinho" na legenda também só manda o link: a Ponte não põe nada no carrinho das lojas',
   refeicao: 'refeição: estimar calorias e somar no dia',
   ler: 'mandar a leitura fiel do arquivo (resumo e conteúdo)',
   guardar: 'guardar o arquivo no cofre (texto = título)',

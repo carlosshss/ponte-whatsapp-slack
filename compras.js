@@ -326,10 +326,10 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const sessao = id==='google'?null:sessaoLoja(id);
     const temSessao=!!sessao?.ativa;
     const verificacao = (dados().sessoes || {})[id] || null;
-    const est = verificacao?.estado === 'autenticado_verificado' ? 'Sessão verificada' : verificacao ? 'Sessão: ' + String(verificacao.estado).replaceAll('_', ' ') : temSessao ? 'Login guardado · ainda não testado' : api ? 'API configurada' : 'Pesquisa assistida';
+    const est = !siteDasLojas && id !== 'google' ? (appsCelular ? 'Pelos apps do celular' : 'Pesquisa assistida') : verificacao?.estado === 'autenticado_verificado' ? 'Sessão verificada' : verificacao ? 'Sessão: ' + String(verificacao.estado).replaceAll('_', ' ') : temSessao ? 'Login guardado · ainda não testado' : api ? 'API configurada' : 'Pesquisa assistida';
     return { id, nome: l.nome, estado: est,
       capacidade: id === 'google' ? 'Pesquisa' : pedidos ? 'Catálogo, frete e acompanhamento da conta compradora' :
-        api ? 'Catálogo e frete por API' : 'Compra no site da loja', matriz: matrizDaLoja(id, !!api, !!pedidos, temSessao, !!nav, !!appsCelular), sessaoNavegador: sessao?{ativa:temSessao,salvoEm:sessao.salvoEm||null,motivo:sessao.motivo||null}:null, verificacao };
+        api ? 'Catálogo e frete por API' : !siteDasLojas ? 'Busca e preço pelos apps; a compra é sua, no app da loja' : 'Compra no site da loja', matriz: matrizDaLoja(id, !!api, !!pedidos, temSessao && !!nav, !!nav, !!appsCelular), sessaoNavegador: siteDasLojas&&sessao?{ativa:temSessao,salvoEm:sessao.salvoEm||null,motivo:sessao.motivo||null}:null, verificacao: siteDasLojas ? verificacao : null };
   });
   function carrinho(origem = null, pedido = null) {
     const c = dados();

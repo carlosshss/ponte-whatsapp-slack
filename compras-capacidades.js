@@ -46,12 +46,21 @@ function matrizDaLoja(id, api = false, pedidos = false, navegador = false, pesqu
     dados.pagamento = 'Você confirma no site, no seu aparelho';
   }
   if (pesquisaAoVivo && loja) dados.busca = 'Pesquisa ao vivo pelo navegador quando você pede; conta e disponibilidade ainda não testadas';
-  // Apps instalados no celular: só leitura de busca, preço e promoções. Carrinho, pedido e pagamento nunca são feitos neles.
+  // Pedido do dono (17/12/2026): tudo pelos apps do celular, sem site e sem carrinho das lojas.
+  // A Ponte só lê busca, preço, promoções e entregas nos apps; o pedido e o pagamento são dele.
   if (appsDoCelular && loja) {
-    dados.busca = 'Busca e preço pelo app da loja no celular, só leitura: nos horários automáticos e quando você pede';
-    dados.catalogo = 'Promoções lidas no app da loja, cruzadas com a sua lista';
-    dados.carrinho = pesquisa ? fora : 'Nunca pelo app do celular; ' + dados.carrinho.charAt(0).toLowerCase() + dados.carrinho.slice(1);
-    dados.pagamento = 'Nunca pelo app do celular; ' + dados.pagamento.charAt(0).toLowerCase() + dados.pagamento.slice(1);
+    const voce = 'Você, no app da loja';
+    Object.assign(dados, {
+      busca: 'Pelos apps do celular: nos horários automáticos e quando você pede',
+      catalogo: 'Promoções lidas no app da loja, cruzadas com a sua lista',
+      conta: 'A conta fica no app da loja; o login é seu',
+      frete: 'Quando o app mostra, junto do preço',
+      cupons: voce,
+      carrinho: 'Não por enquanto; a Ponte salva o link',
+      pedido: voce, pagamento: voce,
+      rastreio: 'Apps e Gmail',
+      devolucao: voce + '; registro local manual', reembolso: voce + '; registro e conciliação locais',
+    });
   }
   return Object.entries(ETAPAS).map(([chave, nome]) => ({ id: chave, nome, estado: dados[chave] }));
 }
