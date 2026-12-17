@@ -4845,7 +4845,10 @@ function abaExtrato() {
     fora.length ? dobra('extrato-fora', 'Fora do total (' + quantidade(fora.reduce((a, [, t]) => a + t.quantidade, 0), 'lançamento', 'lançamentos') + ')', el('div', { class: 'lista' }, fora.map(([k, t]) =>
       el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', { class: 'nome' }, FORA_DO_TOTAL[k]?.[0] || k), el('span', {}, emReais(t.centavos))),
         el('div', { class: 'suave' }, FORA_DO_TOTAL[k]?.[1] || ''), el('div', { class: 'botoes' }, el('button', { type: 'button', class: 'leve', onclick: () => mudarExtrato({ indicador: ativo === 'fora:' + k ? '' : 'fora:' + k }) }, ativo === 'fora:' + k ? 'Voltar a todos' : 'Ver lançamentos')))))) : null,
-    j.avisos?.length ? el('p', { class: 'suave' }, quantidade(j.avisos.filter((a) => a.tipo === 'possivel-duplicata').length, 'par de lançamentos parecidos', 'pares de lançamentos parecidos') + ' em origens diferentes: conferi e mantive os dois nos totais.') : null,
+    j.avisos?.length ? el('p', { class: 'suave' },
+      [quantidade(j.avisos.filter((a) => a.tipo === 'possivel-duplicata').length, 'par de lançamentos parecidos', 'pares de lançamentos parecidos') + ' em origens diferentes: possível repetição, não removi automaticamente; vale conferir os IDs.',
+       j.avisos.some((a) => a.tipo === 'fatura-cobertura-parcial') ? 'Há pagamento de fatura sem compras lidas do mesmo cartão: mantido no total e sinalizado como cobertura parcial.' : '',
+       j.avisos.some((a) => a.tipo === 'fatura-sem-compras') ? 'Pagamento de fatura sem compras do cartão foi mantido no total para não sumir.' : ''].filter(Boolean).join(' ')) : null,
     el('div', { class: 'ferramentas' }, q, de, ate, fonte, ordem, el('div', { class: 'resumo-filtro' }, el('span', { class: 'suave', role: 'status' }, quantidade(j.total, 'lançamento', 'lançamentos')), limpar)),
     j.itens.length ? el('div', { class: 'lista' }, j.itens.map(linhaExtrato)) : el('p', { class: 'estado-vazio' }, e.consulta ? 'Nenhum lançamento com estes filtros.' : 'Nenhum lançamento para mostrar.'),
     j.paginas > 1 ? pagina : null,

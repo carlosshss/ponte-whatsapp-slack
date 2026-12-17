@@ -13,6 +13,12 @@
 //   sem-valor     a fonte não trouxe valor: vira "desconhecido" e marca o total como parcial, nunca zero
 const fluxo = require('./fluxo');
 const { numeroOuNull, piorEstado } = require('./procedencia');
+const ISPB_SALARIO = ['82639451', '05463212'];
+const salarioPorEvidencia = (t) => {
+  const pd = t.paymentData || {}, p = pd.payer || {}, texto = norm((t.description || '') + ' ' + (p.name || ''));
+  return ISPB_SALARIO.includes(String(p.routingNumberISPB || '')) || /\b(ailos|viacredi)\b/.test(texto) || /\bsalario\b/.test(norm(t.description || '')) || /\bsalary\b/.test(norm(t.category || ''));
+};
+const rotuloTransferenciaPropria = (t) => /same person transfer|entre contas|mesma titularidade|transferencia entre contas/.test(norm((t.category || '') + ' ' + (t.description || ''))) && !/pagamento|fatura/.test(norm(t.description || ''));
 
 const MS_DIA = 86400000;
 
@@ -45,7 +51,12 @@ function doBanco(trs, { meus = [], nossos = [] } = {}) {
     if (cartao && bruto !== null && bruto < 0 && t.type !== 'DEBIT') entra = true; // crédito/estorno na fatura
     if (cartao && bruto !== null && bruto < 0 && t.type === 'DEBIT') entra = true;
     const texto = fluxo.tipoPorTexto(t);
-    const classe = cartao ? (texto === 'estorno' || entra ? 'estorno' : null) : classes.get(t) || null;
+    let classe = cartao ? (texto === 'estorno' || entra ? 'estorno' : null) : classes.get(t) || null;
+    const proprio = rotuloTransferenciaPropria(t);
+    const evidenciaSalario = !cartao && entra && salarioPorEvidencia(t);
+    if (!cartao && proprio && !evidenciaSalario) classe = 'entre';
+    else if (!cartao && classe === 'minha' && !evidenciaSalario) classe = 'entre';
+    else if (!cartao && classe === 'minha' && entra && evidenciaSalario) classe = 'receita';
     const m = t.creditCardMetadata || {};
     let fora = null;
     if (!cartao) {
@@ -54,11 +65,19 @@ function doBanco(trs, { meus = [], nossos = [] } = {}) {
       else if (classe === 'fatura') fora = 'fatura';
     } else if (texto === 'fatura' || /pagamento recebido(?! via estorno)|\b(pgto|pagto|pagamento)\.? ?(de |via )?boleto|total da fatura anterior/.test(norm(t.description))) fora = 'fatura';
     if (base === null) fora = 'sem-valor';
+    const natureza = cartao
+      ? (texto === 'estorno' || (entra && classe === 'estorno') ? 'estorno' : fora === 'fatura' ? 'pagamento_fatura' : 'compra_credito')
+      : classe === 'entre' ? 'transferencia_propria'
+        : classe === 'aplicacao' ? 'aplicacao_resgate'
+          : classe === 'fatura' ? 'pagamento_fatura'
+            : texto === 'estorno' || classe === 'estorno' ? 'estorno'
+              : entra && /pix parcelado|emprestimo|financiamento/.test(norm(t.description + ' ' + (t.category || ''))) && !evidenciaSalario ? 'emprestimo_recebido'
+                : entra ? (evidenciaSalario ? 'salario' : 'receita_externa') : 'despesa';
     return {
       id: 'b:' + (t.id || t.pluggyId || i), fonte: cartao ? 'cartao' : 'banco', pluggyId: t.id || t.pluggyId || null,
       data: dia(t.date), centavos: base === null ? null : (entra ? base : -base),
       descricao: encurtar(t.description).slice(0, 120), conta: encurtar(t.conta || t.accountName).slice(0, 40), contaId: t.accountId || null,
-      categoria: categoriaPt(t.category).slice(0, 40), classe: classe || (entra ? 'entrada' : 'saida'),
+      categoria: categoriaPt(t.category).slice(0, 40), classe: classe || (entra ? 'entrada' : 'saida'), natureza,
       parcela: Number(m.totalInstallments) > 1 ? { n: Number(m.installmentNumber) || null, de: Number(m.totalInstallments) } : null,
       fora, procedencia: base === null ? 'desconhecido' : 'real',
     };
@@ -114,12 +133,28 @@ function consolidar({ trs = [], gastos = [], meus = [], nossos = [] } = {}) {
     }
   }
   const todos = [...banco, ...anotados];
-  // Sem nenhuma compra de cartão no extrato, o pagamento da fatura é a única marca do gasto: não pode sumir do total.
-  const faturas = todos.filter((x) => x.fora === 'fatura');
-  if (faturas.length && !todos.some((x) => x.fonte === 'cartao' && !x.fora)) {
-    for (const x of faturas) x.fora = null;
-    avisos.push({ tipo: 'fatura-sem-compras', ids: faturas.map((x) => x.id) });
+  // O pagamento de fatura só fica fora da competência quando há compras comprovadas do MESMO cartão.
+  // Um cartão sem compras lidas (ou um pagamento sem cartão identificável) não pode sumir em silêncio.
+  const cartoesComCompras = new Map();
+  for (const x of banco) if (x.fonte === 'cartao' && !x.fora && x.centavos !== null && x.centavos !== 0) {
+    const nome = norm(x.conta || '');
+    if (nome) { const atual = cartoesComCompras.get(nome) || { nome: x.conta, ids: [] }; atual.ids.push(x.id); cartoesComCompras.set(nome, atual); }
   }
+  const faturas = todos.filter((x) => x.fora === 'fatura');
+  const semCompras = [], coberturaParcial = [];
+  for (const x of faturas) {
+    const texto = norm(x.descricao + ' ' + (x.conta || ''));
+    const cartao = [...cartoesComCompras.keys()].filter((n) => n.length >= 3 && texto.includes(n)).sort((a, b) => b.length - a.length)[0];
+    if (cartao) { x.coberturaFatura = 'compras_do_mesmo_cartao'; x.cartaoCoberto = cartoesComCompras.get(cartao).nome; continue; }
+    if (!cartoesComCompras.size) {
+      x.fora = null; x.coberturaFatura = 'sem_compras'; semCompras.push(x.id);
+    } else {
+      // Há compras de outro cartão, mas este pagamento não prova qual cartão cobriu: mantém explícito (cobertura parcial).
+      x.fora = null; x.coberturaFatura = 'parcial_incerta'; coberturaParcial.push(x.id);
+    }
+  }
+  if (semCompras.length) avisos.push({ tipo: 'fatura-sem-compras', ids: semCompras, cobertura: 'ausente' });
+  if (coberturaParcial.length) avisos.push({ tipo: 'fatura-cobertura-parcial', ids: coberturaParcial, cobertura: 'parcial', nota: 'não há compras lidas do cartão deste pagamento; o valor não foi removido da competência' });
   // parecidos (mesmo valor e dia, fontes diferentes, sem ligação): avisa, não remove
   const contando = todos.filter((x) => !x.fora && x.centavos !== null);
   const chaves = new Map();
@@ -166,7 +201,8 @@ function filtrar(lancs, f = {}) {
  */
 function resumir(lancs) {
   const sub = (fn) => { const ids = [], t = { centavos: 0, ids }; for (const x of lancs) if (!x.fora && x.centavos !== null && fn(x)) { t.centavos += x.centavos; ids.push(x.id); } return t; };
-  const receitas = sub((x) => x.centavos > 0 && x.classe !== 'estorno');
+  const emprestimos = sub((x) => x.natureza === 'emprestimo_recebido' && x.centavos > 0);
+  const receitas = sub((x) => x.centavos > 0 && x.classe !== 'estorno' && x.natureza !== 'emprestimo_recebido');
   const despesasBrutas = sub((x) => x.centavos < 0 && x.classe !== 'estorno');
   const estornos = sub((x) => x.classe === 'estorno');
   // estorno (compra devolvida) tem o sinal oposto ao da despesa e a reduz; ficam juntos para o painel mostrar a compra e a devolução
@@ -174,10 +210,25 @@ function resumir(lancs) {
   const semValor = lancs.filter((x) => x.centavos === null).map((x) => x.id);
   const fora = {};
   for (const x of lancs) if (x.fora && x.fora !== 'sem-valor' && x.centavos !== null) { const f = (fora[x.fora] = fora[x.fora] || { centavos: 0, ids: [] }); f.centavos += x.centavos; f.ids.push(x.id); }
+  for (const f of Object.values(fora)) f.quantidade = f.ids.length;
   const entradas = receitas.centavos, saidas = despesas.centavos;
+  // Visão caixa: dinheiro que efetivamente passou nas contas, incluindo pagamento de fatura (competência só reconhece a compra).
+  const caixaItens = lancs.filter((x) => x.centavos !== null && x.fonte === 'banco' && !['entre-contas', 'aplicacao', 'duplicada', 'sem-valor'].includes(x.fora));
+  const caixa = {
+    entradas: { centavos: caixaItens.filter((x) => x.centavos > 0).reduce((s, x) => s + x.centavos, 0), ids: caixaItens.filter((x) => x.centavos > 0).map((x) => x.id) },
+    saidas: { centavos: caixaItens.filter((x) => x.centavos < 0).reduce((s, x) => s + x.centavos, 0), ids: caixaItens.filter((x) => x.centavos < 0).map((x) => x.id) },
+  };
+  caixa.saldo = { centavos: caixa.entradas.centavos + caixa.saidas.centavos, ids: [...caixa.entradas.ids, ...caixa.saidas.ids] };
+  const pagamentosFatura = lancs.filter((x) => x.natureza === 'pagamento_fatura' && x.centavos !== null);
+  const comprasCartao = lancs.filter((x) => x.fonte === 'cartao' && x.natureza === 'compra_credito' && x.centavos !== null && !x.fora);
+  const ponte = {
+    comprasCartao: { centavos: comprasCartao.reduce((s, x) => s + x.centavos, 0), quantidade: comprasCartao.length, ids: comprasCartao.map((x) => x.id) },
+    pagamentosFatura: { centavos: pagamentosFatura.reduce((s, x) => s + x.centavos, 0), quantidade: pagamentosFatura.length, ids: pagamentosFatura.map((x) => x.id) },
+    nota: 'caixa inclui pagamentos de fatura; competência conta compras do cartão e estornos uma vez; pagamento sem compras do mesmo cartão permanece explícito',
+  };
   return {
-    receitas, despesas: { centavos: despesas.centavos, ids: despesas.ids }, saldo: { centavos: entradas + saidas, ids: [...receitas.ids, ...despesas.ids] },
-    estornos, fora, parcial: semValor.length > 0, semValor,
+    receitas, despesas: { centavos: despesas.centavos, ids: despesas.ids }, despesasBrutas, saldo: { centavos: entradas + saidas, ids: [...receitas.ids, ...despesas.ids] },
+    estornos, emprestimos, caixa, ponte, fora, parcial: semValor.length > 0, semValor,
     procedencia: piorEstado(lancs.map((x) => x.procedencia)),
   };
 }

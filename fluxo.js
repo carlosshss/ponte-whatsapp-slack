@@ -44,13 +44,14 @@ function classificar(trs, { meus = [], nossos = [] } = {}) {
   const temPar = (x) => !x.classe && x.v > 0;
   const nomes = [...meus, ...nossos].map(norm).filter((n) => n.length >= 5);
   const daCasa = (x) => { const pd = x.t.paymentData || {}, d = norm(x.t.description + ' ' + (x.entra ? (pd.payer || {}).name || '' : (pd.receiver || {}).name || '')); return nomes.some((n) => d.includes(n)); };
-  // mesmo valor saindo de uma conta e entrando em OUTRA em até 36 h, com o meu nome num dos lados: é o mesmo dinheiro (o mais próximo ganha)
+  const rotuloProprio = (t) => /same person transfer|entre contas|mesma titularidade|transferencia entre contas/.test(norm((t.category || '') + ' ' + (t.description || ''))) && !/pagamento|fatura/.test(norm(t.description || ''));
+  // mesmo valor saindo de uma conta e entrando em OUTRA em até 36 h, com o meu nome ou rótulo de transferência própria num dos lados: é o mesmo dinheiro (o mais próximo ganha)
   for (const s of l.filter((x) => !x.entra)) {
     if (!temPar(s) || !/PIX|TED|DOC|TRANSF/i.test(String(s.t.operationType || '') + ' ' + norm(s.t.description).toUpperCase())) continue;
-    const e = l.filter((y) => y.entra && temPar(y) && y.conta !== s.conta && Math.abs(y.v - s.v) < 0.005 && Math.abs(y.em - s.em) <= 36 * 3600000 && (!nomes.length || daCasa(s) || daCasa(y))).sort((a, b) => Math.abs(a.em - s.em) - Math.abs(b.em - s.em))[0];
+    const e = l.filter((y) => y.entra && temPar(y) && y.conta !== s.conta && Math.abs(y.v - s.v) < 0.005 && Math.abs(y.em - s.em) <= 36 * 3600000 && (!nomes.length || daCasa(s) || daCasa(y) || rotuloProprio(s.t) || rotuloProprio(y.t))).sort((a, b) => Math.abs(a.em - s.em) - Math.abs(b.em - s.em))[0];
     if (e) { s.classe = e.classe = 'entre'; }
   }
-  for (const x of l) if (!x.classe) x.classe = daCasa(x) ? 'minha' : 'real';
+  for (const x of l) if (!x.classe) x.classe = rotuloProprio(x.t) ? 'entre' : daCasa(x) ? 'minha' : 'real';
   return l;
 }
 

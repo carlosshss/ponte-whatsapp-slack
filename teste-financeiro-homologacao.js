@@ -246,3 +246,68 @@ test('FIN04: desfazer pagamento conciliado preserva a evidência do banco e impe
   manual.marcar(1, true); assert.equal(estadoManual.contas.lanc[0].pago, true);
   assert.match(manual.marcar(1, false), /voltou para em aberto/); assert.equal(estadoManual.contas.lanc[0].pago, false);
 });
+
+test('FIN05: consolidação separa caixa, competência, transferência própria, salário, fatura por cartão e estorno', () => {
+  const fin = require('./financeiro-consolidado');
+  const tr = (id, o) => ({ id, date: '2026-12-10T12:00:00.000Z', description: 'Compra', amount: -10, type: 'DEBIT', conta: 'Conta A', accountId: 'A', contaTipo: 'BANK', ...o });
+  const trs = [
+    tr('saida-entre', { description: 'Pix enviado|Joao Silva', amount: -2, operationType: 'PIX', conta: 'Conta A', accountId: 'A' }),
+    tr('entra-entre', { description: 'Pix recebido|Joao Silva', amount: 2, type: 'CREDIT', operationType: 'PIX', conta: 'Conta B', accountId: 'B' }),
+    tr('sal', { description: 'Pix recebido|Joao Silva', amount: 1000, type: 'CREDIT', category: 'salary', paymentData: { payer: { name: 'Joao Silva', routingNumberISPB: '82639451' } } }),
+    tr('resgate', { description: 'Resgate RDB', amount: 100, type: 'CREDIT', operationType: 'RESGATE_APLIC_FINANCEIRA' }),
+    tr('compraA', { contaTipo: 'CREDIT', conta: 'Cartão A', accountId: 'KA', amount: 300, description: 'Loja A' }),
+    tr('pgA', { description: 'Pagamento de fatura Cartão A', amount: -300, category: 'credit card payment' }),
+    tr('pgB', { description: 'Pagamento de fatura Cartão B', amount: -200, category: 'credit card payment' }),
+    tr('estA', { contaTipo: 'CREDIT', conta: 'Cartão A', accountId: 'KA', amount: -20, type: 'CREDIT', description: 'Estorno Loja A' }),
+  ];
+  const gastos = [
+    { id: 1, dia: '2026-12-10', valor: 10, desc: 'Padaria', nota: true, documento: 'NF1' },
+    { id: 2, dia: '2026-12-10', valor: 10, desc: 'Padaria', banco: true, documento: 'NF1' },
+    { id: 3, dia: '2026-12-11', valor: 7, desc: 'Cafe' },
+    { id: 4, dia: '2026-12-11', valor: 7, desc: 'Cafe' },
+  ];
+  const { lancamentos, avisos } = fin.consolidar({ trs, gastos, meus: ['Joao Silva'] });
+  const r = fin.resumir(lancamentos);
+  const byId = (id) => lancamentos.find((x) => x.id === 'b:' + id);
+  assert.equal(byId('saida-entre').fora, 'entre-contas');
+  assert.equal(byId('entra-entre').fora, 'entre-contas');
+  assert.equal(byId('sal').natureza, 'salario');
+  assert.equal(byId('compraA').natureza, 'compra_credito');
+  assert.equal(byId('pgA').fora, 'fatura');
+  assert.equal(byId('pgA').coberturaFatura, 'compras_do_mesmo_cartao');
+  assert.equal(byId('pgB').fora, null, 'pagamento sem compras do cartão não some');
+  assert.equal(byId('pgB').coberturaFatura, 'parcial_incerta');
+  assert.ok(avisos.some((a) => a.tipo === 'fatura-cobertura-parcial' && a.ids.includes('b:pgB')));
+  assert.equal(r.receitas.centavos, 100000);
+  assert.equal(r.despesas.centavos, -(30000 - 2000) - 20000 - (1000 + 700 + 700));
+  assert.equal(r.fora['entre-contas'].ids.length, 2);
+  assert.equal(r.fora.fatura.ids.includes('b:pgA'), true);
+  assert.equal(r.fora.fatura.ids.includes('b:pgB'), false);
+  assert.equal(r.fora.duplicada.ids.length, 1, 'nota/banco com mesmo documento conta uma vez');
+  assert.equal(r.caixa.entradas.centavos, 100000, 'salário entra no caixa; resgate é reclassificado fora da renda');
+  assert.equal(r.caixa.entradas.ids.includes('b:resgate'), false);
+  assert.equal(r.caixa.saidas.ids.includes('b:pgA'), true, 'pagamento de fatura é caixa');
+  assert.equal(r.caixa.saidas.ids.includes('b:compraA'), false, 'compra no cartão não é saída de caixa antes de pagar');
+  assert.equal(r.caixa.saidas.ids.includes('b:saida-entre'), false);
+  assert.equal(r.ponte.comprasCartao.centavos, -30000);
+  assert.equal(r.ponte.pagamentosFatura.quantidade, 2);
+});
+
+test('FIN05: estornos iguais com IDs distintos não são deduplicados por aparência', () => {
+  const fin = require('./financeiro-consolidado');
+  const t = (id) => ({ id, date: '2026-12-10T12:00:00Z', description: 'Estorno|Loja X', amount: -20, type: 'CREDIT', contaTipo: 'CREDIT', conta: 'Cartão', accountId: 'K' });
+  const { lancamentos } = fin.consolidar({ trs: [t('e1'), t('e2')] });
+  const r = fin.resumir(lancamentos);
+  assert.equal(lancamentos.filter((x) => x.id === 'b:e1' || x.id === 'b:e2').length, 2);
+  assert.equal(r.estornos.centavos, 4000, 'dois estornos iguais contam os dois');
+});
+
+test('FIN05: rótulo Entre contas não vira salário só pelo nome próprio', () => {
+  const fin = require('./financeiro-consolidado');
+  const tr = { id: 'x', date: '2026-12-10T12:00:00Z', description: 'Pix recebido|Joao Silva', amount: 500, type: 'CREDIT', category: 'same person transfer', contaTipo: 'BANK', conta: 'Conta A' };
+  const { lancamentos } = fin.consolidar({ trs: [tr], meus: ['Joao Silva'] });
+  const x = lancamentos[0];
+  assert.equal(x.fora, 'entre-contas');
+  assert.equal(x.natureza, 'transferencia_propria');
+  assert.equal(fin.resumir(lancamentos).receitas.centavos, 0);
+});
