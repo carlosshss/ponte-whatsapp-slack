@@ -1200,7 +1200,7 @@ test('estação WhatsApp: pede código de pareamento e lembra o número', async 
     const { porta, token } = await z.iniciar();
     // sem fetch: o keep-alive dele sobrevivia ao fim do teste e derrubava a fatia de vez em quando
     const pedir = (metodo, caminho, corpo) => new Promise((ok, erro) => {
-      const req = require('http').request({ host: '127.0.0.1', port: porta, path: caminho + '?token=' + token, method: metodo, agent: false, headers: { 'content-type': 'application/json' } }, (res) => {
+      const req = require('http').request({ host: '127.0.0.1', port: porta, path: caminho + '?token=' + token, method: metodo, agent: false, headers: { 'content-type': 'application/json', connection: 'close' } }, (res) => {
         let t = ''; res.setEncoding('utf8'); res.on('data', (d) => { t += d; });
         res.on('end', () => { try { ok({ status: res.statusCode, corpo: JSON.parse(t) }); } catch (e) { erro(e); } });
       });
