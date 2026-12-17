@@ -1099,14 +1099,15 @@ function orcamentoDaCasa(d) {
     ['Mês', mes], ['Categoria', cat], ['Valor previsto (R$)', valor]);
   // Sem valor previsto não existe "restante": mostra só o que já foi pago/registrado, sem saldo negativo.
   const linhas = ((o && o.linhas) || []).map((l) => {
-    const semPrevisto = !(l.previsto > 0);
+    const definido = l.definido === true || (l.definido === undefined && l.previsto > 0);
+    const semPrevisto = !definido;
     const pago = l.realizado || 0, aPagar = l.comprometido || 0, conhecido = Math.round((pago + aPagar) * 100) / 100;
     return {
       termo: l.categoria, tipo: semPrevisto ? 'sem' : l.restante < 0 ? 'estourou' : 'ok',
       no: el('article', { class: 'item' }, el('strong', {}, String(l.categoria).replace(/^./, (c) => c.toUpperCase())),
         el('p', { class: 'suave' }, semPrevisto
           ? 'Sem orçamento definido · pago/registrado ' + reais(pago) + (aPagar > 0 ? ' · a pagar ' + reais(aPagar) : '') + ' · total conhecido ' + reais(conhecido)
-          : 'Previsto ' + reais(l.previsto) + ' · pago/registrado ' + reais(pago) + (aPagar > 0 ? ' · a pagar ' + reais(aPagar) : '') + ' · total conhecido ' + reais(conhecido) + ' · sobra ' + reais(l.restante)),
+          : (l.definido === true && !(l.previsto > 0) ? 'Orçamento definido: ' + reais(0) : 'Previsto ' + reais(l.previsto)) + ' · pago/registrado ' + reais(pago) + (aPagar > 0 ? ' · a pagar ' + reais(aPagar) : '') + ' · total conhecido ' + reais(conhecido) + ' · sobra ' + reais(l.restante)),
         semPrevisto ? null : l.restante < 0 ? etiqueta('Acima do previsto', 'atencao') : null),
     };
   });
@@ -1119,9 +1120,9 @@ function orcamentoDaCasa(d) {
   return secao('orcamento', 'Orçamento da casa' + (mesTitulo ? ' · ' + mesTitulo : ''),
     fonteLeitura(o && o.fonte, o && o.atualizadoEm),
     o?.parcial || duplicados || conferir ? el('p', { role: 'status' }, [
-      o?.semValor ? quantidade(o.semValor, 'compra ficou', 'compras ficaram') + ' fora da conta porque veio sem valor ou sem data' : '',
+      o?.excluidosSemDataOuValor || o?.semValor ? quantidade(o.excluidosSemDataOuValor || o.semValor, 'compra ficou', 'compras ficaram') + ' fora da conta porque veio sem valor ou sem data (excluída, não zero)' : '',
       duplicados ? quantidade(duplicados, 'lançamento repetido foi ignorado', 'lançamentos repetidos foram ignorados') + ' para não contar duas vezes' : '',
-      conferir ? quantidade(conferir, 'compra parece', 'compras parecem') + ' repetida ou com valor diferente: vale conferir' : ''].filter(Boolean).join('. ') + '.') : null,
+      conferir ? quantidade(conferir, 'compra parece', 'compras parecem') + ' repetida, sem identificador ou com valor diferente: vale conferir' : ''].filter(Boolean).join('. ') + '.') : null,
     o && o.total ? el('div', { class: 'resumo-areas' },
       el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Previsto'), el('strong', { class: 'indicador-valor' }, temPrevisto ? reais(o.total.previsto) : 'Não definido'), el('span', { class: 'suave' }, temPrevisto ? 'no mês' : 'Sem orçamento definido')),
       el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Pago ou registrado'), el('strong', { class: 'indicador-valor' }, reais(pago)), el('span', { class: 'suave' }, 'gastos e lançamentos do mês')),

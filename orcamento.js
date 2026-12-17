@@ -6,7 +6,9 @@
 
 const moeda = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 const CATEGORIAS = ['alimentacao', 'higiene', 'limpeza', 'pet', 'manutencao', 'utilidades', 'outros'];
-const chaveLanc = (l) => l.pluggyId ? 'p:' + String(l.pluggyId) : l.id != null ? 'id:' + l.id : String(l.dia || '') + '|' + String(l.valor || 0) + '|' + String(l.estab || '').toLowerCase();
+// Identificadores comprovados: pluggyId ou id. Sem id, a assinatura dia|valor|estabelecimento é só um alerta de possível duplicidade entre fontes.
+const chaveLanc = (l) => l.pluggyId ? 'p:' + String(l.pluggyId) : l.id != null ? 'id:' + l.id : null;
+const assinaturaLanc = (l) => String(l.dia || '') + '|' + String(Number(l.valor)) + '|' + String(l.estab || '').toLowerCase().trim();
 
 /** Orçamento por mês (AAAA-MM) e categoria, em reais, com duas casas decimais. */
 function definir(X, mes, categoria, valor) {
@@ -20,22 +22,39 @@ function definir(X, mes, categoria, valor) {
   return { ok: true, mes, categoria: cat, previsto: moeda(v) };
 }
 
-/** Deduplica lançamentos vindos de fontes diferentes; divergências do mesmo fato ficam à vista. */
-function conciliarLancamentos(listas = []) {
-  const vistos = new Map(), duplicados = [], divergencias = [];
-  for (const [fonte, itens] of Object.entries(listas)) {
+/** Deduplica lançamentos comprovadamente iguais; divergências e possíveis repetições sem id ficam à vista. */
+function conciliarLancamentos(listas = {}) {
+  const vistos = new Map(), duplicados = [], divergencias = [], ambiguos = [];
+  let semValor = 0;
+  const semIdPorAssinatura = new Map();
+  for (const [fonte, itens] of Object.entries(listas || {})) {
     for (const l of itens || []) {
+      const valorOk = l && l.valor !== null && l.valor !== undefined && l.valor !== '' && Number.isFinite(Number(l.valor));
+      if (!valorOk) { semValor++; continue; }
       const k = chaveLanc(l);
-      if (vistos.has(k)) {
-        const origem = vistos.get(k);
-        if (origem.valor !== l.valor) divergencias.push({ chave: k, fontes: [origem.fonte, fonte], valores: [origem.valor, l.valor] });
-        else duplicados.push({ chave: k, fonte });
+      if (k) {
+        if (vistos.has(k)) {
+          const origem = vistos.get(k);
+          if (Number(origem.valor) !== Number(l.valor)) divergencias.push({ chave: k, fontes: [origem.fonte, fonte], valores: [origem.valor, l.valor] });
+          else duplicados.push({ chave: k, fonte });
+          continue;
+        }
+        vistos.set(k, { ...l, fonte });
         continue;
       }
-      vistos.set(k, { ...l, fonte });
+      // Sem id: a mesma compra repetida no mesmo dia e estabelecimento é legítima na mesma fonte,
+      // mas entre fontes diferentes vira "a conferir" em vez de somar ou apagar por conta própria.
+      const sig = assinaturaLanc(l);
+      const anterior = semIdPorAssinatura.get(sig);
+      if (anterior && anterior.fonte !== fonte) {
+        ambiguos.push({ chave: sig, fontes: [anterior.fonte, fonte], valores: [anterior.valor, l.valor] });
+        continue;
+      }
+      if (!anterior) semIdPorAssinatura.set(sig, { fonte, valor: l.valor });
+      vistos.set('sem-id:' + fonte + ':' + sig + ':' + (vistos.size + 1), { ...l, fonte });
     }
   }
-  return { unicos: [...vistos.values()], duplicados, divergencias };
+  return { unicos: [...vistos.values()], duplicados, divergencias, ambiguos, semValor };
 }
 
 /** Resumo do mês: previsto, comprometido (pedido feito ainda não entregue), realizado e restante. */
@@ -46,25 +65,29 @@ function resumo(X, mes, { gastos = [], comprometidos = [] } = {}) {
   const porCat = new Map();
   for (const l of conc.unicos) {
     const cat = CATEGORIAS.includes(l.cat) ? l.cat : 'outros';
-    const linha = porCat.get(cat) || { categoria: cat, previsto: 0, comprometido: 0, realizado: 0 };
-    if (l.fonte === 'pedido') linha.comprometido += Math.abs(l.valor || 0);
-    else linha.realizado += Math.abs(l.valor || 0);
+    const linha = porCat.get(cat) || { categoria: cat, definido: false, previsto: 0, comprometido: 0, realizado: 0 };
+    // Sinal preservado: valor negativo em gasto é devolução/estorno e reduz o realizado;
+    // pedido pendente entra como comprometido e pedido já pago entra como realizado pelo chamador.
+    if (l.fonte === 'pedido') linha.comprometido += Number(l.valor);
+    else linha.realizado += Number(l.valor);
     porCat.set(cat, linha);
   }
   const linhas = [...new Set([...Object.keys(previstos), ...porCat.keys()])].map((cat) => {
     const linha = porCat.get(cat) || { categoria: cat, comprometido: 0, realizado: 0 };
     const pago = moeda(linha.realizado), comprometido = moeda(linha.comprometido);
-    return { ...linha, previsto: previstos[cat] || 0, comprometido, realizado: pago,
+    const definido = Object.prototype.hasOwnProperty.call(previstos, cat);
+    const previsto = definido ? moeda(Number(previstos[cat]) || 0) : 0;
+    return { ...linha, definido, previsto, comprometido, realizado: pago,
       pago, conhecido: moeda(pago + comprometido),
-      // sem previsto não existe "restante" (nem negativo): a tela mostra só o que foi gasto
-      restante: previstos[cat] ? moeda((previstos[cat] || 0) - linha.comprometido - linha.realizado) : 0 };
+      // sem previsto definido não existe "restante"; zero cadastrado é diferente de indefinido
+      restante: definido ? moeda(previsto - linha.comprometido - linha.realizado) : 0 };
   }).sort((a, b) => a.categoria.localeCompare(b.categoria, 'pt-BR'));
   const previsto = moeda(linhas.reduce((s, l) => s + l.previsto, 0)), comprometido = moeda(linhas.reduce((s, l) => s + l.comprometido, 0));
   const pago = moeda(linhas.reduce((s, l) => s + l.realizado, 0));
   return { mes, linhas, total: {
     previsto, comprometido, realizado: pago, pago, conhecido: moeda(pago + comprometido),
     restante: moeda(linhas.reduce((s, l) => s + l.restante, 0)) },
-    duplicadosIgnorados: conc.duplicados.length, divergencias: conc.divergencias };
+    duplicadosIgnorados: conc.duplicados.length, divergencias: conc.divergencias, ambiguos: conc.ambiguos, semValor: conc.semValor || 0 };
 }
 
 /** Plano do mês: urgência x prazo x consequência x custo. Item essencial sem preço entra com
@@ -94,29 +117,61 @@ function planoDoMes({ faltantes = [], recorrentes = [], previsao = [], contas = 
 function doPainel(estado, mes, agora = Date.now()) {
   const X = estado.extras || {}, comprometidos = [];
   const fontes = new Map(require('./compras-financeiro').fontesFinanceiras(estado).map((f) => [f.id, f]));
-  let semValor = 0, aConferir = 0;
-  const gastos = (X.gastos || []).filter(Boolean);
-  const vistos = new Set();
-  for (const pedido of estado.compras?.pedidos || []) for (const r of pedido.registros || []) {
-    if (r.situacao !== 'anotado' || !['pago','separando','enviado'].includes(require('./compras-entregas').etapaDe(r, agora).etapa)) continue;
-    const chave = JSON.stringify([r.loja, r.numero || r.id || pedido.id]);
-    if (vistos.has(chave)) continue;
-    vistos.add(chave);
-    const c = r.comprovantes?.compra;
-    const dia = c?.dia || (Number.isFinite(r.em) ? require('./hora-sp').dia(r.em) : null);
-    if (dia && !dia.startsWith(mes + '-')) continue;
-    const vinculo = fontes.get(r.vinculos?.compra?.id) || fontes.get(r.vinculos?.nota?.id);
-    if (vinculo) {
-      if (c && c.centavos !== vinculo.centavos) aConferir++;
+  let semValor = 0, aConferir = 0, excluidosSemDataOuValor = 0;
+  const excluidosPorMotivo = {};
+  const gastos = [];
+  for (const g of X.gastos || []) {
+    if (!g || typeof g !== 'object') { semValor++; excluidosSemDataOuValor++; excluidosPorMotivo.sem_data_ou_valor = (excluidosPorMotivo.sem_data_ou_valor || 0) + 1; continue; }
+    const dia = String(g.dia || '');
+    const valorOk = g.valor !== null && g.valor !== undefined && g.valor !== '' && Number.isFinite(Number(g.valor));
+    const valor = valorOk ? Number(g.valor) : NaN;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || !valorOk) {
+      semValor++; excluidosSemDataOuValor++;
+      const motivo = !/^\d{4}-\d{2}-\d{2}$/.test(dia) ? 'sem_data' : 'sem_valor';
+      excluidosPorMotivo[motivo] = (excluidosPorMotivo[motivo] || 0) + 1;
       continue;
     }
-    if (!dia || !Number.isFinite(c?.centavos) || c.centavos <= 0) { semValor++; continue; }
+    // Escopo Casa: só entra gasto sem área marcada (histórico doméstico) ou marcado explicitamente como casa.
+    if (g.area && String(g.area).toLowerCase() !== 'casa') { excluidosPorMotivo.outra_area = (excluidosPorMotivo.outra_area || 0) + 1; continue; }
+    if (!dia.startsWith(mes + '-')) continue;
+    gastos.push({ ...g, valor });
+  }
+  const etapas = require('./compras-entregas');
+  const pagosDoPedido = [];
+  const vistos = new Set();
+  for (const pedido of estado.compras?.pedidos || []) for (const r of pedido.registros || []) {
+    if (r.situacao !== 'anotado') continue;
+    const etapa = etapas.etapaDe(r, agora).etapa;
+    const chave = JSON.stringify([r.loja, r.numero || r.id || pedido.id]);
+    if (vistos.has(chave)) continue;
+    const c = r.comprovantes?.compra;
+    const dia = c?.dia || (Number.isFinite(r.em) ? require('./hora-sp').dia(r.em) : null);
+    const vinculo = fontes.get(r.vinculos?.compra?.id) || fontes.get(r.vinculos?.nota?.id);
+    if (vinculo) {
+      vistos.add(chave);
+      if (c && vinculo.centavos !== c.centavos) aConferir++;
+      continue;
+    }
+    if (!dia || !/^\d{4}-\d{2}-\d{2}$/.test(dia) || !Number.isFinite(c?.centavos) || c.centavos <= 0) {
+      vistos.add(chave);
+      semValor++; excluidosSemDataOuValor++;
+      excluidosPorMotivo.pedido_sem_data_ou_valor = (excluidosPorMotivo.pedido_sem_data_ou_valor || 0) + 1;
+      continue;
+    }
+    if (dia && !dia.startsWith(mes + '-')) continue;
+    if (!['pago', 'separando', 'enviado'].includes(etapa)) continue;
+    vistos.add(chave);
     const valor = c.centavos / 100;
     if (gastos.some((g) => g.dia === dia && g.valor === valor)) aConferir++;
-    comprometidos.push({ id: 'pedido:' + chave, dia, valor, cat: r.cat || 'outros', estab: r.loja });
+    if (etapa === 'pago') pagosDoPedido.push({ id: 'pedido:' + chave, dia, valor, cat: r.cat || 'outros', estab: r.loja });
+    else comprometidos.push({ id: 'pedido:' + chave, dia, valor, cat: r.cat || 'outros', estab: r.loja });
   }
-  const resumoMes = resumo(X, mes, { gastos, comprometidos });
-  return { ...resumoMes, semValor, aConferir, parcial: !!(semValor || aConferir || resumoMes.divergencias.length) };
+  const todosGastos = [...gastos, ...pagosDoPedido];
+  const resumoMes = resumo(X, mes, { gastos: todosGastos, comprometidos });
+  const ambiguos = (resumoMes.ambiguos || []).length;
+  return { ...resumoMes, semValor, aConferir: aConferir + ambiguos, ambiguos: resumoMes.ambiguos || [],
+    excluidosSemDataOuValor, excluidosPorMotivo,
+    parcial: !!(semValor || aConferir || ambiguos || resumoMes.divergencias.length) };
 }
 
 module.exports = { doPainel, CATEGORIAS, definir, conciliarLancamentos, resumo, planoDoMes };
