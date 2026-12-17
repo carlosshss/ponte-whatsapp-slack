@@ -1643,6 +1643,23 @@ function formularioHorariosApps(horarios) {
       }), [nome + ' (horário de Brasília)', entrada]);
     }));
 }
+/** Base de comparação (kg, L, unidade) de um preço unitário; null sem medida confiável. */
+function baseDaMedida(valor, rotulo) {
+  if (!(valor > 0)) return null;
+  const r = String(rotulo || '').toLowerCase();
+  if (/^(kg|quilo)/.test(r)) return 'kg';
+  if (/^(l$|l\b|litro)/.test(r)) return 'L';
+  if (/^(un|und|unidade)/.test(r)) return 'un';
+  return null;
+}
+/** Compara oferta local e cotação online só quando a base de medida é comprovadamente a mesma. */
+function comparacaoOnlineDaOferta(o, p) {
+  if (!p || p.preco == null || p.precoUsavel === false || p.estadoCotacao === 'incompativel') return null;
+  const local = baseDaMedida(o.unitario, o.un);
+  const online = baseDaMedida(p.unitario?.valor, p.unitario?.rotulo || p.unitario?.base);
+  if (local && online) return local === online ? { mesmaMedida: true, base: local } : { mesmaMedida: false };
+  return { mesmaMedida: false };
+}
 function ofertasDaCasa(local, avisos, listaPrecos = []) {
   const { ofertas = [], fontes = [], ultimaLeitura } = local;
   const data = (ms) => new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(ms);
@@ -1661,8 +1678,17 @@ function ofertasDaCasa(local, avisos, listaPrecos = []) {
       el('p', { class: 'suave' }, o.frete === 0 ? 'Frete grátis informado na oferta' : Number.isFinite(o.frete) && o.frete > 0 ? 'Frete ' + reais(o.frete) + ' informado na oferta' : 'Frete não informado na oferta local'),
       o.usual ? el('p', { class: 'suave' }, 'Preço usual dos mercados: ' + reais(o.usual)) : null,
       (o.itens || []).length ? (() => {
-        const online = o.itens.map((nome) => listaPrecos.find((p) => chaveProduto(p.nome) === chaveProduto(nome) && p.preco != null)).filter(Boolean);
-        return online.length ? el('p', { class: 'suave' }, 'Online na mesma medida: ' + online.map((p) => maiuscula(p.nome) + ' ' + reais(p.preco) + (p.precoReferencia ? ' (' + p.precoReferencia + ')' : '')).join(' · ')) : null;
+        const online = o.itens.map((nome) => {
+          const p = listaPrecos.find((x) => chaveProduto(x.nome) === chaveProduto(nome));
+          const cmp = comparacaoOnlineDaOferta(o, p);
+          return cmp && { ...p, cmp };
+        }).filter(Boolean);
+        if (!online.length) return null;
+        const iguais = online.filter((p) => p.cmp.mesmaMedida);
+        const conferir = online.filter((p) => !p.cmp.mesmaMedida);
+        return el('div', {},
+          iguais.length ? el('p', { class: 'suave' }, 'Online na mesma medida: ' + iguais.map((p) => maiuscula(p.nome) + ' ' + reais(p.preco) + (p.precoReferencia ? ' (' + p.precoReferencia + ')' : '') + (p.estadoCotacao === 'anterior' ? ' · preço anterior' : '')).join(' · ')) : null,
+          conferir.length ? el('p', { class: 'suave' }, 'Há cotação online — confira: ' + conferir.map((p) => maiuscula(p.nome) + ' ' + reais(p.preco) + (p.titulo ? ' · ' + p.titulo : '') + (p.estadoCotacao === 'anterior' ? ' · preço anterior' : '')).join(' · ')) : null);
       })() : null,
       o.itens?.length ? etiqueta('Na lista de compras', 'bom') : null,
       o.promocao ? etiqueta('Promoção', 'bom') : null),
@@ -1680,8 +1706,11 @@ function ofertasDaCasa(local, avisos, listaPrecos = []) {
       fontes.length ? el('ul', { class: 'casa-fontes' }, fontes.map((f) => el('li', {}, f.loja, f.ultima ? ' · ' + data(f.ultima) : ''))) : null, avisos));
 }
 function cartaoPrecoDaLista(i) {
-  const tom = { bom: 'bom', normal: 'info', caro: 'atencao' }[i.tom] || (i.preco != null ? 'info' : 'neutro');
-  const selo = i.preco != null ? (i.tom && i.tom !== 'juntando' ? i.situacao : (i.situacao || 'Preço encontrado')) : i.situacao;
+  const tom = ['incompativel', 'anterior', 'falha'].includes(i.estadoCotacao) ? 'atencao'
+    : ({ bom: 'bom', normal: 'info', caro: 'atencao' }[i.tom] || (i.preco != null ? 'info' : 'neutro'));
+  const selo = i.estadoCotacao === 'incompativel' ? 'Produto incompatível'
+    : i.estadoCotacao === 'anterior' ? (i.tom && i.tom !== 'juntando' && /^Preço anterior/.test(String(i.situacao || '')) ? i.situacao : 'Preço anterior')
+    : i.preco != null ? (i.tom && i.tom !== 'juntando' ? i.situacao : (i.situacao || 'Preço encontrado')) : i.situacao;
   const chave = 'preco-lista-' + chaveProduto(i.nome).replace(/\s+/g, '-');
   const link = i.link ? linkExterno(i.link, i.linkTipo === 'busca' ? 'Ver busca na loja' : 'Ver anúncio', 'bt' + (i.preco != null ? ' on' : '')) : null;
   const frete = i.frete === 0 ? 'frete grátis' : Number.isFinite(i.frete) ? 'frete ' + reais(i.frete) : 'frete não informado';
@@ -1708,8 +1737,11 @@ function cartaoPrecoDaLista(i) {
 /** Itens da lista de compras com o preço da Amazon/apps, o veredito e o histórico (precos-estoque.js). */
 function precosDaListaDeCompras(itens) {
   return itens.map((i) => {
-    const tipo = i.preco != null ? (i.tom === 'caro' || i.tom === 'conferir' ? 'conferir' : 'oferta')
-      : i.dado === 'indisponivel' ? 'falhou' : i.dado === 'inexistente' ? 'sem' : 'busca';
+    const tipo = i.estadoCotacao === 'incompativel' ? 'sem'
+      : i.estadoCotacao === 'anterior' ? 'conferir'
+      : i.preco != null ? (i.tom === 'caro' || i.tom === 'conferir' ? 'conferir' : 'oferta')
+      : ['falha', 'indisponivel'].includes(i.estadoCotacao || i.dado) ? 'falhou'
+      : ['sem_oferta', 'sem_resultado'].includes(i.estadoCotacao) || i.dado === 'inexistente' ? 'sem' : 'busca';
     return { termo: [i.nome, i.titulo, i.loja].filter(Boolean).join(' '), tipo, no: cartaoPrecoDaLista(i) };
   });
 }
@@ -1784,7 +1816,7 @@ function precosDaCasa(estoque, precos, avisos, daLista = []) {
   // Criar em Preços cria no estoque (a lista é uma só) e já agenda a busca uma vez.
   const novo = formularioCasa('novo-produto', 'Acompanhar e buscar', () => nome.value.trim() && { acao: 'estoqueNovo', nome: nome.value.trim(), estado: 'tem', buscar: true, alvo: alvo.value.trim() },
     ['Produto, marca e tamanho', nome], ['Preço máximo do pacote (opcional)', alvo]);
-  const filtros = [['', 'Todas as situações'], ['oferta', 'Com preço'], ['conferir', 'Conferir'], ['sem', 'Sem oferta melhor'], ['busca', 'Na fila ou buscando'], ['falhou', 'Falha na busca']];
+  const filtros = [['', 'Todas as situações'], ['oferta', 'Com preço'], ['conferir', 'Conferir'], ['sem', 'Sem resultado adequado'], ['busca', 'Na fila ou buscando'], ['falhou', 'Falha na busca']];
   // item juntado ("Molho de tomates, sabão de lava-loça.") some quando a lista já tem as partes separadas
   const semAc = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
   const primeiras = new Set(estoque.map((e) => semAc(e.nome).split(' ')[0]));
@@ -1798,11 +1830,18 @@ function precosDaCasa(estoque, precos, avisos, daLista = []) {
   }));
   const linhasLista = precosDaListaDeCompras(daLista);
   const totalLista = daLista.length, comPreco = daLista.filter((i) => i.preco != null).length;
+  const compativeis = daLista.filter((i) => i.estadoCotacao === 'compativel').length;
+  const anteriores = daLista.filter((i) => i.estadoCotacao === 'anterior').length;
+  const incompativeis = daLista.filter((i) => i.estadoCotacao === 'incompativel').length;
+  const semLeitura = Math.max(0, totalLista - compativeis - anteriores - incompativeis);
   const atualizaveis = precos.some((p) => p.origem !== 'link' && !['fila', 'buscando'].includes(p.tipo));
   const linhas = [...linhasLista, ...itens];
   const vazioOriginal = linhas.length ? 'Nenhum produto corresponde a esses filtros.' : 'Adicione um produto para iniciar uma busca.';
   const cobertura = totalLista
-    ? 'Cobertura: ' + comPreco + ' de ' + totalLista + ' itens da lista com preço' + (comPreco < totalLista ? ' · ' + (totalLista - comPreco) + ' sem leitura ou sem oferta compatível' : '')
+    ? 'Cobertura: ' + compativeis + ' de ' + totalLista + ' itens da lista com preço compatível'
+      + (anteriores ? ' · ' + anteriores + ' com preço anterior (conferir)' : '')
+      + (incompativeis ? ' · ' + incompativeis + ' com anúncio incompatível' : '')
+      + (semLeitura ? ' · ' + semLeitura + ' sem leitura ou sem oferta adequada' : '')
     : (precos.length ? quantidade(precos.length, 'acompanhamento', 'acompanhamentos') + ' · preço por item e por loja quando disponível' : '');
   return secao('precos', 'Preços online', avisos,
     el('div', { class: 'casa-precos-acoes' }, precos.length || daLista.length ? el('div', { class: 'acao-secao' }, dobra('adicionar-preco', 'Acompanhar produto', novo)) : novo,

@@ -9166,3 +9166,4 @@ require('./teste-casa-textos');
 require('./teste-casa-acessibilidade');
 require('./teste-t0235-ux17');
 require('./teste-t0235-ux18');
+require('./teste-t0235-ux19');

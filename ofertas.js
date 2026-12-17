@@ -56,20 +56,12 @@ const { chaveProduto, tokensProduto } = require('./util');
 const semMedida = (s) => String(s || '').replace(/\b\d+(?:[.,]\d+)?\s*(?:ml|kg|g|l|litros?|unidades?|un)\b/g, ' ');
 /** Preço por unidade de medida (R$/kg, R$/L): é o que torna "arroz 5 kg" comparável com "arroz 1 kg". */
 const precoUnitario = (nome, preco) => {
-  const texto = norm(nome);
-  const m = texto.match(/\b(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|litros?|unidades?|un)\b/);
-  if (!m) return {};
-  // Capacidade do saco/recipiente (saco de lixo 100 L) não é volume de conteúdo: nunca R$/litro.
-  if (/^(?:l|litros?)$/.test(m[2]) && /\b(?:sacos?|capacidade|lixeira|tambor|caixa d ?agua|marmita|vasilha|pote|garrafa termica)\b/.test(texto)) return {};
-  const q = Number(m[1].replace(',', '.'));
-  let un = m[2], base = q;
-  if (un === 'g') { base = q / 1000; un = 'kg'; }
-  else if (un === 'ml') { base = q / 1000; un = 'L'; }
-  else if (un === 'kg') { /* já está em kg */ }
-  else if (un.startsWith('l')) { un = 'L'; }
-  else un = 'un';
-  if (!(base > 0) || !(preco > 0)) return {};
-  return { qtd: q, un, unitario: Math.round((preco / base) * 100) / 100 };
+  if (!(preco > 0)) return {};
+  const med = require('./medida-preco').lerMedida(nome);
+  const u = require('./medida-preco').precoPorMedida(preco, med);
+  if (!u) return {};
+  const un = u.base === 'g' ? 'kg' : u.base === 'ml' ? 'L' : 'un';
+  return { qtd: med.qtd ?? med.pacote ?? undefined, un, unitario: Math.round(u.valor * 100) / 100 };
 };
 const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const tokens = (s) => norm(s).replace(/\b\d+(?:[.,]\d+)?\s*(?:ml|kg|g|l|un(?:idades?)?|litros?)\b/g, ' ').split(/[^a-z0-9]+/)
@@ -83,9 +75,14 @@ const medida = (s) => {
   return qtd + 'un';
 };
 const encaixaOferta = (produto, item) => {
+  if (item && typeof item === 'object') {
+    if (item.marca && !require('./apps-casa').marcaConfere(item.marca, produto)) return false;
+    if (require('./apps-casa').motivoIncompativel(item, produto)) return false;
+  }
+  const nomeItem = item && typeof item === 'object' ? item.nome : item;
   // Equivalência pela chave canônica do projeto (util): "leite integral" casa com "Leite Integral",
   // "arroz 5 kg" não casa com "arroz integral" e o tamanho sempre é conferido.
-  const alvo = tokensProduto(semMedida(item)), p = tokensProduto(semMedida(produto)), tamanho = medida(item);
+  const alvo = tokensProduto(semMedida(nomeItem)), p = tokensProduto(semMedida(produto)), tamanho = medida(nomeItem);
   if (!(alvo.length > 0 && alvo.every((t) => p.includes(t)) && (!tamanho || tamanho === medida(produto)))) return false;
   // o item é o PRODUTO da oferta, não um ingrediente dela: "Macarrão com ovos" não é "Ovo"
   if (!p.slice(0, 2).includes(alvo[0])) return false;
@@ -95,11 +92,11 @@ const encaixaOferta = (produto, item) => {
     const t = norm(produto), alvo0 = alvo[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (new RegExp('\\b(?:com|de|c\\/)\\s+' + alvo0 + 's?\\b').test(t) && !new RegExp('^' + alvo0 + 's?\\b').test(t)) return false;
   }
-  const i = norm(item), o = norm(produto);
+  const i = norm(nomeItem), o = norm(produto);
   // "em pó" é tipo de produto: um lado em pó e o outro não nunca é o mesmo item
   if (/\bem po\b/.test(i) !== /\bem po\b/.test(o)) return false;
   for (const q of ['codorna', 'risoto', 'arboreo', 'conserva', 'concentrado', 'triturado']) if (new RegExp('\\b' + q).test(o) && !new RegExp('\\b' + q).test(i)) return false;
-  return !require('./tipo-produto').outroTipo(item, produto);
+  return !require('./tipo-produto').outroTipo(nomeItem, produto);
 };
 /** Mesma oferta escrita de dois jeitos ("Ovos vermelhos bdj 20 un (clube)" × "Ovos Vermelhos bandeja c/ 20 un."),
  *  "Temperada" × "Temperado", maiúsculas diferentes ("Clube Mais" × "Clube MAIS"). */
@@ -173,7 +170,7 @@ function ofertasParaCasa(estado, estoque = [], agora = Date.now()) {
     const med = precoUnitario(o.produto, o.preco);
     const usual = medianaDe(o.produto);
     ofertas.push({ precoTexto: require('./medida-preco').precoComMedida(o.preco, o.produto), precoReferencia: require('./medida-preco').textoDaMedida(o.preco, o.produto), loja: o.loja, frete: o.frete ?? null, produto: o.produto, preco: o.preco, qtd: o.qtd ?? med.qtd, un: o.un ?? med.un, unitario: o.unitario ?? med.unitario, quando: o.quando, inicio: o.inicio, validade: o.validade, semValidade: !o.validade, origem: o.origem === 'app' ? 'app do ' + o.loja.replace(' Atacadista', o.loja === 'Fort Atacadista' ? '' : ' Atacadista') : o.origem === 'encarte' || o.grupo === 'link' ? 'Encarte' : 'WhatsApp', promocao: usual !== null && o.preco <= usual * 0.85, usual,
-      itens: baixos.filter((e) => encaixaOferta(o.produto, e.nome)).map((e) => e.nome) });
+      itens: baixos.filter((e) => encaixaOferta(o.produto, e)).map((e) => e.nome) });
   }
   ofertas.sort((a, b) => Number(!!b.itens.length) - Number(!!a.itens.length) || b.quando - a.quando);
   const fontes = new Map();

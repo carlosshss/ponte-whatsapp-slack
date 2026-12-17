@@ -451,7 +451,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     const achados = [], menoresDeHoje = new Map();
     for (const item of itens()) {
       for (const p of produtos) {
-        if (!casaProduto(item.nome, p.produto, item.marca)) continue;
+        if (motivoIncompativel(item, p.produto)) continue;
         const u = M.precoPorMedida(p.preco, p.produto);
         if (!u || (u.base !== 'un' && !tamanhoComparavel(item.nome, p.produto))) continue;
         const k = chaveProduto(item.nome) + '|' + u.base;
@@ -581,7 +581,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       const r = await apps.promocoesDaLoja(loja);
       if (r.produtos.length || r.codigo !== 'semProduto') anotarApp(loja, r, lote.id);
       const lista = itens();
-      const daCasa = r.produtos.filter((p) => lista.some((i) => casaProduto(i.nome, p.produto)));
+      const daCasa = r.produtos.filter((p) => lista.some((i) => !motivoIncompativel(i, p.produto)));
       if (!r.codigo) A.promocoes[loja] = { em: agora(), itens: daCasa.slice(0, 40) };
       const achados = avaliar(daCasa);
       salvarEstado();
