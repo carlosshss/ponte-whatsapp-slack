@@ -1197,7 +1197,7 @@ test('estação WhatsApp: pede código de pareamento e lembra o número', async 
   try {
     const { porta, token } = await z.iniciar();
     const post = (caminho, corpo) => fetch('http://127.0.0.1:' + porta + caminho + '?token=' + token, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(corpo),
+      method: 'POST', headers: { 'content-type': 'application/json', connection: 'close' }, body: JSON.stringify(corpo),
     }).then(async (r) => ({ status: r.status, corpo: await r.json() }));
 
     // sem DDI: recusa (o WhatsApp precisa do número internacional)
@@ -1211,7 +1211,7 @@ test('estação WhatsApp: pede código de pareamento e lembra o número', async 
     assert.deepEqual(pedidos, [{ numero: '5547933838183', mostrar: true }]);
     // a estação guarda o número: é ele que aparece quando o WhatsApp cai
     assert.equal(fs.readFileSync(path.join(base, 'zap', 'numero.txt'), 'utf8').trim(), '5547933838183');
-    const st = await fetch('http://127.0.0.1:' + porta + '/status?token=' + token).then((x) => x.json());
+    const st = await fetch('http://127.0.0.1:' + porta + '/status?token=' + token, { headers: { connection: 'close' } }).then((x) => x.json());
     assert.equal(st.numeroConhecido, '5547933838183');
 
     r = await post('/parear-cancelar', {});
