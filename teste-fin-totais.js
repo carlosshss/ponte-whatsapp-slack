@@ -139,4 +139,5 @@ test('contas: Já pagas e recebidas e Próximo mês também recebem totalizador 
   assert.match(fonte, /const linhaFaturaPaga = /);
   assert.match(fonte, /linhasFaturasFeitas/);
   assert.match(fonte, /linhasFaturasProx/);
+  assert.doesNotMatch(fonte, /mov\(l\.tipo === 'entrada' \? l\.valor : -l\.valor\) \+/, 'valor formatado não pode virar [object HTMLSpanElement] em string');
 });
