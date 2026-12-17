@@ -2558,8 +2558,9 @@ async function iniciarSlack() {
     enquete: (t, o, opts) => (avisos && avisos.pronto() ? avisos.enquete(t, o, null, opts || {}) : Promise.resolve(false)),
     avisar: (origem, texto) => avisos?.entregarPesquisaDireta(origem, texto) ?? false,
     sessaoLoja: (loja) => { try { return require('./marketplaces/sessao').situacao(BASE, loja); } catch { return null; } },
-    // APPS do celular (Shopee/ML): fonte que funciona onde o navegador é bloqueado. Só leitura.
-    appsCelular });
+    // APPS do celular: só leitura. Pedido do dono (17/12): nada de site nem de carrinho das lojas;
+    // busca, preço e "põe no carrinho" viram busca nos apps, com o link salvo no painel.
+    appsCelular, procurarNosApps: (termos, opcoes) => (appsCasa ? appsCasa.procurar(termos, opcoes) : null) });
   casaAssistente = require('./casa-assistente').criarCasaAssistente({ estado, salvarEstado, extras, compras, precosEstoque, mercado, contas, equipamentos });
   // T-0235 R31: automação da Casa no modelo comum (trava, retomada, eventos idempotentes e
   // digest). Aditivo e com opt-in dos avisos, como as demais rotinas da casa.
@@ -2582,12 +2583,9 @@ async function iniciarSlack() {
   rotinas.incluir('medidas-aparelho', { nome: 'Medidas do aparelho', intervalo: 60000, executar: () => medidor.amostrar() });
   rotinas.incluir('conciliacao-pedidos', { nome: 'Conferir pedidos das lojas', fila: 'finanças',
     intervalo: 15 * 60000, atraso: 4 * 60000, executar: () => compras.reconciliar() });
-  rotinas.incluir('acompanhar-pedidos-loja', { nome: 'Acompanhamento nas lojas', intervalo: 30 * 60000,
-    executar: () => compras.acompanharPedidosNaLoja() });
   rotinas.incluir('avisos-entregas-compras', { nome: 'Avisos privados de entregas', intervalo: 15 * 60000, atraso: 360000,
     disponivel: () => waPronto && avisos.pronto() && avisos.ligado('mercado'), executar: () => compras.avisarEntregas(texto => avisos.enviar(texto, 'mercado', { imediato: true, privado: true })) });
   rotinas.incluir('historico-compras', { nome: 'Histórico de preços de compras', intervalo: 3600000, atraso: 300000, executar: () => compras.registrarHistoricoMonitorado() });
-  rotinas.incluir('sessoes-lojas', { nome: 'Sessões das lojas', intervalo: 6 * 3600000, atraso: 900000, executar: () => compras.rotinaSessoes() });
   rotinas.iniciar();
   agentes = require('./agentes').criarAgentes({ base: BASE, log });
   const diagnostico = require('./diagnostico-sistema').criarDiagnostico({
@@ -2740,6 +2738,7 @@ async function iniciarSlack() {
     precos: () => precosEstoque, listar: () => extras.listaEstoque(), interesses: () => mercado.listaPainel().filter((i) => i.origem !== 'link' && !i.pausado),
     compras: () => estado.mercadoProd?.compras || [], tetoDoDia: () => proatividade.tetoDe('relevante'),
     aoLerItem: (item, resultado) => mercado?.receberDosApps(item.nome, resultado),
+    links: require('./links-compra').criarLinksCompra({ estado, salvarEstado }),
     avisar: (texto) => avisos?.pronto() ? avisos.enviar(texto, 'mercado', { privado: true, imediato: true, urgente: true }) : false,
   });
   rotinas.incluir('apps-casa', { nome: 'Ofertas e preços dos apps', intervalo: 60000, executar: () => appsCasa.tique() });

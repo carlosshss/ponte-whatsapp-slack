@@ -103,4 +103,85 @@ test('apps: pedido de carrinho não põe nada, manda o link e diz uma vez que n�
   assert.equal(estado.linksCompra.length, 1);
 });
 
-module.exports = { appsFalsos, LEITE };
+const { criarCompras } = require('./compras');
+/** Navegador que falha se qualquer coisa for chamada: nenhum caminho de compras pode abrir o site. */
+function navegadorProibido() {
+  const chamadas = [];
+  const nav = new Proxy({}, { get: (_, nome) => { if (nome === 'then') return undefined; return (...a) => { chamadas.push(nome); throw new Error('o site não pode ser usado: ' + String(nome)); }; } });
+  return { nav, chamadas };
+}
+function comprasSemSite(extra = {}) {
+  const estado = {};
+  const { apps, termos } = appsFalsos(LEITE);
+  const links = LC.criarLinksCompra({ estado });
+  const casa = criarAppsCasa({ estado, apps, links });
+  const { nav, chamadas } = navegadorProibido();
+  const compras = criarCompras({ estado, salvarEstado() {}, navegador: nav, procurarNosApps: (t, o) => casa.procurar(t, o), ...extra });
+  return { estado, compras, chamadas, termos };
+}
+
+test('compras sem site: carrinho, mais barato, três lojas, foto e rotinas não chamam o navegador', async () => {
+  const mercado = { listaPainel: () => [], lerFoto: async () => ({ ehProduto: true, produto: 'Leite integral', marca: 'Piracanjuba', quantidade: 1, unidade: 'L' }) };
+  const { estado, compras, chamadas, termos } = comprasSemSite({ mercado });
+  assert.equal(compras.siteDasLojas(), false);
+  const carrinho = await compras.comandoAoVivo('poe no carrinho da amazon leite 1l', 'põe no carrinho da Amazon leite 1L', 'avisos:dono');
+  assert.match(carrinho, new RegExp(LC.FRASE_CARRINHO.replace(/[.;]/g, '\\$&')));
+  assert.match(carrinho, /link da busca na loja: https:\/\/www\.amazon\.com\.br\/s\?k=/);
+  assert.deepEqual([...new Set(termos.map((t) => t[0]))], ['amazon'], 'só a Amazon, que ele citou');
+  const barato = await compras.comandoAoVivo('o mais barato na amazon leite 1l', 'o mais barato na Amazon leite 1L', 'avisos:dono');
+  assert.match(barato, /Amazon: R\$ 5,49/);
+  assert.doesNotMatch(barato, /carrinho/);
+  termos.length = 0;
+  const tres = await compras.comandoAoVivo('pesquisar leite 1l nas tres lojas', 'pesquisar leite 1L nas três lojas', 'avisos:dono');
+  assert.deepEqual(termos.map((t) => t[0]).sort(), ['amazon', 'mercadoLivre', 'shopee']);
+  assert.match(tres, /Mercado Livre: R\$ 4,99[^\n]*\n {3}link do produto: /);
+  assert.match(tres, /Salvei no painel, em Casa › Links para comprar\./);
+  const foto = await compras.amazonDaFoto({}, 'coloca no carrinho', 'meu:foto');
+  assert.match(foto, /^Vi na foto: Leite integral Piracanjuba 1l/);
+  assert.equal(foto.split(LC.FRASE_CARRINHO).length, 2);
+  assert.ok(estado.linksCompra.some((e) => e.origem === 'foto'));
+  const painel = await compras.buscarAoVivo('leite 1L', 'painel:abc');
+  assert.equal(painel.pelosApps, true);
+  assert.match(painel.textoApps, /link/);
+  assert.ok(estado.linksCompra.some((e) => e.origem === 'painel'));
+  assert.deepEqual(await compras.acompanharPedidosNaLoja(), []);
+  assert.deepEqual(await compras.rotinaSessoes(), []);
+  assert.equal(await compras.amazonPrecos('leite'), null);
+  assert.deepEqual(chamadas, [], 'o navegador nunca foi chamado');
+  assert.ok(!estado.compras?.itens?.length, 'nada entrou em carrinho nenhum');
+});
+
+test('compras sem site: carrinho externo, checkout, cupom, sessão e oferta ao vivo respondem com a frase simples', async () => {
+  const { compras, chamadas } = comprasSemSite();
+  const frase = 'Por enquanto a Ponte não mexe no carrinho das lojas. Use o link salvo.';
+  for (const [nome, args] of [['inspecionarCarrinho', ['amazon', 'painel:x']], ['planejarSincronizacao', ['a', 'amazon', 'painel:x']], ['sincronizarCarrinho', ['a', 'amazon', 'painel:x']],
+    ['reconciliarCarrinhoExterno', ['amazon', 'painel:x']], ['prepararCheckoutConferido', ['a', 'amazon', 'painel:x']], ['consultarCuponsExternos', ['amazon', 'painel:x']],
+    ['planejarCupom', ['amazon', 'painel:x', 'CUPOM10']], ['executarCupom', ['amazon', 'painel:x']], ['planejarEdicaoExterna', ['amazon', 'painel:x']],
+    ['executarEdicaoExterna', ['amazon', 'painel:x']], ['consultarCondicoesExternas', ['amazon', 'painel:x']], ['compararCestaExterna', ['amazon', 'painel:x', '89160-000']],
+    ['conferirOfertaAoVivo', ['a'.repeat(24), 'painel:x']], ['verificarRevisao', ['a', 'painel:x']]]) {
+    const r = await compras[nome](...args);
+    assert.equal(r.ok, false, nome);
+    assert.equal(r.texto, frase, nome);
+  }
+  assert.equal((await compras.verificarSessao('amazon')).texto, frase);
+  assert.equal(await compras.amazonCarrinho(['leite'], 'avisos:x'), frase);
+  assert.equal(compras.carrinho('painel:x').siteDasLojas, false);
+  assert.deepEqual(chamadas, []);
+});
+
+test('compras sem site: sem a busca dos apps, carrinho responde sem pôr nada', async () => {
+  const { nav, chamadas } = navegadorProibido();
+  const compras = criarCompras({ estado: {}, salvarEstado() {}, navegador: nav });
+  assert.match(await compras.comandoAoVivo('poe leite no carrinho', 'põe leite no carrinho', 'avisos:dono'), /^Não ponho no carrinho por enquanto/);
+  assert.deepEqual(chamadas, []);
+});
+
+test('ponte: sem as rotinas que abriam o site; compras procura nos apps e os apps guardam os links', () => {
+  const fonte = require('node:fs').readFileSync(require('node:path').join(__dirname, 'ponte.js'), 'utf8');
+  assert.doesNotMatch(fonte, /'acompanhar-pedidos-loja'|'sessoes-lojas'|acompanharPedidosNaLoja\(|rotinaSessoes\(/);
+  assert.match(fonte, /procurarNosApps: \(termos, opcoes\) => \(appsCasa \? appsCasa\.procurar\(termos, opcoes\)/);
+  assert.match(fonte, /links: require\('\.\/links-compra'\)\.criarLinksCompra\(\{ estado, salvarEstado \}\)/);
+  assert.doesNotMatch(fonte, /siteDasLojas: true/, 'o site continua desligado por padrão');
+});
+
+module.exports = { appsFalsos, LEITE, navegadorProibido };
