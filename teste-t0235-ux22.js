@@ -91,9 +91,10 @@ test('UX22: pedido pago não vira compromisso; pedido pendente não vira pago; v
   assert.ok(fontes.length >= 1);
   estado.compras.pedidos[0].registros[0].vinculos = { compra: { id: fontes[0].id } };
   const r = O.doPainel(estado, '2026-12');
-  assert.equal(r.total.realizado, 170, 'vínculo bancário não duplica (120) e pedido pago sem vínculo entra realizado (50)');
+  assert.equal(r.total.realizado, 120, 'vínculo bancário não duplica; pedido sem etapa comprovada não vira pago');
   assert.equal(r.total.comprometido, 30, 'pedido em separação fica comprometido, não pago');
-  assert.ok(r.semValor >= 1, 'pedido sem data/valor fica excluído explicitamente');
+  assert.equal(r.pedidosSemEtapa.length, 1, 'comprovante registrado sem etapa comprovada fica explícito fora do pago');
+  assert.ok(r.semData >= 1, 'pedido sem data/valor fica excluído explicitamente');
   assert.ok(r.excluidosPorMotivo.pedido_sem_data_ou_valor >= 1);
   assert.equal(r.parcial, true);
 });

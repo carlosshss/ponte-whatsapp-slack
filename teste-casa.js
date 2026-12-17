@@ -1536,8 +1536,10 @@ test('Casa R34: comprovante em centavos, orçamento em reais e pendência sem va
   const registros = [{ id: 1, situacao: 'anotado', loja: 'amazon', comprovantes: { compra: { dia: '2026-12-04', centavos: 1990 } } },
     { id: 2, situacao: 'anotado', loja: 'amazon' }];
   const r = O.doPainel({ extras, compras: { pedidos: [{ registros }] } }, '2026-12');
-  assert.equal(r.total.restante, 11.09);
-  assert.equal(r.semValor, 1);
+  assert.equal(r.total.restante, 30.99, 'pedido sem etapa comprovada não vira pago');
+  assert.equal(r.pedidosSemEtapa.length, 1);
+  assert.equal(r.pedidosSemEtapa[0].valor, 19.9);
+  assert.equal(r.semData, 1);
   assert.equal(r.parcial, true);
 });
 

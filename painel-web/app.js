@@ -1136,10 +1136,11 @@ function orcamentoDaCasa(d) {
   const conferir = o ? (o.aConferir || 0) + ((o.divergencias || []).length) : 0;
   const duplicados = Number(o?.duplicadosIgnorados || 0);
   const excluidos = o?.excluidosPorMotivo || {};
-  const rotuloExcl = { sem_data: 'sem data', sem_valor: 'sem valor', outra_area: 'outra área', pedido_sem_data_ou_valor: 'pedido sem data ou valor' };
+  const rotuloExcl = { sem_data: 'sem data', sem_valor: 'sem valor', outra_area: 'outra área', fora_escopo: 'fora do escopo doméstico', sem_escopo_domestico: 'a classificar (sem escopo doméstico comprovado)', pedido_sem_data_ou_valor: 'pedido sem data ou valor' };
   const exclTexto = Object.entries(excluidos).filter(([, n]) => n).map(([k, n]) => n + ' ' + (rotuloExcl[k] || k)).join(' · ');
   const outDet = o?.detalheOutros || [];
   const outSoma = outDet.reduce((soma, g) => soma + Number(g.valor || 0), 0);
+  const pendentesCl = o?.aClassificar || { quantidade: 0, total: 0, itens: [] };
   const fontesTxt = Object.entries(o?.porFonte || {}).filter(([, v]) => v.n).map(([k, v]) => ({ manual: 'anotado à mão', banco: 'banco', nota: 'nota fiscal', pedido: 'pedido' }[k] || k) + ': ' + v.n + ' (' + reais(v.total) + ')').join(' · ');
   const semConhecido = conhecido === 0 && (o?.semValor || o?.excluidosSemDataOuValor);
   return secao('orcamento', 'Orçamento da casa' + (mesTitulo ? ' · ' + mesTitulo : ''),
@@ -1151,18 +1152,28 @@ function orcamentoDaCasa(d) {
     fontesTxt ? el('p', { class: 'suave' }, 'Composição por fonte: ' + fontesTxt + '.') : null,
     o && o.total ? el('div', { class: 'resumo-areas' },
       el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Previsto'), el('strong', { class: 'indicador-valor' }, temPrevisto ? reais(o.total.previsto) : 'Não definido'), el('span', { class: 'suave' }, temPrevisto ? 'no mês' : 'Sem orçamento definido')),
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Pago ou registrado'), el('strong', { class: 'indicador-valor' }, semConhecido ? 'Nenhum valor conhecido' : reais(pago)), el('span', { class: 'suave' }, 'gastos, notas e pedidos registrados; não afirma banco/quitado')),
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'A pagar (comprometido)'), el('strong', { class: 'indicador-valor' }, aPagar === 0 && (o?.semValor || o?.excluidosSemDataOuValor) ? 'Nenhum compromisso com valor conhecido' : reais(aPagar)), el('span', { class: 'suave' }, 'pedidos ainda não quitados')),
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Total conhecido'), el('strong', { class: 'indicador-valor' }, semConhecido ? 'Nenhum compromisso com valor conhecido' : reais(conhecido)), el('span', { class: 'suave' }, 'pago mais comprometido')),
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Gasto doméstico identificado'), el('strong', { class: 'indicador-valor' }, semConhecido ? 'Nenhum valor conhecido' : reais(pago)), el('span', { class: 'suave' }, 'Pago ou registrado · gastos, notas e pedidos comprovados; não afirma banco/quitado')),
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Compromissos comprovados'), el('strong', { class: 'indicador-valor' }, aPagar === 0 && (o?.semValor || o?.excluidosSemDataOuValor) ? 'Nenhum compromisso com valor conhecido' : reais(aPagar)), el('span', { class: 'suave' }, 'A pagar (comprometido) · pedidos com etapa comprovada')),
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'A classificar (fora do total)'), el('strong', { class: 'indicador-valor' }, reais(pendentesCl.total || 0)), el('span', { class: 'suave' }, quantidade(pendentesCl.quantidade || 0, 'lançamento sem escopo doméstico comprovado', 'lançamentos sem escopo doméstico comprovado'))),
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Total conhecido da Casa'), el('strong', { class: 'indicador-valor' }, semConhecido ? 'Nenhum compromisso com valor conhecido' : reais(conhecido)), el('span', { class: 'suave' }, 'Total conhecido · pago mais comprometido')),
       temPrevisto ? el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Sobra'), el('strong', { class: 'indicador-valor' }, reais(o.total.restante)), el('span', { class: 'suave' }, 'depois dos gastos e do que falta pagar')) : null) : null,
     el('div', { class: 'botoes' }, atalho('dinheiro/gastos', 'Ver e classificar gastos no Dinheiro')),
+    pendentesCl.quantidade ? dobra('orc-a-classificar', 'A classificar (fora do total) (' + pendentesCl.quantidade + ' · ' + reais(pendentesCl.total) + ')',
+      el('p', { class: 'suave' }, 'Estes lançamentos não têm área casa, NF vinculada nem categoria doméstica aprovada; ficam fora do total da Casa e não são reclassificados automaticamente. Classifique no Dinheiro.'),
+      lista((pendentesCl.itens || []).slice(0, 80).map((g) => el('article', { class: 'item' },
+        el('div', { class: 'linha' }, el('strong', {}, g.estab || 'Sem estabelecimento'), el('span', { class: 'valor' }, reais(g.valor))),
+        el('p', { class: 'suave' }, [diaMes(g.dia), g.fonte, 'categoria bancária: ' + (g.cat || 'outros'), 'classificação doméstica: pendente'].filter(Boolean).join(' · ')),
+        g.id != null ? atalho('dinheiro/gastos/' + g.id, 'Abrir lançamento') : null))),
+      el('div', { class: 'botoes' }, atalho('dinheiro/gastos', 'Classificar no Dinheiro'))) : null,
     dobra('orc-novo', 'Definir ou atualizar orçamento do mês', form),
     outDet.length ? dobra('orc-outros', 'Lançamentos em Outros (' + outDet.length + ' · ' + reais(outSoma) + ')',
-      el('p', { class: 'suave' }, 'Cada linha que compõe Outros, com fonte, loja e data; nenhum lançamento é reclassificado automaticamente.'),
-      lista(outDet.slice(0, 80).map((g) => el('article', { class: 'item' },
-        el('div', { class: 'linha' }, el('strong', {}, g.estab || 'Sem estabelecimento'), el('span', { class: 'valor' }, reais(g.valor))),
-        el('p', { class: 'suave' }, [diaMes(g.dia), g.fonte, g.cat].filter(Boolean).join(' · ')),
-        g.origem !== 'pedido' && g.id != null ? atalho('dinheiro/gastos/' + g.id, 'Abrir lançamento') : g.origem === 'pedido' ? el('span', { class: 'suave' }, 'pedido') : null)))) : null,
+      el('p', { class: 'suave' }, 'Cada linha que compõe Outros, com fonte, loja e data; distingue categoria bancária e classificação doméstica; nenhum lançamento é reclassificado automaticamente.'),
+      filtravel('orc-outros', 'Buscar em Outros', [['', 'Todas'], ['nota', 'Nota fiscal'], ['banco', 'Banco'], ['manual', 'Manual'], ['pedido', 'Pedido']],
+        outDet.map((g) => ({ termo: [g.estab, g.fonte, g.cat, g.categoriaBancaria].filter(Boolean).join(' '), tipo: g.origem || 'manual',
+          no: el('article', { class: 'item' },
+            el('div', { class: 'linha' }, el('strong', {}, g.estab || 'Sem estabelecimento'), el('span', { class: 'valor' }, reais(g.valor))),
+            el('p', { class: 'suave' }, [diaMes(g.dia), g.fonte, 'categoria bancária: ' + (g.categoriaBancaria || g.cat || 'outros'), 'classificação doméstica: ' + (g.categoriaDomestica || g.cat || 'outros')].filter(Boolean).join(' · ')),
+            g.origem !== 'pedido' && g.id != null ? atalho('dinheiro/gastos/' + g.id, 'Abrir lançamento') : g.origem === 'pedido' ? el('span', { class: 'suave' }, 'pedido') : null) })), 'lista', 'Nenhum lançamento em Outros.', 'Nenhum lançamento corresponde ao filtro.')) : null,
     filtravel('orcamento', 'Buscar categoria', [['', 'Todas'], ['ok', 'Dentro do previsto'], ['estourou', 'Acima do previsto'], ['sem', 'Sem orçamento']], linhas, 'lista', 'Nenhum orçamento definido para este mês.', 'Nenhuma categoria neste filtro.'));
 }
 // "Este mês R$ 0,00 · 0 compras" com compras no Histórico confundia: diz quantas foram e por que não há economia.

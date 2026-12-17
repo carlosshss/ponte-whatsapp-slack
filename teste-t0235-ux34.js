@@ -13,14 +13,14 @@ test('UX34: orçamento detalha Outros, fontes, exclusões e meses sem misturar p
   const estado = { extras: {
     orcamentos: { '2026-12': { outros: 300, alimentacao: 0 } },
     gastos: [
-      { id: 1, dia: '2026-12-01', valor: 100, cat: 'outros', estab: 'Mercado A' },
-      { id: 2, dia: '2026-12-02', valor: 50, cat: 'outros', estab: 'Mercado B', nota: true },
-      { id: 3, dia: '2026-12-03', valor: -20, cat: 'outros', estab: 'Mercado A', banco: true },
-      { id: 4, dia: '2026-12-04', valor: 30, cat: 'alimentacao', estab: 'Feira' },
-      { id: 5, dia: '2026-12-05', valor: 0, cat: 'outros', estab: 'Loja Zero' },
-      { id: 6, dia: '2026-12-06', valor: null, cat: 'outros', estab: 'Sem valor' },
-      { id: 7, dia: '', valor: 10, cat: 'outros', estab: 'Sem data' },
-      { id: 8, dia: '2026-11-30', valor: 99, cat: 'outros', estab: 'Outro mês' },
+      { id: 1, dia: '2026-12-01', valor: 100, cat: 'outros', estab: 'Mercado A', area: 'casa' },
+      { id: 2, dia: '2026-12-02', valor: 50, cat: 'outros', estab: 'Mercado B', nota: true, area: 'casa' },
+      { id: 3, dia: '2026-12-03', valor: -20, cat: 'outros', estab: 'Mercado A', banco: true, area: 'casa' },
+      { id: 4, dia: '2026-12-04', valor: 30, cat: 'alimentacao', estab: 'Feira', area: 'casa' },
+      { id: 5, dia: '2026-12-05', valor: 0, cat: 'outros', estab: 'Loja Zero', area: 'casa' },
+      { id: 6, dia: '2026-12-06', valor: null, cat: 'outros', estab: 'Sem valor', area: 'casa' },
+      { id: 7, dia: '', valor: 10, cat: 'outros', estab: 'Sem data', area: 'casa' },
+      { id: 8, dia: '2026-11-30', valor: 99, cat: 'outros', estab: 'Outro mês', area: 'casa' },
     ],
   }, compras: { pedidos: [
     { id: 'p1', registros: [{ id: 'r1', loja: 'amazon', numero: 'A1', situacao: 'anotado', em: Date.parse('2026-12-10T12:00:00Z'),
@@ -37,7 +37,8 @@ test('UX34: orçamento detalha Outros, fontes, exclusões e meses sem misturar p
   assert.equal(r.total.restante, 105);
   assert.equal(r.excluidosPorMotivo.sem_valor, 1);
   assert.equal(r.excluidosPorMotivo.sem_data, 1);
-  assert.equal(r.semValor, 2);
+  assert.equal(r.semValor, 1);
+  assert.equal(r.semData, 1);
   assert.equal(r.porFonte.manual.n, 3);
   assert.equal(r.porFonte.nota.n, 1);
   assert.equal(r.porFonte.banco.n, 1);

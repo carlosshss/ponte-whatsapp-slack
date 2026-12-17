@@ -71,7 +71,7 @@ test('Casa G4: entrega e encomenda com o mesmo código aparecem uma vez só', ()
 
 test('Casa G4: orçamento sem previsto não inventa saldo negativo; vazio não é falha', () => {
   const O = require('./orcamento');
-  const estado = { extras: { gastos: [{ dia: '2026-12-05', valor: 120, cat: 'outros', estab: 'Mercado X' }] } };
+  const estado = { extras: { gastos: [{ dia: '2026-12-05', valor: 120, cat: 'outros', estab: 'Mercado X', area: 'casa' }] } };
   const r = O.doPainel(estado, '2026-12');
   assert.equal(r.total.previsto, 0);
   assert.equal(r.total.restante, 0, 'sem previsto não existe "restante" negativo');
