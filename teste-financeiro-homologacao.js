@@ -457,3 +457,20 @@ test('FIN09: contrato sem cartões continua disponível e dado ausente não vira
   assert.equal(d.aPagar.filter((x) => x.nome === 'Casa').length, 1, 'prestação aparece uma vez em Contas quando não há cartão lido');
   assert.equal(d.financiamentos[0].paga, false);
 });
+
+test('FIN10: interface neutraliza acusações, mostra disponível/negativo e preserva navegação', () => {
+  const app = fs.readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const css = fs.readFileSync(require('path').join(__dirname, 'painel-web', 'app.css'), 'utf8');
+  assert.match(app, /Disponível agora/);
+  assert.match(app, /Despesa \(conta a pagar\)[\s\S]*Receita \(dinheiro que entra\)/);
+  assert.match(app, /Valor não conciliado/);
+  assert.doesNotMatch(app, /Abatido pelo banco, sem detalhe/);
+  assert.doesNotMatch(app, /ele abateu/);
+  assert.match(app, /Contrato: /);
+  assert.match(app, /Parcelas futuras \(estimativa/);
+  assert.match(app, /Conciliada no banco/);
+  assert.match(app, /Voltar às contas/);
+  for (const px of [320, 360, 390, 430, 500, 768, 1280, 1440]) assert.match(css, new RegExp('(?:max|min)-width: ' + px + 'px'), String(px));
+  assert.match(css, /\.negativo/);
+  assert.match(app, /resultado previsto/i);
+});

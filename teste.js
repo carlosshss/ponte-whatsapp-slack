@@ -8724,8 +8724,9 @@ test('painel Hoje: saldo livre em conta exclui reservas, compromissos e projeç�
   const f=vm.runInNewContext(fonte.slice(inicio,fim)+'; indicadoresHoje',contexto);
   const valor=livre=>f({dia:{livre}})[0];
   assert.equal(valor({conta:7928.10,guardado:2022.15,livre:7887.96}).valor,'7928.10');
+  assert.equal(valor({conta:7928.10,guardado:2022.15,livre:7887.96}).titulo,'Disponível agora');
   assert.equal(valor({conta:0,guardado:2000,livre:1500}).valor,'0.00');
-  assert.equal(valor({conta:-50,guardado:2000}).valor,'0.00');
+  assert.equal(valor({conta:-50,guardado:2000}).valor,'-50.00', 'saldo negativo aparece com sinal');
   assert.equal(valor({guardado:2000,livre:1500}).valor,'Não disponível');
   assert.equal(valor({conta:100}).destino,'dinheiro/banco');
 });

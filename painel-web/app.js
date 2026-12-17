@@ -328,12 +328,12 @@ function indicadoresHoje(d) {
   const c = d.dia?.contas, estoque = d.dia?.estoque;
   const emAberto = c?.aPagar;
   const aberto = totalConhecido(emAberto), saldo = d.dia?.livre?.conta;
-  const livre = numeroDisponivel(saldo) ? Math.max(0, saldo) : null;
+  const livre = numeroDisponivel(saldo) ? saldo : null; // saldo negativo aparece com sinal; não vira zero
   const repor = Array.isArray(estoque) ? estoque.filter(estoqueEmFalta).length : null;
   const ag = Array.isArray(d.compromissos) ? d.compromissos.length : null;
   return el('div', { class: 'resumo-areas', 'aria-label': 'Visão das áreas' },
-    resumoArea('dinheiro/banco', 'Saldo livre em conta corrente', numeroDisponivel(livre) ? reais(livre) : 'Não disponível',
-      'Última leitura do saldo em conta · sem reservas ou previsões'),
+    resumoArea('dinheiro/banco', 'Disponível agora', numeroDisponivel(livre) ? reais(livre) : 'Não disponível',
+      'Saldo em conta corrente · sem reservas, cartão ou previsões'),
     resumoArea('dinheiro/contas', 'Contas em aberto', aberto === null ? 'Não disponível' : reais(aberto), Array.isArray(c?.aPagar) ? quantidade(emAberto.length, 'conta', 'contas') + (c.atrasadas?.length ? ' · ' + c.atrasadas.length + ' antigas sem marcação' : '') : 'Sem leitura das contas'),
     resumoArea('casa/lista', 'Lista de reposição', repor === null ? 'Não disponível' : quantidade(repor, 'item', 'itens'), 'Produtos acabando ou em falta'),
     resumoArea('hoje/agenda', 'Agenda', ag === null ? 'Não disponível' : quantidade(ag, 'registro', 'registros'), 'Próximos 8 dias'));
@@ -413,12 +413,13 @@ function abaHoje(d, parte, id) {
 const mov = (v, cl = 'valor') => el('span', { class: cl + (v > 0.004 ? ' entra' : v < -0.004 ? ' sai' : '') }, (v > 0.004 ? '+ ' : v < -0.004 ? '− ' : '') + reais(Math.abs(v)));
 function formConta() {
   const n = campo('conta-nome', 'input', { name: 'nome', placeholder: 'Ex.: Luz' }), v = campo('conta-valor', 'input', { name: 'valor', inputmode: 'decimal', placeholder: '150,00' });
-  const dia = campo('conta-dia', 'input', { name: 'dia', inputmode: 'numeric', placeholder: '10' }), rep = campo('conta-repete', 'input', { type: 'checkbox', name: 'rep', checked: true });
+  const dia = campo('conta-dia', 'input', { name: 'dia', inputmode: 'numeric', placeholder: '10' }), rep = campo('conta-repete', 'input', { type: 'checkbox', name: 'rep' });
   const pegar = (tipo) => () => ({ acao: 'novaConta', tipo, nome: n.value, valor: v.value, dia: dia.value.trim(), repete: rep.checked });
   const limpar = () => limparCampos(n, v, dia);
-  return el('div', { class: 'cartao' }, el('label', {}, 'Nome', n), el('div', { class: 'campos' }, el('label', {}, 'Valor', v), el('label', {}, 'Dia do mês', dia)),
-    el('label', { class: 'marca' }, rep, 'Repete todo mês'),
-    el('div', { class: 'botoes' }, botao('É uma conta', pegar('despesa'), { classe: 'on', aoDar: limpar }), botao('É dinheiro que entra', pegar('entrada'), { aoDar: limpar })));
+  return el('div', { class: 'cartao' }, el('label', {}, 'Nome', n), el('div', { class: 'campos' }, el('label', {}, 'Valor (R$)', v), el('label', {}, 'Dia do vencimento', dia)),
+    el('label', { class: 'marca' }, rep, 'Repetir todo mês'),
+    el('p', { class: 'suave' }, 'Para parcelar, crie a despesa e configure a parcela atual e o total na tela da conta.'),
+    el('div', { class: 'botoes' }, botao('Despesa (conta a pagar)', pegar('despesa'), { classe: 'on', aoDar: limpar }), botao('Receita (dinheiro que entra)', pegar('entrada'), { aoDar: limpar })));
 }
 /** Cada cartão com o que já tem na próxima fatura; as parceladas (e a casa) ficam à parte. */
 function blocoCartoes(k) {
@@ -432,7 +433,7 @@ function blocoCartoes(k) {
       Number(valor) < 0 ? el('span', { class: 'valor entra' }, '+ ' + reais(-Number(valor))) : mov(-(Number(valor) || 0)));
     return dobra('cartao-' + c.nome, c.compras.length ? 'Ver ' + (c.compras.length === 1 ? 'a compra' : 'as ' + c.compras.length + ' compras') : 'Ver de onde vem',
       ...c.compras.map((x) => ln(x.nome, x.valor, dm(x.data) + (x.cat ? ' · ' + x.cat : '') + (x.valor < 0 ? ' · crédito' : ''))),
-      c.ajuste ? ln(c.ajuste < 0 ? 'Abatido pelo banco, sem detalhe (pode ser pagamento adiantado)' : 'Compras que o banco ainda não detalhou', c.ajuste) : null,
+      c.ajuste ? ln('Valor não conciliado (sem causa comprovada)', c.ajuste) : null,
       ln('Total', c.aVista));
   };
   // A leitura das faturas envelhece separada do extrato: mostra a hora válida, a tentativa e o motivo quando falhou.
@@ -458,8 +459,8 @@ function blocoCartoes(k) {
     const conf = c.conferencia;
     const sem = conf ? Number(conf.diferenca) || 0 : 0;
     const dif = conf && conf.bate === false ? el('p', { class: 'aviso' }, sem > 0
-      ? 'Dos ' + reais(conf.faturaAberta) + ' que o banco mostra, ' + reais(conf.somaCompras) + ' estão nas compras abaixo. Os outros ' + reais(sem) + ' o banco soma, mas não diz de que compra são (pode ser compra recente, anuidade ou encargo). Confira na fatura do cartão.'
-      : 'As compras abaixo somam ' + reais(conf.somaCompras) + ', mas o banco cobra só ' + reais(conf.faturaAberta) + ': ele abateu ' + reais(-sem) + ' (pode ser pagamento adiantado ou estorno).') : null;
+      ? 'Valor não conciliado: o total informado pelo banco é ' + reais(conf.faturaAberta) + ' e as compras listadas somam ' + reais(conf.somaCompras) + '. Faltam ' + reais(sem) + ' sem compra detalhada; confira na fatura, não trate como gasto confirmado.'
+      : 'Valor não conciliado: as compras listadas somam ' + reais(conf.somaCompras) + ', mas o total informado é ' + reais(conf.faturaAberta) + '. A diferença de ' + reais(-sem) + ' não tem causa comprovada (não é pagamento nem estorno confirmado).') : null;
     const qtdParcelas = Number(c.ciclos && c.ciclos.parcelas && c.ciclos.parcelas.quantidade) || 0;
     return linha(c.nome, valor, datas ? suave(datas) : null, fech, dif, qtdParcelas ? suave(quantidade(qtdParcelas, 'compra parcelada', 'compras parceladas')) : null, compras(c));
   });
@@ -588,7 +589,7 @@ function telaProjecao(p) {
   const total = (r, v) => el('div', { class: 'item linha sobra' }, el('strong', {}, r), mov(v, 'g'));
   return [
     el('div', { class: 'cartao' }, el('div', { class: 'suave' }, 'Saldo possível no fim de ' + m), mov(p.saldo, 'g livre'),
-      ln('Você tem hoje', p.disponivel, 'em conta e guardado'), t.entraMes ? ln('Ainda entra em ' + este, t.entraMes) : null,
+      ln('Disponível hoje em conta corrente', p.disponivel, p.reservas ? 'reservas de ' + reais(p.reservas) + ' ficam separadas' : 'sem reservas incluídas'), t.entraMes ? ln('Ainda entra em ' + este, t.entraMes) : null,
       t.faltaMes ? ln('Ainda falta pagar em ' + este, -t.faltaMes, p.faltaMes.map((x) => x.nome).join(', ')) : null,
       ln('Entra em ' + m, t.entra), ln('Contas de ' + m, -t.contas), ln('Faturas dos cartões', -t.cartoes, 'até agora'),
       el('div', { class: 'linha sobra' }, el('span', {}, p.doMes < 0 ? 'Só em ' + m + ', falta' : 'Só em ' + m + ', sobra'), mov(p.doMes, 'g'))),
@@ -795,7 +796,7 @@ function conferirMeses(c) {
     abertas.length > 1 ? el('div', { class: 'botoes' }, botao('Marcar todas como pagas', { acao: 'quitarMes', mes }, { pergunta: 'Marcar as ' + abertas.length + ' contas de ' + nomeMes(mes) + ' como pagas?' })) : null,
     [['Contas', 'despesa'], ['Entradas (dinheiro que você recebe)', 'entrada']].map(([nome, tipo]) => !itens.some((l) => l.tipo === tipo) ? null : el('div', {}, el('h3', {}, nome), lista(itens.filter((l) => l.tipo === tipo).map((l) => el('div', { class: 'conta-com-acoes' },
       linkConta(l, (l.tipo === 'entrada' ? 1 : -1) * (l.valorBanco ?? l.valor), l.pagaEm ? quandoFoi(l) + (l.doBanco ? ' · visto no banco' : '') + (l.doBanco && l.previsto ? ' · esperado ' + reais(l.previsto) : '') : (l.vencUsual ? 'vence ' + diaMes(l.vencUsual) + ' (dia usual desta conta)' : 'dia ' + diaMes(l.data)) + ' · ' + (l.pago ? (l.tipo === 'entrada' ? 'recebida' : 'paga') + (l.vencUsual ? ', dia do pagamento não registrado' : '') : 'em aberto')),
-      botao(l.pago ? 'Desfazer' : l.tipo === 'entrada' ? 'Recebi' : 'Paguei', { acao: l.pago ? 'naoPagar' : 'pagar', id: l.n }, { classe: l.pago ? 'leve' : 'on', rotuloLongo: (l.pago ? 'Desfazer ' : 'Marcar ') + l.nome })))))));
+      l.doBanco && l.pago ? el('span', { class: 'suave' }, 'Conciliada no banco · evidência preservada') : botao(l.pago ? 'Desfazer baixa' : l.tipo === 'entrada' ? 'Recebi' : 'Paguei', { acao: l.pago ? 'naoPagar' : 'pagar', id: l.n }, { classe: l.pago ? 'leve' : 'on', rotuloLongo: (l.pago ? 'Desfazer ' : 'Marcar ') + l.nome })))))));
 }
 function abaDinheiro(d) {
   const c = d.dia && d.dia.contas, o = [el('h1', {}, 'Dinheiro'), el('p', { class: 'suave' }, maiuscula(nomeMes(d.resumo.mes)))];
@@ -804,9 +805,12 @@ function abaDinheiro(d) {
     const k = c.cartoes, entra = c.renda && c.renda.length ? c.renda.map((x) => x.nome + ' ' + (x.nota || '')).join(' · ') : '';
     const faixa = (nome, valor, sub) => el('div', { class: 'faixa' }, el('div', { class: 'linha' }, el('span', {}, nome, sub ? el('span', { class: 'suave' }, ' · ' + sub) : null), mov(-valor)),
       el('div', { class: 'barra saida', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.min(100, Math.max(valor > 0 ? 1 : 0, valor / Math.max(1, c.entradas) * 100)).toFixed(1) + '%' })));
-    blocoMes = (el('div', { class: 'cartao resumo-mes' }, el('div', { class: 'suave' }, 'Entra no mês'), mov(c.entradas, 'g livre'), entra ? el('div', { class: 'suave' }, entra) : null,
+    const diferencaEntradas = numeroDisponivel(c.entradasLancadas) && numeroDisponivel(c.entradas) && Math.abs(c.entradasLancadas - c.entradas) >= 0.005;
+    blocoMes = (el('div', { class: 'cartao resumo-mes' }, el('div', { class: 'suave' }, 'Entradas previstas/reconhecidas no controle'), mov(c.entradas, 'g livre'), entra ? el('div', { class: 'suave' }, entra) : null,
+      diferencaEntradas ? el('p', { class: 'suave' }, 'Lançamentos de entrada nas contas: ' + reais(c.entradasLancadas) + ' (recebidos ' + reais(c.entradasRecebidas || 0) + '). O extrato pode ter outras entradas; não some universos diferentes.') : null,
       faixa('Contas do mês', c.despesas), k ? faixa('Faturas do cartão (abertas e fechadas)', k.total) : null, k ? faixa('Parcelas e casa', k.parceladas) : null,
-      c.podeCopiar ? null : el('div', { class: 'linha sobra' }, el('span', {}, c.saldo < 0 ? 'Vai faltar' : k ? 'Sobra depois de tudo' : 'Sobra depois das contas'), mov(c.saldo, 'g'))));
+      c.podeCopiar ? null : el('div', { class: 'linha sobra' }, el('span', {}, c.saldo < 0 ? 'Resultado previsto: falta' : k ? 'Resultado previsto do controle' : 'Resultado previsto das contas'), mov(c.saldo, 'g')),
+      el('p', { class: 'suave' }, 'Planejado x realizado: este resumo usa lançamentos do controle de contas, não substitui o saldo do banco nem o extrato.')));
   }
   const v = d.dia && d.dia.livre;
   if (v) {
@@ -874,7 +878,9 @@ function abaDinheiro(d) {
       el('div', { class: 'linha' }, el('strong', {}, 'Total a pagar'), el('strong', {}, total === null ? 'Não disponível' : reais(total))),
       v?.detalheCompromissos ? [[quantidade(itens.length, 'conta do mês', 'contas do mês'), ['conta']], ['Prestação da casa', ['casa']], ['Faturas do cartão', ['fatura_aberta', 'fatura_fechada']], ['Parcelas', ['parcela']]].map(([nome, tipos]) => el('div', { class: 'linha' }, el('span', { class: 'suave' }, nome), el('span', {}, reais(soma(tipos))))) : null,
       c.atrasadas?.length ? el('p', { class: 'suave' }, quantidade(c.atrasadas.length, 'conta antiga', 'contas antigas') + ' sem marcação, fora desta soma.') : null,
-      atalho('dinheiro/contas', 'Ver e marcar como pagas'))));
+      (() => { const soCartao = (partes.length > 0 && partes.every((x) => ['fatura_aberta','fatura_fechada','parcela'].includes(x.tipo)) && !(itens || []).some((x) => x.nome));
+
+        return soCartao ? atalho('dinheiro/cartoes', 'Ver cartões') : atalho('dinheiro/contas', 'Ver e marcar como pagas'); })())));
   }
   if (blocoMes) o.push(el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'Como o mês fecha'), el('p', { class: 'suave' }, 'Mês inteiro, contando o que já foi pago. Por isso difere de "O que falta pagar".'), blocoMes));
   if (d.banco.conectado) o.push(...blocoBanco(d.banco));
@@ -4941,7 +4947,8 @@ function contaSelecionada(d, id) {
     if (!i) continue;
     const r=i.recorrencia, integrada=r?.protegida, entrada=situacao==='A receber'||i.tipo==='entrada';
     const origem=({energia:'Celesc',agua:'Casan',internet:'Unifique',lixo:'Coleta de lixo',financiamento_bancario:'Contrato bancário',fatura_integrada:'Fatura integrada'})[r?.integracao];
-    corpo.push(el('article', { class: 'cartao' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.nome), etiqueta(i.pagaEm ? (i.tipo === 'entrada' ? 'Recebida' : 'Paga') : situacao, 'neutro')),
+    const nomeConta = i.nome;
+    corpo.push(el('article', { class: 'cartao' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.nome), etiqueta(i.doBanco ? 'Conciliada no banco' : i.pagaEm ? (i.tipo === 'entrada' ? 'Recebida' : 'Paga') : situacao, 'neutro')),
       el('div',{class:'g livre'},numeroDisponivel(i.valor)?reais(i.valor):'Valor indisponível'),
       el('p',{class:'suave'},'Vencimento: '+String(i.vencUsual || i.data).split('-').reverse().join('/')+(i.vencUsual ? ' (dia usual desta conta)' : '')),
       i.pagaEm ? el('p',{},(i.tipo === 'entrada' ? 'Recebida em ' : 'Paga em ')+String(i.pagaEm).split('-').reverse().join('/')+(i.doBanco ? ', conforme o lançamento do banco.' : '.')) : null,
@@ -4950,8 +4957,8 @@ function contaSelecionada(d, id) {
       el('p',{class:'suave'},'Origem da obrigação: '+(origem?'Integração · '+origem:r?'Cadastro manual / importado':'Não identificada')),
       el('p',{class:'suave'},'Origem do valor: '+(ORIGEM_CONTA[i.origem]||'Não identificada')),
       el('p',{},'Recorrência: '+rotuloRecorrencia(r)+(r?.modo==='parcelada'?' · '+r.parcelaNumero+' de '+r.parcelaTotal:'')),
-      acao ? botao(rotulo, { acao, id: i.n }, { classe: 'on' }) : null));
-    if ((!integrada || String(i.data).slice(0, 7) < d.resumo.mes) && situacao !== 'Prevista' && situacao !== 'Próximo mês') corpo.push(editarConta(i));
+      acao ? (i.doBanco && acao === 'naoPagar' ? el('p', { class: 'aviso' }, 'Pagamento confirmado pelo banco: a baixa não é desfeita manualmente; a transação original fica preservada.') : botao(rotulo, { acao, id: i.n }, { classe: 'on' })) : null));
+    if ((!integrada || String(i.data).slice(0, 7) < d.resumo.mes) && !i.doBanco && situacao !== 'Prevista' && situacao !== 'Próximo mês') corpo.push(editarConta(i));
     if (!entrada && r) {
       if (integrada) corpo.push(el('div',{class:'cartao'},el('h3',{},'Conta integrada'),el('p',{class:'suave'},'A recorrência é automática. O valor pode ser estimado até a fatura chegar. Não pode ser excluída nem desativada manualmente.')));
       else {
@@ -4971,7 +4978,8 @@ function contaSelecionada(d, id) {
     }
     break;
   }
-  return [cabecalho('Conta ' + id), el('div', { class: 'botoes' }, atalho('dinheiro/contas', 'Todas as contas'), atalho('busca', 'Voltar à busca')),
+  const achado = conjuntos.map(([itens]) => itens?.find((l) => String(l.n) === id)).find(Boolean);
+  return [cabecalho(achado?.nome || ('Conta ' + id)), el('div', { class: 'botoes' }, atalho('dinheiro/contas', 'Voltar às contas'), atalho('busca', 'Voltar à busca')),
     secao('contas', 'Registro', corpo.length ? corpo : vazio('A conta está fora do período exibido ou saiu dos registros.'))];
 }
 
