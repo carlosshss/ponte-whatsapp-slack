@@ -585,8 +585,8 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       if (d.slice(0, 7) === mes && d >= h) itensAgenda.push({ tipo: 'conta', nome: x.nome, valor: x.valor, vence: d, grupo: d <= fimMes ? 'ateFimMes' : d <= limite30 ? 'proximos30' : 'depois30' });
     }
     for (const x of faltaMes) if (x.vence && String(x.vence).slice(0, 7) === mes && x.vence >= h) itensAgenda.push({ tipo: 'fatura', nome: x.nome, valor: x.valor, vence: x.vence, grupo: 'ateFimMes' });
-    for (const x of faturas) if (x.vence && x.vence.slice(0, 7) > mes) itensAgenda.push({ tipo: 'fatura', nome: x.nome, valor: x.valor, vence: x.vence, grupo: x.vence <= limite30 ? 'proximos30' : 'proximoMes' });
-    for (const x of contas) if (x.data) itensAgenda.push({ tipo: 'conta', nome: x.nome, valor: x.valor, vence: x.data, grupo: x.data <= limite30 ? 'proximos30' : 'proximoMes' });
+    for (const x of faturas) if (x.vence && x.vence.slice(0, 7) > mes) itensAgenda.push({ tipo: 'fatura', nome: x.nome, valor: x.valor, vence: x.vence, grupo: x.vence.slice(0, 7) === pm ? 'proximoMes' : x.vence <= limite30 ? 'proximos30' : 'depois30' });
+    for (const x of contas) if (x.data) itensAgenda.push({ tipo: 'conta', nome: x.nome, valor: x.valor, vence: x.data, grupo: x.data.slice(0, 7) === pm ? 'proximoMes' : x.data <= limite30 ? 'proximos30' : 'depois30' });
     const agenda = {
       timezone: 'America/Sao_Paulo', hoje: h, competencia: 'data da compra/obrigação', vencimento: 'data de pagamento', caixa: 'data de liquidação',
       asOf: { saldo: v.em || null, faturas: k ? k.em || null : null, fontes: v.leituras || null },
@@ -594,7 +594,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       vencidas: { itens: itensAgenda.filter((x) => x.grupo === 'vencidas'), total: cent(itensAgenda.filter((x) => x.grupo === 'vencidas').reduce((s, x) => s + x.valor, 0)) },
       ateFimMes: { itens: itensAgenda.filter((x) => x.grupo === 'ateFimMes'), total: cent(itensAgenda.filter((x) => x.grupo === 'ateFimMes').reduce((s, x) => s + x.valor, 0)) },
       proximos30: { itens: itensAgenda.filter((x) => x.grupo === 'proximos30'), total: cent(itensAgenda.filter((x) => x.grupo === 'proximos30').reduce((s, x) => s + x.valor, 0)) },
-      proximoMes: { mes: pm, itens: itensAgenda.filter((x) => x.grupo === 'proximoMes' || (x.vence && x.vence.slice(0, 7) === pm)), total: t.contas + t.cartoes },
+      proximoMes: { mes: pm, itens: itensAgenda.filter((x) => x.grupo === 'proximoMes'), total: cent(itensAgenda.filter((x) => x.grupo === 'proximoMes').reduce((s, x) => s + (Number(x.valor) || 0), 0)) },
     };
     return {
       mes: pm, mesAtual: mes, hoje: h, em: v.em, cartoesEm: k ? k.em : null,
@@ -956,7 +956,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   /** Corrige valor e vencimento de um lançamento manual pelo painel (inclusive de mês que já passou). */
   function editar(n, { valor, data } = {}) {
     const l = achar(n); if (!l) return { ok: false, texto: 'Conta não encontrada.' };
-    if (integracaoDe(l)) return { ok: false, texto: 'Conta integrada: o valor e a data vêm da fatura, inclusive no histórico.' };
+    if (l.integracao || l.daFatura || (integracaoDe(l) && l.data.slice(0, 7) >= diaISO(new Date()).slice(0, 7))) return { ok: false, texto: 'Conta integrada: o valor e a data vêm da fatura, inclusive no histórico.' };
     if (l.conciliado) return { ok: false, texto: 'Pagamento conciliado no banco: preserve a evidência; corrija só um lançamento sem baixa bancária.' };
     const v = Number(String(valor ?? '').replace(',', '.'));
     if (!(v > 0 && v < 1e7)) return { ok: false, texto: 'Informe um valor maior que zero.' };
