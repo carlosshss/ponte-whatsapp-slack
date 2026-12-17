@@ -1196,9 +1196,15 @@ test('estação WhatsApp: pede código de pareamento e lembra o número', async 
   const z = criarZap({ base, porta: 0, cliente: fake, log() {} });
   try {
     const { porta, token } = await z.iniciar();
-    const post = (caminho, corpo) => fetch('http://127.0.0.1:' + porta + caminho + '?token=' + token, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(corpo),
-    }).then(async (r) => ({ status: r.status, corpo: await r.json() }));
+    // sem fetch: o keep-alive dele sobrevivia ao fim do teste e derrubava a fatia de vez em quando
+    const pedir = (metodo, caminho, corpo) => new Promise((ok, erro) => {
+      const req = require('http').request({ host: '127.0.0.1', port: porta, path: caminho + '?token=' + token, method: metodo, agent: false, headers: { 'content-type': 'application/json' } }, (res) => {
+        let t = ''; res.setEncoding('utf8'); res.on('data', (d) => { t += d; });
+        res.on('end', () => { try { ok({ status: res.statusCode, corpo: JSON.parse(t) }); } catch (e) { erro(e); } });
+      });
+      req.on('error', erro); req.end(corpo === undefined ? '' : JSON.stringify(corpo));
+    });
+    const post = (caminho, corpo) => pedir('POST', caminho, corpo);
 
     // sem DDI: recusa (o WhatsApp precisa do número internacional)
     let r = await post('/parear', { numero: '47 93383-8183' });
@@ -1211,7 +1217,7 @@ test('estação WhatsApp: pede código de pareamento e lembra o número', async 
     assert.deepEqual(pedidos, [{ numero: '5547933838183', mostrar: true }]);
     // a estação guarda o número: é ele que aparece quando o WhatsApp cai
     assert.equal(fs.readFileSync(path.join(base, 'zap', 'numero.txt'), 'utf8').trim(), '5547933838183');
-    const st = await fetch('http://127.0.0.1:' + porta + '/status?token=' + token).then((x) => x.json());
+    const st = (await pedir('GET', '/status')).corpo;
     assert.equal(st.numeroConhecido, '5547933838183');
 
     r = await post('/parear-cancelar', {});
