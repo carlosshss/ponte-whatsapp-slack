@@ -1394,7 +1394,8 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const r = await procurarNosApps(termos, { origem: origemLink || origemDoLink(origem), carrinho, lojas: lojas || ['amazon', 'mercadoLivre', 'shopee'] });
     return r || 'Não consegui procurar nos apps agora.';
   }
-  const termosDoPedido = (itens) => itens.map((i) => separarQtd(i).termo).filter(Boolean).slice(0, 8);
+  // "2l de leite" → "leite 2 L": o mesmo jeito de escrever da busca de preço nos apps
+  const termosDoPedido = (itens) => itens.map((i) => { const t = separarQtd(i).termo; return require('./apps-casa').pedidoDePreco('quanto custa ' + t) || t; }).filter(Boolean).slice(0, 8);
   const FRASE_SEM_SITE = 'Por enquanto a Ponte não mexe no carrinho das lojas. Use o link salvo.';
   const semSite = (fn, resposta = () => ({ ok: false, situacao: 'sem_site', texto: FRASE_SEM_SITE })) => (siteDasLojas ? fn : async (...a) => resposta(...a));
   const comandoAoVivoSite = comandoAoVivo;
