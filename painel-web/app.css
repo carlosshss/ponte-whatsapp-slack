@@ -1092,3 +1092,20 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 .casa-capacidade-listas h4 { margin: 0 0 4px; font-size: .86rem; }
 .casa-capacidade-listas .casa-fontes { margin: 0; padding-left: 1.1em; font-size: .82rem; }
 @media (max-width: 430px) { .casa-capacidade-listas { grid-template-columns: minmax(0, 1fr); } }
+
+/* UX43: uma decisão por seção — títulos sem corte, breakpoints explícitos e valores alinhados. */
+#conteudo[data-aba="casa"] :is(h1, h2, h3, h4, .nome) { overflow-wrap: anywhere; word-break: normal; }
+.casa-capacidades { display: grid; gap: 10px; }
+.casa-capacidade-loja { padding: 12px; }
+@media (max-width: 390px) {
+  .casa-cabecalho h1 { font-size: clamp(1.45rem, 8vw, 1.9rem); }
+  .casa-app-dados { grid-template-columns: minmax(0, 1fr); }
+  .cartao-preco .botoes, .casa-oferta .botoes { align-items: stretch; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .casa-apps-grade { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .casa-capacidade-listas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1440px) {
+  .pagina { max-width: 1360px; }
+}

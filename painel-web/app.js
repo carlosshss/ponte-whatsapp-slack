@@ -1896,6 +1896,8 @@ function ofertasDaCasa(local, avisos, listaPrecos = [], apps = null) {
         el('div', { class: 'preco-topo' }, el('strong', { class: 'preco-principal' }, reais(o.preco)),
           ref ? el('span', { class: 'preco-referencia' }, ref) : null),
         o.precoTexto && !ref ? el('p', { class: 'suave' }, o.precoTexto) : null,
+        el('p', { class: 'suave' }, ['Pacote: ' + o.produto, o.unitario ? 'Preço unitário: ' + reais(o.unitario) + ' por ' + o.un : 'Preço unitário não informado',
+          'Total: ' + reais(o.preco), 'Frete: ' + (o.frete === 0 ? 'grátis' : Number.isFinite(o.frete) ? reais(o.frete) : 'não informado')].join(' · ')),
         el('p', { class: 'suave' }, o.validade
           ? 'Validade informada na origem: vale até ' + diaMes(o.validade) + '/' + o.validade.slice(0, 4) + ', inclusive'
           : 'Observada na origem por 48 h — não é validade anunciada · recebida em ' + data(o.quando)),
@@ -1945,6 +1947,8 @@ function cartaoPrecoDaLista(i) {
     i.preco != null ? el('div', { class: 'preco-topo' }, el('strong', { class: 'preco-principal' }, reais(i.preco)),
       i.precoReferencia ? el('span', { class: 'preco-referencia' }, i.precoReferencia) : null) : null,
     i.preco == null ? el('p', { class: 'suave' }, i.situacao) : null,
+    el('p', { class: 'suave' }, ['Pacote: ' + (i.titulo || i.nome), i.unitario ? 'Preço unitário: ' + reais(i.unitario.valor) + ' por ' + i.unitario.rotulo : null,
+      i.preco != null ? 'Total: ' + reais(i.preco) : null, 'Frete: ' + frete].filter(Boolean).join(' · ')),
     (nomeLoja(i.loja) !== 'Loja não identificada' || tituloDiferente || i.legado) ? el('p', { class: 'suave' }, [i.loja ? nomeLoja(i.loja) : null, tituloDiferente, i.loja ? frete : null, i.legado ? 'leitura antiga (histórico externo, não atualizado pelos apps)' : null].filter(Boolean).join(' · ')) : null,
     i.preco != null ? el('p', { class: 'suave' }, [i.estadoCotacao === 'anterior' ? (/^Preço anterior/.test(String(i.situacao || '')) ? i.situacao : 'Preço anterior — ' + (i.situacao || '')) : '', 'Leitura ' + (i.quando ? quandoLeitura(i.quando) : 'sem horário'), i.dado === 'lido' ? 'preço publicado' : i.estadoCotacao === 'anterior' ? 'não é preço atual' : ''].filter(Boolean).join(' · ')) : null,
     i.erro && !String(i.situacao || '').includes(i.erro) ? el('p', { class: 'suave erro' }, i.erro) : null,
