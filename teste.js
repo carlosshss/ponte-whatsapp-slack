@@ -3528,7 +3528,8 @@ test('contas: livre = em conta menos contas em aberto e próximas faturas', () =
   assert.equal(c.livre(), null); assert.match(c.comando('livre'), /Ainda não li/);
   estado.banco = { saldos: { em: 1, contas: [{ nome: 'Nubank', valor: 2000 }, { nome: 'Outro', valor: 0 }], total: 2000, guardado: [{ nome: 'PagBank', valor: 500 }], totalGuardado: 500 },
     cartoes: { em: Date.now(), lista: [{ nome: 'Visa', aVista: 400, vence: null, fechada: { total: 250, falta: 250, vence: mes + '-28' }, parcelas: [{ nome: 'Loja', valor: 100, numero: 1, total: 2, resta: 200 }] }] } };
-  assert.equal(c.livre().livre, 1450, '2000 - 300 - 400 - 250 - 100 + 500 guardado'); assert.match(c.comando('quanto posso gastar'), /Livre agora: R\$ 1.450,00[\s\S]*Guardado/);
+  assert.equal(c.livre().livre, 950, '2000 − 300 − 400 − 250 − 100; reserva de 500 separada');
+  assert.equal(c.livre().disponivelAgora, 2000); assert.equal(c.livre().patrimonio, 2500); assert.match(c.comando('quanto posso gastar'), /Disponível agora: R\$ 2\.000,00[\s\S]*Margem após compromissos[\s\S]*R\$ 950,00/);
 });
 
 test('busca de contas: lê valor, vencimento e só entrega código que confere', () => {
@@ -3995,16 +3996,24 @@ test('contas: mover despesa para o cartão mantém valor, data e origem no paine
   assert.deepEqual(condominio, { n: 2, nome: 'Condominio', valor: 300, data: `${mes}-02`, origem: 'fixa' });
 });
 
-test('contas: guardado no banco do cartão conta no livre, menos a fatura de lá', () => {
+test('contas: reserva vinculada por ID cobre a fatura sem entrar no disponível agora', () => {
   const { criarContas } = require('./contas');
   const card = (nome, aVista, extra = {}) => ({ nome, aVista, vence: null, fechada: null, parcelas: [], ...extra });
-  const estado = { contas: { lanc: [] }, extras: { gastos: [{ pluggyId: 'p1', cat: 'mercado' }] }, banco: { saldos: { em: 1, contas: [{ nome: 'Nubank', valor: 8000 }], total: 8000, guardado: [{ nome: 'Pagseguro', valor: 2000 }], totalGuardado: 2000 },
-    cartoes: { em: Date.now(), lista: [card('Pagseguro Visa Gold', 790, { compras: [{ id: 'p1', nome: 'X', data: '2026-12-03', valor: 790 }], ajuste: 0 }), card('Caixa', 100, { parcelas: [{ nome: 'L', valor: 50, numero: 1, total: 2, resta: 100, cartao: 'Caixa' }] })] } } };
+  const estado = { contas: { lanc: [] }, extras: { gastos: [{ pluggyId: 'p1', cat: 'mercado' }] }, banco: { saldos: { em: 1, contas: [{ nome: 'Nubank', valor: 8000 }], total: 8000, guardado: [{ id: 'pg', nome: 'Pagseguro', valor: 2000 }], totalGuardado: 2000 },
+    cartoes: { em: Date.now(), lista: [card('Pagseguro Visa Gold', 790, { id: 'pg', compras: [{ id: 'p1', nome: 'X', data: '2026-12-03', valor: 790 }], ajuste: 0 }), card('Caixa', 100, { parcelas: [{ nome: 'L', valor: 50, numero: 1, total: 2, resta: 100, cartao: 'Caixa' }] })] } } };
   const c = criarContas({ estado, salvarEstado() {} }); let v = c.livre();
-  assert.deepEqual(v.guardados, [{ nome: 'Pagseguro', valor: 2000, fatura: 790, livre: 1210 }]); assert.equal(v.cartoes, 150); assert.equal(v.livre, 9060, '8000 - 150 + (2000 - 790)');
-  assert.match(c.comando('livre'), /Guardado em Pagseguro, menos a fatura[\s\S]*1\.210,00/);
+  assert.equal(v.cartoes, 940, 'fatura aberta 790 + Caixa 100 + parcela 50');
+  assert.equal(v.cobertosPorGarantia, 790);
+  assert.equal(v.reservasLivres, 1210);
+  assert.equal(v.disponivelAgora, 8000);
+  assert.equal(v.patrimonio, 10000);
+  assert.equal(v.livre, 7060, '8000 − 940; a reserva não é somada ao disponível');
+  assert.equal(v.margemComGarantia, 7850);
+  assert.equal(v.guardados[0].vinculoConfirmado, true);
+  assert.match(c.comando('livre'), /Reserva Pagseguro[\s\S]*R\$ 2\.000,00/);
   assert.equal(c.doPainel().cartoes.lista[0].compras[0].cat, 'mercado');
-  estado.banco.saldos.guardado[0].valor = estado.banco.saldos.totalGuardado = 500; v = c.livre(); assert.equal(v.guardados[0].livre, -290); assert.equal(v.livre, 7560, 'fatura maior que o guardado: o resto sai da conta');
+  estado.banco.saldos.guardado[0].valor = estado.banco.saldos.totalGuardado = 500; v = c.livre();
+  assert.equal(v.cobertosPorGarantia, 500); assert.equal(v.reservasLivres, 0); assert.equal(v.livre, 7060, 'a reserva não altera a margem sem tocar reservas');
 });
 
 test('banco: saldo e faturas guardam leitura válida, tentativa e motivo — falha não rejuvenesce o dado', async () => {
@@ -4058,20 +4067,21 @@ test('contas: saldo, compromisso e previsão com idade separada, e a mesma compo
   } };
   const c = criarContas({ estado, salvarEstado() {} }), v = c.livre(), p = c.projecao(), txt = c.comando('livre'), proj = c.textoProjecao();
   // WhatsApp: saldo, compromisso e previsão separados, cada idade com a sua fonte
-  assert.deepEqual([v.conta, v.guardado, v.abertas, v.cartoes, v.livre], [2000, 500, 300, 750, 1450]);
-  assert.deepEqual(v.composicao.saldo, { emConta: 2000, guardado: 500, guardadoLivre: 500, total: 2500 });
-  assert.deepEqual(v.composicao.compromisso, { contasEmAberto: 300, faturas: 750, total: 1050 });
+  assert.deepEqual([v.conta, v.disponivelAgora, v.guardado, v.abertas, v.cartoes, v.livre], [2000, 2000, 500, 300, 750, 950]);
+  assert.deepEqual(v.composicao.saldo, { emConta: 2000, guardado: 500, guardadoLivre: 500, total: 2500, disponivelAgora: 2000 });
+  assert.deepEqual(v.composicao.compromisso, { contasEmAberto: 300, faturas: 750, cobertosPorGarantia: 0, liquidoEmConta: 1050, total: 1050 });
   assert.deepEqual(v.composicao.previsao, { aReceber: 5000, entraNoDisponivel: false });
   assert.deepEqual(v.antigas, { qtd: 1, total: 120, entramNoDisponivel: false });
   assert.ok(v.leituras.saldo.idadeMs >= 2.4 * 3600000 && v.leituras.saldo.idadeMs <= 2.6 * 3600000, 'saldo com ~2,5 h');
   assert.ok(v.leituras.faturas.idadeMs >= 4.4 * 3600000 && v.leituras.faturas.idadeMs <= 4.6 * 3600000, 'faturas com ~4,5 h: idade separada');
   assert.equal(v.leituras.saldo.motivo, 'Pluggy 500: sem resposta'); assert.equal(v.leituras.faturas.motivo, 'cartões fora');
-  assert.match(txt, /Livre agora: R\$ 1\.450,00/);
-  assert.match(txt, /Em conta: R\$ 2\.000,00 \(saldo lido em \d\d\/\d\d \d\d:\d\d, há 2 h/);
-  assert.match(txt, /Contas em aberto neste mês \(compromisso\): -R\$ 300,00/);
-  assert.match(txt, /Próximas faturas dos cartões e parceladas: -R\$ 750,00 \(faturas lidas em \d\d\/\d\d \d\d:\d\d, há 4 h/);
-  assert.match(txt, /Guardado em PagBank: R\$ 500,00/);
-  assert.match(txt, /A receber \(previsão, não entra no livre\): R\$ 5\.000,00/);
+  assert.match(txt, /Disponível agora: R\$ 2\.000,00/);
+  assert.match(txt, /Em conta corrente \(saldo lido em \d\d\/\d\d \d\d:\d\d, há 2 h/);
+  assert.match(txt, /Compromissos deste mês: -R\$ 1\.050,00/);
+  assert.match(txt, /Margem após compromissos, sem tocar nas reservas: R\$ 950,00/);
+  assert.match(txt, /Reservas \(separadas, não são saldo livre\): R\$ 500,00/);
+  assert.match(txt, /Reserva PagBank: R\$ 500,00/);
+  assert.match(txt, /A receber \(previsão, não entra no disponível\): R\$ 5\.000,00/);
   assert.match(txt, /Contas de meses anteriores em aberto: R\$ 120,00 \(1\) — não entram no disponível\./);
   assert.match(txt, /Última leitura do saldo falhou em \d\d\/\d\d \d\d:\d\d: Pluggy 500: sem resposta\./);
   assert.match(txt, /Última leitura das faturas falhou em \d\d\/\d\d \d\d:\d\d: cartões fora\./);
@@ -8691,13 +8701,13 @@ test('painel: manifesto e ícones de instalação não incluem dados privados',(
 
 test('contas: detalhe dos compromissos usa os mesmos itens do cálculo, sem dupla dedução da reserva', () => {
   const {criarContas}=require('./contas');
-  const estado={contas:{lanc:[]},banco:{saldos:{em:1,total:7928.10,contas:[{nome:'Banco',valor:7928.10}],guardado:[{nome:'PagBank',valor:2022.15}],totalGuardado:2022.15}}};
+  const estado={contas:{lanc:[]},banco:{saldos:{em:1,total:7928.10,contas:[{nome:'Banco',valor:7928.10}],guardado:[{id:'pg',nome:'PagBank',valor:2022.15}],totalGuardado:2022.15}}};
   const c=criarContas({estado,salvarEstado(){}});
   const p={mes:'2026-12',aPagar:[{nome:'Energia fictícia',valor:200,data:'2026-12-20'},{nome:'Próximo mês fictício',valor:300,data:'2027-01-03'}],aReceber:[],
-    cartoes:{total:862.29,totalParcelas:200,casa:{valor:800,paga:false},lista:[{nome:'PagBank Visa',aVista:600,vence:'2027-01-10',fechada:{falta:262.29,vence:'2026-12-20'}}],parcelas:[{nome:'Compra fictícia',cartao:'PagBank Visa',valor:200,numero:2,total:5}]}};
+    cartoes:{total:862.29,totalParcelas:200,casa:{valor:800,paga:false},lista:[{id:'pg',nome:'PagBank Visa',aVista:600,vence:'2027-01-10',fechada:{falta:262.29,vence:'2026-12-20'}}],parcelas:[{nome:'Compra fictícia',cartao:'PagBank Visa',valor:200,numero:2,total:5}]}};
   const v=c.livre(p),d=v.detalheCompromissos;
   assert.equal(d.total,2062.29);assert.equal(d.somaItens,d.total);assert.equal(d.confere,true);
-  assert.equal(v.livre,7887.96);assert.equal(d.itens.length,5);
+  assert.equal(v.livre,5865.81);assert.equal(v.cobertosPorGarantia,1062.29);assert.equal(v.margemComGarantia,6928.10);assert.equal(d.itens.length,5);
   assert.deepEqual(d.itens.map(x=>x.tipo),['conta','casa','fatura_aberta','fatura_fechada','parcela']);
   assert.equal(d.itens.some(x=>x.nome==='Próximo mês fictício'),false);
   assert.equal(d.itens.find(x=>x.tipo==='fatura_aberta').vence,'2027-01-10');

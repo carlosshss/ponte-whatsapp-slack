@@ -67,3 +67,67 @@ test('FIN01: duas transações iguais com IDs distintos continuam contando', () 
   assert.equal(c.compras.length, 2);
   assert.equal(c.aVista, 100);
 });
+
+function contasCom({ saldos, cartoes = [], contas: lanc = [] }) {
+  const estado = { contas: { lanc }, banco: { saldos, cartoes: { em: Date.now(), lista: cartoes } } };
+  return { estado, c: criarContas({ estado, salvarEstado() {} }) };
+}
+const cartaoEstado = (nome, valor, extra = {}) => ({ id: extra.id || 'card-' + nome, nome, aVista: valor, vence: '2027-01-10', fecha: '2026-12-30', fechada: null, parcelas: [], ...extra });
+
+test('FIN02: disponível agora, reservas e compromissos têm definições distintas', () => {
+  const saldos = { em: 1234, contas: [{ id: 'a', nome: 'A', valor: 1000 }, { id: 'b', nome: 'B', valor: 2000 }], total: 3000, guardado: [{ id: 'r1', nome: 'Reserva bloqueada', valor: 500, bloqueado: true }], totalGuardado: 500 };
+  const cartoes = [cartaoEstado('Cartão', 300, { id: 'card-r1' })];
+  const { c } = contasCom({ saldos, cartoes, contas: [{ id: 'l1', n: 1, tipo: 'despesa', nome: 'Conta', valor: 200, data: '2026-12-20', pago: false }] });
+  // fixa o mês do snapshot para a fixture
+  const p = { mes: '2026-12', aPagar: [{ nome: 'Conta', valor: 200, data: '2026-12-20', origem: 'anotada', n: 1 }], aReceber: [], cartoes: { total: 300, totalParcelas: 0, totalDevido: 300, casa: null, lista: [{ ...cartoes[0], aVista: 300 }], parcelas: [] } };
+  const v = c.livre(p);
+  assert.equal(v.conta, 3000);
+  assert.equal(v.disponivelAgora, 3000);
+  assert.equal(v.guardado, 500);
+  assert.equal(v.patrimonio, 3500);
+  assert.equal(v.compromissosBrutos, 500);
+  assert.equal(v.margemAposCompromissos, 2500);
+  assert.equal(v.livre, 2500, 'margem não inclui reservas');
+  assert.equal(v.reservasBloqueadas, 500);
+  assert.equal(v.reservasLivres, 0);
+  assert.equal(v.cobertosPorGarantia, 0, 'nome parecido não prova vínculo');
+  assert.equal(v.margemComGarantia, 2500);
+  assert.equal(v.metricas.saldo_conta_corrente.valor, 3000);
+  assert.equal(v.metricas.margem_apos_compromissos.valor, 2500);
+});
+
+test('FIN02: garantia por ID confirmada explica margem alternativa sem assumir liquidação', () => {
+  const saldos = { em: 1, contas: [{ id: 'a', nome: 'A', valor: 3000 }], total: 3000, guardado: [{ id: 'r1', nome: 'Reserva', valor: 500, bloqueado: true }], totalGuardado: 500 };
+  const card = cartaoEstado('Cartão', 300, { id: 'r1' });
+  const { c } = contasCom({ saldos, cartoes: [card], contas: [{ id: 'l1', n: 1, tipo: 'despesa', nome: 'Conta', valor: 200, data: '2026-12-20', pago: false }] });
+  const p = { mes: '2026-12', aPagar: [{ nome: 'Conta', valor: 200, data: '2026-12-20', origem: 'anotada', n: 1 }], aReceber: [], cartoes: { total: 300, totalParcelas: 0, totalDevido: 300, casa: null, lista: [{ ...card, aVista: 300 }], parcelas: [] } };
+  const v = c.livre(p);
+  assert.equal(v.cobertosPorGarantia, 300);
+  assert.equal(v.margemAposCompromissos, 2500);
+  assert.equal(v.margemComGarantia, 2800, 'cobertura confirmada não vira resgate automático');
+  assert.equal(v.disponivelAgora, 3000);
+  assert.equal(v.guardados[0].vinculoConfirmado, true);
+});
+
+test('FIN02: corrente negativa mantém sinal; zero confirmado difere de desconhecido; CDB bloqueado não é livre', () => {
+  const neg = contasCom({ saldos: { em: 1, contas: [{ id: 'a', nome: 'A', valor: 200 }], total: -50, guardado: [{ id: 'r', nome: 'CDB', valor: 500, bloqueado: true }], totalGuardado: 500 } });
+  const v = neg.c.livre({ mes: '2026-12', aPagar: [], aReceber: [], cartoes: null });
+  assert.equal(v.conta, -50); assert.equal(v.disponivelAgora, -50); assert.equal(v.livre, -50);
+  const zero = contasCom({ saldos: { em: 1, contas: [{ id: 'a', nome: 'A', valor: 0 }], total: 0, guardado: [], totalGuardado: 0 } });
+  const z = zero.c.livre({ mes: '2026-12', aPagar: [], aReceber: [], cartoes: null });
+  assert.equal(z.status, 'ok'); assert.equal(z.conta, 0);
+  const parcial = contasCom({ saldos: { em: 1, contas: [{ id: 'a', nome: 'A', valor: null }], total: null, guardado: [], totalGuardado: 0 } });
+  const par = parcial.c.livre({ mes: '2026-12', aPagar: [], aReceber: [], cartoes: null });
+  assert.equal(par.status, 'parcial');
+});
+
+test('FIN02: troca de nome não cria vínculo de garantia; dois cartões do mesmo banco ligam só pelo ID', () => {
+  const saldos = { em: 1, contas: [{ id: 'a', nome: 'A', valor: 4000 }], total: 4000, guardado: [{ id: 'res-a', nome: 'Reserva', valor: 600 }], totalGuardado: 600 };
+  const cards = [cartaoEstado('Banco X Visa', 200, { id: 'res-a' }), cartaoEstado('Banco X Gold', 100, { id: 'outro' })];
+  const { c } = contasCom({ saldos, cartoes: cards });
+  const p = { mes: '2026-12', aPagar: [], aReceber: [], cartoes: { total: 300, totalParcelas: 0, totalDevido: 300, casa: null, lista: cards, parcelas: [] } };
+  const v = c.livre(p);
+  assert.equal(v.cobertosPorGarantia, 200);
+  assert.equal(v.reservasLivres, 400);
+  assert.equal(v.margemComGarantia, 3900);
+});

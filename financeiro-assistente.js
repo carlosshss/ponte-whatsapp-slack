@@ -95,11 +95,14 @@ function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
 
   // ---- dinheiro que existe hoje (lido do banco)
   const disponivel = v ? {
-    status: 'ok',
+    status: v.status === 'parcial' ? 'parcial' : 'ok',
     emConta: v.conta,
+    disponivelAgora: v.disponivelAgora == null ? v.conta : v.disponivelAgora,
     porConta: v.contas.map((c) => ({ conta: c.nome, valor: c.valor })),
-    reservas: v.guardado, // guardado/investido; só a parte não comprometida com o cartão do mesmo banco conta como livre
-    reservasLivres: v.composicao.saldo.guardadoLivre,
+    reservas: v.guardado,
+    reservasLivres: v.reservasLivres == null ? v.composicao.saldo.guardadoLivre : v.reservasLivres,
+    reservasBloqueadas: v.reservasBloqueadas || 0,
+    patrimonio: v.patrimonio == null ? v.composicao.saldo.total : v.patrimonio,
     total: v.composicao.saldo.total,
   } : { status: 'indisponivel', motivo: 'saldo do banco ainda não lido' + (atualizacao && atualizacao.falhas.length ? ` (${atualizacao.falhas.join('; ')})` : '') };
 
@@ -110,13 +113,23 @@ function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
     status: 'ok',
     contasEmAberto,
     casa: p.cartoes && p.cartoes.casa && !p.cartoes.casa.paga ? { nome: 'Prestação da casa', valor: p.cartoes.casa.valor } : null,
-    faturasACobrir: v.cartoes, // já descontadas as cobertas pelas reservas do próprio banco do cartão
+    faturasACobrir: v.cartoes,
+    cobertosPorGarantia: v.cobertosPorGarantia || 0,
+    liquidoEmConta: v.compromissoLiquidoEmConta == null ? v.composicao.compromisso.total : v.compromissoLiquidoEmConta,
     total: v.composicao.compromisso.total,
     conferencia: v.detalheCompromissos ? { confere: v.detalheCompromissos.confere, diferenca: v.detalheCompromissos.diferenca } : null,
   } : { status: 'indisponivel', motivo: 'sem saldo lido, o painel não fecha o compromisso' };
 
-  // ---- o que sobra (definição do painel: disponível − compromissos; previsão de entradas fica de fora)
-  const livre = v ? { status: 'ok', valor: v.livre, regra: 'saldo em conta + reservas livres − contas em aberto do mês − faturas e parcelas do ciclo; o que ainda vai entrar NÃO conta' } : { status: 'indisponivel', motivo: disponivel.motivo };
+  // ---- o que sobra em conta depois dos compromissos, sem tocar nas reservas
+  const livre = v ? {
+    status: v.status === 'parcial' ? 'parcial' : 'ok',
+    valor: v.livre,
+    disponivelAgora: v.disponivelAgora == null ? v.conta : v.disponivelAgora,
+    reservasSeparadas: v.guardado,
+    margemSemReservas: v.livre,
+    margemComGarantia: v.margemComGarantia == null ? v.livre : v.margemComGarantia,
+    regra: 'saldo em conta corrente − compromissos brutos do mês (contas + casa + cartões); reservas ficam separadas e garantia confirmada é explicada à parte; o que ainda vai entrar NÃO conta',
+  } : { status: 'indisponivel', motivo: disponivel.motivo };
 
   const previsoes = {
     aReceberEsteMes: (p.aReceber || []).map((x) => ({ nome: x.nome, valor: x.valor, data: x.data })),
@@ -128,7 +141,7 @@ function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
   const atrasadas = (p.atrasadas || []).map((x) => ({ nome: x.nome, valor: x.valor, venceu: x.data }));
 
   const alertas = [];
-  if (livre.status === 'ok' && livre.valor < 0) alertas.push(`faltam ${brl(-livre.valor)} para cobrir os compromissos do mês com o que há hoje`);
+  if (livre.status !== 'indisponivel' && livre.valor < 0) alertas.push(`faltam ${brl(-livre.valor)} para cobrir os compromissos do mês com o que há hoje`);
   for (const f of faturas.filter((x) => x.estado === 'vencida')) alertas.push(`fatura ${f.cartao} vencida em ${diaBR(f.vence)}: falta ${brl(f.valor)}`);
   for (const c of contasEmAberto.filter((x) => x.vencida)) alertas.push(`conta ${c.nome} venceu em ${diaBR(c.vence)} e segue em aberto (${brl(c.valor)})`);
   if (compromissos.conferencia && !compromissos.conferencia.confere) alertas.push(`os itens do compromisso diferem do total em ${brl(compromissos.conferencia.diferenca)} (conferir no painel)`);
@@ -147,12 +160,17 @@ function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
  * fonte é 'indisponivel' com o motivo, nunca 0.
  */
 const DEFINICOES = {
-  saldo_conta_corrente: 'dinheiro nas contas correntes, lido do banco (não inclui reservas nem limite)',
-  reservas: 'guardado/investido no banco; não é dinheiro livre',
-  reservas_livres: 'parte das reservas que sobra depois da fatura do cartão do mesmo banco',
+  saldo_conta_corrente: 'saldo disponível agora em conta corrente, lido do banco; não inclui reservas, limite ou previsão',
+  disponivel_agora: 'saldo em conta corrente disponível agora (sem reservas, cartão, limite ou previsão)',
+  reservas: 'guardado/investido no banco; não é saldo livre em conta corrente',
+  reservas_livres: 'parte das reservas não bloqueada e sem vínculo de garantia com fatura',
+  patrimonio_caixa_reservas: 'saldo em conta corrente + reservas (não é dinheiro livre; transferência/resgate não muda o patrimônio)',
   limite_credito: 'limite do cartão ou cheque especial; nunca é saldo livre',
-  compromissos_do_mes: 'contas em aberto do mês + prestação da casa + faturas e parcelas do ciclo, já descontadas as cobertas pelas reservas',
-  saldo_livre: 'saldo em conta + reservas livres − compromissos do mês (o que ainda vai entrar NÃO conta)',
+  compromissos_do_mes: 'compromissos brutos: contas em aberto do mês + prestação da casa + cartões pelo valor devido normalizado',
+  cobertos_por_garantia: 'parte das faturas com vínculo de garantia comprovado por ID; não assume liquidação',
+  saldo_livre: 'margem após compromissos: saldo em conta corrente − compromissos brutos; não toca nas reservas; previsão de entradas fica de fora',
+  margem_apos_compromissos: 'mesma margem do saldo_livre: saldo em conta − compromissos brutos, sem reservas',
+  margem_com_garantia: 'margem alternativa se a garantia vinculada por ID cobrir a fatura; explicativa, sem assumir resgate',
   fatura_atual: 'faturas abertas (total informado pelo banco) + parcelas do ciclo; a lista de compras é só detalhe',
   faturas_fechadas_a_pagar: 'faturas já fechadas que faltam pagar (inclui vencidas)',
   proxima_fatura: 'faturas previstas para o mês que vem (parcelas que continuam + compras do ciclo atual)',
@@ -169,11 +187,16 @@ function metricas(s, { painel = null, livreDoPainel = null } = {}) {
   const somaFat = (estados) => reais((s.faturas || []).filter((f) => estados.includes(f.estado)).reduce((a, f) => a + centavos(f.valor) + (f.estado === 'aberta' ? centavos(f.parcelasNoCiclo || 0) : 0), 0));
   const m = {
     saldo_conta_corrente: v ? ok(v.conta, 'contas.livre().conta') : fora(semSaldo),
+    disponivel_agora: v ? ok(v.disponivelAgora == null ? v.conta : v.disponivelAgora, 'contas.livre().disponivelAgora') : fora(semSaldo),
     reservas: v ? ok(v.guardado, 'contas.livre().guardado') : fora(semSaldo),
-    reservas_livres: v ? ok(v.composicao.saldo.guardadoLivre, 'contas.livre().composicao.saldo.guardadoLivre') : fora(semSaldo),
+    reservas_livres: v ? ok(v.reservasLivres == null ? v.composicao.saldo.guardadoLivre : v.reservasLivres, 'contas.livre().reservasLivres') : fora(semSaldo),
+    patrimonio_caixa_reservas: v ? ok(v.patrimonio == null ? v.composicao.saldo.total : v.patrimonio, 'contas.livre().patrimonio') : fora(semSaldo),
     limite_credito: fora('o banco não informa limite para a ponte'),
     compromissos_do_mes: v ? ok(v.composicao.compromisso.total, 'contas.livre().composicao.compromisso.total') : fora('sem saldo lido, o painel não fecha o compromisso'),
+    cobertos_por_garantia: v ? ok(v.cobertosPorGarantia || 0, 'contas.livre().cobertosPorGarantia') : fora(semSaldo),
     saldo_livre: v ? ok(v.livre, 'contas.livre().livre') : fora(semSaldo),
+    margem_apos_compromissos: v ? ok(v.livre, 'contas.livre().livre') : fora(semSaldo),
+    margem_com_garantia: v ? ok(v.margemComGarantia == null ? v.livre : v.margemComGarantia, 'contas.livre().margemComGarantia') : fora(semSaldo),
     fatura_atual: k ? ok(somaFat(['aberta']), 'cartões lidos do banco (aVista + parcelas do ciclo)') : fora('faturas do cartão ainda não lidas'),
     faturas_fechadas_a_pagar: k ? ok(somaFat(['fechada', 'vencida']), 'cartões lidos do banco (fechada.falta)') : fora('faturas do cartão ainda não lidas'),
     proxima_fatura: s.previsoes && s.previsoes.proximoMes && s.previsoes.proximoMes.faturas != null ? ok(s.previsoes.proximoMes.faturas, 'contas.projecao().totais.cartoes') : fora('sem projeção do próximo mês (falta saldo lido)'),
@@ -235,9 +258,9 @@ function projecaoDoPeriodo({ contas, periodo, agora = Date.now(), maxMeses = 24 
 
 /** Linha curta e determinística para perguntas diretas ("quanto tenho livre?"). */
 function textoCurto(s) {
-  if (!s || !s.livre || s.livre.status !== 'ok' || !s.disponivel || !s.compromissos) return `Não consigo dizer quanto sobra agora: ${(s && ((s.livre && s.livre.motivo) || s.motivo)) || 'sem dados do banco'}.`;
+  if (!s || !s.livre || (s.livre.status !== 'ok' && s.livre.status !== 'parcial') || !s.disponivel || !s.compromissos) return `Não consigo dizer quanto sobra agora: ${(s && ((s.livre && s.livre.motivo) || s.motivo)) || 'sem dados do banco'}.`;
   const at = s.atualizacao && s.atualizacao.saldo.lidoEm ? ` (saldo lido em ${s.atualizacao.saldo.lidoEm})` : '';
-  return `Sobram *${brl(s.livre.valor)}* incluindo reservas livres e descontando contas e faturas deste mês${at}. Em conta: ${brl(s.disponivel.emConta)}; compromissos: ${brl(s.compromissos.total)}.`;
+  return `Sobram *${brl(s.livre.valor)}* em conta após os compromissos deste mês, sem tocar nas reservas${at}. Disponível agora: ${brl(s.disponivel.emConta)}; reservas: ${brl(s.disponivel.reservas || 0)}; compromissos: ${brl(s.compromissos.total)}.`;
 }
 
 module.exports = { situacaoFinanceira, projecaoDoPeriodo, metricas, DEFINICOES, indisponivel, estadosDasFaturas, textoCurto, hojeSP, quando, brl };
