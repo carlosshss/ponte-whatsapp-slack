@@ -114,7 +114,17 @@ function planoDoMes({ faltantes = [], recorrentes = [], previsao = [], contas = 
   } };
 }
 
-function doPainel(estado, mes, agora = Date.now()) {
+function doPainel(estado, mes, agora = Date.now(), { comPorMes = true } = {}) {
+  const r = doPainelMes(estado, mes, agora);
+  if (!comPorMes) return r;
+  const meses = new Set([mes]);
+  for (const m of Object.keys(estado.extras?.orcamentos || {})) meses.add(m);
+  for (const g of estado.extras?.gastos || []) if (/^\d{4}-\d{2}/.test(String(g && g.dia))) meses.add(String(g.dia).slice(0, 7));
+  const porMes = {};
+  for (const m of [...meses].sort().slice(-12)) if (m !== mes) porMes[m] = doPainelMes(estado, m, agora);
+  return { ...r, porMes };
+}
+function doPainelMes(estado, mes, agora = Date.now()) {
   const X = estado.extras || {}, comprometidos = [];
   const fontes = new Map(require('./compras-financeiro').fontesFinanceiras(estado).map((f) => [f.id, f]));
   let semValor = 0, aConferir = 0, excluidosSemDataOuValor = 0;
@@ -169,8 +179,23 @@ function doPainel(estado, mes, agora = Date.now()) {
   const todosGastos = [...gastos, ...pagosDoPedido];
   const resumoMes = resumo(X, mes, { gastos: todosGastos, comprometidos });
   const ambiguos = (resumoMes.ambiguos || []).length;
+  // Rastreabilidade: composição de Outros, por fonte e exclusões sem esconder lançamento.
+  const doMes = (x) => String(x.dia || '').startsWith(mes + '-');
+  const detalheOutros = [
+    ...todosGastos.filter((g) => doMes(g) && (!CATEGORIAS.includes(g.cat) || g.cat === 'outros')).map((g) => ({
+      origem: g.nota ? 'nota' : g.banco ? 'banco' : 'manual', fonte: g.nota ? 'nota fiscal' : g.banco ? 'banco' : 'anotado à mão',
+      dia: g.dia, valor: moeda(Number(g.valor)), estab: g.estab || g.desc || '', id: g.id ?? null, cat: g.cat || 'outros',
+    })),
+    ...comprometidos.filter((g) => doMes(g) && (!CATEGORIAS.includes(g.cat) || g.cat === 'outros')).map((g) => ({
+      origem: 'pedido', fonte: 'pedido', dia: g.dia, valor: moeda(Number(g.valor)), estab: g.estab || '', id: g.id ?? null, cat: g.cat || 'outros',
+    })),
+  ].sort((a, b) => a.dia.localeCompare(b.dia));
+  const porFonte = {};
+  const addFonte = (fonte, valor) => { const f = porFonte[fonte] = porFonte[fonte] || { n: 0, total: 0 }; f.n++; f.total = moeda(f.total + Number(valor)); };
+  for (const g of todosGastos.filter(doMes)) addFonte(g.nota ? 'nota' : g.banco ? 'banco' : 'manual', g.valor);
+  for (const g of comprometidos.filter(doMes)) addFonte('pedido', g.valor);
   return { ...resumoMes, semValor, aConferir: aConferir + ambiguos, ambiguos: resumoMes.ambiguos || [],
-    excluidosSemDataOuValor, excluidosPorMotivo,
+    excluidosSemDataOuValor, excluidosPorMotivo, detalheOutros, porFonte,
     parcial: !!(semValor || aConferir || ambiguos || resumoMes.divergencias.length) };
 }
 

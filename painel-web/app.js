@@ -1099,16 +1099,22 @@ function lotesDaCasa(d) {
 }
 
 function orcamentoDaCasa(d) {
-  const x = d.dia || {}, o = x.orcamento || null;
+  const x = d.dia || {};
+  let o = x.orcamento || null;
   if (o && o.falhou) return secao('orcamento', 'Orçamento da casa', falhaDaFonte('o orçamento', o.motivo));
+  const baseO = o;
+  const selecionado = rascunhos.get('orc-mes') || baseO?.mes || '';
+  o = baseO && selecionado && selecionado !== baseO.mes && baseO.porMes?.[selecionado]
+    ? { ...baseO.porMes[selecionado], porMes: baseO.porMes, previstosPorMes: baseO.previstosPorMes, fonte: baseO.fonte, atualizadoEm: baseO.atualizadoEm } : baseO;
   const mes = campoCasa('orc-mes', { type: 'month' });
   const cat = campo('orc-cat', 'select', {});
   for (const [k, n] of [['alimentacao', 'Alimentação'], ['higiene', 'Higiene'], ['limpeza', 'Limpeza'], ['pet', 'Pet'], ['manutencao', 'Manutenção'], ['utilidades', 'Utilidades'], ['outros', 'Outros']]) cat.append(el('option', { value: k }, n));
-  mes.value = rascunhos.get('orc-mes') || o?.mes || '';
+  mes.value = selecionado || o?.mes || '';
+  mes.addEventListener('change', () => { rascunhos.set('orc-mes', mes.value); desenhar(); });
   cat.value = rascunhos.get('orc-cat') || 'alimentacao';
   const valor = campoCasa('orc-valor', { type: 'number', min: '0', step: '0.01', inputmode: 'decimal' });
-  const form = formularioCasa('orc-def', 'Definir orçamento', () => (valor.value ? { acao: 'orcamentoDefinir', mes: mes.value, categoria: cat.value, valor: Number(valor.value) } : null),
-    ['Mês', mes], ['Categoria', cat], ['Valor previsto (R$)', valor]);
+  const form = formularioCasa('orc-def', 'Definir ou atualizar orçamento', () => (valor.value ? { acao: 'orcamentoDefinir', mes: mes.value, categoria: cat.value, valor: Number(valor.value) } : null),
+    ['Mês', mes], ['Categoria', cat], ['Valor previsto (R$) — exemplo: 300,00', valor]);
   // Sem valor previsto não existe "restante": mostra só o que já foi pago/registrado, sem saldo negativo.
   const linhas = ((o && o.linhas) || []).map((l) => {
     const definido = l.definido === true || (l.definido === undefined && l.previsto > 0);
@@ -1129,28 +1135,43 @@ function orcamentoDaCasa(d) {
   const conhecido = Math.round((pago + aPagar) * 100) / 100;
   const conferir = o ? (o.aConferir || 0) + ((o.divergencias || []).length) : 0;
   const duplicados = Number(o?.duplicadosIgnorados || 0);
+  const excluidos = o?.excluidosPorMotivo || {};
+  const rotuloExcl = { sem_data: 'sem data', sem_valor: 'sem valor', outra_area: 'outra área', pedido_sem_data_ou_valor: 'pedido sem data ou valor' };
+  const exclTexto = Object.entries(excluidos).filter(([, n]) => n).map(([k, n]) => n + ' ' + (rotuloExcl[k] || k)).join(' · ');
+  const outDet = o?.detalheOutros || [];
+  const outSoma = outDet.reduce((soma, g) => soma + Number(g.valor || 0), 0);
+  const fontesTxt = Object.entries(o?.porFonte || {}).filter(([, v]) => v.n).map(([k, v]) => ({ manual: 'anotado à mão', banco: 'banco', nota: 'nota fiscal', pedido: 'pedido' }[k] || k) + ': ' + v.n + ' (' + reais(v.total) + ')').join(' · ');
+  const semConhecido = conhecido === 0 && (o?.semValor || o?.excluidosSemDataOuValor);
   return secao('orcamento', 'Orçamento da casa' + (mesTitulo ? ' · ' + mesTitulo : ''),
     fonteLeitura(o && o.fonte, o && o.atualizadoEm),
     o?.parcial || duplicados || conferir ? el('p', { role: 'status' }, [
-      o?.excluidosSemDataOuValor || o?.semValor ? quantidade(o.excluidosSemDataOuValor || o.semValor, 'compra ficou', 'compras ficaram') + ' fora da conta porque veio sem valor ou sem data (excluída, não zero)' : '',
+      o?.excluidosSemDataOuValor || o?.semValor ? quantidade(o.excluidosSemDataOuValor || o.semValor, 'compra ficou', 'compras ficaram') + ' fora da conta porque veio sem valor ou sem data (excluída, não zero)' + (exclTexto ? ' — ' + exclTexto : '') : '',
       duplicados ? quantidade(duplicados, 'lançamento repetido foi ignorado', 'lançamentos repetidos foram ignorados') + ' para não contar duas vezes' : '',
       conferir ? quantidade(conferir, 'compra parece', 'compras parecem') + ' repetida, sem identificador ou com valor diferente: vale conferir' : ''].filter(Boolean).join('. ') + '.') : null,
+    fontesTxt ? el('p', { class: 'suave' }, 'Composição por fonte: ' + fontesTxt + '.') : null,
     o && o.total ? el('div', { class: 'resumo-areas' },
       el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Previsto'), el('strong', { class: 'indicador-valor' }, temPrevisto ? reais(o.total.previsto) : 'Não definido'), el('span', { class: 'suave' }, temPrevisto ? 'no mês' : 'Sem orçamento definido')),
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Pago ou registrado'), el('strong', { class: 'indicador-valor' }, reais(pago)), el('span', { class: 'suave' }, 'gastos e lançamentos do mês')),
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'A pagar (comprometido)'), el('strong', { class: 'indicador-valor' }, reais(aPagar)), el('span', { class: 'suave' }, 'pedidos ainda não quitados')),
-      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Total conhecido'), el('strong', { class: 'indicador-valor' }, reais(conhecido)), el('span', { class: 'suave' }, 'pago mais comprometido')),
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Pago ou registrado'), el('strong', { class: 'indicador-valor' }, semConhecido ? 'Nenhum valor conhecido' : reais(pago)), el('span', { class: 'suave' }, 'gastos, notas e pedidos registrados; não afirma banco/quitado')),
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'A pagar (comprometido)'), el('strong', { class: 'indicador-valor' }, aPagar === 0 && (o?.semValor || o?.excluidosSemDataOuValor) ? 'Nenhum compromisso com valor conhecido' : reais(aPagar)), el('span', { class: 'suave' }, 'pedidos ainda não quitados')),
+      el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Total conhecido'), el('strong', { class: 'indicador-valor' }, semConhecido ? 'Nenhum compromisso com valor conhecido' : reais(conhecido)), el('span', { class: 'suave' }, 'pago mais comprometido')),
       temPrevisto ? el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Sobra'), el('strong', { class: 'indicador-valor' }, reais(o.total.restante)), el('span', { class: 'suave' }, 'depois dos gastos e do que falta pagar')) : null) : null,
-    dobra('orc-novo', 'Definir orçamento do mês', form),
+    el('div', { class: 'botoes' }, atalho('dinheiro/gastos', 'Ver e classificar gastos no Dinheiro')),
+    dobra('orc-novo', 'Definir ou atualizar orçamento do mês', form),
+    outDet.length ? dobra('orc-outros', 'Lançamentos em Outros (' + outDet.length + ' · ' + reais(outSoma) + ')',
+      el('p', { class: 'suave' }, 'Cada linha que compõe Outros, com fonte, loja e data; nenhum lançamento é reclassificado automaticamente.'),
+      lista(outDet.slice(0, 80).map((g) => el('article', { class: 'item' },
+        el('div', { class: 'linha' }, el('strong', {}, g.estab || 'Sem estabelecimento'), el('span', { class: 'valor' }, reais(g.valor))),
+        el('p', { class: 'suave' }, [diaMes(g.dia), g.fonte, g.cat].filter(Boolean).join(' · ')),
+        g.origem !== 'pedido' && g.id != null ? atalho('dinheiro/gastos/' + g.id, 'Abrir lançamento') : g.origem === 'pedido' ? el('span', { class: 'suave' }, 'pedido') : null)))) : null,
     filtravel('orcamento', 'Buscar categoria', [['', 'Todas'], ['ok', 'Dentro do previsto'], ['estourou', 'Acima do previsto'], ['sem', 'Sem orçamento']], linhas, 'lista', 'Nenhum orçamento definido para este mês.', 'Nenhuma categoria neste filtro.'));
 }
 // "Este mês R$ 0,00 · 0 compras" com compras no Histórico confundia: diz quantas foram e por que não há economia.
 function textoDaEconomia(e) {
   const n = e.comprasMes || 0, itens = e.itensMes || 0;
-  if (!n) return 'Nenhuma compra registrada este mês.';
+  if (!n) return 'Nenhuma compra registrada este mês. Economia só é calculada para compra cujo preço pago foi confirmado e tem preço anterior do mesmo anúncio/medida (mediana de 90 dias); preço anunciado não conta.';
   const quantas = quantidade(n, 'compra', 'compras') + ' este mês' + (itens > n ? ', com ' + itens + ' itens' : '');
-  if (!e.quantidade) return quantas + '; nenhum item tinha preço anterior para comparar.';
-  return quantas + '. Economia calculada para os itens com preço anterior registrado.';
+  if (!e.quantidade) return quantas + '; nenhuma tinha preço pago confirmado com base anterior comparável, então a economia continua não calculável (não é R$ 0 de resultado).';
+  return quantas + '. Economia calculada só para compras com preço pago confirmado e base anterior do mesmo anúncio/medida (mediana de 90 dias).';
 }
 
 function economiaDaCasa(d) {
@@ -1168,6 +1189,7 @@ function economiaDaCasa(d) {
       el('span', { class: 'resumo-area' }, el('span', { class: 'suave' }, 'Cobertura'), el('strong', { class: 'indicador-valor' }, (e.quantidade || 0) + ' de ' + (e.comprasMes || 0)), el('span', { class: 'suave' }, temBase ? 'compras com base anterior para comparar' : 'compras com base anterior para comparar'))),
     temBase ? null : etiqueta('Sem base de comparação', 'neutro'),
     el('p', { class: 'suave' }, textoDaEconomia(e)),
+    el('p', { class: 'suave' }, 'Critério: compra cujo preço pago foi confirmado, no período deste mês, comparada à mediana de 90 dias do mesmo anúncio/medida; frete/condição só quando registrados. O Histórico NF (itens de nota, ' + ((d.maisCompra || []).length) + ' produto(s) nos últimos 90 dias) é outro universo e não é somado a estas compras.'),
     filtravel('economia', 'Buscar item economizado', [['', 'Todos']], linhas, 'lista', 'Nenhum evento de economia registrado.', 'Nenhum resultado.'));
 }
 
@@ -2854,18 +2876,21 @@ function comprasRegistradas(compras) {
   criterio.value = rascunhos.get('compras-ordem') || 'valor';
   const linhas = el('tbody');
   const tabela = el('div', { class: 'lista' }, el('table', { class: 'tabela-compras' }, el('thead', {},
-    el('tr', {}, el('th', { scope: 'col' }, 'Produto'), el('th', { scope: 'col' }, 'Registros'), el('th', { scope: 'col' }, 'Total gasto'))), linhas));
+    el('tr', {}, el('th', { scope: 'col' }, 'Produto e origem'), el('th', { scope: 'col' }, 'Registros'), el('th', { scope: 'col' }, 'Total gasto'))), linhas));
   const contagem = el('span', { class: 'suave', role: 'status' });
   const semItens = el('p', { class: 'estado-vazio' }, 'Nenhum produto encontrado.');
   let limite = 20;
   const mais = el('button', { type: 'button', class: 'casa-mais-compras', onclick: () => { limite += 20; atualizar(); } }, 'Mostrar mais produtos');
   function atualizar() {
-    const itens = compras.filter((m) => combinaBusca(m.nome + ' ' + (m.loja || ''), busca.value));
+    const itens = compras.filter((m) => combinaBusca(m.nome + ' ' + (m.loja || '') + ' ' + (m.lojas || []).join(' '), busca.value));
     if (criterio.value === 'frequencia') itens.sort((a, b) => b.vezes - a.vezes);
     if (criterio.value === 'recente') itens.sort((a, b) => (b.ultima || '').localeCompare(a.ultima || ''));
     linhas.replaceChildren(...itens.slice(0, limite).map((m) => el('tr', {}, el('th', { scope: 'row' }, maiuscula(m.nome),
-      m.ultima ? el('small', { class: 'suave' }, diaMes(m.ultima) + (m.loja ? ' · ' + m.loja : '')) : null,
-      m.lojaOriginal ? botao('Dar nome a esta loja', () => {
+      el('small', { class: 'suave' }, 'Origem: nota fiscal' + (m.ultima ? ' · ' + diaMes(m.ultima) + (m.ultima.slice(0, 4) ? '/' + m.ultima.slice(0, 4) : '') : '') + ((m.lojas || []).length ? ' · ' + m.lojas.join(', ') : m.loja ? ' · ' + m.loja : '')),
+      m.pacote ? el('small', { class: 'suave' }, [m.pacote.qtd != null ? 'Pacote/quantidade: ' + String(m.pacote.qtd).replace('.', ',') + ' ' + (m.pacote.un || 'un') : null,
+        m.pacote.precoMedida ? 'Preço por medida: ' + m.pacote.precoMedida : null].filter(Boolean).join(' · ')) : null,
+      m.obs ? el('small', { class: 'suave' }, m.obs) : null,
+      m.lojaOriginal && m.lojaOriginal === m.loja ? botao('Dar nome a esta loja', () => {
         const apelido = window.prompt('Nome da loja', m.loja || m.lojaOriginal);
         return apelido?.trim() ? { acao: 'lojaApelido', loja: m.lojaOriginal, apelido } : null;
       }) : null),
@@ -2877,7 +2902,7 @@ function comprasRegistradas(compras) {
   }
   for (const c of [busca, criterio]) c.addEventListener('input', () => { limite = 20; atualizar(); });
   atualizar();
-  return secao('compras', 'Histórico de compras', el('p', { class: 'suave' }, 'Itens das notas fiscais dos últimos 90 dias.'),
+  return secao('compras', 'Histórico de compras', el('p', { class: 'suave' }, 'Itens das notas fiscais dos últimos 90 dias, com origem e data. Notas não são somadas a gastos bancários sem conciliação.'),
     el('div', { class: 'ferramentas' }, busca, criterio, contagem), tabela, mais, semItens);
 }
 
