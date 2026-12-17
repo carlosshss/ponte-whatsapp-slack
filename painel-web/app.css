@@ -1024,7 +1024,7 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 .casa-apps-grade { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); margin: 8px 0 18px; }
 @media (min-width: 768px) { .casa-apps-grade { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 1024px) { .casa-apps-grade { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.casa-app { display: grid; gap: 8px; align-content: space-between; min-width: 0; margin: 0; }
+.casa-app { display: grid; gap: 8px; grid-template-rows: auto 1fr auto; align-content: space-between; min-width: 0; margin: 0; }
 .casa-app-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
 .casa-app-topo .nome { min-width: 0; overflow-wrap: anywhere; }
 .casa-app-dados { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 4px 10px; margin: 0; font-size: .86rem; }
@@ -1033,6 +1033,7 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 .casa-app .botoes { margin-top: auto; }
 .casa-app .botoes > button { min-height: 44px; }
 .casa-app:focus-within { outline: 2px solid var(--azul, #338ced); outline-offset: 2px; }
+@media (max-width: 430px) { .casa-apps-grade { grid-template-columns: minmax(0, 1fr); } .casa-app-dados { grid-template-columns: minmax(0, 1fr); } .casa-app-dados dt { margin-top: 4px; } }
 
 /* UX28: ofertas locais priorizam reposição e separam mesma embalagem, mesma base e anterior. */
 .casa-ofertas-reposicao { display: grid; gap: 4px; padding: 12px 14px; margin: 8px 0 14px; border: 1px solid var(--linha); border-radius: 12px; background: var(--fundo); }

@@ -504,11 +504,34 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     } finally { rodando = false; }
   }
 
-  function anotarApp(loja, r, somar) {
+  const itensCompativeisDe = (produtos = []) => {
+    if (!produtos.length) return 0;
+    const vistos = new Set();
+    for (const item of itens()) {
+      if (produtos.some((p) => p && p.produto && !motivoIncompativel(item, p.produto))) vistos.add(chaveProduto(item.nome));
+    }
+    return vistos.size;
+  };
+  function anotarApp(loja, r, somar, tipoCiclo = 'mercado') {
     const antes = A.apps[loja] || {};
-    if (r.produtos.length) A.apps[loja] = { em: agora(), tentou: agora(), n: (somar && antes.lote === somar ? antes.n : 0) + r.produtos.length, motivo: null, lote: somar || null };
-    else if (r.codigo === 'semProduto' && somar && antes.lote === somar && antes.n) A.apps[loja] = { ...antes, tentou: agora() };
-    else A.apps[loja] = { ...antes, tentou: agora(), motivo: r.motivo || L.fraseDoMotivo(loja, 'semProduto') };
+    const t = agora();
+    const produtos = Array.isArray(r.produtos) ? r.produtos.length : 0;
+    const compat = itensCompativeisDe(r.produtos || []);
+    if (produtos) {
+      const mesmoLote = !!(somar && antes.lote === somar);
+      A.apps[loja] = { ...antes, em: t, tentou: t, ultimaTentativa: t, ultimoSucesso: t,
+        n: (mesmoLote ? (antes.n || 0) : 0) + produtos,
+        compat: mesmoLote && typeof antes.compat === 'number' ? antes.compat + compat : compat,
+        motivo: null, lote: somar || null,
+        ultimoCiclo: { tipo: tipoCiclo, em: t, resultados: produtos, anuncios: produtos, ofertas: produtos, itensCompativeis: compat, status: 'ok' } };
+    } else if (r.codigo === 'semProduto' && somar && antes.lote === somar && antes.n) {
+      A.apps[loja] = { ...antes, tentou: t, ultimaTentativa: t,
+        ultimoCiclo: { tipo: tipoCiclo, em: t, resultados: 0, anuncios: 0, ofertas: 0, itensCompativeis: 0, status: 'ok' } };
+    } else {
+      const motivo = r.motivo || L.fraseDoMotivo(loja, 'semProduto');
+      A.apps[loja] = { ...antes, tentou: t, ultimaTentativa: t, ultimoSucesso: antes.ultimoSucesso || antes.em || 0,
+        motivo, ultimoCiclo: { tipo: tipoCiclo, em: t, resultados: 0, anuncios: 0, ofertas: 0, itensCompativeis: 0, status: 'falhou', motivo } };
+    }
   }
 
   // ---------- preço bom ----------
@@ -621,7 +644,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
         finally { try { fs.unlinkSync(arq); } catch { /* sem print para limpar */ } }
       }
       const r2 = { ...r, produtos };
-      anotarApp(loja, r2);
+      anotarApp(loja, r2, null, 'mercado');
       if (produtos.length) ofertas.registrarDoApp(loja, produtos);
       const achados = avaliar(produtos);
       salvarEstado();
@@ -659,7 +682,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
         && (p.frete == null || (Number.isFinite(p.frete) && p.frete >= 0));
       for (const r of respostas) {
         r.produtos = (r.produtos || []).filter(valido);
-        anotarApp(r.loja, r, lote.id);
+        anotarApp(r.loja, r, lote.id, lote.tipo || 'consulta_item');
       }
       const produtos = respostas.flatMap((r) => r.produtos);
       const opcoesMelhor = { marca: item.marca || '', item };
@@ -691,7 +714,8 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
   function jobPromocoes(loja, dono, lote) {
     return pedir({ chave: 'promocoes:' + loja, dono, rotulo: `Lendo as promoções do app ${L.NOMES[loja].de}…`, rodar: async () => {
       const r = await apps.promocoesDaLoja(loja);
-      if (r.produtos.length || r.codigo !== 'semProduto') anotarApp(loja, r, lote.id);
+      if (r.produtos.length) anotarApp(loja, r, lote.id, 'promocoes');
+      else if (r.codigo && r.codigo !== 'semProduto') anotarApp(loja, r, lote.id, 'promocoes');
       const lista = itens();
       const daCasa = r.produtos.filter((p) => lista.some((i) => !motivoIncompativel(i, p.produto)));
       if (!r.codigo) A.promocoes[loja] = { em: agora(), itens: daCasa.slice(0, 40) };
@@ -722,7 +746,8 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       if (dono) for (const j of aberto.jobs) priorizar(j);
       return { ok: true, repetido: true, mensagem: 'Na fila. Essa leitura já foi pedida.', fim: aberto.fim };
     }
-    const lote = { id: `${alvo}:${agora()}:${lotes.length}`, alvo, jobs: [], inicio: agora() };
+    const lote = { id: `${alvo}:${agora()}:${lotes.length}`, alvo, jobs: [], inicio: agora(),
+      tipo: quais.lojas.length ? (dono ? 'consulta_item' : 'refresh_lote') : 'mercado' };
     const ocupado = !!atual || fila.length > 0;
     for (const loja of quais.mercados) lote.jobs.push(jobMercado(loja, dono));
     if (quais.lojas.length) {
@@ -742,9 +767,9 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       const partes = [];
       if (quais.mercados.length) partes.push(`${produtos} ${produtos === 1 ? 'oferta lida' : 'ofertas lidas'}`);
       if (quais.lojas.length && procurados) partes.push(`${precosAchados} de ${procurados} ${procurados === 1 ? 'produto com preço' : 'produtos com preço'}`);
-      let texto = `Atualizado às ${horaSp.legivel(agora()).slice(-5)}: ${partes.join(' e ') || 'nada para procurar'}.`;
+      let texto = `Ciclo concluído às ${horaSp.legivel(agora()).slice(-5)}: ${partes.join(' e ') || 'nada para procurar'}.`;
       if (falhas.size) texto += ' ' + [...falhas].join('. ') + '.';
-      A.ultima = { em: agora(), alvo, texto };
+      A.ultima = { em: agora(), alvo, tipo: lote.tipo, texto };
       salvarEstado();
       await avisarAchados(rs.flatMap((r) => r?.achados || []));
       return texto;
@@ -754,7 +779,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
 
   /** registrar: false quando quem pediu (preços do estoque) já guarda o resultado; assim ele não entra duas vezes. */
   function buscarItem(item, { dono = true, registrar = true } = {}) {
-    return jobItem(item, LOJAS, dono, { id: 'item:' + agora() }, { registrar }).promessa;
+    return jobItem(item, LOJAS, dono, { id: 'item:' + agora(), tipo: 'consulta_item' }, { registrar }).promessa;
   }
 
   /**
@@ -784,7 +809,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
    * carrinho: o dono pediu para pôr no carrinho; a Ponte não põe (pedido dele, 17/12) e avisa uma vez.
    */
   async function procurar(termos, { origem = 'whatsapp', carrinho = false, lojas = LOJAS, estruturado = false } = {}) {
-    const lote = { id: 'procura:' + agora() };
+    const lote = { id: 'procura:' + agora(), tipo: 'consulta_item' };
     const quais = LOJAS.filter((l) => lojas.includes(l));
     const jobs = termos.map((t) => jobItem({ nome: String(t).trim() }, quais.length ? quais : LOJAS, true, lote));
     const rs = await Promise.all(jobs.map((j) => j.promessa));
@@ -893,24 +918,41 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       progresso = atual.rotulo + (lote && lote.jobs.length > 1 ? ` ${lote.jobs.indexOf(atual) + 1} de ${lote.jobs.length}` : '');
     }
     const hs = horarios();
+    const daLoja = (job, id) => job.chave === 'mercado:' + id || job.chave === 'promocoes:' + id || (job.chave.startsWith('item:') && job.chave.split(':')[2]?.split('+').includes(id));
+    const naFilaDe = (id) => fila.filter((j) => daLoja(j, id));
     const apps = [...MERCADOS, ...LOJAS].map((id) => {
       const a = A.apps[id] || {}, mercado = !!L.NOMES[id].mercado, grupo = mercado ? 'mercados' : 'lojas';
       const naFila = emFila(id);
-      const lendo = !!atual && (atual.chave === 'mercado:' + id || atual.chave === 'promocoes:' + id || (atual.chave.startsWith('item:') && atual.chave.split(':')[2].split('+').includes(id)));
+      const lendo = !!atual && daLoja(atual, id);
       const motivo = a.motivo || null;
       const status = lendo ? 'lendo' : naFila ? 'na_fila' : motivo ? (/bloquead|tela bloqueada|desbloqueie|celular.*bloqueado/i.test(motivo) ? 'bloqueado' : 'falhou')
         : a.em ? 'atualizado' : a.tentou ? 'tentou' : 'nunca_lido';
+      const ciclo = a.ultimoCiclo || null;
+      const compat = typeof a.compat === 'number' ? a.compat : (typeof ciclo?.itensCompativeis === 'number' ? ciclo.itensCompativeis : null);
+      const filaFonte = naFilaDe(id);
+      const proximoJob = filaFonte[0] || null;
       return { id, nome: L.NOMES[id].nome, origem: 'app ' + L.NOMES[id].de, mercado, grupo,
-        ultima: a.em || 0, ultimoSucesso: a.em || 0, ultimaTentativa: a.tentou || a.em || 0,
+        ultima: a.em || 0, ultimoSucesso: a.ultimoSucesso || a.em || 0, ultimaTentativa: a.tentou || a.em || 0,
         produtos: a.n || 0, unidade: mercado ? 'ofertas lidas' : 'anuncios lidos', unidadeSingular: mercado ? 'oferta lida' : 'anuncio lido',
         status, motivo, naFila, lendo,
-        proximoEm: proximoHorario(hs[grupo], agora()), horarios: hs[grupo],
-        compat: typeof a.compat === 'number' ? a.compat : null };
+        naFilaQuantidade: filaFonte.length + (lendo ? 1 : 0),
+        itemCorrente: lendo ? (atual.rotulo || null) : (proximoJob ? (proximoJob.rotulo || null) : null),
+        tipoCiclo: ciclo?.tipo || null, cicloTipo: ciclo?.tipo || null,
+        resultadosCiclo: typeof ciclo?.resultados === 'number' ? ciclo.resultados : null,
+        anunciosTotais: typeof ciclo?.anuncios === 'number' ? ciclo.anuncios : null,
+        ofertasTotais: typeof ciclo?.ofertas === 'number' ? ciclo.ofertas : null,
+        itensCompativeis: compat, compat,
+        ultimoCiclo: ciclo,
+        proximoEm: proximoHorario(hs[grupo], agora()), horarios: hs[grupo] };
     });
+    const filaInfo = { total: fila.length + (atual ? 1 : 0), aguardando: fila.length, lendo: atual ? { chave: atual.chave, rotulo: atual.rotulo } : null };
     return {
-      progresso, naFila: fila.length, lendo: !!atual, ultima: A.ultima || null, horarios: hs,
-      grupos: { mercados: { ultimoSucesso: Math.max(0, ...apps.filter((x) => x.grupo === 'mercados').map((x) => x.ultimoSucesso)), proximoEm: proximoHorario(hs.mercados, agora()) },
-        lojas: { ultimoSucesso: Math.max(0, ...apps.filter((x) => x.grupo === 'lojas').map((x) => x.ultimoSucesso)), proximoEm: proximoHorario(hs.lojas, agora()) } },
+      progresso, naFila: fila.length, totalNaFila: filaInfo.total, fila: filaInfo, atual: atual ? { chave: atual.chave, rotulo: atual.rotulo } : null,
+      lendo: !!atual, ultima: A.ultima || null, ultimoCicloConcluido: A.ultima || null, horarios: hs,
+      grupos: { mercados: { ultimoSucesso: Math.max(0, ...apps.filter((x) => x.grupo === 'mercados').map((x) => x.ultimoSucesso)), proximoEm: proximoHorario(hs.mercados, agora()),
+        naFila: apps.filter((x) => x.grupo === 'mercados').reduce((s, x) => s + x.naFilaQuantidade, 0), lendo: apps.some((x) => x.grupo === 'mercados' && x.lendo) },
+        lojas: { ultimoSucesso: Math.max(0, ...apps.filter((x) => x.grupo === 'lojas').map((x) => x.ultimoSucesso)), proximoEm: proximoHorario(hs.lojas, agora()),
+        naFila: apps.filter((x) => x.grupo === 'lojas').reduce((s, x) => s + x.naFilaQuantidade, 0), lendo: apps.some((x) => x.grupo === 'lojas' && x.lendo) } },
       apps,
     };
   }

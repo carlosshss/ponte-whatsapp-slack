@@ -10,7 +10,7 @@ const css = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.css'),
 test('UX35: topo da Casa usa título único com resumo real e não repete parágrafo genérico', () => {
   const a = app();
   assert.match(a, /const DESCRICAO_CASA = 'O que falta, onde compensa e o que já foi comprado\.'/);
-  assert.match(a, /const resumoCasa = \[faltamCasa \+ ' em falta', precosAtuaisCasa \+ ' preço\(s\) atual\(is\)'/);
+  assert.match(a, /const resumoCasa = \[faltamCasa \+ \(faltamCasa === 1 \? ' item em falta' : ' itens em falta'\)/);
   assert.match(a, /cab\.setAttribute\('aria-description', DESCRICAO_CASA\)/);
   assert.doesNotMatch(a, /classe: 'suave casa-proposito'/);
   assert.doesNotMatch(a, /const proposito = \{/);

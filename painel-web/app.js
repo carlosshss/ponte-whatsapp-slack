@@ -1596,9 +1596,11 @@ function abaCasa(d, parte, id) {
   nav.classList.add('casa-nav');
   const DESCRICAO_CASA = 'O que falta, onde compensa e o que já foi comprado.';
   const faltamCasa = estoque.filter(estoqueEmFalta).length;
-  const precosAtuaisCasa = (x.precosDaLista || []).filter((i) => i.estadoCotacao === 'compativel' && i.preco != null).length;
+  const precosAtuaisCasa = (x.precosDaLista || []).filter((i) => i.estadoCotacao === 'compativel' && i.preco != null && !i.kit).length;
   const semInfoCasa = (x.entregas?.entregas || []).filter((e) => e.etapa === 'desconhecida').length;
-  const resumoCasa = [faltamCasa + ' em falta', precosAtuaisCasa + ' preço(s) atual(is)', semInfoCasa ? semInfoCasa + ' pedido(s) sem informação de trânsito' : null].filter(Boolean).join(' · ');
+  const resumoCasa = [faltamCasa + (faltamCasa === 1 ? ' item em falta' : ' itens em falta'),
+    precosAtuaisCasa + (precosAtuaisCasa === 1 ? ' preço confirmado' : ' preços confirmados'),
+    semInfoCasa ? semInfoCasa + (semInfoCasa === 1 ? ' pedido sem status' : ' pedidos sem status') : null].filter(Boolean).join(' · ');
   const cab = cabecalho('Casa', resumoCasa); cab.classList.add('casa-cabecalho');
   cab.setAttribute('aria-description', DESCRICAO_CASA);
   const o = [cab, nav,
@@ -1627,7 +1629,8 @@ function abaCasa(d, parte, id) {
     // O marcador conta os produtos da lista de compras (o "de N" de "Preços da lista de compras"); sem eles, os acompanhados.
     const sub = subsecoes('casa', pagina, [['ofertas', 'Ofertas locais', (local.ofertas || []).length], ['precos', 'Preços online', (x.precosDaLista || []).filter((i) => i.preco != null).length || precos.length]]);
     sub.classList.add('casa-subnav'); sub.setAttribute('aria-label', 'Dentro de Ofertas');
-    return [...o, sub, sugestoesDeNomes(x.sugestoesNomes), pagina === 'precos' ? precosDaCasa(estoque, precos, avisosDeCasa(d), x.precosDaLista || []) : ofertasDaCasa(local, avisosDeCasa(d), x.precosDaLista || []), quadroAppsLojas(x.appsLojas)];
+    return [...o, sub, sugestoesDeNomes(x.sugestoesNomes), quadroAppsLojas(x.appsLojas),
+      pagina === 'precos' ? precosDaCasa(estoque, precos, avisosDeCasa(d), x.precosDaLista || []) : ofertasDaCasa(local, avisosDeCasa(d), x.precosDaLista || [], x.appsLojas)];
   }
   // #casa/lista abre já filtrada para repor; #casa/estoque mostra tudo
   if (rascunhos.get('casa-pagina') !== pagina) {
@@ -1701,45 +1704,53 @@ function quadroAppsLojas(d) {
   if (!d) return null;
   const apps = Array.isArray(d.apps) ? d.apps : [];
   const mercados = apps.filter((a) => a.mercado), lojas = apps.filter((a) => !a.mercado);
-  const STATUS = {
-    atualizado: ['Atualizado', 'bom'], na_fila: ['Na fila', 'info'], lendo: ['Lendo agora', 'info'],
-    falhou: ['Falhou', 'atencao'], bloqueado: ['Celular bloqueado', 'atencao'], sem_ofertas: ['Sem ofertas', 'neutro'],
-    tentou: ['Tentou, sem sucesso', 'atencao'], nunca_lido: ['Nunca lido', 'neutro'],
-  };
-  const statusDe = (app) => STATUS[app.status] || [app.status || 'Sem informação', 'neutro'];
+  const statusDe = (app) => STATUS_APP[app.status] || [app.status || 'Sem informação', 'neutro'];
   const ultimoSucessoDe = (lista) => Math.max(0, ...lista.map((a) => Number(a.ultimoSucesso || a.ultima || 0)));
   const ultimaMercado = d.grupos?.mercados?.ultimoSucesso ?? ultimoSucessoDe(mercados);
   const ultimaLoja = d.grupos?.lojas?.ultimoSucesso ?? ultimoSucessoDe(lojas);
-  const fila = d.lendo || d.progresso ? (d.progresso || 'Lendo uma fonte') + (d.naFila ? ' · ' + quantidade(d.naFila, 'leitura na fila', 'leituras na fila') : '')
-    : d.naFila ? quantidade(d.naFila, 'leitura na fila', 'leituras na fila') : 'Fila vazia';
+  const fila = d.fila || { total: d.naFila || 0, aguardando: d.naFila || 0, lendo: d.atual || null };
+  const lendoTxt = d.progresso || fila.lendo?.rotulo || null;
+  const filaTxt = lendoTxt ? 'Ciclo em andamento: ' + lendoTxt + (fila.aguardando ? ' · ' + quantidade(fila.aguardando, 'leitura na fila', 'leituras na fila') : '')
+    : fila.total ? quantidade(fila.total, 'leitura na fila', 'leituras na fila') : 'Fila real: nada pendente agora';
+  const temCompat = apps.some((a) => Number.isFinite(a.itensCompativeis ?? a.compat));
   const dadosApp = (app) => {
     const [selo, tom] = statusDe(app);
     const n = Number(app.produtos || 0);
     const contagem = app.mercado ? quantidade(n, 'oferta lida', 'ofertas lidas') : quantidade(n, 'anúncio lido', 'anúncios lidos');
     const bloqueio = app.status === 'bloqueado' || /bloquead|desbloqueie|tela bloqueada/i.test(String(app.motivo || ''));
     const motivo = bloqueio ? 'Celular bloqueado — desbloqueie e tente novamente.' : app.motivo || (app.status === 'nunca_lido' ? 'Ainda não li este app.' : '');
+    const tipo = app.tipoCiclo || app.cicloTipo || null;
+    const resultados = app.resultadosCiclo;
+    const compat = app.itensCompativeis ?? app.compat;
+    const filaFonte = app.lendo ? 'Lendo agora' + (app.itemCorrente ? ': ' + app.itemCorrente : '')
+      : app.naFila ? 'Na fila (uma leitura por vez)' + (app.itemCorrente ? ' · próxima: ' + app.itemCorrente : '')
+      : 'Nada pendente para esta fonte';
     return el('article', { class: 'cartao casa-app', role: 'listitem', 'data-app': app.id, 'data-grupo': app.grupo || (app.mercado ? 'mercados' : 'lojas'), 'data-status': app.status || '' },
       el('div', { class: 'linha casa-app-topo' }, el('strong', { class: 'nome' }, app.nome || app.origem || app.id), etiqueta(selo, tom)),
       el('dl', { class: 'casa-app-dados' },
         el('dt', {}, 'Última tentativa'), el('dd', {}, app.ultimaTentativa ? quandoLeitura(app.ultimaTentativa) : 'não informada'),
         el('dt', {}, 'Último sucesso'), el('dd', {}, app.ultimoSucesso ? quandoLeitura(app.ultimoSucesso) : 'nenhum'),
         el('dt', {}, 'Leitura'), el('dd', {}, app.ultimoSucesso ? contagem : 'nenhuma leitura concluída'),
-        el('dt', {}, 'Itens compatíveis'), el('dd', {}, Number.isFinite(app.compat) ? quantidade(app.compat, 'item compatível', 'itens compatíveis') : 'não informado'),
+        el('dt', {}, 'Tipo do ciclo'), el('dd', {}, tipo ? (TIPO_CICLO[tipo] || tipo) : 'sem ciclo concluído'),
+        el('dt', {}, 'Resultados do ciclo'), el('dd', {}, Number.isFinite(resultados) ? quantidade(resultados, app.mercado ? 'oferta' : 'anúncio', app.mercado ? 'ofertas' : 'anúncios') : 'sem ciclo concluído'),
+        temCompat ? [el('dt', {}, 'Itens compatíveis'), el('dd', {}, Number.isFinite(compat) ? quantidade(compat, 'item compatível', 'itens compatíveis') : 'não medido neste ciclo')] : null,
         el('dt', {}, 'Próxima leitura'), el('dd', {}, app.proximoEm ? quandoLeitura(app.proximoEm) : 'horário não informado'),
-        el('dt', {}, 'Fila do celular'), el('dd', {}, app.lendo ? 'Lendo agora' : app.naFila ? 'Na fila (uma leitura por vez)' : 'Nada pendente')),
+        el('dt', {}, 'Fila do celular'), el('dd', {}, filaFonte)),
       motivo ? el('p', { class: 'suave erro', role: 'status' }, motivo) : null,
       app.ultimoSucesso && app.status !== 'atualizado' ? el('p', { class: 'suave' }, 'Último resultado anterior preservado: ' + quandoLeitura(app.ultimoSucesso)) : null,
       el('div', { class: 'botoes' }, botao('Atualizar', { acao: 'appsAtualizar', alvo: app.id }, { rotuloLongo: 'Atualizar ' + (app.nome || app.origem || app.id), extra: { disabled: app.lendo || app.naFila || null } })));
   };
   const grade = (lista) => el('div', { class: 'casa-apps-grade', role: 'list' }, lista.map(dadosApp));
   const horarios = d.horarios || {};
+  const ultimo = d.ultima;
   return secao('apps-lojas', 'Atualização de preços e ofertas',
     el('div', { class: 'casa-apps-resumo' },
       el('p', { class: 'suave', role: 'status' }, [quantidade(mercados.length, 'mercado', 'mercados'), quantidade(lojas.length, 'loja online', 'lojas online'),
         'mercados: ' + (ultimaMercado ? 'último sucesso ' + quandoLeitura(ultimaMercado) : 'sem leitura concluída'),
         'lojas: ' + (ultimaLoja ? 'último sucesso ' + quandoLeitura(ultimaLoja) : 'sem leitura concluída')].join(' · ')),
-      el('p', { class: 'suave', role: 'status' }, fila),
-      d.ultima ? el('p', { class: 'suave' }, d.ultima.texto) : null,
+      el('p', { class: 'suave', role: 'status' }, filaTxt),
+      ultimo ? el('p', { class: 'suave', role: 'status' }, 'Último ciclo concluído' + (ultimo.em ? ' em ' + quandoLeitura(ultimo.em) : '') + ': ' + ultimo.texto) : el('p', { class: 'suave' }, 'Nenhum ciclo concluído ainda.'),
+      temCompat ? null : el('p', { class: 'suave' }, 'Itens compatíveis: ainda não medidos neste ciclo; o resumo não repete “não informado” por fonte.'),
       el('div', { class: 'botoes casa-apps-acoes' },
         botao('Atualizar tudo', { acao: 'appsAtualizar', alvo: 'tudo' }, { classe: 'on', rotuloLongo: 'Atualizar todas as fontes de preços uma por vez' }),
         botao('Atualizar mercados', { acao: 'appsAtualizar', alvo: 'mercados' }, { rotuloLongo: 'Atualizar somente as ofertas dos mercados' }),
@@ -1751,6 +1762,12 @@ function quadroAppsLojas(d) {
       el('h3', { class: 'casa-titulo' }, 'Mercados'), grade(mercados),
       el('h3', { class: 'casa-titulo' }, 'Lojas online'), grade(lojas)));
 }
+const STATUS_APP = {
+  atualizado: ['Atualizado', 'bom'], na_fila: ['Na fila', 'info'], lendo: ['Lendo agora', 'info'],
+  falhou: ['Falhou', 'atencao'], bloqueado: ['Celular bloqueado', 'atencao'], sem_ofertas: ['Sem ofertas', 'neutro'],
+  tentou: ['Tentou, sem sucesso', 'atencao'], nunca_lido: ['Nunca lido', 'neutro'],
+};
+const TIPO_CICLO = { mercado: 'Ofertas do mercado', consulta_item: 'Consulta de item', refresh_lote: 'Atualização em lote', promocoes: 'Promoções' };
 function formularioHorariosApps(horarios) {
   if (!horarios) return null;
   return el('div', {},
@@ -1802,8 +1819,8 @@ function comparacaoOnlineDaOferta(o, p) {
   return { mesmaMedida: false, mesmaBase: true, tipo: 'mesma_base_embalagem_diferente', base: local,
     comparavel: o.unitario && p.unitario ? { local: o.unitario, online: p.unitario.valor, rotulo: p.unitario.rotulo || local } : null };
 }
-function ofertasDaCasa(local, avisos, listaPrecos = []) {
-  const { ofertas = [], fontes = [], ultimaLeitura } = local;
+function ofertasDaCasa(local, avisos, listaPrecos = [], apps = null) {
+  const { ofertas = [], fontes = [] } = local;
   const data = (ms) => new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' }).format(ms);
   const faltando = (listaPrecos || []).filter((i) => ['acabou', 'acabando', 'pouco'].includes(i.estado));
   const temOferta = faltando.filter((i) => ofertas.some((o) => (o.itens || []).includes(i.nome)));
@@ -1867,8 +1884,9 @@ function ofertasDaCasa(local, avisos, listaPrecos = []) {
     filtravel('ofertas', 'Buscar produto ou loja', [['', 'Todas as lojas'], ...lojas.map((loja) => [loja, nomeLoja(loja)])], linhas,
       'grade-precos', 'Nenhuma oferta local disponível. Atualize os mercados para ler os apps.', 'Nenhuma oferta corresponde à busca.', 'Filtrar por loja', extras),
     dobra('casa-fontes-ofertas', 'Fontes e avisos',
-      ultimaLeitura ? el('p', { class: 'suave' }, 'Última leitura em ' + data(ultimaLeitura)) : null,
-      fontes.length ? el('ul', { class: 'casa-fontes' }, fontes.map((f) => el('li', {}, nomeLoja(f.loja), f.ultima ? ' · ' + data(f.ultima) : ''))) : null, avisos));
+      apps?.apps?.length ? el('ul', { class: 'casa-fontes' }, apps.apps.map((a) => el('li', {}, a.nome + ' · ' + (STATUS_APP[a.status]?.[0] || a.status || 'sem estado')
+        + (a.ultimoSucesso ? ' · último sucesso ' + quandoLeitura(a.ultimoSucesso) : '') + (a.ultimaTentativa ? ' · tentativa ' + quandoLeitura(a.ultimaTentativa) : ''))))
+        : fontes.length ? el('ul', { class: 'casa-fontes' }, fontes.map((f) => el('li', {}, nomeLoja(f.loja), f.ultima ? ' · ' + data(f.ultima) : ''))) : null, avisos));
 }
 function cartaoPrecoDaLista(i) {
   const tom = ['incompativel', 'anterior', 'falha'].includes(i.estadoCotacao) ? 'atencao'
