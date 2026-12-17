@@ -1323,10 +1323,12 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
     ? el('p', { class: 'suave casa-item-preco' }, 'Preço conhecido: ', el('strong', {}, reais(vigia.resultado.valor)), ' · ' + nomeLoja(vigia.resultado.loja))
     : cotacao?.situacao ? el('p', { class: 'suave casa-item-preco' }, cotacao.situacao, cotacao.motivo ? ' (' + cotacao.motivo + ')' : '') : null;
   const falta = estoqueEmFalta(e);
-  const verPrecos = el('a', { href: '#casa/precos', class: 'bt', onclick: (ev) => {
+  const abrirPrecos = (ev) => {
     if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
     rascunhos.set('precos-busca', e.nome); rascunhos.delete('precos-filtro'); rascunhos.set('precos-pagina', '1');
-  } }, 'Ver preços');
+  };
+  const verPrecos = cotacao ? el('a', { href: '#casa/precos', class: 'bt', onclick: abrirPrecos }, 'Ver preços')
+    : el('a', { href: '#casa/precos', class: 'bt', onclick: abrirPrecos }, 'Ver preços');
   const principal = falta
     ? (ofertas ? (() => { const a = abrirOfertasDoItem(e.nome, ofertas); a.textContent = 'Ver onde comprar'; a.classList.add('on'); return a; })() : verPrecos)
     : botao('Buscar preço online', { acao: 'procurarNome', nome: e.nome }, { classe: 'on', depois: '#casa/precos', rotuloLongo: 'Buscar preço de ' + nome,
@@ -2149,8 +2151,21 @@ async function consultarP3(tipo,loja,pedido,cep=null){
 }
 function painelPosCompraP3(c){
   const r=leituraPosCompraP3?.token===csrf?leituraPosCompraP3:null;
-  return dobra('p3-pos-compra','Entregas e reposição',
+  const registros=(c.pedidos||[]).flatMap((p)=>(p.registros||[]).map((x)=>({...x,pedido:p.id})));
+  const semInfo=registros.filter((x)=>x.situacao==='anotado'&&!x.leituraLoja);
+  const resumoPedidos=registros.length
+    ? el('div',{class:'casa-lista-acoes'},el('p',{class:'suave'},[quantidade(registros.length,'pedido registrado','pedidos registrados'),
+        semInfo.length?quantidade(semInfo.length,'sem informação de trânsito','sem informação de trânsito'):null].filter(Boolean).join(' · ')),
+      el('div',{class:'botoes'},atalho('casa/encomendas','Ver entregas','bt')))
+    : el('p',{class:'suave'},'Nenhum pedido registrado ainda.');
+  const listaPedidos=registros.length?lista(registros.slice(0,6).map((x)=>el('article',{class:'item'},
+    el('div',{class:'linha'},el('strong',{},(c.capacidade.find((l)=>l.id===x.loja)?.nome||nomeLoja(x.loja))+(x.numero?' · nº '+x.numero:'')),
+      etiqueta(x.situacao==='anotado'&&!x.leituraLoja?'Situação desconhecida':textoSimples(String(x.situacao||'').replaceAll('_',' ')),x.situacao==='anotado'&&!x.leituraLoja?'neutro':'info')),
+    el('p',{class:'suave'},[x.em?'pedido em '+diaMesDe(x.em):null,x.leituraLoja?.em?'última leitura da loja '+quandoLeitura(x.leituraLoja.em):'sem leitura da loja',x.entregaPrevista?'prazo '+diaMes(x.entregaPrevista):'prazo não informado'].filter(Boolean).join(' · ')),
+    atalho('casa/carrinho/'+x.pedido,'Ver pedido')))):null;
+  return dobra('p3-pos-compra','Entregas e reposição',resumoPedidos,listaPedidos,
     el('button',{type:'button',disabled:r?.carregando||null,onclick:()=>consultarP3('pos')},'Atualizar acompanhamento'),
+    r?.atualizadoEm?el('p',{class:'suave'},'Última atualização: '+quandoLeitura(r.atualizadoEm)):null,
     r?.carregando?vazio('Consultando…'):null,r?.erro?vazio(r.erro):null,
     r?.entregas?lista(r.entregas.map(i=>el('article',{class:'item'},el('strong',{},c.capacidade.find(l=>l.id===i.loja)?.nome||i.loja),
       vazio([i.situacao.replaceAll('_',' '),i.envio,i.prazo?'Prazo '+i.prazo:null,i.rastreio?'Rastreio '+i.rastreio:null].filter(Boolean).join(' · ')),
@@ -2652,7 +2667,9 @@ function abaCarrinho(id) {
   const nome = campo('carrinho-nome', 'input', { maxlength: 120, placeholder: 'Nome do produto' });
   const qtd = campo('carrinho-qtd', 'input', { type: 'number', min: 1, max: 99, step: 1, required: true });
   if (!rascunhos.has('carrinho-qtd')) qtd.value = '1';
-  const adicionar = botao('Adicionar item', () => qtd.reportValidity() ? { acao: 'adicionar', revisao: c.revisao, nome: nome.value, qtd: qtd.value } : null,
+  const un = campo('carrinho-un', 'select', { 'aria-label': 'Unidade escolhida' });
+  un.append(...[['', 'Unidade do cadastro (se houver)'], ['un', 'Unidade'], ['pacote', 'Pacote'], ['kg', 'Quilo'], ['g', 'Grama'], ['l', 'Litro'], ['ml', 'Mililitro']].map(([k, r]) => el('option', { value: k }, r)));
+  const adicionar = botao('Adicionar item', () => qtd.reportValidity() ? { acao: 'adicionar', revisao: c.revisao, nome: nome.value, qtd: qtd.value, ...(un.value ? { un: un.value } : {}) } : null,
     { chave: 'carrinho-adicionar', rota: '/api/compras', classe: 'on', aoDar: () => limparCampos(nome, qtd) });
   const itens = c.itens.map((i) => {
     const chave = 'carrinho-qtd-' + i.id;
@@ -2660,9 +2677,12 @@ function abaCarrinho(id) {
     if (!rascunhos.has(chave)) numero.value = i.qtd;
     return el('article', { class: 'item' }, el('div', { class: 'linha' },
       el('strong', { class: 'nome' }, i.nome), el('strong', {}, i.previsto === null ? 'Preço a definir' : reais(i.previsto / 100))),
-      el('p', { class: 'suave' }, 'Quantidade a comprar: ' + i.qtd + ' · ' + (i.oferta
-        ? 'pacote ' + reais(i.oferta.preco / 100) + ' · total parcial ' + reais(i.previsto / 100)
-        : 'preço do pacote a definir (não entra no subtotal)')),
+      el('p', { class: 'suave' }, ['Quantidade a comprar: ' + i.qtd + ' × ' + i.nome + ' (' + (i.un || 'unidade') + ')',
+        i.qtdPacote != null ? 'pacote do cadastro: ' + i.qtdPacote + ' ' + (i.unPacote || 'un') : null,
+        i.conteudoTotal != null ? 'conteúdo total: ' + i.conteudoTotal + ' ' + (i.unPacote || 'un') : null].filter(Boolean).join(' · ')),
+      el('p', { class: 'suave' }, i.oferta
+        ? 'Preço do pacote ' + reais(i.oferta.preco / 100) + ' · total parcial ' + reais(i.previsto / 100)
+        : 'Preço do pacote a definir (não entra no subtotal)'),
       i.ofertaIncompativel ? el('p', { class: 'suave erro' }, 'Anúncio incompatível com o item (' + i.ofertaIncompativel + '); o preço fica fora do subtotal.') : null,
       i.oferta ? el('p', { class: 'suave' }, [loja.get(i.oferta.loja) || nomeLoja(i.oferta.loja), i.oferta.nome !== i.nome ? 'anúncio: ' + i.oferta.nome : null,
         i.oferta.similar ? 'Anúncio similar' : null, i.oferta.kit ? 'é kit, confira a quantidade' : null,
@@ -2698,14 +2718,16 @@ function abaCarrinho(id) {
       erro ? el('div', { class: 'cartao' }, vazio('Exibindo a última leitura do carrinho.'), consultarNovamente) : null,
       el('div', { class: 'resumo-areas' },
         el('div', { class: 'cartao' }, el('strong', {}, 'Subtotal conhecido'),
-          el('p', { class: 'g' }, !c.itens.length ? reais(0) : c.itens.length > c.semPreco ? reais(c.subtotal / 100) : 'A definir'),
-          el('p', { class: 'suave' }, [c.semPreco ? quantidade(c.semPreco, 'item sem preço', 'itens sem preço') : '', c.desatualizados ? quantidade(c.desatualizados, 'preço a conferir', 'preços a conferir') : '',
-            c.total === null ? 'Total com frete, taxas e descontos a confirmar' : 'Total com os valores informados: ' + reais(c.total / 100),
-            'O total final é o exibido no app da loja.'].filter(Boolean).join(' · '))),
+          el('p', { class: 'g' }, !c.itens.length ? 'Sem itens planejados' : c.itens.length > c.semPreco ? reais(c.subtotal / 100) : 'A definir'),
+          el('p', { class: 'suave' }, !c.itens.length
+            ? 'Nenhum item planejado: não há custo de reposição enquanto o carrinho estiver vazio.'
+            : [c.semPreco ? quantidade(c.semPreco, 'item sem preço', 'itens sem preço') : '', c.desatualizados ? quantidade(c.desatualizados, 'preço a conferir', 'preços a conferir') : '',
+              c.total === null ? 'Total com frete, taxas e descontos a confirmar' : 'Total com os valores informados: ' + reais(c.total / 100),
+              'O total final é o exibido no app da loja.'].filter(Boolean).join(' · '))),
         ),
       el('div', { class: 'botoes' }, fazer('Importar lista de reposição', 'importar'), atalho('casa/lista', 'Abrir reposição')),
       el('p', { class: 'suave' }, 'Importar a reposição de novo não duplica itens; o que já está a caminho fica de fora.'),
-      dobra('carrinho-novo', 'Adicionar item', el('div', { class: 'campos' }, el('label', {}, 'Produto', nome), el('label', {}, 'Quantidade', qtd)), adicionar),
+      dobra('carrinho-novo', 'Adicionar item', el('div', { class: 'campos' }, el('label', {}, 'Produto (se for do cadastro, a embalagem acompanha)', nome), el('label', {}, 'Quantidade', qtd), el('label', {}, 'Unidade', un)), adicionar),
       itens.length ? lista(itens) : vazio('Nenhum item no carrinho de planejamento. Importe a lista de reposição ou adicione um produto para começar.'),
       c.grupos.length ? dobra('carrinho-subtotais', 'Valores por marketplace',
         lista(c.grupos.map((g) => valoresPorLoja(g, loja.get(g.loja), c.revisao)))) : null),
@@ -2714,14 +2736,24 @@ function abaCarrinho(id) {
     c.siteDasLojas ? carrinhosExternos(c) : null,
     c.siteDasLojas ? painelCestasP3(c) : null,
     painelPosCompraP3(c),
-    dobra('compras-capacidades', 'O que cada loja permite',
-      el('p', { class: 'suave' }, 'O que o robô já consegue fazer em cada loja e o que ainda depende de você.'),
-      lista(c.capacidade.map((l) => el('article', { class: 'item' },
-        el('div', { class: 'linha' }, el('strong', {}, l.nome), etiqueta(textoSimples(l.estado), 'neutro')),
-        l.verificacao ? el('p', { class: 'suave' }, 'Login na loja: ' + textoSimples(String(l.verificacao.estado || '').replaceAll('_', ' ')) + (l.verificacao.verificadoEm ? ' · conferido ' + quandoLeitura(l.verificacao.verificadoEm) : '')) : null,
-        el('ul', {}, (l.matriz || []).map((m) => el('li', {}, el('strong', {}, m.nome + ': '), textoSimples(String(m.estado || '').replace(new RegExp('^\\s*' + String(m.nome).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*:\\s*', 'i'), ''))))))))),
+    (() => {
+      const lojas = c.capacidade || [];
+      const valorDe = (l, nome) => { const m = (l.matriz || []).find((x) => x.nome === nome); return m ? textoSimples(String(m.estado || '').replace(new RegExp('^\\s*' + String(nome).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*:\\s*', 'i'), '')) : ''; };
+      const etapas = [...new Set(lojas.flatMap((l) => (l.matriz || []).map((m) => m.nome)))];
+      const comuns = etapas.filter((nome) => lojas.every((l) => valorDe(l, nome) === valorDe(lojas[0], nome)));
+      const diferentes = etapas.filter((nome) => !comuns.includes(nome));
+      return dobra('compras-capacidades', 'O que cada loja permite',
+        el('p', { class: 'suave' }, 'Regras comuns a todas as lojas e diferenças reais; o que depende de você ou do app fica escrito, sem prometer automação.'),
+        lojas.some((l) => l.verificacao) ? lista(lojas.filter((l) => l.verificacao).map((l) => el('article', { class: 'item' },
+          el('strong', {}, l.nome), el('p', { class: 'suave' }, 'Login na loja: ' + textoSimples(String(l.verificacao.estado || '').replaceAll('_', ' ')) + (l.verificacao.verificadoEm ? ' · conferido ' + quandoLeitura(l.verificacao.verificadoEm) : ''))))) : null,
+        comuns.length ? el('p', { class: 'suave' }, 'Comum a todas: ' + comuns.map((nome) => nome + ': ' + valorDe(lojas[0], nome)).join(' · ')) : null,
+        diferentes.length ? el('div', { class: 'casa-matriz-rolagem' }, el('table', { class: 'casa-matriz' },
+          el('thead', {}, el('tr', {}, el('th', {}, 'Regra'), ...lojas.map((l) => el('th', {}, l.nome)))),
+          el('tbody', {}, diferentes.map((nome) => el('tr', {}, el('th', { scope: 'row' }, nome), ...lojas.map((l) => el('td', {}, valorDe(l, nome)))))))) : null);
+    })(),
     secao('pesquisar-lojas', 'Comparar lojas',
-      el('form', { class: 'busca-form', onsubmit: (ev) => { ev.preventDefault(); buscarCompras(q.value, !c.siteDasLojas); } },
+      el('p', { class: 'suave' }, 'A mesma busca e a mesma medida para as três lojas; cada loja mostra seu estado (compatível, sem resultado, falhou ou pendente), preço, unidade, tamanho, link e data.'),
+      el('form', { class: 'busca-form', onsubmit: (ev) => { ev.preventDefault(); rascunhos.set('compras-busca', q.value); buscarCompras(q.value, !c.siteDasLojas); } },
         q, el('button', { type: 'submit', class: 'on' }, c.siteDasLojas ? 'Pesquisar acompanhados' : 'Pesquisar nos apps'),
         c.siteDasLojas ? el('button', { type: 'button', onclick: () => { if(q.reportValidity() && r?.situacao !== 'carregando') buscarCompras(q.value, true); } }, 'Pesquisar nas lojas ao vivo') : null),
       r?.situacao === 'carregando' ? el('p', { role: 'status' }, r.aoVivo ? (c.siteDasLojas ? 'Consultando as três lojas. Resultados podem ser parciais.' : 'Procurando nos apps do celular. Leva uns minutos.') : 'Consultando preços acompanhados…') : null,

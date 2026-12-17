@@ -343,7 +343,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       const cad = (extras?.listaEstoque?.() || []).find((e) => normalizar(e.nome) === normalizar(i.nome)) || { nome: i.nome };
       const motivo = oferta && typeof oferta.nome === 'string' && oferta.nome.trim() ? require('./apps-casa').motivoIncompativel(cad, oferta.nome) : null;
       const precoPacote = oferta && !motivo && Number.isFinite(oferta.preco) && oferta.preco > 0 ? oferta.preco : null;
-      const previsto = precoPacote !== null ? precoPacote * i.qtd : null;
+      const previsto = precoPacote !== null ? Math.round(precoPacote) * i.qtd : null;
       if (previsto === null) semPreco++;
       else {
         subtotal += previsto;
@@ -354,7 +354,14 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         grupos.set(oferta.loja, g);
         if (!recente(oferta)) desatualizados++;
       }
-      return { ...i, previsto, precoPacote, quantidadePedida: i.qtd, totalParcial: previsto, ofertaIncompativel: motivo || null, atualizado: previsto !== null && recente(oferta) };
+      const est = (extras?.listaEstoque?.() || []).find((e) => normalizar(e.nome) === normalizar(i.nome)) || {};
+      const qtdPacote = i.qtdPacote ?? est.qtdPacote ?? null, unPacote = i.unPacote || est.unPacote || '';
+      const conteudoPacote = Number(qtdPacote) > 0 ? Number(qtdPacote) : null;
+      const unidade = i.un || (unPacote && unPacote !== 'un' ? unPacote : (conteudoPacote ? unPacote || 'un' : 'unidade'));
+      return { ...i, previsto, precoPacote, quantidadePedida: i.qtd, totalParcial: previsto,
+        qtdPacote, unPacote, un: unidade, conteudoPacote,
+        conteudoTotal: conteudoPacote !== null ? Math.round(conteudoPacote * i.qtd * 1000) / 1000 : null,
+        ofertaIncompativel: motivo || null, atualizado: previsto !== null && recente(oferta) };
     });
     const lojas = [...grupos.values()].map((g) => ({ ...g, total: custoTotal(g) }));
     const total = !semPreco && lojas.length && lojas.every((g) => Number.isSafeInteger(g.total)) ?
@@ -938,8 +945,11 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       if (!nome || !quantidadeValida(qtd)) return erro('Informe o produto e uma quantidade inteira entre 1 e 99.');
       if (proximo.itens.some((i) => normalizar(i.nome) === normalizar(nome) && !oferta && !i.oferta)) return erro('Produto já listado. Ajuste a quantidade no carrinho.');
       if (oferta && proximo.itens.some((i) => i.oferta?.url === oferta.url)) return erro('Oferta já listada. Ajuste a quantidade no carrinho.');
-      proximo.itens.push({ id: ++proximo.seq, nome, qtd, oferta });
-      texto = nome + ' entrou no carrinho.';
+      const est = (extras?.listaEstoque?.() || []).find((e) => normalizar(e.nome) === normalizar(nome)) || null;
+      const un = c.un && /^(?:un|pacote|kg|g|l|ml)$/i.test(String(c.un)) ? String(c.un).toLowerCase() : null;
+      proximo.itens.push({ id: ++proximo.seq, nome, qtd, oferta,
+        ...(un ? { un } : {}), ...(est?.qtdPacote != null ? { qtdPacote: est.qtdPacote, unPacote: est.unPacote || 'un' } : {}) });
+      texto = nome + ' entrou no carrinho.' + (est?.qtdPacote != null ? ' Pacote do cadastro: ' + est.qtdPacote + ' ' + (est.unPacote || 'un') + '.' : '');
     } else {
       const pos = proximo.itens.findIndex((i) => i.id === Number(c.id));
       if (pos < 0) return erro('Item indisponível.');
