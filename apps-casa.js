@@ -96,6 +96,8 @@ function tamanhoServe(item, titulo) {
   const a = medidaDoItemCadastro(item);
   if (a.base) {
     const b = M.lerMedida(titulo);
+    // Título que só diz "kit N" sem medida: fica como kit a conferir (aviso explícito), nunca como medida exata.
+    if (!b.base && b.kit) return true;
     if (b.base !== a.base) return false;
     const q = porEmbalagem(b), r = porEmbalagem(a);
     if (!(q >= r * 0.85 && q <= r * 1.15)) return false;

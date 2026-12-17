@@ -14,6 +14,11 @@ const brl = (v) => 'R$ ' + Number(v).toFixed(2).replace('.', ',');
 const maiuscula = (s) => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
 const dm = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
 const repor = (i) => ['acabou', 'acabando', 'pouco'].includes(i.estado);
+/** Falha repetida da mesma fonte vira aviso único, preservando o texto. */
+function resumirErro(e) {
+  const partes = String(e || '').split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean);
+  return [...new Set(partes)].join(' ');
+}
 
 function avaliar(r) {
   if (!r || !r.atual) return null;
@@ -41,12 +46,12 @@ function classificarCotacao(item, r) {
   const atual = r && r.atual;
   if (!atual) {
     if (r && r.semOferta) return { estado: r.motivoSemOferta === 'sem_resultado_adequado' ? 'sem_resultado' : 'sem_oferta', compativel: false, precoUsavel: false, anterior: false };
-    if (r && r.erro) return { estado: 'falha', compativel: false, precoUsavel: false, anterior: false, motivo: r.erro };
+    if (r && r.erro) return { estado: 'falha', compativel: false, precoUsavel: false, anterior: false, motivo: resumirErro(r.erro) };
     return { estado: r && r.proxima && r.proxima > 0 ? 'na_fila' : 'nao_pesquisado', compativel: false, precoUsavel: false, anterior: false };
   }
   const motivo = motivoIncompativel(item, atual.titulo);
   if (motivo) return { estado: 'incompativel', compativel: false, precoUsavel: false, anterior: false, motivo };
-  if (r.erro) return { estado: 'anterior', compativel: true, precoUsavel: true, anterior: true, motivo: r.erro };
+  if (r.erro) return { estado: 'anterior', compativel: true, precoUsavel: true, anterior: true, motivo: resumirErro(r.erro) };
   return { estado: 'compativel', compativel: true, precoUsavel: true, anterior: false };
 }
 /** Reclassifica registros persistidos contra o cadastro atual; idempotente e versionada, preserva histórico. */
@@ -60,6 +65,8 @@ function revalidarPrecos(P, listar, log = () => {}) {
       const antes = r.atual.compativel, motivoAntes = r.atual.motivoIncompativel || null;
       r.atual.compativel = !motivo;
       r.atual.validacaoVersao = VERSAO_VALIDACAO;
+      const medidaTitulo = require('./medida-preco').lerMedida(r.atual.titulo);
+      if (typeof medidaTitulo.kit === 'boolean') r.atual.kit = medidaTitulo.kit;
       if (motivo) r.atual.motivoIncompativel = motivo; else delete r.atual.motivoIncompativel;
       if (motivo && !r.revalidacaoPendente) { r.revalidacaoPendente = true; r.proxima = 0; }
       if (!motivo && r.revalidacaoPendente && !r.erro) delete r.revalidacaoPendente;
@@ -156,6 +163,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
       const frete = Number.isFinite(o.frete) ? o.frete / 100 : null;
       const tituloNovo = String(o.nome || '').slice(0, 140);
       const cad = { ...cadastroDe(Object.assign({}, r, { nome: alvo.nome }), listar), ...alvo, nome: alvo.nome };
+      // Kit sinalizado pelo app fica como aviso de kit (fora do histórico e da conta); identidade/marca/tipo continuam exigidos.
       const motivo = motivoIncompativel(cad, tituloNovo);
       if (motivo) { r.erro = 'sem anúncio compatível (' + motivo + ')'; r.semOferta = false; r.proxima = t + 22 * HORA; delete r.atual; return r; }
       delete r.revalidacaoPendente;
@@ -400,11 +408,11 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
       quando: r.atual?.em || r.tentou || 0, tentou: r.tentou || 0, kit: !!(valido && r.atual?.kit),
       estadoCotacao: st.estado, compativel: !!st.compativel, precoUsavel: !!st.precoUsavel, anterior: !!st.anterior, motivo: st.motivo || null,
       medida, unitario: unitario ? { valor: Math.round(unitario.valor * 100) / 100, rotulo: unitario.rotulo, base: unitario.base } : null,
-      situacao, dado, erro: r.erro || null,
+      situacao, dado, erro: r.erro ? resumirErro(r.erro) : null,
       tom: v?.tom || '', historico: (r.hist || []).slice(-15).reverse().map((x) => ({ dia: x.dia, preco: x.preco, titulo: x.titulo, compativel: x.compativel !== false })) };
   });
 
   return { tique, registrar, atualizarAgora, textoLista, textoLocal, previsao, planoMensal, textoPlanoMensal, painel, texto: (local) => (local ? textoLocal() : textoLista()) };
 }
 
-module.exports = { migrarCentavos1512, criarPrecosEstoque, avaliar, revalidarPrecos, classificarCotacao, VERSAO_VALIDACAO };
+module.exports = { migrarCentavos1512, criarPrecosEstoque, avaliar, revalidarPrecos, classificarCotacao, resumirErro, VERSAO_VALIDACAO };
