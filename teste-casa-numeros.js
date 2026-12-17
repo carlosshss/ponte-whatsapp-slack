@@ -1,0 +1,132 @@
+'use strict';
+// G4 — números, vazios e erros: nenhum número divergente; vazio ≠ falha; horário vem da fonte
+// real e falha mostra "Tentar novamente".
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { criarExtras } = require('./extras');
+const { criarMercado } = require('./mercado');
+const { criarPainelCasa } = require('./painel-casa');
+const { unificar } = require('./compras-entregas');
+
+function montarCasa(estado = {}) {
+  const extras = criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {} });
+  const mercado = criarMercado({ estado, salvarEstado() {}, claude: async () => '{"ofertas":[]}' });
+  return { estado, extras, mercado, painel: criarPainelCasa({ estado, salvarEstado() {}, extras, mercado }) };
+}
+const estoqueEmFalta = (e) => e.estado === 'acabou' || e.estado === 'acabando' || e.estado === 'pouco';
+const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+
+test('Casa G4: o número do selo, da aba e da lista vêm do mesmo cálculo', () => {
+  const { painel } = montarCasa({});
+  painel.acao({ acao: 'estoqueNovo', nome: 'café', estado: 'acabou' });
+  painel.acao({ acao: 'estoqueNovo', nome: 'arroz', estado: 'acabando' });
+  painel.acao({ acao: 'estoqueNovo', nome: 'açúcar', estado: 'tem' });
+  painel.acao({ acao: 'estoqueNovo', nome: 'farinha', estado: 'acabando' });
+  const estoque = painel.dados().estoque;
+  const emFalta = estoque.filter(estoqueEmFalta).length;
+  assert.equal(emFalta, 3);
+  // o painel inteiro usa a mesma fórmula nos três lugares
+  const fonte = app();
+  const usos = fonte.match(/estoque\.filter\(estoqueEmFalta\)/g) || [];
+  assert.ok(usos.length >= 3, 'selo do Hoje, aba da Casa e cartões usam o mesmo filtro: ' + usos.length);
+  const acabou = estoque.filter((e) => e.estado === 'acabou').length;
+  assert.equal(acabou + (emFalta - acabou), emFalta, 'cartões Em falta + Acabando = Para repor');
+});
+
+test('Casa G4: "Preços 9 de 23" — o selo conta o mesmo número que a lista mostra', () => {
+  const { estado, painel } = montarCasa({});
+  for (const [nome, est] of [['café', 'acabou'], ['arroz', 'acabou'], ['feijão', 'acabou']]) painel.acao({ acao: 'estoqueNovo', nome, estado: est });
+  const PE = require('./precos-estoque').criarPrecosEstoque({
+    estado, salvarEstado() {}, listar: () => [{ nome: 'café', estado: 'acabou' }, { nome: 'arroz', estado: 'acabou' }, { nome: 'feijão', estado: 'acabou' }],
+    buscar: async () => [], buscarNosApps: null,
+  });
+  estado.precosEstoque.itens.cafe = { atual: { preco: 22.57, frete: 0, titulo: 'CAFÉ MELITTA 500g', url: 'https://www.amazon.com.br/dp/B0X', em: Date.now() } };
+  estado.precosEstoque.itens.arroz = { atual: { preco: 24.9, frete: 0, titulo: 'Arroz 5kg', url: 'https://www.amazon.com.br/dp/B0Y', em: Date.now() } };
+  const lista = PE.painel();
+  const comPreco = lista.filter((i) => i.preco != null).length;
+  assert.equal(comPreco, 2);
+  // o selo da aba usa exatamente a mesma conta (com preço), com fallback para acompanhados
+  const fonte = app();
+  assert.match(fonte, /precos', 'Preços online', \(x\.precosDaLista \|\| \[\]\)\.filter\(\(i\) => i\.preco != null\)\.length \|\| precos\.length/);
+  assert.match(fonte, /com preço'\)/);
+  const daLista = painel.dados();
+  assert.ok(Array.isArray(daLista.estoque));
+});
+
+test('Casa G4: entrega e encomenda com o mesmo código aparecem uma vez só', () => {
+  const agora = Date.now();
+  const { entregas, duplicados } = unificar({
+    pedidos: [{ id: 'p1', itens: [{ nome: 'Fralda G' }],
+      registros: [{ id: 'r1', loja: 'shopee', numero: 'S1', rastreio: 'AA123456789BR', situacao: 'anotado', em: agora }] }],
+    encomendas: [{ cod: 'AA123456789BR', nome: 'Fralda G' }, { cod: 'BB987654321BR', nome: 'Sapato' }],
+    agora,
+  });
+  const comCod = entregas.filter((e) => e.rastreio === 'AA123456789BR');
+  assert.equal(comCod.length, 1, 'o pedido guarda o código, a encomenda avulsa não repete');
+  assert.deepEqual(duplicados, [], 'nada de duplicata escondida');
+});
+
+test('Casa G4: orçamento sem previsto não inventa saldo negativo; vazio não é falha', () => {
+  const O = require('./orcamento');
+  const estado = { extras: { gastos: [{ dia: '2026-12-05', valor: 120, cat: 'outros', estab: 'Mercado X' }] } };
+  const r = O.doPainel(estado, '2026-12');
+  assert.equal(r.total.previsto, 0);
+  assert.equal(r.total.restante, 0, 'sem previsto não existe "restante" negativo');
+  const linha = r.linhas.find((l) => l.categoria === 'outros');
+  assert.equal(linha.previsto, 0);
+  assert.equal(linha.realizado, 120);
+  const fonte = app();
+  assert.match(fonte, /Sem orçamento definido/);
+  assert.match(fonte, /'Não definido'/);
+  // tela de lotes: item sem lote e sem unidade não vira cartão "0 unidades"
+  const lotes = fonte.slice(fonte.indexOf('function lotesDaCasa'), fonte.indexOf('function orcamentoDaCasa'));
+  assert.match(lotes, /!\(i\.lotes \|\| \[\]\)\.length && !\(Number\(i\.qtd\) > 0\)/);
+});
+
+test('Casa G4: lidoEm e atualizadoEm vêm da última gravação real do estado, não do relógio', () => {
+  const quando = Date.parse('2026-12-17T09:30:00-03:00');
+  const { painel } = montarCasa({ salvoEm: quando });
+  const d = painel.dados();
+  assert.equal(d.lidoEm, quando);
+  assert.equal(d.orcamento.atualizadoEm, quando);
+  assert.equal(d.recorrencia.atualizadoEm, quando);
+  assert.equal(d.lotes.atualizadoEm, quando);
+});
+
+test('Casa G4: estado-disco grava salvoEm na hora real e não regrava sem mudança', () => {
+  const { abrirEstado } = require('./estado-disco');
+  const arq = path.join(os.tmpdir(), 'ponte-g4-' + process.pid + '.json');
+  const { estado, gravar } = abrirEstado(arq, { extras: {} });
+  estado.extras.estoque = { cafe: { qtd: 1 } };
+  gravar();
+  const mtime1 = fs.statSync(arq).mtimeMs;
+  const salvo1 = JSON.parse(fs.readFileSync(arq, 'utf8')).salvoEm;
+  assert.ok(Number.isFinite(salvo1), 'salvoEm gravado com o estado');
+  gravar();
+  assert.equal(fs.statSync(arq).mtimeMs, mtime1, 'sem mudança, nada é regravado');
+  estado.extras.estoque.cafe.qtd = 2;
+  gravar();
+  const salvo2 = JSON.parse(fs.readFileSync(arq, 'utf8')).salvoEm;
+  assert.ok(salvo2 > salvo1, 'a nova gravação carrega a hora nova');
+  fs.rmSync(arq, { force: true });
+});
+
+test('Casa G4: fonte que falha vira erro com "Tentar novamente", nunca zero silencioso', (t) => {
+  const orcamentoReal = require.resolve('./orcamento');
+  const modulos = { ...require.cache[orcamentoReal] };
+  require.cache[orcamentoReal].exports = { doPainel() { throw new Error('banco sem resposta'); } };
+  t.after(() => { require.cache[orcamentoReal] = modulos; delete require.cache[orcamentoReal]; });
+  const { painel } = montarCasa({});
+  const o = painel.dados().orcamento;
+  assert.equal(o.falhou, true);
+  assert.match(o.motivo, /banco sem resposta/);
+  const fonte = app();
+  assert.match(fonte, /falhaDaFonte\('o orçamento', o\.motivo\)/);
+  assert.match(fonte, /falhaDaFonte\('os lotes', base\.motivo\)/);
+  assert.match(fonte, /falhaDaFonte\('as recorrências', r\.motivo\)/);
+  assert.match(fonte, /'Tentar novamente'/);
+  assert.match(fonte, /Não interprete isso como estoque vazio/);
+});

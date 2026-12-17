@@ -1041,10 +1041,15 @@ const fonteSimples = (fonte) => [...new Set((Array.isArray(fonte) ? fonte : Stri
   .map((f) => FONTE_SIMPLES[String(f).trim()] || String(f).trim().replace(/\.js$/, '')))].join(' e ');
 const fonteLeitura = (fonte, em) => el('p', { class: 'suave', role: 'status' },
   'Fonte: ' + fonteSimples(fonte) + (em ? ' · leitura ' + quandoLeitura(em) : ' · sem horário da leitura'));
+/** Fonte que falhou: erro claro e um botão para tentar de novo (nunca um zero silencioso). */
+const falhaDaFonte = (secao, motivo) => el('div', { class: 'cartao aviso', role: 'alert' },
+  el('p', {}, 'Não consegui montar ' + secao + (motivo ? ': ' + motivo : '') + '. Nada foi apagado.'),
+  el('div', { class: 'botoes' }, el('button', { type: 'button', class: 'bt on', onclick: () => carregar() }, 'Tentar novamente')));
 const rotuloLote = (estado) => ({ vencido: ['Vencido', 'atencao'], perto: ['Vence em breve', 'atencao'], ok: ['Em dia', 'bom'], sem_validade: ['Sem validade', 'neutro'], desconhecida: ['Validade desconhecida', 'neutro'] })[estado] || ['Sem informação', 'neutro'];
 
 function lotesDaCasa(d) {
   const x = d.dia || {}, base = x.lotes || { itens: [] };
+  if (base.falhou) return secao('lotes', 'Lotes e validade', falhaDaFonte('os lotes', base.motivo));
   const linhas = [];
   for (const i of base.itens || []) {
     // Item sem lote e sem nenhuma unidade não tem validade a acompanhar: não vira cartão "0 unidades".
@@ -1080,6 +1085,7 @@ function lotesDaCasa(d) {
 
 function orcamentoDaCasa(d) {
   const x = d.dia || {}, o = x.orcamento || null;
+  if (o && o.falhou) return secao('orcamento', 'Orçamento da casa', falhaDaFonte('o orçamento', o.motivo));
   const mes = campoCasa('orc-mes', { type: 'month' });
   const cat = campo('orc-cat', 'select', {});
   for (const [k, n] of [['alimentacao', 'Alimentação'], ['higiene', 'Higiene'], ['limpeza', 'Limpeza'], ['pet', 'Pet'], ['manutencao', 'Manutenção'], ['utilidades', 'Utilidades'], ['outros', 'Outros']]) cat.append(el('option', { value: k }, n));
@@ -1143,6 +1149,7 @@ function economiaDaCasa(d) {
 
 function recorrenciaDaCasa(d) {
   const x = d.dia || {}, r = x.recorrencia || { configuradas: [], sugestoes: [] };
+  if (r.falhou) return secao('recorrencia', 'Compras recorrentes', falhaDaFonte('as recorrências', r.motivo));
   const nome = campoCasa('rec-nome', { type: 'text', maxlength: 60 });
   const qtd = campoCasa('rec-qtd', { type: 'number', min: '1', step: '1' });
   const dias = campoCasa('rec-dias', { type: 'number', min: '1', step: '1' });
@@ -1424,11 +1431,12 @@ function abaCasa(d, parte, id) {
     if (pagina === 'links') return [...o, sub, linksParaComprar(x.linksCompra || [])];
     return [...o, sub, abaCarrinho(id), encomendas(), comprasRegistradas(d.maisCompra || [])];
   }
-  if (!d.dia) return [...o,vazio('Os dados domésticos não estão disponíveis nesta leitura. Não interprete isso como estoque vazio ou ausência de contas.')];
+  if (!d.dia) return [...o, vazio('Os dados domésticos não estão disponíveis nesta leitura. Não interprete isso como estoque vazio ou ausência de contas.'),
+    el('div', { class: 'botoes' }, el('button', { type: 'button', class: 'bt on', onclick: () => carregar() }, 'Tentar novamente'))];
   if (grupo === 'ofertas') {
     // Preços online é uma aba dentro de Ofertas (pedido do dono): uma tela por vez, sem repetir a outra embaixo.
     // O marcador conta os produtos da lista de compras (o "de N" de "Preços da lista de compras"); sem eles, os acompanhados.
-    const sub = subsecoes('casa', pagina, [['ofertas', 'Ofertas locais', (local.ofertas || []).length], ['precos', 'Preços online', (x.precosDaLista || []).length || precos.length]]);
+    const sub = subsecoes('casa', pagina, [['ofertas', 'Ofertas locais', (local.ofertas || []).length], ['precos', 'Preços online', (x.precosDaLista || []).filter((i) => i.preco != null).length || precos.length]]);
     sub.classList.add('casa-subnav'); sub.setAttribute('aria-label', 'Dentro de Ofertas');
     return [...o, sub, sugestoesDeNomes(x.sugestoesNomes), quadroAppsLojas(x.appsLojas), pagina === 'precos' ? precosDaCasa(estoque, precos, null, x.precosDaLista || []) : ofertasDaCasa(local, avisosDeCasa(d))];
   }

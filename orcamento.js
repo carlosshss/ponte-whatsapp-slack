@@ -53,7 +53,9 @@ function resumo(X, mes, { gastos = [], comprometidos = [] } = {}) {
   }
   const linhas = [...new Set([...Object.keys(previstos), ...porCat.keys()])].map((cat) => {
     const linha = porCat.get(cat) || { categoria: cat, comprometido: 0, realizado: 0 };
-    return { ...linha, previsto: previstos[cat] || 0, comprometido: moeda(linha.comprometido), realizado: moeda(linha.realizado), restante: moeda((previstos[cat] || 0) - linha.comprometido - linha.realizado) };
+    return { ...linha, previsto: previstos[cat] || 0, comprometido: moeda(linha.comprometido), realizado: moeda(linha.realizado),
+      // sem previsto não existe "restante" (nem negativo): a tela mostra só o que foi gasto
+      restante: previstos[cat] ? moeda((previstos[cat] || 0) - linha.comprometido - linha.realizado) : 0 };
   }).sort((a, b) => a.categoria.localeCompare(b.categoria, 'pt-BR'));
   return { mes, linhas, total: {
     previsto: moeda(linhas.reduce((s, l) => s + l.previsto, 0)), comprometido: moeda(linhas.reduce((s, l) => s + l.comprometido, 0)),

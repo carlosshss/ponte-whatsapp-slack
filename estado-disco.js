@@ -46,14 +46,17 @@ function abrirEstado(arquivo, padrao) {
       catch (e) { if (e.code !== 'ENOENT') throw e; }
       if (existente !== ultimo) throw Object.assign(new Error('Estado alterado fora da ponte. Gravação bloqueada.'), { code: 'ESTADO_ALTERADO' });
       if (atual === ultimo) return;
+      // Só grava quando algo mudou; o painel mostra o horário real da fonte (esta gravação).
+      estado.salvoEm = Date.now();
+      const comHora = JSON.stringify({ ...estado, versaoEsquema: VERSAO });
       if (ultimo !== undefined) gravarAtomico(anterior, ultimo);
-      try { gravarAtomico(arquivo, atual); }
+      try { gravarAtomico(arquivo, comHora); }
       catch (e) {
         // A troca do arquivo ocorreu, mas a durabilidade da última versão ainda não está confirmada.
         if (e.instalado) { gravacaoIncerta = true; e.code = 'ESTADO_INCERTO'; }
         throw e;
       }
-      ultimo = atual;
+      ultimo = comHora;
       falha = null;
     } catch (e) {
       const rotulos = {

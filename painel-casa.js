@@ -39,13 +39,16 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
   }
 
   // R28: dados das telas novas (orçamento, lotes e recorrência), sempre com fonte e horário.
+  // O horário é o da fonte real: a última gravação do estado (estado.salvoEm, posto pelo
+  // estado-disco). Sem gravação registrada (testes/estados antigos), cai no relógio atual.
+  const lidoEm = () => estado.salvoEm || Date.now();
   const orcamentoDoMes = () => {
     try {
       const O = require('./orcamento');
       const mes = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 7);
       const r = O.doPainel(estado, mes);
-      return { ...r, previstosPorMes: estado.extras?.orcamentos || {}, fonte: 'Gastos registrados e pedidos em aberto', atualizadoEm: Date.now() };
-    } catch { return null; }
+      return { ...r, previstosPorMes: estado.extras?.orcamentos || {}, fonte: 'Gastos registrados e pedidos em aberto', atualizadoEm: lidoEm() };
+    } catch (e) { return { falhou: true, motivo: String(e.message).slice(0, 120) }; }
   };
   const recorrenciaDaCasaDados = () => {
     try {
@@ -54,9 +57,9 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       const nomeDe = (item) => { const e = (extras && extras.listaEstoque ? extras.listaEstoque() : []).find((i) => chaveProduto(i.nome) === chaveProduto(item)); return e ? e.nome : item; };
       return {
         configuradas: Object.entries(X.estoque || {}).filter(([, e]) => e && e.recorrencia).map(([item, e]) => ({ item, nome: nomeDe(item), ...e.recorrencia })),
-        sugestoes: R.sugestoes(X, Date.now()), fonte: 'recorrencias.js', atualizadoEm: Date.now(),
+        sugestoes: R.sugestoes(X, Date.now()), fonte: 'recorrencias.js', atualizadoEm: lidoEm(),
       };
-    } catch { return null; }
+    } catch (e) { return { falhou: true, motivo: String(e.message).slice(0, 120) }; }
   };
   const lotesDaCasaDados = () => {
     try {
@@ -68,9 +71,9 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
           const s = chave ? L.saldos(X, chave) : null;
           return { nome: i.nome, chave, qtd: i.qtd ?? null, validade: i.validade ?? null, lotes: s ? s.lotes : [], fisico: s ? s.fisico : null, vencido: s ? s.vencido : null, apto: s ? s.apto : null };
         }),
-        fonte: 'lotes.js + estoque', atualizadoEm: Date.now(),
+        fonte: 'lotes.js + estoque', atualizadoEm: lidoEm(),
       };
-    } catch { return null; }
+    } catch (e) { return { falhou: true, motivo: String(e.message).slice(0, 120) }; }
   };
   function dados(opcoes = {}) {
     const estoque = extras ? extras.listaEstoque() : [];
@@ -86,7 +89,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       monitoramento: (estado.casaMonitoramentos && estado.casaMonitoramentos.itens) || [],
       filaCasa: (estado.automacaoCasa?.eventos || []).filter((e) => !e.entregue).length,
       eventosCasa: (estado.automacaoCasa?.eventos || []).filter((e) => !e.entregue).slice(-20).reverse(),
-      lidoEm: Date.now(),
+      lidoEm: lidoEm(),
       economia: require('./compras-economia').resumoDaCasa(estado, Date.now()),
       contas: contas ? contas.doPainel(undefined, { trs: opcoes.trs }) : null, contasCasa: busca ? busca.painel() : null, livre: contas && contas.livre ? contas.livre() : null, projecao: contas && contas.projecao ? contas.projecao() : null,
       problemasApps: appsCasa()?.problemas() || [],
