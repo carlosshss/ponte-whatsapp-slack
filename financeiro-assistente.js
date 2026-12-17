@@ -54,7 +54,8 @@ function estadosDasFaturas(cartoes, hoje) {
         conferencia: c.conferencia && !c.conferencia.bate ? { totalDoBanco: c.conferencia.faturaAberta, comprasListadas: c.conferencia.somaCompras, diferenca: c.conferencia.diferenca, nota: 'o total da fatura é o do banco; as compras listadas são só parte do detalhe. Não some as duas coisas e não trate a diferença como gasto a mais nem como fraude' } : undefined });
     }
     for (const p of parcelasDoCiclo.filter((x) => x.faltam > 1)) {
-      out.push({ cartao: c.nome, estado: 'futura', valor: p.valor, descricao: p.nome, parcela: `${p.numero + 1}/${p.total} em diante`, restante: reais(centavos(p.resta) - centavos(p.valor)), termina: p.fim || null, contaNoCompromisso: false });
+      out.push({ cartao: c.nome, estado: 'futura', valor: p.valor, descricao: p.nome, parcela: `${p.numero + 1}/${p.total} em diante`, restante: reais(centavos(p.resta) - centavos(p.valor)),
+        restantesTotal: p.faltam, parcelasDepois: Math.max(0, p.faltam - 1), proximaParcela: p.valor, totalContratualRestante: p.resta, termina: p.fim || null, contaNoCompromisso: false });
     }
   }
   return out;

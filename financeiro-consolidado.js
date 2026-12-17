@@ -78,7 +78,7 @@ function doBanco(trs, { meus = [], nossos = [] } = {}) {
       data: dia(t.date), centavos: base === null ? null : (entra ? base : -base),
       descricao: encurtar(t.description).slice(0, 120), conta: encurtar(t.conta || t.accountName).slice(0, 40), contaId: t.accountId || null,
       categoria: categoriaPt(t.category).slice(0, 40), classe: classe || (entra ? 'entrada' : 'saida'), natureza,
-      parcela: Number(m.totalInstallments) > 1 ? { n: Number(m.installmentNumber) || null, de: Number(m.totalInstallments) } : null,
+      parcela: Number(m.totalInstallments) > 1 ? { n: Number(m.installmentNumber) || null, de: Number(m.totalInstallments), compra: dia(m.purchaseDate) || null } : null,
       fora, procedencia: base === null ? 'desconhecido' : 'real',
     };
   });
@@ -263,23 +263,32 @@ function paginar(lancs, { ordem = 'data-desc', pagina = 1, por = 50 } = {}) {
  * Cada compra aparece uma vez (a parcela de maior número lançada manda); não repete parcela que já foi lançada.
  */
 function parcelasFuturas(lancs, { ate = null, hoje = new Date().toISOString().slice(0, 10) } = {}) {
-  const porCompra = new Map();
+  const grupos = new Map();
   for (const x of lancs) {
     if (!x.parcela || x.parcela.n == null || x.centavos === null || x.fora) continue;
-    const chave = [x.conta, norm(x.descricao).replace(/\s*\d+\s*\/\s*\d+\s*$/, ''), x.parcela.de, Math.abs(x.centavos)].join('|');
-    const atual = porCompra.get(chave);
-    if (!atual || x.parcela.n > atual.parcela.n) porCompra.set(chave, x);
+    const chave = [x.conta, norm(x.descricao).replace(/\s*\d+\s*\/\s*\d+\s*$/, ''), x.parcela.compra || '', x.parcela.de, Math.abs(x.centavos)].join('|');
+    const g = grupos.get(chave) || { itens: [], porN: new Map() };
+    g.itens.push(x);
+    const n = x.parcela.n, lista = g.porN.get(n) || [];
+    lista.push(x); g.porN.set(n, lista);
+    grupos.set(chave, g);
   }
   const saida = [];
-  for (const x of porCompra.values()) {
+  for (const g of grupos.values()) {
+    const x = g.itens.reduce((a, b) => (b.parcela.n > a.parcela.n ? b : a));
+    // duas compras legítimas e idênticas no mesmo dia/cartão aparecem repetidas por ID, não somem por aparência
+    const vezes = Math.max(1, ...[...g.porN.values()].map((l) => l.length));
     const [a, m, d] = x.data.split('-').map(Number);
     if (!a || !m) continue;
     for (let k = 1; x.parcela.n + k <= x.parcela.de; k++) {
       const alvo = new Date(Date.UTC(a, m - 1 + k, 1)), ultimo = new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate();
       const data = `${alvo.getUTCFullYear()}-${String(alvo.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(d || 1, ultimo)).padStart(2, '0')}`;
       if (data <= hoje || (ate && data > ate)) continue;
-      saida.push({ id: `p:${x.id}:${x.parcela.n + k}`, fonte: 'projecao', origem: x.id, data, centavos: x.centavos, descricao: x.descricao, conta: x.conta,
-        categoria: x.categoria, classe: 'saida', parcela: { n: x.parcela.n + k, de: x.parcela.de }, fora: null, procedencia: 'estimado' });
+      for (let copia = 0; copia < vezes; copia++) {
+        saida.push({ id: `p:${x.id}:${x.parcela.n + k}${vezes > 1 ? ':' + (copia + 1) : ''}`, fonte: 'projecao', origem: x.id, data, centavos: x.centavos, descricao: x.descricao, conta: x.conta,
+          categoria: x.categoria, classe: 'saida', parcela: { n: x.parcela.n + k, de: x.parcela.de, compra: x.parcela.compra || null }, fora: null, procedencia: 'estimado',
+          ...(vezes > 1 ? { copia: copia + 1, copias: vezes } : {}) });
+      }
     }
   }
   return saida.sort((a, b) => a.data.localeCompare(b.data) || a.id.localeCompare(b.id));

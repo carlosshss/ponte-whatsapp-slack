@@ -197,7 +197,9 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     const porSituacao = {};
     for (const x of compromissos) porSituacao[x.situacao] = (porSituacao[x.situacao] || 0) + 1;
     const hoje = new Date().toISOString().slice(0, 10);
-    const futuras = livro.parcelasFuturas(lancamentos, { hoje }).slice(0, 60);
+    const futurasTodas = livro.parcelasFuturas(lancamentos, { hoje });
+    const futuras = futurasTodas.slice(0, 60);
+    if (futurasTodas.length > Math.min(20, futuras.length)) avisos.push({ tipo: 'parcelas-futuras-truncadas', total: futurasTodas.length, exibidas: Math.min(20, futuras.length), centavos: futurasTodas.reduce((a, x) => a + x.centavos, 0), nota: 'há mais parcelas futuras do que as exibidas; o total continua somando todas' });
     return {
       geradoEm: Date.now(), moeda: 'BRL', unidade: 'centavos',
       carregando: !!(financas && financas.pluggyOk && financas.pluggyOk()) && !c && !cacheBanco.motivo,
@@ -212,7 +214,11 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
         parcial: resumo.parcial, semValor: resumo.semValor.length, procedencia: resumo.procedencia,
       },
       avisos: avisos.slice(0, 20), conciliacao: porSituacao,
-      parcelasFuturas: { procedencia: 'estimado', total: futuras.length, centavos: futuras.reduce((a, x) => a + x.centavos, 0), itens: futuras.slice(0, 20) },
+      parcelasFuturas: {
+        procedencia: 'estimado', total: futurasTodas.length, exibidas: futuras.length,
+        truncado: futurasTodas.length > futuras.length, itensTotal: futuras.length, itensExibidos: Math.min(20, futuras.length),
+        centavos: futurasTodas.reduce((a, x) => a + x.centavos, 0), itens: futuras.slice(0, 20),
+      },
       filtros: { indicador: so ? String(p.indicador) : '' },
       ...lista,
     };

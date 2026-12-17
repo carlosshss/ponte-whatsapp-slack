@@ -152,7 +152,13 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje }) {
       ? c.data <= fechou && Math.abs(c.valor - resta) < 0.05 && faltam < g.total                          // pagou o que faltava antes da hora
       : c.valor >= resta - 1 && semAcento(c.desc).replace(/[^a-z0-9]/g, '').startsWith(g.loja.replace(/[^a-z0-9]/g, '').slice(0, 10)))); // compra cancelada
     if (voltou) continue;
-    parcelas.push({ nome: nomeLoja(g.desc), valor, numero: cobradas + 1, total: g.total, faltam, resta, compra: g.compra, fim: vence ? somaMeses(vence, faltam - 1).slice(0, 7) : null, cartao: nome });
+    parcelas.push({
+      nome: nomeLoja(g.desc), valor, numero: cobradas + 1, total: g.total, faltam, resta,
+      futuras: cent(resta - valor), parcelasRestantes: faltam, parcelasDepois: Math.max(0, faltam - 1), pagas: Math.max(0, cobradas),
+      nestaFatura: true, status: 'nesta_fatura', dataCompra: g.compra,
+      vencimento: vence || null, fechamento: null, compra: g.compra,
+      fim: vence ? somaMeses(vence, faltam - 1).slice(0, 7) : null, cartao: nome,
+    });
   }
   parcelas.sort((a, b) => b.valor - a.valor);
 
@@ -220,7 +226,7 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje }) {
     ciclos: {
       aberta: { valor: aVista, fecha: fecha || null, vence: vence || null, itens: lista.length, ajuste },
       fechada: fechada ? { valor: fechada.falta, total: fechada.total, pago: fechada.pago, fecha: fechada.fecha, vence: fechada.vence } : null,
-      parcelas: { valor: somaParcelas, quantidade: parcelas.length, fim },
+      parcelas: { valor: somaParcelas, quantidade: parcelas.length, fim, futuras: cent(parcelas.reduce((s, p) => s + (p.futuras || 0), 0)) },
     },
     // de onde veio o valor da fatura aberta e quanto o banco ainda não detalhou
     conferencia: {

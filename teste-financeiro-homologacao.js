@@ -376,3 +376,49 @@ test('FIN07: gastos normalizam categoria, filtram, paginam e distinguem bruto/es
   assert.match(apre, /Voltar aos gastos/);
   assert.match(apre, /gastos-pendencias/);
 });
+
+test('FIN08: parcelamento 10x na 5/10 mostra 6 restantes, 5 futuras e total restante 600', () => {
+  const faturaPaga = fat('2026-12-10', '2026-11-30', 0, [{ amount: 0 }]);
+  const trs = [];
+  for (let n = 1; n <= 4; n++) trs.push(p('2026-0' + ((n + 7) % 12 + 1) + '-05', 100, 'LOJA', n, 10, '2026-08-05'));
+  trs.push(p('2026-12-05', 100, 'LOJA', 5, 10, '2026-08-05'));
+  const c = montarCartao({ nome: 'Caixa', conta: { balance: 600 }, faturas: [faturaPaga], trs, hoje: '2026-12-12' });
+  const parc = c.parcelas.find((x) => x.nome.startsWith('Loja'));
+  assert.ok(parc);
+  assert.equal(parc.faltam, 6, '5..10 = 6 parcelas restantes incluindo a atual');
+  assert.equal(parc.numero, 5);
+  assert.equal(parc.resta, 600);
+  assert.equal(parc.futuras, 500);
+  assert.equal(parc.parcelasDepois, 5);
+  assert.equal(parc.valor, 100);
+  assert.equal(c.ciclos.parcelas.futuras, 500);
+});
+
+test('FIN08: duas compras idênticas legítimas geram duas séries de parcelas futuras', () => {
+  const fin = require('./financeiro-consolidado');
+  const mk = (id, n) => ({ id, date: '2026-12-10T12:00:00Z', description: 'Notebook', amount: 100, type: 'DEBIT', contaTipo: 'CREDIT', conta: 'Cartão', accountId: 'K', creditCardMetadata: { installmentNumber: n, totalInstallments: 3, purchaseDate: '2026-12-01T12:00:00Z' } });
+  // duas compras idênticas: cada uma tem parcelas 1/3 lançadas com IDs distintos
+  const { lancamentos } = fin.consolidar({ trs: [mk('a1', 1), mk('b1', 1), mk('a2', 2), mk('b2', 2)] });
+  const fut = fin.parcelasFuturas(lancamentos, { hoje: '2026-12-01' });
+  assert.equal(fut.length, 2, 'uma futura 3/3 para cada compra');
+  assert.equal(fut.reduce((s, x) => s + x.centavos, 0), -20000);
+  assert.equal(new Set(fut.map((x) => x.id)).size, 2);
+});
+
+test('FIN08: assistente e próximas parcelas usam o mesmo contrato e mostram truncamento quando houver', () => {
+  const FA = require('./financeiro-assistente');
+  const pasta = '2026-12-10';
+  const faturaPaga = fat('2026-12-10', '2026-11-30', 0, [{ amount: 0 }]);
+  const trs = [];
+  for (let n = 1; n <= 4; n++) trs.push(p('2026-0' + ((n + 7) % 12 + 1) + '-05', 100, 'LOJA', n, 10, '2026-08-05'));
+  trs.push(p('2026-12-05', 100, 'LOJA', 5, 10, '2026-08-05'));
+  const card = montarCartao({ nome: 'Caixa', conta: { balance: 600 }, faturas: [faturaPaga], trs, hoje: pasta });
+  const estados = FA.estadosDasFaturas({ lista: [card], parcelas: card.parcelas });
+  const futura = estados.find((x) => x.estado === 'futura');
+  assert.equal(futura.restante, 500);
+  assert.equal(futura.parcelasDepois, 5);
+  assert.equal(futura.restantesTotal, 6);
+  const app = fs.readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  assert.match(app, /total estimado de todas/i);
+  assert.match(app, /lista truncada em/);
+});
