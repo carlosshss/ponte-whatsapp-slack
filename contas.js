@@ -662,32 +662,46 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
   // ---------- financiamento da casa (lido do banco pela Pluggy) ----------
   const ehPrestacaoCasa = (l) => l.tipo === 'despesa' && (norm(l.nome) === 'casa' || /(prestacao|financiamento) (da )?casa|imovel|habitacional/.test(norm(l.nome)));
 
-  /** Lê o contrato; acerta a conta "Casa" do mês do pagamento (marca paga, com o valor real) e estima as próximas pela última parcela. */
+  /** Lê TODOS os contratos; cada um preserva sua leitura. Só o contrato da casa acerta a conta "Casa" do mês. */
   async function atualizarFin() {
     if (!financiamentos) return null;
     const lista = await financiamentos();
     if (!lista.length) return null;
     C.fin = C.fin || {};
-    const f = lista[0], ant = C.fin[f.id];
-    C.fin[f.id] = { ...f, atualizadoEm: Date.now() };
-    const ult = f.pagamentos.find((p) => !p.extra) || f.pagamentos[0];
-    let acertou = '';
-    if (ult) {
-      const mes = ult.data.slice(0, 7);
-      const doMesCasa = C.lanc.find((l) => ehPrestacaoCasa(l) && l.data.slice(0, 7) === mes);
-      if (doMesCasa && doMesCasa.pago) doMesCasa.valor = ult.valor; // marcada à mão com o valor antigo
-      else if (doMesCasa) { doMesCasa.pago = true; doMesCasa.valor = ult.valor; acertou = ` A conta "${doMesCasa.nome}" de ${mes.slice(5)}/${mes.slice(0, 4)} ficou como paga.`; }
-      for (const l of C.lanc) if (ehPrestacaoCasa(l) && !l.pago && l.data.slice(0, 7) > mes) l.valor = ult.valor; // estimativa: a próxima é parecida com a última
+    const agora = Date.now(), resultados = [], usados = new Set();
+    for (const f of lista) {
+      const ant = C.fin[f.id];
+      C.fin[f.id] = { ...f, atualizadoEm: agora, ultimaLeituraEm: agora };
+      const ult = (f.pagamentos || []).find((p) => !p.extra) || (f.pagamentos || [])[0];
+      let acertou = '';
+      const contratoCasa = /casa|imovel|habitacional|financiamento/i.test(norm(f.nome || '')) || lista.length === 1;
+      if (ult && contratoCasa) {
+        const mes = ult.data.slice(0, 7);
+        const doMesCasa = C.lanc.find((l) => ehPrestacaoCasa(l) && l.data.slice(0, 7) === mes && !usados.has(l.n));
+        if (doMesCasa) {
+          usados.add(doMesCasa.n);
+          if (doMesCasa.pago) doMesCasa.valor = ult.valor; // marcada à mão com o valor antigo
+          else { doMesCasa.pago = true; doMesCasa.valor = ult.valor; acertou = ` A conta "${doMesCasa.nome}" de ${mes.slice(5)}/${mes.slice(0, 4)} ficou como paga.`; }
+        }
+        for (const l of C.lanc) if (ehPrestacaoCasa(l) && !l.pago && l.data.slice(0, 7) > mes) l.valor = ult.valor; // estimativa
+      }
+      resultados.push({ f: C.fin[f.id], ant, ult, acertou, mudou: !!ant && (ant.pagas !== f.pagas || ant.saldoDevedor !== f.saldoDevedor) });
     }
     salvarEstado();
-    return { f, novo: !ant, mudou: !!ant && (ant.pagas !== f.pagas || ant.saldoDevedor !== f.saldoDevedor), ult, acertou };
+    const r = resultados[0] || null;
+    if (!r) return null;
+    return { ...r, contratos: C.fin, novo: !r.ant, totalContratos: resultados.length, atualizados: resultados };
   }
 
   function textoFin() {
-    const f = Object.values(C.fin || {})[0];
-    if (!f) return '';
-    const ult = f.pagamentos && (f.pagamentos.find((p) => !p.extra) || f.pagamentos[0]);
-    return `🏠 ${f.nome}\nSaldo devedor: ${f.saldoDevedor == null ? 'não informado' : brl(f.saldoDevedor)}\nParcelas: ${f.pagas} pagas de ${f.total}; faltam ${f.aVencer}${f.atrasadas ? ` (⚠️ ${f.atrasadas} em atraso)` : ''}\n${ult ? `Última parcela: ${brl(ult.valor)} em ${dm(ult.data)}\n` : ''}Contrato de ${brl(f.valorContrato)}, termina em ${f.fimEm.slice(5, 7)}/${f.fimEm.slice(0, 4)}.\n(Atualizado ${new Date(f.atualizadoEm).toLocaleDateString('pt-BR')}; a ponte relê sozinha, no máximo uma vez por dia.)`;
+    const lista = Object.values(C.fin || {});
+    if (!lista.length) return '';
+    return lista.map((f) => {
+      const ult = f.pagamentos && (f.pagamentos.find((p) => !p.extra) || f.pagamentos[0]);
+      const contrato = f.contratoEm ? ` em ${f.contratoEm.split('-').reverse().join('/')}` : '';
+      const leitura = f.ultimaLeituraEm || f.atualizadoEm;
+      return `🏠 ${f.nome}\nSaldo devedor: ${f.saldoDevedor == null ? 'não informado' : brl(f.saldoDevedor)}\nParcelas: ${f.pagas} pagas de ${f.total}; faltam ${f.aVencer}${f.atrasadas ? ` (⚠️ ${f.atrasadas} em atraso)` : ''}\n${ult ? `Última parcela: ${brl(ult.valor)} em ${dm(ult.data)}\n` : ''}Contrato de ${f.valorContrato == null ? 'valor não informado' : brl(f.valorContrato)}${contrato}, termina em ${f.fimEm ? f.fimEm.slice(5, 7) + '/' + f.fimEm.slice(0, 4) : 'data não informada'}.\n(Leitura do contrato ${leitura ? new Date(leitura).toLocaleDateString('pt-BR') : 'sem data'}; a ponte relê sozinha, no máximo uma vez por dia.)`;
+    }).join('\n\n');
   }
 
   /** Relê no máximo a cada 20 h, de dia. Só avisa quando algo mudou (uma parcela nova paga). */
@@ -834,11 +848,11 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const soma = (t) => Math.round(l.filter((x) => x.tipo === t).reduce((s, x) => s + x.valor, 0) * 100) / 100;
     const limite15 = HSP.somarDias(h, 15);
     const prox = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && x.data.slice(0, 7) > mes && x.data <= limite15);
-    const f = Object.values(C.fin || {})[0], k = cartoes();
+    const fins = Object.values(C.fin || {}), f = fins[0], k = cartoes();
     // com o contrato lido do banco, a casa aparece junto das parceladas, e não nas contas
     const lancCasa = k && f ? l.find(ehPrestacaoCasa) : null, ultF = f && f.pagamentos && (f.pagamentos.find((p) => !p.extra) || f.pagamentos[0]);
     const pagaNoMes = ultF && ultF.data.slice(0, 7) === mes;
-    const casaMes = k && ultF ? { n: lancCasa && !lancCasa.pago && !pagaNoMes ? lancCasa.n : null, valor: pagaNoMes ? ultF.valor : lancCasa ? lancCasa.valor : ultF.valor, pagaEm: pagaNoMes ? ultF.data : null, paga: !!(pagaNoMes || (lancCasa && lancCasa.pago)), pagas: f.pagas, total: f.total, saldoDevedor: f.saldoDevedor } : null;
+    const casaMes = k && ultF ? { id: f.id, nome: f.nome, contratoEm: f.contratoEm || null, atualizadoEm: f.atualizadoEm || f.ultimaLeituraEm || null, ultimaLeituraEm: f.ultimaLeituraEm || f.atualizadoEm || null, n: lancCasa && !lancCasa.pago && !pagaNoMes ? lancCasa.n : null, valor: pagaNoMes ? ultF.valor : lancCasa ? lancCasa.valor : ultF.valor, pagaEm: pagaNoMes ? ultF.data : null, paga: !!(pagaNoMes || (lancCasa && lancCasa.pago)), pagas: f.pagas, total: f.total, aVencer: f.aVencer, atrasadas: f.atrasadas, saldoDevedor: f.saldoDevedor } : null;
     const ehCasa = (x) => !!casaMes && ehPrestacaoCasa(x), despesas = cent(l.filter((x) => x.tipo === 'despesa' && !ehCasa(x)).reduce((s, x) => s + x.valor, 0));
     const doCartao = k ? cent((Number(k.totalAVista) || 0) + (Number(k.totalFechadas) || 0)) : 0, parceladas = cent((k ? Number(k.totalParcelas) || 0 : 0) + (casaMes ? casaMes.valor : 0));
     const totalDevidoCartoes = k ? (Number.isFinite(Number(k.totalDevido)) ? cent(Number(k.totalDevido)) : cent(doCartao + (Number(k.totalParcelas) || 0))) : 0;
@@ -868,7 +882,20 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       feitas: l.filter((x) => x.pago).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo })),
       podeCopiar: l.some((x) => x.tipo === 'despesa') ? 0 : doMes(ant).filter((x) => x.tipo === 'despesa').length,
       proximo: { mes: pm, contas: aProx, entradas: entradasProx, total: cent(aProx.reduce((s, x) => s + (Number(x.valor) || 0), 0)) },
-      casa: f ? { nome: f.nome, saldoDevedor: f.saldoDevedor, pagas: f.pagas, total: f.total } : null,
+      casa: f ? { id: f.id, nome: f.nome, contratoEm: f.contratoEm || null, atualizadoEm: f.atualizadoEm || f.ultimaLeituraEm || null, ultimaLeituraEm: f.ultimaLeituraEm || f.atualizadoEm || null, valorContrato: f.valorContrato == null ? null : f.valorContrato, fimEm: f.fimEm || null, saldoDevedor: f.saldoDevedor, pagas: f.pagas, total: f.total, aVencer: f.aVencer, atrasadas: f.atrasadas, valor: ultF ? ultF.valor : (casaMes ? casaMes.valor : null), paga: casaMes ? casaMes.paga : null, n: lancCasa ? lancCasa.n : null } : null,
+      financiamentos: fins.map((x) => {
+        const ult = (x.pagamentos || []).find((p) => !p.extra) || (x.pagamentos || [])[0];
+        const vinc = l.find((y) => ehPrestacaoCasa(y) && y.data.slice(0, 7) === mes) || null;
+        const paga = ult && ult.data.slice(0, 7) === mes ? true : (vinc ? !!vinc.pago : null);
+        return {
+          id: x.id, nome: x.nome, valorContrato: x.valorContrato == null ? null : x.valorContrato, contratoEm: x.contratoEm || null, fimEm: x.fimEm || null,
+          total: x.total, pagas: x.pagas, aVencer: x.aVencer, atrasadas: x.atrasadas, saldoDevedor: x.saldoDevedor == null ? null : x.saldoDevedor,
+          atualizadoEm: x.atualizadoEm || null, ultimaLeituraEm: x.ultimaLeituraEm || x.atualizadoEm || null,
+          leituraDoContrato: x.contratoEm ? 'contrato' : 'contrato_sem_data', valor: ult ? ult.valor : (vinc ? vinc.valor : null),
+          ultimaParcela: ult ? { data: ult.data, valor: ult.valor } : null, paga, estadoPagamento: paga === true ? 'pago' : paga === false ? 'aberto' : 'desconhecido',
+          contaN: vinc ? vinc.n : null, origemConta: vinc ? origemDe(vinc) : null,
+        };
+      }),
       calendario: { competencia: mes, vencimento: 'data', caixa: 'data', asOf: (estado.banco && estado.banco.saldos && estado.banco.saldos.em) || null, timezone: 'America/Sao_Paulo' },
     };
   }

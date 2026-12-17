@@ -422,3 +422,38 @@ test('FIN08: assistente e próximas parcelas usam o mesmo contrato e mostram tru
   assert.match(app, /total estimado de todas/i);
   assert.match(app, /lista truncada em/);
 });
+
+test('FIN09: dois contratos lidos são preservados e apresentados sem confundir dívidas', async () => {
+  const estado = {};
+  const contratos = [
+    { id: 'casa', nome: 'Financiamento da casa', valorContrato: 280000, contratoEm: '2025-01-10', fimEm: '2060-07-10', total: 412, pagas: 9, aVencer: 403, atrasadas: 0, saldoDevedor: 283960.17, pagamentos: [{ data: '2026-12-07', valor: 2116.48, extra: false }] },
+    { id: 'carro', nome: 'Financiamento do carro', valorContrato: 60000, contratoEm: '2024-05-01', fimEm: '2029-05-01', total: 60, pagas: 20, aVencer: 40, atrasadas: 0, saldoDevedor: 30000, pagamentos: [{ data: '2026-12-08', valor: 900, extra: false }] },
+  ];
+  const c = criarContas({ estado, salvarEstado() {}, financiamentos: async () => contratos });
+  const r = await c.atualizarFin();
+  assert.equal(Object.keys(estado.contas.fin).length, 2, 'os dois contratos ficam guardados');
+  assert.equal(r.totalContratos, 2);
+  const d = c.doPainel(new Date('2026-12-12T12:00:00Z'));
+  assert.equal(d.financiamentos.length, 2);
+  assert.deepEqual(d.financiamentos.map((x) => x.nome), ['Financiamento da casa', 'Financiamento do carro']);
+  assert.equal(d.financiamentos[0].contratoEm, '2025-01-10');
+  assert.equal(d.financiamentos[1].saldoDevedor, 30000);
+  assert.equal(d.financiamentos[0].estadoPagamento, 'pago');
+  assert.match(c.textoFin(), /Financiamento do carro[\s\S]*Saldo devedor: R\$ 30\.000,00/);
+  const app = fs.readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  assert.match(app, /Contrato: /);
+  assert.match(app, /lista\.map\(carta\)/);
+});
+
+test('FIN09: contrato sem cartões continua disponível e dado ausente não vira zero', () => {
+  const estado = { contas: { lanc: [
+    { id: 'c', n: 1, tipo: 'despesa', nome: 'Casa', valor: 2000, data: '2026-12-10', pago: false },
+  ], fin: { f: { id: 'f', nome: 'Financiamento da casa', valorContrato: null, contratoEm: null, fimEm: null, total: 100, pagas: 10, aVencer: 90, saldoDevedor: null, pagamentos: [{ data: '2026-11-05', valor: 2000 }] } } } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  const d = c.doPainel(new Date('2026-12-12T12:00:00Z'));
+  assert.equal(d.financiamentos.length, 1);
+  assert.equal(d.financiamentos[0].saldoDevedor, null);
+  assert.equal(d.financiamentos[0].contratoEm, null);
+  assert.equal(d.aPagar.filter((x) => x.nome === 'Casa').length, 1, 'prestação aparece uma vez em Contas quando não há cartão lido');
+  assert.equal(d.financiamentos[0].paga, false);
+});

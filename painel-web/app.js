@@ -4631,18 +4631,30 @@ function indicadoresFinanceiros(d, comCartoes = false) {
   return blocos.length ? el('div',{class:'resumo-areas financeiro-indicadores'}, blocos) : null;
 }
 function telaFinanciamentos(d) {
-  const c=d.dia?.contas, f=c?.cartoes?.casa || c?.casa;
-  if (!f) return vazio('Nenhum financiamento disponível na leitura atual. Não significa ausência de dívidas.');
+  const c=d.dia?.contas;
+  const lista = Array.isArray(c?.financiamentos) && c.financiamentos.length ? c.financiamentos
+    : (c?.cartoes?.casa ? [c.cartoes.casa] : c?.casa ? [c.casa] : []);
+  if (!lista.length) return vazio('Nenhum financiamento disponível na leitura atual. Não significa ausência de dívidas.');
   const valor = v => numeroDisponivel(v) ? reais(v) : 'Não disponível';
-  const progresso = numeroDisponivel(f.pagas) && numeroDisponivel(f.total) && f.total>0;
-  return [el('div',{class:'cartao'},el('h3',{},f.nome || 'Financiamento da casa'),
-    el('div',{class:'suave'},'Saldo devedor registrado'),el('div',{class:'g livre'},valor(f.saldoDevedor)),
-    progresso?el('div',{class:'financiamento-progresso'},el('meter',{min:0,max:f.total,value:Math.min(f.pagas,f.total),'aria-label':'Parcelas pagas'}),el('p',{class:'suave'},f.pagas+' de '+f.total+' parcelas pagas')):null,
-    numeroDisponivel(f.valor)?el('div',{class:'linha'},'Prestação registrada',el('strong',{},valor(f.valor))):null,
-    f.paga!=null?etiqueta(f.paga?'Prestação do mês registrada como paga':'Prestação do mês em aberto',f.paga?'bom':'aviso'):null,
-    f.n&&!f.paga?botao('Registrar como paga',{acao:'pagar',id:f.n},{classe:'on',pergunta:'Registrar a prestação como paga? Isso não realiza pagamento bancário.'}):null,
-    el('p',{class:'suave'},'O saldo devedor não é a soma das prestações futuras. Consulte o contrato para CET, indexador e condições.')),
-    fontesFinanceiras(d)];
+  const carta = (f) => {
+    const progresso = numeroDisponivel(f.pagas) && numeroDisponivel(f.total) && f.total>0;
+    const paga = f.paga != null ? f.paga : (f.estadoPagamento === 'pago' ? true : f.estadoPagamento === 'aberto' ? false : null);
+    const contrato = f.contratoEm ? diaMes(f.contratoEm) + '/' + f.contratoEm.slice(0,4) : 'data não informada';
+    const leitura = f.ultimaLeituraEm || f.atualizadoEm;
+    const partes = [
+      el('h3',{},f.nome || 'Financiamento'),
+      el('div',{class:'suave'},'Saldo devedor registrado'), el('div',{class:'g livre'},valor(f.saldoDevedor)),
+      el('p',{class:'suave'},'Contrato: ' + contrato + ' · leitura do contrato: ' + (leitura ? diaMes(new Date(leitura).toISOString().slice(0,10)) : 'sem data')),
+      progresso?el('div',{class:'financiamento-progresso'},el('meter',{min:0,max:f.total,value:Math.min(f.pagas,f.total),'aria-label':'Parcelas pagas'}),el('p',{class:'suave'},f.pagas+' de '+f.total+' parcelas pagas' + (f.aVencer != null ? ' · faltam ' + f.aVencer : ''))):null,
+      numeroDisponivel(f.valor)?el('div',{class:'linha'},'Prestação atual',el('strong',{},valor(f.valor))):null,
+      paga!=null?etiqueta(paga?'Prestação do mês registrada como paga':'Prestação do mês em aberto',paga?'bom':'aviso'):etiqueta(f.estadoPagamento === 'desconhecido' || !leitura ? 'Estado do pagamento desconhecido' : 'Sem prestação este mês','neutro'),
+      f.n&&!paga?botao('Registrar como paga',{acao:'pagar',id:f.n},{classe:'on',pergunta:'Registrar a prestação como paga? Isso não realiza pagamento bancário.'}):null,
+      el('p',{class:'suave'},'O saldo devedor não é a soma das prestações futuras. Juros, amortização, CET e indexador só aparecem se o contrato informar.'),
+      el('div',{class:'botoes'}, f.n ? atalho('dinheiro/contas/'+f.n,'Ver conta vinculada') : null, atalho('dinheiro/extrato','Ver extrato')),
+    ];
+    return el('div',{class:'cartao'},...partes.filter(Boolean));
+  };
+  return [...lista.map(carta), fontesFinanceiras(d)];
 }
 function visaoDinheiro(d, conteudo) {
   // o cartão do saldo vem dentro do bloco "Quanto posso gastar agora"
