@@ -99,7 +99,11 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         return sugestao && !estado.nomesRecusados?.includes(nome) ? [{ nome, sugestao }] : [];
       }),
       estoque, ofertasLocais: ofertasParaCasa(estado, estoque), appsLojas: appsCasa()?.painel() || null,
-      precos: [...(mercado ? mercado.listaPainel().map((p) => ({ ...p, pareceMesmo: estoque.find((e) => chaveProduto(e.nome) !== chaveProduto(p.nome) && require('./casa-produtos').pareceMesmo(p.nome, e.nome))?.nome || null })) : []), ...(extras ? extras.vigiasPainel() : [])],
+      precos: [...(mercado ? mercado.listaPainel().map((p) => {
+        const externo = p.origemLeitura === 'historico_externo' || p.resultado?.origemLeitura === 'historico_externo' || p.legado === true;
+        return { ...p, ...(externo ? { origemLeitura: 'historico_externo', legado: true } : {}),
+          pareceMesmo: estoque.find((e) => chaveProduto(e.nome) !== chaveProduto(p.nome) && require('./casa-produtos').pareceMesmo(p.nome, e.nome))?.nome || null };
+      }) : []), ...(extras ? extras.vigiasPainel() : [])],
       precosDaLista: precosDaLista ? precosDaLista() : [],
       // T-0232/R3: continuidade da conversa do balcão — só metadados, nunca conteúdo.
       conversaBalcao: (() => { const cb = conversaBalcao(); return cb && cb.metadados ? cb.metadados() : null; })(),

@@ -284,9 +284,12 @@ Confira o frete no anúncio.${salvo ? '\n' + require('./links-compra').FRASE_PAI
   const listaPainel = () => M.itens.map((i) => {
     const o = preferida(i), estadoBusca = situacao(i);
     const resumir = (p) => ({ titulo: p.titulo, valor: p.preco_unit, unidade: p.unidade, loja: p.loja, total: p.preco_total, similar: p.similar, conferido: recente(p) ? p.conferido : 0,
+      lojaApp: p.lojaApp || null, origemLeitura: p.lojaApp ? 'app' : 'historico_externo', legado: !p.lojaApp,
+      lidoEm: Number.isFinite(p.conferido) ? p.conferido : 0,
       link: typeof p.link === 'string' && /^https:\/\//i.test(p.link) ? p.link : '' });
     const resultado = o ? resumir(o) : null;
     return { origem: 'produto', id: i.id, nome: i.nome, marca: i.marca, qtd: i.qtd, un: i.un, alvo: i.alvo || null, pausado: !!i.pausado,
+      origemLeitura: o?.lojaApp ? 'app' : 'historico_externo', legado: !!o && !o.lojaApp,
       pago: i.pago > 0 ? `Você pagou ${brl(i.pago)}${i.base !== 'un' || i.qtd > 1 ? ` (${brl(i.pagoUnit)} por ${i.base})` : ''}` : '',
       link: resultado?.link || '', resultado,
       alternativas: publicadas(i).filter((p) => p !== o && valida(i, p)).slice(0, 3).map(resumir), outrasEmbalagens: outrasEmbalagens(i).slice(0, 3).map((p) => ({ ...resumir(p), quantidade: p.quantidade_total })),
