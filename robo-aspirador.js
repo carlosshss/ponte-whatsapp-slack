@@ -607,6 +607,8 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     try { await opcoes.avisar(t); return true; } catch { registrar('! robô aspirador: aviso não saiu'); return false; }
   }
   /** avisar: false | true (aviso comum) | 'importante' (fim, erro, troca de pano: passa do limite por hora). */
+  /** Botões no WhatsApp (robo-comandos liga): 'plano' = parar/deixar rodando; 'pano' = já troquei/parar. Nunca derruba o plano. */
+  function oferecerBotoes(tipo, idPlano) { try { if (typeof opcoes.botoes === 'function') opcoes.botoes(tipo, idPlano); } catch { /* sem botões: o texto ainda explica */ } }
   function informar(job, texto, avisar = false) {
     job.mensagens.push({ em: new Date().toISOString(), texto: redigir(texto) });
     if (job.mensagens.length > 80) job.mensagens.splice(0, job.mensagens.length - 80);
@@ -880,15 +882,16 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
   }
   async function esperarTrocaPano(job, feitos, total) {
     job.situacao = 'esperando-pano'; job.continuado = false;
-    const texto = `🧽 ${feitos} de ${total} cômodos prontos e o robô está indo para a base. Estou esperando você: troque o pano e me responda *já troquei* (ou *aspirador continuar*). Para encerrar: *aspirador parar*.`;
+    const texto = `🧽 ${feitos} de ${total} cômodos prontos e o robô está indo para a base. Estou esperando você: troque o pano e toque *Já troquei o pano*. Para encerrar, toque *Parar o plano*.`;
     informar(job, texto, 'importante');
+    oferecerBotoes('pano', job.id);
     const desde = Date.now();
     let lembrou = desde;
     while (!job.continuado) {
       await esperar(job, Math.max(T.enquete, 1));
       if (job.continuado) break;
       if (Date.now() - desde >= T.limitePano) throw new Interrompido('Ninguém confirmou a troca do pano em 6 horas; encerrei o plano.');
-      if (Date.now() - lembrou >= T.lembretePano) { lembrou = Date.now(); informar(job, `Lembrete: o aspirador espera a troca do pano (${feitos} de ${total} cômodos prontos). Responda *já troquei*.`, 'importante'); }
+      if (Date.now() - lembrou >= T.lembretePano) { lembrou = Date.now(); informar(job, `Lembrete: o aspirador espera a troca do pano (${feitos} de ${total} cômodos prontos). Toque *Já troquei o pano* na enquete.`, 'importante'); }
     }
     job.situacao = 'rodando'; mudou();
     informar(job, 'Pano trocado: seguindo para o próximo cômodo.');
@@ -1026,7 +1029,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     const texto = `🧹 Plano do aspirador começou (bateria ${bateria(d)}%): ${ordem}.`
       + (panoACada ? ` Troca de pano a cada ${panoACada} cômodo${panoACada > 1 ? 's' : ''}: aviso aqui e espero você dizer *já troquei*.` : '')
       + (job.opcoes.succao ? ` Sucção ${job.opcoes.succao}.` : '') + (job.opcoes.agua ? ` Água ${job.opcoes.agua} (o robô usa a gravada em cada cômodo).` : '')
-      + (job.opcoes.terminarNaBase ? ' No fim volta à base.' : '') + ' Para cancelar: *aspirador parar*.';
+      + (job.opcoes.terminarNaBase ? ' No fim volta à base.' : '') + ' Para cancelar, toque *Parar o plano*.';
     informar(job, 'Plano começou: ' + ordem, op.avisarInicio === false ? false : true);
     job.promessa = rodarPlano(job).catch((e) => registrar('! robô aspirador: plano ' + (e && e.message)));
     return { ok: true, texto };
@@ -1112,6 +1115,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     estado, acao, comodos, mapa, plano: iniciarPlano, continuar, cancelar, planoAtual, aoMudar, configurado,
     problemaConfig, prepararPlano, planoSalvo, restantes, descartarPlanoSalvo, aguaDosComodos, acompanhando: () => !!acompanhamento, pararAcompanhamento,
     definirAvisos(av, lg) { if (typeof av === 'function') opcoes.avisar = av; if (typeof lg === 'function') opcoes.log = lg; },
+    definirBotoes(fn) { if (typeof fn === 'function') opcoes.botoes = fn; },
     _tempos: T,
   };
 }

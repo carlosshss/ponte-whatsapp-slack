@@ -242,6 +242,28 @@ test('aspirador: plano cômodo a cômodo, com passadas, pausa da volta, troca de
   } finally { await r.cancelar(); await f.fechar(); }
 });
 
+test('aspirador: plano pelo WhatsApp vem com botões: deixar rodando, já troquei o pano e parar, só para aquele plano', async () => {
+  const f = await roboFalso({ voltaMs: 800 }).iniciar();
+  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS });
+  const d = depsTeste(r, { atrasoBotoes: 0 });
+  try {
+    assert.match(await comando('aspirador plano sala, corredor, quarto pano 2', d), /Confirme antes/);
+    await _pendente(r).enviandoEnquete;
+    assert.match(await tocar(OPCOES.SIM, d.enquetes[0].id, d), /Plano do aspirador começou/);
+    assert.ok(await esperarAte(() => d.enquetes.some((e) => e.opcoes.includes(OPCOES.SEGUIR)), 3000), 'botões do plano');
+    const doPlano = d.enquetes.find((e) => e.opcoes.includes(OPCOES.SEGUIR));
+    assert.match(await tocar(OPCOES.SEGUIR, doPlano.id, d), /Sigo com o plano/);
+    assert.match(await tocar(OPCOES.TROQUEI, doPlano.id, d) || 'nada', /nada/, 'opção que não é dessa enquete não faz nada');
+    assert.ok(await esperarAte(() => r.planoAtual().situacao === 'esperando-pano', 8000));
+    assert.ok(await esperarAte(() => d.enquetes.some((e) => e.opcoes.includes(OPCOES.TROQUEI)), 3000), 'botão da troca de pano');
+    const doPano = d.enquetes.find((e) => e.opcoes.includes(OPCOES.TROQUEI));
+    assert.deepEqual(doPano.opcoes, [OPCOES.TROQUEI, OPCOES.PARAR]);
+    assert.match(await tocar(OPCOES.TROQUEI, doPano.id, d), /🤖/);
+    assert.ok(await esperarAte(() => r.planoAtual().situacao === 'concluido', 8000), JSON.stringify(r.planoAtual().mensagens.slice(-3)));
+    assert.match(await tocar(OPCOES.PARAR, doPlano.id, d), /já terminou\. Nada foi feito/, 'botão de um plano que acabou não mexe no robô');
+  } finally { await r.cancelar(); await f.fechar(); }
+});
+
 test('aspirador: "para o robô" cancela o plano e para a limpeza; comando pelo texto', async () => {
   const f = await roboFalso({ limpezaMs: 5000 }).iniciar();
   const avisos = [];
@@ -597,18 +619,21 @@ test('aspirador: reinício com o robô pausado entre passadas: manda a próxima 
   } finally { await r.cancelar(); await f.fechar(); }
 });
 
-test('aspirador: depois do reinício, "aspirador parar" cancela o plano retomado e para o robô', async () => {
+test('aspirador: depois do reinício, o botão "Parar o plano" cancela o plano retomado e para o robô', async () => {
   const f = await roboFalso({ limpezaMs: 5000 }).iniciar();
   const pasta = pastaRobo(f.porta);
   fs.writeFileSync(path.join(pasta, 'plano.json'), JSON.stringify({ versao: 1, plano: { id: 1, situacao: 'rodando', atual: 0, inicio: new Date().toISOString(), opcoes: { panoACada: 0, terminarNaBase: true },
     itens: [{ comodo: 'Sala', id: 1, passadas: 2, feitas: 0, situacao: 'limpando' }], mensagens: [] } }));
   f.mudar({ 3: 'selectroom', 5: 'selectroom', 2: true });
   const r = robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS });
-  const d = depsTeste(r);
+  const d = depsTeste(r, { atrasoBotoes: 0 });
   try {
     await tique(d);
-    assert.match(d.avisos[0], /Retomei o plano do aspirador.*Para cancelar: \*aspirador parar\*/);
-    const resposta = await comando('aspirador parar', d);
+    assert.match(d.avisos[0], /Retomei o plano do aspirador.*Para cancelar, toque \*Parar o plano\*/);
+    assert.ok(await esperarAte(() => d.enquetes.some((e) => e.opcoes.includes(OPCOES.PARAR)), 3000), 'veio com o botão de parar');
+    const botoes = d.enquetes.find((e) => e.opcoes.includes(OPCOES.PARAR));
+    assert.deepEqual(botoes.opcoes, [OPCOES.PARAR, OPCOES.SEGUIR]);
+    const resposta = await tocar(OPCOES.PARAR, botoes.id, d);
     assert.match(resposta, /cancel/i, resposta);
     assert.ok(await esperarAte(() => f.recebidos.some((x) => x['2'] === false), 5000), 'mandou parar');
     assert.ok(await esperarAte(() => r.planoAtual() && !['rodando', 'esperando-pano'].includes(r.planoAtual().situacao), 5000), JSON.stringify(r.planoAtual()));

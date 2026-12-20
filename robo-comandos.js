@@ -137,6 +137,9 @@ const SUCCAO_TXT = { baixa: 'baixa', normal: 'normal', alta: 'alta' };
 const AJUSTE_NOME = { succao: 'Sucção', agua: 'Água', volume: 'Volume', naoPerturbe: 'Não perturbe', retomar: 'Retomar após recarga', panoY: 'Pano em Y' };
 const OPCAO_SIM = 'Sim, executar', OPCAO_NAO = 'Não';
 const OPCAO_CONTINUAR = 'Continuar o plano', OPCAO_CANCELAR = 'Cancelar o plano';
+const OPCAO_PARAR = 'Parar o plano', OPCAO_SEGUIR = 'Deixar rodando', OPCAO_TROQUEI = 'Já troquei o pano';
+// Pedido do dono (20/12/2026): "sempre de forma interativa sem ter que escrever nada" — o plano em andamento vem com botões.
+const BOTOES = { plano: ['Aspirador: plano em andamento', [OPCAO_PARAR, OPCAO_SEGUIR]], pano: ['Aspirador: troca de pano', [OPCAO_TROQUEI, OPCAO_PARAR]] };
 const PRAZO = 5 * 60000, PRAZO_REINICIO = 3 * 3600000; // reinício da ponte: retoma sozinho por até 3 h (pedido do dono, 20/12/2026)
 const ESPERAR_PARA_RETOMAR = new Set(['estado', 'bateria']); // robô ainda limpando, voltando ou carregando: tenta no próximo minuto
 const PASSAGEIRO = new Set(['ocupado', 'offline', 'mudo', 'derrubou', 'recusou', 'erro']);
@@ -163,7 +166,7 @@ function textoPlano(p) {
 const estados = new WeakMap();
 function estadoDe(robo) {
   let st = estados.get(robo);
-  if (!st) { st = { pendente: null, historico: new Map(), reinicio: null, reinicioTentativas: 0, reinicioVisto: false }; estados.set(robo, st); }
+  if (!st) { st = { pendente: null, historico: new Map(), reinicio: null, reinicioTentativas: 0, reinicioVisto: false, botoes: new Map() }; estados.set(robo, st); }
   return st;
 }
 function lembrarEnquete(st, id, motivo) {
@@ -177,7 +180,22 @@ const hora = (ms) => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit',
 const curtoTitulo = (t) => (t.length > 200 ? t.slice(0, 197) + '…' : t);
 function roboDe(deps) {
   const roboMod = require('./robo-aspirador');
-  return deps.robo || roboMod.padrao({ avisar: deps.avisar, log: deps.log });
+  const robo = deps.robo || roboMod.padrao({ avisar: deps.avisar, log: deps.log });
+  if (typeof robo.definirBotoes === 'function') robo.definirBotoes((tipo, idPlano) => oferecerBotoes(robo, deps, tipo, idPlano));
+  return robo;
+}
+/** Enquete com os botões do plano, um pouco depois do texto (que sai pelo mesmo número). Vale só para aquele plano. */
+function oferecerBotoes(robo, deps, tipo, idPlano) {
+  const b = BOTOES[tipo];
+  if (!b || idPlano == null) return;
+  const st = estadoDe(robo);
+  const t = setTimeout(async () => {
+    const id = await enquete(deps, b[0], b[1]);
+    if (!id) return;
+    st.botoes.set(id, { tipo, idPlano });
+    while (st.botoes.size > 20) st.botoes.delete(st.botoes.keys().next().value);
+  }, deps.atrasoBotoes ?? 1500);
+  if (t.unref) t.unref();
 }
 async function avisarDono(deps, texto) {
   if (typeof deps.avisar !== 'function') return false;
@@ -292,6 +310,7 @@ async function confirmarPendente(robo, st, deps) {
   }
   if (st.pendente === pend) st.pendente = null;
   lembrarEnquete(st, pend.idEnquete, 'já foi respondida');
+  if (r.ok && pend.pedido.acao === 'plano' && robo.planoAtual) { const p = robo.planoAtual(); if (p) oferecerBotoes(robo, deps, 'plano', p.id); }
   return r.ok ? `✅ Confirmado (${pend.codigo}). ${r.texto}` : `⚠️ Nada foi executado: ${r.texto}`;
 }
 function negarPendente(st) {
@@ -332,7 +351,7 @@ async function perguntarReinicio(robo, st, deps) {
   const texto = `🤖 ⚠️ A ponte reiniciou no meio do plano do aspirador. Agora ${ondeRobo}.\n`
     + (feitos.length ? `Já feitos: ${feitos.join(', ')}.\n` : '')
     + `Faltam: ${lista}.\n`
-    + `Continuo sozinho assim que o robô responder. Para não continuar, toque *${OPCAO_CANCELAR}* ou escreva *aspirador parar*.`;
+    + `Continuo sozinho assim que o robô responder. Para não continuar, toque *${OPCAO_CANCELAR}*.`;
   if (await avisarDono(deps, texto)) {
     const id = await enquete(deps, `Aspirador (${codigo}): a ponte reiniciou; faltam ${faltam.map((x) => `${x.comodo}×${x.passadas}`).join(', ')}. Continuo sozinho.`, [OPCAO_CONTINUAR, OPCAO_CANCELAR]);
     if (id) r.idEnquete = id;
@@ -356,6 +375,7 @@ async function continuarReinicio(robo, st, deps, { sozinho = false } = {}) {
   st.reinicio = null;
   lembrarEnquete(st, r.idEnquete, 'já foi respondida');
   if (!x.ok) { robo.descartarPlanoSalvo('Não deu para retomar: ' + x.texto); return `⚠️ Não retomei o plano do aspirador: ${x.texto} Descartei o plano antigo.`; }
+  { const p = robo.planoAtual ? robo.planoAtual() : null; if (p) oferecerBotoes(robo, deps, 'plano', p.id); }
   return `✅ Retomei o plano do aspirador que a ponte interrompeu (${r.codigo}). ${x.texto}`;
 }
 async function cancelarReinicio(robo, st, motivo = 'Cancelado por você depois do reinício da ponte.') {
@@ -406,6 +426,15 @@ async function tocar(opcao, idEnquete, deps = {}) {
   if (st.pendente && st.pendente.idEnquete === idEnquete) {
     if (op === simples(OPCAO_SIM)) return '🤖 ' + await confirmarPendente(robo, st, deps);
     if (op === simples(OPCAO_NAO)) return '🤖 ' + negarPendente(st);
+    return null;
+  }
+  if (st.botoes.has(idEnquete)) {
+    const b = st.botoes.get(idEnquete), p = robo.planoAtual ? robo.planoAtual() : null;
+    if (!BOTOES[b.tipo][1].some((o) => simples(o) === op)) return null; // só as opções daquela enquete
+    if (!p || p.id !== b.idPlano || !['rodando', 'esperando-pano'].includes(p.situacao)) return '⌛ Esse plano do aspirador já terminou. Nada foi feito.';
+    if (op === simples(OPCAO_PARAR)) { st.botoes.delete(idEnquete); const r = await robo.acao('parar'); return '🤖 ' + (r && r.texto ? r.texto : 'Pedi para parar o plano.'); }
+    if (op === simples(OPCAO_SEGUIR)) return '👍 Sigo com o plano do aspirador.';
+    if (op === simples(OPCAO_TROQUEI)) return p.situacao === 'esperando-pano' ? '🤖 ' + robo.continuar().texto : '👍 O plano não está esperando troca de pano agora.';
     return null;
   }
   if (st.historico.has(idEnquete)) return `⌛ Essa enquete do aspirador ${st.historico.get(idEnquete)}. Nada foi feito.`;
@@ -464,5 +493,5 @@ async function comando(texto, deps = {}) {
   return propor(robo, st, pedido, deps);
 }
 
-module.exports = { comando, interpretar, lerItens, tocar, tique, confirmacaoDigitada, AJUDA, OPCOES: { SIM: OPCAO_SIM, NAO: OPCAO_NAO, CONTINUAR: OPCAO_CONTINUAR, CANCELAR: OPCAO_CANCELAR },
+module.exports = { comando, interpretar, lerItens, tocar, tique, confirmacaoDigitada, AJUDA, OPCOES: { SIM: OPCAO_SIM, NAO: OPCAO_NAO, CONTINUAR: OPCAO_CONTINUAR, CANCELAR: OPCAO_CANCELAR, PARAR: OPCAO_PARAR, SEGUIR: OPCAO_SEGUIR, TROQUEI: OPCAO_TROQUEI },
   _pendente: (robo) => estadoDe(robo).pendente, _reinicio: (robo) => estadoDe(robo).reinicio };
