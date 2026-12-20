@@ -532,7 +532,7 @@ test('aspirador: falha do robô vira aviso em português e o plano para', async 
   } finally { await r.cancelar(); await f.fechar(); }
 });
 
-test('aspirador: a ponte reinicia no meio do plano: avisa, pergunta e só continua com o toque', async () => {
+test('aspirador: a ponte reinicia no meio do plano: continua sozinho na hora, com uma mensagem só', async () => {
   const f = await roboFalso({ limpezaMs: 400 }).iniciar();
   const pasta = pastaRobo(f.porta);
   const r1 = robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS });
@@ -550,26 +550,46 @@ test('aspirador: a ponte reinicia no meio do plano: avisa, pergunta e só contin
     assert.deepEqual(r2.restantes(r2.planoSalvo()), [{ comodo: 'Quarto', passadas: 2 }]);
     const d = depsTeste(r2);
     await tique(d);
-    assert.match(d.avisos[0], /A ponte reiniciou no meio do plano do aspirador\. Agora o robô está (carregando|carregado)/);
-    assert.match(d.avisos[0], /Já feitos: Sala\.\nFaltam: Quarto ×2\./);
-    assert.deepEqual(d.enquetes[0].opcoes, [OPCOES.CONTINUAR, OPCOES.CANCELAR]);
+    assert.equal(d.avisos.length, 1, 'uma mensagem só por reinício');
+    assert.match(d.avisos[0], /A ponte reiniciou no meio do plano do aspirador\. Retomei o plano do aspirador que a ponte interrompeu.*1\) Quarto ×2/);
+    assert.match(d.avisos[0], /Já feitos antes: Sala\./);
+    assert.ok(await esperarAte(() => f.recebidos.length > recebidosAntes, 5000), 'mandou o cômodo ao robô sem esperar toque');
     await tique(d);
-    assert.equal(d.avisos.length, 1, 'pergunta uma vez só');
-    await new Promise((ok) => setTimeout(ok, 100));
-    assert.equal(f.comodosLimpos.length, limposAntes, 'não continuou sozinho');
-    assert.equal(f.recebidos.length, recebidosAntes, 'nenhum comando ao robô antes do toque');
-    assert.match(await tocar(OPCOES.CONTINUAR, d.enquetes[0].id, d), /Retomando o plano antigo.*1\) Quarto ×2/);
+    assert.equal(d.avisos.length, 1, 'não retoma duas vezes');
     assert.ok(await esperarAte(() => r2.planoAtual() && r2.planoAtual().situacao === 'concluido', 8000));
     assert.deepEqual(f.comodosLimpos.slice(limposAntes), [3, 3]);
     assert.equal(r2.planoSalvo(), null);
   } finally { await r1.cancelar(); await f.fechar(); }
 });
 
+test('aspirador: reinício com o robô no meio do cômodo: a passada dele conta, espera terminar e segue sozinho', async () => {
+  const f = await roboFalso({ limpezaMs: 400 }).iniciar();
+  const pasta = pastaRobo(f.porta);
+  fs.writeFileSync(path.join(pasta, 'plano.json'), JSON.stringify({ versao: 1, plano: { id: 1, situacao: 'rodando', atual: 0, inicio: new Date().toISOString(), opcoes: { panoACada: 0, terminarNaBase: true },
+    itens: [{ comodo: 'Sala', id: 1, passadas: 2, feitas: 0, situacao: 'limpando' }, { comodo: 'Quarto', id: 3, passadas: 1, feitas: 0, situacao: 'aguardando' }], mensagens: [] } }));
+  f.mudar({ 3: 'selectroom', 5: 'selectroom', 2: true });
+  const r = robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS });
+  const d = depsTeste(r);
+  try {
+    await tique(d);
+    assert.match(d.avisos[0], /Faltam: Sala ×1, Quarto ×1\./, 'a passada que o robô estava fazendo conta como feita');
+    assert.match(d.avisos[0], /Continuo sozinho quando o robô terminar o cômodo atual/);
+    await tique(d);
+    assert.equal(d.avisos.length, 1, 'robô ainda limpando: espera calado');
+    assert.ok(_reinicio(r), 'continua esperando para retomar');
+    f.mudar({ 5: 'charging', 3: 'smart', 2: false });
+    await tique(d);
+    assert.match(d.avisos[1], /Retomei o plano do aspirador.*1\) Sala ×1 → 2\) Quarto ×1/);
+    assert.ok(await esperarAte(() => r.planoAtual() && r.planoAtual().situacao === 'concluido', 8000));
+    assert.deepEqual(f.comodosLimpos.slice(-2), [1, 3]);
+  } finally { await r.cancelar(); await f.fechar(); }
+});
+
 test('aspirador: depois do reinício, "Cancelar o plano" para o robô que ficou limpando', async () => {
   const f = await roboFalso({ limpezaMs: 5000 }).iniciar();
   const pasta = pastaRobo(f.porta);
   fs.writeFileSync(path.join(pasta, 'plano.json'), JSON.stringify({ versao: 1, plano: { id: 1, situacao: 'rodando', atual: 0, inicio: new Date().toISOString(), opcoes: { panoACada: 0, terminarNaBase: true },
-    itens: [{ comodo: 'Sala', id: 1, passadas: 1, feitas: 0, situacao: 'limpando' }], mensagens: [] } }));
+    itens: [{ comodo: 'Sala', id: 1, passadas: 2, feitas: 0, situacao: 'limpando' }], mensagens: [] } }));
   f.mudar({ 3: 'selectroom', 5: 'selectroom', 2: true });
   const r = robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS });
   const d = depsTeste(r);

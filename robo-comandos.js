@@ -137,7 +137,8 @@ const SUCCAO_TXT = { baixa: 'baixa', normal: 'normal', alta: 'alta' };
 const AJUSTE_NOME = { succao: 'Sucção', agua: 'Água', volume: 'Volume', naoPerturbe: 'Não perturbe', retomar: 'Retomar após recarga', panoY: 'Pano em Y' };
 const OPCAO_SIM = 'Sim, executar', OPCAO_NAO = 'Não';
 const OPCAO_CONTINUAR = 'Continuar o plano', OPCAO_CANCELAR = 'Cancelar o plano';
-const PRAZO = 5 * 60000, PRAZO_REINICIO = 15 * 60000;
+const PRAZO = 5 * 60000, PRAZO_REINICIO = 3 * 3600000; // reinício da ponte: retoma sozinho por até 3 h (pedido do dono, 20/12/2026)
+const ESPERAR_PARA_RETOMAR = new Set(['estado', 'bateria']); // robô ainda limpando, voltando ou carregando: tenta no próximo minuto
 const PASSAGEIRO = new Set(['ocupado', 'offline', 'mudo', 'derrubou', 'recusou', 'erro']);
 
 function textoEstado(e, plano) {
@@ -302,42 +303,60 @@ function negarPendente(st) {
 }
 
 // ------------------------------------------------------------------ plano que ficou do reinício da ponte
+// Desde 20/12/2026 o plano continua sozinho depois de um reinício (antes perguntava e descartava em 15 min sem resposta:
+// "toda vez que o painel reinicia ele perde o trabalho que o robô tá fazendo"). O dono é avisado e pode cancelar.
 async function perguntarReinicio(robo, st, deps) {
   const salvo = robo.planoSalvo ? robo.planoSalvo() : null;
   if (!salvo) { st.reinicioVisto = true; return false; }
-  const faltam = robo.restantes(salvo);
+  let faltam = robo.restantes(salvo);
   if (!faltam.length) { robo.descartarPlanoSalvo('Plano já tinha terminado quando a ponte reiniciou.'); st.reinicioVisto = true; return false; }
   const e = await robo.estado();
+  // o robô seguiu sozinho a passada que estava fazendo quando a ponte caiu: ela conta como feita
+  const daVez = salvo.itens.find((x) => x.situacao === 'limpando');
+  const limpava = !!(e.ok && ['selectroom', 'select_room'].includes(e.estado));
+  if (limpava && daVez && faltam[0] && faltam[0].comodo === daVez.comodo) {
+    faltam = faltam[0].passadas > 1 ? [{ ...faltam[0], passadas: faltam[0].passadas - 1 }, ...faltam.slice(1)] : faltam.slice(1);
+  }
+  if (!faltam.length) { robo.descartarPlanoSalvo('O robô terminou sozinho o último cômodo depois do reinício da ponte.'); st.reinicioVisto = true; return false; }
   const agora = (deps.agora || Date.now)();
   const codigo = gerarCodigo();
   const feitos = salvo.itens.filter((x) => x.situacao === 'concluido').map((x) => x.comodo);
   const ondeRobo = e.ok ? `o robô está ${String(e.estadoTexto).toLowerCase()}${e.bateria != null ? `, bateria ${e.bateria}%` : ''}` : `não consegui ler o robô (${e.texto})`;
+  const r = { codigo, salvo, faltam, expiraEm: agora + (deps.prazoReinicio || PRAZO_REINICIO), idEnquete: null, executando: false, sozinho: true };
+  st.reinicio = r;
+  st.reinicioVisto = true;
+  // tenta já: com várias publicações no dia, cada reinício vira uma mensagem só
+  const retomou = limpava ? null : await continuarReinicio(robo, st, deps, { sozinho: true });
+  const lista = faltam.map((x) => `${x.comodo} ×${x.passadas}`).join(', ');
+  if (retomou && st.reinicio !== r) { await avisarDono(deps, `🤖 🔄 A ponte reiniciou no meio do plano do aspirador. ${retomou.replace(/^✅ /, '')}` + (feitos.length ? `\nJá feitos antes: ${feitos.join(', ')}.` : '')); return true; }
   const texto = `🤖 ⚠️ A ponte reiniciou no meio do plano do aspirador. Agora ${ondeRobo}.\n`
     + (feitos.length ? `Já feitos: ${feitos.join(', ')}.\n` : '')
-    + `Faltam: ${faltam.map((x) => `${x.comodo} ×${x.passadas}`).join(', ')}.\n`
-    + `Não continuo sozinho. Toque *${OPCAO_CONTINUAR}* ou *${OPCAO_CANCELAR}* (ou escreva *confirmar aspirador ${codigo}* para continuar, *aspirador parar* para cancelar) até ${hora(agora + (deps.prazoReinicio || PRAZO_REINICIO))}.`;
-  if (!(await avisarDono(deps, texto))) { if (++st.reinicioTentativas >= 3) st.reinicioVisto = true; return false; }
-  st.reinicioVisto = true;
-  const r = { codigo, salvo, faltam, expiraEm: agora + (deps.prazoReinicio || PRAZO_REINICIO), idEnquete: null, executando: false };
-  st.reinicio = r;
-  const id = await enquete(deps, `Aspirador (${codigo}): a ponte reiniciou; faltam ${faltam.map((x) => `${x.comodo}×${x.passadas}`).join(', ')}. Continuar?`, [OPCAO_CONTINUAR, OPCAO_CANCELAR]);
-  if (id) r.idEnquete = id;
+    + `Faltam: ${lista}.\n`
+    + `Continuo sozinho ${limpava ? 'quando o robô terminar o cômodo atual' : 'assim que o robô estiver pronto'}. Para não continuar, toque *${OPCAO_CANCELAR}* ou escreva *aspirador parar*.`;
+  if (await avisarDono(deps, texto)) {
+    const id = await enquete(deps, `Aspirador (${codigo}): a ponte reiniciou; faltam ${faltam.map((x) => `${x.comodo}×${x.passadas}`).join(', ')}. Continuo sozinho.`, [OPCAO_CONTINUAR, OPCAO_CANCELAR]);
+    if (id) r.idEnquete = id;
+  }
   return true;
 }
-async function continuarReinicio(robo, st, deps) {
+/** Retoma o plano antigo. `sozinho`: tentativa do tique, que espera calada enquanto o robô não está pronto (devolve null). */
+async function continuarReinicio(robo, st, deps, { sozinho = false } = {}) {
   const r = st.reinicio;
-  if (!r) return '⌛ Não há plano antigo do aspirador esperando decisão.';
-  if ((deps.agora || Date.now)() > r.expiraEm) return '⌛ Esse pedido venceu: o plano antigo foi descartado. Peça um plano novo.';
-  if (r.executando) return '⏳ Já estou retomando o plano. Espere a resposta.';
+  if (!r) return sozinho ? null : '⌛ Não há plano antigo do aspirador esperando decisão.';
+  if ((deps.agora || Date.now)() > r.expiraEm) return sozinho ? null : '⌛ Esse pedido venceu: o plano antigo foi descartado. Peça um plano novo.';
+  if (r.executando) return sozinho ? null : '⏳ Já estou retomando o plano. Espere a resposta.';
   r.executando = true;
   let x;
   try { x = await robo.plano(r.faltam, { ...(r.salvo.opcoes || {}), avisarInicio: false }); } catch { x = { ok: false, motivo: 'erro', texto: 'Não consegui falar com o robô aspirador agora.' }; }
   finally { r.executando = false; }
-  if (!x.ok && (PASSAGEIRO.has(x.motivo) || x.motivo === 'estado')) return `⚠️ Ainda não retomei: ${x.texto}\nO pedido continua valendo até ${hora(r.expiraEm)}: toque *${OPCAO_CONTINUAR}* de novo quando der.`;
+  if (!x.ok && (PASSAGEIRO.has(x.motivo) || ESPERAR_PARA_RETOMAR.has(x.motivo))) {
+    if (sozinho) return null;
+    return `⚠️ Ainda não retomei: ${x.texto}\nSigo tentando sozinho até ${hora(r.expiraEm)}.`;
+  }
   st.reinicio = null;
   lembrarEnquete(st, r.idEnquete, 'já foi respondida');
-  if (!x.ok) { robo.descartarPlanoSalvo('Não deu para retomar: ' + x.texto); return `⚠️ Não retomei: ${x.texto} Descartei o plano antigo.`; }
-  return `✅ Retomando o plano antigo (${r.codigo}). ${x.texto}`;
+  if (!x.ok) { robo.descartarPlanoSalvo('Não deu para retomar: ' + x.texto); return `⚠️ Não retomei o plano do aspirador: ${x.texto} Descartei o plano antigo.`; }
+  return `✅ Retomei o plano do aspirador que a ponte interrompeu (${r.codigo}). ${x.texto}`;
 }
 async function cancelarReinicio(robo, st, motivo = 'Cancelado por você depois do reinício da ponte.') {
   const r = st.reinicio;
@@ -352,7 +371,7 @@ async function cancelarReinicio(robo, st, motivo = 'Cancelado por você depois d
   return `⏹️ Plano antigo do aspirador cancelado. O robô não estava limpando cômodo${e.ok ? ` (${String(e.estadoTexto).toLowerCase()})` : ''}.`;
 }
 
-/** Rotina de 1 em 1 minuto da ponte: avisa o plano que ficou do reinício e vence confirmações antigas. Nunca mexe no robô. */
+/** Rotina de 1 em 1 minuto da ponte: vence confirmações antigas, avisa o plano que ficou do reinício e o retoma quando o robô estiver pronto. */
 async function tique(deps = {}) {
   const robo = roboDe(deps);
   const st = estadoDe(robo), agora = (deps.agora || Date.now)();
@@ -363,8 +382,12 @@ async function tique(deps = {}) {
   }
   if (st.reinicio && !st.reinicio.executando && agora > st.reinicio.expiraEm) {
     const r = st.reinicio; st.reinicio = null; lembrarEnquete(st, r.idEnquete, 'venceu');
-    robo.descartarPlanoSalvo('Sem resposta depois do reinício da ponte.');
-    await avisarDono(deps, '⌛ Sem resposta sobre o plano antigo do aspirador: descartei (não mexi no robô).');
+    robo.descartarPlanoSalvo('O robô não ficou pronto para retomar o plano depois do reinício da ponte.');
+    await avisarDono(deps, '⌛ O robô não ficou pronto para retomar o plano antigo do aspirador em ' + Math.round((deps.prazoReinicio || PRAZO_REINICIO) / 3600000) + ' h: descartei (não mexi no robô).');
+  }
+  if (st.reinicio && st.reinicio.sozinho && !st.reinicio.executando) {
+    const t = await continuarReinicio(robo, st, deps, { sozinho: true });
+    if (t) await avisarDono(deps, '🤖 ' + t);
   }
   if (!st.reinicioVisto && robo.configurado()) await perguntarReinicio(robo, st, deps);
 }
@@ -420,7 +443,7 @@ async function comando(texto, deps = {}) {
   if (pedido.acao === 'estado') {
     let t = textoEstado(await robo.estado(), robo.planoAtual());
     if (st.pendente) t += `\n⏳ Esperando sua confirmação: ${st.pendente.curto} (código ${st.pendente.codigo}, até ${hora(st.pendente.expiraEm)}).`;
-    if (st.reinicio) t += `\n⏳ Plano antigo (reinício da ponte) esperando você: continuar ou cancelar (código ${st.reinicio.codigo}).`;
+    if (st.reinicio) t += `\n⏳ Plano antigo (reinício da ponte): retomo sozinho quando o robô estiver pronto; *aspirador parar* cancela (código ${st.reinicio.codigo}).`;
     return t;
   }
   // segurança: na hora, sem confirmação
