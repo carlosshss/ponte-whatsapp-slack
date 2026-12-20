@@ -763,9 +763,17 @@ test('aspirador: robô some no meio do cômodo: um aviso só, e o plano para dep
   try {
     assert.equal((await r.plano([{ comodo: 'Sala' }])).ok, true);
     assert.ok(await esperarAte(() => f.dps[5] === 'selectroom'));
-    const app = net.connect(f.porta, '127.0.0.1'); await new Promise((ok) => app.once('connect', ok)); // notebook pega o robô
+    // notebook pega o robô. O robô falso só atende uma conexão por vez e derruba a que chega com outra aberta (a do próprio plano, entre leituras):
+    // 'connect' sozinho não prova que o notebook ficou com o robô, então repete até a conexão sobreviver
+    let app = null;
+    while (!app) {
+      const c = net.connect(f.porta, '127.0.0.1'); c.on('error', () => {});
+      await new Promise((ok) => c.once('connect', ok));
+      const caiu = await Promise.race([new Promise((ok) => c.once('close', () => ok(true))), new Promise((ok) => setTimeout(() => ok(false), 100))]);
+      if (!caiu) app = c;
+    }
     try {
-      assert.ok(await esperarAte(() => avisosRobo.some((x) => /Perdi a conexão/.test(x)), 8000), JSON.stringify(r.planoAtual().mensagens.slice(-3)));
+      assert.ok(await esperarAte(() => avisosRobo.some((x) => /Perdi a conexão/.test(x)), 8000), JSON.stringify(r.planoAtual().mensagens.slice(-3)) + ' conexões=' + f.conexoes);
     } finally { app.destroy(); }
     assert.equal(avisosRobo.filter((x) => /sem resposta do robô/.test(x)).length, 1, avisosRobo.join(' | '));
     assert.ok(avisosRobo.some((x) => /Perdi a conexão com o robô durante Sala \(robô ocupado/.test(x)), avisosRobo.join(' | '));
