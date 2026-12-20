@@ -1,0 +1,206 @@
+'use strict';
+// Encartes e jornais dos mercados (f01a): o leitor vira as páginas até o fim em Fort, Catarinão e
+// Brasil Atacadista. Celular de mentira: sh, tirarPrint e nós da tela são falsos; nada toca o aparelho.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { criarAppsCelular, LOJAS_APP } = require('./marketplaces/apps-celular');
+
+const semEspera = () => Promise.resolve();
+const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '&#10;');
+const no = (pkg, { text = '', desc = '', clickable = false, b = [0, 0, 100, 100] }) =>
+  `<node text="${esc(text)}" content-desc="${esc(desc)}" package="${pkg}" clickable="${clickable}" bounds="[${b[0]},${b[1]}][${b[2]},${b[3]}]" />`;
+const xml = (pkg, nos) => `<hierarchy rotation="0">${nos.map((n) => no(pkg, n)).join('')}</hierarchy>`;
+
+/**
+ * Celular guionado com um visualizador de encartes. `encartes[i]` = { paginas, indicador, ignorarPrimeiro, campo }.
+ * Qualquer gesto (swipe ou toque) dentro do visualizador tenta ir para a próxima página; na última, nada muda.
+ * `ignorarPrimeiro`: o primeiro gesto de cada abertura não faz efeito (o app não pegou o gesto).
+ */
+function celular(pkg, inicio, telas, { tocar, back, encartes, nosDoVisualizador }) {
+  let st = { nome: inicio }, aberturas = 0;
+  const comandos = [], gestosPorAbertura = [], prints = [];
+  const rodar = async (args) => {
+    const c = args.join(' ');
+    comandos.push(c);
+    if (/get system screen_brightness_mode/.test(c)) return '1\n';
+    if (/get system screen_brightness$/.test(c)) return '77\n';
+    if (/uiautomator dump/.test(c)) {
+      if (st.nome !== 'viewer') return xml(pkg, telas[st.nome]);
+      const e = encartes[st.card];
+      const ind = e.indicador ? [{ desc: `${st.pagina + 1} de ${e.paginas}`, b: [400, 2200, 700, 2300] }] : [];
+      return xml(pkg, [...nosDoVisualizador, ...ind]);
+    }
+    const gesto = /input (swipe|tap)/.exec(c);
+    if (gesto && st.nome === 'viewer') {
+      const e = encartes[st.card];
+      st.gestos++; gestosPorAbertura[aberturas - 1]++;
+      if (!(e.ignorarPrimeiro && st.gestos === 1)) st.pagina = Math.min(st.pagina + 1, e.paginas - 1);
+      return '';
+    }
+    if (/input tap/.test(c)) {
+      const m = c.match(/input tap (\d+) (\d+)/);
+      const n = tocar(st, Number(m[1]), Number(m[2]));
+      if (n) { st = n; if (n.nome === 'viewer') { aberturas++; gestosPorAbertura.push(0); } }
+      return '';
+    }
+    if (/keyevent BACK/.test(c)) { const n = back(st); if (n) st = n; return ''; }
+    return '';
+  };
+  const capturarPng = async () => {
+    const b = st.nome === 'viewer' ? Buffer.from(`enc${st.card}-pag${st.pagina}`) : Buffer.from('fora-' + prints.length);
+    prints.push(b.toString());
+    return b;
+  };
+  return { rodar, capturarPng, comandos, gestosPorAbertura, prints };
+}
+
+function comPasta(fn) {
+  return async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-encartes-t-'));
+    try { await fn(tmp); } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  };
+}
+
+// ---- Fort ----
+function fort(encartes) {
+  const pkg = LOJAS_APP.fort.pacote;
+  const card = 'Clube +\nOferta\nR$ 9,98\n-10%\nR$ 8,98\nMaçã Pink Lady';
+  const rodape = [{ desc: 'Início', clickable: true, b: [107, 2054, 236, 2214] }, { desc: '+99\nPromoções', clickable: true, b: [259, 2054, 481, 2214] }, { desc: 'Clube', clickable: true, b: [504, 2054, 641, 2214] }];
+  const telas = {
+    home: [...rodape, { desc: 'Folheto de Ofertas', clickable: true, b: [56, 948, 281, 1280] }],
+    promo: [{ desc: 'Promoções', b: [248, 124, 872, 189] }, { desc: 'Todos', clickable: true, b: [56, 306, 234, 407] }, { desc: card, clickable: true, b: [56, 590, 523, 1540] }, ...rodape],
+    clube: [{ desc: 'Clube Mais', b: [248, 124, 1024, 189] }, { desc: 'Folhetos\nConfira as nossas ofertas', clickable: true, b: [56, 924, 595, 1262] }, { desc: card, clickable: true, b: [56, 1810, 518, 2400] }],
+    folhetos: [{ desc: 'Encartes disponíveis para a loja: Rio do Sul - 255', b: [56, 851, 1024, 981] },
+      ...encartes.map((_, i) => ({ desc: '', clickable: true, b: [56, 1000 + i * 400, 1024, 1000 + i * 400 + 350] }))],
+  };
+  const tocar = (st, x, y) => {
+    if (st.nome === 'home' && y > 1900) return x >= 259 && x <= 481 ? { nome: 'promo' } : null;
+    if (st.nome === 'promo' && y > 1900 && x >= 504 && x <= 641) return { nome: 'clube' };
+    if (st.nome === 'clube' && y >= 924 && y <= 1262) return { nome: 'folhetos' };
+    if (st.nome === 'folhetos' && y >= 1000) return { nome: 'viewer', card: Math.floor((y - 1000) / 400), pagina: 0, gestos: 0 };
+    return null;
+  };
+  const back = (st) => (st.nome === 'viewer' ? { nome: 'folhetos' } : null);
+  return celular(pkg, 'home', telas, { tocar, back, encartes, nosDoVisualizador: [{ desc: '', b: [0, 0, 1080, 2400] }] });
+}
+const lerFort = (c, tmp, extra = {}) => criarAppsCelular({ rodar: c.rodar, esperar: semEspera, pastaCapturas: tmp, capturarPng: c.capturarPng, ...extra }).lerMercado('fort');
+
+test('encarte de 1 página com indicador "1 de 1": lê uma vez e não vira a página', comPasta(async (tmp) => {
+  const c = fort([{ paginas: 1, indicador: true }]);
+  const r = await lerFort(c, tmp);
+  assert.equal(r.motivo, null);
+  assert.equal(r.capturas.length, 1);
+  assert.deepEqual(c.gestosPorAbertura, [0], 'já está na última página: nenhum gesto');
+  assert.deepEqual([r.encartes.encartes, r.encartes.paginas, r.encartes.parou], [1, 1, 'fim']);
+}));
+
+test('encarte de 12 páginas com indicador "N de M": lê as 12 e para em "fim"', comPasta(async (tmp) => {
+  const c = fort([{ paginas: 12, indicador: true }]);
+  const r = await lerFort(c, tmp);
+  assert.equal(r.capturas.length, 12);
+  assert.ok(r.capturas.every((f) => fs.existsSync(f)));
+  assert.deepEqual(c.gestosPorAbertura, [11]);
+  assert.deepEqual([r.encartes.encartes, r.encartes.paginas, r.encartes.parou], [1, 12, 'fim']);
+}));
+
+test('encarte sem indicador: vira até a imagem repetir e para em "repetiu"', comPasta(async (tmp) => {
+  const c = fort([{ paginas: 7, indicador: false }]);
+  const r = await lerFort(c, tmp);
+  assert.equal(r.capturas.length, 7);
+  assert.deepEqual([r.encartes.encartes, r.encartes.paginas, r.encartes.parou], [1, 7, 'repetiu']);
+  assert.equal(c.gestosPorAbertura[0], 8, '6 viradas + 2 tentativas (1º e 2º gesto) na página repetida');
+}));
+
+test('gesto que falha na 1ª tentativa: o 2º gesto vira a página e a leitura continua', comPasta(async (tmp) => {
+  const c = fort([{ paginas: 4, indicador: true, ignorarPrimeiro: true }]);
+  const r = await lerFort(c, tmp);
+  assert.equal(r.capturas.length, 4);
+  assert.equal(r.encartes.parou, 'fim');
+  const swipes = c.comandos.filter((x) => /input swipe/.test(x));
+  assert.ok(new Set(swipes).size >= 2, 'o 2º gesto é diferente do 1º');
+  assert.deepEqual(c.gestosPorAbertura, [4], '1 gesto perdido + 3 viradas');
+}));
+
+test('teto de páginas: para em "teto" (padrão 30) mesmo com o indicador longe do fim', comPasta(async (tmp) => {
+  const c = fort([{ paginas: 45, indicador: true }]);
+  const r = await lerFort(c, tmp);
+  assert.equal(r.capturas.length, 30);
+  assert.deepEqual([r.encartes.paginas, r.encartes.parou], [30, 'teto']);
+}));
+
+test('teto de páginas configurável', comPasta(async (tmp) => {
+  const c = fort([{ paginas: 20, indicador: false }]);
+  const r = await lerFort(c, tmp, { limitesEncarte: { maxPaginas: 5 } });
+  assert.equal(r.capturas.length, 5);
+  assert.equal(r.encartes.parou, 'teto');
+}));
+
+test('5 encartes na lista: lê os 5, com as páginas de cada um', comPasta(async (tmp) => {
+  const c = fort([3, 1, 4, 2, 5].map((paginas) => ({ paginas, indicador: true })));
+  const r = await lerFort(c, tmp);
+  assert.equal(r.capturas.length, 15);
+  assert.deepEqual([r.encartes.encartes, r.encartes.paginas, r.encartes.parou], [5, 15, 'fim']);
+  assert.deepEqual(r.encartes.porEncarte.map((e) => e.paginas), [3, 1, 4, 2, 5]);
+}));
+
+test('lista com mais encartes que o teto (padrão 8): lê 8 e diz "teto"', comPasta(async (tmp) => {
+  const c = fort(Array.from({ length: 10 }, () => ({ paginas: 2, indicador: true })));
+  const r = await lerFort(c, tmp);
+  assert.deepEqual([r.encartes.encartes, r.encartes.paginas, r.encartes.parou], [8, 16, 'teto']);
+}));
+
+test('erro no meio do encarte: guarda o que já leu e diz "erro" (não perde as ofertas da lista)', comPasta(async (tmp) => {
+  const c = fort([{ paginas: 6, indicador: true }]);
+  let n = 0;
+  const png = c.capturarPng;
+  const r = await lerFort({ ...c, capturarPng: async () => { if (++n > 3) throw new Error('adb caiu'); return png(); } }, tmp);
+  assert.equal(r.capturas.length, 3);
+  assert.equal(r.encartes.parou, 'erro');
+  assert.equal(r.motivo, null);
+}));
+
+// ---- Catarinão ----
+test('Catarinão vira a página do encarte (antes lia só a primeira) e lê todos da lista', comPasta(async (tmp) => {
+  const pkg = LOJAS_APP.catarinao.pacote;
+  const encartes = [{ paginas: 5, indicador: true }, { paginas: 3, indicador: false }, { paginas: 2, indicador: true }, { paginas: 4, indicador: true }];
+  const nomes = ['OFERTAS DE DEZEMBRO', 'TABLÓIDE', 'FESTIVAL DE VERAO', 'SUPER PROMOCAO'];
+  const telas = {
+    home: [{ text: 'Promoções', b: [61, 779, 244, 824] }, { text: 'Encartes', b: [838, 779, 984, 824] }],
+    promo: [{ text: 'Promoções', b: [143, 126, 360, 180] }, { text: 'Em Promoção', b: [151, 652, 424, 753] }],
+    em: [{ text: 'Promoções', b: [143, 126, 360, 180] }, { text: 'Em Promoção', b: [151, 652, 424, 753] }, { text: '752 produtos encontrados', b: [0, 748, 1080, 860] },
+      { text: 'Achoc. Pirakids Tp200ml', b: [112, 1510, 365, 1597] }, { text: 'R$ 1,59', b: [106, 1628, 230, 1673] }],
+    encartes: [{ text: 'Encartes', b: [154, 126, 1080, 180] }, ...nomes.map((t, i) => ({ text: t, b: [225, 545 + i * 250, 663, 610 + i * 250] }))],
+  };
+  const tocar = (st, x, y) => {
+    if (st.nome === 'home' && y > 700 && y < 900) return x < 500 ? { nome: 'promo' } : { nome: 'encartes' };
+    if (st.nome === 'promo' && y >= 652 && y <= 753) return { nome: 'em' };
+    if (st.nome === 'encartes' && y > 400 && y < 2100) return { nome: 'viewer', card: Math.max(0, Math.round((y - 577) / 250)), pagina: 0, gestos: 0 };
+    return null;
+  };
+  const back = (st) => (st.nome === 'viewer' ? { nome: 'encartes' } : ['em', 'promo', 'encartes'].includes(st.nome) ? { nome: 'home' } : null);
+  const c = celular(pkg, 'home', telas, { tocar, back, encartes, nosDoVisualizador: [{ text: 'OFERTAS', b: [154, 112, 627, 165] }] });
+  const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera, pastaCapturas: tmp, capturarPng: c.capturarPng }).lerMercado('catarinao');
+  assert.equal(r.motivo, null);
+  assert.equal(r.capturas.length, 14, '5 + 3 + 2 + 4 páginas');
+  assert.deepEqual([r.encartes.encartes, r.encartes.paginas], [4, 14]);
+}));
+
+// ---- Brasil Atacadista (rolagem vertical do Jornal) ----
+test('Brasil Atacadista rola o Jornal até o fim (antes parava na 3ª tela)', comPasta(async (tmp) => {
+  const pkg = LOJAS_APP.brasilAtacadista.pacote;
+  const base = [
+    { desc: 'Guia 1 de 1\nMinhas Ofertas Exclusivas', clickable: true, b: [0, 100, 300, 200] },
+  ];
+  const rodape = [{ desc: 'Descontos', clickable: true, b: [207, 1998, 361, 2167] }, { desc: 'Jornal', clickable: true, b: [526, 1998, 618, 2167] }];
+  const telas = { d1: [...base, ...rodape, { desc: 'Café Um 500g\nR$ 10,00\nR$ 8,00', b: [0, 600, 500, 900] }] };
+  const tocar = (st, x, y) => (st.nome === 'd1' && y > 1900 && x >= 526 && x <= 618 ? { nome: 'viewer', card: 0, pagina: 0, gestos: 0 } : null);
+  const c = celular(pkg, 'd1', telas, { tocar, back: () => null, encartes: [{ paginas: 9, indicador: false }], nosDoVisualizador: [{ desc: 'Jornal de ofertas', b: [45, 113, 578, 206] }] });
+  const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera, pastaCapturas: tmp, capturarPng: c.capturarPng }).lerMercado('brasilAtacadista');
+  assert.equal(r.motivo, null);
+  assert.equal(r.capturas.length, 9);
+  assert.deepEqual([r.encartes.encartes, r.encartes.paginas, r.encartes.parou], [1, 9, 'repetiu']);
+  assert.ok(c.comandos.some((x) => /input swipe 540 1800 540 500/.test(x)), 'rolagem vertical');
+}));
