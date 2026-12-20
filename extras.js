@@ -11,8 +11,8 @@ const { buscarPagina } = require('./pagina-publica');
 const { dia } = require('./saude');
 const { chaveProduto, tokensProduto } = require('./util');
 const { pistaDoNome } = require('./identifica');
+const { brl } = require('./formato-moeda');
 
-const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 /**
  * Número do jeito brasileiro: "1.234,56" = 1234,56; "12,90" = 12,90; "12.90" = 12,90 (ponto decimal);
  * "1.299" = 1299 (ponto de milhar). Antes todo ponto era milhar, então "45.90" virava 4590.

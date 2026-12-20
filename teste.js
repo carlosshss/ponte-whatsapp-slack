@@ -9385,5 +9385,16 @@ test('aplicador: falha em fatia filha preserva nomes e continua recusando public
   } finally { r.fim(); }
 });
 
+test('formato-moeda: brl mantém exatamente o texto em reais que extras, banco e precos-estoque já usavam', () => {
+  const { brl } = require('./formato-moeda');
+  assert.equal(brl(1234.56), 'R$ 1234,56', 'sem separador de milhar, igual à definição local antiga');
+  assert.equal(brl(0), 'R$ 0,00');
+  assert.equal(brl(-5), 'R$ -5,00');
+  assert.equal(brl('12.5'), 'R$ 12,50');
+  assert.equal(brl(null), 'R$ 0,00');
+  const antigo = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
+  for (const v of [0, 0.1 + 0.2, 1.005, 10, 99.999, -3.456, 1e6, '1234.5']) assert.equal(brl(v), antigo(v), String(v));
+});
+
 require('./teste-fin-totais');
 require('./teste-fin-cartoes');
