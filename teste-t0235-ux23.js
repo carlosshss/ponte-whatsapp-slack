@@ -35,7 +35,9 @@ test('UX23: nomes de loja padronizados vêm do servidor e o painel nunca mostra 
   assert.doesNotMatch(a, /\(l\.loja === 'mercadoLivre' \? 'Mercado Livre'/);
 });
 
-test('UX23: falha repetida da mesma fonte aparece uma vez só', async () => {
+test('UX23: falha repetida da mesma fonte aparece uma vez só', async (t) => {
+  // a rotina de preços só busca das 8h às 22h: relógio fixo ao meio-dia para o teste não depender da hora em que a fila roda
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-17T15:00:00Z') });
   const estado = {};
   const P = criarPrecosEstoque({ estado, salvarEstado() {}, listar: () => [{ nome: 'Feijão 1kg', estado: 'acabou' }],
     buscar: async () => null,

@@ -105,7 +105,9 @@ test('UX44: fixture composta mantém a mesma marca/identidade em estoque, preço
   } finally { c.fim(); }
 });
 
-test('UX44: orçamento, pedidos desconhecidos, importação e links respeitam o contrato na mesma fixture', () => {
+test('UX44: orçamento, pedidos desconhecidos, importação e links respeitam o contrato na mesma fixture', (t) => {
+  // a fixture é de 17/12/2026: o relógio fica nesse dia, senão a leitura da loja "envelhece" e o pedido sai de A caminho
+  t.mock.timers.enable({ apis: ['Date'], now: agora });
   const c = composicao();
   try {
     const dados = c.painel.dados();
