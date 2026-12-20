@@ -909,7 +909,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
 
   async function rodarPlano(job) {
     const n = job.itens.length;
-    let feitos = 0, talvezLimpando = false, ultimo = job.ultimo, nota = '';
+    let feitos = 0, talvezLimpando = !!job.retomada, ultimo = job.ultimo, nota = ''; // retomada: o robô pode estar limpando desde a ponte velha
     try {
       for (let i = 0; i < n; i++) {
         const it = job.itens[i];
@@ -918,7 +918,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
         let d = await lerPlano(job);
         if (d[DP.estado] === 'fault') d = await falhaConfirmada(job, d, `antes de ${it.comodo}`);
         if (COMODO.has(d[DP.estado]) || BORDAS.has(d[DP.estado])) { informar(job, `${it.comodo}: o robô ainda está limpando; espero terminar.`); d = await esperarFimDoComodo(job, it, { cedo: true }); }
-        const permitidos = i === 0 ? new Set([...ENTRE_COMODOS, ...VOLTANDO]) : new Set([...PODE_INICIAR, ...VOLTANDO]);
+        const permitidos = i === 0 && !job.retomada ? new Set([...ENTRE_COMODOS, ...VOLTANDO]) : new Set([...PODE_INICIAR, ...VOLTANDO]);
         if (!permitidos.has(d[DP.estado])) throw new Interrompido(`O robô não está pronto para limpar ${it.comodo} (${ESTADOS[d[DP.estado]] || d[DP.estado]}).`);
         if (bateria(d) < minimoPassada(d)) d = await esperarCarga(job, it);
         const emenda = i < n - 1 && !(job.opcoes.panoACada && (i + 1) % job.opcoes.panoACada === 0);
@@ -1008,13 +1008,17 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     if (rodando()) return { ok: false, motivo: 'plano', texto: 'Já há um plano do aspirador em andamento. Diga *aspirador parar* para cancelar antes.' };
     const st = d[DP.estado];
     if (st === 'fault') return { ok: false, motivo: 'falha', texto: `O robô informou uma falha${textoFalha(d[DP.falha]) ? ': ' + textoFalha(d[DP.falha]) : ''}. Resolva antes de começar.` };
-    if (!ENTRE_COMODOS.has(st)) return { ok: false, motivo: 'estado', texto: `O robô precisa estar na base ou parado para começar o plano (agora: ${textoEstado(d).toLowerCase()}).` };
-    if (bateria(d) < BATERIA_MINIMA) return { ok: false, motivo: 'bateria', texto: `Bateria em ${bateria(d)}%: carregue o robô até pelo menos ${BATERIA_MINIMA}% antes do plano.` };
+    // retomada (plano que a ponte interrompeu ao reiniciar): o robô pode estar pausado entre passadas, voltando à base ou
+    // terminando o cômodo; o plano pega daí (espera o fim, pausa a volta e segue), sem mandá-lo antes à base
+    const retomada = op.retomada === true;
+    const aceitos = retomada ? new Set([...PODE_INICIAR, ...VOLTANDO, ...COMODO, ...BORDAS]) : ENTRE_COMODOS;
+    if (!aceitos.has(st)) return { ok: false, motivo: 'estado', texto: `O robô precisa estar na base ou parado para começar o plano (agora: ${textoEstado(d).toLowerCase()}).` };
+    if (!retomada && bateria(d) < BATERIA_MINIMA) return { ok: false, motivo: 'bateria', texto: `Bateria em ${bateria(d)}%: carregue o robô até pelo menos ${BATERIA_MINIMA}% antes do plano.` };
     pararAcompanhamento();
     const lista = prep.itens.map((x) => ({ ...x, feitas: 0, situacao: 'aguardando' }));
     const { panoACada } = prep.opcoes;
     const job = { id: ++idPlano, situacao: 'rodando', itens: lista, atual: 0, inicio: new Date().toISOString(), fim: null, mensagens: [],
-      opcoes: { ...prep.opcoes },
+      opcoes: { ...prep.opcoes }, retomada,
       cancelado: false, motivoCancelar: 'Plano cancelado.', despertar: new Set(), continuado: false, aguaAvisada: new Set(), aguaVista: new Set(), ultimo: d };
     plano = job;
     if (planoGuardado) planoGuardado = null; // o plano novo substitui o que ficou do reinício
