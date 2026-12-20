@@ -230,7 +230,8 @@ test('aspirador: robô ocupado (outra conexão aberta) responde claro e sem tent
 });
 
 test('aspirador: plano cômodo a cômodo, com passadas, pausa da volta, troca de pano e volta à base', async () => {
-  const f = await roboFalso({ voltaMs: 800 }).iniciar();   // volta à base demorada: dá tempo de pausar a volta entre as passadas
+  // volta à base demorada: dá tempo de pausar a volta entre as passadas; limpeza maior que a confirmação do início (com a máquina carregada 60 ms acabava antes dela e o cômodo era reenviado)
+  const f = await roboFalso({ voltaMs: 800, limpezaMs: 400 }).iniciar();
   const avisos = [];
   const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS, avisar: async (t) => { avisos.push(t); } });
   try {
@@ -262,7 +263,7 @@ async function planoDuasPassadas(f, extra = {}) {
 const textos = (r) => r.planoAtual().mensagens.map((m) => m.texto);
 
 test('aspirador: robô que demora para atender a pausa da volta (janela maior): a passada seguinte começa sem ir à base', async () => {
-  const f = await roboFalso({ voltaMs: 2500 }).iniciar();
+  const f = await roboFalso({ voltaMs: 2500, limpezaMs: 400 }).iniciar();
   f.atrasoPausa = 500;   // o robô só sai de to_charge 500 ms depois; a janela antiga (200) não bastava
   const { r } = await planoDuasPassadas(f, { pausaVolta: 1500 });
   try {
@@ -277,7 +278,7 @@ test('aspirador: robô que demora para atender a pausa da volta (janela maior): 
 });
 
 test('aspirador: pausa da volta com UMA escrita (101 false, o oposto do atual) e sem desfazer; a passada começa sem ir à base', async () => {
-  const f = await roboFalso({ voltaMs: 2500 }).iniciar();
+  const f = await roboFalso({ voltaMs: 2500, limpezaMs: 400 }).iniciar();
   const { r } = await planoDuasPassadas(f, { pausaVolta: 800 });
   try {
     assert.ok(await esperarAte(() => r.planoAtual().situacao === 'concluido', 8000), JSON.stringify(textos(r).slice(-4)));
@@ -291,7 +292,7 @@ test('aspirador: pausa da volta com UMA escrita (101 false, o oposto do atual) e
 });
 
 test('aspirador: definir devolve paused na hora: considera pausado e a passada começa sem ir à base', async () => {
-  const f = await roboFalso({ voltaMs: 2500 }).iniciar();   // sem atraso: o robô pausa já na escrita
+  const f = await roboFalso({ voltaMs: 2500, limpezaMs: 400 }).iniciar();   // sem atraso: o robô pausa já na escrita
   const { r } = await planoDuasPassadas(f, { pausaVolta: 800 });
   try {
     assert.ok(await esperarAte(() => r.planoAtual().situacao === 'concluido', 8000), JSON.stringify(textos(r).slice(-4)));
@@ -303,7 +304,7 @@ test('aspirador: definir devolve paused na hora: considera pausado e a passada c
 });
 
 test('aspirador: robô que ignora a pausa: 3 tentativas (uma escrita cada), espera a base e uma mensagem só', async () => {
-  const f = await roboFalso({ voltaMs: 2500 }).iniciar();
+  const f = await roboFalso({ voltaMs: 2500, limpezaMs: 400 }).iniciar();
   f.ignorarPausas = 1000;
   const { r } = await planoDuasPassadas(f, { pausaVolta: 100, esperaBase: 6000 });
   try {
