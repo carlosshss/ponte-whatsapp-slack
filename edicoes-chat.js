@@ -6,6 +6,7 @@ const path = require('path');
 const { randomUUID } = require('crypto');
 const { execFileSync } = require('child_process');
 const { lerJsonSeguro } = require('./armazem-json');
+const { gravarAtomico } = require('./gravacao-atomica');
 
 const ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const SHA = /^[a-f0-9]{10,64}$/;
@@ -326,8 +327,8 @@ function criarEdicoesChat({ base, perguntar, pasta = path.join(os.homedir(), 'po
       if (!arquivos.length) return { texto: 'A revisão voltou ao código original. Não há alterações para integrar.' };
       const edicao = { id, ia, base: commit, origemGit, arquivos, pedido: pedido.slice(0, 28000),
         ...(incompleta ? { incompleta: true, pendencias, pedidoInicial: pedidoInicial.slice(0, 28000) } : {}) };
-      fs.writeFileSync(path.join(diretorio, 'alteracoes.patch'), (commit ? 'Ponte-base: ' + commit + '\n\n' : '') + diff, { mode: 0o600 });
-      fs.writeFileSync(path.join(diretorio, 'edicao.json'), JSON.stringify(edicao), { mode: 0o600 });
+      gravarAtomico(path.join(diretorio, 'alteracoes.patch'), (commit ? 'Ponte-base: ' + commit + '\n\n' : '') + diff);
+      gravarAtomico(path.join(diretorio, 'edicao.json'), JSON.stringify(edicao));
       pronto = true;
       const texto = incompleta
         ? ['Alterações parciais salvas na cópia de trabalho.', resumo, pendencias || 'A edição ainda precisa ser concluída.'].filter(Boolean).join('\n')
