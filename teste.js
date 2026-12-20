@@ -1064,7 +1064,8 @@ test('saude: reconhece o erro real de limite do Claude em inglês', () => {
   assert.equal(s.limiteDeUso(''), null);
 });
 
-test('faturas: conta que chega pelo WhatsApp vira prazo, sem duplicar', async () => {
+test('faturas: conta que chega pelo WhatsApp vira prazo, sem duplicar', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-20T12:00:00-03:00') });
   const fs = require('fs'), os = require('os'), path = require('path');
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-fat-'));
   const estado = {};
@@ -3353,7 +3354,8 @@ test('cartões: próxima fatura separada das parceladas, e compra parcelada nova
   assert.equal(monta({ trs: [p('2026-12-05', 100, 'LOJA NOVA', 1, 3, '2026-12-05'), cr('2026-12-06', 300, 'LOJA NOVA')] }).parcelas.length, 0);
 });
 
-test('contas: o que vem no cartão sai da lista, a casa vai com as parceladas e nada conta duas vezes', async () => {
+test('contas: o que vem no cartão sai da lista, a casa vai com as parceladas e nada conta duas vezes', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-20T12:00:00-03:00') });
   const { criarContas } = require('./contas'); const { criarPainelCasa } = require('./painel-casa'); const { criarBanco } = require('./banco');
   const h = new Date(), mes = h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0');
   const l = (n, nome, valor, tipo = 'despesa') => ({ id: 'i' + n, n, tipo, nome, valor, data: mes + '-11', pago: false });
