@@ -318,7 +318,8 @@ test('aspirador: robô que ignora a pausa: 3 tentativas (uma escrita cada), espe
 });
 
 test('aspirador: plano pelo WhatsApp vem com botões: deixar rodando, já troquei o pano e parar, só para aquele plano', async () => {
-  const f = await roboFalso({ voltaMs: 800 }).iniciar();
+  // limpeza maior que a confirmação do início (com 60 ms o robô falso já voltava à base antes da confirmação e o cômodo era dado como não iniciado)
+  const f = await roboFalso({ voltaMs: 800, limpezaMs: 400 }).iniciar();
   const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS });
   const d = depsTeste(r, { atrasoBotoes: 0 });
   try {
@@ -329,7 +330,7 @@ test('aspirador: plano pelo WhatsApp vem com botões: deixar rodando, já troque
     const doPlano = d.enquetes.find((e) => e.opcoes.includes(OPCOES.SEGUIR));
     assert.match(await tocar(OPCOES.SEGUIR, doPlano.id, d), /Sigo com o plano/);
     assert.match(await tocar(OPCOES.TROQUEI, doPlano.id, d) || 'nada', /nada/, 'opção que não é dessa enquete não faz nada');
-    assert.ok(await esperarAte(() => r.planoAtual().situacao === 'esperando-pano', 8000));
+    assert.ok(await esperarAte(() => r.planoAtual().situacao === 'esperando-pano', 8000), 'não chegou a esperando-pano: ' + JSON.stringify(r.planoAtual().mensagens.slice(-4)));
     assert.ok(await esperarAte(() => d.enquetes.some((e) => e.opcoes.includes(OPCOES.TROQUEI)), 3000), 'botão da troca de pano');
     const doPano = d.enquetes.find((e) => e.opcoes.includes(OPCOES.TROQUEI));
     assert.deepEqual(doPano.opcoes, [OPCOES.TROQUEI, OPCOES.PARAR]);
