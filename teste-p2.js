@@ -1586,7 +1586,9 @@ test('Amazon: uma enquete por item com até 3 ofertas + "Pedir alteração"; toc
     enquete: async (t, o, opts) => { enquetes.push({ t, o, opts }); return true; }, avisar: async (orig, txt) => { cartoes.push(txt); return true; } });
   assert.equal(await c.comandoAoVivo('x', 'mais barato amazon arroz 1kg', 'meu:t').then(() => enquetes.length), 0, 'fora do número de avisos não manda enquete');
   await c.comandoAoVivo('x', 'mais barato amazon arroz 1kg; feijão 1kg; ketchup 1kg', 'avisos:abc');
-  await new Promise((r) => setTimeout(r, 120));
+  // espera o agendamento terminar (sem sleep fixo: a suíte paralela pode atrasar o disparo)
+  const limite = Date.now() + 10000;
+  while ((enquetes.length < 2 || !cartoes.some((t) => /ketchup 1kg/.test(t))) && Date.now() < limite) await new Promise((r) => setTimeout(r, 10));
   assert.equal(enquetes.length, 2, 'uma enquete por item achado');
   assert.ok(enquetes[0].opts && typeof enquetes[0].opts === 'object' && !enquetes[0].opts.multipla, 'seleção única; 3º argumento nunca nulo (nulo quebrava a enquete de verdade)');
   const [arroz, feijao] = [enquetes[0].o, enquetes[1].o];
