@@ -1,6 +1,6 @@
 // Saídas da conta/cartão (Pluggy) sem nota, foto ou explicação viram UM pedido de explicação; entradas só avisam.
 // Nunca move dinheiro. Só lê. Enquanto a Pluggy não estiver ligada, não faz nada.
-const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
+const { brl } = require('./formato-moeda');
 const dia = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 const { identificada, classificar } = require('./fluxo');

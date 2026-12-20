@@ -10,7 +10,7 @@ const HORA = 3600000, DIA = 24 * HORA;
 const { chaveProduto: norm } = require('./util');
 const { motivoIncompativel } = require('./apps-casa');
 const VERSAO_VALIDACAO = 'ux17';
-const brl = (v) => 'R$ ' + Number(v).toFixed(2).replace('.', ',');
+const { brl } = require('./formato-moeda');
 const maiuscula = (s) => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
 const dm = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
 const repor = (i) => ['acabou', 'acabando', 'pouco'].includes(i.estado);
