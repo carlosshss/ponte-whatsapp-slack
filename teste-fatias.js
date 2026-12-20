@@ -33,6 +33,10 @@ function preparar() {
         const opcoes = a[1] && typeof a[1] === 'object' ? { ...a[1], skip: 'em outra fatia' } : { skip: 'em outra fatia' };
         return m.call(this, nome, opcoes, typeof a[1] === 'function' ? a[1] : a[2]);
       }
+      if (nome && env.TESTE_FATIA) { // fatia filha: avisa quando cada teste começa, para o pai saber em qual ela travou
+        const i = a.findIndex((x, k) => k > 0 && typeof x === 'function');
+        if (i > 0 && a[i].length < 2) { const fn = a[i]; a = a.slice(); a[i] = function (...r) { process.stderr.write('# INICIO: ' + nome.replace(/[\r\n]+/g, ' ') + '\n'); return fn.apply(this, r); }; }
+      }
       return m.apply(this, a);
     };
     for (const k of Object.keys(m)) f[k] = (k === 'test' || k === 'it') ? f : m[k];
@@ -48,7 +52,14 @@ function preparar() {
     const e = { ...env, TESTE_FATIA: `${i}/${total}` }; delete e.NODE_TEST_CONTEXT;
     const p = spawn(process.execPath, [arquivo], { cwd: raiz, env: e, stdio: ['ignore', 'pipe', 'pipe'] });
     let saida = ''; p.stdout.on('data', (d) => { saida += d; }); p.stderr.on('data', (d) => { saida += d; });
-    filhos.push(new Promise((ok) => { p.on('close', (codigo, sinal) => ok({ i, codigo, sinal, saida })); p.on('error', (err) => ok({ i, codigo: -1, saida: String(err.message) })); }));
+    // tempo máximo por fatia (a suíte inteira leva ~2 min; o publicador desiste aos 4): mata a filha que travar e diz em que teste
+    const limite = Number(env.TESTE_FATIA_TEMPO_MS) || 180000;
+    filhos.push(new Promise((ok) => {
+      let travou = false;
+      const relogio = setTimeout(() => { travou = true; p.kill('SIGKILL'); }, limite); relogio.unref?.();
+      p.on('close', (codigo, sinal) => { clearTimeout(relogio); ok({ i, codigo, sinal, saida, travou, limite }); });
+      p.on('error', (err) => { clearTimeout(relogio); ok({ i, codigo: -1, saida: String(err.message) }); });
+    }));
   }
   global.__fatiasFilhas = filhos; global.__fatiasTotal = total;
 }
@@ -61,6 +72,15 @@ function diagnosticosFatias(ruins) {
       if (!m || /^failing tests:?$/i.test(m[1]) || /#\s*(?:SKIP|TODO)\b/i.test(m[1])) return '';
       return m[1].replace(/\s+\([\d.]+ms\)$/, '').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 160);
     }).filter(Boolean))].slice(0, 20);
+    // teste derrubado por erro assíncrono fora dele: o node só escreve "# Error: Test "nome" ... generated asynchronous activity", sem "not ok"
+    const soltos = [...String(x.saida || '').matchAll(/^#\s*Error: Test "(.+?)" at \S+ generated asynchronous activity/gm)].map((m) => m[1].replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 160));
+    for (const n of soltos) if (!nomes.includes(n)) nomes.push(n);
+    if (x.travou) {
+      const saida = String(x.saida || '');
+      const ini = [...saida.matchAll(/^# INICIO: (.+)$/gm)].map((m) => m[1]);
+      const preso = [...ini].reverse().find((n) => !saida.includes(' - ' + n + '\n') && !saida.includes(' - ' + n + ' #')) || ini[ini.length - 1];
+      return ['fatia ' + x.i + ': travou além de ' + Math.round((x.limite || 0) / 1000) + ' s e foi morta; último teste iniciado: ' + (preso ? preso.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 160) : '(nenhum)')];
+    }
     const estado = x.sinal ? 'sinal ' + x.sinal : 'código ' + (x.codigo == null ? 'desconhecido' : x.codigo);
     return nomes.length ? nomes.map((nome) => 'fatia ' + x.i + ': ' + nome)
       : ['fatia ' + x.i + ': processo terminou sem nomes de testes (' + estado + ')'];
