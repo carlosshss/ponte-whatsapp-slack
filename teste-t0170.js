@@ -153,13 +153,16 @@ test('T-0170 vídeo: três quadros (10%, 50%, 90%) e o áudio, sem lançar quand
   assert.deepEqual(nada, { quadros: [], audio: null, duracao: 0 });
 });
 
-test('T-0170 vídeo de verdade (ffmpeg do aparelho): tira quadros JPEG', async (t) => {
+test('T-0170 vídeo de verdade (ffmpeg do aparelho): tira quadros JPEG', { timeout: 120000 }, async (t) => {
   const { execFileSync } = require('child_process');
-  try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); } catch { t.skip('sem ffmpeg'); return; }
+  // nunca pendurar a suíte: sem stdin, com tempo máximo em cada chamada ao programa externo
+  const opcoes = { stdio: ['ignore', 'ignore', 'pipe'], timeout: 30000 };
+  try { execFileSync('ffmpeg', ['-version'], opcoes); } catch (e) { t.skip(e.code === 'ETIMEDOUT' ? 'ffmpeg do aparelho não respondeu em 30s' : 'sem ffmpeg'); return; }
   const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 't0170-'));
   try {
     const arq = path.join(pasta, 'v.mp4');
-    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=4:size=160x120:rate=5', '-f', 'lavfi', '-i', 'sine=duration=4', '-shortest', '-pix_fmt', 'yuv420p', arq]);
+    try { execFileSync('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=4:size=160x120:rate=5', '-f', 'lavfi', '-i', 'sine=duration=4', '-shortest', '-pix_fmt', 'yuv420p', arq], opcoes); }
+    catch (e) { if (e.code === 'ETIMEDOUT') { t.skip('ffmpeg do aparelho não respondeu em 30s'); return; } throw e; }
     const r = await AL.quadrosDoVideo(fs.readFileSync(arq));
     assert.equal(r.quadros.length, 3);
     assert.equal(r.quadros[0][0], 0xff); assert.equal(r.quadros[0][1], 0xd8, 'é JPEG');
