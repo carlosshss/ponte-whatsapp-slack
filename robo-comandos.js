@@ -326,13 +326,13 @@ async function perguntarReinicio(robo, st, deps) {
   st.reinicio = r;
   st.reinicioVisto = true;
   // tenta já: com várias publicações no dia, cada reinício vira uma mensagem só
-  const retomou = limpava ? null : await continuarReinicio(robo, st, deps, { sozinho: true });
+  const retomou = await continuarReinicio(robo, st, deps, { sozinho: true });
   const lista = faltam.map((x) => `${x.comodo} ×${x.passadas}`).join(', ');
   if (retomou && st.reinicio !== r) { await avisarDono(deps, `🤖 🔄 A ponte reiniciou no meio do plano do aspirador. ${retomou.replace(/^✅ /, '')}` + (feitos.length ? `\nJá feitos antes: ${feitos.join(', ')}.` : '')); return true; }
   const texto = `🤖 ⚠️ A ponte reiniciou no meio do plano do aspirador. Agora ${ondeRobo}.\n`
     + (feitos.length ? `Já feitos: ${feitos.join(', ')}.\n` : '')
     + `Faltam: ${lista}.\n`
-    + `Continuo sozinho ${limpava ? 'quando o robô terminar o cômodo atual' : 'assim que o robô estiver pronto'}. Para não continuar, toque *${OPCAO_CANCELAR}* ou escreva *aspirador parar*.`;
+    + `Continuo sozinho assim que o robô responder. Para não continuar, toque *${OPCAO_CANCELAR}* ou escreva *aspirador parar*.`;
   if (await avisarDono(deps, texto)) {
     const id = await enquete(deps, `Aspirador (${codigo}): a ponte reiniciou; faltam ${faltam.map((x) => `${x.comodo}×${x.passadas}`).join(', ')}. Continuo sozinho.`, [OPCAO_CONTINUAR, OPCAO_CANCELAR]);
     if (id) r.idEnquete = id;
@@ -347,7 +347,7 @@ async function continuarReinicio(robo, st, deps, { sozinho = false } = {}) {
   if (r.executando) return sozinho ? null : '⏳ Já estou retomando o plano. Espere a resposta.';
   r.executando = true;
   let x;
-  try { x = await robo.plano(r.faltam, { ...(r.salvo.opcoes || {}), avisarInicio: false }); } catch { x = { ok: false, motivo: 'erro', texto: 'Não consegui falar com o robô aspirador agora.' }; }
+  try { x = await robo.plano(r.faltam, { ...(r.salvo.opcoes || {}), avisarInicio: false, retomada: true }); } catch { x = { ok: false, motivo: 'erro', texto: 'Não consegui falar com o robô aspirador agora.' }; }
   finally { r.executando = false; }
   if (!x.ok && (PASSAGEIRO.has(x.motivo) || ESPERAR_PARA_RETOMAR.has(x.motivo))) {
     if (sozinho) return null;

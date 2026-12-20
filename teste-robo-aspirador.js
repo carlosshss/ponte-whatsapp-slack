@@ -562,30 +562,42 @@ test('aspirador: a ponte reinicia no meio do plano: continua sozinho na hora, co
   } finally { await r1.cancelar(); await f.fechar(); }
 });
 
-test('aspirador: reinício com o robô no meio do cômodo: a passada dele conta, espera terminar e segue sozinho', async () => {
-  const f = await roboFalso({ limpezaMs: 400 }).iniciar();
+test('aspirador: reinício com o robô no meio do cômodo: a passada dele conta, o plano pausa a volta e segue sem ir à base', async () => {
+  const f = await roboFalso({ limpezaMs: 300 }).iniciar();
   const pasta = pastaRobo(f.porta);
   fs.writeFileSync(path.join(pasta, 'plano.json'), JSON.stringify({ versao: 1, plano: { id: 1, situacao: 'rodando', atual: 0, inicio: new Date().toISOString(), opcoes: { panoACada: 0, terminarNaBase: true },
     itens: [{ comodo: 'Sala', id: 1, passadas: 2, feitas: 0, situacao: 'limpando' }, { comodo: 'Quarto', id: 3, passadas: 1, feitas: 0, situacao: 'aguardando' }], mensagens: [] } }));
   f.mudar({ 3: 'selectroom', 5: 'selectroom', 2: true });
   const r = robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS });
   const d = depsTeste(r);
+  const fimDaPassada = setTimeout(() => f.mudar({ 3: 'chargego', 5: 'to_charge', 2: false }), 300); // o robô termina sozinho a passada da ponte velha
   try {
     await tique(d);
-    assert.match(d.avisos[0], /Faltam: Sala ×1, Quarto ×1\./, 'a passada que o robô estava fazendo conta como feita');
-    assert.match(d.avisos[0], /Continuo sozinho quando o robô terminar o cômodo atual/);
+    assert.equal(d.avisos.length, 1, 'uma mensagem só');
+    assert.match(d.avisos[0], /A ponte reiniciou no meio do plano do aspirador\. Retomei.*1\) Sala ×1 → 2\) Quarto ×1/, 'a passada que o robô estava fazendo conta como feita');
+    assert.ok(await esperarAte(() => r.planoAtual() && r.planoAtual().situacao === 'concluido', 8000), JSON.stringify(r.planoAtual()));
+    assert.ok(f.recebidos.some((x) => x['101'] === true), 'pausou a volta à base em vez de esperar o robô chegar');
+    assert.deepEqual(f.comodosLimpos, [1, 3]);
+  } finally { clearTimeout(fimDaPassada); await r.cancelar(); await f.fechar(); }
+});
+
+test('aspirador: reinício com o robô pausado entre passadas: manda a próxima passada na hora', async () => {
+  const f = await roboFalso({ limpezaMs: 100 }).iniciar();
+  const pasta = pastaRobo(f.porta);
+  fs.writeFileSync(path.join(pasta, 'plano.json'), JSON.stringify({ versao: 1, plano: { id: 1, situacao: 'rodando', atual: 0, inicio: new Date().toISOString(), opcoes: { panoACada: 0, terminarNaBase: true },
+    itens: [{ comodo: 'Sala', id: 1, passadas: 3, feitas: 1, situacao: 'limpando' }], mensagens: [] } }));
+  f.mudar({ 3: 'chargego', 5: 'standby', 2: false }); // a ponte velha tinha acabado de pausar a volta à base
+  const r = robo.criarRobo({ pasta, portaAnuncio: 1, tempos: TEMPOS });
+  const d = depsTeste(r);
+  try {
     await tique(d);
-    assert.equal(d.avisos.length, 1, 'robô ainda limpando: espera calado');
-    assert.ok(_reinicio(r), 'continua esperando para retomar');
-    f.mudar({ 5: 'charging', 3: 'smart', 2: false });
-    await tique(d);
-    assert.match(d.avisos[1], /Retomei o plano do aspirador.*1\) Sala ×1 → 2\) Quarto ×1/);
+    assert.match(d.avisos[0], /Retomei.*1\) Sala ×2/);
     assert.ok(await esperarAte(() => r.planoAtual() && r.planoAtual().situacao === 'concluido', 8000));
-    assert.deepEqual(f.comodosLimpos.slice(-2), [1, 3]);
+    assert.deepEqual(f.comodosLimpos, [1, 1]);
   } finally { await r.cancelar(); await f.fechar(); }
 });
 
-test('aspirador: depois do reinício, "Cancelar o plano" para o robô que ficou limpando', async () => {
+test('aspirador: depois do reinício, "aspirador parar" cancela o plano retomado e para o robô', async () => {
   const f = await roboFalso({ limpezaMs: 5000 }).iniciar();
   const pasta = pastaRobo(f.porta);
   fs.writeFileSync(path.join(pasta, 'plano.json'), JSON.stringify({ versao: 1, plano: { id: 1, situacao: 'rodando', atual: 0, inicio: new Date().toISOString(), opcoes: { panoACada: 0, terminarNaBase: true },
@@ -595,12 +607,13 @@ test('aspirador: depois do reinício, "Cancelar o plano" para o robô que ficou 
   const d = depsTeste(r);
   try {
     await tique(d);
-    assert.match(d.avisos[0], /o robô está limpando cômodo/);
-    assert.match(await tocar(OPCOES.CANCELAR, d.enquetes[0].id, d), /Plano antigo do aspirador cancelado/);
-    assert.ok(f.recebidos.some((x) => x['2'] === false), 'mandou parar');
+    assert.match(d.avisos[0], /Retomei o plano do aspirador.*Para cancelar: \*aspirador parar\*/);
+    const resposta = await comando('aspirador parar', d);
+    assert.match(resposta, /cancel/i, resposta);
+    assert.ok(await esperarAte(() => f.recebidos.some((x) => x['2'] === false), 5000), 'mandou parar');
+    assert.ok(await esperarAte(() => r.planoAtual() && !['rodando', 'esperando-pano'].includes(r.planoAtual().situacao), 5000), JSON.stringify(r.planoAtual()));
     assert.equal(r.planoSalvo(), null);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(pasta, 'plano.json'), 'utf8')).plano.situacao, 'interrompido');
-  } finally { await f.fechar(); }
+  } finally { await r.cancelar(); await f.fechar(); }
 });
 
 test('aspirador: robo.json com BOM funciona; com defeito, nenhuma mensagem, log ou erro mostra a chave', async () => {
