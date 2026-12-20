@@ -50,11 +50,11 @@ const MATRIZ = [
   M('Robô aspirador (robo-aspirador.js)', 'cômodos, plano em andamento e planta', '/api/aspirador', 'aspirador', 'resumo', 'sem chave, IP ou id do robô'),
   M('Robô aspirador (robo-aspirador.js)', 'estado lido no robô (bateria, estado, erro, ajustes)', '/api/aspirador/estado', 'aspirador', 'resumo', 'sem chave, IP ou id do robô'),
   // Desenvolvimento
-  M('Melhorias (melhorias.js)', 'melhorias', D, 'melhorias/em-andamento'),
+  M('Melhorias (melhorias.js)', 'melhorias', D, 'arvore/geral', 'resumo', 'lista "Mudanças, uma a uma" em Publicações; a aba Pedidos saiu do painel em 20/12/2026'),
   M('Fila de publicação e edições do Chat', 'acompanhamento', D, 'arvore/geral'),
   M('Fila de publicação e edições do Chat', 'publicações ao vivo', '/api/publicacoes', 'arvore/geral'),
   // Conversas com as IAs
-  M('Chat com as IAs (chats.js)', 'histórico do chat', '/api/chat', 'chat/claude'),
+  M('Chat com as IAs (chats.js)', 'histórico do chat', '', '', 'nenhuma', 'a aba Conversa saiu do painel a pedido do dono em 20/12/2026'),
   // Sistema
   M('Estado em disco (estado-disco.js)', 'estadoDisco', D, 'robo/diagnostico'),
   M('Agendador (agendador.js)', 'rotinas', D, 'robo/diagnostico'),

@@ -38,10 +38,10 @@ Gerada por `node painel-matriz.js --md` a partir de `painel-matriz.js`. O teste 
 | Gmail autorizado (compras-gmail.js) | `compras externas sugeridas` | `/api/compras/gmail` | `casa/carrinho` | resumo | só cabeçalhos autenticados |
 | Robô aspirador (robo-aspirador.js) | `cômodos, plano em andamento e planta` | `/api/aspirador` | `aspirador` | resumo | sem chave, IP ou id do robô |
 | Robô aspirador (robo-aspirador.js) | `estado lido no robô (bateria, estado, erro, ajustes)` | `/api/aspirador/estado` | `aspirador` | resumo | sem chave, IP ou id do robô |
-| Melhorias (melhorias.js) | `melhorias` | `/api/dados` | `melhorias/em-andamento` | completa |  |
+| Melhorias (melhorias.js) | `melhorias` | `/api/dados` | `arvore/geral` | resumo | lista "Mudanças, uma a uma" em Publicações; a aba Pedidos saiu do painel em 20/12/2026 |
 | Fila de publicação e edições do Chat | `acompanhamento` | `/api/dados` | `arvore/geral` | completa |  |
 | Fila de publicação e edições do Chat | `publicações ao vivo` | `/api/publicacoes` | `arvore/geral` | completa |  |
-| Chat com as IAs (chats.js) | `histórico do chat` | `/api/chat` | `chat/claude` | completa |  |
+| Chat com as IAs (chats.js) | `histórico do chat` | — | — | nenhuma | a aba Conversa saiu do painel a pedido do dono em 20/12/2026 |
 | Estado em disco (estado-disco.js) | `estadoDisco` | `/api/dados` | `robo/diagnostico` | completa |  |
 | Agendador (agendador.js) | `rotinas` | `/api/dados` | `robo/diagnostico` | completa |  |
 | Integrações (Google, Pluggy, Mercado Livre) | `integracoes` | `/api/dados` | `robo/integracoes` | resumo | capacidade e estado, nunca credenciais |

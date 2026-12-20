@@ -3,7 +3,7 @@
 const raiz = document.getElementById('raiz'), recado = document.getElementById('recado');
 let atualizacaoPedida = false;
 let csrf = '', D = null, emAcao = false, acessoRemotoAtivo = false;
-const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['aspirador', '🧹', 'Aspirador'], ['melhorias', '✧', 'Pedidos'], ['chat', '💬', 'Conversa'], ['arvore', '🌳', 'Publicações'], ['robo', '⚙︎', 'Robô']];
+const ABAS = [['hoje', '☼', 'Hoje'], ['dinheiro', 'R$', 'Dinheiro'], ['casa', '⌂', 'Casa'], ['aspirador', '🧹', 'Aspirador'], ['arvore', '🌳', 'Publicações'], ['robo', '⚙︎', 'Robô']];
 // Tema do painel: 'auto' segue o sistema; 'claro' e 'escuro' fixam a escolha do dono.
 const TEMAS = [['auto', 'Automático', '◐'], ['claro', 'Claro', '☀'], ['escuro', 'Escuro', '☾']];
 function temaSalvo() {
@@ -24,7 +24,7 @@ function botaoTema() {
 }
 const DESTINOS = {
   hoje: ['bem-estar', 'atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos'], casa: ['resumo', 'assistente', 'lista', 'lotes', 'recorrencia', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'links', 'encomendas', 'equipamentos', 'gestao', 'orcamento', 'economia', 'bem-estar'],
-  aspirador: [], melhorias: ['em-andamento', 'historico', 'novo-pedido'], chat: ['claude', 'codex', 'deepseek'], arvore: ['geral'], robo: ['conexao', 'assistente', 'historico', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria', 'autorizacoes'],
+  aspirador: [], arvore: ['geral'], robo: ['conexao', 'assistente', 'historico', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria', 'autorizacoes'],
 };
 // Os nomes são os mesmos das seções; o caminho não depende de dados financeiros ou de conteúdo privado.
 const NOMES_SECOES = {
@@ -50,8 +50,10 @@ function caminhoPainel(aba, parte, id) {
 function destinoAtual() {
   const [aba, parte, id] = location.hash.slice(1).split('/');
   if (aba === 'busca') return ['busca', ''];
+  // Pedidos e Conversa saíram do painel (pedido do dono, 20/12/2026): links antigos abrem Publicações.
+  if (aba === 'melhorias' || aba === 'chat') return ['arvore', '', ''];
   if (!ABAS.some(([k]) => k === aba)) return ['hoje', ''];
-  const aceitaRegistro = (aba === 'melhorias' && ['historico', 'em-andamento'].includes(parte)) || (aba === 'hoje' && parte === 'agenda') || (aba === 'dinheiro' && ['gastos', 'contas'].includes(parte));
+  const aceitaRegistro = (aba === 'hoje' && parte === 'agenda') || (aba === 'dinheiro' && ['gastos', 'contas'].includes(parte));
   const opaco = aba === 'hoje' && parte === 'conversas' ? /^[a-f0-9]{16}$/ :
     aba === 'hoje' && parte === 'tarefas' ? /^[WP][1-9]\d*$/ :
       aba === 'casa' && parte === 'carrinho' ? /^[a-f0-9]{10}$/ :
@@ -351,7 +353,7 @@ function abaHoje(d, parte, id) {
     if (a.aba === 'dinheiro') return a.rotulo === 'Responder' ? 'dinheiro/gastos' : 'dinheiro/contas';
     if (a.aba === 'robo') return 'robo/conexao';
     if (a.aba === 'casa') return 'casa/precos';
-    if (a.aba === 'melhorias') return 'melhorias/em-andamento';
+    if (a.aba === 'melhorias') return 'arvore';
     return a.aba;
   };
   const acaoDe = (a, i) => {
@@ -372,7 +374,6 @@ function abaHoje(d, parte, id) {
     ['dinheiro/contas', 'R$', 'Contas do mês'],
     ['casa/estoque', '⌂', 'Estoque da casa'], ['hoje/bem-estar', '♡', 'Água e refeições'],
     ['casa/precos', '↘', 'Ver preços'],
-    ['melhorias/novo-pedido', '✧', 'Novo pedido'],
     ['hoje/tarefas', '≡', 'Acompanhar tarefas'],
     ['hoje/conversas', '☎', 'Atendimentos'],
     ['hoje/documentos', '▤', 'Documentos'],
@@ -3385,8 +3386,7 @@ function galhoArvore(m) {
   const situacao=m.faltaReiniciar?'Aguardando reinício':m.estado==='falhou'?'Falhou':m.esperaVoce?'Aguardando sua decisão':ESTADO_MELHORIA_REAL[m.estado]||m.estado||'Sem estado';
   return el('article',{class:'arvore-galho'},el('div',{class:'arvore-cabeca'},el('span',{class:'arvore-id'},'#'+m.id),
     el('span',{class:'arvore-assunto'},String(m.titulo||m.texto||'Pedido '+m.id).slice(0,140)),etiqueta(situacao,m.estado==='falhou'||m.faltaReiniciar?'aviso':'neutro')),
-    m.resumo?el('p',{class:'suave arvore-detalhe'},fraseInicial(String(m.resumo).slice(0,240))):null,
-    el('div',{class:'botoes'},atalho('melhorias/'+(['aplicada','descartada'].includes(m.estado)?'historico/'+m.id:'em-andamento/'+m.id),'Ver melhoria')));
+    m.resumo?el('p',{class:'suave arvore-detalhe'},fraseInicial(String(m.resumo).slice(0,240))):null);
 }
 // ---------- publicações ao vivo (T-0046): a fila única e as edições do Chat na mesma lista ----------
 const pubVivo = { dados: null, falha: 0, lendo: false, acao: '' };
@@ -3468,8 +3468,7 @@ function galhoPublicacao(p) {
       el('ul', { class: 'pub-levou' }, p.levou.map((c) => el('li', {}, el('span', { class: 'arvore-id' }, c.split(' ')[0]), ' ' + c.slice(c.indexOf(' ') + 1))))) : null,
     ruim && p.texto ? dobra('pub-' + p.id, 'Ver o erro', el('pre', { class: 'log', tabindex: '0' }, p.texto))
       : p.texto && p.situacao !== 'publicada' ? el('p', { class: 'suave arvore-detalhe' }, p.texto) : null,
-    acoes,
-    p.chat ? el('div', { class: 'botoes' }, atalho('chat/' + (ehIA(p.quem) ? p.quem : 'claude'), 'Abrir chat da edição')) : null);
+    acoes);
 }
 /** Uma frase sobre o que está acontecendo agora, com o que é mais importante primeiro. */
 function agoraPublicacao(a) {
@@ -4674,14 +4673,7 @@ setInterval(() => {
   if (planoAtivo(aspiradorPainel.dados.plano) || Date.now() - aspiradorPainel.lidoEm > 60000) carregarAspirador();
 }, 5000);
 
-const PEDIDOS = [['chat', 'Conversa'], ['melhorias', 'Pedidos'], ['arvore', 'Publicações']];
-/** A barra de cima da área "Pedidos": as três telas são partes da mesma coisa. */
-const comPedidos = (atual, tela) => (...args) => {
-  const r = tela(...args);
-  if (Array.isArray(r)) r.splice(1, 0, el('nav', { class: 'subnav area-pedidos', 'aria-label': 'Pedidos ao robô' }, PEDIDOS.map(([k, nome]) => el('a', { href: '#' + k, 'aria-current': k === atual ? 'page' : null }, nome))));
-  return r;
-};
-const telas = { busca: abaBusca, hoje: abaHoje, dinheiro: dinheiroComAtalhos, casa: abaCasa, aspirador: abaAspirador, melhorias: comPedidos('melhorias', abaMelhorias), chat: comPedidos('chat', abaChat), arvore: comPedidos('arvore', abaArvore), robo: abaRobo };
+const telas = { busca: abaBusca, hoje: abaHoje, dinheiro: dinheiroComAtalhos, casa: abaCasa, aspirador: abaAspirador, arvore: abaArvore, robo: abaRobo };
 
 const SECOES_DINHEIRO = [
   ['resumo', 'Visão geral'], ['projecao', 'Próximo mês'], ['contas', 'Contas'], ['cartoes', 'Cartões'], ['gastos', 'Gastos'], ['extrato', 'Extrato'], ['banco', 'Banco'], ['financiamentos','Financiamentos'],
@@ -5576,9 +5568,7 @@ function dadosVisiveis(aba, parte) {
     d.dia?.appsLojas, d.dia?.sugestoesNomes, d.dia?.equipamentos, d.dia?.vencimentosCasa, d.dia?.entregas, d.dia?.economia, d.dia?.precosDaLista, d.dia?.estoque, d.dia?.contasCasa, ['', 'resumo','compras'].includes(parte) ? d.maisCompra : null, ['', 'resumo','lista', 'estoque', 'precos', 'ofertas'].includes(parte) ? d.dia?.precos : null,
     ['', 'resumo','lista', 'ofertas', 'precos'].includes(parte) ? d.dia?.ofertasLocais : null, ['', 'resumo','bem-estar'].includes(parte) ? d.bemEstar : null, d.avisos];
   if (aba === 'aspirador') { const a = aspiradorPainel; return [a.dados, a.erro, a.lendoEstado, a.acao, confirmaAspirador && [confirmaAspirador.onde, confirmaAspirador.texto, confirmaAspirador.detalhe], versaoFormAspirador, emAcao]; }
-  if (aba === 'melhorias') return d.melhorias;
   if (aba === 'arvore') return [d.melhorias, pubVivo.dados || d.acompanhamento, pubVivo.falha >= 2];
-  if (aba === 'chat') return [conversas.get(chatEmTela)];
   if (aba === 'robo' && parte === 'memoria') return painelMemoria;
   if (aba === 'robo' && parte === 'integracoes') return [d.integracoes, conexaoMercadoLivre];
   const s = d.servidor || {};
@@ -5644,7 +5634,7 @@ function desenhar({ navegar = false } = {}) {
     }
   }
   for (const link of document.querySelectorAll('[data-aba]')) {
-    if (link.dataset.aba === (aba === 'melhorias' || aba === 'arvore' ? 'chat' : aba)) link.setAttribute('aria-current', 'page');
+    if (link.dataset.aba === aba) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
   if (navegar) {
