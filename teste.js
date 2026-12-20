@@ -7182,12 +7182,19 @@ test('painel: medidas do aparelho exigem a senha e só levam o histórico quando
   try {
     if (!srv.listening) await once(srv, 'listening');
     const url = 'http://127.0.0.1:' + srv.address().port;
-    assert.equal((await fetch(url + '/api/aparelho')).status, 401); assert.equal(pedidos.length, 0);
-    const l = await fetch(url + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ senha: 'senha-de-teste-123' }) });
-    const headers = { cookie: String(l.headers.get('set-cookie')).split(';')[0] };
+    // 'connection: close': nenhum soquete keep-alive fica no pool do undici para ser destruído pelo servidor depois do teste
+    const fim = { connection: 'close' };
+    const semSenha = await fetch(url + '/api/aparelho', { headers: fim }); await semSenha.arrayBuffer();
+    assert.equal(semSenha.status, 401); assert.equal(pedidos.length, 0);
+    const l = await fetch(url + '/api/login', { method: 'POST', headers: { ...fim, 'content-type': 'application/json' }, body: JSON.stringify({ senha: 'senha-de-teste-123' }) });
+    await l.arrayBuffer(); // consome o corpo: sem isso o undici ainda tem a conexão em uso quando o servidor fecha
+    const headers = { ...fim, cookie: String(l.headers.get('set-cookie')).split(';')[0] };
     assert.deepEqual(await fetch(url + '/api/aparelho', { headers }).then((r) => r.json()), { cpu: 9 });
-    await fetch(url + '/api/aparelho?serie=1', { headers }); assert.deepEqual(pedidos, [{ serie: false }, { serie: true }]);
-  } finally { srv.closeAllConnections?.(); srv.close(); fs.rmSync(base, { recursive: true, force: true }); }
+    await (await fetch(url + '/api/aparelho?serie=1', { headers })).arrayBuffer(); assert.deepEqual(pedidos, [{ serie: false }, { serie: true }]);
+  } finally {
+    const fechou = once(srv, 'close'); srv.closeAllConnections?.(); srv.close(); await fechou; // espera o servidor fechar de verdade
+    fs.rmSync(base, { recursive: true, force: true });
+  }
 });
 
 test('compras: combina modalidades conhecidas por loja sem presumir valores ausentes', () => {
