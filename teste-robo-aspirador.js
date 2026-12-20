@@ -26,7 +26,7 @@ const TEMPOS = { conectar: 400, resposta: 400, retentar: 20, folga: 20, descober
 function roboFalso({ limpezaMs = 60, voltaMs = 50, umaPorVez = true, device22 = false, avulso = false } = {}) {
   const chave = Buffer.from(CHAVE);
   const dps = { 2: false, 3: 'chargego', 5: 'charge_done', 6: 100, 14: 'normal', 16: 0, 17: 0, 18: 0, 101: false, 102: '2', 107: false, 109: 0, 110: true, 111: 'cn', 112: 100, 113: true };
-  const r = { dps, comodosLimpos: [], recebidos: [], conexoes: 0, abertas: new Set(), timers: new Set(), ignorarPausas: 0 };
+  const r = { dps, comodosLimpos: [], recebidos: [], conexoes: 0, abertas: new Set(), timers: new Set(), ignorarPausas: 0, atrasoPausa: 0, soMudando: false };
   const depois = (ms, f) => { const t = setTimeout(() => { r.timers.delete(t); f(); }, ms); r.timers.add(t); };
   const limparTimers = () => { for (const t of r.timers) clearTimeout(t); r.timers.clear(); };
   const avisar = (mud) => {
@@ -50,7 +50,9 @@ function roboFalso({ limpezaMs = 60, voltaMs = 50, umaPorVez = true, device22 = 
         });
       } else if (k === '101' && v === true) {
         if (r.ignorarPausas > 0) { r.ignorarPausas--; continue; }
-        if (dps[5] === 'to_charge') { limparTimers(); depois(10, () => mudar({ 5: 'standby', 2: false, 101: false })); }
+        if (r.soMudando && dps[101] === true) continue; // como o Tuya real: escrever o valor que já está lá não faz nada
+        if (dps[5] === 'to_charge' && r.atrasoPausa) { depois(r.atrasoPausa, () => { if (dps[5] === 'to_charge') { limparTimers(); mudar({ 5: 'standby', 2: false, 101: false }); } }); mudar({ 101: true }); }
+        else if (dps[5] === 'to_charge') { limparTimers(); depois(10, () => mudar({ 5: 'standby', 2: false, 101: false })); }
         else if (['selectroom', 'smart'].includes(dps[5])) { limparTimers(); mudar({ 5: 'paused' }); }
       } else if (k === '101' && v === false && dps[5] === 'paused') { mudar({ 5: dps[3] === 'smart' ? 'smart' : 'selectroom', 101: true }); depois(limpezaMs, voltarBase); }
       else if (k === '3' && v === 'chargego') { limparTimers(); voltarBase(); }
@@ -239,6 +241,56 @@ test('aspirador: plano cômodo a cômodo, com passadas, pausa da volta, troca de
     assert.deepEqual(r.planoAtual().itens.map((i) => [i.comodo, i.feitas, i.situacao]), [['Sala', 2, 'concluido'], ['Corredor', 1, 'concluido'], ['Quarto', 1, 'concluido']]);
     assert.ok(avisos.some((t) => /Plano do aspirador concluído: 3 de 3/.test(t)));
     assert.ok(!JSON.stringify(avisos).includes(CHAVE), 'a chave nunca vai em aviso');
+  } finally { await r.cancelar(); await f.fechar(); }
+});
+
+async function planoDuasPassadas(f, extra = {}) {
+  const avisos = [];
+  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: { ...TEMPOS, ...extra }, avisar: async (t) => { avisos.push(t); } });
+  const p = await r.plano([{ comodo: 'Sala', passadas: 2 }]);
+  assert.equal(p.ok, true, p.texto);
+  return { r, avisos };
+}
+const textos = (r) => r.planoAtual().mensagens.map((m) => m.texto);
+
+test('aspirador: robô que demora para atender a pausa da volta (janela maior): a passada seguinte começa sem ir à base', async () => {
+  const f = await roboFalso({ voltaMs: 2500 }).iniciar();
+  f.atrasoPausa = 500;   // o robô só sai de to_charge 500 ms depois; a janela antiga (200) não bastava
+  const { r } = await planoDuasPassadas(f, { pausaVolta: 1500 });
+  try {
+    assert.ok(await esperarAte(() => r.planoAtual().situacao === 'concluido', 8000), JSON.stringify(textos(r).slice(-4)));
+    assert.deepEqual(f.comodosLimpos, [1, 1]);
+    const m = textos(r);
+    assert.equal(m.filter((t) => /pausando a volta à base/.test(t)).length, 1, 'uma mensagem por passada');
+    assert.ok(!m.some((t) => /\(\d\/3\)|não atendeu/.test(t)), m.join(' | '));
+    assert.ok(r.planoAtual().diagnostico.length >= 2, 'registro dos DPs no plano');
+    assert.ok(r.planoAtual().diagnostico.every((x) => Object.keys(x.dps).every((k) => ['2', '3', '5', '101'].includes(k))));
+  } finally { await r.cancelar(); await f.fechar(); }
+});
+
+test('aspirador: DP 101 já true que só obedece quando o valor muda: alterna false → true e pausa a volta', async () => {
+  const f = await roboFalso({ voltaMs: 2500 }).iniciar();
+  f.soMudando = true;
+  const { r } = await planoDuasPassadas(f, { pausaVolta: 800, alternaPausa: 30 });
+  try {
+    assert.ok(await esperarAte(() => r.planoAtual().situacao === 'concluido', 8000), JSON.stringify(textos(r).slice(-4)));
+    assert.deepEqual(f.comodosLimpos, [1, 1]);
+    const seq = f.recebidos.filter((d) => '101' in d).map((d) => d['101']);
+    assert.ok(seq.join().includes('false,true'), 'alternou 101: ' + seq.join());
+    assert.ok(!textos(r).some((t) => /\(\d\/3\)/.test(t)));
+  } finally { await r.cancelar(); await f.fechar(); }
+});
+
+test('aspirador: robô que nunca atende a pausa da volta: espera a base e só uma mensagem de desistência', async () => {
+  const f = await roboFalso({ voltaMs: 2500 }).iniciar();
+  f.ignorarPausas = 1000;
+  const { r } = await planoDuasPassadas(f, { pausaVolta: 100, alternaPausa: 10, esperaBase: 6000 });
+  try {
+    assert.ok(await esperarAte(() => r.planoAtual().situacao === 'concluido', 10000), JSON.stringify(textos(r).slice(-4)));
+    assert.deepEqual(f.comodosLimpos, [1, 1]);
+    const m = textos(r);
+    assert.equal(m.filter((t) => /não atendeu a pausa; espero chegar à base/.test(t)).length, 1, m.join(' | ') + JSON.stringify(r.planoAtual().diagnostico.slice(0,6)));
+    assert.ok(!m.some((t) => /\(\d\/3\)/.test(t)));
   } finally { await r.cancelar(); await f.fechar(); }
 });
 

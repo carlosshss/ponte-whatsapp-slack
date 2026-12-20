@@ -209,7 +209,7 @@ const MOTIVOS = { ocupado: 'robô ocupado (o programa do notebook ou o app do ce
 const TEMPOS = {
   conectar: 4000, resposta: 5000, retentar: 1500, folga: 250, descoberta: 8000, cacheDescoberta: 60000, intervalo: 700, confirmaAcao: 2000, inicioGeral: 5000,
   enquete: 3000, leitura: 30000, respostaComodo: 4000, autoInicio: 3000, inicioPoll: 6000, confirmarInicio: 2000, entreTentativas: 2000,
-  aposErroEnvio: 3000, pausaVolta: 4000, tentativasPausa: 3, assentar: 1000, esperaBase: 240000, retornoBase: 240000, acordar: 45000,
+  aposErroEnvio: 3000, pausaVolta: 15000, alternaPausa: 1000, tentativasPausa: 3, assentar: 1000, esperaBase: 240000, retornoBase: 240000, acordar: 45000,
   falhaConfirma: 3000, offline: 90000, limiteComodo: 3600000, recarga: 5 * 3600000, cheioGraca: 240000, avisoRecarga: 300000,
   lembretePano: 30 * 60000, limitePano: 6 * 3600000,
   semResposta: 20000, avisoRepetido: 10 * 60000, avisosPorHora: 30, acompanhar: 15000, limiteGeral: 4 * 3600000,
@@ -582,6 +582,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     id: j.id, situacao: j.situacao, atual: j.atual, inicio: j.inicio, fim: j.fim || null, opcoes: { ...j.opcoes },
     itens: j.itens.map((i) => ({ comodo: i.comodo, id: i.id, passadas: i.passadas, feitas: i.feitas, situacao: i.situacao, minutos: i.minutos ?? null })),
     mensagens: j.mensagens.slice(-30),
+    diagnostico: (j.diagnostico || []).slice(-40), // DPs lidos/devolvidos nas pausas da volta: só registro interno, nunca vai ao WhatsApp
   };
   const planoAtual = () => fotografia(plano);
   function mudou() {
@@ -742,15 +743,32 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     }
     return null;
   }
-  /** Interrompe a volta à base para começar a próxima passada (o robô às vezes ignora: repete até 3 vezes). */
+  /** Registro interno (arquivo do plano) dos DPs 2, 3, 5 e 101: o que o robô mostrava e o que devolveu ao comando. */
+  const DPS_DIAGNOSTICO = ['2', '3', '5', '101'];
+  function diagnosticar(job, quando, dps) {
+    const o = {}; for (const k of DPS_DIAGNOSTICO) if (dps && k in dps) o[k] = dps[k];
+    (job.diagnostico || (job.diagnostico = [])).push({ em: new Date().toISOString(), quando, dps: o });
+    if (job.diagnostico.length > 80) job.diagnostico.splice(0, job.diagnostico.length - 80);
+    mudou();
+  }
+  /** Interrompe a volta à base para começar a próxima passada. O robô às vezes ignora: janela de T.pausaVolta por tentativa e,
+   *  se o DP 101 já estiver true (resto de pausa anterior; o Tuya ignora escrever o mesmo valor), alterna false → true. */
   async function pausarVolta(job) {
     let st = (await lerPlano(job))[DP.estado];
     if (PODE_INICIAR.has(st)) return true;
     if (!VOLTANDO.has(st)) return false;
     for (let tentativa = 1; tentativa <= T.tentativasPausa; tentativa++) {
       checar(job);
-      if (tentativa > 1) informar(job, `O robô não atendeu a pausa da volta à base; pausando de novo (${tentativa}/${T.tentativasPausa}).`);
-      try { await comRobo((s) => s.definir({ [DP.pausa]: true }, { ms: 300 })); } catch { /* confere pelo estado */ }
+      let antes = null; try { antes = await ler(); diagnosticar(job, `antes da tentativa ${tentativa}`, antes); } catch { /* segue sem leitura */ }
+      try {
+        if (antes && antes[DP.pausa] === true) {
+          const solto = await comRobo((s) => s.definir({ [DP.pausa]: false }, { ms: 300 }));
+          diagnosticar(job, `101:false da tentativa ${tentativa} devolveu`, solto);
+          await esperar(job, T.alternaPausa);
+        }
+        const devolvido = await comRobo((s) => s.definir({ [DP.pausa]: true }, { ms: 300 }));
+        diagnosticar(job, `101:true da tentativa ${tentativa} devolveu`, devolvido);
+      } catch { /* confere pelo estado */ }
       const limite = Date.now() + T.pausaVolta;
       while (Date.now() < limite) {
         await esperar(job, T.intervalo);
@@ -763,6 +781,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
           if (PODE_INICIAR.has(de_novo)) return true;
         }
       }
+      try { diagnosticar(job, `fim da janela da tentativa ${tentativa}`, await ler()); } catch { /* segue */ }
       if (!VOLTANDO.has(st) && !COMODO.has(st)) return false;
     }
     return false;
@@ -1020,7 +1039,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     pararAcompanhamento();
     const lista = prep.itens.map((x) => ({ ...x, feitas: 0, situacao: 'aguardando' }));
     const { panoACada } = prep.opcoes;
-    const job = { id: ++idPlano, situacao: 'rodando', itens: lista, atual: 0, inicio: new Date().toISOString(), fim: null, mensagens: [],
+    const job = { id: ++idPlano, situacao: 'rodando', itens: lista, atual: 0, inicio: new Date().toISOString(), fim: null, mensagens: [], diagnostico: [],
       opcoes: { ...prep.opcoes }, retomada,
       cancelado: false, motivoCancelar: 'Plano cancelado.', despertar: new Set(), continuado: false, aguaAvisada: new Set(), aguaVista: new Set(), ultimo: d };
     plano = job;
