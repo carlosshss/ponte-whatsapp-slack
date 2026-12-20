@@ -26,7 +26,7 @@ const TEMPOS = { conectar: 400, resposta: 400, retentar: 20, folga: 20, descober
 function roboFalso({ limpezaMs = 60, voltaMs = 50, umaPorVez = true, device22 = false, avulso = false } = {}) {
   const chave = Buffer.from(CHAVE);
   const dps = { 2: false, 3: 'chargego', 5: 'charge_done', 6: 100, 14: 'normal', 16: 0, 17: 0, 18: 0, 101: false, 102: '2', 107: false, 109: 0, 110: true, 111: 'cn', 112: 100, 113: true };
-  const r = { dps, comodosLimpos: [], recebidos: [], conexoes: 0, abertas: new Set(), timers: new Set(), ignorarPausas: 0, atrasoPausa: 0, soMudando: false };
+  const r = { dps, comodosLimpos: [], recebidos: [], conexoes: 0, abertas: new Set(), timers: new Set(), ignorarPausas: 0, atrasoPausa: 0, soMudando: false, pausadaIgnora: true };
   const depois = (ms, f) => { const t = setTimeout(() => { r.timers.delete(t); f(); }, ms); r.timers.add(t); };
   const limparTimers = () => { for (const t of r.timers) clearTimeout(t); r.timers.clear(); };
   const avisar = (mud) => {
@@ -41,6 +41,7 @@ function roboFalso({ limpezaMs = 60, voltaMs = 50, umaPorVez = true, device22 = 
         const q = P.lerQuadroComodos(v);
         if (!q || q.cmd !== 0x37 || q.ids.some((id) => !COMODOS.some((c) => c[1] === id))) { mudar({ 109: 512 }); depois(5, () => mudar({ 109: 0 })); continue; }
         if (dps[5] === 'to_charge') { mudar({ 109: 8 }); depois(5, () => mudar({ 109: 0 })); continue; }
+        if (dps[5] === 'paused' && dps[2] === true && r.pausadaIgnora) continue; // tarefa pausada aberta: o comando de cômodo é ignorado
         mudar({ 109: 2048 });
         depois(10, () => {
           limparTimers();
@@ -48,13 +49,20 @@ function roboFalso({ limpezaMs = 60, voltaMs = 50, umaPorVez = true, device22 = 
           mudar({ 109: 0, 3: 'selectroom', 5: 'selectroom', 2: true, 101: true, 6: Math.max(1, dps[6] - 1) });
           depois(limpezaMs, voltarBase);
         });
-      } else if (k === '101' && v === true) {
+      } else if (k === '101' && v === false) {
+        // como o robô real: 101 alterna a tarefa; na volta (101 true) escrever false pausa (a resposta pode trazer o estado ou vir vazia)
         if (r.ignorarPausas > 0) { r.ignorarPausas--; continue; }
-        if (r.soMudando && dps[101] === true) continue; // como o Tuya real: escrever o valor que já está lá não faz nada
-        if (dps[5] === 'to_charge' && r.atrasoPausa) { depois(r.atrasoPausa, () => { if (dps[5] === 'to_charge') { limparTimers(); mudar({ 5: 'standby', 2: false, 101: false }); } }); mudar({ 101: true }); }
-        else if (dps[5] === 'to_charge') { limparTimers(); depois(10, () => mudar({ 5: 'standby', 2: false, 101: false })); }
+        if (dps[5] === 'to_charge') {
+          const pausar = () => { if (dps[5] === 'to_charge') { limparTimers(); mudar({ 5: 'paused', 101: false, 2: true }); } };
+          if (r.atrasoPausa) depois(r.atrasoPausa, pausar); else pausar();
+        } else if (dps[5] === 'paused') { mudar({ 5: dps[3] === 'smart' ? 'smart' : 'selectroom', 101: true }); depois(limpezaMs, voltarBase); }
+        else mudar({ 101: false });
+      } else if (k === '101' && v === true) {
+        if (r.soMudando && dps[101] === true) continue; // escrever o valor que já está lá não faz nada
+        if (dps[5] === 'paused') { r.desfezPausa = true; mudar({ 5: 'to_charge', 101: true, 2: true }); depois(voltaMs, () => mudar({ 5: 'charging', 2: false })); } // retoma a volta
         else if (['selectroom', 'smart'].includes(dps[5])) { limparTimers(); mudar({ 5: 'paused' }); }
-      } else if (k === '101' && v === false && dps[5] === 'paused') { mudar({ 5: dps[3] === 'smart' ? 'smart' : 'selectroom', 101: true }); depois(limpezaMs, voltarBase); }
+        else mudar({ 101: true });
+      }
       else if (k === '3' && v === 'chargego') { limparTimers(); voltarBase(); }
       else if (k === '3' && v === 'smart') { limparTimers(); mudar({ 3: 'smart', 5: 'smart', 2: true }); depois(limpezaMs, voltarBase); }
       else if (k === '3') mudar({ 3: v });
@@ -231,7 +239,7 @@ test('aspirador: plano cômodo a cômodo, com passadas, pausa da volta, troca de
     assert.match(p.texto, /1\) Sala ×2 → 2\) Corredor ×1 → 3\) Quarto ×1/);
     assert.ok(await esperarAte(() => r.planoAtual().situacao === 'esperando-pano', 8000), 'parou para a troca de pano: ' + JSON.stringify(r.planoAtual().mensagens.slice(-3)));
     assert.deepEqual(f.comodosLimpos, [1, 1, 7], 'sala duas vezes e corredor, antes da troca');
-    assert.ok(f.recebidos.some((d) => d['101'] === true), 'pausou a volta à base entre as passadas');
+    assert.ok(f.recebidos.some((d) => d['101'] === false), 'pausou a volta à base entre as passadas');
     assert.ok(avisos.some((t) => /troque o pano/i.test(t)), 'avisou no WhatsApp para trocar o pano');
     await new Promise((ok) => setTimeout(ok, 100));
     assert.deepEqual(f.comodosLimpos, [1, 1, 7], 'espera o dono: não segue sozinho');
@@ -268,29 +276,43 @@ test('aspirador: robô que demora para atender a pausa da volta (janela maior): 
   } finally { await r.cancelar(); await f.fechar(); }
 });
 
-test('aspirador: DP 101 já true que só obedece quando o valor muda: alterna false → true e pausa a volta', async () => {
+test('aspirador: pausa da volta com UMA escrita (101 false, o oposto do atual) e sem desfazer; a passada começa sem ir à base', async () => {
   const f = await roboFalso({ voltaMs: 2500 }).iniciar();
-  f.soMudando = true;
-  const { r } = await planoDuasPassadas(f, { pausaVolta: 800, alternaPausa: 30 });
+  const { r } = await planoDuasPassadas(f, { pausaVolta: 800 });
   try {
     assert.ok(await esperarAte(() => r.planoAtual().situacao === 'concluido', 8000), JSON.stringify(textos(r).slice(-4)));
     assert.deepEqual(f.comodosLimpos, [1, 1]);
     const seq = f.recebidos.filter((d) => '101' in d).map((d) => d['101']);
-    assert.ok(seq.join().includes('false,true'), 'alternou 101: ' + seq.join());
-    assert.ok(!textos(r).some((t) => /\(\d\/3\)/.test(t)));
+    assert.deepEqual(seq, [false], 'uma escrita só, false: ' + seq.join());
+    assert.ok(!f.desfezPausa, 'não mandou o valor de volta');
+    assert.ok(!textos(r).some((t) => /\(\d\/3\)|não atendeu|mando o robô à base/.test(t)), textos(r).join(' | '));
+    assert.ok(r.planoAtual().diagnostico.some((x) => /101:false/.test(x.quando)), 'diagnóstico da escrita');
   } finally { await r.cancelar(); await f.fechar(); }
 });
 
-test('aspirador: robô que nunca atende a pausa da volta: espera a base e só uma mensagem de desistência', async () => {
+test('aspirador: definir devolve paused na hora: considera pausado e a passada começa sem ir à base', async () => {
+  const f = await roboFalso({ voltaMs: 2500 }).iniciar();   // sem atraso: o robô pausa já na escrita
+  const { r } = await planoDuasPassadas(f, { pausaVolta: 800 });
+  try {
+    assert.ok(await esperarAte(() => r.planoAtual().situacao === 'concluido', 8000), JSON.stringify(textos(r).slice(-4)));
+    assert.deepEqual(f.comodosLimpos, [1, 1]);
+    assert.equal(f.recebidos.filter((d) => '101' in d).length, 1, 'não reenviou com o robô já pausado');
+    assert.ok(f.recebidos.some((d) => d['2'] === false), 'encerrou a tarefa pausada antes de mandar o cômodo');
+    assert.ok(r.planoAtual().diagnostico.some((x) => /antes do início/.test(x.quando) && x.dps['5'] === 'paused'), 'diagnóstico do início');
+  } finally { await r.cancelar(); await f.fechar(); }
+});
+
+test('aspirador: robô que ignora a pausa: 3 tentativas (uma escrita cada), espera a base e uma mensagem só', async () => {
   const f = await roboFalso({ voltaMs: 2500 }).iniciar();
   f.ignorarPausas = 1000;
-  const { r } = await planoDuasPassadas(f, { pausaVolta: 100, alternaPausa: 10, esperaBase: 6000 });
+  const { r } = await planoDuasPassadas(f, { pausaVolta: 100, esperaBase: 6000 });
   try {
     assert.ok(await esperarAte(() => r.planoAtual().situacao === 'concluido', 10000), JSON.stringify(textos(r).slice(-4)));
     assert.deepEqual(f.comodosLimpos, [1, 1]);
     const m = textos(r);
-    assert.equal(m.filter((t) => /não atendeu a pausa; espero chegar à base/.test(t)).length, 1, m.join(' | ') + JSON.stringify(r.planoAtual().diagnostico.slice(0,6)));
+    assert.equal(m.filter((t) => /não atendeu a pausa; espero chegar à base/.test(t)).length, 1, m.join(' | '));
     assert.ok(!m.some((t) => /\(\d\/3\)/.test(t)));
+    assert.equal(f.recebidos.filter((d) => d['101'] === false).length, 3, 'uma escrita por tentativa');
   } finally { await r.cancelar(); await f.fechar(); }
 });
 

@@ -209,7 +209,7 @@ const MOTIVOS = { ocupado: 'robô ocupado (o programa do notebook ou o app do ce
 const TEMPOS = {
   conectar: 4000, resposta: 5000, retentar: 1500, folga: 250, descoberta: 8000, cacheDescoberta: 60000, intervalo: 700, confirmaAcao: 2000, inicioGeral: 5000,
   enquete: 3000, leitura: 30000, respostaComodo: 4000, autoInicio: 3000, inicioPoll: 6000, confirmarInicio: 2000, entreTentativas: 2000,
-  aposErroEnvio: 3000, pausaVolta: 15000, alternaPausa: 1000, tentativasPausa: 3, assentar: 1000, esperaBase: 240000, retornoBase: 240000, acordar: 45000,
+  aposErroEnvio: 3000, pausaVolta: 15000, tentativasPausa: 3, assentar: 1000, esperaBase: 240000, retornoBase: 240000, acordar: 45000,
   falhaConfirma: 3000, offline: 90000, limiteComodo: 3600000, recarga: 5 * 3600000, cheioGraca: 240000, avisoRecarga: 300000,
   lembretePano: 30 * 60000, limitePano: 6 * 3600000,
   semResposta: 20000, avisoRepetido: 10 * 60000, avisosPorHora: 30, acompanhar: 15000, limiteGeral: 4 * 3600000,
@@ -751,8 +751,9 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     if (job.diagnostico.length > 80) job.diagnostico.splice(0, job.diagnostico.length - 80);
     mudou();
   }
-  /** Interrompe a volta à base para começar a próxima passada. O robô às vezes ignora: janela de T.pausaVolta por tentativa e,
-   *  se o DP 101 já estiver true (resto de pausa anterior; o Tuya ignora escrever o mesmo valor), alterna false → true. */
+  /** Interrompe a volta à base para começar a próxima passada. O DP 101 alterna o andamento da tarefa: durante a volta ele vem true
+   *  e escrever o valor OPOSTO (false) pausa; escrever true de novo retoma (a volta). Por isso UMA escrita por tentativa, nunca o valor de volta,
+   *  e nada é reenviado enquanto o robô já está pausado. Janela de T.pausaVolta por tentativa. */
   async function pausarVolta(job) {
     let st = (await lerPlano(job))[DP.estado];
     if (PODE_INICIAR.has(st)) return true;
@@ -760,15 +761,13 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     for (let tentativa = 1; tentativa <= T.tentativasPausa; tentativa++) {
       checar(job);
       let antes = null; try { antes = await ler(); diagnosticar(job, `antes da tentativa ${tentativa}`, antes); } catch { /* segue sem leitura */ }
-      try {
-        if (antes && antes[DP.pausa] === true) {
-          const solto = await comRobo((s) => s.definir({ [DP.pausa]: false }, { ms: 300 }));
-          diagnosticar(job, `101:false da tentativa ${tentativa} devolveu`, solto);
-          await esperar(job, T.alternaPausa);
-        }
-        const devolvido = await comRobo((s) => s.definir({ [DP.pausa]: true }, { ms: 300 }));
-        diagnosticar(job, `101:true da tentativa ${tentativa} devolveu`, devolvido);
-      } catch { /* confere pelo estado */ }
+      if (!(antes && PODE_INICIAR.has(antes[DP.estado]))) {
+        try {
+          const valor = antes && typeof antes[DP.pausa] === 'boolean' ? !antes[DP.pausa] : true;
+          const devolvido = await comRobo((s) => s.definir({ [DP.pausa]: valor }, { ms: 300 }));
+          diagnosticar(job, `101:${valor} da tentativa ${tentativa} devolveu`, devolvido);
+        } catch { /* confere pelo estado */ }
+      }
       const limite = Date.now() + T.pausaVolta;
       while (Date.now() < limite) {
         await esperar(job, T.intervalo);
@@ -834,7 +833,15 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
       if (tentativa > 1) {
         try { const agora = await ler(); if (COMODO.has(agora[DP.estado])) return agora; if (agora[DP.estado] === 'fault') await falhaConfirmada(job, agora, `ao iniciar ${it.comodo}`); } catch { /* tenta enviar */ }
       }
-      try { d = await enviarComodo(it.id); } catch (e) {
+      try {
+        const pre = await ler(); diagnosticar(job, `${it.comodo}: antes do início, tentativa ${tentativa}`, pre);
+        if (PAUSADO.has(pre[DP.estado]) && pre[DP.ativo] === true) { // tarefa pausada ainda aberta: o robô ignora o cômodo; encerra como parar/garantirBase
+          const fim = await comRobo((s) => s.definir({ [DP.ativo]: false }, { ms: 500 }));
+          diagnosticar(job, `${it.comodo}: 2:false (encerrar a pausada) devolveu`, fim);
+          await esperar(job, T.assentar);
+        }
+      } catch { /* envia mesmo assim */ }
+      try { d = await enviarComodo(it.id); diagnosticar(job, `${it.comodo}: depois do início, tentativa ${tentativa}`, d); } catch (e) {
         if (e instanceof Interrompido) throw e;
         job.ultimoErro = e.message;
         informar(job, `${it.comodo}: falha ao mandar o cômodo (${e.message}) · tentativa ${tentativa}/3.`);
