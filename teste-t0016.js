@@ -24,7 +24,7 @@ test('Casan: espera o identificador quando o aceite chega primeiro e lê texto e
       if (m.value === 'exemplo@invalid.test') receber({ event: 'new_message', data: { text: 'Vencimento: 07/01/2027 Valor: R$ 88,12' }, message_id: 2 });
     },
   };
-  setImmediate(() => ws.onopen());
+  queueMicrotask(() => ws.onopen()); // antes de qualquer timer: o require síncrono do pedirFatura pode passar dos 10 ms de esperaMs
   const r = await require('./casan-chat').pedirFatura({ dados: { email: 'exemplo@invalid.test' }, abrir: () => ws, log: (x) => logs.push(x), calma: 2, esperaMs: 120, prazoMs: 300 });
   assert.match(r.texto, /88,12/);
   assert.ok(eventos.filter((m) => m.event === 'new_message').every((m) => m.identifier === 'teste-sessao'));
@@ -33,7 +33,7 @@ test('Casan: espera o identificador quando o aceite chega primeiro e lê texto e
 
 test('Casan: silêncio na abertura tem motivo e rotina não repete o mesmo aviso diariamente', async () => {
   const ws = { close() {}, send() {} };
-  setImmediate(() => ws.onopen());
+  queueMicrotask(() => ws.onopen()); // antes de qualquer timer: o require síncrono do pedirFatura pode passar dos 10 ms de esperaMs
   assert.deepEqual(await require('./casan-chat').pedirFatura({ abrir: () => ws, esperaMs: 10, prazoMs: 100 }), { motivo: 'sem_sessao', etapa: 'abertura_da_sessao' });
   const estado = { contas: { rotinaFaturas: true, busca: { energia: { proxima: '2030-01-01' }, internet: { proxima: '2030-01-01' } } } };
   let n = 0; const avisos = [];
