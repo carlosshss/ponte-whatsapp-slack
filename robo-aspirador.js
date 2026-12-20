@@ -43,6 +43,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
+const { gravarAtomico } = require('./gravacao-atomica');
 
 // ------------------------------------------------------------------ protocolo Tuya 3.3 (puro, testável)
 const PREFIXO = 0x000055aa, SUFIXO = 0x0000aa55;
@@ -319,10 +320,9 @@ function lerJson(f) {
   try { bruto = fs.readFileSync(f, 'utf8'); } catch (e) { const x = new Error(`não li ${path.basename(f)} (${e.code || 'erro'})`); x.code = e.code; throw x; }
   try { return JSON.parse(bruto.replace(/^﻿/, '').trim()); } catch { const x = new Error(`${path.basename(f)} não é um JSON válido`); x.code = 'EJSON'; throw x; }
 }
-function gravarJson(f, obj, modo = 0o600) {
+function gravarJson(f, obj) {
   fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f + '.novo', JSON.stringify(obj, null, 2) + '\n', { mode: modo });
-  fs.renameSync(f + '.novo', f);
+  gravarAtomico(f, JSON.stringify(obj, null, 2) + '\n');
 }
 const simples = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
