@@ -5,10 +5,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { criarProatividade } = require('./proatividade');
 
+const H = 3600000;
+// Referência fixa: 2026-12-20 meia-noite BRT (UTC-3) = 2026-12-20 03:00:00 UTC
+const BASE_BRT = Date.UTC(2026, 11, 20, 3, 0, 0, 0);
 function montar({ hora = 10, cfg = {}, estado = {} } = {}) {
   const enviados = [], perguntas = [];
   let h = hora;
-  const agoraMs = () => { const x = new Date(); x.setHours(h, 0, 0, 0); return x.getTime(); };
+  const agoraMs = () => BASE_BRT + h * H;
   const p = criarProatividade({
     estado, salvarEstado() {}, cfg,
     avisar: async (t) => { enviados.push(t); },
