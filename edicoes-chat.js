@@ -5,6 +5,7 @@ const os = require('os');
 const path = require('path');
 const { randomUUID } = require('crypto');
 const { execFileSync } = require('child_process');
+const { lerJsonSeguro } = require('./armazem-json');
 
 const ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const SHA = /^[a-f0-9]{10,64}$/;
@@ -231,17 +232,24 @@ function criarEdicoesChat({ base, perguntar, pasta = path.join(os.homedir(), 'po
     return diretorio;
   }
 
+  /** Lê um JSON pequeno com cópia válida (armazem-json); ausente/ilegível cai no erro original do JSON.parse. */
+  function lerJsonArquivo(arquivo) {
+    const { dados } = lerJsonSeguro(arquivo, null);
+    if (dados !== null) return dados;
+    return JSON.parse(fs.readFileSync(arquivo, 'utf8'));
+  }
+
   function versao() {
     if (fs.existsSync(path.join(base, '.git'))) return git(base, 'rev-parse', 'HEAD').trim();
     const arquivo = path.join(base, 'VERSAO.json');
     if (!fs.existsSync(arquivo)) return '';
-    const commit = JSON.parse(fs.readFileSync(arquivo, 'utf8')).commit;
+    const commit = lerJsonArquivo(arquivo).commit;
     return SHA.test(commit) ? commit : '';
   }
 
   async function editar(ia, pedido, anterior = '') {
     const anteriorDir = anterior ? obterPasta(anterior) : null;
-    const anteriorInfo = anteriorDir ? JSON.parse(fs.readFileSync(path.join(anteriorDir, 'edicao.json'), 'utf8')) : null;
+    const anteriorInfo = anteriorDir ? lerJsonArquivo(path.join(anteriorDir, 'edicao.json')) : null;
     if (anteriorInfo && anteriorInfo.ia !== ia) throw falha('Abra esta edição no chat da IA que a criou.', 400);
 
     fs.mkdirSync(pasta, { recursive: true, mode: 0o700 });
