@@ -254,7 +254,7 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje, pagamentos = 
   const valores = {
     faturaAberta: { valor: aVista, centavos: aVista === null ? null : Math.round(aVista * 100), origem, fonte: explicito ? explicito.fonte : 'conta.balance (derivado)', asOf: explicito ? explicito.asOf : (contaSegura.asOf || null), incluiParcelas: explicito ? explicito.incluiParcelas : incluiParcelas, parcial, motivo: motivoParcial },
     totalDevido: { valor: totalDevido, origem, moeda: 'BRL', centavos: totalDevido === null ? null : Math.round(totalDevido * 100) },
-    valorPagar: { valor: valorPagar, centavos: Math.round(valorPagar * 100), origem, parcial },
+    valorPagar: { valor: valorPagar, centavos: valorPagar === null || valorPagar === undefined ? null : Math.round(valorPagar * 100), origem, parcial },
     comprasCiclo: { valor: somaAberta, quantidade: restantes.length },
     parcelasCiclo: { valor: somaParcelas, quantidade: parcelas.length, informativo: true },
     parcelasFuturas: { valor: cent(restaTudo - somaParcelas), quantidade: parcelas.reduce((s, p) => s + Math.max(0, p.faltam - 1), 0) },

@@ -8,7 +8,7 @@ const FA = require('./financeiro-assistente');
 const { criarFontes, gastosDoPeriodo } = require('./fontes-balcao');
 
 function cenario({ comSaldo = true, guardado = [] } = {}) {
-  const agora = Date.now(), mes = H.mes(agora), hoje = H.dia(agora);
+  const agora = Date.parse('2026-12-17T15:00:00Z'), mes = H.mes(agora), hoje = H.dia(agora);
   const l = (n, nome, valor, tipo, data, extra = {}) => ({ id: 'i' + n, n, tipo, nome, valor, data, pago: false, ...extra });
   const estado = {
     contas: { lanc: [l(1, 'Salario', 5000, 'entrada', mes + '-05'), l(2, 'Luz', 300, 'despesa', mes + '-28'), l(3, 'Água', 80.35, 'despesa', mes + '-27')] },
@@ -50,7 +50,8 @@ test('R29: fatura de 800 com 300 listados continua 800 (não 1300) e a diferenç
   assert.equal(aberta.conferencia.comprasListadas, 300);
   assert.match(aberta.conferencia.nota, /não some/i);
   assert.equal(s.metricas.fatura_atual.valor, 1000);
-  assert.ok(!JSON.stringify(s.metricas).includes('1300'));
+  // só os valores: timestamps (snapshot) podem conter '1300' por acaso e davam falha intermitente
+  assert.ok(!JSON.stringify(Object.values(s.metricas).map((x) => x.valor)).includes('1300'));
   assert.equal(s.metricas.parcelas_futuras.valor, 1400, '1600 restantes − 200 deste ciclo');
 });
 
