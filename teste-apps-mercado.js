@@ -119,6 +119,36 @@ test('Catarinão: força a parada antes e o launcher na 1ª olhada não derruba 
   assert.ok(c.comandos.findIndex((x) => x === `shell am force-stop ${LOJAS_APP.catarinao.pacote}`) < monkeys[0][1], 'force-stop antes de abrir');
   assert.ok(esperas.filter((ms) => ms === 12000).length >= 2, 'espera de 12 s depois de cada abertura');
 });
+const diagFechou = (cmd) => {
+  if (/dumpsys window/.test(cmd)) return '  mCurrentFocus=Window{abc u0 com.sec.android.app.launcher/.Launcher}\n';
+  if (/pm list packages/.test(cmd)) return `package:${LOJAS_APP.catarinao.pacote}\n`;
+  return null;
+};
+test('Catarinão: app que abre e volta ao launcher na leitura lança naoAbriu e grava o diagnóstico', async () => {
+  const c = celularCatarinao(['catarinao-inicio', LAUNCHER], diagFechou);
+  const logs = [];
+  const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera, log: (m) => logs.push(m) }).lerMercado('catarinao');
+  assert.equal(r.codigo, 'naoAbriu');
+  const texto = logs.join('\n');
+  assert.equal(logs.filter((m) => /o app fechou durante a leitura \(voltou ao launcher\)/.test(m)).length, 1);
+  assert.match(texto, /apps: catarinao: o app fechou durante a leitura/);
+  assert.match(texto, /diagnóstico foco: .*mCurrentFocus=Window/);
+  assert.match(texto, /diagnóstico instalado: package:/);
+  assert.equal(logs.filter((m) => /diagnóstico foco/.test(m)).length, 1, 'uma vez por leitura');
+});
+test('Catarinão: launcher depois de ler ofertas para a lista sem lançar nela e grava o diagnóstico uma vez', async () => {
+  const c = celularCatarinao(['catarinao-inicio', 'catarinao-ofertas', 'catarinao-ofertas', 'catarinao-ofertas', LAUNCHER], diagFechou);
+  const logs = [];
+  const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera, log: (m) => logs.push(m) }).lerMercado('catarinao');
+  // a lista devolve o que leu; o passo seguinte (voltar ao Jornal) é que acusa o launcher
+  assert.equal(r.codigo, 'naoAbriu');
+  assert.ok(c.comandos.some((x) => /input swipe 540 1800 540 700/.test(x)), 'leu a lista antes de fechar');
+  const texto = logs.join('\n');
+  assert.equal(logs.filter((m) => /o app fechou durante a leitura/.test(m)).length, 1);
+  assert.match(texto, /apps: catarinao: o app fechou durante a leitura \(voltou ao launcher\)/);
+  assert.match(texto, /diagnóstico foco: /);
+  assert.equal(logs.filter((m) => /diagnóstico foco/.test(m)).length, 1);
+});
 test('Catarinão: launcher nas 2 tentativas lança naoAbriu e deixa o diagnóstico no log', async () => {
   const pacote = LOJAS_APP.catarinao.pacote;
   const c = celularCatarinao([LAUNCHER], (cmd) => {

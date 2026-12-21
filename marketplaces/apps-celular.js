@@ -187,6 +187,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
   }
   async function telaOuFalha(loja) {
     const v = await olhar(loja);
+    await registrarFechou(loja, v);
     if (v.codigo) throw Object.assign(new Error(v.codigo), { codigo: v.codigo });
     const pedido = L.pedidoDaTela(v.nos);
     if (pedido) throw Object.assign(new Error(pedido), { codigo: pedido });
@@ -296,6 +297,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     let paradas = 0;
     for (let t = 0; t < maxTelas && paradas < paciencia; t++) {
       const v = await olhar(loja);
+      await registrarFechou(loja, v);
       if (v.codigo) { if (achados.size) break; throw Object.assign(new Error(v.codigo), { codigo: v.codigo }); }
       const pedido = L.pedidoDaTela(v.nos);
       if (pedido) throw Object.assign(new Error(pedido), { codigo: pedido });
@@ -318,6 +320,14 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     await tentar('foco', 'dumpsys window | grep -E "mCurrentFocus|mFocusedApp"');
     await tentar('instalado', `pm list packages ${pacote}`);
     await tentar('crash', `logcat -d -b crash | grep ${pacote}`, (t) => t.split(/\r?\n/).filter(Boolean).slice(-5).join('\n'));
+  }
+  /** App que já tinha aberto e voltou ao launcher no meio da leitura: mesmo diagnóstico, uma vez por leitura. */
+  async function registrarFechou(loja, v) {
+    if (!v || v.codigo !== 'naoAbriu') return;
+    const dono = contextoTela.getStore();
+    if (dono) { dono.fechou = dono.fechou || new Set(); if (dono.fechou.has(loja)) return; dono.fechou.add(loja); }
+    log(`! apps: ${loja}: o app fechou durante a leitura (voltou ao launcher)`);
+    await diagnosticoNaoAbriu(loja);
   }
   async function abrirApp(loja) {
     const l = LOJAS_APP[loja];
@@ -631,6 +641,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
       const achados = new Map();
       for (let t = 0; t < telas; t++) {
         const v = await olhar(loja);
+        await registrarFechou(loja, v);
         if (v.codigo) { if (achados.size) break; return falhou(loja, v.codigo); }
         if (!achados.size) { const pedido = L.pedidoDaTela(v.nos); if (pedido) return falhou(loja, pedido); }
         juntar(achados, ler(loja, v.nos));
@@ -705,12 +716,14 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
         await sh(`monkey -p ${l.pacote} -c android.intent.category.LAUNCHER 1`);
         await esperar(9000);
         let v = await olhar(loja);
+        await registrarFechou(loja, v);
         if (v.codigo) return { loja, itens: [], motivo: v.codigo };
         const alvo = v.nos.find((n) => temTexto(n, /^(meus pedidos|minhas compras|compras|pedidos)$/i) && n.y2 > n.y1);
         if (!alvo) return { loja, itens: [], motivo: exigeLogin(v.nos) ? 'login' : 'sem-entrada-de-pedidos' };
         await tocar(alvo.x, alvo.y);
         await esperar(8000);
         v = await olhar(loja);
+        await registrarFechou(loja, v);
         if (v.codigo) return { loja, itens: [], motivo: v.codigo };
         if (exigeLogin(v.nos)) return { loja, itens: [], motivo: 'login' };
         return { loja, itens: itensDeEntrega(v.nos), motivo: null };
