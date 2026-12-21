@@ -7554,9 +7554,17 @@ test('P1 M01/M20: caminho do painel não expõe ID opaco como título e traduz a
   const bloco=fonte.slice(fonte.indexOf('const DESTINOS ='),fonte.indexOf('function destinoAtual()'));
   const caminho=vm.runInNewContext("const ABAS=[['hoje','','Hoje'],['dinheiro','','Dinheiro'],['robo','','Robô']];"+bloco+"; JSON.stringify(caminhoPainel('hoje','documentos','a'.repeat(24)))");
   assert.deepEqual(JSON.parse(caminho).map(i=>i.nome),['Hoje','Documentos','Registro']);
-  assert.match(fonte,/Última leitura completa/);
+  assert.match(fonte,/Tela atualizada/);
   assert.match(fonte,/Pular para o conteúdo/);
   assert.doesNotThrow(()=>new vm.Script(fonte));
+});
+
+test('FIN11: o topo do painel diz "Tela atualizada" (hora do navegador) e a leitura real fica em "Leitura por fonte"', () => {
+  const fs=require('node:fs'), path=require('node:path');
+  const fonte=fs.readFileSync(path.join(__dirname,'painel-web','app.js'),'utf8');
+  assert.doesNotMatch(fonte,/Última leitura completa/);
+  assert.match(fonte,/Tela atualizada/);
+  assert.match(fonte,/Leitura por fonte/);
 });
 
 test('P0 W06: barreira persistida antes do efeito impede retomada após queda', async () => {
