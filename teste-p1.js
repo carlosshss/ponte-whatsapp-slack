@@ -673,3 +673,34 @@ test('painel Dinheiro > Visão geral: duas colunas sem buraco, sem número repet
   // a fileira antiga de 7 blocos repetidos não volta
   assert.doesNotMatch(fonte, /O mesmo de "O que falta pagar"/);
 });
+
+test('painel: serve os arquivos do app dividido (200, text/javascript) e só os da lista fixa; o resto dá 404', async () => {
+  const http = require('node:http');
+  const { arquivosAppWeb } = require('./painel-web-fonte');
+  const nomes = arquivosAppWeb();
+  assert.equal(nomes.length, 11);
+  assert.equal(nomes[nomes.length - 1], 'app.js', 'o app.js (listeners e iniciar) é o último');
+  const html = fs.readFileSync(path.join(__dirname, 'painel-web', 'index.html'), 'utf8');
+  for (const n of nomes) assert.match(html, new RegExp('<script src="/' + n.replace('.', '\\.') + '" defer></script>'), n + ' com defer');
+  const p = await painelDeTeste();
+  // caminho cru, sem o navegador/fetch normalizar "..": o servidor é quem recusa
+  const cru = (caminho) => new Promise((resolve, reject) => {
+    const r = http.request({ host: '127.0.0.1', port: p.srv.address().port, path: caminho, method: 'GET' }, (res) => { res.resume(); res.on('end', () => resolve(res)); });
+    r.on('error', reject); r.end();
+  });
+  try {
+    for (const n of nomes) {
+      const r = await fetch(p.url + '/' + n);
+      assert.equal(r.status, 200, n);
+      assert.match(r.headers.get('content-type'), /^text\/javascript/, n);
+      assert.equal(await r.text(), fs.readFileSync(path.join(__dirname, 'painel-web', n), 'utf8'), n + ' sai igual ao do disco');
+    }
+    for (const ruim of ['/../painel.js', '/app-x/../a.js', '/app-inexistente.js', '/app-NUCLEO.js', '/app-nucleo.js/x', '/app-.js', '/%2e%2e/painel.js', '/app-nucleo.JS']) {
+      assert.equal((await cru(ruim)).statusCode, 404, ruim);
+    }
+    // arquivo da lista que sumiu do disco: 404, sem derrubar o painel
+    fs.rmSync(path.join(p.base, 'painel-web', 'app-chat.js'));
+    assert.equal((await cru('/app-chat.js')).statusCode, 404);
+    assert.equal((await cru('/app-casa.js')).statusCode, 200);
+  } finally { p.fechar(); }
+});
