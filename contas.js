@@ -435,11 +435,6 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
         : cent(cartoesLista.reduce((a, c) => a + dueCard(c), 0));
     const brutos = cent(abertas + casa + cartoesDue);
     const contasLista = (Array.isArray(s.contas) ? s.contas : []).map((c) => ({ id: c.id || null, nome: String(c.nome || c.name || 'Conta'), valor: c && c.valor !== null && c.valor !== undefined && c.valor !== '' && Number.isFinite(Number(c.valor)) ? cent(Number(c.valor)) : null }));
-    const totalInformado = s.total == null ? null : Number(s.total);
-    const contaInformada = totalInformado !== null && Number.isFinite(totalInformado);
-    const contasConhecidas = contasLista.filter((c) => c.valor !== null);
-    const conta = contaInformada ? cent(totalInformado) : contasConhecidas.length ? cent(contasConhecidas.reduce((a, c) => a + c.valor, 0)) : null;
-    const saldoParcial = contasLista.some((c) => c.valor === null) || (totalInformado === null && !contasConhecidas.length);
     const reservasLista = (Array.isArray(s.guardado) ? s.guardado : []).map((g) => ({ id: g.id == null ? null : String(g.id), nome: String(g.nome || 'Reserva'), valor: cent(Number(g.valor) || 0), bloqueado: !!(g.bloqueado || g.indisponivel || g.disponivel === false || /bloque|indispon/i.test(String(g.estado || g.status || ''))), ignorado: !!(g.ignorado || g.ignorar || /ignor/i.test(String(g.estado || g.status || ''))), cartaoId: g.cartaoId == null ? null : String(g.cartaoId) }));
     // Vínculo de garantia só por identificador estável, nunca por prefixo de nome.
     const cartaoIdsDoVinculo = (c) => [c.id, c.accountId, c.contaId, c.cartaoId].filter((x) => x != null).map(String);
@@ -459,23 +454,18 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
         restanteFatura: cent(Math.max(0, fatura - g.valor)),
       };
     });
-    const guardadoInformado = s.totalGuardado == null ? null : Number(s.totalGuardado);
-    const guardado = Number.isFinite(guardadoInformado) ? cent(guardadoInformado) : cent(reservasLista.reduce((a, g) => a + (g.ignorado ? 0 : g.valor), 0));
-    const reservasIgnoradas = cent(reservasLista.filter((g) => g.ignorado).reduce((a, g) => a + g.valor, 0));
-    const reservasBloqueadas = cent(reservasLista.filter((g) => !g.ignorado && g.bloqueado).reduce((a, g) => a + g.valor, 0));
-    const guardadoLivre = cent(garantidos.filter((g) => !g.bloqueado && !g.ignorado).reduce((a, g) => a + (g.fatura > 0 ? Math.max(0, g.valor - g.fatura) : g.valor), 0));
-    const cobertas = cent(garantidos.reduce((a, g) => a + g.cobertura, 0));
-    const disponivel = conta === null ? null : cent(conta + guardado);
-    const margem = conta === null ? null : cent(conta - brutos); // E: não toca reservas
-    const margemComGarantia = conta === null ? null : cent(conta - (brutos - cobertas));
-    const compromissoLiquidoEmConta = conta === null ? null : cent(brutos - cobertas);
+    // A definição de saldo livre, reservas, patrimônio e margem vive só em saldo-livre.js (centavos inteiros).
+    const S = require('./saldo-livre').calcularSaldo({ contas: contasLista, totalInformado: s.total == null ? null : Number(s.total), reservas: garantidos, totalGuardadoInformado: s.totalGuardado == null ? null : Number(s.totalGuardado), compromissosBrutos: brutos });
+    const R = S.reais, conta = R.conta, saldoParcial = S.parcial;
+    const guardado = R.reservas, guardadoLivre = R.reservasLivres, reservasBloqueadas = R.reservasIndisponiveis, reservasIgnoradas = R.reservasIgnoradas;
+    const cobertas = R.cobertos, disponivel = R.patrimonio, margem = R.margem, margemComGarantia = R.margemComGarantia, compromissoLiquidoEmConta = R.compromissoLiquido;
     const aReceber = cent((p.aReceber || []).reduce((a, x) => a + (Number(x.valor) || 0), 0));
     const antigas = antigasEmAberto(p.mes);
     const vencidasMes = contasConsideradas.filter((x) => String(x.data || '') < diaISO(new Date()));
     return {
       em: s.em, status: saldoParcial ? 'parcial' : 'ok', conta, contas: contasLista.filter((c) => c.valor === null || Math.abs(c.valor) >= 0.005),
       reservas: reservasLista, guardado, guardados: garantidos, reservasLivres: guardadoLivre,
-      reservasBloqueadas, reservasIgnoradas, patrimonio: disponivel,
+      reservasBloqueadas, reservasIgnoradas, reservasVinculadas: R.reservasVinculadas, reservasIndisponiveis: R.reservasIndisponiveis, patrimonio: disponivel, centavos: S.centavos,
       abertas: cent(abertas + casa), cartoes: cartoesDue, compromissosBrutos: brutos,
       cobertosPorGarantia: cobertas, compromissoLiquidoEmConta,
       livre: margem, margemAposCompromissos: margem, margemComGarantia, disponivelAgora: conta,
@@ -484,6 +474,8 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
         saldo_conta_corrente: { valor: conta, status: conta === null ? 'indisponivel' : saldoParcial ? 'parcial' : 'ok' },
         reservas: { valor: guardado, status: 'ok' },
         reservas_livres: { valor: guardadoLivre, status: 'ok' },
+        reservas_vinculadas: { valor: R.reservasVinculadas, status: 'ok' },
+        reservas_indisponiveis: { valor: R.reservasIndisponiveis, status: 'ok' },
         patrimonio_caixa_reservas: { valor: disponivel, status: disponivel === null ? 'indisponivel' : saldoParcial ? 'parcial' : 'ok' },
         compromissos_brutos: { valor: brutos, status: 'ok' },
         cobertos_por_garantia: { valor: cobertas, status: 'ok' },
@@ -602,7 +594,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
       saldoConservador, agenda, calendario: { competencia: 'data da compra/obrigação', vencimento: 'data de pagamento', caixa: 'data de liquidação', asOf: agenda.asOf, timezone: 'America/Sao_Paulo' },
       // a mesma separação do "livre": saldo em conta, reservas separadas, compromisso já conhecido e previsão
       composicao: {
-        saldo: { disponivel, total: disponivel, emConta: v.conta, guardado: reservas, guardadoLivre: v.reservasLivres || 0, patrimonio: v.patrimonio || v.conta + reservas },
+        saldo: { disponivel, total: disponivel, emConta: v.conta, guardado: reservas, guardadoLivre: v.reservasLivres || 0, patrimonio: v.patrimonio },
         compromisso: { faltaMes: t.faltaMes, faturas: t.cartoes, vencidas: t.vencidas, total: cent(t.faltaMes + t.cartoes) },
         previsao: { entraMes: t.entraMes, entra: t.entra, contas: t.contas, doMes: doMesSo, saldo },
       },

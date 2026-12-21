@@ -911,7 +911,7 @@ function abaDinheiro(d) {
       el('p', {class:'suave'}, 'A fatura vinculada já está incluída no total de faturas. Não desconte novamente. O cálculo usa o saldo e as reservas registrados, não confirma resgate imediato.'),
       v.antigas?.qtd ? el('p',{class:'suave'}, 'Contas de meses anteriores em aberto, fora desta estimativa: ' + mostrar(v.antigas.total)) : null,
       el('p',{class:'suave'}, 'Receitas futuras não entram nesta estimativa.'));
-    const devido = v.detalheCompromissos?.total, semReserva = numeroDisponivel(v.conta) && numeroDisponivel(devido) ? Math.round((v.conta - devido) * 100) / 100 : null;
+    const semReserva = numeroDisponivel(v.margemAposCompromissos) ? v.margemAposCompromissos : null; // vem pronto do backend (saldo-livre.js), não é recalculado aqui
     o.push(el('div', { class: 'cartao dinheiro-agora' },
       el('div', { class: 'suave' }, 'Saldo em conta agora'),
       el('span', {class:'g livre' + (v.conta > 0 ? ' entra' : v.conta < 0 ? ' sai' : '')}, mostrar(v.conta)),
@@ -926,7 +926,7 @@ function abaDinheiro(d) {
         el('div',{class:'suave'}, semReserva !== null && semReserva < 0 ? 'Falta em conta para os compromissos' : 'Sobra em conta, sem tocar nas reservas'),
         el('strong',{class:'g' + (semReserva > 0 ? ' entra' : semReserva < 0 ? ' sai' : '')}, mostrar(semReserva)),
         detalhe && Array.isArray(c?.aPagar) ? el('p',{class:'suave'},'Saldo em conta menos o total de "O que falta pagar".') : null,
-        numeroDisponivel(v.livre) && v.livre !== semReserva ? el('p',{class:'suave'},'Contando as reservas: ' + reais(v.livre) + ' (não é dinheiro liberado para saque).') : null),
+        numeroDisponivel(v.margemComGarantia) && v.margemComGarantia !== semReserva ? el('p',{class:'suave'},'Se a reserva vinculada cobrir a fatura: ' + reais(v.margemComGarantia) + ' (não é resgate confirmado).') : null),
       dobra('dinheiro-composicao','Ver contas, faturas e parcelas descontadas',composicao)));
   }
   if (v) o.push(el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'Quanto posso gastar agora'), o.pop()));
