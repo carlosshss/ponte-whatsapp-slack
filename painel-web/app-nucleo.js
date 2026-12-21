@@ -23,7 +23,7 @@ function botaoTema() {
     el('span', { class: 'simbolo', 'aria-hidden': 'true' }, simbolo), el('span', {}, nome));
 }
 const DESTINOS = {
-  hoje: ['bem-estar', 'atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos'], casa: ['resumo', 'assistente', 'lista', 'lotes', 'recorrencia', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'links', 'encomendas', 'equipamentos', 'gestao', 'orcamento', 'economia', 'bem-estar'],
+  hoje: ['bem-estar', 'atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos'], casa: ['resumo', 'assistente', 'lista', 'lotes', 'recorrencia', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'links', 'encomendas', 'equipamentos', 'gestao', 'orcamento', 'economia', 'bem-estar', 'falta', 'onde-comprar'],
   aspirador: [], arvore: ['geral'], robo: ['conexao', 'assistente', 'historico', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria', 'autorizacoes'],
 };
 // Os nomes são os mesmos das seções; o caminho não depende de dados financeiros ou de conteúdo privado.
@@ -32,8 +32,19 @@ const NOMES_SECOES = {
   resumo:'Visão geral', projecao:'Próximo mês', contas:'Contas', cartoes:'Cartões', gastos:'Gastos', extrato:'Extrato consolidado', banco:'Banco', financiamentos:'Financiamentos',
   assistente:'Assistente', lista:'Lista e estoque', faturas:'Faturas da casa', estoque:'Lista e estoque', precos:'Preços online', ofertas:'Ofertas locais', compras:'Compras',
   carrinho:'Carrinho', links:'Links para comprar', encomendas:'Encomendas', equipamentos:'Casa e manutenção', gestao:'Gestão da casa', lotes:'Lotes e validade', recorrencia:'Compras recorrentes', orcamento:'Orçamento', economia:'Economia', 'bem-estar':'Bem-estar', 'em-andamento':'Em andamento', historico:'Histórico', 'novo-pedido':'Novo pedido',
+  falta:'O que falta', 'onde-comprar':'Onde comprar',
   claude:'Claude', codex:'Codex', deepseek:'DeepSeek', geral:'Visão geral', conexao:'Visão geral', preferencias:'Avisos', diagnostico:'Diagnóstico',
   desempenho:'Desempenho', notificacoes:'Notificações', integracoes:'Integrações', auditoria:'Auditoria', memoria:'Memória', autorizacoes:'Autorizações',
+};
+// f08: a Casa tem 3 telas (O que falta, Onde comprar, Compras). Os hashes antigos continuam valendo e abrem a tela que recebeu o conteúdo.
+// O valor é a parte nova ('parte') ou, para outra aba, 'aba/parte'. O servidor ainda manda os nomes antigos: o redirecionamento é só aqui.
+// Dinheiro e Robô ficam vazios até as etapas 4 e 5 da f08.
+const APELIDOS_DESTINO = {
+  casa: { '': 'falta', resumo: 'falta', lista: 'falta', estoque: 'falta', lotes: 'falta', recorrencia: 'falta', equipamentos: 'falta',
+    ofertas: 'onde-comprar', precos: 'onde-comprar',
+    carrinho: 'compras', links: 'compras', encomendas: 'compras', orcamento: 'compras', gestao: 'compras', economia: 'compras',
+    faturas: 'dinheiro/contas', 'bem-estar': 'hoje/bem-estar', assistente: 'robo/assistente' },
+  dinheiro: {}, robo: {},
 };
 function caminhoPainel(aba, parte, id) {
   const nome = aba === 'busca' ? 'Busca global' : ABAS.find(([k]) => k === aba)?.[2] || 'Hoje';
@@ -60,7 +71,13 @@ function destinoAtual() {
       aba === 'hoje' && parte === 'documentos' ? /^(?:[a-f0-9]{24}|p[1-9]\d{0,9})$/ : aba === 'dinheiro' && parte === 'extrato' ? /^[bg]:[A-Za-z0-9_-]{1,100}$/ : null;
   const numerico = aceitaRegistro || (aba === 'casa' && parte === 'encomendas');
   const pedido = (opaco?.test(id || '') || (numerico && /^[1-9]\d*$/.test(id || ''))) ? id : '';
-  return [aba, DESTINOS[aba]?.includes(parte) ? parte : '', pedido];
+  const valida = DESTINOS[aba]?.includes(parte) ? parte : '';
+  // Um pedido (casa/carrinho/<id>) ou uma encomenda (casa/encomendas/<n>) abertos seguem como estão: são registros dentro de Compras.
+  const novo = pedido ? valida : APELIDOS_DESTINO[aba]?.[valida] ?? valida;
+  // quarto item: o nome antigo que foi traduzido ('' se o hash já era o nome novo)
+  const apelido = novo !== valida ? valida : '';
+  if (novo.includes('/')) return [...novo.split('/'), ''];
+  return [aba, novo, pedido, apelido];
 }
 const reais = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format;
 const MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];

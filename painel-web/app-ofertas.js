@@ -140,14 +140,16 @@ function resumoEntregas(d) {
     atalho('casa/encomendas', 'Ver entregas e encomendas', 'bt'));
 }
 
-function abaCasa(d, parte, id) {
+function abaCasa(d, parte, id, apelido) {
   // f04/UX55: contagem, emFalta e a ação "Definir pacote e quantidade" vêm prontos do backend (x.estoqueInfo, por nome); só se juntam ao item aqui.
   const x = d.dia || {}, estoque = (x.estoque || []).map((e) => (x.estoqueInfo && x.estoqueInfo[e.nome] ? { ...e, ...x.estoqueInfo[e.nome] } : e)), precos = x.precos || [], cc = contagensDe(x);
   const local = x.ofertasLocais || { ofertas: [], fontes: [] };
   const casa = x.contasCasa || null;
   // Três abas (combinado com o dono): Lista e estoque, Ofertas e preços, Compras e entregas.
   // Links antigos continuam abrindo: resumo vira a lista; faturas, bem-estar e assistente moram em outra aba.
-  const pagina = !parte || parte === 'resumo' ? 'lista' : parte === 'gestao' ? 'orcamento' : parte;
+  // f08 (etapa 2): as partes novas (falta, onde-comprar, compras) ainda desenham a tela antiga que recebeu o hash; a etapa 3 troca por telas novas.
+  const base = apelido || { falta: 'lista', 'onde-comprar': 'ofertas' }[parte] || parte;
+  const pagina = !base || base === 'resumo' ? 'lista' : base === 'gestao' ? 'orcamento' : base;
   // resumo, bem-estar e faturas são telas próprias: nenhuma das três abas é a dona delas
   // (antes eram desenhadas como "estoque", com navegação apontando para o lugar errado).
   const grupo = ['ofertas', 'precos'].includes(pagina) ? 'ofertas'
