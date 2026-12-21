@@ -130,3 +130,50 @@ test('ranking: cobertura parcial nunca vira total de compra nem vence por ser ma
   assert.equal(semFrete[1].total, null);
   assert.equal(semFrete[1].freteDesconhecido, true);
 });
+
+// ---- exibição: pacote, unitário e custo para a necessidade (servidor → painel e WhatsApp) ----
+test('exibição: texto do cálculo diz pacote, unitário, custo e frete (desconhecido nunca é grátis)', () => {
+  const c = (extra, op) => R.textoCalculo(R.avaliarOferta({ loja: 'x', produto: 'Café Torrado 500g', preco: 12.5, ...extra }, op));
+  assert.equal(c({}, { pacotes: 3 }), 'pacote R$ 12,50 (500 g) · R$ 25,00 por kg · 3 pacotes: R$ 37,50 · frete a confirmar');
+  assert.equal(c({ frete: 0 }, { pacotes: 1 }), 'pacote R$ 12,50 (500 g) · R$ 25,00 por kg · 1 pacote: R$ 12,50 · frete grátis');
+  assert.equal(c({ frete: 7.9 }, { pacotes: 2 }), 'pacote R$ 12,50 (500 g) · R$ 25,00 por kg · 2 pacotes: R$ 25,00 · + R$ 7,90 de frete = R$ 32,90');
+  assert.match(c({}), /1 pacote \(quantidade necessária não informada\): R\$ 12,50 · frete a confirmar/);
+  assert.match(c({ condicao: 'primeiro pedido' }, { pacotes: 1 }), /condição: primeiro pedido \(não garantida\)/);
+});
+
+test('exibição: lista de compras e painel usam a necessidade real (pacotes sugeridos) ou dizem que é 1 pacote', () => {
+  const { criarPrecosEstoque } = require('./precos-estoque');
+  const agora = Date.now();
+  const estado = { precosEstoque: { itens: {
+    cafe: { nome: 'cafe', atual: { loja: 'amazon', titulo: 'Café Torrado 500g', preco: 12.5, em: agora }, hist: [] },
+    arroz: { nome: 'arroz', atual: { loja: 'amazon', titulo: 'Arroz 1kg', preco: 24.9, frete: 0, em: agora }, hist: [] },
+  } } };
+  const itens = [
+    { nome: 'cafe', qtdPacote: 500, unPacote: 'g', estado: 'acabou', qtd: 0, minimo: 3 },
+    { nome: 'arroz', qtdPacote: 1, unPacote: 'kg', estado: 'acabou', qtd: 0, minimo: 1 },
+  ];
+  const P = criarPrecosEstoque({ estado, salvarEstado() {}, listar: () => itens, buscar: async () => null });
+  const t = P.textoLista();
+  assert.match(t, /cafe.*3 pacotes: R\$ 37,50 · frete a confirmar/i, 'necessidade real: 3 pacotes do café');
+  assert.match(t, /arroz.*R\$ 24,90 por kg.*frete grátis/i);
+  assert.match(t, /Estimativa do que já tem preço \(2 de 2\): \*R\$ 62,40\*/);
+  const card = P.painel().find((i) => i.nome === 'cafe');
+  assert.equal(card.calculo.pacotes, 3);
+  assert.equal(card.calculo.custo, 3750);
+  assert.equal(card.calculo.total, null, 'frete desconhecido: sem total de compra');
+  assert.match(card.calculoTexto, /3 pacotes: R\$ 37,50/);
+  // plano do mês em centavos, com o mesmo cálculo
+  const plano = P.planoMensal({ dias: 30 }).itens.find((i) => i.nome === 'cafe');
+  assert.equal(plano.custo, 37.5);
+  assert.match(plano.calculo, /pacote R\$ 12,50/);
+});
+
+test('exibição: oferta local leva o cálculo do servidor e o painel mostra', () => {
+  const { ofertasParaCasa } = require('./ofertas');
+  const agora = Date.now();
+  const { ofertas } = ofertasParaCasa({ ofertasMercado: { hist: [{ produto: 'Arroz Tio Fulano 1kg', loja: 'Fort Atacadista', preco: 6.5, quando: agora }] } }, [{ nome: 'Arroz 1kg', estado: 'acabou' }], agora);
+  assert.match(ofertas[0].calculoTexto, /pacote R\$ 6,50 \(1 kg\) · R\$ 6,50 por kg · 1 pacote \(quantidade necessária não informada\): R\$ 6,50 · frete a confirmar/);
+  const app = require('node:fs').readFileSync(require('node:path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  assert.match(app, /'Cálculo: ' \+ o\.calculoTexto/);
+  assert.match(app, /'Para a necessidade: ' \+ i\.calculoTexto/);
+});

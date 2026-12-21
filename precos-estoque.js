@@ -201,6 +201,10 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
   let rodando = false;
   const embalagemDe = (i) => EM.embalagemParaItem(i, estado);
   const classificar = (i, r, t) => classificarCotacao(i, r, t, { embalagem: embalagemDe(i) });
+  const RK = require('./ranking');
+  /** Cálculo de uma cotação usável para a necessidade (pacotes sugeridos); sem quantidade informada, 1 pacote. */
+  const calculoDe = (r, pacotes) => (r && r.atual && Number(r.atual.preco) > 0
+    ? RK.avaliarOferta({ preco: r.atual.preco, produto: r.atual.titulo, frete: r.atual.frete, kit: r.atual.kit, condicao: r.atual.condicao, loja: r.atual.loja }, { pacotes }) : null);
   const incompativelCom = (i, titulo) => motivoIncompativel(i, titulo, { embalagem: embalagemDe(i) });
 
   /** Procura UM item: o que está há mais tempo sem busca. Cada item volta à fila uma vez por dia. */
@@ -360,7 +364,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
   }
 
   const freteTexto = (a) => (a.frete === 0 ? ', frete grátis' : Number.isFinite(a.frete) ? ` + ${brl(a.frete)} de frete` : '');
-  function linhaAmazon(i) {
+  function linhaAmazon(i, pacotes = false) {
     const r = registroDe(P, i.nome);
     const st = classificar(i, r, agora());
     if (!r || (!r.atual && !r.semOferta && !r.erro)) return `• *${maiuscula(i.nome)}*: ainda não pesquisei`;
@@ -372,7 +376,8 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
     if (st.precoUsavel) {
       const v = r.atual.kit ? { texto: '📦 só achei kit, confira a quantidade' } : avaliar(r, i, embalagemDe(i));
       const aviso = st.anterior ? ' (preço anterior; ' + (r.erro ? 'a atualização falhou' : 'fora da janela de atualização') + ')' : '';
-      return `• *${maiuscula(i.nome)}*: ${brl(r.atual.preco)}${freteTexto(r.atual)}${aviso} ${v ? v.texto : ''}`.trim();
+      const calc = pacotes === false ? '' : RK.textoCalculo(calculoDe(r, pacotes));
+      return `• *${maiuscula(i.nome)}*: ${brl(r.atual.preco)}${freteTexto(r.atual)}${aviso} ${v ? v.texto : ''}${calc ? ' — ' + calc : ''}`.trim();
     }
     if (r.semOferta) return `• *${maiuscula(i.nome)}*: não achei ${buscarNosApps ? 'nos apps das lojas' : 'na Amazon'}`;
     return `• *${maiuscula(i.nome)}*: a busca falhou, tento de novo`;
@@ -387,15 +392,15 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
     const sugestao = (i) => qtd(i) > 1 ? ' — sugerido ' + qtd(i) : '';
     const precoDe = (i) => { const r = registroDe(P, i.nome), st = classificar(i, r, agora()); return st.precoUsavel ? r.atual.preco : null; };
     const cotados = comprar.filter((i) => qtd(i) > 0 && Number.isFinite(precoDe(i)));
-    const estimado = cotados.reduce((s,i) => s + precoDe(i) * qtd(i), 0);
+    const estimado = cotados.reduce((s, i) => s + RK.centavos(precoDe(i)) * qtd(i), 0) / 100; // centavos inteiros
     const comPreco = cotados.length;
     const l = [];
     if (comprar.length) {
       l.push(`🛒 *Lista de compras* (${comprar.length} ${comprar.length === 1 ? 'item' : 'itens'}, preços ${buscarNosApps ? 'dos apps das lojas' : 'da Amazon'})`);
-      for (const i of comprar) l.push(linhaAmazon(i) + sugestao(i) + (caminho.has(norm(i.nome)) ? (qtd(i) ? ' — a caminho, conferir quantidade e prazo' : ' — já comprado, a caminho') : '') + (prev.get(norm(i.nome)) && prev.get(norm(i.nome)).estimativaDisponivel ? ' — deve durar ~' + prev.get(norm(i.nome)).duracaoDias + ' dias' : ''));
+      for (const i of comprar) l.push(linhaAmazon(i, prev.get(norm(i.nome))?.comprar > 0 ? prev.get(norm(i.nome)).comprar : null) + sugestao(i) + (caminho.has(norm(i.nome)) ? (qtd(i) ? ' — a caminho, conferir quantidade e prazo' : ' — já comprado, a caminho') : '') + (prev.get(norm(i.nome)) && prev.get(norm(i.nome)).estimativaDisponivel ? ' — deve durar ~' + prev.get(norm(i.nome)).duracaoDias + ' dias' : ''));
       if (comPreco) l.push('', `Estimativa do que já tem preço (${comPreco} de ${comprar.length}): *${brl(estimado)}*. Sem frete.`);
     } else l.push('🛒 Nada faltando na lista agora.');
-    if (tem.length) l.push('', '*Em casa por enquanto:*', ...tem.map(linhaAmazon));
+    if (tem.length) l.push('', '*Em casa por enquanto:*', ...tem.map((i) => linhaAmazon(i)));
     l.push('', 'O produto e o link de cada um estão no painel, em Casa → Ofertas → Preços online.', 'Para saber em qual mercado comprar: *lista de compras local*');
     return l.join('\n');
   }
@@ -470,10 +475,11 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
       const preco = st.precoUsavel && !r.atual.kit ? r.atual.preco : null;
       const frete = st.precoUsavel && Number.isFinite(r.atual.frete) ? r.atual.frete : null;
       itens.push({ nome: i.nome, motivo: i.recorrente ? 'recorrente' : 'reposição prevista', sugerido, preco, frete,
-        custo: preco !== null ? Math.round(preco * sugerido * 100) / 100 : null });
+        custo: preco !== null ? RK.reaisDe(RK.centavos(preco) * sugerido) : null,
+        calculo: preco !== null ? RK.textoCalculo(calculoDe(r, p?.comprar > 0 ? sugerido : null)) : null });
     }
     return { itens, comPreco: itens.filter((i) => i.custo !== null).length,
-      total: itens.some((i) => i.custo !== null) ? Math.round(itens.reduce((s, i) => s + (i.custo || 0), 0) * 100) / 100 : null };
+      total: itens.some((i) => i.custo !== null) ? RK.reaisDe(itens.reduce((s, i) => s + RK.centavos(i.custo || 0), 0)) : null };
   }
 
   function textoPlanoMensal() {
@@ -484,7 +490,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
       plano.total !== null ? 'Estimativa do que já tem preço (' + plano.comPreco + ' de ' + plano.itens.length + '): *' + brl(plano.total) + '*.' : 'Ainda sem preço para estimar o total.'].join('\n');
   }
 
-  const painel = () => listar().map((i) => {
+  const painel = () => { const prevPainel = new Map(previsao().map((p) => [norm(p.nome), p])); return listar().map((i) => {
     const r = registroDe(P, i.nome) || {}, st = classificar(i, r, agora());
     const valido = st.precoUsavel && r.atual;
     const v = valido && !r.atual.kit ? avaliar(r, i) : null;
@@ -520,7 +526,10 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
     const mostrarPreco = valido || st.estado === 'kit';
     const medida = mostrarPreco ? M.lerMedida(r.atual.titulo) : null;
     const unitario = mostrarPreco ? M.precoPorMedida(r.atual.preco, r.atual.titulo) : null;
-    return { precoTexto: mostrarPreco ? M.precoComMedida(r.atual.preco, r.atual.titulo) : '', precoReferencia: mostrarPreco ? M.textoDaMedida(r.atual.preco, r.atual.titulo) : '',
+    // preço do pacote, unitário e custo para a necessidade (pacotes sugeridos; sem quantidade informada, 1 pacote e o texto diz isso)
+    const pacotesNec = prevPainel.get(norm(i.nome))?.comprar > 0 ? prevPainel.get(norm(i.nome)).comprar : null;
+    const calculo = st.precoUsavel && !r.atual.kit ? calculoDe(r, pacotesNec) : null;
+    return { calculo, calculoTexto: calculo ? RK.textoCalculo(calculo) : '', precoTexto: mostrarPreco ? M.precoComMedida(r.atual.preco, r.atual.titulo) : '', precoReferencia: mostrarPreco ? M.textoDaMedida(r.atual.preco, r.atual.titulo) : '',
       nome: i.nome, marca: i.marca || '', qtdPacote: i.qtdPacote ?? null, unPacote: i.unPacote || '', embalagemFonte: i.embalagemFonte || null,
       embalagemAConfirmar: EM.aConfirmar(i, estado), embalagemOpcoes: EM.aConfirmar(i, estado) ? require('./embalagem-item').opcoesDeEmbalagem(i.nome, estado).map((m) => ({ qtd: m.qtd, un: m.un, rotulo: require('./embalagem-item').rotuloMedida(m) })) : [], conflitos: i.conflitos || [], identidadeConfirmada: !!(st.compativel && !(Array.isArray(i.conflitos) && i.conflitos.length)), produto: r.atual?.titulo || '', estado: i.estado || '', preco: mostrarPreco ? r.atual.preco : null, precoAnterior: r.atual ? r.atual.preco : null, frete: mostrarPreco ? (r.atual.frete ?? null) : null,
       titulo: r.atual?.titulo || '', loja: r.atual?.loja || null, lojaNome: r.atual?.loja ? LC.nomeDaLoja(r.atual.loja) : null, link, linkTipo: tipoLink, linkRotulo: tipoLink ? LC.ROTULO_TIPO[tipoLink] : null,
@@ -539,7 +548,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
           texto: x.titulo ? M.precoComMedida(x.preco, x.titulo) : brl(x.preco),
           compativel: x.compativel !== false && (!x.titulo || !r.atual?.titulo || mesmoAnuncio(r.atual.titulo, x.titulo)) };
       }) };
-  });
+  }); };
 
   return { tique, registrar, atualizarAgora, textoLista, textoLocal, previsao, planoMensal, textoPlanoMensal, painel, texto: (local) => (local ? textoLocal() : textoLista()) };
 }

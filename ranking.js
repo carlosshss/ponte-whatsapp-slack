@@ -39,7 +39,7 @@ function condicaoDe(p) {
  * Cálculo de uma oferta: preço do pacote, tamanho, preço unitário (por kg, L ou un), quantos pacotes a necessidade pede,
  * custo para a necessidade e total com frete (só quando o frete é conhecido). necessidade: { qtd, base } (g, ml ou un).
  */
-function avaliarOferta(p, { necessidade = null } = {}) {
+function avaliarOferta(p, { necessidade = null, pacotes: pacotesDados = null } = {}) {
   const preco = centavos(p.preco);
   const med = M.lerMedida(p.produto || '');
   const unit = M.precoPorMedida(p.preco, med);
@@ -47,7 +47,8 @@ function avaliarOferta(p, { necessidade = null } = {}) {
   const base = med.base || (med.pacote > 1 ? 'un' : null);
   const kit = p.kit === true || med.kit === true;
   let pacotes = 1, semNecessidade = true;
-  if (necessidade && necessidade.qtd > 0 && tamanho && necessidade.base === base) { pacotes = Math.max(1, Math.ceil(necessidade.qtd / tamanho - 1e-9)); semNecessidade = false; }
+  if (Number(pacotesDados) >= 1) { pacotes = Math.floor(Number(pacotesDados)); semNecessidade = false; }
+  else if (necessidade && necessidade.qtd > 0 && tamanho && necessidade.base === base) { pacotes = Math.max(1, Math.ceil(necessidade.qtd / tamanho - 1e-9)); semNecessidade = false; }
   const cond = condicaoDe(p);
   let custo = preco == null ? null : pacotes * preco, condicaoAplicada = true;
   if (custo != null && cond) {
@@ -132,4 +133,17 @@ function rankearLojas(porLoja, necessarios = []) {
   return linhas.map((l, i) => ({ ...l, posicao: i + 1 }));
 }
 
-module.exports = { unitarioFinal, centavos, reaisDe, freteDe, condicaoDe, avaliarOferta, ordenar, escolher, rankearLojas, compararAvaliadas };
+const brl = (c) => 'R$ ' + (c / 100).toFixed(2).replace('.', ',');
+/** Texto do cálculo para WhatsApp e painel: pacote, unitário e custo para a necessidade (diz quando a quantidade não foi informada). */
+function textoCalculo(c) {
+  if (!c || c.preco == null) return '';
+  const partes = ['pacote ' + brl(c.preco) + (c.tamanho ? ' (' + (c.base === 'g' ? (c.tamanho >= 1000 ? c.tamanho / 1000 + ' kg' : c.tamanho + ' g') : c.base === 'ml' ? (c.tamanho >= 1000 ? c.tamanho / 1000 + ' L' : c.tamanho + ' ml') : c.tamanho + ' un').replace('.', ',') + ')' : '')];
+  if (c.unitario) partes.push(brl(c.unitario.centavos) + ' por ' + c.unitario.rotulo);
+  const n = c.pacotes + (c.pacotes === 1 ? ' pacote' : ' pacotes');
+  partes.push(c.semNecessidade ? '1 pacote (quantidade necessária não informada): ' + brl(c.custo) : n + ': ' + brl(c.custo));
+  partes.push(c.frete.estado === 'gratis' ? 'frete grátis' : c.frete.estado === 'conhecido' ? '+ ' + brl(c.frete.centavos) + ' de frete = ' + brl(c.total) : 'frete a confirmar');
+  if (c.condicional) partes.push('condição: ' + c.condicao.texto + ' (não garantida)');
+  return partes.join(' · ');
+}
+
+module.exports = { textoCalculo, unitarioFinal, centavos, reaisDe, freteDe, condicaoDe, avaliarOferta, ordenar, escolher, rankearLojas, compararAvaliadas };

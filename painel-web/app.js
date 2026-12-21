@@ -2021,6 +2021,8 @@ function ofertasDaCasa(local, avisos, listaPrecos = [], apps = null) {
         o.precoTexto && !ref && o.precoTexto !== reais(o.preco) ? el('p', { class: 'suave' }, o.precoTexto) : null,
         el('p', { class: 'suave' }, ['Pacote: ' + o.produto, o.unitario ? 'Preço unitário: ' + reais(o.unitario) + ' por ' + o.un : 'Preço unitário não informado',
           'Total: ' + reais(o.preco), 'Frete: ' + (o.frete === 0 ? 'grátis' : Number.isFinite(o.frete) ? reais(o.frete) : 'não informado')].join(' · ')),
+        // preço do pacote, unitário e custo calculados no servidor (ranking.js); frete desconhecido nunca é grátis
+        o.calculoTexto ? el('p', { class: 'suave casa-calculo' }, 'Cálculo: ' + o.calculoTexto) : null,
         el('p', { class: 'suave' }, o.validade
           ? 'Validade informada na origem: vale até ' + diaMes(o.validade) + '/' + o.validade.slice(0, 4) + ', inclusive'
           : 'Observada na origem por 48 h — não é validade anunciada · recebida em ' + data(o.quando)),
@@ -2071,6 +2073,7 @@ function cartaoPrecoDaLista(i) {
     i.preco != null ? el('div', { class: 'preco-topo' }, el('strong', { class: 'preco-principal' }, reais(i.preco)),
       i.precoReferencia ? el('span', { class: 'preco-referencia' }, i.precoReferencia) : null) : null,
     i.preco == null ? el('p', { class: 'suave' }, i.situacao) : null,
+    i.calculoTexto ? el('p', { class: 'suave casa-calculo' }, 'Para a necessidade: ' + i.calculoTexto) : null,
     el('p', { class: 'suave' }, ['Pacote: ' + (i.titulo || i.nome), i.unitario ? 'Preço unitário: ' + reais(i.unitario.valor) + ' por ' + i.unitario.rotulo : null,
       i.preco != null && Number.isFinite(i.frete) && i.frete >= 0 ? 'Total: ' + reais(i.preco + i.frete) + ' (produto + frete informado)' : null, 'Frete: ' + frete].filter(Boolean).join(' · ')),
     (nomeLoja(i.loja) !== 'Loja não identificada' || tituloDiferente || i.legado) ? el('p', { class: 'suave' }, [i.loja ? nomeLoja(i.loja) : null, tituloDiferente, i.loja ? frete : null, i.legado ? 'leitura antiga (histórico externo, não atualizado pelos apps)' : null].filter(Boolean).join(' · ')) : null,
