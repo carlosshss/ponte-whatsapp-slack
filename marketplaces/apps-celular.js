@@ -33,7 +33,7 @@ const MAX_TELAS = 15;
 const MAX_TELAS_MERCADO = 150;
 
 /** Limites e gestos do leitor de encartes (lerEncarte). */
-const LIMITES_ENCARTE = { maxPaginas: 30, maxEncartes: 8 };
+const LIMITES_ENCARTE = { maxPaginas: 30, maxEncartes: 8, diasLidas: 7, maxDigests: 300 };
 const GESTOS_ENCARTE = {
   horizontal: { gestos: ['input swipe 900 1200 180 1200 350', 'input swipe 1040 1200 60 1200 700'], espera: 1800 },
   vertical: { gestos: ['input swipe 540 1800 540 500 500', 'input swipe 540 2100 540 300 900'], espera: 2200 },
@@ -119,7 +119,7 @@ const CAMINHOS = {
 
 const codificar = (termo) => encodeURIComponent(String(termo || '').trim()).replace(/[!'()*~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 
-function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || '127.0.0.1:5555', log = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), agora = Date.now, rodar = null, pastaCapturas = null, capturarPng = null, limitesEncarte = {} } = {}) {
+function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || '127.0.0.1:5555', log = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), agora = Date.now, rodar = null, pastaCapturas = null, capturarPng = null, limitesEncarte = {}, paginasLidas = null } = {}) {
   const limites = { ...LIMITES_ENCARTE, ...limitesEncarte };
   let aparelho = serial, procurando = null;
   const chamar = rodar || (async (args, semAparelho = false) => {
@@ -337,13 +337,20 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
   async function lerPaginas(loja, { modo, maxPaginas }) {
     const { gestos, espera } = GESTOS_ENCARTE[modo] || GESTOS_ENCARTE.horizontal;
     const capturas = [], vistos = new Set();
-    let parou = 'fim';
+    let parou = 'fim', puladas = 0;
+    const memoria = paginasLidas ? (paginasLidas[loja] = paginasLidas[loja] || {}) : null;
+    const janela = limites.diasLidas * 86400000;
     const guardar = async () => {
       const buf = await tirarPrint();
       if (!buf || !buf.length) return false;
       const d = digest(buf);
       if (vistos.has(d)) return false;
-      vistos.add(d); capturas.push(await salvarCaptura(loja, buf)); return true;
+      vistos.add(d);
+      // já lida nos últimos dias: conta para virar a página e achar o fim, mas não vai para a leitura
+      if (memoria && typeof memoria[d] === 'number' && agora() - memoria[d] < janela) { puladas++; return true; }
+      capturas.push(await salvarCaptura(loja, buf));
+      if (memoria) memoria[d] = agora();
+      return true;
     };
     try {
       if (!(await guardar())) return { capturas, parou: 'erro' };
@@ -352,7 +359,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
         try { tela = await capturarTela(); } catch { /* sem a árvore da tela: o digest decide */ }
         const ind = indicadorDePagina(tela);
         if (ind && ind.n >= ind.m) { parou = 'fim'; break; }
-        if (capturas.length >= maxPaginas) { parou = 'teto'; break; }
+        if (vistos.size >= maxPaginas) { parou = 'teto'; break; }
         let virou = false;
         // se a página não mudar, um 2º gesto antes de concluir que acabou
         for (const g of gestos) {
@@ -365,13 +372,22 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
       log(`! apps: encarte ${loja}: ${e.message}`);
       parou = 'erro';
     }
-    return { capturas, parou };
+    return { capturas, puladas, parou };
+  }
+  /** Tira do estado os digests com mais de `diasLidas` dias e deixa só os `maxDigests` mais recentes da loja. */
+  function podarLidas(loja) {
+    const memoria = paginasLidas && paginasLidas[loja];
+    if (!memoria) return;
+    const corte = agora() - limites.diasLidas * 86400000;
+    const vivos = Object.entries(memoria).filter(([, t]) => typeof t === 'number' && t > corte).sort((a, b) => b[1] - a[1]).slice(0, limites.maxDigests);
+    for (const k of Object.keys(memoria)) delete memoria[k];
+    for (const [k, t] of vivos) memoria[k] = t;
   }
   /**
    * Leitor único de encartes (Fort, Catarinão, Brasil). `encartes` é a lista (cartões, linhas ou o
    * Jornal), `abrir(item)` abre um e `voltar(item)` volta à lista. Vira as páginas até o fim e para por
    * "N de M" chegando a M, imagem repetida (depois de 2 gestos) ou teto de páginas. Lê até
-   * `maxEncartes` da lista. Devolve as capturas e o resumo { encartes, paginas, parou, porEncarte },
+   * `maxEncartes` da lista. Devolve as capturas e o resumo { encartes, paginas, puladas, parou, porEncarte } (puladas: páginas já lidas na semana, que não geram captura),
    * com parou em fim | repetiu | teto | erro (o pior vence), ou null se não havia encarte.
    */
   async function lerEncarte(loja, { modo = 'horizontal', encartes = [null], abrir = async () => {}, voltar = async () => {}, maxPaginas = limites.maxPaginas, maxEncartes = limites.maxEncartes } = {}) {
@@ -379,18 +395,20 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     const capturas = [], porEncarte = [];
     let motivos = encartes.length > lista.length ? ['teto'] : [];
     for (const item of lista) {
-      let r = { capturas: [], parou: 'erro' };
+      let r = { capturas: [], puladas: 0, parou: 'erro' };
       try { await abrir(item); r = await lerPaginas(loja, { modo, maxPaginas }); }
       catch (e) { log(`! apps: encarte ${loja}: ${e.message}`); }
       try { await voltar(item); } catch (e) { log(`! apps: encarte ${loja}: não voltei à lista: ${e.message}`); r.parou = 'erro'; }
       capturas.push(...r.capturas);
-      porEncarte.push({ paginas: r.capturas.length, parou: r.parou });
+      porEncarte.push({ paginas: r.capturas.length, puladas: r.puladas || 0, parou: r.parou });
       motivos.push(r.parou);
       if (r.parou === 'erro') break; // a tela está num estado desconhecido: não toca em mais nada
     }
-    const lidos = porEncarte.filter((e) => e.paginas > 0).length;
-    const resumo = { encartes: lidos, paginas: capturas.length, parou: MOTIVO_PIOR.find((m) => motivos.includes(m)) || null, porEncarte };
-    log(`apps: ${loja}: encartes lidos ${resumo.encartes}, páginas ${resumo.paginas}, parou: ${resumo.parou || 'sem encarte'}`);
+    podarLidas(loja);
+    const lidos = porEncarte.filter((e) => e.paginas + e.puladas > 0).length;
+    const puladas = porEncarte.reduce((s, e) => s + e.puladas, 0);
+    const resumo = { encartes: lidos, paginas: capturas.length, puladas, parou: MOTIVO_PIOR.find((m) => motivos.includes(m)) || null, porEncarte };
+    log(`apps: ${loja}: encartes lidos ${resumo.encartes}, páginas ${resumo.paginas}${puladas ? `, já vistas ${puladas}` : ''}, parou: ${resumo.parou || 'sem encarte'}`);
     return { capturas, resumo };
   }
   async function lerFort() {

@@ -229,3 +229,55 @@ test('Fort vira o folheto na vertical (no aparelho o visualizador é um pager ve
   assert.ok(c.comandos.some((x) => /input swipe 540 1800 540 500/.test(x)), 'gesto vertical');
   assert.ok(!c.comandos.some((x) => /input swipe 900 1200 180 1200/.test(x)), 'sem gesto horizontal');
 }));
+
+// ---- Não reler páginas já lidas (etapa 3) ----
+const DIA_MS = 86400000;
+test('2ª leitura na mesma semana: páginas já lidas não viram captura, mas contam para navegar e para o resumo', comPasta(async (tmp) => {
+  const memoria = {};
+  let agora = Date.UTC(2026, 11, 21, 12);
+  const opcoes = { paginasLidas: memoria, agora: () => agora };
+  const a = await lerFort(fort([{ paginas: 4, indicador: true }, { paginas: 3, indicador: false }]), tmp, opcoes);
+  assert.equal(a.capturas.length, 7);
+  assert.deepEqual([a.encartes.paginas, a.encartes.puladas || 0], [7, 0]);
+  assert.equal(Object.keys(memoria.fort).length, 7, 'um digest por página lida');
+  agora += 2 * DIA_MS;
+  const c = fort([{ paginas: 4, indicador: true }, { paginas: 3, indicador: false }]);
+  const b = await lerFort(c, tmp, opcoes);
+  assert.equal(b.capturas.length, 0, 'nada novo para ler');
+  assert.deepEqual([b.encartes.encartes, b.encartes.paginas, b.encartes.puladas, b.encartes.parou], [2, 0, 7, 'repetiu']);
+  assert.deepEqual(c.gestosPorAbertura, [3, 4], 'ainda vira as páginas até o fim: 3 viradas e 3 + 1 gesto na repetida');
+  assert.equal(b.motivo, null);
+}));
+
+test('digest lido há 8 dias é lido de novo (a janela é de 7 dias)', comPasta(async (tmp) => {
+  const memoria = {};
+  let agora = Date.UTC(2026, 11, 21, 12);
+  const opcoes = { paginasLidas: memoria, agora: () => agora };
+  await lerFort(fort([{ paginas: 3, indicador: true }]), tmp, opcoes);
+  agora += 8 * DIA_MS;
+  const r = await lerFort(fort([{ paginas: 3, indicador: true }]), tmp, opcoes);
+  assert.equal(r.capturas.length, 3);
+  assert.equal(r.encartes.puladas || 0, 0);
+  assert.ok(Object.values(memoria.fort).every((t) => t === agora), 'releu: a data volta a ser a de agora');
+}));
+
+test('poda do estado: digests com mais de 7 dias saem e há um teto por loja', comPasta(async (tmp) => {
+  const agora = Date.UTC(2026, 11, 21, 12);
+  const memoria = { fort: { velho: agora - 8 * DIA_MS, limite: agora - 7 * DIA_MS + 1000 }, outra: { x: agora - 30 * DIA_MS } };
+  await lerFort(fort([{ paginas: 2, indicador: true }]), tmp, { paginasLidas: memoria, agora: () => agora });
+  assert.ok(!('velho' in memoria.fort), 'passou de 7 dias: descartado');
+  assert.ok('limite' in memoria.fort, 'ainda dentro da janela: fica');
+  assert.equal(Object.keys(memoria.fort).length, 3, '2 páginas novas + 1 antiga dentro da janela');
+  assert.ok('x' in memoria.outra, 'só poda a loja lida');
+  const cheia = { fort: Object.fromEntries(Array.from({ length: 400 }, (_, i) => ['d' + i, agora - 1000 - i])) };
+  await lerFort(fort([{ paginas: 2, indicador: true }]), tmp, { paginasLidas: cheia, agora: () => agora });
+  assert.equal(Object.keys(cheia.fort).length, 300, 'teto de 300 por loja');
+  assert.ok('d0' in cheia.fort && !('d399' in cheia.fort), 'ficam os mais recentes');
+}));
+
+test('sem estado disponível: lê tudo como antes', comPasta(async (tmp) => {
+  const c = fort([{ paginas: 3, indicador: true }]);
+  const r = await lerFort(c, tmp);
+  assert.equal(r.capturas.length, 3);
+  assert.equal(r.encartes.puladas || 0, 0);
+}));
