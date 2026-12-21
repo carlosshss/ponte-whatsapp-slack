@@ -9340,6 +9340,7 @@ require('./teste-f08-casa');
 require('./teste-f08-dinheiro');
 require('./teste-f08-robo');
 require('./teste-f08-hoje');
+require('./teste-f08-aspirador');
 
 require('./teste-casa-pendencias');
 require('./teste-casa-acoes');

@@ -1200,3 +1200,12 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 .grade-hoje .botoes > :is(button, .bt) { width: auto; flex: 0 1 auto; padding: 6px 10px; }
 .hoje-atalhos .atalho { padding: 8px; }
 @media (max-width: 360px) { .hoje-atalhos .atalho { gap: 5px; font-size: .88rem; } }
+
+.aspirador-grade .cartao { padding: 12px; margin-bottom: 10px; }
+.aspirador-grade .aspirador-cabeca { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.aspirador-cabeca .botoes { margin: 0 0 0 auto; }
+.aspirador-grade :is(.botoes, .aspirador-botoes) button { min-height: 44px; width: auto; padding: 6px 10px; flex: 0 1 auto; }
+.aspirador-grade .aspirador-botoes { display: flex; flex-wrap: wrap; gap: 6px; }
+.aspirador-leitura { display: block; margin-top: 5px; font-size: .83rem; }
+.aspirador-itens li, .aspirador-lista .item { padding-block: 5px; overflow-wrap: anywhere; }
+@media (max-width: 390px) { .aspirador-itens li { gap: 5px; padding-inline: 5px; } }
