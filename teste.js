@@ -9334,6 +9334,7 @@ require('./teste-casa-precos-amazon');
 require('./teste-apps-lojas');
 require('./teste-encartes');
 require('./teste-apps-sem-site');
+require('./teste-apps-mercado');
 
 require('./teste-casa-pendencias');
 require('./teste-casa-acoes');

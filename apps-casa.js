@@ -749,9 +749,42 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     for (const h of lista) { const [a, b] = h.split(':').map(Number); if (a * 60 + b <= min && (!achou || a * 60 + b > achou.min)) achou = { min: a * 60 + b, id: dia + ' ' + h }; }
     return achou ? { id: achou.id, atraso: min - achou.min } : null;
   }
+  /**
+   * O horário é marcado como feito ANTES da leitura rodar e a fila só existe em memória. Se a Ponte
+   * reinicia no meio, o app que não chegou a tentar ficaria sem leitura até o próximo horário.
+   * Para o último horário já marcado (até 3 horas atrás), recoloca na fila o app cuja última tentativa
+   * é anterior ao início do horário. Uma vez por app e horário por execução; a fila já evita repetir o que está nela.
+   */
+  const retomados = new Set();
+  function retomarInterrompidas(grupos = ['mercados', 'lojas']) {
+    const refeitos = [];
+    for (const grupo of grupos) {
+      const id = A.feitos[grupo], m = String(id || '').match(/^(\d{4}-\d{2}-\d{2}) (\d{1,2}):(\d{2})$/);
+      if (!m) continue;
+      const inicio = horaSp.inicioDoDia(m[1]) + (Number(m[2]) * 60 + Number(m[3])) * 60000;
+      if (!(inicio <= agora()) || agora() - inicio > 3 * HORA) continue;
+      for (const loja of grupo === 'mercados' ? MERCADOS : LOJAS) {
+        const chave = id + '|' + loja;
+        if (retomados.has(chave)) continue;
+        const a = A.apps[loja] || {};
+        if (Math.max(a.tentou || 0, a.ultimaTentativa || 0, a.em || 0) >= inicio) continue;
+        retomados.add(chave);
+        log(`apps: ${loja}: leitura das ${m[2].padStart(2, '0')}:${m[3]} não chegou a rodar; recolocada na fila`);
+        atualizar(loja, { dono: false });
+        refeitos.push(loja);
+      }
+    }
+    return refeitos;
+  }
   /** Chamado de minuto em minuto: dispara a leitura do horário que chegou (uma vez, até 3 horas depois). */
   function tique() {
     const disparados = [];
+    const novos = new Set();
+    for (const grupo of ['mercados', 'lojas']) {
+      const slot = slotDe(horarios()[grupo]);
+      if (slot && A.feitos[grupo] !== slot.id && slot.atraso * 60000 <= 3 * HORA) novos.add(grupo);
+    }
+    retomarInterrompidas(['mercados', 'lojas'].filter((g) => !novos.has(g)));
     for (const grupo of ['mercados', 'lojas']) {
       const slot = slotDe(horarios()[grupo]);
       if (!slot || A.feitos[grupo] === slot.id || slot.atraso * 60000 > 3 * HORA) continue;
@@ -823,7 +856,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     });
   }
 
-  return { atualizar, procurar, buscarItem, comando, tique, painel, problemas, conexoes, configurar, horarios, itens, avaliar, avisarAchados, ocioso: () => !atual && !fila.length };
+  return { atualizar, procurar, buscarItem, comando, tique, retomarInterrompidas, painel, problemas, conexoes, configurar, horarios, itens, avaliar, avisarAchados, ocioso: () => !atual && !fila.length };
 }
 
 module.exports = { criarAppsCasa, pedidoDePreco, pesquisaDeProduto, pareceProduto, casaProduto, melhorPara, lerHorarios, linhaDoMelhor, PADRAO, marcaConfere, tamanhoServe, capacidadeDe, dadosDoItem, medidaDoItemCadastro, motivoIncompativel, motivoEstruturado, fichaCanonica };
