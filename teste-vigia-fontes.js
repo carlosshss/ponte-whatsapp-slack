@@ -146,3 +146,27 @@ test('o painel recebe chave, nome, estado, validaEm, prazo e silenciadaAte', () 
   assert.deepEqual(Object.keys(p).sort(), ['chave', 'estado', 'motivo', 'nome', 'prazo', 'silenciadaAte', 'validaEm']);
   assert.equal(p.estado, 'atualizada');
 });
+
+test('L06: painel recebe atraso e checagem e o agendador respeita a manhã', async t => {
+  const { vigia, st, relogio } = montar();
+  relogio.agora += 3 * DIA;
+  t.mock.timers.enable({ apis: ['Date'], now: relogio.agora });
+  st.coerencia = { dia: '2026-12-21', ok: false, divergencias: [{ numero: 'teste' }] };
+  const painel = require('./painel').criarPainel({ estado: st, base: require('os').tmpdir(), salvarEstado() {}, log() {},
+    opcoes: null, extras: null, mercado: null, financas: null, tiposAvisos: {}, porta: 0, vigiaFontes: vigia.painel });
+  const d = await painel.dados();
+  assert.equal(d.vigiaFontes.find(x => x.chave === 'banco-saldo').estado, 'atrasada');
+  assert.deepEqual(d.coerencia, st.coerencia);
+  const fonte = require('node:fs').readFileSync(require.resolve('./ponte'), 'utf8');
+  const agenda = new Map();
+  const coerencia = require('./coerencia').criarCoerencia({ estado: st, agora: () => relogio.agora });
+  const registros = fonte.split('\n').filter(l => /rotinas\.incluir\('(vigia-fontes|coerencia)'/.test(l));
+  require('node:vm').runInNewContext(registros.join('\n'), { rotinas: { incluir: (k,v) => agenda.set(k,v) }, coerencia, vigiaFontes: vigia, avisos: { pronto: () => true } });
+  for (const k of ['vigia-fontes','coerencia']) assert.equal(agenda.get(k).intervalo, 1800000);
+  assert.equal(agenda.get('coerencia').disponivel(), false);
+  relogio.agora -= 3 * 3600000;
+  assert.equal(agenda.get('coerencia').disponivel(), true);
+  // Prova de fonte limitada à ordem do roteamento após o aspirador.
+  const toque = fonte.slice(fonte.indexOf('async function toqueExato('));
+  assert.match(toque, /vigiaFontes\.tocar\(opcao, idEnquete\).*if \(rv\) return rv;[\s\S]*menu\.tocar/);
+});
