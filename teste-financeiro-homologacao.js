@@ -1,4 +1,5 @@
 'use strict';
+process.env.TZ = 'America/Sao_Paulo'; // O relógio das fixtures representa o horário de Brasília.
 // Homologação financeira FIN01–FIN12 (fixtures sintéticas, sem dados reais).
 const test = require('node:test');
 const fs = require('node:fs');
