@@ -624,7 +624,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     const reg = lerSenha();
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
       const nome = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\//, '');
-      if (!/^(index\.html|app\.js|app-(?:nucleo|dinheiro|casa|ofertas|compras|arvore|robo|chat|aspirador|extrato)\.js|app\.css|tema\.js|manifest\.webmanifest|icone-(?:180|192|512)\.png)$/.test(nome)) { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
+      if (!/^(index\.html|app\.js|app-(?:nucleo|dinheiro|casa|ofertas|compras|arvore|robo|aspirador|extrato)\.js|app\.css|tema\.js|manifest\.webmanifest|icone-(?:180|192|512)\.png)$/.test(nome)) { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
       let conteudo;
       try { conteudo = fs.readFileSync(path.join(PASTA, nome)); } catch { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
       res.writeHead(200, cabecalhos({ 'Content-Type': MIME[path.extname(nome)] }));

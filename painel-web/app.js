@@ -108,7 +108,6 @@ function dadosVisiveis(aba, parte) {
 
 function desenhar({ navegar = false } = {}) {
   const [aba, parte, id] = destinoAtual();
-  garantirChat(aba, parte);
   if (!document.getElementById('conteudo')) montarPainel();
   atualizarCabecalho();
   const principal = document.getElementById('conteudo');
@@ -128,9 +127,6 @@ function desenhar({ navegar = false } = {}) {
     const yLista = historico ? principal.querySelector('#historico-pedidos')?.scrollTop : null;
     const navAnterior = principal.querySelector('.subnav.paginas');
     const rolagemNav = navAnterior?.scrollLeft;
-    const chatAnterior = principal.querySelector('.chat-mensagens');
-    const rolagemChat = chatAnterior ? { ia: chatAnterior.dataset.chatIa, topo: chatAnterior.scrollTop,
-      pertoDoFim: chatAnterior.scrollHeight - chatAnterior.clientHeight - chatAnterior.scrollTop <= 72 } : null;
     // cada tela devolve uma lista que pode ter listas dentro e itens vazios (null): o navegador escreveria "null" e "[object HTMLElement]" na tela
     principal.dataset.aba = aba;
     principal.replaceChildren(...[telas[aba](D, parte, id)].flat(Infinity).filter((no) => no instanceof Node));
@@ -148,8 +144,6 @@ function desenhar({ navegar = false } = {}) {
     }
     const listaPedidos = principal.querySelector('#historico-pedidos');
     if (listaPedidos && yLista) listaPedidos.scrollTop = yLista;
-    const conversa = principal.querySelector('.chat-mensagens');
-    if (conversa) conversa.scrollTop = !navegar && rolagemChat && rolagemChat.ia === conversa.dataset.chatIa && !rolagemChat.pertoDoFim ? rolagemChat.topo : conversa.scrollHeight;
     telaAtual = versao;
     const titulo = principal.querySelector('h1')?.textContent;
     if (titulo) document.title = (parte && NOMES_SECOES[parte] && NOMES_SECOES[parte] !== titulo ? NOMES_SECOES[parte]+' — ' : '') + titulo + ' | Painel da ponte';
@@ -240,8 +234,6 @@ function abrirLogin(msg, semSenha) {
   sugestoesCompras = null;
   requisicaoCompras = null;
   abertos.clear();
-  conversas.clear();
-  chatEmTela = '';
   consultaEmVoo = '';
   repetirLeitura = false;
   telaLogin(semSenha, msg);
