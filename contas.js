@@ -513,7 +513,11 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
         const total = brutos;
         const somaItens = cent(itens.reduce((s, x) => s + (Number(x.valor) || 0), 0));
         const diferenca = cent(total - somaItens);
-        return { mes: p.mes, itens, total, somaItens, diferenca, confere: diferenca === 0, cartoesLidos: !!k };
+        // Total pronto de "Faturas e parcelas a pagar" (o painel só mostra). Sem leitura dos cartões ou com item sem valor: null, nunca zero.
+        const doCartaoItens = itens.filter((x) => ['fatura_aberta', 'fatura_fechada', 'parcela'].includes(x.tipo));
+        const totalFaturasParcelas = k && doCartaoItens.every((x) => x.valor !== null && x.valor !== undefined && x.valor !== '' && Number.isFinite(Number(x.valor)))
+          ? cent(doCartaoItens.reduce((s, x) => s + Number(x.valor), 0)) : null;
+        return { mes: p.mes, itens, total, somaItens, diferenca, confere: diferenca === 0, cartoesLidos: !!k, totalFaturasParcelas, recorteFaturasParcelas: 'faturas abertas, fechadas e parcelas do ciclo' };
       })(),
       composicao: {
         saldo: { emConta: conta, guardado, guardadoLivre, total: disponivel, disponivelAgora: conta },
@@ -903,6 +907,13 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const totaisFeitas = { pagas: totalDoGrupo(feitas, 'despesa', faturasPagasApi.get(mes)), recebidas: totalDoGrupo(feitas, 'entrada') };
     totaisFeitas.saldo = !totaisFeitas.pagas.parcial && !totaisFeitas.recebidas.parcial ? cent(totaisFeitas.recebidas.total - totaisFeitas.pagas.total) : null;
     const aPagar = [...l.filter((x) => x.tipo === 'despesa' && !x.pago && !ehCasa(x)), ...prox.filter((x) => !ehCasa(x))].sort(ord).map(curto);
+    // Totais prontos, cada um com o nome do recorte. A janela de 30 dias é a única (contasDaJanela): nada de outra janela aqui.
+    const totalLista = (lista) => lista.every((x) => x.valor !== null && x.valor !== undefined && x.valor !== '' && Number.isFinite(Number(x.valor))) ? cent(lista.reduce((s, x) => s + Number(x.valor), 0)) : null;
+    const totais = {
+      contasMes: { valor: totalLista(aPagar.filter((x) => x.data.slice(0, 7) === mes)), quantidade: aPagar.filter((x) => x.data.slice(0, 7) === mes).length, recorte: 'mes', rotulo: 'deste mês', mes },
+      contasProximos30: { valor: totalLista(aPagar), quantidade: aPagar.length, recorte: 'proximos_30_dias', rotulo: 'próximos 30 dias', janelaDias: JANELA_DIAS, de: h, ate: HSP.somarDias(h, JANELA_DIAS),
+        casaForaDaLista: totalLista(contasDaJanela(hoje).filter(ehCasa)) },
+    };
     const atrasadas = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && !ehPrestacaoCasa(x) && x.data.slice(0, 7) < mes).sort(ord).map(curto);
     const pm = HSP.somarMeses(mes, 1), aProx = doMes(pm).filter((x) => x.tipo === 'despesa').sort(ord).map(curto);
     const entradasProx = doMes(pm).filter((x) => x.tipo === 'entrada').sort(ord).map(curto);
@@ -916,6 +927,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
         foraDaListaDetalhe: foraDoCartao.filter((x) => x.data.slice(0, 7) === mes).map((x) => ({ n: x.n, nome: x.nome, valor: x.valor, data: x.data, origem: origemDe(x) })),
       } : null,
       aPagar,
+      totais,
       atrasadas,
       anteriores: [...new Set([...C.lanc.map((x) => x.data.slice(0, 7)), ...faturasPagasApi.keys()])].filter((m) => m < mes).sort().reverse().slice(0, 12).map((m) => {
         const itens = C.lanc.filter((x) => x.data.slice(0, 7) === m && !noCartao(x) && !ehPrestacaoCasa(x)).sort(ord).map((x) => ({ ...curto(x), tipo: x.tipo, ...vencUsual(x), ...noBanco.get(x) }));

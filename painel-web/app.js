@@ -329,14 +329,14 @@ function resumoArea(destino, titulo, valor, detalhe, acento = '') {
 function indicadoresHoje(d) {
   const c = d.dia?.contas, estoque = d.dia?.estoque;
   const emAberto = c?.aPagar;
-  const aberto = totalConhecido(emAberto), saldo = d.dia?.livre?.conta;
+  const aberto = c?.totais?.contasProximos30?.valor ?? null, saldo = d.dia?.livre?.conta; // total pronto do backend (próximos 30 dias)
   const livre = numeroDisponivel(saldo) ? saldo : null; // saldo negativo aparece com sinal; não vira zero
   const repor = d.dia?.contagens?.emFalta ? d.dia.contagens.emFalta.total : null; // UX56: número pronto do backend
   const ag = Array.isArray(d.compromissos) ? d.compromissos.length : null;
   return el('div', { class: 'resumo-areas', 'aria-label': 'Visão das áreas' },
     resumoArea('dinheiro/banco', 'Disponível agora', numeroDisponivel(livre) ? reais(livre) : 'Não disponível',
       'Saldo em conta corrente · sem reservas, cartão ou previsões'),
-    resumoArea('dinheiro/contas', 'Contas em aberto', aberto === null ? 'Não disponível' : reais(aberto), Array.isArray(c?.aPagar) ? quantidade(emAberto.length, 'conta', 'contas') + (c.atrasadas?.length ? ' · ' + c.atrasadas.length + ' antigas sem marcação' : '') : 'Sem leitura das contas'),
+    resumoArea('dinheiro/contas', 'Contas em aberto · ' + (c?.totais?.contasProximos30?.rotulo || 'próximos 30 dias'), aberto === null ? 'Sem dado' : reais(aberto), Array.isArray(c?.aPagar) ? quantidade(emAberto.length, 'conta', 'contas') + (c.atrasadas?.length ? ' · ' + c.atrasadas.length + ' antigas sem marcação' : '') : 'Sem leitura das contas'),
     resumoArea('casa/lista', 'Lista de reposição', repor === null ? 'Não disponível' : quantidade(repor, 'item', 'itens'), 'Produtos acabando ou em falta'),
     resumoArea('hoje/agenda', 'Agenda', ag === null ? 'Não disponível' : quantidade(ag, 'registro', 'registros'), 'Próximos 8 dias'));
 }
@@ -947,7 +947,7 @@ function abaDinheiro(d) {
   if (v) o.push(el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'Quanto posso gastar agora'), o.pop()));
   if (c && Array.isArray(c.aPagar)) {
     const partes = v?.detalheCompromissos?.itens || [], soma = (tipos) => Math.round(partes.filter((x) => tipos.includes(x.tipo)).reduce((s, x) => s + (x.valor || 0), 0) * 100) / 100;
-    const itens = c.aPagar, total = v?.detalheCompromissos ? v.detalheCompromissos.total : totalConhecido(itens);
+    const itens = c.aPagar, total = v?.detalheCompromissos ? v.detalheCompromissos.total : (c.totais?.contasProximos30?.valor ?? null);
     o.push(el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'O que falta pagar'), el('div', { class: 'cartao' },
       el('div', { class: 'linha' }, el('strong', {}, 'Total a pagar'), el('strong', {}, total === null ? 'Não disponível' : reais(total))),
       v?.detalheCompromissos ? [[quantidade(itens.length, 'conta do mês', 'contas do mês'), ['conta']], ['Prestação da casa', ['casa']], ['Faturas do cartão', ['fatura_aberta', 'fatura_fechada']], ['Parcelas', ['parcela']]].map(([nome, tipos]) => el('div', { class: 'linha' }, el('span', { class: 'suave' }, nome), el('span', {}, reais(soma(tipos))))) : null,
@@ -969,7 +969,7 @@ function abaDinheiro(d) {
       const hoje = new Date(), iso = hoje.getFullYear()+'-'+doisDigitos(hoje.getMonth()+1)+'-'+doisDigitos(hoje.getDate());
       const linhas=c.aPagar.map(l=>({termo:[l.nome,l.data,ORIGEM[l.origem]].filter(Boolean).join(' '),
         tipo:l.data<iso?'atrasada':l.data===iso?'hoje':'futura',no:conta(l,'Paguei')}));
-      o.push(el('div',{class:'cartao'},el('div',{class:'linha'},el('strong',{},'Total listado em aberto'),el('strong',{},numeroDisponivel(totalConhecido(c.aPagar))?reais(totalConhecido(c.aPagar)):'Não disponível')),
+      o.push(el('div',{class:'cartao'},el('div',{class:'linha'},el('strong',{},'Total listado em aberto'),el('strong',{},numeroDisponivel(c.totais?.contasProximos30?.valor)?reais(c.totais.contasProximos30.valor):'Sem dado')),
         el('p',{class:'suave'},'Inclui vencimentos próximos; faturas e financiamento podem estar em seções próprias.')),
         ...filtravel('contas-pagar','Buscar conta',[['','Todos os vencimentos'],['atrasada','Atrasadas'],['hoje','Vencem hoje'],['futura','A vencer']],linhas,'lista','Nenhuma conta em aberto.','Nenhuma conta corresponde aos filtros.'));
     }
@@ -4774,11 +4774,12 @@ function fontesFinanceiras(d) {
 function indicadoresFinanceiros(d, comCartoes = false) {
   const v=d.dia?.livre, c=d.dia?.contas, x=v?.composicao, k=c?.cartoes;
   const exibir = n => numeroDisponivel(n) ? reais(n) : 'Não disponível';
+  const exibirTotal = n => numeroDisponivel(n) ? reais(n) : 'Sem dado'; // total pronto do backend: ausência não é zero
   const blocos = [
     comCartoes ? null : resumoArea('dinheiro/banco','Saldo em conta',exibir(x?.saldo?.emConta ?? v?.conta),'Última leitura válida do banco'),
     comCartoes ? null : resumoArea('dinheiro/banco','Reservas guardadas',exibir(x?.saldo?.guardado ?? v?.guardado),'Não é saldo em conta; resgate pode estar restrito'),
-    comCartoes ? null : resumoArea('dinheiro/contas','Contas em aberto do mês',exibir(x?.compromisso?.contasEmAberto ?? v?.abertas),'Compromissos considerados na estimativa'),
-    comCartoes ? null : resumoArea('dinheiro/cartoes','Faturas e parcelas a pagar',exibir(v?.detalheCompromissos ? Math.round(v.detalheCompromissos.itens.filter((p) => ['fatura_aberta','fatura_fechada','parcela'].includes(p.tipo)).reduce((s, p) => s + (p.valor || 0), 0) * 100) / 100 : x?.compromisso?.faturas ?? v?.cartoes),'Faturas abertas, fechadas e parcelas'),
+    comCartoes ? null : resumoArea('dinheiro/contas','Contas em aberto do mês',exibirTotal(x?.compromisso?.contasEmAberto ?? v?.abertas),'Compromissos considerados na estimativa'),
+    comCartoes ? null : resumoArea('dinheiro/cartoes','Faturas e parcelas a pagar',exibirTotal(v?.detalheCompromissos ? v.detalheCompromissos.totalFaturasParcelas : x?.compromisso?.faturas ?? v?.cartoes),'Faturas abertas, fechadas e parcelas'),
     resumoArea('dinheiro/contas','A receber',exibir(x?.previsao?.aReceber ?? totalConhecido(c?.aReceber)),'Previsto · não entra no disponível'),
     c && !c.podeCopiar ? null : resumoArea('dinheiro/projecao','Resultado previsto do mês',exibir(c?.saldo),'Estimativa · receitas e compromissos',numeroDisponivel(c?.saldo)&&c.saldo<0?'sai':''),
     k?.casa || c?.casa ? resumoArea('dinheiro/financiamentos','Saldo devedor da casa',exibir(k?.casa?.saldoDevedor ?? c?.casa?.saldoDevedor),'Contrato registrado') : null,
