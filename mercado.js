@@ -508,7 +508,12 @@ Confira o frete no anúncio.${salvo ? '\n' + require('./links-compra').FRASE_PAI
     if (!itens.length) return '🧾 Não consegui ler itens nessa nota. Tente uma foto mais de perto e reta, com a nota toda no quadro.';
     const dia = parseData(j.data) || new Date().toISOString().slice(0, 10);
     const total = Number(j.total) || itens.reduce((a, x) => a + Number(x.preco_total), 0);
-    const chave = `${norm(j.loja)}|${dia}|${total.toFixed(2)}`;
+    // f04/UX55: com número ou chave de acesso lido na nota, a identidade da nota é ela (duas notas da mesma loja, dia e total não se confundem).
+    // Sem número a chave antiga (loja|dia|total) continua valendo e a nota fica registrada como pendente de identificação.
+    const idNota = String(j.chave_acesso || j.chaveAcesso || j.numero || '').replace(/[\s.\-/]/g, '');
+    const chaveAntiga = `${norm(j.loja)}|${dia}|${total.toFixed(2)}`;
+    const chave = idNota.length >= 4 ? `${chaveAntiga}|nf:${idNota}` : chaveAntiga; // 4º trecho: quem lê loja|dia|total por posição continua lendo
+    if (chave === chaveAntiga && !(M.notasSemNumero || []).includes(chave)) M.notasSemNumero = [...(M.notasSemNumero || []), chave].slice(-100);
     const nomeLoja = j.loja ? require('./casa-produtos').apelidoLoja(estado, j.loja) : ''; // A9: só na mensagem; a nota guarda o nome lido
     if (M.notas.includes(chave)) return `🧾 Essa nota (${nomeLoja || 'sem nome'}, ${brl(total)}) já foi lançada antes. Não somei de novo.`;
     // A compra pode já ter chegado pelo banco: a nota é o documento dela, não um gasto novo.

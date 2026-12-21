@@ -140,7 +140,9 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   let listaDeCompras = null; // ligado pela ponte: lista com os preços da Amazon e o cruzamento dos mercados (precos-estoque.js)
   function textoEstoque() {
     const it = Object.entries(X.estoque); if (!it.length) return '🧺 Estoque vazio. Use *estoque iniciar* para criar a lista básica.';
-    return '🧺 Estoque:\n' + it.map(([n, e]) => `• ${n}: ${e.qtd != null ? e.qtd : estadoDe(e) || 'não marcado'}${['acabou', 'acabando'].includes(estadoDe(e)) ? ' ⚠️' : ''}`).join('\n');
+    // f04/UX55: "0 (contado)" e "sem contagem (marcado em falta)" são coisas diferentes; quantidade desconhecida nunca aparece como 0.
+    const valor = (e) => (e.qtd != null ? (e.qtd === 0 ? '0 (contado)' : e.qtd) : emFaltaDe({ estado: estadoDe(e) }) ? 'sem contagem (marcado em falta)' : estadoDe(e) || 'não marcado');
+    return '🧺 Estoque:\n' + it.map(([n, e]) => `• ${n}: ${valor(e)}${['acabou', 'acabando'].includes(estadoDe(e)) ? ' ⚠️' : ''}`).join('\n');
   }
   /** Três estados marcados com um toque. Quem ainda usa quantidade continua valendo. */
   const estadoDe = (e) => e.estado || (e.qtd == null ? null : e.qtd <= 0 ? 'acabou' : e.qtd <= e.min ? 'acabando' : 'tem');
@@ -149,6 +151,7 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   /** A lista da Casa é esta: situação, quantidade e a ficha canônica (estoque explícito; vigia só completa vazio). */
   const listaEstoque = () => require('./embalagem-item').completarLista(Object.entries(X.estoque).map(([nome, e]) => {
     const item = { nome, estado: estadoDe(e), qtd: e.qtd ?? null, minimo: e.min ?? 1 };
+    // f04/UX55: só `qtd` numérica é contagem. Marcado em falta sem número é "sem_contagem", nunca zero.
     if (e.marca) item.marca = e.marca;
     if (e.qtdPacote != null) { item.qtdPacote = e.qtdPacote; item.unPacote = e.unPacote || 'un'; }
     // A vigia do mesmo produto completa campo vazio (marca/pacote); se houver conflito real, a ficha avisa.
@@ -173,6 +176,21 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     if (e.validade) item.validade = e.validade;
     return item;
   }), estado).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  /** f04/UX55: o que o painel e os avisos precisam saber de cada item, à parte da lista única (que continua igual em todas as telas).
+   *  contagem: só qtd numérica é contagem ("sem_contagem" nunca vira zero); emFalta: o predicado único (contagem-casa.js);
+   *  definirPacoteQtd: fonte única da ação "Definir pacote e quantidade"; embalagemOpcoes: tamanhos já vistos, para essa mesma ação. */
+  const infoEstoque = (lista = listaEstoque()) => {
+    const EM = require('./embalagem-item'), info = {};
+    for (const item of lista) {
+      const contagem = Number.isFinite(item.qtd) ? 'contada' : 'sem_contagem';
+      const falta = emFaltaDe(item);
+      const pacoteAConfirmar = falta && EM.aConfirmar(item, estado);
+      const i = { contagem, emFalta: falta, definirPacoteQtd: falta && (contagem === 'sem_contagem' || !!pacoteAConfirmar) };
+      if (pacoteAConfirmar) i.embalagemOpcoes = EM.opcoesDeEmbalagem(item.nome, estado).map((m) => ({ qtd: m.qtd, un: m.un, rotulo: EM.rotuloMedida(m) }));
+      info[item.nome] = i;
+    }
+    return info;
+  };
   function marcarEstoque(nome, est, { criar = false } = {}) {
     if (!['tem', 'acabando', 'acabou'].includes(est)) return false;
     let k = Object.keys(X.estoque).find((x) => chaveProduto(x) === chaveProduto(nome));
@@ -508,7 +526,11 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     if (listaDeCompras && /^(lista de compras( local)?|lista local)$/.test(t)) return listaDeCompras(/local/.test(t));
     if (/^(estoque|lista de compras)$/.test(t)) return textoEstoque();
     if ((m = t.match(/^estoque\s+(.+?)\s+(\d+)$/))) { const k = achaItem(m[1]) || m[1]; X.estoque[k] = X.estoque[k] || { qtd: null, min: 1 }; X.estoque[k].qtd = Number(m[2]); delete X.estoque[k].estado; salvarEstado(); return `🧺 ${k}: ${m[2]}.` + (X.estoque[k].qtd <= X.estoque[k].min ? ' ⚠️ no mínimo, vou lembrar de repor.' : ''); }
-    if ((m = t.match(/^(?:usei|acabou)\s+(.+?)(?:\s+(\d+))?$/))) { const k = achaItem(m[1]); if (!k) return null; const e = X.estoque[k]; const usada = m[2] ? Number(m[2]) : (t.startsWith('acabou') ? (e.qtd || 1) : 1); e.ultimoUso = Date.now(); e.qtd = Math.max(0, (e.qtd == null ? 1 : e.qtd) - usada); e.usos = [...(e.usos || []), { em: Date.now(), qtd: usada }].slice(-40); try { require('./estoque-ledger').registrarEvento(X, { tipo: 'consumo', item: k, qtd: -usada, em: Date.now(), origem: 'comando' }); } catch { /* o anel de usos continua valendo */ } delete e.estado; salvarEstado(); return `🧺 ${k}: ${e.qtd}.` + (e.qtd <= e.min ? ' ⚠️ hora de repor.' : ''); }
+    if ((m = t.match(/^(?:usei|acabou)\s+(.+?)(?:\s+(\d+))?$/))) { const k = achaItem(m[1]); if (!k) return null; const e = X.estoque[k]; if (e.qtd == null && t.startsWith('usei')) { // f04/UX55: sem contagem não há saldo para baixar; só o que foi dito com número vira consumo
+      e.ultimoUso = Date.now();
+      if (m[2]) { e.usos = [...(e.usos || []), { em: Date.now(), qtd: Number(m[2]) }].slice(-40); try { require('./estoque-ledger').registrarEvento(X, { tipo: 'consumo', item: k, qtd: -Number(m[2]), em: Date.now(), origem: 'comando' }); } catch { /* o anel de usos continua valendo */ } }
+      salvarEstado(); return `🧺 ${k}: anotei o uso, mas o item está sem contagem (não tirei nada do estoque). Informe a quantidade para eu acompanhar e avisar quando repor.`; }
+    const usada = m[2] ? Number(m[2]) : (t.startsWith('acabou') ? (e.qtd || 1) : 1); e.ultimoUso = Date.now(); e.qtd = Math.max(0, (e.qtd == null ? 1 : e.qtd) - usada); e.usos = [...(e.usos || []), { em: Date.now(), qtd: usada }].slice(-40); try { require('./estoque-ledger').registrarEvento(X, { tipo: 'consumo', item: k, qtd: -usada, em: Date.now(), origem: 'comando' }); } catch { /* o anel de usos continua valendo */ } delete e.estado; salvarEstado(); return `🧺 ${k}: ${e.qtd}.` + (e.qtd <= e.min ? ' ⚠️ hora de repor.' : ''); }
     if ((m = t.match(/^minimo\s+(.+?)\s+(\d+)$/))) { const k = achaItem(m[1]); if (!k) return null; X.estoque[k].min = Number(m[2]); salvarEstado(); return `🧺 Aviso de ${k} com ${m[2]} ou menos.`; }
     if ((m = t.match(/^vigia\s+(https:\/\/\S+)\s+([\d.,]+)$/)) && require('./links-compra').urlDaLoja(orig)) {
       const r = require('./links-compra').criarLinksCompra({ estado, salvarEstado }).colar(orig.match(/https:\/\/\S+/)[0]);
@@ -538,6 +560,6 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   }
 
   const lojaConhecida = (estab) => (X.estabCats || {})[norm1(estab)] || null;
-  return { definirListaDeCompras: (f) => { listaDeCompras = f; }, lojaConhecida, listaEstoque, marcarEstoque, marcarEssencial, marcarRecorrente, definirValidade, quantidadeEstoque, opcoesEstoque, tirarEstoque, editarEstoque, comprou, vigiasPainel, conferirVigia, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
+  return { definirListaDeCompras: (f) => { listaDeCompras = f; }, lojaConhecida, listaEstoque, infoEstoque, marcarEstoque, marcarEssencial, marcarRecorrente, definirValidade, quantidadeEstoque, opcoesEstoque, tirarEstoque, editarEstoque, comprou, vigiasPainel, conferirVigia, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
 }
 module.exports = { criarExtras, extrairPreco, buscarPagina };

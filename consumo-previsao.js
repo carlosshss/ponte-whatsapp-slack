@@ -78,12 +78,20 @@ function projetarRuptura({ disponivel = 0, taxa = 0, chegadas = [], horizonte = 
  */
 function estimar(item, { agora = Date.now(), aCaminho = 0, chegadas = [], janelaDias = 90, horizonte = 30, diasAlvo = 30 } = {}) {
   const t = taxaDe(item, { agora, janelaDias });
+  // f04/UX55: sem contagem (qtd nunca informada) não é zero: não há como calcular o que comprar, e o item fica "a confirmar".
+  const semContagem = item.qtd == null;
   const disponivel = (Number.isFinite(item.qtd) ? Math.max(0, item.qtd) : 0);
   const minimo = Number.isFinite(item.minimo) ? item.minimo : 1;
   const hoje = H.dia(agora);
   const confirmadas = chegadas.filter((c) => Number.isFinite(c.qtd) && c.qtd > 0 && /^\d{4}-\d{2}-\d{2}$/.test(c.eta) && c.eta >= hoje && c.eta <= H.somarDias(hoje, horizonte));
   const cobertura = confirmadas.reduce((n, c) => n + c.qtd, 0);
   const base = { cobertura, prazoIncerto: aCaminho > cobertura, nome: item.nome, estado: item.estado || null, essencial: !!item.essencial, aCaminho: Math.max(0, aCaminho) };
+  if (semContagem) {
+    // Chegada confirmada que já cobre o mínimo basta mesmo com saldo desconhecido (o saldo só pode ser >= 0): nada a comprar.
+    if (cobertura >= Math.max(1, minimo)) return { ...base, estimativaDisponivel: false, motivo: 'sem_contagem', amostra: t.amostra || 0, comprar: 0, sugerido: null, sugeridoPacotes: null };
+    return { ...base, estimativaDisponivel: false, motivo: 'sem_contagem', amostra: t.amostra || 0, quantidadeAConfirmar: true,
+      comprar: null, sugerido: null, sugeridoPacotes: null };
+  }
   if (!t.ok) {
     return { ...base, estimativaDisponivel: false, motivo: t.motivo, amostra: t.amostra || 0,
       comprar: Math.max(0, Math.ceil(Math.max(1, minimo - disponivel) - cobertura)), sugerido: Math.max(1, minimo), sugeridoPacotes: pacotesPara(Math.max(1, minimo), 1) };

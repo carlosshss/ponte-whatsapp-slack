@@ -181,8 +181,9 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const estoque = estado.extras?.estoque;
     const anteriores = reposicao.map(({ nome }) => [nome, estoque[nome]]);
     for (const { nome, qtd } of reposicao) {
-      const item = { ...estoque[nome], qtd };
-      delete item.estado;
+      // f04/UX55: sem contagem não se inventa saldo; o item segue sem quantidade e sai da falta ('tem', como no "já comprei").
+      const item = qtd == null ? { ...estoque[nome], estado: 'tem' } : { ...estoque[nome], qtd };
+      if (qtd != null) delete item.estado;
       estoque[nome] = item;
     }
     estado.compras = proximo;
@@ -235,7 +236,9 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       const iguais = estoque.filter((e) => normalizar(e.nome) === normalizar(i.nome));
       if (iguais.length !== 1) return [];
       const e = iguais[0];
-      const quantidade = e.qtd ?? (e.estado === 'acabou' ? 0 : null);
+      // f04/UX55: em falta sem contagem (acabou, acabando ou pouco) recebe o pedido sem virar 0 nem somar saldo inventado.
+      if (e.qtd == null && require('./contagem-casa').emFalta(e)) return [{ id: i.id, nome: e.nome, qtd: null, semContagem: true, limite: Math.min(i.qtd, 999) }];
+      const quantidade = e.qtd ?? null;
       if (!Number.isInteger(quantidade) || quantidade < 0 || quantidade >= 999) return [];
       return [{ id: i.id, nome: e.nome, qtd: quantidade, limite: Math.min(i.qtd, 999 - quantidade) }];
     });
@@ -252,7 +255,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     for (const v of c.repor) {
       const i = itens.find((produto) => produto.id === v?.id);
       if (!i || unicos.has(i.nome) || v.atual !== i.qtd || !Number.isInteger(v.qtd) || v.qtd < 1 || v.qtd > i.limite) return null;
-      unicos.set(i.nome, { nome: i.nome, qtd: i.qtd + v.qtd, delta: v.qtd });
+      unicos.set(i.nome, { nome: i.nome, qtd: i.semContagem ? null : i.qtd + v.qtd, delta: v.qtd });
     }
     return [...unicos.values()];
   }
@@ -809,7 +812,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     const unificada=entregasUnificadas.unificar({pedidos:c.pedidos||[],encomendas:estado.extras?.encomendas||[],agora:agora()});
     const caminho=new Map(itensACaminho().map(i=>[i.nome,i]));
     return {entregas:entregas.slice(0,100),pendencias:pendencias.slice(0,100),cashback:require('./compras-cashback').resumo(c.pedidos,agora()),
-      reposicao:(extras?.listaEstoque()||[]).filter(i=>['acabou','acabando'].includes(i.estado)).map(i=>({nome:i.nome,estado:i.estado,aCaminho:caminho.get(i.nome)?.qtd||0})).slice(0,50),
+      reposicao:(extras?.listaEstoque()||[]).filter(require('./contagem-casa').emFalta).map(i=>({nome:i.nome,estado:i.estado,aCaminho:caminho.get(i.nome)?.qtd||0})).slice(0,50),
       atrasados:unificada.atrasados,correios:unificada.correios,duplicados:unificada.duplicados,
       esperandoConfirmacao:unificada.esperandoConfirmacao,apps:unificada.apps};
   }
@@ -897,7 +900,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         aplicar = [];
         for (const r of reposicao) {
           const ev = require('./estoque-ledger').receberEntrega(X, { entrega: c.registro, item: r.nome, delta: r.delta, em: agora(), origem: 'pedido:' + c.pedido });
-          if (ev.ok && ev.aplicar) aplicar.push({ nome: r.nome, qtd: ev.saldoAlvo });
+          if (ev.ok && ev.aplicar) aplicar.push({ nome: r.nome, qtd: ev.semContagem ? null : ev.saldoAlvo });
         }
       }
       if (proximo) salvar(proximo, aplicar);
@@ -922,7 +925,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
     if (c.acao === 'importar') {
       const nomes = new Set(proximo.itens.map((i) => normalizar(i.nome)));
       const caminho = new Map(preverConsumo().map((i) => [normalizar(i.nome), i]));
-      const faltando = (extras?.listaEstoque() || []).filter((i) => ['acabou', 'acabando'].includes(i.estado));
+      const faltando = (extras?.listaEstoque() || []).filter(require('./contagem-casa').emFalta);
       const novos = [], jaACaminho = [];
       for(const i of faltando){
         const nome=normalizar(i.nome);

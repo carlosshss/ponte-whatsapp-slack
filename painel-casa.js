@@ -77,6 +77,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
   };
   function dados(opcoes = {}) {
     const estoque = extras ? extras.listaEstoque() : [];
+    const estoqueInfo = extras && extras.infoEstoque ? extras.infoEstoque(estoque) : {};
     // UX56: a contagem da Casa é calculada aqui, uma vez; o painel só lê (contagem-casa.js). Cada item da lista de preços leva o seu balde.
     const CC = require('./contagem-casa');
     const ofertasLocais = ofertasParaCasa(estado, estoque);
@@ -84,7 +85,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     const precosLista = (precosDaLista ? precosDaLista() : []).map((i) => ({ ...i, balde: CC.baldeDePreco(i) }));
     const contagens = CC.contagemCasa({ estoque, precosDaLista: precosLista, ofertas: ofertasLocais, ciclo: appsLojas ? appsLojas.ultima : null, agora: Date.now() });
     return {
-      contagens,
+      contagens, estoqueInfo,
       categorias: CATEGORIAS, aExplicar: aExplicar(),
       entregas: require('./compras-entregas').unificar({ pedidos: estado.compras?.pedidos || [], encomendas: estado.extras?.encomendas || [], agora: Date.now() }),
       previsao: require('./consumo-previsao').prever(extras ? extras.listaEstoque() : [], { agora: Date.now(), aCaminhoPorNome: new Map(aCaminho().map((i) => [chaveProduto(i.nome), i])) }),
@@ -206,8 +207,14 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     }
     if (d.aExplicar.length) o.push({ icone: '❓', titulo: d.aExplicar.length === 1 ? 'Falta dizer o que foi 1 gasto' : `Falta dizer o que foram ${d.aExplicar.length} gastos`, texto: 'É só tocar na categoria.', acoes: [{ rotulo: 'Responder', aba: 'dinheiro' }] });
     const faltando = d.estoque.filter(require('./contagem-casa').emFalta);
-    if (faltando.length > 2) o.push({ icone: '🧺', titulo: `${faltando.length} itens para repor`, texto: faltando.slice(0, 4).map((e) => maiuscula(e.nome)).join(', ') + (faltando.length > 4 ? ' e mais ' + (faltando.length - 4) : ''), acoes: [{ rotulo: 'Ver a lista', aba: 'casa', destino: 'casa/lista' }] });
-    else for (const e of faltando) {
+    // f04/UX55: item em falta sem pacote ou sem contagem não gera um aviso por item: vira UM aviso só, e a ação de definir fica no cartão do item.
+    const aDefinir = (e) => { const i = (d.estoqueInfo || {})[e.nome]; return i ? i.definirPacoteQtd === true : !Number.isFinite(e.qtd); };
+    const semDados = faltando.filter(aDefinir);
+    if (faltando.length > 2) o.push({ icone: '🧺', titulo: `${faltando.length} itens para repor`, texto: faltando.slice(0, 4).map((e) => maiuscula(e.nome)).join(', ') + (faltando.length > 4 ? ' e mais ' + (faltando.length - 4) : '') + (semDados.length ? ` · ${semDados.length} sem pacote ou quantidade definidos` : ''), acoes: [{ rotulo: 'Ver a lista', aba: 'casa', destino: 'casa/lista' }] });
+    // 2 itens sem pacote ou quantidade viram um aviso só (a ação fica no cartão de cada item); 1 item continua com o aviso dele.
+    else if (semDados.length >= 2) o.push({ icone: '🧺', titulo: `${semDados.length} itens para repor sem pacote ou quantidade`, texto: semDados.map((e) => maiuscula(e.nome)).join(', ') + ': sem pacote ou quantidade definidos. Defina no cartão de cada item.',
+      acoes: [{ rotulo: 'Ver a lista', aba: 'casa', destino: 'casa/lista' }] });
+    if (faltando.length <= 2) for (const e of faltando.filter((x) => semDados.length < 2 || !aDefinir(x))) {
       o.push({ icone: '🧺', titulo: `${maiuscula(e.nome)}: ${e.estado}`, texto: '', acoes: [{ rotulo: 'Já comprei', corpo: { acao: 'estoque', nome: e.nome, estado: 'tem' } }, { rotulo: 'Procurar preço', corpo: { acao: 'procurarNome', nome: e.nome }, depois: 'casa/precos' }] });
     }
     const acabam = (d.previsao || []).filter((p) => p.estado === 'tem' && p.duracaoDias <= 7);
@@ -566,7 +573,8 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       case 'loteNovo': {
         const k = Object.keys(estado.extras?.estoque || {}).find((x) => chaveProduto(x) === chaveProduto(nome));
         const L = require('./lotes');
-        const res = k ? L.adicionarLote(estado.extras, k, { qtd: Number(c.qtd), entrada: c.entrada || undefined, validade: c.validade || null }) : { ok: false };
+        const res = k ? L.adicionarLote(estado.extras, k, { qtd: Number(c.qtd), entrada: c.entrada || undefined, validade: c.validade || null, ...(c.origem && c.id != null ? { origem: String(c.origem), id: String(c.id) } : {}) }) : { ok: false };
+        if (res.ok && res.repetido) return r('Esse lote de ' + nome + ' já estava registrado; não somei de novo.'); // f04/UX55: importação idempotente
         if (res.ok) salvarEstado(true);
         return r(res.ok ? 'Lote de ' + nome + ' registrado.' : '');
       }

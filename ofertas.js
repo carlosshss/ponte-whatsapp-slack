@@ -190,7 +190,27 @@ function ofertasParaCasa(estado, estoque = [], agora = Date.now()) {
   const fontes = new Map();
   for (const g of Object.values(O.somenteApps ? {} : O.grupos || {})) if (g?.loja) fontes.set(g.loja, Math.max(fontes.get(g.loja) || 0, Number(g.ultimo) || 0));
   for (const o of ofertas) fontes.set(o.loja, Math.max(fontes.get(o.loja) || 0, o.quando));
-  return { ofertas, fontes: [...fontes].map(([loja, ultima]) => ({ loja, ultima })), ultimaLeitura: O.ultimaLeitura || 0 };
+  return { ofertas, porItem: ofertasPorItem(baixos, ofertas), fontes: [...fontes].map(([loja, ultima]) => ({ loja, ultima })), ultimaLeitura: O.ultimaLeitura || 0 };
+}
+
+/**
+ * f04/UX57 (porItem guarda ÍNDICES da lista `ofertas` do mesmo retorno, não cópias; no máximo 6 alternativas por item, `totalAlternativas` leva o total).
+ * Visão orientada à compra. Um grupo por item em falta (mesmo predicado de contagem-casa.js): `melhor` é a oferta
+ * confirmada (grau mesma_embalagem) de melhor ranking (ranking.js, sem critério novo); `alternativas` são as ofertas a conferir
+ * (conferir/mesma_base) na mesma ordem do ranking; sem nenhuma das duas, `semOferta`. Ordem: acabou, acabando, pouco; empate pelo nome.
+ */
+const MAX_ALTERNATIVAS_POR_ITEM = 6;
+function ofertasPorItem(baixos, ofertas) {
+  const R = require('./ranking');
+  const ordem = ['acabou', 'acabando', 'pouco'];
+  const ranquear = (lista) => R.ordenar(lista).map((x) => ofertas.indexOf(x.oferta));
+  return baixos.map((e) => {
+    const confirmadas = ofertas.filter((o) => (o.itens || []).includes(e.nome));
+    const candidatas = ofertas.filter((o) => !(o.itens || []).includes(e.nome) && (o.alternativasConferir || []).some((x) => x.nome === e.nome));
+    const melhor = ranquear(confirmadas)[0];
+    const todas = ranquear(candidatas);
+    return { nome: e.nome, estado: e.estado, melhor: melhor === undefined ? null : melhor, alternativas: todas.slice(0, MAX_ALTERNATIVAS_POR_ITEM), totalAlternativas: todas.length, semOferta: melhor === undefined && !todas.length };
+  }).sort((a, b) => ordem.indexOf(a.estado) - ordem.indexOf(b.estado) || String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
 }
 
 /** Linhas com preço viram ofertas: "Leite 1L R$ 4,99", "DE R$ 8,99 POR R$ 5,49", "Arroz 5kg 24,90". */

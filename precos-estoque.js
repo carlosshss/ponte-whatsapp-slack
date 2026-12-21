@@ -390,17 +390,22 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
     if (!itens.length) return '🛒 A lista da Casa está vazia.';
     const caminho = new Map(aCaminho().map((i) => [norm(i.nome), i]));
     const prev = new Map(previsao().map((p) => [norm(p.nome), p]));
-    const qtd = (i) => prev.get(norm(i.nome))?.comprar ?? 1;
-    const sugestao = (i) => qtd(i) > 1 ? ' — sugerido ' + qtd(i) : '';
+    // f04/UX55: sem contagem a quantidade a comprar é desconhecida: nunca vira 1, não entra na soma e fica listada como "a confirmar".
+    const semQtd = (i) => prev.get(norm(i.nome))?.quantidadeAConfirmar === true;
+    const qtd = (i) => (semQtd(i) ? null : prev.get(norm(i.nome))?.comprar ?? 1);
+    const sugestao = (i) => semQtd(i) ? ' — quantidade a confirmar' : qtd(i) > 1 ? ' — sugerido ' + qtd(i) : '';
     const precoDe = (i) => { const r = registroDe(P, i.nome), st = classificar(i, r, agora()); return st.precoUsavel ? r.atual.preco : null; };
     const cotados = comprar.filter((i) => qtd(i) > 0 && Number.isFinite(precoDe(i)));
+    const foraDaConta = comprar.filter((i) => semQtd(i) && Number.isFinite(precoDe(i))).length;
     const estimado = cotados.reduce((s, i) => s + RK.centavos(precoDe(i)) * qtd(i), 0) / 100; // centavos inteiros
     const comPreco = cotados.length;
     const l = [];
     if (comprar.length) {
       l.push(`🛒 *Lista de compras* (${comprar.length} ${comprar.length === 1 ? 'item' : 'itens'}, preços ${buscarNosApps ? 'dos apps das lojas' : 'da Amazon'})`);
-      for (const i of comprar) l.push(linhaAmazon(i, prev.get(norm(i.nome))?.comprar > 0 ? prev.get(norm(i.nome)).comprar : null) + sugestao(i) + (caminho.has(norm(i.nome)) ? (qtd(i) ? ' — a caminho, conferir quantidade e prazo' : ' — já comprado, a caminho') : '') + (prev.get(norm(i.nome)) && prev.get(norm(i.nome)).estimativaDisponivel ? ' — deve durar ~' + prev.get(norm(i.nome)).duracaoDias + ' dias' : ''));
+      for (const i of comprar) l.push(linhaAmazon(i, prev.get(norm(i.nome))?.comprar > 0 ? prev.get(norm(i.nome)).comprar : null) + sugestao(i) + (caminho.has(norm(i.nome)) ? (qtd(i) || semQtd(i) ? ' — a caminho, conferir quantidade e prazo' : ' — já comprado, a caminho') : '') + (prev.get(norm(i.nome)) && prev.get(norm(i.nome)).estimativaDisponivel ? ' — deve durar ~' + prev.get(norm(i.nome)).duracaoDias + ' dias' : ''));
       if (comPreco) l.push('', `Estimativa do que já tem preço (${comPreco} de ${comprar.length}): *${brl(estimado)}*. Sem frete.`);
+      const semContar = comprar.filter(semQtd).length;
+      if (semContar) l.push(`${semContar} ${semContar === 1 ? 'item sem quantidade ficou fora' : 'itens sem quantidade ficaram fora'} da estimativa${foraDaConta ? ' (têm preço, mas a quantidade a comprar é desconhecida)' : ''}.`);
     } else l.push('🛒 Nada faltando na lista agora.');
     if (tem.length) l.push('', '*Em casa por enquanto:*', ...tem.map((i) => linhaAmazon(i)));
     l.push('', 'O produto e o link de cada um estão no painel, em Casa → Ofertas → Preços online.', 'Para saber em qual mercado comprar: *lista de compras local*');
@@ -470,26 +475,29 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
     const itens = [];
     for (const i of listar()) {
       const p = prev.find((x) => norm(x.nome) === norm(i.nome)) || null;
-      const entra = !!i.recorrente || !!(p && p.estimativaDisponivel && p.reposicaoEm <= limite) || !!(p && !p.estimativaDisponivel && ['acabou', 'acabando'].includes(i.estado));
+      const entra = !!i.recorrente || !!(p && p.estimativaDisponivel && p.reposicaoEm <= limite) || !!(p && !p.estimativaDisponivel && repor(i));
       if (!entra || (p?.cobertura && !p.comprar)) continue;
-      const sugerido = p?.comprar || 1;
+      // f04/UX55: sem contagem a quantidade é desconhecida; o item entra no plano como "quantidade a confirmar" e fica fora do total.
+      const quantidadeAConfirmar = p?.quantidadeAConfirmar === true;
+      const sugerido = quantidadeAConfirmar ? null : p?.comprar || 1;
       const r = registroDe(P, i.nome), st = classificar(i, r, agora());
       const preco = st.precoUsavel && !r.atual.kit ? r.atual.preco : null;
       const frete = st.precoUsavel && Number.isFinite(r.atual.frete) ? r.atual.frete : null;
-      itens.push({ nome: i.nome, motivo: i.recorrente ? 'recorrente' : 'reposição prevista', sugerido, preco, frete,
-        custo: preco !== null ? RK.reaisDe(RK.centavos(preco) * sugerido) : null,
-        calculo: preco !== null ? RK.textoCalculo(calculoDe(r, p?.comprar > 0 ? sugerido : null)) : null });
+      itens.push({ nome: i.nome, motivo: i.recorrente ? 'recorrente' : 'reposição prevista', sugerido, preco, frete, ...(quantidadeAConfirmar ? { quantidadeAConfirmar: true } : {}),
+        custo: preco !== null && !quantidadeAConfirmar ? RK.reaisDe(RK.centavos(preco) * sugerido) : null,
+        calculo: preco !== null && !quantidadeAConfirmar ? RK.textoCalculo(calculoDe(r, p?.comprar > 0 ? sugerido : null)) : null });
     }
-    return { itens, comPreco: itens.filter((i) => i.custo !== null).length,
+    return { itens, comPreco: itens.filter((i) => i.custo !== null).length, foraDoTotal: itens.filter((i) => i.quantidadeAConfirmar).length,
       total: itens.some((i) => i.custo !== null) ? RK.reaisDe(itens.reduce((s, i) => s + RK.centavos(i.custo || 0), 0)) : null };
   }
 
   function textoPlanoMensal() {
     const plano = planoMensal();
     if (!plano.itens.length) return '🛒 Nada previsto para comprar no próximo mês.';
-    const linhas = plano.itens.slice(0, 12).map((i) => '• ' + i.nome + ' · ' + i.motivo + ' · sugerido ' + i.sugerido + (i.preco !== null ? ' · ' + brl(i.preco * i.sugerido) : ''));
+    const linhas = plano.itens.slice(0, 12).map((i) => '• ' + i.nome + ' · ' + i.motivo + (i.quantidadeAConfirmar ? ' · quantidade a confirmar' : ' · sugerido ' + i.sugerido + (i.preco !== null ? ' · ' + brl(i.preco * i.sugerido) : '')));
     return ['🛒 *Plano de compras do mês*', ...linhas,
-      plano.total !== null ? 'Estimativa do que já tem preço (' + plano.comPreco + ' de ' + plano.itens.length + '): *' + brl(plano.total) + '*.' : 'Ainda sem preço para estimar o total.'].join('\n');
+      plano.total !== null ? 'Estimativa do que já tem preço (' + plano.comPreco + ' de ' + plano.itens.length + '): *' + brl(plano.total) + '*.' : 'Ainda sem preço para estimar o total.',
+      ...(plano.foraDoTotal ? [plano.foraDoTotal + (plano.foraDoTotal === 1 ? ' item fora' : ' itens fora') + ' do total: quantidade a confirmar.'] : [])].join('\n');
   }
 
   const painel = () => { const prevPainel = new Map(previsao().map((p) => [norm(p.nome), p])); return listar().map((i) => {
