@@ -65,13 +65,13 @@ function resumirErro(e) {
 }
 const quandoCurto = (ms) => ms ? new Date(ms).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(',', ' às') : 'horário não informado';
 
-function avaliar(r, item = null) {
+function avaliar(r, item = null, embalagem = null) {
   if (!r || !r.atual) return null;
   const M = require('./medida-preco');
   let h = (r.hist || []).filter((x) => x && x.compativel !== false && Number.isFinite(x.preco) && x.preco > 0);
   if (item) {
     const baseAtual = M.lerMedida(r.atual.titulo || '').base;
-    h = h.filter((x) => (!x.titulo || !motivoIncompativel(item, x.titulo))
+    h = h.filter((x) => (!x.titulo || !motivoIncompativel(item, x.titulo, { embalagem }))
       && (!baseAtual || !x.titulo || M.lerMedida(x.titulo).base === baseAtual)
       && (!x.titulo || !r.atual?.titulo || mesmoAnuncio(r.atual.titulo, x.titulo)));
   }
@@ -364,7 +364,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
     if (st.estado === 'legado') return `• *${maiuscula(i.nome)}*: histórico externo de site antigo (${st.motivo}); não é preço atual dos apps`;
     if (st.estado === 'invalida') return `• *${maiuscula(i.nome)}*: a cotação guardada é inválida (${st.motivo}); vou buscar de novo`;
     if (st.precoUsavel) {
-      const v = r.atual.kit ? { texto: '📦 só achei kit, confira a quantidade' } : avaliar(r, i);
+      const v = r.atual.kit ? { texto: '📦 só achei kit, confira a quantidade' } : avaliar(r, i, embalagemDe(i));
       const aviso = st.anterior ? ' (preço anterior; ' + (r.erro ? 'a atualização falhou' : 'fora da janela de atualização') + ')' : '';
       return `• *${maiuscula(i.nome)}*: ${brl(r.atual.preco)}${freteTexto(r.atual)}${aviso} ${v ? v.texto : ''}`.trim();
     }
@@ -400,7 +400,9 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
     const ofertas = ofertasParaCasa(estado, itens, agora()).ofertas.filter((o) => o.itens.length);
     const porItem = new Map(); // item -> loja -> oferta mais barata
     // Quem tem medida é comparado por unidade (R$/kg, R$/L): pacote maior não parece mais barato só por ser maior.
-    const maisBarata = (a, b) => (a.unitario && b.unitario ? a.unitario - b.unitario : a.preco - b.preco);
+    const R = require('./ranking');
+    // ranking único (ranking.js): mesma base, frete desconhecido e kit depois, centavos e desempate fixos; 5 g não é comparado com 1 kg pelo preço bruto
+    const maisBarata = (a, b) => (R.ordenar([a, b])[0].oferta === a ? -1 : 1);
     for (const o of ofertas) for (const nome of o.itens) {
       const m = porItem.get(nome) || porItem.set(nome, new Map()).get(nome);
       if (!m.has(o.loja) || maisBarata(o, m.get(o.loja)) < 0) m.set(o.loja, o);
@@ -412,12 +414,12 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
     const plano = new Map(), lojas = new Map(); // loja -> [{nome, o}]
     let totalDividido = 0;
     for (const [nome, m] of porItem) {
-      const melhor = [...m.values()].sort((a, b) => (a.unitario && b.unitario ? a.unitario - b.unitario : a.preco - b.preco))[0];
+      const melhor = R.escolher([...m.values()]);
       (plano.get(melhor.loja) || plano.set(melhor.loja, []).get(melhor.loja)).push({ nome, o: melhor });
       totalDividido += melhor.preco;
       for (const [loja, o] of m) (lojas.get(loja) || lojas.set(loja, []).get(loja)).push({ nome, o });
     }
-    const soma = (l) => l.reduce((s, x) => s + x.o.preco, 0);
+    const soma = (l) => R.reaisDe(l.reduce((s, x) => s + R.centavos(x.o.preco), 0));
     const linhas = ['🛒 *Onde comprar cada coisa*'];
     for (const [loja, l] of [...plano].sort((a, b) => b[1].length - a[1].length)) {
       linhas.push('', `*${loja}* (${l.length} ${l.length === 1 ? 'item' : 'itens'}, ${brl(soma(l))})`);

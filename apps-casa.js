@@ -15,6 +15,7 @@ const horaSp = require('./hora-sp');
 const { chaveProduto, tokensProduto } = require('./util');
 const C = require('./compatibilidade');
 const EMB = require('./embalagem-item');
+const R = require('./ranking');
 const { palavrasProduto, dadosDoItem, marcaConfere, capacidadeDe, produtoCombina, casaProduto, porEmbalagem, medidaDoItemCadastro, tamanhoServe, motivoEstruturado, motivoIncompativel } = C;
 const M = require('./medida-preco');
 const L = require('./marketplaces/apps-leitores');
@@ -61,19 +62,12 @@ function fichaCanonica(estoque = {}, vigia = null) {
  * O melhor preço para um termo entre os produtos lidos. Com medida, vence o menor preço por kg,
  * litro ou unidade; sem medida em nenhum anúncio, o menor preço cheio (e sem dizer que é mais barato).
  */
-function melhorPara(termo, produtos, { marca = '', item = null, embalagem = null } = {}) {
+function melhorPara(termo, produtos, { marca = '', item = null, embalagem = null, necessidade = null } = {}) {
   const cadastro = item && typeof item === 'object' ? { ...item, marca: marca || item.marca || '' } : { nome: termo, marca };
   // o contrato único decide (identidade, marca, variante, medida e a embalagem passada explicitamente)
   const serve = produtos.filter((p) => !motivoIncompativel(cadastro, p.produto, { embalagem }));
-  const medidos = serve.map((p) => ({ p, u: M.precoPorMedida(p.preco, p.produto) })).filter((x) => x.u);
-  if (medidos.length) {
-    const vezes = {};
-    for (const x of medidos) vezes[x.u.base] = (vezes[x.u.base] || 0) + 1;
-    const base = medidaDoItemCadastro(cadastro).base || Object.keys(vezes).sort((a, b) => vezes[b] - vezes[a])[0];
-    const mesma = medidos.filter((x) => x.u.base === base).sort((a, b) => Number(!!a.p.kit) - Number(!!b.p.kit) || a.u.valor - b.u.valor);
-    if (mesma.length) return mesma[0].p;
-  }
-  return serve.sort((a, b) => Number(!!a.kit) - Number(!!b.kit) || a.preco - b.preco)[0] || null;
+  // ranking e cálculo: uma função só (ranking.js); mesma base do cadastro, kit/condição/frete desconhecido depois, centavos e desempate fixos
+  return R.escolher(serve, { necessidade, base: medidaDoItemCadastro(cadastro).base || null });
 }
 
 function freteEmTexto(p) {
@@ -644,7 +638,9 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     if (!links || !r?.porLoja?.length) return [];
     const LC = require('./links-compra');
     const salvos = [];
-    for (const { loja, melhor: p } of r.porLoja.slice().sort((a, b) => a.melhor.preco - b.melhor.preco)) {
+    // ordem de exibição: preço do pacote em centavos, desempate fixo (o ranking do "melhor" é o de melhorPara)
+    const ordemLinks = r.porLoja.slice().sort((a, b) => R.compararPorPreco({ ...a.melhor, loja: a.loja }, { ...b.melhor, loja: b.loja }));
+    for (const { loja, melhor: p } of ordemLinks) {
       const l = LC.linkDoProduto(loja, p);
       if (!l) continue;
       const u = M.precoPorMedida(p.preco, p.produto);

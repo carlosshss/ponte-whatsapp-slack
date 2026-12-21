@@ -9373,6 +9373,7 @@ require('./teste-t0235-ux44');
 require('./teste-identidade');
 require('./teste-embalagem');
 require('./teste-compatibilidade');
+require('./teste-ranking');
 
 require('./teste-financeiro-homologacao');
 

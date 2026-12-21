@@ -61,11 +61,11 @@ function otimizarCesta(lista = [], ofertas = [], { agora = Date.now() } = {}) {
         rejeitadas.push({ item: item.nome, oferta: o.produto, motivos: eq.motivos }); continue;
       }
       const qtd = Math.max(1, Math.ceil((item.qtd || 1) * (alvo ? alvo.qtd / pacote.qtd : 1)));
-      candidatas.push({ oferta: o, qtd, unitario: u, nivel: eq.nivel, custo: qtd * o.preco,
+      candidatas.push({ oferta: o, qtd, unitario: u, nivel: eq.nivel, custo: Math.round(qtd * o.preco * 100) / 100,
         frete: o.local ? 0 : Number.isFinite(o.frete) && o.frete >= 0 ? o.frete : null });
     }
     if (!candidatas.length) { naoEncontrados.push(item.nome); continue; }
-    candidatas.sort((a,b) => a.custo - b.custo);
+    candidatas.sort((a, b) => a.custo - b.custo || (`${a.oferta.loja}|${a.oferta.produto}` < `${b.oferta.loja}|${b.oferta.produto}` ? -1 : 1)); // desempate fixo
     grupos.push({ item: item.nome, candidatas });
   }
   const { estados, limitado } = combinar(grupos);

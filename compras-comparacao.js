@@ -85,7 +85,8 @@ function comparar(referencia, ofertas, opcoes = {}) {
     itens.push({ oferta: o, tipo: classificar(referencia, o), custo, avisos: comp.motivos });
   }
   itens.sort((a, b) => (a.tipo === 'exata' ? 0 : 1) - (b.tipo === 'exata' ? 0 : 1)
-    || Number(b.custo.completo) - Number(a.custo.completo) || a.custo.total - b.custo.total);
+    || Number(b.custo.completo) - Number(a.custo.completo) || a.custo.total - b.custo.total
+    || (`${a.oferta.loja}|${a.oferta.titulo}` < `${b.oferta.loja}|${b.oferta.titulo}` ? -1 : 1)); // desempate fixo
   return { itens, excluidas };
 }
 
