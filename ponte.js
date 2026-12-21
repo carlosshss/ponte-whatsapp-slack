@@ -1106,6 +1106,7 @@ let compromissos = null; // agenda, prazos, aniversários
 let mercado = null;     // foto de produto + preço
 let precosEstoque = null;
 let appsCasa = null;
+let vigiaFontes = null; // vigia-fontes.js: prazo de frescor por fonte e aviso único no WhatsApp
 let compras = null;
 let bemestar = null;    // calorias e água
 let avisos = null;      // segundo número só de avisos
@@ -2131,6 +2132,7 @@ async function iniciarSlack() {
       async function toqueExato(opcao, idEnquete, quem) {
       if (!statusEstado().gravavel) return 'A gravação de dados está indisponível. Confira o diagnóstico no painel.';
       { const rr = await require('./robo-comandos').tocar(opcao, idEnquete, depsRobo()).catch(() => null); if (rr) return rr; } // enquete do aspirador: só o toque do dono executa
+      if (vigiaFontes) { const rv = await vigiaFontes.tocar(opcao, idEnquete).catch(() => null); if (rv) return rv; } // enquete do vigia das fontes: Ler agora / Silenciar 1 dia
       if (menu) { const rt = await menu.tocar(opcao, idEnquete, quem); if (rt) { acompanhamento?.registrar(rt); return rt; } } // telas do menu (menu.js)
       const lb = compromissos ? compromissos.tocar(opcao, idEnquete) : null; // aviso de lembrete: Já fiz, Mudar o dia ou Cancelar
       if (lb) return lb.mudar ? (menu ? menu.mudarLembrete(lb.mudar) : 'O robô ainda está ligando. Toque de novo em um minuto.') : lb;
@@ -2547,6 +2549,11 @@ async function iniciarSlack() {
     emails: (q, n) => (google && google.configurado() ? google.emails(q, n) : Promise.resolve([])), enviar: (texto) => avisarIntegracao(texto, 'banco'),
   });
   rotinas.incluir('banco', { nome: 'Banco', fila: 'finanças', intervalo: 30 * 60000, atraso: 90000, disponivel: () => financas.pluggyOk() && require('./banco').janelaDeLeitura(), executar: () => lerBancoUmaVez() });
+  // Vigia das fontes (f06a): a cada 30 min confere o prazo de cada fonte e avisa uma vez por problema; "Ler agora" só chama a leitura que já existe.
+  vigiaFontes = require('./vigia-fontes').criarVigiaFontes({ estado, salvarEstado, log,
+    enviar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.telaMenu(titulo, opcoes) : null),
+    gatilhos: { banco: () => lerBancoUmaVez(), 'apps-mercado': () => { if (!appsCasa) throw new Error('os apps ainda estão ligando'); return appsCasa.atualizar('mercados', { dono: false }); } } });
+  rotinas.incluir('vigia-fontes', { nome: 'Vigia das fontes de dados', intervalo: 30 * 60000, atraso: 150000, disponivel: () => !!(avisos && avisos.pronto()), executar: () => vigiaFontes.tique() });
   rotinas.incluir('contas', { nome: 'Contas e faturas', fila: 'finanças', intervalo: 3600000, atraso: 120000, executar: () => contas.tique() });
   rotinas.incluir('busca-contas', { nome: 'Busca de contas', fila: 'finanças', intervalo: 3600000, atraso: 180000, disponivel: () => waPronto, executar: () => busca.tique() });
   const segredoPluggy = process.env.PONTE_PLUGGY_WEBHOOK_SECRET;
@@ -2703,7 +2710,7 @@ async function iniciarSlack() {
     if (remotoPainel && Number(cfg.painel?.porta || 3998) !== 3998) throw Error('Modo remoto autorizado apenas na porta 3998.');
     require('./painel').criarPainel({
       remoto: remotoPainel,
-      agentes, rotinas: rotinas.listar, diagnostico: diagnostico.ler, aparelho: medidor.aoVivo, filaPublicacao: publicacao, integracoes, testarIntegracao, statusEstado,
+      agentes, vigiaFontes: () => (vigiaFontes ? vigiaFontes.painel() : []), rotinas: rotinas.listar, diagnostico: diagnostico.ler, aparelho: medidor.aoVivo, filaPublicacao: publicacao, integracoes, testarIntegracao, statusEstado,
       base: BASE, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista: () => (melhorias ? melhorias.lista() : []),
       aoMelhoria: (acao, id, texto) => (melhorias ? melhorias.peloPainel(acao, id, texto) : null),
       aoReiniciar: () => { log('Reinício pedido no painel'); return reiniciarSeguro('pedido no painel', (t) => agente.avisarNoGrupo(t)); },
