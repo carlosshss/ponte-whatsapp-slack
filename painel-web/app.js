@@ -1015,11 +1015,12 @@ function abaDinheiro(d) {
         el('div', { class: 'botoes' }, d.dia.categorias.map(([k, n]) => botao(n, { acao: g.acao, id: g.id, cat: k })), g.acao === 'explicar' ? botao('Ignorar', { acao: g.acao, id: g.id, cat: 'ignorar' }, { classe: 'leve' }) : null)))));
     if (ex.length > 1) o.push(vazio('Depois deste, ' + (ex.length === 2 ? 'falta 1.' : 'faltam ' + (ex.length - 1) + '.')));
   }
-  const i = d.meses.length - 1, cats = d.porCategoria.map((s) => ({ n: s.cat, v: s.valores[i] })).filter((x) => x.v > 0).sort((a, b) => b.v - a.v), max = Math.max(1, ...cats.map((x) => x.v));
-  o.push(el('h2', {}, 'Compras por tipo (mês inteiro, não acompanha o filtro da lista)'), el('p', { class: 'suave' }, 'Cartão, débito e registros de ' + nomeMes(d.resumo.mes) + ': ' + (numeroDisponivel(d.resumo.totalMes)?reais(d.resumo.totalMes):'Não disponível') +
-    (d.resumo.semValorMes?' · '+d.resumo.semValorMes+' registros sem valor; subtotal conhecido.':'')));
+  const i = d.meses.length - 1, gg = d.gastos || {}, cats = (gg.categorias || []).map((s) => ({ n: s.cat, v: Number(s.valor) || 0, sv: s.semValor || 0 })).filter((x) => x.v !== 0).sort((a, b) => b.v - a.v), max = Math.max(1, ...cats.map((x) => Math.abs(x.v)));
+  // FIN07: o gráfico usa a mesma lista filtrada que o backend devolve (gastos.categorias e gastos.totalLiquido); nada é recalculado aqui
+  o.push(el('h2', {}, 'Gastos por categoria (segue o filtro da lista)'), el('p', { class: 'suave' }, 'Os mesmos gastos da lista acima: ' + (numeroDisponivel(gg.totalLiquido) ? reais(gg.totalLiquido) : 'Não disponível') +
+    (gg.semValor ? ' · ' + gg.semValor + ' registros sem valor; subtotal conhecido.' : '')));
   o.push(cats.length ? lista(cats.map((x) => el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, rotuloGasto(x.n)), mov(-x.v)),
-    el('div', { class: 'barra saida' }, el('i', { style: 'width:' + Math.max(2, Math.round(x.v / max * 100)) + '%' }))))) : vazio('Nenhum gasto anotado neste mês.'));
+    el('div', { class: 'barra saida' }, el('i', { style: 'width:' + Math.max(2, Math.round(Math.abs(x.v) / max * 100)) + '%' }))))) : vazio('Nenhum gasto neste filtro.'));
   const outros = [], cb = d.combustivel[i];
   if (cb && (cb.bruto || cb.devolvido)) outros.push(el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, 'Combustível do seu bolso'), el('span', { class: 'valor' }, reais(cb.liquido))), cb.devolvido ? el('div', { class: 'suave' }, 'Gastou ' + reais(cb.bruto) + ' e devolveram ' + reais(cb.devolvido)) : null));
   if (c && c.casa && !c.cartoes) outros.push(el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, 'Financiamento da casa'), el('span', { class: 'valor' }, c.casa.saldoDevedor == null ? '' : reais(c.casa.saldoDevedor))), el('div', { class: 'suave' }, c.casa.pagas + ' de ' + c.casa.total + ' parcelas pagas')));

@@ -373,9 +373,31 @@ test('FIN07: gastos normalizam categoria, filtram, paginam e distinguem bruto/es
   assert.ok(cats.includes('mercado') && cats.includes('lazer'));
   assert.equal(cats.includes('supermercado'), false, 'alias foi normalizado para mercado');
   const apre = fs.readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
-  assert.match(apre, /Compras por tipo \(mês inteiro, não acompanha o filtro da lista\)/);
+  assert.match(apre, /Gastos por categoria \(segue o filtro da lista\)/);
   assert.match(apre, /Voltar aos gastos/);
   assert.match(apre, /gastos-pendencias/);
+});
+
+test('FIN07: o gráfico de categorias e a lista dão o mesmo total com o mesmo filtro', async () => {
+  const { criarPainel } = require('./painel');
+  const estado = { extras: { gastos: [
+    { id: 1, dia: '2026-12-01', valor: 10, cat: 'Mercado', desc: 'Feira', manual: true },
+    { id: 2, dia: '2026-12-02', valor: -3, cat: 'mercado', desc: 'Estorno Feira', manual: true },
+    { id: 3, dia: '2026-12-04', valor: 30, cat: 'lazer', desc: 'Cinema', manual: true },
+    { id: 4, dia: '2026-11-20', valor: 40, cat: 'mercado', desc: 'Mês passado', manual: true },
+  ] } };
+  const painel = criarPainel({ base: require('os').tmpdir(), estado, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas: null, tiposAvisos: {}, host: '127.0.0.1', porta: 0 });
+  for (const [filtro, esperado] of [[{}, 77], [{ gastosMes: '2026-12' }, 37], [{ gastosCat: 'mercado' }, 47], [{ gastosMes: '2026-12', gastosCat: 'mercado' }, 7]]) {
+    const g = (await painel.dados(filtro)).gastos;
+    assert.equal(g.totalLiquido, esperado, JSON.stringify(filtro));
+    assert.equal(Math.round(g.categorias.reduce((s, c) => s + c.valor, 0) * 100) / 100, g.totalLiquido, 'a soma das categorias do gráfico é o total da lista: ' + JSON.stringify(filtro));
+  }
+  // o gráfico da tela lê gastos.categorias e gastos.totalLiquido do backend, sem recalcular nem usar o mês inteiro
+  const app = fs.readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const i = app.indexOf('Gastos por categoria (segue o filtro da lista)'); assert.ok(i > 0, 'título novo');
+  const trecho = app.slice(i - 700, i + 1500);
+  assert.match(trecho, /gg\.categorias/); assert.match(trecho, /gg\.totalLiquido/);
+  assert.doesNotMatch(trecho, /d\.porCategoria|d\.resumo\.totalMes/);
 });
 
 test('FIN08: parcelamento 10x na 5/10 mostra 6 restantes, 5 futuras e total restante 600', () => {
