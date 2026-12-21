@@ -15,7 +15,19 @@ function receberEntrega(X, { entrega, item, delta, em = Date.now(), origem = 'pe
   const eventos = (X.estoqueEventos = Array.isArray(X.estoqueEventos) ? X.estoqueEventos : []);
   const chave = chaveEvento(entrega, item);
   const anterior = eventos.find((x) => x.chave === chave);
-  const atual = Number.isFinite(e.qtd) ? e.qtd : 0;
+  // f04/UX55: item sem contagem não tem saldo para somar. O evento fica registrado (idempotente), o saldo continua desconhecido.
+  const semContagem = !Number.isFinite(e.qtd);
+  const atual = semContagem ? 0 : e.qtd;
+  if (semContagem) {
+    if (anterior) {
+      const mudou = anterior.delta !== qtd;
+      if (mudou) { anterior.delta = qtd; anterior.corrigidoEm = em; }
+      return { ok: true, aplicar: mudou, semContagem: true, ...(mudou ? { correcao: true } : { motivo: 'ja_aplicado' }), saldoAlvo: null };
+    }
+    if (eventos.length >= 2000) eventos.splice(0, eventos.length - 1900);
+    eventos.push({ id: 'ev' + (eventos.length + 1) + '-' + em, chave, tipo: 'recebimento', item, delta: qtd, em, origem, semContagem: true });
+    return { ok: true, aplicar: true, semContagem: true, deltaAplicado: qtd, saldoAlvo: null };
+  }
   if (anterior) {
     if (anterior.delta === qtd) return { ok: true, aplicar: false, motivo: 'ja_aplicado', saldoAlvo: atual };
     // Correção de quantidade (entrega parcial conferida depois): aplica só a diferença.
@@ -45,8 +57,10 @@ function saldos(X, item, { aCaminho = 0 } = {}) {
   const eventos = (X && Array.isArray(X.estoqueEventos) ? X.estoqueEventos : []).filter((x) => x.item === item);
   const soma = (tipo) => eventos.filter((x) => x.tipo === tipo).reduce((s, x) => s + Math.abs(x.delta || 0), 0);
   const reservada = eventos.filter((x) => x.tipo === 'reserva').reduce((s, x) => s + (x.delta || 0), 0);
+  const semContagem = !!e && !Number.isFinite(e.qtd); // f04/UX55: sem contagem o físico é desconhecido (null), não zero
   const fisica = e && Number.isFinite(e.qtd) ? e.qtd : 0;
   const vencida = soma('vencimento'), perdida = soma('perda');
+  if (semContagem) return { item, fisica: null, semContagem: true, reservada: Math.max(0, reservada), perdida, vencida, aCaminho: Math.max(0, aCaminho), disponivel: null };
   return { item, fisica, reservada: Math.max(0, reservada), perdida, vencida, aCaminho: Math.max(0, aCaminho), disponivel: Math.max(0, fisica - Math.max(0, reservada) - vencida) };
 }
 

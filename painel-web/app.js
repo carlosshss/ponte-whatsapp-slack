@@ -1439,7 +1439,8 @@ function recorrenciaDaCasa(d) {
 const campoCasa = (chave, atributos) => campo(chave, 'input', { autocomplete: 'off', ...atributos });
 // UX56: todo número da Casa vem pronto do backend (contagem-casa.js, em d.dia.contagens); aqui só se lê. Sem ele (payload antigo em cache): "—".
 const contagensDe = (x) => (x && x.contagens && x.contagens.emFalta && x.contagens.precos && x.contagens.ofertas ? x.contagens : null);
-const estoqueEmFalta = (e) => e.estado === 'acabou' || e.estado === 'acabando' || e.estado === 'pouco';
+// O predicado vem do backend (contagem-casa.js emFalta, em e.emFalta); payload antigo em cache cai na lista de estados.
+const estoqueEmFalta = (e) => (typeof e.emFalta === 'boolean' ? e.emFalta : e.estado === 'acabou' || e.estado === 'acabando' || e.estado === 'pouco');
 const etiqueta = (texto, tom) => el('span', { class: 'etiqueta ' + tom }, texto);
 function estadoDoEstoque(e) {
   if (e.estado === 'acabou') return etiqueta('Acabou', 'atencao');
@@ -1520,7 +1521,8 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
   const unPacote = e.unPacote || vigia?.un || '';
   const temPacote = qtdPacote != null && Number(qtdPacote) > 0 && !!unPacote;
   // Editar produto nas três telas grava na lista única; a vigia de preço do mesmo nome acompanha.
-  const editar = dobra(chave + '-editar', 'Editar produto', editarProdutoForm({
+  // Uma ação só por item para definir pacote e quantidade (fonte única: e.definirPacoteQtd, calculado no backend).
+  const editar = dobra(chave + '-editar', e.definirPacoteQtd === true ? 'Definir pacote e quantidade' : 'Editar produto', editarProdutoForm({
     id: vigia && vigia.id, nomeAtual: e.nome, nome: e.nome, marca, qtd: temPacote ? qtdPacote : null, un: temPacote ? unPacote : '',
   }, chave + '-editar'));
   const embalagem = temPacote ? String(qtdPacote).replace('.', ',') + ' ' + unPacote : 'não informado';
@@ -1550,7 +1552,8 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
     naLista?.link ? linkExterno(naLista.link, naLista.linkTipo === 'busca' ? 'Ver busca na loja' : 'Ver anúncio', 'bt') : null);
   const emPacotes = temPacote && String(unPacote).toLowerCase() !== 'un';
   const unidadeContagem = emPacotes ? 'pacote(s) de ' + embalagem : 'unidade(s) do estoque';
-  const faltaSemContagem = e.estado === 'acabou' && e.qtd == null;
+  // Marcado em falta (acabou, acabando ou pouco) sem número é "sem contagem", diferente de zero contado. A contagem vem do backend.
+  const faltaSemContagem = falta && (e.contagem ? e.contagem === 'sem_contagem' : e.qtd == null);
   const info = el('div', {},
     el('div', { class: 'linha casa-estoque-topo' }, el('h3', { class: 'nome' }, nome), estadoDoEstoque(e)),
     tamanho ? el('p', { class: 'suave' }, tamanho) : null,
@@ -2703,7 +2706,7 @@ function confirmarRecebimento(p, r, fazer) {
   const corpo = { pedido: p.id, registro: r.id };
   const itens = (r.reposicao || []).map((i) => {
     const campoQtd = campo('repor-' + r.id + '-' + i.id, 'input', { type: 'number', min: 0, max: i.limite, step: 1 });
-    return { i, campoQtd, no: el('label', {}, i.nome + ' (' + i.qtd + ' em estoque)', campoQtd) };
+    return { i, campoQtd, no: el('label', {}, i.nome + ' (' + (i.qtd == null ? 'sem contagem' : i.qtd + ' em estoque') + ')', campoQtd) };
   });
   if (!itens.length) return fazer('Confirmar recebimento', 'pedidoRecebido', corpo, { pergunta: 'Você recebeu os produtos desse pedido?' });
   return dobra('receber-' + r.id, 'Confirmar recebimento e repor estoque',

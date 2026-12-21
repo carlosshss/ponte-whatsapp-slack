@@ -5,6 +5,8 @@
 /** Definição única de "em falta" (item a repor): acabou, acabando ou pouco. */
 const ESTADOS_EM_FALTA = ['acabou', 'acabando', 'pouco'];
 const emFalta = (item) => !!item && ESTADOS_EM_FALTA.includes(item.estado);
+/** f04/UX55: "sem contagem" (quantidade nunca informada) é diferente de "estoque zero" (contado). Só `qtd` numérica é contagem. */
+const semContagem = (item) => !!item && (item.contagem ? item.contagem === 'sem_contagem' : !Number.isFinite(item.qtd));
 
 /**
  * Balde de cobertura de preço de um item da lista de preços. Cada item cai em UM balde só, nesta ordem de precedência:
@@ -49,6 +51,7 @@ function contagemCasa({ estoque = [], precosDaLista = [], ofertas = null, ciclo 
   const faltam = lista.filter(emFalta);
   const em = { total: faltam.length, acabou: 0, acabando: 0, pouco: 0, universo: 'itens da lista de estoque', universoTotal: lista.length };
   for (const i of faltam) em[i.estado]++;
+  em.semContagem = faltam.filter(semContagem).length; // recorte de `total`: em falta sem contagem (não é zero)
 
   const itensPreco = Array.isArray(precosDaLista) ? precosDaLista : [];
   const precos = { total: itensPreco.length, denominador: itensPreco.length, universo: 'itens da lista de preços',
@@ -76,4 +79,4 @@ function contagemCasa({ estoque = [], precosDaLista = [], ofertas = null, ciclo 
   return { emFalta: em, precos, ofertas: of, ciclo: cicloOut, calculadoEm: Number(agora) || Date.now() };
 }
 
-module.exports = { emFalta, ESTADOS_EM_FALTA, baldeDePreco, contagemCasa };
+module.exports = { emFalta, semContagem, ESTADOS_EM_FALTA, baldeDePreco, contagemCasa };

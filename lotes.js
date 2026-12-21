@@ -34,19 +34,34 @@ function novoLote({ qtd, entrada, validade }) {
   return { id: 'l' + Math.abs(Math.round(q * 1000)) + '-' + ent + '-' + (validade || 'sd'), qtd: q, entrada: ent, validade: validade || null };
 }
 
-/** Adiciona (ou soma a) um lote do item. Datas inválidas são recusadas. */
+/**
+ * Chave de idempotência da entrada (f04/UX55). Com origem+id (nota, pedido, importação) a chave é essa identidade;
+ * sem elas, vale quantidade + fonte (a validade e a entrada já identificam o lote). Repetir a mesma entrada não soma de novo.
+ */
+const chaveDaEntrada = (dados, lote) => (dados && dados.origem && dados.id != null && dados.id !== ''
+  ? 'id:' + dados.origem + ':' + dados.id : 'q:' + lote.qtd + '|' + ((dados && dados.fonte) || ''));
+
+/** Adiciona (ou soma a) um lote do item. Datas inválidas são recusadas. A mesma entrada repetida não soma de novo. */
 function adicionarLote(X, item, dados) {
   const e = X && X.estoque ? X.estoque[item] : null;
   if (!e) return { ok: false, motivo: 'item_fora_do_estoque' };
   const lote = novoLote(dados);
   if (!lote) return { ok: false, motivo: 'lote_invalido' };
   e.lotes = Array.isArray(e.lotes) ? e.lotes : [];
+  const chave = chaveDaEntrada(dados, lote);
+  // origem+id já vistos em qualquer lote do item: é a mesma entrada, mesmo que a validade tenha sido editada depois.
+  if (chave.startsWith('id:') && e.lotes.some((l) => Array.isArray(l.chaves) && l.chaves.includes(chave))) return { ok: true, lote: e.lotes.find((l) => l.chaves.includes(chave)), somou: false, repetido: true };
   const igual = e.lotes.find((l) => l.validade === lote.validade && l.entrada === lote.entrada);
-  if (igual) { igual.qtd += lote.qtd; return { ok: true, lote: igual, somou: true }; }
+  if (igual) {
+    if (Array.isArray(igual.chaves) && igual.chaves.includes(chave)) return { ok: true, lote: igual, somou: false, repetido: true };
+    igual.qtd += lote.qtd; igual.chaves = [...(igual.chaves || []), chave].slice(-20);
+    return { ok: true, lote: igual, somou: true };
+  }
   // A edição da validade preserva o ID anterior. Uma nova entrada pode reutilizar a data original.
   const baseId = lote.id;
   let sufixo = 1;
   while (e.lotes.some((l) => l.id === lote.id)) lote.id = baseId + "-" + sufixo++;
+  lote.chaves = [chave];
   e.lotes.push(lote);
   return { ok: true, lote, somou: false };
 }
