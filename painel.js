@@ -8,6 +8,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 
 // 7 dias a pedido do dono (15/12/2026), enquanto o painel está em desenvolvimento; ele pretende diminuir depois.
 const SESSAO_MAX_MS = 7 * 86400000, SESSAO_OCIOSA_MS = SESSAO_MAX_MS;
@@ -581,6 +582,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     const s = id && sessoes.validar(id, versaoSenha(reg));
     return s ? { id, ...s } : null;
   }
+  const estaticos = new Map(); // nome -> { mtimeMs, etag, cru, gz }
   function cabecalhos(extra = {}) {
     return { 'Cache-Control': 'no-store', ...(acessoRemoto ? {'Cloudflare-CDN-Cache-Control':'no-store','CDN-Cache-Control':'no-store'} : {}), 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Resource-Policy': 'same-origin',
       'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
@@ -625,10 +627,21 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
       const nome = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\//, '');
       if (!/^(index\.html|app\.js|app-(?:nucleo|dinheiro|casa|ofertas|compras|arvore|robo|aspirador|extrato)\.js|app\.css|tema\.js|manifest\.webmanifest|icone-(?:180|192|512)\.png)$/.test(nome)) { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
-      let conteudo;
-      try { conteudo = fs.readFileSync(path.join(PASTA, nome)); } catch { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
-      res.writeHead(200, cabecalhos({ 'Content-Type': MIME[path.extname(nome)] }));
-      return res.end(conteudo);
+      let e;
+      try {
+        const arq = path.join(PASTA, nome), mtimeMs = fs.statSync(arq).mtimeMs;
+        e = estaticos.get(nome);
+        if (!e || e.mtimeMs !== mtimeMs) {
+          const cru = fs.readFileSync(arq), comprime = !nome.endsWith('.png');
+          e = { mtimeMs, cru, gz: comprime ? zlib.gzipSync(cru) : null, etag: /\.(js|css)$/.test(nome) ? '"' + crypto.createHash('sha1').update(cru).digest('base64url') + '"' : null };
+          estaticos.set(nome, e);
+        }
+      } catch { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
+      if (e.etag && String(req.headers['if-none-match'] || '').split(',').some((v) => v.trim() === e.etag)) { res.writeHead(304, cabecalhos({ 'Cache-Control': 'no-cache', ETag: e.etag, Vary: 'Accept-Encoding' })); return res.end(); }
+      const gzip = e.gz && /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+      const corpo = gzip ? e.gz : e.cru;
+      res.writeHead(200, cabecalhos({ 'Content-Type': MIME[path.extname(nome)], 'Content-Length': corpo.length, ...(e.gz ? { Vary: 'Accept-Encoding' } : {}), ...(gzip ? { 'Content-Encoding': 'gzip' } : {}), ...(e.etag ? { 'Cache-Control': 'no-cache', ETag: e.etag } : {}) }));
+      return res.end(corpo);
     }
     if (url.pathname === '/api/login' && req.method === 'POST') {
       if (!reg) return json(res, 503, { erro: 'Defina a senha primeiro: node senha-painel.js' });

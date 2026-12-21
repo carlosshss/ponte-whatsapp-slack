@@ -704,3 +704,74 @@ test('painel: serve os arquivos do app dividido (200, text/javascript) e só os 
     assert.equal((await cru('/app-casa.js')).statusCode, 200);
   } finally { p.fechar(); }
 });
+
+test('painel: estáticos com gzip quando pedido, ETag com 304 no JS/CSS, index.html sempre no-store e nada fora da lista', async () => {
+  const http = require('node:http');
+  const zlib = require('node:zlib');
+  const p = await painelDeTeste();
+  const pega = (caminho, headers = {}) => new Promise((resolve, reject) => {
+    const r = http.request({ host: '127.0.0.1', port: p.srv.address().port, path: caminho, method: 'GET', headers }, (res) => {
+      const partes = []; res.on('data', (c) => partes.push(c)); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, corpo: Buffer.concat(partes) }));
+    });
+    r.on('error', reject); r.end();
+  });
+  try {
+    const disco = fs.readFileSync(path.join(__dirname, 'painel-web', 'app-nucleo.js'));
+    const gz = await pega('/app-nucleo.js', { 'accept-encoding': 'gzip' });
+    assert.equal(gz.status, 200);
+    assert.equal(gz.headers['content-encoding'], 'gzip');
+    assert.match(gz.headers['vary'], /Accept-Encoding/i);
+    assert.match(gz.headers['content-type'], /^text\/javascript/);
+    assert.equal(gz.headers['cache-control'], 'no-cache');
+    assert.equal(gz.headers['x-content-type-options'], 'nosniff', 'cabeçalhos de segurança mantidos');
+    assert.ok(gz.headers['content-security-policy']);
+    assert.ok(gz.corpo.length < disco.length);
+    assert.ok(zlib.gunzipSync(gz.corpo).equals(disco), 'descomprimido é igual ao do disco');
+    const cruo = await pega('/app-nucleo.js');
+    assert.equal(cruo.status, 200);
+    assert.equal(cruo.headers['content-encoding'], undefined);
+    assert.ok(cruo.corpo.equals(disco), 'sem Accept-Encoding vem cru');
+    const etag = gz.headers['etag'];
+    assert.match(etag, /^"[A-Za-z0-9_-]+"$/);
+    assert.equal(cruo.headers['etag'], etag, 'o ETag é do conteúdo cru, igual com e sem gzip');
+    const r304 = await pega('/app-nucleo.js', { 'if-none-match': etag, 'accept-encoding': 'gzip' });
+    assert.equal(r304.status, 304);
+    assert.equal(r304.corpo.length, 0);
+    assert.equal((await pega('/app-nucleo.js', { 'if-none-match': '"outro"' })).status, 200);
+    // o CSS também revalida
+    const css = await pega('/app.css');
+    assert.equal(css.headers['cache-control'], 'no-cache');
+    assert.equal((await pega('/app.css', { 'if-none-match': css.headers['etag'] })).status, 304);
+    // arquivo mudou (na pasta temporária do teste): ETag novo e 200
+    const alvo = path.join(p.base, 'painel-web', 'app-nucleo.js');
+    const novo = Buffer.concat([disco, Buffer.from('\n// mudou\n')]);
+    fs.writeFileSync(alvo, novo);
+    const futuro = new Date(Date.now() + 5000); fs.utimesSync(alvo, futuro, futuro);
+    const depois = await pega('/app-nucleo.js', { 'if-none-match': etag, 'accept-encoding': 'gzip' });
+    assert.equal(depois.status, 200);
+    assert.notEqual(depois.headers['etag'], etag);
+    assert.ok(zlib.gunzipSync(depois.corpo).equals(novo));
+    // index.html: no-store, nunca 304
+    const idx = await pega('/', { 'accept-encoding': 'gzip' });
+    assert.equal(idx.status, 200);
+    assert.equal(idx.headers['cache-control'], 'no-store');
+    const idxCru = await pega('/index.html');
+    assert.equal(idxCru.status, 200);
+    for (const inm of [idx.headers['etag'], idxCru.headers['etag'], '*', '"x"']) {
+      if (!inm) continue;
+      const r = await pega('/index.html', { 'if-none-match': inm });
+      assert.equal(r.status, 200);
+      assert.equal(r.headers['cache-control'], 'no-store');
+    }
+    // ícone: sem compressão
+    const png = await pega('/icone-192.png', { 'accept-encoding': 'gzip' });
+    assert.equal(png.status, 200);
+    assert.equal(png.headers['content-encoding'], undefined);
+    // fora da lista: 404 também com gzip
+    for (const ruim of ['/../painel.js', '/app-chat.js', '/%2e%2e/painel.js']) {
+      const r = await pega(ruim, { 'accept-encoding': 'gzip' });
+      assert.equal(r.status, 404, ruim);
+      assert.equal(r.headers['content-encoding'], undefined, ruim);
+    }
+  } finally { p.fechar(); }
+});
