@@ -297,13 +297,19 @@ const cabecalho = (titulo, detalhe) => el('div', { class: 'titulo-pagina' }, el(
 let exigeSegundoFator = false;
 let pedeUsuario = false;
 function telaLogin(semSenha, msg) {
-  const usuario = pedeUsuario ? el('input', { type: 'text', name: 'usuario', autocomplete: 'username', autocapitalize: 'none', required: true, maxlength: 80 }) : null;
+  const usuario = pedeUsuario ? el('input', { type: 'text', name: 'usuario', autocomplete: 'username', autocapitalize: 'none', required: true, maxlength: 80, placeholder: 'seu usuário' }) : null;
   const senha = el('input', { type: 'password', name: 'senha', autocomplete: 'current-password', required: true });
+  const mostrar = el('button', { type: 'button', class: 'leve entrar-mostrar', 'aria-pressed': 'false', onclick: () => {
+    const ver = senha.type === 'password';
+    senha.type = ver ? 'text' : 'password';
+    mostrar.textContent = ver ? 'ocultar' : 'mostrar';
+    mostrar.setAttribute('aria-pressed', String(ver));
+  } }, 'mostrar');
   const codigo = exigeSegundoFator ? el('input', { type: 'text', name: 'codigo', autocomplete: 'one-time-code', inputmode: 'numeric', pattern: '[0-9]{6}', maxlength: 6, required: true }) : null;
   const entrar = el('button', { class: 'on', type: 'submit', disabled: semSenha }, 'Entrar');
   const erro = el('p', { class: 'erro', role: 'alert', hidden: !msg }, msg);
   raiz.replaceChildren(el('main', { class: 'entrada' }, el('div', { class: 'entrar cartao' }, marcaPainel(),
-    el('h1', {}, 'Entrar no painel'),
+    el('h1', {}, 'Entrar'),
     semSenha ? el('p', { class: 'erro' }, 'A senha do painel ainda não foi definida.') : null,
     el('form', { onsubmit: async (ev) => {
       ev.preventDefault();
@@ -311,12 +317,14 @@ function telaLogin(semSenha, msg) {
       entrar.disabled = true;
       entrar.textContent = 'Entrando…';
       erro.hidden = true;
+      senha.removeAttribute('aria-invalid');
       try {
         await api('/api/login', { usuario: usuario?.value, senha: senha.value, codigo: codigo?.value });
         senha.value = '';
         await iniciar();
       } catch (e) {
         erro.textContent = e.status ? e.message : 'Sem conexão com o robô. Tente novamente.';
+        if (e.status === 401) senha.setAttribute('aria-invalid', 'true');
         erro.hidden = false;
         senha.focus();
         senha.select();
@@ -324,7 +332,9 @@ function telaLogin(semSenha, msg) {
         entrar.disabled = false;
         entrar.textContent = 'Entrar';
       }
-    } }, usuario ? el('label', {}, 'Usuário', usuario) : null, el('label', {}, 'Senha do painel', senha), codigo ? el('label', {}, 'Código do autenticador', codigo) : null, entrar, erro))));
+    } }, usuario ? el('label', {}, 'Usuário', usuario) : null, el('label', {}, 'Senha', el('span', { class: 'entrar-senha' }, senha, mostrar)),
+    codigo ? el('label', {}, 'Código do autenticador', codigo) : null, erro, entrar),
+    el('p', { class: 'suave entrar-dica' }, 'Para trocar a senha, entre e vá em Robô › Ajustes › Trocar senha.'))));
   if (msg) senha.focus();
 }
 
