@@ -1126,14 +1126,15 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 .casa-bloco > section.secao:first-of-type > h2:first-child { display: none; }
 .casa-bloco > section.secao:first-of-type { margin-top: 0; }
 .casa-lista-falta { display: grid; gap: 8px; margin: 0; }
-.casa-linha-item { padding: 10px 12px; border: 1px solid var(--linha); border-radius: 12px; background: var(--cartao); min-width: 0; }
-.casa-linha-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.casa-linha-item { display: grid; grid-template-columns: fit-content(50%) 1fr auto auto; align-items: center; gap: 0 8px; padding: 5px 6px; border: 1px solid var(--linha); border-radius: 12px; background: var(--cartao); min-width: 0; }
+.casa-linha-topo { display: contents; }
 .casa-linha-topo .nome { margin: 0; font-size: 1rem; min-width: 0; overflow-wrap: anywhere; }
-.casa-linha-topo .etiqueta { flex: 0 0 auto; }
-.casa-linha-acao { margin-top: 6px; }
-.casa-linha-acao .bt, .casa-linha-acao button { min-height: 44px; }
-.casa-linha-item > details { margin: 6px 0 0; }
-.casa-linha-item > details > summary { width: fit-content; }
+.casa-linha-topo .etiqueta { grid-area: 1 / 3; }
+.casa-linha-acao { grid-area: 1 / 4; margin: 0; }
+.casa-linha-acao :is(.bt, button) { width: auto; min-height: 44px; padding: 5px 9px; font-size: .86rem; }
+.casa-linha-item > details { grid-area: 1 / 2; margin: 0; }
+.casa-linha-item > details[open] { grid-area: 2 / 1 / auto / -1; min-width: 0; }
+.casa-linha-item > details > summary { width: fit-content; font-size: .8rem; text-decoration: underline; }
 .casa-linha-item > details > .cartao { margin-top: 6px; }
 .casa-oferta-compacta { gap: 4px; }
 .casa-oferta-compacta > details { margin: 4px 0 0; }
@@ -1158,3 +1159,20 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 .din-tela .saldo-fonte, .din-fontes-banco .suave { font-size: .85rem; line-height: 1.4; }
 .din-tela .resumo-areas { align-items: start; }
 .din-tela .ferramentas label { display: grid; gap: 3px; min-width: 0; }
+.casa-linha-item[hidden] { display: none; }
+.casa-lista-falta { align-items: start; gap: 5px; }
+.casa-ofertas-por-item { display: grid; gap: 10px; align-items: start; }
+.casa-oferta-grupo > .cabeca-preco { flex-wrap: nowrap; }
+.casa-oferta-grupo > .cabeca-preco .nome { flex: 1 1 0; margin: 0; overflow-wrap: anywhere; }
+.casa-oferta-grupo .casa-oferta-compacta { padding: 0; border: 0; box-shadow: none; margin: 0; }
+.casa-oferta-grupo p, .casa-sem-oferta :is(p,h4) { margin: 3px 0; }
+.casa-sem-oferta { border-top: 1px solid var(--linha); padding-block: 8px; overflow-wrap: anywhere; }
+#orcamento .resumo-areas { align-items: start; }
+#orcamento .casa-valor-texto { font-size: .95rem; font-weight: 500; }
+@media (max-width: 550px) {
+  .casa-linha-item { grid-template-columns: minmax(0, 1fr) auto; }
+  .casa-linha-topo .etiqueta { grid-area: 1 / 2; justify-self: end; }
+  .casa-linha-acao { grid-area: 2 / 2; justify-self: end; }
+  .casa-linha-item > details { grid-area: 2 / 1; }
+  .casa-linha-item > details[open] { grid-row: 3; }
+}

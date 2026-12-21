@@ -189,3 +189,20 @@ test('f08 casa i) o arquivo novo entra no index.html antes do app.js e na lista 
     assert.ok(fs.readFileSync(path.join(__dirname, 'painel-web', arq), 'utf8').split('\n').length < 900, arq + ' abaixo do limite de linhas');
   }
 });
+
+test('Casa compacta reúne itens sem oferta no fim e recolhe a composição do orçamento', () => {
+  const { d } = payload();
+  const app = carregarApp();
+  const tela = app.abaCasa(d, 'onde-comprar', '', '');
+  const grupos = comClasse(tela, 'casa-ofertas-por-item')[0];
+  assert.ok(grupos.children.at(-1).classList.contains('casa-sem-oferta'));
+  assert.match(grupos.children.at(-1).textContent, /Sem oferta nos mercados lidos: Sal/i);
+  assert.ok(comClasse(grupos, 'casa-oferta-grupo').every(n => n.classList.contains('casa-oferta-compacta')));
+  const orc = app.ctx.orcamentoDaCasa({ dia: { orcamento: { mes: '2026-12', total: {}, parcial: true, semValor: 2 } } });
+  const como = dobras(orc).find(x => tituloDaDobra(x) === 'Como a conta foi feita');
+  assert.ok(como && !aberta(como));
+  assert.match(como.textContent, /2 compras ficaram fora da conta/);
+  assert.match(texto(comClasse(orc, 'casa-valor-texto')), /Não definido/);
+  const css = require('node:fs').readFileSync(__dirname + '/painel-web/app.css', 'utf8');
+  assert.match(css, /\.casa-linha-item \{ display: grid;[^}]+padding: 5px 6px/);
+});
