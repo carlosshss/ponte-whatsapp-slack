@@ -58,7 +58,7 @@ async function agirPublicacao(p, acao, botao) {
   } finally {
     pubVivo.acao = '';
     if (botao?.isConnected) { botao.disabled = false; botao.textContent = def.rotulo; }
-    if (D && destinoAtual()[0] === 'arvore') {
+    if (D && naTelaDePublicacoes()) {
       try { pubVivo.dados = await api('/api/publicacoes'); pubVivo.falha = 0; } catch { /* mantém a última leitura */ }
       desenhar();
     }
@@ -94,6 +94,8 @@ function galhoPublicacao(p) {
     ruim && p.texto ? dobra('pub-' + p.id, 'Ver o erro', el('pre', { class: 'log', tabindex: '0' }, p.texto))
       : p.texto && p.situacao !== 'publicada' ? el('p', { class: 'suave arvore-detalhe' }, p.texto) : null);
 }
+/** f11-1: as publicações ficam em Robô › Atividade (o endereço antigo #arvore leva para lá). */
+const naTelaDePublicacoes = () => { const [aba, parte] = destinoAtual(); return aba === 'arvore' || (aba === 'robo' && parte === 'historico'); };
 /** Uma frase sobre o que está acontecendo agora, com o que é mais importante primeiro. */
 function agoraPublicacao(a) {
   const itens = a.itens, so = (f) => itens.filter(f), nomes = (l) => l.slice(0, 3).map((p) => tituloLimpo(p.titulo)).join('; ') + (l.length > 3 ? ' e mais ' + (l.length - 3) : '');
@@ -111,10 +113,10 @@ function agoraPublicacao(a) {
   if (pausadas.length) avisos.push(['⏸️', quantidade(pausadas.length, 'mudança retirada temporariamente', 'mudanças retiradas temporariamente'), nomes(pausadas) + '. Devolva à fila quando quiser.', '']);
   if (!avisos.length) avisos.push(['✅', 'Nada em andamento', 'Tudo o que foi autorizado já está no ar.', 'bom']);
   return el('div', { class: 'pub-agora', role: 'status' }, avisos.map(([i, t, x, c]) => el('div', { class: 'cartao ' + c }, el('span', { 'aria-hidden': 'true' }, i), el('div', {}, el('strong', {}, t), el('p', { class: 'suave' }, x)))),
-    a.noAr?.commit ? el('p', { class: 'suave' }, 'Versão no ar: ' + a.noAr.commit + (a.noAr.em ? ', desde ' + quandoLeitura(Date.parse(a.noAr.em)) : '')) : null);
+    null); // f11-1: a versão no ar mora em Robô › Estado
 }
 async function lerPublicacoes() {
-  if (pubVivo.lendo || !csrf || document.visibilityState !== 'visible' || destinoAtual()[0] !== 'arvore') return;
+  if (pubVivo.lendo || !csrf || document.visibilityState !== 'visible' || !naTelaDePublicacoes()) return;
   pubVivo.lendo = true;
   try { pubVivo.dados = await api('/api/publicacoes'); pubVivo.falha = 0; }
   catch (e) {
@@ -122,7 +124,7 @@ async function lerPublicacoes() {
     pubVivo.falha = Math.min(2, pubVivo.falha + 1);
   }
   pubVivo.lendo = false;
-  if (D && destinoAtual()[0] === 'arvore') desenhar(); // só refaz a tela se algo mudou
+  if (D && naTelaDePublicacoes()) desenhar(); // só refaz a tela se algo mudou
 }
 setInterval(lerPublicacoes, 4000);
 function abaArvore(d) {

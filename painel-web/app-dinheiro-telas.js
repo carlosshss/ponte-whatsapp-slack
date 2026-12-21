@@ -5,7 +5,9 @@
 // recalcula nada. Cada tela é uma página, com o principal aberto no topo e o resto em blocos recolhidos (dobra) que abrem com um toque.
 // Os hashes antigos (contas, cartoes, gastos, extrato, banco, projecao, financiamentos) abrem a tela nova com o bloco certo aberto.
 
-const TELAS_DINHEIRO = [['agora', 'Agora'], ['mes', 'O mês'], ['longo-prazo', 'Longo prazo']];
+// f11-1: as sub-abas do Dinheiro são Mês, Contas, Extrato e Longo prazo (SUBABAS). Por enquanto apontam para o conteúdo de antes:
+// Mês = Agora + O mês; Contas e Extrato = O mês com o bloco certo aberto; Longo prazo igual. As etapas seguintes separam cada uma.
+const TELAS_DINHEIRO = SUBABAS.dinheiro;
 // Estado de cada fonte do vigia (vigia-fontes.js): "sem leitura" nunca aparece como "em dia".
 const ESTADO_VIGIA = { atualizada: ['em dia', 'bom'], atrasada: ['atrasada', 'aviso'], sem_leitura: ['sem leitura válida', 'neutro'] };
 
@@ -96,8 +98,10 @@ function telaLongoPrazo(d, { apelido }) {
 /** Cabeçalho, as 3 telas e o conteúdo da tela pedida. */
 function telaDinheiro(d, parte, apelido) {
   const mes = d.resumo && d.resumo.mes ? maiuscula(nomeMes(d.resumo.mes)) + ' de ' + d.resumo.mes.slice(0, 4) : '';
-  const nav = subsecoes('dinheiro', parte, TELAS_DINHEIRO);
+  const nav = subsecoes('dinheiro', subAbaPublica('dinheiro', parte, '', apelido), TELAS_DINHEIRO);
   nav.classList.add('din-nav'); nav.setAttribute('aria-label', 'Telas do Dinheiro');
-  const tela = parte === 'mes' ? telaMes(d, { apelido }) : parte === 'longo-prazo' ? telaLongoPrazo(d, { apelido }) : telaAgora(d);
+  // Mês (sem nome de bloco) = Agora no topo e O mês embaixo; Contas e Extrato abrem O mês no bloco deles.
+  const tela = parte === 'mes' ? (subAbaPublica('dinheiro', parte, '', apelido) === 'mes' ? [telaAgora(d), telaMes(d, { apelido })] : telaMes(d, { apelido }))
+    : parte === 'longo-prazo' ? telaLongoPrazo(d, { apelido }) : telaAgora(d);
   return [cabecalho('Dinheiro', mes), el('div', { class: 'dinheiro-painel din-tela' }, nav, tela)];
 }
