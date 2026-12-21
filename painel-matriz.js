@@ -59,6 +59,7 @@ const MATRIZ = [
   M('Estado em disco (estado-disco.js)', 'estadoDisco', D, 'robo/diagnostico'),
   M('Agendador (agendador.js)', 'rotinas', D, 'robo/diagnostico'),
   M('Vigia das fontes (vigia-fontes.js)', 'vigiaFontes', D, '', 'nenhuma', 'prazo e estado de cada fonte já vão no payload; a tela vem na fase 8'),
+  M('Checagem diária de coerência (coerencia.js)', 'coerencia', D, '', 'nenhuma', 'resultado do dia {dia, ok, divergencias} já vai no payload; a tela vem na fase 8'),
   M('Integrações (Google, Pluggy, Mercado Livre)', 'integracoes', D, 'robo/integracoes', 'resumo', 'capacidade e estado, nunca credenciais'),
   M('Auditoria do painel (auditoria-painel.js)', 'auditoria', D, 'robo/auditoria'),
   M('Diagnóstico do sistema (diagnostico-sistema.js)', 'diagnostico', D, 'robo/diagnostico'),

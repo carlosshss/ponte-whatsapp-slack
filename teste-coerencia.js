@@ -1,0 +1,130 @@
+'use strict';
+// Checagem diária de coerência (coerencia.js). Fixture anonimizada, relógio fixo e `enviar` fake.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { criarCoerencia } = require('./coerencia');
+
+const MANHA = Date.parse('2026-12-21T08:00:00-03:00');
+const DIA = 86400000;
+
+function fixture() {
+  return {
+    contas: { lanc: [
+      { n: 1, nome: 'Luz fictícia', valor: 100, data: '2026-12-28', tipo: 'despesa', pago: false },
+      { n: 2, nome: 'Água fictícia', valor: 50.5, data: '2026-12-30', tipo: 'despesa', pago: false },
+      { n: 3, nome: 'Internet fictícia', valor: 80, data: '2027-01-10', tipo: 'despesa', pago: false },
+    ], fixos: [] },
+    banco: { saldos: { em: MANHA, total: 3000.5, contas: [{ nome: 'Banco fictício', valor: 3000.5 }], guardado: [], totalGuardado: 0 } },
+    extras: { gastos: [
+      { id: 1, dia: '2026-12-10', valor: 100, cat: 'mercado', estab: 'Mercado fictício', pluggyId: 'tr-1' },
+      { id: 2, dia: '2026-12-11', valor: 50.25, cat: 'mercado', estab: 'Feira fictícia', pluggyId: 'tr-2' },
+      { id: 3, dia: '2026-12-12', valor: 30, cat: 'outros', estab: 'Loja qualquer fictícia', pluggyId: 'tr-3' },
+    ] },
+  };
+}
+function montar(t, { estado = fixture(), ajustar = (c) => c, extrato = async () => [{ id: 'e1', amount: -10 }, { id: 'e2', amount: -20 }] } = {}) {
+  t.mock.timers.enable({ apis: ['Date'], now: MANHA });
+  const relogio = { t: MANHA }, enviados = [];
+  const contas = ajustar(require('./contas').criarContas({ estado, salvarEstado() {} }));
+  const c = criarCoerencia({ estado, agora: () => relogio.t, contas, extrato, enviar: async (texto) => { enviados.push(texto); return 'ok'; } });
+  return { c, estado, enviados, relogio };
+}
+
+test('tudo ok: grava "ok" e não avisa', async (t) => {
+  const { c, estado, enviados } = montar(t);
+  const r = await c.executar();
+  assert.equal(r.ok, true);
+  assert.deepEqual(estado.coerencia.divergencias, []);
+  assert.equal(estado.coerencia.dia, '2026-12-21');
+  assert.equal(estado.coerencia.ok, true);
+  assert.deepEqual(enviados, []);
+  assert.equal(c.painel().ok, true);
+});
+
+test('uma divergência gera aviso com número, onde e valores', async (t) => {
+  const { c, estado, enviados } = montar(t, { ajustar: (x) => ({ ...x, textoLivre: () => x.textoLivre().replace('R$ 3.000,50', 'R$ 3.100,50') }) });
+  const r = await c.executar();
+  assert.equal(r.ok, false);
+  assert.equal(r.divergencias.length, 1);
+  assert.equal(r.divergencias[0].numero, 'saldo livre (disponível agora)');
+  assert.match(r.divergencias[0].onde, /whatsapp/);
+  assert.equal(r.divergencias[0].valores.payload, 3000.5);
+  assert.equal(r.divergencias[0].valores.whatsapp, 3100.5);
+  assert.equal(enviados.length, 1);
+  assert.match(enviados[0], /saldo livre/);
+  assert.match(enviados[0], /R\$ 3\.000,50/);
+  assert.match(enviados[0], /R\$ 3\.100,50/);
+  assert.match(enviados[0], /whatsapp/);
+  assert.equal(estado.coerencia.ok, false);
+  assert.ok(estado.coerencia.avisadoEm);
+});
+
+test('total das contas dos 30 dias diferente do texto do WhatsApp é divergência', async (t) => {
+  const { c, enviados } = montar(t, { ajustar: (x) => ({ ...x, aPagar: (h) => x.aPagar(h).replace('Total: R$ 230,50', 'Total: R$ 999,00') }) });
+  const r = await c.executar();
+  assert.deepEqual(r.divergencias.map((d) => d.numero), ['contas dos próximos 30 dias']);
+  assert.equal(r.divergencias[0].valores.payload, 230.5);
+  assert.equal(r.divergencias[0].valores.whatsapp, 999);
+  assert.equal(enviados.length, 1);
+});
+
+test('fatura diferente da soma dos lançamentos é divergência', async (t) => {
+  const { c } = montar(t, { ajustar: (x) => ({ ...x, doPainel: (...a) => {
+    const p = x.doPainel(...a);
+    return { ...p, cartoes: { lista: [{ nome: 'Cartão fictício', aVista: 500, parcial: false, compras: [{ valor: 300 }, { valor: 180 }] }, { nome: 'Outro fictício', aVista: 90, parcial: false, compras: [{ valor: 90 }] }], casa: null } };
+  } }) });
+  const r = await c.checar();
+  const f = r.divergencias.filter((d) => /fatura de/.test(d.numero));
+  assert.equal(f.length, 1);
+  assert.match(f[0].numero, /Cartão fictício/);
+  assert.deepEqual(f[0].valores, { fatura: 500, 'soma dos lançamentos': 480, diferenca: 20 });
+});
+
+test('lançamento duplicado é detectado nos gastos e no extrato', async (t) => {
+  const estado = fixture();
+  estado.extras.gastos.push({ id: 4, dia: '2026-12-13', valor: 100, cat: 'mercado', estab: 'Mercado fictício', pluggyId: 'tr-1' }); // mesmo pluggyId do gasto 1
+  estado.extras.gastos.push({ id: 2, dia: '2026-12-14', valor: 7, cat: 'mercado', estab: 'Padaria fictícia' }); // mesmo id do gasto 2, sem pluggyId
+  const { c, enviados } = montar(t, { estado, extrato: async () => [{ id: 'e1', amount: -10 }, { id: 'e1', amount: -10 }, { id: 'e2', amount: -20 }] });
+  const r = await c.executar();
+  const dup = r.divergencias.filter((d) => /duplicado/.test(d.numero));
+  assert.deepEqual(dup.map((d) => [d.numero, d.valores.chave, d.valores.quantidade]), [
+    ['lançamento duplicado nos gastos', 'pluggyId tr-1', 2],
+    ['lançamento duplicado nos gastos', 'id 2', 2],
+    ['lançamento duplicado no extrato', 'id e1', 2]]);
+  assert.equal(enviados.length, 1);
+  assert.match(enviados[0], /pluggyId tr-1/);
+  assert.match(enviados[0], /extrato/);
+});
+
+test('a 2ª execução no mesmo dia não repete o aviso; no dia seguinte volta a checar', async (t) => {
+  const { c, enviados, relogio, estado } = montar(t, { ajustar: (x) => ({ ...x, textoLivre: () => 'Disponível agora: R$ 1,00*' }) });
+  assert.equal(c.devida(), true);
+  await c.executar();
+  assert.equal(enviados.length, 1);
+  assert.equal(c.devida(), false);
+  relogio.t += 60 * 60000;
+  const segunda = await c.executar();
+  assert.equal(segunda.repetida, true);
+  assert.equal(enviados.length, 1);
+  relogio.t += DIA; // outro dia, de manhã
+  assert.equal(c.devida(), true);
+  await c.executar();
+  assert.equal(enviados.length, 2);
+  assert.equal(estado.coerencia.dia, '2026-12-22');
+});
+
+test('só roda de manhã (America/Sao_Paulo)', async (t) => {
+  const { c, relogio } = montar(t);
+  relogio.t = Date.parse('2026-12-21T05:30:00-03:00'); assert.equal(c.devida(), false);
+  relogio.t = Date.parse('2026-12-21T07:00:00-03:00'); assert.equal(c.devida(), true);
+  relogio.t = Date.parse('2026-12-21T12:00:00-03:00'); assert.equal(c.devida(), false);
+});
+
+test('sem leitura do extrato ou do banco: não conta como conferido', async (t) => {
+  const estado = fixture(); delete estado.banco;
+  const { c } = montar(t, { estado, extrato: async () => null });
+  const r = await c.checar();
+  assert.equal(r.ok, true);
+  assert.ok(r.naoConferidos.some((x) => /extrato/.test(x)));
+  assert.ok(r.naoConferidos.some((x) => /saldo livre/.test(x)));
+});

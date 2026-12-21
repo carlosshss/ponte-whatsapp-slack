@@ -444,7 +444,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     const servidor = await dadosServidor(), melhorias = melhoriasLista(), dia = casa ? casa.dados({ trs: trsDoBanco() }) : null, doBanco = banco();
     const bateria = aparelho ? await Promise.resolve().then(() => aparelho()).then((x) => x?.bateria || null).catch(() => null) : null;
     return {
-      estadoDisco: statusEstado(), rotinas: rotinas(), vigiaFontes: vigiaFontes(), integracoes: integracoes(), auditoria: auditoria.listar(),
+      estadoDisco: statusEstado(), rotinas: rotinas(), vigiaFontes: vigiaFontes(), coerencia: estado.coerencia || null, integracoes: integracoes(), auditoria: auditoria.listar(),
       diagnostico: medicao ? { ...medicao, processos: undefined } : null,
       dia, hoje: casa ? casa.hoje({ ...dia, melhorias, conversas: conversasPainel(), bateria, /* sem pergunta sobre quem manda dinheiro: entrada não se explica, conta só o saldo */ estacao: servidor.estacao }) : [],
       resumo: { totalMes, semValorMes, projecaoMes: totalMes===null || semValorMes ? null : brl(totalMes / Math.max(1, hoje.getDate()) * dm), mes: mAtual },

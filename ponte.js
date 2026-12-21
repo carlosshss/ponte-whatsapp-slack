@@ -1107,6 +1107,7 @@ let mercado = null;     // foto de produto + preço
 let precosEstoque = null;
 let appsCasa = null;
 let vigiaFontes = null; // vigia-fontes.js: prazo de frescor por fonte e aviso único no WhatsApp
+let coerencia = null; // coerencia.js: checagem diária de que os números batem
 let compras = null;
 let bemestar = null;    // calorias e água
 let avisos = null;      // segundo número só de avisos
@@ -2556,6 +2557,11 @@ async function iniciarSlack() {
     enviar: (titulo, opcoes) => (avisos && avisos.pronto() ? avisos.telaMenu(titulo, opcoes) : null),
     gatilhos: { banco: () => lerBancoUmaVez(), 'apps-mercado': () => { if (!appsCasa) throw new Error('os apps ainda estão ligando'); return appsCasa.atualizar('mercados', { dono: false }); } } });
   rotinas.incluir('vigia-fontes', { nome: 'Vigia das fontes de dados', intervalo: 30 * 60000, atraso: 150000, disponivel: () => !!(avisos && avisos.pronto()), executar: () => vigiaFontes.tique() });
+  // Checagem diária de coerência (f06a etapa 3): de manhã, uma vez por dia (America/Sao_Paulo), só lê os dados; avisa no WhatsApp só se algum número não bater.
+  coerencia = require('./coerencia').criarCoerencia({ estado, salvarEstado, log, contas,
+    extrato: async () => (financas.pluggyOk() ? financas.transacoes(35) : null),
+    enviar: (texto) => avisarIntegracao(texto, 'banco') });
+  rotinas.incluir('coerencia', { nome: 'Checagem diária de coerência dos números', intervalo: 30 * 60000, atraso: 200000, disponivel: () => coerencia.devida() && !!(avisos && avisos.pronto()), executar: () => coerencia.executar() });
   rotinas.incluir('contas', { nome: 'Contas e faturas', fila: 'finanças', intervalo: 3600000, atraso: 120000, executar: () => contas.tique() });
   rotinas.incluir('busca-contas', { nome: 'Busca de contas', fila: 'finanças', intervalo: 3600000, atraso: 180000, disponivel: () => waPronto, executar: () => busca.tique() });
   const segredoPluggy = process.env.PONTE_PLUGGY_WEBHOOK_SECRET;
