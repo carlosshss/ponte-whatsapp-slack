@@ -192,3 +192,31 @@ test('L02: cartão do app, oferta e lista mostram o resumo e o cálculo recebido
   assert.match(texto(app.ofertasDaCasa({ ofertas: [oferta] })), /Cálculo: 2 pacotes por R\$ 20,00/);
   assert.match(texto(app.cartaoPrecoDaLista(oferta)), /Para a necessidade: 2 pacotes por R\$ 20,00/);
 });
+
+test('L17: variante errada e oferta vencida mais baratas não ganham', t => {
+  const agora = Date.parse('2026-12-21T13:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: agora });
+  const item = { nome: 'Arroz integral 1kg', qtd: 1, qtdLiquida: 1, unidade: 'kg' };
+  const atual = { loja: 'A', produto: item.nome, preco: 12, frete: 0, unidade: 'kg', qtdLiquida: 1 };
+  const antiga = { ...atual, preco: 4, validade: '2026-12-20' };
+  const errado = { ...atual, produto: 'Arroz branco 1kg', preco: 3 };
+  assert.equal(A.melhorPara(item.nome, [errado, atual], { item }).preco, 12);
+  assert.equal(otimizarCesta([item], [antiga, atual], { agora }).escolhas[0].preco, 12);
+});
+
+test.todo('L17: deslocamento maior que a economia não justifica dividir a cesta', t => {
+  const agora = Date.parse('2026-12-21T13:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: agora });
+  const nomes = ['Arroz 1kg','Feijão 1kg'];
+  const lista = nomes.map(nome => ({ nome, qtd: 1, qtdLiquida: 1, unidade: 'kg' }));
+  const porLoja = {}, ofertas = [];
+  for (const [loja, precos] of [['A',[600,710]],['B',[620,700]]]) {
+    porLoja[loja] = nomes.map((nome,i) => ({ nome, custo: precos[i], frete: { estado: 'gratis', centavos: 0 } }));
+    nomes.forEach((produto,i) => ofertas.push({ loja, produto, preco: precos[i]/100, local: true, unidade: 'kg', qtdLiquida: 1 }));
+  }
+  const lojas = R.rankearLojas(porLoja, nomes);
+  assert.deepEqual(lojas.map(x => x.total), [1310,1320]);
+  const { opcoes } = otimizarCesta(lista, ofertas, { agora, deslocamento: 5 });
+  assert.equal(opcoes.umaLoja.total, 13.1);
+  assert.equal(opcoes.menorCusto.lojas, 1);
+});

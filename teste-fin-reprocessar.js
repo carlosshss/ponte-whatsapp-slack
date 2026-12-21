@@ -48,3 +48,22 @@ test('f03 etapa 6: --simular não grava; gravar faz backup; segunda rodada não 
   assert.equal(fs.readdirSync(dir).filter((f) => f.includes('.bak-')).length, 1, 'sem novo backup');
   fs.rmSync(dir, { recursive: true });
 });
+
+test('L16: transferência própria não propõe gravação na simulação e não gera receita', t => {
+  const now = Date.parse('2026-12-21T13:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'f09-fin-'));
+  const arquivo = path.join(dir, 'estado.json');
+  const trs = [-500,500].map((amount,i) => ({ id: 't'+i, accountId: 'a'+i, contaTipo: 'BANK', amount, type: i ? 'CREDIT' : 'DEBIT',
+    date: '2026-12-07T15:00:00Z', status: 'POSTED', operationType: 'PIX', category: 'Same person transfer', description: 'Transferência Titular Exemplo' }));
+  const estado = fixture();
+  estado.banco.cartoes.lista = [];
+  estado.banco.transacoes = trs;
+  const original = JSON.stringify(estado);
+  fs.writeFileSync(arquivo, original);
+  const r = executar(arquivo, { simular: true, agora: now, log() {} });
+  assert.equal(r.mudados, 0);
+  assert.equal(fs.readFileSync(arquivo, 'utf8'), original);
+  assert.deepEqual(fs.readdirSync(dir), ['estado.json']);
+  assert.equal(require('./fluxo').porMes(trs, ['2026-12'], { meus: ['Titular Exemplo'] })[0].entradas, 0);
+});
