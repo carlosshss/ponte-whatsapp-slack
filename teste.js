@@ -9197,7 +9197,7 @@ test('painel T-0150 (2): saldo no fim do mês diz o motivo em vez de R$ 0,00', (
   const i = app.indexOf('const semBarraTexto'), f = app.indexOf('function blocoBanco', i);
   const ctx = { reais: (v) => 'R$ ' + Number(v).toFixed(2).replace('.', ','), quantidade: (n, s, p) => n + ' ' + (n === 1 ? s : p) };
   vm.runInNewContext(app.slice(i, f) + '; this.f = semBarraTexto;', ctx);
-  assert.match(ctx.f(b(0, 'Pagseguro')), /Pagseguro sem dado/);
+  assert.match(ctx.f(b(0, 'Pagseguro')), /Pagseguro sem histórico/);
   assert.match(ctx.f(b(3, 'InfinitePay')), /InfinitePay R\$ 0,00 em conta; o rendimento o banco não informa/);
   assert.match(ctx.f(b(0, 'Nubank')), /Nubank fechou o mês com R\$ 0,00 em conta \(2 lançamentos no mês\)/);
   assert.match(app, /texto: k\.semDados \? 'sem histórico' : null/);

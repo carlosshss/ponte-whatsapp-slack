@@ -518,8 +518,8 @@ function colunas({ titulo, nota, meses, series, empilha, topo, todos = false, ro
         el('span', { class: 'rotulo' }, nomeMes(m.mes).slice(0, 3)));
     })));
 }
-/** Por que o banco não virou barra no mês: sem dado, rendimento não informado, zerado ou negativo. Nunca "R$ 0,00" sem explicar. */
-const semBarraTexto = (k) => k.semDados || k.estado === 'sem_dado' ? k.nome + ' sem dado (nenhum lançamento lido deste banco até este mês)'
+/** Por que o banco não virou barra no mês: sem histórico, rendimento não informado, zerado ou negativo. Nunca "R$ 0,00" sem explicar. */
+const semBarraTexto = (k) => k.semDados || k.estado === 'sem_dado' ? k.nome + ' sem histórico (nenhum lançamento lido deste banco até este mês)'
   : k.estado === 'parcial' || k.contaEstado === 'parcial' ? k.nome + ' com leitura parcial (saldo da conta não informado)'
   : k.estado === 'negativo' || k.total < -0.004 ? k.nome + ' fechou o mês negativo: ' + reais(k.total) + (k.aproximado ? ' (aproximado)' : '')
   : k.guardadoSemDado && Math.abs(k.total) < 1 ? k.nome + ' ' + reais(k.conta) + ' em conta; o rendimento o banco não informa'
@@ -545,7 +545,7 @@ function blocoBanco(b) {
     // banco sem barra no mês (zero, negativo ou pequeno demais para a escala) é dito por escrito: o gráfico não fica parcial em silêncio
     const escala = Math.max(1, ...ms.map((m) => m.saldo.bancos.reduce((s, k) => s + Math.max(0, k.total), 0)));
     const semBarra = ms.map((m) => [m, m.saldo.bancos.filter((k) => k.total < 1 || k.total / escala * 128 < 3)]).filter(([, l]) => l.length);
-    if (semBarra.length) graf.push(el('p', { class: 'aviso' }, 'Nem todo banco aparece como barra (sem dado, saldo zero, negativo ou pequeno demais para a escala). ' + semBarra.map(([m, l]) => maiuscula(nomeMes(m.mes)) + ': ' + l.map(semBarraTexto).join(', ')).join('; ') + '. O valor de cada banco está no detalhe do mês, abaixo.'));
+    if (semBarra.length) graf.push(el('p', { class: 'aviso' }, 'Nem todo banco aparece como barra (sem histórico, saldo zero, negativo ou pequeno demais para a escala). ' + semBarra.map(([m, l]) => maiuscula(nomeMes(m.mes)) + ': ' + l.map(semBarraTexto).join(', ')).join('; ') + '. O valor de cada banco está no detalhe do mês, abaixo.'));
   }
   graf.push(colunas({ titulo: 'Entrou e saiu', nota: 'Sem contar o que só passou entre as suas contas', meses: ms, series: (m) => [{ nome: 'Entrou', cor: 'entrou', valor: m.entradas }, { nome: 'Saiu', cor: 'saiu', valor: m.saidas }] }));
   o.push(el('div', { class: 'cartao graficos' }, graf, el('p', { class: 'suave dica-mes' }, 'Toque em um mês para ver os números dele.')));
