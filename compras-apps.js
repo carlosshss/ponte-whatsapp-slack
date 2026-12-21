@@ -6,7 +6,7 @@
  * Os resultados vêm SEM link (é o que aparece na tela do app) e por isso ficam numa faixa própria
  * da resposta; nunca entram no carrinho por engano.
  */
-function criarAppsCompras({ apps, log = () => {} } = {}) {
+function criarAppsCompras({ apps, log = () => {}, agora = Date.now, aoLerEntregas = null } = {}) {
   /** Preços de uma busca nos apps. Cada loja falha sozinha: uma bloqueada não derruba as outras. */
   async function precos(termo, lojas = ['shopee', 'mercadoLivre']) {
     const saida = [];
@@ -33,6 +33,8 @@ function criarAppsCompras({ apps, log = () => {} } = {}) {
         saida.push({ loja, itens: [], motivo: 'indisponivel' });
       }
     }
+    // quem chama pode gravar a última leitura (f04/UX58); falha ao gravar nunca derruba a leitura
+    if (typeof aoLerEntregas === 'function') { try { aoLerEntregas(saida, agora()); } catch (e) { log('! apps entregas: gravar leitura: ' + e.message); } }
     return saida;
   }
   /** Alguém pediu login? A resposta só avisa — quem digita senha é o dono, no celular. */

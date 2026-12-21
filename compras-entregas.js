@@ -18,8 +18,10 @@ function diasDeAtraso(prazo, agora = Date.now()) {
 
 /**
  * Etapa normalizada da compra, unificando as três plataformas.
- * A leitura da loja só vale como estado atual quando tem menos de 24 h.
- * Compra anotada pelo dono sem leitura da loja já é considerada paga.
+ * A leitura da loja só vale como estado atual quando tem menos de 24 h; leitura mais velha não
+ * define etapa ('desconhecida'), e unificar() guarda o último estado lido em `ultimaLeitura`.
+ * Compra anotada pelo dono ou vinda de e-mail, sem leitura da loja, é 'desconhecida': não é
+ * prova de pagamento nem de envio.
  */
 function etapaDe(registro, agora = Date.now()) {
   const r = registro || {};
@@ -64,6 +66,10 @@ function alteracoesDe(registro) {
   return mudancas.slice(-5);
 }
 
+const ROTULO_ETAPA = { desconhecida: 'situação desconhecida', pago: 'pagamento aprovado', separando: 'em separação', enviado: 'enviado',
+  entregue: 'entrega informada', devolucao: 'em devolução', reembolsado: 'reembolsado', cancelado: 'cancelado', aguardando_pagamento: 'aguardando pagamento' };
+const LACUNAS_CORREIOS = ['sem valor', 'sem itens', 'sem prazo', 'sem leitura atual'];
+
 const nomeDoPedido = (p) => {
   const nomes = (p?.itens || []).map((i) => String(i.nome || '').trim()).filter(Boolean);
   return nomes.length ? nomes[0] + (nomes.length > 1 ? ' +' + (nomes.length - 1) : '') : '';
@@ -79,7 +85,24 @@ function unificar({ pedidos = [], encomendas = [], appPedidos = null, agora = Da
     for (const r of p.registros || []) {
       const e = etapaDe(r, agora);
       const prazo = /^\d{4}-\d{2}-\d{2}$/.test(r.entregaPrevista || '') ? r.entregaPrevista : null;
+      // Última leitura da loja já vencida (> 24 h): não define a etapa, mas o último estado lido continua à vista.
+      const l = r.leituraLoja;
+      const velha = !e.leituraAtual && e.etapa === 'desconhecida' && l && Number.isFinite(l.em) && l.em <= agora;
+      const ultimaLeitura = velha ? { etapa: etapaDe(r, l.em).etapa, em: l.em } : null;
+      const origem = p.origem === 'gmail' ? 'gmail' : r.origem === 'manual' ? 'manual' : 'comprovante';
+      const rotuloEtapa = ROTULO_ETAPA[e.etapa] || String(e.etapa).replace(/_/g, ' ');
+      const evidencia = r.situacao === 'recebido' ? 'recebimento confirmado por você'
+        : e.leituraAtual ? 'leitura da loja em ' + dataCurta(e.leitura, agora) + ': ' + rotuloEtapa
+        : ['reembolso_anotado', 'devolucao_pendente'].includes(r.situacao) ? 'anotado por você: ' + rotuloEtapa
+        : ultimaLeitura ? 'último estado lido em ' + dataCurta(ultimaLeitura.em, agora) + ' (' + (ROTULO_ETAPA[ultimaLeitura.etapa] || ultimaLeitura.etapa) + '), sem leitura atual da loja'
+        : (origem === 'gmail' ? 'e-mail de confirmação do pedido' : origem === 'manual' ? 'pedido anotado por você' : 'pedido anotado com o comprovante informado') + ', sem leitura da loja';
+      const lacunas = [];
+      if (!Number.isFinite(r.comprovantes?.compra?.centavos) && !Number.isFinite(r.valor)) lacunas.push('sem valor');
+      if (!(p.itens || []).length) lacunas.push('sem itens');
+      if (!prazo) lacunas.push('sem prazo');
+      if (!e.leituraAtual) lacunas.push('sem leitura atual');
       const item = {
+        origem, origens: [origem], evidencia, lacunas, ultimaLeitura,
         id: r.id, pedido: p.id, loja: r.loja, numero: r.numero, lojaNome: NOME_LOJA[r.loja] || String(r.loja || ''), nome: nomeDoPedido(p), pedidoEm: Number.isFinite(r.em) ? r.em : null,
         rastreio: r.rastreio || (e.leituraAtual ? r.leituraLoja?.rastreio : null) || null,
         etapa: e.etapa, pagamento: e.pagamento, confirmado: !!e.confirmado,
@@ -101,9 +124,15 @@ function unificar({ pedidos = [], encomendas = [], appPedidos = null, agora = Da
   for (const en of encomendas) {
     const cod = String(en.cod || '').toUpperCase();
     if (!/^[A-Z]{2}\d{9}[A-Z]{2}$/.test(cod)) continue;
-    if (comRastreio.has(cod)) continue;
+    if (comRastreio.has(cod)) {
+      const dono = entregas.find((e) => e.rastreio === cod);
+      if (dono && !dono.origens.includes('correios')) dono.origens.push('correios');
+      continue;
+    }
+    comRastreio.add(cod); // o mesmo código em duas encomendas avulsas vale uma só
     correios.push({ id: 'correios-' + (en.id ?? cod), pedido: null, loja: 'correios', lojaNome: 'Correios', numero: cod,
-      nome: String(en.nome || '').slice(0, 60), rastreio: cod, etapa: 'enviado', pagamento: null,
+      nome: String(en.nome || '').slice(0, 60), rastreio: cod, etapa: 'desconhecida', pagamento: null,
+      origem: 'correios', origens: ['correios'], evidencia: 'código de rastreio informado, sem leitura dos Correios', lacunas: [...LACUNAS_CORREIOS], ultimaLeitura: null,
       confirmado: false, em: null, prazo: null, atrasoDias: 0, desde: en.desde || null, alteracoes: [] });
   }
   // Leituras dos apps (Shopee/ML) completam o quadro; o que já tem pedido registrado não duplica.
@@ -113,19 +142,44 @@ function unificar({ pedidos = [], encomendas = [], appPedidos = null, agora = Da
       const nome = String(i.nome || '').slice(0, 120);
       if (!nome) continue;
       const jaRegistrado = entregas.some((e) => e.loja === loja && (nome.includes(String(e.numero)) || String(e.numero).includes(nome.slice(0, 20))));
-      if (jaRegistrado) continue;
-      apps.push({ loja, nome, situacao: String(i.situacao || '').slice(0, 80), em: leitura?.em || null });
+      if (jaRegistrado) {
+        const dono = entregas.find((e) => e.loja === loja && (nome.includes(String(e.numero)) || String(e.numero).includes(nome.slice(0, 20))));
+        if (!dono.origens.includes('app')) dono.origens.push('app');
+        continue;
+      }
+      const situacao = String(i.situacao || '').slice(0, 80);
+      const chaveApp = loja + '|' + nome.toUpperCase();
+      if (apps.some((a) => a.chave === chaveApp)) continue;
+      apps.push({ chave: chaveApp, id: 'app-' + loja + '-' + apps.length, loja, lojaNome: NOME_LOJA[loja] || loja, nome, situacao, em: leitura?.em || null,
+        etapa: situacao ? 'lido_no_app' : 'desconhecida', origem: 'app', origens: ['app'], pedido: null, numero: null, rastreio: null, atrasoDias: 0, prazo: null, alteracoes: [], confirmado: false,
+        evidencia: situacao ? 'leitura do app' + (leitura?.em ? ' em ' + dataCurta(leitura.em, agora) : '') + ': ' + situacao : 'item visto no app, sem situação informada',
+        lacunas: ['sem valor', 'sem itens', 'sem prazo', 'sem leitura atual'] });
     }
   }
   const ordenar = (a, b) => (b.atrasoDias - a.atrasoDias) || String(a.prazo || '9999').localeCompare(String(b.prazo || '9999'));
   entregas.sort(ordenar);
+  // Lista final, uma linha por pedido: pedidos registrados + encomendas avulsas + itens lidos nos apps. Todos os totais saem dela.
+  const lista = [...entregas.slice(0, 100), ...correios, ...apps];
+  const contagem = { total: lista.length, aCaminho: lista.filter((e) => ['separando', 'enviado'].includes(e.etapa)).length,
+    atrasados: lista.filter((e) => e.atrasoDias > 0).length, semStatus: lista.filter((e) => e.etapa === 'desconhecida').length,
+    entregues: lista.filter((e) => e.etapa === 'entregue').length };
   return {
+    lista, contagem,
     entregas: entregas.slice(0, 100), historico: historico.slice(-50),
     atrasados: entregas.filter((e) => e.atrasoDias > 0),
     aCaminho: entregas.filter((e) => ['separando', 'enviado'].includes(e.etapa)),
     esperandoConfirmacao: entregas.filter((e) => e.etapa === 'entregue' && !e.confirmado),
     correios, apps, duplicados,
   };
+}
+
+/** Pedidos lidos nos apps, no formato de unificar({ appPedidos }), a partir da última leitura gravada (estado.compras.appsLeitura). Só lojas com leitura bem-sucedida. */
+function appPedidosDe(estado) {
+  const saida = {};
+  for (const [loja, l] of Object.entries(estado?.compras?.appsLeitura || {})) {
+    if (l && Number.isFinite(l.validaEm) && Array.isArray(l.itens) && l.itens.length) saida[loja] = { itens: l.itens, em: l.validaEm };
+  }
+  return saida;
 }
 
 /**
@@ -216,4 +270,4 @@ function rotuloEntrega(e, agora = Date.now()) {
   return [(e?.nome || 'Compra') + (loja ? (loja === 'Mercado Livre' ? ' no ' : ' na ') + loja : ''), quando && 'pedido em ' + quando].filter(Boolean).join(', ');
 }
 
-module.exports = { rotuloEntrega, dataCurta, etapaDe, alteracoesDe, unificar, eventos, unirCarrinhos, diasDeAtraso, TERMINOU };
+module.exports = { appPedidosDe, rotuloEntrega, dataCurta, etapaDe, alteracoesDe, unificar, eventos, unirCarrinhos, diasDeAtraso, TERMINOU };

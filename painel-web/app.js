@@ -1553,7 +1553,7 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
       aoDar: () => { rascunhos.set('precos-busca', e.nome); rascunhos.delete('precos-filtro'); rascunhos.set('precos-pagina', '1'); } });
   const secundarias = el('div', { class: 'botoes' },
     !falta ? verPrecos : null,
-    naLista?.link ? linkExterno(naLista.link, naLista.linkTipo === 'busca' ? 'Ver busca na loja' : 'Ver anúncio', 'bt') : null);
+    naLista?.link ? linkExterno(naLista.link, ['anuncio', 'produto'].includes(naLista.linkTipo) ? 'Ver anúncio' : 'Ver busca na loja', 'bt') : null);
   const emPacotes = temPacote && String(unPacote).toLowerCase() !== 'un';
   const unidadeContagem = emPacotes ? 'pacote(s) de ' + embalagem : 'unidade(s) do estoque';
   // Marcado em falta (acabou, acabando ou pouco) sem número é "sem contagem", diferente de zero contado. A contagem vem do backend.
@@ -1701,63 +1701,55 @@ function painelBemEstar(d) {
         el('p',{class:'suave'},mostra(b.refeicoes)+' refeições registradas'))),
     el('p',{class:'suave'},'Mostra somente os registros feitos pelo assistente; não é uma medição completa da ingestão do dia. Registre refeições e água no WhatsApp.'));
 }
-/** Entregas e encomendas numa visão só, pelo identificador (pedido, número ou rastreio), sem juntar só por loja/data. */
+/** Entregas e encomendas: a lista pronta do backend (uma linha por pedido, sem reagregar), com origem e evidência de cada situação. */
 function entregasDaCasa(d, id = '') {
-  const x = d.dia || {}, u = x.entregas || {};
-  const reg = (u.entregas || []).map((e) => ({ ...e, origem: 'pedido' }));
-  const correios = (u.correios || []).map((e) => ({ ...e, origem: 'correios' }));
-  const avulsas = (d.encomendas || []).map((e) => ({ id: 'encomenda-' + e.id, loja: 'correios', lojaNome: 'Correios', numero: e.cod,
-    rastreio: e.cod, nome: e.nome || '', etapa: 'enviado', origem: 'correios', desde: e.desde || null, alteracoes: [] }));
-  const apps = (u.apps || []).map((e, i) => ({ ...e, id: 'app-' + i, origem: 'apps', etapa: e.situacao || 'sem informação', alteracoes: [] }));
-  const vistos = new Set(), todas = [];
-  for (const e of [...reg, ...correios, ...avulsas, ...apps]) {
-    const chave = e.rastreio ? 'rastreio:' + String(e.rastreio).toUpperCase()
-      : e.numero ? 'numero:' + (e.loja || '') + ':' + String(e.numero).toUpperCase()
-      : 'id:' + (e.id ?? todas.length);
-    if (vistos.has(chave)) continue;
-    vistos.add(chave); todas.push(e);
-  }
+  const u = d.dia?.entregas || {};
+  const todas = u.lista || [];
   const filtradas = id ? todas.filter((e) => String(e.id) === String(id) || String(e.pedido) === String(id) || String(e.numero) === String(id)) : todas;
-  const origem = { pedido: 'Pedido registrado', correios: 'Encomenda avulsa', apps: 'Leitura dos apps' };
+  const ORIGEM_ENTREGA = { gmail: 'Confirmação por e-mail', comprovante: 'Comprovante informado', manual: 'Anotado por você', correios: 'Código dos Correios', app: 'Leitura do app' };
   const ETAPA_ENTREGA = { desconhecida: ['Situação desconhecida', 'neutro'], pago: ['Pagamento confirmado', 'info'],
     separando: ['Em separação', 'info'], enviado: ['Enviado', 'info'], entregue: ['Entregue', 'bom'], devolucao: ['Em devolução', 'atencao'],
     reembolsado: ['Reembolsado', 'bom'], cancelado: ['Cancelado', 'neutro'], aguardando_pagamento: ['Aguardando pagamento', 'atencao'] };
   const PAGAMENTO_ENTREGA = { aprovado: 'confirmado', recusado: 'recusado', pendente: 'indefinido', reembolsado: 'reembolsado' };
   const cartao = (e) => {
-    const [status, tomEtapa] = ETAPA_ENTREGA[e.etapa] || [String(e.etapa || 'sem informação').replace(/_/g, ' '), 'neutro'];
+    const [status, tomEtapa] = e.etapa === 'lido_no_app' ? [e.situacao || 'Lido no app', 'info']
+      : ETAPA_ENTREGA[e.etapa] || [String(e.etapa || 'sem informação').replace(/_/g, ' '), 'neutro'];
     const tom = e.atrasoDias > 0 ? 'atencao' : tomEtapa;
     const quando = e.pedidoEm ? 'pedido em ' + diaMesDe(e.pedidoEm) : e.em ? 'lido em ' + quandoLeitura(e.em) : e.desde ? 'desde ' + diaMes(e.desde) : null;
-    const itens = [origem[e.origem] || 'Entrega', e.numero ? 'nº ' + e.numero : null, e.rastreio ? 'rastreio ' + e.rastreio : null, quando].filter(Boolean).join(' · ');
+    const origens = (e.origens?.length ? e.origens : [e.origem]).map((o) => ORIGEM_ENTREGA[o]).filter(Boolean).join(' + ');
+    const itens = [e.numero ? 'nº ' + e.numero : null, e.rastreio ? 'rastreio ' + e.rastreio : null, quando].filter(Boolean).join(' · ');
     const prazos = [e.prazo ? 'previsão ' + diaMes(e.prazo) : 'prazo não informado', e.atrasoDias > 0 ? e.atrasoDias + (e.atrasoDias === 1 ? ' dia de atraso' : ' dias de atraso') : null,
       e.pagamento ? 'pagamento ' + (PAGAMENTO_ENTREGA[e.pagamento] || e.pagamento) : 'pagamento indefinido',
       e.leituraAtual ? 'última leitura da loja ' + quandoLeitura(e.leitura) : 'sem leitura atual da loja',
-      e.situacao && !e.etapa ? 'situação ' + e.situacao : null].filter(Boolean).join(' · ');
+      e.ultimaLeitura ? 'último estado lido em ' + diaMesDe(e.ultimaLeitura.em) : null].filter(Boolean).join(' · ');
     const abrir = e.pedido ? el('a', { href: '#casa/carrinho/' + e.pedido, class: 'bt', onclick: () => rascunhos.set('voltar-pedido', 'casa/encomendas') }, 'Abrir pedido') : null;
+    const mudancas = (e.alteracoes || []).map((m) => (m.em ? quandoLeitura(m.em) + ': ' : '') + (m.mudancas || []).join(', ')).filter(Boolean);
     return el('article', { class: 'item', 'data-entrega': e.id || e.numero || e.rastreio || '', 'data-etapa': e.etapa || '' },
       el('div', { class: 'linha' }, el('strong', { class: 'nome' }, [e.lojaNome || nomeLoja(e.loja), e.nome || 'Compra'].filter(Boolean).join(' · ')), etiqueta(status, tom)),
-      el('p', { class: 'suave' }, itens),
-      el('p', { class: 'suave' }, prazos),
+      el('p', { class: 'suave' }, 'Origem: ' + origens + (e.evidencia ? ' · ' + e.evidencia : '')),
+      dobra('entrega-' + (e.id || e.numero || e.rastreio), 'Detalhes',
+        el('p', { class: 'suave' }, itens || 'Sem número nem rastreio informado'),
+        el('p', { class: 'suave' }, prazos),
+        (e.lacunas || []).length ? el('p', { class: 'suave' }, 'Falta: ' + e.lacunas.join(', ')) : null,
+        mudancas.length ? el('p', { class: 'suave' }, 'Mudanças: ' + mudancas.join(' · ')) : null),
       el('div', { class: 'botoes' }, abrir,
         e.rastreio ? linkExterno('https://rastreamento.correios.com.br/app/index.php?objetos=' + encodeURIComponent(e.rastreio), 'Rastrear nos Correios', 'bt') : null));
   };
   return secao('encomendas', 'Encomendas e entregas',
-    el('p', { class: 'suave' }, 'Pedidos e encomendas numa lista só, pelo identificador ou rastreio. Sem item ou valor informado, a tela diz isso; não inventa etapa.'),
+    el('p', { class: 'suave' }, 'Cada pedido aparece uma vez, com a origem e o que comprova a situação. Sem leitura da loja ou dos Correios, a situação fica desconhecida; a tela não presume envio nem entrega.'),
     id ? atalho('casa/encomendas', 'Todas as encomendas') : null,
     filtradas.length ? lista(filtradas.map(cartao)) : el('p', { class: 'estado-vazio' }, id ? 'Esta encomenda saiu da lista.' : 'Nenhuma encomenda em acompanhamento.'));
 }
 
-/** Resumo compacto de entregas na tela principal de Compras (os pedidos ficam em Revisão e pedidos). */
+/** Resumo compacto de entregas na tela principal de Compras (os pedidos ficam em Revisão e pedidos). Mesma contagem do cabeçalho. */
 function resumoEntregas(d) {
-  const u = d.dia?.entregas || {};
-  const caminho = (u.aCaminho || []).length, atrasados = (u.atrasados || []).length;
-  const avulsas = (u.correios || []).length + (u.apps || []).length;
-  const semInfo = (u.entregas || []).filter((e) => e.etapa === 'desconhecida').length;
-  if (!caminho && !atrasados && !avulsas && !semInfo) return null;
+  const c = d.dia?.entregas?.contagem || {};
+  const caminho = c.aCaminho || 0, atrasados = c.atrasados || 0, semInfo = c.semStatus || 0;
+  if (!caminho && !atrasados && !semInfo) return null;
   return el('div', { class: 'casa-lista-acoes' },
     el('p', { class: 'suave' }, [caminho ? quantidade(caminho, 'pedido em separação ou enviado', 'pedidos em separação ou enviados') : null,
       atrasados ? quantidade(atrasados, 'atrasado', 'atrasados') : null,
-      semInfo ? quantidade(semInfo, 'pedido registrado sem informação de trânsito', 'pedidos registrados sem informação de trânsito') : null,
-      avulsas ? quantidade(avulsas, 'encomenda avulsa', 'encomendas avulsas') : null].filter(Boolean).join(' · ')),
+      semInfo ? quantidade(semInfo, 'pedido sem informação de trânsito', 'pedidos sem informação de trânsito') : null].filter(Boolean).join(' · ')),
     atalho('casa/encomendas', 'Ver entregas e encomendas', 'bt'));
 }
 
@@ -1781,7 +1773,7 @@ function abaCasa(d, parte, id) {
   const DESCRICAO_CASA = 'O que falta, onde compensa e o que já foi comprado.';
   const faltamCasa = cc ? cc.emFalta.total : '—';
   const precosAtuaisCasa = cc ? cc.precos.confirmados : '—';
-  const semInfoCasa = (x.entregas?.entregas || []).filter((e) => e.etapa === 'desconhecida').length;
+  const semInfoCasa = x.entregas?.contagem?.semStatus || 0;
   const resumoCasa = [faltamCasa + (faltamCasa === 1 ? ' item em falta' : ' itens em falta'),
     precosAtuaisCasa + (precosAtuaisCasa === 1 ? ' preço confirmado' : ' preços confirmados'),
     semInfoCasa ? semInfoCasa + (semInfoCasa === 1 ? ' pedido sem status' : ' pedidos sem status') : null].filter(Boolean).join(' · ');
@@ -2160,7 +2152,7 @@ function cartaoPrecoDaLista(i) {
     : i.estadoCotacao === 'anterior' ? (i.tom && i.tom !== 'juntando' && /^Preço anterior/.test(String(i.situacao || '')) ? i.situacao : 'Preço anterior')
     : i.preco != null ? (i.tom && i.tom !== 'juntando' ? i.situacao : (i.situacao || 'Preço encontrado')) : i.situacao;
   const chave = 'preco-lista-' + chaveProduto(i.nome).replace(/\s+/g, '-');
-  const link = i.link ? linkExterno(i.link, i.linkTipo === 'busca' ? 'Ver busca na loja' : 'Ver anúncio', 'bt' + (i.preco != null ? ' on' : '')) : null;
+  const link = i.link ? linkExterno(i.link, ['anuncio', 'produto'].includes(i.linkTipo) ? 'Ver anúncio' : 'Ver busca na loja', 'bt' + (i.preco != null ? ' on' : '')) : null;
   const frete = i.frete === 0 ? 'frete grátis' : Number.isFinite(i.frete) ? 'frete ' + reais(i.frete) + ' informado à parte' : 'frete não informado';
   const outras = (i.alternativas || []).filter((a) => a.loja !== i.loja && i.preco != null);
   const cabeca = el('div', { class: 'cabeca-preco' }, etiqueta(selo, tom), el('h3', { class: 'nome' }, maiuscula(i.nome)), i.acompanhamento ? etiqueta('Acompanhamento adicional', 'neutro') : etiqueta('Da lista de compras', 'info'));
@@ -2512,7 +2504,9 @@ async function consultarP3(tipo,loja,pedido,cep=null){
 function painelPosCompraP3(c){
   const r=leituraPosCompraP3?.token===csrf?leituraPosCompraP3:null;
   const registros=(c.pedidos||[]).flatMap((p)=>(p.registros||[]).map((x)=>({...x,pedido:p.id})));
-  const semInfo=registros.filter((x)=>x.situacao==='anotado'&&!x.leituraLoja);
+  // mesma contagem do cabeçalho e do resumo (entregas.contagem.semStatus); sem ela (tela isolada), o cálculo local
+  const doBackend=typeof D!=='undefined'?D?.dia?.entregas?.contagem?.semStatus:undefined;
+  const semInfo={length:Number.isFinite(doBackend)?doBackend:registros.filter((x)=>x.situacao==='anotado'&&!x.leituraLoja).length};
   const semPrazo = registros.filter((x) => !x.entregaPrevista).length;
   const resumoPedidos=registros.length
     ? el('div',{class:'casa-lista-acoes'},el('p',{class:'suave'},[quantidade(registros.length,'pedido registrado','pedidos registrados'),
@@ -3026,7 +3020,7 @@ function resultadoPesquisaApps(r, loja = new Map()) {
         el('div', { class: 'preco-topo' }, el('strong', { class: 'preco-principal' }, reais(o.preco)),
           o.unitario ? el('span', { class: 'preco-referencia' }, reais(o.unitario.valor) + ' por ' + o.unitario.rotulo) : null),
         el('p', { class: 'suave' }, (loja.get(o.loja) || nomeLoja(o.loja)) + ' · ' + (o.produto || it.termo) + ' · ' + (o.frete === 0 ? 'frete grátis' : Number.isFinite(o.frete) ? 'frete ' + reais(o.frete) : 'frete não informado') + (o.kit ? ' · é kit' : '')),
-        el('div', { class: 'botoes' }, o.link ? linkExterno(o.link, o.linkTipo === 'busca' ? 'Ver busca na loja' : 'Ver anúncio', 'bt') : null)))
+        el('div', { class: 'botoes' }, o.link ? linkExterno(o.link, ['anuncio', 'produto'].includes(o.linkTipo) ? 'Ver anúncio' : 'Ver busca na loja', 'bt') : null)))
         : it.melhor ? el('article', { class: 'item' }, el('div', { class: 'linha' }, el('strong', { class: 'nome' }, it.melhor.produto), el('strong', {}, reais(it.melhor.preco))))
         : el('p', { class: 'suave' }, it.semOfertaAdequada ? 'Sem anúncio compatível com a marca, o tipo e a medida do pedido.' : (it.texto || 'Sem oferta nos apps.'))),
       (it.lojasResultado || []).length ? el('p', { class: 'suave' }, it.lojasResultado.map((l) => nomeLoja(l.loja) + ': ' + (l.estado === 'ok' ? 'preço compatível' : l.estado === 'sem_resultado' ? (l.motivo || 'sem resultado') : 'falha (' + (l.motivo || 'sem resposta') + ')')).join(' · ')) : null,

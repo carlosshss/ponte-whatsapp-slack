@@ -87,7 +87,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
     return {
       contagens, estoqueInfo,
       categorias: CATEGORIAS, aExplicar: aExplicar(),
-      entregas: require('./compras-entregas').unificar({ pedidos: estado.compras?.pedidos || [], encomendas: estado.extras?.encomendas || [], agora: Date.now() }),
+      entregas: require('./compras-entregas').unificar({ pedidos: estado.compras?.pedidos || [], encomendas: estado.extras?.encomendas || [], appPedidos: require('./compras-entregas').appPedidosDe(estado), agora: Date.now() }),
       previsao: require('./consumo-previsao').prever(extras ? extras.listaEstoque() : [], { agora: Date.now(), aCaminhoPorNome: new Map(aCaminho().map((i) => [chaveProduto(i.nome), i])) }),
       equipamentos: equipamentos ? equipamentos.listar() : [], vencimentosCasa: equipamentos ? equipamentos.vencimentos() : null,
       energia: contas && contas.historicoEnergia ? contas.historicoEnergia() : [],
@@ -253,7 +253,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       o.push({ icone: '🏷️', titulo: `${p.tipo === 'alvo' ? 'Atingiu o preço-alvo' : 'Mais barato'}: ${p.nome}`, texto: p.texto, acoes: [p.link ? { rotulo: 'Abrir oferta', link: p.link } : { rotulo: 'Ver preços', aba: 'casa/precos' }] });
     }
     const { rotuloEntrega } = require('./compras-entregas');
-    const unificadas = require('./compras-entregas').unificar({ pedidos: estado.compras?.pedidos || [], encomendas: estado.extras?.encomendas || [], agora: Date.now() });
+    const unificadas = require('./compras-entregas').unificar({ pedidos: estado.compras?.pedidos || [], encomendas: estado.extras?.encomendas || [], appPedidos: require('./compras-entregas').appPedidosDe(estado), agora: Date.now() });
     for (const e of unificadas.entregas) {
       if (e.etapa === 'entregue' && !e.confirmado && e.leituraAtual) {
         o.push({ icone: '📦', titulo: 'A loja informou a entrega · ' + rotuloEntrega(e),

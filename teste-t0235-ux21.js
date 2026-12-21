@@ -47,7 +47,8 @@ test('UX21: importar duas vezes não duplica e item a caminho fica fora', () => 
   const estoque = [{ nome: 'cafe', estado: 'acabou', qtd: 0, minimo: 1 }, { nome: 'arroz', estado: 'acabou', qtd: 0, minimo: 1 }];
   const estado = { extras: { estoque: {} }, compras: { seq: 0, revisao: 0, itens: [], pedidos: [
     { id: 'p1', itens: [{ id: 1, nome: 'cafe', qtd: 2, oferta: { loja: 'amazon', referencia: 'cafe', preco: 1000, url: 'https://www.amazon.com.br/dp/B012345678' } }],
-      registros: [{ id: 'r1', loja: 'amazon', numero: 'AMZ1', situacao: 'anotado', em: Date.now() }] },
+      // Decisão do dono 21/12/2026: pedido sem leitura não é "a caminho"; fixture com leitura de envio (antes: anotado sem leitura)
+      registros: [{ id: 'r1', loja: 'amazon', numero: 'AMZ1', situacao: 'anotado', em: Date.now(), leituraLoja: { situacao: 'confirmed', envio: 'shipped', pagamentos: ['approved'], em: Date.now() - 60000 } }] },
   ] } };
   const compras = montar(estado, estoque);
   const r1 = compras.acao({ acao: 'importar', revisao: 0 });

@@ -161,7 +161,7 @@ const rotuloPedido = (s) => ({
 
 function criarCompras({ base = null, estado, salvarEstado, mercado, extras, contas, google = null, sessaoLoja = () => null, agora = Date.now, navegador = undefined, enquete = null, atrasoEnquete = 6000, intervaloEnquete = 1500, avisar = null, appsCelular = null, siteDasLojas = false, procurarNosApps = null }) {
   // Fonte extra de preços: os APPS do celular (Shopee/ML) pelo ADB — usada quando o navegador é bloqueado.
-  const appsCompras = appsCelular ? require('./compras-apps').criarAppsCompras({ apps: appsCelular }) : null;
+  const appsCompras = appsCelular ? require('./compras-apps').criarAppsCompras({ apps: appsCelular, agora, aoLerEntregas: (leituras, t) => gravarLeituraApps(leituras, t) }) : null;
   const catalogo = base ? require('./compras-mercado-livre').criarCatalogoMercadoLivre({ base, agora }) : null;
   const comparacoes = new Map();
   // Pedido do dono (17/12/2026): tudo pelos apps do celular, sem site e sem carrinho das lojas.
@@ -174,6 +174,26 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
   const pesquisaLojas = require('./compras-pesquisa').criarPesquisaLojas({ navegador: nav, agora });
   function dados() {
     return estado.compras || { seq: 0, revisao: 0, itens: [] };
+  }
+
+  /**
+   * f04/UX58: última leitura dos pedidos nos apps, em estado.compras.appsLeitura[loja] = { itens, validaEm, tentativaEm, motivo }
+   * (mesmo formato de procedencia.leituraDeFonte). Falha só muda tentativaEm e motivo: itens e validaEm do último sucesso ficam.
+   */
+  function gravarLeituraApps(leituras, t) {
+    if (!Array.isArray(leituras) || !leituras.length) return;
+    const c = estado.compras || (estado.compras = { seq: 0, revisao: 0, itens: [] });
+    const atual = c.appsLeitura || {};
+    const proxima = { ...atual };
+    for (const l of leituras) {
+      if (!l || !l.loja) continue;
+      const antes = atual[l.loja] || {};
+      proxima[l.loja] = l.motivo
+        ? { itens: antes.itens || [], validaEm: antes.validaEm || null, tentativaEm: t, motivo: String(l.motivo).slice(0, 120) }
+        : { itens: (l.itens || []).slice(0, 10).map((i) => ({ nome: String(i.nome || '').slice(0, 120), situacao: String(i.situacao || '').slice(0, 80) })), validaEm: t, tentativaEm: t, motivo: null };
+    }
+    c.appsLeitura = proxima;
+    salvarEstado();
   }
 
   function salvar(proximo, reposicao = []) {
@@ -267,7 +287,9 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
       if (r.situacao !== 'anotado') continue;
       if (p.registros.filter((x) => x.loja === r.loja).length !== 1) continue; // mesmo criterio de itensParaEstoque
       const e = entregasUnificadas.etapaDe(r, agora());
-      if (!['pago', 'separando', 'enviado', 'desconhecida'].includes(e.etapa)) continue;
+      // Só evidência cobre estoque: separando/enviado (leitura atual) e pago com prazo informado. Sem leitura ('desconhecida') ou pago sem prazo, não.
+      const prazoValido = /^\d{4}-\d{2}-\d{2}$/.test(r.entregaPrevista || '');
+      if (!(['separando', 'enviado'].includes(e.etapa) || (e.etapa === 'pago' && prazoValido))) continue;
       for (const i of p.itens || []) {
         if (i.oferta?.loja !== r.loja || i.oferta.similar || normalizar(i.nome) !== normalizar(i.oferta.referencia)) continue;
         const iguais = estoque.filter((x) => normalizar(x.nome) === normalizar(i.nome));
