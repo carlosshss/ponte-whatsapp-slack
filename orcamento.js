@@ -54,6 +54,9 @@ function chaveEstab(texto) {
     .split(/[^a-z0-9]+/).filter((p) => p && !/\d/.test(p)).join(' ').slice(0, 80);
 }
 const chaveDoGasto = (g) => chaveEstab(g?.estab || g?.desc);
+/** O dono já decidiu este gasto à mão ("categoria N x", "explico N x", categoria no painel): a regra por estabelecimento nunca o alcança.
+ *  Mesma marca de reprocessar-banco.js (`decidido`): confirmado, manual ou vínculo manual. */
+const decididoPeloDono = (g) => !!(g && (g.confirmado === true || g.manual === true || (g.vinculo && g.vinculo.tipo === 'manual')));
 /** Política explícita de escopo doméstico: área casa, NF vencida com vínculo ou categoria doméstica aprovada.
  *  Só o que ficaria sem escopo consulta `regras` (resposta do dono por estabelecimento); o resto nunca é sobrescrito. */
 function escopoDoGasto(g, regras = null) {
@@ -65,7 +68,7 @@ function escopoDoGasto(g, regras = null) {
   const prova = area === 'casa' || (nota && (!!g?.documento || !!g?.vinculo || g?.origem === 'nota' || !!g?.loja)) || g?.domestica === true;
   if (c.cat) return { elegivel: true, cat: c.cat, escopo: prova ? 'domestico_comprovado' : 'categoria_domestica' };
   if (prova) return { elegivel: true, cat: 'outros', escopo: 'domestico_comprovado' };
-  const chave = regras ? chaveDoGasto(g) : '';
+  const chave = regras && !decididoPeloDono(g) ? chaveDoGasto(g) : '';
   const regra = chave && Object.prototype.hasOwnProperty.call(regras, chave) ? regras[chave] : null;
   if (regra && regra.casa === true) return { elegivel: true, cat: 'outros', escopo: 'regra_dono', regra: 'dono' };
   if (regra && regra.casa === false) return { elegivel: false, motivo: 'fora_escopo', regra: 'dono' };
@@ -84,6 +87,20 @@ function classificarEstab(X, chave, casa, agora = Date.now()) {
   return { ok: true, chave: k, casa };
 }
 
+/** Regras do dono, para conferência e "Desfazer": por chave, os nomes originais distintos que ela junta (em todos os meses). */
+function regrasDoDono(X) {
+  const regras = X.escopoCasa || {}, nomes = new Map();
+  for (const g of X.gastos || []) {
+    if (!g || typeof g !== 'object' || escopoDoGasto(g, regras).regra !== 'dono') continue;
+    const k = chaveDoGasto(g), n = String(g.estab || g.desc || '').trim().slice(0, 60);
+    if (!nomes.has(k)) nomes.set(k, new Set());
+    if (n) nomes.get(k).add(n);
+  }
+  return Object.entries(regras).filter(([, r]) => r && (r.casa === true || r.casa === false))
+    .map(([chave, r]) => ({ chave, casa: r.casa, em: r.em || null, nomes: [...(nomes.get(chave) || [])].sort((a, b) => a.localeCompare(b, 'pt-BR')).slice(0, 20) }))
+    .sort((a, b) => a.chave.localeCompare(b.chave));
+}
+
 // WhatsApp: uma pergunta com botões por vez (e uma por estabelecimento a cada 24 h), como a embalagem do item.
 const ROT_SIM = 'É da casa', ROT_NAO = 'Não é';
 const textoEscopo = (estab, rotulo) => `${String(estab).slice(0, 40)}: ${rotulo}`;
@@ -91,7 +108,7 @@ function aClassificarRecentes(estado, agora) {
   const hoje = require('./hora-sp'), dia = hoje.dia(agora), mes = dia.slice(0, 7);
   const ant = hoje.somarMeses(mes, -1);
   const vistos = new Map();
-  for (const m of [mes, ant]) for (const i of doPainelMes(estado, m, agora).aClassificar.itens) if (i.chave && !vistos.has(i.chave)) vistos.set(i.chave, i);
+  for (const m of [mes, ant]) for (const i of doPainelMes(estado, m, agora).aClassificar.itens) if (i.chave && !i.marcadoPorVoce && !vistos.has(i.chave)) vistos.set(i.chave, i);
   return [...vistos.values()];
 }
 /** Pergunta (com botões) sobre um estabelecimento ainda sem regra. Devolve a chave perguntada ou null. */
@@ -257,7 +274,7 @@ function doPainelMes(estado, mes, agora = Date.now()) {
   const X = estado.extras || {}, comprometidos = [], pagosDoPedido = [], pedidosSemEtapa = [], pendentes = [], gastos = [];
   const fontes = new Map(require('./compras-financeiro').fontesFinanceiras(estado).map((f) => [f.id, f]));
   let semValor = 0, semData = 0, aConferir = 0;
-  const foraPorRegra = { quantidade: 0, total: 0 };
+  const foraPorRegra = { quantidade: 0, total: 0 }, classificadosPorRegra = [];
   const excluidosPorMotivo = {};
   const addMotivo = (m) => { excluidosPorMotivo[m] = (excluidosPorMotivo[m] || 0) + 1; };
   for (const g of X.gastos || []) {
@@ -269,12 +286,13 @@ function doPainelMes(estado, mes, agora = Date.now()) {
     if (!valorOk) { semValor++; addMotivo('sem_valor'); continue; }
     const valor = Number(g.valor);
     const esc = escopoDoGasto(g, X.escopoCasa);
+    if (esc.regra === 'dono') classificadosPorRegra.push({ id: g.id ?? null, dia, valor: moeda(valor), estab: g.estab || g.desc || '', chave: chaveDoGasto(g), casa: esc.elegivel });
     if (!esc.elegivel) {
       addMotivo(esc.motivo);
       if (esc.regra === 'dono') { foraPorRegra.quantidade++; foraPorRegra.total = moeda(foraPorRegra.total + valor); }
       if (esc.motivo === 'sem_escopo_domestico') {
         pendentes.push({ id: g.id ?? null, dia, valor: moeda(valor), cat: g.cat || 'outros', estab: g.estab || g.desc || '', chave: chaveDoGasto(g),
-          fonte: g.nota ? 'nota' : g.banco ? 'banco' : 'manual', escopo: 'a_classificar', motivo: esc.motivo });
+          fonte: g.nota ? 'nota' : g.banco ? 'banco' : 'manual', escopo: 'a_classificar', motivo: esc.motivo, marcadoPorVoce: decididoPeloDono(g) });
       } else if (esc.motivo !== 'outra_area') {
         // fora do escopo: fica contabilizado como exclusão, nunca no total Casa
       }
@@ -336,7 +354,7 @@ function doPainelMes(estado, mes, agora = Date.now()) {
   const semDados = !resumoMes.linhas.length && !resumoMes.lancamentos.length && !quantidadePendente && !semValor && !pedidosSemEtapa.length && !motivosDoMes;
   return { ...resumoMes, semDados, semValor, semData, aConferir: aConferir + ambiguos, ambiguos: resumoMes.ambiguos || [],
     excluidosSemDataOuValor: semValor + semData, excluidosPorMotivo, detalheOutros, porFonte,
-    foraPorRegra,
+    foraPorRegra, classificadosPorRegra: classificadosPorRegra.sort((a, b) => a.dia.localeCompare(b.dia)), regrasDoDono: regrasDoDono(X),
     aClassificar: { quantidade: quantidadePendente, total: totalPendente, itens: pendentes.sort((a, b) => a.dia.localeCompare(b.dia)) },
     pedidosSemEtapa, parcial: !!(semValor || semData || aConferir || ambiguos || resumoMes.divergencias.length || quantidadePendente) };
 }

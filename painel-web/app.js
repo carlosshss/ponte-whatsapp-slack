@@ -1295,6 +1295,7 @@ function orcamentoDaCasa(d) {
   const outDet = o?.detalheOutros || [];
   const outSoma = outDet.reduce((soma, g) => soma + Number(g.valor || 0), 0);
   const pendentesCl = o?.aClassificar || { quantidade: 0, total: 0, itens: [] };
+  const porRegra = o?.classificadosPorRegra || [], regras = o?.regrasDoDono || [];
   const fontesTxt = Object.entries(o?.porFonte || {}).filter(([, v]) => v.n).map(([k, v]) => ({ manual: 'anotado à mão', banco: 'banco', nota: 'nota fiscal', pedido: 'pedido' }[k] || k) + ': ' + v.n + ' (' + reais(v.total) + ')').join(' · ');
   const semConhecido = conhecido === 0 && (o?.semValor || o?.excluidosSemDataOuValor);
   const comMes = (a) => { a.addEventListener('click', () => { rascunhos.set('gastos-mes', selecionado); rascunhos.delete('gastos-pagina'); }); return a; }; // a lista de gastos filtra pelo mês consultado
@@ -1326,11 +1327,22 @@ function orcamentoDaCasa(d) {
       lista((pendentesCl.itens || []).slice(0, 80).map((g) => el('article', { class: 'item' },
         el('div', { class: 'linha' }, el('strong', {}, g.estab || 'Sem estabelecimento'), el('span', { class: 'valor' }, reais(g.valor))),
         el('p', { class: 'suave' }, [diaMes(g.dia), g.fonte, 'categoria bancária: ' + (g.cat || 'outros'), 'classificação doméstica: pendente'].filter(Boolean).join(' · ')),
-        g.chave ? el('div', { class: 'botoes' }, [
+        g.marcadoPorVoce ? el('p', { class: 'suave' }, 'Você escolheu a categoria deste lançamento à mão; a regra do estabelecimento não o muda.') : null,
+        g.chave && !g.marcadoPorVoce ? el('div', { class: 'botoes' }, [
           botao('É da casa', { acao: 'orcamentoClassificar', id: g.id, chave: g.chave, casa: true }, { rotuloLongo: (g.estab || 'Lançamento') + ' é da casa' }),
           botao('Não é', { acao: 'orcamentoClassificar', id: g.id, chave: g.chave, casa: false }, { rotuloLongo: (g.estab || 'Lançamento') + ' não é da casa' })]) : null,
         g.id != null ? atalho('dinheiro/gastos/' + g.id, 'Abrir lançamento') : null))),
       el('div', { class: 'botoes' }, comMes(atalho('dinheiro/gastos', 'Consultar todos os gastos')))) : null,
+    porRegra.length || regras.length ? dobra('orc-classificados', 'Classificados por você (' + porRegra.length + ')',
+      el('p', { class: 'suave' }, 'Cada regra vale para o estabelecimento todo (nomes que só diferem por números ou parcela viram um só). "Desfazer" tira a regra e todos os lançamentos dele voltam a "a classificar". Gasto que você marcou à mão não entra na regra.'),
+      lista(regras.map((r) => {
+        const doMesR = porRegra.filter((g) => g.chave === r.chave), nomes = r.nomes || [];
+        return el('article', { class: 'item' },
+          el('div', { class: 'linha' }, el('strong', {}, String(r.chave).replace(/^./, (c) => c.toUpperCase())), etiqueta(r.casa ? 'É da casa' : 'Não é da casa', r.casa ? 'ok' : 'neutro')),
+          el('p', { class: 'suave' }, [nomes.length ? quantidade(nomes.length, 'nome', 'nomes') + ': ' + nomes.join(', ') : 'nenhum lançamento ainda',
+            doMesR.length ? 'neste mês: ' + quantidade(doMesR.length, 'lançamento', 'lançamentos') + ' · ' + reais(doMesR.reduce((s2, g) => s2 + Number(g.valor || 0), 0)) : null].filter(Boolean).join(' · ')),
+          el('div', { class: 'botoes' }, [botao('Desfazer', { acao: 'orcamentoClassificar', chave: r.chave, casa: null }, { rotuloLongo: 'Desfazer a classificação de ' + r.chave })]));
+      }))) : null,
     dobra('orc-novo', 'Definir ou atualizar orçamento do mês', form),
     outDet.length ? dobra('orc-outros', 'Lançamentos em Outros (' + outDet.length + ' · ' + reais(outSoma) + ')',
       el('p', { class: 'suave' }, 'Cada linha que compõe Outros, com fonte, loja e data; distingue categoria bancária e classificação doméstica; nenhum lançamento é reclassificado automaticamente.'),

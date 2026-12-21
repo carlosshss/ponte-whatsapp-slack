@@ -211,3 +211,96 @@ test('f05 f) a pergunta do WhatsApp não se repete para um estabelecimento já r
   // opção solta (de outra enquete) não é desta pergunta
   assert.equal(O.tocarClassificar(m.estado, 'Reiniciar agora', Date.now()), null);
 });
+
+// ---------- decisões do dono (21/12/2026): desfazer, gasto marcado à mão fora da regra, nomes juntados ----------
+test('f05 g) Desfazer pelo painel: a regra some, os lançamentos voltam a "a classificar" e o total sobe de novo, centavo a centavo', (t) => {
+  const estado = ESTADO();
+  estado.extras.gastos.push(banco(13, '2026-12-10', 7.35, 'MERCADINHO AZUL 02/03'));
+  const m = montar(t, estado);
+  const antes = painelMes(m.estado);
+  assert.equal(antes.aClassificar.quantidade, 3);
+  assert.equal(cents(antes.aClassificar.total), cents(40.10) + cents(22.35) + cents(7.35));
+  assert.equal(m.painel.acao({ acao: 'orcamentoClassificar', id: 2, casa: true }).ok, true);
+  const meio = painelMes(m.estado);
+  assert.equal(meio.aClassificar.quantidade, 1);
+  assert.equal(cents(meio.aClassificar.total), cents(22.35));
+  assert.deepEqual(meio.classificadosPorRegra.map((g) => g.id).sort(), [13, 2]);
+  assert.ok(meio.classificadosPorRegra.every((g) => g.chave === 'mercadinho azul' && g.casa === true));
+  // Desfazer pela chave (como o botão da dobra faz), sem id
+  const r = m.painel.acao({ acao: 'orcamentoClassificar', chave: 'mercadinho azul', casa: null });
+  assert.equal(r.ok, true, r.texto);
+  assert.deepEqual(m.estado.extras.escopoCasa, {});
+  const depois = painelMes(m.estado);
+  assert.equal(depois.aClassificar.quantidade, 3);
+  assert.equal(cents(depois.aClassificar.total), cents(antes.aClassificar.total));
+  assert.equal(cents(depois.total.realizado), cents(antes.total.realizado));
+  assert.deepEqual(depois.classificadosPorRegra, []);
+  assert.deepEqual(depois.regrasDoDono, []);
+});
+
+test('f05 h) gasto marcado à mão (confirmado) como "outros" não é alcançado pela regra; o não marcado do mesmo estabelecimento é', (t) => {
+  const estado = ESTADO();
+  estado.extras.gastos.push(
+    banco(14, '2026-12-11', 9.9, 'Mercadinho Azul', { confirmado: true }),                       // dono marcou "outros" à mão
+    banco(15, '2026-12-12', 6.6, 'Mercadinho Azul', { manual: true }));                     // anotado e decidido à mão
+  const m = montar(t, estado);
+  assert.equal(O.escopoDoGasto(estado.extras.gastos.find((g) => g.id === 14), { 'mercadinho azul': { casa: true } }).elegivel, false);
+  assert.equal(m.painel.acao({ acao: 'orcamentoClassificar', id: 2, casa: true }).ok, true);
+  const o = painelMes(m.estado);
+  const pend = o.aClassificar.itens.map((i) => i.id).sort((a, b) => a - b);
+  assert.deepEqual(pend, [14, 15, 3].sort((a, b) => a - b), 'os marcados à mão seguem a classificar como antes');
+  assert.deepEqual(o.classificadosPorRegra.map((g) => g.id), [2], 'só o não marcado foi alcançado');
+  assert.equal(cents(o.aClassificar.total), cents(22.35) + cents(9.9) + cents(6.6));
+  const marcado = m.estado.extras.gastos.find((g) => g.id === 14);
+  assert.equal(marcado.cat, 'outros'); assert.equal(marcado.confirmado, true);
+  // com "Não é" a regra também não tira o marcado à mão de "a classificar"
+  m.painel.acao({ acao: 'orcamentoClassificar', id: 2, casa: false });
+  assert.ok(painelMes(m.estado).aClassificar.itens.some((i) => i.id === 14));
+});
+
+test('f05 i) "Mercado X 123" e "Mercado X 456" caem na mesma chave: uma regra só, e o payload lista os 2 nomes', (t) => {
+  const estado = ESTADO();
+  estado.extras.gastos.push(banco(16, '2026-12-13', 30, 'MERCADO X 123'), banco(17, '2026-12-14', 12.5, 'Mercado X 456'));
+  const m = montar(t, estado);
+  assert.equal(O.chaveEstab('Mercado X 123'), O.chaveEstab('MERCADO X 456'));
+  assert.equal(O.chaveEstab('Mercado X 123'), 'mercado x');
+  assert.equal(m.painel.acao({ acao: 'orcamentoClassificar', id: 16, casa: true }).ok, true);
+  assert.deepEqual(Object.keys(m.estado.extras.escopoCasa), ['mercado x']);
+  const o = painelMes(m.estado);
+  assert.equal(o.regrasDoDono.length, 1);
+  const r = o.regrasDoDono[0];
+  assert.equal(r.chave, 'mercado x'); assert.equal(r.casa, true); assert.ok(r.em > 0);
+  assert.deepEqual(r.nomes, ['MERCADO X 123', 'Mercado X 456']);
+  assert.deepEqual(o.classificadosPorRegra.map((g) => g.id).sort((a, b) => a - b), [16, 17]);
+});
+
+test('f05 j) a dobra "Classificados por você" mostra cada regra com os nomes juntados e o botão Desfazer', (t) => {
+  const estado = ESTADO();
+  estado.extras.gastos.push(banco(16, '2026-12-13', 30, 'MERCADO X 123'), banco(17, '2026-12-14', 12.5, 'Mercado X 456'));
+  const m = montar(t, estado);
+  const tela = carregarApp();
+  assert.ok(!texto(tela.orcamentoDaCasa(m.dados())).includes('Classificados por você'), 'sem regra, sem dobra');
+  m.painel.acao({ acao: 'orcamentoClassificar', id: 16, casa: true });
+  m.painel.acao({ acao: 'orcamentoClassificar', id: 3, casa: false });
+  const x = tela.orcamentoDaCasa(m.dados());
+  const tx = texto(x);
+  assert.match(tx, /Classificados por você \(3\)/);
+  assert.match(tx, /2 nomes: MERCADO X 123, Mercado X 456/);
+  assert.match(tx, /1 nome: Padaria Sol 01\/03/);
+  assert.match(tx, /todos os lançamentos dele voltam a "a classificar"/);
+  const desfazer = todos(x, (n) => n.tagName === 'BUTTON' && n.textContent === 'Desfazer');
+  assert.equal(desfazer.length, 2, 'um Desfazer por regra');
+});
+
+test('f05 k) item marcado à mão em "a classificar": sem botões que não fariam nada, com o aviso, e o WhatsApp não pergunta por ele', async (t) => {
+  const estado = { extras: { gastos: [banco(20, '2026-12-15', 18.4, 'Bazar Verde', { confirmado: true })] } };
+  const m = montar(t, estado);
+  const o = painelMes(m.estado);
+  assert.deepEqual(o.aClassificar.itens.map((i) => [i.id, i.marcadoPorVoce]), [[20, true]]);
+  const x = carregarApp().orcamentoDaCasa(m.dados());
+  assert.match(texto(x), /Você escolheu a categoria deste lançamento à mão/);
+  assert.equal(todos(x, (n) => n.tagName === 'BUTTON' && (n.textContent === 'É da casa' || n.textContent === 'Não é')).length, 0);
+  const envios = [];
+  const r = await O.perguntarClassificar({ estado: m.estado, perguntar: async (titulo) => { envios.push(titulo); return true; }, salvarEstado: m.salvarEstado, agora: () => Date.now() });
+  assert.equal(r, null); assert.equal(envios.length, 0);
+});
