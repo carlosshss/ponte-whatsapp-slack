@@ -273,13 +273,24 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     return `📒 Contas de ${p2(hoje.getMonth() + 1)}/${hoje.getFullYear()}${vazio}\nEntradas: ${brl(ent)}${aReceber ? ` (a receber ${brl(aReceber)})` : ''}\nDespesas: ${brl(des)} (a pagar ${brl(aPagar)})\n${kc ? `Cartões até agora: ${brl(kc.totalAVista + kc.totalFechadas)}\nCompras parceladas: ${brl(kc.totalParcelas)}\n` : ''}Saldo previsto do mês: ${brl(ent - des - noK)}\nVeja *a pagar* para os vencimentos.`;
   }
 
+  /**
+   * A janela dos próximos 30 dias, em um lugar só (Hoje, Dinheiro e WhatsApp leem esta lista): despesas em aberto,
+   * fora do cartão, do mês de hoje (vencidas incluídas) até hoje + 30 dias, pelo dia de São Paulo. Meses anteriores
+   * não entram aqui (ficam em "antigas"/atrasadas).
+   */
+  const JANELA_DIAS = 30;
+  function contasDaJanela(hoje = new Date(), dias = JANELA_DIAS) {
+    const HSP = require('./hora-sp'), h = HSP.dia(hoje), mes = h.slice(0, 7), limite = HSP.somarDias(h, dias);
+    return C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && x.data.slice(0, 7) >= mes && x.data <= limite).sort((a, b) => a.data.localeCompare(b.data));
+  }
+
   function aPagar(hoje = new Date()) {
     gerarFixos(hoje);
-    const h = diaISO(hoje);
+    const h = require('./hora-sp').dia(hoje);
     const mes = h.slice(0, 7), antigas = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && x.data.slice(0, 7) < mes).length;
-    const l = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && x.data.slice(0, 7) >= mes && x.data <= diaISO(new Date(hoje.getTime() + 15 * 86400000))).sort((a, b) => a.data.localeCompare(b.data));
+    const l = contasDaJanela(hoje);
     const nota = antigas ? `\n(${antigas} de meses anteriores ficaram sem marcar como pagas; não entram na conta.)` : '';
-    if (!l.length) return '✅ Nenhuma conta em aberto nos próximos 15 dias.' + nota + textoCartoes();
+    if (!l.length) return `✅ Nenhuma conta em aberto nos próximos ${JANELA_DIAS} dias.` + nota + textoCartoes();
     const atrasadas = l.filter((x) => x.data < h);
     return '💸 A pagar\n' + l.slice(0, 15).map((x) => `${linha(x)}${x.data < h ? ' ⚠️ atrasada' : x.data === h ? ' ← hoje' : ''}`).join('\n')
       + `\nTotal: ${brl(l.reduce((s, x) => s + x.valor, 0))}${atrasadas.length ? ` (${atrasadas.length} atrasada${atrasadas.length > 1 ? 's' : ''})` : ''}\nQuando pagar: *paguei N*.${nota}` + textoCartoes();
@@ -843,8 +854,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const h = `${hj.ano}-${p2(hj.mes)}-${p2(hj.dia)}`, mes = h.slice(0, 7), ant = HSP.somarMeses(mes, -1), l = doMes(mes);
     const curto = (x) => ({ ...(x.vencPadrao && !x.vencDaFatura && !x.daFatura && !x.vencInformado ? { vencPadrao: true } : {}), ...(x.pago && x.pagoEm ? { pagaEm: x.pagoEm } : {}), n: x.n, nome: x.nome, valor: x.valor, data: x.data, fixo: !!x.fixo, doBanco: !!x.conciliado, previsto: x.previsto || null, origem: origemDe(x), recorrencia: regraDe(x), pago: !!x.pago, ...(x.valorBanco != null ? { valorBanco: x.valorBanco } : {}) }), ord = (a, b) => a.data.localeCompare(b.data);
     const soma = (t) => Math.round(l.filter((x) => x.tipo === t).reduce((s, x) => s + x.valor, 0) * 100) / 100;
-    const limite15 = HSP.somarDias(h, 15);
-    const prox = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && x.data.slice(0, 7) > mes && x.data <= limite15);
+    const prox = contasDaJanela(hoje).filter((x) => x.data.slice(0, 7) > mes); // a mesma janela do WhatsApp
     const fins = Object.values(C.fin || {}), f = fins[0], k = cartoes();
     // com o contrato lido do banco, a casa aparece junto das parceladas, e não nas contas
     const lancCasa = k && f ? l.find(ehPrestacaoCasa) : null, ultF = f && f.pagamentos && (f.pagamentos.find((p) => !p.extra) || f.pagamentos[0]);
@@ -1111,7 +1121,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     return null;
   }
 
-  return { editar, quitarMes, configurarRecorrencia, apagarLancamento, registrarIntegrada, doPainel, contasEmAberto, projecao, textoProjecao, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, historicoEnergia, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
+  return { editar, quitarMes, configurarRecorrencia, apagarLancamento, registrarIntegrada, contasDaJanela, doPainel, contasEmAberto, projecao, textoProjecao, atualizarRenda, rendaDoMes, conciliar, jaConciliada, livre, textoLivre, irNoCartao, textoCartoes, marcar, nova, copiarMes, lerFaturas, historicoEnergia, comando, resumo, aPagar, vencimentos, casar, importar, importarMaisNovo, gerarFixos, atualizarFin, textoFin, tique };
 }
 
 module.exports = { criarContas, lerFaturaCelesc };

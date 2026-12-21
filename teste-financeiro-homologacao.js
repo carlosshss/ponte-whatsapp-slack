@@ -221,7 +221,8 @@ test('FIN04: desligar série preserva pagos; conta coberta em dezembro volta em 
   const c = criarContas({ estado, salvarEstado() {} });
   c.irNoCartao('Academia', true, new Date('2026-12-12T12:00:00Z'));
   const dez = c.doPainel(new Date('2026-12-12T12:00:00Z'));
-  assert.ok(!dez.aPagar.some((x) => x.nome === 'Academia'));
+  assert.ok(!dez.aPagar.some((x) => x.nome === 'Academia' && x.data.startsWith('2026-12')));
+  assert.ok(dez.aPagar.some((x) => x.nome === 'Academia' && x.data === '2027-01-10'), 'a ocorrência de janeiro (dentro dos 30 dias) aparece sem prova de cobertura');
   const jan = c.doPainel(new Date('2027-01-12T12:00:00Z'));
   assert.ok(jan.aPagar.some((x) => x.nome === 'Academia'), 'cobertura de dezembro não esconde janeiro sem prova');
   assert.equal(c.configurarRecorrencia(1, 'encerrada', null, null, new Date('2026-12-12T12:00:00Z')).ok, true);

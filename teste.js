@@ -9415,3 +9415,4 @@ require('./teste-fin-totais');
 require('./teste-fin-cartoes');
 require('./teste-fin-saldo');
 require('./teste-fin-extrato');
+require('./teste-fin-janela');
