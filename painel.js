@@ -26,7 +26,7 @@ function conferirSenha(senha, reg) {
 }
 
 const fluxo = require('./fluxo');
-function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], diagnostico = () => null, aparelho = null, filaPublicacao = null, integracoes = () => [], statusEstado = () => ({ gravavel: true }), memoria = null, cancelarTarefa = null, aspirador = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], remoto = null, totp = process.env.PONTE_PAINEL_TOTP, intervaloBanco = 10 * 60000 }) {
+function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log, opcoes, extras, mercado, financas, melhoriasLista = () => [], aoMelhoria = null, aoReiniciar = null, casa = null, compras = null, agenda = null, tiposAvisos, iaStatus = null, aoMudarIA = null, perguntarIA = null, edicoesChat = null, publicacoesChat = null, agentes = null, entregaAvisos = () => null, moverNotificacao = null, conversas = null, rotinas = () => [], vigiaFontes = () => [], diagnostico = () => null, aparelho = null, filaPublicacao = null, integracoes = () => [], statusEstado = () => ({ gravavel: true }), memoria = null, cancelarTarefa = null, aspirador = null, host = '127.0.0.1', porta = 3998, https = false, hostsPermitidos = [], remoto = null, totp = process.env.PONTE_PAINEL_TOTP, intervaloBanco = 10 * 60000 }) {
   if (remoto && (host !== '127.0.0.1' || [8022,3999].includes(Number(porta)))) throw Error('Painel remoto exige origem 127.0.0.1.');
   const acessoRemoto = remoto ? require('./painel-acesso-remoto').criarAcessoRemoto({config:remoto}) : null;
   const chaveRemota = acessoRemoto ? require('./painel-acesso-remoto').criarChaveRemota(base) : null;
@@ -444,7 +444,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     const servidor = await dadosServidor(), melhorias = melhoriasLista(), dia = casa ? casa.dados({ trs: trsDoBanco() }) : null, doBanco = banco();
     const bateria = aparelho ? await Promise.resolve().then(() => aparelho()).then((x) => x?.bateria || null).catch(() => null) : null;
     return {
-      estadoDisco: statusEstado(), rotinas: rotinas(), integracoes: integracoes(), auditoria: auditoria.listar(),
+      estadoDisco: statusEstado(), rotinas: rotinas(), vigiaFontes: vigiaFontes(), integracoes: integracoes(), auditoria: auditoria.listar(),
       diagnostico: medicao ? { ...medicao, processos: undefined } : null,
       dia, hoje: casa ? casa.hoje({ ...dia, melhorias, conversas: conversasPainel(), bateria, /* sem pergunta sobre quem manda dinheiro: entrada não se explica, conta só o saldo */ estacao: servidor.estacao }) : [],
       resumo: { totalMes, semValorMes, projecaoMes: totalMes===null || semValorMes ? null : brl(totalMes / Math.max(1, hoje.getDate()) * dm), mes: mAtual },
