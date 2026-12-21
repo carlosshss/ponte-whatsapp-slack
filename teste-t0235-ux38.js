@@ -82,7 +82,7 @@ test('UX38: ofertasParaCasa usa a mesma decisão em itens, detalhes, alternativa
 
 test('UX38: texto local e plano não recomendam anúncio de identidade errada', () => {
   const fs = require('node:fs'), path = require('node:path');
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   const comp = app.slice(app.indexOf('function comparacaoOnlineDaOferta'), app.indexOf('function ofertasDaCasa'));
   assert.match(comp, /identidade|identidadeAnuncios|mesmaIdentidade/);
   assert.match(comp, /p\.conflitos|conflitos/);

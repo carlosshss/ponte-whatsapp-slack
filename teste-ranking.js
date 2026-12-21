@@ -173,7 +173,7 @@ test('exibição: oferta local leva o cálculo do servidor e o painel mostra', (
   const agora = Date.now();
   const { ofertas } = ofertasParaCasa({ ofertasMercado: { hist: [{ produto: 'Arroz Tio Fulano 1kg', loja: 'Fort Atacadista', preco: 6.5, quando: agora }] } }, [{ nome: 'Arroz 1kg', estado: 'acabou' }], agora);
   assert.match(ofertas[0].calculoTexto, /pacote R\$ 6,50 \(1 kg\) · R\$ 6,50 por kg · 1 pacote \(quantidade necessária não informada\): R\$ 6,50 · frete a confirmar/);
-  const app = require('node:fs').readFileSync(require('node:path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.match(app, /'Cálculo: ' \+ o\.calculoTexto/);
   assert.match(app, /'Para a necessidade: ' \+ i\.calculoTexto/);
 });

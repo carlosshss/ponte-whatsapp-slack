@@ -6678,7 +6678,7 @@ test('P0 W06: pesquisa direta preserva origem e não aparece na lista do Meu', a
 
 test('P1: frontend do painel mantém sintaxe JS válida', () => {
   const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
-  const codigo = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const codigo = require('./painel-web-fonte').lerAppWeb();
   assert.doesNotThrow(() => new vm.Script(codigo, { filename: 'painel-web/app.js' }));
 });
 
@@ -7553,7 +7553,7 @@ test('P1 M17: busca por referência exata, data brasileira e pesquisa sem tema p
 
 test('P1 M01/M20: caminho do painel não expõe ID opaco como título e traduz as seções', () => {
   const fs=require('node:fs'), path=require('node:path'), vm=require('node:vm');
-  const fonte=fs.readFileSync(path.join(__dirname,'painel-web','app.js'),'utf8');
+  const fonte=require('./painel-web-fonte').lerAppWeb();
   const bloco=fonte.slice(fonte.indexOf('const DESTINOS ='),fonte.indexOf('function destinoAtual()'));
   const caminho=vm.runInNewContext("const ABAS=[['hoje','','Hoje'],['dinheiro','','Dinheiro'],['robo','','Robô']];"+bloco+"; JSON.stringify(caminhoPainel('hoje','documentos','a'.repeat(24)))");
   assert.deepEqual(JSON.parse(caminho).map(i=>i.nome),['Hoje','Documentos','Registro']);
@@ -7564,7 +7564,7 @@ test('P1 M01/M20: caminho do painel não expõe ID opaco como título e traduz a
 
 test('FIN11: o topo do painel diz "Tela atualizada" (hora do navegador) e a leitura real fica em "Leitura por fonte"', () => {
   const fs=require('node:fs'), path=require('node:path');
-  const fonte=fs.readFileSync(path.join(__dirname,'painel-web','app.js'),'utf8');
+  const fonte=require('./painel-web-fonte').lerAppWeb();
   assert.doesNotMatch(fonte,/Última leitura completa/);
   assert.match(fonte,/Tela atualizada/);
   assert.match(fonte,/Leitura por fonte/);
@@ -8745,7 +8745,7 @@ test('contas: detalhe dos compromissos usa os mesmos itens do cálculo, sem dupl
 
 test('painel Hoje: saldo livre em conta exclui reservas, compromissos e projeções', () => {
   const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-  const fonte=fs.readFileSync(path.join(__dirname,'painel-web','app.js'),'utf8');
+  const fonte=require('./painel-web-fonte').lerAppWeb();
   const inicio=fonte.indexOf('function indicadoresHoje(d) {'),fim=fonte.indexOf('function abaHoje(',inicio);
   assert.ok(inicio>=0&&fim>inicio);
   const contexto={numeroDisponivel:v=>typeof v==='number'&&Number.isFinite(v),totalConhecido:()=>null,estoqueEmFalta:()=>false,quantidade:n=>String(n),reais:v=>v.toFixed(2),resumoArea:(destino,titulo,valor,detalhe)=>({destino,titulo,valor,detalhe}),el:(_tag,_attrs,...itens)=>itens};
@@ -8782,7 +8782,7 @@ test('contas: gerir recorrência manual e parcelamento sem apagar histórico nem
   assert.equal(c.registrarIntegrada('internet','Internet',150,'2027-01-11').n,f.n);
 });
 
-test('painel: contas da projeção têm atalho para editar recorrência e valores sem quebra',()=>{const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');const s=fs.readFileSync(path.join(__dirname,'painel-web','app.js'),'utf8');assert.doesNotThrow(()=>new vm.Script(s));assert.match(s,/p\.contas\.map\(\(x\) => linkConta/);assert.match(s,/dinheiro\/contas\/'\+l\.n/);assert.match(s,/Encerrar recorrência/);assert.match(fs.readFileSync(path.join(__dirname,'painel-web','app.css'),'utf8'),/\.conta-link-valor[^}]*white-space:nowrap/);});
+test('painel: contas da projeção têm atalho para editar recorrência e valores sem quebra',()=>{const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');const s=require('./painel-web-fonte').lerAppWeb();assert.doesNotThrow(()=>new vm.Script(s));assert.match(s,/p\.contas\.map\(\(x\) => linkConta/);assert.match(s,/dinheiro\/contas\/'\+l\.n/);assert.match(s,/Encerrar recorrência/);assert.match(fs.readFileSync(path.join(__dirname,'painel-web','app.css'),'utf8'),/\.conta-link-valor[^}]*white-space:nowrap/);});
 
 test('melhorias: alteração acrescentada não perde etapas e é salva antes da IA',async()=>{
   const fs=require('fs'),os=require('os'),path=require('path');
@@ -9049,7 +9049,7 @@ test('painel T-0130: busca mostra conta paga, sinônimo por palavra inteira e ab
   assert.equal(luz.destino, 'dinheiro/extrato/b:t2');
   assert.equal(buscar({ q: 'atacadao', transacoes: [{ id: 'b:t3', fonte: 'banco', descricao: 'Supermercados Bom Preço', data: '2026-12-01', centavos: -100, conta: 'Nubank' }] }).total, 0);
   assert.equal(buscar({ q: 'mercado', transacoes: [{ id: 'b:t4', fonte: 'banco', descricao: 'Brasil Atacadista', data: '2026-12-01', centavos: -100, conta: 'Nubank' }] }).total, 1, 'radical continua casando');
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.match(app, /rascunhos\.set\('extrato-id', r\.lancamento\)/);
   assert.match(app, /for \(const k of \['q', 'de', 'ate', 'fonte', 'indicador', 'ordem', 'id'\]\)/);
   assert.match(fs.readFileSync(path.join(__dirname, 'painel.js'), 'utf8'), /ids: p\.id \? new Set/);
@@ -9069,7 +9069,7 @@ test('painel T-0130: VR recebido não fica "previsto" e conta antiga mostra o di
   assert.equal(nov.find((x) => x.nome === 'Energia').vencUsual, '2026-11-15');
   assert.equal(nov.find((x) => x.nome === 'Cartão Mensal').vencUsual, undefined, 'sem dia conhecido, fica a data anotada');
   assert.equal(estado.contas.lanc.find((x) => x.id === 'n1').data, '2026-11-11', 'o dado guardado não muda');
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.match(app, /recebida: 'marcada como recebida'/);
   assert.match(app, /'vence ' \+ diaMes\(l\.vencUsual\)/);
   assert.doesNotMatch(app, /' \(previsto ' \+ reais/);
@@ -9095,7 +9095,7 @@ test('painel T-0130: preço de outra embalagem fica à parte e produto que junta
   assert.ok(nomes.includes('Molho de tomates'), nomes.join(' | '));
   assert.ok(nomes.some((n) => /^Sabão de lava-louça$/i.test(n)), nomes.join(' | '));
   assert.equal(casa.acao({ acao: 'separarProduto', id: p.id }).ok, false, 'produto único não se separa');
-  const app = require('fs').readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   // >>> UX56 TROCA 1/4 (decisão do dono, 21/12/2026) — início
   // Antes: assert.match(app, /const precosAtuaisCasa = \(x\.precosDaLista \|\| \[\]\)\.filter\(\(i\) => i\.estadoCotacao === 'compativel' && i\.preco != null && !i\.kit\)\.length/);
   // garantia preservada por: teste-casa-contagem.js 'UX56 a2' (contagemCasa conta só compatível com preço e sem kit; o selo lê contagens).
@@ -9113,12 +9113,12 @@ test('painel T-0130: mensagens de teste não contam como avisos reais', () => {
   assert.equal(ehAvisoDeTeste({ texto: 'Resumo do dia: 3 contas a pagar' }), false);
   assert.equal(ehAvisoDeTeste({ texto: 'Teste de glicemia amanhã às 7h' }), false);
   assert.match(fs.readFileSync(path.join(__dirname, 'painel.js'), 'utf8'), /historico: validos, testes:/);
-  assert.match(fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8'), /'Mensagens de teste \('/);
+  assert.match(require('./painel-web-fonte').lerAppWeb(), /'Mensagens de teste \('/);
 });
 
 test('painel T-0130: acentos na exibição, nome cortado do banco, categoria "reais" e gráfico do banco avisa o que falta', () => {
   const fs = require('fs'), path = require('path'), vm = require('vm');
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.doesNotThrow(() => new vm.Script(app, { filename: 'painel-web/app.js' }));
   const trecho = (de, ate) => { const i = app.indexOf(de), f = app.indexOf(ate, i); assert.ok(i >= 0 && f > i, de); return app.slice(i, f); };
   const codigo = trecho('const ACENTOS', 'const doisDigitos') + trecho('// "reais" virou categoria', 'const porPaginaGastos') + trecho('function nomeLimpo', '/** "Visa Gold');
@@ -9187,7 +9187,7 @@ test('painel T-0150 (1): "Abrir" de lançamento do banco na busca leva ao própr
   const r = buscar({ q: 'celesc', transacoes });
   assert.equal(r.resultados.find((x) => x.lancamento === 'b:4b0ff688-c1').destino, 'dinheiro/extrato/b:4b0ff688-c1');
   assert.equal(r.resultados.find((x) => x.lancamento === 'b:id estranho').destino, 'dinheiro/extrato', 'id fora do formato não vai para o endereço');
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.match(app, /aba === 'dinheiro' && parte === 'extrato' \? \/\^\[bg\]:\[A-Za-z0-9_-\]\{1,100\}\$\/ : null/, 'o endereço aceita o id do lançamento');
   assert.match(app, /if \(aberto\) \{ for \(const k of \[\.\.\.p\.keys\(\)\]\) p\.delete\(k\); p\.set\('id', aberto\); \}/, 'com o id, o extrato pede só esse lançamento');
   assert.match(app, /if \(aberto\) return e\.consulta === consultaExtrato\(\) \? extratoAberto\(aberto, j\)/, 'mostra só ele, sem os totais nem as parcelas futuras do extrato geral');
@@ -9208,7 +9208,7 @@ test('painel T-0150 (2): saldo no fim do mês diz o motivo em vez de R$ 0,00', (
   assert.equal(b(0, 'Pagseguro').semDados, true, 'antes do primeiro lançamento lido não há dado');
   assert.ok(!b(2, 'Pagseguro').semDados);
   assert.equal(b(3, 'InfinitePay').guardadoSemDado, true, 'o banco não informa o rendimento');
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   const i = app.indexOf('const semBarraTexto'), f = app.indexOf('function blocoBanco', i);
   const ctx = { reais: (v) => 'R$ ' + Number(v).toFixed(2).replace('.', ','), quantidade: (n, s, p) => n + ' ' + (n === 1 ? s : p) };
   vm.runInNewContext(app.slice(i, f) + '; this.f = semBarraTexto;', ctx);
@@ -9220,7 +9220,7 @@ test('painel T-0150 (2): saldo no fim do mês diz o motivo em vez de R$ 0,00', (
 
 test('painel T-0150 (3): nome cortado pelo banco aparece inteiro, sem reticências, com a nota de que veio cortado', () => {
   const fs = require('fs'), path = require('path'), vm = require('vm');
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   const i = app.indexOf('function nomeCortado'), f = app.indexOf('/** "Visa Gold', i);
   const ctx = {}; vm.runInNewContext(app.slice(i, f) + '; this.r = [nomeCortado("NcsAgenciaE"), nomeCortado("Posto Bela Alianca"), nomeCortado("")];', ctx);
   assert.deepEqual([...ctx.r], [true, false, false]);
@@ -9257,7 +9257,7 @@ test('painel T-0150 (4 e 5): conta antiga mostra o dia usual e o pagamento visto
   assert.doesNotMatch(nb.detalhe, /11\/11/);
   assert.match(nb.detalhe, /300,73/); assert.match(nb.detalhe, /paga em 05\/11(\/2026)?, conforme o banco/);
   assert.match(r.resultados.find((x) => x.destino === 'dinheiro/contas/2').detalhe, /^15\/10/);
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.match(app, /\(l\.doBanco \? ' · visto no banco' : ''\) \+ \(l\.doBanco && l\.previsto \? ' · esperado ' \+ reais\(l\.previsto\) : ''\)/);
   assert.match(app, /'vence ' \+ diaMes\(l\.vencUsual \|\| l\.data\)/);
   assert.match(app, /atalho\('dinheiro\/extrato\/'\+i\.extratoId,'Ver no extrato'\)/);

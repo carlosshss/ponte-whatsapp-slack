@@ -12,7 +12,7 @@ const { criarPrecosEstoque } = require('./precos-estoque');
 const A = require('./apps-casa');
 const { ofertasParaCasa, classificarOferta } = require('./ofertas');
 
-const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const app = () => require('./painel-web-fonte').lerAppWeb();
 const montar = (estoque, vigia = null, preco = null) => {
   const estado = { extras: { estoque }, mercadoProd: { itens: vigia ? [vigia] : [], seq: vigia ? 1 : 0, compras: [] } };
   if (preco) estado.precosEstoque = { migracaoCentavos1512: true, itens: preco };

@@ -1,7 +1,6 @@
 'use strict';
-// Lista das telas do painel (aba/seção) usada pela conferência visual. Mantida a partir de DESTINOS em painel-web/app.js.
-const fs = require('fs'), path = require('path');
-const fonte = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+// Lista das telas do painel (aba/seção) usada pela conferência visual. Mantida a partir de DESTINOS em painel-web/app*.js.
+const fonte = require('./painel-web-fonte').lerAppWeb();
 const bloco = fonte.match(/const DESTINOS = \{([\s\S]*?)\n\};/);
 const destinos = ['hoje', 'busca'];
 if (bloco) {

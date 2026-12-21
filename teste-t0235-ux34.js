@@ -7,7 +7,7 @@ const path = require('node:path');
 const O = require('./orcamento');
 const { resumoDaCasa } = require('./compras-economia');
 
-const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const app = () => require('./painel-web-fonte').lerAppWeb();
 
 test('UX34: orçamento detalha Outros, fontes, exclusões e meses sem misturar pago/comprometido', () => {
   const estado = { extras: {

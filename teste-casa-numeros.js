@@ -17,7 +17,7 @@ function montarCasa(estado = {}) {
   return { estado, extras, mercado, painel: criarPainelCasa({ estado, salvarEstado() {}, extras, mercado }) };
 }
 const estoqueEmFalta = (e) => e.estado === 'acabou' || e.estado === 'acabando' || e.estado === 'pouco';
-const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const app = () => require('./painel-web-fonte').lerAppWeb();
 
 test('Casa G4: o número do selo, da aba e da lista vêm do mesmo cálculo', () => {
   const { painel } = montarCasa({});

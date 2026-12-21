@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const HOJE = new Date('2026-12-21T12:00:00-03:00');
-const fonteApp = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const fonteApp = () => require('./painel-web-fonte').lerAppWeb();
 
 function montar(lanc, { cartoesLidos = false } = {}) {
   const { criarContas } = require('./contas');

@@ -61,7 +61,7 @@ test('UX21: importar duas vezes não duplica e item a caminho fica fora', () => 
 });
 
 test('UX21: lista mostra idade/estado da cotação e caminhos sem disparar busca duplicada', () => {
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   // item em falta mostra leitura e leva ao preço já conhecido e às ofertas sem iniciar nova busca
   assert.match(app, /const verPrecos = cotacao \? el\('a', \{ href: '#casa\/precos'/);
   assert.match(app, /Preço anterior: /);

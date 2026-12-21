@@ -590,7 +590,7 @@ test('aspirador no painel: robô ocupado pelo programa do notebook responde "ocu
 });
 
 test('aspirador no painel: a aba existe no menu, nas telas e não lê o robô em laço', () => {
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.match(app, /\['aspirador', '🧹', 'Aspirador'\]/);
   assert.ok(require('./painel-web-destinos').includes('aspirador'));
   assert.match(app, /aspirador: abaAspirador/);

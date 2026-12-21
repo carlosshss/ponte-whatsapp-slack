@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { criarPrecosEstoque, avaliar, resumirErro } = require('./precos-estoque');
 
-const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const app = () => require('./painel-web-fonte').lerAppWeb();
 const dia = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
 
 test('UX26: falha repetida com pontuação/caixa diferente vira uma só, sem esconder o erro', () => {

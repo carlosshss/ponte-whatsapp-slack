@@ -10,7 +10,7 @@ const { criarMercado } = require('./mercado');
 const { criarPainelCasa } = require('./painel-casa');
 const { criarPrecosEstoque, resumirErro } = require('./precos-estoque');
 
-const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const app = () => require('./painel-web-fonte').lerAppWeb();
 
 function cenario() {
   const estado = { extras: { estoque: {} } };

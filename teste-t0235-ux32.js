@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { criarCompras } = require('./compras');
 
-const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const app = () => require('./painel-web-fonte').lerAppWeb();
 const montar = (estado, estoque) => criarCompras({ estado, salvarEstado() {}, extras: { listaEstoque: () => estoque }, mercado: null, contas: null, navegador: null });
 
 test('UX32: adicionar item associa embalagem do cadastro, unidade explícita e soma em centavos', () => {

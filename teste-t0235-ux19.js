@@ -42,7 +42,7 @@ test('UX19/C03/C05: marca exigida e kit maior fora da comparação útil', () =>
 });
 
 test('UX19: comparador online só usa base de medida comprovadamente igual', () => {
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.match(app, /function baseDaMedida/);
   assert.match(app, /function comparacaoOnlineDaOferta/);
   assert.match(app, /cmp\.mesmaMedida/);

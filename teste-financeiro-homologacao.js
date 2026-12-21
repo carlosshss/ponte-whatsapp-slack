@@ -372,7 +372,7 @@ test('FIN07: gastos normalizam categoria, filtram, paginam e distinguem bruto/es
   const cats = todos.categorias.map((c) => c.cat);
   assert.ok(cats.includes('mercado') && cats.includes('lazer'));
   assert.equal(cats.includes('supermercado'), false, 'alias foi normalizado para mercado');
-  const apre = fs.readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const apre = require('./painel-web-fonte').lerAppWeb();
   assert.match(apre, /Gastos por categoria \(segue o filtro da lista\)/);
   assert.match(apre, /Voltar aos gastos/);
   assert.match(apre, /gastos-pendencias/);
@@ -393,7 +393,7 @@ test('FIN07: o gráfico de categorias e a lista dão o mesmo total com o mesmo f
     assert.equal(Math.round(g.categorias.reduce((s, c) => s + c.valor, 0) * 100) / 100, g.totalLiquido, 'a soma das categorias do gráfico é o total da lista: ' + JSON.stringify(filtro));
   }
   // o gráfico da tela lê gastos.categorias e gastos.totalLiquido do backend, sem recalcular nem usar o mês inteiro
-  const app = fs.readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   const i = app.indexOf('Gastos por categoria (segue o filtro da lista)'); assert.ok(i > 0, 'título novo');
   const trecho = app.slice(i - 700, i + 1500);
   assert.match(trecho, /gg\.categorias/); assert.match(trecho, /gg\.totalLiquido/);
@@ -441,7 +441,7 @@ test('FIN08: assistente e próximas parcelas usam o mesmo contrato e mostram tru
   assert.equal(futura.restante, 500);
   assert.equal(futura.parcelasDepois, 5);
   assert.equal(futura.restantesTotal, 6);
-  const app = fs.readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.match(app, /total estimado de todas/i);
   assert.match(app, /lista truncada em/);
 });
@@ -463,7 +463,7 @@ test('FIN09: dois contratos lidos são preservados e apresentados sem confundir 
   assert.equal(d.financiamentos[1].saldoDevedor, 30000);
   assert.equal(d.financiamentos[0].estadoPagamento, 'pago');
   assert.match(c.textoFin(), /Financiamento do carro[\s\S]*Saldo devedor: R\$ 30\.000,00/);
-  const app = fs.readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.match(app, /Contrato: /);
   assert.match(app, /lista\.map\(carta\)/);
 });
@@ -482,7 +482,7 @@ test('FIN09: contrato sem cartões continua disponível e dado ausente não vira
 });
 
 test('FIN10: interface neutraliza acusações, mostra disponível/negativo e preserva navegação', () => {
-  const app = fs.readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   const css = fs.readFileSync(require('path').join(__dirname, 'painel-web', 'app.css'), 'utf8');
   assert.match(app, /Disponível agora/);
   assert.match(app, /Despesa \(conta a pagar\)[\s\S]*Receita \(dinheiro que entra\)/);
@@ -593,7 +593,7 @@ test('FIN06: mês corrente é "até agora", mês sem histórico não vira zero e
   assert.equal(b(1, 'B').emConta, null); assert.equal(b(1, 'B').reservas, null);
   assert.equal(b(1, 'A').emConta, 500); assert.equal(r[1].emConta, 500); assert.equal(r[1].emContaParcial, true); assert.equal(r[1].semHistorico, false);
   // painel: o texto diz "sem histórico" e "até agora"
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   const i = app.indexOf('const saldoDoMesTexto'), f = app.indexOf('function blocoBanco', i);
   assert.ok(i > 0, 'helper do painel existe');
   const ctx = { reais: (v) => 'R$ ' + Number(v).toFixed(2).replace('.', ',') };
@@ -647,7 +647,7 @@ test('FIN07: explicar uma saída do banco que já virou gasto não lança o valo
 
 test('Gastos (decisão do dono): abre no mês corrente de São Paulo; "Todos os meses" manda sem filtro; a escolha é respeitada', () => {
   const path = require('path'), vm = require('vm');
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   const i = app.indexOf('const GASTOS_POR_PAGINA'), f = app.indexOf('function campoGastos', i);
   assert.ok(i > 0 && f > i, 'trecho dos filtros de Gastos existe');
   const montar = (agoraIso) => {
@@ -733,7 +733,7 @@ test('FIN11: falha do extrato fica gravada no estado, mantém o último sucesso 
 
 test('FIN11: "Leitura por fonte" usa o horário e o estado do backend, não a hora em que o navegador recebeu a resposta', () => {
   const path = require('path'), vm = require('vm');
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   const i = app.indexOf('const ESTADO_LEITURA'), f = app.indexOf('function fonteFinanceira', i);
   assert.ok(i > 0 && f > i, 'helper das leituras por fonte existe');
   const ctx = { quandoLeitura: (ms) => '@' + ms, ultimaLeitura: new Date(999) };
@@ -747,7 +747,7 @@ test('FIN11: "Leitura por fonte" usa o horário e o estado do backend, não a ho
 });
 
 test('FIN11: o total da fatura calculado pela Ponte não é atribuído ao banco (painel e assistente)', () => {
-  const app = fs.readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.match(app, /conf\.origem === 'explicito' \? 'o total informado pelo banco' : 'o total calculado pela Ponte/);
   assert.doesNotMatch(app, /'Valor não conciliado: o total informado pelo banco é '/);
   const FA = require('./financeiro-assistente'), src = fs.readFileSync(require('path').join(__dirname, 'financeiro-assistente.js'), 'utf8');

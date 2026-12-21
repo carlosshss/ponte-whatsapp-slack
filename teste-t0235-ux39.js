@@ -10,7 +10,7 @@ const { criarExtras } = require('./extras');
 const { criarMercado } = require('./mercado');
 const { criarPainelCasa } = require('./painel-casa');
 
-const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const app = () => require('./painel-web-fonte').lerAppWeb();
 const DIA = 86400000;
 const agora = Date.parse('2026-12-17T15:00:00Z'); // 12:00 BRT
 const item = { nome: 'Arroz 1kg', estado: 'acabou' };

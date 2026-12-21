@@ -15,7 +15,7 @@ const { criarPainelCasa } = require('./painel-casa');
 const { criarCompras } = require('./compras');
 
 const agora = Date.parse('2026-12-17T15:00:00Z');
-const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const app = () => require('./painel-web-fonte').lerAppWeb();
 
 function composicao() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-ux44-'));

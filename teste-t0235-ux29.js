@@ -9,7 +9,7 @@ const { criarExtras } = require('./extras');
 const { criarMercado } = require('./mercado');
 const { criarPainelCasa } = require('./painel-casa');
 
-const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const app = () => require('./painel-web-fonte').lerAppWeb();
 const montar = () => {
   const estado = { extras: { estoque: {} } };
   const extras = criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {} });

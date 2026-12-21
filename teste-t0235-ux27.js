@@ -7,7 +7,7 @@ const path = require('node:path');
 const { criarAppsCasa } = require('./apps-casa');
 const horaSp = require('./hora-sp');
 
-const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const app = () => require('./painel-web-fonte').lerAppWeb();
 const css = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.css'), 'utf8');
 
 function montar(agora, appsEstado = {}) {

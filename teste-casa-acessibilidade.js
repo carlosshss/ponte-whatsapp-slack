@@ -8,7 +8,7 @@ const path = require('node:path');
 
 const css = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.css'), 'utf8');
 const html = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'index.html'), 'utf8');
-const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const app = () => require('./painel-web-fonte').lerAppWeb();
 
 test('Casa G6: claro e escuro valem nos dois, escolhido ou automático', () => {
   const c = css();

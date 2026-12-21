@@ -11,7 +11,7 @@ const { unificar } = require('./compras-entregas');
 
 const AGORA = Date.parse('2026-12-21T12:00:00-03:00');
 const H = 3600000;
-const fonteApp = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const fonteApp = () => require('./painel-web-fonte').lerAppWeb();
 
 // ---------- DOM mínimo em memória (mesmo do teste-casa-ofertas-item.js) ----------
 class No {

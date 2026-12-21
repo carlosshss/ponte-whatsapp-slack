@@ -142,7 +142,7 @@ test('cartões: integração Pluggy → cartões → painel mostra pagamento ant
     assert.equal(pcard.conferencia.pagamentoAntecipado, 200);
     assert.equal(pcard.conferencia.comprasNaoDetalhadas, 465);
 
-    const fonte = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+    const fonte = require('./painel-web-fonte').lerAppWeb();
     const inicio = fonte.indexOf('function blocoCartoes(k) {');
     const fim = fonte.indexOf('// ---------- banco em gráficos ----------', inicio);
     assert.ok(inicio >= 0 && fim > inicio);

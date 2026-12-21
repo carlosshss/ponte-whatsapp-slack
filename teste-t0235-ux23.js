@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { criarPrecosEstoque } = require('./precos-estoque');
-const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const app = () => require('./painel-web-fonte').lerAppWeb();
 const css = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.css'), 'utf8');
 
 test('UX23: acompanhamentos adicionais têm origem no cartão e filtro na mesma grade, sem cabeçalho solto', () => {

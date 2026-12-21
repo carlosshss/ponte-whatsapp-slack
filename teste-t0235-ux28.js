@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { classificarOferta, ofertasParaCasa } = require('./ofertas');
 
-const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const app = () => require('./painel-web-fonte').lerAppWeb();
 
 test('UX28: classificarOferta separa mesma embalagem, mesma base, conferir e incompatível', () => {
   assert.equal(classificarOferta('Leite Integral 1L', { nome: 'Leite 1 litro' }).grau, 'mesma_embalagem');

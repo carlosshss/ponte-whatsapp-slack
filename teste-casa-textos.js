@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { matrizDaLoja } = require('./compras-capacidades');
 
-const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const app = () => require('./painel-web-fonte').lerAppWeb();
 
 test('Casa G5: matriz de capacidades em modo apps não tem site, navegador nem checkout', () => {
   for (const loja of ['amazon', 'mercadoLivre', 'shopee']) {

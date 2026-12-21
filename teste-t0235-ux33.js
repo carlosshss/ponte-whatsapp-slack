@@ -7,7 +7,7 @@ const path = require('node:path');
 const { etapaDe, unificar } = require('./compras-entregas');
 const { criarSugestoesPedidos } = require('./compras-gmail');
 
-const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const app = () => require('./painel-web-fonte').lerAppWeb();
 
 test('UX33: pedido anotado sem leitura não vira pago nem a caminho; pagamento explícito e envio são separados', () => {
   const agora = Date.now(), dia = 86400000;

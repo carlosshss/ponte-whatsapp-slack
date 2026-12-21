@@ -12,7 +12,7 @@ const { criarPainelCasa } = require('./painel-casa');
 const { criarCasaFerramentas } = require('./casa-ferramentas');
 
 const AGORA = Date.parse('2026-12-21T09:30:00-03:00');
-const fonteApp = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const fonteApp = () => require('./painel-web-fonte').lerAppWeb();
 
 // ---------- DOM mínimo em memória ----------
 class No {

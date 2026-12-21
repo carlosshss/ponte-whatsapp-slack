@@ -1328,7 +1328,7 @@ test('Casa R28: lista grande mantém busca e paginação e não esconde itens', 
   const casa = criarPainelCasa({ estado, salvarEstado() {}, extras });
   assert.equal(casa.dados().estoque.length, 50, 'o servidor envia a lista inteira, sem truncar');
   assert.equal(casa.dados().lotes.itens.length, 50, 'os lotes também vêm completos');
-  const app = fs2.readFileSync(path2.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   for (const tela of ['lotes', 'recorrencia', 'orcamento', 'economia']) {
     assert.ok(app.includes(tela + ':'), tela + ' registrado no mapa de seções');
   }
@@ -1340,7 +1340,7 @@ test('Casa R28: lista grande mantém busca e paginação e não esconde itens', 
 test('Casa R28: formulários confirmam por releitura e o DOM não usa innerHTML', () => {
   const fs2 = require('node:fs');
   const path2 = require('node:path');
-  const app = fs2.readFileSync(path2.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.ok(app.includes('CONFERENCIAS'), 'existe veredito de releitura por ação');
   assert.ok(app.includes('Salvo e conferido na releitura'), 'o veredito aparece em texto');
   for (const acao of ['estoqueValidade', 'recorrenciaConfigurar', 'loteNovo', 'orcamentoDefinir']) {
@@ -1367,7 +1367,7 @@ test('Casa R28: economia, preços, entregas e orçamento trazem origem e estado 
   assert.ok(d.entregas, 'entregas presentes na visão');
   assert.ok(Array.isArray(d.monitoramento), 'monitoramento de preços presente');
   assert.ok(d.utilidades && d.tarefasCasa, 'utilidades e tarefas da casa seguem na visão');
-  const app = fs2.readFileSync(path2.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.ok(app.includes('fonteLeitura'), 'as telas novas mostram fonte e horário da leitura');
   assert.ok(/[Dd]ados da casa lidos/.test(app), 'o cabeçalho da Casa mostra a origem dos dados');
 });

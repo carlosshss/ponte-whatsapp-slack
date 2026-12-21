@@ -105,7 +105,7 @@ test('contrato: os consumidores concordam entre si numa matriz de casos', () => 
 });
 
 test('contrato: o painel decide pelo estado do servidor e não recalcula tamanho nem identidade', () => {
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   const codigo = app.slice(app.indexOf('function baseDaMedida'), app.indexOf('function ofertasDaCasa'));
   const ctx = {};
   vm.runInNewContext(codigo + '; this.comparar = comparacaoOnlineDaOferta;', ctx);

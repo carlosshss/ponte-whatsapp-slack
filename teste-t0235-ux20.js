@@ -74,7 +74,7 @@ test('UX20: gravação de link valida host e loja, rejeita divergência e rotula
 });
 
 test('UX20: painel mostra o estado por loja e os nomes padronizados', () => {
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.match(app, /lojasResultado/);
   assert.match(app, /Mercado Livre/);
   assert.match(app, /preço compatível/);

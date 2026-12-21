@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const app = () => require('./painel-web-fonte').lerAppWeb();
 const css = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.css'), 'utf8');
 
 test('UX35: topo da Casa usa título único com resumo real e não repete parágrafo genérico', () => {

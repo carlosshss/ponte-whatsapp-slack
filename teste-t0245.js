@@ -49,7 +49,7 @@ test('painel: encerrar acompanhamento pela central funciona', async () => {
 });
 
 test('painel: controles gerais não moram mais na seção Preços online', () => {
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.ok(!app.includes("botao('Desligar avisos', { acao: 'avisosDesligar' }), botao('Ligar avisos', { acao: 'avisosLigar' }), botao('Limpar conversa do balcão'"), 'sem controles na Preços online');
   assert.ok(app.includes('function assistenteDaCasa'), 'a central existe');
   assert.ok(app.includes("['assistente', 'Assistente']"), 'navegação tem a aba');

@@ -10,7 +10,7 @@ const { criarMercado } = require('./mercado');
 const { criarPainelCasa } = require('./painel-casa');
 const { criarAppsCasa } = require('./apps-casa');
 
-const app = () => fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+const app = () => require('./painel-web-fonte').lerAppWeb();
 const montar = (comApps = false) => {
   const estado = { extras: { estoque: {}, vigias: [{ id: 1, url: 'https://www.amazon.com.br/dp/B0OLD', alvo: 10, ultimo: 12.5, sucesso: Date.now() }] } };
   const extras = criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {} });

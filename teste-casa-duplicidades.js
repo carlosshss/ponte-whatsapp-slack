@@ -68,7 +68,7 @@ test('Casa G2: produto igual pedido de novo não repete na lista nem na tela de 
   const precos = painel.dados().precos;
   assert.equal(precos.length, 1);
   // o acompanhado com o MESMO nome do estoque não aparece de novo em Preços (filtro da tela)
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   const filtro = app.slice(app.indexOf('const itens = [...precos].filter'), app.indexOf('.sort((a, b) => estadoPreco'));
   assert.match(filtro, /!estoque\.some\(\(e\) => chaveProduto\(e\.nome\) === chaveProduto\(p\.nome\)\)/);
   // item juntado ("Molho de tomates, sabão de lava-loça.") some quando as partes estão no estoque

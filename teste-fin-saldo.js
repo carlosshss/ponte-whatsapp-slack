@@ -77,7 +77,7 @@ test('FIN02 f03: Dinheiro, payload do painel, assistente e projeção devolvem o
 });
 
 test('FIN02 f03: o painel web não recalcula o saldo livre', () => {
-  const app = fs.readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.doesNotMatch(app, /v\.conta - devido/);
   assert.match(app, /semReserva = numeroDisponivel\(v\.margemAposCompromissos\)/);
 });

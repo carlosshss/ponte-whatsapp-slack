@@ -44,7 +44,7 @@ test('conferir meses: valor sem fonte não vira zero silencioso no total', () =>
 });
 
 test('conferir meses: interface mostra um total para pagas e outro para recebidas', () => {
-  const fonte = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const fonte = require('./painel-web-fonte').lerAppWeb();
   const inicio = fonte.indexOf('function conferirMeses(c) {');
   const fim = fonte.indexOf('function abaDinheiro(', inicio);
   assert.ok(inicio >= 0 && fim > inicio);
@@ -91,7 +91,7 @@ test('conferir meses: faturas pagas da API entram no total pago e o totalizador 
   assert.equal(nov.totais.pagas.parcial, false);
   assert.equal(d.faturasPagasApi['2026-11'].quantidade, 2);
   assert.deepEqual(d.faturasPagasApi['2026-11'].itens.map((x) => [x.conta, x.data, x.valor]), [['InfinitePay', '2026-11-05', 1729.94], ['InfinitePay', '2026-11-12', 23.63]]);
-  const fonte = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const fonte = require('./painel-web-fonte').lerAppWeb();
   const inicio = fonte.indexOf('function conferirMeses(c) {'), fim = fonte.indexOf('function abaDinheiro(', inicio);
   const bloco = fonte.slice(inicio, fim);
   assert.match(bloco, /Total pago/);
@@ -129,7 +129,7 @@ test('contas: Já pagas e recebidas e Próximo mês também recebem totalizador 
   assert.equal(d.totaisFeitas.recebidas.total, 800);
   assert.equal(d.proximo.totais.contas.total, 200);
   assert.equal(d.proximo.totais.recebidas.total, 500);
-  const fonte = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const fonte = require('./painel-web-fonte').lerAppWeb();
   assert.match(fonte, /function conferirMeses/);
   assert.match(fonte, /const tituloFeitas = el\('span', \{\}, 'Já pagas e recebidas/);
   assert.match(fonte, /const totalizadorProx = el\('div', \{ class: 'cartao totais-mes'/);

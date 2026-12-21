@@ -322,7 +322,7 @@ test('leitura sem encarte encontrado diz isso; leitura boa sem folhetos limpa a 
 });
 
 test('o painel mostra a linha dos encartes no cartão do app', () => {
-  const fonte = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const fonte = require('./painel-web-fonte').lerAppWeb();
   const trecho = fonte.slice(fonte.indexOf('function quadroAppsLojas'), fonte.indexOf('function formularioHorariosApps'));
   assert.match(trecho, /app\.encartes \? el\('p', \{ class: 'suave casa-app-encartes' \}, app\.encartes\)/);
 });

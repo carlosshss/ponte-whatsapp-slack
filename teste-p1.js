@@ -244,7 +244,7 @@ test('painel: o tema é aplicado por arquivo próprio, porque a política de seg
 });
 
 test('painel: o resumo de Hoje não mostra ✓ quando os dados estão indisponíveis', () => {
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.match(app, /n \? '☼' : d\.dia \? '✓' : '!'/);
 });
 
@@ -612,7 +612,7 @@ test('extrato: pagamento da fatura do cartão fica fora; estorno continua', () =
 
 test('painel Dinheiro > Visão geral: duas colunas sem buraco, sem número repetido e sem bloco órfão', () => {
   const vm = require('node:vm');
-  const fonte = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const fonte = require('./painel-web-fonte').lerAppWeb();
   const css = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.css'), 'utf8');
   const trecho = (de, ate) => { const a = fonte.indexOf(de), b = fonte.indexOf(ate, a); assert.ok(a >= 0 && b > a, de); return fonte.slice(a, b); };
   // DOM mínimo: classes, filhos e seletores de classe (".a.b, .c")

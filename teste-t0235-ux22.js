@@ -100,7 +100,7 @@ test('UX22: pedido pago não vira compromisso; pedido pendente não vira pago; v
 });
 
 test('UX22: tela mostra exclusão explícita e orçamento zero definido', () => {
-  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const app = require('./painel-web-fonte').lerAppWeb();
   assert.match(app, /excluída, não zero/);
   assert.match(app, /Orçamento definido: /);
   assert.match(app, /sem identificador/);
