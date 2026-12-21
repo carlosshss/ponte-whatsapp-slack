@@ -12,6 +12,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 const { promisify } = require('node:util');
 const execFileP = promisify(execFile);
 const L = require('./apps-leitores');
@@ -53,6 +54,32 @@ function indicadorDePagina(nos) {
     }
   }
   return null;
+}
+/**
+ * Impressão digital de uma captura PNG sem a barra de status (relógio, bateria, rede) e sem a barra de
+ * navegação: senão a mesma página vira "outra" a cada minuto. Hash das linhas do meio da imagem ainda
+ * filtradas (o filtro de uma linha só depende das linhas de cima, que ficam fora das margens).
+ * Se o buffer não for um PNG 8 bits sem entrelaçamento, vale a imagem inteira.
+ */
+function digestDaPagina(buf, margemTopo = 150, margemBase = 150) {
+  const inteiro = () => crypto.createHash('sha1').update(buf).digest('hex');
+  try {
+    if (buf.length < 33 || buf.readUInt32BE(0) !== 0x89504e47) return inteiro();
+    const largura = buf.readUInt32BE(16), altura = buf.readUInt32BE(20), prof = buf[24], tipo = buf[25], entrelaca = buf[28];
+    const canais = { 0: 1, 2: 3, 4: 2, 6: 4 }[tipo];
+    if (prof !== 8 || !canais || entrelaca || altura < margemTopo + margemBase + 50) return inteiro();
+    const partes = [];
+    for (let o = 8; o + 8 <= buf.length;) {
+      const n = buf.readUInt32BE(o), nome = buf.toString('latin1', o + 4, o + 8);
+      if (nome === 'IDAT') partes.push(buf.subarray(o + 8, o + 8 + n));
+      if (nome === 'IEND') break;
+      o += 12 + n;
+    }
+    const cru = zlib.inflateSync(Buffer.concat(partes));
+    const linha = 1 + largura * canais;
+    if (cru.length < linha * altura) return inteiro();
+    return crypto.createHash('sha1').update(cru.subarray(linha * margemTopo, linha * (altura - margemBase))).digest('hex');
+  } catch { return inteiro(); }
 }
 const MOTIVO_PIOR = ['erro', 'teto', 'repetiu', 'fim'];
 
@@ -140,7 +167,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
   }
   async function tocar(x, y) { await sh(`input tap ${Math.round(x)} ${Math.round(y)}`); }
   const pastaImagens = pastaCapturas || path.join(os.tmpdir(), 'ponte-encartes');
-  const digest = (buf) => crypto.createHash('sha1').update(buf).digest('hex');
+  const digest = digestDaPagina;
   let seqImagem = 0;
   const tirarPrint = capturarPng || (rodar ? async () => Buffer.from('captura-falsa') : () => new Promise((ok, falha) => {
     execFile(adb, ['-s', aparelho, 'exec-out', 'screencap', '-p'], { encoding: 'buffer', maxBuffer: 32 * 1024 * 1024, timeout: 30000 }, (e, stdout) => e ? falha(e) : ok(Buffer.from(stdout || [])));
@@ -398,7 +425,7 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
         const fnos = await esperarTela('fort', (ns) => ns.some((n) => /Encartes disponíveis/.test(n.desc || '')));
         const cards = fnos.filter((n) => n.clicavel && n.y1 > 900 && n.x2 - n.x1 > 300 && n.y2 - n.y1 > 300).sort((a, b) => a.y1 - b.y1 || a.x1 - b.x1);
         const lido = await lerEncarte('fort', {
-          modo: 'horizontal', encartes: cards,
+          modo: 'vertical', encartes: cards,
           abrir: (card) => tocarEm(card, 4500),
           voltar: async () => {
             await sh('input keyevent BACK'); await esperar(2500);
@@ -602,4 +629,4 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
   }
   return { disponivel, capturarTela, comTela, lerMercado, buscarNaLoja, promocoesDaLoja, ofertasDoApp, pesquisar, pedidos, lerEncarte, produtosDaTela, itensDeEntrega, exigeLogin, tocar, sh, agora };
 }
-module.exports = { criarAppsCelular, indicadorDePagina, LIMITES_ENCARTE, LOJAS_APP, MERCADOS, LOJAS, CAMINHOS, codificar, MAX_TELAS_MERCADO };
+module.exports = { criarAppsCelular, indicadorDePagina, digestDaPagina, LIMITES_ENCARTE, LOJAS_APP, MERCADOS, LOJAS, CAMINHOS, codificar, MAX_TELAS_MERCADO };
