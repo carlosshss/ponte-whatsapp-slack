@@ -155,6 +155,6 @@ test('L07: lista, cobertura e planejamento respeitam o contrato de cada anúncio
     assert.equal(precos.confirmados, Number(exato), titulo);
   }
 });
-test.todo('L07: uma dúzia equivale a doze ovos', () => {
+test('L07: uma dúzia equivale a doze ovos', () => {
   assert.equal(estadoDe({ nome: 'Ovos 12 un' }, 'Dúzia de ovos'), 'exato');
 });

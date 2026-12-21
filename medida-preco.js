@@ -96,6 +96,12 @@ function analisarMedida(texto) {
   for (const m of t.matchAll(new RegExp('\\b(?:com|c\\/|leve)\\s*' + N + '(?!\\s*(?:kg|g|gr|ml|l|lt|%|m|metros?|cm|mm)\\b)(?![\\d.,])', 'g'))) {
     if (foraIgnorado(m.index)) addCand(m[1], 'com', 60);
   }
+  // dúzia = 12 unidades; meia dúzia = 6; "2 dúzias" = 24
+  for (const m of t.matchAll(/(?<![\d.,])(?:(meia|uma|\d{1,2})\s+)?duzias?\b/g)) {
+    if (!foraIgnorado(m.index)) continue;
+    const q = m[1] === 'meia' ? 0.5 : /^\d+$/.test(m[1] || '') ? Number(m[1]) : 1;
+    addCand(q * 12, 'duzia', 80);
+  }
   // Dúvida quando duas contagens legítimas de mesma força divergem.
   const ordenados = candidatos.slice().sort((a, b) => b.prioridade - a.prioridade);
   const melhor = ordenados[0] || null;
