@@ -612,8 +612,10 @@ const noXml = (pkg, { text = '', desc = '', clickable = false, b = [0, 0, 100, 1
   `<node text="${escXml(text)}" content-desc="${escXml(desc)}" package="${pkg}" clickable="${clickable}" bounds="[${b[0]},${b[1]}][${b[2]},${b[3]}]" />`;
 const telaXml = (pkg, nos) => `<hierarchy rotation="0">${nos.map((n) => noXml(pkg, n)).join('')}</hierarchy>`;
 
-function celularGuionado(pkg, inicial, telas, { tocar, back } = {}) {
-  let estado = inicial, prints = 0;
+// `paginas`: quantas páginas distintas o visualizador de encarte mostra depois de cada toque; cada gesto
+// (swipe) avança uma, e a última se repete. Sem `paginas`, cada print é diferente (documento sem fim).
+function celularGuionado(pkg, inicial, telas, { tocar, back, paginas = null } = {}) {
+  let estado = inicial, prints = 0, aberturas = 0, pagina = 0;
   const comandos = [];
   const rodar = async (args) => {
     const c = args.join(' ');
@@ -621,11 +623,12 @@ function celularGuionado(pkg, inicial, telas, { tocar, back } = {}) {
     if (/get system screen_brightness_mode/.test(c)) return '1\n';
     if (/get system screen_brightness$/.test(c)) return '77\n';
     if (/uiautomator dump/.test(c)) return telaXml(pkg, typeof telas === 'function' ? telas(estado) : telas[estado]);
-    if (/input tap/.test(c)) { const m = c.match(/input tap (\d+) (\d+)/); if (tocar) { const n = tocar(estado, Number(m[1]), Number(m[2])); if (n) estado = n; } return ''; }
+    if (/input swipe/.test(c)) pagina++;
+    if (/input tap/.test(c)) { aberturas++; pagina = 0; const m = c.match(/input tap (\d+) (\d+)/); if (tocar) { const n = tocar(estado, Number(m[1]), Number(m[2])); if (n) estado = n; } return ''; }
     if (/input keyevent BACK/.test(c)) { if (back) { const n = back(estado); if (n) estado = n; } return ''; }
     return '';
   };
-  return { rodar, comandos, estado: () => estado, capturarPng: async () => Buffer.from('png-' + (++prints)) };
+  return { rodar, comandos, estado: () => estado, capturarPng: async () => Buffer.from(paginas ? `png-${aberturas}-${Math.min(pagina, paginas - 1)}` : 'png-' + (++prints)) };
 }
 
 test('Brasil Atacadista lê todas as abas de desconto e o Jornal (imagens)', async () => {
@@ -651,7 +654,7 @@ test('Brasil Atacadista lê todas as abas de desconto e o Jornal (imagens)', asy
   };
   const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ponte-jornal-'));
   try {
-    const c = celularGuionado(pkg, 'd1', telas, { tocar });
+    const c = celularGuionado(pkg, 'd1', telas, { tocar, paginas: 3 });
     const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera, pastaCapturas: tmp, capturarPng: c.capturarPng }).lerMercado('brasilAtacadista');
     assert.equal(r.motivo, null);
     assert.deepEqual(new Set(r.produtos.map((p) => p.produto)), new Set(['Café Um 500g', 'Arroz Dois 1kg', 'Feijão Três 1kg']));
@@ -681,7 +684,7 @@ test('Catarinão lê a aba Em Promoção (não só Indicados) e as imagens dos E
   const back = (est) => (est === 'em' || est === 'promo' || est === 'viewer' || est === 'encartes') ? (est === 'viewer' || est === 'encartes' ? 'home' : 'home') : null;
   const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ponte-encartes-'));
   try {
-    const c = celularGuionado(pkg, 'home', telas, { tocar, back: (est) => { if (est === 'viewer') return 'encartes'; if (est === 'em' || est === 'promo' || est === 'encartes') return 'home'; return null; } });
+    const c = celularGuionado(pkg, 'home', telas, { paginas: 1, tocar, back: (est) => { if (est === 'viewer') return 'encartes'; if (est === 'em' || est === 'promo' || est === 'encartes') return 'home'; return null; } });
     const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera, pastaCapturas: tmp, capturarPng: c.capturarPng }).lerMercado('catarinao');
     assert.equal(r.motivo, null);
     assert.equal(achar(r.produtos, /Pirakids/).preco, 1.29);
@@ -711,7 +714,7 @@ test('Fort lê Promoções, Clube Mais e os Folhetos (Jornal/encarte) do app', a
   const back = (est) => est === 'viewer' ? 'folhetos' : null;
   const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ponte-folhetos-'));
   try {
-    const c = celularGuionado(pkg, 'home', telas, { tocar, back });
+    const c = celularGuionado(pkg, 'home', telas, { tocar, back, paginas: 2 });
     const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera, pastaCapturas: tmp, capturarPng: c.capturarPng }).lerMercado('fort');
     assert.equal(r.motivo, null);
     assert.equal(achar(r.produtos, /Maçã Pink Lady/).preco, 8.98);
