@@ -81,12 +81,14 @@ const doItem = (lista, nome) => lista.find((i) => i.nome === nome);
 test('f04 a) acabou sem contagem x qtd 0: backend, previsão, payload, painel e WhatsApp distinguem', async (t) => {
   const m = montar(t);
   const lista = m.extras.listaEstoque();
-  assert.equal(doItem(lista, 'cafe').contagem, 'sem_contagem');
-  assert.equal(doItem(lista, 'arroz').contagem, 'contada');
+  const info = m.extras.infoEstoque(lista);
+  assert.equal(info.cafe.contagem, 'sem_contagem');
+  assert.equal(info.arroz.contagem, 'contada');
+  assert.equal(doItem(lista, 'cafe').contagem, undefined, 'a lista única não muda: os campos novos vêm à parte');
   assert.equal(doItem(lista, 'arroz').qtd, 0);
-  assert.equal(doItem(lista, 'cafe').emFalta, true);
-  assert.equal(doItem(lista, 'arroz').emFalta, true, 'zero contado também está em falta');
-  assert.equal(doItem(lista, 'sal').emFalta, false);
+  assert.equal(info.cafe.emFalta, true);
+  assert.equal(info.arroz.emFalta, true, 'zero contado também está em falta');
+  assert.equal(info.sal.emFalta, false);
   // contagem-casa: semContagem é um recorte de emFalta, sem mudar os campos que já existiam
   const cc = contagemCasa({ estoque: lista, agora: AGORA }).emFalta;
   assert.equal(cc.total, 4); assert.equal(cc.semContagem, 3);
@@ -101,7 +103,7 @@ test('f04 a) acabou sem contagem x qtd 0: backend, previsão, payload, painel e 
   assert.notEqual(prev('arroz').quantidadeAConfirmar, true);
   // payload
   assert.equal(d.contagens.emFalta.semContagem, 3);
-  assert.equal(doItem(d.estoque, 'cafe').contagem, 'sem_contagem');
+  assert.equal(d.estoqueInfo.cafe.contagem, 'sem_contagem');
   // WhatsApp
   const zap = await m.extras.comando('estoque');
   assert.match(zap, /• cafe: sem contagem \(marcado em falta\)/);
@@ -121,7 +123,7 @@ test('f04 b) acabando e pouco sem contagem também aparecem como sem contagem', 
   const d = m.dados().dia;
   const tela = carregarApp();
   for (const nome of ['feijao', 'leite']) {
-    assert.equal(doItem(d.estoque, nome).contagem, 'sem_contagem', nome);
+    assert.equal(d.estoqueInfo[nome].contagem, 'sem_contagem', nome);
     assert.match(texto(tela.itemDoEstoque(doItem(d.estoque, nome), 'estoque-' + nome)), /marcado em falta, sem contagem/, nome);
   }
   const sal = texto(tela.itemDoEstoque(doItem(d.estoque, 'sal'), 'estoque-sal'));
@@ -218,7 +220,8 @@ test('f04 f) avisos: 3 itens sem pacote geram 1 aviso no Hoje e 1 ação por ite
   assert.equal(dois.painel.hoje({ ...d2, estacao: null, duvidas: [], conversas: [] }).filter((a) => /🧺/.test(a.icone)).length, 1);
   // cartão do estoque: uma ação por item, com o mesmo rótulo
   const tela = carregarApp();
-  for (const e of d.estoque) {
+  for (const base of d.estoque) {
+    const e = { ...base, ...d.estoqueInfo[base.nome] }; // como a aba Casa junta o item com o que o backend mandou à parte
     const no = tela.itemDoEstoque(e, 'estoque-' + e.nome);
     const acoes = [no].flat().flatMap((n) => [n, ...n.querySelectorAll('summary')]).filter((n) => n.tagName === 'SUMMARY' && /Definir pacote e quantidade/.test(n.textContent));
     assert.equal(acoes.length, 1, 'uma ação por item: ' + e.nome);

@@ -211,7 +211,8 @@ test('h) cartão de preço sem botões de tamanho: aponta para a Lista e estoque
   const estado = { extras: { estoque: { 'toalha umedecida': { estado: 'acabou' } } }, mercadoProd: { compras: [] },
     precosEstoque: { itens: { 'toalha umedecida': { nome: 'toalha umedecida', hist: [{ titulo: 'Toalha Umedecida 80 un Baby Teste', preco: 8.99, em: 1, dia: '2026-12-01' }] } } } };
   const extras = criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {} });
-  const [item] = extras.listaEstoque();
+  const [base] = extras.listaEstoque();
+  const item = extras.infoEstoque()[base.nome];
   assert.equal(item.definirPacoteQtd, true);
   assert.deepEqual(item.embalagemOpcoes, [{ qtd: 80, un: 'un', rotulo: '80 un' }]);
   assert.equal(Object.getOwnPropertyDescriptor(item, 'embalagemAConfirmar'), undefined);
@@ -221,7 +222,7 @@ test('h) cartão de preço sem botões de tamanho: aponta para a Lista e estoque
   assert.equal(botoes.length, 1, 'a ação de tamanho está no cartão do estoque');
   // item com pacote conhecido não ganha opções
   estado.extras.estoque['toalha umedecida'].qtdPacote = 80; estado.extras.estoque['toalha umedecida'].unPacote = 'un';
-  assert.equal(extras.listaEstoque()[0].embalagemOpcoes, undefined);
+  assert.equal(Object.values(extras.infoEstoque())[0].embalagemOpcoes, undefined);
 });
 
 test('i) item com 300 candidatas: só 6 índices, total real, e o payload quase não cresce', () => {

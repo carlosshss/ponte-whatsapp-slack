@@ -1762,7 +1762,8 @@ function resumoEntregas(d) {
 }
 
 function abaCasa(d, parte, id) {
-  const x = d.dia || {}, estoque = x.estoque || [], precos = x.precos || [], cc = contagensDe(x);
+  // f04/UX55: contagem, emFalta e a ação "Definir pacote e quantidade" vêm prontos do backend (x.estoqueInfo, por nome); só se juntam ao item aqui.
+  const x = d.dia || {}, estoque = (x.estoque || []).map((e) => (x.estoqueInfo && x.estoqueInfo[e.nome] ? { ...e, ...x.estoqueInfo[e.nome] } : e)), precos = x.precos || [], cc = contagensDe(x);
   const local = x.ofertasLocais || { ofertas: [], fontes: [] };
   const casa = x.contasCasa || null;
   // Três abas (combinado com o dono): Lista e estoque, Ofertas e preços, Compras e entregas.

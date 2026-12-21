@@ -152,8 +152,6 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   const listaEstoque = () => require('./embalagem-item').completarLista(Object.entries(X.estoque).map(([nome, e]) => {
     const item = { nome, estado: estadoDe(e), qtd: e.qtd ?? null, minimo: e.min ?? 1 };
     // f04/UX55: só `qtd` numérica é contagem. Marcado em falta sem número é "sem_contagem", nunca zero.
-    item.contagem = Number.isFinite(item.qtd) ? 'contada' : 'sem_contagem';
-    item.emFalta = emFaltaDe(item);
     if (e.marca) item.marca = e.marca;
     if (e.qtdPacote != null) { item.qtdPacote = e.qtdPacote; item.unPacote = e.unPacote || 'un'; }
     // A vigia do mesmo produto completa campo vazio (marca/pacote); se houver conflito real, a ficha avisa.
@@ -177,16 +175,22 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     if (e.recorrente) item.recorrente = true;
     if (e.validade) item.validade = e.validade;
     return item;
-  }), estado).map((item) => {
-    // Fonte única do aviso "definir pacote e quantidade": item em falta com pacote a confirmar ou sem contagem.
-    // (a marca de "pacote a confirmar" não vai no item: o contrato de embalagem lê o item sem marcas escondidas)
-    const EM = require('./embalagem-item');
-    const pacoteAConfirmar = EM.aConfirmar(item, estado);
-    item.definirPacoteQtd = item.emFalta && (item.contagem === 'sem_contagem' || pacoteAConfirmar);
-    // f04/UX57: os tamanhos já vistos nos títulos lidos vivem aqui, na ação única "Definir pacote e quantidade" (o cartão de preço só aponta para cá).
-    if (item.emFalta && pacoteAConfirmar) item.embalagemOpcoes = EM.opcoesDeEmbalagem(item.nome, estado).map((m) => ({ qtd: m.qtd, un: m.un, rotulo: EM.rotuloMedida(m) }));
-    return item;
-  }).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  }), estado).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  /** f04/UX55: o que o painel e os avisos precisam saber de cada item, à parte da lista única (que continua igual em todas as telas).
+   *  contagem: só qtd numérica é contagem ("sem_contagem" nunca vira zero); emFalta: o predicado único (contagem-casa.js);
+   *  definirPacoteQtd: fonte única da ação "Definir pacote e quantidade"; embalagemOpcoes: tamanhos já vistos, para essa mesma ação. */
+  const infoEstoque = (lista = listaEstoque()) => {
+    const EM = require('./embalagem-item'), info = {};
+    for (const item of lista) {
+      const contagem = Number.isFinite(item.qtd) ? 'contada' : 'sem_contagem';
+      const falta = emFaltaDe(item);
+      const pacoteAConfirmar = falta && EM.aConfirmar(item, estado);
+      const i = { contagem, emFalta: falta, definirPacoteQtd: falta && (contagem === 'sem_contagem' || !!pacoteAConfirmar) };
+      if (pacoteAConfirmar) i.embalagemOpcoes = EM.opcoesDeEmbalagem(item.nome, estado).map((m) => ({ qtd: m.qtd, un: m.un, rotulo: EM.rotuloMedida(m) }));
+      info[item.nome] = i;
+    }
+    return info;
+  };
   function marcarEstoque(nome, est, { criar = false } = {}) {
     if (!['tem', 'acabando', 'acabou'].includes(est)) return false;
     let k = Object.keys(X.estoque).find((x) => chaveProduto(x) === chaveProduto(nome));
@@ -556,6 +560,6 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   }
 
   const lojaConhecida = (estab) => (X.estabCats || {})[norm1(estab)] || null;
-  return { definirListaDeCompras: (f) => { listaDeCompras = f; }, lojaConhecida, listaEstoque, marcarEstoque, marcarEssencial, marcarRecorrente, definirValidade, quantidadeEstoque, opcoesEstoque, tirarEstoque, editarEstoque, comprou, vigiasPainel, conferirVigia, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
+  return { definirListaDeCompras: (f) => { listaDeCompras = f; }, lojaConhecida, listaEstoque, infoEstoque, marcarEstoque, marcarEssencial, marcarRecorrente, definirValidade, quantidadeEstoque, opcoesEstoque, tirarEstoque, editarEstoque, comprou, vigiasPainel, conferirVigia, tirarVigia, aprenderLoja, categoriaDe, comando, tique, registrarMensagem, buscar, relatorio, usoTokens, sugerirParabens, detectarRastreio, adicionarEncomenda, estilo, carrinho, adicionarGasto, lancarCompraBanco, resumoGastosMes, textoCombustivel };
 }
 module.exports = { criarExtras, extrairPreco, buscarPagina };
