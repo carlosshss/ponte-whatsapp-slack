@@ -82,17 +82,38 @@ function nucleoDoItem(item) {
 }
 /** O alimento do item aparece só como ingrediente/sabor/acessório no anúncio ("Macarrão com ovos" não é "Ovo";
  *  "Salgadinho sabor feijão" não é "Feijão")? Título que COMEÇA pela palavra é o próprio produto. */
-function ingredienteNoTitulo(palavra, titulo) {
+// Palavra antes de "de X" que só diz embalagem, quantidade, corte ou forma: "Pacote de café", "Filé de peito de frango".
+const FORMA = new Set(['pacote', 'pct', 'saco', 'sacola', 'caixa', 'cx', 'fardo', 'bandeja', 'cartela', 'duzia', 'lata', 'garrafa', 'galao', 'pote', 'kit',
+  'embalagem', 'refil', 'unidade', 'un', 'po', 'grao', 'file', 'peito', 'coxa', 'sobrecoxa', 'asa', 'sassami', 'cubo', 'tira', 'filezinho', 'bife', 'posta', 'lombo', 'e', 'meia']);
+const CORTE = new Set(['file', 'peito', 'coxa', 'sobrecoxa', 'asa', 'sassami', 'cubo', 'tira', 'filezinho', 'bife', 'posta', 'lombo']);
+/** Corte antes do alimento ("peito de frango") é outro produto para o item genérico ("Frango"); item que já é o corte ("Peito de frango") casa.
+ *  `item` (texto do cadastro) diz se o item já é um corte. */
+function ingredienteNoTitulo(palavra, titulo, item = '') {
   const esc = String(palavra).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const t = plano(titulo);
-  return new RegExp('(?:^|\\s)(?:com|de|da|do|das|dos|sabor|tipo|para|em|c/)\\s+' + esc + 's?\\b').test(t) && !new RegExp('^' + esc + 's?\\b').test(t);
+  if (new RegExp('^' + esc + 's?\\b').test(t)) return false;
+  // "com X", "sabor X", "c/ X": sempre ingrediente ou sabor
+  if (new RegExp('(?:^|\\s)(?:com|sabor|c/)\\s+' + esc + 's?\\b').test(t)) return true;
+  // "de/tipo/para/em X": só quando o que vem antes não é embalagem, quantidade, corte ou forma
+  const itemECorte = plano(item).split(' ').some((x) => CORTE.has(x));
+  const re = new RegExp('(?:^|\\s)(?:de|da|do|das|dos|tipo|para|em)\\s+' + esc + 's?\\b', 'g');
+  for (const m of t.matchAll(re)) {
+    const antes = t.slice(0, m.index).split(' ').filter(Boolean).map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
+    if (!antes.length) continue;
+    const w = antes[antes.length - 1];
+    if (!FORMA.has(w) || (CORTE.has(w) && !itemECorte)) return true;
+  }
+  return false;
 }
 
 /** Motivo para descartar o anúncio para este item, ou null se ele serve. */
 function outroTipo(item, titulo) {
   const a = sem(item), b = sem(titulo);
   if (!b) return null;
-  for (const [nome, re] of GRUPOS) if (re.test(b) && !re.test(a)) return nome;
+  // "Bandeja/cartela/pote de ovos" é a embalagem do próprio alimento, não acessório ("bandeja para ovos" continua acessório).
+  const nuc = nucleoDoItem(a);
+  const bg = nuc ? b.replace(new RegExp('\\b(?:bandeja|cartela|pote)s? de (?=' + nuc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + 's?\\b)', 'g'), '') : b;
+  for (const [nome, re] of GRUPOS) if (re.test(bg) && !re.test(a)) return nome;
   if (/\bliquid/.test(a) && !/\bem po\b/.test(a) && /\bem po\b/.test(b)) return 'pó no lugar de líquido';
   if (/\blava[- ]?loucas?\b/.test(a) && !MAQUINA.test(a) && MAQUINA.test(b)) return 'lava-louças de máquina';
   const ma = medida(a), mb = medida(b);
@@ -106,7 +127,7 @@ function outroTipo(item, titulo) {
   if (GRUPOS.find(([n]) => n === 'processado')[1].test(a) && /\b(?:cru|crua|in natura|fresc[oa])\b/.test(b)) return 'processado';
   // Ingrediente ou sabor no anúncio ("sabor feijão", "de arroz") não é o produto procurado.
   const nucleo = nucleoDoItem(a);
-  if (nucleo && ingredienteNoTitulo(nucleo, b)) return 'ingrediente';
+  if (nucleo && ingredienteNoTitulo(nucleo, b, a)) return 'ingrediente';
   // Café: solúvel/instantâneo não é torrado/moído/grão/cápsula; cadastro genérico não autoriza equivalência.
   const va = variantesDe(item), vb = variantesDe(titulo);
   for (const fa of va) {

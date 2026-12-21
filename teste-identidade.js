@@ -102,3 +102,31 @@ test('identidade: o histórico é preservado e a cotação errada não vira pre�
   assert.equal(st.estado, 'incompativel');
   assert.equal(st.precoUsavel, false);
 });
+
+test('identidade: embalagem, quantidade ou corte antes do alimento não faz dele "ingrediente"', () => {
+  const casos = [['Café', 'Pacote de Café Pilão 500g'], ['Café', 'Pó de café Melitta 500g'], ['Peito de frango', 'Filé de peito de frango 1kg'],
+    ['Ovos', 'Dúzia de ovos brancos'], ['Ovos', 'Meia dúzia de ovos caipiras'], ['Arroz', 'Saco de arroz 5kg'], ['Leite', 'Caixa de leite integral 12x1L'],
+    ['Feijão', 'Fardo de feijão 10x1kg'], ['Ovos', 'Bandeja de ovos 30 un'], ['Ovos', 'Cartela de ovos 12 un'], ['Café', 'Lata de café 500g'],
+    ['Coxa e sobrecoxa', 'Coxa e sobrecoxa de frango 1kg'], ['Asa de frango', 'Asa de frango 1kg'], ['Café refil', 'Refil de café 400g']];
+  for (const [item, titulo] of casos) {
+    assert.equal(T.outroTipo(item, titulo), null, `outroTipo: ${item} x ${titulo}`);
+    assert.equal(A.casaProduto(item, titulo), true, `casaProduto: ${item} x ${titulo}`);
+    // "meia dúzia" tem posição própria na oferta em texto (pendência da etapa 4)
+    if (!/^Meia/.test(titulo)) assert.equal(encaixaOferta(titulo, item), true, `encaixaOferta: ${item} x ${titulo}`);
+  }
+});
+
+test('identidade: ingrediente de verdade continua recusado e a regra é uma só', () => {
+  for (const [item, titulo] of [['Arroz', 'Macarrão de arroz 500g'], ['Arroz', 'Bolacha de arroz 100g'], ['Feijão', 'Salgadinho sabor feijão 100g'],
+    ['Ovos', 'Macarrão com ovos 500g'], ['Feijão', 'Kit feijoada com feijão preto 1kg'], ['Ovos', 'Bandeja para ovos 30 unidades'], ['Ovos', 'Bandeja de plástico 30 un'],
+    ['Ovos', 'Porta-ovos plástico'], ['Café', 'Bolo de café 400g'],
+    ['Frango', 'Filé de peito de frango 1kg'], ['Frango', 'Peito de frango 1kg'], ['Frango', 'Coxa e sobrecoxa de frango 1kg'], ['Frango', 'Asa de frango 1kg'], ['Frango', 'Sassami de frango 500g']]) {
+    assert.ok(T.outroTipo(item, titulo), `outroTipo: ${item} x ${titulo}`);
+    assert.equal(A.casaProduto(item, titulo), false, `casaProduto: ${item} x ${titulo}`);
+    assert.equal(encaixaOferta(titulo, item), false, `encaixaOferta: ${item} x ${titulo}`);
+  }
+  assert.equal(T.ingredienteNoTitulo('cafe', 'Pacote de Café Pilão 500g'), false);
+  assert.equal(T.ingredienteNoTitulo('arroz', 'Bolacha de arroz'), true);
+  // sem cópia da regra em apps-casa.js
+  assert.doesNotMatch(require('node:fs').readFileSync(require('node:path').join(__dirname, 'apps-casa.js'), 'utf8'), /depoisDeLigacao/);
+});

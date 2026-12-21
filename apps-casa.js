@@ -111,7 +111,7 @@ function produtoCombina(item, titulo, marca = '', { ignorarTamanho = false } = {
     // o item é o produto, não um ingrediente ou acessório dele: "Macarrão com ovos" não é "Ovo"
     if (!p.slice(0, 4).includes(exigir[0])) continue;
     // identidade: ingrediente/sabor no anúncio é decidido em tipo-produto (mesma regra de todos os consumidores)
-    if (ingredienteNoTitulo(exigir[0], titulo)) continue;
+    if (ingredienteNoTitulo(exigir[0], titulo, alt)) continue;
     const tipo = outroTipo(alt, titulo);
     if (!tipo || (ignorarTamanho && tipo === 'tamanho muito diferente')) return true;
   }
