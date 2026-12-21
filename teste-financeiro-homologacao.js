@@ -644,3 +644,24 @@ test('FIN07: explicar uma saída do banco que já virou gasto não lança o valo
   assert.equal(estado.extras.gastos[0].cat, 'outros');
   assert.equal(estado.banco.pend.length, 1);
 });
+
+test('Gastos (decisão do dono): abre no mês corrente de São Paulo; "Todos os meses" manda sem filtro; a escolha é respeitada', () => {
+  const path = require('path'), vm = require('vm');
+  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const i = app.indexOf('const GASTOS_POR_PAGINA'), f = app.indexOf('function campoGastos', i);
+  assert.ok(i > 0 && f > i, 'trecho dos filtros de Gastos existe');
+  const montar = (agoraIso) => {
+    const Real = Date;
+    const ctx = { rascunhos: new Map(), Intl, URLSearchParams, Date: class extends Real { constructor(...a) { super(...(a.length ? a : [agoraIso])); } } };
+    vm.runInNewContext(app.slice(i, f) + '; this.q = consultaGastos;', ctx);
+    return ctx;
+  };
+  // 01/01/2027 02:00 UTC ainda é 31/12/2026 em São Paulo: o mês corrente é dezembro, não janeiro
+  const c = montar('2027-01-01T02:00:00.000Z');
+  assert.equal(new URLSearchParams(c.q()).get('gastosMes'), '2026-12', 'sem escolha do usuário: mês corrente');
+  c.rascunhos.set('gastos-mes', '2026-10');
+  assert.equal(new URLSearchParams(c.q()).get('gastosMes'), '2026-10', 'a escolha do usuário é respeitada');
+  c.rascunhos.set('gastos-mes', '*');
+  assert.equal(new URLSearchParams(c.q()).has('gastosMes'), false, '"Todos os meses" não manda filtro de mês');
+  assert.match(app, /\[MES_TODOS, 'Todos os meses'\]/);
+});

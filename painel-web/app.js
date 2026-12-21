@@ -632,18 +632,25 @@ const rotuloGasto = (c) => (c && !CATEGORIA_INVALIDA.test(String(c)) ? maiuscula
 const porPaginaGastos = () => { const n = Number(rascunhos.get('gastos-por-pagina')); return PAGINAS_GASTOS.includes(n) ? n : GASTOS_POR_PAGINA; };
 /** Filtros da lista de gastos: os mesmos parâmetros que o /api/dados entende. */
 function consultaGastos() {
+// Decisão do dono (21/12/2026): Gastos abre no mês corrente; "Todos os meses" é uma escolha explícita (valor MES_TODOS).
+const MES_TODOS = '*';
+const mesCorrenteGastos = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date()).slice(0, 7);
+/** Mês que vai no filtro: o escolhido pelo usuário; sem escolha, o mês corrente; "Todos os meses", sem filtro (''). */
+const mesDosGastos = () => { const s = rascunhos.get('gastos-mes'); return s == null ? mesCorrenteGastos() : s === MES_TODOS ? '' : String(s).trim(); };
   const p = new URLSearchParams(), v = (k) => String(rascunhos.get('gastos-' + k) ?? '').trim();
-  for (const [chave, param] of [['mes', 'gastosMes'], ['cat', 'gastosCat'], ['tipo', 'gastosTipo'], ['texto', 'gastosTexto'], ['de','gastosDe'], ['ate','gastosAte'], ['cartao','gastosCartao']]) if (v(chave)) p.set(param, v(chave));
+  const mesFiltro = mesDosGastos();
+  if (mesFiltro) p.set('gastosMes', mesFiltro);
+  for (const [chave, param] of [['cat', 'gastosCat'], ['tipo', 'gastosTipo'], ['texto', 'gastosTexto'], ['de','gastosDe'], ['ate','gastosAte'], ['cartao','gastosCartao']]) if (v(chave)) p.set(param, v(chave));
   const pagina = Math.trunc(Number(v('pagina')));
   if (Number.isFinite(pagina) && pagina > 1) p.set('gastosPagina', String(pagina));
   p.set('gastosPorPagina', String(porPaginaGastos()));
   return p.toString();
 }
 /** Campo select que guarda o valor em rascunhos e volta com a opção certa depois de redesenhar. */
-function campoGastos(chave, atributos, opcoes) {
+function campoGastos(chave, atributos, opcoes, padrao) {
   const c = campo(chave, 'select', atributos), salvo = rascunhos.get(chave);
   for (const [v, nome] of opcoes) c.append(el('option', { value: v }, nome));
-  c.value = salvo != null && opcoes.some(([v]) => v === salvo) ? salvo : opcoes[0][0];
+  c.value = salvo != null && opcoes.some(([v]) => v === salvo) ? salvo : padrao != null && opcoes.some(([v]) => v === padrao) ? padrao : opcoes[0][0];
   if (salvo != null && c.value !== salvo) rascunhos.delete(chave);
   return c;
 }
@@ -727,7 +734,7 @@ function blocoGastos(d) {
   const paginas = Math.max(1, Number(g.paginas) || 1), pagina = Math.min(paginas, Math.max(1, Number(g.pagina) || 1));
   const porPagina = Math.max(1, Number(g.porPagina) || GASTOS_POR_PAGINA);
   const busca = campo('gastos-texto', 'input', { type: 'search', placeholder: 'Buscar por descrição, loja ou categoria', 'aria-label': 'Buscar gastos', autocomplete: 'off' });
-  const mes = campoGastos('gastos-mes', { 'aria-label': 'Filtrar gastos por mês' }, [['', 'Qualquer mês'], ...(fd.meses || []).map((m) => [m, maiuscula(nomeMes(m)) + ' de ' + m.slice(0, 4)])]);
+  const mes = campoGastos('gastos-mes', { 'aria-label': 'Filtrar gastos por mês' }, [[MES_TODOS, 'Todos os meses'], ...[...new Set([mesCorrenteGastos(), ...(fd.meses || [])])].sort().reverse().map((m) => [m, maiuscula(nomeMes(m)) + ' de ' + m.slice(0, 4)])], mesCorrenteGastos());
   const cat = campoGastos('gastos-cat', { 'aria-label': 'Filtrar gastos por categoria' }, [['', 'Qualquer'], ...(fd.categorias || []).map((c) => [c, rotuloGasto(c)])]);
   const tipo = campoGastos('gastos-tipo', { 'aria-label': 'Filtrar gastos por tipo' }, [['', 'Qualquer tipo'], ...((fd.tipos || []).map((t) => [t.chave, t.nome]))]);
   const de=campo('gastos-de','input',{type:'date','aria-label':'Data inicial'}), ate=campo('gastos-ate','input',{type:'date','aria-label':'Data final'});
@@ -735,11 +742,12 @@ function blocoGastos(d) {
   const tamanho = campoGastos('gastos-por-pagina', { 'aria-label': 'Gastos por página' }, PAGINAS_GASTOS.map((n) => [String(n), n + ' por página']));
   for (const c of [mes, cat, tipo, tamanho, de, ate, cartao]) c.addEventListener('input', () => { rascunhos.delete('gastos-pagina'); recarregarGastos(); });
   busca.addEventListener('input', () => { rascunhos.delete('gastos-pagina'); recarregarGastos(350); });
-  const emFiltro = !!(busca.value || mes.value || cat.value || tipo.value || de.value || ate.value || cartao.value);
+  const emFiltro = !!(busca.value || (mes.value && mes.value !== MES_TODOS) || cat.value || tipo.value || de.value || ate.value || cartao.value);
   const limpar = el('button', { type: 'button', class: 'leve', 'data-foco': 'gastos-limpar', onclick: () => {
     limparCampos(busca, mes, cat, tipo, de, ate, cartao);
     rascunhos.delete('gastos-pagina');
     recarregarGastos();
+    rascunhos.set('gastos-mes', MES_TODOS); mes.value = MES_TODOS; // limpar filtros = ver tudo, escolha explícita
     busca.focus();
   } }, 'Limpar filtros');
   const semValor=Number(g.semValor)||0, valorTotal=numeroDisponivel(g.totalValor)?reais(g.totalValor):'Não disponível';
@@ -5111,7 +5119,8 @@ function abrirResultadoBusca(r, ev) {
     return;
   }
   if (r.destino === 'dinheiro/gastos') {
-    for (const k of ['mes','cat','tipo','de','ate','cartao','pagina']) rascunhos.delete('gastos-'+k);
+    for (const k of ['cat','tipo','de','ate','cartao','pagina']) rascunhos.delete('gastos-'+k);
+    rascunhos.set('gastos-mes', MES_TODOS); // busca global: procura em todos os meses
     rascunhos.set('gastos-texto', r.filtro);
     return;
   }
