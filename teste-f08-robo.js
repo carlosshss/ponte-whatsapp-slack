@@ -15,3 +15,11 @@ for (const [parte, esperado] of [
   assert.match(texto(tela), esperado);
   assert.deepEqual(doTipo(tela, 'details').filter(n => n.open).map(n => n.dataset.dobra), ['robo-' + parte]);
 });
+
+test('Robô mantém o teste de integração junto ao nome e ao estado', () => {
+  const app = carregarApp('#robo/integracoes');
+  const tela = app.ctx.abaIntegracoes({ integracoes: [{ nome: 'Serviço exemplo', estado: 'Conectado', testavel: true }] });
+  const linha = doTipo(tela, 'article')[0].children[0];
+  assert.match(linha.textContent, /Serviço exemplo.*Conectado.*Testar/s);
+  assert.equal(doTipo(linha, 'button').length, 1);
+});

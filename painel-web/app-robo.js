@@ -364,13 +364,13 @@ function conexaoDoMercadoLivre() {
 
 function abaIntegracoes(d) {
   const linhas = (d.integracoes || []).map((i) => el('article', { class: 'item' },
-    el('div', { class: 'linha' }, el('strong', { class: 'nome' }, i.nome), etiqueta(i.teste?.ok === false ? 'Com erro' : i.estado, i.falhou || i.teste?.ok === false ? 'aviso' : i.teste?.ok ? 'bom' : 'neutro')),
+    el('div', { class: 'linha robo-integracao' }, el('strong', { class: 'nome' }, i.nome), etiqueta(i.teste?.ok === false ? 'Com erro' : i.estado, i.falhou || i.teste?.ok === false ? 'aviso' : i.teste?.ok ? 'bom' : 'neutro'),
+      i.testavel ? el('div', { class: 'botoes' }, botao('Testar', { nome: i.nome }, { rota: '/api/integracoes/testar', rotuloLongo: 'Testar ' + i.nome })) : null),
     el('p', { class: 'suave' }, [i.capacidade, i.ultimoRecebido ? 'Último evento recebido ' + quandoLeitura(i.ultimoRecebido) : '',
       i.em ? (i.ultimoRecebido ? 'Último encaminhamento ' : 'Último sucesso ') + quandoLeitura(i.em) : '', i.falhou ? 'Falha na última tentativa' : ''].filter(Boolean).join(' · ')),
     i.teste ? el('p', { class: i.teste.ok ? 'suave' : 'aviso' }, i.teste.ok ? 'Teste deu certo ' + quandoLeitura(i.teste.em) : 'Último erro ' + quandoLeitura(i.teste.em) + ': ' + i.teste.erro) : null,
     !i.teste?.ok && i.teste?.sucesso ? el('p', { class: 'suave' }, 'Último sucesso ' + quandoLeitura(i.teste.sucesso)) : null,
-    i.testavel && !i.teste && !i.em ? el('p', { class: 'suave' }, 'Ainda não foi testada.') : null,
-    i.testavel ? el('div', { class: 'botoes' }, botao('Testar', { nome: i.nome }, { rota: '/api/integracoes/testar', rotuloLongo: 'Testar ' + i.nome })) : null));
+    i.testavel && !i.teste && !i.em ? el('p', { class: 'suave' }, 'Ainda não foi testada.') : null));
   return secao('integracoes', 'Integrações', linhas.length ? lista(linhas) : vazio('Não há leitura disponível.'), conexaoDoMercadoLivre(),
     dobra('integracoes-google', 'Autorizar ou cancelar o Google',
       el('p', { class: 'suave' }, 'É feito no próprio celular do robô, com o seu login. Comandos para quem for fazer:'),
@@ -537,10 +537,14 @@ function abaRobo(d, parte, id, apelido) {
   }
   if (grupo === 'configuracoes') {
     o.push(secao('tema', 'Aparência', botaoTema()));
-    bloco('preferencias', 'Avisos', preferenciasRobo(d));
-    bloco('assistente', 'Assistente', d.dia ? assistenteDaCasa(d.dia.assistente) : vazio('A leitura do assistente está indisponível.'));
-    bloco('memoria', 'Memória', abaMemoria());
-    bloco('acesso', 'Acesso externo', cartaoAcessoExterno());
+    const ajustes = [['preferencias', 'Avisos'], ['assistente', 'Assistente'], ['memoria', 'Memória'], ['acesso', 'Acesso externo']];
+    const conteudo = {
+      preferencias: preferenciasRobo(d),
+      assistente: d.dia ? assistenteDaCasa(d.dia.assistente) : vazio('A leitura do assistente está indisponível.'),
+      memoria: abaMemoria(),
+      acesso: cartaoAcessoExterno(),
+    };
+    for (const [chave, titulo] of ajustes) bloco(chave, titulo, conteudo[chave]);
     return [...o, ...segurancaDoPainel()];
   }
   const s = d.servidor || {}, e = s.estacao || {}, ia = d.ias;

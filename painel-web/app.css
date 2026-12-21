@@ -1176,3 +1176,12 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
   .casa-linha-item > details { grid-area: 2 / 1; }
   .casa-linha-item > details[open] { grid-row: 3; }
 }
+
+#conteudo[data-aba="robo"] :is(.cartao, .indicador) { padding: 12px; min-width: 0; }
+#conteudo[data-aba="robo"] :is(.indicadores, .robo-preferencias-grade) { align-items: start; }
+.robo-bloco .item { padding-block: 7px; border-bottom: 1px solid var(--linha); }
+.robo-bloco .item p.suave { font-size: .85rem; margin-block: 4px; }
+.robo-bloco .robo-integracao { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; }
+.robo-integracao .nome { min-width: 0; flex: 1 1 6rem; }
+.robo-integracao .botoes { margin: 0 0 0 auto; }
+.robo-bloco .botoes > :is(button, .bt) { min-height: 44px; width: auto; flex: 0 1 auto; padding: 6px 10px; }
