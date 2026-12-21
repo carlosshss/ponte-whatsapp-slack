@@ -272,6 +272,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       else { c.valor = brl(c.valor + v); if (v < 0) c.estorno = brl(c.estorno + v); else c.bruto = brl(c.bruto + v); }
       c.itens++; porCat.set(chave, c);
     }
+    const filtroAtivo = !!(de || ate || mes || cat || cartao || tipo || texto), idsFiltrados = new Set(filtrados.map((g) => g.id));
     const semValor = filtrados.filter(g=>valorGasto(g.valor)===null).length;
     const porPagina = Math.min(200, Math.max(1, Math.trunc(Number(p.gastosPorPagina)) || GASTOS_POR_PAGINA));
     const paginas = Math.max(1, Math.ceil(filtrados.length / porPagina));
@@ -304,7 +305,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
       },
       categorias: [...porCat.values()].sort((a, b) => b.valor - a.valor),
       pendencias: pend, pendenciasTotal: pend.length,
-      vinculos: ((estado.banco && estado.banco.vinculos) || []).filter((v) => v && v.manual).map((v) => ({ id: v.id, tipo: v.tipo, n: v.n || null, pluggyId: v.pluggyId || null, gastos: (v.gastos || []).map((g) => g.id), em: v.em })),
+      vinculos: ((estado.banco && estado.banco.vinculos) || []).filter((v) => v && v.manual).filter((v) => !filtroAtivo || (v.gastos || []).some((g) => idsFiltrados.has(g.id))).map((v) => ({ id: v.id, tipo: v.tipo, n: v.n || null, pluggyId: v.pluggyId || null, gastos: (v.gastos || []).map((g) => g.id), em: v.em })),
     };
   }
 

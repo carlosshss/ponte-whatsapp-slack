@@ -318,8 +318,17 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
       B.pend = B.pend.filter((x) => x !== p);
       if (m[2] === 'ignorar' || m[2] === 'ignora') { salvarEstado(); return `✅ Ignorei a saída nº ${p.n}.`; }
       const id = p.id ? idDe({ id: p.id }) : '';
-      const g = extras.adicionarGasto(p.valor, m[2], m[3] || p.desc, { dia: p.data, banco: true, ...(id ? { pluggyId: id } : {}), vinculo: { tipo: 'manual', em: Date.now() } });
-      const v = guardarVinculo({ tipo: 'explicacao', n: p.n, pluggyId: id || null, gastos: g && g.id ? [{ id: g.id, antes: null }] : [], pendencia: { ...p } });
+      // a transação já virou gasto (leitura do banco): reaproveita esse gasto em vez de lançar o mesmo valor duas vezes
+      const ja = id ? gastos().find((x) => x.pluggyId === id) : null;
+      let g, v;
+      if (ja) {
+        const antes = { cat: ja.cat, confirmado: ja.confirmado, vinculo: ja.vinculo, como: ja.como };
+        Object.assign(ja, { cat: extras.categoriaDe(m[2]), confirmado: true, vinculo: { tipo: 'manual', em: Date.now() } }); delete ja.como;
+        g = ja; v = guardarVinculo({ tipo: 'explicacao', n: p.n, pluggyId: id, gastos: [{ id: ja.id, antes }], pendencia: { ...p } });
+      } else {
+        g = extras.adicionarGasto(p.valor, m[2], m[3] || p.desc, { dia: p.data, banco: true, ...(id ? { pluggyId: id } : {}), vinculo: { tipo: 'manual', em: Date.now() } });
+        v = guardarVinculo({ tipo: 'explicacao', n: p.n, pluggyId: id || null, gastos: g && g.id ? [{ id: g.id, antes: null }] : [], pendencia: { ...p } });
+      }
       salvarEstado();
       return `✅ Saída nº ${p.n} (${brl(p.valor)}) lançada em *${g.cat}*. Para desfazer: *desfaz vinculo ${v.id}*`;
     }

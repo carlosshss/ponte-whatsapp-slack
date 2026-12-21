@@ -580,3 +580,45 @@ test('FIN06: mês corrente é "até agora", mês sem histórico não vira zero e
   assert.equal(ctx.f(r[2]).emConta, 'R$ 950,00'); assert.equal(ctx.f(r[2]).reservas, 'R$ 405,00'); assert.equal(ctx.f(r[2]).rotulo, ' (até agora)');
   assert.match(ctx.f(r[1]).emConta, /R\$ 500,00 \(parcial/);
 });
+
+test('FIN07: filtro, paginação, totais e ligações manuais usam o mesmo universo', async () => {
+  const { criarPainel } = require('./painel');
+  const gastos = [];
+  for (let i = 1; i <= 57; i++) {
+    const mercado = i <= 15;
+    gastos.push({ id: i, dia: '2026-12-' + String(1 + (i % 28)).padStart(2, '0'), valor: mercado ? 10 : 5, cat: mercado ? (i % 2 ? 'Mercado' : 'supermercado') : 'lazer', desc: 'Gasto ' + i, manual: true });
+  }
+  const estado = { extras: { gastos }, banco: { vinculos: [
+    { id: 1, manual: true, tipo: 'manual', n: 1, gastos: [{ id: 3 }] },
+    { id: 2, manual: true, tipo: 'manual', n: 2, gastos: [{ id: 40 }] },
+  ] } };
+  const painel = criarPainel({ base: require('os').tmpdir(), estado, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas: null, tiposAvisos: {}, host: '127.0.0.1', porta: 0 });
+  const p1 = (await painel.dados({ gastosCat: 'mercado', gastosPorPagina: '10' })).gastos;
+  assert.equal(p1.total, 15); assert.equal(p1.itens.length, 10); assert.equal(p1.paginas, 2);
+  const p2 = (await painel.dados({ gastosCat: 'mercado', gastosPorPagina: '10', gastosPagina: '2' })).gastos;
+  assert.equal(p2.itens.length, 5); assert.equal(p2.pagina, 2);
+  assert.equal(p2.totalLiquido, 150); assert.equal(p2.totalValor, 150);
+  assert.equal(p2.categorias.length, 1, 'totais por categoria só do que está filtrado');
+  assert.equal(p2.categorias[0].valor, p2.totalLiquido, 'categoria concilia com o total do filtro');
+  assert.deepEqual(p2.vinculos.map((v) => v.id), [1], 'ligação de outro gasto (lazer) não aparece com filtro Mercado');
+  const sem = (await painel.dados()).gastos;
+  assert.equal(sem.total, 57); assert.deepEqual(sem.vinculos.map((v) => v.id), [1, 2]);
+});
+
+test('FIN07: explicar uma saída do banco que já virou gasto não lança o valor duas vezes e desfaz', () => {
+  const { criarExtras } = require('./extras');
+  const { criarBanco } = require('./banco');
+  const estado = { extras: { gastos: [] } };
+  const extras = criarExtras({ base: require('os').tmpdir(), cfg: {}, estado, salvarEstado() {}, enviar: async () => {}, claude: async () => 'ok' });
+  extras.lancarCompraBanco({ valor: 50, estabelecimento: 'Loja Teste', dia: '2026-12-02', id: 'tx1' });
+  const banco = criarBanco({ estado, salvarEstado() {}, financas: null, extras, enviar: async () => {} });
+  estado.banco.pend.push({ n: 1, id: 'tx1', valor: 50, desc: 'Loja Teste', data: '2026-12-02' });
+  assert.match(banco.comando('explico 1 mercado'), /lançada em \*mercado\*/);
+  assert.equal(estado.extras.gastos.length, 1, 'continua um único gasto para a transação');
+  assert.equal(estado.extras.gastos[0].cat, 'mercado');
+  assert.equal(estado.extras.gastos[0].confirmado, true);
+  banco.comando('desfaz vinculo 1');
+  assert.equal(estado.extras.gastos.length, 1, 'desfazer não apaga o gasto que já existia');
+  assert.equal(estado.extras.gastos[0].cat, 'outros');
+  assert.equal(estado.banco.pend.length, 1);
+});
