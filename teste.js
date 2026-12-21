@@ -3690,7 +3690,7 @@ test('faturas: cada fatura tem seu lembrete; reenvio, outra unidade e data velha
 });
 
 test('grupo Meu: toda ação que as instruções ensinam à IA passa pelo filtro e chega em quem executa', async () => {
-  const u = require('./util'), fonte = require('fs').readFileSync(require('path').join(__dirname, 'agente.js'), 'utf8'), ins = fonte.slice(fonte.indexOf('INSTRUCOES_PEDIDO = `'), fonte.indexOf('const INSTRUCOES_CONVERSA'));
+  const u = require('./util'), fonte = require('./agente-fonte').lerAgenteFonte(), ins = fonte.slice(fonte.indexOf('INSTRUCOES_PEDIDO = `'), fonte.indexOf('const INSTRUCOES_CONVERSA'));
   const cheio = { comando: 'saldo', texto: 'x', apelido: 'ana', instrucao: 'x', titulo: 'x', conteudo: 'x', itens: ['1'], perfil: 'ana', falarComo: 'Ana', dados: { cpf: '1' }, consulta: 'x', tema: 'x', descricao: 'x', motivo: 'x', conta: 'agua', tipo: 'marcar', empresa: 'x', assunto: 'x' };
   const ensinadas = [...new Set([...ins.matchAll(/"acao":"([a-z_]+)"/g)].map((m) => m[1]))].filter((x) => x !== 'nada'); assert.ok(ensinadas.includes('corte') && ensinadas.includes('buscar_fatura'));
   for (const acao of ensinadas) assert.equal((u.interpretarPedidoAgente(JSON.stringify({ acoes: [{ ...cheio, acao }] }))[0] || {}).acao, acao, 'o filtro descarta ' + acao);
@@ -5420,7 +5420,7 @@ test('privacidade: nenhum CPF escrito no código-fonte', () => {
     const calc = (ate) => { let s = 0; for (let i = 0; i < ate; i++) s += Number(d[i]) * (ate + 1 - i); const r = (s * 10) % 11; return r === 10 ? 0 : r; };
     return calc(9) === Number(d[9]) && calc(10) === Number(d[10]);
   };
-  for (const f of ['agente.js', ...require('./ler-ponte-fonte').arquivosPonte(), 'melhorias.js', 'menu.js', 'contas.js', 'banco.js']) {
+  for (const f of [...require('./agente-fonte').arquivosAgente(), ...require('./ler-ponte-fonte').arquivosPonte(), 'melhorias.js', 'menu.js', 'contas.js', 'banco.js']) {
     const src = fs.readFileSync(path.join(__dirname, f), 'utf8');
     const cands = new Set([
       ...(src.match(/(?<!\d)\d{11}(?!\d)/g) || []),
@@ -9274,7 +9274,7 @@ test('citação na conversa direta é resposta do dono ao robô (executa); em gr
   const r = await daMensagem({ from: '5547@c.us', hasQuotedMsg: true, getQuotedMessage: async () => ({ fromMe: true, to: '5547@c.us', body: 'resposta' }) });
   assert.equal(r.conversaDireta, true);
   const fs = require('fs');
-  const ag = fs.readFileSync(require('path').join(__dirname, 'agente.js'), 'utf8');
+  const ag = require('./agente-fonte').lerAgenteFonte();
   assert.match(ag, /referencia && !referencia\.conversaDireta/, 'só citação de fora fica limitada a explicar/pesquisar');
 });
 
