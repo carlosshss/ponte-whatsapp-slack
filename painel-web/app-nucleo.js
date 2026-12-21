@@ -23,17 +23,18 @@ function botaoTema() {
     el('span', { class: 'simbolo', 'aria-hidden': 'true' }, simbolo), el('span', {}, nome));
 }
 const DESTINOS = {
-  hoje: ['bem-estar', 'atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos'], casa: ['resumo', 'assistente', 'lista', 'lotes', 'recorrencia', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'links', 'encomendas', 'equipamentos', 'gestao', 'orcamento', 'economia', 'bem-estar', 'falta', 'onde-comprar'],
-  aspirador: [], arvore: ['geral'], robo: ['conexao', 'assistente', 'historico', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria', 'autorizacoes'],
+  hoje: ['bem-estar', 'atalhos', 'pendencias', 'agenda', 'tarefas', 'documentos', 'conversas'], busca: [], dinheiro: ['resumo', 'projecao', 'contas', 'cartoes', 'gastos', 'extrato', 'banco', 'financiamentos', 'agora', 'mes', 'longo-prazo'], casa: ['resumo', 'assistente', 'lista', 'lotes', 'recorrencia', 'faturas', 'estoque', 'precos', 'ofertas', 'compras', 'carrinho', 'links', 'encomendas', 'equipamentos', 'gestao', 'orcamento', 'economia', 'bem-estar', 'falta', 'onde-comprar'],
+  aspirador: [], arvore: ['geral'], robo: ['conexao', 'assistente', 'historico', 'preferencias', 'diagnostico', 'desempenho', 'notificacoes', 'integracoes', 'auditoria', 'memoria', 'autorizacoes', 'configuracoes', 'fontes'],
 };
 // Os nomes são os mesmos das seções; o caminho não depende de dados financeiros ou de conteúdo privado.
 const NOMES_SECOES = {
   atalhos:'Atalhos', pendencias:'Pendências', agenda:'Agenda', tarefas:'Central de tarefas', documentos:'Documentos', conversas:'Atendimentos',
+  agora: 'Agora', mes: 'O mês', 'longo-prazo': 'Longo prazo',
   resumo:'Visão geral', projecao:'Próximo mês', contas:'Contas', cartoes:'Cartões', gastos:'Gastos', extrato:'Extrato consolidado', banco:'Banco', financiamentos:'Financiamentos',
   assistente:'Assistente', lista:'Lista e estoque', faturas:'Faturas da casa', estoque:'Lista e estoque', precos:'Preços online', ofertas:'Ofertas locais', compras:'Compras',
   carrinho:'Carrinho', links:'Links para comprar', encomendas:'Encomendas', equipamentos:'Casa e manutenção', gestao:'Gestão da casa', lotes:'Lotes e validade', recorrencia:'Compras recorrentes', orcamento:'Orçamento', economia:'Economia', 'bem-estar':'Bem-estar', 'em-andamento':'Em andamento', historico:'Histórico', 'novo-pedido':'Novo pedido',
   falta:'O que falta', 'onde-comprar':'Onde comprar',
-  claude:'Claude', codex:'Codex', deepseek:'DeepSeek', geral:'Visão geral', conexao:'Visão geral', preferencias:'Avisos', diagnostico:'Diagnóstico',
+  claude:'Claude', codex:'Codex', deepseek:'DeepSeek', geral:'Visão geral', conexao:'Conexão', configuracoes:'Configurações', preferencias:'Avisos', diagnostico:'Diagnóstico',
   desempenho:'Desempenho', notificacoes:'Notificações', integracoes:'Integrações', auditoria:'Auditoria', memoria:'Memória', autorizacoes:'Autorizações',
 };
 // f08: a Casa tem 3 telas (O que falta, Onde comprar, Compras). Os hashes antigos continuam valendo e abrem a tela que recebeu o conteúdo.
@@ -44,7 +45,9 @@ const APELIDOS_DESTINO = {
     ofertas: 'onde-comprar', precos: 'onde-comprar',
     carrinho: 'compras', links: 'compras', encomendas: 'compras', orcamento: 'compras', gestao: 'compras', economia: 'compras',
     faturas: 'dinheiro/contas', 'bem-estar': 'hoje/bem-estar', assistente: 'robo/assistente' },
-  dinheiro: {}, robo: {},
+  dinheiro: { '': 'agora', resumo: 'agora', contas: 'mes', cartoes: 'mes', gastos: 'mes', extrato: 'mes', banco: 'mes', financiamentos: 'longo-prazo', projecao: 'longo-prazo' }, robo: { '': 'conexao', diagnostico: 'conexao', integracoes: 'conexao', fontes: 'conexao',
+    desempenho: 'historico', notificacoes: 'historico', auditoria: 'historico', autorizacoes: 'historico',
+    assistente: 'configuracoes', preferencias: 'configuracoes', memoria: 'configuracoes' },
 };
 function caminhoPainel(aba, parte, id) {
   const nome = aba === 'busca' ? 'Busca global' : ABAS.find(([k]) => k === aba)?.[2] || 'Hoje';
@@ -340,7 +343,7 @@ const numeroDisponivel = (v) => typeof v === 'number' && Number.isFinite(v);
 const totalConhecido = (itens) => Array.isArray(itens) && itens.every((i) => numeroDisponivel(i.valor)) ? itens.reduce((s, i) => s + i.valor, 0) : null;
 function resumoArea(destino, titulo, valor, detalhe, acento = '') {
   return atalho(destino, [el('span', { class: 'suave' }, titulo),
-    el('strong', { class: 'indicador-valor ' + acento }, valor), el('span', { class: 'suave' }, detalhe),
+    el('strong', { class: 'indicador-valor ' + acento + (['Não disponível', 'Sem dado'].includes(valor) ? ' indicador-texto' : '') }, valor), el('span', { class: 'suave' }, detalhe),
     el('span', { class: 'indicador-seta', 'aria-hidden': 'true' }, '›')], 'resumo-area');
 }
 function indicadoresHoje(d) {
@@ -367,7 +370,7 @@ function abaHoje(d, parte, id) {
   const agora = new Date();
   const data = maiuscula(agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
   const destino = (a) => {
-    if (a.aba === 'dinheiro') return a.rotulo === 'Responder' ? 'dinheiro/gastos' : 'dinheiro/contas';
+    if (a.aba === 'dinheiro') return a.rotulo === 'Responder' ? 'dinheiro/agora' : 'dinheiro/contas';
     if (a.aba === 'robo') return 'robo/conexao';
     if (a.aba === 'casa') return 'casa/precos';
     if (a.aba === 'melhorias') return 'arvore';
@@ -420,7 +423,13 @@ function abaHoje(d, parte, id) {
   const resumo = el('div', { class: 'resumo-hoje' }, el('div', {}, el('p', { class: 'chamada' }, n ? quantidade(n, 'pendência', 'pendências') : d.dia ? 'Nenhuma pendência registrada' : 'Dados indisponíveis'),
     el('div', { class: 'resumo-hoje-acoes' }, n ? atalho('hoje/pendencias', 'Para resolver ↓', 'atalho-resumo-hoje') : null,
       atalho('hoje/agenda', 'Ver agenda ↓', 'atalho-resumo-hoje'))), el('span', { class: 'resumo-icone' + (d.dia ? '' : ' indisponivel'), 'aria-hidden': 'true' }, n ? '☼' : d.dia ? '✓' : '!'));
-  return [cabecalho('Hoje', data), resumo, indicadoresHoje(d),
+  const fontes = Array.isArray(d.vigiaFontes) ? d.vigiaFontes : [];
+  const pendentes = fontes.filter(f => f?.estado !== 'atualizada').length;
+  const statusFontes = !fontes.length ? 'Fontes sem informação' : pendentes
+    ? pendentes + ' de ' + quantidade(fontes.length, 'fonte', 'fontes') + ' com pendência'
+    : quantidade(fontes.length, 'fonte em dia', 'fontes em dia');
+  const vigia = atalho('robo/fontes', statusFontes + ' · ' + resumoChecagem(d.coerencia), 'hoje-fontes');
+  return [cabecalho('Hoje', data), resumo, vigia, indicadoresHoje(d),
     secao('atalhos', 'Acesso rápido', el('div', { class: 'lista atalhos hoje-atalhos' }, atalhos.map(([href, marca, titulo]) =>
       atalho(href, [icone(marca), el('span', {}, titulo), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho')))),
     el('div', { class: 'grade-hoje' }, pendencias, secao('agenda', 'Agenda dos próximos dias', agenda, atalho('hoje/agenda', 'Abrir agenda')))];

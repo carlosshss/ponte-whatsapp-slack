@@ -1,16 +1,6 @@
 'use strict';
 const telas = { busca: abaBusca, hoje: abaHoje, dinheiro: dinheiroComAtalhos, casa: abaCasa, aspirador: abaAspirador, arvore: abaArvore, robo: abaRobo };
 
-const SECOES_DINHEIRO = [
-  ['resumo', 'Visão geral'], ['projecao', 'Próximo mês'], ['contas', 'Contas'], ['cartoes', 'Cartões'], ['gastos', 'Gastos'], ['extrato', 'Extrato'], ['banco', 'Banco'], ['financiamentos','Financiamentos'],
-];
-const TITULOS_DINHEIRO = new Map([
-  ['Contas a pagar', 'contas'], ['A receber', 'contas'],
-  ['Cartões', 'cartoes'], ['Compras parceladas', 'cartoes'],
-  ['Gastos', 'gastos'], ['O que foi este gasto?', 'gastos'], ['Compras por tipo', 'gastos'], ['Para onde foi o dinheiro', 'gastos'], ['Outros', 'gastos'],
-  ['No banco, mês a mês', 'banco'],
-]);
-
 // FIN11: o horário e o estado de cada fonte do banco vêm do backend (estado.banco.leituras.*); o navegador não inventa hora de fonte.
 const ESTADO_LEITURA = { atual: ['atual', 'bom'], desatualizado: ['desatualizado', 'aviso'], erro: ['erro na leitura', 'aviso'], nunca_lido: ['nunca lido', 'neutro'] };
 const estadoDaLeitura = (leitura) => (ESTADO_LEITURA[leitura?.estado] ? leitura.estado : 'nunca_lido');
@@ -100,8 +90,6 @@ function visaoDinheiro(d, conteudo) {
       atalho('dinheiro/' + parte, [icone(parte === 'contas' ? 'R$' : '?'), el('span', {}, rotulo),
         el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho')))) : null;
   if (agora) {
-    // Computador: duas colunas da mesma altura. À esquerda o saldo, o que resolver e os números que só aparecem aqui;
-    // à direita "O que falta pagar" e "Como o mês fecha". O último cartão de cada coluna estica até o fim (sem buraco).
     // Celular: as colunas somem (display: contents) e a ordem de importância vem das classes ordem-N.
     const direita = conteudo.filter((no) => no !== agora), extras = indicadoresFinanceiros(d, true);
     const fecha = direita.find((no) => no.querySelector?.('.resumo-mes')) || direita[direita.length - 1];
@@ -120,31 +108,11 @@ function visaoDinheiro(d, conteudo) {
   ];
 }
 
-function dinheiroComAtalhos(d, parte, id) {
+function dinheiroComAtalhos(d, parte, id, apelido) {
   if (parte === 'gastos' && id) return gastoSelecionado(id);
   if (parte === 'contas' && id) return contaSelecionada(d, id);
-  if (parte === 'extrato') return [cabecalho('Dinheiro', 'Tudo o que entrou e saiu'), el('div', { class: 'dinheiro-painel' }, subsecoes('dinheiro', 'extrato', SECOES_DINHEIRO), secao('extrato', 'Extrato consolidado', abaExtrato()))];
-  // Reusa os valores, listas e ações que a aba já gera. Aqui só muda a apresentação.
-  const [titulo, mes, ...corpo] = abaDinheiro(d);
-  const atual = parte || 'resumo', tituloSecao = SECOES_DINHEIRO.find(([id]) => id === atual)[1];
-  const secoes = new Map(SECOES_DINHEIRO.map(([id]) => [id, []]));
-  let grupo = 'resumo';
-  for (const no of corpo) {
-    if (no.tagName === 'H2') {
-      grupo = TITULOS_DINHEIRO.get(no.textContent) || grupo;
-      // A seção já tem o mesmo título no h2 de cima: não repete em h3.
-      if (no.textContent !== tituloSecao) secoes.get(grupo).push(el('h3', { class: 'dinheiro-subtitulo' }, [...no.childNodes]));
-    } else secoes.get(grupo).push(no);
-  }
-  // a conferência fica em Contas, depois do que ainda vai vencer
-  if (d.dia?.contas?.anteriores?.length) secoes.get('contas').push(conferirMeses(d.dia.contas));
-  if ((d.dia?.contasCasa?.faltando || []).length + (d.dia?.contasCasa?.recebidas || []).length) secoes.get('contas').push(dobra('contas-faturas-casa', 'Faturas da casa (pedir e acompanhar)', faturasDaCasa(d.dia.contasCasa)));
-  const secoesAtivas = secoes.get(atual);
-  const conteudo = atual === 'projecao' ? [telaProjecao(d.dia && d.dia.projecao),fontesFinanceiras(d)] : atual === 'resumo' ? visaoDinheiro(d, secoesAtivas)
-    : atual === 'financiamentos' ? telaFinanciamentos(d) : [...(secoesAtivas.length ? secoesAtivas : [el('p', { class: 'estado-vazio' }, 'Nenhum dado disponível nesta seção.')]), ...(['banco','cartoes'].includes(atual) ? [fontesFinanceiras(d)] : [])];
-  const seguinte = new Date(Number(d.resumo.mes.slice(0, 4)), Number(d.resumo.mes.slice(5, 7)), 15);
-  return [cabecalho(titulo.textContent, atual === 'projecao' ? maiuscula(MES[seguinte.getMonth()]) + ' de ' + seguinte.getFullYear() : mes.textContent + ' de ' + d.resumo.mes.slice(0, 4)),
-    el('div', { class: 'dinheiro-painel' }, subsecoes('dinheiro', atual, SECOES_DINHEIRO), secao(atual, tituloSecao, conteudo))];
+  if (parte === 'extrato' && id) return [cabecalho('Dinheiro', 'Tudo o que entrou e saiu'), el('div', { class: 'dinheiro-painel' }, subsecoes('dinheiro', 'mes', TELAS_DINHEIRO), secao('extrato', 'Extrato consolidado', abaExtrato()))];
+  return telaDinheiro(d, APELIDOS_DESTINO.dinheiro[parte] || parte, apelido || parte);
 }
 
 // ---------- Extrato consolidado (P1/M03) ----------
@@ -176,7 +144,7 @@ function consultaExtrato() {
   return p.toString();
 }
 function recarregarTelaExtrato() {
-  if (D && csrf && destinoAtual().slice(0, 2).join('/') === 'dinheiro/extrato') desenhar();
+  if (D && csrf && naTelaDoExtrato()) desenhar();
 }
 function carregarExtrato(forcar = false) {
   const consulta = consultaExtrato();
@@ -186,7 +154,7 @@ function carregarExtrato(forcar = false) {
   const r = api('/api/financeiro?' + consulta).then((dados) => {
     if (csrf === token && requisicaoExtrato === r) {
       extratoPainel = { situacao: 'pronto', dados, consulta, em: dados.carregando ? 0 : Date.now() };
-      if (dados.carregando) setTimeout(() => { if (csrf === token && destinoAtual()[1] === 'extrato') carregarExtrato(true); }, 4000);
+      if (dados.carregando) setTimeout(() => { if (csrf === token && naTelaDoExtrato()) carregarExtrato(true); }, 4000);
     }
   }).catch((e) => {
     if (csrf !== token || requisicaoExtrato !== r) return;
@@ -303,7 +271,7 @@ function abaExtrato() {
       [quantidade(j.avisos.filter((a) => a.tipo === 'possivel-duplicata').length, 'par de lançamentos parecidos', 'pares de lançamentos parecidos') + ' em origens diferentes: possível repetição, não removi automaticamente; vale conferir os IDs.',
        j.avisos.some((a) => a.tipo === 'fatura-cobertura-parcial') ? 'Há pagamento de fatura sem compras lidas do mesmo cartão: mantido no total e sinalizado como cobertura parcial.' : '',
        j.avisos.some((a) => a.tipo === 'fatura-sem-compras') ? 'Pagamento de fatura sem compras do cartão foi mantido no total para não sumir.' : ''].filter(Boolean).join(' ')) : null,
-    el('div', { class: 'ferramentas' }, q, de, ate, fonte, ordem, el('div', { class: 'resumo-filtro' }, el('span', { class: 'suave', role: 'status' }, quantidade(j.total, 'lançamento', 'lançamentos')), limpar)),
+    el('div', { class: 'ferramentas' }, q, el('label', {}, 'Desde', de), el('label', {}, 'Até', ate), el('label', {}, 'Origem', fonte), el('label', {}, 'Ordenar por', ordem), el('div', { class: 'resumo-filtro' }, el('span', { class: 'suave', role: 'status' }, quantidade(j.total, 'lançamento', 'lançamentos')), limpar)),
     j.itens.length ? el('div', { class: 'lista' }, j.itens.map(linhaExtrato)) : el('p', { class: 'estado-vazio' }, e.consulta ? 'Nenhum lançamento com estes filtros.' : 'Nenhum lançamento para mostrar.'),
     j.paginas > 1 ? pagina : null,
     futuras?.total ? dobra('extrato-parcelas', 'Parcelas futuras (estimativa' + (futuras.total > (futuras.itens?.length || 0) ? ' · mostrando ' + (futuras.itens?.length || 0) + ' de ' + futuras.total : '') + ')', el('p', { class: 'suave' }, 'Calculadas pelo número da parcela; o banco só confirma quando entra na fatura. Total estimado de todas: ' + emReais(futuras.centavos) + (futuras.truncado ? ' · lista truncada em ' + futuras.exibidas + ' itens' : '') + '.'),
@@ -323,7 +291,7 @@ function carregarGasto(id) {
     if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
     else gastoAberto = { id, situacao: e.status === 404 ? 'ausente' : 'erro' };
   }).finally(() => {
-    if (D && csrf === token && destinoAtual().join('/') === 'dinheiro/gastos/' + id) desenhar();
+    if (D && csrf === token && destinoAtual().slice(0, 3).join('/') === 'dinheiro/gastos/' + id) desenhar();
   });
 }
 

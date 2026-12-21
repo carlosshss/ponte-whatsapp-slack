@@ -559,19 +559,24 @@ function datasDaOferta(o, data) {
 function secaoPorItem(porItem, ofertas, cartao) {
   if (!Array.isArray(porItem) || !porItem.length) return null;
   const rotulo = { acabou: ['Acabou', 'atencao'], acabando: ['Acabando', 'info'], pouco: ['Pouco', 'info'] };
+  const semOferta = g => g.semOferta && g.melhor == null && !g.totalAlternativas && !g.alternativas?.length;
+  const sem = porItem.filter(semOferta);
   return el('div', { class: 'casa-ofertas-por-item' },
     el('h3', { class: 'casa-ofertas-faltam' }, 'Para os itens em falta'),
-    porItem.map((g) => {
+    porItem.filter(g => !semOferta(g)).map((g) => {
       const [txt, tom] = rotulo[g.estado] || [g.estado || 'Em falta', 'neutro'];
       const alt = (g.alternativas || []).map((i) => ofertas[i]).filter(Boolean), total = Number.isFinite(g.totalAlternativas) ? g.totalAlternativas : alt.length, melhor = g.melhor != null ? ofertas[g.melhor] : null;
-      return el('div', { class: 'casa-oferta-grupo', 'data-estado': g.estado || null },
-        el('div', { class: 'cabeca-preco' }, etiqueta(txt, tom), el('h4', { class: 'nome' }, maiuscula(g.nome))),
-        melhor ? [el('p', { class: 'suave' }, 'Melhor equivalente'), cartao(melhor)]
-          : el('p', { class: 'suave' }, g.semOferta ? 'Sem oferta local' : 'Sem equivalente confirmado; veja as alternativas a conferir.'),
+      return el('div', { class: 'cartao casa-oferta-grupo casa-oferta-compacta', 'data-estado': g.estado || null },
+        el('div', { class: 'cabeca-preco' }, el('h4', { class: 'nome' }, maiuscula(g.nome)), etiqueta(txt, tom)),
+        melhor ? el('div', {}, el('p', { class: 'suave' }, 'Melhor equivalente'), cartao(melhor))
+          : el('p', { class: 'suave' }, 'Sem equivalente confirmado; veja as alternativas a conferir.'),
         total ? dobra('casa-oferta-alt-' + chaveProduto(g.nome).replace(/\s+/g, '-'), 'Alternativas a conferir (' + total + ')',
           el('div', { class: 'grade-precos' }, alt.map((o) => cartao(o))),
           total > alt.length ? el('p', { class: 'suave' }, 'Mostrando as ' + alt.length + ' primeiras de ' + total + '; as demais estão em Todas as ofertas, filtro Alternativas a conferir.') : null) : null);
-    }));
+    }),
+    sem.length ? el('div', { class: 'casa-sem-oferta' },
+      el('h4', {}, 'Sem oferta local'),
+      el('p', {}, 'Sem oferta nos mercados lidos: ' + sem.map(g => maiuscula(g.nome)).join(', '))) : null);
 }
 function cartaoPrecoDaLista(i) {
   const tom = ['incompativel', 'anterior', 'falha'].includes(i.estadoCotacao) ? 'atencao'

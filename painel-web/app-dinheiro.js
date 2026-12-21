@@ -458,102 +458,130 @@ function conferirMeses(c) {
     ...grupos);
 }
 function abaDinheiro(d) {
-  const c = d.dia && d.dia.contas, o = [el('h1', {}, 'Dinheiro'), el('p', { class: 'suave' }, maiuscula(nomeMes(d.resumo.mes)))];
+  // f08: a aba é composta por funções de bloco (abaixo); as telas novas (app-dinheiro-telas.js) chamam as mesmas funções, cada uma no seu lugar.
+  const o = [el('h1', {}, 'Dinheiro'), el('p', { class: 'suave' }, maiuscula(nomeMes(d.resumo.mes)))];
+  o.push(...blocoSaldoAgora(d), ...blocoFaltaPagar(d), ...blocoComoMesFecha(d));
+  if (d.banco.conectado) o.push(...blocoBanco(d.banco));
+  o.push(...blocoCartoesDoMes(d), ...blocoContas(d), ...blocoGastosDoMes(d), ...blocoClassificar(d), ...blocoGastosPorCategoria(d), ...blocoOutrosGastos(d));
+  return o;
+}
+/** "Quanto posso gastar agora": saldo em conta, reservas e o que sobra. Os números vêm prontos do payload (dia.livre). */
+function blocoSaldoAgora(d) {
+  const c = d.dia && d.dia.contas, v = d.dia && d.dia.livre;
+  if (!v) return [];
+  const mostrar = n => numeroDisponivel(n) ? reais(n) : 'Não disponível';
+  const ln = (r, x) => el('div', { class: 'linha suave' }, el('span', {}, r), el('strong', {}, mostrar(x)));
+  const bruto = numeroDisponivel(v.conta) && numeroDisponivel(v.guardado) ? v.conta + v.guardado : null;
+  const reservas = Array.isArray(v.guardados) ? v.guardados : [];
+  const faturasReservas = reservas.every(g => numeroDisponivel(g.fatura)) ? reservas.reduce((s,g)=>s+g.fatura,0) : null;
+  const faturasTotal = numeroDisponivel(v.cartoes) && numeroDisponivel(faturasReservas) ? v.cartoes + faturasReservas : null;
+  const detalhe = v.detalheCompromissos;
+  const compromissos = numeroDisponivel(detalhe?.total) ? detalhe.total : numeroDisponivel(v.abertas) && numeroDisponivel(faturasTotal) ? v.abertas + faturasTotal : null;
+  const l = v.leituras?.saldo;
+  const composicao = el('div', { class: 'dinheiro-composicao' },
+    ...((v.contas || []).map(x => ln('Em conta: ' + x.nome, x.valor))),
+    ...reservas.map(x => ln('Reserva: ' + x.nome, x.valor)),
+    el('h4', {}, 'O que está sendo descontado'),
+    ...(detalhe ? [
+      ...[
+        ['conta', 'Contas em aberto deste mês'],
+        ['casa', 'Financiamento da casa'],
+        ['fatura_fechada', 'Faturas fechadas ainda não pagas'],
+        ['fatura_aberta', 'Faturas abertas (sem as parcelas abaixo)'],
+        ['parcela', 'Parcelas consideradas neste cálculo'],
+      ].map(([tipo, titulo]) => {
+        const itens = detalhe.itens.filter(x => x.tipo === tipo);
+        return el('div', {class:'compromissos-grupo'}, ln(titulo, itens.reduce((s,x)=>s+x.valor,0)),
+          ...itens.map(x=>el('div',{class:'linha suave'},el('span',{},
+            x.nome + (x.cartao ? ' · '+x.cartao : '') + (x.numero && x.parcelas ? ' · '+x.numero+'/'+x.parcelas : ''),
+            el('small', {class:'suave'}, x.vence ? 'Vence '+diaMes(x.vence)+'/'+x.vence.slice(0,4) : 'Vencimento não informado')),
+            el('strong',{},mostrar(x.valor)))),
+          itens.length ? null : el('p',{class:'suave'},'Nenhum item considerado.'));
+      }),
+      !detalhe.cartoesLidos ? el('p',{class:'aviso'},'Cartões sem leitura: o cálculo não inclui faturas ou parcelas não conhecidas.') : null,
+      !detalhe.confere ? el('p',{class:'aviso'},'Atenção: a lista não concilia com o cálculo. Diferença não detalhada: '+mostrar(detalhe.diferenca)+'.') : null,
+      ln('Total dos itens descontados', detalhe.total)
+    ] : [ln('Contas em aberto do mês e casa', v.abertas), ln('Faturas e parcelas consideradas (total)', faturasTotal),
+      el('p',{class:'aviso'},'Detalhamento por lançamento indisponível nesta versão.')]),
+    ...reservas.filter(x => x.fatura).map(x => ln('Fatura vinculada à reserva: ' + x.nome, x.fatura)),
+    el('p', {class:'suave'}, 'A fatura vinculada já está incluída no total de faturas. Não desconte novamente. O cálculo usa o saldo e as reservas registrados, não confirma resgate imediato.'),
+    v.antigas?.qtd ? el('p',{class:'suave'}, 'Contas de meses anteriores em aberto, fora desta estimativa: ' + mostrar(v.antigas.total)) : null,
+    el('p',{class:'suave'}, 'Receitas futuras não entram nesta estimativa.'));
+  const semReserva = numeroDisponivel(v.margemAposCompromissos) ? v.margemAposCompromissos : null; // vem pronto do backend (saldo-livre.js), não é recalculado aqui
+  const cartao = (el('div', { class: 'cartao dinheiro-agora' },
+    el('div', { class: 'suave' }, 'Saldo em conta agora'),
+    el('span', {class:'g livre' + (!numeroDisponivel(v.conta) ? ' din-sem-valor' : '') + (v.conta > 0 ? ' entra' : v.conta < 0 ? ' sai' : '')}, mostrar(v.conta)),
+    el('p',{class:'saldo-fonte suave'}, 'Última leitura válida do banco' + (l?.validaEm || v.em ? ' · ' + quandoLeitura(l?.validaEm || v.em) : '') + (l?.motivo ? ' · atualização falhou' : '')),
+    el('div',{class:'dinheiro-saldos'},
+      ln('Reservas / aplicações', v.guardado),
+      el('p',{class:'suave'},'Podem estar vinculadas ao limite do cartão; não são saldo livre em conta.'),
+      ln('Total em contas e reservas', bruto),
+      // com o detalhamento, o total descontado é o mesmo de "O que falta pagar": não repete aqui
+      detalhe ? null : ln('Compromissos considerados', compromissos)),
+    el('div',{class:'dinheiro-sobra'},
+      el('div',{class:'suave'}, semReserva !== null && semReserva < 0 ? 'Falta em conta para os compromissos' : 'Sobra em conta, sem tocar nas reservas'),
+      el('strong',{class:'g' + (semReserva === null ? ' din-sem-valor' : '') + (semReserva > 0 ? ' entra' : semReserva < 0 ? ' sai' : '')}, mostrar(semReserva)),
+      detalhe && Array.isArray(c?.aPagar) ? el('p',{class:'suave'},'Saldo em conta menos o total de "O que falta pagar".') : null,
+      numeroDisponivel(v.margemComGarantia) && v.margemComGarantia !== semReserva ? el('p',{class:'suave'},'Se a reserva vinculada cobrir a fatura: ' + reais(v.margemComGarantia) + ' (não é resgate confirmado).') : null),
+    dobra('dinheiro-composicao','Ver contas, faturas e parcelas descontadas',composicao)));
+  return [el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'Quanto posso gastar agora'), cartao)];
+}
+/**
+ * F2 (FIN10): de onde vem o total de "O que falta pagar". Só cartão (faturas e parcelas) leva aos Cartões; só contas leva às Contas;
+ * misto mostra os dois botões. A decisão usa as partes que o payload já separou (dia.livre.detalheCompromissos.itens); nada é recalculado.
+ */
+function destinosDoQueFaltaPagar(partes) {
+  const DO_CARTAO = ['fatura_aberta', 'fatura_fechada', 'parcela'];
+  const cartao = partes.some((x) => DO_CARTAO.includes(x.tipo));
+  const contas = !cartao || partes.some((x) => !DO_CARTAO.includes(x.tipo));
+  return { cartao, contas };
+}
+/** "O que falta pagar": total, partes e o caminho para pagar (Cartões e/ou Contas). */
+function blocoFaltaPagar(d) {
+  const c = d.dia && d.dia.contas, v = d.dia && d.dia.livre;
+  if (!(c && Array.isArray(c.aPagar))) return [];
+  const partes = v?.detalheCompromissos?.itens || [], soma = (tipos) => Math.round(partes.filter((x) => tipos.includes(x.tipo)).reduce((s, x) => s + (x.valor || 0), 0) * 100) / 100;
+  const total = v?.detalheCompromissos ? v.detalheCompromissos.total : (c.totais?.contasProximos30?.valor ?? null);
+  const vai = destinosDoQueFaltaPagar(partes);
+  return [el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'O que falta pagar'), el('div', { class: 'cartao' },
+      el('div', { class: 'linha' }, el('strong', {}, 'Total a pagar'), el('strong', {}, total === null ? 'Não disponível' : reais(total))),
+      v?.detalheCompromissos ? [[quantidade(partes.filter(x => x.tipo === 'conta').length, 'conta do mês', 'contas do mês'), ['conta']], ['Prestação da casa', ['casa']], ['Faturas do cartão', ['fatura_aberta', 'fatura_fechada']], ['Parcelas', ['parcela']]].map(([nome, tipos]) => el('div', { class: 'linha' }, el('span', { class: 'suave' }, nome), el('span', {}, reais(soma(tipos))))) : null,
+      c.atrasadas?.length ? el('p', { class: 'suave' }, quantidade(c.atrasadas.length, 'conta antiga', 'contas antigas') + ' sem marcação, fora desta soma.') : null,
+      el('div', { class: 'botoes din-ir-para' }, vai.cartao ? atalho('dinheiro/cartoes', 'Ver cartões') : null, vai.contas ? atalho('dinheiro/contas', 'Ver e marcar como pagas') : null)))];
+}
+/** "Como o mês fecha": mês inteiro, contando o que já foi pago (por isso difere de "O que falta pagar"). */
+function blocoComoMesFecha(d) {
+  const c = d.dia && d.dia.contas;
+  if (!c) return [];
+  const k = c.cartoes, entra = c.renda && c.renda.length ? c.renda.map((x) => x.nome + ' ' + (x.nota || '')).join(' · ') : '';
+  const faixa = (nome, valor, sub) => el('div', { class: 'faixa' }, el('div', { class: 'linha' }, el('span', {}, nome, sub ? el('span', { class: 'suave' }, ' · ' + sub) : null), mov(-valor)),
+    el('div', { class: 'barra saida', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.min(100, Math.max(valor > 0 ? 1 : 0, valor / Math.max(1, c.entradas) * 100)).toFixed(1) + '%' })));
+  const diferencaEntradas = numeroDisponivel(c.entradasLancadas) && numeroDisponivel(c.entradas) && Math.abs(c.entradasLancadas - c.entradas) >= 0.005;
+  const blocoMes = (el('div', { class: 'cartao resumo-mes' }, el('div', { class: 'suave' }, 'Entradas previstas/reconhecidas no controle'), mov(c.entradas, 'g livre'), entra ? el('div', { class: 'suave' }, entra) : null,
+    diferencaEntradas ? el('p', { class: 'suave' }, 'Lançamentos de entrada nas contas: ' + reais(c.entradasLancadas) + ' (recebidos ' + reais(c.entradasRecebidas || 0) + '). O extrato pode ter outras entradas; não some universos diferentes.') : null,
+    faixa('Contas do mês', c.despesas), k ? faixa('Faturas do cartão (abertas e fechadas)', k.total) : null, k ? faixa('Parcelas e casa', k.parceladas) : null,
+    c.podeCopiar ? null : el('div', { class: 'linha sobra' }, el('span', {}, c.saldo < 0 ? 'Resultado previsto: falta' : k ? 'Resultado previsto do controle' : 'Resultado previsto das contas'), mov(c.saldo, 'g')),
+    el('p', { class: 'suave' }, 'Planejado x realizado: este resumo usa lançamentos do controle de contas, não substitui o saldo do banco nem o extrato.')));
+  return [el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'Como o mês fecha'), el('p', { class: 'suave' }, 'Mês inteiro, contando o que já foi pago. Por isso difere de "O que falta pagar".'), blocoMes)];
+}
+/** Cartões e compras parceladas (só quando o banco devolveu os cartões). */
+function blocoCartoesDoMes(d) {
+  const c = d.dia && d.dia.contas;
+  return c && c.cartoes ? blocoCartoes(c.cartoes) : [];
+}
+/** Contas a pagar e a receber, mês que vem, adicionar, apagar, "vem no cartão" e já pagas. */
+function blocoContas(d) {
+  const c = d.dia && d.dia.contas, o = [];
   const linhaFaturaPaga = (f) => {
     const valor = Math.abs(Number(f && f.valor) || 0), conta = f && f.conta ? ' · ' + f.conta : '';
     const detalhe = [f && f.data ? diaMes(f.data) : '', f && f.descricao ? f.descricao : 'pagamento de fatura', 'confirmada pela API do banco'].filter(Boolean).join(' · ');
     return el('div', { class: 'item linha' }, el('div', {}, el('div', { class: 'nome' }, 'Fatura paga' + conta), el('div', { class: 'suave' }, detalhe)), mov(-valor));
   };
-  let blocoMes = null;
-  if (c) {
-    const k = c.cartoes, entra = c.renda && c.renda.length ? c.renda.map((x) => x.nome + ' ' + (x.nota || '')).join(' · ') : '';
-    const faixa = (nome, valor, sub) => el('div', { class: 'faixa' }, el('div', { class: 'linha' }, el('span', {}, nome, sub ? el('span', { class: 'suave' }, ' · ' + sub) : null), mov(-valor)),
-      el('div', { class: 'barra saida', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.min(100, Math.max(valor > 0 ? 1 : 0, valor / Math.max(1, c.entradas) * 100)).toFixed(1) + '%' })));
-    const diferencaEntradas = numeroDisponivel(c.entradasLancadas) && numeroDisponivel(c.entradas) && Math.abs(c.entradasLancadas - c.entradas) >= 0.005;
-    blocoMes = (el('div', { class: 'cartao resumo-mes' }, el('div', { class: 'suave' }, 'Entradas previstas/reconhecidas no controle'), mov(c.entradas, 'g livre'), entra ? el('div', { class: 'suave' }, entra) : null,
-      diferencaEntradas ? el('p', { class: 'suave' }, 'Lançamentos de entrada nas contas: ' + reais(c.entradasLancadas) + ' (recebidos ' + reais(c.entradasRecebidas || 0) + '). O extrato pode ter outras entradas; não some universos diferentes.') : null,
-      faixa('Contas do mês', c.despesas), k ? faixa('Faturas do cartão (abertas e fechadas)', k.total) : null, k ? faixa('Parcelas e casa', k.parceladas) : null,
-      c.podeCopiar ? null : el('div', { class: 'linha sobra' }, el('span', {}, c.saldo < 0 ? 'Resultado previsto: falta' : k ? 'Resultado previsto do controle' : 'Resultado previsto das contas'), mov(c.saldo, 'g')),
-      el('p', { class: 'suave' }, 'Planejado x realizado: este resumo usa lançamentos do controle de contas, não substitui o saldo do banco nem o extrato.')));
-  }
-  const v = d.dia && d.dia.livre;
-  if (v) {
-    const mostrar = n => numeroDisponivel(n) ? reais(n) : 'Não disponível';
-    const ln = (r, x) => el('div', { class: 'linha suave' }, el('span', {}, r), el('strong', {}, mostrar(x)));
-    const bruto = numeroDisponivel(v.conta) && numeroDisponivel(v.guardado) ? v.conta + v.guardado : null;
-    const reservas = Array.isArray(v.guardados) ? v.guardados : [];
-    const faturasReservas = reservas.every(g => numeroDisponivel(g.fatura)) ? reservas.reduce((s,g)=>s+g.fatura,0) : null;
-    const faturasTotal = numeroDisponivel(v.cartoes) && numeroDisponivel(faturasReservas) ? v.cartoes + faturasReservas : null;
-    const detalhe = v.detalheCompromissos;
-    const compromissos = numeroDisponivel(detalhe?.total) ? detalhe.total : numeroDisponivel(v.abertas) && numeroDisponivel(faturasTotal) ? v.abertas + faturasTotal : null;
-    const l = v.leituras?.saldo;
-    const composicao = el('div', { class: 'dinheiro-composicao' },
-      ...((v.contas || []).map(x => ln('Em conta: ' + x.nome, x.valor))),
-      ...reservas.map(x => ln('Reserva: ' + x.nome, x.valor)),
-      el('h4', {}, 'O que está sendo descontado'),
-      ...(detalhe ? [
-        ...[
-          ['conta', 'Contas em aberto deste mês'],
-          ['casa', 'Financiamento da casa'],
-          ['fatura_fechada', 'Faturas fechadas ainda não pagas'],
-          ['fatura_aberta', 'Faturas abertas (sem as parcelas abaixo)'],
-          ['parcela', 'Parcelas consideradas neste cálculo'],
-        ].map(([tipo, titulo]) => {
-          const itens = detalhe.itens.filter(x => x.tipo === tipo);
-          return el('div', {class:'compromissos-grupo'}, ln(titulo, itens.reduce((s,x)=>s+x.valor,0)),
-            ...itens.map(x=>el('div',{class:'linha suave'},el('span',{},
-              x.nome + (x.cartao ? ' · '+x.cartao : '') + (x.numero && x.parcelas ? ' · '+x.numero+'/'+x.parcelas : ''),
-              el('small', {class:'suave'}, x.vence ? 'Vence '+diaMes(x.vence)+'/'+x.vence.slice(0,4) : 'Vencimento não informado')),
-              el('strong',{},mostrar(x.valor)))),
-            itens.length ? null : el('p',{class:'suave'},'Nenhum item considerado.'));
-        }),
-        !detalhe.cartoesLidos ? el('p',{class:'aviso'},'Cartões sem leitura: o cálculo não inclui faturas ou parcelas não conhecidas.') : null,
-        !detalhe.confere ? el('p',{class:'aviso'},'Atenção: a lista não concilia com o cálculo. Diferença não detalhada: '+mostrar(detalhe.diferenca)+'.') : null,
-        ln('Total dos itens descontados', detalhe.total)
-      ] : [ln('Contas em aberto do mês e casa', v.abertas), ln('Faturas e parcelas consideradas (total)', faturasTotal),
-        el('p',{class:'aviso'},'Detalhamento por lançamento indisponível nesta versão.')]),
-      ...reservas.filter(x => x.fatura).map(x => ln('Fatura vinculada à reserva: ' + x.nome, x.fatura)),
-      el('p', {class:'suave'}, 'A fatura vinculada já está incluída no total de faturas. Não desconte novamente. O cálculo usa o saldo e as reservas registrados, não confirma resgate imediato.'),
-      v.antigas?.qtd ? el('p',{class:'suave'}, 'Contas de meses anteriores em aberto, fora desta estimativa: ' + mostrar(v.antigas.total)) : null,
-      el('p',{class:'suave'}, 'Receitas futuras não entram nesta estimativa.'));
-    const semReserva = numeroDisponivel(v.margemAposCompromissos) ? v.margemAposCompromissos : null; // vem pronto do backend (saldo-livre.js), não é recalculado aqui
-    o.push(el('div', { class: 'cartao dinheiro-agora' },
-      el('div', { class: 'suave' }, 'Saldo em conta agora'),
-      el('span', {class:'g livre' + (v.conta > 0 ? ' entra' : v.conta < 0 ? ' sai' : '')}, mostrar(v.conta)),
-      el('p',{class:'saldo-fonte suave'}, 'Última leitura válida do banco' + (l?.validaEm || v.em ? ' · ' + quandoLeitura(l?.validaEm || v.em) : '') + (l?.motivo ? ' · atualização falhou' : '')),
-      el('div',{class:'dinheiro-saldos'},
-        ln('Reservas / aplicações', v.guardado),
-        el('p',{class:'suave'},'Podem estar vinculadas ao limite do cartão; não são saldo livre em conta.'),
-        ln('Total em contas e reservas', bruto),
-        // com o detalhamento, o total descontado é o mesmo de "O que falta pagar": não repete aqui
-        detalhe ? null : ln('Compromissos considerados', compromissos)),
-      el('div',{class:'dinheiro-sobra'},
-        el('div',{class:'suave'}, semReserva !== null && semReserva < 0 ? 'Falta em conta para os compromissos' : 'Sobra em conta, sem tocar nas reservas'),
-        el('strong',{class:'g' + (semReserva > 0 ? ' entra' : semReserva < 0 ? ' sai' : '')}, mostrar(semReserva)),
-        detalhe && Array.isArray(c?.aPagar) ? el('p',{class:'suave'},'Saldo em conta menos o total de "O que falta pagar".') : null,
-        numeroDisponivel(v.margemComGarantia) && v.margemComGarantia !== semReserva ? el('p',{class:'suave'},'Se a reserva vinculada cobrir a fatura: ' + reais(v.margemComGarantia) + ' (não é resgate confirmado).') : null),
-      dobra('dinheiro-composicao','Ver contas, faturas e parcelas descontadas',composicao)));
-  }
-  if (v) o.push(el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'Quanto posso gastar agora'), o.pop()));
-  if (c && Array.isArray(c.aPagar)) {
-    const partes = v?.detalheCompromissos?.itens || [], soma = (tipos) => Math.round(partes.filter((x) => tipos.includes(x.tipo)).reduce((s, x) => s + (x.valor || 0), 0) * 100) / 100;
-    const itens = c.aPagar, total = v?.detalheCompromissos ? v.detalheCompromissos.total : (c.totais?.contasProximos30?.valor ?? null);
-    o.push(el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'O que falta pagar'), el('div', { class: 'cartao' },
-      el('div', { class: 'linha' }, el('strong', {}, 'Total a pagar'), el('strong', {}, total === null ? 'Não disponível' : reais(total))),
-      v?.detalheCompromissos ? [[quantidade(itens.length, 'conta do mês', 'contas do mês'), ['conta']], ['Prestação da casa', ['casa']], ['Faturas do cartão', ['fatura_aberta', 'fatura_fechada']], ['Parcelas', ['parcela']]].map(([nome, tipos]) => el('div', { class: 'linha' }, el('span', { class: 'suave' }, nome), el('span', {}, reais(soma(tipos))))) : null,
-      c.atrasadas?.length ? el('p', { class: 'suave' }, quantidade(c.atrasadas.length, 'conta antiga', 'contas antigas') + ' sem marcação, fora desta soma.') : null,
-      (() => { const soCartao = (partes.length > 0 && partes.every((x) => ['fatura_aberta','fatura_fechada','parcela'].includes(x.tipo)) && !(itens || []).some((x) => x.nome));
-
-        return soCartao ? atalho('dinheiro/cartoes', 'Ver cartões') : atalho('dinheiro/contas', 'Ver e marcar como pagas'); })())));
-  }
-  if (blocoMes) o.push(el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'Como o mês fecha'), el('p', { class: 'suave' }, 'Mês inteiro, contando o que já foi pago. Por isso difere de "O que falta pagar".'), blocoMes));
-  if (d.banco.conectado) o.push(...blocoBanco(d.banco));
   if (c) {
     const ORIGEM = ORIGEM_CONTA;
     const conta = (l, rot) => el('div',{class:'conta-com-acoes'},
       linkConta(l,rot==='Recebi'?l.valor:-l.valor,quandoVence(l)+(ORIGEM[l.origem]?' · '+ORIGEM[l.origem]:'')),
       botao(rot,{acao:'pagar',id:l.n},{classe:'on',rotuloLongo:rot+': '+l.nome}));
-    if (c.cartoes) o.push(...blocoCartoes(c.cartoes));
     o.push(el('h2', {}, 'Contas a pagar'));
     if (c.aPagar.length) {
       const hoje = new Date(), iso = hoje.getFullYear()+'-'+doisDigitos(hoje.getMonth()+1)+'-'+doisDigitos(hoje.getDate());
@@ -607,7 +635,15 @@ function abaDinheiro(d) {
       o.push(dobra('feitas', tituloFeitas, lista([...linhasFeitas, ...linhasFaturasFeitas]), totalizador));
     }
   }
-  o.push(el('h2', {}, 'Gastos'), ...blocoGastos(d));
+  return o;
+}
+/** Lista de gastos com filtros (o filtro e a página vão na consulta ao /api/dados). */
+function blocoGastosDoMes(d) {
+  return [el('h2', {}, 'Gastos'), ...blocoGastos(d)];
+}
+/** "O que foi este gasto?": a próxima saída para classificar, com as categorias como botões. */
+function blocoClassificar(d) {
+  const o = [];
   const ex = (d.dia && d.dia.aExplicar) || [];
   if (ex.length) {
     o.push(el('h2', {}, 'O que foi este gasto?'), el('p', { class: 'suave' }, 'Toque na categoria. Na próxima compra na mesma loja eu já sei.'),
@@ -615,16 +651,25 @@ function abaDinheiro(d) {
         el('div', { class: 'botoes' }, d.dia.categorias.map(([k, n]) => botao(n, { acao: g.acao, id: g.id, cat: k })), g.acao === 'explicar' ? botao('Ignorar', { acao: g.acao, id: g.id, cat: 'ignorar' }, { classe: 'leve' }) : null)))));
     if (ex.length > 1) o.push(vazio('Depois deste, ' + (ex.length === 2 ? 'falta 1.' : 'faltam ' + (ex.length - 1) + '.')));
   }
-  const i = d.meses.length - 1, gg = d.gastos || {}, cats = (gg.categorias || []).map((s) => ({ n: s.cat, v: Number(s.valor) || 0, sv: s.semValor || 0 })).filter((x) => x.v !== 0).sort((a, b) => b.v - a.v), max = Math.max(1, ...cats.map((x) => Math.abs(x.v)));
+  return o;
+}
+/** Gastos por categoria: o mesmo recorte da lista (o backend devolve gastos.categorias e gastos.totalLiquido). */
+function blocoGastosPorCategoria(d) {
+  const o = [];
+  const gg = d.gastos || {}, cats = (gg.categorias || []).map((s) => ({ n: s.cat, v: Number(s.valor) || 0, sv: s.semValor || 0 })).filter((x) => x.v !== 0).sort((a, b) => b.v - a.v), max = Math.max(1, ...cats.map((x) => Math.abs(x.v)));
   // FIN07: o gráfico usa a mesma lista filtrada que o backend devolve (gastos.categorias e gastos.totalLiquido); nada é recalculado aqui
   o.push(el('h2', {}, 'Gastos por categoria (segue o filtro da lista)'), el('p', { class: 'suave' }, 'Os mesmos gastos da lista acima: ' + (numeroDisponivel(gg.totalLiquido) ? reais(gg.totalLiquido) : 'Não disponível') +
     (gg.semValor ? ' · ' + gg.semValor + ' registros sem valor; subtotal conhecido.' : '')));
   o.push(cats.length ? lista(cats.map((x) => el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, rotuloGasto(x.n)), mov(-x.v)),
     el('div', { class: 'barra saida' }, el('i', { style: 'width:' + Math.max(2, Math.round(Math.abs(x.v) / max * 100)) + '%' }))))) : vazio('Nenhum gasto neste filtro.'));
+  return o;
+}
+/** Combustível do seu bolso e, sem cartão, o financiamento da casa (nas telas novas o financiamento fica em Longo prazo). */
+function blocoOutrosGastos(d, comFinanciamento = true) {
+  const c = d.dia && d.dia.contas, i = d.meses.length - 1, o = [];
   const outros = [], cb = d.combustivel[i];
   if (cb && (cb.bruto || cb.devolvido)) outros.push(el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, 'Combustível do seu bolso'), el('span', { class: 'valor' }, reais(cb.liquido))), cb.devolvido ? el('div', { class: 'suave' }, 'Gastou ' + reais(cb.bruto) + ' e devolveram ' + reais(cb.devolvido)) : null));
-  if (c && c.casa && !c.cartoes) outros.push(el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, 'Financiamento da casa'), el('span', { class: 'valor' }, c.casa.saldoDevedor == null ? '' : reais(c.casa.saldoDevedor))), el('div', { class: 'suave' }, c.casa.pagas + ' de ' + c.casa.total + ' parcelas pagas')));
+  if (comFinanciamento && c && c.casa && !c.cartoes) outros.push(el('div', { class: 'item' }, el('div', { class: 'linha' }, el('span', {}, 'Financiamento da casa'), el('span', { class: 'valor' }, c.casa.saldoDevedor == null ? '' : reais(c.casa.saldoDevedor))), el('div', { class: 'suave' }, c.casa.pagas + ' de ' + c.casa.total + ' parcelas pagas')));
   if (outros.length) o.push(el('h2', {}, 'Outros'), lista(outros));
   return o;
 }
-

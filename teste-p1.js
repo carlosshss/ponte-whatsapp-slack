@@ -666,10 +666,11 @@ test('painel Dinheiro > Visão geral: duas colunas sem buraco, sem número repet
   assert.match(css, /\.resumo-areas\.financeiro-indicadores > :last-child:nth-child\(odd\) \{ grid-column: 1 \/ -1; \}/);
   // mês ainda sem contas: "Como o mês fecha" não mostra a sobra, então o resultado previsto fica nos blocos
   assert.ok(titulos(montar({ ...contas, podeCopiar: 3 }).r[0].kids[0].kids[2]).includes('Resultado previsto do mês'));
-  // estrutura do CSS: colunas viram uma só no celular; no computador, flex com o cartão que cresce
+  // estrutura do CSS: colunas viram uma só no celular; no computador, altura independente
   assert.match(css, /\.dinheiro-visao > \.dinheiro-coluna \{ display: contents; \}/);
   assert.match(css, /@media \(min-width: 1020px\) \{\s*\.dinheiro-visao\.duas-colunas \{ grid-template-columns: [^}]+\}\s*\.dinheiro-visao\.duas-colunas > \.dinheiro-coluna \{ display: flex; flex-direction: column;/);
-  assert.match(css, /\.dinheiro-visao\.duas-colunas \.dinheiro-cresce > \.cartao \{ flex: 1 1 auto;/);
+  assert.ok(css.includes('.dinheiro-visao.duas-colunas { grid-template-columns: minmax(0, .84fr) minmax(0, 1.16fr); align-items: start; }'));
+  assert.doesNotMatch(css, /dinheiro-cresce[^{]*\{[^}]*flex: 1/);
   // a fileira antiga de 7 blocos repetidos não volta
   assert.doesNotMatch(fonte, /O mesmo de "O que falta pagar"/);
 });
@@ -678,7 +679,7 @@ test('painel: serve os arquivos do app dividido (200, text/javascript) e só os 
   const http = require('node:http');
   const { arquivosAppWeb } = require('./painel-web-fonte');
   const nomes = arquivosAppWeb();
-  assert.equal(nomes.length, 11);
+  assert.equal(nomes.length, 12);
   assert.equal(nomes[nomes.length - 1], 'app.js', 'o app.js (listeners e iniciar) é o último');
   const html = fs.readFileSync(path.join(__dirname, 'painel-web', 'index.html'), 'utf8');
   for (const n of nomes) assert.match(html, new RegExp('<script src="/' + n.replace('.', '\\.') + '" defer></script>'), n + ' com defer');

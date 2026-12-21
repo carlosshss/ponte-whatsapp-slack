@@ -87,9 +87,9 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'hoje' && parte === 'conversas') return d.conversas;
   if (aba === 'hoje' && parte === 'tarefas') return [d.tarefas, d.autorizacoes];
   if (aba === 'hoje' && parte === 'documentos') return d.documentos;
-  if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia];
+  if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.vigiaFontes, d.coerencia, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia];
   if (aba === 'dinheiro' && parte === 'extrato') return extratoPainel;
-  if (aba === 'dinheiro') return [parte === 'gastos' && destinoAtual()[2] ? gastoAberto : null, d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
+  if (aba === 'dinheiro') return [d.vigiaFontes, extratoPainel, parte === 'gastos' && destinoAtual()[2] ? gastoAberto : null, d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
   // f08: a Casa tem 3 telas; Compras e Onde comprar também mostram o painel de compras (lista, comparar lojas).
   if (aba === 'casa') return [['carrinho', 'compras', 'onde-comprar'].includes(parte) ? [d.dia?.entregas, painelCompras, cotacaoCompras, sugestoesCompras, d.encomendas, d.maisCompra] : null, !!d.dia, parte === 'assistente' ? d.dia?.assistente : null,
     d.dia?.previsao, d.dia?.filaCasa, d.encomendas, d.dia?.orcamento?.previstosPorMes, d.dia?.orcamento?.divergencias, d.dia?.orcamento?.mes, d.dia?.orcamento?.linhas, d.dia?.orcamento?.semValor, d.dia?.orcamento?.aConferir,
@@ -98,11 +98,9 @@ function dadosVisiveis(aba, parte) {
     ['', 'resumo','lista', 'ofertas', 'precos', 'falta', 'onde-comprar'].includes(parte) ? d.dia?.ofertasLocais : null, ['', 'resumo','bem-estar'].includes(parte) ? d.bemEstar : null, d.avisos];
   if (aba === 'aspirador') { const a = aspiradorPainel; return [a.dados, a.erro, a.lendoEstado, a.acao, confirmaAspirador && [confirmaAspirador.onde, confirmaAspirador.texto, confirmaAspirador.detalhe], versaoFormAspirador, emAcao]; }
   if (aba === 'arvore') return [d.melhorias, pubVivo.dados || d.acompanhamento, pubVivo.falha >= 2];
-  if (aba === 'robo' && parte === 'memoria') return painelMemoria;
-  if (aba === 'robo' && parte === 'integracoes') return [d.integracoes, conexaoMercadoLivre];
   const s = d.servidor || {};
   return [s.estacao, s.memoria?.total ? Math.round((1 - s.memoria.livre / s.memoria.total) * 100) : null, s.disco, s.nome,
-    s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro, d.metricasWhatsApp, d.entregaAvisos, d.rotinas, d.integracoes, d.auditoria, d.autorizacoes, d.diagnostico, d.estadoDisco];
+    s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro, d.metricasWhatsApp, d.entregaAvisos, d.rotinas, d.integracoes, d.auditoria, d.autorizacoes, d.diagnostico, d.estadoDisco, d.vigiaFontes, d.coerencia, d.dia?.assistente, painelMemoria, conexaoMercadoLivre];
 }
 
 function desenhar({ navegar = false } = {}) {
@@ -174,6 +172,8 @@ function desenhar({ navegar = false } = {}) {
         return;
       }
     }
+    const bloco = apelido && ['robo','dinheiro'].includes(aba) && principal.querySelector('[data-dobra="' + (aba === 'robo' ? 'robo-' : 'din-') + apelido + '"] > summary');
+    if (bloco) { bloco.focus({ preventScroll: true }); bloco.scrollIntoView({ block: 'start' }); return; }
     const alvo = (aba === 'hoje' && parte === 'agenda' && id && document.getElementById('agenda-registro-' + id)) ||
       (parte && document.getElementById(parte + '-titulo'));
     (alvo || principal.querySelector('h1'))?.focus({ preventScroll: true });
@@ -271,11 +271,11 @@ function carregar({ emFundo = false } = {}) {
     if (destinoAtual().slice(0, 2).join('/') === 'hoje/agenda') carregarAgenda();
     const [aba, parte, id] = destinoAtual();
     if (telaDoCarrinho()) carregarCompras();
-    if (aba === 'robo' && parte === 'memoria') carregarMemoria();
+    if (aba === 'robo' && parte === 'configuracoes') carregarMemoria();
     if (aba === 'aspirador' && !aspiradorPainel.dados) entrarAspirador();
-    if (aba === 'robo' && parte === 'integracoes' && !conexaoMercadoLivre) carregarConexaoMercadoLivre();
+    if (aba === 'robo' && parte === 'conexao' && !conexaoMercadoLivre) carregarConexaoMercadoLivre();
     if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);
-    if (aba === 'dinheiro' && parte === 'extrato') carregarExtrato();
+    if (naTelaDoExtrato()) carregarExtrato();
   }).catch((e) => {
     if (csrf !== token) return;
     if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
@@ -305,18 +305,19 @@ async function iniciar() {
   } catch { mostrarErroInicial(iniciar); }
 }
 addEventListener('hashchange', () => {
+  for (const chave of rascunhos.keys()) if (/^casa-abriu-(robo|din)-/.test(chave)) rascunhos.delete(chave);
   if (!D || !csrf) return;
   desenhar({ navegar: true });
   const [aba, parte, id] = destinoAtual();
   if (aba === 'hoje' && parte === 'agenda') carregarAgenda();
   if (aba === 'hoje' && parte === 'documentos') carregar({ emFundo: !id });
   if (telaDoCarrinho()) carregarCompras();
-  if (aba === 'robo' && parte === 'memoria') carregarMemoria();
+  if (aba === 'robo' && parte === 'configuracoes') carregarMemoria();
   confirmaAspirador = null;
   if (aba === 'aspirador') entrarAspirador();
-  if (aba === 'robo' && parte === 'integracoes') carregarConexaoMercadoLivre();
+  if (aba === 'robo' && parte === 'conexao') carregarConexaoMercadoLivre();
   else formConexaoMercadoLivre = null;
-  if (aba === 'dinheiro' && parte === 'extrato') carregarExtrato();
+  if (naTelaDoExtrato()) carregarExtrato();
   if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);
   else {
     gastoAberto = null;

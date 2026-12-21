@@ -45,7 +45,19 @@ const ID = {
 
 test('f08 etapa 2: cada hash antigo de Hoje, Dinheiro, Robô e dos demais continua abrindo a mesma tela', () => {
   const app = carregar();
-  for (const h of [...HOJE, ...DINHEIRO, ...ROBO, ...OUTROS]) assert.equal(abre(app, '#' + h), h, h);
+  for (const h of [...HOJE, ...OUTROS]) assert.equal(abre(app, '#' + h), h, h);
+  for (const h of ROBO) {
+    const p = h.split('/')[1];
+    const tela = ['memoria','assistente','preferencias'].includes(p) ? 'configuracoes' : ['desempenho','historico','notificacoes','auditoria','autorizacoes'].includes(p) ? 'historico' : 'conexao';
+    assert.equal(abre(app, '#' + h), 'robo/' + tela, h);
+    assert.equal(app.destinoAtual()[3], p === tela ? '' : p || '');
+  }
+  for (const h of DINHEIRO) {
+    const parte = h.split('/')[1];
+    const tela = !parte || parte === 'resumo' ? 'agora' : ['projecao','financiamentos'].includes(parte) ? 'longo-prazo' : 'mes';
+    assert.equal(abre(app, '#' + h), 'dinheiro/' + tela, h);
+    assert.equal(app.destinoAtual()[3], parte || '');
+  }
 });
 
 test('f08 etapa 2: cada hash antigo da Casa abre a tela nova que recebeu o conteúdo', () => {

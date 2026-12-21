@@ -136,10 +136,11 @@ function cartaoEstadoAspirador(x) {
       par('Erro', e.falha ? (e.falhaTexto || 'código ' + e.falha) : 'Nenhum', e.falha ? 'erro' : ''),
       e.area != null || e.minutos != null ? par('Última limpeza', (e.area ?? '?') + ' m² em ' + (e.minutos ?? '?') + ' min') : null));
   return el('section', { class: 'cartao aspirador-estado ordem-1', 'aria-labelledby': 'asp-estado-t' },
-    el('div', { class: 'linha' }, el('h2', { id: 'asp-estado-t' }, 'Estado'), e?.lidoEm ? el('span', { class: 'suave' }, 'lido ' + idadeDaLeitura(e.lidoEm)) : null),
+    el('div', { class: 'linha aspirador-cabeca' }, el('h2', { id: 'asp-estado-t' }, 'Estado'),
+      el('div', { class: 'botoes' }, el('button', { type: 'button', 'data-acao': true, 'aria-disabled': String(emAcao || a.lendoEstado), 'data-foco': 'asp-ler',
+      onclick: () => { if (!emAcao && !aspiradorPainel.lendoEstado) lerEstadoAspirador(); } }, a.lendoEstado ? 'Lendo o robô…' : 'Ler estado agora'))),
     ...corpo,
-    el('div', { class: 'botoes' }, el('button', { type: 'button', 'data-acao': true, 'aria-disabled': String(emAcao || a.lendoEstado), 'data-foco': 'asp-ler',
-      onclick: () => { if (!emAcao && !aspiradorPainel.lendoEstado) lerEstadoAspirador(); } }, a.lendoEstado ? 'Lendo o robô…' : 'Ler estado agora')));
+    e?.lidoEm ? el('span', { class: 'suave aspirador-leitura' }, 'lido ' + idadeDaLeitura(e.lidoEm)) : null);
 }
 function cartaoPlanoAspirador(p) {
   const [rotulo, tom] = ASP_SITUACAO[p.situacao] || [p.situacao, 'neutro'];
