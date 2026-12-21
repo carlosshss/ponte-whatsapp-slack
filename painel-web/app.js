@@ -5556,7 +5556,7 @@ function atualizarCabecalho() {
   }
   const leitura = document.getElementById('leitura-painel');
   if (leitura) {
-    leitura.textContent = ultimaLeitura ? 'Última leitura completa: ' + quandoLeitura(ultimaLeitura.getTime()) : 'Sem leitura completa confirmada';
+    leitura.textContent = ultimaLeitura ? 'Tela atualizada ' + quandoLeitura(ultimaLeitura.getTime()) : 'Sem leitura completa confirmada';
     const porFonte = document.getElementById('leitura-fontes');
     if (porFonte) porFonte.textContent = D ? textoLeituraPorFonte(D) : '';
     if (ultimaLeitura) leitura.dateTime = ultimaLeitura.toISOString(); else leitura.removeAttribute('datetime');
