@@ -240,9 +240,9 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const quando = em ? `faturas lidas em ${quandoDe(em)}, ${idadeDe(em)}` : 'sem leitura das faturas';
     const falhou = lf && lf.motivo ? `\n⚠️ Última leitura das faturas falhou${lf.tentativaEm ? ` em ${quandoDe(lf.tentativaEm)}` : ''}: ${lf.motivo}.` : '';
     const linha = (c) => {
-      const valor = c.aVista < 0 ? `crédito de ${brl(-c.aVista)}` : brl(c.aVista);
+      const valor = c.aVista == null ? 'a conferir (valor da fatura não comprovado)' : c.aVista < 0 ? `crédito de ${brl(-c.aVista)}` : brl(c.aVista);
       const datas = [c.fecha ? `fecha ${dmy(c.fecha)}` : '', c.vence ? `vence ${dmy(c.vence)}` : ''].filter(Boolean).join(', ');
-      const dif = c.conferencia && c.conferencia.bate === false
+      const dif = c.conferencia && c.conferencia.bate === false && c.conferencia.diferenca != null
         ? `\n   ⚠️ diferença de ${brl(Math.abs(c.conferencia.diferenca))}: o banco mostra ${brl(c.conferencia.faturaAberta)} e as compras listadas somam ${brl(c.conferencia.somaCompras)}`
         : '';
       const fech = c.fechada && c.fechada.falta

@@ -520,3 +520,33 @@ test('FIN11: saldo ausente/parcial não vira zero em métrica nem no texto', () 
   assert.ok(s.alertas.some((a) => /leitura parcial/.test(a)));
   assert.match(c.comando('livre'), /leitura parcial/i);
 });
+
+// FIN01 (f03): fixture anonimizada, saldo 0 e três parcelas de 152,17 (soma 456,51).
+const tresParcelas = () => [1, 2, 3].map((i) => p('2026-12-0' + i, 152.17, 'LOJA ' + i, 2, 6, '2026-11-01'));
+const faturaAbertaInformada = (total) => ({ id: 'aberta-1', dueDate: '2027-01-10T00:00:00.000Z', billClosingDate: '2026-12-31T00:00:00.000Z', totalAmount: total, status: 'OPEN', payments: [] });
+
+test('FIN01 f03: total aberto informado menor que as parcelas não fabrica crédito; fica "a conferir"', () => {
+  for (const total of [0, 300]) {
+    const c = montarCartao({ nome: 'Exemplo', conta: { balance: 0 }, faturas: [faturaAbertaInformada(total)], trs: tresParcelas(), hoje: '2026-12-17' });
+    assert.equal(c.aVista, null, 'compras à vista desconhecidas, nunca negativas');
+    assert.equal(c.parcial, true);
+    assert.equal(c.ajuste, null);
+    assert.equal(c.creditoComprovado, 0);
+    assert.equal(c.valores.diferencaNaoConciliada.explicada, false);
+    assert.equal(c.valorPagar, total, 'o total informado pelo banco é preservado');
+    assert.equal(c.valores.valorPagar.centavos, total * 100);
+    assert.equal(c.valores.parcelasCiclo.valor, 456.51);
+  }
+  const ok = montarCartao({ nome: 'Exemplo', conta: { balance: 0 }, faturas: [faturaAbertaInformada(456.52)], trs: tresParcelas(), hoje: '2026-12-17' });
+  assert.equal(ok.aVista, 0.01, 'total que cobre as parcelas continua calculado');
+});
+
+test('FIN01 f03: saldo negativo somado às parcelas não vira crédito maior que o saldo', () => {
+  const c = montarCartao({ nome: 'Exemplo', conta: { balance: -50 }, faturas: [], trs: tresParcelas(), hoje: '2026-12-17' });
+  assert.equal(c.aVista, null);
+  assert.equal(c.parcial, true);
+  assert.equal(c.valorPagar, 0);
+  const texto = criarContas({ estado: { contas: { lanc: [] }, banco: { cartoes: { em: Date.now(), lista: [c] } } }, salvarEstado() {} }).textoCartoes();
+  assert.match(texto, /a conferir/);
+  assert.doesNotMatch(texto, /crédito de/);
+});

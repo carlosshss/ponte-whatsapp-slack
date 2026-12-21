@@ -211,9 +211,16 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje, pagamentos = 
     const total = explicito.valor;
     // Quando a fatura aberta explícita já inclui as parcelas do ciclo, elas ficam só informativas.
     const baseCompras = explicito.incluiParcelas ? cent(total - somaParcelas - faltaFechada) : total;
-    const r = extratoAberto(restantes, baseCompras);
-    lista = r.compras; ajuste = r.ajuste; aVista = baseCompras;
     origemFatura = 'explicito'; incluiParcelas = explicito.incluiParcelas;
+    if (explicito.incluiParcelas && baseCompras < 0) {
+      // o total informado é menor que as parcelas que ele deveria conter: a subtração não prova crédito.
+      // Preserva o total informado e deixa a parte das compras "a conferir", nunca negativa.
+      lista = [...restantes].sort((x, y) => y.data.localeCompare(x.data) || y.valor - x.valor);
+      aVista = null; ajuste = null; parcial = true; motivoParcial = 'total informado menor que as parcelas do ciclo';
+    } else {
+      const r = extratoAberto(restantes, baseCompras);
+      lista = r.compras; ajuste = r.ajuste; aVista = baseCompras;
+    }
   } else if (ambiguo) {
     lista = [...restantes].sort((x, y) => y.data.localeCompare(x.data) || y.valor - x.valor);
     aVista = null; ajuste = null; origemFatura = 'desconhecido'; parcial = true;
@@ -224,8 +231,8 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje, pagamentos = 
     const comParcelas = cent(saldo - restaTudo - faltaFechada), semParcelas = cent(saldo - somaParcelas - faltaFechada);
     const escolhido = restaTudo > 0 && Math.abs(semParcelas - somaAberta) < Math.abs(comParcelas - somaAberta) ? semParcelas : comParcelas;
     origemFatura = 'derivado'; incluiParcelas = escolhido === comParcelas;
-    if (escolhido < 0 && saldo >= 0) {
-      // não fabricar crédito a partir de subtração: o valor fica desconhecido/parcial, com o subtotal conhecido
+    if (escolhido < 0 && Math.abs(escolhido - saldo) > 0.005) {
+      // só o saldo negativo do próprio provedor é crédito; negativo vindo de subtração de parcelas fica "a conferir"
       lista = [...restantes].sort((x, y) => y.data.localeCompare(x.data) || y.valor - x.valor);
       aVista = null; ajuste = null; origemFatura = 'desconhecido'; parcial = true; motivoParcial = 'valor derivado negativo descartado';
     } else {
@@ -245,9 +252,9 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje, pagamentos = 
   const totalDevido = valorPagar;
   const origem = explicito ? 'explicito' : parcial ? 'desconhecido' : origemFatura;
   const valores = {
-    faturaAberta: { valor: aVista, origem, fonte: explicito ? explicito.fonte : 'conta.balance (derivado)', asOf: explicito ? explicito.asOf : (contaSegura.asOf || null), incluiParcelas: explicito ? explicito.incluiParcelas : incluiParcelas, parcial, motivo: motivoParcial },
+    faturaAberta: { valor: aVista, centavos: aVista === null ? null : Math.round(aVista * 100), origem, fonte: explicito ? explicito.fonte : 'conta.balance (derivado)', asOf: explicito ? explicito.asOf : (contaSegura.asOf || null), incluiParcelas: explicito ? explicito.incluiParcelas : incluiParcelas, parcial, motivo: motivoParcial },
     totalDevido: { valor: totalDevido, origem, moeda: 'BRL', centavos: totalDevido === null ? null : Math.round(totalDevido * 100) },
-    valorPagar: { valor: valorPagar, origem, parcial },
+    valorPagar: { valor: valorPagar, centavos: Math.round(valorPagar * 100), origem, parcial },
     comprasCiclo: { valor: somaAberta, quantidade: restantes.length },
     parcelasCiclo: { valor: somaParcelas, quantidade: parcelas.length, informativo: true },
     parcelasFuturas: { valor: cent(restaTudo - somaParcelas), quantidade: parcelas.reduce((s, p) => s + Math.max(0, p.faltam - 1), 0) },
@@ -255,7 +262,7 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje, pagamentos = 
     creditoComprovado: { valor: creditoComprovado, abateDoDevido: false },
     pagamentoAntecipado: { valor: pagamentoAntecipado, origem: 'extrato do banco', quantidade: antecipados.length },
     comprasNaoDetalhadas: { valor: comprasNaoDetalhadas },
-    diferencaNaoConciliada: { valor: Math.abs(ajuste || 0), sinal: ajuste < 0 ? 'abatida_sem_prova' : ajuste > 0 ? 'nao_detalhada' : 'nenhuma', explicada: !ajuste },
+    diferencaNaoConciliada: { valor: Math.abs(ajuste || 0), sinal: ajuste < 0 ? 'abatida_sem_prova' : ajuste > 0 ? 'nao_detalhada' : 'nenhuma', explicada: !parcial && !ajuste },
   };
 
   return {
