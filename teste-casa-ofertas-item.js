@@ -241,3 +241,12 @@ test('i) item com 300 candidatas: só 6 índices, total real, e o payload quase 
   assert.match(t, /Alternativas a conferir \(300\)/);
   assert.match(t, /Mostrando as 6 primeiras de 300/);
 });
+
+test('L10: sem oferta para o item, nenhuma compra é sugerida', () => {
+  const tela = carregarApp();
+  const estoque = [{ nome: 'Sal', estado: 'acabou' }];
+  const r = gerar(estoque, []);
+  const oferta = tela.ofertasDaCasa(LOCAL_PADRAO(r), null, [], null, contagemCasa({ estoque, ofertas: r, agora: AGORA }));
+  assert.doesNotMatch(texto(oferta), /Melhor equivalente/);
+  assert.match(texto(oferta), /Nenhum mercado|Sem oferta|Nenhuma oferta/i);
+});

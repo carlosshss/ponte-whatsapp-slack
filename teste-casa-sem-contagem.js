@@ -288,3 +288,28 @@ test('f04 i) confirmar recebimento de item sem contagem diz "sem contagem", nunc
   assert.match(txt, /arroz \(0 em estoque\)/);
   assert.doesNotMatch(txt, /null/);
 });
+
+test('L10: previsão indisponível mantém quantidade a confirmar ao importar em cópia', t => {
+  const { estado, extras } = montar(t, { estoque: { cafe: ESTOQUE.cafe } });
+  const copia = structuredClone(estado);
+  const compras = require('./compras').criarCompras({ estado: copia, extras, salvarEstado() {}, navegador: null });
+  assert.equal(compras.preverConsumo()[0].estimativaDisponivel, false);
+  const r = compras.acao({ acao: 'importar', revisao: 0 });
+  assert.equal(r.ok, true, r.texto);
+  const [item] = copia.compras.itens;
+  assert.equal(item.qtd, null);
+  assert.equal(item.quantidadeAConfirmar, true);
+  assert.equal(estado.compras, undefined);
+});
+
+test('L10: pendência f04, três consumidores ainda inferem uma unidade sem contagem', async t => {
+  const { estado, extras } = montar(t, { estoque: { cafe: ESTOQUE.cafe } });
+  const casa = require('./casa-assistente').criarCasaAssistente({ estado, extras });
+  const [falta] = casa.faltando();
+  assert.equal(falta.qtd, null);
+  // Caracterização temporária de casa-assistente.js:42,50, orcamento.js:240 e fontes-balcao.js:267.
+  assert.equal(casa.semana()[0].sugerido, 1);
+  assert.equal(require('./orcamento').planoDoMes({ faltantes: [falta] }).itens[0].qtd, 1);
+  const fontes = require('./fontes-balcao').criarFontes({ estado, extras: () => extras });
+  assert.equal((await fontes.cesta()).itens[0].quantidade, 1);
+});
