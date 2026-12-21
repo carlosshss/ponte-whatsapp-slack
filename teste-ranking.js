@@ -204,7 +204,7 @@ test('L17: variante errada e oferta vencida mais baratas não ganham', t => {
   assert.equal(otimizarCesta([item], [antiga, atual], { agora }).escolhas[0].preco, 12);
 });
 
-test.todo('L17: deslocamento maior que a economia não justifica dividir a cesta', t => {
+test('L17: deslocamento maior que a economia não justifica dividir a cesta', t => {
   const agora = Date.parse('2026-12-21T13:00:00Z');
   t.mock.timers.enable({ apis: ['Date'], now: agora });
   const nomes = ['Arroz 1kg','Feijão 1kg'];

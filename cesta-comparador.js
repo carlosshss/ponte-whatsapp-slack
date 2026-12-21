@@ -44,9 +44,10 @@ function equivalencia(ref, oferta) {
 
 /**
  * Otimiza a cesta: opções por loja (menos lojas), compra local e cesta mista (menor custo).
+ * Deslocamento (R$ por loja além da primeira) só entra na decisão: dividir a cesta exige economia maior que ele.
  * Frete entra UMA vez por loja; frete desconhecido é marcado como tal, nunca somado em silêncio.
  */
-function otimizarCesta(lista = [], ofertas = [], { agora = Date.now() } = {}) {
+function otimizarCesta(lista = [], ofertas = [], { agora = Date.now(), deslocamento = 0 } = {}) {
   const vivas = (ofertas || []).filter((o) => o && o.disponivel !== false && Number.isFinite(o.preco) && o.preco > 0);
   const grupos = [], naoEncontrados = [], rejeitadas = [];
   for (const item of lista) {
@@ -68,7 +69,7 @@ function otimizarCesta(lista = [], ofertas = [], { agora = Date.now() } = {}) {
     candidatas.sort((a, b) => a.custo - b.custo || (`${a.oferta.loja}|${a.oferta.produto}` < `${b.oferta.loja}|${b.oferta.produto}` ? -1 : 1)); // desempate fixo
     grupos.push({ item: item.nome, candidatas });
   }
-  const { estados, limitado } = combinar(grupos);
+  const { estados, limitado } = combinar(grupos, { deslocamento });
   const melhor = estados[0];
   const escolhas = melhor.escolhas.map((c,i) => ({ item: grupos[i].item, qtd: c.qtd, melhor: c,
     alternativas: grupos[i].candidatas.filter((x) => x !== c).slice(0,2) }));
@@ -96,9 +97,11 @@ function otimizarCesta(lista = [], ofertas = [], { agora = Date.now() } = {}) {
   };
 }
 
-function combinar(grupos) {
+function combinar(grupos, { deslocamento = 0 } = {}) {
+  const desloc = Number.isFinite(Number(deslocamento)) && Number(deslocamento) > 0 ? Number(deslocamento) : 0;
+  const efetivo = (e) => e.total + desloc * Math.max(0, e.lojas.size - 1); // custo para decidir, com o deslocamento das lojas extras
   // Para o mesmo conjunto de lojas e fretes basta manter a soma mais barata.
-  const ordem = (a,b) => Number(a.incerto) - Number(b.incerto) || a.total - b.total || a.lojas.size - b.lojas.size;
+  const ordem = (a,b) => Number(a.incerto) - Number(b.incerto) || efetivo(a) - efetivo(b) || a.lojas.size - b.lojas.size;
   let estados = [{ lojas: new Map(), total: 0, incerto: false, escolhas: [] }], limitado = false;
   for (const grupo of grupos) {
     const proximos = new Map();
