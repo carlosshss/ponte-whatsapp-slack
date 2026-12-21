@@ -22,11 +22,11 @@ function fixture() {
     ] },
   };
 }
-function montar(t, { estado = fixture(), ajustar = (c) => c, extrato = async () => [{ id: 'e1', amount: -10 }, { id: 'e2', amount: -20 }] } = {}) {
+function montar(t, { estado = fixture(), orcamento, ajustar = (c) => c, extrato = async () => [{ id: 'e1', amount: -10 }, { id: 'e2', amount: -20 }] } = {}) {
   t.mock.timers.enable({ apis: ['Date'], now: MANHA });
   const relogio = { t: MANHA }, enviados = [];
   const contas = ajustar(require('./contas').criarContas({ estado, salvarEstado() {} }));
-  const c = criarCoerencia({ estado, agora: () => relogio.t, contas, extrato, enviar: async (texto) => { enviados.push(texto); return 'ok'; } });
+  const c = criarCoerencia({ estado, orcamento, agora: () => relogio.t, contas, extrato, enviar: async (texto) => { enviados.push(texto); return 'ok'; } });
   return { c, estado, enviados, relogio };
 }
 
@@ -208,4 +208,41 @@ test('--simular não grava o arquivo, não envia mensagem e não chama a API do 
   assert.match(saida, /Divergências: \d+/);
   assert.match(saida, /simulação sem API/);
   assert.equal(hash(), antes);
+});
+
+test('L03: orçamento real concilia gastos, fontes e categorias', async t => {
+  const estado = fixture();
+  estado.orcamentos = { '2026-12': { mercado: 200 } };
+  const { c } = montar(t, { estado });
+  const r = await c.executar();
+  assert.deepEqual(r.divergencias, []);
+  assert.doesNotMatch(r.naoConferidos.join(' '), /orçamento/);
+});
+
+test('L03: divergências do orçamento e da classificação chegam ao aviso', async t => {
+  const orcamento = { ...require('./orcamento'), doPainel: () => ({
+    total: { conhecido: 100 }, linhas: [{ conhecido: 99.90 }], porFonte: { banco: { total: 100 } },
+    aClassificar: { total: 15.15, itens: [{ valor: 15 }] },
+  }) };
+  const { c, enviados } = montar(t, { orcamento });
+  const r = await c.executar();
+  for (const [numero, valores] of [
+    ['orçamento: total da Casa = soma por categoria', [100, 99.9]],
+    ['orçamento: a classificar = soma dos itens', [15.15, 15]],
+  ]) {
+    assert.deepEqual(Object.values(r.divergencias.find(x => x.numero === numero).valores), valores);
+    const linha = enviados[0].split('\n').find(l => l.includes(numero));
+    for (const v of valores) assert.ok(linha.includes('R$ ' + v.toFixed(2).replace('.', ',')));
+  }
+});
+
+test('L03: compromissos divergentes aparecem no aviso com os dois valores', async t => {
+  const { c, enviados } = montar(t, { ajustar: contas => ({ ...contas, livre(p) {
+    const v = contas.livre(p);
+    v.detalheCompromissos.somaItens = 150.40;
+    return v;
+  } }) });
+  const r = await c.executar();
+  assert.deepEqual(r.divergencias.find(x => x.numero === 'compromissos do mês = soma dos itens').valores, { total: 150.50, 'soma dos itens': 150.40 });
+  assert.match(enviados[0], /compromissos do mês.*150,50.*150,40/);
 });
