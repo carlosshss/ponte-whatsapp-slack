@@ -343,7 +343,7 @@ const numeroDisponivel = (v) => typeof v === 'number' && Number.isFinite(v);
 const totalConhecido = (itens) => Array.isArray(itens) && itens.every((i) => numeroDisponivel(i.valor)) ? itens.reduce((s, i) => s + i.valor, 0) : null;
 function resumoArea(destino, titulo, valor, detalhe, acento = '') {
   return atalho(destino, [el('span', { class: 'suave' }, titulo),
-    el('strong', { class: 'indicador-valor ' + acento }, valor), el('span', { class: 'suave' }, detalhe),
+    el('strong', { class: 'indicador-valor ' + acento + (['Não disponível', 'Sem dado'].includes(valor) ? ' indicador-texto' : '') }, valor), el('span', { class: 'suave' }, detalhe),
     el('span', { class: 'indicador-seta', 'aria-hidden': 'true' }, '›')], 'resumo-area');
 }
 function indicadoresHoje(d) {
@@ -370,7 +370,7 @@ function abaHoje(d, parte, id) {
   const agora = new Date();
   const data = maiuscula(agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
   const destino = (a) => {
-    if (a.aba === 'dinheiro') return a.rotulo === 'Responder' ? 'dinheiro/gastos' : 'dinheiro/contas';
+    if (a.aba === 'dinheiro') return a.rotulo === 'Responder' ? 'dinheiro/agora' : 'dinheiro/contas';
     if (a.aba === 'robo') return 'robo/conexao';
     if (a.aba === 'casa') return 'casa/precos';
     if (a.aba === 'melhorias') return 'arvore';
@@ -423,7 +423,13 @@ function abaHoje(d, parte, id) {
   const resumo = el('div', { class: 'resumo-hoje' }, el('div', {}, el('p', { class: 'chamada' }, n ? quantidade(n, 'pendência', 'pendências') : d.dia ? 'Nenhuma pendência registrada' : 'Dados indisponíveis'),
     el('div', { class: 'resumo-hoje-acoes' }, n ? atalho('hoje/pendencias', 'Para resolver ↓', 'atalho-resumo-hoje') : null,
       atalho('hoje/agenda', 'Ver agenda ↓', 'atalho-resumo-hoje'))), el('span', { class: 'resumo-icone' + (d.dia ? '' : ' indisponivel'), 'aria-hidden': 'true' }, n ? '☼' : d.dia ? '✓' : '!'));
-  return [cabecalho('Hoje', data), resumo, indicadoresHoje(d),
+  const fontes = Array.isArray(d.vigiaFontes) ? d.vigiaFontes : [];
+  const pendentes = fontes.filter(f => f?.estado !== 'atualizada').length;
+  const statusFontes = !fontes.length ? 'Fontes sem informação' : pendentes
+    ? pendentes + ' de ' + quantidade(fontes.length, 'fonte', 'fontes') + ' com pendência'
+    : quantidade(fontes.length, 'fonte em dia', 'fontes em dia');
+  const vigia = atalho('robo/fontes', statusFontes + ' · ' + resumoChecagem(d.coerencia), 'hoje-fontes');
+  return [cabecalho('Hoje', data), resumo, vigia, indicadoresHoje(d),
     secao('atalhos', 'Acesso rápido', el('div', { class: 'lista atalhos hoje-atalhos' }, atalhos.map(([href, marca, titulo]) =>
       atalho(href, [icone(marca), el('span', {}, titulo), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho')))),
     el('div', { class: 'grade-hoje' }, pendencias, secao('agenda', 'Agenda dos próximos dias', agenda, atalho('hoje/agenda', 'Abrir agenda')))];

@@ -1185,3 +1185,18 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 .robo-integracao .nome { min-width: 0; flex: 1 1 6rem; }
 .robo-integracao .botoes { margin: 0 0 0 auto; }
 .robo-bloco .botoes > :is(button, .bt) { min-height: 44px; width: auto; flex: 0 1 auto; padding: 6px 10px; }
+.hoje-fontes {
+  display: flex; align-items: center; min-height: 44px; padding: .5rem;
+  color: inherit; text-underline-offset: .2em; overflow-wrap: anywhere;
+}
+.grade-hoje :is(button, .bt, .agenda-conta), .hoje-atalhos a { min-height: 44px; }
+.grade-hoje .nome, .hoje-atalhos span { min-width: 0; overflow-wrap: anywhere; }
+#conteudo[data-aba="hoje"] .resumo-areas { align-items: start; gap: 8px; }
+#conteudo[data-aba="hoje"] .resumo-area { padding: 10px 22px 10px 10px; gap: 4px; }
+#conteudo[data-aba="hoje"] .indicador-texto, .din-tela .resumo-area .indicador-texto { font-size: .95rem; font-weight: 500; }
+.resumo-hoje { min-height: 0; padding: 14px 16px; }
+.resumo-hoje .chamada { font-size: clamp(1.35rem, 4vw, 1.9rem); }
+.grade-hoje .item { padding-block: 7px; }
+.grade-hoje .botoes > :is(button, .bt) { width: auto; flex: 0 1 auto; padding: 6px 10px; }
+.hoje-atalhos .atalho { padding: 8px; }
+@media (max-width: 360px) { .hoje-atalhos .atalho { gap: 5px; font-size: .88rem; } }

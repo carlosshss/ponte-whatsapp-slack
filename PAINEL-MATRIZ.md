@@ -44,8 +44,8 @@ Gerada por `node painel-matriz.js --md` a partir de `painel-matriz.js`. O teste 
 | Chat com as IAs (chats.js) | `histórico do chat` | — | — | nenhuma | a aba Conversa saiu do painel a pedido do dono em 20/12/2026 |
 | Estado em disco (estado-disco.js) | `estadoDisco` | `/api/dados` | `robo/diagnostico` | completa |  |
 | Agendador (agendador.js) | `rotinas` | `/api/dados` | `robo/diagnostico` | completa |  |
-| Vigia das fontes (vigia-fontes.js) | `vigiaFontes` | `/api/dados` | — | nenhuma | prazo e estado de cada fonte já vão no payload; a tela vem na fase 8 |
-| Checagem diária de coerência (coerencia.js) | `coerencia` | `/api/dados` | — | nenhuma | resultado do dia {dia, ok, divergencias} já vai no payload; a tela vem na fase 8 |
+| Vigia das fontes (vigia-fontes.js) | `vigiaFontes` | `/api/dados` | `robo/fontes` | completa | resumo em Hoje e detalhes em Robô › Conexão |
+| Checagem diária de coerência (coerencia.js) | `coerencia` | `/api/dados` | `robo/fontes` | completa | resumo em Hoje e detalhes em Robô › Conexão |
 | Integrações (Google, Pluggy, Mercado Livre) | `integracoes` | `/api/dados` | `robo/integracoes` | resumo | capacidade e estado, nunca credenciais |
 | Auditoria do painel (auditoria-painel.js) | `auditoria` | `/api/dados` | `robo/auditoria` | completa |  |
 | Diagnóstico do sistema (diagnostico-sistema.js) | `diagnostico` | `/api/dados` | `robo/diagnostico` | completa |  |
