@@ -3049,7 +3049,7 @@ test('cofre: a chave sai da pasta sem perder itens, e nunca cria outra por cima'
 });
 
 test('melhorias não usam o número de avisos', () => {
-  const s = require('fs').readFileSync(require('path').join(__dirname, 'ponte.js'), 'utf8');
+  const s = require('./ler-ponte-fonte').lerPonteFonte();
   const i = s.indexOf("require('./melhorias').criarMelhorias({"); const trecho = s.slice(i, s.indexOf('});', i));
   assert.ok(i > 0 && /enqueteNoGrupo/.test(trecho) && /soGrupo: true/.test(trecho) && !/avisos\.enquete/.test(trecho));
 });
@@ -5420,7 +5420,7 @@ test('privacidade: nenhum CPF escrito no código-fonte', () => {
     const calc = (ate) => { let s = 0; for (let i = 0; i < ate; i++) s += Number(d[i]) * (ate + 1 - i); const r = (s * 10) % 11; return r === 10 ? 0 : r; };
     return calc(9) === Number(d[9]) && calc(10) === Number(d[10]);
   };
-  for (const f of ['agente.js', 'ponte.js', 'melhorias.js', 'menu.js', 'contas.js', 'banco.js']) {
+  for (const f of ['agente.js', ...require('./ler-ponte-fonte').arquivosPonte(), 'melhorias.js', 'menu.js', 'contas.js', 'banco.js']) {
     const src = fs.readFileSync(path.join(__dirname, f), 'utf8');
     const cands = new Set([
       ...(src.match(/(?<!\d)\d{11}(?!\d)/g) || []),
@@ -5566,7 +5566,7 @@ test('menu: novo lembrete só com o dia, horário digitado por ele, e "Mudar o d
   assert.match(a.ultima().titulo, /só até as 15:30/); await tocarNaTela(a, 'Sim'); assert.match(feitos[1], / 15:30 dentista$/);
   await a.menu.mudarLembrete({ id: 7, texto: 'dentista' }); assert.match(a.ultima().titulo, /"dentista": Para que dia/);
   await tocarNaTela(a, 'Amanhã'); assert.match(feitos[2], /^muda lembrete 7 \d\d\/\d\d/); assert.equal(a.estado.menuAvisos.form, null);
-  const fonte = require('fs').readFileSync(require('path').join(__dirname, 'ponte.js'), 'utf8');
+  const fonte = require('./ler-ponte-fonte').lerPonteFonte();
   assert.match(fonte, /compromissos\.tocar\(opcao, idEnquete\)/); assert.match(fonte, /menu\.mudarLembrete\(lb\.mudar\)/);
 });
 

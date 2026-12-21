@@ -28,7 +28,7 @@ test('segurança: cartão de notificação mascara e-mail, protocolo e endereço
 
 test('segurança: servidor 3999 tem token opcional com comparação em tempo constante', () => {
   const fs = require('node:fs'), path = require('node:path');
-  const src = fs.readFileSync(path.join(__dirname, 'ponte.js'), 'utf8');
+  const src = require('./ler-ponte-fonte').lerPonteFonte();
   assert.ok(src.includes('PONTE_TOKEN_LOCAL'), 'token configurável');
   assert.ok(src.includes('timingSafeEqual'), 'comparação em tempo constante');
   const i = src.indexOf('PONTE_TOKEN_LOCAL');
