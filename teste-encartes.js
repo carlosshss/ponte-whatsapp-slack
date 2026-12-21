@@ -6,7 +6,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { criarAppsCelular, LOJAS_APP } = require('./marketplaces/apps-celular');
+const zlib = require('node:zlib');
+const { criarAppsCelular, LOJAS_APP, digestDaPagina } = require('./marketplaces/apps-celular');
 
 const semEspera = () => Promise.resolve();
 const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '&#10;');
@@ -203,4 +204,28 @@ test('Brasil Atacadista rola o Jornal até o fim (antes parava na 3ª tela)', co
   assert.equal(r.capturas.length, 9);
   assert.deepEqual([r.encartes.encartes, r.encartes.paginas, r.encartes.parou], [1, 9, 'repetiu']);
   assert.ok(c.comandos.some((x) => /input swipe 540 1800 540 500/.test(x)), 'rolagem vertical');
+}));
+
+// ---- Achados no aparelho (21/12/2026) ----
+/** PNG RGB 8 bits sem filtro; `relogio` pinta a barra de status, `corpo` o resto da página. */
+function pngFalso({ relogio, corpo, w = 40, h = 600 }) {
+  const crc = (b) => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
+  const pedaco = (nome, dados) => { const t = Buffer.concat([Buffer.from(nome), dados]); const n = Buffer.alloc(4); n.writeUInt32BE(dados.length); const k = Buffer.alloc(4); k.writeUInt32BE(crc(t)); return Buffer.concat([n, t, k]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const linhas = [];
+  for (let y = 0; y < h; y++) linhas.push(Buffer.concat([Buffer.from([0]), Buffer.alloc(w * 3, y < 100 ? relogio : corpo + y % 7)]));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), pedaco('IHDR', ihdr), pedaco('IDAT', zlib.deflateSync(Buffer.concat(linhas))), pedaco('IEND', Buffer.alloc(0))]);
+}
+test('o digest da página ignora o relógio da barra de status, mas vê a página mudar', () => {
+  assert.equal(digestDaPagina(pngFalso({ relogio: 10, corpo: 50 })), digestDaPagina(pngFalso({ relogio: 99, corpo: 50 })), 'só o relógio mudou: mesma página');
+  assert.notEqual(digestDaPagina(pngFalso({ relogio: 10, corpo: 50 })), digestDaPagina(pngFalso({ relogio: 10, corpo: 60 })), 'o corpo mudou: outra página');
+  assert.notEqual(digestDaPagina(Buffer.from('a')), digestDaPagina(Buffer.from('b')), 'sem PNG vale o buffer inteiro');
+});
+
+test('Fort vira o folheto na vertical (no aparelho o visualizador é um pager vertical)', comPasta(async (tmp) => {
+  const c = fort([{ paginas: 3, indicador: true }]);
+  const r = await lerFort(c, tmp);
+  assert.equal(r.capturas.length, 3);
+  assert.ok(c.comandos.some((x) => /input swipe 540 1800 540 500/.test(x)), 'gesto vertical');
+  assert.ok(!c.comandos.some((x) => /input swipe 900 1200 180 1200/.test(x)), 'sem gesto horizontal');
 }));
