@@ -281,3 +281,41 @@ test('sem estado disponível: lê tudo como antes', comPasta(async (tmp) => {
   assert.equal(r.capturas.length, 3);
   assert.equal(r.encartes.puladas || 0, 0);
 }));
+
+// ---- Mostrar o resumo (etapa 4) ----
+const { criarAppsCasa } = require('./apps-casa');
+function casaComEncartes(resumos) {
+  const estado = {};
+  const casa = criarAppsCasa({ estado, salvarEstado() {}, ofertas: { registrarDoApp() {} }, listar: () => [], agora: () => Date.UTC(2026, 11, 21, 15),
+    apps: { lerMercado: async (loja) => ({ loja, produtos: [{ loja, produto: 'Café Um 500g', preco: 10, de: null }], capturas: [], encartes: resumos[loja] || null, codigo: null, motivo: null }) } });
+  return { casa, estado };
+}
+test('o resumo dos encartes vira a linha "Encartes: ..." no estado da loja e no painel', async () => {
+  const { casa, estado } = casaComEncartes({
+    fort: { encartes: 4, paginas: 10, parou: 'fim', puladas: 0 },
+    catarinao: { encartes: 4, paginas: 5, parou: 'repetiu', puladas: 9 },
+    brasilAtacadista: { encartes: 1, paginas: 30, parou: 'teto', puladas: 0 },
+  });
+  await casa.atualizar('mercados').fim;
+  assert.equal(estado.appsLojas.apps.fort.encartes, 'Encartes: 4 lidos, 10 páginas, parou por fim do encarte');
+  assert.equal(estado.appsLojas.apps.catarinao.encartes, 'Encartes: 4 lidos, 5 páginas, parou por página repetida, 9 já vistas');
+  assert.equal(estado.appsLojas.apps.brasilAtacadista.encartes, 'Encartes: 1 lido, 30 páginas, parou por limite de páginas');
+  const por = (id) => casa.painel().apps.find((a) => a.id === id);
+  assert.equal(por('catarinao').encartes, estado.appsLojas.apps.catarinao.encartes);
+  assert.equal(por('amazon').encartes, null, 'loja sem encartes não ganha a linha');
+});
+
+test('leitura sem encarte encontrado diz isso; leitura boa sem folhetos limpa a linha antiga', async () => {
+  const { casa, estado } = casaComEncartes({ fort: { encartes: 0, paginas: 0, parou: null, puladas: 0 } });
+  await casa.atualizar('fort').fim;
+  assert.equal(estado.appsLojas.apps.fort.encartes, 'Encartes: nenhum encontrado');
+  estado.appsLojas.apps.catarinao = { encartes: 'Encartes: 2 lidos, 6 páginas, parou por fim do encarte' };
+  await casa.atualizar('catarinao').fim; // lerMercado devolve produtos e encartes null: leitura sem folhetos
+  assert.equal(estado.appsLojas.apps.catarinao.encartes, null, 'leitura boa sem folhetos limpa a linha antiga');
+});
+
+test('o painel mostra a linha dos encartes no cartão do app', () => {
+  const fonte = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const trecho = fonte.slice(fonte.indexOf('function quadroAppsLojas'), fonte.indexOf('function formularioHorariosApps'));
+  assert.match(trecho, /app\.encartes \? el\('p', \{ class: 'suave casa-app-encartes' \}, app\.encartes\)/);
+});

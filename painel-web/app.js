@@ -1889,6 +1889,7 @@ function quadroAppsLojas(d) {
         el('dt', {}, 'Próxima leitura'), el('dd', {}, app.proximoEm ? quandoLeitura(app.proximoEm) : 'horário não informado'),
         el('dt', {}, 'Fila do celular'), el('dd', {}, filaFonte)),
       motivo ? el('p', { class: 'suave erro', role: 'status' }, motivo) : null,
+      app.encartes ? el('p', { class: 'suave casa-app-encartes' }, app.encartes) : null,
       app.ultimoSucesso && app.status !== 'atualizado' ? el('p', { class: 'suave' }, 'Último resultado anterior preservado: ' + quandoLeitura(app.ultimoSucesso)) : null,
       el('div', { class: 'botoes' }, botao('Atualizar', { acao: 'appsAtualizar', alvo: app.id }, { rotuloLongo: 'Atualizar ' + (app.nome || app.origem || app.id), extra: { disabled: app.lendo || app.naFila || null } })));
   };

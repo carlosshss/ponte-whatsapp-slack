@@ -512,7 +512,20 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     }
     return vistos.size;
   };
+  /** "Encartes: 4 lidos, 10 páginas, parou por fim do encarte, 3 já vistas" a partir do resumo do leitor de encartes. */
+  function textoDosEncartes(e) {
+    if (!e || typeof e !== 'object') return null;
+    const n = (v, um, varios) => `${v} ${v === 1 ? um : varios}`;
+    const porque = { fim: 'fim do encarte', repetiu: 'página repetida', teto: 'limite de páginas', erro: 'erro' }[e.parou];
+    if (!e.parou) return 'Encartes: nenhum encontrado';
+    return `Encartes: ${n(e.encartes || 0, 'lido', 'lidos')}, ${n(e.paginas || 0, 'página', 'páginas')}, parou por ${porque || e.parou}`
+      + (e.puladas > 0 ? `, ${n(e.puladas, 'já vista', 'já vistas')}` : '');
+  }
   function anotarApp(loja, r, somar, tipoCiclo = 'mercado') {
+    anotarCiclo(loja, r, somar, tipoCiclo);
+    if (tipoCiclo === 'mercado' && (r.encartes || !r.codigo)) A.apps[loja] = { ...A.apps[loja], encartes: textoDosEncartes(r.encartes) };
+  }
+  function anotarCiclo(loja, r, somar, tipoCiclo) {
     const antes = A.apps[loja] || {};
     const t = agora();
     const produtos = Array.isArray(r.produtos) ? r.produtos.length : 0;
@@ -934,7 +947,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       return { id, nome: L.NOMES[id].nome, origem: 'app ' + L.NOMES[id].de, mercado, grupo,
         ultima: a.em || 0, ultimoSucesso: a.ultimoSucesso || a.em || 0, ultimaTentativa: a.tentou || a.em || 0,
         produtos: a.n || 0, unidade: mercado ? 'ofertas lidas' : 'anuncios lidos', unidadeSingular: mercado ? 'oferta lida' : 'anuncio lido',
-        status, motivo, naFila, lendo,
+        status, motivo, naFila, lendo, encartes: a.encartes || null,
         naFilaQuantidade: filaFonte.length + (lendo ? 1 : 0),
         itemCorrente: lendo ? (atual.rotulo || null) : (proximoJob ? (proximoJob.rotulo || null) : null),
         tipoCiclo: ciclo?.tipo || null, cicloTipo: ciclo?.tipo || null,
