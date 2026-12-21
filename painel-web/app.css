@@ -1120,3 +1120,26 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 
 .totais-mes { margin-top: 6px; }
 .totais-mes .linha { padding: 4px 0; }
+
+/* f08 etapa 3: Casa em 3 telas (O que falta, Onde comprar, Compras). Classes novas: o CSS de .cartao, .botoes e .linha é de todas as abas. */
+.casa-bloco { margin: 12px 0; padding: 0 14px; border: 1px solid var(--linha); border-radius: 12px; background: var(--cartao); min-width: 0; }
+.casa-bloco[open] { padding-bottom: 12px; }
+.casa-bloco > summary { min-height: 44px; font-size: 1rem; }
+/* o título do bloco já é o da seção que ele guarda: a primeira seção não repete o h2 */
+.casa-bloco > section.secao:first-of-type > h2:first-child { display: none; }
+.casa-bloco > section.secao:first-of-type { margin-top: 0; }
+.casa-lista-falta { display: grid; gap: 8px; margin: 0; }
+.casa-linha-item { padding: 10px 12px; border: 1px solid var(--linha); border-radius: 12px; background: var(--cartao); min-width: 0; }
+.casa-linha-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.casa-linha-topo .nome { margin: 0; font-size: 1rem; min-width: 0; overflow-wrap: anywhere; }
+.casa-linha-topo .etiqueta { flex: 0 0 auto; }
+.casa-linha-acao { margin-top: 6px; }
+.casa-linha-acao .bt, .casa-linha-acao button { min-height: 44px; }
+.casa-linha-item > details { margin: 6px 0 0; }
+.casa-linha-item > details > summary { width: fit-content; }
+.casa-linha-item > details > .cartao { margin-top: 6px; }
+.casa-oferta-compacta { gap: 4px; }
+.casa-oferta-compacta > details { margin: 4px 0 0; }
+.casa-oferta-compacta > details > summary { width: fit-content; }
+.casa-ver-todas { min-height: 44px; }
+.casa-ofertas-todas { margin-top: 10px; }

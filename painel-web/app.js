@@ -90,13 +90,12 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia];
   if (aba === 'dinheiro' && parte === 'extrato') return extratoPainel;
   if (aba === 'dinheiro') return [parte === 'gastos' && destinoAtual()[2] ? gastoAberto : null, d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
-  if (aba === 'casa' && (parte === 'carrinho' || parte === 'compras')) return [d.dia?.entregas, painelCompras, cotacaoCompras, sugestoesCompras, d.encomendas, d.maisCompra];
-  if (aba === 'casa' && parte === 'encomendas') return d.encomendas;
-  if (aba === 'casa') return [!!d.dia, parte === 'assistente' ? d.dia?.assistente : null,
+  // f08: a Casa tem 3 telas; Compras e Onde comprar também mostram o painel de compras (lista, comparar lojas).
+  if (aba === 'casa') return [['carrinho', 'compras', 'onde-comprar'].includes(parte) ? [d.dia?.entregas, painelCompras, cotacaoCompras, sugestoesCompras, d.encomendas, d.maisCompra] : null, !!d.dia, parte === 'assistente' ? d.dia?.assistente : null,
     d.dia?.previsao, d.dia?.filaCasa, d.encomendas, d.dia?.orcamento?.previstosPorMes, d.dia?.orcamento?.divergencias, d.dia?.orcamento?.mes, d.dia?.orcamento?.linhas, d.dia?.orcamento?.semValor, d.dia?.orcamento?.aConferir,
     d.dia?.recorrencia?.configuradas, d.dia?.recorrencia?.sugestoes, d.dia?.lotes?.itens, d.dia?.eventosCasa, d.dia?.monitoramento,
-    d.dia?.appsLojas, d.dia?.sugestoesNomes, d.dia?.equipamentos, d.dia?.vencimentosCasa, d.dia?.entregas, d.dia?.economia, d.dia?.precosDaLista, d.dia?.estoque, d.dia?.contasCasa, ['', 'resumo','compras'].includes(parte) ? d.maisCompra : null, ['', 'resumo','lista', 'estoque', 'precos', 'ofertas'].includes(parte) ? d.dia?.precos : null,
-    ['', 'resumo','lista', 'ofertas', 'precos'].includes(parte) ? d.dia?.ofertasLocais : null, ['', 'resumo','bem-estar'].includes(parte) ? d.bemEstar : null, d.avisos];
+    d.dia?.appsLojas, d.dia?.sugestoesNomes, d.dia?.equipamentos, d.dia?.vencimentosCasa, d.dia?.entregas, d.dia?.economia, d.dia?.precosDaLista, d.dia?.estoque, d.dia?.contasCasa, ['', 'resumo','compras'].includes(parte) ? d.maisCompra : null, ['', 'resumo','lista', 'estoque', 'precos', 'ofertas', 'falta', 'onde-comprar'].includes(parte) ? d.dia?.precos : null,
+    ['', 'resumo','lista', 'ofertas', 'precos', 'falta', 'onde-comprar'].includes(parte) ? d.dia?.ofertasLocais : null, ['', 'resumo','bem-estar'].includes(parte) ? d.bemEstar : null, d.avisos];
   if (aba === 'aspirador') { const a = aspiradorPainel; return [a.dados, a.erro, a.lendoEstado, a.acao, confirmaAspirador && [confirmaAspirador.onde, confirmaAspirador.texto, confirmaAspirador.detalhe], versaoFormAspirador, emAcao]; }
   if (aba === 'arvore') return [d.melhorias, pubVivo.dados || d.acompanhamento, pubVivo.falha >= 2];
   if (aba === 'robo' && parte === 'memoria') return painelMemoria;
@@ -107,13 +106,13 @@ function dadosVisiveis(aba, parte) {
 }
 
 function desenhar({ navegar = false } = {}) {
-  const [aba, parte, id] = destinoAtual();
+  const [aba, parte, id, apelido] = destinoAtual();
   if (!document.getElementById('conteudo')) montarPainel();
   atualizarCabecalho();
   const principal = document.getElementById('conteudo');
   const historico = aba === 'melhorias' && parte === 'historico';
   const pedidoAnterior = historico ? principal.querySelector('.historico-painel')?.dataset.pedido : null;
-  const versao = JSON.stringify([aba, parte, id, dadosVisiveis(aba, parte)]);
+  const versao = JSON.stringify([aba, parte, id, apelido, dadosVisiveis(aba, parte)]);
   if (versao !== telaAtual) {
     for (const d of principal.querySelectorAll('[data-dobra]')) {
       if (d.open) abertos.add(d.dataset.dobra);
@@ -129,7 +128,7 @@ function desenhar({ navegar = false } = {}) {
     const rolagemNav = navAnterior?.scrollLeft;
     // cada tela devolve uma lista que pode ter listas dentro e itens vazios (null): o navegador escreveria "null" e "[object HTMLElement]" na tela
     principal.dataset.aba = aba;
-    principal.replaceChildren(...[telas[aba](D, parte, id)].flat(Infinity).filter((no) => no instanceof Node));
+    principal.replaceChildren(...[telas[aba](D, parte, id, apelido)].flat(Infinity).filter((no) => no instanceof Node));
     const nav = principal.querySelector('.subnav.paginas');
     if (nav) {
       if (!navegar && rolagemNav != null) nav.scrollLeft = rolagemNav;

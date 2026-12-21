@@ -4,7 +4,7 @@ let cotacaoCompras = null, requisicaoCompras = null, sugestoesCompras = null;
 let leituraCarrinhoExterno = null;
 let planoSincronizacao = null;
 
-const telaDoCarrinho = () => { const [aba, parte] = destinoAtual(); return aba === 'casa' && (parte === 'compras' || parte === 'carrinho'); };
+const telaDoCarrinho = () => { const [aba, parte] = destinoAtual(); return aba === 'casa' && (parte === 'compras' || parte === 'carrinho' || parte === 'onde-comprar'); };
 function recarregarTelaCompras() {
   if (D && csrf && telaDoCarrinho()) desenhar();
 }
@@ -458,7 +458,7 @@ function revisoesDeCompra(c, loja, fazer, id) {
         el('div', { class: 'botoes' },
           c.siteDasLojas && p.podeAutorizar && p.exigeConferencia ? botao('Conferir anúncios ao vivo', { pedido: p.id }, { rota: '/api/compras/conferir-revisao', pergunta: 'Consultar preço, vendedor e disponibilidade nas lojas? Nenhuma compra será feita.' }) : null,
           p.conferenciaViva ? el('p', { class: 'suave' }, 'Conferência: ' + quandoLeitura(p.conferenciaViva.em) + ' · não inclui total final, endereço ou pagamento.') : null,
-          p.podeAutorizar ? fazer('Liberar anúncios para checkout', 'autorizar', { pedido: p.id },
+          c.siteDasLojas && p.podeAutorizar ? fazer('Liberar anúncios para checkout', 'autorizar', { pedido: p.id },
             { classe: 'on', pergunta: 'Abrir os anúncios desta revisão? Confira frete, variante, estoque, prazo e valor final na loja.' }) : null,
           ['aguardando_autorizacao', 'checkout_assistido', 'expirado'].includes(p.situacao) ?
             fazer('Cancelar revisão', 'cancelarRevisao', { pedido: p.id }, { pergunta: 'Cancelar esta revisão local?' }) : null)));
@@ -470,7 +470,7 @@ function revisoesDeCompra(c, loja, fazer, id) {
   }
   return secao('revisoes-compra', 'Revisão e pedidos',
     el('p', { class: 'suave' }, 'Você conclui a compra, o pagamento e a devolução no app da loja. Use esta seção para revisar itens e acompanhar o que registrar.'),
-    c.itens.length ? fazer('Preparar revisão', 'preparar', {}, { classe: 'on' }) : null,
+    c.siteDasLojas && c.itens.length ? fazer('Preparar revisão', 'preparar', {}, { classe: 'on' }) : null,
     sugestoesDoGmail(loja, fazer),
     cards.length ? lista(cards) : vazio('Nenhuma revisão registrada.'));
 }
@@ -597,7 +597,8 @@ function resultadoPesquisaApps(r, loja = new Map()) {
     el('p', { class: 'suave' }, 'Links válidos ficam salvos em Casa › Links para comprar.'));
 }
 
-function abaCarrinho(id) {
+/** `parte`: '' = tudo (como antes); 'lista' = tudo menos "Comparar lojas"; 'comparar' = só "Comparar lojas" (f08: ele mora em Onde comprar). */
+function abaCarrinho(id, parte = '') {
   const { dados: c, erro } = painelCompras.id === id ? painelCompras : {};
   const consultarNovamente = el('button', { type: 'button', onclick: () => carregarCompras() }, 'Atualizar carrinho');
   if (!c) return secao('carrinho', 'Carrinho', erro ? vazio('Carrinho indisponível agora.') : vazio('Carregando carrinho…'), erro ? consultarNovamente : null);
@@ -631,6 +632,8 @@ function abaCarrinho(id) {
       el('div', { class: 'botoes' }, el('label', {}, 'Quantidade', numero),
         botao('Salvar quantidade', () => numero.reportValidity() ? { acao: 'quantidade', revisao: c.revisao, id: i.id, qtd: numero.value } : null,
           { chave: 'carrinho-salvar-' + i.id, rota: '/api/compras', aoDar: () => limparCampos(numero) }),
+        // f08: "Comparar lojas" mora em Onde comprar; na Lista para comprar o botão leva até lá com o produto já escrito
+        parte === 'lista' ? el('a', { href: '#casa/onde-comprar', class: 'bt', onclick: () => { rascunhos.set('compras-busca', i.nome); rascunhos.set('compras-pesquisa', i.nome); abertos.add('casa-comparar-lojas'); } }, 'Comparar lojas') :
         el('button', { type: 'button', class: 'bt', onclick: () => { rascunhos.set('compras-busca', i.nome); rascunhos.set('compras-pesquisa', i.nome); q.value = i.nome; q.scrollIntoView({ block: 'center' }); q.focus(); } }, 'Comparar lojas'),
         fazer('Tirar', 'remover', { id: i.id }, { pergunta: 'Tirar “' + i.nome + '” do carrinho?' })));
   });
@@ -654,7 +657,7 @@ function abaCarrinho(id) {
         return { acao: seletor.value ? 'escolher' : 'adicionar', oferta: o.id, revisao: c.revisao, id: seletor.value, qtd: 1 };
       }, { rota: '/api/compras', chave: 'compras-oferta-' + o.id })));
   });
-  return [
+  const blocos = [
     secao('carrinho', 'Carrinho de planejamento (interno)',
       el('p', { class: 'suave' }, 'Este é o carrinho interno de planejamento, não o carrinho da loja. O subtotal conhecido é uma referência; a compra, o frete final e o pagamento continuam no app da loja.'),
       erro ? el('div', { class: 'cartao' }, vazio('Exibindo a última leitura do carrinho.'), consultarNovamente) : null,
@@ -721,6 +724,8 @@ function abaCarrinho(id) {
         c.siteDasLojas ? el('div', { class: 'botoes' }, (r.links || []).map((l) => linkExterno(l.url, l.nome, 'bt'))) : null) : null),
     revisoesDeCompra(c, loja, fazer),
   ];
+  // os dois últimos blocos são "Comparar lojas" e "Revisão e pedidos"
+  return parte === 'comparar' ? blocos.slice(-2, -1) : parte === 'lista' ? [...blocos.slice(0, -2), blocos.at(-1)] : blocos;
 }
 
 /** Equipamentos da casa: garantias, manutenções preventivas e histórico (T-0235 R11/R13). */
