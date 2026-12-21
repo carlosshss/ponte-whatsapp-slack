@@ -1,0 +1,96 @@
+'use strict';
+// f11-0: um número só para cada total do painel (Falta pagar, Pode gastar, Entrou/Saiu/Sobra, categorias, gasto da casa).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { calcularTotais } = require('./totais-painel');
+
+const AGORA = Date.parse('2026-12-21T12:00:00-03:00');
+
+function estadoFixo() {
+  const l = (n, tipo, nome, valor, data, pago = false) => ({ id: 'i' + n, n, tipo, nome, valor, data, pago });
+  return {
+    contas: { lanc: [
+      l(1, 'despesa', 'Luz', 100, '2026-12-28'),
+      l(2, 'despesa', 'Internet', 200, '2027-01-10'),
+      l(3, 'despesa', 'Limite do 30o dia', 50, '2027-01-20'),
+      l(4, 'despesa', 'Fora da janela', 999, '2027-01-21'),
+      l(5, 'despesa', 'Já paga', 70, '2026-12-25', true),
+      l(6, 'entrada', 'Salário', 5000, '2026-12-05', true),
+    ] },
+    banco: { saldos: { em: AGORA, total: 1000, contas: [{ id: 'c1', nome: 'Banco teste', valor: 1000 }], guardado: [], totalGuardado: 0 } },
+    extras: {
+      limites: { mercado: 400, Casa: 250 },
+      gastos: [
+        { id: 1, dia: '2026-12-01', valor: 100, cat: 'mercado', desc: 'Feira', manual: true },
+        { id: 2, dia: '2026-12-02', valor: 50, cat: 'Supermercado', desc: 'Mercado', manual: true },
+        { id: 3, dia: '2026-12-03', valor: 300, cat: 'casa', desc: 'Reparo', manual: true },
+        { id: 4, dia: '2026-12-04', valor: -20, cat: 'Casa', desc: 'Estorno reparo', manual: true },
+        { id: 5, dia: '2026-12-05', valor: 40, cat: 'outros', desc: 'Sem categoria ainda', banco: true },
+        { id: 6, dia: '2026-12-06', valor: 10, cat: 'outros', desc: 'Confirmado como outros', manual: true, confirmado: true },
+        { id: 7, dia: '2026-12-07', valor: null, cat: 'mercado', desc: 'Sem valor', manual: true },
+        { id: 8, dia: '2026-11-20', valor: 999, cat: 'mercado', desc: 'Mês passado', manual: true },
+      ],
+    },
+  };
+}
+const cent = (n) => Math.round(n * 100);
+
+test('f11-0: Falta pagar conta só as contas em aberto dos próximos 30 dias, por vencimento', () => {
+  const t = calcularTotais(estadoFixo(), new Date(AGORA));
+  assert.equal(t.faltaPagar.total, 350);
+  assert.equal(t.faltaPagar.quantidade, 3);
+  assert.equal(t.faltaPagar.ate, '2027-01-20');
+  assert.equal(t.faltaPagar.rotulo, 'até 20/01');
+  assert.deepEqual(t.faltaPagar.contas.map((c) => c.nome), ['Luz', 'Internet', 'Limite do 30o dia']);
+  assert.equal(cent(t.faltaPagar.contas.reduce((s, c) => s + c.valor, 0)), cent(t.faltaPagar.total));
+});
+
+test('f11-0: Pode gastar agora = saldo em conta - Falta pagar; sem saldo lido não vira zero', () => {
+  const t = calcularTotais(estadoFixo(), new Date(AGORA));
+  assert.equal(t.podeGastar.saldo, 1000);
+  assert.equal(t.podeGastar.valor, 650);
+  assert.equal(cent(t.podeGastar.valor), cent(t.podeGastar.saldo - t.faltaPagar.total));
+  const sem = estadoFixo(); delete sem.banco;
+  const s = calcularTotais(sem, new Date(AGORA));
+  assert.equal(s.podeGastar.saldo, null);
+  assert.equal(s.podeGastar.valor, null);
+});
+
+test('f11-0: categorias + sem categoria = Saiu; Sobra = Entrou - Saiu; Gasto da casa = categoria casa', () => {
+  const t = calcularTotais(estadoFixo(), new Date(AGORA));
+  assert.deepEqual(t.categorias, [
+    { nome: 'casa', total: 280, teto: 250 },
+    { nome: 'mercado', total: 150, teto: 400 },
+    { nome: 'outros', total: 10, teto: null },
+  ]);
+  assert.deepEqual(t.semCategoria, { quantidade: 1, total: 40 });
+  assert.equal(t.mes.mes, '2026-12');
+  assert.equal(t.mes.rotulo, 'dezembro de 2026');
+  assert.equal(t.mes.saiu, 480);
+  assert.equal(cent(t.categorias.reduce((s, c) => s + c.total, 0) + t.semCategoria.total), cent(t.mes.saiu));
+  assert.equal(t.mes.entrou, 5000);
+  assert.equal(t.mes.sobra, 4520);
+  assert.equal(cent(t.mes.sobra), cent(t.mes.entrou - t.mes.saiu));
+  assert.equal(t.mes.gastosSemValor, 1, 'gasto sem valor fica de fora e é contado à parte');
+  assert.equal(t.gastoCasa, t.categorias.find((c) => c.nome === 'casa').total);
+  assert.equal(t.gastoCasa, 280);
+  assert.equal(t.atualizadoEm, AGORA);
+});
+
+test('f11-0: calcular os totais não grava nada no estado', () => {
+  const estado = estadoFixo(), antes = JSON.stringify(estado);
+  calcularTotais(estado, new Date(AGORA));
+  assert.equal(JSON.stringify(estado), antes);
+});
+
+test('f11-0: o payload do painel traz `totais` iguais ao cálculo único', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: AGORA });
+  const { criarPainel } = require('./painel');
+  const estado = estadoFixo();
+  const painel = criarPainel({ base: require('os').tmpdir(), estado, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas: null, tiposAvisos: {}, host: '127.0.0.1', porta: 0 });
+  const d = await painel.dados();
+  assert.ok(d.totais, 'payload tem totais');
+  assert.deepEqual(d.totais, calcularTotais(estado, new Date(AGORA)));
+  assert.equal(d.totais.faltaPagar.total, 350);
+  assert.equal(d.totais.mes.saiu, d.totais.categorias.reduce((s, c) => s + c.total, 0) + d.totais.semCategoria.total);
+});
