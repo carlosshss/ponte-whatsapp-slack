@@ -1507,7 +1507,7 @@ test('Casa R31: resumo da casa mostra o que está pendente sem enviar mensagem',
 test('Casa R31: automação ligada às rotinas do ponte.js sem quebrar o arquivo compartilhado', () => {
   const fs2 = require('node:fs');
   const path2 = require('node:path');
-  const ponte = fs2.readFileSync(path2.join(__dirname, 'ponte.js'), 'utf8');
+  const ponte = require('./ler-ponte-fonte').lerPonteFonte();
   assert.ok(ponte.includes('casa-eventos') && ponte.includes('casa-digest'), 'as rotinas da casa entram no agendador');
   assert.ok(ponte.includes('automacao-casa'), 'o modelo comum de automação é reutilizado');
   assert.ok(/disponivel: \(\) => waPronto && avisos && avisos\.pronto\(\) && avisos\.ligado\('mercado'\)/.test(ponte), 'o digest respeita o opt-in dos avisos');

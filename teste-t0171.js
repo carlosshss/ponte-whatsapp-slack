@@ -143,7 +143,7 @@ test('T-0171 ponte: citação de arquivo na conversa direta vai ao fluxo de arqu
   const rt = fs.readFileSync(path.join(__dirname, 'roteador-avisos.js'), 'utf8');
   assert.match(rt, /conversaDireta && r\.midia && c\.claudePrimeiro/);
   assert.match(rt, /msg\.baixarCitada/);
-  const src = fs.readFileSync(path.join(__dirname, 'ponte.js'), 'utf8');
+  const src = require('./ler-ponte-fonte').lerPonteFonte();
   assert.match(src, /agente\.midiaGuardada\(/);
   const bl = fs.readFileSync(path.join(__dirname, 'avisos-baileys.js'), 'utf8');
   assert.match(bl, /async baixarCitada\(\)/);

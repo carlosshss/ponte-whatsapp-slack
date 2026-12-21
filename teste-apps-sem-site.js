@@ -179,7 +179,7 @@ test('compras sem site: sem a busca dos apps, carrinho responde sem pôr nada', 
 });
 
 test('ponte: sem as rotinas que abriam o site; compras procura nos apps e os apps guardam os links', () => {
-  const fonte = require('node:fs').readFileSync(require('node:path').join(__dirname, 'ponte.js'), 'utf8');
+  const fonte = require('./ler-ponte-fonte').lerPonteFonte();
   assert.doesNotMatch(fonte, /'acompanhar-pedidos-loja'|'sessoes-lojas'|acompanharPedidosNaLoja\(|rotinaSessoes\(/);
   assert.match(fonte, /procurarNosApps: \(termos, opcoes\) => \(appsCasa \? appsCasa\.procurar\(termos, opcoes\)/);
   assert.match(fonte, /links: require\('\.\/links-compra'\)\.criarLinksCompra\(\{ estado, salvarEstado \}\)/);
