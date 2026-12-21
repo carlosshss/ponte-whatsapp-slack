@@ -144,7 +144,8 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   }
   /** Três estados marcados com um toque. Quem ainda usa quantidade continua valendo. */
   const estadoDe = (e) => e.estado || (e.qtd == null ? null : e.qtd <= 0 ? 'acabou' : e.qtd <= e.min ? 'acabando' : 'tem');
-  const faltando = () => Object.entries(X.estoque).filter(([, e]) => ['acabou', 'acabando'].includes(estadoDe(e)));
+  const emFaltaDe = require('./contagem-casa').emFalta;
+  const faltando = () => Object.entries(X.estoque).filter(([, e]) => emFaltaDe({ estado: estadoDe(e) }));
   /** A lista da Casa é esta: situação, quantidade e a ficha canônica (estoque explícito; vigia só completa vazio). */
   const listaEstoque = () => require('./embalagem-item').completarLista(Object.entries(X.estoque).map(([nome, e]) => {
     const item = { nome, estado: estadoDe(e), qtd: e.qtd ?? null, minimo: e.min ?? 1 };

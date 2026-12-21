@@ -15,7 +15,7 @@ const VERSAO_VALIDACAO = 'ux17';
 const { brl } = require('./formato-moeda');
 const maiuscula = (s) => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
 const dm = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
-const repor = (i) => ['acabou', 'acabando', 'pouco'].includes(i.estado);
+const repor = require('./contagem-casa').emFalta;
 const JANELA_ATUAL_MS = 24 * HORA;
 const lojasDaLeitura = new Set(['amazon', 'mercadolivre', 'shopee']);
 function lojaDaLeitura(loja) {

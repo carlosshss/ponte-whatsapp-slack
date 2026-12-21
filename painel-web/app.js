@@ -331,7 +331,7 @@ function indicadoresHoje(d) {
   const emAberto = c?.aPagar;
   const aberto = totalConhecido(emAberto), saldo = d.dia?.livre?.conta;
   const livre = numeroDisponivel(saldo) ? saldo : null; // saldo negativo aparece com sinal; não vira zero
-  const repor = Array.isArray(estoque) ? estoque.filter(estoqueEmFalta).length : null;
+  const repor = d.dia?.contagens?.emFalta ? d.dia.contagens.emFalta.total : null; // UX56: número pronto do backend
   const ag = Array.isArray(d.compromissos) ? d.compromissos.length : null;
   return el('div', { class: 'resumo-areas', 'aria-label': 'Visão das áreas' },
     resumoArea('dinheiro/banco', 'Disponível agora', numeroDisponivel(livre) ? reais(livre) : 'Não disponível',
@@ -1402,6 +1402,8 @@ function recorrenciaDaCasa(d) {
     filtravel('recorrencia', 'Buscar produto', [['', 'Todas'], ['ativa', 'Ativas'], ['pausada', 'Pausadas'], ['sugestao', 'Sugestões de reposição']], [...cardsConfig, ...sugestoes], 'lista', vazioRec, 'Nenhum item neste filtro.'));
 }
 const campoCasa = (chave, atributos) => campo(chave, 'input', { autocomplete: 'off', ...atributos });
+// UX56: todo número da Casa vem pronto do backend (contagem-casa.js, em d.dia.contagens); aqui só se lê. Sem ele (payload antigo em cache): "—".
+const contagensDe = (x) => (x && x.contagens && x.contagens.emFalta && x.contagens.precos && x.contagens.ofertas ? x.contagens : null);
 const estoqueEmFalta = (e) => e.estado === 'acabou' || e.estado === 'acabando' || e.estado === 'pouco';
 const etiqueta = (texto, tom) => el('span', { class: 'etiqueta ' + tom }, texto);
 function estadoDoEstoque(e) {
@@ -1534,14 +1536,14 @@ function itemDoEstoque(e, chave, { ofertas = 0, jaComprei = false, compacto = fa
 }
 
 /** Estoque e lista de compras na mesma tela: os cartões de cima filtram. */
-function estoqueDaCasa(estoque, precos = [], locais = [], listaPrecos = []) {
+function estoqueDaCasa(estoque, precos = [], locais = [], listaPrecos = [], contagens = null) {
   const novo = novaEntradaEstoque();
   const opcoes = [['', 'Todas as situações'], ['repor', 'Para repor'], ['acabou', 'Em falta'], ['acabando', 'Acabando'], ['tem', 'Em estoque'], ['sem', 'Sem situação']];
   const linhas = [...estoque].sort(ordemDaCasa).map((e) => ({ termo: [e.nome, e.marca].filter(Boolean).join(' '),
     tipo: [e.estado === 'pouco' ? 'acabando' : e.estado || 'sem', estoqueEmFalta(e) ? 'repor' : ''],
     no: itemDoEstoque(e, 'estoque-' + e.nome, { precos, listaPrecos, jaComprei: estoqueEmFalta(e),
       ofertas: estoqueEmFalta(e) ? locais.filter((o) => Array.isArray(o.itens) && o.itens.includes(e.nome)).length : 0 }) }));
-  const faltam = estoque.filter((e) => e.estado === 'acabou').length, acabando = estoque.filter(estoqueEmFalta).length - faltam;
+  const faltam = contagens ? contagens.emFalta.acabou : null, acabando = contagens ? contagens.emFalta.acabando + contagens.emFalta.pouco : null;
   const cartao = (filtro, titulo, n, detalhe) => el('button', { type: 'button', class: 'resumo-area', 'data-foco': 'estoque-cartao-' + (filtro || 'todos'),
     'aria-pressed': String((rascunhos.get('estoque-filtro') || '') === filtro),
     // a tela só se redesenha quando os dados mudam: o cartão aplica o filtro direto no seletor da lista
@@ -1551,13 +1553,13 @@ function estoqueDaCasa(estoque, precos = [], locais = [], listaPrecos = []) {
       if (sel) { sel.value = filtro; sel.dispatchEvent(new Event('input')); }
       for (const b of ev.currentTarget.parentNode.querySelectorAll('button.resumo-area')) b.setAttribute('aria-pressed', String(b === ev.currentTarget));
     } },
-    el('span', { class: 'suave' }, titulo), el('strong', { class: 'indicador-valor' }, quantidade(n, 'item', 'itens')), el('span', { class: 'suave' }, detalhe));
+    el('span', { class: 'suave' }, titulo), el('strong', { class: 'indicador-valor' }, n == null ? '—' : quantidade(n, 'item', 'itens')), el('span', { class: 'suave' }, detalhe));
   return secao('estoque', 'Lista e estoque',
     el('p', { class: 'suave' }, 'O que falta repor, a situação de cada item, a medida cadastrada e o preço conhecido.'),
     el('div', { class: 'resumo-areas resumo-reposicao' },
       cartao('acabou', 'Em falta', faltam, 'Comprar primeiro'),
       cartao('acabando', 'Acabando', acabando, 'Próxima compra'),
-      cartao('', 'Tudo', estoque.length, 'Ver o estoque inteiro')),
+      cartao('', 'Tudo', contagens ? contagens.emFalta.universoTotal : null, 'Ver o estoque inteiro')),
     estoque.length ? el('div', { class: 'acao-secao' }, dobra('adicionar-estoque', 'Adicionar item', novo)) : novo,
     filtravel('estoque', 'Buscar no estoque', opcoes, linhas, 'grade-estoque', 'Os itens cadastrados aparecem aqui.', 'Nenhum item neste filtro.'));
 }
@@ -1718,7 +1720,7 @@ function resumoEntregas(d) {
 }
 
 function abaCasa(d, parte, id) {
-  const x = d.dia || {}, estoque = x.estoque || [], precos = x.precos || [];
+  const x = d.dia || {}, estoque = x.estoque || [], precos = x.precos || [], cc = contagensDe(x);
   const local = x.ofertasLocais || { ofertas: [], fontes: [] };
   const casa = x.contasCasa || null;
   // Três abas (combinado com o dono): Lista e estoque, Ofertas e preços, Compras e entregas.
@@ -1731,11 +1733,11 @@ function abaCasa(d, parte, id) {
     : ['faturas', 'bem-estar', 'assistente'].includes(pagina) ? 'fora' : 'estoque';
   const vencCasa = x.vencimentosCasa || null;
   const alertasCasa = vencCasa ? vencCasa.garantiasVencendo.length + vencCasa.garantiasVencidas.length + vencCasa.preventivasVencidas.length : 0;
-  const nav = subsecoes('casa', grupo === 'fora' ? '' : grupo, [['estoque', 'Lista e estoque', estoque.filter(estoqueEmFalta).length], ['ofertas', 'Ofertas e preços'], ['compras', 'Compras e entregas']]);
+  const nav = subsecoes('casa', grupo === 'fora' ? '' : grupo, [['estoque', 'Lista e estoque', cc ? cc.emFalta.total : 0], ['ofertas', 'Ofertas e preços'], ['compras', 'Compras e entregas']]);
   nav.classList.add('casa-nav');
   const DESCRICAO_CASA = 'O que falta, onde compensa e o que já foi comprado.';
-  const faltamCasa = estoque.filter(estoqueEmFalta).length;
-  const precosAtuaisCasa = (x.precosDaLista || []).filter((i) => i.estadoCotacao === 'compativel' && i.preco != null && !i.kit).length;
+  const faltamCasa = cc ? cc.emFalta.total : '—';
+  const precosAtuaisCasa = cc ? cc.precos.confirmados : '—';
   const semInfoCasa = (x.entregas?.entregas || []).filter((e) => e.etapa === 'desconhecida').length;
   const resumoCasa = [faltamCasa + (faltamCasa === 1 ? ' item em falta' : ' itens em falta'),
     precosAtuaisCasa + (precosAtuaisCasa === 1 ? ' preço confirmado' : ' preços confirmados'),
@@ -1766,10 +1768,10 @@ function abaCasa(d, parte, id) {
   if (grupo === 'ofertas') {
     // Preços online é uma aba dentro de Ofertas (pedido do dono): uma tela por vez, sem repetir a outra embaixo.
     // O marcador conta os produtos da lista de compras (o "de N" de "Preços da lista de compras"); sem eles, os acompanhados.
-    const sub = subsecoes('casa', pagina, [['ofertas', 'Ofertas locais', (local.ofertas || []).length], ['precos', 'Preços online', (x.precosDaLista || []).length ? precosAtuaisCasa : precos.length]]);
+    const sub = subsecoes('casa', pagina, [['ofertas', 'Ofertas locais', cc ? cc.ofertas.comConfirmada : 0], ['precos', 'Preços online', (x.precosDaLista || []).length ? precosAtuaisCasa : precos.length]]);
     sub.classList.add('casa-subnav'); sub.setAttribute('aria-label', 'Dentro de Ofertas');
     return [...o, sub, sugestoesDeNomes(x.sugestoesNomes), quadroAppsLojas(x.appsLojas),
-      pagina === 'precos' ? precosDaCasa(estoque, precos, avisosDeCasa(d), x.precosDaLista || []) : ofertasDaCasa(local, avisosDeCasa(d), x.precosDaLista || [], x.appsLojas)];
+      pagina === 'precos' ? precosDaCasa(estoque, precos, avisosDeCasa(d), x.precosDaLista || [], cc) : ofertasDaCasa(local, avisosDeCasa(d), x.precosDaLista || [], x.appsLojas, cc)];
   }
   // #casa/lista abre já filtrada para repor; #casa/estoque mostra tudo
   if (rascunhos.get('casa-pagina') !== pagina) {
@@ -1781,7 +1783,7 @@ function abaCasa(d, parte, id) {
   subEstoque.classList.add('casa-subnav'); subEstoque.setAttribute('aria-label', 'Dentro de Lista e estoque');
   if (pagina === 'lotes') return [...o, subEstoque, lotesDaCasa(d)];
   if (pagina === 'recorrencia') return [...o, subEstoque, recorrenciaDaCasa(d)];
-  o.push(subEstoque, estoqueDaCasa(estoque, precos, local.ofertas, x.precosDaLista || []));
+  o.push(subEstoque, estoqueDaCasa(estoque, precos, local.ofertas, x.precosDaLista || [], cc));
   return o;
 }
 
@@ -1900,14 +1902,14 @@ function quadroAppsLojas(d) {
   };
   const grade = (lista) => el('div', { class: 'casa-apps-grade', role: 'list' }, lista.map(dadosApp));
   const horarios = d.horarios || {};
-  const ultimo = d.ultima;
+  const ultimo = d.ultima, ciclo = d.ciclo || null; // d.ciclo = contagens.ciclo, calculado no backend
   return secao('apps-lojas', 'Atualização de preços e ofertas',
     el('div', { class: 'casa-apps-resumo' },
       el('p', { class: 'suave', role: 'status' }, [quantidade(mercados.length, 'mercado', 'mercados'), quantidade(lojas.length, 'loja online', 'lojas online'),
         'mercados: ' + (ultimaMercado ? 'último sucesso ' + quandoLeitura(ultimaMercado) : 'sem leitura concluída'),
         'lojas: ' + (ultimaLoja ? 'último sucesso ' + quandoLeitura(ultimaLoja) : 'sem leitura concluída')].join(' · ')),
       el('p', { class: 'suave', role: 'status' }, filaTxt),
-      ultimo ? el('p', { class: 'suave', role: 'status' }, 'Último ciclo concluído' + (ultimo.em ? ' em ' + quandoLeitura(ultimo.em) : '') + ': ' + ultimo.texto) : el('p', { class: 'suave' }, 'Nenhum ciclo concluído ainda.'),
+      ultimo ? el('p', { class: 'suave', role: 'status' }, 'Último ciclo concluído' + (ultimo.em ? ' em ' + quandoLeitura(ultimo.em) : '') + ': ' + (ciclo && ciclo.procurados != null ? ciclo.comPreco + ' de ' + ciclo.procurados + ' produtos com preço' + (ciclo.atual ? '' : ' (ciclo anterior: não é a cobertura atual da lista)') : ultimo.texto)) : el('p', { class: 'suave' }, 'Nenhum ciclo concluído ainda.'),
       temCompat ? null : el('p', { class: 'suave' }, 'Itens compatíveis: ainda não medidos neste ciclo; o resumo não repete “não informado” por fonte.'),
       el('div', { class: 'botoes casa-apps-acoes' },
         botao('Atualizar tudo', { acao: 'appsAtualizar', alvo: 'tudo' }, { classe: 'on', rotuloLongo: 'Atualizar todas as fontes de preços uma por vez', extra: { disabled: !!(fila.total || fila.lendo || lendoTxt || grupoOcupado(apps)) || null } }),
@@ -1987,19 +1989,18 @@ function comparacaoOnlineDaOferta(o, p) {
   return { mesmaMedida: false, mesmaBase: true, tipo: 'mesma_base_embalagem_diferente', base: local,
     comparavel: o.unitario && p.unitario ? { local: o.unitario, online: p.unitario.valor, rotulo: p.unitario.rotulo || local } : null };
 }
-function ofertasDaCasa(local, avisos, listaPrecos = [], apps = null) {
+function ofertasDaCasa(local, avisos, listaPrecos = [], apps = null, contagens = null) {
   const { ofertas = [], fontes = [] } = local;
   const data = (ms) => new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' }).format(ms);
-  const faltando = (listaPrecos || []).filter((i) => ['acabou', 'acabando', 'pouco'].includes(i.estado));
-  const temOferta = faltando.filter((i) => ofertas.some((o) => (o.itens || []).includes(i.nome)));
-  const comCandidata = faltando.filter((i) => !temOferta.includes(i) && ofertas.some((o) => (o.alternativasConferir || []).some((x) => x.nome === i.nome)));
-  const mercadosDeReposicao = [...new Set(temOferta.flatMap((i) => ofertas.filter((o) => (o.itens || []).includes(i.nome)).map((o) => nomeLoja(o.loja))))];
-  const resumoReposicao = faltando.length ? el('div', { class: 'casa-ofertas-reposicao' },
-    el('strong', {}, temOferta.length + ' de ' + faltando.length + ' itens em falta têm oferta local confirmada' + (comCandidata.length ? ' · ' + comCandidata.length + ' com candidata para conferir' : '')),
-    el('p', { class: 'suave' }, temOferta.length
+  // Contagem por ITEM em falta (contagens.ofertas, do backend): confirmada e candidata são exclusivas; o selo da aba usa o mesmo número.
+  const co = contagens ? contagens.ofertas : null;
+  const mercadosDeReposicao = [...new Set(ofertas.filter((o) => (o.itens || []).length).map((o) => nomeLoja(o.loja)))];
+  const resumoReposicao = co && co.itensEmFalta ? el('div', { class: 'casa-ofertas-reposicao' },
+    el('strong', {}, co.comConfirmada + ' de ' + co.itensEmFalta + ' itens em falta têm oferta local confirmada' + (co.comCandidata ? ' · ' + co.comCandidata + ' com candidata para conferir' : '')),
+    el('p', { class: 'suave' }, (co.comConfirmada
       ? 'Onde encontrar: ' + mercadosDeReposicao.join(', ') + '. As ofertas de reposição confirmadas aparecem primeiro; alternativas a conferir e demais promoções ficam separadas.'
-      : comCandidata.length ? 'Há ' + comCandidata.length + ' candidata(s) para conferir, mas nenhuma reposição confirmada agora.'
-      : 'Nenhum mercado tem oferta compatível para os itens em falta agora.')) : null;
+      : co.comCandidata ? 'Há ' + co.comCandidata + ' candidata(s) para conferir, mas nenhuma reposição confirmada agora.'
+      : 'Nenhum mercado tem oferta compatível para os itens em falta agora.') + ' Anúncios lidos: ' + co.totalOfertas + '.')) : (contagens ? null : el('p', { class: 'suave' }, 'Itens em falta com oferta: — (sem contagem nesta leitura).'));
   const linhas = ofertas.map((o) => {
     const comps = (o.itens || []).map((nome) => {
       const p = (listaPrecos || []).find((x) => chaveProduto(x.nome) === chaveProduto(nome));
@@ -2124,12 +2125,10 @@ function cartaoPrecoDaLista(i) {
 }
 /** Itens da lista de compras com o preço da Amazon/apps, o veredito e o histórico (precos-estoque.js). */
 function precosDaListaDeCompras(itens, { acompanhamento = false } = {}) {
+  // O balde vem do backend (contagem-casa.js: i.balde), o mesmo que entra na soma da cobertura; aqui só vira o filtro.
+  const TIPO_DO_BALDE = { confirmado: 'oferta', anterior: 'conferir', kit: 'conferir', a_confirmar: 'conferir', legado: 'conferir', incompativel: 'sem', sem_resultado: 'sem', falha: 'falhou', pendente: 'busca', outro: 'busca' };
   return itens.map((i) => {
-    const tipo = i.estadoCotacao === 'incompativel' ? 'sem'
-      : i.estadoCotacao === 'anterior' ? 'conferir' : i.estadoCotacao === 'legado' || i.estadoCotacao === 'kit' || i.kit ? 'conferir'
-      : i.estadoCotacao === 'compativel' && i.preco != null ? 'oferta'
-      : ['falha', 'invalida', 'indisponivel'].includes(i.estadoCotacao || i.dado) ? 'falhou'
-      : ['sem_oferta', 'sem_resultado'].includes(i.estadoCotacao) || i.dado === 'inexistente' ? 'sem' : 'busca';
+    const tipo = TIPO_DO_BALDE[i.balde] || 'busca';
     return { termo: [i.nome, i.titulo, i.loja].filter(Boolean).join(' '), tipo, origem: acompanhamento ? 'acompanhamento' : 'lista', no: cartaoPrecoDaLista(acompanhamento ? { ...i, acompanhamento: true } : i) };
   });
 }
@@ -2198,7 +2197,7 @@ function assistenteDaCasa(a) {
     el('div', { class: 'acao-secao' }, botao('Desligar todos os avisos', { acao: 'avisosDesligar' }), botao('Ligar todos os avisos', { acao: 'avisosLigar' })));
 }
 
-function precosDaCasa(estoque, precos, avisos, daLista = []) {
+function precosDaCasa(estoque, precos, avisos, daLista = [], contagens = null) {
   const nome = campoCasa('novo-produto', { placeholder: 'Ex.: café torrado 500 g', required: true, maxlength: 60 });
   const marca = campoCasa('novo-produto-marca', { placeholder: 'Ex.: Melitta (opcional)', maxlength: 40 });
   const qtd = campoCasa('novo-produto-qtd', { placeholder: 'Ex.: 500 (opcional)', inputmode: 'decimal', maxlength: 12 });
@@ -2227,19 +2226,12 @@ function precosDaCasa(estoque, precos, avisos, daLista = []) {
     no: cartaoPreco(p),
   }));
   const linhasLista = precosDaListaDeCompras(daLista).map((l) => ({ ...l, origem: 'lista' }));
-  const totalLista = daLista.length;
-  const estadoCobertura = (i) => i.estadoCotacao === 'kit' || i.kit ? 'kit' : i.estadoCotacao || 'outro';
-  const contar = (fn) => daLista.filter(fn).length;
-  const compativeis = contar((i) => i.estadoCotacao === 'compativel' && i.preco != null && !i.kit);
-  const anteriores = contar((i) => estadoCobertura(i) === 'anterior');
-  const legados = contar((i) => estadoCobertura(i) === 'legado');
-  const incompativeis = contar((i) => estadoCobertura(i) === 'incompativel');
-  const falhas = contar((i) => ['falha', 'invalida'].includes(estadoCobertura(i)));
-  const semResultado = contar((i) => ['sem_oferta', 'sem_resultado'].includes(estadoCobertura(i)));
-  const pendentes = contar((i) => ['na_fila', 'nao_pesquisado'].includes(estadoCobertura(i)));
-  const kits = contar((i) => estadoCobertura(i) === 'kit');
-  const aConfirmar = contar((i) => estadoCobertura(i) === 'a_confirmar');
-  const outrosEstados = Math.max(0, totalLista - compativeis - anteriores - legados - incompativeis - falhas - semResultado - pendentes - kits - aConfirmar);
+  // Cobertura: todos os números vêm de contagens.precos (backend). Cada item está em um só balde e a soma fecha com o total.
+  const cp = contagens ? contagens.precos : null;
+  const totalLista = cp ? cp.total : (daLista.length ? '—' : 0);
+  const compativeis = cp ? cp.confirmados : '—', anteriores = cp ? cp.anteriores : 0, legados = cp ? cp.legados : 0, incompativeis = cp ? cp.incompativeis : 0;
+  const falhas = cp ? cp.falhas : 0, semResultado = cp ? cp.semResultado : 0, pendentes = cp ? cp.pendentes : 0, kits = cp ? cp.kits : 0;
+  const aConfirmar = cp ? cp.aConfirmar : 0, outrosEstados = cp ? cp.outros : 0, somaLista = cp ? cp.soma : '—';
   const atualizaveis = precos.some((p) => p.origem !== 'link' && !['fila', 'buscando'].includes(p.tipo));
   const linhas = [...linhasLista, ...itens];
   const vazioOriginal = linhas.length ? 'Nenhum produto corresponde a esses filtros.' : 'Adicione um produto para iniciar uma busca.';
@@ -2254,7 +2246,7 @@ function precosDaCasa(estoque, precos, avisos, daLista = []) {
       + (outrosEstados ? ' · ' + outrosEstados + ' em outro estado' : '')
       + (aConfirmar ? ' · ' + aConfirmar + ' com tamanho do pacote a confirmar' : '')
       + (kits ? ' · ' + kits + ' kit(s) a conferir fora da conta exata' : '')
-      + ' · soma: ' + totalLista + ' itens distintos'
+      + ' · soma: ' + somaLista + ' itens distintos'
     : (precos.length ? quantidade(precos.length, 'acompanhamento', 'acompanhamentos') + ' · preço por item e por loja quando disponível' : '');
   return secao('precos', 'Preços online', avisos,
     el('div', { class: 'casa-precos-acoes' }, precos.length || daLista.length ? el('div', { class: 'acao-secao' }, dobra('adicionar-preco', 'Acompanhar produto', novo)) : novo),

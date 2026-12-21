@@ -9085,7 +9085,11 @@ test('painel T-0130: preço de outra embalagem fica à parte e produto que junta
   assert.ok(nomes.some((n) => /^Sabão de lava-louça$/i.test(n)), nomes.join(' | '));
   assert.equal(casa.acao({ acao: 'separarProduto', id: p.id }).ok, false, 'produto único não se separa');
   const app = require('fs').readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
-  assert.match(app, /const precosAtuaisCasa = \(x\.precosDaLista \|\| \[\]\)\.filter\(\(i\) => i\.estadoCotacao === 'compativel' && i\.preco != null && !i\.kit\)\.length/);
+  // >>> UX56 TROCA 1/4 (decisão do dono, 21/12/2026) — início
+  // Antes: assert.match(app, /const precosAtuaisCasa = \(x\.precosDaLista \|\| \[\]\)\.filter\(\(i\) => i\.estadoCotacao === 'compativel' && i\.preco != null && !i\.kit\)\.length/);
+  // garantia preservada por: teste-casa-contagem.js 'UX56 a2' (contagemCasa conta só compatível com preço e sem kit; o selo lê contagens).
+  assert.match(app, /const precosAtuaisCasa = cc \? cc\.precos\.confirmados : '—'/);
+  // <<< UX56 TROCA 1/4 — fim
   assert.match(app, /\['precos', 'Preços online', \(x\.precosDaLista \|\| \[\]\)\.length \? precosAtuaisCasa : precos\.length\]/);
   assert.doesNotMatch(app, /blocos\.reverse\(\)/);
 });

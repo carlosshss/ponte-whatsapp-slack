@@ -30,8 +30,13 @@ test('Casa G4: o número do selo, da aba e da lista vêm do mesmo cálculo', () 
   assert.equal(emFalta, 3);
   // o painel inteiro usa a mesma fórmula nos três lugares
   const fonte = app();
-  const usos = fonte.match(/estoque\.filter\(estoqueEmFalta\)/g) || [];
-  assert.ok(usos.length >= 3, 'selo do Hoje, aba da Casa e cartões usam o mesmo filtro: ' + usos.length);
+  // >>> UX56 TROCA 3/4 (decisão do dono, 21/12/2026) — início
+  // Antes: const usos = fonte.match(/estoque\.filter\(estoqueEmFalta\)/g) || []; assert.ok(usos.length >= 3, ...)
+  // garantia preservada por: teste-casa-contagem.js 'UX56 b' (render: selo, cabeçalho e cartões = números do payload) e 'UX56 h'.
+  assert.doesNotMatch(fonte, /estoque\.filter\(estoqueEmFalta\)/, 'nada recalcula o estoque no navegador');
+  const lidos = ['d\\.dia\\?\\.contagens\\?\\.emFalta \\? d\\.dia\\.contagens\\.emFalta\\.total', "cc \\? cc\\.emFalta\\.total : 0", 'contagens\\.emFalta\\.acabou'];
+  for (const re of lidos) assert.match(fonte, new RegExp(re), 'selo do Hoje, aba da Casa e cartões leem contagens.emFalta: ' + re);
+  // <<< UX56 TROCA 3/4 — fim
   const acabou = estoque.filter((e) => e.estado === 'acabou').length;
   assert.equal(acabou + (emFalta - acabou), emFalta, 'cartões Em falta + Acabando = Para repor');
 });

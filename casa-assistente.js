@@ -28,7 +28,7 @@ function criarCasaAssistente({ estado = null, salvarEstado = () => {}, extras = 
   /** O que está faltando em casa, já contando o que está a caminho. */
   function faltando() {
     const caminho = aCaminho();
-    return estoque().filter((i) => ['acabou', 'acabando', 'pouco'].includes(i.estado)).map((i) => ({
+    return estoque().filter(require('./contagem-casa').emFalta).map((i) => ({
       nome: i.nome, estado: i.estado, qtd: i.qtd ?? null, minimo: i.minimo ?? 1,
       aCaminho: caminho.get(chaveProduto(i.nome))?.qtd || 0,
     }));

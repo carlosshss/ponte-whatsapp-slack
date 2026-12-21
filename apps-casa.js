@@ -619,7 +619,8 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       if (quais.lojas.length && procurados) partes.push(`${precosAchados} de ${procurados} ${procurados === 1 ? 'produto com preço' : 'produtos com preço'}`);
       let texto = `Ciclo concluído às ${horaSp.legivel(agora()).slice(-5)}: ${partes.join(' e ') || 'nada para procurar'}.`;
       if (falhas.size) texto += ' ' + [...falhas].join('. ') + '.';
-      A.ultima = { em: agora(), alvo, tipo: lote.tipo, texto };
+      // procurados/comPreco: a contagem estruturada do ciclo (contagem-casa.js); `texto` continua igual para o WhatsApp e os avisos.
+      A.ultima = { em: agora(), alvo, tipo: lote.tipo, texto, procurados: quais.lojas.length ? procurados : null, comPreco: quais.lojas.length ? precosAchados : null };
       salvarEstado();
       await avisarAchados(rs.flatMap((r) => r?.achados || []));
       return texto;
