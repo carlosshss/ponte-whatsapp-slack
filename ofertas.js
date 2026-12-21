@@ -563,14 +563,18 @@ function itensDaResposta(texto) {
 /**
  * Lê uma imagem de encarte/promoção: **Claude primeiro** (visão, que entende layout) e, se ele
  * falhar ou não achar item, cai no OCR local (Tesseract com pré-processamento).
+ * `lida` diz se a leitura valeu: true quando o Claude respondeu sem erro (mesmo com 0 itens) ou o OCR
+ * achou itens; false quando o Claude deu erro e o OCR não achou nada (a imagem deve ser lida de novo).
  */
 async function lerOfertasDaImagem(base, caminhoAbsoluto, { log = () => {}, modelo = 'sonnet', timeoutMs = 180000, lerValidade = false, periodo = {} } = {}) {
   const rel = path.relative(base, caminhoAbsoluto);
+  let claudeRespondeu = false;
   try {
     const itens = itensDaResposta(await lerImagemComClaude(base, rel, { modelo, timeoutMs }));
+    claudeRespondeu = true;
     if (itens.length) {
       const vigencia = lerValidade && !periodo.validade ? periodoOfertas(await lerOcr(caminhoAbsoluto, 35000, 11).catch(() => '')) : periodo;
-      return { itens, fonte: 'claude', periodo: vigencia };
+      return { itens, fonte: 'claude', periodo: vigencia, lida: true };
     }
     log('ofertas: o Claude não achou item na imagem; tentando OCR');
   } catch (e) {
@@ -586,7 +590,14 @@ async function lerOfertasDaImagem(base, caminhoAbsoluto, { log = () => {}, model
     if (!itens.length) itens = extrairOfertas(txt);
   }
   if (limpa !== caminhoAbsoluto) fs.rmSync(limpa, { force: true });
-  return { itens, fonte: 'ocr', periodo };
+  return { itens, fonte: 'ocr', periodo, lida: claudeRespondeu || itens.length > 0 };
 }
 
-module.exports = { criarOfertas, ofertasParaCasa, periodoOfertas, extrairOfertas, extrairOfertasDeEncarte, extrairOfertasTsv, lerOcr, lerOcrTsv, prepararParaOcr, lerImagemComClaude, itensDaResposta, lerOfertasDaImagem, MERCADOS_PADRAO, encaixaOferta, classificarOferta, chaveParecida };
+/** Leitor de imagens do jobMercado: devolve os itens e lança 'imagem não lida' quando a leitura não valeu. */
+async function lerImagemParaApps(base, caminhoAbsoluto, opcoes = {}) {
+  const leitura = await lerOfertasDaImagem(base, caminhoAbsoluto, opcoes);
+  if (leitura.lida === false) throw new Error('imagem não lida');
+  return leitura.itens || [];
+}
+
+module.exports = { lerImagemParaApps, criarOfertas, ofertasParaCasa, periodoOfertas, extrairOfertas, extrairOfertasDeEncarte, extrairOfertasTsv, lerOcr, lerOcrTsv, prepararParaOcr, lerImagemComClaude, itensDaResposta, lerOfertasDaImagem, MERCADOS_PADRAO, encaixaOferta, classificarOferta, chaveParecida };

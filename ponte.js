@@ -2569,7 +2569,9 @@ async function iniciarSlack() {
   if (arquivosDePedidos) rotinas.incluir('limpeza-leituras', {
     nome: 'Expiração de leituras privadas', intervalo: 3600000, atraso: 15000, executar: () => arquivosDePedidos.limparVencidos(),
   });
-  const appsCelular = require('./marketplaces/apps-celular').criarAppsCelular({ log, pastaCapturas: path.join(BASE, 'encartes') });
+  const appsCelular = require('./marketplaces/apps-celular').criarAppsCelular({ log, pastaCapturas: path.join(BASE, 'encartes'),
+    // digests das páginas de encarte já lidas (estado.appsLojas.paginasLidas): não relê na mesma semana
+    paginasLidas: ((estado.appsLojas = estado.appsLojas || {}).paginasLidas = estado.appsLojas.paginasLidas || {}) });
   precosEstoque = require('./precos-estoque').criarPrecosEstoque({ estado, salvarEstado, log, listar: () => extras.listaEstoque(), buscarNosApps: (item) => appsCasa?.buscarItem(item, { registrar: false }), aCaminho: () => compras.itensACaminho() });
   extras.definirListaDeCompras((local) => precosEstoque.texto(local));
   compras = require('./compras').criarCompras({ base: BASE, estado, salvarEstado, extras, mercado, contas, google,
@@ -2758,7 +2760,8 @@ async function iniciarSlack() {
     aoLerItem: (item, resultado) => mercado?.receberDosApps(item.nome, resultado),
     links: require('./links-compra').criarLinksCompra({ estado, salvarEstado }),
     // Jornal/encarte dos mercados são imagens: o print da tela é lido pela visão da estação de IA (OCR como reserva).
-    lerImagem: async (caminho) => (await require('./ofertas').lerOfertasDaImagem(BASE, caminho, { log })).itens || [],
+    // lança quando a leitura não valeu (Claude com erro e OCR sem nada): a página não é marcada como lida
+    lerImagem: (caminho) => require('./ofertas').lerImagemParaApps(BASE, caminho, { log }),
     avisar: (texto) => avisos?.pronto() ? avisos.enviar(texto, 'mercado', { privado: true, imediato: true, urgente: true }) : false,
   });
   rotinas.incluir('apps-casa', { nome: 'Ofertas e preços dos apps', intervalo: 60000, executar: () => appsCasa.tique() });

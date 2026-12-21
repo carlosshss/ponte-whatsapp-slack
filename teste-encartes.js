@@ -229,3 +229,178 @@ test('Fort vira o folheto na vertical (no aparelho o visualizador é um pager ve
   assert.ok(c.comandos.some((x) => /input swipe 540 1800 540 500/.test(x)), 'gesto vertical');
   assert.ok(!c.comandos.some((x) => /input swipe 900 1200 180 1200/.test(x)), 'sem gesto horizontal');
 }));
+
+// ---- Não reler páginas já lidas (etapa 3) ----
+const DIA_MS = 86400000;
+/** O que o jobMercado faz depois de ler as imagens: marca como lidas as páginas da leitura. */
+const marcar = (r, { paginasLidas, agora }) => criarAppsCelular({ paginasLidas, agora }).marcarLidas('fort', Object.values(r.digests));
+test('2ª leitura na mesma semana: páginas já lidas não viram captura, mas contam para navegar e para o resumo', comPasta(async (tmp) => {
+  const memoria = {};
+  let agora = Date.UTC(2026, 11, 21, 12);
+  const opcoes = { paginasLidas: memoria, agora: () => agora };
+  const a = await lerFort(fort([{ paginas: 4, indicador: true }, { paginas: 3, indicador: false }]), tmp, opcoes);
+  assert.equal(a.capturas.length, 7);
+  assert.deepEqual([a.encartes.paginas, a.encartes.puladas || 0], [7, 0]);
+  assert.equal(memoria.fort, undefined, 'ler a página não basta: só marcarLidas grava');
+  marcar(a, opcoes);
+  assert.equal(Object.keys(memoria.fort).length, 7, 'um digest por página lida');
+  agora += 2 * DIA_MS;
+  const c = fort([{ paginas: 4, indicador: true }, { paginas: 3, indicador: false }]);
+  const b = await lerFort(c, tmp, opcoes);
+  assert.equal(b.capturas.length, 0, 'nada novo para ler');
+  assert.deepEqual([b.encartes.encartes, b.encartes.paginas, b.encartes.puladas, b.encartes.parou], [2, 0, 7, 'repetiu']);
+  assert.deepEqual(c.gestosPorAbertura, [3, 4], 'ainda vira as páginas até o fim: 3 viradas e 3 + 1 gesto na repetida');
+  assert.equal(b.motivo, null);
+}));
+
+test('digest lido há 8 dias é lido de novo (a janela é de 7 dias)', comPasta(async (tmp) => {
+  const memoria = {};
+  let agora = Date.UTC(2026, 11, 21, 12);
+  const opcoes = { paginasLidas: memoria, agora: () => agora };
+  marcar(await lerFort(fort([{ paginas: 3, indicador: true }]), tmp, opcoes), opcoes);
+  agora += 8 * DIA_MS;
+  const r = await lerFort(fort([{ paginas: 3, indicador: true }]), tmp, opcoes);
+  assert.equal(r.capturas.length, 3);
+  assert.equal(r.encartes.puladas || 0, 0);
+  marcar(r, opcoes);
+  assert.ok(Object.values(memoria.fort).every((t) => t === agora), 'releu: a data volta a ser a de agora');
+}));
+
+test('poda do estado: digests com mais de 7 dias saem e há um teto por loja', comPasta(async (tmp) => {
+  const agora = Date.UTC(2026, 11, 21, 12);
+  const memoria = { fort: { velho: agora - 8 * DIA_MS, limite: agora - 7 * DIA_MS + 1000 }, outra: { x: agora - 30 * DIA_MS } };
+  const op1 = { paginasLidas: memoria, agora: () => agora };
+  marcar(await lerFort(fort([{ paginas: 2, indicador: true }]), tmp, op1), op1);
+  assert.ok(!('velho' in memoria.fort), 'passou de 7 dias: descartado');
+  assert.ok('limite' in memoria.fort, 'ainda dentro da janela: fica');
+  assert.equal(Object.keys(memoria.fort).length, 3, '2 páginas novas + 1 antiga dentro da janela');
+  assert.ok('x' in memoria.outra, 'só poda a loja lida');
+  const cheia = { fort: Object.fromEntries(Array.from({ length: 400 }, (_, i) => ['d' + i, agora - 1000 - i])) };
+  const op2 = { paginasLidas: cheia, agora: () => agora };
+  marcar(await lerFort(fort([{ paginas: 2, indicador: true }]), tmp, op2), op2);
+  assert.equal(Object.keys(cheia.fort).length, 300, 'teto de 300 por loja');
+  assert.ok('d0' in cheia.fort && !('d399' in cheia.fort), 'ficam os mais recentes');
+}));
+
+test('sem estado disponível: lê tudo como antes', comPasta(async (tmp) => {
+  const c = fort([{ paginas: 3, indicador: true }]);
+  const r = await lerFort(c, tmp);
+  assert.equal(r.capturas.length, 3);
+  assert.equal(r.encartes.puladas || 0, 0);
+}));
+
+// ---- Mostrar o resumo (etapa 4) ----
+const { criarAppsCasa } = require('./apps-casa');
+function casaComEncartes(resumos) {
+  const estado = {};
+  const casa = criarAppsCasa({ estado, salvarEstado() {}, ofertas: { registrarDoApp() {} }, listar: () => [], agora: () => Date.UTC(2026, 11, 21, 15),
+    apps: { lerMercado: async (loja) => ({ loja, produtos: [{ loja, produto: 'Café Um 500g', preco: 10, de: null }], capturas: [], encartes: resumos[loja] || null, codigo: null, motivo: null }) } });
+  return { casa, estado };
+}
+test('o resumo dos encartes vira a linha "Encartes: ..." no estado da loja e no painel', async () => {
+  const { casa, estado } = casaComEncartes({
+    fort: { encartes: 4, paginas: 10, parou: 'fim', puladas: 0 },
+    catarinao: { encartes: 4, paginas: 5, parou: 'repetiu', puladas: 9 },
+    brasilAtacadista: { encartes: 1, paginas: 30, parou: 'teto', puladas: 0 },
+  });
+  await casa.atualizar('mercados').fim;
+  assert.equal(estado.appsLojas.apps.fort.encartes, 'Encartes: 4 lidos, 10 páginas, parou por fim do encarte');
+  assert.equal(estado.appsLojas.apps.catarinao.encartes, 'Encartes: 4 lidos, 5 páginas, parou por página repetida, 9 já vistas');
+  assert.equal(estado.appsLojas.apps.brasilAtacadista.encartes, 'Encartes: 1 lido, 30 páginas, parou por limite de páginas');
+  const por = (id) => casa.painel().apps.find((a) => a.id === id);
+  assert.equal(por('catarinao').encartes, estado.appsLojas.apps.catarinao.encartes);
+  assert.equal(por('amazon').encartes, null, 'loja sem encartes não ganha a linha');
+});
+
+test('leitura sem encarte encontrado diz isso; leitura boa sem folhetos limpa a linha antiga', async () => {
+  const { casa, estado } = casaComEncartes({ fort: { encartes: 0, paginas: 0, parou: null, puladas: 0 } });
+  await casa.atualizar('fort').fim;
+  assert.equal(estado.appsLojas.apps.fort.encartes, 'Encartes: nenhum encontrado');
+  estado.appsLojas.apps.catarinao = { encartes: 'Encartes: 2 lidos, 6 páginas, parou por fim do encarte' };
+  await casa.atualizar('catarinao').fim; // lerMercado devolve produtos e encartes null: leitura sem folhetos
+  assert.equal(estado.appsLojas.apps.catarinao.encartes, null, 'leitura boa sem folhetos limpa a linha antiga');
+});
+
+test('o painel mostra a linha dos encartes no cartão do app', () => {
+  const fonte = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const trecho = fonte.slice(fonte.indexOf('function quadroAppsLojas'), fonte.indexOf('function formularioHorariosApps'));
+  assert.match(trecho, /app\.encartes \? el\('p', \{ class: 'suave casa-app-encartes' \}, app\.encartes\)/);
+});
+
+// ---- Só vira "lida" depois que a leitura da imagem deu certo ----
+async function lerComImagens(memoria, falhaEm, tmp, agora) {
+  const celularFort = fort([{ paginas: 3, indicador: true }]);
+  const apps = criarAppsCelular({ rodar: celularFort.rodar, esperar: semEspera, pastaCapturas: tmp, capturarPng: celularFort.capturarPng, paginasLidas: memoria, agora: () => agora });
+  const lidas = [];
+  const casa = criarAppsCasa({ estado: {}, apps, ofertas: { registrarDoApp() {} }, listar: () => [], agora: () => agora,
+    lerImagem: async (arq) => { lidas.push(arq); if (lidas.length === falhaEm) throw new Error('visão fora do ar'); return [{ produto: 'Café Um 500g', preco: 10 }]; } });
+  const r = await casa.atualizar('fort').fim;
+  return { lidas, r };
+}
+test('página cuja leitura da imagem falhou não é marcada e é capturada de novo na leitura seguinte', comPasta(async (tmp) => {
+  const memoria = {}, agora = Date.UTC(2026, 11, 21, 12);
+  const a = await lerComImagens(memoria, 2, tmp, agora);
+  assert.equal(a.lidas.length, 3, 'as 3 páginas foram capturadas e enviadas à leitura');
+  assert.equal(Object.keys(memoria.fort).length, 2, 'só as 2 que deram certo foram marcadas');
+  const b = await lerComImagens(memoria, 0, tmp, agora + DIA_MS);
+  assert.equal(b.lidas.length, 1, 'só a que falhou volta para a leitura');
+  assert.equal(Object.keys(memoria.fort).length, 3);
+}));
+test('leitura bem-sucedida: as páginas são puladas na leitura seguinte', comPasta(async (tmp) => {
+  const memoria = {}, agora = Date.UTC(2026, 11, 21, 12);
+  const a = await lerComImagens(memoria, 0, tmp, agora);
+  assert.equal(a.lidas.length, 3);
+  const b = await lerComImagens(memoria, 0, tmp, agora + DIA_MS);
+  assert.equal(b.lidas.length, 0, 'nada vai para a leitura de novo');
+}));
+
+// ---- O sinal `lida` de lerOfertasDaImagem (visão com erro + OCR vazio não vale como leitura) ----
+const { lerOfertasDaImagem, lerImagemParaApps } = require('./ofertas');
+/** Base com token da estação de IA, fetch falso e um proot-distro falso (OCR sem texto) no PATH. */
+function comVisao(resposta, fn) {
+  return async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-visao-t-'));
+    fs.mkdirSync(path.join(base, 'ia')); fs.writeFileSync(path.join(base, 'ia', 'token.txt'), 'tk');
+    fs.mkdirSync(path.join(base, 'bin')); fs.writeFileSync(path.join(base, 'bin', 'proot-distro'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const antes = { fetch: global.fetch, path: process.env.PATH };
+    process.env.PATH = path.join(base, 'bin') + path.delimiter + antes.path;
+    global.fetch = async () => resposta();
+    try { await fn(base, path.join(base, 'encartes', 'p.png')); }
+    finally { global.fetch = antes.fetch; process.env.PATH = antes.path; fs.rmSync(base, { recursive: true, force: true }); }
+  };
+}
+const ok = (obj) => () => ({ ok: true, status: 200, text: async () => JSON.stringify({ texto: JSON.stringify(obj) }) });
+
+test('lida: Claude com erro e OCR vazio → false', comVisao(() => ({ ok: false, status: 503, text: async () => '{"erro":"cota"}' }), async (base, img) => {
+  const r = await lerOfertasDaImagem(base, img);
+  assert.deepEqual([r.itens.length, r.fonte, r.lida], [0, 'ocr', false]);
+  await assert.rejects(() => lerImagemParaApps(base, img), /imagem não lida/);
+}));
+test('lida: Claude responde 0 itens → true (a página é de fato sem oferta)', comVisao(ok({ itens: [] }), async (base, img) => {
+  const r = await lerOfertasDaImagem(base, img);
+  assert.deepEqual([r.itens.length, r.lida], [0, true]);
+  assert.deepEqual(await lerImagemParaApps(base, img), []);
+}));
+test('lida: Claude acha itens → true e o wrapper devolve os itens', comVisao(ok({ itens: [{ produto: 'Café Um 500g', preco: 10 }] }), async (base, img) => {
+  const r = await lerOfertasDaImagem(base, img);
+  assert.deepEqual([r.itens.length, r.lida], [1, true]);
+  assert.equal((await lerImagemParaApps(base, img))[0].produto, 'Café Um 500g');
+}));
+
+test('pelo leitor real de imagens: Claude fora do ar → a página não é marcada e volta na leitura seguinte', comPasta(async (tmp) => {
+  const memoria = {}, agora = Date.UTC(2026, 11, 21, 12);
+  const rodada = async (resposta) => {
+    let r;
+    await comVisao(resposta, async (base) => {
+      const c = fort([{ paginas: 2, indicador: true }]);
+      const apps = criarAppsCelular({ rodar: c.rodar, esperar: semEspera, pastaCapturas: tmp, capturarPng: c.capturarPng, paginasLidas: memoria, agora: () => agora });
+      const casa = criarAppsCasa({ estado: {}, apps, ofertas: { registrarDoApp() {} }, listar: () => [], agora: () => agora,
+        lerImagem: (arq) => lerImagemParaApps(base, arq) });
+      await casa.atualizar('fort').fim;
+      r = Object.keys(memoria.fort || {}).length;
+    })();
+    return r;
+  };
+  assert.equal(await rodada(() => ({ ok: false, status: 503, text: async () => '{}' })), 0, 'visão e OCR sem nada: nada marcado');
+  assert.equal(await rodada(ok({ itens: [{ produto: 'Café Um 500g', preco: 10 }] })), 2, 'leu: as 2 páginas marcadas');
+}));
