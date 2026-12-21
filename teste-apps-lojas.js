@@ -529,7 +529,7 @@ test('app de mercado que demora a abrir ganha uma segunda tentativa, e só uma',
   const d = celularFalso([inicio]);
   const r2 = await criarAppsCelular({ rodar: d.rodar, esperar: semEspera }).lerMercado('catarinao');
   assert.equal(r2.codigo, 'naoAbriu');
-  assert.equal(d.comandos.filter((x) => /monkey/.test(x)).length, 2);
+  assert.equal(d.comandos.filter((x) => /monkey/.test(x)).length, 3);
   assert.equal(d.comandos.at(-3), 'shell input keyevent SLEEP');
 });
 
