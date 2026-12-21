@@ -98,11 +98,9 @@ function dadosVisiveis(aba, parte) {
     ['', 'resumo','lista', 'ofertas', 'precos', 'falta', 'onde-comprar'].includes(parte) ? d.dia?.ofertasLocais : null, ['', 'resumo','bem-estar'].includes(parte) ? d.bemEstar : null, d.avisos];
   if (aba === 'aspirador') { const a = aspiradorPainel; return [a.dados, a.erro, a.lendoEstado, a.acao, confirmaAspirador && [confirmaAspirador.onde, confirmaAspirador.texto, confirmaAspirador.detalhe], versaoFormAspirador, emAcao]; }
   if (aba === 'arvore') return [d.melhorias, pubVivo.dados || d.acompanhamento, pubVivo.falha >= 2];
-  if (aba === 'robo' && parte === 'memoria') return painelMemoria;
-  if (aba === 'robo' && parte === 'integracoes') return [d.integracoes, conexaoMercadoLivre];
   const s = d.servidor || {};
   return [s.estacao, s.memoria?.total ? Math.round((1 - s.memoria.livre / s.memoria.total) * 100) : null, s.disco, s.nome,
-    s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro, d.metricasWhatsApp, d.entregaAvisos, d.rotinas, d.integracoes, d.auditoria, d.autorizacoes, d.diagnostico, d.estadoDisco];
+    s.plataforma, s.node, s.processoMb, d.ias, d.agentes, d.avisos, d.opcoes, registro, d.metricasWhatsApp, d.entregaAvisos, d.rotinas, d.integracoes, d.auditoria, d.autorizacoes, d.diagnostico, d.estadoDisco, d.vigiaFontes, d.coerencia, d.dia?.assistente, painelMemoria, conexaoMercadoLivre];
 }
 
 function desenhar({ navegar = false } = {}) {
@@ -174,6 +172,8 @@ function desenhar({ navegar = false } = {}) {
         return;
       }
     }
+    const bloco = apelido && ['robo','dinheiro'].includes(aba) && principal.querySelector('[data-dobra="' + (aba === 'robo' ? 'robo-' : 'din-') + apelido + '"] > summary');
+    if (bloco) { bloco.focus({ preventScroll: true }); bloco.scrollIntoView({ block: 'start' }); return; }
     const alvo = (aba === 'hoje' && parte === 'agenda' && id && document.getElementById('agenda-registro-' + id)) ||
       (parte && document.getElementById(parte + '-titulo'));
     (alvo || principal.querySelector('h1'))?.focus({ preventScroll: true });
@@ -271,9 +271,9 @@ function carregar({ emFundo = false } = {}) {
     if (destinoAtual().slice(0, 2).join('/') === 'hoje/agenda') carregarAgenda();
     const [aba, parte, id] = destinoAtual();
     if (telaDoCarrinho()) carregarCompras();
-    if (aba === 'robo' && parte === 'memoria') carregarMemoria();
+    if (aba === 'robo' && parte === 'configuracoes') carregarMemoria();
     if (aba === 'aspirador' && !aspiradorPainel.dados) entrarAspirador();
-    if (aba === 'robo' && parte === 'integracoes' && !conexaoMercadoLivre) carregarConexaoMercadoLivre();
+    if (aba === 'robo' && parte === 'conexao' && !conexaoMercadoLivre) carregarConexaoMercadoLivre();
     if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);
     if (naTelaDoExtrato()) carregarExtrato();
   }).catch((e) => {
@@ -305,16 +305,17 @@ async function iniciar() {
   } catch { mostrarErroInicial(iniciar); }
 }
 addEventListener('hashchange', () => {
+  for (const chave of rascunhos.keys()) if (/^casa-abriu-(robo|din)-/.test(chave)) rascunhos.delete(chave);
   if (!D || !csrf) return;
   desenhar({ navegar: true });
   const [aba, parte, id] = destinoAtual();
   if (aba === 'hoje' && parte === 'agenda') carregarAgenda();
   if (aba === 'hoje' && parte === 'documentos') carregar({ emFundo: !id });
   if (telaDoCarrinho()) carregarCompras();
-  if (aba === 'robo' && parte === 'memoria') carregarMemoria();
+  if (aba === 'robo' && parte === 'configuracoes') carregarMemoria();
   confirmaAspirador = null;
   if (aba === 'aspirador') entrarAspirador();
-  if (aba === 'robo' && parte === 'integracoes') carregarConexaoMercadoLivre();
+  if (aba === 'robo' && parte === 'conexao') carregarConexaoMercadoLivre();
   else formConexaoMercadoLivre = null;
   if (naTelaDoExtrato()) carregarExtrato();
   if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);

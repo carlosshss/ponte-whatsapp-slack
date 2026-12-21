@@ -9338,6 +9338,7 @@ require('./teste-apps-mercado');
 require('./teste-f08-rotas');
 require('./teste-f08-casa');
 require('./teste-f08-dinheiro');
+require('./teste-f08-robo');
 
 require('./teste-casa-pendencias');
 require('./teste-casa-acoes');

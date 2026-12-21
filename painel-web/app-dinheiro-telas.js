@@ -37,17 +37,19 @@ function naTelaDoExtrato() {
 function blocoFontesBanco(d) {
   const fontes = (Array.isArray(d.vigiaFontes) ? d.vigiaFontes : []).filter((f) => String(f && f.chave).startsWith('banco-'));
   if (!fontes.length) return null;
-  const prazo = (ms) => { const dias = Number(ms) / 86400000; return Number.isFinite(dias) && dias > 0 ? 'prazo de ' + (dias < 1 ? 'menos de 1 dia' : dias.toLocaleString('pt-BR') + (dias === 1 ? ' dia' : ' dias')) : null; };
   return el('section', { class: 'cartao din-fontes-banco', 'aria-label': 'Fontes do banco' },
     el('h3', {}, 'Fontes do banco'),
-    fontes.map((f) => {
-      const [rotulo, tom] = ESTADO_VIGIA[f.estado] || ESTADO_VIGIA.sem_leitura;
-      return el('div', { class: 'fonte-financeira' }, el('div', {}, el('strong', {}, f.nome || f.chave),
-        el('div', { class: 'suave' }, [f.validaEm ? 'Última leitura boa: ' + quandoLeitura(f.validaEm) : 'Sem leitura válida disponível', prazo(f.prazo)].filter(Boolean).join(' · ')),
-        f.silenciadaAte ? el('div', { class: 'suave' }, 'Aviso silenciado até ' + quandoLeitura(f.silenciadaAte)) : null,
-        f.motivo && f.estado !== 'atualizada' ? el('div', { class: 'suave' }, 'Último erro: ' + f.motivo) : null),
-      etiqueta(rotulo, tom));
-    }));
+    fontes.map(linhaFonteVigiada));
+}
+
+function linhaFonteVigiada(f) {
+  const prazo = (ms) => { const dias = Number(ms) / 86400000; return Number.isFinite(dias) && dias > 0 ? 'prazo de ' + (dias < 1 ? 'menos de 1 dia' : dias.toLocaleString('pt-BR') + (dias === 1 ? ' dia' : ' dias')) : null; };
+  const [rotulo, tom] = ESTADO_VIGIA[f.estado] || ESTADO_VIGIA.sem_leitura;
+  return el('div', { class: 'fonte-financeira' }, el('div', {}, el('strong', {}, f.nome || f.chave),
+    el('div', { class: 'suave' }, [f.validaEm ? 'Última leitura boa: ' + quandoLeitura(f.validaEm) : 'Sem leitura válida disponível', prazo(f.prazo)].filter(Boolean).join(' · ')),
+    f.silenciadaAte ? el('div', { class: 'suave' }, 'Aviso silenciado até ' + quandoLeitura(f.silenciadaAte)) : null,
+    f.motivo && f.estado !== 'atualizada' ? el('div', { class: 'suave' }, 'Último erro: ' + f.motivo) : null),
+  etiqueta(rotulo, tom));
 }
 
 /** Agora: o que sobra, o que falta pagar e para onde ir, o que resolver, a próxima saída a classificar e as fontes do banco. */
@@ -93,9 +95,6 @@ function telaLongoPrazo(d, { apelido }) {
 
 /** Cabeçalho, as 3 telas e o conteúdo da tela pedida. */
 function telaDinheiro(d, parte, apelido) {
-  if (parte !== 'mes') {
-    for (const chave of ['contas', 'cartoes', 'gastos', 'banco', 'extrato']) rascunhos.delete('casa-abriu-din-' + chave);
-  }
   const mes = d.resumo && d.resumo.mes ? maiuscula(nomeMes(d.resumo.mes)) + ' de ' + d.resumo.mes.slice(0, 4) : '';
   const nav = subsecoes('dinheiro', parte, TELAS_DINHEIRO);
   nav.classList.add('din-nav'); nav.setAttribute('aria-label', 'Telas do Dinheiro');

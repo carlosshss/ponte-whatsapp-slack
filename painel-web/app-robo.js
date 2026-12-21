@@ -54,7 +54,7 @@ async function carregarRegistro(nome) {
 // ---------- aparelho (S20) ao vivo: só este pedaço da tela é refeito, sem mexer no resto ----------
 const aparelho = { dados: null, serie: null, serieEm: 0, erro: '', lendo: false };
 const gigas = (b) => (b / 1073741824).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' GB';
-const noDiagnostico = () => destinoAtual().slice(0, 2).join('/') === 'robo/diagnostico';
+const noDiagnostico = () => !!document.querySelector('[data-dobra="robo-diagnostico"][open]');
 
 function medidor(rotulo, valor, detalhe) {
   const tem = numeroDisponivel(valor), nivel = !tem ? '' : valor >= 90 ? 'alto' : valor >= 75 ? 'medio' : '';
@@ -306,7 +306,7 @@ function carregarConexaoMercadoLivre() {
     else conexaoMercadoLivre = { erro: true };
   }).finally(() => {
     if (requisicaoConexaoMercadoLivre === r) requisicaoConexaoMercadoLivre = null;
-    if (D && csrf === token && destinoAtual().slice(0, 2).join('/') === 'robo/integracoes') desenhar();
+    if (D && csrf === token && destinoAtual().slice(0, 2).join('/') === 'robo/conexao') desenhar();
   });
   requisicaoConexaoMercadoLivre = r;
   return r;
@@ -402,7 +402,7 @@ function carregarMemoria() {
     else painelMemoria = { ...painelMemoria, erro: true };
   }).finally(() => {
     if (requisicaoMemoria === r) requisicaoMemoria = null;
-    if (D && csrf === token && destinoAtual().slice(0, 2).join('/') === 'robo/memoria') desenhar();
+    if (D && csrf === token && destinoAtual().slice(0, 2).join('/') === 'robo/configuracoes') desenhar();
   });
   requisicaoMemoria = r;
   return r;
@@ -499,28 +499,50 @@ function cartaoAcessoExterno() {
       catch(e){avisar('Não consegui confirmar o desligamento. Pare o túnel no S20.',true);}
     }},armado() ? 'Confirmar: desligar agora' : 'Desligar acesso externo') : null);
 }
-function abaRobo(d, parte) {
-  const grupo = !parte || ['diagnostico', 'desempenho'].includes(parte) ? 'conexao' : parte === 'notificacoes' ? 'preferencias' : ['auditoria', 'autorizacoes', 'memoria'].includes(parte) ? 'historico' : parte;
-  const NOMES = { conexao: '‹ Visão geral', preferencias: '‹ Avisos', historico: '‹ Histórico' };
-  const voltar = parte && parte !== grupo ? el('div', { class: 'botoes' }, atalho('robo/' + grupo, NOMES[grupo], 'bt')) : null;
-  const nav = subsecoes('robo', grupo, [['conexao', 'Visão geral'], ['assistente', 'Assistente'], ['preferencias', 'Avisos'], ['integracoes', 'Conexões'], ['historico', 'Histórico']]);
+function fontesDoRobo(d) {
+  const r = d.coerencia;
+  const fontes = Array.isArray(d.vigiaFontes) ? d.vigiaFontes : [];
+  return [
+    fontes.length ? lista(fontes.map(linhaFonteVigiada)) : vazio('Fontes sem informação.'),
+    el('h3', {}, 'Checagem diária'),
+    r ? el('div', {}, el('p', {}, resumoChecagem(r)),
+      (r.divergencias || []).map(x => el('p', {}, x.numero + ' · ' + x.onde,
+        el('br'), Object.entries(x.valores || {}).map(([k,v]) => k + ' ' + (v ?? 'sem dado')).join(' · '))),
+      (r.naoConferidos || []).map(x => el('p', {}, 'Não conferido · ' + x))) : vazio('Sem checagem registrada.'),
+  ];
+}
+function resumoChecagem(r) {
+  if (!r?.dia) return 'Sem checagem registrada';
+  const estado = r.ok === false ? 'Divergências' : r.ok === true ? 'Sem divergências detectadas' : 'Resultado indisponível';
+  return estado + ' em ' + r.dia.split('-').reverse().join('/') + (r.naoConferidos?.length ? ' · checagem parcial' : '');
+}
+
+function abaRobo(d, parte, id, apelido) {
+  const grupo = APELIDOS_DESTINO.robo[parte] || parte;
+  const nav = subsecoes('robo', grupo, [['conexao', 'Conexão'], ['historico', 'Histórico'], ['configuracoes', 'Configurações']]);
   nav.classList.add('casa-nav');
-  const o = [cabecalho('Robô'), nav, voltar];
-  const mais = (destino, nome, explica) => atalho(destino, [icone('•'), el('span', {}, el('strong', {}, nome), el('span', { class: 'suave' }, explica)), el('span', { class: 'seta', 'aria-hidden': 'true' }, '›')], 'atalho');
-  if (parte === 'historico') return [...o, secao('historico', 'Histórico', el('div', { class: 'lista robo-atalhos' },
-    mais('robo/auditoria', 'Registro do painel', 'Tudo o que foi feito aqui e quando'),
-    mais('robo/autorizacoes', 'Autorizações', 'O que ainda espera o seu "sim" e o que você já autorizou'),
-    mais('robo/memoria', 'Memória', 'Preferências suas que o robô guarda para lembrar nas próximas conversas')))];
-  if (parte === 'preferencias') return [...o, el('div', { class: 'botoes' }, atalho('robo/notificacoes', 'Ver os avisos já enviados', 'bt')), secao('tema', 'Aparência', botaoTema()), preferenciasRobo(d)];
-  // O assistente do WhatsApp é do robô inteiro (custo de IA, modelos, e-mails): mora aqui, não na Casa.
-  if (parte === 'assistente') return [...o, d.dia ? assistenteDaCasa(d.dia.assistente) : vazio('A leitura do assistente está indisponível.')];
-  if (parte === 'diagnostico') return [...o, diagnosticoRobo(d)];
-  if (parte === 'desempenho') return [...o, ...[].concat(desempenhoRobo(d))];
-  if (parte === 'notificacoes') return [...o, ...[].concat(centralNotificacoes(d))];
-  if (parte === 'integracoes') return [...o, abaIntegracoes(d), cartaoAcessoExterno()];
-  if (parte === 'auditoria') return [...o, abaAuditoria(d)];
-  if (parte === 'autorizacoes') return [...o, abaAutorizacoes(d)];
-  if (parte === 'memoria') return [...o, abaMemoria()];
+  const o = [cabecalho('Robô'), nav];
+  const bloco = (chave, nome, ...nos) => {
+    abrirBlocoPeloApelido('robo-' + chave, [chave], apelido || parte);
+    const detalhe = dobra('robo-' + chave, nome, ...nos);
+    detalhe.classList.add('robo-bloco');
+    o.push(detalhe);
+  };
+  if (grupo === 'historico') {
+    bloco('auditoria', 'Registro do painel', abaAuditoria(d));
+    bloco('autorizacoes', 'Autorizações', abaAutorizacoes(d));
+    bloco('notificacoes', 'Avisos enviados', centralNotificacoes(d));
+    bloco('desempenho', 'Desempenho', desempenhoRobo(d));
+    return o;
+  }
+  if (grupo === 'configuracoes') {
+    o.push(secao('tema', 'Aparência', botaoTema()));
+    bloco('preferencias', 'Avisos', preferenciasRobo(d));
+    bloco('assistente', 'Assistente', d.dia ? assistenteDaCasa(d.dia.assistente) : vazio('A leitura do assistente está indisponível.'));
+    bloco('memoria', 'Memória', abaMemoria());
+    bloco('acesso', 'Acesso externo', cartaoAcessoExterno());
+    return [...o, ...segurancaDoPainel()];
+  }
   const s = d.servidor || {}, e = s.estacao || {}, ia = d.ias;
   const st = (n, t, classe = '', nota) => el('div', { class: 'cartao indicador' }, el('dt', {}, n), el('dd', { class: classe }, t),
     nota ? el('dd', { class: 'suave' }, nota) : null);
@@ -548,9 +570,14 @@ function abaRobo(d, parte) {
     o.push(secao('rotinas', 'Rotinas automáticas', comProblema.length ? lista(comProblema.map(linha)) : el('p', { class: 'suave' }, 'Todas funcionando.'),
       dobra('rotinas-todas', 'Ver todas as rotinas (' + d.rotinas.length + ')', lista(d.rotinas.map(linha)))));
   }
-  o.push(secao('mais', 'Mais detalhes', el('div', { class: 'lista robo-atalhos' },
-    mais('robo/diagnostico', 'Diagnóstico', 'O que está ligado agora e os últimos erros'),
-    mais('robo/desempenho', 'Desempenho', 'Quanto tempo o robô leva para responder'))));
+  bloco('fontes', 'Fontes e checagem diária', fontesDoRobo(d));
+  bloco('diagnostico', 'Diagnóstico', diagnosticoRobo(d));
+  bloco('integracoes', 'Integrações e Mercado Livre', abaIntegracoes(d));
+  return o;
+}
+
+function segurancaDoPainel() {
+  const o = [];
   o.push(cartaoSenha());
   o.push(el('button', { type: 'button', class: 'leve', 'data-foco': 'sair', onclick: async () => {
     try { await api('/api/sair', {}); abrirLogin(); }

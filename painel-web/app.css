@@ -1146,3 +1146,5 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 .din-tela .linha { gap: .65rem; flex-wrap: wrap; }
 .din-tela .linha small { display: block; margin-top: .25rem; }
 .din-bloco { min-width: 0; }
+.robo-bloco > summary, .din-bloco > summary { min-height: 44px; scroll-margin-top: 6rem; }
+.robo-bloco { min-width: 0; overflow-wrap: anywhere; }
