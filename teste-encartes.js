@@ -353,3 +353,54 @@ test('leitura bem-sucedida: as páginas são puladas na leitura seguinte', comPa
   const b = await lerComImagens(memoria, 0, tmp, agora + DIA_MS);
   assert.equal(b.lidas.length, 0, 'nada vai para a leitura de novo');
 }));
+
+// ---- O sinal `lida` de lerOfertasDaImagem (visão com erro + OCR vazio não vale como leitura) ----
+const { lerOfertasDaImagem, lerImagemParaApps } = require('./ofertas');
+/** Base com token da estação de IA, fetch falso e um proot-distro falso (OCR sem texto) no PATH. */
+function comVisao(resposta, fn) {
+  return async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ponte-visao-t-'));
+    fs.mkdirSync(path.join(base, 'ia')); fs.writeFileSync(path.join(base, 'ia', 'token.txt'), 'tk');
+    fs.mkdirSync(path.join(base, 'bin')); fs.writeFileSync(path.join(base, 'bin', 'proot-distro'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const antes = { fetch: global.fetch, path: process.env.PATH };
+    process.env.PATH = path.join(base, 'bin') + path.delimiter + antes.path;
+    global.fetch = async () => resposta();
+    try { await fn(base, path.join(base, 'encartes', 'p.png')); }
+    finally { global.fetch = antes.fetch; process.env.PATH = antes.path; fs.rmSync(base, { recursive: true, force: true }); }
+  };
+}
+const ok = (obj) => () => ({ ok: true, status: 200, text: async () => JSON.stringify({ texto: JSON.stringify(obj) }) });
+
+test('lida: Claude com erro e OCR vazio → false', comVisao(() => ({ ok: false, status: 503, text: async () => '{"erro":"cota"}' }), async (base, img) => {
+  const r = await lerOfertasDaImagem(base, img);
+  assert.deepEqual([r.itens.length, r.fonte, r.lida], [0, 'ocr', false]);
+  await assert.rejects(() => lerImagemParaApps(base, img), /imagem não lida/);
+}));
+test('lida: Claude responde 0 itens → true (a página é de fato sem oferta)', comVisao(ok({ itens: [] }), async (base, img) => {
+  const r = await lerOfertasDaImagem(base, img);
+  assert.deepEqual([r.itens.length, r.lida], [0, true]);
+  assert.deepEqual(await lerImagemParaApps(base, img), []);
+}));
+test('lida: Claude acha itens → true e o wrapper devolve os itens', comVisao(ok({ itens: [{ produto: 'Café Um 500g', preco: 10 }] }), async (base, img) => {
+  const r = await lerOfertasDaImagem(base, img);
+  assert.deepEqual([r.itens.length, r.lida], [1, true]);
+  assert.equal((await lerImagemParaApps(base, img))[0].produto, 'Café Um 500g');
+}));
+
+test('pelo leitor real de imagens: Claude fora do ar → a página não é marcada e volta na leitura seguinte', comPasta(async (tmp) => {
+  const memoria = {}, agora = Date.UTC(2026, 11, 21, 12);
+  const rodada = async (resposta) => {
+    let r;
+    await comVisao(resposta, async (base) => {
+      const c = fort([{ paginas: 2, indicador: true }]);
+      const apps = criarAppsCelular({ rodar: c.rodar, esperar: semEspera, pastaCapturas: tmp, capturarPng: c.capturarPng, paginasLidas: memoria, agora: () => agora });
+      const casa = criarAppsCasa({ estado: {}, apps, ofertas: { registrarDoApp() {} }, listar: () => [], agora: () => agora,
+        lerImagem: (arq) => lerImagemParaApps(base, arq) });
+      await casa.atualizar('fort').fim;
+      r = Object.keys(memoria.fort || {}).length;
+    })();
+    return r;
+  };
+  assert.equal(await rodada(() => ({ ok: false, status: 503, text: async () => '{}' })), 0, 'visão e OCR sem nada: nada marcado');
+  assert.equal(await rodada(ok({ itens: [{ produto: 'Café Um 500g', preco: 10 }] })), 2, 'leu: as 2 páginas marcadas');
+}));

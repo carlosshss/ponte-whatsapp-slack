@@ -2760,7 +2760,8 @@ async function iniciarSlack() {
     aoLerItem: (item, resultado) => mercado?.receberDosApps(item.nome, resultado),
     links: require('./links-compra').criarLinksCompra({ estado, salvarEstado }),
     // Jornal/encarte dos mercados são imagens: o print da tela é lido pela visão da estação de IA (OCR como reserva).
-    lerImagem: async (caminho) => (await require('./ofertas').lerOfertasDaImagem(BASE, caminho, { log })).itens || [],
+    // lança quando a leitura não valeu (Claude com erro e OCR sem nada): a página não é marcada como lida
+    lerImagem: (caminho) => require('./ofertas').lerImagemParaApps(BASE, caminho, { log }),
     avisar: (texto) => avisos?.pronto() ? avisos.enviar(texto, 'mercado', { privado: true, imediato: true, urgente: true }) : false,
   });
   rotinas.incluir('apps-casa', { nome: 'Ofertas e preços dos apps', intervalo: 60000, executar: () => appsCasa.tique() });
