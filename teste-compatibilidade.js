@@ -48,6 +48,10 @@ test('contrato: estados de leitura (anterior, legado, sem resultado, falha) em c
 
 // Mesmo item × mesmo anúncio → mesmo estado em apps-casa, ofertas, precos-estoque e painel.
 const MATRIZ = [
+  [{ nome: 'Ovos 12 un' }, 'Dúzia de ovos', null],
+  [{ nome: 'Ovos 12 un' }, 'Bandeja de ovos 12 un', null],
+  [{ nome: 'Ração 10 kg' }, 'Ração Gato Teste 10kg', null],
+  [{ nome: 'Ração 10 kg' }, 'Ração Gato Teste 1kg', null],
   [{ nome: 'Arroz 1kg' }, 'Arroz Tio Fulano 1kg', null],
   [{ nome: 'Ketchup 1kg' }, 'Ketchup 1,033kg', null],
   [{ nome: 'Ketchup 1kg' }, 'Ketchup 500g', null],
@@ -129,4 +133,28 @@ test('contrato: um critério só de tamanho (compras-comparacao, melhor preço e
   // tipo-produto não decide mais tamanho: 96 rolos é identidade igual, e quem recusa é o contrato
   assert.equal(require('./tipo-produto').outroTipo('Papel higiênico 4 rolos', 'Papel Higiênico 96 rolos'), null);
   assert.equal(A.casaProduto('Papel higiênico 4 rolos', 'Papel Higiênico 96 rolos'), false);
+});
+
+test('L07: lista, cobertura e planejamento respeitam o contrato de cada anúncio', t => {
+  const now = Date.parse('2026-12-21T12:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  for (const [item, titulo, resposta] of MATRIZ) {
+    const k = chaveProduto(item.nome);
+    const estado = { precosEstoque: { migracaoCentavos1512: true, itens: {
+      [k]: { nome: item.nome, atual: { titulo, preco: 10, loja: 'amazon', em: now }, hist: [] },
+    } }, embalagensItens: { respostas: resposta ? { [k]: { ...resposta, em: now } } : {}, perguntas: {} } };
+    const estoque = [{ ...item, estado: 'acabou', recorrente: true, quantidade: 0, minimo: 1 }];
+    const P = criarPrecosEstoque({ estado, listar: () => estoque, agora: () => now });
+    const [card] = P.painel(), [plano] = P.planoMensal().itens;
+    const exato = card.estadoCotacao === 'compativel';
+    const mensagem = { incompativel: /incompatível/, kit: /kit, confira/, a_confirmar: /tamanho do pacote a confirmar/, compativel: /10,00/ };
+    assert.match(P.textoLista(), mensagem[card.estadoCotacao], titulo);
+    assert.equal(plano.preco, exato ? 10 : null, titulo);
+    assert.equal(!!plano.calculo, exato && !plano.quantidadeAConfirmar, titulo);
+    const { precos } = require('./contagem-casa').contagemCasa({ estoque, precosDaLista: [card], agora: now });
+    assert.equal(precos.confirmados, Number(exato), titulo);
+  }
+});
+test.todo('L07: uma dúzia equivale a doze ovos', () => {
+  assert.equal(estadoDe({ nome: 'Ovos 12 un' }, 'Dúzia de ovos'), 'exato');
 });

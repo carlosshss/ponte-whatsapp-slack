@@ -1,4 +1,5 @@
 'use strict';
+process.env.TZ = 'America/Sao_Paulo'; // O relógio das fixtures representa o horário de Brasília.
 // UX56 — modelo canônico de contagem da Casa: calculado no backend (contagem-casa.js), entregue em d.contagens e só LIDO pelo painel.
 // Os testes percorrem backend -> payload -> interface: o app.js roda de verdade (vm + DOM mínimo em memória), sem navegador.
 const test = require('node:test');

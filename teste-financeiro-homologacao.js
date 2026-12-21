@@ -1,4 +1,5 @@
 'use strict';
+process.env.TZ = 'America/Sao_Paulo'; // O relógio das fixtures representa o horário de Brasília.
 // Homologação financeira FIN01–FIN12 (fixtures sintéticas, sem dados reais).
 const test = require('node:test');
 const fs = require('node:fs');
@@ -39,13 +40,14 @@ test('FIN01: total explícito 483,25 incluindo 456,52 é devido uma única vez',
   assert.equal(c.valores.creditoComprovado.valor, 0);
 });
 
-test('FIN01: crédito real não aumenta o saldo disponível e fica separado', () => {
+test('FIN01: crédito real não aumenta o saldo disponível e fica separado', (ctxTeste) => {
+  ctxTeste.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T13:00:00Z') });
   const c = montarCartao({ nome: 'Visa', conta: { balance: -100 }, faturas: [fat('2026-12-10', '2026-11-30', 0)], trs: [cr('e', '2026-12-06', 100, 'LOJA X')], hoje: '2026-12-12' });
   assert.equal(c.aVista, -100);
   assert.equal(c.creditoComprovado, 100);
   assert.equal(c.valores.creditoComprovado.abateDoDevido, false);
   assert.equal(c.valorPagar, 0);
-  const estado = { contas: { lanc: [] }, banco: { saldos: { em: Date.now(), contas: [{ id: 'a', nome: 'Conta', valor: 1000 }], total: 1000, guardado: [], totalGuardado: 0 }, cartoes: { em: Date.now(), lista: [c] } } };
+  const estado = { contas: { lanc: [] }, banco: { saldos: { em: Date.parse('2026-12-21T13:00:00Z'), contas: [{ id: 'a', nome: 'Conta', valor: 1000 }], total: 1000, guardado: [], totalGuardado: 0 }, cartoes: { em: Date.parse('2026-12-21T13:00:00Z'), lista: [c] } } };
   const contas = criarContas({ estado, salvarEstado() {} });
   assert.equal(contas.livre().conta, 1000);
   assert.equal(contas.livre().cartoes, 0, 'crédito do cartão não abate outras obrigações nem vira dinheiro');
@@ -70,12 +72,13 @@ test('FIN01: duas transações iguais com IDs distintos continuam contando', () 
 });
 
 function contasCom({ saldos, cartoes = [], contas: lanc = [] }) {
-  const estado = { contas: { lanc }, banco: { saldos, cartoes: { em: Date.now(), lista: cartoes } } };
+  const estado = { contas: { lanc }, banco: { saldos, cartoes: { em: Date.parse('2026-12-21T13:00:00Z'), lista: cartoes } } };
   return { estado, c: criarContas({ estado, salvarEstado() {} }) };
 }
 const cartaoEstado = (nome, valor, extra = {}) => ({ id: extra.id || 'card-' + nome, nome, aVista: valor, vence: '2027-01-10', fecha: '2026-12-30', fechada: null, parcelas: [], ...extra });
 
-test('FIN02: disponível agora, reservas e compromissos têm definições distintas', () => {
+test('FIN02: disponível agora, reservas e compromissos têm definições distintas', (ctxTeste) => {
+  ctxTeste.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T13:00:00Z') });
   const saldos = { em: 1234, contas: [{ id: 'a', nome: 'A', valor: 1000 }, { id: 'b', nome: 'B', valor: 2000 }], total: 3000, guardado: [{ id: 'r1', nome: 'Reserva bloqueada', valor: 500, bloqueado: true }], totalGuardado: 500 };
   const cartoes = [cartaoEstado('Cartão', 300, { id: 'card-r1' })];
   const { c } = contasCom({ saldos, cartoes, contas: [{ id: 'l1', n: 1, tipo: 'despesa', nome: 'Conta', valor: 200, data: '2026-12-20', pago: false }] });
@@ -97,7 +100,8 @@ test('FIN02: disponível agora, reservas e compromissos têm definições distin
   assert.equal(v.metricas.margem_apos_compromissos.valor, 2500);
 });
 
-test('FIN02: garantia por ID confirmada explica margem alternativa sem assumir liquidação', () => {
+test('FIN02: garantia por ID confirmada explica margem alternativa sem assumir liquidação', (ctxTeste) => {
+  ctxTeste.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T13:00:00Z') });
   const saldos = { em: 1, contas: [{ id: 'a', nome: 'A', valor: 3000 }], total: 3000, guardado: [{ id: 'r1', nome: 'Reserva', valor: 500, bloqueado: true }], totalGuardado: 500 };
   const card = cartaoEstado('Cartão', 300, { id: 'r1' });
   const { c } = contasCom({ saldos, cartoes: [card], contas: [{ id: 'l1', n: 1, tipo: 'despesa', nome: 'Conta', valor: 200, data: '2026-12-20', pago: false }] });
@@ -110,7 +114,8 @@ test('FIN02: garantia por ID confirmada explica margem alternativa sem assumir l
   assert.equal(v.guardados[0].vinculoConfirmado, true);
 });
 
-test('FIN02: corrente negativa mantém sinal; zero confirmado difere de desconhecido; CDB bloqueado não é livre', () => {
+test('FIN02: corrente negativa mantém sinal; zero confirmado difere de desconhecido; CDB bloqueado não é livre', (ctxTeste) => {
+  ctxTeste.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T13:00:00Z') });
   const neg = contasCom({ saldos: { em: 1, contas: [{ id: 'a', nome: 'A', valor: 200 }], total: -50, guardado: [{ id: 'r', nome: 'CDB', valor: 500, bloqueado: true }], totalGuardado: 500 } });
   const v = neg.c.livre({ mes: '2026-12', aPagar: [], aReceber: [], cartoes: null });
   assert.equal(v.conta, -50); assert.equal(v.disponivelAgora, -50); assert.equal(v.livre, -50);
@@ -122,7 +127,8 @@ test('FIN02: corrente negativa mantém sinal; zero confirmado difere de desconhe
   assert.equal(par.status, 'parcial');
 });
 
-test('FIN02: troca de nome não cria vínculo de garantia; dois cartões do mesmo banco ligam só pelo ID', () => {
+test('FIN02: troca de nome não cria vínculo de garantia; dois cartões do mesmo banco ligam só pelo ID', (ctxTeste) => {
+  ctxTeste.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T13:00:00Z') });
   const saldos = { em: 1, contas: [{ id: 'a', nome: 'A', valor: 4000 }], total: 4000, guardado: [{ id: 'res-a', nome: 'Reserva', valor: 600 }], totalGuardado: 600 };
   const cards = [cartaoEstado('Banco X Visa', 200, { id: 'res-a' }), cartaoEstado('Banco X Gold', 100, { id: 'outro' })];
   const { c } = contasCom({ saldos, cartoes: cards });
@@ -498,8 +504,9 @@ test('FIN10: interface neutraliza acusações, mostra disponível/negativo e pre
   assert.match(app, /resultado previsto/i);
 });
 
-test('FIN11: snapshot e frescor das fontes são explícitos e faltas viram null', () => {
-  const agora = Date.now(), velho = agora - 3 * 3600000;
+test('FIN11: snapshot e frescor das fontes são explícitos e faltas viram null', (ctxTeste) => {
+  ctxTeste.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T13:00:00Z') });
+  const agora = Date.parse('2026-12-21T13:00:00Z'), velho = agora - 3 * 3600000;
   const estado = {
     contas: { lanc: [] },
     banco: {
@@ -564,12 +571,13 @@ test('FIN01 f03: total aberto informado menor que as parcelas não fabrica créd
   assert.equal(ok.aVista, 0.01, 'total que cobre as parcelas continua calculado');
 });
 
-test('FIN01 f03: saldo negativo somado às parcelas não vira crédito maior que o saldo', () => {
+test('FIN01 f03: saldo negativo somado às parcelas não vira crédito maior que o saldo', (ctxTeste) => {
+  ctxTeste.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T13:00:00Z') });
   const c = montarCartao({ nome: 'Exemplo', conta: { balance: -50 }, faturas: [], trs: tresParcelas(), hoje: '2026-12-17' });
   assert.equal(c.aVista, null);
   assert.equal(c.parcial, true);
   assert.equal(c.valorPagar, 0);
-  const texto = criarContas({ estado: { contas: { lanc: [] }, banco: { cartoes: { em: Date.now(), lista: [c] } } }, salvarEstado() {} }).textoCartoes();
+  const texto = criarContas({ estado: { contas: { lanc: [] }, banco: { cartoes: { em: Date.parse('2026-12-21T13:00:00Z'), lista: [c] } } }, salvarEstado() {} }).textoCartoes();
   assert.match(texto, /a conferir/);
   assert.doesNotMatch(texto, /crédito de/);
 });
@@ -753,4 +761,89 @@ test('FIN11: o total da fatura calculado pela Ponte não é atribuído ao banco 
   const FA = require('./financeiro-assistente'), src = fs.readFileSync(require('path').join(__dirname, 'financeiro-assistente.js'), 'utf8');
   assert.match(src, /origem === 'explicito' \? 'o total da fatura é o do banco' : 'o total da fatura foi calculado pela Ponte/);
   assert.ok(FA);
+});
+
+test('L02: totais do payload, sinal e recorte chegam a Hoje, Dinheiro e cabeçalho', t => {
+  const { carregarApp, texto } = require('./painel-dom-fixture');
+  const { contas, agora } = cenarioFontes();
+  t.mock.timers.enable({ apis: ['Date'], now: agora });
+  const app = carregarApp('#hoje'), c = contas.doPainel(new Date(agora));
+  c.totais.contasProximos30.valor = 230.50;
+  const d = { dia: { contas: c, livre: { conta: -42.30, margemAposCompromissos: -95.55 } } };
+  const hoje = texto(app.ctx.indicadoresHoje(d));
+  assert.match(hoje, /Disponível agora.*-.*42,30/s);
+  assert.match(hoje, /230,50/);
+  assert.doesNotMatch(hoje, /300,00|95,55/);
+  assert.match(texto(app.ctx.blocoContas(d)), /Total listado em aberto.*?230,50/s);
+  assert.match(texto(app.ctx.blocoSaldoAgora(d)), /Falta em conta.*95,55/s);
+  app.ctx.document.querySelector = () => app.ctx.document.createElement('a');
+  app.ctx.document.getElementById('atualizar').lastChild = app.ctx.document.createTextNode('');
+  app.definir('D = {}; ultimaLeitura = new Date(); atualizarCabecalho()');
+  const topo = app.ctx.document.getElementById('leitura-painel').textContent;
+  assert.match(topo, /Tela atualizada/);
+  assert.doesNotMatch(topo, /Última leitura completa/);
+  const grafico = texto(app.ctx.blocoGastosPorCategoria({ gastos: { totalLiquido: 41.75, categorias: [{ cat: 'mercado', valor: 31.50 }, { cat: 'outros', valor: 10.25 }] } }));
+  assert.match(grafico, /segue o filtro.*41,75.*31,50.*10,25/s);
+});
+
+test('L02: painel e assistente distinguem a origem do total da fatura', t => {
+  const { carregarApp, texto } = require('./painel-dom-fixture');
+  const { contas, estado, agora } = cenarioFontes();
+  t.mock.timers.enable({ apis: ['Date'], now: agora });
+  for (const origem of ['calculado', 'explicito']) {
+    estado.banco.cartoes.lista[0].conferencia.origem = origem;
+    estado.banco.cartoes.lista[0].compras[0].data = "2026-12-17";
+    const f = require('./financeiro-assistente').situacaoFinanceira({ contas, agora }).faturas.find(x => x.estado === 'aberta');
+    assert.match(f.conferencia.nota, origem === 'explicito' ? /do banco/ : /calculado pela Ponte/);
+    const painel = texto(carregarApp().ctx.blocoCartoes(contas.doPainel(new Date(agora)).cartoes));
+    assert.match(painel, origem === 'explicito' ? /total informado pelo banco/ : /total calculado pela Ponte/);
+  }
+});
+
+test('L09: fechamento hoje e fatura anterior vencida continuam distintos', t => {
+  const { estado, contas, agora } = cenarioFontes();
+  t.mock.timers.enable({ apis: ['Date'], now: agora });
+  const c = estado.banco.cartoes.lista[0];
+  c.fecha = '2026-12-17';
+  c.fechada = { total: 120, pago: 20, falta: 100, vence: '2026-12-16', fecha: '2026-11-17' };
+  const f = require('./financeiro-assistente').situacaoFinanceira({ contas, agora }).faturas;
+  assert.equal(f.find(x => x.estado === 'vencida').valor, 100);
+  assert.equal(f.find(x => x.estado === 'aberta').fecha, '2026-12-17');
+  const { carregarApp, texto } = require('./painel-dom-fixture');
+  c.compras[0].data = '2026-12-17';
+  const tela = texto(carregarApp().ctx.blocoCartoes(contas.doPainel().cartoes));
+  assert.match(tela, /fecha 17\/12/);
+  assert.match(tela, /falta R\$\s*100,00/i);
+});
+
+test('L09: saldo parcial não vira margem disponível', t => {
+  const { estado, contas, agora } = cenarioFontes();
+  t.mock.timers.enable({ apis: ['Date'], now: agora });
+  estado.banco.saldos.total = null;
+  estado.banco.saldos.contas[0].valor = null;
+  const livre = contas.livre();
+  assert.equal(livre.status, 'parcial');
+  assert.equal(livre.margemAposCompromissos, null);
+  const { carregarApp, texto } = require('./painel-dom-fixture');
+  assert.match(texto(carregarApp().ctx.blocoSaldoAgora({ dia: { livre } })), /Não disponível/);
+  delete estado.banco.saldos;
+  assert.equal(contas.livre(), null);
+  assert.equal(require('./financeiro-assistente').situacaoFinanceira({ contas, agora }).status, 'parcial');
+});
+
+test('L09: vencimento da fatura e conciliação exigem a identidade do destinatário', t => {
+  const now = Date.parse('2026-12-01T15:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const lanc = ['Energia', 'Escola'].map((nome,i) => ({ id: 'x'+i, n: i+1, tipo: 'despesa', nome, valor: 150, data: '2026-12-10', pago: false, estimado: true }));
+  const estado = { contas: { lanc, busca: { energia: { chegadas: { '2026-12': { venc: '2026-12-18' } } } } } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  c.gerarFixos(new Date(now));
+  assert.equal(lanc[0].data, '2026-12-18');
+  lanc[1].data = lanc[0].data;
+  const tr = { date: '2026-12-18', amount: -150, type: 'DEBIT', contaTipo: 'BANK' };
+  c.conciliar([{ ...tr, id: 'sem', description: 'Pagamento' }], new Date(now));
+  assert.ok(lanc.every(x => !x.pago));
+  c.conciliar([{ ...tr, id: 'com', description: 'Pagamento efetuado|CELESC DISTRIBUICAO' }], new Date(now));
+  assert.equal(lanc[0].conciliado, 'com');
+  assert.equal(lanc[1].pago, false);
 });

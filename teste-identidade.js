@@ -81,6 +81,7 @@ test('identidade: ovo de chocolate, de plástico ou de brinquedo não é ovo', (
 test('identidade: frango cozido/desfiado não é frango cru e vice-versa', () => {
   for (const [item, titulo] of [['Frango', 'Frango cozido desfiado 500g'], ['Frango cru', 'Frango cozido 1kg'], ['Frango cozido', 'Frango cru 1kg'],
     ['Frango desfiado', 'Frango cru 1kg'], ['Frango desfiado', 'Frango in natura 1kg'], ['Frango cozido', 'Frango fresco inteiro 1kg']]) {
+    todosRecusam(item, titulo);
     assert.ok(T.outroTipo(item, titulo), `${item} x ${titulo}`);
     assert.ok(naoServe(item, titulo), `${item} x ${titulo}`);
   }
@@ -129,4 +130,44 @@ test('identidade: ingrediente de verdade continua recusado e a regra é uma só'
   assert.equal(T.ingredienteNoTitulo('arroz', 'Bolacha de arroz'), true);
   // sem cópia da regra em apps-casa.js
   assert.doesNotMatch(require('node:fs').readFileSync(require('node:path').join(__dirname, 'apps-casa.js'), 'utf8'), /depoisDeLigacao/);
+});
+
+test('L04: lista mista conserva os vencedores, o histórico e o universo da cobertura', t => {
+  const now = Date.parse('2026-12-21T12:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const estoque = ['Café', 'Café solúvel refil', 'Arroz 1 kg'].map(nome => ({ nome, estado: 'acabou', quantidade: 0 }));
+  const P = require('./precos-estoque').criarPrecosEstoque({ estado: {}, listar: () => estoque, agora: () => now });
+  const titulos = ['Café torrado e moído 500g', 'Café solúvel refil 50g', 'Arroz Teste 1kg'];
+  for (const [i, item] of estoque.entries()) {
+    const bom = { produto: titulos[i], preco: 11 + i, frete: 0, loja: 'amazon' };
+    const candidatos = [{ ...bom, produto: 'Tablete Café 5G Cacau Show', preco: 2.89 },
+      { ...bom, produto: 'Kit 2 ' + bom.produto, kit: true, preco: 4 },
+      { ...bom, frete: null, preco: 6 }, bom];
+    const melhor = A.melhorPara(item.nome, candidatos, { item });
+    assert.equal(melhor.produto, bom.produto);
+    assert.equal(melhor.preco, bom.preco);
+    P.registrar(item, { melhor }, i === 2 ? now - 3 * 86400000 : now);
+  }
+  const lista = P.painel(), whatsapp = P.textoLista();
+  const cobertura = () => require('./contagem-casa').contagemCasa({ estoque, precosDaLista: P.painel(), agora: now }).precos;
+  assert.equal(cobertura().anteriores, 1);
+  assert.equal(cobertura().confirmados, 0);
+  assert.equal(new Set(lista.map(x => x.nome)).size, 3);
+  assert.doesNotMatch(whatsapp, /Tablete|2,89/);
+  assert.equal(cobertura().aConfirmar, 2);
+  const arroz = estoque[2];
+  P.registrar(arroz, { melhor: { produto: titulos[2], preco: 13, frete: 0, loja: 'amazon' } });
+  assert.equal(cobertura().confirmados, 1);
+  assert.equal(cobertura().soma, 3);
+  assert.equal(P.painel().find(x => x.nome === arroz.nome).preco, 13);
+  assert.match(P.textoLista(), /Arroz.*13,00/);
+});
+
+test('L08: café em grãos sem especificação pede conferência e chocolate é recusado', () => {
+  assert.equal(T.outroTipo('Café', 'Café em grãos 500g'), null);
+  assert.equal(classificarOferta('Café em grãos 500g', { nome: 'Café' }).estado, 'confirmar_medida');
+  todosRecusam('Café', 'Chocolate em tablete sabor café');
+});
+test.todo('L08: tablete de lava-louças é pastilha de lava-louças', () => {
+  assert.equal(serve('Pastilha para lava-louças', 'Tablete Lava Louças Finish 60un'), true);
 });

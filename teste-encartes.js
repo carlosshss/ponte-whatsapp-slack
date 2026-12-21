@@ -164,7 +164,7 @@ test('erro no meio do encarte: guarda o que já leu e diz "erro" (não perde as 
 }));
 
 // ---- Catarinão ----
-test('Catarinão vira a página do encarte (antes lia só a primeira) e lê todos da lista', comPasta(async (tmp) => {
+function celularCatarinao() {
   const pkg = LOJAS_APP.catarinao.pacote;
   const encartes = [{ paginas: 5, indicador: true }, { paginas: 3, indicador: false }, { paginas: 2, indicador: true }, { paginas: 4, indicador: true }];
   const nomes = ['OFERTAS DE DEZEMBRO', 'TABLÓIDE', 'FESTIVAL DE VERAO', 'SUPER PROMOCAO'];
@@ -182,7 +182,10 @@ test('Catarinão vira a página do encarte (antes lia só a primeira) e lê todo
     return null;
   };
   const back = (st) => (st.nome === 'viewer' ? { nome: 'encartes' } : ['em', 'promo', 'encartes'].includes(st.nome) ? { nome: 'home' } : null);
-  const c = celular(pkg, 'home', telas, { tocar, back, encartes, nosDoVisualizador: [{ text: 'OFERTAS', b: [154, 112, 627, 165] }] });
+  return celular(pkg, 'home', telas, { tocar, back, encartes, nosDoVisualizador: [{ text: 'OFERTAS', b: [154, 112, 627, 165] }] });
+}
+test('Catarinão vira a página do encarte (antes lia só a primeira) e lê todos da lista', comPasta(async (tmp) => {
+  const c = celularCatarinao();
   const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera, pastaCapturas: tmp, capturarPng: c.capturarPng }).lerMercado('catarinao');
   assert.equal(r.motivo, null);
   assert.equal(r.capturas.length, 14, '5 + 3 + 2 + 4 páginas');
@@ -190,7 +193,7 @@ test('Catarinão vira a página do encarte (antes lia só a primeira) e lê todo
 }));
 
 // ---- Brasil Atacadista (rolagem vertical do Jornal) ----
-test('Brasil Atacadista rola o Jornal até o fim (antes parava na 3ª tela)', comPasta(async (tmp) => {
+function celularBrasil(paginas = 9) {
   const pkg = LOJAS_APP.brasilAtacadista.pacote;
   const base = [
     { desc: 'Guia 1 de 1\nMinhas Ofertas Exclusivas', clickable: true, b: [0, 100, 300, 200] },
@@ -198,7 +201,10 @@ test('Brasil Atacadista rola o Jornal até o fim (antes parava na 3ª tela)', co
   const rodape = [{ desc: 'Descontos', clickable: true, b: [207, 1998, 361, 2167] }, { desc: 'Jornal', clickable: true, b: [526, 1998, 618, 2167] }];
   const telas = { d1: [...base, ...rodape, { desc: 'Café Um 500g\nR$ 10,00\nR$ 8,00', b: [0, 600, 500, 900] }] };
   const tocar = (st, x, y) => (st.nome === 'd1' && y > 1900 && x >= 526 && x <= 618 ? { nome: 'viewer', card: 0, pagina: 0, gestos: 0 } : null);
-  const c = celular(pkg, 'd1', telas, { tocar, back: () => null, encartes: [{ paginas: 9, indicador: false }], nosDoVisualizador: [{ desc: 'Jornal de ofertas', b: [45, 113, 578, 206] }] });
+  return celular(pkg, 'd1', telas, { tocar, back: () => null, encartes: [{ paginas, indicador: false }], nosDoVisualizador: [{ desc: 'Jornal de ofertas', b: [45, 113, 578, 206] }] });
+}
+test('Brasil Atacadista rola o Jornal até o fim (antes parava na 3ª tela)', comPasta(async (tmp) => {
+  const c = celularBrasil();
   const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera, pastaCapturas: tmp, capturarPng: c.capturarPng }).lerMercado('brasilAtacadista');
   assert.equal(r.motivo, null);
   assert.equal(r.capturas.length, 9);
@@ -403,4 +409,43 @@ test('pelo leitor real de imagens: Claude fora do ar → a página não é marca
   };
   assert.equal(await rodada(() => ({ ok: false, status: 503, text: async () => '{}' })), 0, 'visão e OCR sem nada: nada marcado');
   assert.equal(await rodada(ok({ itens: [{ produto: 'Café Um 500g', preco: 10 }] })), 2, 'leu: as 2 páginas marcadas');
+}));
+
+test('L12: Fort sem folhetos não inventa uma captura', comPasta(async tmp => {
+  const r = await lerFort(fort([]), tmp);
+  assert.equal(r.encartes.encartes, 0);
+  assert.equal(r.capturas.length, 0);
+}));
+
+for (const loja of ['catarinao', 'brasilAtacadista']) {
+  for (const fim of ['erro', 'teto']) test('L12: ' + loja + ' registra ' + fim + ' no resumo', comPasta(async tmp => {
+    const c = loja === 'catarinao' ? celularCatarinao() : celularBrasil(45);
+    let n = 0;
+    const capturarPng = async () => {
+      if (fim === 'erro' && ++n >= 3) throw new Error('captura interrompida');
+      return c.capturarPng();
+    };
+    const r = await criarAppsCelular({ rodar: c.rodar, esperar: semEspera, pastaCapturas: tmp, capturarPng,
+      limitesEncarte: { maxPaginas: fim === 'erro' ? 30 : 5, maxEncartes: 1 } }).lerMercado(loja);
+    assert.equal(r.encartes.parou, fim);
+    assert.equal(r.capturas.length, fim === 'erro' ? 2 : 5);
+    const { casa, estado } = casaComEncartes({ [loja]: r.encartes });
+    await casa.atualizar(loja).fim;
+    assert.match(estado.appsLojas.apps[loja].encartes, fim === 'erro' ? /Encartes: .*parou por erro/ : /Encartes: .*limite de páginas/);
+  }));
+}
+
+test('L12: Fort tenta abrir de novo após voltar ao launcher', comPasta(async tmp => {
+  const c = fort([{ paginas: 2, indicador: true }]);
+  let inicial = true;
+  const rodar = async args => {
+    if (inicial && /uiautomator dump/.test(args.join(' '))) {
+      inicial = false;
+      return xml('com.android.launcher', [{ desc: 'Início', b: [0, 0, 300, 200] }]);
+    }
+    return c.rodar(args);
+  };
+  const r = await lerFort({ ...c, rodar }, tmp);
+  assert.equal(c.comandos.filter(x => x.includes('monkey -p')).length, 2);
+  assert.equal(r.encartes.paginas, 2);
 }));

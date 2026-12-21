@@ -34,7 +34,7 @@ function seletor(sel) {
 }
 /** Carrega o app.js real num contexto isolado e devolve as funções de tela. */
 /** Carrega o app.js real num contexto isolado e devolve as funções de tela. */
-function carregarApp(hash = '#casa/falta') {
+function contextoDom(hash) {
   const ids = {};
   const document = { createElement: (t) => new No(t), createTextNode: (s) => new No('#t', String(s)), getElementById: (id) => ids[id] || (ids[id] = new No('div')),
     body: new No('body'), documentElement: new No('html'), visibilityState: 'visible', addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], activeElement: null };
@@ -44,6 +44,10 @@ function carregarApp(hash = '#casa/falta') {
     console, Intl, Date, Math, JSON, Map, Set, Promise, AbortSignal: { timeout: () => ({}) }, history: { replaceState() {} }, scrollTo() {}, innerWidth: 400 };
   ctx.window = ctx; ctx.globalThis = ctx;
   vm.createContext(ctx);
+  return ctx;
+}
+function carregarApp(hash = '#casa/falta') {
+  const ctx = contextoDom(hash);
   const fonte = fonteApp().replace(/\niniciar\(\);\s*$/, '\n');
   assert.notEqual(fonte, fonteApp(), 'o iniciar() final foi retirado só para o teste');
   vm.runInContext(fonte + '\n;globalThis.__tela = { abaCasa, destinoAtual, rascunhos, abertos };', ctx);
@@ -54,4 +58,4 @@ const texto = (x) => nos(x).map((n) => n.textContent).join('\n');
 const doTipo = (x, tag) => nos(x).flatMap((n) => (n.nodeType === 1 ? [n, ...n.todos((y) => y.tagName === tag.toUpperCase())] : [])).filter((n) => n.tagName === tag.toUpperCase());
 const comClasse = (x, c) => nos(x).flatMap((n) => (n.nodeType === 1 ? [n, ...n.todos((y) => y.classList.contains(c))] : [])).filter((n) => n.classList.contains(c));
 const clicar = (no) => { for (const f of no.listeners.click || []) f({ currentTarget: no, ctrlKey: false }); };
-module.exports = { carregarApp, texto, doTipo, comClasse, clicar, fonteApp };
+module.exports = { contextoDom, carregarApp, texto, doTipo, comClasse, clicar, fonteApp };

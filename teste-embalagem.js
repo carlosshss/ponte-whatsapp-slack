@@ -112,10 +112,11 @@ test('embalagem: o painel confirma com um toque e a lista passa a mostrar o paco
   assert.equal(casa.acao({ acao: 'embalagemConfirmar', nome: 'toalha umedecida', qtd: 3, un: 'caixa' }).ok, false);
 });
 
-test('embalagem: o painel de preços da lista leva a pendência com os botões e o ciclo de preços faz a pergunta', async () => {
+test('embalagem: o painel de preços da lista leva a pendência com os botões e o ciclo de preços faz a pergunta', async (ctxTeste) => {
+  ctxTeste.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T13:00:00Z') });
   const { estado, extras } = montar({ precosEstoque: { itens: { 'toalha umedecida': { nome: 'toalha umedecida', hist: [{ titulo: R899, preco: 8.99, em: 1, dia: '2026-12-01' }] } } } });
   const enviadas = [];
-  const hora = new Date(2026, 11, 21, 10, 0, 0).getTime();
+  const hora = Date.parse('2026-12-21T10:00:00-03:00');
   const P = require('./precos-estoque').criarPrecosEstoque({ estado, listar: () => extras.listaEstoque(), agora: () => hora,
     perguntar: async (t, o) => { enviadas.push({ t, o }); return true; }, buscar: async () => null });
   await P.tique();

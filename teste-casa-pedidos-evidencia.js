@@ -240,3 +240,14 @@ test('k) o payload do painel recebe os pedidos do app na lista e na contagem', a
   assert.equal(dados.entregas.contagem.total, 1);
   assert.equal(dados.entregas.contagem.semStatus, 0, 'o que o app informou não é "sem status"');
 });
+
+test('L10: confirmação no e-mail e prazo estimado não comprovam envio ou pagamento', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: AGORA });
+  const u = unir({ pedidos: [gmailPedido('EXEMPLO42', { entregaPrevista: '2026-12-28' })] });
+  assert.equal(u.lista[0].etapa, 'desconhecida');
+  assert.equal(u.lista[0].prazo, '2026-12-28');
+  const tela = texto(carregarApp().entregasDaCasa({ dia: { entregas: u } }));
+  assert.match(tela, /Confirmação por e-mail/);
+  assert.match(tela, /28\/12/);
+  assert.doesNotMatch(tela, /pagamento aprovado|em trânsito/i);
+});
