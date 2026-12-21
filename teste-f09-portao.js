@@ -15,3 +15,10 @@ test('L01: todo arquivo de teste entra no portão ou tem exceção explícita', 
   const arquivos = fs.readdirSync(__dirname).filter(n => /^teste-.*\.js$/.test(n));
   assert.deepEqual(arquivos.filter(n => !carregados.has(n)).sort(), excecoes);
 });
+
+test('L11: o aspirador continua verificável sem executar o simulador no portão', () => {
+  const arquivo = require.resolve('./teste-robo-aspirador');
+  const r = require('node:child_process').spawnSync(process.execPath, ['--check', arquivo], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(fs.readFileSync(arquivo, 'utf8').match(/^test\(/gm).length >= 31);
+});
