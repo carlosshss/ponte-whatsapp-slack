@@ -792,3 +792,51 @@ test('L02: painel e assistente distinguem a origem do total da fatura', t => {
     assert.match(painel, origem === 'explicito' ? /total informado pelo banco/ : /total calculado pela Ponte/);
   }
 });
+
+test('L09: fechamento hoje e fatura anterior vencida continuam distintos', t => {
+  const { estado, contas, agora } = cenarioFontes();
+  t.mock.timers.enable({ apis: ['Date'], now: agora });
+  const c = estado.banco.cartoes.lista[0];
+  c.fecha = '2026-12-17';
+  c.fechada = { total: 120, pago: 20, falta: 100, vence: '2026-12-16', fecha: '2026-11-17' };
+  const f = require('./financeiro-assistente').situacaoFinanceira({ contas, agora }).faturas;
+  assert.equal(f.find(x => x.estado === 'vencida').valor, 100);
+  assert.equal(f.find(x => x.estado === 'aberta').fecha, '2026-12-17');
+  const { carregarApp, texto } = require('./painel-dom-fixture');
+  c.compras[0].data = '2026-12-17';
+  const tela = texto(carregarApp().ctx.blocoCartoes(contas.doPainel().cartoes));
+  assert.match(tela, /fecha 17\/12/);
+  assert.match(tela, /falta R\$\s*100,00/i);
+});
+
+test('L09: saldo parcial não vira margem disponível', t => {
+  const { estado, contas, agora } = cenarioFontes();
+  t.mock.timers.enable({ apis: ['Date'], now: agora });
+  estado.banco.saldos.total = null;
+  estado.banco.saldos.contas[0].valor = null;
+  const livre = contas.livre();
+  assert.equal(livre.status, 'parcial');
+  assert.equal(livre.margemAposCompromissos, null);
+  const { carregarApp, texto } = require('./painel-dom-fixture');
+  assert.match(texto(carregarApp().ctx.blocoSaldoAgora({ dia: { livre } })), /Não disponível/);
+  delete estado.banco.saldos;
+  assert.equal(contas.livre(), null);
+  assert.equal(require('./financeiro-assistente').situacaoFinanceira({ contas, agora }).status, 'parcial');
+});
+
+test('L09: vencimento da fatura e conciliação exigem a identidade do destinatário', t => {
+  const now = Date.parse('2026-12-01T15:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const lanc = ['Energia', 'Escola'].map((nome,i) => ({ id: 'x'+i, n: i+1, tipo: 'despesa', nome, valor: 150, data: '2026-12-10', pago: false, estimado: true }));
+  const estado = { contas: { lanc, busca: { energia: { chegadas: { '2026-12': { venc: '2026-12-18' } } } } } };
+  const c = criarContas({ estado, salvarEstado() {} });
+  c.gerarFixos(new Date(now));
+  assert.equal(lanc[0].data, '2026-12-18');
+  lanc[1].data = lanc[0].data;
+  const tr = { date: '2026-12-18', amount: -150, type: 'DEBIT', contaTipo: 'BANK' };
+  c.conciliar([{ ...tr, id: 'sem', description: 'Pagamento' }], new Date(now));
+  assert.ok(lanc.every(x => !x.pago));
+  c.conciliar([{ ...tr, id: 'com', description: 'Pagamento efetuado|CELESC DISTRIBUICAO' }], new Date(now));
+  assert.equal(lanc[0].conciliado, 'com');
+  assert.equal(lanc[1].pago, false);
+});

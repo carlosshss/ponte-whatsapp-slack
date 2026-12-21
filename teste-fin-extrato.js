@@ -75,3 +75,14 @@ test('FIN05 f03: pagamento de fatura só some da competência com compras do MES
   }
   assert.equal(L.consolidar({ trs: [pg, certa], meus }).lancamentos.find((x) => x.id === 'b:p').fora, 'fatura');
 });
+
+test('L09: compra em dezembro e baixa em janeiro com nota sem valor deixam o total parcial', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-10T15:00:00Z') });
+  const trs = [cartao('c', 'Cartao A', '2026-12-31', 90, 'Loja'), banco('p', 'A', '2027-01-08', -90, 'Pagamento de fatura Cartao A')];
+  const { lancamentos } = L.consolidar({ trs, meus, gastos: [{ id: 7, notaId: 'nota', dia: '2027-01-02', valor: null, estab: 'Loja B' }] });
+  assert.equal(lancamentos.find(x => x.id === 'b:p').fora, 'fatura');
+  const r = L.resumir(lancamentos);
+  assert.equal(r.caixa.saidas.centavos, -9000);
+  assert.equal(r.parcial, true);
+  assert.deepEqual(r.semValor, ['g:7']);
+});
