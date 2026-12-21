@@ -1209,3 +1209,12 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 .aspirador-leitura { display: block; margin-top: 5px; font-size: .83rem; }
 .aspirador-itens li, .aspirador-lista .item { padding-block: 5px; overflow-wrap: anywhere; }
 @media (max-width: 390px) { .aspirador-itens li { gap: 5px; padding-inline: 5px; } }
+
+#conteudo[data-aba="arvore"] .arvore-galho { padding: 10px 12px; min-width: 0; overflow-wrap: anywhere; }
+.arvore-galho .arvore-cabeca { align-items: center; gap: 5px 8px; margin-bottom: 3px; }
+.arvore-cabeca .arvore-assunto { flex: 1 1 7rem; min-width: 0; }
+.arvore-galho .arvore-cabeca .pub-acoes { margin: 0 0 0 auto; width: auto; flex-wrap: wrap; }
+.arvore-galho .pub-acoes button { min-height: 44px; width: auto; flex: 0 1 auto; padding: 6px 10px; }
+.arvore-galho > .arvore-id, .arvore-galho .arvore-detalhe { font-size: .83rem; color: var(--suave); }
+.arvore-galho .pub-passos { margin-top: 6px; }
+@media (max-width: 390px) { .arvore-galho .pub-passos { font-size: .72rem; overflow-wrap: anywhere; } }
