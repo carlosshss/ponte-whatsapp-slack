@@ -12,7 +12,9 @@ const CONECTORES = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'ou', 'com', 's
 // (ex.: "sabão roupas líquido refil" x "Brilhante Sabão Líquido Limpeza Total Refil 900ml").
 const OPCIONAIS = new Set(['roupa', 'liquido', 'refil', 'integral', 'tradicional', 'extra', 'forte', 'suave', 'pacote', 'unidade', 'limpeza', 'total', 'brilhante']);
 function palavrasProduto(s) {
-  const t = semMedida(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\bnescafe\b/g, 'cafe').replace(/[^a-z0-9]+/g, ' ').trim();
+  let t = semMedida(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\bnescafe\b/g, 'cafe').replace(/[^a-z0-9]+/g, ' ').trim();
+  // tablete e pastilha de lava-louças são o mesmo produto; só nesse contexto (chocolate/café em tablete seguem diferentes)
+  if (/\blava loucas?\b/.test(t)) t = t.replace(/\btablete(s?)\b/g, 'pastilha$1');
   return t.split(/\s+/).filter((w) => w && !/^\d+(?:[.,]\d+)?$/.test(w) && !CONECTORES.has(w))
     .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
 }

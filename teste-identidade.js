@@ -168,6 +168,6 @@ test('L08: café em grãos sem especificação pede conferência e chocolate é 
   assert.equal(classificarOferta('Café em grãos 500g', { nome: 'Café' }).estado, 'confirmar_medida');
   todosRecusam('Café', 'Chocolate em tablete sabor café');
 });
-test.todo('L08: tablete de lava-louças é pastilha de lava-louças', () => {
+test('L08: tablete de lava-louças é pastilha de lava-louças', () => {
   assert.equal(serve('Pastilha para lava-louças', 'Tablete Lava Louças Finish 60un'), true);
 });
