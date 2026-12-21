@@ -213,7 +213,9 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
     const t = agora(), h = new Date(t).getHours();
     if (rodando || h < 8 || h >= 22 || t < (P.pausaAte || 0)) return null;
     // item sem tamanho de pacote conhecido: uma pergunta com botões por vez (nunca palpite)
-    if (perguntar) await require('./embalagem-item').perguntarPendentes({ estado, lista: listar(), perguntar, salvarEstado, agora }).catch((e) => log('! embalagem: ' + e.message));
+    const perguntou = perguntar ? await require('./embalagem-item').perguntarPendentes({ estado, lista: listar(), perguntar, salvarEstado, agora }).catch((e) => log('! embalagem: ' + e.message)) : null;
+    // lançamento sem escopo da casa: uma pergunta "É da casa / Não é" por vez, só se a da embalagem não saiu agora
+    if (perguntar && !perguntou) await require('./orcamento').perguntarClassificar({ estado, perguntar, salvarEstado, agora }).catch((e) => log('! classificar: ' + e.message));
     const fila = listar().filter((i) => norm(i.nome) && t >= (registroDe(P, i.nome)?.proxima || 0))
       .sort((a, b) => Number(repor(b)) - Number(repor(a)) || (registroDe(P, a.nome)?.tentou || 0) - (registroDe(P, b.nome)?.tentou || 0));
     const alvo = fila[0];
