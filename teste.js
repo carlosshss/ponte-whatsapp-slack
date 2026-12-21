@@ -5433,6 +5433,7 @@ test('privacidade: nenhum CPF escrito no código-fonte', () => {
 require('./teste-t0016');
 require('./teste-totais-contas');
 require('./teste-coerencia');
+require('./teste-vigia-fontes');
 require('./teste-p1');
 require('./teste-p2');
 require('./teste-apps');
