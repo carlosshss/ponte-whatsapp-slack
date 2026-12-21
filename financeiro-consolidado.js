@@ -13,11 +13,6 @@
 //   sem-valor     a fonte não trouxe valor: vira "desconhecido" e marca o total como parcial, nunca zero
 const fluxo = require('./fluxo');
 const { numeroOuNull, piorEstado } = require('./procedencia');
-const ISPB_SALARIO = ['82639451', '05463212'];
-const salarioPorEvidencia = (t) => {
-  const pd = t.paymentData || {}, p = pd.payer || {}, texto = norm((t.description || '') + ' ' + (p.name || ''));
-  return ISPB_SALARIO.includes(String(p.routingNumberISPB || '')) || /\b(ailos|viacredi)\b/.test(texto) || /\bsalario\b/.test(norm(t.description || '')) || /\bsalary\b/.test(norm(t.category || ''));
-};
 const rotuloTransferenciaPropria = (t) => /same person transfer|entre contas|mesma titularidade|transferencia entre contas/.test(norm((t.category || '') + ' ' + (t.description || ''))) && !/pagamento|fatura/.test(norm(t.description || ''));
 
 const MS_DIA = 86400000;
@@ -40,10 +35,17 @@ const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toL
 
 /** Lançamentos do extrato (Pluggy) → entradas do livro. Conta corrente e cartão ficam distintos. */
 function doBanco(trs, { meus = [], nossos = [] } = {}) {
-  const lista = Array.isArray(trs) ? trs.filter((t) => t && typeof t === 'object') : [];
+  const todas = Array.isArray(trs) ? trs.filter((t) => t && typeof t === 'object') : [];
+  // o mesmo ID repetido na leitura é o mesmo lançamento: o primeiro conta, os outros ficam listados como duplicada
+  const primeiros = new Set(fluxo.unicosPorId(todas));
+  const lista = todas.filter((t) => primeiros.has(t));
+  const repetidos = todas.filter((t) => !primeiros.has(t));
+  const saques = fluxo.saquesDoCartao(todas);
+  // Salário e VR só por evidência de origem (mesma regra do Banco, fluxo.entradaPropria); nome próprio sozinho não classifica.
+  const salarioPorEvidencia = (t) => !!fluxo.entradaPropria({ t, em: new Date(t.date).getTime() }, saques);
   const contas = lista.filter((t) => t.contaTipo !== 'CREDIT');
   const classes = new Map(fluxo.classificar(contas, { meus, nossos }).map((x) => [x.t, x.classe]));
-  return lista.map((t, i) => {
+  const saida = [...lista.map((t) => [t, false]), ...repetidos.map((t) => [t, true])].map(([t, repetido], i) => {
     const cartao = t.contaTipo === 'CREDIT';
     const bruto = numeroOuNull(t.amount);
     const base = bruto === null ? null : Math.abs(paraCentavos(bruto));
@@ -65,6 +67,7 @@ function doBanco(trs, { meus = [], nossos = [] } = {}) {
       else if (classe === 'fatura') fora = 'fatura';
     } else if (texto === 'fatura' || /pagamento recebido(?! via estorno)|\b(pgto|pagto|pagamento)\.? ?(de |via )?boleto|total da fatura anterior/.test(norm(t.description))) fora = 'fatura';
     if (base === null) fora = 'sem-valor';
+    if (repetido) fora = 'duplicada';
     const natureza = cartao
       ? (texto === 'estorno' || (entra && classe === 'estorno') ? 'estorno' : fora === 'fatura' ? 'pagamento_fatura' : 'compra_credito')
       : classe === 'entre' ? 'transferencia_propria'
@@ -74,7 +77,7 @@ function doBanco(trs, { meus = [], nossos = [] } = {}) {
               : entra && /pix parcelado|emprestimo|financiamento/.test(norm(t.description + ' ' + (t.category || ''))) && !evidenciaSalario ? 'emprestimo_recebido'
                 : entra ? (evidenciaSalario ? 'salario' : 'receita_externa') : 'despesa';
     return {
-      id: 'b:' + (t.id || t.pluggyId || i), fonte: cartao ? 'cartao' : 'banco', pluggyId: t.id || t.pluggyId || null,
+      id: 'b:' + (t.id || t.pluggyId || i) + (repetido ? '#repetido' + i : ''), fonte: cartao ? 'cartao' : 'banco', pluggyId: repetido ? null : t.id || t.pluggyId || null, duplicaDe: repetido ? 'b:' + t.id : undefined,
       data: dia(t.date), centavos: base === null ? null : (entra ? base : -base),
       descricao: encurtar(t.description).slice(0, 120), conta: encurtar(t.conta || t.accountName).slice(0, 40), contaId: t.accountId || null,
       categoria: categoriaPt(t.category).slice(0, 40), classe: classe || (entra ? 'entrada' : 'saida'), natureza,
@@ -82,6 +85,7 @@ function doBanco(trs, { meus = [], nossos = [] } = {}) {
       fora, procedencia: base === null ? 'desconhecido' : 'real',
     };
   });
+  return saida;
 }
 
 const CATEGORIAS_PT = { electronics: 'Eletrônicos', pharmacy: 'Farmácia', 'gas stations': 'Posto de combustível', clothing: 'Roupas', shopping: 'Compras', 'online shopping': 'Compras online', groceries: 'Mercado', 'food and drinks': 'Alimentação', 'eating out': 'Restaurantes', 'food delivery': 'Entrega de comida', transportation: 'Transporte', 'taxi and ride-hailing': 'Aplicativo de transporte', 'gas stations': 'Combustível', services: 'Serviços', 'digital services': 'Serviços digitais', 'video streaming': 'Streaming', 'music streaming': 'Streaming', healthcare: 'Saúde', pharmacy: 'Farmácia', utilities: 'Contas de casa', electricity: 'Energia', water: 'Água', telecommunications: 'Telefone e internet', internet: 'Internet', mobile: 'Celular', housing: 'Moradia', rent: 'Aluguel', education: 'Educação', travel: 'Viagem', leisure: 'Lazer', entertainment: 'Lazer', clothing: 'Vestuário', transfers: 'Transferências', 'transfer - pix': 'Pix', 'same person transfer': 'Entre contas', 'credit card payment': 'Pagamento de fatura', investments: 'Investimentos', income: 'Renda', salary: 'Salário', taxes: 'Impostos', 'bank fees': 'Tarifas bancárias', insurance: 'Seguro', 'loans and financing': 'Empréstimos e financiamentos', other: 'Outros' };
@@ -138,13 +142,17 @@ function consolidar({ trs = [], gastos = [], meus = [], nossos = [] } = {}) {
   const cartoesComCompras = new Map();
   for (const x of banco) if (x.fonte === 'cartao' && !x.fora && x.centavos !== null && x.centavos !== 0) {
     const nome = norm(x.conta || '');
-    if (nome) { const atual = cartoesComCompras.get(nome) || { nome: x.conta, ids: [] }; atual.ids.push(x.id); cartoesComCompras.set(nome, atual); }
+    if (nome) { const atual = cartoesComCompras.get(nome) || { nome: x.conta, ids: [], datas: [] }; atual.ids.push(x.id); atual.datas.push(x.data); cartoesComCompras.set(nome, atual); }
   }
   const faturas = todos.filter((x) => x.fora === 'fatura');
-  const semCompras = [], coberturaParcial = [];
+  const semCompras = [], coberturaParcial = [], semComprasNoPeriodo = [];
   for (const x of faturas) {
     const texto = norm(x.descricao + ' ' + (x.conta || ''));
-    const cartao = [...cartoesComCompras.keys()].filter((n) => n.length >= 3 && texto.includes(n)).sort((a, b) => b.length - a.length)[0];
+    // vale por cartão E período: só cobre se o MESMO cartão tem compras até a data do pagamento, nas últimas 9 semanas (um ciclo e a folga do vencimento)
+    const noPeriodo = (n) => { const lim = Date.parse(x.data) - 63 * MS_DIA; return cartoesComCompras.get(n).datas.some((d) => d <= x.data && Date.parse(d) >= lim); };
+    const nomeados = [...cartoesComCompras.keys()].filter((n) => n.length >= 3 && texto.includes(n)).sort((a, b) => b.length - a.length);
+    const cartao = nomeados.find(noPeriodo);
+    if (!cartao && nomeados.length) { x.fora = null; x.coberturaFatura = 'sem_compras_no_periodo'; x.cartaoCoberto = null; semComprasNoPeriodo.push(x.id); continue; }
     if (cartao) { x.coberturaFatura = 'compras_do_mesmo_cartao'; x.cartaoCoberto = cartoesComCompras.get(cartao).nome; continue; }
     if (!cartoesComCompras.size) {
       x.fora = null; x.coberturaFatura = 'sem_compras'; semCompras.push(x.id);
@@ -154,6 +162,7 @@ function consolidar({ trs = [], gastos = [], meus = [], nossos = [] } = {}) {
     }
   }
   if (semCompras.length) avisos.push({ tipo: 'fatura-sem-compras', ids: semCompras, cobertura: 'ausente' });
+  if (semComprasNoPeriodo.length) avisos.push({ tipo: 'fatura-cobertura-parcial', ids: semComprasNoPeriodo, cobertura: 'parcial', nota: 'o cartão deste pagamento não tem compras lidas no período; o valor não foi removido da competência' });
   if (coberturaParcial.length) avisos.push({ tipo: 'fatura-cobertura-parcial', ids: coberturaParcial, cobertura: 'parcial', nota: 'não há compras lidas do cartão deste pagamento; o valor não foi removido da competência' });
   // parecidos (mesmo valor e dia, fontes diferentes, sem ligação): avisa, não remove
   const contando = todos.filter((x) => !x.fora && x.centavos !== null);

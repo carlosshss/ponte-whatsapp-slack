@@ -35,12 +35,18 @@ function tipoPorTexto(t) {
   return null;
 }
 
+/** Lançamentos com o mesmo ID da fonte são o mesmo lançamento repetido na leitura: fica o primeiro. Sem ID, nada é descartado; IDs distintos com mesmo valor e dia continuam contando. */
+function unicosPorId(trs) {
+  const vistos = new Set();
+  return (Array.isArray(trs) ? trs : []).filter((t) => { const id = t && t.id != null ? String(t.id) : ''; if (!id) return true; if (vistos.has(id)) return false; vistos.add(id); return true; });
+}
+
 /**
  * Dá a cada lançamento das CONTAS (cartão fica de fora) uma classe: entre (entre as próprias contas), aplicacao, fatura,
  * estorno, minha (meu nome ou alguém da casa, em conta que não está ligada), ou real. meus/nossos = nomes.
  */
 function classificar(trs, { meus = [], nossos = [] } = {}) {
-  const l = trs.filter((t) => t.contaTipo !== 'CREDIT').map((t) => ({ t, v: cent(Math.abs(Number(t.amount) || 0)), entra: t.type === 'CREDIT' || (t.type !== 'DEBIT' && Number(t.amount) > 0), em: new Date(t.date).getTime(), conta: t.accountId || t.conta, classe: tipoPorTexto(t) }));
+  const l = unicosPorId(trs).filter((t) => t.contaTipo !== 'CREDIT').map((t) => ({ t, v: cent(Math.abs(Number(t.amount) || 0)), entra: t.type === 'CREDIT' || (t.type !== 'DEBIT' && Number(t.amount) > 0), em: new Date(t.date).getTime(), conta: t.accountId || t.conta, classe: tipoPorTexto(t) }));
   const temPar = (x) => !x.classe && x.v > 0;
   const nomes = [...meus, ...nossos].map(norm).filter((n) => n.length >= 5);
   const daCasa = (x) => { const pd = x.t.paymentData || {}, d = norm(x.t.description + ' ' + (x.entra ? (pd.payer || {}).name || '' : (pd.receiver || {}).name || '')); return nomes.some((n) => d.includes(n)); };
@@ -212,4 +218,4 @@ function assinaturas(trs) {
     .map((l) => { const u = l.sort((a, b) => b.d.localeCompare(a.d))[0]; return { nome: bonito(u.nome), valor: cent(u.v), ultima: u.d }; }).sort((a, b) => b.valor - a.valor);
 }
 
-module.exports = { classificar, porMes, renda, saldosPorMes, identificada, duvidas, assinaturas, tipoPorTexto, mesLocal, quem };
+module.exports = { classificar, porMes, entradaPropria, saquesDoCartao, unicosPorId, renda, saldosPorMes, identificada, duvidas, assinaturas, tipoPorTexto, mesLocal, quem };

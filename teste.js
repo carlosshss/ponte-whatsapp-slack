@@ -9414,3 +9414,4 @@ test('formato-moeda: brl mantém exatamente o texto em reais que extras, banco e
 require('./teste-fin-totais');
 require('./teste-fin-cartoes');
 require('./teste-fin-saldo');
+require('./teste-fin-extrato');
