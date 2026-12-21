@@ -346,11 +346,8 @@ select:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
 .resumo-areas.financeiro-indicadores .indicador-valor { overflow-wrap: normal; font-size: clamp(1.05rem, 1.9vw, 1.3rem); }
 @media (max-width: 360px) { .resumo-areas.financeiro-indicadores { grid-template-columns: minmax(0, 1fr); } }
 @media (min-width: 1020px) {
-  .dinheiro-visao.duas-colunas { grid-template-columns: minmax(0, .84fr) minmax(0, 1.16fr); align-items: stretch; }
+  .dinheiro-visao.duas-colunas { grid-template-columns: minmax(0, .84fr) minmax(0, 1.16fr); align-items: start; }
   .dinheiro-visao.duas-colunas > .dinheiro-coluna { display: flex; flex-direction: column; gap: 15px; min-width: 0; }
-  .dinheiro-visao.duas-colunas .dinheiro-cresce { flex: 1 1 auto; display: flex; flex-direction: column; }
-  .dinheiro-visao.duas-colunas .dinheiro-cresce > .cartao { flex: 1 1 auto; display: flex; flex-direction: column; }
-  .dinheiro-visao.duas-colunas .dinheiro-agora > details, .dinheiro-visao.duas-colunas .resumo-mes > .sobra { margin-top: auto; }
 }
 .grade-melhorias, .novo-pedido-grade, .robo-preferencias-grade { display: grid; gap: 14px; align-items: start; }
 .grade-melhorias, .robo-preferencias-grade { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
@@ -1143,3 +1140,9 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 .casa-oferta-compacta > details > summary { width: fit-content; }
 .casa-ver-todas { min-height: 44px; }
 .casa-ofertas-todas { margin-top: 10px; }
+
+.din-tela { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.din-tela :is(summary, button, .bt) { min-height: 44px; }
+.din-tela .linha { gap: .65rem; flex-wrap: wrap; }
+.din-tela .linha small { display: block; margin-top: .25rem; }
+.din-bloco { min-width: 0; }

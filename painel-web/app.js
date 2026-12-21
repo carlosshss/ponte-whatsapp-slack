@@ -89,7 +89,7 @@ function dadosVisiveis(aba, parte) {
   if (aba === 'hoje' && parte === 'documentos') return d.documentos;
   if (aba === 'hoje') return [new Date().toDateString(), d.hoje, d.compromissos, d.dia?.contas?.aPagar, d.dia?.livre?.livre, d.dia?.estoque, !!d.dia];
   if (aba === 'dinheiro' && parte === 'extrato') return extratoPainel;
-  if (aba === 'dinheiro') return [parte === 'gastos' && destinoAtual()[2] ? gastoAberto : null, d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
+  if (aba === 'dinheiro') return [d.vigiaFontes, extratoPainel, parte === 'gastos' && destinoAtual()[2] ? gastoAberto : null, d.resumo, d.dia, d.meses, d.porCategoria, d.combustivel, d.banco, d.gastos];
   // f08: a Casa tem 3 telas; Compras e Onde comprar também mostram o painel de compras (lista, comparar lojas).
   if (aba === 'casa') return [['carrinho', 'compras', 'onde-comprar'].includes(parte) ? [d.dia?.entregas, painelCompras, cotacaoCompras, sugestoesCompras, d.encomendas, d.maisCompra] : null, !!d.dia, parte === 'assistente' ? d.dia?.assistente : null,
     d.dia?.previsao, d.dia?.filaCasa, d.encomendas, d.dia?.orcamento?.previstosPorMes, d.dia?.orcamento?.divergencias, d.dia?.orcamento?.mes, d.dia?.orcamento?.linhas, d.dia?.orcamento?.semValor, d.dia?.orcamento?.aConferir,
@@ -275,7 +275,7 @@ function carregar({ emFundo = false } = {}) {
     if (aba === 'aspirador' && !aspiradorPainel.dados) entrarAspirador();
     if (aba === 'robo' && parte === 'integracoes' && !conexaoMercadoLivre) carregarConexaoMercadoLivre();
     if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);
-    if (aba === 'dinheiro' && parte === 'extrato') carregarExtrato();
+    if (naTelaDoExtrato()) carregarExtrato();
   }).catch((e) => {
     if (csrf !== token) return;
     if (e.status === 401) abrirLogin('Sua sessão expirou. Entre para continuar.');
@@ -316,7 +316,7 @@ addEventListener('hashchange', () => {
   if (aba === 'aspirador') entrarAspirador();
   if (aba === 'robo' && parte === 'integracoes') carregarConexaoMercadoLivre();
   else formConexaoMercadoLivre = null;
-  if (aba === 'dinheiro' && parte === 'extrato') carregarExtrato();
+  if (naTelaDoExtrato()) carregarExtrato();
   if (aba === 'dinheiro' && parte === 'gastos' && id) carregarGasto(id);
   else {
     gastoAberto = null;
