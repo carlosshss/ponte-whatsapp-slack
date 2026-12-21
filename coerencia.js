@@ -111,6 +111,10 @@ function criarCoerencia({ estado, salvarEstado = () => {}, agora = Date.now, env
     for (const c of k.lista) {
       if (c.parcial || !valorOk(c.aVista) || !Array.isArray(c.compras)) continue; // fatura não comprovada já aparece como "a conferir"
       const soma = somaCent(c.compras);
+      // "sem detalhe" (cartoes.js:245 e :280): sem compras listadas, ou o próprio cartoes.js já diz que não bate (conferencia.bate === false) com a diferença igual à que vemos aqui
+      const cf = c.conferencia;
+      const semDetalhe = c.compras.length === 0 || (soma !== null && !!cf && cf.bate === false && valorOk(cf.diferenca) && cent(cf.diferenca) === cent(c.aVista) - soma);
+      if (semDetalhe && soma !== cent(c.aVista)) { naoConferidos.push(`fatura de ${c.nome} (o banco não detalhou as compras)`); continue; }
       if (soma !== null && Math.abs(cent(c.aVista) - soma) > 0) divergencias.push({ numero: `fatura de ${c.nome} = soma dos lançamentos`, onde: 'cartoes.js (fatura aberta x compras listadas)', valores: { fatura: Number(c.aVista), 'soma dos lançamentos': reais(soma), diferenca: reais(cent(c.aVista) - soma) } });
     }
   }

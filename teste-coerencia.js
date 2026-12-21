@@ -153,3 +153,32 @@ test('a mesma compra lançada duas vezes (mesmo pluggyId, valor, dia e descriç�
   assert.deepEqual(dup.map((d) => [d.valores.chave, d.valores.quantidade]), [['pluggyId nota-2', 2]]);
   assert.equal(enviados.length, 1);
 });
+
+const comFaturas = (lista) => ({ ajustar: (x) => ({ ...x, doPainel: (...a) => ({ ...x.doPainel(...a), cartoes: { lista, casa: null } }) }) });
+
+test('fatura que o banco não detalhou (compras incompletas ou vazias) vai para naoConferidos, sem alarme', async (t) => {
+  const incompleta = { nome: 'Cartão fictício', aVista: 500, parcial: false, compras: [{ valor: 300 }, { valor: 180 }], conferencia: { faturaAberta: 500, somaCompras: 480, diferenca: 20, bate: false } };
+  const vazia = { nome: 'Outro fictício', aVista: 90, parcial: false, compras: [], conferencia: { faturaAberta: 90, somaCompras: 0, diferenca: 90, bate: false } };
+  const semConferencia = { nome: 'Terceiro fictício', aVista: 70, parcial: false, compras: [] };
+  const { c, enviados } = montar(t, comFaturas([incompleta, vazia, semConferencia]));
+  const r = await c.executar();
+  assert.deepEqual(r.divergencias.filter((d) => /fatura de/.test(d.numero)), []);
+  assert.equal(r.ok, true);
+  assert.deepEqual(enviados, []);
+  for (const nome of ['Cartão fictício', 'Outro fictício', 'Terceiro fictício']) {
+    assert.ok(r.naoConferidos.some((x) => x.includes(nome) && /o banco não detalhou as compras/.test(x)), nome);
+  }
+});
+
+test('fatura com compras detalhadas e soma diferente do total do banco alarma; a que bate não', async (t) => {
+  const detalhada = { nome: 'Cartão fictício', aVista: 500, parcial: false, compras: [{ valor: 300 }, { valor: 180 }], conferencia: { faturaAberta: 500, somaCompras: 480, diferenca: 0, bate: true } };
+  const certa = { nome: 'Outro fictício', aVista: 90, parcial: false, compras: [{ valor: 90 }], conferencia: { faturaAberta: 90, somaCompras: 90, diferenca: 0, bate: true } };
+  const { c, enviados } = montar(t, comFaturas([detalhada, certa]));
+  const r = await c.executar();
+  const f = r.divergencias.filter((d) => /fatura de/.test(d.numero));
+  assert.equal(f.length, 1);
+  assert.match(f[0].numero, /Cartão fictício/);
+  assert.deepEqual(f[0].valores, { fatura: 500, 'soma dos lançamentos': 480, diferenca: 20 });
+  assert.equal(enviados.length, 1);
+  assert.ok(!r.naoConferidos.some((x) => /o banco não detalhou/.test(x)));
+});
