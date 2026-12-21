@@ -551,3 +551,32 @@ test('FIN01 f03: saldo negativo somado às parcelas não vira crédito maior que
   assert.match(texto, /a conferir/);
   assert.doesNotMatch(texto, /crédito de/);
 });
+
+test('FIN06: mês corrente é "até agora", mês sem histórico não vira zero e conta fica separada das reservas', () => {
+  const fs = require('fs'), path = require('path'), vm = require('vm');
+  const F = require('./fluxo'), SL = require('./saldo-livre');
+  const t = (d, v, desc, c, op = 'PIX') => ({ id: d + v, date: d + 'T15:00:00Z', amount: v, type: v > 0 ? 'CREDIT' : 'DEBIT', operationType: op, description: desc, accountId: c, conta: c, contaTipo: 'BANK' });
+  const trs = [t('2026-11-20', -1000, 'Aplicação RDB', 'a', 'APLIC'), t('2026-12-03', 600, 'Resgate RDB', 'a', 'RESGATE_APLIC_FINANCEIRA'), t('2026-12-04', -200, 'Transferência enviada|X', 'a'), t('2026-12-05', 50, 'Transferência Recebida|Y', 'b')];
+  const saldos = { contas: [{ id: 'a', nome: 'A', valor: 900 }, { id: 'b', nome: 'B', valor: 50 }], total: 950, guardado: [{ id: 'a', nome: 'A', valor: 405 }], totalGuardado: 405 };
+  const r = F.saldosPorMes(trs, ['2026-10', '2026-11', '2026-12'], saldos);
+  // mês corrente: "até agora", conta e reservas da definição única (saldo-livre.js), nunca somadas
+  const def = SL.calcularSaldo({ contas: saldos.contas, totalInformado: saldos.total, reservas: saldos.guardado, totalGuardadoInformado: saldos.totalGuardado }).reais;
+  assert.equal(r[2].atual, true); assert.equal(r[2].rotulo, 'até agora'); assert.equal(r[1].atual, false); assert.equal(r[1].rotulo, null);
+  assert.equal(r[2].emConta, def.conta); assert.equal(r[2].reservas, def.reservas);
+  assert.equal(r[2].emConta, 950); assert.equal(r[2].reservas, 405);
+  // outubro: nenhum banco tem lançamento até lá, então "sem histórico" e não R$ 0,00 nem 1.500
+  assert.equal(r[0].semHistorico, true); assert.equal(r[0].emConta, null); assert.equal(r[0].reservas, null);
+  // novembro: A tem dado, B não: B é null (não zero) e o total é só do que se conhece, marcado como parcial
+  const b = (i, n) => r[i].bancos.find((x) => x.nome === n);
+  assert.equal(b(1, 'B').emConta, null); assert.equal(b(1, 'B').reservas, null);
+  assert.equal(b(1, 'A').emConta, 500); assert.equal(r[1].emConta, 500); assert.equal(r[1].emContaParcial, true); assert.equal(r[1].semHistorico, false);
+  // painel: o texto diz "sem histórico" e "até agora"
+  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const i = app.indexOf('const saldoDoMesTexto'), f = app.indexOf('function blocoBanco', i);
+  assert.ok(i > 0, 'helper do painel existe');
+  const ctx = { reais: (v) => 'R$ ' + Number(v).toFixed(2).replace('.', ',') };
+  vm.runInNewContext(app.slice(i, f) + '; this.f = saldoDoMesTexto;', ctx);
+  assert.deepEqual({ ...ctx.f(r[0]) }, { emConta: 'sem histórico', reservas: 'sem histórico', rotulo: '' });
+  assert.equal(ctx.f(r[2]).emConta, 'R$ 950,00'); assert.equal(ctx.f(r[2]).reservas, 'R$ 405,00'); assert.equal(ctx.f(r[2]).rotulo, ' (até agora)');
+  assert.match(ctx.f(r[1]).emConta, /R\$ 500,00 \(parcial/);
+});

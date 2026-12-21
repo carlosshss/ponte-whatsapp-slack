@@ -166,7 +166,16 @@ function saldosPorMes(trs, meses, saldos, nomes = {}) {
         guardadoEstado: !contaConhecida ? 'parcial' : RENDIMENTO_NAO_INFORMADO.test(String(c.nome || '')) ? 'aproximado_rendimento_nao_informado' : atual ? 'real' : 'aproximado',
       };
     });
-    return { mes, bancos: bancos.map((b) => ({ ...b, total: cent(b.conta + b.guardado), totalEstado: b.estado })), conta: cent(bancos.reduce((s, b) => s + b.conta, 0)), guardado: cent(bancos.reduce((s, b) => s + b.guardado, 0)), total: cent(bancos.reduce((s, b) => s + b.conta + b.guardado, 0)), aproximado: !atual, fluxo: fluxoMes[i] || null };
+    // FIN06: ausência não é zero. Banco sem dado ou com leitura parcial fica null em emConta/reservas; a conta e as reservas nunca são somadas aqui
+    const semValor = (b) => b.estado === 'sem_dado' || b.estado === 'parcial';
+    const bancosV = bancos.map((b) => ({ ...b, total: cent(b.conta + b.guardado), totalEstado: b.estado, emConta: semValor(b) ? null : b.conta, reservas: semValor(b) ? null : b.guardado }));
+    const conhecidos = bancosV.filter((b) => !semValor(b));
+    // mês corrente: a conta e as reservas vêm da definição única de saldo-livre.js (a mesma de contas.livre()), não de uma soma própria
+    const def = atual && conhecidos.length === bancosV.length ? require('./saldo-livre').calcularSaldo({ contas: cs, totalInformado: saldos.total, reservas: saldos.guardado || [], totalGuardadoInformado: saldos.totalGuardado }).reais : null;
+    const emConta = !conhecidos.length ? null : def && def.conta !== null ? def.conta : cent(conhecidos.reduce((s, b) => s + b.emConta, 0));
+    const reservas = !conhecidos.length ? null : def ? def.reservas : cent(conhecidos.reduce((s, b) => s + b.reservas, 0));
+    return { mes, bancos: bancosV, conta: cent(bancos.reduce((s, b) => s + b.conta, 0)), guardado: cent(bancos.reduce((s, b) => s + b.guardado, 0)), total: cent(bancos.reduce((s, b) => s + b.conta + b.guardado, 0)), aproximado: !atual, fluxo: fluxoMes[i] || null,
+      atual, rotulo: atual ? 'até agora' : null, emConta, reservas, semHistorico: !conhecidos.length, emContaParcial: !!conhecidos.length && conhecidos.length < bancosV.length };
   });
   return base.map((m, i) => {
     const anterior = i > 0 ? base[i - 1] : null;
