@@ -4190,8 +4190,8 @@ test('fluxo: saldo no fim do mês por banco, somando o guardado', () => {
   const trs = [t('2026-11-20', -1000, 'Aplicação RDB', 'a', 'APLIC'), t('2026-12-03', 600, 'Resgate RDB', 'a', 'RESGATE_APLIC_FINANCEIRA'), t('2026-12-04', -200, 'Transferência enviada|X', 'a'), t('2026-12-05', 50, 'Transferência Recebida|Y', 'b')];
   const r = saldosPorMes(trs, ['2026-10', '2026-11', '2026-12'], { contas: [{ id: 'a', nome: 'A', valor: 900 }, { id: 'b', nome: 'B', valor: 50 }], guardado: [{ id: 'a', nome: 'A', valor: 405 }] });
   assert.deepEqual(r[2].bancos.map((b) => [b.conta, b.guardado]), [[900, 405], [50, 0]]); assert.equal(r[2].total, 1355); assert.equal(r[2].aproximado, false);
-  assert.deepEqual(r[1].bancos.map((b) => [b.conta, b.guardado]), [[500, 1005], [0, 0]]);
-  assert.deepEqual([r[0].conta, r[0].guardado], [1500, 0], 'sobra de rendimento não vira guardado');
+  assert.deepEqual(r[1].bancos.map((b) => [b.conta, b.guardado]), [[500, 1005], [null, null]]);
+  assert.deepEqual([r[0].conta, r[0].guardado], [null, null], 'mês sem histórico: sem valor, não é zero');
   assert.equal(saldosPorMes(trs, ['2026-12'], { contas: [{ nome: 'A', valor: 1 }] }), null);
 });
 

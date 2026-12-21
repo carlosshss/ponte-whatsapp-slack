@@ -168,13 +168,14 @@ function saldosPorMes(trs, meses, saldos, nomes = {}) {
     });
     // FIN06: ausência não é zero. Banco sem dado ou com leitura parcial fica null em emConta/reservas; a conta e as reservas nunca são somadas aqui
     const semValor = (b) => b.estado === 'sem_dado' || b.estado === 'parcial';
-    const bancosV = bancos.map((b) => ({ ...b, total: cent(b.conta + b.guardado), totalEstado: b.estado, emConta: semValor(b) ? null : b.conta, reservas: semValor(b) ? null : b.guardado }));
+    // campos antigos (conta/guardado/total) também ficam null sem dado: ausência não é zero
+    const bancosV = bancos.map((b) => semValor(b) ? { ...b, conta: null, guardado: null, total: null, totalEstado: b.estado, emConta: null, reservas: null } : { ...b, total: cent(b.conta + b.guardado), totalEstado: b.estado, emConta: b.conta, reservas: b.guardado });
     const conhecidos = bancosV.filter((b) => !semValor(b));
     // mês corrente: a conta e as reservas vêm da definição única de saldo-livre.js (a mesma de contas.livre()), não de uma soma própria
     const def = atual && conhecidos.length === bancosV.length ? require('./saldo-livre').calcularSaldo({ contas: cs, totalInformado: saldos.total, reservas: saldos.guardado || [], totalGuardadoInformado: saldos.totalGuardado }).reais : null;
     const emConta = !conhecidos.length ? null : def && def.conta !== null ? def.conta : cent(conhecidos.reduce((s, b) => s + b.emConta, 0));
     const reservas = !conhecidos.length ? null : def ? def.reservas : cent(conhecidos.reduce((s, b) => s + b.reservas, 0));
-    return { mes, bancos: bancosV, conta: cent(bancos.reduce((s, b) => s + b.conta, 0)), guardado: cent(bancos.reduce((s, b) => s + b.guardado, 0)), total: cent(bancos.reduce((s, b) => s + b.conta + b.guardado, 0)), aproximado: !atual, fluxo: fluxoMes[i] || null,
+    return { mes, bancos: bancosV, conta: conhecidos.length ? cent(conhecidos.reduce((s, b) => s + b.conta, 0)) : null, guardado: conhecidos.length ? cent(conhecidos.reduce((s, b) => s + b.guardado, 0)) : null, total: conhecidos.length ? cent(conhecidos.reduce((s, b) => s + b.total, 0)) : null, aproximado: !atual, fluxo: fluxoMes[i] || null,
       atual, rotulo: atual ? 'até agora' : null, emConta, reservas, semHistorico: !conhecidos.length, emContaParcial: !!conhecidos.length && conhecidos.length < bancosV.length };
   });
   return base.map((m, i) => {
