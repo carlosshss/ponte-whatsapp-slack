@@ -515,7 +515,8 @@ Confira o frete no anúncio.${salvo ? '\n' + require('./links-compra').FRASE_PAI
     const chave = idNota.length >= 4 ? `${chaveAntiga}|nf:${idNota}` : chaveAntiga; // 4º trecho: quem lê loja|dia|total por posição continua lendo
     if (chave === chaveAntiga && !(M.notasSemNumero || []).includes(chave)) M.notasSemNumero = [...(M.notasSemNumero || []), chave].slice(-100);
     const nomeLoja = j.loja ? require('./casa-produtos').apelidoLoja(estado, j.loja) : ''; // A9: só na mensagem; a nota guarda o nome lido
-    if (M.notas.includes(chave)) return `🧾 Essa nota (${nomeLoja || 'sem nome'}, ${brl(total)}) já foi lançada antes. Não somei de novo.`;
+    // nota já gravada pelo código antigo (só loja|dia|total, sem o número) também conta como lançada
+    if (M.notas.includes(chave) || (chave !== chaveAntiga && M.notas.includes(chaveAntiga))) return `🧾 Essa nota (${nomeLoja || 'sem nome'}, ${brl(total)}) já foi lançada antes. Não somei de novo.`;
     // A compra pode já ter chegado pelo banco: a nota é o documento dela, não um gasto novo.
     const compra = compraDoBanco(j.loja, dia, total);
     if (!compra && compraCancelada(j.loja, dia, total)) {

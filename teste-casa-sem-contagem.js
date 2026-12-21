@@ -270,6 +270,15 @@ test('f04 h) nota com número não duplica; sem número fica pendente com a chav
   assert.deepEqual(estado.mercadoProd.notasSemNumero, ['mercado x|2026-12-11|10.00'], 'a nota sem número fica registrada como pendente');
 });
 
+test('f04 h2) nota lançada antes da f04 (chave sem número) não volta a ser lançada quando reenviada com número', async () => {
+  const estado = { mercadoProd: { notas: ['mercado x|2026-12-11|10.00'] } }; // gravada pelo código antigo, que não guardava o número
+  const nota = JSON.stringify({ loja: 'Mercado X', data: '11/12/2026', total: 10, numero: '000123', itens: [{ nome: 'Arroz', preco_total: 4 }, { nome: 'Feijão', preco_total: 6 }] });
+  const mercado = require('./mercado').criarMercado({ estado, salvarEstado() {}, enviar: async () => true, claude: async () => nota });
+  const foto = { downloadMedia: async () => ({ data: Buffer.from('x').toString('base64'), mimetype: 'image/jpeg' }) };
+  assert.match(await mercado.registrarNota(foto, ''), /já foi lançada/);
+  assert.deepEqual(estado.mercadoProd.notas, ['mercado x|2026-12-11|10.00'], 'nada novo gravado');
+});
+
 test('f04 i) confirmar recebimento de item sem contagem diz "sem contagem", nunca "null em estoque"', () => {
   const tela = carregarApp();
   const fazer = () => null;
