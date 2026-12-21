@@ -1148,3 +1148,13 @@ button.resumo-area{font:inherit;text-align:left;cursor:pointer}button.resumo-are
 .din-bloco { min-width: 0; }
 .robo-bloco > summary, .din-bloco > summary { min-height: 44px; scroll-margin-top: 6rem; }
 .robo-bloco { min-width: 0; overflow-wrap: anywhere; }
+
+.din-tela .cartao { padding: 12px; }
+.din-tela .item { padding-block: 7px; }
+.din-tela .conta-com-acoes > .conta-link { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.din-tela .conta-com-acoes > button, .din-tela .botoes > .bt { flex: 0 0 auto; width: auto; max-width: 100%; padding: 6px 10px; margin: 0; }
+.din-tela .dinheiro-agora .g { font-size: clamp(1.2rem, 4vw, 1.65rem); }
+.din-tela .dinheiro-agora .din-sem-valor { font-size: 1rem; font-weight: 500; }
+.din-tela .saldo-fonte, .din-fontes-banco .suave { font-size: .85rem; line-height: 1.4; }
+.din-tela .resumo-areas { align-items: start; }
+.din-tela .ferramentas label { display: grid; gap: 3px; min-width: 0; }

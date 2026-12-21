@@ -510,7 +510,7 @@ function blocoSaldoAgora(d) {
   const semReserva = numeroDisponivel(v.margemAposCompromissos) ? v.margemAposCompromissos : null; // vem pronto do backend (saldo-livre.js), não é recalculado aqui
   const cartao = (el('div', { class: 'cartao dinheiro-agora' },
     el('div', { class: 'suave' }, 'Saldo em conta agora'),
-    el('span', {class:'g livre' + (v.conta > 0 ? ' entra' : v.conta < 0 ? ' sai' : '')}, mostrar(v.conta)),
+    el('span', {class:'g livre' + (!numeroDisponivel(v.conta) ? ' din-sem-valor' : '') + (v.conta > 0 ? ' entra' : v.conta < 0 ? ' sai' : '')}, mostrar(v.conta)),
     el('p',{class:'saldo-fonte suave'}, 'Última leitura válida do banco' + (l?.validaEm || v.em ? ' · ' + quandoLeitura(l?.validaEm || v.em) : '') + (l?.motivo ? ' · atualização falhou' : '')),
     el('div',{class:'dinheiro-saldos'},
       ln('Reservas / aplicações', v.guardado),
@@ -520,7 +520,7 @@ function blocoSaldoAgora(d) {
       detalhe ? null : ln('Compromissos considerados', compromissos)),
     el('div',{class:'dinheiro-sobra'},
       el('div',{class:'suave'}, semReserva !== null && semReserva < 0 ? 'Falta em conta para os compromissos' : 'Sobra em conta, sem tocar nas reservas'),
-      el('strong',{class:'g' + (semReserva > 0 ? ' entra' : semReserva < 0 ? ' sai' : '')}, mostrar(semReserva)),
+      el('strong',{class:'g' + (semReserva === null ? ' din-sem-valor' : '') + (semReserva > 0 ? ' entra' : semReserva < 0 ? ' sai' : '')}, mostrar(semReserva)),
       detalhe && Array.isArray(c?.aPagar) ? el('p',{class:'suave'},'Saldo em conta menos o total de "O que falta pagar".') : null,
       numeroDisponivel(v.margemComGarantia) && v.margemComGarantia !== semReserva ? el('p',{class:'suave'},'Se a reserva vinculada cobrir a fatura: ' + reais(v.margemComGarantia) + ' (não é resgate confirmado).') : null),
     dobra('dinheiro-composicao','Ver contas, faturas e parcelas descontadas',composicao)));
@@ -541,11 +541,11 @@ function blocoFaltaPagar(d) {
   const c = d.dia && d.dia.contas, v = d.dia && d.dia.livre;
   if (!(c && Array.isArray(c.aPagar))) return [];
   const partes = v?.detalheCompromissos?.itens || [], soma = (tipos) => Math.round(partes.filter((x) => tipos.includes(x.tipo)).reduce((s, x) => s + (x.valor || 0), 0) * 100) / 100;
-  const itens = c.aPagar, total = v?.detalheCompromissos ? v.detalheCompromissos.total : (c.totais?.contasProximos30?.valor ?? null);
+  const total = v?.detalheCompromissos ? v.detalheCompromissos.total : (c.totais?.contasProximos30?.valor ?? null);
   const vai = destinosDoQueFaltaPagar(partes);
   return [el('section', { class: 'bloco-pergunta' }, el('h2', {}, 'O que falta pagar'), el('div', { class: 'cartao' },
       el('div', { class: 'linha' }, el('strong', {}, 'Total a pagar'), el('strong', {}, total === null ? 'Não disponível' : reais(total))),
-      v?.detalheCompromissos ? [[quantidade(itens.length, 'conta do mês', 'contas do mês'), ['conta']], ['Prestação da casa', ['casa']], ['Faturas do cartão', ['fatura_aberta', 'fatura_fechada']], ['Parcelas', ['parcela']]].map(([nome, tipos]) => el('div', { class: 'linha' }, el('span', { class: 'suave' }, nome), el('span', {}, reais(soma(tipos))))) : null,
+      v?.detalheCompromissos ? [[quantidade(partes.filter(x => x.tipo === 'conta').length, 'conta do mês', 'contas do mês'), ['conta']], ['Prestação da casa', ['casa']], ['Faturas do cartão', ['fatura_aberta', 'fatura_fechada']], ['Parcelas', ['parcela']]].map(([nome, tipos]) => el('div', { class: 'linha' }, el('span', { class: 'suave' }, nome), el('span', {}, reais(soma(tipos))))) : null,
       c.atrasadas?.length ? el('p', { class: 'suave' }, quantidade(c.atrasadas.length, 'conta antiga', 'contas antigas') + ' sem marcação, fora desta soma.') : null,
       el('div', { class: 'botoes din-ir-para' }, vai.cartao ? atalho('dinheiro/cartoes', 'Ver cartões') : null, vai.contas ? atalho('dinheiro/contas', 'Ver e marcar como pagas') : null)))];
 }

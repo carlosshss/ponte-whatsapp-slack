@@ -28,3 +28,29 @@ test('Destino conforme os componentes do total', () => {
     assert.equal(texto(bloco).includes('Ver e marcar como pagas'), tipos.includes('conta'));
   }
 });
+
+test('Agora usa apenas os compromissos do mês mesmo com conta na janela de janeiro', t => {
+  const now = Date.parse('2026-12-21T12:00:00-03:00');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const estado = { contas: { lanc: [] }, banco: { saldos: { em: now, total: 100, contas: [{ nome: 'Banco teste', valor: 100 }] } } };
+  const motor = require('./contas').criarContas({ estado, salvarEstado() {} });
+  const contas = { mes: '2026-12', aReceber: [], aPagar: [{ nome: 'Janeiro', data: '2027-01-02', valor: 50 }],
+    cartoes: { total: 30, totalParcelas: 0, lista: [{ nome: 'Teste', aVista: 30 }], parcelas: [] } };
+  const app = carregarApp('#dinheiro/agora');
+  for (const n of [0, 1]) {
+    if (n) contas.aPagar.push({ nome: 'Dezembro', data: '2026-12-22', valor: 20 });
+    const livre = motor.livre(contas);
+    assert.equal(livre.detalheCompromissos.total, n ? 50 : 30);
+    const bloco = app.ctx.blocoFaltaPagar({ dia: { livre, contas } });
+    assert.ok(texto(bloco).includes(n ? '1 conta do mês' : '0 contas do mês'), texto(bloco));
+    const destinos = doTipo(bloco, 'a').map(a => a.attrs.href);
+    assert.deepEqual(destinos, n ? ['#dinheiro/cartoes', '#dinheiro/contas'] : ['#dinheiro/cartoes']);
+  }
+});
+
+test('Saldo ausente usa texto normal e a ação cabe ao lado da conta', () => {
+  const app = carregarApp();
+  const tela = app.ctx.blocoSaldoAgora({ dia: { livre: {} } });
+  assert.equal(doTipo(tela, 'span').find(n => n.classList.contains('livre')).classList.contains('din-sem-valor'), true);
+  assert.match(require('node:fs').readFileSync(__dirname + '/painel-web/app.css', 'utf8'), /\.din-tela \.conta-com-acoes > \.conta-link \{ flex: 1 1 0/);
+});
