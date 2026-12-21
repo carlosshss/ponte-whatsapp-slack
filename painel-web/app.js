@@ -466,11 +466,13 @@ function blocoCartoes(k) {
     const pagAnt = conf ? Number(conf.pagamentoAntecipado) || 0 : 0;
     const naoDet = conf && conf.comprasNaoDetalhadas != null ? Number(conf.comprasNaoDetalhadas) : null;
     const comAntecipado = pagAnt > 0 && Number.isFinite(naoDet) && naoDet > 0;
+    // FIN11: só é "informado pelo banco" quando o provedor mandou o total; derivado do saldo é cálculo da Ponte (estimado)
+    const totalDoBanco = conf && conf.origem === 'explicito' ? 'o total informado pelo banco' : 'o total calculado pela Ponte a partir do saldo do cartão (estimado, o banco não informou)';
     const dif = conf && conf.bate === false ? el('p', { class: 'aviso' }, sem > 0
       ? (comAntecipado
-        ? 'Valor não conciliado: o total informado pelo banco é ' + reais(conf.faturaAberta) + '. As compras listadas somam ' + reais(conf.somaCompras) + '; o extrato do banco já mostra ' + reais(pagAnt) + ' de pagamento antecipado do cartão, abatido no total; faltam ' + reais(naoDet) + ' em compras que o provedor não detalhou. Confira na fatura, não trate como gasto confirmado.'
-        : 'Valor não conciliado: o total informado pelo banco é ' + reais(conf.faturaAberta) + ' e as compras listadas somam ' + reais(conf.somaCompras) + '. Faltam ' + reais(sem) + ' sem compra detalhada; confira na fatura, não trate como gasto confirmado.')
-      : 'Valor não conciliado: as compras listadas somam ' + reais(conf.somaCompras) + ', mas o total informado é ' + reais(conf.faturaAberta) + '. A diferença de ' + reais(-sem) + ' não tem causa comprovada (não é pagamento nem estorno confirmado).') : null;
+        ? 'Valor não conciliado: ' + totalDoBanco + ' é ' + reais(conf.faturaAberta) + '. As compras listadas somam ' + reais(conf.somaCompras) + '; o extrato do banco já mostra ' + reais(pagAnt) + ' de pagamento antecipado do cartão, abatido no total; faltam ' + reais(naoDet) + ' em compras que o provedor não detalhou. Confira na fatura, não trate como gasto confirmado.'
+        : 'Valor não conciliado: ' + totalDoBanco + ' é ' + reais(conf.faturaAberta) + ' e as compras listadas somam ' + reais(conf.somaCompras) + '. Faltam ' + reais(sem) + ' sem compra detalhada; confira na fatura, não trate como gasto confirmado.')
+      : 'Valor não conciliado: as compras listadas somam ' + reais(conf.somaCompras) + ', mas ' + totalDoBanco.replace(/^o total informado pelo banco$/, 'o total informado') + ' é ' + reais(conf.faturaAberta) + '. A diferença de ' + reais(-sem) + ' não tem causa comprovada (não é pagamento nem estorno confirmado).') : null;
     const qtdParcelas = Number(c.ciclos && c.ciclos.parcelas && c.ciclos.parcelas.quantidade) || 0;
     return linha(c.nome, valor, datas ? suave(datas) : null, fech, dif, qtdParcelas ? suave(quantidade(qtdParcelas, 'compra parcelada', 'compras parceladas')) : null, compras(c));
   });
@@ -630,13 +632,13 @@ const ORIGEM_CONTA = { anterior: 'valor do mês passado até a conta chegar', ch
 const CATEGORIA_INVALIDA = /^\s*(reais|real|r\$|conto|contos|pila|pilas)\s*$/i;
 const rotuloGasto = (c) => (c && !CATEGORIA_INVALIDA.test(String(c)) ? maiuscula(String(c)) : 'Sem categoria');
 const porPaginaGastos = () => { const n = Number(rascunhos.get('gastos-por-pagina')); return PAGINAS_GASTOS.includes(n) ? n : GASTOS_POR_PAGINA; };
-/** Filtros da lista de gastos: os mesmos parâmetros que o /api/dados entende. */
-function consultaGastos() {
 // Decisão do dono (21/12/2026): Gastos abre no mês corrente; "Todos os meses" é uma escolha explícita (valor MES_TODOS).
 const MES_TODOS = '*';
 const mesCorrenteGastos = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date()).slice(0, 7);
 /** Mês que vai no filtro: o escolhido pelo usuário; sem escolha, o mês corrente; "Todos os meses", sem filtro (''). */
 const mesDosGastos = () => { const s = rascunhos.get('gastos-mes'); return s == null ? mesCorrenteGastos() : s === MES_TODOS ? '' : String(s).trim(); };
+/** Filtros da lista de gastos: os mesmos parâmetros que o /api/dados entende. */
+function consultaGastos() {
   const p = new URLSearchParams(), v = (k) => String(rascunhos.get('gastos-' + k) ?? '').trim();
   const mesFiltro = mesDosGastos();
   if (mesFiltro) p.set('gastosMes', mesFiltro);
@@ -745,9 +747,9 @@ function blocoGastos(d) {
   const emFiltro = !!(busca.value || (mes.value && mes.value !== MES_TODOS) || cat.value || tipo.value || de.value || ate.value || cartao.value);
   const limpar = el('button', { type: 'button', class: 'leve', 'data-foco': 'gastos-limpar', onclick: () => {
     limparCampos(busca, mes, cat, tipo, de, ate, cartao);
+    rascunhos.set('gastos-mes', MES_TODOS); mes.value = MES_TODOS; // limpar filtros = ver tudo, escolha explícita
     rascunhos.delete('gastos-pagina');
     recarregarGastos();
-    rascunhos.set('gastos-mes', MES_TODOS); mes.value = MES_TODOS; // limpar filtros = ver tudo, escolha explícita
     busca.focus();
   } }, 'Limpar filtros');
   const semValor=Number(g.semValor)||0, valorTotal=numeroDisponivel(g.totalValor)?reais(g.totalValor):'Não disponível';
@@ -4721,13 +4723,24 @@ const TITULOS_DINHEIRO = new Map([
   ['No banco, mês a mês', 'banco'],
 ]);
 
+// FIN11: o horário e o estado de cada fonte do banco vêm do backend (estado.banco.leituras.*); o navegador não inventa hora de fonte.
+const ESTADO_LEITURA = { atual: ['atual', 'bom'], desatualizado: ['desatualizado', 'aviso'], erro: ['erro na leitura', 'aviso'], nunca_lido: ['nunca lido', 'neutro'] };
+const estadoDaLeitura = (leitura) => (ESTADO_LEITURA[leitura?.estado] ? leitura.estado : 'nunca_lido');
+function leiturasPorFonte(d) {
+  const lv = d?.dia?.livre?.leituras || {}, lb = d?.banco?.leituras || {};
+  return [['Saldo', lv.saldo || lb.saldo], ['Faturas', d?.dia?.contas?.cartoes?.leituras?.faturas || lv.faturas || lb.faturas], ['Extrato', lb.extrato || lv.extrato]]
+    .map(([nome, leitura]) => ({ nome, leitura, estado: estadoDaLeitura(leitura) }));
+}
+function textoLeituraPorFonte(d) {
+  return 'Leitura por fonte: ' + leiturasPorFonte(d).map(({ nome, leitura, estado }) =>
+    nome + ' ' + ESTADO_LEITURA[estado][0] + (leitura?.validaEm ? ' (lido ' + quandoLeitura(leitura.validaEm) + ')' : '')).join(' · ');
+}
 function fonteFinanceira(nome, leitura) {
-  const em = leitura?.validaEm;
-  const erro = !!leitura?.motivo;
+  const em = leitura?.validaEm, estado = estadoDaLeitura(leitura), erro = !!leitura?.motivo;
   return el('div', {class:'fonte-financeira'}, el('div',{},el('strong',{},nome),
     el('div',{class:'suave'},em ? 'Última leitura válida: ' + quandoLeitura(em) : 'Sem leitura válida disponível'),
     leitura?.tentativaEm && erro ? el('div',{class:'suave'},'Última tentativa: '+quandoLeitura(leitura.tentativaEm)) : null),
-    etiqueta(erro ? 'Falha na atualização' : em ? idadeDaLeitura(em) : 'Indisponível',erro ? 'aviso' : em ? 'bom' : 'neutro'));
+    etiqueta(estado === 'atual' && em ? idadeDaLeitura(em) : ESTADO_LEITURA[estado][0], ESTADO_LEITURA[estado][1]));
 }
 function fontesFinanceiras(d) {
   const v = d.dia?.livre, b = d.banco || {};
@@ -5532,7 +5545,7 @@ function montarPainel() {
     el('div', { class: 'area' }, topo, el('div', { class: 'pagina' },
       el('div', { class: 'contexto-pagina' },
         el('div', { class: 'contexto-local' }, el('nav', { id: 'local-painel', class:'caminho-painel', 'aria-label':'Caminho de navegação' }),
-          el('time', { id: 'leitura-painel', class: 'suave' }),el('span',{id:'leitura-secao',class:'suave',hidden:true})),
+          el('time', { id: 'leitura-painel', class: 'suave' }),el('span',{id:'leitura-fontes',class:'suave'}),el('span',{id:'leitura-secao',class:'suave',hidden:true})),
         botaoTema()),
       el('p', { id: 'falha-leitura', class: 'destaque', role: 'status', hidden: true }),
       el('main', { id: 'conteudo', tabindex:'-1' })))));
@@ -5552,6 +5565,8 @@ function atualizarCabecalho() {
   const leitura = document.getElementById('leitura-painel');
   if (leitura) {
     leitura.textContent = ultimaLeitura ? 'Última leitura completa: ' + quandoLeitura(ultimaLeitura.getTime()) : 'Sem leitura completa confirmada';
+    const porFonte = document.getElementById('leitura-fontes');
+    if (porFonte) porFonte.textContent = D ? textoLeituraPorFonte(D) : '';
     if (ultimaLeitura) leitura.dateTime = ultimaLeitura.toISOString(); else leitura.removeAttribute('datetime');
     leitura.classList.toggle('leitura-desatualizada', falhaLeitura);
   }
@@ -5574,7 +5589,7 @@ function atualizarCabecalho() {
   }
   const falha = document.getElementById('falha-leitura');
   falha.hidden = !falhaLeitura;
-  if (falhaLeitura) falha.textContent = 'Não consegui atualizar. A última leitura completa foi ' +
+  if (falhaLeitura) falha.textContent = 'Não consegui atualizar. A tela foi atualizada pela última vez ' +
     (ultimaLeitura ? quandoLeitura(ultimaLeitura.getTime()) : 'indisponível') + '. Use Atualizar para tentar novamente.';
   const b = document.getElementById('atualizar');
   if (!buscaAtual) atualizacaoPedida = false;

@@ -262,12 +262,15 @@ function criarBanco({ estado, salvarEstado, financas, extras, contas = null, nom
     const primeira = !B.ultimo;
     corrigirAntigas();
     await lerCartoes();
-    const todos = await financas.transacoes(Math.max(dias, new Date().getDate() + 2)), desde = Date.now() - dias * 86400000; // o mês inteiro, para a renda
+    let todos;
+    try { todos = await financas.transacoes(Math.max(dias, new Date().getDate() + 2)); } catch (e) { anotarLeitura('extrato', e); salvarEstado(); throw e; } // a falha fica gravada; o último sucesso (validaEm) não rejuvenesce
+    const desde = Date.now() - dias * 86400000; // o mês inteiro, para a renda
     const trs = todos.filter((t) => new Date(t.date).getTime() >= desde);
     // 4 vezes por dia olha o mês inteiro: conta marcada à mão com valor previsto passa a ter o valor que saiu do banco
     if (contas && contas.conciliar && Date.now() - (B.conciliadoEm || 0) > 6 * 3600000) { try { const p = contas.conciliar(todos); B.conciliadoEm = Date.now(); if (p.length) await enviar('✅ Vi no banco e marquei como paga: ' + p.map((c) => `${c.nome} (${brl(c.valor)})`).join('; ') + '.'); } catch (e) { log(`! conciliar: ${e.message}`); } }
     if (contas && contas.atualizarRenda) { try { const n = financas.nomes ? financas.nomes() : {}; contas.atualizarRenda(todos, { meus: nomesProprios, nossos: n.nossos || [] }); } catch (e) { log(`! renda: ${e.message}`); } }
     B.ultimo = Date.now();
+    anotarLeitura('extrato', null, B.ultimo);
     const seqAntes = B.seq; semCategoriaUltimas = [];
     if (identifica) { try { const novas = trs.filter((t) => !B.vistos[t.id]), outros = new Set(((estado.extras || {}).gastos || []).filter((g) => g.cat === 'outros' && !g.confirmado).map((g) => g.pluggyId)); await identifica.preparar([...novas, ...todos.filter((t) => outros.has(String(t.id).slice(0, 40)) || t.contaTipo === 'CREDIT')]); identifica.revisar(todos, extras); } catch (e) { log(`! identificar gastos: ${e.message}`); } }
     const txt = processar(trs, { primeira });

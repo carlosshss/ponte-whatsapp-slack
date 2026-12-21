@@ -38,6 +38,16 @@ function estadoDaFonte({ em = null, tentativaEm = null, motivo = null, maxIdadeM
     falhouDepoisDaUltimaLeitura: !!(motivo && tentativaEm && (em == null || tentativaEm > em)) };
 }
 
+/**
+ * Estado de uma leitura gravada (saldo, faturas, extrato): última leitura válida, última tentativa e motivo.
+ * Regra única do painel, do assistente e das contas: atual | desatualizado (tentou depois e falhou) | erro (nunca leu e falhou) | nunca_lido.
+ */
+function leituraDeFonte({ validaEm = null, tentativaEm = null, motivo = null, agora = Date.now() } = {}) {
+  const valida = Number(validaEm) || null, tentou = Number(tentativaEm) || valida, porque = motivo ? String(motivo).replace(/\s+/g, ' ').slice(0, 120) : null;
+  const estado = valida ? (porque && tentou > valida ? 'desatualizado' : 'atual') : (porque ? 'erro' : 'nunca_lido');
+  return { validaEm: valida, tentativaEm: tentou, motivo: porque, idadeMs: valida ? Math.max(0, agora - valida) : null, estado, status: estado, ultimaTentativaEm: tentou || null };
+}
+
 /** Pior estado entre vários (para o rótulo de um total que junta fontes): desconhecido > desatualizado > estimado > real. */
 function piorEstado(lista) {
   const ordem = ['real', 'estimado', 'desatualizado', 'desconhecido'];
@@ -46,4 +56,4 @@ function piorEstado(lista) {
   return pior;
 }
 
-module.exports = { ESTADOS, numeroOuNull, classificarValor, estadoDaFonte, piorEstado };
+module.exports = { ESTADOS, numeroOuNull, classificarValor, estadoDaFonte, leituraDeFonte, piorEstado };

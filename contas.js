@@ -399,18 +399,13 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
 
   /** Última leitura válida, última tentativa e motivo de uma fonte do banco — saldo e faturas envelhecem separados. */
   function leituraBanco(qual, em) {
-    const L = (estado.banco && estado.banco.leituras) || {}, x = L[qual] || {}, validaEm = Number(em) || Number(x.validaEm) || null;
-    const tentativaEm = Number(x.tentativaEm) || validaEm, motivo = x.motivo ? String(x.motivo).replace(/\s+/g, ' ').slice(0, 120) : null;
-    const estadoLeitura = validaEm ? (motivo && tentativaEm > validaEm ? 'desatualizado' : 'atual') : (motivo ? 'erro' : 'nunca_lido');
-    return {
-      validaEm, tentativaEm, motivo,
-      idadeMs: validaEm ? Math.max(0, Date.now() - validaEm) : null,
-      estado: estadoLeitura, status: estadoLeitura, ultimaTentativaEm: tentativaEm || null,
-    };
+    const L = (estado.banco && estado.banco.leituras) || {}, x = L[qual] || {};
+    return require('./procedencia').leituraDeFonte({ validaEm: Number(em) || Number(x.validaEm) || null, tentativaEm: x.tentativaEm, motivo: x.motivo });
   }
   const leiturasDoBanco = () => ({
     saldo: leituraBanco('saldo', estado.banco && estado.banco.saldos && estado.banco.saldos.em),
     faturas: leituraBanco('faturas', estado.banco && estado.banco.cartoes && estado.banco.cartoes.em),
+    extrato: leituraBanco('extrato', Math.max(Number(estado.banco?.leituras?.extrato?.validaEm) || 0, Number(estado.banco?.ultimo) || 0) || null),
   });
   /** Contas de meses anteriores que ficaram em aberto: fora do disponível (mesma regra do "a pagar"), mas consultáveis. */
   function antigasEmAberto(mes = diaISO().slice(0, 7)) {

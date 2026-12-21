@@ -665,3 +665,92 @@ test('Gastos (decisão do dono): abre no mês corrente de São Paulo; "Todos os 
   assert.equal(new URLSearchParams(c.q()).has('gastosMes'), false, '"Todos os meses" não manda filtro de mês');
   assert.match(app, /\[MES_TODOS, 'Todos os meses'\]/);
 });
+
+// ---------- FIN11: cada número com a origem e o horário da sua fonte ----------
+function cenarioFontes({ extrato = null } = {}) {
+  const H = require('./hora-sp'), agora = Date.parse('2026-12-17T15:00:00Z'), hoje = H.dia(agora), mes = H.mes(agora);
+  const l = (n, nome, valor, tipo, data) => ({ id: 'i' + n, n, tipo, nome, valor, data, pago: false });
+  const estado = {
+    contas: { lanc: [l(1, 'Salario', 5000, 'entrada', mes + '-05'), l(2, 'Luz', 300, 'despesa', mes + '-28')] },
+    banco: {
+      saldos: { em: agora - 600000, contas: [{ id: 'nu', nome: 'Nubank', valor: 2400 }], total: 2400, guardado: [], totalGuardado: 0 },
+      cartoes: { em: agora - 900000, lista: [{ nome: 'Nubank', aVista: 800, vence: H.somarDias(hoje, 10), fecha: H.somarDias(hoje, 3), fechada: null, parcelas: [], compras: [{ id: 'c1', nome: 'Mercado', valor: 300, dia: hoje }], ajuste: 500, conferencia: { faturaAberta: 800, somaCompras: 300, diferenca: 500, bate: false } }] },
+      ...(extrato ? { ultimo: extrato.validaEm, leituras: { extrato } } : {}),
+    },
+  };
+  const contas = require('./contas').criarContas({ estado, salvarEstado() {} });
+  return { estado, contas, agora };
+}
+
+test('FIN11: extrato nunca lido aparece como "nunca lido" no painel e no assistente, sem inventar hora', (t) => {
+  const FA = require('./financeiro-assistente');
+  const { contas, agora } = cenarioFontes();
+  t.mock.timers.enable({ apis: ['Date'], now: agora });
+  const painel = contas.livre(contas.doPainel(new Date(agora)));
+  assert.equal(painel.leituras.extrato.estado, 'nunca_lido');
+  assert.equal(painel.leituras.extrato.validaEm, null);
+  assert.equal(painel.leituras.saldo.estado, 'atual');
+  const s = FA.situacaoFinanceira({ contas, agora });
+  assert.equal(s.atualizacao.extrato.estado, 'nunca_lido');
+  assert.equal(s.atualizacao.extrato.em, undefined);
+});
+
+test('FIN11: falha do extrato fica gravada no estado, mantém o último sucesso e painel e assistente dão o mesmo estado', async (t) => {
+  const FA = require('./financeiro-assistente'), { criarBanco } = require('./banco');
+  const T0 = Date.parse('2026-12-17T13:00:00Z');
+  const { estado, contas, agora } = cenarioFontes({ extrato: { validaEm: T0, tentativaEm: T0, motivo: null } });
+  t.mock.timers.enable({ apis: ['Date'], now: agora });
+  // 1) o vigia do banco tenta ler o extrato e falha: a tentativa e o motivo vão para o estado; validaEm não anda
+  const financas = { pluggyOk: () => true, transacoes: async () => { throw new Error('Pluggy 500: sem resposta'); }, saldos: async () => estado.banco.saldos, nomes: () => ({}) };
+  const banco = criarBanco({ estado, salvarEstado() {}, financas, extras: null, enviar: async () => {} });
+  await assert.rejects(() => banco.tique(), /Pluggy 500/);
+  const gravado = estado.banco.leituras.extrato;
+  assert.equal(gravado.validaEm, T0, 'o último sucesso não rejuvenesce');
+  assert.equal(gravado.tentativaEm, agora);
+  assert.match(gravado.motivo, /Pluggy 500/);
+  // 2) o painel (outra leitura do extrato, também falhando) lê e grava do estado, não só da memória
+  const painelApi = require('./painel').criarPainel({ base: require('os').tmpdir(), estado, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas, tiposAvisos: {}, host: '127.0.0.1', porta: 0, intervaloBanco: 5 });
+  await painelApi.dados();
+  await new Promise((r) => setTimeout(r, 50));
+  const d = await painelApi.dados();
+  assert.equal(d.banco.leituras.extrato.estado, 'desatualizado');
+  assert.equal(d.banco.leituras.extrato.validaEm, T0);
+  assert.match(d.banco.leituras.extrato.motivo, /Pluggy 500/);
+  // 3) painel (contas) e assistente dizem o mesmo
+  const viaContas = contas.livre(contas.doPainel(new Date(agora))).leituras.extrato;
+  const s = FA.situacaoFinanceira({ contas, agora });
+  assert.equal(viaContas.estado, 'desatualizado');
+  assert.equal(s.atualizacao.extrato.estado, viaContas.estado);
+  assert.equal(s.atualizacao.extrato.estado, d.banco.leituras.extrato.estado);
+  assert.equal(s.atualizacao.extrato.em, viaContas.validaEm);
+  assert.ok(s.atualizacao.falhas.some((f) => /^extrato: .*Pluggy 500/.test(f)));
+  // 4) o estado sobrevive ao reinício: um painel novo sobre o mesmo estado ainda vê a falha (antes o cache era só de memória)
+  const reinicio = require('./painel').criarPainel({ base: require('os').tmpdir(), estado, salvarEstado() {}, log() {}, opcoes: null, extras: null, mercado: null, financas: { ...financas, transacoes: async () => new Promise(() => {}) }, tiposAvisos: {}, host: '127.0.0.1', porta: 0, intervaloBanco: 5 });
+  const r = await reinicio.dados();
+  assert.equal(r.banco.leituras.extrato.estado, 'desatualizado');
+  assert.equal(r.banco.leituras.extrato.validaEm, T0);
+});
+
+test('FIN11: "Leitura por fonte" usa o horário e o estado do backend, não a hora em que o navegador recebeu a resposta', () => {
+  const path = require('path'), vm = require('vm');
+  const app = fs.readFileSync(path.join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  const i = app.indexOf('const ESTADO_LEITURA'), f = app.indexOf('function fonteFinanceira', i);
+  assert.ok(i > 0 && f > i, 'helper das leituras por fonte existe');
+  const ctx = { quandoLeitura: (ms) => '@' + ms, ultimaLeitura: new Date(999) };
+  vm.runInNewContext(app.slice(i, f) + '; this.t = textoLeituraPorFonte;', ctx);
+  const d = { dia: { livre: { leituras: { saldo: { estado: 'atual', validaEm: 111 }, faturas: { estado: 'desatualizado', validaEm: 222, motivo: 'x' } } } }, banco: { leituras: {} } };
+  assert.equal(ctx.t(d), 'Leitura por fonte: Saldo atual (lido @111) · Faturas desatualizado (lido @222) · Extrato nunca lido');
+  assert.doesNotMatch(ctx.t(d), /@999/, 'a hora do navegador não entra');
+  assert.equal(ctx.t({ banco: { leituras: { extrato: { estado: 'erro', motivo: 'falhou' } } } }), 'Leitura por fonte: Saldo nunca lido · Faturas nunca lido · Extrato erro na leitura');
+  assert.match(app, /getElementById\('leitura-fontes'\)/);
+  assert.doesNotMatch(app, /A última leitura completa foi/, 'a falha não chama de "leitura completa" a hora do navegador');
+});
+
+test('FIN11: o total da fatura calculado pela Ponte não é atribuído ao banco (painel e assistente)', () => {
+  const app = fs.readFileSync(require('path').join(__dirname, 'painel-web', 'app.js'), 'utf8');
+  assert.match(app, /conf\.origem === 'explicito' \? 'o total informado pelo banco' : 'o total calculado pela Ponte/);
+  assert.doesNotMatch(app, /'Valor não conciliado: o total informado pelo banco é '/);
+  const FA = require('./financeiro-assistente'), src = fs.readFileSync(require('path').join(__dirname, 'financeiro-assistente.js'), 'utf8');
+  assert.match(src, /origem === 'explicito' \? 'o total da fatura é o do banco' : 'o total da fatura foi calculado pela Ponte/);
+  assert.ok(FA);
+});

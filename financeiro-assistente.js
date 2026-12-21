@@ -51,7 +51,7 @@ function estadosDasFaturas(cartoes, hoje) {
     if (c.aVista || parcelasDoCiclo.length) {
       out.push({ cartao: c.nome, estado: 'aberta', valor: c.aVista || 0, parcelasNoCiclo: reais(somaC(parcelasDoCiclo)), totalDoCiclo: reais(centavos(c.aVista || 0) + somaC(parcelasDoCiclo)), fecha: c.fecha || null, vence: c.vence || null,
         // R29: o total é o do banco; a lista de compras é parcial e NÃO se soma a ele (800 com 300 listados = 800)
-        conferencia: c.conferencia && !c.conferencia.bate ? { totalDoBanco: c.conferencia.faturaAberta, comprasListadas: c.conferencia.somaCompras, diferenca: c.conferencia.diferenca, nota: 'o total da fatura é o do banco; as compras listadas são só parte do detalhe. Não some as duas coisas e não trate a diferença como gasto a mais nem como fraude' } : undefined });
+        conferencia: c.conferencia && !c.conferencia.bate ? { totalDoBanco: c.conferencia.faturaAberta, comprasListadas: c.conferencia.somaCompras, diferenca: c.conferencia.diferenca, origemDoTotal: c.conferencia.origem || null, nota: (c.conferencia.origem === 'explicito' ? 'o total da fatura é o do banco' : 'o total da fatura foi calculado pela Ponte a partir do saldo do cartão (estimado: o banco não informou o total)') + '; as compras listadas são só parte do detalhe. Não some as duas coisas e não trate a diferença como gasto a mais nem como fraude' } : undefined });
     }
     for (const p of parcelasDoCiclo.filter((x) => x.faltam > 1)) {
       out.push({ cartao: c.nome, estado: 'futura', valor: p.valor, descricao: p.nome, parcela: `${p.numero + 1}/${p.total} em diante`, restante: reais(centavos(p.resta) - centavos(p.valor)),
@@ -88,10 +88,15 @@ function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
   try { proj = contas.projecao ? contas.projecao(new Date(agora)) : null; } catch { proj = null; }
 
   const leituras = (v && v.leituras) || null;
+  // mesma regra de frescor do painel: o estado (atual, desatualizado, erro, nunca_lido) já vem pronto de contas.livre().leituras
+  const leituraDe = (l) => (l && l.validaEm
+    ? { em: l.validaEm, lidoEm: quando(l.validaEm), ha: idade(l.validaEm, agora), estado: l.estado || 'atual', tentativaEm: l.tentativaEm || null, motivo: l.motivo || null }
+    : { status: 'sem leitura', estado: (l && l.estado) || (l && l.motivo ? 'erro' : 'nunca_lido'), tentativaEm: (l && l.tentativaEm) || null, motivo: (l && l.motivo) || null });
   const atualizacao = leituras ? {
-    saldo: leituras.saldo.validaEm ? { lidoEm: quando(leituras.saldo.validaEm), ha: idade(leituras.saldo.validaEm, agora), em: leituras.saldo.validaEm, estado: leituras.saldo.estado || 'atual', tentativaEm: leituras.saldo.tentativaEm || null, motivo: leituras.saldo.motivo || null } : { status: 'sem leitura', estado: leituras.saldo.estado || (leituras.saldo.motivo ? 'erro' : 'nunca_lido'), tentativaEm: leituras.saldo.tentativaEm || null, motivo: leituras.saldo.motivo || null },
-    faturas: leituras.faturas.validaEm ? { em: leituras.faturas.validaEm, lidoEm: quando(leituras.faturas.validaEm), ha: idade(leituras.faturas.validaEm, agora), estado: leituras.faturas.estado || 'atual', tentativaEm: leituras.faturas.tentativaEm || null, motivo: leituras.faturas.motivo || null } : { status: 'sem leitura', estado: leituras.faturas.estado || (leituras.faturas.motivo ? 'erro' : 'nunca_lido'), tentativaEm: leituras.faturas.tentativaEm || null, motivo: leituras.faturas.motivo || null },
-    falhas: [leituras.saldo.motivo && `saldo: ${leituras.saldo.motivo}`, leituras.faturas.motivo && `faturas: ${leituras.faturas.motivo}`].filter(Boolean),
+    saldo: leituraDe(leituras.saldo),
+    faturas: leituraDe(leituras.faturas),
+    extrato: leituraDe(leituras.extrato),
+    falhas: [leituras.saldo.motivo && `saldo: ${leituras.saldo.motivo}`, leituras.faturas.motivo && `faturas: ${leituras.faturas.motivo}`, leituras.extrato && leituras.extrato.motivo && `extrato: ${leituras.extrato.motivo}`].filter(Boolean),
     snapshot: v.snapshot || null,
   } : null;
 

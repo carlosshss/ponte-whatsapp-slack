@@ -52,22 +52,33 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
   let cacheBanco = { em: 0, dados: null, tentativaEm: 0, motivo: null }, lendoBanco = null;
   /** Resumo de uma falha de leitura do banco: uma linha curta, sem detalhe comprido. */
   const resumoBanco = (e) => String((e && e.message) || e || 'falha na leitura').replace(/\s+/g, ' ').trim().slice(0, 120);
-  /** Idade da leitura dos cartões/faturas: quem grava é o vigia do banco (banco.lerCartoes), separada da do extrato. */
+  /** As leituras do banco vêm do estado (estado.banco.leituras.*), que sobrevive ao reinício; o estado de cada uma segue a regra única de procedencia.leituraDeFonte. */
+  const { leituraDeFonte } = require('./procedencia');
+  const leiturasGravadas = () => (estado.banco && estado.banco.leituras) || {};
   function leituraFaturas() {
-    const x = (estado.banco && estado.banco.leituras && estado.banco.leituras.faturas) || {};
-    const validaEm = Number(x.validaEm) || Number(estado.banco && estado.banco.cartoes && estado.banco.cartoes.em) || null;
-    return { validaEm, tentativaEm: Number(x.tentativaEm) || validaEm, motivo: x.motivo ? resumoBanco(x.motivo) : null, idadeMs: validaEm ? Date.now() - validaEm : null };
+    const x = leiturasGravadas().faturas || {};
+    return leituraDeFonte({ validaEm: Number(x.validaEm) || Number(estado.banco && estado.banco.cartoes && estado.banco.cartoes.em) || null, tentativaEm: x.tentativaEm, motivo: x.motivo });
+  }
+  /** Grava no estado a tentativa (e a falha) da leitura do extrato; o último sucesso (validaEm) não rejuvenesce numa falha. */
+  function gravarLeituraExtrato(r) {
+    const B = (estado.banco = estado.banco || {}), L = (B.leituras = B.leituras || {}), x = (L.extrato = L.extrato || {});
+    x.tentativaEm = r.tentativaEm;
+    if (r.ok) { x.motivo = null; x.validaEm = Math.max(Number(x.validaEm) || 0, Date.now()); } else x.motivo = r.motivo;
+    try { salvarEstado(); } catch (e) { log(`! leitura do extrato não gravada: ${e.message}`); }
+  }
+  function leituraExtrato() {
+    const x = leiturasGravadas().extrato || {};
+    return leituraDeFonte({ validaEm: Math.max(Number(x.validaEm) || 0, Number(estado.banco && estado.banco.ultimo) || 0) || null, tentativaEm: x.tentativaEm, motivo: x.motivo });
   }
   /** O que a tela pode dizer: última leitura válida, última tentativa e o motivo, sem esconder dado velho. */
   function leituraBanco() {
-    const validaEm = cacheBanco.em || null, tentativaEm = cacheBanco.tentativaEm || null, motivo = cacheBanco.motivo || null;
-    const extrato = { validaEm, tentativaEm, motivo, idadeMs: validaEm ? Date.now() - validaEm : null }, s = cacheBanco.dados && cacheBanco.dados.saldos;
+    const extrato = leituraExtrato(), s = cacheBanco.dados && cacheBanco.dados.saldos;
     return {
-      em: validaEm, tentativaEm, motivo, idadeMs: extrato.idadeMs,
+      em: extrato.validaEm, tentativaEm: extrato.tentativaEm, motivo: extrato.motivo, idadeMs: extrato.idadeMs, estado: extrato.estado,
       leituras: {
         extrato,
         saldo: cacheBanco.dados && (s || cacheBanco.dados.motivoSaldo)
-          ? { validaEm: (s && s.em) || null, tentativaEm: cacheBanco.dados.tentativaEm || tentativaEm, motivo: cacheBanco.dados.motivoSaldo || null, idadeMs: s && s.em ? Date.now() - s.em : null }
+          ? leituraDeFonte({ validaEm: (s && s.em) || null, tentativaEm: cacheBanco.dados.tentativaEm || extrato.tentativaEm, motivo: cacheBanco.dados.motivoSaldo || null })
           : null,
         faturas: leituraFaturas(),
       },
@@ -83,6 +94,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
         cacheBanco = r.ok
           ? { em: Date.now(), dados: r.dados, tentativaEm: r.tentativaEm, motivo: null }
           : { ...cacheBanco, tentativaEm: r.tentativaEm, motivo: r.motivo };
+        gravarLeituraExtrato(r);
       }).finally(() => { lendoBanco = null; });
     }
     const c = cacheBanco.dados, leitura = leituraBanco();
