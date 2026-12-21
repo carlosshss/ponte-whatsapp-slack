@@ -74,59 +74,34 @@ const medida = (s) => {
   if (un === 'ml' || un.startsWith('l')) return Math.round(un === 'ml' ? qtd : qtd * 1000) + 'ml';
   return qtd + 'un';
 };
-const encaixaOferta = (produto, item) => {
+const encaixaOferta = (produto, item, opcoes = {}) => {
   if (item && typeof item === 'object') {
     // Consulta textual histórica mantém busca ampla; item cadastrado exige o mesmo veredito da lista.
-    return classificarOferta(produto, item).grau === 'mesma_embalagem';
+    return classificarOferta(produto, item, opcoes).grau === 'mesma_embalagem';
   }
-  const nomeItem = item && typeof item === 'object' ? item.nome : item;
-  // Equivalência pela chave canônica do projeto (util): "leite integral" casa com "Leite Integral",
-  // "arroz 5 kg" não casa com "arroz integral" e o tamanho sempre é conferido.
-  const alvo = tokensProduto(semMedida(nomeItem)), p = tokensProduto(semMedida(produto)), tamanho = medida(nomeItem);
-  if (!(alvo.length > 0 && alvo.every((t) => p.includes(t)) && (!tamanho || tamanho === medida(produto)))) return false;
-  // o item é o PRODUTO da oferta, não um ingrediente dela: "Macarrão com ovos" não é "Ovo"
-  if (!p.slice(0, 2).includes(alvo[0])) return false;
+  // Consulta em texto: a identidade é a do contrato (compatibilidade.js: mesmas palavras, posição, ingrediente,
+  // variante, tipo) e o tamanho escrito na consulta precisa ser o do anúncio.
+  const C = require('./compatibilidade');
+  const nomeItem = String(item || '');
+  if (!C.produtoCombina(nomeItem, produto, '', { ignorarTamanho: true })) return false;
+  const tamanho = medida(nomeItem);
+  if (tamanho && tamanho !== medida(produto)) return false;
   const i = norm(nomeItem), o = norm(produto);
   // "em pó" é tipo de produto: um lado em pó e o outro não nunca é o mesmo item
-  if (/\bem po\b/.test(i) !== /\bem po\b/.test(o)) return false;
-  for (const q of ['codorna', 'risoto', 'arboreo', 'conserva', 'concentrado', 'triturado']) if (new RegExp('\\b' + q).test(o) && !new RegExp('\\b' + q).test(i)) return false;
-  return !require('./tipo-produto').outroTipo(nomeItem, produto);
+  return /\bem po\b/.test(i) === /\bem po\b/.test(o);
 };
 /** Distingue o que a oferta local é em relação ao item: mesma embalagem, mesma base, alternativa ou incompatível.
- *  Identidade vem antes da medida; o motivo estruturado do catálogo é a única autorização de equivalência. */
-function classificarOferta(produto, item) {
-  const A = require('./apps-casa'), M = require('./medida-preco');
+ *  Tudo vem do contrato único (compatibilidade.js); aqui só o vocabulário da oferta (grau). */
+function classificarOferta(produto, item, { embalagem = null } = {}) {
+  const C = require('./compatibilidade');
   const obj = item && typeof item === 'object';
-  const alvo = obj ? item : { nome: String(item || '') };
-  const estruturado = A.motivoEstruturado(alvo, produto);
-  const motivo = estruturado?.texto || null;
-  const a = obj ? A.medidaDoItemCadastro(alvo) : M.lerMedida(String(item || ''));
-  const b = M.lerMedida(produto);
-  if (estruturado) {
-    const t = estruturado.tipo;
-    if (['variante_indefinida', 'medida_cadastro_indefinida', 'medida_anuncio_ausente', 'kit_diferente', 'medida_base_diferente'].includes(t)) {
-      return { grau: 'conferir', motivo, tipo: t };
-    }
-    if (['medida_diferente', 'medida_ou_kit'].includes(t) && a.base && b.base && a.base === b.base) {
-      const u = M.precoPorMedida(1, b);
-      return { grau: 'mesma_base', motivo, base: a.base, unidade: u?.rotulo || a.base, tipo: t };
-    }
-    return { grau: 'incompativel', motivo, tipo: t };
-  }
-  if (a.base && b.base) {
-    if (a.base !== b.base) return { grau: 'conferir', motivo: 'bases de medida diferentes' };
-    const qa = a.kit && a.pacote > 1 ? a.qtd / a.pacote : a.qtd, qb = b.kit && b.pacote > 1 ? b.qtd / b.pacote : b.qtd;
-    const mesmaEmbalagem = Math.abs(qa - qb) < 0.001 && (Number(a.pacote) || 1) === (Number(b.pacote) || 1) && !!a.kit === !!b.kit;
-    return mesmaEmbalagem ? { grau: 'mesma_embalagem', base: a.base } : { grau: 'mesma_base', base: a.base, unidade: a.base === 'g' ? 'kg' : 'litro' };
-  }
-  if ((a.base && !b.base) || (!a.base && b.base)) {
-    return { grau: 'conferir', motivo: !a.base && b.base ? 'Tamanho desejado não definido no cadastro' : 'Medida do anúncio não informada' };
-  }
-  if ((a.pacote > 1 || b.pacote > 1) && Number(a.pacote) !== Number(b.pacote)) {
-    return { grau: 'conferir', motivo: !(a.pacote > 1) && b.pacote > 1 ? 'Tamanho desejado não definido no cadastro' : (a.pacote > 1 && !(b.pacote > 1) ? 'Medida do anúncio não informada' : 'quantidade de embalagens diferente') };
-  }
-  if (a.pacote > 1 && a.pacote === b.pacote && !!a.kit === !!b.kit) return { grau: 'mesma_embalagem', base: 'un' };
-  return { grau: 'conferir', motivo: 'medida não informada nos dois lados' };
+  const c = C.compatibilidade(obj ? item : { nome: String(item || '') }, produto, { embalagem });
+  const saida = { grau: C.grauDeOferta(c), estado: c.estado };
+  if (c.motivo) saida.motivo = c.motivo;
+  if (c.tipo) saida.tipo = c.tipo;
+  if (c.base) saida.base = c.base;
+  if (c.estado === 'mesma_base') saida.unidade = c.unidade;
+  return saida;
 }
 
 /** Mesma oferta escrita de dois jeitos ("Ovos vermelhos bdj 20 un (clube)" × "Ovos Vermelhos bandeja c/ 20 un."),
@@ -201,7 +176,7 @@ function ofertasParaCasa(estado, estoque = [], agora = Date.now()) {
     const med = precoUnitario(o.produto, o.preco);
     const medInfo = require('./medida-preco').lerMedida(o.produto);
     const usual = medianaDe(o.produto);
-    const detalhes = baixos.map((e) => ({ nome: e.nome, ...classificarOferta(o.produto, e) })).filter((x) => x.grau !== 'incompativel');
+    const detalhes = baixos.map((e) => ({ nome: e.nome, ...classificarOferta(o.produto, e, { embalagem: require('./embalagem-item').embalagemParaItem(e, estado) }) })).filter((x) => x.grau !== 'incompativel');
     const exatos = detalhes.filter((x) => x.grau === 'mesma_embalagem');
     const ref = require('./medida-preco').textoDaMedida(o.preco, medInfo);
     // Produto vendido por peso/volume de 1 kg/L: não repetir o mesmo R$ duas vezes no cartão.

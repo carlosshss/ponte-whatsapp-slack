@@ -9,6 +9,8 @@ const HORA = 3600000, DIA = 24 * HORA;
 // A chave canônica de produto mora em util.chaveProduto — o mesmo "cafe torrado 500 g" em estoque, preços e painel.
 const { chaveProduto: norm } = require('./util');
 const { motivoIncompativel } = require('./apps-casa');
+const CT = require('./compatibilidade');
+const EM = require('./embalagem-item');
 const VERSAO_VALIDACAO = 'ux17';
 const { brl } = require('./formato-moeda');
 const maiuscula = (s) => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
@@ -93,7 +95,7 @@ function cadastroDe(r, listar) {
   return item || { nome: (r && r.nome) || '' };
 }
 /** Estado da cotação separado da antiguidade: identidade compatível, fonte reconhecida, preço/data válidos e kit exclusivo. */
-function classificarCotacao(item, r, agora = Date.now()) {
+function classificarCotacao(item, r, agora = Date.now(), { embalagem = null } = {}) {
   const t = tempoDe(agora);
   const atual = r && r.atual;
   if (!atual) {
@@ -101,13 +103,14 @@ function classificarCotacao(item, r, agora = Date.now()) {
     if (r && r.erro) return { estado: 'falha', compativel: false, precoUsavel: false, anterior: false, motivo: resumirErro(r.erro) };
     return { estado: r && r.proxima && r.proxima > 0 ? 'na_fila' : 'nao_pesquisado', compativel: false, precoUsavel: false, anterior: false };
   }
-  const motivo = motivoIncompativel(item, atual.titulo);
-  if (motivo) return { estado: 'incompativel', compativel: false, precoUsavel: false, anterior: false, motivo };
+  const contrato = CT.compatibilidade(item, atual.titulo, { embalagem });
+  const motivo = contrato.reprovado ? contrato.motivo : null;
+  if (motivo) return { estado: 'incompativel', compativel: false, precoUsavel: false, anterior: false, motivo, contrato: contrato.estado };
   // Sem loja e com URL antiga é histórico externo: não é preço atual dos apps nem cobertura da lista.
-  if (atual.url && !atual.loja && !atual.tipoLink) return { estado: 'legado', compativel: false, precoUsavel: false, anterior: true, motivo: 'leitura antiga de site, fora dos apps' };
+  if (atual.url && !atual.loja && !atual.tipoLink) return { estado: 'legado', compativel: false, precoUsavel: false, anterior: true, contrato: contrato.estado, motivo: 'leitura antiga de site, fora dos apps' };
   const loja = lojaDaLeitura(atual.loja) || (atual.lojaApp ? lojaDaLeitura(atual.lojaApp) : null);
   if (!loja) {
-    return { estado: 'legado', compativel: false, precoUsavel: false, anterior: true,
+    return { estado: 'legado', compativel: false, precoUsavel: false, anterior: true, contrato: contrato.estado,
       motivo: atual.loja ? 'fonte de leitura não reconhecida (histórico externo)' : 'leitura antiga de site, fora dos apps' };
   }
   const preco = Number(atual.preco);
@@ -117,19 +120,20 @@ function classificarCotacao(item, r, agora = Date.now()) {
   if (em > t + 5 * 60000) return { estado: 'invalida', compativel: false, precoUsavel: false, anterior: false, motivo: 'data da leitura no futuro' };
   const M = require('./medida-preco');
   const kit = atual.kit === true || M.lerMedida(atual.titulo || '').kit === true;
-  if (kit) return { estado: 'kit', compativel: true, precoUsavel: false, anterior: false, kit: true, motivo: 'kit a conferir (não é o pacote escolhido)' };
-  if (r.erro) return { estado: 'anterior', compativel: true, precoUsavel: true, anterior: true, motivo: resumirErro(r.erro) };
-  if (t - em > JANELA_ATUAL_MS) return { estado: 'anterior', compativel: true, precoUsavel: true, anterior: true, motivo: 'leitura antiga (fora da janela de atualização)' };
-  return { estado: 'compativel', compativel: true, precoUsavel: true, anterior: false, origemLeitura: 'app', loja };
+  if (kit) return { estado: 'kit', compativel: true, precoUsavel: false, anterior: false, kit: true, contrato: contrato.estado, motivo: 'kit a conferir (não é o pacote escolhido)' };
+  if (r.erro) return { estado: 'anterior', compativel: true, precoUsavel: true, anterior: true, contrato: contrato.estado, motivo: resumirErro(r.erro) };
+  if (t - em > JANELA_ATUAL_MS) return { estado: 'anterior', compativel: true, precoUsavel: true, anterior: true, contrato: contrato.estado, motivo: 'leitura antiga (fora da janela de atualização)' };
+  return { estado: 'compativel', compativel: true, precoUsavel: true, anterior: false, origemLeitura: 'app', loja, contrato: contrato.estado };
 }
 /** Reclassifica registros persistidos contra o cadastro atual; idempotente e versionada, preserva histórico. */
-function revalidarPrecos(P, listar, log = () => {}) {
+function revalidarPrecos(P, listar, log = () => {}, fontes = null) {
+  const emb = (item) => (fontes ? EM.embalagemParaItem(item, fontes) : null);
   let mudou = 0;
   for (const r of Object.values(P.itens || {})) {
     if (!r || !r.nome) continue;
     const item = cadastroDe(r, listar);
     if (r.atual) {
-      const motivo = motivoIncompativel(item, r.atual.titulo);
+      const motivo = motivoIncompativel(item, r.atual.titulo, { embalagem: emb(item) });
       const antes = r.atual.compativel, motivoAntes = r.atual.motivoIncompativel || null;
       r.atual.compativel = !motivo;
       r.atual.validacaoVersao = VERSAO_VALIDACAO;
@@ -143,7 +147,7 @@ function revalidarPrecos(P, listar, log = () => {}) {
     }
     for (const h of r.hist || []) {
       if (!h || !h.titulo) continue;
-      const motivo = motivoIncompativel(item, h.titulo);
+      const motivo = motivoIncompativel(item, h.titulo, { embalagem: emb(item) });
       const antes = h.compativel;
       h.compativel = !motivo;
       if (motivo) h.motivoIncompativel = motivo; else delete h.motivoIncompativel;
@@ -189,12 +193,15 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
   const P = (estado.precosEstoque = estado.precosEstoque || {});
   P.itens = P.itens || {};
   migrarCentavos1512(P, log) && salvarEstado();
-  revalidarPrecos(P, listar, log) && salvarEstado();
+  revalidarPrecos(P, listar, log, estado) && salvarEstado();
   let rodando = false;
+  const embalagemDe = (i) => EM.embalagemParaItem(i, estado);
+  const classificar = (i, r, t) => classificarCotacao(i, r, t, { embalagem: embalagemDe(i) });
+  const incompativelCom = (i, titulo) => motivoIncompativel(i, titulo, { embalagem: embalagemDe(i) });
 
   /** Procura UM item: o que está há mais tempo sem busca. Cada item volta à fila uma vez por dia. */
   async function tique() {
-    if (revalidarPrecos(P, listar, log)) salvarEstado();
+    if (revalidarPrecos(P, listar, log, estado)) salvarEstado();
     const t = agora(), h = new Date(t).getHours();
     if (rodando || h < 8 || h >= 22 || t < (P.pausaAte || 0)) return null;
     // item sem tamanho de pacote conhecido: uma pergunta com botões por vez (nunca palpite)
@@ -232,11 +239,9 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
       const preco = o.preco / 100;
       const frete = Number.isFinite(o.frete) ? o.frete / 100 : null;
       const tituloNovo = String(o.nome || '').slice(0, 140);
-      const cadBase = cadastroDe(Object.assign({}, r, { nome: alvo.nome }), listar);
-      const cad = { ...cadBase, ...alvo, nome: alvo.nome };
-      if (cadBase.embalagemAConfirmar === true) Object.defineProperty(cad, 'embalagemAConfirmar', { value: true, enumerable: false });
+      const cad = { ...cadastroDe(Object.assign({}, r, { nome: alvo.nome }), listar), ...alvo, nome: alvo.nome };
       // Kit sinalizado pelo app fica como aviso de kit (fora do histórico e da conta); identidade/marca/tipo continuam exigidos.
-      const motivo = motivoIncompativel(cad, tituloNovo);
+      const motivo = incompativelCom(cad, tituloNovo);
       if (motivo) { r.erro = 'sem anúncio compatível (' + motivo + ')'; r.semOferta = false; r.proxima = t + 22 * HORA; delete r.atual; return r; }
       delete r.revalidacaoPendente;
       r.atual = { titulo: tituloNovo, preco, frete, url: String(o.url || ''), loja: 'amazon', em: t, kit: !!a.somenteKit, compativel: true, validacaoVersao: VERSAO_VALIDACAO };
@@ -272,7 +277,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
     let resultadoUsado = resultado;
     let motivoRecusado = null;
     if (p) {
-      const motivo = motivoIncompativel(cad, p.produto);
+      const motivo = incompativelCom(cad, p.produto);
       if (motivo) {
         motivoRecusado = motivo;
         p = null;
@@ -300,7 +305,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
       const A = require('./apps-casa');
       const alternativas = (resultado.porLoja || []).map(({ loja, melhor: q }) => {
         if (!q) return null;
-        const est = A.motivoEstruturado(cad, q.produto);
+        const est = A.motivoEstruturado(cad, q.produto, { embalagem: embalagemDe(cad) });
         if (est && !['medida_diferente', 'medida_base_diferente', 'kit_diferente', 'medida_cadastro_indefinida', 'medida_anuncio_ausente'].includes(est.tipo)) return null;
         const lq = LC.linkDoProduto(loja, q), u = require('./medida-preco').precoPorMedida(q.preco, q.produto);
         return { loja, lojaNome: LC.nomeDaLoja(loja), produto: q.produto, preco: q.preco, frete: q.frete ?? null, kit: !!q.kit,
@@ -341,7 +346,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
     for (const a of alvos) {
       if (rodando) break;
       const r = await buscarItem(a, agora(), sinal);
-      const st = classificarCotacao(a, r, agora());
+      const st = classificar(a, r, agora());
       relidos.push({ nome: a.nome, ok: !r.erro && st.precoUsavel, preco: st.precoUsavel && !st.anterior ? r.atual.preco : null, ...(r.erro ? { erro: r.erro } : {}), ...(r.semOferta ? { semOferta: true } : {}), estado: st.estado, ...(st.motivo ? { motivo: st.motivo } : {}) });
       if (t < (P.pausaAte || 0) || agora() < (P.pausaAte || 0)) break; // bloqueio no meio: para aqui
     }
@@ -352,7 +357,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
   const freteTexto = (a) => (a.frete === 0 ? ', frete grátis' : Number.isFinite(a.frete) ? ` + ${brl(a.frete)} de frete` : '');
   function linhaAmazon(i) {
     const r = registroDe(P, i.nome);
-    const st = classificarCotacao(i, r, agora());
+    const st = classificar(i, r, agora());
     if (!r || (!r.atual && !r.semOferta && !r.erro)) return `• *${maiuscula(i.nome)}*: ainda não pesquisei`;
     if (st.estado === 'incompativel') return `• *${maiuscula(i.nome)}*: o preço guardado é de produto incompatível (${st.motivo}); vou buscar de novo`;
     if (st.estado === 'kit') return `• *${maiuscula(i.nome)}*: ${brl(r.atual.preco)}${freteTexto(r.atual)} 📦 só achei kit, confira a quantidade`;
@@ -374,7 +379,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
     const prev = new Map(previsao().map((p) => [norm(p.nome), p]));
     const qtd = (i) => prev.get(norm(i.nome))?.comprar ?? 1;
     const sugestao = (i) => qtd(i) > 1 ? ' — sugerido ' + qtd(i) : '';
-    const precoDe = (i) => { const r = registroDe(P, i.nome), st = classificarCotacao(i, r, agora()); return st.precoUsavel ? r.atual.preco : null; };
+    const precoDe = (i) => { const r = registroDe(P, i.nome), st = classificar(i, r, agora()); return st.precoUsavel ? r.atual.preco : null; };
     const cotados = comprar.filter((i) => qtd(i) > 0 && Number.isFinite(precoDe(i)));
     const estimado = cotados.reduce((s,i) => s + precoDe(i) * qtd(i), 0);
     const comPreco = cotados.length;
@@ -453,7 +458,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
       const entra = !!i.recorrente || !!(p && p.estimativaDisponivel && p.reposicaoEm <= limite) || !!(p && !p.estimativaDisponivel && ['acabou', 'acabando'].includes(i.estado));
       if (!entra || (p?.cobertura && !p.comprar)) continue;
       const sugerido = p?.comprar || 1;
-      const r = registroDe(P, i.nome), st = classificarCotacao(i, r, agora());
+      const r = registroDe(P, i.nome), st = classificar(i, r, agora());
       const preco = st.precoUsavel && !r.atual.kit ? r.atual.preco : null;
       const frete = st.precoUsavel && Number.isFinite(r.atual.frete) ? r.atual.frete : null;
       itens.push({ nome: i.nome, motivo: i.recorrente ? 'recorrente' : 'reposição prevista', sugerido, preco, frete,
@@ -472,7 +477,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
   }
 
   const painel = () => listar().map((i) => {
-    const r = registroDe(P, i.nome) || {}, st = classificarCotacao(i, r, agora());
+    const r = registroDe(P, i.nome) || {}, st = classificar(i, r, agora());
     const valido = st.precoUsavel && r.atual;
     const v = valido && !r.atual.kit ? avaliar(r, i) : null;
     const M = require('./medida-preco'), LC = require('./links-compra');
@@ -482,12 +487,12 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
     if (u) { link = u.url; tipoLink = r.atual.tipoLink || (LC.ehBusca(u.url) ? 'busca' : 'produto'); }
     const A = require('./apps-casa');
     const alternativas = valido && Array.isArray(r.atual.alternativas) ? r.atual.alternativas.map((a) => {
-      const est = A.motivoEstruturado(i, a.produto);
+      const est = A.motivoEstruturado(i, a.produto, { embalagem: embalagemDe(i) });
       if (est && !['medida_diferente', 'medida_base_diferente', 'kit_diferente', 'medida_cadastro_indefinida', 'medida_anuncio_ausente'].includes(est.tipo)) return null;
       const dataOk = Number.isFinite(a.em) && a.em > 0 && a.em <= agora() + 5 * 60000 && agora() - a.em <= JANELA_ATUAL_MS;
       const estadoAlternativa = est ? 'conferir_tamanho' : a.kit || require('./medida-preco').lerMedida(a.produto).kit ? 'conferir_kit'
         : !dataOk ? 'leitura_nao_confirmada' : 'ok';
-      return { ...a, estadoAlternativa, ...(est ? { motivo: est.texto } : !dataOk ? { motivo: 'Leitura sem data válida ou anterior' } : {}) };
+      return { ...a, estadoAlternativa, contrato: CT.compatibilidade(i, a.produto, { embalagem: embalagemDe(i) }).estado, ...(est ? { motivo: est.texto } : !dataOk ? { motivo: 'Leitura sem data válida ou anterior' } : {}) };
     }).filter(Boolean) : [];
     const semRes = r.motivoSemOferta === 'sem_resultado_adequado';
     const situacao = st.estado === 'incompativel' ? `Produto incompatível: ${st.motivo}.`
@@ -508,11 +513,11 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
     const unitario = mostrarPreco ? M.precoPorMedida(r.atual.preco, r.atual.titulo) : null;
     return { precoTexto: mostrarPreco ? M.precoComMedida(r.atual.preco, r.atual.titulo) : '', precoReferencia: mostrarPreco ? M.textoDaMedida(r.atual.preco, r.atual.titulo) : '',
       nome: i.nome, marca: i.marca || '', qtdPacote: i.qtdPacote ?? null, unPacote: i.unPacote || '', embalagemFonte: i.embalagemFonte || null,
-      embalagemAConfirmar: i.embalagemAConfirmar === true, embalagemOpcoes: i.embalagemAConfirmar === true ? require('./embalagem-item').opcoesDeEmbalagem(i.nome, estado).map((m) => ({ qtd: m.qtd, un: m.un, rotulo: require('./embalagem-item').rotuloMedida(m) })) : [], conflitos: i.conflitos || [], identidadeConfirmada: !!(st.compativel && !(Array.isArray(i.conflitos) && i.conflitos.length)), produto: r.atual?.titulo || '', estado: i.estado || '', preco: mostrarPreco ? r.atual.preco : null, precoAnterior: r.atual ? r.atual.preco : null, frete: mostrarPreco ? (r.atual.frete ?? null) : null,
+      embalagemAConfirmar: EM.aConfirmar(i, estado), embalagemOpcoes: EM.aConfirmar(i, estado) ? require('./embalagem-item').opcoesDeEmbalagem(i.nome, estado).map((m) => ({ qtd: m.qtd, un: m.un, rotulo: require('./embalagem-item').rotuloMedida(m) })) : [], conflitos: i.conflitos || [], identidadeConfirmada: !!(st.compativel && !(Array.isArray(i.conflitos) && i.conflitos.length)), produto: r.atual?.titulo || '', estado: i.estado || '', preco: mostrarPreco ? r.atual.preco : null, precoAnterior: r.atual ? r.atual.preco : null, frete: mostrarPreco ? (r.atual.frete ?? null) : null,
       titulo: r.atual?.titulo || '', loja: r.atual?.loja || null, lojaNome: r.atual?.loja ? LC.nomeDaLoja(r.atual.loja) : null, link, linkTipo: tipoLink, linkRotulo: tipoLink ? LC.ROTULO_TIPO[tipoLink] : null,
       legado: st.estado === 'legado', alternativas, motivoSemOferta: r.motivoSemOferta || null,
       quando: r.atual?.em || r.tentou || 0, tentou: r.tentou || 0, kit: !!(st.estado === 'kit' || (valido && r.atual?.kit)),
-      estadoCotacao: st.estado, compativel: !!st.compativel, precoUsavel: !!st.precoUsavel, anterior: !!st.anterior, motivo: st.motivo || null,
+      estadoCotacao: st.estado, contrato: st.contrato || null, compativel: !!st.compativel, precoUsavel: !!st.precoUsavel, anterior: !!st.anterior, motivo: st.motivo || null,
       medida, unitario: unitario ? { valor: Math.round(unitario.valor * 100) / 100, rotulo: unitario.rotulo, base: unitario.base } : null,
       situacao, dado, erro: r.erro ? resumirErro(r.erro) : null,
       tom: v?.tom || '', quandoTexto: r.atual?.em ? quandoCurto(r.atual.em) : '',

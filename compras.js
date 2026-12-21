@@ -1158,6 +1158,7 @@ function criarCompras({ base = null, estado, salvarEstado, mercado, extras, cont
         const semKit = querKit ? ofertas : ofertas.filter((o) => !ehKit(o.nome));
         // outro tipo de produto (acessório, pet, suplemento, sabão de máquina, tamanho muito diferente) vira "não achei"
         const { outroTipo } = require('./tipo-produto');
+        // identidade pelo contrato (tipo-produto); o tamanho é conferido depois, pelo critério único
         const naoServe = (n) => ehUtensilio(n) || !!outroTipo(alt, n);
         const avulsas = semKit.filter((o) => !naoServe(o.nome));
         if (!querKit && !semKit.length && ofertas.length) { kitSo = true; for (const o of ofertas) if (!naoServe(o.nome)) soKits.push(o); }

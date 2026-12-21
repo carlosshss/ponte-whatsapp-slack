@@ -35,6 +35,9 @@ function equivalencia(ref, oferta) {
   if (b.length && a.length && fora.length === a.length) motivos.push('produto_diferente');
   const variante = ref.variante && oferta.variante && String(ref.variante) !== String(oferta.variante) ? 'variante_diferente' : null;
   if (variante && !String(oferta.variante || '').includes(String(ref.variante || ''))) motivos.push(variante);
+  // identidade pela mesma regra de tipo-produto (acessório, derivado, ingrediente, variante...), antes do preço
+  const tipoDiferente = require('./tipo-produto').outroTipo(ref.nome || ref.produto || '', oferta.produto || '');
+  if (tipoDiferente && !motivos.includes('produto_diferente')) motivos.push('produto_diferente:' + tipoDiferente);
   if (motivos.length) return { nivel: 'incompativel', confianca: 0, motivos };
   return { nivel: 'substituivel', confianca: Math.min(1, (a.length - fora.length) / Math.max(1, a.length)), motivos: [] };
 }

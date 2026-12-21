@@ -116,15 +116,12 @@ function outroTipo(item, titulo) {
   for (const [nome, re] of GRUPOS) if (re.test(bg) && !re.test(a)) return nome;
   if (/\bliquid/.test(a) && !/\bem po\b/.test(a) && /\bem po\b/.test(b)) return 'pó no lugar de líquido';
   if (/\blava[- ]?loucas?\b/.test(a) && !MAQUINA.test(a) && MAQUINA.test(b)) return 'lava-louças de máquina';
-  const ma = medida(a), mb = medida(b);
-  if (ma && mb && ma.tipo !== mb.tipo && /\bliquid|\bem po\b/.test(a)) return 'tamanho muito diferente';
-  if (ma && mb && ma.tipo === mb.tipo && (mb.v > ma.v * 3 || mb.v * 3 < ma.v)) return 'tamanho muito diferente';
-  // Pacote, kit ou rolos: 96 rolos não vale como o pacote de 4 rolos pedido.
-  const ca = contagem(a), cb = contagem(b);
-  if (ca && cb && (cb > ca * 3 || cb * 3 < ca)) return 'tamanho muito diferente';
+  // Tamanho NÃO é decidido aqui: o critério único de medida mora em compatibilidade.js (identidade primeiro).
   if (/\bcozid/.test(a) && !/\bcozid/.test(b) && /\bcru/.test(b)) return 'processado';
   // Item já processado (desfiado, assado...) não é o produto cru/fresco.
   if (GRUPOS.find(([n]) => n === 'processado')[1].test(a) && /\b(?:cru|crua|in natura|fresc[oa])\b/.test(b)) return 'processado';
+  // Qualificador que muda o produto (ovo de codorna, risoto, conserva, concentrado, triturado): só vale se o item também pede.
+  for (const q of ['codorna', 'risoto', 'conserva', 'concentrado', 'triturado']) if (new RegExp('\\b' + q).test(b) && !new RegExp('\\b' + q).test(a)) return 'qualificador';
   // Ingrediente ou sabor no anúncio ("sabor feijão", "de arroz") não é o produto procurado.
   const nucleo = nucleoDoItem(a);
   if (nucleo && ingredienteNoTitulo(nucleo, b, a)) return 'ingrediente';

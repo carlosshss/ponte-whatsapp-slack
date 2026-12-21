@@ -17,26 +17,28 @@ function montar(extra = {}) {
 }
 const R35 = 'Toalha Umedecida 400 un Baby Teste'; // R$ 35,00
 const R899 = 'Toalha Umedecida 80 un Baby Teste'; // R$ 8,99
-const motivo = (item, titulo) => A.motivoEstruturado(item, titulo);
+// a embalagem vai explícita para o contrato (nada de marca escondida no item)
+const motivo = (item, titulo, estado) => A.motivoEstruturado(item, titulo, { embalagem: E.embalagemParaItem(item, estado) });
 
 test('embalagem: toalha umedecida R$ 35 × R$ 8,99 sem saber o tamanho não é comparação confirmada', () => {
-  const { item } = montar(); // sem nota nem compra
-  assert.equal(item().embalagemAConfirmar, true);
+  const { item, estado } = montar(); // sem nota nem compra
+  assert.equal(E.embalagemParaItem(item(), estado).estado, 'a_confirmar');
+  assert.equal(Object.getOwnPropertyDescriptor(item(), 'embalagemAConfirmar'), undefined, 'sem marca escondida no item');
   for (const titulo of [R35, R899]) {
-    const m = motivo(item(), titulo);
+    const m = motivo(item(), titulo, estado);
     assert.ok(m, 'não pode confirmar sem saber o pacote: ' + titulo);
     assert.equal(m.tipo, 'medida_cadastro_indefinida');
   }
 });
 
 test('embalagem: com a última nota (80 un) só o pacote de 80 vale; o de 400 deixa de ser confundido', () => {
-  const { item } = montar({ mercadoProd: { compras: [nota('2026-11-01', 'Toalha umedecida', 120, 'un'), nota('2026-12-02', 'Toalha umedecida', 80, 'un')] } });
+  const { item, estado } = montar({ mercadoProd: { compras: [nota('2026-11-01', 'Toalha umedecida', 120, 'un'), nota('2026-12-02', 'Toalha umedecida', 80, 'un')] } });
   assert.equal(item().qtdPacote, 80);
   assert.equal(item().unPacote, 'un');
   assert.equal(item().embalagemFonte, 'nota');
-  assert.equal(item().embalagemAConfirmar, undefined);
-  assert.equal(motivo(item(), R899), null, 'o pacote de 80 un é o mesmo');
-  assert.ok(motivo(item(), R35), 'o kit de 400 un não é');
+  assert.equal(E.embalagemParaItem(item(), estado).estado, 'preenchida');
+  assert.equal(motivo(item(), R899, estado), null, 'o pacote de 80 un é o mesmo');
+  assert.ok(motivo(item(), R35, estado), 'o kit de 400 un não é');
 });
 
 test('embalagem: ordem das fontes e nada de palpite', () => {

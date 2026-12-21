@@ -55,8 +55,8 @@ function compativel(referencia, oferta) {
   if (vr && vo && vr !== vo && vr !== 'bivolt' && vo !== 'bivolt') motivos.push('Voltagem diferente.');
   if (referencia.base && oferta.base && referencia.base !== oferta.base) motivos.push('Unidade de medida diferente.');
   else if (referencia.quantidade && oferta.quantidade) {
-    const r = oferta.quantidade / referencia.quantidade;
-    if (r < 0.5 || r > 2) motivos.push('Tamanho fora da faixa de metade a dobro.');
+    // critério único de tamanho (compatibilidade.js), o mesmo da Casa
+    if (!require('./compatibilidade').tamanhoDentro(oferta.quantidade, referencia.quantidade)) motivos.push('Tamanho diferente do pedido.');
   }
   if (referencia.marca && oferta.marca && referencia.marca.toLowerCase() !== oferta.marca.toLowerCase()) motivos.push('Marca diferente.');
   if (referencia.gtin && oferta.gtin && referencia.gtin !== oferta.gtin) motivos.push('Código de barras diferente.');

@@ -1960,11 +1960,21 @@ function mesmaIdentidadeAnuncios(a, b) {
 function comparacaoOnlineDaOferta(o, p) {
   if (!p || p.preco == null || p.precoUsavel === false || ['incompativel', 'legado', 'conflito'].includes(p.estadoCotacao)) return null;
   if (p.identidadeConfirmada === false || (Array.isArray(p.conflitos) && p.conflitos.length)) return null;
-  if (!mesmaIdentidadeAnuncios(o.produto, p.titulo || p.produto || '')) return { mesmaMedida: false, tipo: 'conferir' };
+  // O estado vem do servidor (contrato único): a oferta local e a cotação online são comparadas pelo que cada uma
+  // é em relação ao MESMO item. Sem esses campos (payload antigo) vale a leitura por palavras do título.
+  const detalhe = (o.itensDetalhe || []).find((x) => x.nome === p.nome);
+  const doServidor = !!(detalhe && detalhe.estado && p.contrato);
+  const serve = (e) => e === 'exato' || e === 'mesma_base';
+  if (doServidor ? !(serve(detalhe.estado) && serve(p.contrato)) : !mesmaIdentidadeAnuncios(o.produto, p.titulo || p.produto || '')) return { mesmaMedida: false, tipo: 'conferir' };
   if (p.estadoCotacao === 'anterior') return { mesmaMedida: false, tipo: 'anterior' };
   const local = baseDaMedida(o.unitario, o.un);
   const online = baseDaMedida(p.unitario?.valor, p.unitario?.rotulo || p.unitario?.base);
   if (!local || !online || local !== online) return { mesmaMedida: false, tipo: 'conferir' };
+  if (doServidor) {
+    if (detalhe.estado === 'exato' && p.contrato === 'exato') return { mesmaMedida: true, tipo: 'mesma_embalagem', base: local };
+    return { mesmaMedida: false, mesmaBase: true, tipo: 'mesma_base_embalagem_diferente', base: local,
+      comparavel: o.unitario && p.unitario ? { local: o.unitario, online: p.unitario.valor, rotulo: p.unitario.rotulo || local } : null };
+  }
   const lm = o.medida || {}, pm = p.medida || {};
   const qtdIgual = lm.base && pm.base && lm.base === pm.base && Math.abs(Number(lm.qtd) - Number(pm.qtd)) <= Math.max(Number(lm.qtd), Number(pm.qtd)) * 0.15;
   const embalagemIgual = (Number(lm.pacote) || 1) === (Number(pm.pacote) || 1) && !!lm.kit === !!pm.kit;
@@ -2068,7 +2078,7 @@ function cartaoPrecoDaLista(i) {
     outras.length ? el('p', { class: 'suave' }, quantidade(outras.length, 'outra loja com leitura', 'outras lojas com leitura') + ' — compare abaixo por preço, medida, frete e data') : null);
   const relacao = (a) => {
     if (i.estadoCotacao !== 'compativel' || i.kit || a.kit || a.estadoAlternativa !== 'ok' || !a.em || !i.quando || !i.unitario || !a.unitario) return 'Sem comparação confirmada';
-    if (Math.abs(a.em - i.quando) > 24 * 3600000 || !mesmaIdentidadeAnuncios(i.titulo, a.produto)) return 'Variante, origem ou data a conferir';
+    if (Math.abs(a.em - i.quando) > 24 * 3600000 || !(a.contrato ? (a.contrato === 'exato' || a.contrato === 'mesma_base') : mesmaIdentidadeAnuncios(i.titulo, a.produto))) return 'Variante, origem ou data a conferir';
     const base = baseDaMedida(i.unitario.valor, i.unitario.rotulo);
     if (base && base === baseDaMedida(a.unitario.valor, a.unitario.rotulo)) {
       const dif = a.unitario.valor - i.unitario.valor;

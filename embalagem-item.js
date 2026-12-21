@@ -57,17 +57,23 @@ function embalagemDoItem(item, { compras = [], pedidos = [], respostas = {} } = 
   return { estado: 'a_confirmar' };
 }
 
-/** Itens da lista com a embalagem preenchida (ou marcada a confirmar) a partir do que o estado já guarda. */
+/** Fontes da embalagem guardadas no estado: notas, pedidos e respostas do dono. */
+const fontesDe = (estado) => ({ compras: estado && estado.mercadoProd && estado.mercadoProd.compras, pedidos: estado && estado.compras && estado.compras.pedidos,
+  respostas: ((estado && estado.embalagensItens) || {}).respostas });
+/** Embalagem de um item (objeto da lista) a partir do estado; null para texto solto (sem cadastro, nada a confirmar). */
+function embalagemParaItem(item, estado) {
+  if (!item || typeof item !== 'object' || !item.nome) return null;
+  return embalagemDoItem(item, fontesDe(estado || {}));
+}
+/** Itens da lista com a embalagem preenchida a partir do que o estado já guarda (dono, nota ou compra). */
 function completarLista(lista, estado) {
-  const fontes = { compras: estado.mercadoProd && estado.mercadoProd.compras, pedidos: estado.compras && estado.compras.pedidos, respostas: (estado.embalagensItens || {}).respostas };
   for (const it of lista) {
-    const e = embalagemDoItem(it, fontes);
-    if (e.estado === 'preenchida') {
-      if (e.fonte !== 'cadastro' && e.fonte !== 'nome') { it.qtdPacote = e.qtd; it.unPacote = e.un; it.embalagemFonte = e.fonte; }
-    } else Object.defineProperty(it, 'embalagemAConfirmar', { value: true, enumerable: false, configurable: true, writable: true }); // fora da cópia/igualdade da lista; os consumidores leem direto do item
+    const e = embalagemParaItem(it, estado);
+    if (e && e.estado === 'preenchida' && e.fonte !== 'cadastro' && e.fonte !== 'nome') { it.qtdPacote = e.qtd; it.unPacote = e.un; it.embalagemFonte = e.fonte; }
   }
   return lista;
 }
+const aConfirmar = (it, estado) => (embalagemParaItem(it, estado) || {}).estado === 'a_confirmar';
 
 /** Tamanhos que o dono pode escolher: os já vistos nos títulos lidos para o item (não é palpite, é escolha dele). */
 function opcoesDeEmbalagem(nome, estado) {
@@ -103,8 +109,8 @@ function responderEmbalagem(estado, nome, qtd, un, agora = Date.now()) {
 async function perguntarPendentes({ estado, lista, perguntar, salvarEstado = () => {}, agora = Date.now }) {
   const G = guarda(estado), t = agora();
   if (Object.values(G.perguntas).some((p) => t - p.em < 24 * 3600000 && !p.adiada)) return null; // espera a resposta anterior
-  for (const it of completarLista(lista.map((x) => ({ ...x })), estado)) {
-    if (!it.embalagemAConfirmar) continue;
+  for (const it of lista) {
+    if (!aConfirmar(it, estado)) continue;
     const k = chaveProduto(it.nome), antes = G.perguntas[k];
     if (antes && t - antes.em < 24 * 3600000) continue;
     const q = perguntaDeEmbalagem(it.nome, estado);
@@ -131,8 +137,8 @@ function tocarEmbalagem(estado, opcao, agora = Date.now()) {
 
 /** Itens a confirmar com as opções de botão, para o painel. */
 function pendenciasDoPainel(lista, estado) {
-  return completarLista(lista.map((x) => ({ ...x })), estado).filter((i) => i.embalagemAConfirmar)
+  return lista.filter((i) => aConfirmar(i, estado))
     .map((i) => ({ nome: i.nome, opcoes: opcoesDeEmbalagem(i.nome, estado).map((m) => ({ qtd: m.qtd, un: m.un, rotulo: rotuloMedida(m) })) }));
 }
 
-module.exports = { embalagemDoItem, completarLista, opcoesDeEmbalagem, perguntaDeEmbalagem, responderEmbalagem, perguntarPendentes, tocarEmbalagem, pendenciasDoPainel, medidaDeTexto, rotuloMedida, SEM_SABER };
+module.exports = { embalagemDoItem, embalagemParaItem, fontesDe, aConfirmar, completarLista, opcoesDeEmbalagem, perguntaDeEmbalagem, responderEmbalagem, perguntarPendentes, tocarEmbalagem, pendenciasDoPainel, medidaDeTexto, rotuloMedida, SEM_SABER };
