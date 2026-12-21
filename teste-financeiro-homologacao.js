@@ -755,3 +755,40 @@ test('FIN11: o total da fatura calculado pela Ponte não é atribuído ao banco 
   assert.match(src, /origem === 'explicito' \? 'o total da fatura é o do banco' : 'o total da fatura foi calculado pela Ponte/);
   assert.ok(FA);
 });
+
+test('L02: totais do payload, sinal e recorte chegam a Hoje, Dinheiro e cabeçalho', t => {
+  const { carregarApp, texto } = require('./painel-dom-fixture');
+  const { contas, agora } = cenarioFontes();
+  t.mock.timers.enable({ apis: ['Date'], now: agora });
+  const app = carregarApp('#hoje'), c = contas.doPainel(new Date(agora));
+  c.totais.contasProximos30.valor = 230.50;
+  const d = { dia: { contas: c, livre: { conta: -42.30, margemAposCompromissos: -95.55 } } };
+  const hoje = texto(app.ctx.indicadoresHoje(d));
+  assert.match(hoje, /Disponível agora.*-.*42,30/s);
+  assert.match(hoje, /230,50/);
+  assert.doesNotMatch(hoje, /300,00|95,55/);
+  assert.match(texto(app.ctx.blocoContas(d)), /Total listado em aberto.*?230,50/s);
+  assert.match(texto(app.ctx.blocoSaldoAgora(d)), /Falta em conta.*95,55/s);
+  app.ctx.document.querySelector = () => app.ctx.document.createElement('a');
+  app.ctx.document.getElementById('atualizar').lastChild = app.ctx.document.createTextNode('');
+  app.definir('D = {}; ultimaLeitura = new Date(); atualizarCabecalho()');
+  const topo = app.ctx.document.getElementById('leitura-painel').textContent;
+  assert.match(topo, /Tela atualizada/);
+  assert.doesNotMatch(topo, /Última leitura completa/);
+  const grafico = texto(app.ctx.blocoGastosPorCategoria({ gastos: { totalLiquido: 41.75, categorias: [{ cat: 'mercado', valor: 31.50 }, { cat: 'outros', valor: 10.25 }] } }));
+  assert.match(grafico, /segue o filtro.*41,75.*31,50.*10,25/s);
+});
+
+test('L02: painel e assistente distinguem a origem do total da fatura', t => {
+  const { carregarApp, texto } = require('./painel-dom-fixture');
+  const { contas, estado, agora } = cenarioFontes();
+  t.mock.timers.enable({ apis: ['Date'], now: agora });
+  for (const origem of ['calculado', 'explicito']) {
+    estado.banco.cartoes.lista[0].conferencia.origem = origem;
+    estado.banco.cartoes.lista[0].compras[0].data = "2026-12-17";
+    const f = require('./financeiro-assistente').situacaoFinanceira({ contas, agora }).faturas.find(x => x.estado === 'aberta');
+    assert.match(f.conferencia.nota, origem === 'explicito' ? /do banco/ : /calculado pela Ponte/);
+    const painel = texto(carregarApp().ctx.blocoCartoes(contas.doPainel(new Date(agora)).cartoes));
+    assert.match(painel, origem === 'explicito' ? /total informado pelo banco/ : /total calculado pela Ponte/);
+  }
+});

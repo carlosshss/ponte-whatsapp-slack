@@ -177,3 +177,16 @@ test('exibição: oferta local leva o cálculo do servidor e o painel mostra', (
   assert.match(app, /'Cálculo: ' \+ o\.calculoTexto/);
   assert.match(app, /'Para a necessidade: ' \+ i\.calculoTexto/);
 });
+
+test('L02: cartão do app, oferta e lista mostram o resumo e o cálculo recebidos', t => {
+  const now = Date.parse('2026-12-21T12:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const { carregarApp, texto, comClasse } = require('./painel-dom-fixture');
+  const app = carregarApp().ctx;
+  const encartes = 'Encartes: 4 lidos, 12 páginas';
+  const quadro = app.quadroAppsLojas({ apps: [{ nome: 'Loja', mercado: true, encartes }] });
+  assert.equal(texto(comClasse(quadro, 'casa-app-encartes')), encartes);
+  const oferta = { nome: 'Arroz', produto: 'Arroz 1 kg', loja: 'Fort', quando: now, preco: 10, origem: 'app', calculoTexto: '2 pacotes por R$ 20,00', calculo: { condicional: true } };
+  assert.match(texto(app.ofertasDaCasa({ ofertas: [oferta] })), /Cálculo: 2 pacotes por R\$ 20,00/);
+  assert.match(texto(app.cartaoPrecoDaLista(oferta)), /Para a necessidade: 2 pacotes por R\$ 20,00/);
+});
