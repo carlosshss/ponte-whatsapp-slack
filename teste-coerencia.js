@@ -82,7 +82,7 @@ test('fatura diferente da soma dos lançamentos é divergência', async (t) => {
 
 test('lançamento duplicado é detectado nos gastos e no extrato', async (t) => {
   const estado = fixture();
-  estado.extras.gastos.push({ id: 4, dia: '2026-12-13', valor: 100, cat: 'mercado', estab: 'Mercado fictício', pluggyId: 'tr-1' }); // mesmo pluggyId do gasto 1
+  estado.extras.gastos.push({ id: 4, dia: '2026-12-10', valor: 100, cat: 'mercado', estab: 'Mercado fictício', pluggyId: 'tr-1' }); // a mesma compra do gasto 1 (mesmo pluggyId, valor, dia e descrição) lançada de novo
   estado.extras.gastos.push({ id: 2, dia: '2026-12-14', valor: 7, cat: 'mercado', estab: 'Padaria fictícia' }); // mesmo id do gasto 2, sem pluggyId
   const { c, enviados } = montar(t, { estado, extrato: async () => [{ id: 'e1', amount: -10 }, { id: 'e1', amount: -10 }, { id: 'e2', amount: -20 }] });
   const r = await c.executar();
@@ -127,4 +127,29 @@ test('sem leitura do extrato ou do banco: não conta como conferido', async (t) 
   assert.equal(r.ok, true);
   assert.ok(r.naoConferidos.some((x) => /extrato/.test(x)));
   assert.ok(r.naoConferidos.some((x) => /saldo livre/.test(x)));
+});
+
+test('itens de uma mesma nota (mesmo pluggyId, valores ou descrições diferentes) não são duplicados', async (t) => {
+  const estado = fixture();
+  estado.extras.gastos.push(
+    { id: 10, dia: '2026-12-15', valor: 12.5, cat: 'mercado', estab: 'Mercado fictício', desc: 'Arroz', pluggyId: 'nota-1' },
+    { id: 11, dia: '2026-12-15', valor: 8, cat: 'mercado', estab: 'Mercado fictício', desc: 'Feijão', pluggyId: 'nota-1' },
+    { id: 12, dia: '2026-12-15', valor: 8, cat: 'mercado', estab: 'Mercado fictício', desc: 'Leite', pluggyId: 'nota-1' }, // mesmo valor, outra descrição
+    { id: 13, dia: '2026-12-15', valor: 9, cat: 'mercado', estab: 'Mercado fictício', desc: 'Leite', pluggyId: 'nota-1' }); // mesma descrição, outro valor
+  const { c, enviados } = montar(t, { estado });
+  const r = await c.executar();
+  assert.deepEqual(r.divergencias.filter((d) => /duplicado/.test(d.numero)), []);
+  assert.deepEqual(enviados, []);
+});
+
+test('a mesma compra lançada duas vezes (mesmo pluggyId, valor, dia e descrição) alarma', async (t) => {
+  const estado = fixture();
+  estado.extras.gastos.push(
+    { id: 20, dia: '2026-12-15', valor: 8, cat: 'mercado', estab: 'Mercado fictício', desc: 'Leite', pluggyId: 'nota-2' },
+    { id: 21, dia: '2026-12-15', valor: 8, cat: 'mercado', estab: 'Mercado fictício', desc: 'Leite', pluggyId: 'nota-2' });
+  const { c, enviados } = montar(t, { estado });
+  const r = await c.executar();
+  const dup = r.divergencias.filter((d) => /duplicado/.test(d.numero));
+  assert.deepEqual(dup.map((d) => [d.valores.chave, d.valores.quantidade]), [['pluggyId nota-2', 2]]);
+  assert.equal(enviados.length, 1);
 });

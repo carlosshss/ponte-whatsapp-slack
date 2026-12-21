@@ -7,7 +7,7 @@
  *      saldo livre (saldo-livre.calcularSaldo), contas dos 30 dias (contas.contasDaJanela / aPagar) e os totais do commit J;
  *   2. totais iguais à soma das partes: orçamento (por fonte, por categoria, a classificar e o total bruto dos gastos), fatura = soma
  *      dos lançamentos (cartoes.js) e compromissos = soma dos itens;
- *   3. lançamentos duplicados (mesmo pluggyId ou id) nos gastos e no extrato.
+ *   3. lançamentos duplicados nos gastos (mesmo id, ou mesmo pluggyId com o mesmo valor, dia e descrição: itens de uma nota dividem o pluggyId) e no extrato (mesmo id).
  * Só avisa no WhatsApp quando há divergência: uma mensagem por dia, com número, onde e valores. Tudo ok não avisa.
  * Sem dado para conferir um número: ele vai em naoConferidos, nunca conta como "conferido".
  * Roda como rotina do agendador (ponte.js), uma vez por dia, de manhã, pelo dia de São Paulo.
@@ -23,6 +23,13 @@ const valorOk = (v) => v !== null && v !== undefined && v !== '' && Number.isFin
 const somaCent = (lista, f = (x) => x.valor) => (lista.every((x) => valorOk(f(x))) ? lista.reduce((s, x) => s + cent(f(x)), 0) : null);
 /** "R$ 1.234,56" -> centavos; qualquer outra coisa ("não disponível") -> null. */
 const centavosDoTexto = (t) => { const m = /^R\$\s*(-?[\d.]+,\d{2})$/.exec(String(t || '').trim()); return m ? cent(Number(m[1].replace(/\./g, '').replace(',', '.'))) : null; };
+
+const SEP = '\u0001';
+/** Chaves de duplicidade de um gasto: o id; e o pluggyId junto com valor, dia e descrição (uma nota com vários itens reparte o mesmo pluggyId: banco.js:55). */
+const chavesDoGasto = (g) => [
+  g.id != null ? 'id ' + g.id : null,
+  g.pluggyId ? ['pluggyId ' + g.pluggyId, cent(g.valor), String(g.dia || ''), String(g.estab || '').trim().toLowerCase(), String(g.desc || g.descricao || '').trim().toLowerCase()].join(SEP) : null,
+].filter(Boolean);
 
 function criarCoerencia({ estado, salvarEstado = () => {}, agora = Date.now, enviar = async () => null, contas, orcamento = require('./orcamento'), extrato = async () => null, log = () => {} }) {
   const divergencias = [], naoConferidos = [];
@@ -40,8 +47,8 @@ function criarCoerencia({ estado, salvarEstado = () => {}, agora = Date.now, env
 
   function duplicados(numero, onde, lista, chaveDe) {
     const por = new Map();
-    for (const x of lista) for (const k of chaveDe(x)) por.set(k, [...(por.get(k) || []), x]); // cada identificador vale sozinho: mesmo pluggyId OU mesmo id
-    for (const [chave, itens] of por) if (itens.length > 1) divergencias.push({ numero, onde, valores: { chave, quantidade: itens.length, valoresDosLancamentos: itens.map((x) => Number(x.valor ?? x.amount ?? null)) } });
+    for (const x of lista) for (const k of chaveDe(x)) por.set(k, [...(por.get(k) || []), x]); // cada chave vale sozinha: o mesmo id OU o mesmo pluggyId com o mesmo valor, dia e descrição
+    for (const [composta, itens] of por) if (itens.length > 1) divergencias.push({ numero, onde, valores: { chave: composta.split(SEP)[0], quantidade: itens.length, valoresDosLancamentos: itens.map((x) => Number(x.valor ?? x.amount ?? null)) } });
   }
 
   function saldoLivre(hoje, p, v) {
@@ -122,7 +129,7 @@ function criarCoerencia({ estado, salvarEstado = () => {}, agora = Date.now, env
       etapa('faturas', () => faturas(p));
     }
     etapa('orçamento', () => orcamentoDoMes(dia.slice(0, 7), t));
-    etapa('gastos duplicados', () => duplicados('lançamento duplicado nos gastos', 'extras.gastos', ((estado.extras || {}).gastos || []).filter((g) => g && typeof g === 'object'), (g) => [g.pluggyId ? 'pluggyId ' + g.pluggyId : null, g.id != null ? 'id ' + g.id : null].filter(Boolean)));
+    etapa('gastos duplicados', () => duplicados('lançamento duplicado nos gastos', 'extras.gastos', ((estado.extras || {}).gastos || []).filter((g) => g && typeof g === 'object'), chavesDoGasto));
     let trs = null;
     try { trs = await extrato(); } catch (e) { log(`! coerência: extrato: ${e.message}`); }
     if (Array.isArray(trs)) duplicados('lançamento duplicado no extrato', 'extrato do banco', trs.filter((x) => x && typeof x === 'object'), (x) => (x.id != null ? ['id ' + x.id] : []));
