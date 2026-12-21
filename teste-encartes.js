@@ -232,6 +232,8 @@ test('Fort vira o folheto na vertical (no aparelho o visualizador é um pager ve
 
 // ---- Não reler páginas já lidas (etapa 3) ----
 const DIA_MS = 86400000;
+/** O que o jobMercado faz depois de ler as imagens: marca como lidas as páginas da leitura. */
+const marcar = (r, { paginasLidas, agora }) => criarAppsCelular({ paginasLidas, agora }).marcarLidas('fort', Object.values(r.digests));
 test('2ª leitura na mesma semana: páginas já lidas não viram captura, mas contam para navegar e para o resumo', comPasta(async (tmp) => {
   const memoria = {};
   let agora = Date.UTC(2026, 11, 21, 12);
@@ -239,6 +241,8 @@ test('2ª leitura na mesma semana: páginas já lidas não viram captura, mas co
   const a = await lerFort(fort([{ paginas: 4, indicador: true }, { paginas: 3, indicador: false }]), tmp, opcoes);
   assert.equal(a.capturas.length, 7);
   assert.deepEqual([a.encartes.paginas, a.encartes.puladas || 0], [7, 0]);
+  assert.equal(memoria.fort, undefined, 'ler a página não basta: só marcarLidas grava');
+  marcar(a, opcoes);
   assert.equal(Object.keys(memoria.fort).length, 7, 'um digest por página lida');
   agora += 2 * DIA_MS;
   const c = fort([{ paginas: 4, indicador: true }, { paginas: 3, indicador: false }]);
@@ -253,24 +257,27 @@ test('digest lido há 8 dias é lido de novo (a janela é de 7 dias)', comPasta(
   const memoria = {};
   let agora = Date.UTC(2026, 11, 21, 12);
   const opcoes = { paginasLidas: memoria, agora: () => agora };
-  await lerFort(fort([{ paginas: 3, indicador: true }]), tmp, opcoes);
+  marcar(await lerFort(fort([{ paginas: 3, indicador: true }]), tmp, opcoes), opcoes);
   agora += 8 * DIA_MS;
   const r = await lerFort(fort([{ paginas: 3, indicador: true }]), tmp, opcoes);
   assert.equal(r.capturas.length, 3);
   assert.equal(r.encartes.puladas || 0, 0);
+  marcar(r, opcoes);
   assert.ok(Object.values(memoria.fort).every((t) => t === agora), 'releu: a data volta a ser a de agora');
 }));
 
 test('poda do estado: digests com mais de 7 dias saem e há um teto por loja', comPasta(async (tmp) => {
   const agora = Date.UTC(2026, 11, 21, 12);
   const memoria = { fort: { velho: agora - 8 * DIA_MS, limite: agora - 7 * DIA_MS + 1000 }, outra: { x: agora - 30 * DIA_MS } };
-  await lerFort(fort([{ paginas: 2, indicador: true }]), tmp, { paginasLidas: memoria, agora: () => agora });
+  const op1 = { paginasLidas: memoria, agora: () => agora };
+  marcar(await lerFort(fort([{ paginas: 2, indicador: true }]), tmp, op1), op1);
   assert.ok(!('velho' in memoria.fort), 'passou de 7 dias: descartado');
   assert.ok('limite' in memoria.fort, 'ainda dentro da janela: fica');
   assert.equal(Object.keys(memoria.fort).length, 3, '2 páginas novas + 1 antiga dentro da janela');
   assert.ok('x' in memoria.outra, 'só poda a loja lida');
   const cheia = { fort: Object.fromEntries(Array.from({ length: 400 }, (_, i) => ['d' + i, agora - 1000 - i])) };
-  await lerFort(fort([{ paginas: 2, indicador: true }]), tmp, { paginasLidas: cheia, agora: () => agora });
+  const op2 = { paginasLidas: cheia, agora: () => agora };
+  marcar(await lerFort(fort([{ paginas: 2, indicador: true }]), tmp, op2), op2);
   assert.equal(Object.keys(cheia.fort).length, 300, 'teto de 300 por loja');
   assert.ok('d0' in cheia.fort && !('d399' in cheia.fort), 'ficam os mais recentes');
 }));
@@ -319,3 +326,30 @@ test('o painel mostra a linha dos encartes no cartão do app', () => {
   const trecho = fonte.slice(fonte.indexOf('function quadroAppsLojas'), fonte.indexOf('function formularioHorariosApps'));
   assert.match(trecho, /app\.encartes \? el\('p', \{ class: 'suave casa-app-encartes' \}, app\.encartes\)/);
 });
+
+// ---- Só vira "lida" depois que a leitura da imagem deu certo ----
+async function lerComImagens(memoria, falhaEm, tmp, agora) {
+  const celularFort = fort([{ paginas: 3, indicador: true }]);
+  const apps = criarAppsCelular({ rodar: celularFort.rodar, esperar: semEspera, pastaCapturas: tmp, capturarPng: celularFort.capturarPng, paginasLidas: memoria, agora: () => agora });
+  const lidas = [];
+  const casa = criarAppsCasa({ estado: {}, apps, ofertas: { registrarDoApp() {} }, listar: () => [], agora: () => agora,
+    lerImagem: async (arq) => { lidas.push(arq); if (lidas.length === falhaEm) throw new Error('visão fora do ar'); return [{ produto: 'Café Um 500g', preco: 10 }]; } });
+  const r = await casa.atualizar('fort').fim;
+  return { lidas, r };
+}
+test('página cuja leitura da imagem falhou não é marcada e é capturada de novo na leitura seguinte', comPasta(async (tmp) => {
+  const memoria = {}, agora = Date.UTC(2026, 11, 21, 12);
+  const a = await lerComImagens(memoria, 2, tmp, agora);
+  assert.equal(a.lidas.length, 3, 'as 3 páginas foram capturadas e enviadas à leitura');
+  assert.equal(Object.keys(memoria.fort).length, 2, 'só as 2 que deram certo foram marcadas');
+  const b = await lerComImagens(memoria, 0, tmp, agora + DIA_MS);
+  assert.equal(b.lidas.length, 1, 'só a que falhou volta para a leitura');
+  assert.equal(Object.keys(memoria.fort).length, 3);
+}));
+test('leitura bem-sucedida: as páginas são puladas na leitura seguinte', comPasta(async (tmp) => {
+  const memoria = {}, agora = Date.UTC(2026, 11, 21, 12);
+  const a = await lerComImagens(memoria, 0, tmp, agora);
+  assert.equal(a.lidas.length, 3);
+  const b = await lerComImagens(memoria, 0, tmp, agora + DIA_MS);
+  assert.equal(b.lidas.length, 0, 'nada vai para a leitura de novo');
+}));

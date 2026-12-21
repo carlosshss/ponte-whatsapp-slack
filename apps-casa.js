@@ -644,10 +644,12 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
       const r = await apps.lerMercado(loja);
       const produtos = [...(r.produtos || [])];
       // Jornal/encarte lidos por imagem (print da tela): viram ofertas no mesmo histórico do app.
+      const lidas = []; // digests das páginas cuja leitura deu certo: só essas deixam de ser relidas
       for (const arq of r.capturas || []) {
         if (typeof lerImagem !== 'function') break;
         try {
           const itens = await lerImagem(arq, loja);
+          if (r.digests?.[arq]) lidas.push(r.digests[arq]);
           for (const it of itens || []) {
             const nome = String(it.produto || it.nome || '').trim().slice(0, 160), preco = Number(it.preco);
             if (nome.length < 3 || !(preco > 0)) continue;
@@ -656,6 +658,7 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
         } catch (e) { log(`! apps: jornal ${loja}: ${e.message}`); }
         finally { try { fs.unlinkSync(arq); } catch { /* sem print para limpar */ } }
       }
+      if (lidas.length && typeof apps.marcarLidas === 'function') apps.marcarLidas(loja, lidas);
       const r2 = { ...r, produtos };
       anotarApp(loja, r2, null, 'mercado');
       if (produtos.length) ofertas.registrarDoApp(loja, produtos);
