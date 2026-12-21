@@ -2019,6 +2019,7 @@ async function iniciarSlack() {
       if (barbeiro) { const rb = await barbeiro.tocar(opcao, perguntarNoGrupo); if (rb) return rb; } // enquete do corte feita no grupo
       if (acompanhamento) { const r = await acompanhamento.comando(opcao); if (r) return r; }
       const re = require('./embalagem-item').tocarEmbalagem(estado, opcao); if (re) { salvarEstado(); return re; }
+      const rc = require('./orcamento').tocarClassificar(estado, opcao); if (rc) { salvarEstado(); return rc; }
       const rp = perguntaPublicacao.tocar(opcao); if (rp) return rp;
       return melhorias ? melhorias.tocar(opcao) : null;
     },
@@ -2157,6 +2158,7 @@ async function iniciarSlack() {
       if (u.normalizarOpcao(opcao) === 'reiniciar agora' && agente) { await agente.reiniciarPeloDono(); return null; }
       if (acompanhamento) { const ra = await acompanhamento.comando(opcao); if (ra) return ra; }
       const re = require('./embalagem-item').tocarEmbalagem(estado, opcao); if (re) { salvarEstado(); return re; }
+      const rc = require('./orcamento').tocarClassificar(estado, opcao); if (rc) { salvarEstado(); return rc; }
       const rp = perguntaPublicacao.tocar(opcao); if (rp) return rp === true ? null : rp;
       const rm = melhorias ? await melhorias.tocar(opcao) : null;
       if (rm) return rm === true ? null : rm;

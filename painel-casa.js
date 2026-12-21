@@ -587,6 +587,18 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         if (res.ok) salvarEstado(true);
         return r(res.ok ? 'Orçamento de ' + res.categoria + ' para ' + mes + ': ' + Number(c.valor).toFixed(2).replace('.', ',') + ' reais.' : '');
       }
+      case 'orcamentoClassificar': {
+        // Um toque em "É da casa" / "Não é" (ou casa:null para desfazer): vale para o estabelecimento todo.
+        const O = require('./orcamento');
+        if (!(c.casa === true || c.casa === false || c.casa === null)) return { ok: false, texto: 'Escolha "É da casa" ou "Não é".' };
+        const gasto = Number.isFinite(id) ? (estado.extras?.gastos || []).find((x) => x && x.id === id) : null;
+        const chave = O.chaveEstab(gasto ? (gasto.estab || gasto.desc) : String(c.chave || '').slice(0, 120));
+        if (!chave) return { ok: false, texto: 'Não achei esse estabelecimento. Atualize a página.' };
+        const res = O.classificarEstab(estado.extras || (estado.extras = {}), chave, c.casa);
+        if (!res.ok) return { ok: false, texto: 'Não consegui guardar a resposta. Atualize a página.' };
+        salvarEstado(true);
+        return { ok: true, texto: c.casa === null ? 'Resposta desfeita: ' + chave + ' volta a classificar.' : (c.casa ? 'Anotado: ' + chave + ' é da casa.' : 'Anotado: ' + chave + ' não é da casa.') + ' Vale para os próximos lançamentos iguais.' };
+      }
       case 'recorrenciaPausar': {
         const R = require('./recorrencias');
         const k = Object.keys(estado.extras?.estoque || {}).find((x) => chaveProduto(x) === chaveProduto(nome));
