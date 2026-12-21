@@ -147,9 +147,7 @@ function abaCasa(d, parte, id, apelido) {
   const casa = x.contasCasa || null;
   // Três abas (combinado com o dono): Lista e estoque, Ofertas e preços, Compras e entregas.
   // Links antigos continuam abrindo: resumo vira a lista; faturas, bem-estar e assistente moram em outra aba.
-  // f08 (etapa 2): as partes novas (falta, onde-comprar, compras) ainda desenham a tela antiga que recebeu o hash; a etapa 3 troca por telas novas.
-  const base = apelido || { falta: 'lista', 'onde-comprar': 'ofertas' }[parte] || parte;
-  const pagina = !base || base === 'resumo' ? 'lista' : base === 'gestao' ? 'orcamento' : base;
+  const pagina = !parte || parte === 'resumo' ? 'lista' : parte === 'gestao' ? 'orcamento' : parte;
   // resumo, bem-estar e faturas são telas próprias: nenhuma das três abas é a dona delas
   // (antes eram desenhadas como "estoque", com navegação apontando para o lugar errado).
   const grupo = ['ofertas', 'precos'].includes(pagina) ? 'ofertas'
@@ -170,6 +168,19 @@ function abaCasa(d, parte, id, apelido) {
   cab.setAttribute('aria-description', DESCRICAO_CASA);
   const o = [cab, nav,
     x.lidoEm ? el('p', { class: 'suave', role: 'status' }, 'Dados da casa lidos ' + quandoLeitura(x.lidoEm) + '.') : null];
+  // f08: a Casa tem 3 telas (O que falta, Onde comprar, Compras). As partes antigas abaixo seguem aceitas por quem chama abaCasa direto;
+  // no painel, destinoAtual() já traduz cada hash antigo para uma das 3 telas (o nome antigo chega em `apelido`).
+  if (['falta', 'onde-comprar', 'compras'].includes(parte) || ((parte === 'carrinho' || parte === 'encomendas') && id)) {
+    const tres = subsecoes('casa', ['carrinho', 'encomendas'].includes(parte) ? 'compras' : parte,
+      [['falta', 'O que falta', cc ? cc.emFalta.total : 0], ['onde-comprar', 'Onde comprar', cc ? cc.ofertas.comConfirmada : 0], ['compras', 'Compras']]);
+    tres.classList.add('casa-nav'); tres.setAttribute('aria-label', 'Telas da Casa');
+    const cabecalhoTres = [cab, tres, o[2]];
+    if (parte === 'compras' || id) return [...cabecalhoTres, telaCompras(d, { parte, id, apelido })];
+    if (!d.dia) return [...cabecalhoTres, vazio('Os dados domésticos não estão disponíveis nesta leitura. Não interprete isso como estoque vazio ou ausência de contas.'),
+      el('div', { class: 'botoes' }, el('button', { type: 'button', class: 'bt on', onclick: () => carregar() }, 'Tentar novamente'))];
+    const dadosTela = { estoque, precos, local, cc, apelido };
+    return [...cabecalhoTres, parte === 'falta' ? telaFalta(d, dadosTela) : telaOndeComprar(d, dadosTela)];
+  }
   if (grupo === 'fora') {
     const para = { faturas: ['dinheiro/contas', 'As contas da casa ficam em Dinheiro › Contas.'], 'bem-estar': ['hoje/bem-estar', 'Água e refeições ficam em Hoje › Bem-estar.'], assistente: ['robo/assistente', 'O assistente do WhatsApp fica em Robô › Assistente.'] }[pagina];
     return [...o, secao(pagina, NOMES_SECOES[pagina] || pagina, el('p', {}, para[1]), el('div', { class: 'botoes' }, atalho(para[0], 'Abrir', 'bt')))];
@@ -413,7 +424,8 @@ function comparacaoOnlineDaOferta(o, p) {
   return { mesmaMedida: false, mesmaBase: true, tipo: 'mesma_base_embalagem_diferente', base: local,
     comparavel: o.unitario && p.unitario ? { local: o.unitario, online: p.unitario.valor, rotulo: p.unitario.rotulo || local } : null };
 }
-function ofertasDaCasa(local, avisos, listaPrecos = [], apps = null, contagens = null) {
+/** `modo` 'onde' (f08, tela Onde comprar): oferta compacta com detalhes expansíveis e a lista completa atrás do botão "Ver todas as ofertas". */
+function ofertasDaCasa(local, avisos, listaPrecos = [], apps = null, contagens = null, modo = '', apelido = '') {
   const { ofertas = [], fontes = [] } = local;
   const data = (ms) => new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' }).format(ms);
   // Contagem por ITEM em falta (contagens.ofertas, do backend): confirmada e candidata são exclusivas; o selo da aba usa o mesmo número.
@@ -480,12 +492,41 @@ function ofertasDaCasa(local, avisos, listaPrecos = [], apps = null, contagens =
     no: () => el('article', atributosDaOferta(o), corpoDaOferta(o)),
   }));
   // UX57: orientação à compra. Um bloco por item em falta (backend: local.porItem), antes da lista completa.
-  const blocoPorItem = secaoPorItem(local.porItem, ofertas, (o) => el('article', atributosDaOferta(o), corpoDaOferta(o)));
+  const cartaoPorItem = modo === 'onde' ? (o) => cartaoCompactoDaOferta(o, corpoDaOferta(o), 'item') : (o) => el('article', atributosDaOferta(o), corpoDaOferta(o));
+  const blocoPorItem = secaoPorItem(local.porItem, ofertas, cartaoPorItem);
   const lojas = [...new Set([...ofertas.map((o) => nomeLoja(o.loja)), ...(apps?.apps || []).filter((a) => a.mercado).map((a) => nomeLoja(a.id))])].sort((a, b) => a.localeCompare(b, 'pt-BR'));
   const semOfertaNaGrade = lojas.filter((loja) => !ofertas.some((o) => nomeLoja(o.loja) === loja));
   const extras = [{ chave: 'necessidade', rotulo: 'Filtrar por necessidade', opcoes: [['', 'Todas as ofertas'], ['lista', 'Reposição confirmada'], ['candidatas', 'Alternativas a conferir'], ['promocao', 'Promoções']],
     combina: (l, v) => (v === 'lista' ? !!l.lista : v === 'candidatas' ? !!l.candidata : v === 'promocao' ? !!l.promocao : true) }];
-  if (!rascunhos.has('ofertas-necessidade') && ofertas.some((o) => o.itens?.length)) rascunhos.set('ofertas-necessidade', 'lista');
+  if (modo !== 'onde' && !rascunhos.has('ofertas-necessidade') && ofertas.some((o) => o.itens?.length)) rascunhos.set('ofertas-necessidade', 'lista');
+  if (modo === 'onde') {
+    // "Ver todas as ofertas": a contagem é a do payload (contagens.ofertas.totalOfertas); a lista só é montada quando o botão é tocado.
+    const total = co ? co.totalOfertas : ofertas.length;
+    const todas = el('div', { class: 'casa-ofertas-todas', id: 'casa-ofertas-todas', hidden: true });
+    const montar = () => todas.replaceChildren(...[filtravel('ofertas', 'Buscar produto ou loja', [['', 'Todas as lojas'], ...lojas.map((loja) => [loja, nomeLoja(loja)])],
+      linhas.map((l, i) => ({ ...l, no: () => cartaoCompactoDaOferta(ofertas[i], corpoDaOferta(ofertas[i]), 'todas') })),
+      'grade-precos', 'Nenhuma oferta local disponível. Atualize os mercados para ler os apps.', 'Nenhuma oferta corresponde à busca.', 'Filtrar por loja', extras)].flat(Infinity).filter(Boolean));
+    const botaoTodas = el('button', { type: 'button', class: 'bt casa-ver-todas', 'data-foco': 'ofertas-ver-todas', 'aria-expanded': 'false', 'aria-controls': 'casa-ofertas-todas' }, 'Ver todas as ofertas (' + total + ')');
+    let mostrando = false;
+    const alternar = (abrir) => {
+      mostrando = abrir;
+      if (abrir && !todas.children.length) montar();
+      todas.hidden = !abrir;
+      botaoTodas.setAttribute('aria-expanded', String(abrir));
+      botaoTodas.textContent = abrir ? 'Esconder todas as ofertas' : 'Ver todas as ofertas (' + total + ')';
+      rascunhos.set('ofertas-todas', abrir ? '1' : '');
+    };
+    botaoTodas.addEventListener('click', () => alternar(!mostrando));
+    // chegou por "Ver onde comprar" de um item (#casa/ofertas com a busca preenchida): mostra as ofertas desse item
+    if (rascunhos.get('ofertas-todas') === '1' || (apelido === 'ofertas' && rascunhos.get('ofertas-busca'))) alternar(true);
+    return secao('ofertas', 'Ofertas para o que falta',
+      resumoReposicao,
+      blocoPorItem || el('p', { class: 'suave' }, 'Nenhum item em falta com oferta local agora.'),
+      semOfertaNaGrade.length ? el('p', { class: 'suave' }, 'Sem oferta válida disponível na grade: ' + semOfertaNaGrade.map((l) => nomeLoja(l)).join(', ') + '. Confira o último sucesso e a tentativa em Detalhes das fontes; leitura sem oferta não significa loja sem estoque.') : null,
+      el('div', { class: 'botoes' }, botaoTodas), todas,
+      apps?.apps?.length ? avisos : dobra('casa-fontes-ofertas', 'Fontes e avisos',
+        fontes.length ? el('ul', { class: 'casa-fontes' }, fontes.map((f) => el('li', {}, nomeLoja(f.loja), f.ultima ? ' · ' + data(f.ultima) : ''))) : null, avisos));
+  }
   return secao('ofertas', 'Ofertas locais',
     el('p', { class: 'suave' }, 'Ofertas dos mercados nos apps. As que servem para itens em falta aparecem primeiro; o preço comparável, a origem e a validade ficam em cada cartão.'),
     resumoReposicao,

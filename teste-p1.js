@@ -678,7 +678,7 @@ test('painel: serve os arquivos do app dividido (200, text/javascript) e só os 
   const http = require('node:http');
   const { arquivosAppWeb } = require('./painel-web-fonte');
   const nomes = arquivosAppWeb();
-  assert.equal(nomes.length, 10);
+  assert.equal(nomes.length, 11);
   assert.equal(nomes[nomes.length - 1], 'app.js', 'o app.js (listeners e iniciar) é o último');
   const html = fs.readFileSync(path.join(__dirname, 'painel-web', 'index.html'), 'utf8');
   for (const n of nomes) assert.match(html, new RegExp('<script src="/' + n.replace('.', '\\.') + '" defer></script>'), n + ' com defer');

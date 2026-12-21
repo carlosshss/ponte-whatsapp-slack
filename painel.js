@@ -626,7 +626,7 @@ function criarPainel({ testarIntegracao = null, base, estado, salvarEstado, log,
     const reg = lerSenha();
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
       const nome = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\//, '');
-      if (!/^(index\.html|app\.js|app-(?:nucleo|dinheiro|casa|ofertas|compras|arvore|robo|aspirador|extrato)\.js|app\.css|tema\.js|manifest\.webmanifest|icone-(?:180|192|512)\.png)$/.test(nome)) { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
+      if (!/^(index\.html|app\.js|app-(?:nucleo|dinheiro|casa|casa-telas|ofertas|compras|arvore|robo|aspirador|extrato)\.js|app\.css|tema\.js|manifest\.webmanifest|icone-(?:180|192|512)\.png)$/.test(nome)) { res.writeHead(404, cabecalhos()); return res.end('não encontrado'); }
       let e;
       try {
         const arq = path.join(PASTA, nome), mtimeMs = fs.statSync(arq).mtimeMs;

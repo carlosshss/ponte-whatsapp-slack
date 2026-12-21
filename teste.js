@@ -9335,6 +9335,8 @@ require('./teste-apps-lojas');
 require('./teste-encartes');
 require('./teste-apps-sem-site');
 require('./teste-apps-mercado');
+require('./teste-f08-rotas');
+require('./teste-f08-casa');
 
 require('./teste-casa-pendencias');
 require('./teste-casa-acoes');
