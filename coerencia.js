@@ -31,7 +31,7 @@ const chavesDoGasto = (g) => [
   g.pluggyId ? ['pluggyId ' + g.pluggyId, cent(g.valor), String(g.dia || ''), String(g.estab || '').trim().toLowerCase(), String(g.desc || g.descricao || '').trim().toLowerCase()].join(SEP) : null,
 ].filter(Boolean);
 
-function criarCoerencia({ estado, salvarEstado = () => {}, agora = Date.now, enviar = async () => null, contas, orcamento = require('./orcamento'), extrato = async () => null, log = () => {} }) {
+function criarCoerencia({ estado, salvarEstado = () => {}, agora = Date.now, enviar = async () => null, contas, orcamento = require('./orcamento'), extrato = async () => null, semExtrato = 'sem leitura', log = () => {} }) {
   const divergencias = [], naoConferidos = [];
 
   /** Todas as fontes de um mesmo número têm de dar o mesmo valor (null só combina com null). */
@@ -137,7 +137,7 @@ function criarCoerencia({ estado, salvarEstado = () => {}, agora = Date.now, env
     let trs = null;
     try { trs = await extrato(); } catch (e) { log(`! coerência: extrato: ${e.message}`); }
     if (Array.isArray(trs)) duplicados('lançamento duplicado no extrato', 'extrato do banco', trs.filter((x) => x && typeof x === 'object'), (x) => (x.id != null ? ['id ' + x.id] : []));
-    else naoConferidos.push('extrato do banco (sem leitura)');
+    else naoConferidos.push(`extrato do banco (${semExtrato})`);
     return { dia, ok: divergencias.length === 0, divergencias: divergencias.map((d) => ({ ...d })), naoConferidos: [...naoConferidos] };
   }
 
@@ -173,4 +173,35 @@ function criarCoerencia({ estado, salvarEstado = () => {}, agora = Date.now, env
   return { checar, executar, devida, painel, texto };
 }
 
-module.exports = { criarCoerencia };
+/**
+ * Simulação só de leitura (`node coerencia.js --simular <estado.json>`): roda a checagem real (checar) sobre uma cópia em memória do estado.
+ * Não grava o arquivo (salvarEstado não faz nada), não envia mensagem (enviar falha se for chamado) e não chama a API do banco
+ * (o extrato vira naoConferidos: "simulação sem API"). Usa as mesmas funções da Ponte: contas.js, saldo-livre.js e orcamento.js (e cartoes.js, via contas).
+ * O que só existe com a Ponte rodando é fake explícito e vai em `fakes` (financiamentos, e-mails, avisos e o extrato do banco).
+ */
+async function simular(caminho, { agora = Date.now, fs = require('fs') } = {}) {
+  const estado = JSON.parse(fs.readFileSync(caminho, 'utf8')); // cópia em memória: nada volta para o arquivo
+  const fakes = ['salvarEstado: não grava', 'enviar: bloqueado (simulação não manda mensagem)', 'financiamentos e e-mails: sem leitura (precisam da Ponte)', 'extrato do banco: sem API'];
+  const enviados = [];
+  const contas = require('./contas').criarContas({ estado, salvarEstado() {}, enviar: async (t) => { enviados.push(t); throw new Error('simulação não envia mensagem'); } });
+  const c = criarCoerencia({ estado, salvarEstado() {}, agora, contas, extrato: async () => null, semExtrato: 'simulação sem API', enviar: async (t) => { enviados.push(t); throw new Error('simulação não envia mensagem'); } });
+  const r = await c.checar();
+  return { ...r, fakes, enviados };
+}
+
+function imprimirSimulacao(r, escrever = (t) => process.stdout.write(t + '\n')) {
+  escrever(`Simulação da checagem de coerência de ${r.dia} (só leitura: nada gravado, nada enviado)`);
+  escrever('Fakes: ' + r.fakes.join('; '));
+  escrever(`Divergências: ${r.divergencias.length}`);
+  for (const d of r.divergencias) escrever(`  - ${d.numero} (${d.onde}): ${JSON.stringify(d.valores)}`);
+  escrever(`Não conferidos: ${r.naoConferidos.length}`);
+  for (const n of r.naoConferidos) escrever(`  - ${n}`);
+}
+
+if (require.main === module) {
+  const i = process.argv.indexOf('--simular'), caminho = i >= 0 ? process.argv[i + 1] : null;
+  if (!caminho) { process.stderr.write('uso: node coerencia.js --simular <caminho do estado.json>\n'); process.exit(2); }
+  simular(caminho).then((r) => imprimirSimulacao(r), (e) => { process.stderr.write('! simulação falhou: ' + e.message + '\n'); process.exit(1); });
+}
+
+module.exports = { criarCoerencia, simular, imprimirSimulacao };

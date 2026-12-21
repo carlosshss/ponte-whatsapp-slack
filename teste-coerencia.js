@@ -182,3 +182,30 @@ test('fatura com compras detalhadas e soma diferente do total do banco alarma; a
   assert.equal(enviados.length, 1);
   assert.ok(!r.naoConferidos.some((x) => /o banco não detalhou/.test(x)));
 });
+
+test('--simular não grava o arquivo, não envia mensagem e não chama a API do banco', async (t) => {
+  const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto'), { execFileSync } = require('child_process');
+  const { simular } = require('./coerencia');
+  t.mock.timers.enable({ apis: ['Date'], now: MANHA });
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'simular-'));
+  t.after(() => fs.rmSync(pasta, { recursive: true, force: true }));
+  const arq = path.join(pasta, 'estado.json');
+  const estado = fixture(); estado.extras.gastos.push({ id: 2, dia: '2026-12-14', valor: 7, cat: 'mercado', estab: 'Padaria fictícia' }); // um id repetido
+  fs.writeFileSync(arq, JSON.stringify(estado));
+  const hash = () => crypto.createHash('sha256').update(fs.readFileSync(arq)).digest('hex');
+  const antes = hash(), mtime = fs.statSync(arq).mtimeMs;
+  const r = await simular(arq);
+  assert.equal(hash(), antes);
+  assert.equal(fs.statSync(arq).mtimeMs, mtime);
+  assert.deepEqual(fs.readdirSync(pasta), ['estado.json']);
+  assert.deepEqual(r.enviados, []);
+  assert.equal(r.ok, false);
+  assert.ok(r.divergencias.some((d) => d.valores.chave === 'id 2'));
+  assert.ok(r.naoConferidos.some((x) => /extrato do banco \(simulação sem API\)/.test(x)));
+  assert.ok(r.fakes.some((x) => /sem API/.test(x)));
+  // pela linha de comando: mesma saída legível e o arquivo continua igual
+  const saida = execFileSync(process.execPath, ['coerencia.js', '--simular', arq], { cwd: __dirname, encoding: 'utf8' });
+  assert.match(saida, /Divergências: \d+/);
+  assert.match(saida, /simulação sem API/);
+  assert.equal(hash(), antes);
+});
