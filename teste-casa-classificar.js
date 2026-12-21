@@ -102,7 +102,7 @@ test('f05 a) lançamento sem regra aparece a classificar com os 2 botões no pai
   assert.match(tx, /próximos lançamentos do mesmo estabelecimento/);
   // WhatsApp: uma pergunta com os 2 botões, pelo mesmo mecanismo das enquetes
   const envios = [];
-  const r = await O.perguntarClassificar({ estado: m.estado, perguntar: async (titulo, opcoes) => { envios.push({ titulo, opcoes }); return true; }, salvarEstado: m.salvarEstado, agora: () => Date.now() });
+  const r = await O.perguntarClassificar({ estado: m.estado, perguntar: async (titulo, opcoes) => { envios.push({ titulo, opcoes }); return true; }, salvarEstado: m.salvarEstado, agora: () => AGORA });
   assert.ok(r, 'perguntou');
   assert.equal(envios.length, 1);
   assert.equal(envios[0].opcoes.length, 2);
@@ -186,18 +186,18 @@ test('f05 f) a pergunta do WhatsApp não se repete para um estabelecimento já r
   const m = montar(t);
   const envios = [];
   const perguntar = async (titulo, opcoes) => { envios.push({ titulo, opcoes }); return true; };
-  const pergunta = () => O.perguntarClassificar({ estado: m.estado, perguntar, salvarEstado: m.salvarEstado, agora: () => Date.now() });
+  const pergunta = () => O.perguntarClassificar({ estado: m.estado, perguntar, salvarEstado: m.salvarEstado, agora: () => AGORA });
   assert.ok(await pergunta());
   assert.equal(await pergunta(), null, 'espera a resposta anterior: uma por vez');
   assert.equal(envios.length, 1);
-  const resp = O.tocarClassificar(m.estado, envios[0].opcoes[0], Date.now());
+  const resp = O.tocarClassificar(m.estado, envios[0].opcoes[0], AGORA);
   assert.ok(resp && /anotei/i.test(resp), String(resp));
   assert.equal(Object.keys(m.estado.extras.escopoCasa).length, 1);
-  assert.equal(O.tocarClassificar(m.estado, envios[0].opcoes[0], Date.now()), null, 'toque repetido ou de outra enquete não faz nada');
+  assert.equal(O.tocarClassificar(m.estado, envios[0].opcoes[0], AGORA), null, 'toque repetido ou de outra enquete não faz nada');
   assert.ok(await pergunta(), 'agora pergunta do outro estabelecimento');
   assert.equal(envios.length, 2);
   assert.notEqual(envios[1].titulo, envios[0].titulo);
-  O.tocarClassificar(m.estado, envios[1].opcoes[1], Date.now());
+  O.tocarClassificar(m.estado, envios[1].opcoes[1], AGORA);
   assert.equal(await pergunta(), null, 'nada a classificar');
   // novo lançamento de um estabelecimento já respondido: segue sem perguntar, e já entra classificado
   m.estado.extras.gastos.push(banco(10, '2026-12-16', 8.8, 'mercadinho azul 03/03'), banco(11, '2026-12-17', 9.9, 'PADARIA SOL'));
@@ -209,7 +209,7 @@ test('f05 f) a pergunta do WhatsApp não se repete para um estabelecimento já r
   assert.ok(await pergunta());
   assert.equal(envios.length, 3);
   // opção solta (de outra enquete) não é desta pergunta
-  assert.equal(O.tocarClassificar(m.estado, 'Reiniciar agora', Date.now()), null);
+  assert.equal(O.tocarClassificar(m.estado, 'Reiniciar agora', AGORA), null);
 });
 
 // ---------- decisões do dono (21/12/2026): desfazer, gasto marcado à mão fora da regra, nomes juntados ----------
@@ -301,6 +301,6 @@ test('f05 k) item marcado à mão em "a classificar": sem botões que não faria
   assert.match(texto(x), /Você escolheu a categoria deste lançamento à mão/);
   assert.equal(todos(x, (n) => n.tagName === 'BUTTON' && (n.textContent === 'É da casa' || n.textContent === 'Não é')).length, 0);
   const envios = [];
-  const r = await O.perguntarClassificar({ estado: m.estado, perguntar: async (titulo) => { envios.push(titulo); return true; }, salvarEstado: m.salvarEstado, agora: () => Date.now() });
+  const r = await O.perguntarClassificar({ estado: m.estado, perguntar: async (titulo) => { envios.push(titulo); return true; }, salvarEstado: m.salvarEstado, agora: () => AGORA });
   assert.equal(r, null); assert.equal(envios.length, 0);
 });

@@ -141,9 +141,10 @@ test('exibição: texto do cálculo diz pacote, unitário, custo e frete (descon
   assert.match(c({ condicao: 'primeiro pedido' }, { pacotes: 1 }), /condição: primeiro pedido \(não garantida\)/);
 });
 
-test('exibição: lista de compras e painel usam a necessidade real (pacotes sugeridos) ou dizem que é 1 pacote', () => {
+test('exibição: lista de compras e painel usam a necessidade real (pacotes sugeridos) ou dizem que é 1 pacote', (ctxTeste) => {
+  ctxTeste.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T13:00:00Z') });
   const { criarPrecosEstoque } = require('./precos-estoque');
-  const agora = Date.now();
+  const agora = Date.parse('2026-12-21T13:00:00Z');
   const estado = { precosEstoque: { itens: {
     cafe: { nome: 'cafe', atual: { loja: 'amazon', titulo: 'Café Torrado 500g', preco: 12.5, em: agora }, hist: [] },
     arroz: { nome: 'arroz', atual: { loja: 'amazon', titulo: 'Arroz 1kg', preco: 24.9, frete: 0, em: agora }, hist: [] },
@@ -168,9 +169,10 @@ test('exibição: lista de compras e painel usam a necessidade real (pacotes sug
   assert.match(plano.calculo, /pacote R\$ 12,50/);
 });
 
-test('exibição: oferta local leva o cálculo do servidor e o painel mostra', () => {
+test('exibição: oferta local leva o cálculo do servidor e o painel mostra', (ctxTeste) => {
+  ctxTeste.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T13:00:00Z') });
   const { ofertasParaCasa } = require('./ofertas');
-  const agora = Date.now();
+  const agora = Date.parse('2026-12-21T13:00:00Z');
   const { ofertas } = ofertasParaCasa({ ofertasMercado: { hist: [{ produto: 'Arroz Tio Fulano 1kg', loja: 'Fort Atacadista', preco: 6.5, quando: agora }] } }, [{ nome: 'Arroz 1kg', estado: 'acabou' }], agora);
   assert.match(ofertas[0].calculoTexto, /pacote R\$ 6,50 \(1 kg\) · R\$ 6,50 por kg · 1 pacote \(quantidade necessária não informada\): R\$ 6,50 · frete a confirmar/);
   const app = require('./painel-web-fonte').lerAppWeb();

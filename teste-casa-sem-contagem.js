@@ -135,8 +135,9 @@ test('f04 b) acabando e pouco sem contagem também aparecem como sem contagem', 
 });
 
 test('f04 c) plano e estimativa só somam item com quantidade conhecida e contam os que ficaram fora', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: AGORA });
   const estado = { precosEstoque: { itens: {} } };
-  const agora = Date.now();
+  const agora = AGORA;
   for (const n of ['cafe', 'arroz', 'leite']) estado.precosEstoque.itens[n] = { nome: n, atual: { loja: 'amazon', titulo: n === 'leite' ? 'Leite 1L' : n + ' 1kg', preco: 10, em: agora }, hist: [] };
   const itens = [
     { nome: 'cafe', estado: 'acabou', qtd: null, minimo: 1, qtdPacote: 1, unPacote: 'kg' },
@@ -165,7 +166,7 @@ test('f04 d) receber pedido de item sem contagem não inventa saldo', (t) => {
   const estado = m.estado;
   estado.compras = { seq: 0, revisao: 0, itens: [], pedidos: [
     { id: 'p1', itens: [{ id: 1, nome: 'cafe', qtd: 2, oferta: { loja: 'amazon', referencia: 'cafe', preco: 1000, url: 'https://www.amazon.com.br/dp/B012345678' } }],
-      registros: [{ id: 'r1', loja: 'amazon', numero: 'AMZ1', situacao: 'anotado', em: Date.now() }] },
+      registros: [{ id: 'r1', loja: 'amazon', numero: 'AMZ1', situacao: 'anotado', em: AGORA }] },
   ] };
   const compras = criarCompras({ estado, salvarEstado() {}, extras: m.extras, mercado: null, contas: null, navegador: null });
   const antes = m.extras.listaEstoque().find((i) => i.nome === 'cafe');

@@ -40,13 +40,14 @@ test('FIN01: total explícito 483,25 incluindo 456,52 é devido uma única vez',
   assert.equal(c.valores.creditoComprovado.valor, 0);
 });
 
-test('FIN01: crédito real não aumenta o saldo disponível e fica separado', () => {
+test('FIN01: crédito real não aumenta o saldo disponível e fica separado', (ctxTeste) => {
+  ctxTeste.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T13:00:00Z') });
   const c = montarCartao({ nome: 'Visa', conta: { balance: -100 }, faturas: [fat('2026-12-10', '2026-11-30', 0)], trs: [cr('e', '2026-12-06', 100, 'LOJA X')], hoje: '2026-12-12' });
   assert.equal(c.aVista, -100);
   assert.equal(c.creditoComprovado, 100);
   assert.equal(c.valores.creditoComprovado.abateDoDevido, false);
   assert.equal(c.valorPagar, 0);
-  const estado = { contas: { lanc: [] }, banco: { saldos: { em: Date.now(), contas: [{ id: 'a', nome: 'Conta', valor: 1000 }], total: 1000, guardado: [], totalGuardado: 0 }, cartoes: { em: Date.now(), lista: [c] } } };
+  const estado = { contas: { lanc: [] }, banco: { saldos: { em: Date.parse('2026-12-21T13:00:00Z'), contas: [{ id: 'a', nome: 'Conta', valor: 1000 }], total: 1000, guardado: [], totalGuardado: 0 }, cartoes: { em: Date.parse('2026-12-21T13:00:00Z'), lista: [c] } } };
   const contas = criarContas({ estado, salvarEstado() {} });
   assert.equal(contas.livre().conta, 1000);
   assert.equal(contas.livre().cartoes, 0, 'crédito do cartão não abate outras obrigações nem vira dinheiro');
@@ -71,12 +72,13 @@ test('FIN01: duas transações iguais com IDs distintos continuam contando', () 
 });
 
 function contasCom({ saldos, cartoes = [], contas: lanc = [] }) {
-  const estado = { contas: { lanc }, banco: { saldos, cartoes: { em: Date.now(), lista: cartoes } } };
+  const estado = { contas: { lanc }, banco: { saldos, cartoes: { em: Date.parse('2026-12-21T13:00:00Z'), lista: cartoes } } };
   return { estado, c: criarContas({ estado, salvarEstado() {} }) };
 }
 const cartaoEstado = (nome, valor, extra = {}) => ({ id: extra.id || 'card-' + nome, nome, aVista: valor, vence: '2027-01-10', fecha: '2026-12-30', fechada: null, parcelas: [], ...extra });
 
-test('FIN02: disponível agora, reservas e compromissos têm definições distintas', () => {
+test('FIN02: disponível agora, reservas e compromissos têm definições distintas', (ctxTeste) => {
+  ctxTeste.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T13:00:00Z') });
   const saldos = { em: 1234, contas: [{ id: 'a', nome: 'A', valor: 1000 }, { id: 'b', nome: 'B', valor: 2000 }], total: 3000, guardado: [{ id: 'r1', nome: 'Reserva bloqueada', valor: 500, bloqueado: true }], totalGuardado: 500 };
   const cartoes = [cartaoEstado('Cartão', 300, { id: 'card-r1' })];
   const { c } = contasCom({ saldos, cartoes, contas: [{ id: 'l1', n: 1, tipo: 'despesa', nome: 'Conta', valor: 200, data: '2026-12-20', pago: false }] });
@@ -98,7 +100,8 @@ test('FIN02: disponível agora, reservas e compromissos têm definições distin
   assert.equal(v.metricas.margem_apos_compromissos.valor, 2500);
 });
 
-test('FIN02: garantia por ID confirmada explica margem alternativa sem assumir liquidação', () => {
+test('FIN02: garantia por ID confirmada explica margem alternativa sem assumir liquidação', (ctxTeste) => {
+  ctxTeste.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T13:00:00Z') });
   const saldos = { em: 1, contas: [{ id: 'a', nome: 'A', valor: 3000 }], total: 3000, guardado: [{ id: 'r1', nome: 'Reserva', valor: 500, bloqueado: true }], totalGuardado: 500 };
   const card = cartaoEstado('Cartão', 300, { id: 'r1' });
   const { c } = contasCom({ saldos, cartoes: [card], contas: [{ id: 'l1', n: 1, tipo: 'despesa', nome: 'Conta', valor: 200, data: '2026-12-20', pago: false }] });
@@ -111,7 +114,8 @@ test('FIN02: garantia por ID confirmada explica margem alternativa sem assumir l
   assert.equal(v.guardados[0].vinculoConfirmado, true);
 });
 
-test('FIN02: corrente negativa mantém sinal; zero confirmado difere de desconhecido; CDB bloqueado não é livre', () => {
+test('FIN02: corrente negativa mantém sinal; zero confirmado difere de desconhecido; CDB bloqueado não é livre', (ctxTeste) => {
+  ctxTeste.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T13:00:00Z') });
   const neg = contasCom({ saldos: { em: 1, contas: [{ id: 'a', nome: 'A', valor: 200 }], total: -50, guardado: [{ id: 'r', nome: 'CDB', valor: 500, bloqueado: true }], totalGuardado: 500 } });
   const v = neg.c.livre({ mes: '2026-12', aPagar: [], aReceber: [], cartoes: null });
   assert.equal(v.conta, -50); assert.equal(v.disponivelAgora, -50); assert.equal(v.livre, -50);
@@ -123,7 +127,8 @@ test('FIN02: corrente negativa mantém sinal; zero confirmado difere de desconhe
   assert.equal(par.status, 'parcial');
 });
 
-test('FIN02: troca de nome não cria vínculo de garantia; dois cartões do mesmo banco ligam só pelo ID', () => {
+test('FIN02: troca de nome não cria vínculo de garantia; dois cartões do mesmo banco ligam só pelo ID', (ctxTeste) => {
+  ctxTeste.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T13:00:00Z') });
   const saldos = { em: 1, contas: [{ id: 'a', nome: 'A', valor: 4000 }], total: 4000, guardado: [{ id: 'res-a', nome: 'Reserva', valor: 600 }], totalGuardado: 600 };
   const cards = [cartaoEstado('Banco X Visa', 200, { id: 'res-a' }), cartaoEstado('Banco X Gold', 100, { id: 'outro' })];
   const { c } = contasCom({ saldos, cartoes: cards });
@@ -499,8 +504,9 @@ test('FIN10: interface neutraliza acusações, mostra disponível/negativo e pre
   assert.match(app, /resultado previsto/i);
 });
 
-test('FIN11: snapshot e frescor das fontes são explícitos e faltas viram null', () => {
-  const agora = Date.now(), velho = agora - 3 * 3600000;
+test('FIN11: snapshot e frescor das fontes são explícitos e faltas viram null', (ctxTeste) => {
+  ctxTeste.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T13:00:00Z') });
+  const agora = Date.parse('2026-12-21T13:00:00Z'), velho = agora - 3 * 3600000;
   const estado = {
     contas: { lanc: [] },
     banco: {
@@ -565,12 +571,13 @@ test('FIN01 f03: total aberto informado menor que as parcelas não fabrica créd
   assert.equal(ok.aVista, 0.01, 'total que cobre as parcelas continua calculado');
 });
 
-test('FIN01 f03: saldo negativo somado às parcelas não vira crédito maior que o saldo', () => {
+test('FIN01 f03: saldo negativo somado às parcelas não vira crédito maior que o saldo', (ctxTeste) => {
+  ctxTeste.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T13:00:00Z') });
   const c = montarCartao({ nome: 'Exemplo', conta: { balance: -50 }, faturas: [], trs: tresParcelas(), hoje: '2026-12-17' });
   assert.equal(c.aVista, null);
   assert.equal(c.parcial, true);
   assert.equal(c.valorPagar, 0);
-  const texto = criarContas({ estado: { contas: { lanc: [] }, banco: { cartoes: { em: Date.now(), lista: [c] } } }, salvarEstado() {} }).textoCartoes();
+  const texto = criarContas({ estado: { contas: { lanc: [] }, banco: { cartoes: { em: Date.parse('2026-12-21T13:00:00Z'), lista: [c] } } }, salvarEstado() {} }).textoCartoes();
   assert.match(texto, /a conferir/);
   assert.doesNotMatch(texto, /crédito de/);
 });
