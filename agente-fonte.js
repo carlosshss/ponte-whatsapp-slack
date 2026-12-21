@@ -4,7 +4,7 @@ const path = require('node:path');
 
 // Ordem explícita para os testes que inspecionam prompts e contratos do agente.
 function arquivosAgente() {
-  return ['agente.js', 'agente-comum.js', 'agente-balcao.js', 'agente-anexos.js', 'agente-pedidos.js'];
+  return ['agente.js', 'agente-comum.js', 'agente-balcao.js', 'agente-anexos.js', 'agente-pedidos.js', 'agente-decisoes.js'];
 }
 
 function lerAgenteFonte() {
