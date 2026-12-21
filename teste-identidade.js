@@ -1,0 +1,104 @@
+'use strict';
+// Casa/f01 UX52 — identidade do produto antes de tamanho e preço: o anúncio só vale se for o MESMO tipo
+// de produto do item (café x tablete/chocolate sabor café, variantes de arroz, feijão x salgadinho,
+// ovo comestível x ovo de plástico, frango cru x cozido/desfiado). Marca e palavra isolada não decidem.
+// Dados fictícios; nenhum estado real.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const A = require('./apps-casa');
+const T = require('./tipo-produto');
+const { classificarOferta, encaixaOferta } = require('./ofertas');
+const { classificarCotacao, revalidarPrecos } = require('./precos-estoque');
+
+const serve = (item, titulo) => A.motivoEstruturado({ nome: item }, titulo) === null;
+const naoServe = (item, titulo) => A.motivoEstruturado({ nome: item }, titulo) !== null;
+// A mesma decisão de identidade em todos os consumidores que decidem "é o mesmo produto".
+function todosRecusam(item, titulo) {
+  assert.ok(T.outroTipo(item, titulo), `outroTipo deveria recusar: ${item} x ${titulo}`);
+  assert.ok(A.motivoEstruturado({ nome: item }, titulo), `motivoEstruturado deveria recusar: ${item} x ${titulo}`);
+  assert.equal(A.casaProduto(item, titulo), false, `casaProduto deveria recusar: ${item} x ${titulo}`);
+  assert.equal(classificarOferta(titulo, { nome: item }).grau, 'incompativel', `oferta deveria ser incompatível: ${item} x ${titulo}`);
+  assert.equal(encaixaOferta(titulo, item), false, `encaixaOferta(texto) deveria recusar: ${item} x ${titulo}`);
+  assert.equal(encaixaOferta(titulo, { nome: item }), false, `encaixaOferta(item) deveria recusar: ${item} x ${titulo}`);
+}
+
+test('identidade: café não é tablete, barra, bombom nem mistura com sabor de café', () => {
+  for (const titulo of ['Tablete Café 5G Cacau Show', 'Tablete de café 5g', 'Barra de Café 20g', 'Bombom sabor café 100g', 'Café em Pó Tablete 5g', 'Chocolate sabor café 90g']) {
+    todosRecusam('Café', titulo);
+  }
+  assert.ok(T.outroTipo('Café', 'Café com leite cappuccino 200g'), 'mistura cappuccino não é o café genérico');
+});
+
+test('identidade: café de verdade continua aceito (torrado e moído, solúvel, refil, lata, marca)', () => {
+  assert.equal(serve('Café torrado e moído 500g', 'Café Torrado e Moído Pilão 500g Vácuo'), true);
+  assert.equal(serve('Café', 'Café Pilão Tradicional 500g'), true, 'marca com a palavra café é café');
+  assert.equal(serve('Café', 'Pilão Café Extra Forte 500g'), true);
+  assert.equal(serve('Café', 'Café Cacau Show 500g'), true, 'marca não bloqueia o café');
+  assert.equal(serve('Café solúvel', 'Café Solúvel Nescafé 200g'), true);
+  assert.equal(serve('Café solúvel refil', 'Café Solúvel Nescafé Refil 140g'), true);
+  assert.equal(serve('Café refil', 'Café Pilão Refil 400g'), true);
+  assert.equal(serve('Café lata 500g', 'Café 3 Corações Lata 500g'), true);
+  assert.equal(serve('Café em grão 500g', 'Café em Grãos Pilão 500g'), true);
+  assert.equal(A.casaProduto('Café torrado e moído', 'Café Pilão Torrado e Moído 500g'), true);
+  assert.equal(T.outroTipo('Café', 'Café Pilão Tradicional 500g'), null);
+});
+
+test('identidade: café genérico não aceita solúvel/refil/cápsula/mistura como equivalente', () => {
+  for (const titulo of ['Café Solúvel Granulado 200g', 'Café Pilão Refil 400g', 'Café com leite cappuccino 200g']) assert.ok(T.outroTipo('Café', titulo), titulo);
+});
+
+test('identidade: arroz de variantes diferentes nunca é o mesmo item', () => {
+  // item com variante explícita só aceita a própria variante
+  assert.equal(serve('Arroz parboilizado 1 kg', 'Arroz Parboilizado Tio Fulano 1kg'), true);
+  for (const titulo of ['Arroz Integral 1kg', 'Arroz Arbóreo 1kg', 'Arroz Carnaroli 1kg', 'Arroz Basmati 1kg', 'Arroz Agulhinha 1kg', 'Arroz Vermelho 1kg', 'Arroz Preto 1kg']) {
+    assert.equal(serve('Arroz parboilizado 1 kg', titulo), false, titulo);
+    assert.equal(classificarOferta(titulo, { nome: 'Arroz parboilizado 1 kg' }).grau === 'mesma_embalagem', false, titulo);
+  }
+  assert.equal(serve('Arroz integral 1 kg', 'Arroz Parboilizado 1kg'), false);
+  assert.equal(serve('Arroz arbóreo 1 kg', 'Arroz Branco 1kg'), false);
+  // cadastro sem variedade: qualquer variedade exige conferir, nunca confirma
+  for (const titulo of ['Arroz Parboilizado 1kg', 'Arroz Arbóreo 1kg', 'Arroz Integral 1kg', 'Arroz Carnaroli 1kg', 'Arroz Basmati 1kg', 'Arroz Agulhinha 1kg']) {
+    assert.equal(serve('Arroz 1 kg', titulo), false, `não confirma ${titulo}`);
+    assert.equal(A.motivoEstruturado({ nome: 'Arroz 1 kg' }, titulo)?.tipo, 'variante_indefinida', titulo);
+    assert.equal(classificarOferta(titulo, { nome: 'Arroz 1 kg' }).grau, 'conferir', titulo);
+  }
+  assert.equal(serve('Arroz 1 kg', 'Arroz Camil Tipo 1 1kg'), true, 'sem variedade no anúncio e no cadastro');
+});
+
+test('identidade: feijão não é salgadinho, snack nem biscoito sabor feijão', () => {
+  for (const titulo of ['Salgadinho sabor feijão 1kg', 'Snack de Feijão 100g', 'Biscoito de feijão 80g']) todosRecusam('Feijão 1 kg', titulo);
+  assert.equal(serve('Feijão 1 kg', 'Feijão Carioca Camil 1kg'), true);
+  assert.equal(serve('Feijão preto', 'Feijão Preto Camil 1kg'), true);
+});
+
+test('identidade: ovo de chocolate, de plástico ou de brinquedo não é ovo', () => {
+  for (const titulo of ['Ovo de chocolate 150g', 'Ovo de plástico decorativo 12 un', 'Ovo plástico 12 un', 'Ovos Plásticos 12 un', 'Ovo de borracha anti-stress']) todosRecusam('Ovos 12 un', titulo);
+  assert.equal(serve('Ovos 12 un', 'Ovos Brancos Tipo A 12 un'), true);
+  assert.equal(serve('Ovo', 'Ovos Caipiras Vermelhos Dúzia'), true);
+  assert.equal(serve('Feijão 1kg', 'Feijão Carioca 1kg Embalagem Plástica'), true, 'embalagem plástica não bane o alimento');
+});
+
+test('identidade: frango cozido/desfiado não é frango cru e vice-versa', () => {
+  for (const [item, titulo] of [['Frango', 'Frango cozido desfiado 500g'], ['Frango cru', 'Frango cozido 1kg'], ['Frango cozido', 'Frango cru 1kg'],
+    ['Frango desfiado', 'Frango cru 1kg'], ['Frango desfiado', 'Frango in natura 1kg'], ['Frango cozido', 'Frango fresco inteiro 1kg']]) {
+    assert.ok(T.outroTipo(item, titulo), `${item} x ${titulo}`);
+    assert.ok(naoServe(item, titulo), `${item} x ${titulo}`);
+  }
+  assert.equal(serve('Frango 1 kg', 'Frango inteiro congelado 1kg'), true);
+  assert.equal(serve('Frango cozido', 'Frango cozido desfiado 500g'), true);
+});
+
+test('identidade: o histórico é preservado e a cotação errada não vira preço atual', () => {
+  const em = Date.parse('2026-12-17T20:00:00Z');
+  const P = { itens: { cafe: { nome: 'Café', atual: { titulo: 'Tablete Café 5G Cacau Show', preco: 2.89, loja: 'amazon', em },
+    hist: [{ titulo: 'Tablete Café 5G Cacau Show', preco: 2.89, em }, { titulo: 'Café Pilão Torrado e Moído 500g', preco: 22.5, em }] } } };
+  revalidarPrecos(P, () => [{ nome: 'Café' }]);
+  const r = P.itens.cafe;
+  assert.equal(r.hist.length, 2, 'nada é apagado');
+  assert.equal(r.hist[0].compativel, false);
+  assert.equal(r.hist[1].compativel, true);
+  assert.equal(r.atual.compativel, false);
+  const st = classificarCotacao({ nome: 'Café' }, r, em + 60000);
+  assert.equal(st.estado, 'incompativel');
+  assert.equal(st.precoUsavel, false);
+});

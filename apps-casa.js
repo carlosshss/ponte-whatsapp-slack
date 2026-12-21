@@ -13,7 +13,7 @@
 const fs = require('node:fs');
 const horaSp = require('./hora-sp');
 const { chaveProduto, tokensProduto } = require('./util');
-const { outroTipo } = require('./tipo-produto');
+const { outroTipo, ingredienteNoTitulo } = require('./tipo-produto');
 const M = require('./medida-preco');
 const L = require('./marketplaces/apps-leitores');
 const { MERCADOS, LOJAS } = require('./marketplaces/apps-celular');
@@ -99,7 +99,6 @@ function produtoCombina(item, titulo, marca = '', { ignorarTamanho = false } = {
   const p = palavrasProduto(titulo);
   if (!p.length) return false;
   if (!marcaConfere(marca || d.marca, titulo)) return false;
-  const tituloPlano = semMedida(titulo).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9/]+/g, ' ').replace(/\s+/g, ' ').trim();
   const nome = d.nome;
   // Um título que só repete o pedido com "ou" não é anúncio real lido da loja (C07).
   if (/\bou\b/i.test(nome) && semAcento(titulo) === semAcento(nome)) return false;
@@ -111,9 +110,8 @@ function produtoCombina(item, titulo, marca = '', { ignorarTamanho = false } = {
     if (!exigir.every((t) => p.includes(t))) continue;
     // o item é o produto, não um ingrediente ou acessório dele: "Macarrão com ovos" não é "Ovo"
     if (!p.slice(0, 4).includes(exigir[0])) continue;
-    const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const depoisDeLigacao = new RegExp('(?:^|\\s)(?:com|de|da|do|das|dos|sabor|tipo|para|em|c\\/)\\s+' + esc(exigir[0]) + 's?\\b');
-    if (depoisDeLigacao.test(tituloPlano) && !new RegExp('^' + esc(exigir[0]) + 's?\\b').test(tituloPlano)) continue;
+    // identidade: ingrediente/sabor no anúncio é decidido em tipo-produto (mesma regra de todos os consumidores)
+    if (ingredienteNoTitulo(exigir[0], titulo)) continue;
     const tipo = outroTipo(alt, titulo);
     if (!tipo || (ignorarTamanho && tipo === 'tamanho muito diferente')) return true;
   }
@@ -184,6 +182,7 @@ function motivoEstruturado(item, titulo) {
     const semAlt = semAcento(alt), semTitulo = semAcento(titulo);
     let tipoId = outroTipo(alt, titulo);
     if (tipoId === 'tamanho muito diferente') tipoId = null; // tamanho é decidido depois da identidade
+    if (tipoId === 'ingrediente') tipoId = null; // produtoCombina aplica a mesma regra e mantém o texto "produto diferente"
     if (tipoId) {
       const falha = /^variante indefinida/.test(tipoId) ? { tipo: 'variante_indefinida', texto: 'variante indefinida no cadastro' }
         : /^variante diferente/.test(tipoId) ? { tipo: 'variante_diferente', texto: 'variante diferente' }

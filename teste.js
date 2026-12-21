@@ -9370,6 +9370,7 @@ require('./teste-t0235-ux42');
 require('./teste-t0235-ux43');
 
 require('./teste-t0235-ux44');
+require('./teste-identidade');
 
 require('./teste-financeiro-homologacao');
 
