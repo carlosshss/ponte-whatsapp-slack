@@ -23,7 +23,7 @@ const TEMPOS = { conectar: 400, resposta: 400, retentar: 20, folga: 20, descober
   semResposta: 150, avisoRepetido: 2000, avisosPorHora: 200, acompanhar: 15, limiteGeral: 6000 };
 
 /** Robô falso: estado em DPs, uma conexão TCP por vez, limpeza por cômodo que termina voltando à base. */
-function roboFalso({ limpezaMs = 60, voltaMs = 50, umaPorVez = true, device22 = false, avulso = false } = {}) {
+function roboFalso({ limpezaMs = 60, voltaMs = 50, umaPorVez = true, device22 = false, avulso = false, pararVaiParaBase = false } = {}) {
   const chave = Buffer.from(CHAVE);
   const dps = { 2: false, 3: 'chargego', 5: 'charge_done', 6: 100, 14: 'normal', 16: 0, 17: 0, 18: 0, 101: false, 102: '2', 107: false, 109: 0, 110: true, 111: 'cn', 112: 100, 113: true };
   const r = { dps, comodosLimpos: [], recebidos: [], conexoes: 0, abertas: new Set(), timers: new Set(), ignorarPausas: 0, atrasoPausa: 0, soMudando: false, pausadaIgnora: true };
@@ -66,7 +66,7 @@ function roboFalso({ limpezaMs = 60, voltaMs = 50, umaPorVez = true, device22 = 
       else if (k === '3' && v === 'chargego') { limparTimers(); voltarBase(); }
       else if (k === '3' && v === 'smart') { limparTimers(); mudar({ 3: 'smart', 5: 'smart', 2: true }); depois(limpezaMs, voltarBase); }
       else if (k === '3') mudar({ 3: v });
-      else if (k === '2' && v === false) { if (['selectroom', 'smart', 'paused'].includes(dps[5])) { limparTimers(); mudar({ 2: false, 5: 'standby' }); } }
+      else if (k === '2' && v === false) { if (['selectroom', 'smart', 'paused'].includes(dps[5])) { limparTimers(); if (pararVaiParaBase) voltarBase(); else mudar({ 2: false, 5: 'standby' }); } } // pararVaiParaBase: como o robô real, parar a tarefa o manda à base
       else if (k === '13') r.localizou = true;
       else mudar({ [k]: v });
     }
@@ -314,6 +314,86 @@ test('aspirador: robô que ignora a pausa: 3 tentativas (uma escrita cada), espe
     assert.equal(m.filter((t) => /não atendeu a pausa; espero chegar à base/.test(t)).length, 1, m.join(' | '));
     assert.ok(!m.some((t) => /\(\d\/3\)/.test(t)));
     assert.equal(f.recebidos.filter((d) => d['101'] === false).length, 3, 'uma escrita por tentativa');
+  } finally { await r.cancelar(); await f.fechar(); }
+});
+
+// ---------- cancelamento pedido pelo dono: o robô fica onde está, sem voltar à base ----------
+test('aspirador: cancelar durante a limpeza (o robô vai voltar à base): a Ponte pausa a volta, a nota diz que parou onde estava e um plano novo começa dali', async () => {
+  const f = await roboFalso({ voltaMs: 2500, limpezaMs: 5000, pararVaiParaBase: true }).iniciar();
+  const avisos = [];
+  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: { ...TEMPOS, pausaVolta: 800 }, avisar: async (x) => { avisos.push(x); } });
+  try {
+    assert.equal((await r.plano([{ comodo: 'Sala' }])).ok, true);
+    assert.ok(await esperarAte(() => avisos.some((x) => /▶️ Começou Sala/.test(x))), 'começou a limpar: ' + avisos.join(' | '));
+    assert.equal((await r.cancelar()).ok, true);
+    assert.equal(r.planoAtual().situacao, 'cancelado');
+    assert.equal(f.dps[5], 'paused', 'o robô ficou pausado onde estava, não em to_charge');
+    assert.deepEqual(f.recebidos.filter((d) => '101' in d).map((d) => d['101']), [false], 'uma escrita de pausa só');
+    const nota = avisos.find((x) => /⏹️/.test(x));
+    assert.ok(nota && /O robô parou onde estava \(não voltou à base\)\./.test(nota), avisos.join(' | '));
+    assert.ok(!/voltando à base/.test(nota), nota);
+    await new Promise((ok) => setTimeout(ok, 300));
+    assert.equal(f.dps[5], 'paused', 'continua parado depois');
+    // plano novo logo depois, com o robô pausado fora da base
+    const novo = await r.plano([{ comodo: 'Quarto' }]);
+    assert.equal(novo.ok, true, novo.texto);
+    assert.ok(await esperarAte(() => f.comodosLimpos.includes(3)), 'o plano novo mandou o Quarto: ' + JSON.stringify(r.planoAtual().mensagens.slice(-3)));
+    assert.deepEqual(f.comodosLimpos, [1, 3]);
+  } finally { await r.cancelar(); await f.fechar(); }
+});
+
+test('aspirador: cancelar com a pausa da volta não confirmada: a nota diz que o robô está voltando e não inventa sucesso', async () => {
+  const f = await roboFalso({ voltaMs: 2500, limpezaMs: 5000, pararVaiParaBase: true }).iniciar();
+  f.ignorarPausas = 1000;
+  const avisos = [];
+  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: { ...TEMPOS, pausaVolta: 100 }, avisar: async (x) => { avisos.push(x); } });
+  try {
+    assert.equal((await r.plano([{ comodo: 'Sala' }])).ok, true);
+    assert.ok(await esperarAte(() => avisos.some((x) => /▶️ Começou Sala/.test(x))), 'começou a limpar: ' + avisos.join(' | '));
+    await r.cancelar();
+    assert.equal(r.planoAtual().situacao, 'cancelado');
+    const nota = avisos.find((x) => /⏹️/.test(x));
+    assert.ok(nota && /O robô está voltando à base: não consegui segurar\./.test(nota), avisos.join(' | '));
+    assert.ok(!/parou onde estava/.test(nota), nota);
+    assert.equal(f.recebidos.filter((d) => d['101'] === false).length, 3, 'tentou 3 vezes, uma escrita cada');
+  } finally { await r.cancelar(); await f.fechar(); }
+});
+
+test('aspirador: interrupção que não foi pedida pelo dono (pausa por fora) e cancelar({parar:false}) seguem como antes: sem pausar a volta', async () => {
+  const f = await roboFalso({ voltaMs: 2500, limpezaMs: 5000, pararVaiParaBase: true }).iniciar();
+  const avisos = [];
+  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: { ...TEMPOS, pausaVolta: 800 }, avisar: async (x) => { avisos.push(x); } });
+  try {
+    assert.equal((await r.plano([{ comodo: 'Sala' }])).ok, true);
+    assert.ok(await esperarAte(() => avisos.some((x) => /▶️ Começou Sala/.test(x))), 'começou a limpar: ' + avisos.join(' | '));
+    f.mudar({ 5: 'paused' });   // alguém pausou o robô pelo app: o plano para sozinho
+    assert.ok(await esperarAte(() => avisos.some((x) => /pausada por fora/.test(x))), avisos.join(' | '));
+    assert.equal(r.planoAtual().situacao, 'interrompido');
+    const nota = avisos.find((x) => /pausada por fora/.test(x));
+    assert.ok(nota && /O robô parou\./.test(nota) && !/onde estava|não consegui segurar/.test(nota), avisos.join(' | '));
+    assert.ok(!f.recebidos.some((d) => '101' in d), 'não mexeu no DP 101');
+    assert.equal(f.dps[5], 'to_charge', 'o comportamento antigo: parar a tarefa manda à base');
+  } finally { await r.cancelar(); await f.fechar(); }
+  const g = await roboFalso({ voltaMs: 2500, limpezaMs: 5000, pararVaiParaBase: true }).iniciar();
+  const avisos2 = [];
+  const r2 = robo.criarRobo({ pasta: pastaRobo(g.porta), portaAnuncio: 1, tempos: { ...TEMPOS, pausaVolta: 800 }, avisar: async (x) => { avisos2.push(x); } });
+  try {
+    assert.equal((await r2.plano([{ comodo: 'Sala' }])).ok, true);
+    assert.ok(await esperarAte(() => avisos2.some((x) => /▶️ Começou Sala/.test(x))), 'começou a limpar');
+    await r2.cancelar({ parar: false, motivo: 'Plano cancelado: o robô foi mandado à base.' });
+    assert.ok(!g.recebidos.some((d) => d['2'] === false || '101' in d), 'parar:false não escreve nada no robô');
+  } finally { await g.fechar(); }
+});
+
+test('aspirador: plano novo aceita o robô pausado fora da base (sobra de um cancelamento) e começa o cômodo', async () => {
+  const f = await roboFalso({ limpezaMs: 5000 }).iniciar();
+  const r = robo.criarRobo({ pasta: pastaRobo(f.porta), portaAnuncio: 1, tempos: TEMPOS });
+  try {
+    f.mudar({ 3: 'chargego', 5: 'paused', 2: true, 101: false });
+    const p = await r.plano([{ comodo: 'Sala' }]);
+    assert.equal(p.ok, true, p.texto);
+    assert.ok(await esperarAte(() => f.comodosLimpos.includes(1)), JSON.stringify(r.planoAtual().mensagens.slice(-3)));
+    assert.equal(f.dps[5], 'selectroom');
   } finally { await r.cancelar(); await f.fechar(); }
 });
 
