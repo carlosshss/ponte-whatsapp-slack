@@ -81,6 +81,7 @@ test('identidade: ovo de chocolate, de plástico ou de brinquedo não é ovo', (
 test('identidade: frango cozido/desfiado não é frango cru e vice-versa', () => {
   for (const [item, titulo] of [['Frango', 'Frango cozido desfiado 500g'], ['Frango cru', 'Frango cozido 1kg'], ['Frango cozido', 'Frango cru 1kg'],
     ['Frango desfiado', 'Frango cru 1kg'], ['Frango desfiado', 'Frango in natura 1kg'], ['Frango cozido', 'Frango fresco inteiro 1kg']]) {
+    todosRecusam(item, titulo);
     assert.ok(T.outroTipo(item, titulo), `${item} x ${titulo}`);
     assert.ok(naoServe(item, titulo), `${item} x ${titulo}`);
   }
@@ -160,4 +161,13 @@ test('L04: lista mista conserva os vencedores, o histórico e o universo da cobe
   assert.equal(cobertura().soma, 3);
   assert.equal(P.painel().find(x => x.nome === arroz.nome).preco, 13);
   assert.match(P.textoLista(), /Arroz.*13,00/);
+});
+
+test('L08: café em grãos sem especificação pede conferência e chocolate é recusado', () => {
+  assert.equal(T.outroTipo('Café', 'Café em grãos 500g'), null);
+  assert.equal(classificarOferta('Café em grãos 500g', { nome: 'Café' }).estado, 'confirmar_medida');
+  todosRecusam('Café', 'Chocolate em tablete sabor café');
+});
+test.todo('L08: tablete de lava-louças é pastilha de lava-louças', () => {
+  assert.equal(serve('Pastilha para lava-louças', 'Tablete Lava Louças Finish 60un'), true);
 });
