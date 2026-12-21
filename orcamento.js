@@ -184,7 +184,8 @@ function doPainel(estado, mes, agora = Date.now(), { comPorMes = true } = {}) {
   for (const m of Object.keys(estado.extras?.orcamentos || {})) if (mesValido(m)) meses.add(m);
   for (const g of estado.extras?.gastos || []) if (dataValida(g && g.dia)) meses.add(String(g.dia).slice(0, 7));
   const porMes = {};
-  for (const m of [...meses].sort().slice(-12)) if (m !== mes) porMes[m] = doPainelMes(estado, m, agora);
+  // O mês base também entra em porMes: o painel lê qualquer mês consultado do mesmo lugar.
+  for (const m of [...meses].sort().slice(-12)) porMes[m] = m === mes ? r : doPainelMes(estado, m, agora);
   return { ...r, porMes };
 }
 function doPainelMes(estado, mes, agora = Date.now()) {
@@ -263,7 +264,10 @@ function doPainelMes(estado, mes, agora = Date.now()) {
   for (const g of resumoMes.lancamentos) addFonte(g.fonte || 'manual', g.valor);
   const totalPendente = moeda(pendentes.reduce((s, p) => s + Number(p.valor || 0), 0));
   const quantidadePendente = pendentes.length;
-  return { ...resumoMes, semValor, semData, aConferir: aConferir + ambiguos, ambiguos: resumoMes.ambiguos || [],
+  // semDados: nenhum gasto, pedido nem orçamento previsto neste mês (sem_data vale para todos os meses e não conta).
+  const motivosDoMes = Object.entries(excluidosPorMotivo).some(([k, n]) => n && k !== 'sem_data' && k !== 'pedido_sem_data_ou_valor');
+  const semDados = !resumoMes.linhas.length && !resumoMes.lancamentos.length && !quantidadePendente && !semValor && !pedidosSemEtapa.length && !motivosDoMes;
+  return { ...resumoMes, semDados, semValor, semData, aConferir: aConferir + ambiguos, ambiguos: resumoMes.ambiguos || [],
     excluidosSemDataOuValor: semValor + semData, excluidosPorMotivo, detalheOutros, porFonte,
     aClassificar: { quantidade: quantidadePendente, total: totalPendente, itens: pendentes.sort((a, b) => a.dia.localeCompare(b.dia)) },
     pedidosSemEtapa, parcial: !!(semValor || semData || aConferir || ambiguos || resumoMes.divergencias.length || quantidadePendente) };

@@ -132,8 +132,10 @@ function criarCasaFerramentas({ estado = {}, agora = Date.now, casa = null, extr
   const orcamento = async ({ mes = null } = {}) => {
     const O = require('./orcamento');
     const alvo = mes || new Date(agora() - 3 * 3600000).toISOString().slice(0, 7);
-    const resumo = O.doPainel(estado, alvo, agora());
-    return envelope('orcamento', { dados: resumo, status: resumo.parcial ? 'parcial' : null, fonte: ['orcamento.js', 'extras.gastos', 'compras'], erros: resumo.divergencias && resumo.divergencias.length ? [{ fonte: 'conciliacao', mensagem: resumo.divergencias.length + ' divergência(s) entre fontes' }] : [] });
+    // Só o mês pedido (sem porMes com outros meses). Mês sem dados diz "período sem dados" e nunca devolve outro mês.
+    const resumo = O.doPainel(estado, alvo, agora(), { comPorMes: false });
+    if (resumo.semDados === true) resumo.mensagem = 'Período sem dados: nenhum gasto, pedido ou orçamento registrado em ' + alvo + '.';
+    return envelope('orcamento', { dados: resumo, status: resumo.semDados === true ? 'vazio' : resumo.parcial ? 'parcial' : null, fonte: ['orcamento.js', 'extras.gastos', 'compras'], erros: resumo.divergencias && resumo.divergencias.length ? [{ fonte: 'conciliacao', mensagem: resumo.divergencias.length + ' divergência(s) entre fontes' }] : [] });
   };
 
   const entregas = async ({ pagina = 1, porPagina = 20 } = {}) => {
