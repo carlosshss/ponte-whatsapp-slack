@@ -170,3 +170,31 @@ test('L06: painel recebe atraso e checagem e o agendador respeita a manhã', asy
   const toque = fonte.slice(fonte.indexOf('async function toqueExato('));
   assert.match(toque, /vigiaFontes\.tocar\(opcao, idEnquete\).*if \(rv\) return rv;[\s\S]*menu\.tocar/);
 });
+
+test('L14: deixar como está não silencia e uma nova leitura normaliza o painel', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: T0 });
+  const { vigia, st, relogio, enviados } = montar();
+  relogio.agora += 3 * DIA;
+  await vigia.tique();
+  const saldo = enviados.find(e => /Banco: saldo/.test(e.titulo));
+  assert.match(await vigia.tocar(OPCOES.DEIXAR, saldo.id), /Deixo como está/);
+  assert.equal(porChave(vigia, 'banco-saldo').silenciadaAte, null);
+  st.banco.leituras.saldo.validaEm = relogio.agora;
+  await vigia.tique();
+  assert.equal(porChave(vigia, 'banco-saldo').estado, 'atualizada');
+  assert.equal(vigia.painel().find(f => f.chave === 'banco-saldo').silenciadaAte, null);
+});
+
+test.todo('L14: silêncio vencido volta a avisar uma única vez', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: T0 });
+  const { vigia, relogio, enviados } = montar();
+  relogio.agora += 3 * DIA;
+  await vigia.tique();
+  const saldos = () => enviados.filter(e => /Banco: saldo/.test(e.titulo));
+  await vigia.tocar(OPCOES.SILENCIAR, saldos()[0].id);
+  relogio.agora += 25 * 3600000;
+  await vigia.tique();
+  await vigia.tique();
+  assert.equal(porChave(vigia, 'banco-saldo').silenciadaAte, null);
+  assert.equal(saldos().length, 2);
+});

@@ -22,3 +22,19 @@ test('L11: o aspirador continua verificável sem executar o simulador no portão
   assert.equal(r.status, 0, r.stderr);
   assert.ok(fs.readFileSync(arquivo, 'utf8').match(/^test\(/gm).length >= 31);
 });
+
+test('L13: cada script clássico carrega na ordem do HTML sem símbolos removidos', () => {
+  const ctx = require('./painel-dom-fixture').contextoDom('#hoje');
+  const arquivos = require('./painel-web-fonte').arquivosAppWeb();
+  assert.equal(arquivos.at(-1), 'app.js');
+  for (const nome of arquivos) {
+    let fonte = fs.readFileSync(path.join(__dirname, 'painel-web', nome), 'utf8');
+    if (nome === 'app.js') fonte = fonte.replace(/\niniciar\(\);\s*$/, '\n');
+    assert.doesNotMatch(fonte, /\b(?:abaMelhorias|abaChat|carregarChat|enviarChat)\s*\(/);
+    new (require('node:vm').Script)(fonte, { filename: nome }).runInContext(ctx);
+  }
+  assert.equal(ctx.destinoAtual()[0], 'hoje');
+});
+test.todo('L13: desenhar não consulta a lista removida de pedidos', () => {
+  assert.doesNotMatch(require('./painel-dom-fixture').carregarApp().ctx.desenhar.toString(), /#historico-pedidos/);
+});
