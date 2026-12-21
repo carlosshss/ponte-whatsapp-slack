@@ -352,6 +352,8 @@ test('aspirador: cancelar com a pausa da volta não confirmada: a nota diz que o
     assert.ok(await esperarAte(() => avisos.some((x) => /▶️ Começou Sala/.test(x))), 'começou a limpar: ' + avisos.join(' | '));
     await r.cancelar();
     assert.equal(r.planoAtual().situacao, 'cancelado');
+    // cancelar() só espera confirmaAcao*10 (2 s); com 3 tentativas de pausa a nota final chega depois
+    assert.ok(await esperarAte(() => avisos.some((x) => /⏹️/.test(x))), 'a nota de cancelamento chegou: ' + avisos.join(' | '));
     const nota = avisos.find((x) => /⏹️/.test(x));
     assert.ok(nota && /O robô está voltando à base: não consegui segurar\./.test(nota), avisos.join(' | '));
     assert.ok(!/parou onde estava/.test(nota), nota);
