@@ -53,9 +53,17 @@ test('UX19: comparador online só usa base de medida comprovadamente igual', () 
   assert.match(ofertas, /comparacaoOnlineDaOferta\(o, p\)/);
   // filtros e cobertura usam estados da cotação, não só preco != null
   const precos = app.slice(app.indexOf('function precosDaCasa'), app.indexOf('function estadoPreco'));
-  assert.match(precos, /estadoCotacao === 'compativel'/);
-  assert.match(precos, /estadoCobertura\(i\) === 'incompativel'/);
-  assert.match(precos, /estadoCobertura\(i\) === 'kit'/);
-  assert.match(app, /estadoCotacao === 'anterior' \? 'conferir'/);
+  // >>> UX56 TROCA 5 (decisão do dono, 21/12/2026) — início
+  // Antes: /estadoCotacao === 'compativel'/, /estadoCobertura\(i\) === 'incompativel'/, /estadoCobertura\(i\) === 'kit'/ em precosDaCasa
+  // garantia preservada por: teste-casa-contagem.js 'UX56 a' (precedência dos baldes: incompatível e kit fora de confirmados) e 'UX56 b2'.
+  assert.match(precos, /cp\.incompativeis/);
+  assert.match(precos, /cp\.kits/);
+  assert.match(precos, /cp\.confirmados/);
+  // <<< UX56 TROCA 5 — fim
+  // >>> UX56 TROCA 5b (decisão do dono, 21/12/2026) — início
+  // Antes: assert.match(app, /estadoCotacao === 'anterior' \? 'conferir'/);
+  // garantia preservada por: teste-casa-contagem.js 'UX56 i' (item com preço anterior renderizado na grade cai em "conferir", nunca em "oferta").
+  assert.match(app, /anterior: 'conferir'/);
+  // <<< UX56 TROCA 5b — fim
   assert.match(app, /Produto incompatível/);
 });

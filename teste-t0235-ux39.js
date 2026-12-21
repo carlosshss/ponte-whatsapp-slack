@@ -53,9 +53,13 @@ test('UX39: kit é categoria exclusiva, não preço exato nem cobertura da lista
   assert.equal(P.planoMensal().itens.every((i) => i.preco === null), true, 'kit não vira custo exato');
   const a = app();
   const precos = a.slice(a.indexOf('function precosDaCasa'), a.indexOf('function estadoPreco'));
-  assert.match(precos, /estadoCotacao === 'compativel' && i\.preco != null/);
-  assert.match(precos, /!i\.kit/);
+  // >>> UX56 TROCA 6 (decisão do dono, 21/12/2026) — início
+  // Antes: /estadoCotacao === 'compativel' && i\.preco != null/, /!i\.kit/, /kits/ em precosDaCasa
+  // garantia preservada por: teste-casa-contagem.js 'UX56 a'/'a2' (compatível só conta com preço, kit em balde próprio) e 'UX56 b2'.
+  assert.match(precos, /cp\.confirmados/);
+  assert.match(precos, /cp\.kits/);
   assert.match(precos, /kits/);
+  // <<< UX56 TROCA 6 — fim
 });
 
 test('UX39: alternativas só usam identidade confirmada e marcam conferir tamanho', () => {

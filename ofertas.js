@@ -112,7 +112,7 @@ const chaveParecida = (o) => [norm(o.loja), o.preco, o.validade || '', norm(o.pr
 const diaMs = 86400000;
 /** Sem data publicada, a oferta fica 48 h (a validade informada sempre manda). */
 const JANELA_SEM_DATA_MS = 2 * diaMs;
-const estoqueBaixo = (itens) => itens.filter((e) => ['acabou', 'acabando', 'pouco'].includes(e.estado));
+const estoqueBaixo = (itens) => itens.filter(require('./contagem-casa').emFalta);
 const chaveOferta = (o) => [norm(o.loja), norm(o.produto), o.preco, o.validade ? (o.inicio || '') + '–' + o.validade : dia(new Date(o.quando))].join('|');
 // Datas em AAAA-MM-DD: a oferta vale o último dia inteiro (inclusive as 23:59) e sai no dia seguinte.
 const dentroDaValidade = (o, hoje) => (!o.inicio || o.inicio <= hoje) && o.validade >= hoje;

@@ -77,7 +77,14 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
   };
   function dados(opcoes = {}) {
     const estoque = extras ? extras.listaEstoque() : [];
+    // UX56: a contagem da Casa é calculada aqui, uma vez; o painel só lê (contagem-casa.js). Cada item da lista de preços leva o seu balde.
+    const CC = require('./contagem-casa');
+    const ofertasLocais = ofertasParaCasa(estado, estoque);
+    const appsLojas = appsCasa()?.painel() || null;
+    const precosLista = (precosDaLista ? precosDaLista() : []).map((i) => ({ ...i, balde: CC.baldeDePreco(i) }));
+    const contagens = CC.contagemCasa({ estoque, precosDaLista: precosLista, ofertas: ofertasLocais, ciclo: appsLojas ? appsLojas.ultima : null, agora: Date.now() });
     return {
+      contagens,
       categorias: CATEGORIAS, aExplicar: aExplicar(),
       entregas: require('./compras-entregas').unificar({ pedidos: estado.compras?.pedidos || [], encomendas: estado.extras?.encomendas || [], agora: Date.now() }),
       previsao: require('./consumo-previsao').prever(extras ? extras.listaEstoque() : [], { agora: Date.now(), aCaminhoPorNome: new Map(aCaminho().map((i) => [chaveProduto(i.nome), i])) }),
@@ -98,13 +105,13 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
         const sugestao = require('./casa-produtos').sugerirNome(nome);
         return sugestao && !estado.nomesRecusados?.includes(nome) ? [{ nome, sugestao }] : [];
       }),
-      estoque, ofertasLocais: ofertasParaCasa(estado, estoque), appsLojas: appsCasa()?.painel() || null,
+      estoque, ofertasLocais, appsLojas: appsLojas ? { ...appsLojas, ciclo: contagens.ciclo } : null,
       precos: [...(mercado ? mercado.listaPainel().map((p) => {
         const externo = p.origemLeitura === 'historico_externo' || p.resultado?.origemLeitura === 'historico_externo' || p.legado === true;
         return { ...p, ...(externo ? { origemLeitura: 'historico_externo', legado: true } : {}),
           pareceMesmo: estoque.find((e) => chaveProduto(e.nome) !== chaveProduto(p.nome) && require('./casa-produtos').pareceMesmo(p.nome, e.nome))?.nome || null };
       }) : []), ...(extras ? extras.vigiasPainel() : [])],
-      precosDaLista: precosDaLista ? precosDaLista() : [],
+      precosDaLista: precosLista,
       // T-0232/R3: continuidade da conversa do balcão — só metadados, nunca conteúdo.
       conversaBalcao: (() => { const cb = conversaBalcao(); return cb && cb.metadados ? cb.metadados() : null; })(),
       // T-0232/R8: controle do assistente — estado dos avisos (sem conteúdo de conversa).
@@ -198,7 +205,7 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       if (c.podeCopiar) o.push({ icone: '📒', titulo: 'Este mês está sem contas', texto: `No mês passado foram ${c.podeCopiar}. Quer repetir todas?`, acoes: [{ rotulo: 'Repetir as contas', corpo: { acao: 'copiarMes' } }] });
     }
     if (d.aExplicar.length) o.push({ icone: '❓', titulo: d.aExplicar.length === 1 ? 'Falta dizer o que foi 1 gasto' : `Falta dizer o que foram ${d.aExplicar.length} gastos`, texto: 'É só tocar na categoria.', acoes: [{ rotulo: 'Responder', aba: 'dinheiro' }] });
-    const faltando = d.estoque.filter((x) => x.estado === 'acabou' || x.estado === 'acabando');
+    const faltando = d.estoque.filter(require('./contagem-casa').emFalta);
     if (faltando.length > 2) o.push({ icone: '🧺', titulo: `${faltando.length} itens para repor`, texto: faltando.slice(0, 4).map((e) => maiuscula(e.nome)).join(', ') + (faltando.length > 4 ? ' e mais ' + (faltando.length - 4) : ''), acoes: [{ rotulo: 'Ver a lista', aba: 'casa', destino: 'casa/lista' }] });
     else for (const e of faltando) {
       o.push({ icone: '🧺', titulo: `${maiuscula(e.nome)}: ${e.estado}`, texto: '', acoes: [{ rotulo: 'Já comprei', corpo: { acao: 'estoque', nome: e.nome, estado: 'tem' } }, { rotulo: 'Procurar preço', corpo: { acao: 'procurarNome', nome: e.nome }, depois: 'casa/precos' }] });
