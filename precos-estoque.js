@@ -185,7 +185,7 @@ function migrarCentavos1512(P, log = () => {}) {
   return true;
 }
 
-function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, buscarNosApps = null, aCaminho = () => [], log = () => {}, agora = Date.now }) {
+function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null, listar, buscar, buscarNosApps = null, aCaminho = () => [], log = () => {}, agora = Date.now }) {
   const P = (estado.precosEstoque = estado.precosEstoque || {});
   P.itens = P.itens || {};
   migrarCentavos1512(P, log) && salvarEstado();
@@ -197,6 +197,8 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
     if (revalidarPrecos(P, listar, log)) salvarEstado();
     const t = agora(), h = new Date(t).getHours();
     if (rodando || h < 8 || h >= 22 || t < (P.pausaAte || 0)) return null;
+    // item sem tamanho de pacote conhecido: uma pergunta com botões por vez (nunca palpite)
+    if (perguntar) await require('./embalagem-item').perguntarPendentes({ estado, lista: listar(), perguntar, salvarEstado, agora }).catch((e) => log('! embalagem: ' + e.message));
     const fila = listar().filter((i) => norm(i.nome) && t >= (registroDe(P, i.nome)?.proxima || 0))
       .sort((a, b) => Number(repor(b)) - Number(repor(a)) || (registroDe(P, a.nome)?.tentou || 0) - (registroDe(P, b.nome)?.tentou || 0));
     const alvo = fila[0];
@@ -230,7 +232,9 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
       const preco = o.preco / 100;
       const frete = Number.isFinite(o.frete) ? o.frete / 100 : null;
       const tituloNovo = String(o.nome || '').slice(0, 140);
-      const cad = { ...cadastroDe(Object.assign({}, r, { nome: alvo.nome }), listar), ...alvo, nome: alvo.nome };
+      const cadBase = cadastroDe(Object.assign({}, r, { nome: alvo.nome }), listar);
+      const cad = { ...cadBase, ...alvo, nome: alvo.nome };
+      if (cadBase.embalagemAConfirmar === true) Object.defineProperty(cad, 'embalagemAConfirmar', { value: true, enumerable: false });
       // Kit sinalizado pelo app fica como aviso de kit (fora do histórico e da conta); identidade/marca/tipo continuam exigidos.
       const motivo = motivoIncompativel(cad, tituloNovo);
       if (motivo) { r.erro = 'sem anúncio compatível (' + motivo + ')'; r.semOferta = false; r.proxima = t + 22 * HORA; delete r.atual; return r; }
@@ -503,7 +507,8 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, listar, buscar, b
     const medida = mostrarPreco ? M.lerMedida(r.atual.titulo) : null;
     const unitario = mostrarPreco ? M.precoPorMedida(r.atual.preco, r.atual.titulo) : null;
     return { precoTexto: mostrarPreco ? M.precoComMedida(r.atual.preco, r.atual.titulo) : '', precoReferencia: mostrarPreco ? M.textoDaMedida(r.atual.preco, r.atual.titulo) : '',
-      nome: i.nome, marca: i.marca || '', qtdPacote: i.qtdPacote ?? null, unPacote: i.unPacote || '', conflitos: i.conflitos || [], identidadeConfirmada: !!(st.compativel && !(Array.isArray(i.conflitos) && i.conflitos.length)), produto: r.atual?.titulo || '', estado: i.estado || '', preco: mostrarPreco ? r.atual.preco : null, precoAnterior: r.atual ? r.atual.preco : null, frete: mostrarPreco ? (r.atual.frete ?? null) : null,
+      nome: i.nome, marca: i.marca || '', qtdPacote: i.qtdPacote ?? null, unPacote: i.unPacote || '', embalagemFonte: i.embalagemFonte || null,
+      embalagemAConfirmar: i.embalagemAConfirmar === true, embalagemOpcoes: i.embalagemAConfirmar === true ? require('./embalagem-item').opcoesDeEmbalagem(i.nome, estado).map((m) => ({ qtd: m.qtd, un: m.un, rotulo: require('./embalagem-item').rotuloMedida(m) })) : [], conflitos: i.conflitos || [], identidadeConfirmada: !!(st.compativel && !(Array.isArray(i.conflitos) && i.conflitos.length)), produto: r.atual?.titulo || '', estado: i.estado || '', preco: mostrarPreco ? r.atual.preco : null, precoAnterior: r.atual ? r.atual.preco : null, frete: mostrarPreco ? (r.atual.frete ?? null) : null,
       titulo: r.atual?.titulo || '', loja: r.atual?.loja || null, lojaNome: r.atual?.loja ? LC.nomeDaLoja(r.atual.loja) : null, link, linkTipo: tipoLink, linkRotulo: tipoLink ? LC.ROTULO_TIPO[tipoLink] : null,
       legado: st.estado === 'legado', alternativas, motivoSemOferta: r.motivoSemOferta || null,
       quando: r.atual?.em || r.tentou || 0, tentou: r.tentou || 0, kit: !!(st.estado === 'kit' || (valido && r.atual?.kit)),

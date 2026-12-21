@@ -146,7 +146,7 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   const estadoDe = (e) => e.estado || (e.qtd == null ? null : e.qtd <= 0 ? 'acabou' : e.qtd <= e.min ? 'acabando' : 'tem');
   const faltando = () => Object.entries(X.estoque).filter(([, e]) => ['acabou', 'acabando'].includes(estadoDe(e)));
   /** A lista da Casa é esta: situação, quantidade e a ficha canônica (estoque explícito; vigia só completa vazio). */
-  const listaEstoque = () => Object.entries(X.estoque).map(([nome, e]) => {
+  const listaEstoque = () => require('./embalagem-item').completarLista(Object.entries(X.estoque).map(([nome, e]) => {
     const item = { nome, estado: estadoDe(e), qtd: e.qtd ?? null, minimo: e.min ?? 1 };
     if (e.marca) item.marca = e.marca;
     if (e.qtdPacote != null) { item.qtdPacote = e.qtdPacote; item.unPacote = e.unPacote || 'un'; }
@@ -171,7 +171,7 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
     if (e.recorrente) item.recorrente = true;
     if (e.validade) item.validade = e.validade;
     return item;
-  }).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  }), estado).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   function marcarEstoque(nome, est, { criar = false } = {}) {
     if (!['tem', 'acabando', 'acabou'].includes(est)) return false;
     let k = Object.keys(X.estoque).find((x) => chaveProduto(x) === chaveProduto(nome));

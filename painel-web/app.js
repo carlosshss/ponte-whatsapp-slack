@@ -2096,7 +2096,12 @@ function cartaoPrecoDaLista(i) {
   const historico = histOk.length > 1 ? dobra(chave, 'Histórico de referências (' + histOk.length + ')', el('ul', { class: 'casa-fontes' },
     histOk.map((h) => el('li', {}, [diaMes(h.dia) + (h.horarioConhecido !== false && h.em ? ' ' + new Date(h.em).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }) : ' · horário não informado'),
       h.origem || h.lojaNome || (h.loja ? nomeLoja(h.loja) : 'origem não informada'), h.texto || reais(h.preco), h.titulo].filter(Boolean).join(' · '))))) : null;
-  return el('article', { class: 'cartao cartao-preco casa-preco-lista' }, cabeca, leitura, el('div', { class: 'rodape-preco' }, acoes, historico));
+  // Embalagem a confirmar: sem nota nem compra do item, o dono escolhe o tamanho com um toque (nada de palpite).
+  const pacote = i.embalagemAConfirmar ? el('div', { class: 'casa-embalagem-confirmar' },
+    el('p', { class: 'suave' }, 'Tamanho do pacote a confirmar: sem ele não comparo este item com os anúncios.'),
+    (i.embalagemOpcoes || []).length ? el('div', { class: 'botoes' }, i.embalagemOpcoes.map((o) => botao(o.rotulo, { acao: 'embalagemConfirmar', nome: i.nome, qtd: o.qtd, un: o.un }, { rotuloLongo: 'O pacote de ' + i.nome + ' é de ' + o.rotulo })))
+      : el('p', { class: 'suave' }, 'Ainda não li nenhum tamanho para oferecer. Informe no item do estoque.')) : null;
+  return el('article', { class: 'cartao cartao-preco casa-preco-lista' }, cabeca, leitura, pacote, el('div', { class: 'rodape-preco' }, acoes, historico));
 }
 /** Itens da lista de compras com o preço da Amazon/apps, o veredito e o histórico (precos-estoque.js). */
 function precosDaListaDeCompras(itens, { acompanhamento = false } = {}) {

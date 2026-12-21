@@ -122,7 +122,12 @@ function casaProduto(item, titulo, marca = '') { return produtoCombina(item, tit
 const porEmbalagem = (m) => (m.kit && m.pacote > 1 && m.qtd ? m.qtd / m.pacote : m.qtd);
 function medidaDoItemCadastro(item) {
   const d = dadosDoItem(item);
-  if (d.qtd != null && Number(d.qtd) > 0 && d.un) return M.medidaDoItem(d.nome, d.qtd, d.un);
+  if (d.qtd != null && Number(d.qtd) > 0 && d.un) {
+    const m = M.medidaDoItem(d.nome, d.qtd, d.un);
+    // Embalagem em unidades ("80 un") vale como pacote com essa contagem quando o nome não diz outra coisa.
+    if (!m.base && !(m.pacote > 1) && /^un(?:idades?)?$/i.test(String(d.un)) && Number(d.qtd) > 1) return { ...m, qtd: Number(d.qtd), pacote: Number(d.qtd) };
+    return m;
+  }
   return M.lerMedida(d.nome);
 }
 function tamanhoServe(item, titulo) {
@@ -199,6 +204,12 @@ function motivoEstruturado(item, titulo) {
       && !/\b(?:rende|rendimento|equivale|equivalen\w*)\b[^.;]{0,24}\d+(?:[.,]\d+)?\s*(?:l|litros?|ml)\b/i.test(semTitulo)) {
       if (!primeiraFalha) primeiraFalha = { tipo: 'rendimento', texto: 'leite em pó sem equivalência de rendimento' };
       continue;
+    }
+    // Embalagem do item ainda "a confirmar" (sem cadastro, nota nem compra): título com pacote por contagem não é confirmado.
+    if (item && item.embalagemAConfirmar === true && capacidadeDe(dAlt.nome) == null) {
+      const bt = M.lerMedida(titulo);
+      // só pacote por contagem (kit já é "a conferir" por outra regra): sem saber quantas unidades o item pede, o preço do pacote não é comparável (peso e volume seguem a regra de sempre)
+      if (!bt.base && bt.pacote > 1 && !bt.kit) { if (!primeiraFalha) primeiraFalha = { tipo: 'medida_cadastro_indefinida', texto: 'Tamanho desejado não definido no cadastro' }; continue; }
     }
     if (!tamanhoServe(dAlt, titulo)) {
       const a = medidaDoItemCadastro(dAlt), b = M.lerMedida(titulo);

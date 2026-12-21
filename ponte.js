@@ -2018,6 +2018,7 @@ async function iniciarSlack() {
       if (agente && agente.votar) { const rv = await agente.votar(opcao, 'grupo'); if (rv) return rv; }
       if (barbeiro) { const rb = await barbeiro.tocar(opcao, perguntarNoGrupo); if (rb) return rb; } // enquete do corte feita no grupo
       if (acompanhamento) { const r = await acompanhamento.comando(opcao); if (r) return r; }
+      const re = require('./embalagem-item').tocarEmbalagem(estado, opcao); if (re) { salvarEstado(); return re; }
       const rp = perguntaPublicacao.tocar(opcao); if (rp) return rp;
       return melhorias ? melhorias.tocar(opcao) : null;
     },
@@ -2155,6 +2156,7 @@ async function iniciarSlack() {
       if (agente && agente.votar) { const rv = await agente.votar(opcao, 'avisos'); if (rv) return rv; }
       if (u.normalizarOpcao(opcao) === 'reiniciar agora' && agente) { await agente.reiniciarPeloDono(); return null; }
       if (acompanhamento) { const ra = await acompanhamento.comando(opcao); if (ra) return ra; }
+      const re = require('./embalagem-item').tocarEmbalagem(estado, opcao); if (re) { salvarEstado(); return re; }
       const rp = perguntaPublicacao.tocar(opcao); if (rp) return rp === true ? null : rp;
       const rm = melhorias ? await melhorias.tocar(opcao) : null;
       if (rm) return rm === true ? null : rm;
@@ -2572,7 +2574,7 @@ async function iniciarSlack() {
   const appsCelular = require('./marketplaces/apps-celular').criarAppsCelular({ log, pastaCapturas: path.join(BASE, 'encartes'),
     // digests das páginas de encarte já lidas (estado.appsLojas.paginasLidas): não relê na mesma semana
     paginasLidas: ((estado.appsLojas = estado.appsLojas || {}).paginasLidas = estado.appsLojas.paginasLidas || {}) });
-  precosEstoque = require('./precos-estoque').criarPrecosEstoque({ estado, salvarEstado, log, listar: () => extras.listaEstoque(), buscarNosApps: (item) => appsCasa?.buscarItem(item, { registrar: false }), aCaminho: () => compras.itensACaminho() });
+  precosEstoque = require('./precos-estoque').criarPrecosEstoque({ estado, salvarEstado, log, perguntar: (t, o) => (avisos && avisos.pronto() ? avisos.enquete(t, o, null) : Promise.resolve(false)), listar: () => extras.listaEstoque(), buscarNosApps: (item) => appsCasa?.buscarItem(item, { registrar: false }), aCaminho: () => compras.itensACaminho() });
   extras.definirListaDeCompras((local) => precosEstoque.texto(local));
   compras = require('./compras').criarCompras({ base: BASE, estado, salvarEstado, extras, mercado, contas, google,
     enquete: (t, o, opts) => (avisos && avisos.pronto() ? avisos.enquete(t, o, null, opts || {}) : Promise.resolve(false)),

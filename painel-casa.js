@@ -414,6 +414,13 @@ function criarPainelCasa({ estado, salvarEstado, extras = null, mercado = null, 
       }
       case 'explicar': return r(banco && (cat || c.cat === 'ignorar') && banco.comando(`explico ${id} ${cat ? cat[0] : 'ignorar'}`) ? (cat ? `Anotado em ${cat[1]}.` : 'Tirei da lista.') : '');
 
+      case 'embalagemConfirmar': {
+        // Um toque num tamanho oferecido: fica guardado para o mesmo item (a mesma resposta do WhatsApp).
+        const ok = nome && require('./embalagem-item').responderEmbalagem(estado, nome, c.qtd, c.un);
+        if (!ok) return { ok: false, texto: 'Não entendi o tamanho do pacote. Escolha uma das opções.' };
+        salvarEstado();
+        return { ok: true, texto: `${maiuscula(nome)}: pacote anotado.` };
+      }
       case 'estoque': return r(extras && extras.marcarEstoque(nome, c.estado) && `${maiuscula(nome)}: ${c.estado}.`);
       case 'estoqueNovo': {
         if (!extras || !nome) return { ok: false, texto: 'Escreva o nome do item.' };
