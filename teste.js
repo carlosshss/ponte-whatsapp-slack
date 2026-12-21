@@ -9374,6 +9374,7 @@ require('./teste-identidade');
 require('./teste-embalagem');
 require('./teste-compatibilidade');
 require('./teste-ranking');
+require('./teste-reprocessar');
 
 require('./teste-financeiro-homologacao');
 
