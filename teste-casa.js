@@ -482,7 +482,8 @@ test('Casa R11: garantias e preventivas vencidas chamam atenção', () => {
   assert.equal(eq.comando('coisa qualquer'), null);
 });
 
-test('Casa R11: fatura de energia guarda o consumo para ver a tendência', async () => {
+test('Casa R11: fatura de energia guarda o consumo para ver a tendência', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-20T12:00:00-03:00') });
   const { criarContas, lerFaturaCelesc } = require('./contas');
   const texto = 'Unidade Consumidora: 4.227.202.011-77 Data de vencimento: 10/01/2027 Valor da fatura: R$ 189,90 Consumo de energia: 245 kWh Mes de referencia: 12/2026 Endereco: Rua das Flores, 100 - Bela Alianca Confira aqui';
   const f = lerFaturaCelesc(texto);
@@ -513,7 +514,8 @@ test('Casa R11: painel mostra equipamentos e avisa garantia vencendo em Hoje', (
   assert.ok(cartoes.some((c) => /Garantia de TV/.test(c.titulo)), 'o vencimento aparece em Hoje');
 });
 
-test('Casa R12: o assistente responde as perguntas naturais da Casa', async () => {
+test('Casa R12: o assistente responde as perguntas naturais da Casa', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-20T12:00:00-03:00') });
   const { criarCasaAssistente } = require('./casa-assistente');
   const { criarPrecosEstoque } = require('./precos-estoque');
   const dia = 86400000, agora = Date.now();
@@ -1280,7 +1282,8 @@ test('Casa R27: acompanhamento único sem duplicar, com alteração, pausa e ret
   assert.equal(envios.length, 0, 'nenhuma mensagem real: nada sai do registro');
 });
 
-test('Casa R28: telas novas trazem fonte e horário e formulários salvam e aparecem na releitura', () => {
+test('Casa R28: telas novas trazem fonte e horário e formulários salvam e aparecem na releitura', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-20T12:00:00-03:00') });
   const { criarPainelCasa } = require('./painel-casa');
   const itens = { cafe: { nome: 'café', qtd: 2, validade: null, estado: 'tem', minimo: 1 } };
   const estado = { extras: { estoque: itens, gastos: [] } };

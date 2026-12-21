@@ -618,7 +618,8 @@ test('banco: compras viram gastos sem duplicar, 1ª vez só do mês, não-compra
   assert.equal(estado.extras.gastos.length, 3); // vínculo é por transação: a compra repetida de mesmo valor/dia é outro gasto
 });
 
-test('contas de casa: importa sem duplicar, fixas se repetem, paguei/recebi, vencimentos e casamento com o banco', () => {
+test('contas de casa: importa sem duplicar, fixas se repetem, paguei/recebi, vencimentos e casamento com o banco', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-20T12:00:00-03:00') }); // relógio fixo, e não no dia 11: no dia do vencimento a importação do teste (dia 11) seria tomada como "vencimento padrão"
   const hoje = new Date(2026, 11, 11); // 11/12/2026
   const estado = {}; const c = require('./contas').criarContas({ estado, salvarEstado() {} });
   const lista = [
@@ -3362,20 +3363,22 @@ test('contas: o que vem no cartão sai da lista, a casa vai com as parceladas e 
   const estado = { contas: { lanc: [l(1, 'Salario', 5000, 'entrada'), l(2, 'Casa', 2000), l(3, 'Luz', 300), l(4, 'Academia', 115), l(5, 'Cabelo', 168), l(6, 'Loovi', 137), l(7, 'Parcelas Cartão', 802), l(8, 'Cartão Mensal', 1500), l(9, 'Net', 130)],
     fin: { f: { id: 'f', nome: 'IMOVEL', pagas: 9, total: 412, saldoDevedor: 1000, pagamentos: [{ data: mes + '-07', valor: 2116.48 }] } } } };
   const c = criarContas({ estado, salvarEstado() {} });
-  assert.equal(c.doPainel().aPagar.length, 8, 'sem cartões lidos do banco, tudo como antes'); assert.equal(c.doPainel().cartoes, null);
+  const doMes = (d) => d.aPagar.filter((x) => x.data.startsWith(mes)); // a janela de 30 dias também traz a ocorrência de janeiro das contas que se repetem (Luz e Net); o que o teste confere é a de dezembro
+  assert.equal(doMes(c.doPainel()).length, 8, 'sem cartões lidos do banco, tudo como antes'); assert.equal(c.doPainel().cartoes, null);
+  assert.deepEqual(c.doPainel().aPagar.filter((x) => !x.data.startsWith(mes)).map((x) => x.nome + ' ' + x.data).sort(), ['Luz 2027-01-11', 'Net 2027-01-11'], 'a janela de 30 dias mostra a ocorrência de janeiro');
   const cartao = { nome: 'Caixa', aVista: 50, vence: '2027-01-10', fechada: null, parcelas: [{ nome: 'Loja', valor: 100, numero: 5, total: 10, resta: 600 }] };
   // o vigia do banco guarda os cartões; falha depois não apaga o que já tinha
   let falha = false;
   const b = criarBanco({ estado, salvarEstado() {}, contas: c, extras: null, enviar: async () => {}, financas: { pluggyOk: () => true, transacoes: async () => [], cartoes: async () => { if (falha) throw new Error('fora'); return [cartao]; }, comprovantes: () => [] } });
   await b.lerCartoes(); falha = true; await b.lerCartoes(); assert.equal(estado.banco.cartoes.lista.length, 1);
   const d = c.doPainel();
-  assert.deepEqual(d.aPagar.map((x) => x.nome).sort(), ['Luz', 'Net']); assert.equal(d.despesas, 430);
+  assert.deepEqual(doMes(d).map((x) => x.nome).sort(), ['Luz', 'Net']); assert.equal(d.despesas, 430);
   assert.equal(d.cartoes.total, 50); assert.equal(d.cartoes.parceladas, 2216.48); assert.equal(d.cartoes.casa.paga, true);
   assert.equal(d.saldo, 2303.52, '5000 - 430 - 50 - 100 - 2116,48');
   assert.deepEqual([...d.cartoes.foraDaLista].sort(), ['Academia', 'Cabelo', 'Cartão Mensal', 'Loovi', 'Parcelas Cartão']);
   assert.equal(c.casar(115, mes + '-11'), null, 'compra de 115 no cartão não dá baixa na academia'); assert.match(c.comando('a pagar'), /Caixa: R\$ 50,00[\s\S]*Loja: R\$ 100,00 \(5 de 10\)/);
   const p = criarPainelCasa({ estado, salvarEstado() {}, contas: c });
-  assert.match(p.acao({ acao: 'noCartao', nome: 'Net' }).texto, /saiu das contas/); assert.equal(c.doPainel().aPagar.length, 1);
+  assert.match(p.acao({ acao: 'noCartao', nome: 'Net' }).texto, /saiu das contas/); assert.equal(doMes(c.doPainel()).length, 1);
   assert.match(p.acao({ acao: 'noCartao', nome: 'Net', vai: false }).texto, /voltou/); assert.equal(p.acao({ acao: 'noCartao', nome: 'Nada' }).ok, false);
   cartao.fechada = { total: 900, falta: 900, vence: mes + '-01' };
   assert.ok(p.hoje(p.dados()).some((x) => /Fatura Caixa: R\$ 900,00/.test(x.titulo)));
