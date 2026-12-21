@@ -2165,7 +2165,8 @@ async function iniciarSlack() {
       const rp = perguntaPublicacao.tocar(opcao); if (rp) return rp === true ? null : rp;
       const rm = melhorias ? await melhorias.tocar(opcao) : null;
       if (rm) return rm === true ? null : rm;
-      const mapa = { 'tomei': 'tomei', 'nao tomei': 'nao tomei', 'bebi 250 ml': 'bebi 250', 'bebi 500 ml': 'bebi 500' };
+      const mapa = { 'tomei': 'tomei', 'nao tomei': 'nao tomei', 'teve hoje': 'teve hoje', 'teve ontem': 'teve ontem', 'bebi 250 ml': 'bebi 250', 'bebi 500 ml': 'bebi 500' };
+      if (u.normalizarOpcao(opcao) === 'nada' && /Algo a anotar/.test(info?.titulo || '')) return comandoGrupoTeste('anotar nada');
       const cmd = mapa[u.normalizarOpcao(opcao)];
       return cmd ? comandoGrupoTeste(cmd) : null;
       }
@@ -2420,6 +2421,10 @@ async function iniciarSlack() {
   const avisar = async (texto, tipo, opcoesEnvio) => { if (!waPronto) throw new Error('WhatsApp desconectado'); return avisos.enviar(texto, tipo, opcoesEnvio); };
   lembretes = require('./lembretes').criarLembretes({
     cfg, estado, salvarEstado, log,
+    anotar: async () => {
+      if (avisos && avisos.pronto() && await avisos.enquete('Algo a anotar?', ['Teve hoje', 'Teve ontem', 'Nada'], 'remedio-anotar')) return;
+      return avisar('Algo a anotar? Responda *teve hoje*, *teve ontem* ou ignore.', 'remedio');
+    },
     enviar: async (texto) => {
       if (cfg.lembretePara && waPronto) return wa.sendMessage(u.normalizarNumero(cfg.lembretePara) + '@c.us', texto);
       if (/^💊/.test(texto) && avisos && avisos.pronto() && await avisos.enquete('Remédio da manhã: já tomou?', ['Tomei', 'Não tomei'], 'remedio')) return;

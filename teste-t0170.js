@@ -226,3 +226,84 @@ test('T-0170 Baileys: vídeo, figurinha, localização e documento com legenda c
     assert.deepEqual(votos, [['Tomei', 'Remédio da manhã: já tomou?', ['Tomei', 'Não tomei']]]);
   } finally { await motor.destruir(); fs.rmSync(base, { recursive: true, force: true }); }
 });
+
+// Lembrete do remédio: "não tomei" não para os avisos; só "tomei" para; esquema 2+1+1 no texto e no "teve".
+function lembreteFixo(t, inicio, cfg = {}, estado = {}) {
+  t.mock.timers.enable({ apis: ['Date'], now: inicio });
+  const enviados = [];
+  const c = require('./lembretes').criarLembretes({ cfg, estado, salvarEstado() {}, log() {}, enviar: async (x) => { enviados.push(x); } });
+  return { c, enviados, estado, ir: (ms) => t.mock.timers.setTime(ms) };
+}
+const sexta = (h, m = 0) => new Date(2026, 11, 25, h, m).getTime();
+
+test('lembrete do remédio: "não tomei" (texto ou voto da enquete) não para os avisos; só "tomei" para', async (t) => {
+  const x = lembreteFixo(t, sexta(8, 0));
+  await x.c.tique(); assert.equal(x.enviados.length, 1);
+  assert.match(await x.c.comando('nao tomei'), /^📝 Anotado: ainda não tomou\. Continuo lembrando de 60 em 60 min até você tomar\.$/);
+  assert.equal(x.estado.lembrete.historico.at(-1).resposta, 'nao tomei');
+  x.ir(sexta(9, 0)); await x.c.tique(); assert.equal(x.enviados.length, 2, 'novo aviso 1 h depois');
+  // o voto "Não tomei" chega ao mesmo comando (ponte.js: mapa 'nao tomei')
+  assert.match(await x.c.comando('nao tomei'), /Continuo lembrando/);
+  x.ir(sexta(10, 0)); await x.c.tique(); assert.equal(x.enviados.length, 3);
+  assert.match(await x.c.comando('hoje nao'), /Continuo lembrando/);
+  assert.match(await x.c.comando('tomei'), /Paro os lembretes de hoje/);
+  x.ir(sexta(11, 0)); await x.c.tique(); assert.equal(x.enviados.length, 3, 'depois do "tomei" não avisa mais');
+});
+
+test('lembrete do remédio: o último aviso antes da hora fim diz que é o último de hoje', async (t) => {
+  const x = lembreteFixo(t, sexta(20, 0));
+  await x.c.tique(); assert.doesNotMatch(x.enviados[0], /Último aviso/);
+  x.ir(sexta(21, 0)); await x.c.tique(); assert.match(x.enviados[1], /Último aviso de hoje/);
+  x.ir(sexta(22, 0)); await x.c.tique(); assert.equal(x.enviados.length, 2, 'depois da hora fim não avisa');
+});
+
+test('lembrete do remédio: dose dupla no 1º dia e 1 comprimido no dia seguinte a um "tomei"', async (t) => {
+  const x = lembreteFixo(t, sexta(8, 0));
+  await x.c.tique();
+  assert.match(x.enviados[0], /dose dupla \(2 comprimidos\), de 2 a 24 h antes da relação/);
+  assert.match(x.c.comando('remedio'), /Sequência: não iniciada\. Próxima dose: dose dupla/);
+  await x.c.comando('tomei');
+  assert.match(x.c.comando('remedio'), /Sequência: em andamento.*Próxima dose: 1 comprimido amanhã/);
+  x.ir(new Date(2026, 11, 26, 8, 0).getTime()); await x.c.tique();
+  assert.match(x.enviados[1], /1 comprimido, por volta do mesmo horário de ontem/);
+  assert.doesNotMatch(x.enviados[1], /dupla/);
+  // sequência interrompida: 2 dias depois do "tomei" volta a ser dose dupla
+  x.ir(new Date(2026, 11, 27, 8, 0).getTime()); await x.c.tique();
+  assert.match(x.enviados[2], /dose dupla/);
+  for (const m of x.enviados) assert.doesNotMatch(m, /PrEP|HIV/i);
+});
+
+test('lembrete do remédio: "teve hoje" com "tomei" antes mostra as datas e não traz o aviso de PEP', async (t) => {
+  const x = lembreteFixo(t, sexta(8, 0));
+  await x.c.comando('tomei');
+  const r = await x.c.comando('teve hoje');
+  assert.match(r, /1 comprimido em 26\/12 e 27\/12/);
+  assert.doesNotMatch(r, /PEP|dose dupla antes/);
+});
+
+test('lembrete do remédio: "teve ontem" sem "tomei" antes traz o aviso de PEP e as próximas doses', async (t) => {
+  const x = lembreteFixo(t, sexta(8, 0));
+  const r = await x.c.comando('teve ontem');
+  assert.match(r, /1 comprimido em 25\/12 e 26\/12/);
+  assert.match(r, /⚠️ Sem a dose dupla antes da relação, a PrEP sob demanda não cobre essa vez\. O indicado é procurar um serviço de saúde para PEP em até 72 h\./);
+});
+
+test('lembrete do remédio: o 1º "tomei" do dia gera a pergunta "Algo a anotar?" uma vez; "teve ontem" estende; "Nada" não muda nada', async (t) => {
+  const x = lembreteFixo(t, sexta(8, 0));
+  let perguntas = 0;
+  const c = require('./lembretes').criarLembretes({ cfg: {}, estado: x.estado, salvarEstado() {}, log() {}, enviar: async () => {}, anotar: async () => { perguntas++; }, atraso: 0 });
+  await c.comando('tomei'); await new Promise((r) => setTimeout(r, 20));
+  assert.equal(perguntas, 1);
+  await c.comando('tomei'); await new Promise((r) => setTimeout(r, 20));
+  assert.equal(perguntas, 1, 'só uma vez por dia');
+  const antes = JSON.stringify(x.estado.lembrete);
+  assert.equal(c.comando('anotar nada'), 'Ok.');
+  assert.equal(JSON.stringify(x.estado.lembrete), antes, '"Nada" não muda o estado');
+  assert.equal(x.estado.lembrete.estenderAte, undefined);
+  assert.match(c.comando('teve ontem'), /1 comprimido em 25\/12 e 26\/12/);
+  assert.equal(x.estado.lembrete.estenderAte, '2026-12-26');
+  // dia seguinte: pergunta de novo
+  x.ir(new Date(2026, 11, 26, 8, 0).getTime());
+  await c.comando('tomei'); await new Promise((r) => setTimeout(r, 20));
+  assert.equal(perguntas, 2);
+});
