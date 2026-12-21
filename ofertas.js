@@ -86,12 +86,6 @@ const encaixaOferta = (produto, item) => {
   if (!(alvo.length > 0 && alvo.every((t) => p.includes(t)) && (!tamanho || tamanho === medida(produto)))) return false;
   // o item é o PRODUTO da oferta, não um ingrediente dela: "Macarrão com ovos" não é "Ovo"
   if (!p.slice(0, 2).includes(alvo[0])) return false;
-  // mesma regra quando a ligação some dos tokens ("Biscoito c/ leite" não é "leite"):
-  // item de uma palavra só, precedido de "com/de/c/" e não sendo a primeira palavra
-  if (alvo.length === 1) {
-    const t = norm(produto), alvo0 = alvo[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (new RegExp('\\b(?:com|de|c\\/)\\s+' + alvo0 + 's?\\b').test(t) && !new RegExp('^' + alvo0 + 's?\\b').test(t)) return false;
-  }
   const i = norm(nomeItem), o = norm(produto);
   // "em pó" é tipo de produto: um lado em pó e o outro não nunca é o mesmo item
   if (/\bem po\b/.test(i) !== /\bem po\b/.test(o)) return false;
