@@ -216,6 +216,10 @@ function compatibilidade(item, titulo, { embalagem = null } = {}) {
   const e = motivoEstruturado(item, titulo, { embalagem });
   const alvo = comEmbalagem(item, embalagem), reprovado = !!e;
   const a = medidaDoItemCadastro(typeof alvo === 'object' && alvo ? alvo : { nome: String(alvo || '') }), b = M.lerMedida(titulo);
+  // Decisão do dono (21/12/2026, "Perguntar antes"): item sem tamanho × anúncio em peso/volume não é confirmado: a confirmar.
+  if (!e && embalagem && embalagem.estado === 'a_confirmar' && !(b.kit) && (b.base) && capacidadeDe(dadosDoItem(item).nome) == null && !a.base) {
+    return { estado: 'confirmar_medida', tipo: 'medida_cadastro_indefinida', motivo: 'Tamanho desejado não definido no cadastro', reprovado: false };
+  }
   if (e) {
     const t = e.tipo, motivo = e.texto;
     if (CONFIRMAR.includes(t)) return { estado: 'confirmar_medida', tipo: t, motivo, reprovado };

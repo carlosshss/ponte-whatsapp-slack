@@ -121,6 +121,10 @@ function classificarCotacao(item, r, agora = Date.now(), { embalagem = null } = 
   const M = require('./medida-preco');
   const kit = atual.kit === true || M.lerMedida(atual.titulo || '').kit === true;
   if (kit) return { estado: 'kit', compativel: true, precoUsavel: false, anterior: false, kit: true, contrato: contrato.estado, motivo: 'kit a conferir (não é o pacote escolhido)' };
+  // Decisão do dono (21/12/2026, "Perguntar antes"): item sem tamanho × anúncio em peso/volume espera a confirmação do pacote.
+  if (embalagem && embalagem.estado === 'a_confirmar' && contrato.estado === 'confirmar_medida' && contrato.tipo === 'medida_cadastro_indefinida' && !contrato.reprovado) {
+    return { estado: 'a_confirmar', compativel: false, precoUsavel: false, anterior: false, contrato: contrato.estado, motivo: 'Tamanho do pacote a confirmar' };
+  }
   if (r.erro) return { estado: 'anterior', compativel: true, precoUsavel: true, anterior: true, contrato: contrato.estado, motivo: resumirErro(r.erro) };
   if (t - em > JANELA_ATUAL_MS) return { estado: 'anterior', compativel: true, precoUsavel: true, anterior: true, contrato: contrato.estado, motivo: 'leitura antiga (fora da janela de atualização)' };
   return { estado: 'compativel', compativel: true, precoUsavel: true, anterior: false, origemLeitura: 'app', loja, contrato: contrato.estado };
@@ -263,6 +267,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
   function registrar(item, resultado, t = agora()) {
     const k = norm(item.nome), r = (P.itens[k] = P.itens[k] || { hist: [] });
     r.nome = item.nome; r.tentou = t;
+    if (Array.isArray(resultado && resultado.titulos)) r.titulosLidos = resultado.titulos.map((x) => String(x).slice(0, 140)).slice(0, 20);
     const base = cadastroDe({ nome: item.nome }, listar) || {};
     const conflitos = [...(Array.isArray(base.conflitos) ? base.conflitos : []), ...(Array.isArray(item.conflitos) ? item.conflitos : [])];
     const normM = (x) => String(x || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -360,6 +365,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
     const st = classificar(i, r, agora());
     if (!r || (!r.atual && !r.semOferta && !r.erro)) return `• *${maiuscula(i.nome)}*: ainda não pesquisei`;
     if (st.estado === 'incompativel') return `• *${maiuscula(i.nome)}*: o preço guardado é de produto incompatível (${st.motivo}); vou buscar de novo`;
+    if (st.estado === 'a_confirmar') return `• *${maiuscula(i.nome)}*: tamanho do pacote a confirmar (o anúncio lido não é comparado até você escolher o tamanho)`;
     if (st.estado === 'kit') return `• *${maiuscula(i.nome)}*: ${brl(r.atual.preco)}${freteTexto(r.atual)} 📦 só achei kit, confira a quantidade`;
     if (st.estado === 'legado') return `• *${maiuscula(i.nome)}*: histórico externo de site antigo (${st.motivo}); não é preço atual dos apps`;
     if (st.estado === 'invalida') return `• *${maiuscula(i.nome)}*: a cotação guardada é inválida (${st.motivo}); vou buscar de novo`;
@@ -500,6 +506,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
     const situacao = st.estado === 'incompativel' ? `Produto incompatível: ${st.motivo}.`
       : st.estado === 'legado' ? 'Preço de leitura antiga (histórico externo): não é preço atual dos apps.'
       : st.estado === 'invalida' ? 'Cotação inválida: ' + st.motivo + '.'
+      : st.estado === 'a_confirmar' ? 'Tamanho do pacote a confirmar: escolha o tamanho para eu comparar com o anúncio' + (r.atual?.titulo ? ' (' + r.atual.titulo + ')' : '') + '.'
       : st.estado === 'kit' ? 'Só achei kit, confira a quantidade' + (r.atual?.titulo ? ' (' + r.atual.titulo + ')' : '') + '.'
       : st.estado === 'anterior' ? (r.atual.kit ? 'Preço anterior de kit, confira a quantidade.' : 'Preço anterior — de ' + quandoCurto(r.atual.em) + '; ' + (r.erro ? 'a última atualização falhou' : 'fora da janela de atualização'))
       : valido ? (v ? v.texto : 'Preço encontrado') + ' · lido em ' + quandoCurto(r.atual.em) + (r.atual.kit ? ' (kit, confira a quantidade)' : '')
@@ -509,7 +516,7 @@ function criarPrecosEstoque({ estado, salvarEstado = () => {}, perguntar = null,
       : st.estado === 'na_fila' ? 'Na fila para busca de preço.'
       : 'Ainda não pesquisei.';
     const dado = st.estado === 'compativel' ? 'lido' : st.estado === 'anterior' ? 'anterior' : st.estado === 'incompativel' ? 'incompativel'
-      : st.estado === 'kit' ? 'conferir' : st.estado === 'falha' || st.estado === 'invalida' ? 'indisponivel' : ['sem_oferta', 'sem_resultado'].includes(st.estado) ? 'inexistente' : 'nao_pesquisado';
+      : st.estado === 'kit' || st.estado === 'a_confirmar' ? 'conferir' : st.estado === 'falha' || st.estado === 'invalida' ? 'indisponivel' : ['sem_oferta', 'sem_resultado'].includes(st.estado) ? 'inexistente' : 'nao_pesquisado';
     const mostrarPreco = valido || st.estado === 'kit';
     const medida = mostrarPreco ? M.lerMedida(r.atual.titulo) : null;
     const unitario = mostrarPreco ? M.precoPorMedida(r.atual.preco, r.atual.titulo) : null;

@@ -2057,6 +2057,7 @@ function cartaoPrecoDaLista(i) {
   const tom = ['incompativel', 'anterior', 'falha'].includes(i.estadoCotacao) ? 'atencao'
     : ({ bom: 'bom', normal: 'info', caro: 'atencao' }[i.tom] || (i.preco != null ? 'info' : 'neutro'));
   const selo = i.estadoCotacao === 'incompativel' ? 'Produto incompatível'
+    : i.estadoCotacao === 'a_confirmar' ? 'Tamanho a confirmar'
     : i.estadoCotacao === 'kit' || i.kit === true ? 'Kit a conferir'
     : i.estadoCotacao === 'anterior' ? (i.tom && i.tom !== 'juntando' && /^Preço anterior/.test(String(i.situacao || '')) ? i.situacao : 'Preço anterior')
     : i.preco != null ? (i.tom && i.tom !== 'juntando' ? i.situacao : (i.situacao || 'Preço encontrado')) : i.situacao;
@@ -2229,7 +2230,8 @@ function precosDaCasa(estoque, precos, avisos, daLista = []) {
   const semResultado = contar((i) => ['sem_oferta', 'sem_resultado'].includes(estadoCobertura(i)));
   const pendentes = contar((i) => ['na_fila', 'nao_pesquisado'].includes(estadoCobertura(i)));
   const kits = contar((i) => estadoCobertura(i) === 'kit');
-  const outrosEstados = Math.max(0, totalLista - compativeis - anteriores - legados - incompativeis - falhas - semResultado - pendentes - kits);
+  const aConfirmar = contar((i) => estadoCobertura(i) === 'a_confirmar');
+  const outrosEstados = Math.max(0, totalLista - compativeis - anteriores - legados - incompativeis - falhas - semResultado - pendentes - kits - aConfirmar);
   const atualizaveis = precos.some((p) => p.origem !== 'link' && !['fila', 'buscando'].includes(p.tipo));
   const linhas = [...linhasLista, ...itens];
   const vazioOriginal = linhas.length ? 'Nenhum produto corresponde a esses filtros.' : 'Adicione um produto para iniciar uma busca.';
@@ -2242,6 +2244,7 @@ function precosDaCasa(estoque, precos, avisos, daLista = []) {
       + (semResultado ? ' · ' + semResultado + ' sem resultado adequado' : '')
       + (pendentes ? ' · ' + pendentes + ' na fila ou sem pesquisa' : '')
       + (outrosEstados ? ' · ' + outrosEstados + ' em outro estado' : '')
+      + (aConfirmar ? ' · ' + aConfirmar + ' com tamanho do pacote a confirmar' : '')
       + (kits ? ' · ' + kits + ' kit(s) a conferir fora da conta exata' : '')
       + ' · soma: ' + totalLista + ' itens distintos'
     : (precos.length ? quantidade(precos.length, 'acompanhamento', 'acompanhamentos') + ' · preço por item e por loja quando disponível' : '');

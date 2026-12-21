@@ -40,7 +40,7 @@ test('Casa G4: "Preços 9 de 23" — o selo conta o mesmo número que a lista mo
   const { estado, painel } = montarCasa({});
   for (const [nome, est] of [['café', 'acabou'], ['arroz', 'acabou'], ['feijão', 'acabou']]) painel.acao({ acao: 'estoqueNovo', nome, estado: est });
   const PE = require('./precos-estoque').criarPrecosEstoque({
-    estado, salvarEstado() {}, listar: () => [{ nome: 'café', estado: 'acabou' }, { nome: 'arroz', estado: 'acabou' }, { nome: 'feijão', estado: 'acabou' }],
+    estado, salvarEstado() {}, listar: () => [{ nome: 'café', qtdPacote: 500, unPacote: 'g', estado: 'acabou' }, { nome: 'arroz', qtdPacote: 5, unPacote: 'kg', estado: 'acabou' }, { nome: 'feijão', estado: 'acabou' }],
     buscar: async () => [], buscarNosApps: null,
   });
   estado.precosEstoque.itens.cafe = { atual: { loja: 'amazon', preco: 22.57, frete: 0, titulo: 'CAFÉ MELITTA 500g', url: 'https://www.amazon.com.br/dp/B0X', em: Date.now() } };

@@ -169,8 +169,8 @@ test('Casa R7: lista de compras sugere quanto comprar e estima o total', () => {
     arroz: { nome: 'arroz', atual: { loja: 'amazon', titulo: 'Arroz 1kg', preco: 24.9, em: Date.now() }, hist: [] },
   } } };
   const P = criarPrecosEstoque({ estado, salvarEstado() {}, listar: () => [
-    { nome: 'cafe', estado: 'acabou', qtd: 0, minimo: 3 },
-    { nome: 'arroz', estado: 'acabando', qtd: 1, minimo: 2 },
+    { nome: 'cafe', qtdPacote: 500, unPacote: 'g', estado: 'acabou', qtd: 0, minimo: 3 },
+    { nome: 'arroz', qtdPacote: 1, unPacote: 'kg', estado: 'acabando', qtd: 1, minimo: 2 },
     { nome: 'feijao', estado: 'acabou', qtd: null, minimo: 1 },
   ], buscar: async () => null });
   const t = P.textoLista();
@@ -354,8 +354,8 @@ test('Casa R9: lista de compras sinaliza o que já está a caminho e tira da est
     arroz: { nome: 'arroz', atual: { loja: 'amazon', titulo: 'Arroz 1kg', preco: 24.9, em: Date.now() }, hist: [] },
   } } };
   const P = criarPrecosEstoque({ estado, salvarEstado() {}, listar: () => [
-    { nome: 'cafe', estado: 'acabou', qtd: 0, minimo: 3 },
-    { nome: 'arroz', estado: 'acabou', qtd: 0, minimo: 1 },
+    { nome: 'cafe', qtdPacote: 500, unPacote: 'g', estado: 'acabou', qtd: 0, minimo: 3 },
+    { nome: 'arroz', qtdPacote: 1, unPacote: 'kg', estado: 'acabou', qtd: 0, minimo: 1 },
   ], buscar: async () => null, aCaminho: () => [{ nome: 'cafe', qtd: 3, de: [{ prazo: require('./hora-sp').dia(Date.now()) }] }] });
   const t = P.textoLista();
   assert.match(t, /cafe.*já comprado, a caminho/i);
@@ -548,7 +548,7 @@ test('Casa R12: visão estruturada da semana e do custo de reposição', () => {
   const { criarPrecosEstoque } = require('./precos-estoque');
   const dia = 86400000, agora = Date.now();
   const extras = { listaEstoque: () => [
-    { nome: 'cafe', estado: 'acabou', qtd: 0, minimo: 1 },
+    { nome: 'cafe', qtdPacote: 500, unPacote: 'g', estado: 'acabou', qtd: 0, minimo: 1 },
     { nome: 'papel', estado: 'tem', qtd: 1, minimo: 1, usos: [ { em: agora - 6 * dia, qtd: 1 }, { em: agora - 2 * dia, qtd: 1 } ] },
   ] };
   const precosEstoque = criarPrecosEstoque({ estado: { precosEstoque: { itens: {
@@ -618,7 +618,7 @@ test('Casa R14: plano do mês prevê a reposição e a promoção compara com o 
       { loja: 'Catarinão', produto: 'Café 500 g', preco: 5, quando: agora, grupo: 'link' },
     ] } };
   const itens = [
-    { nome: 'cafe', estado: 'acabando', qtd: 1, minimo: 3,
+    { nome: 'cafe', qtdPacote: 500, unPacote: 'g', estado: 'acabando', qtd: 1, minimo: 3,
       usos: [ { em: agora - 4 * dia, qtd: 1 }, { em: agora - 1 * dia, qtd: 1 } ] },
     { nome: 'arroz', estado: 'tem', qtd: 5, minimo: 1, recorrente: true },
   ];

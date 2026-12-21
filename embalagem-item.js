@@ -79,7 +79,7 @@ const aConfirmar = (it, estado) => (embalagemParaItem(it, estado) || {}).estado 
 function opcoesDeEmbalagem(nome, estado) {
   const P = (estado.precosEstoque && estado.precosEstoque.itens) || {};
   const reg = Object.values(P).find((r) => r && mesmoItem(r.nome, nome));
-  const titulos = reg ? [reg.atual && reg.atual.titulo, ...(reg.hist || []).map((h) => h.titulo)].filter(Boolean) : [];
+  const titulos = reg ? [reg.atual && reg.atual.titulo, ...(reg.hist || []).map((h) => h.titulo), ...(reg.titulosLidos || [])].filter(Boolean) : [];
   const vistos = new Map();
   for (const t of titulos) { const m = medidaDeTexto(t); if (m) vistos.set(m.qtd + m.un, m); }
   return [...vistos.values()].slice(0, 4);

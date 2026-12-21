@@ -549,7 +549,9 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
         if (!escolhido) return { loja, estado: 'sem_resultado', motivo: qtd ? 'sem anúncio compatível' : 'sem resultado', quantidade: qtd };
         return { loja, estado: 'ok', quantidade: qtd, melhor: escolhido.melhor };
       });
-      const resultado = { termo: item.nome, melhor, porLoja, lojasResultado, falharam, responderam: respostas.filter((r) => !r.codigo || r.codigo === 'semProduto').length, ...(semOfertaAdequada ? { semOfertaAdequada: true } : {}) };
+      // títulos de mesmo produto lidos (qualquer tamanho): de onde saem as opções da pergunta de tamanho do pacote
+      const titulos = [...new Set(produtos.map((p) => p.produto).filter((t) => produtoCombina(item, t, item.marca || '', { ignorarTamanho: true })))].slice(0, 20);
+      const resultado = { termo: item.nome, melhor, titulos, porLoja, lojasResultado, falharam, responderam: respostas.filter((r) => !r.codigo || r.codigo === 'semProduto').length, ...(semOfertaAdequada ? { semOfertaAdequada: true } : {}) };
       resultado.achados = avaliar(produtos);
       if (registrar && lojas.length === LOJAS.length) {
         precos()?.registrar?.(item, resultado);
@@ -638,8 +640,8 @@ function criarAppsCasa({ estado, salvarEstado = () => {}, apps, ofertas, precos 
     if (!links || !r?.porLoja?.length) return [];
     const LC = require('./links-compra');
     const salvos = [];
-    // ordem de exibição: preço do pacote em centavos, desempate fixo (o ranking do "melhor" é o de melhorPara)
-    const ordemLinks = r.porLoja.slice().sort((a, b) => R.compararPorPreco({ ...a.melhor, loja: a.loja }, { ...b.melhor, loja: b.loja }));
+        // Decisão do dono (21/12/2026, "Mesma regra"): a ordem dos links é a do ranking (frete conhecido primeiro, depois unitário)
+    const ordemLinks = R.ordenar(r.porLoja.map((x) => ({ ...x.melhor, loja: x.loja }))).map((x) => r.porLoja.find((y) => y.loja === x.oferta.loja));
     for (const { loja, melhor: p } of ordemLinks) {
       const l = LC.linkDoProduto(loja, p);
       if (!l) continue;

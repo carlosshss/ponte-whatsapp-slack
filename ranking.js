@@ -132,7 +132,4 @@ function rankearLojas(porLoja, necessarios = []) {
   return linhas.map((l, i) => ({ ...l, posicao: i + 1 }));
 }
 
-/** Ordem de EXIBIÇÃO por preço do pacote (centavos), com desempate fixo. Não é "o melhor": não considera frete nem unitário. */
-const compararPorPreco = (a, b) => (centavos(a.preco) - centavos(b.preco)) || (chaveDesempate(a) < chaveDesempate(b) ? -1 : chaveDesempate(a) > chaveDesempate(b) ? 1 : 0);
-
-module.exports = { unitarioFinal, compararPorPreco, centavos, reaisDe, freteDe, condicaoDe, avaliarOferta, ordenar, escolher, rankearLojas, compararAvaliadas };
+module.exports = { unitarioFinal, centavos, reaisDe, freteDe, condicaoDe, avaliarOferta, ordenar, escolher, rankearLojas, compararAvaliadas };

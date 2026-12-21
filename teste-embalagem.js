@@ -125,3 +125,27 @@ test('embalagem: o painel de preços da lista leva a pendência com os botões e
   assert.equal(card.embalagemAConfirmar, true);
   assert.deepEqual(card.embalagemOpcoes, [{ qtd: 80, un: 'un', rotulo: '80 un' }]);
 });
+
+test('embalagem: leitura de peso para item sem tamanho fica a confirmar e as opções da pergunta saem dos títulos lidos', async () => {
+  // Decisão do dono (21/12/2026, "Perguntar antes"): café sem tamanho × "Café 500g" não é comparado direto
+  const estado = { extras: { estoque: { 'café': { estado: 'acabou' } } }, precosEstoque: { itens: {} } };
+  const extras = criarExtras({ base: os.tmpdir(), cfg: {}, estado, salvarEstado() {} });
+  const em = Date.parse('2026-12-21T13:00:00Z');
+  const P = require('./precos-estoque').criarPrecosEstoque({ estado, listar: () => extras.listaEstoque(), agora: () => em, buscar: async () => null });
+  const item = extras.listaEstoque()[0];
+  const leitura = { titulo: 'Café Torrado e Moído Pilão 500g', preco: 22.9, loja: 'amazon', em, url: 'https://www.amazon.com.br/dp/B0X' };
+  P.registrar(item, { melhor: { produto: leitura.titulo, preco: 22.9, loja: 'amazon', url: leitura.url }, titulos: [leitura.titulo, 'Café Pilão 250g'], porLoja: [] });
+  const card = P.painel().find((i) => i.nome === 'café');
+  assert.equal(card.estadoCotacao, 'a_confirmar');
+  assert.equal(card.preco, null);
+  assert.equal(card.embalagemAConfirmar, true);
+  assert.deepEqual(card.embalagemOpcoes.map((o) => o.rotulo).sort(), ['250 g', '500 g']);
+  const enviadas = [];
+  await E.perguntarPendentes({ estado, lista: extras.listaEstoque(), perguntar: async (t, o) => enviadas.push(o), agora: () => em });
+  assert.deepEqual(enviadas[0].slice(0, 2).sort(), ['café: 250 g', 'café: 500 g']);
+  // o dono escolhe 500 g: a cotação passa a compatível
+  assert.match(E.tocarEmbalagem(estado, 'café: 500 g', em + 1000), /500 g/);
+  const depois = P.painel().find((i) => i.nome === 'café');
+  assert.equal(depois.estadoCotacao, 'compativel');
+  assert.equal(depois.preco, 22.9);
+});

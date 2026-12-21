@@ -82,10 +82,11 @@ test('apps: o melhor de cada loja com o link, salvo no painel; o tipo do link é
   const texto = await casa.procurar(['leite 1L']);
   assert.match(texto, /Mercado Livre: R\$ 4,99.*Italac.*\n {3}link do produto: https:\/\/produto\.mercadolivre\.com\.br\/MLB-123-leite/);
   assert.match(texto, /Amazon: R\$ 5,49.*frete grátis\. Leite Integral Piracanjuba 1L\n {3}link da busca na loja: https:\/\/www\.amazon\.com\.br\/s\?k=Leite%20Integral%20Piracanjuba%201L/);
-  assert.ok(texto.indexOf('Mercado Livre') < texto.indexOf('Amazon'), 'o mais barato primeiro');
+  // Decisão do dono (21/12/2026, "Mesma regra"): frete conhecido (Amazon, grátis) vem antes de frete desconhecido (Mercado Livre)
+  assert.ok(texto.indexOf('Amazon') < texto.indexOf('Mercado Livre'), 'frete conhecido primeiro, como no ranking');
   assert.match(texto, /Salvei no painel, em Casa › Links para comprar\.$/);
   assert.doesNotMatch(texto, /carrinho/);
-  assert.deepEqual(estado.linksCompra.map((e) => [e.loja, e.tipo, e.origem, e.situacao]), [['mercadoLivre', 'produto', 'whatsapp', 'aberto'], ['amazon', 'busca', 'whatsapp', 'aberto']]);
+  assert.deepEqual(estado.linksCompra.map((e) => [e.loja, e.tipo, e.origem, e.situacao]), [['amazon', 'busca', 'whatsapp', 'aberto'], ['mercadoLivre', 'produto', 'whatsapp', 'aberto']]);
   // de novo: atualiza, não duplica
   await casa.procurar(['leite 1L'], { origem: 'painel' });
   assert.equal(estado.linksCompra.length, 2);

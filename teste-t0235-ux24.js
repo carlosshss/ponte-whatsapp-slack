@@ -86,8 +86,10 @@ test('UX24 contrato: painel, WhatsApp e planejamento veem o mesmo preço e estad
   assert.match(saco.precoReferencia, /R\$ 0,95 cada/);
   assert.doesNotMatch(saco.precoReferencia, /kg|litro/i);
   // válido, anterior, kit e falha
-  assert.equal(porNome.get('café').estadoCotacao, 'compativel');
-  assert.equal(porNome.get('café').preco, 22.9);
+  // Decisão do dono (21/12/2026, "Perguntar antes"): café sem tamanho × anúncio de 500 g fica a confirmar, sem preço usável
+  assert.equal(porNome.get('café').estadoCotacao, 'a_confirmar');
+  assert.equal(porNome.get('café').preco, null);
+  assert.equal(porNome.get('café').precoUsavel, false);
   const arroz = porNome.get('arroz 1kg');
   assert.equal(arroz.estadoCotacao, 'anterior');
   assert.equal(arroz.preco, 24.9);
@@ -106,7 +108,8 @@ test('UX24 contrato: painel, WhatsApp e planejamento veem o mesmo preço e estad
   // WhatsApp: lista não mostra preço incompatível e avisa o anterior
   const textoLista = P.textoLista();
   for (const valor of ['R$ 4,80', 'R$ 12,50', 'R$ 27,98', 'R$ 170,90', 'R$ 124,10']) assert.ok(!textoLista.includes(valor), valor + ' não pode aparecer');
-  assert.match(textoLista, /Café.*R\$ 22,90/);
+  assert.match(textoLista, /Café.*tamanho do pacote a confirmar/);
+  assert.ok(!/Café.*R\$ 22,90/.test(textoLista), 'sem confirmar o tamanho, o preço de 500 g não aparece como do café');
   assert.match(textoLista, /Arroz.*R\$ 24,90.*preço anterior/);
   assert.match(textoLista, /Toalha.*kit/i);
   // planejamento: só preço compatível/anterior válido vira custo; incompatível e falha ficam nulos
@@ -114,7 +117,7 @@ test('UX24 contrato: painel, WhatsApp e planejamento veem o mesmo preço e estad
   const itemPlano = (n) => plano.itens.find((i) => i.nome.toLowerCase() === n);
   assert.equal(itemPlano('ovo').preco, null);
   assert.equal(itemPlano('ketchup 1kg').preco, null);
-  assert.equal(itemPlano('café').preco, 22.9);
+  assert.equal(itemPlano('café').preco, null, 'a confirmar não vira custo do plano');
   assert.equal(itemPlano('arroz 1kg').preco, 24.9);
   assert.equal(itemPlano('feijão 1kg').preco, null);
   assert.ok(!JSON.stringify(plano).includes('4.8'), 'plano não carrega preço incompatível');
