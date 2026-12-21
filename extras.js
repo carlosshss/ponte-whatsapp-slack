@@ -180,7 +180,11 @@ function criarExtras({ base, cfg, estado, salvarEstado, enviar, perguntar = asyn
   }), estado).map((item) => {
     // Fonte única do aviso "definir pacote e quantidade": item em falta com pacote a confirmar ou sem contagem.
     // (a marca de "pacote a confirmar" não vai no item: o contrato de embalagem lê o item sem marcas escondidas)
-    item.definirPacoteQtd = item.emFalta && (item.contagem === 'sem_contagem' || require('./embalagem-item').aConfirmar(item, estado));
+    const EM = require('./embalagem-item');
+    const pacoteAConfirmar = EM.aConfirmar(item, estado);
+    item.definirPacoteQtd = item.emFalta && (item.contagem === 'sem_contagem' || pacoteAConfirmar);
+    // f04/UX57: os tamanhos já vistos nos títulos lidos vivem aqui, na ação única "Definir pacote e quantidade" (o cartão de preço só aponta para cá).
+    if (item.emFalta && pacoteAConfirmar) item.embalagemOpcoes = EM.opcoesDeEmbalagem(item.nome, estado).map((m) => ({ qtd: m.qtd, un: m.un, rotulo: EM.rotuloMedida(m) }));
     return item;
   }).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   function marcarEstoque(nome, est, { criar = false } = {}) {
