@@ -34,6 +34,7 @@ const MAX_TELAS_MERCADO = 150;
 
 /** Limites e gestos do leitor de encartes (lerEncarte). */
 const LIMITES_ENCARTE = { maxPaginas: 30, maxEncartes: 8, diasLidas: 7, maxDigests: 300 };
+const TENTATIVAS_ABRIR_APP = 2, ESPERA_ABRIR_APP = 12000;
 const GESTOS_ENCARTE = {
   horizontal: { gestos: ['input swipe 900 1200 180 1200 350', 'input swipe 1040 1200 60 1200 700'], espera: 1800 },
   vertical: { gestos: ['input swipe 540 1800 540 500 500', 'input swipe 540 2100 540 300 900'], espera: 2200 },
@@ -119,7 +120,7 @@ const CAMINHOS = {
 
 const codificar = (termo) => encodeURIComponent(String(termo || '').trim()).replace(/[!'()*~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 
-function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || '127.0.0.1:5555', log = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), agora = Date.now, rodar = null, pastaCapturas = null, capturarPng = null, limitesEncarte = {}, paginasLidas = null } = {}) {
+function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || '127.0.0.1:5555', log = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), agora = Date.now, rodar = null, pastaCapturas = null, capturarPng = null, limitesEncarte = {}, paginasLidas = null, pastaLogs = null } = {}) {
   const limites = { ...LIMITES_ENCARTE, ...limitesEncarte };
   let aparelho = serial, procurando = null;
   const chamar = rodar || (async (args, semAparelho = false) => {
@@ -144,9 +145,14 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
       const motivo = String((e && (e.stderr || e.message)) || '');
       if (!/device\b.*not found|no devices\/emulators found/i.test(motivo)) throw e;
       const outro = await acharAparelho();
-      if (!outro || outro === aparelho) throw e;
-      aparelho = outro;
-      log('! apps: o celular está respondendo como ' + aparelho);
+      if (outro && outro !== aparelho) {
+        aparelho = outro;
+        log('! apps: o celular está respondendo como ' + aparelho);
+        return await chamar(args);
+      }
+      // adb fora (o celular não aparece): religa no alvo configurado e repete UMA vez; se falhar de novo, o erro sobe
+      log('! apps: adb sem o celular; adb connect ' + serial);
+      try { await chamar(['connect', serial], true); } catch (e2) { log('! apps: adb connect falhou: ' + String((e2 && (e2.stderr || e2.message)) || e2).slice(0, 120)); }
       return await chamar(args);
     }
   }
@@ -156,11 +162,12 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     try { return String(await executar(['get-state'])).trim() === 'device'; } catch { return false; }
   }
   /** Árvore da tela: nós com texto, descrição, id, pacote e posição, na ordem de leitura. */
+  let ultimoXml = '';
   async function capturarTela() {
     for (let tentativa = 0; ; tentativa++) {
       // o arquivo antigo sai antes: se a leitura falhar, não devolvemos a tela anterior como se fosse esta
       const xml = await sh(`rm -f ${arquivoTela}; uiautomator dump ${arquivoTela} >/dev/null 2>&1; cat ${arquivoTela} 2>/dev/null; true`);
-      if (/<hierarchy/.test(xml)) return L.nosDoXml(xml);
+      if (/<hierarchy/.test(xml)) { ultimoXml = xml; return L.nosDoXml(xml); }
       if (tentativa >= 2) throw Object.assign(new Error('a tela não pôde ser lida'), { codigo: 'celular' });
       await esperar(2500);
     }
@@ -301,19 +308,32 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     }
     return [...achados.values()];
   }
+  /** Quando o app não abre: grava no log o que o aparelho mostra, para achar a causa. Nunca lança. */
+  async function diagnosticoNaoAbriu(loja) {
+    const pacote = LOJAS_APP[loja].pacote;
+    const tentar = async (rotulo, comando, filtro = (t) => t) => {
+      try { log(`! apps: ${loja}: diagnóstico ${rotulo}: ${filtro(String(await sh(comando) || '')).trim().replace(/\s*\n\s*/g, ' | ').slice(0, 600) || '(vazio)'}`); }
+      catch (e) { log(`! apps: ${loja}: diagnóstico ${rotulo} falhou: ${String((e && e.message) || e).slice(0, 120)}`); }
+    };
+    await tentar('foco', 'dumpsys window | grep -E "mCurrentFocus|mFocusedApp"');
+    await tentar('instalado', `pm list packages ${pacote}`);
+    await tentar('crash', `logcat -d -b crash | grep ${pacote}`, (t) => t.split(/\r?\n/).filter(Boolean).slice(-5).join('\n'));
+  }
   async function abrirApp(loja) {
     const l = LOJAS_APP[loja];
-    await sh(`monkey -p ${l.pacote} -c android.intent.category.LAUNCHER 1`);
-    await esperar(8000);
-    let abriuDeNovo = false;
+    const abrir = async () => { await sh(`monkey -p ${l.pacote} -c android.intent.category.LAUNCHER 1`); await esperar(ESPERA_ABRIR_APP); };
+    // processo preso de uma leitura anterior costuma voltar ao launcher sem abrir: começa do zero
+    try { await sh(`am force-stop ${l.pacote}`); } catch { /* sem force-stop a abertura segue */ }
+    await abrir();
+    let aberturas = 1;
     for (let i = 0; i < 12; i++) {
       const v = await olhar(loja);
-      if (v.codigo === 'naoAbriu' && !abriuDeNovo) {
-        abriuDeNovo = true;
-        await sh(`monkey -p ${l.pacote} -c android.intent.category.LAUNCHER 1`);
-        await esperar(10000);
+      if (v.codigo === 'naoAbriu' && aberturas < TENTATIVAS_ABRIR_APP) {
+        aberturas++;
+        await abrir();
         continue;
       }
+      if (v.codigo === 'naoAbriu') await diagnosticoNaoAbriu(loja);
       if (v.codigo) throw Object.assign(new Error(v.codigo), { codigo: v.codigo });
       const pedido = L.pedidoDaTela(v.nos);
       if (pedido) throw Object.assign(new Error(pedido), { codigo: pedido });
@@ -420,6 +440,60 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
     log(`apps: ${loja}: encartes lidos ${resumo.encartes}, páginas ${resumo.paginas}${puladas ? `, já vistas ${puladas}` : ''}, parou: ${resumo.parou || 'sem encarte'}`);
     return { capturas, digests, resumo };
   }
+  const cartoesDeFolheto = (ns) => ns.filter((n) => n.clicavel && n.y1 > 900 && n.x2 - n.x1 > 300 && n.y2 - n.y1 > 300).sort((a, b) => a.y1 - b.y1 || a.x1 - b.x1);
+  const ROLAR_LISTA = 'input swipe 540 2000 540 560 500', PASSO_LISTA = 1440; // ~60% da tela
+  let diaXmlFolhetos = null;
+  /** Diagnóstico: o XML da tela de Folhetos, na 1ª leitura de cada dia. Sem pasta de logs, não grava. */
+  function guardarXmlFolhetos() {
+    try {
+      if (!pastaLogs || !ultimoXml || !fs.existsSync(pastaLogs)) return;
+      const dia = new Date(agora()).toLocaleDateString('sv', { timeZone: 'America/Sao_Paulo' });
+      if (diaXmlFolhetos === dia) return;
+      fs.writeFileSync(path.join(pastaLogs, 'fort-folhetos.xml'), ultimoXml);
+      diaXmlFolhetos = dia;
+    } catch (e) { log('! apps: fort: não gravei o XML dos folhetos: ' + e.message); }
+  }
+  /**
+   * A tela de Folhetos rola: no 1º dump só aparecem os cartões de cima. Rola ~60% da tela até a lista
+   * parar de crescer (ou chegar a maxEncartes) e devolve um item por cartão, com uma chave estável (o texto do
+   * cartão, ou a posição absoluta acumulada pela rolagem) e `abrirCard`, que volta ao topo, rola até o cartão e toca.
+   */
+  async function listarFolhetos(primeira) {
+    const cards = [], chaves = new Set();
+    let nos = primeira, deslocado = 0, anteriores = cartoesDeFolheto(primeira), rolagens = 0;
+    for (;;) {
+      const visiveis = cartoesDeFolheto(nos);
+      let novos = 0;
+      for (const n of visiveis) {
+        const texto = String(n.desc || n.texto || '').trim();
+        const abs = n.y1 + deslocado;
+        const chave = texto ? 'd:' + texto : 'p:' + Math.round(n.x1 / 40) + ',' + Math.round(abs / 40);
+        if (chaves.has(chave)) continue;
+        chaves.add(chave); novos++;
+        cards.push({ chave, texto, rolagens, y1: n.y1, abs, x: n.x, y: n.y });
+      }
+      if ((rolagens > 0 && !novos) || cards.length >= limites.maxEncartes || rolagens >= 12) break;
+      await sh(ROLAR_LISTA); await esperar(1500);
+      nos = await telaOuFalha('fort');
+      rolagens++;
+      // lista que não mudou = não andou; senão, vale o tamanho do gesto (só serve para a chave por posição, quando o cartão não tem texto)
+      const agoraVis = cartoesDeFolheto(nos);
+      const igual = agoraVis.length === anteriores.length && agoraVis.every((n, i) => n.y1 === anteriores[i].y1);
+      deslocado += igual ? 0 : PASSO_LISTA;
+      anteriores = agoraVis;
+    }
+    log(`apps: fort: ${cards.length} encartes na lista (${cards.map((c) => c.texto || '(sem texto)').join(' | ')})`);
+    const abrirCard = async (card) => {
+      await voltarTopo();
+      for (let i = 0; i < card.rolagens; i++) { await sh(ROLAR_LISTA); await esperar(1500); }
+      const vis = cartoesDeFolheto(await telaOuFalha('fort'));
+      const alvo = (card.texto && vis.find((n) => String(n.desc || n.texto || '').trim() === card.texto))
+        || vis.sort((a, b) => Math.abs(a.y1 - card.y1) - Math.abs(b.y1 - card.y1))[0];
+      if (!alvo) throw new Error('o cartão do encarte não apareceu na lista');
+      await tocarEm(alvo, 4500);
+    };
+    return { cards, abrirCard };
+  }
   async function lerFort() {
     let nos = await abrirApp('fort');
     let naPromo = nos.some((n) => n.desc === 'Promoções' && n.y1 < 300);
@@ -450,14 +524,15 @@ function criarAppsCelular({ adb = 'adb', serial = process.env.ANDROID_SERIAL || 
       if (folhetos) {
         await tocarEm(folhetos, 4000);
         const fnos = await esperarTela('fort', (ns) => ns.some((n) => /Encartes disponíveis/.test(n.desc || '')));
-        const cards = fnos.filter((n) => n.clicavel && n.y1 > 900 && n.x2 - n.x1 > 300 && n.y2 - n.y1 > 300).sort((a, b) => a.y1 - b.y1 || a.x1 - b.x1);
+        guardarXmlFolhetos();
+        const { cards, abrirCard } = await listarFolhetos(fnos);
         const lido = await lerEncarte('fort', {
           modo: 'vertical', encartes: cards,
-          abrir: (card) => tocarEm(card, 4500),
+          abrir: abrirCard,
           voltar: async () => {
             await sh('input keyevent BACK'); await esperar(2500);
             const volta = await telaOuFalha('fort');
-            const aindaLista = volta.some((n) => /Encartes disponíveis/.test(n.desc || ''));
+            const aindaLista = volta.some((n) => /Encartes disponíveis/.test(n.desc || '')) || cartoesDeFolheto(volta).length > 0;
             if (!aindaLista) { await sh('input keyevent BACK'); await esperar(1500); }
           },
         });
