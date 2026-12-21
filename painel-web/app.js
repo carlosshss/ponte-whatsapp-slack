@@ -541,7 +541,7 @@ function blocoBanco(b) {
   const ln = (r, v, cl) => el('div', { class: 'linha ' + (cl || '') }, el('span', {}, r), mov(v));
   const graf = [];
   if (ms.every((m) => m.saldo)) {
-    graf.push(colunas({ titulo: 'Saldo em conta no fim do mês', nota: 'Só a conta corrente, por banco; as reservas ficam separadas no detalhe. O mês corrente é "até agora"', meses: ms, empilha: true, todos: true, topo: (m) => m.saldo.semHistorico || m.saldo.emConta == null ? 'sem histórico' : curto(m.saldo.emConta), series: (m) => m.saldo.bancos.map((k) => ({ nome: k.nome + (k.emConta == null && !k.semDados ? ' (sem leitura)' : ''), cor: corBanco(k.nome), valor: k.emConta == null ? 0 : k.emConta, texto: k.semDados ? 'sem dado' : null })), rotulo: (m) => saldoDoMesTexto(m.saldo).rotulo }));
+    graf.push(colunas({ titulo: 'Saldo em conta no fim do mês', nota: 'Só a conta corrente, por banco; as reservas ficam separadas no detalhe. O mês corrente é "até agora"', meses: ms, empilha: true, todos: true, topo: (m) => m.saldo.semHistorico || m.saldo.emConta == null ? 'sem histórico' : curto(m.saldo.emConta), series: (m) => m.saldo.bancos.map((k) => ({ nome: k.nome + (k.emConta == null && !k.semDados ? ' (sem leitura)' : ''), cor: corBanco(k.nome), valor: k.emConta == null ? 0 : k.emConta, texto: k.semDados ? 'sem histórico' : null })), rotulo: (m) => saldoDoMesTexto(m.saldo).rotulo }));
     // banco sem barra no mês (zero, negativo ou pequeno demais para a escala) é dito por escrito: o gráfico não fica parcial em silêncio
     const escala = Math.max(1, ...ms.map((m) => m.saldo.bancos.reduce((s, k) => s + Math.max(0, k.total), 0)));
     const semBarra = ms.map((m) => [m, m.saldo.bancos.filter((k) => k.total < 1 || k.total / escala * 128 < 3)]).filter(([, l]) => l.length);

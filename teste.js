@@ -9200,7 +9200,7 @@ test('painel T-0150 (2): saldo no fim do mês diz o motivo em vez de R$ 0,00', (
   assert.match(ctx.f(b(0, 'Pagseguro')), /Pagseguro sem dado/);
   assert.match(ctx.f(b(3, 'InfinitePay')), /InfinitePay R\$ 0,00 em conta; o rendimento o banco não informa/);
   assert.match(ctx.f(b(0, 'Nubank')), /Nubank fechou o mês com R\$ 0,00 em conta \(2 lançamentos no mês\)/);
-  assert.match(app, /texto: k\.semDados \? 'sem dado' : null/);
+  assert.match(app, /texto: k\.semDados \? 'sem histórico' : null/);
 });
 
 test('painel T-0150 (3): nome cortado pelo banco aparece inteiro, sem reticências, com a nota de que veio cortado', () => {
