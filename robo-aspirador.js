@@ -922,6 +922,16 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     job.situacao = 'rodando'; mudou();
     informar(job, 'Pano trocado: seguindo para o próximo cômodo.');
   }
+  /** Cancelamento pedido pelo dono: se parar a limpeza fez o robô voltar à base, pausa a volta para ele ficar onde está
+   *  (o plano novo começa dali). Devolve 'parado' (pausa confirmada), 'voltando' (não confirmou) ou null (não estava voltando).
+   *  Reusa pausarVolta; ela e as esperas dela recusam um plano cancelado, por isso roda numa visão do plano sem o cancelamento. */
+  async function segurarNoLugar(job) {
+    let d; try { d = await ler(); } catch { return null; }
+    if (!VOLTANDO.has(d[DP.estado])) return null;
+    const livre = Object.create(job, { cancelado: { value: false } });
+    informar(job, 'Pausando a volta à base para o robô ficar onde está.');
+    try { return (await pausarVolta(livre)) ? 'parado' : 'voltando'; } catch { return 'voltando'; }
+  }
   async function pararDepoisDeInterromper() {
     for (let k = 0; k < 3; k++) {
       let d; try { d = await ler(); } catch { await pausa(T.retentar); continue; }
@@ -947,7 +957,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
         let d = await lerPlano(job);
         if (d[DP.estado] === 'fault') d = await falhaConfirmada(job, d, `antes de ${it.comodo}`);
         if (COMODO.has(d[DP.estado]) || BORDAS.has(d[DP.estado])) { informar(job, `${it.comodo}: o robô ainda está limpando; espero terminar.`); d = await esperarFimDoComodo(job, it, { cedo: true }); }
-        const permitidos = i === 0 && !job.retomada ? new Set([...ENTRE_COMODOS, ...VOLTANDO]) : new Set([...PODE_INICIAR, ...VOLTANDO]);
+        const permitidos = i === 0 && !job.retomada ? new Set([...ENTRE_COMODOS, ...PAUSADO, ...VOLTANDO]) : new Set([...PODE_INICIAR, ...VOLTANDO]);
         if (!permitidos.has(d[DP.estado])) throw new Interrompido(`O robô não está pronto para limpar ${it.comodo} (${ESTADOS[d[DP.estado]] || d[DP.estado]}).`);
         if (bateria(d) < minimoPassada(d)) d = await esperarCarga(job, it);
         const emenda = i < n - 1 && !(job.opcoes.panoACada && (i + 1) % job.opcoes.panoACada === 0);
@@ -992,7 +1002,10 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
       nota = `${job.cancelado ? '⏹️' : '⚠️'} ${motivo} Concluídos: ${feitos} de ${n}${feitos ? ` (${resumoItens(job, true)})` : ''}${faltam ? `; faltaram: ${faltam}` : ''} · ${duracao(job)}.`;
       if (talvezLimpando && job.pararRobo !== false) {
         const parou = await pararDepoisDeInterromper().catch(() => false);
-        nota += parou ? ' O robô parou.' : ' Confira o robô: não confirmei que ele parou.';
+        const segurou = parou && job.cancelado ? await segurarNoLugar(job) : null;
+        nota += !parou ? ' Confira o robô: não confirmei que ele parou.'
+          : segurou === 'parado' ? ' O robô parou onde estava (não voltou à base).'
+          : segurou === 'voltando' ? ' O robô está voltando à base: não consegui segurar.' : ' O robô parou.';
       }
     }
     job.fim = new Date().toISOString(); job.atual = null;
@@ -1040,7 +1053,7 @@ function criarRobo({ pasta = PASTA_PADRAO, avisar = null, log = () => {}, tempos
     // retomada (plano que a ponte interrompeu ao reiniciar): o robô pode estar pausado entre passadas, voltando à base ou
     // terminando o cômodo; o plano pega daí (espera o fim, pausa a volta e segue), sem mandá-lo antes à base
     const retomada = op.retomada === true;
-    const aceitos = retomada ? new Set([...PODE_INICIAR, ...VOLTANDO, ...COMODO, ...BORDAS]) : ENTRE_COMODOS;
+    const aceitos = retomada ? new Set([...PODE_INICIAR, ...VOLTANDO, ...COMODO, ...BORDAS]) : new Set([...ENTRE_COMODOS, ...PAUSADO]); // pausado fora da base: sobra de um cancelamento (o robô fica onde estava)
     if (!aceitos.has(st)) return { ok: false, motivo: 'estado', texto: `O robô precisa estar na base ou parado para começar o plano (agora: ${textoEstado(d).toLowerCase()}).` };
     if (!retomada && bateria(d) < BATERIA_MINIMA) return { ok: false, motivo: 'bateria', texto: `Bateria em ${bateria(d)}%: carregue o robô até pelo menos ${BATERIA_MINIMA}% antes do plano.` };
     pararAcompanhamento();
