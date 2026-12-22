@@ -292,7 +292,7 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     // totais-painel.calcularTotais (faltaPagar), a fonte do painel; aqui só se monta o texto. Contas de meses anteriores sem marcação
     // ficam como aviso à parte, fora da soma.
     const fp = require('./totais-painel').calcularTotais(estado, hoje, { contasPainel: doPainel(hoje), livre: null }).faltaPagar;
-    const nota = antigas ? `\n(${antigas} de meses anteriores ficaram sem marcar como pagas; não entram na soma.)` : '';
+    const nota = antigas ? `\n(${antigas} de meses anteriores ficaram sem marcar como pagas; não entram na conta.)` : '';
     if (!fp.contas.length) return `✅ Nenhuma conta em aberto nos próximos ${JANELA_DIAS} dias.` + nota + textoCartoes();
     const atrasadas = fp.contas.filter((x) => x.vence < h);
     const total = fp.total === null ? 'não consigo somar (há conta sem valor)' : brl(fp.total);
