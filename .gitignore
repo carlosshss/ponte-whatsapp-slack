@@ -84,3 +84,4 @@ navegador-lojas/
 
 # worktrees de agentes criados dentro da cópia de trabalho (Claude Code)
 /.claude/worktrees/
+mensagens-dono.json

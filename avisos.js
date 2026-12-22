@@ -6,6 +6,7 @@
 
 const { semDicas } = require('./menu');
 const { randomUUID } = require('node:crypto');
+const { criarRegistroMensagens, criarControle, atrasadaValida, avisoInterrompida } = require('./mensagens-dono');
 const MINUTO = 60000;
 
 /** Por que deu errado, em palavras simples: o detalhe técnico fica no log (T-0016 W4). */
@@ -126,6 +127,88 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     else await clienteAtual.sendMessage(alvo, texto);
     return true;
   }
+  // ---------- mensagens do dono que não podem sumir num reinício (mensagens-dono.js) ----------
+  let registroM = null, controleM = null, vivoAntesDaConexao = null, batimento = null, retomando = false;
+  const registroMsgs = () => registroM || (registroM = criarRegistroMensagens({ base, log }));
+  const controleMsgs = () => controleM || (controleM = criarControle({ registro: registroMsgs(), log }));
+  async function tratarVoto(opcao, jid, ctx) {
+    const dono = destino();
+    if (!A.ativo || !aoVotar || !dono || !ehDono({ key: { remoteJid: jid } })) return;
+    if (ctx.votante && !ehDono({ key: { remoteJid: ctx.votante } })) return;
+    try { await entregarResposta(await aoVotar(opcao, ctx.enquete, origemPesquisa(), { titulo: ctx.titulo, opcoes: ctx.opcoes, escolhidas: ctx.escolhidas }), (x) => destino() === dono ? ctx.responder(jid, x) : false); }
+    catch (e) { log('! avisos: falha ao tratar voto'); if (destino() === dono) await ctx.responder(jid, '⚠️ Não consegui confirmar o resultado. Confira o status antes de repetir.').catch(() => {}); }
+  }
+  async function tratarDoDono(msg, m, responder) {
+    const dono = destino(), jid = m.key.remoteJid, motorAtual = mb;
+    const podeResponder = () => A.ativo && destino() === dono && estaPronto() && mb === motorAtual;
+    const responderDireto = async (texto, { breve = false } = {}) => {
+      if (!podeResponder()) return false;
+      await responder(jid, texto, podeResponder, breve);
+      return true;
+    };
+    responderDireto.autorizado = podeResponder;
+    responderDireto.origemPesquisa = origemPesquisa();
+    responderDireto.arquivo = async (arquivo, legenda) => {
+      if (!podeResponder()) return false;
+      await conferirArquivo(arquivo);
+      if (!podeResponder()) return false;
+      await motorAtual.enviarDocumento(jid, arquivo, legenda, m.key, podeResponder);
+      return true;
+    };
+    responderDireto.enquete = async (titulo, opcoes) => {
+      if (!podeResponder()) return null;
+      const r = await motorAtual.enviarEnquete(jid, String(titulo || '').slice(0, 250), (opcoes || []).map(String), { resposta: true });
+      return (r && ((r.key && r.key.id) || r.id)) || null;
+    };
+    try { await entregarResposta(await aoReceber(msg, responderDireto), responderDireto); }
+    catch (e) { log(`! avisos: ${e.message}`); try { await responderDireto(`⚠️ Não consegui confirmar o resultado (${motivoAviso(e)}). Confira o status antes de repetir o pedido.`); } catch { /* ignora */ } }
+  }
+  /**
+   * Na partida: o que chegou e não começou é tratado uma vez; o que estava em tratamento quando a ponte morreu NÃO roda de novo
+   * (poderia lançar o gasto ou agir duas vezes): o dono é avisado uma vez para conferir. Tenta de novo no próximo batimento se ainda não deu.
+   */
+  async function retomarMensagens() {
+    if (retomando || !A.ativo || !mb || !estaPronto() || !destino() || !aoReceber) return;
+    const motorAtual = mb, controle = controleMsgs(), registro = registroMsgs();
+    const abertas = registro.abertas().filter((i) => !controle.emVoo(i.id));
+    if (!abertas.length) return;
+    retomando = true;
+    try {
+      for (const item of abertas) {
+        if (mb !== motorAtual || !estaPronto()) return;
+        if (item.dono && item.dono !== destino()) { registro.terminar(item.id); continue; } // era de outro dono: não é mais nosso
+        const jid = jidDono();
+        if (item.situacao === 'recebida' && item.tipo === 'chat' && item.texto) {
+          log(`avisos: tratando a mensagem ${item.id} que chegou durante o desligamento.`);
+          const msg = { id: { _serialized: item.id }, from: jid, body: item.texto, type: 'chat', fromMe: false, hasMedia: false, vCards: [], _data: {}, isForwarded: false, hasQuotedMsg: false };
+          await controle.executar(item.id, () => tratarDoDono(msg, { key: { remoteJid: jid, id: item.id } }, (j, t, aut, breve) => motorAtual.enviarTexto(j, t, null, undefined, true, aut, breve)));
+          continue;
+        }
+        // em tratamento (ou mídia que não dá para refazer): só avisa, uma vez
+        try {
+          await motorAtual.enviarTexto(jid, avisoInterrompida(item), null, undefined, true, () => A.ativo && destino() === item.dono);
+          registro.terminar(item.id, { interrompida: true });
+          log(`avisos: avisei o dono que reiniciei enquanto lia a mensagem ${item.id}.`);
+        } catch (e) { log(`! avisos: não consegui avisar da mensagem interrompida ${item.id} (${e.message}); tento de novo.`); }
+      }
+    } finally { retomando = false; }
+  }
+  /** Desligando: não aceita mensagem nova do dono e espera as em andamento (até `prazoMs`). Devolve quantas ficaram sem terminar. */
+  async function aguardarMensagens(prazoMs) {
+    const n = await controleMsgs().encerrar(prazoMs);
+    if (estaPronto()) { try { registroMsgs().batida(); } catch { /* só um registro */ } }
+    return n;
+  }
+  function iniciarBatimento() {
+    if (batimento) return;
+    batimento = setInterval(() => {
+      if (!estaPronto()) return;
+      try { registroMsgs().batida(); } catch { /* o registro avisa sozinho */ }
+      retomarMensagens().catch((e) => log(`! avisos: retomada: ${e.message}`));
+    }, MINUTO);
+    batimento.unref();
+  }
+
   function iniciarBaileys() {
     if (mb) return;
     mb = require('./avisos-baileys').criarMotorBaileys({
@@ -137,48 +220,29 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
         fs.writeFileSync(ARQ_QR, paginaQr(`<h2>Conecte o número de AVISOS</h2><img src="${img}" alt="QR code"><p>No celular do <b>segundo número</b> (WhatsApp Business): Configurações → <b>Aparelhos conectados</b> → <b>Conectar aparelho</b>. NÃO use o WhatsApp do número principal. O código muda sozinho.</p>`, true));
         if (!qrAberto) { qrAberto = true; abrirQr(ARQ_QR); }
       },
-      onPronto: (n) => { pronto = true; numero = n; cli = { baileys: true }; retomarPendentes(); },
+      onPronto: (n) => {
+        pronto = true; numero = n; cli = { baileys: true }; retomarPendentes();
+        // o último batimento ANTES desta conexão separa o que chegou com a ponte fora do histórico velho
+        vivoAntesDaConexao = registroMsgs().vivoEm(); iniciarBatimento();
+        retomarMensagens().catch((e) => log(`! avisos: retomada: ${e.message}`));
+      },
       onCaiu: (motivo, grave) => { pronto = false; cli = null; mb = null; log(`! avisos: ${grave ? 'sessão encerrada ou restrita' : 'sem conexão'} (${motivo}). Os avisos comuns voltam a sair no grupo; os privados ficam em espera.`); fallback(`⚠️ O número de avisos caiu (${motivo}). Os avisos comuns saem aqui até você religar com *avisos ligar*; os financeiros/privados ficam em espera.${grave ? ' Não vou reconectar sozinho: se o WhatsApp restringiu o número, é melhor esperar.' : ''}`).catch(() => {}); },
       onMensagem: async (msg, m, ctx) => {
         // Mensagem direta de quem não é o dono: pode ser um mercado (Brasil Atacadista) mandando
         // oferta no contato. Não é comando; vai para o monitor de ofertas.
         if (!ehDono(m)) {
+          if (ctx.atrasada) return; // o que chegou com a ponte fora só vale se for do dono
           if (A.ativo && aoDireto) { try { await aoDireto(msg, m, ctx); } catch (e) { log(`! avisos: direto: ${e.message}`); } }
           return;
         }
         if (!A.ativo || !aoReceber) return;
-        const dono = destino(), jid = m.key.remoteJid, motorAtual = mb;
-        const podeResponder = () => A.ativo && destino() === dono && estaPronto() && mb === motorAtual;
-        const responderDireto = async (texto, { breve = false } = {}) => {
-          if (!podeResponder()) return false;
-          await ctx.responder(jid, texto, podeResponder, breve);
-          return true;
-        };
-        responderDireto.autorizado = podeResponder;
-        responderDireto.origemPesquisa = origemPesquisa();
-        responderDireto.arquivo = async (arquivo, legenda) => {
-          if (!podeResponder()) return false;
-          await conferirArquivo(arquivo);
-          if (!podeResponder()) return false;
-          await motorAtual.enviarDocumento(jid, arquivo, legenda, m.key, podeResponder);
-          return true;
-        };
-        responderDireto.enquete = async (titulo, opcoes) => {
-          if (!podeResponder()) return null;
-          const r = await motorAtual.enviarEnquete(jid, String(titulo || '').slice(0, 250), (opcoes || []).map(String), { resposta: true });
-          return (r && ((r.key && r.key.id) || r.id)) || null;
-        };
-        try { await entregarResposta(await aoReceber(msg, responderDireto), responderDireto); }
-        catch (e) { log(`! avisos: ${e.message}`); try { await responderDireto(`⚠️ Não consegui confirmar o resultado (${motivoAviso(e)}). Confira o status antes de repetir o pedido.`); } catch { /* ignora */ } }
+        const id = m.key.id;
+        if (ctx.atrasada && !atrasadaValida({ registro: registroMsgs(), id, tsMs: ctx.atrasada.em, vivoAntes: vivoAntesDaConexao })) return;
+        // cada mensagem do dono é tratada uma só vez e fica registrada até terminar (mensagens-dono.js)
+        await controleMsgs().tratar(id, { texto: msg.body, tipo: msg.type, dono: destino() }, () => tratarDoDono(msg, m, ctx.responder));
       },
-      onVoto: async (opcao, jid, ctx) => {
-        const dono = destino();
-        if (!A.ativo || !aoVotar || !dono || !ehDono({ key: { remoteJid: jid } })) return;
-        if (ctx.votante && !ehDono({ key: { remoteJid: ctx.votante } })) return;
-        try { await entregarResposta(await aoVotar(opcao, ctx.enquete, origemPesquisa(), { titulo: ctx.titulo, opcoes: ctx.opcoes, escolhidas: ctx.escolhidas }), (x) => destino() === dono ? ctx.responder(jid, x) : false); }
-        catch (e) { log('! avisos: falha ao tratar voto'); if (destino() === dono) await ctx.responder(jid, '⚠️ Não consegui confirmar o resultado. Confira o status antes de repetir.').catch(() => {}); }
-      },
-      onGrupo: aoGrupo,
+      onVoto: (opcao, jid, ctx) => controleMsgs().acompanhar(tratarVoto(opcao, jid, ctx)), // o desligamento espera o toque em andamento
+      onGrupo: aoGrupo, aceitarAtrasadas: true,
       onEntrega: (k) => {
         const alvo = destino();
         if (alvo && ehDono({ key: k })) recibos.receber(k.id, alvo);
@@ -783,6 +847,6 @@ function criarAvisos({ base, estado, salvarEstado, log, destino, destinoPersisti
     } catch (e) { log(`! avisos: arquivo não saiu (${e.message})`); return false; }
   }
 
-  return { podePerguntar, pergunta, historicoDe: (ids) => (mb && mb.historicoDe ? mb.historicoDe(ids) : Promise.resolve({ ok: false, motivo: 'número de avisos desconectado', mensagens: [] })), direto, arquivoDireto, numeroAvisos: () => numero, resumoEntrega: () => ({...entregas,lotes:lotes.size,pendentes:pendentes.size,adiadosSilencio:filaSilencio.total(),conectado:estaPronto(),historico: caixaAvisos.listar() }), moverNotificacao: caixaAvisos.mover, origemPesquisa, entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []), fecharAssuntos, fecharLotes, ordemDeEntrega };
+  return { podePerguntar, pergunta, historicoDe: (ids) => (mb && mb.historicoDe ? mb.historicoDe(ids) : Promise.resolve({ ok: false, motivo: 'número de avisos desconectado', mensagens: [] })), direto, arquivoDireto, numeroAvisos: () => numero, resumoEntrega: () => ({...entregas,lotes:lotes.size,pendentes:pendentes.size,adiadosSilencio:filaSilencio.total(),conectado:estaPronto(),historico: caixaAvisos.listar() }), moverNotificacao: caixaAvisos.mover, origemPesquisa, entregarPesquisaDireta, telaMenu, tipos: () => Object.entries(TIPOS).map(([chave, nome]) => ({ chave, nome: nome.replace(/ \(.*$/, ''), ligado: A.tipos[chave] !== false })), enviar, enquete, comando, trocarFoto, iniciar, aguardarMensagens, retomarMensagens, pronto: estaPronto, ligado: (tipo) => A.tipos[tipo] !== false, pendentes: () => pendentes.size, grupos: () => (mb && mb.gruposParticipando ? mb.gruposParticipando() : []), fecharAssuntos, fecharLotes, ordemDeEntrega };
 }
 module.exports = { criarAvisos, TIPOS };

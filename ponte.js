@@ -2456,10 +2456,14 @@ async function reiniciarSeguro(motivo, avisar = (t) => avisarControle(t)) {
   return true;
 }
 
+const PRAZO_MENSAGENS_MS = 25000;
 let encerrando = false;
 async function encerrar(codigo = 0) {
   if (encerrando) return;
   encerrando = true;
+  // Mensagem do dono em tratamento não some calada: para de aceitar novas e espera as em andamento (prazo abaixo dos 40 s que
+  // s20/aplicar.js espera pelo /parar antes de mandar SIGTERM). Sem nada em tratamento, segue na hora.
+  try { await avisos?.aguardarMensagens(PRAZO_MENSAGENS_MS); } catch (e) { log(`! mensagens do dono ao desligar: ${e.message}`); }
   try { salvarEstado(true); } catch { /* ignora */ }
   try { await wa.destroy(); } catch { /* ignora */ }
   process.exit(codigo);

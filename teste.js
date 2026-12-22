@@ -5451,6 +5451,7 @@ require('./teste-coerencia');
 require('./teste-vigia-fontes');
 require('./teste-p1');
 require('./teste-p2');
+require('./teste-mensagens-reinicio');
 require('./teste-apps');
 require('./teste-t0170');
 require('./teste-t0171');

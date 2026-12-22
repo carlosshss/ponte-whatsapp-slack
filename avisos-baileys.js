@@ -58,7 +58,7 @@ function infoDaEnquete(message) {
   return p ? { titulo: String(p.name || ''), opcoes: (p.options || []).map((o) => String(o.optionName || '')).filter(Boolean) } : {};
 }
 
-function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = null, onVoto, onCaiu, onEntrega = () => {}, pasta = '.sessao-avisos-baileys', carregarBaileys = () => import('@whiskeysockets/baileys') }) {
+function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = null, onVoto, onCaiu, onEntrega = () => {}, aceitarAtrasadas = false, pasta = '.sessao-avisos-baileys', carregarBaileys = () => import('@whiskeysockets/baileys') }) {
   let sock = null, parado = false, tentativas = 0, enviosHora = [], respostasHora = [];
   let fila = Promise.resolve();
   let ultimoEnvio = -Infinity;
@@ -132,11 +132,15 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
     const nomesGrupos = new Map();
     const metadados = (jid) => s.groupMetadata(jid);
     s.ev.on('messages.upsert', async ({ messages, type }) => {
-      if (type !== 'notify') return;
+      // 'append' = chegou com a ponte fora (o Baileys marca o que vem do atributo offline do servidor, messages-recv.js).
+      // Só vale se quem chamou pediu; e só conversa direta: grupos e o resto ficam como sempre foram.
+      const atrasada = type !== 'notify';
+      if (atrasada && !(type === 'append' && aceitarAtrasadas)) return;
       for (const m of messages) {
         try {
           if (!m.message || m.key.fromMe || /status@broadcast|@newsletter$/.test(m.key.remoteJid || '')) continue;
           const jid = m.key.remoteJid || '';
+          if (atrasada && /@g\.us$/.test(jid)) continue;
           if (/@g\.us$/.test(jid)) {
             // Grupos: sem `onGrupo` são ignorados (comportamento antigo). Com ele, só repassa
             // mensagens dos grupos de mercado (quem filtra é o chamador, pelo nome).
@@ -157,7 +161,7 @@ function criarMotorBaileys({ base, log, onQr, onPronto, onMensagem, onGrupo = nu
           }
           const msg = paraMsg(m, B, s, logger);
           if (!msg) continue;
-          await onMensagem(msg, m, { responder: (jid, texto, autorizado, breve) => enviarTexto(jid, texto, m.key, undefined, true, autorizado, breve) });
+          await onMensagem(msg, m, { atrasada: atrasada ? { em: Number(m.messageTimestamp) * 1000 } : null, responder: (jid, texto, autorizado, breve) => enviarTexto(jid, texto, m.key, undefined, true, autorizado, breve) });
         } catch (e) { log(`! avisos: ${e.message}`); }
       }
     });
