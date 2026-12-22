@@ -62,7 +62,7 @@ function entradasDoMes(c, entrou) {
   const lancadas = () => [...(c.aReceber || []), ...(c.feitas || []).filter((x) => x.tipo === 'entrada')]
     .map((x) => ({ nome: x.nome, valor: x.valor, nota: x.pago ? 'recebida' : 'prevista' }));
   const itens = (Array.isArray(c.renda) ? c.renda : lancadas())
-    .map((x) => ({ nome: x.nome, valor: valorGasto(x.valor), nota: x.nota || '' }));
+    .map((x) => ({ nome: x.nome, valor: valorGasto(x.valor), nota: x.nota || '', ...(x.mov ? { mov: x.mov } : {}) }));
   if (entrou === null || itens.some((x) => x.valor === null) || cent(itens.reduce((s, x) => s + x.valor, 0)) !== entrou) return null;
   return itens.sort((a, b) => b.valor - a.valor);
 }

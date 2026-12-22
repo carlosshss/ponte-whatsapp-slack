@@ -49,6 +49,27 @@ test('Mês: "De onde veio" lista cada entrada que forma o Entrou; sem detalhe av
   assert.doesNotMatch(bloco(), /R\$\s*0,00/);
 });
 
+test('Mês: tocar numa linha abre as movimentações dela numa janela; gastos vêm da lista do mês', async () => {
+  const { app, d } = montar('#dinheiro/mes');
+  Object.assign(d.totais.mes, { mes: '2026-12', entradas: [{ nome: 'Salário', valor: 8283, nota: 'caiu 04/12', mov: { data: '2026-12-04', valor: 8283, conta: 'Nubank', descricao: 'Transferência Recebida' } }, { nome: 'VR', valor: 800, nota: 'previsto' }] });
+  app.ctx.URLSearchParams = URLSearchParams;
+  app.definir(`globalThis.janelas = []; globalThis.pedidos = []; globalThis.resposta = null;
+    abrirJanelaDetalhe = (o) => { janelas.push(o); return janelaDetalhe = { fechar() {} }; };
+    api = async (rota) => { pedidos.push(rota); if (!resposta) throw new Error('fora'); return resposta; };`);
+  const linha = (nome) => comClasse(app.ctx.telaDinheiro(d, 'mes', 'mes'), 'din-cat-abre').find((b) => b.textContent.includes(nome));
+  clicar(linha('Salário'));
+  let j = app.ctx.janelas.at(-1); assert.match(texto(j.corpo), /Transferência Recebida[\s\S]*04\/12 · Nubank[\s\S]*8\.283,00/);
+  clicar(linha('VR')); assert.match(texto(app.ctx.janelas.at(-1).corpo), /Ainda não caiu/);
+  const esperar = () => new Promise((ok) => setTimeout(ok, 5));
+  clicar(linha('Mercado')); await esperar();
+  assert.equal(app.ctx.pedidos[0], '/api/dados?area=gastos&gastosMes=2026-12&gastosCat=mercado&gastosTodos=1');
+  j = app.ctx.janelas.at(-1); assert.match(texto(j.corpo), /Não consegui ler[\s\S]*Tentar de novo/);
+  app.definir(`resposta = { gastos: { total: 3, itens: [{ id: 7, dia: '2026-12-10', valor: 50.5, desc: 'Mercado Um', cartao: '', banco: true, detalhe: 'às 10:20, débito' }, { id: 8, dia: '2026-12-10', valor: -5, desc: 'Mercado Um' }, { id: 9, dia: '2026-12-02', valor: null, desc: 'Feira' }] } }`);
+  clicar(doTipo([j.corpo], 'button')[0]); await esperar();
+  const t = texto(j.corpo);
+  assert.match(t, /3 movimentações[\s\S]*10\/12[\s\S]*Mercado Um[\s\S]*10:20[\s\S]*50,50[\s\S]*estorno[\s\S]*02\/12[\s\S]*Feira[\s\S]*sem valor/);
+});
+
 test('f11-2 c) sem `totais` não inventa zero: mostra "Não disponível"', () => {
   const { app, d } = montar('#dinheiro/mes');
   delete d.totais;

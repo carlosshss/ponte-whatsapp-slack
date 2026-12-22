@@ -84,7 +84,7 @@ test('totais: mes.entradas detalha o Entrou e soma igual a ele, com o extrato do
   const e = estadoFixo();
   e.contas.renda = { mes: '2026-12', salario: [{ id: 'a', data: '2026-12-18', valor: 1000 }, { id: 'b', data: '2026-12-04', valor: 5200 }], vr: [] };
   const banco = calcularTotais(e, new Date(AGORA)).mes;
-  assert.deepEqual(banco.entradas, [{ nome: 'Salário', valor: 5200, nota: 'caiu 04/12' }, { nome: 'Bonificação', valor: 1000, nota: 'caiu 18/12' }]);
+  assert.deepEqual(banco.entradas, [{ nome: 'Salário', valor: 5200, nota: 'caiu 04/12', mov: { data: '2026-12-04', valor: 5200, conta: '', descricao: '' } }, { nome: 'Bonificação', valor: 1000, nota: 'caiu 18/12', mov: { data: '2026-12-18', valor: 1000, conta: '', descricao: '' } }]);
   assert.equal(soma(banco.entradas), cent(banco.entrou));
   const c = { entradas: 100, renda: [{ nome: 'Salário', valor: 90 }], aPagar: [] };
   assert.equal(calcularTotais({}, new Date(AGORA), { contasPainel: c, livre: null }).mes.entradas, null, 'soma que não bate não é mostrada');

@@ -138,6 +138,47 @@ function linhaSemCategoria(d) {
   return linhaItem({ nome: quantidade(sem.quantidade, 'gasto sem categoria', 'gastos sem categoria'), apoio: 'já contam no "Saiu"', valor: reaisOuNada(sem.total), acao: botaoClassificar(d, 'Classificar', 'btn-secundario din-pequeno') });
 }
 
+// ----- Movimentações de uma linha do Mês (janela à direita; no celular, folha por baixo) -----
+const linhaCategoria = (abrir, rotulo, ...partes) => el('button', { type: 'button', class: 'din-cat din-cat-abre', 'aria-haspopup': 'dialog', 'aria-label': rotulo, onclick: abrir }, partes);
+/** Uma entrada do "De onde veio": a movimentação do banco que caiu; o previsto diz que ainda não caiu. */
+function abrirEntrada(x, mesNome) {
+  const v = x.mov;
+  return abrirJanelaDetalhe({ titulo: acentuar(x.nome), valor: '+ ' + reais(x.valor), apoio: 'Entrou' + mesNome + (x.nota ? ' · ' + x.nota : ''),
+    corpo: v ? el('div', { class: 'din-movs' }, linhaItem({ nome: v.descricao || acentuar(x.nome), apoio: [diaMes(v.data), v.conta].filter(Boolean).join(' · '), valor: '+ ' + reais(v.valor) }))
+      : el('p', { class: 'suave' }, /previst/.test(x.nota || '') ? 'Ainda não caiu no banco: este é o valor previsto.' : 'Entrada anotada à mão, sem movimentação do banco ligada a ela.') });
+}
+/** Os gastos do mês de uma categoria, do mais novo para o mais antigo. Mesma regra do total: "outros" ainda sem confirmar fica em "sem categoria". */
+function listaMovimentacoes(g, nome) {
+  const itens = (g.itens || []).filter((i) => nome !== 'outros' || i.confirmado);
+  if (!itens.length) return [vazio('Nenhuma movimentação nesta categoria.')];
+  const porDia = new Map();
+  for (const i of itens) porDia.set(i.dia || '', [...(porDia.get(i.dia || '') || []), i]);
+  return [el('p', { class: 'suave' }, quantidade(itens.length, 'movimentação', 'movimentações') + (g.total > (g.itens || []).length ? ' (as mais novas)' : '')),
+    ...[...porDia].map(([dia, lista]) => el('section', { class: 'din-movs', 'aria-label': dia ? diaMes(dia) : 'Sem data' }, el('h3', {}, dia ? diaMes(dia) : 'Sem data'),
+      lista.map((i) => {
+        const v = Number(i.valor), cru = i.desc || i.estab || '', nome = cru ? (i.banco ? nomeLimpo(cru) : cru) : 'Gasto ' + (i.id ?? '');
+        const hora = (/às (\d\d:\d\d)/.exec(i.detalhe || '') || [])[1], abre = /^[1-9]\d*$/.test(String(i.id));
+        const no = linhaItem({ nome, apoio: [hora, i.cartao ? contaOuCartao(i.cartao) : i.banco ? 'conta' : i.nota ? 'nota fiscal' : 'anotado à mão', i.ramo].filter(Boolean).join(' · '),
+          valor: i.valor === null || !numeroDisponivel(v) ? 'sem valor' : (v < 0 ? '+ ' : '') + reais(Math.abs(v)), selo: v < 0 ? selo('estorno', 'ok') : null, href: abre ? 'dinheiro/gastos/' + i.id : '' });
+        no.querySelector('a')?.addEventListener('click', fecharJanela);
+        return no;
+      })))];
+}
+function abrirCategoria(x, m) {
+  const area = el('div', { class: 'din-movs-area', role: 'status' }, el('p', { class: 'suave' }, 'Lendo as movimentações…'));
+  const aberta = abrirJanelaDetalhe({ titulo: maiuscula(x.nome), valor: reais(x.total), apoio: 'Saiu em ' + m.rotulo.split(' de ')[0] + (numeroDisponivel(x.teto) ? ' · teto ' + reais(x.teto) : ''), corpo: area });
+  const ler = async () => {
+    try {
+      const r = await api('/api/dados?' + new URLSearchParams({ area: 'gastos', gastosMes: m.mes, gastosCat: x.nome, gastosTodos: '1' }));
+      if (janelaDetalhe === aberta) area.replaceChildren(...listaMovimentacoes(r.gastos || {}, x.nome));
+    } catch {
+      if (janelaDetalhe === aberta) area.replaceChildren(el('p', { class: 'suave' }, 'Não consegui ler as movimentações agora.'), el('button', { type: 'button', class: 'btn-secundario', onclick: ler }, 'Tentar de novo'));
+    }
+  };
+  ler();
+  return aberta;
+}
+
 // ----- Mês -----
 /** Mês: Pode gastar agora e Saldo atual, Entrou/Saiu/Sobra, de onde veio, Falta pagar (5), gastos por categoria com teto e o próximo mês em uma linha. */
 function desenharDinheiroMes(d) {
@@ -163,7 +204,7 @@ function desenharDinheiroMes(d) {
   const mesNome = m && m.rotulo ? ' em ' + m.rotulo.split(' de ')[0] : '', entradas = m && Array.isArray(m.entradas) ? m.entradas : null;
   const maiorEntrada = Math.max(1, ...(entradas || []).map((x) => x.valor));
   const veio = blocoPn('De onde veio' + mesNome, m && numeroDisponivel(m.entrou) ? reais(m.entrou) : '', null,
-    ...(entradas && entradas.length ? entradas.map((x) => el('div', { class: 'din-cat' },
+    ...(entradas && entradas.length ? entradas.map((x) => linhaCategoria(() => abrirEntrada(x, mesNome), 'Ver de onde veio: ' + acentuar(x.nome) + ', ' + reais(x.valor),
       el('div', { class: 'din-cat-linha' }, el('span', { class: 'din-cat-nome' }, acentuar(x.nome)), el('span', { class: 'din-cat-valor' }, reais(x.valor), x.nota ? el('small', {}, x.nota) : null)),
       el('div', { class: 'din-trilha', 'aria-hidden': 'true' }, el('div', { class: 'din-enche', style: 'width:' + Math.max(2, Math.round(x.valor / maiorEntrada * 100)) + '%' }))))
       : [vazio(entradas ? 'Nenhuma entrada neste mês.' : 'Sem o detalhe das entradas agora.')]));
@@ -172,7 +213,7 @@ function desenharDinheiroMes(d) {
   const gastos = blocoPn('Para onde foi' + mesNome, m && numeroDisponivel(m.saiu) ? reais(m.saiu) : '', verTudo('dinheiro/extrato', 'Ver todas ›'),
     ...(cats.length ? cats.map((x) => {
       const passou = numeroDisponivel(x.teto) && x.total > x.teto;
-      return el('div', { class: 'din-cat' },
+      return linhaCategoria(() => abrirCategoria(x, m), 'Ver movimentações de ' + x.nome + ', ' + reais(x.total),
         el('div', { class: 'din-cat-linha' }, el('span', { class: 'din-cat-nome' }, maiuscula(x.nome), passou ? selo('passou do teto', 'ruim') : null),
           el('span', { class: 'din-cat-valor' }, reais(x.total), el('small', {}, numeroDisponivel(x.teto) ? 'teto ' + reais(x.teto) : 'sem teto'))),
         el('div', { class: 'din-trilha', 'aria-hidden': 'true' }, el('div', { class: 'din-enche' + (passou ? ' passou' : ''), style: 'width:' + Math.max(2, Math.round((Number(x.total) || 0) / escala * 100)) + '%' }),

@@ -1550,6 +1550,10 @@ mark.hl { background: var(--fundoaviso); color: inherit; border-radius: 3px; pad
 .din-pequeno { min-height: 36px; padding: 0 12px; font-size: var(--t-apoio); }
 .din-mais { min-width: 44px; font-size: 1.2rem; }
 .din-cat { padding: 8px var(--margem-item) 10px; }
+.din-cat-abre { display: block; width: 100%; min-height: 44px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; font-weight: 400; text-align: left; cursor: pointer; }
+.din-cat-abre:hover { background: var(--realce); } .din-cat-abre:focus-visible { outline: 2px solid var(--ok); outline-offset: -2px; }
+.din-movs h3 { margin: 14px 0 0; font-size: var(--t-apoio); font-weight: 600; color: var(--suave); }
+@media (min-width: 1100px) { .janela-detalhe:has(.din-movs, .din-movs-area) { width: 38vw; max-width: 640px; } }
 .din-cat-linha { display: flex; justify-content: space-between; gap: 12px; font-size: var(--t-item); }
 .din-cat-nome { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .din-cat-valor { font-variant-numeric: tabular-nums; white-space: nowrap; }

@@ -807,9 +807,10 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const mes = diaISO(hoje).slice(0, 7), l = doMes(mes), r = C.renda && C.renda.mes === mes ? C.renda : null, soma = (a) => cent(a.reduce((s, x) => s + x.valor, 0));
     if (!r && !C.renda) return { total: soma(l.filter((x) => x.tipo === 'entrada')), partes: null };
     const s = l.find(ehSalario), v = l.find(ehVR), partes = [], dia = (x) => x.data.slice(8) + '/' + x.data.slice(5, 7);
-    for (const x of r ? r.salario : []) partes.push({ nome: s && x.valor < (s.previsto || s.valor) * 0.8 ? 'Bonificação' : 'Salário', valor: x.valor, nota: 'caiu ' + dia(x) });
+    const mov = (x) => ({ data: x.data, valor: x.valor, conta: x.conta || '', descricao: x.descricao || '' }); // a movimentação do banco, para o painel detalhar
+    for (const x of r ? r.salario : []) partes.push({ nome: s && x.valor < (s.previsto || s.valor) * 0.8 ? 'Bonificação' : 'Salário', valor: x.valor, nota: 'caiu ' + dia(x), mov: mov(x) });
     if (s && !partes.some((x) => x.nome === 'Salário')) partes.push({ nome: 'Salário', valor: s.valor, nota: 'previsto' });
-    for (const x of r ? r.vr : []) partes.push({ nome: 'VR', valor: x.valor, nota: 'caiu ' + dia(x) });
+    for (const x of r ? r.vr : []) partes.push({ nome: 'VR', valor: x.valor, nota: 'caiu ' + dia(x), mov: mov(x) });
     if (v && !(r && r.vr.length) && hoje.getDate() <= 5) partes.push({ nome: 'VR', valor: v.valor, nota: 'previsto' });
     return { total: soma(partes), partes };
   }

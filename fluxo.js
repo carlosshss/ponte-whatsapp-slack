@@ -154,7 +154,7 @@ function renda(trs, mes, { meus = [], nossos = [] } = {}) {
     const t = x.t; if (!x.entra || ['aplicacao', 'fatura', 'estorno'].includes(x.classe)) continue;
     const texto = norm(t.description + ' ' + ((t.paymentData || {}).payer || {}).name);
     if (!tapRecarga(t) && !nomes.some((n) => texto.includes(n))) continue;
-    const item = { id: t.id, data: diaLocal(t.date), valor: x.v };
+    const item = { id: t.id, data: diaLocal(t.date), valor: x.v, conta: String(t.conta || '').slice(0, 40), descricao: String(t.description || '').replace(/\s*\|\s*/g, ' · ').slice(0, 90) };
     const tipo = entradaPropria(x, saques), mesDela = (tipo === 'vr' && mesSeguinteSeVespera(item.data)) || mesLocal(t.date);
     if (mesDela !== mes) continue;
     if (tipo === 'salario') r.salario.push(item); else if (tipo === 'vr') r.vr.push(item);
