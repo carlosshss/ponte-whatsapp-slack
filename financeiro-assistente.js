@@ -158,6 +158,8 @@ function situacaoFinanceira({ contas, agora = Date.now() } = {}) {
   if (!v) alertas.push('sem saldo do banco verificado: lançamentos do controle (entradas/despesas) NÃO substituem o saldo em conta');
   else if (v.conta === null) alertas.push('leitura parcial: saldo em conta corrente ausente; não use zero como saldo');
   const saida = { ...base, status: v ? 'ok' : 'parcial', atualizacao, disponivel, compromissos, livre, faturas, atrasadas, previsoes, mes: v ? mes : { ...mes, nota: mes.nota + '; sem saldo lido, não use estes números como saldo' }, alertas };
+  // Decisão-do-dono (21/12/2026, "Próximos 30 dias"): Falta pagar e Pode gastar vêm do cálculo único do painel (totais-painel.js).
+  try { const t = require('./totais-painel').calcularTotais({}, new Date(agora), { contasPainel: p, livre: v }); saida.faltaPagar = t.faltaPagar; saida.podeGastar = t.podeGastar; } catch { /* sem totais: as métricas ficam indisponíveis */ }
   saida.metricas = metricas(saida, { painel: p, livreDoPainel: v });
   return saida;
 }
@@ -188,6 +190,8 @@ const DEFINICOES = {
   parcelas_futuras: 'o que ainda falta pagar de compras parceladas depois do ciclo atual',
   contas_previstas: 'contas do mês ainda não pagas (lançadas ou recorrentes previstas)',
   a_receber_no_mes: 'entradas previstas para o mês (não entram no saldo livre)',
+  falta_pagar_30_dias: 'contas em aberto que vencem nos próximos 30 dias (o mesmo "Falta pagar" do painel, totais-painel.js); não inclui faturas de cartão nem a prestação da casa',
+  pode_gastar_agora: 'saldo em conta corrente (sem reservas) menos o "Falta pagar" dos próximos 30 dias (o mesmo "Pode gastar agora" do painel). Use esta métrica para "quanto posso gastar?"',
 };
 function metricas(s, { painel = null, livreDoPainel = null } = {}) {
   const snap = s.atualizacao && s.atualizacao.saldo && s.atualizacao.saldo.em ? s.atualizacao.saldo.em : null;
@@ -217,6 +221,8 @@ function metricas(s, { painel = null, livreDoPainel = null } = {}) {
     proxima_fatura: s.previsoes && s.previsoes.proximoMes && s.previsoes.proximoMes.faturas != null ? ok(s.previsoes.proximoMes.faturas, 'contas.projecao().totais.cartoes') : fora('sem projeção do próximo mês (falta saldo lido)'),
     parcelas_futuras: k ? ok((s.faturas || []).filter((f) => f.estado === 'futura').reduce((a, f) => a + (Number(f.restante) || 0), 0), 'parcelas lidas do banco') : fora('faturas do cartão ainda não lidas'),
     contas_previstas: painel ? ok((s.compromissos && s.compromissos.contasEmAberto ? s.compromissos.contasEmAberto : (painel.aPagar || []).filter((x) => x.data.slice(0, 7) === painel.mes)).reduce((a, x) => a + (Number(x.valor) || 0), 0), 'contas.doPainel().aPagar do mês') : fora('painel de contas sem dados'),
+    falta_pagar_30_dias: s.faltaPagar && s.faltaPagar.total != null ? ok(s.faltaPagar.total, 'totais-painel.faltaPagar.total (' + s.faltaPagar.quantidade + ' contas, ' + s.faltaPagar.rotulo + ')') : fora('contas dos próximos 30 dias sem total (conta sem valor ou painel sem dados)'),
+    pode_gastar_agora: s.podeGastar && s.podeGastar.valor != null ? ok(s.podeGastar.valor, 'totais-painel.podeGastar.valor (saldo menos falta pagar ' + (s.faltaPagar ? s.faltaPagar.rotulo : '') + ')') : fora(semSaldo),
     a_receber_no_mes: painel ? ok((painel.aReceber || []).reduce((a, x) => a + (Number(x.valor) || 0), 0), 'contas.doPainel().aReceber') : fora('painel de contas sem dados'),
   };
   for (const nome of ['fatura_atual', 'faturas_fechadas_a_pagar', 'parcelas_futuras']) {
@@ -282,4 +288,12 @@ function textoCurto(s) {
   return `Disponível agora: *${brl(s.disponivel.emConta)}* em conta corrente${at}. Sobram *${brl(s.livre.valor)}* em conta após os compromissos do mês, sem tocar nas reservas; compromissos: ${brl(s.compromissos.total)}${s.compromissos.cobertosPorGarantia ? `; garantia vinculada: ${brl(s.compromissos.cobertosPorGarantia)}` : ''}; reservas separadas: ${brl(s.disponivel.reservas || 0)}.${riscos.length ? ' Riscos: ' + riscos.join(', ') + '.' : ''}`;
 }
 
-module.exports = { situacaoFinanceira, projecaoDoPeriodo, metricas, DEFINICOES, indisponivel, estadosDasFaturas, textoCurto, hojeSP, quando, brl };
+/** "Quanto posso gastar?": o "Pode gastar agora" do painel (saldo menos o Falta pagar dos próximos 30 dias). */
+function textoPodeGastar(s) {
+  const pg = s && s.podeGastar, fp = s && s.faltaPagar;
+  if (!pg || pg.valor == null || pg.saldo == null || !fp || fp.total == null) return textoCurto(s);
+  const at = s.atualizacao && s.atualizacao.saldo && s.atualizacao.saldo.lidoEm ? ` (saldo lido em ${s.atualizacao.saldo.lidoEm})` : '';
+  return `Você pode gastar agora *${brl(pg.valor)}*: saldo em conta de ${brl(pg.saldo)}${at} menos o que falta pagar até ${fp.ate.slice(8, 10)}/${fp.ate.slice(5, 7)} (${brl(fp.total)}, ${fp.quantidade} conta${fp.quantidade === 1 ? '' : 's'}). Não conta as reservas nem as faturas de cartão.`;
+}
+
+module.exports = { textoPodeGastar, situacaoFinanceira, projecaoDoPeriodo, metricas, DEFINICOES, indisponivel, estadosDasFaturas, textoCurto, hojeSP, quando, brl };

@@ -94,3 +94,31 @@ test('f11-0: o payload do painel traz `totais` iguais ao cálculo único', async
   assert.equal(d.totais.faltaPagar.total, 350);
   assert.equal(d.totais.mes.saiu, d.totais.categorias.reduce((s, c) => s + c.total, 0) + d.totais.semCategoria.total);
 });
+
+test('WhatsApp: "contas a pagar", "quanto posso gastar" e a fonte do balcão dão o mesmo número de dados.totais (f11-0)', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: AGORA });
+  const { criarContas } = require('./contas');
+  const F = require('./financeiro-assistente');
+  const estado = estadoFixo();
+  const motor = criarContas({ estado, salvarEstado() {} });
+  const hoje = new Date(AGORA);
+  const totais = calcularTotais(estado, hoje);
+  // 1) comando direto: lista e total do Falta pagar (antes somava outra lista e podia divergir do painel)
+  const texto = motor.aPagar(hoje);
+  const brl = (n) => F.brl(n);
+  assert.match(texto, new RegExp('Total: ' + brl(totais.faltaPagar.total).replace(/[$.]/g, '\\$&')));
+  assert.equal((texto.match(/^\d+\. /gm) || []).length, totais.faltaPagar.quantidade, 'mesma quantidade de contas');
+  assert.match(texto, /até 20\/01/);
+  // 2) fonte FINANCAS do balcão e texto de "quanto posso gastar": mesmo Falta pagar e mesmo Pode gastar
+  const s = F.situacaoFinanceira({ contas: motor, agora: AGORA });
+  assert.equal(s.faltaPagar.total, totais.faltaPagar.total);
+  assert.equal(s.faltaPagar.quantidade, totais.faltaPagar.quantidade);
+  assert.equal(s.metricas.falta_pagar_30_dias.valor, totais.faltaPagar.total);
+  assert.equal(s.metricas.pode_gastar_agora.valor, totais.podeGastar.valor);
+  assert.equal(totais.podeGastar.valor, 1000 - 350);
+  const balcao = await require('./fontes-balcao').criarFontes({ estado, contas: () => motor, agora: () => AGORA }).financas();
+  assert.equal(balcao.metricas.falta_pagar_30_dias.valor, totais.faltaPagar.total, 'a IA do balcão lê o mesmo Falta pagar');
+  assert.equal(balcao.metricas.pode_gastar_agora.valor, totais.podeGastar.valor, 'e o mesmo Pode gastar');
+  const fala = F.textoPodeGastar(s);
+  assert.ok(fala.includes(brl(totais.podeGastar.valor)) && fala.includes(brl(totais.podeGastar.saldo)) && fala.includes('até 20/01'), fala);
+});

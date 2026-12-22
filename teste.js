@@ -633,7 +633,7 @@ test('contas de casa: importa sem duplicar, fixas se repetem, paguei/recebi, ven
   assert.equal(c.importar(lista).novos, 0); // mesma lista de novo: nada duplica
   assert.equal(estado.contas.lanc.filter((l) => l.serieId === 's1').length >= 3, true); // salário fixo gerado até o mês que vem (dez e jan)
   assert.match(c.resumo(hoje), /Despesas: R\$ 450,00/); // conta de consumo entra sozinha com o valor do mês anterior
-  assert.match(c.aPagar(hoje), /Net — R\$ 130,00 \(dia 11\) ← hoje/);
+  assert.match(c.aPagar(hoje), /Net — R\$ 130,00 \(11\/12\) ← hoje/); // Decisão-do-dono: "Próximos 30 dias", 21/12/2026 — antes "(dia 11)"
   assert.match(c.vencimentos(hoje), /Net R\$ 130,00 \(hoje\)/);
   assert.match(c.aPagar(hoje), /ficaram sem marcar/); // a Net de novembro não conta
   assert.equal(c.casar(130, '2026-12-12', 'Pagamento efetuado|UNIFIQUE').nome, 'Net'); // saída do banco com o mesmo valor e o destinatário certo marca como paga

@@ -288,12 +288,16 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     gerarFixos(hoje);
     const h = require('./hora-sp').dia(hoje);
     const mes = h.slice(0, 7), antigas = C.lanc.filter((x) => x.tipo === 'despesa' && !x.pago && !noCartao(x) && x.data.slice(0, 7) < mes).length;
-    const l = contasDaJanela(hoje);
-    const nota = antigas ? `\n(${antigas} de meses anteriores ficaram sem marcar como pagas; não entram na conta.)` : '';
-    if (!l.length) return `✅ Nenhuma conta em aberto nos próximos ${JANELA_DIAS} dias.` + nota + textoCartoes();
-    const atrasadas = l.filter((x) => x.data < h);
-    return '💸 A pagar\n' + l.slice(0, 15).map((x) => `${linha(x)}${x.data < h ? ' ⚠️ atrasada' : x.data === h ? ' ← hoje' : ''}`).join('\n')
-      + `\nTotal: ${brl(l.reduce((s, x) => s + x.valor, 0))}${atrasadas.length ? ` (${atrasadas.length} atrasada${atrasadas.length > 1 ? 's' : ''})` : ''}\nQuando pagar: *paguei N*.${nota}` + textoCartoes();
+    // Decisão-do-dono (21/12/2026, "Próximos 30 dias"): "Falta pagar" é o MESMO número em todo lugar. A lista e o total vêm de
+    // totais-painel.calcularTotais (faltaPagar), a fonte do painel; aqui só se monta o texto. Contas de meses anteriores sem marcação
+    // ficam como aviso à parte, fora da soma.
+    const fp = require('./totais-painel').calcularTotais(estado, hoje, { contasPainel: doPainel(hoje), livre: null }).faltaPagar;
+    const nota = antigas ? `\n(${antigas} de meses anteriores ficaram sem marcar como pagas; não entram na soma.)` : '';
+    if (!fp.contas.length) return `✅ Nenhuma conta em aberto nos próximos ${JANELA_DIAS} dias.` + nota + textoCartoes();
+    const atrasadas = fp.contas.filter((x) => x.vence < h);
+    const total = fp.total === null ? 'não consigo somar (há conta sem valor)' : brl(fp.total);
+    return `💸 Falta pagar (próximos ${JANELA_DIAS} dias, ${fp.rotulo})\n` + fp.contas.slice(0, 15).map((x) => `${x.n}. ${x.nome} — ${brl(x.valor)} (${x.vence.slice(8)}/${x.vence.slice(5, 7)})${x.vence < h ? ' ⚠️ atrasada' : x.vence === h ? ' ← hoje' : ''}`).join('\n')
+      + `\nTotal: ${total}${atrasadas.length ? ` (${atrasadas.length} atrasada${atrasadas.length > 1 ? 's' : ''})` : ''}\nQuando pagar: *paguei N*.${nota}` + textoCartoes();
   }
 
   /** Linha para o resumo da manhã: contas que vencem hoje/amanhã e as atrasadas. Vazio se não há nada. */
