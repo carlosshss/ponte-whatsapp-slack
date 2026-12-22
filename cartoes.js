@@ -109,12 +109,44 @@ function lerFechada(ultima, fechou, creditos) {
   };
 }
 
+/**
+ * Pagamentos feitos na fatura ainda aberta. O pagamento pode aparecer só no extrato da conta (débito) ou só no cartão
+ * (Pix vindo de outro banco): junta os dois sem contar o mesmo duas vezes, tira os que a fatura fechada já lista e os que
+ * ainda faltavam para quitá-la. O que sobra abateu o ciclo aberto.
+ */
+function pagamentosAntecipados({ extrato, noCartao, daFatura, fechou, fechada }) {
+  if (!fechou || (fechada && fechada.falta !== 0)) return [];
+  const perto = (a, b) => Math.abs(a.valor - b.valor) < 0.005 && Math.abs(new Date(a.data) - new Date(b.data)) <= 7 * 86400000;
+  const retirar = (lista, p) => {
+    const i = lista.map((q, n) => [n, q]).filter(([, q]) => perto(q, p)).sort((a, b) => Math.abs(new Date(a[1].data) - new Date(p.data)) - Math.abs(new Date(b[1].data) - new Date(p.data)))[0];
+    if (i) lista.splice(i[0], 1);
+    return !!i;
+  };
+  const soNoCartao = [...noCartao];
+  for (const p of extrato) retirar(soNoCartao, p);
+  const todos = [...extrato.map((p) => ({ ...p, origem: 'extrato' })), ...soNoCartao.map((p) => ({ ...p, origem: 'cartao' }))].sort((a, b) => a.data.localeCompare(b.data));
+  const listados = daFatura.map((q) => ({ ...q }));
+  const livres = todos.filter((p) => !retirar(listados, p) && p.data > fechou);
+  // a fatura fechada pode estar paga por um pagamento que o provedor ainda não ligou a ela: esse não é antecipado
+  let falta = fechada ? cent(fechada.total - fechada.pagoNaFatura) : 0;
+  const o = [];
+  for (const p of livres) {
+    const usa = falta >= 1 ? Math.min(falta, p.valor) : 0;
+    falta = cent(falta - usa);
+    if (p.valor - usa >= 0.005) o.push({ valor: cent(p.valor - usa), data: p.data, origem: p.origem });
+  }
+  return o;
+}
+
 /** Separa as compras listadas do ajuste: compras + ajuste = o valor que o provedor mostra para a fatura aberta. */
-function extratoAberto(itens, aVista) {
+function extratoAberto(itens, aVista, antecipado = 0) {
   const soma = (a) => cent(a.reduce((s, x) => s + x.valor, 0));
   const ordena = (a) => [...a].sort((x, y) => y.data.localeCompare(x.data) || y.valor - x.valor);
   // crédito sem a compra na lista: uns bancos já descontaram do saldo, outros ainda não. Fica o jeito que chega mais perto do banco.
-  const soCompras = itens.filter((x) => x.valor > 0), todas = ordena(itens), compras = Math.abs(aVista - soma(soCompras)) < Math.abs(aVista - soma(todas)) ? ordena(soCompras) : todas;
+  const soCompras = itens.filter((x) => x.valor > 0), todas = ordena(itens);
+  // já bate com o saldo: nada a explicar. Senão, compara com o saldo de antes dos pagamentos antecipados.
+  const bate = [soCompras, todas].some((a) => Math.abs(aVista - soma(a)) < 0.005), alvo = bate ? aVista : cent(aVista + antecipado);
+  const compras = Math.abs(alvo - soma(soCompras)) < Math.abs(alvo - soma(todas)) ? ordena(soCompras) : todas;
   const ajuste = cent(aVista - soma(compras));
   return { compras, ajuste: Math.abs(ajuste) < 0.005 ? 0 : ajuste };
 }
@@ -155,19 +187,12 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje, pagamentos = 
     const valor = cent(Number(pg.amount) || 0);
     if (valor > 0) pagamentosFechados.push({ valor, data: soDia(pg.paymentDate || f.dueDate) });
   }
-  const usadosFechados = new Set(), antecipados = [];
   const pagamentosExtrato = (pagamentos || []).map((p) => ({ valor: cent(Number((p && (p.valor ?? p.amount)) || 0)), data: soDia((p && (p.data ?? p.date)) || '') }))
     .filter((p) => p.valor > 0 && p.data).sort((a, b) => a.data.localeCompare(b.data));
-  for (const p of pagamentosExtrato) {
-    let melhor = -1, dist = Infinity;
-    pagamentosFechados.forEach((q, i) => {
-      if (usadosFechados.has(i) || Math.abs(q.valor - p.valor) > 0.005) return;
-      const d = Math.abs(new Date(q.data || p.data).getTime() - new Date(p.data).getTime());
-      if (d < dist) { dist = d; melhor = i; }
-    });
-    if (melhor >= 0 && dist <= 7 * 86400000) { usadosFechados.add(melhor); continue; }
-    if (fechou && p.data > fechou && (!fechada || fechada.falta === 0)) antecipados.push(p);
-  }
+  // sem nenhuma fatura lida não dá para saber qual delas o crédito do cartão pagou
+  const noCartao = ultima ? creditos.filter((c) => c.pagamento && c.data > fechou && c.valor > 0).map(({ valor, data }) => ({ valor, data })) : [];
+  const pagoNaFatura = cent((ultima && ultima.payments || []).reduce((s, p) => s + Math.max(0, cent(p.amount)), 0));
+  const antecipados = pagamentosAntecipados({ extrato: pagamentosExtrato, noCartao, daFatura: pagamentosFechados, fechou, fechada: fechada && { ...fechada, pagoNaFatura } });
   const pagamentoAntecipadoBruto = cent(antecipados.reduce((s, p) => s + p.valor, 0));
 
   // a próxima fatura é a que ainda vai fechar; se a última fatura lida é velha, anda junto com o vencimento
@@ -236,13 +261,16 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje, pagamentos = 
       lista = [...restantes].sort((x, y) => y.data.localeCompare(x.data) || y.valor - x.valor);
       aVista = null; ajuste = null; origemFatura = 'desconhecido'; parcial = true; motivoParcial = 'valor derivado negativo descartado';
     } else {
-      const r = extratoAberto(restantes, escolhido);
+      const r = extratoAberto(restantes, escolhido, pagamentoAntecipadoBruto);
       lista = r.compras; ajuste = r.ajuste; aVista = escolhido;
     }
   }
   const somaCompras = cent(lista.reduce((s, x) => s + x.valor, 0));
-  const pagamentoAntecipado = origemFatura === 'derivado' && !parcial && aVista !== null ? pagamentoAntecipadoBruto : 0;
+  const pagamentoAntecipado = origemFatura === 'derivado' && !parcial && aVista !== null && ajuste ? pagamentoAntecipadoBruto : 0;
+  const pagamentosDoCiclo = pagamentoAntecipado ? antecipados : [];
   const comprasNaoDetalhadas = aVista === null ? null : cent(aVista - somaCompras + pagamentoAntecipado);
+  // o que ainda não tem explicação depois de descontar os pagamentos vistos
+  const semExplicacao = pagamentoAntecipado ? comprasNaoDetalhadas : ajuste || 0;
   const fim = parcelas.map((p) => p.fim).filter(Boolean).sort().pop() || null;
   const creditoComprovado = saldo !== null && saldo < 0 && origemFatura !== 'desconhecido' ? cent(-saldo) : 0;
   // Quanto pagar deste ciclo. O total explícito que já inclui parcelas entra uma única vez; nos demais casos,
@@ -260,9 +288,9 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje, pagamentos = 
     parcelasFuturas: { valor: cent(restaTudo - somaParcelas), quantidade: parcelas.reduce((s, p) => s + Math.max(0, p.faltam - 1), 0) },
     faturaFechadaEmAberto: { valor: faltaFechada, total: fechada ? fechada.total : 0, pago: fechada ? fechada.pago : 0 },
     creditoComprovado: { valor: creditoComprovado, abateDoDevido: false },
-    pagamentoAntecipado: { valor: pagamentoAntecipado, origem: 'extrato do banco', quantidade: antecipados.length },
+    pagamentoAntecipado: { valor: pagamentoAntecipado, origem: pagamentosDoCiclo.some((p) => p.origem === 'cartao') ? 'extrato do banco e lançamentos do cartão' : 'extrato do banco', quantidade: pagamentosDoCiclo.length },
     comprasNaoDetalhadas: { valor: comprasNaoDetalhadas },
-    diferencaNaoConciliada: { valor: Math.abs(ajuste || 0), sinal: ajuste < 0 ? 'abatida_sem_prova' : ajuste > 0 ? 'nao_detalhada' : 'nenhuma', explicada: !parcial && !ajuste },
+    diferencaNaoConciliada: { valor: Math.abs(semExplicacao), sinal: semExplicacao < 0 ? 'abatida_sem_prova' : semExplicacao > 0 ? 'nao_detalhada' : 'nenhuma', explicada: !parcial && !semExplicacao },
   };
 
   return {
@@ -280,7 +308,7 @@ function montarCartao({ nome, conta, faturas = [], trs = [], hoje, pagamentos = 
       faturaAberta: aVista, somaCompras, diferenca: ajuste, bate: ajuste !== null && Math.abs(ajuste) < 0.005,
       saldoIncluiParcelas: incluiParcelas === true, origem, parcial, motivo: motivoParcial,
       creditoComprovado: valores.creditoComprovado.valor, diferencaNaoConciliada: valores.diferencaNaoConciliada.valor,
-      pagamentoAntecipado, comprasNaoDetalhadas,
+      pagamentoAntecipado, pagamentosAntecipados: pagamentosDoCiclo, comprasNaoDetalhadas,
     },
   };
 }

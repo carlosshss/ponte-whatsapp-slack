@@ -169,3 +169,22 @@ test('cartões: integração Pluggy → cartões → painel mostra pagamento ant
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('cartões: pagamento por Pix que só aparece no cartão abate a fatura aberta, uma vez só', () => {
+  const pagos = [{ id: 'px', date: '2026-12-12T12:52:00.000Z', amount: -700, type: 'CREDIT', status: 'PENDING', description: 'Pagamento recebido via PIX', category: 'Credit card payment', operationType: 'PAGAMENTO_FATURA' }];
+  const monta = (trs, pagamentos, fatura = faturaFechada()) => montarCartao({ nome: 'Exemplo', conta: { balance: 400 }, faturas: [fatura], trs: [...trsDoCartao(), ...trs], hoje: '2026-12-17', pagamentos });
+  const c = monta(pagos, pagamentosDoBanco());
+  assert.equal(c.aVista, 400, 'o total do banco não muda');
+  assert.equal(c.conferencia.pagamentoAntecipado, 900);
+  assert.deepEqual(c.conferencia.pagamentosAntecipados, [{ valor: 200, data: '2026-12-08', origem: 'extrato' }, { valor: 700, data: '2026-12-12', origem: 'cartao' }]);
+  assert.equal(c.conferencia.comprasNaoDetalhadas, 1165); // 135 + 1165 - 900 = 400
+  assert.deepEqual(c.valores.diferencaNaoConciliada, { valor: 1165, sinal: 'nao_detalhada', explicada: false });
+  assert.equal(monta(pagos, [...pagamentosDoBanco(), { valor: 700, data: '2026-12-12' }]).conferencia.pagamentoAntecipado, 900, 'o mesmo pagamento nos dois lugares conta uma vez');
+});
+
+test('cartões: pagamento que quitou a fatura fechada, ainda sem ligação no provedor, não vira antecipado', () => {
+  const fatura = faturaFechada({ payments: [{ amount: 50, paymentDate: '2026-11-20T00:00:00.000Z' }] });
+  const c = montarCartao({ nome: 'Exemplo', conta: { balance: 400 }, faturas: [fatura], trs: trsDoCartao(), hoje: '2026-12-17', pagamentos: pagamentosDoBanco() });
+  assert.deepEqual([c.fechada.pago, c.fechada.falta], [900, 0]);
+  assert.deepEqual(c.conferencia.pagamentosAntecipados, [{ valor: 200, data: '2026-12-08', origem: 'extrato' }]);
+});

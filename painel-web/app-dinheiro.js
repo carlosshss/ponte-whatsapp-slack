@@ -24,9 +24,12 @@ function blocoCartoes(k) {
     const faltam = Number.isFinite(naoDet) ? naoDet : Number(c.ajuste) || 0;
     const ln = (nome, valor, sub) => el('div', { class: 'linha gasto' }, el('span', {}, nome, sub ? el('span', { class: 'suave' }, ' · ' + sub) : null),
       Number(valor) < 0 ? el('span', { class: 'valor entra' }, '+ ' + reais(-Number(valor))) : mov(-(Number(valor) || 0)));
-    const ajuste = pagAnt > 0 && faltam > 0
-      ? [ln('Pagamento antecipado já abatido no total', -pagAnt, 'visto no extrato do banco'), ln('Compras que o provedor não detalhou', faltam)]
-      : [c.ajuste ? ln('Valor não conciliado (sem causa comprovada)', c.ajuste) : null];
+    const vistos = Array.isArray(conf.pagamentosAntecipados) ? conf.pagamentosAntecipados : [], miudo = 'Diferença de centavos';
+    const pagos = vistos.length ? vistos.map((p) => ln('Pagamento antecipado já abatido no total', -p.valor, dm(p.data) + (p.origem === 'cartao' ? ' · visto no cartão' : ' · visto no extrato do banco')))
+      : [ln('Pagamento antecipado já abatido no total', -pagAnt, 'visto no extrato do banco')];
+    const ajuste = pagAnt > 0 && faltam > -1
+      ? [...pagos, Math.abs(faltam) >= 0.005 ? ln(faltam < 1 ? miudo : 'Compras que o provedor não detalhou', faltam) : null]
+      : [c.ajuste ? ln(Math.abs(c.ajuste) < 1 ? miudo : 'Valor não conciliado (sem causa comprovada)', c.ajuste) : null];
     return dobra('cartao-' + c.nome, c.compras.length ? 'Ver ' + (c.compras.length === 1 ? 'a compra' : 'as ' + c.compras.length + ' compras') : 'Ver de onde vem',
       ...c.compras.map((x) => ln(x.nome, x.valor, dm(x.data) + (x.cat ? ' · ' + x.cat : '') + (x.valor < 0 ? ' · crédito' : ''))),
       ...ajuste, ln('Total', c.aVista));
@@ -55,14 +58,18 @@ function blocoCartoes(k) {
     const sem = conf ? Number(conf.diferenca) || 0 : 0;
     const pagAnt = conf ? Number(conf.pagamentoAntecipado) || 0 : 0;
     const naoDet = conf && conf.comprasNaoDetalhadas != null ? Number(conf.comprasNaoDetalhadas) : null;
-    const comAntecipado = pagAnt > 0 && Number.isFinite(naoDet) && naoDet > 0;
+    // com pagamento visto, o que falta explicar é só o que o banco não enviou; centavos soltos não viram alerta
+    const comAntecipado = pagAnt > 0 && Number.isFinite(naoDet) && naoDet > -1, resto = comAntecipado ? naoDet : sem;
     // FIN11: só é "informado pelo banco" quando o provedor mandou o total; derivado do saldo é cálculo da Ponte (estimado)
     const totalDoBanco = conf && conf.origem === 'explicito' ? 'o total informado pelo banco' : 'o total calculado pela Ponte a partir do saldo do cartão (estimado, o banco não informou)';
-    const dif = conf && conf.bate === false ? el('p', { class: 'aviso' }, sem > 0
-      ? (comAntecipado
-        ? 'Valor não conciliado: ' + totalDoBanco + ' é ' + reais(conf.faturaAberta) + '. As compras listadas somam ' + reais(conf.somaCompras) + '; o extrato do banco já mostra ' + reais(pagAnt) + ' de pagamento antecipado do cartão, abatido no total; faltam ' + reais(naoDet) + ' em compras que o provedor não detalhou. Confira na fatura, não trate como gasto confirmado.'
-        : 'Valor não conciliado: ' + totalDoBanco + ' é ' + reais(conf.faturaAberta) + ' e as compras listadas somam ' + reais(conf.somaCompras) + '. Faltam ' + reais(sem) + ' sem compra detalhada; confira na fatura, não trate como gasto confirmado.')
-      : 'Valor não conciliado: as compras listadas somam ' + reais(conf.somaCompras) + ', mas ' + totalDoBanco.replace(/^o total informado pelo banco$/, 'o total informado') + ' é ' + reais(conf.faturaAberta) + '. A diferença de ' + reais(-sem) + ' não tem causa comprovada (não é pagamento nem estorno confirmado).') : null;
+    const contaFeita = 'compras listadas ' + reais(conf ? conf.somaCompras : 0) + (comAntecipado && naoDet >= 1 ? ' + não enviadas ' + reais(naoDet) : '') + (comAntecipado ? ' − ' + reais(pagAnt) + ' de pagamento antecipado do cartão, abatido no total' : '');
+    const dif = !conf || conf.bate !== false ? null : Math.abs(resto) < 1
+      ? suave('Conferido: ' + contaFeita + '.' + (Math.abs(resto) >= 0.005 ? ' Sobra ' + reais(Math.abs(resto)) + ' de diferença, que o banco não detalha.' : ''))
+      : el('p', { class: 'aviso' }, comAntecipado
+        ? 'O banco não enviou ' + reais(naoDet) + ' em compras desta fatura. A conta: ' + contaFeita + ' = ' + reais(conf.faturaAberta) + ' (pelo saldo do cartão). Veja as que faltam no app do cartão.'
+        : sem > 0
+          ? 'Valor não conciliado: ' + totalDoBanco + ' é ' + reais(conf.faturaAberta) + ' e as compras listadas somam ' + reais(conf.somaCompras) + '. Faltam ' + reais(sem) + ' sem compra detalhada; confira na fatura, não trate como gasto confirmado.'
+          : 'Valor não conciliado: as compras listadas somam ' + reais(conf.somaCompras) + ', mas ' + totalDoBanco.replace(/^o total informado pelo banco$/, 'o total informado') + ' é ' + reais(conf.faturaAberta) + '. A diferença de ' + reais(-sem) + ' não tem causa comprovada (não é pagamento nem estorno confirmado).');
     const qtdParcelas = Number(c.ciclos && c.ciclos.parcelas && c.ciclos.parcelas.quantidade) || 0;
     return linha(c.nome, valor, datas ? suave(datas) : null, fech, dif, qtdParcelas ? suave(quantidade(qtdParcelas, 'compra parcelada', 'compras parceladas')) : null, compras(c));
   });

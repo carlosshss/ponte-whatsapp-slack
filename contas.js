@@ -242,7 +242,10 @@ function criarContas({ estado, salvarEstado, log = () => {}, financiamentos = nu
     const linha = (c) => {
       const valor = c.aVista == null ? 'a conferir (valor da fatura não comprovado)' : c.aVista < 0 ? `crédito de ${brl(-c.aVista)}` : brl(c.aVista);
       const datas = [c.fecha ? `fecha ${dmy(c.fecha)}` : '', c.vence ? `vence ${dmy(c.vence)}` : ''].filter(Boolean).join(', ');
-      const dif = c.conferencia && c.conferencia.bate === false && c.conferencia.diferenca != null
+      const cf = c.conferencia || {}, faltam = cf.pagamentoAntecipado > 0 ? cf.comprasNaoDetalhadas : null;
+      const dif = cf.bate === false && faltam != null && faltam > -1
+        ? `\n   ${faltam < 1 ? '✅' : '⚠️'} compras listadas ${brl(cf.somaCompras)}${faltam < 1 ? '' : ` + ${brl(faltam)} que o banco não enviou`} − ${brl(cf.pagamentoAntecipado)} já pagos`
+        : c.conferencia && c.conferencia.bate === false && c.conferencia.diferenca != null
         ? `\n   ⚠️ diferença de ${brl(Math.abs(c.conferencia.diferenca))}: o banco mostra ${brl(c.conferencia.faturaAberta)} e as compras listadas somam ${brl(c.conferencia.somaCompras)}`
         : '';
       const fech = c.fechada && c.fechada.falta
