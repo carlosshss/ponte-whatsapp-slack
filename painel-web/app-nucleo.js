@@ -425,17 +425,6 @@ function indicadoresHoje(d) {
 
 const ORDEM_PRECISA = ['Prioridade', 'Dinheiro', 'Casa', 'Pedidos', 'Outros avisos'];
 const MAX_PRECISA = 5;
-const mostraMl = (v) => v.toLocaleString('pt-BR');
-/** Janela "Água e refeições": o que foi registrado hoje pelo WhatsApp. */
-function opcoesJanelaAgua(b) {
-  const tem = numeroDisponivel(b?.aguaMl), meta = numeroDisponivel(b?.metaAguaMl) && b.metaAguaMl > 0 ? b.metaAguaMl : 0;
-  return { titulo: 'Água e refeições', apoio: 'o que você registrou pelo WhatsApp', corpo: corpoHoje(!b ? el('p', { class: 'empty' }, 'O registro de água e refeições não respondeu agora.') : [
-    el('div', { class: 'cat' }, el('div', { class: 't' }, el('span', {}, 'Água hoje'), el('span', { class: 'v num' }, tem ? mostraMl(b.aguaMl) : 'Não disponível', meta ? el('small', {}, 'de ' + mostraMl(meta) + ' ml') : null)),
-      tem && meta ? el('div', { class: 'track' }, el('div', { class: 'fill', style: 'width:' + Math.min(100, Math.round(b.aguaMl / meta * 100)) + '%' })) : null),
-    el('div', {}, el('div', { class: 'kv' }, el('span', {}, 'Refeições hoje'), el('span', {}, numeroDisponivel(b.refeicoes) ? (b.refeicoes ? quantidade(b.refeicoes, 'registrada', 'registradas') : 'nenhuma registrada') : 'Não disponível')),
-      el('div', { class: 'kv' }, el('span', {}, 'Calorias (estimativa)'), el('span', { class: 'num' }, numeroDisponivel(b.kcal) ? mostraMl(b.kcal) + ' kcal' + (b.metaKcal > 0 ? ' · meta ' + mostraMl(b.metaKcal) : '') : 'Não disponível'))),
-    el('p', { class: 'info' }, 'Para registrar, mande no WhatsApp: "bebi 300 ml" ou "almocei arroz, feijão e salada". Mostra só o que você registrou com o assistente; não é uma medição completa.')]) };
-}
 function abaHoje(d, parte, id) {
   if (parte === 'agenda') return abaAgenda(id);
   if (parte === 'tarefas') return abaTarefas(d, id);
@@ -486,14 +475,7 @@ function abaHoje(d, parte, id) {
     el('div', { class: 'bhead' }, el('h3', {}, 'Agenda · próximos 7 dias'), atalho('hoje/agenda', 'Abrir agenda ›', 'btn-link')),
     prox.length ? prox.slice(0, 3).map((x) => linhaItem({ nome: x.t, apoio: quandoCurto(x), href: 'hoje/agenda' + (x.id ? '/' + x.id : '') }))
       : el('p', { class: 'empty' }, 'Nada marcado nos próximos 7 dias.'));
-  // ---- Água e refeições: duas linhas que abrem a janela ----
-  const b = d.bemEstar, tem = numeroDisponivel(b?.aguaMl), meta = numeroDisponivel(b?.metaAguaMl) && b.metaAguaMl > 0 ? b.metaAguaMl : 0;
-  const abrirAgua = () => abrirJanelaDetalhe(opcoesJanelaAgua(b));
-  const barra = tem && meta ? el('span', { class: 'track', 'aria-hidden': 'true' }, el('span', { class: 'fill', style: 'width:' + Math.min(100, Math.round(b.aguaMl / meta * 100)) + '%' })) : '';
-  const agua = el('div', { class: 'block', id: 'agua' },
-    el('div', { class: 'bhead' }, el('h3', {}, 'Água e refeições'), el('button', { type: 'button', class: 'btn-link', 'data-foco': 'hoje-agua', onclick: abrirAgua }, 'Histórico ›')),
-    linhaItem({ nome: 'Água', apoio: barra, valor: tem ? mostraMl(b.aguaMl) + (meta ? ' de ' + mostraMl(meta) + ' ml' : ' ml') : 'Não disponível', aoAbrir: abrirAgua }),
-    linhaItem({ nome: 'Refeições', apoio: 'Registre pelo WhatsApp: "bebi 300 ml", "almocei…"', valor: numeroDisponivel(b?.refeicoes) ? b.refeicoes + ' hoje' : 'Não disponível', aoAbrir: abrirAgua }));
+  const b = d.bemEstar, agua = blocoAguaRefeicoes(b); // app-bemestar.js: barras de água e de calorias; o detalhe abre na janela
   const nDocs = d.documentos?.itens?.length;
   const rodape = el('div', { class: 'foot' }, 'Também em Hoje: ', atalho('hoje/documentos', 'Documentos' + (nDocs ? ' (' + nDocs + ')' : '') + ' ›', 'btn-link'),
     atalho('hoje/tarefas', 'Tarefas em andamento ›', 'btn-link'), atalho('hoje/agenda', 'Agenda completa ›', 'btn-link'));
