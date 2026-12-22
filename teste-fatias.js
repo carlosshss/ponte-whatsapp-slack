@@ -53,7 +53,9 @@ function preparar() {
     const p = spawn(process.execPath, [arquivo], { cwd: raiz, env: e, stdio: ['ignore', 'pipe', 'pipe'] });
     let saida = ''; p.stdout.on('data', (d) => { saida += d; }); p.stderr.on('data', (d) => { saida += d; });
     // tempo máximo por fatia (a suíte inteira leva ~2 min; o publicador desiste aos 4): mata a filha que travar e diz em que teste
-    const limite = Number(env.TESTE_FATIA_TEMPO_MS) || 180000;
+    // o Android às vezes prende o Termux em 3 núcleos: ali a suíte sã leva até 270 s, e o s20/aplicar.js corta tudo aos 300 s
+    const nucleos = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
+    const limite = Number(env.TESTE_FATIA_TEMPO_MS) || (nucleos <= 4 ? 285000 : 180000);
     filhos.push(new Promise((ok) => {
       let travou = false;
       const relogio = setTimeout(() => { travou = true; p.kill('SIGKILL'); }, limite); relogio.unref?.();
