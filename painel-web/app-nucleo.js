@@ -424,7 +424,41 @@ function indicadoresHoje(d) {
 }
 
 const ORDEM_PRECISA = ['Prioridade', 'Dinheiro', 'Casa', 'Pedidos', 'Outros avisos'];
-const MAX_PRECISA = 5;
+const MAX_PRECISA = 4;
+/** Avisos que repetem o mesmo assunto: [como reconhecer, frase do grupo]. O grupo é só visual. */
+const AVISOS_JUNTOS = [
+  [/^Leitura do app (.+)$/, (nomes) => nomes.length + (nomes.every((n) => /^(fort|catarin|brasil atacadista)/i.test(n)) ? ' mercados não foram lidos' : ' apps não foram lidos')],
+  [/^Entrega atrasada · (.+)$/, (nomes) => nomes.length + ' entregas atrasadas'],
+];
+const listaComE = (nomes) => (nomes.length < 2 ? nomes.join('') : nomes.slice(0, -1).join(', ') + ' e ' + nomes[nomes.length - 1]);
+function juntarAvisos(avisos) {
+  const saida = [], porRegra = new Map();
+  for (const p of avisos) {
+    const regra = AVISOS_JUNTOS.find(([re]) => re.test(p.titulo));
+    if (!regra) { saida.push({ itens: [p] }); continue; }
+    if (!porRegra.has(regra)) { const q = { itens: [], regra }; porRegra.set(regra, q); saida.push(q); }
+    porRegra.get(regra).itens.push(p);
+  }
+  return saida;
+}
+const ICONE_AVISO = { '🧺': 'cesta', '⏳': 'cesta', '🏷️': 'preco', '📦': 'caixa', '🧾': 'dinheiro', '💸': 'dinheiro', '💳': 'dinheiro', '💰': 'dinheiro', '📒': 'dinheiro', '📨': 'dinheiro', '🛠️': 'ferramenta', '🛡️': 'ferramenta' };
+/** Linha de "Precisa de você". Um caminho só: a linha inteira leva até lá. Mais de uma ação, ou ação que muda dados: a linha abre a janela com tudo, e a principal fica à mão. */
+function linhaDeAviso({ itens, regra }, acaoDe) {
+  const [p] = itens, junto = itens.length > 1, nomes = junto ? itens.map((i) => regra[0].exec(i.titulo)[1]) : [];
+  const titulo = junto ? regra[1](nomes) : acentuar(p.titulo), mesmoTexto = itens.every((i) => i.texto === p.texto);
+  const apoio = junto ? listaComE(nomes) + (mesmoTexto && p.texto ? '. ' + acentuar(p.texto) : '') : p.texto ? acentuar(p.texto) : '';
+  const icone = iconeHoje(/tomada|bateria/i.test(p.titulo) ? 'bateria' : /^Leitura do app/.test(p.titulo) ? 'app' : ICONE_AVISO[p.icone] || (grupoPendencia(p) === 'Dinheiro' || p.acoes.some((a) => a.corpo?.acao === 'pagar') ? 'dinheiro' : 'aviso'), p.icone === '🔴' || !p.acoes.length ? 'atencao' : '');
+  const chave = (a) => JSON.stringify([a.rotulo, a.aba, a.destino, a.corpo, a.link]), acoes = [...new Map(itens.flatMap((i) => i.acoes).map((a) => [chave(a), a])).values()], unica = acoes.length === 1 ? acoes[0] : null;
+  if (!acoes.length) return linhaHoje({ marca: icone, nome: titulo, apoio, lado: selo('Atenção', 'aviso') });
+  const abrir = () => abrirJanelaHoje({ titulo, apoio: junto ? '' : apoio, corpo: junto ? corpoHoje(itens.map((i, n) => el('div', { class: 'hj-caso' }, el('strong', {}, nomes[n]), i.texto ? el('p', { class: 'suave' }, acentuar(i.texto)) : null,
+    unica ? null : el('div', { class: 'acoes-janela' }, i.acoes.map((a, k) => acaoDe(a, k ? 'btn-link' : 'btn-secundario', fecharJanelaAberta)))))) : null,
+  acoes: junto && !unica ? [] : acoes.map((a, n) => acaoDe(a, n ? 'btn-secundario' : 'btn-principal', fecharJanelaAberta)) });
+  const foco = 'hoje-aviso-' + p.titulo;
+  if (unica && unica.aba && mesmoTexto) { const no = acaoDe(unica, ''); return linhaHoje({ marca: icone, nome: titulo, apoio, lado: el('span', { class: 'hj-acao' }, unica.rotulo), href: no.getAttribute('href').slice(1) }); }
+  if (junto && !unica) return linhaHoje({ marca: icone, nome: titulo, apoio, lado: el('span', { class: 'hj-acao' }, 'Ver'), aoAbrir: abrir, foco });
+  const principal = acoes[0];
+  return linhaHoje({ marca: icone, nome: titulo, apoio, aoAbrir: abrir, foco, acao: acaoDe(principal, principal.corpo ? 'btn-secundario' : 'btn-link') });
+}
 function abaHoje(d, parte, id) {
   if (parte === 'agenda') return abaAgenda(id);
   if (parte === 'tarefas') return abaTarefas(d, id);
@@ -439,29 +473,26 @@ function abaHoje(d, parte, id) {
     if (a.aba === 'melhorias') return 'arvore';
     return a.aba;
   };
-  const acaoDe = (a, classe) => {
+  const acaoDe = (a, classe, aoDar = null) => { // `aoDar`: na janela, dar certo fecha a janela
     if (a.link) return linkExterno(a.link, a.rotulo, classe) || atalho('casa/precos', 'Ver preços', classe);
     if (a.aba) return atalho(a.destino || destino(a), a.rotulo, classe);
-    return botao(a.rotulo, a.corpo, { classe, depois: a.depois === 'casa' ? 'casa/precos' : a.depois });
+    return botao(a.rotulo, a.corpo, { classe, aoDar, depois: a.depois === 'casa' ? 'casa/precos' : a.depois });
   };
-  const linha = ({ titulo, texto, principal, mais, aviso }) => linhaItem({ nome: acentuar(titulo), apoio: texto ? acentuar(texto) : '',
-    selo: aviso ? selo('Atenção', 'aviso') : null, acao: [principal || null, mais || null] });
-  // ---- Precisa de você: só o que pede ação, uma linha e um botão (o resto das ações vai para o "⋯") ----
-  const avisos = [...(d.hoje || [])].sort((a, b) => ORDEM_PRECISA.indexOf(grupoPendencia(a)) - ORDEM_PRECISA.indexOf(grupoPendencia(b)));
-  const linhas = avisos.map((p) => linha({ titulo: p.titulo, texto: p.texto, aviso: !p.acoes.length,
-    principal: p.acoes[0] ? acaoDe(p.acoes[0], 'btn-secundario') : null, mais: menuMaisLinha('Mais ações de ' + acentuar(p.titulo), p.acoes.slice(1).map((a) => acaoDe(a, 'item-menu'))) }));
   const abrirAtendimentos = (alvo = '') => ({ titulo: 'Atendimentos', apoio: 'conversas autorizadas que a ponte está conduzindo', corpo: corpoHoje(conteudoAtendimentos(d, alvo)) });
+  // ---- Precisa de você: uma linha por assunto (avisos iguais se juntam) e uma ação à vista; o resto fica na janela da linha. A contagem é a de sempre, aviso por aviso ----
+  const avisos = [...(d.hoje || [])].sort((a, b) => ORDEM_PRECISA.indexOf(grupoPendencia(a)) - ORDEM_PRECISA.indexOf(grupoPendencia(b)));
+  const quadros = juntarAvisos(avisos).map((q) => ({ itens: q.itens, no: linhaDeAviso(q, acaoDe) }));
   const emConversa = (d.conversas || []).filter((c) => c.situacao !== 'decisao');
   // Atendimento só aparece aqui quando existe (os que esperam decisão já vêm como aviso, com o botão "Decidir")
-  if (emConversa.length) linhas.push(linha({ titulo: quantidade(emConversa.length, 'atendimento em andamento', 'atendimentos em andamento'),
-    texto: 'Conversas autorizadas que a ponte está conduzindo', principal: el('button', { type: 'button', class: 'btn-secundario', 'data-foco': 'hoje-atendimentos', onclick: () => abrirJanelaDetalhe(abrirAtendimentos()) }, 'Ver') }));
+  if (emConversa.length) quadros.push({ itens: [emConversa], no: linhaHoje({ marca: iconeHoje('conversa'), nome: quantidade(emConversa.length, 'atendimento em andamento', 'atendimentos em andamento'),
+    apoio: 'Conversas autorizadas que a ponte está conduzindo', lado: el('span', { class: 'hj-acao' }, 'Ver'), foco: 'hoje-atendimentos', aoAbrir: () => abrirJanelaHoje(abrirAtendimentos()) }) });
   const aguardando = (d.autorizacoes || []).filter((a) => a.situacao === 'pendente').length;
-  if (aguardando) linhas.push(linha({ titulo: quantidade(aguardando, 'pedido esperando seu ok', 'pedidos esperando seu ok'),
-    texto: 'Confira antes de expirar', principal: atalho('robo/autorizacoes', 'Ver', 'btn-secundario') }));
-  const visiveis = linhas.slice(0, MAX_PRECISA), resto = linhas.slice(MAX_PRECISA);
+  if (aguardando) quadros.push({ itens: [aguardando], no: linhaHoje({ marca: iconeHoje('chave'), nome: quantidade(aguardando, 'pedido esperando seu ok', 'pedidos esperando seu ok'),
+    apoio: 'Confira antes de expirar', lado: el('span', { class: 'hj-acao' }, 'Ver'), href: 'robo/autorizacoes' }) });
+  const linhas = quadros.flatMap((q) => q.itens), visiveis = quadros.slice(0, MAX_PRECISA).map((q) => q.no), resto = quadros.slice(MAX_PRECISA).map((q) => q.no);
   const precisa = el('div', { class: 'block', id: 'pendencias' },
     el('div', { class: 'bhead' }, el('h3', { id: 'pendencias-titulo', tabindex: '-1' }, 'Precisa de você', linhas.length ? el('span', { class: 'count' }, linhas.length) : null)),
-    linhas.length ? [visiveis, resto.length ? dobra('hoje-precisa-resto', 'Ver todas (' + linhas.length + ') ›', resto) : null]
+    linhas.length ? [visiveis, resto.length ? dobra('hoje-precisa-resto', 'Ver todas (' + linhas.length + ')', resto) : null]
       : el('p', { class: 'empty' }, d.dia ? 'Nada precisa de você agora.' : 'Dados indisponíveis no momento.'));
   // ---- Agenda curta: só compromissos dos próximos 7 dias (as contas ficam em "Falta pagar") ----
   const limite = new Date(agora);
@@ -469,24 +500,29 @@ function abaHoje(d, parte, id) {
   limite.setDate(limite.getDate() + 7);
   const prox = (d.compromissos || []).map((c) => ({ q: new Date(c.quando), t: c.texto, id: c.id, temHora: c.temHora !== false }))
     .filter((x) => Number.isFinite(x.q.getTime()) && x.q.getTime() >= agora.getTime() - 3600000 && x.q < limite).sort((a, b) => a.q - b.q);
-  const quandoCurto = (x) => (x.q.toDateString() === agora.toDateString() ? 'Hoje' : maiuscula(x.q.toLocaleDateString('pt-BR', { weekday: 'long' }))) + ', ' + x.q.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) +
-    ' · ' + (x.temHora ? x.q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'sem horário');
+  const horaDe = (x) => (x.temHora ? x.q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''), diaDe = (x) => chaveDiaAgenda(x.q);
   const agenda = el('div', { class: 'block', id: 'agenda' },
-    el('div', { class: 'bhead' }, el('h3', {}, 'Agenda · próximos 7 dias'), atalho('hoje/agenda', 'Abrir agenda ›', 'btn-link')),
-    prox.length ? prox.slice(0, 3).map((x) => linhaItem({ nome: x.t, apoio: quandoCurto(x), href: 'hoje/agenda' + (x.id ? '/' + x.id : '') }))
+    el('div', { class: 'bhead' }, el('h3', {}, 'Agenda · próximos 7 dias')),
+    prox.length ? [prox.slice(0, 3).map((x) => linhaHoje({ marca: carimboDia(diaDe(x)), nome: x.t, apoio: nomeDoDia(diaDe(x)) + ' · ' + (horaDe(x) || 'sem horário'), href: 'hoje/agenda' + (x.id ? '/' + x.id : '') })),
+      prox.length > 3 ? atalho('hoje/agenda', 'Mais ' + (prox.length - 3) + ' nesta semana ›', 'btn-link hj-mais') : null]
       : el('p', { class: 'empty' }, 'Nada marcado nos próximos 7 dias.'));
   const b = d.bemEstar, agua = blocoAguaRefeicoes(b); // app-bemestar.js: barras de água e de calorias; o detalhe abre na janela
-  const nDocs = d.documentos?.itens?.length;
-  const rodape = el('div', { class: 'foot' }, 'Também em Hoje: ', atalho('hoje/documentos', 'Documentos' + (nDocs ? ' (' + nDocs + ')' : '') + ' ›', 'btn-link'),
-    atalho('hoje/tarefas', 'Tarefas em andamento ›', 'btn-link'), atalho('hoje/agenda', 'Agenda completa ›', 'btn-link'));
+  // ---- Documentos, Tarefas e Agenda: três portas de entrada, cada uma com o que há lá dentro ----
+  const docs = d.documentos?.itens, abertas = Array.isArray(d.tarefas) ? d.tarefas.filter((t) => t.ativo) : null, suas = (abertas || []).filter((t) => t.responsavel === 'dono').length;
+  const ultimoDoc = (docs || []).map((i) => String(i.data || '').slice(0, 10)).filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)).sort().pop();
+  const acesso = (destino, ic, nome, texto) => atalho(destino, [iconeHoje(ic), el('span', { class: 'hj-acesso-texto' }, el('strong', {}, nome), el('span', {}, texto)), el('span', { class: 'hj-seta', 'aria-hidden': 'true' }, '›')], 'hj-acesso');
+  const acessos = el('nav', { class: 'hj-acessos', 'aria-label': 'Mais de Hoje' },
+    acesso('hoje/agenda', 'agenda', 'Agenda', prox.length ? 'próximo: ' + nomeDoDia(diaDe(prox[0]), true).toLowerCase() + (horaDe(prox[0]) ? ' às ' + horaDe(prox[0]) : '') : 'compromissos e lembretes'),
+    acesso('hoje/tarefas', 'feito', 'Tarefas', !abertas ? 'Não disponível' : !abertas.length ? 'nada em andamento' : abertas.length + ' em aberto' + (suas ? ' · ' + suas + ' esperando você' : '')),
+    acesso('hoje/documentos', 'arquivo', 'Documentos', !docs ? 'Não disponível' : !docs.length ? 'nenhum ainda' : docs.length + (docs.length === 1 ? ' guardado' : ' na lista') + (ultimoDoc ? ' · último em ' + diaMesDeIso(ultimoDoc) : '')));
   // Leituras atrasadas: um selo curto ao lado do título (o detalhe fica em Robô › Estado)
   const fontes = Array.isArray(d.vigiaFontes) ? d.vigiaFontes : [], pendentes = fontes.filter((f) => f?.estado !== 'atualizada').length;
   const aviso = pendentes ? atalho('robo/estado', selo(quantidade(pendentes, 'dado desatualizado', 'dados desatualizados'), 'aviso'), 'selo-link') : null;
   // endereços antigos que abrem a janela: #hoje/conversas[/<id>] e #hoje/bem-estar
   if (parte === 'conversas') janelaDaRota('conversas/' + id, 'hoje', abrirAtendimentos(id));
   else if (parte === 'bem-estar') janelaDaRota('bem-estar', 'hoje', opcoesJanelaAgua(b));
-  return el('div', { class: 'hoje-f11' }, el('div', { class: 'head' }, cabecalho('Hoje', data), aviso), precisa, indicadoresHoje(d),
-    el('div', { class: 'cols c37' }, agenda, agua), rodape);
+  return el('div', { class: 'hoje-f11 hj-inicio' }, el('div', { class: 'head' }, cabecalho('Hoje', data), aviso), indicadoresHoje(d), precisa,
+    el('div', { class: 'cols hj-lado-a-lado' }, agenda, agua), acessos);
 }
 // Funções de Hoje para o roteador (f11-1): cada uma desenha uma tela inteira.
 const desenharHoje = (d, parte = '', id = '') => abaHoje(d, parte === 'agenda' || parte === 'tarefas' || parte === 'documentos' ? '' : parte, id);
