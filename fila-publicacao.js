@@ -305,7 +305,7 @@ function criarFila({ raiz = RAIZ, agora = Date.now } = {}) {
     return {
       publicadasForaDaLista: itens.filter((i) => i.situacao === 'publicada').length - visiveis.filter((i) => i.situacao === 'publicada').length,
       rejeitadas: todos().filter((i) => i.situacao === 'substituida').sort((a, b) => b.em - a.em).slice(0, 30).map((i) => ({ id: i.id, quem: i.quem, titulo: i.titulo, commit: String(i.commit || '').slice(0, 10), texto: String(i.texto || '').slice(0, 300) })),
-      itens: visiveis.map((i) => ({ id: i.id, quem: i.quem, titulo: i.titulo, commit: i.commit.slice(0, 10), situacao: i.situacao, texto: String(i.texto || '').slice(0, 1400), ramo: i.ramo || null, em: i.em, levou: i.levou || [], acoes: acoesDe(i), ...etapas(i) })),
+      itens: visiveis.map((i) => ({ id: i.id, quem: i.quem, titulo: i.titulo, commit: i.commit.slice(0, 10), situacao: i.situacao, texto: String(i.texto || '').slice(0, 1400), ramo: i.ramo || null, em: i.em, versao: i.situacao === 'publicada' && i.versao ? String(i.versao).slice(0, 10) : null, levou: i.levou || [], acoes: acoesDe(i), ...etapas(i) })),
       lote: l ? { n: l.n, itens: l.itens.length, reinicios: l.reinicios, perguntado: !!l.perguntado } : null,
     };
   }

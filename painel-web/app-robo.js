@@ -377,13 +377,13 @@ function rotuloDia(em) {
 }
 const seloRobo = (texto, tom = 'neutral') => el('span', { class: 'chip ' + tom }, texto);
 /** Uma linha de item: nome e apoio à esquerda, selo ou ação à direita; a linha toda abre quando tem `abre` ou `href`. */
-function linhaRobo({ hora, icone: simbolo, nome, meta, selo, abre, href, extra, classe = '', foco = '' }) {
+function linhaRobo({ hora, icone: simbolo, nome, meta, selo, abre, href, extra, classe = '', foco = '', seta = false }) {
   const texto = [el('div', { class: 'name' }, nome), meta ? el('div', { class: 'meta' }, meta) : null];
   const miolo = abre ? el('button', { type: 'button', class: 'l robo-abre', 'data-foco': foco || null, onclick: abre }, texto)
     : href ? el('a', { class: 'l robo-abre', href: '#' + href }, texto) : el('div', { class: 'l' }, texto);
   return el('div', { class: 'row ' + classe },
-    hora ? el('span', { class: 'time' }, hora) : null, simbolo ? el('span', { class: 'ic', 'aria-hidden': 'true' }, simbolo) : null,
-    miolo, selo || null, extra || null, (abre || href) && !selo && !extra ? el('span', { class: 'more', 'aria-hidden': 'true' }, '›') : null);
+    hora ? el('span', { class: 'time' }, hora) : null, simbolo ? el('span', { class: 'ic ic-' + simbolo, 'aria-hidden': 'true' }) : null,
+    miolo, selo || null, extra || null, (abre || href) && ((!selo && !extra) || seta) ? el('span', { class: 'more', 'aria-hidden': 'true' }, '›') : null);
 }
 const blocoRobo = (titulo, ...nos) => el('div', { class: 'block' }, titulo ? (typeof titulo === 'string' ? el('div', { class: 'bhead' }, el('h3', {}, titulo)) : titulo) : null, ...nos);
 const vazioRobo = (simbolo, texto) => el('div', { class: 'empty' }, el('span', { class: 'chip ok', 'aria-hidden': 'true' }, simbolo), el('span', {}, texto));
@@ -542,6 +542,8 @@ function integracoesDoRobo(d) {
       el('p', { class: 'suave' }, 'É feito no próprio celular do robô, com o seu login. Comandos para quem for fazer:'),
       el('code', {}, 'node google.js autorizar'), el('br'), el('code', {}, 'node google.js revogar'))];
 }
+/** Título de lista recolhida: o nome em destaque e o resumo ao lado, mais claro. */
+const tituloDobra = (nome, detalhe) => el('span', {}, el('b', {}, nome), detalhe ? el('span', { class: 'det' }, ' · ' + detalhe) : null);
 const dobraRobo = (chave, titulo, ...nos) => { const x = dobra(chave, titulo, ...nos); x.classList.add('robo-dobra'); return x; };
 function desenharRoboEstado(d, apelido = '') {
   setTimeout(() => lerAparelho(), 0);
@@ -562,14 +564,14 @@ function desenharRoboEstado(d, apelido = '') {
   const linhaRotina = (r) => linhaRobo({ nome: r.nome, selo: seloRobo(SITUACAO_ROTINA[r.situacao] || (r.situacao ? maiuscula(r.situacao) : 'Programada'), atencaoRotina(r) ? (DEFEITOS_ROTINA.has(r.situacao) ? 'bad' : 'warn') : r.situacao === 'executando' ? 'warn' : 'ok'),
     meta: [r.ultima ? idadeDeMs(Date.now() - emMs(r.ultima)) : 'ainda não rodou', r.proxima && r.situacao !== 'executando' ? 'próxima ' + emBreve(r.proxima) : ''].filter(Boolean).join(' · ') });
   return el('div', { class: 'robo-tela robo-estado' },
-    el('div', { class: 'banner ' + (grave ? 'bad' : n ? 'warn' : '') }, el('span', { class: 'banner-ic', 'aria-hidden': 'true' }, grave ? '✕' : n ? '▲' : '✓'),
+    el('div', { class: 'banner' + (grave ? ' bad' : '') }, el('span', { class: 'banner-ic', 'aria-hidden': 'true' }, grave ? '✕' : '✓'),
       el('div', {}, el('div', { class: 'big', role: 'status' }, titulo), el('div', { class: 'sub' }, subtitulo))),
     el('div', { class: 'tiles' },
       el('div', { class: 'tile' }, el('div', { class: 'lab' }, 'WhatsApp'), el('div', { class: 'big md ' + (e.pronto && e.ok ? 'tom-ok' : 'tom-bad') }, e.ok ? (e.pronto ? 'Conectado' : 'Desconectado') : 'Fora do ar')),
-      tileBateria(),
       assistente ? el('div', { class: 'tile so-pc' }, el('div', { class: 'lab' }, 'Assistente'), el('div', { class: 'big md ' + (assistente[2] ? 'tom-ok' : 'tom-warn') }, assistente[0]), el('div', { class: 'sub' }, assistente[1])) : null,
       uso != null ? el('div', { class: 'tile so-pc' }, el('div', { class: 'lab' }, 'Memória do S20'), el('div', { class: 'big md' }, uso + '%'),
-        el('div', { class: 'sub' }, 'em uso' + (s.disco ? ' · disco livre: ' + (s.disco.livre / 1073741824).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' GB' : ''))) : null),
+        el('div', { class: 'sub' }, 'em uso' + (s.disco ? ' · disco livre: ' + (s.disco.livre / 1073741824).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' GB' : ''))) : null,
+      tileBateria()),
     el('div', { class: 'cols' },
       el('div', {},
         n ? blocoRobo(el('div', { class: 'bhead' }, el('h3', {}, 'Precisa de atenção ', el('span', { class: 'count' }, n))),
@@ -577,17 +579,17 @@ function desenharRoboEstado(d, apelido = '') {
           n > 5 ? el('div', { class: 'collapsed' }, el('span', {}, '+ ' + (n - 5) + ' abaixo, nas listas recolhidas')) : null)
           : blocoRobo(null, vazioRobo('✓', 'Nada precisa de você agora.')),
         blocoRobo(null,
-          dobraRobo('robo-fontes', 'Fontes · ' + fontesOk + ' de ' + fontes.length + ' em dia', fontes.length ? el('div', { class: 'robo-lista' }, fontes.map(linhaFonteRobo)) : vazio('Fontes sem informação.'),
+          dobraRobo('robo-fontes', tituloDobra('Fontes', fontes.length ? fontesOk + ' de ' + fontes.length + ' em dia' : 'sem informação'), fontes.length ? el('div', { class: 'robo-lista' }, fontes.map(linhaFonteRobo)) : vazio('Fontes sem informação.'),
             el('h3', {}, 'Checagem diária'), d.coerencia ? el('div', {}, el('p', {}, resumoChecagem(d.coerencia)),
               (d.coerencia.divergencias || []).map((x) => el('p', {}, x.numero + ' · ' + x.onde, el('br'), Object.entries(x.valores || {}).map(([k, v]) => k + ' ' + (v ?? 'sem dado')).join(' · '))),
               (d.coerencia.naoConferidos || []).map((x) => el('p', {}, 'Não conferido · ' + x))) : vazio('Sem checagem registrada.')),
-          rotinas.length ? dobraRobo('robo-rotinas', 'Rotinas · ' + rotinas.length + ' · ' + rotinasOk + ' ok' + (rotinas.length - rotinasOk ? ', ' + (rotinas.length - rotinasOk) + ' com aviso' : ''),
+          rotinas.length ? dobraRobo('robo-rotinas', tituloDobra('Rotinas', rotinas.length + ' · ' + rotinasOk + ' ok' + (rotinas.length - rotinasOk ? ', ' + (rotinas.length - rotinasOk) + ' com aviso' : '')),
             el('div', { class: 'robo-lista' }, rotinas.slice().sort((a, b) => ordemRotina(a) - ordemRotina(b)).map(linhaRotina))) : null,
-          dobraRobo('robo-integracoes', 'Integrações · ' + quantidade((d.integracoes || []).length, 'conexão', 'conexões'),
+          dobraRobo('robo-integracoes', tituloDobra('Integrações', quantidade((d.integracoes || []).length, 'conexão', 'conexões')),
             el('div', { class: 'botoes' }, (d.integracoes || []).some((i) => i.testavel) ? el('button', { type: 'button', class: 'btn sm', 'data-foco': 'testar-todas', 'data-acao': true,
               'aria-disabled': String(emAcao), onclick: () => testarTodasIntegracoes(d) }, 'Testar todas') : null), integracoesDoRobo(d)))),
       el('div', {}, acoesDoRobo(d),
-        blocoRobo(null, dobraRobo('robo-diagnostico', el('span', {}, 'Detalhes técnicos · ', el('span', { id: 'robo-resumo-tec' }, resumoAparelho())), diagnosticoRobo(d),
+        blocoRobo(null, dobraRobo('robo-diagnostico', el('span', {}, el('b', {}, 'Detalhes técnicos'), el('span', { class: 'det' }, ' · ', el('span', { id: 'robo-resumo-tec' }, resumoAparelho()))), diagnosticoRobo(d),
           d.dia?.assistente?.versao?.commit ? el('p', {}, 'Versão no ar: ' + d.dia.assistente.versao.commit) : null)),
         blocoRobo(null, dobraRobo('robo-leituras', 'Quando os dados foram lidos', leiturasDoPainel(d))))));
 }
@@ -717,6 +719,7 @@ async function desligarAcessoExterno() {
     raiz.replaceChildren(el('main', { class: 'entrada' }, el('div', { class: 'cartao' }, el('h1', {}, 'Acesso externo desligado'), el('p', {}, 'O robô continua funcionando. Para reativar, use o painel local no S20.'))));
   } catch (e) { avisar('Não consegui confirmar o desligamento. Pare o túnel no S20.', true); }
 }
+const linhaLojasRobo = () => linhaRobo({ nome: 'O que cada loja permite', meta: 'preço, cupom, frete e pedidos de cada uma', abre: mostrarLojasRobo, foco: 'ajuste-lojas' });
 function horariosDeLeitura(a) {
   const h = a?.horariosApps;
   if (!h) return null;
@@ -726,10 +729,11 @@ function horariosDeLeitura(a) {
   const mudou = grupos.some(([g]) => lista(g).join(',') !== (h[g] || []).slice().sort().join(','));
   const guardar = (g, itens) => { rascunhos.set('horarios-' + g, [...new Set(itens)].sort().join(',')); redesenharRobo(); };
   return blocoRobo('Leitura dos apps', grupos.map(([g, nome, meta]) => {
-    const novo = el('input', { type: 'time', class: 'hora-nova', 'aria-label': 'Acrescentar horário de ' + nome.toLowerCase(), 'data-foco': 'horario-novo-' + g, onchange: (ev) => { if (ev.target.value) guardar(g, [...lista(g), ev.target.value]); } });
-    return el('div', { class: 'row' }, el('div', { class: 'l' }, el('div', { class: 'name' }, nome), el('div', { class: 'meta' }, meta)),
-      el('span', { class: 'chips horas' }, lista(g).map((x) => el('button', { type: 'button', class: 'hora', 'aria-label': 'Tirar ' + x, 'data-foco': 'horario-' + g + '-' + x, onclick: () => guardar(g, lista(g).filter((y) => y !== x)) }, x + ' ✕')), novo));
-  }), el('div', { class: 'row fim' }, mudou ? el('button', { type: 'button', class: 'btn p sm', 'data-foco': 'horarios-salvar', onclick: () => salvarHorariosLeitura(a) }, 'Salvar horários') : null));
+    const novo = el('input', { type: 'time', class: 'hora-nova', hidden: true, 'aria-label': 'Acrescentar horário de ' + nome.toLowerCase(), 'data-foco': 'horario-novo-' + g, onchange: (ev) => { if (ev.target.value) guardar(g, [...lista(g), ev.target.value]); } });
+    const mais = el('button', { type: 'button', class: 'hora', 'aria-label': 'Acrescentar horário de ' + nome.toLowerCase(), 'data-foco': 'horario-mais-' + g, onclick: () => { mais.hidden = true; novo.hidden = false; novo.focus(); } }, '+');
+    return el('div', { class: 'row linha-horas' }, el('div', { class: 'l' }, el('div', { class: 'name' }, nome), el('div', { class: 'meta' }, meta)),
+      el('span', { class: 'chips horas' }, lista(g).map((x) => el('button', { type: 'button', class: 'hora', 'aria-label': 'Tirar ' + x, 'data-foco': 'horario-' + g + '-' + x, onclick: () => guardar(g, lista(g).filter((y) => y !== x)) }, x + ' ✕')), mais, novo));
+  }), linhaLojasRobo(), mudou ? el('div', { class: 'row fim' }, el('span', { class: 'meta' }, 'Horários mudados, ainda não salvos'), el('button', { type: 'button', class: 'btn p sm', 'data-foco': 'horarios-salvar', onclick: () => salvarHorariosLeitura(a) }, 'Salvar horários')) : null);
 }
 async function salvarHorariosLeitura(a) {
   const h = a?.horariosApps || {};
@@ -773,23 +777,23 @@ function desenharRoboAjustes(d, apelido = '') {
         linhaAjuste('Limite de IA por conversa', null, seletorRobo('limite-ia', 'Limite de IA por conversa', String(cfg.orcamentoIaPorCanal || 0), [['0', 'Sem limite'], ['10', '10 por dia'], ['20', '20 por dia'], ['50', '50 por dia']], cfgAcao('orcamentoIaPorCanal'))),
         linhaAjuste('Modelo', 'o econômico custa menos e responde mais rápido', seletorRobo('modelo', 'Modelo econômico', String(cfg.modeloEconomico || ''), [['haiku', 'Econômico (haiku)'], ['sonnet', 'Sonnet']], cfgAcao('modeloEconomico'))),
         linhaAjuste('Teto de gasto com IA', null, seletorRobo('teto', 'Teto de gasto com IA', String(teto), [['0', 'Sem teto'], ['2', 'US$ 2 por dia'], ['5', 'US$ 5 por dia']], cfgAcao('tetoCustoDiaUsd'))),
-      ] : vazio('A leitura do assistente está indisponível.'),
+      ] : el('div', { class: 'empty' }, 'Os ajustes do assistente não puderam ser lidos agora.'),
       linhaRobo({ nome: 'O que ele lembra', meta: memoria?.disponivel === false ? 'memória indisponível' : guardados ? 'preferências e decisões · ' + quantidade(guardados, 'guardada', 'guardadas') : 'preferências e decisões · nada guardado ainda', abre: janelaLembra, foco: 'ajuste-lembra' }),
-      a ? linhaRobo({ nome: 'O que ele acompanha', meta: acompanhados.length ? acompanhados.slice(0, 2).map((x) => x.assunto).join(' e ') + (acompanhados.length > 2 ? ' e mais ' + (acompanhados.length - 2) : '') : 'nada em acompanhamento', selo: el('span', { class: 'val' }, String(acompanhados.length)), abre: janelaAcompanha, foco: 'ajuste-acompanha' }) : null,
-      a ? dobraRobo('robo-conversa', 'Conversa guardada', linhaAjuste('Conversa guardada', a.conversa?.turnos ? 'as ' + quantidade(a.conversa.turnos, 'mensagem mais recente', 'mensagens mais recentes') : 'vazia',
-        botao('Limpar', { acao: 'limparConversaBalcao' }, { classe: 'btn sm', pergunta: 'Limpar a conversa guardada do balcão?\n\nO assistente deixa de lembrar o que vocês acabaram de conversar.' }))) : null),
+      a ? linhaRobo({ nome: 'O que ele acompanha', meta: acompanhados.length ? acompanhados.slice(0, 2).map((x) => x.assunto).join(' e ') + (acompanhados.length > 2 ? ' e mais ' + (acompanhados.length - 2) : '') : 'nada em acompanhamento', selo: el('span', { class: 'val' }, String(acompanhados.length)), abre: janelaAcompanha, foco: 'ajuste-acompanha', seta: true }) : null,
+      a ? linhaAjuste('Conversa guardada', a.conversa?.turnos ? 'as ' + quantidade(a.conversa.turnos, 'mensagem mais recente', 'mensagens mais recentes') : 'vazia',
+        botao('Limpar', { acao: 'limparConversaBalcao' }, { classe: 'btn sm', pergunta: 'Limpar a conversa guardada do balcão?\n\nO assistente deixa de lembrar o que vocês acabaram de conversar.' })) : null),
       apelido === 'memoria' ? dobraRobo('robo-memoria', 'Memória', abaMemoria()) : null,
-      horariosDeLeitura(a), a ? el('button', { type: 'button', class: 'link', onclick: mostrarLojasRobo }, 'O que cada loja permite ›') : null),
+      horariosDeLeitura(a), a && !a.horariosApps ? blocoRobo(null, linhaLojasRobo()) : null),
     el('div', {},
       blocoRobo(el('div', { class: 'bhead' }, el('h3', {}, 'Avisos ', el('span', { class: 'count' }, todos ? ligados + ' de ' + todos + ' ligados' : '')),
         null),
       a ? linhaAjuste('Avisos por dia', null, seletorRobo('alertas-dia', 'Avisos por dia', String(cfg.maxProativosDia || 3), [['1', '1'], ['3', '3'], ['5', '5'], ['10', '10']], cfgAcao('maxProativosDia'))) : null,
       a ? linhaAjuste('Horário dos avisos', null, seletorRobo('horario-avisos', 'Horário dos avisos automáticos', String(cfg.janelaProativa || '8-22'), [['8-22', 'Só das 8h às 22h'], ['0-24', 'A qualquer hora']], cfgAcao('janelaProativa'))) : null,
       sil ? linhaAjuste('Horário de silêncio', sil.ligado ? 'nada das ' + sil.de + ' às ' + sil.ate + (sil.ativo ? ' · ativo agora' : '') : 'desligado · quando ligado, nada das ' + de + ' às ' + ate, botaoSilencio) : null,
-      sil ? el('div', { class: 'row' }, el('details', { class: 'robo-silencio' }, el('summary', {}, 'Mudar o horário de silêncio'),
+      sil ? el('details', { class: 'robo-dobra robo-silencio', 'data-dobra': 'ajuste-silencio', open: abertos.has('ajuste-silencio') }, el('summary', { 'data-foco': 'dobra-ajuste-silencio' }, 'Mudar o horário de silêncio'),
         el('div', { class: 'campos' }, el('label', {}, 'Início', inicio), el('label', {}, 'Fim', fim)),
-        botao('Salvar horário', () => (inicio.reportValidity() && fim.reportValidity() ? { acao: 'agendaSilencio', revisao: sil.revisao, ligado: true, de: inicio.value, ate: fim.value } : null), { rota: '/api/agenda', classe: 'btn p sm', chave: 'ajuste-silencio-salvar', aoDar: () => limparCampos(inicio, fim) }))) : null,
-      linhaRobo({ nome: 'Escolher avisos', abre: janelaAvisos, foco: 'ajuste-avisos', meta: avisos.slice(0, AVISOS_A_MOSTRAR).map(x => x.nome).join(', ') || 'Mensagens no chat' })),
+        botao('Salvar horário', () => (inicio.reportValidity() && fim.reportValidity() ? { acao: 'agendaSilencio', revisao: sil.revisao, ligado: true, de: inicio.value, ate: fim.value } : null), { rota: '/api/agenda', classe: 'btn p sm', chave: 'ajuste-silencio-salvar', aoDar: () => limparCampos(inicio, fim) })) : null,
+      linhaRobo({ nome: 'Escolher avisos', abre: janelaAvisos, foco: 'ajuste-avisos', meta: avisos.length ? fraseInicial(avisos.slice(0, AVISOS_A_MOSTRAR).map(x => x.nome).join(', ')) + (avisos.length > AVISOS_A_MOSTRAR ? ' e mais ' + (avisos.length - AVISOS_A_MOSTRAR) : '') : 'Mensagens no chat' })),
       blocoRobo('Conta e acesso',
         linhaAjuste('Tema', null, seg),
         linhaRobo({ nome: 'Trocar senha', abre: janelaSenha, foco: 'ajuste-senha' }),

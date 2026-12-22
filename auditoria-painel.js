@@ -3,19 +3,24 @@
 const { randomUUID } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 
-const ACOES = new Set(['/api/login', '/api/sair', '/api/acao', '/api/agenda', '/api/conversas', '/api/compras',
-  '/api/notificacoes', '/api/tarefas/cancelar', '/api/memoria', '/api/avisos', '/api/opcoes', '/api/ia', '/api/melhorias', '/api/reiniciar', '/api/agentes/reiniciar', '/api/chat/publicacoes',
-  '/api/chat', '/api/chat/limpar', '/api/reautenticar', '/api/senha', '/api/compras/frete', '/api/compras/pedido-loja', '/api/compras/conexao']);
+const { ROTAS, codigoDaAcao, legenda } = require('./auditoria-nomes');
 
 function criarAuditoria({ estado, salvarEstado, log = () => {} }) {
-  const referencias = new WeakMap();
+  const referencias = new WeakMap(), codigos = new WeakMap();
   function correlacionar(req, pedido) {
     if (typeof pedido === 'string' && /^W[1-9]\d*$/.test(pedido)) referencias.set(req, pedido);
+  }
+  /** Guarda qual ação foi pedida: só o código da lista fixa, nunca o corpo. Não pode atrapalhar o pedido. */
+  function anotar(req, corpo) {
+    try {
+      const codigo = codigoDaAcao(String(req.url).split('?')[0], corpo);
+      if (codigo) codigos.set(req, codigo);
+    } catch { /* fica sem detalhe */ }
   }
   function observar(req, res) {
     if (req.method !== 'POST') return;
     const rota = String(req.url).split('?')[0];
-    if (!ACOES.has(rota)) return;
+    if (!Object.prototype.hasOwnProperty.call(ROTAS, rota)) return;
     const id = randomUUID();
     const inicio = performance.now();
     res.setHeader('X-Request-Id', id);
@@ -23,17 +28,17 @@ function criarAuditoria({ estado, salvarEstado, log = () => {} }) {
     const gravar = (resultado) => {
       if (gravado) return;
       gravado = true;
-      const pedido = referencias.get(req);
+      const pedido = referencias.get(req), acao = codigos.get(req);
       const eventos = (estado.auditoriaPainel ||= []);
       eventos.push({ id, rota, em: Date.now(), resultado, duracaoMs: Math.round(performance.now() - inicio),
-        ...(pedido ? { pedido } : {}) });
+        ...(acao ? { acao } : {}), ...(pedido ? { pedido } : {}) });
       estado.auditoriaPainel = eventos.slice(-200);
       try { salvarEstado(); } catch { log('! auditoria: não consegui salvar a operação ' + id); }
     };
     res.once('finish', () => gravar(res.statusCode));
     res.once('close', () => gravar(res.writableFinished ? res.statusCode : 499));
   }
-  return { observar, correlacionar, listar: () => (estado.auditoriaPainel || []).slice(-120).reverse() };
+  return { observar, anotar, correlacionar, listar: () => (estado.auditoriaPainel || []).slice(-120).reverse().map((i) => ({ ...i, ...legenda(i) })) };
 }
 
 module.exports = { criarAuditoria };

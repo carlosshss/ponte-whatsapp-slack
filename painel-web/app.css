@@ -1564,65 +1564,187 @@ mark.hl { background: var(--fundoaviso); color: inherit; border-radius: 3px; pad
 .din-pn-bloco > .vazio, .din-pn-bloco > p.suave { padding: 8px var(--margem-item) 12px; margin: 0; }
 
 /* f11-robo */
-.robo-tela { min-width:0; font-size:15px; overflow-wrap:anywhere; color:var(--tinta) }
+.robo-tela { min-width:0; font-size:var(--t-item); overflow-wrap:break-word; color:var(--tinta); --rb-lado:16px }
 .robo-tela [hidden] { display:none!important }
-.robo-tela :is(.cols,.tiles) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px }
-.robo-tela .tiles { grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); margin:14px 0 }
-.robo-tela :is(.block,.tile,.actbox,.banner) { border:1px solid var(--linha); background:var(--cartao); border-radius:14px; min-width:0 }
-.robo-tela :is(.block,.actbox) { margin-bottom:14px }
-.robo-tela :is(.tile,.actbox,.banner) { padding:14px }
-.robo-tela .banner { display:flex; gap:12px; align-items:center; background:var(--realce); color:var(--ok) }
+.robo-tela .cols { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; align-items:start }
+.robo-tela .cols>* { min-width:0 }
+.robo-tela .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin:16px 0 }
+.robo-tela :is(.block,.tile,.actbox,.banner) { border:1px solid var(--linha); background:var(--cartao); border-radius:12px; min-width:0 }
+.robo-tela :is(.block,.actbox) { margin:0 0 16px }
+.robo-tela .block { overflow:hidden }
+.robo-tela :is(.tile,.actbox,.banner) { padding:14px var(--rb-lado) }
+.robo-tela .banner { display:flex; gap:14px; align-items:center; background:var(--realce); border-color:transparent; color:var(--ok) }
 .robo-tela .banner.bad { background:var(--fundoruim); color:var(--ruim) }
-.robo-tela :is(.actbox,.banner.warn) { border-color:var(--aviso); background:var(--fundoaviso) }
-.robo-tela .big,.robo-tela .banner-ic { font-size:20px; font-weight:680 }
-.robo-tela :is(.sub,.meta,.lab,.note,.count,.time,.daylab,.collapsed,.actbox p,.upd) { color:var(--suave); font-size:13px; line-height:1.4 }
-.robo-tela :is(.time,.val) { font-variant-numeric:tabular-nums }
-.robo-tela :is(.bhead,.row,.empty,.trow,.collapsed,.dhead,.btns,.linha-acoes,.robo-filtros,.steps>div) { display:flex; align-items:center; gap:10px; justify-content:space-between }
-.robo-tela :is(.bhead,.daylab,.collapsed,.empty) { padding:12px }
-.robo-tela .empty { justify-content:flex-start }
-.robo-tela h3 { font-size:17px; margin:0 }
-.robo-tela :is(.row,.trow) { padding:5px 12px; min-height:52px; border-top:1px solid var(--linha) }
-.robo-tela .row:first-child { border-top:0 }
-.robo-tela .l { min-width:0; flex:1 }
-.robo-tela .name { font-weight:580; line-height:1.3 }
-.robo-tela .robo-abre { background:none; color:inherit; border:none; padding:0; text-align:left; font:inherit; min-height:44px; width:auto; text-decoration:none }
-.robo-tela .chip { font-size:12px; padding:4px 8px; border-radius:20px; background:var(--fundo); color:var(--suave); max-width:40% }
+.robo-tela .actbox { border-color:var(--aviso) }
+.robo-tela .actbox p { margin:4px 0 0 }
+.robo-tela .big { font-size:20px; font-weight:680; line-height:1.25 }
+.robo-tela .banner-ic { font-size:24px; line-height:1 }
+.robo-tela :is(.sub,.meta,.lab,.note,.count,.time,.collapsed,.upd,.actbox p) { color:var(--suave); font-size:var(--t-apoio); line-height:1.4 }
+.robo-tela .actbox p b { color:var(--tinta) }
+.robo-tela .count { font-weight:400; margin-left:4px }
+.robo-tela :is(.time,.val,.num) { font-variant-numeric:tabular-nums }
+.robo-tela h3 { font-size:var(--t-secao); margin:0 }
+
+/* a linha: hora | ícone | título em cima e apoio embaixo, à esquerda | selo ou seta à direita. Vale igual para div, botão, link e grupo. */
+.robo-tela :is(.bhead,.row,.trow,.collapsed,.dhead,.linha-acoes,.robo-filtros) { display:flex; align-items:center; gap:12px; justify-content:space-between }
+.robo-tela :is(.row,.trow) { position:relative; padding:8px var(--rb-lado); min-height:56px; border-top:1px solid var(--linha) }
+.robo-tela :is(.row,.trow,.daylab):first-child { border-top:0 }
+.robo-tela .bhead { padding:12px var(--rb-lado) 10px }
+.robo-tela .bhead+* { border-top:1px solid var(--linha) }
+.robo-tela .collapsed { padding:6px var(--rb-lado); min-height:52px; border-top:1px solid var(--linha) }
+.robo-tela .empty { display:flex; align-items:center; justify-content:flex-start; gap:10px; padding:14px var(--rb-lado); color:var(--suave) }
+.robo-tela .empty b { color:var(--tinta) }
+.robo-tela .l { min-width:0; flex:1 1 0 }
+.robo-tela .name { font-size:var(--t-item); font-weight:560; line-height:1.35 }
+.robo-tela .num { color:var(--suave); font-weight:400; font-size:var(--t-apoio) }
+.robo-tela .time { flex:0 0 42px }
+.robo-tela .more { flex:0 0 14px; text-align:center; color:var(--suave); font-size:20px; line-height:1 }
+.robo-tela .val { color:var(--suave) }
+/* .robo-abre é um <button> ou <a>: a regra geral de botão (inline-flex, no centro) punha título e apoio lado a lado */
+.robo-tela .robo-abre { display:block; min-height:0; width:auto; padding:0; border:0; background:none; color:inherit; font:inherit; text-align:left; text-decoration:none; cursor:pointer }
+.robo-tela .robo-abre::after { content:''; position:absolute; inset:0 } /* a linha inteira é o alvo do toque */
+.robo-tela .robo-abre:focus-visible { outline:none }
+.robo-tela .robo-abre:focus-visible::after { outline:2px solid var(--ok); outline-offset:-3px; border-radius:10px }
+.robo-tela .robo-abre~:is(button,a,details) { position:relative; z-index:1 }
+@media(hover:hover) { .robo-tela :is(.row:has(>.robo-abre),summary):hover { background:var(--pn-card2) } }
+.robo-tela .row.compacta { min-height:50px; padding-block:6px }
+.robo-atividade .row :is(.name,.meta) { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
+.robo-atividade .row .meta,.robo-atividade .compacta .name { -webkit-line-clamp:1 }
+.robo-atividade .robo-grupo>.row .name { display:block }
+.robo-tela .daylab { padding:14px var(--rb-lado) 6px; border-top:1px solid var(--linha); background:var(--pn-card2); color:var(--suave); font-size:var(--t-min); font-weight:650; text-transform:uppercase; letter-spacing:.06em }
+.robo-linha-tempo { margin-top:-1px } /* a borda do primeiro dia visível fica atrás da borda do quadro */
+.robo-tela .ic { flex:0 0 32px; height:32px; border-radius:8px; background:var(--pn-card2); color:var(--suave); display:grid; place-items:center }
+.robo-tela .ic::before { content:''; width:18px; height:18px; background:currentColor; -webkit-mask:var(--ic) center/contain no-repeat; mask:var(--ic) center/contain no-repeat }
+.ic-pub { --ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 15V4m-4 4 4-4 4 4M5 15v4h14v-4'/%3E%3C/svg%3E") }
+.ic-aviso { --ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7m4 10a2 2 0 0 0 4 0'/%3E%3C/svg%3E") }
+.ic-pedido { --ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 5h14v11h-8l-4 4v-4H5z'/%3E%3C/svg%3E") }
+.ic-chave { --ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='15' r='4'/%3E%3Cpath d='m11 12 8-8m-3 3 3 3'/%3E%3C/svg%3E") }
+.ic-painel { --ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 4 12 7-5 2-2 5z'/%3E%3C/svg%3E") }
+.robo-tela .chip { flex:0 0 auto; font-size:var(--t-min); font-weight:600; line-height:1.3; padding:3px 9px; border-radius:20px; background:var(--pn-neutral-bg); color:var(--suave); max-width:45% }
 .robo-tela .chip.ok { color:var(--ok); background:var(--realce) }
 .robo-tela .chip.warn { color:var(--aviso); background:var(--fundoaviso) }
 .robo-tela .chip.bad { color:var(--ruim); background:var(--fundoruim) }
+
+/* listas recolhidas: uma seta só, à direita, que gira ao abrir */
+.robo-tela details { margin:0 }
+.robo-tela summary { gap:12px; font-size:var(--t-item); font-weight:400; color:var(--tinta) }
+.robo-tela summary::before { content:none }
+.robo-tela summary b { font-weight:600 }
+.robo-tela .det { color:var(--suave); font-weight:400 }
+.robo-tela details:not(.robo-grupo,.robo-mais)>summary { justify-content:space-between; padding:8px 0; min-height:48px }
+.robo-tela details:not(.robo-grupo,.robo-mais)>summary::after { content:'›'; flex:0 0 14px; text-align:center; color:var(--suave); font-size:20px; line-height:1 }
+.robo-tela details[open]>summary::after,.robo-tela details[open]>summary>.more { transform:rotate(90deg) }
+.robo-tela .robo-dobra { border-top:1px solid var(--linha) }
+.robo-tela .robo-dobra:first-child { border-top:0 }
+.robo-tela details.robo-dobra.robo-dobra.robo-dobra>summary { font-weight:560; padding-inline:var(--rb-lado); min-height:56px }
+.robo-tela .robo-dobra>:not(summary,.robo-lista) { margin-inline:var(--rb-lado) }
+.robo-tela .robo-dobra>:last-child:not(summary,.robo-lista) { margin-bottom:16px }
+.robo-tela .robo-dobra[open]>.robo-lista { border-top:1px solid var(--linha) }
+.robo-tela .robo-dobra .robo-lista .row { min-height:52px }
+.robo-tela .robo-dobra details:not(.robo-grupo,.robo-mais) { border-top:1px solid var(--linha) }
+.robo-tela .robo-grupo>.row { border-top:1px solid var(--linha); outline-offset:-3px }
+.robo-tela .robo-grupo>.robo-lista { background:var(--pn-card2) }
+.robo-tela .robo-grupo>.robo-lista .row { border-top:1px solid var(--linha) }
+.robo-tela .robo-grupo>.robo-lista .ic { visibility:hidden }
+.robo-tela .actbox details { margin-top:10px; border-top:1px solid var(--linha) }
+.robo-tela .actbox :is(.btns,.espera):last-child { margin-bottom:0 }
+.robo-tela .actbox .espera+.espera { margin-top:12px; padding-top:12px; border-top:1px solid var(--linha) }
+.robo-tela .secao { margin:0 0 16px }
+.robo-tela .secao>h2 { font-size:var(--t-secao); margin:8px 0 }
+.robo-tela .robo-dobra>.secao:first-of-type>h2 { position:absolute; width:1px; height:1px; margin:0; overflow:hidden; clip-path:inset(50%) } /* o título já é o da lista recolhida */
+.robo-tela .secao>.robo-lista { margin:12px 0; border:1px solid var(--linha); border-radius:10px }
+
 .robo-tela :is(.danger,.red,.tom-bad) { color:var(--ruim); border-color:var(--ruim) }
 .robo-tela .tom-ok { color:var(--ok) }
 .robo-tela .tom-warn { color:var(--aviso) }
-.robo-tela :is(.btns,.chips,.seg,.opcoes) { display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-start }
-.robo-tela :is(button,summary,.btn,.sel) { width:auto; min-height:44px; font-size:14px; cursor:pointer }
-.robo-tela .sel { max-width:52%; padding:6px }
-.robo-tela :is(.btn.p,[aria-pressed=true]) { background:var(--ok); color:var(--sobreok) }
-.robo-tela .link { border:0; color:var(--ok); background:none }
-.robo-tela .robo-dobra { margin:0; padding:0 12px; border:0; border-radius:0; background:none }
-.robo-tela .robo-dobra+details { border-top:1px solid var(--linha) }
-.robo-tela summary { padding-block:12px; font-weight:560 }
-.robo-tela .robo-filtros { flex-wrap:wrap; margin-bottom:12px }
-.robo-filtros input { max-width:220px }
-.robo-tela .chips button { border-radius:22px; padding:6px 12px; white-space:nowrap }
-.robo-tela .horas { max-width:62% }
+.robo-tela :is(.btns,.chips,.opcoes) { display:flex; flex-wrap:wrap; align-items:center; gap:8px; justify-content:flex-start }
+.robo-tela :is(.btn,.sel,.chips button,.seg button,.link,.robo-mais summary,.menu button) { width:auto; min-height:44px; font-size:14px; cursor:pointer }
+.robo-tela .sel { flex:0 1 auto; max-width:56%; padding:6px 8px }
+.robo-tela :is(.btn.p,.chips [aria-pressed=true]) { background:var(--ok); border-color:var(--ok); color:var(--sobreok) }
+.robo-tela .link { display:inline-flex; align-items:center; padding:0 4px; border:0; color:var(--ok); background:none; font-weight:600; text-decoration:none }
+.robo-tela .robo-filtros { margin-bottom:12px }
+.robo-filtros input { flex:0 1 240px; min-width:0; margin:0; min-height:44px }
+.robo-tela .chips button { border-radius:22px; padding:6px 14px; white-space:nowrap }
+.robo-tela .chips small { margin-left:7px; padding:0 6px; border-radius:10px; background:var(--fundoaviso); color:var(--aviso); font-size:var(--t-min) }
+.robo-tela .horas { flex:0 1 auto; max-width:72%; justify-content:flex-end; gap:6px }
+.robo-tela .horas button { padding-inline:10px; font-weight:500; min-width:44px }
+.robo-tela .hora-nova { width:130px; min-height:44px; margin:0 }
+.robo-tela .seg { flex:0 0 auto; display:inline-flex; border:1px solid var(--linha); border-radius:9px; overflow:hidden }
+.robo-tela .seg button { border:0; border-left:1px solid var(--linha); border-radius:0; background:none; padding:0 12px; font-weight:400; color:var(--suave) }
+.robo-tela .seg button:first-child { border-left:0 }
+.robo-tela .seg [aria-pressed=true] { background:var(--realce); color:var(--tinta); font-weight:600 }
+.robo-tela .seg button:focus-visible { outline-offset:-3px }
 .robo-tela .toggle { flex:none; width:48px; border:0; background:transparent; padding:0; font-size:0 }
 .robo-tela .toggle:after { content:''; display:block; width:44px; height:26px; border-radius:20px; background:radial-gradient(circle at 13px center,var(--cartao) 9px,transparent 10px),var(--suave) }
 .robo-tela .toggle.on:after { background:radial-gradient(circle at 31px center,var(--cartao) 9px,transparent 10px),var(--ok) }
-.robo-tela .robo-mais { border:0; padding:0; margin:0 }
-.robo-tela .menu { display:grid; gap:4px }
-.robo-janela { width:min(460px,100%); margin:auto 0 auto auto; padding:20px; border:0; max-height:100dvh; background:var(--cartao); color:var(--tinta) }
-.robo-janela::backdrop { background:#0009 }
+.robo-tela .robo-silencio .campos { margin-top:0 }
+.robo-tela .robo-silencio .campos { margin-bottom:12px }
+.robo-tela .robo-dobra>h3 { margin-block:16px 4px }
+.robo-tela .processo { grid-template-columns:minmax(0,1fr) auto }
+.robo-tela .processo .etiqueta { white-space:nowrap }
+.robo-tela .processo .botoes { grid-column:1/-1; justify-content:flex-start }
+.robo-tela .indicador .suave { font-size:var(--t-apoio); font-weight:400; letter-spacing:0; line-height:1.4 }
+.robo-tela .resumo-areas>.cartao { margin:0 }
+.robo-tela .texto-aviso p { margin:0 }
+.robo-tela .aviso-historico .botoes { margin-left:-12px }
+.robo-tela .aviso-historico .leve { min-height:44px; width:auto }
+.robo-tela .secao>.suave { margin:12px 0 }
+.robo-tela .secao>.bt+.bt { margin-left:8px }
+.robo-tela summary:focus-visible { outline-offset:-3px; border-radius:10px }
+
+/* janelas do Robô */
+.robo-tela .robo-mais { flex:0 0 auto }
+.robo-tela .robo-mais>summary { justify-content:center; min-width:44px; border:1px solid var(--linha); border-radius:9px; font-weight:700 }
+.robo-tela .robo-mais[open] { flex-basis:100% }
+.robo-tela .robo-mais[open]>summary { width:fit-content }
+.robo-tela .robo-mais .menu { display:grid; margin-top:8px; border:1px solid var(--linha); border-radius:10px; overflow:hidden }
+.robo-tela .robo-mais .menu button { justify-content:flex-start; text-align:left; border:0; border-top:1px solid var(--linha); border-radius:0; font-weight:500 }
+.robo-tela .robo-mais .menu button:first-child { border-top:0 }
+.robo-tela .robo-mais .menu button:focus-visible { outline-offset:-3px }
+.robo-tela .row:has(>.robo-mais) { flex-wrap:wrap }
+.robo-tela .cap { margin:18px 0 4px; font-size:var(--t-min); color:var(--suave); text-transform:uppercase; letter-spacing:.06em }
+.robo-tela .linha-acoes { flex-wrap:wrap; gap:0 12px }
+.robo-tela .linha-acoes .cap { margin:0 }
+.robo-tela .msg { padding:12px 14px; border-radius:10px; background:var(--pn-card2); line-height:1.5 }
+.robo-tela .msg p { margin:0 }
+.robo-tela .info:not(.etiqueta) { margin:12px 0; padding:10px 12px; border-radius:8px; background:var(--pn-card2); color:var(--suave); font-size:var(--t-apoio) }
 .robo-tela :is(.fld,.msg,.steps,.btns,.form-robo) { margin-block:12px }
-.robo-tela .steps>div { justify-content:flex-start; min-height:40px }
+.robo-tela .fld label { display:grid; gap:6px }
+.robo-tela .steps>div { display:flex; align-items:center; gap:10px; min-height:40px }
+.robo-tela .steps i { flex:0 0 24px; height:24px; display:grid; place-items:center; border-radius:50%; background:var(--pn-neutral-bg); color:var(--suave); font-size:var(--t-min); font-style:normal; font-weight:700 }
+.robo-tela .steps i.ok { background:var(--realce); color:var(--ok) }
+.robo-tela .steps i.now { background:var(--fundoaviso); color:var(--aviso) }
+.robo-tela .steps i.bad { background:var(--fundoruim); color:var(--ruim) }
+.robo-tela .steps :is(.todo,.when) { color:var(--suave); font-size:var(--t-apoio) }
 .robo-tela .when { margin-left:auto }
 .robo-tela .opcao { display:flex; align-items:center; gap:6px; min-height:44px }
 .robo-tela .opcao input { width:20px }
+.robo-janela { width:min(460px,100%); margin:auto 0 auto auto; padding:20px; border:0; max-height:100dvh; background:var(--cartao); color:var(--tinta) }
+.robo-janela::backdrop { background:#0009 }
+.janela-corpo>.robo-tela { --rb-lado:12px }
+.janela-corpo .robo-tela :is(.row,.trow):not(.block *) { padding-inline:0 }
+.robo-tela .item-memoria+.item-memoria { border-top:1px solid var(--linha) }
+.robo-tela .item-memoria>.row { border-top:0 }
+.robo-tela .item-memoria>details { padding-inline:var(--rb-lado) }
+.robo-tela :is(.opcoes,fieldset) label { display:inline-flex; align-items:center; gap:8px; min-height:44px; margin:0 12px 0 0 }
+.robo-tela :is(.opcoes,fieldset) input[type=checkbox] { width:20px; min-height:20px; height:20px; margin:0 }
+@media(max-width:1200px) {
+  .robo-tela .tile .big { font-size:17px }
+  .robo-tela .linha-horas { flex-wrap:wrap; padding-block:10px }
+  .robo-tela .linha-horas .l { flex-basis:100% }
+  .robo-tela .horas { max-width:100%; justify-content:flex-start }
+}
 @media(max-width:760px) {
+  .robo-tela { --rb-lado:12px }
   .robo-tela .cols { display:block }
   .robo-tela .tiles { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
   .robo-tela :is(.so-pc,.ic) { display:none }
   .robo-tela .big { font-size:18px }
-  .robo-tela .robo-filtros .chips { flex-wrap:nowrap; overflow:auto; max-width:100% }
+  .robo-tela :is(.bhead,.row,.trow,.robo-filtros) { gap:10px }
+  .robo-tela .robo-filtros { display:block }
+  .robo-tela .robo-filtros .chips { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; margin:0 -16px 10px; padding:3px 16px }
+  .robo-filtros input { width:100%; max-width:none }
+  .robo-tela .seg button { padding:0 9px; font-size:var(--t-apoio) }
   .robo-janela { margin:auto 0 0; max-width:100%; max-height:90dvh; border-radius:18px 18px 0 0 }
 }
 

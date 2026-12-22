@@ -9356,6 +9356,7 @@ require('./teste-f11-casa');
 require('./teste-f08-dinheiro');
 require('./teste-f08-robo');
 require('./teste-f11-robo');
+require('./teste-f11-robo-atividade');
 require('./teste-f08-hoje');
 require('./teste-f08-aspirador');
 require('./teste-f11-aspirador');

@@ -672,7 +672,7 @@ function criarMelhorias({ base, estado, salvarEstado, claude, avisarGrupo, pergu
   return {
     entregarDireto,
     comando, tocar, peloPainel, conferirFila, ocupado: () => rodando || pensando || fila.length > 0,
-    lista: () => M.itens.map((i) => ({ id: i.id, estado: i.estado, criado: i.criado, texto: String(i.texto || ''), titulo: i.titulo || '', reinicio: true, resumo: i.estado === 'pronta' && i.proposta ? i.proposta : String(i.resumo || '').slice(0, 200), arquivos: i.arquivos || [],
+    lista: () => M.itens.map((i) => ({ id: i.id, estado: i.estado, criado: i.criado, texto: String(i.texto || ''), titulo: i.titulo || '', reinicio: true, resumo: i.estado === 'pronta' && i.proposta ? i.proposta : String(i.resumo || '').slice(0, 2000), arquivos: i.arquivos || [],
       rotulo: faltaReiniciar(i) ? '⏳ aplicada, falta reiniciar' : ROTULO[i.estado] || i.estado, esperaVoce: esperaDono(i), faltaReiniciar: faltaReiniciar(i), testes: i.testes || '',
       resposta: i.estado === 'debate' && i.proposta ? i.proposta : i.estado === 'debate' ? semRodape(((i.hist || []).slice(-1)[0] || {}).de === 'claude' ? i.hist[i.hist.length - 1].txt : '').replace(/\*/g, '') : '',
       // A conversa aparece no painel: o dono vê o que pediu, o que foi proposto e os ajustes anteriores.
